@@ -23,11 +23,14 @@ zero `tagged ↔ raw` boundary coercions, and zero `.fail .natOverflow` paths:
      primitives; explicit whitelist of raw-lowered scalar primitives excluding
      `.natPow`/`.natGcd`/`.natShl`; zero non-0-arity constructors, projections,
      boxed array ops, or out-of-range `Nat` literals).
-3. **LIR defense-in-depth gate (`funcHasBoxedOrTaggedFallback`, `checkUnboxed`):**
+3. **Raw-program gate (`checkUnboxed`), run on the raw program of the lowering
+   (`Cfg.Rc.ArrayNative.rawProgram`, before `ArrayInline` and `Lir.Opt`):**
    - Fails closed when `arrLayout? = none` or `rcOwn? = none`;
-   - Bans `.fail .natOverflow` terminators, boxed constructor allocators,
-     constructor reset/reuse wrappers, and boxed array runtime ops anywhere in
-     `Reach(f)`;
+   - Admits in `Reach(f)` only source functions and the runtime procedures
+     `Cfg.Rc.RawGate.allow layout ll .unboxed` names (size classes, `Nat` procedures, packed
+     arrays, cell counts and the static drop): no constructor cell, constructor reset/reuse or
+     boxed array procedure; any other is refused by id and role;
+   - Bans `.fail .natOverflow` terminators anywhere in `Reach(f)` (`funcHasNatOverflow`);
    - Verifies `funUnboxedFir` on every reachable user function `g < cfgSize`.
 -/
 
@@ -267,59 +270,29 @@ def funUnboxedFir (F : Fir.Program) (L : ArrLayout) (f : FunId) : Bool :=
     retUnboxed L fs f &&
     unboxedNoCoercions F L f .leaf fd.body
 
-/-! ## LIR defense-in-depth gate & top-level `checkUnboxed` -/
+/-! ## Raw-program gate & top-level `checkUnboxed` -/
 
 /-- Whether LIR function `fn` contains any `.fail .natOverflow` terminator (`D17` structural). -/
 def lirHasNatOverflow (fn : Lir.Func) : Bool :=
   fn.blocks.toList.any (fun blk => blk.term == .fail .natOverflow)
 
-/-- Exact runtime `Lir.FunId`s for boxed constructor allocators, constructor
-reset/reuse wrappers, and boxed array operations, at the ids of `Cfg.Rc.ArrayNative.rawProgram`. -/
-def boxedOrTaggedProcs (layout : Cfg.Rc.Native.Layout) : List Lir.FunId :=
-  let ctorIdxs := List.range layout.ctors.length
-  let ctorAllocs : List Lir.FunId :=
-    ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]
-  let ops := Cfg.Rc.ArrayNative.opsFns layout
-  let wf := Cfg.Rc.ArrayNative.wrapperFns layout
-  let boxedArrWrappers : List Lir.FunId :=
-    Rt.Rc.Array.supportedArrOps.filterMap fun op =>
-      (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
-  let arrReuseProcs : List Lir.FunId :=
-    [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
-    ctorIdxs.flatMap fun i =>
-      [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
-       Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
-  ctorAllocs ++
-    [ops.alloc, ops.incs, ops.copy,
-     wf.size, wf.get, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
-     wf.ofList, wf.consCell, wf.toList,
-     Cfg.Rc.ArrayUniq.setUniqId layout .boxed,
-     Cfg.Rc.ArrayUniq.ensureUniqId layout .boxed] ++
-    boxedArrWrappers ++ arrReuseProcs
-
-/-- LIR defense-in-depth predicate: true iff `g` is missing from `P`, is a boxed
-ctor/array/reuse procedure, contains any `.fail .natOverflow` terminator, or calls
-any boxed ctor/array/reuse procedure. -/
-def funcHasBoxedOrTaggedFallback (boxedProcs : List Lir.FunId) (P : Lir.Program)
-    (g : Lir.FunId) : Bool :=
+/-- Whether `g` is missing from `P` or has a `.fail .natOverflow` terminator. -/
+def funcHasNatOverflow (P : Lir.Program) (g : Lir.FunId) : Bool :=
   match P.funcs[g]? with
-  | some fn =>
-    boxedProcs.contains g ||
-    lirHasNatOverflow fn ||
-    (lirCallees fn).any boxedProcs.contains
+  | some fn => lirHasNatOverflow fn
   | none => true
 
-/-- Top-level fail-closed `@[unboxed]` gate over `Reach(f)` in LIR program `P`:
+/-- Top-level fail-closed `@[unboxed]` gate over `Reach(f)` in the raw program `P`:
 1. Fails closed when `arrLayout? = none` or `rcOwn? = none`;
 2. Verifies `reach` is closed in `P` and contains `f`;
 3. Verifies `arrLayoutOk rcOwn.fir L = true`;
-4. Verifies every `g ∈ reach` has `!funcHasBoxedOrTaggedFallback boxedProcs P g`;
-5. Verifies every reachable user function `g ∈ reach` (`g < cfgSize`) satisfies
+4. Verifies every `g ∈ reach` is a source function (`< rcOwn.layout.sourceCount`) or a runtime
+   procedure `Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .unboxed` admits;
+5. Verifies no `g ∈ reach` has a `.fail .natOverflow` terminator;
+6. Verifies every reachable user function `g ∈ reach` (`g < cfgSize`) satisfies
    `funUnboxedFir rcOwn.fir L g = true`. -/
 def checkUnboxed (cfgSize : Nat) (arrLayout? : Option ArrLayout)
-    (rcOwn? : Option InPlaceOwnCtx) (boxedProcs : List Lir.FunId)
+    (rcOwn? : Option InPlaceOwnCtx)
     (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) : Except String Unit := do
   let some L := arrLayout?
     | throw "unboxed: requires verified ArrLayout (missing arrLayout rejected)"
@@ -329,9 +302,15 @@ def checkUnboxed (cfgSize : Nat) (arrLayout? : Option ArrLayout)
     throw "unboxed: LIR call graph is not closed"
   unless arrLayoutOk rcOwn.fir L do
     throw "unboxed: ArrLayout failed arrLayoutOk validation"
-  match reach.find? (funcHasBoxedOrTaggedFallback boxedProcs P) with
+  match Cfg.Rc.RawGate.firstRefused rcOwn.layout.sourceCount
+      (Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .unboxed) reach with
   | some g =>
-    throw s!"unboxed: function {g} has .fail .natOverflow or boxed ctor/array fallback"
+    let role := Cfg.Rc.RawGate.procRole rcOwn.layout g
+    throw s!"unboxed: function {g} ({role}) reachable from f{f} is not admitted by @[unboxed]"
+  | none => pure ()
+  match reach.find? (funcHasNatOverflow P) with
+  | some g =>
+    throw s!"unboxed: function {g} has a .fail .natOverflow path"
   | none => pure ()
   match reach.find? (fun g => g < cfgSize && !funUnboxedFir rcOwn.fir L g) with
   | some g =>

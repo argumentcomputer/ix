@@ -1,19 +1,27 @@
 import IxCC.Recheck.Run
 import IxCC.Recheck.Rc.Replay
 import IxCC.Src.KernelFront.Reading
+import IxCC.Cfg.Rc.RawGate
 
 /-! # `EM-0`: Certified enforcement of Ixon v5 `DefAsserts` in `Recheck`
 
 Ixon v5 definitions carry three compiler-checked resource assertions
 (`_root_.Ixon.DefAsserts`):
 
-* **`@[no_rc]`** (`alloc = .noRc` or `.noAlloc`): no reference-counting
-  operations (`inc`, `dec`, RC markers, or calls to RC runtime procedures)
-  anywhere in the transitive call graph `Reach(f)`.
-* **`@[no_alloc]`** (`alloc = .noAlloc`): implies `@[no_rc]`, plus no dynamic
-  heap allocation (`Own.Rhs.alloc` with `arity > 0`, `Lir.Term.fail .heap`,
-  bump-pointer stores to `ctx + Rt.bumpOff`, or calls to RC allocation
-  procedures) anywhere in `Reach(f)`.
+* **`@[no_rc]`** (`alloc = .noRc`) and **`@[no_alloc]`** (`alloc = .noAlloc`, which implies
+  `@[no_rc]`). On the plain-RC route they are checked on the raw program
+  (`Cfg.Rc.ArrayNative.rawProgram`, what the lowering builds before `ArrayInline` and before
+  `Lir.Opt`; recomputed from the replayed front by `rawLower`): every function the raw call graph
+  reaches from `f` is a source function or a runtime procedure the annotation admits
+  (`Cfg.Rc.RawGate.allowProcs`); any other reachable procedure is refused by id and role
+  (`checkRaw`, `checkRaw_sound`). `@[no_rc]` is also accepted on the semantic route
+  (`checkSemanticNoRcGate`): the raw call graph may in addition reach the static release
+  procedures (`Cfg.Rc.RawGate.staticReleaseProcs`), and the Own-level check proves every release
+  frees a unique cell. Everything after the raw program (`ArrayInline`, `Lir.Opt`) is covered by
+  the compiler's behaviour-preservation theorems. On the routes without reference counts
+  (zero-RC, immortal, BigNat) `@[no_rc]` requires a closed call graph free of count markers, and
+  `@[no_alloc]` in addition no constructor allocation in Cfg and no `Lir.Term.fail .heap` or
+  bump-pointer store (`ctx + Rt.bumpOff`) in `Reach(f)`, the inline allocation those routes emit.
 * **`@[bounded_stack]`** (`boundedStack = true`): a certified `StackWitness`
   (`B : Src.NatMap Nat`) over `Reach(f)` using the checked `FrameLayout` sizes
   such that for every `g ∈ Reach(f)`:
@@ -371,76 +379,23 @@ def checkReachClosed (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) 
     | none => false
     | some fn => (callees fn).all fun h => reach.contains h
 
-/-! ## Local RC and heap-allocation predicates -/
+/-! ## Count and allocation predicates on the routes without reference counts
 
-/-- Whether a Cfg function `fd` (with optional `Cfg.Rc.ActionTable`) contains
-any RC operation (`Own.Plain.Action` entries, reserved RC markers, or `ensureUnique` markers). -/
-def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) (actions? : Option Cfg.Rc.ActionTable) : Bool :=
-  let hasAction := match actions? with
-    | some tbl => !tbl.toList.isEmpty
-    | none => false
-  let hasMarker := fd.blocks.any fun blk =>
+The zero-RC, immortal and BigNat routes have no reference counts and allocate inline (a bump of
+`ctx + Rt.bumpOff` guarded by a `.fail .heap` exit). Their `@[no_rc]`/`@[no_alloc]` checks read
+the Cfg program and the LIR program those routes emit. -/
+
+/-- Whether a Cfg function `fd` carries a reserved count marker or an `ensureUnique` marker. -/
+def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) : Bool :=
+  fd.blocks.any fun blk =>
     blk.body.any fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
-  hasAction || hasMarker
 
-/-- Whether a LIR statement writes a dynamic register value to a heap cell's
-reference-count header word (`[v + 4]` at `.w32`, emitted by inline `inc`/`dec`
-in `Cfg.Rc.{Inline,ArrayInline,InlineWrappers,FastDec}`).
-Matches ONLY a register RHS (`.v _`), NOT an immediate RHS (`.imm _`), because
-zero-RC and BigNat constructor allocation initializes headers with
-`.store .w32 [v + 4] (.imm immortalRc)`. Checked on every route. -/
-def stmtWritesRcHeader : Lir.Stmt → Bool
-  | .store .w32 { base := some (.v _), index := none, disp } (.v _) => disp == 4
-  | _ => false
-
-/-- Whether a LIR function `fn` contains any inline RC header store
-(`.store .w32 [v + 4] (.v _)`). -/
-def lirHasInlineRcStore (fn : Lir.Func) : Bool :=
-  fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader
-
-/-- Whether a LIR statement writes anything to an object's 32-bit reference-count header
-slot (`[v + 4]`), register or immediate, excluding immortal header initialization
-(`Rt.immortalRc`) used only by bump allocation on zero-RC/immortal routes. Broader than
-`stmtWritesRcHeader`; consulted only on RC-enabled routes (`funcHasRc`). -/
-def stmtWritesRcHeaderSlot : Lir.Stmt → Bool
-  | .store .w32 { base := some (.v _), index := none, disp := 4 } (.imm w) =>
-    w != UInt64.ofNat Rt.immortalRc
-  | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
-  | _ => false
-
-/-- Whether a LIR function `fn` contains any RC header-slot store (`stmtWritesRcHeaderSlot`)
-in any block (including `cold` blocks). -/
-def lirHasRcHeaderStore (fn : Lir.Func) : Bool :=
-  fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeaderSlot
-
-/-- Whether a LIR function `fn` invokes any RC runtime procedure (`incWrapper`,
-`decWrapper`, `incProc`, `decProc`, `drop`). -/
-def lirHasRcCall (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
-  (callees fn).any rcProcs.contains
-
-/-- Whether a LIR function `fn` performs any RC operation: invoking an RC runtime
-procedure (`rcProcs`) or executing an inline RC header mutation (`stmtWritesRcHeader`). -/
-def lirHasRc (rcProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
-  lirHasRcCall rcProcs fn || lirHasInlineRcStore fn
-
-/-- Whether a function `g` performs any RC operation (either in Cfg/RC, by
-calling an RC runtime procedure in LIR, via an inline register store to an RC header in
-LIR, or — on RC-enabled routes where `rcActions.isSome || !rcProcs.isEmpty` — via any
-non-immortal store to an RC header slot). Gating the broader header-slot heuristic on
-RC-enabled routes avoids false positives on zero-RC/immortal/`--bignat` routes (which emit
-no RC operations, only immortal/limb header writes). -/
-def funcHasRc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
-    (rcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
-  let hasRcRuntime := rcActions.isSome || !rcProcs.isEmpty
+/-- Whether function `g` is missing from `P` or carries a count marker in Cfg. -/
+def funcHasRc (cfg : Cfg.Program) (P : Lir.Program) (g : Lir.FunId) : Bool :=
   let inCfg := match cfg.fun? g with
-    | some fd => cfgHasRc cfg.size fd (rcActions.bind (·.get? g))
+    | some fd => cfgHasRc cfg.size fd
     | none => false
-  let inLir := match P.funcs[g]? with
-    | some fn =>
-      rcProcs.contains g || lirHasRc rcProcs fn ||
-        (hasRcRuntime && lirHasRcHeaderStore fn)
-    | none => true
-  inCfg || inLir
+  inCfg || P.funcs[g]?.isNone
 
 /-- Whether a Cfg function `fd` performs any dynamic heap allocation
 (`Own.Rhs.alloc` of a constructor with `arity > 0`). -/
@@ -455,40 +410,105 @@ def stmtWritesBump : Lir.Stmt → Bool
   | .store _ { base := some .ctx, index := none, disp } _ => disp == Rt.bumpOff
   | _ => false
 
-/-- Whether a LIR function `fn` has any heap allocation indicator:
-* `.fail .heap` terminator,
-* store to `ctx + Rt.bumpOff`, or
-* call/tail-call to any allocation runtime procedure (`allocProc`/`allocWrapper`). -/
-def lirHasAlloc (allocProcs : List Lir.FunId) (fn : Lir.Func) : Bool :=
-  fn.blocks.any (fun blk =>
-    (blk.term == .fail .heap) ||
-    blk.body.toList.any stmtWritesBump) ||
-  (callees fn).any allocProcs.contains
+/-- Whether a LIR function `fn` allocates inline: a `.fail .heap` terminator or a store to
+`ctx + Rt.bumpOff`. -/
+def lirHasAlloc (fn : Lir.Func) : Bool :=
+  fn.blocks.any fun blk =>
+    (blk.term == .fail .heap) || blk.body.toList.any stmtWritesBump
 
-/-- Whether a function `g` performs any dynamic heap allocation (at Cfg or LIR). -/
-def funcHasAlloc (cfg : Cfg.Program) (allocProcs : List Lir.FunId)
-    (P : Lir.Program) (g : Lir.FunId) : Bool :=
+/-- Whether function `g` is missing from `P` or allocates (in Cfg or in LIR). -/
+def funcHasAlloc (cfg : Cfg.Program) (P : Lir.Program) (g : Lir.FunId) : Bool :=
   let inCfg := match cfg.fun? g with
     | some fd => cfgHasAlloc fd
     | none => false
   let inLir := match P.funcs[g]? with
-    | some fn => allocProcs.contains g || lirHasAlloc allocProcs fn
+    | some fn => lirHasAlloc fn
     | none => true
   inCfg || inLir
 
-/-- Certified check for `@[no_rc]` over a closed reachable set `reach` from `f`. -/
-def checkNoRc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
-    (rcProcs : List Lir.FunId) (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) : Bool :=
+/-- `@[no_rc]` on a route without reference counts, over a closed reachable set `reach`. -/
+def checkNoRc (cfg : Cfg.Program) (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) :
+    Bool :=
   checkReachClosed P f reach &&
-  reach.all fun g => !funcHasRc cfg rcActions rcProcs P g
+  reach.all fun g => !funcHasRc cfg P g
 
-/-- Certified check for `@[no_alloc]` over a closed reachable set `reach` from `f`.
-Per Ixon v5 (`AllocAssert.noAlloc`), `@[no_alloc]` implies `@[no_rc]`. -/
-def checkNoAlloc (cfg : Cfg.Program) (rcActions : Option (NatMap Cfg.Rc.ActionTable))
-    (rcProcs allocProcs : List Lir.FunId) (P : Lir.Program) (f : Lir.FunId)
-    (reach : List Lir.FunId) : Bool :=
-  checkNoRc cfg rcActions rcProcs P f reach &&
-  reach.all fun g => !funcHasAlloc cfg allocProcs P g
+/-- `@[no_alloc]` on a route without reference counts, over a closed reachable set `reach`. -/
+def checkNoAlloc (cfg : Cfg.Program) (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) :
+    Bool :=
+  checkNoRc cfg P f reach &&
+  reach.all fun g => !funcHasAlloc cfg P g
+
+/-! ## The raw-program gate (plain-RC route) -/
+
+/-- The raw program the certified plain-RC lowering builds before `ArrayInline`
+(`ArrayInline.lowerNative`'s `ArrayNative.rawProgram l funcs main ll`), recomputed from the
+lowering's inputs and its roots. `RawGate.lowerNative_rawLower` proves it is the program the
+lowering inlined. -/
+def rawLower (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Cfg.Rc.Program)
+    (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) (ll : Rt.Rc.Array.ListLayout)
+    (roots : List (Lir.FunId × String)) : Except String Lir.Program := do
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Cfg.Rc.Native.Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let arrL := Cfg.Rc.ArrayNative.verifiedArrLayout F
+  let uniqSets :=
+    Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+  let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL uniqSets
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let funcs ← (Rt.LowerRaw.functions (Cfg.Rc.ArrayNative.rawTables l arrL consumed) consumed roots
+    (List.range P.base.size)).mapError Rt.Error.render
+  pure (Cfg.Rc.ArrayNative.rawProgram l funcs main ll)
+
+/-- A raw program with the layout and list layout it was built with. -/
+structure RawProg where
+  layout : Cfg.Rc.Native.Layout
+  ll : Rt.Rc.Array.ListLayout := {}
+  program : Lir.Program
+
+/-- The inputs `rawLower` rebuilds the raw program from. -/
+structure RawInput where
+  fir : Fir.Program
+  bodies : Src.NatMap Own.Plain.Code
+  cfg : Cfg.Rc.Program
+  borrows : Own.Plain.BorrowSigs
+  uniqs : Own.Plain.UniqSigs
+  ll : Rt.Rc.Array.ListLayout := {}
+  roots : List (Lir.FunId × String)
+
+/-- The layout of the raw program of `I`: its source functions, then the runtime procedures of
+its constructors with fields. -/
+def RawInput.layout (I : RawInput) : Cfg.Rc.Native.Layout :=
+  ⟨I.cfg.base.size, I.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
+
+/-- The raw program of `I`. -/
+def RawInput.lower (I : RawInput) : Except String RawProg := do
+  let program ← rawLower I.fir I.bodies I.cfg I.borrows I.uniqs I.ll I.roots
+  pure { layout := I.layout, ll := I.ll, program }
+
+/-- The raw-program inputs of a replayed plain-RC front (the list layout of
+`RcReplay.runUnified`). -/
+def RawInput.ofFront (front : Recheck.RcReplay.Front) : RawInput :=
+  { fir := front.fir, bodies := front.own.bodies, cfg := front.cfg, borrows := front.own.borrows
+    uniqs := front.own.uniqs, roots := front.lowered.roots }
+
+/-- The fail-closed raw gate with an explicit admitted list: `f`'s call graph in `raw` is
+computed and closed, and every function it reaches is a source function or in `allowed`;
+otherwise the first other procedure is named, with its role in the layout and the annotation
+(`label`) that refuses it. -/
+def checkRawWith (label : String) (l : Cfg.Rc.Native.Layout) (allowed : List Lir.FunId)
+    (raw : Lir.Program) (f : Lir.FunId) : Except String Unit := do
+  let some reach := computeReach raw f | throw s!"function {f}: raw call graph reachability failed"
+  unless checkReachClosed raw f reach do
+    throw s!"function {f}: raw call graph is not closed"
+  match Cfg.Rc.RawGate.firstRefused l.sourceCount allowed reach with
+  | some g =>
+    throw s!"function {f}: {label} refused: it reaches runtime procedure {g} \
+      ({Cfg.Rc.RawGate.procRole l g}), which {label} does not admit"
+  | none => pure ()
+
+/-- The raw gate for annotation `a`: `checkRawWith` over `Cfg.Rc.RawGate.allow l ll a`. -/
+def checkRaw (l : Cfg.Rc.Native.Layout) (ll : Rt.Rc.Array.ListLayout) (raw : Lir.Program)
+    (a : Cfg.Rc.RawGate.Annot) (f : Lir.FunId) : Except String Unit :=
+  checkRawWith a.name l (Cfg.Rc.RawGate.allow l ll a) raw f
 
 /-! ## Certified `@[bounded_stack]` witness checker and producer -/
 
@@ -574,9 +594,6 @@ structure RcOwnCtx where
   fir : Fir.Program
   /-- Checked `Own.Plain.Program` admitted on the plain-RC route. -/
   own : Own.Plain.Program
-  /-- LIR runtime procedures performing *dynamic* RC operations (`inc`, `isUnique`, dynamic
-  `reset`/`reuse`, `ensureUnique`, counted array ops) — forbidden even under semantic `@[no_rc]`. -/
-  dynRcProcs : List Lir.FunId := []
 
 /-- All `Cfg` function IDs whose source constant carries `@[no_rc]` or `@[no_alloc]`. -/
 def semanticNoRcSet (cfg : Cfg.Program) (asserts : NatMap _root_.Ixon.DefAsserts) : Src.NatSet :=
@@ -585,29 +602,22 @@ def semanticNoRcSet (cfg : Cfg.Program) (asserts : NatMap _root_.Ixon.DefAsserts
     | .noRc | .noAlloc => Src.NatSet.insert s f
     | .unrestricted => s) .leaf
 
-/-- Whether LIR function `g` is or calls a dynamic RC runtime procedure (`dynRcProcs`). -/
-def funcHasDynRc (dynRcProcs : List Lir.FunId) (P : Lir.Program) (g : Lir.FunId) : Bool :=
-  match P.funcs[g]? with
-  | some fn => dynRcProcs.contains g || lirHasRcCall dynRcProcs fn
-  | none => true
-
-/-- Certified semantic `@[no_rc]` gate (O2, T3 / D-P1b) over a closed LIR call-graph reach
-set `reach` from `f`:
+/-- The Own-level part of semantic `@[no_rc]` (O2, T3 / D-P1b) over a closed call-graph reach
+set `reach` from `f` in the raw program `P`:
 1. `reach` is closed in `P` and contains `f`;
-2. NO reachable function invokes or is any dynamic RC runtime procedure (`dynRcProcs`);
-3. Every reachable user function (`g < cfgSize`) is marked in `noRcFuns` (`@[no_rc]`/`@[no_alloc]`);
-4. The ownership map passes `Own.Plain.checkSemanticNoRcE` over `noRcFuns` under deterministically
-   inferred deep-uniqueness signatures (`inferDeepAuto`), certifying `checkDeepOwnedHonoured`
-   (deep uniqueness `dun ⊆ uniq` + `writtenHonoured`), zero `.inc`, zero `.ensureUnique`,
-   every `.dec` on `dun`, every `.reset` on `dun` with `uniq = true`, every `.reuse`/`dropSlot`
-   static-unique, and call-graph closure under `noRcFuns`. -/
+2. every reachable source function (`g < cfgSize`) is marked in `noRcFuns`
+   (`@[no_rc]`/`@[no_alloc]`);
+3. the ownership map passes `Own.Plain.checkSemanticNoRcE` over `noRcFuns` under
+   deterministically inferred deep-uniqueness signatures (`inferDeepAuto`), certifying
+   `checkDeepOwnedHonoured` (deep uniqueness `dun ⊆ uniq` + `writtenHonoured`), zero `.inc`,
+   zero `.ensureUnique`, every `.dec` on `dun`, every `.reset` on `dun` with `uniq = true`,
+   every `.reuse`/`dropSlot` static-unique, and call-graph closure under `noRcFuns`.
+The runtime procedures the raw call graph may reach are checked separately
+(`checkRawWith` over `Cfg.Rc.RawGate.allowStaticRelease`). -/
 def checkSemanticNoRcGate (cfgSize : Nat) (rcOwn : RcOwnCtx) (noRcFuns : Src.NatSet)
     (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) : Except String Unit := do
   unless checkReachClosed P f reach do
     throw "call graph is not closed"
-  match reach.find? (funcHasDynRc rcOwn.dynRcProcs P) with
-  | some g => throw s!"function {g} calls a dynamic RC runtime procedure"
-  | none => pure ()
   match reach.find? (fun g => g < cfgSize && !noRcFuns.contains g) with
   | some g => throw s!"function {g} is reachable from @[no_rc] function {f} without @[no_rc]"
   | none => pure ()
@@ -619,18 +629,17 @@ def checkSemanticNoRcGate (cfgSize : Nat) (rcOwn : RcOwnCtx) (noRcFuns : Src.Nat
 /-- Context bundled for checking all `DefAsserts` on a compiled program. -/
 structure CheckCtx where
   cfg : Cfg.Program
-  rcActions : Option (NatMap Cfg.Rc.ActionTable) := none
-  rcProcs : List Lir.FunId := []
-  allocProcs : List Lir.FunId := []
+  /-- The program `@[bounded_stack]` reads (the emitted LIR), and the program the
+  `@[no_rc]`/`@[no_alloc]` checks of the routes without reference counts read. -/
   lir : Lir.Program
   frames : List Xv.Stacking.FrameLayout
   /-- Optional pre-ANF `Lam.Program`, used to reject annotated definitions that
   were erased (inlined/pruned away) before `Cfg`. -/
   lam : Option Lam.Program := none
-  /-- The Cfg program the count and allocation checks read, when it differs from `cfg`
-  (`countCfg`: the certified RC array route's, with the count markers the lowering emits no
-  code for already replaced by what it emits). `cfg` stays the one the erasure check reads. -/
-  countCfg : Option Cfg.Program := none
+  /-- The raw program the `@[no_rc]`/`@[no_alloc]` gates read on the plain-RC route
+  (`ctxOfRcFront`: `RawInput.lower` of the front), built only when an annotation needs it; `none`
+  on the routes without reference counts. -/
+  rawProg : Option (Unit → Except String RawProg) := none
   /-- Optional plain-RC ownership context for O1 written-contract verification and O2 semantic
   `@[no_rc]` checking (`ctxOfRcFront` populates this; zero-RC/immortal routes leave it `none`). -/
   rcOwn : Option RcOwnCtx := none
@@ -644,36 +653,15 @@ structure CheckCtx where
   before `Cfg` (even when `asserts` is empty). -/
   writtenOrigins : NatSet := .leaf
 
-/-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
-def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
-
-/-- Diagnostic only (messages): why `g` fails `funcHasRc` (and, with `alloc`, `funcHasAlloc`),
-named by the first predicate that holds. Never consulted by the checks. -/
+/-- Diagnostic only (messages): why `g` fails `funcHasRc` (and, with `alloc`, `funcHasAlloc`)
+on a route without reference counts. Never consulted by the checks. -/
 def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
-  let actions := ctx.rcActions.bind (·.get? g)
-  let cfgFn := ctx.rcCfg.fun? g
-  let rcCallees := match ctx.lir.funcs[g]? with
-    | some fn => (callees fn).filter ctx.rcProcs.contains
-    | none => []
-  let allocCallees := match ctx.lir.funcs[g]? with
-    | some fn => (callees fn).filter ctx.allocProcs.contains
-    | none => []
   if ctx.lir.funcs[g]?.isNone then s!"function {g} is missing from the program"
-  else if ctx.rcProcs.contains g then s!"function {g} is a reference-counting procedure"
-  else if (actions.map (fun t => !t.toList.isEmpty)).getD false then
-    s!"function {g} has {(actions.map (·.toList.length)).getD 0} count action(s) (inc/dec) in Cfg"
-  else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
-    s!"function {g} has a reserved count or ensureUnique marker in Cfg"
-  else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
-  else if (ctx.lir.funcs[g]?.map lirHasInlineRcStore).getD false then
-    s!"function {g} writes a reference-count header inline"
-  else if (ctx.rcActions.isSome || !ctx.rcProcs.isEmpty) &&
-      (ctx.lir.funcs[g]?.map lirHasRcHeaderStore).getD false then
-    s!"function {g} writes an object reference-count header slot"
+  else if (ctx.cfg.fun? g |>.map (cfgHasRc ctx.cfg.size)).getD false then
+    s!"function {g} has a count or ensureUnique marker in Cfg"
   else if !alloc then s!"function {g}"
-  else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"
-  else if (cfgFn.map cfgHasAlloc).getD false then s!"function {g} allocates a constructor in Cfg"
-  else if !allocCallees.isEmpty then s!"function {g} calls allocation procedure(s) {allocCallees}"
+  else if (ctx.cfg.fun? g |>.map cfgHasAlloc).getD false then
+    s!"function {g} allocates a constructor in Cfg"
   else match ctx.lir.funcs[g]? with
     | some fn =>
       if fn.blocks.any (·.term == .fail .heap) then s!"function {g} has a heap-failure exit"
@@ -684,17 +672,59 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
 
 /-- Diagnostic only: the first function of `reach` that fails the check, and why. -/
 def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : String :=
-  match reach.find? (fun g => funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g ||
-      (alloc && funcHasAlloc ctx.rcCfg ctx.allocProcs ctx.lir g)) with
+  match reach.find? (fun g => funcHasRc ctx.cfg ctx.lir g ||
+      (alloc && funcHasAlloc ctx.cfg ctx.lir g)) with
   | some g => violationReason ctx alloc g
   | none => "the call graph is not closed"
 
-/-- Enforce a single function `f`'s decoded `DefAsserts` (`a`). For `@[no_rc]` (and NOT
-`@[no_alloc]`, which strictly forbids both allocations and frees per D-P1c), accepts either
-syntactic RC-freedom (`checkNoRc`) or certified semantic `@[no_rc]` (`checkSemanticNoRcGate`)
-when a plain-RC ownership witness `ctx.rcOwn` is present. -/
+/-- `@[no_rc]` of `f`: on the plain-RC route (`raw? = some R`) the raw gate for `@[no_rc]`, else
+the raw gate over `Cfg.Rc.RawGate.allowStaticRelease` together with the Own-level semantic
+check; on the routes without reference counts (`raw? = none`) `checkNoRc` over `reach`. -/
+def checkNoRcAssert (ctx : CheckCtx) (f : Lir.FunId) (noRcFuns : Src.NatSet)
+    (raw? : Option RawProg) (reach : List Lir.FunId) : Except Err Unit :=
+  match raw? with
+  | some R =>
+    match checkRaw R.layout R.ll R.program .noRc f with
+    | .ok () => pure ()
+    | .error msg =>
+      let fail (detail : String) : Except Err Unit :=
+        throw { stage := .rt, code := "assert.no_rc", message := detail }
+      match ctx.rcOwn with
+      | none => fail msg
+      | some rcOwn =>
+        match checkRawWith "@[no_rc] (semantic route)" R.layout
+            (Cfg.Rc.RawGate.allowStaticRelease R.layout R.ll) R.program f with
+        | .error msg' => fail s!"{msg}; {msg'}"
+        | .ok () =>
+          match computeReach R.program f with
+          | none => fail s!"{msg}; function {f}: raw call graph reachability failed"
+          | some rawReach =>
+            match checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns R.program f rawReach with
+            | .ok () => pure ()
+            | .error semMsg => fail s!"{msg}; semantic check: {semMsg}"
+  | none =>
+    if checkNoRc ctx.cfg ctx.lir f reach then pure ()
+    else throw { stage := .rt, code := "assert.no_rc",
+                 message := s!"function {f}: @[no_rc] violated ({firstViolation ctx false reach})" }
+
+/-- `@[no_alloc]` of `f`: the raw gate for `@[no_alloc]` on the plain-RC route, `checkNoAlloc`
+over `reach` on the routes without reference counts. Never the semantic route (D-P1c). -/
+def checkNoAllocAssert (ctx : CheckCtx) (f : Lir.FunId) (raw? : Option RawProg)
+    (reach : List Lir.FunId) : Except Err Unit :=
+  match raw? with
+  | some R =>
+    (checkRaw R.layout R.ll R.program .noAlloc f).mapError fun message =>
+      { stage := .rt, code := "assert.no_alloc", message }
+  | none =>
+    if checkNoAlloc ctx.cfg ctx.lir f reach then pure ()
+    else throw { stage := .rt, code := "assert.no_alloc",
+                 message := s!"function {f}: @[no_alloc] violated ({firstViolation ctx true reach})" }
+
+/-- Enforce a single function `f`'s decoded `DefAsserts` (`a`); `raw?` is the raw program on
+the plain-RC route (`rawForCheck`). -/
 def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
-    (witness? : Option StackWitness := none) (noRcFuns : Src.NatSet := .leaf) : Except Err Unit := do
+    (witness? : Option StackWitness := none) (noRcFuns : Src.NatSet := .leaf)
+    (raw? : Option RawProg := none) : Except Err Unit := do
   if a == ({} : _root_.Ixon.DefAsserts) then
     return ()
   let some reach := computeReach ctx.lir f
@@ -702,27 +732,8 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
               message := s!"function {f}: call-graph reachability failed" }
   match a.alloc with
   | .unrestricted => pure ()
-  | .noRc =>
-    if checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach then
-      pure ()
-    else
-      match ctx.rcOwn with
-      | some rcOwn =>
-        match checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns ctx.lir f reach with
-        | .ok () => pure ()
-        | .error semMsg =>
-          throw { stage := .rt, code := "assert.no_rc",
-                  message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
-                    {firstViolation ctx false reach}; semantic check: {semMsg})" }
-      | none =>
-        throw { stage := .rt, code := "assert.no_rc",
-                message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
-                  {firstViolation ctx false reach})" }
-  | .noAlloc =>
-    unless checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
-      throw { stage := .rt, code := "assert.no_alloc",
-              message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph: \
-                {firstViolation ctx true reach})" }
+  | .noRc => checkNoRcAssert ctx f noRcFuns raw? reach
+  | .noAlloc => checkNoAllocAssert ctx f raw? reach
   if a.boundedStack then
     match witness? with
     | some B =>
@@ -739,23 +750,26 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
 /-- Enforce all `DefAsserts` across every function of `ctx.cfg` (structural on
 the function list, `D17`). -/
 def checkAllLoop (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
-    (witness? : Option StackWitness) (noRcFuns : Src.NatSet := semanticNoRcSet ctx.cfg asserts) :
+    (witness? : Option StackWitness) (noRcFuns : Src.NatSet := semanticNoRcSet ctx.cfg asserts)
+    (raw? : Option RawProg := none) :
     List (Lir.FunId × Cfg.Fun) → Except Err Unit
   | [] => pure ()
   | (f, fd) :: rest => do
-    checkFunAsserts ctx f (funAsserts asserts fd) witness? noRcFuns
-    checkAllLoop ctx asserts witness? noRcFuns rest
+    checkFunAsserts ctx f (funAsserts asserts fd) witness? noRcFuns raw?
+    checkAllLoop ctx asserts witness? noRcFuns raw? rest
 
-/-- Strip `boundedStack` from a `DefAsserts` map, retaining only `@[no_rc]` / `@[no_alloc]`
-assertions (used to check pre-opt LIR call graphs before post-opt `frames` exist). -/
-def onlyAllocAsserts (asserts : NatMap _root_.Ixon.DefAsserts) : NatMap _root_.Ixon.DefAsserts :=
-  asserts.map fun a => { a with boundedStack := false }
-
-/-- Enforce only `@[no_rc]` / `@[no_alloc]` assertions across every function of `ctx.cfg`
-(without checking `@[bounded_stack]` or duplicating `checkPreAnfAsserts`). -/
-def checkAllocOnly (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) : Except Err Unit :=
-  checkAllLoop ctx (onlyAllocAsserts asserts) none
-    (semanticNoRcSet ctx.cfg (onlyAllocAsserts asserts)) ctx.cfg.funList
+/-- The raw program the `@[no_rc]`/`@[no_alloc]` gates read: on the plain-RC route, when some
+function carries either assertion, the raw program `ctx.rawProg` builds; otherwise `none`. -/
+def rawForCheck (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
+    Except Err (Option RawProg) :=
+  match ctx.rawProg with
+  | none => pure none
+  | some mk =>
+    if ctx.cfg.funList.any (fun (_, fd) => (funAsserts asserts fd).alloc != .unrestricted) then
+      match mk () with
+      | .ok R => pure (some R)
+      | .error message => throw { stage := .rt, code := "assert.raw", message }
+    else pure none
 
 /-- Whether a pre-ANF `Lam.Term` body is inherently `.trap` (under any leading lambdas/ticks). -/
 def lamBodyIsTrap : Lam.Term → Bool
@@ -824,8 +838,8 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
 
 /-- Enforce decoded Ixon v5 `DefAsserts` and (on plain-RC routes carrying `ctx.rcOwn`)
 written `@borrowed`/`@unique` contracts (`Own.Plain.writtenHonouredE`, DO-25) over a
-`CheckCtx` (both pre-ANF survival of annotated constants and post-lowering RC/allocation/stack
-checks). -/
+`CheckCtx`: pre-ANF survival of annotated constants, the `@[no_rc]`/`@[no_alloc]` gates (on the
+raw program on the plain-RC route) and `@[bounded_stack]` on `ctx.lir`. -/
 def check (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
     (witness? : Option StackWitness := none) : Except Err Unit := do
   match ctx.rcOwn with
@@ -840,39 +854,19 @@ def check (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
     | none => pure ()
   checkPreAnfAsserts ctx asserts
   let noRcFuns := semanticNoRcSet ctx.cfg asserts
-  checkAllLoop ctx asserts witness? noRcFuns ctx.cfg.funList
+  let raw? ← rawForCheck ctx asserts
+  checkAllLoop ctx asserts witness? noRcFuns raw? ctx.cfg.funList
 
 /-- Build a `CheckCtx` for a Phase 1 `Recheck.Artifact` and its frame layouts
 (defaulting to `Xv.Stacking.produce art.xl` when `frames?` is `none`). -/
 def ctxOfArtifact (art : Recheck.Artifact)
     (frames? : Option (List Xv.Stacking.FrameLayout) := none) : CheckCtx :=
   { cfg := art.cfg
-    rcActions := none
-    rcProcs := []
-    allocProcs := []
     lir := art.lowered.program
     frames := frames?.getD (Xv.Stacking.produce art.xl)
     lam := some art.lam
     writtenFir := some (Own.Plain.enrichWrittenContractsFrom art.src art.anf art.fir)
     writtenOrigins := writtenContractOrigins art.src }
-
-/-- Whether an array operation wrapper performs reference counting or heap allocation
-(all ops except pure read-only `empty`, `size`, and `get`; the representation primitives of `Nat`
-count as both, conservatively: they have no wrapper on the RC route yet). -/
-def arrOpMutatesOrAllocs : Src.ArrOp → Bool
-  | .toLimbs | .ofLimbs => true
-  | .empty | .size | .get => false
-  | .replicate | .set | .push | .pop | .append | .extract | .copySlice | .ofList | .toList => true
-
-/-- Whether a static packed raw-ABI array wrapper performs a count operation (lane D): every
-mutating or allocating one except `replicate` and `extract`. `replicate` allocates a packed cell
-through `ops.alloc` and stores raw words (`packedReplicate_callees`, `packedAlloc_callees`: its call
-graph is `ops.alloc`, `classFor`, `classWords`); `extract` reads the size and copies raw words into a
-fresh cell (`packedExtract_callees`, `packedOpsExtract_callees`, `opsCopy_callees`: `size`,
-`Ops.extract`, `alloc`, `copy`). None of them reads, writes or tests a count; `alloc` writes the new
-cell's header. Both stay allocation procedures. -/
-def packedOpCounts (op : Src.ArrOp) : Bool :=
-  arrOpMutatesOrAllocs op && op != .replicate && op != .extract
 
 /-- The packed `replicate` wrapper's only callee is its kind's `ops.alloc` (lane D). -/
 theorem packedReplicate_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
@@ -906,202 +900,23 @@ theorem pushUniqWrap_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.El
 theorem opsPushUniq_callees (t : Rt.Rc.Array.Ops.Fns) (k : Rt.Rc.Array.ElemKind) :
     callees (Rt.Rc.Array.Ops.pushUniq t k) = [t.alloc, t.copy] := rfl
 
-/-- All packed widths in `Cfg.Rc.ArrayNative`'s layout order. -/
-def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
-
-/-- All `ElemKind`s in `Cfg.Rc.ArrayUniq`'s layout order. -/
-def allElemKinds : List Rt.Rc.Array.ElemKind :=
-  .boxed :: allPackedWidths.map .packed
-
-/-- Whether `Cfg.Rc.ArrayUniq.setUniqId layout k` performs RC (`.boxed` releases overwritten
-elements via `decProc`; packed widths are pure in-place stores). -/
-def setUniqDoesRc : Rt.Rc.Array.ElemKind → Bool
-  | .boxed => true
-  | .packed _ => false
-
-/-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for the array-RC route
-(`front.fir.hasArrPrim = true`), derived programmatically from `Rt.Rc.Array.{supportedArrOps,
-packedArrOps}`, `arrOpMutatesOrAllocs`, `allPackedWidths`, and `allElemKinds`. -/
-def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
-    List Lir.FunId × List Lir.FunId :=
-  let ctorIdxs := List.range layout.ctors.length
-  let ops := Cfg.Rc.ArrayNative.opsFns layout
-  let wf := Cfg.Rc.ArrayNative.wrapperFns layout
-  -- Boxed array op wrappers that perform RC or allocation (derived from `supportedArrOps`).
-  let mutArrWrappers : List Lir.FunId :=
-    (Rt.Rc.Array.supportedArrOps.filter arrOpMutatesOrAllocs).filterMap fun op =>
-      (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
-  -- Static packed `Ops` procedures that perform RC or allocation (excluding pure
-  -- `copy` and `get`; `ops.alloc` allocates only, matching boxed `ops.alloc`).
-  let packedMutOps : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
-      [pf.set, pf.push, pf.pop, pf.extract, pf.copySlice, pf.ofList, pf.toList]
-  -- Of those, the ones that count (lane D): all but `extract`, a fresh cell and a copy of raw words
-  -- (`packedOpsExtract_callees`, `opsCopy_callees`). It stays an allocation procedure.
-  let packedCountOps : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
-      [pf.set, pf.push, pf.pop, pf.copySlice, pf.ofList, pf.toList]
-  let packedAllocOps : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      [(Cfg.Rc.ArrayNative.packedKindFns layout pw).ops.alloc]
-  -- Static packed raw-ABI wrappers that perform RC or allocation (derived from `packedArrOps`).
-  let mutPackedWrappers : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      (Rt.Rc.Array.packedArrOps.filter arrOpMutatesOrAllocs).filterMap fun op =>
-        (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
-  -- Of those, the ones that count (lane D): all but `replicate`, whose packed wrapper allocates a
-  -- cell (`ops.alloc`) and stores raw words, with no count operation (`packedReplicate_callees`).
-  let countPackedWrappers : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      (Rt.Rc.Array.packedArrOps.filter packedOpCounts).filterMap fun op =>
-        (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
-  -- Pillar 3 uniqueness wrappers (`+107..116`):
-  -- * `setUniqId layout .boxed` (`+107`) releases overwritten elements via `decProc` (RC only).
-  -- * `setUniqId layout (.packed pw)` (`+108..111`) is a pure in-place store (neither RC nor alloc).
-  -- * `ensureUniqId layout k` (`+112..116`, all 5 `ElemKind`s) clones shared cells via `Ops.extract`
-  --   and releases the old cell via `decProc` (both RC and alloc).
-  let setUniqRcWrappers : List Lir.FunId :=
-    (allElemKinds.filter setUniqDoesRc).map (Cfg.Rc.ArrayUniq.setUniqId layout)
-  let ensureUniqWrappers : List Lir.FunId :=
-    allElemKinds.map (Cfg.Rc.ArrayUniq.ensureUniqId layout)
-  -- The count-free push (lane D, D3; `+118..125`): `Ops.pushUniq` and its wrapper allocate (the
-  -- empty array, growth) and count nothing (`pushUniqWrap_callees`, `opsPushUniq_callees`,
-  -- `packedAlloc_callees`, `opsCopy_callees`): allocation procedures only.
-  let pushUniqProcs : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      [Cfg.Rc.ArrayNative.opsPushUniqId layout pw, Cfg.Rc.ArrayNative.pushUniqWrapId layout pw]
-  -- Constructor reset/reuse runtime procedures appended after `arrayProcs` (`arrReuseBase layout`):
-  -- `arrIsUniqueProc`, `arrResetWrapper`, `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`
-  -- all perform RC; `arrReuseWrapper` and `arrReuseUWrapper` also allocate/reuse constructor cells.
-  let arrReuseRcProcs : List Lir.FunId :=
-    [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
-    ctorIdxs.flatMap fun i =>
-      [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
-       Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
-  let arrReuseAllocProcs : List Lir.FunId :=
-    ctorIdxs.flatMap fun i =>
-      [Cfg.Rc.ArrayNative.arrReuseWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
-  let rcProcs :=
-    [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
-     drop, ops.incs,
-     wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
-    mutArrWrappers ++ packedCountOps ++ countPackedWrappers ++ setUniqRcWrappers ++
-    ensureUniqWrappers ++ arrReuseRcProcs
-  let allocProcs :=
-    (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
-    [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
-     wf.ofList, wf.consCell, wf.toList] ++
-    mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers ++
-    pushUniqProcs ++ arrReuseAllocProcs
-  (rcProcs, allocProcs)
-
-/-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC
-`Recheck.RcReplay.Front`: `arrayRcProcIds`, the ids of `Cfg.Rc.ArrayNative.rawProgram` (all
-`ArrayNative.arrayProcs` `+0..125` plus constructor reuse procedures at
-`ArrayNative.arrReuseBase layout`), which lowers every plain-RC program. -/
-def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunId :=
-  arrayRcProcIds front.layout front.drop
-
-/-! ### Counts the certified RC array lowering emits no code for
-
-On the certified RC array route, `Cfg.Rc.ArrayNative.consume` rewrites the marker of an `inc 1` or
-a `dec` of a register that the verified raw layout (`ArrayNative.verifiedArrLayout`, the layout
-the lowering uses) proves to hold an untagged 64-bit word to `.bind dummy (.fir (.arg (.lit (.nat
-0))))`: no count operation is emitted for it. Such actions (a loaded limb's `inc`, a carry's `dec`)
-are in every IxMP kernel loop; the checks below read the program with them replaced by what the
-lowering emits, so `@[no_rc]`/`@[no_alloc]` judge the counts the code performs. -/
-
-/-- Whether count action `a` of source function `f` is one the array lowering emits no code for
-(`ArrayNative.consume`'s first case). -/
-def rawElided (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) : Cfg.Rc.Action → Bool
-  | .inc x n => n == 1 && (L.varWidth f x).isSome
-  | .dec x => (L.varWidth f x).isSome
-
-/-- Whether count action `a` of source function `f` is one the array lowering emits no count
-operation for: a raw elision (`rawElided`), or a static drop (lane D: a release the classification
-`uniqSets.decs` proves unique, of a value of packed array shape, `ArrayNative.staticDrop`), which the
-lowering emits as a call of `Rt.Rc.Gen.freeLeaf`, a procedure that reads no count and is in neither
-list. `uniqSets` is the lowering's own classification, recomputed here from the replayed front
-(`DropUniq.collectAll`), never read from a certificate. -/
-def countElided (L : Cfg.Rc.Raw.ArrLayout) (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets) (f : Nat) :
-    Cfg.Rc.Action → Bool
-  | .inc x n => rawElided L f (.inc x n)
-  | .dec x => rawElided L f (.dec x) || Cfg.Rc.ArrayNative.staticDrop L uniqSets f x
-
-/-- An instruction of source function `f` as the array lowering emits it, for the count checks:
-an elided count marker becomes the binding `consume` emits for a raw elision (a static drop's call
-of the free is no count operation either); every other instruction is kept. -/
-def elideRawInstr (cfgSize : Nat) (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) (i : Cfg.Instr)
-    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : Cfg.Instr :=
-  if Cfg.Rc.reserved cfgSize i then
-    match Cfg.Rc.decode cfgSize i with
-    | some (dummy, a) =>
-      if countElided L uniqSets f a then .bind dummy (.fir (.arg (.lit (.nat 0)))) else i
-    | none => i
-  else i
-
-/-- The Cfg program with every elided count marker replaced (`elideRawInstr`). -/
-def elideRawCfg (L : Cfg.Rc.Raw.ArrLayout) (cfg : Cfg.Program)
-    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : Cfg.Program :=
-  { cfg with funs := Src.NatMap.ofList (cfg.funList.map fun (f, fd) =>
-      (f, { fd with blocks := fd.blocks.map fun b =>
-        { b with body := b.body.map (elideRawInstr cfg.size L f · uniqSets) } })) }
-
-/-- The action tables without the elided actions. -/
-def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTable)
-    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : NatMap Cfg.Rc.ActionTable :=
-  Src.NatMap.ofList (actions.toList.map fun (f, tbl) =>
-    (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !countElided L uniqSets f a)))
-
-/-- Dynamic RC runtime procedure IDs for a plain-RC `Recheck.RcReplay.Front` — procedures
-that perform dynamic reference counting (`inc`, `isUnique`, dynamic `reset`/`reuse`,
-`ensureUnique`, counted array ops) and remain strictly forbidden even under semantic `@[no_rc]`. -/
-def dynRcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId :=
-  let layout := front.layout
-  let ctorIdxs := List.range layout.ctors.length
-  let staticReuseProcs : List Lir.FunId :=
-    ctorIdxs.flatMap fun i =>
-      [Cfg.Rc.ArrayNative.arrResetUWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseUWrapper layout i]
-  (arrayRcProcIds layout front.drop).1.filter fun p =>
-    p != layout.decWrapper && p != layout.decProc && p != front.drop &&
-    !staticReuseProcs.contains p
-
-/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
-target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
-frame layouts, with the runtime procedure ids of `rcProcIds`. On the array route the count
-checks read the Cfg program and action tables without the counts the lowering elides or turns into
-static drops (`elideRawCfg`, `elideRawActions`, with the lowering's classification recomputed from
-the front's checked ownership bodies and signatures, `DropUniq.collectAll`). -/
+/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with the emitted
+`Lir.Program` (`front.lowered.program`, or `optLir` on `--opt`) and its frame layouts: the
+`@[no_rc]`/`@[no_alloc]` gates read the front's raw program (`RawInput.ofFront`),
+`@[bounded_stack]` reads `lir`. -/
 def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
-  let (rcProcs, allocProcs) := rcProcIds front
-  let L := Cfg.Rc.ArrayNative.verifiedArrLayout front.fir
-  let uniqSets := Cfg.Rc.DropUniq.collectAll front.fir front.own.bodies front.own.borrows
-    front.own.uniqs (Own.Plain.ownSigs front.fir front.own.bodies front.own.borrows front.own.uniqs)
   { cfg := front.cfg.base
-    rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions uniqSets
-      else front.cfg.actions)
-    rcProcs
-    allocProcs
     lir
     frames
     lam := some front.lam
-    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none
+    rawProg := some fun _ => (RawInput.ofFront front).lower
     rcOwn := some {
       fir := Own.Plain.enrichWrittenContractsFrom front.src front.anf front.fir
-      own := front.own
-      dynRcProcs := dynRcProcIds front }
+      own := front.own }
     writtenOrigins := writtenContractOrigins front.src }
 
-/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
-frame layouts (identifying all RC, allocation, and array/reuse runtime
-procedures via `rcProcIds`). -/
+/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its frame layouts. -/
 def ctxOfRcArtifact (art : Recheck.RcReplay.Artifact)
     (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
   ctxOfRcFront art.front art.front.lowered.program frames
@@ -1209,132 +1024,82 @@ theorem reach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.
       rw [List.all_eq_true] at hg
       exact List.contains_iff_mem.1 (hg _ (List.mem_append_right _ hmem))
 
-/-- Zero-RC / BigNat constructor header initialization (`[v + 4] := imm`) is NOT
-flagged as an inline RC header mutation. -/
-theorem stmtWritesRcHeader_imm_false (v : Lir.VReg) (w : Lir.Word) :
-    stmtWritesRcHeader (.store .w32 { base := some (.v v), index := none, disp := 4 } (.imm w)) =
-      false := rfl
-
-theorem stmtWritesRcHeader_eq_true_iff (s : Lir.Stmt) :
-    stmtWritesRcHeader s = true ↔
-      ∃ v1 v2, s = .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2) := by
-  constructor
-  · intro h
-    cases s with
-    | assign _ _ => simp [stmtWritesRcHeader] at h
-    | limb _ _ _ => simp [stmtWritesRcHeader] at h
-    | call _ _ _ => simp [stmtWritesRcHeader] at h
-    | store w m a =>
-      cases w with
-      | w8 | w16 | w64 => simp [stmtWritesRcHeader] at h
-      | w32 =>
-        rcases m with ⟨base, idx, disp⟩
-        cases base with
-        | none => simp [stmtWritesRcHeader] at h
-        | some b =>
-          cases b with
-          | ctx => simp [stmtWritesRcHeader] at h
-          | v v1 =>
-            cases idx with
-            | some _ => simp [stmtWritesRcHeader] at h
-            | none =>
-              cases a with
-              | imm _ => simp [stmtWritesRcHeader] at h
-              | v v2 =>
-                simp only [stmtWritesRcHeader, beq_iff_eq] at h
-                subst h
-                exact ⟨v1, v2, rfl⟩
-  · rintro ⟨v1, v2, rfl⟩
-    rfl
-
-theorem funcHasRc_eq_false_spec {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
-    {rcProcs : List Lir.FunId} {P : Lir.Program} {g : Lir.FunId}
-    (h : funcHasRc cfg rcActions rcProcs P g = false) :
-    ∃ fn,
-      P.funcs[g]? = some fn ∧
-      g ∉ rcProcs ∧
-      (∀ c ∈ callees fn, c ∉ rcProcs) ∧
-      (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
-        ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
-  unfold funcHasRc at h
-  simp only [Bool.or_eq_false_iff] at h
-  have hlir := h.2
+/-- A function reachable in a closed reach set exists in the program. -/
+theorem exists_fn_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
+    (hcl : checkReachClosed P f reach = true) {g : Lir.FunId} (hg : g ∈ reach) :
+    ∃ fn, P.funcs[g]? = some fn := by
+  unfold checkReachClosed at hcl
+  rw [Bool.and_eq_true, List.all_eq_true] at hcl
+  have h := hcl.2 g hg
   cases hfn : P.funcs[g]? with
-  | none => simp [hfn] at hlir
-  | some fn =>
-    simp only [hfn, Bool.or_eq_false_iff] at hlir
-    obtain ⟨⟨hgNot, hlirRc⟩, -⟩ := hlir
-    simp only [Bool.or_eq_false_iff, lirHasRc, lirHasRcCall, lirHasInlineRcStore] at hlirRc
-    obtain ⟨hcallNot, hstoreNot⟩ := hlirRc
-    refine ⟨fn, rfl, ?_, ?_, ?_⟩
-    · intro hmem
-      have : rcProcs.contains g = true := List.contains_iff_mem.2 hmem
-      rw [this] at hgNot
-      cases hgNot
-    · intro c hc hmem
-      have h1 : (callees fn).any rcProcs.contains = true :=
-        List.any_eq_true.2 ⟨c, hc, List.contains_iff_mem.2 hmem⟩
-      rw [h1] at hcallNot
-      cases hcallNot
-    · intro b hb s hs v1 v2 hEq
-      have hst : stmtWritesRcHeader s = true := (stmtWritesRcHeader_eq_true_iff s).2 ⟨v1, v2, hEq⟩
-      have hb' : b.body.toList.any stmtWritesRcHeader = true :=
-        List.any_eq_true.2 ⟨s, hs, hst⟩
-      have ha : (fn.blocks.toList.any fun blk => blk.body.toList.any stmtWritesRcHeader) = true :=
-        List.any_eq_true.2 ⟨b, hb, hb'⟩
-      rw [ha] at hstoreNot
-      cases hstoreNot
+  | none => rw [hfn] at h; cases h
+  | some fn => exact ⟨fn, rfl⟩
 
-/-- **Soundness of `@[no_rc]`**: if `checkNoRc` accepts, NO function `g`
-transitively reachable from `f` performs any RC operation (`funcHasRc = false`):
-every reachable `g` exists in `P.funcs`, is not itself in `rcProcs`, invokes no
-procedure in `rcProcs`, and contains no inline RC header store
-`.store .w32 { base := some (.v _), index := none, disp := 4 } (.v _)`. -/
-theorem checkNoRc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
-    {rcProcs : List Lir.FunId} {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
-    (h : checkNoRc cfg rcActions rcProcs P f reach = true) :
-    ∀ g, Reach P f g →
-      funcHasRc cfg rcActions rcProcs P g = false ∧
-      ∃ fn, P.funcs[g]? = some fn ∧
-        g ∉ rcProcs ∧
-        (∀ c ∈ callees fn, c ∉ rcProcs) ∧
-        (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
-          ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
+/-- **Soundness of `@[no_rc]` on a route without reference counts**: every function reachable
+from `f` exists and carries no count or `ensureUnique` marker in Cfg. -/
+theorem checkNoRc_sound {cfg : Cfg.Program} {P : Lir.Program} {f : Lir.FunId}
+    {reach : List Lir.FunId} (h : checkNoRc cfg P f reach = true) :
+    ∀ g, Reach P f g → funcHasRc cfg P g = false := by
   unfold checkNoRc at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   intro g hrg
-  have hmem := reach_mem_of_closed h.1 hrg
-  have hok : funcHasRc cfg rcActions rcProcs P g = false := by
-    simpa using h.2 g hmem
-  exact ⟨hok, funcHasRc_eq_false_spec hok⟩
+  simpa using h.2 g (reach_mem_of_closed h.1 hrg)
 
-/-- **Soundness of `@[no_alloc]`**: if `checkNoAlloc` accepts, every `g`
-transitively reachable from `f` has BOTH `funcHasRc = false` (no `rcProcs` calls
-and no inline RC header stores, since `noAlloc` implies `noRc`) AND
-`funcHasAlloc = false` (no Cfg dynamic `alloc`, no `.fail .heap`, no `bumpOff`
-store, no allocation runtime calls). -/
-theorem checkNoAlloc_sound {cfg : Cfg.Program} {rcActions : Option (NatMap Cfg.Rc.ActionTable)}
-    {rcProcs allocProcs : List Lir.FunId} {P : Lir.Program} {f : Lir.FunId}
-    {reach : List Lir.FunId}
-    (h : checkNoAlloc cfg rcActions rcProcs allocProcs P f reach = true) :
-    ∀ g, Reach P f g →
-      funcHasRc cfg rcActions rcProcs P g = false ∧
-      funcHasAlloc cfg allocProcs P g = false ∧
-      ∃ fn, P.funcs[g]? = some fn ∧
-        g ∉ rcProcs ∧
-        (∀ c ∈ callees fn, c ∉ rcProcs) ∧
-        (∀ b ∈ fn.blocks.toList, ∀ s ∈ b.body.toList,
-          ∀ v1 v2, s ≠ .store .w32 { base := some (.v v1), index := none, disp := 4 } (.v v2)) := by
+/-- **Soundness of `@[no_alloc]` on a route without reference counts**: every function reachable
+from `f` carries no count marker, allocates no constructor in Cfg, and has no `.fail .heap` exit
+and no bump-pointer store. -/
+theorem checkNoAlloc_sound {cfg : Cfg.Program} {P : Lir.Program} {f : Lir.FunId}
+    {reach : List Lir.FunId} (h : checkNoAlloc cfg P f reach = true) :
+    ∀ g, Reach P f g → funcHasRc cfg P g = false ∧ funcHasAlloc cfg P g = false := by
   unfold checkNoAlloc at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   have hrc := checkNoRc_sound h.1
   unfold checkNoRc at h
   rw [Bool.and_eq_true] at h
   intro g hrg
-  have hmem := reach_mem_of_closed h.1.1 hrg
-  have halloc := h.2 g hmem
-  obtain ⟨hrcF, hspec⟩ := hrc g hrg
-  exact ⟨hrcF, by simpa using halloc, hspec⟩
+  exact ⟨hrc g hrg, by simpa using h.2 g (reach_mem_of_closed h.1.1 hrg)⟩
+
+/-- **Soundness of the raw gate**: whenever `checkRawWith` accepts `f`, every function `g` the
+call graph of `raw` reaches from `f` exists, is a source function or admitted, and so is every
+callee of `g`. -/
+theorem checkRawWith_sound {label : String} {l : Cfg.Rc.Native.Layout}
+    {allowed : List Lir.FunId} {raw : Lir.Program} {f : Lir.FunId}
+    (h : checkRawWith label l allowed raw f = .ok ()) :
+    ∀ g, Reach raw f g → ∃ fn, raw.funcs[g]? = some fn ∧
+      (g < l.sourceCount ∨ g ∈ allowed) ∧
+      ∀ c ∈ callees fn, c < l.sourceCount ∨ c ∈ allowed := by
+  unfold checkRawWith at h
+  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure] at h
+  cases hr : computeReach raw f with
+  | none => simp [hr] at h
+  | some reach =>
+    simp only [hr] at h
+    cases hcl : checkReachClosed raw f reach with
+    | false => simp [hcl] at h
+    | true =>
+      simp only [hcl] at h
+      cases hfr : Cfg.Rc.RawGate.firstRefused l.sourceCount allowed reach with
+      | some g => simp [hfr] at h
+      | none =>
+        have hall := Cfg.Rc.RawGate.firstRefused_eq_none hfr
+        intro g hrg
+        obtain ⟨fn, hfn⟩ := exists_fn_of_closed hcl (reach_mem_of_closed hcl hrg)
+        refine ⟨fn, hfn, hall g (reach_mem_of_closed hcl hrg), fun c hc => ?_⟩
+        have hedge : CallEdge raw g c := by
+          rcases List.mem_append.1 hc with hc | hc
+          · exact Or.inl ⟨fn, hfn, hc⟩
+          · exact Or.inr ⟨fn, hfn, hc⟩
+        exact hall c (reach_mem_of_closed hcl (Reach.step hrg hedge))
+
+/-- **Soundness of the raw gate for annotation `a`** (`checkRawWith_sound` over
+`Cfg.Rc.RawGate.allow l ll a`). -/
+theorem checkRaw_sound {l : Cfg.Rc.Native.Layout} {ll : Rt.Rc.Array.ListLayout}
+    {raw : Lir.Program} {a : Cfg.Rc.RawGate.Annot} {f : Lir.FunId}
+    (h : checkRaw l ll raw a f = .ok ()) :
+    ∀ g, Reach raw f g → ∃ fn, raw.funcs[g]? = some fn ∧
+      (g < l.sourceCount ∨ g ∈ Cfg.Rc.RawGate.allow l ll a) ∧
+      ∀ c ∈ callees fn, c < l.sourceCount ∨ c ∈ Cfg.Rc.RawGate.allow l ll a :=
+  checkRawWith_sound h
 
 /-- Properties extracted from `checkStackNode P frames B g = true`. -/
 theorem checkStackNode_spec {P : Lir.Program} {frames : List Xv.Stacking.FrameLayout}
@@ -1457,18 +1222,14 @@ theorem stackWitness_no_nontail_cycle {P : Lir.Program} {frames : List Xv.Stacki
   obtain ⟨bg, bg', hbg, hbg', hle⟩ := stackWitness_depth_bound hw hrg hcyc
   rw [hbg] at hbg'; cases hbg'
   omega
-
-/-- **Soundness of semantic `@[no_rc]` gate (`checkSemanticNoRcGate`, O2 / T3)**:
-when `checkSemanticNoRcGate` accepts, NO function transitively reachable from `f` in `P`
-invokes any dynamic RC runtime procedure (`dynRcProcs`), every reachable user function
-(`g < cfgSize`) is in `noRcFuns`, and the whole-program ownership map passes
-`Own.Plain.checkSemanticNoRc` under `inferDeepAuto` (which itself guarantees
-`checkDeepOwnedHonoured`, `writtenHonoured`, zero `.inc`/`.ensureUnique`, static-unique
-`reset`/`reuse`/`dropSlot`, and static deep drops of `dun` values). -/
+/-- **Soundness of the Own-level semantic `@[no_rc]` gate (`checkSemanticNoRcGate`, O2 / T3)**:
+when it accepts, every reachable source function (`g < cfgSize`) is in `noRcFuns`, and the
+whole-program ownership map passes `Own.Plain.checkSemanticNoRc` under `inferDeepAuto` (which
+itself guarantees `checkDeepOwnedHonoured`, `writtenHonoured`, zero `.inc`/`.ensureUnique`,
+static-unique `reset`/`reuse`/`dropSlot`, and static deep drops of `dun` values). -/
 theorem checkSemanticNoRcGate_sound {cfgSize : Nat} {rcOwn : RcOwnCtx} {noRcFuns : Src.NatSet}
     {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
     (h : checkSemanticNoRcGate cfgSize rcOwn noRcFuns P f reach = .ok ()) :
-    (∀ g, Reach P f g → funcHasDynRc rcOwn.dynRcProcs P g = false) ∧
     (∀ g, Reach P f g → g < cfgSize → noRcFuns.contains g = true) ∧
     (let (duns, jUniqsMap, jDunsMap) :=
       Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
@@ -1480,32 +1241,21 @@ theorem checkSemanticNoRcGate_sound {cfgSize : Nat} {rcOwn : RcOwnCtx} {noRcFuns
   | false => simp [hcl] at h
   | true =>
     simp only [hcl, ↓reduceIte] at h
-    cases hdyn : reach.find? (funcHasDynRc rcOwn.dynRcProcs P) with
-    | some g => simp [hdyn] at h
+    cases husr : reach.find? (fun g => g < cfgSize && !noRcFuns.contains g) with
+    | some g => simp [husr] at h
     | none =>
-      simp only [hdyn] at h
-      cases husr : reach.find? (fun g => g < cfgSize && !noRcFuns.contains g) with
-      | some g => simp [husr] at h
-      | none =>
-        simp only [husr] at h
-        refine ⟨?_, ?_, ?_⟩
-        · intro g hrg
-          have hmem := reach_mem_of_closed hcl hrg
-          have hnf := List.find?_eq_none.mp hdyn g hmem
-          simpa using hnf
-        · intro g hrg hlt
-          have hmem := reach_mem_of_closed hcl hrg
-          have hnf := List.find?_eq_none.mp husr g hmem
-          simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hnf
-          cases hc : noRcFuns.contains g with
-          | true => rfl
-          | false => exact absurd ⟨hlt, hc⟩ hnf
-        · dsimp only
-          simp only [Own.Plain.checkSemanticNoRc, h, Except.isOk, Except.toBool]
+      simp only [husr] at h
+      refine ⟨?_, ?_⟩
+      · intro g hrg hlt
+        have hmem := reach_mem_of_closed hcl hrg
+        have hnf := List.find?_eq_none.mp husr g hmem
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hnf
+        cases hc : noRcFuns.contains g with
+        | true => rfl
+        | false => exact absurd ⟨hlt, hc⟩ hnf
+      · dsimp only
+        simp only [Own.Plain.checkSemanticNoRc, h, Except.isOk, Except.toBool]
 
-/-- **O1 Written-contract soundness of `DefAsserts.check`**: whenever `DefAsserts.check`
-accepts a plain-RC context carrying `ctx.rcOwn = some rcOwn`, every written `@borrowed`
-and `@unique` mode contract in `rcOwn.fir` is honoured (`Own.Plain.writtenHonoured = true`). -/
 theorem check_writtenHonoured {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.DefAsserts}
     {witness? : Option StackWitness} {rcOwn : RcOwnCtx}
     (h : check ctx asserts witness? = .ok ()) (hown : ctx.rcOwn = some rcOwn) :
@@ -1550,73 +1300,174 @@ theorem checkWithReading_writtenHonoured_zeroRc {rd : Src.KernelFront.Reading}
     simp only [hm] at h
     exact check_writtenHonoured_zeroRc h rfl rfl
 
-/-- **Soundness of `checkFunAsserts` on `@[no_rc]`**: acceptance guarantees EITHER
-syntactic RC-freedom (`∀ g, Reach → funcHasRc = false`) OR certified semantic `@[no_rc]`
-(`checkSemanticNoRcGate_sound`: zero dynamic RC procs reachable, every reachable user
-function in `noRcFuns`, and `Own.Plain.checkSemanticNoRc = true`). -/
-theorem checkFunAsserts_noRc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
-    {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
-    (h : checkFunAsserts ctx f a witness? noRcFuns = .ok ()) (ha : a.alloc = .noRc) :
-    (∀ g, Reach ctx.lir f g → funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g = false) ∨
-    (∃ rcOwn, ctx.rcOwn = some rcOwn ∧
-      (∀ g, Reach ctx.lir f g → funcHasDynRc rcOwn.dynRcProcs ctx.lir g = false) ∧
-      (∀ g, Reach ctx.lir f g → g < ctx.cfg.size → noRcFuns.contains g = true) ∧
-      (let (duns, jUniqsMap, jDunsMap) :=
-        Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
-       Own.Plain.checkSemanticNoRc rcOwn.fir rcOwn.own.bodies noRcFuns
-        rcOwn.own.borrows rcOwn.own.uniqs duns jUniqsMap jDunsMap = true)) := by
-  unfold checkFunAsserts at h
-  have hne : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
-    cases a with
-    | mk alloc bs =>
-      simp only at ha
-      subst ha
-      rfl
-  simp only [hne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
-    throw, throwThe, MonadExceptOf.throw] at h
-  cases hreach : computeReach ctx.lir f with
-  | none => simp [hreach] at h
-  | some reach =>
-    simp only [hreach, ha] at h
-    cases hsyn : checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach with
-    | true => exact Or.inl fun g hg => (checkNoRc_sound hsyn g hg).1
-    | false =>
-      simp only [hsyn, Bool.false_eq_true, ↓reduceIte] at h
-      cases hown : ctx.rcOwn with
-      | none => simp [hown] at h
+/-- The raw program `check` hands the gates is the one the context builds. -/
+theorem rawForCheck_some {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.DefAsserts}
+    {R : RawProg} (h : rawForCheck ctx asserts = .ok (some R)) :
+    ∃ mk, ctx.rawProg = some mk ∧ mk () = .ok R := by
+  unfold rawForCheck at h
+  cases hf : ctx.rawProg with
+  | none => simp [hf, pure, Except.pure] at h
+  | some mk =>
+    simp only [hf] at h
+    split at h
+    · cases hr : mk () with
+      | error e => simp [hr, throw, throwThe, MonadExceptOf.throw] at h
+      | ok R' =>
+        simp only [hr, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at h
+        exact ⟨mk, rfl, by rw [hr, h]⟩
+    · simp [pure, Except.pure] at h
+
+/-- What `checkNoRcAssert` establishes, before the soundness of the gates is applied. -/
+theorem checkNoRcAssert_ok {ctx : CheckCtx} {f : Lir.FunId} {noRcFuns : Src.NatSet}
+    {raw? : Option RawProg} {reach : List Lir.FunId}
+    (h : checkNoRcAssert ctx f noRcFuns raw? reach = .ok ()) :
+    (∀ R, raw? = some R →
+      checkRaw R.layout R.ll R.program .noRc f = .ok () ∨
+      ∃ rcOwn, ctx.rcOwn = some rcOwn ∧
+        checkRawWith "@[no_rc] (semantic route)" R.layout
+          (Cfg.Rc.RawGate.allowStaticRelease R.layout R.ll) R.program f = .ok () ∧
+        ∃ rawReach, computeReach R.program f = some rawReach ∧
+          checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns R.program f rawReach = .ok ()) ∧
+    (raw? = none → checkNoRc ctx.cfg ctx.lir f reach = true) := by
+  cases raw? with
+  | none =>
+    refine ⟨(fun _ hR => by cases hR), fun _ => ?_⟩
+    unfold checkNoRcAssert at h
+    cases hc : checkNoRc ctx.cfg ctx.lir f reach with
+    | true => rfl
+    | false => simp [hc, throw, throwThe, MonadExceptOf.throw] at h
+  | some R =>
+    refine ⟨fun R' hR => ?_, (fun hn => by cases hn)⟩
+    cases hR
+    unfold checkNoRcAssert at h
+    cases hg : checkRaw R.layout R.ll R.program .noRc f with
+    | ok u => exact Or.inl (by cases u; rfl)
+    | error msg =>
+      right
+      simp only [hg] at h
+      cases ho : ctx.rcOwn with
+      | none => simp [ho, throw, throwThe, MonadExceptOf.throw] at h
       | some rcOwn =>
-        simp only [hown] at h
-        cases hsem : checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns ctx.lir f reach with
-        | error e => simp [hsem] at h
+        simp only [ho] at h
+        cases hw : checkRawWith "@[no_rc] (semantic route)" R.layout
+            (Cfg.Rc.RawGate.allowStaticRelease R.layout R.ll) R.program f with
+        | error e => simp [hw, throw, throwThe, MonadExceptOf.throw] at h
         | ok u =>
           cases u
-          exact Or.inr ⟨rcOwn, rfl, checkSemanticNoRcGate_sound hsem⟩
+          simp only [hw] at h
+          cases hr : computeReach R.program f with
+          | none => simp [hr, throw, throwThe, MonadExceptOf.throw] at h
+          | some rawReach =>
+            simp only [hr] at h
+            cases hs : checkSemanticNoRcGate ctx.cfg.size rcOwn noRcFuns R.program f rawReach with
+            | error e => simp [hs, throw, throwThe, MonadExceptOf.throw] at h
+            | ok u' => exact ⟨rcOwn, rfl, rfl, rawReach, rfl, by rw [hs]⟩
 
-/-- **Soundness of `checkFunAsserts` on `@[no_alloc]` (D-P1c)**: `@[no_alloc]` NEVER takes
-the semantic `@[no_rc]` path — acceptance strictly guarantees zero RC operations AND zero
-allocations/frees across the entire transitive call graph `Reach(f)`. -/
-theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
-    {witness? : Option StackWitness} {noRcFuns : Src.NatSet}
-    (h : checkFunAsserts ctx f a witness? noRcFuns = .ok ()) (ha : a.alloc = .noAlloc) :
-    ∀ g, Reach ctx.lir f g →
-      funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g = false ∧
-      funcHasAlloc ctx.rcCfg ctx.allocProcs ctx.lir g = false := by
+/-- What `checkNoAllocAssert` establishes, before the soundness of the gates is applied. -/
+theorem checkNoAllocAssert_ok {ctx : CheckCtx} {f : Lir.FunId} {raw? : Option RawProg}
+    {reach : List Lir.FunId} (h : checkNoAllocAssert ctx f raw? reach = .ok ()) :
+    (∀ R, raw? = some R → checkRaw R.layout R.ll R.program .noAlloc f = .ok ()) ∧
+    (raw? = none → checkNoAlloc ctx.cfg ctx.lir f reach = true) := by
+  cases raw? with
+  | none =>
+    refine ⟨(fun _ hR => by cases hR), fun _ => ?_⟩
+    unfold checkNoAllocAssert at h
+    cases hc : checkNoAlloc ctx.cfg ctx.lir f reach with
+    | true => rfl
+    | false => simp [hc, throw, throwThe, MonadExceptOf.throw] at h
+  | some R =>
+    refine ⟨fun R' hR => ?_, (fun hn => by cases hn)⟩
+    cases hR
+    unfold checkNoAllocAssert at h
+    cases hg : checkRaw R.layout R.ll R.program .noAlloc f with
+    | ok u => cases u; rfl
+    | error msg => simp [hg, Except.mapError] at h
+
+/-- An accepted `checkFunAsserts` with an allocation assertion ran its `@[no_rc]` or
+`@[no_alloc]` check over the reach set of `f` in `ctx.lir`, and that check accepted. -/
+theorem checkFunAsserts_alloc_ok {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {noRcFuns : Src.NatSet} {raw? : Option RawProg}
+    (h : checkFunAsserts ctx f a witness? noRcFuns raw? = .ok ())
+    (hne : a.alloc ≠ .unrestricted) :
+    ∃ reach, computeReach ctx.lir f = some reach ∧
+      (a.alloc = .noRc → checkNoRcAssert ctx f noRcFuns raw? reach = .ok ()) ∧
+      (a.alloc = .noAlloc → checkNoAllocAssert ctx f raw? reach = .ok ()) := by
   unfold checkFunAsserts at h
-  have hne : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
+  have hbeq : (a == ({} : _root_.Ixon.DefAsserts)) = false := by
     cases a with
     | mk alloc bs =>
-      simp only at ha
-      subst ha
-      rfl
-  simp only [hne, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
+      cases alloc with
+      | unrestricted => exact absurd rfl hne
+      | noRc => rfl
+      | noAlloc => rfl
+  simp only [hbeq, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure,
     throw, throwThe, MonadExceptOf.throw] at h
   cases hreach : computeReach ctx.lir f with
   | none => simp [hreach] at h
   | some reach =>
-    simp only [hreach, ha] at h
-    cases hna : checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach with
-    | false => simp [hna] at h
-    | true => exact fun g hg => ⟨(checkNoAlloc_sound hna g hg).1, (checkNoAlloc_sound hna g hg).2.1⟩
+    simp only [hreach] at h
+    refine ⟨reach, rfl, fun hr => ?_, fun hr => ?_⟩
+    · simp only [hr] at h
+      cases hc : checkNoRcAssert ctx f noRcFuns raw? reach with
+      | error e => simp [hc] at h
+      | ok u => cases u; rfl
+    · simp only [hr] at h
+      cases hc : checkNoAllocAssert ctx f raw? reach with
+      | error e => simp [hc] at h
+      | ok u => cases u; rfl
+
+/-- **Soundness of `checkFunAsserts` on `@[no_rc]`**. On the plain-RC route (`raw? = some R`,
+the raw program of the front, `rawForCheck_some`), either every function the raw call graph
+reaches from `f` is a source function or a runtime procedure `@[no_rc]` admits, or (semantic
+route) every one is a source function or admitted by `allowStaticRelease`, every reachable
+source function carries `@[no_rc]`/`@[no_alloc]`, and `Own.Plain.checkSemanticNoRc` holds. On the
+routes without reference counts (`raw? = none`), no function reachable in `ctx.lir` carries a
+count marker. -/
+theorem checkFunAsserts_noRc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {noRcFuns : Src.NatSet} {raw? : Option RawProg}
+    (h : checkFunAsserts ctx f a witness? noRcFuns raw? = .ok ()) (ha : a.alloc = .noRc) :
+    (∀ R, raw? = some R →
+      (∀ g, Reach R.program f g →
+        g < R.layout.sourceCount ∨ g ∈ Cfg.Rc.RawGate.allow R.layout R.ll .noRc) ∨
+      (∃ rcOwn, ctx.rcOwn = some rcOwn ∧
+        (∀ g, Reach R.program f g →
+          g < R.layout.sourceCount ∨ g ∈ Cfg.Rc.RawGate.allowStaticRelease R.layout R.ll) ∧
+        (∀ g, Reach R.program f g → g < ctx.cfg.size → noRcFuns.contains g = true) ∧
+        (let (duns, jUniqsMap, jDunsMap) :=
+          Own.Plain.inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
+         Own.Plain.checkSemanticNoRc rcOwn.fir rcOwn.own.bodies noRcFuns
+          rcOwn.own.borrows rcOwn.own.uniqs duns jUniqsMap jDunsMap = true))) ∧
+    (raw? = none → ∀ g, Reach ctx.lir f g → funcHasRc ctx.cfg ctx.lir g = false) := by
+  obtain ⟨reach, -, hnr, -⟩ := checkFunAsserts_alloc_ok h (by rw [ha]; intro h'; cases h')
+  have hok := checkNoRcAssert_ok (hnr ha)
+  refine ⟨fun R hR => ?_, fun hn => checkNoRc_sound (hok.2 hn)⟩
+  rcases hok.1 R hR with hg | ⟨rcOwn, hown, hw, rawReach, -, hs⟩
+  · left
+    intro g hrg
+    obtain ⟨_, _, hm, _⟩ := checkRaw_sound hg g hrg
+    exact hm
+  · right
+    refine ⟨rcOwn, hown, fun g hrg => ?_, (checkSemanticNoRcGate_sound hs).1,
+      (checkSemanticNoRcGate_sound hs).2⟩
+    obtain ⟨_, _, hm, _⟩ := checkRawWith_sound hw g hrg
+    exact hm
+
+/-- **Soundness of `checkFunAsserts` on `@[no_alloc]` (D-P1c)**: `@[no_alloc]` never takes the
+semantic route. On the plain-RC route every function the raw call graph reaches from `f` is a
+source function or a runtime procedure `@[no_alloc]` admits; on the routes without reference
+counts no reachable function carries a count marker or allocates. -/
+theorem checkFunAsserts_noAlloc_sound {ctx : CheckCtx} {f : Lir.FunId} {a : _root_.Ixon.DefAsserts}
+    {witness? : Option StackWitness} {noRcFuns : Src.NatSet} {raw? : Option RawProg}
+    (h : checkFunAsserts ctx f a witness? noRcFuns raw? = .ok ()) (ha : a.alloc = .noAlloc) :
+    (∀ R, raw? = some R → ∀ g, Reach R.program f g →
+      g < R.layout.sourceCount ∨ g ∈ Cfg.Rc.RawGate.allow R.layout R.ll .noAlloc) ∧
+    (raw? = none → ∀ g, Reach ctx.lir f g →
+      funcHasRc ctx.cfg ctx.lir g = false ∧ funcHasAlloc ctx.cfg ctx.lir g = false) := by
+  obtain ⟨reach, -, -, hna⟩ := checkFunAsserts_alloc_ok h (by rw [ha]; intro h'; cases h')
+  have hok := checkNoAllocAssert_ok (hna ha)
+  refine ⟨fun R hR g hrg => ?_, fun hn => checkNoAlloc_sound (hok.2 hn)⟩
+  obtain ⟨_, _, hm, _⟩ := checkRaw_sound (hok.1 R hR) g hrg
+  exact hm
 
 /-- **Soundness of `checkInlineRoundCallees` for written contracts**: acceptance guarantees
 that no callee in `callees` triggers `writtenInlineForbidden` (neither cross-origin inlining

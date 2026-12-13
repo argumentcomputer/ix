@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Owned
 import IxCC.Own.Plain.Auto
 import IxCC.Cfg.Rc.ArrayNative
+import IxCC.Cfg.Rc.RawGate
 import IxCC.Lir.Syntax
 
 /-!
@@ -22,13 +23,13 @@ mutations strictly in place with zero dynamic `isUnique`/COW fallbacks:
      `.toList`, `.append`, `.toLimbs`, `.ofLimbs`) are forbidden;
    - direct and tail calls must stay closed inside `inPlaceFuns`.
 
-2. **LIR defense-in-depth gate (`checkInPlaceLir`):**
+2. **Raw-program gate (`checkInPlaceLir`), run on the raw program of the lowering
+   (`Cfg.Rc.ArrayNative.rawProgram`, before `ArrayInline` and `Lir.Opt`):**
    - fails closed when `rcOwn? = none` (immortal / zero-RC routes);
-   - checks `Reach(f)` is closed in `P`, every reachable user function
-     `g < cfgSize` belongs to `inPlaceFuns`, and no reachable function is or
-     calls any forbidden dynamic fallback procedure (`isUniqueProc`, dynamic
-     `reset`/`reuse` wrappers, `ensureUniqId`, non-unique array mutators, or
-     fresh constructor allocators);
+   - checks `Reach(f)` is closed in `P`, every reachable function is a source function or a
+     runtime procedure `Cfg.Rc.RawGate.allow layout ll .inPlace` admits (no allocation, no
+     `isUnique` test, no dynamic `reset`/`reuse`, no copy-on-write), and every reachable
+     source function `g < cfgSize` belongs to `inPlaceFuns`;
    - runs `checkInPlaceProgramE` under `inferDeepAuto`.
 -/
 
@@ -236,7 +237,7 @@ def checkInPlaceProgram (F : Fir.Program) (candidate : Src.NatMap Code)
     (natCells : Bool := false) : Bool :=
   (checkInPlaceProgramE F candidate inPlaceFuns borrows uniqs duns jUniqsMap jDunsMap natCells).isOk
 
-/-! ## LIR call-graph reachability and defense-in-depth `@[in_place]` gate -/
+/-! ## LIR call-graph reachability and the raw-program `@[in_place]` gate -/
 
 /-- All direct non-tail and tail callees of a LIR function (`D17` structural). -/
 def lirCallees (fn : Lir.Func) : List Lir.FunId :=
@@ -278,70 +279,20 @@ def computeLirReachLoop (P : Lir.Program) :
 def computeLirReach (P : Lir.Program) (f : Lir.FunId) : Option (List Lir.FunId) :=
   computeLirReachLoop P (P.funcs.size * 2 + 16) [f] .leaf []
 
-/-- Packed widths in `Cfg.Rc.ArrayNative` layout order. -/
-def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
-
-/-- All `ElemKind`s in `Cfg.Rc.ArrayUniq` layout order. -/
-def allElemKinds : List Rt.Rc.Array.ElemKind :=
-  .boxed :: allPackedWidths.map .packed
-
-private def arrOpIsFallbackMutator : Src.ArrOp → Bool
-  | .empty | .size | .get => false
-  | _ => true
-
-/-- LIR runtime procedure IDs that perform dynamic `isUnique` checks, dynamic
-`reset`/`reuse`, `ensureUnique` COW cloning, non-unique array mutation, or
-fresh constructor allocation — forbidden anywhere in `Reach(f)` under `@[in_place]`.
-The ids are those of `Cfg.Rc.ArrayNative.rawProgram`, the one plain-RC lowering: constructor
-reuse runtime procedures live at `Cfg.Rc.ArrayNative.arrReuseBase layout`. -/
-def inPlaceForbiddenProcs (layout : Cfg.Rc.Native.Layout) : List Lir.FunId :=
-  let ctorIdxs := List.range layout.ctors.length
-  let ctorAllocs : List Lir.FunId :=
-    ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]
-  let wf := Cfg.Rc.ArrayNative.wrapperFns layout
-  let boxedMutWrappers : List Lir.FunId :=
-    (Rt.Rc.Array.supportedArrOps.filter arrOpIsFallbackMutator).filterMap fun op =>
-      (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
-  let packedMutOps : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
-      [pf.ops.alloc, pf.set, pf.push, pf.pop, pf.extract, pf.copySlice, pf.ofList, pf.toList]
-  let packedMutWrappers : List Lir.FunId :=
-    allPackedWidths.flatMap fun pw =>
-      (Rt.Rc.Array.packedArrOps.filter arrOpIsFallbackMutator).filterMap fun op =>
-        (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
-  let ensureUniqWrappers : List Lir.FunId :=
-    allElemKinds.map (Cfg.Rc.ArrayUniq.ensureUniqId layout)
-  let arrDynReuseProcs : List Lir.FunId :=
-    [Cfg.Rc.ArrayNative.arrIsUniqueProc layout] ++
-    ctorIdxs.flatMap fun i =>
-      [Cfg.Rc.ArrayNative.arrResetWrapper layout i,
-       Cfg.Rc.ArrayNative.arrReuseWrapper layout i]
-  ctorAllocs ++
-    [wf.ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
-     wf.ofList, wf.consCell, wf.toList] ++
-    boxedMutWrappers ++ packedMutOps ++ packedMutWrappers ++ ensureUniqWrappers ++
-    arrDynReuseProcs
-
-/-- Whether LIR function `g` is missing, is a forbidden dynamic fallback proc,
-or calls any forbidden dynamic fallback proc. -/
-def funcHasInPlaceFallback (forbiddenProcs : List Lir.FunId) (P : Lir.Program)
-    (g : Lir.FunId) : Bool :=
-  match P.funcs[g]? with
-  | some fn => forbiddenProcs.contains g || (lirCallees fn).any forbiddenProcs.contains
-  | none => true
-
-/-- Plain-RC ownership witness bundled for `@[in_place]` verification. -/
+/-- Plain-RC ownership witness bundled for `@[in_place]` verification, with the layout and list
+layout of the raw program the gate runs on. -/
 structure InPlaceOwnCtx where
   fir : Fir.Program
   own : Own.Plain.Program
-  forbiddenProcs : List Lir.FunId := []
+  layout : Cfg.Rc.Native.Layout
+  ll : Rt.Rc.Array.ListLayout := {}
 
-/-- Top-level fail-closed `@[in_place]` gate over `Reach(f)` in LIR program `P`:
+/-- Top-level fail-closed `@[in_place]` gate over `Reach(f)` in the raw program `P`:
 1. Fails closed when `rcOwn? = none` (immortal / zero-RC routes);
 2. Verifies `reach` is closed in `P` and contains `f`;
-3. Verifies zero functions in `reach` invoke or are any dynamic `isUnique`/COW
-   fallback procedure (`rcOwn.forbiddenProcs`);
+3. Verifies every function in `reach` is a source function (`< rcOwn.layout.sourceCount`) or a
+   runtime procedure `Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace` admits; any other is
+   refused by id and role;
 4. Verifies every reachable user function `g < cfgSize` belongs to `inPlaceFuns`;
 5. Runs `checkInPlaceProgramE` under `inferDeepAuto`. -/
 def checkInPlaceLir (cfgSize : Nat) (rcOwn? : Option InPlaceOwnCtx)
@@ -351,8 +302,11 @@ def checkInPlaceLir (cfgSize : Nat) (rcOwn? : Option InPlaceOwnCtx)
     | throw "in_place: requires plain-RC ownership context (immortal/zero-RC route rejected)"
   unless checkLirReachClosed P f reach do
     throw "in_place: LIR call graph is not closed"
-  match reach.find? (funcHasInPlaceFallback rcOwn.forbiddenProcs P) with
-  | some g => throw s!"in_place: function {g} calls a dynamic isUnique/COW fallback procedure"
+  match Cfg.Rc.RawGate.firstRefused rcOwn.layout.sourceCount
+      (Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace) reach with
+  | some g =>
+    let role := Cfg.Rc.RawGate.procRole rcOwn.layout g
+    throw s!"in_place: function {g} ({role}) reachable from f{f} is not admitted by @[in_place]"
   | none => pure ()
   match reach.find? (fun g => g < cfgSize && !inPlaceFuns.contains g) with
   | some g => throw s!"in_place: function {g} reachable from f{f} is not marked @[in_place]"

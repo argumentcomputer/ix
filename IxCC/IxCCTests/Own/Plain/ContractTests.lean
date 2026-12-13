@@ -819,31 +819,17 @@ private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
         match Cfg.Rc.Public.lowerUnifiedAuto { names := ["entry"] } Fnorm P.bodies cand P.borrows P.uniqs with
         | .error _ => none
         | .ok lowered =>
-          let lay : Cfg.Rc.Native.Layout :=
-            ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
-          let ctorIdxs := List.range lay.ctors.length
-          let rcProcs :=
-            [lay.incWrapper, lay.decWrapper, lay.incProc, lay.decProc,
-             lowered.drop, lay.isUniqueProc] ++
-            ctorIdxs.flatMap fun i =>
-              [lay.resetWrapper i, lay.resetUWrapper i, lay.reuseWrapper i, lay.reuseUWrapper i]
-          let dynRcProcs :=
-            [lay.incWrapper, lay.incProc, lay.isUniqueProc] ++
-            ctorIdxs.flatMap fun i => [lay.resetWrapper i, lay.reuseWrapper i]
-          let allocProcs :=
-            ctorIdxs.flatMap fun i =>
-              [lay.allocProc i, lay.allocWrapper i, lay.reuseWrapper i, lay.reuseUWrapper i]
-          let rcOwn : Recheck.DefAsserts.RcOwnCtx :=
-            { fir := Fraw, own := P, dynRcProcs }
+          let rcOwn : Recheck.DefAsserts.RcOwnCtx := { fir := Fraw, own := P }
+          let rawInput : Recheck.DefAsserts.RawInput :=
+            { fir := Fnorm, bodies := P.bodies, cfg := cand, borrows := P.borrows
+              uniqs := P.uniqs, roots := lowered.runtime.roots }
           let preLir := lowered.runtime.program
           let postLir := Lir.Opt.run preLir
           let mkCtx (lir : Lir.Program) : Recheck.DefAsserts.CheckCtx :=
             { cfg := cand.base
-              rcActions := some cand.actions
-              rcProcs
-              allocProcs
               lir
               frames := []
+              rawProg := some fun _ => rawInput.lower
               rcOwn := some rcOwn }
           some (mkCtx preLir, mkCtx postLir)
 
@@ -852,8 +838,9 @@ private def noAllocAssert : _root_.Ixon.DefAsserts := { alloc := .noAlloc }
 
 -- A1 Live Gate (`--rc on` AND `--rc on --opt`):
 -- `step (@unique s) (@unique m) : @unique State` + `runLoop` allocates, reuses, and statically
--- frees `dun` values; syntactic `checkNoRc` rejects it (confirming live drops/reuses exist),
--- while `DefAsserts.check` ACCEPTS it via `checkSemanticNoRcGate` on BOTH `--rc on` and `--rc on --opt`!
+-- frees `dun` values; the raw gate alone (`checkRaw .noRc`) refuses it (its raw program reaches
+-- the static release procedures), while `DefAsserts.check` ACCEPTS it through the semantic route
+-- (`checkSemanticNoRcGate`) on BOTH `--rc on` and `--rc on --opt`!
 private def a1AssertsAll : Src.NatMap _root_.Ixon.DefAsserts :=
   (Src.NatMap.insert .leaf 920 noRcAssert).insert 921 noRcAssert
 
@@ -861,9 +848,9 @@ private def a1LiveCheck : Bool :=
   match buildLiveRcCtxs a1Prog true with
   | none => false
   | some (preCtx, postCtx) =>
-    let synPre := match Recheck.DefAsserts.computeReach preCtx.lir 0 with
-      | some r => Recheck.DefAsserts.checkNoRc preCtx.rcCfg preCtx.rcActions preCtx.rcProcs preCtx.lir 0 r
-      | none => true
+    let synPre := match preCtx.rawProg.map (· ()) with
+      | some (.ok R) => (Recheck.DefAsserts.checkRaw R.layout R.ll R.program .noRc 0).isOk
+      | _ => true
     let preOk := (Recheck.DefAsserts.check preCtx a1AssertsAll none).isOk
     let postOk := (Recheck.DefAsserts.check postCtx a1AssertsAll none).isOk
     !synPre && preOk && postOk
@@ -885,6 +872,36 @@ private def a2LiveCheck (F : Fir.Program) (useDeep : Bool) : Bool :=
 #guard a2LiveCheck a2Prog true == true
 #guard a2LiveCheck listRevProg true == true
 #guard a2LiveCheck treeProg true == true
+
+/-- The raw-gate census of fixture `F`: for every source function, each runtime procedure its
+raw call graph reaches, with its role in the layout and whether `@[no_rc]` admits it directly
+(`allow .noRc`) or on the semantic route (`allowStaticRelease`). -/
+def rawGateCensusOf (name : String) (F : Fir.Program) (useDeep : Bool) : List String :=
+  match buildLiveRcCtxs F useDeep with
+  | none => [s!"{name}: lowering failed"]
+  | some (ctx, _) =>
+    match (ctx.rawProg.map (· ()) : Option (Except String Recheck.DefAsserts.RawProg)) with
+    | some (.ok R) =>
+      let direct := Cfg.Rc.RawGate.allow R.layout R.ll .noRc
+      let semantic := Cfg.Rc.RawGate.allowStaticRelease R.layout R.ll
+      (List.range R.layout.sourceCount).flatMap fun f =>
+        match Recheck.DefAsserts.computeReach R.program f with
+        | none => [s!"{name} f{f}: raw reachability failed"]
+        | some reach =>
+          (reach.filter (· ≥ R.layout.sourceCount)).map fun g =>
+            s!"{name} f{f}: {g} ({Cfg.Rc.RawGate.procRole R.layout g}) \
+              no_rc={direct.contains g} semantic={semantic.contains g}"
+    | _ => [s!"{name}: raw program failed"]
+
+/-- The raw-gate census of the positive `@[no_rc]` fixtures. -/
+def rawGateCensus : List String :=
+  rawGateCensusOf "a1" a1Prog true ++ rawGateCensusOf "a2" a2Prog false ++
+    rawGateCensusOf "a2-deep" a2Prog true ++ rawGateCensusOf "listRev" listRevProg true ++
+    rawGateCensusOf "tree" treeProg true
+
+/-- Print `rawGateCensus`, one reached runtime procedure per line. -/
+def printRawGateCensus : IO Unit :=
+  for line in rawGateCensus do IO.println line
 
 -- A2 + O2 combined: `listRevProg` and `treeProg` marked `@[no_rc]` pass `DefAsserts.check`
 -- on BOTH `--rc on` and `--rc on --opt`!

@@ -47,7 +47,7 @@ theorem checkSemanticNoRcGate_eval_export_refines_reclaims {cfgSize : Nat} {rcOw
       Own.Proof.Den after v w ∧
       dropAll after [v] = some released ∧
       ∀ l, l < released.size → released.cell? l = some .dead := by
-  have hsem := (checkSemanticNoRcGate_sound hgate).2.2
+  have hsem := (checkSemanticNoRcGate_sound hgate).2
   exact checkSemanticNoRc_eval_export_refines_reclaims hsem k hf hexp hnr hd hb hh hsrc
 
 /-- **Theorem T2 bridge for `DefAsserts.check`**: whenever `DefAsserts.check` accepts a
