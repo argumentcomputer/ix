@@ -30,7 +30,9 @@ On `fixtures/corpus/strings05`, each root checked alone (as `tests-grounding pip
    the plain-RC front's view of its erasure (`rcView`, the view the object theorems name) is
    those bytes, the gate accepts the root, its reading (`foValExtRPB … .byteArray`) holds of the
    bytes' kernel term and refuses one with a wrong byte and one with a wrong length; the gate
-   refuses a root whose result is not a `String` by name (`strResIds`);
+   refuses a root whose result is not a `String` by name (`strResIds`); the gate's decision that
+   the bytes determine the `String` (`strUtf8StoredPB`) holds, and with `String.ofByteArray`'s
+   proof field rebound the gate refuses by name (`strUtf8Stored`, `strUtf8Control`);
 8. the objects themselves (`strRunControl`): `Strings.lit`, `push`, and `app` and `repr` on 0, 42
    and 123, compiled at the default level and run natively (`IxCCTests.Rt.Native`): the bytes
    read back from the object area are the UTF-8 encoding of the Lean value and the view
@@ -248,6 +250,56 @@ def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work =
       | _ => check fails false s!"{root} {args}: SrcEval does not return a value"
     check fails (lines.length == cases.length) s!"{root}: {lines.length} native lines run"
 
+/-- `env` with the second binder of the constructor stored at `key` rebound from
+`kv (bvar 0)` to `kv (bvar 1)`: a proof field that no longer speaks of the byte field. -/
+def tamperUtf8 (env : IxCC.Grounding.KEnv) (key : IxCC.Grounding.KKey) : IxCC.Grounding.KEnv :=
+  { consts := env.consts.map fun ci =>
+      if ci.name == key then
+        match ci with
+        | .ctorInfo cv np nf =>
+          match cv.type with
+          | .forallE d (.forallE (.app f _) B m2) m1 =>
+            .ctorInfo { cv with type := .forallE d (.forallE (.app f (.bvar 1)) B m2) m1 } np nf
+          | _ => ci
+        | _ => ci
+      else ci }
+
+/-- **The bytes determine the `String`** (`strUtf8StoredPB`, a conjunct of `groundOkBALStr`), on
+the kernel environment the gate reads: the decision holds of `String.ofByteArray`; with its
+second binder tampered (`tamperUtf8`) the decision fails, and on the closure and environment the
+gate reads its conjunction (`groundOkBALStr`) fails and is refused by name (`strUtf8Stored`). -/
+def strUtf8Control (fails : IO.Ref Nat) (root : String) (k : Src.KernelFront.Kernel)
+    (src : Program) (ann : Relevance.Ann) (target : IxCC.Ixon.Address) : IO Unit := do
+  let some (_, r) := src.roots.head? | check fails false s!"{root}: no root"
+  let some (_, ofBA, baTy) := strResIds? src r | check fails false s!"{root}: no String result"
+  let some sch := extSchemaOf? src baTy | check fails false s!"{root}: no ByteArray schema"
+  let κ := keyMap k.rd
+  let env := k.acc.env
+  check fails (strUtf8StoredPB env sch κ ofBA)
+    s!"{root}: strUtf8StoredPB should hold of String.ofByteArray"
+  let bad := tamperUtf8 env (κ ofBA)
+  check fails (!strUtf8StoredPB bad sch κ ofBA)
+    s!"{root}: strUtf8StoredPB should fail with the proof field rebound"
+  let some (addr, _) := src.roots.head? | check fails false s!"{root}: no root"
+  let some (str, _, _) := strResIds? src r | check fails false s!"{root}: no String result"
+  let Sl := IxCC.Grounding.slWithArraysP src
+    (closureOfExt src r (ofBA :: resultSeeds src sch .byteArray))
+  let lpsOf := lpsMap env κ
+  let Inst := IxCC.Grounding.instWithArraysP src ((IxCC.Grounding.instWalk src [r] instFuel).getD [])
+  let keyAt : Ixon.Address → Option IxCC.Grounding.KKey :=
+    fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+  let some aux := IxCC.Grounding.arrayAuxOfEnv? env keyAt | check fails false s!"{root}: no Array keys"
+  let envOk := IxCC.Grounding.selEnv src env κ Sl
+  let envBad := IxCC.Grounding.selEnv src bad κ Sl
+  check fails (groundOkBALStr src sch ann keyAt target addr r str ofBA 0 κ lpsOf Sl envOk Inst aux)
+    s!"{root}: the gate's decision should hold on the environment it reads"
+  check fails (!groundOkBALStr src sch ann keyAt target addr r str ofBA 0 κ lpsOf Sl envBad Inst aux)
+    s!"{root}: the gate's decision should fail with the proof field rebound"
+  let g := groundRefusalStr src sch ann keyAt target addr r str ofBA 0 κ lpsOf Sl envBad Inst aux
+  IO.println s!"  {root}: gate with the proof field rebound: {g}"
+  check fails (g == "strUtf8Stored")
+    s!"{root}: the gate should refuse the tampered environment at strUtf8Stored, got {g}"
+
 /-- **The run-time bytes of `Strings.lit` and `Strings.push`**, on the default route's artifact
 (`cliArtifact`): SrcEval's value of the root has the constructor form the `String`-result gate's
 reading takes (`String.ofByteArray b …`) and its byte field is the UTF-8 encoding of the Lean
@@ -270,6 +322,7 @@ def strBytesControl (fails : IO.Ref Nat) : IO Unit := do
       | .ok _ => "accept"
       | .error e => e
     check fails g.isOk s!"{root}: the String-result gate should accept, got {gErr}"
+    strUtf8Control fails root inp.kernel a.src ann target
     let scS := (Exe.Cert.checkArtifactShapeT .plainRc .plain 0
       (Shape.Codec.encode (Exe.Cert.produceShapeT a)) a).toOption
     check fails (scS.any fun sc => strResShapeB a.src sc 0)

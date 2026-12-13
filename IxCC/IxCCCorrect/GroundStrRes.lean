@@ -1,5 +1,6 @@
 import IxCCCorrect.GroundArrayExt
 import IxCCGrounding.StrRoot
+import IxCCGrounding.StrUtf8
 import IxCCCorrect.StrView
 import IxCCCorrect.ExtShape
 
@@ -10,8 +11,10 @@ Soundness of the `String`-result gate `groundCheckAStrRes` (`IxCC.Ground.StrRes`
 result is read through its byte field (`IxCC.Grounding.rootSoundStr_bytes`), the array check
 (`groundCheckArrL` and its companions, as `GroundedNatALExt`) supplying the root's relation.
 
-* `GroundedNatALStr`: the decided hypotheses; `GroundedNatALStr.same`: on literals, field 0 of
-  the root's kernel application and the kernel term of the result's byte field denote one set.
+* `GroundedNatALStr`: the decided hypotheses; `GroundedNatALStr.sameCall`: on literals, field 0 of
+  the root's kernel application and the kernel term of the result's byte field denote one set, and
+  the application is `String.ofByteArray` of that term's denotation and `pt`
+  (`IxCC.Grounding.rootSoundStr_call`, under `strUtf8StoredB`); `.same` is its first half.
 * `groundCheckAStrRes_sound`: the gate decides `GroundedNatALStr`.
 * The object theorems, one per route the default pipeline takes with a plain-RC object:
   `checkGroundReplayAStr_object_sound` (`--no-opt` without a sidecar, `Compile.check`),
@@ -46,6 +49,9 @@ universe w
 theorem strResStoredPB_eq (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey) (str ofBA : CId) :
     strResStoredPB env sch κ str ofBA = strResStoredB env sch.toGrounding κ str ofBA := rfl
 
+theorem strUtf8StoredPB_eq (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey) (ofBA : CId) :
+    strUtf8StoredPB env sch κ ofBA = strUtf8StoredB env sch.toGrounding κ ofBA := rfl
+
 theorem rootCheckStrResPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) (ann : Src.Relevance.Ann) (root : CId) (args : List FoTyExtP) (str : CId) :
     rootCheckStrResPB p env sch κ Sl ann root args str =
@@ -74,6 +80,7 @@ structure GroundedNatALStr (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf
   arrOk : arrOkCtorPB p ann Inst = true
   root : RootFactsStrRes p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root (List.replicate n .nat) str
   strStored : StrResStored (selEnv p env κ Sl) sch κ str ofBA
+  utf8 : StrUtf8Stored (selEnv p env κ Sl) sch κ ofBA
   baStored : ExtTypeStored p (selEnv p env κ Sl) sch κ (· ∈ Sl) .byteArray
   baCanon : ExtResCanon p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) .byteArray
 
@@ -81,12 +88,13 @@ section Sem
 
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
 
-/-- **Field 0 of the root on literals and the kernel term of the result's bytes denote one set**:
-whenever SrcEval returns `v` on the literals `ns`, `v`'s constructor form is
-`String.ofByteArray b …` and `eBA` is a result-side reading of `b` at `ByteArray`, field 0 of the
-kernel application of the root to the literals and `eBA` denote one set, in every model of the
-environment. -/
-theorem GroundedNatALStr.same {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+/-- **Field 0 of the root on literals and the kernel term of the result's bytes denote one set,
+and the call denotes `String.ofByteArray` of the bytes**: whenever SrcEval returns `v` on the
+literals `ns`, `v`'s constructor form is `String.ofByteArray b …` and `eBA` is a result-side
+reading of `b` at `ByteArray`, then in every model of the environment field 0 of the kernel
+application of the root to the literals and `eBA` denote one set, and whatever that application
+denotes is `String.ofByteArray` applied to a denotation of `eBA` and to `pt`. -/
+theorem GroundedNatALStr.sameCall {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
     {aux : ArrayAuxKeys} {sch : ExtSchema} {root str ofBA : CId} {ns : List Nat}
     (h : GroundedNatALStr p env κ lpsOf ann Sl Inst aux sch root ns.length str ofBA)
@@ -96,9 +104,12 @@ theorem GroundedNatALStr.same {p : Program} {κ : CId → KKey} {lpsOf : CId →
     (hcf : p.ctorForm v = .con ofBA ls ps (b :: rest))
     (hO : FoValExtR p sch κ .byteArray b eBA)
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
-    ∃ Y, Denotes M.cval env φ ρ
+    (∃ Y, Denotes M.cval env φ ρ
         (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr)))) Y ∧
-      Denotes M.cval env φ ρ eBA Y := by
+      Denotes M.cval env φ ρ eBA Y) ∧
+    ∀ Y, Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr)))
+        Y →
+      ∃ Xb, Denotes M.cval env φ ρ eBA Xb ∧ Y = app (app (M.cval (κ ofBA) φ) Xb) pt := by
   have hS := selRetype_selEnv p env κ Sl
   obtain ⟨M', hc⟩ := model_selRetype M hS
   have hden := denotes_selRetype hS M.cval φ
@@ -135,16 +146,45 @@ theorem GroundedNatALStr.same {p : Program} {κ : CId → KKey} {lpsOf : CId →
       | cons _ _ ih => exact ⟨by simp [ExtValSlotsOk], ih⟩
     exact go ns
   obtain ⟨entry, hproj, -, -⟩ := h.strStored.proj
-  have hY := Denotes.proj_table (cval := M'.cval) (env := selEnv p env κ Sl) (φ := φ) (ρ := ρ)
-    (T := κ str) (i := 0) hproj hApp'
-  have hRes' := rootSoundStr_bytes (M := M') hLN.core hfaith hN h.root h.strStored h.baStored
-    h.baCanon
-    (allPK_of_groundCheckArrL_ctor (M := M') h.check h.noCanon h.litDefs h.inst h.headRegime
-      h.arrOk)
-    ⟨h.root.ok.1, .inl h.root.ok, hroot⟩
-    (fun t ht => by rw [List.eq_of_mem_replicate ht]; trivial) hA hPS hrun hcf hO φ ρ _ hY
-  rw [hc, hden] at hY hRes'
-  exact ⟨_, hY, hRes'⟩
+  obtain ⟨entry, hproj, -, -⟩ := h.strStored.proj
+  have hAllK := allPK_of_groundCheckArrL_ctor (M := M') h.check h.noCanon h.litDefs h.inst
+    h.headRegime h.arrOk
+  have hArgC : ∀ t ∈ List.replicate ns.length FoTyExt.nat,
+      ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst) t :=
+    fun t ht => by rw [List.eq_of_mem_replicate ht]; trivial
+  refine ⟨?_, fun Y hYc => ?_⟩
+  · have hY := Denotes.proj_table (cval := M'.cval) (env := selEnv p env κ Sl) (φ := φ) (ρ := ρ)
+      (T := κ str) (i := 0) hproj hApp'
+    have hRes' := rootSoundStr_bytes (M := M') hLN.core hfaith hN h.root h.strStored h.baStored
+      h.baCanon hAllK ⟨h.root.ok.1, .inl h.root.ok, hroot⟩ hArgC hA hPS hrun hcf hO φ ρ _ hY
+    rw [hc, hden] at hY hRes'
+    exact ⟨_, hY, hRes'⟩
+  · have hYc' : Denotes M'.cval (selEnv p env κ Sl) φ ρ
+        (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr))) Y := by
+      rw [hc, hden]; exact hYc
+    obtain ⟨Xb, hXb, hYe⟩ := rootSoundStr_call (M := M') hLN.core hfaith hN h.root h.strStored
+      h.utf8 h.baStored h.baCanon hAllK ⟨h.root.ok.1, .inl h.root.ok, hroot⟩ hArgC hA hPS hrun
+      hcf hO φ ρ Y hYc'
+    rw [hc, hden] at hXb
+    rw [hc] at hYe
+    exact ⟨Xb, hXb, hYe⟩
+
+/-- **Field 0 of the root on literals and the kernel term of the result's bytes denote one set**
+(the first half of `GroundedNatALStr.sameCall`). -/
+theorem GroundedNatALStr.same {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
+    {aux : ArrayAuxKeys} {sch : ExtSchema} {root str ofBA : CId} {ns : List Nat}
+    (h : GroundedNatALStr p env κ lpsOf ann Sl Inst aux sch root ns.length str ofBA)
+    (M : Model V env) {k : Nat} {v : Value} {ls : Levels} {ps : List Slot} {b : Value}
+    {rest : List Value} {eBA : KExpr}
+    (hrun : IxCC.Src.run p k root (ns.map Value.lit) = .ok v)
+    (hcf : p.ctorForm v = .con ofBA ls ps (b :: rest))
+    (hO : FoValExtR p sch κ .byteArray b eBA)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
+    ∃ Y, Denotes M.cval env φ ρ
+        (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr)))) Y ∧
+      Denotes M.cval env φ ρ eBA Y :=
+  (h.sameCall M hrun hcf hO φ ρ).1
 
 end Sem
 
@@ -182,7 +222,7 @@ theorem groundCheckAStrRes_sound {k : Src.KernelFront.Kernel} {src : Program}
             split at h
             next hok =>
               simp only [groundOkBALStr, Bool.and_eq_true, decide_eq_true_eq] at hok
-              obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩ := hok
+              obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, hU⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩ := hok
               subst h11
               rw [rootCheckStrResPB_eq] at h1
               have hargs : (List.replicate n FoTyExtP.nat).map FoTyExtP.toGrounding =
@@ -190,18 +230,30 @@ theorem groundCheckAStrRes_sound {k : Src.KernelFront.Kernel} {src : Program}
                 simp [List.map_replicate, FoTyExtP.toGrounding]
               rw [hargs] at h1
               rw [strResStoredPB_eq] at h2
+              rw [strUtf8StoredPB_eq] at hU
               rw [extTypeStoredPB_eq] at h3
               exact ⟨sch, _, _, _, _, aux, root, str, ofBA, baTy, rfl, hids, hsch,
                 by rw [keyOf_eq]; exact h12,
                 ⟨h5, h6, h7, h8, h9, h10, rootFactsStrRes_of_check h1, strResStored_of_check h2,
-                  extTypeStored_of_check h3, extResCanon_of_check h4⟩⟩
+                  strUtf8Stored_of_check hU, extTypeStored_of_check h3, extResCanon_of_check h4⟩⟩
             next => cases h
           next => cases h
         · cases h
 
+/-- **The call is the `String` of its bytes**, in the model `M`: whatever the kernel application of
+the root to the literals `ns` denotes is `String.ofByteArray` applied to a denotation of `eBA`
+and to the proof point `pt`. -/
+def StrCallIs {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} (M : Model V env)
+    (κ : CId → KKey) (root ofBA : CId) (ns : List Nat) (eBA : KExpr) (φ : LevelParam → Nat)
+    (ρ : BVarIdx → V) : Prop :=
+  ∀ Y, Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))
+      Y →
+    ∃ Xb, Denotes M.cval env φ ρ eBA Xb ∧ Y = app (app (M.cval (κ ofBA) φ) Xb) pt
+
 /-- What the reading concludes of a SrcEval value `sv` of root `root` on the literals `ns`: in
 every model, whenever `sv`'s constructor form is `String.ofByteArray b …` and `eBA` reads `b` at
-`ByteArray`, field 0 of the root's kernel application to the literals and `eBA` denote one set. -/
+`ByteArray`, field 0 of the root's kernel application to the literals and `eBA` denote one set,
+and the application is the `String` of `eBA`'s bytes (`StrCallIs`). -/
 def StrResReads {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (src : Program)
     (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (ns : List Nat) (sv : Value) :
     Prop :=
@@ -209,10 +261,10 @@ def StrResReads {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (src : Program
     {eBA : KExpr},
     src.ctorForm sv = .con ofBA ls ps (b :: rest) →
     foValExtRPB src sch κ .byteArray b eBA = true →
-    ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ Y,
+    ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), (∃ Y,
       Denotes M.cval env φ ρ
         (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))) Y ∧
-      Denotes M.cval env φ ρ eBA Y
+      Denotes M.cval env φ ρ eBA Y) ∧ StrCallIs M κ root ofBA ns eBA φ ρ
 
 theorem GroundedNatALStr.reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
     {src : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
@@ -223,7 +275,7 @@ theorem GroundedNatALStr.reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
     StrResReads (V := V) env src sch κ root str ofBA ns sv := by
   intro M ls ps b rest eBA hcf hO φ ρ
   have hO' := foValExtR_of_RPB hO
-  exact hG.same M hsv hcf hO' φ ρ
+  exact hG.sameCall M hsv hcf hO' φ ρ
 
 /-- What `groundCheckAStrResR` decided: the `String`-result gate and the reading of the
 result's observation. -/
@@ -547,17 +599,18 @@ theorem strRes_readsT {src : Program} {sc : SrcShape.Cert} {n : Nat}
 
 /-- The byte-field reading of a `String` value `sv` and its agreement with the kernel: `sv` is
 `String.ofByteArray b …`, `b` reads at `ByteArray` as `eBA`, and in every kernel model field 0 of
-the kernel application of the root to the literals `ns` denotes what `eBA` denotes. -/
+the kernel application of the root to the literals `ns` denotes what `eBA` denotes, and the
+application itself is `String.ofByteArray` of a denotation of `eBA` (`StrCallIs`). -/
 def StrResRead {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (src : Program)
     (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (ns : List Nat) (sv : Value) :
     Prop :=
   ∃ (ls : Levels) (ps : List Slot) (b : Value) (rest : List Value) (eBA : KExpr),
     src.ctorForm sv = .con ofBA ls ps (b :: rest) ∧
     foValExtRPB src sch κ .byteArray b eBA = true ∧
-    ∀ (M : Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ Y,
+    ∀ (M : Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), (∃ Y,
       Denotes M.cval env φ ρ
         (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))) Y ∧
-      Denotes M.cval env φ ρ eBA Y
+      Denotes M.cval env φ ρ eBA Y) ∧ StrCallIs M κ root ofBA ns eBA φ ρ
 
 theorem strResRead_of_reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {src : Program}
     {sc : SrcShape.Cert} {sch : ExtSchemaP} {κ : CId → KKey} {target : Ixon.Address}
@@ -574,15 +627,16 @@ theorem strResRead_of_reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {s
 
 /-- **What a returned `String` observation reads as**: `w` is an observation `o` from which
 `kreadExt` reads, at `ByteArray`, a kernel term `eBA`; in every kernel model field 0 of the kernel
-application of the root to the literals `ns` denotes what `eBA` denotes. -/
+application of the root to the literals `ns` denotes what `eBA` denotes, and the application itself
+is `String.ofByteArray` of a denotation of `eBA` (`StrCallIs`). -/
 def StrObsRead {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (I : Lam.Erase.Input)
     (T : List Lam.CtorInfo) (src : Program) (sch : ExtSchemaP) (κ : CId → KKey)
-    (root str : CId) (ns : List Nat) (w : Option Sem.Obs) : Prop :=
+    (root str ofBA : CId) (ns : List Nat) (w : Option Sem.Obs) : Prop :=
   ∃ o eBA, w = some o ∧ kreadExt I T src sch κ .byteArray o = some eBA ∧
-    ∀ (M : Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ Y,
+    ∀ (M : Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), (∃ Y,
       Denotes M.cval env φ ρ
         (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))) Y ∧
-      Denotes M.cval env φ ρ eBA Y
+      Denotes M.cval env φ ρ eBA Y) ∧ StrCallIs M κ root ofBA ns eBA φ ρ
 
 /-- One returned value: under `strReadOkB`, the plain-RC view of SrcEval's `String` value `sv`
 with its byte-field reading (`StrResRead`) is an observation that reads back as that reading. -/
@@ -598,7 +652,8 @@ theorem strObsRead_of_parts {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {s
     (hview : Recheck.RcReplay.treeViewOf T tys 0 ((Lam.Erase.eraseVal
       (Lam.Erase.Input.ofProgram src checked) sv).bind Lam.Erase.Proof.obsV) = some w)
     (hS : StrResRead (V := V) env src sch κ root str ofBA ns sv) :
-    StrObsRead (V := V) env (Lam.Erase.Input.ofProgram src checked) T src sch κ root str ns w := by
+    StrObsRead (V := V) env (Lam.Erase.Input.ofProgram src checked) T src sch κ root str ofBA ns
+      w := by
   obtain ⟨ls, ps, b, rest, eBA, hcf, hF, hden⟩ := hS
   unfold strReadOkB at hR
   rw [hroot] at hR
@@ -624,12 +679,12 @@ theorem strObsRead_of_parts {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {s
 trap-allowing shape check `checkShapeRcT`, the `String`-result gate `checkGroundReplayAStr` and
 `strResShapeB` on the shape certificate accepted root 0 at `n` parameters. On every covered input
 `ns` of arity `n`, a value `w` the linked object returns is an observation from which `kreadExt`
-reads a kernel term at `ByteArray` that, in every kernel model, denotes what field 0 of the kernel
-application of the root to the literals `ns` denotes (`StrObsRead`); and `w` is the root's view
-of a value `sv` SrcEval returns, `sv` is `String.ofByteArray b …`, `b` has a kernel reading `eBA` at `ByteArray`,
-and in every kernel model field 0 of the kernel application of the root to the literals `ns`
-denotes what `eBA` denotes (`StrResRead`); or SrcEval traps on that input. The object is stuck at
-no clock. -/
+reads a kernel term `eBA` at `ByteArray` such that, in every kernel model, field 0 of the kernel
+application of the root to the literals `ns` denotes what `eBA` denotes and the application
+itself denotes `String.ofByteArray` of a denotation of `eBA` (`StrObsRead`, `StrCallIs`); and `w`
+is the root's view of a value `sv` SrcEval returns, `sv` is `String.ofByteArray b …`, `b` has a
+kernel reading at `ByteArray` of which the same holds (`StrResRead`); or SrcEval traps on that
+input. The object is stuck at no clock. -/
 theorem checkGroundReplayAStr_direct {V : Type w} [Ix.Kernel.SetTheory V]
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
     {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
@@ -647,7 +702,7 @@ theorem checkGroundReplayAStr_direct {V : Type w} [Ix.Kernel.SetTheory V]
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
           (StrObsRead (V := V) inp.kernel.acc.env
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
-              a.front.src sch κ root str ns w ∧
+              a.front.src sch κ root str ofBA ns w ∧
             ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
             a.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
@@ -691,7 +746,7 @@ theorem checkArtifactGroundedAStr_rcOpt_direct {V : Type w} [Ix.Kernel.SetTheory
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
           (StrObsRead (V := V) inp.kernel.acc.env
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
-              a.front.src sch κ root str ns w ∧
+              a.front.src sch κ root str ofBA ns w ∧
             ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
             a.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
@@ -736,7 +791,7 @@ theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
         (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
           (StrObsRead (V := V) inp.kernel.acc.env
               (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
-              rc.front.src sch κ root str ns w ∧
+              rc.front.src sch κ root str ofBA ns w ∧
             ∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
             rc.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
@@ -771,6 +826,9 @@ theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
 
 /-- info: 'IxCC.Correct.GroundedNatALStr.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.same
+
+/-- info: 'IxCC.Correct.GroundedNatALStr.sameCall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.sameCall
 
 /-- info: 'IxCC.Correct.groundCheckAStrRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundCheckAStrRes_sound

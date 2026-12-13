@@ -12,8 +12,9 @@ and its companions, as `groundCheckAExtRes`), with the `ByteArray` schema read f
 `String.ofByteArray`'s field 0. Its soundness is `IxCCCorrect.GroundStrRes`.
 
 * `strResIds?`: the untrusted reading of the `String` constants and of field 0's type;
-* `strResStoredPB`, `rootCheckStrResPB`: production mirrors of `IxCC.Grounding.strResStoredB`
-  and `IxCC.Grounding.rootCheckStrResB`;
+* `strResStoredPB`, `strUtf8StoredPB`, `rootCheckStrResPB`: production mirrors of
+  `IxCC.Grounding.strResStoredB`, `IxCC.Grounding.strUtf8StoredB` (the byte field determines
+  the `String`) and `IxCC.Grounding.rootCheckStrResB`;
 * `groundOkBALStr`: the decided hypotheses; `groundRefusalStr` names the first that fails;
 * `strResShapeB`: on the shape certificate, that root 0's result has a byte field with a kernel
   reading at `ByteArray` (`IxCCCorrect.GroundStrRes.strRes_readsT`), as `dataResShapeB` decides
@@ -61,6 +62,32 @@ def strResStoredPB (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey) (str ofBA
    | some ci => ci.toConstantVal.levelParams == []
    | none => false)
 
+/-- Production mirror of `IxCC.Grounding.utf8PropStoredB`. -/
+def utf8PropStoredPB (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey) (kv : KKey) : Bool :=
+  match env.find? kv with
+  | some civ =>
+    civ.toConstantVal.levelParams == [] &&
+    match civ.toConstantVal.type with
+    | .forallE d s _ => decide (d = .const (κ sch.byteArray.ind) []) && decide (s = .sort .zero)
+    | _ => false
+  | none => false
+
+/-- Production mirror of `IxCC.Grounding.strUtf8StoredB`: `String.ofByteArray`'s second field
+is a proof of a predicate on its `ByteArray` field, so the byte field determines the value. -/
+def strUtf8StoredPB (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey) (ofBA : CId) : Bool :=
+  match env.find? (κ ofBA) with
+  | some (.ctorInfo cvC np nf) =>
+    np == 0 && nf == 2 && cvC.levelParams == [] &&
+    match cvC.type with
+    | .forallE d (.forallE P _ _) _ =>
+      decide (d = .const (κ sch.byteArray.ind) []) &&
+      match P with
+      | .app (.const kv us) a => decide (us = []) && decide (a = .bvar 0) &&
+          utf8PropStoredPB env sch κ kv
+      | _ => false
+    | _ => false
+  | _ => false
+
 /-- Production mirror of `IxCC.Grounding.rootCheckStrResB`. -/
 def rootCheckStrResPB (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
     (Sl : List CId) (ann : Src.Relevance.Ann) (root : CId) (args : List FoTyExtP) (str : CId) :
@@ -86,6 +113,7 @@ def groundOkBALStr (src : Program) (sch : ExtSchemaP) (ann : Src.Relevance.Ann)
     (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
   rootCheckStrResPB src env' sch κ Sl ann root (List.replicate n .nat) str &&
   strResStoredPB env' sch κ str ofBA &&
+  strUtf8StoredPB env' sch κ ofBA &&
   extTypeStoredPB src env' sch κ Sl .byteArray &&
   extResCanonB src env' sch κ lpsOf Sl (some aux) .byteArray &&
   groundCheckArrL src env' κ lpsOf ann Sl aux &&
@@ -111,6 +139,7 @@ def groundRefusalStr (src : Program) (sch : ExtSchemaP) (ann : Src.Relevance.Ann
     [("rootCheckStrRes", fun _ => rootCheckStrResPB src env' sch κ Sl ann root
         (List.replicate n .nat) str),
      ("strResStored", fun _ => strResStoredPB env' sch κ str ofBA),
+     ("strUtf8Stored", fun _ => strUtf8StoredPB env' sch κ ofBA),
      ("byteArrayStored", fun _ => extTypeStoredPB src env' sch κ Sl .byteArray),
      ("byteArrayCanon", fun _ => extResCanonB src env' sch κ lpsOf Sl (some aux) .byteArray),
      ("checkArrL", fun _ => groundCheckArrL src env' κ lpsOf ann Sl aux),
