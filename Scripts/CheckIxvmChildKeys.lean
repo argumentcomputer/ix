@@ -1,6 +1,7 @@
 import Ix.Cert.Aggr.FixedIxvmKey
 import IxCCAiur.Compression.WireBridge.FixedChild
-import IxCCAiur.Compression.Refine.Aggr.FixedExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import Ix.Cli.FormalKeys
 
@@ -159,14 +160,163 @@ private theorem keyBytes_eq (xs : List UInt8) : keyBytes xs = WireBridge.ofBytes
 private def checkProgram (s : Source MultiStark.F) (raw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) : Bool :=
   let parsed := StarkWire.readSystem (keyBytes raw.data.toList)
-  parsed.ok == 1 && Refine.Aggr.FixedBudget.check s tbl parsed.val &&
-    Refine.Aggr.FixedPolicy.programChecks s tbl && Refine.Aggr.FixedExecution.check s tbl parsed.val
+  (parsed.ok == 1 && Refine.Aggr.FixedBudget.check s tbl parsed.val &&
+    Refine.Aggr.FixedPolicy.programChecks s tbl && Refine.Aggr.FixedExecution.check s tbl parsed.val) &&
+    Refine.Aggr.FixedShard.check s tbl parsed.val && Refine.Aggr.FixedVerifier.oodChecks s tbl parsed.val.circuits
 
 theorem checkProgram_eq (s : Source MultiStark.F) (raw : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) :
-    checkProgram s raw tbl = Refine.Aggr.FixedExecution.programChecks s raw tbl := by
-  unfold checkProgram Refine.Aggr.FixedExecution.programChecks
+    checkProgram s raw tbl = Refine.Aggr.FixedVerifier.programChecks s raw tbl := by
+  unfold checkProgram Refine.Aggr.FixedVerifier.programChecks Refine.Aggr.FixedExecution.programChecks
   rw [keyBytes_eq]
+
+private def oneCommitFast (k : Key) : Bool :=
+  match k.preprocessedCommit with
+  | some ⟨[_]⟩ => true
+  | _ => false
+
+/-- Stack-safe, parallel executable twin of `FixedTraversal.checkStaticPolicy`,
+short-circuiting on the cheap allowed-blob, entry-index, size, and key-digest
+checks before running the full fixed program and system checks. Provably equal
+to `FixedTraversal.checkStaticPolicy` for every input. -/
+private def checkStaticPolicyFast (s : Source MultiStark.F) (kb vkA : ByteArray)
+    (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA idxV : Nat)
+    (blob : List UInt8) : Bool :=
+  match decodeKey vkA, decodeKey kb with
+  | some kA, some kV =>
+      (blob.length == 80) &&
+      ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) &&
+      ((Refine.Aggr.FixedAllowed.params blob).verifyIdx == idxV) &&
+      decide (kb.size < 2 ^ 40) &&
+      decide (vkA.size < 2 ^ 40) &&
+      (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).selfVkDigest
+        (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) &&
+      (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
+        (Refine.Aggr.FixedTraversal.blake3Words kb) == 1) &&
+      oneCommitFast kA &&
+      oneCommitFast kV &&
+      Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV &&
+      Refine.Aggr.FixedRangeExecution.check s &&
+      WireBridge.FixedChild.checkKey kb &&
+      (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false) &&
+      parallelCheck vkA 18 &&
+      ((StarkWire.readSystem (keyBytes kb.data.toList)).ok == 1) &&
+      checkProgram s kb tbl
+  | _, _ => false
+
+theorem checkStaticPolicyFast_eq (s : Source MultiStark.F) (kb vkA : ByteArray)
+    (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA idxV : Nat) (blob : List UInt8) :
+    checkStaticPolicyFast s kb vkA tbl idxA idxV blob =
+      Refine.Aggr.FixedTraversal.checkStaticPolicy s kb vkA tbl idxA idxV blob := by
+  unfold checkStaticPolicyFast Refine.Aggr.FixedTraversal.checkStaticPolicy
+  cases decodeKey vkA with
+  | none => rfl
+  | some kA =>
+    cases decodeKey kb with
+    | none => rfl
+    | some kV =>
+      dsimp only
+      rw [checkProgram_eq, keyBytes_eq, parallelCheck_eq]
+      change
+        ((blob.length == 80) &&
+          ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) &&
+          ((Refine.Aggr.FixedAllowed.params blob).verifyIdx == idxV) &&
+          decide (kb.size < 2 ^ 40) &&
+          decide (vkA.size < 2 ^ 40) &&
+          (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).selfVkDigest
+            (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) &&
+          (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
+            (Refine.Aggr.FixedTraversal.blake3Words kb) == 1) &&
+          oneCommitFast kA &&
+          oneCommitFast kV &&
+          Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV &&
+          Refine.Aggr.FixedRangeExecution.check s &&
+          WireBridge.FixedChild.checkKey kb &&
+          (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false) &&
+          checkChildKey vkA 18 &&
+          ((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) &&
+          Refine.Aggr.FixedVerifier.programChecks s kb tbl) =
+        (oneCommitFast kA &&
+          oneCommitFast kV &&
+          Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV &&
+          Refine.Aggr.FixedRangeExecution.check s &&
+          Refine.Aggr.FixedVerifier.programChecks s kb tbl &&
+          WireBridge.FixedChild.checkKey kb &&
+          (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false) &&
+          ((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) &&
+          decide (kb.size < 2 ^ 40) &&
+          decide (vkA.size < 2 ^ 40) &&
+          checkChildKey vkA 18 &&
+          (blob.length == 80) &&
+          ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) &&
+          ((Refine.Aggr.FixedAllowed.params blob).verifyIdx == idxV) &&
+          (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).selfVkDigest
+            (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) &&
+          (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
+            (Refine.Aggr.FixedTraversal.blake3Words kb) == 1))
+      generalize (blob.length == 80) = b1
+      generalize ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) = b2
+      generalize ((Refine.Aggr.FixedAllowed.params blob).verifyIdx == idxV) = b3
+      generalize (decide (kb.size < 2 ^ 40)) = b4
+      generalize (decide (vkA.size < 2 ^ 40)) = b5
+      generalize (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).selfVkDigest
+        (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) = b6
+      generalize (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
+        (Refine.Aggr.FixedTraversal.blake3Words kb) == 1) = b7
+      generalize (oneCommitFast kA) = b8
+      generalize (oneCommitFast kV) = b9
+      generalize (Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV) = b10
+      generalize (Refine.Aggr.FixedRangeExecution.check s) = b11
+      generalize (WireBridge.FixedChild.checkKey kb) = b12
+      generalize (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false) = b13
+      generalize (checkChildKey vkA 18) = b14
+      generalize ((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) = b15
+      generalize (Refine.Aggr.FixedVerifier.programChecks s kb tbl) = b16
+      apply Bool.eq_iff_iff.mpr
+      simp only [Bool.and_eq_true]
+      tauto
+
+/-- info: 'checkStaticPolicyFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkStaticPolicyFast_eq
+
+private def u64LeBytes (n : Nat) : List UInt8 :=
+  (List.range 8).map fun i => UInt8.ofNat ((n >>> (8 * i)) &&& 0xFF)
+
+private def buildAllowedBlob (vmRaw aggrRaw : ByteArray) (idxV idxA : Nat) : List UInt8 :=
+  (Address.blake3 vmRaw).hash.data.toList ++ u64LeBytes idxV ++
+    (Address.blake3 aggrRaw).hash.data.toList ++ u64LeBytes idxA
+
+private def checkStaticPolicyOnKeys (vmRaw aggrRaw : ByteArray) : IO Unit := do
+  let some tbl := WireBridge.FixedChild.tableFor vmRaw | throw (IO.userError "table decoding failed")
+  let prog ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vmRaw)
+  let prepared ← IO.ofExcept (Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"])
+  let src := prepared.environment.source
+  let idxV := 0
+  let idxA := 0
+  let blob := buildAllowedBlob vmRaw aggrRaw idxV idxA
+  unless checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV blob do
+    throw (IO.userError "StaticPolicy failed on the shipped IxVM-C and aggregation-c keys")
+  -- Negative controls: swapped keys, swapped digests, wrong blob length, wrong entry indices,
+  -- mutated digest byte.
+  if checkStaticPolicyFast src aggrRaw vmRaw tbl idxA idxV blob then
+    throw (IO.userError "StaticPolicy accepted swapped IxVM-C and aggregation-c keys")
+  let swappedBlob := buildAllowedBlob aggrRaw vmRaw idxV idxA
+  if checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV swappedBlob then
+    throw (IO.userError "StaticPolicy accepted swapped digests in the allowed blob")
+  if checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV (blob.take 79) ||
+      checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV (blob ++ [0]) then
+    throw (IO.userError "StaticPolicy accepted a malformed allowed blob length")
+  if checkStaticPolicyFast src vmRaw aggrRaw tbl (idxA + 1) idxV blob ||
+      checkStaticPolicyFast src vmRaw aggrRaw tbl idxA (idxV + 1) blob then
+    throw (IO.userError "StaticPolicy accepted mismatched entry indices")
+  let mutatedBlob := match blob with
+    | b :: rest => (b ^^^ 1) :: rest
+    | [] => []
+  if checkStaticPolicyFast src vmRaw aggrRaw tbl idxA idxV mutatedBlob then
+    throw (IO.userError "StaticPolicy accepted a mutated digest byte in the allowed blob")
+  IO.println "StaticPolicy passed on shipped IxVM-C and aggregation-c keys and rejected all 5 negative controls"
+  (← IO.getStdout).flush
 
 /-- Compare both fixed function bodies and their actual parameter lists
 with the definitions used by the path proofs. The remaining shared
@@ -174,6 +324,26 @@ readers are checked on their full call closures. -/
 private def checkController (s : Source MultiStark.F) : Bool :=
   Refine.Aggr.FixedDispatch.check s && Refine.Aggr.FixedDispatch.checkLeaf s &&
     Refine.Aggr.FixedClaims.check s
+
+private def checkParent (s : Source MultiStark.F) : IO Unit := do
+  unless Refine.Aggr.FixedRangeExecution.check s do
+    throw (IO.userError "fixed parent shape, range helper or shared argument reader mismatch")
+  for name in ["MultiStark::ix_aggr", "UInt64::to_field", "Aggregation::aggr_wrap",
+      "Aggregation::aggr_pair", "Aggregation::aggr_pair_structural",
+      "Aggregation::aggr_load_preimage", "Aggregation::aggr_child_range",
+      "Aggregation::aggr_output_range", "Aggregation::aggr_range_leaf",
+      "Aggregation::aggr_range_join", "Aggregation::aggr_range_root",
+      "Aggregation::aggr_load_preamble", "Aggregation::aggr_verify_range_fixed",
+      "ProofDeserialize::read_count_at", "ProofDeserialize::read_proof",
+      "StarkVerifier::bytes8_le", "Pcs::eg3_add", "Pcs::eg3_eq", "Bytes::address_eq",
+      "Aggregation::aggr_discharge_binding", "Aggregation::aggr_cross_binding",
+      "Aggregation::aggr_catalog_join", "Aggregation::aggr_dynamic_link",
+      "Aggregation::aggr_verify_bridge_cert", "Aggregation::aggr_discharge_eval"] do
+    let rest := s.program.functions.filter (·.name != name)
+    let missing := { s with program := { s.program with functions := rest } }
+    if Refine.Aggr.FixedRangeExecution.check missing then
+      throw (IO.userError s!"fixed parent accepted a missing {name}")
+  IO.println "prepared parent passed all 19 dispatch cases and missing-function controls"
 
 /-- Check the table consumed by the fixed child model, including the ROM
 charge. Comparing lists also checks the circuit count and order. -/
@@ -191,12 +361,21 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
   let prog ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure raw)
   let prepared ← IO.ofExcept (Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"])
   let src := prepared.environment.source
+  checkParent src
   unless raw.size < 2 ^ 40 && tbl.digestWords.size == 8 do
     throw (IO.userError "invalid fixed key length or digest width")
   let expected := Refine.Aggr.FixedBatch.tableDigest tbl
   unless checkProgram src raw tbl do
-    throw (IO.userError "fixed controller, batch, key, budget, transcript or shard loop check failed")
+    throw (IO.userError "fixed controller, batch, key, budget, transcript or shard verification check failed")
   let system := (StarkWire.readSystem (keyBytes raw.data.toList)).val
+  let .cons c tail := system.circuits | throw (IO.userError "missing circuits")
+  let alteredParams := { system.params with numQueries := system.params.numQueries + 1 }
+  if Refine.Aggr.FixedShardPath.constants src { system with params := alteredParams } ||
+      Refine.Aggr.FixedActive.check src tbl
+        (.cons { c with prepHeight := c.prepHeight + 1 } tail) system.prepIndices ||
+      Refine.Aggr.FixedSplit.check src tbl (.cons { c with mainWidth := c.mainWidth + 1 } tail) ||
+      Refine.Aggr.FixedNode.checkCircuits src tbl (.cons { c with nodeCount := c.nodeCount + 1 } tail) then
+    throw (IO.userError "fixed shard checks accepted altered parameters or circuit metadata")
   let .cons word rest := system.transcriptLimbs | throw (IO.userError "missing transcript limbs")
   let alteredWord := { word with b0 := (word.b0 + 1) % 256 }
   if Refine.Aggr.FixedLimbs.check src (.cons alteredWord rest) ||
@@ -214,6 +393,14 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     let missing := { src with program := { src.program with functions := rest } }
     if Refine.Aggr.FixedExecution.check missing tbl system then
       throw (IO.userError s!"fixed program accepted a missing {name}")
+  for name in ["verify_shard_fixed", "select_active_fixed", "split_shard_pins_fixed",
+      "ood_loop_fixed", "ood_composition_fixed", "logup_steps_fold_fixed",
+      "logup_fingerprint_fixed", "fold_roots_fixed", "eval_at_fixed"] do
+    let rest := src.program.functions.filter (·.name != ("FixedIxvmKey::" ++ name))
+    let missing := { src with program := { src.program with functions := rest } }
+    if Refine.Aggr.FixedShard.check missing tbl system &&
+        Refine.Aggr.FixedVerifier.oodChecks missing tbl system.circuits then
+      throw (IO.userError s!"fixed shard accepted a missing {name}")
   -- Check that the comparisons use the populated tables and count. The
   -- control changes the data while retaining the original prepared source.
   let some row := tbl.circuits[0]? | throw (IO.userError "no circuits")
@@ -258,7 +445,7 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
     let rest := src.program.functions.filter (·.name != helper)
     if checkController { src with program := { src.program with functions := rest } } then
       throw (IO.userError s!"controller check accepted a missing {helper}")
-  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget, transcript and shard loop checks"
+  IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget, transcript and shard checks including out-of-domain evaluations"
   (← IO.getStdout).flush
 
 def main (args : List String) : IO Unit := do
@@ -281,3 +468,7 @@ def main (args : List String) : IO Unit := do
       checkKnownMismatch raw
     unless parallelCheck raw width do throw (IO.userError s!"{name} failed checkChildKey")
     IO.println s!"{name} child verifier key conditions passed at width {width}"
+  if fixed then
+    match keys with
+    | [(_, vmRaw, _), (_, aggrRaw, _)] => checkStaticPolicyOnKeys vmRaw aggrRaw
+    | _ => pure ()

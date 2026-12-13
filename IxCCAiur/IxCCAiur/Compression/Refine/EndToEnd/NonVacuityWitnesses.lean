@@ -1,5 +1,13 @@
+import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
+import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
+import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
-import IxCCAiur.Compression.Refine.Aggr.FixedExecution
+import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
@@ -989,6 +997,229 @@ theorem nonempty_fixed_child_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_fixed_child_controls
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 1600000 in
+/-- Negative controls for the prepared shard. Missing helpers and a
+self-referential node fail their checks. The ordered node slice passes. -/
+theorem nonempty_fixed_shard_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F) tbl C I,
+        s.program.sourceFunction? "FixedIxvmKey::select_active_fixed" = none →
+        Refine.Aggr.FixedActive.check s tbl C I ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C,
+        s.program.sourceFunction? "FixedIxvmKey::split_shard_pins_fixed" = none →
+        Refine.Aggr.FixedSplit.check s tbl C ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::verify_shard_fixed" = none →
+        Refine.Aggr.FixedShard.check s tbl sys ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::eval_at_fixed" = none →
+        Refine.Aggr.FixedEval.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::fold_roots_fixed" = none →
+        Refine.Aggr.FixedRoots.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::logup_fingerprint_fixed" = none →
+        Refine.Aggr.FixedFingerprint.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::logup_steps_fold_fixed" = none →
+        Refine.Aggr.FixedLogup.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::ood_composition_fixed" = none →
+        Refine.Aggr.FixedComp.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::ood_loop_fixed" = none →
+        Refine.Aggr.FixedOodLoop.check s ≠ true) ∧
+      Refine.Aggr.FixedNode.checkNodes (sampleTable 0 4) 2 (.cons (.neg 0) .nil) = false ∧
+      Refine.Aggr.FixedNode.checkNodes (sampleTable 0 4) 0
+        (.cons (.const 16) (.cons (.const 4) (.cons (.neg 0) .nil))) = true ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C,
+        Refine.Aggr.FixedMeta.check s tbl C = true →
+        Refine.Aggr.FixedNode.checkCircuits s tbl C = true) ∧
+      (∀ (s : Source _root_.MultiStark.F) kb tbl,
+        Refine.Aggr.FixedVerifier.programChecks s kb tbl = true →
+        Refine.Aggr.FixedShard.check s tbl (WireBridge.FixedChild.sys kb) = true)) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide +kernel, by decide +kernel, ?_, ?_⟩
+  · intro s tbl C I missing checked
+    simp only [Refine.Aggr.FixedActive.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C missing checked
+    simp only [Refine.Aggr.FixedSplit.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedShard.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedEval.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedRoots.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedFingerprint.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedLogup.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedComp.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedOodLoop.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C ok
+    exact (Bool.and_eq_true_iff.mp ok).1
+  · intro s kb tbl ok
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_shard_controls
+
+/-- Check that entry, pair, binding and range controllers reject missing
+functions. Decode distinct little-endian indices in an 80-byte identity
+and distinguish an empty trace from a malformed field draw. -/
+theorem nonempty_fixed_parent_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "MultiStark::ix_aggr" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_pair" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_discharge_binding" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_child_range" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (let blob : List UInt8 := List.replicate 32 0 ++ [7, 1] ++ List.replicate 38 0 ++
+        [11, 2] ++ List.replicate 6 0
+       blob.length = 80 ∧ (Refine.Aggr.FixedAllowed.params blob).verifyIdx = 263 ∧
+         (Refine.Aggr.FixedAllowed.params blob).aggrIdx = 523) ∧
+      Refine.Aggr.FixedSamples.check [] = true ∧
+      Refine.Aggr.FixedSamples.check [⟨"Transcript::ch_sample_field", [], []⟩] = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ⟨rfl, rfl, rfl⟩, rfl, rfl⟩
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.1
+    simp only [Refine.Aggr.FixedEntry.check, Bool.and_eq_true] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.1
+    simp only [Refine.Aggr.FixedPair.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.2.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.2.1
+    simp only [Refine.Aggr.FixedBinding.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.2.2
+    simp only [Refine.Aggr.FixedRangeEntry.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_parent_controls
+
+/-- Reject a missing fixed verifier and incomplete range inputs. Even
+an empty list of shard proofs needs the eight-byte count. -/
+theorem nonempty_fixed_range_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_verify_range_fixed" = none →
+        Refine.Aggr.FixedRangeExecution.check s ≠ true) ∧
+      (∀ kb tbl ap ad out, ¬ Refine.Aggr.FixedRangeTree.Linked kb tbl ap ad out []) ∧
+      (∀ cs : List (Aiur.Generic.SourceSemantics.Call _root_.MultiStark.F),
+        cs.length ≤ Refine.callBound → Refine.Aggr.FixedVerifiedNode.frequent cs = []) ∧
+      Refine.Range.readPreambleLax 1 .nil = none ∧
+      StarkWire.byteListLen (Refine.Aggr.FixedRangeLeaf.proofBytes .nil) = 8) := by
+  refine ⟨?_, ?_, fun _ h => Refine.Aggr.FixedVerifiedNode.frequent_nil h, rfl, rfl⟩
+  · intro s missing checked
+    have leaf := (Bool.and_eq_true_iff.mp checked).2
+    have interval := (Bool.and_eq_true_iff.mp leaf).2
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match (Bool.and_eq_true_iff.mp interval).1
+    rw [missing] at present
+    contradiction
+  · intro kb tbl ap ad out linked
+    cases linked
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_range_controls
+
+/-- Controls for the 19-shape fixed traversal, child bridge, dynamic link
+isolation, adaptive bounds, `checkLinked`-driven E2E routes, and QROM
+single-outer barriers. -/
+theorem nonempty_wave4_fixed_traversal_and_stream_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F) (kb vkA : ByteArray)
+         (tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA : Nat)
+         (read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA)
+         (blob : List UInt8) (n : Ix.Cert.Aggr.Recursion.ByteNode)
+         (od : StarkWire.Digest32Words),
+        ¬ Refine.Aggr.FixedTraversal.TreeClosed (kb := kb) read vkA blob 0 n od) ∧
+      (∀ (j : Refine.Range.JoinNode) (l r : StarkWire.ByteList),
+        Refine.Range.rangeHi (AggregatePure.aggrParseRange j.leftBytes) ≠
+          Refine.Range.rangeLo (AggregatePure.aggrParseRange j.rightBytes) →
+        ¬ Refine.Range.JoinOk j l r) ∧
+      (∃ l r o : List UInt8,
+        Refine.Aggr.FixedDynamicBridge.PairContextBaseAgreed l r o ∧
+        (Refine.Aggr.FixedPair.context l).ctx.axioms ≠
+          (Refine.Aggr.FixedPair.context o).ctx.axioms)) := by
+  let _ := @Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain
+  let _ := @Refine.Aggr.FixedChildBridge.not_accepts_of_oracle_root_mismatch
+  let _ := @Refine.Aggr.FixedTraversal.checkStaticPolicy_spec
+  let _ := @Refine.Aggr.FixedTraversal.extract_tree
+  let _ := @Refine.Aggr.FixedDynamicBridge.dynamicLink_isolate_of_policy
+  let _ := @Refine.Aggr.FixedDynamicBridge.externalLink_does_not_establish_statement
+  let _ := @Refine.Aggr.FixedTraversalControls.not_treeClosed_of_rangeInterior_shape
+  let _ := @Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_isVmNode
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed.{0}
+  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned
+  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_concrete.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier
+  obtain ⟨l, r, o, hagree, hax, _, _⟩ :=
+    Refine.Aggr.FixedDynamicBridge.pairContextBase_does_not_determine_body
+  exact ⟨⟨fun _ _ _ _ _ read blob n od => Refine.Aggr.FixedTraversal.not_treeClosed_zero read _ blob n od,
+    fun j l r hne => Refine.Aggr.FixedTraversalControls.not_joinOk_of_nonAdjacent hne,
+    ⟨l, r, o, hagree, hax⟩⟩⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_wave4_fixed_traversal_and_stream_controls
 
 end FixedControls
 

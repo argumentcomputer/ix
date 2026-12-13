@@ -578,7 +578,7 @@ Mathlib-based soundness proofs at acceptable cost, is cleared for the PCS
 theorem.
 
 What followed G4:
-- The real `E_thm` (`Ix.Cert.MultiStark.OuterCompiledSound.verifyEp1BalancedCompiled_sound_bits_124`),
+- The real `E_thm` (`Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedCompiled_sound_bits_124`),
   composing `OuterCompiled.verifyEp1BalancedCompiled_eq` with CertiFRI's 124-bit
   single-proof soundness theorem.
 - End-to-end byte-root composition (`endToEnd_bytes_of_verifySoundStdin`,

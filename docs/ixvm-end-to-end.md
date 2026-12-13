@@ -154,7 +154,7 @@ Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a ker
   covers hand-written `IxVM` batch proofs only. For Endpoint 1 outer STARK compression
   (`OuterCompact.outerAcceptsStrict`, `OuterSound`, `OuterZkSound`, `OuterTiling2Sound`) and
   the compiled `IxVM` / 4-stage Frontend multi-hop end-to-end stacks (`CompiledIxVMClosureManifest`,
-  342 roots across `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`,
+  466 roots across `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`,
   `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`,
   `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, and
   `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8`), see

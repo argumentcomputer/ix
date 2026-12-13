@@ -199,11 +199,130 @@ recovers all three Fiat–Shamir challenges and the 56-byte shard input.
 
 **Shard loop.** [The loop proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardLoop.lean)
 follows the observed shard calls at consecutive indices and accumulates
-their results. [`FixedExecution.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedExecution.lean)
-combines these steps. Weak pinned verification still requires
-`SampleBound 64` on the batch trace, the individual `verify_shard_fixed`
-refinement for the observed calls and a serialized proof size below
-`2^40` bytes. The parent must supply every required dispatch and range check.
+their results. The [input bounds](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShardInputs.lean)
+use the observed transcript and pin checks on that same batch.
+[Active selection](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedActive.lean)
+associates each selected ID with its decoded circuit.
+[Pin splitting](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSplit.lean)
+uses the corresponding main and preprocessed widths.
+
+**Individual shards.** [The shard proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShard.lean)
+checks the populated parameters, binds the header to the proof and
+uses the shared transcript and polynomial commitment verifier. In the
+[out-of-domain loop](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedOodLoop.lean),
+each circuit's offsets select its own nodes, roots and lookups.
+[A global lookup can succeed outside that circuit](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedNode.lean).
+The proof checks the starting indices against the local count and
+requires recursive operands to refer to earlier nodes. This lets the
+[composition proof](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedComp.lean)
+use the same expressions as the decoded verifier.
+
+**Fixed leaf result.** [`FixedVerifier.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedLeafExecution.lean)
+derives the fixed child check and weak pinned verification from an observed
+kind-0 dispatch under the program, key and trace checks, including
+`SampleBound 64` on the batch trace and a canonical proof below `2^40`
+bytes. The returned digest occurs in the decoded claim and pinned preamble.
+With the imported key check, `FixedVerifier.gates` supplies the weak family
+gate. The strong gate still requires the quotient-domain check or a
+sufficient degree bound on that proof.
+
+**Observed parent.** [`FixedParent.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedShapes.lean)
+starts with a trace of the prepared `ix_aggr` program. It recovers the
+80-byte allowed identity, both key digests, both canonical entry indices
+and the actual controller selected by the shape byte. Its result depends
+on the controller.
+
+| Shape | What the trace establishes |
+|---|---|
+| 0–1 | The wrap child returns the parent output digest. |
+| 2–9 | Two children return the digests of the parsed preimages. Their context bases agree with the output context base. |
+| 10–12 | A range leaf runs the fixed interval verifier. A join checks two recursive children and a root checks one. The range proofs record the preamble, boundary, residual and policy calls made in each branch. |
+| 13–16, 18 | The binding, catalog and evaluation paths recover both children and the hashed preimages in the selected slots. |
+| 17 | The dynamic path records the external verifier call and the parsed bridge choice. A requested bridge supplies a child in slot one. |
+
+For whole-batch children, [`FixedParent.child`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParent.lean)
+binds the public claim to the digest used by the parent. Weak pinned
+verification still needs the recovered bytes to fit and, for recursion,
+the recovered key to pass the width-18 check. The dynamic link's external
+verifier remains a separate obligation.
+
+**From a verified node.** [`FixedVerifiedNode.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedVerifiedNode.lean)
+starts from the two-key verifier's accepted aggregate node, its `Good`
+condition, batch policy, public row and the compiled entry link. It
+recovers the two public digests and the actual source call trace.
+The compiler's memo table has at most `2^39` entries. For each function
+used in the field-argument bound, either its trace has at most that many
+calls or the certificate must show that the compiler retained it. The
+latter check is empty for any trace of at most `2^39` calls. The sampling
+replay check applies to this same trace.
+
+**Fixed range trees.** [`FixedRangeExecution.extract`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRangeExecution.lean)
+also checks the shared readers and interval verifier. For shape 10 it
+recovers the preamble and the two endpoints. The leaf can recover its
+ordered shard proofs once it has the root's transcript inputs and a
+bound on the upper endpoint. Shape 11 binds both recursive digests to
+the adjacent ranges and checks the sum of their residuals. Shape 12
+binds one recursive digest to the whole batch, checks the fixed table
+charges, balances the messages and compares the sole ten-word claim
+with the public output.
+
+[`FixedRangeTree.result`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedRangeTree.lean)
+takes that root and a finite tree of linked leaf and join observations.
+It derives interval order from the leaves, then propagates the root's
+65,536-header bound down the tree. Either two different byte strings
+among these statements, keys and preambles hash to the same digest, or
+the concatenated proofs give the whole-batch child result. The latter
+still requires the encoded proof to fit below `2^40` bytes for weak
+pinned acceptance. Recovering the linked executions from one accepted
+outer proof and bounding the collision event remain open.
+
+**Sampling.** [`FixedParent.of_replay`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedParentRisk.lean)
+and `FixedRangeExecution.of_replay` use a replay check on the recorded
+challenger streams. A failed semantic bound exposes at least 64 rejected words. For a byte oracle with query
+bound `Q`, `FixedParent.covered_miss_le` and
+`FixedRangeExecution.covered_miss_le` bound the joint event of a
+covered local execution and missing controller evidence by `Q² / 2^257`.
+[Coverage](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedSamplesRisk.lean)
+requires at most 448 buffered output bytes and matching logged BLAKE3
+responses for represented field draws with empty output. Establishing
+coverage for deployed executions remains open. The estimate applies to
+local extraction and leaves the recursive knowledge problem open.
+
+**19-shape fixed traversal, child bridge and adaptive bounds.**
+[`FixedChildBridge`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedChildBridge.lean)
+upgrades `verifyBatchBytesPinnedWeak` to `verifyBatchBytesPinned` under either
+`batchQuotientDomainOk` or `batchLogDegLeB 23` for both aggregation and IxVM keys,
+connects `FixedParent.Child` to `RecursiveChildGates` / `LeafChildGates` with an
+explicit two-element BLAKE3 key-collision alternative, and proves the ROM obstruction
+`not_accepts_of_oracle_root_mismatch` isolating why concrete in-circuit child
+acceptance cannot deterministically supply `Accepts (twoKeyVerifier ...) l c` when
+the oracle log fixes a different preprocessed commitment for `TA`.
+[`FixedTraversal`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversal.lean)
+defines `StaticPolicy` (with executable `checkStaticPolicy`), the well-founded
+depth-indexed 19-shape traversal (`RangeClosed`, `TreeClosed`), bottom-up range
+composition (`extract_range`, `rangeRoot_collapse`), and `extract_tree` covering
+shapes `0–18` (including Shapes `10–12` range trees and Shape `17` dynamic links).
+[`FixedDynamicBridge`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedDynamicBridge.lean)
+isolates Shape-17 external verifier calls and bridge upgrades (`externalLink_does_not_establish_statement`)
+and pair-context agreement (`pairContextBase_does_not_determine_body`), while
+[`FixedTraversalControls`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversalControls.lean)
+refutes bare range shapes, non-range nodes inside range subtrees, non-adjacent or
+inverted ranges, swapped child slots, claim-width mismatches, missing children,
+and depth exhaustion.
+[`CompiledIxVMFixedAggrE2E`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFixedAggrE2E.lean)
+and [`StreamDriverFixedE2E`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamDriverFixedE2E.lean)
+connect `FixedVerifiedNode.extract` and `FixedTraversal.extract_tree` to compiled
+IxVM `VSet.{u}` leaves (including `checkLinked`-driven routes with zero
+`CertifiedBindings23Cert` / `hBound` assumptions) and bound adaptive multi-node
+covered sampling failures (`Q² / 2^257`) and covered BLAKE3 collisions
+(`Q(Q - 1) / 2^257`) without independence assumptions.
+[`CompiledIxVMRecursiveBounds`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMRecursiveBounds.lean)
+adds quantitative 1-hop (`63.5b` concrete / `61.0b` full-cap) and 8-hop (`62.5b`
+concrete / `60.0b` full-cap) single-outer QROM bounds via `Machine.minimum_cover`,
+the exact `m = 1` vs `m ≥ 2` dichotomy, and explicit counterexamples
+(`classical_blake3_mirror_not_sufficient_for_childKnowledge`,
+`conflict_m_bucket_tight_barrier`) isolating the remaining byte-level QROM and
+quantum child-knowledge boundaries.
 
 To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
 build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
@@ -212,7 +331,7 @@ artifacts in `$vm` and `$fixed`, run from the repository root
 
 ```bash
 keys=$(mktemp -d)
-lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedExecution \
+lake -d IxCCAiur build IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution \
   IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
 lake env .lake/build/bin/formal-keys --export "$keys" --ixvm-c "$vm" --aggr-c "$fixed"
 lib=.lake/packages/Blake3/.lake/build/lib
@@ -224,7 +343,7 @@ lake -d IxCCAiur env lean --load-dynlib="$lib/libBlake3_Blake3.so" \
 The diagnostic compares both key digests with the embedded pins before
 evaluating the key checks at widths 10 and 18. With `--fixed` it checks
 the fixed IxVM-C key, prepares the fixed program and checks the generic
-aggregation key. It checks the controller and batch function bodies and
+aggregation key. It checks the entry and shape functions, controller and batch function bodies and
 parameters, the populated digest constants, circuit and lookup tables,
 IDs, nodes, transcript words, optional commitment, pin widths, system
 reader, budget metadata and shared helpers. `checkProgram_eq`
@@ -232,7 +351,8 @@ proves that converting the key bytes with a tail-recursive fold preserves
 the program check. Negative controls substitute the generic dispatch, remove
 selected helpers, change a digest word, add the field modulus to another
 word, change the circuit count and table rows, alter or drop a transcript
-word and change the commitment.
+word, change the commitment and alter the query count, preprocessing
+height, main width and node count.
 This diagnostic does not run an accepted proof.
 For generic keys the diagnostic checks circuit weights in parallel.
 The Lean theorem `parallelCheck_eq` proves equivalence to `checkChildKey`
@@ -1001,7 +1121,7 @@ completes direct end-to-end source refinement of all three `MultiStark.StarkShri
 `Refine.Lenient.verifyMultiStarkProofPureF` / `CompressWrapPure.verifyRootBytes` (both lenient and
 strict fuel-64) in `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean`,
 and composes them with the production handwritten aggregators (`MultiStark.aggregateProgram` and
-`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 342-root
+`MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure`) in the 398-root
 `CompiledIxVMClosureManifest`.
 
 Further gaps:

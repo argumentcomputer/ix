@@ -78,11 +78,24 @@ def check (s : Source F) : Bool :=
   sharedCalls s MultiStarkSource.Aggregate.source
     ("Transcript::pinned_fiat_shamir" :: reachable ["Transcript::pinned_fiat_shamir"])
 
+/-- The challenge computation depends on the preamble alone. Its
+bounds come from the root policy and the unique public claim. -/
+structure PreambleFacts (B : BatchProof) : Prop where
+  headers : ProofDes.ShardHeaderListWf ProofDes.countBound B.headers
+  cap : shardHeaderListLen B.headers ≤ 65536
+  pairs : assertClosurePairs B.messages u64Zero u64Zero 0 = 1
+  one : ∃ c, CompressWrapPure.batchClaims B.headers = .cons c .nil ∧ u64ListLen c = 10
+
+theorem of_read (r : FixedBatch.ReadFacts cb B) : PreambleFacts B := by
+  obtain ⟨c, one, width⟩ := r.one
+  exact ⟨r.batch.1, r.cap, r.pairs, c,
+    ((CompressWrapSpec.assertSameClaims_eq_one_iff _ _).mp r.same).trans one, width⟩
+
 /-- The observed weighted row test fixes the length of each header's
 activation list. The claim width follows from the public output. -/
-theorem inputs (valid : checkKey kb = true) (table : tableFor kb = some tbl)
+theorem preambleInputs (valid : checkKey kb = true) (table : tableFor kb = some tbl)
     (hk : (readSystem (ofBytes kb.data.toList)).ok = 1)
-    (r : FixedBatch.ReadFacts cb B) (facts : FixedBatch.TableFacts tbl B) :
+    (r : PreambleFacts B) (facts : FixedBatch.TableFacts tbl B) :
     (∀ hd ∈ headersL B.headers, StarkVerifier.HeaderOk hd) ∧ MessagesOk B.messages ∧
     Refine.Transcript.BatchInputOk (sys kb).transcriptLimbs
       (optCommitCap (sys kb).prepCommit) B.headers B.messages := by
@@ -98,25 +111,25 @@ theorem inputs (valid : checkKey kb = true) (table : tableFor kb = some tbl)
     exact ⟨by omega, by omega⟩
   have claims : ClaimsTotalOk (CompressWrapPure.batchClaims B.headers) (2 ^ 32) := by
     obtain ⟨c, one, width⟩ := r.one
-    rw [(CompressWrapSpec.assertSameClaims_eq_one_iff _ _).mp r.same, one]
+    rw [one]
     rw [ProofDes.u64ListLen_eq] at width
     simp [ClaimsTotalOk, U64ListList.toL, width]
   have pairs := closurePairsBoundsLeaf_closed (ne_of_eq_of_ne r.pairs (by decide))
   refine ⟨?_, ⟨by omega, fun m hm => by have := pairs.2 m hm; omega⟩, ?_⟩
   · intro hd hm
-    exact ⟨lt_trans (size hd hm).2 (by decide), (r.batch.1.2 hd hm).2.2.1.2,
+    exact ⟨lt_trans (size hd hm).2 (by decide), (r.headers.2 hd hm).2.2.1.2,
       (header_claimsOk_of_batch claims).1 hd hm⟩
   · refine batchInputOk_of_bounds (S := sys kb) hTlLen hCapLen
       (by rw [← StarkVerifier.shardHeaderListLen_eq]; exact r.cap) (fun hd hm => ?_) claims pairs
-    obtain ⟨d, hdEq, _⟩ := (r.batch.1.2 hd hm).2.1
+    obtain ⟨d, hdEq, _⟩ := (r.headers.2 hd hm).2.1
     exact ⟨(size hd hm).1, (size hd hm).2, by rw [hdEq]; rfl⟩
 
 /-- Recover all three challenges and the 56-byte input of the shard loop
 from the pinned transcript on the observed batch. -/
-theorem transcript (ok : check s = true) (valid : checkKey kb = true)
+theorem preamble (ok : check s = true) (valid : checkKey kb = true)
     (table : tableFor kb = some tbl) (hk : (readSystem (ofBytes kb.data.toList)).ok = 1)
     (pin : (sys kb).params.pinning = 1)
-    (r : FixedBatch.ReadFacts cb B) (facts : FixedBatch.TableFacts tbl B)
+    (r : PreambleFacts B) (facts : FixedBatch.TableFacts tbl B)
     (literal : s.world.constant "FixedIxvmKey::TLIMBS" (Generic.Ty.subst [] .field) =
       .ok (.literal ((sys kb).transcriptLimbs.toL.length : F)))
     (pins : ∀ {h t hv nv calls}, RepHeaders h B.headers hv → RepRound h B.pinned nv →
@@ -144,7 +157,7 @@ theorem transcript (ok : check s = true) (valid : checkKey kb = true)
   have pn := repRound_iff_rep.2 hn
   have good := pins ph pn shape
   have len : (headersL B.headers).length ≤ 65536 := by rw [← StarkVerifier.shardHeaderListLen_eq]; exact r.cap
-  obtain ⟨headers, messages, data⟩ := inputs valid table hk r facts
+  obtain ⟨headers, messages, data⟩ := preambleInputs valid table hk r facts
   have hSok : SysOk (sys kb) := (readSystem_extra_ok hk).1
   have hPinInp := (pinsInputOk_of_pinsOk hSok len good).1
   have x := (shape.heap_extends.trans tl.heap_extends).trans prep.heap_extends
@@ -164,6 +177,48 @@ theorem transcript (ok : check s = true) (valid : checkKey kb = true)
         B.headers B.messages B.pinned := by simp [batchChallengesF, pin, good]
   rw [ch]
   exact ⟨accepted, size, hz, hl, hf, hi⟩
+
+/-- The observed weighted row test fixes the length of each header's
+activation list. The claim width follows from the public output. -/
+theorem inputs (valid : checkKey kb = true) (table : tableFor kb = some tbl)
+    (hk : (readSystem (ofBytes kb.data.toList)).ok = 1)
+    (r : FixedBatch.ReadFacts cb B) (facts : FixedBatch.TableFacts tbl B) :
+    (∀ hd ∈ headersL B.headers, StarkVerifier.HeaderOk hd) ∧ MessagesOk B.messages ∧
+    Refine.Transcript.BatchInputOk (sys kb).transcriptLimbs
+      (optCommitCap (sys kb).prepCommit) B.headers B.messages :=
+  preambleInputs valid table hk (of_read r) facts
+
+/-- Recover all three challenges and the 56-byte input of the shard loop
+from the pinned transcript on the observed batch. -/
+theorem transcript (ok : check s = true) (valid : checkKey kb = true)
+    (table : tableFor kb = some tbl) (hk : (readSystem (ofBytes kb.data.toList)).ok = 1)
+    (pin : (sys kb).params.pinning = 1)
+    (r : FixedBatch.ReadFacts cb B) (facts : FixedBatch.TableFacts tbl B)
+    (literal : s.world.constant "FixedIxvmKey::TLIMBS" (Generic.Ty.subst [] .field) =
+      .ok (.literal ((sys kb).transcriptLimbs.toL.length : F)))
+    (pins : ∀ {h t hv nv calls}, RepHeaders h B.headers hv → RepRound h B.pinned nv →
+      ObsFn s.world "FixedIxvmKey::assert_batch_pins_shape_fixed" [hv, nv] h (.field 1) t calls →
+      pinsOk (sys kb).circuits (sys kb).prepIndices B.headers B.pinned = 1)
+    (limbs : ∀ {h t v calls}, ObsFn s.world "FixedIxvmKey::fixed_tlimbs"
+      [.field 0, natV (sys kb).transcriptLimbs.toL.length] h v t calls →
+      RepU64List t (sys kb).transcriptLimbs v)
+    (cap : ∀ {h t v calls}, ObsFn s.world "FixedIxvmKey::fixed_prep_cap" [] h v t calls →
+      RepDigestList t (optCommitCap (sys kb).prepCommit) v)
+    {h t : Heap F} {hv mv nv z l f input : SourceValue F} {calls : List (Call F)}
+    (bound : FieldArgsBounded calls callBound) (sample : SampleBound 64 calls)
+    (hh : Refine.RepShardHeaderList h B.headers hv) (hm : Refine.RepBatchMessageList h B.messages mv)
+    (hn : Refine.RepOpenedRound h B.pinned nv)
+    (ob : ObsFn s.world "FixedIxvmKey::batch_challenges_fixed" [hv, mv, nv] h
+      (.tuple [z, l, f, input]) t calls) :
+    (challenge (sys kb) B).ok = 1 ∧ byteListLen (challenge (sys kb) B).input = 56 ∧
+    StarkVerifier.RepExt t (challenge (sys kb) B).z0 z ∧
+    StarkVerifier.RepExt t (challenge (sys kb) B).lch l ∧
+    StarkVerifier.RepExt t (challenge (sys kb) B).fch f ∧ RepBytes t (challenge (sys kb) B).input input :=
+  preamble ok valid table hk pin (of_read r) facts literal pins limbs cap bound sample hh hm hn ob
+
+/-- info: 'Refine.Aggr.FixedChallenge.preamble' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms preamble
 
 /-- info: 'Refine.Aggr.FixedChallenge.transcript' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
