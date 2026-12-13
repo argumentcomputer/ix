@@ -182,7 +182,7 @@ private def mkEqnThm (natId eqId fId : CId) (rhs : Term) (tag : UInt8 := 200) : 
       (Term.app (Term.app (.const eqId [.succ .zero]) natTy .strict .type) lhs .strict .rel)
       rhs .strict .rel
   let thmTy := Term.pi (b) natTy eqApp
-  { ref := .member (Ixon.Address.replicate tag) 0, addr := Ixon.Address.replicate tag, decl := .defn .thm .safe 0 thmTy (.natLit 0) }
+  { ref := .member (Ixon.Address.replicate tag) 0, addr := Ixon.Address.replicate tag, decl := Decl.thmOfTerm .safe 0 thmTy (.natLit 0) }
 
 private def addEntry (p : Program) (e : ConstEntry) : Program × CId :=
   let cid := p.size
@@ -256,9 +256,9 @@ def partKernelFront (a : Assert) : IO Unit := do
   | some (subj, thm) =>
     -- Negative 1: tamper the `.eqn` theorem's type in `pWithTbl`
     let some entry := pWithTbl.entry? thm | expect a false "FE-2: thm entry missing"
-    let badDecl := match entry.decl with
-      | .defn k s lv _ v => .defn k s lv (.sort .zero) v
-      | d => d
+    let .thm ts tlv tty tv := entry.decl
+      | expect a false "FE-2: the .eqn justification is not stored as a theorem"
+    let badDecl : Decl := .thm ts tlv (.sort .zero) tv
     let pBadThm : Program :=
       { pWithTbl with consts := pWithTbl.consts.insert thm { entry with decl := badDecl } }
     expect a (!(Src.KernelFront.checkReachedTypes rd pBadThm cert.relevance).isOk)
@@ -269,9 +269,7 @@ def partKernelFront (a : Assert) : IO Unit := do
     expect a (!(Src.KernelFront.checkReachedTypes rd pByStmt cert.relevance).isOk)
       "FE-2: byStatement .eqn theorem rejected by checkReachedTypes"
     -- Negative 3: tamper the `.eqn` theorem into a non-theorem definition
-    let badKindDecl := match entry.decl with
-      | .defn _ s lv ty v => .defn .defn s lv ty v
-      | d => d
+    let badKindDecl : Decl := .defn .defn ts tlv tty tv.expand
     let pNotThm : Program :=
       { pWithTbl with consts := pWithTbl.consts.insert thm { entry with decl := badKindDecl } }
     expect a (!(Src.KernelFront.checkReachedTypes rd pNotThm cert.relevance).isOk)
@@ -285,8 +283,8 @@ def partKernelFront (a : Assert) : IO Unit := do
           { pWithTbl with consts := pWithTbl.consts.insert subj { se with decl := .defn k s lv ty (.natLit 999) } }
         expect a (!(Src.KernelFront.checkReachedTypes rd pBadSubj cert.relevance).isOk)
           "FE-2: tampered .eqn subject value rejected by checkReachedTypes"
-      | _ => pure ()
-    | none => pure ()
+      | _ => expect a false "FE-2: the .eqn subject is not stored as a definition"
+    | none => expect a false "FE-2: the .eqn subject has no entry"
 
 /-! ## 5. BE-1 / BE-2 / BE-4 / BE-7: Executable shell & loaded-state hardening -/
 

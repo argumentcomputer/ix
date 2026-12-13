@@ -904,7 +904,7 @@ noncomputable def c6 : ConstEntry :=
 
 noncomputable def c7 : ConstEntry :=
   { ref := (.member a8 0), addr := a8
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } t107 (.app (.app t105 t108 .strict .rel) t82 .strict .rel))))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t107 (.letE false (.value .many) .rel t117 (.lam {} (.const 44 []) (.lam {} t115 (.app (.app t105 t118 .strict .rel) t82 .strict .rel))) (.app t133 (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t126 (.lam { propWhen := (.allZero []) } t146 (.app (.app (.app (.app (.app (.app t149 (.lam {} (.const 44 []) (.lam {} t152 (.lam {} t164 (.app (.app t105 t165 .strict .rel) t108 .strict .rel)))) .strict .rel) (.var 2) .strict .rel) (.var 1) .strict .rel) (.var 0) .strict .rel) (.lam { propWhen := (.allZero []) } (.const 50 []) (.app (.const 67 []) t177 .strict .rel)) .strict .rel) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t183 (.lam { propWhen := (.allZero []) } t164 (.lam { propWhen := (.allZero []) } t185 (.app (.app (.app (.const 68 []) t188 .strict .rel) (.app (.app (.app t193 (.app t195 (.const 30 []) .strict .rel) .strict .rel) (.var 3) .strict .rel) t206 .strict .rel) .strict .rel) (.var 0) .strict .rel))))) .strict .rel)))) .strict .rel)))))) }
 
@@ -974,7 +974,7 @@ noncomputable def c18 : ConstEntry :=
 
 noncomputable def c19 : ConstEntry :=
   { ref := (.member a21 0), addr := a21
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t532))))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t532 .strict .rel) (.letE false (.value .many) .rel t540 (.proj 39 1 (.app (.app t542 (.var 3) .strict .rel) (.const 57 []) .strict .rel)) (.app (.app (.app (.app (.const 54 [.zero]) t559 .strict .rel) t575 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t577 t559 .strict .rel) t575 .strict .rel) .strict .rel) (.app (.app (.app (.app (.app (.app t581 t235 .strict .rel) (.sort .zero) .strict .rel) t548 .strict .rel) (.app t573 (.proj 39 1 (.app (.app t542 (.var 4) .strict .rel) (.const 57 []) .strict .rel)) .strict .rel) .strict .rel) t572 .strict .rel) (.app (.app (.app t591 t238 .strict .rel) (.var 4) .strict .rel) (.const 57 []) .strict .rel) .strict .rel) .strict .rel) .strict .rel) (.app (.app (.const 52 [.zero]) t575 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t472 (.app (.app (.app (.app (.app (.app t605 (.var 3) .strict .rel) (.var 2) .strict .rel) (.var 1) .strict .rel) t613 .strict .rel) t643 .strict .rel) (.var 0) .strict .rel) .strict .rel) t558 .strict .rel) .strict .rel) (.app (.app (.app (.app (.app t783 (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t784 (.app (.app t863 (.var 9) .strict .rel) t867 .strict .rel)))))) .strict .rel) t875 .strict .rel) (.app t764 (.var 3) .strict .rel) .strict .rel) t879 .strict .rel) t881 .strict .rel) .strict .rel) .strict .rel) .strict .rel)) .strict .rel)))))) }
 
@@ -1001,13 +1001,13 @@ noncomputable def c23 : ConstEntry :=
 
 noncomputable def c24 : ConstEntry :=
   { ref := (.member a27 0), addr := a27
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t921))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t921 .strict .rel) (.letE false (.value .many) .rel t64 (.proj 39 1 (.app t926 (.const 4 []) .strict .rel)) t1217) .strict .rel)))) }
 
 noncomputable def c25 : ConstEntry :=
   { ref := (.member a28 0), addr := a28
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } t107 (.app (.app t251 (.app t370 (.var 1) .strict .rel) .strict .rel) (.const 146 []) .strict .rel))))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t107 (.letE false (.value .many) .rel t117 (.lam {} (.const 44 []) (.lam {} t115 (.app (.app t251 (.app (.app (.const 100 []) (.var 4) .strict .rel) (.var 1) .strict .rel) .strict .rel) (.const 146 []) .strict .rel))) (.app t133 (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t126 (.lam { propWhen := (.allZero []) } t146 (.app (.app (.app (.app (.app (.app t149 (.lam {} (.const 44 []) (.lam {} t152 (.lam {} t164 (.app (.app t251 (.app (.app (.const 100 []) (.var 9) .strict .rel) (.var 2) .strict .rel) .strict .rel) (.const 146 []) .strict .rel)))) .strict .rel) (.var 2) .strict .rel) (.var 1) .strict .rel) (.var 0) .strict .rel) (.lam { propWhen := (.allZero []) } (.const 50 []) (.app (.const 69 []) (.var 7) .strict .rel)) .strict .rel) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t183 (.lam { propWhen := (.allZero []) } t164 (.lam { propWhen := (.allZero []) } t185 (.app (.app (.app (.const 61 []) (.var 10) .strict .rel) (.var 3) .strict .rel) (.var 0) .strict .rel))))) .strict .rel)))) .strict .rel)))))) }
 
@@ -1019,7 +1019,7 @@ noncomputable def c26 : ConstEntry :=
 
 noncomputable def c27 : ConstEntry :=
   { ref := (.member a30 0), addr := a30
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t1296))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t1296 .strict .rel) (.letE false (.value .many) .rel t1302 t1307 (.app (.app (.app (.app (.const 54 [.zero]) t1317 .strict .rel) t1329 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t577 t1317 .strict .rel) t1329 .strict .rel) .strict .rel) (.app (.app (.app (.app t1335 t1310 .strict .rel) (.app t1327 (.proj 39 1 (.app t1337 (.const 109 []) .strict .rel)) .strict .rel) .strict .rel) t1326 .strict .rel) (.app t1344 (.const 109 []) .strict .rel) .strict .rel) .strict .rel) .strict .rel) (.app (.app (.const 52 [.zero]) t1329 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t472 (.app (.app (.app (.app (.app t1353 (.var 2) .strict .rel) (.var 1) .strict .rel) t1358 .strict .rel) t1364 .strict .rel) (.var 0) .strict .rel) .strict .rel) t1316 .strict .rel) .strict .rel) (.app (.app t1483 t879 .strict .rel) t881 .strict .rel) .strict .rel) .strict .rel) .strict .rel)) .strict .rel)))) }
 
@@ -1103,7 +1103,7 @@ noncomputable def c41 : ConstEntry :=
 
 noncomputable def c42 : ConstEntry :=
   { ref := (.member a48 0), addr := a48
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } t1647 (.app (.const 6 []) t364 .strict .rel))))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t1647 (.lam { propWhen := (.allZero []) } t364 (.app (.app (.app (.app (.const 137 [.zero]) (.app (.app t251 (.app t1653 (.var 2) .strict .rel) .strict .rel) (.const 146 []) .strict .rel) .strict .rel) (.const 117 []) .strict .rel) (.app (.app (.app (.const 25 []) (.var 3) .strict .rel) (.var 2) .strict .rel) (.var 0) .strict .rel) .strict .rel) (.var 1) .strict .rel)))))) }
 
@@ -1166,7 +1166,7 @@ noncomputable def c52 : ConstEntry :=
 
 noncomputable def c53 : ConstEntry :=
   { ref := (.member a60 0), addr := a60
-    decl := (.defn .thm .safe 1
+    decl := (Decl.thmOfTerm .safe 1
     (.pi { propWhen := (.allZero []) } t892 (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } t1771 (.app (.app (.app (.const 36 [(.var 0)]) t127 .strict .rel) (.app (.app t1774 (.var 1) .strict .rel) (.var 0) .strict .rel) .strict .rel) (.app t34 (.proj 39 1 t1781) .strict .rel) .strict .rel))))
     (.lam { propWhen := (.allZero []) } t892 (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t1771 (.app (.app (.app (.app (.const 43 [.zero]) (.lam {} (.const 44 []) (.app (.app (.app (.const 36 [(.var 0)]) t1494 .strict .rel) (.app (.app t1790 (.var 0) .strict .rel) (.var 1) .strict .rel) .strict .rel) (.app t96 (.proj 39 1 (.app (.app (.app (.const 122 [(.var 0)]) (.var 3) .strict .rel) (.var 0) .strict .rel) (.var 1) .strict .rel)) .strict .rel) .strict .rel)) .strict .rel) (.var 1) .strict .rel) (.app (.app (.const 37 [(.var 0)]) t1803 .strict .rel) (.app (.app t1774 (.const 45 []) .strict .rel) (.var 0) .strict .rel) .strict .rel) .strict .rel) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 37 [(.var 0)]) t895 .strict .rel) (.app (.app t1790 t77 .strict .rel) (.var 1) .strict .rel) .strict .rel)) .strict .rel))))) }
 
@@ -1212,7 +1212,7 @@ noncomputable def c60 : ConstEntry :=
 
 noncomputable def c61 : ConstEntry :=
   { ref := (.member a69 0), addr := a69
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) t1900)
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t362 (.app (.app (.app (.app (.app (.const 93 [.zero]) t1903 .strict .rel) (.var 2) .strict .rel) (.const 123 []) .strict .rel) (.var 1) .strict .rel) (.var 0) .strict .rel))))) }
 
@@ -1255,7 +1255,7 @@ noncomputable def c68 : ConstEntry :=
 
 noncomputable def c69 : ConstEntry :=
   { ref := (.member a79 0), addr := a79
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) t1981)
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.app (.const 93 [.zero]) t1983 .strict .rel) (.var 0) .strict .rel) (.const 132 []) .strict .rel))) }
 
@@ -1273,7 +1273,7 @@ noncomputable def c71 : ConstEntry :=
 
 noncomputable def c72 : ConstEntry :=
   { ref := (.member a82 0), addr := a82
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t2103))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t2103 .strict .rel) (.letE false (.value .many) .rel t2108 (.proj 39 1 (.app t2110 t1643 .strict .rel)) (.app (.app (.app (.app (.const 54 [.zero]) t2125 .strict .rel) t2140 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t577 t2125 .strict .rel) t2140 .strict .rel) .strict .rel) (.app (.app (.app (.app (.app (.app t581 (.const 44 []) .strict .rel) (.sort .zero) .strict .rel) t2115 .strict .rel) (.app t2138 (.proj 39 1 (.app (.app t2109 (.var 1) .strict .rel) t2114 .strict .rel)) .strict .rel) .strict .rel) t2137 .strict .rel) (.app (.app (.app t591 t480 .strict .rel) (.var 1) .strict .rel) t2114 .strict .rel) .strict .rel) .strict .rel) .strict .rel) (.app (.app (.const 52 [.zero]) t2140 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t472 t2175 .strict .rel) t2124 .strict .rel) .strict .rel) (.app t2299 t881 .strict .rel) .strict .rel) .strict .rel) .strict .rel)) .strict .rel)))) }
 
@@ -1285,7 +1285,7 @@ noncomputable def c73 : ConstEntry :=
 
 noncomputable def c74 : ConstEntry :=
   { ref := (.member a84 0), addr := a84
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t2326))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t2326 .strict .rel) (.letE false (.value .many) .rel t1302 t2332 (.app (.app (.app (.app (.const 54 [.zero]) t2340 .strict .rel) t2350 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t577 t2340 .strict .rel) t2350 .strict .rel) .strict .rel) (.app (.app (.app (.app t1335 t2333 .strict .rel) (.app t2348 (.proj 39 1 (.app t1337 (.const 31 []) .strict .rel)) .strict .rel) .strict .rel) t2347 .strict .rel) (.app t1344 (.const 31 []) .strict .rel) .strict .rel) .strict .rel) .strict .rel) (.app (.app (.const 52 [.zero]) t2350 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t472 (.app (.app (.app t2367 t1531 .strict .rel) t1537 .strict .rel) (.var 0) .strict .rel) .strict .rel) t2339 .strict .rel) .strict .rel) (.app (.app t2476 t879 .strict .rel) t881 .strict .rel) .strict .rel) .strict .rel) .strict .rel)) .strict .rel)))) }
 
@@ -1344,7 +1344,7 @@ noncomputable def c83 : ConstEntry :=
 
 noncomputable def c84 : ConstEntry :=
   { ref := (.member a94 0), addr := a94
-    decl := (.defn .thm .safe 1
+    decl := (Decl.thmOfTerm .safe 1
     (.pi { propWhen := (.allZero []) } (.sort (.var 0)) (.pi { propWhen := (.allZero []) } (.var 0) (.pi { propWhen := (.allZero []) } (.var 1) (.pi { propWhen := (.allZero []) } t1513 (.app t2796 (.var 2) .strict .rel)))))
     (.lam { propWhen := (.allZero []) } (.sort (.var 0)) (.lam { propWhen := (.allZero []) } (.var 0) (.lam { propWhen := (.allZero []) } (.var 1) (.lam { propWhen := (.allZero []) } t1513 (.app (.app (.app (.app (.app (.app t2802 (.var 3) .strict .rel) (.var 2) .strict .rel) (.lam {} (.var 3) (.lam {} (.app (.app t2805 (.var 3) .strict .rel) (.var 0) .strict .rel) (.app (.app (.app (.const 36 [(.var 0)]) (.var 5) .strict .rel) (.var 1) .strict .rel) (.var 4) .strict .rel))) .strict .rel) (.app (.app (.const 13 [(.var 0)]) (.var 3) .strict .rel) (.var 2) .strict .rel) .strict .rel) (.var 1) .strict .rel) (.var 0) .strict .rel)))))) }
 
@@ -1366,7 +1366,7 @@ noncomputable def c87 : ConstEntry :=
 
 noncomputable def c88 : ConstEntry :=
   { ref := (.member a99 0), addr := a99
-    decl := (.defn .thm .safe 1
+    decl := (Decl.thmOfTerm .safe 1
     (.pi { propWhen := (.allZero []) } (.sort (.var 0)) (.pi { propWhen := (.allZero []) } (.var 0) (.pi { propWhen := (.allZero []) } (.var 1) (.pi { propWhen := (.allZero []) } t2836 (.app (.app t2795 (.var 2) .strict .rel) (.var 1) .strict .rel)))))
     (.lam { propWhen := (.allZero []) } (.sort (.var 0)) t2908)) }
 
@@ -1387,7 +1387,7 @@ noncomputable def c91 : ConstEntry :=
 
 noncomputable def c92 : ConstEntry :=
   { ref := (.member a104 0), addr := a104
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) t366)
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t362 (.app (.app (.app (.app (.app (.const 93 [.zero]) t367 .strict .rel) (.var 2) .strict .rel) (.const 15 []) .strict .rel) (.var 1) .strict .rel) (.var 0) .strict .rel))))) }
 
@@ -1417,7 +1417,7 @@ noncomputable def c96 : ConstEntry :=
 
 noncomputable def c97 : ConstEntry :=
   { ref := (.member a109 0), addr := a109
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t3010))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t3010 .strict .rel) (.letE false (.value .many) .rel t64 (.proj 39 1 (.app t926 (.const 114 []) .strict .rel)) (.app (.app (.app (.app (.const 54 [.zero]) t3026 .strict .rel) t3038 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t577 t3026 .strict .rel) t3038 .strict .rel) .strict .rel) (.app (.app (.app (.app t959 t3017 .strict .rel) (.app t3036 (.proj 39 1 (.app t961 (.const 114 []) .strict .rel)) .strict .rel) .strict .rel) t3035 .strict .rel) (.app t968 (.const 114 []) .strict .rel) .strict .rel) .strict .rel) .strict .rel) (.app (.app (.const 52 [.zero]) t3038 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t251 (.app (.app (.app (.app (.app (.app t3055 (.var 1) .strict .rel) t3057 .strict .rel) t3060 .strict .rel) t80 .strict .rel) t88 .strict .rel) (.var 0) .strict .rel) .strict .rel) t3025 .strict .rel) .strict .rel) (.app (.app t3305 t879 .strict .rel) t881 .strict .rel) .strict .rel) .strict .rel) .strict .rel)) .strict .rel)))) }
 
@@ -1440,7 +1440,7 @@ noncomputable def c100 : ConstEntry :=
 
 noncomputable def c101 : ConstEntry :=
   { ref := (.member a113 0), addr := a113
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } (.const 44 []) t3357))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.const 52 [.zero]) t3357 .strict .rel) (.letE false (.value .many) .rel t1302 t3362 (.app (.app (.app (.app (.const 54 [.zero]) t3368 .strict .rel) t3376 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t577 t3368 .strict .rel) t3376 .strict .rel) .strict .rel) (.app (.app (.app (.app t1335 t3363 .strict .rel) (.app t3374 (.proj 39 1 (.app t1337 (.const 70 []) .strict .rel)) .strict .rel) .strict .rel) t3373 .strict .rel) (.app t1344 (.const 70 []) .strict .rel) .strict .rel) .strict .rel) .strict .rel) (.app (.app (.const 52 [.zero]) t3376 .strict .rel) (.app (.app (.const 52 [.zero]) (.app (.app t472 (.app (.app (.app t2367 t1990 .strict .rel) t1996 .strict .rel) (.var 0) .strict .rel) .strict .rel) t3367 .strict .rel) .strict .rel) (.app (.app t3479 t879 .strict .rel) t881 .strict .rel) .strict .rel) .strict .rel) .strict .rel)) .strict .rel)))) }
 
@@ -1458,7 +1458,7 @@ noncomputable def c103 : ConstEntry :=
 
 noncomputable def c104 : ConstEntry :=
   { ref := (.member a116 0), addr := a116
-    decl := (.defn .thm .safe 2
+    decl := (Decl.thmOfTerm .safe 2
     (.pi { propWhen := (.allZero []) } (.sort (.var 0)) (.pi { propWhen := (.allZero []) } (.sort (.var 1)) (.pi { propWhen := (.allZero []) } (.var 1) (.pi { propWhen := (.allZero []) } (.var 2) (.pi { propWhen := (.allZero []) } t3980 (.pi { propWhen := (.allZero []) } t3982 (.app (.app t44 t1917 .strict .rel) (.app (.var 1) (.var 2) .strict .rel) .strict .rel)))))))
     (.lam { propWhen := (.allZero []) } (.sort (.var 0)) (.lam { propWhen := (.allZero []) } (.sort (.var 1)) (.lam { propWhen := (.allZero []) } (.var 1) (.lam { propWhen := (.allZero []) } (.var 2) (.lam { propWhen := (.allZero []) } t3980 (.lam { propWhen := (.allZero []) } t3982 (.app (.app (.app (.app (.app (.app t2802 (.var 5) .strict .rel) (.var 3) .strict .rel) (.lam {} (.var 5) (.lam {} (.app (.app (.app (.const 36 [(.var 0)]) (.var 6) .strict .rel) (.var 4) .strict .rel) (.var 0) .strict .rel) (.app (.app t3997 t3998 .strict .rel) t47 .strict .rel))) .strict .rel) (.app (.app (.const 13 [(.var 1)]) (.var 4) .strict .rel) t1917 .strict .rel) .strict .rel) (.var 2) .strict .rel) (.var 0) .strict .rel)))))))) }
 
@@ -1536,7 +1536,7 @@ noncomputable def c117 : ConstEntry :=
 
 noncomputable def c118 : ConstEntry :=
   { ref := (.member a132 0), addr := a132
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) t1929)
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.app (.const 93 [.zero]) t1930 .strict .rel) (.var 0) .strict .rel) (.const 63 []) .strict .rel))) }
 
@@ -1624,7 +1624,7 @@ noncomputable def c132 : ConstEntry :=
 
 noncomputable def c133 : ConstEntry :=
   { ref := (.member a148 0), addr := a148
-    decl := (.defn .thm .safe 1
+    decl := (Decl.thmOfTerm .safe 1
     (.pi { propWhen := (.allZero []) } (.sort (.var 0)) (.pi { propWhen := (.allZero []) } t4328 (.pi { propWhen := (.allZero []) } (.var 1) (.pi { propWhen := (.allZero []) } (.var 2) (.pi { propWhen := (.allZero []) } t4329 (.app t4334 (.app (.app (.const 129 []) t10 .strict .rel) t47 .strict .rel) .strict .rel))))))
     (.lam { propWhen := (.allZero []) } (.sort (.var 0)) (.lam { propWhen := (.allZero []) } t4328 (.lam { propWhen := (.allZero []) } (.var 1) (.lam { propWhen := (.allZero []) } (.var 2) (.lam { propWhen := (.allZero []) } t4329 (.app (.app (.app (.app (.app (.app (.const 3 [.zero, (.succ .zero)]) (.const 44 []) .strict .rel) t10 .strict .rel) (.lam {} (.const 44 []) (.lam {} (.app (.app t472 t1501 .strict .rel) (.var 0) .strict .rel) (.app t4334 (.app (.app (.const 129 []) t1754 .strict .rel) (.var 1) .strict .rel) .strict .rel))) .strict .rel) (.app (.const 141 []) t10 .strict .rel) .strict .rel) t47 .strict .rel) (.app (.app (.app (.app (.app (.app (.const 104 [(.var 0), (.succ .zero)]) (.var 4) .strict .rel) (.const 44 []) .strict .rel) (.var 2) .strict .rel) (.var 1) .strict .rel) (.var 3) .strict .rel) (.var 0) .strict .rel) .strict .rel))))))) }
 
@@ -1672,7 +1672,7 @@ noncomputable def c140 : ConstEntry :=
 
 noncomputable def c141 : ConstEntry :=
   { ref := (.member a156 0), addr := a156
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) t4435)
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.app (.app (.app (.const 93 [.zero]) t4436 .strict .rel) (.var 0) .strict .rel) (.const 140 []) .strict .rel))) }
 
@@ -1684,7 +1684,7 @@ noncomputable def c142 : ConstEntry :=
 
 noncomputable def c143 : ConstEntry :=
   { ref := (.member a158 0), addr := a158
-    decl := (.defn .thm .safe 0
+    decl := (Decl.thmOfTerm .safe 0
     (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } t2003 (.pi { propWhen := (.allZero []) } (.const 44 []) (.pi { propWhen := (.allZero []) } t2004 (.pi { propWhen := (.allZero []) } t4470 t2921)))))
     (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t2003 (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t2004 (.lam { propWhen := (.allZero []) } t4470 (.app t1720 (.app (.app (.app (.app (.app (.app (.const 102 []) (.var 4) .strict .rel) t4023 .strict .rel) (.app (.app (.const 90 []) (.var 4) .strict .rel) (.var 3) .strict .rel) .strict .rel) (.lam { propWhen := (.allZero []) } (.const 44 []) (.lam { propWhen := (.allZero []) } t2052 (.lam { propWhen := (.allZero []) } t2056 (.app (.app (.app (.app (.app (.app (.const 91 []) (.var 7) .strict .rel) (.var 6) .strict .rel) (.var 2) .strict .rel) (.var 1) .strict .rel) (.var 0) .strict .rel) (.app t2921 (.var 0) .strict .rel) .strict .rel)))) .strict .rel) (.var 2) .strict .rel) (.var 1) .strict .rel) .strict .rel))))))) }
 

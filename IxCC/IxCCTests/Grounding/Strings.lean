@@ -17,9 +17,9 @@ On `fixtures/corpus/strings05`, each root checked alone (as `tests-grounding pip
    The four roots with a `String` result are accepted by the `String`-result gate
    (`Compile.checkGroundReplayAStr`, `Exe.Cert.checkArtifactGroundedAStr`, both through the
    trap-free decisions of `trapFreeAStr`) and `strResShapeB`, with its status line
-   (`Cli.strResultStatusLine`); `Strings.size` is grounded, and so are `Strings.stringLength` and
-   `Strings.eq` through the sidecar's `String.length` and `String.decEq` equations; `Strings.len`
-   is refused under the codes its row lists;
+   (`Cli.strResultStatusLine`); `Strings.size` is grounded, and so are `Strings.len`,
+   `Strings.stringLength` and `Strings.eq` through the sidecar's `String.length` and
+   `String.decEq` equations;
 5. `ixcc compile --shape-only` on `Strings.lit` (`shapedVerdicts`): shaped, its `String` result
    read at `.arr .nat` through its byte field (`SrcShape.strReads`);
 6. a negative control on that reading (`strReadingControl`), on the default route's replayed
@@ -38,9 +38,9 @@ On `fixtures/corpus/strings05`, each root checked alone (as `tests-grounding pip
    and 123, compiled at the default level and run natively (`IxCCTests.Rt.Native`): the bytes
    read back from the object area are the UTF-8 encoding of the Lean value and the view
    `rcView` of SrcEval's value on the same arguments;
-9. the scalar roots (`scalarRunControl`): `Strings.stringLength` and `Strings.eq` (equal, unequal,
-   prefix and extension arguments) run natively, their results equal to Lean's values and to the
-   view `rcView` of SrcEval's value;
+9. the scalar roots (`scalarRunControl`): `Strings.len`, `Strings.stringLength` and `Strings.eq`
+   (equal, unequal, prefix and extension arguments) run natively, their results equal to Lean's
+   values and to the view `rcView` of SrcEval's value;
 10. the string equations (`equationTamperControl`): with the `String.length` or `String.decEq` row
    dropped from the sidecar, or naming another definition, the root that reads it is refused by
    name. -/
@@ -79,18 +79,15 @@ inductive Verdict where
   gate with `strResShapeB` (`Cli.strResultStatusLine`), through the trap-free decisions
   (`trapFreeAStr`); each decision of
   `groundOkBALStr` and `strResShapeB` holds of each of them on the default route's artifact;
-* `Strings.size`, and `Strings.stringLength` and `Strings.eq` through the sidecar's equations for
-  `String.length` and `String.decEq` (`IxStringEquations`): grounded;
-* `Strings.len`: refused by the array grounding check (`recShape`, `caseRecP` on `String`'s
-  library recursors), without the table entry for the `String.length` equation, which the axiom
-  walk (`Src.Table.checkAxiomClosure`) refuses for this root. -/
+* `Strings.size`, and `Strings.len`, `Strings.stringLength` and `Strings.eq` through the
+  sidecar's equations for `String.length` and `String.decEq` (`IxStringEquations`): grounded. -/
 def expected : List (String × Verdict) :=
   [("Strings.lit", .strResult),
    ("Strings.app", .strResult),
    ("Strings.push", .strResult),
    ("Strings.repr", .strResult),
    ("Strings.size", .grounded),
-   ("Strings.len", .refused ["recShape", "caseRecP"]),
+   ("Strings.len", .grounded),
    ("Strings.stringLength", .grounded),
    ("Strings.eq", .grounded)]
 
@@ -259,11 +256,12 @@ def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work =
     check fails (lines.length == cases.length) s!"{root}: {lines.length} native lines run"
 
 /-- The roots with a `Nat` or `Bool` result run natively, with their arguments and Lean's values:
-`stringLength` across small and large arguments; `eq` on the equal string (`42`), an unequal one
+`len` and `stringLength` across small and large arguments; `eq` on the equal string (`42`), an unequal one
 of the same length (`17`), a proper prefix (`4`) and an extension (`420`). A `Bool` is observed as
 its constructor index. -/
 def scalarRuns : List (String × List (List Nat × Sem.Obs)) :=
-  [("Strings.stringLength", [0, 7, 1000, 2 ^ 40].map fun n => ([n], .nat ("abc".length + n))),
+  [("Strings.len", [0, 7, 1000, 2 ^ 40].map fun n => ([n], .nat ("abc" ++ toString n).length)),
+   ("Strings.stringLength", [0, 7, 1000, 2 ^ 40].map fun n => ([n], .nat ("abc".length + n))),
    ("Strings.eq", [42, 17, 4, 420].map fun n =>
      ([n], .ctor (if toString n == "42" then 1 else 0) []))]
 
@@ -310,10 +308,11 @@ def tamperedSidecar (equation : String) (subject : Option String) : IO Lean.Json
     | some s => rows.map fun e => if hit e then e.setObjVal! "definition" (.str s) else e
   return j.setObjVal! "equations" (.arr rows')
 
-/-- The equation rows the two grounded roots rely on, each tampered two ways, with the root that
-reads it and the codes its refusal may name. -/
+/-- The equation rows the grounded roots rely on, each tampered two ways, with a root that reads
+it and the codes its refusal may name. -/
 def equationTampers : List (String × String × List String) :=
-  [("IxStringEquations.String_length", "Strings.stringLength", ["recShape", "caseRecP"]),
+  [("IxStringEquations.String_length", "Strings.len", ["recShape", "caseRecP"]),
+   ("IxStringEquations.String_length", "Strings.stringLength", ["recShape", "caseRecP"]),
    ("IxStringEquations.String_decEq", "Strings.eq", ["shape.root"])]
 
 /-- **The string equations carry the verdicts**: for each row of `equationTampers`, the sidecar

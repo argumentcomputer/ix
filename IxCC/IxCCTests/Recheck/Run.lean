@@ -175,13 +175,13 @@ def negativeSecurityTests (a : Assert) : IO (Array String) := do
         (.const eqnSubject []) .strict .rel) (.const eqnSubject []) .strict .rel) }
   let thmEntry : IxCC.Src.ConstEntry :=
     { ref := .member default 998, addr := default
-      decl := .defn .thm .safe 0 axEntry.decl.type (.const untrustedAxId []) }
+      decl := IxCC.Src.Decl.thmOfTerm .safe 0 axEntry.decl.type (.const untrustedAxId []) }
   let PWithAx : IxCC.Src.Program :=
     { P with
       consts := (P.consts.insert untrustedAxId axEntry).insert untrustedThmId thmEntry
       size := P.size + 2 }
   expect a (match IxCC.Src.Table.checkEqn PWithAx eqnSubject untrustedThmId with
-      | .error msg => msg == "theorem depends on a non-standard axiom or exceeds closure budget"
+      | .error msg => msg.startsWith "theorem depends on a non-standard axiom"
       | .ok _ => false)
     "S5/A2-3: checkEqn did not refuse a theorem depending on an untrusted axiom for that reason"
 

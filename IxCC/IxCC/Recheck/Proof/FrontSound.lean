@@ -317,58 +317,55 @@ private theorem checkEqn_allRel {P : Src.Program} (hall : AllRelTerms P)
     | some dthm =>
       rw [hthm] at h
       cases dthm with
-      | defn k sf n' tθ vθ =>
-        cases k with
-        | thm =>
-          cases sf with
-          | safe =>
-            have htθAll : Src.Term.AllRel tθ := hall.types thm' _ hthm
-            dsimp only at h
-            split at h
-            · cases h
-            · split at h
-              · cases hax : Src.Table.checkAxiomClosure P thm' with
-                | error _ => rw [hax] at h; cases h
-                | ok _ =>
-                  rw [hax] at h
-                  dsimp only at h
-                  split at h
-                  · obtain ⟨hB, hbodyAll⟩ := pis_allRel htθAll
-                    cases heq : Src.Table.eqApp? P tθ.pis.2 with
-                    | none => rw [heq] at h; cases h
-                    | some triple =>
-                      rcases triple with ⟨b, lhs, rhs⟩
-                      rw [heq] at h
-                      dsimp only at h
-                      have hrhsAll : Src.Term.AllRel rhs := eqApp?_allRel hbodyAll heq
-                      split at h
+      | thm sf n' tθ vθ =>
+        cases sf with
+        | safe =>
+          have htθAll : Src.Term.AllRel tθ := hall.types thm' _ hthm
+          dsimp only at h
+          split at h
+          · cases h
+          · split at h
+            · cases hax : Src.Table.checkAxiomClosure P thm' with
+              | error _ => rw [hax] at h; cases h
+              | ok _ =>
+                rw [hax] at h
+                dsimp only at h
+                split at h
+                · obtain ⟨hB, hbodyAll⟩ := pis_allRel htθAll
+                  cases heq : Src.Table.eqApp? P tθ.pis.2 with
+                  | none => rw [heq] at h; cases h
+                  | some triple =>
+                    rcases triple with ⟨b, lhs, rhs⟩
+                    rw [heq] at h
+                    dsimp only at h
+                    have hrhsAll : Src.Term.AllRel rhs := eqApp?_allRel hbodyAll heq
+                    split at h
+                    · split at h
+                      · cases h
                       · split at h
                         · cases h
-                        · split at h
-                          · cases h
-                          · cases hpp : Src.Table.peelPis tθ.pis.1.length tf with
-                            | none => rw [hpp] at h; cases h
-                            | some fp =>
-                              rcases fp with ⟨fBinders, fBody⟩
-                              rw [hpp] at h
-                              dsimp only at h
-                              have hfB := (peelPis_allRel tθ.pis.1.length htfAll hpp).1
-                              split at h
-                              · split at h
-                                · cases heb : Src.Table.equationBody P tf vf rhs fBinders tθ.pis.1 with
-                                  | error _ => rw [heb] at h; cases h
-                                  | ok eqb =>
-                                    rw [heb] at h
-                                    dsimp only at h
-                                    simp only [Except.ok.injEq, Src.Resolve.eqn.injEq] at h
-                                    obtain ⟨-, rfl⟩ := h
-                                    exact equationBody_allRel hrhsAll hfB hB heb
-                                · cases h
+                        · cases hpp : Src.Table.peelPis tθ.pis.1.length tf with
+                          | none => rw [hpp] at h; cases h
+                          | some fp =>
+                            rcases fp with ⟨fBinders, fBody⟩
+                            rw [hpp] at h
+                            dsimp only at h
+                            have hfB := (peelPis_allRel tθ.pis.1.length htfAll hpp).1
+                            split at h
+                            · split at h
+                              · cases heb : Src.Table.equationBody P tf vf rhs fBinders tθ.pis.1 with
+                                | error _ => rw [heb] at h; cases h
+                                | ok eqb =>
+                                  rw [heb] at h
+                                  dsimp only at h
+                                  simp only [Except.ok.injEq, Src.Resolve.eqn.injEq] at h
+                                  obtain ⟨-, rfl⟩ := h
+                                  exact equationBody_allRel hrhsAll hfB hB heb
                               · cases h
-                      · cases h
-                  · cases h
-              · cases h
-          | _ => cases h
+                            · cases h
+                    · cases h
+                · cases h
+            · cases h
         | _ => cases h
       | _ => cases h
 
@@ -1833,6 +1830,7 @@ theorem allRelTerms_of_check {P : Src.Program} (h : allRelTermsB P = true) :
     | ctor _ _ _ _ _ _ _ => exact allRelTerm_of_check hdecl
     | quot _ _ => exact allRelTerm_of_check hdecl
     | axio _ _ => exact allRelTerm_of_check hdecl
+    | thm _ _ _ _ => exact allRelTerm_of_check hdecl
   · have hdecl := hall c _ hd
     simp only [allRelDeclB, Bool.and_eq_true] at hdecl
     exact allRelTerm_of_check hdecl.2
@@ -1868,50 +1866,6 @@ private theorem equationBody_withTable (p : Src.Program) (t0 : Src.Table)
       Src.Table.equationBody p tf vf rhs fBinders binders := by
   unfold Src.Table.equationBody
   simp only [domainEqv_withTable]
-
-private theorem checkAxiomWalk_withTable (p : Src.Program) (t0 : Src.Table) :
-    ∀ (fuel : Nat) (todo seen : List Src.CId),
-      Src.Table.checkAxiomWalk { p with table := t0 } fuel todo seen =
-        Src.Table.checkAxiomWalk p fuel todo seen
-  | 0, [], _ => rfl
-  | 0, _ :: _, _ => rfl
-  | _ + 1, [], _ => rfl
-  | fuel + 1, c :: todo, seen => by
-    unfold Src.Table.checkAxiomWalk
-    by_cases hs : seen.contains c
-    · simp only [hs, ↓reduceIte]
-      exact checkAxiomWalk_withTable p t0 fuel todo seen
-    · simp only [hs, Bool.false_eq_true, ↓reduceIte]
-      change (match p.decl? c with
-        | none => false
-        | some d =>
-          if !Src.Table.declAxiomOk { p with table := t0 } c d then false
-          else
-            match Src.Table.collectTermsConsts (Src.Table.declTerms d) Src.Table.maxBodyNodes
-                (Src.Table.declExtraConsts d) with
-            | none => false
-            | some (_, refs) =>
-              let newRefs := refs.filter (fun r => !seen.contains r && !todo.contains r)
-              Src.Table.checkAxiomWalk { p with table := t0 } fuel (newRefs ++ todo) (c :: seen)) = _
-      cases hd : p.decl? c with
-      | none => rfl
-      | some d =>
-        have hok : Src.Table.declAxiomOk { p with table := t0 } c d = Src.Table.declAxiomOk p c d := by
-          cases d <;> rfl
-        simp only [hok]
-        by_cases hdo : (!Src.Table.declAxiomOk p c d) = true
-        · simp [hdo]
-        · simp only [hdo, Bool.false_eq_true, ↓reduceIte]
-          cases hcol : Src.Table.collectTermsConsts (Src.Table.declTerms d) Src.Table.maxBodyNodes
-              (Src.Table.declExtraConsts d) with
-          | none => rfl
-          | some pair => exact checkAxiomWalk_withTable p t0 fuel _ (c :: seen)
-
-private theorem checkAxiomClosure_withTable (p : Src.Program) (t0 : Src.Table) (thm : Src.CId) :
-    Src.Table.checkAxiomClosure { p with table := t0 } thm = Src.Table.checkAxiomClosure p thm := by
-  unfold Src.Table.checkAxiomClosure
-  rw [checkAxiomWalk_withTable]
-  rfl
 
 private theorem relevantArgMaskGo_withTable (p : Src.Program) (t0 : Src.Table) :
     ∀ (depth : Nat) (propDepths : List Nat) (t : Src.Term),
@@ -2008,14 +1962,14 @@ private theorem eqnTargetsAcyclic_withTable (p : Src.Program) (t0 : Src.Table)
 private theorem checkEqn_withTable (p : Src.Program) (t0 : Src.Table) (f thm : Src.CId) :
     Src.Table.checkEqn { p with table := t0 } f thm = Src.Table.checkEqn p f thm := by
   unfold Src.Table.checkEqn
-  simp only [checkAxiomClosure_withTable, uncondCalls_withTable, domainEqv_withTable,
+  simp only [Src.Table.checkAxiomClosure_withTable, uncondCalls_withTable, domainEqv_withTable,
     equationBody_withTable]
   rfl
 
 private theorem checkCsimp_withTable (p : Src.Program) (t0 : Src.Table) (f g thm : Src.CId) :
     Src.Table.checkCsimp { p with table := t0 } f g thm = Src.Table.checkCsimp p f g thm := by
   unfold Src.Table.checkCsimp
-  simp only [checkAxiomClosure_withTable]
+  simp only [Src.Table.checkAxiomClosure_withTable]
   rfl
 
 private theorem checkStatementWord_withTable (p : Src.Program) (t0 : Src.Table)
@@ -2023,7 +1977,7 @@ private theorem checkStatementWord_withTable (p : Src.Program) (t0 : Src.Table)
     Src.Table.checkStatementWord { p with table := t0 } f op thm =
       Src.Table.checkStatementWord p f op thm := by
   unfold Src.Table.checkStatementWord
-  simp only [checkAxiomClosure_withTable]
+  simp only [Src.Table.checkAxiomClosure_withTable]
   rfl
 
 private theorem checkWord_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
@@ -2031,7 +1985,7 @@ private theorem checkWord_withTable (cfg : Src.Table.Config) (p : Src.Program) (
     Src.Table.checkWord cfg { p with table := t0 } f w op thm =
       Src.Table.checkWord cfg p f w op thm := by
   unfold Src.Table.checkWord
-  simp only [checkAxiomClosure_withTable, checkStatementWord_withTable]
+  simp only [Src.Table.checkAxiomClosure_withTable, checkStatementWord_withTable]
   rfl
 
 private theorem checkLimb_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
@@ -2039,7 +1993,7 @@ private theorem checkLimb_withTable (cfg : Src.Table.Config) (p : Src.Program) (
     Src.Table.checkLimb cfg { p with table := t0 } pins f op thm =
       Src.Table.checkLimb cfg p pins f op thm := by
   unfold Src.Table.checkLimb
-  simp only [checkAxiomClosure_withTable]
+  simp only [Src.Table.checkAxiomClosure_withTable]
   rfl
 
 private theorem checkArrayEntry_withTable (pins : Src.Table.ArrayPins) (p : Src.Program)
@@ -2047,7 +2001,7 @@ private theorem checkArrayEntry_withTable (pins : Src.Table.ArrayPins) (p : Src.
     Src.Table.checkArrayEntry pins { p with table := t0 } f op thm =
       Src.Table.checkArrayEntry pins p f op thm := by
   unfold Src.Table.checkArrayEntry Src.Table.checkArrayOp
-  simp only [checkAxiomClosure_withTable]
+  simp only [Src.Table.checkAxiomClosure_withTable]
   rfl
 
 private theorem entryOf_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)

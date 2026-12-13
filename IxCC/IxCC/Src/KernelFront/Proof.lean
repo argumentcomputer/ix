@@ -230,7 +230,7 @@ theorem (not typing tier), and passes `Reading.typeCheck` (`corrRec`). -/
 theorem Reading.thmCheck_spec {rd : Reading} {p : Program} {thm : CId}
     (h : rd.thmCheck p thm = .ok ()) :
     ∃ dl ty v cv kv,
-      p.decl? thm = some (.defn .thm .safe dl ty v) ∧
+      p.decl? thm = some (.thm .safe dl ty v) ∧
       p.byStatement.contains thm = false ∧
       rd.info? thm = some (.defn cv kv .thm) ∧
       rd.typeCheck p thm = .ok () := by
@@ -239,27 +239,24 @@ theorem Reading.thmCheck_spec {rd : Reading} {p : Program} {thm : CId}
   | none => simp [hd] at h
   | some d =>
     cases d with
-    | defn dk ds dl ty v =>
-      cases dk with
-      | thm =>
-        cases ds with
-        | safe =>
-          cases hbs : p.byStatement.contains thm with
-          | true =>
-            simp [hd, hbs, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-          | false =>
-            cases hi : rd.info? thm with
-            | none => simp [hd, hbs, hi] at h
-            | some info =>
-              cases info with
-              | defn cv kv kk =>
-                cases kk with
-                | thm =>
-                  simp only [hd, hbs, hi, Bool.false_eq_true, ↓reduceIte] at h
-                  exact ⟨dl, ty, v, cv, kv, rfl, rfl, rfl, h⟩
-                | _ => simp [hd, hbs, hi] at h
+    | thm ds dl ty v =>
+      cases ds with
+      | safe =>
+        cases hbs : p.byStatement.contains thm with
+        | true =>
+          simp [hd, hbs, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+        | false =>
+          cases hi : rd.info? thm with
+          | none => simp [hd, hbs, hi] at h
+          | some info =>
+            cases info with
+            | defn cv kv kk =>
+              cases kk with
+              | thm =>
+                simp only [hd, hbs, hi, Bool.false_eq_true, ↓reduceIte] at h
+                exact ⟨dl, ty, v, cv, kv, rfl, rfl, rfl, h⟩
               | _ => simp [hd, hbs, hi] at h
-        | _ => simp [hd] at h
+            | _ => simp [hd, hbs, hi] at h
       | _ => simp [hd] at h
     | _ => simp [hd] at h
 

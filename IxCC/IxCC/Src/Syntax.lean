@@ -116,13 +116,24 @@ inductive Term where
   | strLit (s : String)
   deriving BEq, Repr, Inhabited, Hashable
 
-/-- The value ingress stores for a theorem it reads by its statement
-(`Program.byStatement`): `Sort 0`, which is no proof of an equation (its type
-is `Sort 1`). It stands for a proof that is not in the program; the theorem is
-recorded in `Program.byStatement`, and every consumer that could take a
-theorem's value either never takes one (SrcEval, erasure, the annotator: a
-theorem is never a runtime term) or refuses a theorem recorded there. -/
+/-- The proof ingress stores (as `Shared.ofTerm Term.unreadProof`) for a theorem
+it reads by its statement (`Program.byStatement`): `Sort 0`, which is no proof
+of an equation (its type is `Sort 1`). It stands for a proof that is not in the
+program; the theorem is recorded in `Program.byStatement`, and every consumer
+that could take a theorem's proof either never takes one (SrcEval, erasure, the
+annotator: a theorem is never a runtime term) or refuses a theorem recorded
+there. -/
 def Term.unreadProof : Term := .sort .zero
+
+/-- `k l`, with `l` brought to a constructor first: a list accumulator threaded through `k`
+is evaluated as it is built, not left as a chain of pending calls for the kernel to unwind. -/
+def forceThen (l : List CId) (k : List CId → List CId) : List CId :=
+  match l with
+  | [] => k []
+  | x :: xs => k (x :: xs)
+
+theorem forceThen_eq (l : List CId) (k : List CId → List CId) : forceThen l k = k l := by
+  cases l <;> rfl
 
 /-- A term of a shared table (`Shared`): `Term`'s nodes plus `ref i`, which stands for
 entry `i` of the table, pasted literally (no shifting, as an Ixon `share`). -/
@@ -191,9 +202,10 @@ def refsBelow (n : Nat) : STerm → Bool
 /-- The constants `t` itself mentions, added to `acc` (each once; structural, one visit per node). -/
 def consts : STerm → List CId → List CId
   | .const c _, acc => if acc.contains c then acc else c :: acc
-  | .app f a _ _, acc => a.consts (f.consts acc)
-  | .lam _ d t, acc | .pi _ d t, acc => t.consts (d.consts acc)
-  | .letE _ _ _ t v b, acc => b.consts (v.consts (t.consts acc))
+  | .app f a _ _, acc => forceThen (f.consts acc) fun acc => a.consts acc
+  | .lam _ d t, acc | .pi _ d t, acc => forceThen (d.consts acc) fun acc => t.consts acc
+  | .letE _ _ _ t v b, acc =>
+    forceThen (t.consts acc) fun acc => forceThen (v.consts acc) fun acc => b.consts acc
   | .proj s _ e, acc => e.consts (if acc.contains s then acc else s :: acc)
   | _, acc => acc
 
@@ -230,7 +242,11 @@ where
 
 /-- The constants of the entries and the root, each stored node visited once. -/
 def consts (s : Shared) : List CId :=
-  s.entries.foldl (fun acc e => e.consts acc) (s.root.consts [])
+  go s.entries (s.root.consts [])
+where
+  go : List STerm → List CId → List CId
+    | [], acc => acc
+    | e :: es, acc => forceThen (e.consts acc) fun acc => go es acc
 
 /-- A term without sharing. -/
 def ofTerm (t : Term) : Shared := { root := STerm.ofTerm t }
@@ -253,17 +269,24 @@ inductive Decl where
       (rules : List Rule) (type : Term)
   | quot (kind : QuotKind) (lvls : Nat) (type : Term)
   | axio (safe : Bool) (lvls : Nat) (type : Term)
+  /-- A theorem: its statement, and its proof with sharing (`Shared`). A theorem read by its
+  statement only (`Program.byStatement`) has the proof `Shared.ofTerm Term.unreadProof`. -/
+  | thm (safety : DefinitionSafety) (lvls : Nat) (type : Term) (proof : Shared)
   deriving Repr, Inhabited
 
 namespace Decl
 
 def type : Decl → Term
   | .defn _ _ _ type _ | .induct _ _ _ _ type _ | .ctor _ _ _ _ _ _ type
-  | .recr _ _ _ _ _ _ _ _ _ type | .quot _ _ type | .axio _ _ type => type
+  | .recr _ _ _ _ _ _ _ _ _ type | .quot _ _ type | .axio _ _ type | .thm _ _ type _ => type
 
 def lvls : Decl → Nat
   | .defn _ _ lvls .. | .induct _ lvls .. | .ctor _ lvls .. | .recr _ _ lvls ..
-  | .quot _ lvls _ | .axio _ lvls _ => lvls
+  | .quot _ lvls _ | .axio _ lvls _ | .thm _ lvls _ _ => lvls
+
+/-- A theorem whose proof is the term `v`, without sharing. -/
+def thmOfTerm (safety : DefinitionSafety) (lvls : Nat) (type v : Term) : Decl :=
+  .thm safety lvls type (Shared.ofTerm v)
 
 /-- Short kind label for diagnostics. -/
 def kindName : Decl → String
@@ -271,7 +294,8 @@ def kindName : Decl → String
   | .defn .defn .unsaf .. => "unsafe definition"
   | .defn .defn .part .. => "partial definition"
   | .defn .opaq .. => "opaque"
-  | .defn .thm .. => "theorem"
+  | .defn .thm .. => "definition of kind theorem"
+  | .thm .. => "theorem"
   | .induct .. => "inductive"
   | .ctor .. => "constructor"
   | .recr .. => "recursor"
@@ -650,10 +674,10 @@ structure Program where
   /-- The theorems ingress read by their statement (`Src.Ingress.reach`):
   theorems the program reaches only as constants, not as ones whose proof the
   unfolding table may examine. Each one's type is read; its proof is not, and
-  its stored value is `Term.unreadProof`. The unfolding table's checks refuse
-  such a theorem (`Table.checkEqn`, `checkCsimp`, and `checkAxiomClosure` on
-  both its branches: the walk at its first step, and its all-standard shortcut
-  does not apply to such a theorem), and the recheck path refuses an
+  its stored proof is `Shared.ofTerm Term.unreadProof`. The unfolding table's
+  checks refuse such a theorem (`Table.checkEqn`, `checkCsimp`, and
+  `checkAxiomClosure`, whose walk refuses any constant recorded here), and the
+  recheck path refuses an
   annotation that names its value (`Recheck.checkRelevanceKeys`). -/
   byStatement : NatSet := .leaf
   deriving Inhabited

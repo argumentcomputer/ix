@@ -378,7 +378,7 @@ def withCsimpTwin (p : Program) (f : CId) : Option (Program × CId × CId) := do
   let us := Table.paramUnivs n
   let stmt := Term.mkApps (.const eq [.succ .zero])
     [(ty, .strict, .rel), (.const f us, .strict, .rel), (.const g us, .strict, .rel)]
-  let p := p.push { ref := .member ta 0, addr := ta, decl := .defn .thm .safe n stmt (.natLit 0) }
+  let p := p.push { ref := .member ta 0, addr := ta, decl := Decl.thmOfTerm .safe n stmt (.natLit 0) }
   return (p, g, thm)
 
 end IxCCTests.Src

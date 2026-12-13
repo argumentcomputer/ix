@@ -311,10 +311,10 @@ def verifyMixedScalarRealSource : IO Unit := do
     let Src.Decl.defn .defn .safe n tf vf := fEntry.decl
       | throw (IO.userError s!"OS16: unexpected decl for {f}")
     let some thmEntry := consts.get? thm | throw (IO.userError s!"OS16: missing eq const {thm}")
-    let Src.Decl.defn .thm .safe n' tθ vθ := thmEntry.decl
+    let Src.Decl.thm .safe n' tθ vθ := thmEntry.decl
       | throw (IO.userError s!"OS16: unexpected eq decl for {thm}")
     consts := consts.insert f { fEntry with decl := .defn .defn .safe n (setPiContracts cs tf) (setLamContracts cs vf) }
-    consts := consts.insert thm { thmEntry with decl := .defn .thm .safe n' (setPiContracts cs tθ) vθ }
+    consts := consts.insert thm { thmEntry with decl := .thm .safe n' (setPiContracts cs tθ) vθ }
   let annotated : Src.Program := { p0 with consts }
   let annotatedInp : Recheck.Input := { baseInp with program := annotated }
   let cfg := (Recheck.Config.forInput { names := ["entry"] } annotatedInp)

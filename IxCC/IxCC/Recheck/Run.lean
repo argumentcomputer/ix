@@ -296,8 +296,16 @@ before it refuses an empty certificate, and `checkSrc` refuses one of about
 5·10⁸ in 4.3 s. -/
 def maxSrcVisits : Nat := 1 <<< 28
 
+/-- The terms `checkSrc` bounds for one declaration: a theorem's statement, and
+its proof as stored (each entry of its table and its root, a `ref` counted as a
+leaf: `STerm.expand .leaf`), which nothing walks expanded; every other
+declaration's terms (`Table.declTerms`). -/
+def srcTerms : Src.Decl → List Src.Term
+  | .thm _ _ t s => t :: (s.root :: s.entries).map (·.expand .leaf)
+  | d => Src.Table.declTerms d
+
 /-- Refuse a program whose terms nest deeper than `Src.maxTermDepth` or hold
-more than `maxSrcVisits` nodes counted as trees. Ingress bounds every term's
+more than `maxSrcVisits` nodes counted as trees (`srcTerms`). Ingress bounds every term's
 depth (reused shares included, `Src.Ingress.convH`); the recheck path
 (`run` and the program-level verifiers built on it) assumes its program came
 from ingress, and a host that builds a `Src.Program` some other way runs this
@@ -305,7 +313,7 @@ first. It is not run on the recheck path itself: evaluated in the kernel
 (`IxCCTests.Recheck.Kernel*`) it costs about 0.2 ms per tree node. -/
 def checkSrc (P : Src.Program) : Except Err Unit :=
   let terms := (List.range P.size).flatMap fun c => match P.decl? c with
-    | some d => (Src.Table.declTerms d).map (·, 1)
+    | some d => (srcTerms d).map (·, 1)
     | none => []
   if srcWithin Src.maxTermDepth maxSrcVisits terms then .ok ()
   else .error { stage := .ingress, code := "ingress.size",

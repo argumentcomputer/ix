@@ -657,6 +657,7 @@ theorem case_evalConst : CaseEvalConst p ann ch := by
           | _ => simp [hd] at hv
         | induct => simp [hd] at hv
         | axio => simp [hd] at hv
+        | thm => simp [hd] at hv
 
 /-! ## A special head as a value -/
 

@@ -501,6 +501,8 @@ def headerCheck (rd : Reading) (d : Decl) (info : RInfo) : Except String Unit :=
   match d, info with
   | .defn k _ _ _ _, .defn _ _ k' =>
     unless k == k' do throw s!"a {d.kindName}, the kernel reads another kind of definition"
+  | .thm .., .defn _ _ k' =>
+    unless k' == .thm do throw "a theorem, the kernel reads another kind of definition"
   | .induct _ _ params _ _ _, .induct _ nP =>
     unless params == nP do throw s!"{params} parameters; the kernel's block has {nP}"
   | .ctor _ _ _ _ params fields _, .ctor _ nP nF =>
@@ -523,6 +525,8 @@ def headerCheck (rd : Reading) (d : Decl) (info : RInfo) : Except String Unit :=
   -- a `partial` or `unsafe` definition, an unsafe opaque or an unsafe axiom: the typing tier
   | .defn _ s _ _ _, .tier _ =>
     unless s != .safe do throw "a safe definition; the kernel reads a constant of the typing tier"
+  | .thm s .., .tier _ =>
+    unless s != .safe do throw "a safe theorem; the kernel reads a constant of the typing tier"
   | .axio safe .., .tier _ =>
     unless !safe do throw "a safe axiom; the kernel reads a constant of the typing tier"
   -- `Quot.sound` is an axiom record; the prelude installs it in the quotient block
@@ -603,7 +607,7 @@ the kernel's logical environment (`.defn _ _ .thm`, never the typing tier), and
 has its statement verified against both the kernel and accepted v5 record via
 `Reading.typeCheck` (`corrRec`). -/
 def Reading.thmCheck (rd : Reading) (p : Program) (thm : CId) : Except String Unit := do
-  let some (.defn .thm .safe _ _ _) := p.decl? thm
+  let some (.thm .safe _ _ _) := p.decl? thm
     | throw s!"table theorem {thm} is not a safe theorem"
   if p.byStatement.contains thm then
     throw s!"table theorem {thm} ({p.addr thm}) was read by its statement"

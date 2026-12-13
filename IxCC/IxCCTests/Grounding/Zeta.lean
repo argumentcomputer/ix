@@ -168,12 +168,12 @@ def refusedTable : List (String × List String) :=
    ("phase1-resource/resource", ["eqnShape"]),
    ("phase1-decline/loops", ["eqnShape"]),
    -- `proj` dropped by IxMP lane R task 3: the structure it refused has only proof fields (`projPropB`);
-   -- `recShape` added by S1-10 (`Table.Check.checkAxiomClosure` tightening `allStandard` for `byStatement`),
-   -- which refuses `ByteArray.utf8Decode?.go` eqn proposals and leaves `Nat.rec` reachable in `strings`;
-   -- `strs`: the closure holds string literals with `String.ofByteArray` pinned (E9), which this
-   -- family refuses.
+   -- `recShape` holds: the axiom walk enumerates the proofs behind the `ByteArray.utf8Decode?.go`
+   -- equations from their shared form, so both eqn entries are in the table and `Nat.rec` is not
+   -- reached; `strs`: the closure holds string literals with `String.ofByteArray` pinned (E9),
+   -- which this family refuses.
    ("phase1-decline/strings",
-     ["noWord", "recShape", "caseRec", "valueCorr", "caseShape", "caseProg", "strs"]),
+     ["noWord", "caseRec", "valueCorr", "caseShape", "caseProg", "strs"]),
    -- `String.Internal.append` is allowlisted in `Pinned.dr4OpaqueByValuePins` (DR4 `panic!` admission),
    -- so `groundCheck`'s Phase-1 `notOpaque` conjunct also rejects `phase1-decline/panic`;
    -- `strs`: the panic message is a string literal, as in `strings`.

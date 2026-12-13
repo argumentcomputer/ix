@@ -77,7 +77,7 @@ def classify (p : Program) (c : CId) : Option (String × String) :=
   | some _ => none
   | none =>
     match p.decl? c with
-    | some (.defn .thm _ ..) => some ("relevant-theorem", "a theorem in a relevant position")
+    | some (.thm ..) | some (.defn .thm ..) => some ("relevant-theorem", "a theorem in a relevant position")
     | some (.defn _ .unsaf ..) => some ("unsafe", "an unsafe definition; use a safe definition")
     | some (.defn _ .part ..) =>
       some ("partial", "a partial definition; use partial_fixpoint, termination_by or fuel")

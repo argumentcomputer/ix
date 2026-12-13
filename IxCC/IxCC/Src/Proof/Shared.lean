@@ -133,6 +133,7 @@ theorem consts_sound :
     subst hcd
     exact self_mem_addConst
   | .app f a _ _, acc => by
+    simp only [consts, forceThen_eq]
     obtain ⟨hf1, hf2⟩ := consts_sound f acc
     obtain ⟨ha1, ha2⟩ := consts_sound a (f.consts acc)
     refine ⟨fun x hx => ha1 x (hf1 x hx), fun c hc => ?_⟩
@@ -141,6 +142,7 @@ theorem consts_sound :
     · exact ha1 c (hf2 c hc)
     · exact ha2 c hc
   | .lam _ d t, acc | .pi _ d t, acc => by
+    simp only [consts, forceThen_eq]
     obtain ⟨hd1, hd2⟩ := consts_sound d acc
     obtain ⟨ht1, ht2⟩ := consts_sound t (d.consts acc)
     refine ⟨fun x hx => ht1 x (hd1 x hx), fun c hc => ?_⟩
@@ -149,6 +151,7 @@ theorem consts_sound :
     · exact ht1 c (hd2 c hc)
     · exact ht2 c hc
   | .letE _ _ _ t v b, acc => by
+    simp only [consts, forceThen_eq]
     obtain ⟨ht1, ht2⟩ := consts_sound t acc
     obtain ⟨hv1, hv2⟩ := consts_sound v (t.consts acc)
     obtain ⟨hb1, hb2⟩ := consts_sound b (v.consts (t.consts acc))
@@ -230,10 +233,19 @@ theorem foldl_consts :
     · exact hs1 c (he2 c hc)
     · exact hs2 e' he' c hc
 
+theorem consts_go :
+    ∀ (es : List STerm) (acc : List CId),
+      consts.go es acc = es.foldl (fun acc e => e.consts acc) acc
+  | [], _ => rfl
+  | e :: es, acc => by
+    simp only [consts.go, forceThen_eq, List.foldl_cons]
+    exact consts_go es _
+
 /-- **Every constant `s.expand` mentions is in `s.consts`**, which visits each stored node
 once, whatever the size of the expansion. -/
 theorem consts_expand {s : Shared} {c : CId} (h : s.expand.mentions c = true) :
     c ∈ s.consts := by
+  rw [consts, consts_go]
   obtain ⟨hs1, hs2⟩ := foldl_consts s.entries (s.root.consts [])
   rcases mentions_expand h with h | ⟨e, he, hm⟩
   · exact hs1 c ((STerm.consts_sound s.root []).2 c h)

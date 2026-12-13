@@ -106,6 +106,7 @@ inductive DeclRef where
   | recr (s k : Bool) (l np nmot nmin ni : Nat) (ind : CId) (rules : List (CId × Nat × Nat)) (ty : Nat)
   | quot (k : QuotKind) (l : Nat) (ty : Nat)
   | axio (s : Bool) (l : Nat) (ty : Nat)
+  | thm (s : DefinitionSafety) (l : Nat) (ty v : Nat)
 
 def internDecl : Decl → StateM Dag DeclRef
   | .defn k s l ty v => do pure (.defn k s l (← internTerm ty) (← internTerm v))
@@ -116,10 +117,12 @@ def internDecl : Decl → StateM Dag DeclRef
     pure (.recr s k l np nmot nmin ni ind rules (← internTerm ty))
   | .quot k l ty => do pure (.quot k l (← internTerm ty))
   | .axio s l ty => do pure (.axio s l (← internTerm ty))
+  | .thm s l ty pf => do pure (.thm s l (← internTerm ty) (← internTerm pf.expand))
 
 def DeclRef.roots : DeclRef → List Nat
   | .defn _ _ _ ty v => [ty, v]
   | .induct _ _ _ _ ty _ | .ctor _ _ _ _ _ _ ty | .quot _ _ ty | .axio _ _ ty => [ty]
+  | .thm _ _ ty v => [ty, v]
   | .recr _ _ _ _ _ _ _ _ rules ty => ty :: rules.map (·.2.2)
 
 /-- Which nodes get their own definition: used at least twice and longer
@@ -168,6 +171,7 @@ def declText (r : Nat → String) : DeclRef → String
     paren s!".recr {s} {k} {l} {np} {nmot} {nmin} {ni} {ind}\n    {rs}\n    {r ty}"
   | .quot k l ty => paren s!".quot {quotKind k} {l}\n    {r ty}"
   | .axio s l ty => paren s!".axio {s} {l}\n    {r ty}"
+  | .thm s l ty v => paren s!"Decl.thmOfTerm {safety s} {l}\n    {r ty}\n    {r v}"
 
 def entryText : Table.Entry → String
   | .prim op => paren s!".prim {primOp op}"

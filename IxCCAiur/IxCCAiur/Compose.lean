@@ -1310,7 +1310,8 @@ private theorem tableOkAt_fire {P : Src.Program} {table : Src.Table}
         obtain ⟨fs, hfs, hres⟩ := result_bind_ok h
         rw [tableOkAt_forceAll ih hfs, Sem.Result.bind, ctorResult_withTable]
         exact hres
-      | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+      | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _
+      | thm _ _ _ _ =>
         cases h
   | quotMk c =>
     rw [Src.fire_quotMk] at h ⊢
@@ -1387,7 +1388,8 @@ private theorem tableOkAt_fire {P : Src.Program} {table : Src.Table}
             | some body =>
               rw [hpeel] at hrest
               exact (ih j (Nat.lt_succ_self j)).eval ls _ body v hrest
-      | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+      | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _
+      | thm _ _ _ _ =>
         cases (P.table.recKindOf r).map (Src.RecKind.atLevels ls) <;> cases hj
   | cases c =>
     rw [Src.fire_cases] at h ⊢
@@ -1430,7 +1432,8 @@ private theorem tableOkAt_fire {P : Src.Program} {table : Src.Table}
               obtain ⟨minor, hmin, happ⟩ := result_bind_ok hrest
               rw [(ih j (Nat.lt_succ_self j)).force _ minor hmin, Sem.Result.bind]
               exact (ih j (Nat.lt_succ_self j)).applyAll minor fields v happ
-          | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+          | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _
+          | thm _ _ _ _ =>
             cases (P.table.recKindOf r).map (Src.RecKind.atLevels ls) <;> cases hj
       | prim _ | csimp _ _ _ | eqn _ _ | word _ _ _ | array _ _ | limb _ _ => cases hj
   | prim op =>
@@ -1587,7 +1590,7 @@ private theorem tableOkAt_evalConst {P : Src.Program} {table : Src.Table}
               exact (ih j (Nat.lt_succ_self j)).eval ls [] body v hj
           | unsaf | part => cases h
         | thm => cases h
-      | induct _ _ _ _ _ _ | axio _ _ _ => cases h
+      | induct _ _ _ _ _ _ | axio _ _ _ | thm _ _ _ _ => cases h
 
 private theorem tableOkAt_eval {P : Src.Program} {table : Src.Table}
     (hExt : TableSemExtends P.table table) {k : Nat}

@@ -32,7 +32,7 @@ reaches the block. A record is read *with proofs* when a proof seed reaches it
 (the table checks walk their proofs, `Table.checkAxiomClosure`), and otherwise
 *by statement*: whole, except that a theorem's proof is not read and its
 references are not followed. A theorem so read keeps its type and is recorded
-in `Program.byStatement`, its value `Term.unreadProof`. Not followed: the
+in `Program.byStatement`, its proof `Shared.ofTerm Term.unreadProof`. Not followed: the
 recursors of a reached inductive (a reached recursor is reached by reference),
 and the proof of a theorem read by statement. The result is the least fixpoint
 of these rules, a function of the records, the sidecar and the role table,
@@ -43,9 +43,11 @@ applies to what is read of each record, and a reached record over it is refused.
 binder-data section (`V3.Constant.bindersComplete`) and canonical modes
 (`V3.Constant.modesCanonical`). `lam` and `all` binder modes and stored
 zero-ness data are read from the record's binder-data section by `V3.BinderPos`
-(`(shared, index, variant, ordinal)`). Share nodes expand through a per-constant
-cache keyed by `(index, variant)`, walking through `.share` everywhere
-(including leading telescopes). `ref` resolves through the constant's `refs`
+(`(shared, index, variant, ordinal)`). A share node becomes a reference to an
+entry of a per-constant table (`ShareTable`), each `(index, variant)` converted
+once, walking through `.share` everywhere (including leading telescopes). A
+theorem read with its proof keeps the proof in that shared form (`Decl.thm`);
+every other term is expanded from it. `ref` resolves through the constant's `refs`
 table and the program's address map, `recur` through the block's members, `nat`
 blobs must be canonical little-endian (`V3.decodeNatBlob`), `str` blobs must be
 valid UTF-8, and universe indices resolve through `univs`. Stored zero-ness
@@ -261,17 +263,31 @@ structure Ctx where
   source : Source
   byAddr : AddrMap CId
 
-/-- Per-constant share cache keyed by `(sharingIndex, variant)` (`shareKey`): a `NatMap`, which
-every kernel evaluates. -/
-abbrev ShareCache := NatMap (Term × Nat)
+/-- The sharing entries of one stored constant converted so far, used by every root of its
+members. Entry `j` of `entries` is a shared term whose `ref`s are all below `j` (entries are
+appended after the entries they use), `env` holds every entry's expansion, built once from the
+expansions below it, and `keys` maps a sharing entry `(sharingIndex, variant)` (`shareKey`) to its
+entry and its height. `NatMap`s, which every kernel evaluates. -/
+structure ShareTable where
+  keys : NatMap (Nat × Nat) := .leaf
+  entries : Array STerm := #[]
+  env : NatMap Term := .leaf
 
-/-- The share cache's key of `(sharingIndex, variant)` (injective: `sharingIndex` is below `2^64`).
+instance : Inhabited ShareTable := ⟨{}⟩
+
+/-- The table with `t` appended as the entry of key `k` at height `h`, and the entry's index. -/
+def ShareTable.push (tb : ShareTable) (k : Nat) (t : STerm) (h : Nat) : Nat × ShareTable :=
+  let j := tb.entries.size
+  (j, { keys := tb.keys.insert k (j, h), entries := tb.entries.push t
+        env := tb.env.insert j (t.expand tb.env) })
+
+/-- The shared table's key of `(sharingIndex, variant)` (injective: `sharingIndex` is below `2^64`).
 Putting `variant` in the high 64 bits keeps keys unboxed scalars whenever `variant == 0`
 (the common binder-free `.share` case), avoiding GMP bignum allocations on every lookup. -/
 def shareKey (k : UInt64 × UInt64) : Nat :=
   if k.2 == 0 then k.1.toNat else k.2.toNat * 18446744073709551616 + k.1.toNat
 
-abbrev ConvM := StateT ShareCache (Except String)
+abbrev ConvM := StateT ShareTable (Except String)
 
 def univ (ctx : Ctx) (i : UInt64) : ConvM Univ :=
   match ctx.source.constant.univs[i.toNat]? with
@@ -303,12 +319,13 @@ private def blockNode (blk : BlockCtx) (ord : Nat) : Except String V3.BinderNode
       ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
 
 /-- Convert one expression inside binder-data block `blk` starting at ordinal
-`ord`, returning the converted term, its height, and the next unread ordinal in
-`blk`. `fuel` bounds nesting depth (share expansions included). Binderful
-`.share` nodes consume their `.share variant` node at `BinderPos` and index the
-share cache by `(index, variant)`; binder-free `.share` nodes consume no node
-and cache at `(index, 0)`. -/
-def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (Term × Nat × Nat)
+`ord`, returning the converted shared term, its height (share expansions
+included), and the next unread ordinal in `blk`. `fuel` bounds that height. A
+`.share` node becomes a `ref` to the table entry of its `(index, variant)`,
+converted on first use. Binderful `.share` nodes consume their `.share variant`
+node at `BinderPos`; binder-free `.share` nodes consume no node and use
+`(index, 0)`. -/
+def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (STerm × Nat × Nat)
   | 0, _, _ => throw "src ingress: expression depth budget exhausted"
   | fuel + 1, ord, e => match e with
     | .sort i => return (.sort (← univ ctx i), 1, ord)
@@ -371,9 +388,9 @@ def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (Term
         else
           pure (0, ord)
       let key : UInt64 × UInt64 := (i, variant)
-      if let some (t, h) := (← get).get? (shareKey key) then
+      if let some (j, h) := (← get).keys.get? (shareKey key) then
         if h > fuel then throw "src ingress: expression depth budget exhausted"
-        return (t, h, nextOrd)
+        return (.ref j, h, nextOrd)
       let some expansion := ctx.source.constant.sharing[i.toNat]?
         | throw s!"src ingress: share index {i} out of range"
       let subNodes ← if isBinderful then
@@ -387,12 +404,12 @@ def convH (ctx : Ctx) (blk : BlockCtx) : Nat → Nat → V3.Expr → ConvM (Term
       let (t, h, subEnd) ← convH ctx subBlk fuel 0 expansion
       unless subEnd == subNodes.size do
         throw s!"src ingress: share block ({i}, {variant}) consumed {subEnd} of {subNodes.size} nodes"
-      modify (·.insert (shareKey key) (t, h))
-      return (t, h, nextOrd)
+      let j ← modifyGet (·.push (shareKey key) t h)
+      return (.ref j, h, nextOrd)
 
 /-- Convert one root expression `e` at root index `rootIdx` in `V3.ConstantInfo.binderRoots`,
 verifying that every node in the root's binder block is consumed. -/
-def convRoot (ctx : Ctx) (rootIdx : UInt64) (fuel : Nat) (e : V3.Expr) : ConvM Term := do
+def convRoot (ctx : Ctx) (rootIdx : UInt64) (fuel : Nat) (e : V3.Expr) : ConvM STerm := do
   let nodes := (ctx.source.constant.blockNodes? false rootIdx 0).getD #[]
   let blk : BlockCtx := { shared := false, index := rootIdx, variant := 0, nodes }
   let (t, _, endOrd) ← convH ctx blk fuel 0 e
@@ -866,7 +883,7 @@ def reach (env : V3.Env) (s : Seeds)
 program. Every record must have a complete binder-data section and canonical
 modes. Every record other than a projection record is converted, in address
 order; a theorem of a record read without proofs is converted by its statement
-(its type; its value `Term.unreadProof`) and recorded in `byStatement`; a
+(its type; its proof `Shared.ofTerm Term.unreadProof`) and recorded in `byStatement`; a
 projection record is an alias of the block member it names, which is keyed by
 that record's address, so one that names no member of a block read is refused.
 `roots` are resolved by address. The table is left empty (`Table.build` fills
@@ -898,29 +915,37 @@ def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address
     | _ => #[]
   let mut consts : Array ConstEntry := Array.mkEmpty layout.items.size
   let mut byStatement : NatSet := .leaf
-  let mut cache : ShareCache := .leaf
+  let mut table : ShareTable := {}
   let mut currentSrc : Option Nat := none
   for h : id in [0:layout.items.size] do
     let item := layout.items[id]
     if currentSrc != some item.src then
-      cache := .leaf
+      table := {}
       currentSrc := some item.src
     let source := layout.sources[item.src]?.getD default
     let ctx : Ctx := { env, source, byAddr }
-    let run := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareCache) =>
+    let runS := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) =>
       (convRoot ctx rootIdx depthBudget e).run m
+    let run := fun (rootIdx : UInt64) (e : V3.Expr) (m : ShareTable) => do
+      let (t, m') ← runS rootIdx e m
+      pure (t.expand m'.env, m')
     let ref := layout.refs[id]?.getD default
     let addr := layout.addrs[id]?.getD default
-    let (decl, cache') ← match item with
+    let (decl, table') ← match item with
       | .defn d _ rIdx => do
-        let (ty, c0) ← run rIdx d.typ cache
-        if d.kind == .thm && !source.proofs then
-          pure (Decl.defn d.kind d.safety d.lvls.toNat ty Term.unreadProof, c0)
+        let (ty, c0) ← run rIdx d.typ table
+        if d.kind == .thm then
+          if source.proofs then
+            let (val, c1) ← runS (rIdx + 1) d.value c0
+            pure (Decl.thm d.safety d.lvls.toNat ty { entries := c1.entries.toList, root := val },
+              c1)
+          else
+            pure (Decl.thm d.safety d.lvls.toNat ty (Shared.ofTerm Term.unreadProof), c0)
         else
           let (val, c1) ← run (rIdx + 1) d.value c0
           pure (Decl.defn d.kind d.safety d.lvls.toNat ty val, c1)
       | .recr r _ rIdx => do
-        let (ty, c0) ← run rIdx r.typ cache
+        let (ty, c0) ← run rIdx r.typ table
         let some ind := majorInductive isInductive r ty
           | throw s!"src ingress: recursor {addr} has no inductive major"
         let ctors := ctorsOf ind
@@ -936,20 +961,20 @@ def readConsts (env : V3.Env) (records : Array Read) (roots : Array Ixon.Address
         pure (Decl.recr (!r.isUnsafe) r.k r.lvls.toNat r.params.toNat r.motives.toNat
           r.minors.toNat r.indices.toNat ind rules.toList ty, c1)
       | .indc ind _ rIdx ctors => do
-        let (ty, c0) ← run rIdx ind.typ cache
+        let (ty, c0) ← run rIdx ind.typ table
         pure (Decl.induct (!ind.isUnsafe) ind.lvls.toNat ind.params.toNat ind.indices.toNat
           ty ctors.toList, c0)
       | .ctor c _ rIdx ind => do
-        let (ty, c0) ← run rIdx c.typ cache
+        let (ty, c0) ← run rIdx c.typ table
         pure (Decl.ctor (!c.isUnsafe) c.lvls.toNat ind c.cidx.toNat c.params.toNat
           c.fields.toNat ty, c0)
       | .quot q _ rIdx => do
-        let (ty, c0) ← run rIdx q.typ cache
+        let (ty, c0) ← run rIdx q.typ table
         pure (Decl.quot q.kind q.lvls.toNat ty, c0)
       | .axio a _ rIdx => do
-        let (ty, c0) ← run rIdx a.typ cache
+        let (ty, c0) ← run rIdx a.typ table
         pure (Decl.axio (!a.isUnsafe) a.lvls.toNat ty, c0)
-    cache := cache'
+    table := table'
     if let .defn d _ _ := item then
       if d.kind == .thm && !source.proofs then byStatement := byStatement.insert id
     consts := consts.push { ref, addr, decl }

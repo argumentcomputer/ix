@@ -85,8 +85,8 @@ private def mkValidProgram : Program :=
     mkE (mkAddr 15) (.axio true 0 (.sort .zero)),
     mkE (mkAddr 16) (.defn .defn .safe 0 fTy fVal),
     mkE (mkAddr 17) (.defn .defn .safe 0 cTy cVal),
-    mkE (mkAddr 18) (.defn .thm .safe 0 thmTy (.natLit 0)),
-    mkE (mkAddr 19) (.defn .thm .safe 0 compTy (.natLit 0))
+    mkE (mkAddr 18) (Decl.thmOfTerm .safe 0 thmTy (.natLit 0)),
+    mkE (mkAddr 19) (Decl.thmOfTerm .safe 0 compTy (.natLit 0))
   ]
   let p0 : Program := { Program.ofConsts entries with roots := [(mkAddr 16, fId)] }
   let p1 := { p0 with known := { pins := Pins.fixed } }
@@ -227,7 +227,7 @@ private def badAxId : CId := 5
   let fx2 := appS (.const fId []) (.var 2)
   let concl := mkEq eqId (.succ .zero) natT (.var 1) fx2
   let thmBadTy := Term.pi b natT (Term.pi b natT (Term.pi b hDom concl))
-  let (p3, thmBadId) := addConst p2 42 (.defn .thm .safe 0 thmBadTy (.natLit 0))
+  let (p3, thmBadId) := addConst p2 42 (Decl.thmOfTerm .safe 0 thmBadTy (.natLit 0))
   let gBad : GuessEntry := { checker := cBadId, arity := 1, thm := thmBadId, comp? := none }
   let tcBad : TableCert := { guess := [(fId, gBad)] }
   let prop : Proposal := {
@@ -250,7 +250,7 @@ private def badAxId : CId := 5
   let hDom := mkEq eqId (.succ .zero) boolT cxy boolTrueT
   let badConcl := mkEq eqId (.succ .zero) natT (.var 1) (.var 1)
   let badThmTy := Term.pi b natT (Term.pi b natT (Term.pi b hDom badConcl))
-  let (p1, badThmId) := addConst validProg 50 (.defn .thm .safe 0 badThmTy (.natLit 0))
+  let (p1, badThmId) := addConst validProg 50 (Decl.thmOfTerm .safe 0 badThmTy (.natLit 0))
   let tcBad : TableCert := { guess := [(fId, { checker := cId, arity := 1, thm := badThmId })] }
   !(Table.ofCert {} p1 tcBad).isOk &&
     !(Table.validate {} { p1 with table := { guess := NatMap.ofList tcBad.guess } }).isOk
@@ -274,7 +274,7 @@ private def badAxId : CId := 5
   let fx2 := appS (.const fId []) (.var 2)
   let concl := mkEq eqId (.succ .zero) natT (.var 1) fx2
   let thmTy := Term.pi b natT (Term.pi b natT (Term.pi b hDom concl))
-  let (p1, axThmId) := addConst validProg 51 (.defn .thm .safe 0 thmTy (.const badAxId []))
+  let (p1, axThmId) := addConst validProg 51 (Decl.thmOfTerm .safe 0 thmTy (.const badAxId []))
   let tc : TableCert := { guess := [(fId, { checker := cId, arity := 1, thm := axThmId })] }
   !(Table.ofCert {} p1 tc).isOk &&
     !(Table.validate {} { p1 with table := { guess := NatMap.ofList tc.guess } }).isOk

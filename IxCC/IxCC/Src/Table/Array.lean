@@ -365,7 +365,7 @@ def checkArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm 
     throw s!"array: {op.leanName} address is not the pinned one"
   let some expected := arrayEqnType p pins op
     | throw s!"array: missing pinned constants or unsupported equation for {op.leanName}"
-  let some (.defn .thm .safe 1 ty _) := p.decl? thm
+  let some (.thm .safe 1 ty _) := p.decl? thm
     | throw s!"array: equation for {op.leanName} is not a safe 1-level-polymorphic theorem"
   if p.byStatement.contains thm then
     throw s!"array: equation for {op.leanName} was read by statement without its proof"
@@ -389,7 +389,7 @@ def checkByteArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ByteArrayO
     throw s!"bytearray: {op.leanName} address is not the pinned one"
   let some expected := byteArrayEqnType p pins op
     | throw s!"bytearray: missing pinned constants or unsupported equation for {op.leanName}"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw s!"bytearray: equation for {op.leanName} is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw s!"bytearray: equation for {op.leanName} was read by statement without its proof"
@@ -406,7 +406,7 @@ def checkStringOp (pins : ArrayPins) (p : Program) (f : CId) (op : StringOp) (th
     throw s!"string: {op.leanName} address is not the pinned one"
   let some expected := stringEqnType p pins op
     | throw s!"string: missing pinned constants or unsupported equation for {op.leanName}"
-  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+  let some (.thm .safe 0 ty _) := p.decl? thm
     | throw s!"string: equation for {op.leanName} is not a safe level-monomorphic theorem"
   if p.byStatement.contains thm then
     throw s!"string: equation for {op.leanName} was read by statement without its proof"
@@ -423,7 +423,7 @@ structure ValidArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : Array
   pinned : some (Pinned.addrNat (p.addr f)) = pins.arrayOp? op
   eqn : ∃ expected ty val,
     arrayEqnType p pins op = some expected ∧
-    p.decl? thm = some (.defn .thm .safe 1 ty val) ∧
+    p.decl? thm = some (.thm .safe 1 ty val) ∧
     p.byStatement.contains thm = false ∧
     ty.eqv expected = true ∧
     checkAxiomClosure p thm = .ok ()
@@ -432,7 +432,7 @@ structure ValidByteArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : B
   pinned : some (Pinned.addrNat (p.addr f)) = pins.byteArrayOp? op
   eqn : ∃ expected ty val,
     byteArrayEqnType p pins op = some expected ∧
-    p.decl? thm = some (.defn .thm .safe 0 ty val) ∧
+    p.decl? thm = some (.thm .safe 0 ty val) ∧
     p.byStatement.contains thm = false ∧
     ty.eqv expected = true ∧
     checkAxiomClosure p thm = .ok ()
@@ -441,7 +441,7 @@ structure ValidStringEntry (pins : ArrayPins) (p : Program) (f : CId) (op : Stri
   pinned : some (Pinned.addrNat (p.addr f)) = pins.stringOp? op
   eqn : ∃ expected ty val,
     stringEqnType p pins op = some expected ∧
-    p.decl? thm = some (.defn .thm .safe 0 ty val) ∧
+    p.decl? thm = some (.thm .safe 0 ty val) ∧
     p.byStatement.contains thm = false ∧
     ty.eqv expected = true ∧
     checkAxiomClosure p thm = .ok ()
@@ -460,10 +460,10 @@ theorem checkArrayOp_sound {pins : ArrayPins} {p : Program} {f : CId} {op : Arra
       | some d =>
         simp only [hd] at h
         cases d with
-        | defn k safety uparams ty val =>
-          cases k <;> cases safety <;> cases uparams <;>
+        | thm safety uparams ty val =>
+          cases safety <;> cases uparams <;>
             try simp [throw, throwThe, MonadExceptOf.throw] at h
-          case thm.safe.succ n =>
+          case safe.succ n =>
             cases n with
             | succ _ => simp at h
             | zero =>
@@ -495,8 +495,8 @@ theorem checkByteArrayOp_sound {pins : ArrayPins} {p : Program} {f : CId} {op : 
       | some d =>
         simp only [hd] at h
         cases d with
-        | defn k safety uparams ty val =>
-          cases k <;> cases safety <;> cases uparams <;>
+        | thm safety uparams ty val =>
+          cases safety <;> cases uparams <;>
             try simp [throw, throwThe, MonadExceptOf.throw] at h
           by_cases hbs : p.byStatement.contains thm = true
           · simp [hbs] at h
@@ -526,8 +526,8 @@ theorem checkStringOp_sound {pins : ArrayPins} {p : Program} {f : CId} {op : Str
       | some d =>
         simp only [hd] at h
         cases d with
-        | defn k safety uparams ty val =>
-          cases k <;> cases safety <;> cases uparams <;>
+        | thm safety uparams ty val =>
+          cases safety <;> cases uparams <;>
             try simp [throw, throwThe, MonadExceptOf.throw] at h
           by_cases hbs : p.byStatement.contains thm = true
           · simp [hbs] at h

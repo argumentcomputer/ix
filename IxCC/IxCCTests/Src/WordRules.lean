@@ -331,7 +331,7 @@ def tampered (a : Assert) : IO Unit := do
     -- the unread marker
     expect a (entries.all fun (_, _, _, thm) => !p.byStatement.contains thm &&
         match p.decl? thm with
-        | some (.defn .thm _ _ _ v) => v != Term.unreadProof
+        | some (.thm _ _ _ s) => s.expand != Term.unreadProof
         | _ => false)
       "every word entry's theorem is read with its proof"
     -- the unread marker, were a word theorem read by statement, is refused by `checkWord`
@@ -344,7 +344,7 @@ def tampered (a : Assert) : IO Unit := do
         "a word theorem read by statement gets no word entry"
       expect a (d.any (·.message.startsWith "word: the equation was read by its statement"))
         "with checkWord's diagnostic"
-      -- and `checkAxiomClosure` alone refuses it too (both of its branches)
+      -- and `checkAxiomClosure` alone refuses it too
       expect a (Table.checkAxiomClosure pb thm matches .error _)
         "checkAxiomClosure refuses a theorem read by statement"
       expect a (Table.checkAxiomClosure p thm matches .ok _)
@@ -396,13 +396,13 @@ def tampered (a : Assert) : IO Unit := do
     let some thm := add.theorem?.bind fun x => index.get? x
       | expect a false "UInt64.add's theorem read"
     match p.decl? thm with
-    | some (.defn .thm .safe 0 ty _) =>
+    | some (.thm .safe 0 ty _) =>
       let push := fun (p : Program) (d : Decl) =>
         let c := p.size
         let ad := IxCCTests.Src.Builder.fakeAddr (c + 1000000)
         (p.push { ref := .member ad 0, addr := ad, decl := d }, c)
       let (p1, ax) := push p (.axio false 0 ty)
-      let (p2, bad) := push p1 (.defn .thm .safe 0 ty (.const ax []))
+      let (p2, bad) := push p1 (Decl.thmOfTerm .safe 0 ty (.const ax []))
       let props := hints.proposals.map fun q =>
         if q.kind == .word && q.name? == some "UInt64.add" then { q with theorem? := some (p2.addr bad) }
         else q

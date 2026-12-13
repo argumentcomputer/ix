@@ -204,7 +204,7 @@ def run (a : Assert) : IO (List String) := do
   for (op, subj, eqn) in [(WordOp.mulWideHi, loId, hiEqn), (.addCarryOut, addLoId, addLoEqn)] do
     let some ty := Table.statementWordEqnType p op subj | throw (IO.userError "no statement")
     let (p1, ax) := push p (.axio false 0 ty)
-    let (p2, bad) := push p1 (.defn .thm .safe 0 ty (.const ax []))
+    let (p2, bad) := push p1 (Decl.thmOfTerm .safe 0 ty (.const ax []))
     expect a (Table.statementWordOp? p2 subj bad == some op) s!"the axiom's statement is {op.leanName .w64}'s"
     expect a (match Table.checkWord {} p2 subj .w64 op bad with
         | .error e => e.startsWith "theorem depends on a non-standard axiom"
@@ -214,7 +214,7 @@ def run (a : Assert) : IO (List String) := do
     let (p3, fake) := push p (.axio false 0 subjTy)
     let some ty3 := Table.statementWordEqnType p3 op fake | throw (IO.userError "no statement")
     let (p4, ax4) := push p3 (.axio false 0 ty3)
-    let (p5, thm5) := push p4 (.defn .thm .safe 0 ty3 (.const ax4 []))
+    let (p5, thm5) := push p4 (Decl.thmOfTerm .safe 0 ty3 (.const ax4 []))
     expect a (match Table.checkWord {} p5 fake .w64 op thm5 with
         | .error e => e.startsWith "word: the subject of"
         | .ok () => false)

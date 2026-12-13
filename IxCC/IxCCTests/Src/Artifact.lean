@@ -114,6 +114,7 @@ def decl : Decl → String
       {listOf rule rules}\n    {term ty}"
   | .quot k l ty => paren s!".quot {quotKind k} {l}\n    {term ty}"
   | .axio s l ty => paren s!".axio {s} {l}\n    {term ty}"
+  | .thm s l ty pf => paren s!"Decl.thmOfTerm {safety s} {l}\n    {term ty}\n    {term pf.expand}"
 
 /-- A trie, literally; `f` receives each value's key (the subtrie's root
 holds key `k`, its children add bit weight `w`). -/

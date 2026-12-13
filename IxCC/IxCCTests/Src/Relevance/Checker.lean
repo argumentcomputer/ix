@@ -96,7 +96,7 @@ def levelExact (a : Assert) : IO Unit := do
   let f := extraId 0
   let thm := extraId 1
   let fDecl : Decl := .defn .defn .safe 1 (.pi {} ty ty) (lam (.natLit 0) { rel := .proof zeroAt0 })
-  let thmDecl : Decl := .defn .thm .safe 0 ty (.natLit 0)
+  let thmDecl : Decl := Decl.thmOfTerm .safe 0 ty (.natLit 0)
   let build := fun (value : Term) =>
     let (p, _, _, _) := withConsts [fDecl, thmDecl] value
     let ann := annOf p (rootKeys p)
@@ -370,11 +370,11 @@ def headReadsCase (entry : Resolve) (erased : Bool) : Program × Ann × Checked 
   let (b1, nat) := bld.add (.induct true 0 0 0 (.sort (.succ .zero)) [])
   bld := b1
   let natT : Term := .const nat []
-  let (b1, zero) := bld.add (.ctor true 0 nat 0 0 0 natT)
+  let (b1, zeroC) := bld.add (.ctor true 0 nat 0 0 0 natT)
   bld := b1
   let (b1, succ) := bld.add (.ctor true 0 nat 1 0 1 (.pi {} natT natT))
   bld := b1
-  bld := bld.setDecl nat (.induct true 0 0 0 (.sort (.succ .zero)) [zero, succ])
+  bld := bld.setDecl nat (.induct true 0 0 0 (.sort (.succ .zero)) [zeroC, succ])
   let b0 : Binder := if erased then { mode := .erased } else {}
   let (b1, op) := bld.add (.defn .defn .safe 0 (.pi b0 natT (.pi {} natT natT)) (lams 2 (.natLit 0)))
   bld := { b1 with resolve := b1.resolve.set! op (some entry) }
@@ -384,10 +384,10 @@ def headReadsCase (entry : Resolve) (erased : Bool) : Program × Ann × Checked 
   bld := b1
   let p := bld.program #[main]
   let ann : Ann := {
-    consts := NatMap.ofList [(nat, { result := .type, params := [] }), (zero, { result := .rel, params := [] }),
+    consts := NatMap.ofList [(nat, { result := .type, params := [] }), (zeroC, { result := .rel, params := [] }),
       (succ, { result := .rel, params := [.rel] }), (op, { result := .rel, params := [r0, .rel] }),
       (main, { result := .rel, params := [] })]
-    ctors := NatMap.ofList [(zero, { fields := [] }), (succ, { fields := [.keep] })]
+    ctors := NatMap.ofList [(zeroC, { fields := [] }), (succ, { fields := [.keep] })]
     nodes := [(.value main, mainV.tagOrder)] }
   let ch : Checked := { consts := ann.consts, ctors := ann.ctors, keys := [.value main],
                         reached := [main, op], instances := [] }
