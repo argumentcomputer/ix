@@ -216,7 +216,7 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 /-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Wave 18 Finding 47). -/
 def compiledIxvmFallbackRootAddressHex : String :=
-  "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8"
+  "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
 
 private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
   match Json.parse FormalKeys.compiledIxvmPinText with
@@ -1402,6 +1402,11 @@ def targetPaths (p : Cli.Parsed) (targets : Array FormalProver.Target) : IO (Arr
 /-- The certified IxVM claim program with its circuits. -/
 def artifactPath (p : Cli.Parsed) : IO String := targetPath p .ixvm
 
+/-- Explicit compiled aggregation (`AggrEnvelope.verify`) artifact selected via
+`IX_AGGR_COMPILED_ARTIFACT`. -/
+def compiledAggrArtifactPath? : IO (Option String) := do
+  return (← IO.getEnv "IX_AGGR_COMPILED_ARTIFACT").filter (!·.isEmpty)
+
 /-- Whether fixed-`kind = 0` `IxVM` verifying-key aggregation (`MultiStark.FixedIxvmKey`)
 is selected:
 - explicit `--fixed-ixvm-vk` and `--dynamic-aggr` cannot be combined (fail closed);
@@ -1414,6 +1419,7 @@ def fixedIxvmVkEnabled (p : Cli.Parsed) : IO Bool := do
     throw (IO.userError "--fixed-ixvm-vk cannot be combined with --dynamic-aggr")
   if p.hasFlag "fixed-ixvm-vk" then return true
   if p.hasFlag "dynamic-aggr" then return false
+  if (← compiledAggrArtifactPath?).isSome then return false
   match ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" with
   | some raw =>
     let trimmed := raw.trimAscii.toString.toLower
@@ -1713,12 +1719,20 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
   let ixvmKey ← (← ixvmSelected.system).key
   let fixedAggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
     (allowExternalOverride := p.hasFlag "fixed-ixvm-vk")
-  let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
+  let mut items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
     ("verifier", verifierPath, none, cuda),
     ("aggregation", dynAggrPath, none, cuda),
     ("aggregation_fixed", fixedAggrPath, none, cuda)
   ]
+  if let some compiledAggrPath := (← IO.getEnv "IX_AGGR_COMPILED_ARTIFACT").filter (!·.isEmpty) then
+    items := items.push ("aggregation_compiled", compiledAggrPath, none, cuda)
+  for (name, var) in #[
+      ("hop1", "IX_HOP1_ARTIFACT"),
+      ("fixed_hop2", "IX_FIXED_HOP2_ARTIFACT"),
+      ("fixed_hop_final", "IX_FIXED_HOP_FINAL_ARTIFACT")] do
+    if let some hopPath := (← IO.getEnv var).filter (!·.isEmpty) then
+      items := items.push (name, hopPath, none, false)
   let mut expected : Array System.FilePath := #[]
   for (name, path, compiledPin?, genCuda) in items do
     let selected := { ← Selected.load registry path with compiledPin? }

@@ -44,6 +44,7 @@ structure Context extends Keys where
   ixvmSystem : FormalProver.System
   aggrSystem : FormalProver.System
   compiledIxvm : Bool := false
+  compiledEnvelope : Bool := false
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
   rowCap? : Option Nat := none
@@ -51,6 +52,16 @@ structure Context extends Keys where
 def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
     IO (Selected × FormalProver.System × Identity) := do
   let selected ← artifact p registry
+  let aggrSystem ← selected.system
+  let aggr ← identity aggrSystem true
+  return (selected, aggrSystem, aggr)
+
+/-- Load a compiled `AggrEnvelope.verify` aggregation package from `path`, verifying its
+`native-aggregation-compiled` executor match when native executors are linked. -/
+def compiledAggrIdentity (registry : FormalProver.Registry) (path : String) :
+    IO (Selected × FormalProver.System × Identity) := do
+  let selected ← Selected.load registry path
+  FormalAiur.checkExecutorByName "aggregation-compiled" selected
   let aggrSystem ← selected.system
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
@@ -66,19 +77,22 @@ structure VerifyContext where
   allowed : ByteArray
   aggrSystem? : Option FormalProver.System := none
   compiledIxvm : Bool := false
+  compiledEnvelope : Bool := false
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
   devKeysOuter : Bool := false
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
   { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem,
-    compiledIxvm := ctx.compiledIxvm, uncertified := ctx.uncertified,
+    compiledIxvm := ctx.compiledIxvm, compiledEnvelope := ctx.compiledEnvelope,
+    uncertified := ctx.uncertified,
     fixedIxvmVk := ctx.fixedIxvmVk }
 
 /-- The `ClaimPolicy.Route` for `ctx` and whether the proof is compressed / shrunk. -/
 def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := false)
     (devKeysOuter : Bool := ctx.devKeysOuter) : ClaimPolicy.Route :=
-  if ctx.compiledIxvm then
+  if ctx.compiledEnvelope then .compiledEnvelope
+  else if ctx.compiledIxvm then
     if packed then
       .compiledCompressed (uncertified := ctx.uncertified) (zk := zk)
         (fixedIxvmVk := ctx.fixedIxvmVk) (devKeysOuter := devKeysOuter)
@@ -373,6 +387,15 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
                        compiledIxvm := true, uncertified, fixedIxvmVk := true }
           else
             let registry ← FormalProver.Registry.new
+            if let some compiledAggrPath ← FormalAiur.compiledAggrArtifactPath? then
+              let (_, aggrSystem, aggr) ← compiledAggrIdentity registry compiledAggrPath
+              let some ixvmDigest := Address.fromString cp.key
+                | throw (IO.userError s!"malformed committed ixvm-c key digest {cp.key}")
+              let ixvmIdx := cp.entry.getD 0
+              let allowed := Aggr.allowedOfDigests ixvmDigest.hash ixvmIdx
+                (Address.blake3 aggr.key).hash aggr.index
+              return { aggr, allowed, aggrSystem? := some aggrSystem,
+                       compiledIxvm := true, compiledEnvelope := true, uncertified }
             let (_, aggrSystem, aggr) ← aggrIdentity p registry
             let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledIxvmAggr aggr.key aggr.index
             return { aggr, allowed, aggrSystem? := some aggrSystem,
@@ -397,6 +420,11 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true }
+    if let some compiledAggrPath ← FormalAiur.compiledAggrArtifactPath? then
+      let (_, aggrSystem, aggr) ← compiledAggrIdentity registry compiledAggrPath
+      let allowed := Aggr.allowedBlob c.identity.key c.identity.index aggr.key aggr.index
+      return { aggr, allowed, aggrSystem? := some aggrSystem,
+               compiledIxvm := true, compiledEnvelope := true, uncertified := c.uncertified }
     let (_, aggrSystem, aggr) ← aggrIdentity p registry
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
       c.identity.key c.identity.index aggr.key aggr.index
@@ -471,6 +499,13 @@ def context (p : Cli.Parsed) : IO Context := do
       return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
                ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true,
+               rowCap? := c.pin.rowCap? }
+    if let some compiledAggrPath ← FormalAiur.compiledAggrArtifactPath? then
+      let (aggrSelected, aggrSystem, aggr) ← compiledAggrIdentity registry compiledAggrPath
+      let allowed := Aggr.allowedBlob c.identity.key c.identity.index aggr.key aggr.index
+      return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
+               ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
+               compiledIxvm := true, compiledEnvelope := true, uncertified := c.uncertified,
                rowCap? := c.pin.rowCap? }
     let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3

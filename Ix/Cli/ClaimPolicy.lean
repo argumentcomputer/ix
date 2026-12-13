@@ -340,6 +340,7 @@ inductive Route where
   | aggregate
   | compressed (devKeysOuter : Bool := false) (devSrs : Bool := false)
   | compiledAggregated (uncertified : Bool := false) (fixedIxvmVk : Bool := false)
+  | compiledEnvelope
   | compiledCompressed (uncertified : Bool := false) (zk : Bool := false)
       (fixedIxvmVk : Bool := false) (devKeysOuter : Bool := false)
   deriving BEq, Repr, Inhabited
@@ -347,7 +348,13 @@ inductive Route where
 /-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
 def Route.isDirect : Route → Bool
   | .direct | .compiledDirect _ => true
-  | .aggregate | .compressed _ _ | .compiledAggregated _ _ | .compiledCompressed _ _ _ _ => false
+  | .aggregate | .compressed _ _ | .compiledAggregated _ _ | .compiledCompressed _ _ _ _
+    | .compiledEnvelope => false
+
+def compiledEnvelopeTheoremScope : String :=
+  "theorem: conditional; the compiled AggrEnvelope package theorem requires a source-root witness \
+    and a certificate linking that program to the accepted key. This verifier checks the proof \
+    bytes but does not discharge those artifact premises."
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
 the claim is verified, or the flag that accepts it open. `spec` is this build's
@@ -528,6 +535,7 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         layout. A root proof alone does not supply an accepted witness tree"
   let typingScope (isCheckEnv : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
+    | .compiledEnvelope => compiledEnvelopeTheoremScope
     | .compiledDirect certified => compiledTypingScope certified ctx asm
     | .compiledAggregated uncertified fixedIxvmVk =>
         compiledAggrScope isCheckEnv false uncertified false fixedIxvmVk false ctx asm

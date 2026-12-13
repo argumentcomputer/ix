@@ -506,5 +506,17 @@ opaque exportTiling2PinsRaw
   (bundleDir outDir : @& String) (hasDevice : Bool) (device : UInt32)
   (proverCacheDir : @& String) : IO String
 
+/-- Write, for each intermediate hop `i` (from 1) of a `lean-tiling2-v1` bundle directory, its
+verifying key to `outDir/hop<i>.vk` and the fixed traces the key commits to
+(`stark_shrinker::fixed_trace_bytes`, read by `OuterCompact.fixedTraceOfBytes`) to
+`outDir/hop<i>.fixed.bin`. Returns one line per hop: `<i> <package blake3> <vk blake3>`. -/
+@[extern "rs_stark_shrinker_tiling2_hop_keys"]
+opaque tiling2HopKeysRaw (bundleDir outDir : @& String) : IO String
+
+/-- The fixed-hop verifier's pinned security profile allows one public claim.
+Every predecessor request row becomes a claim in its proof. -/
+@[extern "rs_stark_shrinker_check_fixed_predecessor_layout"]
+opaque checkFixedPredecessorLayout (layout : @& String) : IO Unit
+
 end Ix.Cli.StarkShrinker
 end

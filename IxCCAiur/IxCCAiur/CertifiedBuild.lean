@@ -2235,9 +2235,9 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       rw [hSel] at hFind
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
-/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining `25bcbfc02` F51/assumed-proj fixes, `addressOfDigestWordsDirect`, and IX-10/IX-11; updated after merged root hash check). -/
+/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  "c16de7a9d8cd0ca928f1f4077f69d676a5a864d78d260ba232d44a6731132d23"
+  "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=

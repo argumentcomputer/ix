@@ -53,14 +53,14 @@ private def run (dir : FilePath) (cmd : String) (args : Array String) : IO Unit 
 
 private def equations : List (String × String) :=
   [("StarkWire.sysNodeHasS2", "VerifierNodeShapes.sysNodeHasS2_eq_stage2Flag"),
-   ("CompressWrapPure.admAffAt", "VerifierNodeShapes.admAffAt_eq_affineAt"),
-   ("CompressWrapPure.admHasZeroEq", "AdmissionShape.admHasZeroEq_eq_flat")]
+   ("CompressWrapPure.buildAffs", "VerifierNodeShapes.buildAffs_eq_step")]
 
 private def privateHelpers : List String :=
   ["VerifierNodeShapes.stage2Inputs", "VerifierNodeShapes.stage2Flag",
-   "VerifierNodeShapes.binaryStep", "VerifierNodeShapes.affineStep",
-   "VerifierNodeShapes.combineAffine", "VerifierNodeShapes.affineAt",
-   "AdmissionShape.admAffEqNat", "AdmissionShape.admEqUpToSignNat", "AdmissionShape.admHasZeroEqFlat"]
+   "VerifierNodeShapes.buildAffsNeg", "VerifierNodeShapes.buildAffsAdd",
+   "VerifierNodeShapes.buildAffsSub", "VerifierNodeShapes.buildAffsMulLeft",
+   "VerifierNodeShapes.buildAffsMulRight", "VerifierNodeShapes.buildAffsMul",
+   "VerifierNodeShapes.buildAffsNode", "VerifierNodeShapes.buildAffsStep"]
 
 private def prepareSidecars (work : FilePath) (selected : List (String × String)) : IO Unit := do
   let j ← IO.ofExcept (Json.parse (← IO.FS.readFile (work / "source-equations.json")))
@@ -86,13 +86,17 @@ private def prepareSidecars (work : FilePath) (selected : List (String × String
     unless (row.getObjValAs? String "inline").toOption == some "never" do
       throw <| IO.userError s!"expected circuit_noinline for {name}"
     rows := (key, Json.mkObj [("inline", toJson "never")]) :: rows
-  let some compress := named["StarkWire.blake3Compress"]?
-    | throw <| IO.userError "missing Blake3 compression function in the closure"
-  let binding ← IO.ofExcept (table.getObjVal? compress.toHex)
-  unless (binding.getObjValAs? String "intrinsic").toOption == some "blake3.compress" do
-    throw <| IO.userError "missing blake3.compress annotation on the selected source"
-  rows := (compress.toHex, Json.mkObj [("intrinsic", toJson "blake3.compress"),
-    ("inline", toJson "never")]) :: rows
+  for (fnName, intrName) in [
+      ("StarkWire.blake3Compress", "blake3.compress"),
+      ("StarkWire.glMul", "field.mul"),
+      ("StarkWire.glAdd", "field.add")] do
+    let some addr := named[fnName]?
+      | throw <| IO.userError s!"missing {fnName} in the closure"
+    let binding ← IO.ofExcept (table.getObjVal? addr.toHex)
+    unless (binding.getObjValAs? String "intrinsic").toOption == some intrName do
+      throw <| IO.userError s!"missing {intrName} annotation on {fnName}"
+    rows := (addr.toHex, Json.mkObj [("intrinsic", toJson intrName),
+      ("inline", toJson "never")]) :: rows
   let selected := Json.mkObj [("format", toJson "ixcc/circuit-schedule/1"),
     ("byFun", Json.mkObj []), ("byAddress", Json.mkObj rows)]
   IO.FS.writeFile (work / "schedule.json") (selected.pretty ++ "\n")
@@ -126,7 +130,7 @@ def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes : Bool) 
     let cc ← executable repo "IXCC_AIUR" "IxCCAiur/.lake/build/bin/ixcc-aiur"
     let prover ← executable repo "IX_PROVER" "target/release/ix-prover"
     let source ← match mode with
-      | .wrap => IO.FS.readFile (repo / "IxCCAiur/Compression/CompressWrapEntry.lean")
+      | .wrap => IO.FS.readFile (repo / "IxCCAiur/IxCCAiur/Compression/CompressWrapEntry.lean")
       | .fixed vk _ => do
         let lean := (← IO.getEnv "LEAN").getD "lean"
         let r ← IO.Process.output {
@@ -139,7 +143,7 @@ def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes : Bool) 
       ("StarkWire.u64BytesOfNat", "CompressionByteEncoding.u64BytesOfNat_eq_splitBytes") :: equations
       else equations
     IO.FS.writeFile (work / "Hop.lean")
-      (byteImport ++ "import IxCCAiur.Compression.VerifierNodeShapes\nimport IxCCAiur.Compression.AdmissionShape\n" ++ source)
+      (byteImport ++ "import IxCCAiur.Compression.VerifierNodeShapes\n" ++ source)
     let seeds := String.intercalate "," (mode.root :: selected.map Prod.snd)
     run work ix #["--no-build", "Hop.lean", "--consts", seeds, "--equations", "--word-equations",
       "--out", "closure.ixe", "--equations-out", "source-equations.json", "--circuit-schedule-out",
@@ -148,7 +152,8 @@ def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes : Bool) 
     let args := #["closure.ixe", "--equations", "equations.json", "--root", mode.root,
       "--certified-build", "--recursive-entry", "--no-params-entry", "--certified-word-prims",
       "--link-blake3", "--fuel-erase-min", "36028797018963968", "--entry-name", mode.entry,
-      "--field-lower", "--no-inline-fuse", "--no-embedded-meta", "--schedule", "schedule.json",
+      "--goldilocks-limb-fast", "--goldilocks-limb-add",
+      "--no-inline-fuse", "--no-embedded-meta", "--schedule", "schedule.json",
       "--certified-bindings-allowlist", "allowlist.json",
       "--check-enables", "--stats", "-o", "hop.ixa"] ++
       (if blake3GCall then #["--blake3-g-call"] else #[])

@@ -105,11 +105,19 @@ def nativeExecutorsEnabled : IO Bool := do
   let disabled := (← IO.getEnv "IX_NATIVE_EXECUTORS") matches some "0" | some "false" | some "no"
   return !disabled
 
+/-- Cargo features for optional generated executor slots emitted by
+`Ix.Cli.FormalAiur.writeGenerated`. -/
+def extraSlotFeatures : Array (String × String) := #[
+  ("IX_AGGR_COMPILED_ARTIFACT", "formal-aggregation-compiled"),
+  ("IX_HOP1_ARTIFACT", "formal-hop1"),
+  ("IX_FIXED_HOP2_ARTIFACT", "formal-fixed-hop2"),
+  ("IX_FIXED_HOP_FINAL_ARTIFACT", "formal-fixed-hop-final")]
+
 /-- Rust feature selection shared by compilation and native runtime linkage.
 IX_NO_PAR=1 disables parallel; `cudaEnabled` enables CUDA. `native` links the
 generated native executors (`formal_generated`), and with
 IX_FORMAL_COMPILED_TRACE=1 also the generated CUDA trace writers of formal
-IxVM (`AIUR_GPU_TRACE=compiled`). -/
+IxVM and compiled aggregation (`AIUR_GPU_TRACE=compiled`). -/
 def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool := false) :
     IO (Array String) := do
   let mut features := #[]
@@ -119,6 +127,9 @@ def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool
     features := features.push "native-executors"
     if ← formalCompiledTraceEnabled then
       features := features.push "formal-compiled-trace"
+    for (envVar, feature) in extraSlotFeatures do
+      if !((← IO.getEnv envVar).getD "").isEmpty then
+        features := features.push feature
   if net && !System.Platform.isOSX then features := features.push "net"
   if testFfi then features := features.push "test-ffi"
   return features
@@ -218,7 +229,9 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK"]
+    "IX_FORMAL_COMPILED_TRACE", "IX_NATIVE_EXECUTORS", "IX_AGGR_FIXED_IXVM_VK",
+    "IX_AGGR_COMPILED_ARTIFACT", "IX_HOP1_ARTIFACT", "IX_FIXED_HOP2_ARTIFACT",
+    "IX_FIXED_HOP_FINAL_ARTIFACT"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList
@@ -331,6 +344,7 @@ target formal_generated pkg : FilePath := do
       let aiurTrace ← artifactTrace "IX_AIUR_ARTIFACT"
       let verifierTrace ← artifactTrace "IX_VERIFIER_ARTIFACT"
       let aggrTrace ← artifactTrace "IX_AGGR_ARTIFACT"
+      let slotTraces ← extraSlotFeatures.mapM fun (envVar, _) => artifactTrace envVar
       let ixvmCPinPath := pkg.dir / "tools" / "ixvm-c.pin.json"
       let ixvmCPinTrace ← if ← ixvmCPinPath.pathExists then
         pure (toString (Hash.ofByteArray (← IO.FS.readBinFile ixvmCPinPath)))
@@ -341,7 +355,8 @@ target formal_generated pkg : FilePath := do
         s!"compiledPinDigest={compiledPinDigestEnv};compiledDigest={compiledDigestEnv};" ++
         s!"compiledVkDigest={compiledVkDigestEnv};aggrFixedIxvmVk={aggrFixedIxvmVkEnv};" ++
         s!"ixvmCPin={ixvmCPinTrace};" ++
-        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace}"
+        s!"aiur={aiurTrace};verifier={verifierTrace};aggr={aggrTrace};" ++
+        s!"slots={",".intercalate slotTraces.toList}"
       return .ofHash (Hash.ofString envKey) s!"formal_generated: {envKey}") fun exe => do
     proc {
       cmd := exe.toString
