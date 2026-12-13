@@ -1,5 +1,8 @@
-import IxCC.Cfg.Rc.Native
-import IxCC.Cfg.Rc.Proof.Physical.NativeCalls
+import IxCC.Cfg.Rc.Check
+import IxCC.Cfg.Rc.Inline
+import IxCC.Cfg.Rc.Raw
+import IxCC.Lir.Proof.Steps
+import IxCC.Rt.Switches
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
@@ -54,8 +57,5 @@ theorem marker_return {p : Lir.Program} {fd : Lir.Func} {g callee dummy : Nat}
       .next {mem, ctx, stack := {caller with env := caller.env.insert dummy 1, dsts := []} :: rest} false := by
   apply Lir.step_ret_caller (vals := [1]) function block rfl rfl (by simp [Lir.evalArgs, Lir.Arg.eval])
   simp [dest, Lir.bindParams]
-
-
-
 
 end IxCC.Cfg.Rc.Native

@@ -76,7 +76,12 @@ private def arrLoopJUniq : JUniq :=
 #guard arrLoopJUniq.getD 0 [] == [true, true]
 
 -- 3. `checkOwnedJ` accepts `liveMapArrJ arrLoopProg` with `retUnique = true`!
-#guard checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 == true
+#guard checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 false
+  (ownSigs arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2) == true
+
+-- The checker infers no join masks: at the empty triple `j0`'s parameters are not `@unique`, so the
+-- `@unique` return of `v3` is refused.
+#guard checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 false {} == false
 
 -- 4. Negative control: exported parameter `v0` (not `@unique`) passed into `j0` must clear `@unique`!
 private def aliasedLoopBody : Fir.Code :=
@@ -101,7 +106,8 @@ private def aliasedLoopJUniq : JUniq :=
 -- `v0` is an exported (non-`@unique`) parameter, so param 1 (`v2`) of `j0` MUST be cleared to `false`!
 #guard aliasedLoopJUniq.getD 0 [] == [true, false]
 #guard ((aliasedLoopRes.2.2.getD 0 ([], false)).2) == false
-#guard checkOwnedJ aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2 == true
+#guard checkOwnedJ aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2 false
+  (ownSigs aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2) == true
 
 -- 5. Negative control: forging `j0 ↦ [true, true]` on `aliasedLoopCode` is REJECTED by `checkCode`!
 private def forgedJUniq : JUniq := Src.NatMap.insert .leaf 0 [true, true]

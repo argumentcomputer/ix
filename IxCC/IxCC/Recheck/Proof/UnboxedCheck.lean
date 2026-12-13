@@ -10,25 +10,20 @@ Proves:
 - `scalarPrimUnboxed_rejects_tagged_prims`: explicit rejection of tagged-only
   scalar primitives (`.natPow`, `.natGcd`, `.natShl`) and unsupported word
   comparison ops (`.decEq`, `.decLt`, `.decLe`).
-- `boxedOrTaggedProcs_arr_contains_arrReuse`: all 5 array-route constructor
-  reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`,
-  `arrResetUWrapper`, `arrReuseWrapper`, `arrReuseUWrapper`) belong to
-  `boxedOrTaggedProcs layout true`.
 - `checkUnboxed_rejects_none_arrLayout` & `checkUnboxed_rejects_none_rcOwn`:
   fail-closed rejection when `arrLayout` or `rcOwn` is absent.
 - `funUnboxedFir_spec`: decomposes `funUnboxedFir F L f = true` into
   `arrLayoutOk`, unboxed parameter/local/return shapes with exact `varWidth` /
   `retWidth` agreement, and `unboxedNoCoercions = true`.
-- `funcHasBoxedOrTaggedFallback_false_spec`: any function `g` with
-  `funcHasBoxedOrTaggedFallback boxedProcs P g = false` exists in `P`, has zero
-  `.fail .natOverflow` blocks, is not in `boxedProcs`, and calls zero
-  `boxedProcs`.
+- `funcHasNatOverflow_false_spec`: any function `g` with `funcHasNatOverflow P g = false`
+  exists in `P` and has zero `.fail .natOverflow` blocks.
 - **`checkUnboxed_sound`**: whenever `checkUnboxed` accepts function `f` over
   `reach` in `P`, then:
   1. `arrLayout? = some L` and `rcOwn? = some rcOwn` with `arrLayoutOk rcOwn.fir L = true`;
-  2. for every `g` transitively reachable from `f` (`LirReach P f g`),
-     `funcHasBoxedOrTaggedFallback boxedProcs P g = false` (no `.fail .natOverflow`,
-     no boxed ctor/array/reuse ops);
+  2. every `g` transitively reachable from `f` (`LirReach P f g`) is a source function
+     (`g < rcOwn.layout.sourceCount`) or a runtime procedure
+     `Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .unboxed` admits, and has
+     `funcHasNatOverflow P g = false`;
   3. for every reachable user function `g` (`LirReach P f g`, `g < cfgSize`),
      `funUnboxedFir rcOwn.fir L g = true`.
 -/
@@ -81,37 +76,18 @@ theorem scalarPrimUnboxed_rejects_tagged_prims (L : ArrLayout) (f : FunId) (x : 
   refine ⟨?_, ?_, ?_, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩ <;>
     simp [scalarPrimUnboxed, Rt.LowerRaw.isNatRaw64]
 
-/-- On the array-RC route, `boxedOrTaggedProcs layout true` includes all 5 constructor
-reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`, `arrResetUWrapper`,
-`arrReuseWrapper`, `arrReuseUWrapper`) located at `arrReuseBase layout`. -/
-theorem boxedOrTaggedProcs_arr_contains_arrReuse (layout : Cfg.Rc.Native.Layout) :
-    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ boxedOrTaggedProcs layout true ∧
-    (∀ i < layout.ctors.length,
-      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrResetUWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ boxedOrTaggedProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrReuseUWrapper layout i ∈ boxedOrTaggedProcs layout true) := by
-  unfold boxedOrTaggedProcs
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.mem_append, List.mem_cons,
-    List.mem_flatMap, List.mem_range, List.not_mem_nil, or_false]
-  refine ⟨Or.inr (Or.inl trivial), fun i hi =>
-    ⟨Or.inr (Or.inr ⟨i, hi, Or.inl rfl⟩),
-     Or.inr (Or.inr ⟨i, hi, Or.inr (Or.inl rfl)⟩),
-     Or.inr (Or.inr ⟨i, hi, Or.inr (Or.inr (Or.inl rfl))⟩),
-     Or.inr (Or.inr ⟨i, hi, Or.inr (Or.inr (Or.inr rfl))⟩)⟩⟩
-
 /-! ## Fail-closed rejection when `arrLayout?` or `rcOwn?` is absent -/
 
 theorem checkUnboxed_rejects_none_arrLayout {cfgSize : Nat}
-    {rcOwn? : Option InPlaceOwnCtx} {boxedProcs : List Lir.FunId}
+    {rcOwn? : Option InPlaceOwnCtx}
     {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId} :
-    (checkUnboxed cfgSize none rcOwn? boxedProcs P f reach).isOk = false := by
+    (checkUnboxed cfgSize none rcOwn? P f reach).isOk = false := by
   rfl
 
 theorem checkUnboxed_rejects_none_rcOwn {cfgSize : Nat}
-    {L : ArrLayout} {boxedProcs : List Lir.FunId}
+    {L : ArrLayout}
     {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId} :
-    (checkUnboxed cfgSize (some L) none boxedProcs P f reach).isOk = false := by
+    (checkUnboxed cfgSize (some L) none P f reach).isOk = false := by
   rfl
 
 /-! ## Component specifications -/
@@ -134,36 +110,22 @@ theorem funUnboxedFir_spec {F : Fir.Program} {L : ArrLayout} {f : FunId}
     obtain ⟨⟨⟨hps, hls⟩, hret⟩, hnc⟩ := hrest
     exact ⟨hlok, fd, rfl, hps, hls, hret, hnc⟩
 
-theorem funcHasBoxedOrTaggedFallback_false_spec {boxedProcs : List Lir.FunId}
-    {P : Lir.Program} {g : Lir.FunId}
-    (h : funcHasBoxedOrTaggedFallback boxedProcs P g = false) :
+theorem funcHasNatOverflow_false_spec {P : Lir.Program} {g : Lir.FunId}
+    (h : funcHasNatOverflow P g = false) :
     ∃ fn, P.funcs[g]? = some fn ∧
-      g ∉ boxedProcs ∧
-      (∀ blk ∈ fn.blocks.toList, blk.term ≠ .fail .natOverflow) ∧
-      (∀ c ∈ lirCallees fn, c ∉ boxedProcs) := by
-  unfold funcHasBoxedOrTaggedFallback at h
+      (∀ blk ∈ fn.blocks.toList, blk.term ≠ .fail .natOverflow) := by
+  unfold funcHasNatOverflow at h
   cases hfn : P.funcs[g]? with
   | none => simp [hfn] at h
   | some fn =>
-    simp only [hfn, Bool.or_eq_false_iff, lirHasNatOverflow] at h
-    obtain ⟨⟨hg, hovf⟩, hcal⟩ := h
-    refine ⟨fn, rfl, ?_, ?_, ?_⟩
-    · intro hmem
-      have hc : boxedProcs.contains g = true := List.contains_iff_mem.mpr hmem
-      rw [hc] at hg
-      cases hg
-    · intro blk hblk heq
-      have hany : fn.blocks.toList.any (fun b => b.term == .fail .natOverflow) = true := by
-        rw [List.any_eq_true]
-        exact ⟨blk, hblk, by simpa using heq⟩
-      rw [hany] at hovf
-      cases hovf
-    · intro c hc hmem
-      have hany : (lirCallees fn).any boxedProcs.contains = true := by
-        rw [List.any_eq_true]
-        exact ⟨c, hc, List.contains_iff_mem.mpr hmem⟩
-      rw [hany] at hcal
-      cases hcal
+    simp only [hfn, lirHasNatOverflow] at h
+    refine ⟨fn, rfl, ?_⟩
+    intro blk hblk heq
+    have hany : fn.blocks.toList.any (fun b => b.term == .fail .natOverflow) = true := by
+      rw [List.any_eq_true]
+      exact ⟨blk, hblk, by simpa using heq⟩
+    rw [hany] at h
+    cases h
 
 /-! ## Top-level `@[unboxed]` soundness theorem -/
 
@@ -171,22 +133,25 @@ theorem funcHasBoxedOrTaggedFallback_false_spec {boxedProcs : List Lir.FunId}
 accepts function `f` over `reach` in `P`, then:
 1. Both `arrLayout? = some L` and `rcOwn? = some rcOwn` are present with
    `arrLayoutOk rcOwn.fir L = true`;
-2. Every `g` transitively reachable from `f` (`LirReach P f g`) has
-   `funcHasBoxedOrTaggedFallback boxedProcs P g = false` (zero `.fail .natOverflow`,
-   zero boxed ctor allocators, zero constructor reuse wrappers, zero boxed array ops);
+2. Every `g` transitively reachable from `f` (`LirReach P f g`) is a source function or a
+   runtime procedure `Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .unboxed` admits (no
+   constructor cell, constructor reset/reuse or boxed array procedure), and has
+   `funcHasNatOverflow P g = false`;
 3. Every reachable user function `g` (`LirReach P f g`, `g < cfgSize`) satisfies
    `funUnboxedFir rcOwn.fir L g = true` (every param/local/join/return is
    `shapeUnboxed` with matching `varWidth`/`retWidth`, and zero `tagged ↔ raw`
    boundary coercions). -/
 theorem checkUnboxed_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
-    {rcOwn? : Option InPlaceOwnCtx} {boxedProcs : List Lir.FunId}
+    {rcOwn? : Option InPlaceOwnCtx}
     {P : Lir.Program} {f : Lir.FunId} {reach : List Lir.FunId}
-    (h : checkUnboxed cfgSize arrLayout? rcOwn? boxedProcs P f reach = .ok ()) :
+    (h : checkUnboxed cfgSize arrLayout? rcOwn? P f reach = .ok ()) :
     ∃ (L : ArrLayout) (rcOwn : InPlaceOwnCtx),
       arrLayout? = some L ∧
       rcOwn? = some rcOwn ∧
       arrLayoutOk rcOwn.fir L = true ∧
-      (∀ g, LirReach P f g → funcHasBoxedOrTaggedFallback boxedProcs P g = false) ∧
+      (∀ g, LirReach P f g → g < rcOwn.layout.sourceCount ∨
+        g ∈ Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .unboxed) ∧
+      (∀ g, LirReach P f g → funcHasNatOverflow P g = false) ∧
       (∀ g, LirReach P f g → g < cfgSize → funUnboxedFir rcOwn.fir L g = true) := by
   cases arrLayout? with
   | none => simp [checkUnboxed, throw, throwThe, MonadExceptOf.throw] at h
@@ -200,18 +165,25 @@ theorem checkUnboxed_sound {cfgSize : Nat} {arrLayout? : Option ArrLayout}
       · simp only [hcl, ↓reduceIte, pure, Except.pure] at h
         by_cases hlok : arrLayoutOk rcOwn.fir L
         · simp only [hlok, ↓reduceIte] at h
-          cases hfb : reach.find? (funcHasBoxedOrTaggedFallback boxedProcs P) with
+          cases hgate : Cfg.Rc.RawGate.firstRefused rcOwn.layout.sourceCount
+              (Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .unboxed) reach with
+          | some bad => simp [hgate, throw, throwThe, MonadExceptOf.throw] at h
+          | none =>
+          simp only [hgate] at h
+          cases hfb : reach.find? (funcHasNatOverflow P) with
           | some bad => simp [hfb, throw, throwThe, MonadExceptOf.throw] at h
           | none =>
             simp only [hfb] at h
             cases huf : reach.find? (fun g => g < cfgSize && !funUnboxedFir rcOwn.fir L g) with
             | some bad => simp [huf, throw, throwThe, MonadExceptOf.throw] at h
             | none =>
-              refine ⟨L, rcOwn, rfl, rfl, hlok, ?_, ?_⟩
+              refine ⟨L, rcOwn, rfl, rfl, hlok, ?_, ?_, ?_⟩
+              · intro g hrg
+                exact Cfg.Rc.RawGate.firstRefused_eq_none hgate g (lirReach_mem_of_closed hcl hrg)
               · intro g hrg
                 have hmem := lirReach_mem_of_closed hcl hrg
                 have hne := List.find?_eq_none.mp hfb g hmem
-                cases hval : funcHasBoxedOrTaggedFallback boxedProcs P g with
+                cases hval : funcHasNatOverflow P g with
                 | false => rfl
                 | true => exact False.elim (hne hval)
               · intro g hrg hlt

@@ -29,508 +29,66 @@ open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
 
-/-! ## Section 1: Closed-subtree isolation (`IsoClosed`, `IsoPreserved`) -/
+/-! ## Section 1: `IsoPreserved` (`PrivPreserved` under the deep proofs' name) -/
 
-/-- A location predicate `iso` is isolated in heap `H` when every location in `iso` is in bounds
-and no live cell outside `iso` holds a reference into `iso`. -/
-def IsoClosed (H : Heap nc) (iso : Nat → Prop) : Prop :=
-  (∀ k, iso k → k < H.size) ∧
-  (∀ l rc m b, ¬ iso l → H.cell? l = some (.live rc m b) → ∀ k, iso k → refsIn k b.fields = 0)
-
-/-- Every location in `iso` keeps its exact cell (including exact `rc` and mode) and incoming
-edge count across a heap step `before → after`. -/
-def IsoPreserved (before after : Heap nc) (iso : Nat → Prop) : Prop :=
-  ∀ k, iso k → after.cell? k = before.cell? k ∧ edgeCount after k = edgeCount before k
-
-namespace IsoClosed
-
-theorem empty (H : Heap nc) : IsoClosed H (fun _ => False) :=
-  ⟨fun _ h => False.elim h, fun _ _ _ _ _ _ _ h => False.elim h⟩
-
-theorem union {H : Heap nc} {p q : Nat → Prop}
-    (hp : IsoClosed H p) (hq : IsoClosed H q) : IsoClosed H (fun k => p k ∨ q k) := by
-  refine ⟨fun k hk => hk.elim (hp.1 k) (hq.1 k), fun l rc m b hnl hc k hk => ?_⟩
-  rcases hk with hpk | hqk
-  · exact hp.2 l rc m b (fun h => hnl (Or.inl h)) hc k hpk
-  · exact hq.2 l rc m b (fun h => hnl (Or.inr h)) hc k hqk
-
-theorem iUnion {ι : Type} {H : Heap nc} {P : ι → Nat → Prop}
-    (h : ∀ i, IsoClosed H (P i)) : IsoClosed H (fun k => ∃ i, P i k) := by
-  refine ⟨fun k ⟨i, hi⟩ => (h i).1 k hi, fun l rc m b hnl hc k ⟨i, hi⟩ => ?_⟩
-  exact (h i).2 l rc m b (fun hl => hnl ⟨i, hl⟩) hc k hi
-
-theorem of_noEdge {H : Heap nc} {p : Nat → Prop}
-    (hbound : ∀ k, p k → k < H.size) (hedge : ∀ k, p k → edgeCount H k = 0) :
-    IsoClosed H p := by
-  refine ⟨hbound, fun l rc m b _ hc k hk => ?_⟩
-  have hle := refsIn_fields_le hc k
-  have h0 := hedge k hk
-  omega
-
-/-- Starting from a value outside `iso`, no location in `iso` is reachable. -/
-theorem not_reach {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
-    {u : RVal} (hu : ∀ k, iso k → u ≠ .loc k) :
-    ∀ k, iso k → ¬ ReachFromVal H u k := by
-  intro k hk hr
-  induction hr with
-  | root hv => exact hu _ hk hv
-  | @step p rc m b q _ hcp hmq ih =>
-    by_cases hp : iso p
-    · exact ih hp
-    · have h0 := hiso.2 p rc m b hp hcp q hk
-      have hpos := refsIn_pos hmq
-      omega
-
-theorem field_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
-    {l rc : Nat} {m : OMode} {b : Body} (hnl : ¬ iso l)
-    (hc : H.cell? l = some (.live rc m b)) {u : RVal} (hu : u ∈ b.fields) :
-    ∀ k, iso k → u ≠ .loc k := by
-  intro k hk hEq
-  subst hEq
-  have h0 := hiso.2 l rc m b hnl hc k hk
-  have hpos := refsIn_pos hu
-  omega
-
-theorem asArr_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
-    {a : RVal} {fs : List RVal} (ha : ∀ k, iso k → a ≠ .loc k)
-    (h : a.asArr H = some fs) {u : RVal} (hu : u ∈ fs) :
-    ∀ k, iso k → u ≠ .loc k := by
-  cases a with
-  | loc l =>
-    rw [RVal.asArr_loc] at h
-    split at h
-    · next rc m b hc =>
-      split at h
-      · simp only [Option.some.injEq] at h; subst h
-        exact hiso.field_avoid (fun hl => ha l hl rfl) hc hu
-      · cases h
-    · cases h
-  | ctor0 c =>
-    simp only [RVal.asArr] at h
-    split at h
-    · simp only [Option.some.injEq] at h; subst h; cases hu
-    · cases h
-  | lit _ | erased => simp [RVal.asArr] at h
-
-theorem asListAux_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
-    {nilC consC : Fir.CtorInfo} :
-    ∀ (fuel : Nat) {v : RVal} {fs : List RVal},
-      (∀ k, iso k → v ≠ .loc k) →
-      RVal.asListAux nilC consC H fuel v = some fs →
-      ∀ u, u ∈ fs → ∀ k, iso k → u ≠ .loc k
-  | _, .ctor0 _, _, _, h, _, hu => by
-    simp only [RVal.asListAux] at h
-    split at h
-    · cases h; cases hu
-    · cases h
-  | _, .lit _, _, _, h, _, _ => by simp [RVal.asListAux] at h
-  | _, .erased, _, _, h, _, _ => by simp [RVal.asListAux] at h
-  | 0, .loc _, _, _, h, _, _ => by simp [RVal.asListAux] at h
-  | fuel + 1, .loc l, fs, hv, h, u, hu => by
-    simp only [RVal.asListAux] at h
-    cases hc : H.cell? l with
-    | none => simp [hc] at h
-    | some cell =>
-      cases cell with
-      | dead => simp [hc] at h
-      | live rc m b =>
-        simp only [hc] at h
-        split at h
-        · cases h; cases hu
-        · split at h
-          · cases hbf : b.fields with
-            | nil => simp [hbf] at h
-            | cons hd tl0 =>
-              cases tl0 with
-              | nil => simp [hbf] at h
-              | cons tl rest =>
-                cases rest with
-                | cons _ _ => simp [hbf] at h
-                | nil =>
-                  simp only [hbf, Option.map_eq_some_iff] at h
-                  obtain ⟨fs', hfs', rfl⟩ := h
-                  have hnl : ¬ iso l := fun hl => hv l hl rfl
-                  rcases List.mem_cons.mp hu with rfl | hu'
-                  · exact hiso.field_avoid hnl hc (by rw [hbf]; exact List.mem_cons_self)
-                  · exact hiso.asListAux_avoid fuel
-                      (hiso.field_avoid hnl hc (by rw [hbf]; exact List.mem_cons_of_mem _ List.mem_cons_self))
-                      hfs' u hu'
-          · cases h
-
-theorem asList_avoid {H : Heap nc} {iso : Nat → Prop} (hiso : IsoClosed H iso)
-    {nilC consC : Fir.CtorInfo} {v : RVal} {fs : List RVal}
-    (hv : ∀ k, iso k → v ≠ .loc k) (h : v.asList nilC consC H = some fs) :
-    ∀ u, u ∈ fs → ∀ k, iso k → u ≠ .loc k :=
-  hiso.asListAux_avoid (H.size + 1) hv h
-
-private theorem fieldRefs_two_le_total (q : Nat) :
-    ∀ (cs : List Cell) (i j : Nat) (ci cj : Cell),
-      i ≠ j → cs[i]? = some ci → cs[j]? = some cj →
-      fieldRefs q ci + fieldRefs q cj ≤ total (fieldRefs q) cs
-  | [], _, _, _, _, _, hi, _ => by simp at hi
-  | c :: cs, 0, 0, _, _, hij, _, _ => absurd rfl hij
-  | c :: cs, 0, j' + 1, ci, cj, hij, hi, hj => by
-    simp at hi; subst ci
-    have hj' : cs[j']? = some cj := by simpa using hj
-    have hle : fieldRefs q cj ≤ total (fieldRefs q) cs := by
-      clear hij hj c
-      induction cs generalizing j' with
-      | nil => simp at hj'
-      | cons d ds ihd =>
-        cases j' with
-        | zero => simp at hj'; subst cj; simp [total]
-        | succ k' =>
-          have hj'' : ds[k']? = some cj := hj'
-          have hle' := ihd k' hj''
-          simp only [total]; omega
-    simp only [total]; omega
-  | c :: cs, i' + 1, 0, ci, cj, hij, hi, hj => by
-    simp at hj; subst cj
-    have hi' : cs[i']? = some ci := by simpa using hi
-    have hle : fieldRefs q ci ≤ total (fieldRefs q) cs := by
-      clear hij hi c
-      induction cs generalizing i' with
-      | nil => simp at hi'
-      | cons d ds ihd =>
-        cases i' with
-        | zero => simp at hi'; subst ci; simp [total]
-        | succ k' =>
-          have hi'' : ds[k']? = some ci := hi'
-          have hle' := ihd k' hi''
-          simp only [total]; omega
-    simp only [total]; omega
-  | c :: cs, i' + 1, j' + 1, ci, cj, hij, hi, hj => by
-    have := fieldRefs_two_le_total q cs i' j' ci cj (by omega) (by simpa using hi) (by simpa using hj)
-    simp [total]; omega
-
-/-- Every `DeepUniqVal` value induces an `IsoClosed` subtree `ReachFromVal H v`. -/
-theorem of_deepUniqVal {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
-    {owned : List RVal} {v : RVal} {strictCtor0 : Bool}
-    (hb : Balance H external owned)
-    (hd : DeepUniqVal ctors H external owned v strictCtor0) :
-    IsoClosed H (ReachFromVal H v) := by
-  refine ⟨fun k hr => ?_, fun l rc m b hnl hc k hr => ?_⟩
-  · obtain ⟨bk, hck, _, _⟩ := hd.2 k hr
-    exact Proof.cell?_some hck
-  · cases hr with
-    | root hv =>
-      subst hv
-      obtain ⟨_, _, _, hedge, _⟩ := hd.1
-      have hle := refsIn_fields_le hc k
-      omega
-    | @step p rc' m' b' _ hrp hcp hmk =>
-      have hne : l ≠ p := fun heq => hnl (heq ▸ hrp)
-      obtain ⟨bk, hck, _, _⟩ := hd.2 k (.step hrp hcp hmk)
-      have hdynK : dynCount H k = 1 := by simp [dynCount, hck]
-      have hbalK := hb k
-      have hedge2 := fieldRefs_two_le_total k H.cells.toList l p (.live rc m b) (.live rc' m' b')
-        hne (by simpa [Heap.cell?] using hc) (by simpa [Heap.cell?] using hcp)
-      change refsIn k b.fields + refsIn k b'.fields ≤ edgeCount H k at hedge2
-      have hpos := refsIn_pos hmk
-      omega
-
-/-- Disjointness of a `DeepUniqVal` subtree from any distinct taken value in `Balance`. -/
-theorem deepUniq_avoid_taken {ctors : List Lam.CtorInfo} {H : Heap nc} {external : Nat → Nat}
-    {owned taken rest : List RVal} {v : RVal} {strictCtor0 : Bool}
-    (hb : Balance H external owned)
-    (hs : SameRefs owned (taken ++ rest))
-    (hd : DeepUniqVal ctors H external owned v strictCtor0)
-    (hvRest : ∀ l, v = .loc l → 0 < refsIn l rest) :
-    ∀ u, u ∈ taken → ∀ k, ReachFromVal H v k → u ≠ .loc k := by
-  intro u hu k hr hEq
-  subst hEq
-  cases hr with
-  | root hv =>
-    have hposT : 0 < refsIn k taken := refsIn_pos hu
-    have hposR : 0 < refsIn k rest := hvRest k hv
-    have hsK := hs k; rw [refsIn_append] at hsK
-    subst hv
-    obtain ⟨_, _, _, _, hrefs⟩ := hd.1
-    omega
-  | @step p rc m b _ _ hcp hmk =>
-    obtain ⟨bk, hck, _, _⟩ := hd.2 k (.step ‹_› hcp hmk)
-    have hdynK : dynCount H k = 1 := by simp [dynCount, hck]
-    have hbalK := hb k
-    have hsK := hs k; rw [refsIn_append] at hsK
-    have hposT : 0 < refsIn k taken := refsIn_pos hu
-    have hle := refsIn_fields_le hcp k
-    have hposE := refsIn_pos hmk
-    omega
-
-end IsoClosed
+/-- `PrivPreserved` under the name the deep-uniqueness proofs use. -/
+abbrev IsoPreserved (before after : Heap nc) (iso : Nat → Prop) : Prop :=
+  PrivPreserved before after iso
 
 namespace IsoPreserved
 
-theorem refl (H : Heap nc) (iso : Nat → Prop) : IsoPreserved H H iso :=
-  fun _ _ => ⟨rfl, rfl⟩
+theorem refl (H : Heap nc) (iso : Nat → Prop) : IsoPreserved H H iso := PrivPreserved.refl
 
 theorem trans {H₀ H₁ H₂ : Heap nc} {iso : Nat → Prop}
     (h₁ : IsoPreserved H₀ H₁ iso) (h₂ : IsoPreserved H₁ H₂ iso) : IsoPreserved H₀ H₂ iso :=
-  fun k hk => ⟨(h₂ k hk).1.trans (h₁ k hk).1, (h₂ k hk).2.trans (h₁ k hk).2⟩
+  PrivPreserved.trans h₁ h₂
 
 theorem mono {H₀ H₁ : Heap nc} {p q : Nat → Prop} (hsub : ∀ k, p k → q k)
     (hp : IsoPreserved H₀ H₁ q) : IsoPreserved H₀ H₁ p :=
-  fun k hk => hp k (hsub k hk)
+  PrivPreserved.mono hsub hp
 
 theorem inc {H H' : Heap nc} {iso : Nat → Prop} {u : RVal}
     (hiso : IsoClosed H iso) (hu : ∀ k, iso k → u ≠ .loc k)
     (hi : Rc.inc H u 1 = some H') :
-    IsoPreserved H H' iso ∧ IsoClosed H' iso := by
-  cases u with
-  | lit _ | ctor0 _ | erased =>
-    simp only [Rc.inc, changeCount, Option.some.injEq] at hi
-    subst hi; exact ⟨refl H iso, hiso⟩
-  | loc l =>
-    cases hc : H.cell? l with
-    | none => simp [Rc.inc, changeCount, hc] at hi
-    | some cell =>
-      cases cell with
-      | dead => simp [Rc.inc, changeCount, hc] at hi
-      | live rc m b =>
-        cases m with
-        | static =>
-          simp only [Rc.inc, changeCount, hc, Option.some.injEq] at hi
-          subst hi; exact ⟨refl H iso, hiso⟩
-        | dyn =>
-          by_cases hz : rc = 0
-          · simp [Rc.inc, changeCount, hc, hz] at hi
-          · rw [inc_dyn hc (by omega) 1] at hi
-            cases hi
-            have hl : l < H.size := Proof.cell?_some hc
-            have hnl : ¬ iso l := fun h => hu l h rfl
-            have hsz : (setCell H l (.live (rc + 1) .dyn b)).size = H.size := setCell_size H l _
-            have hpres : IsoPreserved H (setCell H l (.live (rc + 1) .dyn b)) iso := by
-              intro k hk
-              have hne : l ≠ k := fun heq => hnl (heq ▸ hk)
-              refine ⟨by rw [setCell_cell H l _ hl k, ite_eq_right hne], ?_⟩
-              exact inc_edgeCount (inc_dyn hc (by omega) 1) k
-            refine ⟨hpres, fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩
-            intro p rc' m' b' hnp hcp k hk
-            rw [setCell_cell H l _ hl p] at hcp
-            by_cases hlp : l = p
-            · subst hlp
-              simp only [↓reduceIte, Option.some.injEq, Cell.live.injEq] at hcp
-              obtain ⟨_, _, rfl⟩ := hcp
-              exact hiso.2 l rc .dyn b hnl hc k hk
-            · rw [ite_eq_right hlp] at hcp
-              exact hiso.2 p rc' m' b' hnp hcp k hk
+    IsoPreserved H H' iso ∧ IsoClosed H' iso :=
+  PrivPreserved.inc_closed hiso hu hi
 
-theorem incList {H H' : Heap nc} {iso : Nat → Prop} :
-    ∀ {vs : List RVal},
-      IsoClosed H iso →
-      (∀ u, u ∈ vs → ∀ k, iso k → u ≠ .loc k) →
-      Own.Plain.incList H vs = some H' →
-      IsoPreserved H H' iso ∧ IsoClosed H' iso
-  | [], hiso, _, h => by
-    simp only [Own.Plain.incList, Option.some.injEq] at h
-    subst h; exact ⟨refl H iso, hiso⟩
-  | u :: us, hiso, hav, h => by
-    simp only [Own.Plain.incList] at h
-    cases hi : Rc.inc H u 1 with
-    | none => simp [hi] at h
-    | some H₁ =>
-      simp only [hi] at h
-      obtain ⟨hp₁, hc₁⟩ := inc hiso (hav u List.mem_cons_self) hi
-      obtain ⟨hp₂, hc₂⟩ := incList hc₁ (fun z hz => hav z (List.mem_cons_of_mem _ hz)) h
-      exact ⟨hp₁.trans hp₂, hc₂⟩
+theorem incList {H H' : Heap nc} {iso : Nat → Prop} {vs : List RVal}
+    (hiso : IsoClosed H iso) (hav : ∀ u, u ∈ vs → ∀ k, iso k → u ≠ .loc k)
+    (h : Own.Plain.incList H vs = some H') :
+    IsoPreserved H H' iso ∧ IsoClosed H' iso :=
+  PrivPreserved.incList_closed hiso hav h
 
 theorem alloc {H : Heap nc} {iso : Nat → Prop} {b : Body}
     (hiso : IsoClosed H iso) (hbf : ∀ k, iso k → refsIn k b.fields = 0) :
-    IsoPreserved H (H.alloc .rc b).2 iso ∧ IsoClosed (H.alloc .rc b).2 iso := by
-  have hsz : (H.alloc .rc b).2.size = H.size + 1 := by simp [Heap.alloc, Heap.size]
-  refine ⟨fun k hk => ?_, fun k hk => by rw [hsz]; have := hiso.1 k hk; omega, ?_⟩
-  · have hne : k ≠ H.cells.size := Nat.ne_of_lt (hiso.1 k hk)
-    refine ⟨by simp [Heap.alloc, Heap.cell?, Array.getElem?_push, hne], ?_⟩
-    rw [edgeCount_alloc, hbf k hk]; omega
-  · intro p rc' m' b' hnp hcp k hk
-    simp only [Heap.alloc, Heap.cell?, Array.getElem?_push] at hcp
-    split at hcp
-    · simp only [Option.some.injEq, Cell.live.injEq] at hcp
-      obtain ⟨_, _, rfl⟩ := hcp
-      exact hbf k hk
-    · exact hiso.2 p rc' m' b' hnp hcp k hk
+    IsoPreserved H (H.alloc .rc b).2 iso ∧ IsoClosed (H.alloc .rc b).2 iso :=
+  PrivPreserved.alloc_closed hiso hbf
 
 theorem releaseOne {H H' : Heap nc} {iso : Nat → Prop} {v : RVal} {ps ps' : List RVal}
     (hiso : IsoClosed H iso)
     (hv : ∀ k, iso k → v ≠ .loc k)
     (hps : ∀ u, u ∈ ps → ∀ k, iso k → u ≠ .loc k)
     (hop : Rc.releaseOne H v ps = some (H', ps')) :
-    IsoPreserved H H' iso ∧ IsoClosed H' iso ∧ (∀ u, u ∈ ps' → ∀ k, iso k → u ≠ .loc k) := by
-  cases v with
-  | lit _ | ctor0 _ | erased =>
-    simp only [Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at hop
-    obtain ⟨rfl, rfl⟩ := hop
-    exact ⟨refl H iso, hiso, hps⟩
-  | loc l =>
-    have hnl : ¬ iso l := fun h => hv l h rfl
-    cases hc : H.cell? l with
-    | none => simp [Rc.releaseOne, hc] at hop
-    | some cell =>
-      cases cell with
-      | dead => simp [Rc.releaseOne, hc] at hop
-      | live rc m b =>
-        cases m with
-        | static =>
-          simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
-          obtain ⟨rfl, rfl⟩ := hop
-          exact ⟨refl H iso, hiso, hps⟩
-        | dyn =>
-          cases rc with
-          | zero => simp [Rc.releaseOne, hc] at hop
-          | succ rc =>
-            have hl : l < H.size := Proof.cell?_some hc
-            cases rc with
-            | zero =>
-              simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
-              obtain ⟨rfl, rfl⟩ := hop
-              have hsz : (setCell H l .dead).size = H.size := setCell_size H l .dead
-              refine ⟨fun k hk => ?_, ⟨fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩, ?_⟩
-              · have hne : l ≠ k := fun heq => hnl (heq ▸ hk)
-                refine ⟨by rw [setCell_cell H l .dead hl k, ite_eq_right hne], ?_⟩
-                have hfree := edgeCount_free hc k
-                have hbf0 := hiso.2 l 1 .dyn b hnl hc k hk
-                omega
-              · intro p rc' m' b' hnp hcp k hk
-                rw [setCell_cell H l .dead hl p] at hcp
-                by_cases hlp : l = p
-                · subst hlp; simp at hcp
-                · rw [ite_eq_right hlp] at hcp
-                  exact hiso.2 p rc' m' b' hnp hcp k hk
-              · intro u hu k hk
-                rcases List.mem_append.mp hu with hbf | hmem
-                · exact hiso.field_avoid hnl hc hbf k hk
-                · exact hps u hmem k hk
-            | succ rc' =>
-              simp only [Rc.releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
-              obtain ⟨rfl, rfl⟩ := hop
-              have hsz : (setCell H l (.live (rc' + 1) .dyn b)).size = H.size := setCell_size H l _
-              have hedgeEq : ∀ k, edgeCount (setCell H l (.live (rc' + 1) .dyn b)) k = edgeCount H k :=
-                edgeCount_set_count hc
-              refine ⟨fun k hk => ?_, ⟨fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩, hps⟩
-              · have hne : l ≠ k := fun heq => hnl (heq ▸ hk)
-                exact ⟨by rw [setCell_cell H l _ hl k, ite_eq_right hne], hedgeEq k⟩
-              · intro p rc'' m'' b'' hnp hcp k hk
-                rw [setCell_cell H l _ hl p] at hcp
-                by_cases hlp : l = p
-                · subst hlp
-                  simp only [↓reduceIte, Option.some.injEq, Cell.live.injEq] at hcp
-                  obtain ⟨_, _, rfl⟩ := hcp
-                  exact hiso.2 l (rc' + 2) .dyn b hnl hc k hk
-                · rw [ite_eq_right hlp] at hcp
-                  exact hiso.2 p rc'' m'' b'' hnp hcp k hk
+    IsoPreserved H H' iso ∧ IsoClosed H' iso ∧ (∀ u, u ∈ ps' → ∀ k, iso k → u ≠ .loc k) :=
+  PrivPreserved.releaseOne_closed hiso hv hps hop
 
 theorem dropAll (H : Heap nc) (pending : List RVal) {H' : Heap nc} {iso : Nat → Prop}
     (hiso : IsoClosed H iso)
     (hp : ∀ u, u ∈ pending → ∀ k, iso k → u ≠ .loc k)
     (hd : Rc.dropAll H pending = some H') :
-    IsoPreserved H H' iso ∧ IsoClosed H' iso := by
-  match pending with
-  | [] =>
-    simp only [Rc.dropAll, Option.some.injEq] at hd
-    subst hd; exact ⟨refl H iso, hiso⟩
-  | v :: ps =>
-    rw [Rc.dropAll] at hd
-    cases hstep : Rc.releaseOne H v ps with
-    | none => rw [hstep] at hd; cases hd
-    | some p =>
-      obtain ⟨H₁, ps₁⟩ := p
-      rw [hstep] at hd
-      obtain ⟨hpr₁, hcl₁, hps₁⟩ := releaseOne hiso (hp v List.mem_cons_self)
-        (fun u hu => hp u (List.mem_cons_of_mem _ hu)) hstep
-      have hdec := releaseOne_decreases hstep
-      obtain ⟨hpr₂, hcl₂⟩ := dropAll H₁ ps₁ hcl₁ hps₁ hd
-      exact ⟨hpr₁.trans hpr₂, hcl₂⟩
-termination_by (mass H, pending.length)
-decreasing_by
-  exact hdec
+    IsoPreserved H H' iso ∧ IsoClosed H' iso :=
+  PrivPreserved.dropAll_closed H pending hiso hp hd
 
 theorem reuseCell {H H' : Heap nc} {iso : Nat → Prop} {s : Nat} {b : Body}
     (hiso : IsoClosed H iso) (hns : ¬ iso s)
     (hbf : ∀ k, iso k → refsIn k b.fields = 0)
     (hreuse : Rc.reuseCell H s b = some (.loc H.size, H')) :
-    IsoPreserved H H' iso ∧ IsoClosed H' iso := by
-  unfold Rc.reuseCell at hreuse
-  cases hc : H.cell? s with
-  | none => simp [hc] at hreuse
-  | some cell =>
-    cases cell with
-    | dead => simp [hc] at hreuse
-    | live rc m shell =>
-      cases m with
-      | static => simp [hc] at hreuse
-      | dyn =>
-        cases rc with
-        | zero => simp [hc] at hreuse
-        | succ rc =>
-          cases rc with
-          | succ _ => simp [hc] at hreuse
-          | zero =>
-            simp only [hc, Option.some.injEq] at hreuse
-            have hEq := (Prod.mk.inj hreuse).2
-            rw [← hEq]
-            have hsLt : s < H.size := Proof.cell?_some hc
-            have hfreeIso : IsoPreserved H (setCell H s .dead) iso ∧ IsoClosed (setCell H s .dead) iso := by
-              have hsz : (setCell H s .dead).size = H.size := setCell_size H s .dead
-              refine ⟨fun k hk => ?_, fun k hk => by rw [hsz]; exact hiso.1 k hk, ?_⟩
-              · have hne : s ≠ k := fun heq => hns (heq ▸ hk)
-                refine ⟨by rw [setCell_cell H s .dead hsLt k, ite_eq_right hne], ?_⟩
-                have hf := edgeCount_free hc k
-                have hb0 := hiso.2 s 1 .dyn shell hns hc k hk
-                omega
-              · intro p rc' m' b' hnp hcp k hk
-                rw [setCell_cell H s .dead hsLt p] at hcp
-                by_cases hsp : s = p
-                · subst hsp; simp at hcp
-                · rw [ite_eq_right hsp] at hcp
-                  exact hiso.2 p rc' m' b' hnp hcp k hk
-            obtain ⟨halP, halC⟩ := alloc hfreeIso.2 hbf
-            exact ⟨hfreeIso.1.trans halP, halC⟩
+    IsoPreserved H H' iso ∧ IsoClosed H' iso :=
+  PrivPreserved.reuseCell_closed hiso hns hbf hreuse
 
 end IsoPreserved
 
-/-- Transport `DeepUniqVal` across any step preserving its closed subtree `ReachFromVal H v`. -/
-theorem DeepUniqVal.of_isoPreserved {ctors : List Lam.CtorInfo} {H H' : Heap nc}
-    {external external' : Nat → Nat} {owned owned' : List RVal} {v : RVal} {strictCtor0 : Bool}
-    (hd : DeepUniqVal ctors H external owned v strictCtor0)
-    (hpres : IsoPreserved H H' (ReachFromVal H v))
-    (hext' : ∀ k, ReachFromVal H v k → external' k = 0)
-    (hrootRef : ∀ l, v = .loc l → refsIn l owned' = 1) :
-    DeepUniqVal ctors H' external' owned' v strictCtor0 := by
-  have hReachBack : ∀ k, ReachFromVal H' v k → ReachFromVal H v k := by
-    intro k hr
-    induction hr with
-    | root hv => exact .root hv
-    | @step p rc m b q _ hcp hmq ih =>
-      rw [(hpres p ih).1] at hcp
-      exact .step ih hcp hmq
-  refine ⟨?_, ?_⟩
-  · cases v with
-    | lit _ | erased => trivial
-    | ctor0 c => exact hd.1
-    | loc l =>
-      obtain ⟨b, hc, _, hedge, _⟩ := hd.1
-      have hrl : ReachFromVal H (.loc l) l := .root rfl
-      exact ⟨b, (hpres l hrl).1.trans hc, hext' l hrl, (hpres l hrl).2.trans hedge, hrootRef l rfl⟩
-  · intro k hrk
-    have hrOld := hReachBack k hrk
-    obtain ⟨bk, hck, _, hleaf⟩ := hd.2 k hrOld
-    exact ⟨bk, (hpres k hrOld).1.trans hck, hext' k hrOld, hleaf⟩
-
 /-! ## Section 2: `DeepCtx` → `Ctx` projection lemmas -/
-
-theorem natSet_contains_erase {m : Src.NatSet} {x y : Nat} :
-    (m.erase x).contains y = true ↔ y ≠ x ∧ m.contains y = true := by
-  simp only [Src.NatMap.contains, Src.NatMap.get?_erase]
-  by_cases h : y = x
-  · simp [h]
-  · simp [h]
-
-theorem deep_contains_insert {m : Src.NatSet} {x y : Nat} :
-    (Src.NatSet.insert m x).contains y = true ↔ y = x ∨ m.contains y = true := by
-  simp only [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
-  by_cases h : y = x
-  · simp [h]
-  · simp [h]
 
 theorem isImm_clearBorrowedUniq : ∀ (Γ : Ctx) (bs : List Bool) (args : List Arg) (y : Var),
     (Γ.clearBorrowedUniq bs args).isImm y = Γ.isImm y
@@ -913,7 +471,8 @@ theorem reuse_ctx {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {x : Var} {s : 
       Γ.ctx.rset.get? s = some (cls, slotUniq) ∧
       ({ Γ with ctx := { Γ.ctx with rset := Γ.ctx.rset.erase s } } : DeepCtx).takeArgsCheckDun args =
         .ok (Γ₂, allDun) ∧
-      Γ' = (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x) := by
+      Γ' = { (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x) with
+        ctx := (Γ₂.ctx.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args) } := by
   unfold reuse at h
   cases hk : Γ.ctx.known x with
   | true => simp [hk, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
@@ -955,24 +514,21 @@ theorem reuse_ctx {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {x : Var} {s : 
                     simp only [ht, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
                     subst h
                     obtain ⟨htc, _⟩ := takeArgsCheckDun_ctx ht
-                    have hctxEq : (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x).ctx =
-                        Γ₂.ctx.addUniqOwn x := by
-                      cases (slotUniq && allDun) <;> rfl
                     have hclEq : slotCls = cls := eq_of_beq hcm
                     subst hclEq
                     refine ⟨?_, slotCls, slotUniq, Γ₂, allDun, rfl, rfl, rfl⟩
-                    rw [hctxEq]
                     unfold Ctx.reuse
                     simp only [hk, Bool.false_eq_true, ↓reduceIte, hct,
                       hnat, hvc, halen, hrs, hcm, huq, bind, Except.bind]
-                    change (({ Γ.ctx with rset := Γ.ctx.rset.erase s } : Ctx).takeArgs args >>= fun Γ₂ => Except.ok (Γ₂.addUniqOwn x)) = _
+                    change (({ Γ.ctx with rset := Γ.ctx.rset.erase s } : Ctx).takeArgs args >>= fun Γ₂ =>
+                      Except.ok ((Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args))) = _
                     rw [htc]; rfl
 
 theorem promoteResetFieldsDun_false_ctx :
     ∀ (Γ0 : DeepCtx) (x : Var) (key : Key.CtorKey) (j : Nat) (fields : List (Option Var))
       (Γc Γ₂ : DeepCtx),
       promoteResetFieldsDun Γ0 x key false j fields Γc = .ok Γ₂ →
-      Ctx.promoteResetFields Γ0.ctx x key j fields Γc.ctx = .ok Γ₂.ctx ∧
+      Ctx.promoteResetFields Γ0.ctx x key false j fields Γc.ctx = .ok Γ₂.ctx ∧
       (∀ y, Γ₂.isDun y = true → Γc.isDun y = true ∧
         (Γc.ctx.isImm y = false → Γ₂.ctx.tokens y = Γc.ctx.tokens y))
   | _, _, _, _, [], Γc, Γ₂, h => by
@@ -997,15 +553,15 @@ theorem promoteResetFieldsDun_false_ctx :
           let Γ1 : DeepCtx :=
             if Γc.ctx.isImm v then Γc
             else
-              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1)
+              { ctx := ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1)
                 dun := Γc.dun.erase v }
           obtain ⟨hrest, hsub⟩ := promoteResetFieldsDun_false_ctx Γ0 x key (j + 1) rest Γ1 Γ₂ h
           have hc1 : Γ1.ctx =
               (if Γc.ctx.isImm v then Γc.ctx
-               else ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1)) := by
+               else ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1)) := by
             cases hv : Γc.ctx.isImm v <;> simp [Γ1, hv]
           refine ⟨by
-            simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav]
+            simp only [Ctx.promoteResetFields, hvx, Bool.false_eq_true, ↓reduceIte, hp, hav, Bool.false_and]
             rw [← hc1]; exact hrest, fun y hy => ?_⟩
           obtain ⟨hy1, htok1⟩ := hsub y hy
           cases hiv : Γc.ctx.isImm v with
@@ -1016,8 +572,8 @@ theorem promoteResetFieldsDun_false_ctx :
             simp only [Γ1, hiv, Bool.false_eq_true, ↓reduceIte, isDun] at hy1 htok1
             obtain ⟨hyne, hyd⟩ := natSet_contains_erase.mp hy1
             refine ⟨hyd, fun hni => ?_⟩
-            have hni1 : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1).isImm y = false := hni
-            have htok_eq : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v }.addOwn v 1).tokens y =
+            have hni1 : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1).isImm y = false := hni
+            have htok_eq : ({ Γc.ctx with brw := Γc.ctx.brw.erase v, uniq := Γc.ctx.uniq.erase v, dun := Γc.ctx.dun.erase v }.addOwn v 1).tokens y =
                 Γc.ctx.tokens y := by
               simp [Ctx.tokens_eq, Ctx.addOwn, Src.NatMap.get?_insert_ne _ _ hyne]
             exact (htok1 hni1).trans htok_eq
@@ -1026,7 +582,7 @@ theorem reset_not_dun_ctx {Γ Γ' : DeepCtx} {ctors : List Lam.CtorInfo} {s : Na
     {ctor : Fir.CtorInfo} {fields : List (Option Var)} {uniq : Bool} {known : Lam.Known}
     (hnd : Γ.isDun x = false)
     (h : Γ.reset ctors s x ctor fields uniq known = .ok Γ') :
-    Γ.ctx.reset ctors s x ctor fields uniq known = .ok Γ'.ctx ∧
+    Γ.ctx.reset ctors s x ctor fields uniq known false = .ok Γ'.ctx ∧
     (∀ y, Γ'.isDun y = true → Γ.isDun y = true ∧ y ≠ x ∧
       (Γ.ctx.isImm y = false → Γ'.ctx.tokens y = Γ.ctx.tokens y)) := by
   unfold reset at h
@@ -1155,6 +711,8 @@ theorem takeConsumedDun_ctx : ∀ (Γ : DeepCtx) (us : List ArgUse) (args : List
     cases u <;> simp only [takeConsumedDun, Except.ok.injEq, Prod.mk.injEq] at h <;>
     obtain ⟨rfl, rfl⟩ := h <;> exact ⟨rfl, fun _ hy => hy⟩
 
+@[simp] theorem cutDunIf_false (Γ : DeepCtx) : Γ.cutDunIf false = Γ := rfl
+
 theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x : Var}
     {args : List Arg} (h : primStepDeep Γ op sig x args = .ok Γ') :
     primStep Γ.ctx sig x args = .ok Γ'.ctx ∧
@@ -1163,7 +721,7 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
       takeConsumedDun Γ sig.args args = .ok (Γ₁, allCD) ∧
       checkRead Γ₁.ctx sig.args args = .ok () ∧
       let Γ₂ := markImmDun Γ₁ sig.args args
-      let Γ₃a := if sig.release then Γ₂.release else Γ₂
+      let Γ₃a := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
       let Γ₃ := match op with
         | .arr aop => if arrOpMayShareRead aop then Γ₃a.clearNonImmDun else Γ₃a
         | _ => Γ₃a
@@ -1173,7 +731,8 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
           let isD := match op with
             | .arr aop => arrResultIsDun Γ aop args allCD
             | _ => false
-          if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x
+          { (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x) with
+            ctx := (Γ₃.ctx.addUniqOwn x).markDun x (Γ.ctx.freshDun sig args) }
         | .fresh false => Γ₃.addOwn x 1
         | .borrowed _ => Γ₃.setBorrow x := by
   unfold primStepDeep at h
@@ -1197,34 +756,35 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
               (match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).setImmDun x
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).setImmDun x
             | .fresh true =>
               let Γ₃ := match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
               let isD := match op with
                 | .arr aop => arrResultIsDun Γ aop args allCD
                 | _ => false
-              if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x
+              { (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x) with
+                ctx := (Γ₃.ctx.addUniqOwn x).markDun x (Γ.ctx.freshDun sig args) }
             | .fresh false =>
               (match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).addOwn x 1
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).addOwn x 1
             | .borrowed _ =>
               (match op with
                 | .arr aop =>
                   if arrOpMayShareRead aop then
-                    (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-                  else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-                | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).setBorrow x := by
+                    ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+                  else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+                | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).setBorrow x := by
           cases hres : sig.result with
           | imm => simp only [hres, pure, Except.pure, Except.ok.injEq] at h; exact h.symm
           | fresh u =>
@@ -1235,15 +795,16 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
         have h3ctx : (match op with
             | .arr aop =>
               if arrOpMayShareRead aop then
-                (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).clearNonImmDun
-              else if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args
-            | _ => if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).ctx =
-            (if sig.release then (markImm Γ₁.ctx sig.args args).release else markImm Γ₁.ctx sig.args args) := by
+                ((if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).clearNonImmDun
+              else (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead
+            | _ => (if sig.release then (markImmDun Γ₁ sig.args args).release else markImmDun Γ₁ sig.args args).cutDunIf sig.shareRead).ctx =
+            ((if sig.release then (markImm Γ₁.ctx sig.args args).release else markImm Γ₁.ctx sig.args args).cutDunIf
+              sig.shareRead) := by
           cases op with
           | arr aop =>
-            cases ha : arrOpMayShareRead aop <;> cases sig.release <;> simp [ha, clearNonImmDun, release, hmc]
+            cases ha : arrOpMayShareRead aop <;> cases sig.release <;> simp [ha, clearNonImmDun, release, cutDunIf, hmc]
           | _ =>
-            cases sig.release <;> simp [release, hmc]
+            cases sig.release <;> simp [release, cutDunIf, hmc]
         refine ⟨?_, Γ₁, allCD, rfl, rfl, hcr, hEq⟩
         rw [hEq]
         unfold primStep
@@ -1256,8 +817,8 @@ theorem primStepDeep_ctx {Γ Γ' : DeepCtx} {op : Lam.Prim} {sig : PrimSig} {x :
           | true =>
             cases op with
             | arr aop =>
-              cases hd : Γ.arrResultIsDun aop args allCD <;> simp [hd, addDunOwn, addUniqOwn, h3ctx]
-            | _ => simp [addUniqOwn, h3ctx]
+              simp [h3ctx]
+            | _ => simp [h3ctx]
         | borrowed _ => simp [setBorrow, h3ctx]
 
 theorem bindStepDeep_ctx {Γ Γ' : DeepCtx} {x : Var} {r : Fir.Rhs}
@@ -1329,8 +890,7 @@ theorem bindStepDeep_ctx {Γ Γ' : DeepCtx} {x : Var} {r : Fir.Rhs}
         rw [← h]
         obtain ⟨htc, _⟩ := takeArgsCheckDun_ctx ht
         simp only [bindStep, bindCtx, ha, Bool.false_eq_true, ↓reduceIte, htc,
-          bind, Except.bind, pure, Except.pure, Except.ok.injEq]
-        cases allD <;> simp [addDunOwn, addUniqOwn]
+          bind, Except.bind, pure, Except.pure]
   | call f args =>
     simp only [bindStepDeep] at h
     cases ht : Γ.takeOwnedUniqDunArgs (borrows.getD f []) (uniqs.getD f ([], false)).1

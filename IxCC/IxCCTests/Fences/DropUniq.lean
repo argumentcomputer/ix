@@ -143,7 +143,7 @@ private def sharedDrop : Own.Plain.Code :=
 #guard (Cfg.Rc.DropUniq.collectFun (mkFun []) sharedDrop).get? 1 == some false
 
 -- A unique parameter (`uniqs` mask) released: a static drop.
-#guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramDrop .leaf [] .leaf ([true], false)).get? 0 ==
+#guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramDrop [] .leaf ([true], false)).get? 0 ==
   some true
 
 /-- D3: a fresh array pushed onto: a count-free push (the record is keyed by the pushed variable). -/
@@ -166,7 +166,7 @@ private def paramPush : Own.Plain.Code :=
   .bind 1 (.prim (.arr .push) [.var 0, .lit (.nat 7)]) (.ret (.var 1))
 
 #guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramPush).get? 0 == some false
-#guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramPush .leaf [] .leaf ([true], false)).get? 0 ==
+#guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramPush [] .leaf ([true], false)).get? 0 ==
   some true
 
 end IxCCTests.Fences.DropUniq

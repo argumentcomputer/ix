@@ -322,104 +322,6 @@ theorem checkDeepCode_tcall {Δ : JCtx} {Γ : DeepCtx} {f : Fir.FunId} {args : L
 
 /-! ## Section 2: Function entry and call helpers -/
 
-private theorem entryUnique_nil_us :
-    ∀ (ps : List Var) (bs : List Bool), Ctx.entryUnique ps bs [] = []
-  | [], _ => rfl
-  | _ :: _, [] => rfl
-  | _ :: ps, true :: bs => entryUnique_nil_us ps bs
-  | _ :: ps, false :: bs => entryUnique_nil_us ps bs
-
-private theorem entryUnique_zipAnd_sub :
-    ∀ (ps : List Var) (bs us ds : List Bool) (y : Var),
-      y ∈ Ctx.entryUnique ps bs (zipAnd us ds) → y ∈ Ctx.entryUnique ps bs us
-  | [], _, _, _, _, h => by simp [Ctx.entryUnique] at h
-  | _ :: _, true :: bs, [], _, y, h => by
-    simp [zipAnd, entryUnique_nil_us] at h
-  | _ :: _, true :: bs, _ :: _, [], y, h => by
-    simp [zipAnd, entryUnique_nil_us] at h
-  | _ :: _, true :: bs, _ :: us, _ :: ds, y, h => by
-    simp only [zipAnd, Ctx.entryUnique] at h ⊢
-    exact entryUnique_zipAnd_sub _ bs us ds y h
-  | _ :: _, false :: _, [], _, _, h => by simp [zipAnd, entryUnique_nil_us] at h
-  | _ :: _, false :: _, _ :: _, [], _, h => by simp [zipAnd, entryUnique_nil_us] at h
-  | p :: ps, false :: bs, u :: us, d :: ds, y, h => by
-    cases u with
-    | false =>
-      simp only [zipAnd, Bool.false_and, Ctx.entryUnique] at h ⊢
-      exact entryUnique_zipAnd_sub ps bs us ds y h
-    | true =>
-      cases d with
-      | false =>
-        simp only [zipAnd, Bool.and_false, Ctx.entryUnique] at h ⊢
-        exact List.mem_cons_of_mem _ (entryUnique_zipAnd_sub ps bs us ds y h)
-      | true =>
-        simp only [zipAnd, Bool.and_true, Ctx.entryUnique, List.mem_cons] at h ⊢
-        rcases h with rfl | h'
-        · exact Or.inl rfl
-        · exact Or.inr (entryUnique_zipAnd_sub ps bs us ds y h')
-  | _ :: _, [], [], _, _, h => by simp [zipAnd, Ctx.entryUnique] at h
-  | _ :: _, [], _ :: _, [], _, h => by simp [zipAnd, Ctx.entryUnique] at h
-  | p :: ps, [], u :: us, d :: ds, y, h => by
-    cases u with
-    | false =>
-      simp only [zipAnd, Bool.false_and, Ctx.entryUnique] at h ⊢
-      exact entryUnique_zipAnd_sub ps [] us ds y h
-    | true =>
-      cases d with
-      | false =>
-        simp only [zipAnd, Bool.and_false, Ctx.entryUnique] at h ⊢
-        exact List.mem_cons_of_mem _ (entryUnique_zipAnd_sub ps [] us ds y h)
-      | true =>
-        simp only [zipAnd, Bool.and_true, Ctx.entryUnique, List.mem_cons] at h ⊢
-        rcases h with rfl | h'
-        · exact Or.inl rfl
-        · exact Or.inr (entryUnique_zipAnd_sub ps [] us ds y h')
-
-private theorem selectUniqueVals_nil_us :
-    ∀ (bs : List Bool) (vs : List RVal), selectUniqueVals bs [] vs = []
-  | [], [] => rfl
-  | [], _ :: _ => rfl
-  | _ :: _, [] => rfl
-  | true :: bs, _ :: vs => selectUniqueVals_nil_us bs vs
-  | false :: bs, _ :: vs => selectUniqueVals_nil_us bs vs
-
-private theorem selectUniqueVals_zipAnd :
-    ∀ (bs us ds : List Bool) (vs : List RVal) (v : RVal),
-      v ∈ selectUniqueVals bs (zipAnd us ds) vs →
-      v ∈ selectUniqueVals bs us vs ∧ v ∈ selectUniqueVals bs ds vs
-  | bs, us, ds, [], _, h => by cases bs <;> cases us <;> cases ds <;> simp [selectUniqueVals] at h
-  | true :: bs, [], _, _ :: vs, _, h => by
-    simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | true :: bs, _ :: _, [], _ :: vs, _, h => by
-    simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | true :: bs, _ :: us, _ :: ds, _ :: vs, v, h => by
-    simp only [zipAnd, selectUniqueVals] at h ⊢
-    exact selectUniqueVals_zipAnd bs us ds vs v h
-  | false :: _, [], _, _ :: _, _, h => by simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | false :: _, _ :: _, [], _ :: _, _, h => by simp [zipAnd, selectUniqueVals, selectUniqueVals_nil_us] at h
-  | false :: bs, u :: us, d :: ds, w :: vs, v, h => by
-    cases u <;> cases d <;> simp only [zipAnd, Bool.and_false, Bool.and_true,
-      selectUniqueVals, List.mem_cons] at h ⊢
-    · exact selectUniqueVals_zipAnd bs us ds vs v h
-    · exact ⟨(selectUniqueVals_zipAnd bs us ds vs v h).1, Or.inr (selectUniqueVals_zipAnd bs us ds vs v h).2⟩
-    · exact ⟨Or.inr (selectUniqueVals_zipAnd bs us ds vs v h).1, (selectUniqueVals_zipAnd bs us ds vs v h).2⟩
-    · rcases h with rfl | h'
-      · exact ⟨Or.inl rfl, Or.inl rfl⟩
-      · exact ⟨Or.inr (selectUniqueVals_zipAnd bs us ds vs v h').1,
-               Or.inr (selectUniqueVals_zipAnd bs us ds vs v h').2⟩
-  | [], [], _, _ :: _, _, h => by simp [zipAnd, selectUniqueVals] at h
-  | [], _ :: _, [], _ :: _, _, h => by simp [zipAnd, selectUniqueVals] at h
-  | [], u :: us, d :: ds, w :: vs, v, h => by
-    cases u <;> cases d <;> simp only [zipAnd, Bool.and_false, Bool.and_true,
-      selectUniqueVals, List.mem_cons] at h ⊢
-    · exact selectUniqueVals_zipAnd [] us ds vs v h
-    · exact ⟨(selectUniqueVals_zipAnd [] us ds vs v h).1, Or.inr (selectUniqueVals_zipAnd [] us ds vs v h).2⟩
-    · exact ⟨Or.inr (selectUniqueVals_zipAnd [] us ds vs v h).1, (selectUniqueVals_zipAnd [] us ds vs v h).2⟩
-    · rcases h with rfl | h'
-      · exact ⟨Or.inl rfl, Or.inl rfl⟩
-      · exact ⟨Or.inr (selectUniqueVals_zipAnd [] us ds vs v h').1,
-               Or.inr (selectUniqueVals_zipAnd [] us ds vs v h').2⟩
-
 private theorem bindAll_entryUnique_mem_deep {ρ : Own.Env} :
     ∀ (ps : List Fir.Var) (vs : List RVal) (bs us : List Bool),
       vs.length = ps.length → ps.Nodup →
@@ -498,7 +400,7 @@ theorem deepOwnedState_entry_exact (functions : Signatures) (H : Heap nc) (exter
   have hn : params.Nodup := by simpa using fresh_nodup_append List.nodup_nil hf
   have hflat := ownedState_entryFull_exact functions H external params bs us vs ws hd hl hf hb hbrw
     borrows uniqs retUniq ctors K (fun _ => False) strictCtor0 huniq
-    (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h) jUniqs
+    (IsoClosed.empty H) (fun _ h => False.elim h) jUniqs
   have hownSub := Ctx.entryOwned_sublist params bs
   have hbrwSub := Ctx.entryBorrowed_sublist params bs
   have htok := Ctx.Tokens.entryWith params bs us hn
@@ -1048,12 +950,11 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
       let isoC : Nat → Prop := fun l => st.localIso keepDun l ∨ pre₂.localPriv l
       have hisoC_closed : IsoClosed H isoC :=
         IsoClosed.union (st.localIso_closed keepDun)
-          (IsoClosed.of_noEdge (fun l hl => (pre₂.localPriv_facts hl).1)
-            (fun l hl => (pre₂.localPriv_facts hl).2))
+          pre₂.localPriv_closed
       -- Every argument `v ∈ vs` avoids `isoC`.
       have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ vs → v ≠ .loc l := by
         intro l hl v hv hEq; subst hEq
-        rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+        rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
         · exact False.elim hp
         · rcases evalArgs_mem_split_sim bs args vs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
           · obtain ⟨skeys, hsk, hsroots⟩ := st.flat.slotRoots
@@ -1131,6 +1032,19 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
                 have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
                 have h2 := envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
                 rw [refsIn_append] at hrefsL; omega
+        · have hzd₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isDun z = true := hzd
+          have hzi₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isImm z = false := hzi
+          rcases evalArgs_mem_split_sim bs args vs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+          · exact st.flat.callArg_avoid_dun (hwkClr.trans hw₁) (htok₁.same hownClr.1 hownClr.2)
+              hroots₁ (fun k => by have := hs₁ k; rw [refsIn_append] at this; exact this)
+              hzd₁ hzi₁ hvz hrz hownV
+          · cases a with
+            | lit _ | erased => simp [Own.evalArg] at ha
+            | var y =>
+              have hiy := Ctx.clearBorrowedUniq_dun_imm Γ₁.ctx bs args hzd₁ hzi₁ y hma
+              obtain ⟨u', hu', himm⟩ := st.flat.immOk y (by rw [← hw₁.isImm y]; exact hiy)
+              have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+              exact himm l rfl
       have hisoC_args : ∀ l, isoC l → ∀ v, v ∈ vs → v ≠ .loc l := by
         intro l hl v hv hEq; subst hEq
         rcases hl with hloc | hpriv
@@ -1192,7 +1106,7 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
       apply ResultRelDeep.bind_frame (fun _ h => Or.inl (Or.inl h)) hcall
       intro w v H' hd' hb' _ hreach' hisoP' hisoC' hretNoIso' hretU' hretD'
       have hpriv' : PrivPreserved H H' pre₂.localPriv := fun l hl =>
-        ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2.trans (pre₂.localPriv_facts hl).2⟩
+        ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2⟩
       have pre₃ := pre₂.call (release_borrowed pre₁.epochs) hreach' hpriv'
       have hbal_after : Balance H' external ((v :: owned₁) ++ slotVals) := by
         have hr' := balance_resume hb'
@@ -1332,7 +1246,8 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
             simp only [holdRoots, refsIn_append] at hextH
             exact ⟨b, hc, by omega, hedge,
               by simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte]; omega⟩
-        have hflat0 := pre₃.bindUniqOwned hx hd' hbal_after hvU hretNoPriv'
+        have hflat0 := pre₃.bindUniqOwned hx hd' hbal_after hvU
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         have hctxMatch : (if retU && retD then Γ₂.addDunOwn x else if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1).ctx =
             (Γ₁.ctx.clearBorrowedUniq bs args).release.addUniqOwn x := by
           rw [hru]; cases retD <;> simp [DeepCtx.addDunOwn, DeepCtx.addUniqOwn, hΓ₂ctx]
@@ -1349,7 +1264,8 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
           exact ⟨bq, hcq, by omega, hleaf⟩)
         exact deep_eval c' st' hc' typed'
       | false =>
-        have hflat0 := pre₃.bindOwned hx hd' hbal_after hretNoPriv'
+        have hflat0 := pre₃.bindOwned hx hd' hbal_after
+          (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
         have hctxMatch : (if retU && retD then Γ₂.addDunOwn x else if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1).ctx =
             (Γ₁.ctx.clearBorrowedUniq bs args).release.addOwn x 1 := by
           rw [hru]; simp [DeepCtx.addOwn, hΓ₂ctx]

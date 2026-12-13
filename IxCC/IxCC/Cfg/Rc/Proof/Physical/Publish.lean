@@ -1,7 +1,10 @@
-import IxCC.Cfg.Rc.Native
 import IxCC.Lir.Proof.Steps
 import IxCC.Rt.Proof.Mem
 import IxCC.Rt.Proof.Words
+import IxCC.Cfg.Rc.Check
+import IxCC.Cfg.Rc.Inline
+import IxCC.Cfg.Rc.Raw
+import IxCC.Rt.Switches
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
@@ -82,7 +85,5 @@ theorem allocation_publish {p : Lir.Program} {g allocator fields : Nat}
       obtain ⟨i, _, rfl⟩ := List.mem_map.mp member
       rfl) exec
   simpa using trace
-
-
 
 end IxCC.Cfg.Rc.Native

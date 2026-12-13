@@ -77,12 +77,16 @@ theorem mem_consumedVals : ∀ {uses : List ArgUse} {vs : List RVal} {u : RVal},
 
 /-- Where an element of an array or list a primitive builds comes from: an argument it consumes,
 an element of an argument array, an element of a pinned argument boxed list, or a `Nat` literal
-(`toLimbs`'s limbs). -/
+(`toLimbs`'s limbs). An argument array or list the element comes from is consumed unless the
+signature says the result may share a read argument's cells (`shareRead`). -/
 def ElemOrigin (H : Heap nc) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) (op : Src.ArrOp)
     (vs : List RVal) (u : RVal) : Prop :=
   u ∈ consumedVals (arrSig op).args vs ∨
-  (∃ a, a ∈ vs ∧ ∃ fs, a.asArr H = some fs ∧ u ∈ fs) ∨
-  (∃ nilC consC, lc = some (nilC, consC) ∧ ∃ l, l ∈ vs ∧ ∃ fs, l.asList nilC consC H = some fs ∧ u ∈ fs) ∨
+  (∃ a, a ∈ vs ∧ (a ∈ consumedVals (arrSig op).args vs ∨ (arrSig op).shareRead = true) ∧
+    ∃ fs, a.asArr H = some fs ∧ u ∈ fs) ∨
+  (∃ nilC consC, lc = some (nilC, consC) ∧ ∃ l, l ∈ vs ∧
+    (l ∈ consumedVals (arrSig op).args vs ∨ (arrSig op).shareRead = true) ∧
+    ∃ fs, l.asList nilC consC H = some fs ∧ u ∈ fs) ∨
   (∃ n, u = .lit (.nat n))
 
 /-- What an array primitive computes: a value (the primitive consumes nothing, and the value is
@@ -103,19 +107,21 @@ def ResultOrigin (H : Heap nc) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) (op 
 
 private theorem fromArr {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
     {vs : List RVal} {a : RVal} (ha : a ∈ vs)
+    (hsrc : a ∈ consumedVals (arrSig op).args vs ∨ (arrSig op).shareRead = true)
     {xs : List PVal} (hxs : (Own.pmodel H lc).asArr (.val a) = some xs) {x : PVal} (hx : x ∈ xs) :
     ∃ u, x = .val u ∧ ElemOrigin H lc op vs u := by
   obtain ⟨fs, hfs, rfl⟩ := pmodel_asArr_val hxs
   obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx
-  exact ⟨u, rfl, Or.inr (Or.inl ⟨a, ha, fs, hfs, hu⟩)⟩
+  exact ⟨u, rfl, Or.inr (Or.inl ⟨a, ha, hsrc, fs, hfs, hu⟩)⟩
 
 private theorem fromList {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
     {vs : List RVal} {l : RVal} (hl : l ∈ vs)
+    (hsrc : l ∈ consumedVals (arrSig op).args vs ∨ (arrSig op).shareRead = true)
     {xs : List PVal} (hxs : (Own.pmodel H lc).asList (.val l) = some xs) {x : PVal} (hx : x ∈ xs) :
     ∃ u, x = .val u ∧ ElemOrigin H lc op vs u := by
   obtain ⟨nilC, consC, fs, hlc, hfs, rfl⟩ := pmodel_asList_val hxs
   obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx
-  exact ⟨u, rfl, Or.inr (Or.inr (Or.inl ⟨nilC, consC, hlc, l, hl, fs, hfs, hu⟩))⟩
+  exact ⟨u, rfl, Or.inr (Or.inr (Or.inl ⟨nilC, consC, hlc, l, hl, hsrc, fs, hfs, hu⟩))⟩
 
 /-- **Where a computed value comes from** (by the operation's definition). -/
 theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
@@ -176,7 +182,7 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
         · simp only [Result.ok.injEq] at h; subst h
           refine And.intro rfl (fun x hx => ?_)
           rcases List.mem_or_eq_of_mem_set hx with hx | rfl
-          · exact fromArr (by simp) hxs hx
+          · exact fromArr (by simp) (by simp [consumedVals, arrSig]) hxs hx
           · exact ⟨v, rfl, Or.inl (by simp [consumedVals, arrSig])⟩
         · cases h
       · cases h
@@ -190,7 +196,7 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
         simp only [Result.ok.injEq] at h; subst h
         refine And.intro rfl (fun x hx => ?_)
         rcases List.mem_append.mp hx with hx | hx
-        · exact fromArr (by simp) hxs hx
+        · exact fromArr (by simp) (by simp [consumedVals, arrSig]) hxs hx
         · simp only [List.mem_singleton] at hx; subst hx
           exact ⟨v, rfl, Or.inl (by simp [consumedVals, arrSig])⟩
       · cases h
@@ -203,7 +209,7 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
       · next xs hxs =>
         simp only [Result.ok.injEq] at h; subst h
         refine And.intro rfl (fun x hx => ?_)
-        exact fromArr (by simp) hxs (List.dropLast_subset _ hx)
+        exact fromArr (by simp) (by simp [consumedVals, arrSig]) hxs (List.dropLast_subset _ hx)
       · cases h
     | [], h | _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
   | append =>
@@ -215,8 +221,8 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
         simp only [Result.ok.injEq] at h; subst h
         refine And.intro rfl (fun x hx => ?_)
         rcases List.mem_append.mp hx with hx | hx
-        · exact fromArr (by simp) hxs hx
-        · exact fromArr (by simp) hys hx
+        · exact fromArr (by simp) (by simp [consumedVals, arrSig]) hxs hx
+        · exact fromArr (by simp) (by simp [consumedVals, arrSig]) hys hx
       · cases h
     | [], h | [_], h | _ :: _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
   | extract =>
@@ -228,7 +234,7 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
         simp only [Result.ok.injEq] at h; subst h
         refine And.intro rfl (fun x hx => ?_)
         simp only [Src.ArraySpec.extractList] at hx
-        exact fromArr (by simp) hxs (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+        exact fromArr (by simp) (Or.inr rfl) hxs (List.mem_of_mem_drop (List.mem_of_mem_take hx))
       · cases h
     | [], h | [_], h | [_, _], h | _ :: _ :: _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
   | copySlice =>
@@ -242,9 +248,9 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
         simp only [Src.ArraySpec.copySliceList, Src.ArraySpec.extractList,
           List.mem_append] at hx
         rcases hx with (hx | hx) | hx
-        · exact fromArr (by simp) hys (List.mem_of_mem_drop (List.mem_of_mem_take hx))
-        · exact fromArr (by simp) hxs (List.mem_of_mem_drop (List.mem_of_mem_take hx))
-        · exact fromArr (by simp) hys (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+        · exact fromArr (by simp) (Or.inr rfl) hys (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+        · exact fromArr (by simp) (Or.inr rfl) hxs (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+        · exact fromArr (by simp) (Or.inr rfl) hys (List.mem_of_mem_drop (List.mem_of_mem_take hx))
       · cases h
     | [], h | [_], h | [_, _], h | [_, _, _], h | [_, _, _, _], h
     | _ :: _ :: _ :: _ :: _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
@@ -255,7 +261,7 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
       split at h
       · next xs hxs =>
         simp only [Result.ok.injEq] at h; subst h
-        exact And.intro rfl (fun x hx => fromList (by simp) hxs hx)
+        exact And.intro rfl (fun x hx => fromList (by simp) (Or.inr rfl) hxs hx)
       · cases h
     | [], h | _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
   | toList =>
@@ -271,7 +277,8 @@ theorem eval_origin {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {
         | some nc =>
           subst hlc
           simp only [Result.ok.injEq, Own.pmodel] at h; subst h
-          exact ⟨rfl, rfl, by simp [consumedVals, arrSig], rfl, fun x hx => fromArr (by simp) hxs hx⟩
+          exact ⟨rfl, rfl, by simp [consumedVals, arrSig], rfl, fun x hx =>
+            fromArr (by simp) (Or.inr rfl) hxs hx⟩
       · cases h
     | [], h | _ :: _ :: _, h => simp [Src.ArrOp.eval] at h
   | toLimbs =>
@@ -520,7 +527,7 @@ theorem asList_bounded {H : Heap nc} (hh : HeapOk H) {nilC consC : Fir.CtorInfo}
 theorem elemOrigin_bounded {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} (hh : HeapOk H)
     {op : Src.ArrOp} {vs : List RVal} (hvs : ValuesBounded H.size vs) {u : RVal}
     (h : ElemOrigin H lc op vs u) : Bounded H.size u := by
-  rcases h with hc | ⟨a, _, fs, hfs, hu⟩ | ⟨_, _, _, l, _, fs, hfs, hu⟩ | ⟨n, rfl⟩
+  rcases h with hc | ⟨a, _, _, fs, hfs, hu⟩ | ⟨_, _, _, l, _, _, fs, hfs, hu⟩ | ⟨n, rfl⟩
   · exact hvs u (mem_consumedVals hc)
   · exact asArr_bounded hh hfs u hu
   · exact asList_bounded hh hfs u hu

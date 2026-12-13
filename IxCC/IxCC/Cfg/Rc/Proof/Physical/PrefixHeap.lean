@@ -1,5 +1,5 @@
-import IxCC.Cfg.Rc.Proof.Physical.CtorActions
 import IxCC.Cfg.Rc.Proof.Physical.FrameTransport
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.CtorInvariant
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
@@ -19,6 +19,5 @@ theorem actions_heapOk {H H' : Heap nc} {ρ : Own.Env} {actions : List Action}
       exact ih (Own.Plain.action_shape before step).1 tail
     | timeout | resource _ | trap | stuck =>
       simp [Own.Plain.evalActions, step, Sem.Result.bind] at result
-
 
 end IxCC.Cfg.Rc.Native

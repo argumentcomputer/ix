@@ -2,10 +2,11 @@ import IxCC.Own.Plain.Proof.Owned.Program
 import IxCC.Own.Plain.Proof.Owned.Reset
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Cfg.Rc.Proof.Inline
-import IxCC.Cfg.Rc.Proof.Prune
 import IxCC.Cfg.Rc.Proof.Physical.ReuseWrappers
-import IxCC.Cfg.Rc.Proof.Physical.ReuseResult
 import IxCC.Recheck.Rc.Proof.UnifiedSound
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
 
 /-! Exact axiom fences for Track A4: dynamic `reset`/`reuse`, static `@[unique]` unconditional
 in-place `writeCell` reuse, certificate v3 admission (`decodeFull` / `admit_of_full`),
@@ -51,32 +52,14 @@ simulation, and end-to-end `Recheck.RcReplay.soundUnified`. -/
 /-- info: 'IxCC.Cfg.Rc.Native.reuse_wrapper_inplace_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.reuse_wrapper_inplace_exec
 
-/-- info: 'IxCC.Cfg.Rc.Native.reuse_wrapper_fallback_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.reuse_wrapper_fallback_exec
-
 /-- info: 'IxCC.Cfg.Rc.Native.reset_wrapper_unique_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.reset_wrapper_unique_exec
-
-/-- info: 'IxCC.Cfg.Rc.Native.reset_wrapper_shared_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.reset_wrapper_shared_exec
 
 /-- info: 'IxCC.Cfg.Rc.Native.reset_wrapper_imm_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.reset_wrapper_imm_exec
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_reset' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_reset
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_reuse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_reuse
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_dropSlot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_dropSlot
-
 /-- info: 'IxCC.Cfg.Rc.Inline.inlineProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Inline.inlineProgram_sim
-
-/-- info: 'IxCC.Cfg.Rc.Prune.pruneUnusedReuse_inlineProgram_sim_clock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Prune.pruneUnusedReuse_inlineProgram_sim_clock
 
 /-- info: 'IxCC.Recheck.RcReplay.soundUnified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.soundUnified

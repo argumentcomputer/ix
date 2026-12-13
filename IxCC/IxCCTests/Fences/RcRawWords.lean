@@ -1,11 +1,16 @@
 import IxCC.Rt.Proof.Mono
-import IxCC.Cfg.Rc.Proof.Native.RawFacts
-import IxCC.Cfg.Rc.Proof.Native.CodeContract
 import IxCC.Cfg.Rc.Proof.Owned.Admission
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarConsumed
-import IxCC.Cfg.Rc.Proof.Physical.TailCall
-import IxCC.Cfg.Rc.Proof.Physical.Edge
 import IxCC.Cfg.Rc.Proof.Check
+import IxCC.Cfg.Rc.Proof.Native.Outcome
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Native.Split
+import IxCC.Cfg.Rc.Proof.Physical.Admission
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.CtorAdmission
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarRaw
+import IxCC.Cfg.Rc.Proof.Physical.ConsumedMarkers
+import IxCC.Cfg.Rc.Proof.Physical.FusedLexical
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Rt.Rc.Gen.Proof.AllocatorReady
 
 /-! Required axiom fences for raw 64-bit words on the reference-counted route (lane
 `rc-raw-words`, `plans/ONE-PIPELINE.md` sections 2.4 and 7.3): the lowering's operand and
@@ -94,54 +99,6 @@ verbatim. -/
 
 /-- info: 'IxCC.Cfg.Rc.Raw.rawFnInstr_heap' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Raw.rawFnInstr_heap
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.tablesOf_rawVar' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.tablesOf_rawVar
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.tablesOf_rawRet' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.tablesOf_rawRet
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.consumed_size' does not depend on any axioms -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.consumed_size
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.consumed_lookup_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.consumed_lookup_lt
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawParams_consumed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawParams_consumed
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_funOk' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_funOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_exportOk' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_exportOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawOk_retRaw' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawOk_retRaw
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.funOk_blockOk' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.funOk_blockOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.blockOk_instrOk' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.blockOk_instrOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.blockOk_termOk' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.blockOk_termOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.funOk_heap' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.funOk_heap
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.instrOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.instrOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.termOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.termOk
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.noRaw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.noRaw
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.instrOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.instrOk
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.RawVal.lit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.RawVal.lit
@@ -258,66 +215,3 @@ verbatim. -/
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_of_noRaw' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPrim_of_noRaw
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPure_of_flows' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.rawPure_of_flows
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.funOk_raw' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.funOk_raw
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.fusable_noRaw' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.fusable_noRaw
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.Cursor.rawCases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Cursor.rawCases
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.rawCases' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.rawCases
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.noRaw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.ConsumedCursor.noRaw
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.termOk_source' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.termOk_source
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.termOk_edge' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.termOk_edge
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.edgeOk_fits' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.edgeOk_fits
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.paramsOf_tables' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.paramsOf_tables
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.exportOk_params' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.exportOk_params
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.entry_of_export' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.entry_of_export
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawParams_runtime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawParams_runtime
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.operandsAt_runtime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.operandsAt_runtime
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawFnInstr_runtime' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawFnInstr_runtime
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.FrameState.fused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.FrameState.fused
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.FrameState.ofFused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.FrameState.ofFused
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.rawParams_actual' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.rawParams_actual
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.tcall_fits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.tcall_fits
-
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.CodeAdmission.rawOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.CodeAdmission.rawOk
-
-/-- info: 'IxCC.Cfg.Rc.generate_withRaw' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.generate_withRaw

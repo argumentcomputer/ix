@@ -27,9 +27,9 @@ theorem OwnedState.takeInv {functions : Signatures} {H : Heap nc} {external : Na
     {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins}
     {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
     {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals jUniqs strictCtor0) :
+      ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) :
     TakeInv H Γ ρf ρo owned := ⟨st.den, st.roots, st.immOk⟩
 
 theorem TakeInv.weaker {H : Heap nc} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned owned' : List RVal}
@@ -864,10 +864,10 @@ theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap nc} {ext
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {bs us : List Bool} {args : List Arg}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals jUniqs strictCtor0)
+      ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (ht : Γ.takeOwnedUniqueArgs bs us args = .ok Γ') (hchk : Γ'.checkCallBorrowed bs args = .ok ()) :
     ∃ vs ws owned', Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
       Sem.Forall2 (Proof.Den H) vs ws ∧ TakeInv H Γ' ρf ρo owned' ∧
@@ -974,10 +974,10 @@ theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap nc} {ext
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {bs us : List Bool} {args : List Arg} {what : String}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals jUniqs strictCtor0)
+      ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (ht : Γ.takeOwnedUniqueArgs bs us args = .ok Γ')
     (hchk : Γ'.checkTailBorrowed bs args = .ok ())
     (hcl : Γ'.closed what = .ok ()) :
@@ -1030,10 +1030,10 @@ theorem takeOwnedUniqueArgs_jmp_sem {functions : Signatures} {H : Heap nc} {exte
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {us : List Bool} {args : List Arg}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals jUniqs strictCtor0)
+      ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     (ht : (if us.isEmpty then Γ.takeArgs args else Γ.takeOwnedUniqueArgs [] us args) = .ok Γ') :
     ∃ vs ws owned', Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
       Sem.Forall2 (Proof.Den H) vs ws ∧ TakeInv H Γ' ρf ρo owned' ∧
@@ -1071,9 +1071,9 @@ theorem OwnedState.unknown {functions : Signatures} {H : Heap nc} {external : Na
     {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals jUniqs strictCtor0) {x : Var} (hx : x ∉ live) : Γ.known x = false := by
+      ctors K priv slots slotVals jUniqs strictCtor0 duns retDun jDuns) {x : Var} (hx : x ∉ live) : Γ.known x = false := by
   cases hk : Γ.known x with
   | false => rfl
   | true => exact absurd (st.known x hk) hx

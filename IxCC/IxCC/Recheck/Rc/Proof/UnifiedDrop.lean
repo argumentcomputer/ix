@@ -2,7 +2,7 @@ import IxCC.Recheck.Rc.Proof.UnifiedSound
 
 /-! # The Emitted `cx_drop` Export of `RcReplay.runUnified`
 
-`runUnified_drop` locates the public drop export in the validated program of either lowering of
+`runUnified_drop` locates the public drop export in the validated program of
 `Cfg.Rc.Public.lowerUnifiedAuto`; `drop_sim_linked_unified` proves that the emitted machine code of
 that export simulates `Lir.eval` of the drop wrapper on the owned machine word. -/
 
@@ -10,7 +10,7 @@ set_option autoImplicit false
 namespace IxCC.Recheck.RcReplay
 open IxCC.Xv.Stacking.Proof
 
-/-- The lowered program holds `Public.dropWrapper` at `f.drop` on both lowerings. -/
+/-- The lowered program holds `Public.dropWrapper` at `f.drop`. -/
 theorem unified_public_drop {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : Rt.Rc.Array.ListLayout}
@@ -18,10 +18,8 @@ theorem unified_public_drop {config : Rt.Config} {F : Fir.Program}
     lowered.runtime.program.funcs[lowered.drop]? =
       some (Cfg.Rc.Public.dropWrapper (Cfg.Rc.Native.Spec.layoutOf P).decProc) := by
   unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  split at accepted
-  · obtain ⟨original, _, rfl, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts accepted
-    exact Cfg.Rc.Public.Spec.assemble_drop original _
-  · exact Cfg.Rc.Public.Spec.accepted_drop_auto accepted
+  obtain ⟨original, _, rfl, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts accepted
+  exact Cfg.Rc.Public.Spec.assemble_drop original _
 
 /-- The validated program of an accepted unified run has the one-argument `cx_drop` export at
 `a.front.drop`, whose single argument is a raw machine word. -/

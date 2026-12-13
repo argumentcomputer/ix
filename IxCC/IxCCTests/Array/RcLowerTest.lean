@@ -93,7 +93,9 @@ def preInline (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Pl
   let some main := P.base.exports.head? | throw "no exports"
   let l : Cfg.Rc.Native.Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   let arrL := Cfg.Rc.ArrayNative.verifiedArrLayout F
-  let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL (Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs)
+  let uniqSets :=
+    Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+  let pairs ← Cfg.Rc.ArrayNative.consumeAll P arrL uniqSets
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
@@ -1001,9 +1003,8 @@ def run (logs : System.FilePath) : IO Nat := do
   if progArrayFree.hasArrPrim then
     throw (IO.userError "FAIL RcLowerTest: progArrayFree unexpectedly flagged hasArrPrim")
   let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapFull progArrayFree
-  let some cand0 := Cfg.Rc.generate progArrayFree bodies
+  let some cand := Cfg.Rc.generate progArrayFree bodies
     | throw (IO.userError "FAIL RcLowerTest: Cfg.Rc.generate failed on progArrayFree")
-  let cand := Cfg.Rc.Raw.withLayout progArrayFree cand0
   let lowDirect ← IO.ofExcept <|
     Cfg.Rc.Public.lowerUnifiedAuto { names := ["sum_pairs"] } progArrayFree bodies cand borrows uniqs
   -- Also compare full compiled ELF64 object bytes!
@@ -1013,9 +1014,7 @@ def run (logs : System.FilePath) : IO Nat := do
     | .error e => throw (IO.userError s!"FAIL produceArrFir(arrayFree): {e.render}")
   let layoutFree : Cfg.Rc.Native.Layout :=
     ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
-  let envFree :=
-    if Cfg.Rc.Public.usesArrLowering progArrayFree bodies borrows uniqs then layoutFree.arrEnv cfgFree.env
-    else layoutFree.env cfgFree.env
+  let envFree := layoutFree.arrEnv cfgFree.env
   let xvDirect ← IO.ofExcept <| (Xv.Select.select lowDirect.runtime.program).mapError (fun e => (Recheck.Err.ofSelect e).render)
   let xlDirect ← IO.ofExcept <| Xv.Alloc.applyProgram xvDirect certFree.alloc
   let provenance := cfgFree.provenance.getD (.ixir1Policy default 3 1)

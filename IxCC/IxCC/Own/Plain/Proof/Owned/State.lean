@@ -3,6 +3,7 @@ import IxCC.Own.Plain.Proof.StackScope
 import IxCC.Own.Plain.Proof.CaptureIdentity
 import IxCC.Own.Plain.Proof.Results
 import IxCC.Fir.Proof.Env
+import IxCC.Own.Plain.Proof.Owned.DeepVal
 
 /-! # The induction invariant over a typing context
 
@@ -32,15 +33,16 @@ context then `Δd`), and `Δ` (the current one) maps it to its captured list. -/
 structure OwnedEntry (borrows : BorrowSigs) (uniqs : UniqSigs) (retUniq : Bool)
     (ctors : List Lam.CtorInfo) (known : Lam.Known) (Δ Δd : JCtx) (pbrw : Src.NatSet) (Γd : Ctx)
     (lexd captured : List Var) (older : List Fir.JEntry) (ef : Fir.JEntry) (eo : JEntry)
-    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true) : Prop where
+    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) : Prop where
   id : eo.id = ef.id
   charged : eo.charged = ef.charged
   params : eo.params = ef.params
   isRec : eo.isRec = ef.isRec
   erases : eraseCode eo.body = ef.body
   typed : checkCode (if ef.isRec then Δd.insert ef.id captured else Δd)
-    (Γd.enterWith captured ef.params (jUniqs.getD ef.id [])) eo.body
-    borrows uniqs retUniq ctors known jUniqs strictCtor0 nc = .ok ()
+    (Γd.enterWith captured ef.params (jUniqs.getD ef.id []) (jDuns.getD ef.id [])) eo.body
+    borrows uniqs retUniq ctors known jUniqs strictCtor0 nc duns retDun jDuns = .ok ()
   /-- Immediates of the declaration denote themselves in every heap (and valid immediates keep `ImmUniq`). -/
   imm : ∀ x, Γd.isImm x = true → ∃ v w, eo.env.get? x = some v ∧ ef.env.get? x = some w ∧
     ImmVal v ∧ (Γd.isUniq x = true → ImmUniq ctors v strictCtor0) ∧ ∀ H : Heap nc, Proof.Den H v w
@@ -56,18 +58,19 @@ structure OwnedEntry (borrows : BorrowSigs) (uniqs : UniqSigs) (retUniq : Bool)
 /-- The join stack (Fir and Own side by side), each entry with its declaration's lexical scope. -/
 inductive OwnedStack (borrows : BorrowSigs) (uniqs : UniqSigs) (retUniq : Bool)
     (ctors : List Lam.CtorInfo) (known : Lam.Known) (Δ : JCtx)
-    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true) :
+    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true) (duns : DunSigs := .leaf)
+    (retDun : Bool := false) (jDuns : JDun := .leaf) :
     Src.NatSet → Fir.Env → Own.Env → List Var → Joins → List Fir.JEntry → List JEntry → Prop
   | nil (pbrw : Src.NatSet) (ρf : Fir.Env) (ρo : Own.Env) (live : List Var) :
-      OwnedStack borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live [] [] []
+      OwnedStack borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live [] [] []
   | cons {pbrw : Src.NatSet} {ρf : Fir.Env} {ρo : Own.Env} {live lexd captured : List Var}
       {older : Joins} {Δd : JCtx} {Γd : Ctx} {ef : Fir.JEntry} {eo : JEntry}
       {jf : List Fir.JEntry} {jo : List JEntry}
-      (entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors known Δ Δd pbrw Γd lexd captured jf ef eo jUniqs strictCtor0)
+      (entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors known Δ Δd pbrw Γd lexd captured jf ef eo jUniqs strictCtor0 duns retDun jDuns)
       (oview : CaptureView eo.env ρo lexd live)
       (fview : ∀ x, x ∈ lexd → ef.env.get? x = ρf.get? x)
-      (tail : OwnedStack borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 Γd.pbrw ef.env eo.env lexd older jf jo) :
-      OwnedStack borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live ((ef.id, lexd) :: older) (ef :: jf) (eo :: jo)
+      (tail : OwnedStack borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns Γd.pbrw ef.env eo.env lexd older jf jo) :
+      OwnedStack borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live ((ef.id, lexd) :: older) (ef :: jf) (eo :: jo)
 
 /-- **The simulation invariant** over a typing context. -/
 structure OwnedState (functions : Signatures) (H : Heap nc) (external : Nat → Nat)
@@ -77,7 +80,8 @@ structure OwnedState (functions : Signatures) (H : Heap nc) (external : Nat → 
     (retUniq : Bool := false) (ctors : List Lam.CtorInfo := []) (K : Lam.Known := {})
     (priv : Nat → Prop := fun _ => False)
     (slots : Src.NatMap RVal := .leaf) (slotVals : List RVal := [])
-    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true) : Prop where
+    (jUniqs : JUniq := .leaf) (strictCtor0 : Bool := true)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) : Prop where
   den : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧ Proof.Den H v w
   roots : ∃ toks, Ctx.Tokens Γ toks ∧ EnvRoots ρo toks owned
   slotRoots : ∃ skeys, Ctx.SlotKeys Γ skeys ∧ EnvRoots slots skeys slotVals
@@ -105,25 +109,29 @@ structure OwnedState (functions : Signatures) (H : Heap nc) (external : Nat → 
        (∃ l b, sv = .loc l ∧ H.cell? l = some (.live 1 .dyn b) ∧
          Ctx.validReuseCtor b.ctor = some cls ∧ b.fields = List.replicate b.ctor.arity .erased ∧
          external l = 0 ∧ edgeCount H l = 0 ∧ refsIn l (owned ++ slotVals) = 1))
-  privBound : ∀ l, priv l → l < H.size
-  privNoEdge : ∀ l, priv l → edgeCount H l = 0
+  privClosed : IsoClosed H priv
   privNoVar : ∀ l, priv l → ∀ x, Γ.avail x = true → ρo.get? x ≠ some (.loc l)
   privNoSlot : ∀ l, priv l → ∀ s, Γ.rset.contains s = true → slots.get? s ≠ some (.loc l)
-  stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γ.pbrw ρf ρo live lex Jf Jo
+  stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 duns retDun jDuns Γ.pbrw ρf ρo live lex Jf Jo
   scope : StackScope functions live lex Jf
+  /-- Deeply unique variables are unique, and each denotes a deeply unique value whose subtree is a
+  closed island of the heap. -/
+  dunSubUniq : ∀ x, Γ.isDun x = true → Γ.isUniq x = true
+  dunOk : ∀ x, Γ.isDun x = true →
+    ∃ v, ρo.get? x = some v ∧ DunVal ctors H external (owned ++ slotVals) v strictCtor0
 
 def AtClockOwned (F : Fir.Program) (candidate : Src.NatMap Code) (k : Nat)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (strictCtor0 : Bool := true) (natCells : Bool := false) : Prop :=
-  ∀ {H : Heap natCells} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
-    {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {ρf : Fir.Env} {ρo : Own.Env}
+    (strictCtor0 : Bool := true) (natCells : Bool := false) (duns : DunSigs := .leaf) : Prop :=
+  ∀ {H : Heap natCells} {external : Nat → Nat} {priv : Nat → Prop} {retUniq retDun : Bool}
+    {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {jDuns : JDun} {ρf : Fir.Env} {ρo : Own.Env}
     {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry} (c : Code),
     OwnedState (signatures F) H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 →
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns →
     scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true →
-    checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 natCells = .ok () →
-    ResultRelFull H external priv F.ctors retUniq strictCtor0 (Fir.eval F k ρf Jf (eraseCode c))
+    checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 natCells duns retDun jDuns = .ok () →
+    ResultRelFull H external priv F.ctors retUniq strictCtor0 retDun (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots)
 
 /-! ## The stack under bindings, declarations and jumps -/
@@ -139,13 +147,13 @@ theorem StackScope.cons_inv {functions : Signatures} {live : List Var}
 namespace OwnedStack
 
 theorem bind {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {pbrw : Src.NatSet}
     {ρf : Fir.Env} {ρo : Own.Env} {live : List Var} {lex : Joins}
     {Jf : List Fir.JEntry} {Jo : List JEntry}
-    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live lex Jf Jo)
+    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live lex Jf Jo)
     (x : Var) (v : RVal) (w : Fir.Val) (hx : x ∉ live) :
-    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw (ρf.insert x w) (ρo.insert x v)
+    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw (ρf.insert x w) (ρo.insert x v)
       (live ++ [x]) lex Jf Jo := by
   cases h with
   | nil => exact .nil _ _ _ _
@@ -156,13 +164,13 @@ theorem bind {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     exact fview y hy
 
 theorem rebind {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {pbrw : Src.NatSet}
     {ρf : Fir.Env} {ρo : Own.Env} {live : List Var} {lex : Joins}
     {Jf : List Fir.JEntry} {Jo : List JEntry}
-    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live lex Jf Jo)
+    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live lex Jf Jo)
     (params : List Var) (vs : List RVal) (ws : List Fir.Val) (hf : fresh live params = true) :
-    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw (Fir.bindAll ρf params ws)
+    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw (Fir.bindAll ρf params ws)
       (Own.bindAll ρo params vs) (live ++ params) lex Jf Jo := by
   cases h with
   | nil => exact .nil _ _ _ _
@@ -173,13 +181,13 @@ theorem rebind {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
 
 /-- Extending `pbrw` preserves the join stack. -/
 theorem mono_pbrw {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {pbrw pbrw' : Src.NatSet}
     {ρf : Fir.Env} {ρo : Own.Env} {live : List Var} {lex : Joins}
     {Jf : List Fir.JEntry} {Jo : List JEntry}
-    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live lex Jf Jo)
+    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live lex Jf Jo)
     (hsub : ∀ x, pbrw.contains x = true → pbrw'.contains x = true) :
-    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw' ρf ρo live lex Jf Jo := by
+    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw' ρf ρo live lex Jf Jo := by
   cases h with
   | nil => exact .nil _ _ _ _
   | cons entry oview fview tail =>
@@ -187,13 +195,13 @@ theorem mono_pbrw {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
 
 /-- Another join context that agrees on every join of the stack. -/
 theorem transfer {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ Δ' : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ Δ' : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {pbrw : Src.NatSet}
     {ρf : Fir.Env} {ρo : Own.Env} {live : List Var} {lex : Joins}
     {Jf : List Fir.JEntry} {Jo : List JEntry}
-    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live lex Jf Jo)
+    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live lex Jf Jo)
     (ha : ∀ e, e ∈ Jf → Δ'.get? e.id = Δ.get? e.id) :
-    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ' jUniqs strictCtor0 pbrw ρf ρo live lex Jf Jo := by
+    OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ' jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live lex Jf Jo := by
   induction h with
   | nil => exact .nil _ _ _ _
   | @cons pbrw ρf ρo live lexd captured older Δd Γd ef eo jf jo entry oview fview tail ih =>
@@ -205,20 +213,20 @@ theorem transfer {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
 
 /-- What a jump finds: the entry, its views onto the current environments, and its tail. -/
 theorem lookup {functions : Signatures} {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {Δ : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     {pbrw : Src.NatSet}
     {ρf : Fir.Env} {ρo : Own.Env} {live : List Var} {lex : Joins}
     {Jf : List Fir.JEntry} {Jo : List JEntry}
-    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 pbrw ρf ρo live lex Jf Jo)
+    (h : OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns pbrw ρf ρo live lex Jf Jo)
     (hs : StackScope functions live lex Jf)
     {j : Fir.JoinId} {ef : Fir.JEntry} {restf : List Fir.JEntry}
     (hl : Fir.lookupJ j Jf = some (ef, restf)) :
     ∃ (lexd captured : List Var) (older : Joins) (Δd : JCtx) (Γd : Ctx) (eo : JEntry)
       (resto : List JEntry),
       lookupJ j Jo = some (eo, resto) ∧
-      OwnedEntry (nc := nc) borrows uniqs retUniq ctors known Δ Δd pbrw Γd lexd captured restf ef eo jUniqs strictCtor0 ∧
+      OwnedEntry (nc := nc) borrows uniqs retUniq ctors known Δ Δd pbrw Γd lexd captured restf ef eo jUniqs strictCtor0 duns retDun jDuns ∧
       CaptureView eo.env ρo lexd live ∧ (∀ x, x ∈ lexd → ef.env.get? x = ρf.get? x) ∧
-      OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 Γd.pbrw ef.env eo.env lexd older restf resto ∧
+      OwnedStack (nc := nc) borrows uniqs retUniq ctors known Δ jUniqs strictCtor0 duns retDun jDuns Γd.pbrw ef.env eo.env lexd older restf resto ∧
       EntryScope functions lexd restf ef ∧ StackScope functions lexd older restf := by
   revert hs hl
   induction h with

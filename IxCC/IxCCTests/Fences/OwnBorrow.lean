@@ -4,8 +4,12 @@ import IxCC.Own.Plain.Proof.Owned.Takes
 import IxCC.Own.Plain.Proof.Owned.Simulation
 import IxCC.Own.Plain.Proof.Certificate
 import IxCC.Cfg.Rc.Proof.Owned.Admission
-import IxCC.Cfg.Rc.Proof.Physical.EntryEval
 import IxCC.Recheck.Rc.Proof.UnifiedSound
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
+import IxCC.Rt.Rc.Gen.Proof.ReserveBump
+import IxCC.Rt.Rc.Gen.Proof.ReserveFree
 
 /-! Exact axiom fences for Track A3: interprocedural `@[borrowed]` parameters,
 `ReachablePreserved`, certificate v2 admission (`decodeWith` / `admit_of_with`),

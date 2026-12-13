@@ -107,20 +107,13 @@ def verifyContractsAndPolicy : IO Unit := do
     throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=true diverged on allowRbp=false cert")
   IO.println "PASS M-4: RcReplay.runUnified honours cert.base.allowRbp across cfg.env.allowRbp"
 
-  -- M-1 regression: `DefAsserts.rcProcIds` branches on `front.fir.hasArrPrim` so read-only
-  -- array helpers (`classFor`/`classWords`/`copy`/`size`/`get`/`wrapEmpty`/`wrapSize`/`wrapGet`)
-  -- never collide with `isUniqueProc`/`reset*`/`reuse*` on array-using plain-RC programs!
-  let arrFir : Fir.Program :=
-    { art14.front.fir with
-      funs := art14.front.fir.funs.insert 0
-        { key := .const 0 [], params := [(0, .tobj)], vars := 2
-          body := .bind 1 (.prim (.arr .size) [.var 0]) (.ret (.var 1)) }
-      size := max art14.front.fir.size 1 }
-  unless arrFir.hasArrPrim do
-    throw (IO.userError "M-1 setup: synthetic arrFir must have hasArrPrim = true")
-  let arrFront : Recheck.RcReplay.Front := { art14.front with fir := arrFir }
-  let (arrRcProcs, arrAllocProcs) := Recheck.DefAsserts.rcProcIds arrFront
-  let lay := arrFront.layout
+  -- M-1 regression: the raw gate's admitted ids (`Cfg.Rc.RawGate.allow`) classify every array
+  -- runtime procedure of `ArrayNative.rawProgram`: the read-only helpers are admitted by
+  -- `@[no_alloc]` and `@[no_rc]`, the allocation-only procedures and the static drop by `@[no_rc]`
+  -- only, and every procedure that counts, tests uniqueness or copies on write by neither.
+  let lay := art14.front.layout
+  let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
+  let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
   unless nArrProcs == 126 do
@@ -151,32 +144,30 @@ def verifyContractsAndPolicy : IO Unit := do
     else (false, true)
   for off in List.range nArrProcs do
     let pid := arrBase + off
-    let got := (arrRcProcs.contains pid, arrAllocProcs.contains pid)
-    let want := expectedClass off
+    let got := (noAllocIds.contains pid, noRcIds.contains pid)
+    let (rc, alloc) := expectedClass off
+    let want := (!rc && !alloc && off != 117, !rc)
     unless got == want do
       throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
-  IO.println s!"PASS M-1: DefAsserts.rcProcIds exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
+  IO.println s!"PASS M-1: RawGate.allow exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
 
-  -- `DefAsserts.rcProcIds` follows the lowering, not `hasArrPrim`: reverseList has no array
-  -- primitive and is lowered by `ArrayPublic.lower`, so its RC/allocation procedures are the
-  -- array numbering's (`isUniqueProc` there is the read-only `arrBase + 0`, the real
-  -- `isUnique`/`reset`/`reuse` sit at `arrReuseBase`), and `@[no_rc]`/`@[no_alloc]` on its root
-  -- are refused on the plain `--rc on` route.
+  -- reverseList has no array primitive and is lowered by `ArrayPublic.lower`; the gate reads its
+  -- raw counted program, which reaches the counting and allocating runtime procedures, so
+  -- `@[no_rc]`/`@[no_alloc]` on its root are refused on the plain `--rc on` route. The isUnique
+  -- procedure is classified at `arrIsUniqueProc` and the read-only `arrBase + 0` is not.
   let revFront := art14.front
-  unless !revFront.fir.hasArrPrim && revFront.usesArrLowering do
-    throw (IO.userError "dispatch setup: reverseList must be array-free and array-lowered")
-  unless Recheck.DefAsserts.rcProcIds revFront ==
-      Recheck.DefAsserts.arrayRcProcIds revFront.layout revFront.drop do
-    throw (IO.userError "dispatch: rcProcIds of an array-lowered array-free front is not the array numbering")
-  let (revRc, revAlloc) := Recheck.DefAsserts.rcProcIds revFront
+  unless !revFront.fir.hasArrPrim do
+    throw (IO.userError "dispatch setup: reverseList must be array-free")
   let revLay := revFront.layout
-  unless revRc.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc revLay) &&
-      !revRc.contains (Cfg.Rc.ArrayNative.arrBase revLay) &&
-      !revAlloc.contains (Cfg.Rc.ArrayNative.arrBase revLay) do
+  let revNoRc := Cfg.Rc.RawGate.allow revLay {} .noRc
+  let revNoAlloc := Cfg.Rc.RawGate.allow revLay {} .noAlloc
+  unless !revNoRc.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc revLay) &&
+      revNoRc.contains (Cfg.Rc.ArrayNative.arrBase revLay) &&
+      revNoAlloc.contains (Cfg.Rc.ArrayNative.arrBase revLay) do
     throw (IO.userError "dispatch: array-lowered isUnique/classFor misclassified")
   let ctx14 := Recheck.DefAsserts.ctxOfRcArtifact art14 cert14.base.frames
-  unless ctx14.countCfg.isSome do
-    throw (IO.userError "dispatch: array-lowered front must be checked against the elided count view")
+  unless ctx14.rawProg.isSome do
+    throw (IO.userError "dispatch: the plain-RC context must carry the raw program")
   let rootOnly (a : _root_.Ixon.DefAsserts) : Src.NatMap _root_.Ixon.DefAsserts :=
     Src.NatMap.insert .leaf rootCId a
   match Recheck.DefAsserts.check ctx14 (rootOnly { alloc := .noRc, boundedStack := false }) none,
@@ -185,12 +176,10 @@ def verifyContractsAndPolicy : IO Unit := do
     unless e1.code == "assert.no_rc" && e2.code == "assert.no_alloc" do
       throw (IO.userError s!"dispatch: expected assert.no_rc / assert.no_alloc, got {e1.code} / {e2.code}")
   | _, _ => throw (IO.userError "dispatch: @[no_rc]/@[no_alloc] on reverseList accepted on --rc on")
-  IO.println "PASS DefAsserts dispatch follows usesArrLowering on an array-free array-lowered program"
+  IO.println "PASS DefAsserts raw gate refuses @[no_rc]/@[no_alloc] on an array-free array-lowered program"
 
   -- P0 #2 regression: `@[no_rc]` under `--rc on --opt` (`OptReplay.checkRcOptWithReading`) MUST
-  -- reject both (a) a real plain-RC `--opt` root carrying `@[no_rc]` and (b) an `@[no_rc]` caller
-  -- calling a small leaf helper whose zero-call inlined RC `inc` gets inlined by `Lir.Opt.run`
-  -- (erasing the call edge `f → g` in `art.optLir`).
+  -- reject a real plain-RC `--opt` root carrying `@[no_rc]`: the raw gate refuses its raw program.
   let optCert ← IO.ofExcept ((Recheck.OptReplay.produceOptRc cfg14 input).mapError (·.message))
   let optArt ← IO.ofExcept ((Recheck.OptReplay.runOptRc cfg14 input.program optCert).mapError (·.message))
   let noRcOnly : _root_.Ixon.DefAsserts := { alloc := .noRc, boundedStack := false }
@@ -216,55 +205,7 @@ def verifyContractsAndPolicy : IO Unit := do
       throw (IO.userError s!"P0 #2: expected assert.no_rc on --rc on --opt reverseList, got {e.code}: {e.message}")
   | .ok () =>
     throw (IO.userError "P0 #2: checkRcOptWithReading bypassed @[no_rc] on plain-RC --opt reverseList!")
-  -- Exact inlined-inc helper bypass scenario: `f` (FunId 0, `@[no_rc]`) tail-calls `g` (FunId 1),
-  -- where `g` performs a 0-call inlined RC `inc` (`.store .w32 [v0+4] v2`) and `Lir.Opt.run`
-  -- inlines `g` into `f`, erasing call edge `0 → 1` in `optLir`.
-  let callerFn : Lir.Func :=
-    { name := "f_no_rc", params := [0], results := 1, conv := .sysvExport "f_no_rc",
-      blocks := #[{ term := .tail 1 [.v 0] }] }
-  let helperIncFn : Lir.Func :=
-    { name := "g_inline_inc", params := [0], results := 1,
-      blocks := #[
-        { term := .br .tnz .w64 (.v 0) (.imm 1) { target := 4 } { target := 1 } },
-        { body := #[.assign 1 (.load .w32 .zero { base := some (.v 0), index := none, disp := 4 })],
-          term := .br .slt .w32 (.v 1) (.imm 0) { target := 4 } { target := 2 } },
-        { body := #[.assign 2 (.bin .add .w32 (.v 1) (.imm 1))],
-          term := .br .eq .w32 (.v 2) (.imm 0) { target := 3 } { target := 5 } },
-        { term := .fail .heap, cold := true },
-        { term := .ret [.v 0] },
-        { body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)],
-          term := .jump { target := 4 } }
-      ] }
-  let preProg : Lir.Program := ({ funcs := #[callerFn, helperIncFn], main := 0 } : Lir.Program).splitCriticalEdges
-  let postProg : Lir.Program := Lir.Opt.run preProg
-  unless (Recheck.DefAsserts.computeReach preProg 0).map (·.contains 1) == some true do
-    throw (IO.userError "P0 #2 setup: pre-opt program must contain call edge 0 -> 1")
-  unless Recheck.DefAsserts.computeReach postProg 0 == some [0] do
-    throw (IO.userError "P0 #2 setup: Lir.Opt.run must inline helper 1 into caller 0 (erasing edge 0 -> 1)")
-  let synCfg : Cfg.Program :=
-    { funs := Src.NatMap.empty
-        |>.insert 0 { key := .const rootCId [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
-        |>.insert 1 { key := .const (rootCId + 1) [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
-      size := 2, exports := [0], ctors := [], known := {} }
-  let synFront : Recheck.RcReplay.Front :=
-    { optArt.front with
-      cfg := { base := synCfg, actions := .leaf }
-      lowered := { optArt.front.lowered with program := preProg } }
-  let synArt : Recheck.OptReplay.RcOptArtifact :=
-    { optArt with front := synFront, optLir := postProg }
-  let synCert : Recheck.OptReplay.RcOptReplayCert :=
-    { optCert with
-      rc := { optCert.rc with
-        base := { optCert.rc.base with
-          frames := [{ size := 16, slotOff := [], saveOff := [], outArgs := 0 },
-                     { size := 16, slotOff := [], saveOff := [], outArgs := 0 }] } } }
-  match Recheck.OptReplay.checkRcOptWithReading rdNoRc synArt synCert with
-  | .error e =>
-    unless e.code == "assert.no_rc" do
-      throw (IO.userError s!"P0 #2: expected assert.no_rc on inlined-inc helper, got {e.code}: {e.message}")
-  | .ok () =>
-    throw (IO.userError "P0 #2: checkRcOptWithReading bypassed @[no_rc] via inlined RC inc helper!")
-  IO.println "PASS P0 #2: checkRcOptWithReading rejects @[no_rc] calling inlined-inc helper under --rc on --opt"
+  IO.println "PASS P0 #2: checkRcOptWithReading rejects @[no_rc] on a plain-RC --opt root"
 
 def run (args : List String) : IO Unit := do
   Fixtures.verify
@@ -319,105 +260,21 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   else if off == 117 then (false, false)
   else (false, true)
 
--- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): lane D's
--- static drop (`+117`) is in neither list; the packed `replicate`/`extract` wrappers, `Ops.extract` and the
--- count-free push (`+118..125`, D3) allocate only.
+-- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): the
+-- read-only helpers are admitted by `@[no_alloc]` and `@[no_rc]`; the static drop (`+117`), the
+-- packed `replicate`/`extract` wrappers, `Ops.extract` and the count-free push (`+118..125`) by
+-- `@[no_rc]` only; every procedure that counts, tests uniqueness or copies on write by neither.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
-  let (rcProcs, allocProcs) := Recheck.DefAsserts.arrayRcProcIds lay (arrBase + nArrProcs)
+  let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
+  let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
   nArrProcs == 126 &&
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
-      (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off
-
--- Compile-time `#guard` negative controls for P0 #2 (`DefAsserts.stmtWritesRcHeader`,
--- `stmtWritesRcHeaderSlot`, `lirHasInlineRcStore`, `lirHasRcHeaderStore` across hot and cold blocks, immortal-header exclusion, and
--- `Lir.Opt.run` inlining a zero-call RC `inc` helper into an `@[no_rc]` caller).
-#guard
-  let hotRcStore : Lir.Stmt := .store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)
-  let fastDecStore : Lir.Stmt := .store .w32 { base := some (.v 0), index := none, disp := 4 } (.imm 1)
-  let immortalInit : Lir.Stmt :=
-    .store .w32 { base := some (.v 0), index := none, disp := 4 } (.imm (UInt64.ofNat Rt.immortalRc))
-  let fieldStore : Lir.Stmt := .store .w64 { base := some (.v 0), index := none, disp := 8 } (.v 2)
-  let fnHot : Lir.Func :=
-    { name := "hot", params := [0, 2], results := 1,
-      blocks := #[{ body := #[hotRcStore], term := .ret [.v 0], cold := false }] }
-  let fnCold : Lir.Func :=
-    { name := "cold", params := [0, 2], results := 1,
-      blocks := #[{ body := #[hotRcStore], term := .ret [.v 0], cold := true }] }
-  let fnImm : Lir.Func :=
-    { name := "imm", params := [0], results := 1,
-      blocks := #[{ body := #[immortalInit, fieldStore], term := .ret [.v 0] }] }
-  Recheck.DefAsserts.stmtWritesRcHeaderSlot hotRcStore &&
-  Recheck.DefAsserts.stmtWritesRcHeaderSlot fastDecStore &&
-  !Recheck.DefAsserts.stmtWritesRcHeaderSlot immortalInit &&
-  !Recheck.DefAsserts.stmtWritesRcHeaderSlot fieldStore &&
-  Recheck.DefAsserts.stmtWritesRcHeader hotRcStore &&
-  !Recheck.DefAsserts.stmtWritesRcHeader fastDecStore &&
-  !Recheck.DefAsserts.stmtWritesRcHeader immortalInit &&
-  !Recheck.DefAsserts.stmtWritesRcHeader fieldStore &&
-  Recheck.DefAsserts.lirHasInlineRcStore fnHot &&
-  Recheck.DefAsserts.lirHasInlineRcStore fnCold &&
-  !Recheck.DefAsserts.lirHasInlineRcStore fnImm &&
-  Recheck.DefAsserts.lirHasRcHeaderStore fnHot &&
-  Recheck.DefAsserts.lirHasRcHeaderStore fnCold &&
-  !Recheck.DefAsserts.lirHasRcHeaderStore fnImm
-
-#guard
-  let callerFn : Lir.Func :=
-    { name := "f_no_rc", params := [0], results := 1, conv := .sysvExport "f_no_rc",
-      blocks := #[{ term := .tail 1 [.v 0] }] }
-  let helperIncFn : Lir.Func :=
-    { name := "g_inline_inc", params := [0], results := 1,
-      blocks := #[
-        { term := .br .tnz .w64 (.v 0) (.imm 1) { target := 4 } { target := 1 } },
-        { body := #[.assign 1 (.load .w32 .zero { base := some (.v 0), index := none, disp := 4 })],
-          term := .br .slt .w32 (.v 1) (.imm 0) { target := 4 } { target := 2 } },
-        { body := #[.assign 2 (.bin .add .w32 (.v 1) (.imm 1))],
-          term := .br .eq .w32 (.v 2) (.imm 0) { target := 3 } { target := 5 } },
-        { term := .fail .heap, cold := true },
-        { term := .ret [.v 0] },
-        { body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)],
-          term := .jump { target := 4 } }
-      ] }
-  let preProg : Lir.Program := ({ funcs := #[callerFn, helperIncFn], main := 0 } : Lir.Program).splitCriticalEdges
-  let postProg : Lir.Program := Lir.Opt.run preProg
-  let cfg : Cfg.Program :=
-    { funs := Src.NatMap.empty
-        |>.insert 0 { key := .const 10 [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
-        |>.insert 1 { key := .const 11 [], sig := default, blocks := [{ body := [], term := .ret (.var 0) }] }
-      size := 2, exports := [0], ctors := [], known := {} }
-  let frames : List Xv.Stacking.FrameLayout :=
-    [{ size := 16, slotOff := [], saveOff := [], outArgs := 0 },
-     { size := 16, slotOff := [], saveOff := [], outArgs := 0 }]
-  let asserts : Src.NatMap _root_.Ixon.DefAsserts :=
-    Src.NatMap.empty.insert 10 { alloc := .noRc, boundedStack := false }
-  let preCtx : Recheck.DefAsserts.CheckCtx :=
-    { cfg, rcActions := some .leaf, rcProcs := [], lir := preProg, frames }
-  let postCtx : Recheck.DefAsserts.CheckCtx :=
-    { cfg, rcActions := some .leaf, rcProcs := [], lir := postProg, frames }
-  -- 1. Confirm Lir.Opt.run really inlined helper 1 into caller 0 (erasing edge 0 -> 1).
-  let edgeErased :=
-    (Recheck.DefAsserts.computeReach preProg 0).map (·.contains 1) == some true &&
-    Recheck.DefAsserts.computeReach postProg 0 == some [0]
-  -- 2. Confirm BOTH pre-opt and post-opt DefAsserts.check reject @[no_rc] with assert.no_rc.
-  let preRejected := match Recheck.DefAsserts.check preCtx asserts none with
-    | .error e => e.code == "assert.no_rc"
-    | .ok () => false
-  let postRejected := match Recheck.DefAsserts.check postCtx asserts none with
-    | .error e => e.code == "assert.no_rc"
-    | .ok () => false
-  -- 3. Confirm zero-RC / BigNat (rcActions := none, rcProcs := []) has NO false positive on
-  --    non-RC `[lp + 4] := 1` limb-header init (review-2h-1 P1 #4).
-  let limbInitFn : Lir.Func :=
-    { name := "bignat_limb_init", params := [0], results := 1,
-      blocks := #[{ body := #[.store .w32 { base := some (.v 0), index := none, disp := 4 } (.imm 1)],
-                    term := .ret [.v 0] }] }
-  let limbProg : Lir.Program := { funcs := #[limbInitFn], main := 0 }
-  let limbNoFalsePos := !Recheck.DefAsserts.funcHasRc cfg none [] limbProg 0
-  edgeErased && preRejected && postRejected && limbNoFalsePos
+      let (rc, alloc) := expectedArrProcClass off
+      (noAllocIds.contains pid, noRcIds.contains pid) == (!rc && !alloc && off != 117, !rc)
 
 -- Compile-time `#guard` negative & positive controls for Round 2:
 -- 1. P1 #4a: shape+SSA-valid bogus BigNat lib rewrite (`add → sub`) is REJECTED by

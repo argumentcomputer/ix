@@ -5,9 +5,6 @@ import IxCC.Cfg.Rc.Proof.Physical.Admission
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_block_params' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_block_params
 
-/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_consumed_sup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_consumed_sup
-
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_entry_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_entry_at
 

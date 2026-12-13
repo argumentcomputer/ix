@@ -4,9 +4,9 @@ import IxCC.Cfg.Rc.Proof.Array.Inline
 import IxCC.Cfg.Rc.Proof.FastDecArr
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
-import IxCC.Cfg.Rc.Proof.Native.HeapInit
 import IxCC.Backend.Proof.Exports
 import IxCC.Fir.Proof.Mono
+import IxCC.Rt.Rc.Proof.Readback.Initial
 
 /-! # End-to-End Soundness for Certified RC Arrays Lowering (`Sound.lean`)
 
@@ -47,10 +47,10 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 /-- A binding, dispatched across all 5 `Fir.Rhs` forms (splitting `prim` on `op.isArr`). -/
 theorem arr_bind_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll)
+    (smaller : ∀ k, k < clock → ArrPhysicalAtClock F P config pairs main k borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns))
     {x : Fir.Var} {rhs : Fir.Rhs} {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs ll := by
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns)) :
+    ArrPhysicalCode F P config pairs main clock sourceJoins (.bind x rhs k) borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   cases rhs with
   | arg arg => exact arr_argument_result admission arg next
   | ctor ctor args =>
@@ -73,9 +73,9 @@ theorem eval_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {ll : ListLayout}
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) (main clock : Nat)
-    (smaller : ∀ next, next < clock → ArrPhysicalAtClock F P config pairs main next borrows bodies uniqs ll)
+    (smaller : ∀ next, next < clock → ArrPhysicalAtClock F P config pairs main next borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns))
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code) :
-    ArrPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs ll := by
+    ArrPhysicalCode F P config pairs main clock sourceJoins code borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   match code with
   | .act (.inc x n) k =>
     exact arr_physical_inc admission (eval_physical_arr admission main clock smaller sourceJoins k)
@@ -129,7 +129,7 @@ theorem checked_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
     {functions : List Lir.Func} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {ll : ListLayout}
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll) (main : Nat) :
-    ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
+    ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   intro clock
   induction clock using Nat.strongRecOn with
   | ind clock smaller => exact eval_physical_arr admission main clock smaller
@@ -143,7 +143,7 @@ theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
     ∃ main pairs functions,
       ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll ∧
       P.base.exports.head? = some main ∧
-      ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
+      ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll (duns := (Own.Plain.ownSigs F bodies borrows uniqs).duns) := by
   obtain ⟨main, pairs, functions, adm, entry⟩ := ArrCodeAdmission.of_public accepted
   exact ⟨main, pairs, functions, adm, entry, checked_physical_arr adm main⟩
 
@@ -512,25 +512,30 @@ private theorem export_repsOk_of_paramsOk {cert : Fir.Shape.ShapeCert} {rep : Ra
   | [], [], _ :: _, .nil, _, hlen, _ => by simp at hlen
 
 /-- Root `f` with source function `fd` has the boxed entry interface in the verified layout of
-`F`: a tagged (non-raw) result, and every parameter a tagged register with the unconstrained
-shape `.any`. Every export has it (`ArrBoxedEntry.of_export`); an internal function has it when
-the layout did not specialise its parameters or result. -/
-def ArrBoxedEntry (F : Fir.Program) (f : Nat) (fd : Fir.Fun) : Prop :=
+`F` under the uniqueness signatures `uniqs`: a tagged (non-raw) result, every parameter a tagged
+register with the unconstrained shape `.any`, and no parameter marked unique. Every export has it
+(`ArrBoxedEntry.of_export`); an internal function has it when the layout did not specialise its
+parameters or result and its signature marks no parameter unique. -/
+def ArrBoxedEntry (F : Fir.Program) (uniqs : Own.Plain.UniqSigs) (f : Nat) (fd : Fir.Fun) :
+    Prop :=
   (arrLayoutOf F).retWidth f = none ∧
-    ∀ p ∈ fd.params, (arrLayoutOf F).varWidth f p.1 = none ∧
-      ((arrLayoutOf F).cert.fn f).var p.1 = .any
+    (∀ p ∈ fd.params, (arrLayoutOf F).varWidth f p.1 = none ∧
+      ((arrLayoutOf F).cert.fn f).var p.1 = .any) ∧
+    ((uniqs.getD f ([], false)).1).all (!·) = true
 
 theorem ArrBoxedEntry.of_export
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     (exported : root ∈ F.exports) (sourceLookup : F.fun? root = some sourceFunction) :
-    ArrBoxedEntry F root sourceFunction :=
-  admission.arrLayoutParts.exportsOk exported sourceLookup
+    ArrBoxedEntry F uniqs root sourceFunction :=
+  have layout := admission.arrLayoutParts.exportsOk exported sourceLookup
+  ⟨layout.1, layout.2, Own.Plain.uniqsValid_export
+    (checkScopedProgram_ownedParts admission.scopedProgram).2.2.2.2 exported⟩
 
 /-- Entry simulation on the unsplit source stage `arrSourceStage`, at any root with the boxed
 entry interface. -/
 theorem arr_entry_eval_sim_boxed
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
-    (entry : ArrBoxedEntry F root sourceFunction)
+    (entry : ArrBoxedEntry F uniqs root sourceFunction)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))
@@ -552,7 +557,7 @@ theorem arr_entry_eval_sim_boxed
       (fun clock => Lir.eval lp clock words memory context) := by
   dsimp only
   have hparts := admission.arrLayoutParts
-  obtain ⟨hretNone, hparamsExp⟩ := entry
+  obtain ⟨hretNone, hparamsExp, hnoUniq⟩ := entry
   obtain ⟨hpsOk, _⟩ := hparts.checked.funs root sourceFunction sourceLookup
   have hrepW : RawW.SlotsRelW addresses
       ((sourceFunction.params.map Prod.fst).map ((arrLayoutOf F).varWidth root)) values words := by
@@ -586,20 +591,33 @@ theorem arr_entry_eval_sim_boxed
       cases v with
       | loc _ | lit _ | erased => exact hu0
       | ctor0 _ => intro _; exact hu0 rfl
+    have hdunRoot : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD root [])
+        (Own.Plain.zipAnd (uniqs.getD root ([], false)).1
+          ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) values →
+        Own.Plain.DunVal F.ctors H external
+          (Own.Plain.selectOwnedVals (borrows.getD root []) values) v
+          (!Own.Plain.mapHasEnsureUnique bodies) := by
+      intro v hv
+      have hall := Own.Plain.zipAnd_all_false_left _
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1 hnoUniq
+      rw [Own.Plain.selectUniqueVals_all_false _ _ _ hall] at hv
+      cases hv
     obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
       entered, trace, _, activation⟩ := arr_entry_activation admission.scopedProgram hparts
-      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq'
-      (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h)
+      admission.consuming admission.lowering root sourceLookup den balance hbrw huniq' hdunRoot
+      (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
       hrepW compatible hvalsOk hrepsOk arity [] context [] ll
     have body := checked_physical_arr admission root clock [] code H addresses external
       (uniqs.getD root ([], false)).2 (fun _ => False) .leaf []
-      (Own.Plain.effectiveJUniq sourceFunction code borrows (borrows.getD root []) uniqs
-        (uniqs.getD root ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD root .leaf)
+      ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).2
+      ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD root .leaf)
       (ArrayUniq.funEntryUniq (sourceFunction.params.map Prod.fst) (borrows.getD root [])
         (uniqs.getD root ([], false)).1)
       (sourceFunction.params.map Prod.fst)
       (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD root [])
-        (uniqs.getD root ([], false)).1) .leaf
+        (uniqs.getD root ([], false)).1
+        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD root ([], false)).1) .leaf
       (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
       (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values)
       (Own.Plain.selectOwnedVals (borrows.getD root []) values) [] [] sourceFunction
@@ -619,10 +637,10 @@ theorem arr_entry_eval_sim_boxed
     refine ⟨_, hinit, ?_⟩
     rw [Fir.run_eq, Fir.evalCall_of F (clock + 1) sourceLookup, Fir.callFun, ite_eq_left sourceArity]
     simp only [Sem.later]
-    exact ArrResultAt.weaken (fun h => by cases h) (fun _ h => False.elim h)
+    exact ArrResultAt.weaken (fun h => by cases h) (fun h => by cases h) (fun _ h => False.elim h)
       (ArrResultAt.prefix (originMem₀ := some memory) trace
         (Own.Plain.ReachablePreserved.refl H external)
-        (Own.Plain.PrivPreserved.refl (fun _ h => False.elim h))
+        Own.Plain.PrivPreserved.refl
         (HeapHistory.refl _ _) (LiveBack.refl H)
         ⟨memory, rfl, arrKindsPreserved_refl H addresses memory⟩ (by omega) body)
       (.inl rfl) (.inl rfl)
@@ -634,7 +652,7 @@ witness (heap, denotation, balanced unified allocator), covering all 12/12 `Src.
 theorem arr_public_entry_eval_sim_boxed
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
-    (entry : ArrBoxedEntry F root sourceFunction)
+    (entry : ArrBoxedEntry F uniqs root sourceFunction)
     (sourceLookup : F.fun? root = some sourceFunction)
     (den : Sem.Forall2 (Own.Proof.Den H) values logical)
     (balance : Own.Rc.Balance H external (Own.Plain.selectOwnedVals (borrows.getD root []) values))

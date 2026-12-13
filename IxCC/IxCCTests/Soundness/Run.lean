@@ -416,7 +416,7 @@ def partEM0 (a : Assert) : IO Unit := do
       ctors := []
       known := default }
   let ctxTail : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [], allocProcs := []
+    { cfg := cfgPair
       lir := lirTailCycle, frames := [leafFrame, leafFrame] }
   expect a ((DefAsserts.check ctxTail (NatMap.empty.insert 10 boundedOnly) none).isOk)
     "EM-0: pure tail-call cycle f <-> g passes @[bounded_stack]"
@@ -427,22 +427,10 @@ def partEM0 (a : Assert) : IO Unit := do
         { conv := .internal, params := [], results := 0, blocks := #[{ body := #[.call [] 0 []], term := .ret [] }] } ]
       main := 0 }
   let ctxMixed : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [], allocProcs := []
+    { cfg := cfgPair
       lir := lirMixedCycle, frames := [leafFrame, callFrame] }
   expect a (!(DefAsserts.check ctxMixed (NatMap.empty.insert 10 boundedOnly) none).isOk)
     "EM-0: mixed tail/non-tail cycle f -> g -> f rejected for @[bounded_stack]"
-  -- Transitive RC call in callee g(1) -> rcProc(2): @[no_rc] on f(0) REJECTED
-  let lirRcCall : Lir.Program :=
-    { funcs := #[
-        { conv := .internal, params := [], results := 0, blocks := #[{ body := #[.call [] 1 []], term := .ret [] }] },
-        { conv := .internal, params := [], results := 0, blocks := #[{ body := #[.call [] 2 []], term := .ret [] }] },
-        { conv := .internal, params := [], results := 0, blocks := #[{ term := .ret [] }] } ]
-      main := 0 }
-  let ctxRc : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [2], allocProcs := []
-      lir := lirRcCall, frames := [callFrame, callFrame, leafFrame] }
-  expect a (!(DefAsserts.check ctxRc (NatMap.empty.insert 10 noRcOnly) none).isOk)
-    "EM-0: transitive RC call in callee rejected for @[no_rc]"
   -- Transitive `.fail .heap` in callee g(1): @[no_alloc] on f(0) REJECTED
   let lirHeapFail : Lir.Program :=
     { funcs := #[
@@ -450,7 +438,7 @@ def partEM0 (a : Assert) : IO Unit := do
         { conv := .internal, params := [], results := 0, blocks := #[{ term := .fail .heap }] } ]
       main := 0 }
   let ctxHeap : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [], allocProcs := []
+    { cfg := cfgPair
       lir := lirHeapFail, frames := [callFrame, leafFrame] }
   expect a (!(DefAsserts.check ctxHeap (NatMap.empty.insert 10 noRcNoAlloc) none).isOk)
     "EM-0: transitive .fail .heap in callee rejected for @[no_alloc]"
@@ -467,20 +455,17 @@ def partEM0 (a : Assert) : IO Unit := do
     expect a (!(DefAsserts.checkRcArtifact (NatMap.empty.insert rcOrigin noRcNoAlloc)
         rcArt rcCert.base.frames none).isOk)
       "EM-0: plain-RC Resource.heapList rejected for @[no_alloc]"
-    -- L-10: ctxOfRcArtifact explicitly includes Track A4 isUnique + reset/reuse wrappers
-    let rcCtx := DefAsserts.ctxOfRcArtifact rcArt rcCert.base.frames
+    -- L-10: `@[no_rc]` admits no uniqueness test and no reset/reuse wrapper of the raw layout.
     let lay := rcArt.front.layout
-    expect a (rcCtx.rcProcs.contains lay.isUniqueProc)
-      "L-10: ctxOfRcArtifact rcProcs includes isUniqueProc"
+    let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
+    expect a (!noRcIds.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc lay))
+      "L-10: RawGate.allow .noRc excludes isUnique"
     for i in List.range lay.ctors.length do
-      expect a (rcCtx.rcProcs.contains (lay.resetWrapper i) &&
-          rcCtx.rcProcs.contains (lay.resetUWrapper i) &&
-          rcCtx.rcProcs.contains (lay.reuseWrapper i) &&
-          rcCtx.rcProcs.contains (lay.reuseUWrapper i))
-        s!"L-10: ctxOfRcArtifact rcProcs includes reset/reuse wrappers for ctor {i}"
-      expect a (rcCtx.allocProcs.contains (lay.reuseWrapper i) &&
-          rcCtx.allocProcs.contains (lay.reuseUWrapper i))
-        s!"L-10: ctxOfRcArtifact allocProcs includes reuse wrappers for ctor {i}"
+      expect a (!noRcIds.contains (Cfg.Rc.ArrayNative.arrResetWrapper lay i) &&
+          !noRcIds.contains (Cfg.Rc.ArrayNative.arrResetUWrapper lay i) &&
+          !noRcIds.contains (Cfg.Rc.ArrayNative.arrReuseWrapper lay i) &&
+          !noRcIds.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper lay i))
+        s!"L-10: RawGate.allow .noRc excludes the reset/reuse wrappers of ctor {i}"
     -- H-8: `@[no_rc]` under `--rc auto` MUST fail closed (`assert.no_rc`), NEVER fall back to immortal!
     let patchReading (inp : Recheck.Input) (cid : CId) (da : _root_.Ixon.DefAsserts) : Recheck.Input :=
       let rd := inp.kernel.rd
@@ -517,37 +502,14 @@ def partEM0 (a : Assert) : IO Unit := do
       expect a (e.code == "assert.no_rc")
         s!"H-8: Cli.produceText .auto fails closed with assert.no_rc (got {e.code}: {e.message})"
       | .ok _ => expect a false "H-8: Cli.produceText .auto bypassed @[no_rc] via immortal fallback!"
-    -- W16-F9a: Inline RC header store `.store .w32 [v + 4] (.v t1)` (0 `rcProcs` calls,
-    -- simulating an inlined `inc` helper) MUST be rejected by `checkNoRc` and `DefAsserts.check`.
     let cfgSingle : Cfg.Program :=
       { funs := NatMap.ofDense [mkCfgFun 10]
         size := 1
         exports := [0]
         ctors := []
         known := default }
-    let lirInlineRc : Lir.Program :=
-      { funcs := #[
-          { conv := .internal, params := [0], results := 1,
-            blocks := #[{
-              body := #[
-                .assign 1 (.load .w32 .zero { base := some (.v 0), index := none, disp := 4 }),
-                .assign 2 (.bin .add .w32 (.v 1) (.imm 1)),
-                .store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)
-              ],
-              term := .ret [.v 0] }] } ]
-        main := 0 }
-    expect a (!DefAsserts.checkNoRc cfgSingle none [] lirInlineRc 0 [0])
-      "W16-F9a: inline RC header store .store .w32 [v+4] (.v t1) rejected by checkNoRc"
-    let ctxInlineRc : DefAsserts.CheckCtx :=
-      { cfg := cfgSingle, rcActions := none, rcProcs := [], allocProcs := []
-        lir := lirInlineRc, frames := [leafFrame] }
-    match DefAsserts.check ctxInlineRc (NatMap.empty.insert 10 noRcOnly) none with
-    | .error e =>
-      expect a (e.code == "assert.no_rc")
-        s!"W16-F9a: DefAsserts.check rejects inline RC header store with assert.no_rc (got {e.code})"
-    | .ok () => expect a false "W16-F9a: inline RC header store bypassed @[no_rc]!"
     -- W16-F9b: Zero-RC / BigNat constructor header initialization `.store .w32 [v + 4] (.imm immortalRc)`
-    -- MUST be accepted by `checkNoRc` and `DefAsserts.check` (zero false positives).
+    -- is accepted by `checkNoRc` and `DefAsserts.check` on the routes without reference counts.
     let lirImmortalHdr : Lir.Program :=
       { funcs := #[
           { conv := .internal, params := [0], results := 1,
@@ -558,16 +520,15 @@ def partEM0 (a : Assert) : IO Unit := do
               ],
               term := .ret [.v 0] }] } ]
         main := 0 }
-    expect a (DefAsserts.checkNoRc cfgSingle none [] lirImmortalHdr 0 [0])
+    expect a (DefAsserts.checkNoRc cfgSingle lirImmortalHdr 0 [0])
       "W16-F9b: zero-RC immortalRc header store .store .w32 [v+4] (.imm immortalRc) accepted by checkNoRc"
     let ctxImmortalHdr : DefAsserts.CheckCtx :=
-      { cfg := cfgSingle, rcActions := none, rcProcs := [], allocProcs := []
+      { cfg := cfgSingle
         lir := lirImmortalHdr, frames := [leafFrame] }
     expect a ((DefAsserts.check ctxImmortalHdr (NatMap.empty.insert 10 noRcOnly) none).isOk)
       "W16-F9b: DefAsserts.check accepts zero-RC immortalRc header store for @[no_rc]"
-    -- W16-F9c/d/e: Certified `--opt --rc on` (`OptReplay.checkRcOptWithReading`) enforces `@[no_rc]`
-    -- on BOTH pre-opt `art.front.lowered.program` (catching RC helpers even when inlined away in
-    -- `optLir`) AND post-opt `art.optLir` (catching inline RC header stores directly).
+    -- W16-F9c: Certified `--opt --rc on` (`OptReplay.checkRcOptWithReading`) enforces `@[no_rc]` on
+    -- the raw program of the front: the counting root is refused whatever `Lir.Opt` makes of it.
     match OptReplay.compileOptRc rcCfg rcInp with
     | .error e => expect a false s!"W16-F9: OptReplay.compileOptRc Resource.heapList failed: {e.render}"
     | .ok (rcOptCert, rcOptArt) =>
@@ -576,84 +537,6 @@ def partEM0 (a : Assert) : IO Unit := do
         expect a (e.code == "assert.no_rc")
           s!"W16-F9c: checkRcOptWithReading rejects plain-RC opt Resource.heapList with assert.no_rc (got {e.code})"
       | .ok () => expect a false "W16-F9c: checkRcOptWithReading accepted RC-performing @[no_rc] root!"
-      -- W16-F9d: Simulate `Lir.Opt.run` inlining an RC-performing helper `h` into `@[no_rc]` caller `f`
-      -- (erasing the `f -> h` call edge in `optLir` and leaving `f` itself with 0 Cfg RC actions and
-      -- 0 post-opt RC ops). Pre-opt reachability `f -> h` in `front.lowered.program` MUST still reject!
-      let optLay := rcOptArt.front.layout
-      let isRootOrigin (fd : Cfg.Fun) : Bool := DefAsserts.gkeyOrigin? fd.key == some rcOrigin
-      let rootFids : List Lir.FunId :=
-        rcOptArt.front.cfg.base.funList.filterMap fun (fid, fd) =>
-          if isRootOrigin fd then some fid else none
-      expect a (!rootFids.isEmpty) "W16-F9d: expected at least one FunId for rcOrigin"
-      let helperFid : Lir.FunId := rcOptArt.front.lowered.program.funcs.size
-      let pureRetFn (orig : Lir.Func) : Lir.Func :=
-        { orig with blocks := #[{ term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-      let preCallHelperFn (orig : Lir.Func) : Lir.Func :=
-        { orig with blocks := #[{ body := #[.call [] helperFid []]
-                                  term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-      let inlineRcFn (orig : Lir.Func) : Lir.Func :=
-        { orig with
-          params := if orig.params.isEmpty then [0] else orig.params
-          blocks := #[{
-            body := #[
-              .assign 100 (.load .w32 .zero { base := some (.v (orig.params.headD 0)), index := none, disp := 4 }),
-              .assign 101 (.bin .add .w32 (.v 100) (.imm 1)),
-              .store .w32 { base := some (.v (orig.params.headD 0)), index := none, disp := 4 } (.v 101)
-            ]
-            term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-      let helperRcFn : Lir.Func :=
-        { name := "inlined_rc_helper", conv := .internal, params := [], results := 0,
-          blocks := #[{ body := #[.call [] optLay.incProc [.imm 0]], term := .ret [] }] }
-      let cleanBaseFuns :=
-        Src.NatMap.ofList (rcOptArt.front.cfg.base.funList.map fun (fid, fd) =>
-          if isRootOrigin fd then
-            (fid, { fd with blocks := [{ params := [], body := [], term := .ret (.lit (.nat 0)) }] })
-          else (fid, fd))
-      let cleanActions :=
-        Src.NatMap.ofList (rcOptArt.front.cfg.actions.toList.map fun (fid, tbl) =>
-          if rootFids.contains fid then (fid, Src.NatMap.leaf) else (fid, tbl))
-      let preFuncsWithHelper : Array Lir.Func :=
-        (rcOptArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then preCallHelperFn fn else fn).push helperRcFn
-      let postFuncsPure : Array Lir.Func :=
-        rcOptArt.optLir.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then pureRetFn fn else fn
-      let artPreOptOnly : OptReplay.RcOptArtifact :=
-        { rcOptArt with
-          front := { rcOptArt.front with
-            cfg := { rcOptArt.front.cfg with
-              base := { rcOptArt.front.cfg.base with funs := cleanBaseFuns }
-              actions := cleanActions }
-            lowered := { rcOptArt.front.lowered with
-              program := { rcOptArt.front.lowered.program with funcs := preFuncsWithHelper } } }
-          optLir := { rcOptArt.optLir with funcs := postFuncsPure } }
-      -- Sanity check: post-opt `optLir` alone has ZERO RC and ZERO edges to `helperFid`.
-      let postOnlyCtx := DefAsserts.ctxOfRcFront artPreOptOnly.front artPreOptOnly.optLir rcOptCert.rc.base.frames
-      expect a ((DefAsserts.check postOnlyCtx (rcInpNoRc.kernel.rd.assertsMap artPreOptOnly.front.src) none).isOk)
-        "W16-F9d: control — post-opt optLir alone has no RC or edge to inlined helper"
-      match OptReplay.checkRcOptWithReading rcInpNoRc.kernel.rd artPreOptOnly rcOptCert with
-      | .error e =>
-        expect a (e.code == "assert.no_rc")
-          s!"W16-F9d: pre-opt reachability to inlined RC helper rejected by checkRcOptWithReading (got {e.code})"
-      | .ok () => expect a false "W16-F9d: pre-opt RC helper inlined away in optLir bypassed checkRcOptWithReading!"
-      -- W16-F9e: Post-opt inline RC header store (0 `rcProcs` calls, pure pre-opt) ALSO rejected.
-      let preFuncsPure : Array Lir.Func :=
-        rcOptArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then pureRetFn fn else fn
-      let postFuncsInlineRc : Array Lir.Func :=
-        rcOptArt.optLir.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then inlineRcFn fn else fn
-      let artPostInlineRc : OptReplay.RcOptArtifact :=
-        { artPreOptOnly with
-          front := { artPreOptOnly.front with
-            lowered := { artPreOptOnly.front.lowered with
-              program := { artPreOptOnly.front.lowered.program with funcs := preFuncsPure } } }
-          optLir := { rcOptArt.optLir with funcs := postFuncsInlineRc } }
-      match OptReplay.checkRcOptWithReading rcInpNoRc.kernel.rd artPostInlineRc rcOptCert with
-      | .error e =>
-        expect a (e.code == "assert.no_rc")
-          s!"W16-F9e: post-opt inline RC store rejected by checkRcOptWithReading (got {e.code})"
-      | .ok () => expect a false "W16-F9e: post-opt inline RC store bypassed checkRcOptWithReading!"
   -- H-7: Small `@[no_alloc]` allocating helper called from unannotated `main`
   -- must NOT be silently bypassed by ANF inlining + pruning (both producer & trusted recheck)!
   let pairCtorKey : Key.CtorKey := .src 99
@@ -757,7 +640,7 @@ def partEM0 (a : Assert) : IO Unit := do
           blocks := [{ params := [(0, default)],
                        body := [Cfg.Rc.ensureUniqMarker 2 1 0],
                        term := .ret (.var 1) }] }
-      expect a (DefAsserts.cfgHasRc 2 ensureFun none)
+      expect a (DefAsserts.cfgHasRc 2 ensureFun)
         "H-7f: cfgHasRc detects Cfg.Rc.ensureUniqMarker"
   -- H-7b: Adversarial cert that DOES inline + prune `bad` into unannotated `main` is rejected
   -- by BOTH Defense 1 (`check`: `assert.erased`) AND Defense 2 (`checkMidNoUnsafeInline`: `assert.inline`)!

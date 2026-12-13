@@ -12,12 +12,11 @@ Design note `plans/ONE-PIPELINE.md`, sections 2.4 and 2.5 (lane `rc-raw-words`).
 A register of a function is *raw* when it holds the untagged 64-bit word `n` of a `UInt64`
 (`n < 2^64`) instead of the tagged immediate `2n + 1`, which exists only below `2^63`. Raw
 registers have no tag operation and no `natOverflow` test, so a `UInt64` computation runs over
-its whole range. The layout (`RawLayout`, on `Program.raw`) is a function of the checked shape
-certificate: `infer` proposes the registers whose shape's native slot is the 64-bit raw word
-(`Shape.slot σ = .raw .w64`) and demotes, until `rawOk` holds, every one that meets a position
-that reads a tagged word. Nothing in it is trusted.
+its whole range. The 64-bit layout (`RawLayout`, on `Program.raw`) is untrusted; the
+plain-RC lowering reads the width-parametric `ArrLayout` below (`inferArr`, checked by
+`arrLayoutOk`).
 
-**What the native lowering relies on is `rawOk`**, which `Cfg.Rc.Native.lowerAuto` checks: a raw
+**What a lowering that reads this layout relies on is `rawOk`**, which it must check: a raw
 register is read only by a 64-bit word operation, by a copy into a raw register, as the
 argument of a raw parameter (of a block, a callee or a tail callee) and by the return of a
 function whose result is raw; it is written only by those, by a call of a function whose result
@@ -162,10 +161,7 @@ def rawOk (L : RawLayout) (C : Cfg.Program) : Bool :=
   C.exports.all (exportOk L C) && L.rets.isEmpty
 
 
-/-! ## The untrusted producer -/
-
-/-- A shape held natively as a 64-bit raw word. -/
-def raw64 (σ : Shape.Shape) : Bool := σ.slot == .raw .w64
+/-! ## Join points -/
 
 mutual
 /-- The join points of a body with their parameters. -/
@@ -181,130 +177,6 @@ def joinParamsOpt : Option Fir.Code → List (Fir.JoinId × List Fir.Var)
   | none => []
   | some c => joinParams c
 end
-
-/-- The registers of one function whose shape is a 64-bit word: its variables, its parameters
-and its join points' parameters by position. -/
-def seedFun (fd : Fir.Fun) (fs : Fir.Shape.FunShapes) : List Nat :=
-  let ps := (fd.params.zip fs.params).filterMap fun (p, σ) => if raw64 σ then some p.1 else none
-  let vs := fs.vars.toList.filterMap fun (x, σ) => if raw64 σ then some x else none
-  let js := (joinParams fd.body).flatMap fun (j, xs) =>
-    (xs.zip (fs.join j)).filterMap fun (x, σ) => if raw64 σ then some x else none
-  ps ++ vs ++ js
-
-/-- The proposal before demotion. -/
-def seed (F : Fir.Program) (sc : Fir.Shape.ShapeCert) : RawLayout :=
-  { vars := Src.NatMap.ofList (F.funList.map fun (f, fd) => (f, seedFun fd (sc.fn f)))
-    rets := [] }
-
-/-- What one violated flow demotes: registers of a function, and functions whose result goes
-tagged. -/
-structure Demote where
-  vars : List (Nat × Nat) := []
-  rets : List Nat := []
-
-def Demote.append (a b : Demote) : Demote := ⟨a.vars ++ b.vars, a.rets ++ b.rets⟩
-
-/-- At a position with flag `r` an argument that does not fit: demote the raw side (the register
-if it is raw, else the position, which is the parameter `p` when the position names one). -/
-def demoteArg (P : Program) (f : Nat) (r : Bool) (param : Option (Nat × Nat)) (a : Arg) : Demote :=
-  if argFits (P.raw.isRaw f) r a then {} else
-    match a with
-    | .var y => if P.raw.isRaw f y then { vars := [(f, y)] } else
-      match param with
-      | some fp => { vars := [fp] }
-      | none => {}
-    | _ => {}
-
-def demoteArgs (P : Program) (f : Nat) (g : Nat) (ps : List Nat) (rs : List Bool) : List Arg → Demote
-  | [] => {}
-  | a :: as => (demoteArg P f (rs.headD false) ((ps.head?).map (g, ·)) a).append
-      (demoteArgs P f g ps.tail rs.tail as)
-
-/-- The parameters of block `b` of function `g`. -/
-def paramNames (P : Program) (g b : Nat) : List Nat :=
-  match P.base.fun? g with
-  | some fd => match fd.blocks[b]? with
-    | some blk => blk.params.map (·.1)
-    | none => []
-  | none => []
-
-def demoteInstr (P : Program) (f : Nat) : Cfg.Instr → Demote
-  | .bind _ (.fir (.prim (.word .w64 _) _)) => {}
-  | .bind x (.fir (.arg a)) =>
-    let r := P.raw.isRaw f x
-    if argFits (P.raw.isRaw f) r a then {} else
-      match a with
-      | .var y => if r then { vars := [(f, x)] } else { vars := [(f, y)] }
-      | _ => {}
-  | .bind x (.fir (.call g as)) =>
-    let d := demoteArgs P f g (paramNames P g 0) (paramsOf P.raw P.base g 0) as
-    if P.raw.isRaw f x == P.raw.retRaw g then d
-    else d.append (if P.raw.isRaw f x then { vars := [(f, x)] } else { rets := [g] })
-  | .bind x rhs =>
-    { vars := (if P.raw.isRaw f x then [(f, x)] else []) ++
-        ((Cfg.Check.rhsVars rhs).filter (P.raw.isRaw f)).map (f, ·) }
-
-def demoteTerm (P : Program) (f : Nat) : Cfg.Term → Demote
-  | .jump e => demoteArgs P f f (paramNames P f e.target) (paramsOf P.raw P.base f e.target) e.args
-  | .switch x alts d =>
-    let es := (alts.map (·.2) ++ d.toList).foldl (fun acc e =>
-      acc.append (demoteArgs P f f (paramNames P f e.target) (paramsOf P.raw P.base f e.target) e.args)) {}
-    if P.raw.isRaw f x then es.append { vars := [(f, x)] } else es
-  | .ret a =>
-    if argFits (P.raw.isRaw f) (P.raw.retRaw f) a then {} else
-      if P.raw.retRaw f then { rets := [f] } else
-        match a with
-        | .var y => { vars := [(f, y)] }
-        | _ => {}
-  | .tcall g as =>
-    let d := demoteArgs P f g (paramNames P g 0) (paramsOf P.raw P.base g 0) as
-    if P.raw.retRaw g == P.raw.retRaw f then d
-    else d.append { rets := [if P.raw.retRaw g then g else f] }
-  | .trap => {}
-
-def demoteExport (P : Program) (f : Nat) : Demote :=
-  { vars := (paramNames P f 0).filter (P.raw.isRaw f) |>.map (f, ·)
-    rets := if P.raw.retRaw f then [f] else [] }
-
-/-- A function with an instruction `rawFnInstr` excludes loses every raw register and its raw
-result. -/
-def demoteHeap (P : Program) (f : Nat) (fd : Cfg.Fun) : Demote :=
-  if rawFree P.raw P.base f fd then {} else
-    { vars := (P.raw.vars.getD f []).map (f, ·), rets := if P.raw.retRaw f then [f] else [] }
-
-def demotions (P : Program) : Demote :=
-  let funs := (List.range P.base.size).foldl (fun acc f =>
-    match P.base.fun? f with
-    | some fd => (fd.blocks.foldl (fun acc b =>
-        (b.body.foldl (fun acc i => acc.append (demoteInstr P f i)) acc).append (demoteTerm P f b.term))
-          acc).append (demoteHeap P f fd)
-    | none => acc) {}
-  P.base.exports.foldl (fun acc f => acc.append (demoteExport P f)) funs
-
-def removeDemoted (L : RawLayout) (d : Demote) : RawLayout :=
-  { vars := d.vars.foldl (fun m (f, x) => m.insert f ((m.getD f []).filter (· != x))) L.vars
-    rets := L.rets.filter fun f => !d.rets.contains f }
-
-/-- Demote until no flow is violated (each round with a violation removes at least one entry). -/
-def settle : Nat → Program → Program
-  | 0, P => P
-  | fuel + 1, P =>
-    let d := demotions P
-    if d.vars.isEmpty && d.rets.isEmpty then P else settle fuel { P with raw := removeDemoted P.raw d }
-
-/-- **The producer**: the shape certificate's 64-bit word positions, demoted until the native
-flow check holds; the empty layout if it does not settle. -/
-def infer (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (P : Program) : RawLayout :=
-  let start := seed F sc
-  let fuel := start.rets.length + (start.vars.toList.map (·.2.length)).foldl (· + ·) 0 + 1
-  let settled := settle fuel { P with raw := start }
-  if rawOk settled.raw settled.base then settled.raw else {}
-
-/-- **The candidate with its raw layout**: `infer` over the shape certificate the producer infers
-and checks (`Fir.ShapeInfer.run`). The replay recomputes it; nothing in it is trusted, since the
-native lowering checks `rawOk`. -/
-def withLayout (F : Fir.Program) (P : Program) : Program :=
-  { P with raw := infer F (Fir.ShapeInfer.run F).1 P }
 
 /-! ## Width-Parametric Raw Scalars & Static Array `ElemKind` Layout (`ArrLayout`)
 

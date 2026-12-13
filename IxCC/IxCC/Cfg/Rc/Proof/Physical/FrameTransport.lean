@@ -1,7 +1,9 @@
 import IxCC.Cfg.Rc.Proof.Physical.FusedLexical
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.Tokens
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedDomain
 import IxCC.Own.Plain.Proof.ShapeOps
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Own.Plain.Proof.Bindings
+import IxCC.Own.Plain.Proof.StackScope
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
@@ -103,9 +105,5 @@ theorem frame_allocation_transport {H : Heap nc} {body : Own.Body}
   apply (bounded.mono (by omega : H.size ≤ H.size+1)).insert x
   change H.size < H.size + 1
   omega
-
-
-
-
 
 end IxCC.Cfg.Rc.Native

@@ -142,7 +142,7 @@ def lirRoutes (names : List String) (env : Xl.Env) (F : Fir.Program) (bodies : S
   let layout : Cfg.Rc.Native.Layout := ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
   return [("immortal", lowered.program, lowered.reps, env),
           ("plain-RC", pub.runtime.program, (⟨pub.runtime, pub.drop⟩ : Cfg.Rc.Public.Lowered).reps,
-            if Cfg.Rc.Public.usesArrLowering F bodies then layout.arrEnv env else layout.env env)]
+            layout.arrEnv env)]
 
 /-- Each route's Lir selected and allocated as the producer allocates it. -/
 def routes (names : List String) (env : Xl.Env) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) :

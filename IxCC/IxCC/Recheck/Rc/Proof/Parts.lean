@@ -1,5 +1,4 @@
 import IxCC.Recheck.Rc.Replay
-import IxCC.Cfg.Rc.Proof.PublicApi
 import IxCC.Recheck.Proof.Parts
 
 set_option autoImplicit false

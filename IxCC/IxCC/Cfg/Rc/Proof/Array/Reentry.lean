@@ -138,7 +138,7 @@ theorem arr_recycled_entry
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (heap : ArrHeapState P pairs H addresses memory external []
       context base bump limit regionBytes slots lists)
-    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F root source)
+    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F uniqs root source)
     (sourceLookup : F.fun? root = some source)
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words)
     (arity : numbers.length = source.params.length) :
@@ -171,7 +171,7 @@ theorem arr_recycled_call_and_release
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (heap : ArrHeapState P pairs H addresses memory external []
       context base bump limit regionBytes slots lists)
-    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F root source)
+    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F uniqs root source)
     (sourceLookup : F.fun? root = some source)
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words)
     (arity : numbers.length = source.params.length)
@@ -218,9 +218,10 @@ theorem arr_recycled_call_and_release
 
 /-- A root call `(root, numbers)` at a root with the boxed entry interface (`ArrBoxedEntry`), the
 right arity, encodable arguments and a successful source evaluation. -/
-def ArrValidSessionCall (F : Fir.Program) (call : Nat × List Nat) : Prop :=
+def ArrValidSessionCall (F : Fir.Program) (uniqs : Own.Plain.UniqSigs) (call : Nat × List Nat) :
+    Prop :=
   ∃ source words clock logical,
-    ArrBoxedEntry F call.1 source ∧
+    ArrBoxedEntry F uniqs call.1 source ∧
     F.fun? call.1 = some source ∧
     Rt.natWords call.2 = some words ∧
     call.2.length = source.params.length ∧
@@ -287,7 +288,7 @@ theorem arr_recycled_session
     {external : Nat → Nat} {context base limit : Lir.Word} {regionBytes : Nat}
     {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory} {bump : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
-    {calls : List (Nat × List Nat)} (valid : ∀ call ∈ calls, ArrValidSessionCall F call)
+    {calls : List (Nat × List Nat)} (valid : ∀ call ∈ calls, ArrValidSessionCall F uniqs call)
     (heap : ArrHeapState P pairs H addresses memory external []
       context base bump limit regionBytes slots lists) :
     ArrRecycledSession F P config pairs lowered ll external context base limit regionBytes calls
@@ -314,7 +315,7 @@ theorem arr_recycled_call_and_release_idle
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (heap : ArrHeapState P pairs H addresses memory (fun _ => 0) []
       context base bump limit regionBytes slots lists)
-    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F root source)
+    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F uniqs root source)
     (sourceLookup : F.fun? root = some source)
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words)
     (arity : numbers.length = source.params.length)
@@ -347,7 +348,7 @@ theorem arr_recycled_session_idle
     {context base limit : Lir.Word} {regionBytes : Nat}
     {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory} {bump : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
-    {calls : List (Nat × List Nat)} (valid : ∀ call ∈ calls, ArrValidSessionCall F call)
+    {calls : List (Nat × List Nat)} (valid : ∀ call ∈ calls, ArrValidSessionCall F uniqs call)
     (heap : ArrHeapState P pairs H addresses memory (fun _ => 0) []
       context base bump limit regionBytes slots lists) :
     ArrRecycledSession F P config pairs lowered ll (fun _ => 0) context base limit regionBytes
@@ -362,7 +363,7 @@ theorem arrValidSessionCall_of_export
     {logical : Fir.Val} (exported : call.1 ∈ F.exports) (sourceLookup : F.fun? call.1 = some source)
     (encoded : Rt.natWords call.2 = some words) (arity : call.2.length = source.params.length)
     (run : Fir.run F clock call.1 (Fir.litArgs call.2) = .ok logical) :
-    ArrValidSessionCall F call :=
+    ArrValidSessionCall F uniqs call :=
   ⟨source, words, clock, logical, ArrBoxedEntry.of_export admission exported sourceLookup,
     sourceLookup, encoded, arity, run⟩
 
@@ -452,7 +453,7 @@ theorem ArrRecycledPrefix.next_entry
     {H' addresses' memory' bump' slots' lists'}
     (trace : ArrRecycledPrefix F P config pairs lowered ll external context base limit regionBytes
       calls H addresses memory bump slots lists H' addresses' memory' bump' slots' lists')
-    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F root source)
+    {root : Nat} {source : Fir.Fun} (entry : ArrBoxedEntry F uniqs root source)
     (sourceLookup : F.fun? root = some source)
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words)
     (arity : numbers.length = source.params.length) :

@@ -45,7 +45,7 @@ ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
 ```
 
 **Production defaults.** `ixcc compile` defaults to `--rc auto` (certified zero-RC when heap-free,
-certified plain-RC with static `freeDeep` everywhere in domain, never weakening written contracts
+certified plain-RC, never weakening written contracts
 or `assert.*`) and certified validated LIR SSA optimization (`opt = true`, `OptReplay`, producing
 `"ixcc/opt-cert/1"` or `"ixcc/rc-opt-cert/1"`). Pass `--no-opt` to disable LIR optimization for
 unoptimized baseline builds or direct pure-compiler comparison (`--opt` is also accepted as an

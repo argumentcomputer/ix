@@ -1,6 +1,9 @@
-import IxCC.Cfg.Rc.Native
-import IxCC.Cfg.Rc.Proof.PublicApi
 import IxCC.Rt.Proof.Program
+import IxCC.Cfg.Rc.Check
+import IxCC.Cfg.Rc.Inline
+import IxCC.Cfg.Rc.Public
+import IxCC.Cfg.Rc.Raw
+import IxCC.Rt.Switches
 
 /-! Read actual native admission off without changing its execution. Runtime
 procedure proofs apply to the concrete program before the final edge split;
@@ -10,12 +13,6 @@ namespace IxCC.Cfg.Rc.Native.Spec
 
 def layoutOf (P : Program) : Layout :=
   ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
-
-def consumeAll (P : Program) : Except String (List (Nat × Cfg.Fun)) :=
-  (List.range P.base.size).mapM fun f => do
-    let some fd := P.base.fun? f | throw "missing admitted source function"
-    let lowered ← consumeFunction P (layoutOf P) fd
-    pure (f, lowered)
 
 def consumed (P : Program) (pairs : List (Nat × Cfg.Fun)) : Cfg.Program :=
   { P.base with funs := Src.NatMap.ofList pairs }

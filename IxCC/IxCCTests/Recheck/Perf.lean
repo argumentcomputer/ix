@@ -226,7 +226,7 @@ def zeroCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.Cert 
            allowRbp := cfg.env.allowRbp }
 
 /-- The plain-RC certificate from a front half (`RcReplay.finishPlainRcWith` on the canonical
-map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through `Raw.withLayout` and
+map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through
 `Cfg.Rc.Public.lowerUnifiedAuto`: the certificate's allocation outcomes are checked against that
 lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
@@ -235,11 +235,10 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   let admitted ← stage rows "own.admit" fun _ =>
     (Own.Plain.Certificate.Proposal.ofJson ownJson >>= (Own.Plain.Certificate.admit f.fir ·)).mapError
       (errOf .cert "own.plain")
-  let candidate₀ ← stage rows "rc.generate" fun _ =>
+  let candidate ← stage rows "rc.generate" fun _ =>
     match Cfg.Rc.generate f.fir admitted.bodies with
     | some c => .ok c
     | none => .error (errOf .rt "rc.cfg" "ownership candidate lowering declined")
-  let candidate := Cfg.Rc.Raw.withLayout f.fir candidate₀
   stage rows "rc.scope" fun _ =>
     if Cfg.Rc.checkScopedProgramAuto f.fir admitted.bodies candidate admitted.borrows admitted.uniqs
     then .ok ()
@@ -252,10 +251,7 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout := ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv :=
-    if Cfg.Rc.Public.usesArrLowering f.fir admitted.bodies admitted.borrows admitted.uniqs then
-      layout.arrEnv cfg.env
-    else layout.env cfg.env
+  let rcEnv := layout.arrEnv cfg.env
   let (alloc, frames, order) ← back rows rcEnv lowered.runtime.program reps
   let base : Recheck.Cert :=
     { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,

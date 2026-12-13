@@ -8,12 +8,11 @@ import IxCCTests.Own.Plain.ContractTests
 import IxCCTests.Own.Plain.UniqTests
 import IxCCTests.Own.Plain.ArrayReuseTests
 import IxCCTests.Own.Plain.NatRawTests
-import IxCCTests.Own.Plain.StaticFreeTests
-import IxCCTests.Own.Plain.StaticFreeArrTests
 import IxCCTests.Own.Plain.SpaceBoundTests
 import IxCCTests.Own.Plain.TailAssocTests
 import IxCCTests.Own.Plain.UnboxReturnTests
 import IxCCTests.Own.Plain.ArityRaiseTests
+import IxCCTests.Own.Plain.OneGateTests
 
 /-! Explicit aggregate of the preserved pure ownership/checker controls.
 The compiled runtime has its own narrow Main → Runtime entry point. -/

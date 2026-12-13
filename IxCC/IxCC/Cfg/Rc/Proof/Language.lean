@@ -97,7 +97,7 @@ theorem checked_lower_refines {A : Anf.Program} {F : Fir.Program}
     {uniqs : Own.Plain.UniqSigs}
     (lowered : Fir.lower A = .ok F) (checked : checkScopedProgram F bodies P borrows uniqs = true) :
     Sem.Refines A P :=
-  (Own.Plain.owned_lower_refines lowered
+  (Own.Plain.ownedJ_lower_refines lowered
     (checkProgram_parts (checkScopedProgram_parts checked).1).1).trans
     (checked_refines_lang checked)
 

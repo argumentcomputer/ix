@@ -27,16 +27,40 @@ def bindResult (Γ : Ctx) (x : Var) : ResUse → Ctx
   | .fresh false => Γ.addOwn x 1
   | .borrowed _ => Γ.setBorrow x
 
+/-- Whether `primStep` marks its result deeply unique: only a `.fresh true` result, as
+`Ctx.freshDun` says. -/
+def Ctx.resultDun (Γ : Ctx) (sig : PrimSig) (args : List Arg) : Bool :=
+  match sig.result with
+  | .fresh true => Γ.freshDun sig args
+  | _ => false
+
+theorem Ctx.resultDun_of_ne {Γ : Ctx} {sig : PrimSig} {args : List Arg}
+    (h : sig.result ≠ .fresh true) : Γ.resultDun sig args = false := by
+  unfold Ctx.resultDun
+  split
+  · next he => exact absurd he h
+  · rfl
+
+theorem Ctx.freshDun_of_never {Γ : Ctx} {sig : PrimSig} {args : List Arg}
+    (h : sig.freshDun = .never) : Γ.freshDun sig args = false := by
+  unfold Ctx.freshDun; rw [h]
+
+/-- A scalar primitive never claims a deeply unique result. -/
+theorem lamSig_freshDun (op : Lam.Prim) (arity : Nat) (natCells : Bool) :
+    (lamSig op arity natCells).freshDun = .never := by
+  cases natCells <;> rfl
+
 /-- `primStep`, its `do` block written out. -/
 theorem primStep_eq (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) :
     primStep Γ sig x args =
       (Γ.needArgs args >>= fun _ =>
         takeConsumed Γ sig.args args >>= fun Γ₁ =>
           checkRead Γ₁ sig.args args >>= fun _ =>
-            pure (bindResult
-              (if sig.release then (markImm Γ₁ sig.args args).release
-                else markImm Γ₁ sig.args args) x sig.result)) := by
-  obtain ⟨uses, result, release⟩ := sig
+            pure ((bindResult
+              ((if sig.release then (markImm Γ₁ sig.args args).release
+                else markImm Γ₁ sig.args args).cutDunIf sig.shareRead) x sig.result).markDun x
+              (Γ.resultDun sig args))) := by
+  obtain ⟨uses, result, release, shareRead, fd⟩ := sig
   cases result with
   | imm => rfl
   | fresh unique => cases unique <;> rfl
@@ -144,9 +168,10 @@ theorem primStep_noConsume (Γ : Ctx) {sig : PrimSig} (x : Var) (args : List Arg
     (hno : ∀ u, u ∈ sig.args → u ≠ .consume) :
     primStep Γ sig x args =
       (Γ.needArgs args >>= fun _ =>
-        pure (bindResult
-          (if sig.release then (markImm Γ sig.args args).release else markImm Γ sig.args args)
-          x sig.result)) := by
+        pure ((bindResult
+          ((if sig.release then (markImm Γ sig.args args).release else markImm Γ sig.args args).cutDunIf
+            sig.shareRead)
+          x sig.result).markDun x (Γ.resultDun sig args))) := by
   rw [primStep_eq]
   cases hneed : Γ.needArgs args with
   | error e => rfl

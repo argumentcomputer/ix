@@ -5,7 +5,7 @@ import IxCC.Own.Plain.Proof.Owned.Inversion
 
 `checkProgram`/`checkScopedProgram` (the compiled gate every verifier runs) call the ownership
 checker in the default mode. The machine-level proofs of the big mode need the gate with the
-checker in the mode (`Own.Plain.checkOwned … (natCells := nc)`): `checkProgramN nc`,
+checker in the mode (`Own.Plain.checkOwnedJ … nc (ownSigs … nc)`): `checkProgramN nc`,
 `checkScopedProgramN nc`, today's text with the mode passed to the checker, and today's gate at
 `false` (`checkScopedProgramN_false`, by `rfl`). They are proof-side definitions: no verifier runs
 them, and the compiled gate is unchanged until the verifier accepts the big mode's tag (step (vii)).
@@ -21,7 +21,8 @@ namespace IxCC.Cfg.Rc
 def checkProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (candidate : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
-  Own.Plain.checkOwned F bodies borrows uniqs natCells &&
+  Own.Plain.checkOwnedJ F bodies borrows uniqs natCells
+      (Own.Plain.ownSigs F bodies borrows uniqs natCells) &&
     match generate F bodies candidate.raw with
     | none => false
     | some expected => programEq expected candidate
@@ -45,7 +46,8 @@ theorem checkScopedProgramN_false :
       checkScopedProgram F bodies P borrows uniqs := rfl
 
 theorem checkProgramN_parts (h : checkProgramN nc F bodies P borrows uniqs = true) :
-    Own.Plain.checkOwned F bodies borrows uniqs nc = true ∧ generate F bodies P.raw = some P := by
+    Own.Plain.checkOwnedJ F bodies borrows uniqs nc (Own.Plain.ownSigs F bodies borrows uniqs nc) = true ∧
+      generate F bodies P.raw = some P := by
   simp only [checkProgramN, Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
   cases hg : generate F bodies P.raw with
@@ -73,12 +75,11 @@ theorem checkScopedProgramN_dense (h : checkScopedProgramN nc F bodies P borrows
 /-- `checkScopedProgram_ownedParts`, in either mode: the checker's parts in the gate's mode. -/
 theorem checkScopedProgramN_ownedParts (h : checkScopedProgramN nc F bodies P borrows uniqs = true) :
     Own.Plain.programDomain F = true ∧ Own.Plain.checkBoolPins F = true ∧
-      Own.Plain.BodiesChecked F bodies borrows uniqs nc ∧
+      Own.Plain.BodiesCheckedS F bodies borrows uniqs nc (Own.Plain.ownSigs F bodies borrows uniqs nc) ∧
       Own.Plain.borrowsValid F borrows = true ∧ Own.Plain.uniqsValid F borrows uniqs = true := by
-  have owned := (checkProgramN_parts (checkScopedProgramN_parts h).1).1
-  simp only [Own.Plain.checkOwned, Bool.and_eq_true] at owned
-  exact ⟨owned.1.1.1.1, owned.1.1.1.2, Own.Plain.checkMapE_ok (Own.Plain.except_isOk owned.2),
-    owned.1.1.2, owned.1.2⟩
+  obtain ⟨d, p, b, bv, uv, _⟩ :=
+    Own.Plain.checkOwnedJ_parts (checkProgramN_parts (checkScopedProgramN_parts h).1).1
+  exact ⟨d, p, b, bv, uv⟩
 
 /-- `checked_names_full`, in either mode (the names are mode-free). -/
 theorem checked_names_fullN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}

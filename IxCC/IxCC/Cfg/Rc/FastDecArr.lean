@@ -1,24 +1,23 @@
-import IxCC.Cfg.Rc.FastDec
+import IxCC.Cfg.Rc.Layout
 
 /-! # Fast Specialized Release with Boxed Arrays (`Cfg.Rc.FastDecArr`)
 
-`fastDecArr` is `FastDec.fastDec` with `Rt.Rc.Gen.decArr`'s boxed-array cases, installed at
-`l.decProc` of a program whose release is `decArr`. It executes `decArr`'s memory accesses in
-`decArr`'s order on every input state:
+`fastDecArr` is a specialised `Rt.Rc.Gen.decArr`, installed at `l.decProc` of a program whose
+release is `decArr`. It executes `decArr`'s memory accesses in `decArr`'s order on every input
+state:
 
 * a dead cell whose scan byte is neither `0`, `1` nor `2` is tested against `Gen.arrayScan` (block
-  24) before the general constructor detach (block 25, `fastDec`'s block 24); a dead array (block
-  26) is recycled at once when empty (block 21) and otherwise has its last element detached (block
-  27), as `decArr`'s blocks 15 and 17 do;
+  24) before the general constructor detach (block 25); a dead array (block 26) is recycled at once
+  when empty (block 21) and otherwise has its last element detached (block 27), as `decArr`'s
+  blocks 15 and 17 do;
 * a suspended parent with fields left is tested against `Gen.arrayScan` (block 8) before the
-  constructor's next field (block 22, `fastDec`'s block 8 without the scan load, followed by
-  `fastDec`'s blocks 22 and 23 as blocks 23 and 28); an array's next element is `remaining − 1`
+  constructor's next field (blocks 22, 23 and 28); an array's next element is `remaining − 1`
   (block 29, `decArr`'s block 16).
 
-The fast paths for scan counts `1` and `2` are `fastDec`'s and never meet an array (its scan byte is
-`Gen.arrayScan`). Every new edge is forward except the jumps back to block 1 and the jump from an
-empty array (block 26) to block 21, which correspond to `decArr`'s own backward jumps (blocks 16
-and 17 to block 1, block 15 to block 11). -/
+Dead cells with scan count `1` or `2` take dedicated fast paths, which never meet an array (its
+scan byte is `Gen.arrayScan`). In the array blocks (24, 26, 27 and 29) every edge is forward except
+the jumps back to block 1 and the jump from an empty array (block 26) to block 21, which correspond
+to `decArr`'s own backward jumps (blocks 16 and 17 to block 1, block 15 to block 11). -/
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.FastDecArr

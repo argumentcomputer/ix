@@ -1,5 +1,5 @@
-import IxCC.Cfg.Rc.Proof.Physical.PublicationRegisters
 import IxCC.Rt.Proof.Env
+import IxCC.Cfg.Rc.Proof.Physical.Placement
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
@@ -113,14 +113,5 @@ theorem agree (related : FusedWords addresses D bound source target)
   obtain ⟨actual, represented, register⟩ := related.word lookup live
   exact ⟨actual, represented, (agreement lookup live).trans register⟩
 end FusedWords
-
-
-
-
-
-
-
-
-
 
 end IxCC.Cfg.Rc.Proof.Physical.Bridge

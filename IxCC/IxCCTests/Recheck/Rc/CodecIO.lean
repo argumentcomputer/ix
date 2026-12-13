@@ -1,6 +1,5 @@
 import IxCCTests.Recheck.Rc.CodecControls
 import IxCCTests.Recheck.Rc.Fixtures
-import IxCC.Cfg.Rc.Native
 import IxCC.Cfg.Rc.Scoped
 import IxCC.Recheck.Produce
 import IxCCTests.Rt.Native

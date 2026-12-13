@@ -43,6 +43,14 @@ namespace IxCC.Own.Plain
 
 open IxCC.Fir (Var JoinId FunId Arg Rhs)
 
+/-- Per-function deep-uniqueness signature: `(paramDuns, retDun)`. -/
+abbrev DunSigs := UniqSigs
+
+/-- Componentwise conjunction of two boolean masks. -/
+def zipAnd : List Bool → List Bool → List Bool
+  | a :: as, b :: bs => (a && b) :: zipAnd as bs
+  | _, _ => []
+
 /-- Structural emptiness test for `Src.NatMap`. -/
 def mapIsEmpty {α : Type} : Src.NatMap α → Bool
   | .leaf => true
@@ -68,7 +76,8 @@ and variables projected or copied from them); unlike epoch-scoped `brw`, `pbrw` 
 and calls for the lifetime of the activation.
 `ctorOf` records known constructor keys from enclosing `case` arms; `projOf` records projections
 `(parent, key, idx)`; `uniq` tracks statically guaranteed unique owned variables (`tokens = 1`);
-`rset` tracks live reset slots `slot ↦ (sizeClass, guaranteedUnique)`. -/
+`rset` tracks live reset slots `slot ↦ (sizeClass, guaranteedUnique)`; `dun` tracks deeply unique
+variables, a subset of `uniq` whose whole reachable heap subgraph is uniquely owned. -/
 structure Ctx where
   imm : Src.NatSet := .leaf
   own : Src.NatMap Nat := .leaf
@@ -80,6 +89,7 @@ structure Ctx where
   rset : Src.NatMap (Nat × Bool) := .leaf
   epoch : Nat := 0
   total : Nat := 0
+  dun : Src.NatSet := .leaf
   deriving Inhabited
 
 namespace Ctx
@@ -87,6 +97,7 @@ namespace Ctx
 def isImm (Γ : Ctx) (x : Var) : Bool := Γ.imm.contains x
 def isPbrw (Γ : Ctx) (x : Var) : Bool := Γ.pbrw.contains x
 def isUniq (Γ : Ctx) (x : Var) : Bool := Γ.uniq.contains x
+def isDun (Γ : Ctx) (x : Var) : Bool := Γ.dun.contains x
 def tokens (Γ : Ctx) (x : Var) : Nat := Γ.own.getD x 0
 def borrowed (Γ : Ctx) (x : Var) : Bool := Γ.brw.get? x == some Γ.epoch
 def avail (Γ : Ctx) (x : Var) : Bool :=
@@ -105,12 +116,42 @@ def addUniqOwn (Γ : Ctx) (x : Var) : Ctx :=
 /-- `x` is now known to be an immediate: its tokens (if any) are vacuous and dropped. -/
 def setImm (Γ : Ctx) (x : Var) : Ctx :=
   { Γ with imm := Γ.imm.insert x, own := Γ.own.erase x, brw := Γ.brw.erase x,
-           uniq := Γ.uniq.erase x, total := Γ.total - Γ.tokens x }
+           uniq := Γ.uniq.erase x, total := Γ.total - Γ.tokens x,
+           dun := Γ.dun.erase x }
 
 /-- `x` is a table-valid immediate (literal, erased, prim/bool, or valid 0-arity ctor),
-safe to pass to `@[unique]` parameters and return from `@[unique]` functions. -/
+safe to pass to `@[unique]` parameters and return from `@[unique]` functions. Such an immediate
+reaches no heap cell, so it is also deeply unique. -/
 def setImmUniq (Γ : Ctx) (x : Var) : Ctx :=
-  { Γ.setImm x with uniq := Γ.uniq.insert x }
+  { Γ.setImm x with uniq := Γ.uniq.insert x, dun := Γ.dun.insert x }
+
+/-- When `d`, records `x` as deeply unique; every other component is unchanged. -/
+def markDun (Γ : Ctx) (x : Var) (d : Bool) : Ctx :=
+  { Γ with dun := if d then Γ.dun.insert x else Γ.dun }
+
+/-- A deeply unique constructor argument: a literal, an erased value, or a `dun` variable. -/
+def argDun (Γ : Ctx) : Arg → Bool
+  | .var y => Γ.isDun y
+  | _ => true
+
+/-- Read before the arguments are consumed. A non-immediate `dun` variable has one token, so a
+repeated one fails the second `take`. -/
+def allDun (Γ : Ctx) (args : List Arg) : Bool := args.all Γ.argDun
+
+/-- Every argument at a non-borrowed position (`bs`, a missing flag meaning owned) whose flag in
+the callee's deep-uniqueness mask `ds` is set is deeply unique. Read before the arguments are
+consumed: a non-immediate `dun` variable holds one token, so passing it twice fails a take. -/
+def dunArgs (Γ : Ctx) : List Bool → List Bool → List Arg → Bool
+  | [], _, _ => true
+  | _ :: _, _, [] => true
+  | d :: ds, bs, a :: as => (bs.headD false || !d || Γ.argDun a) && Γ.dunArgs ds bs.tail as
+
+/-- The call-argument rule of a binding: a call passes deeply unique arguments to the callee's
+deep-unique parameters (`dunArgs`); every other right-hand side passes. -/
+def callDunOk (Γ : Ctx) (r : Rhs) (borrows : BorrowSigs) (duns : DunSigs) : Bool :=
+  match r with
+  | .call f args => Γ.dunArgs (duns.getD f ([], false)).1 (borrows.getD f []) args
+  | _ => true
 
 def setBorrow (Γ : Ctx) (x : Var) : Ctx := { Γ with brw := Γ.brw.insert x Γ.epoch }
 
@@ -122,18 +163,26 @@ def setCtor (Γ : Ctx) (x : Var) (key : Key.CtorKey) : Ctx :=
 def setProj (Γ : Ctx) (x y : Var) (key : Key.CtorKey) (idx : Nat) : Ctx :=
   { Γ with projOf := Γ.projOf.insert x (y, key, idx), ctorOf := Γ.ctorOf.insert y key }
 
+/-- Clears static uniqueness of a non-immediate `x`. A copy of `x` may alias a cell reachable from
+any deeply unique variable, so only the immediate `dun` entries other than `x` survive. -/
 def clearUniq (Γ : Ctx) (x : Var) : Ctx :=
-  { Γ with uniq := Γ.uniq.erase x }
+  { Γ with uniq := Γ.uniq.erase x, dun := interSet Γ.imm (Γ.dun.erase x) }
 
 /-- A release (`dec`, a non-tail call): every epoch-borrowed variable dies (`pbrw` survives). -/
 def release (Γ : Ctx) : Ctx := { Γ with epoch := Γ.epoch + 1 }
+
+/-- When `cut`, only the immediate `dun` entries survive: a step that may add a reference to a
+cell reachable from a non-immediate deeply unique variable ends its deep uniqueness. -/
+def cutDunIf (Γ : Ctx) (cut : Bool) : Ctx :=
+  { Γ with dun := if cut then interSet Γ.imm Γ.dun else Γ.dun }
 
 /-- Consume one token of `x`; an immediate is free. Clears static uniqueness of `x`. -/
 def take (Γ : Ctx) (x : Var) : Except String Ctx :=
   if Γ.isImm x then .ok Γ else
   match Γ.own.get? x with
   | some (n + 1) =>
-    .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1 }
+    .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1,
+                 dun := Γ.dun.erase x }
   | _ =>
     if Γ.isPbrw x then .error s!"v{x} is a borrowed parameter and consumed without an increment"
     else if Γ.borrowed x then .error s!"v{x} is borrowed and consumed without an increment"
@@ -273,7 +322,9 @@ def inc (Γ : Ctx) (x : Var) (n : Nat) : Except String Ctx :=
   if Γ.isImm x then .ok Γ
   else if 0 < Γ.tokens x then .ok ((Γ.clearUniq x).addOwn x 1)
   else if Γ.isPbrw x then .ok ((Γ.clearUniq x).addOwn x 1)
-  else if Γ.borrowed x then .ok ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x }.addOwn x 1)
+  else if Γ.borrowed x then
+    .ok ({ Γ with brw := Γ.brw.erase x, uniq := Γ.uniq.erase x,
+                  dun := interSet Γ.imm (Γ.dun.erase x) }.addOwn x 1)
   else if Γ.brw.contains x then .error s!"inc v{x}: a release ended its borrow"
   else .error s!"inc v{x}: v{x} is dead"
 
@@ -282,11 +333,14 @@ def dec (Γ : Ctx) (x : Var) : Except String Ctx :=
   | .ok Γ' => .ok Γ'.release
   | .error e => .error s!"dec: {e}"
 
-/-- Check and promote the projected fields of a `reset` from `x` (`ctor.key`) into owned tokens. -/
-def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) :
+/-- Check and promote the projected fields of a `reset` from `x` (`ctor.key`) into owned tokens.
+When `xIsDun` (the scrutinee was deeply unique before it was taken), a non-immediate field with no
+tokens of its own and no persistent borrow enters `uniq` and `dun`: `x` was the only owner of a
+tree with disjoint subtrees, so the field's subtree has no other owner once the cell is reset. -/
+def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) (xIsDun : Bool) :
     Nat → List (Option Var) → Ctx → Except String Ctx
   | _, [], Γ => .ok Γ
-  | j, none :: rest, Γ => promoteResetFields Γ0 x key (j + 1) rest Γ
+  | j, none :: rest, Γ => promoteResetFields Γ0 x key xIsDun (j + 1) rest Γ
   | j, some v :: rest, Γ => do
     if v == x then throw s!"reset v{x}: field {j} aliases scrutinee"
     unless Γ0.projOf.get? v == some (x, key, j) do
@@ -295,8 +349,11 @@ def promoteResetFields (Γ0 : Ctx) (x : Var) (key : Key.CtorKey) :
       throw s!"reset v{x}: projected field v{v} is not available"
     let Γ' :=
       if Γ.isImm v then Γ
-      else ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v }.addOwn v 1)
-    promoteResetFields Γ0 x key (j + 1) rest Γ'
+      else if xIsDun && Γ.tokens v == 0 && !Γ.isPbrw v then
+        ({ Γ with brw := Γ.brw.erase v, dun := Γ.dun.insert v }.addUniqOwn v)
+      else ({ Γ with brw := Γ.brw.erase v, uniq := Γ.uniq.erase v,
+                     dun := Γ.dun.erase v }.addOwn v 1)
+    promoteResetFields Γ0 x key xIsDun (j + 1) rest Γ'
 
 /-- Valid heap constructor layout for `reset`/`reuse` (scanned shared dynamic cell). -/
 def validReuseCtor (c : Fir.CtorInfo) : Option Nat :=
@@ -307,9 +364,12 @@ def validReuseCtor (c : Fir.CtorInfo) : Option Nat :=
   else none
 
 /-- Check `.reset s x ctor fields uniq`: consumes one token of `x`, promotes every `some v`
-projected field to an owned token, advances the borrow epoch, and opens reset slot `s`. -/
+projected field to an owned token, advances the borrow epoch, and opens reset slot `s`.
+`xIsDun` is whether `x` is deeply unique, read before its token is taken; every checker uses the
+default. -/
 def reset (Γ : Ctx) (ctors : List Lam.CtorInfo) (s : Nat) (x : Var) (ctor : Fir.CtorInfo)
-    (fields : List (Option Var)) (uniq : Bool) (known : Lam.Known := {}) : Except String Ctx := do
+    (fields : List (Option Var)) (uniq : Bool) (known : Lam.Known := {})
+    (xIsDun : Bool := Γ.isDun x) : Except String Ctx := do
   unless Fir.CtorInfo.ofKey ctors ctor.key == some ctor do
     throw s!"reset s{s}: constructor does not match program constructor table"
   if known.natZero == some ctor.key || known.natSucc == some ctor.key then
@@ -324,11 +384,12 @@ def reset (Γ : Ctx) (ctors : List Lam.CtorInfo) (s : Nat) (x : Var) (ctor : Fir
   if uniq && !Γ.isUniq x then
     throw s!"reset s{s}: static unique reset on non-unique v{x}"
   let Γ₁ ← Γ.take x
-  let Γ₂ ← promoteResetFields Γ x ctor.key 0 fields Γ₁
+  let Γ₂ ← promoteResetFields Γ x ctor.key xIsDun 0 fields Γ₁
   return { Γ₂.release with rset := Γ₂.rset.insert s (cls, uniq) }
 
 /-- Check `.reuse x s ctor args uniq`: consumes slot `s` (matching size class and static
-uniqueness flag) and `args`, binds fresh statically unique `x`. -/
+uniqueness flag) and `args`, binds fresh statically unique `x`. `x` is deeply unique when the
+slot is statically unique and every argument is (`allDun`, read before the takes). -/
 def reuse (Γ : Ctx) (ctors : List Lam.CtorInfo) (x : Var) (s : Nat) (ctor : Fir.CtorInfo)
     (args : List Arg) (uniq : Bool) (known : Lam.Known := {}) : Except String Ctx := do
   if Γ.known x then throw s!"v{x} rebound"
@@ -346,7 +407,7 @@ def reuse (Γ : Ctx) (ctors : List Lam.CtorInfo) (x : Var) (s : Nat) (ctor : Fir
     throw s!"reuse v{x}: static unique reuse on non-unique slot s{s}"
   let Γ₁ := { Γ with rset := Γ.rset.erase s }
   let Γ₂ ← Γ₁.takeArgs args
-  return Γ₂.addUniqOwn x
+  return (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)
 
 /-- Check `.dropSlot s`: consumes and releases unused reset slot `s`. -/
 def dropSlot (Γ : Ctx) (s : Nat) : Except String Ctx := do
@@ -377,13 +438,18 @@ def entryUniqueParams : List Var → List Bool → List Var
   | _, [] => []
 
 /-- The context a join body starts from, inheriting `imm`, valid immediate `uniq`, caller-backed
-`pbrw`, and any join parameters certified `@[unique]` by `uniqParams`. Specializes definitionally to
-`enter` when `uniqParams = []`. -/
-def enterWith (Γ : Ctx) (captured params : List Var) (uniqParams : List Bool := []) : Ctx :=
+`pbrw`, and any join parameters certified `@[unique]` by `uniqParams`. A valid (unique) immediate
+is deeply unique, so the inherited unique immediates also start in `dun`, as do the parameters
+marked in both `uniqParams` and `dunParams` (a jump passes deeply unique arguments there).
+Specializes definitionally to `enter` when `uniqParams = []`. -/
+def enterWith (Γ : Ctx) (captured params : List Var) (uniqParams : List Bool := [])
+    (dunParams : List Bool := []) : Ctx :=
   let owned := Γ.entered captured params
   let baseUniq := interSet Γ.imm Γ.uniq
   let uniq := (entryUniqueParams params uniqParams).foldl (fun m p => Src.NatSet.insert m p) baseUniq
-  { imm := Γ.imm, pbrw := Γ.pbrw, uniq,
+  let dun := (entryUniqueParams params (zipAnd uniqParams dunParams)).foldl
+    (fun m p => Src.NatSet.insert m p) baseUniq
+  { imm := Γ.imm, pbrw := Γ.pbrw, uniq, dun,
     own := Src.NatMap.ofList (owned.map (·, 1)), total := owned.length }
 
 /-- The context a join body starts from (inheriting `imm`, valid immediate `uniq`, and caller-backed `pbrw`). -/
@@ -419,16 +485,25 @@ def entryUnique : List Var → List Bool → List Bool → List Var
   | _ :: ps, [], false :: us => entryUnique ps [] us
   | _, [], [] => []
 
+/-- The deeply unique parameters at function entry: the owned ones marked in both `uniqs` and
+`duns`. Empty when the function has no deep-uniqueness mask. -/
+def entryDun (params : List Var) (borrows uniqs : List Bool) : List Bool → Src.NatSet
+  | [] => .leaf
+  | d :: ds => Src.NatMap.ofList
+      ((entryUnique params borrows (zipAnd uniqs (d :: ds))).map (·, ()))
+
 /-- Function entry context with borrow mask `borrows` and optional uniqueness mask `uniqs`.
 Specializes definitionally to `entry` when `borrows = []` and `uniqs = []`. -/
-def entryWith (params : List Var) (borrows : List Bool) (uniqs : List Bool := []) : Ctx :=
+def entryWith (params : List Var) (borrows : List Bool) (uniqs : List Bool := [])
+    (duns : List Bool := []) : Ctx :=
   let owned := entryOwned params borrows
   let borrowed := entryBorrowed params borrows
   let unique := entryUnique params borrows uniqs
   { own := Src.NatMap.ofList (owned.map (·, 1))
     pbrw := Src.NatMap.ofList (borrowed.map (·, ()))
     uniq := Src.NatMap.ofList (unique.map (·, ()))
-    total := owned.length }
+    total := owned.length
+    dun := entryDun params borrows uniqs duns }
 
 /-- At a terminal: every token and reset slot the path holds has been consumed. -/
 def closed (Γ : Ctx) (what : String) : Except String Unit :=
@@ -448,7 +523,8 @@ def nodupFrom (seen : Src.NatSet) : List Var → Bool
 def nodupVars (xs : List Var) : Bool := nodupFrom .leaf xs
 
 def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) : Except String Ctx :=
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (duns : DunSigs := .leaf) :
+    Except String Ctx :=
   match r with
   | .arg (.var y) =>
     if Γ.isImm y then .ok (if Γ.isUniq y then Γ.setImmUniq x else Γ.setImm x)
@@ -456,18 +532,20 @@ def bindCtx (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
     else do
       let wasUniq := Γ.isUniq y && Γ.tokens y == 1
       let Γ₁ ← Γ.take y
-      return if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1
+      return (if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1).markDun x
+        (Γ.isDun y && Γ.tokens y == 1)
   | .arg _ => .ok (Γ.setImmUniq x)
   | .ctor c args =>
     if c.arity == 0 then .ok (if ctor0Valid ctors c then Γ.setImmUniq x else Γ.setImm x)
-    else do return (← Γ.takeArgs args).addUniqOwn x
+    else do return ((← Γ.takeArgs args).addUniqOwn x).markDun x (Γ.allDun args)
   | .call f args => do
     let bs := borrows.getD f []
     let (us, retU) := uniqs.getD f ([], false)
     let Γ₁ ← Γ.takeOwnedUniqueArgs bs us args
     Γ₁.checkCallBorrowed bs args
     let Γ₂ := (Γ₁.clearBorrowedUniq bs args).release
-    return if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1
+    return (if retU then Γ₂.addUniqOwn x else Γ₂.addOwn x 1).markDun x
+      ((duns.getD f ([], false)).2 && retU)
   | .proj y key idx => do
     Γ.need y "projected"
     let Γ' := if Γ.isImm y then Γ.setImmUniq x else if Γ.isPbrw y then Γ.setPbrw x else Γ.setBorrow x
@@ -509,19 +587,41 @@ def markImm : Ctx → List ArgUse → List Arg → Ctx
   | Γ, _ :: us, _ :: as => markImm Γ us as
   | Γ, _, _ => Γ
 
+/-- Every argument at a `.consume` position is deeply unique (`Ctx.argDun`). Read before the
+arguments are taken: a non-immediate `dun` variable holds one token, so consuming it twice fails
+the second take. -/
+def Ctx.consumedDun (Γ : Ctx) : List ArgUse → List Arg → Bool
+  | .consume :: us, a :: as => Γ.argDun a && Γ.consumedDun us as
+  | _ :: us, _ :: as => Γ.consumedDun us as
+  | _, _ => true
+
+/-- Whether a primitive's `.fresh true` result is deeply unique, as `sig.freshDun` says, read on
+the context before the arguments are taken. -/
+def Ctx.freshDun (Γ : Ctx) (sig : PrimSig) (args : List Arg) : Bool :=
+  match sig.freshDun with
+  | .never => false
+  | .always => true
+  | .consumed => Γ.consumedDun sig.args args
+  | .immFill =>
+    match args with
+    | [_, .var y] => Γ.isImm y && Γ.isDun y
+    | [_, _] => true
+    | _ => false
+
 /-- **`x := prim args` under signature `sig`**: every argument available; the consumed ones
-taken; the read ones still held; a release if the primitive may free; then the result bound as
-the signature says. With `PrimSig.scalar` this is `bindCtx`'s primitive case
-(`primStep_conservative`). -/
+taken; the read ones still held; a release if the primitive may free; only the immediate deeply
+unique variables kept if the result may share a read argument's cells (`shareRead`); then the
+result bound as the signature says, a fresh unique result deeply unique when `Ctx.freshDun` says
+so. With `PrimSig.scalar` this is `bindCtx`'s primitive case (`primStep_conservative`). -/
 def primStep (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) : Except String Ctx := do
   Γ.needArgs args
   let Γ₁ ← takeConsumed Γ sig.args args
   checkRead Γ₁ sig.args args
   let Γ₂ := markImm Γ₁ sig.args args
-  let Γ₃ := if sig.release then Γ₂.release else Γ₂
+  let Γ₃ := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
   match sig.result with
   | .imm => pure (Γ₃.setImmUniq x)
-  | .fresh true => pure (Γ₃.addUniqOwn x)
+  | .fresh true => pure ((Γ₃.addUniqOwn x).markDun x (Γ.freshDun sig args))
   | .fresh false => pure (Γ₃.addOwn x 1)
   | .borrowed _ => pure (Γ₃.setBorrow x)
 
@@ -541,17 +641,20 @@ with `primSig`), every other right-hand side by `bindCtx`. It is `bindCtx` on ev
 side but an array primitive (`bindStep_eq_bindCtx`), which it checks under `arrSig`, the
 signature `Own.Plain.evalArr` meets (`arr_step`, `Proof/Owned/Array.lean`). -/
 def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (natCells : Bool := false) :
-    Except String Ctx :=
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) : Except String Ctx :=
   match r with
   | .prim op args => primStep Γ (primSig ctors op args.length natCells) x args
-  | r => bindCtx Γ x r borrows uniqs ctors
+  | r => bindCtx Γ x r borrows uniqs ctors duns
 
 /-- Join-capture context: join id to the variables whose tokens a jump hands to the body. -/
 abbrev JCtx := Src.NatMap (List Var)
 
 /-- Join-point parameter uniqueness mask: join id to per-parameter `@[unique]` flags. -/
 abbrev JUniq := Src.NatMap (List Bool)
+
+/-- Per-join-point deep-uniqueness masks. -/
+abbrev JDun := JUniq
 
 mutual
 /-- Whether `Code` contains any `.ensureUnique` step. -/
@@ -581,58 +684,68 @@ mutual
 def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) :
     Except String Unit :=
   match c with
   | .act (.inc x n) k => do
-    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .act (.dec x) k => do
-    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .bind x r k => do
     if Γ.known x then throw s!"v{x} rebound"
-    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    unless Γ.callDunOk r borrows duns do
+      throw s!"v{x}: an argument passed to a deep-unique parameter is not deeply unique"
+    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells duns) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
       throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"
-    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .reuse x s ctor args uniq k => do
-    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .dropSlot s k => do
-    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .ensureUnique dst src k => do
     if allowUniqReset then
       throw s!"ensureUnique v{dst}: disallowed while allowUniqReset = true"
-    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .jp j ps captured rec body k => do
     unless nodupVars captured do throw s!"join j{j}: repeated captured variable"
     Γ.needCaptured j captured
     let us := jUniqs.getD j []
-    checkCode (if rec then Δ.insert j captured else Δ) (Γ.enterWith captured ps us) body
-      borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
-    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode (if rec then Δ.insert j captured else Δ) (Γ.enterWith captured ps us (jDuns.getD j []))
+      body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
+    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .jmp j args => do
     let some captured := Δ.get? j | throw s!"jump to unknown join j{j}"
     let us := jUniqs.getD j []
+    unless Γ.dunArgs (zipAnd us (jDuns.getD j [])) [] args do
+      throw s!"jump to j{j}: an argument passed to a deep-unique join parameter is not deeply unique"
     let Γ ← if us.isEmpty then Γ.takeArgs args else Γ.takeOwnedUniqueArgs [] us args
     let Γ ← Γ.takeVars captured
     Γ.closed s!"jump to j{j}"
   | .case x alts dflt => do
     Γ.need x "scrutinised"
-    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
-    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
+    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .ret a => do
-    if retUniq then
-      match a with
-      | .var y =>
-        unless Γ.isUniq y do
-          throw s!"return v{y}: not statically unique for @[unique] return"
-      | _ => pure ()
+    match a with
+    | .var y =>
+      if retUniq && !Γ.isUniq y then
+        throw s!"return v{y}: not statically unique for @[unique] return"
+      if retDun && !Γ.isDun y then
+        throw s!"return v{y}: not deeply unique for deep-unique return"
+    | _ => pure ()
     (← Γ.takeArg a).closed "return"
   | .tcall f args => do
     let bs := borrows.getD f []
     let (us, calleeRetU) := uniqs.getD f ([], false)
     if retUniq && !calleeRetU then
       throw s!"tail call of f{f}: callee does not guarantee @[unique] return"
+    if retDun && !(duns.getD f ([], false)).2 then
+      throw s!"tail call of f{f}: callee does not guarantee deep-unique return"
+    unless Γ.dunArgs (duns.getD f ([], false)).1 bs args do
+      throw s!"tail call of f{f}: an argument passed to a deep-unique parameter is not deeply unique"
     let Γ₁ ← Γ.takeOwnedUniqueArgs bs us args
     Γ₁.checkTailBorrowed bs args
     Γ₁.closed s!"tail call of f{f}"
@@ -640,21 +753,23 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
 def checkAlts (Δ : JCtx) (Γ : Ctx) (x : Var) (alts : List Alt) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) :
     Except String Unit :=
   match alts with
   | [] => .ok ()
   | .mk key body :: rest => do
-    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
-    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
+    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
 def checkOpt (Δ : JCtx) (Γ : Ctx) (dflt : Option Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (retDun : Bool := false) (jDuns : JDun := .leaf) :
     Except String Unit :=
   match dflt with
   | none => .ok ()
-  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
 end
 
 -- The candidate erases to the source (`eraseCode c = s`), decided without building `eraseCode`.
@@ -906,51 +1021,6 @@ def checkContractOwned (F : Fir.Program) (candidate : Src.NatMap Code)
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     (checkMapE F candidate borrows uniqs natCells).isOk
 
-/-- Check one function body strictly with inferred join-point `@[unique]` masks (no `.leaf` fallback). -/
-def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
-    (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
-    (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) (natCells : Bool := false) :
-    Except String Unit := do
-  unless erases body fd.body do throw "ownership code does not erase to the Fir body"
-  let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
-  let jUniqs := inferJUniq Γ0 body borrows uniqs ctors known
-  checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset natCells
-
-def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (allowUniqReset : Bool := true) (natCells : Bool := false) :
-    Except String Unit :=
-  match fs with
-  | [] => .ok ()
-  | f :: fs =>
-    match F.fun? f, candidate.get? f with
-    | some fd, some body =>
-      match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-          F.ctors F.known allowUniqReset natCells with
-      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset natCells
-      | .error e => .error s!"f{f}: {e}"
-    | _, _ => .error s!"f{f}: missing"
-
-def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Except String Unit := do
-  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
-  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
-
-def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Bool :=
-  programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapEJ F candidate borrows uniqs natCells).isOk
-
-def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
-    Bool :=
-  contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapEJ F candidate borrows uniqs natCells).isOk
-
 /-! ## Written mode contracts as verified lower bounds (O1, DO-25)
 
 Every written `@borrowed` parameter, `@unique` parameter (on non-exported functions, since
@@ -1030,17 +1100,6 @@ Key rules:
 * Semantic `@[no_rc]` (`checkNoRcCode`) requires zero `.inc`, zero `.ensureUnique`, static-unique
   `reset`/`reuse`/`dropSlot`, and every `.dec x` on a `dun` variable. -/
 
-/-- Per-function deep-uniqueness signature: `(paramDuns, retDun)`. -/
-abbrev DunSigs := UniqSigs
-
-/-- Per-join-point deep-uniqueness masks. -/
-abbrev JDun := JUniq
-
-/-- Componentwise conjunction of two boolean masks. -/
-def zipAnd : List Bool → List Bool → List Bool
-  | a :: as, b :: bs => (a && b) :: zipAnd as bs
-  | _, _ => []
-
 /-- Whether `ds` is a subset of `us` (`ds[i] = true → us[i] = true`). -/
 def maskSub : List Bool → List Bool → Bool
   | [], _ => true
@@ -1063,6 +1122,63 @@ def dunsValid (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSigs) (duns 
         (!retD || retU)
     | _, none => true
     | none, some _ => false
+
+/-- Per-program signatures that the certificate does not carry: deep-uniqueness parameter and
+result signatures, and per-function join-point `@[unique]` and deep-uniqueness masks. They are
+untrusted producer output; `checkOwnedJ` validates the one triple it is given. -/
+structure OwnSigs where
+  duns : DunSigs := .leaf
+  jUniqs : Src.NatMap JUniq := .leaf
+  jDuns : Src.NatMap JDun := .leaf
+
+/-- Check one function body at the given deep-uniqueness signatures and join masks. -/
+def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
+    (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
+    (selfUniq : List Bool × Bool := ([], false))
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (allowUniqReset : Bool := true) (natCells : Bool := false)
+    (duns : DunSigs := .leaf) (selfDun : List Bool × Bool := ([], false))
+    (jUniqs : JUniq := .leaf) (jDuns : JDun := .leaf) :
+    Except String Unit := do
+  unless erases body fd.body do throw "ownership code does not erase to the Fir body"
+  checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1 selfDun.1) body
+    borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset natCells duns selfDun.2 jDuns
+
+def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (allowUniqReset : Bool := true) (natCells : Bool := false) (sigs : OwnSigs) :
+    Except String Unit :=
+  match fs with
+  | [] => .ok ()
+  | f :: fs =>
+    match F.fun? f, candidate.get? f with
+    | some fd, some body =>
+      match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+          F.ctors F.known allowUniqReset natCells sigs.duns (sigs.duns.getD f ([], false))
+          (sigs.jUniqs.getD f .leaf) (sigs.jDuns.getD f .leaf) with
+      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset natCells sigs
+      | .error e => .error s!"f{f}: {e}"
+    | _, _ => .error s!"f{f}: missing"
+
+def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs) : Except String Unit := do
+  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
+  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
+    sigs
+
+/-- The ownership checker at one producer-supplied signature triple `sigs`. -/
+def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs) : Bool :=
+  programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
+    dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
+
+def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false)
+    (sigs : OwnSigs) : Bool :=
+  contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
+    dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
 
 /-- Ownership context extended with deep uniqueness `dun ⊆ uniq`. -/
 structure DeepCtx where
@@ -1113,6 +1229,9 @@ def setProj (Γ : DeepCtx) (x y : Var) (key : Key.CtorKey) (idx : Nat) : DeepCtx
 
 def release (Γ : DeepCtx) : DeepCtx :=
   { Γ with ctx := Γ.ctx.release }
+
+def cutDunIf (Γ : DeepCtx) (cut : Bool) : DeepCtx :=
+  { Γ with ctx := Γ.ctx.cutDunIf cut }
 
 /-- Consume one token of `x`. Immediates stay in `dun`; non-immediates are erased from `dun`. -/
 def take (Γ : DeepCtx) (x : Var) : Except String DeepCtx := do
@@ -1199,10 +1318,11 @@ def promoteResetFieldsDun (Γ0 : DeepCtx) (x : Var) (key : Key.CtorKey) (xIsDun 
     let Γ' : DeepCtx :=
       if Γ.ctx.isImm v then Γ
       else if xIsDun && Γ.ctx.tokens v == 0 && !Γ.ctx.isPbrw v then
-        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v }.addUniqOwn v)
+        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v, dun := Γ.ctx.dun.erase v }.addUniqOwn v)
           dun := Γ.dun.insert v }
       else
-        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v, uniq := Γ.ctx.uniq.erase v }.addOwn v 1)
+        { ctx := ({ Γ.ctx with brw := Γ.ctx.brw.erase v, uniq := Γ.ctx.uniq.erase v,
+                               dun := Γ.ctx.dun.erase v }.addOwn v 1)
           dun := Γ.dun.erase v }
     promoteResetFieldsDun Γ0 x key xIsDun (j + 1) rest Γ'
 
@@ -1246,7 +1366,8 @@ def reuse (Γ : DeepCtx) (ctors : List Lam.CtorInfo) (x : Var) (s : Nat) (ctor :
     throw s!"reuse v{x}: static unique reuse on non-unique slot s{s}"
   let Γ₁ : DeepCtx := { Γ with ctx := { Γ.ctx with rset := Γ.ctx.rset.erase s } }
   let (Γ₂, allDun) ← takeArgsCheckDun Γ₁ args
-  return if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x
+  return { (if slotUniq && allDun then Γ₂.addDunOwn x else Γ₂.addUniqOwn x) with
+    ctx := (Γ₂.ctx.addUniqOwn x).markDun x (slotUniq && Γ.ctx.allDun args) }
 
 def dropSlot (Γ : DeepCtx) (s : Nat) : Except String DeepCtx := do
   let c' ← Γ.ctx.dropSlot s
@@ -1309,7 +1430,7 @@ def primStepDeep (Γ : DeepCtx) (op : Lam.Prim) (sig : PrimSig) (x : Var) (args 
   let (Γ₁, allConsumeDun) ← takeConsumedDun Γ sig.args args
   checkRead Γ₁.ctx sig.args args
   let Γ₂ := markImmDun Γ₁ sig.args args
-  let Γ₃ := if sig.release then Γ₂.release else Γ₂
+  let Γ₃ := (if sig.release then Γ₂.release else Γ₂).cutDunIf sig.shareRead
   let Γ₃ := match op with
     | .arr aop => if arrOpMayShareRead aop then Γ₃.clearNonImmDun else Γ₃
     | _ => Γ₃
@@ -1319,7 +1440,8 @@ def primStepDeep (Γ : DeepCtx) (op : Lam.Prim) (sig : PrimSig) (x : Var) (args 
     let isD := match op with
       | .arr aop => arrResultIsDun Γ aop args allConsumeDun
       | _ => false
-    pure (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x)
+    pure { (if isD then Γ₃.addDunOwn x else Γ₃.addUniqOwn x) with
+      ctx := (Γ₃.ctx.addUniqOwn x).markDun x (Γ.ctx.freshDun sig args) }
   | .fresh false => pure (Γ₃.addOwn x 1)
   | .borrowed _ => pure (Γ₃.setBorrow x)
 
@@ -1340,14 +1462,16 @@ def bindStepDeep (Γ : DeepCtx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .le
       let wasUniq := Γ.ctx.isUniq y && Γ.ctx.tokens y == 1
       let wasDun := Γ.isDun y && Γ.ctx.tokens y == 1
       let Γ₁ ← Γ.take y
-      return if wasDun then Γ₁.addDunOwn x else if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1
+      let Γ₂ := if wasDun then Γ₁.addDunOwn x else if wasUniq then Γ₁.addUniqOwn x else Γ₁.addOwn x 1
+      return { Γ₂ with ctx := Γ₂.ctx.markDun x (Γ.ctx.isDun y && Γ.ctx.tokens y == 1) }
   | .arg _ => .ok (Γ.setImmDun x)
   | .ctor c args =>
     if c.arity == 0 then
       .ok (if ctor0Valid ctors c then Γ.setImmDun x else Γ.setImm x)
     else do
       let (Γ₁, allDun) ← takeArgsCheckDun Γ args
-      return if allDun then Γ₁.addDunOwn x else Γ₁.addUniqOwn x
+      return { (if allDun then Γ₁.addDunOwn x else Γ₁.addUniqOwn x) with
+        ctx := (Γ₁.ctx.addUniqOwn x).markDun x (Γ.ctx.allDun args) }
   | .call f args => do
     let bs := borrows.getD f []
     let (us, retU) := uniqs.getD f ([], false)
@@ -1866,5 +1990,95 @@ def inferDun (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSi
   let (dFinal, jmFinal) := go 64 initDuns initJDuns
   let jmPruned := jmFinal.map pruneJUniq
   (dFinal, jmPruned)
+
+
+/-! ## The producer's signature triple
+
+`OwnSigs` is untrusted producer output: `checkOwnedJ` validates the one triple it is given. The
+producer offers three candidates and hands over the first that passes the checker's
+signature-dependent conjuncts (`sigsAccepted`). -/
+
+mutual
+/-- Join `@[unique]` masks assuming every join parameter of every join point unique. -/
+def seedJUniqAuto : Code → JUniq → JUniq
+  | .act _ k, acc | .bind _ _ k, acc | .reset _ _ _ _ _ k, acc
+  | .reuse _ _ _ _ _ k, acc | .dropSlot _ k, acc | .ensureUnique _ _ k, acc =>
+    seedJUniqAuto k acc
+  | .jp j ps _ _ body k, acc =>
+    let acc1 := acc.insert j (ps.map fun _ => true)
+    let acc2 := seedJUniqAuto body acc1
+    seedJUniqAuto k acc2
+  | .case _ alts dflt, acc =>
+    let acc1 := seedJUniqAutoAlts alts acc
+    seedJUniqAutoOpt dflt acc1
+  | .jmp .., acc | .ret .., acc | .tcall .., acc | .trap, acc => acc
+
+def seedJUniqAutoAlts : List Alt → JUniq → JUniq
+  | [], acc => acc
+  | .mk _ body :: rest, acc => seedJUniqAutoAlts rest (seedJUniqAuto body acc)
+
+def seedJUniqAutoOpt : Option Code → JUniq → JUniq
+  | none, acc => acc
+  | some c, acc => seedJUniqAuto c acc
+end
+
+/-- The join `@[unique]` masks `inferJUniq` proposes for every numbered function with a body,
+omitting empty ones. -/
+def inferJUniqMap (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) : Src.NatMap JUniq :=
+  (List.range F.size).foldl (init := .leaf) fun acc f =>
+    match F.fun? f, candidate.get? f with
+    | some fd, some body =>
+      let Γ0 := Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
+      let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known
+      match ju with
+      | .leaf => acc
+      | _ => acc.insert f ju
+    | _, _ => acc
+
+/-- The seeded join masks (`seedJUniqAuto`) for every numbered function with a body, omitting
+empty ones. -/
+def seedJUniqMap (F : Fir.Program) (candidate : Src.NatMap Code) : Src.NatMap JUniq :=
+  (List.range F.size).foldl (init := .leaf) fun acc f =>
+    match candidate.get? f with
+    | some body =>
+      let ju := seedJUniqAuto body .leaf
+      match ju with
+      | .leaf => acc
+      | _ => acc.insert f ju
+    | none => acc
+
+/-- Candidate A: the deep-uniqueness signatures and join deep masks `inferDun` derives over the
+`inferJUniq` join masks. -/
+def ownSigsA (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) : OwnSigs :=
+  let jUniqs := inferJUniqMap F candidate borrows uniqs
+  let (duns, jDuns) := inferDun F candidate borrows uniqs jUniqs
+  { duns, jUniqs, jDuns }
+
+/-- Candidate C: no deep-uniqueness signatures and, for every numbered function with a body, the
+join `@[unique]` masks `effectiveJUniq` selects. -/
+def ownSigsC (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
+  { jUniqs := (List.range F.size).foldl (init := .leaf) fun acc f =>
+      match F.fun? f, candidate.get? f with
+      | some fd, some body =>
+        acc.insert f (effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
+      | _, _ => acc }
+
+/-- The two conjuncts of `checkOwnedJ` that read the signature triple. -/
+def sigsAccepted (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) (sigs : OwnSigs) : Bool :=
+  dunsValid F borrows uniqs sigs.duns && (checkMapEJ F candidate borrows uniqs natCells sigs).isOk
+
+/-- The signature triple the producer offers the checker: A when it passes `sigsAccepted`, C
+otherwise. The checker, `ArrayUniq`/`DropUniq` codegen and the Cfg proofs all read this one
+value. -/
+def ownSigs (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : OwnSigs :=
+  let sa := ownSigsA F candidate borrows uniqs
+  if sigsAccepted F candidate borrows uniqs natCells sa then sa else
+  ownSigsC F candidate borrows uniqs natCells
 
 end IxCC.Own.Plain

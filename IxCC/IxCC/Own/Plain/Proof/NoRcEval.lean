@@ -1333,8 +1333,16 @@ private theorem noRc_jump_of_entry {nc : Bool} {functions : Signatures} {H : Hea
       fun _ _ _ hc => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hc,
       fun _ _ _ _ _ _ hp => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hp,
       fun y hy => ?_, fun _ _ _ hrs => by simp [Γb, DeepCtx.enterWith, Ctx.enterWith, Src.NatMap.get?] at hrs,
-      fun _ h => False.elim h, fun _ h => False.elim h, fun _ h => False.elim h,
-      fun _ h => False.elim h, .nil _ _ _ _, .nil _⟩
+      IsoClosed.empty _, fun _ h => False.elim h,
+      fun _ h => False.elim h, .nil _ _ _ _, .nil _,
+      fun y hy => Ctx.enterWith_dunSubUniq hy,
+      fun y hy => by
+        simp only [Γb, Ctx.isDun, DeepCtx.enterWith, Ctx.enterWith,
+          zipAnd_nil_right, Ctx.entryUniqueParams_nil_right, List.foldl_nil, contains_interSet,
+          Bool.and_eq_true] at hy
+        obtain ⟨v, _, hv, _, _, himmU, _, _⟩ := entry.imm y hy.1
+        exact ⟨v, by rw [(hbody y (entry.immIn y hy.1)).1]; exact hv,
+          DunVal.of_immUniq (himmU hy.2)⟩⟩
     · simp only [Γb, DeepCtx.enterWith, Ctx.avail_eq, Ctx.borrowed_eq, hbrwB, Bool.or_eq_true,
         decide_eq_true_eq] at hy
       rcases hy with ((hi | hp) | hb) | hpb
@@ -1780,12 +1788,10 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                 obtain ⟨sv, v, H', owned', slotVals', hsv, hev, st', _, _⟩ :=
                   deep_reuse_step st hfresh' hreu hevF
                 have hpbrw : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
-                  obtain ⟨_, _, slotUniq, Γ₂, allDun, _, htad, hEq⟩ := DeepCtx.reuse_ctx hreu
+                  obtain ⟨_, _, _, Γ₂, _, _, htad, hEq⟩ := DeepCtx.reuse_ctx hreu
                   have htc := (DeepCtx.takeArgsCheckDun_ctx htad).1
                   have hp2 : Γ₂.ctx.pbrw = Γ.ctx.pbrw := (Ctx.takeArgs_weaker htc).pbrw
-                  rw [hEq]
-                  cases slotUniq && allDun <;>
-                    simpa [DeepCtx.addDunOwn, DeepCtx.addUniqOwn, Ctx.addUniqOwn] using hp2
+                  rw [hEq]; exact hp2
                 unfold NoRcEval
                 refine ⟨rfl, ?_⟩
                 simp only [hsv, hev]
@@ -1901,11 +1907,10 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                   let isoC : Nat → Prop := fun l => st.localIso keepDun l ∨ pre₂.localPriv l
                   have hisoC_closed : IsoClosed H isoC :=
                     IsoClosed.union (st.localIso_closed keepDun)
-                      (IsoClosed.of_noEdge (fun l hl => (pre₂.localPriv_facts hl).1)
-                        (fun l hl => (pre₂.localPriv_facts hl).2))
+                      pre₂.localPriv_closed
                   have hprivArgs : ∀ l, pre₂.localPriv l → ∀ v, v ∈ vs → v ≠ .loc l := by
                     intro l hl v hv hEq; subst hEq
-                    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩
+                    rcases hl with hp | ⟨s, cls, u, hrs, hsl⟩ | ⟨z, huz, hiz, hvz⟩ | ⟨z, vz, _, hzd, hzi, hvz, hrz⟩
                     · exact False.elim hp
                     · rcases noRc_evalArgs_mem_split bs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
                       · obtain ⟨skeys, hsk, hsroots⟩ := st.flat.slotRoots
@@ -1984,6 +1989,20 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                             have hzMem : z ∈ toks₁ := htok₁.mem (by omega)
                             have h2 := envRoots_distinct_ne hroots₁ hneYZ hyMem hzMem ha hvz
                             rw [Rc.refsIn_append] at hrefsL; omega
+                    · have hzd₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isDun z = true := hzd
+                      have hzi₁ : (Γ₁.ctx.clearBorrowedUniq bs args).isImm z = false := hzi
+                      rcases noRc_evalArgs_mem_split bs hvs (.loc l) hv with hownV | ⟨a, hma, ha⟩
+                      · exact st.flat.callArg_avoid_dun (hwkClr.trans hw₁) (htok₁.same hownClr.1 hownClr.2)
+                          hroots₁ (fun k => by have := hs₁ k; rw [Rc.refsIn_append] at this; exact this)
+                          hzd₁ hzi₁ hvz hrz hownV
+                      · cases a with
+                        | lit _ | erased => simp [Own.evalArg] at ha
+                        | var y =>
+                          have hiy := Ctx.clearBorrowedUniq_dun_imm Γ₁.ctx bs args hzd₁ hzi₁ y
+                            (List.mem_filterMap.mpr ⟨_, hma, by simp⟩)
+                          obtain ⟨u', hu', himm⟩ := st.flat.immOk y (by rw [← hw₁.isImm y]; exact hiy)
+                          have : u' = .loc l := Option.some.inj (hu'.symm.trans ha); subst this
+                          exact himm l rfl
                   have hisoC_args : ∀ l, isoC l → ∀ v, v ∈ vs → v ≠ .loc l := by
                     intro l hl v hv hEq; subst hEq
                     rcases hl with hloc | hpriv
@@ -2067,7 +2086,7 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                           simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hfC] at hnonstuck
                           exact hnonstuck
                         have hpriv' : PrivPreserved H H' pre₂.localPriv := fun l hl =>
-                          ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2.trans (pre₂.localPriv_facts hl).2⟩
+                          ⟨(hisoP' l (Or.inr hl)).1, (hisoP' l (Or.inr hl)).2⟩
                         have pre₃ := pre₂.call (release_borrowed pre₁.epochs) hreach' hpriv'
                         have hbal_after : Balance H' external ((v :: owned₁) ++ slotVals) := by
                           have hr' := balance_resume hb'
@@ -2239,7 +2258,8 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                                 simp only [holdRoots, Rc.refsIn_append] at hextH
                                 exact ⟨b, hc, by omega, hedge,
                                   by simp only [List.cons_append, Rc.refsIn_append, Rc.refsIn, ↓reduceIte]; omega⟩
-                            have hflat0 := pre₃.bindUniqOwned hx hd' hbal_after hvU hretNoPriv'
+                            have hflat0 := pre₃.bindUniqOwned hx hd' hbal_after hvU
+                              (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
                             have hctxMatch : Γres.ctx = (Γ₁.ctx.clearBorrowedUniq bs args).release.addUniqOwn x := by
                               by_cases hrd : retD = true
                               · simp [Γres, hru, hrd, DeepCtx.addDunOwn, hΓ₂ctx]
@@ -2252,7 +2272,8 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                             simp only [holdRoots] at hextH
                             exact ⟨bq, hcq, by omega, hleaf⟩
                           · have hruF : retU = false := Bool.eq_false_iff.mpr hru
-                            have hflat0 := pre₃.bindOwned hx hd' hbal_after hretNoPriv'
+                            have hflat0 := pre₃.bindOwned hx hd' hbal_after
+                              (fun l hl => hretNoPriv' l (pre₂.localPrivK_of_privPreserved pre₃ hpriv' hl))
                             have hctxMatch : Γres.ctx = (Γ₁.ctx.clearBorrowedUniq bs args).release.addOwn x 1 := by
                               simp [Γres, hruF, DeepCtx.addOwn, hΓ₂ctx]
                             exact buildState (by rw [hctxMatch]; exact hflat0) (fun h => absurd h hru)
@@ -2385,14 +2406,15 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                           | lit _ | erased => exact ihu _ _
                         | consume | read => exact ihu _ _
                   have hpEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by
-                    rw [hEq]
+                    rw [hEq, Ctx.pbrw_markDun]
                     have hbr : ∀ (c0 : Ctx) res, (bindResult c0 x res).pbrw = c0.pbrw := by
                       intro c0 res; cases res with | imm => rfl | fresh b => cases b <;> rfl | borrowed _ => rfl
                     rw [hbr]
-                    have hrel : (if (primSig F.ctors op args.length nc).release then
+                    have hrel : ((if (primSig F.ctors op args.length nc).release then
                         (markImm Γ₁ (primSig F.ctors op args.length nc).args args).release
-                      else markImm Γ₁ (primSig F.ctors op args.length nc).args args).pbrw = Γ₁.pbrw := by
-                      cases (primSig F.ctors op args.length nc).release <;> simp [hmiPbrw]
+                      else markImm Γ₁ (primSig F.ctors op args.length nc).args args).cutDunIf
+                        (primSig F.ctors op args.length nc).shareRead).pbrw = Γ₁.pbrw := by
+                      cases (primSig F.ctors op args.length nc).release <;> simp [Ctx.cutDunIf, hmiPbrw]
                     rw [hrel]; exact htcPbrw _ _ _ _ htc
                   rw [hpEq]; exact hy
               have hNoRcBind :

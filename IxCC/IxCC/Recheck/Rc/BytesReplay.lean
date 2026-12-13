@@ -160,9 +160,8 @@ private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : O
   let ownP ← RcReplay.ownProposal ownJson
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+  let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
   unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
@@ -397,9 +396,8 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let ownP ← RcReplay.ownProposal ownJson
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+  let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
   unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))

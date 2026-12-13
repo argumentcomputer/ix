@@ -93,7 +93,7 @@ theorem shape_take {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → 
         simp only [Option.getD_some] at this
         exact ⟨m - 1, by rw [show m - 1 + 1 = m by omega]⟩
     have hti : Γ.isImm x = false := by rw [h.imm]; exact hi
-    have htake : Γ.take x = .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1 } := by
+    have htake : Γ.take x = .ok { Γ with own := Γ.own.insert x n, uniq := Γ.uniq.erase x, total := Γ.total - 1, dun := Γ.dun.erase x } := by
       simp [Ctx.take, hti, hn]
     refine ⟨_, htake, rfl, ?_⟩
     obtain ⟨toks, htok⟩ := h.toks
@@ -152,6 +152,11 @@ theorem Shape.setCtor {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var �
 theorem Shape.setProj {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → Prop}
     (h : Shape Γ I t P) (x y : Var) (key : Key.CtorKey) (idx : Nat) :
     Shape (Γ.setProj x y key idx) I t P :=
+  ⟨h.imm, h.tokens, h.brw, h.pbrw, h.rset,
+    by obtain ⟨toks, ht⟩ := h.toks; exact ⟨toks, ht.same rfl rfl⟩, h.immZero, h.own⟩
+
+theorem Shape.markDun {Γ : Ctx} {I : Var → Bool} {t : Var → Nat} {P : Var → Prop}
+    (h : Shape Γ I t P) (x : Var) (d : Bool) : Shape (Γ.markDun x d) I t P :=
   ⟨h.imm, h.tokens, h.brw, h.pbrw, h.rset,
     by obtain ⟨toks, ht⟩ := h.toks; exact ⟨toks, ht.same rfl rfl⟩, h.immZero, h.own⟩
 
@@ -691,6 +696,10 @@ theorem Canon.setCtor (h : Canon Γ Δ live joins imm arities) (x : Var) (key : 
 theorem Canon.setProj (h : Canon Γ Δ live joins imm arities) (x y : Var) (key : Key.CtorKey) (idx : Nat) :
     Canon (Γ.setProj x y key idx) Δ live joins imm arities :=
   ⟨h.shape.setProj x y key idx, h.immSub, h.immIn, h.jctx, h.capIn, h.arity, h.nodup⟩
+
+theorem Canon.markDun (h : Canon Γ Δ live joins imm arities) (x : Var) (d : Bool) :
+    Canon (Γ.markDun x d) Δ live joins imm arities :=
+  ⟨h.shape.markDun x d, h.immSub, h.immIn, h.jctx, h.capIn, h.arity, h.nodup⟩
 
 end
 

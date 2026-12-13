@@ -1,12 +1,10 @@
 import IxCC.Own.Plain.Owned
 
-/-! # Auto-Dispatched Ownership Checking (O2 Deep Uniqueness Live Wiring)
+/-! # The plain-RC ownership gate
 
-Extends plain-RC ownership checking so array-free programs may pass either the shallow ownership
-checker (`checkOwned`) OR the deep-uniqueness ownership checker (`checkDeepOwned`) with
-deterministically inferred `(duns, jUniqsMap, jDunsMap)`, without altering the `ixcc/own-plain/3`
-certificate wire format or existing shallow `checkOwned` proofs. Array-using programs
-(`firHasArrPrim F = true`) behave identically to `checkOwned`. -/
+`checkOwnedAuto` and `checkContractOwnedAuto` are the ownership checker at the producer's
+signature triple (`checkOwnedJ` / `checkContractOwnedJ` at `ownSigs`). `inferDeepAuto` supplies
+the deep-uniqueness signatures the `@[no_rc]` and `@[in_place]` checkers run under. -/
 
 set_option autoImplicit false
 
@@ -38,79 +36,30 @@ def firHasArrPrim (F : Fir.Program) : Bool :=
     | some fd => codeHasArrPrim fd.body
     | none => false
 
-mutual
-private def seedJUniqAuto : Code → JUniq → JUniq
-  | .act _ k, acc | .bind _ _ k, acc | .reset _ _ _ _ _ k, acc
-  | .reuse _ _ _ _ _ k, acc | .dropSlot _ k, acc | .ensureUnique _ _ k, acc =>
-    seedJUniqAuto k acc
-  | .jp j ps _ _ body k, acc =>
-    let acc1 := acc.insert j (ps.map fun _ => true)
-    let acc2 := seedJUniqAuto body acc1
-    seedJUniqAuto k acc2
-  | .case _ alts dflt, acc =>
-    let acc1 := seedJUniqAutoAlts alts acc
-    seedJUniqAutoOpt dflt acc1
-  | .jmp .., acc | .ret .., acc | .tcall .., acc | .trap, acc => acc
-
-private def seedJUniqAutoAlts : List Alt → JUniq → JUniq
-  | [], acc => acc
-  | .mk _ body :: rest, acc => seedJUniqAutoAlts rest (seedJUniqAuto body acc)
-
-private def seedJUniqAutoOpt : Option Code → JUniq → JUniq
-  | none, acc => acc
-  | some c, acc => seedJUniqAuto c acc
-end
-
 /-- Deterministic deep-uniqueness + join-point mask inference from `(F, candidate, borrows, uniqs)`
-alone (zero certificate format change; always validated fail-closed by `checkDeepOwned`). -/
+alone (zero certificate format change; always validated fail-closed by `checkDeepOwned`):
+`ownSigsA`'s triple when the deep checker accepts it, otherwise `inferDun` over the seeded join
+masks (`seedJUniqMap`), whose join deep masks serve as the join `@[unique]` masks too. -/
 def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
     DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
-  let jUniqsMap : Src.NatMap JUniq := (List.range F.size).foldl (init := .leaf) fun acc f =>
-    match F.fun? f, candidate.get? f with
-    | some fd, some body =>
-      let Γ0 := Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
-      let ju := inferJUniq Γ0 body borrows uniqs F.ctors F.known
-      match ju with
-      | .leaf => acc
-      | _ => acc.insert f ju
-    | _, _ => acc
+  let jUniqsMap := inferJUniqMap F candidate borrows uniqs
   let (duns, jDunsMap) := inferDun F candidate borrows uniqs jUniqsMap
   if checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells then
     (duns, jUniqsMap, jDunsMap)
   else
-    let seedMap : Src.NatMap JUniq := (List.range F.size).foldl (init := .leaf) fun acc f =>
-      match candidate.get? f with
-      | some body =>
-        let ju := seedJUniqAuto body .leaf
-        match ju with
-        | .leaf => acc
-        | _ => acc.insert f ju
-      | none => acc
-    let (duns2, jDuns2) := inferDun F candidate borrows uniqs seedMap
+    let (duns2, jDuns2) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate)
     (duns2, jDuns2, jDuns2)
 
-/-- Unified ownership checker (O2 live wiring): accepts any map accepted by `checkOwned`, OR (on
-array-free programs in `programDomain F`) by `checkDeepOwned` under deterministically inferred
-deep-uniqueness signatures (`inferDeepAuto`), with zero certificate format changes and identical
-behavior on array-using programs (`firHasArrPrim F = true`). -/
+/-- The ownership gate: `checkOwnedJ` at the producer's triple `ownSigs`. -/
 def checkOwnedAuto (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Bool :=
-  if checkOwned F candidate borrows uniqs natCells then true
-  else if firHasArrPrim F then false
-  else
-    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
-    programDomain F &&
-      checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells
+  checkOwnedJ F candidate borrows uniqs natCells (ownSigs F candidate borrows uniqs natCells)
 
-/-- Contract-aware unified ownership checker: accepts any map accepted by `checkContractOwned`, OR
-(on array-free programs in `contractProgramDomain F`) by `checkDeepOwned` under `inferDeepAuto`. -/
+/-- The contract-aware ownership gate: `checkContractOwnedJ` at `ownSigs`. -/
 def checkContractOwnedAuto (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Bool :=
-  if checkContractOwned F candidate borrows uniqs natCells then true
-  else if firHasArrPrim F then false
-  else
-    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
-    checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells
+  checkContractOwnedJ F candidate borrows uniqs natCells
+    (ownSigs F candidate borrows uniqs natCells)
 
 end IxCC.Own.Plain

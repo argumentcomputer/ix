@@ -12,9 +12,9 @@ Proves:
 - `checkInPlace_sound`: whenever `checkInPlaceLir` accepts a function `f` over
   `reach` in `P`, then:
   1. `rcOwn? = some rcOwn` (fail-closed against immortal/zero-RC `none`),
-  2. every `g` transitively reachable from `f` (`LirReach P f g`) has
-     `funcHasInPlaceFallback rcOwn.forbiddenProcs P g = false` (zero dynamic
-     `isUnique` / COW fallback calls anywhere in `Reach(f)`),
+  2. every `g` transitively reachable from `f` (`LirReach P f g`) is a source function
+     (`g < rcOwn.layout.sourceCount`) or a runtime procedure
+     `Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace` admits,
   3. every reachable user function `g < cfgSize` belongs to `inPlaceFuns`, and
   4. every reachable function `g < rcOwn.fir.size` in `inPlaceFuns` erases to
      its `Fir` body, passes `checkInPlaceCode`, and satisfies `InPlaceCodeSafe`.
@@ -388,8 +388,8 @@ theorem checkInPlace_rejects_none_rcOwn {cfgSize : Nat} {inPlaceFuns : Src.NatSe
 /-- **`@[in_place]` Soundness (`checkInPlace_sound`)**: whenever `checkInPlaceLir`
 accepts function `f` over `reach` in `P`, then:
 1. A plain-RC ownership witness `rcOwn` is present (`rcOwn? = some rcOwn`);
-2. Every `g` transitively reachable from `f` (`LirReach P f g`) has zero dynamic
-   `isUnique`/COW fallback calls (`funcHasInPlaceFallback rcOwn.forbiddenProcs P g = false`);
+2. Every `g` transitively reachable from `f` (`LirReach P f g`) is a source function or a
+   runtime procedure `Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace` admits;
 3. Every reachable user function `g < cfgSize` belongs to `inPlaceFuns`;
 4. The program passes `checkDeepOwnedHonoured` under `inferDeepAuto`, and every
    function `g < rcOwn.fir.size` in `inPlaceFuns` (in particular every reachable
@@ -400,7 +400,8 @@ theorem checkInPlace_sound {cfgSize : Nat} {rcOwn? : Option InPlaceOwnCtx}
     (h : checkInPlaceLir cfgSize rcOwn? inPlaceFuns P f reach = .ok ()) :
     ∃ rcOwn : InPlaceOwnCtx,
       rcOwn? = some rcOwn ∧
-      (∀ g, LirReach P f g → funcHasInPlaceFallback rcOwn.forbiddenProcs P g = false) ∧
+      (∀ g, LirReach P f g → g < rcOwn.layout.sourceCount ∨
+        g ∈ Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace) ∧
       (∀ g, LirReach P f g → g < cfgSize → inPlaceFuns.contains g = true) ∧
       (let (duns, jUniqsMap, jDunsMap) :=
         inferDeepAuto rcOwn.fir rcOwn.own.bodies rcOwn.own.borrows rcOwn.own.uniqs
@@ -426,7 +427,8 @@ theorem checkInPlace_sound {cfgSize : Nat} {rcOwn? : Option InPlaceOwnCtx}
     simp only [bind, Except.bind] at h
     by_cases hcl : checkLirReachClosed P f reach
     · simp only [hcl, ↓reduceIte] at h
-      cases hfb : reach.find? (funcHasInPlaceFallback rcOwn.forbiddenProcs P) with
+      cases hfb : Cfg.Rc.RawGate.firstRefused rcOwn.layout.sourceCount
+          (Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace) reach with
       | some bad => simp [hfb, throw, throwThe, MonadExceptOf.throw] at h
       | none =>
         simp only [hfb] at h
@@ -445,11 +447,7 @@ theorem checkInPlace_sound {cfgSize : Nat} {rcOwn? : Option InPlaceOwnCtx}
             · simp only [hdeep, ↓reduceIte] at h
               refine ⟨rcOwn, rfl, ?_, ?_, ?_⟩
               · intro g hrg
-                have hmem := lirReach_mem_of_closed hcl hrg
-                have hne := List.find?_eq_none.mp hfb g hmem
-                cases hval : funcHasInPlaceFallback rcOwn.forbiddenProcs P g with
-                | false => rfl
-                | true => exact False.elim (hne hval)
+                exact Cfg.Rc.RawGate.firstRefused_eq_none hfb g (lirReach_mem_of_closed hcl hrg)
               · intro g hrg hlt
                 have hmem := lirReach_mem_of_closed hcl hrg
                 have hne := List.find?_eq_none.mp hmk g hmem
@@ -466,19 +464,5 @@ theorem checkInPlace_sound {cfgSize : Nat} {rcOwn? : Option InPlaceOwnCtx}
                 exact checkInPlaceFun_spec (checkInPlaceFuns_mem h g hmem hcont)
             · simp [hdeep, throw, throwThe, MonadExceptOf.throw] at h
     · simp [hcl, throw, throwThe, MonadExceptOf.throw] at h
-
-/-- On the array-RC route, `inPlaceForbiddenProcs layout true` includes the array-route
-dynamic reuse runtime procedures (`arrIsUniqueProc`, `arrResetWrapper`, `arrReuseWrapper`)
-located at `arrReuseBase layout`. -/
-theorem inPlaceForbiddenProcs_arr_contains_arrReuse (layout : Cfg.Rc.Native.Layout) :
-    Cfg.Rc.ArrayNative.arrIsUniqueProc layout ∈ inPlaceForbiddenProcs layout true ∧
-    (∀ i < layout.ctors.length,
-      Cfg.Rc.ArrayNative.arrResetWrapper layout i ∈ inPlaceForbiddenProcs layout true ∧
-      Cfg.Rc.ArrayNative.arrReuseWrapper layout i ∈ inPlaceForbiddenProcs layout true) := by
-  unfold inPlaceForbiddenProcs
-  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.mem_append, List.mem_cons,
-    List.mem_flatMap, List.mem_range, List.not_mem_nil, or_false]
-  refine ⟨Or.inr (Or.inl trivial), fun i hi =>
-    ⟨Or.inr (Or.inr ⟨i, hi, Or.inl rfl⟩), Or.inr (Or.inr ⟨i, hi, Or.inr rfl⟩)⟩⟩
 
 end IxCC.Own.Plain.InPlace

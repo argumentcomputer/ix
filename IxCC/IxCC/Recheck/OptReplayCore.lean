@@ -940,9 +940,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     { stage := .cert, code := "own.plain", message }
   (Own.Plain.writtenHonouredE front.enrichedFir admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .cert, code := "assert.contract.written", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+  let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
   unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
@@ -958,11 +957,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     Lir.Gc.remapReps gcMap (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv0 : Xv.Xl.Env :=
-    if Cfg.Rc.Public.usesArrLowering front.fir admittedOwn.bodies admittedOwn.borrows
-        admittedOwn.uniqs then
-      { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
-    else { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
+  let rcEnv0 : Xv.Xl.Env := { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
   let rcEnv := remapXlEnv gcMap rcEnv0
   let (xv, _) ← (Xv.Select.runFor cfg.isa compactLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>

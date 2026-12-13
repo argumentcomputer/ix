@@ -4,17 +4,27 @@ import IxCC.Recheck.Rc.Proof.Parts
 import IxCC.Recheck.Rc.Proof.SourceSound
 import IxCC.Recheck.Proof.Back
 import IxCC.Rt.Proof.Roots
-import IxCC.Cfg.Rc.Proof.Deep.Auto
-import IxCC.Cfg.Rc.Proof.Deep.ControlSteps
+import IxCC.Cfg.Rc.Proof.Auto
+import IxCC.Cfg.Rc.Proof.Physical.NumericInputs
 import IxCC.Cfg.Rc.Proof.Native.Public
-import IxCC.Cfg.Rc.Proof.Native.Consume
-import IxCC.Cfg.Rc.Proof.Prune
-import IxCC.Cfg.Rc.Proof.InlineWrappers
-import IxCC.Cfg.Rc.Proof.FastDec
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
-import IxCC.Cfg.Rc.Proof.Physical.EntryEval
-import IxCC.Cfg.Rc.Proof.Physical.EntryResult
-import IxCC.Cfg.Rc.Proof.Native.PhysicalSimulation
+import IxCC.Cfg.Rc.Proof.Inline
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.DynamicTag
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarRaw
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarSwitch
+import IxCC.Cfg.Rc.Proof.Physical.CaseLayout
+import IxCC.Cfg.Rc.Proof.Physical.NativeMarkers
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Cfg.Rc.Proof.Physical.PrefixHeap
+import IxCC.Cfg.Rc.Proof.Physical.PublicEval
+import IxCC.Cfg.Rc.Proof.Physical.ReservedHeader
+import IxCC.Cfg.Rc.Proof.Physical.ReuseWrappers
+import IxCC.Cfg.Rc.Proof.Physical.TailResult
+import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
+import IxCC.Rt.Rc.Gen.Proof.ReserveBump
+import IxCC.Rt.Rc.Gen.Proof.ReserveFree
+import IxCC.Rt.Rc.Proof.NoNatCell
 
 /-! Root entries of a plain-RC artifact: the loaded Lir program's and the linked object's. -/
 set_option autoImplicit false

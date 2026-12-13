@@ -461,13 +461,9 @@ private theorem unified_init_ready_extent {config : Rt.Config} {F : Fir.Program}
         context base base limit [] (fun _ => []) ∧
       limit.toNat - base.toNat ≤ size.toNat := by
   unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  split at accepted
-  · exact IxCC.Rt.Rc.Procs.Init.cxInit_ready_extent
-      (q := { lowered.runtime.program with main := lowered.runtime.init })
-      (arr_accepted_init accepted) rfl region readable
-  · exact IxCC.Rt.Rc.Procs.Init.cxInit_ready_extent
-      (q := { lowered.runtime.program with main := lowered.runtime.init })
-      (Cfg.Rc.Public.Spec.accepted_init_auto accepted) rfl region readable
+  exact IxCC.Rt.Rc.Procs.Init.cxInit_ready_extent
+    (q := { lowered.runtime.program with main := lowered.runtime.init })
+    (arr_accepted_init accepted) rfl region readable
 
 private theorem unified_init_func {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
@@ -476,9 +472,7 @@ private theorem unified_init_func {config : Rt.Config} {F : Fir.Program}
     ∃ initF, lowered.runtime.program.funcs[lowered.runtime.init]? = some initF ∧
       initF.conv = .sysvExport Rt.Procs.initSymbol ∧ initF.params.length = 2 := by
   unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  split at accepted
-  · exact ⟨_, arr_accepted_init accepted, rfl, rfl⟩
-  · exact ⟨_, Cfg.Rc.Public.Spec.accepted_init_auto accepted, rfl, rfl⟩
+  exact ⟨_, arr_accepted_init accepted, rfl, rfl⟩
 
 /-- Unpack `cx_init` and `entryFn` in `xl` for a `wrapBytesProgram` program (used by both
 plain-RC and plain-RC `--opt`). -/
@@ -512,16 +506,14 @@ private theorem wrapBytes_init_entry_funcs {cfg : Config} {P : Src.Program} {c :
     split <;> rfl
   have hDropLt : f.drop < f.lowered.program.funcs.size := by
     unfold Cfg.Rc.Public.lowerUnifiedAuto at hlow
-    split at hlow
-    · obtain ⟨original, _, hEq, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts hlow
-      have hdrop := Cfg.Rc.Public.Spec.assemble_drop original (Cfg.Rc.Native.Spec.layoutOf f.cfg)
-      have hEq1 : f.lowered = (Cfg.Rc.Public.Spec.assemble original (Cfg.Rc.Native.Spec.layoutOf f.cfg)).runtime :=
-        congrArg Cfg.Rc.Public.Lowered.runtime hEq
-      have hEq2 : f.drop = (Cfg.Rc.Public.Spec.assemble original (Cfg.Rc.Native.Spec.layoutOf f.cfg)).drop :=
-        congrArg Cfg.Rc.Public.Lowered.drop hEq
-      rw [hEq1, hEq2]
-      exact (Array.getElem?_eq_some_iff.mp hdrop).1
-    · exact (Array.getElem?_eq_some_iff.mp (Cfg.Rc.Public.Spec.accepted_drop_auto hlow)).1
+    obtain ⟨original, _, hEq, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts hlow
+    have hdrop := Cfg.Rc.Public.Spec.assemble_drop original (Cfg.Rc.Native.Spec.layoutOf f.cfg)
+    have hEq1 : f.lowered = (Cfg.Rc.Public.Spec.assemble original (Cfg.Rc.Native.Spec.layoutOf f.cfg)).runtime :=
+      congrArg Cfg.Rc.Public.Lowered.runtime hEq
+    have hEq2 : f.drop = (Cfg.Rc.Public.Spec.assemble original (Cfg.Rc.Native.Spec.layoutOf f.cfg)).drop :=
+      congrArg Cfg.Rc.Public.Lowered.drop hEq
+    rw [hEq1, hEq2]
+    exact (Array.getElem?_eq_some_iff.mp hdrop).1
   obtain ⟨_, _, _, _, hInitNeDrop⟩ := unified_public_init hlow
   exact ⟨⟨initF, hInitP', hinitC, hinitP⟩,
     ⟨_, hEntryF, hEntryConv, hEntryParams⟩,

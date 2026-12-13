@@ -1,28 +1,25 @@
 import IxCC.Own.Plain.Proof.InPlace
 import IxCC.Recheck.Proof.UnboxedCheck
 import IxCC.Recheck.DefAsserts
+import IxCC.Cfg.Rc.ArrayPublic
+import IxCC.Own.Plain.Live
 
 /-!
-# Wave-4 Performance Contract Tests (`@[in_place]` & `@[unboxed]`)
+# Wave-4 Performance Contract Tests (`@[in_place]`, `@[unboxed]`, and the raw gate)
 
 Verifies:
 1. Standard-axiom fences (`#guard_msgs in #print axioms`) on
    `checkInPlace_sound`, `checkInPlaceCode_safe`, `checkInPlace_rejects_none_rcOwn`,
-   `inPlaceForbiddenProcs_arr_contains_arrReuse`,
-   `checkUnboxed_sound`, `funUnboxedFir_spec`,
-   `funcHasBoxedOrTaggedFallback_false_spec`,
-   `scalarPrimUnboxed_rejects_tagged_prims`, and
-   `boxedOrTaggedProcs_arr_contains_arrReuse`.
+   `checkUnboxed_sound`, `funUnboxedFir_spec`, `funcHasNatOverflow_false_spec` and
+   `scalarPrimUnboxed_rejects_tagged_prims`.
 2. Positive and fail-closed negative `#guard` suites for `@[in_place]`:
    - accepts static unique `reset`/`reuse` (`uniq = true`) and `isUniq` array
      `set`/`push`/`pop`/`copySlice` + 0-arity `ctor`,
    - rejects dynamic `reset`/`reuse` (`uniq = false`), `ensureUnique`,
      non-unique array `set`, allocating array constructors (`replicate`,
      `extract`, `ofList`, `toList`, `append`), fresh non-0-arity `ctor` alloc,
-     non-`@[in_place]` callee, LIR dynamic fallback call (`isUniqueProc` /
-     `ensureUniqId` / dynamic `resetWrapper`), array-route `arrReuseBase`
-     dynamic procs (`arrIsUniqueProc`/`arrResetWrapper`/`arrReuseWrapper`),
-     and immortal `rcOwn? = none`.
+     non-`@[in_place]` callee, a raw-program call to `isUnique` (refused by name), and
+     immortal `rcOwn? = none`.
 3. Positive and fail-closed negative `#guard` suites for `@[unboxed]`:
    - `shapeUnboxed` admits `.irr`/`.word`/bounded `.natLt`/`.enum`/packed `.arr`
      and rejects `.nat`/over-64-bit `.natLt`/`.data`/`.fn`/`.inter`/`.any`/boxed `.arr`,
@@ -32,13 +29,14 @@ Verifies:
    - accepts raw `.w64` / `.w32` / bounded `natLt` loop + packed array fixture
      passing real `arrLayoutOk` + `funUnboxedFir` + `checkUnboxed`,
    - rejects unbounded `.nat`, boxed `.arr`, `tagged ↔ raw` boundary coercion,
-     `.fail .natOverflow`, boxed ctor allocator / boxed array op /
-     `arrReuseUWrapper` LIR calls, and missing `arrLayout? = none` or `rcOwn? = none`.
-4. `DefAsserts.arrayRcProcIds` & `DefAsserts.dynRcProcIds` coverage of array-route
-   constructor reuse procedures at `Cfg.Rc.ArrayNative.arrReuseBase`.
+     `.fail .natOverflow`, raw-program calls to the boxed array allocator and to
+     `arrReuseUWrapper`, and missing `arrLayout? = none` or `rcOwn? = none`.
+4. The admitted ids of the raw gate (`Cfg.Rc.RawGate.allow`) on the constructor reuse procedures
+   at `Cfg.Rc.ArrayNative.arrReuseBase`.
+5. The array-free `Pair` swap: refused by `@[no_rc]` and `@[no_alloc]` on its raw program, by
+   name, when the caller reads the pair again; accepted by `@[no_rc]` when the pair is unique.
 -/
 
-set_option autoImplicit false
 
 namespace IxCCTests.Recheck.PerfContractTests
 
@@ -61,10 +59,6 @@ open IxCC.Recheck.UnboxedCheck
 #guard_msgs in
 #print axioms IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn
 
-/-- info: 'IxCC.Own.Plain.InPlace.inPlaceForbiddenProcs_arr_contains_arrReuse' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms IxCC.Own.Plain.InPlace.inPlaceForbiddenProcs_arr_contains_arrReuse
-
 /-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.checkUnboxed_sound
@@ -73,17 +67,13 @@ open IxCC.Recheck.UnboxedCheck
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec
 
-/-- info: 'IxCC.Recheck.UnboxedCheck.funcHasBoxedOrTaggedFallback_false_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.UnboxedCheck.funcHasNatOverflow_false_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms IxCC.Recheck.UnboxedCheck.funcHasBoxedOrTaggedFallback_false_spec
+#print axioms IxCC.Recheck.UnboxedCheck.funcHasNatOverflow_false_spec
 
 /-- info: 'IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims
-
-/-- info: 'IxCC.Recheck.UnboxedCheck.boxedOrTaggedProcs_arr_contains_arrReuse' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms IxCC.Recheck.UnboxedCheck.boxedOrTaggedProcs_arr_contains_arrReuse
 
 /-! ## 2. `@[in_place]` positive & fail-closed negative controls -/
 
@@ -247,29 +237,40 @@ private def ipOwnProg : Own.Plain.Program :=
     borrows := Src.NatMap.insert .leaf 0 [false]
     uniqs := Src.NatMap.insert .leaf 0 ([true], true) }
 
-private def ipCleanLir : Lir.Program :=
-  { funcs := #[
-      { name := "f0", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] },
-      { name := "rt_is_unique", params := [0], results := 1, blocks := #[{ term := .ret [.imm 1] }] }
-    ]
-    main := 0 }
+/-- Whether `t` occurs in `s`. -/
+private def hasSub (s t : String) : Bool := (s.splitOn t).length > 1
 
-private def ipBadFallbackLir : Lir.Program :=
-  { funcs := #[
-      { name := "f0", params := [0], results := 1,
-        blocks := #[{ body := #[.call [1] 1 [.v 0]], term := .ret [.v 1] }] },
-      { name := "rt_is_unique", params := [0], results := 1, blocks := #[{ term := .ret [.imm 1] }] }
-    ]
-    main := 0 }
+private def stubFn : Lir.Func :=
+  { name := "stub", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
+
+/-- A program whose function 0 calls `g`; every other function is a stub. -/
+private def callerOf (g : Lir.FunId) : Lir.Program :=
+  let f0 : Lir.Func :=
+    { name := "f0", params := [0, 1, 2], results := 1,
+      blocks := #[{ body := #[.call [3] g [.v 0]], term := .ret [.v 3] }] }
+  { funcs := (Array.replicate (g + 1) stubFn).set! 0 f0, main := 0 }
+
+private def ipLayout : Cfg.Rc.Native.Layout := { sourceCount := 1, ctors := [] }
+
+private def ipCleanLir : Lir.Program := { funcs := #[stubFn], main := 0 }
+
+private def ipIsUnique : Lir.FunId := Cfg.Rc.ArrayNative.arrIsUniqueProc ipLayout
 
 private def ipOwnCtx : InPlaceOwnCtx :=
-  { fir := ipFirProg, own := ipOwnProg, forbiddenProcs := [1] }
+  { fir := ipFirProg, own := ipOwnProg, layout := ipLayout }
 
 -- Full `checkInPlaceLir` accepts clean static-unique reuse program
 #guard (checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 ipCleanLir 0 [0]).isOk == true
 
--- Full `checkInPlaceLir` rejects LIR call to forbidden `isUniqueProc` (id 1)
-#guard (checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 ipBadFallbackLir 0 [0, 1]).isOk == false
+-- Full `checkInPlaceLir` accepts a call to a count procedure (`incWrapper`)
+#guard (checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 (callerOf ipLayout.incWrapper) 0
+  [0, ipLayout.incWrapper]).isOk == true
+
+-- Full `checkInPlaceLir` refuses a raw-program call to `isUnique`, by id and role
+#guard match checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 (callerOf ipIsUnique) 0
+    [0, ipIsUnique] with
+  | .error m => hasSub m s!"function {ipIsUnique} (the uniqueness test (isUnique))"
+  | .ok () => false
 
 -- Full `checkInPlaceLir` fails closed on immortal/zero-RC route (`rcOwn? = none`)
 #guard (checkInPlaceLir 1 none inPlaceSet0 ipCleanLir 0 [0]).isOk == false
@@ -343,21 +344,15 @@ private def ubArrLayout : Cfg.Rc.Raw.ArrLayout :=
 
 private def ubRcOwn : InPlaceOwnCtx :=
   { fir := ubFirProg
-    own := { source := ubFirProg, bodies := .leaf } }
+    own := { source := ubFirProg, bodies := .leaf }
+    layout := ipLayout }
 
-private def ubCleanLir : Lir.Program :=
-  { funcs := #[
-      { name := "f0", params := [0, 1, 2], results := 1,
-        blocks := #[{ body := #[.assign 3 (.bin .add .w64 (.v 1) (.v 2))], term := .ret [.v 3] }] },
-      { name := "rt_boxed_alloc", params := [0], results := 1,
-        blocks := #[{ term := .ret [.imm 0] }] }
-    ]
-    main := 0 }
+private def ubCleanLir : Lir.Program := { funcs := #[stubFn], main := 0 }
 
 -- Verified `arrLayoutOk`, `funUnboxedFir`, and full `checkUnboxed` PASS!
 #guard Cfg.Rc.Raw.arrLayoutOk ubFirProg ubArrLayout == true
 #guard funUnboxedFir ubFirProg ubArrLayout 0 == true
-#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == true
+#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) ubCleanLir 0 [0]).isOk == true
 
 -- (UB-3) Negative: unbounded `.nat` return/var rejected by `funUnboxedFir`
 private def ubBadNatLayout : Cfg.Rc.Raw.ArrLayout :=
@@ -366,7 +361,7 @@ private def ubBadNatLayout : Cfg.Rc.Raw.ArrLayout :=
     rets := .leaf }
 
 #guard funUnboxedFir ubFirProg ubBadNatLayout 0 == false
-#guard (checkUnboxed 1 (some ubBadNatLayout) (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
+#guard (checkUnboxed 1 (some ubBadNatLayout) (some ubRcOwn) ubCleanLir 0 [0]).isOk == false
 
 -- (UB-4) Negative: boxed `.arr .nat none` rejected by `funUnboxedFir`
 private def ubBoxedArrShapes : Fir.Shape.FunShapes :=
@@ -404,25 +399,20 @@ private def ubOvfLir : Lir.Program :=
     ]
     main := 0 }
 
-#guard funcHasBoxedOrTaggedFallback [1] ubOvfLir 0 == true
-#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubOvfLir 0 [0]).isOk == false
+#guard funcHasNatOverflow ubOvfLir 0 == true
+#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) ubOvfLir 0 [0]).isOk == false
 
--- (UB-7) Negative: call to boxed ctor/array allocator (id 1) in LIR rejected
-private def ubBoxedCallLir : Lir.Program :=
-  { funcs := #[
-      { name := "f0", params := [0, 1, 2], results := 1,
-        blocks := #[{ body := #[.call [3] 1 [.v 0]], term := .ret [.v 3] }] },
-      { name := "rt_boxed_alloc", params := [0], results := 1,
-        blocks := #[{ term := .ret [.imm 0] }] }
-    ]
-    main := 0 }
+-- (UB-7) Negative: a raw-program call to the boxed array allocator is refused by id and role
+private def ubBoxedAlloc : Lir.FunId := Cfg.Rc.ArrayNative.arrBase ipLayout + 2
 
-#guard funcHasBoxedOrTaggedFallback [1] ubBoxedCallLir 0 == true
-#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) [1] ubBoxedCallLir 0 [0, 1]).isOk == false
+#guard match checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) (callerOf ubBoxedAlloc) 0
+    [0, ubBoxedAlloc] with
+  | .error m => hasSub m s!"function {ubBoxedAlloc} (the boxed array allocator)"
+  | .ok () => false
 
 -- (UB-8) Negative: missing `arrLayout? = none` or `rcOwn? = none` fails closed
-#guard (checkUnboxed 1 none (some ubRcOwn) [1] ubCleanLir 0 [0]).isOk == false
-#guard (checkUnboxed 1 (some ubArrLayout) none [1] ubCleanLir 0 [0]).isOk == false
+#guard (checkUnboxed 1 none (some ubRcOwn) ubCleanLir 0 [0]).isOk == false
+#guard (checkUnboxed 1 (some ubArrLayout) none ubCleanLir 0 [0]).isOk == false
 
 -- (UB-9) Regression: `scalarPrimUnboxed` rejects tagged-only Nat prims (`natGcd`, `natPow`, `natShl`),
 -- unsupported `.word` comparison ops, and tagged destinations for raw Nat/word prims
@@ -470,66 +460,123 @@ private def ubNatPowProg : Fir.Program :=
 #guard funUnboxedFir ubNatGcdProg ubArrLayout 0 == false
 #guard funUnboxedFir ubNatPowProg ubArrLayout 0 == false
 
-/-! ## 4. Array-route `arrReuseBase` runtime procedure coverage (`InPlace`, `UnboxedCheck`, `DefAsserts`) -/
+/-! ## 4. The raw gate's admitted ids on the constructor reuse procedures (`arrReuseBase`) -/
 
 private def testReuseLayout : Cfg.Rc.Native.Layout :=
   { sourceCount := 1, ctors := [pairLamInfo, unitLamInfo] }
 
--- `boxedOrTaggedProcs` on the array route bans all 5 constructor reuse procs (`arrReuseBase`)
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
-#guard (boxedOrTaggedProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
+private def allowOf (a : Cfg.Rc.RawGate.Annot) : List Lir.FunId :=
+  Cfg.Rc.RawGate.allow testReuseLayout {} a
 
--- Direct `checkUnboxed` negative control: calling `arrReuseUWrapper` in LIR is rejected
+private def reuseIds : List Lir.FunId :=
+  [ Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout,
+    Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0,
+    Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0,
+    Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0,
+    Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0 ]
+
+-- `@[unboxed]`, `@[no_rc]` and `@[no_alloc]` admit none of the constructor reuse procedures
+#guard reuseIds.all fun g => !(allowOf .unboxed).contains g
+#guard reuseIds.all fun g => !(allowOf .noRc).contains g
+#guard reuseIds.all fun g => !(allowOf .noAlloc).contains g
+
+-- `@[in_place]` admits the static reset/reuse wrappers and the size classes, not the dynamic ones
+#guard (reuseIds.map (allowOf .inPlace).contains) == [false, false, true, false, true]
+#guard (allowOf .inPlace).contains (Cfg.Rc.ArrayNative.opsFns testReuseLayout).classFor
+
+-- The semantic `@[no_rc]` route admits the static reset/reuse wrappers only
+#guard (reuseIds.map (Cfg.Rc.RawGate.allowStaticRelease testReuseLayout {}).contains) ==
+  [false, false, true, false, true]
+
+-- Direct `checkUnboxed` negative control: a raw-program call to `arrReuseUWrapper` is refused
 private def ubArrReuseUId : Lir.FunId := Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0
 
-private def ubArrReuseCallLir : Lir.Program :=
-  let stub : Lir.Func :=
-    { name := "stub", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
-  let funcs := Array.replicate (ubArrReuseUId + 1) stub
-  let f0 : Lir.Func :=
-    { name := "f0", params := [0, 1, 2], results := 1,
-      blocks := #[{ body := #[.call [3] ubArrReuseUId [.v 0]], term := .ret [.v 3] }] }
-  { funcs := funcs.set! 0 f0, main := 0 }
+#guard (checkUnboxed 1 (some ubArrLayout) (some { ubRcOwn with layout := testReuseLayout })
+  (callerOf ubArrReuseUId) 0 [0, ubArrReuseUId]).isOk == false
 
-#guard funcHasBoxedOrTaggedFallback (boxedOrTaggedProcs testReuseLayout true)
-  ubArrReuseCallLir 0 == true
-#guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn)
-  (boxedOrTaggedProcs testReuseLayout true) ubArrReuseCallLir 0 [0, ubArrReuseUId]).isOk == false
+/-! ## 5. The array-free `Pair` swap on its raw program
 
--- `inPlaceForbiddenProcs` on the array route bans dynamic `arrIsUniqueProc`/`arrResetWrapper`/`arrReuseWrapper`
--- without falsely flagging `ops.classFor` (`testReuseLayout.isUniqueProc`) or static `arrResetU`/`arrReuseU`
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == false
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == false
-#guard (inPlaceForbiddenProcs testReuseLayout true).contains
-  (Cfg.Rc.ArrayNative.opsFns testReuseLayout).classFor == false
+Every plain-RC program is lowered by `ArrayPublic.lower`, so an array-free program's raw program
+has the runtime layout of an array program. `swapPair` takes a shared `Pair` (the caller reads it
+again), so its raw program counts the fields and allocates a fresh cell: `@[no_rc]` and
+`@[no_alloc]` refuse it, naming the procedure. When the caller hands the pair over
+(`swapMainUnique`), `swapPair` reuses the cell in place and `@[no_rc]` accepts it. -/
 
--- `DefAsserts.arrayRcProcIds` includes `arrReuseProcs` in `rcProcs` and `arrReuse(U)Wrapper` in `allocProcs`
-private def testArrRcPair : List Lir.FunId × List Lir.FunId :=
-  Recheck.DefAsserts.arrayRcProcIds testReuseLayout testReuseLayout.decProc
+private def afFalse : Key.CtorKey := .src 1990
+private def afTrue : Key.CtorKey := .src 1991
+private def afPair : Key.CtorKey := .src 1992
+private def afPairInfo : Fir.CtorInfo :=
+  { key := afPair, tag := 0, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
 
-#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == true
-#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrResetWrapper testReuseLayout 0) == true
-#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrResetUWrapper testReuseLayout 0) == true
-#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
-#guard testArrRcPair.1.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
-#guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrReuseWrapper testReuseLayout 0) == true
-#guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper testReuseLayout 0) == true
-#guard testArrRcPair.2.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc testReuseLayout) == false
+private def swapPair : Fir.Fun :=
+  { key := .const 1200 [], params := [(0, .tobj)], vars := 4, joins := 0
+    body := .case 0 [.mk afPair (.bind 1 (.proj 0 afPair 0) <| .bind 2 (.proj 0 afPair 1) <|
+      .bind 3 (.ctor afPairInfo [.var 2, .var 1]) (.ret (.var 3)))] none }
+
+private def swapMain : Fir.Fun :=
+  { key := .const 1201 [], params := [(0, .tobj)], vars := 8, joins := 0
+    body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+      .bind 2 (.ctor afPairInfo [.var 0, .var 1]) <| .bind 3 (.call 0 [.var 2]) <|
+      .bind 4 (.proj 3 afPair 0) <| .bind 5 (.proj 2 afPair 0) <|
+      .bind 6 (.prim .natAdd [.var 4, .var 5]) (.ret (.var 6)) }
+
+private def swapProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [swapPair, swapMain], size := 2, exports := [1]
+    ctors := [{ key := afFalse, tag := 0, arity := 0 }, { key := afTrue, tag := 1, arity := 0 },
+              { key := afPair, tag := 0, arity := 2 }]
+    known := { boolFalse := some afFalse, boolTrue := some afTrue } }
+
+private def swapMainUnique : Fir.Fun :=
+  { key := .const 1201 [], params := [(0, .tobj)], vars := 5, joins := 0
+    body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+      .bind 2 (.ctor afPairInfo [.var 0, .var 1]) <| .bind 3 (.call 0 [.var 2]) <|
+      .bind 4 (.proj 3 afPair 0) (.ret (.var 4)) }
+
+private def swapProgUnique : Fir.Program :=
+  { swapProg with funs := Src.NatMap.ofDense [swapPair, swapMainUnique] }
+
+/-- The `@[no_rc]` context of `F` on its raw program, with the raw program. -/
+private def swapCtx (F : Fir.Program) :
+    Option (Recheck.DefAsserts.CheckCtx × Recheck.DefAsserts.RawProg) := do
+  let (bodies, borrows, uniqs) := Live.liveMapFull F
+  let P ← Cfg.Rc.generate F bodies
+  guard (Cfg.Rc.checkScopedProgram F bodies P borrows uniqs)
+  let l ← (Cfg.Rc.ArrayPublic.lower {} F bodies P borrows uniqs).toOption
+  let I : Recheck.DefAsserts.RawInput :=
+    { fir := F, bodies, cfg := P, borrows, uniqs, roots := l.runtime.roots }
+  let R ← I.lower.toOption
+  let ctx : Recheck.DefAsserts.CheckCtx :=
+    { cfg := P.base, lir := l.runtime.program, frames := [], rawProg := some fun _ => I.lower
+      rcOwn := some { fir := F, own := { source := F, bodies, borrows, uniqs } } }
+  pure (ctx, R)
+
+#guard swapProg.hasArrPrim == false
+#guard (swapCtx swapProg).isSome
+#guard (swapCtx swapProgUnique).isSome
+
+-- `@[no_rc]` refuses the shared swap: the raw gate names the count procedure it reaches, and the
+-- semantic route refuses it too.
+#guard match swapCtx swapProg with
+  | some (ctx, R) =>
+    match Recheck.DefAsserts.checkNoRcAssert ctx 0 (Src.NatSet.insert .leaf 0) (some R) [] with
+    | .error e => e.code == "assert.no_rc" && hasSub e.message "@[no_rc] refused" &&
+        hasSub e.message "(the count increment"
+    | .ok () => false
+  | none => false
+
+-- `@[no_alloc]` refuses the shared swap, naming a count or allocation procedure.
+#guard match swapCtx swapProg with
+  | some (ctx, R) =>
+    match Recheck.DefAsserts.checkNoAllocAssert ctx 0 (some R) [] with
+    | .error e => e.code == "assert.no_alloc" && hasSub e.message "@[no_alloc] refused" &&
+        (hasSub e.message "(the count increment" || hasSub e.message "(the allocat")
+    | .ok () => false
+  | none => false
+
+-- `@[no_rc]` accepts the unique swap.
+#guard match swapCtx swapProgUnique with
+  | some (ctx, R) =>
+    (Recheck.DefAsserts.checkNoRcAssert ctx 0 (Src.NatSet.insert .leaf 0) (some R) []).isOk
+  | none => false
 
 end IxCCTests.Recheck.PerfContractTests

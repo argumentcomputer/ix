@@ -13,7 +13,7 @@ route (`ArrayNative.consume` with `allowReuse := true`):
 * `arr_physical_reset`: lowers `.reset s x ctor fields uniq k` through `arrResetUWrapper` /
   `arrResetWrapper` (unique in-place shell + dead-field `Gen.decArr` loop, shared live-field
   `Procs.inc` loop + `Gen.decArr`, or immediate fast path), preserving `ArrShapeState`,
-  `ArrKindsPreserved`, `UOk` (via `ProjNotUniq`), and `LiveBack`. -/
+  `ArrKindsPreserved`, `UOk` (via `ProjNotIn`), and `LiveBack`. -/
 
 set_option autoImplicit false
 
@@ -65,8 +65,8 @@ theorem arrRawTablesOf_reuse_abi (F : Fir.Program) (P : Program) (pairs : List (
 
 private theorem arr_reset_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo}
-    {fields : List (Option Fir.Var)} {uniq : Bool} {Γ' : Ctx}
-    (h : Γ.reset ctors s x ctor fields uniq K = .ok Γ') :
+    {fields : List (Option Fir.Var)} {uniq : Bool} {xIsDun : Bool} {Γ' : Ctx}
+    (h : Γ.reset ctors s x ctor fields uniq K xIsDun = .ok Γ') :
     Fir.CtorInfo.ofKey ctors ctor.key = some ctor ∧
     K.natZero ≠ some ctor.key ∧ K.natSucc ≠ some ctor.key ∧
     (∃ cls, Ctx.validReuseCtor ctor = some cls ∧
@@ -76,7 +76,7 @@ private theorem arr_reset_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
       Γ.isImm x = false ∧
       (uniq = true → Γ.isUniq x = true) ∧
       ∃ Γ₁ Γ₂, Γ.take x = .ok Γ₁ ∧
-        Ctx.promoteResetFields Γ x ctor.key 0 fields Γ₁ = .ok Γ₂ ∧
+        Ctx.promoteResetFields Γ x ctor.key xIsDun 0 fields Γ₁ = .ok Γ₂ ∧
         Γ' = { Γ₂.release with rset := Γ₂.rset.insert s (cls, uniq) }) := by
   unfold Ctx.reset at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
@@ -122,7 +122,7 @@ private theorem arr_reset_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
                   | error _ => simp [ht] at h
                   | ok Γ₁ =>
                     simp only [ht] at h
-                    cases hprom : Ctx.promoteResetFields Γ x ctor.key 0 fields Γ₁ with
+                    cases hprom : Ctx.promoteResetFields Γ x ctor.key xIsDun 0 fields Γ₁ with
                     | error _ => simp [hprom] at h
                     | ok Γ₂ =>
                       simp only [hprom, Except.ok.injEq] at h
@@ -140,7 +140,7 @@ private theorem arr_reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
       Γ.rset.get? s = some (cls, slotUniq) ∧
       (uniq = true → slotUniq = true) ∧
       ∃ Γ₂, ({ Γ with rset := Γ.rset.erase s } : Ctx).takeArgs args = .ok Γ₂ ∧
-        Γ' = Γ₂.addUniqOwn x) := by
+        Γ' = (Γ₂.addUniqOwn x).markDun x (slotUniq && Γ.allDun args)) := by
   unfold Ctx.reuse at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   cases hkn : Γ.known x with
@@ -190,89 +190,49 @@ private theorem arr_reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
                     exact ⟨rfl, hct', hnz, hns, slotCls, slotUniq, rfl, hal', rfl, huq', Γ₂, rfl, h.symm⟩
 
 private theorem arr_promoteResetFields_props {Γ0 : Ctx} {x : Fir.Var} {key : Key.CtorKey}
-    {U : Src.NatSet} (hpnu0 : ProjNotUniq Γ0) :
+    {xIsDun : Bool} {U : Src.NatSet} (hpn : ∀ z, Γ0.projOf.get? z ≠ none → U.contains z = false) :
     ∀ {idx : Nat} {fields : List (Option Fir.Var)} {Γc Γ₂ : Ctx},
-      (∀ z, Γc.isImm z = Γ0.isImm z) →
-      (∀ z, Γc.isUniq z = true → Γ0.isUniq z = true) →
       ArrayUniq.UOk Γc U →
-      Ctx.promoteResetFields Γ0 x key idx fields Γc = .ok Γ₂ →
+      Ctx.promoteResetFields Γ0 x key xIsDun idx fields Γc = .ok Γ₂ →
       Γ₂.projOf = Γc.projOf ∧
       Γ₂.rset = Γc.rset ∧
       (∀ z, Γ₂.isImm z = Γc.isImm z) ∧
       Γ₂.epoch = Γc.epoch ∧
-      (∀ z, Γ₂.isUniq z = true → Γc.isUniq z = true) ∧
       (∀ z, Γ₂.avail z = true → Γ0.avail z = true ∨ Γc.avail z = true) ∧
       (∀ y e, Γ₂.brw.get? y = some e → Γc.brw.get? y = some e) ∧
       ArrayUniq.UOk Γ₂ U := by
   intro idx fields
   induction fields generalizing idx with
   | nil =>
-    intro Γc Γ₂ _ _ hu hprom
+    intro Γc Γ₂ hu hprom
     simp only [Ctx.promoteResetFields, Except.ok.injEq] at hprom; subst hprom
-    exact ⟨rfl, rfl, fun _ => rfl, rfl, fun _ hz => hz, fun _ hz => Or.inr hz, fun _ _ hy => hy, hu⟩
+    exact ⟨rfl, rfl, fun _ => rfl, rfl, fun _ hz => Or.inr hz, fun _ _ hy => hy, hu⟩
   | cons f rest ih =>
-    intro Γc Γ₂ himm huniq hu hprom
+    intro Γc Γ₂ hu hprom
     cases f with
-    | none => exact ih himm huniq hu hprom
+    | none => exact ih hu hprom
     | some v =>
-      simp only [Ctx.promoteResetFields, bind, Except.bind, throw, throwThe,
-        MonadExceptOf.throw] at hprom
-      split at hprom
-      · cases hprom
-      · cases hp : (Γ0.projOf.get? v == some (x, key, idx)) with
-        | false => simp [hp] at hprom
-        | true =>
-          simp only [hp, ↓reduceIte] at hprom
-          have hpv : Γ0.projOf.get? v = some (x, key, idx) := beq_iff_eq.mp hp
-          cases hav : Γ0.avail v with
-          | false => simp [hav] at hprom
-          | true =>
-            simp only [hav, ↓reduceIte] at hprom
-            by_cases himV : Γc.isImm v = true
-            · simp only [himV, ↓reduceIte] at hprom
-              exact ih himm huniq hu hprom
-            · have himVf : Γc.isImm v = false := Bool.eq_false_iff.mpr himV
-              simp only [himVf, Bool.false_eq_true, ↓reduceIte] at hprom
-              let Γm : Ctx := ({ Γc with brw := Γc.brw.erase v, uniq := Γc.uniq.erase v }.addOwn v 1)
-              have himmM : ∀ z, Γm.isImm z = Γ0.isImm z := fun z => himm z
-              have huniqMc : ∀ z, Γm.isUniq z = true → Γc.isUniq z = true := fun z hz => by
-                simp only [Γm, Ctx.addOwn, Ctx.isUniq, Src.NatMap.contains, Src.NatMap.get?_erase] at hz
-                split at hz
-                · simp at hz
-                · exact hz
-              have himV0 : Γ0.isImm v = false := by rw [← himm v]; exact himVf
-              have hnuV0 : Γ0.isUniq v = false := hpnu0 v (by simp [hpv]) himV0
-              have hnuVc : Γc.isUniq v = false := by
-                cases hv : Γc.isUniq v with
-                | false => rfl
-                | true => rw [huniq v hv] at hnuV0; cases hnuV0
-              have huM : ArrayUniq.UOk Γm U := by
-                intro z hz
-                rcases hu z hz with hiz | huz
-                · exact Or.inl hiz
-                · have hne : z ≠ v := fun he => by subst he; rw [hnuVc] at huz; cases huz
-                  exact Or.inr (by
-                    simp only [Γm, Ctx.addOwn, Ctx.isUniq, Src.NatMap.contains,
-                      Src.NatMap.get?_erase, hne, ↓reduceIte]
-                    exact huz)
-              obtain ⟨hproj2, hrset2, himm2, hep2, huniq2, hav2, hbrw2, hu2⟩ :=
-                ih himmM (fun z hz => huniq z (huniqMc z hz)) huM hprom
-              refine ⟨hproj2, hrset2, himm2, hep2, fun z hz => huniqMc z (huniq2 z hz), fun z hz => ?_,
-                fun y e hy => ?_, hu2⟩
-              · rcases hav2 z hz with h0 | hm
-                · exact Or.inl h0
-                · by_cases hzv : z = v
-                  · subst hzv; exact Or.inl hav
-                  · right
-                    simp only [Γm, Ctx.avail_eq, Ctx.addOwn, Ctx.isImm, Ctx.tokens, Ctx.borrowed,
-                      Ctx.isPbrw, Src.NatMap.getD, Src.NatMap.get?_insert, Src.NatMap.get?_erase,
-                      hzv, ↓reduceIte] at hm ⊢
-                    exact hm
-              · have hm := hbrw2 y e hy
-                simp only [Γm, Ctx.addOwn, Src.NatMap.get?_erase] at hm
-                split at hm
-                · cases hm
-                · exact hm
+      obtain ⟨_, hpv, hav, hprom⟩ := Ctx.promoteResetFields_cons hprom
+      have hnU : U.contains v = false := hpn v (by simp [hpv])
+      obtain ⟨hpo, _, hrs, hep, _, _⟩ := Ctx.promoteStep_fields Γc v xIsDun
+      have huM : ArrayUniq.UOk (Γc.promoteStep v xIsDun) U := by
+        intro z hz
+        have hne : z ≠ v := fun he => by subst he; rw [hnU] at hz; cases hz
+        rw [Ctx.promoteStep_isImm, (Ctx.promoteStep_frame Γc xIsDun hne).2.1]
+        exact hu z hz
+      obtain ⟨hproj2, hrset2, himm2, hep2, hav2, hbrw2, hu2⟩ := ih huM hprom
+      refine ⟨hproj2.trans hpo, hrset2.trans hrs, fun z => (himm2 z).trans (Ctx.promoteStep_isImm Γc v xIsDun z),
+        hep2.trans hep, fun z hz => ?_, fun y e hy => ?_, hu2⟩
+      · rcases hav2 z hz with h0 | hm
+        · exact Or.inl h0
+        · by_cases hzv : z = v
+          · subst hzv; exact Or.inl hav
+          · exact Or.inr (by rw [← Ctx.promoteStep_avail Γc xIsDun hzv]; exact hm)
+      · have hm := hbrw2 y e hy
+        rw [Ctx.promoteStep_brw] at hm
+        split at hm
+        · cases hm
+        · exact hm
 
 private theorem arr_ctx_release_avail_sub {Γ : Ctx}
     (hepoch : ∀ y e, Γ.brw.get? y = some e → e ≤ Γ.epoch)
@@ -592,7 +552,7 @@ section ReuseAndReset
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
   {main clock : Nat} {sourceJoins : List Fir.JEntry} {borrows : Own.Plain.BorrowSigs}
-  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {duns : Own.Plain.DunSigs}
 
 /-- **Reuse a reset slot** (`.reuse x s ctor args uniq k`) on the certified RC array route:
 executes `arrReuseUWrapper` (`uniq = true`) or `arrReuseWrapper` (`uniq = false`, in-place on
@@ -601,15 +561,15 @@ theorem arr_physical_reuse
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   show ArrResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv _ _ _ _
+    F.ctors retUniq priv _ _ _ _ _
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, _, bodyScope⟩ := scopeFacts
@@ -753,15 +713,15 @@ theorem arr_physical_reuse
     have hsrSlots := reuse_slotVals_erase_sameRefs before.owned.slotRoots state.slotRoots hsv hscont
       (by
         rw [hΓ'eq]
-        simpa [Γ₁, Ctx.addUniqOwn] using hweaker₂.rset)
+        simpa [Γ₁, Ctx.markDun, Ctx.addUniqOwn] using hweaker₂.rset)
     have huok' : ArrayUniq.UOk Γ' ((ArrayUniq.eraseArgs uniqVars args).insert x) := by
       rw [hΓ'eq]
       exact (before.uok.takeArgs ht).addUniqOwn x
-    have hpnu' : ProjNotUniq Γ' := by
+    have hpnu' : ProjNotIn Γ' ((ArrayUniq.eraseArgs uniqVars args).insert x) := by
       rw [hΓ'eq]
-      have hpnu1 : ProjNotUniq Γ₁ := before.projNotUniq
-      exact (hpnu1.of_weaker hweaker₂).of_addUniqOwn
-        (by rw [hweaker₂.projOf]; exact (projOf_none_of_fresh before.owned fresh).1)
+      have hpnu1 : ProjNotIn Γ₁ uniqVars := before.projNotIn
+      exact hpnu1.of_insert hweaker₂.projOf (projOf_none_of_fresh before.owned fresh).1
+        (fun _ hz => (ProjNotIn.insert_sub hz).imp_left ProjNotIn.eraseArgs_sub)
     have havailSub : ∀ z, z ≠ x → Γ'.avail z = true → Γ.avail z = true := fun z hne hz => by
       rw [hΓ'eq] at hz
       exact hweaker₂.avail (arr_ctx_addUniqOwn_avail_ne hne hz)
@@ -788,7 +748,7 @@ theorem arr_physical_reuse
           (Fir.eval F clock (sourceEnv.insert x (.ctor ctor logical)) sourceJoins (Own.Plain.eraseCode k))
           F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
           (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-          (!Own.Plain.mapHasEnsureUnique bodies) := by
+          (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
       intro resAddr Hout memOut bumpOut slotsOut listsOut wCost hHEq hvEq hszOut hcellOut
         hHokOut hhcokOut hreadyOut hak hlb hhist hwrapStar
       subst hHEq; subst hvEq
@@ -840,7 +800,7 @@ theorem arr_physical_reuse
           Fir.Proof.Shape.leSound Fir.Shape.arrEnc (arrLayoutOf F).cert _ _ _ (href.var_le x) hvalOkFs
         have hdenNew : Own.Proof.Den H' (.loc H.size) (.ctor ctor logical) := by
           have hxAv : Γ'.avail x = true := by
-            rw [hΓ'eq]; simp [Ctx.avail_eq, Ctx.addUniqOwn, Ctx.addOwn, Ctx.tokens,
+            rw [hΓ'eq]; simp [Ctx.avail_eq, Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, Ctx.tokens,
               Src.NatMap.getD, Src.NatMap.get?_insert_self]
           obtain ⟨v', w', hv', hw', hd'⟩ := state.den x hxAv
           rw [Src.NatMap.get?_insert_self] at hv' hw'
@@ -958,13 +918,13 @@ theorem arr_physical_reuse
             borrows uniqs retUniq priv (rslots.erase s) slotVals' jUniqs
             (arrUniqSetsOf F bodies borrows uniqs)
             ((ArrayUniq.eraseArgs uniqVars args).insert x)
-            (!Own.Plain.mapHasEnsureUnique bodies) :=
+            (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
           ⟨state, typed, afterLayout, hframe', hshape', bodyScope, afterRun, hfused',
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
             huok', before.uniqSetsOk, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk, hpnu',
             before.slotsNonArr.of_erase before.owned hlb (fun s' hne hs' => by
               rw [hΓ'eq] at hs'
-              simp only [Ctx.addUniqOwn, Ctx.addOwn, hweaker₂.rset, Γ₁, Src.NatMap.contains,
+              simp only [Ctx.markDun, Ctx.addUniqOwn, Ctx.addOwn, hweaker₂.rset, Γ₁, Src.NatMap.contains,
                 Src.NatMap.get?_erase, ite_eq_right hne] at hs'
               exact hs')⟩
         have htrace : Sem.Star (Lir.semStep lp)
@@ -975,7 +935,7 @@ theorem arr_physical_reuse
           exact (hpreStar.trans hmid).trans hpostStar
         exact ArrResultAt.prefix htrace hreach hpriv hhist hlb ⟨memOut, rfl, hak⟩ (by omega)
           (next H' (placeAddr addresses H.size resAddr) external retUniq priv (rslots.erase s)
-            slotVals' jUniqs ((ArrayUniq.eraseArgs uniqVars args).insert x) (live ++ [x]) Γ' Δ
+            slotVals' jUniqs retDun jDuns ((ArrayUniq.eraseArgs uniqVars args).insert x) (live ++ [x]) Γ' Δ
             (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x (.loc H.size)) owned'
             lex ownedJoins sourceFunction function
             { source with rest := tail, env := source.env.insert x (.loc H.size) } after memOut
@@ -1104,10 +1064,10 @@ theorem arr_physical_reset
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo} {fields : List (Option Fir.Var)} {uniq : Bool}
     {k : Own.Plain.Code}
-    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll) :
+    (next : ArrPhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs ll (duns := duns)) :
     ArrPhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
-      borrows bodies uniqs ll := by
-  intro H addresses external retUniq priv rslots slotVals jUniqs uniqVars live Γ Δ sourceEnv ownedEnv
+      borrows bodies uniqs ll (duns := duns) := by
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv
     roots lex ownedJoins sourceFunction function source target memory context base bump limit
     regionBytes slots lists callers sourceLookup before heap
   obtain ⟨hallow, Γ', hreset, typed⟩ := Own.Plain.checkCode_reset_full before.typed
@@ -1166,19 +1126,16 @@ theorem arr_physical_reset
     simp only [Own.evalArgs, Own.evalArg, sub x vx hvx]
   have hfits : WantsFit ((arrRawTablesOf F P pairs).paramWidths callee 0) [vx, .lit (.nat mask)] := by
     rw [habi.1]; exact WantsFit.of_tagged (fun _ h => nomatch h)
-  -- `promoteResetFields` context properties (giving `UOk`, `ProjNotUniq`, and `availSub`).
-  obtain ⟨hproj2, hrset2, himm2, hep2, huniq2, hav2, hbrw2, hu2⟩ :=
-    arr_promoteResetFields_props before.projNotUniq hweaker₁.isImm hweaker₁.isUniq
+  -- `promoteResetFields` context properties (giving `UOk`, `ProjNotIn`, and `availSub`).
+  obtain ⟨hproj2, hrset2, himm2, hep2, hav2, hbrw2, hu2⟩ :=
+    arr_promoteResetFields_props (fun z hz => Bool.eq_false_iff.mpr (fun hc => by
+        have h1 := ProjNotIn.erase_sub hc; rw [before.projNotIn z hz] at h1; cases h1))
       (before.uok.take ht) hprom
   have huok' : ArrayUniq.UOk Γ' (uniqVars.erase x) := by
     rw [hΓ'eq]; exact hu2
-  have hpnu' : ProjNotUniq Γ' := by
+  have hpnu' : ProjNotIn Γ' (uniqVars.erase x) := by
     rw [hΓ'eq]
-    exact before.projNotUniq.of_sub (hproj2.trans hweaker₁.projOf)
-      (fun z hz => by
-        show Γ₂.isImm z = true
-        rw [himm2 z, hweaker₁.isImm z]; exact hz)
-      (fun z hz => hweaker₁.isUniq z (huniq2 z hz))
+    exact before.projNotIn.of_sub (hproj2.trans hweaker₁.projOf) (fun _ hz => ProjNotIn.erase_sub hz)
   have havailSub : ∀ z, Γ'.avail z = true → Γ.avail z = true := fun z hz => by
     rw [hΓ'eq] at hz
     have he2 : ∀ y e, Γ₂.brw.get? y = some e → e ≤ Γ₂.epoch := fun y e hy => by
@@ -1294,7 +1251,7 @@ theorem arr_physical_reset
               (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
               F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
               (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-              (!Own.Plain.mapHasEnsureUnique bodies) := by
+              (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
           intro svOut retW Hout addrsOut memOut slotsOut listsOut wCost hsvEq hHEq hvwOut hbvOut
             hcokOut hW1 hHokOut hhcokOut hreadyOut hak hlb hhist hslotOkNew hwrapStar
           subst hsvEq; subst hHEq
@@ -1334,7 +1291,7 @@ theorem arr_physical_reset
                 { source with rest := tail, env := source.env.insert (slotBase + s) sv } after
                 borrows uniqs retUniq priv (rslots.insert s sv) slotVals' jUniqs
                 (arrUniqSetsOf F bodies borrows uniqs) (uniqVars.erase x)
-                (!Own.Plain.mapHasEnsureUnique bodies) :=
+                (!Own.Plain.mapHasEnsureUnique bodies) duns retDun jDuns :=
               ⟨state, typed, mkAfterLayout sv, hframe', hshape', before.scope, afterRun, hfused',
                 before.noToList, before.joinsNoToList, huok', before.uniqSetsOk, before.joinsUniqOk,
                 before.uniqDecsOk, before.joinsDecsOk, hpnu',
@@ -1365,7 +1322,7 @@ theorem arr_physical_reset
               have hmid := (Sem.Star.single (Lir.semStep_next.mpr hcall1)).trans hwrapStar
               exact (hpreStar.trans hmid).trans hpostStar
             exact ArrResultAt.prefix htrace hreach hpriv hhist hlb ⟨memOut, rfl, hak⟩ (by omega)
-              (next H' addrsOut external retUniq priv (rslots.insert s sv) slotVals' jUniqs
+              (next H' addrsOut external retUniq priv (rslots.insert s sv) slotVals' jUniqs retDun jDuns
                 (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
                 function { source with rest := tail, env := source.env.insert (slotBase + s) sv }
                 after memOut context base bump limit regionBytes slotsOut listsOut callers
@@ -1381,7 +1338,7 @@ theorem arr_physical_reset
               (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
               F.ctors retUniq priv ((arrLayoutOf F).retWidth source.fn) (some memory)
               (some ((arrLayoutOf F).cert, ((arrLayoutOf F).cert.fn source.fn).ret))
-              (!Own.Plain.mapHasEnsureUnique bodies) := by
+              (!Own.Plain.mapHasEnsureUnique bodies) retDun := by
           intro himm
           have hevParts : uniq = false ∧ mask = 0 ∧ sv = .erased ∧ H' = H := by
             cases hvxCases : vx with
@@ -1595,7 +1552,7 @@ theorem arr_physical_reset
                         (show RVal.asCtor F.known H (.loc l) = some (b.ctor.key, b.fields) by
                           simp [RVal.asCtor, hcl]) hmem
                     obtain ⟨H₁', hi'', hb₁', _, _, _⟩ := Own.Plain.incList_sound (P := fun _ => False) _
-                      before.owned.counts hliveBrw (fun _ h => False.elim h) (fun _ h => False.elim h)
+                      before.owned.counts hliveBrw (Own.Plain.IsoClosed.empty _) (fun _ h => False.elim h)
                     rw [hi] at hi''; cases hi''
                     refine Own.Plain.SameRefs.balance ?_ hb₁'
                     intro j; have h1 := hrefsX j
