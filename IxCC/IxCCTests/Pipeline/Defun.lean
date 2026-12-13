@@ -231,8 +231,8 @@ def refusedLater : List (String × String) := []
 
 /-- The producer's budgets with specialisation disabled (the closures
 design's "P4 disabled"), and inlining with it: P4 makes no decision and P3 no
-round, so the certificate's middle end is P1, P2, pruning and empty P4 steps
-(the certified form of the `p1p2` schedule), and every closure the Phase 1
+round, so the certificate's middle end is P1, P2 and pruning steps (the
+certified form of the `p1p2` schedule), and every closure the Phase 1
 middle end would remove reaches the closures step. -/
 def noSpec : Config := { budgets := { spec := { maxSpecs := 0 }, inline := { rounds := 0 } } }
 

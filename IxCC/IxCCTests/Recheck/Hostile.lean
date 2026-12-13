@@ -919,11 +919,12 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
 The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each over
 2,100 nodes, which `main`'s walk copies past the walk's copy budget) and each
 `bᵢ` (callee `h`, 53 nodes). The re-run refuses the round, so without the retry
-no inline round is taken at all: `produceOnce` never specialises `h` on its closure
-argument (non-recursive closure decisions are off in the first specialisation phase,
-`Specialize.Budgets.allowNonRecClosure`, and later ones take only callees over
-`Inline.Budgets.size` nodes), so no later phase enables a round either. Dropping
-`main` (`r'`) passes `Step.run`
+the first phase takes no round, and since that round was refused the first
+specialisation also takes the non-recursive closure callee it otherwise leaves
+to the inline rounds: it specialises each `bᵢ`'s calls of `h` on its closure
+argument, after which an inline round is taken. With the retry an inline round
+is taken before any specialisation. No run records a specialisation that adds
+no global. Dropping `main` (`r'`) passes `Step.run`
 within `Anf.maxBackWork`, while shrinking `r'` β-reduces each `bᵢ`'s 61-node
 local function at the 32 applications the four inlined calls to `h` brought in,
 taking the whole program past `Anf.maxBackWork`, which `checkGlobalNodes`
@@ -953,8 +954,11 @@ def retryLater (a : Assert) : IO String := do
   -- the mechanism, step by step on the program the first round is proposed on
   let p := cfg.budgets.shrink.params
   if let some t0 := t0 then
-    expect a (t0.cert.steps.all fun | .inline _ => false | _ => true)
-      "retryLater: without the retry an inline round was taken"
+    let initial := t0.cert.steps.takeWhile fun | .specialize _ => false | _ => true
+    expect a (initial.all fun | .inline _ => false | _ => true)
+      "retryLater: without the retry an inline round was taken before specialisation"
+    expect a ((t0.cert.steps.drop initial.length).any fun | .inline _ => true | _ => false)
+      "retryLater: without the retry no specialisation was followed by an inline round"
     let P0 ← IO.ofExcept (Anf.Pipeline.run { t0.cert with steps := t0.cert.steps.take 2 } lam)
     let r := Anf.Inline.produce cfg.budgets.inline P0
     expect a (!(Anf.Pipeline.Step.run p (.inline r) P0).isOk) "retryLater: the re-run accepts the first round"
@@ -972,6 +976,18 @@ def retryLater (a : Assert) : IO String := do
       match Anf.Pipeline.checkGlobalNodes P2 with
       | .ok _ => expect a false "retryLater: checkGlobalNodes accepted the over-budget shrunk program"
       | .error m => expect a ((m.splitOn "back end's work budget").length > 1) s!"retryLater: checkGlobalNodes: {m}"
+  if let some t1 := t1 then
+    expect a ((t1.cert.steps.takeWhile fun | .specialize _ => false | _ => true).any
+        fun | .inline _ => true | _ => false)
+      "retryLater: with the retry no inline round was taken before specialisation"
+  -- every specialisation step either run records adds a global
+  for t in [t0, t1].filterMap id do
+    let mut P ← IO.ofExcept (Anf.Pipeline.run { t.cert with steps := [] } lam)
+    for s in t.cert.steps do
+      if let .specialize c := s then
+        let S ← IO.ofExcept (Anf.Specialize.run c P)
+        expect a (S.size > P.size) "retryLater: a specialisation step that adds no global"
+      P ← IO.ofExcept (Anf.Pipeline.Step.run t.cert.shrink s P)
   -- `withRetryFallback` falls back to `retry := false` when a retry attempt errors
   match Anf.Pipeline.withRetryFallback true (fun retry => if retry then .error "back end's work budget" else .ok 42) with
   | .ok v => expect a (v == 42) s!"retryLater: withRetryFallback returned {v}, expected 42"
