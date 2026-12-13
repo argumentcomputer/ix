@@ -33,12 +33,17 @@ pub struct EnvHandle {
 }
 
 impl EnvHandle {
-  /// Decode a serialized env blob (`Ixon.serEnv` output) via
-  /// [`IxonEnv::get`], with the encoded model advice `models` (empty for
-  /// none).
+  /// Decode a serialized env blob (`.ixe` file bytes or `Ixon.serEnv` output)
+  /// via [`IxonEnv::get_anon`], with the encoded model advice `models` (empty
+  /// for none).
+  ///
+  /// The prover consumes only the anonymous constant graph, blobs, hints, and
+  /// role binding (§1–§3); skipping §4–§6 named metadata avoids materializing
+  /// tens of gigabytes of unused metadata ASTs on large environments while
+  /// reading from the same in-memory buffer Lean already loaded.
   pub fn from_bytes(bytes: &[u8], models: &[u8]) -> Result<Self, String> {
     let mut cursor: &[u8] = bytes;
-    Self::with_models(IxonEnv::get(&mut cursor)?, models)
+    Self::with_models(IxonEnv::get_anon(&mut cursor)?, models)
   }
 
   fn with_models(mut env: IxonEnv, models: &[u8]) -> Result<Self, String> {
@@ -561,4 +566,51 @@ pub extern "C" fn rs_shard_static_graph(
     out
   );
   LeanIOResult::ok(LeanOwned::box_usize(0))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use ix_common::env::{DefinitionSafety, Name};
+  use ixon::constant::{Constant, ConstantInfo, DefKind, Definition};
+  use ixon::env::Named;
+  use ixon::expr::Expr;
+
+  #[test]
+  fn env_handle_from_bytes_loads_anon_and_skips_named_metadata() {
+    let env = IxonEnv::new();
+    let const_val = Constant::with_tables(
+      ConstantInfo::Defn(Definition {
+        kind: DefKind::Definition,
+        safety: DefinitionSafety::Safe,
+        asserts: Default::default(),
+        lvls: 0,
+        typ: Expr::sort(0),
+        value: Expr::var(0),
+      }),
+      Vec::new(),
+      Vec::new(),
+      Vec::new(),
+    );
+    let (addr, _) = const_val.commit();
+    env.store_const(addr.clone(), const_val);
+    env.store_blob(b"blob".to_vec());
+    let name = Name::str(Name::anon(), "Demo".to_string());
+    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.register_name(name, Named::with_addr(addr.clone()));
+
+    let mut bytes = Vec::new();
+    env.put(&mut bytes).expect("serialize env");
+
+    let handle = EnvHandle::from_bytes(&bytes, &[]).expect("from_bytes");
+    assert_eq!(handle.env.consts.len(), 1);
+    assert!(handle.env.consts.contains_key(&addr));
+    assert_eq!(handle.env.blobs.len(), 1);
+    assert!(
+      handle.env.named.is_empty(),
+      "EnvHandle::from_bytes must skip §4-§6 named metadata"
+    );
+    assert!(handle.env.names.is_empty());
+    assert!(handle.env.comms.is_empty());
+  }
 }
