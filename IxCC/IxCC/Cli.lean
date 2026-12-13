@@ -1686,9 +1686,10 @@ byte field (`IxCCCorrect.GroundStrRes`). -/
 def strResultStatusLine : String :=
   "certification: grounded, trap-allowing, data result: String result, read through its byte \
     field (HOOK (a) array shape + HOOK (b) String-result grounding + strResShapeB verified; \
-    object-level: a returned value is the view of SrcEval's value String.ofByteArray b …, b has a \
-    kernel reading eBA at ByteArray, and field 0 of the kernel's meaning of the call denotes what \
-    eBA denotes; the object is stuck at no clock; the source may trap and the object reports it; \
+    object-level: a returned value is an observation read back at ByteArray as a kernel term eBA, \
+    and the view of SrcEval's value String.ofByteArray b …, whose byte field b reads as eBA; field \
+    0 of the kernel's meaning of the call denotes what eBA denotes; the object is stuck at no \
+    clock; the source may trap and the object reports it; \
     IxCC.Correct.checkGroundReplayAStr_direct, checkArtifactGroundedAStr_rc_direct, \
     checkArtifactGroundedAStr_rcOpt_direct)"
 

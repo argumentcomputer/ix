@@ -10,7 +10,7 @@ import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
 import IxCC.Ground.ExtShape
-import IxCC.Ground.StrRes
+import IxCC.Ground.StrRead
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -739,14 +739,17 @@ def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target
 
 /-- **HOOK (b) for a `String` result on the array route** (plain-RC objects, under the
 trap-allowing shape check `checkShapeRcT`): the `String`-result gate
-`IxCC.Correct.groundCheckAStrRes` on the replayed front's source at `n` `Nat` parameters, which
-reads the result through its byte field. A refusal is `ground.strResult` with the gate's
-decision named. -/
+`IxCC.Correct.groundCheckAStrResR` on the replayed front's source at `n` `Nat` parameters, which
+reads the result through its byte field and the object's observation of it at `ByteArray`
+(`strReadOkB`, on the front's erasure input, Anf constructor table and root 0's readback type).
+A refusal is `ground.strResult` with the gate's decision named. -/
 def checkGroundReplayAStr (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
     Except Err Unit :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.groundCheckAStrRes inp.kernel rc.front.src cert.base.relevance n target).mapError
+    (IxCC.Correct.groundCheckAStrResR inp.kernel rc.front.src cert.base.relevance n target
+      (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
+      (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.strResult", message := msg }
   | _ =>
     .error { stage := .cert, code := "ground.strResult",

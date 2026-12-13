@@ -1,6 +1,6 @@
 import IxCCCorrect.GroundArrayExt
 import IxCCGrounding.StrRoot
-import IxCC.Ground.StrRes
+import IxCCCorrect.StrView
 import IxCCCorrect.ExtShape
 
 /-!
@@ -19,11 +19,15 @@ result is read through its byte field (`IxCC.Grounding.rootSoundStr_bytes`), the
   `checkArtifactGroundedAStr_rcOpt_object_sound` (the optimizer, the default). Each concludes,
   for a value the object returns, the byte-field reading of SrcEval's value or a source trap;
   the trap disjunct is the trap-allowing shape check's and is separate from the reading.
+* `groundCheckAStrResR_ok`, `checkGroundReplayAStr_readOk`, `checkArtifactGroundedAStr_readOk`: the
+  gates also decide `strReadOkB`, the reading of the result's observation.
 * `strRes_readsT`: under `strResShapeB` on the shape certificate, SrcEval's value of root 0 has
   a byte field with a kernel reading at `ByteArray`. The `_direct` theorems
   (`checkGroundReplayAStr_direct`, `checkArtifactGroundedAStr_rc_direct`,
   `checkArtifactGroundedAStr_rcOpt_direct`) compose it with the object theorems: the reading
-  exists and agrees with field 0 of the kernel application (`StrResRead`).
+  exists and agrees with field 0 of the kernel application (`StrResRead`), and the returned
+  observation itself reads back at `ByteArray` as such a term (`StrObsRead`,
+  `strObsRead_of_parts`, through `IxCCCorrect.StrView`).
 -/
 
 set_option autoImplicit false
@@ -221,6 +225,23 @@ theorem GroundedNatALStr.reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
   have hO' := foValExtR_of_RPB hO
   exact hG.same M hsv hcf hO' φ ρ
 
+/-- What `groundCheckAStrResR` decided: the `String`-result gate and the reading of the
+result's observation. -/
+theorem groundCheckAStrResR_ok {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address} {I : Lam.Erase.Input}
+    {T : List Lam.CtorInfo} {ty0 : Option (Rt.Sig × Rt.FoTy)}
+    (h : groundCheckAStrResR k src ann n target I T ty0 = .ok ()) :
+    groundCheckAStrRes k src ann n target = .ok () ∧ strReadOkB I T src ty0 = true := by
+  unfold groundCheckAStrResR at h
+  cases hg : groundCheckAStrRes k src ann n target with
+  | error e => rw [hg] at h; cases h
+  | ok u =>
+    rw [hg] at h
+    dsimp only at h
+    split at h
+    · next hR => exact ⟨rfl, hR⟩
+    · cases h
+
 /-- What `Compile.checkGroundReplayAStr` decided: the `String`-result gate on the plain-RC
 replay's front under the certificate's relevance annotation. -/
 theorem checkGroundReplayAStr_ground {inp : Recheck.Input} {c : Recheck.RcReplay.Cert}
@@ -228,7 +249,17 @@ theorem checkGroundReplayAStr_ground {inp : Recheck.Input} {c : Recheck.RcReplay
     (hg : Compile.checkGroundReplayAStr inp (.plain c a art) n target = .ok ()) :
     groundCheckAStrRes inp.kernel a.front.src c.base.relevance n target = .ok () := by
   unfold Compile.checkGroundReplayAStr at hg
-  exact mapError_eq_ok hg
+  exact (groundCheckAStrResR_ok (mapError_eq_ok hg)).1
+
+/-- What `Compile.checkGroundReplayAStr` decided of the reading: `strReadOkB` on the replayed
+front at its erasure input, Anf constructor table and root 0's readback type. -/
+theorem checkGroundReplayAStr_readOk {inp : Recheck.Input} {c : Recheck.RcReplay.Cert}
+    {a : Recheck.RcReplay.Artifact} {art : Recheck.Artifact} {n : Nat} {target : Ixon.Address}
+    (hg : Compile.checkGroundReplayAStr inp (.plain c a art) n target = .ok ()) :
+    strReadOkB (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
+      a.front.src (a.front.tys 0) = true := by
+  unfold Compile.checkGroundReplayAStr at hg
+  exact (groundCheckAStrResR_ok (mapError_eq_ok hg)).2
 
 /-- What `Exe.Cert.checkArtifactGroundedAStr` decided: a plain-RC object, and the
 `String`-result gate on the artifact's source under the certificate's relevance annotation. -/
@@ -249,7 +280,25 @@ theorem checkArtifactGroundedAStr_ground {inp : Recheck.Input} {policy : Compile
     | ok ann =>
       refine ⟨ann, ?_⟩
       simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
-      exact mapError_eq_ok h
+      exact (groundCheckAStrResR_ok (mapError_eq_ok h)).1
+  · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
+
+/-- What `Exe.Cert.checkArtifactGroundedAStr` decided of the reading: `strReadOkB` on the
+artifact at its erasure input, Anf constructor table and root 0's readback type. -/
+theorem checkArtifactGroundedAStr_readOk {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {rcert : Recheck.RouteCert}
+    {a : Recheck.Artifact}
+    (h : Exe.Cert.checkArtifactGroundedAStr inp policy target kind n rcert a = .ok ()) :
+    strReadOkB (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors a.src
+      (SrcShape.artTys a 0) = true := by
+  unfold Exe.Cert.checkArtifactGroundedAStr at h
+  by_cases hp : (policy == .plainRc && kind == .plain) = true
+  · cases hr : Exe.Cert.relevanceOfRouteCert policy rcert with
+    | error e =>
+      simp [hp, hr, bind, Except.bind] at h
+    | ok ann =>
+      simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
+      exact (groundCheckAStrResR_ok (mapError_eq_ok h)).2
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
 /-- **A grounded `String`-result object** (plain RC, `--no-opt`, `Compile.check`): the
@@ -523,11 +572,61 @@ theorem strResRead_of_reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {s
   obtain ⟨ls, ps, b, rest, eBA, hcf, hF⟩ := strRes_readsT hc hw hr hids hsch κ ns rfl hrun
   exact ⟨ls, ps, b, rest, eBA, hcf, hF, fun M φ ρ => hR M hcf hF φ ρ⟩
 
+/-- **What a returned `String` observation reads as**: `w` is an observation `o` from which
+`kreadExt` reads, at `ByteArray`, a kernel term `eBA`; in every kernel model field 0 of the kernel
+application of the root to the literals `ns` denotes what `eBA` denotes. -/
+def StrObsRead {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (I : Lam.Erase.Input)
+    (T : List Lam.CtorInfo) (src : Program) (sch : ExtSchemaP) (κ : CId → KKey)
+    (root str : CId) (ns : List Nat) (w : Option Sem.Obs) : Prop :=
+  ∃ o eBA, w = some o ∧ kreadExt I T src sch κ .byteArray o = some eBA ∧
+    ∀ (M : Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ Y,
+      Denotes M.cval env φ ρ
+        (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))) Y ∧
+      Denotes M.cval env φ ρ eBA Y
+
+/-- One returned value: under `strReadOkB`, the plain-RC view of SrcEval's `String` value `sv`
+with its byte-field reading (`StrResRead`) is an observation that reads back as that reading. -/
+theorem strObsRead_of_parts {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {src : Program}
+    {checked : Src.Relevance.Checked} {T : List Lam.CtorInfo}
+    {tys : Nat → Option (Rt.Sig × Rt.FoTy)} {sch : ExtSchemaP} {κ : CId → KKey}
+    {target : Ixon.Address} {root str ofBA : CId} {baTy : Term} {ns : List Nat}
+    {sv : Value} {w : Option Sem.Obs}
+    (hR : strReadOkB (Lam.Erase.Input.ofProgram src checked) T src (tys 0) = true)
+    (hroot : src.roots.head? = some (target, root))
+    (hids : strResIds? src root = some (str, ofBA, baTy))
+    (hsch : extSchemaOf? src baTy = some sch)
+    (hview : Recheck.RcReplay.treeViewOf T tys 0 ((Lam.Erase.eraseVal
+      (Lam.Erase.Input.ofProgram src checked) sv).bind Lam.Erase.Proof.obsV) = some w)
+    (hS : StrResRead (V := V) env src sch κ root str ofBA ns sv) :
+    StrObsRead (V := V) env (Lam.Erase.Input.ofProgram src checked) T src sch κ root str ns w := by
+  obtain ⟨ls, ps, b, rest, eBA, hcf, hF, hden⟩ := hS
+  unfold strReadOkB at hR
+  rw [hroot] at hR
+  simp only [hids, hsch, Bool.and_eq_true] at hR
+  obtain ⟨⟨hty, hpin⟩, hFacts⟩ := hR
+  obtain ⟨⟨G, ty⟩, hty⟩ := Option.isSome_iff_exists.1 hty
+  unfold Recheck.RcReplay.treeViewOf at hview
+  rw [hty] at hview
+  cases hE : (Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram src checked) sv).bind
+      Lam.Erase.Proof.obsV with
+  | none => rw [hE] at hview; simp at hview
+  | some o =>
+    rw [hE] at hview
+    cases hW : IxCC.Rt.Rc.Procs.Readback.treeView T G ty o with
+    | none => simp [hW] at hview
+    | some w' =>
+      simp only [Option.bind_some, hW, Option.map_some, Option.some.injEq] at hview
+      subst hview
+      exact ⟨w', eBA, rfl, StrView.kreadStr_of_view hpin (StrView.strResIds?_ofBA hids) hFacts
+        hcf hF hE hW, hden⟩
+
 /-- **A grounded `String`-result object, read directly** (plain RC, `--no-opt`): the
 trap-allowing shape check `checkShapeRcT`, the `String`-result gate `checkGroundReplayAStr` and
 `strResShapeB` on the shape certificate accepted root 0 at `n` parameters. On every covered input
-`ns` of arity `n`, a value `w` the linked object returns is the root's view of a value `sv`
-SrcEval returns, `sv` is `String.ofByteArray b …`, `b` has a kernel reading `eBA` at `ByteArray`,
+`ns` of arity `n`, a value `w` the linked object returns is an observation from which `kreadExt`
+reads a kernel term at `ByteArray` that, in every kernel model, denotes what field 0 of the kernel
+application of the root to the literals `ns` denotes (`StrObsRead`); and `w` is the root's view
+of a value `sv` SrcEval returns, `sv` is `String.ofByteArray b …`, `b` has a kernel reading `eBA` at `ByteArray`,
 and in every kernel model field 0 of the kernel application of the root to the literals `ns`
 denotes what `eBA` denotes (`StrResRead`); or SrcEval traps on that input. The object is stuck at
 no clock. -/
@@ -546,7 +645,10 @@ theorem checkGroundReplayAStr_direct {V : Type w} [Ix.Kernel.SetTheory V]
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+          (StrObsRead (V := V) inp.kernel.acc.env
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
+              a.front.src sch κ root str ns w ∧
+            ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
             a.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
@@ -557,12 +659,14 @@ theorem checkGroundReplayAStr_direct {V : Type w} [Ix.Kernel.SetTheory V]
   obtain ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hobj⟩ :=
     checkGroundReplayAStr_object_sound (V := V) hrun hs hg D hD
   have hc := (Compile.checkShapeRcT_checks hs).2.1
+  have hO := checkGroundReplayAStr_readOk hg
   refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hk, hnst⟩ := hobj ns hns hi
   refine ⟨fun k w hw' => ?_, hnst⟩
   rcases hk k w hw' with ⟨k', sv, hsv, hview, hR⟩ | htrap
   · subst hns
-    exact .inl ⟨k', sv, hsv, hview, strResRead_of_reads hc hw hroot hids hsch hsv hR⟩
+    have hS := strResRead_of_reads hc hw hroot hids hsch hsv hR
+    exact .inl ⟨strObsRead_of_parts hO hroot hids hsch hview hS, k', sv, hsv, hview, hS⟩
   · exact .inr htrap
 
 /-- **A grounded `String`-result object, read directly, `--opt`** (plain RC, the default): the
@@ -585,7 +689,10 @@ theorem checkArtifactGroundedAStr_rcOpt_direct {V : Type w} [Ix.Kernel.SetTheory
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+          (StrObsRead (V := V) inp.kernel.acc.env
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
+              a.front.src sch κ root str ns w ∧
+            ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
             a.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
@@ -596,12 +703,15 @@ theorem checkArtifactGroundedAStr_rcOpt_direct {V : Type w} [Ix.Kernel.SetTheory
   obtain ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hobj⟩ :=
     checkArtifactGroundedAStr_rcOpt_object_sound (V := V) hrun hs hg D hD
   have hc : SrcShape.certOkT a.front.src sc = true := (Exe.Cert.checkArtifactShapeT_checks hs).2.1
+  have hO : strReadOkB (Lam.Erase.Input.ofProgram a.front.src a.front.checked)
+      a.front.anf.ctors a.front.src (a.front.tys 0) = true := checkArtifactGroundedAStr_readOk hg
   refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hk, hnst⟩ := hobj ns hns hi
   refine ⟨fun k w hw' => ?_, hnst⟩
   rcases hk k w hw' with ⟨k', sv, hsv, hview, hR⟩ | htrap
   · subst hns
-    exact .inl ⟨k', sv, hsv, hview, strResRead_of_reads hc hw hroot hids hsch hsv hR⟩
+    have hS := strResRead_of_reads hc hw hroot hids hsch hsv hR
+    exact .inl ⟨strObsRead_of_parts hO hroot hids hsch hview hS, k', sv, hsv, hview, hS⟩
   · exact .inr htrap
 
 /-- **A grounded `String`-result object, read directly, artifact path** (plain RC without
@@ -624,7 +734,10 @@ theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
-          (∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
+          (StrObsRead (V := V) inp.kernel.acc.env
+              (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
+              rc.front.src sch κ root str ns w ∧
+            ∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
             rc.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
@@ -632,7 +745,14 @@ theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
           ∃ k', Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
             (0, ns) k' = .trap) ∧
         (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) := by
-  obtain ⟨hsrc, -, -, -⟩ := Exe.Cert.rcToRecheck_fields hto
+  obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
+  have hO : strReadOkB (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+      rc.front.anf.ctors rc.front.src (rc.front.tys 0) = true := by
+    have e : rc.front.tys = SrcShape.artTys art := by
+      funext r
+      simp only [Recheck.RcReplay.Front.tys, SrcShape.artTys, hsrc, hcfg]
+    rw [e, hsrc, hchk, hanf]
+    exact checkArtifactGroundedAStr_readOk hg
   obtain ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hobj⟩ :=
     checkArtifactGroundedAStr_rc_object_sound (V := V) hrun hto hs hg D hD
   have hc : SrcShape.certOkT rc.front.src sc = true := by
@@ -643,7 +763,8 @@ theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
   refine ⟨fun k w hw' => ?_, hnst⟩
   rcases hk k w hw' with ⟨k', sv, hsv, hview, hR⟩ | htrap
   · subst hns
-    exact .inl ⟨k', sv, hsv, hview, strResRead_of_reads hc hw hroot hids hsch hsv hR⟩
+    have hS := strResRead_of_reads hc hw hroot hids hsch hsv hR
+    exact .inl ⟨strObsRead_of_parts hO hroot hids hsch hview hS, k', sv, hsv, hview, hS⟩
   · exact .inr htrap
 
 /-! ## Axiom pins -/
@@ -665,6 +786,9 @@ theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
 
 /-- info: 'IxCC.Correct.strRes_readsT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.strRes_readsT
+
+/-- info: 'IxCC.Correct.strObsRead_of_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strObsRead_of_parts
 
 /-- info: 'IxCC.Correct.checkGroundReplayAStr_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAStr_direct

@@ -210,8 +210,8 @@ def strRuns : List (String × List (List Nat × String)) :=
 /-- **What the grounded object returns** (`strRuns`): each root compiled at the default level
 (`cliArtifact`: the `String`-result gate accepts it and `strResShapeB` holds), its object run
 natively as a test executable (`IxCCTests.Rt.Native`), and the result read back at the root's
-readback type by `Rt.readback` from the dumped object area (the independent decoder
-`IxCCTests.Rt.Decoder` reads no packed byte array, so it is not run here). The bytes read back are the UTF-8 encoding of the Lean value, and are the view the object
+readback type twice, by `Rt.readback` from the dumped object area and by the independent
+decoder `IxCCTests.Rt.Decoder` (which `IxCCTests.Rt.Native.run` requires to agree). The bytes read back are the UTF-8 encoding of the Lean value, and are the view the object
 theorems name (`rcView`) of SrcEval's value on the same arguments. -/
 def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work => do
   let region := (({} : IxCCTests.Rt.Native.Options).region)
@@ -228,7 +228,8 @@ def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work =
     let some (sig, ty) := r0.ty | check fails false s!"{root}: no readback type"
     check fails (ty == .arr .nat) s!"{root}: the readback type should be .arr .nat, got {repr ty}"
     let exe ← IxCCTests.Rt.Native.link { work } root a.object r0.symbol
-    let lines ← IxCCTests.Rt.Native.run exe { dump := true } (cases.map (·.1))
+    let lines ← IxCCTests.Rt.Native.run exe { ty := some (sig, ty), dump := true }
+      (cases.map (·.1))
     for ((args, s), l) in cases.zip lines do
       let want := s.toUTF8.toList.map fun b => Sem.Obs.nat b.toNat
       let native := l.readback region sig ty
@@ -237,6 +238,8 @@ def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work =
         s!"{root} {args}: native status {l.status}, registers restored {l.ok}"
       check fails (native == some (.arr want))
         s!"{root} {args}: the object returned {repr native}, the UTF-8 bytes of {repr s} are {repr want}"
+      check fails (l.obs == some (IxCC.Rt.renderObs (.arr want)))
+        s!"{root} {args}: the independent decoder read {l.obs}"
       match IxCC.Src.run a.src 100000 r (args.map .lit) with
       | .ok sv =>
         check fails (rcView a sv == some native)

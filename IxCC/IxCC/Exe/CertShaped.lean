@@ -7,7 +7,7 @@ import IxCC.Shape.Src.ByteCheckT
 import IxCC.Shape.Codec
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
-import IxCC.Ground.StrRes
+import IxCC.Ground.StrRead
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
 
@@ -395,9 +395,10 @@ def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
 
 /-- **HOOK (b) for a `String` result on the array route** (plain-RC objects under the
 trap-allowing shape check, with or without `--opt`): the `String`-result gate
-`IxCC.Correct.groundCheckAStrRes` on the replayed artifact's source at `n` `Nat` parameters,
-under the relevance annotation of the typed certificate `rc`. Executables are refused, as for
-`checkArtifactGroundedExt`. -/
+`IxCC.Correct.groundCheckAStrResR` on the replayed artifact's source at `n` `Nat` parameters,
+under the relevance annotation of the typed certificate `rc`, with the object's observation read
+at `ByteArray` (`strReadOkB`, on the artifact's erasure input, Anf constructor table and root 0's
+readback type). Executables are refused, as for `checkArtifactGroundedExt`. -/
 def checkArtifactGroundedAStr (inp : Recheck.Input) (policy : CompilePolicy)
     (target : Ixon.Address) (kind : ExeKind) (n : Nat) (rc : Recheck.RouteCert)
     (a : Recheck.Artifact) : Except Err Unit := do
@@ -405,7 +406,8 @@ def checkArtifactGroundedAStr (inp : Recheck.Input) (policy : CompilePolicy)
     throw { stage := .cert, code := "ground.strResult",
             message := "String-result grounding covers plain-RC objects only" }
   let ann ← relevanceOfRouteCert policy rc
-  (IxCC.Correct.groundCheckAStrRes inp.kernel a.src ann n target).mapError
+  (IxCC.Correct.groundCheckAStrResR inp.kernel a.src ann n target
+      (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
     fun msg => { stage := .cert, code := "ground.strResult", message := msg }
 
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytesRc`)**:
