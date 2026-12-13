@@ -34,7 +34,7 @@ the Margin!"* (preprint).
 <table>
   <tr>
     <td align="center" width="25%">
-      <a href="docs/Ixon.md">
+      <a href="crates/ixon/src/lib.rs">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixon-dark.svg">
           <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixon-light.svg">
@@ -44,7 +44,7 @@ the Margin!"* (preprint).
       <sub><strong>Wire IR</strong><br/>Content-Addressed Ixon v5</sub>
     </td>
     <td align="center" width="25%">
-      <a href="docs/kernel.md">
+      <a href="IxCK/Kernel.lean">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixck-dark.svg">
           <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixck-light.svg">
@@ -54,7 +54,7 @@ the Margin!"* (preprint).
       <sub><strong>Certified Kernel</strong><br/>Set-Theoretic Soundness</sub>
     </td>
     <td align="center" width="25%">
-      <a href="docs/formal-aiur-migration.md">
+      <a href="Aiur/Aiur/Modules.lean">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ixvm-dark.svg">
           <source media="(prefers-color-scheme: light)" srcset="docs/assets/ixvm-light.svg">
@@ -80,8 +80,8 @@ the Margin!"* (preprint).
 
 | Component | Path | What it does |
 | --- | --- | --- |
-| **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, [docs/Ixon.md](docs/Ixon.md) | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
-| **IxCK** | `IxCK/Kernel/`, [docs/kernel.md](docs/kernel.md) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
+| **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, [crates/ixon/src/lib.rs](crates/ixon/src/lib.rs) | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
+| **IxCK** | `IxCK/Kernel/`, [IxCK/Kernel.lean](IxCK/Kernel.lean) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
 | **IxVM & Formal Aiur** | `Aiur/`, `IxVM/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and formal Aiur circuit implementation of Ixon typechecking and evaluation with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. |
 | **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`d2ea2677`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, 1–8 hops, zero trusted setup), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
 | **IxCC (Certified x86-64)** | `IxCC/`, [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler (`ixcc compile`, `check-cert [--stdin]`, `verify-exe`) with `0` native externs and `202/202` `RootUse` capstones, including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`); arbitrary-precision `--bignat` uses lib-pinned partial replay (`uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved). |
@@ -89,14 +89,15 @@ the Margin!"* (preprint).
 | **P2P Artifact Sharing** | `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix serve`, `ix connect`). |
 
 **Documentation guides:** [docs/README.md](docs/README.md) (index),
+[AGENTS.md](AGENTS.md) (repo & contributor map),
 [docs/install.md](docs/install.md), [docs/quickstart.md](docs/quickstart.md),
 [docs/claims.md](docs/claims.md), [docs/security.md](docs/security.md),
 [docs/stark-parameters.md](docs/stark-parameters.md),
 [docs/hardware.md](docs/hardware.md), [docs/cli.md](docs/cli.md),
-[docs/formal-aiur-migration.md](docs/formal-aiur-migration.md),
-[docs/formal-aiur-unified-controller.md](docs/formal-aiur-unified-controller.md),
+[Aiur/Aiur/Modules.lean](Aiur/Aiur/Modules.lean),
+[crates/aggregate-controller/src/lib.rs](crates/aggregate-controller/src/lib.rs),
 [IxCC/README.md](IxCC/README.md), and
-[docs/ixcc-aiur-compiler.md](docs/ixcc-aiur-compiler.md).
+[IxCCAiur/IxCCAiur.lean](IxCCAiur/IxCCAiur.lean).
 
 ## Cryptographic Endpoints & Security Claims
 
@@ -164,7 +165,7 @@ a 32-byte seed and has no proved hiding guarantee.
 [Benchmark records](Benchmarks/v05_manifest.json) distinguish historical
 handwritten-circuit runs from compiled IxVM-C. The [Init + Std reference
 artifact](Tests/Fixtures/initstd-reference.txt) contains 100,402 Ixon records,
-of which 99,465 are [claimable](docs/kernel.md#claimable-records). The builder
+of which 99,465 are [claimable](IxCK/Kernel.lean). The builder
 excludes 931 outside Lean's logic, 4 inert roots and 2 records that depend
 on those roots.
 
@@ -181,7 +182,7 @@ in every set theory with an $\omega$-chain of Grothendieck universes,
 `Ix.Kernel.SetTheory`), yielding `checkBytes_no_proof_of_False`. The proofs use
 only Lean's standard three axioms (`propext`, `Classical.choice`, `Quot.sound`);
 `Models/SetTheory` constructs a set theory from $\omega$ inaccessible cardinals.
-See [docs/kernel.md](docs/kernel.md) for what is proved, what is trusted, and
+See [IxCK/Kernel.lean](IxCK/Kernel.lean) for what is proved, what is trusted, and
 what the audit gate checks:
 
 ```sh
@@ -267,7 +268,7 @@ lake exe ix prove --gpu-device 0 --ixe InitStd.ixe Vector.extract_append
 GPU proofs use the same Goldilocks/BLAKE3 protocol and wire format as CPU proofs
 and remain verifiable on CPU. Multi-GPU sharded aggregation
 (`ix prove --aggregate --lanes N --gpu-device 0 --ixe E --ixes M`) is documented
-in [docs/formal-aiur-orchestration.md](docs/formal-aiur-orchestration.md).
+in [crates/ix-prover/src/lib.rs](crates/ix-prover/src/lib.rs).
 Benchmarks are tracked at https://bencher.dev/console/projects/ix/plots
 (`ix bench`, [docs/benchmarking.md](docs/benchmarking.md)).
 

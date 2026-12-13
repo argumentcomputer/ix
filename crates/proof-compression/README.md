@@ -59,9 +59,8 @@ L3 stages (`ix legacy compress --aiur-stages`), verified via
 `ix verify --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>`
 (or `ix legacy verify --allow-legacy ...`) or on-chain via
 [`contracts/plonk`](../../contracts/plonk/README.md) (`IxL3PlonkVerifier.sol`).
-See [docs/legacy-pairing.md](../../docs/legacy-pairing.md),
-[docs/archive/aiur-compression-architecture.md](../../docs/archive/aiur-compression-architecture.md),
-and [docs/ixcc-aiur-compiler.md](../../docs/ixcc-aiur-compiler.md).
+See [docs/legacy-pairing.md](../../docs/legacy-pairing.md)
+and [IxCCAiur/IxCCAiur.lean](../../IxCCAiur/IxCCAiur.lean).
 
 ## CUDA and profiling
 
@@ -86,7 +85,7 @@ multi-stark's `libmulti_stark_cuda.so`.
 
 `IX_NO_PAR=1` builds without the `parallel` feature.
 
-See [Formal Aiur in Ix](../../docs/formal-aiur-migration.md#cuda-and-native-builds)
+See [Aiur GPU proving](../aiur/src/trace/stark/gpu.rs)
 for shared CUDA backend packaging and host-toolchain requirements. When deploying `ix`,
 copy both libraries from `.lake/build/lib` into `../lib` relative to the
 executable.
@@ -161,6 +160,4 @@ substantial resource costs and are run separately from the small checks.
 The CLI tests (`lake test -- compression-cli`) cover setup selection, claim
 type checks and the refusal of unsupported or retired proof versions.
 
-Sizing and benchmark context is retained in the archived
-[benchmark comparison](../../docs/archive/proof-benchmark-comparison.md) and
-[stage construction notes](../../docs/archive/compression-stage-collapse.md).
+Sizing and benchmark methodology is documented in [docs/benchmarking.md](../../docs/benchmarking.md).

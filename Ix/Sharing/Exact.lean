@@ -1,14 +1,18 @@
 /-
   Sharing tables of anonymous Ixon constants: the canonical construction and
-  its reference searches (`docs/sharing-minimum.md`).
+  its reference searches.
 
   The compiler shares every block with the tiered canonical construction
-  `canonicalSharingTiered` (rule `sharing-k16-greedy-v1`): phase 1 uses the fixed
-  K16 initial-component families at widths 1, 2 and 3, phase 2
-  allocates the table slots, phase 3 re-materializes every part under the
-  real TagN widths, and the candidate with the fewest bytes wins.
+  `canonicalSharingTiered .tagN` (rule `sharing-k16-greedy-v1`, Lean-only —
+  the legacy Rust port was retired in PR #677): phase 1 uses the fixed K16
+  initial-component families at widths 1, 2 and 3 (components ≤ 16 use every
+  subset; larger components use the deterministic greedy chain), phase 2
+  allocates an exact first tier of eight 1-byte slots and orders the rest by
+  Kahn priority, phase 3 re-materializes every entry and root at the real TagN
+  widths (`f ∈ {0, 2, 4}`), and the candidate with the fewest real bytes wins
+  (ties to lower width). Primary tables never depend on metadata.
 
-  The global exact minimum of `docs/sharing-minimum.md` §3 is computed by the
+  The global exact minimum is computed by the
   width-state search (`optimizeSharing`, `normalizeConstantSharing`,
   `Exact.Search`): for a resolved Constant, the feasible backward-reference
   encoding with the least key

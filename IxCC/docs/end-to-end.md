@@ -10,7 +10,7 @@ now implemented and certified in the separate [`IxCCAiur`](../../IxCCAiur/README
 package (`160`-root `CompiledIxVMClosureManifest`, `94/94` `RootUse` capstones in
 `IxCCTranslate/Tools/box/RootUse.lean.in`). The historical design rationale below
 is retained for traceability; see [ep1-bridge.md](ep1-bridge.md) and
-[docs/ixcc-aiur-compiler.md](../../docs/ixcc-aiur-compiler.md) for current 0.5.0
+[IxCCAiur/IxCCAiur.lean](../../IxCCAiur/IxCCAiur.lean) for current 0.5.0
 status. This page says
 what "certified end to end" is to mean for each back end, what the routes
 share and what each trusts. The [roadmap](roadmap.md#plan) schedules the

@@ -1,4 +1,18 @@
-//! Stage-one population on the GPU (`AIUR_GPU_TRACE=generated`).
+//! Stage-one population on the GPU (`AIUR_GPU_TRACE=generated` or `compiled`).
+//!
+//! ### CUDA Build & Runtime Controls
+//! - Lake build switches: `IX_CUDA=1` (multi-stark CUDA backend + sppark NTTs),
+//!   `IX_CUDA_TRACE_CODEGEN=1` (generated CUDA row writers), and
+//!   `IX_FORMAL_COMPILED_TRACE=1` (`crates/formal-generated` CUDA writers for
+//!   `AIUR_GPU_TRACE=compiled`). Proof bytes match CPU byte-for-byte.
+//! - Key runtime controls: `AIUR_TRACE_SHARD_MAX_CELLS` (default `1.5e9` for
+//!   96 GiB VRAM at `log_blowup = 2`; `2.0e9` opt-in on 96 GiB Blackwell;
+//!   `600e6..750e6` on 48 GiB GPUs), `AIUR_GPU_TRACE` (`host` / `generated` /
+//!   `compiled`), `AIUR_GPU_TRACE_RELEASE=0` (pin device record), and
+//!   `IX_TEST_CUDA=1 lake env lean --run Scripts/CheckFormal.lean` (hardware parity gate).
+//! - Under tight VRAM pressure, host-fallback downloads in `DeviceTrace::write_rows`
+//!   tile at `WRITE_ROWS_TILE_BYTES = 64 MiB`, and `Buffer::new` retries once after
+//!   `multi_stark::cuda::release_device_memory()`.
 //!
 //! Function circuits whose population plans need no host-only state are
 //! filled on the device by `cuda/population.cu`, which interprets the same

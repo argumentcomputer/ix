@@ -86,7 +86,7 @@ IX_FORMAL_COMPILED_TRACE=1 lake build ix
 
 Lake auto-detects installed GPU SM architectures; set `MULTI_STARK_CUDA_ARCHS` explicitly for cross-builds (for example `120` for Blackwell or `80` for Ampere/CI).
 
-CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via `$ORIGIN/../lib`. If you copy `.lake/build/bin/ix` out of the build tree, copy `.lake/build/lib/` beside it. If building under a Nix toolchain on a non-NixOS Linux host, see the `LD_PRELOAD` note in [aiur-gpu-proving.md](aiur-gpu-proving.md#1-building-for-cuda).
+CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via `$ORIGIN/../lib`. If you copy `.lake/build/bin/ix` out of the build tree, copy `.lake/build/lib/` beside it. If building under a Nix toolchain on a non-NixOS Linux host, see the `LD_PRELOAD` note in [aiur-gpu-proving.md](../crates/aiur/src/trace/stark/gpu.rs).
 
 ### Build `ixcc` (certified Lean-to-x86-64 compiler)
 

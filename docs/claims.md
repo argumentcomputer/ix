@@ -43,7 +43,7 @@ digest equality alone does not establish the second run. For full two-run
 coverage, supply a matching `--binding-proof` and confirm the verifier reports
 that it discharged the binding. A binding environment alone cannot do so.
 
-**Aggregation limit (IX-5).** The [generic child verifier](recursion-soundness.md)
+**Aggregation limit (IX-5).** The [generic child verifier](../Ix/Cert/Aggr/Recursion.lean)
 cannot supply a whole-batch IxVM-C leaf for the current compiled key.
 Circuit 134 has zero row weight in the generic Lean mirror. The
 [fixed child model](../IxCCAiur/IxCCAiur/Compression/WireBridge/FixedChild.lean)
@@ -62,7 +62,7 @@ through this argument.
 
 Separate non-STARK or auxiliary claim tools in Ix 0.5:
 
-- **Host admission receipts (`IXHC` v1 by default, v2 with explicit opt-in):** produced by standalone `ixck check --host-out` and replayed by `ixck verify-host` (`ix check-lean` / `ix verify-host` remain one-release deprecated aliases); see [host-admission.md](host-admission.md).
+- **Host admission receipts (`IXHC` v1 by default, v2 with explicit opt-in):** produced by standalone `ixck check --host-out` and replayed by `ixck verify-host` (`ix check-lean` / `ix verify-host` remain one-release deprecated aliases); see [host-admission.md](../Ix/HostAdmission.lean).
 - **Frontend elaboration commitments** use `Ixon.ElabClaim` (`0xE8 0x0B`). `ix elab --verify-claim` reruns Ix's native frontend for `parseOnly`, `alphaEnv`, `ixonEnv` or `singleConst`. A match establishes no typing judgment or agreement with Lean. The four certified frontend circuits in `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` are separate. No shipped verifier accepts an elaboration STARK, and `ix verify` reserves that tag.
 - **Margin inclusion proofs (`ix margin <export|prove|verify>`):** 257-byte BLAKE3 Merkle inclusion proofs over curated 256-constant export tables (≤ 262 bytes) anchored to a verified `CheckEnv` STARK root.
 
@@ -117,7 +117,7 @@ The following preconditions matter even for proofs that pass policy.
 |---|---|---|
 | Direct handwritten typing | Accepted check and matching binding claim with default literal support | The singleton refinement needs the specified axiom-free, assumption-free claim form. The two-run bound requires the same binding and hash agreement. Shards require a closed, ordered partition and `NoBlockAssumedRef`. |
 | Direct compiled typing | CI replays the per-chip compiler, package and key digests, fixed trace, eight-field root, depth and fuel checks. The consumer must pin those same artifacts. | The fused stream driver derives the binding simulation from `checkLinked`, the matching cutover and clock limits. The theorem still needs `hFrontDrv`, `hLinkDrv`, `hStrict`, `hBind` and `hRunTrans` for that same program. Standalone verification does not replay the compiler and translation evidence. The CLI reports `theorem: none`. |
-| Aggregate | The CLI checks the proof, public claim and pinned key. With a manifest it also checks coverage and the dependency graph. | Deterministic composition takes an `AcceptedAggrTree`. The extraction result needs a checked execution graph, local root and child knowledge, `hLeafWf`, `hBatchWf`, `hStep`, the allowed shape and batch restrictions, and the collision exclusions. The [local parent proof](recursion-soundness.md) recovers the selected controller and its checks from an observed execution with program, key and trace bounds. The CLI does not reconstruct that graph. In joint compiled bounds the witness tree `tW` and semantic context `ctxNL` occur inside the event. A bound on that event does not extract them. |
+| Aggregate | The CLI checks the proof, public claim and pinned key. With a manifest it also checks coverage and the dependency graph. | Deterministic composition takes an `AcceptedAggrTree`. The extraction result needs a checked execution graph, local root and child knowledge, `hLeafWf`, `hBatchWf`, `hStep`, the allowed shape and batch restrictions, and the collision exclusions. The [local parent proof](../Ix/Cert/Aggr/Recursion.lean) recovers the selected controller and its checks from an observed execution with program, key and trace bounds. The CLI does not reconstruct that graph. In joint compiled bounds the witness tree `tW` and semantic context `ctxNL` occur inside the event. A bound on that event does not extract them. |
 | Compact | Strict outer verification checks the selected public statement. Independent key and metadata pins are required for a trusted tiling chain. | Inner validity requires local extraction or explicit witnesses, the matching child keys, statement linkage and the applicable direct and aggregate assumptions above. Where the statement takes `LO : OuterLink`, the caller must connect the actual outer key to the modeled circuit. |
 | Inner field and memo | Stage-1 pinning and key checks give field balance. The 133-bit per-round result requires the guarded shape, row, shard, fixed-trace and degree checks. | Integer memo counts use the demand-slot budget. Neither deployed compiled key passes the generic raw-message `balanceKeyOk` check. The separate unit-weight result also requires unit messages. |
 
@@ -148,7 +148,7 @@ uses `Ix.Claim.de_ser` on well-formed claims. It assumes
 BLAKE3 on those serializations, and retains the key checks, random-oracle
 model and collision alternative. `CircuitComposedLiftToConditionalAxioms`
 covers axiom-free claims only. For evaluation, see the
-[handwritten definitional equality theorem](eval-claims.md#verification-policy-and-soundness-status).
+[handwritten definitional equality theorem](../Ix/IxEval.lean).
 
 Concrete no-`False` statements over `VSet` assume `VSet.OmegaUniverses`.
 `carneiro_implies_vset_omegaUniverses` derives it from
@@ -201,9 +201,9 @@ These notes explain selected assumptions from the [binder inventory](claim-binde
    bound one outer verifier. The single-final-proof crossing, for example
    `Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip`,
    requires outer-level child knowledge to recover the inner statement.
-   See [recursion soundness](recursion-soundness.md) for the precise class,
+   See [recursion soundness](../Ix/Cert/Aggr/Recursion.lean) for the precise class,
    witness and key requirements.
-2. **Post-quantum QROM explicit-witness & ideal-sponge boundaries:** The machine-checked post-quantum bounds model BLAKE3-256 as a concrete finite ideal sponge + Merkle standard QRO (not multi-block byte-level BLAKE3 squeezing, which is post-0.5) and report **quantum oracle queries** (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b full-cap / ~62.5b concrete for 8-hop explicit-chain union). [Single-outer QRO composition](recursion-soundness.md) for narrow recursion assumes local `ChildKnowledge` and adds the extractor losses. The explicit-chain theorems prove claim-chained parallel shared-oracle verification where every hop/subtree proof is explicitly output and checked against one shared QRO (no quantum rewinding or hidden-inner `ChildKnowledgeAfter` extraction).
+2. **Post-quantum QROM explicit-witness & ideal-sponge boundaries:** The machine-checked post-quantum bounds model BLAKE3-256 as a concrete finite ideal sponge + Merkle standard QRO (not multi-block byte-level BLAKE3 squeezing, which is post-0.5) and report **quantum oracle queries** (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b full-cap / ~62.5b concrete for 8-hop explicit-chain union). [Single-outer QRO composition](../Ix/Cert/Aggr/Recursion.lean) for narrow recursion assumes local `ChildKnowledge` and adds the extractor losses. The explicit-chain theorems prove claim-chained parallel shared-oracle verification where every hop/subtree proof is explicitly output and checked against one shared QRO (no quantum rewinding or hidden-inner `ChildKnowledgeAfter` extraction).
 3. **Integer counts and security units.** The linked program obtains integer memo counts from field balance and the checked demand-slot budget. The separate raw-message integer statement requires `Model.balanceKeyOk` and statement checks, while the guarded trailing-zero counting corollary uses a sender weight at most 32,768 and unit messages. The CI key and shape checks imply the weight cap by `guarded_weight_le_of_keyedWeight`. Neither route supplies the memo theorem. Throughout Ix documentation, **bits of hashing work** (classical ROM: 124b/123b byte-ROM, 127.71b ideal-sponge ceiling), **quantum oracle queries** (standard QRO: ~61.5b/64.0b single-proof, ~60.0b/62.5b 8-hop union), and **Johnson query-phase estimates** (FRI query term alone, e.g., 142.24b classical) are distinct units and are never conflated.
 4. **Acyclicity of conditional assumption discharge:** Composing conditional shards (`CheckEnv(S, A)`) across an aggregation DAG assumes acyclicity of the assumption-discharge dependency relation (`WellFounded Dep` / DAG-closed graph).
 5. **Set-theoretic universes (`ZF⁻ + ω` / Grothendieck universes):** `Ix.Kernel.model_exists` produces a model in any `Ix.Kernel.SetTheory V`, i.e., a set theory supplying an infinite hierarchy of Grothendieck universes (matching standard type-theoretic consistency assumptions for Lean 4).
@@ -212,7 +212,7 @@ These notes explain selected assumptions from the [binder inventory](claim-binde
 8. **Stage-isolated proofs, compiler finalization, hand-bound chips, and Rust prover:**
    - `Ix.Cert.CompileCorrect` covers the pure `Ix.Cert.compileReport` function; `Ix.RoleBinding.Compile.finalize` additions, display metadata, and mutual-block `DeclMatches` alignment are stage-isolated / outside the theorem in 0.5.
    - `Ix.Cert.Aggr.aggregated_root_sound` is stage-isolated: `AcceptedAggrTree` is an explicit witness parameter rather than mechanically extracted from `ObsFn ixAggrEntry`.
-   - The [clocked FIR simulations](ixcc-aiur-compiler.md#clocked-simulation-for-the-31-bindings) cover all 31 linked functions under the executable program check, including the UTF-8 caller invariant. CI evaluates the check on the pinned closure.
+   - The [clocked FIR simulations](../IxCCAiur/IxCCAiur.lean) cover all 31 linked functions under the executable program check, including the UTF-8 caller invariant. CI evaluates the check on the pinned closure.
    - The 31 hand-bound Rust/AIR chip specifications in `crates/aiur` / `multi-stark` are covered by CI differential and mirror-parity tests in 0.5 rather than extracted mechanically from Lean.
    - Zero-knowledge hiding (`--stark-zk`) is proved as an ROM HVZK theorem on CertiFRI's Lean `v6-zk` model; **no hiding property is proved for the shipped Rust prover**.
    - On default `ix verify`, the Lean verifier and Rust verifier must agree; passing `--ixvm-vk` / `--aggr-vk` removes the Rust verifier from batch verification entirely, leaving only Lean 4's compiler/runtime and OS/hardware in the verifier TCB.

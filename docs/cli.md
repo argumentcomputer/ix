@@ -8,8 +8,8 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `ix
 
 | Command | Summary |
 |---|---|
-| `ixck check <file.ixe> [flags]` | A complete bound run uses certified logical or tiered admission. Persist an `IXHC` receipt with `--host-out` or `--host-store`. Use `--host-v2` to bind the checker executable, policy and main partition. Selected, capped and `--allow-declined` checks give uncertified per-record verdicts. A whole run without admission exits 4 if its records passed. Unsupported declarations without rejects exit 8. A tier axiom or tier main in an admitted artifact gives exit 9. See [kernel exit codes](kernel.md#limits-at-the-command-line-and-exit-codes). |
-| `ixck verify-host <addr> <file.ixe> [--statement-file <file.ixhc>]` | Authenticate and replay an `IXHC` receipt under the current specification and local pin policy. The default accepts v1 only. Pass [`--v2`](host-admission.md) for v2 under the same executable and resolved limits. Published names are outside replay. A tier axiom or tier main gives exit 9. |
+| `ixck check <file.ixe> [flags]` | A complete bound run uses certified logical or tiered admission. Persist an `IXHC` receipt with `--host-out` or `--host-store`. Use `--host-v2` to bind the checker executable, policy and main partition. Selected, capped and `--allow-declined` checks give uncertified per-record verdicts. A whole run without admission exits 4 if its records passed. Unsupported declarations without rejects exit 8. A tier axiom or tier main in an admitted artifact gives exit 9. See [kernel exit codes](../IxCK/Kernel.lean). |
+| `ixck verify-host <addr> <file.ixe> [--statement-file <file.ixhc>]` | Authenticate and replay an `IXHC` receipt under the current specification and local pin policy. The default accepts v1 only. Pass [`--v2`](../Ix/HostAdmission.lean) for v2 under the same executable and resolved limits. Published names are outside replay. A tier axiom or tier main gives exit 9. |
 
 *(Deprecated aliases `ix check-lean` and `ix verify-host` remain in `ix` for one release and print a deprecation notice to stderr.)*
 

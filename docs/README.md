@@ -1,20 +1,28 @@
-# Ix 0.5.0 Documentation
+# Ix Documentation
 
-Ix 0.5.0 (Lean `4.34.1`, CertiFRI Lean and Rust `d2ea2677`) is a content-addressed proof-carrying compilation and verification stack for Lean 4: a standalone certified Lean kernel (`ixck`), a certified Lean-to-Ixon compiler (`ix compile`) and a native `.ix` frontend (`ix elab`), a Multi-STARK prover/aggregator (`ix`), transparent and hiding Protocol `v6` / `v6-zk` STARK compression (1–8 hops, verified live by `OuterCompact.outerAcceptsStrict`), amortized 257-byte Merkle margin proofs (`ix margin`), and a zero-native-extern certified Lean-to-x86-64 compiler (`ixcc`, with a [Route D checker](../IxCC/docs/ep1-bridge.md) for grounded ELF files).
+Cross-cutting user, release, security, and CI guides live here. For repository
+layout, invariants, and verification commands, see [AGENTS.md](../AGENTS.md).
+Subsystem architecture and wire/proof contracts live directly in source module
+and declaration docstrings (`.lean` `/-! ... -/` and `.rs` `//! ...`).
 
-## Core Guide (Release 0.5.0)
+## User & Release Guides
 
-1. **[Install](install.md)** — Nix and source builds, toolchain prerequisites (`4.34.1` / `1.98.1`), the ~56 GiB RAM peak for compiling `IxCK/Kernel/Binding/Witness.lean`, and CUDA builds.
-2. **[Quickstart](quickstart.md)** — End-to-end walkthrough of `ix compile`, `ix elab`, `ixck check`, `ix prove`, `ix verify`, `ix compress --stark` / `--stark-zk`, and `ix margin`.
-3. **[Claims & Formal Guarantees](claims.md)** — Claim kinds, default fail-closed admission policy, machine-checked theorems, and explicit named assumptions.
-4. **[Security & Trust Base](security.md)** — Classical byte-ROM bounds (124b / 123b transparent, 123.7b / 123b hiding, bits of hashing work), ideal-sponge post-quantum QROM bounds (~61.5b / 64.0b single-proof and ~60.0b / 62.5b 8-hop explicit-chain union in quantum oracle queries; no unconditional quantum extractor for hidden inner proofs), 466-root `CompiledIxVMClosureManifest` & 121-root `Ix/Cert/Security/ClosureManifest.lean`, zero-knowledge scope, TCB inventory, and legacy pairing status.
-5. **[Hardware & Resource Sizing](hardware.md)** — Reference hardware tiers (96 GiB Blackwell GPU, 48 GiB GPU, H200 `Init+Std` / `Mathlib` benchmarks, 8–16 GiB CPU verifier, source build host) and memory/sharding controls.
-6. **[CLI Reference](cli.md)** — Concise reference for `ix`, `ixck`, `ix elab`, `ix margin`, `ix legacy`, `ix dev`, `ixcc`, and verification policy gates.
+- [install.md](install.md) — Building and installing `ix`, `ixck`, and `ixcc`
+- [quickstart.md](quickstart.md) — End-to-end compile, prove, verify, and compress walkthrough
+- [cli.md](cli.md) — Command-line reference for `ix` and `ixck`
+- [hardware.md](hardware.md) — CPU, RAM, and GPU sizing guidance
+- [claims.md](claims.md) — Formal claim coverage, theorem inventory, and open assumptions
+- [claim-binders.md](claim-binders.md) — Generated theorem binder inventory (`Scripts/CheckClaimTheorems.lean`)
+- [security.md](security.md) — Cryptographic endpoints, pinned keys, and security posture
+- [stark-parameters.md](stark-parameters.md) — Protocol `v6` / `v6-zk` STARK parameters and bounds
+- [legacy-pairing.md](legacy-pairing.md) — Legacy BN254 / BLS12-381 pairing demonstration endpoints
+- [ci.md](ci.md) — CI workflows, runners, and merge-queue gates
+- [benchmarking.md](benchmarking.md) — Benchmarking methodology and runner setup
 
-## Technical Reference
+## Subsystem Entry Modules (In-Source Docstrings)
 
-- **Kernel & Wire Format:** [kernel.md](kernel.md), [host-admission.md](host-admission.md), [Ixon.md](Ixon.md), [Ixon-v4.md](Ixon-v4.md), [ixon-text-v3.md](ixon-text-v3.md), [ix_canonicity.md](ix_canonicity.md), [kernel_identity.md](kernel_identity.md), [source-contracts.md](source-contracts.md), [resource-checking.md](resource-checking.md), [sharing-minimum.md](sharing-minimum.md)
-- **Proving, Soundness & Security:** [stark-parameters.md](stark-parameters.md), [endpoint-security-review.md](endpoint-security-review.md), [recursion-soundness.md](recursion-soundness.md), [deployed-verifier-gaps.md](deployed-verifier-gaps.md), [ix-aiur-soundness.md](ix-aiur-soundness.md), [ixvm-end-to-end.md](ixvm-end-to-end.md), [key-provenance.md](key-provenance.md), [pq-protocol-decision.md](pq-protocol-decision.md), [eval-claims.md](eval-claims.md), [legacy-pairing.md](legacy-pairing.md)
-- **GPU Proving & Architecture:** [aiur-gpu-proving.md](aiur-gpu-proving.md), [prover-resource-defaults.md](prover-resource-defaults.md), [formal-aiur-unified-controller.md](formal-aiur-unified-controller.md), [formal-aiur-orchestration.md](formal-aiur-orchestration.md), [aiur-stark-shrinker-migration.md](aiur-stark-shrinker-migration.md), [formal-aiur-migration.md](formal-aiur-migration.md), [benchmarking.md](benchmarking.md)
-- **Compilers & Developer Guides:** [ixcc-aiur-compiler.md](ixcc-aiur-compiler.md), [ixcc-bench-results.md](ixcc-bench-results.md), [formal-aiur-codegen.md](formal-aiur-codegen.md), [formal-aiur-direct-ffi.md](formal-aiur-direct-ffi.md), [formal-aiur-modules.md](formal-aiur-modules.md), [formal-aiur-native-execution.md](formal-aiur-native-execution.md), [formal-aiur-streaming-traces.md](formal-aiur-streaming-traces.md), [ffi.md](ffi.md), [ci.md](ci.md), [retired-rust.md](retired-rust.md)
-- **Historical Archive:** [archive/README.md](archive/README.md) — Pre-0.5 design studies, superseded plans, and archived measurements.
+- **Ixon & IxCK:** [IxCK/Kernel.lean](../IxCK/Kernel.lean), [IxCK/Kernel/Admission.lean](../IxCK/Kernel/Admission.lean), [IxCK/Resource.lean](../IxCK/Resource.lean), [crates/ixon/src/lib.rs](../crates/ixon/src/lib.rs)
+- **Host, Compiler & Sharing:** [Ix/HostAdmission.lean](../Ix/HostAdmission.lean), [Ix/Compile/SourceContract.lean](../Ix/Compile/SourceContract.lean), [Ix/Sharing/Exact.lean](../Ix/Sharing/Exact.lean), [Ix/Cert/Canon.lean](../Ix/Cert/Canon.lean)
+- **Formal Soundness & Keys:** [Ix/Cert/Security/SecurityAudit.lean](../Ix/Cert/Security/SecurityAudit.lean), [Ix/Cert/Aggr/Recursion.lean](../Ix/Cert/Aggr/Recursion.lean), [Ix/Cert/MultiStark/FormalKey.lean](../Ix/Cert/MultiStark/FormalKey.lean), [Ix/Cert/IxVMBridge/EndToEnd.lean](../Ix/Cert/IxVMBridge/EndToEnd.lean), [Ix/IxEval.lean](../Ix/IxEval.lean)
+- **Aiur & Rust Prover:** [Aiur/Aiur/Modules.lean](../Aiur/Aiur/Modules.lean), [crates/ix-prover/src/lib.rs](../crates/ix-prover/src/lib.rs), [crates/aggregate-controller/src/lib.rs](../crates/aggregate-controller/src/lib.rs), [crates/aiur/src/trace.rs](../crates/aiur/src/trace.rs), [crates/aiur/src/trace/stark/gpu.rs](../crates/aiur/src/trace/stark/gpu.rs), [crates/ffi/src/lib.rs](../crates/ffi/src/lib.rs)
+- **IxCC & IxCCAiur:** [IxCC/README.md](../IxCC/README.md), [IxCCAiur/README.md](../IxCCAiur/README.md), [IxCCAiur/IxCCAiur.lean](../IxCCAiur/IxCCAiur.lean)

@@ -15,9 +15,8 @@ The kernel-side boundary of the certified Ixon checker. The checker
 was originally derived from con-leche and has diverged substantially in this
 repository (43 of 445 inherited modules unchanged, 402 modified, and over 220
 Ix-only modules, including moded keys, role specifications, a 14-law `Model`,
-the typing tier, and rules-tier extensions for IxVM; see `IxCK/Kernel/NOTICE`
-and `docs/kernel.md`). Alongside the checker, this umbrella re-exports Ix's
-boundary:
+the typing tier, and rules-tier extensions for IxVM; see `IxCK/Kernel/NOTICE`).
+Alongside the checker, this umbrella re-exports Ix's boundary:
 
 * `Ix.Kernel.Reader` (`IxCK/Kernel/Ixon/Reader.lean`, with
   `ReaderSpec`): the Ixon reader from decoded records to
@@ -40,9 +39,24 @@ boundary:
   `Egress/Projection.lean`) that projection reconstruction runs;
 * `Ix.Kernel.Audit`: the certified gate's manifest and audits.
 
-The certified API, `Ix.Kernel.Admission.checkBytes`
-(`IxCK/Kernel/Admission.lean`), runs the byte stage, this reader and the
-fold; this umbrella does not import it. Its public theorems (model
-existence over `Ix.Kernel.Model`, no proof of the pinned `False`, fidelity,
-resources) are in `Ix.Kernel.Admission.Theorems`. The contract, trust
-surface, audits and origin are described in `docs/kernel.md`. -/
+### Certified Entry, Boundary Rule & Trust Surface
+
+* **Certified entry:** `Ix.Kernel.Admission.checkBytes`
+  (`IxCK/Kernel/Admission.lean`) runs `preflight → uniqueKeys → authenticate →
+  admitBinding → decodeRecords → Reader → evidenceOf → preparePrelude →
+  checkDecls .verified`. Public theorems (`checkBytes_has_model`,
+  `checkBytes_no_proof_of_False`, fidelity, tiered typing, resource limits) live
+  in `Ix.Kernel.Admission.Theorems`.
+* **Identity boundary rule:** Anything crossing the kernel boundary (claims,
+  public values, proof-store entries, assumption sets) is identified strictly by
+  cryptographic Ixon `Address`. Internal ephemeral node hashes (`@[computed_field]`
+  in `IxCK/Kernel/Cached/ExprNodes.lean`) never escape into serialized artifacts.
+* **Typing tier & limits:** Logical declarations carry a set-theoretic model in
+  any `Ix.Kernel.SetTheory` (instantiated on Mathlib `ZFSet` in `Models/SetTheory`);
+  unsafe/opaque tier declarations carry typing without a logical model. Resource
+  caps (`--max-depth`, `--level-budget`, record/blob/byte limits) fail closed
+  with exit 6 (`Ix/Cli/KernelLimits.lean`).
+* **Axioms & trust census:** Standard Lean axioms `[propext, Classical.choice,
+  Quot.sound]` only; `@[computed_field]` in `IxCK/Kernel/Cached/ExprNodes.lean`
+  and `Address.admissionHash` (`Ix/Address/Admission.lean`) are the explicitly
+  audited runtime substitutions (`Ix.Kernel.Audit.Roots`). -/

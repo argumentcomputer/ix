@@ -13,14 +13,14 @@ Verification and proving have dramatically different hardware footprints. Verify
 
 ## 2. Verifier Footprint (CPU-Only)
 
-- **`ixck check`** runs on the CPU. Full Mathlib includes unsafe inductives from the pinned Aesop and Batteries dependencies, which IxCK declines. Use [IxVM](kernel.md#claimable-records) for the claimable subset. For a local measurement run `ixck check input.ixe --workers 8 --json timings.json` and report the CPU, worker count, revision and artifact. Whole-run `check-time` spans command entry to verdict, including input authentication. `peak-rss` is process peak resident memory in bytes when available. No full-Mathlib acceptance or memory estimate follows from a partial check.
+- **`ixck check`** runs on the CPU. Full Mathlib includes unsafe inductives from the pinned Aesop and Batteries dependencies, which IxCK declines. Use [IxVM](../IxCK/Kernel.lean) for the claimable subset. For a local measurement run `ixck check input.ixe --workers 8 --json timings.json` and report the CPU, worker count, revision and artifact. Whole-run `check-time` spans command entry to verdict, including input authentication. `peak-rss` is process peak resident memory in bytes when available. No full-Mathlib acceptance or memory estimate follows from a partial check.
 - One [Init + Std measurement](../Benchmarks/Kernel/ixck-initstd.json) on a shared Xeon 6975P-C host with `--workers 8` took 195.314 s from checker command entry to verdict (196.39 s process wall time, 4,809,076 KiB peak RSS). Whole admission accepted 100,402 records, including 922 tier constants checked for typing only. Six tier axioms triggered exit 9. The separate reporting pass checked or read 97,054 records for 117,694 named subjects.
 - **`ix verify` (Endpoint 1 `IXSTARK6` v3):** Pure CPU execution, verifying compact outer STARK proofs in well under a second (`< 150 ms` typical for Endpoint 1 Lean/Rust verification) with minimal RAM.
 - **`ix margin verify`:** Verifies 257-byte canonical Merkle inclusion proofs (up to 8 BLAKE3-256 compressions) in microseconds and negligible memory.
 
 ## 3. Prover Memory and Sharding Controls
 
-`ix shard` and `ix prove --aggregate` share a host-memory budget model (see [prover-resource-defaults.md](prover-resource-defaults.md) and [aiur-gpu-proving.md](aiur-gpu-proving.md)). The default budget is 80% of the smaller of physical memory and the static cgroup ceiling, when present. An explicit `--max-ram` sets the budget for the whole process.
+`ix shard` and `ix prove --aggregate` share a host-memory budget model (see [prover-resource-defaults.md](../crates/aggregate-controller/src/plan.rs) and [aiur-gpu-proving.md](../crates/aiur/src/trace/stark/gpu.rs)). The default budget is 80% of the smaller of physical memory and the static cgroup ceiling, when present. An explicit `--max-ram` sets the budget for the whole process.
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -42,4 +42,4 @@ Verification and proving have dramatically different hardware footprints. Verify
 - Always pair `--out-ixes <proven.ixes>` with `ix prove --aggregate`: if any heavy leaf exceeds `AIUR_RECORD_MAX_BYTES` and is bisected, `--out-ixes` writes the updated partition required by `ix verify --aggregate --ixes`.
 - **Host & VRAM hardening:** The controller pairs predicted-record admission with a live OS `VmRSS` safety guard (deferring additional concurrent executions when `VmRSS + predicted_record > host_limit`, while always allowing at least one active executor to prevent deadlock). On CUDA lanes, prover setup is serialized (`gpu_use`), cached CUDA memory pools are released cleanly on `Ixvm` ↔ `Aggr` switches, and `DeviceTrace::write_rows` fallback tiles are bounded to 64 MiB (`WRITE_ROWS_TILE_BYTES`).
 - Keep `AIUR_LANES_CACHE_DIR` and `--spill-dir` on fast local NVMe storage; cache keys incorporate verifying keys and STARK parameters so stale proofs are never reused across parameter changes.
-- For full multi-GPU scheduling, device trace population, and reproducible benchmark harness scripts, see [aiur-gpu-proving.md](aiur-gpu-proving.md).
+- For full multi-GPU scheduling, device trace population, and reproducible benchmark harness scripts, see [aiur-gpu-proving.md](../crates/aiur/src/trace/stark/gpu.rs).

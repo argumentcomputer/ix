@@ -129,6 +129,8 @@ jobs:
               - 'Scripts/CheckIxckDifferential.py'
               - 'Scripts/CheckDocs.lean'
               - 'Scripts/CheckCiFilters.lean'
+              - 'AGENTS.md'
+              - 'README.md'
               - 'docs/**'
               - 'Scripts/CheckTcbDisjointness.lean'
               - 'Scripts/CheckVerifierLinkage.lean'

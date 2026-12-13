@@ -1,10 +1,25 @@
-//! Ixon: Content-addressed serialization format for Lean kernel types.
+//! Ixon v5: Alpha-invariant, content-addressed binary wire format for Lean 4.
 //!
-//! This module provides:
-//! - Alpha-invariant representations of Lean expressions and constants
-//! - Compact TagN integer serialization (4-bit flag for exprs, 2-bit for univs, none for ints)
-//! - Content-addressed storage with sharing support
-//! - Cryptographic commitments for ZK proofs
+//! Mirrors the certified pure-Lean codec in `IxCK/Ixon/Codec.lean` (`ixon-v5`,
+//! `.ixe` envelope v5 `0xE5`, checked object format `4`):
+//! - **TagN integers (`tag`):** single integer code parameterized by flag width
+//!   `f ∈ {0, 2, 4}` (4-bit tag for `Expr`, 2-bit for `Univ`, 0-bit for raw
+//!   counts/indices), with 1-byte small rung, 2-byte rung, and 2/3/4/8-byte
+//!   little-endian rungs.
+//! - **Anonymous constants (`constant`, `expr`, `univ`):** every `Constant`
+//!   contains its `ConstantInfo` (defn, axiom, quot, recr, muts, projections),
+//!   primary `sharing` table (strictly backward references built by Lean's
+//!   canonical `sharing-k16-greedy-v1` / `canonicalSharingTiered .tagN`),
+//!   `refs` (32-byte BLAKE3 addresses), `univs`, and v5 binder-data / resource
+//!   mode section (`modes`). Its `Address` is BLAKE3 of those exact anonymous
+//!   bytes.
+//! - **Metadata separation (`metadata`, `env`):** names, binder infos, and
+//!   source metadata live outside anonymous constant bytes so alpha-equivalent
+//!   declarations share the same `Address` and metadata never influences IxCK
+//!   or IxVM checking.
+//! - **Claims, proofs, & host receipts (`comm`, `proof`, `shard_claim`,
+//!   `assumption_tree`, `role_table`, `host_admission`):** content-addressed
+//!   commitments and envelopes for IxVM, aggregation, and `ixck` replay.
 
 pub mod assumption_tree;
 #[cfg(not(target_arch = "riscv64"))]
