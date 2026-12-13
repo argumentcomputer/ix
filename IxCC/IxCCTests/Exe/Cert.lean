@@ -588,17 +588,17 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   -- word-route acceptance at `.grounded` upgrades a refusal, and an accepted result stands
   let wErr : IxCC.Recheck.Err := { stage := .cert, code := "ground.args", message := "w" }
   let nErr : IxCC.Recheck.Err := { stage := .cert, code := "shape.root", message := "n" }
-  expect a (match IxCC.Cli.wordRouteDecision .grounded (fun _ => some (.error wErr)) (.error nErr) with
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (some (.error wErr)) (.error nErr) with
       | .error e => e.code == "shape.root" | .ok _ => false)
     "word route: a refusal stays a refusal under a word-route refusal"
-  expect a (match IxCC.Cli.wordRouteDecision .grounded (fun _ => some (.ok ())) (.error nErr) with
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (some (.ok ())) (.error nErr) with
       | .ok (true, false, true, true, none) => true | _ => false)
     "word route: an acceptance upgrades a refusal at the grounded level"
   for lvl in ([.shaped, .replayOnly] : List CertLevel) do
-    expect a (match IxCC.Cli.wordRouteDecision lvl (fun _ => some (.ok ())) (.error nErr) with
+    expect a (match IxCC.Cli.wordRouteDecision lvl (some (.ok ())) (.error nErr) with
         | .error e => e.code == "shape.root" | .ok _ => false)
       "word route: no upgrade below the grounded level"
-  expect a (match IxCC.Cli.wordRouteDecision .grounded (fun _ => some (.error wErr))
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (some (.error wErr))
         (.ok (true, false, false, none)) with
       | .ok (false, true, false, false, none) => true | _ => false)
     "word route: an accepted result stands"

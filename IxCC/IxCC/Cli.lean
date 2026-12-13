@@ -1559,16 +1559,39 @@ def wordKindsOf (src : Src.Program) : Option (Except Err (List (Option Src.Width
     | .error _ => none
   | none => none
 
+/-- Whether an extended first-order type has a 64-bit word anywhere in it. -/
+def extHasW64 : IxCC.Correct.FoTyExtP → Bool
+  | .word w => decide (w = .w64)
+  | .option t | .list t | .array t => extHasW64 t
+  | .pair a b => extHasW64 a || extHasW64 b
+  | .nat | .enum _ | .byteArray => false
+
+/-- The code of `wordW64Refusal`. -/
+def wordW64Code : String := "word.w64-root"
+
+/-- The refusal of a root with word parameters (kinds `ts`) that has a 64-bit word among its
+parameters or in its declared result. A word crosses the root boundary as a tagged immediate,
+which holds only numbers below `2^63`, so such a root would answer only part of its domain. -/
+def wordW64Refusal (src : Src.Program) (ts : List (Option Src.Width)) : Except Err Unit := do
+  let resW64 := match src.roots.head? with
+    | some (_, root) => (IxCC.Correct.extResOf? src root).any extHasW64
+    | none => false
+  if ts.any (· == some .w64) || resW64 then
+    throw { stage := .cert, code := wordW64Code,
+            message := s!"{wordW64Code}: root 0 has a 64-bit word parameter or result, and the \
+              root boundary passes words as tagged immediates below 2^63" }
+
 /-- The word-parameter route on a replay (`--no-opt`): `none` when root 0's parameters are all
 `Nat`; otherwise `.ok ()` when `Compile.checkShapeRcW`, `Compile.checkGroundReplayExtW` and
 `dataResShapeBW` accepted it (the hypotheses of `IxCC.Correct.checkGroundReplayExtW_direct`),
-or the refusal. -/
+or the refusal (`wordW64Refusal` first). -/
 def checkWordRoute (inp : Recheck.Input) (rep : Compile.Replay) (target : Ixon.Address) :
     Option (Except Err Unit) :=
   match rep with
   | .plain _ rc _ =>
     (wordKindsOf rc.front.src).map fun kinds => do
       let ts ← kinds
+      wordW64Refusal rc.front.src ts
       let sc ← Compile.checkShapeRcW rc ts
       let sig ← Compile.checkGroundReplayExtW inp rep ts target
       unless IxCC.Correct.dataResShapeBW rc.front.src sc sig.2 ts do
@@ -1577,7 +1600,8 @@ def checkWordRoute (inp : Recheck.Input) (rep : Compile.Replay) (target : Ixon.A
                   the grounded result type" }
   | .zero _ a =>
     (wordKindsOf a.src).map fun kinds => do
-      let _ ← kinds
+      let ts ← kinds
+      wordW64Refusal a.src ts
       throw { stage := .cert, code := "ground.args",
               message := "word parameters are grounded on the plain-RC route only" }
 
@@ -1585,12 +1609,14 @@ def checkWordRoute (inp : Recheck.Input) (rep : Compile.Replay) (target : Ixon.A
 when root 0's parameters are all `Nat`; otherwise `.ok ()` when `Exe.Cert.checkArtifactShapeW`,
 `Exe.Cert.checkArtifactGroundedExtW` and `dataResShapeBW` accepted it (the hypotheses of
 `IxCC.Correct.checkArtifactGroundedExtW_rc_direct` and
-`IxCC.Correct.checkArtifactGroundedExtW_rcOpt_direct`), or the refusal. -/
+`IxCC.Correct.checkArtifactGroundedExtW_rcOpt_direct`), or the refusal (`wordW64Refusal`
+first). -/
 def checkArtifactWordRoute (inp : Recheck.Input) (policy : CompilePolicy) (target : Ixon.Address)
     (kind : X86.Exe.Cert.ExeKind) (rc : Recheck.RouteCert) (a : Artifact) :
     Option (Except Err Unit) :=
   (wordKindsOf a.src).map fun kinds => do
     let ts ← kinds
+    wordW64Refusal a.src ts
     unless policy == .plainRc && kind == .plain do
       throw { stage := .cert, code := "ground.args",
               message := "word parameters are grounded on plain-RC objects only" }
@@ -1601,22 +1627,28 @@ def checkArtifactWordRoute (inp : Recheck.Input) (policy : CompilePolicy) (targe
               message := "word parameters: the shape certificate does not read the result at \
                 the grounded result type" }
 
-/-- The result `d` of `checkAtLevel lvl`, upgraded at a root with word parameters: an accepted
+/-- The result `d` of `checkAtLevel lvl`, combined with the word route's result `word` at a root
+with word parameters. A `wordW64Refusal` of the word route is the verdict whatever `d` and `lvl`
+are, so such a root is refused by name at every level and never built. Otherwise an accepted
 result stands (`.ok (false, d)`); at `.grounded`, a word route that grounded root 0 replaces a
 refusal of the `Nat` routes by a grounded data result that reads (`.ok (true, …)`); otherwise
-the refusal stands, the word route's refusal appended to its reason. The word route only
-upgrades: no refusal becomes an exit below the level asked for. -/
-def wordRouteDecision (lvl : X86.Exe.Cert.CertLevel) (word : Unit → Option (Except Err Unit))
+the refusal stands, the word route's refusal appended to its reason at `.grounded`. Apart from
+the named refusal the word route only upgrades: no refusal becomes an exit below the level asked
+for. -/
+def wordRouteDecision (lvl : X86.Exe.Cert.CertLevel) (word : Option (Except Err Unit))
     (d : Except Err (Bool × Bool × Bool × Option SrcShape.Cert)) :
     Except Err (Bool × Bool × Bool × Bool × Option SrcShape.Cert) :=
-  match d, lvl with
-  | .ok r, _ => .ok (false, r)
-  | .error e0, .grounded =>
-    match word () with
-    | some (.ok ()) => .ok (true, false, true, true, none)
-    | some (.error e) => .error { e0 with message := s!"{e0.message}; word parameters: {e.message}" }
-    | none => .error e0
-  | .error e0, _ => .error e0
+  match word, d, lvl with
+  | some (.error e), d, lvl =>
+    if e.code == wordW64Code then .error e
+    else match d, lvl with
+      | .ok r, _ => .ok (false, r)
+      | .error e0, .grounded =>
+        .error { e0 with message := s!"{e0.message}; word parameters: {e.message}" }
+      | .error e0, _ => .error e0
+  | _, .ok r, _ => .ok (false, r)
+  | some (.ok ()), .error _, .grounded => .ok (true, false, true, true, none)
+  | _, .error e0, _ => .error e0
 
 /-- The status line of a root grounded by the word-parameter route. -/
 def wordArgsStatusLine : String :=
@@ -1856,7 +1888,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
     let arity := (a.roots.head?.map (·.params)).getD 0
     let params := Compile.paramsOf opts.kind arity
     let (wordGrounded, t, d, r, _) ← compileStep fun _ => wordRouteDecision level
-      (fun _ => checkWordRoute c.inp c.replay target)
+      (checkWordRoute c.inp c.replay target)
       (checkAtLevel level
         (fun _ => checkShapeGroundOrT c.inp c.replay params opts.kind target true)
         (fun _ => checkShapeOrT c.replay params opts.kind))
@@ -2157,7 +2189,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
         let arity := (a.roots.head?.map (·.params)).getD 0
         let (wg, t, d, r, sc?) ← stepE .declined (wordRouteDecision lvl
-          (fun _ => if o.exe.isNone then checkArtifactWordRoute inp shapePolicy target exeKind rc a
+          (if o.exe.isNone then checkArtifactWordRoute inp shapePolicy target exeKind rc a
             else none)
           (checkAtLevel lvl
             (fun _ => checkArtifactShapeGroundOrT cfg inp shapePolicy target exeKind arity rc a

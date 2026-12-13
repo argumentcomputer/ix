@@ -138,9 +138,12 @@ the theorems `IxCC.Correct.checkGroundReplayExtW_direct` (`IxCCCorrect/GroundExt
 `checkArtifactGroundedExtW_rcOpt_direct` (`IxCCCorrect/GroundExtDirectArtW.lean`, `--opt` and
 `--equations`) cover object output with a plain-RC data result. When their checks accept,
 `compile` prints `certification: grounded, data result, word arguments zero-extended to 64 bits
-(…)`. The word-parameter route only upgrades: it is tried after the `Nat` routes refused at the
-grounded level, and when it refuses too the `Nat` routes' refusal stands, the word route's reason
-appended (`Cli.wordRouteDecision`).
+(…)`. A root with a 64-bit word among its parameters or in its declared result is refused by name
+(`word.w64-root`) at every level and never built: a word crosses the root boundary as a tagged
+immediate below `2^63`, so such a root would answer only part of its domain. Apart from that
+refusal the word-parameter route only upgrades: at the grounded level it replaces a refusal of
+the `Nat` routes when it accepts, and when it refuses too the `Nat` routes' refusal stands, the
+word route's reason appended (`Cli.wordRouteDecision`).
 
 The theorems' conclusion is the one of
 `checkGroundReplayExt_direct`, with the kernel application built per parameter: the literal `m`

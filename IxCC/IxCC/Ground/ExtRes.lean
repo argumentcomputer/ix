@@ -76,17 +76,23 @@ def extResOf? (p : Program) (root : CId) : Option FoTyExtP :=
   | none => none
 
 /-- The schema of the program's `Prod`, `List`, words and, when `resTy` has the shape of
-`ByteArray`, of that `ByteArray` and its `Array`. The `Option` slot and the slots the program
-does not have are unused by the results `extResOf?` reads and filled with a placeholder (`Prod`'s
-inductive, else `ByteArray`'s, else `Array`'s). Without a `ByteArray` result the `Array` slots
-are the program's `Array.mk` and its inductive. -/
+`ByteArray`, of that `ByteArray` and its `Array`. Without a `ByteArray` result the `Array` slots
+are the program's `Array.mk` and its inductive.
+
+The `Option` slot and the slots the program does not have hold a placeholder constant: `Prod`'s
+inductive, else `ByteArray`'s, else `Array`'s, else `Nat`'s. Any constant works. Every use of a
+slot is directed by a type: the kernel type `FoTyExtP.kexpr`, the stored-type checks
+(`extTypeStoredPB`), the canonical facts (`extResCanonB`), the reading facts (`extReadFactsB`)
+and the shape reading (`resShapeB`) read a slot only at a parameter or result type whose kernel
+type names it. A slot that no such type names is never read, so its placeholder constrains
+nothing and is never trusted. -/
 def extSchemaOf? (p : Program) (resTy : Term) : Option ExtSchemaP := do
   let ba? := Exe.byteArrayIds? p resTy
   let pair? : Option PairSchemaP :=
     p.known.prodMk.bind fun mk => (ctorInd? p mk).map fun prod => { ind := prod, mkCtor := mk }
   let arrMk? := p.known.arrayMk
-  let fill ← ((pair?.map (·.ind)).orElse fun _ => ba?.map (·.baInd)).orElse fun _ =>
-    arrMk?.bind (ctorInd? p)
+  let fill ← (((pair?.map (·.ind)).orElse fun _ => ba?.map (·.baInd)).orElse fun _ =>
+    arrMk?.bind (ctorInd? p)).orElse fun _ => p.known.nat
   let list : ListSchemaP :=
     match p.known.listNil, p.known.listCons with
     | some nil, some cons => { ind := (ctorInd? p cons).getD fill, nilCtor := nil, consCtor := cons }
@@ -281,7 +287,7 @@ def groundCheckExtRes (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.Re
         .error s!"resultCanon: the environment does not store the result type's canonical facts \
           ({listResRefusal src env' sch.list κ lpsOf (aux?.map (·.lc))})"
     | none, _ => .error "resultType: the root's declared result is not a first-order data type"
-    | _, none => .error "resultType: the program has neither a Prod constructor nor a ByteArray or Array result"
+    | _, none => .error "resultType: the program has no Nat, Prod, ByteArray or Array constant to build the result schema from"
 
 /-- The decided hypotheses of the array check at `n` `Nat` parameters and an extended result
 type `res` (`GroundedNatALExt`), with the root's key at `target`. -/
@@ -343,7 +349,7 @@ def groundCheckAExtRes (k : Src.KernelFront.Kernel) (src : Program) (ann : Src.R
       else
         .error "budget: the kernel's stored terms of the root's closure exceed 2^24 tree nodes"
     | none, _ => .error "resultType: the root's declared result is not a first-order data type"
-    | _, none => .error "resultType: the program has neither a Prod constructor nor a ByteArray or Array result"
+    | _, none => .error "resultType: the program has no Nat, Prod, ByteArray or Array constant to build the result schema from"
 
 /-- An `Except.mapError` that succeeds is the success it maps. -/
 theorem mapError_eq_ok {ε ε' α : Type} {f : ε → ε'} {x : Except ε α} {a : α}
