@@ -1389,6 +1389,24 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.trapFreeStdin_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.trapFreeStdin_noTrap
 
+/-- info: 'IxCC.Correct.GroundedNatALExt.noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALExt.noTrap
+
+/-- info: 'IxCC.Correct.groundCheckAExtRes_soundW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtRes_soundW
+
+/-- info: 'IxCC.Correct.groundCheckAExtResT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtResT_noTrap
+
+/-- info: 'IxCC.Correct.trapFreeAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.trapFreeAExt_noTrap
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_noTrap
+
+/-- info: 'IxCC.Correct.srcRun_trap_of_run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.srcRun_trap_of_run
+
 /-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedAT_T' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedAT_T
 

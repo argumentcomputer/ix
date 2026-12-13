@@ -1,4 +1,5 @@
 import IxCCCorrect.GroundArrayL
+import IxCCCorrect.GroundArrayLT
 import IxCCCorrect.GroundExtRes
 
 /-!
@@ -12,6 +13,10 @@ canonicalization facts `ExtResCanon`, the root applied to literals denotes the k
 
 * `GroundedNatALExt`: `GroundedNatAL` with `RootFactsExt` and `ExtResCanon` at the result.
 * `GroundedNatALExt.same`: the root on literals and the result's kernel term denote the same set.
+* `GroundedNatALExt.noTrap`: with the trap-free decisions (`GroundedStrict`) on the same closure,
+  the root on literals never traps. `trapFreeAExt_noTrap` gives it from the production gate
+  `trapFreeAExt`, so the data-result object theorems on the array route conclude without a trap
+  case.
 -/
 
 set_option autoImplicit false
@@ -25,7 +30,7 @@ open IxCC
 open IxCC.Src (Value Slot Term CId Program Levels)
 open IxCC.Grounding
 
-universe w
+universe u w
 
 /-- **The decided hypotheses of the Route M + F6a array root theorem at `Nat` arguments and an
 extended result type**, on `selEnv` of the reading and the closure `Sl`. -/
@@ -102,6 +107,66 @@ theorem GroundedNatALExt.same {p : Program} {κ : CId → KKey} {lpsOf : CId →
   rw [hc, hden] at hApp' hRes'
   exact ⟨_, hApp', hRes'⟩
 
+/-- **The root on literals never traps**, at any clock, under the Route M array check at an
+extended result type and the trap-free decisions on the same closure, in any model of the
+environment. -/
+theorem GroundedNatALExt.noTrap {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
+    {aux : ArrayAuxKeys} {sch : ExtSchema} {root : CId} {res : FoTyExt} {ns : List Nat}
+    (h : GroundedNatALExt p env κ lpsOf ann Sl Inst aux sch root ns.length res)
+    (hS : GroundedStrict p env κ Sl aux) (M : Model V env) :
+    ∀ k, IxCC.Src.run p k root (ns.map Value.lit) ≠ .trap := by
+  obtain ⟨M', -⟩ := model_selRetype M (selRetype_selEnv p env κ Sl)
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check h.inst
+  have hLN := lawsNoCanon_of_model M' (litDefs_of_check h.litDefs)
+  let dummyLimb : LimbAuxKeys :=
+    { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
+              cond := natName },
+      kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
+      kLog2Thm := natName }
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb h.check
+  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hfaith, hN, -, -⟩ :=
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
+      (caseRecK_of_checkBigNatL hbn)
+  have H := fundHypsKS_of_groundCheckArrL_ctor (M := M') (strict := true) h.check h.noCanon
+    h.litDefs h.inst h.headRegime h.arrOk (fun _ => hS.lets)
+  have hO := trapOrigins_of_checkArrL (M := M') (Ok := OkInCtor p ann Inst) hLN.core h.check
+    hS.arrayLt hS.emptyRecs hS.emptyCases
+  have hroot : (root, ([] : Levels)) ∈ Inst := hseeds root (List.mem_singleton_self _)
+  have hOkR : OkInCtor p ann Inst root [] := ⟨h.root.ok.1, .inl h.root.ok, hroot⟩
+  let φ : LevelParam → Nat := fun _ => 0
+  let ρ : BVarIdx → V := fun _ => empty
+  obtain ⟨ci, hfr, hlr, htr⟩ := h.root.stored
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root h.root.mem
+  rw [hfr] at hf2
+  cases hf2
+  have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
+  have hF0 := natFacts M' hN φ
+  have htr' : ci.toConstantVal.type =
+      piTele ((List.replicate ns.length FoTy.nat).map
+        fun t => (t.kexpr κ, { pw := PropWhen.never })) (res.kexpr sch κ) := by
+    rw [htr, List.map_replicate, List.map_replicate]
+    rfl
+  have hchain : AppChain (M'.cval (κ root) φ) (ns.map (litSet M' φ)) := by
+    obtain ⟨TT, hTT, hmem⟩ := mem_key M' hfr φ ρ
+    rw [htr'] at hTT
+    exact appChain_of_fits _ _ hTT hmem (fits_nats M' hF0 κ _ ns ρ) (by simp)
+      (fun b hb => by
+        simp only [List.mem_map] at hb
+        obtain ⟨_, _, rfl⟩ := hb
+        simp [regime])
+  intro k
+  unfold IxCC.Src.run
+  cases hec : IxCC.Src.evalConst p k [] root with
+  | ok f =>
+    have hrelf := (allPK H k).evalConst [] root f φ hec h.root.mem hOkR hlv
+    exact (noTrapK H hO k).applyAll f _ _ _ hrelf (relSlots_lits hN φ ns) hchain
+  | trap => exact absurd hec (noTrap_const H hO h.root.mem hOkR hlv k)
+  | timeout => simp
+  | resource _ => simp
+  | stuck => simp
+
 end Sem
 
 /-- **Soundness of production `groundCheckAExtRes`**: acceptance at result type `res` establishes
@@ -147,13 +212,152 @@ theorem groundCheckAExtRes_sound {k : Src.KernelFront.Kernel} {src : Program}
     next => cases h
     next => cases h
 
+/-- **`groundCheckAExtRes_sound` at its witnesses**: acceptance gives `GroundedNatALExt` at the
+closure, key map, instances and array keys `groundCheckAExtRes` computes. -/
+theorem groundCheckAExtRes_soundW {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address} {res : FoTyExtP}
+    (h : groundCheckAExtRes k src ann n target = .ok res) :
+    ∃ (sch : ExtSchemaP) (aux : ArrayAuxKeys) (root : CId),
+      src.roots.head? = some (target, root) ∧
+      extSchemaOf? src (resTermOf src root) = some sch ∧
+      arrayAuxOfEnv? k.acc.env
+        (fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption) = some aux ∧
+      GroundedNatALExt src k.acc.env (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd)) ann
+        (slWithArraysP src (closureOfExt src root (resultSeeds src sch res)))
+        (instWithArraysP src ((instWalk src [root] instFuel).getD [])) aux sch.toGrounding root n
+        res.toGrounding := by
+  unfold groundCheckAExtRes at h
+  cases hr : src.roots.head? with
+  | none => rw [hr] at h; cases h
+  | some ar =>
+    obtain ⟨addr, root⟩ := ar
+    rw [hr] at h; dsimp only at h
+    split at h
+    next res0 sch _ hsch =>
+      split at h
+      · split at h
+        next aux haux =>
+          split at h
+          next hok =>
+            simp only [Except.ok.injEq] at h
+            subst h
+            simp only [groundOkBALExt, Bool.and_eq_true, decide_eq_true_eq] at hok
+            obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, -⟩ := hok
+            subst h9
+            rw [rootCheckExtPB_eq] at h1
+            have hargs : (List.replicate n FoTyExtP.nat).map FoTyExtP.toGrounding =
+                List.replicate n FoTyExt.nat := by
+              simp [List.map_replicate, FoTyExtP.toGrounding]
+            rw [hargs] at h1
+            exact ⟨sch, aux, root, rfl, hsch, haux,
+              ⟨h2, h3, h4, h5, h6, h7, rootFactsExt_of_check h1, extResCanon_of_check h8⟩⟩
+          next => split at h <;> cases h
+        next => cases h
+      · cases h
+    next => cases h
+    next => cases h
+
+/-- **Soundness of `groundCheckAExtResT`**: `groundCheckAExtRes` accepts with the same result
+type, and root 0, the target, never traps on `Nat` literals of arity `n`, at any clock, in every
+set theory (the acceptance carries the environment's model). -/
+theorem groundCheckAExtResT_noTrap {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address}
+    {ltKeys : List (CId × Ixon.Address)} {res : FoTyExtP}
+    (h : groundCheckAExtResT k src ann n target ltKeys = .ok res)
+    (V : Type u) [Ix.Kernel.SetTheory V] :
+    groundCheckAExtRes k src ann n target = .ok res ∧
+    ∃ root, src.roots.head? = some (target, root) ∧
+      ∀ ns : List Nat, ns.length = n →
+        ∀ fuel, IxCC.Src.run src fuel root (ns.map Value.lit) ≠ .trap := by
+  unfold groundCheckAExtResT at h
+  cases hA : groundCheckAExtRes k src ann n target with
+  | error e => rw [hA] at h; cases h
+  | ok res' =>
+    rw [hA] at h; dsimp only at h
+    obtain ⟨sch, aux, root, hr, hsch, haux, hG⟩ := groundCheckAExtRes_soundW hA
+    rw [hr] at h; dsimp only at h
+    rw [hsch] at h; dsimp only at h
+    split at h
+    · rename_i hgate
+      cases h
+      have hS := trapFreeOn_sound hgate
+      rw [haux, Option.getD_some] at hS
+      refine ⟨rfl, root, hr, fun ns hns => ?_⟩
+      obtain ⟨M⟩ := acceptedEnv_model V k.acc
+      subst hns
+      exact hG.noTrap hS M
+    · cases h
+
+/-- **The array data-result hook never admits a trapping root**: when `trapFreeAExt` accepts,
+root 0 of `src`, the target, never traps on `Nat` literals of arity `n`, at any clock. Every
+hypothesis is discharged on the second kernel alone, so nothing about the in-range record is
+assumed. -/
+theorem trapFreeAExt_noTrap {record : ByteArray} {thm : Ixon.Address} {inp : Recheck.Input}
+    {src : Program} {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address}
+    {I : Lam.Erase.Input} {T : List Lam.CtorInfo} {ty0 : Option (Rt.Sig × Rt.FoTy)}
+    {res : FoTyExtP} (h : trapFreeAExt record thm inp src ann n target I T ty0 = .ok res)
+    (V : Type u) [Ix.Kernel.SetTheory V] :
+    ∃ root, src.roots.head? = some (target, root) ∧
+      ∀ ns : List Nat, ns.length = n →
+        ∀ fuel, IxCC.Src.run src fuel root (ns.map Value.lit) ≠ .trap := by
+  unfold trapFreeAExt at h
+  cases hk : trapFreeKernel inp.env inp.program record with
+  | error e => rw [hk] at h; cases h
+  | ok k' =>
+    rw [hk] at h
+    change groundCheckAExtResRTB inp.kernel k' src ann n target I T ty0 thm = .ok res at h
+    unfold groundCheckAExtResRTB at h
+    cases hR : groundCheckAExtResR inp.kernel src ann n target I T ty0 with
+    | error e => rw [hR] at h; cases h
+    | ok res' =>
+      rw [hR] at h
+      dsimp only at h
+      cases hT : groundCheckAExtResT k' src ann n target (ltKeysOf src thm) with
+      | error e => rw [hT] at h; cases h
+      | ok _ => exact (groundCheckAExtResT_noTrap hT V).2
+
+/-- A run of a checked program at root 0 that traps is a trap of SrcEval at the root. -/
+theorem srcRun_trap_of_run {s : Lam.Erase.Proof.CheckedProgram} {ns : List Nat} {k : Nat}
+    {addr : Ixon.Address} {root : CId} (hr : s.p.roots.head? = some (addr, root))
+    (h : Sem.Lang.run s (0, ns) k = .trap) :
+    IxCC.Src.run s.p k root (ns.map Value.lit) = .trap := by
+  have h0 : s.p.roots[0]? = some (addr, root) := by
+    rw [← List.head?_eq_getElem?]; exact hr
+  change Lam.Erase.Proof.srcRun s (0, ns) k = .trap at h
+  unfold Lam.Erase.Proof.srcRun at h
+  rw [h0] at h
+  dsimp only at h
+  cases hs : IxCC.Src.run s.p k root (ns.map Value.lit) with
+  | trap => rfl
+  | _ => rw [hs] at h; cases h
+
+/-- What `Exe.Cert.checkArtifactGroundedAExt` accepts never traps: root 0 of the artifact's
+source, the target, on `Nat` literals of arity `n`, at any clock. -/
+theorem checkArtifactGroundedAExt_noTrap {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {rcert : Recheck.RouteCert}
+    {a : Recheck.Artifact} {res : FoTyExtP}
+    (h : Exe.Cert.checkArtifactGroundedAExt inp policy target kind n rcert a = .ok res)
+    (V : Type u) [Ix.Kernel.SetTheory V] :
+    ∃ root, a.src.roots.head? = some (target, root) ∧
+      ∀ ns : List Nat, ns.length = n →
+        ∀ fuel, IxCC.Src.run a.src fuel root (ns.map Value.lit) ≠ .trap := by
+  unfold Exe.Cert.checkArtifactGroundedAExt at h
+  by_cases hp : (policy == .plainRc && kind == .plain) = true
+  · cases hr : Exe.Cert.relevanceOfRouteCert policy rcert with
+    | error e =>
+      simp [hp, hr, bind, Except.bind] at h
+    | ok ann =>
+      simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
+      exact trapFreeAExt_noTrap (mapError_eq_ok h) V
+  · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
+
 /-- **A grounded data-result object on the array route** (plain RC, `--no-opt`): the
 trap-allowing shape check `checkShapeRcT` and the array data-result grounding
 `checkGroundReplayAExt` accepted root 0 at `n` parameters. On every covered input `ns` of arity
-`n`, a value `w` the linked object returns is either the root's view of a value `sv` SrcEval
-returns, where in every kernel model each kernel reading `eo` of `sv` at the grounded result type
-denotes one set with the kernel application of the root to the literals `ns`; or SrcEval traps on
-that input. The object is stuck at no clock. -/
+`n`, a value `w` the linked object returns is the root's view of a value `sv` SrcEval returns,
+where in every kernel model each kernel reading `eo` of `sv` at the grounded result type denotes
+one set with the kernel application of the root to the literals `ns`. The object is stuck at no
+clock, and the source never traps on that input (`trapFreeAExt_noTrap`). -/
 theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
     {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
@@ -167,7 +371,7 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+          ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
             a.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
@@ -176,20 +380,22 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
-                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
-          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
-            (0, ns) k' = .trap) ∧
-        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) ∧
+        (∀ fuel, IxCC.Src.run a.front.src fuel root (ns.map .lit) ≠ .trap) := by
   unfold Compile.checkGroundReplayAExt at hg
   dsimp only at hg
   obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ :=
     groundCheckAExtRes_sound (groundCheckAExtResR_ok (trapFreeAExt_R (mapError_eq_ok hg))).1
+  obtain ⟨root', hroot', hNT⟩ := trapFreeAExt_noTrap (mapError_eq_ok hg) V
+  rw [hroot] at hroot'
+  simp only [Option.some.injEq, Prod.mk.injEq, true_and] at hroot'
+  subst hroot'
   refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hobj, hnst⟩ := Compile.checkShapeRcT_object_sound hrun hs D hD ns hns hi
-  refine ⟨fun k w hw => ?_, hnst⟩
-  rcases hobj k w hw with ⟨k', v, hv, hview⟩ | htrap
-  · refine .inl ?_
-    have hr0 : a.front.src.roots[0]? = some (target, root) := by
+  refine ⟨fun k w hw => ?_, hnst, hNT ns hns⟩
+  rcases hobj k w hw with ⟨k', v, hv, hview⟩ | ⟨k', htrap⟩
+  · have hr0 : a.front.src.roots[0]? = some (target, root) := by
       cases hl : a.front.src.roots with
       | nil => rw [hl] at hroot; cases hroot
       | cons x xs => rw [hl] at hroot; simpa using hroot
@@ -206,7 +412,7 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
       have hO := foValExtR_of_RPB hO
       exact hG.same M hsv hO φ ρ
     | _ => rw [hsv] at hv; cases hv
-  · exact .inr htrap
+  · exact absurd (srcRun_trap_of_run hroot htrap) (hNT ns hns k')
 
 /-- What `Exe.Cert.checkArtifactGroundedAExt` decided: a plain-RC object, and the array
 data-result gate on the artifact's source under the certificate's relevance annotation. -/
@@ -250,7 +456,7 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+          ∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
             a.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
@@ -259,22 +465,27 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
-                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
-          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
-            (0, ns) k' = .trap) ∧
-        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) ∧
+        (∀ fuel, IxCC.Src.run a.front.src fuel root (ns.map .lit) ≠ .trap) := by
   obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedAExt_ground hg
   obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ := groundCheckAExtRes_sound hg'
   change a.front.src.roots.head? = some (target, root) at hroot
+  obtain ⟨root', hroot', hNT⟩ := checkArtifactGroundedAExt_noTrap hg V
+  change a.front.src.roots.head? = some (target, root') at hroot'
+  change ∀ ns : List Nat, ns.length = n →
+    ∀ fuel, IxCC.Src.run a.front.src fuel root' (ns.map Value.lit) ≠ .trap at hNT
+  rw [hroot] at hroot'
+  simp only [Option.some.injEq, Prod.mk.injEq, true_and] at hroot'
+  subst hroot'
   refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   have hst : IxCC.Progress.NeverStuck a.front.source (0, ns) :=
     Exe.Cert.checkArtifactShapeT_plainRc_notStuck hs rfl rfl rfl rfl ns hns
   refine ⟨fun k w hw => ?_, IxCC.Progress.not_stuck_of_refinesOn
-    (Recheck.OptReplay.runOpt_rc_refines hrun D hD) hi hst⟩
+    (Recheck.OptReplay.runOpt_rc_refines hrun D hD) hi hst, hNT ns hns⟩
   rcases (Recheck.OptReplay.runOpt_rc_sound hrun D hD (0, ns) hi).1 k w hw with
     ⟨k', v, hv, hview⟩ | ⟨k', hk'⟩
-  · refine .inl ?_
-    have hr0 : a.front.src.roots[0]? = some (target, root) := by
+  · have hr0 : a.front.src.roots[0]? = some (target, root) := by
       cases hl : a.front.src.roots with
       | nil => rw [hl] at hroot; cases hroot
       | cons x xs => rw [hl] at hroot; simpa using hroot
@@ -291,7 +502,8 @@ theorem checkArtifactGroundedAExt_rcOpt_object_sound {V : Type w} [Ix.Kernel.Set
       have hO := foValExtR_of_RPB hO
       exact hG.same M hsv hO φ ρ
     | _ => rw [hsv] at hv; cases hv
-  · refine .inr ⟨k', ?_⟩
+  · refine absurd (srcRun_trap_of_run (s := ⟨a.front.src, a.front.checked⟩) hroot ?_)
+      (hNT ns hns k')
     have hk := IxCC.Progress.neverStuck_iff.1 hst k'
     rcases hk' with hgw | ⟨v, hv, hn⟩
     · cases hr : Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
@@ -323,7 +535,7 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
-          (∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
+          ∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
             rc.front.view 0 ((Lam.Erase.eraseVal
               (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
                 Lam.Erase.Proof.obsV) = some w ∧
@@ -332,22 +544,25 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
               ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
                 Denotes M.cval inp.kernel.acc.env φ ρ
                   (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
-                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
-          ∃ k', Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
-            (0, ns) k' = .trap) ∧
-        (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) := by
+                Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) ∧
+        (∀ fuel, IxCC.Src.run rc.front.src fuel root (ns.map .lit) ≠ .trap) := by
   obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
   obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedAExt_ground hg
   rw [← hsrc] at hg'
   obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ := groundCheckAExtRes_sound hg'
+  obtain ⟨root', hroot', hNT⟩ := checkArtifactGroundedAExt_noTrap hg V
+  rw [← hsrc] at hroot' hNT
+  rw [hroot] at hroot'
+  simp only [Option.some.injEq, Prod.mk.injEq, true_and] at hroot'
+  subst hroot'
   refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   have hst : IxCC.Progress.NeverStuck rc.front.source (0, ns) :=
     Exe.Cert.checkArtifactShapeT_plainRc_notStuck hs hsrc hchk hanf hcfg ns hns
-  refine ⟨fun k w hw => ?_, IxCC.Progress.rc_not_stuck hrun D hD (0, ns) hi hst⟩
+  refine ⟨fun k w hw => ?_, IxCC.Progress.rc_not_stuck hrun D hD (0, ns) hi hst, hNT ns hns⟩
   rcases (Recheck.RcReplay.soundUnified hrun D hD (0, ns) hi).1 k w hw with
     ⟨k', v, hv, hview⟩ | ⟨k', hk'⟩
-  · refine .inl ?_
-    have hr0 : rc.front.src.roots[0]? = some (target, root) := by
+  · have hr0 : rc.front.src.roots[0]? = some (target, root) := by
       cases hl : rc.front.src.roots with
       | nil => rw [hl] at hroot; cases hroot
       | cons x xs => rw [hl] at hroot; simpa using hroot
@@ -364,7 +579,8 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
       have hO := foValExtR_of_RPB hO
       exact hG.same M hsv hO φ ρ
     | _ => rw [hsv] at hv; cases hv
-  · refine .inr ⟨k', ?_⟩
+  · refine absurd (srcRun_trap_of_run (s := ⟨rc.front.src, rc.front.checked⟩) hroot ?_)
+      (hNT ns hns k')
     have hk := IxCC.Progress.neverStuck_iff.1 hst k'
     rcases hk' with hgw | ⟨v, hv, hn⟩
     · cases hr : Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
@@ -381,8 +597,23 @@ theorem checkArtifactGroundedAExt_rc_object_sound {V : Type w} [Ix.Kernel.SetThe
 /-- info: 'IxCC.Correct.GroundedNatALExt.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.GroundedNatALExt.same
 
+/-- info: 'IxCC.Correct.GroundedNatALExt.noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALExt.noTrap
+
 /-- info: 'IxCC.Correct.groundCheckAExtRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundCheckAExtRes_sound
+
+/-- info: 'IxCC.Correct.groundCheckAExtRes_soundW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtRes_soundW
+
+/-- info: 'IxCC.Correct.groundCheckAExtResT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtResT_noTrap
+
+/-- info: 'IxCC.Correct.trapFreeAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.trapFreeAExt_noTrap
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_noTrap
 
 /-- info: 'IxCC.Correct.checkGroundReplayAExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_object_sound

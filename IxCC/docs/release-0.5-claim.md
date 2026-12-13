@@ -309,7 +309,8 @@ model.
 **The direct statement** (`IxCC.Correct.checkGroundReplayExt_direct`,
 `IxCCCorrect/GroundExtDirect.lean`; `checkArtifactGroundedExt_rc_direct` and `…_rcOpt_direct` on
 the artifact paths; `checkGroundReplayAExt_direct` and the two artifact twins on the array route,
-with "or SrcEval traps"). It takes one more hypothesis: `dataResShapeB` on the shape certificate,
+which also conclude that SrcEval never traps on the input, from the trap-free decisions the gate
+runs: `trapFreeAExt_noTrap`). It takes one more hypothesis: `dataResShapeB` on the shape certificate,
 at the grounded result type. On every covered input `ns`:
 - every value the object returns is `some o`;
 - `kreadExt` reads a kernel term `eo` off `o` alone;

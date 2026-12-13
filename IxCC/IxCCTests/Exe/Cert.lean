@@ -959,6 +959,65 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     | _, none => expect a false "array-qsort: no root"
   out := out.push "trap-free: array-qsort accepted at the default grounding; corrupted records and \
     uncovered indices refused by name"
+  -- 1f'. The array data-result hook (`trapFreeAExt`) on the four data roots of the array route:
+  --      the in-range record is accepted with the result type `groundCheckAExtRes` gives, and
+  --      refused by name when truncated (`trapFree.blob`). With another address as the in-range
+  --      theorem the hook refuses by name (`trapFree.arrayLt`) when the root's closure holds an
+  --      `Array.getInternal` entry, and otherwise accepts with the same result type: the record
+  --      is consulted only at those entries.
+  let mut aextArrayLt := 0
+  for (fx, root) in [("blake3", "Blake3Bench.sched0"), ("blake3", "Blake3Bench.iv"),
+      ("blake3", "Blake3Bench.mkInput"), ("array-qsort", "ArrayQsortBench.mkArray")] do
+    let bytes ← IO.FS.readBinFile s!"{arrFx}/{fx}.ixe"
+    let js0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/{fx}.equations.json"))
+    let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+    let (js, _) ← IO.ofExcept (IxCC.Src.AutoHints.normalizeEquationsJson env js0 [root])
+    match Recheck.ingress bytes js [root] with
+    | .error e => expect a false s!"trap-free AExt {root}: ingress: {e.message}"
+    | .ok inp =>
+      let cfg := Recheck.Config.forInput ({} : Recheck.Config) inp
+      match Compile.withRetry cfg (fun cfg => Compile.certify .on cfg inp),
+          inp.program.roots.head? with
+      | .ok { replay := .plain cert rc _, .. }, some (target, _) =>
+        let src := rc.front.src
+        let ann := cert.base.relevance
+        let n := match src.roots.head? with
+          | some (_, r) => IxCC.Correct.arityOf src r
+          | none => 0
+        let hook := fun (record : ByteArray) (thm : Ixon.Address) =>
+          IxCC.Correct.trapFreeAExt record thm inp src ann n target
+            (IxCC.Lam.Erase.Input.ofProgram src rc.front.checked) rc.front.anf.ctors
+            (rc.front.tys 0)
+        let rec' := IxCC.Correct.arrayLtRecord
+        match IxCC.Correct.groundCheckAExtRes inp.kernel src ann n target,
+            hook rec' IxCC.Correct.arrayLtThm with
+        | .ok res0, .ok res =>
+          expect a (res == res0)
+            s!"trap-free AExt {root}: the in-range record is accepted with the result type of \
+              groundCheckAExtRes"
+          match hook (rec'.extract 0 (rec'.size / 2)) IxCC.Correct.arrayLtThm with
+          | .ok _ => expect a false s!"trap-free AExt {root}: a truncated in-range record was accepted"
+          | .error e =>
+            expect a (e.startsWith "trapFree.blob")
+              s!"trap-free AExt {root}: a truncated record is refused as trapFree.blob (got {e})"
+          match hook rec' target with
+          | .ok resW =>
+            expect a (resW == res0)
+              s!"trap-free AExt {root}: with another in-range address, accepted with the same \
+                result type"
+          | .error e =>
+            expect a ((e.splitOn "trapFree.arrayLt").length == 2)
+              s!"trap-free AExt {root}: with another in-range address, refused as trapFree.arrayLt \
+                (got {e})"
+            aextArrayLt := aextArrayLt + 1
+        | .error e, _ => expect a false s!"trap-free AExt {root}: groundCheckAExtRes refused: {e}"
+        | _, .error e => expect a false s!"trap-free AExt {root}: the in-range record was refused: {e}"
+      | .ok _, some _ => expect a false s!"trap-free AExt {root}: certify --rc on gave no plain-RC replay"
+      | .error e, _ => expect a false s!"trap-free AExt {root}: certify: {e.message}"
+      | _, none => expect a false s!"trap-free AExt {root}: no root"
+  out := out.push s!"trap-free AExt: 4 array data roots accepted with the in-range record, \
+    truncated records refused as trapFree.blob; {aextArrayLt} refused as trapFree.arrayLt with \
+    another in-range address, the rest accepted with the same result type"
 
   -- 1g. No trap-free mode in the `.ix.cert` payload: grounded executables verify with the
   --     trap-free status line at the default level, and a payload with a bit of byte [9]'s low

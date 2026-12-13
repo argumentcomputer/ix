@@ -1752,9 +1752,8 @@ def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool :=
     if dataResult && dataReads && trapAllowed then
       "certification: grounded, data result (HOOK (a) array shape + HOOK (b) array data-result \
         grounding with the trap-free decisions verified; object-level: every value the object \
-        returns reads back as a kernel term that denotes the kernel's meaning of the call, or the \
-        source traps and the object reports it (the trap-free decisions refuse a trapping root; \
-        no theorem on this route states it yet); the object is stuck at no clock; \
+        returns reads back as a kernel term that denotes the kernel's meaning of the call; the \
+        object is stuck at no clock, and the source never traps (IxCC.Correct.trapFreeAExt_noTrap); \
         IxCC.Correct.checkGroundReplayAExt_direct, checkArtifactGroundedAExt_rc_direct, \
         checkArtifactGroundedAExt_rcOpt_direct)"
     else if dataResult && dataReads then
@@ -1768,9 +1767,8 @@ def certStatusLineBacked (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool :=
         shape + HOOK (b) array data-result grounding with the trap-free decisions verified; \
         object-level, conditional: a returned value is the view of SrcEval's value, and that \
         value's kernel reading, whenever one exists, denotes the kernel's meaning of the call; \
-        that a reading exists is not proved; or the source traps and the object reports it (the \
-        trap-free decisions refuse a trapping root; no theorem on this route states it yet); \
-        IxCC.Correct.checkGroundReplayAExt_object_sound, \
+        that a reading exists is not proved; the source never traps \
+        (IxCC.Correct.trapFreeAExt_noTrap); IxCC.Correct.checkGroundReplayAExt_object_sound, \
         checkArtifactGroundedAExt_rc_object_sound, checkArtifactGroundedAExt_rcOpt_object_sound)"
     else if dataResult then
       "certification: kernel-checked source, output conditional, data result (HOOK (a) shape + \

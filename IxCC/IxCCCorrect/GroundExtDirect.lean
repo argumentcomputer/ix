@@ -320,8 +320,8 @@ trap-allowing shape check `checkShapeRcT`, the array data-result gate `checkGrou
 `dataResShapeB` on the shape certificate accepted root 0 at `n` parameters. On every covered
 input `ns` of arity `n`, every value the linked object returns is an observation `o` from which
 `kreadExt` reads a kernel term `eo` that, in every kernel model, denotes one set with the kernel
-application of the root to the literals `ns`, or SrcEval traps on that input; the object is
-stuck at no clock. -/
+application of the root to the literals `ns`; the object is stuck at no clock, and the source
+never traps on that input. -/
 theorem checkGroundReplayAExt_direct {V : Type w} [Ix.Kernel.SetTheory V]
     {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
     {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
@@ -335,16 +335,15 @@ theorem checkGroundReplayAExt_direct {V : Type w} [Ix.Kernel.SetTheory V]
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          (∃ o eo, w = some o ∧
+          ∃ o eo, w = some o ∧
             kreadExt (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
               a.front.src sch κ res o = some eo ∧
             ∀ (M : Model V inp.kernel.acc.env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
               Denotes M.cval inp.kernel.acc.env φ ρ
                 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
-              Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
-          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
-            (0, ns) k' = .trap) ∧
-        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+              Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) ∧
+        (∀ fuel, IxCC.Src.run a.front.src fuel root (ns.map .lit) ≠ .trap) := by
   obtain ⟨sch, κ, root, hroot, hsch, hkey, hobj⟩ :=
     checkGroundReplayAExt_object_sound (V := V) hrun hs hg D hD
   have hR := by
@@ -352,12 +351,11 @@ theorem checkGroundReplayAExt_direct {V : Type w} [Ix.Kernel.SetTheory V]
     dsimp only at hg
     exact (groundCheckAExtResR_ok (trapFreeAExt_R (mapError_eq_ok hg))).2
   refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
-  obtain ⟨hk, hnst⟩ := hobj ns hns hi
-  refine ⟨fun k w hw' => ?_, hnst⟩
-  rcases hk k w hw' with ⟨k', sv, hsv, hview, hden⟩ | htrap
-  · exact .inl (ExtDirect.read_of_partsT (Compile.checkShapeRcT_checks hs).2.1 hw hroot hsch hR
-      hns hsv hview hden)
-  · exact .inr htrap
+  obtain ⟨hk, hnst, hnt⟩ := hobj ns hns hi
+  refine ⟨fun k w hw' => ?_, hnst, hnt⟩
+  obtain ⟨k', sv, hsv, hview, hden⟩ := hk k w hw'
+  exact ExtDirect.read_of_partsT (Compile.checkShapeRcT_checks hs).2.1 hw hroot hsch hR
+    hns hsv hview hden
 
 /-- **A data-result object on the array route, read directly, artifact path** (plain RC without
 `--opt`, under `--equations`): the conclusion of `checkGroundReplayAExt_direct`, from
@@ -379,16 +377,15 @@ theorem checkArtifactGroundedAExt_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
         (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
-          (∃ o eo, w = some o ∧
+          ∃ o eo, w = some o ∧
             kreadExt (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
               rc.front.src sch κ res o = some eo ∧
             ∀ (M : Model V inp.kernel.acc.env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
               Denotes M.cval inp.kernel.acc.env φ ρ
                 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
-              Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
-          ∃ k', Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
-            (0, ns) k' = .trap) ∧
-        (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) := by
+              Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) ∧
+        (∀ fuel, IxCC.Src.run rc.front.src fuel root (ns.map .lit) ≠ .trap) := by
   obtain ⟨sch, κ, root, hroot, hsch, hkey, hobj⟩ :=
     checkArtifactGroundedAExt_rc_object_sound (V := V) hrun hto hs hg D hD
   obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
@@ -403,11 +400,10 @@ theorem checkArtifactGroundedAExt_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
     rw [hsrc]; exact (Exe.Cert.checkArtifactShapeT_checks hs).2.1
   rw [← hsrc] at hw
   refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
-  obtain ⟨hk, hnst⟩ := hobj ns hns hi
-  refine ⟨fun k w hw' => ?_, hnst⟩
-  rcases hk k w hw' with ⟨k', sv, hsv, hview, hden⟩ | htrap
-  · exact .inl (ExtDirect.read_of_partsT hc hw hroot hsch hR hns hsv hview hden)
-  · exact .inr htrap
+  obtain ⟨hk, hnst, hnt⟩ := hobj ns hns hi
+  refine ⟨fun k w hw' => ?_, hnst, hnt⟩
+  obtain ⟨k', sv, hsv, hview, hden⟩ := hk k w hw'
+  exact ExtDirect.read_of_partsT hc hw hroot hsch hR hns hsv hview hden
 
 /-- **A data-result object on the array route, read directly, `--opt`** (plain RC): the
 conclusion of `checkGroundReplayAExt_direct` for the optimized object, from
@@ -429,16 +425,15 @@ theorem checkArtifactGroundedAExt_rcOpt_direct {V : Type w} [Ix.Kernel.SetTheory
       keyOf inp.kernel.acc target = some (κ root) ∧
       ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
         (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
-          (∃ o eo, w = some o ∧
+          ∃ o eo, w = some o ∧
             kreadExt (Lam.Erase.Input.ofProgram a.front.src a.front.checked) a.front.anf.ctors
               a.front.src sch κ res o = some eo ∧
             ∀ (M : Model V inp.kernel.acc.env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ X,
               Denotes M.cval inp.kernel.acc.env φ ρ
                 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr))) X ∧
-              Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∨
-          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
-            (0, ns) k' = .trap) ∧
-        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+              Denotes M.cval inp.kernel.acc.env φ ρ eo X) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) ∧
+        (∀ fuel, IxCC.Src.run a.front.src fuel root (ns.map .lit) ≠ .trap) := by
   obtain ⟨sch, κ, root, hroot, hsch, hkey, hobj⟩ :=
     checkArtifactGroundedAExt_rcOpt_object_sound (V := V) hrun hs hg D hD
   have hR : extReadOkB (Lam.Erase.Input.ofProgram a.front.src a.front.checked)
@@ -446,10 +441,9 @@ theorem checkArtifactGroundedAExt_rcOpt_direct {V : Type w} [Ix.Kernel.SetTheory
     ExtDirect.checkArtifactGroundedAExt_readOk hg
   have hc : SrcShape.certOkT a.front.src sc = true := (Exe.Cert.checkArtifactShapeT_checks hs).2.1
   refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
-  obtain ⟨hk, hnst⟩ := hobj ns hns hi
-  refine ⟨fun k w hw' => ?_, hnst⟩
-  rcases hk k w hw' with ⟨k', sv, hsv, hview, hden⟩ | htrap
-  · exact .inl (ExtDirect.read_of_partsT hc hw hroot hsch hR hns hsv hview hden)
-  · exact .inr htrap
+  obtain ⟨hk, hnst, hnt⟩ := hobj ns hns hi
+  refine ⟨fun k w hw' => ?_, hnst, hnt⟩
+  obtain ⟨k', sv, hsv, hview, hden⟩ := hk k w hw'
+  exact ExtDirect.read_of_partsT hc hw hroot hsch hR hns hsv hview hden
 
 end IxCC.Correct
