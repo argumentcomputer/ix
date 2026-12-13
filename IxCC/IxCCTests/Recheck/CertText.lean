@@ -234,18 +234,20 @@ def firstCertLine (out : String) : Option String :=
   (out.splitOn "\n").find? (·.startsWith "certification:")
 
 /-- **The default-level rule**: a run at the default level that exits 0 states the grounded level
-first (`certification: grounded…`); `noEmbed` runs instead lead with `certification: none carried
-(--no-embed-cert)`. A nonzero exit is a refusal and passes. -/
+first (`certification: grounded…`), which is trap-free, so the line never says `trap-allowing`;
+`noEmbed` runs instead lead with `certification: none carried (--no-embed-cert)`. A nonzero exit
+is a refusal and passes. -/
 def defaultVerdictOk (noEmbed : Bool) (code : UInt32) (out : String) : Bool :=
   code != 0 ||
     match firstCertLine out with
     | some l =>
       if noEmbed then l.startsWith "certification: none carried (--no-embed-cert): "
-      else l.startsWith "certification: grounded"
+      else l.startsWith "certification: grounded" && (l.splitOn "trap-allowing").length == 1
     | none => false
 
 #guard defaultVerdictOk false 1 "certification: replay-only (…)"
-#guard defaultVerdictOk false 0 "x\ncertification: grounded, trap-allowing (…)\nrequires: x86-64 base"
+#guard defaultVerdictOk false 0 "x\ncertification: grounded (…)\nrequires: x86-64 base"
+#guard !defaultVerdictOk false 0 "x\ncertification: grounded, trap-allowing (…)\nrequires: x86-64 base"
 #guard !defaultVerdictOk false 0 "certification: replay-only (shape and grounding NOT enforced)"
 #guard !defaultVerdictOk false 0 "certification: shaped (HOOK (a) shape verified)"
 #guard !defaultVerdictOk false 0 "certification: kernel-checked source, output conditional, data result"

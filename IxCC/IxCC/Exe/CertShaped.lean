@@ -7,6 +7,7 @@ import IxCC.Shape.Src.ByteCheckT
 import IxCC.Shape.Codec
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
+import IxCC.Exe.CertTrapFree
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
 
@@ -216,12 +217,10 @@ structure VerifiedExeCertified where
   enforcedLevel : CertLevel
   shapeCert? : Option SrcShape.Cert := none
   abi? : Option IxCC.Correct.Abi := none
-  /-- The shape check accepted under the trap-allowing discipline (`checkArtifactShapeT`):
-  the source may trap, and the executable reports it. -/
+  /-- The shape check accepted under the trap-allowing discipline (`checkArtifactShapeT`), the
+  array route: below the grounded level the source may trap, and the executable reports it; at
+  the grounded level the trap-free decisions exclude a trap. -/
   trapAllowed : Bool := false
-  /-- The trailer's trap-free claim, set only once its decisions were re-run and accepted
-  (`Exe.Cert.verifyExeBytesTrapFree`). -/
-  trapFree : Option TrapFreeClaim := none
 
 /-- **Single-pass `.ix.cert` verifier with a HOOK (a) shape decision `shape`**: runs the exact
 same Mode `0x01` / `0x02` checks as `verifyExeBytes` (the certificate parsed as the trailer's route
@@ -301,10 +300,11 @@ def verifyExeBytesGrounded (exeBytes : ByteArray)
     IxCC.Correct.groundShapeCheckRc IxCC.Correct.groundShapeCheckRcFront exeBytes extEnv? extEq?
     limits
 
-/-- **The array route's grounded verifier**: `verifyExeBytesGroundedWith` at the trap-allowing
-shape check `checkArtifactShapeT` and the array grounding decisions (`checkArtifactGroundedRc`
-at the array gates). An accepted executable may trap; the trap is reported, never printed as an
-answer. -/
+/-- **The array route's grounded verifier without the trap-free decisions**:
+`verifyExeBytesGroundedWith` at the trap-allowing shape check `checkArtifactShapeT` and the array
+grounding decisions (`checkArtifactGroundedRc` at the array gates). Not run by `Check.run`: what
+`verifyExeBytesGroundedAT` accepts, it accepts (`verifyExeBytesGroundedAT_T`), and its
+shipped-file theorem carries over. -/
 def verifyExeBytesGroundedT (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -313,6 +313,20 @@ def verifyExeBytesGroundedT (exeBytes : ByteArray)
   verifyExeBytesGroundedWith checkArtifactShapeT IxCC.Correct.groundShapeCheckA
     (fun inp c rc => IxCC.Correct.groundShapeCheckRcFrontA inp c rc.front)
     IxCC.Correct.groundShapeCheckRcFrontA exeBytes extEnv? extEq? limits
+
+/-- **The array route's grounded verifier**: `verifyExeBytesGroundedWith` at the trap-allowing
+shape check `checkArtifactShapeT` and the trap-free array grounding decisions (`trapFreeZ`,
+`trapFreeRcF`), reading the in-range theorem at `thm` in the Ixon record `record`. An accepted
+executable's source never traps (`IxCC.Correct.verifyExeBytesGroundedAT_noTrap`). `Check.run`
+runs it at `IxCC.Correct.arrayLtRecord` and `IxCC.Correct.arrayLtThm`. -/
+def verifyExeBytesGroundedAT (record : ByteArray) (thm : Ixon.Address) (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeGrounded :=
+  verifyExeBytesGroundedWith checkArtifactShapeT (IxCC.Correct.trapFreeZ record thm)
+    (fun inp c rc => IxCC.Correct.trapFreeRcF record thm inp c rc.front)
+    (IxCC.Correct.trapFreeRcF record thm) exeBytes extEnv? extEq? limits
 
 /-- **HOOK (a) for standard-input `ByteArray` executables (`checkArtifactShapeBytes`)**:
 checks the shipped shape certificate `shapeBytes` with `SrcShape.certOkT` and
@@ -380,10 +394,10 @@ def checkArtifactGroundedExt (inp : Recheck.Input) (policy : CompilePolicy)
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
 /-- **HOOK (b) for a data result on the array route** (plain-RC objects under the trap-allowing
-shape check, with or without `--opt`): the array grounding gate
-`IxCC.Correct.groundCheckAExtResR` on the replayed artifact's source at `n` `Nat` parameters,
-under the relevance annotation of the typed certificate `rc`. Executables are refused, as for
-`checkArtifactGroundedExt`. -/
+shape check, with or without `--opt`): the array grounding gate `IxCC.Correct.groundCheckAExtResR`
+with the trap-free decisions (`IxCC.Correct.trapFreeAExt`) on the replayed artifact's source at
+`n` `Nat` parameters, under the relevance annotation of the typed certificate `rc`. Executables
+are refused, as for `checkArtifactGroundedExt`. -/
 def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
     (target : Ixon.Address) (kind : ExeKind) (n : Nat) (rc : Recheck.RouteCert)
     (a : Recheck.Artifact) : Except Err IxCC.Correct.FoTyExtP := do
@@ -391,13 +405,14 @@ def checkArtifactGroundedAExt (inp : Recheck.Input) (policy : CompilePolicy)
     throw { stage := .cert, code := "ground.ext",
             message := "data-result grounding covers plain-RC objects only" }
   let ann ← relevanceOfRouteCert policy rc
-  (IxCC.Correct.groundCheckAExtResR inp.kernel a.src ann n target
-      (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
+  (IxCC.Correct.trapFreeAExt IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp a.src ann n
+      target (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (SrcShape.artTys a 0)).mapError
     fun msg => { stage := .cert, code := "ground.ext", message := msg }
 
 /-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytesRc`)**:
-runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) across
-all four certified stdin paths (zero-RC / immortal, plain-RC, zero-RC `--opt`, plain-RC `--opt`),
+runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) with the
+trap-free decisions (`IxCC.Correct.trapFreeStdin` at `IxCC.Correct.arrayLtRecord` and
+`IxCC.Correct.arrayLtThm`) across all four certified stdin paths (zero-RC / immortal, plain-RC, zero-RC `--opt`, plain-RC `--opt`),
 failing closed on any grounding refusal and on a certificate route the policy does not admit. -/
 def checkArtifactGroundedBytesRc (inp : Recheck.Input) (policy : CompilePolicy)
     (target : Ixon.Address) (rc : Recheck.RouteCert) (a : Recheck.Artifact)
@@ -409,7 +424,8 @@ def checkArtifactGroundedBytesRc (inp : Recheck.Input) (policy : CompilePolicy)
     (Exe.err "ground.root" "stdin artifact root 0 does not have a ByteArray parameter")
     (Exe.rootByteArrayIds? a.src r0)
   let ann ← relevanceOfRouteCert policy rc
-  match IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
+  match IxCC.Correct.trapFreeStdin IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp a.src
+      a.checked ann (a.front.view 0) ids sc target with
   | .ok abi => pure abi
   | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
 
@@ -1446,6 +1462,114 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
               v.claim.target = .ok vg.abi)) :=
   verifyExeBytesGroundedWith_sound h
 
+/-- `checkArtifactGroundedRc` is monotone in its grounding decisions: decisions that accept, with
+the same ABI, whatever `gZ`, `gRc` and `gRcF` accept, accept the same artifact. -/
+theorem checkArtifactGroundedRc_mono
+    {gZ gZ' : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
+      Except String IxCC.Correct.Abi}
+    {gRc gRc' : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact →
+      SrcShape.Cert → Ixon.Address → Except String IxCC.Correct.Abi}
+    {gRcF gRcF' : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Front →
+      SrcShape.Cert → Ixon.Address → Except String IxCC.Correct.Abi}
+    (hZ : ∀ {inp c a sc target abi}, gZ inp c a sc target = .ok abi →
+      gZ' inp c a sc target = .ok abi)
+    (hRc : ∀ {inp c rcArt sc target abi}, gRc inp c rcArt sc target = .ok abi →
+      gRc' inp c rcArt sc target = .ok abi)
+    (hRcF : ∀ {inp c f sc target abi}, gRcF inp c f sc target = .ok abi →
+      gRcF' inp c f sc target = .ok abi)
+    {cfg : Recheck.Config} {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {kind : ExeKind} {rc : Recheck.RouteCert} {a : Recheck.Artifact}
+    {sc : SrcShape.Cert} {abi : IxCC.Correct.Abi}
+    (hg : checkArtifactGroundedRc gZ gRc gRcF cfg inp policy target kind rc a sc = .ok abi) :
+    checkArtifactGroundedRc gZ' gRc' gRcF' cfg inp policy target kind rc a sc = .ok abi := by
+  unfold checkArtifactGroundedRc at hg ⊢
+  cases kind with
+  | machine => cases hg
+  | bytes => cases hg
+  | plain =>
+    dsimp only at hg ⊢
+    cases policy with
+    | immortal | zeroRc =>
+      dsimp only at hg ⊢
+      cases rc with
+      | opt cert =>
+        dsimp only at hg ⊢
+        cases hgs : gZ inp cert.base a sc target with
+        | error e => rw [hgs] at hg; cases hg
+        | ok abi' => rw [hgs] at hg; rw [hZ hgs]; exact hg
+      | plain cert =>
+        dsimp only at hg ⊢
+        cases hgs : gZ inp cert a sc target with
+        | error e => rw [hgs] at hg; cases hg
+        | ok abi' => rw [hgs] at hg; rw [hZ hgs]; exact hg
+      | rc _ => cases hg
+      | rcOpt _ => cases hg
+    | plainRc =>
+      dsimp only at hg ⊢
+      cases rc with
+      | rcOpt cert =>
+        dsimp only at hg ⊢
+        obtain ⟨front, hfront, hg⟩ := except_bind_ok hg
+        cases hgs : gRcF inp cert.rc front sc target with
+        | error e => rw [hgs] at hg; cases hg
+        | ok abi' =>
+          rw [hgs] at hg
+          simp only [hfront, bind, Except.bind]
+          rw [hRcF hgs]
+          exact hg
+      | rc cert =>
+        dsimp only at hg ⊢
+        obtain ⟨rcArt, hrun, hg⟩ := except_bind_ok hg
+        cases hgs : gRc inp cert rcArt sc target with
+        | error e => rw [hgs] at hg; cases hg
+        | ok abi' =>
+          rw [hgs] at hg
+          simp only [hrun, bind, Except.bind]
+          rw [hRc hgs]
+          exact hg
+      | plain _ => cases hg
+      | opt _ => cases hg
+
+/-- `verifyExeBytesGroundedWith` is monotone in its grounding decisions
+(`checkArtifactGroundedRc_mono`). -/
+theorem verifyExeBytesGroundedWith_mono
+    {shape : CompilePolicy → ExeKind → Nat → ByteArray → Recheck.Artifact → Except Err SrcShape.Cert}
+    {gZ gZ' : Recheck.Input → Recheck.Cert → Recheck.Artifact → SrcShape.Cert → Ixon.Address →
+      Except String IxCC.Correct.Abi}
+    {gRc gRc' : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Artifact →
+      SrcShape.Cert → Ixon.Address → Except String IxCC.Correct.Abi}
+    {gRcF gRcF' : Recheck.Input → Recheck.RcReplay.Cert → Recheck.RcReplay.Front →
+      SrcShape.Cert → Ixon.Address → Except String IxCC.Correct.Abi}
+    (hZ : ∀ {inp c a sc target abi}, gZ inp c a sc target = .ok abi →
+      gZ' inp c a sc target = .ok abi)
+    (hRc : ∀ {inp c rcArt sc target abi}, gRc inp c rcArt sc target = .ok abi →
+      gRc' inp c rcArt sc target = .ok abi)
+    (hRcF : ∀ {inp c f sc target abi}, gRcF inp c f sc target = .ok abi →
+      gRcF' inp c f sc target = .ok abi)
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {vg : VerifiedExeGrounded}
+    (h : verifyExeBytesGroundedWith shape gZ gRc gRcF exeBytes extEnv? extEq? limits = .ok vg) :
+    verifyExeBytesGroundedWith shape gZ' gRc' gRcF' exeBytes extEnv? extEq? limits = .ok vg := by
+  unfold verifyExeBytesGroundedWith at h ⊢
+  obtain ⟨ev, hev, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, hin, h⟩ := except_bind_ok h
+  obtain ⟨o, ho, h⟩ := except_bind_ok h
+  obtain ⟨sc, hshape, h⟩ := except_bind_ok h
+  obtain ⟨abi, hground, h⟩ := except_bind_ok h
+  cases h
+  simp only [bind, Except.bind, pure, Except.pure, hev, hin, ho, hshape,
+    checkArtifactGroundedRc_mono hZ hRc hRcF hground]
+
+/-- What the array route's grounded verifier accepts, the same verifier without the trap-free
+decisions accepts (`IxCC.Correct.trapFreeZ_A`, `IxCC.Correct.trapFreeRcF_A`). -/
+theorem verifyExeBytesGroundedAT_T {record : ByteArray} {thm : Ixon.Address}
+    {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {vg : VerifiedExeGrounded}
+    (h : verifyExeBytesGroundedAT record thm exeBytes extEnv? extEq? limits = .ok vg) :
+    verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg :=
+  verifyExeBytesGroundedWith_mono (fun h => IxCC.Correct.trapFreeZ_A h)
+    (fun h => IxCC.Correct.trapFreeRcF_A h) (fun h => IxCC.Correct.trapFreeRcF_A h) h
+
 /-- **`checkArtifactShapeBytes` eliminates the stuck-source escape**: whenever
 `checkArtifactShapeBytes shapeBytes a = .ok sc`, `a.front` passes `SrcShape.certOkT` and `byteRootOkT`, so
 `¬ ByteSourceStuck` holds for every input byte list `bs`. -/
@@ -1476,7 +1600,8 @@ theorem checkArtifactShapeBytes_notStuck {shapeBytes : ByteArray} {a : Recheck.A
   exact ⟨r0, ids, hr0, hids, hc, hb, SrcShape.byteNotStuck_of_byteRootOkT hc hb⟩
 
 /-- Unpacks a successful `checkArtifactGroundedBytesRc` check into root 0 `ByteArrayIds`,
-extracted relevance annotation, and `IxCC.Correct.groundShapeCheckStdinA = .ok abi`. -/
+extracted relevance annotation, `IxCC.Correct.trapFreeStdin = .ok abi`, and
+`IxCC.Correct.groundShapeCheckStdinA = .ok abi` (`IxCC.Correct.trapFreeStdin_A`). -/
 theorem checkArtifactGroundedBytesRc_spec {inp : Recheck.Input} {policy : CompilePolicy}
     {target : Ixon.Address} {rc : Recheck.RouteCert} {a : Recheck.Artifact}
     {sc : SrcShape.Cert} {abi : IxCC.Correct.Abi}
@@ -1485,6 +1610,8 @@ theorem checkArtifactGroundedBytesRc_spec {inp : Recheck.Input} {policy : Compil
       a.roots.head? = some r0 ∧
       Exe.rootByteArrayIds? a.src r0 = some ids ∧
       relevanceOfRouteCert policy rc = .ok ann ∧
+      IxCC.Correct.trapFreeStdin IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp a.src
+        a.checked ann (a.front.view 0) ids sc target = .ok abi ∧
       IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target =
         .ok abi := by
   unfold checkArtifactGroundedBytesRc at h
@@ -1493,19 +1620,21 @@ theorem checkArtifactGroundedBytesRc_spec {inp : Recheck.Input} {policy : Compil
   obtain ⟨ids, hidsE, h⟩ := except_bind_ok h
   have hids := optionToExcept_ok hidsE
   obtain ⟨ann, hann, h⟩ := except_bind_ok h
-  cases hgs : IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
+  cases hgs : IxCC.Correct.trapFreeStdin IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp
+      a.src a.checked ann (a.front.view 0) ids sc target with
   | error _ => rw [hgs] at h; cases h
   | ok abi' =>
     rw [hgs] at h
     cases h
-    exact ⟨r0, ids, ann, hr0, hids, hann, hgs⟩
+    exact ⟨r0, ids, ann, hr0, hids, hann, hgs, IxCC.Correct.trapFreeStdin_A hgs⟩
 
 /-- **End-to-end soundness of `verifyExeBytesGroundedBytes` at arbitrary kernel `limits`**
 (Mode `0x01` and Mode `0x02`, across all four certified `--stdin` replay paths: zero-RC/immortal,
 plain-RC, zero-RC `--opt`, and plain-RC `--opt`, both cons-list and native-array layouts):
 matching `verifyExeBytesGrounded_sound`, gives exact trailer verification (`checkTrailer`),
 `StdinReplayAccepted` (`KF-4` seed-closure, canonical relevance, replay), `Exe.buildBytesFor`,
-HOOK (a) `checkArtifactShapeBytes`, AND HOOK (b) `groundShapeCheckStdinA`. -/
+HOOK (a) `checkArtifactShapeBytes`, AND HOOK (b) `groundShapeCheckStdinA` with the trap-free decisions
+(`IxCC.Correct.trapFreeStdin`). -/
 theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vg : VerifiedExeGrounded}
@@ -1535,6 +1664,8 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       a.roots.head? = some r0 ∧
       Exe.rootByteArrayIds? a.src r0 = some ids ∧
       relevanceOfRouteCert v.claim.policy rc = .ok ann ∧
+      IxCC.Correct.trapFreeStdin IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp a.src
+        a.checked ann (a.front.view 0) ids vg.shapeCert v.claim.target = .ok vg.abi ∧
       IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0)
         ids vg.shapeCert v.claim.target = .ok vg.abi := by
   unfold verifyExeBytesGroundedBytes at h
@@ -1547,7 +1678,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨hkind, -, hing, henvRoot, hroleAddr, hrep, hbuild, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.coreBytes_sound ho
-  obtain ⟨r0, ids, ann, hr0, hids, hann, hgs⟩ := checkArtifactGroundedBytesRc_spec hgroundRc
+  obtain ⟨r0, ids, ann, hr0, hids, hann, htf, hgs⟩ := checkArtifactGroundedBytesRc_spec hgroundRc
   have hvf : o.verified.claim = ev.claim ∧ o.verified.exeKind = ev.payload.exeKind ∧
       o.verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       o.verified.rootNames = ev.payload.rootNames ∧
@@ -1561,6 +1692,6 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   rw [hvc, hvk, hvl, hvr, hvs, hvb]
   exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
     r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, hing, henvRoot, hroleAddr,
-    replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, hgs⟩
+    replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, htf, hgs⟩
 
 end IxCC.Exe.Cert

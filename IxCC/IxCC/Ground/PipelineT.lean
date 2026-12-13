@@ -9,7 +9,8 @@ import IxCC.Ground.TrapFreeCheck
 traps on the root's closure: the strict `let` check on Route M's walk (`strictLetsLB`), an in-range
 theorem at every `Array.getInternal` entry (`arrayLtAllB`, at the key the certificate `ltKeys`
 gives the entry), and the empty-eliminator shape at every eliminator of an empty kind
-(`emptyRecsAllB`, `emptyCasesAllB`). It is not on any default route.
+(`emptyRecsAllB`, `emptyCasesAllB`), on the closure of a `Nat`-parameter root
+(`groundShapeCheckSrcAT`) or of a standard-input root (`groundShapeCheckStdinAT`).
 -/
 
 set_option autoImplicit false
@@ -62,12 +63,23 @@ theorem trapFreeGate_ok {src : Program} {env' : KEnv} {κ : CId → KKey} {ak : 
     · cases h
   · cases h
 
+/-- **`trapFreeGate` on the closure `Sl` of a kernel's reading**: on `selEnv` of `Sl`, with the
+array keys of the kernel's environment and `ltKeys` read through the kernel's key map. -/
+def trapFreeOn (k : Src.KernelFront.Kernel) (src : Program) (ltKeys : List (CId × Ixon.Address))
+    (Sl : List CId) : Except String Unit :=
+  let κ := keyMap k.rd
+  let env' := selEnv src k.acc.env κ Sl
+  let key : Ixon.Address → Option KKey :=
+    fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
+  let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
+  let lt : CId → Option KKey := fun c => (ltKeys.lookup c).bind key
+  trapFreeGate src env' κ aux.ak aux.lo lt Sl
+
 /-- **The array grounding check with the trap-allowing shape check, trap-free**:
-`groundShapeCheckSrcA`, and on `selEnv` of the root's closure `Sl` (as `groundCheckA` builds it)
-`trapFreeGate`: the strict `let` check, the in-range theorem at every `getInternal` entry, and the
-empty shape at every empty eliminator. `ltKeys` maps a `getInternal` entry to the address of its
-in-range theorem; an entry it does not map is refused. A refusal names the part and the
-constants. -/
+`groundShapeCheckSrcA`, and `trapFreeOn` the root's closure `Sl` (as `groundCheckA` builds it):
+the strict `let` check, the in-range theorem at every `getInternal` entry, and the empty shape at
+every empty eliminator. `ltKeys` maps a `getInternal` entry to the address of its in-range
+theorem; an entry it does not map is refused. A refusal names the part and the constants. -/
 def groundShapeCheckSrcAT (k : Src.KernelFront.Kernel) (src : Program)
     (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann) (view : View)
     (sc : SrcShape.Cert) (ltKeys : List (CId × Ixon.Address)) (target : Ixon.Address) :
@@ -78,14 +90,23 @@ def groundShapeCheckSrcAT (k : Src.KernelFront.Kernel) (src : Program)
     match src.roots.head? with
     | none => .error "noRoot"
     | some (_, root) =>
-      let κ := keyMap k.rd
-      let Sl := slWithArraysP src (closureOf src root)
-      let env' := selEnv src k.acc.env κ Sl
-      let key : Ixon.Address → Option KKey :=
-        fun a => (k.acc.ctx.keyAt (Src.KernelFront.kaddr a)).toOption
-      let aux := (arrayAuxOfEnv? k.acc.env key).getD arrayAuxDummy
-      let lt : CId → Option KKey := fun c => (ltKeys.lookup c).bind key
-      match trapFreeGate src env' κ aux.ak aux.lo lt Sl with
+      match trapFreeOn k src ltKeys (slWithArraysP src (closureOf src root)) with
+      | .ok () => .ok abi
+      | .error e => .error e
+
+/-- **The standard-input grounding check, trap-free**: `groundShapeCheckStdinA`, and
+`trapFreeOn` the byte root's closure (`closureOfStdin`, as `groundCheckStdinA` builds it). -/
+def groundShapeCheckStdinAT (k : Src.KernelFront.Kernel) (src : Program)
+    (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann) (view : View)
+    (ids : Exe.ByteArrayIds) (sc : SrcShape.Cert) (ltKeys : List (CId × Ixon.Address))
+    (target : Ixon.Address) : Except String Abi :=
+  match groundShapeCheckStdinA k src checked ann view ids sc target with
+  | .error e => .error e
+  | .ok abi =>
+    match src.roots.head? with
+    | none => .error "noRoot"
+    | some (_, root) =>
+      match trapFreeOn k src ltKeys (closureOfStdin src root ids) with
       | .ok () => .ok abi
       | .error e => .error e
 

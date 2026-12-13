@@ -267,8 +267,8 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     "verifyExeBytesAny agrees with verifyExeBytesGroundedBytes on XorZero"
   let xorTrapFree ← restampPayload xorBytes fun p => { p with trapAllowed := false }
   match Exe.Cert.verifyExeBytesCertified .grounded xorTrapFree with
-  | .error e => expect a (e.code == "exe.cert.trap") s!"format 2: a standard-input trailer re-stamped trap-free is refused (got {e.render})"
-  | .ok _ => expect a false "format 2: a standard-input trailer re-stamped trap-free was accepted"
+  | .error e => expect a (e.code == "exe.cert.trap") s!"format 2: a standard-input trailer re-stamped on the scalar shape route is refused (got {e.render})"
+  | .ok _ => expect a false "format 2: a standard-input trailer re-stamped on the scalar shape route was accepted"
   checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
   let (vcXorOut, vcXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", xorExe.toString])
   expectEq a vcXor 0 s!"default grounded ixcc verify-exe (XorZero --stdin): {vcXorOut}"
@@ -361,15 +361,8 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
     | .ok vg => vg.verified.claim.policy == .plainRc && vg.verified.certLevel == .grounded
     | .error _ => false
   expect a rcOk "S7-5: verifyExeBytesGrounded verifies default fib --rc on (plain-RC --opt, grounded)"
-  -- the trailer records the route: fib is certified trap-free, which `--no-trap` accepts
-  expect a ((trailerTrapAllowed fibCertBytes).toOption == some false) "format 2: fib's trailer records the trap-free route"
-  expect a (Exe.Cert.verifyExeBytesCertified .grounded fibCertBytes (noTrap := true)).isOk
-    "format 2: verify-exe --no-trap accepts the trap-free fib"
-  let fibTrapStamped ← restampPayload fibCertBytes fun p => { p with trapAllowed := true }
-  expect a ((trailerTrapAllowed fibTrapStamped).toOption == some true) "format 2: a re-stamped trailer records trap-allowing"
-  match Exe.Cert.verifyExeBytesCertified .grounded fibTrapStamped (noTrap := true) with
-  | .error e => expect a (e.code == "exe.cert.trap") s!"format 2: --no-trap refuses a trap-allowing trailer by name (got {e.render})"
-  | .ok _ => expect a false "format 2: --no-trap accepted a trap-allowing trailer"
+  -- the trailer records the shape route: fib is on the scalar shape route
+  expect a ((trailerTrapAllowed fibCertBytes).toOption == some false) "format 2: fib's trailer records the scalar shape route"
   -- format 1 is refused by name, never read as format 2
   let fibV1 ← reformatPayload fibCertBytes 1
   match Exe.Cert.verifyExeBytesCertified .replayOnly fibV1 with
@@ -729,7 +722,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   out := out.push "array_qsort_shaped (plain, shaped, trap-allowing): compiled and verified"
 
   -- 1c. The same program at the default level: grounded on the array route
-  --     (`groundShapeCheckRcFrontA` / `groundShapeCheckA`, `verifyExeBytesGroundedT`).
+  --     with the trap-free decisions (`trapFreeRcF` / `trapFreeZ`, `verifyExeBytesGroundedAT`).
   let aqgExe := work / "array_qsort_grounded"
   let cAqg ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
     s!"{arrFx}/array-qsort.equations.json", "--exe", aqgExe.toString, "--embed-cert"]
@@ -741,13 +734,13 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     | .error e =>
       expect a (e.code.startsWith "shape.")
         s!"array-qsort: the scalar grounded verifier refuses at the shape check (got {e.code})"
-    match verifyExeBytesGroundedT aqgBytes with
+    match verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm aqgBytes with
     | .ok _ => pure ()
-    | .error e => expect a false s!"array-qsort: verifyExeBytesGroundedT refused: {e.render}"
+    | .error e => expect a false s!"array-qsort: verifyExeBytesGroundedAT refused: {e.render}"
     match IxCC.Exe.Cert.verifyExeBytesCertified .grounded aqgBytes with
     | .ok c =>
       expect a (c.enforcedLevel == .grounded && c.trapAllowed && c.verified.certLevel == .grounded)
-        "array-qsort: verified at .grounded, trap-allowing"
+        "array-qsort: verified at .grounded on the array shape route"
     | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .grounded refused: {e.render}"
     match Exe.Cert.verifyExeBytesCertified .grounded aqgBytes with
     | .ok c =>
@@ -758,7 +751,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     expectEq a vcAqg 0 "ixcc verify-exe --grounded (array-qsort)"
     if o.run then
       runChecked a "array_qsort_grounded 1000" aqgExe ["1000"] 0 "1000413603308\n" ""
-  out := out.push "array_qsort_grounded (plain, grounded, trap-allowing): compiled and verified"
+  out := out.push "array_qsort_grounded (plain, grounded, array shape route): compiled and verified"
 
   -- 1d. Array-valued roots at `--rc on --shape-only` (readback type `.arr .nat`): an array of
   --     words (`ArrayQsortBench.mkArray : Nat → Array UInt32`), a `ByteArray`
@@ -808,13 +801,13 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
         "--emit-cert", certFile.toString]))
     expect a (gCode == 0 &&
-        (gOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
-      s!"{root}: default-level compile --rc on grounded, trap-allowing, data result (exit {gCode}): {gOut}"
+        (gOut.splitOn "certification: grounded, data result (HOOK (a) array shape").length > 1)
+      s!"{root}: default-level compile --rc on grounded, array data result (exit {gCode}): {gOut}"
     if gCode == 0 then
       let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
         (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
       expectEq a vCode 0 s!"ixcc check-cert ({root}, grounded): {vOut}"
-    out := out.push s!"{name} (plain RC, array data root, grounded, trap-allowing): compiled, certificate re-checked"
+    out := out.push s!"{name} (plain RC, array data root, grounded): compiled, certificate re-checked"
 
   -- 1d''. The same array data roots with no `--equations` sidecar, with and without `--opt`: the
   --       array entries come from the closure's own theorems (`Src.AutoHints.discover`'s array
@@ -830,8 +823,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
         ["compile", s!"{arrFx}/{closure}.ixe", "--root", root, "--rc", "on", optFlag,
           "-o", (work / s!"{name}_nosidecar.o").toString])
       expect a (nsCode == 0 &&
-          (nsOut.splitOn "certification: grounded, trap-allowing, data result (").length > 1)
-        s!"{root} {optFlag} without --equations: grounded, trap-allowing, data result (exit {nsCode}): {nsOut}"
+          (nsOut.splitOn "certification: grounded, data result (HOOK (a) array shape").length > 1)
+        s!"{root} {optFlag} without --equations: grounded, array data result (exit {nsCode}): {nsOut}"
     out := out.push s!"{name}_nosidecar (plain RC, array data root, no sidecar, --opt/--no-opt): grounded"
 
   -- 1d'''-rc. The array and pair data roots at the default `--rc` (`auto`) and the default level:
@@ -856,15 +849,16 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   out := out.push "array and pair data roots at the default --rc: grounded, data result, plain-rc"
 
   -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
-  --        and no sidecar: the trap-allowing route, whose object theorems
+  --        and no sidecar: the trap-allowing shape route with the trap-free decisions, whose
+  --        object theorems
   --        (`IxCCCorrect.GroundObjectT`) back the grounded line.
   let (aqOut, aqCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", s!"{arrFx}/array-qsort.ixe", "--root", "entry",
       "-o", (work / "array_qsort_entry_object.o").toString])
-  expect a (aqCode == 0 && (aqOut.splitOn "certification: grounded, trap-allowing (HOOK (a) array \
-      shape + HOOK (b) kernel-meaning grounding verified; object-level").length > 1)
-    s!"array-qsort entry object: grounded, trap-allowing, object-level (exit {aqCode}): {aqOut}"
-  out := out.push "array_qsort_entry_object (Nat root, trap-allowing, no flag): grounded"
+  expect a (aqCode == 0 && (aqOut.splitOn "certification: grounded (HOOK (a) array shape + \
+      HOOK (b) kernel-meaning grounding with the trap-free decisions verified; object-level").length > 1)
+    s!"array-qsort entry object: grounded on the array shape route, object-level (exit {aqCode}): {aqOut}"
+  out := out.push "array_qsort_entry_object (Nat root, array shape route, no flag): grounded"
 
   -- Negative control, on `Compile.check`'s replay: the result's canonical facts hold on the
   -- program as compiled; with its pinned `Array.mk` withdrawn they fail (`byteArrayResFactsB`),
@@ -916,17 +910,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       expect a (nCode != 0 && (nOut.splitOn "shape.root").length > 1)
         s!"NestedRoots.{r}: refused at shape.root (exit {nCode}): {nOut}"
   out := out.push "nested-roots: 4 array roots shaped, 3 nestings refused at shape.root"
-  -- 1f. `--trap-free`: the scalar route (fib) and the array route (array-qsort, with the in-range
-  --     record admitted on the second kernel) are accepted; the gate's untrusted inputs are
-  --     refused by name when corrupted (`trapFree.blob`) or pointed at a record whose statement
-  --     is not the in-range one (`trapFree.arrayLt`).
-  let cTfFib ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations",
-    s!"{fx}/fib.equations.json", "--trap-free", "--exe", (work / "fib_trap_free").toString]
-  expectEq a cTfFib 0 "ixcc compile --trap-free (fib, scalar route)"
-  let cTfAq ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
-    s!"{arrFx}/array-qsort.equations.json", "--trap-free", "--exe",
-    (work / "array_qsort_trap_free").toString]
-  expectEq a cTfAq 0 "ixcc compile --trap-free (array-qsort, array route with the in-range record)"
+  -- 1f. The grounded level runs the trap-free decisions: array-qsort's array route is accepted
+  --     with the in-range record admitted on the second kernel; that record is refused by name
+  --     when truncated or extended (`trapFree.blob`), and a root whose index reads the in-range
+  --     theorem does not cover (the record of another statement in its place) is refused by name
+  --     (`trapFree.arrayLt`), at the default grounding and with the hint of the shaped level.
   let aqBytes ← IO.FS.readBinFile s!"{arrFx}/array-qsort.ixe"
   let aqJs0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/array-qsort.equations.json"))
   let aqEnv ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv aqBytes)
@@ -946,105 +934,59 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       | .error e => expect a false s!"array-qsort checkShapeT: {e.message}"
       | .ok sc =>
         let rec' := IxCC.Correct.arrayLtRecord
-        match Compile.trapFreeKernelOf inp (rec'.extract 0 (rec'.size / 2)) with
+        match IxCC.Correct.trapFreeKernel inp.env inp.program (rec'.extract 0 (rec'.size / 2)) with
         | .ok _ => expect a false "trap-free: a truncated in-range record was accepted"
         | .error e =>
-          expect a (e.message.startsWith "trapFree.blob")
-            s!"trap-free: a truncated record is refused as trapFree.blob (got {e.message})"
-        match Compile.trapFreeKernelOf inp (rec' ++ ByteArray.mk #[0]) with
+          expect a (e.startsWith "trapFree.blob")
+            s!"trap-free: a truncated record is refused as trapFree.blob (got {e})"
+        match IxCC.Correct.trapFreeKernel inp.env inp.program (rec' ++ ByteArray.mk #[0]) with
         | .ok _ => expect a false "trap-free: an in-range record with a trailing byte was accepted"
         | .error e =>
-          expect a (e.message.startsWith "trapFree.blob")
-            s!"trap-free: a record with a trailing byte is refused as trapFree.blob (got {e.message})"
-        match Compile.trapFreeKernelOf inp rec' with
-        | .error e => expect a false s!"trap-free: the in-range record is refused: {e.message}"
-        | .ok k' =>
-          match Compile.checkGroundReplayAT k' IxCC.Correct.arrayLtThm inp c.replay .plain
-              target sc with
-          | .ok _ => pure ()
-          | .error e => expect a false s!"trap-free: array-qsort refused: {e.message}"
-          match Compile.checkGroundReplayAT k' target inp c.replay .plain target sc with
-          | .ok _ => expect a false "trap-free: the root's own record was taken as in-range theorem"
-          | .error e =>
-            expect a ((e.message.splitOn "trapFree.arrayLt").length == 2)
-              s!"trap-free: a record of another statement is refused as trapFree.arrayLt (got {e.message})"
+          expect a (e.startsWith "trapFree.blob")
+            s!"trap-free: a record with a trailing byte is refused as trapFree.blob (got {e})"
+        match Compile.checkGroundReplayT inp c.replay .plain target sc with
+        | .ok _ => pure ()
+        | .error e => expect a false s!"trap-free: array-qsort refused at the default grounding: {e.message}"
+        let wrongThm : Except String IxCC.Correct.Abi := match c.replay with
+          | .zero cert art => IxCC.Correct.trapFreeZ rec' target inp cert art sc target
+          | .plain cert rc _ => IxCC.Correct.trapFreeRcF rec' target inp cert rc.front sc target
+        match wrongThm with
+        | .ok _ => expect a false "trap-free: the root's own record was taken as in-range theorem"
+        | .error e =>
+          expect a ((e.splitOn "trapFree.arrayLt").length == 2)
+            s!"trap-free: an index the in-range theorem does not cover is refused as trapFree.arrayLt (got {e})"
     | .error e, _ => expect a false s!"array-qsort certify: {e.message}"
     | _, none => expect a false "array-qsort: no root"
-  out := out.push "trap-free: fib (scalar) and array-qsort (array route) accepted; corrupted and \
-    wrong-statement records refused by name"
+  out := out.push "trap-free: array-qsort accepted at the default grounding; corrupted records and \
+    uncovered indices refused by name"
 
-  -- 1g. The trap-free claim in the `.ix.cert` payload, re-checked by the executable verifier:
-  --     both `--trap-free` executables record their route and pass `verify-exe --trap-free`
-  --     with a trap-free status line; a claim that does not re-check is refused by name.
-  let readPayload := fun (exe : FilePath) => do
-    let bytes ← IO.FS.readBinFile exe
-    let (coreSz, payBytes) ← IO.ofExcept ((extractTrailer bytes).mapError (·.render))
-    let pay ← IO.ofExcept ((Payload.decode payBytes).mapError (·.render))
-    pure (bytes, coreSz, pay)
-  let restamp := fun (bytes : ByteArray) (coreSz : Nat) (pay : Payload) =>
-    IO.ofExcept ((attachTrailer (zeroShdr (bytes.extract 0 coreSz)) pay.encode).mapError (·.render))
-  let refusedAs := fun (label name : String) (img : ByteArray) => do
-    match verifyExeBytesTrapFree .replayOnly img with
-    | .ok _ => expect a false s!"trap-free claim: {label} accepted"
-    | .error e =>
-      expect a (e.code == name || (e.message.splitOn name).length > 1)
-        s!"trap-free claim: {label} refused as {name} (got {e.code}: {e.message})"
-    let p := work / "trap_free_restamped"
-    IO.FS.writeBinFile p img
-    let c ← IxCC.Cli.main ["verify-exe", p.toString]
-    expectEq a c 3 s!"trap-free claim: verify-exe refuses {label} (exit 3)"
-  if cTfFib == 0 && cTfAq == 0 then
-    let (fibTf, fibCore, fibPay) ← readPayload (work / "fib_trap_free")
-    expect a (fibPay.trapFree == some .scalar)
-      s!"trap-free claim: fib records the scalar route (got {repr fibPay.trapFree})"
-    let (aqTf, aqCore, aqPay) ← readPayload (work / "array_qsort_trap_free")
-    expect a (aqPay.trapFree == some (.array IxCC.Correct.arrayLtThm))
-      s!"trap-free claim: array-qsort records the array route and the in-range theorem (got {repr aqPay.trapFree})"
-    for (label, exe) in [("fib", work / "fib_trap_free"), ("array-qsort", work / "array_qsort_trap_free")] do
-      let (vOut, vCode) ← IO.FS.withIsolatedStreams
-        (IxCC.Cli.main ["verify-exe", exe.toString, "--trap-free"])
-      expectEq a vCode 0 s!"trap-free claim: verify-exe --trap-free accepts {label}: {vOut}"
-      expect a ((vOut.splitOn "trap-free (re-checked").length == 2)
-        s!"trap-free claim: verify-exe states the re-checked claim for {label}: {vOut}"
-    match verifyExeBytesTrapFree .grounded aqTf with
-    | .ok vc =>
-      expect a (vc.trapFree == some (.array IxCC.Correct.arrayLtThm) && vc.trapAllowed)
-        "trap-free claim: array-qsort re-checked on the array route its trailer records"
-    | .error e => expect a false s!"trap-free claim: array-qsort refused: {e.render}"
-    -- the record reference tampered: the root's own record is not the in-range statement
-    let aqTarget := ((CompileClaim.ofClaimBytes aqPay.claimBytes).map (·.target)).getD
-      IxCC.Correct.arrayLtThm
-    refusedAs "an array-route claim naming another record" "trapFree.arrayLt"
-      (← restamp aqTf aqCore { aqPay with trapFree := some (.array aqTarget) })
-    -- a scalar-route claim on a program only the trap-allowing route accepts
-    refusedAs "a scalar-route claim on an array program" "trapFree.route"
-      (← restamp aqTf aqCore { aqPay with trapFree := some .scalar })
-    -- an array-route claim on a scalar program
-    refusedAs "an array-route claim on a scalar program" "trapFree.route"
-      (← restamp fibTf fibCore { fibPay with trapFree := some (.array IxCC.Correct.arrayLtThm) })
-    -- a trap-free claim added to a trap-allowing grounded executable that never made one
-    let (aqgB, aqgCore, aqgPay) ← readPayload aqgExe
-    let aqgClaimed ← restamp aqgB aqgCore
-      { aqgPay with trapFree := some (.array IxCC.Correct.arrayLtThm) }
-    match verifyExeBytesTrapFree .grounded aqgClaimed with
-    | .ok vc =>
-      expect a vc.trapFree.isSome "trap-free claim: a claim added to a trap-free program re-checks"
-    | .error e =>
-      expect a false s!"trap-free claim: a claim added to array-qsort refused: {e.render}"
-    -- a claim on a shaped executable
-    let (aqsB, aqsCore, aqsPay) ← readPayload aqExe
-    refusedAs "a claim on a shaped executable" "trapFree.level"
-      (← restamp aqsB aqsCore { aqsPay with trapFree := some (.array IxCC.Correct.arrayLtThm) })
-    -- the array-route bit without the trap-free bit does not decode
-    let pe := X86.Exe.alignUp aqCore certPageSize
-    let bad := aqTf.set! (pe + 9) ((aqTf.get! (pe + 9)) ^^^ 0x04)
-    expect a (!(verifyExeBytesTrapFree .replayOnly bad).isOk)
-      "trap-free claim: the array-route bit without the trap-free bit is refused"
-    -- verify-exe --trap-free on an executable that records no claim
-    let cNo ← IxCC.Cli.main ["verify-exe", aqgExe.toString, "--trap-free"]
-    expectEq a cNo 3 "trap-free claim: verify-exe --trap-free refuses an executable with no claim (exit 3)"
-  out := out.push "trap-free claim: recorded per route, re-checked by verify-exe; tampered \
-    reference, wrong route, shaped level, malformed bits and missing claim refused"
+  -- 1g. No trap-free mode in the `.ix.cert` payload: grounded executables verify with the
+  --     trap-free status line at the default level, and a payload with a bit of byte [9]'s low
+  --     nibble set beyond `exeKind` (the bits a trap-free claim once used) is refused.
+  if cAqg == 0 then
+    let (vAqOut, vAqCode) ← IO.FS.withIsolatedStreams
+      (IxCC.Cli.main ["verify-exe", aqgExe.toString])
+    expectEq a vAqCode 0 s!"trap-free: verify-exe accepts array-qsort at the default level: {vAqOut}"
+    expect a ((vAqOut.splitOn "trap-free decisions verified; the source never traps").length == 2)
+      s!"trap-free: verify-exe states that array-qsort never traps: {vAqOut}"
+    expect a ((vAqOut.splitOn "trap-allowing").length == 1)
+      s!"trap-free: verify-exe does not call a grounded executable trap-allowing: {vAqOut}"
+    let aqgB ← IO.FS.readBinFile aqgExe
+    let (aqgCore, _) ← IO.ofExcept ((extractTrailer aqgB).mapError (·.render))
+    let pe := X86.Exe.alignUp aqgCore certPageSize
+    for bit in [(0x04 : UInt8), 0x08] do
+      let bad := aqgB.set! (pe + 9) ((aqgB.get! (pe + 9)) ^^^ bit)
+      match Exe.Cert.verifyExeBytesCertified .replayOnly bad with
+      | .ok _ => expect a false s!"trap-free: a payload with bit {bit} of byte [9] set was accepted"
+      | .error e =>
+        expect a ((e.render.splitOn "invalid exeKind byte").length == 2)
+          s!"trap-free: bit {bit} of byte [9] is refused as an invalid exeKind byte (got {e.render})"
+    for bad in ["--trap-free", "--no-trap"] do
+      let (fOut, fCode) ← IO.FS.withIsolatedStreams
+        (IxCC.Cli.main ["verify-exe", aqgExe.toString, bad])
+      expect a (fCode != 0) s!"trap-free: verify-exe refuses the removed flag {bad}: {fOut}"
+  out := out.push "trap-free: verify-exe states the grounded level never traps; reserved exeKind \
+    bits and the removed flags refused"
 
   -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"

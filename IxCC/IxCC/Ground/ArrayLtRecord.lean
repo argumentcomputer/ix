@@ -6,13 +6,14 @@ import IxCC.Ixon.V3.Env
 
 An anonymous Ixon environment holding `Array_getInternal_lt`
 (`∀ α a i, i < a.size → Nat.ble (a.toList.length) i = true → False`) and its closure, and the
-address of the theorem's record. `ixcc compile --trap-free` adds these records to the closure's
-environment and has the kernel accept the result (`IxCC.Correct.trapFreeKernel`).
+address of the theorem's record. The grounded level adds these records to the closure's
+environment on the array and standard-input routes and has the kernel accept the result
+(`IxCC.Correct.trapFreeKernel`).
 
 **Untrusted data.** Nothing is assumed of these bytes: the kernel checks every record again at
 every use, the gate checks the statement of the record at `arrayLtThm` (`arrayLtStmtOkB`), and
 `groundShapeCheckSrcATB_sound` holds whatever kernel the records produce. Wrong bytes can only
-make `--trap-free` refuse (`trapFree.blob`, `trapFree.arrayLt`).
+make the grounded level refuse (`trapFree.blob`, `trapFree.arrayLt`).
 
 The bytes are `ix compile --no-build --consts IxCCTrapFree.Array_getInternal_lt` (ix
 `4.34.1|0.0.1`) of the file

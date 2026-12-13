@@ -1380,8 +1380,23 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.verifyExeBytesGroundedAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifyExeBytesGroundedAT_noTrap
 
-/-- info: 'IxCC.Exe.Cert.verifyExeBytesTrapFree_array' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTrapFree_array
+/-- info: 'IxCC.Correct.groundShapeCheckStdinAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckStdinAT_noTrap
 
-/-- info: 'IxCC.Exe.Cert.verifyExeBytesTrapFree_scalar' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTrapFree_scalar
+/-- info: 'IxCC.Correct.groundShapeCheckStdinATB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckStdinATB_sound
+
+/-- info: 'IxCC.Correct.trapFreeStdin_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.trapFreeStdin_noTrap
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedAT_T' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedAT_T
+
+/-- info: 'IxCC.Correct.neverTraps_of_verifyExeBytesGrounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.neverTraps_of_verifyExeBytesGrounded
+
+/-- info: 'IxCC.Correct.neverTraps_of_verifyExeBytesGroundedAT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.neverTraps_of_verifyExeBytesGroundedAT
+
+/-- info: 'IxCC.Correct.neverTraps_of_verifyExeBytesGroundedBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.neverTraps_of_verifyExeBytesGroundedBytes

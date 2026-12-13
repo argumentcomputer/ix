@@ -2,9 +2,9 @@ import IxCC.Ground.PipelineT
 
 /-! # The trap-free gate refuses each trap origin by name
 
-`trapFreeGate` is the part of `groundShapeCheckSrcAT` (behind `ixcc compile --trap-free`) that
-decides the root's closure cannot trap. Each hostile program plants one trap origin and is
-refused by the name of the part that catches it:
+`trapFreeGate` is the part of `groundShapeCheckSrcAT` (run by the grounded level on the array
+route) that decides the root's closure cannot trap. Each hostile program plants one trap origin
+and is refused by the name of the part that catches it:
 
 * **partial let**: a relevant dead `let` whose value is a call (`getElem! a 99`, which may call
   `Array.getInternal` out of range) against its stored ζ-reduct `0` → `trapFree.lets`;

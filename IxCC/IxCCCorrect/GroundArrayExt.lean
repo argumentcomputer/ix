@@ -183,7 +183,7 @@ theorem checkGroundReplayAExt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
   unfold Compile.checkGroundReplayAExt at hg
   dsimp only at hg
   obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, hroot, hsch, hkey, hG⟩ :=
-    groundCheckAExtRes_sound (groundCheckAExtResR_ok (mapError_eq_ok hg)).1
+    groundCheckAExtRes_sound (groundCheckAExtResR_ok (trapFreeAExt_R (mapError_eq_ok hg))).1
   refine ⟨sch, κ, root, hroot, hsch, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hobj, hnst⟩ := Compile.checkShapeRcT_object_sound hrun hs D hD ns hns hi
   refine ⟨fun k w hw => ?_, hnst⟩
@@ -227,7 +227,7 @@ theorem checkArtifactGroundedAExt_ground {inp : Recheck.Input} {policy : Compile
     | ok ann =>
       refine ⟨ann, ?_⟩
       simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
-      exact (groundCheckAExtResR_ok (mapError_eq_ok h)).1
+      exact (groundCheckAExtResR_ok (trapFreeAExt_R (mapError_eq_ok h))).1
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
 /-- **A grounded data-result object on the array route, `--opt`** (plain RC): the trap-allowing

@@ -1032,29 +1032,28 @@ theorem rcOpt_sound_of_neverWrong {cfg : Recheck.Config} {P : Src.Program}
   · exact absurd h' hn
 
 /-- **Anti-downgrade soundness of `verify-exe`'s verifier** (`Exe.Cert.verifyExeBytesCertified`,
-a wrapper over `Check.run`): whenever it accepts `exeBytes` at `minLevel` (with `noTrap`),
+a wrapper over `Check.run`): whenever it accepts `exeBytes` at `minLevel`,
 1. the trailer records parameters `p` (`Check.trailerParams`), at the base ISA tier, and
    `Check.run p` accepted the file with the same result;
 2. the reported level and route are the recorded ones, and the level is at least `minLevel`;
-   under `noTrap` the recorded route is not trap-allowing;
 3. at the replay-only level, `minLevel` is replay-only and `verifyExeBytesAny` accepted;
 4. at the shaped level, the file is not a standard-input one and the shaped verifier of the
    recorded route (`verifyExeBytesShapedT` or `verifyExeBytesShaped`) accepted, checking the
    shape certificate the trailer ships;
 5. at the grounded level, the grounded verifier of the recorded kind and route
-   (`verifyExeBytesGroundedBytes`, `…GroundedT` or `verifyExeBytesGrounded`) accepted.
+   (`verifyExeBytesGroundedBytes`, `…GroundedAT` or `verifyExeBytesGrounded`) accepted.
 No case runs a shape producer. Stated at any kernel `limits`. -/
 theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {noTrap : Bool} {c : Exe.Cert.VerifiedExeCertified}
+    {c : Exe.Cert.VerifiedExeCertified}
     {limits : Ix.Kernel.Admission.Limits}
     (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
-      limits noTrap = .ok c) :
+      limits = .ok c) :
     ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
       Check.run p exeBytes extEnv? extEq? limits = .ok c ∧
       Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
       c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
-      minLevel.rank ≤ c.enforcedLevel.rank ∧ (noTrap = true → c.trapAllowed = false) ∧
+      minLevel.rank ≤ c.enforcedLevel.rank ∧
       (p.level = .replayOnly → minLevel = .replayOnly ∧
         Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? limits = .ok c.verified) ∧
       (p.level = .shaped → p.exeKind ≠ .bytes ∧
@@ -1068,14 +1067,15 @@ theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
           (p.exeKind = .bytes →
             Exe.Cert.verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) ∧
           (p.exeKind ≠ .bytes → p.trapAllowed = true →
-            Exe.Cert.verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) ∧
+            Exe.Cert.verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm
+              exeBytes extEnv? extEq? limits = .ok vg) ∧
           (p.trapAllowed = false →
             Exe.Cert.verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg)) := by
-  obtain ⟨p, hp, hmin, hnt, hrun⟩ := Exe.Cert.verifyExeBytesCertified_run h
+  obtain ⟨p, hp, hmin, hrun⟩ := Exe.Cert.verifyExeBytesCertified_run h
   obtain ⟨hl, -, -⟩ := Exe.Cert.trailerParams_spec hp
   obtain ⟨he, htr⟩ := Check.run_enforced hrun
   have hisa := (Check.run_params hrun).2.1
-  refine ⟨p, hp, hisa, hrun, hl, he, htr, he ▸ hmin, htr ▸ hnt, ?_, ?_, ?_⟩
+  refine ⟨p, hp, hisa, hrun, hl, he, htr, he ▸ hmin, ?_, ?_, ?_⟩
   · intro hlev
     obtain ⟨level, trap, kind, isa⟩ := p
     simp only at hlev
@@ -1098,14 +1098,14 @@ theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
 /-- The `defaultLimits` instance of `verifyExeBytesCertified_sound_at`. -/
 theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
     {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {noTrap : Bool} {c : Exe.Cert.VerifiedExeCertified}
+    {c : Exe.Cert.VerifiedExeCertified}
     (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
-      Src.KernelFront.defaultLimits noTrap = .ok c) :
+      Src.KernelFront.defaultLimits = .ok c) :
     ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
       Check.run p exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok c ∧
       Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
       c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
-      minLevel.rank ≤ c.enforcedLevel.rank ∧ (noTrap = true → c.trapAllowed = false) ∧
+      minLevel.rank ≤ c.enforcedLevel.rank ∧
       (p.level = .replayOnly → minLevel = .replayOnly ∧
         Exe.Cert.verifyExeBytesAny exeBytes extEnv? extEq? Src.KernelFront.defaultLimits =
           .ok c.verified) ∧
@@ -1120,8 +1120,8 @@ theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
           (p.exeKind = .bytes → Exe.Cert.verifyExeBytesGroundedBytes exeBytes extEnv? extEq?
             Src.KernelFront.defaultLimits = .ok vg) ∧
           (p.exeKind ≠ .bytes → p.trapAllowed = true →
-            Exe.Cert.verifyExeBytesGroundedT exeBytes extEnv? extEq?
-              Src.KernelFront.defaultLimits = .ok vg) ∧
+            Exe.Cert.verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm
+              exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vg) ∧
           (p.trapAllowed = false → Exe.Cert.verifyExeBytesGrounded exeBytes extEnv? extEq?
             Src.KernelFront.defaultLimits = .ok vg)) :=
   verifyExeBytesCertified_sound_at h

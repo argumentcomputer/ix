@@ -5,9 +5,12 @@ import IxCC.Check
 # Grounded trap-allowing scalar objects (`IxCCCorrect.GroundObjectT`)
 
 The object `compile` writes for a root whose result is a `Nat` or an enumeration on the
-trap-allowing (array) route: the grounding is `groundShapeCheckA` / `groundShapeCheckRcFrontA`
-(`GroundOkRAL`) and the shape check is `certOkT`, which allows the source to trap (an `Array`
-index out of bounds, `panic!`) but never to be stuck. On every covered input of the claim's
+trap-allowing (array) shape route: the grounding is `trapFreeZ` / `trapFreeRcF`, which accept only
+what `groundShapeCheckA` / `groundShapeCheckRcFrontA` accept (`GroundOkRAL`; `trapFreeZ_A`,
+`trapFreeRcF_A`), and the shape check is `certOkT`, which allows the source to trap (an `Array`
+index out of bounds, `panic!`) but never to be stuck. The trap-free decisions the grounding also
+runs exclude the trap (`trapFreeZ_noTrap`, `trapFreeRcF_noTrap`); the theorems here do not use
+that. On every covered input of the claim's
 arity, every value the linked object returns, read at the claim's ABI, is an answer that agrees
 with the kernel's meaning of the target applied to the inputs (`Agrees`), and the object is stuck
 at no clock. A trap needs no disjunct in the value clause: refinement maps a trapping source to
@@ -63,8 +66,8 @@ theorem checkArtifactGroundedT_zero_route {cfg : Recheck.Config} {inp : Recheck.
   simp only [Check.groundedFor] at hg
   obtain ⟨-, hZ, -⟩ := Exe.Cert.checkArtifactGroundedRc_spec hg
   rcases hZ hpol with ⟨cert, -, hgs⟩ | ⟨cert, -, hgs⟩
-  · exact ⟨cert, hgs⟩
-  · exact ⟨cert.base, hgs⟩
+  · exact ⟨cert, trapFreeZ_A hgs⟩
+  · exact ⟨cert.base, trapFreeZ_A hgs⟩
 
 /-- On the plain-RC policy with an `--opt` certificate (`rcert = .rcOpt c`), `Check.groundedFor true` is
 `groundShapeCheckRcFrontA` on the optimized artifact's front. -/
@@ -84,7 +87,7 @@ theorem checkArtifactGroundedT_rcOpt_route {cfg : Recheck.Config} {inp : Recheck
   · cases hcert
     rw [(Recheck.OptReplay.runOptRc_parts hrun).1] at hfront
     cases hfront
-    exact hgs
+    exact trapFreeRcF_A hgs
 
 /-- On the plain-RC policy without `--opt`, `Check.groundedFor true` is
 `groundShapeCheckRcFrontA` on the front of the RC artifact `c` replays to (`rcert = .rc c`). -/
@@ -102,7 +105,7 @@ theorem checkArtifactGroundedT_rc_route {cfg : Recheck.Config} {inp : Recheck.In
   · cases hcert
     rw [hrun] at hrun'
     cases hrun'
-    exact hgs
+    exact trapFreeRcF_A hgs
   · cases hcert
 
 /-! ## From the grounding decision to the front's facts -/
@@ -260,6 +263,29 @@ theorem checkArtifactGroundedT_zero_object_sound {cfg : Recheck.Config} {P : Src
   exact agrees_of_srcPlainEvalS (view := a.front.view) hok (viewNat_viewOf _ _ 0) hns hcanon
     ⟨k', v, hv, hview⟩
 
+/-- `checkGroundReplayTWith` on a zero-RC / immortal replay is `trapFreeZ`. -/
+theorem checkGroundReplayTWith_zero {record : ByteArray} {thm : Ixon.Address}
+    {inp : Recheck.Input} {c : Recheck.Cert} {a : Recheck.Artifact} {target : Ixon.Address}
+    {sc : SrcShape.Cert} {abi : Abi}
+    (h : Compile.checkGroundReplayTWith record thm inp (.zero c a) .plain target sc = .ok abi) :
+    trapFreeZ record thm inp c a sc target = .ok abi := by
+  unfold Compile.checkGroundReplayTWith at h
+  cases h' : trapFreeZ record thm inp c a sc target with
+  | ok abi' => simp only [h', Except.ok.injEq] at h; rw [h]
+  | error e => simp [h'] at h
+
+/-- `checkGroundReplayTWith` on a plain-RC replay is `trapFreeRcF` on its front. -/
+theorem checkGroundReplayTWith_rc {record : ByteArray} {thm : Ixon.Address}
+    {inp : Recheck.Input} {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
+    {art : Recheck.Artifact} {target : Ixon.Address} {sc : SrcShape.Cert} {abi : Abi}
+    (h : Compile.checkGroundReplayTWith record thm inp (.plain c rc art) .plain target sc =
+      .ok abi) :
+    trapFreeRcF record thm inp c rc.front sc target = .ok abi := by
+  unfold Compile.checkGroundReplayTWith at h
+  cases h' : trapFreeRcF record thm inp c rc.front sc target with
+  | ok abi' => simp only [h', Except.ok.injEq] at h; rw [h]
+  | error e => simp [h'] at h
+
 /-- **A grounded trap-allowing scalar object on the replay, immortal / zero-RC** (`--no-opt`, no
 sidecar): `Compile.checkGroundReplayT` accepted the zero-RC replay. -/
 theorem checkGroundReplayT_zero_object_sound {cfg : Recheck.Config} {P : Src.Program}
@@ -272,9 +298,9 @@ theorem checkGroundReplayT_zero_object_sound {cfg : Recheck.Config} {P : Src.Pro
         ∃ answer, o = abiObs claim.abi answer ∧ Agrees.{u} claim inp.kernel.acc ns answer) ∧
       (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
   have hgs : groundShapeCheckA inp c a sc claim.target = .ok claim.abi := by
-    cases h : groundShapeCheckA inp c a sc claim.target with
-    | ok abi => simp only [Compile.checkGroundReplayT, h, Except.ok.injEq] at hg; rw [hg]
-    | error e => simp [Compile.checkGroundReplayT, h] at hg
+    have hg' : Compile.checkGroundReplayTWith arrayLtRecord arrayLtThm inp (.zero c a) .plain
+        claim.target sc = .ok claim.abi := hg
+    exact trapFreeZ_A (checkGroundReplayTWith_zero hg')
   obtain ⟨hok, hfacts⟩ := zeroA_object_facts.{u} hgs
   intro ns hns hi
   obtain ⟨hp, hcanon⟩ := hfacts ns hns
@@ -297,9 +323,9 @@ theorem checkGroundReplayT_rc_object_sound {cfg : Recheck.Config} {P : Src.Progr
         ∃ answer, o = abiObs claim.abi answer ∧ Agrees.{u} claim inp.kernel.acc ns answer) ∧
       (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) := by
   have hgs : groundShapeCheckRcFrontA inp c rc.front sc claim.target = .ok claim.abi := by
-    cases h : groundShapeCheckRcFrontA inp c rc.front sc claim.target with
-    | ok abi => simp only [Compile.checkGroundReplayT, h, Except.ok.injEq] at hg; rw [hg]
-    | error e => simp [Compile.checkGroundReplayT, h] at hg
+    have hg' : Compile.checkGroundReplayTWith arrayLtRecord arrayLtThm inp (.plain c rc art)
+        .plain claim.target sc = .ok claim.abi := hg
+    exact trapFreeRcF_A (checkGroundReplayTWith_rc hg')
   obtain ⟨hok, hfacts⟩ := rcFrontA_object_facts.{u} hgs
   intro ns hns hi
   obtain ⟨hp, hcanon⟩ := hfacts ns hns

@@ -330,23 +330,25 @@ private theorem shipped_neverWrong_of_groundShapeR {r : EnvReading} {a : Recheck
     rw [hv]
     exact Option.some_ne_none _
 
-private theorem shipped_rc_neverWrong_of_groundShapeR {r : EnvReading}
-    {rc : Recheck.RcReplay.Artifact} {target : Ixon.Address} {abi : Abi}
-    (hok : GroundOkR r rc.front.src (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
-      (rc.front.view 0) target abi)
-    {sc : SrcShape.Cert} (hc : SrcShape.certOk rc.front.src sc = true) {root : CId} {res : FoTy}
-    (hroot : rc.front.src.roots.head? = some (target, root))
-    (hres : resTy rc.front.src root = some res)
-    {ns : List Nat} (hs : shapeRootB rc.front.src sc root ns.length res = true) :
-    NeverWrong rc.front.source (0, ns) := by
-  have hroot0 : rc.front.src.roots[0]? = some (target, root) := by
+/-- A reference-counted front whose source the scalar grounding and shape check accepted at root 0
+never goes wrong on `Nat` literals of the arity the shape check read. -/
+theorem rcFront_neverWrong_of_groundShapeR {r : EnvReading}
+    {f : Recheck.RcReplay.Front} {target : Ixon.Address} {abi : Abi}
+    (hok : GroundOkR r f.src (Lam.Erase.Input.ofProgram f.src f.checked)
+      (f.view 0) target abi)
+    {sc : SrcShape.Cert} (hc : SrcShape.certOk f.src sc = true) {root : CId} {res : FoTy}
+    (hroot : f.src.roots.head? = some (target, root))
+    (hres : resTy f.src root = some res)
+    {ns : List Nat} (hs : shapeRootB f.src sc root ns.length res = true) :
+    NeverWrong f.source (0, ns) := by
+  have hroot0 : f.src.roots[0]? = some (target, root) := by
     rw [← List.head?_eq_getElem?]; exact hroot
   have hsig := SrcShape.sigOk_of_cert hc
   cases res with
   | nat =>
     simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
-    have hty := SrcShape.rc_tys_nat_of_resultTy (f := rc.front) hroot0 hs.2
-    exact SrcShape.neverWrong_of_shape_view (sig := sc.sig) (view := rc.front.view)
+    have hty := SrcShape.rc_tys_nat_of_resultTy (f := f) hroot0 hs.2
+    exact SrcShape.neverWrong_of_shape_view (sig := sc.sig) (view := f.view)
       hsig hroot0 ns hs.1 (SrcShape.rc_view_nat_ok hty)
   | enum D =>
     simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
@@ -358,7 +360,7 @@ private theorem shipped_rc_neverWrong_of_groundShapeR {r : EnvReading}
     have hD : FoTy.enum D = res' := Option.some.inj hres'
     subst hD
     obtain ⟨addrs, -, -, hall⟩ := hRes
-    refine SrcShape.neverWrong_of_shape_view (sig := sc.sig) (view := rc.front.view)
+    refine SrcShape.neverWrong_of_shape_view (sig := sc.sig) (view := f.view)
       hsig hroot0 ns hinst ?_
     intro v hv
     obtain ⟨c', ls, cs', rfl, hI, hcm⟩ := hv.enum_inv
@@ -367,7 +369,7 @@ private theorem shipped_rc_neverWrong_of_groundShapeR {r : EnvReading}
     obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hcm
     obtain ⟨s, lv, ty, hd, -, -⟩ := hsig.enums D cs' hI i c' hi
     obtain ⟨hl, t, hvt, -, -⟩ := hall c' s lv i ty hd
-    show rc.front.view 0 (obsOf (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+    show f.view 0 (obsOf (Lam.Erase.Input.ofProgram f.src f.checked)
       (.con c' ls [] [])) ≠ none
     rw [obsOf_con hl, hvt]
     exact Option.some_ne_none _
@@ -770,7 +772,7 @@ private theorem verifySoundShippedBase_tier12Core
         rw [hlen]; exact hshapeRoot
       have hp : ∀ ns : List Nat, ns.length = inp'.arity →
           NeverWrong full.artifact.front.source (0, ns) :=
-        fun ns hns => shipped_rc_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
+        fun ns hns => rcFront_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
       have hcanon : ∀ ns : List Nat, ns.length = inp'.arity →
           ReturnsCanon full.artifact.front.src ns :=
         fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
@@ -817,8 +819,8 @@ private theorem verifySoundShippedBase_tier12Core
           simp [Abi.arity, hparams, hrr, Replayed.src]
         rw [hlen]; exact hshapeRoot
       have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
-        fun ns hns => shipped_rc_neverWrong_of_groundShapeR
-          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk
+        fun ns hns => rcFront_neverWrong_of_groundShapeR
+          (f := a.front) hok hcertOk
           hroot hres (hsr ns hns)
       have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
         fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
@@ -1112,7 +1114,7 @@ theorem verifySoundShippedExt_tier12Core
         rw [hlen]; exact hshapeRoot
       have hp : ∀ ns : List Nat, ns.length = inp'.arity →
           NeverWrong full.artifact.front.source (0, ns) :=
-        fun ns hns => shipped_rc_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
+        fun ns hns => rcFront_neverWrong_of_groundShapeR hok hcertOk hroot hres (hsr ns hns)
       have hcanon : ∀ ns : List Nat, ns.length = inp'.arity →
           ReturnsCanon full.artifact.front.src ns :=
         fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
@@ -1159,8 +1161,8 @@ theorem verifySoundShippedExt_tier12Core
           simp [Abi.arity, hparams, hrr, Replayed.src]
         rw [hlen]; exact hshapeRoot
       have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
-        fun ns hns => shipped_rc_neverWrong_of_groundShapeR
-          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk
+        fun ns hns => rcFront_neverWrong_of_groundShapeR
+          (f := a.front) hok hcertOk
           hroot hres (hsr ns hns)
       have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
         fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
@@ -2274,7 +2276,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGroundedBytes {exe : ByteArray}
       }
       LayoutIs claim exe ∧ Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
   obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, a, r0, ids, ann,
-    inpExe, ce, -, -, -, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, hgs⟩ :=
+    inpExe, ce, -, -, -, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, -, hgs⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound h
   obtain ⟨addrs, dBa, root, res, hconv, hok, hcertOk, hroot, hres, hshape⟩ :=
     groundShapeCheckStdinA_sound hgs

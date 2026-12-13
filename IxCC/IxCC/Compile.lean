@@ -10,6 +10,7 @@ import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
 import IxCC.Ground.ExtShape
+import IxCC.Exe.CertTrapFree
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -665,32 +666,32 @@ def dataResShapeOk (rep : Replay) (sc : SrcShape.Cert) (res : IxCC.Correct.FoTyE
   | _ => false
 
 /-- **HOOK (b) for a data result on the array route** (plain-RC objects, under the trap-allowing
-shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtResR` on the
-replayed front's source at `n` `Nat` parameters, returning the validated result type. -/
+shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtResR` with the
+trap-free decisions (`IxCC.Correct.trapFreeAExt`) on the replayed front's source at `n` `Nat`
+parameters, returning the validated result type. -/
 def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
     Except Err IxCC.Correct.FoTyExtP :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.groundCheckAExtResR inp.kernel rc.front.src cert.base.relevance n target
-      (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) rc.front.anf.ctors
-      (rc.front.tys 0)).mapError
+    (IxCC.Correct.trapFreeAExt IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rc.front.src
+      cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
+      rc.front.anf.ctors (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.ext", message := msg }
   | _ =>
     .error { stage := .cert, code := "ground.ext",
              message := "data-result grounding covers the plain-RC route only" }
 
-/-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions
-`IxCC.Correct.groundShapeCheckA` (zero-RC / immortal) and `groundShapeCheckRcFrontA` (plain-RC, on
-the replayed front), against a certificate `checkShapeT` verified. -/
-def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
-    (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+/-- `checkGroundReplayT` at the in-range record `record` whose theorem is at `thm`. -/
+def checkGroundReplayTWith (record : ByteArray) (thm : Ixon.Address) (inp : Recheck.Input)
+    (rep : Replay) (kind : X86.Exe.Cert.ExeKind) (target : Ixon.Address) (sc : SrcShape.Cert) :
+    Except Err IxCC.Correct.Abi :=
   match kind, rep with
   | .plain, .zero cert a =>
-    match IxCC.Correct.groundShapeCheckA inp cert a sc target with
+    match IxCC.Correct.trapFreeZ record thm inp cert a sc target with
     | .ok abi => .ok abi
     | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
   | .plain, .plain cert rc _ =>
-    match IxCC.Correct.groundShapeCheckRcFrontA inp cert rc.front sc target with
+    match IxCC.Correct.trapFreeRcF record thm inp cert rc.front sc target with
     | .ok abi => .ok abi
     | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
   | .machine, _ =>
@@ -699,6 +700,14 @@ def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert
   | .bytes, _ =>
     .error { stage := .cert, code := "ground.kind",
              message := "stdin executables are grounded through the byte-root verifier" }
+
+/-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions and the
+trap-free decisions, `IxCC.Correct.trapFreeZ` (zero-RC / immortal) and `trapFreeRcF` (plain-RC, on
+the replayed front) at the in-range record `IxCC.Correct.arrayLtRecord`, against a certificate
+`checkShapeT` verified. A program that may trap is refused (`trapFree.*`). -/
+def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
+    (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+  checkGroundReplayTWith IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp rep kind target sc
 
 /-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
 Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`

@@ -268,7 +268,7 @@ theorem checkArtifactGroundedAExt_readOk {inp : Recheck.Input} {policy : Compile
       simp [hp, hr, bind, Except.bind] at h
     | ok ann =>
       simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
-      exact (groundCheckAExtResR_ok (mapError_eq_ok h)).2
+      exact (groundCheckAExtResR_ok (trapFreeAExt_R (mapError_eq_ok h))).2
   · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
 
 /-- `read_of_parts` on the trap-allowing judgment, with the array route's kernel half. -/
@@ -350,7 +350,7 @@ theorem checkGroundReplayAExt_direct {V : Type w} [Ix.Kernel.SetTheory V]
   have hR := by
     unfold Compile.checkGroundReplayAExt at hg
     dsimp only at hg
-    exact (groundCheckAExtResR_ok (mapError_eq_ok hg)).2
+    exact (groundCheckAExtResR_ok (trapFreeAExt_R (mapError_eq_ok hg))).2
   refine ⟨sch, κ, root, hroot, hkey, fun ns hns hi => ?_⟩
   obtain ⟨hk, hnst⟩ := hobj ns hns hi
   refine ⟨fun k w hw' => ?_, hnst⟩

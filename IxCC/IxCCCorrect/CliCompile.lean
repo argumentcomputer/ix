@@ -2,6 +2,7 @@ import IxCCCorrect.VerifySoundShipped
 import IxCC.Cli
 import IxCC.Exe.CertGrounded
 import IxCCCorrect.ShapedT
+import IxCCCorrect.TrapFreeB
 
 /-! # What `ixcc compile` writes
 
@@ -14,8 +15,9 @@ asks for less (`compileCore_default_grounded`). At the grounded
 level that acceptance is one of the three grounded verifiers'
 (`Exe.Cert.verifyExeBytesCertified_grounded`), so the written file meets the shipped-file
 conclusion of `correctGroundedShipped_of_verifyExeBytesGrounded` (scalar shape),
-`correctGroundedShippedA_of_verifyExeBytesGroundedT` (trap-allowing array shape) or
-`correctGroundedShipped_of_verifyExeBytesGroundedBytes` (standard input). -/
+`correctGroundedShippedA_of_verifyExeBytesGroundedT` (array shape, through
+`Exe.Cert.verifyExeBytesGroundedAT_T`) or `correctGroundedShipped_of_verifyExeBytesGroundedBytes`
+(standard input), and its source never traps (`NeverTraps`). -/
 
 namespace IxCC.Correct
 
@@ -46,13 +48,15 @@ def shippedClaim (v : IxCC.Exe.Cert.VerifiedExe) (abi : Abi) (roleTable : Ixon.A
 }
 
 /-- **The shipped-file conclusion for a grounded executable's bytes**: the executable verifier
-at `.grounded` accepts `bytes`, and whenever the verified claim names a role table there are
-committed environment bytes for which `LayoutIs`, `Tier1` (or, for a standard-input
-executable, `Tier1Stdin`) and `Tier2` hold on `bytes`, over `shippedClaim`. -/
+at `.grounded` accepts `bytes`; in every set theory, the source the file was built from never
+traps (`NeverTraps`); and whenever the verified claim names a role table there are committed
+environment bytes for which `LayoutIs`, `Tier1` (or, for a standard-input executable,
+`Tier1Stdin`) and `Tier2` hold on `bytes`, over `shippedClaim`. -/
 def GroundedShipped.{u} (limits : Ix.Kernel.Admission.Limits)
     (bytes : ByteArray) : Prop :=
   ∃ vc : IxCC.Exe.Cert.VerifiedExeCertified,
     IxCC.Exe.Cert.verifyExeBytesCertified .grounded bytes none none limits = .ok vc ∧
+    (∀ (V : Type u) [Ix.Kernel.SetTheory V], NeverTraps limits bytes vc.verified) ∧
     ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
       ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
         vg.verified = vc.verified ∧
@@ -74,13 +78,19 @@ theorem Embedded.shipped_of_grounded.{u} {limits : Ix.Kernel.Admission.Limits}
     GroundedShipped.{u} limits e.bytes := by
   subst hl
   obtain ⟨vc, hv⟩ := e.verified
-  refine ⟨vc, hv, fun roleTable hrole => ?_⟩
   obtain ⟨vg, hvg, hcase⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_grounded hv
+  refine ⟨vc, hv, fun V _ => ?_, fun roleTable hrole => ?_⟩
+  · rw [← hvg]
+    rcases hcase with h | h | h
+    · exact neverTraps_of_verifyExeBytesGrounded h
+    · exact neverTraps_of_verifyExeBytesGroundedAT h V
+    · exact neverTraps_of_verifyExeBytesGroundedBytes h V
   have hrole' : vg.verified.claim.roleTable = some roleTable := hvg ▸ hrole
   rcases hcase with h | h | h
   · obtain ⟨envBytes, hc⟩ := correctGroundedShipped_of_verifyExeBytesGrounded.{u} h hrole'
     exact ⟨vg, envBytes, hvg, .inl hc⟩
-  · obtain ⟨envBytes, hc⟩ := correctGroundedShippedA_of_verifyExeBytesGroundedT.{u} h hrole'
+  · obtain ⟨envBytes, hc⟩ := correctGroundedShippedA_of_verifyExeBytesGroundedT.{u}
+      (IxCC.Exe.Cert.verifyExeBytesGroundedAT_T h) hrole'
     exact ⟨vg, envBytes, hvg, .inl hc⟩
   · obtain ⟨envBytes, addrs, hconv, hc⟩ :=
       correctGroundedShipped_of_verifyExeBytesGroundedBytes.{u} h hrole'
@@ -119,31 +129,34 @@ theorem CorrectTodayShippedNoStuckAt.neverUnspecified {limits : Ix.Kernel.Admiss
 Whenever `Exe.Cert.verifyExeBytesCertified` (`Check.run` at the recorded parameters) accepts a
 plain file: at the shaped level the file never goes wrong (`CorrectTodayShippedNoWrongAt`) on
 the trap-free route and is never stuck (`CorrectTodayShippedNoStuckAt`) on the trap-allowing
-one, and on both no run reaches an unspecified state (`NeverUnspecified`); at the grounded level, whenever the verified claim names a role table, `LayoutIs`, `Tier1`
-and `Tier2` hold on the file over `shippedClaim`. Every case rests on the shape certificate the
-trailer ships, checked, never on one the verifier produced. -/
+one, and on both no run reaches an unspecified state (`NeverUnspecified`); at the grounded
+level the source never traps in any set theory (`NeverTraps`), and whenever the verified claim
+names a role table, `LayoutIs`, `Tier1` and `Tier2` hold on the file over `shippedClaim`. Every
+case rests on the shape certificate the trailer ships, checked, never on one the verifier
+produced. -/
 theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLevel}
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {noTrap : Bool} {vc : IxCC.Exe.Cert.VerifiedExeCertified}
-    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits noTrap =
-      .ok vc)
+    {vc : IxCC.Exe.Cert.VerifiedExeCertified}
+    (h : IxCC.Exe.Cert.verifyExeBytesCertified minLevel exe extEnv? extEq? limits = .ok vc)
     (hkind : vc.verified.exeKind = .plain) :
     (vc.enforcedLevel = .shaped → vc.trapAllowed = false →
       CorrectTodayShippedNoWrongAt limits vc.verified.claim exe ∧ NeverUnspecified exe) ∧
     (vc.enforcedLevel = .shaped → vc.trapAllowed = true →
       CorrectTodayShippedNoStuckAt limits vc.verified.claim exe ∧ NeverUnspecified exe) ∧
+    (vc.enforcedLevel = .grounded → ∀ (V : Type u) [Ix.Kernel.SetTheory V],
+      NeverTraps limits exe vc.verified) ∧
     (vc.enforcedLevel = .grounded → ∀ roleTable, vc.verified.claim.roleTable = some roleTable →
       ∃ (vg : IxCC.Exe.Cert.VerifiedExeGrounded) (envBytes : ByteArray),
         vg.verified = vc.verified ∧
         LayoutIs (shippedClaim vg.verified vg.abi roleTable limits) exe ∧
         Tier1.{u} (shippedClaim vg.verified vg.abi roleTable limits) envBytes exe ∧
         Tier2 (shippedClaim vg.verified vg.abi roleTable limits) exe) := by
-  obtain ⟨p, hp, -, -, hrun⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_run h
+  obtain ⟨p, hp, -, hrun⟩ := IxCC.Exe.Cert.verifyExeBytesCertified_run h
   obtain ⟨hl, ht, hb⟩ := IxCC.Exe.Cert.trailerParams_spec hp
   obtain ⟨he, htr⟩ := IxCC.Check.run_enforced hrun
   obtain ⟨level, trap, kind, isa⟩ := p
   simp only at he htr hl ht hb
-  refine ⟨fun hs hf => ?_, fun hs htt => ?_, fun hg roleTable hrole => ?_⟩
+  refine ⟨fun hs hf => ?_, fun hs htt => ?_, fun hg V _ => ?_, fun hg roleTable hrole => ?_⟩
   · rw [hs] at he
     subst he
     rw [← htr, hf] at ht
@@ -160,6 +173,15 @@ theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLeve
   · rw [hg] at he
     subst he
     obtain ⟨vg, hvg, -, -, hB, hT, hS⟩ := IxCC.Check.run_grounded hrun
+    rw [← hvg]
+    by_cases hk : kind = .bytes
+    · exact neverTraps_of_verifyExeBytesGroundedBytes (hB hk) V
+    · cases trap
+      · exact neverTraps_of_verifyExeBytesGrounded (hS rfl)
+      · exact neverTraps_of_verifyExeBytesGroundedAT (hT hk rfl) V
+  · rw [hg] at he
+    subst he
+    obtain ⟨vg, hvg, -, -, hB, hT, hS⟩ := IxCC.Check.run_grounded hrun
     have hrole' : vg.verified.claim.roleTable = some roleTable := hvg ▸ hrole
     have hkind' : vg.verified.exeKind = .plain := hvg ▸ hkind
     cases hk : kind
@@ -167,13 +189,15 @@ theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLeve
       · obtain ⟨envBytes, hc⟩ := correctGroundedShipped_of_verifyExeBytesGrounded.{u} (hS rfl) hrole'
         exact ⟨vg, envBytes, hvg, hc⟩
       · obtain ⟨envBytes, hc⟩ :=
-          correctGroundedShippedA_of_verifyExeBytesGroundedT.{u} (hT (by simp [hk]) rfl) hrole'
+          correctGroundedShippedA_of_verifyExeBytesGroundedT.{u}
+            (IxCC.Exe.Cert.verifyExeBytesGroundedAT_T (hT (by simp [hk]) rfl)) hrole'
         exact ⟨vg, envBytes, hvg, hc⟩
     · cases trap
       · obtain ⟨envBytes, hc⟩ := correctGroundedShipped_of_verifyExeBytesGrounded.{u} (hS rfl) hrole'
         exact ⟨vg, envBytes, hvg, hc⟩
       · obtain ⟨envBytes, hc⟩ :=
-          correctGroundedShippedA_of_verifyExeBytesGroundedT.{u} (hT (by simp [hk]) rfl) hrole'
+          correctGroundedShippedA_of_verifyExeBytesGroundedT.{u}
+            (IxCC.Exe.Cert.verifyExeBytesGroundedAT_T (hT (by simp [hk]) rfl)) hrole'
         exact ⟨vg, envBytes, hvg, hc⟩
     · have := (IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound (hB hk)).2.1
       rw [hkind'] at this

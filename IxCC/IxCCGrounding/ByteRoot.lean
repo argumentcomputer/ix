@@ -191,10 +191,10 @@ private theorem lvAt_zero_singleton (lps : List Nat) : LvAt (fun _ => 0) lps [0]
 private theorem lvAt_nil (φ : LevelParam → Nat) : LvAt φ [] [] := by
   intro i _ h; simp at h
 
-private theorem relSlot_u8Type {M : Model V env} {p : Program} {sch : ExtSchema}
+private theorem relSlot_u8Type {strict : Bool} {M : Model V env} {p : Program} {sch : ExtSchema}
     {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok' : CId → Levels → Prop}
     (hW8 : WordTypeStored env κ (sch.word .w8)) (φ : LevelParam → Nat) :
-    RelSlot M p κ lpsOf S Ok' (u8TypeSlot sch) (M.cval (κ (sch.word .w8).ind) φ) := by
+    RelSlotS strict M p κ lpsOf S Ok' (u8TypeSlot sch) (M.cval (κ (sch.word .w8).ind) φ) := by
   obtain ⟨ciU8, hfU8, hlU8, _⟩ := hW8.ty
   exact .val (.irr (lps := []) (σ := []) (ρk := fun _ => empty) (lvAt_nil φ) .nil
     (.const rfl fun _ _ _ hu _ => by simp at hu)
@@ -213,9 +213,10 @@ private theorem byte_mem_u8 (M : Model V env) {sch : ExtSchema} {κ : CId → KK
   obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi ((hF.natD _ _).mpr rfl) hm (lit_mem M hF b.toNat)
   rwa [(den_const0 hfU8 hlU8).mp hB] at hmem
 
-/-- **`RelV` for `byteListVal?`**: the canonical `Src.Value` for `bs : List UInt8` relates to
+/-- **`RelVS` for `byteListVal?`**, in either mode: the canonical `Src.Value` for
+`bs : List UInt8` relates to
 `byteListSet M sch κ φ bs`, and `byteListSet M sch κ φ bs ∈ˢ List.{0} UInt8`. -/
-theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel M)
+theorem relV_byteListVal {strict : Bool} (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel M)
     (hgr : GradedLaw M.cval env)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {S : CId → Prop} {Ok' : CId → Levels → Prop}
@@ -225,7 +226,7 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     (φ : LevelParam → Nat) :
     ∀ {bs : List UInt8} {vl : Value},
       byteListVal? p sch (u8TypeSlot sch) bs = some vl →
-      RelV M p κ lpsOf S Ok' vl (byteListSet M sch κ φ bs) ∧
+      RelVS strict M p κ lpsOf S Ok' vl (byteListSet M sch κ φ bs) ∧
       byteListSet M sch κ φ bs ∈ˢ
         app (M.cval (κ sch.list.ind) (fun _ => 0)) (M.cval (κ (sch.word .w8).ind) φ)
   | [], vl, h => by
@@ -247,9 +248,10 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
         (.app (.const (κ sch.list.ind) [.param uN]) (.bvar 0)) := by
       rw [show cvN.type = _ from htyN]
       exact .cons hU hU8U .nil
-    have hRel : RelV M p κ lpsOf S Ok' (.con sch.list.nilCtor [0] [u8TypeSlot sch] [])
+    have hRel : RelVS strict M p κ lpsOf S Ok' (.con sch.list.nilCtor [0] [u8TypeSlot sch] [])
         (byteListSet M sch κ φ []) := by
-      have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+      have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+        (lpsOf := lpsOf) (S := S) (Ok := Ok')
         (c := sch.list.nilCtor) (ls := [0]) (ps := [u8TypeSlot sch]) (fs := [])
         (φ := fun _ => 0) (cvC := cvN) (np := 1) (nf := 0)
         (Ps := [M.cval (κ (sch.word .w8).ind) φ]) (Fs := [])
@@ -270,14 +272,14 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     simp only [byteListVal?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h
     obtain ⟨vb, hvb, vt, hvt, rfl⟩ := h
-    obtain ⟨hRelT, hMemT⟩ := relV_byteListVal M hcv hacc hgr hNat hBA hC φ hvt
+    obtain ⟨hRelT, hMemT⟩ := relV_byteListVal (strict := strict) M hcv hacc hgr hNat hBA hC φ hvt
     obtain ⟨tk, hW8, hOfNatKey⟩ := hC.w8
     obtain ⟨kB, kR, kS, hB⟩ := hW8.bridge
     obtain ⟨ta, hT⟩ := hW8.tower
     have hlt : b.toNat < Width.w8.size := b.toBitVec.isLt
-    have hRelB : RelV M p κ lpsOf S Ok' vb
+    have hRelB : RelVS strict M p κ lpsOf S Ok' vb
         (app (M.cval (κ (sch.word .w8).ofNat) φ) (litSet M φ b.toNat)) := by
-      have htw := relV_mkWord (strict := false) (M := M) (Ok := Ok') hacc hNat.1 hgr hB hT hW8.pins hW8.inS
+      have htw := relV_mkWord (strict := strict) (M := M) (Ok := Ok') hacc hNat.1 hgr hB hT hW8.pins hW8.inS
         hlt hvb φ
       have hof := ofNat_tow M hacc hNat.1 hC.eqBasis hB φ b.toNat
       rw [Nat.mod_eq_of_lt hlt, hOfNatKey] at hof
@@ -307,9 +309,10 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
         (.app (.const (κ sch.list.ind) [.param uC]) (.bvar 2)) := by
       rw [show cvC.type = _ from htyC]
       exact .cons hU hU8U (.cons .bvar hMemB (.cons (hListT 1 _ rfl) hMemT .nil))
-    have hRel : RelV M p κ lpsOf S Ok' (.con sch.list.consCtor [0] [u8TypeSlot sch] [vb, vt])
+    have hRel : RelVS strict M p κ lpsOf S Ok' (.con sch.list.consCtor [0] [u8TypeSlot sch] [vb, vt])
         (byteListSet M sch κ φ (b :: bs)) := by
-      have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+      have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+        (lpsOf := lpsOf) (S := S) (Ok := Ok')
         (c := sch.list.consCtor) (ls := [0]) (ps := [u8TypeSlot sch]) (fs := [vb, vt])
         (φ := fun _ => 0) (cvC := cvC) (np := 1) (nf := 2)
         (Ps := [U8]) (Fs := [Xb, Xt])
@@ -325,7 +328,8 @@ theorem relV_byteListVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel
     obtain ⟨B3, hB3, hm3⟩ := app_mem_den_pi hB2 (hListT 1 _ rfl) hm2 hMemT
     rwa [Denotes_functional hB3 (hListT 2 _ rfl)] at hm3
 
-/-- **`RelV` for `byteArrayVal?`**: the canonical `Src.Value` for `bs : List UInt8` relates to
+/-- **`RelVS` for `byteArrayVal?`**, in either mode: the canonical `Src.Value` for
+`bs : List UInt8` relates to
 `byteArraySet M sch κ φ bs`, and `byteArraySet M sch κ φ bs ∈ˢ ByteArray`. -/
 theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAccel M)
     (hgr : GradedLaw M.cval env)
@@ -335,13 +339,14 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
     (hBA : ByteArrayTypeStored env κ sch.list (sch.word .w8) sch.byteArray)
     (hC : ByteArrayCtors p env sch κ lpsOf S Ok')
     (φ : LevelParam → Nat) {bs : List UInt8} {vBa : Value}
-    (h : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa) :
-    RelV M p κ lpsOf S Ok' vBa (byteArraySet M sch κ φ bs) ∧
+    (h : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
+    (strict : Bool := false) :
+    RelVS strict M p κ lpsOf S Ok' vBa (byteArraySet M sch κ φ bs) ∧
     byteArraySet M sch κ φ bs ∈ˢ M.cval (κ sch.byteArray.ind) φ := by
   simp only [byteArrayVal?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at h
   obtain ⟨vl, hvl, rfl⟩ := h
-  obtain ⟨hRelL, hMemL⟩ := relV_byteListVal M hcv hacc hgr hNat hBA hC φ hvl
+  obtain ⟨hRelL, hMemL⟩ := relV_byteListVal (strict := strict) M hcv hacc hgr hNat hBA hC φ hvl
   obtain ⟨ciU8, hfU8, hlU8, htyU8⟩ := hBA.u8.ty
   obtain ⟨ciLI, uLI, _, hfLI, hlLI, _⟩ := hBA.list.ind
   obtain ⟨ciAI, uAI, _, hfAI, hlAI, _⟩ := hBA.arrayInd
@@ -370,9 +375,10 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
       (.app (.const (κ sch.byteArray.arrayInd) [.param uAM]) (.bvar 1)) := by
     rw [show cvAM.type = _ from htyAM]
     exact .cons hU hU8U (.cons hDomL hMemL .nil)
-  have hRelArr : RelV M p κ lpsOf S Ok' (.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl])
+  have hRelArr : RelVS strict M p κ lpsOf S Ok' (.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl])
       XArr := by
-    have h1 := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+    have h1 := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+      (lpsOf := lpsOf) (S := S) (Ok := Ok')
       (c := sch.byteArray.arrayMkCtor) (ls := [0]) (ps := [u8TypeSlot sch]) (fs := [vl])
       (φ := fun _ => 0) (cvC := cvAM) (np := 1) (nf := 1)
       (Ps := [U8]) (Fs := [XL])
@@ -399,10 +405,11 @@ theorem relV_byteArrayVal (M : Model V env) (hcv : CvalParams M) (hacc : NatAcce
       ([] ++ [XArr]) (push XArr (fun _ => empty)) (.const (κ sch.byteArray.ind) []) := by
     rw [show cvBM.type = _ from htyBM]
     exact .cons hDomA hMemArr .nil
-  have hRelBa : RelV M p κ lpsOf S Ok'
+  have hRelBa : RelVS strict M p κ lpsOf S Ok'
       (.con sch.byteArray.mkCtor [] [] [.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl]])
       (byteArraySet M sch κ φ bs) := by
-    have h1 := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok')
+    have h1 := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ)
+      (lpsOf := lpsOf) (S := S) (Ok := Ok')
       (c := sch.byteArray.mkCtor) (ls := []) (ps := [])
       (fs := [.con sch.byteArray.arrayMkCtor [0] [u8TypeSlot sch] [vl]])
       (φ := φ) (cvC := cvBM) (np := 0) (nf := 1)

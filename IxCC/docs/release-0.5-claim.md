@@ -50,6 +50,21 @@ concluding `Tier1Stdin`.
   - no reachable state is one the processor model leaves unspecified (`¬ Unspecified`);
   - no byte outside the file's zero-filled segments changes (`Kept`).
 
+**The grounded level is trap-free.** `IxCC.Correct.GroundedShipped` (`IxCCCorrect/CliCompile.lean`),
+which every grounded `--embed-cert` executable meets (`Embedded.shipped_of_grounded`), also states
+`NeverTraps` (`IxCCCorrect/TrapFreeB.lean`) in every set theory: the trailer carries the core the
+artifact builds to, a certificate replays that artifact from the program ingested from the
+claim's environment, and the artifact's first root, the claim's target, never traps at any
+clock, on `Nat` literals of its arity (a plain executable) or on the `ByteArray` of any byte
+string (`--stdin`). On the scalar route the shape check gives it
+(`neverTraps_of_verifyExeBytesGrounded`). On the array and standard-input routes the grounding
+also runs the trap-free decisions on the kernel's acceptance of the closure with the in-range
+record `IxCC.Correct.arrayLtRecord` added (`neverTraps_of_verifyExeBytesGroundedAT`,
+`neverTraps_of_verifyExeBytesGroundedBytes`); a root they refuse is refused by name
+(`trapFree.lets`, `trapFree.arrayLt`, `trapFree.emptyRec`, `trapFree.emptyCases`, and
+`trapFree.blob` for a record the kernel does not accept), naming `--shape-only`. A program that
+can trap is shaped at most. There is no flag that turns the decisions off.
+
 The verifier's own decomposition is `IxCC.Exe.Cert.verifyExeBytesGrounded_sound`
 (`IxCC/Exe/CertShaped.lean`). It has four route cases:
 
@@ -83,32 +98,34 @@ environment IxCK's reader read (`Ix.Kernel.Model`, `Ix.Kernel.Denotes`).
 - programs whose source uses `Array` internally (the array route below).
 
 **The array route.** A plain executable whose program the scalar shape check refuses is checked
-on the array route instead, at both `grounded` and `shaped`. The status line and `verify-exe`
-say `trap-allowing`. A program the scalar shape check accepts never takes this route, and a
+on the array route instead, at both `grounded` and `shaped`. At `shaped` the status line and
+`verify-exe` say `trap-allowing`; at `grounded` the grounding also runs the trap-free decisions. A program the scalar shape check accepts never takes this route, and a
 program the scalar grounding refuses after its shape passed stays refused.
 
 | | Scalar route | Array route |
 |---|---|---|
 | Shape check | `checkArtifactShape` (`SrcShape.certOk`): `NeverWrong` | `checkArtifactShapeT` (`SrcShape.certOkT`): `NeverStuck` |
-| Grounding check | `groundShapeCheck`, `groundShapeCheckRc`, `groundShapeCheckRcFront` | `groundShapeCheckA`, `groundShapeCheckRcFrontA` (`IxCC/Ground/Pipeline.lean`; Route M + `Array` check) |
-| Verifier | `Exe.Cert.verifyExeBytesGrounded` | `Exe.Cert.verifyExeBytesGroundedT` |
-| Verifier decomposition | `verifyExeBytesGrounded_sound` | `verifyExeBytesGroundedT_sound` |
-| File theorem | `correctGroundedShipped_of_verifyExeBytesGrounded` | `correctGroundedShippedA_of_verifyExeBytesGroundedT` |
+| Grounding check | `groundShapeCheck`, `groundShapeCheckRc`, `groundShapeCheckRcFront` | `trapFreeZ`, `trapFreeRcF` (`IxCC/Exe/CertTrapFree.lean`): `groundShapeCheckA`, `groundShapeCheckRcFrontA` (`IxCC/Ground/Pipeline.lean`; Route M + `Array` check) and the trap-free decisions |
+| Verifier | `Exe.Cert.verifyExeBytesGrounded` | `Exe.Cert.verifyExeBytesGroundedAT` |
+| Verifier decomposition | `verifyExeBytesGrounded_sound` | `verifyExeBytesGroundedT_sound`, through `verifyExeBytesGroundedAT_T` |
+| File theorem | `correctGroundedShipped_of_verifyExeBytesGrounded` | `correctGroundedShippedA_of_verifyExeBytesGroundedT`, and `neverTraps_of_verifyExeBytesGroundedAT` |
 | Grounding lemmas | `groundShapeCheck_sound`, ... | `groundShapeCheckSrcA_sound`, `GroundOkRAL.toS` (`IxCCCorrect/GroundArrayL.lean`) |
 | Shipped tiers | `tier1Clauses_of_outcomeR`, `Opt.tier12_shipped`, `RcOpt.tier12_shipped` | `tier12_shippedTS`, `Rc.tier12_shippedTS`, `Opt.tier12_shippedTS`, `RcOpt.tier12_shippedTS` |
 
 Both file theorems conclude the same `LayoutIs claim exe ∧ Tier1 claim envBytes exe ∧
 Tier2 claim exe`. The difference is in the runs they allow:
 
-- On the array route the source may **trap**: reach an empty recursor at a relevant major
+- The array route's shape check lets the source **trap**: reach an empty recursor at a relevant major
   premise, for example an `Array` index out of bounds or `panic!`.
 - The executable then reports the trap on standard error and exits with a nonzero status
   (`PlainExeOutcomeT` = `PlainExeOutcome ∨ TrapReported`).
 - Such a run prints nothing beyond a prefix of a rendered answer and never exits 0, so it is one
   of the failing runs `Tier1` already leaves unconstrained (§3). `Tier2` holds on it too.
-- A scalar-route executable never traps. An array-route executable may trap, and so may a
-  standard-input executable (`--stdin`): its shape check is the trap-allowing `certOkT`, and
-  `compile` labels it `trap-allowing`. A trap is never printed as an answer.
+- A grounded executable never traps (`NeverTraps`, above): on the array and standard-input
+  routes the trap-free decisions exclude these runs. A shaped array-route executable may trap,
+  and so may a shaped standard-input executable (`--stdin`): its shape check is the
+  trap-allowing `certOkT`, and `compile` labels it `trap-allowing`. A trap is never printed as
+  an answer.
 
 `Compile.compileCertifiedGrounded_sound` does not cover the array route; on it, only the
 `--embed-cert` / `verify-exe` file theorem applies.
@@ -228,7 +245,8 @@ shape check's decision above.
   shape certificate the shape check returned (`IxCC/Ground/ExtShape.lean`):
   - It holds for `Nat`, enumerations, words, `ByteArray`, `Array T`, and pairs and lists of them. The
     line is then `certification: grounded, data result (…; IxCC.Correct.checkGroundReplayExt_direct,
-    …)`, or `grounded, trap-allowing, data result (…_direct)` on the array route. A word is read
+    …)`, or `grounded, data result (HOOK (a) array shape …_direct)` on the array route, where the
+    grounding also runs the trap-free decisions. A word is read
     through `Program.asWord?` (the result-side reading `foValExtRPB` / `FoValExtR`), so a
     returned word may carry any proof field and parameter slots; arguments keep the exact tower. An
     `Array T` result (`FoValExtR.array`, read back element by element by `kreadExt`) is grounded
@@ -340,7 +358,7 @@ reason, and every build record (`build.json`) records the level the binary got:
 | `const_fold` | `Nat × Nat` | grounded, data result (measured on `--opt`, `--no-opt`, `--equations`) | as `list-qsort` |
 | `rbmap_checkpoint` | `Nat × Nat` | replay-only, `--replay-only` | the shape check refuses `entry`'s own body in its first pruning round (`shape.root`). This is a checker refusal, not a producer gap; the missing rule is not yet identified |
 | `binarytrees` | `UInt32 × List (Nat × Nat × UInt32) × UInt32` | replay-only, `--replay-only` | `UInt32` fields: the readback has no word leaf |
-| `blake3` | `ByteArray` | grounded, trap-allowing, data result (`…_direct`), measured for `Blake3Bench.mkInput` on `--opt`, `--no-opt`, `--equations`, and for `entry` with `--equations` | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
+| `blake3` | `ByteArray` | grounded, data result on the array route (`…_direct`), measured for `Blake3Bench.mkInput` on `--opt`, `--no-opt`, `--equations`, and for `entry` with `--equations` | `ByteArray` is a one-field wrapper of `Array UInt8`; the readback type is `.arr .nat` (bytes as numbers) |
 
 Array results on plain RC are read as arrays (`.arr`) whether or not the closure calls an array
 primitive: the table admits `Array.mk` whenever its pin checks, so erasure lowers every `Array`
@@ -351,7 +369,7 @@ The checks cover `Array Nat`, `Array` of a pinned word (elements read as numbers
 arrays of arrays or of constructor trees, at the root or as a constructor field. Measured at `--shape-only`:
 `ByteArray` (`blake3` `entry`, `Blake3Bench.mkInput`), `Array UInt32`
 (`ArrayQsortBench.mkArray`) and `Array Nat` with no array primitive (`Blake3Bench.sched0`). At the
-default level all four are grounded, trap-allowing, data result (`…_direct`). Refused:
+default level all four are grounded, data result on the array route (`…_direct`). Refused:
 - a one-field wrapper of an array whose elements are not numbers or words;
 - a wrapper read through a wrapper (a structure whose one field is a `ByteArray`);
 - a wrapper as an array element (`Array ByteArray`);
@@ -366,14 +384,14 @@ below the level asked for: a shaped or replay-only file needs `--shape-only` or 
 
 The trailer (format 3, `IXCERT\0\3`; formats 1 and 2 are refused by name) also records the
 replay route of its certificate (`plain`, `opt`, `rc`, `rcOpt`; none names a big-Nat certificate,
-so `--bignat --embed-cert` is refused), the trap-allowing route, and
-ships the shape certificate:
+so `--bignat --embed-cert` is refused), the shape route, and ships the shape certificate:
 
-- **Route.** A trap-allowing bit says whether the file was certified trap-free (scalar shape
-  discipline, `NeverWrong`) or trap-allowing (array discipline, `NeverStuck`: the source may
-  trap and the file reports the trap). `verify-exe` replays once, on the recorded route, and
-  never retries another route. A standard-input file must record trap-allowing.
-  `verify-exe --no-trap` refuses a trap-allowing file (`exe.cert.trap`).
+- **Route.** A trap-allowing bit names the shape discipline: scalar (`NeverWrong`) or array
+  (`NeverStuck`: the source may trap and the file reports the trap). `verify-exe` replays once,
+  on the recorded route, and never retries another route. A standard-input file must record
+  trap-allowing. At the grounded level both routes are trap-free: the array and standard-input
+  routes' grounding runs the trap-free decisions. The payload records no trap-free claim; a set
+  bit of byte [9]'s low nibble beyond the executable kind is refused (`invalid exeKind byte`).
 - **Shape certificate.** The verifier decodes the shipped certificate (`Shape.Codec`) and checks
   it (`certOk` or `certOkT`, then the root check). It never runs the shape producer. A file
   whose certificate is missing, does not decode or does not check is refused. The shape
@@ -534,7 +552,7 @@ limits:
 
 | Level | Theorems |
 |---|---|
-| grounded | `Exe.Cert.verifyExeBytesGrounded_sound`, `correctGroundedShipped_of_verifyExeBytesGrounded`; arrays: `Exe.Cert.verifyExeBytesGroundedT_sound`, `correctGroundedShippedA_of_verifyExeBytesGroundedT` |
+| grounded | `Exe.Cert.verifyExeBytesGrounded_sound`, `correctGroundedShipped_of_verifyExeBytesGrounded`; arrays: `Exe.Cert.verifyExeBytesGroundedT_sound` through `verifyExeBytesGroundedAT_T`, `correctGroundedShippedA_of_verifyExeBytesGroundedT`; never traps: `neverTraps_of_verifyExeBytesGrounded`, `…GroundedAT`, `…GroundedBytes` |
 | shaped | `verifyExeBytesShaped_sound_at`, `correctTodayShippedNoWrongAt_of_verifyExeBytesShaped`; arrays: `verifyExeBytesShapedT_sound_at` |
 | replay-only | `Exe.Cert.verifyExeBytes_sound_at` |
 

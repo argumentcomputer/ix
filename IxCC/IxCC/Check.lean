@@ -44,15 +44,21 @@ def shapeFor (trap : Bool) :
   | true => checkArtifactShapeT
   | false => checkArtifactShape
 
-/-- The grounding decision (stage S8) of a non-standard-input executable on route `trap`. -/
+/-- The grounding decision (stage S8) of a non-standard-input executable on route `trap`: on the
+array route (`trap = true`) the array grounding with the trap-free decisions (`trapFreeZ`,
+`trapFreeRcF` at the in-range record `IxCC.Correct.arrayLtRecord`), so that a grounded executable
+never traps on either route. -/
 def groundedFor (trap : Bool) (cfg : Recheck.Config) (inp : Recheck.Input)
     (policy : CompilePolicy) (target : Ixon.Address) (kind : ExeKind) (rc : RouteCert)
     (a : Recheck.Artifact) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
   match trap with
   | true =>
-    checkArtifactGroundedRc IxCC.Correct.groundShapeCheckA
-      (fun inp c rc => IxCC.Correct.groundShapeCheckRcFrontA inp c rc.front)
-      IxCC.Correct.groundShapeCheckRcFrontA cfg inp policy target kind rc a sc
+    checkArtifactGroundedRc
+      (IxCC.Correct.trapFreeZ IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm)
+      (fun inp c rc =>
+        IxCC.Correct.trapFreeRcF IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm inp c rc.front)
+      (IxCC.Correct.trapFreeRcF IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm) cfg inp policy
+      target kind rc a sc
   | false =>
     checkArtifactGroundedRc IxCC.Correct.groundShapeCheck IxCC.Correct.groundShapeCheckRc
       IxCC.Correct.groundShapeCheckRcFront cfg inp policy target kind rc a sc
@@ -139,23 +145,18 @@ open IxCC.Recheck
 open IxCC.X86.Exe.Cert
 
 /-- **`ixcc verify-exe`'s verifier**: refuses an executable whose trailer records a level below
-`minLevel`, or the trap-allowing route when `noTrap` is set, and otherwise checks it with
-`Check.run` at the parameters its trailer records (never below them). -/
+`minLevel`, and otherwise checks it with `Check.run` at the parameters its trailer records (never
+below them). -/
 def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
-    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
-    (noTrap : Bool := false) :
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeCertified := do
   let p ← Check.trailerParams exeBytes
   if p.level.rank < minLevel.rank then
     throw (Exe.err "exe.cert.level"
       s!"executable carries certification level {p.level.render}, below required {minLevel.render} \
         (pass --shape-only or --uncertified to accept a weaker level)")
-  if noTrap && p.trapAllowed then
-    throw (Exe.err "exe.cert.trap"
-      "executable is certified on the trap-allowing route (its source may trap, and it reports \
-        the trap), but a trap-free executable is required (drop --no-trap to accept it)")
   Check.run p exeBytes extEnv? extEq? limits
 
 theorem exeKind_beq_eq_decide (a b : ExeKind) : (a == b) = decide (a = b) := by
@@ -301,7 +302,8 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
       vc.trapAllowed = trap ∧
       (kind = .bytes → verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) ∧
       (kind ≠ .bytes → trap = true →
-        verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) ∧
+        verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm exeBytes
+          extEnv? extEq? limits = .ok vg) ∧
       (trap = false → verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg) := by
   obtain ⟨-, -, hbt, -, ev, envBytes, hints, rc, hev, hti, hB, hN⟩ := Check.run_ok h
   by_cases hk : kind = .bytes
@@ -337,7 +339,7 @@ theorem _root_.IxCC.Check.run_grounded {trap : Bool} {kind : ExeKind} {isa : Xv.
       · intro hk'
         exact absurd hk' hk
       · intro _ _
-        unfold verifyExeBytesGroundedT verifyExeBytesGroundedWith
+        unfold verifyExeBytesGroundedAT verifyExeBytesGroundedWith
         simp only [bind, Except.bind, pure, Except.pure, hev, hti, ho, hsc, habi]
       · intro hf
         cases hf
@@ -445,15 +447,13 @@ theorem _root_.IxCC.Check.run_enforced {p : Check.Params} {exeBytes : ByteArray}
       exact ⟨rfl, rfl⟩
 
 /-- What `verifyExeBytesCertified` accepts is `Check.run`'s acceptance at the parameters the
-trailer records, which are at least `minLevel` and not trap-allowing under `noTrap`. -/
+trailer records, which are at least `minLevel`. -/
 theorem verifyExeBytesCertified_run {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap =
-      .ok vc) :
+    {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits = .ok vc) :
     ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧
-      minLevel.rank ≤ p.level.rank ∧ (noTrap = true → p.trapAllowed = false) ∧
-      Check.run p exeBytes extEnv? extEq? limits = .ok vc := by
+      minLevel.rank ≤ p.level.rank ∧ Check.run p exeBytes extEnv? extEq? limits = .ok vc := by
   unfold verifyExeBytesCertified at h
   cases hp : Check.trailerParams exeBytes with
   | error e => simp [hp, bind, Except.bind] at h
@@ -461,32 +461,21 @@ theorem verifyExeBytesCertified_run {minLevel : CertLevel} {exeBytes : ByteArray
     simp only [hp, bind, Except.bind] at h
     by_cases hl : p.level.rank < minLevel.rank
     · simp [hl, throw, throwThe, MonadExceptOf.throw] at h
-    · by_cases ht : noTrap = true ∧ p.trapAllowed = true
-      · obtain ⟨h1, h2⟩ := ht
-        simp [hl, h1, h2, throw, throwThe, MonadExceptOf.throw] at h
-      · refine ⟨p, rfl, Nat.le_of_not_lt hl, ?_, ?_⟩
-        · intro hn
-          cases htr : p.trapAllowed
-          · rfl
-          · exact absurd ⟨hn, htr⟩ ht
-        · have hnt : (noTrap && p.trapAllowed) = false := by
-            cases noTrap <;> cases htr : p.trapAllowed <;> simp_all
-          simpa [hl, hnt] using h
+    · exact ⟨p, rfl, Nat.le_of_not_lt hl, by simpa [hl] using h⟩
 
 /-- `verifyExeBytesCertified` reports the level and route the trailer records, never below
 `minLevel`. -/
 theorem verifyExeBytesCertified_enforced {minLevel : CertLevel} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
-    {noTrap : Bool} {vc : VerifiedExeCertified}
-    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits noTrap =
-      .ok vc) :
+    {vc : VerifiedExeCertified}
+    (h : verifyExeBytesCertified minLevel exeBytes extEnv? extEq? limits = .ok vc) :
     trailerCertLevel exeBytes = .ok vc.enforcedLevel ∧
       trailerTrapAllowed exeBytes = .ok vc.trapAllowed ∧
-      minLevel.rank ≤ vc.enforcedLevel.rank ∧ (noTrap = true → vc.trapAllowed = false) := by
-  obtain ⟨p, hp, hmin, hnt, hrun⟩ := verifyExeBytesCertified_run h
+      minLevel.rank ≤ vc.enforcedLevel.rank := by
+  obtain ⟨p, hp, hmin, hrun⟩ := verifyExeBytesCertified_run h
   obtain ⟨hl, ht, -⟩ := trailerParams_spec hp
   obtain ⟨he, htr⟩ := Check.run_enforced hrun
   rw [he, htr]
-  exact ⟨hl, ht, hmin, hnt⟩
+  exact ⟨hl, ht, hmin⟩
 
 end IxCC.Exe.Cert
