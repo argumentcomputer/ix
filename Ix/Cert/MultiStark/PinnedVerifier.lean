@@ -690,6 +690,23 @@ def keyCircuitHasUnsegmentedRomPull (c : KeyCircuit) : Bool :=
 def keyHasUnsegmentedRom (k : Key) : Bool :=
   k.circuits.any keyCircuitHasUnsegmentedRomPull
 
+/-- **The key check of a recursion child**: `keyOk`, and no circuit with an unsegmented ROM pull.
+A child proof verified inside a recursion program may span shards, and the in-circuit shard rule
+(`CompressWrapPure.assertUnsegmentedRomShardsOk`) recognises only the literal ROM-pull shape, so
+the single-shard condition of `messagesOk` for a child key comes from this check rather than from
+the circuit. Child keys are pinned by digest or validated as external keys, so this is a fact about
+finitely many keys. Standalone single-shard keys are checked by `keyOk` alone. -/
+def childKeyOk (k : Key) : Bool := keyOk k && !keyHasUnsegmentedRom k
+
+theorem keyOk_of_childKeyOk {k : Key} (h : childKeyOk k = true) : keyOk k = true := by
+  simp only [childKeyOk, Bool.and_eq_true] at h
+  exact h.1
+
+theorem keyHasUnsegmentedRom_of_childKeyOk {k : Key} (h : childKeyOk k = true) :
+    keyHasUnsegmentedRom k = false := by
+  simp only [childKeyOk, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h.2
+
 /-- Full logical entry weight per row of `c` (delegated directly to `AdmissionSpec.circuitRowWeight`). -/
 def keyCircuitRowWeightFull (c : KeyCircuit) : Nat :=
   AdmissionSpec.circuitRowWeight (KeyCircuit.toAdmissionView c)

@@ -2306,12 +2306,12 @@ private theorem validBytes_u64BytesOnto {u : U64Bytes} {t : ByteList}
 private theorem validBytes_u64BytesOfNat (n : Nat) {t : ByteList} (ht : ValidBytes t) :
     ValidBytes (u64BytesOnto (u64BytesOfNat n) t) := by
   refine validBytes_u64BytesOnto ?_ ht
-  simp only [U64Ok, u64BytesOfNat]; omega
+  simp only [U64Ok, u64BytesOfNat, StarkWire.byteOf_eq]; omega
 
 private theorem validBytes_u64BytesOfU32 (n : Nat) {t : ByteList} (ht : ValidBytes t) :
     ValidBytes (u64BytesOnto (u64BytesOfU32 n) t) := by
   refine validBytes_u64BytesOnto ?_ ht
-  simp only [U64Ok, u64BytesOfU32]; omega
+  simp only [U64Ok, u64BytesOfU32, StarkWire.byteOf_eq]; omega
 
 private theorem validBytes_encodeCountOnto (n : Nat) {t : ByteList} (ht : ValidBytes t) :
     ValidBytes (encodeCountOnto n t) := by

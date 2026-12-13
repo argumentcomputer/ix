@@ -65,13 +65,13 @@ theorem u64BytesOfNat_leNat (c0 c1 c2 c3 c4 c5 c6 c7 : UInt8) :
   have h0 := c0.toNat_lt; have h1 := c1.toNat_lt; have h2 := c2.toNat_lt
   have h3 := c3.toNat_lt; have h4 := c4.toNat_lt; have h5 := c5.toNat_lt
   have h6 := c6.toNat_lt; have h7 := c7.toNat_lt
-  simp only [u64V, u64BytesOfNat, MultiStarkSource.Sample.leNat, natV, bv, Value.tuple.injEq,
+  simp only [u64V, u64BytesOfNat, StarkWire.byteOf_eq, MultiStarkSource.Sample.leNat, natV, bv, Value.tuple.injEq,
     List.cons.injEq, Value.field.injEq, and_true]
   refine ⟨congrArg _ ?_, congrArg _ ?_, congrArg _ ?_, congrArg _ ?_, congrArg _ ?_,
     congrArg _ ?_, congrArg _ ?_, congrArg _ ?_⟩ <;> omega
 
 theorem u64Ok_u64BytesOfNat (n : Nat) : U64Ok (u64BytesOfNat n) := by
-  simp only [U64Ok, u64BytesOfNat]; omega
+  simp only [U64Ok, u64BytesOfNat, StarkWire.byteOf_eq]; omega
 
 /-- **`Goldilocks::gl_to_bytes(v)`** returns the eight bytes of the canonical value of `v` (the
 mirror's `u64BytesOfNat v.val`), and leaves the heap. -/

@@ -32,6 +32,7 @@ theorem val_natCast_canon {n : Nat} (hn : Canon n) : ((n : F)).val = n := by
 theorem u64BytesOfNat_u32 {n : Nat} (hn : n < 2 ^ 32) : u64BytesOfNat n = u64BytesOfU32 n := by
   unfold u64BytesOfNat u64BytesOfU32
   dsimp only
+  simp only [StarkWire.byteOf_eq]
   congr 1 <;> omega
 
 /-- **`StarkVerifier::count_onto(n, tail)`** is the mirror's `countOnto` for counts below

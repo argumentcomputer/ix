@@ -78,7 +78,7 @@ theorem u64BytesOfU32_le4 (b0 b1 b2 b3 : UInt8) :
       { b0 := b0.toNat, b1 := b1.toNat, b2 := b2.toNat, b3 := b3.toNat, b4 := 0, b5 := 0,
         b6 := 0, b7 := 0 } := by
   have := b0.toNat_lt; have := b1.toNat_lt; have := b2.toNat_lt; have := b3.toNat_lt
-  simp only [u64BytesOfU32, le4, U64Bytes.mk.injEq, and_true]
+  simp only [u64BytesOfU32, StarkWire.byteOf_eq, le4, U64Bytes.mk.injEq, and_true]
   omega
 
 theorem readLeNatAux4_cons (b0 b1 b2 b3 : UInt8) (l : List UInt8) :
@@ -387,7 +387,7 @@ theorem readClaimsN_of_lax : ∀ (n : Nat) (l : List UInt8),
           omega
         simp only [hr2] at h
         have ih := readClaimsN_of_lax n l2 h (by simp only [List.length_cons] at hlen; omega)
-        simp only [readClaimsN, readClaimsNLax, hcount, hc, hv, hr2, ih]
+        simp only [readClaimsN, readClaimsNLax, claimsFail, hcount, hc, hv, hr2, ih]
 
 /-- **The claims reader with the deployed counts is `readClaims`** on fewer than `2^35` bytes
 when it leaves no trailing bytes. -/

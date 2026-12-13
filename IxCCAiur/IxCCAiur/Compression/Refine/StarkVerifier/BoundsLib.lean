@@ -51,11 +51,11 @@ theorem u64V_eq_u64Value {x : U64Bytes} (hx : U64Ok x) :
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> congr 1 <;> omega
 
 theorem u64Ok_ofNat (n : Nat) : U64Ok (u64BytesOfNat n) := by
-  simp only [U64Ok, u64BytesOfNat]
+  simp only [U64Ok, u64BytesOfNat, StarkWire.byteOf_eq]
   omega
 
 theorem u64Nat_ofNat {n : Nat} (hn : n < 2 ^ 64) : u64Nat (u64BytesOfNat n) = n := by
-  simp only [u64Nat, WireBridge.u64Val, u64BytesOfNat]
+  simp only [u64Nat, WireBridge.u64Val, u64BytesOfNat, StarkWire.byteOf_eq]
   omega
 
 /-- IxVM's word of a value below `2^64` is the mirror word of its bytes. -/
@@ -72,7 +72,7 @@ theorem u64BytesOfNat_u64Nat {x : U64Bytes} (hx : U64Ok x) : u64BytesOfNat (u64N
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hx
   rcases x with ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩
   simp only at h0 h1 h2 h3 h4 h5 h6 h7
-  simp only [u64BytesOfNat, u64Nat, WireBridge.u64Val, U64Bytes.mk.injEq]
+  simp only [u64BytesOfNat, StarkWire.byteOf_eq, u64Nat, WireBridge.u64Val, U64Bytes.mk.injEq]
   omega
 
 theorem repU64_of_ok (h : Heap F) {x : U64Bytes} (hx : U64Ok x) :

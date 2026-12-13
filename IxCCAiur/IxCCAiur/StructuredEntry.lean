@@ -38,12 +38,16 @@ def matchesSignature (result : Src.CId) : List Src.CId → Src.Term → Bool
   | _, _ => false
 
 /-- Infer shapes from a caller that constructs the structured inputs, then recheck the result
-on the original program after discarding the caller's signature. -/
-def inferWithSeed (src : Src.Program) (P : Program) (seed : Fir.Fun) :
+on the original program after discarding the caller's signature. `widenAfter` is the round from
+which growing `Nat` bounds are widened (`ShapeInfer.Config.widenAfter`). -/
+def inferWithSeed (src : Src.Program) (P : Program) (seed : Fir.Fun)
+    (widenAfter : Nat := ({} : Fir.ShapeInfer.Config).widenAfter) :
     Except String (ShapeCert × String) := do
   let fresh := P.funList.foldl (fun m (fid, _) => max m (fid + 1)) P.size
   let aug := { P with funs := P.funs.insert fresh seed, size := fresh + 1, exports := [fresh] }
-  let (cert, ok, diag) := TypedRep.inferCheckedShapesWithDiag src aug
+  let (cert, ok, diag) := PolyShapeInfer.runPolyWithDiag aug
+    { TypedRep.shapeInferConfig src with widenAfter }
+    (PolyShapeInfer.isPolyIndOfSrc src) (PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
   let funs := P.funList.foldl (init := (.leaf : Src.NatMap Fir.Shape.FunShapes)) fun fs (i, _) =>
     match cert.funs.get? i with
     | some sig => fs.insert i sig

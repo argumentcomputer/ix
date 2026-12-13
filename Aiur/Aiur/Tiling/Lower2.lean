@@ -18,7 +18,8 @@ aiur_backend/template/v2.rs`, `lower`), producing a `Template2`:
   (`Circuit.mergeBy`);
 * a product used once linearly and never as a cell is fused into its relation;
 * a relation is a span of lanes with at most one product, in its first lane;
-  longer relations chain full-row spans through carry slots;
+  longer relations chain spans through carry slots: full-row spans, or with
+  `compactCarries` spans of as many lanes as their cells need;
 * spans and lane messages (payloads of at most three values) are placed
   first-fit into gate rows; larger payloads take a row, or keyed chunk rows.
 
@@ -101,6 +102,9 @@ instance [Zero F] : Inhabited (PendingMult F) := ⟨⟨0, 0, none⟩⟩
 structure Lowerer2 (F : Type) [BEq F] [Hashable F] where
   width : Nat
   lanes : Nat
+  /-- Chained carry pieces take as many lanes as their cells need instead of a
+  full row, so up to `lanes` chain steps share one gate row. -/
+  compactCarries : Bool := false
   lins : Array (List (Atom × F)) := #[]
   linIds : HashMap (List (Atom × F)) Nat := {}
   prods : Array (Nat × Nat) := #[]
@@ -282,8 +286,9 @@ def span (items : List (Item F)) (k : F) (n : Nat) (role : Role) : M2 F Unit := 
   lanes := lanes.modify 0 fun lane => { lane with qc := k }
   place (lanes.toList.map LaneUse.gate) (some role)
 
-/-- Emit `Σ items + k = 0` as one span, or as full-row spans chained by carry
-slots; every span holds at most one product, in its first lane. -/
+/-- Emit `Σ items + k = 0` as one span, or as spans chained by carry slots
+(full-row spans, or with `compactCarries` as many lanes as their cells need);
+every span holds at most one product, in its first lane. -/
 def relation (items : List (Item F)) (k : F) (role : Role) : M2 F Unit := do
   let items := normalizeItems items
   if items.isEmpty then
@@ -316,7 +321,8 @@ def relation (items : List (Item F)) (k : F) (role : Role) : M2 F Unit := do
     if let some c := carry then piece := piece.push (.linear 1 c)
     let next ← newSlot (.sum (piece.toList.flatMap Item.terms) k)
     piece := piece.push (.linear (-1) next)
-    span piece.toList k L (.defines next)
+    let n := if (← get).compactCarries then max 1 (((piece.toList.map Item.cells).sum + 3) / 4) else L
+    span piece.toList k n (.defines next)
     k := 0
     carry := some next
   throw "carry chain did not terminate"
@@ -425,8 +431,8 @@ open Lowerer2 in
 /-- Lower one function (one body) or one unrolled function (several bodies of
 one graph) to a v2 template. Also returns the merge groups: per logical
 lookup, its lookups in the unrolled circuit. -/
-def lower2 [Field F] [DecidableEq F] [Hashable F] (g : Graph F) (bodies : List (Body F)) (width : Nat) :
-    Except String (Template2 F × List (List Nat)) := do
+def lower2 [Field F] [DecidableEq F] [Hashable F] (g : Graph F) (bodies : List (Body F)) (width : Nat)
+    (compactCarries : Bool := false) : Except String (Template2 F × List (List Nat)) := do
   if width < 8 || width % 4 != 0 then throw "v2 template width must be a multiple of 4, at least 8"
   let run : M2 F (List (List Nat)) := do
     let mut zeros : Array (Form2 F) := #[]
@@ -471,7 +477,7 @@ def lower2 [Field F] [DecidableEq F] [Hashable F] (g : Graph F) (bodies : List (
       relation (← items z.terms) z.k (.root j)
     for d in merged do message d
     return merged.toList.map (·.origs)
-  let (groups, st) ← run.run ({ width, lanes := width / 4 } : Lowerer2 F)
+  let (groups, st) ← run.run ({ width, lanes := width / 4, compactCarries } : Lowerer2 F)
   -- Invocation and virtual slots follow the prototype's slots.
   let n := st.slots.size
   let inv := if st.rows.any (·.key == some none) then some n else none

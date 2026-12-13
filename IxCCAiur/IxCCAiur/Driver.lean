@@ -367,13 +367,18 @@ def parseHintsForEnv (env : Ixon.V3.Env) (equations : Lean.Json) : Except String
         s!"ingress: hints: equation entry missing definition: {m}"
       let eqNm ← (e.getObjVal? "equation" >>= Lean.Json.getStr?).mapError fun m =>
         s!"ingress: hints: equation entry missing equation: {m}"
-      if let (some defAddr, some eqAddr) := (namedMap[defNm]?, namedMap[eqNm]?) then
-        proposals := proposals.push {
-          kind := .eqn
-          subject := defAddr
-          theorem? := some eqAddr
-          name? := some defNm
-        }
+      let some defAddr := namedMap[defNm]?
+        | throw s!"ingress: hints: equation entry for '{defNm}': the definition is not in the \
+            named closure"
+      let some eqAddr := namedMap[eqNm]?
+        | throw s!"ingress: hints: equation entry for '{defNm}': its theorem '{eqNm}' is not in \
+            the named closure"
+      proposals := proposals.push {
+        kind := .eqn
+        subject := defAddr
+        theorem? := some eqAddr
+        name? := some defNm
+      }
     let thmArr ← match equations.getObjVal? "theorems" with
       | .ok v => v.getArr?
       | .error _ => pure #[]
@@ -385,13 +390,18 @@ def parseHintsForEnv (env : Ixon.V3.Env) (equations : Lean.Json) : Except String
         s!"ingress: hints: theorem entry missing subject: {m}"
       let thmNm ← (t.getObjVal? "theorem" >>= Lean.Json.getStr?).mapError fun m =>
         s!"ingress: hints: theorem entry missing theorem: {m}"
-      if let (some subjAddr, some thmAddr) := (namedMap[subjNm]?, namedMap[thmNm]?) then
-        proposals := proposals.push {
-          kind
-          subject := subjAddr
-          theorem? := some thmAddr
-          name? := some subjNm
-        }
+      let some subjAddr := namedMap[subjNm]?
+        | throw s!"ingress: hints: {kStr} theorem entry for '{subjNm}': the subject is not in the \
+            named closure"
+      let some thmAddr := namedMap[thmNm]?
+        | throw s!"ingress: hints: {kStr} theorem entry for '{subjNm}': its theorem '{thmNm}' is not \
+            in the named closure"
+      proposals := proposals.push {
+        kind
+        subject := subjAddr
+        theorem? := some thmAddr
+        name? := some subjNm
+      }
     return { roots := #[], proposals }
   else
     throw s!"ingress: hints: unsupported format '{fmt}' \
@@ -6196,6 +6206,37 @@ def inferBigNatPlanForMode (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
     BigNatLower.inferBigNatPlanFast P cert {}
       (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))
 
+def bigNatPlanSites (plan : BigNatLower.BigNatPlan) : String :=
+  let counts := plan.bigVars.fold (init := ({} : Std.HashMap Nat Nat)) fun m (f, _) =>
+    m.insert f (m.getD f 0 + 1)
+  let top := (counts.toList.toArray.qsort fun a b => a.2 > b.2 || (a.2 == b.2 && a.1 < b.1)).toList
+  let rets := (plan.bigRets.toList.toArray.qsort (· < ·)).toList
+  let fields := plan.bigDataFields.toList.map fun (d, c, i) => s!"d{d}.c{c}.{i}"
+  s!"; big-nat sites: vars [{", ".intercalate ((top.take 60).map fun (f, n) => s!"f{f}:{n}")}], \
+    rets {rets.map (s!"f{·}")}, fields {fields}"
+
+open CompressionIntrinsics in
+/-- The first `CompressionIntrinsics.canElimByteList` condition that `prog` fails for `d`,
+naming the offending functions. -/
+def diagnoseByteListElim (d : WitnessIO.DataByteListDesc) (prog : Aiur.Generic.Program Nat) :
+    String :=
+  let names (fs : List Fn) := (fs.take 8).map (·.name)
+  if findDataByteListDesc prog.enums (.named d.enumName []) != some d then ": descriptor mismatch"
+  else if progUsesByteStream prog then ": program already uses Bytes::Stream"
+  else if !prog.structs.isEmpty || !prog.consts.isEmpty || !prog.aliases.isEmpty then
+    ": structs, constants or aliases present"
+  else
+    let unsafeT := prog.functions.filter fun f => !exprSafeForByteListElimTransitive prog.enums d f.body
+    let unsafeD := prog.functions.filter fun f => !exprSafeForByteListElim d f.body
+    let untyped := prog.functions.filter fun f =>
+      inferAbsTy? prog d (f.params.map fun (nm, ty) => (nm, absTyOfLower prog.enums ty)) f.body !=
+        some (absTyOfLower prog.enums f.result)
+    let other := prog.functions.filter fun f =>
+      Lower.hasDoubleColon f.name.toList || !f.typeParams.isEmpty ||
+        !namesNodup (f.params.map Prod.fst) || f.params.any (fun p => isZbsName p.1)
+    s!": transitive-unsafe {unsafeT.length} {names unsafeT}, unsafe {unsafeD.length} {names unsafeD}, \
+      untyped {untyped.length} {names untyped}, other {other.length} {names other}"
+
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
 certified `FuelErase` and `DeadFieldErase`, lower with `TypedLower`, and apply optional
 `InlineFuse`, `PartialEval`, `FieldLower`, and `CompressionIntrinsics` / `aliasEntry`. -/
@@ -6217,7 +6258,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (recursiveNames? : Option (Std.HashMap String Ixon.Address) := none)
     (rangeNames? : Option (Std.HashMap String Ixon.Address) := none)
     (aggrEntry : AggrStreamABI.Entry := .rangeLeaf)
-    (profileRows : Std.HashMap String Nat := {}) : Except String TypedLoweredResult := do
+    (profileRows : Std.HashMap String Nat := {})
+    (recursiveStreamElim : Bool := false) : Except String TypedLoweredResult := do
   let structured := paramsNames?.isSome || recursiveNames?.isSome || rangeNames?.isSome
   if paramsEntry && structured then
     throw "params-entry: the VerifyParams entry (paramsEntry) and a structured entry ABI are exclusive"
@@ -6282,6 +6324,18 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched fieldLower profileRows).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
+  let lowered0 ← if recursiveStreamElim && recursiveNames?.isSome then do
+      if certifiedLink then
+        throw "recursive stream-elim: the zero-copy rewrite of a recursive entry is not certified"
+      let some root := PWork.exports[i]? | throw s!"recursive entry export {i} is missing"
+      let d ← RecursiveEntry.layout lowered0.program root
+      if d.byteIsLimbs then
+        throw "recursive stream-elim: the byte-list head lowers to limbs"
+      unless CompressionIntrinsics.canElimByteList d.bytes lowered0.program do
+        throw s!"recursive stream-elim: canElimByteList refused {d.bytes.enumName}{diagnoseByteListElim d.bytes lowered0.program}"
+      pure { lowered0 with
+        program := CompressionIntrinsics.rewriteByteListProgram d.bytes lowered0.program }
+    else pure lowered0
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) ←
     if paramsEntry then
@@ -6415,7 +6469,8 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (paramsEntry : Bool := false)
     (paramsEnv? : Option Ixon.V3.Env := none) (recursiveEnv? : Option Ixon.V3.Env := none)
     (rangeEnv? : Option Ixon.V3.Env := none) (aggrEntry : AggrStreamABI.Entry := .rangeLeaf)
-    (profileRows : Std.HashMap String Nat := {}) : Except String TypedLinked := do
+    (profileRows : Std.HashMap String Nat := {})
+    (recursiveStreamElim : Bool := false) : Except String TypedLinked := do
   let (paramsNames?, recursiveNames?, rangeNames?) ← match paramsEnv?, recursiveEnv?, rangeEnv? with
     | none, none, none => pure (none, none, none)
     | some env, none, none =>
@@ -6428,7 +6483,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     | _, _, _ => throw "choose one structured entry ABI"
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
-    paramsNames? recursiveNames? rangeNames? aggrEntry profileRows
+    paramsNames? recursiveNames? rangeNames? aggrEntry profileRows recursiveStreamElim
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
@@ -10095,6 +10150,33 @@ def certifiedFrontInputs
   let effectiveDropIntrinsics : List String :=
     if extraDropIntrinsics.isEmpty then uncertifiedTypeErasureIntrinsics
     else (extraDropIntrinsics ++ uncertifiedTypeErasureIntrinsics).eraseDups
+  let (sched, droppedIntrinsics) := dropIntrinsics effectiveDropIntrinsics baseSched0
+  let useFrontNoInline := frontNoInline?.getD loaded
+  let noInlineAddrs :=
+    (intrinsicAddresses sched ++
+      (if useFrontNoInline then noInlineAddresses sched else [])).eraseDups
+  let inlineAddrs :=
+    if frontOpts.inlineAddrs.isEmpty then inlineAddresses sched
+    else (inlineAddresses sched ++ frontOpts.inlineAddrs).eraseDups
+  let effFrontOpts : FrontOptions := { frontOpts with inlineAddrs }
+  let limits := admissionLimitsFor effFrontOpts.maxIxeBytes
+  { sched, droppedIntrinsics, effectiveDropIntrinsics, noInlineAddrs,
+    frontOpts := effFrontOpts, limits }
+
+/-- `certifiedFrontInputs` keeping the scheduled intrinsics whose symbol starts with a prefix
+in `keep` (each also an entry of `uncertifiedTypeErasureIntrinsics`). Used to keep `field.`
+bindings for builds whose field lowering is discharged by `FieldLower`'s checked bindings
+(`checkNativeFieldBinding`) rather than by type erasure. -/
+def certifiedFrontInputsKeeping (keep : List String)
+    (sched? : Option Schedule.CircuitSchedule := none)
+    (frontOpts : FrontOptions := {})
+    (extraDropIntrinsics : List String := [])
+    (frontNoInline? : Option Bool := none) : CertifiedFrontInputs :=
+  let (baseSched0, loaded) : Schedule.CircuitSchedule × Bool := match sched? with
+    | some s => (s, true)
+    | none => ({}, false)
+  let effectiveDropIntrinsics : List String :=
+    (extraDropIntrinsics ++ uncertifiedTypeErasureIntrinsics.filter (· ∉ keep)).eraseDups
   let (sched, droppedIntrinsics) := dropIntrinsics effectiveDropIntrinsics baseSched0
   let useFrontNoInline := frontNoInline?.getD loaded
   let noInlineAddrs :=

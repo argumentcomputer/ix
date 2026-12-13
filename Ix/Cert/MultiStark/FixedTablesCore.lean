@@ -1,4 +1,6 @@
 import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.PinnedProductionVerifier
+import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cert.MultiStark.KeyBoundsCore
 import CertiFriP3.FixedKeygen
 import CertiFriP3.KeyChecks
@@ -174,5 +176,114 @@ def programKeyBoundsOk (keyBytes : ByteArray) : Bool :=
 /-- **The key check `ix verify` runs**: `programKeyCheckCore` and `programKeyBoundsOk`. -/
 def programKeyCheck (keyBytes sourceBytes : ByteArray) : Bool :=
   programKeyCheckCore keyBytes sourceBytes && programKeyBoundsOk keyBytes
+
+/-- **The core key check at a profile and preset**: `programKeyCheckCore` with the key's profile
+`prof key` and the CertiFRI preset `pre` in place of `Pinned.aiurProfile key` and `.binary`, with
+the same fixed traces (the program's fixed tables on the key's pinned system). -/
+def programKeyCheckCoreWith (prof : Key → Profile) (pre : Preset)
+    (keyBytes sourceBytes : ByteArray) : Bool :=
+  match Wire.decodeKey keyBytes with
+  | none => false
+  | some key =>
+    if Pinned.noFixedOk key then
+      (prof key).keyChecksPinnedNoFixed pre key false true
+    else
+      match key.toPinnedSystem, Source.ofBytes sourceBytes with
+      | some sys, some src =>
+        (prof key).keyChecksPinnedImported pre keyBytes
+          (fixedTrace sys src.fixedTables) false true
+      | _, _ => false
+
+/-- The key check at a profile and preset: `programKeyCheckCoreWith` and the per-key bounds. -/
+def programKeyCheckWith (prof : Key → Profile) (pre : Preset)
+    (keyBytes sourceBytes : ByteArray) : Bool :=
+  programKeyCheckCoreWith prof pre keyBytes sourceBytes && programKeyBoundsOk keyBytes
+
+/-- The CertiFRI preset of a multi-arity hop key, from its pinned Johnson list size
+(`PinnedVerifier.runtimeListSize?`): `8` is `balanced`, `10` is `ultraZk`; any other key has
+none. -/
+def hopPreset? (key : Key) : Option Preset :=
+  match PinnedVerifier.runtimeListSize? key.params with
+  | some 8 => some .balanced
+  | some 10 => some .ultraZk
+  | _ => none
+
+/-- **The key check of a compiled hop**: the key's hop preset (`hopPreset?`) under the key's
+runtime profile (`PinnedVerifier.runtimeProfile`), the profile the pinned verifier derives from
+the key. -/
+def programKeyCheckHop (keyBytes sourceBytes : ByteArray) : Bool :=
+  match Wire.decodeKey keyBytes with
+  | none => false
+  | some key =>
+    match hopPreset? key with
+    | none => false
+    | some pre =>
+      programKeyCheckWith (fun k => PinnedVerifier.runtimeProfile k) pre keyBytes sourceBytes
+
+/-- **The key check of a compiled hop on a given fixed trace**: `programKeyCheckHop` with the
+fixed trace decoded from `traceBytes` (`OuterCompact.fixedTraceOfBytes`, the encoding of
+`stark_shrinker::fixed_trace_bytes`) in place of the one built from a program's
+fixed tables. CertiFRI's checker recomputes the key's root from the trace, so a trace the key does
+not commit to fails the check. -/
+def programKeyCheckHopTrace (keyBytes traceBytes : ByteArray) : Bool :=
+  match Wire.decodeKey keyBytes, OuterCompact.fixedTraceOfBytes traceBytes with
+  | some key, some T =>
+    match hopPreset? key with
+    | none => false
+    | some pre =>
+      (if Pinned.noFixedOk key then
+        (PinnedVerifier.runtimeProfile key).keyChecksPinnedNoFixed pre key false true
+      else
+        (PinnedVerifier.runtimeProfile key).keyChecksPinnedImported pre keyBytes T false true)
+        && programKeyBoundsOk keyBytes
+  | _, _ => false
+
+/-- The row budgets of `B` cover those of one shard of `sys` (`KeyChecks.oneShardBounds`): every
+circuit active once at the largest trace height, for the rows, and times its number of lookups,
+for the lookup rows. -/
+def oneShardRowsOk {D : Type} (sys : System Goldilocks D) (B : BatchBounds) : Bool :=
+  decide ((KeyChecks.oneShardBounds sys B).rows ≤ B.rows) &&
+    decide ((KeyChecks.oneShardBounds sys B).lookupRows ≤ B.lookupRows)
+
+/-- **The key check of a compiled hop on a given fixed trace, at a profile**: the key's hop preset
+under the profile `prof key`, CertiFRI's bundled checker on the fixed trace decoded from
+`traceBytes` (`OuterCompact.fixedTraceOfBytes`), the tensor cap of the key's pinned system
+(`KeyBounds.tensorKeyOk`), and row budgets of the profile that cover one shard of that system
+(`oneShardRowsOk`). -/
+def programKeyCheckHopTraceWith (prof : Key → Profile) (keyBytes traceBytes : ByteArray) : Bool :=
+  match Wire.decodeKey keyBytes, OuterCompact.fixedTraceOfBytes traceBytes with
+  | some key, some T =>
+    match hopPreset? key, key.toPinnedSystem with
+    | some pre, some sys =>
+      (if Pinned.noFixedOk key then (prof key).keyChecksPinnedNoFixed pre key false true
+      else (prof key).keyChecksPinnedImported pre keyBytes T false true)
+        && KeyBounds.tensorKeyOk sys 3 && oneShardRowsOk sys (prof key).bounds
+    | _, _ => false
+  | _, _ => false
+
+/-- **The one-shard profile of a compiled hop**: CertiFRI's one-shard profile
+(`Profile.oneShard`: one shard, no messages) of the key's runtime profile
+(`PinnedVerifier.runtimeProfile`). The same profile states the hop's soundness as a child (verified
+in-circuit by the next hop) and as an outer proof. -/
+def hopOneShardProfile (key : Key) : Profile :=
+  (PinnedVerifier.runtimeProfile key).oneShard
+
+theorem hopOneShardProfile_eq_oneShard (key : Key) :
+    hopOneShardProfile key = (PinnedVerifier.runtimeProfile key).oneShard := rfl
+
+theorem hopOneShardProfile_messages (key : Key) : (hopOneShardProfile key).bounds.messages = 0 :=
+  rfl
+
+theorem hopOneShardProfile_rejectInactivePreprocessed (key : Key) :
+    (hopOneShardProfile key).rejectInactivePreprocessed = true := rfl
+
+theorem hopOneShardProfile_shards (key : Key) : (hopOneShardProfile key).bounds.shards = 1 := rfl
+
+theorem hopOneShardProfile_statementChecks (key : Key) :
+    (hopOneShardProfile key).statementChecks = false := rfl
+
+/-- The key check of a compiled hop at its one-shard profile (`hopOneShardProfile`). -/
+def programKeyCheckHopOneShard (keyBytes traceBytes : ByteArray) : Bool :=
+  programKeyCheckHopTraceWith hopOneShardProfile keyBytes traceBytes
 
 end Ix.Cert.MultiStark.FixedTables

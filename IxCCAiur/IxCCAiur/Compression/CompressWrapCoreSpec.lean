@@ -216,19 +216,19 @@ theorem validBytes_u64BytesOnto {x : U64Bytes} {tail : ByteList} :
   simp only [u64BytesOnto, ValidBytes, ValidU64Bytes, and_assoc]
 
 theorem validBytes_u64BytesOfU32 (v : Nat) : ValidU64Bytes (u64BytesOfU32 v) := by
-  simp only [u64BytesOfU32, ValidU64Bytes]
+  simp only [u64BytesOfU32, StarkWire.byteOf_eq, ValidU64Bytes]
   refine ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
     Nat.mod_lt _ (by decide), by decide, by decide, by decide, by decide⟩
 
 theorem validBytes_u64BytesOfNat (v : Nat) : ValidU64Bytes (u64BytesOfNat v) := by
-  simp only [u64BytesOfNat, ValidU64Bytes]
+  simp only [u64BytesOfNat, StarkWire.byteOf_eq, ValidU64Bytes]
   refine ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
     Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
     Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩
 
 theorem validBytes_u32Onto (w : UInt32) {tail : ByteList} (ht : ValidBytes tail) :
     ValidBytes (u32Onto w tail) := by
-  simp only [u32Onto, ValidBytes]
+  simp only [u32Onto, StarkWire.byteOf_eq, ValidBytes]
   have hlt := w.toNat_lt
   refine ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
     by omega, ht⟩
@@ -252,7 +252,7 @@ theorem validU64Bytes_u64Zero : ValidU64Bytes u64Zero := by
   simp only [ValidU64Bytes, u64Zero]; omega
 
 theorem validU64Bytes_u64OfTwoU32 (lo hi : UInt32) : ValidU64Bytes (u64OfTwoU32 lo hi) := by
-  simp only [ValidU64Bytes, u64OfTwoU32]
+  simp only [ValidU64Bytes, u64OfTwoU32, StarkWire.byteOf_eq]
   have hl := lo.toNat_lt
   have hh := hi.toNat_lt
   refine ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
@@ -320,12 +320,14 @@ theorem u64BytesToNat_u64BytesOfNat {v : Nat} (hv : v < 2 ^ 64) :
     u64BytesToNat (u64BytesOfNat v) = v := by
   unfold u64BytesToNat u64BytesOfNat
   dsimp only
+  simp only [StarkWire.byteOf_eq]
   omega
 
 theorem u64BytesToNat_u64BytesOfU32 {v : Nat} (hv : v < 2 ^ 32) :
     u64BytesToNat (u64BytesOfU32 v) = v := by
   unfold u64BytesToNat u64BytesOfU32
   dsimp only
+  simp only [StarkWire.byteOf_eq]
   omega
 
 theorem u64BytesToNat_u64Zero : u64BytesToNat u64Zero = 0 := rfl
@@ -633,6 +635,7 @@ theorem u32_popcount_le_one_iff {n : Nat} (hn : n < 2 ^ 32) :
     bytePopcount u.b0 + bytePopcount u.b1 + bytePopcount u.b2 + bytePopcount u.b3 ≤ 1 ↔
       n = 0 ∨ ∃ k < 32, n = 2 ^ k := by
   dsimp only [u64BytesOfU32]
+  simp only [StarkWire.byteOf_eq]
   have hb0 : n % 256 < 256 := Nat.mod_lt _ (by decide)
   have hb1 : (n / 256) % 256 < 256 := Nat.mod_lt _ (by decide)
   have hb2 : (n / 256 / 256) % 256 < 256 := Nat.mod_lt _ (by decide)
@@ -976,7 +979,7 @@ private theorem u32_bytes_reconstruct (c : ByteList) (v : Nat) (tail : ByteList)
   · rcases hv with ⟨hx0, hx1, hx2, hx3, _⟩
     simp only [leNatOfBytes] at heq
     subst heq
-    simp only [byteListAppend, u64BytesOfU32, ByteList.cons.injEq, and_true]
+    simp only [byteListAppend, u64BytesOfU32, StarkWire.byteOf_eq, ByteList.cons.injEq, and_true]
     refine ⟨by omega, by omega, by omega, by omega⟩
   · simp [byteListLen] at hl; omega
 
@@ -4229,7 +4232,7 @@ theorem u32Onto_toUInt8List (w : UInt32) (tail : ByteList) :
       (Blake3.Pure.wordBytes w).toList ++ byteListToUInt8List tail := by
   have hw := w.toNat_lt
   unfold u32Onto Blake3.Pure.wordBytes
-  simp only [byteListToUInt8List]
+  simp only [byteListToUInt8List, StarkWire.byteOf_eq]
   have hvec : (Vector.ofFn fun i : Fin 4 => UInt8.ofNat (w.toNat / 256 ^ i.val)).toList =
       [UInt8.ofNat (w.toNat / 256 ^ 0), UInt8.ofNat (w.toNat / 256 ^ 1),
        UInt8.ofNat (w.toNat / 256 ^ 2), UInt8.ofNat (w.toNat / 256 ^ 3)] := rfl
@@ -4287,9 +4290,11 @@ theorem digest32ToDigestBytes_toCV (h : Digest32) :
       Nat.mod_eq_of_lt (by omega)
     rw [hq3] at hd
     rw [← hd, Nat.mod_eq_of_lt hw]
+  have hb3 (w : UInt32) : w.toNat / 256 / 256 / 256 % 256 = w.toNat / 256 / 256 / 256 :=
+    Nat.mod_eq_of_lt (by have := w.toNat_lt; omega)
   unfold digestBytesToCV digest32ToDigestBytes digest32ToCV u64LoU32 u64HiU32 u64OfTwoU32
   dsimp only
-  simp only [hrepack]
+  simp only [StarkWire.byteOf_eq, hb3, hrepack]
 
 theorem packBytes32ToU32Words_cvBytes (h : Digest32) :
     Ix.Cert.AiurCompression.packBytes32ToU32Words (Blake3.Pure.cvBytes (digest32ToCV h)).toList =

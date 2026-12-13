@@ -1,4 +1,5 @@
-import IxCCAiur.CertifiedPassChain
+import IxCCAiur.AggrEnvelopePlain
+import IxCCAiur.CertifiedBlake3MmcsBinding
 import IxCCAiur.CompiledSourceLink
 import IxCCAiur.CompiledPackageBinding
 
@@ -148,6 +149,79 @@ theorem compiled_aggregation_eval_sound {front : Driver.Front} {i : Nat}
     c.source_sound_of_noFuelErase hNoFuel covered ev
   exact ⟨bs, aggrEnvelope_verify_eq_one_of_src_run hsat pubA pubB hsrc⟩
 
+open private aggrStructuredArgs_of_sourceLayoutOk publicWords_length from IxCCAiur.CertifiedPassChain
+
+/-- The gate for both envelope layouts recovers the exact source arguments for
+`AggrEnvelope.verify` from the two public digests and the private witness. -/
+theorem compiled_envelope_eval_sound {front : Driver.Front} {i : Nat}
+    (c : CertifiedEntryLinked AggrStreamABI.envelopeAbi front i)
+    (hNoFuel : c.P1 = c.levels.fir)
+    (covered : c.levels.CoveredFO front.cfg front.cert i 3)
+    (hsat : AggrEnvelopeRootSat c.levels.src c.sourceId c.srcWit)
+    {a b : Digest8} {h h' : Heap Fp}
+    (ev : EvalFn c.linked.prepared.environment.source.world
+      AggrStreamABI.Entry.envelope.publicName [digestValue a, digestValue b] h (.tuple []) h') :
+    ∃ bs : List UInt8, AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b)
+      (WireBridge.ofBytes bs) = 1 := by
+  obtain ⟨vals, mid, steps, obs, valid, run⟩ := c.fir_sound ev
+  obtain ⟨d, slot, bytes, ns, nc, bs, _, _, layout, layouts, _, _, _, _, pubA, pubB, hvals⟩ := obs
+  have ok := c.sourceOk
+  change aggrEnvelopeSrcCheck _ _ _ _ _ _ = true at ok
+  simp only [aggrEnvelopeSrcCheck, layout, layouts] at ok
+  have aligned : Recheck.StructuredArgs c.levels
+      [RecursiveFirInput.srcDigest c.srcWit ns, RecursiveFirInput.srcDigest c.srcWit nc,
+       RecursiveFirInput.srcBytes c.srcWit bs] vals := by
+    rw [hvals]
+    exact aggrStructuredArgs_of_sourceLayoutOk ok (publicWords_length pubA) (publicWords_length pubB) bs
+  refine ⟨bs, aggrEnvelope_verify_eq_one_of_src_run hsat pubA pubB ?_⟩
+  have hrunJp := c.constFoldStep.run_backward valid run
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hchain : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase c.fplan
+      (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
+    ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
+  have firRun := FirPassCompose.evalCall_firChain_lit hchain (Nat.le_refl _) c.retained
+    (List.mem_of_getElem? c.exported) (c.deadJpStep.run_backward hrunJp)
+  have cov : c.levels.CoveredFO front.cfg front.cert i vals.length := by
+    rw [hvals]
+    exact covered
+  exact Recheck.front_fir_structured_backward c.rechecked c.sourceRoot c.exported aligned cov firRun
+
+/-- An accepting call of the emitted fused envelope is accepted by the Lean
+root when the front recheck, the two driver source checks, and the exact
+Blake3 binding replay succeed for that root. -/
+theorem compiled_envelope_eval_sound_of_fused_checks
+    {front : Driver.Front} {l : Driver.TypedLinked} {i : Nat} {opts : CertifiedBuildOptions}
+    {ctors : RecursiveFirInput.SourceCtors} {fuel : Nat} {c : CertifiedEntryFused.FusedChainExcept}
+    {wits : List CertifiedBlake3MmcsBinding.B3WitM}
+    (rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok front.levels)
+    (gate : CertifiedBlake3MmcsBinding.evaluateEntryFusedB3MAllChecks AggrStreamABI.envelopeAbi
+      l front i opts ctors fuel c wits = .ok ())
+    (unchanged : Driver.firProgramEq front.levels.fir l.fuelErase.program = true)
+    (arity : (front.levels.src.roots[i]?.bind fun (_, id) =>
+      Recheck.declaredParams front.levels.src id) = some 3)
+    {rootAddress : IxCC.Ixon.Address} {rootId : Src.CId}
+    (root : front.levels.src.roots[i]? = some (rootAddress, rootId))
+    (hsat : AggrEnvelopeRootSat front.levels.src rootId ctors)
+    {a b : Digest8} {h h' : Heap Fp}
+    (ev : EvalFn l.prepared.environment.source.world AggrStreamABI.Entry.envelope.publicName
+      [digestValue a, digestValue b] h (.tuple []) h') :
+    ∃ bs : List UInt8, AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b)
+      (WireBridge.ofBytes bs) = 1 := by
+  obtain ⟨w, hp, hwit, hl, _, _, hw, _⟩ :=
+    CertifiedBlake3MmcsBinding.fusedB3MAllChecks_implies_linked_source rechecked gate
+  obtain ⟨hfuel, hcov⟩ :=
+    CertifiedEntryGate.sourceConditions_of_checked w hl hp unchanged arity
+  have hid := w.sourceRoot
+  rw [hl, root] at hid
+  have equalId : rootId = w.sourceId := congrArg Prod.snd (Option.some.inj hid)
+  exact compiled_envelope_eval_sound w hfuel hcov
+    (by rw [hl, hwit, ← equalId]; exact hsat)
+    (by simpa only [hw] using ev)
+
+/-- info: 'IxCC.AiurBackend.CompiledEndToEnd.compiled_envelope_eval_sound_of_fused_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_envelope_eval_sound_of_fused_checks
+
 /-- **Compiled Aggregation Envelope Full Package-to-Lean `NativeBound`:**
 Composes serialized `.ixa` package pinning, consumer key checks, `ProgramLink`, the
 certified-build gate, `PostBigNatChain`, `BigNat`, `FirChain`, `Recheck.runFir`, and
@@ -183,5 +257,43 @@ theorem compiled_aggregation_package_native_bound {front : Driver.Front} {i : Na
           (WireBridge.ofBytes bs) = 1) :=
   compiled_package_consumer_bound hb hex hk hsys hdec hfixed hroot hpin _ fun ev =>
     compiled_aggregation_eval_sound c hNoFuel covered hsat ev
+
+/-- Package binding for a checked envelope that returns a field result and reads
+its private input through the boxed or unboxed witness reader. -/
+theorem compiled_envelope_package_native_bound {front : Driver.Front} {i : Nat}
+    (c : CertifiedEntryLinked AggrStreamABI.envelopeAbi front i)
+    (hNoFuel : c.P1 = c.levels.fir)
+    (covered : c.levels.CoveredFO front.cfg front.cert i 3)
+    (hsat : AggrEnvelopeRootSat c.levels.src c.sourceId c.srcWit)
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf c.linked.prepared.environment.source
+      AggrStreamABI.Entry.envelope.publicName id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes : ByteArray}
+    {pinnedPkgDigest pinnedVkDigest : Ixon.Address}
+    (hb : buildExportedOf c.linked.prepared.environment.source
+      AggrStreamABI.Entry.envelope.publicName groups = .ok ⟨id, cert⟩)
+    (hex : c.linked.prepared.environment.source.exportExecution
+      [AggrStreamABI.Entry.envelope.publicName] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledPackagePin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    NativeBound key sys T entryIdx (fun a b =>
+      ∃ (bs : List UInt8),
+        AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b)
+          (WireBridge.ofBytes bs) = 1) :=
+  compiled_package_consumer_bound hb hex hk hsys hdec hfixed hroot hpin _ fun ev =>
+    compiled_envelope_eval_sound c hNoFuel covered hsat ev
+
+/-- info: 'IxCC.AiurBackend.CompiledEndToEnd.compiled_envelope_package_native_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compiled_envelope_package_native_bound
 
 end IxCC.AiurBackend.CompiledEndToEnd

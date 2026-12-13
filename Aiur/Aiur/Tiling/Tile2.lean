@@ -28,11 +28,11 @@ open Aiur.Scalar.Circuit (ArithExpr)
 variable {F : Type} [Field F] [DecidableEq F] [Hashable F]
 
 /-- `g` is only a lowering hint; the template is checked against `C`. -/
-def lowerCircuit (W : Nat) (C : Circuit F) (U : Option (Unroll F)) (g : Graph F := Graph.ofCircuit C) :
-    Except String (Template2 F × Circuit F × List (List Nat)) := do
+def lowerCircuit (W : Nat) (C : Circuit F) (U : Option (Unroll F)) (g : Graph F := Graph.ofCircuit C)
+    (compactCarries : Bool := false) : Except String (Template2 F × Circuit F × List (List Nat)) := do
   if let some U := U then
     unless U.check C do throw "unrolling is not a checked self-call chain"
-  let (T, groups) ← lower2 g ((U.map (·.bodies)).getD [⟨[], [], []⟩]) W
+  let (T, groups) ← lower2 g ((U.map (·.bodies)).getD [⟨[], [], []⟩]) W compactCarries
   let wide := match U with
     | some U => U.circuit C
     | none => C

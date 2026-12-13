@@ -39,13 +39,13 @@ theorem readU64LE_onto {x : U64Bytes} (hx : U64Ok x) (t : ByteList) :
   simp [readU64LE, u64BytesOnto, hsum]
 
 theorem u64Ok_ofU32 (n : Nat) : U64Ok (u64BytesOfU32 n) := by
-  simp only [U64Ok, u64BytesOfU32]; omega
+  simp only [U64Ok, u64BytesOfU32, StarkWire.byteOf_eq]; omega
 
 theorem readCount_onto {n : Nat} (hn : n < 2 ^ 32) {t : ByteList} (_hl : n ≤ byteListLen t) :
     readCount (encodeCountOnto n t) = { ok := 1, val := n, rest := t } := by
   simp only [readCount, encodeCountOnto, readU64LE_onto (u64Ok_ofU32 n)]
   have e : (u64BytesOfU32 n).b0 + 256 * (u64BytesOfU32 n).b1 + 65536 * (u64BytesOfU32 n).b2 +
-      16777216 * (u64BytesOfU32 n).b3 = n := by simp only [u64BytesOfU32]; omega
+      16777216 * (u64BytesOfU32 n).b3 = n := by simp only [u64BytesOfU32, StarkWire.byteOf_eq]; omega
   have z : (u64BytesOfU32 n).b4 + (u64BytesOfU32 n).b5 + (u64BytesOfU32 n).b6 +
       (u64BytesOfU32 n).b7 = 0 := rfl
   simp [e, z]
@@ -58,7 +58,7 @@ theorem glPrime_eq : glPrime = 18446744069414584321 := rfl
 theorem p_eq : p = 18446744069414584321 := rfl
 
 theorem u64Ok_ofNat (n : Nat) : U64Ok (u64BytesOfNat n) := by
-  simp only [U64Ok, u64BytesOfNat]; omega
+  simp only [U64Ok, u64BytesOfNat, StarkWire.byteOf_eq]; omega
 
 theorem bytes4 (v : Nat) : v % 256 + 256 * (v / 256 % 256) + 65536 * (v / 256 / 256 % 256) +
     16777216 * (v / 256 / 256 / 256 % 256) = v % 4294967296 := by omega
@@ -70,7 +70,7 @@ theorem glLtPBytes_ofNat {c : Nat} (hc : Canon c) : glLtPBytes (u64BytesOfNat c)
   unfold Canon at hc; rw [p_eq] at hc
   have e1 := bytes4 c
   have e2 := bytes4 (c / 4294967296)
-  simp only [glLtPBytes, u64BytesOfNat, div4, beq_iff_eq]
+  simp only [glLtPBytes, u64BytesOfNat, StarkWire.byteOf_eq, div4, beq_iff_eq]
   split
   · split
     · rfl
@@ -79,7 +79,7 @@ theorem glLtPBytes_ofNat {c : Nat} (hc : Canon c) : glLtPBytes (u64BytesOfNat c)
 
 theorem glValBytes_ofNat {c : Nat} (hc : Canon c) : glValBytes (u64BytesOfNat c) = c := by
   unfold Canon at hc; rw [p_eq] at hc
-  simp only [glValBytes, u64BytesOfNat, glOfU32Pair, glAdd, glMul, glPrime_eq, div4, bytes4]
+  simp only [glValBytes, u64BytesOfNat, StarkWire.byteOf_eq, glOfU32Pair, glAdd, glMul, glPrime_eq, div4, bytes4]
   have h1 : c / 4294967296 < 4294967296 := by omega
   rw [Nat.mod_eq_of_lt h1]
   have h2 : c / 4294967296 * 4294967296 < 18446744069414584321 := by omega

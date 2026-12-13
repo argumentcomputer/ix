@@ -71,7 +71,7 @@ theorem readPayload_onto (bytes tail : ByteList) (valid : streamFits bytes strea
 
 theorem readFields_onto (values : List ByteList) (tail : ByteList)
     (valid : ∀ bytes ∈ values, streamFits bytes streamLimit = true) :
-    readFields values.length (fieldsOnto values tail) = .ok values tail := by
+    readFields values.length (fieldsOnto values tail) = .ok (ByteLists.ofList values) tail := by
   induction values with
   | nil => rfl
   | cons head rest ih =>
@@ -79,7 +79,7 @@ theorem readFields_onto (values : List ByteList) (tail : ByteList)
     have t := ih (fun bytes mem => valid bytes (List.mem_cons_of_mem _ mem))
     change readFields (rest.length + 1) (payloadOnto head (fieldsOnto rest tail)) = _
     rw [readFields, readPayload_onto head _ h]
-    simp only [t]
+    simp only [t, ByteLists.ofList]
 
 
 

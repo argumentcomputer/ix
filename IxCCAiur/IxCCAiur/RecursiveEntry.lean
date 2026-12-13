@@ -2,6 +2,7 @@ import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.BigNatLower
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.StructuredEntry
+import IxCCAiur.EntryBounds
 import IxCC.Src.AutoHints
 
 namespace IxCC.AiurBackend.RecursiveEntry
@@ -134,6 +135,48 @@ def wrapper (i : Nat) : Fn :=
           [vE "ok", Lower.litE 1])
         (.tuple []) }
 
+/-- Digest record of a root whose three byte-list parameters were rewritten to `Bytes::Stream`
+by the zero-copy byte-list elimination: two digest records, three streams, a field result. -/
+def streamDigestLayout (program : Generic.Program Nat) (id : Fir.FunId) :
+    Except String (DigestWordsDesc × List Lower.Ty) := do
+  let some target := program.functions.find? (·.name == funName id)
+    | throw "recursive entry function missing"
+  let [(_, sys), (_, claims), (_, key), (_, cl), (_, proof)] := target.params
+    | throw "stream entry requires two digests followed by three byte streams"
+  unless sys == claims && [key, cl, proof].all (· == WitnessIO.byteStreamTy) &&
+      target.result == .field && target.typeParams.isEmpty do
+    throw s!"incompatible recursive stream entry signature: {repr target.params} -> {repr target.result}"
+  let .named digestName [] := sys | throw s!"expected a digest record; received {repr sys}"
+  let some ed := program.enums.find? (·.name == digestName) | throw "digest enum missing"
+  let [ctor] := ed.constructors | throw "digest record must have a single constructor"
+  unless ed.typeParams.isEmpty && ctor.fields.length == 8 &&
+      ctor.fields.all (fun ty => ty == .field || ty == BigNatLower.limbsTy || ty == Lower.objTy) do
+    throw s!"expected eight field, boxed-natural or limb words; received {describeType program sys}"
+  pure (⟨digestName, ctor.name⟩, ctor.fields)
+
+/-- `bridge` for a root that consumes the witness streams directly. -/
+def streamBridge (digest : DigestWordsDesc) (wordTypes : List Lower.Ty) (id : Fir.FunId) : Fn :=
+  let checked (name : String) : Lower.Expr :=
+    .construct digest.enumName (some []) digest.mkCtor <| wordTypes.mapIdx fun n ty =>
+      recordWord ty (.index (vE name) n)
+  { name := "_recursive_inputs"
+    params := publicParams ++ ["key", "claims", "proof"].map (·, WitnessIO.byteStreamTy)
+    result := .field
+    body := callE (funName id) [
+      checked "system_digest", checked "claims_digest", vE "key", vE "claims", vE "proof"] }
+
+/-- Adapter functions for export `exportIndex`, in installation order. A root whose byte lists
+became `Bytes::Stream` receives the witness streams unchanged; otherwise each stream is
+converted to the root's byte-list enum. -/
+def adapters (p : Generic.Program Nat) (id : Fir.FunId) (exportIndex : Nat) :
+    Except String (List Fn) :=
+  match streamDigestLayout p id with
+  | .ok (digest, wordTypes) =>
+    .ok [ParamsEntry.checkU32Fn, streamBridge digest wordTypes id, wrapper exportIndex]
+  | .error _ => do
+    let d ← layout p id
+    pure [ParamsEntry.checkU32Fn, byteConverter d, bridge d id, wrapper exportIndex]
+
 def install (p : Generic.Program Nat) (target : Fn) : Except String (Generic.Program Nat) :=
   match p.functions.find? (·.name == target.name) with
   | none => .ok { p with functions := p.functions ++ [target] }
@@ -144,11 +187,7 @@ the identical body. The wrapper returns unit after asserting acceptance. -/
 def attach (p : Generic.Program Nat) (source : Fir.Program) (exportIndex : Nat) :
     Except String (Generic.Program Nat) := do
   let some id := source.exports[exportIndex]? | throw "recursive verifier export missing"
-  let d ← layout p id
-  let p ← install p ParamsEntry.checkU32Fn
-  let p ← install p (byteConverter d)
-  let p ← install p (bridge d id)
-  install p (wrapper exportIndex)
+  (← adapters p id exportIndex).foldlM install p
 
 /-- The synthetic caller constrains inference to the Lean constructors used for this ABI.
 It only supplies shape information and never appears in the compiled program. -/
@@ -192,7 +231,9 @@ def inferWithNames (names : Std.HashMap String Ixon.Address) (src : Src.Program)
     (root : Fir.FunId) : Except String (Fir.Shape.ShapeCert × String) := do
   let some caller := seedForNames names src p root 3
     | throw "recursive entry requires the two StarkWire digests and three StarkWire byte streams"
-  StructuredEntry.inferWithSeed src p caller
+  let (cert, diag) ← StructuredEntry.inferWithSeed src p caller
+  pure (cert, diag ++ EntryBounds.diagSuffix
+    (EntryBounds.report names src p cert EntryBounds.starkWireSeeded))
 
 def infer (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId) :
     Except String (Fir.Shape.ShapeCert × String) :=

@@ -267,11 +267,12 @@ theorem packAddress_digest32ToDigestBytes (h : Digest32) :
   rcases h with ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩
   have hpack : ∀ w : UInt32,
       packLe4 (w.toNat % 256) (w.toNat / 256 % 256) (w.toNat / 256 / 256 % 256)
-        (w.toNat / 256 / 256 / 256) = w.toNat := by
+        (w.toNat / 256 / 256 / 256 % 256) = w.toNat := by
     intro w
     have hlt : w.toNat < 2 ^ 32 := w.toNat_lt
     unfold packLe4; omega
-  simp only [packAddress, digest32ToDigestBytes, u64OfTwoU32, packDigest, Digest32Words.mk.injEq]
+  simp only [packAddress, digest32ToDigestBytes, u64OfTwoU32, StarkWire.byteOf_eq, packDigest,
+    Digest32Words.mk.injEq]
   exact ⟨hpack w0, hpack w1, hpack w2, hpack w3, hpack w4, hpack w5, hpack w6, hpack w7⟩
 
 theorem packDigest_eq_iff (a b : Digest32) :

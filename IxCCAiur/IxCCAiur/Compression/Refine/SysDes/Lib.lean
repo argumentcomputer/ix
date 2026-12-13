@@ -321,7 +321,7 @@ theorem glToBytes_obs {n : Nat} (hn : n < 4294967296) {r : SourceValue F} {h h' 
   have := a0.toNat_lt; have := a1.toNat_lt; have := a2.toNat_lt; have := a3.toNat_lt
   have := a4.toNat_lt; have := a5.toNat_lt; have := a6.toNat_lt; have := a7.toNat_lt
   simp only [le8] at heq
-  simp only [u64V, u64BytesOfU32, byteV, natV]
+  simp only [u64V, u64BytesOfU32, StarkWire.byteOf_eq, byteV, natV]
   congr 1
   simp only [List.cons.injEq, Value.field.injEq, and_true]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> congr 1 <;> omega

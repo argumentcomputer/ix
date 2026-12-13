@@ -1282,22 +1282,27 @@ def aggrExtractRemovedLeaf (before after : DigestBytesList) : ExtractRemovedOut 
       else bad
 termination_by structural before
 
+/-- The `u64` word whose low four LE bytes are `b0 … b3`. A top-level definition rather than a
+local function: a local function value compiles to a closure, whose untyped arguments would
+leave `U64Bytes` untyped across the whole program. -/
+@[circuit_inline]
+def aggrMkWord (b0 b1 b2 b3 : Nat) : U64Bytes :=
+  { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
+
 /-- Check that `words` is the exact 8-word `u32`-in-`u64` LE packing of `addr`
 (`Aggregation::aggr_assert_packed_addr_u64s`). -/
 @[circuit_noinline]
 def aggrAssertPackedAddrU64s (words : U64List) (addr : DigestBytes) : Nat :=
-  let mkWord (b0 b1 b2 b3 : Nat) : U64Bytes :=
-    { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
   match words with
   | .cons w0 (.cons w1 (.cons w2 (.cons w3 (.cons w4 (.cons w5 (.cons w6 (.cons w7 .nil))))))) =>
-    if u64BytesEq w0 (mkWord addr.d0.b0 addr.d0.b1 addr.d0.b2 addr.d0.b3) == 1 &&
-       u64BytesEq w1 (mkWord addr.d0.b4 addr.d0.b5 addr.d0.b6 addr.d0.b7) == 1 &&
-       u64BytesEq w2 (mkWord addr.d1.b0 addr.d1.b1 addr.d1.b2 addr.d1.b3) == 1 &&
-       u64BytesEq w3 (mkWord addr.d1.b4 addr.d1.b5 addr.d1.b6 addr.d1.b7) == 1 &&
-       u64BytesEq w4 (mkWord addr.d2.b0 addr.d2.b1 addr.d2.b2 addr.d2.b3) == 1 &&
-       u64BytesEq w5 (mkWord addr.d2.b4 addr.d2.b5 addr.d2.b6 addr.d2.b7) == 1 &&
-       u64BytesEq w6 (mkWord addr.d3.b0 addr.d3.b1 addr.d3.b2 addr.d3.b3) == 1 &&
-       u64BytesEq w7 (mkWord addr.d3.b4 addr.d3.b5 addr.d3.b6 addr.d3.b7) == 1 then 1 else 0
+    if u64BytesEq w0 (aggrMkWord addr.d0.b0 addr.d0.b1 addr.d0.b2 addr.d0.b3) == 1 &&
+       u64BytesEq w1 (aggrMkWord addr.d0.b4 addr.d0.b5 addr.d0.b6 addr.d0.b7) == 1 &&
+       u64BytesEq w2 (aggrMkWord addr.d1.b0 addr.d1.b1 addr.d1.b2 addr.d1.b3) == 1 &&
+       u64BytesEq w3 (aggrMkWord addr.d1.b4 addr.d1.b5 addr.d1.b6 addr.d1.b7) == 1 &&
+       u64BytesEq w4 (aggrMkWord addr.d2.b0 addr.d2.b1 addr.d2.b2 addr.d2.b3) == 1 &&
+       u64BytesEq w5 (aggrMkWord addr.d2.b4 addr.d2.b5 addr.d2.b6 addr.d2.b7) == 1 &&
+       u64BytesEq w6 (aggrMkWord addr.d3.b0 addr.d3.b1 addr.d3.b2 addr.d3.b3) == 1 &&
+       u64BytesEq w7 (aggrMkWord addr.d3.b4 addr.d3.b5 addr.d3.b6 addr.d3.b7) == 1 then 1 else 0
   | _ => 0
 
 /-- Content address of a canonical `LinkedCircuitEntry` (`0xE8 0x0F`, `Aggregation::aggr_linked_entry_addr`). -/
@@ -1366,6 +1371,16 @@ theorem aggrReadU24LE_eq_readLeNatAux (s : ByteList) :
         by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> by_cases h2 : b2 < 256 <;>
           simp [h0, h1, h2]
 
+/-- The little-endian value of the low seven bytes of `x`, the seventh taken modulo 255.
+For bytes below 256 with `x.b6 < 255` this is the value of `x` when `x.b7 = 0`. Every operand
+is bounded, so the result (`< 255 * 2^48`) and `4311826560` plus it stay below `2^56`: no field
+reduction and no arbitrary-precision arithmetic, unlike `glValBytes`, whose `Goldilocks` result
+is only known to be below the field order. -/
+@[circuit_inline]
+def aggrTagN0U56 (x : U64Bytes) : Nat :=
+  x.b0 + 256 * x.b1 + 65536 * x.b2 + 16777216 * x.b3 + 4294967296 * x.b4 +
+    1099511627776 * x.b5 + 281474976710656 * (x.b6 % 255)
+
 /-- Read an Ixon `TagN0` unsigned integer (`Aggregation::aggr_read_tagn0`). -/
 @[circuit_noinline]
 def aggrReadTagN0 (s : ByteList) : ParseNat :=
@@ -1390,7 +1405,7 @@ def aggrReadTagN0 (s : ByteList) : ParseNat :=
   else if bv == 195 then
     let ru := readU64LE rb.rest
     if ru.ok == 0 || ru.val.b7 != 0 || ru.val.b6 ≥ 255 then bad
-    else { ok := 1, val := 4311826560 + glValBytes ru.val, rest := ru.rest }
+    else { ok := 1, val := 4311826560 + aggrTagN0U56 ru.val, rest := ru.rest }
   else bad
 
 @[circuit_noinline]
@@ -1486,7 +1501,7 @@ def aggrReadTagN4 (s : ByteList) : ParseTagN4Out :=
   else
     let ru := readU64LE rb.rest
     if ru.ok == 0 || ru.val.b7 != 0 || ru.val.b6 ≥ 255 then bad
-    else { ok := 1, flag := flag, val := 4311811080 + glValBytes ru.val, rest := ru.rest }
+    else { ok := 1, flag := flag, val := 4311811080 + aggrTagN0U56 ru.val, rest := ru.rest }
 
 /-- Structural-fuel skipper for `count` consecutive Ixon expressions (`Aggregation::aggr_skip_expr{,s_n}`). -/
 @[circuit_noinline]

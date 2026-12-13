@@ -155,4 +155,183 @@ theorem programKeyCheck_bounds {keyBytes sourceBytes : ByteArray}
       simp only [hk, hs] at hb
       exact ⟨key, sys, rfl, hs, hb⟩
 
+/-- **What the key check at a profile and preset establishes**: `programKeyCheck_spec` with
+`prof key` and `pre` in place of `Pinned.aiurProfile key` and `.binary`, and the per-key bounds. -/
+theorem programKeyCheckWith_spec {prof : Key → Profile} {pre : Preset}
+    {keyBytes sourceBytes : ByteArray}
+    (h' : programKeyCheckWith prof pre keyBytes sourceBytes = true) :
+    ∃ key, Wire.decodeKey keyBytes = some key ∧
+      ((Pinned.noFixedOk key = true ∧
+          (prof key).keyChecksPinnedNoFixed pre key false true = true) ∨
+        (Pinned.noFixedOk key = false ∧ ∃ sys src, Source.ofBytes sourceBytes = some src ∧
+          key.toPinnedSystem = some sys ∧
+          (prof key).keyChecksPinnedImported pre keyBytes
+            (fixedTrace sys src.fixedTables) false true = true)) := by
+  have h := ((Bool.and_eq_true _ _).mp h').1
+  unfold programKeyCheckCoreWith at h
+  cases hk : Wire.decodeKey keyBytes with
+  | none => simp [hk] at h
+  | some key =>
+    simp only [hk] at h
+    refine ⟨key, rfl, ?_⟩
+    by_cases hnf : Pinned.noFixedOk key = true
+    · simp only [hnf, ↓reduceIte] at h
+      exact Or.inl ⟨hnf, h⟩
+    · simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
+      right
+      refine ⟨by simpa using hnf, ?_⟩
+      cases hs : key.toPinnedSystem with
+      | none => simp [hs] at h
+      | some sys =>
+        cases hsrc : Source.ofBytes sourceBytes with
+        | none => simp [hs, hsrc] at h
+        | some src =>
+          simp only [hs, hsrc] at h
+          exact ⟨sys, src, rfl, rfl, h⟩
+
+/-- **What the key check of a compiled hop establishes**: the key decodes, its hop preset `pre`
+is `balanced` or `ultraZk`, and the key passes CertiFRI's bundled checker at `pre` under its
+runtime profile, on the fixed traces of the program's fixed tables: the `imported` hypothesis of
+`HopNativeBound.hop_imported_consumer_bound` and its corollaries, with `T` those traces. A key
+without fixed traces passes `keyChecksPinnedNoFixed` instead. -/
+theorem programKeyCheckHop_spec {keyBytes sourceBytes : ByteArray}
+    (h : programKeyCheckHop keyBytes sourceBytes = true) :
+    ∃ key pre, Wire.decodeKey keyBytes = some key ∧ hopPreset? key = some pre ∧
+      (pre = .balanced ∨ pre = .ultraZk) ∧
+      ((Pinned.noFixedOk key = true ∧
+          (PinnedVerifier.runtimeProfile key).keyChecksPinnedNoFixed pre key false true = true) ∨
+        (Pinned.noFixedOk key = false ∧ ∃ sys src, Source.ofBytes sourceBytes = some src ∧
+          key.toPinnedSystem = some sys ∧
+          (PinnedVerifier.runtimeProfile key).keyChecksPinnedImported pre keyBytes
+            (fixedTrace sys src.fixedTables) false true = true)) := by
+  unfold programKeyCheckHop at h
+  cases hk : Wire.decodeKey keyBytes with
+  | none => simp [hk] at h
+  | some key =>
+    simp only [hk] at h
+    cases hp : hopPreset? key with
+    | none => simp [hp] at h
+    | some pre =>
+      simp only [hp] at h
+      have hpre : pre = .balanced ∨ pre = .ultraZk := by
+        unfold hopPreset? at hp
+        split at hp <;> simp_all
+      obtain ⟨key', hk', hrest⟩ := programKeyCheckWith_spec h
+      have e : key' = key := Option.some.inj (hk'.symm.trans hk)
+      subst e
+      exact ⟨key', pre, rfl, hp, hpre, hrest⟩
+
+/-- **What the key check of a compiled hop on a given fixed trace establishes**: the key and the
+trace decode, the key's hop preset `pre` is `balanced` or `ultraZk`, and the key passes
+CertiFRI's bundled checker at `pre` under its runtime profile on that trace (the `imported`
+hypothesis of `HopNativeBound.hop_imported_consumer_bound`), or has no fixed trace and passes
+`keyChecksPinnedNoFixed`. -/
+theorem programKeyCheckHopTrace_spec {keyBytes traceBytes : ByteArray}
+    (h : programKeyCheckHopTrace keyBytes traceBytes = true) :
+    ∃ key pre T, Wire.decodeKey keyBytes = some key ∧ OuterCompact.fixedTraceOfBytes traceBytes = some T ∧
+      hopPreset? key = some pre ∧ (pre = .balanced ∨ pre = .ultraZk) ∧
+      ((Pinned.noFixedOk key = true ∧
+          (PinnedVerifier.runtimeProfile key).keyChecksPinnedNoFixed pre key false true = true) ∨
+        (Pinned.noFixedOk key = false ∧
+          (PinnedVerifier.runtimeProfile key).keyChecksPinnedImported pre keyBytes T false true =
+            true)) := by
+  unfold programKeyCheckHopTrace at h
+  cases hk : Wire.decodeKey keyBytes with
+  | none => simp [hk] at h
+  | some key =>
+    cases hT : OuterCompact.fixedTraceOfBytes traceBytes with
+    | none => simp [hk, hT] at h
+    | some T =>
+      simp only [hk, hT] at h
+      cases hp : hopPreset? key with
+      | none => simp [hp] at h
+      | some pre =>
+        simp only [hp, Bool.and_eq_true] at h
+        have hpre : pre = .balanced ∨ pre = .ultraZk := by
+          unfold hopPreset? at hp
+          split at hp <;> simp_all
+        refine ⟨key, pre, T, rfl, rfl, hp, hpre, ?_⟩
+        by_cases hnf : Pinned.noFixedOk key = true
+        · simp only [hnf, ↓reduceIte] at h
+          exact Or.inl ⟨hnf, h.1⟩
+        · simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
+          exact Or.inr ⟨by simpa using hnf, h.1⟩
+
+theorem oneShardRowsOk_spec {D : Type} {sys : System Goldilocks D} {B : BatchBounds} :
+    oneShardRowsOk sys B = true ↔
+      (KeyChecks.oneShardBounds sys B).rows ≤ B.rows ∧
+        (KeyChecks.oneShardBounds sys B).lookupRows ≤ B.lookupRows := by
+  simp [oneShardRowsOk]
+
+/-- **What the key check of a compiled hop on a given fixed trace, at a profile, establishes**:
+the key and the trace decode, the key has a pinned system `sys` and a hop preset `pre` (`balanced`
+or `ultraZk`), the key passes CertiFRI's bundled checker at `pre` under `prof key` on the trace
+(or has no fixed trace and passes `keyChecksPinnedNoFixed`), `sys` passes the tensor cap, and the
+row budgets of `prof key` cover one shard of `sys`. -/
+theorem programKeyCheckHopTraceWith_spec {prof : Key → Profile} {keyBytes traceBytes : ByteArray}
+    (h : programKeyCheckHopTraceWith prof keyBytes traceBytes = true) :
+    ∃ key pre T sys, Wire.decodeKey keyBytes = some key ∧
+      OuterCompact.fixedTraceOfBytes traceBytes = some T ∧ key.toPinnedSystem = some sys ∧
+      hopPreset? key = some pre ∧ (pre = .balanced ∨ pre = .ultraZk) ∧
+      ((Pinned.noFixedOk key = true ∧
+          (prof key).keyChecksPinnedNoFixed pre key false true = true) ∨
+        (Pinned.noFixedOk key = false ∧
+          (prof key).keyChecksPinnedImported pre keyBytes T false true = true)) ∧
+      KeyBounds.tensorKeyOk sys 3 = true ∧ oneShardRowsOk sys (prof key).bounds = true := by
+  unfold programKeyCheckHopTraceWith at h
+  cases hk : Wire.decodeKey keyBytes with
+  | none => simp [hk] at h
+  | some key =>
+    cases hT : OuterCompact.fixedTraceOfBytes traceBytes with
+    | none => simp [hk, hT] at h
+    | some T =>
+      simp only [hk, hT] at h
+      cases hp : hopPreset? key with
+      | none => simp [hp] at h
+      | some pre =>
+        cases hs : key.toPinnedSystem with
+        | none => simp [hp, hs] at h
+        | some sys =>
+          simp only [hp, hs, Bool.and_eq_true] at h
+          have hpre : pre = .balanced ∨ pre = .ultraZk := by
+            unfold hopPreset? at hp
+            split at hp <;> simp_all
+          refine ⟨key, pre, T, sys, rfl, rfl, hs, hp, hpre, ?_, h.1.2, h.2⟩
+          by_cases hnf : Pinned.noFixedOk key = true
+          · simp only [hnf, ↓reduceIte] at h
+            exact Or.inl ⟨hnf, h.1.1⟩
+          · simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
+            exact Or.inr ⟨by simpa using hnf, h.1.1⟩
+
+/-- **The system checks of an accepted hop key check**: the key's pinned system `sys` and the
+profile `prof key` pass `KeyChecks.pinnedSysOk` (without balance, with plain constraints) and
+`KeyChecks.pinnedGateOk`, in both the fixed-trace and the no-fixed-trace branch. -/
+theorem programKeyCheckHopTraceWith_sysOk {prof : Key → Profile} {keyBytes traceBytes : ByteArray}
+    (h : programKeyCheckHopTraceWith prof keyBytes traceBytes = true) :
+    ∃ key pre T sys, Wire.decodeKey keyBytes = some key ∧
+      OuterCompact.fixedTraceOfBytes traceBytes = some T ∧ key.toPinnedSystem = some sys ∧
+      hopPreset? key = some pre ∧ (pre = .balanced ∨ pre = .ultraZk) ∧
+      KeyChecks.pinnedSysOk (prof key) pre sys false true = true ∧
+      KeyChecks.pinnedGateOk (prof key) sys = true ∧
+      KeyBounds.tensorKeyOk sys 3 = true ∧ oneShardRowsOk sys (prof key).bounds = true := by
+  obtain ⟨key, pre, T, sys, hk, hT, hs, hp, hpre, hchk, htensor, hrows⟩ :=
+    programKeyCheckHopTraceWith_spec h
+  refine ⟨key, pre, T, sys, hk, hT, hs, hp, hpre, ?_, ?_, htensor, hrows⟩ <;>
+  · rcases hchk with ⟨-, hc⟩ | ⟨-, hc⟩
+    · simp only [Profile.keyChecksPinnedNoFixed, hs, Bool.and_eq_true] at hc
+      first | exact hc.1.2 | exact hc.2
+    · simp only [Profile.keyChecksPinnedImported, hk, hs, Bool.and_eq_true] at hc
+      first | exact hc.1.2 | exact hc.2
+
+theorem programKeyCheckHopOneShard_sysOk {keyBytes traceBytes : ByteArray}
+    (h : programKeyCheckHopOneShard keyBytes traceBytes = true) :
+    ∃ key pre T sys, Wire.decodeKey keyBytes = some key ∧
+      OuterCompact.fixedTraceOfBytes traceBytes = some T ∧ key.toPinnedSystem = some sys ∧
+      hopPreset? key = some pre ∧ (pre = .balanced ∨ pre = .ultraZk) ∧
+      KeyChecks.pinnedSysOk (hopOneShardProfile key) pre sys false true = true ∧
+      KeyChecks.pinnedGateOk (hopOneShardProfile key) sys = true ∧
+      KeyBounds.tensorKeyOk sys 3 = true ∧
+      oneShardRowsOk sys (hopOneShardProfile key).bounds = true :=
+  programKeyCheckHopTraceWith_sysOk h
+
 end Ix.Cert.MultiStark.FixedTables

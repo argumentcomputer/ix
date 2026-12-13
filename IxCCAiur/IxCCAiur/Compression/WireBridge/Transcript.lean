@@ -87,7 +87,7 @@ theorem w8_eq_encU64 {x : U64Bytes} {n : Nat}
     u8_ofNat_eq h5, u8_ofNat_eq h6, u8_ofNat_eq h7]
 
 theorem w8_u64BytesOfU32 {n : Nat} (hn : n < 2 ^ 32) : w8 (u64BytesOfU32 n) = encU64 n := by
-  apply w8_eq_encU64 <;> simp only [u64BytesOfU32] <;> omega
+  apply w8_eq_encU64 <;> simp only [u64BytesOfU32, StarkWire.byteOf_eq] <;> omega
 
 /-- The limb `readU16Limb` builds for a value below `2 ^ 16`. -/
 def limb16 (v : Nat) : U64Bytes :=
@@ -101,7 +101,7 @@ theorem w8_of_byteW {x : U64Bytes} (hx : ByteW x) : w8 x = encU64 (u64Val x) := 
   apply w8_eq_encU64 <;> simp only [u64Val] <;> omega
 
 theorem w8_u64BytesOfNat (n : Nat) : w8 (u64BytesOfNat n) = encU64 n := by
-  apply w8_eq_encU64 <;> simp only [u64BytesOfNat] <;> omega
+  apply w8_eq_encU64 <;> simp only [u64BytesOfNat, StarkWire.byteOf_eq] <;> omega
 
 theorem w8_of_valid {x : U64Bytes} (hx : ValidU64Bytes x) : w8 x = encU64 (u64BytesToNat x) := by
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hx
@@ -191,7 +191,7 @@ theorem w8_u64BytesOfPair (lo hi : UInt32) :
   have hlo := lo.toNat_lt
   have hhi := hi.toNat_lt
   rw [word32Bytes_eq, word32Bytes_eq]
-  simp only [w8, u64BytesOfPair, u64BytesOfU32, List.cons_append, List.nil_append,
+  simp only [w8, u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq, List.cons_append, List.nil_append,
     List.cons.injEq, and_true]
   refine ⟨u8_ofNat_eq ?_, u8_ofNat_eq ?_, u8_ofNat_eq ?_, u8_ofNat_eq ?_,
     u8_ofNat_eq ?_, u8_ofNat_eq ?_, u8_ofNat_eq ?_, u8_ofNat_eq ?_⟩ <;> omega
@@ -289,7 +289,7 @@ theorem valid_byteWord (n : Nat) : ValidU64Bytes (byteWord n) := by
 theorem valid_digest (d : Digest) :
     ValidU64Bytes (digestBytesOf d).d0 ∧ ValidU64Bytes (digestBytesOf d).d1 ∧
       ValidU64Bytes (digestBytesOf d).d2 ∧ ValidU64Bytes (digestBytesOf d).d3 := by
-  simp only [ValidU64Bytes, digestBytesOf, u64BytesOfPair, u64BytesOfU32]
+  simp only [ValidU64Bytes, digestBytesOf, u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq]
   omega
 
 theorem digest_w8 (d : Digest) (rest : List UInt8) :

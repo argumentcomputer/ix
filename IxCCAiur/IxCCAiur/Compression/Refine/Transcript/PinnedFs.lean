@@ -340,7 +340,7 @@ theorem shard_fiat_shamir_refinesF {fuel : Nat} {input : ByteList} {shard : Nat}
   obtain ⟨rfl, rfl⟩ := gl_to_bytes_refines egb.erase
   have hc : Canon shard := by show _ < 18446744069414584321; omega
   rw [val_natCast_canon hc, u64BytesOfNat_u32 hshard] at esb
-  have hw : U64Ok (u64BytesOfU32 shard) := by simp only [U64Ok, u64BytesOfU32]; omega
+  have hw : U64Ok (u64BytesOfU32 shard) := by simp only [U64Ok, u64BytesOfU32, StarkWire.byteOf_eq]; omega
   obtain ⟨x1, r1⟩ := snoc_b8_refines hw hi esb
   obtain ⟨x2, r2⟩ := snoc_cap_refines (repDigestList_mono x1 hs2) r1 esc
   subst hmg

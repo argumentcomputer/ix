@@ -1038,6 +1038,34 @@ def blake3CompressFieldStructBody (sCv sM : FieldWordsStructSpec)
     letE "_b3_hib" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_hi"]]) <|
       wrapFieldDigest32Result dOut outIsObjs rawCall
 
+/-- Lowered body of a 6-argument `blake3.compress` whose chaining value and result are
+`UInt32::U32` structs while the message block and the four scalars are `.field` (or boxed
+`Obj`), the shape `--field-lower` gives a `UInt32` record used only as compression input. -/
+def blake3CompressMixedBody (sCv : U32StructSpec) (sM : FieldWordsStructSpec)
+    (sOut : U32StructSpec) (cv m ctrLo ctrHi blockLen flags : String)
+    (loIsObj hiIsObj lenIsObj flIsObj : Bool) : Expr :=
+  let cvArr : Expr :=
+    .array ((List.range 8).map fun i => vE ("_b3_c" ++ String.ofList (Lower.natDigits i)))
+  let mArr : Expr := .array ((List.range 16).map fun i =>
+    callE "UInt32::from_field" [vE ("_b3_m" ++ String.ofList (Lower.natDigits i))])
+  let ctrArr : Expr :=
+    .array (([0, 1, 2, 3].map fun i => .index (vE "_b3_lob") i) ++
+            ([0, 1, 2, 3].map fun i => .index (vE "_b3_hib") i))
+  let rawCall : Expr :=
+    callE "Blake3::compress" [cvArr, mArr, ctrArr, vE "_b3_len", vE "_b3_fl"]
+  let scPat (isObj : Bool) (nm : String) : Pat :=
+    if isObj then Lower.pN (.bind nm) else .bind nm
+  let pat : Pat := .tuple
+    [ u32StructPat sCv "_b3_c" 8
+    , fieldWordsStructPat sM "_b3_m" 16
+    , scPat loIsObj "_b3_lo", scPat hiIsObj "_b3_hi",
+      scPat lenIsObj "_b3_len", scPat flIsObj "_b3_fl" ]
+  let rhs : Expr := .tuple [vE cv, vE m, vE ctrLo, vE ctrHi, vE blockLen, vE flags]
+  .letValue pat rhs <|
+    letE "_b3_lob" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_lo"]]) <|
+    letE "_b3_hib" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_hi"]]) <|
+      wrapDigest32Result sOut rawCall
+
 /-- Exact 32 little-endian bytes of the Protocol `v6` BLAKE3 `derive_key_context` chaining value
 for `"multi-stark/v6/merkle/compress"` (`0xCC4D7633`, `0xF8492FEC`, `0x5704B1FD`, `0x2D69A6B5`,
 `0xA871EBB5`, `0x6439610D`, `0x89E86BE6`, `0x02E22A34`). -/
@@ -1198,7 +1226,14 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
             cv m ctrLo ctrHi blockLen flags
             (tLo == Lower.objTy) (tHi == Lower.objTy)
             (tLen == Lower.objTy) (tFl == Lower.objTy))
-        | _, _, _ => none
+        | _, _, _ =>
+          match findU32StructSpec enums 8 cvTy, findFieldWordsStructSpec enums 16 mTy,
+                findU32StructSpec enums 8 resultTy with
+          | some sCv, some sM, some sOut =>
+            some (blake3CompressMixedBody sCv sM sOut cv m ctrLo ctrHi blockLen flags
+              (tLo == Lower.objTy) (tHi == Lower.objTy)
+              (tLen == Lower.objTy) (tFl == Lower.objTy))
+          | _, _, _ => none
       else none
     | .mmcsCompress, [(a, aTy), (b, bTy)] =>
       match findDigestBytesStructSpec enums aTy, findDigestBytesStructSpec enums bTy,
@@ -2839,8 +2874,12 @@ def validateCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
           | some fnDef =>
             if !fnDef.typeParams.isEmpty ||
                 (compressionOpBody op fnDef.params fnDef.result enums objBL).isNone then
+              let named := (fnDef.result :: fnDef.params.map Prod.snd).filterMap fun
+                | .named n [] => enums.find? (·.name == n)
+                | _ => none
               throw s!"compression intrinsic '{intrName}' on {nm} failed signature match: \
-                params={reprStr fnDef.params}, result={reprStr fnDef.result}"
+                params={reprStr fnDef.params}, result={reprStr fnDef.result}, \
+                types={reprStr named}"
 
 /-! ## Section 4: Plainness Preservation Theorems (`Lower.isPlainExpr = true`, Zero `sorry`) -/
 
@@ -3278,6 +3317,17 @@ private theorem isPlainExpr_blake3CompressFieldStructBody (sCv sM : FieldWordsSt
   exact isPlainExpr_wrapFieldDigest32Result dOut outIsObjs (by
     simp [isPlainExpr, isPlainList, List.range_succ])
 
+private theorem isPlainExpr_blake3CompressMixedBody (sCv : U32StructSpec)
+    (sM : FieldWordsStructSpec) (sOut : U32StructSpec)
+    (cv m ctrLo ctrHi blockLen flags : String)
+    (loIsObj hiIsObj lenIsObj flIsObj : Bool) :
+    isPlainExpr (blake3CompressMixedBody sCv sM sOut cv m ctrLo ctrHi blockLen flags
+      loIsObj hiIsObj lenIsObj flIsObj) = true := by
+  unfold blake3CompressMixedBody
+  simp only [isPlainExpr, isPlainList, vE, letE, callE, Bool.and_true, Bool.true_and]
+  exact isPlainExpr_wrapDigest32Result sOut (by
+    simp [isPlainExpr, isPlainList, List.range_succ])
+
 private theorem isPlainExpr_wrapDigestBytesResult (s : DigestBytesStructSpec) (fsVar : String) :
     isPlainExpr (wrapDigestBytesResult s fsVar) = true := by
   have hInner : ∀ w : Nat, ∀ js : List Nat,
@@ -3475,7 +3525,10 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
         · split at h
           · injection h with h; subst h
             exact isPlainExpr_blake3CompressFieldStructBody _ _ _ _ _ _ _ _ _ _ _ _ _ _
-          · cases h
+          · split at h
+            · injection h with h; subst h
+              exact isPlainExpr_blake3CompressMixedBody _ _ _ _ _ _ _ _ _ _ _ _ _
+            · cases h
         · cases h
     | mmcsCompress =>
       simp only [compressionOpBody] at h
@@ -5529,7 +5582,7 @@ def checkCompressionWorld {F : Type} [Field F] [DecidableEq F]
 pure `ByteList` (`D5`) directly to `Bytes::Stream` (zero `_ixvm_*` copy adapters), elaborates
 cleanly through `Aiur.Modules.prepare`, and passes both `World.checkFunctions` and
 `WitnessIO.checkIxvmIOFunctions`. -/
-def smokeCheckZeroCopyByteList : String :=
+def smokeCheckZeroCopyByteList (_ : Unit) : String :=
   let d5Ty : Lower.Ty := .named "D5" []
   let p8Ty : Lower.Ty := .named "ParseU8" []
   let dwTy : Lower.Ty := .named "DW" []
@@ -5618,7 +5671,7 @@ def smokeCheckZeroCopyByteList : String :=
       else if !WitnessIO.checkIxvmIOFunctions s then "fail: checkIxvmIOFunctions"
       else "ok"
 
-#guard smokeCheckZeroCopyByteList == "ok"
+#guard smokeCheckZeroCopyByteList () == "ok"
 
 /-! ### Soundness Regression & Negative-Control `#guard` Checks (`S5-06`, `S5-14`) -/
 
@@ -5678,7 +5731,7 @@ private def testHintDesc : WitnessIO.DataByteListDesc :=
 `Blake3::iv` + `Blake3::compress`), and `ByteList → Digest32` (`blake3.hash` via `Blake3::hash`),
 elaborating cleanly through `Aiur.Modules.prepare` and passing `World.checkFunctions`,
 `Blake3Spec.checkBlake3World`, and `WitnessIO.checkIxvmIOFunctions`. -/
-def smokeCheckStarkWireIntrinsics : String :=
+def smokeCheckStarkWireIntrinsics (_ : Unit) : String :=
   let extTy : Lower.Ty := .named "ExtGl" []
   let u64bTy : Lower.Ty := .named "U64Bytes" []
   let digbTy : Lower.Ty := .named "DigestBytes" []
@@ -5819,7 +5872,7 @@ def smokeCheckStarkWireIntrinsics : String :=
       else if !WitnessIO.checkIxvmIOFunctions s then "fail: checkIxvmIOFunctions"
       else "ok"
 
-#guard smokeCheckStarkWireIntrinsics == "ok"
+#guard smokeCheckStarkWireIntrinsics () == "ok"
 
 end IxCC.AiurBackend.CompressionIntrinsics
 

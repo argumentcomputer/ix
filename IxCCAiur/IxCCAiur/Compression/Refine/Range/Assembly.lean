@@ -58,8 +58,9 @@ theorem packDigest_inj {x y : Digest32} (h : packDigest x = packDigest y) : x = 
 
 theorem u64OfTwoU32_inj {a b c d : UInt32} (h : u64OfTwoU32 a b = u64OfTwoU32 c d) :
     a = c ∧ b = d := by
-  simp only [u64OfTwoU32, U64Bytes.mk.injEq] at h
+  simp only [u64OfTwoU32, StarkWire.byteOf_eq, U64Bytes.mk.injEq] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
+  have := a.toNat_lt; have := b.toNat_lt; have := c.toNat_lt; have := d.toNat_lt
   exact ⟨UInt32.toNat_inj.mp (by omega), UInt32.toNat_inj.mp (by omega)⟩
 
 theorem digest32ToDigestBytes_inj {x y : Digest32}

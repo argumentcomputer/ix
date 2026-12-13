@@ -1205,9 +1205,9 @@ connects `compressionOpBody (.blake3 .compress)` directly to `Blake3.Pure.compre
 5-argument `Blake3::compress` for arbitrary custom chaining values, 64-bit counters,
 block lengths, and domain/block flags. -/
 private theorem findFieldWordsStructSpec_eq_none_of_findU32StructSpec
-    {enums : List Aiur.Generic.EnumDecl} {ty : Lower.Ty} {s : U32StructSpec}
-    (h : findU32StructSpec enums 8 ty = some s) :
-    findFieldWordsStructSpec enums 8 ty = none := by
+    {enums : List Aiur.Generic.EnumDecl} {ty : Lower.Ty} {s : U32StructSpec} {n : Nat}
+    (h : findU32StructSpec enums (n + 1) ty = some s) :
+    findFieldWordsStructSpec enums (n + 1) ty = none := by
   unfold findU32StructSpec at h
   unfold findFieldWordsStructSpec
   cases ty with
@@ -1272,7 +1272,7 @@ theorem evalExpr_compressionOpBody_blake3_compress_sound
     exact evalExpr_blake3CompressStructBody_sound hc lib hnd hCv hM ev
   · split at hbody
     · rw [findFieldWordsStructSpec_eq_none_of_findU32StructSpec hCvSpec] at hbody
-      cases hbody
+      simp [findFieldWordsStructSpec_eq_none_of_findU32StructSpec hMSpec] at hbody
     · cases hbody
 
 end Blake3CompressStructSoundness
@@ -1385,7 +1385,7 @@ theorem u64BytesOfNat_packBytes8 {b0 b1 b2 b3 b4 b5 b6 b7 : Nat}
       b0 + 256 * (b1 + 256 * (b2 + 256 * (b3 + 256 * (b4 + 256 * (b5 + 256 * (b6 + 256 * b7)))))) := by
     unfold packBytes8; ring
   rw [hHorner]
-  simp only [StarkWire.u64BytesOfNat,
+  simp only [StarkWire.u64BytesOfNat, StarkWire.byteOf_eq,
     mod_256_add_mul h0, div_256_add_mul h0,
     mod_256_add_mul h1, div_256_add_mul h1,
     mod_256_add_mul h2, div_256_add_mul h2,
@@ -1944,7 +1944,7 @@ theorem goldilocksBytesContracts_goldilocks {s : Generic.Source GLF}
 
 /-- Compile-time verification that the real `Aiur.Library.Field.Goldilocks` library satisfies
 `checkGoldilocksNativeBytesWorld`. -/
-def smokeCheckNativeGlToBytesWorld : String :=
+def smokeCheckNativeGlToBytesWorld (_ : Unit) : String :=
   let progMod : Aiur.Modules.Program Nat :=
     { modules := [{ name := "Prog", body := .definitions { program :=
         { functions := [{ name := "f0", params := [("x", .field)], result := .field,
@@ -1971,7 +1971,7 @@ def smokeCheckNativeGlToBytesWorld : String :=
     else if !checkGoldilocksNativeBytesWorld s then "fail: overall"
     else "ok"
 
-#guard smokeCheckNativeGlToBytesWorld == "ok"
+#guard smokeCheckNativeGlToBytesWorld () == "ok"
 
 /-- Soundness of `GoldilocksBytesContracts` from `GoldilocksEmulatedWorld` over any `ZMod p`
 satisfying `EmulatedGLBounds p` (`BN254 Fr`, `BLS12-381 Fr`). -/

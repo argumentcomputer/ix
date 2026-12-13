@@ -14,6 +14,8 @@ import IxCCAiur.ContainerPrimLink
 import IxCCAiur.RecursiveFirPublic
 import IxCCAiur.RecursiveFirFront
 import IxCCAiur.AggrEnvelopeFirInput
+import IxCCAiur.AggrEnvelopeFirPublic
+import IxCCAiur.AggrEnvelopeOrd
 import IxCCAiur.ConstFoldProof
 import IxCCAiur.DeadJpEraseProof
 import IxCCAiur.BigNatGlAddProof
@@ -997,5 +999,319 @@ theorem CertifiedAggregationLinked.source_sound_of_noFuelErase {front : Driver.F
 /-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedAggregationLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedAggregationLinked.source_sound_of_noFuelErase
+
+
+/-! ## Section 5: Entry-independent certified bundle over a public entry ABI
+
+`CertifiedRecursiveLinked` and `CertifiedAggregationLinked` differ only in how the
+witness-facing public entry is checked and decoded. `EntryAbi` abstracts that part, and
+`CertifiedEntryLinked abi` carries the shared pass chain, so one bundle and one pair of
+soundness theorems serve every structured entry (the recursive verifier under any public
+alias name, the aggregation envelope, ...). -/
+
+/-- A witness-facing public entry ABI over structured FIR export `i`.
+
+* `check`: the decidable entry checks (witness wrapper, public alias `entry`, adapters,
+  selected FIR layouts) on the linked program.
+* `Obs world P cert program root a b h mid vals`: what an accepted call `entry [a, b]` in
+  source world `world` from heap `h` determines about the FIR argument values `vals` of
+  `root` in the internal program `P`, with `mid` the heap at which the root is called. The
+  world lets `Obs` tie `vals` to source evaluations made by the entry, such as a witness
+  slot read.
+* `sound`: an accepted public call of a checked entry reaches the root with arguments
+  related to `vals` by `BTVRs`, and `Obs` holds.
+* `srcCheck` / `srcAligned`: a decidable check, with ABI-specific witness data `SrcWit`,
+  that every observed `vals` is the structured image of source arguments. -/
+structure EntryAbi where
+  entry : String
+  arity : Nat
+  check : Program → ShapeCert → BigNatPlan → Nat → Generic.Program Nat → Generic.Source F →
+    CompressionIntrinsics.AliasSpec → Bool
+  Obs : World F → Program → ShapeCert → Generic.Program Nat → FunId → SourceValue F →
+    SourceValue F → Heap F → Heap F → List Fir.Val → Prop
+  sound : ∀ {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {i : Nat}
+    {program : Generic.Program Nat} {s : Generic.Source F} {spec : CompressionIntrinsics.AliasSpec}
+    {a b : SourceValue F} {h h' : Heap F},
+    check P cert plan i program s spec = true →
+    KernelPrimSpec.checkKernelPrimWorld s = true → Blake3Spec.checkBlake3World s = true →
+    WitnessIO.checkIxvmIOFunctions s = true →
+    EvalFn s.world entry [a, b] h (.tuple []) h' →
+    ∃ (root : FunId) (fd : Fun) (vals : List Fir.Val) (args : List (SourceValue F)) (mid : Heap F),
+      P.exports[i]? = some root ∧
+      (StructuredEntry.functionsOnly P).fun? root = some fd ∧
+      root < (StructuredEntry.functionsOnly P).size ∧
+      (retBigRep cert plan (bigFast (StructuredEntry.functionsOnly P) cert) root).isFieldNat = true ∧
+      Obs s.world (StructuredEntry.functionsOnly P) cert program root a b h mid vals ∧
+      BTVRs (StructuredEntry.functionsOnly P) cert plan (bigFast (StructuredEntry.functionsOnly P) cert)
+        mid (paramBigReps cert plan (bigFast (StructuredEntry.functionsOnly P) cert) root fd) vals args ∧
+      ValsOk cert dummyEnc (cert.fn root).params vals ∧
+      EvalFn s.world (qualified (funName root)) args mid (.field 1) h' ∧
+      RootValOk.RootArgsOk program root mid args
+  obsLength : ∀ {world : World F} {P : Program} {cert : ShapeCert} {program : Generic.Program Nat}
+    {root : FunId} {a b : SourceValue F} {h mid : Heap F} {vals : List Fir.Val},
+    Obs world P cert program root a b h mid vals → vals.length = arity
+  SrcWit : Type
+  srcCheck : Recheck.FrontFir → Program → ShapeCert → Generic.Program Nat → FunId → SrcWit → Bool
+  srcAligned : ∀ {world : World F} {front : Recheck.FrontFir} {P : Program} {cert : ShapeCert}
+    {program : Generic.Program Nat} {root : FunId} {w : SrcWit} {a b : SourceValue F}
+    {h mid : Heap F} {vals : List Fir.Val},
+    srcCheck front P cert program root w = true → Obs world P cert program root a b h mid vals →
+    ∃ srcArgs, Recheck.StructuredArgs front srcArgs vals
+
+/-- Backward lift of an accepted root call across the post-BigNat passes, for root arguments
+`args` that the BigNat typed representations relate to FIR values `vals` (as `EntryAbi.sound`
+supplies them): a call of `Prog::f<root>` returning `1` in `wFinal` returns `1` in `wBig`. The
+typing premises, and `RootArgsOk` of the arguments at the root's parameter types in the
+lowered `program`, let passes whose backward simulation needs typed arguments (`InlineFuse`)
+take part. -/
+def RootLift (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (program : Generic.Program Nat) (wFinal wBig : World F) (root : FunId) : Prop :=
+  ∀ (fd : Fun) (vals : List Fir.Val) (args : List (SourceValue F)) (mid h' : Heap F),
+    P.fun? root = some fd →
+    BTVRs P cert plan (bigFast P cert) mid (paramBigReps cert plan (bigFast P cert) root fd)
+      vals args →
+    ValsOk cert dummyEnc (cert.fn root).params vals →
+    RootValOk.RootArgsOk program root mid args →
+    EvalFn wFinal (qualified (funName root)) args mid (.field 1) h' →
+    ∃ hBig', EvalFn wBig (qualified (funName root)) args mid (.field 1) hBig'
+
+/-- An untyped `PostBigNatChain` for every argument list gives a `RootLift`. -/
+theorem RootLift.ofChain {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {program : Generic.Program Nat} {wFinal wBig : World F} {root : FunId}
+    (chain : ∀ (args : List (SourceValue F)) (mid : Heap F),
+      PostBigNatChain wFinal wBig root args mid (.field 1)) :
+    RootLift P cert plan program wFinal wBig root :=
+  fun _ _ args mid _ _ _ _ _ ev => (chain args mid).backward ev
+
+/-- **Certified whole-entry bundle over a public entry ABI**: the pass chain of
+`CertifiedRecursiveLinked` (`Recheck.runFir` → `FirChain` → `DeadJpStep` → `ConstFoldStep` →
+`BigNatLower` with bound chips → `PostBigNatChain`) with the entry-specific part delegated to
+`abi`. -/
+structure CertifiedEntryLinked (abi : EntryAbi) (front : Driver.Front) (i : Nat) where
+  levels : Recheck.FrontFir
+  rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok levels
+  address : Ixon.Address
+  sourceId : Src.CId
+  sourceRoot : levels.src.roots[i]? = some (address, sourceId)
+  root : FunId
+  exported : levels.fir.exports[i]? = some root
+  P1 : Program
+  P2 : Program
+  P3 : Program
+  PBase : Program
+  PDeadJp : Program
+  P4 : Program
+  fplan : FuelErase.FuelPlan
+  minFuel : Nat
+  firMinFuel : Nat
+  isDead : Key.CtorKey → Nat → Bool
+  origOf : Array FunId
+  firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
+  deadJpStep : DeadJpStep PBase PDeadJp
+  retained : fplan.get? root = none
+  exportedP4 : P4.exports[i]? = some root
+  shape : ShapeCert
+  sched : CircuitSchedule
+  lpBig : LoweredProgram
+  linked : Driver.TypedLinked
+  firWorkEq : linked.firWork = P4
+  opts : CertifiedBuildOptions
+  constFoldStep : ConstFoldProof.ConstFoldStep PDeadJp P4 shape opts.constFold
+  hFuelSlack : minFuel + ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
+  gate : checkCertifiedLinked linked opts (StructuredEntry.functionsOnly P4) shape = true
+  spec : CompressionIntrinsics.AliasSpec
+  entryOk : abi.check P4 shape linked.bigNatPlan i linked.lowered.program
+    linked.prepared.environment.source spec = true
+  srcWit : abi.SrcWit
+  sourceOk : abi.srcCheck levels (StructuredEntry.functionsOnly P4) shape linked.lowered.program
+    root srcWit = true
+  wBig : World F
+  bindings : List (FunId × String)
+  bindSlope : Nat
+  bindSlack : Nat
+  bigWorld : BigLoweredWorld (StructuredEntry.functionsOnly P4) shape sched lpBig linked.bigNatPlan
+    wBig (bindings.map Prod.fst)
+  boundSound : ∀ g chip, (g, chip) ∈ bindings →
+    BigBoundSoundRelative (StructuredEntry.functionsOnly P4) shape linked.bigNatPlan wBig g chip
+      bindSlope bindSlack
+  postPasses : RootLift (StructuredEntry.functionsOnly P4) shape linked.bigNatPlan
+    linked.lowered.program linked.prepared.environment.source.world wBig root
+
+/-- **Whole-entry FIR soundness over an entry ABI**: an accepted call of the public alias
+`abi.entry` determines FIR arguments `vals` (as `abi.Obs` describes) on which the lowered
+FIR `P4` returns `1`. -/
+theorem CertifiedEntryLinked.fir_sound {abi : EntryAbi} {front : Driver.Front} {i : Nat}
+    (c : CertifiedEntryLinked abi front i)
+    {a b : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn c.linked.prepared.environment.source.world abi.entry [a, b] h (.tuple []) h') :
+    ∃ (vals : List Fir.Val) (mid : Heap F) (steps : Nat),
+      abi.Obs c.linked.prepared.environment.source.world (StructuredEntry.functionsOnly c.P4)
+        c.shape c.linked.lowered.program c.root
+        a b h mid vals ∧
+      ValsOk c.shape dummyEnc (c.shape.fn c.root).params vals ∧
+      Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root vals = .ok (.lit (.nat 1)) := by
+  obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
+  obtain ⟨root', fd, vals, args, mid, hexp, hfun, hsize, hret, obs, reps, valsOk, call, rok⟩ :=
+    abi.sound c.entryOk hkern hbl hio ev
+  rw [c.exportedP4] at hexp
+  cases hexp
+  obtain ⟨_, callBig⟩ := c.postPasses fd vals args mid h' hfun reps valsOk rok call
+  obtain ⟨steps, hrun⟩ := big_bound_run_one c.bigWorld hne hcore c.boundSound
+    hfun hsize hret reps valsOk callBig
+  exact ⟨vals, mid, steps, obs, valsOk, hrun⟩
+
+/-- **Whole-entry Source soundness over an entry ABI (zero-fuel-erase path)**: an accepted
+call of `abi.entry` gives source arguments, structurally aligned with the observed FIR
+arguments, on which the source root returns observation `1` or gets stuck. -/
+theorem CertifiedEntryLinked.source_sound_of_noFuelErase {abi : EntryAbi} {front : Driver.Front}
+    {i : Nat} (c : CertifiedEntryLinked abi front i)
+    (hNoFuel : c.P1 = c.levels.fir)
+    (covered : c.levels.CoveredFO front.cfg front.cert i abi.arity)
+    {a b : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn c.linked.prepared.environment.source.world abi.entry [a, b] h (.tuple []) h') :
+    ∃ (vals : List Fir.Val) (mid : Heap F) (srcArgs : List Src.Value),
+      abi.Obs c.linked.prepared.environment.source.world (StructuredEntry.functionsOnly c.P4)
+        c.shape c.linked.lowered.program c.root
+        a b h mid vals ∧
+      Recheck.StructuredArgs c.levels srcArgs vals ∧
+      ((∃ k' v, Src.run c.levels.src k' c.sourceId srcArgs = .ok v ∧
+          c.levels.srcObs v = some (.nat 1)) ∨
+        ∃ k', Src.run c.levels.src k' c.sourceId srcArgs = .stuck) := by
+  obtain ⟨vals, mid, steps, obs, valsOk, hrun⟩ := c.fir_sound ev
+  obtain ⟨srcArgs, aligned⟩ := abi.srcAligned c.sourceOk obs
+  refine ⟨vals, mid, srcArgs, obs, aligned, ?_⟩
+  have hrunJp := c.constFoldStep.run_backward valsOk hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
+  have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase
+      c.fplan (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
+    ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
+  have r0 := FirPassCompose.evalCall_firChain_lit hchainAny (Nat.le_refl _) c.retained
+    (List.mem_of_getElem? c.exported) hrunBase
+  have hcov : c.levels.CoveredFO front.cfg front.cert i vals.length := by
+    rw [abi.obsLength obs]; exact covered
+  exact Recheck.front_fir_structured_backward c.rechecked c.sourceRoot c.exported
+    aligned hcov r0
+
+/-! ### The recursive-verifier ABI at any public alias name -/
+
+/-- What an accepted recursive-entry call determines: the selected layouts, the decoded
+public digests `ns`, `nc` and byte streams `k`, `cl`, `p` (each shorter than `2^32`), and
+`vals` their FIR encoding. -/
+def recursiveObs (_world : World F) (P : Program) (cert : ShapeCert) (program : Generic.Program Nat)
+    (root : FunId)
+    (sys claim : SourceValue F) (h mid : Heap F) (vals : List Fir.Val) : Prop :=
+  ∃ (d : RecursiveEntry.Layout) (slot : CtorSlot) (b : BytesLayout) (ns nc : List Nat)
+    (k cl p : List UInt8),
+    RecursiveEntry.layout program root = .ok d ∧
+    RecursiveFirInput.resolveLayouts P cert root d = some (slot, b) ∧
+    Heap.Extends h mid ∧ k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
+    PublicWords sys ns ∧ PublicWords claim nc ∧
+    vals = RecursiveFirInput.encodeArgs P slot b ns nc k cl p
+
+/-- Source alignment check of the recursive entry: the selected layouts match the source
+constructors `ctors`. -/
+def recursiveSrcCheck (front : Recheck.FrontFir) (P : Program) (cert : ShapeCert)
+    (program : Generic.Program Nat) (root : FunId) (ctors : SourceCtors) : Bool :=
+  match RecursiveEntry.layout program root with
+  | .error _ => false
+  | .ok d =>
+    match RecursiveFirInput.resolveLayouts P cert root d with
+    | none => false
+    | some (slot, b) => sourceLayoutOk front P slot b ctors
+
+/-- The recursive-verifier ABI (`RecursiveFirInput.publicEntryOk`) with public alias `entry`
+(`MultiStark::verify_multi_stark_proof`, `CompressWrap::verify_root`,
+`FixedHop::verify_root`, ...). -/
+def recursiveAbi (entry : String) : EntryAbi where
+  entry := entry
+  arity := 5
+  check P cert plan i program s spec :=
+    RecursiveFirInput.publicEntryOk P cert plan i program s spec entry
+  Obs := recursiveObs
+  sound := by
+    intro P cert plan i program s spec a b h h' checked kernel blake io ev
+    obtain ⟨root, fd, d, slot, bl, ns, nc, k, cl, p, args, mid, hexp, hfun, hsize, hret, hlay, hres,
+      ext, hk, hc, hp, pubS, pubC, reps, vals, call, rok⟩ :=
+      RecursiveFirInput.publicEntryOk_goldilocks_ord checked kernel blake io ev
+    exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
+      ⟨d, slot, bl, ns, nc, k, cl, p, hlay, hres, ext, hk, hc, hp, pubS, pubC, rfl⟩, reps, vals, call,
+      rok⟩
+  obsLength := by
+    rintro world P cert program root a b h mid vals ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    rfl
+  SrcWit := SourceCtors
+  srcCheck := recursiveSrcCheck
+  srcAligned := by
+    rintro world front P cert program root w a b h mid vals ok
+      ⟨d, slot, bl, ns, nc, k, cl, p, hlay, hres, _, _, _, _, pubS, pubC, rfl⟩
+    simp only [recursiveSrcCheck, hlay, hres] at ok
+    exact ⟨_, recStructuredArgs_of_sourceLayoutOk ok
+      (publicWords_length pubS) (publicWords_length pubC) k cl p⟩
+
+/-! ### The aggregation envelope ABI -/
+
+/-- What an accepted aggregation-envelope call determines: the selected layouts, the decoded
+public digests `ns` (allowed identity) and `nc` (output claim), the private witness stream
+`bs` decoded from the value `raw` that `readSlot (0, 0)` returns in `world` into `readHeap`,
+and `vals` their FIR encoding. -/
+def aggrEnvelopeObs (world : World F) (P : Program) (cert : ShapeCert)
+    (program : Generic.Program Nat) (root : FunId)
+    (allowed claim : SourceValue F) (h mid : Heap F) (vals : List Fir.Val) : Prop :=
+  ∃ (d : AggrStreamABI.Layout) (slot : CtorSlot) (b : BytesLayout) (ns nc : List Nat)
+    (bs : List UInt8) (raw : SourceValue F) (readHeap : Heap F),
+    AggrStreamABI.layoutFor program root AggrStreamABI.Entry.envelope.slots.length = .ok d ∧
+    RecursiveFirInput.resolveLayouts P cert root d.core = some (slot, b) ∧
+    EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 0, .field 0] h raw readHeap ∧
+    Heap.Extends h readHeap ∧ WitnessIO.ByteStreamRel readHeap bs raw ∧
+    Heap.Extends readHeap mid ∧
+    PublicWords allowed ns ∧ PublicWords claim nc ∧
+    vals = AggrStreamABI.encodeEnvelopeArgs P slot b ns nc bs
+
+/-- Source alignment check of the aggregation envelope: the selected layouts match the
+source constructors `ctors`. -/
+def aggrEnvelopeSrcCheck (front : Recheck.FrontFir) (P : Program) (cert : ShapeCert)
+    (program : Generic.Program Nat) (root : FunId) (ctors : SourceCtors) : Bool :=
+  match AggrStreamABI.layoutFor program root AggrStreamABI.Entry.envelope.slots.length with
+  | .error _ => false
+  | .ok d =>
+    match RecursiveFirInput.resolveLayouts P cert root d.core with
+    | none => false
+    | some (slot, b) => sourceLayoutOk front P slot b ctors
+
+/-- The aggregation envelope ABI (`AggrEnvelopeFirPublic.publicEntryOk`): public alias
+`MultiStark::ix_aggr` over `(allowedDigest, outClaimDigest)`, with the private v1 envelope read
+from witness slot `(0, 0)`. -/
+def aggrEnvelopeAbi : EntryAbi where
+  entry := AggrStreamABI.Entry.envelope.publicName
+  arity := 3
+  check P cert plan i program s spec :=
+    AggrEnvelopeFirPublic.publicEntryOk P cert plan i program s spec
+  Obs := aggrEnvelopeObs
+  sound := by
+    intro P cert plan i program s spec a b h h' checked kernel blake io ev
+    obtain ⟨root, fd, d, slot, bl, ns, nc, bs, raw, args, readHeap, mid, hexp, hfun, hsize, hret,
+      hlay, hres, read, ext1, stream, ext2, pubA, pubC, reps, vals, call, rok⟩ :=
+      AggrEnvelopeFirPublic.publicEntryOk_goldilocks_ord checked kernel blake io ev
+    exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
+      ⟨d, slot, bl, ns, nc, bs, raw, readHeap, hlay, hres, read, ext1, stream, ext2, pubA, pubC,
+        rfl⟩,
+      reps, vals, call, rok⟩
+  obsLength := by
+    rintro world P cert program root a b h mid vals
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    rfl
+  SrcWit := SourceCtors
+  srcCheck := aggrEnvelopeSrcCheck
+  srcAligned := by
+    rintro world front P cert program root w a b h mid vals ok
+      ⟨d, slot, bl, ns, nc, bs, raw, readHeap, hlay, hres, _, _, _, _, pubA, pubC, rfl⟩
+    simp only [aggrEnvelopeSrcCheck, hlay, hres] at ok
+    exact ⟨_, aggrStructuredArgs_of_sourceLayoutOk ok
+      (publicWords_length pubA) (publicWords_length pubC) bs⟩
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedEntryLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedEntryLinked.source_sound_of_noFuelErase
 
 end IxCC.AiurBackend.CertifiedPassChain

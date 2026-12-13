@@ -33,11 +33,11 @@ theorem u64BytesOfNat_toNat {x : U64Bytes} (hx : U64Ok x) :
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hx
   rcases x with ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩
   simp only at h0 h1 h2 h3 h4 h5 h6 h7
-  simp only [u64BytesOfNat, u64BytesToNat, U64Bytes.mk.injEq]
+  simp only [u64BytesOfNat, StarkWire.byteOf_eq, u64BytesToNat, U64Bytes.mk.injEq]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> omega
 
 theorem u64Ok_ofNat (n : Nat) : U64Ok (u64BytesOfNat n) := by
-  simp only [U64Ok, u64BytesOfNat]
+  simp only [U64Ok, u64BytesOfNat, StarkWire.byteOf_eq]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> exact Nat.mod_lt _ (by decide)
 
 /-! ## `Goldilocks::gl_to_bytes` -/

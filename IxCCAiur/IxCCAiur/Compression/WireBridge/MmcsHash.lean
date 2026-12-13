@@ -36,7 +36,7 @@ abbrev v6Hasher : MerkleHasher Goldilocks Digest := baseHasherSep .v6Batch
 theorem u32OfBytes_u64BytesOfU32 {n : Nat} (hn : n < 2 ^ 32) :
     u32OfBytes (u64BytesOfU32 n).b0 (u64BytesOfU32 n).b1 (u64BytesOfU32 n).b2
       (u64BytesOfU32 n).b3 = UInt32.ofNat n := by
-  simp only [u32OfBytes, u32OfNatMod_eq, u64BytesOfU32]
+  simp only [u32OfBytes, u32OfNatMod_eq, u64BytesOfU32, StarkWire.byteOf_eq]
   congr 1
   omega
 
@@ -49,7 +49,7 @@ theorem digestBytesOf_injective {a b : Digest} (h : digestBytesOf a = digestByte
   rw [← digestBytesToP3_digestBytesOf a, h, digestBytesToP3_digestBytesOf]
 
 theorem validU64Bytes_u64BytesOfPair (lo hi : Nat) : ValidU64Bytes (u64BytesOfPair lo hi) := by
-  simp only [ValidU64Bytes, u64BytesOfPair, u64BytesOfU32]
+  simp only [ValidU64Bytes, u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq]
   omega
 
 theorem validDigestBytes_digestBytesOf (d : Digest) : ValidDigestBytes (digestBytesOf d) :=
@@ -61,7 +61,7 @@ theorem u64BytesOfPair_lo_hi {x : U64Bytes} (hx : ValidU64Bytes x) :
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hx
   obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩ := x
   simp only at h0 h1 h2 h3 h4 h5 h6 h7
-  simp only [u64BytesOfPair, u64BytesOfU32, u64LoU32, u64HiU32, u32OfBytes, u32OfNatMod_eq,
+  simp only [u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq, u64LoU32, u64HiU32, u32OfBytes, u32OfNatMod_eq,
     UInt32.toNat_ofNat', U64Bytes.mk.injEq]
   omega
 

@@ -84,6 +84,12 @@ name = "ixcc-aiur"
 root = "IxCCAiur.Main"
 leanOptions = { warningAsError = true }
 
+# Offline pin-time checking links the tiling proof library separately from the ordinary compiler.
+[[lean_exe]]
+name = "ixcc-aiur-check-hop"
+root = "IxCCAiur.CheckHopMain"
+leanOptions = { warningAsError = true }
+
 # The proof-producing translator's tools on the driver's front half (`IxCC/IxCCTranslate`):
 # `ixvm-translate` writes census tables and data modules from the checked source program
 # `Recheck.runFir` returns; `ixvm-translate-check` runs the slice manifest's decided check on it.

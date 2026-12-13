@@ -31,7 +31,7 @@ open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.
 /-! ## Words -/
 
 theorem u64Val_u64BytesOfNat {v : Nat} (h : v < 2 ^ 64) : u64Val (u64BytesOfNat v) = v := by
-  simp only [u64Val, u64BytesOfNat]
+  simp only [u64Val, u64BytesOfNat, StarkWire.byteOf_eq]
   omega
 
 theorem wRel_toNat (x : Goldilocks) : WRel (u64BytesOfNat x.toNat) x :=

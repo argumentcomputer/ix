@@ -1,4 +1,5 @@
 import IxCCAiur.RecursiveEntry
+import IxCCAiur.DirectByteRead
 
 /-! # Aggregation step ABIs for the production keyed STARK advice channels -/
 
@@ -207,6 +208,52 @@ def attach (entry : Entry) (p : Generic.Program Nat) (source : Fir.Program) (i :
   let d ← layoutFor p root entry.slots.length
   (functions entry d root i).foldlM RecursiveEntry.install p
 
+/-! ### Direct slot reads
+
+`readSlot` returns a `Bytes::Stream` that `byteConverter` then copies into the program's byte list,
+so every private byte is consed twice. For the plain layout the readers of `DirectByteRead` read
+each slot straight into the program's byte list. -/
+
+open DirectByteRead (readBytesFn readBlocksFn readSlotBytes readSlotBytesName)
+
+def bridgeDirect (entry : Entry) (d : Layout) (root : Fir.FunId) : Fn :=
+  { name := entry.bridgeName
+    params := publicParams ++ entry.slots.map (fun s => (s.1, .named d.core.bytes.enumName []))
+    result := .field
+    body := callE (funName root)
+      ([RecursiveEntry.checkedDigest d.core "allowed_digest", RecursiveEntry.checkedDigest d.core "out_claim_digest"]
+        ++ entry.slots.map (fun s => vE s.1)) }
+
+def wrapperDirect (entry : Entry) (i : Nat) : Fn :=
+  let call := callE (qualified entry.bridgeName)
+    ((publicParams.map Prod.fst ++ entry.slots.map Prod.fst).map vE)
+  let done := letE "accepted" call
+    (seqE (.builtin (.assertEq (assertion entry.rejected)) [vE "accepted", litE 1])
+      (.tuple []))
+  { name := Lower.entryName i
+    params := publicParams
+    result := .tuple []
+    body := entry.slots.foldr (fun (name, ch, key) body =>
+      letE name (callE (qualified readSlotBytesName) [litE ch, litE key]) body) done }
+
+/-- The functions `attachDirect` installs: the direct readers when the byte list is an unboxed
+`ByteList`, otherwise the same functions as `attach`. -/
+def functionsDirect (entry : Entry) (d : Layout) (root : Fir.FunId) (i : Nat) : List Fn :=
+  if d.boxedBytes || d.boxedTail || d.core.byteIsLimbs then functions entry d root i
+  else
+    [ParamsEntry.checkU32Fn, readBytesFn d.core.bytes, readBlocksFn d.core.bytes,
+      readSlotBytes d.core.bytes, bridgeDirect entry d root, wrapperDirect entry i]
+
+/-- `attach` with direct slot reads when the layout is plain, else `attach`. -/
+def attachDirect (entry : Entry) (p : Generic.Program Nat) (source : Fir.Program) (i : Nat) :
+    Except String (Generic.Program Nat) := do
+  let some root := source.exports[i]? | throw "aggregation step export missing"
+  let d ← layoutFor p root entry.slots.length
+  (functionsDirect entry d root i).foldlM RecursiveEntry.install p
+
+/-- Widening round for aggregation shape inference (see `inferWithNames`). -/
+def aggregationWidenAfter : Nat := 64
+
 def inferWithNames (entry : Entry) (names : Std.HashMap String Ixon.Address) (src : Src.Program)
     (p : Fir.Program) (root : Fir.FunId) : Except String (Fir.Shape.ShapeCert × String) := do
   let expected? := names[entry.rootName]?.bind src.lookup
@@ -218,7 +265,11 @@ def inferWithNames (entry : Entry) (names : Std.HashMap String Ixon.Address) (sr
     throw s!"aggregation entry {entry.publicName} requires the source root {entry.rootName}"
   let some seed := RecursiveEntry.seedForNames names src p root entry.slots.length
     | throw s!"aggregation step requires two digests followed by {entry.slots.length} byte streams"
-  StructuredEntry.inferWithSeed src p seed
+  -- The aggregation closures are deep enough that Goldilocks bounds are still settling after the
+  -- default widening round; widened to `2^64` they turn the extension arithmetic into BigNat.
+  let (cert, diag) ← StructuredEntry.inferWithSeed src p seed (widenAfter := aggregationWidenAfter)
+  pure (cert, diag ++ EntryBounds.diagSuffix
+    (EntryBounds.report names src p cert EntryBounds.starkWireSeeded))
 
 def infer (entry : Entry) (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId) :
     Except String (Fir.Shape.ShapeCert × String) := do

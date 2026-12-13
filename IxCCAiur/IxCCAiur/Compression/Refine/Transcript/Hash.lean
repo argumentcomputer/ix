@@ -79,7 +79,7 @@ theorem u32Onto_ofBytes (w : UInt32) (t : List UInt8) :
       ofBytes ((_root_.Blake3.Pure.wordBytes w)[0] :: (_root_.Blake3.Pure.wordBytes w)[1] ::
         (_root_.Blake3.Pure.wordBytes w)[2] :: (_root_.Blake3.Pure.wordBytes w)[3] :: t) := by
   have hw := w.toNat_lt
-  simp only [u32Onto, ofBytes, _root_.Blake3.Pure.wordBytes, Vector.getElem_ofFn,
+  simp only [u32Onto, StarkWire.byteOf_eq, ofBytes, _root_.Blake3.Pure.wordBytes, Vector.getElem_ofFn,
     Nat.toUInt8_eq, UInt8.toNat_ofNat', ByteList.cons.injEq, and_true]
   refine ⟨?_, ?_, ?_, ?_⟩ <;> (try norm_num) <;> omega
 

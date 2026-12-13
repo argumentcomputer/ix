@@ -463,25 +463,40 @@ def glValBytes (x : U64Bytes) : Nat :=
   let hi := x.b4 + 256 * x.b5 + 65536 * x.b6 + 16777216 * x.b7
   glOfU32Pair lo hi
 
+/-- The low byte of `x`, `x % 256`, computed through `UInt8` so that the compiled program's
+inferred bound is `< 256` whatever the bound of `x`: the shape rule for `Nat.mod` bounds the
+result by its left operand only, so an unbounded `x % 256` would stay unbounded and every byte
+structure it reaches would be represented as an arbitrary-precision number. -/
+@[circuit_inline]
+def byteOf (x : Nat) : Nat := (UInt8.ofNat x).toNat
+
+/-- Stated as a propositional rewrite rather than by `rfl`: a definitional proof lets `simp` close
+goals by unfolding `UInt8.ofNat` in the kernel, which times out on the byte-decomposition proofs. -/
+@[simp] theorem byteOf_eq (x : Nat) : byteOf x = x % 256 := by
+  simp [byteOf]
+
+theorem byteOf_lt (x : Nat) : byteOf x < 256 := by
+  rw [byteOf_eq]; omega
+
 /-- Encode a `< 2^32` natural number into an 8-byte little-endian `U64Bytes`
 (high 4 bytes zero; stays strictly `< 2^32 << 2^56` for `TypedLower`). -/
 @[circuit_noinline]
 def u64BytesOfU32 (v : Nat) : U64Bytes :=
-  let b0 := v % 256; let q1 := v / 256
-  let b1 := q1 % 256; let q2 := q1 / 256
-  let b2 := q2 % 256; let b3 := q2 / 256
-  { b0 := b0, b1 := b1, b2 := b2, b3 := b3 % 256, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
+  let b0 := byteOf v; let q1 := v / 256
+  let b1 := byteOf q1; let q2 := q1 / 256
+  let b2 := byteOf q2; let b3 := q2 / 256
+  { b0 := b0, b1 := b1, b2 := b2, b3 := byteOf b3, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
 
 /-- Encode any `< 2^64` natural number (including full Goldilocks elements) into 8 LE bytes. -/
 @[circuit_noinline, circuit_intrinsic "goldilocks.to_u64_bytes"]
 def u64BytesOfNat (v : Nat) : U64Bytes :=
-  let b0 := v % 256; let q1 := v / 256
-  let b1 := q1 % 256; let q2 := q1 / 256
-  let b2 := q2 % 256; let q3 := q2 / 256
-  let b3 := q3 % 256; let q4 := q3 / 256
-  let b4 := q4 % 256; let q5 := q4 / 256
-  let b5 := q5 % 256; let q6 := q5 / 256
-  let b6 := q6 % 256; let b7 := (q6 / 256) % 256
+  let b0 := byteOf v; let q1 := v / 256
+  let b1 := byteOf q1; let q2 := q1 / 256
+  let b2 := byteOf q2; let q3 := q2 / 256
+  let b3 := byteOf q3; let q4 := q3 / 256
+  let b4 := byteOf q4; let q5 := q4 / 256
+  let b5 := byteOf q5; let q6 := q5 / 256
+  let b6 := byteOf q6; let b7 := byteOf (q6 / 256)
   { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := b4, b5 := b5, b6 := b6, b7 := b7 }
 
 /-- Exact equality on `U64Bytes` (`1` iff all 8 bytes match). -/
@@ -1490,9 +1505,9 @@ def u32OfBytes (b0 b1 b2 b3 : Nat) : UInt32 :=
 @[circuit_noinline]
 def u32Onto (w : UInt32) (tail : ByteList) : ByteList :=
   let n := w.toNat
-  let b0 := n % 256; let q1 := n / 256
-  let b1 := q1 % 256; let q2 := q1 / 256
-  let b2 := q2 % 256; let b3 := q2 / 256
+  let b0 := byteOf n; let q1 := n / 256
+  let b1 := byteOf q1; let q2 := q1 / 256
+  let b2 := byteOf q2; let b3 := byteOf (q2 / 256)
   .cons b0 (.cons b1 (.cons b2 (.cons b3 tail)))
 
 /-- Flatten an 8-word `Digest32` to 32 LE bytes onto `tail` (`StarkHash::b3_flatten_onto`). -/
@@ -1505,13 +1520,13 @@ def digest32Onto (h : Digest32) (tail : ByteList) : ByteList :=
 @[circuit_noinline]
 def u64OfTwoU32 (lo hi : UInt32) : U64Bytes :=
   let nl := lo.toNat
-  let b0 := nl % 256; let ql1 := nl / 256
-  let b1 := ql1 % 256; let ql2 := ql1 / 256
-  let b2 := ql2 % 256; let b3 := ql2 / 256
+  let b0 := byteOf nl; let ql1 := nl / 256
+  let b1 := byteOf ql1; let ql2 := ql1 / 256
+  let b2 := byteOf ql2; let b3 := byteOf (ql2 / 256)
   let nh := hi.toNat
-  let b4 := nh % 256; let qh1 := nh / 256
-  let b5 := qh1 % 256; let qh2 := qh1 / 256
-  let b6 := qh2 % 256; let b7 := qh2 / 256
+  let b4 := byteOf nh; let qh1 := nh / 256
+  let b5 := byteOf qh1; let qh2 := qh1 / 256
+  let b6 := byteOf qh2; let b7 := byteOf (qh2 / 256)
   { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := b4, b5 := b5, b6 := b6, b7 := b7 }
 
 /-- Convert a `Digest32` to `DigestBytes` (`StarkHash::b3_to_digest`). -/
@@ -1566,26 +1581,38 @@ def takeU32Aux (rem : Nat) (s : ByteList) (shift acc got : Nat) : TakeWordOut :=
       takeU32Aux rem' rest (shift * 256) (acc + (b % 256) * shift) (got + 1)
 termination_by structural rem
 
+theorem byteWord1_lt (b0 : Nat) : b0 % 256 < 4294967296 := by omega
+theorem byteWord2_lt (b0 b1 : Nat) : b0 % 256 + b1 % 256 * 256 < 4294967296 := by omega
+theorem byteWord3_lt (b0 b1 b2 : Nat) :
+    b0 % 256 + b1 % 256 * 256 + b2 % 256 * 65536 < 4294967296 := by omega
+theorem byteWord4_lt (b0 b1 b2 b3 : Nat) :
+    b0 % 256 + b1 % 256 * 256 + b2 % 256 * 65536 + b3 % 256 * 16777216 < 4294967296 := by omega
+
 /-- Pop up to 4 bytes from `s` into a zero-padded LE `UInt32` word (direct non-recursive 4-byte
-match, avoiding `takeU32Aux`'s cyclic `Nat.mul`). -/
+match, avoiding `takeU32Aux`'s cyclic `Nat.mul`). The bounds are applications of the named
+`byteWord*_lt` lemmas rather than inline tactic proofs: IxCC's ingress mode check infers the
+type of every subterm with the kernel, and an inline `omega` proof term exhausts its fuel. -/
 @[circuit_noinline]
 def takeU32Word (s : ByteList) : TakeWordOut :=
   match s with
   | .nil => { word := u32Lit 0, got := 0, rest := .nil }
   | .cons b0 s1 =>
-    let w0 := b0 % 256
     match s1 with
-    | .nil => { word := u32OfNatSmall w0 (by omega), got := 1, rest := .nil }
+    | .nil => { word := u32OfNatSmall (b0 % 256) (byteWord1_lt b0), got := 1, rest := .nil }
     | .cons b1 s2 =>
-      let w1 := w0 + (b1 % 256) * 256
       match s2 with
-      | .nil => { word := u32OfNatSmall w1 (by omega), got := 2, rest := .nil }
+      | .nil =>
+        { word := u32OfNatSmall (b0 % 256 + b1 % 256 * 256) (byteWord2_lt b0 b1), got := 2,
+          rest := .nil }
       | .cons b2 s3 =>
-        let w2 := w1 + (b2 % 256) * 65536
         match s3 with
-        | .nil => { word := u32OfNatSmall w2 (by omega), got := 3, rest := .nil }
+        | .nil =>
+          { word := u32OfNatSmall (b0 % 256 + b1 % 256 * 256 + b2 % 256 * 65536)
+              (byteWord3_lt b0 b1 b2), got := 3, rest := .nil }
         | .cons b3 rest =>
-          { word := u32OfNatSmall (w2 + (b3 % 256) * 16777216) (by omega), got := 4, rest := rest }
+          { word := u32OfNatSmall
+              (b0 % 256 + b1 % 256 * 256 + b2 % 256 * 65536 + b3 % 256 * 16777216)
+              (byteWord4_lt b0 b1 b2 b3), got := 4, rest := rest }
 
 theorem takeU32Word_eq_takeU32Aux (s : ByteList) :
     takeU32Word s = takeU32Aux 4 s 1 0 0 := by
@@ -2585,7 +2612,7 @@ theorem readU32Limb_eq_readLeNatAux (s : ByteList) :
           by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
             by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256
           · simp only [h0, h1, h2, h3, and_self, ↓reduceIte,
-              u64BytesOfU32, ParseLimb.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
+              u64BytesOfU32, byteOf_eq, ParseLimb.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
             omega
           all_goals simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
 
@@ -2682,7 +2709,7 @@ theorem readU64LE_eq_of_ok {s : ByteList} (hok : (readU64LE s).ok = 1) :
                     obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hlt
                     simp only [readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff,
                       h0, h1, h2, h3, h4, h5, h6, h7, and_self, ↓reduceIte,
-                      u64BytesOfU32, ParseU64.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
+                      u64BytesOfU32, byteOf_eq, ParseU64.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
                     omega
                   · cases hok
 
@@ -3329,15 +3356,21 @@ def readCanonicalU64VecN (s : ByteList) : Nat → ParseU64List
       { ok := t.ok, val := .cons r.val t.val, rest := t.rest }
 termination_by structural n => n
 
+/-- The failed claims parse. A function of its own, so a parser's failure arms call it rather
+than each building the constant, whose memory read would then be enabled by the parser's
+activation minus its other arms, a multiplicity the key admission analysis cannot bound. -/
+@[circuit_noinline, simp]
+def claimsFail (_ : Unit) : ParseU64ListList := { ok := 0, val := .nil, rest := .nil }
+
 @[circuit_noinline]
 def readClaimsN (s : ByteList) : Nat → ParseU64ListList
   | 0 => { ok := 1, val := .nil, rest := s }
   | n + 1 =>
     let rm := readCount s
-    if rm.ok == 0 then { ok := 0, val := .nil, rest := .nil }
+    if rm.ok == 0 then claimsFail ()
     else
       let rv := readCanonicalU64VecN rm.rest rm.val
-      if rv.ok == 0 then { ok := 0, val := .nil, rest := .nil }
+      if rv.ok == 0 then claimsFail ()
       else
         let t := readClaimsN rv.rest n
         { ok := t.ok, val := .cons rv.val t.val, rest := t.rest }
@@ -3347,14 +3380,14 @@ termination_by structural n => n
 @[circuit_noinline]
 def readClaims (s : ByteList) : ParseU64ListList :=
   let rn := readCount s
-  if rn.ok == 0 then { ok := 0, val := .nil, rest := .nil }
+  if rn.ok == 0 then claimsFail ()
   else
     let rc := readClaimsN rn.rest rn.val
-    if rc.ok == 0 then { ok := 0, val := .nil, rest := .nil }
+    if rc.ok == 0 then claimsFail ()
     else
       match rc.rest with
       | .nil => rc
-      | .cons _ _ => { ok := 0, val := .nil, rest := .nil }
+      | .cons _ _ => claimsFail ()
 
 /-! ### Exact `ProofDeserialize` (`readBatchProof`) -/
 

@@ -196,9 +196,13 @@ def lookupCount (f : Nat) : Nat := (sys.circuits[f]?.map (·.lookups.length)).ge
 /-- Instances of all circuits. -/
 def instances : Nat := ((List.range sys.templates.length).map sys.cap).sum
 
-/-- Channels `(tag, sub)` whose chunked receive is lookup 0 of some template. -/
+/-- Channels `(tag, sub)` whose chunked receive is lookup 0 of some template
+with at least one instance. A template of capacity 0 has no instance, hence no
+part on the narrow bus, so its receive cannot consume a chunk and is not
+listed. -/
 def receivers : List (F × F) :=
-  (sys.templates.zip sys.circuits).filterMap fun (T, C) =>
+  ((sys.templates.zip sys.circuits).zipIdx).filterMap fun ((T, C), f) =>
+    if sys.cap f = 0 then none else
     match groups T C with
     | (m :: _ :: _) :: _ => some (m.2.1, m.2.2.1 - chunkSub (Template.messageRom m) 0 0)
     | _ => none
@@ -270,7 +274,8 @@ theorem mem_zip {f : Nat} (hf : f < sys.templates.length) {T : Template F} {C : 
   rw [← eT, ← eC, List.mem_iff_getElem]
   exact ⟨f, by simp [hf, hc], by simp⟩
 
-theorem receiver_mem {T : Template F} {C : Circuit F} (mem : (T, C) ∈ sys.templates.zip sys.circuits)
+theorem receiver_mem {f : Nat} {T : Template F} {C : Circuit F}
+    (hT : sys.templates[f]? = some T) (hC : sys.circuits[f]? = some C) (pos : sys.cap f ≠ 0)
     {g : List (F × F × F × List (Option Nat))} (h0 : (groups T C)[0]? = some g) (two : 2 ≤ g.length)
     (val : Nat → F) (a : Var → F) (recv : Bool) (L : Lookup F) :
     ((groupPart val a recv g L).tag, (groupPart val a recv g L).sub) ∈ sys.receivers := by
@@ -282,7 +287,15 @@ theorem receiver_mem {T : Template F} {C : Circuit F} (mem : (T, C) ∈ sys.temp
     | nil => simp [h] at h0
     | cons g' rest => simp only [h, List.getElem?_cons_zero, Option.some.injEq] at h0; exact ⟨rest, by rw [h0]⟩
   simp only [System.receivers, List.mem_filterMap]
-  exact ⟨(T, C), mem, by simp only [hgs]; rfl⟩
+  refine ⟨((T, C), f), List.mk_mem_zipIdx_iff_getElem?.mpr ?_, ?_⟩
+  · have hf : f < sys.templates.length := (List.getElem?_eq_some_iff.mp hT).1
+    have hc : f < sys.circuits.length := (List.getElem?_eq_some_iff.mp hC).1
+    rw [List.getElem?_eq_getElem (by simp [hf, hc])]
+    simp only [List.getElem_zip, Option.some.injEq, Prod.mk.injEq]
+    exact ⟨Option.some.inj ((List.getElem?_eq_getElem hf).symm.trans hT),
+      Option.some.inj ((List.getElem?_eq_getElem hc).symm.trans hC)⟩
+  · simp only [pos, ↓reduceIte, hgs]
+    rfl
 
 theorem romReceiver_mem {f : Nat} {T : Template F} {C : Circuit F}
     (hT : sys.templates[f]? = some T) (hC : sys.circuits[f]? = some C)
@@ -375,7 +388,7 @@ theorem Logical.partAt_spec (keyed : ∀ T C, (T, C) ∈ sys.templates.zip sys.c
   subst l0
   obtain ⟨two, key, addr⟩ := ky ch rfl
   have h0 : (groups T C)[0]? = some g := by simp [groups, hgdef, List.getElem?_eq_getElem hg]
-  refine ⟨sys.receiver_mem mem h0 two _ _ _ _, fun r => (key r).trans (by simp [slotValue, hT]),
+  refine ⟨sys.receiver_mem hT hC (by omega) h0 two _ _ _ _, fun r => (key r).trans (by simp [slotValue, hT]),
     fun r => sys.romReceiver_mem hT hC h0 two _ _ _ (List.getElem?_eq_getElem hl) r (addr r)⟩
 
 theorem Logical.sums (keyed : ∀ T C, (T, C) ∈ sys.templates.zip sys.circuits → T.checkGroups C = true)

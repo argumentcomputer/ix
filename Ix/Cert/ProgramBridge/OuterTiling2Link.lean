@@ -3,6 +3,7 @@ import Ix.Cert.ProgramBridge.OuterConsumer
 import Ix.Cert.IxVMBridge.Adapt
 import Ix.Cert.IxVMBridge.AdaptZk
 import Aiur.Tiling.Claims
+import Ix.Cert.AiurCompression.DepthBridge
 import Aiur.Tiling.SingleCircuit
 
 set_option autoImplicit false
@@ -441,7 +442,7 @@ structure Tiling2ExportBase where
   compiled : GenericArtifact specialized
   prepared : Physical.Prepared compiled.artifact
   cfg : Depth.Config
-  certified : Depth.Certified cfg prepared.system
+  certified : Depth.Certified cfg prepared.system ∨ Physical.Prepared.DepthCertified compiled prepared cfg
   id : String → Except String Nat
   plan : Grouping.Plan (Depth.system cfg prepared.system) id
   activated : plan.WellFormedActivation
@@ -493,6 +494,16 @@ structure Tiling2RootSpec (B : Tiling2ExportBase) where
     (encode B.idOf root) = true
   req2 : B.S.checkRequest2 (Part.request B.S.width (encode B.idOf root)) = true
   eids : Aiur.Tiling.Claims.ExportedIds B.compiled B.prepared B.cfg B.callables B.bound root
+
+private theorem Tiling2RootSpec.structuralShape {B : Tiling2ExportBase} (R : Tiling2RootSpec B)
+    (h : Physical.Prepared.DepthCertified B.compiled B.prepared B.cfg) :
+    Bridge.Shaped.check (Depth.system B.cfg B.prepared.system) B.plan.singles B.idOf R.root B.bound = true ∧
+    (Depth.system B.cfg B.prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) R.root = .ok () := by
+  have sub := Claims.singles_sub B.plan
+  obtain ⟨ids, bounded⟩ := Ix.Cert.AiurCompression.DepthBridge.structural_exportedIds_ids R.eids h sub
+  rw [B.hid]
+  exact Ix.Cert.AiurCompression.DepthBridge.structural_static_of_compiled B.compiled B.prepared h.1
+    sub R.entry R.signed R.rooted R.outside R.entryPlain B.callables.idxOf ids bounded
 
 /-! ## Option B (`MixedCompact`): Shards + Wide Units + Compact Tables -/
 
@@ -856,14 +867,25 @@ theorem outerTiling2Mixed_obsFn_of_tables
     rw [hall] at htrim0
     convert htrim0 using 2
     abel
-  exact ⟨mainT, Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed
-    L.base.compiled L.base.prepared L.base.certified L.base.plan L.base.activated
+  rcases L.base.certified with hdepth | hdepth
+  · exact ⟨mainT, Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed
+    L.base.compiled L.base.prepared hdepth L.base.plan L.base.activated
     R.entry R.signed R.rooted R.outside R.entryPlain R.arguments R.decoded
     L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
     L.base.lenG L.base.merged L.base.tablesOk L.base.mapsIn L.wideIn L.wideOk
     L.capacity L.base.hbound L.base.tags L.base.codesBound L.base.labels L.base.shadowBound
     L.lookups L.base.ids L.parts L.base.hbits R.req R.req2 L.base.callables L.base.hid
     R.eids L.base.enablesOk L.tall L.tallT hrows hrowsW hbalanced⟩
+  · obtain ⟨shaped, context⟩ := R.structuralShape hdepth
+    obtain ⟨valid, _, bound, checked⟩ := Periodic.mixed_checkMemo L.base.plan L.base.activated
+      L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
+      L.base.lenG L.base.merged L.base.tablesOk L.base.mapsIn L.wideIn L.wideOk L.capacity
+      (Aiur.Tiling.Goldilocks.smallCast L.base.hbound) L.base.tags L.base.codesBound L.base.labels
+      L.base.shadowBound L.lookups L.base.ids L.parts shaped context R.req R.req2 L.base.enablesOk
+      L.tall L.tallT hrows hrowsW hbalanced
+    exact ⟨mainT, valid, L.base.prepared.depth_grouped_activated_native_heap_sound_goldilocks_claimed
+      L.base.compiled hdepth L.base.hbits L.base.plan L.base.activated R.entry valid R.signed
+      R.rooted R.outside bound checked R.arguments R.decoded⟩
 
 /-- **Option B (`MixedCompact`) consumer from extracted base-field tables and balance**: shared
 core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding
@@ -1264,14 +1286,45 @@ theorem outerTiling2Single_obsFn_of_tables
       itemsLedger_requestClaimRows, hpackedLedger] at htrim0
     convert htrim0 using 2
     abel
-  exact ⟨main, Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed
-    L.base.compiled L.base.prepared L.base.certified L.base.plan L.base.activated
+  rcases L.base.certified with hdepth | hdepth
+  · exact ⟨main, Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed
+    L.base.compiled L.base.prepared hdepth L.base.plan L.base.activated
     R.entry R.signed R.rooted R.outside R.entryPlain R.arguments R.decoded
     L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
     L.base.lenG L.base.merged L.base.tablesOk L.base.mapsIn
     L.capacity L.base.hbound L.base.tags L.base.codesBound L.base.labels L.base.shadowBound
     L.lookups L.base.ids L.parts L.base.hbits R.req R.req2 L.base.callables L.base.hid
     R.eids L.base.enablesOk L.tall L.tallT L.shardsFit L.tablesFit hholds hbalanced⟩
+  · let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
+    let mainS := sliceMain airs main
+    let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
+    have hw : 4 ≤ L.base.S.width := by
+      have valid := L.base.S.system.valid_of_checkKeyed (Periodic.Sharded.check_parts L.base.ok).1
+      simpa [Periodic.Sharded.system] using valid.width.1
+    have hIn := SingleCircuit.compactSystemAirs_inBounds hw L.H L.base.tables L.HT
+    have hRows := SingleCircuit.compactSystemAirs_rows_le L.shardsFit L.tablesFit
+    have hStage := SingleCircuit.pack_holds_sound hIn hRows hholds
+    have hShardRows := (SingleCircuit.shardAirs_holds_iff L.base.S L.H mainS).mp
+      ((SingleCircuit.stageHolds_append _ _ _).mp hStage).1
+    have hLedger : packed.ledger main =
+        L.base.S.ledger L.H mainS + Periodic.compactLedger L.base.S L.base.tables L.HT mainT := by
+      rw [SingleCircuit.pack_ledger_eq main hIn hRows]
+      simp only [compactSystemAirs, SingleCircuit.stageLedger_append]
+      have hLen : (SingleCircuit.shardAirs L.base.S L.H).length = L.base.S.shards.length := by
+        simp [SingleCircuit.shardAirs]
+      rw [hLen, SingleCircuit.shardAirs_ledger, SingleCircuit.compactAirs_ledger]
+      rfl
+    rw [hLedger] at hbalanced
+    obtain ⟨shaped, context⟩ := R.structuralShape hdepth
+    obtain ⟨valid, _, bound, checked⟩ := Periodic.narrow_checkMemo_compact L.base.plan L.base.activated
+      L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
+      L.base.lenG L.base.merged L.base.tablesOk L.base.mapsIn L.capacity
+      (Aiur.Tiling.Goldilocks.smallCast L.base.hbound) L.base.tags L.base.codesBound L.base.labels
+      L.base.shadowBound L.lookups L.base.ids L.parts shaped context R.req R.req2 L.base.enablesOk
+      L.tall L.tallT hShardRows hbalanced
+    exact ⟨main, valid, L.base.prepared.depth_grouped_activated_native_heap_sound_goldilocks_claimed
+      L.base.compiled hdepth L.base.hbits L.base.plan L.base.activated R.entry valid R.signed
+      R.rooted R.outside bound checked R.arguments R.decoded⟩
 
 /-- **Option C (`SingleCircuit`) consumer from extracted base-field tables and balance**: shared
 core for both transparent (`OneShardStatementHoldsFieldPlainBase`) and hiding

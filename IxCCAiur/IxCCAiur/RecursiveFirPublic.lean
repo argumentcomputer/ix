@@ -30,9 +30,10 @@ def AcceptedFirCall (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (progra
     ValsOk cert TypedBackward.dummyEnc (cert.fn root).params (encodeArgs internal slot b ns nc k c p) ∧
     EvalFn world (Lower.qualified (Lower.funName root)) args mid (.field 1) h'
 
-/-- All checks specific to the witness wrapper, its public alias, and the selected FIR layouts. -/
+/-- All checks specific to the witness wrapper, its public alias `entry`, and the selected FIR layouts. -/
 def publicEntryOk (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (i : Nat)
-    (program : Generic.Program Nat) (s : Generic.Source F) (spec : CompressionIntrinsics.AliasSpec) : Bool :=
+    (program : Generic.Program Nat) (s : Generic.Source F) (spec : CompressionIntrinsics.AliasSpec)
+    (entry : String := "MultiStark::verify_multi_stark_proof") : Bool :=
   let internal := StructuredEntry.functionsOnly P
   match P.exports[i]? with
   | none => false
@@ -47,7 +48,7 @@ def publicEntryOk (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (i : Nat)
           Lower.hasDoubleColon d.digest.enumName.toList = false ∧
           Lower.hasDoubleColon d.bytes.enumName.toList = false ∧
           Lower.hasDoubleColon (WitnessIO.streamToDataByteListName d.bytes).toList = false ∧
-          spec.hasWrapper = true ∧ spec.entry = "MultiStark::verify_multi_stark_proof" ∧
+          spec.hasWrapper = true ∧ spec.entry = entry ∧
           spec.targetEntry = Lower.qualified (Lower.entryName i) ∧ spec.assertOk = false) &&
         WitnessIO.checkStarkIOFunctions s && World.checkFunction s ParamsEntry.checkU32Fn &&
         World.checkFunction s (RecursiveEntry.byteConverter d) && World.checkFunction s (RecursiveEntry.bridge d root) &&
@@ -57,9 +58,9 @@ theorem publicEntryOk_sound {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {program : Generic.Program Nat} {s : Generic.Source F} {spec : CompressionIntrinsics.AliasSpec}
     (field : Gadgets.FieldCompatible F) (kernel : KernelPrimSpec.KernelPrimContracts s.world)
     (io : WitnessIO.IxVMIOWorld s.world)
-    (checked : publicEntryOk P cert plan i program s spec = true)
+    {entry : String} (checked : publicEntryOk P cert plan i program s spec entry = true)
     {sys claim : SourceValue F} {h h' : Heap F}
-    (ev : EvalFn s.world "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
+    (ev : EvalFn s.world entry [sys, claim] h (.tuple []) h') :
     AcceptedFirCall P cert plan program s.world i sys claim h h' := by
   let I := StructuredEntry.functionsOnly P
   cases ex : P.exports[i]? with
@@ -94,11 +95,11 @@ theorem publicEntryOk_sound {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 theorem publicEntryOk_goldilocks {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {i : Nat} {program : Generic.Program Nat} {s : Generic.Source Aiur.Library.U32.Goldilocks.F}
     {spec : CompressionIntrinsics.AliasSpec}
-    (checked : publicEntryOk P cert plan i program s spec = true)
+    {entry : String} (checked : publicEntryOk P cert plan i program s spec entry = true)
     (kernel : KernelPrimSpec.checkKernelPrimWorld s = true)
     (blake : Blake3Spec.checkBlake3World s = true) (io : WitnessIO.checkIxvmIOFunctions s = true)
     {sys claim : SourceValue Aiur.Library.U32.Goldilocks.F} {h h' : Heap Aiur.Library.U32.Goldilocks.F}
-    (ev : EvalFn s.world "MultiStark::verify_multi_stark_proof" [sys,claim] h (.tuple []) h') :
+    (ev : EvalFn s.world entry [sys,claim] h (.tuple []) h') :
     AcceptedFirCall P cert plan program s.world i sys claim h h' :=
   publicEntryOk_sound TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible
     (KernelPrimSpec.KernelPrimContracts.ofCheckGoldilocks kernel)

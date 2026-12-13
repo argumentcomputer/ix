@@ -55,7 +55,7 @@ def u64BytesOfPair (lo hi : Nat) : U64Bytes :=
 
 theorem u64Val_u64BytesOfPair {lo hi : Nat} (hlo : lo < 2 ^ 32) (hhi : hi < 2 ^ 32) :
     u64Val (u64BytesOfPair lo hi) = lo + 2 ^ 32 * hi := by
-  simp only [u64Val, u64BytesOfPair, u64BytesOfU32]
+  simp only [u64Val, u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq]
   omega
 
 /-- The cubic-extension element of `StarkWire` with the canonical coordinates of `x`. -/
@@ -275,7 +275,7 @@ theorem glLtPBytes_zero_or_one (x : U64Bytes) : glLtPBytes x = 0 ∨ glLtPBytes 
 theorem glLtPBytes_u64BytesOfPair {lo hi : Nat} (hlo : lo < 2 ^ 32) (hhi : hi < 2 ^ 32) :
     glLtPBytes (u64BytesOfPair lo hi) = 1 ↔ lo + 2 ^ 32 * hi < Goldilocks.order := by
   rw [← u64Val_u64BytesOfPair hlo hhi]
-  apply glLtPBytes_eq_one_iff <;> simp only [u64BytesOfPair, u64BytesOfU32] <;> omega
+  apply glLtPBytes_eq_one_iff <;> simp only [u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq] <;> omega
 
 theorem glValBytes_u64BytesOfPair {lo hi : Nat} (hlo : lo < 2 ^ 32) (hhi : hi < 2 ^ 32)
     (hp : lo + 2 ^ 32 * hi < Goldilocks.order) :
@@ -569,7 +569,7 @@ theorem readCount_ofBytes (bs : List UInt8) :
     obtain ⟨hok, _, hrest, hval⟩ := hu
     have hn64 := uLEAux_lt 8 bs n r h
     simp only [hok, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte, hval, hrest]
-    simp only [u64BytesOfPair, u64BytesOfU32]
+    simp only [u64BytesOfPair, u64BytesOfU32, StarkWire.byteOf_eq]
     by_cases hsm : n < 2 ^ 32
     · have hd : n / 2 ^ 32 = 0 := Nat.div_eq_of_lt hsm
       have hm : n % 2 ^ 32 = n := Nat.mod_eq_of_lt hsm

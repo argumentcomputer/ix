@@ -91,7 +91,7 @@ theorem assert_shard_count_ok_refines {x : F} {r : SourceValue F} {h h' : Heap F
   have hval : x.val = w.b0 + 256 * w.b1 + 65536 * w.b2 + 16777216 * w.b3 +
       4294967296 * w.b4 + 1099511627776 * w.b5 + 281474976710656 * w.b6 +
       72057594037927936 * w.b7 := by
-    simp only [hw, u64BytesOfNat]
+    simp only [hw, u64BytesOfNat, StarkWire.byteOf_eq]
     omega
   have hle : x.val ≤ 65536 := by omega
   simp [shardCountOk, hv0, Nat.not_lt.mpr hle]
