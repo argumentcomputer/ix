@@ -6,7 +6,6 @@ import IxCC.Cfg.Rc.Proof.Physical.ReservedHeader
 import IxCC.Cfg.Rc.Proof.Physical.NativeMarkers
 import IxCC.Cfg.Rc.Proof.Physical.CheckedPrefix
 import IxCC.Cfg.Rc.Proof.Physical.PrefixHeap
-import IxCC.Cfg.Rc.Proof.Physical.ReuseResult
 import IxCC.Cfg.Rc.Proof.Physical.BindLayout
 import IxCC.Cfg.Rc.Proof.Physical.FrameTransport
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarAdmission
@@ -27,6 +26,10 @@ import IxCC.Own.Plain.Proof.Owned.Reset
 import IxCC.Own.Plain.Proof.Scalars
 import IxCC.Own.Plain.Proof.NonCall
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Physical.Placement
+import IxCC.Cfg.Rc.Proof.Physical.ReuseWrappers
+import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
 
 /-! # Certified RC Array Physical Step Lemmas (Actions, Bindings, Allocation, Projection, Array Ops)
 

@@ -211,10 +211,8 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
             simp only [hown] at accepted
             cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
             | none => rw [hgen] at accepted; cases accepted
-            | some candidate₀ =>
+            | some candidate =>
               simp only [hgen] at accepted
-              generalize hcand : (if (Own.Plain.FirOpt.run rawFir).hasArrPrim then candidate₀
-                else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) candidate₀) = candidate at accepted
               cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
@@ -232,10 +230,7 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
                     simp only [hnative, Except.ok.injEq] at accepted
                     subst accepted
                     refine ⟨rfl, ⟨st, herase⟩, hanf, ⟨rawFir, hfir, rfl⟩, hown, ?_, hscope, hparams, hnative⟩
-                    rw [← hcand]
-                    split
-                    · rw [Cfg.Rc.generate_raw hgen]; exact hgen
-                    · exact Cfg.Rc.generate_withRaw hgen _
+                    rw [Cfg.Rc.generate_raw hgen]; exact hgen
 
 theorem runFrontUnified_params {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P c ll = .ok f) {index fn : Nat}

@@ -8,7 +8,7 @@ Pins the shape of the plain-RC admission and lowering:
 1. The ownership gate `checkOwnedAuto` / `checkContractOwnedAuto` is the one checker
    (`checkOwnedJ` / `checkContractOwnedJ`) at the producer's triple `ownSigs`, and the RC program
    gate `checkScopedProgramAuto` is `checkScopedProgram`.
-2. `Public.lowerUnifiedAuto` is `ArrayPublic.lower`, and `Public.usesArrLowering` is `true`.
+2. `Public.lowerUnifiedAuto` is `ArrayPublic.lower`.
 3. `ownSigs` offers triple A when it passes `sigsAccepted` and triple C otherwise.
 4. Axiom fences for the bridges above. -/
 
@@ -44,10 +44,6 @@ example (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Code) (P : C
     Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll =
       Cfg.Rc.ArrayPublic.lower config F bodies P borrows uniqs ll :=
   Cfg.Rc.Public.lowerUnifiedAuto_eq config F bodies P borrows uniqs ll
-
-example (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSigs) (uniqs : UniqSigs) :
-    Cfg.Rc.Public.usesArrLowering F bodies borrows uniqs = true :=
-  Cfg.Rc.Public.usesArrLowering_eq_true F bodies borrows uniqs
 
 /-! ## 3. The producer's signature triple -/
 

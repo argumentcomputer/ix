@@ -180,25 +180,17 @@ def programHasWord64 (P : Fir.Program) : Bool :=
     | some fd => codeHasWord64 fd.body
     | none => false
 
-/-- The raw 64-bit layout of `P`'s plain-RC candidate under the liveness placement
-(`Live.liveMapFull`, the plain-RC producer's first proposal): `Cfg.Rc.Raw.withLayout`, which the
-producer and the replay compute alike. The empty layout when no candidate is generated. A choice
-of policy only, trusted for nothing: the replay recomputes the layout and the native lowering
-checks it (`Cfg.Rc.Raw.rawOk`). -/
-def rawLayout (P : Fir.Program) : Cfg.Rc.RawLayout :=
-  match Cfg.Rc.generate P (Live.liveMapFull P).1 with
-  | some c => (Cfg.Rc.Raw.withLayout P c).raw
-  | none => {}
-
-/-- Whether a raw layout holds a raw register or a raw result. -/
-def rawLayoutNonEmpty (L : Cfg.Rc.RawLayout) : Bool :=
-  !L.rets.isEmpty || L.vars.toList.any fun e => !e.2.isEmpty
+/-- Whether a verified array layout holds a raw 64-bit register or a raw 64-bit result. -/
+def arrLayoutHasWord64 (L : Cfg.Rc.Raw.ArrLayout) : Bool :=
+  L.rets.toList.any (fun e => e.2 == .w64) ||
+    L.vars.toList.any fun e => e.2.toList.any fun r => r.2 == .w64
 
 /-- Whether the plain-RC route holds raw 64-bit registers for `P`: `P` has a primitive on 64-bit
-words (`programHasWord64`, checked first) and its plain-RC candidate's raw layout is non-empty
-(`rawLayout`). -/
+words (`programHasWord64`, checked first) and the verified layout the plain-RC lowering uses
+(`Cfg.Rc.ArrayNative.verifiedArrLayout`) holds a raw 64-bit register or result. A choice of policy
+only, trusted for nothing: the lowering recomputes and checks the layout. -/
 def rawWords (P : Fir.Program) : Bool :=
-  programHasWord64 P && rawLayoutNonEmpty (rawLayout P)
+  programHasWord64 P && arrLayoutHasWord64 (Cfg.Rc.ArrayNative.verifiedArrLayout P)
 
 /-- `pol`, except that a program for which the plain-RC route holds raw 64-bit registers
 (`rawWords`) prefers plain RC to zero RC. Zero RC compiles to the immortal backend, where a
@@ -337,9 +329,8 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
     { stage := .cert, code := "own.plain", message }
   (Own.Plain.writtenHonouredE front.enrichedFir admittedOwn.borrows admittedOwn.uniqs).mapError
     fun message => { stage := .cert, code := "assert.contract.written", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+  let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := Cfg.Rc.Raw.withLayout front.fir candidate₀
   unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
@@ -352,10 +343,7 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv :=
-    if Cfg.Rc.Public.usesArrLowering front.fir admittedOwn.bodies admittedOwn.borrows
-        admittedOwn.uniqs then layout.arrEnv cfg.env
-    else layout.env cfg.env
+  let rcEnv := layout.arrEnv cfg.env
   let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }

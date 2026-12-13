@@ -56,10 +56,6 @@ theorem checkScopedProgramAuto_dense {F : Fir.Program} {bodies : Src.NatMap Own.
   simp only [checkScopedProgramAuto, Bool.and_eq_true] at h
   exact of_decide_eq_true ((List.all_eq_true.mp h.2) (f, fd) (Src.NatMap.mem_toList lookup))
 
-theorem Public.usesArrLowering_eq_true (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) :
-    Public.usesArrLowering F bodies borrows uniqs = true := rfl
-
 theorem Public.lowerUnifiedAuto_eq (config : Rt.Config) (F : Fir.Program)
     (bodies : Src.NatMap Own.Plain.Code) (P : Program) (borrows : Own.Plain.BorrowSigs)
     (uniqs : Own.Plain.UniqSigs) (ll : Rt.Rc.Array.ListLayout) :

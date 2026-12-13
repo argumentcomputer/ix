@@ -1,12 +1,11 @@
 import IxCC.Cfg.Rc.Proof.Array.Activation
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarSwitch
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedSwitch
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.DynamicTag
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.SwitchAdmission
 import IxCC.Rt.Proof.SwitchSim
 import IxCC.Rt.Proof.StepTerm
 import IxCC.Own.Plain.Proof.RhsShape
 import IxCC.Sem.Bind
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
 
 /-! # `LowerRaw` Control-Flow & Arbitrary-Nat Coercion Helpers (`RawControl.lean`)
 

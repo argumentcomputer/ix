@@ -261,8 +261,7 @@ def runFrontRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
   let rawFir ← (Fir.lowerArr anf).mapError fun _ => .fir
   let fir := Own.Plain.FirOpt.run rawFir
   let own ← admitRaw fir c
-  let some candidate₀ := Cfg.Rc.generate fir own.bodies | throw .rcGenerate
-  let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
+  let some candidate := Cfg.Rc.generate fir own.bodies | throw .rcGenerate
   unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw .rcScope
   unless checkParamsRaw candidate.base candidate.base.exports do
@@ -890,11 +889,8 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
             simp only [hown] at h
             cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
             | none => simp [hgen] at h
-            | some cand₀ =>
+            | some cand =>
               simp only [hgen] at h
-              generalize hlay :
-                (if (Own.Plain.FirOpt.run rawFir).hasArrPrim then cand₀
-                 else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) cand₀) = cand at h
               cases hsc : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies cand
                   own.borrows own.uniqs with
               | false => simp [hsc] at h
@@ -912,7 +908,7 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
                     subst h
                     unfold runFrontUnified
                     simp only [RcRawCert.toCert, hfront, herase, hanf, hfir,
-                      admitRaw_to_admit hown, hgen, hlay, hsc, ↓reduceIte,
+                      admitRaw_to_admit hown, hgen, hsc, ↓reduceIte,
                       checkParamsRaw_to_checkParams hpar, hlow,
                       Except.mapError, bind, Except.bind, pure, Except.pure]
 

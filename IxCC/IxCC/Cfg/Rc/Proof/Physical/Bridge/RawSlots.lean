@@ -1,6 +1,5 @@
 import IxCC.Rt.Proof.Instr
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawWords
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedBindings
 
 /-!
 # Values at raw and tagged positions

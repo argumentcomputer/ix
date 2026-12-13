@@ -320,12 +320,9 @@ def ArrFirFront.layout (f : ArrFirFront) : Cfg.Rc.Native.Layout :=
   ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
 
 /-- `Gen.decArr` and the boxed array runtime procedures of the array lowering use the tight
-per-procedure clobber environment `layout.arrEnv base` (`Cfg.Rc.Public.usesArrLowering` is
-always `true`). -/
+per-procedure clobber environment `layout.arrEnv base`. -/
 def ArrFirFront.env (f : ArrFirFront) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
-    f.layout.arrEnv base
-  else f.layout.env base
+  f.layout.arrEnv base
 
 /-- Checked end-to-end artifact for FIR-level certified RC compilation. -/
 structure ArrFirArtifact where
@@ -342,9 +339,8 @@ def runArrFirFront (cfg : Config) (fir : Fir.Program) (ownJson : Json)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err ArrFirFront := do
   let own ← (Own.Plain.Certificate.admit fir ownJson).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate fir own.bodies |
+  let some candidate := Cfg.Rc.generate fir own.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
   unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
@@ -375,11 +371,9 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   return { front := f, xv, xl, stacked, program, exports, backend }
 
 /-- Clobber environment for `Front`: the tight per-procedure `layout.arrEnv base` of the array
-lowering (`Cfg.Rc.Public.usesArrLowering` is always `true`). -/
+lowering. -/
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if Cfg.Rc.Public.usesArrLowering f.fir f.own.bodies f.own.borrows f.own.uniqs then
-    f.layout.arrEnv base
-  else f.layout.env base
+  f.layout.arrEnv base
 
 /-- Source-level plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnifiedAuto`). -/
 def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
@@ -391,9 +385,8 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let fir := Own.Plain.FirOpt.run rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate fir own.bodies |
+  let some candidate := Cfg.Rc.generate fir own.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
   unless Cfg.Rc.checkScopedProgramAuto fir own.bodies candidate own.borrows own.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))

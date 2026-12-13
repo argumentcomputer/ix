@@ -1,5 +1,6 @@
-import IxCC.Cfg.Rc.Proof.Native.HeapInit
 import IxCC.Cfg.Rc.Proof.Native.Split
+import IxCC.Cfg.Rc.Proof.Native.Activation
+import IxCC.Rt.Rc.Proof.Readback.Initial
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Public.Spec

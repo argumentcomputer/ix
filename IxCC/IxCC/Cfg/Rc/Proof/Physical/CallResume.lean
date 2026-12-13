@@ -1,6 +1,9 @@
 import IxCC.Cfg.Rc.Proof.Physical.Admission
-import IxCC.Cfg.Rc.Proof.Native.CallEntry
 import IxCC.Cfg.Rc.Proof.CallStep
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Cfg.Rc.Proof.Native.Split
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawSlots
+import IxCC.Cfg.Rc.Proof.Physical.ConsumedMarkers
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
@@ -71,6 +74,5 @@ theorem checked_bind_real {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     (nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs rhs)) = false) :
     x < funcFirst bodies source.fn sourceFunction :=
   checked_bind_realN checked atBinding sourceLookup ordinary nonReuse
-
 
 end IxCC.Cfg.Rc.Native.Spec

@@ -2,7 +2,6 @@ import IxCC.Own.Plain.Auto
 import IxCC.Own.Plain.Certificate
 import IxCC.Cfg.Rc.Check
 import IxCC.Cfg.Rc.Scoped
-import IxCC.Cfg.Rc.Native
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.ArrayPublic
 
@@ -31,12 +30,6 @@ def checkScopedProgramAuto (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
   checkProgramAuto F bodies P borrows uniqs && programNames F bodies && sourceDense F
 
 namespace Public
-
-/-- Whether `lowerUnifiedAuto` takes the array lowering `ArrayPublic.lower`: always. The replays
-select the array runtime environment (`arrEnv`) through it. -/
-def usesArrLowering (_F : Fir.Program) (_bodies : Src.NatMap Own.Plain.Code)
-    (_borrows : Own.Plain.BorrowSigs := .leaf) (_uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
-  true
 
 /-- Certified plain-RC public lowering: `ArrayPublic.lower` (width-parametric raw registers,
 `Gen.decArr`). -/

@@ -3,9 +3,9 @@ import IxCC.Cfg.Rc.Proof.Array.ReuseSteps
 import IxCC.Cfg.Rc.Proof.Array.Inline
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
-import IxCC.Cfg.Rc.Proof.Native.HeapInit
 import IxCC.Backend.Proof.Exports
 import IxCC.Fir.Proof.Mono
+import IxCC.Rt.Rc.Proof.Readback.Initial
 
 /-! # End-to-End Soundness for Certified RC Arrays Lowering (`Sound.lean`)
 

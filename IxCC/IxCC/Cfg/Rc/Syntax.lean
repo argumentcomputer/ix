@@ -4,9 +4,9 @@ set_option autoImplicit false
 namespace IxCC.Cfg.Rc
 
 /-- **The raw 64-bit word layout** of a program on the reference-counted route: the registers
-each function holds as untagged 64-bit words, and the functions whose result is one. A
-function of the checked shape certificate (`Cfg.Rc.Raw.infer`, untrusted); what the native
-lowering relies on is `Cfg.Rc.Raw.rawOk`, which it checks. -/
+each function holds as untagged 64-bit words, and the functions whose result is one. No
+lowering reads it: the plain-RC lowering reads `Cfg.Rc.Raw.ArrLayout`, and the replays check
+the candidate `Cfg.Rc.generate` makes, whose layout is empty. -/
 structure RawLayout where
   vars : Src.NatMap (List Nat) := .leaf
   rets : List Nat := []

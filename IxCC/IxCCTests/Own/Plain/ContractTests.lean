@@ -624,8 +624,7 @@ private def deepPipelineOk (F : Fir.Program) : Bool :=
   | .ok P =>
     match Cfg.Rc.generate F P.bodies with
     | none => false
-    | some cand₀ =>
-      let cand := Cfg.Rc.Raw.withLayout F cand₀
+    | some cand =>
       let scopedOk := Cfg.Rc.checkScopedProgramAuto F P.bodies cand P.borrows P.uniqs
       let loweredOk := (Cfg.Rc.Public.lowerUnifiedAuto { names := ["entry"] } F P.bodies cand P.borrows P.uniqs).isOk
       -- Strictly promoted by deep uniqueness: 0 dynamic resets, ≥ 1 static-unique reset/reuse,
@@ -796,7 +795,7 @@ private def withTightVars (F : Fir.Program) : Fir.Program :=
 /-- Build a live plain-RC + `--rc on --opt` `DefAsserts.CheckCtx` pair directly from an
 annotated `Fir.Program` via the exact production lowering chain:
 `FirOpt.runRaw` / `plainLowerFir` -> `Live.liveMapDeep` -> `Certificate.admit` ->
-`Cfg.Rc.generate` -> `Cfg.Rc.Raw.withLayout` -> `Cfg.Rc.checkScopedProgramAuto` ->
+`Cfg.Rc.generate` -> `Cfg.Rc.checkScopedProgramAuto` ->
 `Cfg.Rc.Public.lowerUnifiedAuto` -> `Lir.Opt.run`. -/
 private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
     Option (Recheck.DefAsserts.CheckCtx × Recheck.DefAsserts.CheckCtx) :=
@@ -814,8 +813,7 @@ private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
   | .ok P =>
     match Cfg.Rc.generate Fnorm P.bodies with
     | none => none
-    | some cand₀ =>
-      let cand := Cfg.Rc.Raw.withLayout Fnorm cand₀
+    | some cand =>
       if !Cfg.Rc.checkScopedProgramAuto Fnorm P.bodies cand P.borrows P.uniqs then none
       else
         match Cfg.Rc.Public.lowerUnifiedAuto { names := ["entry"] } Fnorm P.bodies cand P.borrows P.uniqs with

@@ -1,20 +1,11 @@
 import IxCC.Cfg.Rc.Proof.Array.BasicSteps
 import IxCC.Cfg.Rc.Proof.Array.RawControl
-import IxCC.Cfg.Rc.Proof.Native.ReturnCursor
-import IxCC.Cfg.Rc.Proof.Native.TrapCursor
-import IxCC.Cfg.Rc.Proof.Native.EntryCursor
-import IxCC.Cfg.Rc.Proof.Physical.Jump
 import IxCC.Cfg.Rc.Proof.Physical.CaseLayout
 import IxCC.Cfg.Rc.Proof.Physical.CaseSelection
-import IxCC.Cfg.Rc.Proof.Physical.CaseResult
 import IxCC.Cfg.Rc.Proof.Physical.EntryActivation
-import IxCC.Cfg.Rc.Proof.Physical.TailCall
 import IxCC.Cfg.Rc.Proof.Physical.TailResult
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.DynamicTag
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarSwitch
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedSwitch
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.SwitchAdmission
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedBindings
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.RawSlots
 import IxCC.Cfg.Rc.Proof.JumpStep
 import IxCC.Cfg.Rc.Proof.Extend
@@ -23,6 +14,7 @@ import IxCC.Own.Plain.Proof.Owned.Takes
 import IxCC.Own.Plain.Proof.Values
 import IxCC.Own.Plain.Proof.Frames
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
 
 /-! # Certified RC Array Control-Flow Step Lemmas (`ControlSteps.lean`)
 

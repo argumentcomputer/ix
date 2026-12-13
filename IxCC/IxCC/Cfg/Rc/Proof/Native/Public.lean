@@ -1,4 +1,4 @@
-import IxCC.Cfg.Rc.Proof.Native.Indices
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
 
 /-! Bind the public release entry to the actual accepted native program. This
 module only exposes the existing executable assembly; it assumes no physical
