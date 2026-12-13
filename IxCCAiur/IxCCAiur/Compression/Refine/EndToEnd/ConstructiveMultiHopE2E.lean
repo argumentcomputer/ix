@@ -123,6 +123,16 @@ def MultiHopNarrowMirrorHolds {k : ℕ}
     (pres : Fin k → BatchPreamble Goldilocks Digest) : Prop :=
   ∀ i : Fin k, OuterTiling2NarrowMirrorLenientHolds (bases i) (pres i)
 
+/-- **Fuel-parameterized multi-hop constructive narrow-mirror predicate:** every hop `i : Fin k`
+in a `k`-hop `LeanTiling2V1` outer chain satisfies
+`OuterTiling2NarrowMirrorLenientFHolds (fuels i) (bases i) (pres i)` at its concrete accepting
+execution's sampler fuel `fuels i`. -/
+def MultiHopNarrowMirrorFHolds {k : ℕ}
+    (fuels : Fin k → Nat)
+    (bases : Fin k → Tiling2ExportBase)
+    (pres : Fin k → BatchPreamble Goldilocks Digest) : Prop :=
+  ∀ i : Fin k, OuterTiling2NarrowMirrorLenientFHolds (fuels i) (bases i) (pres i)
+
 /-- **Deterministic `k`-hop `HopPin` lenient mirror chain soundness:**
 Given `MultiHopNarrowMirrorHolds bases pres`, a chain of pinned stage VK digests
 `vkDig : Fin k → Digest8`, known stage claims `cb : Fin k → ByteArray` (`(cb i).size < 2 ^ 35`),
@@ -186,17 +196,22 @@ def MultiHopChainedMirrorUnchained {k : ℕ}
   (∃ (i : Fin k) (cb' : ByteArray),
     cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i))
 
-/-- **Deterministic `k`-hop fuel-64 upgrade (Finding 19 / 18B+18C fixed for all `k ≥ 1`):**
+/-- **Deterministic `k`-hop fuel-64 upgrade (non-vacuous accepting-run fuel bound, Finding 19 / 18B+18C fixed for all `k ≥ 1`):**
+Given concrete per-hop execution fuels `fuels : Fin k → Nat` with `hfuel0 : ∀ i, i.val = 0 → fuels i ≤ 64`
+(bounding ONLY the accepting run at hop `0`, avoiding the vacuous universal `∀ fuel, ... → fuel ≤ 64`
+contradicted by `verifyMultiStarkProofPureF_mono`):
 - Hop `i = 0` (the innermost `IXAGGR2` / `IxVM` binary segmented-ROM proof) upgrades to
   `Pinned.verifyBatchBytesPinnedWeak kb_0 (cb 0) pb_0 = true`;
 - Every hop `i ≥ 1` (each intermediate `LeanTiling2V1` 1-shard pinned multi-arity hop with
   `stage1Pinning = true` and `pre ∈ {.balanced, .ultraZk}`, allowing unsegmented ROMs!) upgrades to
   `PinnedMultiArityOuterAccepted kb_i (cb i) pb_i` (CertiFRI's 1-shard pinned multi-arity verifier),
-with `BLAKE3(kb_i) = vkDig i`, or exhibits a concrete 256-bit BLAKE3 collision against `cb i`! -/
+with `BLAKE3(kb_i) = vkDig i`, or exhibits a target-scoped 256-bit BLAKE3 collision against `cb i`! -/
 theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
+    {fuels : Fin k → Nat}
     {bases : Fin k → Tiling2ExportBase}
     {pres : Fin k → BatchPreamble Goldilocks Digest}
-    (hChain : MultiHopNarrowMirrorHolds bases pres)
+    (hChain : MultiHopNarrowMirrorFHolds fuels bases pres)
+    (hfuel0 : ∀ i : Fin k, i.val = 0 → fuels i ≤ 64)
     (vkDig : Fin k → Digest8) (cb : Fin k → ByteArray)
     (hcbSize : ∀ i : Fin k, (cb i).size < 2 ^ 35)
     (R : (i : Fin k) → Tiling2RootSpec (bases i))
@@ -206,16 +221,15 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
        IxVM.Refinement.digestValue (packDigest8 (_root_.Address.blake3Pure (cb i)))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root)
-    (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
+    (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
-      verifyMultiStarkProofPureF fuel sd cd
+      verifyMultiStarkProofPureF (fuels i) sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
       if decide (i.val ≠ 0) then
         PinnedMultiArityOuterAccepted kb (cb i) pb
       else
-        fuel ≤ 64 ∧
         VerifierEntries.streamsFit
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -238,7 +252,8 @@ theorem multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
   · refine Or.inl fun i => ?_
     rcases outerTiling2NarrowMirrorLenient_to_pinnedWeak_of_fuel64
       (hChain i) (R i) (hRname i) (hRargs i) (hclaims i)
-      (cb i) (hcbSize i) rfl (isOuterHop := decide (i.val ≠ 0)) (hClose i) with hAcc | ⟨cb', hne, hdig⟩
+      (cb i) (hcbSize i) rfl (isOuterHop := decide (i.val ≠ 0))
+      (fun hFalse => hfuel0 i (by simpa using hFalse)) (hClose i) with hAcc | ⟨cb', hne, hdig⟩
     · exact hAcc
     · exact absurd ⟨i, cb', hne, hdig⟩ hCol
 
@@ -1678,25 +1693,26 @@ combines `NarrowHopChainValid` with `multiHopNarrowMirror_chain_pinnedWeak_of_fu
 hop `0` to inner pinned binary segmented-ROM `Pinned.verifyBatchBytesPinnedWeak` and every
 intermediate hop `i ≥ 1` to 1-shard pinned multi-arity `PinnedMultiArityOuterAccepted`. -/
 theorem narrowHopChain_sound_pinnedWeak_of_fuel64 {m : ℕ}
+    {fuels : Fin (m + 1) → Nat}
     {hops : Fin (m + 1) → ConstructiveNarrowHop}
     {innerVk innerClaims : ByteArray}
     {hopOut : Fin (m + 1) → ByteArray × ByteArray}
     {vkDig : Fin (m + 1) → Digest8} {cb : Fin (m + 1) → ByteArray}
     {R : (i : Fin (m + 1)) → Tiling2RootSpec (hops i).base}
     (hValid : NarrowHopChainValid hops innerVk innerClaims hopOut vkDig cb R)
-    (hMir : MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+    (hMir : MultiHopNarrowMirrorFHolds fuels (fun i => (hops i).base)
       (fun i => (hops i).preambleOf (hopOut i)))
-    (hClose : ∀ (i : Fin (m + 1)) (kb pb : ByteArray) (fuel : Nat)
+    (hfuel0 : ∀ i : Fin (m + 1), i.val = 0 → fuels i ≤ 64)
+    (hClose : ∀ (i : Fin (m + 1)) (kb pb : ByteArray)
         (sd cd : StarkWire.Digest32Words),
       packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
-      verifyMultiStarkProofPureF fuel sd cd
+      verifyMultiStarkProofPureF (fuels i) sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
       if decide (i.val ≠ 0) then
         PinnedMultiArityOuterAccepted kb (cb i) pb
       else
-        fuel ≤ 64 ∧
         VerifierEntries.streamsFit
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -1713,7 +1729,7 @@ theorem narrowHopChain_sound_pinnedWeak_of_fuel64 {m : ℕ}
       NarrowHopVerifierAccepted (decide (i.val ≠ 0)) kb (cb i) pb) ∨
     (∃ (i : Fin (m + 1)) (cb' : ByteArray),
       cb' ≠ cb i ∧ _root_.Address.blake3Pure cb' = _root_.Address.blake3Pure (cb i)) :=
-  multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 hMir vkDig cb
+  multiHopNarrowMirror_chain_pinnedWeak_of_fuel64 hMir hfuel0 vkDig cb
     hValid.2.2.2.2.2.1 R hValid.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.1 hValid.2.2.2.2.2.2.2.2 hClose
 
 end ConstructiveNarrowHops
@@ -1822,7 +1838,7 @@ def MultiHopTransparentVSetConclusion
                   (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
                 _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
           (∀ l n, Valid l n → IsVmNode kA kV n → CompiledIxVMLeafValidVSet hΩ kA kV idxV n) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),
@@ -1937,7 +1953,7 @@ def MultiHopHeterogeneousVSetConclusion
                   (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
                 _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b))) ∧
           (∀ l n, Valid l n → IsVmNode kA kV n → CompiledIxVMLeafValidVSet hΩ kA kV idxV n) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),
@@ -3209,18 +3225,19 @@ theorem constructive_2hop_chained_inhabitation_witness
       ValidMultiHopSchedule hops ∧
       NarrowHopChainValid hops innerVk innerClaims hopOut vkDig cb R ∧
       (∀ i : Fin 2, Nonempty (ConstructiveNarrowHop.Bound (hops i))) ∧
-      (MultiHopNarrowMirrorHolds (fun i => (hops i).base)
+      (∀ (fuels : Fin 2 → Nat),
+        MultiHopNarrowMirrorFHolds fuels (fun i => (hops i).base)
           (fun i => (hops i).preambleOf (hopOut i)) →
-        (∀ (i : Fin 2) (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
+        (∀ i : Fin 2, i.val = 0 → fuels i ≤ 64) →
+        (∀ (i : Fin 2) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
           packDigest8 (_root_.Address.blake3Pure kb) = vkDig i →
-          verifyMultiStarkProofPureF fuel sd cd
+          verifyMultiStarkProofPureF (fuels i) sd cd
             (WireBridge.ofBytes kb.data.toList)
             (WireBridge.ofBytes (cb i).data.toList)
             (WireBridge.ofBytes pb.data.toList) = 1 →
           if decide (i.val ≠ 0) then
             PinnedMultiArityOuterAccepted kb (cb i) pb
           else
-            fuel ≤ 64 ∧
             VerifierEntries.streamsFit
               (WireBridge.ofBytes kb.data.toList)
               (WireBridge.ofBytes (cb i).data.toList)
@@ -3274,7 +3291,7 @@ theorem constructive_2hop_chained_inhabitation_witness
       | ⟨0, _⟩ => exact hcl0
       | ⟨1, _⟩ => exact hcl1
   exact ⟨⟨R, hSched, hChainValid, fun i => ConstructiveNarrowHop.toBound (hops i),
-    fun hMir hClose => narrowHopChain_sound_pinnedWeak_of_fuel64 hChainValid hMir hClose⟩⟩
+    fun _fuels hMir hfuel0 hClose => narrowHopChain_sound_pinnedWeak_of_fuel64 hChainValid hMir hfuel0 hClose⟩⟩
 
 end NonVacuityWitnesses
 

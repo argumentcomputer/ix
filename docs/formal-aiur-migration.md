@@ -98,7 +98,7 @@ cargo run --release --locked -p ixvm -- /tmp/ixvm-execution.ixa all
 
 lake -d IxVM exe ixvm export-trace /tmp/ixvm-trace.ixa
 cargo run --release --locked -p ixvm --features parallel --example ixvm_bench -- \
-  /tmp/ixvm-trace.ixa IxVM/IxVM/fixtures/nat-add-comm.ixf witness 1
+  /tmp/ixvm-trace.ixa IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf witness 1
 ```
 
 The last command executes bytecode, generates traces, and proves and verifies
@@ -107,7 +107,7 @@ also work from the root Lake workspace as `lake exe ixvm/ixvm ...`.
 
 ## Current port and CLI integration
 
-The IxVM application is Lean source (`IxVM/IxVM/Source/*.lean`), ported from
+The IxVM application is Lean source (`IxVM_A/IxVM_A/Source/*.lean`), ported from
 Ix revisions `05cc396fc` (the application) and `827550579` (the shared
 libraries); the port generators are retired. The application covers the claim dispatcher, evaluation,
 environment checking, reveal, membership and role-binding claims. Every
@@ -238,8 +238,8 @@ peak-RSS bound. The execution itself happens before the record can be
 measured. An earlier artifact/fixed-table estimate rejects budgets that
 splitting cannot satisfy. Generated matrix sizes are checked against the plan
 before proving. `--max-ram` is the whole process's RAM budget in GiB, across
-all lanes; without it, `MemTotal` less 20% is used, and neither free memory
-nor cgroup limits are read. Shard rows default to `0`: the planner chooses
+all lanes; without it, 80% of `min(MemTotal, static cgroup limit)` is used, and the static cgroup
+ceiling is included. Shard rows default to `0`: the planner chooses
 the largest shards that fit the budget. CUDA runs also bound each shard's
 committed cells by `AIUR_TRACE_SHARD_MAX_CELLS` (1.5 billion, sized for a
 96 GB device). An explicit `--shard-rows` caps rows; small caps multiply
@@ -257,7 +257,7 @@ prints their proofs; flags that only matter to an aggregate root, such as
 `--binding-proof`, are rejected there. `ix check --ram-budget` and
 `ix prove --exec-only` execute and plan each selected shard without proving,
 cutting an over-budget shard into whole blocks, and `ix shard refine` runs
-the same loop with a per-leaf budget (`MemTotal` less 20% by default),
+the same loop with a per-leaf budget (80% of `min(MemTotal, static cgroup limit)` by default),
 keeping every leaf that already has a verified proof in the shard-proof
 index. Their reports use `ix-formal-run/1` and contain per-part plans,
 timings and failures. A failed run does not publish a refined manifest and

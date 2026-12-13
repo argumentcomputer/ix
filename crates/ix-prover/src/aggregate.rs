@@ -166,7 +166,8 @@ impl DynamicProof {
     let raw = bytes
       .strip_prefix(DYNAMIC_MAGIC)
       .ok_or("not a dynamically linked Aiur proof")?;
-    let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+    let batch =
+      aiur::trace::stark::decode_batch_proof(raw).map_err(|e| e.to_string())?;
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing dynamic proof bytes".into());
     }
@@ -393,8 +394,8 @@ impl DynamicCircuitRegistry {
     if proof.output != output {
       return Err("dynamic proof output words mismatch".into());
     }
-    let batch =
-      BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    let batch = aiur::trace::stark::decode_batch_proof(&proof.raw)
+      .map_err(|e| e.to_string())?;
     if batch.to_bytes().map_err(|e| e.to_string())? != *proof.raw {
       return Err("noncanonical or trailing dynamic proof bytes".into());
     }
@@ -3134,8 +3135,8 @@ impl Backend for Formal {
     let system = &self.systems[index(kind)];
     let verifier = system.verifier();
     let args = system.program().checked().field().decode(args)?;
-    let batch =
-      BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
+    let batch = aiur::trace::stark::decode_batch_proof(&proof.raw)
+      .map_err(|e| e.to_string())?;
     if kind == ChildKind::Ixvm {
       ixvm::pin::check_proof_row_cap_weighted(
         &self.ixvm_weights,
@@ -3198,7 +3199,8 @@ impl Backend for Formal {
     } else {
       return Err("not a formal Aiur proof".into());
     };
-    let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+    let batch =
+      aiur::trace::stark::decode_batch_proof(raw).map_err(|e| e.to_string())?;
     if batch.to_bytes().map_err(|e| e.to_string())? != raw {
       return Err("noncanonical or trailing proof bytes".into());
     }

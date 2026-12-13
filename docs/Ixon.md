@@ -2,9 +2,20 @@
 
 Ixon is a content-addressed, alpha-invariant binary serialization format for Lean kernel types. It is designed for the Ix platform's cryptographic verification and zero-knowledge proof systems.
 
+The compiler normalizes its output. Canonical binary encoding of an individual
+record does not make the record unique for its kernel reading. For example,
+unused sharing entries can change the address without changing the term
+read by the kernel. Binder metadata can affect a commitment even where the
+host checker ignores it. A host receipt alone cannot establish that an
+artifact came from the normalizing compiler. The optional
+[IXHC v2 host receipt](host-admission.md) requires complete binder data,
+canonical mode bytes and the compiler's K16 sharing layout. For proofs
+designated by the role table whose normalized bodies match committed
+role evidence, it requires the proof writer's exact committed bytes.
+
 ## Design Goals
 
-1. **Alpha-invariance**: Structurally identical terms have identical serializations, regardless of variable names. The expression `fun (x : Nat) => x` and `fun (y : Nat) => y` serialize to the same bytes.
+1. **Alpha-invariance**: The compiler serializes alpha-equivalent terms identically. The expression `fun (x : Nat) => x` and `fun (y : Nat) => y` serialize to the same bytes.
 
 2. **Content-addressing**: Every constant is identified by the blake3 hash of its serialized content. This enables deduplication and cryptographic verification.
 
@@ -1230,9 +1241,8 @@ Child references are never absolute indices:
   child bytes at all.
 - **Explicit references.** A structural slot whose bit is clear (a shared
   node: an expression-cache hit, or any other position) is `N0` of the
-  backward delta `(i − 1 − c) mod 2^64`. Forward references are
-  representable (they wrap), so every arena of `u64` indices has an
-  encoding.
+  backward delta `i − 1 − c`. The reader requires a delta smaller
+  than `i` before subtracting, so every decoded child precedes its parent.
 - **One encoding per arena.** The writer marks a slot implicit exactly
   when its child is `top − 1`; the reader rejects an explicit slot equal to
   `top − 1`, an implicit slot with `top = 0`, mask bits beyond the kind's
@@ -1602,9 +1612,12 @@ count (N0)
                            -- ConstantMeta + original span meta_len bytes
 ```
 
-Entries stay sorted by ascending name hash (the diff meta sweep
-merge-joins two files' §5 sections on it), so `name_idx` values are
-not monotonic — both indices are absolute, not delta-coded.
+Entries must be strictly ascending by name hash. The diff metadata sweep
+merge-joins two files' §5 sections in this order. Both indices are absolute
+and `name_idx` may decrease between entries. Full readers reject older
+noncanonical files containing duplicate or unordered names, and metadata
+arenas containing forward or self references. Recompile such files from
+source. The format of canonical records has not changed.
 
 `hint` is the **exact per-name reducibility hint** (`none` for
 theorems etc.). It lives here — not in §3 — because alpha-identical
@@ -2106,6 +2119,12 @@ serialized in mask bit order. Expression fields are revealed as `Address
 constructors carry `field_modes` (`N0` count + 1 byte `FieldMode::to_code` per
 entry; `[]` when all fields are `inherited`, else `fields` entries) at mask bit
 6 (`0x40`, 7-bit mask).
+
+For a mutual reveal (variant 8), mask 0 represents the empty list. Mask 1
+requires a positive entry count. The Lean and Rust host decoders reject
+mask 1 followed by a zero count. The pinned IxVM-A and IxVM-C decoders still
+accept that alternate encoding. Consumers of raw proof inputs must check
+canonical claim bytes separately before relying on their digest.
 
 ### Proof Structure
 

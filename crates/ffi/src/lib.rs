@@ -47,6 +47,13 @@ mod shrinker;
 pub mod lean;
 mod sha256;
 
+/// Lean may share an external value and finalize it on another thread.
+/// Require this of every payload even when lean-ffi omits these bounds.
+fn register_external<T: Send + Sync + 'static>()
+-> lean_ffi::object::ExternalClass {
+  lean_ffi::object::ExternalClass::register_with_drop::<T>()
+}
+
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

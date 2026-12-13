@@ -110,7 +110,7 @@ public def run : IO UInt32 := do
       s!"direct claim statement missing '{needle}':\n{directStmt}"
 
   let compDirectStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compiledDirect true))
-  for needle in ["kind: check-env", "compiled_ixvm_certified_single_run_soundness",
+  for needle in ["kind: check-env", "compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip",
       "~124b classical byte-ROM"] do
     ensure (has compDirectStmt needle)
       s!"compiled direct claim statement missing '{needle}':\n{compDirectStmt}"
@@ -118,7 +118,7 @@ public def run : IO UInt32 := do
     s!"compiled direct claim statement unexpectedly printed theorem: none:\n{compDirectStmt}"
 
   let aggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .aggregate))
-  for needle in ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
+  for needle in ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"] do
     ensure (has aggrStmt needle)
       s!"aggregate claim statement missing '{needle}':\n{aggrStmt}"
@@ -132,7 +132,7 @@ public def run : IO UInt32 := do
       s!"compiled aggregate claim statement missing '{needle}':\n{compAggrStmt}"
 
   let compStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compressed))
-  for needle in ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
+  for needle in ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
       "WellFounded Dep", "ChildKnowledgeAfter", "outer STARK or legacy pairing layer"] do
     ensure (has compStmt needle)
       s!"compressed claim statement missing '{needle}':\n{compStmt}"
@@ -141,14 +141,14 @@ public def run : IO UInt32 := do
 
   let compOuterStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim
     (route := .compiledCompressed (uncertified := false) (zk := false)))
-  for needle in ["compiled_ixvm_outer_compact_vset_e2e_bits_123_strict", "outerVerify_sound",
+  for needle in ["compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip", "outerVerify_sound",
       "Ix.Cert.Aggr.MultiStarkAggrPcd"] do
     ensure (has compOuterStmt needle)
       s!"compiled compact compressed claim statement missing '{needle}':\n{compOuterStmt}"
 
   let compOuterZkStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim
     (route := .compiledCompressed (uncertified := false) (zk := true)))
-  for needle in ["compiled_ixvm_outer_zk_vset_e2e_bits_123_strict",
+  for needle in ["compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip",
       "outerVerify_zk_sound_bits_123_7", "Ix.Cert.Aggr.MultiStarkAggrPcd"] do
     ensure (has compOuterZkStmt needle)
       s!"compiled zk compressed claim statement missing '{needle}':\n{compOuterZkStmt}"

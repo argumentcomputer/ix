@@ -105,7 +105,7 @@ private def check : IO Nat := do
     ensure (typed.stdout.contains "1 typed only") "typed was hidden as logical acceptance"
     for (subject, verdict) in [(label "fidelityAxiom", "decline"), ("RejectedSubject", "reject"), ("BlockedSubject", "blocked")] do
       let out ← call #["--consts", subject, "--fail-out", failures.toString] #[]
-      expect out 3
+      expect out (if verdict == "reject" then 3 else exitUnsupported)
       checkRow out (0 : Nat) (1 : Nat) (1 : Nat)
       let text ← IO.FS.readFile failures
       ensure (text.contains verdict && _root_.Ix.Cli.ConstsFile.parseLines text == #[subject]) "named fail-out did not roundtrip"
@@ -114,11 +114,11 @@ private def check : IO Nat := do
     checkRow aliasFailures (0 : Nat) (5 : Nat) (5 : Nat)
     ensure ((← _root_.Ix.Cli.ConstsFile.read failures.toString) == badAliases) "failing alias stream lost order or coverage"
     let failed ← call #["--anon", "--consts", s!"#{ax.addr}", "--fail-out", failures.toString] #[]
-    expect failed 3
+    expect failed exitUnsupported
     ensure (failed.stdout.contains "anon mode" && (← _root_.Ix.Cli.ConstsFile.read failures.toString) == #[toString ax.addr])
       "anonymous fail-out was swallowed as a comment"
     let replay ← call #["--anon", "--consts-file", failures.toString] #[]
-    expect replay 3
+    expect replay exitUnsupported
     checkRow replay (0 : Nat) (1 : Nat) (1 : Nat)
     for args in [#["--consts", "missing"], #["--consts", ""], #["--consts-file", empty.toString],
         #["--max", "0"], #["--workers", "0"]] do
@@ -153,9 +153,9 @@ private def check : IO Nat := do
     expect partialRun exitPartial
     ensure (partialRun.stdout.contains "partial check: the artifact carries no role binding")
       "partial whole run did not say so"
-    ensure (runExit { wholeReport with targets := #[] } true == exitPartial &&
-      runExit { wholeReport with targets := #[] } false == 0 &&
-      (coverageNotice { wholeReport with targets := #[] } false).any (·.contains "selected checking only"))
+    ensure (runExit { wholeReport with targets := #[], rows := #[] } true == exitPartial &&
+      runExit { wholeReport with targets := #[], rows := #[] } false == 0 &&
+      (coverageNotice { wholeReport with targets := #[], rows := #[] } false).any (·.contains "selected checking only"))
       "partial-check exit or notice changed"
     -- `--json`, `--json-name` and `--per-const`. A whole run writes one results row,
     -- keyed by --json-name, and the per-record CSV, and exits as the same run
@@ -184,6 +184,11 @@ private def check : IO Nat := do
     ensure ((← status "fixture") == some "rejected" && (← row "env").isNone &&
       (← constants "fixture") == some wholeReport.records)
       s!"whole --json row lost its key, status or record count: {← IO.FS.readFile results}"
+    let some timings ← row "fixture" | throw (IO.userError "missing timing row")
+    let seconds := fun k => IO.ofExcept (timings.getObjValAs? Float k)
+    let wall ← seconds "check-time"
+    ensure (wall + 0.002 ≥ (← seconds "input-time") + (← seconds "run-time") &&
+      wall + 0.002 ≥ (← seconds "prepare-time")) "whole timing omitted authentication or checking"
     ensure ((← csvRows ()) == wholeReport.rows.size) "whole --per-const CSV is not one row per record"
     reset ()
     calls.modify (· + 1)
@@ -203,7 +208,8 @@ private def check : IO Nat := do
       (← row "CliAlias0").isNone && (← row "fx").isNone && ((← constants "fx/CliAlias0").getD 0) > 0)
       s!"per-name rows lost their keys or statuses: {← IO.FS.readFile results}"
     ensure ((← csvRows ()) > 0) "per-name --per-const CSV is empty"
-    ensure (perName.stdout.contains "1/2 subjects passed") s!"per-name summary changed\n{perName.stdout}"
+    ensure (perName.stdout.contains "1/2 subjects passed" &&
+      perName.stdout.contains "uncertified per-record verdict") s!"per-name summary changed\n{perName.stdout}"
     -- An anonymous run resolves Lean names too; a name that resolves to nothing is
     -- reported and the others still run, with the usage exit.
     reset ()
@@ -213,15 +219,15 @@ private def check : IO Nat := do
       anonRows.stderr.contains "missing: unresolved")
       s!"unresolved name aborted the per-name rows\n{anonRows.stderr}"
     expect (← call #["--consts", "CliAlias0", "--json", results.toString, "--fail-out", failures.toString] #[]) 2
-    -- `--allow-declined`: record-check mode tolerates `decline` and `blocked`
+    -- `--allow-declined`: record-check mode reports `decline` and `blocked`
     -- (when no record was rejected), skips whole-artifact admission, still
     -- fails with exit 3 / `rejected` on `reject`, and rejects host-statement output.
     reset ()
     let declinedOk ← call #["--allow-declined", "--consts",
       String.intercalate "," [label "fidelityAxiom", "BlockedSubject"], "--json", results.toString] #[]
-    expect declinedOk 0
-    ensure ((← status (label "fidelityAxiom")) == some "ok" && (← status "BlockedSubject") == some "ok")
-      s!"--allow-declined did not mark declined/blocked rows ok: {← IO.FS.readFile results}"
+    expect declinedOk exitUnsupported
+    ensure ((← status (label "fidelityAxiom")) == some "unsupported" && (← status "BlockedSubject") == some "unsupported")
+      s!"--allow-declined did not report unsupported rows: {← IO.FS.readFile results}"
     reset ()
     let declinedReject ← call #["--allow-declined", "--json", results.toString, "--json-name", "fixture"] #[]
     expect declinedReject 3
@@ -233,10 +239,10 @@ private def check : IO Nat := do
       cmd := ix.toString,
       args := #["check-lean", cleanPath.toString, "--allow-declined", "--json", results.toString],
       env := neutral }
-    expect cleanDeclined 0
-    ensure ((← status "env") == some "ok" &&
+    expect cleanDeclined exitPartial
+    ensure ((← status "env") == some "partial" &&
       cleanDeclined.stdout.contains "record check (--allow-declined); no whole-artifact receipt")
-      s!"--allow-declined whole run was not ok: {← IO.FS.readFile results}\n{cleanDeclined.stdout}"
+      s!"--allow-declined whole run failed to mark partial coverage: {← IO.FS.readFile results}\n{cleanDeclined.stdout}"
     expect (← call #["--allow-declined", "--host-store"] #[]) 2
     let count ← calls.get
     IO.println s!"check-lean CLI: {count} process controls; modes, exact aliases/cap, all five outcomes, fail-out, usage/infra exits, --json/--json-name/--per-const rows passed"

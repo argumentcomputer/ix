@@ -57,6 +57,11 @@ alternative is about the hashes of the observed runs, not a closed existential.
   `packDigest (Address.blake3 (Claim.ser claim))`, i.e. `ClaimsFor idx (packDigest …) bytes`.
   This is proved (`serializeClaims` writes the bincode claims encoding), with a fixture `#guard`
   as a cross-check.
+* [`ixvm_two_run_soundness_displayed`](../Ix/Cert/IxVMBridge/Displayed.lean)
+  applies the same bound to the actual serialized binding and typing claims.
+  `Claim.de_ser` proves decoding recovers each well-formed claim.
+  `ClaimHashAgreement` assumes Rust and pure Lean BLAKE3 agree on those bytes.
+  The statement retains the collision alternative and both accepted runs.
 
 How the bound is obtained (`TwoRun.lean`): the failure event is contained in "the first
 verification accepts while its preamble fails the base-field statement, or the second does"
@@ -75,7 +80,7 @@ existential escape such as "there is a collision" or "there is an accepting proo
 
 | Step | File | Content |
 |---|---|---|
-| CertiFRI pin | `lakefile.lean` | `github.com/argumentcomputer/CertiFRI` @ `927cad76872db0ee2c67ec04f678a1ea327e5920` |
+| CertiFRI pin | `lakefile.lean` | `github.com/argumentcomputer/CertiFRI` @ `d2ea2677e0fbeb3a2954b6945539c57264c8f726` |
 | Imported key | `Imported.lean` | tight base-field soundness of `verifyBatchBytes` for the imported pinned key |
 | Base-field tables → Aiur traces | `Adapt.lean`, `KeySem.lean`, `Defs.lean` | `StageOneTables` gives sharded `LoweredSystemSatisfied` under `KeyGraphSem`, `FixedTableSem` |
 | Several shards | `Sharded*.lean` | sharded ROM validity and memo checker; ROM traces are never concatenated |
@@ -90,7 +95,7 @@ existential escape such as "there is a collision" or "there is an accepting proo
 * **No output words in the public claim.** `ixvmClaimsBytes` serializes
   `buildClaim idx d #[]`: channel, entry index, eight digest words, no output words. The lowered
   root message includes the output words and the LogUp balance matches messages only up to
-  trailing zeros. `verify_claim` returns `()` (`IxVM/IxVM/Source/IxVM.lean`), so its output has
+  trailing zeros. `verify_claim` returns `()` (`IxVM_A/IxVM_A/Source/IxVM.lean`), so its output has
   no words; the link field `rootEncode` states the trimmed equality and `decoded` that the
   output decodes.
 * **Several shards.** A circuit has one trace per shard where it is active; ROM circuits have
@@ -149,7 +154,7 @@ Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a ker
   covers hand-written `IxVM` batch proofs only. For Endpoint 1 outer STARK compression
   (`OuterCompact.outerAcceptsStrict`, `OuterSound`, `OuterZkSound`, `OuterTiling2Sound`) and
   the compiled `IxVM` / 4-stage Frontend multi-hop end-to-end stacks (`CompiledIxVMClosureManifest`,
-  202 roots across `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`,
+  466 roots across `CompiledIxVMOuterE2E`, `CompiledIxVMOuterExtract`,
   `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`,
   `ShippedCompressWrapMultiHopE2E`, `CompiledIxVMOuterQrom`, `CompiledIxVMFullQrom`, and
   `CompiledIxVMShippedOuterQrom`, up to `MAX_AIUR_HOPS = 8`), see

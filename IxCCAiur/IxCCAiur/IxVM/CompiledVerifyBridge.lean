@@ -1,3 +1,4 @@
+import IxCCAiur.IxVM.PinChecks
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.ParamsEntrySound
@@ -889,55 +890,6 @@ end BigParamsBridge
 /-! ## Section 2b: Static Trace-ROM Depth & `hfuel` Discharge -/
 
 section StaticTraceROMBound
-
-mutual
-
-/-- Static upper bound on the inline `.construct` nesting depth of any `Aiur.Value` decoded
-from a given `Aiur.Layout`. -/
-def layoutInlineDepth : Aiur.Layout → Nat
-  | .field => 0
-  | .ptr _ => 0
-  | .tuple ls => layoutListInlineDepth ls
-  | .enum _ ctors => 1 + layoutCtorListInlineDepth ctors
-termination_by l => sizeOf l
-
-/-- Maximum `layoutInlineDepth` across a tuple's component layouts. -/
-def layoutListInlineDepth : List Aiur.Layout → Nat
-  | [] => 0
-  | l :: ls => Nat.max (layoutInlineDepth l) (layoutListInlineDepth ls)
-termination_by ls => sizeOf ls
-
-/-- Maximum `layoutInlineDepth` across an enum's constructor payload layouts. -/
-def layoutCtorListInlineDepth : List (String × Aiur.Layout) → Nat
-  | [] => 0
-  | (_, l) :: rest => Nat.max (layoutInlineDepth l) (layoutCtorListInlineDepth rest)
-termination_by cs => sizeOf cs
-
-end
-
-/-- Static inline constructor depth bound for a single `Aiur.Ty` under `decls`. -/
-def tyInlineDepth (decls : Aiur.Declarations) (ty : Aiur.Ty) : Nat :=
-  match (decls.layout ty).toOption with
-  | some layout => layoutInlineDepth layout
-  | none => 0
-
-/-- Maximum `tyInlineDepth` across all circuit memory types `tys`. -/
-def maxMemoryInlineDepth (decls : Aiur.Declarations) (tys : List Aiur.Ty) : Nat :=
-  tys.foldl (fun acc ty => Nat.max acc (tyInlineDepth decls ty)) 0
-
-/-- Static upper bound on `BigNatChainBridge.romValDepthBound` for any `WidthROM` of length
-`≤ romCap` decoded through `(Erasure.typedROM sys rom).decode decls`. -/
-def staticRomValDepthBound {F : Type} (sys : Aiur.Circuit.System F)
-    (decls : Aiur.Declarations) (romCap : Nat) : Nat :=
-  (romCap * (Aiur.Circuit.Erasure.memoryTypes sys).length) *
-    maxMemoryInlineDepth decls (Aiur.Circuit.Erasure.memoryTypes sys)
-
-/-- Effective static `romDepth` parameter for `checkStaticHfuelParametric` / `checkStaticHfuel55`:
-`0` whenever `ptrSlope = 0` (no pointer-equality recursion overhead), otherwise
-`staticRomValDepthBound sys decls romCap`. -/
-def effectiveRomDepthBound {F : Type} (sys : Aiur.Circuit.System F)
-    (decls : Aiur.Declarations) (ptrSlope romCap : Nat) : Nat :=
-  if ptrSlope == 0 then 0 else staticRomValDepthBound sys decls romCap
 
 private theorem foldl_max_ge_init_cvb {α : Type} (f : α → Nat) :
     ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => Nat.max acc (f x)) init

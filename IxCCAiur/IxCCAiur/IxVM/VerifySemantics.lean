@@ -3577,14 +3577,15 @@ private theorem convertWCtors_origin {rt : WRoleTable} {st : LoadedEnv} {blockAd
     (hBlkLk : constTrieLookup st.consts blockAddr = some blkLC)
     (hBlkInfo : blkLC.c.info = .muts ms)
     (hAt : ms[indIdx]? = some (.indc ind)) :
-    ∀ {cs : List WCtor} {out : List (ConstantInfo .anon)},
+    ∀ {cs : List WCtor} {pos : Nat} {out : List (ConstantInfo .anon)},
       (∀ ct ∈ cs, ct ∈ ind.ctors) →
-      convertWCtors rt blake3PureWords blockAddr indIdx shareTree ctx cs = some out →
+      convertWCtors rt blake3PureWords blockAddr indIdx shareTree ctx cs pos = some out →
       ∀ c₀ ∈ out, IndBlockMemberOrigin rt st c₀
-  | [], _, _, h, _, hm => by unfold convertWCtors at h; cases h; exact nomatch hm
-  | ct :: _, _, hSub, h, c₀, hm => by
+  | [], _, _, _, h, _, hm => by unfold convertWCtors at h; cases h; exact nomatch hm
+  | ct :: _, _, _, hSub, h, c₀, hm => by
     unfold convertWCtors at h
     dsimp only at h
+    split at h; · exact nomatch h
     split at h; · exact nomatch h
     split at h
     · rename_i _ hrest

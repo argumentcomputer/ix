@@ -37,7 +37,7 @@
     "lean_host_toolchain": "leanprover/lean4:v4.34.1",
     "foundry_forge_version": "1.10.0 (083e229941)",
     "tier2_updates": {
-      "t2_ixcc_cli": "landed (ix f6de97a5f: unified 12/12 RcReplay.runUnified + lib-pinned partial-replay --bignat with uncertifiedPolicyBit + retired --uncertified)",
+      "t2_ixcc_cli": "landed (ix f6de97a5f: unified 12/12 RcReplay.runUnified + lib-pinned partial-replay --bignat with uncertifiedPolicyBit). Current --uncertified selects replay only.",
       "t2_certifri_ref": "landed (CertiFRI 2baa404 + ix VerifierRefinement a7778f71a)",
       "t2_bls12381": "landed (ix 4c64217da)",
       "t2_link_elab": "landed (ix f11f21fc0)",
@@ -92,6 +92,7 @@
     "bn254_security_bits_estimate": "100-103 (exTNFS; Botrel 2026: 2^103.2)",
     "groth16_x86_verifier": {
       "module": "IxCCAiur.Compression.Groth16X86.verifyGroth16Bytes",
+      "certification_level": "unrecorded (historical flags, current --machine requires --shape-only or --uncertified)",
       "compile_flags": "ixcc compile --rc off --opt --region 536870912 --exe --machine --embed-cert --cert-mode 01",
       "note_ast_depth": "Wrapper chunks 640 B VK and 256 B proof into 32 B lists (depth <= 32) to stay within IxCC's 256-depth Anf global budget; unmodified Groth16X86.plonkWrapperVkBytes (640-cons literal list) exceeds Anf's 256-depth global budget.",
       "core_elf_bytes": 236947,

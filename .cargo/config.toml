@@ -1,5 +1,5 @@
-[build]
-rustflags = ["-Ctarget-cpu=native"]
+# Use the Rust target baseline by default. For a local benchmark only, set
+# RUSTFLAGS="-Ctarget-cpu=native" when invoking cargo or lake.
 
 # Lean's bundled toolchain links against glibc stubs older than 2.38, whose
 # headers in C23 mode, the default of recent GCC, redirect `strtol` and its

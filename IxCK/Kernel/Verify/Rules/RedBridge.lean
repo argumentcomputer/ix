@@ -83,13 +83,13 @@ theorem reduceNat_bridge (hw : WhnfBridge env fuel)
       | some n₂ =>
         rw [hrb] at h
         dsimp only at h
-        cases hres : natOpResult c n₁ n₂ with
+        cases hres : natOpResultExec c n₁ n₂ with
         | none => rw [hres] at h; simp [pure, Except.pure] at h
         | some r =>
           rw [hres] at h
           simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq] at h
           subst h
-          exact .natOp hmem hstored (hw hwa) hra (hw hwb) hrb hres
+          exact .natOp hmem hstored (hw hwa) hra (hw hwb) hrb (natOpResultExec_sound hres)
     · split at h
       · cases hwa : whnf .verified env fuel d a with
         | error err => rw [hwa] at h; exact nomatch h

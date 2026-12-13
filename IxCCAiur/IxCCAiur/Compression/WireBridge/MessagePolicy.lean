@@ -544,7 +544,7 @@ theorem messagesOk_of_mirror {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
       | cons y ys => exact ⟨hmr.1, ih ys hmr.2⟩
   have hcp := checkClosurePairs_of_assert hixr hB hpairs
   unfold Ix.Cert.MultiStark.Pinned.messagesOk
-  simp only [hunseg, hnomem, Bool.not_false, Bool.true_or, Bool.and_true, Bool.and_eq_true,
+  simp only [hunseg, hnomem, Bool.not_false, Bool.or_true, Bool.and_true, Bool.and_eq_true,
     decide_eq_true_eq, List.all_eq_true, List.mem_range]
   refine ⟨⟨hcp, ?_⟩, fun i hi => ?_⟩
   · have e1 : natListLen (systemRomWidths m.circuits) ≤

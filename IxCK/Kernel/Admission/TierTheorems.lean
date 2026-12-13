@@ -152,9 +152,52 @@ theorem checkBytesTiered_has_model (V : Type u) [Ix.Kernel.SetTheory V] {hash : 
   obtain ⟨-, t, pre, constants, -, -, -, hc⟩ := checkBytesTiered_ok h
   exact checkConstantsWith_has_model V (checkConstantsTiered_ok V hc).1
 
-/-- **The tier over the tiered entry**: the logical environment is well
-formed and misses every tier constant, and every tier constant is typed in
-its scope over the tier reader's declarations. -/
+/-- **The tier over `checkBytesTieredUsing`, with `readTier` fidelity (`IX-49`)**:
+the logical environment is well formed and misses every tier constant, extending
+it with opaque tier constants stays well formed, and every tier constant is
+typed in its scope over the exact declarations produced by `readTier` on the
+tier partition of the decoded records. -/
+theorem checkBytesTieredUsing_typed (V : Type u) [Ix.Kernel.SetTheory V]
+    {prelude : Ix.Kernel.RoleTable → Except String (Prelude .anon)}
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon} {ts : List (TierConst .anon)}
+    (h : checkBytesTieredUsing prelude hash binding limits records blobs hint = .ok (env, ts)) :
+    Ix.Kernel.EnvWF env ∧ (∀ c ∈ ts, env.find? c.cv.name = none) ∧
+      Ix.Kernel.EnvWF (env.extendOpaque ts) ∧
+      ∃ t pre constants tds,
+        admitBinding hash binding = .ok t ∧ prelude t = .ok pre ∧
+        decodeRecords limits records = .ok constants ∧
+        readTier (streamContext hash t pre constants blobs hint) (partitionTier constants).2 = .ok tds ∧
+        ∀ c ∈ ts, TypedIn env (tds.toList.map (·.2)) ts c := by
+  obtain ⟨-, t, pre, constants, ht, hpre, hdec, hc⟩ := checkBytesTieredUsing_ok h
+  obtain ⟨-, hwf, hfresh, hwfT, tds, hread, htyped⟩ := checkConstantsTiered_ok V hc
+  exact ⟨hwf, hfresh, hwfT, t, pre, constants, tds, ht, hpre, hdec, hread, htyped⟩
+
+/-- **The tier over the tiered entry, with `readTier` fidelity (`IX-49`)**: the
+logical environment is well formed and misses every tier constant, extending it
+with opaque tier constants stays well formed, and every tier constant is typed
+in its scope over the exact declarations produced by `readTier` on the tier
+partition of the decoded records. -/
+theorem checkBytesTiered_typed_readTier (V : Type u) [Ix.Kernel.SetTheory V]
+    {hash : ByteArray → Address} {binding : Binding} {limits : Limits}
+    {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
+    {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
+    {env : Ix.Kernel.Env .anon} {ts : List (TierConst .anon)}
+    (h : checkBytesTiered hash binding limits records blobs hint = .ok (env, ts)) :
+    Ix.Kernel.EnvWF env ∧ (∀ c ∈ ts, env.find? c.cv.name = none) ∧
+      Ix.Kernel.EnvWF (env.extendOpaque ts) ∧
+      ∃ t pre constants tds,
+        admitBinding hash binding = .ok t ∧ preludeFor t = .ok pre ∧
+        decodeRecords limits records = .ok constants ∧
+        readTier (streamContext hash t pre constants blobs hint) (partitionTier constants).2 = .ok tds ∧
+        ∀ c ∈ ts, TypedIn env (tds.toList.map (·.2)) ts c :=
+  checkBytesTieredUsing_typed V h
+
+/-- **The tier over the tiered entry**: backwards-compatible projection of
+`checkBytesTiered_typed_readTier` (use `checkBytesTiered_typed_readTier` for
+the `readTier` conjunct, `IX-49`). -/
 theorem checkBytesTiered_typed (V : Type u) [Ix.Kernel.SetTheory V] {hash : ByteArray → Address}
     {binding : Binding} {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : ConstRef Address → Option Ix.Kernel.ReducibilityHint}
@@ -162,8 +205,7 @@ theorem checkBytesTiered_typed (V : Type u) [Ix.Kernel.SetTheory V] {hash : Byte
     (h : checkBytesTiered hash binding limits records blobs hint = .ok (env, ts)) :
     Ix.Kernel.EnvWF env ∧ (∀ c ∈ ts, env.find? c.cv.name = none) ∧
       ∃ tds : List (TierDecl .anon), ∀ c ∈ ts, TypedIn env tds ts c := by
-  obtain ⟨-, t, pre, constants, -, -, -, hc⟩ := checkBytesTiered_ok h
-  obtain ⟨-, hwf, hfresh, -, tds, -, htyped⟩ := checkConstantsTiered_ok V hc
-  exact ⟨hwf, hfresh, _, htyped⟩
+  obtain ⟨hwf, hfresh, -, _, _, _, tds, -, -, -, -, htyped⟩ := checkBytesTiered_typed_readTier V h
+  exact ⟨hwf, hfresh, tds.toList.map (·.2), htyped⟩
 
 end Ix.Kernel.Admission

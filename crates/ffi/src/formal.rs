@@ -37,15 +37,15 @@ struct FormalProgram(Program);
 pub(crate) struct FormalSystem(pub(crate) System);
 
 static ENVIRONMENT_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<FormalEnvironment>);
+  LazyLock::new(crate::register_external::<FormalEnvironment>);
 static REQUEST_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<FormalRequest>);
+  LazyLock::new(crate::register_external::<FormalRequest>);
 static REGISTRY_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<FormalRegistry>);
+  LazyLock::new(crate::register_external::<FormalRegistry>);
 static PROGRAM_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<FormalProgram>);
+  LazyLock::new(crate::register_external::<FormalProgram>);
 static SYSTEM_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<FormalSystem>);
+  LazyLock::new(crate::register_external::<FormalSystem>);
 
 type Borrowed<'a, T> = LeanExternal<T, LeanBorrowed<'a>>;
 

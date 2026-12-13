@@ -2057,6 +2057,9 @@ structure Compiled where
   /-- Resolved `(entryName, fnIdx)` table from `execution.bytecode.entries`, emitted as
   `entry_index` in `.ixa.pin.json`. -/
   entryIndices : List (String × Nat) := []
+  /-- Final grouping plan passed to `exportPreparedPlanWithEncoding` on certified builds,
+  matching the `groups` argument of `Ix.Cert.ProgramBridge.buildFromExportPerChip`. -/
+  groupPlan : List (String × List String) := []
 
 /-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
 def blake3Hex (bytes : ByteArray) : String :=
@@ -7151,6 +7154,112 @@ private def checkStarkKeyV6WireLimits {FieldTy : Type} [Field FieldTy] [Decidabl
   if !bad.isEmpty then
     throw s!"stark-key v6 wire format overflow (u16 limit {u16Max}): {bad.size} circuit(s) exceed limit: {", ".intercalate (bad.toList.take 8)}"
 
+/-- Certified IxVM grouping accepts logical chip names, including aliases.
+Check before folding onto physical representatives, so an obsolete profile
+cannot silently assign zero rows across a renamed program. -/
+def checkIxvmProfile (names : List String) (rows : Std.HashMap String Nat) :
+    Except String Unit := do
+  let chips := Std.HashSet.ofList names
+  let stale := rows.toList.filter (fun (name, _) => !chips.contains name)
+  unless stale.isEmpty do
+    throw s!"IxVM-C profile has {stale.length} stale names out of {rows.size}, including {stale.head?.map Prod.fst}. Refresh --profile-rows."
+
+#guard (checkIxvmProfile ["a", "b"] (Std.HashMap.ofList [("b", 12)])).isOk
+#guard !(checkIxvmProfile ["a"] (Std.HashMap.ofList [("b", 12)])).isOk
+
+/-- Shared deterministic chip-grouping resolver for certified per-chip builds
+(`compileTypedPackageCertifiedIO` and `--verify-pin`). Produces the exact `groups` list passed to
+`Aiur.Trace.exportPreparedPlanWithEncoding` and `Ix.Cert.ProgramBridge.buildFromExportPerChip`. -/
+def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule)
+    (artifact : Aiur.Optimized.Artifact F) (physical : Aiur.Optimized.Physical.Prepared artifact)
+    (autoGroup : Bool := false) (autoGroupMaxMembers : Nat := 24)
+    (groupPlan? : Option (List (String × List String)) := none)
+    (vectorize : VectorizeOptions := {})
+    (autoGroupDense : Bool := false) (autoGroupColdRows : Nat := 64)
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {})
+    (quiet : Bool := false) :
+    IO (List (String × List String) × Option (Std.HashMap String ChipGroupMetrics)) := do
+  let chips := artifact.system.chips.map fun c =>
+    (c.name, c.numVars, c.sends.length, c.memory.length)
+  if l.entry == "IxVM::verify_claim" then
+    if let some rows := autoGroupProfile.rows? then
+      IO.ofExcept (checkIxvmProfile (artifact.unmerged.chips.map (·.name)) rows)
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 4 then 5 else 3
+  let physChipList := physical.system.chips
+  let physChips := physChipList.map fun c =>
+    (c.name, c.numVars, c.sends.length, c.memory.length)
+  let physProfile := autoGroupProfile.foldRepresentatives physical.representative
+  let vecPinned := vectorize.ungroupedSingletons artifact.entries physChips
+  match groupPlan? with
+  | some plan => do
+    let maxDegMap := chipMaxDegMapOf artifact.system.chips
+    let overDeg :=
+      plan.flatMap fun (gName, ms) =>
+        ms.filterMap fun nm =>
+          let d := maxDegMap.getD nm 2
+          if d > maxPlanDeg then some s!"{nm}({gName},deg={d})" else none
+    if !quiet && !overDeg.isEmpty then
+      IO.println s!"group-plan: left {overDeg.length} member(s) standalone \
+        (constraint degree > {maxPlanDeg} exceeds Grouping.compile cap={maxPlanDeg}): {", ".intercalate overDeg}"
+    pure (sanitizeGroupPlan artifact.entries chips plan
+      (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
+      (chipMaxDeg := maxDegMap)
+      (maxMemberConstraintDeg := maxPlanDeg)
+      (excludeChips := vecPinned)
+      (skipAutoGroup := vectorize.explicitChipNames), none)
+  | none => do
+    let chipMetrics ← chipGroupMetricsMapParIO ZMod.val physChipList
+    let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+      cs.foldl (fun acc' c => addToGroup acc' g c) acc
+    let mergedGroups1 :=
+      if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isSome then
+        mergedGroups0.filter fun (g, _) => preserveExplicitGroupUnderProfile g
+      else mergedGroups0
+    let mergedGroups2 := remapGroupMembers mergedGroups1 physical.representative
+    let mergedGroups :=
+      if vecPinned.isEmpty then mergedGroups2
+      else mergedGroups2.filterMap fun (g, cs) =>
+        let cs' := cs.filter fun c => !vecPinned.contains c
+        if cs'.isEmpty then none else some (g, cs')
+    let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy physChips mergedGroups autoGroupMaxMembers
+      (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+    let pinnedSingles :=
+      if vecPinned.isEmpty then pinnedSingles0
+      else physChips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
+        if vecPinned.contains nm then s.insert nm else s
+    if autoGroup && autoGroupDense then
+      pure (buildDenseAutoGroups artifact.entries physChips boundedGroups autoGroupMaxMembers
+        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
+        (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows), some chipMetrics)
+    else
+      let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
+          staticHotChipsOf physChipList
+        else {}
+      let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
+          boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
+          (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
+          (hotChips := hotChips) (profile := physProfile)
+          (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
+        else boundedGroups
+      if autoGroup && !quiet then
+        let tierTag :=
+          match physProfile.rows? with
+          | some _ =>
+            let (nHot, nWarm, nCold, nUninv) : Nat × Nat × Nat × Nat :=
+              physChips.foldl (init := (0, 0, 0, 0)) fun (h, w, c, u) (entry : String × Nat × Nat × Nat) =>
+                match (chipAutoGroupTier physProfile hotChips entry.1).1 with
+                | .hot => (h + 1, w, c, u)
+                | .warm => (h, w + 1, c, u)
+                | .cold => (h, w, c + 1, u)
+                | .uninvoked => (h, w, c, u + 1)
+            s!"profile(≥{physProfile.hotRowThreshold}/≥{physProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}, uninvoked={nUninv}"
+          | none => s!"static, hot={hotChips.size}"
+        IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
+          {autoGroupStatsLine artifact.entries physChips groups chipMetrics}"
+      pure (groups, some chipMetrics)
+
 /-- Certified compiler twin of `compileTypedPackageIO`:
 * With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
   **`Aiur.Trace.compileAndReplayParCertified`** directly on `l.prepared`, constructing
@@ -7163,8 +7272,10 @@ private def checkStarkKeyV6WireLimits {FieldTy : Type} [Field FieldTy] [Decidabl
   `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`).
 * For all certified builds (`S8-06`), invokes the pure, formally specified
   **`Aiur.Trace.exportPreparedPlanWithVectorize`** (when `vectorize.isActive`, `lanes ≤ 16`)
-  or **`Aiur.Trace.exportPreparedPlanWithEncoding`** (when non-vectorized) directly via
-  `IO.ofExcept` rather than an unverified timed `IO` mirror. -/
+  or **`Aiur.Trace.exportPreparedPlanWithEncoding`** + **`Aiur.Artifact.package`** (when
+  non-vectorized, matching `Ix.Cert.ProgramBridge.encodeCompiledIxVMPackagePerChip` bit-for-bit
+  so `checkCompiledIxVMPackageBytesPerChip pc execution bytes = true` holds on the emitted `.ixa`)
+  directly via `IO.ofExcept` rather than an unverified timed `IO` mirror. -/
 def compileTypedPackageCertifiedIO (l : TypedLinked)
     (sched : Schedule.CircuitSchedule := {})
     (kind : CompiledCert.ArtifactKind := .program)
@@ -7205,81 +7316,11 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let summary : Schedule.CircuitSummary :=
       { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
     IO.ofExcept (summary.checkBudget sched.budget)
-    let maxPlanDeg := if artifact.config.maxDegree ≥ 4 then 5 else 3
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let physChipList := physical.system.chips
-    let physChips := physChipList.map fun c =>
-      (c.name, c.numVars, c.sends.length, c.memory.length)
-    let physProfile := autoGroupProfile.foldRepresentatives physical.representative
-    let vecPinned := vectorize.ungroupedSingletons artifact.entries physChips
-    let (finalGroups, chipMetrics?) ← match groupPlan? with
-      | some plan => do
-        let maxDegMap := chipMaxDegMapOf artifact.system.chips
-        let overDeg :=
-          plan.flatMap fun (gName, ms) =>
-            ms.filterMap fun nm =>
-              let d := maxDegMap.getD nm 2
-              if d > maxPlanDeg then some s!"{nm}({gName},deg={d})" else none
-        unless overDeg.isEmpty do
-          IO.println s!"group-plan: left {overDeg.length} member(s) standalone \
-            (constraint degree > {maxPlanDeg} exceeds Grouping.compile cap={maxPlanDeg}): {", ".intercalate overDeg}"
-        pure (sanitizeGroupPlan artifact.entries chips plan
-          (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
-          (chipMaxDeg := maxDegMap)
-          (maxMemberConstraintDeg := maxPlanDeg)
-          (excludeChips := vecPinned)
-          (skipAutoGroup := vectorize.explicitChipNames), none)
-      | none => do
-        let chipMetrics ← chipGroupMetricsMapParIO ZMod.val physChipList
-        let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
-          cs.foldl (fun acc' c => addToGroup acc' g c) acc
-        let mergedGroups1 :=
-          if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isSome then
-            mergedGroups0.filter fun (g, _) => preserveExplicitGroupUnderProfile g
-          else mergedGroups0
-        let mergedGroups2 := remapGroupMembers mergedGroups1 physical.representative
-        let mergedGroups :=
-          if vecPinned.isEmpty then mergedGroups2
-          else mergedGroups2.filterMap fun (g, cs) =>
-            let cs' := cs.filter fun c => !vecPinned.contains c
-            if cs'.isEmpty then none else some (g, cs')
-        let (boundedGroups, pinnedSingles0) := splitOversizedGroupsForPolicy autoGroupPolicy physChips mergedGroups autoGroupMaxMembers
-          (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
-        let pinnedSingles :=
-          if vecPinned.isEmpty then pinnedSingles0
-          else physChips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
-            if vecPinned.contains nm then s.insert nm else s
-        if autoGroup && autoGroupDense then
-          pure (buildDenseAutoGroups artifact.entries physChips boundedGroups autoGroupMaxMembers
-            (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-            (maxMemberConstraintDeg := maxPlanDeg)
-            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows), some chipMetrics)
-        else
-          let hotChips := if autoGroup && autoGroupPolicy != .conservative && physProfile.rows?.isNone then
-              staticHotChipsOf physChipList
-            else {}
-          let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries physChips
-              boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
-              (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
-              (hotChips := hotChips) (profile := physProfile)
-              (hotSlackMinWidth := if vectorize.isActive then vectorize.maxNarrowMainWidth else 48)
-            else boundedGroups
-          if autoGroup then
-            let tierTag :=
-              match physProfile.rows? with
-              | some _ =>
-                let (nHot, nWarm, nCold, nUninv) : Nat × Nat × Nat × Nat :=
-                  physChips.foldl (init := (0, 0, 0, 0)) fun (h, w, c, u) (entry : String × Nat × Nat × Nat) =>
-                    match (chipAutoGroupTier physProfile hotChips entry.1).1 with
-                    | .hot => (h + 1, w, c, u)
-                    | .warm => (h, w + 1, c, u)
-                    | .cold => (h, w, c + 1, u)
-                    | .uninvoked => (h, w, c, u + 1)
-                s!"profile(≥{physProfile.hotRowThreshold}/≥{physProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}, uninvoked={nUninv}"
-              | none => s!"static, hot={hotChips.size}"
-            IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
-              {autoGroupStatsLine artifact.entries physChips groups chipMetrics}"
-          pure (groups, some chipMetrics)
+    let (finalGroups, chipMetrics?) ← resolveCertifiedGroupsIO l sched artifact physical
+      autoGroup autoGroupMaxMembers groupPlan? vectorize autoGroupDense autoGroupColdRows
+      autoGroupPolicy autoGroupProfile
     IO.ofExcept (checkStarkKeyV6WireLimits ZMod.val physChipList
       (remapGroupMembers finalGroups physical.representative) chipMetrics?)
     let t3 ← IO.monoMsNow
@@ -7337,6 +7378,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       romDepthPerRow
       certifiedArtifact := true
       entryIndices := execution.bytecode.entries
+      groupPlan := finalGroups
     }
   | some d =>
     let t0 ← IO.monoMsNow

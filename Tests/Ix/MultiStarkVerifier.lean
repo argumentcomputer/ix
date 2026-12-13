@@ -318,8 +318,22 @@ def decoderParitySuite : IO Spec := do
     for (name, hasInactivePrep, rawSys, clmBytes, prfBytes) in fixtureData do
       let pinned := pinFlag rawSys != 0
       if pinned then
-        itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx matches expected acceptance"
-          (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true hasInactivePrep)
+        let hasUnsegMulti := match CertiFri.P3.Wire.decodeKey rawSys, CertiFri.P3.Wire.decodeBatchPinned prfBytes with
+          | some k, some pb =>
+            Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k && pb.batch.preamble.headers.size != 1
+          | _, _ => false
+        if hasUnsegMulti then
+          itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx rejects multi-shard unsegmented ROM"
+            (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true hasInactivePrep)
+          let rawOk := match CertiFri.P3.Wire.decodeKey rawSys, CertiFri.P3.Wire.pinnedBatchMessagesOf prfBytes with
+            | some k, some msgs =>
+              (Ix.Cert.MultiStark.PinnedVerifier.runtimeProfile k hasInactivePrep true).verifyBytesPinned
+                rawSys clmBytes (CertiFri.P3.Wire.encodeMessages msgs) prfBytes
+            | _, _ => false
+          itBool s!"{name}: CertiFri profile verifyBytesPinned accepts when inactive prep allowed" rawOk
+        else
+          itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx matches expected acceptance"
+            (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true hasInactivePrep)
         if hasInactivePrep then
           itBool s!"{name}: PinnedVerifier strict active-preprocessed rejects inactive fixed table"
             (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true false)
@@ -532,6 +546,15 @@ def decoderParitySuite : IO Spec := do
         (expectErr (StarkSystem.fromBytes s2IndirectSys.toBytes) "stage-2")
       itBool "negative: stage-2 reachable from zero constraint rejected by checkSystem"
         (!checkSystem s2IndirectSys)
+      let selZeroCirc : SysCircuit := {
+        mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0
+        maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 0
+        nodes := #[.var .main .current 0, .isFirstRow, .mul 0 1]
+        zeros := #[2], lookups := #[]
+      }
+      let selSys := makeSelfConsistent floorParams #[selZeroCirc]
+      itBool "positive: selectors in zero constraints accepted"
+        (expectOkCheck selSys.toBytes checkSystem)
       let selPubZeroCirc : SysCircuit := {
         mainWidth := 1, preprocessedWidth := 0, preprocessedHeight := 0
         maxConstraintDegree := 2, lookupGroupSize := 1, lookupPrefixLen := 0
@@ -539,8 +562,10 @@ def decoderParitySuite : IO Spec := do
         zeros := #[4], lookups := #[]
       }
       let selPubSys := makeSelfConsistent floorParams #[selPubZeroCirc]
-      itBool "positive: selectors and publics in zero constraints accepted"
-        (expectOkCheck selPubSys.toBytes checkSystem)
+      itBool "negative: public inputs in zero constraints rejected by fromBytes (constraintsPlainOk)"
+        (expectErr (StarkSystem.fromBytes selPubSys.toBytes) "public")
+      itBool "negative: public inputs in zero constraints rejected by checkSystem (constraintsPlainOk)"
+        (!checkSystem selPubSys)
 
       -- 7. Preprocessed width/height consistency & power-of-two height
       let badPrepW : SysCircuit := { trivialCirc with preprocessedWidth := 1, preprocessedHeight := 0 }

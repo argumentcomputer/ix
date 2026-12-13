@@ -1,6 +1,6 @@
 # definitional closure of Ix.Cert.CompileCorrect
 # lean 4.34.1 5045d0056413266e57c625dcd7c365b10e377c52
-# constants 11344
+# constants 11345
 A ad27a2569e31d0aae483b4e082259938d57343de61a37bf2e72b98b7eab89167 Init.Prelude Classical.choice
 C 005d1473302b33a631d1a3b14557fd27244f3acfd6543761ab93653c819f4261 IxCK.Ixon.Types Ixon.ConstantInfo.muts
 C 006bd95cb6939db21755835969782e8a35c0af44b894bf8cc7f06a0506c30c46 IxCK.Kernel.Expr Ix.Kernel.Literal.natVal
@@ -4679,6 +4679,7 @@ D 71d5b3210f3b97ebfca2947c733a88c53d8923680c3e3ec266c2cef05cb652d1 Ix.CompileM I
 D 71d9a13a93a966f3dda7aae6216d44aaabe703869f33ecce1456785cf91c254a Std.Data.DTreeMap.Internal.Balancing Std.DTreeMap.Internal.Impl.balanceL.match_7
 D 71d9bc96a373d685cb1a1d428fdb7aa6234cad9d6154be9d9bf680a79e39610a Ix.CompileM Ix.CompileM.checkedTableIndex
 D 71dd4c0b151c5ec5810f957e41c805ba99a77b1399e6ac829e544d50d56536a5 Ix.Cert.Compile Ix.Cert.misnamedInput.match_1
+D 71e2bd37a2fb076ea566fff8abcec1585006ee24dd0188a9114e6525da304a89 IxCK.Kernel.CoreDefs Ix.Kernel.natOpResultExec
 D 71f01d80231deb6a2d2b2b0e501daea34bfa907e818644dd495f056dbf8cb26b Std.Data.DTreeMap.Internal.Operations Std.DTreeMap.Internal.Impl.mergeWith
 D 71f266b0d3df913dd7d14b2e2d976e4ca6f15a8527852ae9b6d9018de135ff92 Ix.Environment Ix.Name.brecOn.go
 D 71f5a8d25fac33eca72aaf3d80ba42d743ce7d731ba93f92e6157fd2a977686c Ix.Sharing.Exact.Basic Ix.Sharing.Exact.SizeInfo.appCont
@@ -6728,6 +6729,7 @@ D b0190d2777827b9b5b3e32a9f4828f34c4303237a90daaebf4a314643d02834c IxCK.Kernel.B
 D b019a3fc4387624dff59de170da8c452575de9d9e98df8a9a6d722af3393e55b IxCK.Ixon.WireCheck Ixon.WireCheck.validBinderNode
 D b01cd6b7e3dde4a609a10eabfffb24dc7c44f63045ec2a46b1a3e1075c0674d8 IxCK.Kernel.CoreDefs Ix.Kernel.Expr.substConstAll.match_1
 D b020acf618bfe96e72653c55b8f6552baa5f0f107bbe1c78907f97e8f38bd8d3 IxCK.Kernel.Frontend.ProjRec Ix.Kernel.Frontend.occursConstFast
+D b025fe8672e73a6841bf5631ea332af258ecc1229a59fc27ec90efce2a42cef2 IxCK.Kernel.Core Ix.Kernel.reduceNat
 D b02a9ead6bf2fc57717916045959dd4cbddc76a8e4aa098c7250ddaa23247bff IxCK.Kernel.Key Ix.Kernel.Key.brecOn.go
 D b036ef0adb84e12ab43aeb44228e0f66c34a46780937706d8075ce21a39a090d Init.Prelude Max.max
 D b036ef2d9bc1526fcef97324c01c9bcc75ec1d6b77f1686b0352bd56432d8f7e Ix.Compile.ExactKey Ix.Compile.ExactKey.instDecidableEqName
@@ -8330,7 +8332,6 @@ D e21e0c97a1ee8718b3c3633b604bd6a2f0f7999c587194bbb020672d3d1b693c IxCK.Kernel.F
 D e2253cd0b73b4e14dda60a9fe3d0b0c01683ab6e84ef8344361ec2a2ab68bc50 IxCK.Kernel.Frontend.InModel.Kit Ix.Kernel.Frontend.InModel.piBinders
 D e22eac16c8564541880b7cc4e13226859f39ed317c9ce14224dc059aee94a6ee IxCK.Kernel.Frontend.InModel.Nested Ix.Kernel.Frontend.InModel.substMembers._f
 D e23a5398efc515dfd89b1a740496060a516f1302f69f4f83c26924e3725e285d IxCK.Kernel.Canon Ix.Kernel.canonExpr.match_1
-D e240778f85af656dbdf0c9f2a5e2a3a9bacb831100010811008e0c40c71dc36b IxCK.Kernel.Core Ix.Kernel.reduceNat
 D e2525f6aeb87d67c59b5cc8c3acd21cbe0262ca480b2f87a0434d9f3cd6d0f28 IxCK.Kernel.Admission.Bytes Ix.Kernel.Admission.Records
 D e2623408c88a755604fed0b4a4e0cabb28af974554f382e6318e5f664250430c Init.Data.UInt.Basic instDivUInt64
 D e26f46c36ae8226c481f88c54fec1b5997e90adf19cac40474802f87d062e574 Ix.Compile.ExactKey Ix.Compile.ExactKey.univKeyHashable

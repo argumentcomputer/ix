@@ -170,7 +170,8 @@ respects `--allow-uncertified-ixvm`, checks static hfuel compatibility with
 `MultiStark::ix_aggr`'s `2^39` ceiling, and marks `uncertified = true` whenever the pin
 is uncertified or lacks an authoritative trust anchor. -/
 private def admitCompiledIxvmSystem (p : Cli.Parsed)
-    (missingModifierMsg : String) : IO (FormalProver.Registry × AdmittedCompiledIxvm) := do
+    (missingModifierMsg : String) (allowAutoBuild : Bool := true) :
+    IO (FormalProver.Registry × AdmittedCompiledIxvm) := do
   FormalAiur.rejectIxvmACompiledConflict p
   let hasArtifactSource ← FormalAiur.hasExplicitIxvmArtifactSource p
   if FormalAiur.hasCompiledIxvmModifierFlags p && !hasArtifactSource then
@@ -194,7 +195,7 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
       committed `ixvm-c` pin and no explicit --ixvm-compiled-digest or --ixvm-compiled-vk-digest \
       was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \
       digest pin or --dev-keys for unpinned development verification)")
-  let (ixvmPath, pin) ← FormalAiur.resolveCompiledIxvmArtifact p
+  let (ixvmPath, pin) ← FormalAiur.resolveCompiledIxvmArtifact p (allowAutoBuild := allowAutoBuild)
   let aggrUncertified ← checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
   FormalAiur.checkCompiledVkConsistency explicitVk? pin.vkBlake3?
   let expectedEntry? ← FormalAiur.resolveCompiledEntryIndex p pin.entryIndex?
@@ -378,7 +379,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
                      compiledIxvm := true, uncertified }
     let (registry, c) ← admitCompiledIxvmSystem p
       "compiled IxVM aggregate verification requires --ixvm-compiled <ARTIFACT.ixa> \
-       (or --ixvm-vk <VK> on the pure-Lean zero-FFI path)"
+       (or --ixvm-vk <VK> on the pure-Lean zero-FFI path)" (allowAutoBuild := false)
     if fixed then
       let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
         | some aggrPath => do
@@ -1102,8 +1103,8 @@ def parseWideHop1PinFromBanner (banner : String) : Except String (ByteArray × N
 
 /-- Parse the derived wide outer entry line (`  Outer Ent : chan=1 fn=<u64>`)
 emitted by `AiurShrinkVerifyReport::banner` for wide (`compiled-trace-v1` / `lean-wide-v1`)
-outer proofs so Lean's `BatchVerifier.checkOuter` verifies `c[1] == expectedEntry` via
-`OuterCompact.outerClaimOkWideWithEntry`. Fails closed if missing, duplicated, or malformed. -/
+development proofs only. The banner is diagnostic metadata from Rust, so this comparison
+cannot authenticate an entry number. Release proofs use the entry in Lean's recursion spec. -/
 def parseWideOuterEntryFromBanner (banner : String) : Except String Nat := do
   let pfx := "  Outer Ent : "
   let matches_ := (banner.splitOn "\n").filter (·.startsWith pfx)
@@ -1158,10 +1159,18 @@ omitting `fixed` bytes on wide lowerings to silently downgrade from full `outerK
 `outerKeyChecksPinnedVk`. -/
 def validateOuterInputs (label : String) (lowering : StarkShrinker.AiurLowering)
     (envelopeIsZk : Option Bool) (pinnedOuterVk? : Option ByteArray)
-    (outer : StarkShrinker.OuterInputs) : Except String Unit := do
+    (outer : StarkShrinker.OuterInputs)
+    (envelopeProfile? : Option String := none) : Except String Unit := do
   unless some outer.zk == envelopeIsZk do
     throw s!"{label}: outer verifier returned zk={outer.zk}, which disagrees with envelope \
       header mode ({repr envelopeIsZk})"
+  let some expectedProfile := envelopeProfile?
+    | throw s!"{label}: malformed envelope profile"
+  unless outer.profile == expectedProfile do
+    throw s!"{label}: outer verifier returned profile '{outer.profile}', which disagrees with \
+        envelope header profile '{expectedProfile}'"
+  if outer.proof.isEmpty then
+    throw s!"{label}: outer verifier returned empty outer proof bytes"
   match lowering with
   | .leanTiling2V1 =>
     let some expectedOuterVk := pinnedOuterVk?
@@ -1304,7 +1313,9 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {label}: malformed outer verifier inputs")
   IO.ofExcept (validateOuterInputs s!"shrunk STARK proof {label}" lowering
-    (StarkShrinker.aiurEnvelopeIsZk proofBytes) outerVkBytes? outer)
+    (StarkShrinker.aiurEnvelopeIsZk proofBytes) outerVkBytes? outer
+    (StarkShrinker.aiurEnvelopeProfile proofBytes))
+  IO.ofExcept (StarkShrinker.checkPayload proofBytes outer.proof)
   let (checkInnerVk, checkClaim) ←
     if hops == 2 && (lowering == .compiledTraceV1 || lowering == .leanWideV1) then do
       unless devKeys do
@@ -1316,7 +1327,12 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       pure (expectedInnerVk, expectedClaim)
   let expectedWideEntry? ←
     if lowering == .compiledTraceV1 || lowering == .leanWideV1 then
-      some <$> IO.ofExcept (parseWideOuterEntryFromBanner banner)
+      if devKeys then
+        some <$> IO.ofExcept (parseWideOuterEntryFromBanner banner)
+      else do
+        let some derive ← StarkShrinker.wideKeyDerivationRef.get
+          | throw (IO.userError "the Lean wide key derivation is not installed")
+        some <$> IO.ofExcept (StarkShrinker.pinnedWideEntry derive proofBytes outer.key)
     else
       pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key

@@ -224,6 +224,7 @@ structure PrimEqnEnv (env : Env .anon) : Prop where
     Red env d (.app (.app (.const (.role .intEmod) []) (intLitExpr x)) (intLitExpr y))
       (intLitExpr (x.emod y))
   intPow : ∀ d (x : Int) (n : Nat), n ≤ 2 ^ 24 →
+    (x.natAbs > 2 → n > 1 → Nat.shiftRight x.natAbs (16777216 / n) = 0) →
     Red env d (.app (.app (.const (.role .intPow) []) (intLitExpr x)) (.lit (.natVal n)))
       (intLitExpr (x ^ n))
   intBmod : ∀ d (x : Int) (m : Nat),
@@ -292,7 +293,7 @@ theorem PrimEqnEnv.weaken {env env' : Env .anon} (h : PrimEqnEnv env)
   intMul := fun d x y => Red.weaken hext (h.intMul d x y)
   intEdiv := fun d x y => Red.weaken hext (h.intEdiv d x y)
   intEmod := fun d x y => Red.weaken hext (h.intEmod d x y)
-  intPow := fun d x n hn => Red.weaken hext (h.intPow d x n hn)
+  intPow := fun d x n hn hbit => Red.weaken hext (h.intPow d x n hn hbit)
   intBmod := fun d x m => Red.weaken hext (h.intBmod d x m)
   intBdiv := fun d x m => Red.weaken hext (h.intBdiv d x m)
   strOpStored := fun r hr => let ⟨ci, hci⟩ := h.strOpStored r hr; ⟨ci, hext.find hci⟩

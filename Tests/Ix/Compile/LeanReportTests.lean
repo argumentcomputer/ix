@@ -24,6 +24,12 @@ private def check : IO Nat := do
     (String.intercalate "\n" (lines.extract 0 2).toList) "# total failures: 0\n" 0)
   unless successful.map (·.outcome) == #["accept", "typed"] do
     throw (IO.userError "typed-only result was hidden as acceptance")
+  let declined := fun (support : String) (code : UInt32) =>
+    parse #["D"] "##check-lean## 0 0 1 1\n" (lines[3]! ++ "\n" ++ support)
+      "# decline: reader: nested\nD\n" code
+  let rejectedSupport := "[check-lean] support #abc: reject type mismatch"
+  discard <| IO.ofExcept (declined "" 8)
+  discard <| IO.ofExcept (declined rejectedSupport 3)
   let changed := fun (i : Nat) (s : String) => String.intercalate "\n" (lines.set! i s).toList
   let cases : List (String × Except String (Array Row) × String) := [
     ("empty request", parse #[] "##check-lean## 0 0 0 0\n" "" "" 0, "nonempty"),
@@ -40,6 +46,9 @@ private def check : IO Nat := do
     ("unknown subject", parse names summary (stderr ++ "[check-lean] X: reject bad\n") failures 3, "unexpected subject"),
     ("unknown outcome", parse names summary (changed 0 "[check-lean] A: success (0ms)") failures 3, "unknown outcome"),
     ("wrong outcome counts", parse names "##check-lean## 0 3 2 5\n" stderr failures 3, "outcome counts"),
+    ("decline labeled reject", declined "" 3, "exit disagree"),
+    ("hidden support rejection", declined rejectedSupport 8, "exit disagree"),
+    ("hidden selected rejection", parse names summary stderr failures 8, "exit disagree"),
     ("false successful exit", parse names summary stderr failures 0, "exit disagree"),
     ("missing fail-out", parse names summary stderr "" 3, "incomplete fail-out"),
     ("duplicate fail-out", parse names summary stderr (failures ++ "# blocked: dependency\nB\n") 3, "duplicate fail-out"),
@@ -50,9 +59,9 @@ private def check : IO Nat := do
     match result with
     | .error e => unless e.contains message do throw (IO.userError s!"{label}: wrong refusal: {e}")
     | .ok _ => throw (IO.userError s!"{label}: malformed/incomplete evidence was accepted")
-  unless cases.length == 20 do throw (IO.userError "protocol controls did not all execute")
-  IO.println "check-lean protocol: 2 complete reports with all 5 outcomes; 20 invocation/coverage/protocol refusals"
-  return cases.length + 2
+  unless cases.length == 23 do throw (IO.userError "protocol controls did not all execute")
+  IO.println "check-lean protocol: 4 complete reports with all 5 outcomes; 23 invocation/coverage/protocol refusals"
+  return cases.length + 4
 
 def suite : LSpec.Spec := do
   it "IxCK CLI reports require exact labels and coherent outcome evidence" do

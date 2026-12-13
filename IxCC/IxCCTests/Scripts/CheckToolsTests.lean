@@ -190,6 +190,30 @@ private def lexerTests : IO Unit := do
       checked (hygieneDependency (← checked (scan source)))
   rejects "a project constructor named axiom" "axiom is not allowed" do
     checked (hygiene (← checked (scan "inductive Spec where\n  | axiom (n : Nat)\n")))
+  -- unsafe / partial scanner checks (`noUnsafePartial`, `unsafeDecls`, `noUnsafe`)
+  checked (noUnsafePartial (← checked (scan ("/- unsafe def hidden := 0 -/\n-- partial def hidden := 0\n" ++
+    "def s := \"unsafe partial\"\ndef raw := r#\"unsafe def x := 0\"#\ndef ok (n : Nat) : Nat := n\n"))))
+  for (source, fragment) in [
+      ("unsafe def bad : Nat := 0\n", "unsafe is not allowed"),
+      ("private unsafe opaque bad : Nat\n", "unsafe is not allowed"),
+      ("partial def bad (n : Nat) : Nat := bad n\n", "partial is not allowed"),
+      ("private partial def bad : Nat := 0\n", "partial is not allowed"),
+      ("def bad := _root_.unsafe\n", "_root_.unsafe is not allowed"),
+      ("def bad := «partial»\n", "partial is not allowed"),
+      ("def s := r#\"\\\"#\nunsafe def bad : Nat := 0\n", "unsafe is not allowed")] do
+    rejects s!"noUnsafePartial {source}" fragment do
+      checked (noUnsafePartial (← checked (scan source)))
+  -- `noUnsafe` allows constructor spellings (`| «unsafe»`, `.unsafe`, `Finding.unsafe`) while refusing `unsafe` declarations
+  checked (noUnsafe (← checked (scan ("inductive F where\n  | «unsafe» (n : Nat)\n" ++
+    "def k : F → Nat\n  | .unsafe n => n\ndef mk := F.unsafe 0\npartial def ok (n : Nat) := ok n\n"))))
+  need ((unsafeDecls (← checked (scan ("unsafe def a := 0\nprivate unsafe partial def b := 1\n" ++
+      "meta unsafe opaque c : Nat\nunsafe mutual\ndef d := 2\nend\n")))) ==
+      [("a", 1), ("b", 2), ("c", 3), ("<unsafe>", 4)])
+    "unsafeDecls inventory changed"
+  for source in ["unsafe def bad : Nat := 0\n", "private unsafe opaque bad : Nat\n",
+      "unsafe mutual\ndef bad := 0\nend\n", "def bad := a || unsafe\n"] do
+    rejects s!"noUnsafe {source}" "unsafe declaration" do
+      checked (noUnsafe (← checked (scan source)))
   let externInput := "/- @[extern \"ignored\"] opaque absent : Nat -/\n" ++
     "def raw := r##\"\"#\"##\n" ++
     "@[extern 1 \"ffi_first\"] private unsafe opaque first : Nat\n" ++
@@ -872,9 +896,15 @@ private def regressionTests (source blakeSource : FilePath) : IO Unit := IO.FS.w
       ("project implemented_by", "@[implemented_by rogueImpl] def rogue : Nat := 0\n",
         "project sources declare unexpected implemented_by substitutions"),
       ("project raw-string desync", "def s := r#\"\\\"#\naxiom rogue : False\n",
-        "axiom is not allowed")] do
+        "axiom is not allowed"),
+      ("project unsafe def", "unsafe def rogue : Nat := 0\n",
+        "unsafe is not allowed"),
+      ("project partial def", "partial def rogue (n : Nat) : Nat := rogue n\n",
+        "partial is not allowed")] do
     withFile regression source do
       rejects label fragment check
+  withFile (root / "IxCCTests/AuditUnsafeRegression.lean") "unsafe def rogueTest : Nat := 0\n" do
+    rejects "test unsafe def" "unsafe declaration (rogueTest) is not allowed" check
   -- with no native interface recorded, a project extern and a C source the
   -- Lake file names are each refused
   withFile regression "@[extern \"unexpected_symbol\"] opaque rogue : Nat\n" do

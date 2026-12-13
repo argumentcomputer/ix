@@ -249,6 +249,12 @@ alias for `Refine.Outer.CompressWrapMirrorLenient`):
 abbrev CompressWrapMirrorLenient : Digest8 → Digest8 → Prop :=
   Refine.Outer.CompressWrapMirrorLenient
 
+abbrev CompressWrapMirrorF : Nat → Digest8 → Digest8 → Prop :=
+  Refine.Outer.CompressWrapMirrorF
+
+abbrev CompressWrapStatementSecondPreimage : ByteArray → ByteArray → Prop :=
+  Refine.Outer.CompressWrapStatementSecondPreimage
+
 /-- **Equivalent 32-byte digest / `RecursionEntryMirrorLenient` formulation of
 `CompressWrapMirrorLenient`:** factors the `"ix/compress-wrap/v1\0"` preimage hash explicitly from
 the inner `RecursionEntryMirrorLenient`. -/
@@ -330,8 +336,9 @@ Given `CompressWrapMirrorLenient reserved (compressWrapStmtDigest vkDig₀ cb₀
 and `cb₀.size < 2 ^ 35`:
 - **Either** concrete `(kb, pb)` pass `verifyMultiStarkProofPureF` on `cb₀` with exact 32-byte VK
   digest `(Address.blake3Pure kb).hash = vkDig₀`,
-- **Or** there exists a concrete 256-bit BLAKE3 collision `x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y`
-  (either on the 84-byte `"ix/compress-wrap/v1\0"` preimage or on `cb₀`). -/
+- **Or** there exists a target-scoped 256-bit BLAKE3 second-preimage collision
+  `CompressWrapStatementSecondPreimage vkDig₀ cb₀` (either against the 84-byte
+  `"ix/compress-wrap/v1\0"` statement preimage or against `cb₀`). -/
 theorem compressWrapMirror_knownTarget {reserved : Digest8} {vkDig₀ cb₀ : ByteArray}
     (hvk32 : vkDig₀.size = 32) (hcb₀ : cb₀.size < 2 ^ 35)
     (hMir : CompressWrapMirrorLenient reserved (compressWrapStmtDigest vkDig₀ cb₀)) :
@@ -344,7 +351,7 @@ theorem compressWrapMirror_knownTarget {reserved : Digest8} {vkDig₀ cb₀ : By
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes cb₀.data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
-    (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) := by
+    CompressWrapStatementSecondPreimage vkDig₀ cb₀ := by
   obtain ⟨-, kd, cdB, hkd32, hcd32, hstmt, hRec⟩ :=
     compressWrapMirrorLenient_iff_byDigests.mp hMir
   let p' := compressWrapStatementDomain ++ kd ++ cdB
@@ -378,8 +385,27 @@ theorem compressWrapMirror_knownTarget {reserved : Digest8} {vkDig₀ cb₀ : By
         congrArg _root_.Address.hash
           (packDigest8_inj (address_blake3Pure_size kb) hvk32 hka)
       exact Or.inl ⟨kb, pb, fuel, sd, cd, hkb64, hkbDig, hsda, hcdb, hPureF⟩
-    · exact Or.inr ⟨cb', cb₀, hne, hcol⟩
-  · exact Or.inr ⟨p', p₀, hpEq, hpHash⟩
+    · exact Or.inr (Or.inr ⟨cb', hne, hcol⟩)
+  · exact Or.inr (Or.inl ⟨p', hpEq, hpHash⟩)
+
+/-- **Fuel-preserving single-hop `"ix/compress-wrap/v1\0"` known-target unchaining:**
+given `CompressWrapMirrorF fuel reserved (compressWrapStmtDigest vkDig₀ cb₀)` at concrete sampler
+fuel `fuel`, preserves that concrete `fuel` or exhibits a target-scoped 256-bit BLAKE3
+second-preimage collision `CompressWrapStatementSecondPreimage vkDig₀ cb₀`. -/
+theorem compressWrapMirrorF_knownTarget {fuel : Nat} {reserved : Digest8} {vkDig₀ cb₀ : ByteArray}
+    (hvk32 : vkDig₀.size = 32) (hcb₀ : cb₀.size < 2 ^ 35)
+    (hMir : CompressWrapMirrorF fuel reserved (compressWrapStmtDigest vkDig₀ cb₀)) :
+    (∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
+      kb.size < 2 ^ 64 ∧
+      (_root_.Address.blake3Pure kb).hash = vkDig₀ ∧
+      digest8OfWords sd = packDigest8 ⟨vkDig₀⟩ ∧
+      digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure cb₀) ∧
+      verifyMultiStarkProofPureF fuel sd cd
+        (WireBridge.ofBytes kb.data.toList)
+        (WireBridge.ofBytes cb₀.data.toList)
+        (WireBridge.ofBytes pb.data.toList) = 1) ∨
+    CompressWrapStatementSecondPreimage vkDig₀ cb₀ :=
+  Refine.Outer.compressWrapMirrorF_knownStatement hMir vkDig₀ hvk32 cb₀ hcb₀ rfl
 
 /-- **Polymorphic Statement-Root Mirror Provider (`StatementRootMirrorProvider`):**
 Any prepared `Aiur.Modules.Program Fp`, entrypoint `extName`, and retained function list `retained`
@@ -545,6 +571,28 @@ def CompressWrapMultiHopMirrorHolds {k : ℕ}
     (pres : Fin k → BatchPreamble Goldilocks Digest) : Prop :=
   ∀ i : Fin k, OuterTiling2CompressWrapMirrorLenientHolds (extNames i) (bases i) (pres i)
 
+/-- **Fuel-parameterized statement-root outer preamble mirror statement
+(`OuterTiling2CompressWrapMirrorFHolds`):**
+same as `OuterTiling2CompressWrapMirrorLenientHolds`, preserving the concrete accepting execution's
+sampler fuel `fuel`. -/
+def OuterTiling2CompressWrapMirrorFHolds (fuel : Nat) (extName : String) (base : Tiling2ExportBase)
+    (pre : BatchPreamble Goldilocks Digest) : Prop :=
+  ∀ (reserved stmtDig : Digest8) (R : Tiling2RootSpec base),
+    R.name = extName →
+    R.args = [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig] →
+    batchClaimsFp pre = requestClaimRows base.S base.idOf R.root →
+    CompressWrapMirrorF fuel reserved stmtDig
+
+/-- **Multi-hop fuel-parameterized `"ix/compress-wrap/v1\0"` statement-root mirror predicate:**
+every hop `i : Fin k` satisfies `OuterTiling2CompressWrapMirrorFHolds (fuels i) (extNames i) (bases i) (pres i)`
+at its concrete accepting execution's sampler fuel `fuels i`. -/
+def CompressWrapMultiHopMirrorFHolds {k : ℕ}
+    (fuels : Fin k → Nat)
+    (extNames : Fin k → String)
+    (bases : Fin k → Tiling2ExportBase)
+    (pres : Fin k → BatchPreamble Goldilocks Digest) : Prop :=
+  ∀ i : Fin k, OuterTiling2CompressWrapMirrorFHolds (fuels i) (extNames i) (bases i) (pres i)
+
 /-- Single-hop claims-byte reconstruction matching `OuterCompact.chainHopStatementsChecked`
 (`crates/stark-shrinker/src/aiur_shrinker.rs::chain_hop_statements_checked`). -/
 def outerHopPinClaimsBytes (pin : OuterHopPin) (curVk curClaimsDig : ByteArray) :
@@ -670,7 +718,8 @@ Given `CompressWrapMultiHopMirrorHolds extNames bases pres`, pinned 32-byte stag
 per-hop `Tiling2RootSpec`s carrying `[digestValue zeroDigest8, digestValue (compressWrapStmtDigest (vkDig i) (cb i))]`:
 - **Either** EVERY hop `i : Fin k` has concrete `(kb_i, pb_i)` accepted by
   `verifyMultiStarkProofPureF` on `cb i` with exact 32-byte digest `(Address.blake3Pure kb_i).hash = vkDig i`,
-- **Or** there exists a concrete 256-bit BLAKE3 collision `x ≠ y ∧ Address.blake3Pure x = Address.blake3Pure y`. -/
+- **Or** some hop `i : Fin k` exhibits a target-scoped 256-bit BLAKE3 second-preimage collision
+  `CompressWrapStatementSecondPreimage (vkDig i) (cb i)`. -/
 theorem compressWrapMultiHopMirror_chain_lenient {k : ℕ}
     {extNames : Fin k → String}
     {bases : Fin k → Tiling2ExportBase}
@@ -696,16 +745,57 @@ theorem compressWrapMultiHopMirror_chain_lenient {k : ℕ}
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
           (WireBridge.ofBytes pb.data.toList) = 1) ∨
-    (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) := by
+    (∃ i : Fin k, CompressWrapStatementSecondPreimage (vkDig i) (cb i)) := by
   by_cases hCol :
-      ∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y
+      ∃ i : Fin k, CompressWrapStatementSecondPreimage (vkDig i) (cb i)
   · exact Or.inr hCol
   · refine Or.inl fun i => ?_
     rcases compressWrapMirror_knownTarget (hvkSize i) (hcbSize i)
       (hChain i zeroDigest8 (compressWrapStmtDigest (vkDig i) (cb i)) (R i)
         (hRname i) (hRargs i) (hclaims i)) with hAcc | hC
     · exact hAcc
-    · exact absurd hC hCol
+    · exact absurd ⟨i, hC⟩ hCol
+
+/-- **Fuel-preserving deterministic `k`-hop `"ix/compress-wrap/v1\0"` mirror chain soundness:**
+given `CompressWrapMultiHopMirrorFHolds fuels extNames bases pres`, preserves the concrete
+accepting execution fuel `fuels i` at every hop `i : Fin k` (or yields a target-scoped
+256-bit BLAKE3 second-preimage collision `CompressWrapStatementSecondPreimage (vkDig i) (cb i)`). -/
+theorem compressWrapMultiHopMirrorF_chain {k : ℕ}
+    {fuels : Fin k → Nat}
+    {extNames : Fin k → String}
+    {bases : Fin k → Tiling2ExportBase}
+    {pres : Fin k → BatchPreamble Goldilocks Digest}
+    (hChain : CompressWrapMultiHopMirrorFHolds fuels extNames bases pres)
+    (vkDig cb : Fin k → ByteArray)
+    (hvkSize : ∀ i : Fin k, (vkDig i).size = 32)
+    (hcbSize : ∀ i : Fin k, (cb i).size < 2 ^ 35)
+    (R : (i : Fin k) → Tiling2RootSpec (bases i))
+    (hRname : ∀ i : Fin k, (R i).name = extNames i)
+    (hRargs : ∀ i : Fin k, (R i).args =
+      [IxVM.Refinement.digestValue zeroDigest8,
+       IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i) (cb i))])
+    (hclaims : ∀ i : Fin k,
+      batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root) :
+    (∀ i : Fin k,
+      ∃ (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
+        kb.size < 2 ^ 64 ∧
+        (_root_.Address.blake3Pure kb).hash = vkDig i ∧
+        digest8OfWords sd = packDigest8 ⟨vkDig i⟩ ∧
+        digest8OfWords cd = packDigest8 (_root_.Address.blake3Pure (cb i)) ∧
+        verifyMultiStarkProofPureF (fuels i) sd cd
+          (WireBridge.ofBytes kb.data.toList)
+          (WireBridge.ofBytes (cb i).data.toList)
+          (WireBridge.ofBytes pb.data.toList) = 1) ∨
+    (∃ i : Fin k, CompressWrapStatementSecondPreimage (vkDig i) (cb i)) := by
+  by_cases hCol :
+      ∃ i : Fin k, CompressWrapStatementSecondPreimage (vkDig i) (cb i)
+  · exact Or.inr hCol
+  · refine Or.inl fun i => ?_
+    rcases compressWrapMirrorF_knownTarget (hvkSize i) (hcbSize i)
+      (hChain i zeroDigest8 (compressWrapStmtDigest (vkDig i) (cb i)) (R i)
+        (hRname i) (hRargs i) (hclaims i)) with hAcc | hC
+    · exact hAcc
+    · exact absurd ⟨i, hC⟩ hCol
 
 /-- **Deterministic `(m + 1)`-hop `OuterCompact.chainHopStatementsChecked` end-to-end chain soundness:**
 ties an `(m + 1)`-hop `CompressWrapMultiHopMirrorHolds` chain directly to the shipped `OuterHopPin`
@@ -714,7 +804,8 @@ chaining relation `outerHopPinClaimsBytes`, simultaneously proving:
 2. `tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) = some (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))))`, and
 3. Either every hop `i : Fin (m + 1)` (from outermost hop `Fin.last m` down to inner `IXAGGR2`
    hop `0`) has concrete `(kb_i, pb_i)` accepted by `verifyMultiStarkProofPureF` with exact 32-byte
-   VK digest `vkDig i`, or there exists a concrete 256-bit BLAKE3 collision. -/
+   VK digest `vkDig i`, or some hop `i : Fin (m + 1)` exhibits a target-scoped 256-bit BLAKE3
+   second-preimage collision `CompressWrapStatementSecondPreimage (vkDig i) (cb i)`. -/
 theorem compressWrapMultiHopMirror_chain_of_hopPins {m : ℕ}
     {extNames : Fin (m + 1) → String}
     {bases : Fin (m + 1) → Tiling2ExportBase}
@@ -750,7 +841,7 @@ theorem compressWrapMultiHopMirror_chain_of_hopPins {m : ℕ}
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
           (WireBridge.ofBytes pb.data.toList) = 1) ∨
-    (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y)) := by
+    (∃ i : Fin (m + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i))) := by
   have hvkAll : ∀ i : Fin (m + 1), (vkDig i).size = 32 := by
     intro i
     refine Fin.cases ?_ (fun j => ?_) i
@@ -786,18 +877,24 @@ def CompressWrapHopVerifierAccepted (k : ℕ) (i : Fin k) (kb cb pb : ByteArray)
       KeyChecks.pinnedGateOk P sys = true ∧
       P.verifyBytesPinned kb cb (Wire.encodeMessages #[]) pb = true
 
-/-- **Deterministic `k`-hop fuel-64 upgrade (Finding 18C fixed for all `k ≥ 1`):**
-upgrades hop `i = 0` (inner binary segmented-ROM `IXAGGR2`/`IxVM` proof) to
-`Pinned.verifyBatchBytesPinnedWeak kb_0 (cb 0) pb_0 = true`, and every hop `i ≥ 1` (intermediate
-`LeanTiling2V1` multi-arity 1-shard pinned hop with `stage1Pinning = true` and `pre ∈ {.balanced, .ultraZk}`,
-allowing `Periodic.Compact` / `SingleCircuit.pack` unsegmented ROMs!) to CertiFRI's 1-shard pinned
-multi-arity byte verifier `P.verifyBytesPinned`, with exact 32-byte VK digest
-`(Address.blake3Pure kb_i).hash = vkDig i`, or exhibits a concrete 256-bit BLAKE3 collision. -/
+/-- **Deterministic `k`-hop fuel-64 upgrade (non-vacuous accepting-run fuel bound, matching
+`Refine.Lenient.verifyBatchBytesPinnedWeak_of_childAcceptedF`):**
+given concrete per-hop execution fuels `fuels : Fin k → Nat` with `hfuel0 : ∀ i, i.val = 0 → fuels i ≤ 64`
+(bounding ONLY the accepting run at hop `0`, avoiding the vacuous universal `∀ fuel, ... → fuel ≤ 64`
+contradicted by `verifyMultiStarkProofPureF_mono`), upgrades hop `i = 0` (inner binary segmented-ROM
+`IXAGGR2`/`IxVM` proof) to `Pinned.verifyBatchBytesPinnedWeak kb_0 (cb 0) pb_0 = true`, and every
+hop `i ≥ 1` (intermediate `LeanTiling2V1` multi-arity 1-shard pinned hop with `stage1Pinning = true`
+and `pre ∈ {.balanced, .ultraZk}`, allowing `Periodic.Compact` / `SingleCircuit.pack` unsegmented
+ROMs!) to CertiFRI's 1-shard pinned multi-arity byte verifier `P.verifyBytesPinned`, with exact
+32-byte VK digest `(Address.blake3Pure kb_i).hash = vkDig i`, or exhibits a target-scoped 256-bit
+BLAKE3 second-preimage collision `CompressWrapStatementSecondPreimage (vkDig i) (cb i)`. -/
 theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
+    {fuels : Fin k → Nat}
     {extNames : Fin k → String}
     {bases : Fin k → Tiling2ExportBase}
     {pres : Fin k → BatchPreamble Goldilocks Digest}
-    (hChain : CompressWrapMultiHopMirrorHolds extNames bases pres)
+    (hChain : CompressWrapMultiHopMirrorFHolds fuels extNames bases pres)
+    (hfuel0 : ∀ i : Fin k, i.val = 0 → fuels i ≤ 64)
     (vkDig cb : Fin k → ByteArray)
     (hvkSize : ∀ i : Fin k, (vkDig i).size = 32)
     (hcbSize : ∀ i : Fin k, (cb i).size < 2 ^ 35)
@@ -808,14 +905,13 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
        IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i) (cb i))])
     (hclaims : ∀ i : Fin k,
       batchClaimsFp (pres i) = requestClaimRows (bases i).S (bases i).idOf (R i).root)
-    (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
+    (hClose : ∀ (i : Fin k) (kb pb : ByteArray) (sd cd : StarkWire.Digest32Words),
       (_root_.Address.blake3Pure kb).hash = vkDig i →
-      verifyMultiStarkProofPureF fuel sd cd
+      verifyMultiStarkProofPureF (fuels i) sd cd
         (WireBridge.ofBytes kb.data.toList)
         (WireBridge.ofBytes (cb i).data.toList)
         (WireBridge.ofBytes pb.data.toList) = 1 →
       if i.val = 0 then
-        fuel ≤ 64 ∧
         VerifierEntries.streamsFit
           (WireBridge.ofBytes kb.data.toList)
           (WireBridge.ofBytes (cb i).data.toList)
@@ -841,17 +937,17 @@ theorem compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64 {k : ℕ}
     (∀ i : Fin k, ∃ (kb pb : ByteArray),
       (_root_.Address.blake3Pure kb).hash = vkDig i ∧
       CompressWrapHopVerifierAccepted k i kb (cb i) pb) ∨
-    (∃ x y : ByteArray, x ≠ y ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure y) := by
-  rcases compressWrapMultiHopMirror_chain_lenient hChain vkDig cb hvkSize hcbSize R hRname hRargs
+    (∃ i : Fin k, CompressWrapStatementSecondPreimage (vkDig i) (cb i)) := by
+  rcases compressWrapMultiHopMirrorF_chain hChain vkDig cb hvkSize hcbSize R hRname hRargs
     hclaims with hAll | hCol
   · refine Or.inl fun i => ?_
-    obtain ⟨kb, pb, fuel, sd, cd, -, hkbDig, -, -, hPureF⟩ := hAll i
-    have hCi := hClose i kb pb fuel sd cd hkbDig hPureF
+    obtain ⟨kb, pb, sd, cd, -, hkbDig, -, -, hPureF⟩ := hAll i
+    have hCi := hClose i kb pb sd cd hkbDig hPureF
     by_cases hi0 : i.val = 0
     · simp only [hi0, ↓reduceIte] at hCi
-      obtain ⟨hfuel, hfit, hone, key, hk, hkey, hunseg, hwt, hbounds⟩ := hCi
+      obtain ⟨hfit, hone, key, hk, hkey, hunseg, hwt, hbounds⟩ := hCi
       obtain ⟨hweak, _, _⟩ :=
-        verifyMultiStarkProofPureF_to_pinnedWeak hfuel hPureF hfit hone hk hkey hunseg hwt hbounds
+        verifyMultiStarkProofPureF_to_pinnedWeak (hfuel0 i hi0) hPureF hfit hone hk hkey hunseg hwt hbounds
       refine ⟨kb, pb, hkbDig, ?_⟩
       simp only [CompressWrapHopVerifierAccepted, hi0, ↓reduceIte]
       exact hweak
@@ -2220,7 +2316,7 @@ def CompressWrapMultiHopTransparentPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),
@@ -2308,7 +2404,7 @@ def CompressWrapMultiHopHeterogeneousPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),
@@ -2392,7 +2488,7 @@ def CompressWrapMultiHopZkPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               (∀ i : Fin (m + 1),
@@ -2792,7 +2888,7 @@ def CompressWrapFourStageMultiHopTransparentPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
@@ -2896,7 +2992,7 @@ def CompressWrapFourStageMultiHopHeterogeneousPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
@@ -2996,7 +3092,7 @@ def CompressWrapFourStageMultiHopZkPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
@@ -8092,6 +8188,119 @@ theorem nonvacuous_compressWrap_k2_hClose_keys_ultraZk :
     rfl
   · simp [KeyChecks.pinnedGateOk, nonvacuousPinnedOuterProfile, nonvacuousPinnedSystem]
 
+/-- **Anti-vacuity negative control (`IX-4`):** for ANY proof `(kb, cb, pb)` accepted by
+`verifyMultiStarkProofPureF` at any `fuel`, the old universal hypothesis
+`∀ f, verifyMultiStarkProofPureF f ... = 1 → f ≤ 64` is provably `False` by monotonicity
+(`verifyMultiStarkProofPureF_mono`), certifying why bounding ONLY the accepting run's fuel
+(`hfuel0 : ∀ i, i.val = 0 → fuels i ≤ 64`) is strictly necessary for non-vacuity. -/
+theorem old_forall_fuel_le_64_vacuous_negative_control
+    {sd cd : StarkWire.Digest32Words} {kb cb pb : ByteArray} {fuel : Nat}
+    (hAcc : verifyMultiStarkProofPureF fuel sd cd
+      (WireBridge.ofBytes kb.data.toList)
+      (WireBridge.ofBytes cb.data.toList)
+      (WireBridge.ofBytes pb.data.toList) = 1)
+    (hOld : ∀ f : Nat,
+      verifyMultiStarkProofPureF f sd cd
+        (WireBridge.ofBytes kb.data.toList)
+        (WireBridge.ofBytes cb.data.toList)
+        (WireBridge.ofBytes pb.data.toList) = 1 → f ≤ 64) : False := by
+  have hge : fuel ≤ max fuel 65 := Nat.le_max_left fuel 65
+  have h65 : verifyMultiStarkProofPureF (max fuel 65) sd cd
+      (WireBridge.ofBytes kb.data.toList)
+      (WireBridge.ofBytes cb.data.toList)
+      (WireBridge.ofBytes pb.data.toList) = 1 := by
+    rw [Refine.Lenient.verifyMultiStarkProofPureF_mono hge (by rw [hAcc]; decide), hAcc]
+  have hle := hOld (max fuel 65) h65
+  omega
+
+/-- **Anti-pigeonhole negative control (`IX-4`):** for arbitrary concrete targets `(vkDig₀, cb₀)`,
+there exists a 32-byte-digest hash function `H : ByteArray → _root_.Address` (taking only 3 distinct
+values) for which the closed collision existential `∃ x y, x ≠ y ∧ H x = H y` holds unconditionally,
+yet the target-scoped second-preimage event against `(compressWrapStatementDomain ++ vkDig₀ ++ (H cb₀).hash)`
+and `cb₀` is `False` — proving that `CompressWrapStatementSecondPreimage` cannot be discharged by
+pigeonhole alone without using circuit acceptance. -/
+theorem secondPreimage_not_pigeonhole_negative_control (vkDig₀ cb₀ : ByteArray) :
+    ∃ H : ByteArray → _root_.Address,
+      (∀ b : ByteArray, (H b).hash.size = 32) ∧
+      (∃ x y : ByteArray, x ≠ y ∧ H x = H y) ∧
+      ¬ ((∃ x : ByteArray,
+            x ≠ compressWrapStatementDomain ++ vkDig₀ ++ (H cb₀).hash ∧
+            H x = H (compressWrapStatementDomain ++ vkDig₀ ++ (H cb₀).hash)) ∨
+         (∃ cb : ByteArray, cb ≠ cb₀ ∧ H cb = H cb₀)) := by
+  let a0 : _root_.Address := ⟨ByteArray.mk (Array.replicate 32 0)⟩
+  let a1 : _root_.Address := ⟨ByteArray.mk (Array.replicate 32 1)⟩
+  let a2 : _root_.Address := ⟨ByteArray.mk (Array.replicate 32 2)⟩
+  have h01 : a0 ≠ a1 := by
+    intro h
+    have h0 : a0.hash.get! 0 = a1.hash.get! 0 := congrArg (fun a : _root_.Address => a.hash.get! 0) h
+    have hne : a0.hash.get! 0 ≠ a1.hash.get! 0 := by decide
+    exact hne h0
+  have h02 : a0 ≠ a2 := by
+    intro h
+    have h0 : a0.hash.get! 0 = a2.hash.get! 0 := congrArg (fun a : _root_.Address => a.hash.get! 0) h
+    have hne : a0.hash.get! 0 ≠ a2.hash.get! 0 := by decide
+    exact hne h0
+  have h12 : a1 ≠ a2 := by
+    intro h
+    have h0 : a1.hash.get! 0 = a2.hash.get! 0 := congrArg (fun a : _root_.Address => a.hash.get! 0) h
+    have hne : a1.hash.get! 0 ≠ a2.hash.get! 0 := by decide
+    exact hne h0
+  let target : ByteArray := compressWrapStatementDomain ++ vkDig₀ ++ a0.hash
+  let H : ByteArray → _root_.Address := fun x =>
+    if x = cb₀ then a0 else if x = target then a1 else a2
+  have hHcb : H cb₀ = a0 := by simp only [H, ↓reduceIte]
+  refine ⟨H, ?_, ?_, ?_⟩
+  · intro b
+    dsimp only [H]
+    split_ifs <;> rfl
+  · let n := max cb₀.size target.size
+    let x : ByteArray := ⟨Array.replicate (n + 1) 0⟩
+    let y : ByteArray := ⟨Array.replicate (n + 2) 0⟩
+    have hxSize : x.size = n + 1 := Array.size_replicate
+    have hySize : y.size = n + 2 := Array.size_replicate
+    have hxy : x ≠ y := fun h => by
+      have := congrArg ByteArray.size h
+      omega
+    have hxcb : x ≠ cb₀ := fun h => by
+      have := congrArg ByteArray.size h
+      have : cb₀.size ≤ n := Nat.le_max_left _ _
+      omega
+    have hxt : x ≠ target := fun h => by
+      have := congrArg ByteArray.size h
+      have : target.size ≤ n := Nat.le_max_right _ _
+      omega
+    have hycb : y ≠ cb₀ := fun h => by
+      have := congrArg ByteArray.size h
+      have : cb₀.size ≤ n := Nat.le_max_left _ _
+      omega
+    have hyt : y ≠ target := fun h => by
+      have := congrArg ByteArray.size h
+      have : target.size ≤ n := Nat.le_max_right _ _
+      omega
+    refine ⟨x, y, hxy, ?_⟩
+    simp only [H, hxcb, hxt, hycb, hyt, ↓reduceIte]
+  · rintro (⟨x, hne, heq⟩ | ⟨cb, hne, heq⟩)
+    · rw [hHcb] at hne heq
+      change x ≠ target at hne
+      change H x = H target at heq
+      by_cases htc : target = cb₀
+      · have hne' : x ≠ cb₀ := by rwa [← htc]
+        simp only [H, htc, hne', ↓reduceIte] at heq
+        exact h02 heq.symm
+      · simp only [H, htc, ↓reduceIte] at heq
+        by_cases hxc : x = cb₀
+        · simp only [hxc, ↓reduceIte] at heq
+          exact h01 heq
+        · simp only [hxc, hne, ↓reduceIte] at heq
+          exact h12 heq.symm
+    · rw [hHcb] at heq
+      by_cases hxt : cb = target
+      · have htc : target ≠ cb₀ := fun h => hne (hxt.trans h)
+        simp only [H, hxt, htc, ↓reduceIte] at heq
+        exact h01 heq.symm
+      · simp only [H, hne, hxt, ↓reduceIte] at heq
+        exact h02 heq.symm
+
 end NonVacuityK2
 
 
@@ -8191,9 +8400,25 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms compressWrapMultiHopMirror_chain_of_hopPins
 
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMirrorF_knownTarget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compressWrapMirrorF_knownTarget
+
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirrorF_chain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms compressWrapMultiHopMirrorF_chain
+
 /-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms compressWrapMultiHopMirror_chain_pinnedWeak_of_fuel64
+
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.old_forall_fuel_le_64_vacuous_negative_control' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms old_forall_fuel_le_64_vacuous_negative_control
+
+/-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.secondPreimage_not_pigeonhole_negative_control' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms secondPreimage_not_pigeonhole_negative_control
 
 /-- info: 'Refine.EndToEnd.CompressWrapMultiHopE2E.compressWrapMultiHopMirror_chain_innerRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

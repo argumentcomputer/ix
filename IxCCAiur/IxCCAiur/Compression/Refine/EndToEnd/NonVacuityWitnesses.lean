@@ -1,3 +1,21 @@
+import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
+import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
+import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
+import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrLocal
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterAggrExtract
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveDecode
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterE2E
@@ -32,20 +50,21 @@ import Ix.Cert.Aggr.MultiStarkAggrPcd
 /-! # Kernel-Checked Non-Vacuity & Live-Pin Inhabitation Witnesses (`Refine.EndToEnd.NonVacuityWitnesses`)
 
 Provides concrete, kernel-checked `Nonempty` inhabitation witnesses and tamper-sensitivity controls
-covering all 28 closure-manifest headline families in `Refine.EndToEnd.CompiledIxVMClosureManifest`
+covering all closure-manifest headline families in `Refine.EndToEnd.CompiledIxVMClosureManifest`
 together with live rotated Stage 2 artifact pin parity against `tools/ixvm-c.pin.json`,
 `tools/ixvm-c.certified-bindings.json` (31 entries, no `blake3.hash`), and `tools/formal-aiur.keys`:
 
 1. **Section 1 — Live Rotated Stage 2 Pin Constants & Parity (`liveIxvmCPinConstants`):**
    Pins all 23 live `tools/ixvm-c.pin.json` fields (including `inline_fuse = true`, `u32_d = 16`,
-   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9646050`,
-   `package_bytes = 22569075`, `certified_bindings_allowlist_count = 31`) plus
+   `byte_list_elim = true`, `params_stream_entry = true`, `program_bytes = 9862545`,
+   `package_bytes = 23490801`, `certified_bindings_allowlist_count = 31`) plus
    `s6ReferenceVkDigest` (`ixvm-c` VK, strictly distinct from handwritten `ixvm` VK) and
    `s6ReferencePinJsonDigest` (`ixvm-c-pin`), with kernel-checked `decide` parity against
    `Translate.s6PureVerifyCertManifest`, `ConcreteArtifactWitness.s6ConcretePin_blake3Slope63`,
    `ConcreteArtifactWitness.s6ConcretePin_fusedPreset`, `matchesRawPinJson`, `matchesKeysPin`,
    and `CompiledDriverBridge.shipped_ixvm_c_driver_opt_ok` / `shipped_ixvm_c_driver_fused_ok`.
-2. **Section 2 — Concrete `Nonempty` Inhabitation & Anti-Vacuity Witnesses (All 28 Manifest Families):**
+2. **Section 2 — Concrete `Nonempty` Inhabitation & Anti-Vacuity Witnesses (All Manifest Families):**
+   - Stream driver dimensions, claim uniqueness, missing-child rejection and the eight-hop query budget;
    - Live pin, `ConcreteArtifactWitness`, and `IxVMCert` (zero `ptrSlope = 0` requirement);
    - Shipped 22-binding (`shipped22CertifiedBindings`) and Stage B 31-binding
      (`shipped31CertifiedBindings`, no `blake3.hash`) `CertifiedBindings23Cert.of22NoBlake3Hash`
@@ -87,12 +106,12 @@ open IxCC.AiurBackend.CertifiedBindings23
 /-- Live rotated `ixvm-c` verifying-key digest from `tools/formal-aiur.keys`
 (strictly distinct from the handwritten `ixvm` VK). -/
 def s6ReferenceVkDigest : String :=
-  "925e0d8960e0e73bd50f1361407f7dbf50135661882f7cc542fe3fd6da8f9f7d"
+  "3c612b48e151ab8cfe6430f0ad0d5139875a2b81f80edc9218a452d76d4fbcf6"
 
 /-- Live rotated raw BLAKE3 digest of `tools/ixvm-c.pin.json` from `tools/formal-aiur.keys`
 (`ixvm-c-pin`). -/
 def s6ReferencePinJsonDigest : String :=
-  "e5f71652d839ee25344e001f273c33bc390d2c32857c5177ea51e4392de994e5"
+  "8941d85ef1411765981dd6d03db9fa9033c89745ca2ed3f07f9cac274cc7fb17"
 
 /-- Handwritten `ixvm` verifying-key digest from `tools/formal-aiur.keys`, recorded solely for
 strict inequality separation against `s6ReferenceVkDigest`. -/
@@ -131,17 +150,17 @@ structure LiveIxvmCPinConstants where
 
 /-- Live rotated Stage 2 constants matching `tools/ixvm-c.pin.json` verbatim. -/
 def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
-  rootAddress := "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990"
-  closureBlake3 := "354413d30217d831a12058d6133c5f48958587e45453e8d7ce3705794cb321e0"
-  equationsBlake3 := "e505afaa5aa15e0645c252c2b39d9378f7a718a065bb3de1cb47bd2d8ac87504"
-  programBlake3 := "8849f4babe6e783b847878bc9b94f57d7d73fd9f0a85e8317b96be280ba03d6c"
-  packageBlake3 := "a1b4be539a4b298b0a44a52c14e555d09059ff3e7d68ed0cb0631ed61ea5f5bb"
+  rootAddress := "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8"
+  closureBlake3 := "fe54059e727bd363692b4b1c5bf07480cf60e884552f678d7c7509b3d5502969"
+  equationsBlake3 := "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"
+  programBlake3 := "f882618f7bae3593a70d7a62a4dade262f3b039c0a02ecf6352a5041e7813e7e"
+  packageBlake3 := "62fb1b40d1eb9e2faa54b63d409b6d7be6b3f670281de4d0646600a222687b88"
   inlineFuse := true
   constFold := true
   byteListElim := true
   paramsStreamEntry := true
   u32D := 16
-  inlinedFnCount := 2548
+  inlinedFnCount := 2624
   maxExpandDepth := 5
   rowCap := 549755813888
   fuelEraseMin := 4611686018427387903
@@ -149,10 +168,10 @@ def liveIxvmCPinConstants : LiveIxvmCPinConstants := {
   bindSlack := 256
   ptrSlope := 1
   ptrSlack := 54
-  romDepthPerRow := 91710
-  romDepth := 50418105691668480
-  programBytes := 9646050
-  packageBytes := 22569075
+  romDepthPerRow := 91955
+  romDepth := 50552795866071040
+  programBytes := 9862545
+  packageBytes := 23490801
   certifiedBindingsAllowlistCount := 31
   certifiedBindingsAllowlistBlake3 :=
     "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
@@ -256,12 +275,12 @@ theorem liveIxvmCPinConstants_parity_ok :
 
 #guard Translate.s6PureVerifyCertManifest.checkRawPinJson liveRawPinJson == true
 
-/-! ## Section 2: Concrete `Nonempty` Inhabitation Witnesses Across All 28 Manifest Families -/
+/-! ## Section 2: Concrete `Nonempty` Inhabitation Witnesses Across All Manifest Families -/
 
 /-- **Witness 1 (`IxCC.AiurBackend.ConcreteArtifactWitness`, `IxCC.AiurBackend.IxVMCert`):**
 Inhabits the live rotated Stage 2 concrete artifact pin (`inlineFuse = true`, `u32D = 16`,
-`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 50418105691668480`, `romDepthPerRow = 91710`,
-`constFold = true`, `inlinedFnCount = 2548`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
+`ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 50552795866071040`, `romDepthPerRow = 91955`,
+`constFold = true`, `inlinedFnCount = 2624`, `fuelEraseMin = 2^62 - 1`, `allowlistCount = 31`,
 `"vk_blake3": null` bound via `tools/formal-aiur.keys` with strict `ixvm-c ≠ ixvm` VK separation)
 alongside fail-closed negative controls and live `IxVMCert` / `ConcreteArtifactWitness`
 capstones. -/
@@ -277,10 +296,10 @@ theorem nonempty_livePinParity_and_sq8ConcreteArtifactWitness :
        s6ConcretePin_blake3Slope63.matchesKeysPin
          liveIxvmCPinConstants.packageBlake3 handwrittenIxvmVkDigest s6ReferencePinJsonDigest = false ∧
        2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2548 5 true 16 = true ∧
-       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 50418105691668480 (some 91710) = true ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2548 5 63 256 1 54
-         50418105691668480 16 true = true) := by
+       CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2624 5 true 16 = true ∧
+       CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 50552795866071040 (some 91955) = true ∧
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2624 5 63 256 1 54
+         50552795866071040 16 true = true) := by
   let _ := @IxCC.AiurBackend.IxVMCert.h10_ixvmC_check_no_False_collisionOnly_stage2_parametric_below_VSet.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63.{0}
   let _ := @IxCC.AiurBackend.ConcreteArtifactWitness.h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear.{0}
@@ -420,7 +439,7 @@ theorem nonempty_frontendEndToEnd_outer_tiling2_multiHop :
     Nonempty
       (2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
        CertifiedBuild.checkStaticHfuelParametric
-         true (2 ^ 39) (2 ^ 62 - 1) 2548 5 63 256 1 54 50418105691668480 16 true = true ∧
+         true (2 ^ 39) (2 ^ 62 - 1) 2624 5 63 256 1 54 50552795866071040 16 true = true ∧
        ∃ (P0 : CertiFri.Stark.Profile) (pre0 : CertiFri.Stark.Preset)
          (kb0 kb1 : ByteArray) (k0 k1 : Key)
          (T0 : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks)
@@ -616,8 +635,8 @@ theorem nonempty_qrom_stack_and_batchLogDeg23 :
           k1.toSystem = some sys1 ∧
           (_root_.Address.blake3Pure (CertiFri.P3.Wire.encodeKey k0)).hash = vkDig 1 ∧
           (vkDig 1).size = 32) ∧
-       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2548 5 63 256 1 54
-         50418105691668480 16 true = true) := by
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2624 5 63 256 1 54
+         50552795866071040 16 true = true) := by
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_single_run_qrom61_5_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict.{0}
   let _ := @Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_ep1_tiling2_single_narrow_qrom63_5_strict_withCap.{0}
@@ -663,6 +682,90 @@ theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
         IxCC.AiurBackend.PartitionCoherence.topoExecDAG_one_shard_witness W
       exact ⟨_, _, _, res1, hDAG, hCons⟩,
     WireBridge.keyRowWeightsMirrorOk_empty_rfl⟩⟩
+
+/-- Local controls for the new conditional results. Use the pinned driver
+dimensions, reject a missing primitive library, forbid a second claim at the
+same index and a missing outer child, reject empty child claims even under a
+pinned key, and check the decoder loss and a concrete eight-hop budget.
+These controls do not instantiate a linked artifact or a knowledge extractor. -/
+theorem nonempty_stream_and_extraction_controls :
+    Nonempty
+      (InlineFuseDriverBridge.inlineFuseDepthBound InlineFuseDriverBridge.u32SpecDepth
+          (BoundHookBelow.groupedCallDepth (2 ^ 39) 2624 5) ≤ Lower.natLimit ∧
+       CertifiedBuild.checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1)
+         2624 5 63 256 1 54 50552795866071040 InlineFuseDriverBridge.u32SpecDepth true = true ∧
+       (∀ l : Driver.TypedLinked, BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = false →
+         ¬ IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
+       (∀ l, IxCC.AiurBackend.StreamBindings.checkLinked l = true →
+         IxCC.AiurBackend.StreamBindings.GuardedLinked l) ∧
+       (∀ P cert plan w g, IxCC.AiurBackend.StreamBindings.ScalarEncoder
+          (F := Driver.F) P cert plan w g → (P.fun? g).isSome = true) ∧
+       (∀ g P cert plan s skip lp fns d ids spec codecs,
+         IxCC.AiurBackend.StreamBindings.GuardedImplementations (F := Driver.F)
+           g P cert plan s skip lp fns d ids spec codecs → g ∈ ids) ∧
+       (∀ i n a b a' b', Refine.EndToEnd.CompiledIxVMAggrExtract.BoundClaim i n a b →
+         Refine.EndToEnd.CompiledIxVMAggrExtract.BoundClaim i n a' b' → a = a' ∧ b = b') ∧
+       (∀ k, Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys k k = false) ∧
+       (∀ kA kV i j blob n, Refine.EndToEnd.CompiledIxVMAggrChecks.checkObserved
+         kA kV i j blob (fun _ => none) 1 n = false) ∧
+       (∀ kA kV i j blob raw n, Refine.EndToEnd.CompiledIxVMAggrChecks.checkObserved
+         kA kV i j blob raw 0 n = false) ∧
+       (∀ hΩ pre kA kV i j valid ko cp d l,
+         ¬ Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.{0} hΩ pre kA kV i j valid
+           (fun _ _ => []) ko cp d l) ∧
+       (∀ ap ad vk proof, ¬ Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult ap ad
+         (vk, ByteArray.empty, proof)) ∧
+       (∀ ap ad n (k : Key) root, Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult ap ad n →
+         n.1 = CertiFri.P3.Wire.encodeKey k → CertiFri.P3.Wire.decodeKey n.1 = some k →
+         k.preprocessedCommit = some #[root] →
+         ∃ kind dig, Refine.EndToEnd.CompiledIxVMAggrExecution.ChildClaim ap ad n kind dig ∧
+           (Refine.EndToEnd.CompiledIxVMAggrExecution.checkChildKey n.1
+             (Refine.EndToEnd.CompiledIxVMAggrExecution.childWidth kind) = true →
+             kind = 1 → Refine.EndToEnd.CompiledIxVMAggrExecution.checkEntry ap.aggrIdx n = true)) ∧
+       (∀ (G : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Domain) (q : ℕ)
+            (A : Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine G q) parent child,
+          ∃ read, A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.DecodeMiss parent child read) ≤
+            A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.NoChild parent child) +
+            Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor parent child *
+              A.prob (Refine.EndToEnd.CompiledIxVMRecursiveQrom.Conflict parent child)) ∧
+       (63 / 64 : ℝ) * (((2 ^ 62 : ℕ) : ℝ) ^ 2 / 2 ^ 125) + 8 * (1 / 1024) < 1) := by
+  let _ := @IxCC.AiurBackend.StreamBindings.Implementations.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.Linked.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.GuardedLinked.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound
+  let _ := @IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_public
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public
+  let _ := @Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target.{0}
+  refine ⟨⟨by decide, by decide, ?_, fun _ => IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
+    ?_, fun _ _ _ _ _ _ _ _ _ _ _ _ h => h.1, fun _ _ _ _ _ _ h h' => h.unique h', ?_,
+    fun _ _ _ _ _ _ => Refine.EndToEnd.CompiledIxVMAggrChecks.absent_root _ _ _ _ _ _ _ _ rfl,
+    Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_, ?_, ?_,
+    fun _ _ A => Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.minimum_cover A,
+    Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one (n := 2 ^ 62)
+      (by decide) (by norm_num)⟩⟩
+  · intro l h linked
+    rcases linked with old | ⟨_, _, _, _, _, used, _⟩
+    · cases h.symm.trans old.1
+    · cases h.symm.trans used
+  · intro P cert plan w g he
+    cases he with
+    | mk _ _ hfun => simp [hfun]
+  · intro k
+    simp [Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys]
+  · intro _ _ _ _ _ _ _ _ _ _ _ h
+    obtain ⟨_, he, _⟩ := h
+    cases he
+  · intro ap ad vk proof h
+    obtain ⟨_, _, hc, _, _⟩ := h
+    have he : CertiFri.P3.Wire.decodeClaims ByteArray.empty = none := rfl
+    rcases hc with ⟨_, _, ⟨_, hd, _⟩, _⟩ | ⟨_, _, _, ⟨_, hd, _⟩, _, _⟩ <;>
+      cases he.symm.trans hd
+  · intro ap ad n k root h hk hd hr
+    obtain ⟨kind, dig, hc, hw⟩ :=
+      Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult.family h hk hd hr
+    exact ⟨kind, dig, hc, fun ok => (hw ok).2.2⟩
 
 /-! ## Section 3: Mechanical Axiom Hygiene Locks (`#guard_msgs in #print axioms`) -/
 
@@ -713,5 +816,411 @@ theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_sq8Coherence_bidirectionalClaim_and_row11
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_stream_and_extraction_controls
+
+section FixedControls
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open StarkWire CompressWrapPure WireBridge
+open Refine.Aggr Refine.SysDes
+
+/-- One ten-word claim on channel 1 at entry 7, with an all-zero digest. -/
+private def fixedClaimBytes : ByteArray :=
+  let word (n : UInt8) := n :: List.replicate 7 (0 : UInt8)
+  ⟨(word 1 ++ word 10 ++ word 1 ++ word 7 ++ List.replicate 64 0).toArray⟩
+
+/-- A one-row test table. The varied fields exercise the offset and
+field-element bounds independently of the key decoder. -/
+private def sampleTable (offset width : Nat) : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables :=
+  { (default : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) with
+    lookups := #[⟨offset, 0, 3⟩]
+    circuits := #[#[0, 0, 0, 0, 0, 0, 1, 0, width, 0, 0, 0, 0]]
+    nodes := #[.const 16, .const 4, .neg 0] }
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 1200000 in
+/-- Control the claim parser, entry binding, key-digest shape and the
+recursive 18-word branch. An actual parent trace is still required to
+supply the controller observations. -/
+theorem nonempty_fixed_child_controls :
+    Nonempty (
+      (readClaims (ofBytes fixedClaimBytes.data.toList)).ok = 1 ∧
+      Refine.EndToEnd.CompiledIxVMFixedGate.checkClaim 7 fixedClaimBytes = true ∧
+      Refine.EndToEnd.CompiledIxVMFixedGate.checkClaim 8 fixedClaimBytes = false ∧
+      (∀ (key : Key) cap m p, Pinned.batchPolicyOkWithCap cap key m p = true →
+        Pinned.batchRowsOkWithCap cap key
+          (CertiFri.P3.ByteLinkPinned.pinnedBatchOf p).batch.preamble = true) ∧
+      (∀ (key : Key) cap, Pinned.batchPolicyOkWithCap cap key ByteArray.empty ByteArray.empty = false) ∧
+      (∀ tbl kb pb, WireBridge.FixedChild.checkEntry tbl kb ByteArray.empty pb = false) ∧
+      (∀ (dv r : SourceValue _root_.MultiStark.F) h h' cs, FieldArgsBounded cs callBound →
+        ¬ ObsFn MultiStarkSource.Aggregate.W "Aggregation::aggr_load_sys"
+          [.field 1, dv, .field 0] h r h' cs) ∧
+      (∀ (s : Source _root_.MultiStark.F) h r v m cs,
+        Refine.Aggr.FixedClaims.check s = true → RepU64ListList h .nil r →
+        ¬ ObsFn s.world "Aggregation::aggr_only_claim" [r] h v m cs) ∧
+      (∀ s : Source _root_.MultiStark.F,
+        s.program.sourceFunction? "Aggregation::aggr_verify_child_fixed" = none →
+        Refine.Aggr.FixedDispatch.check s ≠ true) ∧
+      (∀ s : Source _root_.MultiStark.F,
+        s.program.sourceFunction? "FixedIxvmKey::verify_batch_fixed" = none →
+        Refine.Aggr.FixedBatch.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::batch_challenges_fixed" = none →
+        Refine.Aggr.FixedExecution.check s tbl sys ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tl,
+        s.program.sourceFunction? "FixedIxvmKey::fixed_tlimbs" = none →
+        Refine.Aggr.FixedLimbs.check s tl ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) cap,
+        s.program.sourceFunction? "FixedIxvmKey::fixed_prep_cap" = none →
+        Refine.Aggr.FixedPrep.check s cap ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C I,
+        s.program.sourceFunction? "FixedIxvmKey::assert_shard_pins_shape_fixed" = none →
+        Refine.Aggr.FixedPinRows.check s tbl C I ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) C,
+        s.program.sourceFunction? "FixedIxvmKey::assert_batch_pins_shape_fixed" = none →
+        Refine.Aggr.FixedPinLoop.check s C ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::verify_shards_fixed" = none →
+        Refine.Aggr.FixedShardLoop.check s ≠ true) ∧
+      Refine.Aggr.FixedBudget.countCheck (sampleTable 0 4) 0 .nil = true ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::assert_row_budget_fixed" = none →
+        Refine.Aggr.FixedBudget.check s tbl sys ≠ true) ∧
+      Refine.Aggr.FixedLookup.payload (.const 16) = some 16 ∧
+      Refine.Aggr.FixedLookup.payload (.neg 16) = none ∧
+      Refine.Aggr.FixedRomPull.bounds (sampleTable 0 4) = true ∧
+      Refine.Aggr.FixedRomPull.bounds (sampleTable (2 ^ 32) 4) = false ∧
+      Refine.Aggr.FixedInputs.nodeOk (.var 1 0 0) = true ∧
+      Refine.Aggr.FixedInputs.nodeOk (.var 1 Refine.p 0) = false ∧
+      Refine.Aggr.FixedWeights.bounds (sampleTable 0 4) = true ∧
+      Refine.Aggr.FixedWeights.bounds (sampleTable 0 Refine.p) = false ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl,
+        s.program.sourceFunction? "FixedIxvmKey::verify_batch_fixed" = none →
+        Refine.Aggr.FixedPolicy.programChecks s tbl ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) (xs : Array Nat),
+        (s.program.sourceFunction? "FixedIxvmKey::key_id").isSome = true →
+        Refine.Aggr.FixedMaps.checkMap s "FixedIxvmKey::key_id" xs natV ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) d expected h r m cs,
+        Refine.Aggr.FixedKeyDigest.check s expected = true → WordsCanon d → d ≠ expected →
+        ¬ ObsFn s.world "FixedIxvmKey::assert_vk_digest" [wordsV d] h r m cs) ∧
+      (∀ fuel kb h r, Refine.Aggr.ChildObserved fuel kb h r →
+        ∃ cb : ByteArray, RepU64ListList h (readClaimsLax (ofBytes cb.data.toList)).val r ∧
+          ∀ c, (readClaimsLax (ofBytes cb.data.toList)).val = .cons c .nil →
+            u64ListLen c = 18 → cb.size = 160) ∧
+      (∀ (s : Source _root_.MultiStark.F) (da : Digest32Words) (dv sys key r : SourceValue _root_.MultiStark.F)
+          h mid h' cs₁ cs₂ c,
+        Refine.StarkVerifier.FixedSource.check s = true → WordsCanon da →
+        ObsFn s.world "Aggregation::aggr_load_sys" [.field 1, dv, wordsV da] h sys mid cs₁ →
+        ObsFn s.world "Aggregation::aggr_verify_child" [sys, key] mid r h' cs₂ →
+        FieldArgsBounded cs₁ callBound → FieldArgsBounded cs₂ callBound →
+        RepU64ListList h' (.cons c .nil) r → u64ListLen c = 18 →
+        ∃ kb cb : ByteArray, keyDigest kb.data.toList = da ∧ cb.size = 160 ∧
+          ChildBatch (cs₂.length + 1) kb cb h' r)) := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel,
+    fun _ _ _ _ ok => Refine.EndToEnd.CompiledIxVMGuarded.capRows ok, fun _ _ => rfl,
+    WireBridge.FixedChild.reject_empty_claims, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, rfl, ?_,
+    rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, ?_, ?_, ?_, ?_, ?_⟩
+  · intro dv r h h' cs bound ob
+    obtain ⟨_, kb, _, _, _, pin⟩ := Refine.Aggr.FixedLoader.load_sys_one ob bound
+    have bad := pin 0 (by decide)
+    simp [projectValue, wordsV, pure, Except.pure] at bad
+  · intro s h r v m cs checked empty
+    exact Refine.Aggr.FixedClaims.reject_empty checked empty
+  · intro s missing checked
+    have present := (Refine.Aggr.FixedDispatch.lookups checked).2
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    have present := (Refine.Aggr.FixedBatch.lookups checked).2
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedExecution.check, Refine.Aggr.FixedChallenge.check,
+      Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tl missing checked
+    simp only [Refine.Aggr.FixedLimbs.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.2.1
+    rw [missing] at present
+    contradiction
+  · intro s cap missing checked
+    simp only [Refine.Aggr.FixedPrep.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C I missing checked
+    simp only [Refine.Aggr.FixedPinRows.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s C missing checked
+    simp only [Refine.Aggr.FixedPinLoop.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedShardLoop.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedBudget.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.2.2.2.2.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl missing checked
+    have body := (Bool.and_eq_true_iff.mp checked).1
+    simp only [Refine.Aggr.FixedBatch.sourceChecks, Bool.and_eq_true] at body
+    have present := (Refine.Aggr.FixedBatch.lookups body.1.1.2).2
+    rw [missing] at present
+    contradiction
+  · intro s xs shadowed checked
+    have nf := Option.isNone_iff_eq_none.mp (Bool.and_eq_true_iff.mp checked).1
+    simp [nf] at shadowed
+  · intro s d expected h r m cs checked canon wrong obs
+    exact wrong (Refine.Aggr.FixedKeyDigest.eq_of_obs checked canon obs)
+  · intro fuel kb h r observed
+    obtain ⟨cb, _, _, _, rep, single⟩ := Refine.Aggr.ChildObserved.single observed
+    refine ⟨cb, rep, fun c one width => ?_⟩
+    rw [(single c one width.le).1, width]
+  · intro s da dv sys key r h mid h' cs₁ cs₂ c shared canon load verify loads calls rep width
+    obtain ⟨_, kb, cb, pin, size, _, batch⟩ :=
+      Refine.Aggr.FixedRecursive.extract_lenient shared canon load verify loads calls rep width
+    exact ⟨kb, cb, pin, size, batch⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_child_controls
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 1600000 in
+/-- Negative controls for the prepared shard. Missing helpers and a
+self-referential node fail their checks. The ordered node slice passes. -/
+theorem nonempty_fixed_shard_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F) tbl C I,
+        s.program.sourceFunction? "FixedIxvmKey::select_active_fixed" = none →
+        Refine.Aggr.FixedActive.check s tbl C I ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C,
+        s.program.sourceFunction? "FixedIxvmKey::split_shard_pins_fixed" = none →
+        Refine.Aggr.FixedSplit.check s tbl C ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl sys,
+        s.program.sourceFunction? "FixedIxvmKey::verify_shard_fixed" = none →
+        Refine.Aggr.FixedShard.check s tbl sys ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::eval_at_fixed" = none →
+        Refine.Aggr.FixedEval.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::fold_roots_fixed" = none →
+        Refine.Aggr.FixedRoots.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::logup_fingerprint_fixed" = none →
+        Refine.Aggr.FixedFingerprint.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::logup_steps_fold_fixed" = none →
+        Refine.Aggr.FixedLogup.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::ood_composition_fixed" = none →
+        Refine.Aggr.FixedComp.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "FixedIxvmKey::ood_loop_fixed" = none →
+        Refine.Aggr.FixedOodLoop.check s ≠ true) ∧
+      Refine.Aggr.FixedNode.checkNodes (sampleTable 0 4) 2 (.cons (.neg 0) .nil) = false ∧
+      Refine.Aggr.FixedNode.checkNodes (sampleTable 0 4) 0
+        (.cons (.const 16) (.cons (.const 4) (.cons (.neg 0) .nil))) = true ∧
+      (∀ (s : Source _root_.MultiStark.F) tbl C,
+        Refine.Aggr.FixedMeta.check s tbl C = true →
+        Refine.Aggr.FixedNode.checkCircuits s tbl C = true) ∧
+      (∀ (s : Source _root_.MultiStark.F) kb tbl,
+        Refine.Aggr.FixedVerifier.programChecks s kb tbl = true →
+        Refine.Aggr.FixedShard.check s tbl (WireBridge.FixedChild.sys kb) = true)) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide +kernel, by decide +kernel, ?_, ?_⟩
+  · intro s tbl C I missing checked
+    simp only [Refine.Aggr.FixedActive.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C missing checked
+    simp only [Refine.Aggr.FixedSplit.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl sys missing checked
+    simp only [Refine.Aggr.FixedShard.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedEval.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedRoots.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedFingerprint.check, Bool.and_eq_true] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedLogup.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedComp.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedOodLoop.check, Bool.and_eq_true, and_assoc] at checked
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match checked.1
+    rw [missing] at present
+    contradiction
+  · intro s tbl C ok
+    exact (Bool.and_eq_true_iff.mp ok).1
+  · intro s kb tbl ok
+    exact (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_shard_controls
+
+/-- Check that entry, pair, binding and range controllers reject missing
+functions. Decode distinct little-endian indices in an 80-byte identity
+and distinguish an empty trace from a malformed field draw. -/
+theorem nonempty_fixed_parent_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "MultiStark::ix_aggr" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_pair" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_discharge_binding" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_child_range" = none →
+        Refine.Aggr.FixedParent.check s ≠ true) ∧
+      (let blob : List UInt8 := List.replicate 32 0 ++ [7, 1] ++ List.replicate 38 0 ++
+        [11, 2] ++ List.replicate 6 0
+       blob.length = 80 ∧ (Refine.Aggr.FixedAllowed.params blob).verifyIdx = 263 ∧
+         (Refine.Aggr.FixedAllowed.params blob).aggrIdx = 523) ∧
+      Refine.Aggr.FixedSamples.check [] = true ∧
+      Refine.Aggr.FixedSamples.check [⟨"Transcript::ch_sample_field", [], []⟩] = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ⟨rfl, rfl, rfl⟩, rfl, rfl⟩
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.1
+    simp only [Refine.Aggr.FixedEntry.check, Bool.and_eq_true] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.1
+    simp only [Refine.Aggr.FixedPair.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.2.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.2.1
+    simp only [Refine.Aggr.FixedBinding.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+  · intro s missing checked
+    simp only [Refine.Aggr.FixedParent.check, Bool.and_eq_true, and_assoc] at checked
+    have body := checked.2.2.2
+    simp only [Refine.Aggr.FixedRangeEntry.check, Bool.and_eq_true, and_assoc] at body
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match body.1
+    rw [missing] at present
+    contradiction
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_parent_controls
+
+/-- Reject a missing fixed verifier and incomplete range inputs. Even
+an empty list of shard proofs needs the eight-byte count. -/
+theorem nonempty_fixed_range_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F),
+        s.program.sourceFunction? "Aggregation::aggr_verify_range_fixed" = none →
+        Refine.Aggr.FixedRangeExecution.check s ≠ true) ∧
+      (∀ kb tbl ap ad out, ¬ Refine.Aggr.FixedRangeTree.Linked kb tbl ap ad out []) ∧
+      (∀ cs : List (Aiur.Generic.SourceSemantics.Call _root_.MultiStark.F),
+        cs.length ≤ Refine.callBound → Refine.Aggr.FixedVerifiedNode.frequent cs = []) ∧
+      Refine.Range.readPreambleLax 1 .nil = none ∧
+      StarkWire.byteListLen (Refine.Aggr.FixedRangeLeaf.proofBytes .nil) = 8) := by
+  refine ⟨?_, ?_, fun _ h => Refine.Aggr.FixedVerifiedNode.frequent_nil h, rfl, rfl⟩
+  · intro s missing checked
+    have leaf := (Bool.and_eq_true_iff.mp checked).2
+    have interval := (Bool.and_eq_true_iff.mp leaf).2
+    have present := Refine.Aggr.FixedDispatch.lookup_of_match (Bool.and_eq_true_iff.mp interval).1
+    rw [missing] at present
+    contradiction
+  · intro kb tbl ap ad out linked
+    cases linked
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_fixed_range_controls
+
+/-- Controls for the 19-shape fixed traversal, child bridge, dynamic link
+isolation, adaptive bounds, `checkLinked`-driven E2E routes, and QROM
+single-outer barriers. -/
+theorem nonempty_wave4_fixed_traversal_and_stream_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F) (kb vkA : ByteArray)
+         (tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA : Nat)
+         (read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA)
+         (blob : List UInt8) (n : Ix.Cert.Aggr.Recursion.ByteNode)
+         (od : StarkWire.Digest32Words),
+        ¬ Refine.Aggr.FixedTraversal.TreeClosed (kb := kb) read vkA blob 0 n od) ∧
+      (∀ (j : Refine.Range.JoinNode) (l r : StarkWire.ByteList),
+        Refine.Range.rangeHi (AggregatePure.aggrParseRange j.leftBytes) ≠
+          Refine.Range.rangeLo (AggregatePure.aggrParseRange j.rightBytes) →
+        ¬ Refine.Range.JoinOk j l r) ∧
+      (∃ l r o : List UInt8,
+        Refine.Aggr.FixedDynamicBridge.PairContextBaseAgreed l r o ∧
+        (Refine.Aggr.FixedPair.context l).ctx.axioms ≠
+          (Refine.Aggr.FixedPair.context o).ctx.axioms)) := by
+  let _ := @Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain
+  let _ := @Refine.Aggr.FixedChildBridge.not_accepts_of_oracle_root_mismatch
+  let _ := @Refine.Aggr.FixedTraversal.checkStaticPolicy_spec
+  let _ := @Refine.Aggr.FixedTraversal.extract_tree
+  let _ := @Refine.Aggr.FixedDynamicBridge.dynamicLink_isolate_of_policy
+  let _ := @Refine.Aggr.FixedDynamicBridge.externalLink_does_not_establish_statement
+  let _ := @Refine.Aggr.FixedTraversalControls.not_treeClosed_of_rangeInterior_shape
+  let _ := @Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_isVmNode
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed.{0}
+  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned
+  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_concrete.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier
+  obtain ⟨l, r, o, hagree, hax, _, _⟩ :=
+    Refine.Aggr.FixedDynamicBridge.pairContextBase_does_not_determine_body
+  exact ⟨⟨fun _ _ _ _ _ read blob n od => Refine.Aggr.FixedTraversal.not_treeClosed_zero read _ blob n od,
+    fun j l r hne => Refine.Aggr.FixedTraversalControls.not_joinOk_of_nonAdjacent hne,
+    ⟨l, r, o, hagree, hax⟩⟩⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_wave4_fixed_traversal_and_stream_controls
+
+end FixedControls
 
 end Refine.EndToEnd.NonVacuityWitnesses

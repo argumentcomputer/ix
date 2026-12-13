@@ -1094,7 +1094,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let bytes = std::fs::read(path)?;
     let bytes = bytes.strip_prefix(MAGIC).ok_or("not a formal Aiur proof")?;
-    let proof = BatchProof::from_bytes(bytes)?;
+    let proof = aiur::trace::stark::decode_batch_proof(bytes)?;
     if proof.to_bytes()? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }

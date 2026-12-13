@@ -1775,18 +1775,18 @@ private def collectUnknownCalls (sigs : InlineFuseProof.FnSigs) : Lower.Expr →
   | .binary _ x y | .letValue _ x y => collectUnknownCalls sigs x ++ collectUnknownCalls sigs y
   | .matchValue s arms => collectUnknownCalls sigs s ++ collectUnknownCallsArms sigs arms
   | .literal _ | .var _ | .global _ _ => []
-termination_by e => sizeOf e
+termination_by structural e => e
 
 private def collectUnknownCallsList (sigs : InlineFuseProof.FnSigs) : List Lower.Expr → List String
   | [] => []
   | x :: xs => collectUnknownCalls sigs x ++ collectUnknownCallsList sigs xs
-termination_by xs => sizeOf xs
+termination_by structural xs => xs
 
 private def collectUnknownCallsArms (sigs : InlineFuseProof.FnSigs) :
     List (Lower.Pat × Lower.Expr) → List String
   | [] => []
   | (_, b) :: rest => collectUnknownCalls sigs b ++ collectUnknownCallsArms sigs rest
-termination_by arms => sizeOf arms
+termination_by structural arms => arms
 
 end
 
@@ -2235,7 +2235,7 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       rw [hSel] at hFind
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
-/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining `25bcbfc02` F51/assumed-proj fixes and `addressOfDigestWordsDirect` in `IxonWire.keyOfAddr`). -/
+/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining `25bcbfc02` F51/assumed-proj fixes, `addressOfDigestWordsDirect`, and IX-10/IX-11; updated after merged root hash check). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
   "c16de7a9d8cd0ca928f1f4077f69d676a5a864d78d260ba232d44a6731132d23"
 
@@ -5703,6 +5703,24 @@ private def f47EvilNameAddrToNames : Std.HashMap IxCC.Ixon.Address (List String)
 -- (a'') Negative: canonical `primIntAdd` REJECTED when absent from `env.consts`!
 #guard (validateAllowlistPinAgainstFront {} (mkArity2Src f47CanonPrimIntAddAddr) mkArity2Fir
   f47CanonAddNamedMap f47CanonAddAddrToNames true f47CanonPrimIntAddPin).isOk == false
+
+-- (a''') Stage B canonical pin controls (`codecReadAddr32` / `IxCCAiur.IxVM.Wire.parseAddrWords`):
+private def f47CanonCodecAddr32Addr : IxCC.Ixon.Address :=
+  (certifiedBindingCanonicalAddress? .codecReadAddr32).getD default
+
+private def f47CanonCodecAddr32Pin : CertifiedBindings23.CertifiedBindingPin :=
+  { addr := f47CanonCodecAddr32Addr, kind := .codecReadAddr32 }
+
+private def f47CanonCodecAddr32EnvNamed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47CanonCodecAddr32Addr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
+
+private def f47EvilCodecAddr32EnvSpoofed : IxCC.Ixon.V3.Env :=
+  mkSingleConstEnv f47EvilAddAddr (some "IxCCAiur.IxVM.Wire.parseAddrWords")
+
+#guard (validateAllowlistAgainstFront [f47CanonCodecAddr32Pin] f47CanonCodecAddr32EnvNamed
+  (mkArity1Src f47CanonCodecAddr32Addr) mkArity1Fir).isOk == true
+#guard (validateAllowlistAgainstFront [{ addr := f47EvilAddAddr, kind := .codecReadAddr32 }]
+  f47EvilCodecAddr32EnvSpoofed (mkArity1Src f47EvilAddAddr) mkArity1Fir).isOk == false
 
 -- Wave 16 Finding 5A secondary defense-in-depth checks still hold on canonical pin:
 #guard (validateAllowlistPinAgainstFront f47CanonAddEnvAnon

@@ -3,7 +3,7 @@
 This guide provides a top-down roadmap for auditing `IxCC` (the certified
 Ixon-to-x86-64 compiler, Lean `4.34.1`, `0` native externs, `94/94` `RootUse`
 capstones), its Trusted Computing Base (TCB), its Produce-and-Recheck
-architecture, standalone `--exe --stdin` / `ixcc check-cert --stdin`, Phase B
+architecture, standalone `--exe --stdin` / `ixcc verify-exe`, Phase B
 `IxMP` (`mulFast`), Route D `IxCCCorrect.Ep1Bridge`, and its pass-by-pass
 soundness proofs.
 
@@ -68,7 +68,7 @@ Verify the axiom footprint and specification boundaries of `IxCC`:
    - **Program-level soundness theorems** (`Recheck.sound`, `RcReplay.sound`, `verifyProgram_*_sound`, `verifyRing0Sip_sound`, `recycled_session`) depend **only** on the 3 standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`).
    - **Byte-level soundness theorems** that call `Recheck.ingress` (`verifyBytes_*_sound`, `verifyBytesRing0Sip_sound`, `Compiler.compile_sound`, `Recheck.compileWithContracts_sound`, `checkClaim_ok_iff`) depend on the same three axioms: every address IxCC computes is pure BLAKE3, so none reaches the Blake3 package's `native_decide` length proof ([`docs/compile-boundary.md`](compile-boundary.md)).
    - Zero `sorry` and zero `native_decide` in `IxCC/`.
-   - [`IxCCTests/Fences.lean`](../IxCCTests/Fences.lean) (aggregating `Front`, `BackHalf`, `Compile`, `OwnPlain`, `RcPromotion`, `X86`, `IxMP*`, etc.), [`IxCCGrounding/Fence.lean`](../IxCCGrounding/Fence.lean), and [`IxCCCorrect/Fence.lean`](../IxCCCorrect/Fence.lean): **`9,437`** proof + **`641`** grounding + **`339`** target-statement exact `#guard_msgs in #print axioms` assertions, counted and digested in [`nix/ci-coverage.json`](../nix/ci-coverage.json) and checked by `.lake/build/bin/check-build-graph`.
+   - [`IxCCTests/Fences.lean`](../IxCCTests/Fences.lean) (aggregating `Front`, `BackHalf`, `Compile`, `OwnPlain`, `RcPromotion`, `X86`, `IxMP*`, etc.), [`IxCCGrounding/Fence.lean`](../IxCCGrounding/Fence.lean), and [`IxCCCorrect/Fence.lean`](../IxCCCorrect/Fence.lean): **`9,446`** proof + **`641`** grounding + **`342`** target-statement exact `#guard_msgs in #print axioms` assertions, counted and digested in [`nix/ci-coverage.json`](../nix/ci-coverage.json) and checked by `.lake/build/bin/check-build-graph`.
    - [`docs/trusted-externs.json`](trusted-externs.json) (`native_interfaces: []` — **0** native externs, pinning `94/94` `RootUse` capstones and Lean `4.34.1`) and [trusted-extern-ledger.md](trusted-extern-ledger.md): enforced by `.lake/build/bin/check-trusted-externs`.
 2. **Top of the TCB (Source Semantics & Ixon Ingress)**:
    - [`IxCC/Src/Semantics.lean`](../IxCC/Src/Semantics.lean) & [`IxCC/Src/Ingress.lean`](../IxCC/Src/Ingress.lean): `Src.Ingress.readConsts` (the program `Recheck.ingress` reads) and the big-step operational semantics `SrcEval` on `a.src` form the top of the trusted specification boundary (grounded in `IxCK.Kernel.Model` by `IxCCGrounding` and `IxCCCorrect`).
@@ -89,10 +89,10 @@ Inspect how `IxCC` separates certificate generation from verified checking:
 - **Plain-RC Replay Checker & Automatic Policy Selector**:
   - [`IxCC/Recheck/Rc/Replay.lean`](../IxCC/Recheck/Rc/Replay.lean) (`RcReplay.run`), [`IxCC/Own/Plain/Check.lean`](../IxCC/Own/Plain/Check.lean) (`selectRcPolicy`), and [`IxCC/Recheck/Rc/Produce.lean`](../IxCC/Recheck/Rc/Produce.lean) (`RcReplay.produce`, `selectRcPolicyForSrc`).
 - **CLI Entry Point**:
-  - [`IxCC/Cli.lean`](../IxCC/Cli.lean) and [`IxCC/Cli/Main.lean`](../IxCC/Cli/Main.lean) (`compile` with `--rc auto|on|off`, `--opt`, `--bignat`, `--exe [--machine|--stdin] [--embed-cert]`, `verify-exe`, and `check-cert [--stdin]`, which takes the policy from the certificate and refuses `--rc`). `check-cert`'s verifier is `Cli.checkText` (or `Cli.checkTextBytes` under `--stdin`, verifying emitted standalone `--stdin` certificates across all four replay paths); `compile` runs it on the certificate text it writes.
+  - [`IxCC/Cli.lean`](../IxCC/Cli.lean) and [`IxCC/Cli/Main.lean`](../IxCC/Cli/Main.lean) (`compile` with `--rc auto|on|off`, `--opt`, `--uncertified --bignat` for partial replay, `--exe [--machine|--stdin] [--embed-cert]`, `verify-exe`, and `check-cert [--stdin]`, which takes the policy from the certificate and refuses `--rc`). `check-cert`'s verifier is `Cli.checkText` (or `Cli.checkTextBytes` under `--stdin`, replaying object certificates across all four replay paths); `compile` runs it on the certificate text it writes.
 - **Additional Release 0.5.0 Certified Components**:
   - **Phase B `IxMP`** ([`IxMP.lean`](../IxMP.lean), `IxMP/{Spec,Word,Mpn,Nat,Algs,Int,Bridge}/`): certified arbitrary-precision numeric library with `IxMP.Natural.mul` dispatched to Karatsuba/Toom-3 `mulFast` (`IxMP/Nat/MulFast.lean`), fenced in `IxCCTests.Fences.IxMP*`.
-  - **Route D EP1 Verifier Bridge** ([`IxCCCorrect/Ep1Bridge.lean`](../IxCCCorrect/Ep1Bridge.lean)): `endToEnd_bytes_of` / `endToEnd_bytes_of_verifySoundStdinA` / `endToEnd_bytes_of_decided` connecting the standalone certified EP1 STARK verifier ELF (`34.76 ms` median verification) to `OuterCompiledSound`.
+  - [Route D](ep1-bridge.md) applies a pinned theorem to the stdin trace of a grounded executable via [`verify_sound`](../IxCCCorrect/Ep1Bridge/Shipped.lean). The [EP1 recipe](../../Scripts/VerifyEp1Elf.sh) reproduces the balanced instance.
 
 ---
 

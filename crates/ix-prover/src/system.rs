@@ -64,6 +64,7 @@ struct ProgramInner {
   trace: TraceArtifact,
   plan: Mutex<Option<Arc<Plan>>>,
   executor: Executor,
+  deferred_checks: Option<usize>,
   identity: [u8; 32],
   advice: Option<Arc<aiur::Program>>,
   prepared_advice:
@@ -92,6 +93,20 @@ impl Program {
     trace: TraceArtifact,
     identity: aiur::artifact::Digest,
   ) -> Result<Self, String> {
+    Self::new_with_checks(program, trace, identity, false)
+  }
+
+  /// Enable deferred equality checks on the execution copy before dead code
+  /// elimination. Keep the original artifact identity and trace. A native
+  /// executor generated for the original code may omit these checks.
+  pub(crate) fn new_with_checks(
+    mut program: aiur::Program,
+    trace: TraceArtifact,
+    identity: aiur::artifact::Digest,
+    enforce: bool,
+  ) -> Result<Self, String> {
+    let deferred_checks =
+      enforce.then(|| program.enforce_deferred_assertions());
     let identity = identity.0;
     let mut checked = program.check_field::<Val>()?;
     checked.track_depth(&trace)?;
@@ -102,7 +117,8 @@ impl Program {
     let checked = Arc::new(checked);
     let plan = Arc::new(TracePlan::new(Arc::clone(&checked), trace.clone())?);
     PLANS.fetch_add(1, Ordering::Relaxed);
-    let executor = Executor::select(&checked)?;
+    let executor =
+      if enforce { Executor::Interpreter } else { Executor::select(&checked)? };
     let final_trie_locator =
       crate::lazy_assumed::FinalTrieLocator::locate(&checked).map(Arc::new);
     let fixed_ixvm_key =
@@ -113,6 +129,7 @@ impl Program {
       trace,
       plan: Mutex::new(Some(plan)),
       executor,
+      deferred_checks,
       identity,
       advice: None,
       prepared_advice: None,
@@ -176,6 +193,7 @@ impl Program {
       trace: self.0.trace.clone(),
       plan: Mutex::new(Some(plan)),
       executor: self.0.executor,
+      deferred_checks: self.0.deferred_checks,
       identity: self.0.identity,
       advice: self.0.advice.clone(),
       prepared_advice: self.0.prepared_advice.clone(),
@@ -225,6 +243,7 @@ impl Program {
       trace: self.0.trace.clone(),
       plan: Mutex::new(Some(plan)),
       executor: self.0.executor,
+      deferred_checks: self.0.deferred_checks,
       identity: self.0.identity,
       advice: Some(Arc::new(advice)),
       prepared_advice: Some(prepared_advice),
@@ -254,6 +273,10 @@ impl Program {
 
   pub fn identity(&self) -> &[u8; 32] {
     &self.0.identity
+  }
+
+  pub(crate) fn deferred_checks(&self) -> Option<usize> {
+    self.0.deferred_checks
   }
 
   pub(crate) fn executor(&self) -> Executor {
@@ -479,7 +502,8 @@ impl System {
   ) -> Result<usize, String> {
     use aiur::field::FieldBackend;
     let args = self.0.program.checked().field().decode(args)?;
-    let proof = BatchProof::from_bytes(bytes).map_err(|e| e.to_string())?;
+    let proof = aiur::trace::stark::decode_batch_proof(bytes)
+      .map_err(|e| e.to_string())?;
     if proof.to_bytes().map_err(|e| e.to_string())? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }

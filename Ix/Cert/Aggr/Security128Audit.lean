@@ -366,7 +366,7 @@ end Ix.Cert.Aggr.Security128
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
-/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 

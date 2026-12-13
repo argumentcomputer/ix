@@ -16,7 +16,7 @@ public import Ix.Cli.RefineCmd
   Aiur FFT cost (fitted model — constants and provenance in
   `ixon::shard::STATIC_OWNED_PER_BYTE`). By default the count is seeded
   from the same static block-shape score for the host budget `ix prove`
-  runs under (`MemTotal` less the 20% host reservation), so no flag is
+  runs under (effective RAM after cgroup limits and the 20% host reservation), so no flag is
   needed and both commands agree. `--max-ram G` sizes it for a different
   process budget, with the same meaning as `ix prove --max-ram`; `--shards N`
   fixes the count.
@@ -134,7 +134,7 @@ def runShardCmd (p : Cli.Parsed) : IO UInt32 := do
     rsShardEnvStaticForBackendFFI envPath 0 gib.toUInt64 balancePct.toUInt64 outPath ixvmA
   | none, none =>
     IO.println s!"Sharding {envPath} for the default process budget, \
-      MemTotal less 20% (static block-shape seed, {backendTag}, balance ±{balancePct}%)"
+      80% of the smaller of physical RAM and the static cgroup limit (static block-shape seed, {backendTag}, balance ±{balancePct}%)"
     rsShardEnvStaticForBackendFFI envPath 0 0 balancePct.toUInt64 outPath ixvmA
   if !outPath.isEmpty then
     IO.println s!"[shard] wrote {outPath}"
@@ -149,7 +149,7 @@ def shardCmd : Cli.Cmd := `[Cli|
 
   FLAGS:
     shards       : Nat;    "Fixed number of shards N (overrides budget sizing)"
-    "max-ram"    : Nat;    "Process RAM budget in GiB to size the partition for, with the same meaning as `ix prove --max-ram` (default: MemTotal less 20%). Pass it only when proving under a different budget, such as a harness's cgroup limit."
+    "max-ram"    : Nat;    "Process RAM budget in GiB to size the partition for, with the same meaning as `ix prove --max-ram` (default: 80% of the smaller of physical RAM and the static cgroup limit). Pass it only when proving under a different budget, such as a harness's cgroup limit."
     "ixvm-a";              "Size shards for the isolated independent-TCB Aiur-authored IxVM-A backend instead of the default compiled IxVM-C backend."
     balance      : Nat;    "Per-bisection balance tolerance, percent (default 5)"
     out          : String; "Output .ixes manifest path (default: env base name + `.ixes`, e.g. init.ixe → init.ixes)"

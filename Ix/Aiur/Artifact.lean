@@ -1,5 +1,6 @@
 module
 public import Aiur.Ixon
+import FormalAiurKeys
 public import Ix.Address
 public import IxCK.Ixon.Codec
 meta import IxCK.Ixon.Codec
@@ -51,6 +52,20 @@ def expected (flagDigest : Option String) (env : String) : IO (Option String) :=
   if let some digest ← IO.getEnv s!"{env}_DIGEST" then return some digest
   return releaseDigest? env
 
+/-- Report matching embedded identities without granting key admission.
+The caller still validates the program, key and entry for the selected route. -/
+private def recordedProgram? (target digest : String) : Option String :=
+  let programs := match target with
+    | "ixvm" => ["ixvm", "ixvm-a"]
+    | "stark-export" => ["verifier", "aggregation"]
+    | "stark-export-fixed-ixvm" => ["aggregation-c"]
+    | _ => []
+  (Ix.FormalAiurKeys.text.splitOn "\n").findSome? fun line =>
+    match line.splitOn " " with
+    | program :: identity :: _ =>
+      if programs.contains program && identity == digest then some program else none
+    | _ => none
+
 /-- Admit the compiled package at `path` for use: check that it is one, print
 its digest, and refuse it when it differs from the `expected` digest. -/
 def admit (target : String) (path : String) (expected : Option String := none) :
@@ -65,8 +80,9 @@ def admit (target : String) (path : String) (expected : Option String := none) :
     unless toString digest == expected do
       throw (IO.userError s!"{target} artifact {path} has digest {digest}, but {expected} is pinned")
   | none =>
-    IO.eprintln s!"[aiur] warning: no {target} artifact digest is pinned (a development build); \
-      the proof is checked against this artifact's key only"
+    match recordedProgram? target (toString digest) with
+    | some program => IO.eprintln s!"[aiur] artifact matches {program} in tools/formal-aiur.keys"
+    | none => IO.eprintln s!"[aiur] warning: {target} artifact has no matching release digest"
   return digest
 
 private def writeAtomically (path : System.FilePath) (text : String) : IO Unit := do

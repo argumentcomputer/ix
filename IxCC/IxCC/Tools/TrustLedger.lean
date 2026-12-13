@@ -781,6 +781,7 @@ def proofOnlyForbiddenNames : List String := ["admit", "bv_decide", "unsafe", "p
 normalizing guillemet-quoted and `_root_.`-prefixed names. -/
 def proofOnlyHygiene (tokens : Array Token) : Except String Unit := do
   hygieneDependency tokens
+  noUnsafePartial tokens
   let mut index := 0
   while index < tokens.size do
     let token := tokens[index]!
@@ -1068,11 +1069,46 @@ def validateProjectImplementedBys (root : FilePath)
   need unexpected.isEmpty
     s!"project sources declare unexpected implemented_by substitutions: {repr unexpected}"
 
+/-- The exact negative-control `unsafe` fixture inside
+`IxCCTests/Recheck/Audit.lean` that verifies `checkRuntimeWith` catches unruled
+`unsafe` implementations. Every other file in the project (production,
+grounding, target-statement, tools, and tests) must declare zero `unsafe`
+constructs. -/
+def allowedAuditControlUnsafes : List (String × String) :=
+  [("IxCCTests/Recheck/Audit.lean", "controlUnsafeImpl")]
+
+/-- Build-time audit tools under `IxCC/Tools/` that use `partial` for recursive
+directory/lexer walks and are never imported by production `IxCC`, `IxCCCorrect`,
+`IxCCGrounding`, `IxCCTranslate`, or `IxMP`. They still must declare zero
+`unsafe` constructs. -/
+def allowedPartialToolFiles : List String :=
+  ["IxCC/Tools/Check.lean", "IxCC/Tools/SourceScan.lean"]
+
+/-- Verify that IxCC's own sources declare zero unexpected `unsafe` constructs
+(across ALL libraries and tests, outside the exact negative-control fixture of
+`IxCCTests/Recheck/Audit.lean`) and zero `partial` constructs across all
+production, grounding, target-statement, translator, and numeric libraries
+(outside `allowedPartialToolFiles`). -/
+def validateProjectUnsafePartial (root : FilePath)
+    (sources : List (FilePath × Array Token)) : IO Unit := do
+  for (path, tokens) in sources do
+    let relative := (path.toString.dropPrefix (root.toString ++ "/")).toString
+      |>.dropPrefix "./" |>.toString
+    if relative.startsWith "IxCCTests/" || relative == "IxCCTests.lean" then
+      for (declName, line) in unsafeDecls tokens do
+        need (allowedAuditControlUnsafes.contains (relative, declName))
+          s!"{path}: line {line}: unsafe declaration ({declName}) is not allowed in checked sources"
+    else if allowedPartialToolFiles.contains relative then
+      checked ((noUnsafe tokens).mapError (fun error => s!"{path}: {error}"))
+    else
+      checked ((noUnsafePartial tokens).mapError (fun error => s!"{path}: {error}"))
+
 /-- Direct source hygiene audit (no JSON manifest required): scans every Lean
-source in `root` for forbidden trust-breaking constructs (`sorry`, `admit`,
-`unsafe`, `axiom`, `native_decide`, `decide +native`, `ofReduceBool`, etc.),
-unexpected `@[implemented_by]` substitutions, any `@[extern]` declarations, and
-any import of Blake3's native Rust/C backends (only `Blake3.Pure` is allowed). -/
+source in `root` for forbidden trust-breaking constructs (`sorry`, `axiom`,
+`native_decide`, `bv_decide`, `decide +native`, `ofReduceBool`, `unsafe`, and
+`partial` in production/proof sources), unexpected `@[implemented_by]`
+substitutions, any `@[extern]` declarations, and any import of Blake3's native
+Rust/C backends (only `Blake3.Pure` is allowed). -/
 def auditHygiene (root : FilePath) : IO Unit := do
   let root ← IO.FS.realPath root
   let lake ← scanFile (root / "lakefile.lean")
@@ -1086,8 +1122,9 @@ def auditHygiene (root : FilePath) : IO Unit := do
       if imp == "Blake3" || imp == "Blake3.Rust" || imp == "Blake3.C" ||
           imp.startsWith "Blake3.Rust." || imp.startsWith "Blake3.C." then
         throw (IO.userError s!"{path}: forbidden native Blake3 import {imp} (only Blake3.Pure allowed)")
+  validateProjectUnsafePartial root sources
   validateProjectImplementedBys root sources
-  IO.println s!"source hygiene ok: {sources.length} Lean files, 0 externs, 0 unexpected implemented_by, 0 native Blake3 imports"
+  IO.println s!"source hygiene ok: {sources.length} Lean files, 0 externs, 0 unexpected unsafe/partial, 0 unexpected implemented_by, 0 native Blake3 imports"
 
 /-- The complete audit. `repositoryRoot` and `flakeLock` override the ledger's
 repository root and the `flake.lock` in it (for a copy of the project taken
@@ -1104,6 +1141,7 @@ def audit (root : FilePath) (overrides : List (String × String)) (gmp : Option 
   validateIntegrity root ledger repo
   for (path, tokens) in sources do
     checked ((hygiene tokens).mapError (fun error => s!"{path}: {error}"))
+  validateProjectUnsafePartial root sources
   validateImports root ledger interfaces sources
   validateProjectCSimps root ledger sources
   validateProjectImplementedBys root sources

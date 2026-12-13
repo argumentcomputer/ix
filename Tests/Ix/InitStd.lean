@@ -17,7 +17,8 @@ import Ix.FileDigest
   environment, with any use still declined). Because nothing in Init+Std uses
   them, strict checking admits all bound roles, passes all constants in the
   reference with zero refused, accepts the whole artifact, emits a
-  non-conditional host admission statement, and exits 0. A change that moves the
+  non-conditional host admission statement, and reports six tier axiom warnings
+  (exit 9). A change that moves the
   compiler's bytes, or the kernel's verdicts on the artifact, updates that file
   in the same commit.
   (`--allow-user-axioms`, the uncertified conditional path, is covered on
@@ -198,14 +199,23 @@ def reference : IO UInt32 := do
     -- the kernel on the artifact, under its role binding: strict, as every
     -- entry's default; under §7.10 the five pinned compiler-trust roles are
     -- inert (install nothing, any use still declines) and unused in Init+Std,
-    -- so whole-artifact admission succeeds and the run exits 0
+    -- so whole-artifact admission succeeds. The tier axioms require exit 9.
     let roles := (← IO.ofExcept Ix.Kernel.Reader.defaultTable).bound.size
     let failOut := dir / "refused.txt"
     let checked ← runIx #["check-lean", artifact.toString, "--anon", "--fail-out", failOut.toString]
     let both := checked.stdout ++ "\n" ++ checked.stderr
     for l in linesWith both ["bound roles:", "subjects passed", "[check-lean]"] do
       IO.println l
-    let expectedExit : UInt32 := if expected.refused.isEmpty then 0 else 3
+    let expectedExit : UInt32 := if expected.refused.isEmpty then 9 else 3
+    let expectedAxioms := [
+      "0d7f263c539861393fb33ea39b19c5e1c3466b0fe9e1086517d445b8a274e20a",
+      "27488749b8242d7e9169b08360c53f955e2bd041e4cd1ab6506eff8042d163a4",
+      "4c38006aefc3f80db1bd825c42a644473c082c166ac31e17f4a4246468453496",
+      "4d41582e086c9b11ab4ed71fad7c3f12fef9ddea7eeb94d504bf007eb2c76eb9",
+      "db7d03f6a460b3eb4583c8a5252eaf12a0398bb055e67a1dc9c1dd87d96e02fa",
+      "febfc7933805192b4db4460a9072fd9773b650e91e0a9b0eeac00d109c235cc4"]
+    let expectedWarnings := expectedAxioms.map fun a =>
+      s!"[check-lean] WARNING tier axiom {a} has only a checked type"
     let exited := checked.exitCode == expectedExit
     unless exited do IO.eprintln (tail checked)
     let refused := ((← try IO.FS.readFile failOut catch _ => pure "").splitOn "\n").toArray.filterMap
@@ -222,6 +232,9 @@ def reference : IO UInt32 := do
       (s!"the artifact's Blake3 digest is the reference's ({expected.blake3})", digest == expected.blake3),
       (s!"the artifact's size is the reference's ({expected.bytes} bytes)", size == expected.bytes),
       (s!"ix check-lean --anon exits {expectedExit}", exited),
+      ("it reports exactly the six reference tier axioms and the tier count",
+        linesWith checked.stdout ["WARNING tier axiom", "WARNING main"] == expectedWarnings &&
+        checked.stdout.contains "922 tier constants typed only"),
       (s!"the kernel admits all {roles} roles the default table binds (0 refused)",
         admitted == some (roles, 0)),
       (s!"the kernel passes {expected.leanPassed} of {expected.leanChecked} constants, \

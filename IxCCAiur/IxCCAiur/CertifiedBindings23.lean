@@ -1739,7 +1739,7 @@ def CertifiedBindingEntry.ofStrByteSizeBigNat {P : Program} {cert : ShapeCert}
   { fid := g
     chip := qualified (funName g)
     soundBelow := kernelPrim_str_byte_size_bigNat_adapted_bigBoundSoundRelativeBelow
-      hMax fc hchk sA hwf hParam hRet hBody }
+      hMax fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hwf hParam hRet hBody }
 
 /-- Construct the `.blake3Hash` certified entry at `(slope, slack)` from any tighter linear
 clock bound `(linSlope, linSlack)` (such as `Blake3Linear`'s proven `(0, 137) ≤ (63, 256)`). -/
@@ -2052,7 +2052,7 @@ def CertifiedBindingEntry.ofBlake3HashLeaf33 {P : Program} {cert : ShapeCert}
             (Aiur.Library.Blake3.hashModel ((0 : UInt8) :: (Blake3.Pure.cvBytes ws).toList)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashLeaf33 :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative fc hchk hslots hIn hOut hwf hParam hRet hBody
+    (bytesPrim_blake3_hash_leaf33_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hIn hOut hwf hParam hRet hBody
       (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_leaf33` (`P1-1`):**
@@ -2135,7 +2135,7 @@ def CertifiedBindingEntry.ofBlake3HashNode65 {P : Program} {cert : ShapeCert}
             ((1 : UInt8) :: ((Blake3.Pure.cvBytes wsL).toList ++ (Blake3.Pure.cvBytes wsR).toList))))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .blake3HashNode65 :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_blake3_hash_node65_bigBoundSoundRelative fc hchk hslots hL hR hOut hlr hrFresh
+    (bytesPrim_blake3_hash_node65_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hL hR hOut hlr hrFresh
       hwf hParam hRet hBody (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- **Concrete `Blake3Linear` → `CertifiedBindingEntry` Bridge for `blake3.hash_node65` (`P1-1`):**
@@ -2219,7 +2219,7 @@ def CertifiedBindingEntry.ofDigestWordsEq {P : Program} {cert : ShapeCert}
           .ok (LBool.firBool (decide (nsA = nsB)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesDigestWordsEq :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_digest_words_eq_bigBoundSoundRelative fc hchk hslots hlay LBool hab hbFresh
+    (bytesPrim_digest_words_eq_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hlay LBool hab hbFresh
       hwf hParam hRet hBody (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- Construct the `.bytesByteCrumbs4` certified entry (`BytesPrim::byte_crumbs4`, O(1)). -/
@@ -2243,7 +2243,7 @@ def CertifiedBindingEntry.ofByteCrumbs4 {P : Program} {cert : ShapeCert}
           .ok (firQuad4 cOut (n % 4) ((n / 4) % 4) ((n / 16) % 4) ((n / 64) % 4))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .bytesByteCrumbs4 :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (bytesPrim_byte_crumbs4_bigBoundSoundRelative fc hchk hslots hlay hIn hwf hParam hRet hBody
+    (bytesPrim_byte_crumbs4_bigBoundSoundRelative fc (BytesPrimSpec.BytesPrimContracts.ofCheck fc hchk) hslots hlay hIn hwf hParam hRet hBody
       (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
 
 /-- Construct the `.primIntNeg` certified entry (`KernelPrim::int_neg`, O(1)). -/
@@ -2260,7 +2260,7 @@ def CertifiedBindingEntry.ofIntNeg {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (iA.firOut (Ix.Kernel.primIntNeg a))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNeg :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_neg_adapted_bigBoundSoundRelative fc hchk iA hwf hParam hRet hBody)
+    (kernelPrim_int_neg_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hwf hParam hRet hBody)
 
 /-- Construct the `.primIntNatAbs` certified entry (`KernelPrim::int_nat_abs`, O(1)). -/
 def CertifiedBindingEntry.ofIntNatAbs {P : Program} {cert : ShapeCert}
@@ -2277,7 +2277,7 @@ def CertifiedBindingEntry.ofIntNatAbs {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primIntNatAbs a)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntNatAbs :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative fc hchk iA lOut hwf hParam hRet hBody)
+    (kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lOut hwf hParam hRet hBody)
 
 /-- Construct the `.primIntAdd` certified entry (`KernelPrim::int_add`, O(1)). -/
 def CertifiedBindingEntry.ofIntAdd {P : Program} {cert : ShapeCert}
@@ -2297,7 +2297,7 @@ def CertifiedBindingEntry.ofIntAdd {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntAdd a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntAdd :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_add_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_add_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntSub` certified entry (`KernelPrim::int_sub`, O(1)). -/
@@ -2318,7 +2318,7 @@ def CertifiedBindingEntry.ofIntSub {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntSub a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntSub :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_sub_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_sub_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntMul` certified entry (`KernelPrim::int_mul`, O(1)). -/
@@ -2339,7 +2339,7 @@ def CertifiedBindingEntry.ofIntMul {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntMul a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntMul :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_mul_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_mul_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntEdiv` certified entry (`KernelPrim::int_ediv`, O(1)). -/
@@ -2360,7 +2360,7 @@ def CertifiedBindingEntry.ofIntEdiv {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEdiv a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEdiv :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_ediv_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_ediv_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntEmod` certified entry (`KernelPrim::int_emod`, O(1)). -/
@@ -2381,7 +2381,7 @@ def CertifiedBindingEntry.ofIntEmod {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, vB] = .ok (iA.firOut (Ix.Kernel.primIntEmod a b))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntEmod :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_emod_adapted_bigBoundSoundRelative fc hchk iA hab hFreshB hDisjAB hFreshA
+    (kernelPrim_int_emod_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA hab hFreshB hDisjAB hFreshA
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntBdiv` certified entry (`KernelPrim::int_bdiv`, O(1)). -/
@@ -2400,7 +2400,7 @@ def CertifiedBindingEntry.ofIntBdiv {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBdiv a m))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBdiv :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_bdiv_adapted_bigBoundSoundRelative fc hchk iA lIn ham hFreshM
+    (kernelPrim_int_bdiv_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lIn ham hFreshM
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntBmod` certified entry (`KernelPrim::int_bmod`, O(1)). -/
@@ -2419,7 +2419,7 @@ def CertifiedBindingEntry.ofIntBmod {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat m)] = .ok (iA.firOut (Ix.Kernel.primIntBmod a m))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntBmod :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_bmod_adapted_bigBoundSoundRelative fc hchk iA lIn ham hFreshM
+    (kernelPrim_int_bmod_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lIn ham hFreshM
       hwf hParam hRet hBody)
 
 /-- Construct the `.primIntPow` certified entry (`KernelPrim::int_pow`, O(1)). -/
@@ -2438,7 +2438,7 @@ def CertifiedBindingEntry.ofIntPow {P : Program} {cert : ShapeCert}
       ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vA, .lit (.nat e)] = .ok (iA.firOut (Ix.Kernel.primIntPow a e))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primIntPow :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_int_pow_adapted_bigBoundSoundRelative fc hchk iA lIn hae hFreshE
+    (kernelPrim_int_pow_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) iA lIn hae hFreshE
       hwf hParam hRet hBody)
 
 /-- Construct the `.primBitVecToNat` certified entry (`KernelPrim::bitvec_to_nat`, O(1)). -/
@@ -2459,7 +2459,7 @@ def CertifiedBindingEntry.ofBitVecToNat {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [.lit (.nat w), .lit (.nat n)] = .ok (.lit (.nat (Ix.Kernel.primBitVecToNat w n)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecToNat :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative fc hchk lW lN lOut hwn hwf hParam hRet hBody)
+    (kernelPrim_bitvec_to_nat_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) lW lN lOut hwn hwf hParam hRet hBody)
 
 /-- Construct the `.primBitVecUlt` certified entry (`KernelPrim::bitvec_ult`, O(1)). -/
 def CertifiedBindingEntry.ofBitVecUlt {P : Program} {cert : ShapeCert}
@@ -2482,7 +2482,7 @@ def CertifiedBindingEntry.ofBitVecUlt {P : Program} {cert : ShapeCert}
           .ok (bOut.firBool (Ix.Kernel.primBitVecUlt w l r_))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primBitVecUlt :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative fc hchk lW lL lR bOut hwl hwr hlr
+    (kernelPrim_bitvec_ult_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) lW lL lR bOut hwl hwr hlr
       hwf hParam hRet hBody)
 
 /-- Construct the `.primStrEq` certified entry (`KernelPrim::bytestream_eq`). -/
@@ -2503,7 +2503,7 @@ def CertifiedBindingEntry.ofStrEq {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA, vB] = .ok (bOut.firBool (Ix.Kernel.primBytesEq sa sb))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrEq :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_eq_adapted_bigBoundSoundRelative fc hchk sA bOut hab hwf hParam hRet hBody)
+    (kernelPrim_str_eq_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA bOut hab hwf hParam hRet hBody)
 
 /-- Construct the `.primStrAppend` certified entry (`KernelPrim::bytestream_concat`). -/
 def CertifiedBindingEntry.ofStrAppend {P : Program} {cert : ShapeCert}
@@ -2522,7 +2522,7 @@ def CertifiedBindingEntry.ofStrAppend {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA, vB] = .ok (sA.firOut (Ix.Kernel.primBytesAppend sa sb))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrAppend :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_append_adapted_bigBoundSoundRelative fc hchk sA hab hwf hParam hRet hBody)
+    (kernelPrim_str_append_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hab hwf hParam hRet hBody)
 
 /-- Construct the `.primStrByteSize` certified entry in `.base (.nat bOut)` representation. -/
 def CertifiedBindingEntry.ofStrByteSizeField {P : Program} {cert : ShapeCert}
@@ -2542,7 +2542,7 @@ def CertifiedBindingEntry.ofStrByteSizeField {P : Program} {cert : ShapeCert}
   { fid := g
     chip := qualified (funName g)
     soundBelow := kernelPrim_str_byte_size_field_adapted_bigBoundSoundRelativeBelow
-      hMax fc hchk sA hwf hParam hRet hBody }
+      hMax fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hwf hParam hRet hBody }
 
 /-- Construct the `.primStrLastChar` certified entry in `.base (.nat bOut)` representation. -/
 def CertifiedBindingEntry.ofStrLastChar {P : Program} {cert : ShapeCert}
@@ -2561,7 +2561,7 @@ def CertifiedBindingEntry.ofStrLastChar {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_last_char_adapted_bigBoundSoundRelative fc hchk sA hbOut hwf hParam hRet hBody)
+    (kernelPrim_str_last_char_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hbOut hwf hParam hRet hBody)
 
 /-- Construct the `.primStrLastChar` certified entry in `.bigNat` representation. -/
 def CertifiedBindingEntry.ofStrLastCharBigNat {P : Program} {cert : ShapeCert}
@@ -2580,7 +2580,7 @@ def CertifiedBindingEntry.ofStrLastCharBigNat {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vA] = .ok (.lit (.nat (Ix.Kernel.primUtf8LastChar bs)))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrLastChar :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative fc hchk sA hwf hParam hRet hBody)
+    (kernelPrim_str_last_char_bigNat_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) sA hwf hParam hRet hBody)
 
 /-- Construct the `.primStrUtf8Encode` certified entry (`KernelPrim::utf8_encode_prepend`, O(1)). -/
 def CertifiedBindingEntry.ofStrUtf8Encode {P : Program} {cert : ShapeCert}
@@ -2599,7 +2599,7 @@ def CertifiedBindingEntry.ofStrUtf8Encode {P : Program} {cert : ShapeCert}
         IxCC.Fir.run P k g [vCh, vTl] = .ok (sA.firOut (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs))) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth .primStrUtf8Encode :=
   CertifiedBindingEntry.ofUnconditional g (qualified (funName g))
-    (kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative fc hchk cA sA hct hwf hParam hRet hBody)
+    (kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative fc (KernelPrimSpec.kernelPrimWorld_of_check fc hchk) cA sA hct hwf hParam hRet hBody)
 
 end Assembly23
 

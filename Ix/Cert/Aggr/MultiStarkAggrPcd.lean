@@ -77,9 +77,9 @@ structure AggregateExecutionRelFor {prog : Aiur.Modules.Program Fp}
     (execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) : Prop where
   /-- A node not under the aggregation key has no children. -/
   leaf : ∀ l n, ¬ isAggr n → R.children l n = []
-  /-- A valid aggregation witness is an accepting execution of `MultiStark::ix_aggr` whose
-  recorded calls relate to the node's children by `execChildren`. -/
-  execution : ∀ l n, isAggr n → R.Good l n →
+  /-- A valid aggregation witness on an accepted node is an accepting execution of
+  `MultiStark::ix_aggr` whose recorded calls relate to the node's children by `execChildren`. -/
+  execution : ∀ l n, isAggr n → Accepts R.verifier l n → R.Good l n →
     ∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
       (cs : List (Aiur.Generic.SourceSemantics.Call Fp)),
       preparedA.ObsFn ixAggrEntry (argsOf n.2.1) value heap cs ∧ execChildren cs (R.children l n)
@@ -419,7 +419,8 @@ theorem parametric_aggr_pcd_depth_tight_core_capped {PA PV : Profile} {kA kV : K
     ∃ (Valid : Log ByteAns → ByteNode → Prop) (ch : Log ByteAns → ByteNode → List ByteNode),
       (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
         AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-      (∀ l n, (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV childrenR callsR).Good l n →
+      (∀ l n, Accepts (twoKeyVerifier PA PV kA kV proofMessagesBytes hvA hvV) l n →
+        (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV childrenR callsR).Good l n →
         ¬ IsVmNode kA kV n → ch l n = childrenR l n) ∧
       (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
       prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
@@ -430,7 +431,7 @@ theorem parametric_aggr_pcd_depth_tight_core_capped {PA PV : Profile} {kA kV : K
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
   refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
     fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
-    fun l n hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hG).2,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
     fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
   have hRootCap :
       prob (fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
@@ -442,12 +443,13 @@ theorem parametric_aggr_pcd_depth_tight_core_capped {PA PV : Profile} {kA kV : K
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
         ¬ Valid l m)
-    fun r l _ ⟨hacc, hF⟩ => ?_).trans
+    fun r l hr ⟨hacc, hF⟩ => ?_).trans
       (add_le_add hRootCap (prob_exists_key_le _ _ _ fun k => hlev k.1))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
     exact hNotFails Valid (pruneLeaves (IsVmNode kA kV) ch) l (root r.1)
       (fun p n hp hm => hall p hp n (nodeAt_pruneLeaves hm))
@@ -495,7 +497,8 @@ theorem parametric_aggr_pcd_depth_tight_core {PA PV : Profile} {kA kV : Key}
     ∃ (Valid : Log ByteAns → ByteNode → Prop) (ch : Log ByteAns → ByteNode → List ByteNode),
       (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
         AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-      (∀ l n, (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV childrenR callsR).Good l n →
+      (∀ l n, Accepts (twoKeyVerifier PA PV kA kV proofMessagesBytes hvA hvV) l n →
+        (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV childrenR callsR).Good l n →
         ¬ IsVmNode kA kV n → ch l n = childrenR l n) ∧
       (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
       prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
@@ -567,7 +570,7 @@ private theorem deployed_parametric_pcd_depth_tight_capped {prog : Aiur.Modules.
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -659,7 +662,7 @@ theorem handwritten_aggr_parametric_pcd_depth_tight
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -739,7 +742,7 @@ theorem handwritten_aggr_parametric_pcd_depth_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -821,7 +824,7 @@ theorem fixed_ixvm_aggr_parametric_pcd_depth_tight
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -902,7 +905,7 @@ theorem fixed_ixvm_aggr_parametric_pcd_depth_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -979,7 +982,7 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 CompiledIxVMConsumerFails kA kV L Qsem ch (root r.1) d l)
@@ -1060,7 +1063,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 CompiledIxVMConsumerFails kA kV L Qsem ch (root r.1) d l)
@@ -1136,7 +1139,7 @@ theorem handwritten_ix_aggr_ixvm_pcd_depth_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idx ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -1178,11 +1181,14 @@ theorem parametric_childKnowledge_of_closed {PA PV : Profile} {kA kV : Key}
     (hAgg : AggregateExecutionRelFor preparedA (IsAggrNode kA kV)
       (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls) argsOf execChildren)
     (hstmt : ∀ l n,
+      Accepts (twoKeyVerifier PA PV kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l n →
         IsVmNode kA kV n → Holds n)
     (hclosed : ∀ l n,
+      Accepts (twoKeyVerifier PA PV kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l n →
         ∀ c ∈ children l n,
+          Accepts (twoKeyVerifier PA PV kA kV proofMessagesBytes hvA hvV) l c ∧
           (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l c) :
     ChildKnowledgeAfter setup
       (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls)
@@ -1190,9 +1196,9 @@ theorem parametric_childKnowledge_of_closed {PA PV : Profile} {kA kV : Key}
       (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) fun _ _ => 0 := by
   refine childKnowledge_of_forall setup _ Class (IsVmNode kA kV) Holds
     (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) hstmt ?_ hclosed
-  intro l n hG _
+  intro l n hAcc hG _
   by_cases hA : IsAggrNode kA kV n
-  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hG
+  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hAcc hG
     exact Or.inl ⟨hA, value, heap, cs, hobs, hch⟩
   · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
 
@@ -1654,7 +1660,8 @@ theorem parametric_aggr_pcd_depth_tight_core_capped_weak {PA PV : Profile} {kA k
     ∃ (Valid : Log ByteAns → ByteNode → Prop) (ch : Log ByteAns → ByteNode → List ByteNode),
       (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
         AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-      (∀ l n, (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV childrenR callsR).Good l n →
+      (∀ l n, Accepts (twoKeyVerifierWeak PA PV kA kV proofMessagesBytes hvA hvV) l n →
+        (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV childrenR callsR).Good l n →
         ¬ IsVmNode kA kV n → ch l n = childrenR l n) ∧
       (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
       prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
@@ -1665,7 +1672,7 @@ theorem parametric_aggr_pcd_depth_tight_core_capped_weak {PA PV : Profile} {kA k
   obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
   refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
     fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
-    fun l n hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hG).2,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
     fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
   have hRootCap :
       prob (fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
@@ -1677,12 +1684,13 @@ theorem parametric_aggr_pcd_depth_tight_core_capped_weak {PA PV : Profile} {kA k
       (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
       ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
         ¬ Valid l m)
-    fun r l _ ⟨hacc, hF⟩ => ?_).trans
+    fun r l hr ⟨hacc, hF⟩ => ?_).trans
       (add_le_add hRootCap (prob_exists_key_le _ _ _ fun k => hlev k.1))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
     by_contra hno
-    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
       (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
     exact hNotFails Valid (pruneLeaves (IsVmNode kA kV) ch) l (root r.1)
       (fun p n hp hm => hall p hp n (nodeAt_pruneLeaves hm))
@@ -1750,7 +1758,7 @@ private theorem deployed_parametric_pcd_depth_tight_capped_weak {prog : Aiur.Mod
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -1838,7 +1846,7 @@ theorem handwritten_aggr_parametric_pcd_depth_weak_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -1919,7 +1927,7 @@ theorem fixed_ixvm_aggr_parametric_pcd_depth_weak_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -1995,7 +2003,7 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 CompiledIxVMConsumerFails kA kV L Qsem ch (root r.1) d l)
@@ -2078,7 +2086,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧
                 CompiledIxVMConsumerFails kA kV L Qsem ch (root r.1) d l)
@@ -2153,7 +2161,7 @@ theorem handwritten_ix_aggr_ixvm_pcd_depth_weak_bits_123
             (ch : Log ByteAns → ByteNode → List ByteNode),
             (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
               AggrWitnessedRel preparedA argsOf execChildren kA kV n (ch l n)) ∧
-            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
             (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
             prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idx ch (root r.1) d l)
               (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -2195,11 +2203,14 @@ theorem parametric_childKnowledge_of_closed_weak {PA PV : Profile} {kA kV : Key}
     (hAgg : AggregateExecutionRelFor preparedA (IsAggrNode kA kV)
       (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV children calls) argsOf execChildren)
     (hstmt : ∀ l n,
+      Accepts (twoKeyVerifierWeak PA PV kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l n →
         IsVmNode kA kV n → Holds n)
     (hclosed : ∀ l n,
+      Accepts (twoKeyVerifierWeak PA PV kA kV proofMessagesBytes hvA hvV) l n →
       (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l n →
         ∀ c ∈ children l n,
+          Accepts (twoKeyVerifierWeak PA PV kA kV proofMessagesBytes hvA hvV) l c ∧
           (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l c) :
     ChildKnowledgeAfter setup
       (twoKeyRecSystemWeak PA PV kA kV proofMessagesBytes hvA hvV children calls)
@@ -2207,9 +2218,9 @@ theorem parametric_childKnowledge_of_closed_weak {PA PV : Profile} {kA kV : Key}
       (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) fun _ _ => 0 := by
   refine childKnowledge_of_forall setup _ Class (IsVmNode kA kV) Holds
     (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) hstmt ?_ hclosed
-  intro l n hG _
+  intro l n hAcc hG _
   by_cases hA : IsAggrNode kA kV n
-  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hG
+  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hAcc hG
     exact Or.inl ⟨hA, value, heap, cs, hobs, hch⟩
   · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
 

@@ -171,7 +171,7 @@ In `CertiFRI` PR #9's `multi-stark/src/lookup.rs`, `for_each_logup_constraint_va
 
 ### 4.4 E2 / E3d / E5: Real 234-Circuit IxVM Benchmark (`nat-add-comm.ixf`, 1 Shard & 4 Shards)
 
-Fixture: `IxVM/IxVM/fixtures/nat-add-comm.ixf` on pinned 0.7 IxVM artifact `d3e932a7…` (`active_circuits = 234/247`, `max_h = 2^16`, `total_cells = 4,260,822`, `active_pre+main_cols = 14,454`).
+Fixture: `IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf` on pinned 0.7 IxVM artifact `d3e932a7…` (`active_circuits = 234/247`, `max_h = 2^16`, `total_cells = 4,260,822`, `active_pre+main_cols = 14,454`).
 
 | Config (`nat-add-comm.ixf`) | Shards | Non-PoW (`s1+s2+q`) | Total Prove* | Verify | Proof Size | Pin Bytes | RSS |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -303,7 +303,7 @@ All raw benchmark outputs and reproduction scripts are archived in the conversat
 
 Measured on the final shipped CPU implementation (`multi-stark` `ap/pq-security` @ `0cea460`, `crates/aiur/src/trace/stark/v7.rs`, `crates/stark-verifier/examples/v7_bench.rs`, `--release --features parallel`) on Intel Xeon 6975P-C (32C/64T), with each mode executed in its own process for uncontaminated `VmHWM` peak RSS.
 
-### 8.1 Real 247-Circuit IxVM (`IxVM/IxVM/fixtures/nat-add-comm.ixf` on pinned `ixvm-d3e932a7…ixa`)
+### 8.1 Real 247-Circuit IxVM (`IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf` on pinned `ixvm-d3e932a7…ixa`)
 
 | Mode | Protocol & Params `(lb, q, cpow, qpow, mla, lfp)` | Setup | Witness | Prove | Verify | Proof Size | Peak RSS (`VmHWM`) | vs `v6` Prove / Size |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -331,6 +331,6 @@ Reproduce with:
 ```bash
 cargo build --release --offline -p stark-verifier --features parallel --example v7_bench
 for m in v6 v7-same v7-inner-nopow v7-inner; do
-  target/release/examples/v7_bench "$m" --ixvm .lake/aiur/ixvm-d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790.ixa IxVM/IxVM/fixtures/nat-add-comm.ixf
+  target/release/examples/v7_bench "$m" --ixvm .lake/aiur/ixvm-d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790.ixa IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf
 done
 ```

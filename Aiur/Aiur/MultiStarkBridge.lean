@@ -4047,7 +4047,10 @@ Starts directly from the retuned degree-3 stage-2 chained accumulator constraint
 (`CircuitStage2Satisfied`) over any extension field `embed : GF →+* K` with
 non-degenerate challenges `(β, γ)`, derives `LoweredSystemSatisfied` via
 `batch_stage2_logup_eq_trimmed_sum` + `trimmed_ledger_zero_of_logup_sum`, and
-reaches `prepared.EvalFn` with zero intermediate assumptions. -/
+reaches `prepared.EvalFn`. This requires the depth certificate, root and decoding
+conditions, identifier and shape checks, valid AIR and fixed tables, enabled chips,
+stage-2 accumulator constraints and closure, nonzero denominators, separation and
+non-root events, and the stated row, lookup and ROM budgets. -/
 theorem lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks
     {K : Type} [Field K] (embed : GF →+* K) (β γ : K)
     {program : Aiur.Modules.Program GF}

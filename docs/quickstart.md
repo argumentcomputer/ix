@@ -14,7 +14,10 @@ ix compile MyModule --out mymod.ixe
 
 `mymod.ixe` is a canonical, content-addressed environment with role bindings and certificates attached.
 
-To parse and elaborate a `.ix` frontend source file directly (backed by all 4 `[CERTIFIED]` `IxCCAiur.Frontend.*` circuits) and emit or fail-closed verify an `ElabClaim`:
+For a `.ix` source, emit an `ElabClaim` and replay it with the native Ix frontend.
+A match checks the source and output commitments. It gives no typing judgment or
+agreement with Lean. The separate certified frontend circuits do not run here,
+and `ix verify` does not accept an `ElabClaim`.
 
 ```sh
 ix elab mymod.ix --out mymod.ixe --claim-out mymod.claim
@@ -40,14 +43,20 @@ ixck verify-host <reported-statement-address> mymod.ixe --statement-file mymod.i
 
 ## 3. Prove a Single Constant on CPU
 
-Look up a constant's content address, persist a `Check` claim, prove it, and verify it:
+From a trusted self-compile, look up a constant's content address, persist a `Check` claim, prove it, and verify it:
 
 ```sh
 ADDR=$(ix addr-of MyModule.myTheorem --ixe mymod.ixe)
 CLAIM=$(ix claim check "$ADDR")
-PROOF=$(ix prove "$CLAIM" --ixe mymod.ixe)
+ix prove --claim "$CLAIM" --ixe mymod.ixe > proof.log
+PROOF=$(tail -n 1 proof.log)
 ix verify "$PROOF"
 ```
+
+Compare `ADDR` to the address from your own trusted build before accepting
+the result. Names in a supplied file are unauthenticated metadata. Verification
+binds the anonymous address. The default compiled path reports open theorem
+assumptions, as detailed in [claims.md](claims.md).
 
 ## 4. Prove and Aggregate a Whole Environment
 
@@ -75,7 +84,7 @@ ix verify --aggregate --ixe mymod.ixe --ixes mymod-proven.ixes "$ROOT_PROOF"
 
 What `ix verify` enforces by default:
 - **Pinned keys:** Verifying keys must match [`tools/formal-aiur.keys`](../tools/formal-aiur.keys).
-- **Multi-verifier agreement:** On IxVM and aggregation batch proofs, the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier must all accept. To run the **pure-Lean production path with zero Rust verifier**, pass `--ixvm-vk <vk>` or `--aggr-vk <vk>`.
+- **Multi-verifier agreement:** On IxVM and aggregation batch proofs, the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier must all accept. To run the **pure-Lean production path with zero Rust verifier**, pass `--ixvm-vk <vk>` or `--aggr-vk <vk>`.
 - **Fail-closed claim policy:** Only unconditional `Check` / `CheckEnv` claims under the default role table (or a table backed by `--binding-proof`) and the standard three Lean axioms are accepted without explicit `--allow-*` flags. See [claims.md](claims.md).
 
 ## 6. Compress to a Transparent Endpoint 1 STARK
@@ -83,17 +92,16 @@ What `ix verify` enforces by default:
 Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, 1–8 hops, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
 
 ```sh
-# Transparent non-ZK (Protocol v6; 124-bit byte-ROM outer / 123-bit E2E, ideal-sponge QROM)
+# Transparent Protocol v6 outer proof
 SHRUNK=$(ix compress --stark "$ROOT_PROOF")
 ix verify "$SHRUNK"
 
-# Zero-knowledge / hiding by design (Protocol v6-zk; 123.7b/123b byte-ROM, 1-shard ideal-sponge QROM;
-# Lean-model ROM HVZK proved in CertiFRI, no hiding proof on the Rust prover)
+# Blinded Protocol v6-zk outer proof. The Rust prover has no proved hiding guarantee.
 SHRUNK_ZK=$(ix compress --stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
 ```
 
-For `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 proofs verified against a pinned outer verifying key (for example, an 8-hop ~495 KiB shrunk proof of `Init+Std` or full `Mathlib`, which pure-Lean verifies in ~59–69 ms), pass `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
+For `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 proofs verified against a pinned outer verifying key, pass `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
 
 ```sh
 ix verify "$SHRUNK" \
@@ -101,7 +109,7 @@ ix verify "$SHRUNK" \
   --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
 
-Pass `--compact` with `--stark` or `--stark-zk` to select the smaller `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
+`ix compress --stark` and `--stark-zk` default to the `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`) and 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`), `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`), and `--multihop` / `--tiling2-bundle <DIR>` for multi-hop `lean-tiling2-v1` (~400 KiB). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
 
 ## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
 
@@ -115,10 +123,17 @@ ix margin export --ixe mymod.ixe --consts-file famous256.txt \
 # 2. Generate a compact 257-byte inclusion proof for one constant
 ix margin prove --table margin256.json MyModule.myTheorem --out theorem.ixmp
 
-# 3. Verify the 257-byte proof against the committed root (or --proof)
+# 3. Verify the backing CheckEnv proof and the inclusion against its root
 ix margin verify --proof "$ROOT_PROOF" --table margin256.json \
   --const MyModule.myTheorem theorem.ixmp
 ```
+
+`margin export --proof` compares the table root with the wrapper claim.
+`margin verify --proof` checks the backing proof and its claim policy before
+using that root. For repeated inclusions, pass an independently verified
+root with `--root`. Checking only a root or a table leaves that root
+unauthenticated by the command. Compare the leaf address with your trusted
+compile. A name lookup in a supplied table cannot authenticate it.
 
 If the reader holds only the root (and not the 32-byte leaf address), export up to **128 constants** (`--max 128`) and pass `--embed-leaf` to `ix margin prove` and `ix margin verify` (`1`-byte index + `32`-byte leaf + `7 × 32`-byte siblings = **257 bytes**).
 

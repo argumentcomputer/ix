@@ -40,9 +40,13 @@ set_option linter.unreachableTactic false
 
 /-- Membership of a call in a concatenation of call lists. -/
 macro "chainsub" : tactic =>
-  `(tactic| first
-    | (intro x hx; simp only [List.mem_cons, List.mem_append] at hx ⊢; tauto)
-    | (intro x hx; simp only [List.mem_cons, List.mem_append]; tauto))
+  `(tactic| (
+    intro x hx
+    first
+    | (simp only [List.mem_cons, List.mem_append] at hx ⊢
+       -- Usually membership alone suffices. Keep the large evaluation derivations out of proof search.
+       first | (clear * - hx; tauto) | tauto)
+    | (simp only [List.mem_cons, List.mem_append]; tauto)))
 
 /-! ## Reading a level node -/
 

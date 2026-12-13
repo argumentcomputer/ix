@@ -2138,6 +2138,7 @@
   "IxCCCorrect.Ep1Bridge",
   "IxCCCorrect.Ep1Bridge.DeepMP",
   "IxCCCorrect.Ep1Bridge.RestrictLit",
+  "IxCCCorrect.Ep1Bridge.Shipped",
   "IxCCCorrect.Ep1Bridge.SubReading",
   "IxCCCorrect.Fence",
   "IxCCCorrect.GroundArray",
@@ -2175,10 +2176,9 @@
   "IxCCCorrect.VerifySoundStdin",
   "IxCCCorrect.VerifySoundStdinA"],
  "correct_axiom_sha256":
- "42eb04ba932c6a0f39042d7e68923451b10cc3f65f73e736f2420b3e7f3ee35e",
- "correct_axiom_count": 339,
- "baseline":
- "jcb/rel05-hardening-lean: trailered --stdin Kept + verifyExeBytesGroundedBytes_sound + correctGroundedShipped_of_verifyExeBytesGroundedBytes",
+ "f0d794bf7e68ca2ac97859d882e9bc477cc76b53e813d914924d5c40cccb1dc5",
+ "correct_axiom_count": 342,
+ "baseline": "Wave 4 shipped stdin reading and Route D composition",
  "axiom_sha256":
- "6769c0db6da2a1c89f720db2487d1de3ce24d188ac66d52c5806d21b7393060d",
- "axiom_count": 9437}
+ "0507b2aecdf3ef6465313432488f2579e6eed1a4fe291b3c7b9f7466711bac7f",
+ "axiom_count": 9446}

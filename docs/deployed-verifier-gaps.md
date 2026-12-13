@@ -18,20 +18,23 @@ reason given here, not checked by Lean.
 
 ## Summary
 
-No difference yields a soundness break of the deployed circuit: no proof the circuit accepts
-can make it accept a false statement through any of them, by the evidence in the table.
+The table separates proved implications from arguments about differences in
+acceptance. These arguments do not establish a reduction for every accepted proof.
 
 **Release `0.5.0` live verifier & refinement status:**
 - `ix verify` now runs `OuterCompact.outerAcceptsStrict` (`rejectInactivePreprocessed := true`)
-  and `OuterCompact.outerClaimOkTiling2Checked` (`1..=8`-hop `lean-tiling2-v1` via `--outer-vk`,
+  and `OuterCompact.outerClaimOkTiling2Checked` (development `1..=8`-hop `lean-tiling2-v1` via `--outer-vk`,
   `--outer-vk-digest`, `--outer-meta`, `--outer-meta-digest`) live in Lean (`Ix/Cli/BatchVerifierLean.lean`), alongside
-  CertiFRI pinned at `927cad7`.
-- Direct source refinements of all three shipped narrow outer shrinker circuits
+  CertiFRI pinned at `d2ea2677`.
+- Direct source refinements of all three narrow outer shrinker circuits
   (`MultiStark.StarkShrinkNarrow.{recursionProgram,compressWrapProgram,FixedHopKey.program}`) to
   the lenient (`verifyMultiStarkProofPureF`) and strict fuel-64 (`verifyMultiStarkProofPure` /
   `CompressWrapPure.verifyRootBytes`) mirrors are proved in
   `IxCCAiur/IxCCAiur/Compression/Refine/Outer/StarkShrinkNarrow{,CompressWrap,FixedHop}Refines.lean` and
-  pinned in the 202-root `CompiledIxVMClosureManifest` (`aa927aaf...`).
+  recorded in the [compiled theorem closure manifest](../Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt).
+  The strict results retain their fuel and layout conditions. The one-hop
+  `compiled-trace-v1` configurations have release pins. The narrow multi-hop path
+  needs a separate key bundle and has no committed shrinker pins.
 - Rows 7, 8, and 10 below (`proofLayoutOk`, `pcsLayoutOk`, `inputLayoutOk`) are closed as derived
   facts of mirror acceptance and key checks (see [Rows 7, 8 and 10 closed](#rows-7-8-and-10-closed)).
 
@@ -45,7 +48,7 @@ stay explicitly documented:
   property of the key (row 2).
 * **Closed by targeting CertiFRI's weak verifier.** The quotient-domain conjunct of
   `Stark.shapeOk` (row 4) is reachable (traces of `2^29` and `2^30` rows) but completeness-only:
-  CertiFRI (`927cad7`) proves soundness and knowledge soundness for the pinned verifier without it
+  CertiFRI (`d2ea2677`) proves soundness and knowledge soundness for the pinned verifier without it
   (`Profile.verifyBytesPinnedWeak`), and the bridge reaches that verifier
   (`verifyBatchBytesPinnedWeak_of_strictDerived`). An extraction hypothesis stated with
   CertiFRI's weak acceptance holds for children with such traces.

@@ -23,7 +23,7 @@
   does not run (`productionNotice`).
 
   For shrunk outer (`IXSTARK6\0` v3) proofs, `checkOuter` validates the outer
-  claim (`outerClaimOkCompat` for 1-hop wide / `CompressWrap`, or
+  claim (`outerClaimOkWideWithEntry` for 1-hop wide / `CompressWrap`, or
   `OuterCompact.outerClaimOkTiling2Checked` for `1..=8`-hop pinned
   `lean-tiling2-v1`), runs CertiFRI's strict compact verifier
   (`OuterCompact.outerAcceptsStrict`), and checks the outer key via
@@ -145,7 +145,7 @@ private def checkBatchQrom64 (label : String) (key claims proof : ByteArray) : I
         installed in this program")
   unless ← IO.lazyPure fun _ => verifyQrom64 key claims proof do
     throw (IO.userError s!"{label}: --{qrom64Flag} rejects the proof (violates the \
-      64.0-bit QROM inner trace log-degree or preprocessed-height cap `≤ 2^23`)")
+      QRO model key shape, shard count, row budget or degree/height cap)")
 
 /-- **Decide acceptance of a batch proof** of `claims` for `key`: in `Mode.lean`, the Lean
 verifier on `key`, `claims` and the raw proof `proof` decides, `rust` (the Rust verifier,
@@ -179,6 +179,7 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
           verifier rejects the proof ({e}), which the Lean and Rust verifiers accept")
       if ← qrom64Ref.get then
         checkBatchQrom64 label key claims proof
+        IO.println "  --qrom64 passed BatchLogDeg23.verifyBatchBytesPinnedLogDeg23 (key shape, ≤4096 shards, row budget, degree and preprocessed height ≤2^23). The keyed field result ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond concerns 64 bits of quantum queries to the typed ideal sponge under its fixed-trace and oracle assumptions."
     | false, some e =>
       throw (IO.userError s!"{label}: the Lean verifier rejects the proof (the Rust verifier: {e})")
     | false, none =>
@@ -219,6 +220,7 @@ def checkProduction (label : String) (key claims proof : ByteArray) (production 
       proof, which the pure-Lean production verifier accepts")
   if ← qrom64Ref.get then
     checkBatchQrom64 label key claims proof
+    IO.println "  --qrom64 passed BatchLogDeg23.verifyBatchBytesPinnedLogDeg23 (key shape, ≤4096 shards, row budget, degree and preprocessed height ≤2^23). The keyed field result ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond concerns 64 bits of quantum queries to the typed ideal sponge under its fixed-trace and oracle assumptions."
   IO.println productionNotice
 
 
@@ -398,11 +400,6 @@ structure OuterTiling2ClaimCheck where
   hopPins : List OuterHopPin := []
   deriving BEq
 
-/-- The Lean claim check of an outer proof: the claims bytes, the inner aggregate key's digest and
-the statement digest (`Ix.Cert.MultiStark.OuterCompact.outerClaimOk` + 1-hop `CompressWrap`
-statement-root compatibility). -/
-abbrev OuterClaimChecker := ByteArray → ByteArray → ByteArray → Bool
-
 /-- The entry-index-pinned wide outer claim check
 (`Ix.Cert.MultiStark.OuterCompact.outerClaimOkWideWithEntry` +
 `outerClaimOkWideCompressWrapWithEntry`), binding `c.size == 18`, `c[0] == 1`,
@@ -414,12 +411,6 @@ abbrev OuterWideClaimChecker := Nat → ByteArray → ByteArray → ByteArray �
 hopPins, claims, innerVk, stmt)` across `1..=8` hops. -/
 abbrev OuterTiling2ClaimChecker :=
   OuterTiling2ClaimCheck → ByteArray → ByteArray → ByteArray → Bool
-
-/-- The outer claim check this program runs, installed at startup (`installOuterClaim`). -/
-initialize outerClaimCheckerRef : IO.Ref (Option OuterClaimChecker) ← IO.mkRef none
-
-/-- Install the outer claim check this program runs. -/
-def installOuterClaim (c : OuterClaimChecker) : IO Unit := outerClaimCheckerRef.set (some c)
 
 /-- The entry-index-pinned wide outer claim check this program runs, installed at startup
 (`installOuterClaimWide`). -/
@@ -443,14 +434,6 @@ initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 /-- Install the outer verifier this program runs. -/
 def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
 
-/-- The Lean `64.0`-bit QROM outer verifier this program runs under `--qrom64`, installed at
-startup (`installOuterQrom64`, `Ix.Cert.MultiStark.BatchLogDeg23.outerAcceptsStrictQrom64`). -/
-initialize outerQrom64CheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
-
-/-- Install the Lean `64.0`-bit QROM outer verifier (per-preset active trace log-degree caps:
-`balanced ≤ 2^22/2^21`, `fast ≤ 2^24/2^23`, `compact ≤ 2^19/2^18`). -/
-def installOuterQrom64 (c : OuterChecker) : IO Unit := outerQrom64CheckerRef.set (some c)
-
 /-- The Lean key check of an outer key: hiding or not, the outer FRI profile's name, the key
 and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyChecks`). -/
 abbrev OuterKeyChecker := Bool → String → ByteArray → ByteArray → Bool
@@ -464,44 +447,19 @@ def installOuterKey (c : OuterKeyChecker) : IO Unit := outerKeyCheckerRef.set (s
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a transparent
 outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
-  "  note: CertiFRI's strict Lean verifier `OuterCompact.outerAcceptsStrict` \
-  (`verifyCompactSingleBytes` with `rejectInactivePreprocessed := true`) accepted the outer \
-  proof, and its Lean key check validated the outer key (when fixed-trace bytes are omitted for \
-  a pinned outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned \
-  VK's `FixedKeygen.fixedRoot` is certified offline against the pinned digest). Proved level \
-  (`--stark`): about 124 bits of hashing work in the random-oracle model for BLAKE3 for the outer \
-  proof (`OuterCompact.outerVerify_sound`; \
-  `CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
-  _checked_plain_field_base_bits_124`), composed constructively with compiled-IxVM aggregation at \
-  123 bits classical byte-ROM (`Refine.EndToEnd.CompiledIxVMOuterE2E`, \
-  `Refine.EndToEnd.ConstructiveMultiHopE2E`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, \
-  `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, and \
-  `Refine.Outer.verify_multi_stark_proof_narrow_*` for 1..8-hop `LeanTiling2V1` Options B/C with \
-  pinned multi-arity intermediate hops) under dependency acyclicity `WellFounded Dep` and \
-  `ChildKnowledgeAfter` in the claim-chained parallel shared-oracle model (verifying all \
-  intermediate hops and the inner root together under one shared oracle; single-outermost-proof \
-  recursive extraction is formalized separately under `CompiledIxVMOuterExtract` / Tier-3 \
-  `ChildKnowledgeAfter`)"
+  "  note: OuterCompact.outerAcceptsStrict accepted the outer proof. \
+  OuterCompact.outerVerify_sound bounds this verifier at about 124 bits of hashing work. \
+  Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
+  witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted."
 
-/-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a hiding outer
-proof that the Rust verifier accepted first. -/
+/-- Scope of strict hiding outer verification. -/
 def outerZkNotice : String :=
-  "  note: CertiFRI's strict Lean verifier `OuterCompact.outerAcceptsStrict` \
-  (`verifyCompactZkBytes` with `rejectInactivePreprocessed := true`) accepted the hiding outer \
-  proof, and its Lean key check validated the hiding outer key (when fixed-trace bytes are \
-  omitted for a pinned outer VK, structural wire/bounds/preset/gate checks run live in Lean while \
-  the pinned VK's `KeygenZk.fixedRootZk` is certified offline against the pinned digest). Proved \
-  classical level (`--stark-zk`): up to 123.7 bits (123 bits simplified) in the random-oracle \
-  model for BLAKE3 (`OuterCompact.outerVerify_zk_sound_bits_123_7` / \
-  `outerVerify_zk_sound_pinnedVk_bits_123_7` / `outerVerify_zk_sound_bits_123`), composed \
-  constructively with compiled-IxVM aggregation at 123 bits classical byte-ROM \
-  (`Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.ConstructiveMultiHopE2E`, \
-  `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, \
-  `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`; in multi-hop chains, intermediate hops are transparent \
-  pinned multi-arity and `--stark-zk` applies only to the terminal hop) under `WellFounded Dep` \
-  and `ChildKnowledgeAfter` in the claim-chained parallel shared-oracle model (single-outermost-\
-  proof recursive extraction is Tier-3 `ChildKnowledgeAfter` / `CompiledIxVMOuterExtract`); no \
-  hiding property is proved for the shipped Rust prover"
+  "  note: OuterCompact.outerAcceptsStrict accepted the hiding outer proof. \
+  OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7 bounds the pinned verifier at \
+  123.7 bits of hashing work under the fixed-root hypothesis. \
+  Refine.EndToEnd.CompiledIxVMOuterE2E also requires checkLinked, clock checks, an accepted inner \
+  witness tree, dependency acyclicity and ChildKnowledgeAfter. No inner tree was extracted. \
+  The Rust prover has no proved hiding guarantee."
 
 /-- What `ix verify --dev-keys` prints after the Lean verifier checked an outer proof under an
 unpinned development key, withholding the production 124/123.7-bit theorem notice. -/
@@ -578,12 +536,8 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
         throw (IO.userError s!"{label}: the wide outer claim does not match expected entry index \
           {expectedEntry} and the inner key and statement digests ix verify computed")
     | none =>
-      let some claimCheck ← outerClaimCheckerRef.get
-        | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
-            pass --{rustFlag} to verify with the Rust verifier alone")
-      unless claimCheck claims innerVk stmt do
-        throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
-          digests ix verify computed")
+      throw (IO.userError s!"{label}: refusing outer proof without pinned lean-tiling2-v1 metadata \
+        or expected wide entry index (legacy unpinned outerClaimOkCompat fallback removed, IX-81)")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
         pass --{rustFlag} to verify with the Rust verifier alone")

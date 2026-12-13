@@ -16,10 +16,10 @@ require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920"
+  "https://github.com/argumentcomputer/CertiFRI" @ "d2ea2677e0fbeb3a2954b6945539c57264c8f726"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "927cad76872db0ee2c67ec04f678a1ea327e5920" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "d2ea2677e0fbeb3a2954b6945539c57264c8f726" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
@@ -129,7 +129,7 @@ def cargoArgs (testFfi : Bool := false) (net : Bool := false) (native : Bool := 
     IO (Array String) := do
   let features ← cargoFeatures testFfi net native
   IO.println s!"Ix Rust features: {if features.isEmpty then "none" else ",".intercalate features.toList}"
-  let buildArgs := #["build", "--release", "-p", "ix-ffi"]
+  let buildArgs := #["build", "--locked", "--release", "-p", "ix-ffi"]
   if features.isEmpty then return buildArgs
   else return buildArgs ++ #["--features", ",".intercalate features.toList]
 
@@ -521,14 +521,15 @@ lean_lib IxFormalKeyLean where
     `Ix.Cert.MultiStark.ConsumerKeyCheck,
     `Ix.Cert.MultiStark.FormalKey,
     `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
-    `Ix.Cert.MultiStark.IxVMKey,
+    `Ix.Cert.MultiStark.CallableId, `Ix.Cert.MultiStark.IxVMKey,
     `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
     `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
     `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
     `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore, `Ix.Cert.MultiStark.KeyBounds,
     `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
     `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
-    `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
+    `Ix.Cert.IxVMBridge.RootCheckCommon, `Ix.Cert.IxVMBridge.RootCheck,
+    `Ix.Cert.ProgramBridge.Cert, `Ix.Cert.ProgramBridge.ShrinkerVk,
     `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys,
     `Ix.Cert.ProgramBridge.Retained].map .one
 

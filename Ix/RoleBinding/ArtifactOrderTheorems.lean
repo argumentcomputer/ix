@@ -100,6 +100,7 @@ theorem prepareRecordsAt_order {artifact : Ixon.Env} {limits : Limits} {order : 
     obtain ⟨pre,_,rest⟩ := except_bind_ok.mp rest
     obtain ⟨_,_,rest⟩ := except_bind_ok.mp rest
     obtain ⟨_,_,rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_,_,rest⟩ := except_bind_ok.mp rest
     simp only [qsort_size,Array.size_map,Std.HashMap.size_toArray] at rest
     by_cases size : order.size = artifact.consts.size
     · simp [size] at rest
@@ -335,5 +336,75 @@ theorem OrderedTierReceipt.authentic {artifact limits order}
       Address.admissionHash receipt.prepared.binding.bytes = receipt.prepared.binding.address := by
   obtain ⟨authentic,_,_,_,admitted,_,_,_⟩ := checkBytesTieredUsing_ok receipt.checked
   exact ⟨authentic,((admitBinding_ok_iff ..).mp admitted).authentic⟩
+
+private theorem readPrelude_records {md : Mode} {t : RoleTable}
+    {records extra : Array (Address × Ixon.Constant)} {extraBlobs : List (Address × ByteArray)}
+    {pre : Prelude md} (h : readPrelude t records extra extraBlobs = .ok pre) :
+    pre.records = records := by
+  unfold readPrelude at h
+  dsimp only at h
+  split at h
+  · simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rfl
+  · simp [throw, throwThe, MonadExceptOf.throw] at h
+
+/-- Every accepted preparation pins every prelude role to the committed default
+table and matches every selected prelude record against the committed prelude
+records (`IX-12`). -/
+theorem prepareRecordsFor_preludePinned {artifact : Ixon.Env} {limits : Limits}
+    {requested : Option (Array Address)} {input : PreparedRecords}
+    (accepted : prepareRecordsFor artifact limits requested = .ok input) :
+    ∃ committedTable committedRecords,
+      Ix.Kernel.Reader.defaultTable = .ok committedTable ∧
+      Ix.Kernel.Reader.preludeRecords = .ok committedRecords ∧
+      (∀ r ∈ Ix.Kernel.preludeShape.flatten,
+        input.prepared.table.addressOf? r = committedTable.addressOf? r) ∧
+      input.prepared.table.PinnedRoles Ix.Kernel.preludeShape.flatten committedTable ∧
+      (∀ p ∈ input.prepared.pre.records.toList,
+        ∃ expected,
+          (committedRecords.foldl (fun (m : Ixon.CheckOrder.RecordStore) (a, c) => m.insert a c) {})[p.1]? =
+            some expected ∧
+          (expected == p.2) = true) := by
+  unfold prepareRecordsFor at accepted
+  cases binding : artifact.roleBinding with
+  | none => simp [binding] at accepted
+  | some raw =>
+    simp only [binding] at accepted
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp accepted
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨table, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨constants, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨preRecords, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨pre, hpre, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_, _, rest⟩ := except_bind_ok.mp rest
+    obtain ⟨_, hpin, rest⟩ := except_bind_ok.mp rest
+    have hpreEq : pre.records = preRecords := readPrelude_records (mapError_ok hpre)
+    simp only [qsort_size, Array.size_map, Std.HashMap.size_toArray] at rest
+    have htableEq : input.prepared.table = table ∧ input.prepared.pre = pre := by
+      cases requested with
+      | none =>
+        generalize Ixon.CheckOrder.wholeEnv table pre constants.toArray = ord at rest
+        by_cases hsize : ord.size = artifact.consts.size
+        · simp [hsize] at rest
+          obtain ⟨⟨_, _⟩, _, returned⟩ := except_bind_ok.mp rest
+          cases returned
+          exact ⟨rfl, rfl⟩
+        · simp [hsize, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+      | some ord =>
+        by_cases hsize : ord.size = artifact.consts.size
+        · simp [hsize] at rest
+          obtain ⟨⟨_, _⟩, _, returned⟩ := except_bind_ok.mp rest
+          cases returned
+          exact ⟨rfl, rfl⟩
+        · simp [hsize, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+    obtain ⟨ht, hp⟩ := htableEq
+    rw [ht, hp, hpreEq]
+    obtain ⟨ct, cr, hct, hcr, hroles, hrecs⟩ := checkPreludePinned_sound hpin
+    exact ⟨ct, cr, hct, hcr, hroles, fun r hr => Or.inr (hroles r hr), hrecs⟩
 
 end Ix.RoleBinding.Artifact

@@ -484,7 +484,7 @@ def InnerPcd123Bound {progA : Aiur.Modules.Program Fp}
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           prob (fun r l => r.2 = true ∧ InnerFails ch (root r.1) d l)
             (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
@@ -558,7 +558,7 @@ def ThreeStageTransparentOuterPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
@@ -637,7 +637,7 @@ def ThreeStageZkOuterPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               specO.OuterAccepts out.1.2.1.1 (outerOut (out.1.1, out.1.2.1.2)) l ∧
@@ -733,7 +733,7 @@ def FourStageTransparentOuterPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧
@@ -829,7 +829,7 @@ def FourStageZkOuterPcdConclusion
           (ch : Log ByteAns → ByteNode → List ByteNode),
           (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
             AggrRel preparedA argsOf execChildren n (ch l n)) ∧
-          (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+          (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
           (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
           let p := prob (fun out l =>
               AcceptedBatchInWithCap rowCapF keyF l out.1.2.1.1.1 (outF (out.1.1, out.1.2.1.2)) ∧

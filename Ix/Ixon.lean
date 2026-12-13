@@ -697,8 +697,7 @@ refused. Child references are never absolute:
   no child references at all.
 * Every other reference (a structural slot whose bit is clear) is
   **explicit**: TagN (`f = 0`) of the backward
-  delta `(i - 1 - c) mod 2^64`. Forward references are representable
-  (wrapping), so every arena of `UInt64` indices has an encoding.
+  delta `i - 1 - c`. The decoder checks that children precede their parents.
 
 The writer marks a slot implicit exactly when its child is `top - 1`, and
 the reader rejects an explicit slot equal to `top - 1` and an implicit slot
@@ -740,6 +739,8 @@ def putExprMetaRef (i : Nat) (c : UInt64) : PutM Unit :=
 
 def getExprMetaRef (i : Nat) : GetM UInt64 := do
   let d := (← getTagN 0).value
+  if d.toNat ≥ i then
+    throw s!"metadata child must precede node {i}"
   pure (i.toUInt64 - 1 - d)
 
 
@@ -2372,6 +2373,7 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
   -- header before the length-prefixed metadata blob; `original` stays
   -- a raw address)
   let numNamed := (← getTagN 0).value
+  let mut prevName : Option Ix.Name := none
   for _ in [:numNamed.toNat] do
     let nameIdx := (← getTagN 0).value.toNat
     let nameAddr ← match nameRev[nameIdx]? with
@@ -2412,6 +2414,10 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
                pre-normal-levels .ixe; recompile it"
     match namesLookup.get? nameAddr with
     | some name =>
+      if let some prev := prevName then
+        if !(compare prev name).isLT then
+          throw "Env.get: §5 names must be strictly ascending by hash"
+      prevName := some name
       let namedEntry : Named := { addr := constAddr, constMeta, original, hints }
       env := { env with
         named := env.named.insert name namedEntry

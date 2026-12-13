@@ -4664,7 +4664,7 @@ theorem noLetShadow_scope_imp :
     · rcases hsub v hv with h1 | h2
       · exact Or.inl h1
       · simp only [hasBoundVar, Bool.or_eq_false_iff] at h2; exact Or.inr h2.2
-termination_by _ _ e _ _ => sizeOf e
+termination_by structural _ _ e _ _ => e
 
 theorem noLetShadowList_scope_imp :
     ∀ {s1 s2 : List String} {xs : List Expr},
@@ -4681,7 +4681,7 @@ theorem noLetShadowList_scope_imp :
     · rcases hsub v hv with h1 | h2
       · exact Or.inl h1
       · simp only [hasBoundVarList, Bool.or_eq_false_iff] at h2; exact Or.inr h2.2
-termination_by _ _ xs _ _ => sizeOf xs
+termination_by structural _ _ xs _ _ => xs
 
 theorem noLetShadowArms_scope_imp :
     ∀ {s1 s2 : List String} {arms : List (Pat × Expr)},
@@ -4705,7 +4705,7 @@ theorem noLetShadowArms_scope_imp :
     · rcases hsub v hv with h1 | h2
       · exact Or.inl h1
       · simp only [hasBoundVarArms, Bool.or_eq_false_iff] at h2; exact Or.inr h2.2
-termination_by _ _ arms _ _ => sizeOf arms
+termination_by structural _ _ arms _ _ => arms
 
 end
 
@@ -4733,7 +4733,7 @@ theorem noLetShadow_implies_noBoundVar :
   | _, .matchValue s arms, ⟨hs, harms⟩, v, hv => by
     simp [hasBoundVar, noLetShadow_implies_noBoundVar hs v hv,
       noLetShadowArms_implies_noBoundVar harms v hv]
-termination_by _ e _ _ _ => sizeOf e
+termination_by structural _ e _ _ _ => e
 
 theorem noLetShadowList_implies_noBoundVar :
     ∀ {scope : List String} {xs : List Expr},
@@ -4742,7 +4742,7 @@ theorem noLetShadowList_implies_noBoundVar :
   | _, x :: xs, ⟨_, hx, hxs⟩, v, hv => by
     simp [hasBoundVarList, noLetShadow_implies_noBoundVar hx v hv,
       noLetShadowList_implies_noBoundVar hxs v hv]
-termination_by _ xs _ _ _ => sizeOf xs
+termination_by structural _ xs _ _ _ => xs
 
 theorem noLetShadowArms_implies_noBoundVar :
     ∀ {scope : List String} {arms : List (Pat × Expr)},
@@ -4753,7 +4753,7 @@ theorem noLetShadowArms_implies_noBoundVar :
       noLetShadow_implies_noBoundVar hb v (List.mem_append_right _ hv),
       noLetShadowArms_implies_noBoundVar hrest v hv]
     exact fun hmem => hp v hmem hv
-termination_by _ arms _ _ _ => sizeOf arms
+termination_by structural _ arms _ _ _ => arms
 
 end
 
@@ -5323,7 +5323,7 @@ theorem evalExpr_isHeapPure {world : World F} {enums : List Aiur.Generic.EnumDec
   | _, _, .load .., _, _, _, _, hp, _, _, _ | _, _, .hint .., _, _, _, _, hp, _, _, _
   | _, _, .letValue .., _, _, _, _, hp, _, _, _ | _, _, .matchValue .., _, _, _, _, hp, _, _, _
   | _, _, .control .., _, _, _, _, hp, _, _, _ => by simp [Peephole.isHeapPure] at hp
-termination_by _ _ e _ _ _ _ _ _ _ _ => sizeOf e
+termination_by structural _ _ e _ _ _ _ _ _ _ _ => e
 
 theorem evalArgs_isHeapPure {world : World F} {enums : List Aiur.Generic.EnumDecl} {fns : List Fn}
     (hnd : (fns.map (·.name)).Nodup)
@@ -5345,7 +5345,7 @@ theorem evalArgs_isHeapPure {world : World F} {enums : List Aiur.Generic.EnumDec
     have h1 := evalExpr_isHeapPure hnd hHas hProv hLib spec hWT hSigs hp.1 hd henv evH
     subst h1
     exact evalArgs_isHeapPure hnd hHas hProv hLib spec hWT hSigs hp.2 tl henv evT
-termination_by _ _ xs _ _ _ _ _ _ _ _ => sizeOf xs
+termination_by structural _ _ xs _ _ _ _ _ _ _ _ => xs
 
 end
 
@@ -5829,7 +5829,7 @@ theorem allLitsLt_lowerByteShifts {bound : Nat} (hb : 0 < bound) :
               · cases htr
           · cases htr
       · cases htr
-termination_by _ e _ => sizeOf e
+termination_by structural _ e _ => e
 
 theorem allLitsLt_lowerByteShiftsList {bound : Nat} (hb : 0 < bound) :
     ∀ (env : Peephole.ConstEnv) {xs : List Expr},
@@ -5838,7 +5838,7 @@ theorem allLitsLt_lowerByteShiftsList {bound : Nat} (hb : 0 < bound) :
   | env, x :: xs, h => by
     simp only [Peephole.lowerByteShiftsList, allLitsLtList, Bool.and_eq_true] at h ⊢
     exact ⟨allLitsLt_lowerByteShifts hb env h.1, allLitsLt_lowerByteShiftsList hb env h.2⟩
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem allLitsLt_lowerByteShiftsArms {bound : Nat} (hb : 0 < bound) :
     ∀ (env : Peephole.ConstEnv) {arms : List (Pat × Expr)},
@@ -5847,7 +5847,7 @@ theorem allLitsLt_lowerByteShiftsArms {bound : Nat} (hb : 0 < bound) :
   | env, (p, b) :: rest, h => by
     simp only [Peephole.lowerByteShiftsArms, allLitsLtArms, Bool.and_eq_true] at h ⊢
     exact ⟨allLitsLt_lowerByteShifts hb _ h.1, allLitsLt_lowerByteShiftsArms hb env h.2⟩
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -5943,12 +5943,7 @@ theorem literalsBounded_lowerByteShifts :
                 | false =>
                   simp only [h2, Bool.false_eq_true, ↓reduceIte] at h ⊢
                   exact literalsBounded_lowerByteShifts env h
-termination_by _ e _ => sizeOf e
-decreasing_by
-  all_goals simp_wf
-  all_goals try subst_vars
-  all_goals try simp only [List.cons.sizeOf_spec]
-  all_goals omega
+termination_by structural _ e _ => e
 
 theorem literalsBounded_lowerByteShiftsList :
     ∀ (env : Peephole.ConstEnv) {xs : List Expr},
@@ -5957,7 +5952,7 @@ theorem literalsBounded_lowerByteShiftsList :
   | env, x :: xs, h => by
     simp only [Peephole.lowerByteShiftsList, literalsBoundedList, Bool.and_eq_true] at h ⊢
     exact ⟨literalsBounded_lowerByteShifts env h.1, literalsBounded_lowerByteShiftsList env h.2⟩
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem literalsBounded_lowerByteShiftsArms :
     ∀ (env : Peephole.ConstEnv) {arms : List (Pat × Expr)},
@@ -5966,7 +5961,7 @@ theorem literalsBounded_lowerByteShiftsArms :
   | env, (p, b) :: rest, h => by
     simp only [Peephole.lowerByteShiftsArms, literalsBoundedArms, Bool.and_eq_true] at h ⊢
     exact ⟨literalsBounded_lowerByteShifts _ h.1, literalsBounded_lowerByteShiftsArms env h.2⟩
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -6917,7 +6912,7 @@ theorem hasBoundVar_fuseExpr_sub (v : String) :
       · exact Or.inl (Or.inl h1)
       · exact Or.inl (Or.inr (hasBoundVar_fuseExpr_sub v env x h2))
       · exact Or.inr (hasBoundVar_fuseExpr_sub v _ b h3)
-termination_by _ e _ => sizeOf e
+termination_by structural _ e _ => e
 
 theorem hasBoundVarList_fuseExpr_sub (v : String) :
     ∀ (env : Peephole.ConstEnv) (xs : List Expr),
@@ -6928,7 +6923,7 @@ theorem hasBoundVarList_fuseExpr_sub (v : String) :
     rcases h with h1 | h2
     · exact Or.inl (hasBoundVar_fuseExpr_sub v env x h1)
     · exact Or.inr (hasBoundVarList_fuseExpr_sub v env xs h2)
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem hasBoundVarArms_fuseExpr_sub (v : String) :
     ∀ (env : Peephole.ConstEnv) (arms : List (Pat × Expr)),
@@ -6940,7 +6935,7 @@ theorem hasBoundVarArms_fuseExpr_sub (v : String) :
     · exact Or.inl (Or.inl h1)
     · exact Or.inl (Or.inr (hasBoundVar_fuseExpr_sub v _ b h2))
     · exact Or.inr (hasBoundVarArms_fuseExpr_sub v env rest h3)
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -7244,7 +7239,7 @@ theorem allLitsLt_fuseExpr {bound : Nat} (hb : 32 ≤ bound) :
     | «repeat» _ _ | record _ _ | construct _ _ _ | constructAs _ _ _ _ =>
       simp only [Peephole.fuseExpr, allLitsLt, Bool.and_eq_true]
       exact ⟨allLitsLt_fuseExpr hb env h.1, allLitsLt_fuseExpr hb _ h.2⟩
-termination_by _ e _ => sizeOf e
+termination_by structural _ e _ => e
 
 theorem allLitsLt_fuseList {bound : Nat} (hb : 32 ≤ bound) :
     ∀ (env : Peephole.ConstEnv) {xs : List Expr},
@@ -7253,7 +7248,7 @@ theorem allLitsLt_fuseList {bound : Nat} (hb : 32 ≤ bound) :
   | env, x :: xs, h => by
     simp only [Peephole.fuseList, allLitsLtList, Bool.and_eq_true] at h ⊢
     exact ⟨allLitsLt_fuseExpr hb env h.1, allLitsLt_fuseList hb env h.2⟩
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem allLitsLt_fuseArms {bound : Nat} (hb : 32 ≤ bound) :
     ∀ (env : Peephole.ConstEnv) {arms : List (Pat × Expr)},
@@ -7262,7 +7257,7 @@ theorem allLitsLt_fuseArms {bound : Nat} (hb : 32 ≤ bound) :
   | env, (p, b) :: rest, h => by
     simp only [Peephole.fuseArms, allLitsLtArms, Bool.and_eq_true] at h ⊢
     exact ⟨allLitsLt_fuseExpr hb _ h.1, allLitsLt_fuseArms hb env h.2⟩
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -7602,12 +7597,7 @@ theorem literalsBounded_fuseExpr :
     | «repeat» _ _ | record _ _ | construct _ _ _ | constructAs _ _ _ _ =>
       simp only [Peephole.fuseExpr, literalsBounded, Bool.and_eq_true]
       exact ⟨literalsBounded_fuseExpr env h.1, literalsBounded_fuseExpr _ h.2⟩
-termination_by _ e _ => sizeOf e
-decreasing_by
-  all_goals simp_wf
-  all_goals try subst_vars
-  all_goals try simp only [List.cons.sizeOf_spec]
-  all_goals omega
+termination_by structural _ e _ => e
 
 theorem literalsBounded_fuseList :
     ∀ (env : Peephole.ConstEnv) {xs : List Expr},
@@ -7616,7 +7606,7 @@ theorem literalsBounded_fuseList :
   | env, x :: xs, h => by
     simp only [Peephole.fuseList, literalsBoundedList, Bool.and_eq_true] at h ⊢
     exact ⟨literalsBounded_fuseExpr env h.1, literalsBounded_fuseList env h.2⟩
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem literalsBounded_fuseArms :
     ∀ (env : Peephole.ConstEnv) {arms : List (Pat × Expr)},
@@ -7625,7 +7615,7 @@ theorem literalsBounded_fuseArms :
   | env, (p, b) :: rest, h => by
     simp only [Peephole.fuseArms, literalsBoundedArms, Bool.and_eq_true] at h ⊢
     exact ⟨literalsBounded_fuseExpr _ h.1, literalsBounded_fuseArms env h.2⟩
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -9593,7 +9583,7 @@ theorem u32OfFieldIsConst_lowerByteShifts :
               | nil =>
                 cases x <;> try cases h
                 simpa [Peephole.lowerByteShiftsList, Peephole.lowerByteShifts] using h
-termination_by _ e _ => sizeOf e
+termination_by structural _ e _ => e
 
 theorem u32OfFieldIsConst_lowerByteShiftsList :
     ∀ (env : Peephole.ConstEnv) {xs : List Expr},
@@ -9602,7 +9592,7 @@ theorem u32OfFieldIsConst_lowerByteShiftsList :
   | env, x :: xs, h => by
     simp only [Peephole.lowerByteShiftsList, u32OfFieldIsConstList, Bool.and_eq_true] at h ⊢
     exact ⟨u32OfFieldIsConst_lowerByteShifts env h.1, u32OfFieldIsConst_lowerByteShiftsList env h.2⟩
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem u32OfFieldIsConst_lowerByteShiftsArms :
     ∀ (env : Peephole.ConstEnv) {arms : List (Pat × Expr)},
@@ -9611,7 +9601,7 @@ theorem u32OfFieldIsConst_lowerByteShiftsArms :
   | env, (p, b) :: rest, h => by
     simp only [Peephole.lowerByteShiftsArms, u32OfFieldIsConstArms, Bool.and_eq_true] at h ⊢
     exact ⟨u32OfFieldIsConst_lowerByteShifts _ h.1, u32OfFieldIsConst_lowerByteShiftsArms env h.2⟩
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -9938,7 +9928,7 @@ theorem u32OfFieldIsConst_fuseExpr :
     | «repeat» _ _ | record _ _ | construct _ _ _ | constructAs _ _ _ _ =>
       simp only [Peephole.fuseExpr, u32OfFieldIsConst, Bool.and_eq_true]
       exact ⟨u32OfFieldIsConst_fuseExpr env h.1, u32OfFieldIsConst_fuseExpr _ h.2⟩
-termination_by _ e _ => sizeOf e
+termination_by structural _ e _ => e
 
 theorem u32OfFieldIsConst_fuseList :
     ∀ (env : Peephole.ConstEnv) {xs : List Expr},
@@ -9947,7 +9937,7 @@ theorem u32OfFieldIsConst_fuseList :
   | env, x :: xs, h => by
     simp only [Peephole.fuseList, u32OfFieldIsConstList, Bool.and_eq_true] at h ⊢
     exact ⟨u32OfFieldIsConst_fuseExpr env h.1, u32OfFieldIsConst_fuseList env h.2⟩
-termination_by _ xs _ => sizeOf xs
+termination_by structural _ xs _ => xs
 
 theorem u32OfFieldIsConst_fuseArms :
     ∀ (env : Peephole.ConstEnv) {arms : List (Pat × Expr)},
@@ -9956,7 +9946,7 @@ theorem u32OfFieldIsConst_fuseArms :
   | env, (p, b) :: rest, h => by
     simp only [Peephole.fuseArms, u32OfFieldIsConstArms, Bool.and_eq_true] at h ⊢
     exact ⟨u32OfFieldIsConst_fuseExpr _ h.1, u32OfFieldIsConst_fuseArms env h.2⟩
-termination_by _ arms _ => sizeOf arms
+termination_by structural _ arms _ => arms
 
 end
 
@@ -10030,7 +10020,7 @@ theorem hasTy_foldConstU32OfField_of_const {fns : List Fn} {enums : List Aiur.Ge
       · next n =>
         exfalso; exact hq rfl
       · exact .call hsig (hasTy_foldConstU32OfFieldList_of_const hxs items)
-termination_by _ e _ _ _ => sizeOf e
+termination_by structural _ e _ _ _ => e
 
 theorem hasTy_foldConstU32OfFieldList_of_const {fns : List Fn} {enums : List Aiur.Generic.EnumDecl} :
     ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
@@ -10042,7 +10032,7 @@ theorem hasTy_foldConstU32OfFieldList_of_const {fns : List Fn} {enums : List Aiu
     simp only [u32OfFieldIsConstList, Bool.and_eq_true] at hc
     exact .cons (hasTy_foldConstU32OfField_of_const hc.1 hd)
       (hasTy_foldConstU32OfFieldList_of_const hc.2 tl)
-termination_by _ xs _ _ _ => sizeOf xs
+termination_by structural _ xs _ _ _ => xs
 
 theorem hasTy_foldConstU32OfFieldArms_of_const {fns : List Fn} {enums : List Aiur.Generic.EnumDecl} :
     ∀ {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
@@ -10054,7 +10044,7 @@ theorem hasTy_foldConstU32OfFieldArms_of_const {fns : List Fn} {enums : List Aiu
     simp only [u32OfFieldIsConstArms, Bool.and_eq_true] at hc
     exact .cons hp (hasTy_foldConstU32OfField_of_const hc.1 hb)
       (hasTy_foldConstU32OfFieldArms_of_const hc.2 tl)
-termination_by _ _ _ arms _ _ => sizeOf arms
+termination_by structural _ _ _ arms _ _ => arms
 
 end
 
@@ -10342,7 +10332,7 @@ theorem noInlinableInBoundedCalls_of_noInlinableCalls :
             split
             · exact h.2
             · exact noInlinableInBoundedCalls_of_noInlinableCalls h.2
-termination_by e _ => sizeOf e
+termination_by structural e _ => e
 
 theorem noInlinableInBoundedCallsList_of_noInlinableCalls :
     ∀ {xs : List Expr}, noInlinableCallsList xs = true → noInlinableInBoundedCallsList xs = true
@@ -10351,7 +10341,7 @@ theorem noInlinableInBoundedCallsList_of_noInlinableCalls :
     simp only [noInlinableCallsList, noInlinableInBoundedCallsList, Bool.and_eq_true] at h ⊢
     exact ⟨noInlinableInBoundedCalls_of_noInlinableCalls h.1,
            noInlinableInBoundedCallsList_of_noInlinableCalls h.2⟩
-termination_by xs _ => sizeOf xs
+termination_by structural xs _ => xs
 
 theorem noInlinableInBoundedCallsArms_of_noInlinableCalls :
     ∀ {arms : List (Pat × Expr)}, noInlinableCallsArms arms = true → noInlinableInBoundedCallsArms arms = true
@@ -10360,7 +10350,7 @@ theorem noInlinableInBoundedCallsArms_of_noInlinableCalls :
     simp only [noInlinableCallsArms, noInlinableInBoundedCallsArms, Bool.and_eq_true] at h ⊢
     exact ⟨noInlinableInBoundedCalls_of_noInlinableCalls h.1,
            noInlinableInBoundedCallsArms_of_noInlinableCalls h.2⟩
-termination_by arms _ => sizeOf arms
+termination_by structural arms _ => arms
 
 end
 
@@ -10642,7 +10632,7 @@ theorem hasBoundVar_prefixExpr (pfx : String) :
       exact ⟨u, rfl, by simp [hasBoundVar, hu]⟩
     · obtain ⟨u, rfl, hu⟩ := hasBoundVarArms_prefixArms pfx scope arms v h2
       exact ⟨u, rfl, by simp [hasBoundVar, hu]⟩
-termination_by _ e _ _ => sizeOf e
+termination_by structural _ e _ _ => e
 
 theorem hasBoundVarList_prefixExprList (pfx : String) :
     ∀ (scope : List String) (xs : List Expr) (v : String),
@@ -10656,7 +10646,7 @@ theorem hasBoundVarList_prefixExprList (pfx : String) :
       exact ⟨u, rfl, by simp [hasBoundVarList, hu]⟩
     · obtain ⟨u, rfl, hu⟩ := hasBoundVarList_prefixExprList pfx scope xs v h2
       exact ⟨u, rfl, by simp [hasBoundVarList, hu]⟩
-termination_by _ xs _ _ => sizeOf xs
+termination_by structural _ xs _ _ => xs
 
 theorem hasBoundVarArms_prefixArms (pfx : String) :
     ∀ (scope : List String) (arms : List (Pat × Expr)) (v : String),
@@ -10672,7 +10662,7 @@ theorem hasBoundVarArms_prefixArms (pfx : String) :
       exact ⟨u, rfl, by simp [hasBoundVarArms, hu]⟩
     · obtain ⟨u, rfl, hu⟩ := hasBoundVarArms_prefixArms pfx scope rest v h3
       exact ⟨u, rfl, by simp [hasBoundVarArms, hu]⟩
-termination_by _ arms _ _ => sizeOf arms
+termination_by structural _ arms _ _ => arms
 
 end
 
@@ -10737,7 +10727,7 @@ theorem hasFreeVar_prefixExpr_closed (pfx : String) :
     · obtain ⟨u, hu, rfl, hf⟩ := hasFreeVarArms_prefixArms_closed pfx scope arms
         (fun w hw => hcl w (by simp [hasFreeVar, hw])) v h2
       exact ⟨u, hu, rfl, by simp [hasFreeVar, hf]⟩
-termination_by _ e _ _ _ => sizeOf e
+termination_by structural _ e _ _ _ => e
 
 theorem hasFreeVarList_prefixExprList_closed (pfx : String) :
     ∀ (scope : List String) (xs : List Expr),
@@ -10754,7 +10744,7 @@ theorem hasFreeVarList_prefixExprList_closed (pfx : String) :
     · obtain ⟨u, hu, rfl, hf⟩ := hasFreeVarList_prefixExprList_closed pfx scope xs
         (fun w hw => hcl w (by simp [hasFreeVarList, hw])) v h2
       exact ⟨u, hu, rfl, by simp [hasFreeVarList, hf]⟩
-termination_by _ xs _ _ _ => sizeOf xs
+termination_by structural _ xs _ _ _ => xs
 
 theorem hasFreeVarArms_prefixArms_closed (pfx : String) :
     ∀ (scope : List String) (arms : List (Pat × Expr)),
@@ -10782,7 +10772,7 @@ theorem hasFreeVarArms_prefixArms_closed (pfx : String) :
     · obtain ⟨u, hu, rfl, hf⟩ := hasFreeVarArms_prefixArms_closed pfx scope rest
         (fun w hw => hcl w (by simp [hasFreeVarArms, hw])) v h2
       exact ⟨u, hu, rfl, by simp [hasFreeVarArms, hf]⟩
-termination_by _ arms _ _ _ => sizeOf arms
+termination_by structural _ arms _ _ _ => arms
 
 end
 
@@ -10844,7 +10834,7 @@ theorem noLetShadow_prefixExpr (pfx : String) (outer : List String) :
     simp only [prefixExpr, NoLetShadow]
     exact ⟨noLetShadow_prefixExpr pfx outer scope hs (fun u hu => ho u (by simp [hasBoundVar, hu])),
       noLetShadowArms_prefixArms pfx outer scope harms (fun u hu => ho u (by simp [hasBoundVar, hu]))⟩
-termination_by _ e _ _ => sizeOf e
+termination_by structural _ e _ _ => e
 
 theorem noLetShadowList_prefixExprList (pfx : String) (outer : List String) :
     ∀ (scope : List String) {xs : List Expr},
@@ -10864,7 +10854,7 @@ theorem noLetShadowList_prefixExprList (pfx : String) (outer : List String) :
       obtain ⟨u', heq, hu'⟩ := hasBoundVarList_prefixExprList pfx scope xs _ hrb
       have := string_append_left_inj heq; subst this
       rw [hdisj u hu] at hu'; cases hu'
-termination_by _ xs _ _ => sizeOf xs
+termination_by structural _ xs _ _ => xs
 
 theorem noLetShadowArms_prefixArms (pfx : String) (outer : List String) :
     ∀ (scope : List String) {arms : List (Pat × Expr)},
@@ -10885,7 +10875,7 @@ theorem noLetShadowArms_prefixArms (pfx : String) (outer : List String) :
     · rw [← List.append_assoc, ← List.map_append]
       exact noLetShadow_prefixExpr pfx outer (patBoundVars p ++ scope) hb
         (fun u hu => ho u (by simp [hasBoundVarArms, hu]))
-termination_by _ arms _ _ => sizeOf arms
+termination_by structural _ arms _ _ => arms
 
 end
 
@@ -10911,7 +10901,7 @@ theorem allLitsLt_prefixExpr (bound : Nat) (pfx : String) :
   | scope, .matchValue s arms => by
     simp only [prefixExpr, allLitsLt, allLitsLt_prefixExpr bound pfx scope s,
       allLitsLtArms_prefixArms bound pfx scope arms]
-termination_by _ e => sizeOf e
+termination_by structural _ e => e
 
 theorem allLitsLtList_prefixExprList (bound : Nat) (pfx : String) :
     ∀ (scope : List String) (xs : List Expr),
@@ -10920,7 +10910,7 @@ theorem allLitsLtList_prefixExprList (bound : Nat) (pfx : String) :
   | scope, x :: xs => by
     simp only [prefixExprList, allLitsLtList, allLitsLt_prefixExpr bound pfx scope x,
       allLitsLtList_prefixExprList bound pfx scope xs]
-termination_by _ xs => sizeOf xs
+termination_by structural _ xs => xs
 
 theorem allLitsLtArms_prefixArms (bound : Nat) (pfx : String) :
     ∀ (scope : List String) (arms : List (Pat × Expr)),
@@ -10930,7 +10920,7 @@ theorem allLitsLtArms_prefixArms (bound : Nat) (pfx : String) :
     simp only [prefixArms, allLitsLtArms,
       allLitsLt_prefixExpr bound pfx (patBoundVars p ++ scope) b,
       allLitsLtArms_prefixArms bound pfx scope rest]
-termination_by _ arms => sizeOf arms
+termination_by structural _ arms => arms
 
 end
 
@@ -10974,10 +10964,7 @@ theorem literalsBounded_prefixExpr (pfx : String) :
           | nil =>
             simp only [prefixExpr, prefixExprList, literalsBounded,
               allLitsLt_prefixExpr _ pfx scope x, literalsBounded_prefixExpr pfx scope x]
-termination_by _ e => sizeOf e
-decreasing_by
-  all_goals try simp_wf
-  all_goals omega
+termination_by structural _ e => e
 
 theorem literalsBoundedList_prefixExprList (pfx : String) :
     ∀ (scope : List String) (xs : List Expr),
@@ -10986,7 +10973,7 @@ theorem literalsBoundedList_prefixExprList (pfx : String) :
   | scope, x :: xs => by
     simp only [prefixExprList, literalsBoundedList, literalsBounded_prefixExpr pfx scope x,
       literalsBoundedList_prefixExprList pfx scope xs]
-termination_by _ xs => sizeOf xs
+termination_by structural _ xs => xs
 
 theorem literalsBoundedArms_prefixArms (pfx : String) :
     ∀ (scope : List String) (arms : List (Pat × Expr)),
@@ -10996,7 +10983,7 @@ theorem literalsBoundedArms_prefixArms (pfx : String) :
     simp only [prefixArms, literalsBoundedArms,
       literalsBounded_prefixExpr pfx (patBoundVars p ++ scope) b,
       literalsBoundedArms_prefixArms pfx scope rest]
-termination_by _ arms => sizeOf arms
+termination_by structural _ arms => arms
 
 end
 
@@ -11024,7 +11011,7 @@ theorem noInlinableCalls_prefixExpr (pfx : String) :
   | scope, .matchValue s arms => by
     simp only [prefixExpr, noInlinableCalls, noInlinableCalls_prefixExpr pfx scope s,
       noInlinableCallsArms_prefixArms pfx scope arms]
-termination_by _ e => sizeOf e
+termination_by structural _ e => e
 
 theorem noInlinableCallsList_prefixExprList (pfx : String) :
     ∀ (scope : List String) (xs : List Expr),
@@ -11033,7 +11020,7 @@ theorem noInlinableCallsList_prefixExprList (pfx : String) :
   | scope, x :: xs => by
     simp only [prefixExprList, noInlinableCallsList, noInlinableCalls_prefixExpr pfx scope x,
       noInlinableCallsList_prefixExprList pfx scope xs]
-termination_by _ xs => sizeOf xs
+termination_by structural _ xs => xs
 
 theorem noInlinableCallsArms_prefixArms (pfx : String) :
     ∀ (scope : List String) (arms : List (Pat × Expr)),
@@ -11043,7 +11030,7 @@ theorem noInlinableCallsArms_prefixArms (pfx : String) :
     simp only [prefixArms, noInlinableCallsArms,
       noInlinableCalls_prefixExpr pfx (patBoundVars p ++ scope) b,
       noInlinableCallsArms_prefixArms pfx scope rest]
-termination_by _ arms => sizeOf arms
+termination_by structural _ arms => arms
 
 end
 
@@ -11087,10 +11074,7 @@ theorem noInlinableInBoundedCalls_prefixExpr (pfx : String) :
           | nil =>
             simp only [prefixExpr, prefixExprList, noInlinableInBoundedCalls,
               noInlinableCalls_prefixExpr pfx scope x, noInlinableInBoundedCalls_prefixExpr pfx scope x]
-termination_by _ e => sizeOf e
-decreasing_by
-  all_goals try simp_wf
-  all_goals omega
+termination_by structural _ e => e
 
 theorem noInlinableInBoundedCallsList_prefixExprList (pfx : String) :
     ∀ (scope : List String) (xs : List Expr),
@@ -11100,7 +11084,7 @@ theorem noInlinableInBoundedCallsList_prefixExprList (pfx : String) :
     simp only [prefixExprList, noInlinableInBoundedCallsList,
       noInlinableInBoundedCalls_prefixExpr pfx scope x,
       noInlinableInBoundedCallsList_prefixExprList pfx scope xs]
-termination_by _ xs => sizeOf xs
+termination_by structural _ xs => xs
 
 theorem noInlinableInBoundedCallsArms_prefixArms (pfx : String) :
     ∀ (scope : List String) (arms : List (Pat × Expr)),
@@ -11110,7 +11094,7 @@ theorem noInlinableInBoundedCallsArms_prefixArms (pfx : String) :
     simp only [prefixArms, noInlinableInBoundedCallsArms,
       noInlinableInBoundedCalls_prefixExpr pfx (patBoundVars p ++ scope) b,
       noInlinableInBoundedCallsArms_prefixArms pfx scope rest]
-termination_by _ arms => sizeOf arms
+termination_by structural _ arms => arms
 
 end
 
@@ -11352,7 +11336,7 @@ theorem matchPattern_prefixPat {world : World F} {h : Heap F} (pfx : String) :
         matchPatternWith, pure, Except.pure, Except.map]
   | .global _ _, _, hs | .load _, _, hs | .orElse _ _ _, _, hs | .repeat _ _, _, hs
   | .record _ _, _, hs | .constructAs _ _ _ _, _, hs => by simp [isSimplePat] at hs
-termination_by p _ _ => sizeOf p
+termination_by structural p _ _ => p
 
 theorem matchListWith_prefixPatList {world : World F} {h : Heap F} (pfx : String) :
     ∀ {ps : List Pat} (vals : List (SourceValue F)), isSimplePatList ps = true →
@@ -11382,7 +11366,7 @@ theorem matchListWith_prefixPatList {world : World F} {h : Heap F} (pfx : String
           cases opt2 with
           | none => simp [pure, Except.pure, Except.map]
           | some bs2 => simp [pure, Except.pure, Except.map, List.map_append]
-termination_by ps _ _ => sizeOf ps
+termination_by structural ps _ _ => ps
 
 end
 
@@ -12058,7 +12042,7 @@ theorem inlineCallsM_of_noInlinableCalls {imap : List (String × Fn)}
       cases ts with
       | cons _ _ => rw [inlineCallsM_run_call_cons, hxs]
       | nil => rw [inlineCallsM_run_call_lookup_none imap nm xs c hnone, hxs]
-termination_by e _ _ => sizeOf e
+termination_by structural e _ _ => e
 
 theorem inlineCallsListM_of_noInlinableCalls {imap : List (String × Fn)}
     (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "j") = true) :
@@ -12069,7 +12053,7 @@ theorem inlineCallsListM_of_noInlinableCalls {imap : List (String × Fn)}
     simp only [noInlinableCallsList, Bool.and_eq_true] at h
     rw [inlineCallsListM_run_cons, inlineCallsM_of_noInlinableCalls hnames c h.1,
         inlineCallsListM_of_noInlinableCalls hnames c h.2]
-termination_by xs _ _ => sizeOf xs
+termination_by structural xs _ _ => xs
 
 theorem inlineCallsArmsM_of_noInlinableCalls {imap : List (String × Fn)}
     (hnames : ∀ nm callee, imap.lookup nm = some callee → (nm.startsWith "f" || nm.startsWith "j") = true) :
@@ -12080,7 +12064,7 @@ theorem inlineCallsArmsM_of_noInlinableCalls {imap : List (String × Fn)}
     simp only [noInlinableCallsArms, Bool.and_eq_true] at h
     rw [inlineCallsArmsM_run_cons, inlineCallsM_of_noInlinableCalls hnames c h.1,
         inlineCallsArmsM_of_noInlinableCalls hnames c h.2]
-termination_by arms _ _ => sizeOf arms
+termination_by structural arms _ _ => arms
 
 end
 
@@ -12198,7 +12182,7 @@ theorem inlineCallsM_vars {imap : List (String × Fn)}
         · obtain ⟨u, rfl, _⟩ := hasBoundVar_prefixExpr (inlinePfx c1)
             (callee.params.map Prod.fst) callee.body v h3
           exact Or.inr ⟨c1, u, hxs.1, Nat.lt_succ_self c1, rfl⟩
-termination_by e _ => sizeOf e
+termination_by structural e _ => e
 
 theorem inlineCallsListM_vars {imap : List (String × Fn)}
     (hclosed : ∀ nm callee, imap.lookup nm = some callee →
@@ -12227,7 +12211,7 @@ theorem inlineCallsListM_vars {imap : List (String × Fn)}
       · rcases hxs.2.2 v h2 with h2' | ⟨k, u, hk1, hk2, rfl⟩
         · exact Or.inl (Or.inr h2')
         · exact Or.inr ⟨k, u, Nat.le_trans hx.1 hk1, hk2, rfl⟩
-termination_by xs _ => sizeOf xs
+termination_by structural xs _ => xs
 
 theorem inlineCallsArmsM_vars {imap : List (String × Fn)}
     (hclosed : ∀ nm callee, imap.lookup nm = some callee →
@@ -12257,7 +12241,7 @@ theorem inlineCallsArmsM_vars {imap : List (String × Fn)}
       · rcases hrest.2.2 v h2 with h2' | ⟨k, u, hk1, hk2, rfl⟩
         · exact Or.inl (Or.inr h2')
         · exact Or.inr ⟨k, u, Nat.le_trans hb.1 hk1, hk2, rfl⟩
-termination_by arms _ => sizeOf arms
+termination_by structural arms _ => arms
 
 end
 
@@ -12389,7 +12373,7 @@ theorem hasTy_inlineCallsM {F : Type} [Field F] [DecidableEq F]
             ((callee.params.map fun q => (inlinePfx c1 ++ q.1, q.2)).reverse).lookup (inlinePfx c1 ++ x) :=
           lookup_append_of_mem_poly hmemRev
         rw [hlookApp, lookup_reverse_of_nodup hndPref, lookup_map_prefix]
-termination_by _ e _ _ _ _ => sizeOf e
+termination_by structural _ e _ _ _ _ => e
 
 theorem hasTyList_inlineCallsListM {F : Type} [Field F] [DecidableEq F]
     {world : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {imap : List (String × Fn)}
@@ -12409,7 +12393,7 @@ theorem hasTyList_inlineCallsListM {F : Type} [Field F] [DecidableEq F]
         ⟨fun v hv => hnp.1 v (by simp [hasFreeVarList, hv]), fun v hv => hnp.2 v (by simp [hasBoundVarList, hv])⟩)
     rw [inlineCallsListM_run_cons]
     exact .cons (hasTy_inlineCallsM hvalid c hnpH hd) (hasTyList_inlineCallsListM hvalid _ hnpT tl)
-termination_by _ xs _ _ _ _ => sizeOf xs
+termination_by structural _ xs _ _ _ _ => xs
 
 theorem hasTyArms_inlineCallsArmsM {F : Type} [Field F] [DecidableEq F]
     {world : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {imap : List (String × Fn)}
@@ -12425,7 +12409,7 @@ theorem hasTyArms_inlineCallsArmsM {F : Type} [Field F] [DecidableEq F]
     rw [inlineCallsArmsM_run_cons]
     exact .cons hp (hasTy_inlineCallsM hvalid c (exprNoPrefixGe_arm_body hnp) hb)
       (hasTyArms_inlineCallsArmsM hvalid _ ((armsNoPrefixGe_tail hnp).mono hle) tl)
-termination_by _ _ _ arms _ _ _ => sizeOf arms
+termination_by structural _ _ _ arms _ _ _ => arms
 
 end
 
@@ -12539,7 +12523,7 @@ theorem noLetShadow_inlineCallsM {F : Type} [Field F] [DecidableEq F]
           exact absurd rfl (ne_inlinePfx_of_noPrefixGe (hnpXs'.2 _ hv) (Nat.le_refl c1) u)
       · exact noLetShadow_prefixExpr (inlinePfx c1) scope (callee.params.map Prod.fst) hnsCal
           (fun u _ hmem => absurd rfl (ne_inlinePfx_of_noPrefixGe ((hsc _ hmem).mono hxsV.1) (Nat.le_refl c1) u))
-termination_by _ e _ _ _ _ => sizeOf e
+termination_by structural _ e _ _ _ _ => e
 
 theorem noLetShadowList_inlineCallsListM {F : Type} [Field F] [DecidableEq F]
     {world : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {imap : List (String × Fn)}
@@ -12573,7 +12557,7 @@ theorem noLetShadowList_inlineCallsListM {F : Type} [Field F] [DecidableEq F]
       · rcases hxsV.2.2 _ hrb with h2 | ⟨k2, u2, hk2, _, heq⟩
         · exact absurd rfl (ne_inlinePfx_of_noPrefixGe (hnp.2 _ (by simp [hasBoundVarList, h2])) hk1 u1)
         · obtain ⟨rfl, _⟩ := inlinePfx_inj heq; omega
-termination_by _ xs _ _ _ _ => sizeOf xs
+termination_by structural _ xs _ _ _ _ => xs
 
 theorem noLetShadowArms_inlineCallsArmsM {F : Type} [Field F] [DecidableEq F]
     {world : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {imap : List (String × Fn)}
@@ -12594,7 +12578,7 @@ theorem noLetShadowArms_inlineCallsArmsM {F : Type} [Field F] [DecidableEq F]
     rcases List.mem_append.mp hs with h1 | h2
     · exact hnp.2 s (by simp [hasBoundVarArms, h1])
     · exact hsc s h2
-termination_by _ arms _ _ _ _ => sizeOf arms
+termination_by structural _ arms _ _ _ _ => arms
 
 end
 
@@ -12722,12 +12706,7 @@ theorem literalsBounded_inlineCallsM {F : Type} [Field F] [DecidableEq F]
                     simpa [noInlinableInBoundedCalls, h1, h2] using hni
                   have hx' := literalsBounded_inlineCallsM hvalid c hlbX hniX
                   simpa [literalsBounded, noInlinableInBoundedCalls, h1, h2] using hx'
-termination_by e _ _ _ => sizeOf e
-decreasing_by
-  all_goals try simp_wf
-  all_goals try subst_vars
-  all_goals try simp only [List.cons.sizeOf_spec]
-  all_goals omega
+termination_by structural e _ _ _ => e
 
 theorem literalsBoundedList_inlineCallsListM {F : Type} [Field F] [DecidableEq F]
     {world : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {imap : List (String × Fn)}
@@ -12745,7 +12724,7 @@ theorem literalsBoundedList_inlineCallsListM {F : Type} [Field F] [DecidableEq F
     have hxs := literalsBoundedList_inlineCallsListM hvalid ((inlineCallsM imap x).run c).2 hlb.2 hni.2
     simp only [literalsBoundedList, noInlinableInBoundedCallsList, Bool.and_eq_true]
     exact ⟨⟨hx.1, hxs.1⟩, ⟨hx.2, hxs.2⟩⟩
-termination_by xs _ _ _ => sizeOf xs
+termination_by structural xs _ _ _ => xs
 
 theorem literalsBoundedArms_inlineCallsArmsM {F : Type} [Field F] [DecidableEq F]
     {world : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {imap : List (String × Fn)}
@@ -12763,7 +12742,7 @@ theorem literalsBoundedArms_inlineCallsArmsM {F : Type} [Field F] [DecidableEq F
     have hr := literalsBoundedArms_inlineCallsArmsM hvalid ((inlineCallsM imap b).run c).2 hlb.2 hni.2
     simp only [literalsBoundedArms, noInlinableInBoundedCallsArms, Bool.and_eq_true]
     exact ⟨⟨hb.1, hr.1⟩, ⟨hb.2, hr.2⟩⟩
-termination_by arms _ _ _ => sizeOf arms
+termination_by structural arms _ _ _ => arms
 
 end
 

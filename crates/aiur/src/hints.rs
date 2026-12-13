@@ -596,3 +596,75 @@ fn prepare_data<B: FieldBackend>(
   }
   Ok(index)
 }
+
+#[cfg(test)]
+mod hash_hint_tests {
+  use super::HintChannels;
+  use crate::artifact::Package;
+  use crate::library::{u32, u64};
+  use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  };
+
+  // Replace the provider only on this test's channels, including the direct
+  // and fixed dispatch shortcuts. Flip one bit of the low byte, so even an
+  // answer ending in 255 stays byte-valued and reaches the arithmetic check.
+  fn corrupt_byte(
+    channels: &mut HintChannels,
+    target: &str,
+  ) -> Arc<AtomicUsize> {
+    let channel = channels.channels.get_mut(target).unwrap();
+    let honest = channel.function.clone();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&hits);
+    channel.fixed = None;
+    channel.direct = None;
+    channel.function = Arc::new(move |key, output| {
+      honest(key, output)?;
+      count.fetch_add(1, Ordering::Relaxed);
+      output[0] ^= 1;
+      Ok(())
+    });
+    hits
+  }
+
+  #[test]
+  #[ignore = "requires the exported Aiur library from Scripts/ExportHintFixture.lean"]
+  fn hash_rejects_corrupt_word_hints() {
+    let path = std::env::var_os("IX_AIUR_HINT_FIXTURE").unwrap();
+    let mut program =
+      Package::decode(&std::fs::read(path).unwrap()).unwrap().program;
+    // Same circuit-verdict setting used on the execution copy by ix-prover.
+    assert!(program.enforce_deferred_assertions() > 0);
+    let checked = program.check().unwrap();
+    let providers = || {
+      let mut channels = HintChannels::new();
+      u32::register(&mut channels, checked.field()).unwrap();
+      u64::register(&mut channels, checked.field()).unwrap();
+      channels
+    };
+    let hash = |channels: &HintChannels| {
+      checked
+        .prepare_hint_channels(&[], channels)
+        .unwrap()
+        .execute("HashTest::hash", vec![42])
+    };
+    assert_eq!(
+      hash(&providers()).unwrap().output,
+      blake3::hash(&[42]).as_bytes().map(u64::from)
+    );
+    for (target, constraint) in [
+      ("bytes_le", "u64 bytes do not recompose"),
+      ("u32.bytes", "u32 decomposition"),
+      ("u32.add", "u32 add carry"),
+      ("u32.add3", "u32 add3 carry"),
+    ] {
+      let mut channels = providers();
+      let hits = corrupt_byte(&mut channels, target);
+      let error = hash(&channels).err().expect("corrupted hint accepted");
+      assert!(hits.load(Ordering::Relaxed) > 0, "{target}");
+      assert!(error.message.contains(constraint), "{target}: {error}");
+    }
+  }
+}

@@ -140,8 +140,8 @@ with the compiler. With the compiler linked into this executable
 (`FormalProver.compiler?`), a miss compiles in process and the identity is
 `compiler_identity%` of that code; otherwise the standalone exporter compiles,
 and the identity is the digest of its binary. -/
-def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver.Target) :
-    IO String := do
+def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver.Target)
+    (allowAutoBuild : Bool := true) : IO String := do
   let name := cacheName target
   let expected ← AiurArtifact.expected ((p.flag? s!"{flag}-digest").map (·.as! String)) env
   if let some path := (p.flag? flag).map (·.as! String) then
@@ -153,9 +153,19 @@ def compiledArtifact (p : Cli.Parsed) (flag env : String) (target : FormalProver
   if let some compiler ← FormalProver.compiler? then
     let identity := s!"ix-formal-compiler/{compiler.identity}".toUTF8
     let key := Address.blake3 ((Address.blake3 identity).hash ++ (compiler.digest target).toUTF8)
+    let cachedPath := cache / s!"{name}-{key}.ixa"
+    if !allowAutoBuild then
+      unless ← cachedPath.pathExists do
+        throw (IO.userError s!"verify refused cache miss for {name} (missing {cachedPath}): \
+          verification will not compile or write .ixa artifacts on the fly; supply --{flag} \
+          <ARTIFACT.ixa> (or --ixvm-vk / --aggr-vk), or build/export the artifact first (IX-36)")
     return ← AiurArtifact.cached cache name key expected fun tmp => do
       let bytes ← phase s!"compile {name}" fun _ => compiler.compile target
       IO.FS.writeBinFile tmp bytes
+  if !allowAutoBuild then
+    throw (IO.userError s!"verify refused cache miss for {name}: verification will not run \
+      `lake build` or export .ixa artifacts on the fly; supply --{flag} <ARTIFACT.ixa> (or \
+      --ixvm-vk / --aggr-vk), or export the artifact first (IX-36)")
   let root ← repoRoot
   let (exporterPath, buildTarget, mode, extra) := exporter target
   let binary := root / exporterPath
@@ -206,7 +216,7 @@ def compiledIxvmCanonicalAllowlistBlake3Hex : String :=
 /-- Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
 (Wave 18 Finding 47). -/
 def compiledIxvmFallbackRootAddressHex : String :=
-  "72002fa00e6ea121f1b1bae99b301e5a65314f76db06e25e3ef5f55215dc9990"
+  "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8"
 
 private def embeddedCompiledPinDigestHex (key fallback : String) : String :=
   match Json.parse FormalKeys.compiledIxvmPinText with
@@ -1269,7 +1279,8 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
    committed `ixvm-c` pin in `tools/formal-aiur.keys`, atomically populates the cache, and
    admits it. Fails closed with actionable guidance if `IxCCAiur/lakefile.toml` is absent or
    if `tools/formal-aiur.keys` has no committed `ixvm-c` pin. -/
-def resolveCompiledIxvmArtifact (p : Cli.Parsed) : IO (String × CompiledIxvmPin) := do
+def resolveCompiledIxvmArtifact (p : Cli.Parsed) (allowAutoBuild : Bool := true) :
+    IO (String × CompiledIxvmPin) := do
   rejectIxvmACompiledConflict p
   if p.hasFlag "ixvm-compiled" && p.hasFlag "aiur-artifact" then
     throw (IO.userError "--ixvm-compiled cannot be combined with --aiur-artifact")
@@ -1298,7 +1309,13 @@ def resolveCompiledIxvmArtifact (p : Cli.Parsed) : IO (String × CompiledIxvmPin
     if actual == cp.identity then
       return ← admitCompiledIxvmArtifact p cachedPath.toString
     IO.eprintln s!"[aiur] ignoring stale cached {cachedPath} (blake3 {actual} != pinned {cp.identity}); rebuilding"
-  -- Tier 3: subprocess auto-build fallback (only when `IxCCAiur/lakefile.toml` exists)
+  -- Tier 3: subprocess auto-build fallback (only when `IxCCAiur/lakefile.toml` exists;
+  -- refused on verification paths where `allowAutoBuild = false`, IX-36)
+  unless allowAutoBuild do
+    throw (IO.userError s!"verify refused compiled IxVM (IxVM-C) cache miss (expected \
+      {cachedPath} matching pin {cp.identity}): verification will not invoke `lake build` or \
+      `ixcc-aiur` or write to the artifact cache; supply --ixvm-compiled <ARTIFACT.ixa> \
+      (or --ixvm-vk <VK>), or build the artifact first (IX-36)")
   let root ← repoRoot
   IO.FS.withTempDir fun tmpDir => do
     let tmpIxa := tmpDir / "ixvm-c.ixa"
@@ -1356,13 +1373,14 @@ def resolveCompiledEntryIndex (p : Cli.Parsed) (pinEntry? : Option Nat) :
 (`resolveCompiledIxvmArtifact`) unless `--ixvm-a` or `forceIxvmA = true`
 selects the isolated Aiur-authored `IxVM-A` backend (`compiledArtifact`). -/
 def targetPathWithPin (p : Cli.Parsed) (target : FormalProver.Target)
-    (forceIxvmA : Bool := false) : IO (String × Option CompiledIxvmPin) := do
+    (forceIxvmA : Bool := false) (allowAutoBuild : Bool := true) :
+    IO (String × Option CompiledIxvmPin) := do
   rejectIxvmACompiledConflict p
   if target == .ixvm && !forceIxvmA && compiledIxvmSelected p then
-    let (resolved, pin) ← resolveCompiledIxvmArtifact p
+    let (resolved, pin) ← resolveCompiledIxvmArtifact p (allowAutoBuild := allowAutoBuild)
     return (resolved, some pin)
   let (flag, env) := selection target
-  return (← compiledArtifact p flag env target, none)
+  return (← compiledArtifact p flag env target (allowAutoBuild := allowAutoBuild), none)
 
 /-- `(path, pin?)` of `targets`, concurrently. -/
 def targetPathsWithPin (p : Cli.Parsed) (targets : Array FormalProver.Target)
@@ -1460,12 +1478,21 @@ def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : I
   else
     pure none
 
+/-- The fixed verifier skips the dynamic MEMSEG policy check because its key
+is constant. Apply the same predicate before resolving or exporting that key,
+including the cache-hit path used by `formal-keys --with-aggr-c`. -/
+def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw ixvmKey
+  if Ix.Cert.MultiStark.StarkKey.systemHasForbiddenMemseg sys then
+    throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
+
 /-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
 `ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin, when
 `allowExternalOverride = true`) or compiled and cached under `.lake/aiur` via
 `MultiStark.FixedIxvmKey`. -/
 def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
     (allowExternalOverride : Bool := true) : IO String := do
+  IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
   if allowExternalOverride then
     if let some path ← fixedIxvmExternalArtifactPath? p then
       return path
@@ -1531,6 +1558,12 @@ def generatedName : FormalProver.Target → String
 `"aggregation"`, or `"aggregation-fixed"`), checking that any linked native executor was
 generated from exactly the selected program. -/
 def checkExecutorByName (name : String) (s : Selected) : IO Unit := do
+  if (← IO.getEnv "IX_AIUR_CIRCUIT_VERDICT") == some "1" then
+    let (executor, _, _) ← s.program.executor
+    unless executor == "interpreter" do
+      throw (IO.userError s!"{name} circuit verdict requires the interpreter, got {executor}")
+    IO.eprintln s!"[aiur] {name} executor interpreter (IX_AIUR_CIRCUIT_VERDICT)"
+    return
   if (← IO.getEnv "IX_PROVER_EXECUTOR") == some "interpreter" then
     IO.eprintln s!"[aiur] {name} executor interpreter (IX_PROVER_EXECUTOR)"
     return
@@ -2017,7 +2050,7 @@ def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
 bytes hash to `addr` before decoding. -/
 def readProofAt (addr : Address) : IO Ixon.Proof := do
-  let bytes ← StoreIO.toIO (Store.read addr)
+  let bytes ← Compression.readProofBytesAt addr
   let actual := Address.blake3 bytes
   if actual != addr then
     throw (IO.userError s!"proof store object {addr} hashes to {actual}")
@@ -2025,7 +2058,7 @@ def readProofAt (addr : Address) : IO Ixon.Proof := do
 
 def readProofFileOrStore (pathOrHex : String) : IO Ixon.Proof := do
   if ← System.FilePath.pathExists pathOrHex then
-    IO.ofExcept (Ixon.Proof.de (← IO.FS.readBinFile pathOrHex))
+    IO.ofExcept (Ixon.Proof.de (← Compression.readProofFile pathOrHex))
   else if let some addr := Address.fromString pathOrHex then
     readProofAt addr
   else
@@ -2067,13 +2100,21 @@ the single-source admission spec `Ix.Cert.MultiStark.AdmissionSpec.circuitRowWei
 def sysCircuitRowWeightFull (c : Ix.Cert.MultiStark.StarkKey.SysCircuit) : Nat :=
   Ix.Cert.MultiStark.AdmissionSpec.circuitRowWeight c.toAdmissionView
 
-/-- Sum `C6`-weighted logical trace rows `∑ 2^ld * sysCircuitRowWeightFull(c)` across all shard
-headers in the Protocol `v6` `BatchPreamble` prefix of a raw (post-`IXAIUR2\0`) batch proof against
-decoded verifying key `vkBytes`. Fails closed on malformed VK, truncated headers, active-circuit
-count mismatch vs `vkBytes`, active/degree length mismatch, or any `log_degree > 39`. -/
-def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := do
-  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes
-  let weights := sys.circuits.map sysCircuitRowWeightFull
+/-- Per-process cache of decoded `StarkKey.StarkSystem` and lazily-computed per-circuit `C6` row
+weights keyed by verifying-key BLAKE3 digest (`IX-43`), avoiding repeated full-key decoding and
+all-2299-circuit weight scans across proofs sharing the same pinned key. -/
+private structure CachedVkRowWeights where
+  sys : Ix.Cert.MultiStark.StarkKey.StarkSystem
+  weights : Std.HashMap Nat Nat := {}
+
+private initialize vkRowWeightCacheRef : IO.Ref (Std.HashMap Address CachedVkRowWeights) ←
+  IO.mkRef {}
+
+/-- Parse the Protocol `v6` `BatchPreamble` prefix of `rawProof`, returning the list of
+`(circuitIdx, logDegree)` pairs for active circuits across all shards after checking active-mask
+lengths against `circuitCount` and `log_degree ≤ 39`. -/
+private def parseBatchProofActiveCircuits (circuitCount : Nat) (rawProof : ByteArray) :
+    Except String (Array (Nat × Nat)) := do
   let readU64 (pos : Nat) : Except String (Nat × Nat) :=
     if pos + 8 ≤ rawProof.size then
       let v := (List.range 8).foldr
@@ -2084,13 +2125,13 @@ def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := 
   if shardCount == 0 || shardCount > rawProof.size then
     throw s!"invalid Protocol v6 batch proof shard count {shardCount}"
   let mut pos := pos0
-  let mut totalRows : Nat := 0
+  let mut activePairs : Array (Nat × Nat) := #[]
   for shardIdx in [0:shardCount] do
     let (activeLen, p1) ← readU64 pos
     if activeLen > rawProof.size || p1 + activeLen > rawProof.size then
       throw s!"shard {shardIdx}: truncated active mask"
-    unless activeLen == weights.size do
-      throw s!"shard {shardIdx}: active circuit count {activeLen} != key circuit count {weights.size}"
+    unless activeLen == circuitCount do
+      throw s!"shard {shardIdx}: active circuit count {activeLen} != key circuit count {circuitCount}"
     let mut activeCircuits : Array Nat := #[]
     for i in [0:activeLen] do
       let b := rawProof.get! (p1 + i)
@@ -2111,8 +2152,7 @@ def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := 
       let ld := (rawProof.get! (p3 + i)).toNat
       if ld > 39 then
         throw s!"shard {shardIdx}: trace log_degree {ld} exceeds Goldilocks ceiling 39"
-      let ci := activeCircuits[i]!
-      totalRows := totalRows + (1 <<< ld) * (weights[ci]!)
+      activePairs := activePairs.push (activeCircuits[i]!, ld)
     pos := p3 + degLen
     let (claimCount, p4) ← readU64 pos
     if claimCount > rawProof.size then
@@ -2123,10 +2163,29 @@ def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := 
       if wLen > rawProof.size / 8 || p5 + wLen * 8 > rawProof.size then
         throw s!"shard {shardIdx}: truncated header claim"
       pos := p5 + wLen * 8
+  return activePairs
+
+/-- Sum `C6`-weighted logical trace rows `∑ 2^ld * sysCircuitRowWeightFull(c)` across all shard
+headers in the Protocol `v6` `BatchPreamble` prefix of a raw (post-`IXAIUR2\0`) batch proof against
+decoded verifying key `vkBytes`. Computes row weights only for circuits active in the proof. -/
+def batchProofShardRowSum (vkBytes rawProof : ByteArray) : Except String Nat := do
+  let sys ← Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes
+  let activePairs ← parseBatchProofActiveCircuits sys.circuits.size rawProof
+  let mut cache : Std.HashMap Nat Nat := {}
+  let mut totalRows : Nat := 0
+  for (ci, ld) in activePairs do
+    let w ← match cache[ci]? with
+      | some w => pure w
+      | none =>
+        let w := sysCircuitRowWeightFull sys.circuits[ci]!
+        cache := cache.insert ci w
+        pure w
+    totalRows := totalRows + (1 <<< ld) * w
   return totalRows
 
 /-- Enforce `C6`-weighted `row_cap` (defaulting to `compiledIxvmMaxRowCap = 2^39` when
-`rowCap? = none`) against an `IXAIUR2\0` IxVM proof wrapper's shard trace rows using `vkBytes`. -/
+`rowCap? = none`) against an `IXAIUR2\0` IxVM proof wrapper's shard trace rows using `vkBytes`,
+reusing per-process cached VK decoding and active-circuit row weights (`IX-43`). -/
 def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCap? : Option Nat) :
     IO Unit := do
   let cap := rowCap?.getD compiledIxvmMaxRowCap
@@ -2135,7 +2194,25 @@ def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCa
   unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
     throw (IO.userError "not a formal Aiur proof")
   let raw := wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size
-  let totalRows ← IO.ofExcept (batchProofShardRowSum vkBytes raw)
+  let vkDigest := Address.blake3 vkBytes
+  let cache ← vkRowWeightCacheRef.get
+  let mut entry ← match cache[vkDigest]? with
+    | some e => pure e
+    | none =>
+      let sys ← IO.ofExcept (Ix.Cert.MultiStark.StarkKey.decodeRaw vkBytes)
+      pure { sys }
+  let activePairs ← IO.ofExcept (parseBatchProofActiveCircuits entry.sys.circuits.size raw)
+  let mut totalRows : Nat := 0
+  let mut weights := entry.weights
+  for (ci, ld) in activePairs do
+    let w ← match weights[ci]? with
+      | some w => pure w
+      | none =>
+        let w := sysCircuitRowWeightFull entry.sys.circuits[ci]!
+        weights := weights.insert ci w
+        pure w
+    totalRows := totalRows + (1 <<< ld) * w
+  vkRowWeightCacheRef.modify fun m => m.insert vkDigest { entry with weights }
   unless totalRows ≤ cap do
     throw (IO.userError s!"compiled IxVM row_cap refused: proof shard trace row sum {totalRows} exceeds pinned row_cap {cap}")
 
@@ -2171,7 +2248,11 @@ def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
       let code := outcome.status
       let plan := outcome.plan
       let report ← if wants then IO.ofExcept (Json.parse outcome.report) else pure Json.null
-      if wants && code == 0 && (report.getObjVal? "execution_statistics").toOption.isNone then
+      if let some planned := plan then
+        if !planned.fits then
+          let estimate := max planned.generationPeakBytes planned.provingPeakBytes
+          IO.eprintln s!"{label}: plan exceeds the available budget. Estimated peak {estimate} bytes, host budget {options.ram} bytes. Check --max-ram and --jobs."
+      if wants && code == 0 && (plan.map (·.fits)).getD true && (report.getObjVal? "execution_statistics").toOption.isNone then
         throw (IO.userError "successful execution returned no circuit statistics")
       let report ← if wants then IO.ofExcept (Aiur.enrichExecutionReport report) else pure report
       if let some flag := p.flag? "stats-out" then
@@ -2379,6 +2460,11 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
     checkCompiledProvingIdentity p selected
   let mode := if prove && !p.hasFlag "exec-only" then "prove"
     else if prove || p.hasFlag "ram-budget" then "plan" else "execute"
+  if mode != "prove" && !p.hasFlag "plan-only" then
+    if (← IO.getEnv "IX_AIUR_CIRCUIT_VERDICT") == some "1" then
+      IO.eprintln "Execution only. Deferred assertion checks requested. No proof is verified."
+    else
+      IO.eprintln "Execution only. Circuit-only assertions are skipped. Set IX_AIUR_CIRCUIT_VERDICT=1 to enforce them. No proof is verified."
   match ixe, manifest with
   | some ixe, some manifest =>
     match selected with
@@ -2431,14 +2517,14 @@ def verifyPinnedDefaultBinding {Sys : Type} (ixvmKey : ByteArray)
   let bytes ← match source? with
     | some path =>
       if ← System.FilePath.pathExists path then
-        IO.FS.readBinFile path
+        Compression.readProofFile path
       else if let some addr := Address.fromString path then
-        StoreIO.toIO (Store.read addr)
+        Compression.readProofBytesAt addr
       else
         throw (IO.userError s!"pinned default-table binding proof not found: {path}")
     | none =>
       try
-        StoreIO.toIO (Store.read pinnedDigest)
+        Compression.readProofBytesAt pinnedDigest
       catch _ =>
         throw (IO.userError s!"tools/formal-aiur.keys pins default-table binding proof \
           {pinnedDigest}, but it was not found in ~/.ix/store/ (supply --binding-proof \
@@ -2472,6 +2558,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   let manifest := (p.flag? "ixes").map (·.as! String)
   let shard := (p.flag? "shard").map (·.as! Nat)
   let bindingProof? := (p.flag? "binding-proof").map (·.as! String)
+  let partitionOnly := p.hasFlag "partition-only"
+  if partitionOnly && (!proofs.isEmpty || ixe.isNone || manifest.isNone || bindingProof?.isSome) then
+    IO.eprintln "--partition-only requires --ixe and --ixes without proof arguments or --binding-proof"
+    return 1
+  if proofs.isEmpty && !partitionOnly then
+    IO.eprintln "expected a proof address (use --partition-only for an off-circuit partition check)"
+    return 1
   let assumeBinding := bindingProof?.isSome
   let mut expected : Array Ix.Claim := #[]
   let mut envCtx? : Option Ix.ClaimContext := none
@@ -2500,7 +2593,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       throw (IO.userError "--shard/--record requires --ixe and --ixes")
   | _, _ => throw (IO.userError "formal partition verification requires both --ixe and --ixes")
   if proofs.isEmpty then
-    if expected.isEmpty then IO.eprintln "expected a proof address"; return 1
+    if expected.isEmpty then IO.eprintln "the manifest selects no nonempty shard"; return 1
+    IO.println "Partition coverage checked off circuit. No proof was verified."
     for claim in expected do IO.println s!"CheckEnv claim digest: {Address.blake3 (Ix.Claim.ser claim)}"
     return 0
   -- a partition with no claim binds no proof to a shard: refuse rather than accept any proof
@@ -2893,7 +2987,7 @@ def verify (p : Cli.Parsed)
       (fun p => do
         checkDevKeysIxvmGuard p
         requireTrustAnchor
-        let (path, pin) ← resolveCompiledIxvmArtifact p
+        let (path, pin) ← resolveCompiledIxvmArtifact p (allowAutoBuild := false)
         checkCompiledVkConsistency explicitVk? pin.vkBlake3?
         let _ ← resolveCompiledEntryIndex p pin.entryIndex?
         pinRef.set (some pin)

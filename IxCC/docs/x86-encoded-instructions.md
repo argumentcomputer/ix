@@ -27,10 +27,10 @@ gives each row:
 - an encoding descriptor (operand-size prefix, REX.W, opcode map, opcode,
   ModRM use, register-in-opcode, immediate size and byte-register fields).
 
-The table has 243 rows across 31 mnemonics: `add`/`or`/`and`/`sub`/`xor`/
-`cmp` in MR, RM, MI and MI8 forms, `test` (MR, MI), `not` and `neg` (M),
+The table has 288 rows across 34 mnemonics: `add`/`or`/`and`/`sub`/`xor`/
+`adc`/`sbb`/`cmp` in MR, RM, MI and MI8 forms, `test` (MR, MI), `not` and `neg` (M),
 `shl`/`shr`/`sar`/`rol`/`ror` by imm8 (MI) and by `cl` (MC), `mov` (including
-8- and 16-bit widths), `movzx` (including `.w64`), `movsx`, `movsxd`, `bswap`
+8- and 16-bit widths), `movzx` (including `.w64`), `movsx`, `movsxd`, `bsr`, `bswap`
 (widths 32 and 64), `lea`, `imul` (RM, RMI, RMI8), unsigned `mul` and `div`
 (M, widths 32 and 64), `setcc` and `cmovcc` for all ten
 conditions, `push`, `pop`, and the control rows. A shift's CF is its last
@@ -80,7 +80,7 @@ the table facts: `table_injective` (decoder keys are distinct),
 `table_reachable` (every row is found from its own encoding),
 `table_shaped` (slots match the encoding class), `table_bounded` (every
 encoding fits 15 bytes) and `Encode.table_flagsFree` (linear rows read no
-flags). At 243 rows they are kernel-checked by `decide`. None of them shows that a
+flags). At 288 rows they are kernel-checked by `decide`. None of them shows that a
 row's opcode is the one the processor uses; the hardware and LLVM gates test
 that.
 
@@ -188,8 +188,7 @@ each width ± 1, the masks and wrapped counts (by imm8 and by a noisy `cl`),
 divisor in `rax`, `rdx` or elsewhere, or in memory), fused `cmp`/`test`
 pairs into `setcc` and each `cmovcc` width, branches after every `cmp` and
 `test` form including memory operands, `jb`/`je` after `add`/`sub`, and
-JMP, CALL and RET recipes. It currently runs 63,475 cases natively (62,195 base
-cases plus 1,280 `.rol`/`.ror` count-corner cases; 1,633
+JMP, CALL and RET recipes. It currently runs 71,407 cases natively (1,857
 expected memory faults and 243 `#DE`s) and compares exit, all sixteen
 registers, model-defined flags, changed page bytes and faults (memory faults
 as SIGSEGV or SIGBUS, `#DE` as SIGFPE) with `ByteEval`; `llvm-mc` must decode

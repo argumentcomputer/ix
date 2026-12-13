@@ -6157,6 +6157,51 @@ theorem stageB_write_u32_le_bigBoundSoundRelativeBelow
   rw [hRet]
   exact ⟨_, ⟨n, vTail, nsTail, hnLt, hTailNL, rfl, rfl⟩, hTVRPre hByte hqD hconsD htvrT⟩
 
+omit [DecidableEq F] in
+/-- A list decoder may reuse input constructor metadata when returning the
+untouched tail. The representation relation observes keys and fields only. -/
+theorem TVR_dataByteList_representative {P : Program} {cert : ShapeCert}
+    {dByte idxNil idxCons : Nat} {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    (L : DataByteListLayout P cert dByte cNil cCons idxNil idxCons eNil eCons)
+    {h : Heap F} {v v' : Val} {w : SourceValue F} {ns : List Nat}
+    (hv : FirNatListVal cNil.key cCons.key ns v)
+    (hv' : FirNatListVal cNil.key cCons.key ns v')
+    (ht : TVR P cert (scanFeatures P) h (.data dByte) v w) :
+    TVR P cert (scanFeatures P) h (.data dByte) v' w := by
+  induction hv generalizing v' w with
+  | @nil c hk =>
+    cases hv' with
+    | @nil c' hk' =>
+      cases ht with
+      | dataPtrVal hp => rw [L.hnoPtr] at hp; cases hp
+      | dataVal hn hd hc atIdx he ha hl hfs =>
+        rw [hk, ← hk']
+        exact .dataVal hn hd (by rwa [hk', ← hk]) atIdx (by rwa [hk', ← hk]) ha hl hfs
+  | @cons c hk n ns tl _ ih =>
+    cases hv' with
+    | @cons c' hk' _ _ tl' ht' =>
+      cases ht with
+      | dataPtrVal hp => rw [L.hnoPtr] at hp; cases hp
+      | @dataVal _ D _ fl _ _ _ _ hn hd hc atIdx he ha hl hfs =>
+        rw [L.hdata, Option.some.injEq] at hd
+        subst D
+        rcases L.hTwoCtors _ _ hc with ⟨h, _⟩ | ⟨_, rfl⟩
+        · exact False.elim (L.hKeyNe (h.symm.trans hk))
+        rw [hk, ← hk']
+        refine .dataVal hn L.hdata (by rwa [hk', ← hk]) atIdx (by rwa [hk', ← hk]) ha hl ?_
+        cases hfs with
+        | consPtr hp _ _ _ =>
+          rcases L.hHeadRep with h8 | ⟨_, _, hNat⟩
+          · rw [h8] at hp; cases hp
+          · rw [hNat] at hp; cases hp
+        | consInline hnp hhd htl =>
+          refine .consInline hnp hhd ?_
+          cases htl with
+          | consInline hp _ _ => rw [L.hTailRep, L.hTailPtr] at hp; cases hp
+          | consPtr hp haddr htail hnil =>
+            rw [L.hTailRep] at htail
+            exact .consPtr hp haddr (by rw [L.hTailRep]; exact ih ht' htail) hnil
+
 /-- **4/9. `ixvm.codec.read_tag0` on `virtualOrigWorldAB`** (O(1) `k ≤ slack`, zero untouched-tail traversal!). -/
 theorem stageB_read_tag0_bigBoundSoundRelativeBelow
     {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {wD wOpt wS : World F}
@@ -6187,33 +6232,21 @@ theorem stageB_read_tag0_bigBoundSoundRelativeBelow
     (hRet : funRetRep P cert g = .data dOut)
     (hBody : ∀ (vIn : Val) (ns : List Nat),
       FirNatListVal cNil.key cCons.key ns vIn →
+      TagN0Bounds ns →
       match decodeTagN0Nat ns with
       | some (v, restNs) =>
-        ∀ vRest, FirNatListVal cNil.key cCons.key restNs vRest →
+        ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧
           ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L true 0 v vRest)
       | none =>
-        ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L false 0 0 vIn)) :
+        ∃ rest, FirNatListVal cNil.key cCons.key ns rest ∧
+          ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L false 0 0 rest)) :
     BigBoundSoundRelativeBelow P cert plan wD g (qualified (funName g)) slope slack maxDepth := by
   refine BigBoundSoundRelative.toBelow maxDepth (BigBoundSoundRelative.ofChipSpecN
     (slope := slope) (slack := slack)
-    (firSpec := fun _ vs v =>
-      ∃ (vIn : Val) (ns : List Nat),
-        vs = [vIn] ∧ FirNatListVal cNil.key cCons.key ns vIn ∧
-        match decodeTagN0Nat ns with
-        | some (val, restNs) =>
-          ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧ v = stageBTagFirVal L true 0 val vRest
-        | none => v = stageBTagFirVal L false 0 0 vIn)
+    (firSpec := fun d vs v =>
+      ∃ k, k ≤ (slope + 1) * (d + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
     ⟨fun fd hfun d' vs ws h r h' htvrs _ evN => ?_⟩ hslots
-    (fun _ _ _ ⟨vIn, ns, hvs, hNL, hM⟩ => by
-      subst hvs; have hB := hBody vIn ns hNL
-      cases hdec : decodeTagN0Nat ns with
-      | none =>
-        rw [hdec] at hB hM; subst hM; obtain ⟨k, hkl, hrun⟩ := hB
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩
-      | some p =>
-        rcases p with ⟨val, restNs⟩; rw [hdec] at hB hM
-        obtain ⟨vRest, hRNL, rfl⟩ := hM; obtain ⟨k, hkl, hrun⟩ := hB vRest hRNL
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩)
+    (fun _ _ _ h => h)
     (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
   rw [hParam fd hfun] at htvrs
   cases htvrs with | @cons _ _ vIn _ _ _ htvrIn t1 =>
@@ -6224,27 +6257,32 @@ theorem stageB_read_tag0_bigBoundSoundRelativeBelow
   obtain ⟨vT, h1, bindsT, evCall, hmT, evCont⟩ := evalExprN_let_inv_ab evBody
   obtain ⟨dSub, vS', _, _, evS, calT⟩ := KernelPrimSpec.evalExprN_call1_inv evCall
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq_ab (by simp; rfl) evS
-  obtain ⟨rfl, hDec⟩ := vCodec_read_tag0_bwd_tvr fc hByte hqD hnilD hconsD hCodecS hBaseD
+  obtain ⟨hBounds, rfl, hDec⟩ := vCodec_read_tag0_bwd_tvr fc hByte hqD hnilD hconsD hCodecS hBaseD
     hHFBwdS hPrepAddS hu8 hVC hNL htvrIn calT
   rw [hRet]
+  have run := hBody vIn ns hNL hBounds
   cases hD : decodeTagN0Nat ns with
   | none =>
-    rw [hD] at hDec; subst hDec
+    rw [hD] at hDec run; subst hDec
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hNL hrest htvrIn
     simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmT
     subst hmT; simp only [List.cons_append, List.nil_append] at evCont
     obtain ⟨rfl, htvrOut⟩ := evalExprN_stageBTagCont_bwd_tvr fc L hqOut hctOut hOkWrap hHFBwdOpt hCodecOpt
       (ok := false) (flag := 0) (v := 0) (fun h => by cases h) (fun h => by cases h) (fun _ _ => rfl)
-      (fun h => by cases h) (by simp) (by simp) (by simp) (by simp) htvrIn evCont
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp [hD]⟩, htvrOut⟩
+      (fun h => by cases h) (by simp) (by simp) (by simp) (by simp) ht evCont
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩, htvrOut⟩
   | some p =>
-    rcases p with ⟨val, restNs⟩; rw [hD] at hDec
+    rcases p with ⟨val, restNs⟩; rw [hD] at hDec run
     obtain ⟨hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩ := hDec
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hRNL hrest hRTVR
     simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmT
     subst hmT; simp only [List.cons_append, List.nil_append] at evCont
     obtain ⟨rfl, htvrOut⟩ := evalExprN_stageBTagCont_bwd_tvr fc L hqOut hctOut hOkWrap hHFBwdOpt hCodecOpt
       (ok := true) (flag := 0) (v := val) (fun _ => by decide) (fun _ => hvLt) (fun _ _ => rfl)
-      (fun h => by cases h) (by simp) (by simp) (by simp) (by simp) hRTVR evCont
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp only [hD]; exact ⟨vRest, hRNL, rfl⟩⟩, htvrOut⟩
+      (fun h => by cases h) (by simp) (by simp) (by simp) (by simp) ht evCont
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩, htvrOut⟩
 
 /-- **5/9. `ixvm.codec.read_tag2` on `virtualOrigWorldAB`** (O(1) `k ≤ slack`, zero untouched-tail traversal!). -/
 theorem stageB_read_tag2_bigBoundSoundRelativeBelow
@@ -6277,33 +6315,21 @@ theorem stageB_read_tag2_bigBoundSoundRelativeBelow
     (hRet : funRetRep P cert g = .data dOut)
     (hBody : ∀ (vIn : Val) (ns : List Nat),
       FirNatListVal cNil.key cCons.key ns vIn →
+      TagN2Bounds ns →
       match decodeTagN2Nat ns with
       | some (flag, v, restNs) =>
-        ∀ vRest, FirNatListVal cNil.key cCons.key restNs vRest →
+        ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧
           ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L true flag v vRest)
       | none =>
-        ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L false 0 0 vIn)) :
+        ∃ rest, FirNatListVal cNil.key cCons.key ns rest ∧
+          ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L false 0 0 rest)) :
     BigBoundSoundRelativeBelow P cert plan wD g (qualified (funName g)) slope slack maxDepth := by
   refine BigBoundSoundRelative.toBelow maxDepth (BigBoundSoundRelative.ofChipSpecN
     (slope := slope) (slack := slack)
-    (firSpec := fun _ vs v =>
-      ∃ (vIn : Val) (ns : List Nat),
-        vs = [vIn] ∧ FirNatListVal cNil.key cCons.key ns vIn ∧
-        match decodeTagN2Nat ns with
-        | some (flag, val, restNs) =>
-          ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧ v = stageBTagFirVal L true flag val vRest
-        | none => v = stageBTagFirVal L false 0 0 vIn)
+    (firSpec := fun d vs v =>
+      ∃ k, k ≤ (slope + 1) * (d + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
     ⟨fun fd hfun d' vs ws h r h' htvrs _ evN => ?_⟩ hslots
-    (fun _ _ _ ⟨vIn, ns, hvs, hNL, hM⟩ => by
-      subst hvs; have hB := hBody vIn ns hNL
-      cases hdec : decodeTagN2Nat ns with
-      | none =>
-        rw [hdec] at hB hM; subst hM; obtain ⟨k, hkl, hrun⟩ := hB
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩
-      | some p =>
-        rcases p with ⟨fl, val, restNs⟩; rw [hdec] at hB hM
-        obtain ⟨vRest, hRNL, rfl⟩ := hM; obtain ⟨k, hkl, hrun⟩ := hB vRest hRNL
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩)
+    (fun _ _ _ h => h)
     (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
   rw [hParam fd hfun] at htvrs
   cases htvrs with | @cons _ _ vIn _ _ _ htvrIn t1 =>
@@ -6314,28 +6340,33 @@ theorem stageB_read_tag2_bigBoundSoundRelativeBelow
   obtain ⟨vT, h1, bindsT, evCall, hmT, evCont⟩ := evalExprN_let_inv_ab evBody
   obtain ⟨dSub, vS', _, _, evS, calT⟩ := KernelPrimSpec.evalExprN_call1_inv evCall
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq_ab (by simp; rfl) evS
-  obtain ⟨rfl, hDec⟩ := vCodec_read_tag2_bwd_tvr fc hByte hqD hnilD hconsD hCodecS hBaseD
+  obtain ⟨hBounds, rfl, hDec⟩ := vCodec_read_tag2_bwd_tvr fc hByte hqD hnilD hconsD hCodecS hBaseD
     hHFBwdS hPrepAddS hu8 hVC hNL htvrIn calT
   rw [hRet]
+  have run := hBody vIn ns hNL hBounds
   cases hD : decodeTagN2Nat ns with
   | none =>
-    rw [hD] at hDec; subst hDec
+    rw [hD] at hDec run; subst hDec
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hNL hrest htvrIn
     simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmT
     subst hmT; simp only [List.cons_append, List.nil_append] at evCont
     obtain ⟨rfl, htvrOut⟩ := evalExprN_stageBTagCont_bwd_tvr fc L hqOut hctOut hOkWrap hHFBwdOpt hCodecOpt
       (ok := false) (flag := 0) (v := 0) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
-      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) htvrIn evCont
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp [hD]⟩, htvrOut⟩
+      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) ht evCont
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩, htvrOut⟩
   | some p =>
-    rcases p with ⟨fl, val, restNs⟩; rw [hD] at hDec
+    rcases p with ⟨fl, val, restNs⟩; rw [hD] at hDec run
     obtain ⟨hflLt, hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩ := hDec
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hRNL hrest hRTVR
     simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmT
     subst hmT; simp only [List.cons_append, List.nil_append] at evCont
     obtain ⟨rfl, htvrOut⟩ := evalExprN_stageBTagCont_bwd_tvr fc L hqOut hctOut hOkWrap hHFBwdOpt hCodecOpt
       (ok := true) (flag := fl) (v := val)
       (fun _ => by have : U32.base = 4294967296 := rfl; omega) (fun _ => hvLt) (fun h => by cases h)
-      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) hRTVR evCont
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp only [hD]; exact ⟨vRest, hRNL, rfl⟩⟩, htvrOut⟩
+      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) ht evCont
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩, htvrOut⟩
 
 /-- **6/9. `ixvm.codec.read_tag4` on `virtualOrigWorldAB`** (O(1) `k ≤ slack`, zero untouched-tail traversal!). -/
 theorem stageB_read_tag4_bigBoundSoundRelativeBelow
@@ -6368,33 +6399,21 @@ theorem stageB_read_tag4_bigBoundSoundRelativeBelow
     (hRet : funRetRep P cert g = .data dOut)
     (hBody : ∀ (vIn : Val) (ns : List Nat),
       FirNatListVal cNil.key cCons.key ns vIn →
+      TagN4Bounds ns →
       match decodeTagN4Nat ns with
       | some (flag, v, restNs) =>
-        ∀ vRest, FirNatListVal cNil.key cCons.key restNs vRest →
+        ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧
           ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L true flag v vRest)
       | none =>
-        ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L false 0 0 vIn)) :
+        ∃ rest, FirNatListVal cNil.key cCons.key ns rest ∧
+          ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] = .ok (stageBTagFirVal L false 0 0 rest)) :
     BigBoundSoundRelativeBelow P cert plan wD g (qualified (funName g)) slope slack maxDepth := by
   refine BigBoundSoundRelative.toBelow maxDepth (BigBoundSoundRelative.ofChipSpecN
     (slope := slope) (slack := slack)
-    (firSpec := fun _ vs v =>
-      ∃ (vIn : Val) (ns : List Nat),
-        vs = [vIn] ∧ FirNatListVal cNil.key cCons.key ns vIn ∧
-        match decodeTagN4Nat ns with
-        | some (flag, val, restNs) =>
-          ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧ v = stageBTagFirVal L true flag val vRest
-        | none => v = stageBTagFirVal L false 0 0 vIn)
+    (firSpec := fun d vs v =>
+      ∃ k, k ≤ (slope + 1) * (d + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
     ⟨fun fd hfun d' vs ws h r h' htvrs _ evN => ?_⟩ hslots
-    (fun _ _ _ ⟨vIn, ns, hvs, hNL, hM⟩ => by
-      subst hvs; have hB := hBody vIn ns hNL
-      cases hdec : decodeTagN4Nat ns with
-      | none =>
-        rw [hdec] at hB hM; subst hM; obtain ⟨k, hkl, hrun⟩ := hB
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩
-      | some p =>
-        rcases p with ⟨fl, val, restNs⟩; rw [hdec] at hB hM
-        obtain ⟨vRest, hRNL, rfl⟩ := hM; obtain ⟨k, hkl, hrun⟩ := hB vRest hRNL
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩)
+    (fun _ _ _ h => h)
     (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
   rw [hParam fd hfun] at htvrs
   cases htvrs with | @cons _ _ vIn _ _ _ htvrIn t1 =>
@@ -6405,28 +6424,33 @@ theorem stageB_read_tag4_bigBoundSoundRelativeBelow
   obtain ⟨vT, h1, bindsT, evCall, hmT, evCont⟩ := evalExprN_let_inv_ab evBody
   obtain ⟨dSub, vS', _, _, evS, calT⟩ := KernelPrimSpec.evalExprN_call1_inv evCall
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq_ab (by simp; rfl) evS
-  obtain ⟨rfl, hDec⟩ := vCodec_read_tag4_bwd_tvr fc hByte hqD hnilD hconsD hCodecS hBaseD
+  obtain ⟨hBounds, rfl, hDec⟩ := vCodec_read_tag4_bwd_tvr fc hByte hqD hnilD hconsD hCodecS hBaseD
     hHFBwdS hPrepAddS hu8 hVC hNL htvrIn calT
   rw [hRet]
+  have run := hBody vIn ns hNL hBounds
   cases hD : decodeTagN4Nat ns with
   | none =>
-    rw [hD] at hDec; subst hDec
+    rw [hD] at hDec run; subst hDec
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hNL hrest htvrIn
     simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmT
     subst hmT; simp only [List.cons_append, List.nil_append] at evCont
     obtain ⟨rfl, htvrOut⟩ := evalExprN_stageBTagCont_bwd_tvr fc L hqOut hctOut hOkWrap hHFBwdOpt hCodecOpt
       (ok := false) (flag := 0) (v := 0) (fun h => by cases h) (fun h => by cases h) (fun h => by cases h)
-      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) htvrIn evCont
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp [hD]⟩, htvrOut⟩
+      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) ht evCont
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩, htvrOut⟩
   | some p =>
-    rcases p with ⟨fl, val, restNs⟩; rw [hD] at hDec
+    rcases p with ⟨fl, val, restNs⟩; rw [hD] at hDec run
     obtain ⟨hflLt, hvLt, vRest, wRest, hRNL, hRTVR, rfl⟩ := hDec
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hRNL hrest hRTVR
     simp [World.matchPattern, matchPatternWith, matchListWith, bind, Except.bind, pure, Except.pure] at hmT
     subst hmT; simp only [List.cons_append, List.nil_append] at evCont
     obtain ⟨rfl, htvrOut⟩ := evalExprN_stageBTagCont_bwd_tvr fc L hqOut hctOut hOkWrap hHFBwdOpt hCodecOpt
       (ok := true) (flag := fl) (v := val)
       (fun _ => by have : U32.base = 4294967296 := rfl; omega) (fun _ => hvLt) (fun h => by cases h)
-      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) hRTVR evCont
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp only [hD]; exact ⟨vRest, hRNL, rfl⟩⟩, htvrOut⟩
+      (fun _ => ⟨hHasFl, by simp⟩) (by simp) (by simp) (by simp) (by simp) ht evCont
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩, htvrOut⟩
 
 /-- **7/9. `ixvm.codec.read_addr32` on `virtualOrigWorldAB`** (O(1) `k ≤ slack`, zero untouched-tail traversal!). -/
 theorem stageB_read_addr32_bigBoundSoundRelativeBelow
@@ -6463,7 +6487,7 @@ theorem stageB_read_addr32_bigBoundSoundRelativeBelow
       FirNatListVal cNil.key cCons.key ns vIn →
       match decodeAddr32Nat ns with
       | some (aws, restNs) =>
-        ∀ vRest, FirNatListVal cNil.key cCons.key restNs vRest →
+        ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧
           ∃ k, k ≤ slack ∧ IxCC.Fir.run P k g [vIn] =
             .ok (.ctor cOut [L.okL.firBool true, firDigestWordsNat cWords aws, vRest])
       | none =>
@@ -6472,26 +6496,10 @@ theorem stageB_read_addr32_bigBoundSoundRelativeBelow
     BigBoundSoundRelativeBelow P cert plan wD g (qualified (funName g)) slope slack maxDepth := by
   refine BigBoundSoundRelative.toBelow maxDepth (BigBoundSoundRelative.ofChipSpecN
     (slope := slope) (slack := slack)
-    (firSpec := fun _ vs v =>
-      ∃ (vIn : Val) (ns : List Nat),
-        vs = [vIn] ∧ FirNatListVal cNil.key cCons.key ns vIn ∧
-        match decodeAddr32Nat ns with
-        | some (aws, restNs) =>
-          ∃ vRest, FirNatListVal cNil.key cCons.key restNs vRest ∧
-            v = .ctor cOut [L.okL.firBool true, firDigestWordsNat cWords aws, vRest]
-        | none =>
-          v = .ctor cOut [L.okL.firBool false, firDigestWordsNat cWords (List.replicate 8 0), vIn])
+    (firSpec := fun d vs v =>
+      ∃ k, k ≤ (slope + 1) * (d + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
     ⟨fun fd hfun d' vs ws h r h' htvrs _ evN => ?_⟩ hslots
-    (fun _ _ _ ⟨vIn, ns, hvs, hNL, hM⟩ => by
-      subst hvs; have hB := hBody vIn ns hNL
-      cases hdec : decodeAddr32Nat ns with
-      | none =>
-        rw [hdec] at hB hM; subst hM; obtain ⟨k, hkl, hrun⟩ := hB
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩
-      | some p =>
-        rcases p with ⟨aws, restNs⟩; rw [hdec] at hB hM
-        obtain ⟨vRest, hRNL, rfl⟩ := hM; obtain ⟨k, hkl, hrun⟩ := hB vRest hRNL
-        exact ⟨k, Nat.le_trans hkl (Nat.le_add_left _ _), hrun⟩)
+    (fun _ _ _ h => h)
     (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
   rw [hParam fd hfun] at htvrs
   cases htvrs with | @cons _ _ vIn _ _ _ htvrIn t1 =>
@@ -6537,17 +6545,21 @@ theorem stageB_read_addr32_bigBoundSoundRelativeBelow
       .consInline (by rw [L.hWordsRep]; exact L.hWordsFieldNoPtr) (by rw [L.hWordsRep]; exact htvrWs) <|
       .consInline (by rw [L.hRestRep]; exact L.hRestFieldNoPtr) (by rw [L.hRestRep]; exact hRTVR) .nil
   rw [hRet]
+  have run := hBody vIn ns hNL
   cases hD : decodeAddr32Nat ns with
   | none =>
-    rw [hD] at hDec
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp [hD]⟩,
+    rw [hD] at hDec run
+    obtain ⟨k, hk, hr⟩ := run
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩,
       hBuild false (List.replicate 8 0) vIn _ rfl (fun x hx => by simp at hx; subst hx; decide)
         (by simpa [List.replicate] using hDec) htvrIn⟩
   | some p =>
-    rcases p with ⟨aws, restNs⟩; rw [hD] at hDec
+    rcases p with ⟨aws, restNs⟩; rw [hD] at hDec run
     obtain ⟨hlen, hlt, vRest, wRest, hRNL, hRTVR, hvA⟩ := hDec
-    exact ⟨_, ⟨vIn, ns, rfl, hNL, by simp only [hD]; exact ⟨vRest, hRNL, rfl⟩⟩,
-      hBuild true aws vRest wRest hlen hlt hvA hRTVR⟩
+    obtain ⟨rest, hrest, k, hk, hr⟩ := run
+    have ht := TVR_dataByteList_representative hByte hRNL hrest hRTVR
+    exact ⟨_, ⟨k, hk.trans (Nat.le_add_left _ _), hr⟩,
+      hBuild true aws rest wRest hlen hlt hvA ht⟩
 
 /-- **8/9. `ixvm.codec.skip_bytes_n` on `virtualOrigWorldAB`** (depth-indexed, exposing
 `Nat.min n ns.length ≤ 8 * (d' + 1)` directly inside `hBody`, zero untouched-tail traversal!). -/
@@ -6580,7 +6592,7 @@ theorem stageB_skip_bytes_n_bigBoundSoundRelativeBelow
       n < natLimit → FirNatListVal cNil.key cCons.key ns vIn →
       Nat.min n ns.length ≤ 8 * (d' + 1) →
       if n ≤ ns.length then
-        ∀ vRest, FirNatListVal cNil.key cCons.key (ns.drop n) vRest →
+        ∃ vRest, FirNatListVal cNil.key cCons.key (ns.drop n) vRest ∧
           ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
             IxCC.Fir.run P k g [.lit (.nat n), vIn] = .ok (.ctor cOut [L.okL.firBool true, vRest])
       else
@@ -6589,21 +6601,10 @@ theorem stageB_skip_bytes_n_bigBoundSoundRelativeBelow
     BigBoundSoundRelativeBelow P cert plan wD g (qualified (funName g)) slope slack maxDepth := by
   refine BigBoundSoundRelative.toBelow maxDepth (BigBoundSoundRelative.ofChipSpecN
     (slope := slope) (slack := slack)
-    (firSpec := fun d' vs v =>
-      ∃ (n : Nat) (vIn : Val) (ns : List Nat),
-        n < natLimit ∧ vs = [.lit (.nat n), vIn] ∧ FirNatListVal cNil.key cCons.key ns vIn ∧
-        Nat.min n ns.length ≤ 8 * (d' + 1) ∧
-        if n ≤ ns.length then
-          ∃ vRest, FirNatListVal cNil.key cCons.key (ns.drop n) vRest ∧
-            v = .ctor cOut [L.okL.firBool true, vRest]
-        else v = .ctor cOut [L.okL.firBool false, vIn])
+    (firSpec := fun d vs v =>
+      ∃ k, k ≤ (slope + 1) * (d + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
     ⟨fun fd hfun d' vs ws h r h' htvrs _ evN => ?_⟩ hslots
-    (fun d' _ _ ⟨n, vIn, ns, hnLt, hvs, hNL, hMin, hM⟩ => by
-      subst hvs; have hB := hBody d' n vIn ns hnLt hNL hMin
-      by_cases hle : n ≤ ns.length
-      · simp only [hle, ↓reduceIte] at hB hM
-        obtain ⟨vRest, hRNL, rfl⟩ := hM; exact hB vRest hRNL
-      · simp only [hle, ↓reduceIte] at hB hM; subst hM; exact hB)
+    (fun _ _ _ h => h)
     (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
   rw [hParam fd hfun] at htvrs
   cases htvrs with | @cons _ _ _ _ _ _ htvrN t1 =>
@@ -6644,13 +6645,15 @@ theorem stageB_skip_bytes_n_bigBoundSoundRelativeBelow
       .consInline (by rw [L.hOkRep]; exact L.okL.dataFieldNeedsPtr_false dOut) (by rw [L.hOkRep]; exact htvrOk) <|
       .consInline (by rw [L.hRestRep]; exact L.hRestFieldNoPtr) (by rw [L.hRestRep]; exact hRTVR) .nil
   rw [hRet]
+  have run := hBody d' n vIn ns hnLt hNL hMinBound
   by_cases hle : n ≤ ns.length
-  · simp only [hle, ↓reduceIte] at hDec
+  · simp only [hle, ↓reduceIte] at hDec run
     obtain ⟨vRest, wRest, hRNL, hRTVR, hvSk⟩ := hDec
-    exact ⟨_, ⟨n, vIn, ns, hnLt, rfl, hNL, hMinBound, by simp only [hle, ↓reduceIte]; exact ⟨vRest, hRNL, rfl⟩⟩,
-      hBuild true vRest wRest hvSk hRTVR⟩
-  · simp only [hle, ↓reduceIte] at hDec
-    exact ⟨_, ⟨n, vIn, ns, hnLt, rfl, hNL, hMinBound, by simp only [hle, ↓reduceIte]⟩,
+    obtain ⟨rest, hrest, hr⟩ := run
+    exact ⟨_, hr, hBuild true rest wRest hvSk
+      (TVR_dataByteList_representative hByte hRNL hrest hRTVR)⟩
+  · simp only [hle, ↓reduceIte] at hDec run
+    exact ⟨_, run,
       hBuild false vIn _ hDec htvrIn⟩
 
 /-- **9/9. `ixvm.codec.read_bytes_slice` on `virtualOrigWorldAB`** (depth-indexed, exposing
@@ -6686,9 +6689,9 @@ theorem stageB_read_bytes_slice_bigBoundSoundRelativeBelow
       n < natLimit → FirNatListVal cNil.key cCons.key ns vIn →
       Nat.min n ns.length ≤ 8 * (d' + 1) →
       if n ≤ ns.length then
-        ∀ vSl vRest,
-          FirNatListVal cNil.key cCons.key (ns.take n) vSl →
-          FirNatListVal cNil.key cCons.key (ns.drop n) vRest →
+        ∃ vSl vRest,
+          FirNatListVal cNil.key cCons.key (ns.take n) vSl ∧
+          FirNatListVal cNil.key cCons.key (ns.drop n) vRest ∧
           ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
             IxCC.Fir.run P k g [.lit (.nat n), vIn] = .ok (.ctor cOut [L.okL.firBool true, vSl, vRest])
       else
@@ -6697,23 +6700,10 @@ theorem stageB_read_bytes_slice_bigBoundSoundRelativeBelow
     BigBoundSoundRelativeBelow P cert plan wD g (qualified (funName g)) slope slack maxDepth := by
   refine BigBoundSoundRelative.toBelow maxDepth (BigBoundSoundRelative.ofChipSpecN
     (slope := slope) (slack := slack)
-    (firSpec := fun d' vs v =>
-      ∃ (n : Nat) (vIn : Val) (ns : List Nat),
-        n < natLimit ∧ vs = [.lit (.nat n), vIn] ∧ FirNatListVal cNil.key cCons.key ns vIn ∧
-        Nat.min n ns.length ≤ 8 * (d' + 1) ∧
-        if n ≤ ns.length then
-          ∃ vSl vRest,
-            FirNatListVal cNil.key cCons.key (ns.take n) vSl ∧
-            FirNatListVal cNil.key cCons.key (ns.drop n) vRest ∧
-            v = .ctor cOut [L.okL.firBool true, vSl, vRest]
-        else v = .ctor cOut [L.okL.firBool false, .ctor cNil [], vIn])
+    (firSpec := fun d vs v =>
+      ∃ k, k ≤ (slope + 1) * (d + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
     ⟨fun fd hfun d' vs ws h r h' htvrs _ evN => ?_⟩ hslots
-    (fun d' _ _ ⟨n, vIn, ns, hnLt, hvs, hNL, hMin, hM⟩ => by
-      subst hvs; have hB := hBody d' n vIn ns hnLt hNL hMin
-      by_cases hle : n ≤ ns.length
-      · simp only [hle, ↓reduceIte] at hB hM
-        obtain ⟨vSl, vRest, hSlNL, hRNL, rfl⟩ := hM; exact hB vSl vRest hSlNL hRNL
-      · simp only [hle, ↓reduceIte] at hB hM; subst hM; exact hB)
+    (fun _ _ _ h => h)
     (fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩))
   rw [hParam fd hfun] at htvrs
   cases htvrs with | @cons _ _ _ _ _ _ htvrN t1 =>
@@ -6759,15 +6749,17 @@ theorem stageB_read_bytes_slice_bigBoundSoundRelativeBelow
       .consInline (by rw [L.hSliceRep]; exact L.hSliceFieldNoPtr) (by rw [L.hSliceRep]; exact hSlTVR) <|
       .consInline (by rw [L.hRestRep]; exact L.hRestFieldNoPtr) (by rw [L.hRestRep]; exact hRTVR) .nil
   rw [hRet]
+  have run := hBody d' n vIn ns hnLt hNL hMinBound
   by_cases hle : n ≤ ns.length
-  · simp only [hle, ↓reduceIte] at hDec
+  · simp only [hle, ↓reduceIte] at hDec run
     obtain ⟨vSlF, wSl, vRestF, wRest, hSlNL, hSlTVR, hRNL, hRTVR, hvSl⟩ := hDec
-    exact ⟨_, ⟨n, vIn, ns, hnLt, rfl, hNL, hMinBound,
-        by simp only [hle, ↓reduceIte]; exact ⟨vSlF, vRestF, hSlNL, hRNL, rfl⟩⟩,
-      hBuild true vSlF vRestF wSl wRest hvSl hSlTVR hRTVR⟩
-  · simp only [hle, ↓reduceIte] at hDec
+    obtain ⟨sl, rest, hsl, hrest, hr⟩ := run
+    exact ⟨_, hr, hBuild true sl rest wSl wRest hvSl
+      (TVR_dataByteList_representative hByte hSlNL hsl hSlTVR)
+      (TVR_dataByteList_representative hByte hRNL hrest hRTVR)⟩
+  · simp only [hle, ↓reduceIte] at hDec run
     obtain ⟨wNil, hNilTVR, hvSl⟩ := hDec
-    exact ⟨_, ⟨n, vIn, ns, hnLt, rfl, hNL, hMinBound, by simp only [hle, ↓reduceIte]⟩,
+    exact ⟨_, run,
       hBuild false (.ctor cNil []) vIn wNil _ hvSl hNilTVR (htvrIn.extend ext1)⟩
 
 /-! ### 5.3 Master 31-Binding Stage A × Stage B `BigBoundHookBelow` Assembly -/

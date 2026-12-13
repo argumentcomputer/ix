@@ -33,15 +33,6 @@ pub struct EnvHandle {
 }
 
 impl EnvHandle {
-  /// Load via [`IxonEnv::get_anon_mmap`] (zero-copy mmap of the `.ixe`
-  /// file), with the encoded model advice `models` (empty for none).
-  pub fn from_ixe_path(
-    path: &std::path::Path,
-    models: &[u8],
-  ) -> Result<Self, String> {
-    Self::with_models(IxonEnv::get_anon_mmap(path)?, models)
-  }
-
   /// Decode a serialized env blob (`Ixon.serEnv` output) via
   /// [`IxonEnv::get`], with the encoded model advice `models` (empty for
   /// none).
@@ -60,28 +51,7 @@ impl EnvHandle {
 }
 
 static IX_ENV_HANDLE_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<EnvHandle>);
-
-/// `Aiur.EnvHandle.fromIxe`: open and parse a `.ixe` file once, returning an
-/// opaque Rust-owned handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn rs_aiur_env_handle_from_ixe(
-  path_bytes: LeanByteArray<LeanBorrowed<'_>>,
-  models: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanExcept<LeanOwned> {
-  let path_str = String::from_utf8_lossy(path_bytes.as_bytes()).into_owned();
-  match EnvHandle::from_ixe_path(
-    std::path::Path::new(&path_str),
-    models.as_bytes(),
-  ) {
-    Ok(h) => {
-      let lean_handle: LeanOwned =
-        LeanExternal::alloc(&IX_ENV_HANDLE_CLASS, h).into();
-      LeanExcept::ok(lean_handle)
-    },
-    Err(e) => LeanExcept::error_string(&format!("env handle from_ixe: {e}")),
-  }
-}
+  LazyLock::new(crate::register_external::<EnvHandle>);
 
 /// `Aiur.EnvHandle.fromBytes`: decode a serialized env blob (`Ixon.serEnv`
 /// output) into an opaque Rust-owned handle.

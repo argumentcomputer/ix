@@ -38,12 +38,12 @@ namespace Ix.Cli.VerifyCmd
 
 private def readBytesInput (input : String) : IO ByteArray := do
   if let some addr := Address.fromString input then
-    let bytes ← StoreIO.toIO (Store.read addr)
+    let bytes ← Compression.readProofBytesAt addr
     let actual := Address.blake3 bytes
     if actual != addr then
       throw <| IO.userError s!"store object {addr} hashes to {actual}"
     return bytes
-  IO.FS.readBinFile input
+  Compression.readProofFile input
 
 private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
   try
@@ -123,12 +123,14 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
           let entry ← IO.ofExcept (Ix.DynamicLink.deLinkedCircuitEntry ebytes)
           entries := entries.push entry
         pure (some entries)
+    let pol ← IO.ofExcept (ClaimPolicy.ofParsedChecked p)
     let rawVkInputs := (p.flag? "dynamic-vk").map (·.as! (Array String)) |>.getD #[]
     let mut validatedVks : Array Address := #[]
     let pureAggr := FormalAiur.productionSelected p .aggregation
     for vkInput in rawVkInputs do
       let vkBytes ← readBytesInput vkInput
       let vkAddr ← ClaimPolicy.validateExternalVkBytesForMode vkBytes pureAggr
+      IO.ofExcept (ClaimPolicy.checkExternalVkDynamicArities vkBytes vkAddr pol.allowedDynamicCircuits)
       validatedVks := validatedVks.push vkAddr
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
@@ -180,6 +182,12 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   if let .error err := ClaimPolicy.ofParsedChecked p then
     IO.eprintln s!"verify: {err}"
     return 1
+  if p.hasFlag "partition-only" then
+    if !(p.variableArgsAs! String).isEmpty || !p.hasFlag "ixe" || !p.hasFlag "ixes" ||
+        (["aggregate", "binding-proof", "dynamic-claim", "l3-verifier", "qrom64",
+          "require-theorem", "ixc", "rust-verifier"].any p.hasFlag) || AiurCompression.selected p then
+      IO.eprintln "verify: --partition-only requires --ixe and --ixes without any proof or verifier mode"
+      return 1
   BatchVerifier.select p
   if p.hasFlag BatchVerifier.qrom64Flag && p.hasFlag BatchVerifier.rustFlag then
     IO.eprintln s!"verify: --{BatchVerifier.qrom64Flag} cannot be combined with \
@@ -226,7 +234,7 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
     let isShrunkOrOuter := hasOuterFlags || hasShrunkInput
     if isShrunkOrOuter then
       IO.eprintln StarkShrinker.devKeysWarning
-    if !isShrunkOrOuter || (← FormalAiur.hasExplicitCustomIxvm p) then
+    if (← FormalAiur.devKeysForIxvm p) && FormalAiur.compiledIxvmSelected p then
       IO.eprintln "WARNING: --dev-keys: compiled IxVM (IxVM-C) artifact and verifying key pins \
         are not enforced against tools/formal-aiur.keys; not production-secure"
   if p.hasFlag "dynamic-claim" then
@@ -282,7 +290,7 @@ end Ix.Cli.VerifyCmd
 open Ix.Cli.VerifyCmd in
 def verifyCmd : Cli.Cmd := `[Cli|
   verify VIA runVerifyCmd;
-  "Verify proof(s) against their bundled claims, or a `.ixes` shard partition, and print each claim's kind, subject, the theorem that covers it (or that none does) and its conditions. By default only unconditional typing claims (check, check-env) under this build's specifications and the default role table (or a table backed by a verified --binding-proof) are accepted; the --allow-* flags accept more. Legacy pairing proofs (--l3-verifier, --aiur-gl, --aiur-chain) require --allow-legacy. A catalog claim needs --aggregate --ixc."
+  "Verify proof(s) against their bundled claims, or explicitly audit a `.ixes` shard partition with --partition-only, and print each claim's kind, subject, the theorem that covers it (or that none does) and its conditions. By default only unconditional typing claims (check, check-env) under this build's specifications and the default role table (or a table backed by a verified --binding-proof) are accepted; the --allow-* flags accept more. Legacy pairing proofs (--l3-verifier, --aiur-gl, --aiur-chain) require --allow-legacy. A catalog claim needs --aggregate --ixc."
 
   FLAGS:
     "allow-legacy"; "Explicitly accept verification of legacy pairing-based proofs (--l3-verifier, --aiur-gl, --aiur-chain); pairing endpoints (BN254/BLS12-381) are academic demonstrations, not supported in production (see docs/legacy-pairing.md)."
@@ -318,14 +326,15 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "outer-meta-digest" : String; "Expected 64-hex BLAKE3 digest of --outer-meta bytes (required without --dev-keys or whenever --outer-vk-digest is set, unless --outer-meta is a 64-hex store address)."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
-    "qrom64"; "Opt in to 64.0-bit post-quantum QROM active trace and preprocessed-height caps (`≤ 2^23`) in the Lean verifier for direct non-recursive IXAIUR2 batches. Cannot be combined with --rust-verifier, --dev-keys, --allow-uncertified-ixvm, --dev-srs, legacy pairing flags, or recursive IXAGGR2/IXSTARK6 proofs (inner/intermediate hop trace caps are not certified in-circuit yet)."
+    "qrom64"; "Enforce the Lean QRO model key shape, ≤4096 shards, row budget, and active trace and preprocessed-height caps (≤2^23) for direct non-recursive IXAIUR2 batches. Cannot be combined with --rust-verifier, --dev-keys, --allow-uncertified-ixvm, --dev-srs, legacy pairing flags, or recursive IXAGGR2/IXSTARK6 proofs (inner/intermediate hop trace caps are not certified in-circuit yet)."
     "dev-keys"; "For IXSTARK6 v3 shrunk proofs: accept proofs made with `--dev-keys` and check outer keys against IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or local wide_export) instead of tools/formal-aiur.keys. For compiled IxVM-C: allow an unpinned explicit custom override (--ixvm-compiled, --aiur-artifact, --ixvm-vk, or a non-pinned IX_IXVM_COMPILED_ARTIFACT); bare --dev-keys cannot bypass the committed ixvm-c pin and is unsupported with --ixvm-a. Not production-secure."
     "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production; requires --allow-legacy): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
-    "ixe"  : String; "Path to a serialized `.ixe` env (with --ixes). With no proof args and no --shard: verify the partition off-circuit (every constant owned by exactly one shard)."
-    "ixes" : String; "Path to a `.ixes` shard manifest (with --ixe). For aggregate roots, reproduces the manifest-relative hybrid structural root."
-    "binding-proof" : String; "A proof of the binding claim (`ix prove-binding`) verified with the IxVM typing proofs: with --ixe/--ixes the environment's role table (the shard proofs may assume it, `ix prove --ixes --assume-binding`), otherwise the table the binding claim names. Each typing claim must be a check or check-env claim under that table, or it is refused. CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness (default IxVM-C) or IxVM.Refinement.Endpoint.circuitComposed (--ixvm-a) then covers each claim with no user axioms, no typing assumptions and no literal class; no theorem states shard claims with assumption trees or the composition of a partition."
-    "shard" : Nat;   "0-based shard index K (with --ixe + --ixes). No proof: print shard K's reconstructed CheckEnv claim digest. With proof(s): bind each to shard K and verify."
+    "partition-only"; "Check shard coverage and print reconstructed claim digests off circuit. Requires --ixe and --ixes. No proof is verified."
+    "ixe"  : String; "Path to a serialized `.ixe` environment (with --ixes)."
+    "ixes" : String; "Shard partition manifest for --ixe. Supply proof addresses or request --partition-only."
+    "binding-proof" : String; "A proof of the binding claim (`ix prove-binding`) verified with the IxVM typing proofs: with --ixe/--ixes the environment's role table (the shard proofs may assume it, `ix prove --ixes --assume-binding`), otherwise the table the binding claim names. Each typing claim must be a check or check-env claim under that table, or it is refused. The compiled result requires checkLinked, the clock bounds and matching adapter evidence. IxVM.Refinement.Endpoint.circuitComposed (--ixvm-a) covers paired circuit runs for a claim with no user axioms, no typing assumptions and no literal class; no theorem states shard claims with assumption trees or the composition of a partition."
+    "shard" : Nat;   "0-based shard index K (with --ixe + --ixes). With --partition-only: print shard K's reconstructed CheckEnv claim digest. With proof(s): bind each to shard K and verify."
     "aggregate";      "Interpret proofs as single-entrypoint aggregate roots. With --ixe, audit every environment constant and bind the canonical claim; add --ixes for the exact manifest-relative hybrid root."
     "ixc" : String;   "For --aggregate: a .ixc catalog directory. Recompute the catalog's root claim from its manifest and pieces (`ix aggregate --ixc`'s plan), check that each proof states it, verify it, and print every member's statement: label, toolchain, binding, literal class, specification digest and subjects."
     "structural-above" : Nat; "For --aggregate + --ixes, reproduce structural joins above N subject leaves (default 0; must match proving)."
@@ -335,6 +344,8 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
     "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
     "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table (when no verified --binding-proof discharges it), or to a literal class (which no theorem covers)."
+    "allow-custom-literal-support"; "With --binding-proof on a custom role table: accept custom literal-support role bindings (checked by type only, while keeping True and True.intro pinned, matching ixck check --allow-custom-literal-support)."
+    "require-theorem"; "Refuse any proof whose verification route reports `theorem: none` (e.g. --rust-verifier, --dev-keys, --allow-uncertified-ixvm, --allow-custom-binding without --binding-proof, or non-typing claims)."
     "allow-eval-claim"; "Accept an eval claim (an output is its input's normal form), which no theorem states."
     "allow-axioms"; "Accept a claim that depends on axioms beyond the standard three."
     "allow-assumed-binding"; "Accept a claim that assumes its role binding meets the specifications, with no binding proof."
@@ -346,7 +357,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "allow-linked-circuit" : Array String; "Allowlist a Mode-3a equality-bridge circuit (<vk-hex>:<entry-idx>:<target-hex>:<cert-hex>:<eval-type-hex> or with :ixonAddrPair: codec) for validator 12/13 LinkedClaim proofs; refused by default."
 
   ARGS:
-    ...proofs : String; "32-byte hex addresses of persisted Ixon.Proof wrappers. With --l3-verifier, proof-wrapper file paths are also accepted. Omit for --ixe + --ixes partition auditing."
+    ...proofs : String; "32-byte hex addresses of persisted Ixon.Proof wrappers. With --l3-verifier, proof-wrapper file paths are also accepted. Omit only with --partition-only --ixe --ixes."
 ]
 
 end

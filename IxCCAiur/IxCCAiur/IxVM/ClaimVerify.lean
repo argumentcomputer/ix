@@ -3008,37 +3008,49 @@ def recLevelParams (indLvls recLvls : Nat) : List LevelParam :=
   else levelParamsRange recLvls
 
 /-- Convert a list of `WCtor`s of inductive `indIdx` into `ConstantInfo.ctorInfo` entries
-(host-parameterized `hashWordsFn`, packed `ConvCtx` & bottom-up DAG `shareTree`). -/
+(host-parameterized `hashWordsFn`, packed `ConvCtx` & bottom-up DAG `shareTree`).
+Enforces `ct.cidx == pos` matching `IxCK/Kernel/Ixon/Reader.lean`. -/
 def convertWCtors (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (blockAddr : DigestWords)
-    (indIdx : Nat) (shareTree : IdxExprTree) (ctx : ConvCtx) :
-    List WCtor → Option (List (ConstantInfo .anon))
+    (indIdx : Nat) (shareTree : IdxExprTree) (ctx : ConvCtx)
+    (ctors : List WCtor) (pos : Nat := 0) :
+    Option (List (ConstantInfo .anon)) :=
+  match ctors with
   | [] => some []
   | ct :: rest =>
-    let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
-    let cKey := keyOfAddr rt cAddr
-    match wExprToKernelExprTreeFuel shareTree ctx wExprDepthFuel ct.typ with
-    | none => none
-    | some kty =>
-      match convertWCtors rt hashWordsFn blockAddr indIdx shareTree ctx rest with
-      | some restInfos =>
-        some (.ctorInfo ⟨cKey, levelParamsRange ct.lvls, kty⟩ ct.params ct.fields :: restInfos)
+    match Nat.beq ct.cidx pos with
+    | false => none
+    | true =>
+      let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
+      let cKey := keyOfAddr rt cAddr
+      match wExprToKernelExprTreeFuel shareTree ctx wExprDepthFuel ct.typ with
       | none => none
+      | some kty =>
+        match convertWCtors rt hashWordsFn blockAddr indIdx shareTree ctx rest (Nat.succ pos) with
+        | some restInfos =>
+          some (.ctorInfo ⟨cKey, levelParamsRange ct.lvls, kty⟩ ct.params ct.fields :: restInfos)
+        | none => none
 
-/-- Concrete circuit `convertWCtors` calling `Wire.blake3HashWords` directly (zero closures). -/
+/-- Concrete circuit `convertWCtors` calling `Wire.blake3HashWords` directly (zero closures).
+Enforces `ct.cidx == pos` matching `IxCK/Kernel/Ixon/Reader.lean`. -/
 def convertWCtorsCircuit (rt : WRoleTable) (blockAddr : DigestWords)
-    (indIdx : Nat) (shareTree : IdxExprTree) (ctx : ConvCtx) :
-    List WCtor → Option (List (ConstantInfo .anon))
+    (indIdx : Nat) (shareTree : IdxExprTree) (ctx : ConvCtx)
+    (ctors : List WCtor) (pos : Nat := 0) :
+    Option (List (ConstantInfo .anon)) :=
+  match ctors with
   | [] => some []
   | ct :: rest =>
-    let cAddr := mutCtorProjAddrCircuit blockAddr indIdx ct.cidx
-    let cKey := keyOfAddr rt cAddr
-    match wExprToKernelExprTreeFuel shareTree ctx wExprDepthFuel ct.typ with
-    | none => none
-    | some kty =>
-      match convertWCtorsCircuit rt blockAddr indIdx shareTree ctx rest with
-      | some restInfos =>
-        some (.ctorInfo ⟨cKey, levelParamsRange ct.lvls, kty⟩ ct.params ct.fields :: restInfos)
+    match Nat.beq ct.cidx pos with
+    | false => none
+    | true =>
+      let cAddr := mutCtorProjAddrCircuit blockAddr indIdx ct.cidx
+      let cKey := keyOfAddr rt cAddr
+      match wExprToKernelExprTreeFuel shareTree ctx wExprDepthFuel ct.typ with
       | none => none
+      | some kty =>
+        match convertWCtorsCircuit rt blockAddr indIdx shareTree ctx rest (Nat.succ pos) with
+        | some restInfos =>
+          some (.ctorInfo ⟨cKey, levelParamsRange ct.lvls, kty⟩ ct.params ct.fields :: restInfos)
+        | none => none
 
 /-- Convert a recursor's rules paired with its inductive's constructor keys (packed `ConvCtx` + DAG `shareTree`). -/
 def convertWRecRules (shareTree : IdxExprTree) (ctx : ConvCtx)
@@ -5748,23 +5760,27 @@ structure PreparedAssumedInd where
   ctorsRootOff : Nat
   resSort : Ix.Kernel.Level := .zero
 
-/-- Convert constructors of one assumed inductive former with exact `c.binders` root offsets. -/
+/-- Convert constructors of one assumed inductive former with exact `c.binders` root offsets.
+Enforces `ct.cidx == pos` matching `IxCK/Kernel/Ixon/Reader.lean`. -/
 def convertAssumedCtorsCircuit (rt : WRoleTable) (blockAddr : DigestWords) (indIdx : Nat)
     (trieTmp : FinalTrie .anon) (rctx : RootConvCtx) (rootOff : Nat)
-    (ctors : List WCtor) (natOps : Bool := true) :
+    (ctors : List WCtor) (natOps : Bool := true) (pos : Nat := 0) :
     Option (List (ConstantVal .anon × Nat × Nat)) :=
   match ctors with
   | [] => some []
   | ct :: rest =>
-    let cAddr := mutCtorProjAddrCircuit blockAddr indIdx ct.cidx
-    let cKey := keyOfAddr rt cAddr
-    let rTy := convertRootSlotCtx rctx rootOff ct.typ
-    match finalizeAssumedExpr trieTmp rTy natOps with
-    | none => none
-    | some kty =>
-      match convertAssumedCtorsCircuit rt blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest natOps with
-      | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
+    match Nat.beq ct.cidx pos with
+    | false => none
+    | true =>
+      let cAddr := mutCtorProjAddrCircuit blockAddr indIdx ct.cidx
+      let cKey := keyOfAddr rt cAddr
+      let rTy := convertRootSlotCtx rctx rootOff ct.typ
+      match finalizeAssumedExpr trieTmp rTy natOps with
       | none => none
+      | some kty =>
+        match convertAssumedCtorsCircuit rt blockAddr indIdx trieTmp rctx (Nat.succ rootOff) rest natOps (Nat.succ pos) with
+        | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
+        | none => none
 
 def pushAssumedCtorsLocal (tCur : FinalTrie .anon) (revAcc : List (ConstantInfo .anon)) :
     List (ConstantVal .anon × Nat × Nat) → FinalTrie .anon × List (ConstantInfo .anon)
@@ -8384,21 +8400,24 @@ def buildAssumedMutsRecsCis (rt : WRoleTable) (hashWordsFn : ByteList → Digest
 def convertAssumedCtors (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (blockAddr : DigestWords) (indIdx : Nat) (trieTmp : FinalTrie .anon)
     (rctx : RootConvCtx) (rootOff : Nat)
-    (ctors : List WCtor) (natOps : Bool := true) :
+    (ctors : List WCtor) (natOps : Bool := true) (pos : Nat := 0) :
     Option (List (ConstantVal .anon × Nat × Nat)) :=
   match ctors with
   | [] => some []
   | ct :: rest =>
-    let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
-    let cKey := keyOfAddr rt cAddr
-    let rTy := convertRootSlotCtx rctx rootOff ct.typ
-    match finalizeAssumedExpr trieTmp rTy natOps with
-    | none => none
-    | some kty =>
-      match convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx
-              (Nat.succ rootOff) rest natOps with
-      | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
+    match Nat.beq ct.cidx pos with
+    | false => none
+    | true =>
+      let cAddr := mutCtorProjAddr hashWordsFn blockAddr indIdx ct.cidx
+      let cKey := keyOfAddr rt cAddr
+      let rTy := convertRootSlotCtx rctx rootOff ct.typ
+      match finalizeAssumedExpr trieTmp rTy natOps with
       | none => none
+      | some kty =>
+        match convertAssumedCtors rt hashWordsFn blockAddr indIdx trieTmp rctx
+                (Nat.succ rootOff) rest natOps (Nat.succ pos) with
+        | some restCs => some ((⟨cKey, levelParamsRange ct.lvls, kty⟩, ct.params, ct.fields) :: restCs)
+        | none => none
 
 def buildIndcRecurKeysTree (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
     (blockAddr : DigestWords) (idx : Nat) (acc : IdxKeyTree) : List WMutConst → IdxKeyTree
@@ -14447,5 +14466,56 @@ def verifyBindingPure (store : PureStore) (hashFn : ByteList → ByteList)
   -- 3. Orphan multi-recr block whose owner `bNestedAddr` is assumed fails closed when `checkAssumed = true`
   !allMutsRecsMajorOkCircuit default stOrphan recBlkAddr recC true recMs &&
   !allMutsRecsMajorOk default hFn stOrphan recBlkAddr recC true recMs
+
+-- IX-10 regression control: constructor `cidx` MUST equal its 0-based position in `ind.ctors`
+-- (matching `IxCK/Kernel/Ixon/Reader.lean` `unless ctor.cidx.toNat == j`), across both walked
+-- (`convertWCtors*` / `convertMutsIndBlock*`) and assumed (`convertAssumedCtors*` /
+-- `buildAssumedMutsIndCis*`) paths.
+#guard
+  let rec hAcc (a b : Nat) : ByteList → Nat × Nat
+    | .nil => (a, b)
+    | .cons x xs => hAcc ((a * 131 + x + 1) % 4294967291) ((b * 257 + x + 7) % 4294967291) xs
+  let hFn : ByteList → DigestWords := fun bs =>
+    let p := hAcc 19 23 bs
+    { w0 := p.1, w1 := p.2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let blkAddr : DigestWords := { w0 := 601, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let mkCtor (cidx : Nat) : WCtor :=
+    { isUnsafe := false, lvls := 0, cidx, params := 0, fields := 0,
+      listedModes := false, fieldModes := .nil, typ := .recur 0 .nil }
+  let c0 := mkCtor 0
+  let c1 := mkCtor 1
+  let c2 := mkCtor 2
+  let mkBlk (ctors : List WCtor) : WConstant × List WMutConst :=
+    let ind : WInd :=
+      { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 1, ctors }
+    let recRules : List WRecRule := ctors.map (fun _ => { fields := 0, rhs := .sort 0 })
+    let r : WRec :=
+      { k := false, isUnsafe := false, lvls := 0, params := 0, indices := 0, motives := 0, minors := ctors.length,
+        typ := .all (.recur 0 .nil) (.sort 0), rules := recRules }
+    let ms : List WMutConst := [.indc ind, .recr r]
+    ({ info := .muts ms, sharing := [], refs := [], univs := [.zero, .succ .zero], binders := [] }, ms)
+  let (goodC, goodMs) := mkBlk [c0, c1]
+  let (badStartC, badStartMs) := mkBlk [c1]
+  let (badGapC, badGapMs) := mkBlk [c0, c2]
+  let (badDupC, badDupMs) := mkBlk [c0, c0]
+  let st : LoadedEnv := default
+  -- Valid sequential cidx [0, 1] accepted across walked & assumed (host & circuit)
+  (convertMutsIndBlock default hFn st none blkAddr goodC goodMs).isSome &&
+  (convertMutsIndBlockCircuit default st none blkAddr goodC goodMs).isSome &&
+  (buildAssumedMutsIndCis default hFn st blkAddr goodC goodMs .empty).isSome &&
+  (buildAssumedMutsIndCisCircuit default st blkAddr goodC goodMs .empty).isSome &&
+  -- Mismatched cidx ([1], [0, 2], [0, 0]) rejected across all 4 paths
+  (convertMutsIndBlock default hFn st none blkAddr badStartC badStartMs).isNone &&
+  (convertMutsIndBlockCircuit default st none blkAddr badStartC badStartMs).isNone &&
+  (buildAssumedMutsIndCis default hFn st blkAddr badStartC badStartMs .empty).isNone &&
+  (buildAssumedMutsIndCisCircuit default st blkAddr badStartC badStartMs .empty).isNone &&
+  (convertMutsIndBlock default hFn st none blkAddr badGapC badGapMs).isNone &&
+  (convertMutsIndBlockCircuit default st none blkAddr badGapC badGapMs).isNone &&
+  (buildAssumedMutsIndCis default hFn st blkAddr badGapC badGapMs .empty).isNone &&
+  (buildAssumedMutsIndCisCircuit default st blkAddr badGapC badGapMs .empty).isNone &&
+  (convertMutsIndBlock default hFn st none blkAddr badDupC badDupMs).isNone &&
+  (convertMutsIndBlockCircuit default st none blkAddr badDupC badDupMs).isNone &&
+  (buildAssumedMutsIndCis default hFn st blkAddr badDupC badDupMs .empty).isNone &&
+  (buildAssumedMutsIndCisCircuit default st blkAddr badDupC badDupMs .empty).isNone
 
 end IxCCAiur.IxVM.ClaimVerify

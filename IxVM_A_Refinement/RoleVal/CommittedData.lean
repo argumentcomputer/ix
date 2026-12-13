@@ -22,8 +22,11 @@ def committedEvAddrs : List _root_.Address :=
   rawEvRows.map fun p => mkAddr p.1
 
 private theorem roleData_evidence_eq :
-    Ix.Kernel.Reader.RoleData.evidence = (rawEvRows.map fun p => hexRowOfChunks p.1 p.2).toArray :=
-  Eq.refl Ix.Kernel.Reader.RoleData.evidence
+    Ix.Kernel.Reader.RoleData.evidence = (rawEvRows.map fun p => hexRowOfChunks p.1 p.2).toArray := by
+  -- Build the reflexivity proof directly so only the kernel reduces the full evidence array.
+  run_tac
+    let evidence := Lean.mkConst ``Ix.Kernel.Reader.RoleData.evidence
+    (← Lean.Elab.Tactic.getMainGoal).assign (← Lean.Meta.mkEqRefl evidence)
 
 private theorem rawEvRows_all_spec : ∀ r ∈ rawEvRows, EvRowSpec r := by
   intro r hr

@@ -376,7 +376,7 @@ def reduceNat (r : (CoreFns md) m) (env : Env md) (depth : Nat) (e : Expr md) :
       match rawNatLit? (← r.whnf depth a) with
       | some n₁ =>
         match rawNatLit? (← r.whnf depth b) with
-        | some n₂ => pure (natOpResult c n₁ n₂)
+        | some n₂ => pure (natOpResultExec c n₁ n₂)
         | none => pure none
       | none => pure none
     else if natOpWfNames.contains c ∧ natLitSupported env then

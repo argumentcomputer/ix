@@ -507,10 +507,10 @@ private theorem reduceNat_shift (_henv : EnvWF env)
               | none => rfl
               | some n₂ =>
                 dsimp only
-                cases hres : natOpResult c n₁ n₂ with
+                cases hres : natOpResultExec c n₁ n₂ with
                 | none => rfl
                 | some r =>
-                  rcases natOpResult_shape hres with ⟨n', rfl⟩ | ⟨bn, rfl⟩ <;>
+                  rcases natOpResult_shape (natOpResultExec_sound hres) with ⟨n', rfl⟩ | ⟨bn, rfl⟩ <;>
                     rfl
           · refine ite_rel _ (fun _ => ?_) (fun _ => rfl)
             refine bind_rel _ _ (ih.whnf hpd hwgb.2) ?_

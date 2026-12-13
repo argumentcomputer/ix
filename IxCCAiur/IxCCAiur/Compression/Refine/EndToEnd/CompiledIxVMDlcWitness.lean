@@ -947,11 +947,15 @@ def PcdFibDlcRootFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
 
 /-- **Concrete `FibCert` Shape-17 DLC + `VSet.{u}` + `TopoShardOrdered` Depth-`d` Failure Event
 (`PcdFibDlcVSetFails`):**
-combines `CompiledIxVMVSetFullConsumerFails` (as `Or.inl`), sharded `TopoShardOrdered` gluing, and
-root- and leaf-linked `PcdFibDlcRootFails` (with `FibCert` `K1.fib` specialization folded directly
-inside the root-linked predicate — ZERO disconnected `∨ False` disjuncts). -/
+combines `CompiledIxVMVSetFullConsumerFails` (as `Or.inl`) and sharded `TopoShardOrdered` gluing.
+
+Note (`IX-5`): The former third disjunct (`PcdFibDlcRootFails`, quantifying existentially over
+`PcdAggrNonLeafCtx` / `verifyAggregateRoot = 1`) has been dropped to match `PcdDynamicLinkVSetFails`
+so this failure event carries no unextracted root-context disjunct; extraction from `ix_aggr`
+execution to `verifyAggregateRoot = 1` is deferred to Wave 4. Positional parameter `_vkDigest` is
+preserved for downstream signature compatibility. -/
 def PcdFibDlcVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    (vkDigest : _root_.Address)
+    (_vkDigest : _root_.Address)
     (kA kV : Key) (idxV : ℕ)
     (ch : Log ByteAns → ByteNode → List ByteNode)
     (n₀ : ByteNode) (d : ℕ) (l : Log ByteAns) : Prop :=
@@ -965,8 +969,7 @@ def PcdFibDlcVSetFails (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
         shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
         IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
         IxCC.AiurBackend.PartitionCoherence.TopoShardOrdered Ix.Kernel.VSet.{u} pBind b shards) ∧
-      ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs) ∨
-  PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l
+      ¬ ShardedPartitionGluedOutcome.{u} hΩ bindRef b shardSpecs)
 
 /-- Pointwise equivalence between folded `PcdFibDlcRootFails` and `PcdDynamicLinkRootFails`
 instantiated at `(fibDlcTraceRelation vkDigest, fibDlcAggrSemantics vkDigest, fibDlcBatchClaim)`. -/
@@ -1003,8 +1006,7 @@ theorem pcdFibDlcVSetFails_iff (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
       (fibDlcTraceRelation vkDigest) (fibDlcAggrSemantics vkDigest) fibDlcBatchClaim
       kA kV idxV ch n₀ d l := by
   unfold PcdFibDlcVSetFails PcdDynamicLinkVSetFails
-  exact or_congr Iff.rfl (or_congr Iff.rfl
-    (pcdFibDlcRootFails_iff_dynamicLinkRootFails hΩ vkDigest kA kV idxV ch n₀ d l))
+  exact Iff.rfl
 
 theorem pcdFibDlcVSetFails_eq (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (vkDigest : _root_.Address) (kA kV : Key) (idxV : ℕ) :
@@ -1079,8 +1081,8 @@ theorem not_pcdFibDlcRootFails_empty_claims (hΩ : Ix.Kernel.VSet.OmegaUniverses
 ZERO `ctxNL` Hypothesis):**
 on concrete `FibCert` (`fibDlcAggrSemantics vkDigest`), ANY forged bridged Shape-17 root
 claiming false `fib 5 = 6` (`fibDlcBridgedStmt vkDigest 5 6 bridge`) over a finite witness table
-satisfying `Blake3BindingOn tbl` with a forged kind-0 leaf in `tW` constructively triggers BOTH
-`PcdFibDlcRootFails` AND `PcdFibDlcVSetFails` (refuting `∨ False` directly on `fib 5 = 6`)! -/
+satisfying `Blake3BindingOn tbl` with a forged kind-0 leaf in `tW` constructively triggers
+`PcdFibDlcRootFails` (refuting `∨ False` directly on `fib 5 = 6`)! -/
 theorem pcdFibDlcRootFails_of_forged_fib_5_6 (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (vkDigest : _root_.Address) (bridge : Ix.DynamicLink.BridgeBinding)
     {kA kV : Key} {idxV : ℕ} {ch : Log ByteAns → ByteNode → List ByteNode}
@@ -1101,14 +1103,13 @@ theorem pcdFibDlcRootFails_of_forged_fib_5_6 (hΩ : Ix.Kernel.VSet.OmegaUniverse
           ¬ IxVMVSetFullLeafConclusion hΩ dd)
     (hStmt : (AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest outDig =
       .dynamicLinkStmt (fibDlcBridgedStmt vkDigest 5 6 bridge)) :
-    PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l ∧
-    PcdFibDlcVSetFails hΩ vkDigest kA kV idxV ch n₀ d l := by
+    PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l := by
   obtain ⟨w, ap, dig, hUse, hChild, hNoConc⟩ := hForgedLeaf
   have hNotHold : ¬ TreeLeafConclusionsHold hΩ allowedDig (AggregateSpec.TreeUsesChild tW) := by
     intro hHold
     obtain ⟨dd, hDig, hConc⟩ := hHold hUse hChild
     exact hNoConc dd hDig hConc
-  have hRootFail : PcdFibDlcRootFails hΩ vkDigest kA kV idxV ch n₀ d l :=
+  exact
     ⟨fibDlcBridgedStmt vkDigest 5 6 bridge, allowedDig, outDig, tbl, tW,
       PcdAggrNonLeafCtx.ofCanonicalForged hB rfl hNotHold,
       hRoot, hok, hcov, hadm, hLeaves, ⟨w, ap, dig, hUse, hChild⟩, hStmt,
@@ -1116,7 +1117,6 @@ theorem pcdFibDlcRootFails_of_forged_fib_5_6 (hΩ : Ix.Kernel.VSet.OmegaUniverse
         (by decide : (6 : FibG).val ≠ K1.fib (5 : FibG).val)
           (hGood.2.2.2.2.2.2.2.1 (5 : FibG) (6 : FibG)
             (fibDlcBridgedStmt_expectedMultiStarkClaim vkDigest 5 6 bridge))⟩
-  exact ⟨hRootFail, Or.inr (Or.inr hRootFail)⟩
 
 /-- **Anti-`∨ False` Non-Equivalence Control (`frontendPcdFibDlcVSetFails_not_equiv_fullFails`):**
 proves `FrontendPcdFibDlcVSetFails` is strictly stronger than `CompiledIxVMVSetFullConsumerFails`

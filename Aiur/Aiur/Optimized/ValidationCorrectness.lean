@@ -99,7 +99,7 @@ mutual
               obtain ⟨branch, member, enabled⟩ := choice_active choiceRun middleValid root active
               obtain ⟨_, _, _, _, ⟨ctor, args⟩, decoded⟩ := decoded branch member enabled
               exact ⟨.construct name ctor args, by simp [Layout.decode, Circuit.Compiler.enumParts_denote parts assignment, width, decoded]⟩
-  termination_by sizeOf layout
+  termination_by structural layout
 
   theorem validateList_sound {layouts : List Layout}
       (proper : ∀ layout ∈ layouts, layout.TuplePayloads)
@@ -136,7 +136,7 @@ mutual
           obtain ⟨head, headDecode⟩ := heads active
           obtain ⟨tail, tailDecode⟩ := tails (headExtension.active active)
           exact ⟨head :: tail, by simp [Layout.decodeList, ← List.map_take, ← List.map_drop, headDecode, tailDecode]⟩
-  termination_by sizeOf layouts
+  termination_by structural layouts
 
   theorem validateConstructors_sound {constructors : List (String × Layout)}
       (proper : ∀ pair ∈ constructors, (∃ layouts, pair.2 = .tuple layouts) ∧ pair.2.TuplePayloads)
@@ -161,8 +161,7 @@ mutual
             exact ⟨.refl _, fun _ _ _ _ valid => ⟨valid, by simp⟩⟩
         | cons => simp [validateConstructors] at compiled
     | cons pair constructors =>
-        rcases hpair : pair with ⟨name, layout⟩
-        rw [hpair] at compiled tags proper safe
+        rcases pair with ⟨name, layout⟩
         cases branches with
         | nil => simp [validateConstructors] at compiled
         | cons branch branches =>
@@ -212,10 +211,7 @@ mutual
                 omega
               exact ⟨actual, by omega, by simp only [List.length_cons]; omega, tagEqual,
                 value, by simp [Layout.decodeConstructor, different, decoded]⟩
-  termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  termination_by structural constructors
 end
 
 /-- An active validated interface decodes to a canonical typed source value. -/

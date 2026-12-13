@@ -239,9 +239,9 @@ one bounded queue shared by all lanes; prepared records go to the next free
 lane, joins first. Lanes refill as individual jobs finish, without a wave
 barrier.
 
-The host budget is `MemTotal` less 20%, or `--max-ram` (the whole
+The host budget is 80% of `min(MemTotal, static cgroup limit)`, or `--max-ram` (the whole
 process's budget in GiB, across all lanes) when given; the prover reads
-neither free memory nor cgroup limits (`prover-resource-defaults.md` §3.1).
+the static cgroup limit (`prover-resource-defaults.md` §3.1).
 From it the controller reserves:
 
 - one fixed prover workspace per lane, sized from the committed-cell limit
@@ -249,7 +249,7 @@ From it the controller reserves:
   (`AIUR_HOST_WORKSPACE_BYTES` overrides it);
 - the resident artifacts and backends, as measured once they are loaded.
 
-The 20% taken from `MemTotal` is the only margin.
+The 20% taken from the effective limit is the only margin.
 
 The rest is a shared `record-pool` for execution records. Records charge
 arena, ROM, index, fixed-table and frame growth, and advice, to their

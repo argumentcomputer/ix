@@ -29,7 +29,7 @@ profile, together with constructive negative controls rejecting `Fp^2`,
   concrete 128-bit PQ because BLAKE3's 256-bit internal `cv` caps concrete BHT
   collision resistance at `85.3b` on every `> 64`-byte input.
 
-### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `927cad7`)
+### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `d2ea2677`)
 Imports `CertiFriProofs.Audit128` and `CertiFriProofs.Exec.SoundnessTensorSponge` directly
 and locks:
 - RFC 7693 `BLAKE2b-512` kernel-checked KATs, `Blake2b512Domain` / `Blake3Domain` injectivity,
@@ -558,7 +558,7 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness
 
-/-! ## 5. Direct Upstream `CertiFRI` (`927cad7`) Unconditional 128-Bit Theorem & Axiom Locks -/
+/-! ## 5. Direct Upstream `CertiFRI` (`d2ea2677`) Unconditional 128-Bit Theorem & Axiom Locks -/
 
 /-- info: CertiFri.P3.Exec.curveListCA_fp3 : CertiFri.CurveListCA CertiFri.P3.Fp3Model CertiFri.CurveListCAProof.curveListThreshold -/
 #guard_msgs (whitespace := lax) in
@@ -935,7 +935,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.keyOk_cases
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages
 
@@ -943,7 +943,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytes_pinnedOf
 
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes_of_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytes_of_pinned' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.verifyBatchBytes_of_pinned
 
@@ -951,7 +951,7 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.decodeKey_rawKeyFlagWord
 
-/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget
 
@@ -967,6 +967,6 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.rowRounds_aiurBoundsOf
 
-/-- info: 'Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true

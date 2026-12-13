@@ -13,18 +13,19 @@ Verification and proving have dramatically different hardware footprints. Verify
 
 ## 2. Verifier Footprint (CPU-Only)
 
-- **`ixck check`:** Pure CPU execution. Small modules check in milliseconds; `Init`/`Std` check in seconds; full `Mathlib` checks comfortably within ~16 GiB RAM.
+- **`ixck check`** runs on the CPU. Full Mathlib includes unsafe inductives from the pinned Aesop and Batteries dependencies, which IxCK declines. Use [IxVM](kernel.md#claimable-records) for the claimable subset. For a local measurement run `ixck check input.ixe --workers 8 --json timings.json` and report the CPU, worker count, revision and artifact. Whole-run `check-time` spans command entry to verdict, including input authentication. `peak-rss` is process peak resident memory in bytes when available. No full-Mathlib acceptance or memory estimate follows from a partial check.
+- One [Init + Std measurement](../Benchmarks/Kernel/ixck-initstd.json) on a shared Xeon 6975P-C host with `--workers 8` took 195.314 s from checker command entry to verdict (196.39 s process wall time, 4,809,076 KiB peak RSS). Whole admission accepted 100,402 records, including 922 tier constants checked for typing only. Six tier axioms triggered exit 9. The separate reporting pass checked or read 97,054 records for 117,694 named subjects.
 - **`ix verify` (Endpoint 1 `IXSTARK6` v3):** Pure CPU execution, verifying compact outer STARK proofs in well under a second (`< 150 ms` typical for Endpoint 1 Lean/Rust verification) with minimal RAM.
 - **`ix margin verify`:** Verifies 257-byte canonical Merkle inclusion proofs (up to 8 BLAKE3-256 compressions) in microseconds and negligible memory.
 
 ## 3. Prover Memory and Sharding Controls
 
-`ix shard` and `ix prove --aggregate` share a host-memory budget model (see [prover-resource-defaults.md](prover-resource-defaults.md) and [aiur-gpu-proving.md](aiur-gpu-proving.md)). By default the prover plans against `MemTotal` minus 20% and does **not** inspect cgroup limits; when running inside a container or systemd memory cap (`MemoryMax`), pass the same `--max-ram <GiB>` to both `ix shard` and `ix prove`.
+`ix shard` and `ix prove --aggregate` share a host-memory budget model (see [prover-resource-defaults.md](prover-resource-defaults.md) and [aiur-gpu-proving.md](aiur-gpu-proving.md)). The default budget is 80% of the smaller of physical memory and the static cgroup ceiling, when present. An explicit `--max-ram` sets the budget for the whole process.
 
 | Setting | Default | Purpose |
 |---|---|---|
 | `AIUR_TRACE_SHARD_MAX_CELLS` | `1500000000` (`1.5e9`) in Rust planner (`planning.rs:23`, `lanes.rs:1495`) | Committed cells per CUDA trace shard at `log_blowup = 2`. `1.5e9` provides conservative 96 GiB VRAM headroom; `2000000000` (`2.0e9`) is a validated opt-in on 96 GiB Blackwell GPUs (~84.4 GiB peak / 11.2 GiB headroom); use `600000000`–`750000000` on 48 GiB GPUs. |
-| `--max-ram <GiB>` | `0.8 × MemTotal` | Whole-process host memory budget shared across execution records and per-lane workspaces. Pass the same value to `ix shard` and `ix prove`. |
+| `--max-ram <GiB>` | `0.8 × min(MemTotal, cgroup limit)` | Whole-process host memory budget shared across execution records and per-lane workspaces. Pass the same value to `ix shard` and `ix prove`. |
 | `--lanes <N>` | Visible GPU count | Number of resident prover lanes (one per GPU by default). |
 | `--jobs <N>` | — | Run CPU prover lanes (hosts without GPUs or CPU-only proving). |
 | `--exec-jobs <N>` | `min(max(cores / lanes, 1), 3)` (`EXECUTIONS_PER_GPU = 3`) | Cap host execution threads per GPU lane; explicit `--exec-jobs N` overrides the default cap. |

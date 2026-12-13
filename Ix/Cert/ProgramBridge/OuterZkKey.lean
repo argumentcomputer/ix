@@ -165,24 +165,6 @@ def outerZkKeyOfCertOf {source : Generic.Source Fp} {entry : String}
     outerZkKeyOfPlan fri bc (callableIndexOf bc) cert.plan
   else .error s!"{entry} is not callable {entryIdx}"
 
-/-- **The preimage of the `shrinker_vk_digest` of a hiding outer key** in the pinned
-configuration: `outerShrinkerVkPreimage` with mode `--stark-128-zk` (tag `2`) and the key's
-randomizer width and least log trace height. -/
-def outerZkShrinkerVkPreimage (k : ZkKey) (entryIdx : Nat) : List UInt8 :=
-  let p := k.key.params
-  encU16 3 ++ encU8 2 ++ encU16 6 ++ encU16 3 ++ encU8 1 ++ encU8 1 ++ encU8 1 ++ encU8 2 ++
-    encU8 0 ++
-    ([p.logBlowup, p.capHeight, p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits,
-      p.queryPowBits, k.randomizerWidth, k.minLogDegree].flatMap encU16) ++
-    encU64 1 ++ encU64 entryIdx ++ encU8 0 ++ encDigest k.key.vkDigest ++
-    (match k.key.preprocessedCommit with
-      | none => encU8 0
-      | some roots => encU8 1 ++ encU16 roots.size ++ roots.toList.flatMap encDigest)
-
-/-- **The `shrinker_vk_digest` of a hiding outer key** in the pinned configuration. -/
-def outerZkShrinkerVkDigest (k : ZkKey) (entryIdx : Nat) : Digest :=
-  Blake3.deriveKey shrinkerVkContext ⟨(outerZkShrinkerVkPreimage k entryIdx).toArray⟩
-
 /-- The certificate, the execution export and the hiding outer key of a program. -/
 def ProgramSpec.buildOuterZk (s : ProgramSpec) (fri : FriParams) :
     Except String ((Σ id : String → Except String Nat, CompiledCertOf s.source s.entry id) ×

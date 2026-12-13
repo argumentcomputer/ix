@@ -145,13 +145,21 @@ fn load_program_with_env_values(
   let (raw_bytes, digest) = aiur::artifact::read(path)?;
   let package = aiur::artifact::Package::decode(&raw_bytes)?;
   let (program, trace) = package.traced()?;
-  let program = system::Program::new(program, trace, digest)?;
+  let enforce =
+    std::env::var_os("IX_AIUR_CIRCUIT_VERDICT").is_some_and(|v| v == "1");
+  let program =
+    system::Program::new_with_checks(program, trace, digest, enforce)?;
   let guess_channels =
     aiur::library::ixcc::collect_guess_channels(program.checked())?;
   let is_ixvm = ixvm::resolve_entry(program.checked()).is_ok()
     || !guess_channels.is_empty();
   let mut program = program;
   if is_ixvm {
+    if let Some(count) = program.deferred_checks() {
+      eprintln!(
+        "circuit verdict: {count} deferred assertions enforced in execution"
+      );
+    }
     match (pin_env, pin_digest_env) {
       (None, Some(_)) => {
         return Err("IX_AIUR_PIN_DIGEST requires IX_AIUR_PIN".into());
@@ -297,10 +305,7 @@ mod tests {
   use multi_stark::p3_field::PrimeField64;
   use serde_json::json;
 
-  fn write_synthetic_certified_ixvm_and_pin(
-    dir: &std::path::Path,
-    row_cap: u64,
-  ) -> (std::path::PathBuf, std::path::PathBuf, String) {
+  fn synthetic_ixvm() -> (RawProgram, TraceArtifact) {
     let pair = Type::Tuple { items: vec![Type::Field; 2] };
     let words8 = Type::Tuple { items: vec![Type::Field; 8] };
     let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
@@ -398,6 +403,48 @@ mod tests {
       groups: vec![],
       vectorized: vec![],
     };
+    (raw_prog, trace)
+  }
+
+  #[test]
+  fn circuit_verdict_enforces_deferred_checks_on_the_execution_copy() {
+    use multi_stark::p3_field::PrimeCharacteristicRing;
+    let (mut raw, trace) = synthetic_ixvm();
+    let f = &mut raw.functions[0];
+    f.registers = 8;
+    f.code = vec![
+      Instruction::AssertEq {
+        left: vec![0],
+        right: vec![1],
+        message: Some("deferred equality".into()),
+        runtime_check: false,
+      },
+      Instruction::Ret { value: vec![] },
+    ];
+    let digest = Digest::of(
+      &Package { program: raw.clone(), trace: Some(trace.clone()) }.encode(),
+    );
+    let normal =
+      system::Program::new(raw.clone(), trace.clone(), digest).unwrap();
+    let checked =
+      system::Program::new_with_checks(raw, trace, digest, true).unwrap();
+    assert_eq!(normal.identity(), checked.identity());
+    assert_eq!(normal.deferred_checks(), None);
+    assert_eq!(checked.deferred_checks(), Some(1));
+    assert_eq!(checked.executor_name(), "interpreter");
+    let mut args = vec![Val::ZERO; 8];
+    checked.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();
+    args[1] = Val::ONE;
+    normal.checked().execute(ixvm::IXVM_ENTRY, args.clone()).unwrap();
+    let err = checked.checked().execute(ixvm::IXVM_ENTRY, args).err().unwrap();
+    assert!(err.to_string().contains("deferred equality"), "{err}");
+  }
+
+  fn write_synthetic_certified_ixvm_and_pin(
+    dir: &std::path::Path,
+    row_cap: u64,
+  ) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    let (raw_prog, trace) = synthetic_ixvm();
     let program_only =
       Package { program: raw_prog.clone(), trace: None }.encode();
     let program_digest = Digest::of(&program_only);

@@ -1,12 +1,13 @@
 import Ix.Aggr.Verification
 import Ix.Cert.Aggr.IxVMAConditionalShardBridge
+import Ix.Shard.Manifest
 import CertiFriProofs.Theory.Oracle.BadEvent
 import CertiFriProofs.P3.DigestCard
 
 /-! # Deterministic DAG Acyclicity, BLAKE3 Log Acyclicity & Shard Topological Ordering (`Ix.Cert.Aggr.HashAcyclicity`)
 
-Discharges the well-foundedness (`WellFounded Dep`) and DAG-ordering (`ClosedShardPartition.dagClosed`)
-assumptions of sharded aggregation:
+Reduces aggregate well-foundedness to local hypotheses and relates shard ordering to
+`ClosedShardPartition.dagClosed`.
 
 1. **Deterministic DAG acyclicity (`aggrDerivation19_wellFounded_of_leafAcyclic`,
    `aggrDerivation19_checkEnv_sound_deterministic`):**
@@ -14,9 +15,10 @@ assumptions of sharded aggregation:
    unidirectional left-to-right assumption discharge (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`, and closed
    cross-binding assumptions `AL = AR = Aout = ∅`), structural induction on `AggrDerivation19`
    proves that every derived `.checkEnv` node satisfies well-foundedness of `Dep` on its proved
-   subjects assuming ONLY leaf-local acyclicity — with ZERO global `WellFounded sem.Dep` hypothesis
-   and ZERO `hDepEq` oracle-log coupling assumption. Consequently,
-   `prob_aggrDerivation19_checkEnv_unsound_le` establishes unsoundness probability `0`.
+   subjects under leaf-local well-foundedness for individual and batch claims
+   (`hLeafWf`, `hBatchWf`). The semantic conclusion also needs the kernel induction step
+   (`hStep`). Under those hypotheses the bound of zero in
+   `prob_aggrDerivation19_checkEnv_unsound_le` is a deterministic consequence.
 2. **Deterministic log acyclicity & ROM 256-bit security bound (`wellFounded_logDep_of_not_hasBad`,
    `prob_not_wellFounded_logDep_digest_le`):**
    Over any hash-oracle query log `l`, if no fresh query outputs a digest already referenced by
@@ -615,8 +617,90 @@ theorem closedShardPartition_of_acyclic_shards
 #guard_msgs (whitespace := lax) in
 #print axioms prob_aggrDerivation19_checkEnv_unsound_le
 
+/-- **DAG-closed shard partition from a certified executable shard rank (`IX-18`):**
+Whenever the executable rank certificate `Ix.Shard.isValidShardRank deps rank = true`
+holds and every shard-level assumption dependency (`ShardPairDep`) between entries in
+`pairs` is recorded in `Ix.Shard.ShardDepRel deps`, `pairs` admits a permutation
+satisfying `ClosedShardPartition` (including `dagClosed`). -/
+theorem closedShardPartition_of_validShardRank
+    {a : Address} {assumed : Bool} {V : View}
+    {deps : Array (Array Nat)} {rank : Array Nat}
+    (hRank : Ix.Shard.isValidShardRank deps rank = true)
+    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
+    (idxOf : (IxVM.Refinement.Digest × ShardClaimEntry) → Nat)
+    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
+    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
+    (hEdge : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, ShardPairDep p₁.2 p₂.2 →
+      Ix.Shard.ShardDepRel deps (idxOf p₁) (idxOf p₂)) :
+    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
+      perm.Perm pairs ∧
+      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) := by
+  refine closedShardPartition_of_acyclic_shards pairs hValid hCovered fun p _ hpath => ?_
+  have hShardPath : ∀ {u v},
+      Aggr.DepPath (fun p₁ p₂ => p₁ ∈ pairs ∧ p₂ ∈ pairs ∧ ShardPairDep p₁.2 p₂.2) u v →
+      Ix.Shard.ShardDepPath deps (idxOf u) (idxOf v) := by
+    intro u v hp
+    induction hp with
+    | single h1 => exact .single (hEdge _ h1.1 _ h1.2.1 h1.2.2)
+    | step h1 _ ih => exact .step (hEdge _ h1.1 _ h1.2.1 h1.2.2) ih
+  exact Ix.Shard.shardDepRel_acyclic_of_validRank hRank (idxOf p) (hShardPath hpath)
+
+/-- **DAG-closed shard partition from Kahn topological sort (`IX-18`):**
+Acceptance by `Ix.Shard.findShardTopoOrder` implies a `ClosedShardPartition` permutation
+satisfying `dagClosed`. -/
+theorem closedShardPartition_of_findShardTopoOrder
+    {a : Address} {assumed : Bool} {V : View}
+    {deps : Array (Array Nat)} {order : Array Nat}
+    (hTopo : Ix.Shard.findShardTopoOrder deps = some order)
+    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
+    (idxOf : (IxVM.Refinement.Digest × ShardClaimEntry) → Nat)
+    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
+    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
+    (hEdge : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, ShardPairDep p₁.2 p₂.2 →
+      Ix.Shard.ShardDepRel deps (idxOf p₁) (idxOf p₂)) :
+    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
+      perm.Perm pairs ∧
+      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) :=
+  closedShardPartition_of_validShardRank
+    (Ix.Shard.isValidShardTopoOrder_validRank (Ix.Shard.findShardTopoOrder_valid hTopo))
+    pairs idxOf hValid hCovered hEdge
+
+/-- **DAG-closed shard partition from the executable partition gate (`IX-18`):**
+Acceptance by `Ix.Shard.shardPartitionDagOk` implies a `ClosedShardPartition` permutation
+satisfying `dagClosed`. -/
+theorem closedShardPartition_of_shardPartitionDagOk
+    {a : Address} {assumed : Bool} {V : View}
+    {numShards : Nat} {owned : Array (Array Address)}
+    {edges : Std.HashMap Address (Array Address)}
+    (hDag : Ix.Shard.shardPartitionDagOk numShards owned edges = true)
+    (pairs : List (IxVM.Refinement.Digest × ShardClaimEntry))
+    (idxOf : (IxVM.Refinement.Digest × ShardClaimEntry) → Nat)
+    (hValid : ∀ p ∈ pairs, ShardEntryValid p.1 a assumed V p.2)
+    (hCovered : ∀ p ∈ pairs, ∀ x ∈ p.2.asms, ∃ q ∈ pairs, x ∈ q.2.seeds)
+    (hEdge : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, ShardPairDep p₁.2 p₂.2 →
+      Ix.Shard.ShardDepRel (Ix.Shard.shardDepsOf numShards owned edges) (idxOf p₁) (idxOf p₂)) :
+    ∃ perm : List (IxVM.Refinement.Digest × ShardClaimEntry),
+      perm.Perm pairs ∧
+      ClosedShardPartition (perm.map Prod.fst) a assumed V (perm.map Prod.snd) := by
+  unfold Ix.Shard.shardPartitionDagOk at hDag
+  cases hf : Ix.Shard.findShardTopoOrder (Ix.Shard.shardDepsOf numShards owned edges) with
+  | none => rw [hf] at hDag; cases hDag
+  | some order => exact closedShardPartition_of_findShardTopoOrder hf pairs idxOf hValid hCovered hEdge
+
 /-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_acyclic_shards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms closedShardPartition_of_acyclic_shards
+
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_validShardRank' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms closedShardPartition_of_validShardRank
+
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_findShardTopoOrder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms closedShardPartition_of_findShardTopoOrder
+
+/-- info: 'Ix.Cert.Aggr.HashAcyclicity.closedShardPartition_of_shardPartitionDagOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms closedShardPartition_of_shardPartitionDagOk
 
 end Ix.Cert.Aggr.HashAcyclicity
