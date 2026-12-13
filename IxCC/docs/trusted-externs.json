@@ -138,7 +138,7 @@
         "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories, these files included, under the same package name and toolchain for every IxCC build, and the shared program and proof build (ixcc-proofs) compiles them with IxCCCorrect; this audit refuses an import of a proof-only module from production, and check-build-graph keeps the kernel's model and the target statements out of the production library and the shared programs"
       ],
       "proof_effect": "No IxCC theorem is weakened. The target statements' theorems that use these files keep their exact axiom fences (IxCCCorrect/Fence.lean) on the standard three axioms, so an axiom, sorry or native-evaluation axiom anywhere in the files they reach would change a fence and fail the grounding build. Production's import closure is unchanged (ix-kernel's recorded closure): check-build-graph refuses an import of the target statements from production or from a program of the shared build, and this audit refuses an import of an imported_modules module from any library but the importers.",
-      "closure_blake3": "ecdb3869750e9bfb06786a2332b0c7e56cc1b102e72f756947e2e31859f9815b",
+      "closure_blake3": "028ff6e01a488d0dd3ace9d5c341b1f5d02f46b4a433fa6030e4d47a546b0f27",
       "imported_modules": [
         "IxCK.Kernel.Admission.TierTheorems",
         "IxCK.Kernel.Ixon.Values",
@@ -3691,7 +3691,7 @@
         "IxCK/Kernel/Inductives/StructParts.lean": "a0809bc6facebfbb9c4cba1f9badf006f869e6cdbf4d5ebbe9970f93450fcf43",
         "IxCK/Kernel/Cached/ExprOpsC.lean": "529884fdd399d090edcf8d24c084e5fbf1847e1e583e5f9d60d9e29f39ffb98c",
         "IxCK/Kernel/Inductives/StructInstall.lean": "643edac04d62d0490540ccd22147331ab0703dd113cdc6f6ce7f2cc2c4905de9",
-        "IxCK/Kernel/Key.lean": "25119368cc281f720ca3ceac389c61fb532ad1a083a89bb4a71a2849eeba9cf8",
+        "IxCK/Kernel/Key.lean": "729225765b90745f60b2603f1769757c32654060c6b0c186f04b5fa917218257",
         "IxCK/Kernel/Ixon/Prelude.lean": "d30630647952dafc0b8ed798fc3e29f833d46999e03ed9afea8774d94f654531",
         "IxCK/Kernel/Frontend/NatOpGround.lean": "745782f3185b5ae7daa1b03de1917d1c3d4fecb074d594b9059dfbd365ee3fba",
         "IxCK/Kernel/FEnv.lean": "b7e881e480c514f4e3d469d021e2dbbfa133851026009931a896767925170326",

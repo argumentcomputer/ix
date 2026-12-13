@@ -983,11 +983,10 @@ a sibling occurrence, as Lean's caches do. `kernel-meta-names` is the oracle
 against Lean (`ppExpr`, `Kernel.whnf`, the kernel's exceptions).
 
 `Mode.Id md` is what identifies an input constant (an `Address` in `.anon`
-and `.meta`, a `Name` in `.source`), `Mode.D md α` the display data (`Unit`
-outside `.meta`), and `Mode.Certified` holds of the modes the theorems are
-stated at (`.anon`, `.source`; `model_exists` takes it). The checker and its
-proofs are generic in the mode. Source mode installs an `Env .source`; the
-Ixon entry installs an `Env .anon`.
+and `.meta`, a `Name` in `.source`), and `Mode.D md α` is the display data (`Unit`
+outside `.meta`, never read by the checker). The checker and its proofs
+(including `model_exists`) are generic in the mode. Source mode installs an
+`Env .source`; the Ixon entry installs an `Env .anon`.
 
 **Keys** (`IxCK/Kernel/Key.lean`, `IxCK/Kernel/Ixon/Reader.lean`). The kernel's
 environment is keyed by `Ix.Kernel.Key md`, an inductive with a cached hash:

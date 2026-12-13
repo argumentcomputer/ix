@@ -1199,7 +1199,7 @@ constructor:
 #guard_msgs (whitespace := lax) in
 #check @Ix.Kernel.Reader.Ctx.memberKey_of_unbound
 
-/-- info: @Ix.Kernel.model_exists : ∀ {md : Ix.Kernel.Mode} [md.Certified] (V : Type u_1) [inst : Ix.Kernel.SetTheory V]
+/-- info: @Ix.Kernel.model_exists : ∀ {md : Ix.Kernel.Mode} (V : Type u_1) [inst : Ix.Kernel.SetTheory V]
   (ev : Ix.Kernel.Evidences md) (ds : Array (Ix.Kernel.Declaration md)) (env : Ix.Kernel.Env md),
   Ix.Kernel.Cached.checkDecls Ix.Kernel.CheckMode.verified ev ds = Except.ok env → Nonempty (Ix.Kernel.Model V env) -/
 #guard_msgs (whitespace := lax) in
@@ -1322,7 +1322,7 @@ without user axioms. -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Kernel.Admission.checkBytesTieredUsingUnder_strict_of_nil
 
-/-- info: @Ix.Kernel.model_exists_of_no_user_axioms : ∀ {md : Ix.Kernel.Mode} [md.Certified] (V : Type u_1)
+/-- info: @Ix.Kernel.model_exists_of_no_user_axioms : ∀ {md : Ix.Kernel.Mode} (V : Type u_1)
   [inst : Ix.Kernel.SetTheory V] (ev : Ix.Kernel.Evidences md) (ds : Array (Ix.Kernel.Declaration md))
   (env : Ix.Kernel.Env md),
   Ix.Kernel.Cached.checkDeclsWithUserAxioms Ix.Kernel.CheckMode.verified ev ds = Except.ok env →
