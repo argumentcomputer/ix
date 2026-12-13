@@ -493,7 +493,7 @@ unless `--dev-keys`).
     certified soundness, and `verifyElabIxonLitePure` composes into 123-bit
     `Frontend → IxonLite → Compiled IxVM → VSet.{u}` and 4-stage outer STARK E2E theorems.
   - *398-root `CompiledIxVMClosureManifest` (`Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt`,
-    `59,569` lines / `59,566` constants, SHA-256 `b451a29b...`, `[propext, Classical.choice, Quot.sound]` only):*
+    `59,792` lines / `59,789` constants, SHA-256 `55bc3105...`, `[propext, Classical.choice, Quot.sound]` only):*
     - **Leaf & Aggregation (`CompiledIxVM128`, `CompiledIxVMAggrE2E`):** 124b single-run / 123b
       two-run `VSet.{u}` `no-False` and 123b arbitrary-depth aggregation PCD (both dynamic-VK
       `handwritten_aggr` and `fixed_ixvm_aggr`) across `sharded_topoOrdered`, Shape-16 `Catalog`,
@@ -516,7 +516,7 @@ unless `--dev-keys`).
       `FrontendMultiHopE2E` across all 4 production root shapes up to `MAX_AIUR_HOPS = 8`
       (`122–123`b transparent, `123`b sum / `121`b max `--stark-zk`), plus `RootUse`
       coverage in `IxCC/IxCCTranslate/Tools/box/RootUse.lean.in` (over the `398`-root
-      `CompiledIxVMClosureManifest`, `59,566` constants, SHA-256 `b451a29b...`).
+      `CompiledIxVMClosureManifest`, `59,789` constants, SHA-256 `55bc3105...`).
     - **Post-Quantum Standard-QRO (`CompiledIxVMQrom`, `CompiledIxVMOuterQrom`,
       `CompiledIxVMFullQrom`):** `40` multi-circuit single-shared-QRO headlines in
       `CompiledIxVMOuterQrom` plus full-stack 4-circuit `Frontend + IxVM + Aggr + EP1`,

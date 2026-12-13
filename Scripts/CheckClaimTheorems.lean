@@ -10,6 +10,7 @@ import Ix.Cert.CompileCorrectProof
 import Ix.Cert.Security.GuardedField
 import Ix.Cert.Security.GuardedCounts
 import Ix.Cert.Security.GuardedArity
+import Ix.Cert.Security.GuardedPerChannel
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import IxCCCorrect.Ep1Bridge.Shipped
 

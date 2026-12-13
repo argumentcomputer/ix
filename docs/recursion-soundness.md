@@ -288,6 +288,42 @@ responses for represented field draws with empty output. Establishing
 coverage for deployed executions remains open. The estimate applies to
 local extraction and leaves the recursive knowledge problem open.
 
+**19-shape fixed traversal, child bridge and adaptive bounds.**
+[`FixedChildBridge`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedChildBridge.lean)
+upgrades `verifyBatchBytesPinnedWeak` to `verifyBatchBytesPinned` under either
+`batchQuotientDomainOk` or `batchLogDegLeB 23` for both aggregation and IxVM keys,
+connects `FixedParent.Child` to `RecursiveChildGates` / `LeafChildGates` with an
+explicit two-element BLAKE3 key-collision alternative, and proves the ROM obstruction
+`not_accepts_of_oracle_root_mismatch` isolating why concrete in-circuit child
+acceptance cannot deterministically supply `Accepts (twoKeyVerifier ...) l c` when
+the oracle log fixes a different preprocessed commitment for `TA`.
+[`FixedTraversal`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversal.lean)
+defines `StaticPolicy` (with executable `checkStaticPolicy`), the well-founded
+depth-indexed 19-shape traversal (`RangeClosed`, `TreeClosed`), bottom-up range
+composition (`extract_range`, `rangeRoot_collapse`), and `extract_tree` covering
+shapes `0–18` (including Shapes `10–12` range trees and Shape `17` dynamic links).
+[`FixedDynamicBridge`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedDynamicBridge.lean)
+isolates Shape-17 external verifier calls and bridge upgrades (`externalLink_does_not_establish_statement`)
+and pair-context agreement (`pairContextBase_does_not_determine_body`), while
+[`FixedTraversalControls`](../IxCCAiur/IxCCAiur/Compression/Refine/Aggr/FixedTraversalControls.lean)
+refutes bare range shapes, non-range nodes inside range subtrees, non-adjacent or
+inverted ranges, swapped child slots, claim-width mismatches, missing children,
+and depth exhaustion.
+[`CompiledIxVMFixedAggrE2E`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMFixedAggrE2E.lean)
+and [`StreamDriverFixedE2E`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/StreamDriverFixedE2E.lean)
+connect `FixedVerifiedNode.extract` and `FixedTraversal.extract_tree` to compiled
+IxVM `VSet.{u}` leaves (including `checkLinked`-driven routes with zero
+`CertifiedBindings23Cert` / `hBound` assumptions) and bound adaptive multi-node
+covered sampling failures (`Q² / 2^257`) and covered BLAKE3 collisions
+(`Q(Q - 1) / 2^257`) without independence assumptions.
+[`CompiledIxVMRecursiveBounds`](../IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMRecursiveBounds.lean)
+adds quantitative 1-hop (`63.5b` concrete / `61.0b` full-cap) and 8-hop (`62.5b`
+concrete / `60.0b` full-cap) single-outer QROM bounds via `Machine.minimum_cover`,
+the exact `m = 1` vs `m ≥ 2` dichotomy, and explicit counterexamples
+(`classical_blake3_mirror_not_sufficient_for_childKnowledge`,
+`conflict_m_bucket_tight_barrier`) isolating the remaining byte-level QROM and
+quantum child-knowledge boundaries.
+
 To evaluate the [child-key check](../Scripts/CheckIxvmChildKeys.lean) on Linux,
 build `formal-keys`, `Ix.Cert.Aggr.FixedIxvmKey`, the compiled closure manifest
 and the two proof modules below. With the two compiled

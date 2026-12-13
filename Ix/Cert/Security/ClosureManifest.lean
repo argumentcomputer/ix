@@ -4,6 +4,7 @@ import Ix.Cert.Security.SecurityAudit
 import Ix.Cert.Security.GuardedField
 import Ix.Cert.Security.GuardedCounts
 import Ix.Cert.Security.GuardedArity
+import Ix.Cert.Security.GuardedPerChannel
 
 /-! # Definitional Closure Manifest of the Ix Release `0.5` Security Audit Stack
 
@@ -33,6 +34,7 @@ update `pinnedDigest` below with the reported SHA-256 digest, and commit both.
   Ix.Cert.Security.GuardedCounts
   Ix.Cert.Security.LookupWidths
   Ix.Cert.Security.GuardedArity
+  Ix.Cert.Security.GuardedPerChannel
 
 namespace Ix.Cert.Security.ClosureManifest
 
@@ -50,6 +52,25 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Security.aboveCut_tableBalance,
   ``Ix.Cert.Security.guardedArity_soundness_133,
   ``Ix.Cert.Security.publicWidthsOk_of_accepts,
+  ``Ix.Cert.Security.getD_trimZeros,
+  ``Ix.Cert.Security.tag0_trimZeros,
+  ``Ix.Cert.Security.tag01_trimZeros,
+  ``Ix.Cert.Security.prefixTag_trimZeros,
+  ``Ix.Cert.Security.prefixTag_eq_take_of_le,
+  ``Ix.Cert.Security.filterTag_tableBalance_trimZeros,
+  ``Ix.Cert.Security.tableBalance_id_of_tagLength,
+  ``Ix.Cert.Security.rawCounts_of_tagLength,
+  ``Ix.Cert.Security.tableBalance_id_of_tagArity,
+  ``Ix.Cert.Security.rawCounts_of_tagArity,
+  ``Ix.Cert.Security.prefixArity_tableBalance,
+  ``Ix.Cert.Security.prefixArity_rawCounts,
+  ``Ix.Cert.Security.guardedPerChannel_of_trimmed,
+  ``Ix.Cert.Security.guardedPerChannel_implies_guardedArity,
+  ``Ix.Cert.Security.guardedPerChannel_soundness_133,
+  ``Ix.Cert.Security.publicPrefixArityOk_of_accepts,
+  ``Ix.Cert.Security.posControl_prefixArity2_beats_systemArityOk,
+  ``Ix.Cert.Security.negControl_mixedWidth_sameTag_collision,
+  ``Ix.Cert.Security.negControl_prefixChansOk2_dynamicLookup_collision,
   ``Ix.Cert.Security.release05_inner_default_ok,
   ``Ix.Cert.Security.release05_ep1_balanced_ok,
   ``Ix.Cert.Security.negControl_release05_rejects_unpinned,
@@ -146,7 +167,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "b00e75bacea6a94ef8c0f91b896c9f77dbcf57412aa510619c5add5151620f74"
+def pinnedDigest : String := "47197fbcd1227f0f0e39e8bfe48fb526220586158b09961c9e25bb1120052d9b"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

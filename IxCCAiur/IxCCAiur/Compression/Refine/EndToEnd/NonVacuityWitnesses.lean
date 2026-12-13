@@ -1,4 +1,11 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
+import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
+import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMGuarded
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
@@ -1170,6 +1177,49 @@ theorem nonempty_fixed_range_controls :
 /-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms nonempty_fixed_range_controls
+
+/-- Controls for the 19-shape fixed traversal, child bridge, dynamic link
+isolation, adaptive bounds, `checkLinked`-driven E2E routes, and QROM
+single-outer barriers. -/
+theorem nonempty_wave4_fixed_traversal_and_stream_controls :
+    Nonempty (
+      (∀ (s : Source _root_.MultiStark.F) (kb vkA : ByteArray)
+         (tbl : _root_.MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA : Nat)
+         (read : Refine.Aggr.FixedTraversal.StepMap s kb tbl idxA)
+         (blob : List UInt8) (n : Ix.Cert.Aggr.Recursion.ByteNode)
+         (od : StarkWire.Digest32Words),
+        ¬ Refine.Aggr.FixedTraversal.TreeClosed (kb := kb) read vkA blob 0 n od) ∧
+      (∀ (j : Refine.Range.JoinNode) (l r : StarkWire.ByteList),
+        Refine.Range.rangeHi (AggregatePure.aggrParseRange j.leftBytes) ≠
+          Refine.Range.rangeLo (AggregatePure.aggrParseRange j.rightBytes) →
+        ¬ Refine.Range.JoinOk j l r) ∧
+      (∃ l r o : List UInt8,
+        Refine.Aggr.FixedDynamicBridge.PairContextBaseAgreed l r o ∧
+        (Refine.Aggr.FixedPair.context l).ctx.axioms ≠
+          (Refine.Aggr.FixedPair.context o).ctx.axioms)) := by
+  let _ := @Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain
+  let _ := @Refine.Aggr.FixedChildBridge.not_accepts_of_oracle_root_mismatch
+  let _ := @Refine.Aggr.FixedTraversal.checkStaticPolicy_spec
+  let _ := @Refine.Aggr.FixedTraversal.extract_tree
+  let _ := @Refine.Aggr.FixedDynamicBridge.dynamicLink_isolate_of_policy
+  let _ := @Refine.Aggr.FixedDynamicBridge.externalLink_does_not_establish_statement
+  let _ := @Refine.Aggr.FixedTraversalControls.not_treeClosed_of_rangeInterior_shape
+  let _ := @Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_isVmNode
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision
+  let _ := @Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed.{0}
+  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned
+  let _ := @Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_concrete.{0}
+  let _ := @Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier
+  obtain ⟨l, r, o, hagree, hax, _, _⟩ :=
+    Refine.Aggr.FixedDynamicBridge.pairContextBase_does_not_determine_body
+  exact ⟨⟨fun _ _ _ _ _ read blob n od => Refine.Aggr.FixedTraversal.not_treeClosed_zero read _ blob n od,
+    fun j l r hne => Refine.Aggr.FixedTraversalControls.not_joinOk_of_nonAdjacent hne,
+    ⟨l, r, o, hagree, hax⟩⟩⟩
+
+/-- info: 'Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms nonempty_wave4_fixed_traversal_and_stream_controls
 
 end FixedControls
 
