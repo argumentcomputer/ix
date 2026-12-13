@@ -17,8 +17,9 @@ mutations strictly in place with zero dynamic `isUnique`/COW fallbacks:
      uniqueness certified by `DeepCtx`, no runtime `isUnique` check);
    - `.ensureUnique` is unconditionally forbidden;
    - fresh non-0-arity `.ctor` allocations (`c.arity > 0`) are forbidden;
-   - array mutations (`.set`, `.push`, `.pop`, `.copySlice`) require
+   - array mutations (`.set`, `.pop`, `.copySlice`) require
      `Γ.ctx.isUniq` on the mutated array operand;
+   - `.push` is forbidden (growth: it may reallocate);
    - allocating array constructors (`.replicate`, `.extract`, `.ofList`,
      `.toList`, `.append`, `.toLimbs`, `.ofLimbs`) are forbidden;
    - direct and tail calls must stay closed inside `inPlaceFuns`.
@@ -45,7 +46,8 @@ open IxCC.Own.Plain (Code Alt JCtx DeepCtx BorrowSigs UniqSigs DunSigs JUniq JDu
 
 /-- Whether an array primitive `aop` applied to `args` in ownership context `Γ`
 is read-only or a statically unique in-place mutation (zero COW, zero fresh
-allocating constructors). -/
+allocating constructors). `push` is refused even on a unique array: it grows the array, which
+reallocates once the capacity is exhausted. -/
 def arrOpInPlaceOk (Γ : DeepCtx) (aop : Src.ArrOp) (args : List Arg) : Bool :=
   match aop with
   | .empty | .size | .get => true
@@ -53,10 +55,7 @@ def arrOpInPlaceOk (Γ : DeepCtx) (aop : Src.ArrOp) (args : List Arg) : Bool :=
     match args with
     | [.var a, _, _] => Γ.ctx.isUniq a
     | _ => false
-  | .push =>
-    match args with
-    | [.var a, _] => Γ.ctx.isUniq a
-    | _ => false
+  | .push => false
   | .pop =>
     match args with
     | [.var a] => Γ.ctx.isUniq a
@@ -93,7 +92,9 @@ def checkInPlaceCode (inPlaceFuns : Src.NatSet) (Δ : JCtx) (Γ : DeepCtx) (c : 
         throw s!"in_place: call to non-in_place function f{g}"
     | .prim (.arr aop) args =>
       unless arrOpInPlaceOk Γ aop args do
-        throw s!"in_place: array op '{aop.name}' is not statically in-place"
+        throw (match aop with
+          | .push => "in_place: growth: array push may reallocate"
+          | _ => s!"in_place: array op '{aop.name}' is not statically in-place")
     | _ => pure ()
     checkInPlaceCode inPlaceFuns Δ (← Γ.bindStepDeep x r borrows uniqs duns ctors natCells) k
       borrows uniqs duns retUniq retDun ctors known jUniqs jDuns natCells
@@ -287,6 +288,32 @@ structure InPlaceOwnCtx where
   layout : Cfg.Rc.Native.Layout
   ll : Rt.Rc.Array.ListLayout := {}
 
+/-- The array push procedures of the raw program's layout, the count-free unique push included
+(it still reallocates once the capacity is exhausted). Diagnostic only: a refusal that reaches one
+names it as growth. -/
+def inPlaceGrowthProcs (l : Cfg.Rc.Native.Layout) : List Lir.FunId :=
+  [(Cfg.Rc.ArrayNative.wrapperFns l).push] ++
+    ((Rt.Rc.Array.arrOpIndex .push).map (Cfg.Rc.ArrayNative.arrOpWrapperId l)).toList ++
+    Cfg.Rc.RawGate.packedWidths.flatMap fun pw =>
+      [(Cfg.Rc.ArrayNative.packedKindFns l pw).push,
+       Cfg.Rc.ArrayNative.opsPushUniqId l pw,
+       Cfg.Rc.ArrayNative.pushUniqWrapId l pw] ++
+        ((Rt.Rc.Array.packedOpIndex .push).map
+          (Cfg.Rc.ArrayNative.arrPackedWrapperId l pw)).toList
+
+/-- Diagnostic only: the refusal of the raw gate when `g` is the first function of `reach` it does
+not admit. An array push anywhere in `reach` is named as growth; otherwise `g` is named with its
+role in the layout. -/
+def inPlaceRefusal (l : Cfg.Rc.Native.Layout) (reach : List Lir.FunId) (f g : Lir.FunId) :
+    String :=
+  match reach.find? (inPlaceGrowthProcs l).contains with
+  | some p =>
+    s!"in_place: growth: function {p} ({Cfg.Rc.RawGate.procRole l p}) reachable from f{f} is an \
+      array push, which may reallocate"
+  | none =>
+    s!"in_place: function {g} ({Cfg.Rc.RawGate.procRole l g}) reachable from f{f} is not admitted \
+      by @[in_place]"
+
 /-- Top-level fail-closed `@[in_place]` gate over `Reach(f)` in the raw program `P`:
 1. Fails closed when `rcOwn? = none` (immortal / zero-RC routes);
 2. Verifies `reach` is closed in `P` and contains `f`;
@@ -304,9 +331,7 @@ def checkInPlaceLir (cfgSize : Nat) (rcOwn? : Option InPlaceOwnCtx)
     throw "in_place: LIR call graph is not closed"
   match Cfg.Rc.RawGate.firstRefused rcOwn.layout.sourceCount
       (Cfg.Rc.RawGate.allow rcOwn.layout rcOwn.ll .inPlace) reach with
-  | some g =>
-    let role := Cfg.Rc.RawGate.procRole rcOwn.layout g
-    throw s!"in_place: function {g} ({role}) reachable from f{f} is not admitted by @[in_place]"
+  | some g => throw (inPlaceRefusal rcOwn.layout reach f g)
   | none => pure ()
   match reach.find? (fun g => g < cfgSize && !inPlaceFuns.contains g) with
   | some g => throw s!"in_place: function {g} reachable from f{f} is not marked @[in_place]"

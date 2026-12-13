@@ -139,7 +139,10 @@ def pushUniqProcs (l : Layout) : List (Lir.FunId × Lir.Func) :=
 * `@[in_place]`: the pure procedures, the count procedures, the static reset/reuse wrappers, the
   in-place stores (`setUniq`) of every kind and the static drop: no allocation, no uniqueness test,
   no dynamic reset/reuse, no copy-on-write.
-* `@[unboxed]`: the size-class and `Nat` procedures, every packed-kind procedure, the count
+* `@[unboxed]`: the size-class and `Nat` procedures, the array size read and its wrapper (they
+  read the length word from the cell header, or answer the empty-array immediate, and allocate,
+  box and count nothing; every kind shares them, and a boxed array operand is refused by
+  `UnboxedCheck.funUnboxedFir` from the array layout), every packed-kind procedure, the count
   procedures on cells and the static drop: no constructor cell, no boxed array. -/
 def allowProcs (l : Layout) (ll : ListLayout) : Annot → List (Lir.FunId × Lir.Func)
   | .noAlloc => pureProcs l
@@ -149,7 +152,9 @@ def allowProcs (l : Layout) (ll : ListLayout) : Annot → List (Lir.FunId × Lir
       [(ArrayUniq.setUniqId l .boxed, ArrayUniq.wrapSetUniqFunc l.decProc .boxed)] ++ freeProcs l
   | .unboxed =>
     [ (l.init + 1, Rt.Procs.natPow), (l.init + 2, Rt.Procs.natGcd),
-      (ArrayNative.arrBase l + 0, arrClassFor), (ArrayNative.arrBase l + 1, arrClassWords) ] ++
+      (ArrayNative.arrBase l + 0, arrClassFor), (ArrayNative.arrBase l + 1, arrClassWords),
+      (ArrayNative.arrBase l + 5, Ops.size),
+      (ArrayNative.arrOpWrapperId l 2, wrapSize (ArrayNative.wrapperFns l)) ] ++
       packedBlock l ll ++ packedUniqProcs l ++ pushUniqProcs l ++ cellCountProcs l ++ freeProcs l
 
 /-- The ids annotation `a` admits. -/

@@ -110,14 +110,14 @@ def run : IO Unit := do
   let mut steps := 0
   for f in [IxCCTests.Lir.Kernels.fib, IxCCTests.Lir.Kernels.sumLoop, IxCCTests.Lir.Kernels.gcd,
       IxCCTests.Lir.Kernels.natDiv] do
-    let (_, t) := runTraced (IxCCTests.Lir.Kernels.program f).splitCriticalEdges
+    let (_, t) := runTraced (IxCCTests.Lir.Kernels.program f).splitCriticalEdges .leaf
     roundTrips "a kernel trace" t
     steps := steps + t.length
   for i in [:60] do
     let seed : UInt64 := UInt64.ofNat (0x9e3779b97f4a7c15 * (i + 1) + 42)
     let p := (IxCCTests.Lir.Gen.program {} seed).1.splitCriticalEdges
     if p.wellFormed then
-      let (_, t) := runTraced p
+      let (_, t) := runTraced p .leaf
       roundTrips s!"the trace of generated program {i}" t
       steps := steps + t.length
   -- Malformed input.

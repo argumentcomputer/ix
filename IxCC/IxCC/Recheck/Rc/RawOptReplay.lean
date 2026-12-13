@@ -36,7 +36,7 @@ def RcOptRawCert.toCert (c : RcOptRawCert) : RcOptReplayCert :=
 selection, allocation and emission, with the certificate's backend decisions `base` and trace. -/
 def runOptRcFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert) (trace : Lir.Opt.Trace) :
     Except Err RcOptArtifact := do
-  let optLir ← optStage f.lowered.program trace
+  let optLir ← optStage (OptReplay.optDeny cfg f.cfg.base f.lowered.program) f.lowered.program trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect

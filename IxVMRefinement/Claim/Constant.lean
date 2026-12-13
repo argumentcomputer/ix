@@ -576,12 +576,12 @@ private theorem unpack_def_asserts_arith {b : UInt8} {k : Nat}
     omega
 
 private def defAssertsOfCode : Nat → Ixon.DefAsserts
-  | 1 => ⟨.noRc, false⟩
-  | 2 => ⟨.noAlloc, false⟩
-  | 4 => ⟨.unrestricted, true⟩
-  | 5 => ⟨.noRc, true⟩
-  | 6 => ⟨.noAlloc, true⟩
-  | _ => ⟨.unrestricted, false⟩
+  | 1 => { alloc := .noRc }
+  | 2 => { alloc := .noAlloc }
+  | 4 => { boundedStack := true }
+  | 5 => { alloc := .noRc, boundedStack := true }
+  | 6 => { alloc := .noAlloc, boundedStack := true }
+  | _ => {}
 
 private theorem unpack_def_asserts_finish {k c : Nat} {v129 : SourceValue F}
     (kind : Ix.DefKind) (safety : Ix.DefinitionSafety)
@@ -754,55 +754,55 @@ theorem unpack_def_kind_safety_spec {b : UInt8} {r : SourceValue F} {h h' : Heap
     injection hv with hf
     have hbeq : b = 0 := UInt8.ext ((Deserialize.natCast_eq_zero_iff hb).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .defn, .unsaf, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .defn, .unsaf, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 1 := UInt8.ext ((Deserialize.natCast_eq_one_iff hb).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .defn, .safe, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .defn, .safe, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 2 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 2) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .defn, .part, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .defn, .part, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 4 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 4) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .opaq, .unsaf, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .opaq, .unsaf, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 5 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 5) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .opaq, .safe, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .opaq, .safe, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 6 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 6) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .opaq, .part, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .opaq, .part, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 8 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 8) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .thm, .unsaf, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .thm, .unsaf, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 9 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 9) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .thm, .safe, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .thm, .safe, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨hv, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     injection hv with hf
     have hbeq : b = 10 := UInt8.ext ((Deserialize.natCast_eq_ofNat_iff (n := 10) hb (by omega)).mp hf.symm)
     rw [hbeq]
-    exact ⟨he_h.trans hm2, .thm, .part, ⟨.unrestricted, false⟩, _, _, _, by decide, rfl, rfl,
+    exact ⟨he_h.trans hm2, .thm, .part, { alloc := .unrestricted, boundedStack := false }, _, _, _, by decide, rfl, rfl,
       he_r, rfl, rfl, rfl⟩
   · obtain ⟨_, hm2⟩ := Deserialize.u8ToField_refines ev15.erase
     obtain ⟨hh, rest⟩ := unpack_def_asserts_spec ev365
@@ -859,7 +859,9 @@ theorem get_definition_spec {bytes : List UInt8} {i : Nat}
       htypRep.mono ext_val, hvalRep⟩, hs4⟩
   unfold Ixon.getDefinition
   simp only [bind, EStateM.bind, hb_ok, hvalid, Bool.false_eq_true, ↓reduceIte,
-    hasserts, hunpack, hlvls_ok, htyp_ok, hval_ok, pure, EStateM.pure]
+    Ixon.getDefAssertsExt, Ixon.DefAsserts.ofCode?_bit3 hasserts,
+    Ixon.DefAsserts.ofCodes?_of_ofCode? hasserts, hunpack, hlvls_ok, htyp_ok, hval_ok, pure,
+    EStateM.pure]
 
 theorem get_recursor_rule_spec {bytes : List UInt8} {i : Nat}
     {x_stream r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}

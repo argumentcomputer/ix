@@ -8,6 +8,7 @@ import IxCC.X86.Layout.Order
 import IxCC.X86.ELF
 import IxCC.Xv.XlSemantics
 import IxCC.Xv.Select.IsaTarget
+import IxCC.Own.Plain.CopyGate
 
 /-! # The compiler's certificate and configuration
 
@@ -65,6 +66,11 @@ structure Config where
   /-- The tier every replayed program must stay within (`Xv.Select.programAllowsIsa`, the
   verifiers' admission gate); `none` admits every program. -/
   requireIsa : Option Xv.Select.IsaTarget := none
+  /-- The source constants' assertions, by `Src.CId`, that the FIR optimiser's copy gate reads
+  (`Own.Plain.FirOpt.run`): code is never copied into a function whose assertions do not subsume
+  the copied function's. Set from the kernel reading (`Config.forInput`); the default gates
+  nothing. Completeness only: `DefAsserts.checkFirInline` refuses a copy the gate let through. -/
+  copyGate : Own.Plain.CopyGate.Gate := .leaf
   deriving Inhabited
 
 /-- The provenance of an object compiled from the root at `root`: the

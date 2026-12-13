@@ -351,32 +351,124 @@ def ofCode? : UInt8 → Option AllocAssert
 
 end AllocAssert
 
-/-- A definition's assertions: its allocation, and whether its call graph has
-bounded stack depth. Six values; the default asserts nothing. Code (four bits):
-the allocation's code, plus 4 for a bounded stack; a code of 8 or more, or an
-allocation code of 3, is no `DefAsserts`. A theorem asserts nothing. -/
+/-- A definition's assertions: its allocation, whether its call graph has
+bounded stack depth, whether its heap updates are all performed in place
+(`inPlace`), and whether it computes on unboxed values only (`unboxed`). The
+default asserts nothing; a theorem asserts nothing.
+
+Wire form: a four-bit code (`toCode`) in the high nibble of a definition's flags
+byte holds the allocation's code (an allocation code of 3 is no `DefAsserts`),
+plus 4 for a bounded stack, plus 8 when an extension byte follows. The extension
+byte (`extCode`) holds 1 for `inPlace` and 2 for `unboxed`; it is present exactly
+when it is nonzero, and a byte with any other bit set is no `DefAsserts`. A
+definition asserting neither keeps the single-byte form. -/
 structure DefAsserts where
   alloc : AllocAssert := .unrestricted
   boundedStack : Bool := false
+  inPlace : Bool := false
+  unboxed : Bool := false
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 namespace DefAsserts
 
-def toCode (a : DefAsserts) : UInt8 :=
-  a.alloc.toCode ||| (if a.boundedStack then 4 else 0)
+/-- The extension byte: 1 for `inPlace`, 2 for `unboxed`; 0 when neither. -/
+def extCode (a : DefAsserts) : UInt8 :=
+  (if a.inPlace then 1 else 0) ||| (if a.unboxed then 2 else 0)
 
+def toCode (a : DefAsserts) : UInt8 :=
+  a.alloc.toCode ||| (if a.boundedStack then 4 else 0) ||| (if a.extCode != 0 then 8 else 0)
+
+/-- The single-byte form: a code below 8, with no extension byte. -/
 def ofCode? (c : UInt8) : Option DefAsserts :=
   if c ≥ 8 then none else do
     let alloc ← AllocAssert.ofCode? (c &&& 3)
-    return ⟨alloc, c &&& 4 == 4⟩
+    return { alloc, boundedStack := c &&& 4 == 4 }
 
-@[simp] theorem ofCode?_toCode (a : DefAsserts) : ofCode? a.toCode = some a := by
-  rcases a with ⟨alloc, boundedStack⟩
-  cases alloc <;> cases boundedStack <;> rfl
+/-- The fields a code and extension byte spell, before the canonicity check. -/
+def ofCodesRaw? (c ext : UInt8) : Option DefAsserts :=
+  if c &&& 8 == 8 then
+    if ext == 0 || ext ≥ 4 then none
+    else (ofCode? (c &&& 7)).map fun a =>
+      { a with inPlace := ext &&& 1 == 1, unboxed := ext &&& 2 == 2 }
+  else ofCode? c
 
-theorem toCode_lt (a : DefAsserts) : a.toCode < 8 := by
-  rcases a with ⟨alloc, boundedStack⟩
-  cases alloc <;> cases boundedStack <;> decide
+/-- A code with its extension byte `ext` (read only when the code has bit 3 set), accepted only
+in its canonical form: the decoded assertions re-encode to `c`, and to `ext` when bit 3 is set. -/
+def ofCodes? (c ext : UInt8) : Option DefAsserts :=
+  match ofCodesRaw? c ext with
+  | some a => if a.toCode == c && (c &&& 8 != 8 || a.extCode == ext) then some a else none
+  | none => none
+
+/-- The single-byte decoder recovers exactly the assertions that need no extension byte. -/
+theorem ofCode?_toCode (a : DefAsserts) :
+    ofCode? a.toCode = if a.extCode = 0 then some a else none := by
+  rcases a with ⟨alloc, boundedStack, inPlace, unboxed⟩
+  cases alloc <;> cases boundedStack <;> cases inPlace <;> cases unboxed <;> decide
+
+@[simp] theorem ofCodes?_toCode (a : DefAsserts) : ofCodes? a.toCode a.extCode = some a := by
+  rcases a with ⟨alloc, boundedStack, inPlace, unboxed⟩
+  cases alloc <;> cases boundedStack <;> cases inPlace <;> cases unboxed <;> decide
+
+/-- Canonicity: an accepted code and extension byte are exactly the encoding of what they
+decode to (the extension byte counts only when bit 3 is set). -/
+theorem ofCodes?_canonical {c ext : UInt8} {a : DefAsserts} (h : ofCodes? c ext = some a) :
+    a.toCode = c ∧ (c &&& 8 == 8 → a.extCode = ext) := by
+  unfold ofCodes? at h
+  split at h
+  · split at h
+    · next hg =>
+      cases h
+      simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, bne_iff_ne, ne_eq] at hg
+      refine ⟨hg.1, fun h8 => ?_⟩
+      rcases hg.2 with h | h
+      · exact absurd (beq_iff_eq.mp h8) h
+      · exact h
+    · cases h
+  · cases h
+
+private theorem ofCode?_table : ∀ n, n < 256 →
+    ((ofCode? (UInt8.ofNat n)).all fun a => a.toCode == UInt8.ofNat n && a.extCode == 0) = true := by
+  decide +kernel
+
+/-- A single-byte code decodes only to assertions that encode back to it without an extension
+byte. -/
+theorem ofCode?_some {c : UInt8} {a : DefAsserts} (h : ofCode? c = some a) :
+    a.toCode = c ∧ a.extCode = 0 := by
+  have ht := ofCode?_table c.toNat c.toNat_lt
+  rw [UInt8.ofNat_toNat, h] at ht
+  simpa only [Option.all_some, Bool.and_eq_true, beq_iff_eq] using ht
+
+/-- Bit 3 of the code is set exactly when the extension byte is nonzero. -/
+theorem toCode_ext (a : DefAsserts) : (a.toCode &&& 8 == 8) = (a.extCode != 0) := by
+  rcases a with ⟨alloc, boundedStack, inPlace, unboxed⟩
+  cases alloc <;> cases boundedStack <;> cases inPlace <;> cases unboxed <;> decide
+
+/-- A single-byte code has bit 3 clear. -/
+theorem ofCode?_bit3 {c : UInt8} {a : DefAsserts} (h : ofCode? c = some a) :
+    (c &&& 8 == 8) = false := by
+  obtain ⟨hc, he⟩ := ofCode?_some h
+  rw [← hc, toCode_ext, he]
+  rfl
+
+/-- A single-byte code reads the same with any (unread) extension byte. -/
+theorem ofCodes?_of_ofCode? {c : UInt8} {a : DefAsserts} (h : ofCode? c = some a) (e : UInt8) :
+    ofCodes? c e = some a := by
+  have h8 := ofCode?_bit3 h
+  have hc := (ofCode?_some h).1
+  unfold ofCodes? ofCodesRaw?
+  rw [h8]
+  simp only [Bool.false_eq_true, ↓reduceIte, h, hc, beq_self_eq_true, Bool.true_and, bne, h8,
+    Bool.not_false, Bool.true_or]
+
+theorem toCode_lt (a : DefAsserts) : a.toCode < 16 := by
+  rcases a with ⟨alloc, boundedStack, inPlace, unboxed⟩
+  cases alloc <;> cases boundedStack <;> cases inPlace <;> cases unboxed <;> decide
+
+/-- Without an extension byte the code stays below 8, the single-byte form. -/
+theorem toCode_lt_eight (a : DefAsserts) (h : a.extCode = 0) : a.toCode < 8 := by
+  revert h
+  rcases a with ⟨alloc, boundedStack, inPlace, unboxed⟩
+  cases alloc <;> cases boundedStack <;> cases inPlace <;> cases unboxed <;> decide
 
 end DefAsserts
 

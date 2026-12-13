@@ -236,6 +236,12 @@ the annotator's handling of `0` binders, and ix's recorded verdicts (`fixtures/o
 lean_exe «tests-own» where
   root := `IxCCTests.Own.Main
 
+/- Lean-source annotations end to end: ix-frozen closures of `fixtures/annotations` compiled
+by `ixcc`, verdicts against `fixtures/annotations/verdicts.json` (`--ixcc PATH`, default the
+built `ixcc`); `freeze --ix PATH` re-runs the producer. -/
+lean_exe «tests-annot» where
+  root := `IxCCTests.Annot.Main
+
 /- Checked plain-RC acceptance, execution, aliasing and complete release. -/
 lean_exe «tests-own-plain» where
   root := `IxCCTests.Own.Plain.Main

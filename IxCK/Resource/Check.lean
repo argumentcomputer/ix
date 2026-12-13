@@ -525,6 +525,12 @@ def caseField (P : Prog) (k : CaseInfo) (fields : Array Field) (mv : AVal) (cons
 
 /-! ## The abstract run -/
 
+/-- Whether binding `d` is not consumed in the joined binding states `st`. -/
+def joinLive (st : Array BSt) (d : Nat) : Bool :=
+  match st[d]? with
+  | some .dead => false
+  | _ => true
+
 mutual
 
 def anTerm (P : Prog) : Nat → List ABnd → Term → CM AVal
@@ -726,13 +732,17 @@ def anCase (P : Prog) :
           else if a == BSt.shared || b == BSt.shared then BSt.shared else BSt.live)
         if post.spent[i]! then spent := spent.set! i true
     set { pre with st, spent, steps, nextRegion }
+    -- a result's dependency on a binding the join kills is dropped: `valid` held after the
+    -- result's own alternative, so a sibling consumed the binding, which is then dead in every
+    -- continuation and never read again; the result is the only holder of what it aliased there
+    let joined := results.map fun x => { x with deps := x.deps.filter (joinLive st) }
     -- the alternatives' results joined; a case with no alternative (on an inductive with no
     -- constructor, where `runR` is stuck at `select`) has a result holding nothing, and its extra
     -- arguments are still analysed below (V5, Gap B: as landed it returned before them)
     let mut r : AVal := { cls := c }
-    if let some r0 := results[0]? then
+    if let some r0 := joined[0]? then
       r := r0
-      for x in results do
+      for x in joined do
         unless x.skel.admits r.skel do refuseM "mode skeletons differ between a case's alternatives"
         r := { r with own := (if r.own == Own.uniq && x.own == Own.uniq then Own.uniq else Own.shared),
                       deps := natUnion r.deps x.deps, regs := natUnion r.regs x.regs,

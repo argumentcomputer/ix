@@ -409,8 +409,9 @@ inductive Head where
   let flags ← getU8
   if (flags >>> 2) &&& 3 > 2 || (flags &&& 3) > 2 then
     throw "invalid definition kind/safety"
-  let some _ := DefAsserts.ofCode? (flags >>> 4)
-    | throw s!"invalid definition assertions {flags >>> 4}"
+  let ext ← getDefAssertsExt (flags >>> 4)
+  let some _ := DefAsserts.ofCodes? (flags >>> 4) ext
+    | throw s!"invalid definition assertions {flags >>> 4} {ext}"
   let _ ← getTagN 0
   skipExpr
   skipExpr

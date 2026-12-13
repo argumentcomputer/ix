@@ -1225,7 +1225,8 @@ def fixtureFileEnv : IO Lean.Environment := do
 initialize builtFixtureCache : IO.Ref (Option (Except String Built)) ← IO.mkRef none
 
 /-- Compile the fixture at `path` from `seeds`. -/
-def buildFixtureAt (path : System.FilePath) (seeds : List Lean.Name) : IO (Except String Built) := do
+def buildFixtureAt (path : System.FilePath) (seeds : List Lean.Name)
+    (modeCheck : Ix.CompileM.ModeChecker := Ix.CompileM.noModeChecker) : IO (Except String Built) := do
   let lenv ←
     if path == "Tests/Ix/ResourceModesFixture.lean" then fixtureFileEnv
     else getFileEnv path
@@ -1234,7 +1235,8 @@ def buildFixtureAt (path : System.FilePath) (seeds : List Lean.Name) : IO (Excep
       (Ix.CompileM.checkPreparedSource p).map (p, ·) with
     | .ok p => pure p
     | .error e => return .error s!"preparing: {e}"
-  let out ← match ← Ix.CompileM.compileCertifiedPrepared prepared annotated 1 (binderData := true) with
+  let out ← match ← Ix.CompileM.compileCertifiedPrepared prepared annotated 1 (binderData := true)
+      (modeCheck := modeCheck) with
     | .ok o => pure o
     | .error e => return .error s!"compiling: {e}"
   unless out.failures.isEmpty do return .error "compiling: some constants failed"
@@ -1599,6 +1601,93 @@ def recTypeCasesTest : LSpec.Spec := do
       allOk := false
       failed := failed.push s!"V8 census (ResourceModesRecFixture): gained={gained} lost={lost} changed={changed}"
     expect allOk ("; ".intercalate failed.toList)
+
+def treeFixtureSeeds : List Lean.Name :=
+  [`ModeTreeFixture.mainStep, `ModeTreeFixture.mainDigits, `ModeTreeFixture.mainBoth,
+    `ModeTreeFixture.mainSwapped, `ModeTreeFixture.mainPass, `ModeTreeFixture.mainAccum,
+    `ModeTreeFixture.accumEqDef, `ModeTreeFixture.mainJoinOwn, `ModeTreeFixture.mainReadAfterJoin,
+    `ModeTreeFixture.mainAliasJoin, `ModeTreeFixture.mainLoopLit, `ModeTreeFixture.loopLitEqDef,
+    `ModeTreeFixture.mainLoopVar, `ModeTreeFixture.loopVarEqDef, `ModeTreeFixture.mainStepLit]
+
+def treeCases : List RecCase := [
+  { label := "two @[unique] discriminants (step.match_1): the result stays unique",
+    entry := `ModeTreeFixture.mainStep, reads := true, accept := true, natValue := some 5,
+    report := [`ModeTreeFixture.step.match_1] },
+  { label := "every field, order-sensitive (digits.match_1)",
+    entry := `ModeTreeFixture.mainDigits, reads := true, accept := true, natValue := some 1234 },
+  { label := "field-less constructors (both.match_1)",
+    entry := `ModeTreeFixture.mainBoth, reads := true, accept := true, natValue := some 3 },
+  { label := "inner fields first (swapped): read as a call",
+    entry := `ModeTreeFixture.mainSwapped, reads := true, accept := true, natValue := some 1234,
+    report := [`ModeTreeFixture.swapped] },
+  { label := "a field-less pattern (pass.match_1 passes Unit.unit): the unique state returned",
+    entry := `ModeTreeFixture.mainPass, reads := true, accept := true, natValue := some 7 },
+  { label := "recursion through the run table (accum.eq_def): the case join moves the returned \
+      binding a sibling alternative transferred into the result",
+    entry := `ModeTreeFixture.mainAccum, runTable := [`ModeTreeFixture.accum.eq_def],
+    reads := true, accept := true, natValue := some 3 },
+  { label := "one alternative returns the unique state, the other transfers it (joinOwn)",
+    entry := `ModeTreeFixture.mainJoinOwn, reads := true, accept := true, natValue := some 6 },
+  { label := "must-reject: the state read after a join that transferred it (readAfterJoin)",
+    entry := `ModeTreeFixture.mainReadAfterJoin, reads := true, accept := false, natValue := some 6 },
+  { label := "must-reject: an alias of a unique binding returned through a binding the sibling \
+      transfers, the binding transferred after the join (aliasJoin)",
+    entry := `ModeTreeFixture.mainAliasJoin, reads := true, accept := false },
+  { label := "A-NR1's loop (loopLit.eq_def): step on the threaded state and a literal message",
+    entry := `ModeTreeFixture.mainLoopLit, runTable := [`ModeTreeFixture.loopLit.eq_def],
+    reads := true, accept := true, natValue := some 3 },
+  { label := "loopVar.eq_def: step on the threaded state and a message of the bound variable",
+    entry := `ModeTreeFixture.mainLoopVar, runTable := [`ModeTreeFixture.loopVar.eq_def],
+    reads := true, accept := true, natValue := some 3 },
+  { label := "stepLit: step on a unique state and a literal message",
+    entry := `ModeTreeFixture.mainStepLit, reads := true, accept := true, natValue := some 3 }
+]
+
+/-- Whether each constant reads as a matcher tree at its full applications (`caseOrTree` with a
+non-empty `inner`); none of them is a single-level case shape. -/
+def treeShapes : List (Lean.Name × Bool) :=
+  [(`ModeTreeFixture.step.match_1, true), (`ModeTreeFixture.digits.match_1, true),
+    (`ModeTreeFixture.both.match_1, true), (`ModeTreeFixture.swapped, false)]
+
+/-- A field-less pattern: a single-level case shape whose alternative takes `Unit.unit`. -/
+def unitShapes : List Lean.Name := [`ModeTreeFixture.pass.match_1]
+
+def treeCasesTest : LSpec.Spec := do
+  it "matchers (two discriminants, field-less patterns) and run-table recursion: read, run, checked" do
+    -- the fixture holds must-reject cases, so the artifact is compiled without a mode checker
+    -- and each case is checked below on its own seed
+    let b ← expectOk ((← buildFixtureAt "Tests/Ix/ResourceModesTreeFixture.lean" treeFixtureSeeds
+      (modeCheck := fun _ => .ok "unchecked: each case is checked by the test")).mapError
+      (s!"the fixture: {·}"))
+    let mut failed : Array String := #[]
+    for c in treeCases do
+      let (ok, line) := match runRecCase b c with
+        | .ok r => r
+        | .error e => (false, s!"{c.label}: {e}")
+      IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
+      unless ok do failed := failed.push line
+    let s : Subject := { table := b.table, store := b.store, blob := b.blob, seeds := [] }
+    for (n, tree) in treeShapes do
+      let r? := (b.named n).bind (Ix.Kernel.Reader.resolve b.store ·)
+      let (ok, line) := match r? with
+        | none => (false, s!"{n}: no reference")
+        | some r =>
+          let single := (caseShape s #[] 16 r).isSome
+          let isTree := match caseOrTree s #[] 16 r with
+            | some k => !k.inner.isEmpty
+            | none => false
+          (isTree == tree && !single,
+            s!"{n}: {if isTree then "a matcher tree" else "no matcher tree"}{if single then ", a case shape" else ""}")
+      IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
+      unless ok do failed := failed.push line
+    for n in unitShapes do
+      let ok := match (b.named n).bind (Ix.Kernel.Reader.resolve b.store ·) with
+        | some r => (caseShape s #[] 16 r).isSome
+        | none => false
+      let line := s!"{n}: {if ok then "a case shape" else "no case shape"}"
+      IO.println s!"    {if ok then "ok" else "FAIL"} {line}"
+      unless ok do failed := failed.push line
+    expect failed.isEmpty ("; ".intercalate failed.toList)
 
 /-! ### Annotated Lean source compile, closure completeness, `DefAsserts`, and `0x04` diagnostics -/
 
@@ -2209,6 +2298,7 @@ public def suite : LSpec.Spec := do
   fastPathCase
   recordCasesTest
   recTypeCasesTest
+  treeCasesTest
   annotatedCompileCasesTest
   completenessAndAssertsTest
   undecidedRoleDiagnosticTest

@@ -588,7 +588,7 @@ def partEM0 (a : Assert) : IO Unit := do
       -- H-7d: Plain-RC `Own.Plain.FirOpt.run` (`SmallInline.pruneUnreachable`) inlines `bad` into
       -- unannotated `main` and replaces `bad.body` with `.trap` while keeping its `fd.key`;
       -- `DefAsserts.check` must NOT accept the `.trap` stub as a surviving definition!
-      let firOpt := Own.Plain.FirOpt.run firGood
+      let firOpt := Own.Plain.FirOpt.run .leaf firGood
       let cfgOpt := Cfg.lower (Own.immortal firOpt)
       let helperStubbed := cfgOpt.funList.any fun (_, fd) =>
         DefAsserts.gkeyOrigin? fd.key == some 11 && DefAsserts.cfgFunIsTrapStub cfgOpt.size fd

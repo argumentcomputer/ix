@@ -1078,10 +1078,10 @@ private theorem getD_tail_eq_getD_succ {α : Type} (xs : List α) (i : Nat) (d :
 /-- Specification of `writtenParamsHonouredE`: every parameter index `i < ps.length` with written
 `@borrowed` has `bs.getD i false = true`, and every written non-borrowed `@unique` has
 `us.getD i false = true`. -/
-theorem writtenParamsHonouredE_ok {f : Fir.FunId} :
+theorem writtenParamsHonouredE_ok {who : String} :
     ∀ {idx : Nat} {ps : List (Fir.Var × Fir.Rep)} {cs : List Ixon.V3.BinderMode}
       {bs us : List Bool},
-      writtenParamsHonouredE f idx ps cs bs us = .ok () →
+      writtenParamsHonouredE who idx ps cs bs us = .ok () →
       ∀ i, i < ps.length →
         ((cs.getD i .many).isBorrowed = true → bs.getD i false = true) ∧
         ((cs.getD i .many).isUnique = true → (cs.getD i .many).isBorrowed = false →
@@ -1133,7 +1133,7 @@ theorem writtenFunHonouredE_ok {isExport : Bool} {f : Fir.FunId} {fd : Fir.Fun}
     · rfl
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-    cases hp : writtenParamsHonouredE f 0 fd.params fd.contracts bs us with
+    cases hp : writtenParamsHonouredE (writtenLabel f fd) 0 fd.params fd.contracts bs us with
     | error e => simp [hp] at h
     | ok u =>
       cases u

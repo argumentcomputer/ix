@@ -317,6 +317,85 @@ def arrowChain : List (AllMode × Skel) → Skel → Skel
 def foldApp (h : Term) (args : Array Term) (c : Cls) : Term :=
   (args.zipIdx.foldl (fun f (a, i) => Term.app f a (if i + 1 == args.size then c else .val)) h)
 
+/-- A closure's binder as `peelLams` returns it: parameter, result mode, result class. -/
+abbrev LamHeader := Param × ResultMode × Cls
+
+/-- Strip `m` leading closures of a run term: their binders, outermost first, and the body. -/
+def peelLams : Nat → Term → Option (List LamHeader × Term)
+  | 0, t => some ([], t)
+  | m + 1, .lam p r rc _ b => do
+    let (hs, body) ← peelLams m b
+    pure ((p, r, rc) :: hs, body)
+  | _ + 1, _ => none
+
+/-- Wrap `t` in closures with the binders `hs` (outermost first); the innermost
+closure's result class is `last`, and every closure's captures are recomputed. -/
+def wrapLams (n : Nat) (last : Cls) : List LamHeader → Term → Except String Term
+  | [], t => pure t
+  | (p, r, rc) :: hs, t => do
+    let b ← wrapLams n last hs t
+    let fvs ← freeVars n 1 b
+    pure (.lam p r (if hs.isEmpty then last else rc) fvs.toArray b)
+
+/-- The binders of `hs` without their result classes (which differ between
+alternatives whose bodies differ). -/
+def headerModes (hs : List LamHeader) : List (Param × ResultMode) := hs.map fun h => (h.1, h.2.1)
+
+/-- The leaves of one inner case at a full application `all`: each alternative's
+argument with its first `mo` closures stripped. -/
+def peelLeaves (mo : Nat) (all : Array Term) : List CaseAlt → Option (List (List LamHeader × Term))
+  | [] => some []
+  | l :: ls => do
+    let p ← peelLams mo (all[l.alt]?.getD .irr)
+    let ps ← peelLeaves mo all ls
+    pure (p :: ps)
+
+/-- One alternative of a matcher tree at a full application `all` (class `c`).
+A forwarded alternative is its argument. A second case becomes the outer
+alternative `λ x₁ … xₘ, case y [b₁, …]` where `m` is the number of the outer
+alternative's binders, `y` the inner major premise (a variable, shifted past the
+`m` binders) and `bᵢ` the leaf arguments with their first `m` closures
+stripped; the leaves must open with the same binders, which become the `xᵢ`.
+`none` when the application has another form. -/
+def graftAlt (n : Nat) (all : Array Term) (c : Cls) (a : CaseAlt) : Option InnerCase → Option Term
+  | none => some (all[a.alt]?.getD .irr)
+  | some ic => do
+    let mo := a.args.size
+    let leaves ← peelLeaves mo all ic.alts.toList
+    let (hdr, _) ← leaves.head?
+    guard (leaves.all fun l => headerModes l.1 == headerModes hdr)
+    let .var i ci := all[ic.major]?.getD .irr | none
+    let inner := Term.case { ind := ic.ind, arity := 0, major := 0, alts := ic.alts }
+      (.var (i + mo) ci) (leaves.map (·.2)).toArray #[] c
+    (wrapLams n c hdr inner).toOption
+
+/-- The alternatives of a matcher tree at a full application (`graftAlt`). -/
+def graftAlts (n : Nat) (all : Array Term) (c : Cls) :
+    List CaseAlt → List (Option InnerCase) → Option (List Term)
+  | [], [] => some []
+  | a :: as, o :: os => do
+    let t ← graftAlt n all c a o
+    let ts ← graftAlts n all c as os
+    pure (t :: ts)
+  | _, _ => none
+
+/-- A matcher tree applied to exactly its arity, as nested `Term.case`s (`graftAlt`). -/
+def graftTree (n : Nat) (k : CaseInfo) (all : Array Term) (c : Cls) : Option Term := do
+  guard (all.size == k.arity)
+  let alts ← graftAlts n all c k.alts.toList k.inner.toList
+  pure (.case { k with inner := #[] } (all[k.major]?.getD .irr) alts.toArray #[] c)
+
+/-- **A full application of a case shape** (`all` holds at least `k.arity`
+arguments; `h` is the head and `c` the class of the value). A single-level
+shape reads as one `Term.case`. A matcher tree (non-empty `k.inner`) applied to
+exactly its arity reads as nested `Term.case`s (`graftAlt`); otherwise, and
+when an alternative cannot be grafted, as the call `h all`. -/
+def caseApp (n : Nat) (h : Term) (k : CaseInfo) (all : Array Term) (c : Cls) : Term :=
+  if k.inner.isEmpty then
+    .case k (all[k.major]?.getD .irr) (k.alts.map fun a => all[a.alt]?.getD .irr)
+      (all.extract k.arity all.size) c
+  else (graftTree n k all c).getD (foldApp h all c)
+
 
 /-- **Read a relevant term**: its class from the oracle (a variable's from its
 binder), `irr` skipped. Returns the term and its class. -/
@@ -358,9 +437,7 @@ def readTerm (x : RCx) (caseOf : Ref → Option CaseInfo) :
       | .const r _ =>
         match caseOf r with
         | some k =>
-          if all.size ≥ k.arity then
-            let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-            return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) c, c)
+          if all.size ≥ k.arity then return (caseApp n h' k all c, c)
           else pure (foldApp h' all c, c)
         | none => pure (foldApp h' all c, c)
       | _ => pure (foldApp h' all c, c)
@@ -579,19 +656,28 @@ def varOf? (c : Ixon.Constant) (e : Ixon.Expr) : Option Nat :=
   | .ok (.var i) => some i
   | _ => none
 
-/-- An alternative forwarded under `m` binders, mapped by `map`: the body
-`p a₁ … aₗ` with `p` one of the `k` parameters outside the binders and each
-`aᵢ` a binder or `()` (distinct constructor fields, never duplicating a field
-into two independent bindings). Reads the application spine through sharing
-references (`ixSpineU`, V8). Returns the parameter and the composed arguments. -/
-def forwarded (s : Subject) (c : Ixon.Constant) (k m : Nat) (map : Nat → Option FieldArg)
-    (e : Ixon.Expr) : Option CaseAlt := do
-  let body ← stripLamsU c m e
-  let (h, args) ← (ixSpineU c 4096 body).toOption
-  let w ← varOf? c h
-  guard (m ≤ w && w < m + k)
-  let p := k - 1 - (w - m)
+/-- Whether `addr` is `PUnit.unit`, or a safe definition whose value is it
+(`Unit.unit`, which Lean's matchers pass to the alternative of a field-less
+pattern). -/
+def isUnitAt (s : Subject) (addr : Address) : Bool :=
   let unit := roleRef? s .punitUnit
+  unit.isSome && (Ix.Kernel.Reader.resolve s.store addr == unit ||
+    match s.store addr with
+    | some c =>
+      match c.info with
+      | .defn d =>
+        d.kind == .defn && d.safety == .safe &&
+          match view (Ix.Kernel.Reader.unshare c d.value) with
+          | .ok (.ref j) => (c.refs[j]?.bind (Ix.Kernel.Reader.resolve s.store)) == unit
+          | _ => false
+      | _ => false
+    | none => false)
+
+/-- The arguments of a forwarded alternative under `m` binders, mapped by
+`map`: each a binder (distinct constructor fields, never duplicating a field
+into two independent bindings) or `()`. -/
+def forwardArgs (s : Subject) (c : Ixon.Constant) (m : Nat) (map : Nat → Option FieldArg)
+    (args : Array Ixon.Expr) : Option (Array FieldArg) := do
   let mut out : Array FieldArg := #[]
   for a in args do
     match varOf? c a with
@@ -605,10 +691,24 @@ def forwarded (s : Subject) (c : Ixon.Constant) (k m : Nat) (map : Nat → Optio
       match view (Ix.Kernel.Reader.unshare c a) with
       | .ok (.ref i) =>
         let some addr := c.refs[i]? | none
-        guard (unit.isSome && Ix.Kernel.Reader.resolve s.store addr == unit)
+        guard (isUnitAt s addr)
         out := out.push .unit
       | _ => none
-  pure { alt := p, args := out }
+  pure out
+
+/-- An alternative forwarded under `m` binders, mapped by `map`: the body
+`p a₁ … aₗ` with `p` one of the `k` parameters outside the binders and its
+arguments as `forwardArgs` reads them. Reads the application spine through
+sharing references (`ixSpineU`, V8). Returns the parameter and the composed
+arguments. -/
+def forwarded (s : Subject) (c : Ixon.Constant) (k m : Nat) (map : Nat → Option FieldArg)
+    (e : Ixon.Expr) : Option CaseAlt := do
+  let body ← stripLamsU c m e
+  let (h, args) ← (ixSpineU c 4096 body).toOption
+  let w ← varOf? c h
+  guard (m ≤ w && w < m + k)
+  let out ← forwardArgs s c m map args
+  pure { alt := k - 1 - (w - m), args := out }
 
 /-- The recursor member at a reference. -/
 def recursorAt? (s : Subject) : Ref → Option (Ixon.Constant × Ixon.Recursor)
@@ -650,15 +750,74 @@ def headRefOf (s : Subject) (owner : Address) (c : Ixon.Constant) (h : Ixon.Expr
 /-- Whether the run table binds `r`. -/
 def runBound (rt : Array (Ref × RunDef)) (r : Ref) : Bool := rt.any (·.1 == r)
 
+/-- Whether an expression's `let`s all have the default mode. -/
+def letsDefault : Nat → Ixon.Expr → Except String Bool
+  | 0, _ => throw "expression too large"
+  | n + 1, e => do
+    match ← view e with
+    | .letE m t v b =>
+      pure (m == .value .many && (← letsDefault n t) && (← letsDefault n v) && (← letsDefault n b))
+    | .lam t b | .all t b => pure ((← letsDefault n t) && (← letsDefault n b))
+    | .app f a => pure ((← letsDefault n f) && (← letsDefault n a))
+    | .prj _ _ v => letsDefault n v
+    | _ => pure true
+
+/-- Whether a record carries only default modes (binders, `let`s, fields) and no
+definition of it asserts anything (`Definition.asserts`, Ixon v5's `tailrec`/
+`nonalloc` bits; V4: as landed the assertions were not looked at, so a record
+asserting something counted as default). -/
+def recordDefault (c : Ixon.Constant) : Except String Bool := do
+  let rm ← recordModes c
+  let mut ok := rm.blocks.all fun (_, ns) => ns.all fun
+    | .binder m => m.isDefault
+    | .share _ => true
+  for root in binderRoots c.info ++ c.sharing do
+    ok := ok && (← letsDefault readFuel root)
+  let noAsserts := match c.info with
+    | .defn d => d.asserts == {}
+    | .muts ms => ms.all fun
+      | .defn d => d.asserts == {}
+      | _ => true
+    | _ => true
+  pure (ok && fieldModesDefault c && noAsserts)
+
+/-- Whether a binder's mode leaves a case shape's reading unchanged: the default, or an
+erased input with the default (shared) result. -/
+def caseBinderMode (m : AllMode) : Bool :=
+  m.isDefault || m == { input := .erased }
+
+/-- Whether a record may be read as a case shape: `recordDefault`, except that a binder may
+also be erased (`caseBinderMode`). An erased binder is a promise the reading keeps: a case
+rule that selects an erased alternative reads an erased binding, which the checker refuses,
+and one that never reads it (a motive) is unaffected. Any other mode (`@[unique]`,
+`@[borrowed]`, `once`, a non-default result) or an assertion keeps the definition's run body,
+where it is checked, and its calls, where its interface is honoured. -/
+def caseRecord (c : Ixon.Constant) : Except String Bool := do
+  let rm ← recordModes c
+  let mut ok := rm.blocks.all fun (_, ns) => ns.all fun
+    | .binder m => caseBinderMode m
+    | .share _ => true
+  for root in binderRoots c.info ++ c.sharing do
+    ok := ok && (← letsDefault readFuel root)
+  let noAsserts := match c.info with
+    | .defn d => d.asserts == {}
+    | .muts ms => ms.all fun
+      | .defn d => d.asserts == {}
+      | _ => true
+    | _ => true
+  pure (ok && fieldModesDefault c && noAsserts)
+
 /-- **The case shape of a constant**, if it has one (recognised from the
 records; `fuel` bounds the chain of definitions). Leading λs and application
-spines are read through sharing references (`unshare`, `ixSpineU`, V8). -/
+spines are read through sharing references (`unshare`, `ixSpineU`, V8). Only a
+record whose binders are default or erased, with default `let`s and fields and no
+assertions (`caseRecord`), is a case shape. -/
 def caseShape (s : Subject) (rt : Array (Ref × RunDef)) : Nat → Ref → Option CaseInfo
   | 0, _ => none
   | fuel + 1, r => do
     guard (!runBound rt r)
     let (c, d) ← definitionAt? s r
-    guard (d.kind == .defn && d.safety == .safe)
+    guard (d.kind == .defn && d.safety == .safe && (caseRecord c).toOption == some true)
     let owner := r.block
     -- the value's λs and the head it applies (through sharing references)
     let mut k := 0
@@ -723,6 +882,127 @@ def caseShape (s : Subject) (rt : Array (Ref × RunDef)) : Nat → Ref → Optio
           let a ← forwarded s c k ca.args.size map arg
           alts := alts.push a
       pure { ind := ch.ind, arity := k, major := mj, alts }
+
+/-! ### Matcher trees -/
+
+/-- The leading λs of an expression (through sharing references): their number
+and the body under them. -/
+def lamsU (c : Ixon.Constant) : Nat → Ixon.Expr → Nat × Ixon.Expr
+  | 0, e => (0, e)
+  | n + 1, e =>
+    match view (Ix.Kernel.Reader.unshare c e) with
+    | .ok (.lam _ b) => let (k, body) := lamsU c n b; (k + 1, body)
+    | _ => (0, e)
+
+/-- A leaf of a matcher tree, under `mo` binders of the outer alternative and
+`mi` of the inner one: the body `p x₁ … xₘₒ a₁ … aₗ` with `p` one of the `k`
+parameters outside both, `xᵢ` the outer binders in order, and each `aᵢ` an
+inner binder (mapped by `map`) or `()`, distinct fields. -/
+def leafForwarded (s : Subject) (c : Ixon.Constant) (k mo mi : Nat)
+    (map : Nat → Option FieldArg) (e : Ixon.Expr) : Option CaseAlt := do
+  let body ← stripLamsU c mi e
+  let (h, args) ← (ixSpineU c 4096 body).toOption
+  let w ← varOf? c h
+  guard (mo + mi ≤ w && w < mo + mi + k)
+  guard (mo ≤ args.size)
+  guard ((List.range mo).all fun q => (args[q]?.bind (varOf? c)) == some (mo + mi - 1 - q))
+  let out ← forwardArgs s c mi map (args.extract mo args.size)
+  pure { alt := k - 1 - (w - mo - mi), args := out }
+
+/-- The leaves of an inner case (`leafForwarded`), per alternative of its shape
+`cas`, from the arguments `args` of its application. -/
+def leafAlts (s : Subject) (c : Ixon.Constant) (k mo : Nat) (args : Array Ixon.Expr) :
+    List CaseAlt → Option (List CaseAlt)
+  | [] => some []
+  | ca :: cas => do
+    let arg ← args[ca.alt]?
+    let map (q : Nat) : Option FieldArg := do
+      let fa ← ca.args[q]?
+      guard (fa != .irr)
+      pure fa
+    let a ← leafForwarded s c k mo ca.args.size map arg
+    let as ← leafAlts s c k mo args cas
+    pure (a :: as)
+
+/-- The inner case of a matcher tree: under the `mo` binders of an outer
+alternative, a full application of a case shape on one of the `k` parameters
+whose alternatives are leaves (`leafAlts`). -/
+def innerCaseOf (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (owner : Address)
+    (c : Ixon.Constant) (k mo : Nat) (e : Ixon.Expr) : Option InnerCase := do
+  let body ← stripLamsU c mo e
+  let (h, args) ← (ixSpineU c 4096 body).toOption
+  let hr ← headRefOf s owner c h
+  let ch ← caseShape s rt fuel hr
+  guard (args.size == ch.arity)
+  let w ← varOf? c (← args[ch.major]?)
+  guard (mo ≤ w && w < mo + k)
+  let alts ← leafAlts s c k mo args ch.alts.toList
+  pure { ind := ch.ind, major := k - 1 - (w - mo), alts := alts.toArray }
+
+/-- One alternative of a matcher tree's outer case, from the argument `arg` of the
+outer shape's alternative `ca`: a parameter, a forwarded alternative (as in
+`caseShape`), or an inner case (`innerCaseOf`) whose binders are the outer
+alternative's. -/
+def treeAlt (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (owner : Address)
+    (c : Ixon.Constant) (k : Nat) (ca : CaseAlt) (arg : Ixon.Expr) :
+    Option (CaseAlt × Option InnerCase) :=
+  let map (q : Nat) : Option FieldArg := do
+    let fa ← ca.args[q]?
+    guard (fa != .irr)
+    pure fa
+  match varOf? c arg with
+  | some w => do
+    guard (w < k)
+    pure ({ alt := k - 1 - w, args := ca.args }, none)
+  | none =>
+    match forwarded s c k ca.args.size map arg with
+    | some a => some (a, none)
+    | none => do
+      guard (ca.args.all (· != .irr))
+      let ic ← innerCaseOf s rt fuel owner c k ca.args.size arg
+      pure ({ alt := (ic.alts[0]?.map (·.alt)).getD 0, args := ca.args }, some ic)
+
+/-- The alternatives of a matcher tree's outer case (`treeAlt`), per alternative of
+the outer shape `cas`, from the arguments `args` of its application. -/
+def treeAlts (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (owner : Address)
+    (c : Ixon.Constant) (k : Nat) (args : Array Ixon.Expr) :
+    List CaseAlt → Option (List (CaseAlt × Option InnerCase))
+  | [] => some []
+  | ca :: cas => do
+    let arg ← args[ca.alt]?
+    let a ← treeAlt s rt fuel owner c k ca arg
+    let as ← treeAlts s rt fuel owner c k args cas
+    pure (a :: as)
+
+/-- **A matcher tree** (`match a, b with`, two discriminants): a definition
+whose value, under its `k` λs, is a full application of a case shape on a
+parameter whose alternatives are parameters, forwarded alternatives, or inner
+cases (`treeAlts`), at least one an inner case. Read only at full applications
+(`caseApp`). -/
+def matchTree (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (r : Ref) :
+    Option CaseInfo := do
+  guard (!runBound rt r)
+  let (c, d) ← definitionAt? s r
+  guard (d.kind == .defn && d.safety == .safe && (caseRecord c).toOption == some true)
+  let (k, body) := lamsU c 4096 d.value
+  let (h, args) ← (ixSpineU c 4096 body).toOption
+  let hr ← headRefOf s r.block c h
+  let ch ← caseShape s rt fuel hr
+  guard (args.size == ch.arity)
+  let w ← varOf? c (← args[ch.major]?)
+  guard (w < k)
+  let ts ← treeAlts s rt fuel r.block c k args ch.alts.toList
+  guard (ts.any fun t => t.2.isSome)
+  pure { ind := ch.ind, arity := k, major := k - 1 - w,
+         alts := (ts.map (·.1)).toArray, inner := (ts.map (·.2)).toArray }
+
+/-- The case shapes `readTerm` reads at full applications: `caseShape` (one
+level, so no `inner`), then `matchTree`. -/
+def caseOrTree (s : Subject) (rt : Array (Ref × RunDef)) (fuel : Nat) (r : Ref) :
+    Option CaseInfo :=
+  match caseShape s rt fuel r with
+  | some k => some { k with inner := #[] }
+  | none => matchTree s rt fuel r
 
 /-! ## The closure and the reading context -/
 
@@ -890,37 +1170,6 @@ def stuckAt (x : RCx) (ty : Ixon.Expr) (key : BlockKey) : Except String RunDef :
       nothing checks"
   pure (.stuck ps res rc rs)
 
-/-- Whether an expression's `let`s all have the default mode. -/
-def letsDefault : Nat → Ixon.Expr → Except String Bool
-  | 0, _ => throw "expression too large"
-  | n + 1, e => do
-    match ← view e with
-    | .letE m t v b =>
-      pure (m == .value .many && (← letsDefault n t) && (← letsDefault n v) && (← letsDefault n b))
-    | .lam t b | .all t b => pure ((← letsDefault n t) && (← letsDefault n b))
-    | .app f a => pure ((← letsDefault n f) && (← letsDefault n a))
-    | .prj _ _ v => letsDefault n v
-    | _ => pure true
-
-/-- Whether a record carries only default modes (binders, `let`s, fields) and no
-definition of it asserts anything (`Definition.asserts`, Ixon v5's `tailrec`/
-`nonalloc` bits; V4: as landed the assertions were not looked at, so a record
-asserting something counted as default). -/
-def recordDefault (c : Ixon.Constant) : Except String Bool := do
-  let rm ← recordModes c
-  let mut ok := rm.blocks.all fun (_, ns) => ns.all fun
-    | .binder m => m.isDefault
-    | .share _ => true
-  for root in binderRoots c.info ++ c.sharing do
-    ok := ok && (← letsDefault readFuel root)
-  let noAsserts := match c.info with
-    | .defn d => d.asserts == {}
-    | .muts ms => ms.all fun
-      | .defn d => d.asserts == {}
-      | _ => true
-    | _ => true
-  pure (ok && fieldModesDefault c && noAsserts)
-
 /-- **The run definition of a constant** (`bodies = false` reads a run body's
 telescopes and not its body, for an interface).
 
@@ -970,7 +1219,7 @@ def Reading.readDef (rd : Reading) (cl : Classifier) (rt : Array (Ref × RunDef)
     | _, some (.defn d) =>
       let runnable := d.kind == .defn && d.safety == .safe
       if isExtern rd.s r then externAt x d.typ (rootKey base)
-      else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
+      else if runnable then readBody x (caseOrTree rd.s rt 16) readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
       else stuckAt x d.typ (rootKey base)
     | _, _ => throw "no constant at this reference"
 
@@ -1096,7 +1345,7 @@ def readEquation (rd : Reading) (cl : Classifier) (x : RCx) (eqRef andRef : Opti
       let tyK ← x.toK ctx args[0]!
       let rc ← cl.type xs tyK
       skip x.rm n fArg
-      let (rhs, _) ← readTerm x (caseShape rd.s targets 16) n ctx lastArg
+      let (rhs, _) ← readTerm x (caseOrTree rd.s targets 16) n ctx lastArg
       -- `f`'s modes, from its own type
       let some (fc, fd) := definitionAt? rd.s f | throw "a run-table equation names no definition"
       unless fd.kind == .defn && fd.safety == .safe do throw "a run-table equation names no safe definition"

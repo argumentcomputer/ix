@@ -58,10 +58,10 @@ theorem lirReach_mem_of_closed {P : Lir.Program} {f : Lir.FunId} {reach : List L
 
 /-! ## Structural safety predicate on `Own.Plain.Code` -/
 
-/-- Whether `aop` is an allowed read-only or in-place array primitive. -/
+/-- Whether `aop` is an allowed read-only or in-place array primitive (`push` is not: growth). -/
 def ArrOpInPlaceAllowed : Src.ArrOp → Prop
-  | .empty | .size | .get | .set | .push | .pop | .copySlice => True
-  | .replicate | .extract | .ofList | .toList | .append | .toLimbs | .ofLimbs => False
+  | .empty | .size | .get | .set | .pop | .copySlice => True
+  | .push | .replicate | .extract | .ofList | .toList | .append | .toLimbs | .ofLimbs => False
 
 theorem arrOpInPlaceOk_allowed {Γ : DeepCtx} {aop : Src.ArrOp} {args : List Arg}
     (h : arrOpInPlaceOk Γ aop args = true) : ArrOpInPlaceAllowed aop := by

@@ -667,7 +667,7 @@ def runOptSplit (cfg : Config) (P : Src.Program) (cert : OptReplay.OptReplayCert
   | some _ => OptReplay.runOpt cfg P cert
   | none => do
     let f ← Recheck.runLir cfg P cert.base
-    let optLir ← OptReplay.optStage f.lowered.program cert.trace
+    let optLir ← OptReplay.optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace
     let (compactLir, gcMap) := Lir.Gc.compactExports optLir
     let bcfg := OptReplay.optCompactBackendConfig cfg f cert.base gcMap
     let (xv, xl, stacked, program, exports) ←
@@ -690,7 +690,7 @@ def runOptSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
     match Recheck.runLir cfg P cert.base with
     | .error e => (.error e, memo)
     | .ok f =>
-        match OptReplay.optStage f.lowered.program cert.trace with
+        match OptReplay.optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace with
         | .error e => (.error e, memo)
         | .ok optLir =>
             let (compactLir, gcMap) := Lir.Gc.compactExports optLir
@@ -716,7 +716,8 @@ def runOptRcSplit (cfg : Config) (P : Src.Program) (cert : OptReplay.RcOptReplay
   | some _ => OptReplay.runOptRc cfg P cert
   | none => do
     let f ← RcReplay.runFrontUnified cfg P cert.rc
-    let optLir ← OptReplay.optStage f.lowered.program cert.trace
+    let optLir ← OptReplay.optStage (OptReplay.optDeny cfg f.cfg.base f.lowered.program)
+          f.lowered.program cert.trace
     let (compactLir, gcMap) := Lir.Gc.compactExports optLir
     let bcfg := OptReplay.rcOptCompactBackendConfig cfg f cert.rc.base gcMap
     let (xv, xl, stacked, program, exports) ←
@@ -740,7 +741,8 @@ def runOptRcSplitMemo (memo : FuncMemo) (cfg : Config) (P : Src.Program)
     match RcReplay.runFrontUnified cfg P cert.rc with
     | .error e => (.error e, memo)
     | .ok f =>
-        match OptReplay.optStage f.lowered.program cert.trace with
+        match OptReplay.optStage (OptReplay.optDeny cfg f.cfg.base f.lowered.program)
+          f.lowered.program cert.trace with
         | .error e => (.error e, memo)
         | .ok optLir =>
             let (compactLir, gcMap) := Lir.Gc.compactExports optLir

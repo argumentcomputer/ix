@@ -20,6 +20,11 @@ validator `checkFuncWithPlan` accepts the plan.
 searches for sites, builds candidates or infers plans. One whole-program well-formedness check
 closes the replay: no step's correctness depends on the well-formedness of the program it is
 applied to (`replayTrace_sim` in `Lir.Proof.Opt.Trace`).
+
+The replay takes a copy gate (`CopyDeny`): an `inlineCall` or `inlineTail` step that would copy
+the code of a function into another function the gate denies it is refused
+(`stepCopyDenied`), whatever the producer intended. Self-recursive peeling copies a function into
+itself and is not gated.
 -/
 
 set_option autoImplicit false
@@ -277,18 +282,49 @@ def applyStep (p : Program) : Step → Option Program
       sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2
   | .check fi pt pl => checkStep p fi pt pl
 
-/-- Apply the steps of a trace in order, numbering them from `i` for the refusal message. -/
-def replaySteps : Nat → Program → Trace → Except String Program
+/-- Whether step `s` applied to `p` would copy the code of a function into another function that
+`deny` keeps it out of: the callee of the call an `inlineCall` step inlines, or of the tail call an
+`inlineTail` step splices, read from `p` at the step's site. -/
+def stepCopyDenied (deny : CopyDeny) (p : Program) : Step → Bool
+  | .inlineCall fi blk pos =>
+      match p.funcs[fi]? with
+      | none => false
+      | some caller =>
+          match caller.blocks[blk]? with
+          | none => false
+          | some b =>
+              match b.body[pos]? with
+              | some (.call _ gi _) => gi != fi && copyDenied deny gi fi
+              | _ => false
+  | .inlineTail fi blk =>
+      match p.funcs[fi]? with
+      | none => false
+      | some caller =>
+          match caller.blocks[blk]? with
+          | none => false
+          | some b =>
+              match b.term with
+              | .tail gi _ => gi != fi && copyDenied deny gi fi
+              | _ => false
+  | _ => false
+
+/-- Apply the steps of a trace in order under the copy gate `deny`, numbering them from `i` for
+the refusal message. -/
+def replaySteps (deny : CopyDeny) : Nat → Program → Trace → Except String Program
   | _, p, [] => .ok p
   | i, p, s :: t =>
-      match applyStep p s with
-      | none => .error s!"lir.opt.trace: step {i} ({s.kind}) refused"
-      | some q => replaySteps (i + 1) q t
+      if stepCopyDenied deny p s then
+        .error s!"lir.opt.trace: step {i} ({s.kind}) copies a function's code into a caller \
+          the copy gate denies"
+      else
+        match applyStep p s with
+        | none => .error s!"lir.opt.trace: step {i} ({s.kind}) refused"
+        | some q => replaySteps deny (i + 1) q t
 
-/-- **The optimisation checker.** Replays trace `t` on `p` and requires the result to be well
-formed. -/
-def replayTrace (p : Program) (t : Trace) : Except String Program :=
-  match replaySteps 0 p t with
+/-- **The optimisation checker.** Replays trace `t` on `p` under the copy gate `deny` and requires
+the result to be well formed. -/
+def replayTrace (deny : CopyDeny) (p : Program) (t : Trace) : Except String Program :=
+  match replaySteps deny 0 p t with
   | .error e => .error e
   | .ok q =>
       match q.check with

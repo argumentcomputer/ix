@@ -40,9 +40,10 @@ structure RcOptReplayCert where
   rc : RcReplay.Cert
   trace : Lir.Opt.Trace
 
-/-- The optimisation stage of every `--opt` replay: check trace `t` on the lowered program `p`. -/
-def optStage (p : Lir.Program) (t : Lir.Opt.Trace) : Except Err Lir.Program :=
-  (Lir.Opt.replayTrace p t).mapError fun message => { stage := .select, code := "lir.opt", message }
+/-- The optimisation stage of every `--opt` replay: check trace `t` on the lowered program `p` under
+the copy gate `deny` (`optDeny`). -/
+def optStage (deny : Lir.Opt.CopyDeny) (p : Lir.Program) (t : Lir.Opt.Trace) : Except Err Lir.Program :=
+  (Lir.Opt.replayTrace deny p t).mapError fun message => { stage := .select, code := "lir.opt", message }
 
 /-- Validate an externally supplied optimized `Lir.Program` (and optional
 explicit proof plan) against `p` (the `--bignat` route's library optimisation). -/
@@ -656,6 +657,13 @@ def optCompactBackendConfig (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert
     reps := Lir.Gc.remapReps gcMap base.reps
     env := remapXlEnv gcMap base.env }
 
+/-- The copy gate of the optimisation trace of a Lir program `p` lowered from Cfg program `C`: the
+assertions of `cfg.copyGate` (`DefAsserts.lirCopyDeny`). Under it `optStage` refuses every
+cross-function inlining step that would put an asserted function's code into a function whose
+assertions do not subsume its own, and the producer (`Lir.Opt.runTraced`) emits none. -/
+abbrev optDeny (cfg : Config) (C : Cfg.Program) (p : Lir.Program) : Lir.Opt.CopyDeny :=
+  DefAsserts.lirCopyDeny cfg.copyGate C p.funcs.size
+
 /-- **Certified `--opt` replay (zero-RC / immortal)**: replays `Recheck.runLir`,
 checks the certificate's optimisation trace with `optStage` (`Lir.Opt.replayTrace`: proved site
 transforms at the shipped sites and validated replacements under their shipped plans; no search),
@@ -663,7 +671,7 @@ compacts unreachable functions via `Lir.Gc.compactExports`, selects Xv, validate
 post-opt allocation certificate, and emits the checked ELF64 object. -/
 def runOpt (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let optLir ← optStage f.lowered.program cert.trace
+  let optLir ← optStage (optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := optCompactBackendConfig cfg f cert.base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
@@ -802,7 +810,7 @@ checked ELF64 object. -/
 def runOptRc (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact := do
   let f ← RcReplay.runFrontUnified cfg P cert.rc
-  let optLir ← optStage f.lowered.program cert.trace
+  let optLir ← optStage (optDeny cfg f.cfg.base f.lowered.program) f.lowered.program cert.trace
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let bcfg := rcOptCompactBackendConfig cfg f cert.rc.base gcMap
   let xv ← (Xv.Select.selectFor cfg.isa compactLir).mapError Err.ofSelect
@@ -864,7 +872,7 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program (optDeny cfg C lowered.program)
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let compactEnv := remapXlEnv gcMap cfg.env
   let compactReps := Lir.Gc.remapReps gcMap lowered.reps
@@ -897,7 +905,7 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) :
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program (optDeny cfg C lowered.program)
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let compactEnv := remapXlEnv gcMap cfg.env
   let compactReps := Lir.Gc.remapReps gcMap lowered.reps
@@ -952,6 +960,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
   let (optLir, optTrace) := Lir.Opt.runTraced lowered.runtime.program
+    (optDeny cfg candidate.base lowered.runtime.program)
   let (compactLir, gcMap) := Lir.Gc.compactExports optLir
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     Lir.Gc.remapReps gcMap (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps

@@ -458,18 +458,18 @@ private def treeNoRc : Src.NatSet := ((Src.NatSet.insert .leaf 0).insert 1).inse
 
 -- M1: Unhonoured written `@borrowed` contract rejected with DO-25 named diagnostic.
 #guard match writtenHonouredE a2Prog .leaf a2Full.2.2 with
-  | .error msg => (msg.splitOn "contract.written").length > 1 && (msg.splitOn "@borrowed").length > 1
+  | .error msg => (msg.splitOn "@[borrowed] not honoured").length > 1
   | .ok () => false
 
 -- M2: Unhonoured written `@unique` parameter contract rejected with DO-25 named diagnostic.
 #guard match writtenHonouredE a2Prog a2Full.2.1 .leaf with
-  | .error msg => (msg.splitOn "contract.written").length > 1 && (msg.splitOn "@unique").length > 1
+  | .error msg => (msg.splitOn "@[unique] not honoured").length > 1
   | .ok () => false
 
 -- M3: Unhonoured written `@unique` result contract rejected with DO-25 named diagnostic.
 private def badRetUniqSigs : UniqSigs := Src.NatMap.insert .leaf 2 ([true], false)
 #guard match writtenHonouredE a2Prog a2Full.2.1 badRetUniqSigs with
-  | .error msg => (msg.splitOn "@unique result").length > 1
+  | .error msg => (msg.splitOn "result: @[unique] not honoured").length > 1
   | .ok () => false
 
 -- M4: `dec` of a shared (non-`dun`) value rejected by `checkNoRcCode`!
@@ -961,8 +961,8 @@ private def a1AssertsNoAlloc : Src.NatMap _root_.Ixon.DefAsserts :=
       match Recheck.DefAsserts.check badBrwCtx .leaf none,
             Recheck.DefAsserts.check badUniqCtx .leaf none with
       | .error e1, .error e2 =>
-        e1.code == "assert.contract.written" && (e1.message.splitOn "@borrowed").length > 1 &&
-        e2.code == "assert.contract.written" && (e2.message.splitOn "@unique").length > 1
+        e1.code == "assert.contract.written" && (e1.message.splitOn "@[borrowed]").length > 1 &&
+        e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
       | _, _ => false
     | none => false
   | none => false
@@ -1278,7 +1278,7 @@ private def badUniqZeroRcFront : Recheck.RcReplay.ProducedFir :=
 
 #guard selectRcPolicyForSrc badUniqZeroRcFront.src badUniqZeroRcFront.fir == .zeroRc
 #guard match Recheck.RcReplay.verifyWrittenContractsForZeroRc badUniqZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
   | .ok () => false
 #guard match Recheck.RcReplay.finishZeroRcCert {} badUniqZeroRcFront with
   | .error e => e.code == "assert.contract.written"
@@ -1296,13 +1296,13 @@ private def goodBorrowZeroRcFront : Recheck.RcReplay.ProducedFir :=
 #guard Recheck.RcReplay.autoPolicy badUniqZeroRcFront == .plainRc
 #guard Recheck.RcReplay.autoPolicy goodBorrowZeroRcFront == .plainRc
 #guard match Recheck.RcReplay.verifyWrittenContractsForZeroRc goodBorrowZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
   | .ok () => false
 #guard match Recheck.OptReplay.finishZeroRcOptCert {} badUniqZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
   | .ok _ => false
 #guard match Recheck.OptReplay.finishZeroRcOptCert {} goodBorrowZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
   | .ok _ => false
 
 -- Positive control: unannotated scalar zero-RC program (no written `@borrowed`/`@unique` contracts)
@@ -1395,20 +1395,20 @@ private def emptyReading : Src.KernelFront.Reading := default
     match Recheck.DefAsserts.checkArtifact .leaf art (some []),
           Recheck.DefAsserts.checkWithReading emptyReading art default with
     | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && (e1.message.splitOn "@unique").length > 1 &&
-      e2.code == "assert.contract.written" && (e2.message.splitOn "@unique").length > 1
+      e1.code == "assert.contract.written" && (e1.message.splitOn "@[unique]").length > 1 &&
+      e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
     | _, _ => false
   | none => false
 #guard match mkForgedZeroRcArtifact? badUniqZeroRcProg with
   | some art =>
     match Recheck.DefAsserts.checkWithReading emptyReading art default with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
     | .ok () => false
   | none => false
 #guard match mkForgedZeroRcArtifact? a2Prog with
   | some art =>
     match Recheck.DefAsserts.checkWithReading emptyReading art default with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
     | .ok () => false
   | none => false
 
@@ -1417,21 +1417,21 @@ private def emptyReading : Src.KernelFront.Reading := default
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
         { base := default, trace := default } with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
     | .ok () => false
   | none => false
 #guard match mkForgedZeroRcOptArtifact? badUniqZeroRcProg with
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
         { base := default, trace := default } with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@unique").length > 1
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
     | .ok () => false
   | none => false
 #guard match mkForgedZeroRcOptArtifact? a2Prog with
   | some art =>
     match Recheck.OptReplay.checkOptWithReading emptyReading art
         { base := default, trace := default } with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@borrowed").length > 1
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
     | .ok () => false
   | none => false
 
@@ -1442,8 +1442,8 @@ private def emptyReading : Src.KernelFront.Reading := default
     match Recheck.DefAsserts.check preCtx .leaf none,
           Recheck.DefAsserts.check postCtx .leaf none with
     | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && (e1.message.splitOn "@unique").length > 1 &&
-      e2.code == "assert.contract.written" && (e2.message.splitOn "@unique").length > 1
+      e1.code == "assert.contract.written" && (e1.message.splitOn "@[unique]").length > 1 &&
+      e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
     | _, _ => false
   | none => false
 
@@ -1528,11 +1528,11 @@ private def liftedLamEnriched : Fir.Program :=
 #guard (liftedLamEnriched.fun? 2).map (·.contracts) == some [.unique]
 -- Forged cert omitting lifted `.lam` `@borrowed` is rejected fail-closed!
 #guard match writtenHonouredE liftedLamEnriched .leaf (Src.NatMap.insert .leaf 2 ([true], false)) with
-  | .error msg => (msg.splitOn "f1 param 1").length > 1 && (msg.splitOn "@borrowed").length > 1
+  | .error msg => (msg.splitOn "function f1 (constant 984) parameter 1").length > 1 && (msg.splitOn "@[borrowed]").length > 1
   | .ok () => false
 -- Forged cert omitting lifted `.lam` `@unique` is rejected fail-closed!
 #guard match writtenHonouredE liftedLamEnriched (Src.NatMap.insert .leaf 1 [false, true]) .leaf with
-  | .error msg => (msg.splitOn "f2 param 0").length > 1 && (msg.splitOn "@unique").length > 1
+  | .error msg => (msg.splitOn "function f2 (constant 984) parameter 0").length > 1 && (msg.splitOn "@[unique]").length > 1
   | .ok () => false
 -- Honoured lifted `.lam` contracts ARE accepted!
 #guard (writtenHonouredE liftedLamEnriched
@@ -1832,7 +1832,7 @@ private def validMidPositiveOk : Bool :=
           match Fir.lower anf with
           | .error _ => false
           | .ok rawFir =>
-            let optRawFir := Own.Plain.FirOpt.runRaw rawFir
+            let optRawFir := Own.Plain.FirOpt.runRaw .leaf rawFir
             let optFir := plainLowerFir optRawFir
             let enrichedFir := enrichWrittenContractsFrom validMidSrc anf optFir
             match buildLiveRcCtxs enrichedFir false with

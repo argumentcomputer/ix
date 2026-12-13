@@ -64,14 +64,16 @@ private def getQuotKind : GetM QuotKind := do
   | 0 => return .type | 1 => return .ctor | 2 => return .lift | 3 => return .ind
   | v => throw s!"getQuotKind: invalid {v}"
 
-private def putDefAsserts (a : DefAsserts) : PutM Unit :=
+private def putDefAsserts (a : DefAsserts) : PutM Unit := do
   putU8 a.toCode
+  putDefAssertsExt a
 
 private def getDefAsserts : GetM DefAsserts := do
   let v ← getU8
-  match DefAsserts.ofCode? v with
+  let ext ← getDefAssertsExt v
+  match DefAsserts.ofCodes? v ext with
   | some a => return a
-  | none => throw s!"getDefAsserts: invalid {v}"
+  | none => throw s!"getDefAsserts: invalid {v} {ext}"
 
 private def getTagN0Value : GetM UInt64 := return (← getTagN 0).value
 

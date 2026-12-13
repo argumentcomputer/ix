@@ -294,7 +294,7 @@ def optBackendConfigBytes (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) 
 (`f.lowered.repsBytes`). -/
 def runOptBytes (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let optLir ← optStage f.lowered.program cert.trace
+  let optLir ← optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
@@ -333,7 +333,7 @@ def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let optLir ← optStage prog' trace
+  let optLir ← optStage (OptReplay.optDeny cfg f.cfg.base prog') prog' trace
   let rcEnv := rcOptEnv cfg f base
   let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv base.alloc).mapError Err.ofValidate
@@ -368,7 +368,7 @@ def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program (OptReplay.optDeny cfg C lowered.program)
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
@@ -414,7 +414,7 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let (optLir, optTrace) := Lir.Opt.runTraced prog'
+  let (optLir, optTrace) := Lir.Opt.runTraced prog' (OptReplay.optDeny cfg candidate.base prog')
   let rcEnv : Xv.Xl.Env := { f.envUnified cfg.env with allowRbp := cfg.env.allowRbp }
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>

@@ -3744,8 +3744,8 @@ theorem sinkLoadPassLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Prog
           (sinkLoadAt_sim p fi args mem ctx)
           (sinkLoadPassLoop_sim fuel (doneFns.insert fi) (sinkLoadAt p fi) args mem ctx)
 
-theorem inlineTailLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (inlineTailLoop fuel p).wellFormed = true
+theorem inlineTailLoop_wellFormed (deny : CopyDeny) : ∀ (fuel : Nat) {p : Program},
+    p.wellFormed = true → (inlineTailLoop deny fuel p).wellFormed = true
   | 0, _, hwf => hwf
   | fuel + 1, p, hwf => by
       unfold inlineTailLoop
@@ -3754,16 +3754,16 @@ theorem inlineTailLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
       · rename_i fi blk _
         dsimp only
         split
-        · exact inlineTailLoop_wellFormed fuel
+        · exact inlineTailLoop_wellFormed deny fuel
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineTailSite_sameIfaceAt h)))
         · exact hwf
 
-theorem inlineTailLoop_sim : ∀ (fuel : Nat) (p : Program)
+theorem inlineTailLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineTailLoop fuel p) k args mem ctx)
+      (fun k => eval (inlineTailLoop deny fuel p) k args mem ctx)
   | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
   | fuel + 1, p, args, mem, ctx => by
       unfold inlineTailLoop
@@ -3777,7 +3777,7 @@ theorem inlineTailLoop_sim : ∀ (fuel : Nat) (p : Program)
             fun _ h => inlineTailSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi) fi args mem ctx
-          have h3 := inlineTailLoop_sim fuel
+          have h3 := inlineTailLoop_sim deny fuel
             (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineTailSite p fi blk)).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
@@ -3785,8 +3785,8 @@ theorem inlineTailLoop_sim : ∀ (fuel : Nat) (p : Program)
                 (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
         · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
 
-theorem inlineHelpersLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (inlineHelpersLoop fuel p).wellFormed = true
+theorem inlineHelpersLoop_wellFormed (deny : CopyDeny) : ∀ (fuel : Nat) {p : Program},
+    p.wellFormed = true → (inlineHelpersLoop deny fuel p).wellFormed = true
   | 0, _, hwf => hwf
   | fuel + 1, p, hwf => by
       unfold inlineHelpersLoop
@@ -3795,16 +3795,16 @@ theorem inlineHelpersLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact inlineHelpersLoop_wellFormed fuel
+        · exact inlineHelpersLoop_wellFormed deny fuel
             (mergeJumpAt_wellFormed (runLocalAt_wellFormed
               (acceptFuncStep_wellFormed hwf fun _ h => inlineCallSite_sameIfaceAt h)))
         · exact hwf
 
-theorem inlineHelpersLoop_sim : ∀ (fuel : Nat) (p : Program)
+theorem inlineHelpersLoop_sim (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq (inlineClock fuel)
       (fun k => eval p k args mem ctx)
-      (fun k => eval (inlineHelpersLoop fuel p) k args mem ctx)
+      (fun k => eval (inlineHelpersLoop deny fuel p) k args mem ctx)
   | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
   | fuel + 1, p, args, mem, ctx => by
       unfold inlineHelpersLoop
@@ -3818,7 +3818,7 @@ theorem inlineHelpersLoop_sim : ∀ (fuel : Nat) (p : Program)
             fun _ h => inlineCallSite_sim h args mem ctx
           have h2 := runLocalAt_sim (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi args mem ctx
           have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi args mem ctx
-          have h3 := inlineHelpersLoop_sim fuel
+          have h3 := inlineHelpersLoop_sim deny fuel
             (mergeJumpAt (runLocalAt (acceptFuncStep p fi (inlineCallSite p fi blk pos)).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
             (sim_eq_comp (eval_mono _ args mem ctx) h1
@@ -4169,25 +4169,26 @@ theorem postLoopStages_sim (unchanged : Src.NatSet) (p : Program)
           (mergeJumpPassLoop_sim _ _ _ args mem ctx))))
 
 /-- `Lir.Opt.run` preserves `Lir.Program.wellFormed`. -/
-theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
-    (Lir.Opt.run p).wellFormed = true := by
+theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) (deny : CopyDeny := .leaf) :
+    (Lir.Opt.run p deny).wellFormed = true := by
   unfold Lir.Opt.run
   exact postLoopStages_wellFormed _ (loopStages_wellFormed
     (sinkLoadPassLoop_wellFormed _ _ (unrollLoop_wellFormed _ _ (inlineSelfLoop_wellFormed _ _
     (ifConvLoop_wellFormed _ _ (versionOddLoop_wellFormed _ _
-      (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _
+      (inlineHelpersLoop_wellFormed _ _ (inlineTailLoop_wellFormed _ _
         (versionOddFuncLoop_wellFormed _ _ (mergeJumpPassLoop_wellFormed _ _ (runLocal_wellFormed hwf)))))))))))
 
 /-- **End-to-end clocked simulation for `Lir.Opt.run`** (with composed clock map `runClock`). -/
-theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq runClock (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.run p) k args mem ctx) := by
+theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
+    (deny : CopyDeny := .leaf) :
+    Sem.Sim Eq runClock (fun k => eval p k args mem ctx) (fun k => eval (Lir.Opt.run p deny) k args mem ctx) := by
   unfold Lir.Opt.run
   dsimp only
   let p1 := runLocal p
   let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
   let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
-  let p2 := inlineTailLoop tailInlineFuel p1v
-  let p3 := inlineHelpersLoop helperInlineFuel p2
+  let p2 := inlineTailLoop deny tailInlineFuel p1v
+  let p3 := inlineHelpersLoop deny helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
   let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
@@ -4198,8 +4199,8 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   have h1 := runLocal_sim p args mem ctx
   have h1m := mergeJumpPassLoop_sim mergeJumpPassFuel .leaf p1 args mem ctx
   have h1v := versionOddFuncLoop_sim versionOddFuncFuel .leaf p1m args mem ctx
-  have h2 := inlineTailLoop_sim tailInlineFuel p1v args mem ctx
-  have h3 := inlineHelpersLoop_sim helperInlineFuel p2 args mem ctx
+  have h2 := inlineTailLoop_sim deny tailInlineFuel p1v args mem ctx
+  have h3 := inlineHelpersLoop_sim deny helperInlineFuel p2 args mem ctx
   have h4 := versionOddLoop_sim versionOddFuel .leaf p3 args mem ctx
   have h5 := ifConvLoop_sim ifConvFuel .leaf p4 args mem ctx
   have h6 := inlineSelfLoop_sim selfInlineFuel .leaf p5 args mem ctx
@@ -4222,11 +4223,12 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
                           h10)))))))))))
 
 /-- **End-to-end behaviour refinement for `Lir.Opt.run`.** -/
-theorem run_refines (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+theorem run_refines (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
+    (deny : CopyDeny := .leaf) :
     Sem.Behaviour.Refines Eq
       (Sem.behaviour fun k => eval p k args mem ctx)
-      (Sem.behaviour fun k => eval (Lir.Opt.run p) k args mem ctx) :=
-  (run_sim p args mem ctx).refines (eval_mono p args mem ctx) (eval_mono (Lir.Opt.run p) args mem ctx)
+      (Sem.behaviour fun k => eval (Lir.Opt.run p deny) k args mem ctx) :=
+  (run_sim p args mem ctx deny).refines (eval_mono p args mem ctx) (eval_mono (Lir.Opt.run p deny) args mem ctx)
 
 /-- External certificate replay preserves `wellFormed` and refines `Lir.eval`. -/
 theorem validateCert_wellFormed {p cert q : Program} (h : validateCert p cert = .ok q) :
@@ -4330,8 +4332,8 @@ private theorem sinkLoadPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.Nat
       · rename_i fi _
         exact (sinkLoadAt_sameIface p fi).trans (sinkLoadPassLoop_sameIface fuel (doneFns.insert fi) _)
 
-private theorem inlineTailLoop_sameIface : ∀ (fuel : Nat) (p : Program),
-    SameIface p (inlineTailLoop fuel p)
+private theorem inlineTailLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program),
+    SameIface p (inlineTailLoop deny fuel p)
   | 0, p => SameIface.refl p
   | fuel + 1, p => by
       unfold inlineTailLoop
@@ -4342,11 +4344,11 @@ private theorem inlineTailLoop_sameIface : ∀ (fuel : Nat) (p : Program),
         split
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineTailSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (inlineTailLoop_sameIface fuel _)
+            (inlineTailLoop_sameIface deny fuel _)
         · exact SameIface.refl p
 
-private theorem inlineHelpersLoop_sameIface : ∀ (fuel : Nat) (p : Program),
-    SameIface p (inlineHelpersLoop fuel p)
+private theorem inlineHelpersLoop_sameIface (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program),
+    SameIface p (inlineHelpersLoop deny fuel p)
   | 0, p => SameIface.refl p
   | fuel + 1, p => by
       unfold inlineHelpersLoop
@@ -4357,7 +4359,7 @@ private theorem inlineHelpersLoop_sameIface : ∀ (fuel : Nat) (p : Program),
         split
         · exact (((acceptFuncStep_sameIfaceAt fun _ h => inlineCallSite_sameIfaceAt h).1.trans
             (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (inlineHelpersLoop_sameIface fuel _)
+            (inlineHelpersLoop_sameIface deny fuel _)
         · exact SameIface.refl p
 
 private theorem versionOddFuncLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
@@ -4493,24 +4495,25 @@ private theorem postLoopStages_sameIface (unchanged : Src.NatSet) (p : Program) 
 
 /-- `Lir.Opt.run` preserves `main`, `funcs.size`, and every function's calling
 convention, parameter list, and result count. -/
-theorem run_sameIface (p : Program) : SameIface p (Lir.Opt.run p) := by
+theorem run_sameIface (p : Program) (deny : CopyDeny := .leaf) : SameIface p (Lir.Opt.run p deny) := by
   unfold Lir.Opt.run
   dsimp only
   exact
     (((((((((((runLocal_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
       (versionOddFuncLoop_sameIface _ _ _)).trans
-      (inlineTailLoop_sameIface _ _)).trans
-      (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
+      (inlineTailLoop_sameIface _ _ _)).trans
+      (inlineHelpersLoop_sameIface _ _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
       (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
       (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)).trans
       (loopStages_sameIface _)).trans
       (postLoopStages_sameIface _ _)
 
 /-- `Lir.Opt.run` preserves every function's calling convention, parameters, and result count. -/
-theorem run_func_iface (p : Program) {g : FunId} {F : Func} (hF : p.funcs[g]? = some F) :
-    ∃ G, (Lir.Opt.run p).funcs[g]? = some G ∧
+theorem run_func_iface (p : Program) {g : FunId} {F : Func} (hF : p.funcs[g]? = some F)
+    (deny : CopyDeny := .leaf) :
+    ∃ G, (Lir.Opt.run p deny).funcs[g]? = some G ∧
       G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results :=
-  (run_sameIface p).2.2 g F hF
+  (run_sameIface p deny).2.2 g F hF
 
 private theorem func_checkShape_withMain (main₁ main₂ : FunId) (funcs : Array Func)
     (fi : FunId) (f : Func) :
@@ -4861,12 +4864,12 @@ private theorem findNextSinkLoadFunc_withMain (doneFns : Src.NatSet) (p : Progra
     findNextSinkLoadFunc doneFns { p with main := g } = findNextSinkLoadFunc doneFns p := by
   cases p; unfold findNextSinkLoadFunc; rfl
 
-private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) :
-    findNextTailHelperSite { p with main := g } = findNextTailHelperSite p := by
+private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny) :
+    findNextTailHelperSite { p with main := g } deny = findNextTailHelperSite p deny := by
   cases p; unfold findNextTailHelperSite findTailHelperSite; rfl
 
-private theorem findNextHelperSite_withMain (p : Program) (g : FunId) :
-    findNextHelperSite { p with main := g } = findNextHelperSite p := by
+private theorem findNextHelperSite_withMain (p : Program) (g : FunId) (deny : CopyDeny) :
+    findNextHelperSite { p with main := g } deny = findNextHelperSite p deny := by
   cases p; unfold findNextHelperSite findHelperCallSite; rfl
 
 private theorem findNextSelfSite_withMain (counts : Src.NatMap Nat) (p : Program) (g : FunId) :
@@ -5085,13 +5088,13 @@ private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.Na
             exact versionOddFuncLoop_withMain fuel (doneFns.insert fi) _ g
           · rfl
 
-private theorem inlineTailLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    inlineTailLoop fuel { p with main := g } = { inlineTailLoop fuel p with main := g }
+private theorem inlineTailLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program) (g : FunId),
+    inlineTailLoop deny fuel { p with main := g } = { inlineTailLoop deny fuel p with main := g }
   | 0, _, _ => rfl
   | fuel + 1, p, g => by
       unfold inlineTailLoop
       rw [findNextTailHelperSite_withMain]
-      cases findNextTailHelperSite p with
+      cases findNextTailHelperSite p deny with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk⟩ := site
@@ -5100,16 +5103,16 @@ private theorem inlineTailLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : Fu
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact inlineTailLoop_withMain fuel _ g
+            exact inlineTailLoop_withMain deny fuel _ g
           · rfl
 
-private theorem inlineHelpersLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    inlineHelpersLoop fuel { p with main := g } = { inlineHelpersLoop fuel p with main := g }
+private theorem inlineHelpersLoop_withMain (deny : CopyDeny) : ∀ (fuel : Nat) (p : Program) (g : FunId),
+    inlineHelpersLoop deny fuel { p with main := g } = { inlineHelpersLoop deny fuel p with main := g }
   | 0, _, _ => rfl
   | fuel + 1, p, g => by
       unfold inlineHelpersLoop
       rw [findNextHelperSite_withMain]
-      cases findNextHelperSite p with
+      cases findNextHelperSite p deny with
       | none => rfl
       | some site =>
           obtain ⟨fi, blk, pos⟩ := site
@@ -5118,7 +5121,7 @@ private theorem inlineHelpersLoop_withMain : ∀ (fuel : Nat) (p : Program) (g :
           dsimp only
           split
           · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact inlineHelpersLoop_withMain fuel _ g
+            exact inlineHelpersLoop_withMain deny fuel _ g
           · rfl
 
 private theorem versionOddLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -5277,20 +5280,20 @@ private theorem postLoopStages_withMain (unchanged : Src.NatSet) {q : Program} {
 
 /-- `Lir.Opt.run` commutes with retargeting `main` to any valid function index `g`. -/
 theorem run_withMain {p : Program} {g : FunId}
-    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) :
-    Lir.Opt.run { p with main := g } = { Lir.Opt.run p with main := g } := by
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) (deny : CopyDeny := .leaf) :
+    Lir.Opt.run { p with main := g } deny = { Lir.Opt.run p deny with main := g } := by
   unfold Lir.Opt.run
   dsimp only
   let p9 := loopStages (sinkLoadPassLoop sinkLoadPassFuel .leaf (unrollLoop unrollFuel .leaf
     (inlineSelfLoop selfInlineFuel .leaf (ifConvLoop ifConvFuel .leaf
-      (versionOddLoop versionOddFuel .leaf (inlineHelpersLoop helperInlineFuel
-        (inlineTailLoop tailInlineFuel (versionOddFuncLoop versionOddFuncFuel .leaf
+      (versionOddLoop versionOddFuel .leaf (inlineHelpersLoop deny helperInlineFuel
+        (inlineTailLoop deny tailInlineFuel (versionOddFuncLoop versionOddFuncFuel .leaf
           (mergeJumpPassLoop mergeJumpPassFuel .leaf (runLocal p))))))))))
   have hsi9 : SameIface p p9 :=
     ((((((((((runLocal_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
       (versionOddFuncLoop_sameIface _ _ _)).trans
-      (inlineTailLoop_sameIface _ _)).trans
-      (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
+      (inlineTailLoop_sameIface _ _ _)).trans
+      (inlineHelpersLoop_sameIface _ _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
       (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
       (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)).trans
       (loopStages_sameIface _)
@@ -5305,11 +5308,11 @@ theorem run_withMain {p : Program} {g : FunId}
 function `g` (`cx_init` or any exported root) with clock map `Lir.Opt.runClock`. -/
 theorem run_sim_at {p : Program} {g : FunId}
     (hm : p.main < p.funcs.size) (hg : g < p.funcs.size)
-    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    (args : List Word) (mem : X86.Memory) (ctx : Word) (deny : CopyDeny := .leaf) :
     Sem.Sim Eq runClock
       (fun k => eval { p with main := g } k args mem ctx)
-      (fun k => eval { Lir.Opt.run p with main := g } k args mem ctx) := by
-  rw [← run_withMain hm hg]
-  exact run_sim { p with main := g } args mem ctx
+      (fun k => eval { Lir.Opt.run p deny with main := g } k args mem ctx) := by
+  rw [← run_withMain hm hg deny]
+  exact run_sim { p with main := g } args mem ctx deny
 
 end IxCC.Lir.Opt

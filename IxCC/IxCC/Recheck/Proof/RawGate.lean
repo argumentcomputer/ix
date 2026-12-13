@@ -322,13 +322,15 @@ theorem allowProcs_rawProgram (a : Annot) :
     · exact freeProcs_rawProgram hlen main ll p hp
   | unboxed =>
     simp only [allowProcs, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hp
-    rcases hp with (((((rfl | rfl | rfl | rfl) | hp) | hp) | hp) | hp) | hp
+    rcases hp with (((((rfl | rfl | rfl | rfl | rfl | rfl) | hp) | hp) | hp) | hp) | hp
     · exact toRaw hlen main ll (by simp only [ArrayNative.arrReuseBase, ArrayNative.arrBase]; omega)
         (arrRaw_natPow hlen main ll)
     · exact toRaw hlen main ll (by simp only [ArrayNative.arrReuseBase, ArrayNative.arrBase]; omega)
         (arrRaw_natGcd hlen main ll)
     · exact raw_arr hlen main ll (k := 0) rfl (by decide) rfl
     · exact raw_arr hlen main ll (k := 1) rfl (by decide) rfl
+    · exact raw_arr hlen main ll (k := 5) rfl (by decide) rfl
+    · exact raw_arr hlen main ll (k := 17) (by unfold ArrayNative.arrOpWrapperId; omega) (by decide) rfl
     · exact packedBlock_rawProgram hlen main ll p hp
     · exact packedUniqProcs_rawProgram hlen main ll p hp
     · exact pushUniqProcs_rawProgram hlen main ll p hp

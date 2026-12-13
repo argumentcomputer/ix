@@ -483,27 +483,27 @@ structure BadStructUnique where
 inductive BadIndBoth where
   | mk (@[shared, erased] x : Nat)
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on theorems -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on theorems -/
 #guard_msgs in
 @[no_rc] theorem badThmNoRc : True := trivial
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial, unsafe, or opaque definitions -/
 #guard_msgs in
 @[no_alloc] partial def badPartialNoAlloc (n : Nat) : Nat := badPartialNoAlloc n
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial or unsafe definitions -/
 #guard_msgs in
 @[bounded_stack] unsafe def badUnsafeBounded : Nat := 0
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial, unsafe, or opaque definitions -/
 #guard_msgs in
 @[no_rc] opaque badOpaqueNoRc : Nat := 0
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial, unsafe, or opaque definitions -/
 #guard_msgs in
 @[no_rc] unsafe opaque badUnsafeOpaque : Nat := 0
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are only allowed on safe definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are only allowed on safe definitions -/
 #guard_msgs in
 @[no_rc] axiom badAxiomNoRc : Nat
 
@@ -547,11 +547,11 @@ attribute [no_alloc, bounded_stack] lateStructural
 #guard_msgs in
 attribute [no_rc] lateWellFounded
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial, unsafe, or opaque definitions -/
 #guard_msgs in
 attribute [no_rc] latePartial
 
-/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions -/
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial or unsafe definitions -/
 #guard_msgs in
 attribute [no_alloc] lateUnsafe
 

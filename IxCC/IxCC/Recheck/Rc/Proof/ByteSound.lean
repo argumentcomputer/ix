@@ -653,7 +653,7 @@ theorem src_fir_bytes_unified {cfg : Config} {P : Src.Program} {c : Cert}
   have hrawExp : rootFn ∈ rawFir.exports := by
     rw [(Fir.Proof.lowerArr_fields hfir).2.1]
     exact List.mem_of_getElem? hanf0
-  obtain ⟨sf, hsfOpt, hsfLen⟩ := Own.Plain.FirOpt.run_export_fun_params rawFir hrawExp hfdRaw
+  obtain ⟨sf, hsfOpt, hsfLen⟩ := Own.Plain.FirOpt.run_export_fun_params (A := cfg.copyGate) rawFir hrawExp hfdRaw
   rw [hopt] at hsfOpt
   have hltFir : rootFn < f.fir.size := by
     have h1 : rootFn < rawFir.size := by rw [(Fir.Proof.lowerArr_fields hfir).1]; exact hfnLt
@@ -1122,7 +1122,8 @@ private def optBytesEntryOf (a : OptArtifact) (r fn : Nat) : Rt.Entry :=
 theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
     (h : runOptBytes cfg P cert = .ok a) :
     Recheck.runLir cfg P cert.base = .ok a.front ∧
-    optStage a.front.lowered.program cert.trace = .ok a.optLir ∧
+    optStage (OptReplay.optDeny cfg a.front.cfg a.front.lowered.program) a.front.lowered.program
+      cert.trace = .ok a.optLir ∧
     Xv.Select.select a.optLir = .ok a.xv ∧
     Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optBackendConfigBytes cfg a.front cert.base) = .ok a.backend ∧
@@ -1136,7 +1137,7 @@ theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : optStage f.lowered.program cert.trace with
+    cases ho : optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -1650,7 +1651,7 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
     ∃ prog' entryFn,
       wrapBytesProgram a.front = some (prog', entryFn) ∧
-      optStage prog' cert.trace = .ok a.optLir ∧
+      optStage (OptReplay.optDeny cfg a.front.cfg.base prog') prog' cert.trace = .ok a.optLir ∧
       Xv.Select.select a.optLir = .ok a.xv ∧
       Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
       Backend.emit a.xl (rcOptBackendConfigBytes cfg a.front entryFn cert.rc.base) = .ok a.backend ∧
@@ -1669,7 +1670,7 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     | some pair =>
       obtain ⟨prog', entryFn⟩ := pair
       simp only [hw] at h
-      cases ho : optStage prog' cert.trace with
+      cases ho : optStage (OptReplay.optDeny cfg f.cfg.base prog') prog' cert.trace with
       | error e => simp [ho] at h
       | ok optLir =>
         simp only [ho] at h

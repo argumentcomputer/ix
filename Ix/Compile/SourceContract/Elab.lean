@@ -509,6 +509,15 @@ meta def elabDoAnnotatedLet : Do.DoElab := fun stx dec => do
       "annotated do-block let requires a direct let binding (bind nested monadic '←' expressions first)"
   attachLet expr
 
+/-- The constant a declaration command has just declared under the identifier `id`: the current
+namespace's `id` when it exists. Resolving `id` as a reference instead is ambiguous when an
+exported name shares it (a root-namespace `insert` against `Insert.insert`); a `private` or
+`_root_` name falls back to that resolution. -/
+private meta def declaredConst (id : Syntax) : CommandElabM Lean.Name := do
+  let declName := (← getCurrNamespace) ++ id.getId
+  if (← getEnv).contains declName then pure declName
+  else resolveGlobalConstNoOverload id
+
 /-! ### Declaration elaborator (`def`, `abbrev`, `opaque`, `axiom`) -/
 
 @[command_elab SourceSyntax.declaration]
@@ -541,7 +550,7 @@ meta def elabDeclaration : CommandElab := fun stx => do
   let ordinaryDecl := decl.setKind targetDeclKind |>.setArg 2 ordinarySig
   let ordinary := stx.setKind ``Parser.Command.declaration |>.setArg 1 ordinaryDecl
   elabCommand ordinary
-  let name ← resolveGlobalConstNoOverload ordinaryDecl[1][0]
+  let name ← declaredConst ordinaryDecl[1][0]
   let source ← getConstInfo name
   if sourceHasAnnotations source then
     let contract ← match SourceContract.fromAnnotations source with
@@ -624,7 +633,7 @@ meta def elabAnnotatedStructure : CommandElab := fun stx => do
     #[decl[0], decl[1], decl[2], decl[3], bodyOpt, decl[7]]
   let ordinary := stx.setKind ``Parser.Command.declaration |>.setArg 1 ordinaryStruct
   elabCommand ordinary
-  let structName ← resolveGlobalConstNoOverload decl[1][0]
+  let structName ← declaredConst decl[1][0]
   let .inductInfo ind ← getConstInfo structName
     | throwErrorAt stx "expected inductive info for structure {structName}"
   let some ctorName := ind.ctors.head?
@@ -728,7 +737,7 @@ meta def elabAnnotatedInductive : CommandElab := fun stx => do
     #[decl[0], decl[1], decl[2], decl[3], mkNullNode plainCtors, decl[5], decl[6]]
   let ordinary := stx.setKind ``Parser.Command.declaration |>.setArg 1 ordinaryInd
   elabCommand ordinary
-  let indName ← resolveGlobalConstNoOverload decl[1][0]
+  let indName ← declaredConst decl[1][0]
   let .inductInfo ind ← getConstInfo indName
     | throwErrorAt stx "expected inductive info for {indName}"
   unless ind.ctors.length == ctorAnns.size do

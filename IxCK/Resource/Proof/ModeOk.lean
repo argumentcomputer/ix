@@ -216,11 +216,13 @@ def StateJoinGe (pre post σ_join : AState) : Prop :=
     | _, _ => False) ∧
   (∀ i, i < pre.spent.size → post.spent[i]? = some true → σ_join.spent[i]? = some true)
 
-/-- `r_join` soundly over-approximates alt result `r_j` (filtered to bindings `< preSize`). -/
-def ValJoinGe (preSize : Nat) (r_j r_join : AVal) : Prop :=
+/-- `r_join` soundly over-approximates alt result `r_j` (filtered to bindings `< preSize`). A
+dependency on a binding dead in the joined state `σ_join` may be dropped: that binding is never
+read again after the case, so the result is the only holder of what it aliased through it. -/
+def ValJoinGe (σ_join : AState) (preSize : Nat) (r_j r_join : AVal) : Prop :=
   r_j.skel.admits r_join.skel = true ∧
   (r_join.own = .uniq → r_j.own = .uniq) ∧
-  (∀ d ∈ r_j.deps, d < preSize → d ∈ r_join.deps) ∧
+  (∀ d ∈ r_j.deps, d < preSize → d ∈ r_join.deps ∨ σ_join.st[d]? = some .dead) ∧
   (∀ reg ∈ r_j.regs, reg ∈ r_join.regs) ∧
   (r_j.onceOnly = true → r_join.onceOnly = true)
 
@@ -427,7 +429,7 @@ inductive AAlts (P : Prog) :
       Runs (valid r_j "a case alternative's result") σ_chk_j () σ_val_j →
       Runs (isUniq r_j) σ_val_j uniq_j σ_u_j →
       StateJoinGe pre σ_u_j σ_join →
-      ValJoinGe pre.st.size
+      ValJoinGe σ_join pre.st.size
         { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared }
         r_join →
       AAlts P env k mv consuming pre (j + 1) cas altTs r_join σ_join →
@@ -702,7 +704,7 @@ theorem AAlts_get {P : Prog} {env : List ABnd} {k : CaseInfo} {mv : AVal} {consu
           Runs (valid r_j "a case alternative's result") σ_chk_j () σ_val_j ∧
           Runs (isUniq r_j) σ_val_j uniq_j σ_u_j ∧
           StateJoinGe pre σ_u_j σ_join ∧
-          ValJoinGe pre.st.size
+          ValJoinGe σ_join pre.st.size
             { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared }
             r_join
   | _, _, _, .nil, _, _, _, hca, _ => by cases hca

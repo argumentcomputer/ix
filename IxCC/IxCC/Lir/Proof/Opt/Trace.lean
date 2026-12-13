@@ -21,6 +21,8 @@ By induction on the trace, one case per step kind, each reusing the step's simul
 | `check` | `checkProgramWithPlan_setFunc`, `checkProgramWithPlan_sim` |
 
 None of them assumes anything of the program the step is applied to beyond the step applying.
+The copy gate only refuses steps, so it adds no case to the simulation; `replaySteps_cons` states
+that every accepted step passed it.
 -/
 
 set_option autoImplicit false
@@ -145,51 +147,71 @@ theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
       exact sameIface_of_set hF hc.1.1.1.1.2 hc.1.1.1.1.1.1 hc.1.1.1.1.1.2
 
-theorem replaySteps_withMain (g : FunId) :
+/-- The copy gate reads only the functions of the program, not its entry. -/
+theorem stepCopyDenied_withMain (deny : CopyDeny) (p : Program) (g : FunId) (s : Step) :
+    stepCopyDenied deny { p with main := g } s = stepCopyDenied deny p s := by
+  cases s <;> rfl
+
+theorem replaySteps_withMain (deny : CopyDeny) (g : FunId) :
     ∀ (t : Trace) (i : Nat) (p : Program),
-      replaySteps i { p with main := g } t = (replaySteps i p t).map fun q => { q with main := g }
+      replaySteps deny i { p with main := g } t =
+        (replaySteps deny i p t).map fun q => { q with main := g }
   | [], _, _ => rfl
   | s :: t, i, p => by
-      simp only [replaySteps, applyStep_withMain]
-      cases applyStep p s with
-      | none => rfl
-      | some q => exact replaySteps_withMain g t (i + 1) q
+      simp only [replaySteps, applyStep_withMain, stepCopyDenied_withMain]
+      cases stepCopyDenied deny p s with
+      | true => rfl
+      | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases applyStep p s with
+          | none => rfl
+          | some q => exact replaySteps_withMain deny g t (i + 1) q
 
-theorem replaySteps_sim (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    ∀ (t : Trace) (i : Nat) (p q : Program), replaySteps i p t = .ok q →
+/-- An accepted replay of `s :: t` passed the copy gate on `s`, applied `s`, and replayed `t` on
+the result. -/
+theorem replaySteps_cons {deny : CopyDeny} {i : Nat} {p q : Program} {s : Step} {t : Trace}
+    (h : replaySteps deny i p (s :: t) = .ok q) :
+    stepCopyDenied deny p s = false ∧
+      ∃ p1, applyStep p s = some p1 ∧ replaySteps deny (i + 1) p1 t = .ok q := by
+  simp only [replaySteps] at h
+  cases hd : stepCopyDenied deny p s with
+  | true => simp [hd] at h
+  | false =>
+      simp only [hd, Bool.false_eq_true, ↓reduceIte] at h
+      cases hs : applyStep p s with
+      | none => simp [hs] at h
+      | some p1 =>
+          simp only [hs] at h
+          exact ⟨rfl, p1, rfl, h⟩
+
+theorem replaySteps_sim (deny : CopyDeny) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    ∀ (t : Trace) (i : Nat) (p q : Program), replaySteps deny i p t = .ok q →
       Sim Eq (traceClock t) (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx)
   | [], _, p, q, h => by
       simp only [replaySteps, Except.ok.injEq] at h
       subst h
       exact Sem.Sim.refl (fun _ => rfl) _
   | s :: t, i, p, q, h => by
-      simp only [replaySteps] at h
-      cases hs : applyStep p s with
-      | none => simp [hs] at h
-      | some p1 =>
-          simp only [hs] at h
-          exact (show Sim Eq (fun k => stepClock s (traceClock t k)) _ _ from
-            sim_eq_comp (eval_mono q args mem ctx) (applyStep_sim hs args mem ctx)
-              (replaySteps_sim args mem ctx t (i + 1) p1 q h))
+      obtain ⟨-, p1, hs, h⟩ := replaySteps_cons h
+      exact (show Sim Eq (fun k => stepClock s (traceClock t k)) _ _ from
+        sim_eq_comp (eval_mono q args mem ctx) (applyStep_sim hs args mem ctx)
+          (replaySteps_sim deny args mem ctx t (i + 1) p1 q h))
 
-theorem replaySteps_sameIface :
-    ∀ (t : Trace) (i : Nat) (p q : Program), replaySteps i p t = .ok q → SameIface p q
+theorem replaySteps_sameIface (deny : CopyDeny) :
+    ∀ (t : Trace) (i : Nat) (p q : Program), replaySteps deny i p t = .ok q → SameIface p q
   | [], _, p, q, h => by
       simp only [replaySteps, Except.ok.injEq] at h
       subst h
       exact SameIface.refl p
   | s :: t, i, p, q, h => by
-      simp only [replaySteps] at h
-      cases hs : applyStep p s with
-      | none => simp [hs] at h
-      | some p1 =>
-          simp only [hs] at h
-          exact (applyStep_sameIface hs).trans (replaySteps_sameIface t (i + 1) p1 q h)
+      obtain ⟨-, p1, hs, h⟩ := replaySteps_cons h
+      exact (applyStep_sameIface hs).trans (replaySteps_sameIface deny t (i + 1) p1 q h)
 
-theorem replayTrace_spec {p q : Program} {t : Trace} (h : replayTrace p t = .ok q) :
-    replaySteps 0 p t = .ok q ∧ q.wellFormed = true := by
+theorem replayTrace_spec {deny : CopyDeny} {p q : Program} {t : Trace}
+    (h : replayTrace deny p t = .ok q) :
+    replaySteps deny 0 p t = .ok q ∧ q.wellFormed = true := by
   unfold replayTrace at h
-  cases hr : replaySteps 0 p t with
+  cases hr : replaySteps deny 0 p t with
   | error e => simp [hr] at h
   | ok q' =>
       simp only [hr] at h
@@ -201,32 +223,37 @@ theorem replayTrace_spec {p q : Program} {t : Trace} (h : replayTrace p t = .ok 
           exact ⟨rfl, by simp [Lir.Program.wellFormed, hc, Except.toBool]⟩
 
 /-- **The trace checker's output is well formed.** -/
-theorem replayTrace_wellFormed {p q : Program} {t : Trace} (h : replayTrace p t = .ok q) :
+theorem replayTrace_wellFormed {deny : CopyDeny} {p q : Program} {t : Trace}
+    (h : replayTrace deny p t = .ok q) :
     q.wellFormed = true :=
   (replayTrace_spec h).2
 
 /-- **The trace checker's output simulates its input**, under the trace's clock map. -/
-theorem replayTrace_sim {p q : Program} {t : Trace} (h : replayTrace p t = .ok q)
+theorem replayTrace_sim {deny : CopyDeny} {p q : Program} {t : Trace}
+    (h : replayTrace deny p t = .ok q)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sim Eq (traceClock t) (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx) :=
-  replaySteps_sim args mem ctx t 0 p q (replayTrace_spec h).1
+  replaySteps_sim deny args mem ctx t 0 p q (replayTrace_spec h).1
 
 /-- `replayTrace_sim` at any entry function `g`. -/
-theorem replayTrace_sim_at {p q : Program} {t : Trace} (h : replayTrace p t = .ok q) (g : FunId)
+theorem replayTrace_sim_at {deny : CopyDeny} {p q : Program} {t : Trace}
+    (h : replayTrace deny p t = .ok q) (g : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sim Eq (traceClock t)
       (fun k => eval { p with main := g } k args mem ctx)
       (fun k => eval { q with main := g } k args mem ctx) := by
-  have hr : replaySteps 0 { p with main := g } t = .ok { q with main := g } := by
+  have hr : replaySteps deny 0 { p with main := g } t = .ok { q with main := g } := by
     rw [replaySteps_withMain, (replayTrace_spec h).1]; rfl
-  exact replaySteps_sim args mem ctx t 0 _ _ hr
+  exact replaySteps_sim deny args mem ctx t 0 _ _ hr
 
 /-- The trace checker preserves `main`, the function count and every function's interface. -/
-theorem replayTrace_sameIface {p q : Program} {t : Trace} (h : replayTrace p t = .ok q) :
+theorem replayTrace_sameIface {deny : CopyDeny} {p q : Program} {t : Trace}
+    (h : replayTrace deny p t = .ok q) :
     SameIface p q :=
-  replaySteps_sameIface t 0 p q (replayTrace_spec h).1
+  replaySteps_sameIface deny t 0 p q (replayTrace_spec h).1
 
-theorem replayTrace_func_iface {p q : Program} {t : Trace} (h : replayTrace p t = .ok q)
+theorem replayTrace_func_iface {deny : CopyDeny} {p q : Program} {t : Trace}
+    (h : replayTrace deny p t = .ok q)
     {g : FunId} {F : Func} (hF : p.funcs[g]? = some F) :
     ∃ G, q.funcs[g]? = some G ∧ G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results :=
   (replayTrace_sameIface h).2.2 g F hF

@@ -1028,8 +1028,31 @@ exported entry points own all parameters at the external ABI), and `@unique` res
 `Fir.Fun` must be satisfied by the verified `(borrows, uniqs)` signatures, or admission refuses
 with a diagnostic naming the function, parameter/result, and unhonoured written contract. -/
 
-/-- Verify written parameter contracts on a non-exported function in one linear pass. -/
-def writtenParamsHonouredE (f : FunId) (idx : Nat) :
+/-- The source constant a global key originates from, if any: specialisations, workers, lifted
+lambdas and entries inherit their base's. The same map as `Recheck.DefAsserts.gkeyOrigin?`,
+which this module cannot import. -/
+def funKeyOrigin? : Key.GKey → Option Src.CId
+  | .const c _ | .byName c _ | .recStar c _ => some c
+  | .wrapper h _ =>
+    match h with
+    | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => some c
+    | .prim _ | .word .. | .array _ | .limb _ => none
+  | .spec g _ | .worker g _ | .lam g _ | .entry g _ => funKeyOrigin? g
+  | .dispatch _ => none
+
+/-- How a refusal names function `f`: `constant <c>` when it is source constant `c`'s own body,
+`function f<f> (constant <c>)` when it is derived from `c` (a specialisation, worker, lifted
+λ or entry), else `function f<f>`. The CLI replaces `constant <c>` with the constant's name and
+address. -/
+def writtenLabel (f : FunId) (fd : Fir.Fun) : String :=
+  match fd.key, funKeyOrigin? fd.key with
+  | .const c _, _ => s!"constant {c}"
+  | _, some c => s!"function f{f} (constant {c})"
+  | _, none => s!"function f{f}"
+
+/-- Verify written parameter contracts on a non-exported function (named `who` in refusals) in
+one linear pass. -/
+def writtenParamsHonouredE (who : String) (idx : Nat) :
     List (Var × Fir.Rep) → List Ixon.V3.BinderMode → List Bool → List Bool → Except String Unit
   | [], _, _, _ => .ok ()
   | (v, _) :: ps, cs, bs, us => do
@@ -1037,10 +1060,10 @@ def writtenParamsHonouredE (f : FunId) (idx : Nat) :
     let b := bs.headD false
     let u := us.headD false
     if c.isBorrowed && !b then
-      throw s!"contract.written: f{f} param {idx} (v{v}): written @borrowed contract not honoured"
+      throw s!"{who} parameter {idx} (v{v}): @[borrowed] not honoured"
     if c.isUnique && !c.isBorrowed && !u then
-      throw s!"contract.written: f{f} param {idx} (v{v}): written @unique contract not honoured"
-    writtenParamsHonouredE f (idx + 1) ps cs.tail bs.tail us.tail
+      throw s!"{who} parameter {idx} (v{v}): @[unique] not honoured"
+    writtenParamsHonouredE who (idx + 1) ps cs.tail bs.tail us.tail
 
 /-- Verify all written contracts on one function `f`. Exported entry points own all parameters
 at the external ABI, so only their written `@unique` result mode is checked; internal functions
@@ -1048,9 +1071,9 @@ must honour every written `@borrowed` parameter, `@unique` parameter, and `@uniq
 def writtenFunHonouredE (isExport : Bool) (f : FunId) (fd : Fir.Fun)
     (bs us : List Bool) (retU : Bool) : Except String Unit := do
   unless isExport do
-    writtenParamsHonouredE f 0 fd.params fd.contracts bs us
+    writtenParamsHonouredE (writtenLabel f fd) 0 fd.params fd.contracts bs us
   if fd.result.isUnique && !retU then
-    throw s!"contract.written: f{f}: written @unique result contract not honoured"
+    throw s!"{writtenLabel f fd} result: @[unique] not honoured"
 
 /-- Verify written contracts across a list of function IDs, returning the first named refusal. -/
 def writtenFunsHonouredE (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSigs) :

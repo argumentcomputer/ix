@@ -1803,9 +1803,7 @@ private theorem readTerm_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
               | .const r _ =>
                 match caseOf r with
                 | some k =>
-                  if all.size ≥ k.arity then
-                    let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-                    return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) cls, cls)
+                  if all.size ≥ k.arity then return (caseApp n h' k all cls, cls)
                   else pure (foldApp h' all cls, cls)
                 | none => pure (foldApp h' all cls, cls)
               | _ => pure (foldApp h' all cls, cls)
@@ -1858,9 +1856,7 @@ private theorem readTerm_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
               | .const r _ =>
                 match caseOf r with
                 | some k =>
-                  if all.size ≥ k.arity then
-                    let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-                    return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) cls, cls)
+                  if all.size ≥ k.arity then return (caseApp n h' k all cls, cls)
                   else pure (foldApp h' all cls, cls)
                 | none => pure (foldApp h' all cls, cls)
               | _ => pure (foldApp h' all cls, cls)
@@ -2227,7 +2223,7 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
           | _, some (.defn d) =>
             let runnable := d.kind == .defn && d.safety == .safe
             if isExtern rd.s r then externAt x d.typ (rootKey base)
-            else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
+            else if runnable then readBody x (caseOrTree rd.s rt 16) readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
             else stuckAt x d.typ (rootKey base)
           | _, _ => throw "no constant at this reference" : Except String RunDef) = .ok d),
       (do
@@ -2263,7 +2259,7 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
           | _, some (.defn d) =>
             let runnable := d.kind == .defn && d.safety == .safe
             if isExtern rd.s r then externAt x d.typ (rootKey base)
-            else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
+            else if runnable then readBody x (caseOrTree rd.s rt 16) readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
             else stuckAt x d.typ (rootKey base)
           | _, _ => throw "no constant at this reference" : Except String RunDef) = .ok d := by
     intro h1
@@ -2486,7 +2482,7 @@ private theorem readEquation_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom
               obtain ⟨_, c9, hsk, h9⟩ := cb_RM_bind_elim h8
               obtain ⟨⟨rhs, rc0⟩, c10, hrhs, h10⟩ := cb_RM_bind_elim h9
               have href' : ClassifierRefinesOn Dom x.cl cl₂ := hxcl ▸ href
-              have hrhs2 := readTerm_withCl hDom (caseShape rd.s targets 16) hmr href' n ctx lastArg c9 (rhs, rc0) c10 hctx hrhs
+              have hrhs2 := readTerm_withCl hDom (caseOrTree rd.s targets 16) hmr href' n ctx lastArg c9 (rhs, rc0) c10 hctx hrhs
               refine cb_RM_bind_ok hfor
                 (cb_RM_bind_ok (cb_RM_lift_ok htyKEq)
                   (cb_RM_bind_ok (cb_RM_lift_ok hrc2)

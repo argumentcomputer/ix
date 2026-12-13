@@ -14,9 +14,10 @@ Verifies:
    `scalarPrimUnboxed_rejects_tagged_prims`.
 2. Positive and fail-closed negative `#guard` suites for `@[in_place]`:
    - accepts static unique `reset`/`reuse` (`uniq = true`) and `isUniq` array
-     `set`/`push`/`pop`/`copySlice` + 0-arity `ctor`,
-   - rejects dynamic `reset`/`reuse` (`uniq = false`), `ensureUnique`,
-     non-unique array `set`, allocating array constructors (`replicate`,
+     `set`/`pop`/`copySlice` + 0-arity `ctor`,
+   - rejects array `push` (growth: it may reallocate), at the Own level and as a raw-program
+     call to a push procedure (refused by name), dynamic `reset`/`reuse` (`uniq = false`),
+     `ensureUnique`, non-unique array `set`, allocating array constructors (`replicate`,
      `extract`, `ofList`, `toList`, `append`), fresh non-0-arity `ctor` alloc,
      non-`@[in_place]` callee, a raw-program call to `isUnique` (refused by name), and
      immortal `rcOwn? = none`.
@@ -28,13 +29,19 @@ Verifies:
      `.natShl`, unsupported `.word` ops, and tagged destinations,
    - accepts raw `.w64` / `.w32` / bounded `natLt` loop + packed array fixture
      passing real `arrLayoutOk` + `funUnboxedFir` + `checkUnboxed`,
-   - rejects unbounded `.nat`, boxed `.arr`, `tagged ↔ raw` boundary coercion,
+   - admits a `.nat` local held in a raw 64-bit register, and rejects a tagged `.nat`, a
+     `.nat` result, a raw `.nat` stored into a constructor or passed to a tagged parameter,
+     unbounded `.nat` shapes, boxed `.arr`, `tagged ↔ raw` boundary coercion,
      `.fail .natOverflow`, raw-program calls to the boxed array allocator and to
-     `arrReuseUWrapper`, and missing `arrLayout? = none` or `rcOwn? = none`.
+     `arrReuseUWrapper`, and missing `arrLayout? = none` or `rcOwn? = none`,
+   - admits the shared array size procedures: a packed array's size is accepted, a boxed
+     array's is refused by the array layout, naming the function.
 4. The admitted ids of the raw gate (`Cfg.Rc.RawGate.allow`) on the constructor reuse procedures
    at `Cfg.Rc.ArrayNative.arrReuseBase`.
 5. The array-free `Pair` swap: refused by `@[no_rc]` and `@[no_alloc]` on its raw program, by
    name, when the caller reads the pair again; accepted by `@[no_rc]` when the pair is unique.
+6. Tagged `Nat` addition: its raw program keeps a `natOverflow` exit and `@[unboxed]` refuses it
+   there, naming the function.
 -/
 
 
@@ -113,7 +120,7 @@ private def codeStaticResetReuse : Own.Plain.Code :=
 #guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqPair codeStaticResetReuse
   .leaf .leaf .leaf false false testCtors {}).isOk == true
 
--- (IP-2) Positive: statically unique `isUniq` array `.set`, `.push`, `.pop`, `.copySlice`
+-- (IP-2) Statically unique `isUniq` array `.set`, `.pop`, `.copySlice` accepted; `.push` refused
 private def codeArrSetUniq : Own.Plain.Code :=
   .bind 3 (.prim (.arr .set) [.var 0, .var 1, .var 2]) <|
   .ret (.var 3)
@@ -132,8 +139,12 @@ private def codeArrCopySliceUniq : Own.Plain.Code :=
 
 #guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrSetUniq
   .leaf .leaf .leaf false false testCtors {}).isOk == true
-#guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPushUniq
-  .leaf .leaf .leaf false false testCtors {}).isOk == true
+-- `.push` is refused even on a statically unique array (growth may reallocate).
+#guard
+  match checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPushUniq
+    .leaf .leaf .leaf false false testCtors {} with
+  | .error e => e == "in_place: growth: array push may reallocate"
+  | .ok _ => false
 #guard (checkInPlaceCode inPlaceSet0 .leaf ctxUniqArr codeArrPopUniq
   .leaf .leaf .leaf false false testCtors {}).isOk == true
 #guard
@@ -272,6 +283,14 @@ private def ipOwnCtx : InPlaceOwnCtx :=
   | .error m => hasSub m s!"function {ipIsUnique} (the uniqueness test (isUnique))"
   | .ok () => false
 
+-- Full `checkInPlaceLir` refuses a raw-program call to a packed unique push as growth, by id
+private def ipPushUniq : Lir.FunId := Cfg.Rc.ArrayNative.pushUniqWrapId ipLayout .w64
+
+#guard match checkInPlaceLir 1 (some ipOwnCtx) inPlaceSet0 (callerOf ipPushUniq) 0
+    [0, ipPushUniq] with
+  | .error m => hasSub m "in_place: growth" && hasSub m s!"function {ipPushUniq} ("
+  | .ok () => false
+
 -- Full `checkInPlaceLir` fails closed on immortal/zero-RC route (`rcOwn? = none`)
 #guard (checkInPlaceLir 1 none inPlaceSet0 ipCleanLir 0 [0]).isOk == false
 
@@ -402,12 +421,92 @@ private def ubOvfLir : Lir.Program :=
 #guard funcHasNatOverflow ubOvfLir 0 == true
 #guard (checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) ubOvfLir 0 [0]).isOk == false
 
+-- (UB-N) A `.nat` variable (an array length or index) held in a raw 64-bit register is admitted;
+-- every way such a `Nat` could leave 64 bits or be boxed/tagged stays refused.
+private def ubNatShapes : Fir.Shape.FunShapes :=
+  { ubFunShapes with vars := ubFunShapes.vars.insert 1 .nat }
+
+private def ubNatLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with cert := { funs := Src.NatMap.insert .leaf 0 ubNatShapes } }
+
+-- admitted: raw 64-bit `.nat` local
+#guard varUnboxed ubNatLayout ubNatShapes 0 1 == true
+-- refused: the same `.nat` left tagged by the layout
+private def ubNatTaggedLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubNatLayout with
+    vars := Src.NatMap.insert .leaf 0 (Src.NatMap.ofList [(2, .w64), (3, .w64), (4, .w64), (6, .w64)]) }
+#guard varUnboxed ubNatTaggedLayout ubNatShapes 0 1 == false
+-- refused: a raw `.nat` with a reachable checked-arithmetic overflow exit
+#guard (checkUnboxed 1 (some ubNatLayout) (some ubRcOwn) ubOvfLir 0 [0]).isOk == false
+-- refused: a function returning a `.nat`, even with a raw 64-bit result width
+private def ubNatRetLayout : Cfg.Rc.Raw.ArrLayout :=
+  { ubArrLayout with
+    cert := { funs := Src.NatMap.insert .leaf 0 { ubNatShapes with ret := .nat } } }
+#guard funUnboxedFir ubFirProg ubNatRetLayout 0 == false
+-- refused: a raw `.nat` stored into a constructor
+#guard unboxedNoCoercions ubFirProg ubNatLayout 0 .leaf
+  (.bind 3 (.ctor pairFirInfo [.var 1, .var 2]) (.ret (.var 3))) == false
+-- refused: a raw `.nat` passed to a callee that takes it tagged (callee 1's parameter 0 has no
+-- raw width)
+#guard argsMatchParams ubNatLayout 0 1 [.var 1] [0] == false
+
 -- (UB-7) Negative: a raw-program call to the boxed array allocator is refused by id and role
 private def ubBoxedAlloc : Lir.FunId := Cfg.Rc.ArrayNative.arrBase ipLayout + 2
 
 #guard match checkUnboxed 1 (some ubArrLayout) (some ubRcOwn) (callerOf ubBoxedAlloc) 0
     [0, ubBoxedAlloc] with
   | .error m => hasSub m s!"function {ubBoxedAlloc} (the boxed array allocator)"
+  | .ok () => false
+
+-- (UB-10) The array size read: the shared size procedure and its wrapper are admitted, so a
+-- packed array's size is accepted; a boxed array's size is refused by the array layout, naming
+-- the function, not by the procedure id.
+--   f0(a, i, x): v3 := a.size; v4 := a[i]; ret v4
+private def ubSizeBody : Fir.Code :=
+  .bind 3 (.prim (.arr .size) [.var 0]) <|
+  .bind 4 (.prim (.arr .get) [.var 0, .var 1]) <|
+  .ret (.var 4)
+
+private def ubSizeProg : Fir.Program :=
+  { ubFirProg with
+    funs := Src.NatMap.insert .leaf 0
+      { key := .const 10 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)],
+        body := ubSizeBody, vars := 5, joins := 0 } }
+
+private def ubSizeShapesOf (elem : Shape.Shape) : Fir.Shape.FunShapes :=
+  { params := [.arr elem none, .word .w64, .word .w64]
+    ret := elem
+    vars := Src.NatMap.ofList [
+      (0, .arr elem none), (1, .word .w64), (2, .word .w64), (3, .nat), (4, elem)] }
+
+private def ubSizeLayoutOf (elem : Shape.Shape) : Cfg.Rc.Raw.ArrLayout :=
+  { cert := { funs := Src.NatMap.insert .leaf 0 (ubSizeShapesOf elem) }
+    vars := Src.NatMap.insert .leaf 0 (Src.NatMap.ofList [
+      (1, .w64), (2, .w64), (3, .w64), (4, .w64)])
+    rets := Src.NatMap.insert .leaf 0 .w64 }
+
+private def ubSizeRcOwn : InPlaceOwnCtx :=
+  { ubRcOwn with fir := ubSizeProg, own := { source := ubSizeProg, bodies := .leaf } }
+
+private def ubSizeProc : Lir.FunId := Cfg.Rc.ArrayNative.arrBase ipLayout + 5
+private def ubSizeWrap : Lir.FunId := Cfg.Rc.ArrayNative.arrOpWrapperId ipLayout 2
+
+#guard (Cfg.Rc.RawGate.allow ipLayout {} .unboxed).contains ubSizeProc
+#guard (Cfg.Rc.RawGate.allow ipLayout {} .unboxed).contains ubSizeWrap
+
+-- packed `Array UInt64`: accepted, through either size procedure
+#guard Cfg.Rc.Raw.arrLayoutOk ubSizeProg (ubSizeLayoutOf (.word .w64)) == true
+#guard (checkUnboxed 1 (some (ubSizeLayoutOf (.word .w64))) (some ubSizeRcOwn)
+    (callerOf ubSizeProc) 0 [0, ubSizeProc]).isOk == true
+#guard (checkUnboxed 1 (some (ubSizeLayoutOf (.word .w64))) (some ubSizeRcOwn)
+    (callerOf ubSizeWrap) 0 [0, ubSizeWrap]).isOk == true
+
+-- boxed `Array Nat`: refused, naming function 0 and the boxed parameter
+#guard Cfg.Rc.Raw.arrLayoutOk ubSizeProg (ubSizeLayoutOf .nat) == true
+#guard match checkUnboxed 1 (some (ubSizeLayoutOf .nat)) (some ubSizeRcOwn)
+    (callerOf ubSizeProc) 0 [0, ubSizeProc] with
+  | .error m => hasSub m "reachable user function 0 failed funUnboxedFir check (parameter v0" &&
+      !hasSub m "not admitted by @[unboxed]"
   | .ok () => false
 
 -- (UB-8) Negative: missing `arrLayout? = none` or `rcOwn? = none` fails closed
@@ -577,6 +676,38 @@ private def swapCtx (F : Fir.Program) :
 #guard match swapCtx swapProgUnique with
   | some (ctx, R) =>
     (Recheck.DefAsserts.checkNoRcAssert ctx 0 (Src.NatSet.insert .leaf 0) (some R) []).isOk
+  | none => false
+
+/-! ## 6. `@[unboxed]` on tagged `Nat` arithmetic, on its raw program
+
+`natStep` adds to a tagged `Nat`: its raw program keeps the checked arithmetic's
+`.fail .natOverflow` exit, so `@[unboxed]` refuses it on the raw program, naming the function. -/
+
+private def natStep : Fir.Fun :=
+  { key := .const 1210 [], params := [(0, .tobj)], vars := 2, joins := 0
+    body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) (.ret (.var 1)) }
+
+private def natStepMain : Fir.Fun :=
+  { key := .const 1211 [], params := [(0, .tobj)], vars := 2, joins := 0
+    body := .bind 1 (.call 0 [.var 0]) (.ret (.var 1)) }
+
+private def natStepProg : Fir.Program :=
+  { swapProg with funs := Src.NatMap.ofDense [natStep, natStepMain] }
+
+#guard (swapCtx natStepProg).isSome
+
+-- the raw program of `natStep` has a `natOverflow` exit
+#guard match swapCtx natStepProg with
+  | some (_, R) => funcHasNatOverflow R.program 0
+  | none => false
+
+-- `@[unboxed]` refuses `natStep` on the raw program, naming function 0 and the exit
+#guard match swapCtx natStepProg with
+  | some (ctx, R) =>
+    match Recheck.DefAsserts.checkUnboxedAssert ctx 0 (some R) with
+    | .error e => e.code == "assert.unboxed" &&
+        hasSub e.message "unboxed: function 0 has a natOverflow exit"
+    | .ok () => false
   | none => false
 
 end IxCCTests.Recheck.PerfContractTests

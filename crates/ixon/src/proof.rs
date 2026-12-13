@@ -2484,6 +2484,7 @@ mod tests {
         asserts: Some(DefAsserts {
           alloc: AllocAssert::NoAlloc,
           bounded_stack: true,
+          ..Default::default()
         }),
       },
       binders: Some(Address::hash(b"binders")),
@@ -3014,6 +3015,7 @@ mod tests {
         asserts: Some(DefAsserts {
           alloc: AllocAssert::NoRc,
           bounded_stack: true,
+          ..Default::default()
         }),
       },
       // Defn with no fields
@@ -3125,6 +3127,7 @@ mod tests {
               asserts: Some(DefAsserts {
                 alloc: AllocAssert::NoAlloc,
                 bounded_stack: false,
+                ..Default::default()
               }),
             },
           ),

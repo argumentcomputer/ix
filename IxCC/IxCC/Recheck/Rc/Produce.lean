@@ -219,7 +219,7 @@ structure ProducedFir where
   anf : Anf.Program
   fir : Fir.Program
   rawFir : Fir.Program := fir
-  /-- Pre-normalization optimized FIR (`FirOpt.runRaw rawFir`), preserving written
+  /-- Pre-normalization optimized FIR (`FirOpt.runRaw cfg.copyGate rawFir`), preserving written
   `contracts`/`result`/`letContracts` on the exact `fir` function IDs. -/
   firRawOpt : Fir.Program := fir
   /-- Whether any source constant carries `@[no_rc]`, which makes the producer propose
@@ -275,7 +275,7 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
   -- the closures step, as the replays run it (`Recheck.anfOf`)
   let (anf, stages) ← Recheck.produceClosures src trace
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let firRawOpt := Own.Plain.FirOpt.runRaw rawFir
+  let firRawOpt := Own.Plain.FirOpt.runRaw cfg.copyGate rawFir
   let fir := Own.Plain.plainLowerFir firRawOpt
   let hasNoRc := (inp.kernel.rd.assertsMap src).toList.any fun (_, a) => a.alloc == .noRc
   pure { src, checked, lam, anf, fir, rawFir, firRawOpt, hasNoRc, nativeArrays
@@ -838,7 +838,7 @@ an `Anf.Program` via `Fir.lowerArr` → `Own.Plain.Sink.run` → `produceArrFir`
 def produceArrAnf (cfg : Config) (anf : Anf.Program)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (Fir.Program × ArrFirCert × ArrFirArtifact) := do
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.FirOpt.run rawFir
+  let fir := Own.Plain.FirOpt.run cfg.copyGate rawFir
   let (cert, artifact) ← produceArrFir cfg fir ll
   return (fir, cert, artifact)
 

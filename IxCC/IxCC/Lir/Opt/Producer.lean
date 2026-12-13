@@ -389,27 +389,27 @@ def versionOddFuncLoopT : Nat → Src.NatSet → Program → Steps → Program �
           | none => (p, acc)
           | some (q, s) => versionOddFuncLoopT fuel (doneFns.insert fi) q (acc ++ s)
 
-/-- `inlineTailLoop` with its steps. -/
-def inlineTailLoopT : Nat → Program → Steps → Program × Steps
+/-- `inlineTailLoop deny` with its steps. -/
+def inlineTailLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
   | 0, p, acc => (p, acc)
   | fuel + 1, p, acc =>
-      match findNextTailHelperSite p with
+      match findNextTailHelperSite p deny with
       | none => (p, acc)
       | some (fi, blk) =>
           match structStepT p fi (.inlineTail fi blk) with
           | none => (p, acc)
-          | some (q, s) => inlineTailLoopT fuel q (acc ++ s)
+          | some (q, s) => inlineTailLoopT deny fuel q (acc ++ s)
 
-/-- `inlineHelpersLoop` with its steps. -/
-def inlineHelpersLoopT : Nat → Program → Steps → Program × Steps
+/-- `inlineHelpersLoop deny` with its steps. -/
+def inlineHelpersLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
   | 0, p, acc => (p, acc)
   | fuel + 1, p, acc =>
-      match findNextHelperSite p with
+      match findNextHelperSite p deny with
       | none => (p, acc)
       | some (fi, blk, pos) =>
           match structStepT p fi (.inlineCall fi blk pos) with
           | none => (p, acc)
-          | some (q, s) => inlineHelpersLoopT fuel q (acc ++ s)
+          | some (q, s) => inlineHelpersLoopT deny fuel q (acc ++ s)
 
 /-- `versionOddLoop` with its steps. -/
 def versionOddLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
@@ -646,16 +646,16 @@ def mergeChecks (p : Program) (t : Trace) : Trace :=
         go ((applyStep cur' s).getD cur') [] ((acc ++ steps).push s) rest
   (go p [] #[] t).toList
 
-/-- **The traced optimiser** with its tier report: the stages of `Lir.Opt.run`, returning the
+/-- **The traced optimiser** with its tier report: the stages of `Lir.Opt.run p deny`, returning the
 optimised program, the trace that `replayTrace` checks (consecutive validated replacements of a
 function merged by `mergeChecks`), and a `TierEntry` for every run of the local pipeline that was
 not rolled back, in order. -/
-def runTracedReport (p : Program) : Program × Trace × List TierEntry :=
+def runTracedReport (p : Program) (deny : CopyDeny) : Program × Trace × List TierEntry :=
   let (p1, s1) := runLocalT p
   let (p1m, s1m) := mergeJumpPassLoopT mergeJumpPassFuel .leaf p1 #[]
   let (p1v, s1v) := versionOddFuncLoopT versionOddFuncFuel .leaf p1m #[]
-  let (p2, s2) := inlineTailLoopT tailInlineFuel p1v #[]
-  let (p3, s3) := inlineHelpersLoopT helperInlineFuel p2 #[]
+  let (p2, s2) := inlineTailLoopT deny tailInlineFuel p1v #[]
+  let (p3, s3) := inlineHelpersLoopT deny helperInlineFuel p2 #[]
   let (p4, s4) := versionOddLoopT versionOddFuel .leaf p3 #[]
   let (p5, s5) := ifConvLoopT ifConvFuel .leaf p4 #[]
   let (p6, s6) := inlineSelfLoopT selfInlineFuel .leaf p5 #[]
@@ -667,8 +667,8 @@ def runTracedReport (p : Program) : Program × Trace × List TierEntry :=
   (p10, mergeChecks p (all.filterMap PStep.step?).toList, (all.filterMap PStep.tier?).toList)
 
 /-- **The traced optimiser**: `runTracedReport` without the report. -/
-def runTraced (p : Program) : Program × Trace :=
-  let r := runTracedReport p
+def runTraced (p : Program) (deny : CopyDeny) : Program × Trace :=
+  let r := runTracedReport p deny
   (r.1, r.2.1)
 
 end IxCC.Lir.Opt

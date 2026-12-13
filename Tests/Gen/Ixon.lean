@@ -65,7 +65,8 @@ def genLetMode : Gen LetMode :=
   ]
 
 def genDefAsserts : Gen DefAsserts :=
-  DefAsserts.mk <$> Gen.elements! #[AllocAssert.unrestricted, .noRc, .noAlloc] <*> genBool
+  DefAsserts.mk <$> Gen.elements! #[AllocAssert.unrestricted, .noRc, .noAlloc] <*> genBool <*> genBool
+    <*> genBool
 
 def genFieldMode : Gen FieldMode :=
   Gen.elements! #[.inherited, .shared]

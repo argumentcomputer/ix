@@ -239,7 +239,7 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
     Recheck.front cfg P c.base = .ok (f.src, f.checked) ∧
     (∃ st, Lam.erase f.src f.checked = .ok (f.lam, st)) ∧
     Recheck.anfOf c.base f.src f.lam = .ok f.anf ∧
-    (∃ rawFir, Fir.lowerArr f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run rawFir = f.fir) ∧
+    (∃ rawFir, Fir.lowerArr f.anf = .ok rawFir ∧ Own.Plain.FirOpt.run cfg.copyGate rawFir = f.fir) ∧
     Own.Plain.Certificate.admit f.fir c.own = .ok f.own ∧
     Cfg.Rc.generate f.fir f.own.bodies f.cfg.raw = some f.cfg ∧
     Cfg.Rc.checkScopedProgramAuto f.fir f.own.bodies f.cfg f.own.borrows f.own.uniqs = true ∧
@@ -266,15 +266,15 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
         | error e => rw [hfir] at accepted; cases accepted
         | ok rawFir =>
           simp only [hfir] at accepted
-          cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run rawFir) c.own with
+          cases hown : Own.Plain.Certificate.admit (Own.Plain.FirOpt.run cfg.copyGate rawFir) c.own with
           | error e => rw [hown] at accepted; cases accepted
           | ok own =>
             simp only [hown] at accepted
-            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
+            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies with
             | none => rw [hgen] at accepted; cases accepted
             | some candidate =>
               simp only [hgen] at accepted
-              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs with
+              cases hscope : Cfg.Rc.checkScopedProgramAuto (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies candidate own.borrows own.uniqs with
               | false => simp [hscope] at accepted
               | true =>
                 simp only [hscope, ↓reduceIte, pure, Except.pure] at accepted
@@ -285,7 +285,7 @@ theorem runFrontUnified_spec {cfg : Config} {P : Src.Program} {c : Cert} {ll : L
                   cases u
                   simp only [hparams] at accepted
                   cases hnative : Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names }
-                      (Own.Plain.FirOpt.run rawFir) own.bodies candidate own.borrows own.uniqs ll with
+                      (Own.Plain.FirOpt.run cfg.copyGate rawFir) own.bodies candidate own.borrows own.uniqs ll with
                   | error e => rw [hnative] at accepted; cases accepted
                   | ok lowered =>
                     simp only [hnative, Except.ok.injEq] at accepted
@@ -309,7 +309,7 @@ theorem runFrontUnified_exports_lt {cfg : Config} {P : Src.Program} {c : Cert} {
   obtain ⟨_, _, _, ⟨rawFir, hfir, hsink⟩, _, generated, _⟩ := runFrontUnified_spec accepted
   rw [Cfg.Rc.generate_exports generated, Cfg.Rc.generate_size generated,
     ← hsink, Own.Plain.FirOpt.run_exports]
-  have hle := Own.Plain.FirOpt.run_size_le rawFir
+  have hle := Own.Plain.FirOpt.run_size_le (A := cfg.copyGate) rawFir
   obtain ⟨_, _, _, hroots, _, _, rfl⟩ := Fir.Proof.lowerArr_ok hfir
   intro fn hfn
   exact Nat.lt_of_lt_of_le (hroots fn hfn) hle
@@ -338,7 +338,7 @@ theorem source_fir_retained_unified_of {cfg : Config} {P : Src.Program} {c : Cer
   have hraw := (lowerArr_retained fir i).refines (Lang.mono f.anf i) (Lang.mono rawFir i)
   have tail : Sem.Behaviour.Refines (ArrFirWitness f.anf)
       (Lang.behaviour f.anf i) (Lang.behaviour f.fir i) :=
-    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained rawFir i)).mono
+    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained (A := cfg.copyGate) rawFir i)).mono
       fun _ _ ⟨_, hw, heq⟩ => heq ▸ hw
   exact ((front i hi).trans tail).mono fun _ _ ⟨value, observed, retained⟩ =>
     ⟨value, observed.symm, retained⟩

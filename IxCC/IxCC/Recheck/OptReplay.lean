@@ -159,16 +159,16 @@ theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt
   have h2 := Backend.call_sim_exportFor hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
   exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
-theorem optStage_spec {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage p t = .ok q) :
-    Lir.Opt.replayTrace p t = .ok q := by
+theorem optStage_spec {deny : Lir.Opt.CopyDeny} {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage deny p t = .ok q) :
+    Lir.Opt.replayTrace deny p t = .ok q := by
   unfold optStage at h
-  cases hr : Lir.Opt.replayTrace p t with
+  cases hr : Lir.Opt.replayTrace deny p t with
   | error e => simp [hr, Except.mapError] at h
   | ok q' => simp only [hr, Except.mapError, Except.ok.injEq] at h; rw [h]
 
 /-- Clocked simulation of the optimisation stage at any entry function `g` (`cx_init` or any
 exported root), with exact value/memory equality and the trace's clock map. -/
-theorem optStage_sim_at {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage p t = .ok q)
+theorem optStage_sim_at {deny : Lir.Opt.CopyDeny} {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage deny p t = .ok q)
     {g : Lir.FunId} (_hg : g < p.funcs.size)
     (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word) :
     Sim Eq (Lir.Opt.traceClock t)
@@ -178,18 +178,18 @@ theorem optStage_sim_at {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage p 
 
 /-- The optimisation stage preserves every function's calling convention, parameters, and
 result count. -/
-theorem optStage_func {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage p t = .ok q)
+theorem optStage_func {deny : Lir.Opt.CopyDeny} {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage deny p t = .ok q)
     {g : Lir.FunId} {F : Lir.Func} (hF : p.funcs[g]? = some F) :
     ∃ G, q.funcs[g]? = some G ∧ G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results :=
   Lir.Opt.replayTrace_func_iface (optStage_spec h) hF
 
 /-- Composing the optimisation stage with selection, allocation validation,
 and `Backend.emit` simulates the *unoptimized* Lir program at any export `g`. -/
-theorem call_sim_export_optStage {p q : Lir.Program} {t : Lir.Opt.Trace}
+theorem call_sim_export_optStage {deny : Lir.Opt.CopyDeny} {p q : Lir.Program} {t : Lir.Opt.Trace}
     {xv : Xv.VProgram} {outs : List Xv.Alloc.Output} {xl : Xv.LProgram}
     {bcfg : Backend.Config} {art : Backend.Artifact} {g : Lir.FunId} {f : Xv.Func Xv.Loc}
     {sym : String}
-    (ho : optStage p t = .ok q)
+    (ho : optStage deny p t = .ok q)
     (hg : g < p.funcs.size)
     {isa : Option Xv.Select.IsaTarget} (hs : Xv.Select.selectFor isa q = .ok xv)
     (hv : Xv.Validate.run bcfg.env xv outs = .ok xl)
@@ -212,11 +212,11 @@ theorem call_sim_export_optStage {p q : Lir.Program} {t : Lir.Opt.Trace}
 /-- Composing the optimisation stage + `Lir.Gc.compactExports` with selection,
 allocation validation, and `Backend.emit` simulates the *unoptimized* Lir program at
 any `.sysvExport` function `g` remapped to `g'`. -/
-theorem call_sim_export_optStage_gc {p q : Lir.Program} {t : Lir.Opt.Trace}
+theorem call_sim_export_optStage_gc {deny : Lir.Opt.CopyDeny} {p q : Lir.Program} {t : Lir.Opt.Trace}
     {xv : Xv.VProgram} {outs : List Xv.Alloc.Output} {xl : Xv.LProgram}
     {bcfg : Backend.Config} {art : Backend.Artifact} {g g' : Lir.FunId} {G : Lir.Func}
     {f : Xv.Func Xv.Loc} {sym : String}
-    (ho : optStage p t = .ok q)
+    (ho : optStage deny p t = .ok q)
     (hg : g < p.funcs.size)
     (hG : q.funcs[g]? = some G)
     (hGconv : G.conv = .sysvExport sym)
@@ -259,7 +259,7 @@ def OptArtifact.linkedAt (a : OptArtifact) (D : Driver) (s : Driver.Site) : X86.
 theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
     (h : runOpt cfg P cert = .ok a) :
     Recheck.runLir cfg P cert.base = .ok a.front ∧
-    optStage a.front.lowered.program cert.trace = .ok a.optLir ∧
+    optStage (optDeny cfg a.front.cfg a.front.lowered.program) a.front.lowered.program cert.trace = .ok a.optLir ∧
     Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports a.optLir).1 = .ok a.xv ∧
     Xv.Validate.run (optCompactBackendConfig cfg a.front cert.base (Lir.Gc.compactExports a.optLir).2).env
       a.xv cert.base.alloc = .ok a.xl ∧
@@ -271,7 +271,7 @@ theorem runOpt_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : optStage f.lowered.program cert.trace with
+    cases ho : optStage (optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -700,7 +700,7 @@ def RcOptArtifact.linkedAt (a : RcOptArtifact) (D : Driver) (s : Driver.Site) : 
 theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert} {a : RcOptArtifact}
     (h : runOptRc cfg P cert = .ok a) :
     RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
-    optStage a.front.lowered.program cert.trace = .ok a.optLir ∧
+    optStage (optDeny cfg a.front.cfg.base a.front.lowered.program) a.front.lowered.program cert.trace = .ok a.optLir ∧
     Xv.Select.selectFor cfg.isa (Lir.Gc.compactExports a.optLir).1 = .ok a.xv ∧
     Xv.Validate.run (rcOptCompactBackendConfig cfg a.front cert.rc.base (Lir.Gc.compactExports a.optLir).2).env
       a.xv cert.rc.base.alloc = .ok a.xl ∧
@@ -712,7 +712,7 @@ theorem runOptRc_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : optStage f.lowered.program cert.trace with
+    cases ho : optStage (optDeny cfg f.cfg.base f.lowered.program) f.lowered.program cert.trace with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -1145,7 +1145,7 @@ theorem runOpt_roots {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a 
   | error _ => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : optStage f.lowered.program cert.trace with
+    cases ho : optStage (optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace with
     | error _ => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -1189,7 +1189,7 @@ theorem runOptRc_roots {cfg : Config} {P : Src.Program} {cert : RcOptReplayCert}
   | error _ => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : optStage f.lowered.program cert.trace with
+    cases ho : optStage (optDeny cfg f.cfg.base f.lowered.program) f.lowered.program cert.trace with
     | error _ => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
