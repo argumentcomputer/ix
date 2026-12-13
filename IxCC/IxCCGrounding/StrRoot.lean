@@ -60,6 +60,106 @@ structure RootFactsStrRes (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId
       piTele (args.map fun t => (t.kexpr sch κ, { pw := PropWhen.never })) (.const (κ str) [])
   argTypes : ∀ t ∈ args, ExtTypeStored p env sch κ S t
 
+/-! ## The decisions -/
+
+/-- `StrResStored`, decided. -/
+def strResStoredB (env : KEnv) (sch : ExtSchema) (κ : CId → KKey) (str ofBA : CId) : Bool :=
+  (match env.find? (κ str) with
+   | some (.indInfo _ _) => true
+   | _ => false) &&
+  (match env.find? (κ ofBA) with
+   | some (.ctorInfo cvC np nf) =>
+     np == 0 && nf == 2 &&
+     match cvC.type with
+     | .forallE d (.forallE _ _ _) _ => decide (d = .const (κ sch.byteArray.ind) [])
+     | _ => false
+   | _ => false) &&
+  (match env.findProj? (κ str) 0 with
+   | some e => decide (e.ctor = κ ofBA) && decide (e.structSort = .succ .zero)
+   | none => false) &&
+  (match env.find? (κ sch.byteArray.ind) with
+   | some ci => ci.toConstantVal.levelParams == []
+   | none => false)
+
+/-- `RootFactsStrRes`, decided: `rootCheckExt` with the result the constant `str` and no
+result-type facts. -/
+def rootCheckStrResB (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (Sl : List CId) (ann : IxCC.Src.Relevance.Ann) (root : CId) (args : List FoTyExt)
+    (str : CId) : Bool :=
+  decide (root ∈ Sl) &&
+  (lvlsOf p root == 0 &&
+    match constClass ann root with
+    | some r => r.irrAt [] == false
+    | none => false) &&
+  (match env.find? (κ root) with
+   | some ci => ci.toConstantVal.levelParams == [] &&
+       decide (ci.toConstantVal.type =
+         piTele (args.map fun t => (t.kexpr sch κ, { pw := PropWhen.never })) (.const (κ str) []))
+   | none => false) &&
+  args.all (extTypeStoredB p env sch κ Sl)
+
+theorem strResStored_of_check {env : KEnv} {sch : ExtSchema} {κ : CId → KKey} {str ofBA : CId}
+    (h : strResStoredB env sch κ str ofBA = true) : StrResStored env sch κ str ofBA := by
+  unfold strResStoredB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hI, hC⟩, hP⟩, hB⟩ := h
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · cases hf : env.find? (κ str) with
+    | none => rw [hf] at hI; cases hI
+    | some ci =>
+      rw [hf] at hI
+      cases ci with
+      | indInfo cvT caps => exact ⟨cvT, caps, rfl⟩
+      | _ => cases hI
+  · cases hf : env.find? (κ ofBA) with
+    | none => rw [hf] at hC; cases hC
+    | some ci =>
+      rw [hf] at hC
+      cases ci with
+      | ctorInfo cvC np nf =>
+        cases ht : cvC.type with
+        | forallE d B m1 =>
+          cases B with
+          | forallE P B' m2 =>
+            simp only [ht, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hC
+            obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hC
+            exact ⟨cvC, P, B', m1, m2, rfl, ht⟩
+          | _ => simp [ht] at hC
+        | _ => simp [ht] at hC
+      | _ => cases hC
+  · cases hf : env.findProj? (κ str) 0 with
+    | none => rw [hf] at hP; cases hP
+    | some e =>
+      rw [hf] at hP
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hP
+      exact ⟨e, rfl, hP.1, hP.2⟩
+  · cases hf : env.find? (κ sch.byteArray.ind) with
+    | none => rw [hf] at hB; cases hB
+    | some ci =>
+      rw [hf] at hB
+      simp only [beq_iff_eq] at hB
+      exact ⟨ci, rfl, hB⟩
+
+theorem rootFactsStrRes_of_check {p : Program} {env : KEnv} {sch : ExtSchema} {κ : CId → KKey}
+    {Sl : List CId} {ann : IxCC.Src.Relevance.Ann} {root : CId} {args : List FoTyExt} {str : CId}
+    (h : rootCheckStrResB p env sch κ Sl ann root args str = true) :
+    RootFactsStrRes p env sch κ ann (· ∈ Sl) root args str := by
+  unfold rootCheckStrResB at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨hm, ho⟩, hs⟩, hargs⟩ := h
+  refine ⟨hm, ?_, ?_, fun t ht => extTypeStored_of_check (hargs t ht)⟩
+  · simp only [beq_iff_eq] at ho
+    obtain ⟨hl, hr⟩ := ho
+    split at hr
+    · rename_i r hc
+      exact ⟨by simp [hl], r, hc, by simpa using hr⟩
+    · cases hr
+  · split at hs
+    · rename_i ci hf
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hs
+      exact ⟨ci, hf, hs.1, hs.2⟩
+    · cases hs
+
 section StrRoot
 
 variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}

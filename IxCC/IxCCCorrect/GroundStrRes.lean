@@ -1,0 +1,677 @@
+import IxCCCorrect.GroundArrayExt
+import IxCCGrounding.StrRoot
+import IxCC.Ground.StrRes
+import IxCCCorrect.ExtShape
+
+/-!
+# A `String` result over the array check (`IxCCCorrect.GroundStrRes`)
+
+Soundness of the `String`-result gate `groundCheckAStrRes` (`IxCC.Ground.StrRes`): a `String`
+result is read through its byte field (`IxCC.Grounding.rootSoundStr_bytes`), the array check
+(`groundCheckArrL` and its companions, as `GroundedNatALExt`) supplying the root's relation.
+
+* `GroundedNatALStr`: the decided hypotheses; `GroundedNatALStr.same`: on literals, field 0 of
+  the root's kernel application and the kernel term of the result's byte field denote one set.
+* `groundCheckAStrRes_sound`: the gate decides `GroundedNatALStr`.
+* The object theorems, one per route the default pipeline takes with a plain-RC object:
+  `checkGroundReplayAStr_object_sound` (`--no-opt` without a sidecar, `Compile.check`),
+  `checkArtifactGroundedAStr_rc_object_sound` (`--no-opt` with a sidecar) and
+  `checkArtifactGroundedAStr_rcOpt_object_sound` (the optimizer, the default). Each concludes,
+  for a value the object returns, the byte-field reading of SrcEval's value or a source trap;
+  the trap disjunct is the trap-allowing shape check's and is separate from the reading.
+* `strRes_readsT`: under `strResShapeB` on the shape certificate, SrcEval's value of root 0 has
+  a byte field with a kernel reading at `ByteArray`. The `_direct` theorems
+  (`checkGroundReplayAStr_direct`, `checkArtifactGroundedAStr_rc_direct`,
+  `checkArtifactGroundedAStr_rcOpt_direct`) compose it with the object theorems: the reading
+  exists and agrees with field 0 of the kernel application (`StrResRead`).
+-/
+
+set_option autoImplicit false
+
+namespace IxCC.Correct
+
+open Ix.Kernel
+open Ix.Kernel.SetTheory
+open Ix.Kernel.SetModel
+open IxCC
+open IxCC.Src (Value Slot Term CId Program Levels)
+open IxCC.Grounding
+
+universe w
+
+theorem strResStoredPB_eq (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey) (str ofBA : CId) :
+    strResStoredPB env sch κ str ofBA = strResStoredB env sch.toGrounding κ str ofBA := rfl
+
+theorem rootCheckStrResPB_eq (p : Program) (env : KEnv) (sch : ExtSchemaP) (κ : CId → KKey)
+    (Sl : List CId) (ann : Src.Relevance.Ann) (root : CId) (args : List FoTyExtP) (str : CId) :
+    rootCheckStrResPB p env sch κ Sl ann root args str =
+      rootCheckStrResB p env sch.toGrounding κ Sl ann root (args.map FoTyExtP.toGrounding) str := by
+  unfold rootCheckStrResPB rootCheckStrResB
+  have hAll : args.all (extTypeStoredPB p env sch κ Sl) =
+      (args.map FoTyExtP.toGrounding).all (extTypeStoredB p env sch.toGrounding κ Sl) := by
+    rw [List.all_map]
+    induction args with
+    | nil => rfl
+    | cons a as ih =>
+      simp only [List.all_cons, Function.comp_apply, extTypeStoredPB_eq, ih]
+  simp only [List.map_map, foTyExtP_kexpr_eq, hAll]
+  rfl
+
+/-- **The decided hypotheses of the byte-field reading of a `String` result over the array
+check**, at `n` `Nat` arguments, on `selEnv` of the reading and the closure `Sl`. -/
+structure GroundedNatALStr (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (Inst : List (CId × Levels))
+    (aux : ArrayAuxKeys) (sch : ExtSchema) (root : CId) (n : Nat) (str ofBA : CId) : Prop where
+  check : groundCheckArrL p (selEnv p env κ Sl) κ lpsOf ann Sl aux = true
+  noCanon : noCanonAB p (selEnv p env κ Sl) κ Sl = true
+  litDefs : litDefsB (selEnv p env κ Sl) = true
+  inst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true
+  headRegime : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true
+  arrOk : arrOkCtorPB p ann Inst = true
+  root : RootFactsStrRes p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root (List.replicate n .nat) str
+  strStored : StrResStored (selEnv p env κ Sl) sch κ str ofBA
+  baStored : ExtTypeStored p (selEnv p env κ Sl) sch κ (· ∈ Sl) .byteArray
+  baCanon : ExtResCanon p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) .byteArray
+
+section Sem
+
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
+
+/-- **Field 0 of the root on literals and the kernel term of the result's bytes denote one set**:
+whenever SrcEval returns `v` on the literals `ns`, `v`'s constructor form is
+`String.ofByteArray b …` and `eBA` is a result-side reading of `b` at `ByteArray`, field 0 of the
+kernel application of the root to the literals and `eBA` denote one set, in every model of the
+environment. -/
+theorem GroundedNatALStr.same {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
+    {aux : ArrayAuxKeys} {sch : ExtSchema} {root str ofBA : CId} {ns : List Nat}
+    (h : GroundedNatALStr p env κ lpsOf ann Sl Inst aux sch root ns.length str ofBA)
+    (M : Model V env) {k : Nat} {v : Value} {ls : Levels} {ps : List Slot} {b : Value}
+    {rest : List Value} {eBA : KExpr}
+    (hrun : IxCC.Src.run p k root (ns.map Value.lit) = .ok v)
+    (hcf : p.ctorForm v = .con ofBA ls ps (b :: rest))
+    (hO : FoValExtR p sch κ .byteArray b eBA)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
+    ∃ Y, Denotes M.cval env φ ρ
+        (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr)))) Y ∧
+      Denotes M.cval env φ ρ eBA Y := by
+  have hS := selRetype_selEnv p env κ Sl
+  obtain ⟨M', hc⟩ := model_selRetype M hS
+  have hden := denotes_selRetype hS M.cval φ
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check h.inst
+  have hLD := litDefs_of_check h.litDefs
+  have hLN := lawsNoCanon_of_model M' hLD
+  let dummyLimb : LimbAuxKeys :=
+    { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
+              cond := natName },
+      kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
+      kLog2Thm := natName }
+  obtain ⟨hbn, -⟩ := groundCheckArrL_implies_bigNatL dummyLimb h.check
+  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hfaith, hN, -, -⟩ :=
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
+      (caseRecK_of_checkBigNatL hbn)
+  have hroot : (root, ([] : Levels)) ∈ Inst := hseeds root (List.mem_singleton_self _)
+  have hF0 := natFacts M' hN φ
+  obtain ⟨ci, hfr, hlr, -⟩ := h.root.stored
+  have hApp' : Denotes M'.cval (selEnv p env κ Sl) φ ρ
+      (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr)))
+      ((ns.map (litSet M' φ)).foldl app (M'.cval (κ root) φ)) :=
+    (den_mkAppN _).mpr ⟨_, _, (den_const0 hfr hlr).mpr rfl, denotesList_lits M' hF0 ρ ns, rfl⟩
+  have hA : FoArgsExt p sch κ (List.replicate ns.length FoTyExt.nat) (ns.map Value.lit)
+      (ns.map fun n => (litE n : KExpr)) := by
+    have := foArgsExt_of_foArgs (sch := sch) (foArgs_nats p κ ns)
+    simpa [List.map_replicate, FoTy.toExt] using this
+  have hPS : ExtArgsSlotsOk sch κ (List.replicate ns.length FoTyExt.nat) (ns.map Value.lit) := by
+    have go : ∀ l : List Nat,
+        ExtArgsSlotsOk sch κ (List.replicate l.length FoTyExt.nat) (l.map Value.lit) := by
+      intro l
+      induction l with
+      | nil => trivial
+      | cons _ _ ih => exact ⟨by simp [ExtValSlotsOk], ih⟩
+    exact go ns
+  obtain ⟨entry, hproj, -, -⟩ := h.strStored.proj
+  have hY := Denotes.proj_table (cval := M'.cval) (env := selEnv p env κ Sl) (φ := φ) (ρ := ρ)
+    (T := κ str) (i := 0) hproj hApp'
+  have hRes' := rootSoundStr_bytes (M := M') hLN.core hfaith hN h.root h.strStored h.baStored
+    h.baCanon
+    (allPK_of_groundCheckArrL_ctor (M := M') h.check h.noCanon h.litDefs h.inst h.headRegime
+      h.arrOk)
+    ⟨h.root.ok.1, .inl h.root.ok, hroot⟩
+    (fun t ht => by rw [List.eq_of_mem_replicate ht]; trivial) hA hPS hrun hcf hO φ ρ _ hY
+  rw [hc, hden] at hY hRes'
+  exact ⟨_, hY, hRes'⟩
+
+end Sem
+
+/-- **Soundness of production `groundCheckAStrRes`**: acceptance establishes `GroundedNatALStr`
+at root 0, whose key is the kernel's key of `target`, at the `String` constants `strResIds?`
+reads and the schema of `String.ofByteArray`'s field 0. -/
+theorem groundCheckAStrRes_sound {k : Src.KernelFront.Kernel} {src : Program}
+    {ann : Src.Relevance.Ann} {n : Nat} {target : Ixon.Address}
+    (h : groundCheckAStrRes k src ann n target = .ok ()) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId)
+        (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) (root str ofBA : CId) (baTy : Term),
+      src.roots.head? = some (target, root) ∧
+      strResIds? src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? src baTy = some sch ∧
+      keyOf k.acc target = some (κ root) ∧
+      GroundedNatALStr src k.acc.env κ lpsOf ann Sl Inst aux sch.toGrounding root n str ofBA := by
+  unfold groundCheckAStrRes at h
+  cases hr : src.roots.head? with
+  | none => rw [hr] at h; cases h
+  | some ar =>
+    obtain ⟨addr, root⟩ := ar
+    rw [hr] at h; dsimp only at h
+    cases hids : strResIds? src root with
+    | none => rw [hids] at h; cases h
+    | some ids =>
+      obtain ⟨str, ofBA, baTy⟩ := ids
+      rw [hids] at h; dsimp only at h
+      cases hsch : extSchemaOf? src baTy with
+      | none => rw [hsch] at h; cases h
+      | some sch =>
+        rw [hsch] at h; dsimp only at h
+        split at h
+        · split at h
+          next aux _ =>
+            split at h
+            next hok =>
+              simp only [groundOkBALStr, Bool.and_eq_true, decide_eq_true_eq] at hok
+              obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩ := hok
+              subst h11
+              rw [rootCheckStrResPB_eq] at h1
+              have hargs : (List.replicate n FoTyExtP.nat).map FoTyExtP.toGrounding =
+                  List.replicate n FoTyExt.nat := by
+                simp [List.map_replicate, FoTyExtP.toGrounding]
+              rw [hargs] at h1
+              rw [strResStoredPB_eq] at h2
+              rw [extTypeStoredPB_eq] at h3
+              exact ⟨sch, _, _, _, _, aux, root, str, ofBA, baTy, rfl, hids, hsch,
+                by rw [keyOf_eq]; exact h12,
+                ⟨h5, h6, h7, h8, h9, h10, rootFactsStrRes_of_check h1, strResStored_of_check h2,
+                  extTypeStored_of_check h3, extResCanon_of_check h4⟩⟩
+            next => cases h
+          next => cases h
+        · cases h
+
+/-- What the reading concludes of a SrcEval value `sv` of root `root` on the literals `ns`: in
+every model, whenever `sv`'s constructor form is `String.ofByteArray b …` and `eBA` reads `b` at
+`ByteArray`, field 0 of the root's kernel application to the literals and `eBA` denote one set. -/
+def StrResReads {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (src : Program)
+    (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (ns : List Nat) (sv : Value) :
+    Prop :=
+  ∀ (M : Model V env) {ls : Levels} {ps : List Slot} {b : Value} {rest : List Value}
+    {eBA : KExpr},
+    src.ctorForm sv = .con ofBA ls ps (b :: rest) →
+    foValExtRPB src sch κ .byteArray b eBA = true →
+    ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ Y,
+      Denotes M.cval env φ ρ
+        (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))) Y ∧
+      Denotes M.cval env φ ρ eBA Y
+
+theorem GroundedNatALStr.reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
+    {src : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
+    {Sl : List CId} {Inst : List (CId × Levels)} {aux : ArrayAuxKeys} {sch : ExtSchemaP}
+    {root str ofBA : CId} {ns : List Nat}
+    (hG : GroundedNatALStr src env κ lpsOf ann Sl Inst aux sch.toGrounding root ns.length str ofBA)
+    {k : Nat} {sv : Value} (hsv : IxCC.Src.run src k root (ns.map .lit) = .ok sv) :
+    StrResReads (V := V) env src sch κ root str ofBA ns sv := by
+  intro M ls ps b rest eBA hcf hO φ ρ
+  have hO' := foValExtR_of_RPB hO
+  exact hG.same M hsv hcf hO' φ ρ
+
+/-- What `Compile.checkGroundReplayAStr` decided: the `String`-result gate on the plain-RC
+replay's front under the certificate's relevance annotation. -/
+theorem checkGroundReplayAStr_ground {inp : Recheck.Input} {c : Recheck.RcReplay.Cert}
+    {a : Recheck.RcReplay.Artifact} {art : Recheck.Artifact} {n : Nat} {target : Ixon.Address}
+    (hg : Compile.checkGroundReplayAStr inp (.plain c a art) n target = .ok ()) :
+    groundCheckAStrRes inp.kernel a.front.src c.base.relevance n target = .ok () := by
+  unfold Compile.checkGroundReplayAStr at hg
+  exact mapError_eq_ok hg
+
+/-- What `Exe.Cert.checkArtifactGroundedAStr` decided: a plain-RC object, and the
+`String`-result gate on the artifact's source under the certificate's relevance annotation. -/
+theorem checkArtifactGroundedAStr_ground {inp : Recheck.Input} {policy : CompilePolicy}
+    {target : Ixon.Address} {kind : X86.Exe.Cert.ExeKind} {n : Nat} {rcert : Recheck.RouteCert}
+    {a : Recheck.Artifact}
+    (h : Exe.Cert.checkArtifactGroundedAStr inp policy target kind n rcert a = .ok ()) :
+    (policy == .plainRc) = true ∧ (kind == .plain) = true ∧
+      ∃ ann, groundCheckAStrRes inp.kernel a.src ann n target = .ok () := by
+  unfold Exe.Cert.checkArtifactGroundedAStr at h
+  by_cases hp : (policy == .plainRc && kind == .plain) = true
+  · have hp' := hp
+    simp only [Bool.and_eq_true] at hp'
+    refine ⟨hp'.1, hp'.2, ?_⟩
+    cases hr : Exe.Cert.relevanceOfRouteCert policy rcert with
+    | error e =>
+      simp [hp, hr, bind, Except.bind] at h
+    | ok ann =>
+      refine ⟨ann, ?_⟩
+      simp only [hp, hr, ↓reduceIte, bind, Except.bind] at h
+      exact mapError_eq_ok h
+  · simp [hp, throw, throwThe, MonadExcept.throw, MonadExceptOf.throw, bind, Except.bind] at h
+
+/-- **A grounded `String`-result object** (plain RC, `--no-opt`, `Compile.check`): the
+trap-allowing shape check `checkShapeRcT` and the `String`-result gate `checkGroundReplayAStr`
+accepted root 0 at `n` parameters. On every covered input `ns` of arity `n`, a value `w` the
+linked object returns is either the root's view of a value `sv` SrcEval returns, of which the
+byte-field reading holds (`StrResReads`); or SrcEval traps on that input. The object is stuck at
+no clock. -/
+theorem checkGroundReplayAStr_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
+    {n : Nat} {sc : SrcShape.Cert} (hs : Compile.checkShapeRcT a n = .ok sc)
+    {inp : Recheck.Input} {art : Recheck.Artifact} {target : Ixon.Address}
+    (hg : Compile.checkGroundReplayAStr inp (.plain c a art) n target = .ok ())
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (baTy : Term),
+      a.front.src.roots.head? = some (target, root) ∧
+      strResIds? a.front.src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? a.front.src baTy = some sch ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            StrResReads (V := V) inp.kernel.acc.env a.front.src sch κ root str ofBA ns sv) ∨
+          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hG⟩ :=
+    groundCheckAStrRes_sound (checkGroundReplayAStr_ground hg)
+  refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hobj, hnst⟩ := Compile.checkShapeRcT_object_sound hrun hs D hD ns hns hi
+  refine ⟨fun k w hw => ?_, hnst⟩
+  rcases hobj k w hw with ⟨k', v, hv, hview⟩ | htrap
+  · refine .inl ?_
+    have hr0 : a.front.src.roots[0]? = some (target, root) := by
+      cases hl : a.front.src.roots with
+      | nil => rw [hl] at hroot; cases hroot
+      | cons x xs => rw [hl] at hroot; simpa using hroot
+    change Lam.Erase.Proof.srcRun ⟨a.front.src, a.front.checked⟩ (0, ns) k' = .ok v at hv
+    unfold Lam.Erase.Proof.srcRun at hv
+    rw [hr0] at hv
+    dsimp only at hv
+    cases hsv : IxCC.Src.run a.front.src k' root (ns.map .lit) with
+    | ok sv =>
+      rw [hsv] at hv
+      cases hv
+      subst hns
+      exact ⟨k', sv, hsv, hview, hG.reads hsv⟩
+    | _ => rw [hsv] at hv; cases hv
+  · exact .inr htrap
+
+/-- **A grounded `String`-result object, `--opt`** (plain RC, the default): the trap-allowing
+shape check `checkArtifactShapeT` and the `String`-result gate `checkArtifactGroundedAStr`
+accepted root 0 of the optimized replay's artifact at `n` parameters. The conclusion of
+`checkGroundReplayAStr_object_sound`, for the optimized object. -/
+theorem checkArtifactGroundedAStr_rcOpt_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.RcOptReplayCert}
+    {a : Recheck.OptReplay.RcOptArtifact} (hrun : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {kind : X86.Exe.Cert.ExeKind} {n : Nat} {sc : SrcShape.Cert} {shapeBytes : ByteArray}
+    (hs : Exe.Cert.checkArtifactShapeT .plainRc kind n shapeBytes a.toRecheckArtifact = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {rcert : Recheck.RouteCert}
+    (hg : Exe.Cert.checkArtifactGroundedAStr inp .plainRc target kind n rcert
+      a.toRecheckArtifact = .ok ())
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (baTy : Term),
+      a.front.src.roots.head? = some (target, root) ∧
+      strResIds? a.front.src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? a.front.src baTy = some sch ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            StrResReads (V := V) inp.kernel.acc.env a.front.src sch κ root str ofBA ns sv) ∨
+          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedAStr_ground hg
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hG⟩ :=
+    groundCheckAStrRes_sound hg'
+  change a.front.src.roots.head? = some (target, root) at hroot
+  refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
+  have hst : IxCC.Progress.NeverStuck a.front.source (0, ns) :=
+    Exe.Cert.checkArtifactShapeT_plainRc_notStuck hs rfl rfl rfl rfl ns hns
+  refine ⟨fun k w hw => ?_, IxCC.Progress.not_stuck_of_refinesOn
+    (Recheck.OptReplay.runOpt_rc_refines hrun D hD) hi hst⟩
+  rcases (Recheck.OptReplay.runOpt_rc_sound hrun D hD (0, ns) hi).1 k w hw with
+    ⟨k', v, hv, hview⟩ | ⟨k', hk'⟩
+  · refine .inl ?_
+    have hr0 : a.front.src.roots[0]? = some (target, root) := by
+      cases hl : a.front.src.roots with
+      | nil => rw [hl] at hroot; cases hroot
+      | cons x xs => rw [hl] at hroot; simpa using hroot
+    change Lam.Erase.Proof.srcRun ⟨a.front.src, a.front.checked⟩ (0, ns) k' = .ok v at hv
+    unfold Lam.Erase.Proof.srcRun at hv
+    rw [hr0] at hv
+    dsimp only at hv
+    cases hsv : IxCC.Src.run a.front.src k' root (ns.map .lit) with
+    | ok sv =>
+      rw [hsv] at hv
+      cases hv
+      subst hns
+      exact ⟨k', sv, hsv, hview, hG.reads hsv⟩
+    | _ => rw [hsv] at hv; cases hv
+  · refine .inr ⟨k', ?_⟩
+    have hk := IxCC.Progress.neverStuck_iff.1 hst k'
+    rcases hk' with hgw | ⟨v, hv, hn⟩
+    · cases hr : Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' with
+      | trap => rfl
+      | stuck => exact absurd hr hk.1
+      | ok _ => rw [hr] at hgw; exact hgw.elim
+      | timeout => rw [hr] at hgw; exact hgw.elim
+      | resource _ => rw [hr] at hgw; exact hgw.elim
+    · exact absurd hn (hk.2 v hv)
+
+/-- **A grounded `String`-result object, artifact path** (plain RC without `--opt`, as `compile`
+runs it on a replayed artifact): `checkArtifactShapeT` and `checkArtifactGroundedAStr` accepted
+the `Recheck.Artifact` projection of the RC replay. The conclusion of
+`checkGroundReplayAStr_object_sound`. -/
+theorem checkArtifactGroundedAStr_rc_object_sound {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {rc : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok rc)
+    {art : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok art)
+    {kind : X86.Exe.Cert.ExeKind} {n : Nat} {sc : SrcShape.Cert} {shapeBytes : ByteArray}
+    (hs : Exe.Cert.checkArtifactShapeT .plainRc kind n shapeBytes art = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {rcert : Recheck.RouteCert}
+    (hg : Exe.Cert.checkArtifactGroundedAStr inp .plainRc target kind n rcert art = .ok ())
+    (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (baTy : Term),
+      rc.front.src.roots.head? = some (target, root) ∧
+      strResIds? rc.front.src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? rc.front.src baTy = some sch ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
+            rc.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            StrResReads (V := V) inp.kernel.acc.env rc.front.src sch κ root str ofBA ns sv) ∨
+          ∃ k', Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) := by
+  obtain ⟨hsrc, hchk, hanf, hcfg⟩ := Exe.Cert.rcToRecheck_fields hto
+  obtain ⟨-, -, ann, hg'⟩ := checkArtifactGroundedAStr_ground hg
+  rw [← hsrc] at hg'
+  obtain ⟨sch, κ, lpsOf, Sl, Inst, aux, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hG⟩ :=
+    groundCheckAStrRes_sound hg'
+  refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
+  have hst : IxCC.Progress.NeverStuck rc.front.source (0, ns) :=
+    Exe.Cert.checkArtifactShapeT_plainRc_notStuck hs hsrc hchk hanf hcfg ns hns
+  refine ⟨fun k w hw => ?_, IxCC.Progress.rc_not_stuck hrun D hD (0, ns) hi hst⟩
+  rcases (Recheck.RcReplay.soundUnified hrun D hD (0, ns) hi).1 k w hw with
+    ⟨k', v, hv, hview⟩ | ⟨k', hk'⟩
+  · refine .inl ?_
+    have hr0 : rc.front.src.roots[0]? = some (target, root) := by
+      cases hl : rc.front.src.roots with
+      | nil => rw [hl] at hroot; cases hroot
+      | cons x xs => rw [hl] at hroot; simpa using hroot
+    change Lam.Erase.Proof.srcRun ⟨rc.front.src, rc.front.checked⟩ (0, ns) k' = .ok v at hv
+    unfold Lam.Erase.Proof.srcRun at hv
+    rw [hr0] at hv
+    dsimp only at hv
+    cases hsv : IxCC.Src.run rc.front.src k' root (ns.map .lit) with
+    | ok sv =>
+      rw [hsv] at hv
+      cases hv
+      subst hns
+      exact ⟨k', sv, hsv, hview, hG.reads hsv⟩
+    | _ => rw [hsv] at hv; cases hv
+  · refine .inr ⟨k', ?_⟩
+    have hk := IxCC.Progress.neverStuck_iff.1 hst k'
+    rcases hk' with hgw | ⟨v, hv, hn⟩
+    · cases hr : Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+          (0, ns) k' with
+      | trap => rfl
+      | stuck => exact absurd hr hk.1
+      | ok _ => rw [hr] at hgw; exact hgw.elim
+      | timeout => rw [hr] at hgw; exact hgw.elim
+      | resource _ => rw [hr] at hgw; exact hgw.elim
+    · exact absurd hn (hk.2 v hv)
+
+/-- **Root 0's `String` result has a byte-field reading**, trap-allowing judgment: under a
+certificate `certOkT` accepts, if `strResShapeB` holds then a value SrcEval returns for root 0 on
+`n` `Nat` inputs is `String.ofByteArray b …` with a source-side kernel reading of `b` at
+`ByteArray`. -/
+theorem strRes_readsT {src : Program} {sc : SrcShape.Cert} {n : Nat}
+    (hc : SrcShape.certOkT src sc = true) (h : strResShapeB src sc n = true)
+    {target : Ixon.Address} {root str ofBA : CId} {baTy : Term} {sch : ExtSchemaP}
+    (hr : src.roots.head? = some (target, root))
+    (hids : strResIds? src root = some (str, ofBA, baTy))
+    (hsch : extSchemaOf? src baTy = some sch) (κ : CId → KKey)
+    (ns : List Nat) (hns : ns.length = n) {k : Nat} {sv : Value}
+    (hrun : IxCC.Src.run src k root (ns.map .lit) = .ok sv) :
+    ∃ (ls : Levels) (ps : List Slot) (b : Value) (rest : List Value) (eBA : KExpr),
+      src.ctorForm sv = .con ofBA ls ps (b :: rest) ∧
+      foValExtRPB src sch κ .byteArray b eBA = true := by
+  unfold strResShapeB at h
+  rw [hr] at h
+  simp only [hids, hsch] at h
+  obtain ⟨⟨c, ls, σ⟩, hmem, he⟩ := List.any_eq_true.1 h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at he
+  obtain ⟨⟨⟨rfl, rfl⟩, hσ⟩, hres⟩ := he
+  subst hns
+  have hinst : sc.sig.inst c [] (IxCC.Shape.arrows (List.replicate ns.length .nat)
+      (SrcShape.resAfter ns.length σ)) := by
+    show (c, [], _) ∈ sc.insts
+    rw [← hσ]
+    exact hmem
+  rcases SrcShape.run_okT (SrcShape.sigOkT_of_certT hc) ns hinst k with ht | ht | ⟨v, hv, hok⟩
+  · rw [hrun] at ht; cases ht
+  · rw [hrun] at ht; cases ht
+  · rw [hrun] at hv
+    cases hv
+    generalize SrcShape.resAfter ns.length σ = τ at hres hok
+    split at hres
+    · rename_i d
+      split at hres
+      · rename_i E hE
+        obtain ⟨c', ls, ps, fs, D, j, fl, hcf, hD, hcj, -, -, hfs⟩ := hok.data_inv_all
+        have hD' : sc.datas[d]? = some D := hD
+        rw [hE] at hD'
+        cases hD'
+        have hall := List.all_eq_true.1 hres (c', fl) (List.mem_of_getElem? hcj)
+        simp only [Bool.and_eq_true, beq_iff_eq] at hall
+        obtain ⟨rfl, hx⟩ := hall
+        cases fl with
+        | nil => simp at hx
+        | cons x fl' =>
+          obtain ⟨b, hb0, hb⟩ := hfs.get _ _ 0 x (by simp)
+          cases fs with
+          | nil => simp at hb0
+          | cons b' rest =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hb0
+            subst hb0
+            obtain ⟨eBA, hF⟩ := ExtShape.foValExtRPB_existsT (κ := κ) hx hb
+            exact ⟨ls, ps, b', rest, eBA, hcf, hF⟩
+      · simp at hres
+    · simp at hres
+
+/-- The byte-field reading of a `String` value `sv` and its agreement with the kernel: `sv` is
+`String.ofByteArray b …`, `b` reads at `ByteArray` as `eBA`, and in every kernel model field 0 of
+the kernel application of the root to the literals `ns` denotes what `eBA` denotes. -/
+def StrResRead {V : Type w} [Ix.Kernel.SetTheory V] (env : KEnv) (src : Program)
+    (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (ns : List Nat) (sv : Value) :
+    Prop :=
+  ∃ (ls : Levels) (ps : List Slot) (b : Value) (rest : List Value) (eBA : KExpr),
+    src.ctorForm sv = .con ofBA ls ps (b :: rest) ∧
+    foValExtRPB src sch κ .byteArray b eBA = true ∧
+    ∀ (M : Model V env) (φ : LevelParam → Nat) (ρ : BVarIdx → V), ∃ Y,
+      Denotes M.cval env φ ρ
+        (.proj (κ str) 0 (Expr.mkAppN (.const (κ root) []) (ns.map fun m => (litE m : KExpr)))) Y ∧
+      Denotes M.cval env φ ρ eBA Y
+
+theorem strResRead_of_reads {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {src : Program}
+    {sc : SrcShape.Cert} {sch : ExtSchemaP} {κ : CId → KKey} {target : Ixon.Address}
+    {root str ofBA : CId} {baTy : Term} {ns : List Nat} {k : Nat} {sv : Value}
+    (hc : SrcShape.certOkT src sc = true) (hw : strResShapeB src sc ns.length = true)
+    (hr : src.roots.head? = some (target, root))
+    (hids : strResIds? src root = some (str, ofBA, baTy))
+    (hsch : extSchemaOf? src baTy = some sch)
+    (hrun : IxCC.Src.run src k root (ns.map .lit) = .ok sv)
+    (hR : StrResReads (V := V) env src sch κ root str ofBA ns sv) :
+    StrResRead (V := V) env src sch κ root str ofBA ns sv := by
+  obtain ⟨ls, ps, b, rest, eBA, hcf, hF⟩ := strRes_readsT hc hw hr hids hsch κ ns rfl hrun
+  exact ⟨ls, ps, b, rest, eBA, hcf, hF, fun M φ ρ => hR M hcf hF φ ρ⟩
+
+/-- **A grounded `String`-result object, read directly** (plain RC, `--no-opt`): the
+trap-allowing shape check `checkShapeRcT`, the `String`-result gate `checkGroundReplayAStr` and
+`strResShapeB` on the shape certificate accepted root 0 at `n` parameters. On every covered input
+`ns` of arity `n`, a value `w` the linked object returns is the root's view of a value `sv`
+SrcEval returns, `sv` is `String.ofByteArray b …`, `b` has a kernel reading `eBA` at `ByteArray`,
+and in every kernel model field 0 of the kernel application of the root to the literals `ns`
+denotes what `eBA` denotes (`StrResRead`); or SrcEval traps on that input. The object is stuck at
+no clock. -/
+theorem checkGroundReplayAStr_direct {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {a : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok a)
+    {n : Nat} {sc : SrcShape.Cert} (hs : Compile.checkShapeRcT a n = .ok sc)
+    {inp : Recheck.Input} {art : Recheck.Artifact} {target : Ixon.Address}
+    (hg : Compile.checkGroundReplayAStr inp (.plain c a art) n target = .ok ())
+    (hw : strResShapeB a.front.src sc n = true)
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (baTy : Term),
+      a.front.src.roots.head? = some (target, root) ∧
+      strResIds? a.front.src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? a.front.src baTy = some sch ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            StrResRead (V := V) inp.kernel.acc.env a.front.src sch κ root str ofBA ns sv) ∨
+          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  obtain ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hobj⟩ :=
+    checkGroundReplayAStr_object_sound (V := V) hrun hs hg D hD
+  have hc := (Compile.checkShapeRcT_checks hs).2.1
+  refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hk, hnst⟩ := hobj ns hns hi
+  refine ⟨fun k w hw' => ?_, hnst⟩
+  rcases hk k w hw' with ⟨k', sv, hsv, hview, hR⟩ | htrap
+  · subst hns
+    exact .inl ⟨k', sv, hsv, hview, strResRead_of_reads hc hw hroot hids hsch hsv hR⟩
+  · exact .inr htrap
+
+/-- **A grounded `String`-result object, read directly, `--opt`** (plain RC, the default): the
+conclusion of `checkGroundReplayAStr_direct` from `checkArtifactShapeT`,
+`checkArtifactGroundedAStr` and `strResShapeB` on the optimized replay's artifact. -/
+theorem checkArtifactGroundedAStr_rcOpt_direct {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.OptReplay.RcOptReplayCert}
+    {a : Recheck.OptReplay.RcOptArtifact} (hrun : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {kind : X86.Exe.Cert.ExeKind} {n : Nat} {sc : SrcShape.Cert} {shapeBytes : ByteArray}
+    (hs : Exe.Cert.checkArtifactShapeT .plainRc kind n shapeBytes a.toRecheckArtifact = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {rcert : Recheck.RouteCert}
+    (hg : Exe.Cert.checkArtifactGroundedAStr inp .plainRc target kind n rcert
+      a.toRecheckArtifact = .ok ())
+    (hw : strResShapeB a.toRecheckArtifact.src sc n = true)
+    (D : X86.Driver) (hD : D.Ok a.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (baTy : Term),
+      a.front.src.roots.head? = some (target, root) ∧
+      strResIds? a.front.src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? a.front.src baTy = some sch ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → a.front.Covered c.rc (0, ns) →
+        (∀ k w, Sem.Lang.run (a.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run a.front.src k' root (ns.map .lit) = .ok sv ∧
+            a.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram a.front.src a.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            StrResRead (V := V) inp.kernel.acc.env a.front.src sch κ root str ofBA ns sv) ∨
+          ∃ k', Sem.Lang.run (⟨a.front.src, a.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
+  obtain ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hobj⟩ :=
+    checkArtifactGroundedAStr_rcOpt_object_sound (V := V) hrun hs hg D hD
+  have hc : SrcShape.certOkT a.front.src sc = true := (Exe.Cert.checkArtifactShapeT_checks hs).2.1
+  refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hk, hnst⟩ := hobj ns hns hi
+  refine ⟨fun k w hw' => ?_, hnst⟩
+  rcases hk k w hw' with ⟨k', sv, hsv, hview, hR⟩ | htrap
+  · subst hns
+    exact .inl ⟨k', sv, hsv, hview, strResRead_of_reads hc hw hroot hids hsch hsv hR⟩
+  · exact .inr htrap
+
+/-- **A grounded `String`-result object, read directly, artifact path** (plain RC without
+`--opt`): the conclusion of `checkGroundReplayAStr_direct` from `checkArtifactShapeT`,
+`checkArtifactGroundedAStr` and `strResShapeB` on the replayed artifact. -/
+theorem checkArtifactGroundedAStr_rc_direct {V : Type w} [Ix.Kernel.SetTheory V]
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.RcReplay.Cert}
+    {rc : Recheck.RcReplay.Artifact} (hrun : Recheck.RcReplay.runUnified cfg P c = .ok rc)
+    {art : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok art)
+    {kind : X86.Exe.Cert.ExeKind} {n : Nat} {sc : SrcShape.Cert} {shapeBytes : ByteArray}
+    (hs : Exe.Cert.checkArtifactShapeT .plainRc kind n shapeBytes art = .ok sc)
+    {inp : Recheck.Input} {target : Ixon.Address} {rcert : Recheck.RouteCert}
+    (hg : Exe.Cert.checkArtifactGroundedAStr inp .plainRc target kind n rcert art = .ok ())
+    (hw : strResShapeB art.src sc n = true)
+    (D : X86.Driver) (hD : D.Ok rc.backend.encoded.text.size) :
+    ∃ (sch : ExtSchemaP) (κ : CId → KKey) (root str ofBA : CId) (baTy : Term),
+      rc.front.src.roots.head? = some (target, root) ∧
+      strResIds? rc.front.src root = some (str, ofBA, baTy) ∧
+      extSchemaOf? rc.front.src baTy = some sch ∧
+      keyOf inp.kernel.acc target = some (κ root) ∧
+      ∀ (ns : List Nat), ns.length = n → rc.front.Covered c (0, ns) →
+        (∀ k w, Sem.Lang.run (rc.linked D) (0, ns) k = .ok w →
+          (∃ k' sv, IxCC.Src.run rc.front.src k' root (ns.map .lit) = .ok sv ∧
+            rc.front.view 0 ((Lam.Erase.eraseVal
+              (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) sv).bind
+                Lam.Erase.Proof.obsV) = some w ∧
+            StrResRead (V := V) inp.kernel.acc.env rc.front.src sch κ root str ofBA ns sv) ∨
+          ∃ k', Sem.Lang.run (⟨rc.front.src, rc.front.checked⟩ : Lam.Erase.Proof.CheckedProgram)
+            (0, ns) k' = .trap) ∧
+        (∀ k, Sem.Lang.run (rc.linked D) (0, ns) k ≠ .stuck) := by
+  obtain ⟨hsrc, -, -, -⟩ := Exe.Cert.rcToRecheck_fields hto
+  obtain ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, hobj⟩ :=
+    checkArtifactGroundedAStr_rc_object_sound (V := V) hrun hto hs hg D hD
+  have hc : SrcShape.certOkT rc.front.src sc = true := by
+    rw [hsrc]; exact (Exe.Cert.checkArtifactShapeT_checks hs).2.1
+  rw [← hsrc] at hw
+  refine ⟨sch, κ, root, str, ofBA, baTy, hroot, hids, hsch, hkey, fun ns hns hi => ?_⟩
+  obtain ⟨hk, hnst⟩ := hobj ns hns hi
+  refine ⟨fun k w hw' => ?_, hnst⟩
+  rcases hk k w hw' with ⟨k', sv, hsv, hview, hR⟩ | htrap
+  · subst hns
+    exact .inl ⟨k', sv, hsv, hview, strResRead_of_reads hc hw hroot hids hsch hsv hR⟩
+  · exact .inr htrap
+
+/-! ## Axiom pins -/
+
+/-- info: 'IxCC.Correct.GroundedNatALStr.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALStr.same
+
+/-- info: 'IxCC.Correct.groundCheckAStrRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAStrRes_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayAStr_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAStr_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAStr_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAStr_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAStr_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAStr_rc_object_sound
+
+/-- info: 'IxCC.Correct.strRes_readsT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.strRes_readsT
+
+/-- info: 'IxCC.Correct.checkGroundReplayAStr_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAStr_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAStr_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAStr_rcOpt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAStr_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAStr_rc_direct
+end IxCC.Correct

@@ -1,5 +1,6 @@
 import IxCCTests.Grounding.Pipeline
 import IxCC.Cli
+import IxCCTests.Rt.Native
 
 /-! # `tests-grounding strings`: string literals on the grounding routes
 
@@ -13,20 +14,27 @@ On `fixtures/corpus/strings05`, each root checked alone (as `tests-grounding pip
 3. a closure whose E9 pins are not the constructors `strPinsB` asks for (`List.cons` read as
    `List.nil`) is refused by name at `strLits`;
 4. `ixcc compile` at the default level, root by root (`defaultVerdicts`, the rows of `expected`).
-   A row either was observed on the built compiler or is marked *expected after rebuild*, with
-   the change it rests on. Observed: every root with a parameter and `Strings.push` is refused
-   at `shape.root`, because the trap-allowing producer's pruning drops the root's instance. That
-   is the cascade from `Array.toList`, whose body projects field 0 out of an array.
-   `Strings.lit` is refused by erasure (`erase-string`, `Input.strArrB`: its closure reaches no
-   record of `ByteArray.mk` or of the `UInt8` tower). Each root's row lists the codes it is
-   expected to be refused under;
+   The four roots with a `String` result are accepted by the `String`-result gate
+   (`Compile.checkGroundReplayAStr`, `Exe.Cert.checkArtifactGroundedAStr`) and `strResShapeB`
+   (expected after rebuild), with its status line
+   (`Cli.strResultStatusLine`); `Strings.size` is grounded; the others are refused under the
+   codes their row lists;
 5. `ixcc compile --shape-only` on `Strings.lit` (`shapedVerdicts`): shaped, its `String` result
-   read at `.arr .nat` through its byte field (`SrcShape.strReads`). *Expected after rebuild*:
-   it rests on the annotator's E9 records and on `strReads`;
+   read at `.arr .nat` through its byte field (`SrcShape.strReads`);
 6. a negative control on that reading (`strReadingControl`), on the default route's replayed
    artifact and trap-allowing shape certificate: `Strings.lit`'s `String` entry is read at
    `.arr .nat`, and refused at another readback type and on a certificate whose `String` entry's
-   field 0 is not the `ByteArray` entry. -/
+   field 0 is not the `ByteArray` entry;
+7. the run-time bytes of `Strings.lit` and `Strings.push` (`strBytesControl`): on the default
+   route's artifact, SrcEval's value has the byte field of the UTF-8 encoding of the Lean value,
+   the plain-RC front's view of its erasure (`rcView`, the view the object theorems name) is
+   those bytes, the gate accepts the root, its reading (`foValExtRPB … .byteArray`) holds of the
+   bytes' kernel term and refuses one with a wrong byte and one with a wrong length; the gate
+   refuses a root whose result is not a `String` by name (`strResIds`);
+8. the objects themselves (`strRunControl`): `Strings.lit`, `push`, and `app` and `repr` on 0, 42
+   and 123, compiled at the default level and run natively (`IxCCTests.Rt.Native`): the bytes
+   read back from the object area are the UTF-8 encoding of the Lean value and the view
+   `rcView` of SrcEval's value on the same arguments. -/
 
 namespace IxCCTests.Grounding.Strings
 
@@ -52,28 +60,24 @@ def errOf : Except String Abi → String
 of the codes. -/
 inductive Verdict where
   | grounded
+  /-- Accepted by the `String`-result gate, with its status line. -/
+  | strResult
   | refused (codes : List String)
 
 /-- The verdict of each root at the default level, with the codes a refusal may name.
 
-* `Strings.size`: *expected after rebuild*. Observed at `shape.root`: the pruning drops
-  `ByteArray.append`, whose body reads `a.data.toList`. With `HasShape.projArr` (field 0 of an
-  array, `Cert.arrLists`) nothing else in its closure is refused, and `groundCheckA` accepts it
-  (part 1);
-* `Strings.lit`: *expected after rebuild*, refused by name at `ground.strResult`. Observed at
-  `erase-string`. It rests on the annotator's E9 records (`Input.strArrB`), `Readback.isStr`,
-  `SrcShape.strReads` and `Compile.strGroundErr`;
-* `Strings.app`, `Strings.push`, `Strings.repr`: observed at `shape.root`. After rebuild, either
-  `shape.root` (an instance outside the array cascade is still refused) or `ground.strResult`;
-* `Strings.len`, `Strings.stringLength`, `Strings.eq`: observed at `shape.root`. Instances outside
-  the array cascade are refused too (projections out of word towers, `ToString Nat`), so they are
-  expected to stay there; past it, the grounding checks on `String`'s library recursors refuse
-  them. -/
+* `Strings.lit`, `Strings.app`, `Strings.push`, `Strings.repr`: grounded by the `String`-result
+  gate with `strResShapeB` (`Cli.strResultStatusLine`). Expected after rebuild: the binary in the
+  tree predates the gate and refuses these four with `ground.strResult`; each decision of
+  `groundOkBALStr` and `strResShapeB` holds of each of them on the default route's artifact;
+* `Strings.size`: grounded;
+* `Strings.len`, `Strings.stringLength`: refused by the array grounding check (`recShape`,
+  `caseRecP` on `String`'s library recursors); `Strings.eq` at `shape.root`. -/
 def expected : List (String × Verdict) :=
-  [("Strings.lit", .refused ["ground.strResult"]),
-   ("Strings.app", .refused ["shape.root", "ground.strResult"]),
-   ("Strings.push", .refused ["shape.root", "ground.strResult"]),
-   ("Strings.repr", .refused ["shape.root", "ground.strResult"]),
+  [("Strings.lit", .strResult),
+   ("Strings.app", .strResult),
+   ("Strings.push", .strResult),
+   ("Strings.repr", .strResult),
    ("Strings.size", .grounded),
    ("Strings.len", .refused ["shape.root", "recShape", "caseRecP", "caseShapeOkP", "caseProgOkP"]),
    ("Strings.stringLength",
@@ -94,6 +98,11 @@ def defaultVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work
     | .grounded =>
       check fails (code == 0 && (out.splitOn "certification: grounded").length > 1)
         s!"{root}: expected grounded at the default level, got exit {code}: {out.take 400}"
+    | .strResult =>
+      check fails (code == 0 &&
+          (out.splitOn "certification: grounded, trap-allowing, data result: String result, \
+            read through its byte field").length > 1)
+        s!"{root}: expected the String-result gate's status line, got exit {code}: {out.take 400}"
     | .refused codes =>
       check fails (code != 0 && (out.splitOn "certification:").length == 1 &&
           codes.any fun c => (out.splitOn c).length > 1)
@@ -118,14 +127,15 @@ def shapedVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work 
 /-- `root` of `strings05` as `ixcc compile <closure> --equations <sidecar> --root <root>` compiles
 it at the default options (`Cli.compileCore`'s producer and verifier): the sidecar converted for
 this root alone, ingress, `Cli.produceTextWith` under `--rc auto` with the optimizer, and
-`Cli.checkText`. Returns the verified certificate and the replayed artifact. -/
-def cliArtifact (root : String) : IO (Cli.CliCert × Recheck.Artifact) := do
+`Cli.checkText`. Returns the verified certificate, the replayed artifact and the input. -/
+def cliArtifact (root : String) : IO (Cli.CliCert × Recheck.Artifact × Recheck.Input) := do
   let bytes ← IO.FS.readBinFile s!"{dir}/strings05.ixe"
   let json ← readEquations bytes s!"{dir}/strings05.equations.json" [root]
   let inp ← IO.ofExcept ((Recheck.ingress bytes json []).mapError (·.render))
   let cfg := { Recheck.Config.forInput {} inp with isa := some .base, requireIsa := none }
   let (text, _, _, _) ← IO.ofExcept ((Cli.produceTextWith true .auto cfg inp).mapError (·.render))
-  IO.ofExcept ((Cli.checkText cfg inp text).mapError (·.render))
+  let (cc, a) ← IO.ofExcept ((Cli.checkText cfg inp text).mapError (·.render))
+  return (cc, a, inp)
 
 /-- **Negative control on the `String` reading** (`SrcShape.strReads`), on the inputs the default
 route reads: `Strings.lit`'s replayed plain-RC artifact (`cliArtifact`), its erasure input, and
@@ -134,7 +144,7 @@ read at `.arr .nat`. With the pins checked to be erasure's (`strPinsOk`), the tw
 each the conjunct they name: at `.arr (.arr .nat)` the readback type, and on a certificate whose
 `String` entry's field 0 is `Nat` the entry's field. -/
 def strReadingControl (fails : IO.Ref Nat) : IO Unit := do
-  let (cc, a) ← cliArtifact "Strings.lit"
+  let (cc, a, _) ← cliArtifact "Strings.lit"
   check fails cc.isPlainRc "Strings.lit: the default route should replay a plain-RC certificate"
   let src := a.src
   let I := Lam.Erase.Input.ofProgram src a.checked
@@ -155,6 +165,148 @@ def strReadingControl (fails : IO.Ref Nat) : IO Unit := do
     if j == d then { D with ctors := D.ctors.map fun (c, fl) => (c, fl.set 0 .nat) } else D
   check fails (!SrcShape.strReads src I tampered [] d (.arr .nat))
     "Strings.lit: a String entry whose field 0 is Nat should be refused"
+
+/-- The bytes of a `String` value's byte field, read from its constructor form
+`String.ofByteArray (ByteArray.mk (Array.mk [b₀, …])) …`, each byte a `UInt8` tower. -/
+def strValueBytes? (p : Program) (v : Value) : Option (List Nat) :=
+  match p.ctorForm v with
+  | .con c _ _ (.con _ [] [] [arr] :: _) =>
+    if p.known.stringOfByteArray == some c then
+      (p.asArray? arr).bind fun xs => xs.mapM (p.asWord? .w8)
+    else none
+  | _ => none
+
+/-- The kernel term of the byte array `bytes` at the schema `sch`, the form
+`foValExtRPB … .byteArray` reads: `ByteArray.mk (Array.mk UInt8 l)`, `l` the list of the bytes'
+`UInt8.ofNat` terms. -/
+def byteArrayTerm (sch : ExtSchemaP) (κ : CId → IxCC.Grounding.KKey) (bytes : List Nat) :
+    IxCC.Grounding.KExpr :=
+  let te := (FoTyExtP.word .w8).kexpr sch κ
+  let byte := fun (n : Nat) =>
+    Ix.Kernel.Expr.app (.const (κ (sch.word .w8).ofNat) []) (.lit (.natVal n))
+  let l := bytes.foldr
+    (fun n t => Ix.Kernel.Expr.app (.app (.app (.const (κ sch.list.consCtor) [.zero]) te) (byte n)) t)
+    (Ix.Kernel.Expr.app (.const (κ sch.list.nilCtor) [.zero]) te)
+  .app (.const (κ sch.byteArray.mkCtor) [])
+    (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (.const (κ (sch.word .w8).ind) [])) l)
+
+/-- The view the plain-RC object theorems relate a returned value to (`RcReplay.Front.view`:
+`treeViewOf` over the Anf constructor table at the roots' readback types), on the replayed
+artifact's levels, applied at root 0 to the observation of the erasure of the SrcEval value
+`sv`. -/
+def rcView (a : Recheck.Artifact) (sv : Value) : Option (Option Sem.Obs) :=
+  Recheck.RcReplay.treeViewOf a.anf.ctors (SrcShape.artTys a) 0
+    ((Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram a.src a.checked) sv).bind
+      Lam.Erase.Proof.obsV)
+
+/-- The `String`-result roots run natively, with their arguments and the Lean values they
+return. -/
+def strRuns : List (String × List (List Nat × String)) :=
+  [("Strings.lit", [([], "héllo")]),
+   ("Strings.push", [([], "x".push 'é')]),
+   ("Strings.app", [0, 42, 123].map fun n => ([n], "a" ++ toString n)),
+   ("Strings.repr", [0, 42, 123].map fun n => ([n], Nat.repr n))]
+
+/-- **What the grounded object returns** (`strRuns`): each root compiled at the default level
+(`cliArtifact`: the `String`-result gate accepts it and `strResShapeB` holds), its object run
+natively as a test executable (`IxCCTests.Rt.Native`), and the result read back at the root's
+readback type by `Rt.readback` from the dumped object area (the independent decoder
+`IxCCTests.Rt.Decoder` reads no packed byte array, so it is not run here). The bytes read back are the UTF-8 encoding of the Lean value, and are the view the object
+theorems name (`rcView`) of SrcEval's value on the same arguments. -/
+def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work => do
+  let region := (({} : IxCCTests.Rt.Native.Options).region)
+  for (root, cases) in strRuns do
+    let (cc, a, inp) ← cliArtifact root
+    let some (target, r) := a.src.roots.head? | check fails false s!"{root}: no root"
+    let some rcert := cc.routeCert? | check fails false s!"{root}: no route certificate"
+    let pol : CompilePolicy := if cc.isPlainRc then .plainRc else .immortal
+    let ann ← IO.ofExcept ((Exe.Cert.relevanceOfRouteCert pol rcert).mapError (·.render))
+    let n := (cases.head?.map fun c => c.1.length).getD 0
+    check fails (groundCheckAStrRes inp.kernel a.src ann n target).isOk
+      s!"{root}: the String-result gate should accept"
+    let some r0 := a.roots.head? | check fails false s!"{root}: the artifact has no root"
+    let some (sig, ty) := r0.ty | check fails false s!"{root}: no readback type"
+    check fails (ty == .arr .nat) s!"{root}: the readback type should be .arr .nat, got {repr ty}"
+    let exe ← IxCCTests.Rt.Native.link { work } root a.object r0.symbol
+    let lines ← IxCCTests.Rt.Native.run exe { dump := true } (cases.map (·.1))
+    for ((args, s), l) in cases.zip lines do
+      let want := s.toUTF8.toList.map fun b => Sem.Obs.nat b.toNat
+      let native := l.readback region sig ty
+      IO.println s!"  {root} {args}: native status {l.status}, read back {repr native}"
+      check fails (l.status == 0 && l.ok)
+        s!"{root} {args}: native status {l.status}, registers restored {l.ok}"
+      check fails (native == some (.arr want))
+        s!"{root} {args}: the object returned {repr native}, the UTF-8 bytes of {repr s} are {repr want}"
+      match IxCC.Src.run a.src 100000 r (args.map .lit) with
+      | .ok sv =>
+        check fails (rcView a sv == some native)
+          s!"{root} {args}: the view of SrcEval's value is {repr (rcView a sv)}, the object returned \
+            {repr native}"
+      | _ => check fails false s!"{root} {args}: SrcEval does not return a value"
+    check fails (lines.length == cases.length) s!"{root}: {lines.length} native lines run"
+
+/-- **The run-time bytes of `Strings.lit` and `Strings.push`**, on the default route's artifact
+(`cliArtifact`): SrcEval's value of the root has the constructor form the `String`-result gate's
+reading takes (`String.ofByteArray b …`) and its byte field is the UTF-8 encoding of the Lean
+value; the view of its erasure (`a.front.view 0`, what the object returns by the replay's
+refinement theorem) is those bytes; the gate (`groundCheckAStrRes`) accepts the root and
+`strResShapeB` holds of the trap-allowing shape certificate; its
+reading (`foValExtRPB … .byteArray`) holds of the bytes' kernel term and is refused with a
+wrong first byte and with the last byte dropped. The gate refuses `Strings.size`, whose result
+is a `Nat`, by name (`strResIds`), and `strResShapeB` does not hold of its certificate. -/
+def strBytesControl (fails : IO.Ref Nat) : IO Unit := do
+  for (root, s) in [("Strings.lit", "héllo"), ("Strings.push", "x".push 'é')] do
+    let (cc, a, inp) ← cliArtifact root
+    let some (target, r) := a.src.roots.head? | check fails false s!"{root}: no root"
+    let want := s.toUTF8.toList.map (·.toNat)
+    let some rcert := cc.routeCert? | check fails false s!"{root}: no route certificate"
+    let pol : CompilePolicy := if cc.isPlainRc then .plainRc else .immortal
+    let ann ← IO.ofExcept ((Exe.Cert.relevanceOfRouteCert pol rcert).mapError (·.render))
+    let g := groundCheckAStrRes inp.kernel a.src ann 0 target
+    let gErr := match g with
+      | .ok _ => "accept"
+      | .error e => e
+    check fails g.isOk s!"{root}: the String-result gate should accept, got {gErr}"
+    let scS := (Exe.Cert.checkArtifactShapeT .plainRc .plain 0
+      (Shape.Codec.encode (Exe.Cert.produceShapeT a)) a).toOption
+    check fails (scS.any fun sc => strResShapeB a.src sc 0)
+      s!"{root}: strResShapeB should hold of the trap-allowing shape certificate"
+    let some (_, _, baTy) := strResIds? a.src r | check fails false s!"{root}: no String result"
+    let some sch := extSchemaOf? a.src baTy | check fails false s!"{root}: no ByteArray schema"
+    let κ := keyMap inp.kernel.rd
+    match IxCC.Src.run a.src 100000 r [] with
+    | .ok sv =>
+      let got := strValueBytes? a.src sv
+      IO.println s!"  {root}: source bytes {got}, UTF-8 of the Lean value {want}"
+      check fails (got == some want) s!"{root}: the source value's bytes should be {want}, got {got}"
+      let obs := rcView a sv
+      IO.println s!"  {root}: object view {repr obs}"
+      check fails (obs == some (some (.arr (want.map Sem.Obs.nat))))
+        s!"{root}: the view of the erased value should be the bytes {want}, got {repr obs}"
+      match a.src.ctorForm sv with
+      | .con _ _ _ (b :: _) =>
+        let reads := fun (bs : List Nat) => foValExtRPB a.src sch κ .byteArray b (byteArrayTerm sch κ bs)
+        check fails (reads want) s!"{root}: the reading should hold of the bytes' kernel term"
+        check fails (!reads (want.modifyHead (· + 1)))
+          s!"{root}: the reading should refuse a kernel term with a wrong byte"
+        check fails (!reads want.dropLast)
+          s!"{root}: the reading should refuse a kernel term with a wrong length"
+      | _ => check fails false s!"{root}: the value is not a constructor"
+    | _ => check fails false s!"{root}: SrcEval does not return a value"
+  let (cc, a, inp) ← cliArtifact "Strings.size"
+  let some (target, _) := a.src.roots.head? | check fails false "Strings.size: no root"
+  let some rcert := cc.routeCert? | check fails false "Strings.size: no route certificate"
+  let pol : CompilePolicy := if cc.isPlainRc then .plainRc else .immortal
+  let ann ← IO.ofExcept ((Exe.Cert.relevanceOfRouteCert pol rcert).mapError (·.render))
+  let gSize := match groundCheckAStrRes inp.kernel a.src ann 1 target with
+    | .ok _ => "accept"
+    | .error e => e
+  check fails (gSize.startsWith "strResIds")
+    s!"Strings.size: the String-result gate should refuse at strResIds, got {gSize}"
+  let scSize := (Exe.Cert.checkArtifactShapeT .plainRc .plain 1
+    (Shape.Codec.encode (Exe.Cert.produceShapeT a)) a).toOption
+  check fails (!scSize.any fun sc => strResShapeB a.src sc 1)
+    "Strings.size: strResShapeB should not hold of a Nat result"
 
 def run : IO Bool := do
   let a ← IO.mkRef 0
@@ -183,6 +335,8 @@ def run : IO Bool := do
         check a (((errOf rH).splitOn "strLits").length > 1)
           s!"{name}: groundCheckA should refuse mismatched E9 pins at strLits, got {errOf rH}"
     strReadingControl a
+    strBytesControl a
+    strRunControl a
     defaultVerdicts a
     shapedVerdicts a
   catch e =>

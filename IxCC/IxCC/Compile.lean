@@ -10,6 +10,7 @@ import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline
 import IxCC.Ground.ExtRead
 import IxCC.Ground.ExtShape
+import IxCC.Ground.StrRes
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -565,20 +566,22 @@ check's decision; only the refusal's code and message are chosen here. -/
 def rootShapeErr (src : Src.Program) (message : String) : Err :=
   if root0StrParam src then shapeErr "shape.strParam" strParamReason
   else shapeErr "shape.root" message
-
 /-- A grounding refusal `e` (`ground.*`) of root 0, named for `String`: `ground.strParam` where
-root 0 takes a `String` parameter (`strParamReason`), `ground.strResult` where it returns a
-`String` (read through its byte field, `Grounding.rootSoundStr_bytes`, a reading no grounding
-gate decides), else `e`. What is refused is the grounding check's decision; only the refusal's
-code and message are chosen here. Other refusals are `e`. -/
+root 0 takes a `String` parameter (`strParamReason`); where it returns a `String`, the refusal of
+the `String`-result gate (`checkGroundReplayAStr`, `Exe.Cert.checkArtifactGroundedAStr`, code
+`ground.strResult`, naming the decision that failed) as it is, any other refusal as
+`ground.strResult` with the gate named as not reached; else `e`. What is refused is the
+grounding check's decision; only the refusal's code and message are chosen here. -/
 def strGroundErr (src : Src.Program) (e : Err) : Err :=
   if !e.code.startsWith "ground." then e
   else if root0StrParam src then
     { e with code := "ground.strParam", message := s!"{strParamReason}; {e.message}" }
   else if root0StrResult src then
-    { e with code := "ground.strResult",
-             message := s!"root 0 returns a String, read through its byte field, which no \
-               grounding gate decides; {e.message}" }
+    if e.code == "ground.strResult" then e
+    else
+      { e with code := "ground.strResult",
+               message := s!"root 0 returns a String, read through its byte field; the \
+                 String-result gate is not reached: {e.message}" }
   else e
 
 /-- **HOOK (a) on a zero-RC-format replay artifact** at `n` parameters: checks `sc`
@@ -711,6 +714,14 @@ def dataResShapeOk (rep : Replay) (sc : SrcShape.Cert) (res : IxCC.Correct.FoTyE
   | .plain _ rc _ => IxCC.Correct.dataResShapeB rc.front.src sc res n
   | _ => false
 
+/-- `IxCC.Correct.strResShapeB` on a plain-RC replay's front: the shape certificate `sc` types
+root 0's `String` result with a byte field that reads back at `ByteArray`. Other replays:
+`false`. -/
+def strResShapeOk (rep : Replay) (sc : SrcShape.Cert) (n : Nat) : Bool :=
+  match rep with
+  | .plain _ rc _ => IxCC.Correct.strResShapeB rc.front.src sc n
+  | _ => false
+
 /-- **HOOK (b) for a data result on the array route** (plain-RC objects, under the trap-allowing
 shape check `checkShapeRcT`): the array grounding gate `IxCC.Correct.groundCheckAExtResR` on the
 replayed front's source at `n` `Nat` parameters, returning the validated result type. -/
@@ -725,6 +736,21 @@ def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target
   | _ =>
     .error { stage := .cert, code := "ground.ext",
              message := "data-result grounding covers the plain-RC route only" }
+
+/-- **HOOK (b) for a `String` result on the array route** (plain-RC objects, under the
+trap-allowing shape check `checkShapeRcT`): the `String`-result gate
+`IxCC.Correct.groundCheckAStrRes` on the replayed front's source at `n` `Nat` parameters, which
+reads the result through its byte field. A refusal is `ground.strResult` with the gate's
+decision named. -/
+def checkGroundReplayAStr (inp : Recheck.Input) (rep : Replay) (n : Nat) (target : Ixon.Address) :
+    Except Err Unit :=
+  match rep with
+  | .plain cert rc _ =>
+    (IxCC.Correct.groundCheckAStrRes inp.kernel rc.front.src cert.base.relevance n target).mapError
+      fun msg => { stage := .cert, code := "ground.strResult", message := msg }
+  | _ =>
+    .error { stage := .cert, code := "ground.strResult",
+             message := "String-result grounding covers the plain-RC route only" }
 
 /-- **HOOK (b) on the array route**: `checkGroundReplay` with the array grounding decisions
 `IxCC.Correct.groundShapeCheckA` (zero-RC / immortal) and `groundShapeCheckRcFrontA` (plain-RC, on
