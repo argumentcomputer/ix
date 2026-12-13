@@ -93,7 +93,7 @@ theorem firView_eq_groundCompose (src : Src.Program) :
   | none => rfl
   | some v =>
     cases v with
-    | nat _ | word _ | bytes _ => rfl
+    | nat _ | word _ | bytes _ | arr _ => rfl
     | ctor _ xs =>
       cases xs with
       | nil => rfl

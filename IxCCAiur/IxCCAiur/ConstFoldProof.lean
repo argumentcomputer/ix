@@ -773,12 +773,13 @@ private theorem foldWord64_backward_aux
         ValsOk cert arrEnc (cert.fn f).params vs →
         evalCall (foldWord64 P cert) k f vs = .ok v →
         evalCall P k f vs = .ok v) ∧
-      (∀ (n : Nat) (folded : Bool) (fsh : FunShapes)
+      (∀ (n : Nat) (folded : Bool) (fsh fsc : FunShapes)
          (ρ : Env) (J J' : List JEntry) (c c' : Code) (v : Fir.Val),
         c'.size + jweight J' ≤ n →
-        EnvOk cert arrEnc fsh ρ →
-        JStackOk P cert arrEnc fsh J →
-        CodeOk P cert fsh c →
+        ShapesRefine cert arrEnc fsc fsh →
+        EnvOk cert arrEnc fsc ρ →
+        JStackRefines P cert arrEnc fsh J →
+        CodeOk P cert fsc c →
         (if folded then
           JStackWord64Strict fsh J ∧ word64StrictCodeOk fsh c = true ∧
           c' = foldWord64Code fsh c ∧ JStackRel (foldWord64Code fsh) J J'
@@ -786,14 +787,16 @@ private theorem foldWord64_backward_aux
           c' = c ∧ J' = J) →
         Fir.eval (foldWord64 P cert) k ρ J' c' = .ok v →
         Fir.eval P k ρ J c = .ok v) ∧
-      (∀ (n : Nat) (folded : Bool) (fsh : FunShapes)
+      (∀ (n : Nat) (folded : Bool) (fsh fsc : FunShapes)
          (ρ : Env) (J J' : List JEntry) (key : CtorKey) (alts alts' : List Alt)
          (d d' : Option Code) (v : Fir.Val),
         Code.altsSize alts' + Code.optSize d' + jweight J' + 1 ≤ n →
-        EnvOk cert arrEnc fsh ρ →
-        JStackOk P cert arrEnc fsh J →
-        AltsOk P cert fsh alts →
-        OptOk P cert fsh d →
+        ShapesRefine cert arrEnc fsc fsh →
+        EnvOk cert arrEnc fsc ρ →
+        JStackRefines P cert arrEnc fsh J →
+        (∀ b, Alt.mk key b ∈ alts → ∃ fsa, ShapesRefine cert arrEnc fsa fsh ∧
+          EnvOk cert arrEnc fsa ρ ∧ CodeOk P cert fsa b) →
+        OptOk P cert fsc d →
         (if folded then
           JStackWord64Strict fsh J ∧ word64StrictAltsOk fsh alts = true ∧
           word64StrictOptOk fsh d = true ∧
@@ -838,8 +841,8 @@ private theorem foldWord64_backward_aux
                 List.all_eq_true.mp hstrict (f, fd) ((mem_funList_iff P f fd).mpr ⟨hlt, hfun⟩)
               have hEval := (ihK k' (Nat.lt_succ_self k')).2.1
                 ((foldWord64Code (cert.fn f) fd.body).size + jweight []) true
-                (cert.fn f) _ [] [] fd.body (foldWord64Code (cert.fn f) fd.body) v (Nat.le_refl _)
-                hEnv0 .nil hBodyOk ⟨.nil, hStFd, rfl, .nil⟩ hcall
+                (cert.fn f) (cert.fn f) _ [] [] fd.body (foldWord64Code (cert.fn f) fd.body) v (Nat.le_refl _)
+                (ShapesRefine.refl _) hEnv0 .nil hBodyOk ⟨.nil, hStFd, rfl, .nil⟩ hcall
               rw [evalCall.eq_def, hfun]
               simp only [hlen, ↓reduceIte]
               exact hEval
@@ -856,20 +859,21 @@ private theorem foldWord64_backward_aux
                 Fir.Proof.Shape.envOk_bindAll _ _ _ .leaf (Fir.Proof.Shape.envOk_leaf _ _ _) hPOk hvs
               have hEval := (ihK k' (Nat.lt_succ_self k')).2.1
                 (fd.body.size + jweight []) false
-                (cert.fn f) _ [] [] fd.body fd.body v (Nat.le_refl _)
-                hEnv0 .nil hBodyOk ⟨rfl, rfl⟩ hcall
+                (cert.fn f) (cert.fn f) _ [] [] fd.body fd.body v (Nat.le_refl _)
+                (ShapesRefine.refl _) hEnv0 .nil hBodyOk ⟨rfl, rfl⟩ hcall
               rw [evalCall.eq_def, hfun]
               simp only [hlen, ↓reduceIte]
               exact hEval
             · simp at hcall
     refine ⟨hCall, ?_⟩
     have hInner : ∀ (n : Nat),
-        (∀ (folded : Bool) (fsh : FunShapes)
+        (∀ (folded : Bool) (fsh fsc : FunShapes)
            (ρ : Env) (J J' : List JEntry) (c c' : Code) (v : Fir.Val),
           c'.size + jweight J' ≤ n →
-          EnvOk cert arrEnc fsh ρ →
-          JStackOk P cert arrEnc fsh J →
-          CodeOk P cert fsh c →
+          ShapesRefine cert arrEnc fsc fsh →
+          EnvOk cert arrEnc fsc ρ →
+          JStackRefines P cert arrEnc fsh J →
+          CodeOk P cert fsc c →
           (if folded then
             JStackWord64Strict fsh J ∧ word64StrictCodeOk fsh c = true ∧
             c' = foldWord64Code fsh c ∧ JStackRel (foldWord64Code fsh) J J'
@@ -877,14 +881,16 @@ private theorem foldWord64_backward_aux
             c' = c ∧ J' = J) →
           Fir.eval P_w k ρ J' c' = .ok v →
           Fir.eval P k ρ J c = .ok v) ∧
-        (∀ (folded : Bool) (fsh : FunShapes)
+        (∀ (folded : Bool) (fsh fsc : FunShapes)
            (ρ : Env) (J J' : List JEntry) (key : CtorKey) (alts alts' : List Alt)
            (d d' : Option Code) (v : Fir.Val),
           Code.altsSize alts' + Code.optSize d' + jweight J' + 1 ≤ n →
-          EnvOk cert arrEnc fsh ρ →
-          JStackOk P cert arrEnc fsh J →
-          AltsOk P cert fsh alts →
-          OptOk P cert fsh d →
+          ShapesRefine cert arrEnc fsc fsh →
+          EnvOk cert arrEnc fsc ρ →
+          JStackRefines P cert arrEnc fsh J →
+          (∀ b, Alt.mk key b ∈ alts → ∃ fsa, ShapesRefine cert arrEnc fsa fsh ∧
+            EnvOk cert arrEnc fsa ρ ∧ CodeOk P cert fsa b) →
+          OptOk P cert fsc d →
           (if folded then
             JStackWord64Strict fsh J ∧ word64StrictAltsOk fsh alts = true ∧
             word64StrictOptOk fsh d = true ∧
@@ -897,11 +903,61 @@ private theorem foldWord64_backward_aux
       intro n
       induction n with
       | zero =>
-        refine ⟨fun _ _ _ _ _ _ c' _ hle _ _ _ _ _ => by have := Code.size_pos c'; omega,
-                fun _ _ _ _ _ _ _ _ _ _ _ hle _ _ _ _ _ _ => by omega⟩
+        refine ⟨fun _ _ _ _ _ _ _ c' _ hle _ _ _ _ _ _ => by have := Code.size_pos c'; omega,
+                fun _ _ _ _ _ _ _ _ _ _ _ _ hle _ _ _ _ _ _ _ => by omega⟩
       | succ n ih =>
         constructor
-        · intro folded fsh ρ J J' c c' v hle hρ hJ hOk hRel hEv
+        · intro folded fsh fsc ρ J J' c c' v hle hR hρ hJ hOk hRel hEv
+          have hBodyAfter : ∀ (fl : Bool) (ρ1 : Env) (y : Var) (r : Rhs)
+              (kBody kBody' : Code) (rv : Fir.Val),
+              kBody'.size + jweight J' ≤ n →
+              EnvOk cert arrEnc fsc ρ1 →
+              CodeOk P cert fsc (.bind y r kBody) →
+              evalRhs P ρ1 r = .ok rv →
+              (if fl then
+                JStackWord64Strict fsh J ∧ word64StrictCodeOk fsh kBody = true ∧
+                kBody' = foldWord64Code fsh kBody ∧ JStackRel (foldWord64Code fsh) J J'
+              else
+                kBody' = kBody ∧ J' = J) →
+              Fir.eval P_w k (ρ1.insert y rv) J' kBody' = .ok v →
+              Fir.eval P k (ρ1.insert y rv) J kBody = .ok v := by
+            intro fl ρ1 y r kBody kBody' rv hle1 hρ1 hOk1 hEvR hSub hEv1
+            cases hOk1 with
+            | bind hRhsOk hKOk =>
+              have hρ' := Fir.Proof.Shape.envOk_insert hρ1
+                (Fir.Proof.Shape.rhsSound hchecked.wf hρ1 hRhsOk hEvR)
+              exact ih.1 fl fsh fsc (ρ1.insert y rv) J J' kBody kBody' v hle1 hR hρ' hJ hKOk hSub hEv1
+            | @caseNatBound _ _ op args fact alts d hfact hne hboolNe hRhsOk halts hd =>
+              have hρ' := Fir.Proof.Shape.envOk_insert hρ1
+                (Fir.Proof.Shape.rhsSound hchecked.wf hρ1 hRhsOk hEvR)
+              have hk' : ∃ alts' d', kBody' = .case y alts' d' ∧
+                  (if fl then
+                    JStackWord64Strict fsh J ∧ word64StrictAltsOk fsh alts = true ∧
+                    word64StrictOptOk fsh d = true ∧
+                    alts' = foldWord64Alts fsh alts ∧ d' = foldWord64Opt fsh d ∧
+                    JStackRel (foldWord64Code fsh) J J'
+                  else
+                    alts' = alts ∧ d' = d ∧ J' = J) := by
+                cases fl with
+                | false =>
+                  obtain ⟨rfl, hJeq⟩ := hSub
+                  exact ⟨alts, d, rfl, rfl, rfl, hJeq⟩
+                | true =>
+                  obtain ⟨hJS, hSt, rfl, hJR⟩ := hSub
+                  simp only [word64StrictCodeOk, Bool.and_eq_true] at hSt
+                  exact ⟨_, _, by simp only [foldWord64Code], hJS, hSt.1, hSt.2, rfl, rfl, hJR⟩
+              obtain ⟨alts', d', rfl, hRel'⟩ := hk'
+              rw [Fir.eval.eq_def] at hEv1 ⊢
+              dsimp only at hEv1 ⊢
+              simp only [IxCC.Src.NatMap.get?_insert_self, hK] at hEv1 ⊢
+              cases hct : rv.asCtor P.known with
+              | none => simp [hct] at hEv1
+              | some kf =>
+                simp only [hct] at hEv1 ⊢
+                exact ih.2 fl fsh fsc (ρ1.insert y rv) J J' kf.1 alts alts' d d' v
+                  (by simp only [Code.size] at hle1; omega) hR hρ' hJ
+                  (fun _ hmem => caseNatBound_arm_refines hR hρ' hfact hne hboolNe hEvR hct halts hmem)
+                  hd hRel' hEv1
           have hCallBind : ∀ (x : Var) (g : FunId) (as : List Arg) (kBody kBody' : Code),
               c = .bind x (.call g as) kBody →
               c' = .bind x (.call g as) kBody' →
@@ -928,11 +984,11 @@ private theorem foldWord64_backward_aux
                   have hValsArgs := Fir.Proof.Shape.argsSound hρ _ _ _ hArgsOk hArgs
                   have hCalOrig := hCall g vsArgs rv hValsArgs hCalW
                   rw [hCalOrig]
-                  have hRvOk : ValOk cert arrEnc (fsh.var x) rv :=
+                  have hRvOk : ValOk cert arrEnc (fsc.var x) rv :=
                     hRetImp rv (callSound_checked hchecked hValsArgs hCalOrig)
-                  exact ih.1 folded fsh (ρ.insert x rv) J J' kBody kBody' v
+                  exact ih.1 folded fsh fsc (ρ.insert x rv) J J' kBody kBody' v
                     (by simp only [Code.size] at hle; omega)
-                    (Fir.Proof.Shape.envOk_insert hρ hRvOk) hJ hKOk hSub hEv
+                    hR (Fir.Proof.Shape.envOk_insert hρ hRvOk) hJ hKOk hSub hEv
                 | timeout | resource _ | trap | stuck => simp [hCalW] at hEv
           have hPlainBind : ∀ (x : Var) (r r' : Rhs) (kBody kBody' : Code),
               (∀ g as, r ≠ .call g as) →
@@ -948,22 +1004,18 @@ private theorem foldWord64_backward_aux
               Fir.eval P k ρ J c = .ok v := by
             intro x r r' kBody kBody' hnr hnr' hc hc' hRhsImp hSub
             subst hc hc'
-            cases hOk with
-            | bind hRhsOk hKOk =>
-              rw [eval_bind_nonCall hnr'] at hEv
-              rw [eval_bind_nonCall hnr]
-              cases hEvR' : evalRhs P_w ρ r' with
-              | ok rv =>
-                rw [hEvR'] at hEv
-                simp only [IxCC.Sem.Result.bind_ok] at hEv
-                have hEvR := hRhsImp rv hEvR'
-                rw [hEvR, IxCC.Sem.Result.bind_ok]
-                have hRvOk := Fir.Proof.Shape.rhsSound hchecked.wf hρ hRhsOk hEvR
-                exact ih.1 folded fsh (ρ.insert x rv) J J' kBody kBody' v
-                  (by simp only [Code.size] at hle; omega)
-                  (Fir.Proof.Shape.envOk_insert hρ hRvOk) hJ hKOk hSub hEv
-              | timeout | resource _ | trap | stuck =>
-                rw [hEvR'] at hEv; simp [IxCC.Sem.Result.bind] at hEv
+            rw [eval_bind_nonCall hnr'] at hEv
+            rw [eval_bind_nonCall hnr]
+            cases hEvR' : evalRhs P_w ρ r' with
+            | ok rv =>
+              rw [hEvR'] at hEv
+              simp only [IxCC.Sem.Result.bind_ok] at hEv
+              have hEvR := hRhsImp rv hEvR'
+              rw [hEvR, IxCC.Sem.Result.bind_ok]
+              exact hBodyAfter folded ρ x r kBody kBody' rv
+                (by simp only [Code.size] at hle; omega) hρ hOk hEvR hSub hEv
+            | timeout | resource _ | trap | stuck =>
+              rw [hEvR'] at hEv; simp [IxCC.Sem.Result.bind] at hEv
           have hVarSubBack : ∀ (w m1 u y u' m2 : Nat) (b c1 c2 a : Arg) (k' : Code) (r3 : Rhs),
               c = .bind w (.prim .natSub [.lit (.nat m1), b])
                     (.bind u (.prim .natAdd [c1, c2]) (.bind y r3 k')) →
@@ -983,6 +1035,9 @@ private theorem foldWord64_backward_aux
               cases hK1 with
               | bind hUOk hK2 =>
                 cases hK2 with
+                | caseNatBound hfact =>
+                  exfalso
+                  rcases hr3 with h | ⟨h, _⟩ <;> cases h <;> simp [Fir.Shape.natBoundOfPrim] at hfact
                 | bind hYOk hK'Ok =>
                   obtain ⟨rfl, rfl, huEq, hwu, hwy, huy, hNoW, hNoU, hNoA, hOrd⟩ :=
                     foldWord64VarSubStep?_arith hstep
@@ -1054,8 +1109,8 @@ private theorem foldWord64_backward_aux
                         · simp only [ρ₁, IxCC.Src.NatMap.get?_insert_ne _ _ hzy,
                             IxCC.Src.NatMap.get?_insert_ne _ _ hzw]
                       · exact codeReadsVar_foldWord64Code fsh w k' hNoW
-                    have hOrigK' := ih.1 true fsh ρ₃ J J' k' (foldWord64Code fsh k') v
-                      (by simp only [Code.size] at hle; omega) hρ₃ hJ hK'Ok ⟨hJS, hStK', rfl, hJR⟩ hEvCongr
+                    have hOrigK' := ih.1 true fsh fsc ρ₃ J J' k' (foldWord64Code fsh k') v
+                      (by simp only [Code.size] at hle; omega) hR hρ₃ hJ hK'Ok ⟨hJS, hStK', rfl, hJR⟩ hEvCongr
                     rw [Fir.eval_bind_prim, hSub264, IxCC.Sem.Result.bind_ok]
                     rw [Fir.eval_bind_prim, hAddEv, IxCC.Sem.Result.bind_ok]
                     have hnr3 : ∀ g as, r3 ≠ .call g as := by
@@ -1079,7 +1134,7 @@ private theorem foldWord64_backward_aux
               cases hOk with
               | jp hPOk hBOk hKOk =>
                 rw [Fir.eval.eq_def] at hEv ⊢; dsimp only at hEv ⊢
-                refine ih.1 false fsh ρ _ _ kBody kBody v ?_ hρ (.cons hρ hPOk hBOk hJ) hKOk ⟨rfl, rfl⟩ hEv
+                refine ih.1 false fsh fsc ρ _ _ kBody kBody v ?_ hR hρ (.cons hR hρ hPOk hBOk hJ) hKOk ⟨rfl, rfl⟩ hEv
                 simp only [jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte, Code.size] at hle ⊢; omega
             | jmp j as =>
               cases hOk with
@@ -1090,10 +1145,11 @@ private theorem foldWord64_backward_aux
                   split at hEv
                   · next hlen =>
                     simp only [hlen, ↓reduceIte]
-                    obtain ⟨heId, heEnv, heP, heB, hRestOk⟩ := Fir.Proof.Shape.lookupJ_ok hJ hL
-                    have hValsArgs := Fir.Proof.Shape.argsSound hρ _ _ _ hArgsOk hArgs
+                    obtain ⟨fsE, hRE, heId, heEnv, heP, heB, hRestOk⟩ := JStackRefines.lookupJ hJ hL
+                    have hValsArgs : ValsOk cert arrEnc (fsE.join j) vsArgs := by
+                      rw [hRE.join j, ← hR.join j]; exact Fir.Proof.Shape.argsSound hρ _ _ _ hArgsOk hArgs
                     have hEnvBody := Fir.Proof.Shape.envOk_bindAll _ _ _ _ heEnv heP hValsArgs
-                    have hAfterOk := jStackOk_after heEnv (heId.symm ▸ heP) heB hRestOk
+                    have hAfterOk := jStackRefines_after hRE heEnv (heId.symm ▸ heP) heB hRestOk
                     split at hEv
                     · next hch =>
                       simp only [hch]
@@ -1101,13 +1157,13 @@ private theorem foldWord64_backward_aux
                       | zero => simp at hEv
                       | succ k' =>
                         exact (ihK k' (Nat.lt_succ_self k')).2.1
-                          (e.body.size + jweight (e.after rest)) false fsh _ _ _ e.body e.body v
-                          (Nat.le_refl _) hEnvBody hAfterOk heB ⟨rfl, rfl⟩ hEv
+                          (e.body.size + jweight (e.after rest)) false fsh fsE _ _ _ e.body e.body v
+                          (Nat.le_refl _) hRE hEnvBody hAfterOk heB ⟨rfl, rfl⟩ hEv
                     · next hch =>
                       simp only [hch]
                       have hm := Fir.jump_measure hL (by simpa using hch)
-                      exact ih.1 false fsh _ _ _ e.body e.body v
-                        (by simp only [Code.size] at hle hm; omega) hEnvBody hAfterOk heB ⟨rfl, rfl⟩ hEv
+                      exact ih.1 false fsh fsE _ _ _ e.body e.body v
+                        (by simp only [Code.size] at hle hm; omega) hRE hEnvBody hAfterOk heB ⟨rfl, rfl⟩ hEv
                   · simp at hEv
                 · cases hEv
             | case x alts d =>
@@ -1122,8 +1178,9 @@ private theorem foldWord64_backward_aux
                   | none => simp [hct] at hEv
                   | some kf =>
                     simp only [hct] at hEv ⊢
-                    exact ih.2 false fsh ρ J J kf.1 alts alts d d v
-                      (by simp only [Code.size] at hle; omega) hρ hJ hAOk hDOk ⟨rfl, rfl, rfl⟩ hEv
+                    exact ih.2 false fsh fsc ρ J J kf.1 alts alts d d v
+                      (by simp only [Code.size] at hle; omega) hR hρ hJ
+                      (fun _ hmem => ⟨fsc, hR, hρ, codeOk_of_altsOk_mem hAOk hmem⟩) hDOk ⟨rfl, rfl, rfl⟩ hEv
             | ret a => rw [Fir.eval.eq_def] at hEv ⊢; exact hEv
             | tcall g as =>
               cases hOk with
@@ -1212,6 +1269,7 @@ private theorem foldWord64_backward_aux
               cases hOk with
               | bind hUOk hK1 =>
                 cases hK1 with
+                | caseNatBound hfact => simp [Fir.Shape.natBoundOfPrim] at hfact
                 | bind hYOk hK'Ok =>
                   unfold foldWord64SubStep? at hstep
                   split at hstep
@@ -1265,8 +1323,8 @@ private theorem foldWord64_backward_aux
                           · simp only [ρ₂, ρ₁, IxCC.Src.NatMap.get?_insert_ne _ _ hzy,
                               IxCC.Src.NatMap.get?_insert_ne _ _ hzu]
                         · exact codeReadsVar_foldWord64Code fsh u k' hNoU
-                      have hOrigK' := ih.1 true fsh ρ₂ J J' k' (foldWord64Code fsh k') v
-                        (by simp only [Code.size] at hle; omega) hρ₂ hJ hK'Ok ⟨hJS, hSt.2.2, rfl, hJR⟩ hEvCongr
+                      have hOrigK' := ih.1 true fsh fsc ρ₂ J J' k' (foldWord64Code fsh k') v
+                        (by simp only [Code.size] at hle; omega) hR hρ₂ hJ hK'Ok ⟨hJS, hSt.2.2, rfl, hJR⟩ hEvCongr
                       rw [Fir.eval_bind_prim, hAddEv, IxCC.Sem.Result.bind_ok]
                       rw [Fir.eval_bind_prim, hModEv, IxCC.Sem.Result.bind_ok]
                       exact hOrigK'
@@ -1278,6 +1336,7 @@ private theorem foldWord64_backward_aux
               cases hOk with
               | bind hUOk hK1 =>
                 cases hK1 with
+                | caseNatBound hfact => simp [Fir.Shape.natBoundOfPrim] at hfact
                 | bind hYOk hK'Ok =>
                   rw [Fir.eval_bind_prim, evalRhs_same_meta hK hC] at hEv
                   rw [Fir.eval_bind_prim]
@@ -1292,13 +1351,13 @@ private theorem foldWord64_backward_aux
                     cases hEvY' : evalRhs P_w ρ₁ (foldWord64Rhs fsh y (.prim .natMod [.var u', .lit (.nat m)])) with
                     | ok rvy =>
                       rw [hEvY', IxCC.Sem.Result.bind_ok] at hEv
-                      have hEvY := evalRhs_foldWord64Rhs_backward hρ₁ hSt.2.1
+                      have hEvY := evalRhs_foldWord64Rhs_backward (hR.envOk hρ₁) hSt.2.1
                         (by rwa [evalRhs_same_meta hK hC] at hEvY')
                       rw [hEvY, IxCC.Sem.Result.bind_ok]
                       have hRvyOk := Fir.Proof.Shape.rhsSound hchecked.wf hρ₁ hYOk hEvY
-                      exact ih.1 true fsh (ρ₁.insert y rvy) J J' k' (foldWord64Code fsh k') v
+                      exact ih.1 true fsh fsc (ρ₁.insert y rvy) J J' k' (foldWord64Code fsh k') v
                         (by simp only [Code.size] at hle; omega)
-                        (Fir.Proof.Shape.envOk_insert hρ₁ hRvyOk) hJ hK'Ok ⟨hJS, hSt.2.2, rfl, hJR⟩ hEv
+                        hR (Fir.Proof.Shape.envOk_insert hρ₁ hRvyOk) hJ hK'Ok ⟨hJS, hSt.2.2, rfl, hJR⟩ hEv
                     | timeout | resource _ | trap | stuck =>
                       rw [hEvY'] at hEv; simp [IxCC.Sem.Result.bind] at hEv
                   | timeout | resource _ | trap | stuck =>
@@ -1310,15 +1369,15 @@ private theorem foldWord64_backward_aux
               | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
                 exact hPlainBind y _ (foldWord64Rhs fsh y _) kBody (foldWord64Code fsh kBody)
                   (by intro _ _ h; cases h) (hnrFold y _ (by intro _ _ h; cases h)) rfl rfl
-                  (fun _ he => evalRhs_foldWord64Rhs_backward hρ hSt.1 (by rwa [evalRhs_same_meta hK hC] at he))
+                  (fun _ he => evalRhs_foldWord64Rhs_backward (hR.envOk hρ) hSt.1 (by rwa [evalRhs_same_meta hK hC] at he))
                   ⟨hJS, hSt.2, rfl, hJR⟩
             | jp j ps isRec b kBody =>
               cases hOk with
               | jp hPOk hBOk hKOk =>
                 simp only [word64StrictCodeOk, Bool.and_eq_true] at hSt
                 rw [Fir.eval.eq_def] at hEv ⊢; dsimp only at hEv ⊢
-                refine ih.1 true fsh ρ _ _ kBody (foldWord64Code fsh kBody) v ?_ hρ
-                  (.cons hρ hPOk hBOk hJ) hKOk ⟨.cons hSt.1 hJS, hSt.2, rfl, .cons hJR⟩ hEv
+                refine ih.1 true fsh fsc ρ _ _ kBody (foldWord64Code fsh kBody) v ?_ hR hρ
+                  (.cons hR hρ hPOk hBOk hJ) hKOk ⟨.cons hSt.1 hJS, hSt.2, rfl, .cons hJR⟩ hEv
                 simp only [jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte, Code.size] at hle ⊢; omega
             | case x alts d =>
               cases hOk with
@@ -1333,9 +1392,10 @@ private theorem foldWord64_backward_aux
                   | none => simp [hct] at hEv
                   | some kf =>
                     simp only [hct] at hEv ⊢
-                    exact ih.2 true fsh ρ J J' kf.1 alts (foldWord64Alts fsh alts)
+                    exact ih.2 true fsh fsc ρ J J' kf.1 alts (foldWord64Alts fsh alts)
                       d (foldWord64Opt fsh d) v
-                      (by simp only [Code.size] at hle; omega) hρ hJ hAOk hDOk
+                      (by simp only [Code.size] at hle; omega) hR hρ hJ
+                      (fun _ hmem => ⟨fsc, hR, hρ, codeOk_of_altsOk_mem hAOk hmem⟩) hDOk
                       ⟨hJS, hSt.1, hSt.2, rfl, rfl, hJR⟩ hEv
             | jmp j as =>
               cases hOk with
@@ -1351,11 +1411,12 @@ private theorem foldWord64_backward_aux
                     split at hEv
                     · next hlen =>
                       simp only [hlen, ↓reduceIte]
-                      obtain ⟨heId, heEnv, heP, heB, hRestOk⟩ := Fir.Proof.Shape.lookupJ_ok hJ hL
+                      obtain ⟨fsE, hRE, heId, heEnv, heP, heB, hRestOk⟩ := JStackRefines.lookupJ hJ hL
                       obtain ⟨heSt, hJSrest⟩ := jStackWord64Strict_lookupJ hJS hL
-                      have hValsArgs := Fir.Proof.Shape.argsSound hρ _ _ _ hArgsOk hArgs
+                      have hValsArgs : ValsOk cert arrEnc (fsE.join j) vsArgs := by
+                        rw [hRE.join j, ← hR.join j]; exact Fir.Proof.Shape.argsSound hρ _ _ _ hArgsOk hArgs
                       have hEnvBody := Fir.Proof.Shape.envOk_bindAll _ _ _ _ heEnv heP hValsArgs
-                      have hAfterOk := jStackOk_after heEnv (heId.symm ▸ heP) heB hRestOk
+                      have hAfterOk := jStackRefines_after hRE heEnv (heId.symm ▸ heP) heB hRestOk
                       have hAfterSt := jStackWord64Strict_after heSt hJSrest
                       have hAfterRel := jStackRel_after (e := e) hJRrest
                       split at hEv
@@ -1367,14 +1428,14 @@ private theorem foldWord64_backward_aux
                         | succ k' =>
                           exact (ihK k' (Nat.lt_succ_self k')).2.1
                             ((foldWord64Code fsh e.body).size + jweight ({ e with body := foldWord64Code fsh e.body }.after rest'))
-                            true fsh _ _ _ e.body (foldWord64Code fsh e.body) v
-                            (Nat.le_refl _) hEnvBody hAfterOk heB ⟨hAfterSt, heSt, rfl, hAfterRel⟩ hEv
+                            true fsh fsE _ _ _ e.body (foldWord64Code fsh e.body) v
+                            (Nat.le_refl _) hRE hEnvBody hAfterOk heB ⟨hAfterSt, heSt, rfl, hAfterRel⟩ hEv
                       · next hch =>
                         dsimp only at hch
                         simp only [hch]
                         have hm := Fir.jump_measure hL' (by simpa using hch)
-                        exact ih.1 true fsh _ _ _ e.body (foldWord64Code fsh e.body) v
-                          (by simp only [Code.size] at hle hm; omega) hEnvBody hAfterOk heB
+                        exact ih.1 true fsh fsE _ _ _ e.body (foldWord64Code fsh e.body) v
+                          (by simp only [Code.size] at hle hm; omega) hRE hEnvBody hAfterOk heB
                           ⟨hAfterSt, heSt, rfl, hAfterRel⟩ hEv
                     · simp at hEv
                   · next hContra => exact absurd hArgs (hContra e rest vsArgs hL)
@@ -1390,7 +1451,7 @@ private theorem foldWord64_backward_aux
                   simp only [hArgs] at hEv ⊢
                   exact hCall g vsArgs v (Fir.Proof.Shape.argsSound hρ _ _ _ hArgsOk hArgs) hEv
             | trap => rw [Fir.eval.eq_def] at hEv; cases hEv
-        · intro folded fsh ρ J J' key alts alts' d d' v hle hρ hJ hAOk hDOk hRel hEv
+        · intro folded fsh fsc ρ J J' key alts alts' d d' v hle hR hρ hJ hAOk hDOk hRel hEv
           cases alts with
           | nil =>
             have hNil : alts' = [] := by
@@ -1413,52 +1474,60 @@ private theorem foldWord64_backward_aux
                 | false =>
                   obtain ⟨_, hEqD, hEqJ⟩ := hRel
                   subst d'; subst J'
-                  exact ih.1 false fsh ρ J J body body v
-                    (by simp only [Code.altsSize, Code.optSize] at hle; omega) hρ hJ hBOk ⟨rfl, rfl⟩ hEv
+                  exact ih.1 false fsh fsc ρ J J body body v
+                    (by simp only [Code.altsSize, Code.optSize] at hle; omega) hR hρ hJ hBOk
+                    ⟨rfl, rfl⟩ hEv
                 | true =>
                   obtain ⟨hJS, _, hStD, _, hEqD, hJR⟩ := hRel
                   subst hEqD
                   rw [foldWord64Opt.eq_def] at hle hEv
-                  exact ih.1 true fsh ρ J J' body (foldWord64Code fsh body) v
+                  exact ih.1 true fsh fsc ρ J J' body (foldWord64Code fsh body) v
                     (by simp only [Code.altsSize, Code.optSize] at hle; omega)
-                    hρ hJ hBOk ⟨hJS, hStD, rfl, hJR⟩ hEv
+                    hR hρ hJ hBOk ⟨hJS, hStD, rfl, hJR⟩ hEv
           | cons alt rest =>
             cases alt with
             | mk key' body =>
-              cases hAOk with
-              | cons hBOk hRestOk =>
-                cases folded with
-                | false =>
-                  obtain ⟨hEqA, hEqD, hEqJ⟩ := hRel
-                  subst alts'; subst d'; subst J'
-                  rw [evalAlts.eq_def] at hEv ⊢; dsimp only at hEv ⊢
-                  split at hEv
-                  · next hkEq =>
-                    simp only [hkEq, ↓reduceIte]
-                    exact ih.1 false fsh ρ J J body body v
-                      (by simp only [Code.altsSize] at hle; omega) hρ hJ hBOk ⟨rfl, rfl⟩ hEv
-                  · next hkNe =>
-                    simp only [hkNe, ↓reduceIte]
-                    exact ih.2 false fsh ρ J J key rest rest d d v
-                      (by have := Code.size_pos body; simp only [Code.altsSize] at hle; omega)
-                      hρ hJ hRestOk hDOk ⟨rfl, rfl, rfl⟩ hEv
-                | true =>
-                  obtain ⟨hJS, hStA, hStD, hEqA, hEqD, hJR⟩ := hRel
-                  subst hEqA hEqD
-                  simp only [word64StrictAltsOk, Bool.and_eq_true] at hStA
-                  rw [foldWord64Alts.eq_def] at hle hEv
-                  rw [evalAlts.eq_def] at hEv ⊢; dsimp only at hEv ⊢
-                  split at hEv
-                  · next hkEq =>
-                    simp only [hkEq, ↓reduceIte]
-                    exact ih.1 true fsh ρ J J' body (foldWord64Code fsh body) v
-                      (by simp only [Code.altsSize] at hle; omega) hρ hJ hBOk ⟨hJS, hStA.1, rfl, hJR⟩ hEv
-                  · next hkNe =>
-                    simp only [hkNe, ↓reduceIte]
-                    exact ih.2 true fsh ρ J J' key rest (foldWord64Alts fsh rest)
-                      d (foldWord64Opt fsh d) v
-                      (by have := Code.size_pos (foldWord64Code fsh body); simp only [Code.altsSize] at hle; omega)
-                      hρ hJ hRestOk hDOk ⟨hJS, hStA.2, hStD, rfl, rfl, hJR⟩ hEv
+              have hRestMem : ∀ b, Alt.mk key b ∈ rest → ∃ fsa, ShapesRefine cert arrEnc fsa fsh ∧
+                  EnvOk cert arrEnc fsa ρ ∧ CodeOk P cert fsa b :=
+                fun b hb => hAOk b (List.mem_cons_of_mem _ hb)
+              have hHead : key' = key → ∃ fsa, ShapesRefine cert arrEnc fsa fsh ∧
+                  EnvOk cert arrEnc fsa ρ ∧ CodeOk P cert fsa body := fun hEqK =>
+                hAOk body (by rw [← hEqK]; exact List.mem_cons.mpr (.inl rfl))
+              cases folded with
+              | false =>
+                obtain ⟨hEqA, hEqD, hEqJ⟩ := hRel
+                subst alts'; subst d'; subst J'
+                rw [evalAlts.eq_def] at hEv ⊢; dsimp only at hEv ⊢
+                split at hEv
+                · next hkEq =>
+                  simp only [hkEq, ↓reduceIte]
+                  obtain ⟨fsa, hRa, hρa, hBOk⟩ := hHead (by simpa using hkEq)
+                  exact ih.1 false fsh fsa ρ J J body body v
+                    (by simp only [Code.altsSize] at hle; omega) hRa hρa hJ hBOk ⟨rfl, rfl⟩ hEv
+                · next hkNe =>
+                  simp only [hkNe, ↓reduceIte]
+                  exact ih.2 false fsh fsc ρ J J key rest rest d d v
+                    (by have := Code.size_pos body; simp only [Code.altsSize] at hle; omega)
+                    hR hρ hJ hRestMem hDOk ⟨rfl, rfl, rfl⟩ hEv
+              | true =>
+                obtain ⟨hJS, hStA, hStD, hEqA, hEqD, hJR⟩ := hRel
+                subst hEqA hEqD
+                simp only [word64StrictAltsOk, Bool.and_eq_true] at hStA
+                rw [foldWord64Alts.eq_def] at hle hEv
+                rw [evalAlts.eq_def] at hEv ⊢; dsimp only at hEv ⊢
+                split at hEv
+                · next hkEq =>
+                  simp only [hkEq, ↓reduceIte]
+                  obtain ⟨fsa, hRa, hρa, hBOk⟩ := hHead (by simpa using hkEq)
+                  exact ih.1 true fsh fsa ρ J J' body (foldWord64Code fsh body) v
+                    (by simp only [Code.altsSize] at hle; omega) hRa hρa hJ hBOk
+                    ⟨hJS, hStA.1, rfl, hJR⟩ hEv
+                · next hkNe =>
+                  simp only [hkNe, ↓reduceIte]
+                  exact ih.2 true fsh fsc ρ J J' key rest (foldWord64Alts fsh rest)
+                    d (foldWord64Opt fsh d) v
+                    (by have := Code.size_pos (foldWord64Code fsh body); simp only [Code.altsSize] at hle; omega)
+                    hR hρ hJ hRestMem hDOk ⟨hJS, hStA.2, hStD, rfl, rfl, hJR⟩ hEv
     exact ⟨fun n => (hInner n).1, fun n => (hInner n).2⟩
 
 /-- **Whole-program backward soundness of `GuessLower.foldWord64`**:

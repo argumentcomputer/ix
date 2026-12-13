@@ -4412,6 +4412,7 @@ private theorem tAltsE_find_sound {cx : TCx} {fid : FunId} {fsh : FunShapes} {re
           (∀ g ∈ stB.lifted, g ∈ st1.lifted) ∧
           DemandLe stB.demand st1.demand ∧
           (AltsOk cx.P cx.cert fsh alts → CodeOk cx.P cx.cert fsh b) ∧
+          (altsNarrowFree cx.P cx.cert fsh alts = true → codeNarrowFree cx.P cx.cert fsh b = true) ∧
           (altsParamsNodup alts = true → codeParamsNodup b = true) ∧
           (altsNoWordPrims alts = true → codeNoWordPrims b = true) ∧
           (altsNatCoreReps cx.P cx.cert cx.feat fsh alts = true →
@@ -4443,17 +4444,19 @@ private theorem tAltsE_find_sound {cx : TCx} {fid : FunId} {fsh : FunShapes} {re
         refine ⟨b, st, sMid, by simp [Code.altsSize], hb, Nat.le_refl _,
           fun g hg => hle2.lifted g hg, hle2.demand,
           fun hok => by cases hok with | cons hbOk _ => exact hbOk,
+          fun hnf => by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1,
           fun hpn => by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.1,
           fun hnw => by simp only [altsNoWordPrims, Bool.and_eq_true] at hnw; exact hnw.1,
           fun hcr => by simp only [altsNatCoreReps, Bool.and_eq_true] at hcr; exact hcr.1,
           fun kc ρ J d => by rw [Fir.evalAlts_cons]; simp⟩
       · have hbeq : (k' == k) = false := beq_false_of_ne hk
         simp only [hbeq] at hp
-        obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hokB, hpnB, hnwB, hcrB, hev⟩ :=
+        obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hokB, hnfB, hpnB, hnwB, hcrB, hev⟩ :=
           ihSome p hp
         refine ⟨b', stA, stB, by simp only [Code.altsSize]; omega, hcode,
           Nat.le_trans hle1.nextLocal hleA, hlifB, hdemB,
           fun hok => hokB (by cases hok with | cons _ hrOk => exact hrOk),
+          fun hnf => hnfB (by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2),
           fun hpn => hpnB (by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.2),
           fun hnw => hnwB (by simp only [altsNoWordPrims, Bool.and_eq_true] at hnw; exact hnw.2),
           fun hcr => hcrB (by simp only [altsNatCoreReps, Bool.and_eq_true] at hcr; exact hcr.2),
@@ -4641,6 +4644,7 @@ def BoundTCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     codeParamsNodup c = true →
     codeNoWordPrims c = true →
     codeNatCoreReps P cert feat fsh c = true →
+    codeNarrowFree P cert fsh c = true →
     (∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
     (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isNatCoreRep pr = true) →
     tCodeE { P, cert, feat, sched } fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
@@ -4749,7 +4753,8 @@ theorem tFunSoundN_bound_of_tCodeSound {P : Program} {cert : ShapeCert}
       obtain ⟨k, v, heval, htvr⟩ := hCode dBody hdBody f fsh (repOf P cert feat fsh.ret)
         (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
         (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h r h'
-        rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore hvmCore (fun _ hm => by cases hm)
+        rfl hretCore hbodyOk hcodeNd hcodeNoW hcodeCore
+        (coreProgram_codeNarrowFree (natCoreProgram_coreProgram hnc) hfun hsz) hvmCore (fun _ hm => by cases hm)
         hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
       refine ⟨k + 1, v, ?_, htvr⟩
       rw [Fir.evalCall_of P (k + 1) hfun]
@@ -4858,6 +4863,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
           codeParamsNodup c = true →
           codeNoWordPrims c = true →
           codeNatCoreReps P cert feat fsh c = true →
+          codeNarrowFree P cert fsh c = true →
           (∀ p ∈ vm, isNatCoreRep p.2.2 = true) →
           (∀ ji ∈ jenv, ∀ pr ∈ ji.paramReps, isNatCoreRep pr = true) →
           tCodeE cx fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
@@ -4882,12 +4888,12 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
       induction n using Nat.strongRecOn with
       | _ n ihS =>
         intro c hcsz fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h'
-          hretEq hretCore hCodeOk hcpNd hnoW hcore hvmCore hjCore hcode hdemLp
+          hretEq hretCore hCodeOk hcpNd hnoW hcore hnf hvmCore hjCore hcode hdemLp
           hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev
         cases c with
         | bind x rhs k =>
-          cases hCodeOk with
-          | bind hrhsOk hkOk =>
+          cases codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+          | intro hrhsOk hkOk =>
             unfold tCodeE at hcode
             obtain ⟨s1, hle1, _, _, hcode⟩ := markRep_step_inv hcode
               (fun _ => rfl) (fun _ => rfl)
@@ -5025,7 +5031,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                       obtain ⟨k2, v2, heval2, htvr2⟩ :=
                         ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                           (ρ.insert x v1) J ((localName s2b.nextLocal, w1) :: loc0) hm r h'
-                          hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
+                          hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 (codeNarrowFree_bind hnf) hvmCore' hjCore hk hdemLp
                           hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
                       refine ⟨max k1 k2, v2, ?_, htvr2⟩
                       rw [Fir.eval_bindCall, hvs]
@@ -5066,7 +5072,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   (obtain ⟨k2, v2, heval2, htvr2⟩ :=
                     ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2.nextLocal, w1) :: loc0) hm r h'
-                      hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 hvmCore' hjCore hk hdemLp
+                      hretEq hretCore hkOk hcpNd hnoW.2 hcore.2 (codeNarrowFree_bind hnf) hvmCore' hjCore hk hdemLp
                       hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK;
                    refine ⟨k2, v2, ?_, htvr2⟩;
                    rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
@@ -5333,7 +5339,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   obtain ⟨k', v', hevB, htvrB⟩ := ihD m hmLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ ps vs) (je.after J)
                     ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 r1 h2
-                    hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcore.1.2 hbodyVmCore hjCoreBody
+                    hretEq hretCore hbodyOk hcpNd.1.2 hnoW.1 hcore.1.2 (codeNarrowFree_jp hnf).1 hbodyVmCore hjCoreBody
                     hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
                     hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
                   exact ⟨k', v', hevB, hretEq ▸ htvrB⟩
@@ -5354,7 +5360,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
               obtain ⟨kOut, vOut, hevalK, htvrOut⟩ := ihS k.size hkSize k rfl fid fsh retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
-                hretEq hretCore hkOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCoreCons
+                hretEq hretCore hkOk hcpNd.2 hnoW.2 hcore.2 (codeNarrowFree_jp hnf).2 hvmCore hjCoreCons
                 hk' hdemLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
               exact ⟨kOut, vOut, by rw [Fir.eval_jp]; exact hevalK, htvrOut⟩
             exact hCapSpec _ (collectJpCaptures_poly _ _ fun _ _ _ _ _ _ _ => rfl)
@@ -5487,7 +5493,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                 obtain ⟨henv', hjenv', hoffs', hloaded'⟩ := hLocPres
                 obtain ⟨hSome, hNone⟩ := tAltsE_find_sound (k := ck) halts
                 rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
-                · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNd, hbNoW, hbCore, hevAlts⟩ :=
+                · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNf, hbNd, hbNoW, hbCore, hevAlts⟩ :=
                     hSome (ck, be) hfindSome
                   have hnzB : NzRel ρ (if rx.isFieldNat && P.known.natSucc == some ck then
                       if nz.contains x then nz else x :: nz else nz) := by
@@ -5523,6 +5529,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                   obtain ⟨k1, v1, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0
                     stA stB be ρ J loc' h r h'
                     hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbNoW hnoW.1) (hbCore hcore.1)
+                    (hbNf (codeNarrowFree_case hnf).1)
                     hvmCore hjCore hbCode (hdemB.trans hdemS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
                     hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
@@ -5544,7 +5551,7 @@ theorem eval_tCodeE_bound_N {P : Program} {cert : ShapeCert} {sched : CircuitSch
                       have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
                       obtain ⟨k1, v1, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
                         nz offs ld0 s1 s2 de ρ J loc' h r h'
-                        hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcore.2 hvmCore hjCore hcodeD hdemS2
+                        hretEq hretCore hdcOk hcpNd.2 hnoW.2 hcore.2 (codeNarrowFree_case hnf).2 hvmCore hjCore hcodeD hdemS2
                         (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
                         (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal) hlifS2
                         hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe

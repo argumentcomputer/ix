@@ -12,7 +12,7 @@ open Fir.Shape (ShapeCert FunShapes)
 open IxCC.Shape (Shape DataDecl)
 open IxCC.Key
 open TypedRep
-open TypedBackward (isNatCoreRep paramsNodup natPinsDistinct noWordPrims)
+open TypedBackward (isNatCoreRep paramsNodup natPinsDistinct noWordPrims noNatBoundNarrowing)
 open Lower (allDistinct ctorEntry? natLimit)
 open BigNatLower
 /-- Every constructor key in each `DataDecl` of `cert` appears at most once. -/
@@ -113,7 +113,7 @@ intentionally omits `exportParamsOk` so non-`Nat` parameter roots are covered di
 def bigCoreProgram (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
   let feat := scanFeatures P
   let fast := buildFastRepEnv P cert feat
-  Fir.Shape.check P cert &&
+  (Fir.Shape.check P cert && noNatBoundNarrowing P cert) &&
   paramsNodup P &&
   natPinsDistinct P &&
   !feat.usesW32 &&

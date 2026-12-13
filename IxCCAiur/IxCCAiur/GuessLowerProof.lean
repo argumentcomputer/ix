@@ -1,6 +1,7 @@
 import IxCCAiur.GuessLower
 import IxCCAiur.TypedBackward
 import IxCCAiur.BoundSound
+import IxCCAiur.ShapesRefine
 import IxCC.Src.EvalG
 import IxCC.Fir.Proof.Mono
 import IxCC.Fir.WellFormed
@@ -2329,6 +2330,150 @@ private theorem foldSmallClosedCallRhs_cases (P : Program) (fsh : FunShapes) (x 
 /-- Generic whole-program `foldOversizedNatCmp` simulation (covers BOTH `allowClosed = false`,
 i.e. `foldOversizedNatCmpPure` with zero clock shift, AND `allowClosed = true` with clock shift
 `+ closedCallFuel` in the backward direction and zero clock shift in the forward direction). -/
+private theorem altsSize_mem_le {key : IxCC.Key.CtorKey} {b : Code} :
+    ∀ {alts : List Alt}, Alt.mk key b ∈ alts → b.size ≤ Code.altsSize alts
+  | [], h => by cases h
+  | .mk _ b' :: rest, h => by
+    simp only [Code.altsSize]
+    rcases List.mem_cons.mp h with h | h
+    · cases h; omega
+    · have := altsSize_mem_le h; omega
+
+private theorem altsOkBound_mem {P : Program} {cert : ShapeCert} {fs : FunShapes}
+    {fact : IxCC.Fir.Shape.NatBoundFact} {key : IxCC.Key.CtorKey} {b : Code} :
+    ∀ {alts : List Alt}, IxCC.Fir.Shape.AltsOkBound P cert fs fact alts → Alt.mk key b ∈ alts →
+      IxCC.Fir.Shape.CodeOk P cert
+        (if fact.matchesKey P.known key then fs.refineVar fact.var fact.bound else fs) b
+  | [], _, h => by cases h
+  | _ :: _, .cons hb hr, h => by
+    rcases List.mem_cons.mp h with h | h
+    · cases h; exact hb
+    · exact altsOkBound_mem hr h
+
+/-- The arm of a `caseNatBound` case that a run selects is checked under shapes that refine the
+pass's shapes and that the run's environment has. -/
+private theorem caseNatBound_arm {P : Program} {cert : ShapeCert} {fsc fsh : FunShapes}
+    {ρ : Env} {x : Var} {op : Prim} {args : List Arg} {fact : IxCC.Fir.Shape.NatBoundFact}
+    {alts : List Alt} {val : Fir.Val} {key : IxCC.Key.CtorKey} {flds : List Fir.Val} {b : Code}
+    (hR : ShapesRefine cert IxCC.Fir.Shape.arrEnc fsc fsh)
+    (hEnv : IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsc (ρ.insert x val))
+    (hfact : IxCC.Fir.Shape.natBoundOfPrim op args = some fact) (hne : fact.var ≠ x)
+    (hboolNe : P.known.boolTrue ≠ P.known.boolFalse)
+    (hRes : evalRhs P ρ (.prim op args) = .ok val)
+    (hct : val.asCtor P.known = some (key, flds))
+    (halts : IxCC.Fir.Shape.AltsOkBound P cert fsc fact alts) (hmem : Alt.mk key b ∈ alts) :
+    ∃ fsc', ShapesRefine cert IxCC.Fir.Shape.arrEnc fsc' fsh ∧
+      IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsc' (ρ.insert x val) ∧
+      IxCC.Fir.Shape.CodeOk P cert fsc' b := by
+  have hb := altsOkBound_mem halts hmem
+  cases hmatch : fact.matchesKey P.known key with
+  | false =>
+    simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hb
+    exact ⟨fsc, hR, hEnv, hb⟩
+  | true =>
+    simp only [hmatch, ↓reduceIte] at hb
+    obtain ⟨n, hget, hltN⟩ := IxCC.Fir.Proof.Shape.natBound_sound hfact hboolNe hRes hct hmatch
+    have hget' : (ρ.insert x val).get? fact.var = some (.lit (.nat n)) := by
+      rw [IxCC.Src.NatMap.get?_insert, ite_eq_right hne]
+      exact hget
+    exact ⟨_, hR.refineVar _ _, IxCC.Fir.Proof.Shape.envOk_refineVar hEnv hget' hltN, hb⟩
+
+/-- A relation between two runs of a `case` that holds of every arm the scrutinee selects and of
+the default holds of the whole `case`, given that it holds of two stuck runs. -/
+private theorem eval_case_rel {P₁ P₂ : Program} {k₁ k₂ : Nat} {ρ : Env}
+    {J₁ J₂ : List Fir.JEntry} (hK : P₁.known = P₂.known)
+    (S : IxCC.Sem.Result Fir.Val → IxCC.Sem.Result Fir.Val → Prop) (hS : S .stuck .stuck)
+    (trC : Code → Code) (trA : List Alt → List Alt) (trO : Option Code → Option Code)
+    (hA_nil : trA [] = []) (hA_cons : ∀ kk b rest, trA (.mk kk b :: rest) = .mk kk (trC b) :: trA rest)
+    (hO_none : trO none = none) (hO_some : ∀ c, trO (some c) = some (trC c))
+    (x : Var) (alts : List Alt) (d : Option Code)
+    (hArm : ∀ vx key flds b, ρ.get? x = some vx → vx.asCtor P₂.known = some (key, flds) →
+      Alt.mk key b ∈ alts → S (Fir.eval P₁ k₁ ρ J₁ (trC b)) (Fir.eval P₂ k₂ ρ J₂ b))
+    (hDef : ∀ dc, d = some dc → S (Fir.eval P₁ k₁ ρ J₁ (trC dc)) (Fir.eval P₂ k₂ ρ J₂ dc)) :
+    S (Fir.eval P₁ k₁ ρ J₁ (.case x (trA alts) (trO d))) (Fir.eval P₂ k₂ ρ J₂ (.case x alts d)) := by
+  rw [Fir.eval_case, Fir.eval_case, hK]
+  cases hx : ρ.get? x with
+  | none => exact hS
+  | some vx =>
+    simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok]
+    cases hct : vx.asCtor P₂.known with
+    | none => exact hS
+    | some pair =>
+      rcases pair with ⟨key, flds⟩
+      simp only
+      have hWalk : ∀ as' : List Alt, (∀ b, Alt.mk key b ∈ as' → Alt.mk key b ∈ alts) →
+          S (Fir.evalAlts P₁ k₁ ρ J₁ key (trA as') (trO d)) (Fir.evalAlts P₂ k₂ ρ J₂ key as' d) := by
+        intro as'
+        induction as' with
+        | nil =>
+          intro _
+          rw [hA_nil, Fir.evalAlts_nil, Fir.evalAlts_nil]
+          cases d with
+          | none => rw [hO_none]; exact hS
+          | some dc => rw [hO_some]; exact hDef dc rfl
+        | cons a rest ih =>
+          intro hsub
+          rcases a with ⟨akey, abody⟩
+          rw [hA_cons, Fir.evalAlts_cons, Fir.evalAlts_cons]
+          by_cases hkey : akey = key
+          · subst hkey
+            simp only [↓reduceIte]
+            exact hArm vx akey flds abody hx hct (hsub _ (List.mem_cons_self ..))
+          · simp only [hkey, ↓reduceIte]
+            exact ih fun b hb => hsub b (List.mem_cons_of_mem _ hb)
+      exact hWalk alts fun _ h => h
+
+/-- A comparison that narrows `x` and folds to a constant once `x` is replaced by an oversized
+literal `m` compares `m` against a small literal, so its bound is at most `natLimit`. -/
+private theorem closedFold_bound_le {P : Program} {fsh : FunShapes} {op : Prim} {a b : Arg}
+    {fact : IxCC.Fir.Shape.NatBoundFact} {x : Var} {m : Nat} {ci : CtorInfo}
+    (hfact : IxCC.Fir.Shape.natBoundOfPrim op [a, b] = some fact) (hx : fact.var = x)
+    (hm : natLimit ≤ m)
+    (hFold : foldOversizedNatCmpRhs P fsh (.prim op
+      [(fun arg : Arg => if arg == .var x then Arg.lit (.nat m) else arg) a,
+       (fun arg : Arg => if arg == .var x then Arg.lit (.nat m) else arg) b]) = .ctor ci []) :
+    fact.bound ≤ natLimit := by
+  subst hx
+  unfold IxCC.Fir.Shape.natBoundOfPrim at hfact
+  split at hfact
+  next _ _ heq =>
+    simp only [List.cons.injEq, and_true] at heq
+    obtain ⟨rfl, rfl⟩ := heq
+    cases hfact
+    simp [foldOversizedNatCmpRhs, isSmallNatArg, Nat.not_lt.mpr hm] at hFold
+  next _ _ heq =>
+    simp only [List.cons.injEq, and_true] at heq
+    obtain ⟨rfl, rfl⟩ := heq
+    cases hfact
+    simp [foldOversizedNatCmpRhs, isSmallNatArg, Nat.not_lt.mpr hm] at hFold
+  next k _ heq =>
+    simp only [List.cons.injEq, and_true] at heq
+    obtain ⟨rfl, rfl⟩ := heq
+    cases hfact
+    show k + 1 ≤ natLimit
+    by_contra hcon
+    have hk : ¬ k < natLimit := by omega
+    simp [foldOversizedNatCmpRhs, isSmallNatArg, hk] at hFold
+  next k _ heq =>
+    simp only [List.cons.injEq, and_true] at heq
+    obtain ⟨rfl, rfl⟩ := heq
+    cases hfact
+    show k ≤ natLimit
+    by_contra hcon
+    have hk : ¬ k < natLimit := by omega
+    simp [foldOversizedNatCmpRhs, isSmallNatArg, hk] at hFold
+  next => cases hfact
+
+private theorem altsScoped_mem {scope : IxCC.Src.NatSet} {key : IxCC.Key.CtorKey} {b : Code} :
+    ∀ {alts : List Alt}, altsScoped scope alts = true → Alt.mk key b ∈ alts →
+      codeScoped scope b = true
+  | [], _, h => by cases h
+  | .mk _ _ :: _, hs, h => by
+    simp only [altsScoped, Bool.and_eq_true] at hs
+    rcases List.mem_cons.mp h with h | h
+    · cases h; exact hs.1
+    · exact altsScoped_mem hs.2 h
+
 private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (allowClosed : Bool)
     (hchk : IxCC.Fir.Shape.Checked P cert) :
     let P' := foldOversizedNatCmp P cert allowClosed
@@ -2340,22 +2485,24 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
     let shift : Nat := if allowClosed then closedCallFuel else 0
     ∀ (k : Nat),
       -- Forward (exact clock `k`, zero scoping hypothesis needed)
-      (∀ (w : Nat) (doFold : Bool) (fsh : FunShapes) (ρ : Env) (J : List Fir.JEntry)
+      (∀ (w : Nat) (doFold : Bool) (fsh fsc : FunShapes) (ρ : Env) (J : List Fir.JEntry)
          (c : Code) (v : Fir.Val),
         c.size + Fir.jweight J ≤ w →
-        IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsh ρ →
-        IxCC.Fir.Shape.JStackOk P cert IxCC.Fir.Shape.arrEnc fsh J →
-        IxCC.Fir.Shape.CodeOk P cert fsh c →
+        ShapesRefine cert IxCC.Fir.Shape.arrEnc fsc fsh →
+        IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsc ρ →
+        JStackRefines P cert IxCC.Fir.Shape.arrEnc fsh J →
+        IxCC.Fir.Shape.CodeOk P cert fsc c →
         Fir.eval P k ρ J c = .ok v →
         Fir.eval P' k ρ (J.map (mapJBody (tr fsh doFold))) (tr fsh doFold c) = .ok v) ∧
       -- Backward (clock `k + shift`, under `ProgramScoped P`)
       (ProgramScoped P →
-       ∀ (w : Nat) (doFold : Bool) (fsh : FunShapes) (scope : IxCC.Src.NatSet)
+       ∀ (w : Nat) (doFold : Bool) (fsh fsc : FunShapes) (scope : IxCC.Src.NatSet)
          (ρ : Env) (J : List Fir.JEntry) (c : Code) (v : Fir.Val),
         c.size + Fir.jweight J ≤ w →
-        IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsh ρ →
-        IxCC.Fir.Shape.JStackOk P cert IxCC.Fir.Shape.arrEnc fsh J →
-        IxCC.Fir.Shape.CodeOk P cert fsh c →
+        ShapesRefine cert IxCC.Fir.Shape.arrEnc fsc fsh →
+        IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsc ρ →
+        JStackRefines P cert IxCC.Fir.Shape.arrEnc fsh J →
+        IxCC.Fir.Shape.CodeOk P cert fsc c →
         ScopeInEnv scope ρ →
         JStackScoped J →
         codeScoped scope c = true →
@@ -2398,13 +2545,13 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
             simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
               ↓reduceIte, IxCC.Sem.later]
             exact (ihk k0 (Nat.lt_succ_self k0)).1 (gd.body.size + Fir.jweight []) true
-              (cert.fn g) _ [] gd.body rv (Nat.le_refl _) hEnvG .nil hgb hcall
+              (cert.fn g) (cert.fn g) _ [] gd.body rv (Nat.le_refl _) (ShapesRefine.refl _) hEnvG .nil hgb hcall
           · have hgd' : P'.fun? g = some gd := by rw [hFun' g, ite_eq_right hlt, hgd]
             rw [hgd']
             simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
               ↓reduceIte, IxCC.Sem.later]
             exact (ihk k0 (Nat.lt_succ_self k0)).1 (gd.body.size + Fir.jweight []) false
-              (cert.fn g) _ [] gd.body rv (Nat.le_refl _) hEnvG .nil hgb hcall
+              (cert.fn g) (cert.fn g) _ [] gd.body rv (Nat.le_refl _) (ShapesRefine.refl _) hEnvG .nil hgb hcall
       · rw [ite_eq_right hlen] at hcall; cases hcall
     have hCallBwd : ProgramScoped P →
         ∀ (g : FunId) (vs : List Fir.Val) (rv : Fir.Val),
@@ -2436,7 +2583,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
               have hScEnvG := scopeInEnv_bindAll (ps := gd.params.map Prod.fst)
                 (by simpa using hlen) (scopeInEnv_leaf .leaf)
               have hBody := (ihk k0 (Nat.lt_succ_self k0)).2 hScP (gd.body.size + Fir.jweight []) true
-                (cert.fn g) _ _ [] gd.body rv (Nat.le_refl _) hEnvG .nil hgb hScEnvG .nil
+                (cert.fn g) (cert.fn g) _ _ [] gd.body rv (Nat.le_refl _) (ShapesRefine.refl _) hEnvG .nil hgb hScEnvG .nil
                 (hScP g gd hgd) hcall
               have hkEq : k0 + 1 + shift = (k0 + shift) + 1 := by omega
               rw [hkEq]
@@ -2458,7 +2605,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
             have hScEnvG := scopeInEnv_bindAll (ps := gd'.params.map Prod.fst)
               (by simpa using hlen) (scopeInEnv_leaf .leaf)
             have hBody := (ihk k0 (Nat.lt_succ_self k0)).2 hScP (gd'.body.size + Fir.jweight []) false
-              (cert.fn g) _ _ [] gd'.body rv (Nat.le_refl _) hEnvG .nil hgb hScEnvG .nil
+              (cert.fn g) (cert.fn g) _ _ [] gd'.body rv (Nat.le_refl _) (ShapesRefine.refl _) hEnvG .nil hgb hScEnvG .nil
               (hScP g gd' hgd') hcall
             rw [hgd']
             have hkEq : k0 + 1 + shift = (k0 + shift) + 1 := by omega
@@ -2479,7 +2626,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
       intro w
       induction w using Nat.strongRecOn with
       | ind w ihw =>
-        intro doFold fsh ρ J c v hle hρ hJ hc heval
+        intro doFold fsh fsc ρ J c v hle hR hρ hJ hc heval
         let trRhs (fsh : FunShapes) (doFold : Bool) (x : Var) (r : Rhs) : Rhs :=
           if doFold then
             if allowClosed then foldSmallClosedCallRhs P fsh x (foldOversizedNatCmpRhs P fsh r)
@@ -2487,7 +2634,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
           else r
         have hStepBind : ∀ (x : Var) (r : Rhs) (k' : Code),
             k'.size + Fir.jweight J < w →
-            IxCC.Fir.Shape.CodeOk P cert fsh (.bind x r k') →
+            IxCC.Fir.Shape.CodeOk P cert fsc (.bind x r k') →
             Fir.eval P k ρ J (.bind x r k') = .ok v →
             Fir.eval P' k ρ (J.map (mapJBody (tr fsh doFold)))
               (.bind x (trRhs fsh doFold x r) (tr fsh doFold k')) = .ok v := by
@@ -2510,7 +2657,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                 intro hEq
                 rw [hEq, Fir.eval_bindCall, hvs]
                 simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hcallv']
-                exact ihw _ hlt doFold fsh (ρ.insert x rv) J k' v (Nat.le_refl _)
+                exact ihw _ hlt doFold fsh fsc (ρ.insert x rv) J k' v (Nat.le_refl _) hR
                   (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret rv hrv)) hJ hk' hev
               cases doFold with
               | false => exact hStepCallKeep rfl
@@ -2537,7 +2684,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                     rw [htrEq, hFoldS,
                       Fir.eval_bindRhs P' k ρ _ x (.arg (.lit (.nat m))) _ (by intro _ _ h; cases h)]
                     simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok]
-                    exact ihw _ hlt true fsh (ρ.insert x (.lit (.nat m))) J k' v (Nat.le_refl _)
+                    exact ihw _ hlt true fsh fsc (ρ.insert x (.lit (.nat m))) J k' v (Nat.le_refl _) hR
                       (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret (.lit (.nat m)) hrv)) hJ hk' hev
             · rw [Fir.eval_bindRhs P k ρ J x r k' (fun g as h => hcall ⟨g, as, h⟩)] at hev
               obtain ⟨rv, hr, hev⟩ := IxCC.Fir.Proof.Shape.bind_ok hev
@@ -2563,11 +2710,81 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
               have hr' : evalRhs P ρ (if doFold then foldOversizedNatCmpRhs P fsh r else r) = .ok rv := by
                 cases doFold with
                 | false => exact hr
-                | true => exact evalRhs_foldOversizedNatCmpRhs_fwd hρ hr
+                | true => exact evalRhs_foldOversizedNatCmpRhs_fwd (hR.envOk hρ) hr
               rw [hr']
               simp only [IxCC.Sem.Result.bind_ok]
-              exact ihw _ hlt doFold fsh (ρ.insert x rv) J k' v (Nat.le_refl _)
+              exact ihw _ hlt doFold fsh fsc (ρ.insert x rv) J k' v (Nat.le_refl _) hR
                 (IxCC.Fir.Proof.Shape.envOk_insert hρ hrv) hJ hk' hev
+          | @caseNatBound _ _ op args fact alts d hfact hne hboolNe hrhs halts hd =>
+            have hcall : ∀ g as, Rhs.prim op args ≠ .call g as := fun _ _ h => by cases h
+            rw [Fir.eval_bindRhs P k ρ J x _ _ hcall] at hev
+            obtain ⟨rv, hr, hev⟩ := IxCC.Fir.Proof.Shape.bind_ok hev
+            have hrv := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhs hr
+            have htrNonCall : trRhs fsh doFold x (.prim op args) =
+                if doFold then foldOversizedNatCmpRhs P fsh (.prim op args) else .prim op args := by
+              dsimp only [trRhs]
+              cases doFold with
+              | false => rfl
+              | true =>
+                cases allowClosed with
+                | false => rfl
+                | true => exact foldSmallClosedCallRhs_nonCall P fsh x (foldOversizedNatCmpRhs_ne_call hcall)
+            rw [htrNonCall]
+            have hNotCall : ∀ g as, (if doFold then foldOversizedNatCmpRhs P fsh (.prim op args)
+                else .prim op args) ≠ .call g as := by
+              cases doFold with
+              | false => exact hcall
+              | true => exact foldOversizedNatCmpRhs_ne_call hcall
+            rw [Fir.eval_bindRhs P' k ρ _ x _ _ hNotCall, hRhsSame]
+            have hr' : evalRhs P ρ (if doFold then foldOversizedNatCmpRhs P fsh (.prim op args)
+                else .prim op args) = .ok rv := by
+              cases doFold with
+              | false => exact hr
+              | true => exact evalRhs_foldOversizedNatCmpRhs_fwd (hR.envOk hρ) hr
+            rw [hr']
+            simp only [IxCC.Sem.Result.bind_ok]
+            have hρ1 := IxCC.Fir.Proof.Shape.envOk_insert hρ hrv
+            have htrCase : tr fsh doFold (.case x alts d) =
+                .case x
+                  (if doFold then
+                    if allowClosed then foldOversizedNatCmpAlts P fsh alts
+                    else foldOversizedNatCmpPureAlts P fsh alts
+                   else alts)
+                  (if doFold then
+                    if allowClosed then foldOversizedNatCmpOpt P fsh d
+                    else foldOversizedNatCmpPureOpt P fsh d
+                   else d) := by cases doFold <;> cases allowClosed <;> rfl
+            rw [htrCase]
+            refine eval_case_rel hKnown (fun r' r => r = .ok v → r' = .ok v) (fun h => by cases h)
+              (tr fsh doFold)
+              (fun as => if doFold then
+                  if allowClosed then foldOversizedNatCmpAlts P fsh as
+                  else foldOversizedNatCmpPureAlts P fsh as
+                else as)
+              (fun o => if doFold then
+                  if allowClosed then foldOversizedNatCmpOpt P fsh o
+                  else foldOversizedNatCmpPureOpt P fsh o
+                else o)
+              (by cases doFold <;> cases allowClosed <;> rfl)
+              (fun _ _ _ => by cases doFold <;> cases allowClosed <;> rfl)
+              (by cases doFold <;> cases allowClosed <;> rfl)
+              (fun _ => by cases doFold <;> cases allowClosed <;> rfl)
+              x alts d ?_ ?_ hev
+            · intro vx key flds b hx hct hmem he
+              rw [IxCC.Src.NatMap.get?_insert_self] at hx
+              cases hx
+              obtain ⟨fsc', hR', hEnv', hb'⟩ :=
+                caseNatBound_arm hR hρ1 hfact hne hboolNe hr hct halts hmem
+              have hmemSz := altsSize_mem_le hmem
+              have hltB : b.size + Fir.jweight J < w := by simp only [Code.size] at hlt; omega
+              exact ihw _ hltB doFold fsh fsc' _ J b v (Nat.le_refl _) hR' hEnv' hJ hb' he
+            · intro dc hdc he
+              subst hdc
+              cases hd with
+              | present hdc =>
+                have hltD : dc.size + Fir.jweight J < w := by
+                  simp only [Code.size, Code.optSize] at hlt; omega
+                exact ihw _ hltD doFold fsh fsc (ρ.insert x rv) J dc v (Nat.le_refl _) hR hρ1 hJ hdc he
         cases c with
         | trap =>
           rw [Fir.eval_trap] at heval; cases heval
@@ -2600,9 +2817,9 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                 ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J) < w := by
               simp only [Code.size, Fir.jweight, Fir.JEntry.weight, Bool.false_eq_true, ↓reduceIte] at hle ⊢
               omega
-            exact ihw _ hlt doFold fsh ρ
+            exact ihw _ hlt doFold fsh fsc ρ
               ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J)
-              k' v (Nat.le_refl _) hρ (.cons hρ hps hb hJ) hk' heval
+              k' v (Nat.le_refl _) hR hρ (.cons hR hρ hps hb hJ) hk' heval
         | jmp j as =>
           have htr : tr fsh doFold (.jmp j as) = .jmp j as := by
             cases doFold <;> cases allowClosed <;> rfl
@@ -2614,13 +2831,13 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
             have hlu := IxCC.Fir.Proof.Shape.ofOption_ok hlu
             obtain ⟨vs, hvs, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
             have hvs := IxCC.Fir.Proof.Shape.ofOption_ok hvs
-            obtain ⟨hid, henv, hparams, hbody, hrest⟩ := IxCC.Fir.Proof.Shape.lookupJ_ok hJ hlu
+            obtain ⟨fsE, hRE, hid, henv, hparams, hbody, hrest⟩ := JStackRefines.lookupJ hJ hlu
             have hρ' := IxCC.Fir.Proof.Shape.envOk_bindAll _ _ _ e.env henv hparams
-              (IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs)
-            have hJ' : IxCC.Fir.Shape.JStackOk P cert IxCC.Fir.Shape.arrEnc fsh (e.after rest) := by
+              (by rw [hRE.join j, ← hR.join j]; exact IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs)
+            have hJ' : JStackRefines P cert IxCC.Fir.Shape.arrEnc fsh (e.after rest) := by
               unfold Fir.JEntry.after
               split
-              · exact .cons henv (by rw [hid]; exact hparams) hbody hrest
+              · exact .cons hRE henv (by rw [hid]; exact hparams) hbody hrest
               · exact hrest
             rw [lookupJ_mapJBody, hlu, Option.map_some, hvs]
             simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.jumpTo]
@@ -2637,8 +2854,8 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                 | zero => simp [IxCC.Sem.later] at heval
                 | succ k0 =>
                   simp only [IxCC.Sem.later] at heval ⊢
-                  exact (ihk k0 (Nat.lt_succ_self k0)).1 _ doFold fsh _ _ e.body v
-                    (Nat.le_refl _) hρ' hJ' hbody heval
+                  exact (ihk k0 (Nat.lt_succ_self k0)).1 _ doFold fsh fsE _ _ e.body v
+                    (Nat.le_refl _) hRE hρ' hJ' hbody heval
               · rw [ite_eq_right hch] at heval ⊢
                 have hchf : e.charged = false := Bool.eq_false_iff.2 hch
                 have hw := Fir.lookupJ_weight j hlu
@@ -2646,11 +2863,11 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                 have hlt : e.body.size + Fir.jweight (e.after rest) < w := by
                   simp only [Code.size, Fir.JEntry.weight, hchf, Bool.false_eq_true, ↓reduceIte] at hle hw
                   omega
-                exact ihw _ hlt doFold fsh _ _ e.body v (Nat.le_refl _) hρ' hJ' hbody heval
+                exact ihw _ hlt doFold fsh fsE _ _ e.body v (Nat.le_refl _) hRE hρ' hJ' hbody heval
             · rw [ite_eq_right hlen] at heval; cases heval
         | case x alts d =>
           have htrAlts : ∀ (as' : List Alt),
-              IxCC.Fir.Shape.AltsOk P cert fsh as' →
+              IxCC.Fir.Shape.AltsOk P cert fsc as' →
               Code.altsSize as' + Code.optSize d + 2 + Fir.jweight J ≤ w →
               ∀ key, Fir.evalAlts P k ρ J key as' d = .ok v →
               Fir.evalAlts P' k ρ (J.map (mapJBody (tr fsh doFold))) key
@@ -2686,7 +2903,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                     rw [hopt]
                     have hlt : dc.size + Fir.jweight J < w := by
                       simp only [Code.altsSize, Code.optSize] at hsz; omega
-                    exact ihw _ hlt doFold fsh ρ J dc v (Nat.le_refl _) hρ hJ hdc he
+                    exact ihw _ hlt doFold fsh fsc ρ J dc v (Nat.le_refl _) hR hρ hJ hdc he
             | cons a rest ihA =>
               cases a with
               | mk akey abody =>
@@ -2707,7 +2924,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                   · rw [ite_eq_left hkey] at he ⊢
                     have hlt : abody.size + Fir.jweight J < w := by
                       simp only [Code.altsSize] at hsz; omega
-                    exact ihw _ hlt doFold fsh ρ J abody v (Nat.le_refl _) hρ hJ hb he
+                    exact ihw _ hlt doFold fsh fsc ρ J abody v (Nat.le_refl _) hR hρ hJ hb he
                   · rw [ite_eq_right hkey] at he ⊢
                     exact ihA hr (by simp only [Code.altsSize] at hsz ⊢; omega) he
           have htrCase : tr fsh doFold (.case x alts d) =
@@ -2785,12 +3002,46 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                               have hNotCall2 : ∀ g0 as0, foldOversizedNatCmpRhs P fsh (.prim op [a, b]) ≠ .call g0 as0 :=
                                 foldOversizedNatCmpRhs_ne_call (by intro _ _ h; cases h)
                               rw [Fir.eval_bindRhs P' k _ _ y _ _ hNotCall2, hRhsSame,
-                                evalRhs_foldOversizedNatCmpRhs_fwd hρ1 hr2]
+                                evalRhs_foldOversizedNatCmpRhs_fwd (hR.envOk hρ1) hr2]
                               simp only [IxCC.Sem.Result.bind_ok]
                               have hltK'' : k''.size + Fir.jweight J < w := by
                                 simp only [Code.size] at hle; omega
-                              exact ihw _ hltK'' true fsh ((ρ.insert x rv).insert y rv2) J k'' v
-                                (Nat.le_refl _) (IxCC.Fir.Proof.Shape.envOk_insert hρ1 hrv2) hJ hk''Ok heval
+                              exact ihw _ hltK'' true fsh fsc ((ρ.insert x rv).insert y rv2) J k'' v
+                                (Nat.le_refl _) hR (IxCC.Fir.Proof.Shape.envOk_insert hρ1 hrv2) hJ hk''Ok heval
+                            | @caseNatBound _ _ _ _ fact alts2 d2 hfact hne hboolNe hrhsY halts hd =>
+                              rw [Fir.eval_bindRhs P k _ J y _ _ (by intro _ _ h; cases h)] at heval
+                              obtain ⟨rv2, hr2, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
+                              have hrv2 := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hr2
+                              have hNotCall2 : ∀ g0 as0, foldOversizedNatCmpRhs P fsh (.prim op [a, b]) ≠ .call g0 as0 :=
+                                foldOversizedNatCmpRhs_ne_call (by intro _ _ h; cases h)
+                              rw [Fir.eval_bindRhs P' k _ _ y _ _ hNotCall2, hRhsSame,
+                                evalRhs_foldOversizedNatCmpRhs_fwd (hR.envOk hρ1) hr2]
+                              simp only [IxCC.Sem.Result.bind_ok]
+                              have hρ2 := IxCC.Fir.Proof.Shape.envOk_insert hρ1 hrv2
+                              have htrCase : tr fsh true (.case y alts2 d2) =
+                                  .case y (foldOversizedNatCmpAlts P fsh alts2)
+                                    (foldOversizedNatCmpOpt P fsh d2) := rfl
+                              rw [htrCase]
+                              refine eval_case_rel hKnown (fun r' r => r = .ok v → r' = .ok v)
+                                (fun h => by cases h) (tr fsh true) (foldOversizedNatCmpAlts P fsh)
+                                (foldOversizedNatCmpOpt P fsh) rfl (fun _ _ _ => rfl) rfl (fun _ => rfl)
+                                y alts2 d2 ?_ ?_ heval
+                              · intro vx key flds bb hx hct hmem he
+                                rw [IxCC.Src.NatMap.get?_insert_self] at hx
+                                cases hx
+                                obtain ⟨fsc', hR', hEnv', hb'⟩ :=
+                                  caseNatBound_arm hR hρ2 hfact hne hboolNe hr2 hct halts hmem
+                                have hmemSz := altsSize_mem_le hmem
+                                have hltB : bb.size + Fir.jweight J < w := by
+                                  simp only [Code.size] at hle; omega
+                                exact ihw _ hltB true fsh fsc' _ J bb v (Nat.le_refl _) hR' hEnv' hJ hb' he
+                              · intro dc hdc he
+                                subst hdc
+                                cases hd with
+                                | present hdc =>
+                                  have hltD : dc.size + Fir.jweight J < w := by
+                                    simp only [Code.size, Code.optSize] at hle; omega
+                                  exact ihw _ hltD true fsh fsc _ J dc v (Nat.le_refl _) hR hρ2 hJ hdc he
                           rcases foldSmallClosedCallRhs_cases P fsh x g as with hKeep | ⟨vs', m, hLit, hCallS, hFoldS⟩
                           · rw [hKeep, Fir.eval_bindCall, hvs]
                             simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hcallv']
@@ -2862,7 +3113,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                                       rw [Fir.eval_bindRhs P k ρ1 J y _ k'' (by intro _ _ h; cases h)] at heval
                                       obtain ⟨rvY, hrY, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
                                       have hrvYOk := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hrY
-                                      -- Show `evalRhs P ρ1 (.ctor ci []) = .ok rvY`
+
                                       have hSubstEq : ∀ arg : Arg, (substX arg).eval ρ1 = arg.eval ρ1 := by
                                         intro arg; dsimp only [substX]; split
                                         · rename_i hax; have := beq_iff_eq.mp hax; subst this
@@ -2874,7 +3125,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                                           simp [evalRhs, evalArgs, hSubstEq]
                                         rwa [← this]
                                       have hCtorEq : evalRhs P ρ1 (.ctor ci []) = .ok rvY := by
-                                        have hF := evalRhs_foldOversizedNatCmpRhs_fwd hρ1 hPrimSubst
+                                        have hF := evalRhs_foldOversizedNatCmpRhs_fwd (hR.envOk hρ1) hPrimSubst
                                         rwa [hFoldEq] at hF
                                       have hCtorRho : evalRhs P ρ (.ctor ci []) = .ok rvY := hCtorEq
                                       -- `x` is dead in `k''`, so drop `x` from `ρ1.insert y rvY`
@@ -2892,8 +3143,95 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                                       rw [Fir.eval_bindRhs P' k ρ _ y (.ctor ci []) _ (by intro _ _ h; cases h),
                                         hRhsSame, hCtorRho]
                                       simp only [IxCC.Sem.Result.bind_ok]
-                                      exact ihw _ hltK'' true fsh (ρ.insert y rvY) J k'' v (Nat.le_refl _)
+                                      exact ihw _ hltK'' true fsh fsc (ρ.insert y rvY) J k'' v (Nat.le_refl _) hR
                                         (IxCC.Fir.Proof.Shape.envOk_insert hρ hrvYOk) hJ hk''Ok hevalDrop
+                                    | @caseNatBound _ _ _ _ fact alts2 d2 hfact hne hboolNe hrhsY halts hd =>
+                                      rw [Fir.eval_bindCall] at heval
+                                      rw [litNatArgs?_eval hLit] at heval
+                                      simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok] at heval
+                                      obtain ⟨rvX, hCallK, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
+                                      have hrvXEq : rvX = .lit (.nat m) := by
+                                        have hEqRes := (IxCC.Fir.evalCall_mono P g vs).eq_of_ne_timeout
+                                          (k := k) (k' := closedCallFuel)
+                                          (by rw [hCallK]; intro h; cases h)
+                                          (by rw [hCallC]; intro h; cases h)
+                                        rw [hCallK, hCallC] at hEqRes
+                                        cases hEqRes; rfl
+                                      subst hrvXEq
+                                      obtain ⟨hargsX, hretX⟩ :=
+                                        IxCC.Fir.Proof.Shape.rhsOk_call_inv IxCC.Fir.Shape.arrEnc hrhsX
+                                      have hvsOkX := IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargsX (litNatArgs?_eval hLit)
+                                      have hrvXOk := hretX _ (hCallValOk g k vs _ hvsOkX hCallK)
+                                      set ρ1 : Env := ρ.insert x (.lit (.nat m))
+                                      have hρ1 := IxCC.Fir.Proof.Shape.envOk_insert hρ hrvXOk
+                                      rw [Fir.eval_bindRhs P k ρ1 J y _ _ (by intro _ _ h; cases h)] at heval
+                                      obtain ⟨rvY, hrY, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
+                                      have hrvYOk := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hrY
+                                      have hSubstEq : ∀ arg : Arg, (substX arg).eval ρ1 = arg.eval ρ1 := by
+                                        intro arg; dsimp only [substX]; split
+                                        · rename_i hax; have := beq_iff_eq.mp hax; subst this
+                                          simp [Arg.eval, ρ1, IxCC.Src.NatMap.get?_insert_self]
+                                        · rfl
+                                      have hPrimSubst : evalRhs P ρ1 (.prim op [substX a, substX b]) = .ok rvY := by
+                                        have : evalRhs P ρ1 (.prim op [a, b]) =
+                                            evalRhs P ρ1 (.prim op [substX a, substX b]) := by
+                                          simp [evalRhs, evalArgs, hSubstEq]
+                                        rwa [← this]
+                                      have hCtorEq : evalRhs P ρ1 (.ctor ci []) = .ok rvY := by
+                                        have hF := evalRhs_foldOversizedNatCmpRhs_fwd (hR.envOk hρ1) hPrimSubst
+                                        rwa [hFoldEq] at hF
+                                      have hCtorRho : evalRhs P ρ (.ctor ci []) = .ok rvY := hCtorEq
+                                      have hevalDrop : Fir.eval P k (ρ.insert y rvY) J (.case y alts2 d2) = .ok v := by
+                                        rw [← heval]
+                                        apply eval_congr_unused _ hNoRead
+                                        intro u hux
+                                        by_cases huy : u = y
+                                        · subst huy; simp [IxCC.Src.NatMap.get?_insert_self]
+                                        · rw [IxCC.Src.NatMap.get?_insert_ne _ _ huy,
+                                            IxCC.Src.NatMap.get?_insert_ne _ _ huy,
+                                            IxCC.Src.NatMap.get?_insert_ne _ _ hux]
+                                      rw [Fir.eval_bindRhs P' k ρ _ y (.ctor ci []) _ (by intro _ _ h; cases h),
+                                        hRhsSame, hCtorRho]
+                                      simp only [IxCC.Sem.Result.bind_ok]
+                                      have hρY := IxCC.Fir.Proof.Shape.envOk_insert hρ hrvYOk
+                                      refine eval_case_rel hKnown (fun r' r => r = .ok v → r' = .ok v)
+                                        (fun h => by cases h) (tr fsh true) (foldOversizedNatCmpAlts P fsh)
+                                        (foldOversizedNatCmpOpt P fsh) rfl (fun _ _ _ => rfl) rfl (fun _ => rfl)
+                                        y alts2 d2 ?_ ?_ hevalDrop
+                                      · intro vx key flds bb hx hct hmem he
+                                        rw [IxCC.Src.NatMap.get?_insert_self] at hx
+                                        cases hx
+                                        have hmemSz := altsSize_mem_le hmem
+                                        have hltB : bb.size + Fir.jweight J < w := by
+                                          simp only [Code.size] at hle; omega
+                                        have hb := altsOkBound_mem halts hmem
+                                        cases hmatch : fact.matchesKey P.known key with
+                                        | false =>
+                                          simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hb
+                                          exact ihw _ hltB true fsh fsc _ J bb v (Nat.le_refl _) hR hρY hJ hb he
+                                        | true =>
+                                          simp only [hmatch, ↓reduceIte] at hb
+                                          obtain ⟨n, hget, hltN⟩ :=
+                                            IxCC.Fir.Proof.Shape.natBound_sound hfact hboolNe hrY hct hmatch
+                                          by_cases hfx : fact.var = x
+                                          · have hbound := closedFold_bound_le hfact hfx hm hFoldEq
+                                            rw [hfx] at hget
+                                            simp only [ρ1, IxCC.Src.NatMap.get?_insert_self] at hget
+                                            cases hget
+                                            omega
+                                          · have hget' : (ρ.insert y rvY).get? fact.var = some (.lit (.nat n)) := by
+                                              simp only [ρ1] at hget
+                                              rw [IxCC.Src.NatMap.get?_insert, ite_eq_right hfx] at hget
+                                              rw [IxCC.Src.NatMap.get?_insert, ite_eq_right hne, hget]
+                                            exact ihw _ hltB true fsh _ _ J bb v (Nat.le_refl _) (hR.refineVar _ _)
+                                              (IxCC.Fir.Proof.Shape.envOk_refineVar hρY hget' hltN) hJ hb he
+                                      · intro dc hdc he
+                                        subst hdc
+                                        cases hd with
+                                        | present hdc =>
+                                          have hltD : dc.size + Fir.jweight J < w := by
+                                            simp only [Code.size, Code.optSize] at hle; omega
+                                          exact ihw _ hltD true fsh fsc _ J dc v (Nat.le_refl _) hR hρY hJ hdc he
                                 | cons _ _ => cases hFold
                               | arg _ | proj _ _ _ | prim _ _ | call _ _ => rw [hFoldEq] at hFold; cases hFold
                             | str _ => cases hCallRest
@@ -2910,7 +3248,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
       intro hScP w
       induction w using Nat.strongRecOn with
       | ind w ihw =>
-        intro doFold fsh scope ρ J c v hle hρ hJ hc hScEnv hJSc hScC heval
+        intro doFold fsh fsc scope ρ J c v hle hR hρ hJ hc hScEnv hJSc hScC heval
         let trRhsBwd (fsh : FunShapes) (doFold : Bool) (x : Var) (r : Rhs) : Rhs :=
           if doFold then
             if allowClosed then foldSmallClosedCallRhs P fsh x (foldOversizedNatCmpRhs P fsh r)
@@ -2918,7 +3256,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
           else r
         have hStepBindBwd : ∀ (x : Var) (r : Rhs) (k' : Code),
             k'.size + Fir.jweight J < w →
-            IxCC.Fir.Shape.CodeOk P cert fsh (.bind x r k') →
+            IxCC.Fir.Shape.CodeOk P cert fsc (.bind x r k') →
             codeScoped scope (.bind x r k') = true →
             Fir.eval P' k ρ (J.map (mapJBody (tr fsh doFold)))
               (.bind x (trRhsBwd fsh doFold x r) (tr fsh doFold k')) = .ok v →
@@ -2942,7 +3280,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                 have hrv := hCallValOk g (k + shift) vs rv hvsOk hcallv
                 rw [Fir.eval_bindCall, hvs]
                 simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hcallv]
-                exact ihw _ hlt doFold fsh (scope.insert x) (ρ.insert x rv) J k' v (Nat.le_refl _)
+                exact ihw _ hlt doFold fsh fsc (scope.insert x) (ρ.insert x rv) J k' v (Nat.le_refl _) hR
                   (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret rv hrv)) hJ hk'
                   (scopeInEnv_insert hScEnv) hJSc hsc.2 hev
               cases doFold with
@@ -2970,8 +3308,8 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                     have hrv := hCallValOk g (k + shift) vs (.lit (.nat m)) hvsOk hcallv
                     rw [Fir.eval_bindCall, hvs]
                     simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hcallv]
-                    exact ihw _ hlt true fsh (scope.insert x) (ρ.insert x (.lit (.nat m))) J k' v
-                      (Nat.le_refl _) (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret (.lit (.nat m)) hrv))
+                    exact ihw _ hlt true fsh fsc (scope.insert x) (ρ.insert x (.lit (.nat m))) J k' v
+                      (Nat.le_refl _) hR (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret (.lit (.nat m)) hrv))
                       hJ hk' (scopeInEnv_insert hScEnv) hJSc hsc.2 hev
             · have htrNonCall : trRhsBwd fsh doFold x r =
                   if doFold then foldOversizedNatCmpRhs P fsh r else r := by
@@ -2995,13 +3333,86 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
               have hr : evalRhs P ρ r = .ok rv := by
                 cases doFold with
                 | false => exact hr'
-                | true => exact evalRhs_foldOversizedNatCmpRhs_bwd hρ hScEnv hsc.1 hr'
+                | true => exact evalRhs_foldOversizedNatCmpRhs_bwd (hR.envOk hρ) hScEnv hsc.1 hr'
               have hrv := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhs hr
               rw [Fir.eval_bindRhs P (k + shift) ρ J x r k' (fun g as h => hcall ⟨g, as, h⟩), hr]
               simp only [IxCC.Sem.Result.bind_ok]
-              exact ihw _ hlt doFold fsh (scope.insert x) (ρ.insert x rv) J k' v (Nat.le_refl _)
+              exact ihw _ hlt doFold fsh fsc (scope.insert x) (ρ.insert x rv) J k' v (Nat.le_refl _) hR
                 (IxCC.Fir.Proof.Shape.envOk_insert hρ hrv) hJ hk'
                 (scopeInEnv_insert hScEnv) hJSc hsc.2 hev
+          | @caseNatBound _ _ op args fact alts d hfact hne hboolNe hrhs halts hd =>
+            have hcall : ∀ g as, Rhs.prim op args ≠ .call g as := fun _ _ h => by cases h
+            have htrNonCall : trRhsBwd fsh doFold x (.prim op args) =
+                if doFold then foldOversizedNatCmpRhs P fsh (.prim op args) else .prim op args := by
+              dsimp only [trRhsBwd]
+              cases doFold with
+              | false => rfl
+              | true =>
+                cases allowClosed with
+                | false => rfl
+                | true => exact foldSmallClosedCallRhs_nonCall P fsh x (foldOversizedNatCmpRhs_ne_call hcall)
+            rw [htrNonCall] at hev
+            have hNotCall : ∀ g as, (if doFold then foldOversizedNatCmpRhs P fsh (.prim op args)
+                else .prim op args) ≠ .call g as := by
+              cases doFold with
+              | false => exact hcall
+              | true => exact foldOversizedNatCmpRhs_ne_call hcall
+            rw [Fir.eval_bindRhs P' k ρ _ x _ _ hNotCall, hRhsSame] at hev
+            obtain ⟨rv, hr', hev⟩ := IxCC.Fir.Proof.Shape.bind_ok hev
+            have hr : evalRhs P ρ (.prim op args) = .ok rv := by
+              cases doFold with
+              | false => exact hr'
+              | true => exact evalRhs_foldOversizedNatCmpRhs_bwd (hR.envOk hρ) hScEnv hsc.1 hr'
+            have hrv := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhs hr
+            rw [Fir.eval_bindRhs P (k + shift) ρ J x _ _ hcall, hr]
+            simp only [IxCC.Sem.Result.bind_ok]
+            have hρ1 := IxCC.Fir.Proof.Shape.envOk_insert hρ hrv
+            have hScEnv1 := scopeInEnv_insert (x := x) (v := rv) hScEnv
+            have hScK := hsc.2
+            simp only [codeScoped, Bool.and_eq_true] at hScK
+            have htrCase : tr fsh doFold (.case x alts d) =
+                .case x
+                  (if doFold then
+                    if allowClosed then foldOversizedNatCmpAlts P fsh alts
+                    else foldOversizedNatCmpPureAlts P fsh alts
+                   else alts)
+                  (if doFold then
+                    if allowClosed then foldOversizedNatCmpOpt P fsh d
+                    else foldOversizedNatCmpPureOpt P fsh d
+                   else d) := by cases doFold <;> cases allowClosed <;> rfl
+            rw [htrCase] at hev
+            refine eval_case_rel hKnown (fun r' r => r' = .ok v → r = .ok v) (fun h => by cases h)
+              (tr fsh doFold)
+              (fun as => if doFold then
+                  if allowClosed then foldOversizedNatCmpAlts P fsh as
+                  else foldOversizedNatCmpPureAlts P fsh as
+                else as)
+              (fun o => if doFold then
+                  if allowClosed then foldOversizedNatCmpOpt P fsh o
+                  else foldOversizedNatCmpPureOpt P fsh o
+                else o)
+              (by cases doFold <;> cases allowClosed <;> rfl)
+              (fun _ _ _ => by cases doFold <;> cases allowClosed <;> rfl)
+              (by cases doFold <;> cases allowClosed <;> rfl)
+              (fun _ => by cases doFold <;> cases allowClosed <;> rfl)
+              x alts d ?_ ?_ hev
+            · intro vx key flds b hx hct hmem he
+              rw [IxCC.Src.NatMap.get?_insert_self] at hx
+              cases hx
+              obtain ⟨fsc', hR', hEnv', hb'⟩ :=
+                caseNatBound_arm hR hρ1 hfact hne hboolNe hr hct halts hmem
+              have hmemSz := altsSize_mem_le hmem
+              have hltB : b.size + Fir.jweight J < w := by simp only [Code.size] at hlt; omega
+              exact ihw _ hltB doFold fsh fsc' (scope.insert x) _ J b v (Nat.le_refl _) hR' hEnv' hJ hb'
+                hScEnv1 hJSc (altsScoped_mem hScK.1.2 hmem) he
+            · intro dc hdc he
+              subst hdc
+              cases hd with
+              | present hdc =>
+                have hltD : dc.size + Fir.jweight J < w := by
+                  simp only [Code.size, Code.optSize] at hlt; omega
+                exact ihw _ hltD doFold fsh fsc (scope.insert x) _ J dc v (Nat.le_refl _) hR hρ1 hJ hdc
+                  hScEnv1 hJSc hScK.2 he
         cases c with
         | trap =>
           have htr : tr fsh doFold .trap = .trap := by cases doFold <;> cases allowClosed <;> rfl
@@ -3034,9 +3445,9 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                 ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J) < w := by
               simp only [Code.size, Fir.jweight, Fir.JEntry.weight, Bool.false_eq_true, ↓reduceIte] at hle ⊢
               omega
-            exact ihw _ hlt doFold fsh scope ρ
+            exact ihw _ hlt doFold fsh fsc scope ρ
               ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J)
-              k' v (Nat.le_refl _) hρ (.cons hρ hps hb hJ) hk' hScEnv
+              k' v (Nat.le_refl _) hR hρ (.cons hR hρ hps hb hJ) hk' hScEnv
               (.cons hScEnv hScC.1 hJSc) hScC.2 heval
         | jmp j as =>
           have htr : tr fsh doFold (.jmp j as) = .jmp j as := by cases doFold <;> cases allowClosed <;> rfl
@@ -3052,14 +3463,14 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
               simp only [hlu, Option.map_some, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok] at heval ⊢
               obtain ⟨vs, hvs, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
               have hvs := IxCC.Fir.Proof.Shape.ofOption_ok hvs
-              obtain ⟨hid, henv, hparams, hbody, hrest⟩ := IxCC.Fir.Proof.Shape.lookupJ_ok hJ hlu
+              obtain ⟨fsE, hRE, hid, henv, hparams, hbody, hrest⟩ := JStackRefines.lookupJ hJ hlu
               obtain ⟨scopeE, hScE, hScBodyE, hJSc'⟩ := jstackScoped_lookupJ hJSc hlu
               have hρ' := IxCC.Fir.Proof.Shape.envOk_bindAll _ _ _ e.env henv hparams
-                (IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs)
-              have hJ' : IxCC.Fir.Shape.JStackOk P cert IxCC.Fir.Shape.arrEnc fsh (e.after rest) := by
+                (by rw [hRE.join j, ← hR.join j]; exact IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs)
+              have hJ' : JStackRefines P cert IxCC.Fir.Shape.arrEnc fsh (e.after rest) := by
                 unfold Fir.JEntry.after
                 split
-                · exact .cons henv (by rw [hid]; exact hparams) hbody hrest
+                · exact .cons hRE henv (by rw [hid]; exact hparams) hbody hrest
                 · exact hrest
               rw [hvs]
               simp only [IxCC.Sem.Result.bind_ok, Fir.jumpTo]
@@ -3080,8 +3491,8 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                     have hkEq : k0 + 1 + shift = (k0 + shift) + 1 := by omega
                     rw [hkEq]
                     simp only [IxCC.Sem.later]
-                    exact (ihk k0 (Nat.lt_succ_self k0)).2 hScP _ doFold fsh _ _ _ e.body v
-                      (Nat.le_refl _) hρ' hJ' hbody hScEnv' hJSc' hScBodyE heval
+                    exact (ihk k0 (Nat.lt_succ_self k0)).2 hScP _ doFold fsh fsE _ _ _ e.body v
+                      (Nat.le_refl _) hRE hρ' hJ' hbody hScEnv' hJSc' hScBodyE heval
                 · rw [ite_eq_right hch] at heval ⊢
                   have hchf : e.charged = false := Bool.eq_false_iff.2 hch
                   have hw := Fir.lookupJ_weight j hlu
@@ -3089,7 +3500,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                   have hlt : e.body.size + Fir.jweight (e.after rest) < w := by
                     simp only [Code.size, Fir.JEntry.weight, hchf, Bool.false_eq_true, ↓reduceIte] at hle hw
                     omega
-                  exact ihw _ hlt doFold fsh _ _ _ e.body v (Nat.le_refl _) hρ' hJ' hbody
+                  exact ihw _ hlt doFold fsh fsE _ _ _ e.body v (Nat.le_refl _) hRE hρ' hJ' hbody
                     hScEnv' hJSc' hScBodyE heval
               · have hlenM : vs.length ≠ (mapJBody (tr fsh doFold) e).params.length := hlen
                 rw [ite_eq_right hlenM] at heval; cases heval
@@ -3118,7 +3529,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
             cases hc with
             | case halts hd =>
               have hwalk : ∀ (as' : List Alt),
-                  IxCC.Fir.Shape.AltsOk P cert fsh as' →
+                  IxCC.Fir.Shape.AltsOk P cert fsc as' →
                   altsScoped scope as' = true →
                   Code.altsSize as' + Code.optSize d + 2 + Fir.jweight J ≤ w →
                   Fir.evalAlts P' k ρ (J.map (mapJBody (tr fsh doFold))) pair.1
@@ -3159,7 +3570,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                       rw [hopt] at he
                       have hlt : dc.size + Fir.jweight J < w := by
                         simp only [Code.altsSize, Code.optSize] at hsz; omega
-                      exact ihw _ hlt doFold fsh scope ρ J dc v (Nat.le_refl _) hρ hJ hdc
+                      exact ihw _ hlt doFold fsh fsc scope ρ J dc v (Nat.le_refl _) hR hρ hJ hdc
                         hScEnv hJSc hScC.2 he
                 | cons a rest ihA =>
                   intro hca hscA hsz he
@@ -3183,7 +3594,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                       · rw [ite_eq_left hkey] at he ⊢
                         have hlt : abody.size + Fir.jweight J < w := by
                           simp only [Code.altsSize] at hsz; omega
-                        exact ihw _ hlt doFold fsh scope ρ J abody v (Nat.le_refl _) hρ hJ hb
+                        exact ihw _ hlt doFold fsh fsc scope ρ J abody v (Nat.le_refl _) hR hρ hJ hb
                           hScEnv hJSc hscA.1 he
                       · rw [ite_eq_right hkey] at he ⊢
                         exact ihA hr hscA.2 (by simp only [Code.altsSize] at hsz ⊢; omega) he
@@ -3218,17 +3629,17 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                         simp only [codeScoped, Bool.and_eq_true] at hScC
                         cases hc with
                         | bind hrhsX hk'Ok =>
-                          cases hk'Ok with
-                          | bind hrhsY hk''Ok =>
-                            have hContBwd : ∀ (vs : List Fir.Val) (rv : Fir.Val),
-                                evalArgs ρ as = some vs →
-                                Fir.evalCall P (k + shift) g vs = .ok rv →
-                                Fir.eval P' k (ρ.insert x rv) (J.map (mapJBody (tr fsh true)))
-                                  (.bind y (foldOversizedNatCmpRhs P fsh (.prim op [a, b]))
-                                    (tr fsh true k'')) = .ok v →
-                                Fir.eval P (k + shift) ρ J
-                                  (.bind x (.call g as) (.bind y (.prim op [a, b]) k'')) = .ok v := by
-                              intro vs rv hvs hcallv hev2
+                          have hContBwd : ∀ (vs : List Fir.Val) (rv : Fir.Val),
+                              evalArgs ρ as = some vs →
+                              Fir.evalCall P (k + shift) g vs = .ok rv →
+                              Fir.eval P' k (ρ.insert x rv) (J.map (mapJBody (tr fsh true)))
+                                (.bind y (foldOversizedNatCmpRhs P fsh (.prim op [a, b]))
+                                  (tr fsh true k'')) = .ok v →
+                              Fir.eval P (k + shift) ρ J
+                                (.bind x (.call g as) (.bind y (.prim op [a, b]) k'')) = .ok v := by
+                            intro vs rv hvs hcallv hev2
+                            cases hk'Ok with
+                            | bind hrhsY hk''Ok =>
                               obtain ⟨hargs, hret⟩ := IxCC.Fir.Proof.Shape.rhsOk_call_inv IxCC.Fir.Shape.arrEnc hrhsX
                               have hvsOk := IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs
                               have hrv := hCallValOk g (k + shift) vs rv hvsOk hcallv
@@ -3240,35 +3651,76 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                                 foldOversizedNatCmpRhs_ne_call (by intro _ _ h; cases h)
                               rw [Fir.eval_bindRhs P' k _ _ y _ _ hNotCall2, hRhsSame] at hev2
                               obtain ⟨rv2, hr2', hev2⟩ := IxCC.Fir.Proof.Shape.bind_ok hev2
-                              have hr2 := evalRhs_foldOversizedNatCmpRhs_bwd hρ1 hScEnv1 hScC.2.1 hr2'
+                              have hr2 := evalRhs_foldOversizedNatCmpRhs_bwd (hR.envOk hρ1) hScEnv1 hScC.2.1 hr2'
                               have hrv2 := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hr2
                               rw [Fir.eval_bindRhs P (k + shift) _ J y _ k'' (by intro _ _ h; cases h), hr2]
                               simp only [IxCC.Sem.Result.bind_ok]
                               have hltK'' : k''.size + Fir.jweight J < w := by
                                 simp only [Code.size] at hle; omega
-                              exact ihw _ hltK'' true fsh ((scope.insert x).insert y)
-                                ((ρ.insert x rv).insert y rv2) J k'' v (Nat.le_refl _)
+                              exact ihw _ hltK'' true fsh fsc ((scope.insert x).insert y)
+                                ((ρ.insert x rv).insert y rv2) J k'' v (Nat.le_refl _) hR
                                 (IxCC.Fir.Proof.Shape.envOk_insert hρ1 hrv2) hJ hk''Ok
                                 (scopeInEnv_insert hScEnv1) hJSc hScC.2.2 hev2
-                            rcases foldSmallClosedCallRhs_cases P fsh x g as with hKeep | ⟨vs, m, hLit, hCallS, hFoldS⟩
-                            · rw [hKeep, Fir.eval_bindCall] at heval
-                              obtain ⟨vs, hvs, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
-                              have hvs := IxCC.Fir.Proof.Shape.ofOption_ok hvs
-                              obtain ⟨rv, hcallv', heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
-                              obtain ⟨hargs, _⟩ := IxCC.Fir.Proof.Shape.rhsOk_call_inv IxCC.Fir.Shape.arrEnc hrhsX
+                            | @caseNatBound _ _ _ _ fact alts2 d2 hfact hne hboolNe hrhsY halts hd =>
+                              obtain ⟨hargs, hret⟩ := IxCC.Fir.Proof.Shape.rhsOk_call_inv IxCC.Fir.Shape.arrEnc hrhsX
                               have hvsOk := IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs
-                              have hcallv := hCallBwd hScP g vs rv hvsOk hcallv'
-                              exact hContBwd vs rv hvs hcallv heval
-                            · rw [hFoldS,
-                                Fir.eval_bindRhs P' k ρ _ x (.arg (.lit (.nat m))) _ (by intro _ _ h; cases h)] at heval
-                              simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok] at heval
-                              have hge : smallClosedCallFuel ≤ k + shift := by
-                                dsimp only [shift, smallClosedCallFuel, closedCallFuel]; simp only [↓reduceIte]; omega
-                              have hcallv : Fir.evalCall P (k + shift) g vs = .ok (.lit (.nat m)) := by
-                                have hMono := IxCC.Fir.evalCall_mono P g vs hge
-                                dsimp only at hMono; rw [hCallS] at hMono
-                                exact hMono (by simp)
-                              exact hContBwd vs (.lit (.nat m)) (litNatArgs?_eval (ρ := ρ) hLit) hcallv heval
+                              have hrv := hCallValOk g (k + shift) vs rv hvsOk hcallv
+                              rw [Fir.eval_bindCall, hvs]
+                              simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hcallv]
+                              have hρ1 := IxCC.Fir.Proof.Shape.envOk_insert hρ (hret rv hrv)
+                              have hScEnv1 := scopeInEnv_insert (x := x) (v := rv) hScEnv
+                              have hNotCall2 : ∀ g0 as0, foldOversizedNatCmpRhs P fsh (.prim op [a, b]) ≠ .call g0 as0 :=
+                                foldOversizedNatCmpRhs_ne_call (by intro _ _ h; cases h)
+                              rw [Fir.eval_bindRhs P' k _ _ y _ _ hNotCall2, hRhsSame] at hev2
+                              obtain ⟨rv2, hr2', hev2⟩ := IxCC.Fir.Proof.Shape.bind_ok hev2
+                              have hr2 := evalRhs_foldOversizedNatCmpRhs_bwd (hR.envOk hρ1) hScEnv1 hScC.2.1 hr2'
+                              have hrv2 := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hr2
+                              rw [Fir.eval_bindRhs P (k + shift) _ J y _ _ (by intro _ _ h; cases h), hr2]
+                              have hρ2 := IxCC.Fir.Proof.Shape.envOk_insert hρ1 hrv2
+                              have hScEnv2 := scopeInEnv_insert (x := y) (v := rv2) hScEnv1
+                              have hScK := hScC.2.2
+                              simp only [codeScoped, Bool.and_eq_true] at hScK
+                              refine eval_case_rel hKnown (fun r' r => r' = .ok v → r = .ok v)
+                                (fun h => by cases h) (tr fsh true) (foldOversizedNatCmpAlts P fsh)
+                                (foldOversizedNatCmpOpt P fsh) rfl (fun _ _ _ => rfl) rfl (fun _ => rfl)
+                                y alts2 d2 ?_ ?_ hev2
+                              · intro vx key flds bb hx hct hmem he
+                                rw [IxCC.Src.NatMap.get?_insert_self] at hx
+                                cases hx
+                                obtain ⟨fsc', hR', hEnv', hb'⟩ :=
+                                  caseNatBound_arm hR hρ2 hfact hne hboolNe hr2 hct halts hmem
+                                have hmemSz := altsSize_mem_le hmem
+                                have hltB : bb.size + Fir.jweight J < w := by
+                                  simp only [Code.size] at hle; omega
+                                exact ihw _ hltB true fsh fsc' ((scope.insert x).insert y) _ J bb v
+                                  (Nat.le_refl _) hR' hEnv' hJ hb' hScEnv2 hJSc (altsScoped_mem hScK.1.2 hmem) he
+                              · intro dc hdc he
+                                subst hdc
+                                cases hd with
+                                | present hdc =>
+                                  have hltD : dc.size + Fir.jweight J < w := by
+                                    simp only [Code.size, Code.optSize] at hle; omega
+                                  exact ihw _ hltD true fsh fsc ((scope.insert x).insert y) _ J dc v
+                                    (Nat.le_refl _) hR hρ2 hJ hdc hScEnv2 hJSc hScK.2 he
+                          rcases foldSmallClosedCallRhs_cases P fsh x g as with hKeep | ⟨vs, m, hLit, hCallS, hFoldS⟩
+                          · rw [hKeep, Fir.eval_bindCall] at heval
+                            obtain ⟨vs, hvs, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
+                            have hvs := IxCC.Fir.Proof.Shape.ofOption_ok hvs
+                            obtain ⟨rv, hcallv', heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
+                            obtain ⟨hargs, _⟩ := IxCC.Fir.Proof.Shape.rhsOk_call_inv IxCC.Fir.Shape.arrEnc hrhsX
+                            have hvsOk := IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs
+                            have hcallv := hCallBwd hScP g vs rv hvsOk hcallv'
+                            exact hContBwd vs rv hvs hcallv heval
+                          · rw [hFoldS,
+                              Fir.eval_bindRhs P' k ρ _ x (.arg (.lit (.nat m))) _ (by intro _ _ h; cases h)] at heval
+                            simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok] at heval
+                            have hge : smallClosedCallFuel ≤ k + shift := by
+                              dsimp only [shift, smallClosedCallFuel, closedCallFuel]; simp only [↓reduceIte]; omega
+                            have hcallv : Fir.evalCall P (k + shift) g vs = .ok (.lit (.nat m)) := by
+                              have hMono := IxCC.Fir.evalCall_mono P g vs hge
+                              dsimp only at hMono; rw [hCallS] at hMono
+                              exact hMono (by simp)
+                            exact hContBwd vs (.lit (.nat m)) (litNatArgs?_eval (ρ := ρ) hLit) hcallv heval
                       | some cInfo =>
                         rw [hstep] at heval
                         simp only [codeScoped, Bool.and_eq_true] at hScC
@@ -3328,7 +3780,7 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                                       have hCtorRho1 : evalRhs P ρ1 (foldOversizedNatCmpRhs P fsh (.prim op [substX a, substX b])) =
                                           .ok rvY := by rw [hFoldEq]; exact hCtorRho
                                       have hPrimSubst : evalRhs P ρ1 (.prim op [substX a, substX b]) = .ok rvY :=
-                                        evalRhs_foldOversizedNatCmpRhs_bwd hρ1 hScEnv1 hScSubst hCtorRho1
+                                        evalRhs_foldOversizedNatCmpRhs_bwd (hR.envOk hρ1) hScEnv1 hScSubst hCtorRho1
                                       have hSubstEq : ∀ arg : Arg, (substX arg).eval ρ1 = arg.eval ρ1 := by
                                         intro arg; dsimp only [substX]; split
                                         · rename_i hax; have := beq_iff_eq.mp hax; subst this
@@ -3352,12 +3804,123 @@ private theorem eval_foldOversizedNatCmp_aux (P : Program) (cert : ShapeCert) (a
                                       have hltK'' : k''.size + Fir.jweight J < w := by
                                         simp only [Code.size] at hle; omega
                                       have hk''Orig : Fir.eval P (k + shift) (ρ.insert y rvY) J k'' = .ok v :=
-                                        ihw _ hltK'' true fsh (scope.insert y) (ρ.insert y rvY) J k'' v
-                                          (Nat.le_refl _) (IxCC.Fir.Proof.Shape.envOk_insert hρ hrvYOk)
+                                        ihw _ hltK'' true fsh fsc (scope.insert y) (ρ.insert y rvY) J k'' v
+                                          (Nat.le_refl _) hR (IxCC.Fir.Proof.Shape.envOk_insert hρ hrvYOk)
                                           hJ hk''Ok (scopeInEnv_insert hScEnv) hJSc hScK'' heval
                                       rw [Fir.eval_bindCall, litNatArgs?_eval hLit]
                                       simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hCallK]
                                       rw [Fir.eval_bindRhs P (k + shift) ρ1 J y _ k'' (by intro _ _ h; cases h), hrY]
+                                      simp only [IxCC.Sem.Result.bind_ok]
+                                      rw [← hk''Orig]
+                                      apply eval_congr_unused _ hNoRead
+                                      intro u hux
+                                      by_cases huy : u = y
+                                      · subst huy; simp [IxCC.Src.NatMap.get?_insert_self]
+                                      · rw [IxCC.Src.NatMap.get?_insert_ne _ _ huy,
+                                          IxCC.Src.NatMap.get?_insert_ne _ _ huy,
+                                          IxCC.Src.NatMap.get?_insert_ne _ _ hux]
+                                    | @caseNatBound _ _ _ _ fact alts2 d2 hfact hne hboolNe hrhsY halts hd =>
+                                      rw [Fir.eval_bindRhs P' k ρ _ y (.ctor ci []) _ (by intro _ _ h; cases h),
+                                        hRhsSame] at heval
+                                      obtain ⟨rvY, hCtorRho, heval⟩ := IxCC.Fir.Proof.Shape.bind_ok heval
+                                      have hCallK : Fir.evalCall P (k + shift) g vs = .ok (.lit (.nat m)) := by
+                                        have hge : closedCallFuel ≤ k + shift := by
+                                          dsimp only [shift]; simp only [↓reduceIte]; omega
+                                        have hMono := IxCC.Fir.evalCall_mono P g vs hge
+                                        dsimp only at hMono; rw [hCallC] at hMono
+                                        exact hMono (by simp)
+                                      obtain ⟨hargsX, hretX⟩ :=
+                                        IxCC.Fir.Proof.Shape.rhsOk_call_inv IxCC.Fir.Shape.arrEnc hrhsX
+                                      have hvsOkX := IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargsX (litNatArgs?_eval hLit)
+                                      have hrvXOk := hretX _ (hCallValOk g (k + shift) vs _ hvsOkX hCallK)
+                                      set ρ1 : Env := ρ.insert x (.lit (.nat m))
+                                      have hρ1 := IxCC.Fir.Proof.Shape.envOk_insert hρ hrvXOk
+                                      have hScEnv1 := scopeInEnv_insert (x := x) (v := .lit (.nat m)) hScEnv
+                                      have hScSubst : rhsScoped (scope.insert x) (.prim op [substX a, substX b]) = true := by
+                                        have hScAB := hScC.2.1
+                                        simp only [rhsScoped, List.all_cons, List.all_nil, Bool.and_true,
+                                          Bool.and_eq_true] at hScAB ⊢
+                                        have hOne : ∀ arg, argScoped (scope.insert x) arg = true →
+                                            argScoped (scope.insert x) (substX arg) = true := by
+                                          intro arg harg; dsimp only [substX]; split
+                                          · rfl
+                                          · exact harg
+                                        exact ⟨hOne a hScAB.1, hOne b hScAB.2⟩
+                                      have hCtorRho1 : evalRhs P ρ1 (foldOversizedNatCmpRhs P fsh (.prim op [substX a, substX b])) =
+                                          .ok rvY := by rw [hFoldEq]; exact hCtorRho
+                                      have hPrimSubst : evalRhs P ρ1 (.prim op [substX a, substX b]) = .ok rvY :=
+                                        evalRhs_foldOversizedNatCmpRhs_bwd (hR.envOk hρ1) hScEnv1 hScSubst hCtorRho1
+                                      have hSubstEq : ∀ arg : Arg, (substX arg).eval ρ1 = arg.eval ρ1 := by
+                                        intro arg; dsimp only [substX]; split
+                                        · rename_i hax; have := beq_iff_eq.mp hax; subst this
+                                          simp [Arg.eval, ρ1, IxCC.Src.NatMap.get?_insert_self]
+                                        · rfl
+                                      have hrY : evalRhs P ρ1 (.prim op [a, b]) = .ok rvY := by
+                                        have : evalRhs P ρ1 (.prim op [a, b]) =
+                                            evalRhs P ρ1 (.prim op [substX a, substX b]) := by
+                                          simp [evalRhs, evalArgs, hSubstEq]
+                                        rw [this]; exact hPrimSubst
+                                      have hrvYOk := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hrY
+                                      have hScK'' : codeScoped (scope.insert y) (.case y alts2 d2) = true := by
+                                        refine codeScoped_mono_unused hNoRead hScC.2.2 fun u hux hu => ?_
+                                        rw [natSet_contains_insert, Bool.or_eq_true, beq_iff_eq] at hu ⊢
+                                        rcases hu with rfl | hu
+                                        · exact Or.inl rfl
+                                        · rw [natSet_contains_insert, Bool.or_eq_true, beq_iff_eq] at hu
+                                          rcases hu with rfl | hu
+                                          · exact False.elim (hux rfl)
+                                          · exact Or.inr hu
+                                      have hρY := IxCC.Fir.Proof.Shape.envOk_insert hρ hrvYOk
+                                      have hScEnvY := scopeInEnv_insert (x := y) (v := rvY) hScEnv
+                                      have hScK := hScK''
+                                      simp only [codeScoped, Bool.and_eq_true] at hScK
+                                      have hk''Orig : Fir.eval P (k + shift) (ρ.insert y rvY) J
+                                          (.case y alts2 d2) = .ok v := by
+                                        refine eval_case_rel hKnown (fun r' r => r' = .ok v → r = .ok v)
+                                          (fun h => by cases h) (tr fsh true) (foldOversizedNatCmpAlts P fsh)
+                                          (foldOversizedNatCmpOpt P fsh) rfl (fun _ _ _ => rfl) rfl (fun _ => rfl)
+                                          y alts2 d2 ?_ ?_ heval
+                                        · intro vx key flds bb hx hct hmem he
+                                          rw [IxCC.Src.NatMap.get?_insert_self] at hx
+                                          cases hx
+                                          have hmemSz := altsSize_mem_le hmem
+                                          have hltB : bb.size + Fir.jweight J < w := by
+                                            simp only [Code.size] at hle; omega
+                                          have hb := altsOkBound_mem halts hmem
+                                          have hScB := altsScoped_mem hScK.1.2 hmem
+                                          cases hmatch : fact.matchesKey P.known key with
+                                          | false =>
+                                            simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hb
+                                            exact ihw _ hltB true fsh fsc (scope.insert y) _ J bb v (Nat.le_refl _) hR
+                                              hρY hJ hb hScEnvY hJSc hScB he
+                                          | true =>
+                                            simp only [hmatch, ↓reduceIte] at hb
+                                            obtain ⟨n, hget, hltN⟩ :=
+                                              IxCC.Fir.Proof.Shape.natBound_sound hfact hboolNe hrY hct hmatch
+                                            by_cases hfx : fact.var = x
+                                            · have hbound := closedFold_bound_le hfact hfx hm hFoldEq
+                                              rw [hfx] at hget
+                                              simp only [ρ1, IxCC.Src.NatMap.get?_insert_self] at hget
+                                              cases hget
+                                              omega
+                                            · have hget' : (ρ.insert y rvY).get? fact.var = some (.lit (.nat n)) := by
+                                                simp only [ρ1] at hget
+                                                rw [IxCC.Src.NatMap.get?_insert, ite_eq_right hfx] at hget
+                                                rw [IxCC.Src.NatMap.get?_insert, ite_eq_right hne, hget]
+                                              exact ihw _ hltB true fsh _ (scope.insert y) _ J bb v (Nat.le_refl _)
+                                                (hR.refineVar _ _) (IxCC.Fir.Proof.Shape.envOk_refineVar hρY hget' hltN)
+                                                hJ hb hScEnvY hJSc hScB he
+                                        · intro dc hdc he
+                                          subst hdc
+                                          cases hd with
+                                          | present hdc =>
+                                            have hltD : dc.size + Fir.jweight J < w := by
+                                              simp only [Code.size, Code.optSize] at hle; omega
+                                            exact ihw _ hltD true fsh fsc (scope.insert y) _ J dc v (Nat.le_refl _) hR
+                                              hρY hJ hdc hScEnvY hJSc hScK.2 he
+                                      rw [Fir.eval_bindCall, litNatArgs?_eval hLit]
+                                      simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, hCallK]
+                                      rw [Fir.eval_bindRhs P (k + shift) ρ1 J y _ _ (by intro _ _ h; cases h), hrY]
                                       simp only [IxCC.Sem.Result.bind_ok]
                                       rw [← hk''Orig]
                                       apply eval_congr_unused _ hNoRead
@@ -3419,7 +3982,7 @@ theorem evalCall_foldOversizedNatCmp_fwd {P : Program} {cert : ShapeCert}
         simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
           ↓reduceIte, IxCC.Sem.later]
         exact (eval_foldOversizedNatCmp_aux P cert allowClosed hchk k0).1
-          (fd.body.size + Fir.jweight []) true (cert.fn f) _ [] fd.body v (Nat.le_refl _) hEnv .nil hfb heval
+          (fd.body.size + Fir.jweight []) true (cert.fn f) (cert.fn f) _ [] fd.body v (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb heval
       · have hfd' : P'.fun? f = some fd := by
           change (foldOversizedNatCmp P cert allowClosed).funs.get? f = _
           rw [show (foldOversizedNatCmp P cert allowClosed).funs.get? f = _ from hFun', ite_eq_right hlt, hfd]
@@ -3428,7 +3991,7 @@ theorem evalCall_foldOversizedNatCmp_fwd {P : Program} {cert : ShapeCert}
         simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
           ↓reduceIte, IxCC.Sem.later]
         exact (eval_foldOversizedNatCmp_aux P cert allowClosed hchk k0).1
-          (fd.body.size + Fir.jweight []) false (cert.fn f) _ [] fd.body v (Nat.le_refl _) hEnv .nil hfb heval
+          (fd.body.size + Fir.jweight []) false (cert.fn f) (cert.fn f) _ [] fd.body v (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb heval
   · rw [ite_eq_right hlen] at heval; cases heval
 
 /-- **Whole-program backward `evalCall` simulation for `foldOversizedNatCmp`** under
@@ -3473,8 +4036,8 @@ theorem evalCall_foldOversizedNatCmp_bwd {P : Program} {cert : ShapeCert}
           have hScEnv := scopeInEnv_bindAll (ps := fd.params.map Prod.fst)
             (by simpa using hlen) (scopeInEnv_leaf .leaf)
           have hBody := (eval_foldOversizedNatCmp_aux P cert allowClosed hchk k0).2 hScoped
-            (fd.body.size + Fir.jweight []) true (cert.fn f) _ _ [] fd.body v
-            (Nat.le_refl _) hEnv .nil hfb hScEnv .nil (hScoped f fd hfd) heval
+            (fd.body.size + Fir.jweight []) true (cert.fn f) (cert.fn f) _ _ [] fd.body v
+            (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb hScEnv .nil (hScoped f fd hfd) heval
           have hkEq : k0 + 1 + (if allowClosed then closedCallFuel else 0) =
               (k0 + if allowClosed then closedCallFuel else 0) + 1 := by omega
           rw [hkEq]
@@ -3496,8 +4059,8 @@ theorem evalCall_foldOversizedNatCmp_bwd {P : Program} {cert : ShapeCert}
         have hScEnv := scopeInEnv_bindAll (ps := fd'.params.map Prod.fst)
           (by simpa using hlen) (scopeInEnv_leaf .leaf)
         have hBody := (eval_foldOversizedNatCmp_aux P cert allowClosed hchk k0).2 hScoped
-          (fd'.body.size + Fir.jweight []) false (cert.fn f) _ _ [] fd'.body v
-          (Nat.le_refl _) hEnv .nil hfb hScEnv .nil (hScoped f fd' hfd') heval
+          (fd'.body.size + Fir.jweight []) false (cert.fn f) (cert.fn f) _ _ [] fd'.body v
+          (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb hScEnv .nil (hScoped f fd' hfd') heval
         rw [hfd']
         have hkEq : k0 + 1 + (if allowClosed then closedCallFuel else 0) =
             (k0 + if allowClosed then closedCallFuel else 0) + 1 := by omega
@@ -3695,12 +4258,13 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
     let P' := foldWord64 P cert
     let tr (fsh : FunShapes) (doFold : Bool) (c : Code) : Code :=
       if doFold then foldWord64Code fsh c else c
-    ∀ (k : Nat) (w : Nat) (doFold : Bool) (fsh : FunShapes) (ρ : Env) (J : List Fir.JEntry)
+    ∀ (k : Nat) (w : Nat) (doFold : Bool) (fsh fsc : FunShapes) (ρ : Env) (J : List Fir.JEntry)
       (c : Code) (v : Fir.Val),
       c.size + Fir.jweight J ≤ w →
-      IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsh ρ →
-      IxCC.Fir.Shape.JStackOk P cert IxCC.Fir.Shape.arrEnc fsh J →
-      IxCC.Fir.Shape.CodeOk P cert fsh c →
+      ShapesRefine cert IxCC.Fir.Shape.arrEnc fsc fsh →
+      IxCC.Fir.Shape.EnvOk cert IxCC.Fir.Shape.arrEnc fsc ρ →
+      JStackRefines P cert IxCC.Fir.Shape.arrEnc fsh J →
+      IxCC.Fir.Shape.CodeOk P cert fsc c →
       (Fir.eval P k ρ J c = .ok v ↔
        Fir.eval P' k ρ (J.map (mapJBody (tr fsh doFold))) (tr fsh doFold c) = .ok v) := by
   intro P' tr k
@@ -3744,7 +4308,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
               have hEnvG := IxCC.Fir.Proof.Shape.envOk_bindAll _ _ _ .leaf
                 (IxCC.Fir.Proof.Shape.envOk_leaf cert IxCC.Fir.Shape.arrEnc _) hgp hvs
               exact ihk k0 (Nat.lt_succ_self k0) (gd.body.size + Fir.jweight []) true
-                (cert.fn g) _ [] gd.body rv (Nat.le_refl _) hEnvG .nil hgb
+                (cert.fn g) (cert.fn g) _ [] gd.body rv (Nat.le_refl _) (ShapesRefine.refl _) hEnvG .nil hgb
           · rw [ite_eq_right hlen, ite_eq_right hlen]
         · simp only [hlt, ↓reduceIte, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun]
           by_cases hlen : vs.length = gd.params.length
@@ -3756,15 +4320,15 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
               have hEnvG := IxCC.Fir.Proof.Shape.envOk_bindAll _ _ _ .leaf
                 (IxCC.Fir.Proof.Shape.envOk_leaf cert IxCC.Fir.Shape.arrEnc _) hgp hvs
               exact ihk k0 (Nat.lt_succ_self k0) (gd.body.size + Fir.jweight []) false
-                (cert.fn g) _ [] gd.body rv (Nat.le_refl _) hEnvG .nil hgb
+                (cert.fn g) (cert.fn g) _ [] gd.body rv (Nat.le_refl _) (ShapesRefine.refl _) hEnvG .nil hgb
           · rw [ite_eq_right hlen, ite_eq_right hlen]
     intro w
     induction w using Nat.strongRecOn with
     | ind w ihw =>
-      intro doFold fsh ρ J c v hle hρ hJ hc
+      intro doFold fsh fsc ρ J c v hle hR hρ hJ hc
       have hStepBind : ∀ (y : Var) (r : Rhs) (k' : Code),
           k'.size + Fir.jweight J < w →
-          IxCC.Fir.Shape.CodeOk P cert fsh (.bind y r k') →
+          IxCC.Fir.Shape.CodeOk P cert fsc (.bind y r k') →
           (Fir.eval P k ρ J (.bind y r k') = .ok v ↔
            Fir.eval P' k ρ (J.map (mapJBody (tr fsh doFold)))
              (.bind y (if doFold then foldWord64Rhs fsh y r else r) (tr fsh doFold k')) = .ok v) := by
@@ -3788,7 +4352,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                 have hrv := hCallValOk g k vs rv hvsOk hcal
                 rw [(hCallIff g vs rv hvsOk).mp hcal]
                 simp only [IxCC.Sem.Result.bind_ok]
-                exact (ihw _ hlt doFold fsh (ρ.insert y rv) J k' v (Nat.le_refl _)
+                exact (ihw _ hlt doFold fsh fsc (ρ.insert y rv) J k' v (Nat.le_refl _) hR
                   (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret rv hrv)) hJ hk').mp hcont
               · intro h2
                 obtain ⟨rv, hcal', hcont'⟩ := IxCC.Fir.Proof.Shape.bind_ok h2
@@ -3796,7 +4360,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                 have hrv := hCallValOk g k vs rv hvsOk hcal
                 rw [hcal]
                 simp only [IxCC.Sem.Result.bind_ok]
-                exact (ihw _ hlt doFold fsh (ρ.insert y rv) J k' v (Nat.le_refl _)
+                exact (ihw _ hlt doFold fsh fsc (ρ.insert y rv) J k' v (Nat.le_refl _) hR
                   (IxCC.Fir.Proof.Shape.envOk_insert hρ (hret rv hrv)) hJ hk').mpr hcont'
           · have hNotCall : ∀ g as, (if doFold then foldWord64Rhs fsh y r else r) ≠ .call g as := by
               intro g as
@@ -3812,20 +4376,88 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
               have hr' : evalRhs P ρ (if doFold then foldWord64Rhs fsh y r else r) = .ok rv := by
                 cases doFold with
                 | false => exact hr
-                | true => exact (evalRhs_foldWord64Rhs_iff hρ).mpr hr
+                | true => exact (evalRhs_foldWord64Rhs_iff (hR.envOk hρ)).mpr hr
               rw [hr']; simp only [IxCC.Sem.Result.bind_ok]
-              exact (ihw _ hlt doFold fsh (ρ.insert y rv) J k' v (Nat.le_refl _)
+              exact (ihw _ hlt doFold fsh fsc (ρ.insert y rv) J k' v (Nat.le_refl _) hR
                 (IxCC.Fir.Proof.Shape.envOk_insert hρ hrv) hJ hk').mp hcont
             · intro h2
               obtain ⟨rv, hr', hcont'⟩ := IxCC.Fir.Proof.Shape.bind_ok h2
               have hr : evalRhs P ρ r = .ok rv := by
                 cases doFold with
                 | false => exact hr'
-                | true => exact (evalRhs_foldWord64Rhs_iff hρ).mp hr'
+                | true => exact (evalRhs_foldWord64Rhs_iff (hR.envOk hρ)).mp hr'
               have hrv := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhs hr
               rw [hr]; simp only [IxCC.Sem.Result.bind_ok]
-              exact (ihw _ hlt doFold fsh (ρ.insert y rv) J k' v (Nat.le_refl _)
+              exact (ihw _ hlt doFold fsh fsc (ρ.insert y rv) J k' v (Nat.le_refl _) hR
                 (IxCC.Fir.Proof.Shape.envOk_insert hρ hrv) hJ hk').mpr hcont'
+        | @caseNatBound _ _ op args fact alts d hfact hne hboolNe hrhs halts hd =>
+          have hcall : ∀ g as, Rhs.prim op args ≠ .call g as := fun _ _ h => by cases h
+          have hNotCall : ∀ g as, (if doFold then foldWord64Rhs fsh y (.prim op args)
+              else .prim op args) ≠ .call g as := by
+            cases doFold with
+            | false => exact hcall
+            | true => exact foldWord64Rhs_ne_call hcall
+          rw [Fir.eval_bindRhs P k ρ J y _ _ hcall, Fir.eval_bindRhs P' k ρ _ y _ _ hNotCall, hRhsSame]
+          have hrEq : ∀ rv, evalRhs P ρ (.prim op args) = .ok rv →
+              evalRhs P ρ (if doFold then foldWord64Rhs fsh y (.prim op args) else .prim op args) =
+                .ok rv := by
+            intro rv hr
+            cases doFold with
+            | false => exact hr
+            | true => exact (evalRhs_foldWord64Rhs_iff (hR.envOk hρ)).mpr hr
+          have hrEq' : ∀ rv, evalRhs P ρ (if doFold then foldWord64Rhs fsh y (.prim op args)
+              else .prim op args) = .ok rv → evalRhs P ρ (.prim op args) = .ok rv := by
+            intro rv hr'
+            cases doFold with
+            | false => exact hr'
+            | true => exact (evalRhs_foldWord64Rhs_iff (hR.envOk hρ)).mp hr'
+          have hCase : ∀ rv, evalRhs P ρ (.prim op args) = .ok rv →
+              (Fir.eval P k (ρ.insert y rv) J (.case y alts d) = .ok v ↔
+               Fir.eval P' k (ρ.insert y rv) (J.map (mapJBody (tr fsh doFold)))
+                 (tr fsh doFold (.case y alts d)) = .ok v) := by
+            intro rv hr
+            have hρ1 := IxCC.Fir.Proof.Shape.envOk_insert hρ
+              (IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhs hr)
+            have htrCase : tr fsh doFold (.case y alts d) =
+                .case y (if doFold then foldWord64Alts fsh alts else alts)
+                  (if doFold then foldWord64Opt fsh d else d) := by
+              cases doFold <;> simp [tr, foldWord64Code]
+            rw [htrCase]
+            refine eval_case_rel hKnown (fun r' r => (r = .ok v ↔ r' = .ok v)) Iff.rfl (tr fsh doFold)
+              (fun as => if doFold then foldWord64Alts fsh as else as)
+              (fun o => if doFold then foldWord64Opt fsh o else o)
+              (by cases doFold <;> simp [foldWord64Alts])
+              (fun _ _ _ => by cases doFold <;> simp [tr, foldWord64Alts])
+              (by cases doFold <;> simp [foldWord64Opt])
+              (fun _ => by cases doFold <;> simp [tr, foldWord64Opt])
+              y alts d ?_ ?_
+            · intro vx key flds bb hx hct hmem
+              rw [IxCC.Src.NatMap.get?_insert_self] at hx
+              cases hx
+              obtain ⟨fsc', hR', hEnv', hb'⟩ :=
+                caseNatBound_arm hR hρ1 hfact hne hboolNe hr hct halts hmem
+              have hmemSz := altsSize_mem_le hmem
+              have hltB : bb.size + Fir.jweight J < w := by simp only [Code.size] at hlt; omega
+              exact ihw _ hltB doFold fsh fsc' _ J bb v (Nat.le_refl _) hR' hEnv' hJ hb'
+            · intro dc hdc
+              subst hdc
+              cases hd with
+              | present hdc =>
+                have hltD : dc.size + Fir.jweight J < w := by
+                  simp only [Code.size, Code.optSize] at hlt; omega
+                exact ihw _ hltD doFold fsh fsc _ J dc v (Nat.le_refl _) hR hρ1 hJ hdc
+          constructor
+          · intro h1
+            obtain ⟨rv, hr, hcont⟩ := IxCC.Fir.Proof.Shape.bind_ok h1
+            rw [hrEq rv hr]
+            simp only [IxCC.Sem.Result.bind_ok]
+            exact (hCase rv hr).mp hcont
+          · intro h2
+            obtain ⟨rv, hr', hcont'⟩ := IxCC.Fir.Proof.Shape.bind_ok h2
+            have hr := hrEq' rv hr'
+            rw [hr]
+            simp only [IxCC.Sem.Result.bind_ok]
+            exact (hCase rv hr).mpr hcont'
       cases c with
       | trap =>
         have htr : tr fsh doFold .trap = .trap := by cases doFold <;> simp [tr, foldWord64Code]
@@ -3854,9 +4486,9 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
               ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J) < w := by
             simp only [Code.size, Fir.jweight, Fir.JEntry.weight, Bool.false_eq_true, ↓reduceIte] at hle ⊢
             omega
-          exact ihw _ hlt doFold fsh ρ
+          exact ihw _ hlt doFold fsh fsc ρ
             ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := isRec } :: J)
-            k' v (Nat.le_refl _) hρ (.cons hρ hps hb hJ) hk'
+            k' v (Nat.le_refl _) hR hρ (.cons hR hρ hps hb hJ) hk'
       | jmp j as =>
         have htr : tr fsh doFold (.jmp j as) = .jmp j as := by cases doFold <;> simp [tr, foldWord64Code]
         rw [htr, Fir.eval_jmp, Fir.eval_jmp, lookupJ_mapJBody]
@@ -3871,13 +4503,13 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
             | none => rfl
             | some vs =>
               simp only [IxCC.Sem.Result.bind_ok, Fir.jumpTo]
-              obtain ⟨hid, henv, hparams, hbody, hrest⟩ := IxCC.Fir.Proof.Shape.lookupJ_ok hJ hlu
+              obtain ⟨fsE, hRE, hid, henv, hparams, hbody, hrest⟩ := JStackRefines.lookupJ hJ hlu
               have hρ' := IxCC.Fir.Proof.Shape.envOk_bindAll _ _ _ e.env henv hparams
-                (IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs)
-              have hJ' : IxCC.Fir.Shape.JStackOk P cert IxCC.Fir.Shape.arrEnc fsh (e.after rest) := by
+                (by rw [hRE.join j, ← hR.join j]; exact IxCC.Fir.Proof.Shape.argsSound hρ _ _ _ hargs hvs)
+              have hJ' : JStackRefines P cert IxCC.Fir.Shape.arrEnc fsh (e.after rest) := by
                 unfold Fir.JEntry.after
                 split
-                · exact .cons henv (by rw [hid]; exact hparams) hbody hrest
+                · exact .cons hRE henv (by rw [hid]; exact hparams) hbody hrest
                 · exact hrest
               by_cases hlen : vs.length = e.params.length
               · have hlenM : vs.length = (mapJBody (tr fsh doFold) e).params.length := hlen
@@ -3890,8 +4522,8 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                   | zero => simp [IxCC.Sem.later]
                   | succ k0 =>
                     simp only [IxCC.Sem.later]
-                    exact ihk k0 (Nat.lt_succ_self k0) _ doFold fsh _ _ e.body v
-                      (Nat.le_refl _) hρ' hJ' hbody
+                    exact ihk k0 (Nat.lt_succ_self k0) _ doFold fsh fsE _ _ e.body v
+                      (Nat.le_refl _) hRE hρ' hJ' hbody
                 · rw [ite_eq_right hch, ite_eq_right hch]
                   have hchf : e.charged = false := Bool.eq_false_iff.2 hch
                   have hw := Fir.lookupJ_weight j hlu
@@ -3899,7 +4531,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                   have hlt : e.body.size + Fir.jweight (e.after rest) < w := by
                     simp only [Code.size, Fir.JEntry.weight, hchf, Bool.false_eq_true, ↓reduceIte] at hle hw
                     omega
-                  exact ihw _ hlt doFold fsh _ _ e.body v (Nat.le_refl _) hρ' hJ' hbody
+                  exact ihw _ hlt doFold fsh fsE _ _ e.body v (Nat.le_refl _) hRE hρ' hJ' hbody
               · have hlenM : vs.length ≠ (mapJBody (tr fsh doFold) e).params.length := hlen
                 rw [ite_eq_right hlen, ite_eq_right hlenM]
       | case x alts d =>
@@ -3919,7 +4551,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
             cases hc with
             | case halts hd =>
               have hwalk : ∀ (as' : List Alt),
-                  IxCC.Fir.Shape.AltsOk P cert fsh as' →
+                  IxCC.Fir.Shape.AltsOk P cert fsc as' →
                   Code.altsSize as' + Code.optSize d + 2 + Fir.jweight J ≤ w →
                   (Fir.evalAlts P k ρ J pair.1 as' d = .ok v ↔
                    Fir.evalAlts P' k ρ (J.map (mapJBody (tr fsh doFold))) pair.1
@@ -3946,7 +4578,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                       rw [hopt]
                       have hlt : dc.size + Fir.jweight J < w := by
                         simp only [Code.altsSize, Code.optSize] at hsz; omega
-                      exact ihw _ hlt doFold fsh ρ J dc v (Nat.le_refl _) hρ hJ hdc
+                      exact ihw _ hlt doFold fsh fsc ρ J dc v (Nat.le_refl _) hR hρ hJ hdc
                 | cons a rest ihA =>
                   intro hca hsz
                   cases a with
@@ -3962,7 +4594,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                       · rw [ite_eq_left hkey, ite_eq_left hkey]
                         have hlt : abody.size + Fir.jweight J < w := by
                           simp only [Code.altsSize] at hsz; omega
-                        exact ihw _ hlt doFold fsh ρ J abody v (Nat.le_refl _) hρ hJ hb
+                        exact ihw _ hlt doFold fsh fsc ρ J abody v (Nat.le_refl _) hR hρ hJ hb
                       · rw [ite_eq_right hkey, ite_eq_right hkey]
                         exact ihA hr (by simp only [Code.altsSize] at hsz ⊢; omega)
               exact hwalk alts halts (by simpa only [Code.size] using hle)
@@ -3974,7 +4606,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
           -- Helper for the 2-step `foldWord64SubStep?` reduction
           have hSubStepCase : ∀ (u y u' m : Nat) (c1 c2 : Arg) (k' : Code),
               k'.size + Fir.jweight J < w →
-              IxCC.Fir.Shape.CodeOk P cert fsh
+              IxCC.Fir.Shape.CodeOk P cert fsc
                 (.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat m)]) k')) →
               ∀ a kLit, foldWord64SubStep? fsh u c1 c2 y u' m k' = some (a, kLit) →
               (Fir.eval P k ρ J
@@ -3986,14 +4618,14 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
             split at hStep
             · rename_i hcond
               simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, Bool.not_eq_true'] at hcond
-              obtain ⟨⟨⟨⟨hm, hu'⟩, _⟩, hNoU⟩, hleY⟩ := hcond
+              obtain ⟨⟨⟨⟨hm, hu'⟩, _⟩, hNoU⟩, _⟩ := hcond
               subst hm
               rcases hu' with rfl
               obtain ⟨hkLt, haW, c, hck, hPair⟩ := foldWord64SubArgs?_shape_inv hStep
               cases hcSub with
-              | bind _ hk1 =>
+              | bind hrhsU hk1 =>
                 cases hk1 with
-                | bind _ hk'Ok =>
+                | bind hrhsY hk'Ok =>
                   rw [Fir.eval_bindRhs P' k ρ _ y _ _ (by intro _ _ h; cases h), hRhsSame]
                   rw [Fir.eval_bindRhs P k ρ J u' _ _ (by intro _ _ h; cases h)]
                   cases ha : a.eval ρ with
@@ -4007,7 +4639,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                       simp [evalRhs, evalArgs, ha]
                     rw [hAddNone, hSubNone]; rfl
                   | some va =>
-                    obtain ⟨n, hn, rfl⟩ := word64Arg_eval_of_some hρ haW ha
+                    obtain ⟨n, hn, rfl⟩ := word64Arg_eval_of_some (hR.envOk hρ) haW ha
                     have hAddEval : evalRhs P ρ (.prim .natAdd [c1, c2]) = .ok (.lit (.nat (c + n))) := by
                       have hlit : (Arg.lit (.nat c)).eval ρ = some (.lit (.nat c)) := rfl
                       rcases hPair with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -4053,16 +4685,17 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                           IxCC.Src.NatMap.get?_insert_ne _ _ hzy,
                           IxCC.Src.NatMap.get?_insert_ne _ _ hzu]
                     rw [hDropU]
-                    have hValOk : IxCC.Fir.Shape.ValOk cert IxCC.Fir.Shape.arrEnc (fsh.var y) val :=
-                      IxCC.Fir.Proof.Shape.leSound IxCC.Fir.Shape.arrEnc cert (.natLt (2 ^ 64)) (fsh.var y) val
-                        hleY (.natLt (Nat.mod_lt _ (by decide)))
-                    exact ihw _ hltK' true fsh (ρ.insert y val) J k' v (Nat.le_refl _)
+                    have hρ1C := IxCC.Fir.Proof.Shape.envOk_insert hρ
+                      (IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhsU hAddEval)
+                    have hValOk := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1C hrhsY hModEval
+                    exact ihw _ hltK' true fsh fsc (ρ.insert y val) J k' v (Nat.le_refl _) hR
                       (IxCC.Fir.Proof.Shape.envOk_insert hρ hValOk) hJ hk'Ok
+                | caseNatBound hfact => simp [IxCC.Fir.Shape.natBoundOfPrim] at hfact
             · cases hStep
           -- Helper for the 3-step `foldWord64VarSubStep?` reduction (both `.natMod` and `.ofNat`)
           have hVarSubStepCase : ∀ (wV m1 u y u' m2 : Nat) (b c1 c2 : Arg) (k' : Code) (useOfNat : Bool),
               k'.size + Fir.jweight J < w →
-              IxCC.Fir.Shape.CodeOk P cert fsh
+              IxCC.Fir.Shape.CodeOk P cert fsc
                 (.bind wV (.prim .natSub [.lit (.nat m1), b])
                   (.bind u (.prim .natAdd [c1, c2])
                     (.bind y (if useOfNat then .prim (.word .w64 .ofNat) [.var u']
@@ -4076,14 +4709,20 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                Fir.eval P' k ρ (J.map (mapJBody (tr fsh true)))
                 (.bind y (.prim (.word .w64 .sub) [a, b]) (foldWord64Code fsh k')) = .ok v) := by
             intro wV m1 u y u' m2 b c1 c2 k' useOfNat hltK' hcVar a hStep
-            obtain ⟨rfl, hm2, rfl, hwu, hwy, huy, hNoW, hNoU, haW, hbW, hleY, hNoA, hOrder⟩ :=
+            obtain ⟨rfl, hm2, rfl, hwu, hwy, huy, hNoW, hNoU, haW, hbW, _, hNoA, hOrder⟩ :=
               foldWord64VarSubStep?_shape_inv hStep
             cases hcVar with
-            | bind _ hk1 =>
+            | bind hrhsW hk1 =>
               cases hk1 with
-              | bind _ hk2 =>
+              | bind hrhsU hk2 =>
+                generalize hr3 : (if useOfNat then Rhs.prim (.word .w64 .ofNat) [.var u']
+                  else .prim .natMod [.var u', .lit (.nat m2)]) = r3 at hk2
                 cases hk2 with
-                | bind _ hk'Ok =>
+                | caseNatBound hfact =>
+                  cases useOfNat <;> simp only [Bool.false_eq_true, ↓reduceIte, Rhs.prim.injEq] at hr3 <;>
+                    obtain ⟨rfl, rfl⟩ := hr3 <;> simp [IxCC.Fir.Shape.natBoundOfPrim] at hfact
+                | bind hrhsY hk'Ok =>
+                  subst hr3
                   rw [Fir.eval_bindRhs P' k ρ _ y _ _ (by intro _ _ h; cases h), hRhsSame]
                   rw [Fir.eval_bindRhs P k ρ J wV _ _ (by intro _ _ h; cases h)]
                   cases hb : b.eval ρ with
@@ -4094,7 +4733,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                       cases ha : a.eval ρ <;> simp [evalRhs, evalArgs, ha, hb]
                     rw [hSub264None, hWSubNone]; rfl
                   | some vb =>
-                    obtain ⟨nb, hnb, rfl⟩ := word64Arg_eval_of_some hρ hbW hb
+                    obtain ⟨nb, hnb, rfl⟩ := word64Arg_eval_of_some (hR.envOk hρ) hbW hb
                     have hSub264 : evalRhs P ρ (.prim .natSub [.lit (.nat (2 ^ 64)), b]) =
                         .ok (.lit (.nat (2 ^ 64 - nb))) := by
                       have hlit : (Arg.lit (.nat (2 ^ 64))).eval ρ = some (.lit (.nat (2 ^ 64))) := rfl
@@ -4118,7 +4757,7 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                         simp [evalRhs, evalArgs, ha]
                       rw [hAddNone, hWSubNone]; rfl
                     | some va =>
-                      obtain ⟨na, hna, rfl⟩ := word64Arg_eval_of_some hρ haW ha
+                      obtain ⟨na, hna, rfl⟩ := word64Arg_eval_of_some (hR.envOk hρ) haW ha
                       have ha1 : a.eval ρ1 = some (.lit (.nat na)) := haEq1.trans ha
                       have hAddEval : evalRhs P ρ1 (.prim .natAdd [c1, c2]) =
                           .ok (.lit (.nat (2 ^ 64 - nb + na))) := by
@@ -4185,15 +4824,17 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                               IxCC.Src.NatMap.get?_insert_ne _ _ hzy,
                               IxCC.Src.NatMap.get?_insert_ne _ _ hzw]
                       rw [hDropWU]
-                      have hValOk : IxCC.Fir.Shape.ValOk cert IxCC.Fir.Shape.arrEnc (fsh.var y) val :=
-                        IxCC.Fir.Proof.Shape.leSound IxCC.Fir.Shape.arrEnc cert (.natLt (2 ^ 64)) (fsh.var y) val
-                          hleY (.natLt (Nat.mod_lt _ (by decide)))
-                      exact ihw _ hltK' true fsh (ρ.insert y val) J k' v (Nat.le_refl _)
+                      have hρ1C := IxCC.Fir.Proof.Shape.envOk_insert hρ
+                        (IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ hrhsW hSub264)
+                      have hρ2C := IxCC.Fir.Proof.Shape.envOk_insert hρ1C
+                        (IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1C hrhsU hAddEval)
+                      have hValOk := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ2C hrhsY hThirdEval
+                      exact ihw _ hltK' true fsh fsc (ρ.insert y val) J k' v (Nat.le_refl _) hR
                         (IxCC.Fir.Proof.Shape.envOk_insert hρ hValOk) hJ hk'Ok
           -- Helper for the `foldWord64SubStep? = none` branch (steps `u` then `y` then `k'`)
           have hSubNoneCase : ∀ (u y u' m : Nat) (c1 c2 : Arg) (k' : Code),
               k'.size + Fir.jweight J < w →
-              IxCC.Fir.Shape.CodeOk P cert fsh
+              IxCC.Fir.Shape.CodeOk P cert fsc
                 (.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat m)]) k')) →
               (Fir.eval P k ρ J
                 (.bind u (.prim .natAdd [c1, c2]) (.bind y (.prim .natMod [.var u', .lit (.nat m)]) k')) = .ok v ↔
@@ -4222,18 +4863,19 @@ private theorem eval_foldWord64_aux (P : Program) (cert : ShapeCert)
                   · intro h1
                     obtain ⟨vy, hy, hcont⟩ := IxCC.Fir.Proof.Shape.bind_ok h1
                     have hvy := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hy
-                    rw [(evalRhs_foldWord64Rhs_iff hρ1).mpr hy]
+                    rw [(evalRhs_foldWord64Rhs_iff (hR.envOk hρ1)).mpr hy]
                     simp only [IxCC.Sem.Result.bind_ok]
-                    exact (ihw _ hltK' true fsh ((ρ.insert u vu).insert y vy) J k' v (Nat.le_refl _)
+                    exact (ihw _ hltK' true fsh fsc ((ρ.insert u vu).insert y vy) J k' v (Nat.le_refl _) hR
                       (IxCC.Fir.Proof.Shape.envOk_insert hρ1 hvy) hJ hk'Ok).mp hcont
                   · intro h2
                     obtain ⟨vy, hy', hcont'⟩ := IxCC.Fir.Proof.Shape.bind_ok h2
-                    have hy := (evalRhs_foldWord64Rhs_iff hρ1).mp hy'
+                    have hy := (evalRhs_foldWord64Rhs_iff (hR.envOk hρ1)).mp hy'
                     have hvy := IxCC.Fir.Proof.Shape.rhsSound hchk.wf hρ1 hrhsY hy
                     rw [hy]
                     simp only [IxCC.Sem.Result.bind_ok]
-                    exact (ihw _ hltK' true fsh ((ρ.insert u vu).insert y vy) J k' v (Nat.le_refl _)
+                    exact (ihw _ hltK' true fsh fsc ((ρ.insert u vu).insert y vy) J k' v (Nat.le_refl _) hR
                       (IxCC.Fir.Proof.Shape.envOk_insert hρ1 hvy) hJ hk'Ok).mpr hcont'
+              | caseNatBound hfact => simp [IxCC.Fir.Shape.natBoundOfPrim] at hfact
           -- Dispatch by splitting `foldWord64Code` directly on `.bind y0 r0 k0`
           have hFoldDef : tr fsh true (.bind y0 r0 k0) = foldWord64Code fsh (.bind y0 r0 k0) := rfl
           rw [hFoldDef]
@@ -4316,7 +4958,7 @@ theorem evalCall_foldWord64_fwd {P : Program} {cert : ShapeCert}
         simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
           ↓reduceIte, IxCC.Sem.later]
         exact (eval_foldWord64_aux P cert hchk k0 (fd.body.size + Fir.jweight []) true
-          (cert.fn f) _ [] fd.body v (Nat.le_refl _) hEnv .nil hfb).mp heval
+          (cert.fn f) (cert.fn f) _ [] fd.body v (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb).mp heval
       · have hfd' : P'.fun? f = some fd := by
           change (foldWord64 P cert).funs.get? f = _
           rw [show (foldWord64 P cert).funs.get? f = _ from hFun', ite_eq_right hlt, hfd]
@@ -4325,7 +4967,7 @@ theorem evalCall_foldWord64_fwd {P : Program} {cert : ShapeCert}
         simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
           ↓reduceIte, IxCC.Sem.later]
         exact (eval_foldWord64_aux P cert hchk k0 (fd.body.size + Fir.jweight []) false
-          (cert.fn f) _ [] fd.body v (Nat.le_refl _) hEnv .nil hfb).mp heval
+          (cert.fn f) (cert.fn f) _ [] fd.body v (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb).mp heval
   · rw [ite_eq_right hlen] at heval; cases heval
 
 /-- **Whole-program backward `evalCall` simulation for `foldWord64`** (exact same clock `k`,
@@ -4364,7 +5006,7 @@ theorem evalCall_foldWord64_bwd {P : Program} {cert : ShapeCert}
           simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
             ↓reduceIte, IxCC.Sem.later]
           exact (eval_foldWord64_aux P cert hchk k0 (fd.body.size + Fir.jweight []) true
-            (cert.fn f) _ [] fd.body v (Nat.le_refl _) hEnv .nil hfb).mpr heval
+            (cert.fn f) (cert.fn f) _ [] fd.body v (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb).mpr heval
       · rw [ite_eq_right hlen] at heval; cases heval
   · rw [ite_eq_right hlt] at hfd'
     obtain ⟨hfp, hfb⟩ := hchk.funs f fd' hfd'
@@ -4381,7 +5023,7 @@ theorem evalCall_foldWord64_bwd {P : Program} {cert : ShapeCert}
         simp only [IxCC.Sem.Result.ofOption, IxCC.Sem.Result.bind_ok, Fir.callFun, hlen,
           ↓reduceIte, IxCC.Sem.later]
         exact (eval_foldWord64_aux P cert hchk k0 (fd'.body.size + Fir.jweight []) false
-          (cert.fn f) _ [] fd'.body v (Nat.le_refl _) hEnv .nil hfb).mpr heval
+          (cert.fn f) (cert.fn f) _ [] fd'.body v (Nat.le_refl _) (ShapesRefine.refl _) hEnv .nil hfb).mpr heval
     · rw [ite_eq_right hlen] at heval; cases heval
 
 private theorem bindVars_scope_eq (cx : IxCC.Fir.Check.Ctx) :

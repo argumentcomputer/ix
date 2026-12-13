@@ -341,7 +341,7 @@ theorem obsOf_con_nil_eq_ctor {I : Lam.Erase.Input} {c cid : Src.CId}
   cases hu : I.unbox? D (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) with
   | some j =>
     rw [hu] at hobs
-    cases j <;> simp [Lam.Erase.eraseNth] at hobs
+    cases j <;> simp [Lam.Erase.eraseNth_eq_nil] at hobs
   | none =>
     rw [hu] at hobs
     dsimp only at hobs
@@ -349,7 +349,7 @@ theorem obsOf_con_nil_eq_ctor {I : Lam.Erase.Input} {c cid : Src.CId}
     -- value with no field to `none`.
     split at hobs
     · simp at hobs
-    · simp only [Lam.Erase.eraseKept, Option.map_some, Option.bind_some,
+    · simp only [Lam.Erase.eraseKept_eq_nil, Option.map_some, Option.bind_some,
         Lam.Erase.Input.ctorKey, Lam.Erase.Proof.obsV, Lam.Erase.Proof.obsList,
         Option.some.injEq, Sem.Obs.ctor.injEq] at hobs
       exact hobs.1
@@ -1720,7 +1720,8 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
       hG.natBasis hC hNC hU)
     (Grounding.caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith
       hC hNC hPU)
-    (Grounding.wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words))
+    (Grounding.wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words)
+    (Grounding.strFacts_of_noE9B (Grounding.noE9_of_sansK (Grounding.sansK_of_checkWP hwp))))
   obtain ⟨X, hX⟩ := groundCheckExt_app_denotes hg hroot M φ ρ
   have hX' : Ix.Kernel.Denotes M'.cval env' φ ρ
       (Ix.Kernel.Expr.mkAppN (.const (κ root') [])
@@ -1894,24 +1895,22 @@ private theorem valOk_irr_inv {p : Src.Program} {sig : SrcShape.Sig} {v : Src.Va
     | nil => exact absurd rfl hrest
     | cons _ _ => simp [Shape.arrows] at hσ
 
+/-- Canonical forms at a data entry: a constructor of the entry, or a string literal whose
+constructor form (E9) is one, which has no parameter and two fields. -/
 private theorem valOk_data_inv_full {p : Src.Program} {sig : SrcShape.Sig} {d : Nat} {v : Src.Value}
     (h : SrcShape.ValOk p sig v (.data d)) :
     ∃ (c : Src.CId) (ls : Src.Levels) (ps : List Src.Slot) (fs : List Src.Value)
       (D : SrcShape.DataDecl) (j : Nat) (fl : List Shape.Shape),
-      v = .con c ls ps fs ∧ sig.datas d = some D ∧
+      (v = .con c ls ps fs ∨ (∃ t, v = .str t) ∧ ps = [] ∧ fs.length = 2) ∧
+      sig.datas d = some D ∧
       D.ctors[j]? = some (c, fl) ∧ ps.length = D.params.length ∧ ls = D.ls ∧
       SrcShape.ValsOk p sig fs fl := by
-  cases h with
-  | data hD hc hps hfs hls => exact ⟨_, _, _, _, _, _, _, rfl, hD, hc, hps, hls, hfs⟩
-  | pap _ _ _ _ _ rest _ _ _ _ _ hrest hσ =>
-    cases rest with
-    | nil => exact absurd rfl hrest
-    | cons _ _ => simp [Shape.arrows] at hσ
-
-/-- `obsV` observes no native array value. -/
-private theorem obsV_map_arr (o : Option (List Lam.Val)) :
-    (Option.map (Lam.Val.con Key.CtorKey.arr) o).bind Lam.Erase.Proof.obsV = none := by
-  cases o <;> simp [Lam.Erase.Proof.obsV]
+  obtain ⟨c, ls, ps, fs, D, j, fl, hv, hD, hc, hps, hls, hfs⟩ := h.data_inv_all
+  refine ⟨c, ls, ps, fs, D, j, fl, ?_, hD, hc, hps, hls, hfs⟩
+  rcases SrcShape.ctorForm_eq_con hv with hv | ⟨t, rfl, ht⟩
+  · exact .inl hv
+  · obtain ⟨-, -, hps0, hfs2⟩ := SrcShape.strExpand?_form ht
+    exact .inr ⟨⟨t, rfl⟩, hps0, hfs2⟩
 
 private theorem obsOf_con_one_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls : Src.Levels}
     {ps : List Src.Slot} {v1 : Src.Value} {m : Nat}
@@ -1935,14 +1934,16 @@ private theorem obsOf_con_one_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls : S
         rw [hu] at hobs
         dsimp only at hobs
         split at hobs
-        · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV` never
-          -- observes as a number.
+        · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV`
+          -- observes as an array, never as a number.
           revert hobs
           split
           · split
             · cases Lam.Erase.eraseNth I 0 [v1] with
               | none => simp
-              | some l => simp only [Option.bind_some]; rw [obsV_map_arr]; simp
+              | some l =>
+                intro h
+                simp [Option.bind_eq_some_iff, Option.map_eq_some_iff, Lam.Erase.Proof.obsV] at h
             · simp
           · simp
         · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hobs
@@ -1954,7 +1955,7 @@ private theorem obsOf_con_one_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls : S
         dsimp only at hobs
         cases j with
         | zero => exact hobs
-        | succ _ => simp [Lam.Erase.eraseNth] at hobs
+        | succ _ => simp [Lam.Erase.eraseNth_eq_nil, Lam.Erase.eraseNth_eq_succ] at hobs
     | _ => simp at hobs
 
 private theorem obsOf_con_lit_irr_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls : Src.Levels}
@@ -1971,7 +1972,7 @@ private theorem obsOf_con_lit_irr_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls
     | quot kind _ _ =>
       cases kind with
       | ctor =>
-        simp only [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Option.bind_some,
+        simp only [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseVal_eq_lit, Option.bind_some,
           Lam.Erase.Proof.obsV, Option.some.injEq, Sem.Obs.nat.injEq] at hobs
         exact hobs
       | _ => simp at hobs
@@ -1993,15 +1994,15 @@ private theorem obsOf_con_lit_irr_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls
         dsimp only at hobs
         cases j with
         | zero =>
-          simp only [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Option.bind_some,
+          simp only [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseVal_eq_lit, Option.bind_some,
             Lam.Erase.Proof.obsV, Option.some.injEq, Sem.Obs.nat.injEq] at hobs
           exact hobs
         | succ j' =>
           cases j' with
           | zero =>
-            simp [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hobs
+            simp [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseNth_eq_succ, Lam.Erase.eraseVal_eq_irr, Lam.Erase.Proof.obsV] at hobs
           | succ _ =>
-            simp [Lam.Erase.eraseNth] at hobs
+            simp [Lam.Erase.eraseNth_eq_nil, Lam.Erase.eraseNth_eq_succ] at hobs
     | _ => simp at hobs
 
 /-- **Canonical word extraction**: from `SrcShape.certOk`, `ValOk (.word w)`, and
@@ -2025,7 +2026,7 @@ private theorem asWord?_eq_of_valOk_obs {src : Src.Program} {checked : Src.Relev
     simp only [hlu, Option.map_some, Option.some.injEq] at hsw'
     subst hsw'
     have hwe : SrcShape.wordEntryOk src cert (w, d', dB, dF) = true :=
-      List.all_eq_true.mp hcert'.2 _ (SrcShape.mem_of_lookup _ _ _ hlu)
+      List.all_eq_true.mp hcert'.1.2 _ (SrcShape.mem_of_lookup _ _ _ hlu)
     unfold SrcShape.wordEntryOk at hwe
     cases hc : src.wordCtor? w with
     | none => simp [hc] at hwe
@@ -2047,11 +2048,15 @@ private theorem asWord?_eq_of_valOk_obs {src : Src.Program} {checked : Src.Relev
     | some DF =>
     simp only [hc, hb, hf, hD, hDB, hDF, Bool.and_eq_true, decide_eq_true_eq] at hwe
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨hct, hp⟩, -⟩, hbt⟩, hpb⟩, -⟩, hft⟩, hpf⟩, -⟩ := hwe
-    obtain ⟨ls1, ps1, fs1, rfl, hps1, hfs1⟩ := SrcShape.valOk_single hD hct hvd
+    obtain ⟨ls1, ps1, fs1, hcf1, hps1, hfs1⟩ := SrcShape.valOk_single hD hct hvd
     obtain ⟨u, rfl, hu⟩ := hfs1.one_inv
-    obtain ⟨ls2, ps2, fs2, rfl, hps2, hfs2⟩ := SrcShape.valOk_single hDB hbt hu
+    obtain rfl := SrcShape.con_of_ctorForm hcf1 (by simp)
+    obtain ⟨ls2, ps2, fs2, hcf2, hps2, hfs2⟩ := SrcShape.valOk_single hDB hbt hu
     obtain ⟨x, rfl, hx⟩ := hfs2.one_inv
-    obtain ⟨ls3, ps3, fs3, rfl, hps3, hfs3⟩ := SrcShape.valOk_single hDF hft hx
+    obtain rfl := SrcShape.con_of_ctorForm hcf2 (by simp)
+    obtain ⟨ls3, ps3, fs3, hcf3, hps3, hfs3⟩ := SrcShape.valOk_single hDF hft hx
+    obtain rfl := SrcShape.con_of_ctorForm hcf3 fun h => by
+      rw [h.1, hpf] at hps3; simp at hps3
     obtain ⟨a, pf, rfl, ha, hpfOk⟩ := hfs3.two_inv
     obtain ⟨n', rfl, hn'⟩ := ha.natLt_inv
     obtain ⟨t, ρ, lsI, rfl⟩ := valOk_irr_inv hpfOk
@@ -2120,7 +2125,7 @@ private theorem eraseKept_two_obs {I : Lam.Erase.Input} {c cid : Src.CId} {q : S
     (h : ((Lam.Erase.eraseKept I c q 0 [v1, v2]).map (.con (I.ctorKey c))).bind
       Lam.Erase.Proof.obsV = some (.ctor cid [o1, o2])) :
     I.alias c = cid ∧ Correct.obsOf I v1 = some o1 ∧ Correct.obsOf I v2 = some o2 := by
-  unfold Lam.Erase.eraseKept at h
+  rw [Lam.Erase.eraseKept_eq_cons] at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨w, ⟨vs, hkept, rfl⟩, hobsV⟩ := h
   simp only [Lam.Erase.Proof.obsV, Option.map_eq_some_iff,
@@ -2128,7 +2133,7 @@ private theorem eraseKept_two_obs {I : Lam.Erase.Input} {c cid : Src.CId} {q : S
   obtain ⟨os, hos, hc⟩ := hobsV
   obtain ⟨hcid, hosEq⟩ := hc
   subst hosEq
-  dsimp only [Lam.Erase.eraseKept, pure, Option.pure_def, bind, Option.bind_some] at hkept
+  dsimp only [Lam.Erase.eraseKept_eq_nil, Lam.Erase.eraseKept_eq_cons, pure, Option.pure_def, bind, Option.bind_some] at hkept
   split at hkept
   · cases he2 : Lam.Erase.eraseVal I v2 with
     | none => simp [he2] at hkept
@@ -2166,14 +2171,14 @@ private theorem eraseKept_one_obs {I : Lam.Erase.Input} {c cid : Src.CId} {q : S
     (h : ((Lam.Erase.eraseKept I c q 0 [v1]).map (.con (I.ctorKey c))).bind
       Lam.Erase.Proof.obsV = some (.ctor cid [o1])) :
     I.alias c = cid ∧ Correct.obsOf I v1 = some o1 := by
-  unfold Lam.Erase.eraseKept at h
+  rw [Lam.Erase.eraseKept_eq_cons] at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨w, ⟨vs, hkept, rfl⟩, hobsV⟩ := h
   simp only [Lam.Erase.Proof.obsV, Option.map_eq_some_iff,
     Sem.Obs.ctor.injEq, Lam.Erase.Input.ctorKey] at hobsV
   obtain ⟨os, hos, hcid, hosEq⟩ := hobsV
   subst hosEq
-  dsimp only [Lam.Erase.eraseKept, pure, Option.pure_def, bind, Option.bind_some] at hkept
+  dsimp only [Lam.Erase.eraseKept_eq_nil, Lam.Erase.eraseKept_eq_cons, pure, Option.pure_def, bind, Option.bind_some] at hkept
   split at hkept
   · cases he1 : Lam.Erase.eraseVal I v1 with
     | none => simp [he1] at hkept
@@ -2201,7 +2206,7 @@ private theorem obsOf_con_lits2_eq {I : Lam.Erase.Input} {c cid : Src.CId} {ls :
     cases d with
     | quot kind _ _ =>
       cases kind with
-      | ctor => simp [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hobs
+      | ctor => simp [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hobs
       | _ => simp at hobs
     | ctor _ _ ind _ _ _ _ =>
       dsimp only at hobs
@@ -2210,11 +2215,11 @@ private theorem obsOf_con_lits2_eq {I : Lam.Erase.Input} {c cid : Src.CId} {ls :
         rw [hu] at hobs
         dsimp only at hobs
         cases j with
-        | zero => simp [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hobs
+        | zero => simp [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hobs
         | succ j' =>
           cases j' with
-          | zero => simp [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hobs
-          | succ _ => simp [Lam.Erase.eraseNth] at hobs
+          | zero => simp [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseNth_eq_succ, Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hobs
+          | succ _ => simp [Lam.Erase.eraseNth_eq_nil, Lam.Erase.eraseNth_eq_succ] at hobs
       | none =>
         rw [hu] at hobs
         dsimp only at hobs
@@ -2222,7 +2227,7 @@ private theorem obsOf_con_lits2_eq {I : Lam.Erase.Input} {c cid : Src.CId} {ls :
         split at hobs
         · simp at hobs
         obtain ⟨-, h1, h2⟩ := eraseKept_two_obs hobs
-        simp only [Correct.obsOf, Lam.Erase.eraseVal, Option.bind_some, Lam.Erase.Proof.obsV,
+        simp only [Correct.obsOf, Lam.Erase.eraseVal_eq_lit, Option.bind_some, Lam.Erase.Proof.obsV,
           Option.some.injEq, Sem.Obs.nat.injEq] at h1 h2
         exact ⟨h1, h2⟩
     | _ => simp at hobs
@@ -2240,7 +2245,7 @@ private theorem obsOf_con_lit1_ctor_eq {I : Lam.Erase.Input} {c cid : Src.CId} {
     cases d with
     | quot kind _ _ =>
       cases kind with
-      | ctor => simp [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hobs
+      | ctor => simp [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hobs
       | _ => simp at hobs
     | ctor _ _ ind _ _ _ _ =>
       dsimp only at hobs
@@ -2249,25 +2254,27 @@ private theorem obsOf_con_lit1_ctor_eq {I : Lam.Erase.Input} {c cid : Src.CId} {
         rw [hu] at hobs
         dsimp only at hobs
         cases j with
-        | zero => simp [Lam.Erase.eraseNth, Lam.Erase.eraseVal, Lam.Erase.Proof.obsV] at hobs
-        | succ _ => simp [Lam.Erase.eraseNth] at hobs
+        | zero => simp [Lam.Erase.eraseNth_eq_zero, Lam.Erase.eraseVal_eq_lit, Lam.Erase.Proof.obsV] at hobs
+        | succ _ => simp [Lam.Erase.eraseNth_eq_nil, Lam.Erase.eraseNth_eq_succ] at hobs
       | none =>
         rw [hu] at hobs
         dsimp only at hobs
         split at hobs
-        · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV` never
-          -- observes as a constructor.
+        · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV`
+          -- observes as an array, never as a constructor.
           revert hobs
           split
           · split
             · cases Lam.Erase.eraseNth I 0 [.lit n] with
               | none => simp
-              | some l => simp only [Option.bind_some]; rw [obsV_map_arr]; simp
+              | some l =>
+                intro h
+                simp [Option.bind_eq_some_iff, Option.map_eq_some_iff, Lam.Erase.Proof.obsV] at h
             · simp
           · simp
-        simp only [Lam.Erase.eraseKept, pure, bind, Option.bind_some] at hobs
+        simp only [Lam.Erase.eraseKept_eq_nil, Lam.Erase.eraseKept_eq_cons, pure, bind, Option.bind_some] at hobs
         split at hobs
-        · simp only [Lam.Erase.eraseVal, Option.bind_some, Option.map_some, Lam.Erase.Proof.obsV,
+        · simp only [Lam.Erase.eraseVal_eq_lit, Option.bind_some, Option.map_some, Lam.Erase.Proof.obsV,
             Lam.Erase.Proof.obsList, Option.some.injEq, Sem.Obs.ctor.injEq,
             Lam.Erase.Input.ctorKey] at hobs
           exact ⟨hobs.1, .inr hobs.2.symm⟩
@@ -2290,7 +2297,7 @@ private theorem obsOf_con_nil_ctor_eq {I : Lam.Erase.Input} {c cid : Src.CId} {l
     cases d with
     | quot kind _ _ =>
       cases kind with
-      | ctor => simp [Lam.Erase.eraseNth] at hobs
+      | ctor => simp [Lam.Erase.eraseNth_eq_nil] at hobs
       | _ => simp at hobs
     | ctor _ _ ind _ _ _ _ =>
       dsimp only at hobs
@@ -2298,14 +2305,14 @@ private theorem obsOf_con_nil_ctor_eq {I : Lam.Erase.Input} {c cid : Src.CId} {l
       | some j =>
         rw [hu] at hobs
         dsimp only at hobs
-        cases j <;> simp [Lam.Erase.eraseNth] at hobs
+        cases j <;> simp [Lam.Erase.eraseNth_eq_nil] at hobs
       | none =>
         rw [hu] at hobs
         dsimp only at hobs
         -- The native-array branch erases a value with no field to `none`.
         split at hobs
         · simp at hobs
-        simp only [Lam.Erase.eraseKept, Option.map_some, Option.bind_some, Lam.Erase.Proof.obsV,
+        simp only [Lam.Erase.eraseKept_eq_nil, Option.map_some, Option.bind_some, Lam.Erase.Proof.obsV,
           Lam.Erase.Proof.obsList, Option.some.injEq, Sem.Obs.ctor.injEq,
           Lam.Erase.Input.ctorKey] at hobs
         exact ⟨hobs.1, hobs.2.symm⟩
@@ -2332,11 +2339,14 @@ private theorem byteList_asList?_of_valOk_obs {src : Src.Program}
         src.asList? v = some vs ∧
         List.Forall₂ (fun vh b => src.asWord? .w8 vh = some b.toNat) vs bs
   | [], v, hv, hobs => by
-    obtain ⟨c, ls, ps, fs, D', j, fl, rfl, hD', hct, hps, hls', hfs⟩ := valOk_data_inv_full hv
+    obtain ⟨c, ls, ps, fs, D', j, fl, hvc, hD', hct, hps, hls', hfs⟩ := valOk_data_inv_full hv
     change cert.datas[dList]? = some D' at hD'
     rw [hD, Option.some.injEq] at hD'; subst hD'
     rw [hls] at hls'; subst hls'
     rw [hpl] at hps
+    rcases hvc with rfl | ⟨-, rfl, -⟩
+    swap
+    · simp at hps
     cases ps with
     | nil => simp at hps
     | cons pα restP =>
@@ -2366,11 +2376,14 @@ private theorem byteList_asList?_of_valOk_obs {src : Src.Program}
             exact absurd hEq hneAlias
           | succ _ => simp at hct
   | b :: bs, v, hv, hobs => by
-    obtain ⟨c, ls, ps, fs, D', j, fl, rfl, hD', hct, hps, hls', hfs⟩ := valOk_data_inv_full hv
+    obtain ⟨c, ls, ps, fs, D', j, fl, hvc, hD', hct, hps, hls', hfs⟩ := valOk_data_inv_full hv
     change cert.datas[dList]? = some D' at hD'
     rw [hD, Option.some.injEq] at hD'; subst hD'
     rw [hls] at hls'; subst hls'
     rw [hpl] at hps
+    rcases hvc with rfl | ⟨-, rfl, -⟩
+    swap
+    · simp at hps
     cases ps with
     | nil => simp at hps
     | cons pα restP =>
@@ -2715,12 +2728,15 @@ theorem grounded_typed_accepted_natTuple {env : Ixon.V3.Env} {limits : Ix.Kernel
       rcases hst with ht | ⟨v', hv', hok⟩
       · rw [hsrc] at ht; cases ht
       · rw [hsrc] at hv'; cases hv'; exact hok
-    obtain ⟨c', ls', ps', fs', D', j', fl', rfl, hD', hct', hps', hls', hfs'⟩ :=
+    obtain ⟨c', ls', ps', fs', D', j', fl', hvc, hD', hct', hps', hls', hfs'⟩ :=
       valOk_data_inv_full hvalOk
     change shapes.datas[dPair]? = some D' at hD'
     rw [hD, Option.some.injEq] at hD'; subst hD'
     rw [hls] at hls'; subst hls'
     rw [hpl] at hps'
+    rcases hvc with rfl | ⟨-, rfl, -⟩
+    swap
+    · simp at hps'
     rw [hctors] at hct'
     obtain ⟨-, heq⟩ := SrcShape.getElem?_singleton_some hct'
     injection heq with hcEq hflEq; subst hcEq; subst hflEq
@@ -2883,12 +2899,15 @@ theorem grounded_typed_accepted_optionNat {env : Ixon.V3.Env} {limits : Ix.Kerne
       rcases hst with ht | ⟨v', hv', hok⟩
       · rw [hsrc] at ht; cases ht
       · rw [hsrc] at hv'; cases hv'; exact hok
-    obtain ⟨c', ls', ps', fs', D', j', fl', rfl, hD', hct', hps', hls', hfs'⟩ :=
+    obtain ⟨c', ls', ps', fs', D', j', fl', hvc, hD', hct', hps', hls', hfs'⟩ :=
       valOk_data_inv_full hvalOk
     change shapes.datas[dOptShape]? = some D' at hD'
     rw [hD, Option.some.injEq] at hD'; subst hD'
     rw [hls] at hls'; subst hls'
     rw [hpl] at hps'
+    rcases hvc with rfl | ⟨-, rfl, -⟩
+    swap
+    · simp at hps'
     cases ps' with
     | nil => simp at hps'
     | cons pα restP =>
@@ -3284,12 +3303,19 @@ theorem grounded_typed_accepted_byteArray {env : Ixon.V3.Env} {limits : Ix.Kerne
       · rw [hsrc] at ht; cases ht
       · rw [hsrc] at hv'; cases hv'; exact hok
     -- Unpack `ByteArray.mk (Array.mk vListSrc)` from `ValOk` + `obsByteArray`
-    obtain ⟨cBA, lsBA, psBA, fsBA, D1, j1, fl1, rfl, hD1, hct1, hps1, hls1, hfs1⟩ :=
+    obtain ⟨cBA, lsBA, psBA, fsBA, D1, j1, fl1, hvc, hD1, hct1, hps1, hls1, hfs1⟩ :=
       valOk_data_inv_full hvalOk
     change shapes.datas[dBAShape]? = some D1 at hD1
     rw [hDBA, Option.some.injEq] at hD1; subst hD1
     rw [hlsBA] at hls1; subst hls1
     rw [hplBA] at hps1
+    rcases hvc with rfl | ⟨-, -, hlen⟩
+    swap
+    · rw [hctBA] at hct1
+      obtain ⟨-, heq1⟩ := SrcShape.getElem?_singleton_some hct1
+      injection heq1 with _ hfl1; subst hfl1
+      obtain ⟨_, rfl, _⟩ := hfs1.one_inv
+      simp at hlen
     cases psBA with
     | cons _ _ => simp at hps1
     | nil =>
@@ -3297,12 +3323,15 @@ theorem grounded_typed_accepted_byteArray {env : Ixon.V3.Env} {limits : Ix.Kerne
       obtain ⟨-, heq1⟩ := SrcShape.getElem?_singleton_some hct1
       injection heq1 with hc1 hfl1; subst hc1; subst hfl1
       obtain ⟨vArr, rfl, hvArr⟩ := hfs1.one_inv
-      obtain ⟨cArr, lsArr, psArr, fsArr, D2, j2, fl2, rfl, hD2, hct2, hps2, hls2, hfs2⟩ :=
+      obtain ⟨cArr, lsArr, psArr, fsArr, D2, j2, fl2, hvc, hD2, hct2, hps2, hls2, hfs2⟩ :=
         valOk_data_inv_full hvArr
       change shapes.datas[dArrShape]? = some D2 at hD2
       rw [hDArr, Option.some.injEq] at hD2; subst hD2
       rw [hlsArr] at hls2; subst hls2
       rw [hplArr] at hps2
+      rcases hvc with rfl | ⟨-, rfl, -⟩
+      swap
+      · simp at hps2
       cases psArr with
       | nil => simp at hps2
       | cons pArr restArr =>
@@ -3961,7 +3990,10 @@ theorem allDefault_modeSafe_of_reads {lim : IxCK.Resource.OracleLimits}
 
 /-- **Semantic soundness of `Src.KernelFront.resourceModeCheck` (`S1-10`)**:
 connects `KernelFront.Proof.resourceModeCheck_spec` directly to `IxCK.Resource.Proof.checkSound`,
-`IxCK.Resource.Proof.readsRespectErasure`, and `allDefault_modeSafe_of_reads`. -/
+`IxCK.Resource.Proof.readsRespectErasure`, and `allDefault_modeSafe_of_reads`. On the slow path the
+checked subject has the run table bound: `runTableOf s acc.eqns`, the targets of the closure's
+equations whose source record is not all-default, which the reader takes as roots beside the
+seeds. -/
 theorem resourceModeCheck_sound {acc : Src.KernelFront.Accepted}
     (h : Src.KernelFront.resourceModeCheck acc = .ok ()) :
     let s := Src.KernelFront.resourceSubject acc
@@ -3971,14 +4003,18 @@ theorem resourceModeCheck_sound {acc : Src.KernelFront.Accepted}
         ∀ lim P, IxCK.Resource.rolesDisjointOk s = true → IxCK.Resource.Reads lim acc.env s P →
           IxCK.Resource.ModeSafe lim acc.env s) ∨
       ∃ seeds, Src.KernelFront.modeCheckSeeds s = .ok seeds ∧
-        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env { s with seeds }) := by
+        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env
+          { s with seeds, runTable := Src.KernelFront.runTableOf s acc.eqns }) := by
   obtain ⟨hwf, hbranch⟩ := Src.KernelFront.resourceModeCheck_spec h
   refine ⟨hwf, fun lim P hr => IxCK.Resource.Proof.readsRespectErasure lim acc.env _ P hr, ?_⟩
   rcases hbranch with hall | ⟨seeds, n, fp, hseeds, hchk⟩
   · exact .inl ⟨hall, fun lim P hrdj hr => allDefault_modeSafe_of_reads hall hrdj hr⟩
   · exact .inr ⟨seeds, hseeds, IxCK.Resource.Proof.checkSound (fun _ _ => True)
       Src.KernelFront.modeCheckLimits acc.env
-      { Src.KernelFront.resourceSubject acc with seeds } n fp trivial hchk⟩
+      { Src.KernelFront.resourceSubject acc with
+        seeds := seeds
+        runTable := Src.KernelFront.runTableOf (Src.KernelFront.resourceSubject acc) acc.eqns }
+      n fp trivial hchk⟩
 
 /-- **End-to-end `Driver.frontCertified` resource-mode semantic bridge (`S1-10`)**:
 connects `Driver.frontCertified`'s `defaultModeCheck` (`resourceModeCheck_spec`) directly to
@@ -3995,13 +4031,17 @@ theorem driver_frontCertified_resourceMode_sound {bytes : ByteArray} {equations 
         ∀ lim P, IxCK.Resource.rolesDisjointOk s = true → IxCK.Resource.Reads lim acc.env s P →
           IxCK.Resource.ModeSafe lim acc.env s) ∨
       ∃ seeds, Src.KernelFront.modeCheckSeeds s = .ok seeds ∧
-        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env { s with seeds }) :=
+        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env
+          { s with seeds, runTable := Src.KernelFront.runTableOf s acc.eqns }) :=
   resourceModeCheck_sound (Driver.frontCertified_spec hfr).2.2.1
 
 /-- **Unified disjunction-free `ModeSafe` corollary for `Driver.frontCertified` (`S1-10`)**:
 collapses both the `allDefault` fast path and the `IxCK.Resource.check` slow path into a single
 `IxCK.Resource.ModeSafe` conclusion whenever the closure reads at `modeCheckLimits.oracle` with
-`rolesDisjointOk`. -/
+`rolesDisjointOk`. The subject is the one the gate decided: on the fast path the
+resource subject itself (no run table), on the slow path its checked seeds with the run table
+bound to `runTableOf s acc.eqns`, the targets of the closure's equations whose source record is
+not all-default, which the reader takes as roots beside the seeds. -/
 theorem driver_frontCertified_resourceMode_modeSafe_of_reads {bytes : ByteArray}
     {equations : Lean.Json} {roots : List String} {noInlineAddrs : List Ixon.Address}
     {limits : Ix.Kernel.Admission.Limits} {opts : Driver.FrontOptions} {fr : Driver.Front}
@@ -4009,16 +4049,22 @@ theorem driver_frontCertified_resourceMode_modeSafe_of_reads {bytes : ByteArray}
     (hrdj : IxCK.Resource.rolesDisjointOk (Src.KernelFront.resourceSubject fr.input.kernel.acc) = true)
     (hreads : ∃ P, IxCK.Resource.Reads Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
       (Src.KernelFront.resourceSubject fr.input.kernel.acc) P) :
-    ∃ seeds, (seeds = (Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds ∨
-        Src.KernelFront.modeCheckSeeds (Src.KernelFront.resourceSubject fr.input.kernel.acc) = .ok seeds) ∧
+    ∃ seeds rt,
+      ((seeds = (Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds ∧
+          rt = (Src.KernelFront.resourceSubject fr.input.kernel.acc).runTable) ∨
+        (Src.KernelFront.modeCheckSeeds (Src.KernelFront.resourceSubject fr.input.kernel.acc) =
+            .ok seeds ∧
+          rt = Src.KernelFront.runTableOf (Src.KernelFront.resourceSubject fr.input.kernel.acc)
+            fr.input.kernel.acc.eqns)) ∧
       IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
-        { Src.KernelFront.resourceSubject fr.input.kernel.acc with seeds } := by
+        { Src.KernelFront.resourceSubject fr.input.kernel.acc with seeds, runTable := rt } := by
   obtain ⟨-, -, hdisj⟩ := driver_frontCertified_resourceMode_sound hfr
   rcases hdisj with ⟨_, hfast⟩ | ⟨seeds, hseeds, hsafe⟩
   · obtain ⟨P, hP⟩ := hreads
-    exact ⟨(Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds, .inl rfl,
+    exact ⟨(Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds,
+      (Src.KernelFront.resourceSubject fr.input.kernel.acc).runTable, .inl ⟨rfl, rfl⟩,
       hfast _ P hrdj hP⟩
-  · exact ⟨seeds, .inr hseeds, hsafe⟩
+  · exact ⟨seeds, _, .inr ⟨hseeds, rfl⟩, hsafe⟩
 
 end ResourceModeBridge
 

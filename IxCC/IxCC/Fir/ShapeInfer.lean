@@ -70,6 +70,8 @@ structure Config where
   rounds : Nat := 96
   /-- From this round on, a bound that changes is widened to `nat`. -/
   widenAfter : Nat := 6
+  /-- Narrow a variable's shape in the arm of a `Nat` comparison against a literal. -/
+  narrow : Bool := true
 
 /-! ## Shapes: join and rendering -/
 
@@ -167,6 +169,7 @@ structure Tables where
   (e.g., `Option`, single-payload sum types), dynamically specialized by payload `FieldTag`
   with a polymorphic bottom/fallback entry at `optBase + gi` for the nullary constructors. -/
   autoOptions : List (List Key.CtorKey × Key.CtorKey × Nat) := []
+  narrow : Bool := true
   deriving Inhabited
 
 def listKindIdx : ElemKind → Nat
@@ -284,7 +287,8 @@ def tables (P : Program) (cfg : Config) : Tables :=
     listNil := listNilK
     listCons := listConsK
     autoStructs
-    autoOptions }
+    autoOptions
+    narrow := cfg.narrow }
 
 def keyIndex (k : Key.CtorKey) : List (Key.CtorKey × Nat) → Nat → Option Nat
   | [], _ => none
@@ -713,7 +717,7 @@ def goCode (cx : Cx) : Code → W → W
     let (s, w1) := rhsShape cx w (.prim op as)
     let (vm, ch) := setVarT cx.t w1.st.dynDatas cx.widen w1.vm x s
     let w2 : W := { vm, st := w1.st.touch ch }
-    if b == x && cx.P.known.boolTrue != cx.P.known.boolFalse then
+    if cx.t.narrow && b == x && cx.P.known.boolTrue != cx.P.known.boolFalse then
       match natBoundOfPrim op as with
       | some fact =>
         if fact.var != x then goOpt cx d (goAltsBound cx fact alts w2)

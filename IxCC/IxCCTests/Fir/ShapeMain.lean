@@ -158,6 +158,37 @@ def runFlowControls : IO (List String) := do
       bad := bad ++ [s!"flow control at {render ret}"]
   return bad
 
+/-! ## Branch narrowing is a producer option (`Config.narrow`)
+
+`x < 10` decides a `case` whose true arm copies `x` into `y`. By default inference narrows `x` to
+`natLt 10` in that arm, so `y` is certified at `natLt 10` (which the checker admits only by
+`CodeOk.caseNatBound`); with `narrow := false`, `y` is certified at `x`'s own shape. The checker
+accepts both certificates. -/
+
+def narrowFalse : Key.CtorKey := .src 1990
+def narrowTrue : Key.CtorKey := .src 1991
+
+def narrowFun : Fir.Fun :=
+  { key := default, params := [(0, .tobj)], vars := 3, joins := 0
+    body := .bind 1 (.prim .natBlt [.var 0, .lit (.nat 10)])
+      (.case 1
+        [.mk narrowFalse (.ret (.lit (.nat 0))),
+         .mk narrowTrue (.bind 2 (.arg (.var 0)) (.ret (.var 2)))] none) }
+
+def narrowProgram : Fir.Program :=
+  { funs := Src.NatMap.ofList [(0, narrowFun)], size := 1, exports := [0]
+    ctors := [{ key := narrowFalse, tag := 0, arity := 0 }, { key := narrowTrue, tag := 1, arity := 0 }]
+    known := { boolFalse := some narrowFalse, boolTrue := some narrowTrue } }
+
+#guard
+  let c := Fir.ShapeInfer.infer narrowProgram
+  Fir.Shape.check narrowProgram c && (c.fn 0).var 2 == .natLt 10
+
+#guard
+  let c := Fir.ShapeInfer.infer narrowProgram { narrow := false }
+  Fir.Shape.check narrowProgram c && (c.fn 0).var 2 == (c.fn 0).var 0 &&
+    (c.fn 0).var 2 != .natLt 10
+
 /-- The inductive of a source constructor. -/
 def indOf (p : Src.Program) (c : Src.CId) : Option Src.CId :=
   match p.decl? c with

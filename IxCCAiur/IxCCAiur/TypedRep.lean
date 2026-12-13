@@ -853,7 +853,8 @@ def shapeInferConfig (src : Src.Program) : Fir.ShapeInfer.Config :=
       | some (.ctor _ _ ind _ _ _ _) => some ind
       | _ => none
     rootParam := .natLt natLimit
-    rounds := 384 }
+    rounds := 384
+    narrow := false }
 
 /-- Infer and verify a polyvariant `ShapeCert` for `(src, P)` with diagnostic summary. -/
 def inferCheckedShapesWithDiag (src : Src.Program) (P : Program) : ShapeCert × Bool × String :=

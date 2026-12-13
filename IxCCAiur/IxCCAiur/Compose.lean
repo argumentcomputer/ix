@@ -1144,10 +1144,6 @@ private theorem decl?_withTable (P : Src.Program) (table : Src.Table) (c : Src.C
 private theorem isQuotCtor_withTable (P : Src.Program) (table : Src.Table) (c : Src.CId) :
     Src.Program.isQuotCtor { P with table } c = P.isQuotCtor c := rfl
 
-private theorem selectRule_withTable (P : Src.Program) (table : Src.Table)
-    (ind np : Src.CId) (major : Src.Value) :
-    Src.Program.selectRule { P with table } ind np major = P.selectRule ind np major := rfl
-
 private theorem ctorResult_withTable (P : Src.Program) (table : Src.Table)
     (c : Src.CId) (ls : Src.Levels) (ps : List Src.Slot) (fs : List Src.Value) :
     Src.ctorResult { P with table } c ls ps fs = Src.ctorResult P c ls ps fs := rfl
@@ -1188,6 +1184,19 @@ private theorem mkArray?_withTable (P : Src.Program) (table : Src.Table)
     Src.Program.mkArray? { P with table } sα xs = P.mkArray? sα xs := by
   simp only [Src.Program.mkArray?, mkList?_withTable P table sα xs]
 
+private theorem strExpand?_withTable (P : Src.Program) (table : Src.Table) (s : String) :
+    Src.Program.strExpand? { P with table } s = P.strExpand? s := by
+  have hw : ∀ w n, Src.Program.mkWord? { P with table } w n = P.mkWord? w n := fun _ _ => rfl
+  simp only [Src.Program.strExpand?, Src.Program.strBytes?, Src.Program.mkArray?, hw,
+    mkList?_withTable]
+
+private theorem selectRule_withTable (P : Src.Program) (table : Src.Table)
+    (ind np : Src.CId) (major : Src.Value) :
+    Src.Program.selectRule { P with table } ind np major = P.selectRule ind np major := by
+  cases major with
+  | str s => simp only [Src.Program.selectRule, strExpand?_withTable]; rfl
+  | _ => rfl
+
 private theorem arrayValue_withTable (P : Src.Program) (table : Src.Table)
     (op : Src.ArrayOp) (ls : Src.Levels) (sα : Src.Slot) (vs : List Src.Value) :
     Src.Program.arrayValue { P with table } op ls sα vs = P.arrayValue op ls sα vs := by
@@ -1212,7 +1221,10 @@ private theorem limbValue_withTable (P : Src.Program) (table : Src.Table)
 
 private theorem projectField_withTable (P : Src.Program) (table : Src.Table)
     (s i : Nat) (v : Src.Value) :
-    Src.Program.projectField { P with table } s i v = P.projectField s i v := rfl
+    Src.Program.projectField { P with table } s i v = P.projectField s i v := by
+  cases v with
+  | str t => simp only [Src.Program.projectField, strExpand?_withTable]; rfl
+  | _ => rfl
 
 private theorem headArity_of_resolveEq {P : Src.Program} {table : Src.Table}
     (hRes : ∀ c, table.resolveOf c = P.table.resolveOf c) (h : Src.Head) :
@@ -1677,6 +1689,9 @@ theorem tableRefines_of_tableSemExtends {P : Src.Program} {table : Src.Table}
   Recheck.tableRefines_of_run_eq
     (fun _ _ k _ h => ⟨k, src_run_of_tableSemExtends hExt h⟩)
     (hasArray_eq_of_resolveEq hInvP hInvT hExt.resolveEq)
+    (fun c _ => by
+      show table.resolveOf c = _ ↔ P.table.resolveOf c = _
+      rw [hExt.resolveEq c])
 
 private theorem resolveOfCert_inv {cfg : Src.Table.Config} {P : Src.Program} :
     ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
