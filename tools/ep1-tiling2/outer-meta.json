@@ -1,0 +1,154 @@
+{
+  "entrypoint": "FixedHop::verify_root",
+  "hop_pins": [
+    {
+      "entry_call_channel": 1,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": null,
+      "vk_digest": "dc6eafbc91f0d123c32499d9c48e79721c773810f48fc3696b9c7bacfb6fcb54"
+    },
+    {
+      "entry_call_channel": 17179869185,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": {
+        "request_template": [
+          [
+            17179869185,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            34359738369,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "shard_width": 12
+      },
+      "vk_digest": "33672e2eae3f4c3d6b7c9c179f51ee50f0c57c7eb233e333dab2896711f6db88"
+    },
+    {
+      "entry_call_channel": 17179869185,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": {
+        "request_template": [
+          [
+            17179869185,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            34359738369,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "shard_width": 12
+      },
+      "vk_digest": "9fbd4c8a7388e3325fcc1dad4e9d7d6a2aee0172a84aa38bd03db531bbbc05d9"
+    },
+    {
+      "entry_call_channel": 17179869185,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": {
+        "request_template": [
+          [
+            17179869185,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            34359738369,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "shard_width": 12
+      },
+      "vk_digest": "5e0c62a992d566d4e3f76dc7d15ccd7a092feb49f16fce385b9dc69a1d3fbdca"
+    }
+  ],
+  "request_template": [
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "shard_width": 24
+}

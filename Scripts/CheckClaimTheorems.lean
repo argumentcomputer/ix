@@ -1,8 +1,11 @@
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
 import IxVM_A_Refinement.Endpoint.ConditionalShards
 import IxVM_A_Refinement.Endpoint.EvalSound
 import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.MultiStark.OuterZkSound
+import Ix.Cert.MultiStark.OuterCompiledPinnedSound
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
 import Ix.HostAdmission.Theorems
@@ -44,6 +47,9 @@ private def theoremReference? (s : String) : Option Name := do
   if ["IxVM.Refinement.Endpoint.", "Ix.Cert.Aggr.aggregated_root_",
       "Ix.Cert.Aggr.RecursionPcdDepth.", "Ix.Cert.MultiStark.OuterCompact.outerVerify_"].any
       (base.startsWith ·) then
+    return base.toName
+  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E."].any
+      (base.startsWith ·) && short.toList.head?.any Char.isLower then
     return base.toName
   none
 

@@ -1,7 +1,32 @@
 {
-  "version": 1,
-  "hops": 0,
-  "meta_file": "",
-  "meta_blake3": "",
-  "entries": {}
+  "entries": {
+    "stark-balanced": {
+      "vk_blake3": "e3f144fc8385c47897f8e1429305451d7cd3fcc6c782285d6bec88345188e25d",
+      "vk_file": "outer-stark-balanced.vk"
+    },
+    "stark-compact": {
+      "vk_blake3": "cd379881dd74d5e9e4c7154c8d6b22d93bc77a1f011a120d59d1bba39f7365b7",
+      "vk_file": "outer-stark-compact.vk"
+    },
+    "stark-fast": {
+      "vk_blake3": "a0e0e3292bb7f7f389a613fef8b1a263e6e87dc80ea394eac7393918bcd2f681",
+      "vk_file": "outer-stark-fast.vk"
+    },
+    "stark-zk-balanced": {
+      "vk_blake3": "c799e1664b72d16814559966da57c545dbb67c72b3fa1264f706eec46cbb7c1d",
+      "vk_file": "outer-stark-zk-balanced.vk"
+    },
+    "stark-zk-compact": {
+      "vk_blake3": "d5925129eaa3902ffbbf95ce2452cd3d2a3e389f536b20dca99a53664ac64c1b",
+      "vk_file": "outer-stark-zk-compact.vk"
+    },
+    "stark-zk-fast": {
+      "vk_blake3": "231141e4e1cb317a0b0ae83d9a84972cfc1c2b8dc23c92905eb0c39db5753119",
+      "vk_file": "outer-stark-zk-fast.vk"
+    }
+  },
+  "hops": 5,
+  "meta_blake3": "ed8489c9b25859d57315977e8ebf3c205fcf4610e948b1567d86292332cedad8",
+  "meta_file": "outer-meta.json",
+  "version": 1
 }

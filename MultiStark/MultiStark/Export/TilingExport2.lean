@@ -1,6 +1,7 @@
 import Aiur.Tiling
 import Aiur.Tiling.SingleCircuit
 import Aiur.Tiling.BLS12381
+import Aiur.Tiling.EnablesFast
 import Aiur.Library.Field.BN254.Prime
 import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Library.U32.Goldilocks
@@ -566,6 +567,88 @@ def chooseCarriers (W : Nat) (pkg : Ixa.Package Fp) (wideUnits : List (IWideUnit
       out := out.push (i, C, T, C')
   throw "carrier selection did not terminate"
 
+/-- Fast activated-chip enable checker delegating active rows (`sel = 1`) to
+`Aiur.Tiling.Bridge.checkChipEnables` while verifying selector booleanity and
+`sel = 0` enable silence directly on `x.constraints`. -/
+def checkIChipFast {F : Type} [Field F] [DecidableEq F] (x : Ixa.IChip F) : Bool :=
+  let sel := x.activation
+  let ns := Bridge.norms x.constraints
+  let selBool := Bridge.boolDirectN ns (.var sel)
+  let silentOk (e : Scalar.Circuit.ArithExpr F) : Bool :=
+    Poly.Identical (Poly.ofExpr (Bridge.substVar sel 0 e)) ([] : Poly F) ||
+    let split := Poly.norm (Poly.ofExpr (.mul (.sub (.const 1) (.var sel)) e))
+    ns.any fun n => n == split
+  let dummy : Circuit.Chip F := {
+    name := x.name
+    numVars := sel
+    inputs := []
+    output := ⟨.tuple [], []⟩
+    constraints := x.constraints.map (Bridge.substVar sel 1)
+    sends := x.sends.map fun s => ⟨s.channel, [], ⟨.tuple [], []⟩, Bridge.substVar sel 1 s.enable⟩
+    memory := x.memory.map fun m => ⟨.const 0, ⟨.tuple [], []⟩, Bridge.substVar sel 1 m.enable⟩
+  }
+  selBool &&
+    x.sends.all (fun s => silentOk s.enable) &&
+    x.memory.all (fun m => silentOk m.enable) &&
+    Bridge.checkChipEnables dummy
+
+/-- Soundness of `checkIChipFast`: on any assignment satisfying `x.constraints`,
+every send and memory enable of `x` evaluates to `0` or `1`. -/
+theorem checkIChipFast_sound {F : Type} [Field F] [DecidableEq F] {x : Ixa.IChip F}
+    (ok : checkIChipFast x = true) {w : Scalar.Circuit.Var → F}
+    (sat : Scalar.Circuit.Satisfies x.constraints w) :
+    (∀ s ∈ x.sends, s.enable.denote w = 0 ∨ s.enable.denote w = 1) ∧
+      (∀ m ∈ x.memory, m.enable.denote w = 0 ∨ m.enable.denote w = 1) := by
+  unfold checkIChipFast at ok
+  simp only [Bool.and_eq_true, List.all_eq_true] at ok
+  obtain ⟨⟨⟨hsel, hsends⟩, hmems⟩, hchip⟩ := ok
+  rw [Bridge.boolDirectN_eq] at hsel
+  have hselVal : w x.activation = 0 ∨ w x.activation = 1 := by
+    simpa [Scalar.Circuit.ArithExpr.denote] using Bridge.boolDirect_sound hsel sat
+  rcases hselVal with h0 | h1
+  · have silentZero : ∀ e : Scalar.Circuit.ArithExpr F,
+        (Poly.Identical (Poly.ofExpr (Bridge.substVar x.activation 0 e)) ([] : Poly F) ||
+          (Bridge.norms x.constraints).any
+            (fun n => n == Poly.norm (Poly.ofExpr (.mul (.sub (.const 1) (.var x.activation)) e)))) = true →
+        e.denote w = 0 := by
+      intro e he
+      simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq] at he
+      rcases he with hid | ⟨n, hn, heq⟩
+      · have hden := Poly.Identical.denote w hid
+        rw [Poly.denote_ofExpr] at hden
+        have hsub : Scalar.Circuit.ArithExpr.denote w (Bridge.substVar x.activation 0 e) =
+            Scalar.Circuit.ArithExpr.denote w e := Bridge.substVar_denote x.activation 0 w h0 e
+        rw [hsub] at hden
+        simpa [Poly.denote] using hden
+      · unfold Bridge.norms at hn
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hn
+        have hid : Poly.Identical (Poly.ofExpr c)
+            (Poly.ofExpr (.mul (.sub (.const 1) (.var x.activation)) e)) := by
+          simpa [Poly.Identical] using heq
+        have hden := Poly.Identical.denote w hid
+        rw [Poly.denote_ofExpr, Poly.denote_ofExpr, sat c hc] at hden
+        simp only [Scalar.Circuit.ArithExpr.denote, h0, sub_zero, one_mul] at hden
+        exact hden.symm
+    exact ⟨fun s hs => Or.inl (silentZero s.enable (hsends s hs)),
+      fun m hm => Or.inl (silentZero m.enable (hmems m hm))⟩
+  · have hsat1 : Scalar.Circuit.Satisfies (x.constraints.map (Bridge.substVar x.activation 1)) w := by
+      intro q hq
+      obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hq
+      have hsub : Scalar.Circuit.ArithExpr.denote w (Bridge.substVar x.activation 1 c) =
+          Scalar.Circuit.ArithExpr.denote w c := Bridge.substVar_denote x.activation 1 w h1 c
+      rw [hsub]
+      exact sat c hc
+    obtain ⟨hS, hM⟩ := Bridge.checkChipEnables_unactivated_sound hchip hsat1
+    constructor
+    · intro s hs
+      have h := hS ⟨s.channel, [], ⟨.tuple [], []⟩, Bridge.substVar x.activation 1 s.enable⟩
+        (List.mem_map.mpr ⟨s, hs, rfl⟩)
+      simpa [Bridge.substVar_denote x.activation 1 w h1 s.enable] using h
+    · intro m hm
+      have h := hM ⟨.const 0, ⟨.tuple [], []⟩, Bridge.substVar x.activation 1 m.enable⟩
+        (List.mem_map.mpr ⟨m, hm, rfl⟩)
+      simpa [Bridge.substVar_denote x.activation 1 w h1 m.enable] using h
+
 def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : System.FilePath)
     (output fixedPath : String) (tablesPath : Option String) : IO UInt32 := do
   if opts.singleCircuit then
@@ -712,9 +795,9 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
   unless 3 < bound do IO.eprintln s!"bound {bound} does not exceed 3"; return 1
   unless bound ≤ field.maxBound do
     IO.eprintln s!"bound {bound} exceeds {field.name} limit {field.maxBound}"; return 1
-  -- From an artifact: `enablesOk` (`IChip.checkEnables_ofChip`) for every
-  -- laid-out chip, and distinct callable names, so `idOf` is injective.
-  if let some x := chips.find? (!·.checkEnables bound) then
+  -- From an artifact: `enablesOk` (`IChip.checkEnables_ofChip` / `checkIChipFast_sound`)
+  -- for every laid-out chip, and distinct callable names, so `idOf` is injective.
+  if let some x := chips.find? (fun x => !x.checkEnables bound && !checkIChipFast x) then
     IO.eprintln s!"checkEnables rejects {x.name}"; return 1
   unless decide callables.toList.Nodup do IO.eprintln "two callables share a name"; return 1
   -- `ids`/`idBound` of `Shaped` (`Ixa.ids_ofChip`): every channel of every
@@ -1091,15 +1174,18 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
       Json.mkObj [("n_fixed", Json.num T.nFixed), ("main_width", Json.num (T.mainWidth W)),
         ("fixed_width", Json.num (T.nFixed + 3 : Nat)), ("rows", Json.num T.rows),
         ("parts", Json.num T.parts.length)])),
-    ("circuits", Json.arr (units.map fun (C, U, _, info) => Json.mkObj ([
-        ("wide", circuitJson p C), ("unroll", Json.bool U.isSome)] ++
+    ("circuits", Json.arr (units.map fun (C, U, g, info) => Json.mkObj ([
+        ("wide", graphJson p C.fixedWidth g), ("unroll", Json.bool U.isSome)] ++
         (match U with
          | some U => [("stages", Json.num U.bodies.length)]
          | none => []) ++
         match info with
         | some (name, i) => [("chip", Json.str name), ("chip_index", Json.num i)]
         | none => []))),
-    ("narrow_circuits", Json.arr ((List.range shards).map fun k => circuitJson p (S.circuit k)).toArray),
+    -- Closed-form shard offsets (`S.labelOffset k = k * (keysPer + 1)`, `S.idOffset k = k * idsPer`)
+    -- avoid materializing `S.shadow k'` (all `places` rows) quadratically in `shards`.
+    ("narrow_circuits", Json.arr ((List.range shards).map fun k =>
+      circuitJson p (Periodic.narrowCircuit W (k * (keysPer + 1)) (k * idsPer))).toArray),
     ("compact_circuits", Json.arr (compact.toArray.map fun T => circuitJson p (T.circuit W))),
     ("map_claims", Json.num tuples.size),
     ("bound", Json.num bound),

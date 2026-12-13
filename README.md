@@ -100,20 +100,34 @@ the Margin!"* (preprint).
 
 ## Cryptographic Endpoints & Security Claims
 
-The following are verifier bounds. The default compiled path still requires
-a proof connecting the hand-bound chips to their callers. In particular,
-a successful `ix verify` alone does not establish the end-to-end typing
-theorem. See [claims and assumptions](docs/claims.md).
+The following are verifier bounds. On the default compiled `IxVM-C` path, all 31
+hand-bound chips are covered by the executable linked-program check
+`StreamBindings.checkLinked` (`Refine.EndToEnd.StreamDriverFixedE2E`, zero open
+`hBound` / `CertifiedBindings23Cert` premises) and evaluated in CI via
+`CheckIxvmFir.sh` alongside `VerifyIxvmTranslateClosure.sh` and `verify-ixvm-pin`.
+Standalone `ix verify` checks the pinned verifying key and relies on those CI pin
+checks rather than re-running compilation and translation at verify time, so a
+successful `ix verify` alone does not itself replay the end-to-end typing theorem.
+See [claims and assumptions](docs/claims.md).
 
 - **Inner batch proofs** use Protocol `v6`, Goldilocks cubic extension arithmetic,
   BLAKE3-256 and mandatory Stage-1 pinning. The byte-ROM results give 124 bits
   for one proof and 123 bits for two runs with the required binding evidence.
   Pass `--ixvm-vk` or `--aggr-vk` for pure Lean batch verification.
+- **Fixed-key aggregation (`--fixed-ixvm-vk`)** is covered across all 19 shapes
+  by `Refine.Aggr.FixedTraversal` (`CompiledIxVMFixedAggrE2E` /
+  `StreamDriverFixedE2E`), with its executable `StaticPolicy` predicate
+  live-verified on the shipped `ixvm-c` and `aggregation-c` keys; deriving the
+  root claim still requires an observed `TreeClosed` witness tree and the
+  recursive-composition hypotheses (`ChildKnowledgeAfter`, `WellFounded Dep`).
 - **Endpoint 1** uses the strict Lean verifier `OuterCompact.outerAcceptsStrict`.
   The outer byte-ROM levels are 124 bits for `--stark` and 123.7 bits for
   `--stark-zk`. The 123-bit classical composition results assume
   `ChildKnowledgeAfter`, matching keys and a valid chain. The default is a
-  single compiled-trace hop. A tiling chain requires independent pins.
+  single compiled-trace hop (`compiled-trace-v1`), while `tools/ep1-tiling2/`
+  and `tools/formal-aiur.keys` also pin a 5-hop `lean-tiling2-v1` ladder
+  (`Scripts/BuildEp1Tiling2Bundle.sh`) for `--multihop` compression and
+  zero-flag `ix verify --aggregate`.
 
 Classical byte-ROM levels count bits of hashing work, including transcript payload words.
 Counting oracle queries instead gives about 111.5 bits for one inner proof at
