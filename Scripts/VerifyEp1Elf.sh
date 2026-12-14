@@ -128,10 +128,11 @@ case "$profile" in
   tiling2-balanced)
     # `stark balanced 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-balanced.vk
     # Pinned `blake3(vkBytes)` = 5337669562e0111f4e2844461e00de9d265556ad35b2e328a462050d472d2077
-    target=
-    env_root=
-    thm_digest=
-    spec=
+    # spec is verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1.
+    target=f032ca3411372e245ebee9933a17e91411e3ad127b1a5dc0da2dfc203530346f
+    env_root=92eb1c6bd96125ee555a5293d9be75eb24dce8c3508849c9e875c6815a81f14e
+    thm_digest=3ed05a6548484a98c53656a17eed58b6b92441ce8028fb4a91f1d5e4263cddb9
+    spec=b3c35201ff75fd3cf2f08eeb50c2b1f7a0102041a09a24dda534eb71f655af6f
     verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2BalancedPinned
     helpers=Scripts/Ep1/Ep1Tiling2Helpers.lean
     theorem_src=Scripts/Ep1/Ep1Tiling2Theorem.lean
