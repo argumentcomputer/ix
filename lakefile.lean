@@ -545,6 +545,12 @@ lean_exe «root-checks» where
   root := `Tests.Ix.RootChecks
   supportInterpreter := true
 
+/-- The pins of the key-pinning EP1 verifiers (`Scripts/CheckEp1PinnedKeys.lean`): BLAKE3 of the
+1-hop outer keys `tools/formal-aiur.keys` pins, and `outerKeyCheck` evaluated on them. -/
+lean_exe «ep1-pinned-keys» where
+  root := `Scripts.CheckEp1PinnedKeys
+  supportInterpreter := true
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
