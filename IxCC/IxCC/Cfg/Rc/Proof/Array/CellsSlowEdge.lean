@@ -324,8 +324,8 @@ wrapper). From its first statement, with the operands `as` holding the values `v
 parameter: the heap is the model's placement of `n` on `H0` (`Own.Plain.placeNat`), so every
 operand is back at its count; `uw` is the immediate below `2^63` or a fresh leaf cell of one
 reference owned by the caller; addresses of `H0`'s live cells, registers below the block's first
-fresh register other than the join's parameter, and the static cells are kept. Or the run fails
-for a resource: a saturated count, or the entry or the copy stopping with `.heap`. -/
+fresh register other than the join's parameter, and the static cells are kept. Or the run stops
+with `.heap`: a saturated count, or the entry or the copy stopping with `.heap`. -/
 theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat} {F : Lir.Func}
     {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -362,7 +362,8 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
         ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n) ∧
       StaticNatCells mem'' S) ∨
-    Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest) := by
+    ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest)
+      (clock + c) (.resource .heap) := by
   rw [slowBlock_run Sl op as join hg hi hu st] at hrun
   simp only [Except.ok.injEq, Prod.mk.injEq] at hrun
   obtain ⟨rfl, rfl⟩ := hrun
@@ -412,8 +413,10 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
   rotate_left
   · obtain ⟨c, hc⟩ := hfailg (⟨fn, off + st.next, 0 + (regOperands as).length + 1, ρ1,
       [st.fresh + (regOperands as).length]⟩ :: rest)
-    have hcall := reaches_call (context := ctx) hF hlb hposg hstg hev1 hgF hbind (hc 0)
-    exact .inr (reaches_heap_fails (Sem.Reaches.star (hstar1 rest) hcall))
+    refine .inr ⟨c + 1 + c1, fun clock => ?_⟩
+    rw [show clock + (c + 1 + c1) = clock + c + 1 + c1 by omega]
+    exact Sem.Reaches.star (hstar1 rest)
+      (reaches_call (context := ctx) hF hlb hposg hstg hev1 hgF hbind (hc clock))
   let ρ2 := ρ1.insert (st.fresh + (regOperands as).length) rw
   have hevu : Lir.evalArgs ρ2 [.v (st.fresh + (regOperands as).length)] = some [rw] := by
     simp [ρ2, Lir.evalArgs, Lir.Arg.eval]
@@ -432,8 +435,10 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
   rotate_left
   · obtain ⟨c, hc⟩ := hfailu (⟨fn, off + st.next, 0 + (regOperands as).length + 1 + 1, ρ2,
       [st.fresh + (regOperands as).length + 1]⟩ :: rest)
-    have hcall := reaches_call (context := ctx) hF hlb hposu hstu hevu huq hbindu (hc 0)
-    exact .inr (reaches_heap_fails (Sem.Reaches.star (hstarg (.refl _)) hcall))
+    refine .inr ⟨c + 1 + (c1 + (c2 + 0 + 1)), fun clock => ?_⟩
+    rw [show clock + (c + 1 + (c1 + (c2 + 0 + 1))) = clock + c + 1 + (c1 + (c2 + 0 + 1)) by omega]
+    exact Sem.Reaches.star (hstarg (.refl _))
+      (reaches_call (context := ctx) hF hlb hposu hstu hevu huq hbindu (hc clock))
   let ρ3 := ρ2.insert (st.fresh + (regOperands as).length + 1) uw
   have hjump := Lir.jump_at (p := lp) (mem := mem'') (ctx := ctx) (rest := rest) (ρ := ρ3)
     (ρ' := ρ3.insert x uw) (vals := [uw]) (pos := 0 + (regOperands as).length + 1 + 1) hF hlb
@@ -496,7 +501,7 @@ of the heap `H0`, the run reaches the join with the word of the model's decision
 parameter (`ensureUnique` returns the immediate as it is); the owned heap is `H0` again, so every
 operand is back at its count, under the allocator invariant, with the addresses of `H0`'s live
 cells, the registers below the block's first fresh register other than the join's parameter, and
-the static cells kept. Or the run fails for a resource. -/
+the static cells kept. Or the run stops with `.heap`. -/
 theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -527,7 +532,8 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       valueWord addresses' r = some uw ∧
       (∀ k rc m b, H0.cell? k = some (.live rc m b) → addresses' k = addresses k) ∧
       StaticNatCells mem' S) ∨
-    Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest) := by
+    ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest)
+      (clock + c) (.resource .heap) := by
   rw [slowBlock_run Sl op as join hg hi hu st] at hrun
   simp only [Except.ok.injEq, Prod.mk.injEq] at hrun
   obtain ⟨rfl, rfl⟩ := hrun
@@ -577,8 +583,10 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
   rotate_left
   · obtain ⟨c, hc⟩ := hfailg (⟨fn, off + st.next, 0 + (regOperands as).length + 1, ρ1,
       [st.fresh + (regOperands as).length]⟩ :: rest)
-    have hcall := reaches_call (context := ctx) hF hlb hposg hstg hev1 hgF hbind (hc 0)
-    exact .inr (reaches_heap_fails (Sem.Reaches.star (hstar1 rest) hcall))
+    refine .inr ⟨c + 1 + c1, fun clock => ?_⟩
+    rw [show clock + (c + 1 + c1) = clock + c + 1 + c1 by omega]
+    exact Sem.Reaches.star (hstar1 rest)
+      (reaches_call (context := ctx) hF hlb hposg hstg hev1 hgF hbind (hc clock))
   obtain ⟨c, rfl⟩ := hctor
   obtain ⟨hrw, htag⟩ := valueWord_ctor0 hvw
   have hret2 : Returns1 lp uq (({} : Lir.Env).insert 0 rw) mem' ctx 0 rw mem' :=

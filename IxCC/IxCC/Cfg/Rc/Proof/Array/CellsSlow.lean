@@ -198,17 +198,7 @@ theorem canDup_live {nc : Bool} {H : Own.Heap nc} {l : Nat} (h : Own.Rc.CanDup H
   · next refs body hc => exact ⟨refs, .dyn, body, hc⟩
   · cases h
 
-theorem reaches_heap_fails {lp : Lir.Program} {state : Lir.State} {clock : Nat}
-    {resource : Sem.Resource}
-    (failed : Sem.Reaches (Lir.semStep lp) state clock (.resource resource)) :
-    Sem.Fails (Lir.semStep lp) state := by
-  obtain ⟨cost, terminal, trace, _, final⟩ :=
-    (Sem.Reaches.iff_final (by simp : (Sem.Result.resource resource :
-      Sem.Result (List Lir.Word × X86.Memory)) ≠ .timeout)).mp failed
-  refine ⟨cost, terminal, resource, trace, ?_⟩
-  generalize outcome : Lir.semStep lp terminal = result at final
-  cases final
-  rfl
+
 
 /-- The increment wrapper (`incrementWrapper p`) on a word `x`: the increment `IncStep`
 describes, then the result `1`, in one charge. -/
@@ -320,8 +310,8 @@ theorem listRel_insert_above {addresses : AddressMap} {S : StaticSet} {d : VReg}
 holds the word of a value (`CellWord`): an immediate and a static cell are left alone, a counted
 cell's count goes up by one. The owned heap moves to `Own.Plain.incList H vs` under the same
 allocator invariant, the external counts gaining each value's reference, every static cell is
-kept, and the registers below the dummies' `d` are kept. The run stops for a resource only when
-a count is saturated. -/
+kept, and the registers below the dummies' `d` are kept. Otherwise the run stops with `.heap`,
+which happens only when a count is saturated. -/
 theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Func}
     {blk : Lir.Block} {inc p : Nat} (hF : lp.funcs[fn]? = some F) (hb : F.blocks[lbl]? = some blk)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
@@ -341,7 +331,8 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
         StaticNatCells mem' S ∧ (∀ y, y < d → ρ'[y]? = ρ[y]?) ∧
         ∀ rest, Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest) c
           (Lir.atState mem' ctx fn lbl (pos + xs.length) ρ' rest)) ∨
-      ∀ rest, Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest)
+      ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest)
+        (clock + c) (.resource .heap)
   | [], vs, _, pos, ρ, H, mem, ext, _, _, hvals, _, ready, hS, _ => by
     cases hvals
     have he : (fun l => ext l + Own.Rc.refsIn l []) = ext := funext fun l => by
@@ -370,7 +361,8 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
           StaticNatCells mem' S ∧ (∀ y, y < d → ρ'[y]? = ρ[y]?) ∧
           ∀ rest, Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest) c
             (Lir.atState mem' ctx fn lbl (pos + (x :: xs).length) ρ' rest)) ∨
-        ∀ rest, Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest) := by
+        ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
+          (Lir.atState mem ctx fn lbl pos ρ rest) (clock + c) (.resource .heap) := by
       intro H1 mem1 hstep hinc ready1 hS1
       have ha1 : Lir.evalArgs ρ [.v x, .imm 3] = some [w, 3] := by
         simp [Lir.evalArgs, Lir.Arg.eval, hx]
@@ -405,14 +397,15 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
           rw [← hp']
           exact (hstar1 rest).trans (hstar rest)
       · refine .inr fun rest => ?_
-        obtain ⟨c2, s', r, h2, hs⟩ := hfail rest
-        exact ⟨_, s', r, (hstar1 rest).trans h2, hs⟩
+        obtain ⟨c2, h2⟩ := hfail rest
+        exact ⟨c2 + (1 + 0 + 1), fun clock => by
+          rw [← Nat.add_assoc]; exact Sem.Reaches.star (hstar1 rest) (h2 clock)⟩
     rcases hcw with hvw | ⟨n, rfl, hge, hSw⟩
     · rcases ready.inc_or_fails hp hvw hdv with ⟨H1, mem1, hinc, hstep, ready1, _, _⟩ | hfail
       · exact cont H1 mem1 hstep hinc ready1 (StaticNatCells.of_incStep ready.idle hS home hvw
           (fun l hl => canDup_live (hl ▸ hdv)) hstep)
-      · exact .inr fun rest => reaches_heap_fails (Sem.Reaches.star
-          (incCall_enter hF hb hwrap hp hpos hst hx mem ctx rest) (hfail _ 0))
+      · exact .inr fun rest => ⟨2, fun clock => Sem.Reaches.star
+          (incCall_enter hF hb hwrap hp hpos hst hx mem ctx rest) (hfail _ clock)⟩
     · obtain ⟨limbs, hc⟩ := hS w n hSw
       have hev : Lir.Cond.holds .tnz .w64 w 1 = false := by
         simp [Lir.Cond.holds, hc.view.even]
