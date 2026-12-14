@@ -89,7 +89,7 @@ What `ix verify` enforces by default:
 
 ## 6. Compress to a Transparent Endpoint 1 STARK
 
-Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, 1–8 hops, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
+Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, one hop by default, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
 
 ```sh
 # Transparent Protocol v6 outer proof
@@ -101,7 +101,7 @@ SHRUNK_ZK=$(ix compress --stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
 ```
 
-For `1..=8`-hop `lean-tiling2-v1` `IXSTARK6` v3 proofs verified against a pinned outer verifying key, pass `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
+A proof made with the pinned 4-hop `lean-tiling2-v1` ladder needs no extra flags. For any other `lean-tiling2-v1` chain (the format admits up to 8 hops), supply and pin the outer verifying key and metadata with `--outer-vk`, `--outer-vk-digest`, `--outer-meta`, and `--outer-meta-digest`:
 
 ```sh
 ix verify "$SHRUNK" \

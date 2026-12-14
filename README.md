@@ -83,7 +83,7 @@ the Margin!"* (preprint).
 | **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, [crates/ixon/src/lib.rs](crates/ixon/src/lib.rs) | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
 | **IxCK** | `IxCK/Kernel/`, [IxCK/Kernel.lean](IxCK/Kernel.lean) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
 | **IxVM & Formal Aiur** | `Aiur/`, `IxVM/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and formal Aiur circuit implementation of Ixon typechecking and evaluation with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. |
-| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`d2ea2677`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, 1–8 hops, zero trusted setup), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
+| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`d2ea2677`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, zero trusted setup; one `compiled-trace-v1` hop by default, and a 4-hop `lean-tiling2-v1` ladder is also pinned), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
 | **IxCC (Certified x86-64)** | `IxCC/`, [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler (`ixcc compile`, `check-cert [--stdin]`, `verify-exe`) with `0` native externs and `202/202` `RootUse` capstones, including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`); arbitrary-precision `--bignat` uses lib-pinned partial replay (`uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved). |
 | **IxCCAiur & Certified Frontend** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) targeting Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`, with a 202-root `CompiledIxVMClosureManifest` (`54,515` constants, standard Lean axioms only) and all 4 `IxCCAiur.Frontend.*` circuits (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`) certified separately. `ix elab --verify-claim` replays native elaboration and gives no typing judgment. |
 | **P2P Artifact Sharing** | `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix serve`, `ix connect`). |
@@ -126,8 +126,9 @@ See [claims and assumptions](docs/claims.md).
   `--stark-zk`. The 123-bit classical composition results assume
   `ChildKnowledgeAfter`, matching keys and a valid chain. The default is a
   single compiled-trace hop (`compiled-trace-v1`), while `tools/ep1-tiling2/`
-  and `tools/formal-aiur.keys` also pin a 5-hop `lean-tiling2-v1` ladder
-  (`Scripts/BuildEp1Tiling2Bundle.sh`) for `--multihop` compression and
+  and `tools/formal-aiur.keys` also pin a 4-hop `lean-tiling2-v1` ladder
+  (`tools/ep1-tiling2/manifest.json`, `"hops": 4`; built by
+  `Scripts/BuildEp1Tiling2Bundle.sh`) for `--multihop` compression and
   zero-flag `ix verify --aggregate`.
 
 Classical byte-ROM levels count bits of hashing work, including transcript payload words.

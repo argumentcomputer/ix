@@ -584,9 +584,19 @@ at $2^{19}$ while retaining `UDR = 80.4 b`, `JBR = 136.5 b`, and `ROM32 = 127.70
 
 ---
 
-#### Three-hop tiling chain shapes (not yet covered by the tables in this document)
+#### Multi-hop tiling chain shapes (not covered by the tables in this document)
 
-The three-hop compression chain ends in proofs
+The pinned `lean-tiling2-v1` ladder has four hops (`tools/ep1-tiling2/manifest.json`,
+`"hops": 4`). By the header of `Scripts/BuildEp1Tiling2Bundle.sh`, hop 1 is the wide
+`CompressWrap` at the `compact` profile, hops 2 and 3 are `FixedHop` circuits at `W=12`
+(6 and 5 narrow shards of at most `2^24` rows; hop 3 has 14 circuits), and the outer hop 4
+is a 4-circuit layout at `W=20` with one narrow shard of at most `2^24` rows and one wide
+unit. No `fri-security` output exists for those hop artifacts. The two tables below were
+estimated for an earlier three-hop chain and are not figures for the pinned ladder; they
+are kept because the conclusions under "What holds for them" depend only on the heights,
+and the pinned outer hop is also above the `2^19` cap of the `compact` 64.0 b statement.
+
+The earlier three-hop compression chain ended in proofs
 whose shapes differ from the `2^23`, one-circuit outer proof that the tables above and the
 concrete-shape theorems below describe:
 
@@ -623,9 +633,11 @@ reports for the `2^23` shape.
 
 In Release `0.5.0`, the supported production compact output is **Endpoint 1** —
 the transparent Protocol `v6` (or blinded-by-design `v6-zk`) STARK shrinker
-(`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, `1..=8` hops, verified live
-in Lean by `OuterCompact.outerAcceptsStrict`, with `--outer-vk` /
-`--outer-vk-digest` / `--outer-meta` / `--outer-meta-digest` for `1..=8`-hop `lean-tiling2-v1` chains).
+(`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, verified live
+in Lean by `OuterCompact.outerAcceptsStrict`). The pinned keys cover one
+`compiled-trace-v1` hop, the default, and a 4-hop `lean-tiling2-v1` ladder. The
+envelope format admits up to 8 hops; a chain other than the pinned one is verified
+only with `--outer-vk` / `--outer-vk-digest` / `--outer-meta` / `--outer-meta-digest`.
 The legacy hand-written recursive KZG (`IXCMP…`/`IXBN…`) and Plonkish v2
 (`IXSTARK6` v2) endpoints are retired and unconditionally refused by `ix verify`.
 The pairing-based Aiur compression stages (`ix legacy run-stages`,
