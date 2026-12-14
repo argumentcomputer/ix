@@ -114,6 +114,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsProjResult
 import IxCC.Cfg.Rc.Proof.Array.CellsArrSat
 import IxCC.Cfg.Rc.Proof.Array.CellsArrPrimResult
 import IxCC.Cfg.Rc.Proof.Array.CellsWholeCode
+import IxCC.Cfg.Rc.Proof.Array.CellsLibraryEntry
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1802,3 +1803,14 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
  Classical.choice,
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_none
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.entryOk_of_librarySim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.entryOk_of_librarySim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.entryDecOk_of_librarySim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.entryDecOk_of_librarySim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_librarySim' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_librarySim
