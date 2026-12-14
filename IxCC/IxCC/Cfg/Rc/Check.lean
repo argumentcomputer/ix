@@ -75,11 +75,13 @@ def natKey (known : Lam.Known) (k : Key.CtorKey) : Bool :=
   known.natZero == some k || known.natSucc == some k
 
 mutual
-/-- No binding or reuse in the body builds a constructor cell with a `Nat` key. -/
+/-- No binding, reset or reuse in the body writes a constructor cell with a `Nat` key (a reset
+writes its constructor's empty shell into the cell it frees). -/
 def codeNoNatCtor (known : Lam.Known) : Own.Plain.Code → Bool
   | .bind _ (.ctor c _) k => !natKey known c.key && codeNoNatCtor known k
   | .reuse _ _ c _ _ k => !natKey known c.key && codeNoNatCtor known k
-  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .dropSlot _ k | .ensureUnique _ _ k =>
+  | .reset _ _ c _ _ k => !natKey known c.key && codeNoNatCtor known k
+  | .act _ k | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k =>
     codeNoNatCtor known k
   | .jp _ _ _ _ b k => codeNoNatCtor known b && codeNoNatCtor known k
   | .case _ alts d => altsNoNatCtor known alts && optNoNatCtor known d
@@ -92,10 +94,14 @@ def optNoNatCtor (known : Lam.Known) : Option Own.Plain.Code → Bool
   | some c => codeNoNatCtor known c
 end
 
-/-- No body builds a constructor cell with a `Nat` key. In the big-`Nat` mode a natural is a
-literal or a natural cell, never a `Nat.zero`/`Nat.succ` cell, which is what lets that mode read
-`Nat.succ`'s field as the predecessor. -/
+/-- No body writes a constructor cell with a `Nat` key, and no cell the model builds by itself
+(an array or a natural cell, key `.arr`; a list cell, key `known.listCons`) has `Nat.succ`'s key.
+In the big-`Nat` mode a natural is then a literal or a natural cell, never a `Nat.succ` cell,
+which is what lets that mode read `Nat.succ`'s field as the predecessor. -/
 def noNatCtor (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) : Bool :=
+  (match F.known.natSucc with
+    | some k => k != .arr && F.known.listCons != some k
+    | none => true) &&
   bodies.toList.all fun p => codeNoNatCtor F.known p.2
 
 /-- `checkProgram` with the ownership checker in mode `natCells` (`Own.Plain.checkOwnedJ … natCells`

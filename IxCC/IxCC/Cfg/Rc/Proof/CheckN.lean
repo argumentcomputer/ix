@@ -95,7 +95,15 @@ theorem checkScopedProgramN_noNatCtor
 /-- Under `noNatCtor` every body builds no constructor cell with a `Nat` key. -/
 theorem noNatCtor_body (h : noNatCtor F bodies = true) {f : Nat} {body : Own.Plain.Code}
     (code : bodies.get? f = some body) : codeNoNatCtor F.known body = true :=
-  (List.all_eq_true.mp h) (f, body) (Src.NatMap.mem_toList code)
+  (List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp h).2) (f, body) (Src.NatMap.mem_toList code)
+
+/-- Under `noNatCtor`, `Nat.succ`'s key is neither the key of an array or natural cell (`.arr`)
+nor `List.cons`'s. -/
+theorem noNatCtor_succKey (h : noNatCtor F bodies = true) {k : Key.CtorKey}
+    (hs : F.known.natSucc = some k) : k ≠ .arr ∧ F.known.listCons ≠ some k := by
+  have h1 := (Bool.and_eq_true _ _ |>.mp h).1
+  rw [hs] at h1
+  simpa [bne_iff_ne, Bool.and_eq_true] using h1
 
 /-- A binding other than a primitive and, in the big-`Nat` mode, the field of a `Nat.succ`
 (`hs`, which holds of every binding in the default mode): the checker's step is `bindCtx` (the
