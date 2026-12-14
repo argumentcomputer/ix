@@ -74,6 +74,28 @@ theorem lowerFunctions_spec {F : Fir.Program} {l : Native.Layout} {arrL : Raw.Ar
       repeat' split at h
       all_goals simp_all
 
+/-- **A cells compile passed the descent check**: the library reached from the slow entries is
+accepted by `Fir.Descent.check` under the certificate `Fir.Descent.produce` builds for it. -/
+theorem descent_of_lowerFunctions {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    Fir.Descent.check F (descentLib F slow) (Fir.Descent.produce F (descentLib F slow)) = true := by
+  have hr : libraryDescentRefusal F slow = none := by
+    unfold lowerFunctions at h
+    simp only [bind, Except.bind, pure, Except.pure] at h
+    cases hr : libraryDescentRefusal F slow with
+    | none => rfl
+    | some why =>
+      exfalso
+      simp only [hr, throw, throwThe, MonadExceptOf.throw] at h
+      repeat' split at h
+      all_goals simp_all
+  unfold libraryDescentRefusal at hr
+  simp only at hr
+  split at hr
+  · assumption
+  · cases hr
+
 /-- **A cells compile passed the library refusals**: a successful `lowerNative` at
 `natCells := true` passed the scoped gate and `libraryRefusal` over the layout and word-defined
 registers it lowers with. -/

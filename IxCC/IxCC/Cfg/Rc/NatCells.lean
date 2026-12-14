@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.ArrayNative
 import IxCC.Cfg.Rc.WordDefs
 import IxCC.Rt.NatCells.LowerRaw
+import IxCC.Fir.Descent
 
 /-! # The RC array lowering's cell parts (`IxCC.Cfg.Rc.NatCells`)
 
@@ -415,13 +416,30 @@ def wordBoxingRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.Arr
           boxingRefusedTerm R W f fd b.term).map fun why => s!"{funLabel F f}: {why}"
     | _, _ => none
 
+/-- The library reached from the slow entries of `slow`, as a list. -/
+def descentLib (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : List Fir.FunId :=
+  (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).toList.map (·.1)
+
+/-- The refusal of a library whose recursion `Fir.Descent.check` does not accept under the
+certificate `Fir.Descent.produce` builds for it: some library function might not end in the
+model, where a primitive is one step. -/
+def libraryDescentRefusal (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : Option String :=
+  let lib := descentLib F slow
+  let cert := Fir.Descent.produce F lib
+  if Fir.Descent.check F lib cert then none
+  else
+    some <| match Fir.Descent.firstFailure F lib cert with
+      | some (f, e) => s!"natRep.libraryDescent: {funLabel F f}: {e.describe}"
+      | none => "natRep.libraryDescent: a library function has no descent certificate"
+
 /-- The source functions `0, …, n - 1` of the consumed program, lowered with cells: through
 `Rt.NatCells.functions` over `cellTables` of `cellsLayout W arrL`, the functions the entries
 reach marked as the library's, every one internal (`wrapRoots` exports the roots). Refused: a
 consumed program with a register defined twice in a function (`programDefsNodup`; the immediates
 `cellTables` reads off definitions need one each), one on which `W` fails `checkWordDefs`, a store
 into a packed 64-bit array of a value that may be a cell (`WordDefs.packedStoreRefusal`), a `toList` of
-a packed 64-bit array not certified below `2^63` (`ArrayNative.packedToListRefusal`), and an
+a packed 64-bit array not certified below `2^63` (`ArrayNative.packedToListRefusal`), a library
+whose recursion the descent check refuses (`libraryDescentRefusal`), and an
 entry with a raw parameter or result (its slow edges pass and take tagged words), and a
 word-defined register at a tagged position (`wordBoxingRefusal`). -/
 def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
@@ -437,6 +455,8 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
   if let some (f, x) := ArrayNative.packedToListRefusal F arrL then
     throw s!"natRep.packedToList: {funLabel F f}: x{x} lists a packed 64-bit array whose elements \
       may be naturals' cells (not certified below 2^63)"
+  if let some why := libraryDescentRefusal F slow then
+    throw why
   let slow := { slow with
     library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
     inc := some l.incWrapper
