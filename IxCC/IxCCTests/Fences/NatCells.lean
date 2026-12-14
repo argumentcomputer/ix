@@ -107,6 +107,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsRcSlot
 import IxCC.Cfg.Rc.Proof.Array.CellsFrameAtBlock
 import IxCC.Cfg.Rc.Proof.Array.CellsCmpFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsRowHelpers
+import IxCC.Cfg.Rc.Proof.Array.CellsRcResetResult
+import IxCC.Cfg.Rc.Proof.Array.CellsRcReuseResult
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1752,3 +1754,12 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.Box.boxBind_arr_tagged_not_isW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.boxBind_arr_tagged_not_isW
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.argsFit_of_tagArgs' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.argsFit_of_tagArgs
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_reset_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_reset_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_reuse_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_reuse_result
