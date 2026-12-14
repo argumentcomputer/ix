@@ -1,4 +1,5 @@
-import Ix.Cert.ProgramBridge.SegOuterPinnedSourceSound
+import Ix.Cert.MultiStark.PinnedVerifier
+import CertiFriP3.KeyChecks
 
 set_option autoImplicit false
 
@@ -62,7 +63,7 @@ theorem segHopProfile_shards_le (key : Key) (sys : System Goldilocks Digest) :
     (segHopProfile key sys).bounds.shards ≤ 2 ^ 16 :=
   Nat.le_of_eq (segHopProfile_shards key sys)
 
-/-- info: 'Ix.Cert.ProgramBridge.segHopProfile_shards_le' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.ProgramBridge.segHopProfile_shards_le' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in
 #print axioms segHopProfile_shards_le
 
