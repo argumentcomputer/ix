@@ -60,6 +60,19 @@ def run (path : String) (expect : Option String) : IO UInt32 := do
     | IO.eprintln "the key has no pinned system (Key.toPinnedSystem)"; return 2
   IO.println s!"circuits: {sys.circuits.size} maxLogDegree: {sys.maxLogDegree} \
     logBlowup: {sys.fri.logBlowup} numQueries: {sys.fri.numQueries}"
+  let fixed := (List.range key.circuits.size).filterMap fun i =>
+    match key.circuits[i]? with
+    | some c =>
+      if c.preprocessedHeight != 0 then some (i, c.preprocessedWidth, c.preprocessedHeight)
+      else none
+    | none => none
+  let cells := (fixed.map fun (_, w, h) => w * h).sum
+  let maxHeight := fixed.foldl (fun m (_, _, h) => max m h) 0
+  IO.println s!"fixed traces: {fixed.length} circuits, committed cells={cells}, \
+    extended cells={cells * 2 ^ sys.fri.logBlowup}, max height={maxHeight}, \
+    commitment={key.preprocessedCommit.map (·.size)}"
+  for (i, w, h) in fixed do
+    IO.println s!"  fixed circuit[{i}]: width={w} height={h}"
   out.flush
   let P := segHopProfile key sys
   let B := P.bounds
