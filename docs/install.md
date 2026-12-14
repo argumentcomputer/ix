@@ -39,6 +39,15 @@ nix build .#ixcc-cli
 nix develop
 ```
 
+Without `--outer-vk` and `--outer-meta`, `ix verify` checks a multi-hop (`lean-tiling2-v1`) shrunk
+proof against the pinned outer verifying keys and metadata in the directory `IX_TILING2_OUTER_DIR`
+(the six `outer-stark-*.vk` files and `outer-meta.json` of `tools/ep1-tiling2/`), or, when it is
+unset, in `tools/ep1-tiling2/` of the checkout `ix` finds (`IX_ROOT`, the checkout it was built in,
+or the working directory). The Nix package installs these files and its `ix` wrapper sets
+`IX_TILING2_OUTER_DIR` to them; for another installed `ix`, copy the directory and set the
+variable. Each file must match the BLAKE3 digest compiled into `ix` from
+`tools/ep1-tiling2/manifest.json`, so the directory itself is not trusted.
+
 ## 4. Building from Source with Lake and Cargo
 
 ### Fetch prebuilt Mathlib artifacts first

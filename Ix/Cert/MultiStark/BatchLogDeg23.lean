@@ -1,6 +1,8 @@
 import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.BatchLogDeg23Core
 import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cert.Security.SecurityAudit
+import CertiFriProofs.Exec.Stark.AdmissibleSound
 import CertiFriProofs.Qrom.StarkPinnedQrom
 import CertiFriProofs.P3.CompactOracle
 import CertiFriProofs.P3.CompactZkTransfer
@@ -15,7 +17,10 @@ verifiers (`Pinned.verifyBatchBytesPinned`, `OuterCompact.outerAcceptsStrict`) a
 full Goldilocks capacity (`2^30` inner / `2^28` EP1, covered unconditionally at `~61.5` bits).
 
 This module provides fail-closed pure-Lean verifier gates enforcing `log_degree ≤ 23` at verify
-time and mechanically proves that acceptance discharges `CertiFri.Qrom.BatchLogDegLE 23` directly:
+time and mechanically proves that acceptance discharges `CertiFri.Qrom.BatchLogDegLE 23` directly.
+The pinned batch gate that `ix verify` runs (`verifyBatchBytesPinnedLogDeg23` and the definitions
+it calls) is defined in `Ix.Cert.MultiStark.BatchLogDeg23Core`, which imports neither Mathlib nor
+`CertiFriProofs`; the statements below are about those same definitions:
 
 1. **Core & byte-level predicates:**
    - `qrom64MaxLogDegree : Nat := 23`
@@ -57,50 +62,12 @@ open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark CertiFri.Stark.Model
   CertiFri.Qrom CertiFri.Exec.Stark CertiFri.P3.GoldilocksExt3
   Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.OuterCompact Ix.Cert.Security
 
-/-! ## 1. Canonical Cap and Structural Log-Degree Predicates -/
+/-! ## 1. Canonical Cap and Structural Log-Degree Predicates
 
-/-- Canonical maximum active trace log-degree enforced for `64.0`-bit post-quantum QROM soundness
-on inner pinned `v6` batches (`BatchLogDegLE 23`, matching `QROM64_MAX_LOG_DEGREE` in
-`compact_codec.rs`). For 1-shard outer compact proofs, use the per-preset ceiling
-`outerCompact64MaxLogDegree` (`balanced`: `22`/`21`, `fast`: `24`/`23`, `compact`: `19`/`18`). -/
-def qrom64MaxLogDegree : Nat := 23
-
-/-- Canonical maximum shard count enforced for `64.0`-bit post-quantum QROM soundness on inner
-pinned `v6` batches (`IxVmC2p23_4096ShShape`, `shards ≤ 4096`). -/
-def qrom64MaxShards : Nat := 4096
-
-/-- Concrete `IxVmC2p23_4096ShShape` ceilings matching `Ix.Cert.Security.IxVmC2p23_4096ShShape`. -/
-def ixVmC2p23MaxCircuits : Nat := 910
-def ixVmC2p23MaxWidth : Nat := 4096
-def ixVmC2p23MaxConstraint : Nat := 32768
-def ixVmC2p23MaxZeta : Nat := 68719476736
-def ixVmC2p23MaxCoset : Nat := 31267361914880
-def ixVmC2p23MaxRows : Nat := 31267361914880
-def ixVmC2p23MaxRowItems : Nat := 562949953421312
-def ixVmC2p23MaxLen : Nat := 256
-
-/-- Tightened `BatchBounds` for compiled `IxVM-C` (`IxVmC2p23_4096ShShape`): `shards = 4096`,
-`claims = 1`, `messages = 2 * MAX_CLOSURE_PAIRS`, `len = max 3 (maxLookupLen key)`,
-`rows = 31267361914880`, and `lookupRows` sized so `rowItemBound = 562949953421312`. -/
-def ixVmC2p23Bounds (key : Key) : BatchBounds where
-  shards := qrom64MaxShards
-  claims := Pinned.MAX_SHARD_CLAIMS
-  messages := 2 * MAX_CLOSURE_PAIRS
-  len := max 3 (Pinned.maxLookupLen key)
-  rows := ixVmC2p23MaxRows
-  lookupRows :=
-    ixVmC2p23MaxRowItems - (qrom64MaxShards * Pinned.MAX_SHARD_CLAIMS + 2 * MAX_CLOSURE_PAIRS)
-
-/-- Check that a decoded pinned batch has at most `maxShards` shard headers and shard proofs. -/
-def pinnedBatchShardsLeB (maxShards : Nat) (pb : PinnedBatch) : Bool :=
-  decide (pb.batch.preamble.headers.size ≤ maxShards) &&
-    decide (pb.batch.proofs.size ≤ maxShards)
-
-/-- Byte-level shard-count cap check on `proofBytes`. -/
-def batchShardsLeB (maxShards : Nat) (proofBytes : ByteArray) : Bool :=
-  match decodeBatchPinned proofBytes with
-  | some pb => pinnedBatchShardsLeB maxShards pb
-  | none => false
+`qrom64MaxLogDegree`, `qrom64MaxShards`, the `ixVmC2p23Max*` ceilings, `ixVmC2p23Bounds`,
+`pinnedBatchShardsLeB`, `batchShardsLeB`, `logDegreesLeB`, `preambleLogDegLeB`,
+`pinnedBatchLogDegLeB` and `keyPreprocessedHeightLeB` are defined in
+`Ix.Cert.MultiStark.BatchLogDeg23Core`. -/
 
 /-- Per-preset `64.0`-bit post-quantum QROM active trace log-degree cap keyed by `(zk, fri)`
 (matching CertiFRI's 133-bit joint multi-arity PCS RBR bounds in `GoldilocksExt3QromCompact` and
@@ -139,20 +106,6 @@ theorem outerCompact64MaxLogDegreeOfFri_eq_of_outerProfileStrict {zk : Bool} {pr
     simp only [h0, Option.map_some, Option.some.injEq] at hP
     subst hP
     exact outerCompact64MaxLogDegreeOfFri_eq_of_outerProfile (P := P0) h0
-
-/-- Check that every log-degree entry in `logDegrees` is at most `cap`. -/
-def logDegreesLeB (cap : Nat) (logDegrees : Array Nat) : Bool :=
-  logDegrees.toList.all fun k => decide (k ≤ cap)
-
-/-- Check that every shard header in `pre` has all `logDegrees ≤ cap`. -/
-def preambleLogDegLeB (cap : Nat) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
-  pre.headers.toList.all fun hdr => logDegreesLeB cap hdr.logDegrees
-
-/-- Check that every shard header AND every shard proof in a decoded pinned batch `pb` has all
-`logDegrees ≤ cap`. -/
-def pinnedBatchLogDegLeB (cap : Nat) (pb : PinnedBatch) : Bool :=
-  preambleLogDegLeB cap pb.batch.preamble &&
-    pb.batch.proofs.toList.all fun p => logDegreesLeB cap p.logDegrees
 
 theorem logDegreesLeB_iff (cap : Nat) (logDegrees : Array Nat) :
     logDegreesLeB cap logDegrees = true ↔ ∀ k ∈ logDegrees, k ≤ cap := by
@@ -200,12 +153,6 @@ theorem pinnedBatchLogDegLeB_spec {cap : Nat} {pb : PinnedBatch}
     (preambleLogDegLeB_iff cap pb.batch.preamble).mp h.1, ?_⟩
   intro p hp k hk
   exact (logDegreesLeB_iff cap p.logDegrees).mp (List.all_eq_true.mp h.2 p (Array.mem_def.mp hp)) k hk
-
-/-- Check that every circuit in `key.circuits` has `preprocessedHeight ≤ 2 ^ cap`
-(including inactive preprocessed circuits in the verifying key, discharging `SecurityAudit`'s
-`hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ cap`). -/
-def keyPreprocessedHeightLeB (cap : Nat) (key : Key) : Bool :=
-  key.circuits.toList.all fun c => decide (c.preprocessedHeight ≤ 2 ^ cap)
 
 theorem keyPreprocessedHeightLeB_iff (cap : Nat) (key : Key) :
     keyPreprocessedHeightLeB cap key = true ↔
@@ -273,16 +220,11 @@ theorem keyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {key : Key}
     rw [hdef]
     simp [Nat.log2]
 
-/-! ## 2. Byte-Level Decoders & Header Checks (Pinned Batch + Compact Outer) -/
+/-! ## 2. Byte-Level Decoders & Header Checks (Pinned Batch + Compact Outer)
 
-/-- **Byte-level pinned batch log-degree cap predicate**: decodes `proofBytes` via
-`Wire.decodeBatchPinned` and checks that every active shard's `logDegrees` (in both preamble
-headers and shard proofs) is `≤ cap`. Fails closed (`false`) if `proofBytes` fails to decode or
-any active log-degree exceeds `cap`. -/
-def batchLogDegLeB (cap : Nat) (proofBytes : ByteArray) : Bool :=
-  match decodeBatchPinned proofBytes with
-  | some pb => pinnedBatchLogDegLeB cap pb
-  | none => false
+`batchLogDegLeB`, `batchKeyPreprocessedHeightLeB`, `keyIxVmC2p23ShapeOkB`,
+`batchKeyIxVmC2p23ShapeOkB` and `batchIxVmC2p23RowBudgetOkB` are defined in
+`Ix.Cert.MultiStark.BatchLogDeg23Core`. -/
 
 /-- Specification of `batchLogDegLeB`: returning `true` guarantees `decodeBatchPinned` succeeds,
 `CertiFri.Qrom.BatchLogDegLE cap pb` holds, and every header and proof log-degree is `≤ cap`. -/
@@ -311,15 +253,6 @@ theorem batchLogDegLeB_implies_BatchLogDegLE {cap : Nat} {proofBytes : ByteArray
   cases hdec'
   exact hdeg
 
-/-- **Byte-level pinned key preprocessed-height cap predicate**: decodes `vkBytes` via
-`Wire.decodeKey` and checks that every circuit in `key.circuits` satisfies
-`c.preprocessedHeight ≤ 2 ^ cap`. Fails closed (`false`) if `vkBytes` fails to decode or any
-circuit (including inactive preprocessed circuits) has `preprocessedHeight > 2 ^ cap`. -/
-def batchKeyPreprocessedHeightLeB (cap : Nat) (vkBytes : ByteArray) : Bool :=
-  match decodeKey vkBytes with
-  | some key => keyPreprocessedHeightLeB cap key
-  | none => false
-
 /-- Specification of `batchKeyPreprocessedHeightLeB`: returning `true` guarantees `decodeKey`
 succeeds and every circuit in `key.circuits` has `preprocessedHeight ≤ 2 ^ cap`. -/
 theorem batchKeyPreprocessedHeightLeB_spec {cap : Nat} {vkBytes : ByteArray}
@@ -346,41 +279,26 @@ theorem batchKeyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {vkBytes : ByteA
   rw [hk] at h
   exact keyPreprocessedHeightLeB_implies_hpreH h hsys
 
-/-- Runtime check of EVERY key-level ceiling required by `Ix.Cert.Security.IxVmC2p23_4096ShShape`
-at `ixVmC2p23Bounds key`: preprocessed heights `≤ 2^23`, circuits `≤ 910`, `maxWidthBound ≤ 4096`,
-`constraintBound ≤ 32768`, `zetaBound ≤ 68719476736`, `cosetBound ≤ 31267361914880`,
-`lenBound ≤ 256`, and `Admissible.boundsMax < Goldilocks.order`. -/
-def keyIxVmC2p23ShapeOkB (key : Key) : Bool :=
-  keyPreprocessedHeightLeB qrom64MaxLogDegree key &&
-    match key.toPinnedSystem with
-    | none => false
-    | some sys =>
-      let B := ixVmC2p23Bounds key
-      decide (sys.circuits.size ≤ ixVmC2p23MaxCircuits) &&
-        decide (maxWidthBound sys 3 ≤ ixVmC2p23MaxWidth) &&
-        decide (constraintBound sys 3 ≤ ixVmC2p23MaxConstraint) &&
-        decide (zetaBound sys ≤ ixVmC2p23MaxZeta) &&
-        decide (cosetBound sys ≤ ixVmC2p23MaxCoset) &&
-        decide (lenBound sys B.toBounds ≤ ixVmC2p23MaxLen) &&
-        decide (Admissible.boundsMax sys B < Goldilocks.order)
-
-/-- Byte-level `IxVmC2p23_4096ShShape` key check on `vkBytes`. -/
-def batchKeyIxVmC2p23ShapeOkB (vkBytes : ByteArray) : Bool :=
-  match decodeKey vkBytes with
-  | some key => keyIxVmC2p23ShapeOkB key
-  | none => false
-
-/-- Byte-level `IxVmC2p23_4096ShShape` batch shard-cap (`≤ 4096`) and row-budget check on
-`(vkBytes, proofBytes)`. -/
-def batchIxVmC2p23RowBudgetOkB (vkBytes proofBytes : ByteArray) : Bool :=
-  match decodeKey vkBytes, decodeBatchPinned proofBytes with
-  | some key, some pb =>
-    match key.toPinnedSystem with
-    | some sys =>
-      pinnedBatchShardsLeB qrom64MaxShards pb &&
-        Admissible.rowBudgetOk sys (ixVmC2p23Bounds key) pb.batch.preamble
-    | none => false
-  | _, _ => false
+/-- The key shape check `ix verify` runs (`BatchLogDeg23Core.keyIxVmC2p23ShapeOkB`, over
+CertiFRI's executable `Admissible.*` bounds) is, by definition, the same check over the
+proof-side bounds (`CertiFri.Exec.Stark.maxWidthBound`, `constraintBound`, `zetaBound`,
+`cosetBound`, `lenBound`) that `IxVmC2p23_4096ShShape` constrains
+(`CertiFri.Stark.Admissible.*_eq`). -/
+theorem keyIxVmC2p23ShapeOkB_eq (key : Key) :
+    keyIxVmC2p23ShapeOkB key =
+      (keyPreprocessedHeightLeB qrom64MaxLogDegree key &&
+        match key.toPinnedSystem with
+        | none => false
+        | some sys =>
+          let B := ixVmC2p23Bounds key
+          decide (sys.circuits.size ≤ ixVmC2p23MaxCircuits) &&
+            decide (maxWidthBound sys 3 ≤ ixVmC2p23MaxWidth) &&
+            decide (constraintBound sys 3 ≤ ixVmC2p23MaxConstraint) &&
+            decide (zetaBound sys ≤ ixVmC2p23MaxZeta) &&
+            decide (cosetBound sys ≤ ixVmC2p23MaxCoset) &&
+            decide (lenBound sys B.toBounds ≤ ixVmC2p23MaxLen) &&
+            decide (Admissible.boundsMax sys B < Goldilocks.order)) :=
+  rfl
 
 /-- `Pinned.keyOk key = true` together with `keyIxVmC2p23ShapeOkB key = true` directly discharges
 the ENTIRE `Ix.Cert.Security.IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key)` structure! -/
@@ -390,7 +308,7 @@ theorem keyIxVmC2p23ShapeOkB_implies_shape {key : Key} {sys : System Goldilocks 
     (hsh : keyIxVmC2p23ShapeOkB key = true) :
     IxVmC2p23_4096ShShape sys (ixVmC2p23Bounds key) := by
   obtain ⟨hbl, hqn, hqpow, _, hadm, _, hmainOk⟩ := keyOk_to_innerV6_checked hkey hsys
-  unfold keyIxVmC2p23ShapeOkB at hsh
+  rw [keyIxVmC2p23ShapeOkB_eq] at hsh
   simp only [hsys, Bool.and_eq_true, decide_eq_true_eq] at hsh
   obtain ⟨hpre, ⟨⟨⟨⟨⟨⟨hcircs, hmaxW⟩, hC⟩, hZ⟩, hcoset⟩, hlen⟩, hNp⟩⟩ := hsh
   refine
@@ -574,16 +492,10 @@ theorem compactLogDegLeB_zk_eq {cap : Nat} {keyBytes compactBytes : ByteArray}
   rw [← ZkKey.compactShape_circuits_size k]
   exact compactHeaderLogDegLeB_eq_of_decodeCompactWith hp cap
 
-/-! ## 3. Fail-Closed `LogDeg23` Runtime Verifier Wrappers -/
+/-! ## 3. Fail-Closed `LogDeg23` Runtime Verifier Wrappers
 
-/-- **Fail-closed pinned batch verifier for a statement with explicit log-degree cap `cap`**:
-enforces `batchKeyPreprocessedHeightLeB cap vkBytes` (`∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ cap`)
-and `batchLogDegLeB cap proofBytes` before running `Pinned.verifyBatchBytesPinnedWith`. -/
-def verifyBatchBytesPinnedWithLogDegCap (cap : Nat)
-    (vkBytes claimsBytes messagesBytes proofBytes : ByteArray) : Bool :=
-  batchKeyPreprocessedHeightLeB cap vkBytes &&
-    batchLogDegLeB cap proofBytes &&
-    Pinned.verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes
+`verifyBatchBytesPinnedWithLogDegCap`, `verifyBatchBytesPinnedWithLogDeg23` and
+`verifyBatchBytesPinnedLogDeg23` are defined in `Ix.Cert.MultiStark.BatchLogDeg23Core`. -/
 
 /-- **Fail-closed pinned batch verifier with explicit log-degree cap `cap`**:
 enforces `batchKeyPreprocessedHeightLeB cap vkBytes` (`∀ c ∈ key.circuits, c.preprocessedHeight ≤ 2 ^ cap`)
@@ -593,23 +505,6 @@ def verifyBatchBytesPinnedLogDegCap (cap : Nat)
   batchKeyPreprocessedHeightLeB cap vkBytes &&
     batchLogDegLeB cap proofBytes &&
     Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
-
-/-- **Fail-closed 64.0-bit PQ pinned batch verifier for a statement (`IX-21`)**: enforces the
-full `IxVmC2p23_4096ShShape` key ceilings (`preprocessedHeight ≤ 2^23`, `circuits ≤ 910`, width,
-constraint/zeta/coset/len/boundsMax), shard cap (`≤ 4096`), tightened `ixVmC2p23Bounds` row budget,
-active trace `BatchLogDegLE 23`, and `Pinned.verifyBatchBytesPinnedWith`. -/
-def verifyBatchBytesPinnedWithLogDeg23
-    (vkBytes claimsBytes messagesBytes proofBytes : ByteArray) : Bool :=
-  batchKeyIxVmC2p23ShapeOkB vkBytes &&
-    batchIxVmC2p23RowBudgetOkB vkBytes proofBytes &&
-    verifyBatchBytesPinnedWithLogDegCap qrom64MaxLogDegree vkBytes claimsBytes messagesBytes proofBytes
-
-/-- **Fail-closed 64.0-bit PQ pinned batch verifier (`IX-21`)**: `verifyBatchBytesPinnedWithLogDeg23`
-at the proof's own `MEMSEG` closure messages (`Pinned.proofMessagesBytes`). -/
-def verifyBatchBytesPinnedLogDeg23
-    (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
-  verifyBatchBytesPinnedWithLogDeg23 vkBytes claimsBytes
-    (Pinned.proofMessagesBytes proofBytes) proofBytes
 
 /-- **Fail-closed outer compact verifier with explicit log-degree cap `cap` (non-strict)**. -/
 def outerAcceptsLogDegCap (cap : Nat) (zk : Bool) (profile : String)
@@ -1613,6 +1508,10 @@ theorem negControl_outerAcceptsStrictQrom64_zk_rejects_over_cap
 /-! ## 7. Machine-Checked Axiom Audit (`#guard_msgs #print axioms`) -/
 
 section AxiomAudit
+
+/-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq
 
 /-- info: 'Ix.Cert.MultiStark.BatchLogDeg23.batchLogDegLeB_implies_BatchLogDegLE' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
