@@ -68,6 +68,9 @@ import IxCC.Cfg.Rc.Proof.Array.CellsActivation
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlRet
 import IxCC.Cfg.Rc.Proof.Array.CellsStepArg
 import IxCC.Cfg.Rc.Proof.Array.CellsRcUnique
+import IxCC.Cfg.Rc.Proof.Array.CellsFunFacts
+import IxCC.Cfg.Rc.Proof.Array.CellsStepAlloc
+import IxCC.Cfg.Rc.Proof.Array.CellsStepProj
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1285,3 +1288,24 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_dropSlot_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_dropSlot_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_wrapper_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_wrapper_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_alloc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_alloc
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_proj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_proj
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.rawNat64_not_wide' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.rawNat64_not_wide
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellSlots_stored' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellSlots_stored
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_alloc_ctor_wrapper_step'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_alloc_ctor_wrapper_step'

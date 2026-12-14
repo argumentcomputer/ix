@@ -341,7 +341,7 @@ private theorem arr_bindParams_range_aux : ∀ (n off : Nat) (env : Lir.Env) (ws
         have := hhi j' (by omega)
         simpa [show off + (j' + 1) = off + 1 + j' by omega] using this
 
-private theorem arr_bindParams_range (n : Nat) (ws : List Lir.Word) (hlen : ws.length = n) :
+theorem arr_bindParams_range (n : Nat) (ws : List Lir.Word) (hlen : ws.length = n) :
     ∃ env', Lir.bindParams {} (List.range n) ws = some env' ∧
       ∀ j (hj : j < n), env'[j]? = some (ws[j]'(by omega)) := by
   obtain ⟨env', hbp, _, hset⟩ := arr_bindParams_range_aux n 0 {} ws hlen
@@ -3379,10 +3379,12 @@ private theorem arr_pop_free_head_ge1 {mem : X86.Memory} {context base bump limi
   · intro c₁ c₂ a₁ a₂ ha₁ ha₂; exact h.free_disjoint c₁ c₂ a₁ a₂ (hmem_old c₁ a₁ ha₁) (hmem_old c₂ a₂ ha₂)
 
 /-- Execute a non-fieldless constructor allocation wrapper (`allocationWrapper`) on
-`UnifiedAllocatorReady`, also preserving `ArrKindsPreserved` across all prior live cells `< H.size`. -/
-theorem arr_alloc_ctor_wrapper_step
+`UnifiedAllocatorReady`, in either heap mode, also preserving `ArrKindsPreserved` across all prior
+live cells `< H.size`. The allocation step taken, the bytes it writes (the allocator's own and the
+fresh cell's) and the reserved slots it keeps are exposed for invariants of the untouched memory. -/
+theorem arr_alloc_ctor_wrapper_step'
     {lp : Lir.Program} {wrapper procedure destination : Nat} {env : Lir.Env}
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {ctor : Fir.CtorInfo} {fields : List RVal} {words : Nat → Lir.Word}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (hHok : HeapOk H)
@@ -3397,7 +3399,10 @@ theorem arr_alloc_ctor_wrapper_step
     (henv : ∀ i < ctor.arity, env[i]? = some (words i))
     (hvals : ∀ j v, fields[j]? = some v → valueWord addresses v = some (words j))
     (caller : Lir.Frame) (callers : List Lir.Frame) (hdest : caller.dsts = [destination]) :
-    (∃ address bump' mem' slots' lists',
+    (∃ address bump' mem' slots' lists' cls,
+      AllocStep bump lists cls address bump' lists' ∧
+      MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes address cls y) ∧
+      ReservedKept slots slots' ∧
       UnifiedAllocatorReady (H.alloc .rc { ctor, fields }).2 (placeAddr addresses H.size address)
         mem' (fun k => external k + refsIn k [(H.alloc .rc { ctor, fields }).1])
         context base bump' limit slots' lists' ∧
@@ -3576,10 +3581,11 @@ theorem arr_alloc_ctor_wrapper_step
       simpa only [mem', body, hlen] using hp
     have hstep : AllocStep bump lists cls s.address bump (Rt.Rc.Gen.popFree lists cls) :=
       Or.inl ⟨by simp [Rt.Rc.Gen.popFree, hlist], fun c hc => by simp [Rt.Rc.Gen.popFree, hc], rfl⟩
-    obtain ⟨slots', hready'⟩ := hready.install_fresh_cell hHok hstep hcls1 hclsMax hal'
+    obtain ⟨slots', hkept, hready'⟩ := hready.install_fresh_cell_kept hHok hstep hcls1 hclsMax hal'
       (.ctor hneArr hclassOf.symm hliveCtor) hfrAll hfieldsLive hbalAlloc
     have hak := hready.allocStep_arrKindsPreserved hstep hfrAll hliveBack
-    exact .inl ⟨s.address, bump, mem', slots', Rt.Rc.Gen.popFree lists cls, hready', hak, hstar⟩
+    exact .inl ⟨s.address, bump, mem', slots', Rt.Rc.Gen.popFree lists cls, cls, hstep, hfrAll,
+      hkept, hready', hak, hstar⟩
   | nil =>
     have hheadLoad : Lir.loadWord mem .w64 .zero (Rt.Rc.Gen.headAddress context cls) = some 0 := by
       rw [hheadEq]; rw [hlist] at hwh; simp [Lir.loadWord, hwh.read64]
@@ -3671,16 +3677,54 @@ theorem arr_alloc_ctor_wrapper_step
           | loc l => simpa [valueWord, placeAddr, Nat.ne_of_lt hbv] using hval)
         simpa only [mem', body, hlen] using hp
       have hstep : AllocStep bump lists cls bump next lists := Or.inr ⟨hlist, rfl, rfl, rfl⟩
-      obtain ⟨slots', hready'⟩ := hready.install_fresh_cell hHok hstep hcls1 hclsMax hal'
-        (.ctor hneArr hclassOf.symm hliveCtor) hfrAll hfieldsLive hbalAlloc
+      obtain ⟨slots', hkept, hready'⟩ := hready.install_fresh_cell_kept hHok hstep hcls1 hclsMax
+        hal' (.ctor hneArr hclassOf.symm hliveCtor) hfrAll hfieldsLive hbalAlloc
       have hak := hready.allocStep_arrKindsPreserved hstep hfrAll hliveBack
-      exact .inl ⟨bump, next, mem', slots', lists, hready', hak, hstar⟩
+      exact .inl ⟨bump, next, mem', slots', lists, cls, hstep, hfrAll, hkept, hready', hak, hstar⟩
     · have hfitFalse : Lir.Cond.holds .ule .w64 (bump + UInt64.ofNat (classBytes cls)) limit = false := by
         simp only [Lir.Cond.holds, truncate_w64, decide_eq_false_iff_not, UInt64.le_iff_toNat_le, hnextNat]
         omega
       have hshort := Rt.Rc.Gen.alloc_short mem context bump limit L cls 0 hLok hLcls
         hheadLoad hbumpLoad hlimLoad hcarry hfitFalse
       exact .inr (allocation_wrapper_failure hpos hsmall htag hshort hwrap hproc (caller :: callers))
+
+/-- Execute a non-fieldless constructor allocation wrapper (`allocationWrapper`) on
+`UnifiedAllocatorReady`, also preserving `ArrKindsPreserved` across all prior live cells `< H.size`. -/
+theorem arr_alloc_ctor_wrapper_step
+    {lp : Lir.Program} {wrapper procedure destination : Nat} {env : Lir.Env}
+    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {ctor : Fir.CtorInfo} {fields : List RVal} {words : Nat → Lir.Word}
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    (hHok : HeapOk H)
+    (hready : UnifiedAllocatorReady H addresses mem (fun k => external k + refsIn k fields)
+      context base bump limit slots lists)
+    (hpos : 0 < ctor.arity) (hsmall : ctor.arity ≤ Rt.maxFields) (htag : ctor.tag ≤ Rt.maxTag)
+    (hneArr : ctor.key ≠ .arr) (hlen : fields.length = ctor.arity)
+    (hnobj : ctor.nobj = ctor.arity) (hnsc : ctor.nscalar = 0)
+    (hshared : ctor.fieldKinds = List.replicate ctor.arity .shared)
+    (hwrap : lp.funcs[wrapper]? = some (allocationWrapper procedure ctor.arity))
+    (hproc : lp.funcs[procedure]? = some (Rt.Rc.Gen.alloc (CellLayout.ofFields ctor.arity ctor.tag)))
+    (henv : ∀ i < ctor.arity, env[i]? = some (words i))
+    (hvals : ∀ j v, fields[j]? = some v → valueWord addresses v = some (words j))
+    (caller : Lir.Frame) (callers : List Lir.Frame) (hdest : caller.dsts = [destination]) :
+    (∃ address bump' mem' slots' lists',
+      UnifiedAllocatorReady (H.alloc .rc { ctor, fields }).2 (placeAddr addresses H.size address)
+        mem' (fun k => external k + refsIn k [(H.alloc .rc { ctor, fields }).1])
+        context base bump' limit slots' lists' ∧
+      ArrKindsPreserved H (H.alloc .rc { ctor, fields }).2 addresses (placeAddr addresses H.size address)
+        mem mem' ∧
+      Sem.Star (Lir.semStep lp)
+        { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers } 1
+        { mem := mem', ctx := context,
+          stack := { caller with env := caller.env.insert destination address, dsts := [] } :: callers }) ∨
+    Sem.Reaches (Lir.semStep lp)
+      { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers }
+      1 (.resource .heap) := by
+  rcases arr_alloc_ctor_wrapper_step' hHok hready hpos hsmall htag hneArr hlen hnobj hnsc hshared
+      hwrap hproc henv hvals caller callers hdest with
+    ⟨address, bump', mem', slots', lists', _, _, _, _, hready', hak, hstar⟩ | hfail
+  · exact .inl ⟨address, bump', mem', slots', lists', hready', hak, hstar⟩
+  · exact .inr hfail
 
 private theorem arr_alloc_takeArgs_noPriv {Γ Γ₁ : Ctx} {ρo : Own.Env} {priv : Nat → Prop}
     (hpriv : ∀ l, priv l → ∀ x, Γ.avail x = true → ρo.get? x ≠ some (.loc l))
