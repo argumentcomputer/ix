@@ -34,6 +34,9 @@ import IxCC.Cfg.Rc.Proof.Array.CellsLibrary
 import IxCC.Cfg.Rc.Proof.NatCells.LibraryGate
 import IxCC.Cfg.Rc.Proof.NatCells.BigLitGate
 import IxCC.Cfg.Rc.Proof.Array.CellsNoBigLit
+import IxCC.Cfg.Rc.Proof.NatCells.RawResultGate
+import IxCC.Cfg.Rc.Proof.Array.CellsRawResult
+import IxCC.Cfg.Rc.Proof.Array.CellsStepPrim
 import IxCC.Cfg.Rc.Proof.NatCells.PackedToList
 import IxCC.Cfg.Rc.Proof.Array.CellsFastLeafDec
 import IxCC.Cfg.Rc.Proof.Array.CellsRawDst
@@ -88,6 +91,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsResultLib
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsEntryResult
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlResult
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1482,3 +1486,39 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsShape_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsShape_entry
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.consumeFunction_blockAt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.consumeFunction_blockAt
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsActivation.consumedBlock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsActivation.consumedBlock
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_trap_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_trap_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_ret_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_ret_result
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_rawResult' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_rawResult
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.rawResult' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.rawResult
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.tcallRawResult' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.tcallRawResult
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_prim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_prim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_compare_bools' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_compare_bools
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_prim_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_prim_true
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_layoutKeys' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_layoutKeys
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_regBound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_regBound
