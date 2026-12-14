@@ -1627,6 +1627,29 @@ private def meetInv (a b : BlockInv) : BlockInv :=
       srcEq1.map fun (x, e) =>
         let e' := (e.subst (srcLookup m)).norm
         if e'.fitsSize 16 && e'.isTotal && e'.isMemFree && !e'.vars.contains x && e'.vars.all defSet.contains then (x, e') else (x, e)
+  -- Two registers both sides state equal, each through its own equation, lose both equations when
+  -- the sides state them differently (an outer value in one, a loop-header parameter in the
+  -- other). Their equality still holds on both sides: keep it as an alias to the smallest such
+  -- register that keeps no equation, so the name survives into later invariants.
+  let valOf (eqs : List (VReg × SymExpr)) (sub : VReg → SymExpr) (v : VReg) : SymExpr :=
+    match eqs.find? (·.1 == v) with
+    | some (_, e) => (e.subst sub).norm
+    | none => (sub v).norm
+  let bare := srcDef.filter fun v => !(srcEq.any (·.1 == v))
+  let vals := bare.map fun v => (v, valOf a.srcEq subA v, valOf b.srcEq subB v)
+  let aliases := vals.filterMap fun (x, ax, bx) =>
+    if ax == .reg x && bx == .reg x then none
+    else
+      let reps := vals.filterMap fun (z, az, bz) =>
+        if z < x && az == ax && bz == bx then some z else none
+      reps.min?.map fun z => (x, SymExpr.reg z)
+  let srcEq :=
+    if aliases.isEmpty then srcEq
+    else
+      let aliased := aliases.map (·.1)
+      srcEq ++ aliases.filter fun (_, e) => match e with
+        | .reg z => !aliased.contains z
+        | _ => true
   let tgtFromA := a.tgtOf.filter fun (y, e) =>
     b.tgtOf.contains (y, e) ||
     (e.isTotal && e.isMemFree && e.vars.all defSet.contains &&
@@ -3062,10 +3085,13 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
                               -- previous entry state (a first-iteration constant, say) and the meet with
                               -- them would drop an equality the new entry state establishes and the loop
                               -- preserves. Their sources are re-queued and send fresh back edges in this pass.
+                              -- Only the passes before widening restart: in nested loops an inner restart
+                              -- changes the outer back edge, which changes the inner entry edge again, so
+                              -- restarting throughout can keep the passes from ever reaching a fixpoint.
                               let posT := rpoPos.getD tgt 0
                               let bucket0 := ((es[tgt]!).find? (·.1 == tgt')).map (·.2)
                               let restart : Bool :=
-                                loopHdrsF.contains tgt && posL < posT &&
+                                !widen && loopHdrsF.contains tgt && posL < posT &&
                                 match bucket0 with
                                 | some ents =>
                                     match ents.find? (·.1 == (L, bp.target, eIdx)) with

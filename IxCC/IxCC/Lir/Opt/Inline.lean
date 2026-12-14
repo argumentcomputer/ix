@@ -474,14 +474,17 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
         else if nCalls ≤ 1 then 96
         else 64
       let totalCap := if hasHeapStore then 260 else 200
+      -- Each peel copies the cold blocks too, but they are laid out away from the hot path, so
+      -- they count at a quarter towards the size caps.
+      let size := hotBlks + (F.blocks.size - hotBlks) / 4
       if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
-         hotBlks > 48 || hotStmts > 140 || F.blocks.size > totalCap || !funcHasRet F then
+         hotBlks > 48 || hotStmts > 140 || size > totalCap || !funcHasRet F then
         none
       else if nCalls > 4 then
         none
       else if hotBlks + hotBlks + 1 > cap then
         none
-      else if F.blocks.size + F.blocks.size + 1 > totalCap + 120 then
+      else if size + size + 1 > totalCap + 120 then
         none
       else
         let pickLast := peelCount % 2 == 1

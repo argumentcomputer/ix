@@ -180,6 +180,30 @@ def localTier (F : Func) : LocalTier :=
   if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then .skipped
   else (optimizeFuncTier F).2.2.1
 
+/-- At the first block `rejectReason` refuses, `plan` with every parameter of the target block
+that the entry invariant leaves unbound paired with the source block's parameter at the same
+position: what the checker says then names the incoming edge that cannot establish the pairing. -/
+def pairUnboundParams (F G : Func) (plan : FuncPlan) : Option (Label × List Nat × FuncPlan) :=
+  let bad := (List.range F.blocks.size).find? fun L =>
+    match plan.blocks[L]? with
+    | some (some bp) => !checkBlock F G plan L bp
+    | _ => false
+  bad.bind fun L =>
+    match plan.blocks[L]?, F.blocks[L]? with
+    | some (some bp), some fb =>
+      match G.blocks[bp.target]? with
+      | some gb =>
+        let missing := (gb.params.zip fb.params).filter fun (gp, _) =>
+          !(bp.entryInv.tgtOf.any (·.1 == gp))
+        if missing.isEmpty then none
+        else
+          let inv := { bp.entryInv with
+            tgtOf := bp.entryInv.tgtOf ++ missing.map fun (gp, fp) => (gp, SymExpr.reg fp) }
+          some (L, missing.map (·.1),
+            { plan with blocks := plan.blocks.set! L (some { bp with entryInv := inv }) })
+      | none => none
+    | _, _ => none
+
 /-- `--stats` lines: how many functions keep each tier, and every function that falls back. -/
 def auditLines (p : Program) : List String :=
   let tiers := (List.range p.funcs.size).filterMap fun fi =>
@@ -196,7 +220,14 @@ def auditLines (p : Program) : List String :=
     s!"lir.opt audit: f{fi}{named} ({F.blocks.size} blocks): full pipeline rejected, keeps {t.text}" ::
     let G := hoistLargeConstsFunc (gvnFunc (licmFunc (gvnFunc F)))
     let F1 := gvnFunc F
-    [s!"lir.opt audit: f{fi} full candidate: {rejectReason F G (inferFuncPlan F G)}",
-     s!"lir.opt audit: f{fi} gvn-only candidate: {rejectReason F F1 (inferFuncPlan F F1)}"]
+    let plG := inferFuncPlan F G
+    let paired := match pairUnboundParams F G plG with
+      | some (L, gps, pl') =>
+        [s!"lir.opt audit: f{fi} full candidate with b{L}'s unbound target parameters \
+          {gps.map (s!"v{·}")} paired: {rejectReason F G pl'}"]
+      | none => []
+    s!"lir.opt audit: f{fi} full candidate: {rejectReason F G plG}" ::
+    s!"lir.opt audit: f{fi} gvn-only candidate: {rejectReason F F1 (inferFuncPlan F F1)}" ::
+    paired
 
 end IxCC.Lir.Opt
