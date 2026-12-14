@@ -653,6 +653,114 @@ theorem fixedRootStreamed_eq {D : Type} (p : StreamPar) {sys : System Goldilocks
     fixedRootStreamed p sys logRows col = FixedKeygen.fixedRoot sys T :=
   fixedRootStreamedWith_eq p .v6Batch hc
 
+/-! ## The fixed matrices of a tiling description -/
+
+/-- Column `c` of a fixed matrix, as canonical words: what the streamed root reads. -/
+def tilingFixedColumn (s : TilingFixedSpec) (c : ℕ) : Array Goldilocks :=
+  Array.ofFn (n := s.rows) fun r => fpWord (s.fixed r.val c)
+
+theorem keygenFixedRows_tiling2 (specs : List TilingFixedSpec) (ci : ℕ) (hci : ci < specs.length) :
+    FixedKeygen.fixedRows (tiling2FixedTraceOfSpecs specs) ci = tilingFixedRows (specs[ci]'hci) := by
+  simp [FixedKeygen.fixedRows, tiling2FixedTraceOfSpecs, Array.getD_eq_getD_getElem?, hci]
+
+/-- **The columns of the constructed trace.** Under the shape and power-of-two checks, the
+heights `log2 rows` and any source `col` of the columns of the matrices are the heights and
+columns of `tiling2FixedTraceOfSpecs specs`. -/
+theorem columnsOf_tiling2 {sys : System Goldilocks Digest} {specs : List TilingFixedSpec}
+    (h : tiling2FixedShapeB sys specs = true)
+    (h2 : tiling2FixedPow2B sys sys.fri.logBlowup = true)
+    {col : ℕ → ℕ → Array Goldilocks}
+    (hcol : ∀ ci (hci : ci < specs.length), ∀ c < (specs[ci]'hci).width,
+      col ci c = tilingFixedColumn (specs[ci]'hci) c) :
+    FixedRootStream.ColumnsOf sys (tiling2FixedTraceOfSpecs specs)
+      (fun ci => Nat.log2 (specs.getD ci default).rows) col := by
+  obtain ⟨hlen, hall⟩ := tiling2FixedShapeB_spec h
+  simp only [tiling2FixedPow2B, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    List.mem_range, beq_iff_eq] at h2
+  obtain ⟨-, hpow⟩ := h2
+  have hlogeq : ∀ ci (hci : ci < specs.length),
+      fixedLog (tiling2FixedTraceOfSpecs specs) ci = Nat.log2 (specs[ci]'hci).rows := by
+    intro ci hci
+    unfold fixedLog
+    rw [keygenFixedRows_tiling2 specs ci hci, tilingFixedRows_size]
+  refine ⟨fun ci hci => ?_, fun ci hci _ => ?_, fun ci hci c hc => ?_⟩
+  · have hci' : ci < specs.length := by rw [hlen]; exact hci
+    rw [hlogeq ci hci', List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hci',
+      Option.getD_some]
+  · have hci' : ci < specs.length := by rw [hlen]; exact hci
+    obtain ⟨-, hheight, -, -⟩ := hall ci hci'
+    rw [hlogeq ci hci', ← hheight]
+    exact (hpow ci hci).2
+  · have hci' : ci < specs.length := by rw [hlen]; exact hci
+    obtain ⟨-, hheight, -, hwidth⟩ := hall ci hci'
+    have hrows : 2 ^ fixedLog (tiling2FixedTraceOfSpecs specs) ci = (specs[ci]'hci').rows := by
+      rw [hlogeq ci hci', ← hheight]
+      exact (hpow ci hci).1.symm
+    rw [hcol ci hci' c (hwidth ▸ hc)]
+    apply Array.ext
+    · simp [tilingFixedColumn, fixedColumn, hrows]
+    · intro r h1 _
+      have hr : r < (specs[ci]'hci').rows := by simpa [tilingFixedColumn] using h1
+      simp only [tilingFixedColumn, fixedColumn, Array.getElem_ofFn]
+      rw [keygenFixedRows_tiling2 specs ci hci', tilingFixedRows_getD _ hr (hwidth ▸ hc)]
+
+open FixedRootStream in
+/-- **The Boolean of a root run**, for fixed matrices `specs` and a source `col` of their columns:
+the shape check of the key, the power-of-two check of its heights, and the key's commitment
+`commit` equal to the streamed root of the columns. -/
+def tiling2FixedRootB (p : StreamPar) (sys : System Goldilocks Digest)
+    (commit : Option (Array Digest)) (specs : List TilingFixedSpec)
+    (col : ℕ → ℕ → Array Goldilocks) : Bool :=
+  tiling2FixedShapeB sys specs && tiling2FixedPow2B sys sys.fri.logBlowup &&
+    decide (commit =
+      some #[fixedRootStreamed p sys (fun ci => Nat.log2 (specs.getD ci default).rows) col])
+
+section RootB
+
+open FixedRootStream
+
+variable {p : StreamPar} {sys : System Goldilocks Digest} {commit : Option (Array Digest)}
+  {specs : List TilingFixedSpec} {col : ℕ → ℕ → Array Goldilocks}
+
+theorem tiling2FixedRootB_shape (h : tiling2FixedRootB p sys commit specs col = true) :
+    tiling2FixedShapeB sys specs = true := by
+  simp only [tiling2FixedRootB, Bool.and_eq_true] at h
+  exact h.1.1
+
+/-- `hT` of a transparent hop, from the Boolean of the root run. -/
+theorem tiling2FixedRootB_fixedTraceOk (h : tiling2FixedRootB p sys commit specs col = true) :
+    KeyChecks.fixedTraceOk sys (tiling2FixedTraceOfSpecs specs) = true := by
+  simp only [tiling2FixedRootB, Bool.and_eq_true] at h
+  exact fixedTraceOk_of_shape h.1.1 h.1.2
+
+/-- **`hRoot` of a transparent hop, from the Boolean of the root run**: the key's commitment is
+`FixedKeygen.fixedRoot` of the constructed trace, when `col` gives the columns of the matrices. -/
+theorem tiling2FixedRootB_root
+    (hcol : ∀ ci (hci : ci < specs.length), ∀ c < (specs[ci]'hci).width,
+      col ci c = tilingFixedColumn (specs[ci]'hci) c)
+    (h : tiling2FixedRootB p sys commit specs col = true) :
+    commit = some #[FixedKeygen.fixedRoot sys (tiling2FixedTraceOfSpecs specs)] := by
+  simp only [tiling2FixedRootB, Bool.and_eq_true, decide_eq_true_eq] at h
+  rw [h.2, fixedRootStreamed_eq p (columnsOf_tiling2 h.1.1 h.1.2 hcol)]
+
+end RootB
+
+/-! ## The split of the bundled pinned checker -/
+
+open CertiFri.P3.Wire in
+/-- **`Profile.keyChecksPinnedImported` from its parts**, so that hops 2 and 3 can take the root
+conjunct from a streamed evaluation (`tiling2FixedRootB_root`) and the shape conjunct from
+`tiling2FixedRootB_fixedTraceOk`. -/
+theorem keyChecksPinnedImported_of_parts {P : Profile} {pre : Preset} {vkBytes : ByteArray}
+    {T : FixedTrace Goldilocks} {balance plain : Bool} {k : Key} {sys : System Goldilocks Digest}
+    (hdec : decodeKey vkBytes = some k) (hsys : k.toPinnedSystem = some sys)
+    (hw : k.wireOk = true) (hck : k.check = true) (hT : KeyChecks.fixedTraceOk sys T = true)
+    (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
+    (hsysOk : KeyChecks.pinnedSysOk P pre sys balance plain = true)
+    (hgate : KeyChecks.pinnedGateOk P sys = true) :
+    P.keyChecksPinnedImported pre vkBytes T balance plain = true := by
+  simp [Profile.keyChecksPinnedImported, hdec, hsys, hw, hck, hT, hRoot, hsysOk, hgate]
+
 /-! ## Axiom audit -/
 
 /-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.hashBlocksWith_eq_stream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -666,5 +774,17 @@ theorem fixedRootStreamed_eq {D : Type} (p : StreamPar) {sys : System Goldilocks
 /-- info: 'Ix.Cert.ProgramBridge.fixedRootStreamed_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fixedRootStreamed_eq
+
+/-- info: 'Ix.Cert.ProgramBridge.tiling2FixedRootB_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms tiling2FixedRootB_root
+
+/-- info: 'Ix.Cert.ProgramBridge.tiling2FixedRootB_fixedTraceOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms tiling2FixedRootB_fixedTraceOk
+
+/-- info: 'Ix.Cert.ProgramBridge.keyChecksPinnedImported_of_parts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms keyChecksPinnedImported_of_parts
 
 end Ix.Cert.ProgramBridge
