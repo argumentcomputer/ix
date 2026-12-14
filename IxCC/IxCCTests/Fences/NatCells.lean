@@ -58,6 +58,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsStage
 import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
 import IxCC.Cfg.Rc.Proof.Array.CellsStageSim
 import IxCC.Cfg.Rc.Proof.Array.CellsStored
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlEdge
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlFused
+import IxCC.Cfg.Rc.Proof.Array.CellsLitSpec
+import IxCC.Cfg.Rc.Proof.Array.CellsStageLibrary
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1148,3 +1152,57 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_accepted_eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_accepted_eval_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.jump_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.jump_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.trap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.edgeCells_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.edgeCells_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.coercedJump_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.coercedJump_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.fused_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.fused_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.compareEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.compareEntry
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natLitCells_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natLitCells_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natLitSpec_of_fns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natLitSpec_of_fns
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.staticCell_of_mark' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.staticCell_of_mark
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.limbStores_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.limbStores_exec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_library' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_library
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsStageRaw_cursor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsStageRaw_cursor
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_user' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_user
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_cursor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_cursor
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_lowerPublic_stage' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_lowerPublic_stage
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.FusedDoneCells.of_last' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.FusedDoneCells.of_last
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_libStopped' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsStage_libStopped
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsSourceStage_arrRuntimeFuncs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsSourceStage_arrRuntimeFuncs
