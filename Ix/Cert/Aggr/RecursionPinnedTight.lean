@@ -292,8 +292,7 @@ theorem logInvalidAccepted_of_fixedNode {P : Profile} {k₀ : Key} {msgsOf : Byt
   obtain ⟨hbt, hl⟩ := hpure
   subst hl
   obtain ⟨rfl, hgate⟩ := Bool.and_eq_true_iff.mp hbt.symm
-  unfold familyGate at hgate
-  obtain ⟨⟨d, hd⟩, G', hG'⟩ := @of_decide_eq_true _ (Classical.propDecidable _) hgate
+  obtain ⟨⟨d, hd⟩, ⟨G', hG'⟩, -⟩ := familyGate_eq_true_iff.mp hgate
   have hvk := familyDigest_spec ⟨d, hd⟩
   let G₀ : DomainSep.KeyedInput → Digest := Log.toFun l fun _ => default
   have hG₀ : ∀ x y, l.dlookup x = some y → G₀ x = y := fun _ _ hxy => Log.toFun_of_dlookup _ hxy

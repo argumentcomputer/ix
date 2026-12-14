@@ -103,7 +103,7 @@ theorem vmChildStatement_of_accepted {PA : Profile} {vkV : ByteArray} {kA kV : K
   have hV' : familyIdx kA kV c = some false := hV
   simp only [twoKeyVerifier, RomVerifier.dispatch, hV', Option.elim, twoKeyVerifiers,
     Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
-  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2 hpol hcl (hH hV)
+  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2.1 hpol hcl (hH hV)
 
 /-- **Deriving `ChildSoundAfter` for `VmChildStatement` from `ChildSoundAfter` for
 `VmChildHolds` plus child acceptance and batch policy (IX-79).** When every IxVM child of an

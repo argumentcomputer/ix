@@ -221,6 +221,45 @@ noncomputable def twoKeyRecSystem (PA PV : Profile) (kA kV : Key) (msgsOf : Byte
   children := children
   calls := calls
 
+/-- **A node the tree's verifier accepts passes Ix's batch policy** for the template of its
+family: the aggregation template `kA` for a node of the aggregation family, the IxVM template `kV`
+for a node of the IxVM family. The verifier's gate checks it (`familyGate`), so no hypothesis
+about the tree's accepted nodes ranges over a node outside the policy. -/
+theorem batchPolicyOk_of_twoKey_accepts {PA PV : Profile} {kA kV : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier (fixedCheckOf PV kV sysV TV) NV vV}
+    {l : Log ByteAns} {n : ByteNode}
+    (h : Accepts (twoKeyVerifier PA PV kA kV msgsOf hvA hvV) l n) :
+    (familyIdx kA kV n = some true →
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk kA (msgsOf n.2.2) n.2.2 = true) ∧
+    (familyIdx kA kV n = some false →
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk kV (msgsOf n.2.2) n.2.2 = true) := by
+  obtain ⟨G, -, hv⟩ := h
+  refine ⟨fun hi => ?_, fun hi => ?_⟩
+  · simp only [twoKeyVerifier, RomVerifier.dispatch, hi, Option.elim, twoKeyVerifiers,
+      Bool.cond_true, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
+    exact hv.2.2.2
+  · simp only [twoKeyVerifier, RomVerifier.dispatch, hi, Option.elim, twoKeyVerifiers,
+      Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
+    exact hv.2.2.2
+
+/-- **Negative control.** The tree's verifier accepts, from no log, no node of the IxVM family
+that fails Ix's batch policy. -/
+theorem not_accepts_twoKey_of_policy {PA PV : Profile} {kA kV : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier (fixedCheckOf PV kV sysV TV) NV vV}
+    {l : Log ByteAns} {n : ByteNode} (hi : familyIdx kA kV n = some false)
+    (hpol : Ix.Cert.MultiStark.Pinned.batchPolicyOk kV (msgsOf n.2.2) n.2.2 = false) :
+    ¬ Accepts (twoKeyVerifier PA PV kA kV msgsOf hvA hvV) l n := fun h => by
+  rw [(batchPolicyOk_of_twoKey_accepts h).2 hi] at hpol
+  cases hpol
+
 /-- The knowledge errors of the two families after `twoKeySetup` at `Q` queries: for the
 aggregation key, CertiFRI's bound after the generation of the IxVM key is absorbed into the
 adversary (`knowledgeSoundAfter_pairSetup`); for the IxVM key, `κV` after the whole key

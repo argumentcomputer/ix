@@ -1,4 +1,5 @@
 import Ix.Cert.Aggr.RecursionBytes
+import Ix.Cert.MultiStark.PinnedVerifier
 import CertiFriProofs.P3.ByteLinkPinnedFixed
 
 set_option autoImplicit false
@@ -489,14 +490,49 @@ theorem familyDigest_spec {k₀ : Key} {vk : ByteArray} (h : ∃ d, vk = encodeK
   · next h' => exact h'.choose_spec
   · next h' => exact absurd h h'
 
-/-- The checks on a node that read no oracle: its key is a member of the family of `k₀`, and the
+/-- The checks on a node that read no oracle: its key is a member of the family of `k₀`, the
 pinned byte-level verifier of `P` accepts it against some oracle (so it decodes, and its
-statement passes the profile's statement and preamble checks). -/
+statement passes the profile's statement and preamble checks), and the node passes Ix's batch
+policy (`Ix.Cert.MultiStark.Pinned.batchPolicyOk`, at the row bound `MAX_BATCH_ROWS`) for the
+template key. The policy reads the key only through fields `keyWith` leaves alone, so it is the
+policy of the node's own key. The deployed verifier (`Pinned.verifyBatchBytesPinnedWith`) and the
+aggregation circuit's child check make the same policy check, so this gate accepts no node they
+refuse on policy grounds. -/
 noncomputable def familyGate (P : Profile) (k₀ : Key) (msgsOf : ByteArray → ByteArray)
     (n : ByteNode) : Bool :=
   @decide ((∃ d, n.1 = encodeKey (keyWith k₀ d)) ∧
-    ∃ G : DomainSep.KeyedInput → Digest,
-      P.verifyBytesPinnedOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) (Classical.propDecidable _)
+    (∃ G : DomainSep.KeyedInput → Digest,
+      P.verifyBytesPinnedOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) ∧
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true)
+    (Classical.propDecidable _)
+
+/-- What `familyGate` checks. -/
+theorem familyGate_eq_true_iff {P : Profile} {k₀ : Key} {msgsOf : ByteArray → ByteArray}
+    {n : ByteNode} :
+    familyGate P k₀ msgsOf n = true ↔
+      (∃ d, n.1 = encodeKey (keyWith k₀ d)) ∧
+      (∃ G : DomainSep.KeyedInput → Digest,
+        P.verifyBytesPinnedOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) ∧
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true := by
+  unfold familyGate
+  exact ⟨@of_decide_eq_true _ (Classical.propDecidable _),
+    @decide_eq_true _ (Classical.propDecidable _)⟩
+
+/-- **A node that passes the gate passes Ix's batch policy.** -/
+theorem batchPolicyOk_of_familyGate {P : Profile} {k₀ : Key} {msgsOf : ByteArray → ByteArray}
+    {n : ByteNode} (h : familyGate P k₀ msgsOf n = true) :
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true :=
+  (familyGate_eq_true_iff.mp h).2.2
+
+/-- **Negative control.** A node that fails Ix's batch policy fails the gate, whatever the pinned
+byte-level verifier says of it. -/
+theorem familyGate_eq_false_of_policy {P : Profile} {k₀ : Key} {msgsOf : ByteArray → ByteArray}
+    {n : ByteNode}
+    (h : Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = false) :
+    familyGate P k₀ msgsOf n = false := by
+  cases hg : familyGate P k₀ msgsOf n with
+  | false => rfl
+  | true => rw [batchPolicyOk_of_familyGate hg] at h; cases h
 
 /-- The attempt of CertiFRI's check `fixedCheckOf` for a node: its key's commitment and its
 decoded proof. -/
@@ -517,6 +553,32 @@ noncomputable def fixedNodeVerifier (P : Profile) (k₀ : Key) (msgsOf : ByteArr
   queries := N
   run_eq n G := by rw [run_bind, hv.run_eq]; rfl
   queryBound n := queryBound_bind_pure (hv.queryBound (familyAttempt k₀ n)) _
+
+/-- **A node `fixedNodeVerifier` accepts passes Ix's batch policy**, against whatever oracle it
+is accepted. -/
+theorem batchPolicyOk_of_fixedNode_verdict {P : Profile} {k₀ : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {N : ℕ}
+    {verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hv : ComputesByteVerifier (fixedCheckOf P k₀ sys T) N verifyM}
+    {G : DomainSep.KeyedInput → Digest} {n : ByteNode}
+    (h : (fixedNodeVerifier P k₀ msgsOf hv).verdict G n = true) :
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true := by
+  have h' : (fixedCheckOf P k₀ sys T G (familyAttempt k₀ n) && familyGate P k₀ msgsOf n) = true := h
+  exact batchPolicyOk_of_familyGate (Bool.and_eq_true_iff.mp h').2
+
+/-- **Negative control.** `fixedNodeVerifier` rejects, against every oracle, a node that fails
+Ix's batch policy. -/
+theorem fixedNode_verdict_eq_false_of_policy {P : Profile} {k₀ : Key}
+    {msgsOf : ByteArray → ByteArray}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {N : ℕ}
+    {verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    (hv : ComputesByteVerifier (fixedCheckOf P k₀ sys T) N verifyM)
+    (G : DomainSep.KeyedInput → Digest) {n : ByteNode}
+    (h : Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = false) :
+    (fixedNodeVerifier P k₀ msgsOf hv).verdict G n = false := by
+  show (fixedCheckOf P k₀ sys T G (familyAttempt k₀ n) && familyGate P k₀ msgsOf n) = false
+  rw [familyGate_eq_false_of_policy h, Bool.and_false]
 
 /-- **Swapping the oracle of an acceptance.** If the pinned byte-level verifier accepts a node
 against some oracle `G'`, it accepts it against every oracle `G` under which the pinned check of
@@ -583,8 +645,7 @@ theorem fixedNode_link (P : Profile) (k₀ : Key) (msgsOf : ByteArray → ByteAr
   obtain ⟨hbt, hl⟩ := hpure
   subst hl
   obtain ⟨rfl, hgate⟩ := Bool.and_eq_true_iff.mp hbt.symm
-  unfold familyGate at hgate
-  obtain ⟨⟨d, hd⟩, G', hG'⟩ := @of_decide_eq_true _ (Classical.propDecidable _) hgate
+  obtain ⟨⟨d, hd⟩, ⟨G', hG'⟩, -⟩ := familyGate_eq_true_iff.mp hgate
   have hvk := familyDigest_spec ⟨d, hd⟩
   have hcheck : ∀ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) →
       fixedCheckOf P k₀ sys T G (familyAttempt k₀ n) = true :=

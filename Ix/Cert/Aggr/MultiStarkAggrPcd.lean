@@ -1269,15 +1269,37 @@ open CertiFri.P3.VerifyBytesPinnedWeak
 open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
 open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
 
-/-- Weak-verifier analogue of `Recursion.familyGate`: the node's key is in the family of `k₀` and
+/-- Weak-verifier analogue of `Recursion.familyGate`: the node's key is in the family of `k₀`,
 the weak pinned byte-level verifier (`Profile.verifyBytesPinnedWeakOf`) accepts the node against
-some oracle. -/
+some oracle, and the node passes Ix's batch policy (`Pinned.batchPolicyOk`, at the row bound
+`MAX_BATCH_ROWS`) for the template key, as the aggregation circuit's child check and
+`Pinned.verifyBatchBytesPinnedWeak` require. -/
 noncomputable def familyGateWeak (P : Profile) (k₀ : Key) (msgsOf : ByteArray → ByteArray)
     (n : ByteNode) : Bool :=
   @decide ((∃ d, n.1 = encodeKey (keyWith k₀ d)) ∧
-    ∃ G : DomainSep.KeyedInput → Digest,
-      P.verifyBytesPinnedWeakOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true)
+    (∃ G : DomainSep.KeyedInput → Digest,
+      P.verifyBytesPinnedWeakOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) ∧
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true)
     (Classical.propDecidable _)
+
+/-- What `familyGateWeak` checks. -/
+theorem familyGateWeak_eq_true_iff {P : Profile} {k₀ : Key} {msgsOf : ByteArray → ByteArray}
+    {n : ByteNode} :
+    familyGateWeak P k₀ msgsOf n = true ↔
+      (∃ d, n.1 = encodeKey (keyWith k₀ d)) ∧
+      (∃ G : DomainSep.KeyedInput → Digest,
+        P.verifyBytesPinnedWeakOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) ∧
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true := by
+  unfold familyGateWeak
+  exact ⟨@of_decide_eq_true _ (Classical.propDecidable _),
+    @decide_eq_true _ (Classical.propDecidable _)⟩
+
+/-- **A node that passes the weak gate passes Ix's batch policy.** -/
+theorem batchPolicyOk_of_familyGateWeak {P : Profile} {k₀ : Key}
+    {msgsOf : ByteArray → ByteArray} {n : ByteNode}
+    (h : familyGateWeak P k₀ msgsOf n = true) :
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true :=
+  (familyGateWeak_eq_true_iff.mp h).2.2
 
 /-- Weak-verifier analogue of `Recursion.fixedNodeVerifier`: runs CertiFRI's computation `verifyM`
 of `fixedCheckWeakOf` (`qlog = fun _ => 0`) on the node's attempt and checks `familyGateWeak`. -/
@@ -1406,8 +1428,7 @@ theorem logInvalidAcceptedWeak_of_fixedNodeWeak {P : Profile} {k₀ : Key}
   obtain ⟨hbt, hl⟩ := hpure
   subst hl
   obtain ⟨rfl, hgate⟩ := Bool.and_eq_true_iff.mp hbt.symm
-  unfold familyGateWeak at hgate
-  obtain ⟨⟨d, hd⟩, G', hG'⟩ := @of_decide_eq_true _ (Classical.propDecidable _) hgate
+  obtain ⟨⟨d, hd⟩, ⟨G', hG'⟩, -⟩ := familyGateWeak_eq_true_iff.mp hgate
   have hvk := familyDigest_spec ⟨d, hd⟩
   let G₀ : DomainSep.KeyedInput → Digest := Log.toFun l fun _ => default
   have hG₀ : ∀ x y, l.dlookup x = some y → G₀ x = y := fun _ _ hxy => Log.toFun_of_dlookup _ hxy

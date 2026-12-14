@@ -335,7 +335,7 @@ theorem ixChildKnowledge_of_accepted_policy {PA : Profile} {vkV : ByteArray} {kA
   simp only [twoKeyRecSystem, twoKeyVerifier, RomVerifier.dispatch, hV', Option.elim,
     twoKeyVerifiers, Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate,
     decide_eq_true_eq] at hv
-  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2 hp hcl (leafHolds_of_good hV hG)
+  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2.1 hp hcl (leafHolds_of_good hV hG)
 
 /-! ## The consumer statement over the extractor's tree -/
 
