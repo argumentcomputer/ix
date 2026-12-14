@@ -83,6 +83,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimGuard
 import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
 import IxCC.Cfg.Rc.Proof.Array.CellsShapeStep
+import IxCC.Cfg.Rc.Proof.Array.CellsPhysical
+import IxCC.Cfg.Rc.Proof.Array.CellsResultLib
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1423,3 +1425,21 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsShapeState.bind_update' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsShapeState.bind_update
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.eval_physical_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.eval_physical_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_bind_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_bind_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_declare_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_declare_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsActivation.declare' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsActivation.declare
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.libStopped
