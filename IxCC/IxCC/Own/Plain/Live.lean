@@ -16,6 +16,9 @@ Places `inc`/`dec` by backwards liveness over `Fir.Code`:
   projections/copies of immediates) incur zero RC actions and are excluded from join captures.
 * A join captures exactly the non-immediate variables its body uses besides its parameters.
 * `trap` drops nothing (it terminates execution immediately).
+* In the big-`Nat` mode (`liveMap F true`) a primitive's operands and `Nat` result are not
+  immediates: the operands are read under `cellsSig` and released after their last use, and the
+  result is owned like a call's (moved into its last consuming use, released when dead).
 
 This producer is **untrusted** and validated by the formally proved ownership checker
 (`IxCC.Own.Plain.checkOwned`) plus the captured-work and certificate text/depth gates. Every
@@ -280,40 +283,86 @@ def applyPrimImm : List Bool → List Arg → VSet × VSet → VSet × VSet
   | _ :: ms, _ :: as, st => applyPrimImm ms as st
   | _, _, st => st
 
+/-- Select arguments whose `arrSig` usage equals `target`. -/
+def selectArrUse (target : ArgUse) : List ArgUse → List Arg → List Arg
+  | [], _ | _, [] => []
+  | u :: us, a :: as =>
+    if u == target then a :: selectArrUse target us as
+    else selectArrUse target us as
+
+/-- A primitive's ownership signature in the big-`Nat` mode, as placement reads it: `arrSig` for
+an array primitive, `lamSig … true` for a scalar one (operands read, a `Nat` result owned).
+`Own.Plain.primSig … true` differs only in the static-uniqueness claim of an array result, which
+placement does not read. -/
+def cellsSig (op : Lam.Prim) (arity : Nat) : PrimSig :=
+  match op with
+  | .arr a => arrSig a
+  | _ => lamSig op arity true
+
+/-- The actions around `x := prim args` under signature `sig`, as
+`(before, after, owned', imm')`: before the binding, an increment for each consumed occurrence
+whose variable stays live or is also read; after it, a release of `x` when its owned result is
+dead (an increment when a borrowed result stays live), then a release of every owned variable
+dead after the binding, read arguments included. -/
+def sigActions (owned imm liveK : VSet) (sig : PrimSig) (x : Var) (args : List Arg) :
+    List Action × List Action × VSet × VSet :=
+  let consumeArgs := selectArrUse .consume sig.args args
+  let readArgs := selectArrUse .read sig.args args
+  let keepAfterConsume := VSet.union liveK (VSet.ofVars (argVars readArgs))
+  let (incs, ownedAfter) := consume owned imm keepAfterConsume consumeArgs
+  let dead := VSet.toSortedVars (VSet.diff ownedAfter liveK)
+  let ownedKeep := VSet.inter ownedAfter liveK
+  match sig.result with
+  | .imm => (incs, decs dead, ownedKeep, Src.NatSet.insert imm x)
+  | .fresh _ =>
+    if liveK.contains x then (incs, decs dead, Src.NatSet.insert ownedKeep x, imm)
+    else (incs, Action.dec x :: decs dead, ownedKeep, imm)
+  | .borrowed _ =>
+    if liveK.contains x then
+      (incs, Action.inc x 1 :: decs dead, Src.NatSet.insert ownedKeep x, imm)
+    else (incs, decs dead, ownedKeep, imm)
+
 mutual
-def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
+/-- Liveness placement over `ACode`. With `natCells`, a primitive is placed under `cellsSig`
+(`sigActions`); otherwise its operands and result become immediates (`primImmArgs`). -/
+def place (natCells : Bool) (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
   | .bind x r k liveK =>
     match r with
     | .proj y _ _ =>
       if imm.contains y then
-        .bind x r (place Δ owned (Src.NatSet.insert imm x) k)
+        .bind x r (place natCells Δ owned (Src.NatSet.insert imm x) k)
       else
         let (owned, incs) :=
           if liveK.contains x then (Src.NatSet.insert owned x, [Action.inc x 1])
           else (owned, [])
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
-        .bind x r (actionPrefix (incs ++ decs dead) (place Δ owned' imm k))
+        .bind x r (actionPrefix (incs ++ decs dead) (place natCells Δ owned' imm k))
     | .prim op args =>
-      let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
-      let imm := Src.NatSet.insert imm x
-      let dead := VSet.toSortedVars (VSet.diff owned liveK)
-      let owned' := VSet.inter owned liveK
-      .bind x r (actionPrefix (decs dead) (place Δ owned' imm k))
+      if natCells then
+        let (pre, post, owned', imm') :=
+          sigActions owned imm liveK (cellsSig op args.length) x args
+        actionPrefix pre (.bind x r (actionPrefix post (place natCells Δ owned' imm' k)))
+      else
+        let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
+        let imm := Src.NatSet.insert imm x
+        let dead := VSet.toSortedVars (VSet.diff owned liveK)
+        let owned' := VSet.inter owned liveK
+        .bind x r (actionPrefix (decs dead) (place natCells Δ owned' imm k))
     | .arg (.var y) =>
       if imm.contains y then
-        .bind x r (place Δ owned (Src.NatSet.insert imm x) k)
+        .bind x r (place natCells Δ owned (Src.NatSet.insert imm x) k)
       else
         let (incs, owned) := consume owned imm liveK [.var y]
         let (owned, post) :=
           if liveK.contains x then (Src.NatSet.insert owned x, [])
           else (owned, [Action.dec x])
-        actionPrefix incs (.bind x r (actionPrefix post (place Δ owned imm k)))
+        actionPrefix incs (.bind x r (actionPrefix post (place natCells Δ owned imm k)))
     | .arg _ =>
-      .bind x r (place Δ owned (Src.NatSet.insert imm x) k)
+      .bind x r (place natCells Δ owned (Src.NatSet.insert imm x) k)
     | .ctor c args =>
       if c.arity == 0 then
-        .bind x r (place Δ owned (Src.NatSet.insert imm x) k)
+        .bind x r (place natCells Δ owned (Src.NatSet.insert imm x) k)
       else
         let (incs, owned) := consume owned imm liveK args
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
@@ -321,7 +370,8 @@ def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
         let (owned, post) :=
           if liveK.contains x then (Src.NatSet.insert owned x, [])
           else (owned, [Action.dec x])
-        actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post (place Δ owned imm k)))
+        actionPrefix (decs dead ++ incs)
+          (.bind x r (actionPrefix post (place natCells Δ owned imm k)))
     | .call _ args =>
       let (incs, owned) := consume owned imm liveK args
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
@@ -329,7 +379,8 @@ def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
       let (owned, post) :=
         if liveK.contains x then (Src.NatSet.insert owned x, [])
         else (owned, [Action.dec x])
-      actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post (place Δ owned imm k)))
+      actionPrefix (decs dead ++ incs)
+        (.bind x r (actionPrefix post (place natCells Δ owned imm k)))
   | .jp j ps rec body k captured liveBody liveK =>
     let captured := captured.filter (!imm.contains ·)
     let capturedSet := VSet.ofVars captured
@@ -337,10 +388,11 @@ def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
     let deadBody := VSet.toSortedVars (VSet.diff ownedBody liveBody)
     let ownedBody' := VSet.inter ownedBody liveBody
     let Δbody := if rec then Δ.insert j capturedSet else Δ
-    let bodyCode := actionPrefix (decs deadBody) (place Δbody ownedBody' imm body)
+    let bodyCode := actionPrefix (decs deadBody) (place natCells Δbody ownedBody' imm body)
     let deadK := VSet.toSortedVars (VSet.diff owned liveK)
     let ownedK := VSet.inter owned liveK
-    let kCode := actionPrefix (decs deadK) (place (Δ.insert j capturedSet) ownedK imm k)
+    let kCode :=
+      actionPrefix (decs deadK) (place natCells (Δ.insert j capturedSet) ownedK imm k)
     .jp j ps captured rec bodyCode kCode
   | .jmp j args =>
     let keep := Δ.getD j .leaf
@@ -348,7 +400,7 @@ def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
     let dead := VSet.toSortedVars (VSet.diff owned keep)
     actionPrefix (incs ++ decs dead) (.jmp j args)
   | .case x alts d =>
-    .case x (placeAlts Δ owned imm alts) (placeOpt Δ owned imm d)
+    .case x (placeAlts natCells Δ owned imm alts) (placeOpt natCells Δ owned imm d)
   | .ret a =>
     let (incs, owned) := consume owned imm .leaf [a]
     actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.ret a)
@@ -357,27 +409,23 @@ def place (Δ : Src.NatMap VSet) (owned imm : VSet) : ACode → Code
     actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.tcall f args)
   | .trap => .trap
 
-def placeAlts (Δ : Src.NatMap VSet) (owned imm : VSet) : List AAlt → List Alt
+def placeAlts (natCells : Bool) (Δ : Src.NatMap VSet) (owned imm : VSet) :
+    List AAlt → List Alt
   | [] => []
   | .mk key ab lb :: rest =>
     let dead := VSet.toSortedVars (VSet.diff owned lb)
     let owned' := VSet.inter owned lb
-    .mk key (actionPrefix (decs dead) (place Δ owned' imm ab)) :: placeAlts Δ owned imm rest
+    .mk key (actionPrefix (decs dead) (place natCells Δ owned' imm ab)) ::
+      placeAlts natCells Δ owned imm rest
 
-def placeOpt (Δ : Src.NatMap VSet) (owned imm : VSet) : Option (ACode × VSet) → Option Code
+def placeOpt (natCells : Bool) (Δ : Src.NatMap VSet) (owned imm : VSet) :
+    Option (ACode × VSet) → Option Code
   | none => none
   | some (ad, ld) =>
     let dead := VSet.toSortedVars (VSet.diff owned ld)
     let owned' := VSet.inter owned ld
-    some (actionPrefix (decs dead) (place Δ owned' imm ad))
+    some (actionPrefix (decs dead) (place natCells Δ owned' imm ad))
 end
-
-/-- Select arguments whose `arrSig` usage equals `target`. -/
-def selectArrUse (target : ArgUse) : List ArgUse → List Arg → List Arg
-  | [], _ | _, [] => []
-  | u :: us, a :: as =>
-    if u == target then a :: selectArrUse target us as
-    else selectArrUse target us as
 
 /-- Select arguments at non-borrowed (`false`) positions according to `bs`. -/
 def selectOwnedArgs : List Bool → List Arg → List Arg
@@ -2198,17 +2246,19 @@ def liveMapWith (F : Fir.Program) : Src.NatMap Code × BorrowSigs :=
     liveBodyWith borrows (borrows.getD f []) (fd.params.map (·.1)) fd.body) 0 1 F.funs
   (bodies, borrows)
 
-/-- Place `inc`/`dec` on one FIR function body by liveness (without borrowed parameters). -/
-def liveBody (params : List Var) (body : Fir.Code) : Code :=
+/-- Place `inc`/`dec` on one FIR function body by liveness (without borrowed parameters). With
+`natCells` every primitive is placed under its big-`Nat` signature (`cellsSig`): an operand is
+read and released after its last use, a `Nat` result is owned. -/
+def liveBody (params : List Var) (body : Fir.Code) (natCells : Bool := false) : Code :=
   let (ab, lb) := annotate .leaf body
   let owned := VSet.ofVars params
   let dead := VSet.toSortedVars (VSet.diff owned lb)
   let owned' := VSet.inter owned lb
-  actionPrefix (decs dead) (place .leaf owned' .leaf ab)
+  actionPrefix (decs dead) (place natCells .leaf owned' .leaf ab)
 
-/-- Place `inc`/`dec` on every function in a FIR program by liveness. -/
-def liveMap (F : Fir.Program) : Src.NatMap Code :=
-  F.funs.map fun fd => liveBody (fd.params.map (·.1)) fd.body
+/-- Place `inc`/`dec` on every function in a FIR program by liveness, in the mode `natCells`. -/
+def liveMap (F : Fir.Program) (natCells : Bool := false) : Src.NatMap Code :=
+  F.funs.map fun fd => liveBody (fd.params.map (·.1)) fd.body natCells
 
 /-! ## Deep-uniqueness FBIP producer (`liveMapDeep`, O2)
 

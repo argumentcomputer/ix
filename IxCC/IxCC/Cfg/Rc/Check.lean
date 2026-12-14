@@ -70,4 +70,15 @@ def checkProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (candida
     | none => false
     | some expected => programEq expected candidate
 
+/-- `checkProgram` with the ownership checker in mode `natCells` (`Own.Plain.checkOwnedJ … natCells`
+at `ownSigs … natCells`); at `false` it is `checkProgram` (`checkProgramN_false`). -/
+def checkProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (candidate : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  Own.Plain.checkOwnedJ F bodies borrows uniqs natCells
+      (Own.Plain.ownSigs F bodies borrows uniqs natCells) &&
+    match generate F bodies candidate.raw with
+    | none => false
+    | some expected => programEq expected candidate
+
 end IxCC.Cfg.Rc

@@ -299,4 +299,86 @@ theorem admitContractHonoured_implies_admitContract {F : Fir.Program} {p : Propo
   simp only [checkContractOwnedHonoured, Bool.and_eq_true] at hc
   exact admitContract_of_full hp hd hw hc.1
 
+/-! ## Admission in the big-`Nat` mode
+
+`admitNatCells` judges a certificate under `formatNatCells` with the checker in the mode. It reads
+no other tag (`admitNatCells_default`), as `admit` reads no `formatNatCells` one (`admit_natCells`),
+so a certificate is judged in exactly one mode. What it admits refines Fir and reclaims its heap at
+every exported root on a heap of the mode (`Own.Heap true`). -/
+
+/-- The mode's decoder reads only the mode's tag. -/
+theorem decodeNatCells_default {F : Fir.Program} {p : Proposal} (h : isNatCells p = false) :
+    ∃ e, decodeNatCells F p = .error e := by
+  have hf : p.format ≠ .natCells := by simpa [isNatCells] using h
+  cases hp : p.format with
+  | natCells => exact absurd hp hf
+  | _ => exact ⟨_, by simp only [decodeNatCells, hp]; rfl⟩
+
+/-- **What `admitNatCells` accepts**: a certificate under the mode's tag, within the parameter total
+and the captured-work budget, whose decoded map the ownership checker accepts in the mode. -/
+theorem admitNatCells_ok {F : Fir.Program} {p : Proposal} {budget params : Nat} {P : Program}
+    (accepted : admitNatCells F p budget params = .ok P) :
+    ∃ bodies borrows uniqs, paramTotal F ≤ params ∧
+      decodeNatCells F p = .ok (bodies, borrows, uniqs) ∧
+      capturedWork bodies ≤ budget ∧ checkOwnedAuto F bodies borrows uniqs true = true ∧
+      P = { source := F, bodies, borrows, uniqs } := by
+  unfold admitNatCells at accepted
+  cases hp : checkParamTotal params F with
+  | error e => simp only [hp, bind, Except.bind] at accepted; cases accepted
+  | ok u =>
+    simp only [hp, bind, Except.bind] at accepted
+    cases hd : decodeNatCells F p with
+    | error e => simp only [hd] at accepted; cases accepted
+    | ok triple =>
+      obtain ⟨bodies, borrows, uniqs⟩ := triple
+      simp only [hd] at accepted
+      cases hb : checkBudget budget bodies with
+      | error e => simp only [hb] at accepted; cases accepted
+      | ok u' =>
+        simp only [hb] at accepted
+        split at accepted
+        · next checked =>
+          cases accepted
+          exact ⟨bodies, borrows, uniqs, checkParamTotal_ok.mp hp, rfl, checkBudget_ok.mp hb,
+            checked, rfl⟩
+        · split at accepted <;> cases accepted
+
+/-- **`admitNatCells` refuses every default-mode certificate** (v1-v3). -/
+theorem admitNatCells_default {F : Fir.Program} {p : Proposal} {budget params : Nat}
+    (h : isNatCells p = false) : ∃ e, admitNatCells F p budget params = .error e := by
+  cases ha : admitNatCells F p budget params with
+  | error e => exact ⟨e, rfl⟩
+  | ok P =>
+    obtain ⟨_, _, _, _, hd, _⟩ := admitNatCells_ok ha
+    obtain ⟨e, he⟩ := decodeNatCells_default (F := F) h
+    rw [hd] at he
+    cases he
+
+/-- **A program `admitNatCells` admits refines Fir at every exported root**, on a heap of the
+big-`Nat` mode. -/
+theorem admitNatCells_export_refines {F : Fir.Program} {p : Proposal} {budget params : Nat}
+    {P : Program} (accepted : admitNatCells F p budget params = .ok P) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap true}
+    {external : Nat → Nat} {vs : List RVal} {ws : List Fir.Val}
+    (hd : Sem.Forall2 (Proof.Den H) vs ws) (hb : Rc.Balance H external vs) :
+    ResultRel H external (Fir.evalCall F k f ws) (evalCall P k f vs H) := by
+  obtain ⟨bodies, borrows, uniqs, _, _, _, hc, rfl⟩ := admitNatCells_ok accepted
+  exact checkOwnedAuto_export_refines hc k hf hexp hd hb
+
+/-- **A program `admitNatCells` admits reclaims its heap at every exported root**, on an ordered
+heap of the big-`Nat` mode with no external owner: the call succeeds where Fir's does, and releasing
+its result frees every cell. -/
+theorem admitNatCells_export_reclaims {F : Fir.Program} {p : Proposal} {budget params : Nat}
+    {P : Program} (accepted : admitNatCells F p budget params = .ok P) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap true}
+    {vs : List RVal} {ws : List Fir.Val}
+    (hd : Sem.Forall2 (Proof.Den H) vs ws) (hb : Rc.Balance H (fun _ => 0) vs)
+    (hh : Rc.HeapOk H) {w : Fir.Val} (source : Fir.evalCall F k f ws = .ok w) :
+    ∃ v after released,
+      evalCall P k f vs H = .ok (v, after) ∧
+      Proof.Den after v w ∧ Rc.dropAll after [v] = some released ∧
+      ∀ l, l < released.size → released.cell? l = some .dead := by
+  obtain ⟨bodies, borrows, uniqs, _, _, _, hc, rfl⟩ := admitNatCells_ok accepted
+  exact checkOwnedAuto_export_reclaims hc k hf hexp hd hb hh source
+
 end IxCC.Own.Plain.Certificate

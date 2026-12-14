@@ -6,9 +6,9 @@ import IxCC.Own.Plain.Proof.Owned.Inversion
 `checkProgram`/`checkScopedProgram` (the compiled gate every verifier runs) call the ownership
 checker in the default mode. The machine-level proofs of the big mode need the gate with the
 checker in the mode (`Own.Plain.checkOwnedJ … nc (ownSigs … nc)`): `checkProgramN nc`,
-`checkScopedProgramN nc`, today's text with the mode passed to the checker, and today's gate at
-`false` (`checkScopedProgramN_false`, by `rfl`). They are proof-side definitions: no verifier runs
-them, and the compiled gate is unchanged until the verifier accepts the big mode's tag (step (vii)).
+`checkScopedProgramN nc` (`Check.lean`, `Scoped.lean`), today's text with the mode passed to the
+checker, and today's gate at `false` (`checkScopedProgramN_false`, by `rfl`). No verifier runs them
+at `true`: the compiled gate stays at `false` until a verifier accepts the big mode's tag.
 
 Every fact the gate gives besides the checker's is mode-free (`generate`, `programNames`,
 `sourceDense`): `checkScopedProgramN_parts`, `checkProgramN_generate`, `checkScopedProgramN_dense`;
@@ -16,22 +16,6 @@ the checker's parts in the mode: `checkScopedProgramN_ownedParts`. -/
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc
-
-/-- `checkProgram` with the ownership checker in mode `natCells`. -/
-def checkProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (candidate : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
-  Own.Plain.checkOwnedJ F bodies borrows uniqs natCells
-      (Own.Plain.ownSigs F bodies borrows uniqs natCells) &&
-    match generate F bodies candidate.raw with
-    | none => false
-    | some expected => programEq expected candidate
-
-/-- `checkScopedProgram` with the ownership checker in mode `natCells`. -/
-def checkScopedProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) :
-    Bool :=
-  checkProgramN natCells F bodies P borrows uniqs && programNames F bodies && sourceDense F
 
 variable {nc : Bool} {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
@@ -115,5 +99,35 @@ theorem checkCode_bindN {Δ : Own.Plain.JCtx} {Γ : Own.Plain.Ctx} {x : Fir.Var}
   cases r with
   | prim op args => exact absurd rfl (hr op args)
   | _ => exact hb
+
+/-- **A program the scoped gate accepts in mode `nc` refines Fir at every exported root**, its
+ownership map run on a heap of the mode (`Own.Heap nc`): the checker's part of the gate
+(`checkOwnedJ … nc (ownSigs … nc)`) and `Own.Plain.checkOwnedJ_export_refines`. At `true` this is
+the statement a counted-cell candidate needs from the gate. -/
+theorem checkScopedProgramN_export_refines
+    (h : checkScopedProgramN nc F bodies P borrows uniqs = true) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Own.Heap nc}
+    {external : Nat → Nat} {vs : List Own.RVal} {ws : List Fir.Val}
+    (hd : Sem.Forall2 (Own.Proof.Den H) vs ws) (hb : Own.Rc.Balance H external vs) :
+    Own.Plain.ResultRel H external (Fir.evalCall F k f ws)
+      (Own.Plain.evalCall { source := F, bodies, borrows, uniqs } k f vs H) :=
+  Own.Plain.checkOwnedJ_export_refines (checkProgramN_parts (checkScopedProgramN_parts h).1).1
+    k hf hexp hd hb
+
+/-- **A program the scoped gate accepts in mode `nc` reclaims its heap at every exported root**:
+with no external owner and an ordered heap of the mode, the call succeeds where Fir does, and
+releasing its result frees every cell (`Own.Plain.checkOwnedJ_export_reclaims`). -/
+theorem checkScopedProgramN_export_reclaims
+    (h : checkScopedProgramN nc F bodies P borrows uniqs = true) (k : Nat)
+    {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Own.Heap nc}
+    {vs : List Own.RVal} {ws : List Fir.Val}
+    (hd : Sem.Forall2 (Own.Proof.Den H) vs ws) (hb : Own.Rc.Balance H (fun _ => 0) vs)
+    (hh : Own.Rc.HeapOk H) {w : Fir.Val} (source : Fir.evalCall F k f ws = .ok w) :
+    ∃ v after released,
+      Own.Plain.evalCall { source := F, bodies, borrows, uniqs } k f vs H = .ok (v, after) ∧
+      Own.Proof.Den after v w ∧ Own.Rc.dropAll after [v] = some released ∧
+      ∀ l, l < released.size → released.cell? l = some .dead :=
+  Own.Plain.checkOwnedJ_export_reclaims (checkProgramN_parts (checkScopedProgramN_parts h).1).1
+    k hf hexp hd hb hh source
 
 end IxCC.Cfg.Rc

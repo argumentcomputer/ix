@@ -21,7 +21,9 @@ own tag, written only for a program compiled in the mode, whose map the checker 
 The tag is the only place a verifier learns the mode, and only admission reads it. Until the
 machine-level theorem at `true` exists no verifier admits it: `decodeFull` refuses the `natCells`
 format, so `admit` and `admitContract` refuse it (`admit_natCells`, `admitContract_natCells`), and with
-them every replay of a plain-RC certificate (`Recheck.RcReplay.runUnified_natCells` and its siblings). -/
+them every replay of a plain-RC certificate (`Recheck.RcReplay.runUnified_natCells` and its siblings).
+`encodeNatCells` writes it and the mode's own admission `admitNatCells` reads it; no verifier
+calls `admitNatCells`. -/
 def formatNatCells : String := "ixcc/own-plain/nat-cells/1"
 
 def action : Action → Json
@@ -131,7 +133,7 @@ inductive SkelMap where
   deriving Inhabited
 
 /-- **The typed ownership certificate.** For `v1` the signatures are ignored (empty), for `v2` the
-uniqueness signatures are; `natCells` is the big-`Nat` mode's tag, which no admission accepts. -/
+uniqueness signatures are; `natCells` is the big-`Nat` mode's tag, which only `admitNatCells` accepts. -/
 structure Proposal where
   format : Format
   bodies : SkelMap
@@ -405,6 +407,12 @@ def encodeFull (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSig
     arr [str formatV3, bodyMapAutoWith F.ctors bodies, borrowMap borrows, uniqMap uniqs]
   else
     encodeWith bodies borrows
+
+/-- The big-`Nat` mode's certificate for a map placed in the mode: v3's layout under `formatNatCells`,
+whatever the map holds (the tag, not the content, carries the mode). -/
+def encodeNatCells (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSigs)
+    (uniqs : UniqSigs) : Json :=
+  arr [str formatNatCells, bodyMapAutoWith F.ctors bodies, borrowMap borrows, uniqMap uniqs]
 
 def toText (bodies : Src.NatMap Code) : String := (encode bodies).compress
 
@@ -708,6 +716,14 @@ def decodeFull (F : Fir.Program) (p : Proposal) :
   | .v3 => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, p.borrows, p.uniqs)
   | .natCells => throw "own.cert.version: unsupported wire format"
 
+/-- The decoder of the big-`Nat` mode: it reads only the `natCells` tag, so no default-mode certificate
+is ever judged in the mode, as `decodeFull` judges no `natCells` one in the default mode. -/
+def decodeNatCells (F : Fir.Program) (p : Proposal) :
+    Except String (Src.NatMap Code × BorrowSigs × UniqSigs) :=
+  match p.format with
+  | .natCells => return (← bodyMap? F.ctors maxDepth p.bodies F.funs, p.borrows, p.uniqs)
+  | _ => throw "own.cert.version: not the big-Nat mode's wire format"
+
 /-! ## The captured-work budget
 
 The ownership checker takes, at each jump, one token of every variable the target join captures,
@@ -849,6 +865,21 @@ def admitContract (F : Fir.Program) (p : Proposal) (budget : Nat := capturedBudg
   checkBudget budget bodies
   if checkContractOwnedAuto F bodies borrows uniqs then return { source := F, bodies, borrows, uniqs }
   else throw (checkRefusal (contractProgramDomain F) F bodies borrows uniqs)
+
+/-- **Certificate admission in the big-`Nat` mode** (`formatNatCells`): `admit`'s steps with the
+mode's decoder (`decodeNatCells`) and the ownership checker in the mode
+(`checkOwnedAuto … (natCells := true)`: a `Nat` primitive reads its operands and returns an owned,
+statically unique result). `admit` and every verifier keep refusing the tag (`admit_natCells`). -/
+def admitNatCells (F : Fir.Program) (p : Proposal) (budget : Nat := capturedBudget F)
+    (params : Nat := Anf.maxParamTotal) : Except String Program := do
+  checkParamTotal params F
+  let (bodies, borrows, uniqs) ← decodeNatCells F p
+  checkBudget budget bodies
+  if checkOwnedAuto F bodies borrows uniqs true then return { source := F, bodies, borrows, uniqs }
+  else
+    match checkMapE F bodies borrows uniqs true with
+    | .error e => throw s!"own.cert.check: big-Nat ownership proposal refused: {e}"
+    | .ok () => throw "own.cert.check: big-Nat ownership proposal or source domain refused"
 
 /-- Diagnostic refusal for contract-honouring admission (DO-25): reports the exact written
 `@borrowed`/`@unique` contract failure when the ownership map itself is valid, otherwise falls back
