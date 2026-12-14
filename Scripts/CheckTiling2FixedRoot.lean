@@ -116,14 +116,27 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
     | do IO.eprintln "Key.toSystem: none"; return 2
   let commitHex := (k.preprocessedCommit.map fun a => a.toList.map (·.toHex)).getD []
   IO.println s!"key: {sys.circuits.size} circuits, log blowup {sys.fri.logBlowup}, committed root {commitHex}"
+  out.flush
   let inputJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile inputPath))
   let input ← IO.ofExcept (Tiling2Input.ofJson inputJson)
   let program := MultiStark.StarkShrinkNarrow.FixedHopKey.program pred
   let entry := MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
-  let prep ← IO.ofExcept (Modules.prepare program [entry])
-  let E ← IO.ofExcept (buildTiling2Mixed prep.environment.source prep.entries input)
+  -- `prepareWithKey` returns the `Prepared` that `prepare` returns, with the keyed (linear) uniqueness
+  -- check of table rows; `prepare` itself did not finish in 38 minutes interpreted on hop 4.
+  let prep ← match ← IO.lazyPure fun _ => Modules.prepareWithKey ZMod.val program [entry] with
+    | .ok p => pure p
+    | .error e => do IO.eprintln s!"prepare: {e}"; return 2
+  let source := prep.environment.source
   let t1 ← IO.monoMsNow
-  IO.println s!"buildTiling2Mixed ok in {t1 - t0} ms: shards {E.base.S.shards.length}, wide units \
+  IO.println s!"prepare ok in {t1 - t0} ms; entry resolved: \
+    {match prep.find? entry with | some sel => sel.resolved.name == entry | none => false} {← mem}"
+  out.flush
+  -- `[entry]`, as lane `ladder`'s `hE : buildTiling2Mixed source [rootEntry] input = .ok E`.
+  let E ← match ← IO.lazyPure fun _ => buildTiling2Mixed source [entry] input with
+    | .ok E => pure E
+    | .error e => do IO.eprintln s!"buildTiling2Mixed: {e}"; return 2
+  let t2 ← IO.monoMsNow
+  IO.println s!"buildTiling2Mixed ok in {t2 - t1} ms: shards {E.base.S.shards.length}, wide units \
     {E.wideUnits.length}, tables {E.base.tables.length} {← mem}"
   out.flush
   let H : Nat → Nat := keyHeight sys
