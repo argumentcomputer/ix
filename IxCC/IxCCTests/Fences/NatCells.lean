@@ -75,6 +75,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsStepProjModel
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlDispatch
 import IxCC.Cfg.Rc.Proof.Array.CellsRcReuse
 import IxCC.Cfg.Rc.Proof.Array.CellsStepWord
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlSpecs
+import IxCC.Cfg.Rc.Proof.Array.CellsInstrSpecs
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
