@@ -150,6 +150,33 @@ def reread (inp : Input) (cands : Array (Ixon.Address × Ixon.Address)) : Except
     { stage := .ingress, code := "faithful", message := m }
   pure { inp with program := p, kernel := { inp.kernel with rd } }
 
+/-- The representation primitives the program's table binds, each with whether it is bound in
+primitive mode (its own constant in the theorem slot: no table theorem, `Table.checkArrayEntry`). -/
+def natRepBindings (p : Src.Program) : List (Src.ArrayOp × Bool) :=
+  (List.range p.size).filterMap fun c =>
+    match p.table.resolveOf c with
+    | some (.array op thm) => if op.isNatRep then some (op, thm == c) else none
+    | _ => none
+
+/-- **The representation equations a closure lacks**, by library name, when its table binds a
+representation primitive: the successor and `cons` equations as the table theorems of `toLimbs`
+and `ofLimbs` (bound in primitive mode otherwise), and the zero and `nil` equations among the
+environment's theorems (`eqns`, from `Src.AutoHints.discoverNatRepEqns`: primitive and number of
+leading `∀`s). The grounding (`natRepB`) needs all four. -/
+def natRepMissing (p : Src.Program) (eqns : Unit → List (Src.ArrayOp × Nat)) : List String :=
+  let bs := natRepBindings p
+  if bs.isEmpty then []
+  else
+    let unbound (op : Src.ArrayOp) (name : String) : List String :=
+      if bs.any fun b => b.1 == op && b.2 then [name] else []
+    let es := eqns ()
+    let absent (op : Src.ArrayOp) (name : String) : List String :=
+      if es.contains (op, 0) then [] else [name]
+    unbound .toLimbs "IxCC.NatRep.toLimbs_succ_eqn" ++
+      unbound .ofLimbs "IxCC.NatRep.ofLimbs_cons_eqn" ++
+      absent .toLimbs "IxCC.NatRep.toLimbs_zero_eqn" ++
+      absent .ofLimbs "IxCC.NatRep.ofLimbs_nil_eqn"
+
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's
 `nUser` roots, the entries, and the diagnostics of the candidates refused. -/
 structure Prepared where
@@ -160,12 +187,20 @@ structure Prepared where
 
 /-- **The input of a counted-cells compile**: the candidates of the admitted environment
 (`Src.AutoHints.discoverNatLib`), read into the program (`reread`), selected (`check`) and
-attached as roots after the user's (`attach`). -/
+attached as roots after the user's (`attach`). Refused (`natlib.rep`) when an entry is accepted
+and the closure lacks a representation equation (`natRepMissing`). -/
 def prepare (inp : Input) : Except Err Prepared := do
-  let cands := Src.AutoHints.discoverNatLib inp.env
-    (Src.KernelFront.pinsOfTable inp.kernel.acc.table)
+  let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
+  let cands := Src.AutoHints.discoverNatLib inp.env pins
   let inp ← reread inp cands
   let (entries, diags) := check inp.program cands.toList
+  if !entries.isEmpty then
+    let missingRep := natRepMissing inp.program fun _ => Src.AutoHints.discoverNatRepEqns inp.env pins
+    unless missingRep.isEmpty do
+      throw { stage := .rt, code := "natlib.rep"
+              message := s!"the closure carries no {", ".intercalate missingRep} (the \
+                representation equations of IxCC.NatRep.toLimbs and ofLimbs, which the library's \
+                entries reach)" }
   let nUser := inp.program.roots.length
   pure { input := { inp with program := attach inp.program entries }, entries, nUser, diags }
 
