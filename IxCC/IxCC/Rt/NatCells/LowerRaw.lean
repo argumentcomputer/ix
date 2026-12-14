@@ -174,6 +174,13 @@ def leafCountedStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.S
 def leafStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.Stmt :=
   leafCountedStmts alloc c ls ++ [markStatic c]
 
+/-- The statements of a static leaf cell of `n` in `c` (`leafStmts`). A natural of `2^64` limbs or
+more has a limb count no allocation request carries: it gets the request `2^64 - 1`, above every
+capacity, which the allocator refuses with the heap stop. -/
+def bigLitStmts (alloc : FunId) (c : VReg) (n : Nat) : List Lir.Stmt :=
+  if (limbImms n n).length < 2 ^ 64 then leafStmts alloc c (limbImms n n)
+  else [.call [c] alloc [.imm (UInt64.ofNat (2 ^ 64 - 1))]]
+
 /-- A literal `n` as a tagged operand: `2n + 1` below `2^63`; from `2^63` on, a static leaf cell
 built where it is used (each execution allocates one, never released), or `none` with no
 allocator. -/
@@ -182,7 +189,7 @@ def natLitCells (alloc? : Option FunId) (n : Nat) : M (Option Lir.Arg) :=
   | some w, _ => pure (some (.imm w))
   | none, some alloc => do
     let c ← freshReg
-    (leafStmts alloc c (limbImms n n)).forM emit
+    (bigLitStmts alloc c n).forM emit
     pure (some (.v c))
   | none, none => pure none
 
