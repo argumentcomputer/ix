@@ -473,7 +473,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
         | none =>
           let t ← freshReg
           assign t (.bin .sub .w64 (.v y) (.imm 1))
-          deliverCells R.leafAlloc x none ((R.varWidth f y).getD .w64) (.v t)
+          deliverCells R.leafAlloc x none ((R.varWidth f y).getD .w64) (.v t) (static := false)
       else throw (.form f "a projection past the Nat successor's field")
     else match R.varWidth f x with
     | some w => do
