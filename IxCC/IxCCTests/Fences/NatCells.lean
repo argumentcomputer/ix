@@ -95,6 +95,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCtlJumpResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCanDup
 import IxCC.Cfg.Rc.Proof.Array.CellsBindContinue
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimModel
+import IxCC.Cfg.Rc.Proof.Array.CellsPrimResult
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlTailResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
 import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 import IxCC.Cfg.Rc.Proof.Array.CellsCallOwned
@@ -1643,3 +1645,12 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsShape_prim_bind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsShape_prim_bind
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_tail_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_tail_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_prim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_prim_at
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.prim_bools' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.prim_bools
