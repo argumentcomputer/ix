@@ -7,6 +7,8 @@ import IxCC.Src.Proof.Lazify
 import IxCC.Ixon.PureHash
 import IxCC.Recheck.Codec.Own
 import IxCC.Recheck.Codec.CertRoundTrip
+import IxCC.Lir.Opt.TraceCodecRoundTrip
+import IxCC.Recheck.Route
 
 /-! The actual compiler statements, through ingress and production, and the replay
 fences alike rest on the standard axioms only: every address IxCC computes is pure BLAKE3
@@ -569,3 +571,9 @@ claims': every root it refuses, `rootParamsAllNat` refuses. -/
 
 /-- info: 'IxCC.Src.Hints.ofBytes_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.Hints.ofBytes_encode
+
+/-- info: 'IxCC.Lir.Opt.TraceCodec.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.TraceCodec.decode_encode
+
+/-- info: 'IxCC.Recheck.RouteCert.ofBytesAt_toBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RouteCert.ofBytesAt_toBytes

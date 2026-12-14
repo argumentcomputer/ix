@@ -1,5 +1,6 @@
 import IxCC.Recheck.OptReplayCore
 import IxCC.X86.Exe.Cert
+import IxCC.Lir.Opt.TraceCodecRoundTrip
 
 /-!
 # Route-tagged replay certificates
@@ -126,11 +127,11 @@ theorem route_toBytes (rc : RouteCert) : routeOf? rc.toBytes = some rc.route := 
 
 /-! ## Round trip -/
 
-/-- The trace's encoding decodes back to it within `natBound` bytes (`TraceCodec` has no
-round-trip theorem; the producer's read-back establishes it for each certificate it writes). -/
+/-- The trace's symbolic expressions nest within the trace decoder's depth bound
+(`Trace.fits`, under which `TraceCodec.decode_encode` reads the trace back) and its encoding
+takes fewer than `natBound` bytes. -/
 def TraceFits (t : Lir.Opt.Trace) : Prop :=
-  Lir.Opt.TraceCodec.decode (Lir.Opt.TraceCodec.encode t) = some t ∧
-    (Lir.Opt.TraceCodec.encode t).size < natBound
+  t.fits = true ∧ (Lir.Opt.TraceCodec.encode t).size < natBound
 
 /-- The parts of a certificate the part decoders read back: the base certificate (`Cert.fits`),
 the ownership proposal (`Proposal.fits`) and the trace (`TraceFits`). -/
@@ -142,7 +143,8 @@ def Fits : RouteCert → Prop
 
 theorem getTrace_putTrace {t : Lir.Opt.Trace} (h : TraceFits t) (r : List UInt8) :
     OptReplay.getTrace (OptReplay.putTrace t ++ r) = some (t, r) := by
-  simp [OptReplay.getTrace, OptReplay.putTrace, getBytes_putBytes _ h.2 r, h.1, bind,
+  simp [OptReplay.getTrace, OptReplay.putTrace, getBytes_putBytes _ h.2 r,
+    Lir.Opt.TraceCodec.decode_encode t h.1, bind,
     Option.bind, pure]
 
 /-- **Round trip**: a certificate whose parts the part decoders read back is read from its file
