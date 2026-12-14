@@ -589,11 +589,11 @@ def partEM0 (a : Assert) : IO Unit := do
         expect a (e.code == "assert.no_rc")
           s!"H-8: Compile.certifyAuto fails closed with assert.no_rc (got {e.code}: {e.message})"
       | .ok _ => expect a false "H-8: Compile.certifyAuto bypassed @[no_rc] via immortal fallback!"
-    match Cli.produceText .auto rcCfgFor rcInpNoRc with
+    match Cli.produceCert .auto rcCfgFor rcInpNoRc with
     | .error e =>
       expect a (e.code == "assert.no_rc")
-        s!"H-8: Cli.produceText .auto fails closed with assert.no_rc (got {e.code}: {e.message})"
-      | .ok _ => expect a false "H-8: Cli.produceText .auto bypassed @[no_rc] via immortal fallback!"
+        s!"H-8: Cli.produceCert .auto fails closed with assert.no_rc (got {e.code}: {e.message})"
+      | .ok _ => expect a false "H-8: Cli.produceCert .auto bypassed @[no_rc] via immortal fallback!"
     let cfgSingle : Cfg.Program :=
       { funs := NatMap.ofDense [mkCfgFun 10]
         size := 1

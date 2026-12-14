@@ -387,12 +387,12 @@ def main (args : List String) : IO UInt32 := do
   | .ok out =>
     let t3 ← IO.monoMsNow
     IO.println s!"compile: ok in {t3 - t2} ms"
-    IO.println s!"closure {bytes.size} bytes; executable {out.exe.size} bytes, blake3 {Ixon.Address.blake3Pure out.exe}; certificate {out.cert.utf8ByteSize} bytes"
+    IO.println s!"closure {bytes.size} bytes; executable {out.exe.size} bytes, blake3 {Ixon.Address.blake3Pure out.exe}; certificate {out.cert.size} bytes"
     IO.println s!"claim: {reprStr out.claim}"
     if let some p := exePath then
       IO.FS.writeBinFile p out.exe
       IO.println s!"wrote {p}"
-    let text := render bytes target out.exe out.cert.utf8ByteSize
+    let text := render bytes target out.exe out.cert.size
     if check then
       let old ← IO.FS.readFile modulePath
       if old == text then

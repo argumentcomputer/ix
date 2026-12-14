@@ -4,12 +4,12 @@ import IxCC.Recheck.Rc.Produce
 import IxCC.Lir.Opt.Producer
 import IxCC.Lir.Opt.TraceCodec
 import IxCC.Lir.Gc
+import IxCC.Recheck.Codec.RcCertFile
 
 /-!
 # Certified `--opt` Replay Core and Certificate Container (`Recheck.OptReplay`)
 
-Executable definitions, the certificate container (`"ixcc/opt-cert/4"` and
-`"ixcc/rc-opt-cert/4"`, binary trace), certified replay entry points (`runOpt`,
+Executable definitions, the certificate files of the `opt` and `rcOpt` routes, certified replay entry points (`runOpt`,
 `runOptWithContracts`, `runOptRc`), `DefAsserts` checkers, and untrusted
 producers (`produceOpt`, `produceOptWith`, `produceOptRc`, `produceOptRcWith`)
 for validated `Lir` SSA optimization.
@@ -45,130 +45,57 @@ the copy gate `deny` (`optDeny`). -/
 def optStage (deny : Lir.Opt.CopyDeny) (p : Lir.Program) (t : Lir.Opt.Trace) : Except Err Lir.Program :=
   (Lir.Opt.replayTrace deny p t).mapError fun message => { stage := .select, code := "lir.opt", message }
 
-/-! ## Certificate container (`"ixcc/opt-cert/4"`, `"ixcc/rc-opt-cert/4"`)
+/-! ## Certificate files
 
-A certificate is lines: the format tag, the backend certificate's JSON (`CertJson.cert`), for the
-plain-RC route the ownership proposal's JSON, and the optimisation trace's binary encoding
-(`Lir.Opt.TraceCodec`) as lower-case hex. The checker reads the trace only through
-`TraceCodec.decode`. -/
+An `opt` certificate file is the base certificate then the optimisation trace; an `rcOpt` one is
+the plain-RC certificate (`putRcCert`) then the trace. The trace is `Lir.Opt.TraceCodec`'s bytes
+behind their length, and the checker reads it only through `TraceCodec.decode`. -/
 
-/-- Format tag for certified zero-RC / immortal `--opt` certificates. -/
-def optCertFormat : String := "ixcc/opt-cert/4"
+open IxCC.Recheck.Codec in
+def putTrace (t : Lir.Opt.Trace) : List UInt8 := putBytes (Lir.Opt.TraceCodec.encode t)
 
-/-- Format tag for certified plain-RC `--opt` certificates. -/
-def rcOptCertFormat : String := "ixcc/rc-opt-cert/4"
+open IxCC.Recheck.Codec in
+def getTrace : Codec.Dec Lir.Opt.Trace := fun bs => do
+  let (b, bs) ← getBytes bs
+  let t ← Lir.Opt.TraceCodec.decode b
+  pure (t, bs)
 
-/-- Certificate formats this replay no longer reads (the JSON trace envelopes); refused by name. -/
-def retiredOptCertFormats : List String :=
-  ["ixcc/opt-cert/1", "ixcc/rc-opt-cert/1", "ixcc/opt-cert/2", "ixcc/rc-opt-cert/2",
-   "ixcc/opt-cert/3", "ixcc/rc-opt-cert/3"]
+def putOptCert (c : OptReplayCert) : List UInt8 := Codec.putCert c.base ++ putTrace c.trace
 
-def hexDigit (n : UInt8) : Char :=
-  if n < 10 then Char.ofNat (48 + n.toNat) else Char.ofNat (87 + n.toNat)
+def getOptCert : Codec.Dec OptReplayCert := fun bs => do
+  let (base, bs) ← Codec.getCert bs
+  let (trace, bs) ← getTrace bs
+  pure ({ base, trace }, bs)
 
-def toHexN (bs : ByteArray) : Nat → Nat → String → String
-  | 0, _, s => s
-  | n + 1, i, s =>
-    let b := bs[i]?.getD 0
-    toHexN bs n (i + 1) ((s.push (hexDigit (b >>> 4))).push (hexDigit (b &&& 15)))
+def putRcOptCert (c : RcOptReplayCert) : List UInt8 := Codec.putRcCert c.rc ++ putTrace c.trace
 
-def toHex (bs : ByteArray) : String := toHexN bs bs.size 0 ""
+def getRcOptCert : Codec.Dec RcOptReplayCert := fun bs => do
+  let (rc, bs) ← Codec.getRcCert bs
+  let (trace, bs) ← getTrace bs
+  pure ({ rc, trace }, bs)
 
-def hexValue (c : UInt8) : Option UInt8 :=
-  if 48 ≤ c ∧ c ≤ 57 then some (c - 48) else if 97 ≤ c ∧ c ≤ 102 then some (c - 87) else none
+/-- The certificate's file. -/
+def OptReplayCert.toBytes (c : OptReplayCert) : ByteArray := Codec.frame .opt (putOptCert c)
 
-def ofHexN (s : ByteArray) : Nat → Nat → ByteArray → Option ByteArray
-  | 0, _, acc => some acc
-  | n + 1, i, acc => do
-    let hi ← hexValue (← s[i]?)
-    let lo ← hexValue (← s[i + 1]?)
-    ofHexN s n (i + 2) (acc.push ((hi <<< 4) ||| lo))
+/-- Read an `opt`-route certificate file; anything else is a `cert.parse` error. -/
+def OptReplayCert.ofBytes (bs : ByteArray) : Except Err OptReplayCert :=
+  Codec.ofFrame .opt putOptCert getOptCert bs
 
-/-- Lower-case hex digits, two per byte; `none` on any other character or an odd length. -/
-def ofHex (s : String) : Option ByteArray :=
-  let u := s.toUTF8
-  if u.size % 2 = 0 then ofHexN u (u.size / 2) 0 (ByteArray.emptyWithCapacity (u.size / 2))
-  else none
+/-- The certificate's file. -/
+def RcOptReplayCert.toBytes (c : RcOptReplayCert) : ByteArray := Codec.frame .rcOpt (putRcOptCert c)
 
-/-- The refusal of a certificate whose first line `first` is not format `expected`, naming a
-retired JSON format. -/
-def formatError (what expected first : String) : String :=
-  let named := if first.startsWith "[\"" then (first.splitOn "\"").getD 1 "" else first
-  if retiredOptCertFormats.contains named then
-    s!"{what}: certificate format {named} is retired; recompile to produce {expected}"
-  else s!"{what}: unsupported format {(named.take 40).toString}"
+/-- Read an `rcOpt`-route certificate file; anything else is a `cert.parse` error. -/
+def RcOptReplayCert.ofBytes (bs : ByteArray) : Except Err RcOptReplayCert :=
+  Codec.ofFrame .rcOpt putRcOptCert getRcOptCert bs
 
-/-- `Src.Hints.checkJsonText`'s token checks without its size limit. A backend certificate grows
-with the program it certifies, so parsing need only be linear in the text. -/
-def checkCertTokens (text : String) : Except String Unit :=
-  let s := Src.Hints.scanJson text
-  if s.maxDepth > Src.Hints.maxJsonDepth then
-    .error s!"JSON nesting depth {s.maxDepth} exceeds maximum {Src.Hints.maxJsonDepth}"
-  else if s.maxDigits > Src.Hints.maxJsonDigits then
-    .error s!"JSON number token of {s.maxDigits} digits exceeds maximum {Src.Hints.maxJsonDigits}"
-  else if s.expOrFrac then .error "scientific or fractional number"
-  else .ok ()
+theorem OptReplayCert.ofBytes_eq {bs : ByteArray} {c : OptReplayCert}
+    (h : OptReplayCert.ofBytes bs = .ok c) : c.toBytes = bs :=
+  Codec.ofFrame_eq h
 
-def jsonOfText (text : String) : Except String Lean.Json := do
-  checkCertTokens text
-  Lean.Json.parse text
+theorem RcOptReplayCert.ofBytes_eq {bs : ByteArray} {c : RcOptReplayCert}
+    (h : RcOptReplayCert.ofBytes bs = .ok c) : c.toBytes = bs :=
+  Codec.ofFrame_eq h
 
-def traceOfHex (what hex : String) : Except String Lir.Opt.Trace :=
-  match ofHex hex with
-  | none => .error s!"{what}: trace is not lower-case hex"
-  | some bs =>
-    match Lir.Opt.TraceCodec.decode bs with
-    | some t => .ok t
-    | none => .error s!"{what}: malformed {Lir.Opt.TraceCodec.formatTag} trace"
-
-/-- Whether `text` names an `"ixcc/opt-cert/…"` format, binary-trace or retired JSON. -/
-def isOptCertText (text : String) : Bool :=
-  let t := text.trimAscii.toString
-  t.startsWith "ixcc/opt-cert/" || t.startsWith "[\"ixcc/opt-cert/"
-
-/-- Whether `text` names an `"ixcc/rc-opt-cert/…"` format. -/
-def isRcOptCertText (text : String) : Bool :=
-  let t := text.trimAscii.toString
-  t.startsWith "ixcc/rc-opt-cert/" || t.startsWith "[\"ixcc/rc-opt-cert/"
-
-def OptReplayCert.toText (c : OptReplayCert) : String :=
-  s!"{optCertFormat}\n{(CertJson.cert c.base).compress}\n{toHex (Lir.Opt.TraceCodec.encode c.trace)}"
-
-def OptReplayCert.ofText (text : String) : Except String OptReplayCert :=
-  match text.trimAscii.toString.splitOn "\n" with
-  | [f, base, trace] =>
-    if f == optCertFormat then do
-      return { base := ← CertJson.cert? (← jsonOfText base), trace := ← traceOfHex "opt.cert" trace }
-    else .error (formatError "opt.cert" optCertFormat f)
-  | f :: _ => .error (formatError "opt.cert" optCertFormat f)
-  | [] => .error "opt.cert: empty certificate"
-
-def OptReplayCert.parse (text : String) : Except Err OptReplayCert :=
-  (OptReplayCert.ofText text).mapError fun message =>
-    { stage := .cert, code := "cert.parse", message }
-
-def OptReplayCert.toFile (c : OptReplayCert) : String := c.toText ++ "\n"
-
-def RcOptReplayCert.toText (c : RcOptReplayCert) : String :=
-  s!"{rcOptCertFormat}\n{(CertJson.cert c.rc.base).compress}\n{c.rc.own.toJson.compress}\n\
-    {toHex (Lir.Opt.TraceCodec.encode c.trace)}"
-
-def RcOptReplayCert.ofText (text : String) : Except String RcOptReplayCert :=
-  match text.trimAscii.toString.splitOn "\n" with
-  | [f, base, own, trace] =>
-    if f == rcOptCertFormat then do
-      return { rc := { base := ← CertJson.cert? (← jsonOfText base),
-                       own := ← Own.Plain.Certificate.Proposal.ofJson (← jsonOfText own) },
-               trace := ← traceOfHex "rc.opt.cert" trace }
-    else .error (formatError "rc.opt.cert" rcOptCertFormat f)
-  | f :: _ => .error (formatError "rc.opt.cert" rcOptCertFormat f)
-  | [] => .error "rc.opt.cert: empty certificate"
-
-def RcOptReplayCert.parse (text : String) : Except Err RcOptReplayCert :=
-  (RcOptReplayCert.ofText text).mapError fun message =>
-    { stage := .cert, code := "cert.parse", message }
-
-def RcOptReplayCert.toFile (c : RcOptReplayCert) : String := c.toText ++ "\n"
 
 
 /-! ## Zero-RC / Immortal Certified `--opt` Replay -/
@@ -416,14 +343,14 @@ def checkRcOptWithReading (rd : Src.KernelFront.Reading) (art : RcOptArtifact)
 /-- What `produceOptWith` / `finishZeroRcOptCert` produced beside the certificate. -/
 structure ProducedOpt where
   cert : OptReplayCert
-  text : String
+  bytes : ByteArray
   alloc : List Xv.Alloc.Outcome
   wordHints : Array Src.Diag
 
 /-- What `produceOptRcWith` produced beside the certificate. -/
 structure ProducedOptRc where
   cert : RcOptReplayCert
-  text : String
+  bytes : ByteArray
   front : RcReplay.ProducedFir
   alloc : List Xv.Alloc.Outcome
 
@@ -455,10 +382,10 @@ def finishZeroRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let cert : OptReplayCert := { base := built, trace := optTrace }
-  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := front.wordHints }
+  pure { cert, bytes := cert.toBytes, alloc := r.outcomes, wordHints := front.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay, returning
-the certificate file text, outcomes, and word hints for the CLI. -/
+the certificate file, outcomes, and word hints for the CLI. -/
 def produceOptWith (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOpt := do
   let cfg := cfg.forInput inp
@@ -488,7 +415,7 @@ def produceOptWith (cfg : Config) (inp : Recheck.Input) :
     { table := Src.Table.TableCert.ofTable ps.table, relevance := ps.ann, mid := trace.cert,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
   let cert : OptReplayCert := { base := built, trace := optTrace }
-  pure { cert, text := cert.toFile, alloc := r.outcomes, wordHints := ps.wordHints }
+  pure { cert, bytes := cert.toBytes, alloc := r.outcomes, wordHints := ps.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal certified `--opt` replay.
 Runs the front end, lowers to `Lir`, runs the traced optimiser `Lir.Opt.runTraced`
@@ -546,7 +473,7 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   let cert : RcOptReplayCert := { rc := { base, own := ownP }, trace := optTrace }
-  pure { cert, text := cert.toFile, front, alloc := allocated.outcomes }
+  pure { cert, bytes := cert.toBytes, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt` certificate from an already-produced `ProducedFir`
 (unified 12/12 array-aware dispatch, sharing `RcReplay.withPlainRcProposal`). -/
@@ -556,7 +483,7 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
     finishPlainRcOptWith cfg front own (some ownP)
 
 /-- Untrusted producer for plain-RC certified `--opt` replay, returning the
-certificate text, front-end witness, and allocation outcomes. -/
+certificate file, front-end witness, and allocation outcomes. -/
 def produceOptRcWith (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOptRc := do
   let cfg := cfg.forInput inp
@@ -642,26 +569,22 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) :
      .sinkLoad 0 1 2 3 .w32 .zero { base := some (.v 0), disp := 8 } 4 #[true, false] (some (5, 6))
        #[false], .check 0 pt (Lir.Opt.PlanCode.literal fp)]
   let cert : OptReplayCert := { base := {}, trace }
-  match OptReplayCert.ofText cert.toText with
+  match OptReplayCert.ofBytes cert.toBytes with
   | .ok c => c.trace == trace
   | .error _ => false
 
 #guard
-  match OptReplayCert.ofText "[\"ixcc/opt-cert/1\",{},[],null]" with
-  | .error e => (e.splitOn "retired").length == 2
-  | .ok _ => false
+  let rc : RcOptReplayCert :=
+    { rc := { base := {}, own := { format := .v1, bodies := .node (some .ret) .leaf .leaf } },
+      trace := [.splitEdges 0] }
+  match RcOptReplayCert.ofBytes rc.toBytes with
+  | .ok c => c.trace == rc.trace
+  | .error _ => false
 
-#guard
-  match OptReplayCert.ofText "[\"ixcc/opt-cert/3\",{},[]]" with
-  | .error e => (e.splitOn "ixcc/opt-cert/3 is retired").length == 2
-  | .ok _ => false
-
-#guard
-  match RcOptReplayCert.ofText "[\"ixcc/rc-opt-cert/3\",{},null,[]]" with
-  | .error e => (e.splitOn "ixcc/rc-opt-cert/3 is retired").length == 2
-  | .ok _ => false
-
-#guard (ofHex (toHex ⟨#[0, 15, 16, 255]⟩)).map (·.data) == some #[0, 15, 16, 255]
-#guard (ofHex "0F").isNone && (ofHex "abc").isNone && (ofHex "").map (·.size) == some 0
+-- a file for one route is refused by the other routes' readers
+#guard (OptReplayCert.ofBytes (Recheck.Cert.toBytes {})).isOk == false
+#guard (RcOptReplayCert.ofBytes (OptReplayCert.toBytes { base := {}, trace := [] })).isOk == false
+-- a trace whose length prefix runs past the file
+#guard (OptReplayCert.ofBytes (Codec.frame .opt (Codec.putCert {} ++ [5, 0]))).isOk == false
 
 end IxCC.Recheck.OptReplay

@@ -1,23 +1,20 @@
 import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.Owned
 import IxCC.Own.Plain.Auto
-import IxCC.Recheck.Json
 import IxCC.Src.Hints
 import IxCC.Anf.Budget
 
 set_option autoImplicit false
 namespace IxCC.Own.Plain.Certificate
-open Lean (Json toJson)
-open IxCC.Recheck.CertJson (arr nat str nats getArr)
 
 def format : String := "ixcc/own-plain/1"
 def formatV2 : String := "ixcc/own-plain/2"
 def formatV3 : String := "ixcc/own-plain/3"
 def maxDepth : Nat := 4096
 
-/-- **The big-`Nat` mode's envelope** (`natCells`): v3's layout `[tag, bodies, borrows, uniqs]` under its
-own tag, written only for a program compiled in the mode, whose map the checker judges with
-`checkOwned … (natCells := true)`. A default-mode certificate keeps the three tags above, byte for byte.
+/-- **The big-`Nat` mode's format** (`natCells`): v3's fields (body map, borrows, uniqueness
+signatures) under its own tag, written only for a program compiled in the mode, whose map the checker
+judges with `checkOwned … (natCells := true)`. A default-mode certificate keeps the three tags above.
 The tag is the only place a verifier learns the mode, and only admission reads it. Until the
 machine-level theorem at `true` exists no verifier admits it: `decodeFull` refuses the `natCells`
 format, so `admit` and `admitContract` refuse it (`admit_natCells`, `admitContract_natCells`), and with
@@ -26,26 +23,8 @@ them every replay of a plain-RC certificate (`Recheck.RcReplay.runUnified_natCel
 calls `admitNatCells`. -/
 def formatNatCells : String := "ixcc/own-plain/nat-cells/1"
 
-def action : Action → Json
-  | .inc x n => arr [str "inc", nat x, nat n]
-  | .dec x => arr [str "dec", nat x]
-
-def action? (j : Json) : Except String Action := do
-  match ← getArr j with
-  | [.str "inc", x, n] => return .inc (← x.getNat?) (← n.getNat?)
-  | [.str "dec", x] => return .dec (← x.getNat?)
-  | _ => throw "own.cert.action: expected inc(x,n) or dec(x)"
-
 def ctorIndexOf (ctors : List Lam.CtorInfo) (key : Key.CtorKey) : Nat :=
   ((ctors.zipIdx.find? fun p => p.1.key == key).map (·.2)).getD 0
-
-def optVar : Option Fir.Var → Json
-  | none => .null
-  | some v => nat v
-
-def optVar? : Json → Except String (Option Fir.Var)
-  | .null => pure none
-  | j => return some (← j.getNat?)
 
 /-! ## The typed certificate
 
@@ -256,52 +235,6 @@ def bodyMap? (ctors : List Lam.CtorInfo := []) : Nat → SkelMap → Src.NatMap 
       return .node body (← bodyMap? ctors fuel zero zs) (← bodyMap? ctors fuel one os)
     | _, _ => throw "own.cert.functions: complete source and candidate map shapes differ"
 
-def borrowMask (bs : List Bool) : Json :=
-  arr (bs.map fun b => nat (if b then 1 else 0))
-
-def borrowMask? (j : Json) : Except String (List Bool) := do
-  (← getArr j).mapM fun x => do
-    match ← x.getNat? with
-    | 0 => pure false
-    | 1 => pure true
-    | _ => throw "own.cert.borrows: expected 0 or 1 borrow flag"
-
-def borrowMap (borrows : BorrowSigs) : Json :=
-  arr (borrows.toList.filterMap fun (f, bs) =>
-    if bs.any id then some (arr [nat f, borrowMask bs]) else none)
-
-def borrowMap? (j : Json) : Except String BorrowSigs := do
-  let items ← getArr j
-  items.foldlM (fun m item => do
-    match ← getArr item with
-    | [fJ, bsJ] =>
-      let f ← fJ.getNat?
-      if m.contains f then throw s!"own.cert.borrows: duplicate entry for f{f}"
-      let bs ← borrowMask? bsJ
-      pure (m.insert f bs)
-    | _ => throw "own.cert.borrows: expected [funId, [0|1, ...]]") .leaf
-
-def uniqMap (uniqs : UniqSigs) : Json :=
-  arr (uniqs.toList.filterMap fun (f, (us, retU)) =>
-    if us.any id || retU then
-      some (arr [nat f, borrowMask us, nat (if retU then 1 else 0)])
-    else none)
-
-def uniqMap? (j : Json) : Except String UniqSigs := do
-  let items ← getArr j
-  items.foldlM (fun m item => do
-    match ← getArr item with
-    | [fJ, usJ, rJ] =>
-      let f ← fJ.getNat?
-      if m.contains f then throw s!"own.cert.uniqs: duplicate entry for f{f}"
-      let us ← borrowMask? usJ
-      let retU ← match ← rJ.getNat? with
-        | 0 => pure false
-        | 1 => pure true
-        | _ => throw "own.cert.uniqs: expected 0 or 1 return uniqueness flag"
-      pure (m.insert f (us, retU))
-    | _ => throw "own.cert.uniqs: expected [funId, [0|1, ...], 0|1]") .leaf
-
 def hasReuseMap (bodies : Src.NatMap Code) : Bool :=
   bodies.toList.any fun (_, c) => 0 < slotBound c
 
@@ -342,286 +275,6 @@ def proposalNatCells (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : Bor
     (uniqs : UniqSigs) : Proposal :=
   { format := .natCells, bodies := skelMapOf F.ctors bodies, borrows := keptBorrows borrows
     uniqs := keptUniqs uniqs }
-
-/-! ## The certificate's text form
-
-`Proposal.ofJson` reads the text form once, at the certificate boundary; nothing is proved about it.
-It spends depth fuel at most as `code?` does, so it refuses no certificate on depth that the check
-would admit. A body map is written nested (`skel`, a `.seq` block
-step by step), or past `streamEncodeDepthThreshold` levels as token streams (`skelStreamAcc`), whose runs
-of steps read back as `.seq` blocks. -/
-
-def flag? (what : String) (j : Json) : Except String Bool := do
-  match ← j.getNat? with
-  | 0 => pure false
-  | 1 => pure true
-  | _ => throw s!"{what}: expected 0 or 1 unique flag"
-
-def flag (b : Bool) : Json := nat (if b then 1 else 0)
-
-def step? (j : Json) : Except String Step :=
-  match j with
-  | .str "bind" => pure .bind
-  | .str "ensureUnique" => pure .ensureUnique
-  | j => do
-    match ← getArr j with
-    | [.str "act", a] => return .act (← action? a)
-    | [.str "reset", sJ, xJ, ciJ, fsJ, uJ] =>
-      return .reset (← sJ.getNat?) (← xJ.getNat?) (← ciJ.getNat?) (← (← getArr fsJ).mapM optVar?)
-        (← flag? "own.cert.reset" uJ)
-    | [.str "reuse", sJ, uJ] => return .reuse (← sJ.getNat?) (← flag? "own.cert.reuse" uJ)
-    | [.str "dropSlot", sJ] => return .dropSlot (← sJ.getNat?)
-    | _ => throw "own.cert.shape: unknown ownership step"
-
-def step : Step → Json
-  | .act a => arr [str "act", action a]
-  | .bind => str "bind"
-  | .reset s x ci fs u => arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), flag u]
-  | .reuse s u => arr [str "reuse", nat s, flag u]
-  | .dropSlot s => arr [str "dropSlot", nat s]
-  | .ensureUnique => str "ensureUnique"
-
-/-- The nested form of a step followed by `k`. -/
-def stepNode : Step → Json → Json
-  | .act a, k => arr [str "act", action a, k]
-  | .bind, k => arr [str "bind", k]
-  | .reset s x ci fs u, k => arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), flag u, k]
-  | .reuse s u, k => arr [str "reuse", nat s, flag u, k]
-  | .dropSlot s, k => arr [str "dropSlot", nat s, k]
-  | .ensureUnique, k => arr [str "ensureUnique", k]
-
-mutual
-def skel? : Nat → Json → Except String Skel
-  | 0, _ => throw "own.cert.depth: decoding depth exhausted"
-  | fuel + 1, j => do
-    match ← getArr j with
-    | [.str "act", a, k] => return .act (← action? a) (← skel? fuel k)
-    | [.str "bind", k] => return .bind (← skel? fuel k)
-    | [.str "reset", sJ, xJ, ciJ, fsJ, uJ, kJ] =>
-      return .reset (← sJ.getNat?) (← xJ.getNat?) (← ciJ.getNat?) (← (← getArr fsJ).mapM optVar?)
-        (← flag? "own.cert.reset" uJ) (← skel? fuel kJ)
-    | [.str "reuse", sJ, uJ, kJ] =>
-      return .reuse (← sJ.getNat?) (← flag? "own.cert.reuse" uJ) (← skel? fuel kJ)
-    | [.str "dropSlot", sJ, kJ] => return .dropSlot (← sJ.getNat?) (← skel? fuel kJ)
-    | [.str "ensureUnique", kJ] => return .ensureUnique (← skel? fuel kJ)
-    | [.str "join", captured, b, k] => return .join (← nats captured) (← skel? fuel b) (← skel? fuel k)
-    | [.str "jump"] => return .jump
-    | [.str "case", branches, fallback] =>
-      return .case (← skels? fuel (← getArr branches)) (← optSkel? fuel fallback)
-    | [.str "return"] => return .ret
-    | [.str "tail"] => return .tail
-    | [.str "trap"] => return .trap
-    | _ => throw "own.cert.shape: unknown ownership node"
-def skels? : Nat → List Json → Except String (List Skel)
-  | _, [] => pure []
-  | 0, _ :: _ => throw "own.cert.depth: alternative decoding depth exhausted"
-  | fuel + 1, j :: js => return (← skel? fuel j) :: (← skels? fuel js)
-def optSkel? : Nat → Json → Except String (Option Skel)
-  | _, .null => pure none
-  | 0, _ => throw "own.cert.depth: optional decoding depth exhausted"
-  | fuel + 1, j => return some (← skel? fuel j)
-end
-
-/-- A straight-line step token of a stream, or `none` for a control token. -/
-def streamStep? (tok : Json) : Except String (Option Step) :=
-  match tok with
-  | .str "bind" | .str "ensureUnique" => return some (← step? tok)
-  | .arr a =>
-    match a.toList with
-    | .str "act" :: _ | .str "reset" :: _ | .str "reuse" :: _ | .str "dropSlot" :: _ =>
-      return some (← step? tok)
-    | _ => pure none
-  | _ => pure none
-
-/-- The longest run of step tokens at the head of `toks` (tail-recursive): the steps in reverse
-and the tokens after them. -/
-def streamSteps : List Json → List Step → Except String (List Step × List Json)
-  | [], acc => pure (acc, [])
-  | tok :: rest, acc => do
-    match ← streamStep? tok with
-    | some st => streamSteps rest (st :: acc)
-    | none => pure (acc, tok :: rest)
-
-mutual
-/-- Read one body from the head of a token stream: a run of steps (a `.seq` block when non-empty)
-and the control node that ends it, and the tokens after the body. -/
-def streamSkel? : Nat → List Json → Except String (Skel × List Json)
-  | 0, _ => throw "own.cert.depth: decoding depth exhausted"
-  | fuel + 1, toks => do
-    let (revSteps, toks) ← streamSteps toks []
-    let (tl, rest) ← match toks with
-      | .str "jump" :: rest => pure (Skel.jump, rest)
-      | .str "return" :: rest => pure (Skel.ret, rest)
-      | .str "tail" :: rest => pure (Skel.tail, rest)
-      | .str "trap" :: rest => pure (Skel.trap, rest)
-      | tok :: rest => do
-        match ← getArr tok with
-        | [.str "case", nJ, dJ] =>
-          let (alts, rest) ← streamSkels? fuel (← nJ.getNat?) rest
-          match ← dJ.getNat? with
-          | 0 => pure (Skel.case alts none, rest)
-          | 1 =>
-            let (d, rest) ← streamSkel? fuel rest
-            pure (Skel.case alts (some d), rest)
-          | _ => throw "own.cert.case: expected 0 or 1 default flag"
-        | [.str "join", captured] =>
-          let (b, rest) ← streamSkel? fuel rest
-          let (k, rest) ← streamSkel? fuel rest
-          pure (Skel.join (← nats captured) b k, rest)
-        | _ => throw "own.cert.shape: unknown ownership token"
-      | [] => throw "own.cert.stream: the stream ends inside a body"
-    return (if revSteps.isEmpty then tl else .seq revSteps.reverse tl, rest)
-def streamSkels? : Nat → Nat → List Json → Except String (List Skel × List Json)
-  | _, 0, toks => pure ([], toks)
-  | 0, _ + 1, _ => throw "own.cert.depth: alternative decoding depth exhausted"
-  | fuel + 1, n + 1, toks => do
-    let (sk, toks) ← streamSkel? fuel toks
-    let (sks, toks) ← streamSkels? fuel n toks
-    return (sk :: sks, toks)
-end
-
-/-- One body-map value: a `["stream", tokens]` body, `null`, or a nested body. -/
-def bodySkel? (fuel : Nat) (value : Json) : Except String (Option Skel) :=
-  match getArr value with
-  | .ok [.str "stream", .arr toks] => do
-    let (sk, rest) ← streamSkel? fuel toks.toList
-    unless rest.isEmpty do throw "own.cert.stream: tokens after the body"
-    return some sk
-  | _ => optSkel? fuel value
-
-mutual
-def skel : Skel → Json
-  | .seq steps tl => steps.foldr stepNode (skel tl)
-  | .act a k => stepNode (.act a) (skel k)
-  | .bind k => stepNode .bind (skel k)
-  | .reset s x ci fs u k => stepNode (.reset s x ci fs u) (skel k)
-  | .reuse s u k => stepNode (.reuse s u) (skel k)
-  | .dropSlot s k => stepNode (.dropSlot s) (skel k)
-  | .ensureUnique k => stepNode .ensureUnique (skel k)
-  | .join captured b k => arr [str "join", toJson captured, skel b, skel k]
-  | .jump => arr [str "jump"]
-  | .case alts dflt => arr [str "case", arr (skels alts), optSkel dflt]
-  | .ret => arr [str "return"]
-  | .tail => arr [str "tail"]
-  | .trap => arr [str "trap"]
-def skels : List Skel → List Json
-  | [] => []
-  | sk :: sks => skel sk :: skels sks
-def optSkel : Option Skel → Json
-  | none => .null
-  | some sk => skel sk
-end
-
-mutual
-def skelStreamAcc : Skel → Array Json → Array Json
-  | .seq steps tl, acc => skelStreamAcc tl (steps.foldl (fun acc st => acc.push (step st)) acc)
-  | .act a k, acc => skelStreamAcc k (acc.push (step (.act a)))
-  | .bind k, acc => skelStreamAcc k (acc.push (step .bind))
-  | .reset s x ci fs u k, acc => skelStreamAcc k (acc.push (step (.reset s x ci fs u)))
-  | .reuse s u k, acc => skelStreamAcc k (acc.push (step (.reuse s u)))
-  | .dropSlot s k, acc => skelStreamAcc k (acc.push (step (.dropSlot s)))
-  | .ensureUnique k, acc => skelStreamAcc k (acc.push (step .ensureUnique))
-  | .join captured b k, acc =>
-    skelStreamAcc k (skelStreamAcc b (acc.push (arr [str "join", toJson captured])))
-  | .jump, acc => acc.push (str "jump")
-  | .case alts dflt, acc =>
-    optSkelStreamAcc dflt (skelsStreamAcc alts (acc.push (arr [str "case", nat alts.length,
-      flag dflt.isSome])))
-  | .ret, acc => acc.push (str "return")
-  | .tail, acc => acc.push (str "tail")
-  | .trap, acc => acc.push (str "trap")
-def skelsStreamAcc : List Skel → Array Json → Array Json
-  | [], acc => acc
-  | sk :: sks, acc => skelsStreamAcc sks (skelStreamAcc sk acc)
-def optSkelStreamAcc : Option Skel → Array Json → Array Json
-  | none, acc => acc
-  | some sk, acc => skelStreamAcc sk acc
-end
-
-mutual
-/-- Whether the nested form of `sk` (`skel`) exceeds `b` levels. -/
-def skelExceedsDepth (b : Nat) : Skel → Bool
-  | .seq steps tl => b ≤ steps.length || skelExceedsDepth (b - steps.length) tl
-  | .act _ k | .bind k | .reset _ _ _ _ _ k | .reuse _ _ k | .dropSlot _ k | .ensureUnique k =>
-    b == 0 || skelExceedsDepth (b - 1) k
-  | .join _ body k => b == 0 || skelExceedsDepth (b - 1) body || skelExceedsDepth (b - 1) k
-  | .case alts dflt => b == 0 || skelsExceedDepth (b - 1) alts || optSkelExceedsDepth (b - 1) dflt
-  | .jump | .ret | .tail | .trap => b == 0
-def skelsExceedDepth (b : Nat) : List Skel → Bool
-  | [] => false
-  | sk :: sks => skelExceedsDepth b sk || skelsExceedDepth b sks
-def optSkelExceedsDepth (b : Nat) : Option Skel → Bool
-  | none => false
-  | some sk => skelExceedsDepth b sk
-end
-
-/-- Whether the nested form of `m` exceeds `b` levels, as `bodyMapExceedsDepth` counts. -/
-def skelMapExceedsDepth (b : Nat) : SkelMap → Bool
-  | m =>
-    match b with
-    | 0 => true
-    | b' + 1 =>
-      match m with
-      | .leaf => false
-      | .node v z o => optSkelExceedsDepth b' v || skelMapExceedsDepth b' z || skelMapExceedsDepth b' o
-
-def skelMap? : Nat → Json → Except String SkelMap
-  | 0, _ => throw "own.cert.depth: function-map decoding depth exhausted"
-  | fuel + 1, j => do
-    match ← getArr j with
-    | [.str "leaf"] => return .leaf
-    | [.str "node", value, zero, one] =>
-      return .node (← bodySkel? fuel value) (← skelMap? fuel zero) (← skelMap? fuel one)
-    | _ => throw "own.cert.functions: expected a leaf or node of the function map"
-
-def skelMapNested : SkelMap → Json
-  | .leaf => arr [str "leaf"]
-  | .node value zero one => arr [str "node", optSkel value, skelMapNested zero, skelMapNested one]
-
-def skelMapStream : SkelMap → Json
-  | .leaf => arr [str "leaf"]
-  | .node value zero one =>
-    arr [str "node", (match value with
-        | none => .null
-        | some sk => arr [str "stream", Json.arr (skelStreamAcc sk #[])]),
-      skelMapStream zero, skelMapStream one]
-
-/-- Nesting depth above which `skelMap` writes the token-stream form. Only a choice of form: the
-stream form nests at a constant depth, so no proposal is refused by it. -/
-def streamEncodeDepthThreshold : Nat := 200
-
-/-- A body map's text: nested within `streamEncodeDepthThreshold` levels, token streams past it. -/
-def skelMap (m : SkelMap) : Json :=
-  if skelMapExceedsDepth streamEncodeDepthThreshold m then skelMapStream m else skelMapNested m
-
-def Proposal.ofJson (j : Json) : Except String Proposal := do
-  match ← getArr j with
-  | [.str version, bodies] =>
-    if version == Format.v1.tag then return { format := .v1, bodies := ← skelMap? maxDepth bodies }
-    else throw "own.cert.version: unsupported wire format"
-  | [.str version, bodies, borrows] =>
-    if version == formatV2 then
-      return { format := .v2, bodies := ← skelMap? maxDepth bodies, borrows := ← borrowMap? borrows }
-    else throw "own.cert.version: unsupported wire format"
-  | [.str version, bodies, borrows, uniqs] =>
-    let fmt ← if version == formatV3 then pure Format.v3
-      else if version == formatNatCells then pure Format.natCells
-      else throw "own.cert.version: unsupported wire format"
-    return { format := fmt, bodies := ← skelMap? maxDepth bodies, borrows := ← borrowMap? borrows,
-             uniqs := ← uniqMap? uniqs }
-  | _ => throw "own.cert.envelope: expected version and complete body map"
-
-def Proposal.toJson (p : Proposal) : Json :=
-  match p.format with
-  | .v1 => arr [str Format.v1.tag, skelMap p.bodies]
-  | .v2 => arr [str formatV2, skelMap p.bodies, borrowMap p.borrows]
-  | fmt => arr [str fmt.tag, skelMap p.bodies, borrowMap p.borrows, uniqMap p.uniqs]
-
-/-- `Proposal.ofJson` of a certificate's text, with the text limits every certificate reader
-applies. -/
-def Proposal.ofText (text : String) : Except String Proposal := do
-  Src.Hints.checkJsonText text
-  Proposal.ofJson (← Json.parse text)
 
 /-- Whether a certificate carries the big-`Nat` mode's tag. -/
 def isNatCells (p : Proposal) : Bool := p.format == .natCells

@@ -107,19 +107,19 @@ theorem ingress_parts {envBytes : ByteArray} {target : Ixon.Address}
 /-! ## The certificate checker -/
 
 /-- **What the checker accepted, as a proposition.** The certificate is what the
-verifier's reader reads from the certificate's file text; its replay at `cfg`
+verifier's reader reads from the certificate's file; its replay at `cfg`
 accepted the program `P` and made the artifact; and the policy is one the artifact
 supports: a zero-RC-format certificate is claimed `.immortal` when the checked program
 does not select zero RC, and `.zeroRc` when it selects zero RC and passes the contract
 recheck (`zeroRcOk`): never `.immortal` for a program that selects zero RC; a plain-RC
 certificate is claimed `.plainRc`. -/
-def Replay.Accepted (cfg : Config) (P : Src.Program) (text : String) (policy : CompilePolicy) :
+def Replay.Accepted (cfg : Config) (P : Src.Program) (bytes : ByteArray) (policy : CompilePolicy) :
     Replay → Prop
   | .zero cert a =>
-    Recheck.Cert.ofText text = .ok cert ∧ Recheck.run cfg P cert = .ok a ∧
+    Recheck.Cert.ofBytes bytes = .ok cert ∧ Recheck.run cfg P cert = .ok a ∧
       (policy = .immortal ∧ selectsZeroRc a = false ∨ policy = .zeroRc ∧ zeroRcOk a = true)
   | .plain cert rc a =>
-    RcReplay.Cert.ofText text = .ok cert ∧ RcReplay.runUnified cfg P cert = .ok rc ∧
+    RcReplay.Cert.ofBytes bytes = .ok cert ∧ RcReplay.runUnified cfg P cert = .ok rc ∧
       rc.toRecheckArtifact cert = .ok a ∧ policy = .plainRc
 
 /-- What `certify` guarantees of its result at configuration `cfg`. -/
@@ -198,7 +198,7 @@ theorem certifyPlain_sound {cfg : Config} {inp : Input} {p : RcReplay.Produced}
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨a, hto, h⟩ := bind_ok h
   cases h
-  exact ⟨rfl, mapError_ok p.read, hrun, hto, rfl⟩
+  exact ⟨rfl, p.read, hrun, hto, rfl⟩
 
 theorem certifyOn_sound {cfg : Config} {inp : Input} {c : Certified}
     (h : certifyOn cfg inp = .ok c) : c.Sound cfg inp := by
@@ -207,7 +207,7 @@ theorem certifyOn_sound {cfg : Config} {inp : Input} {c : Certified}
   obtain ⟨⟨rc, a⟩, hchk, h⟩ := bind_ok h
   cases h
   obtain ⟨-, hrun, -, hto⟩ := checkPlain_ok hchk
-  exact ⟨rfl, mapError_ok p.read, hrun, hto, rfl⟩
+  exact ⟨rfl, p.read, hrun, hto, rfl⟩
 
 theorem certifyAuto_sound {cfg : Config} {inp : Input} {front : RcReplay.ProducedFir}
     {c : Certified} (h : certifyAuto cfg inp front = .ok c) : c.Sound cfg inp := by
@@ -217,7 +217,7 @@ theorem certifyAuto_sound {cfg : Config} {inp : Input} {front : RcReplay.Produce
     exact certifyZero_sound h
   · split at h
     · rename_i p rc hp
-      exact certifyPlain_sound (IxCC.Compiler.producePlain_text hp).2 h
+      exact certifyPlain_sound (IxCC.Compiler.producePlain_bytes hp).2 h
     · obtain ⟨p, -, h⟩ := bind_ok h
       exact certifyZero_sound h
 
@@ -261,7 +261,7 @@ theorem targetIsRoot_ok {inp : Input} {target : Ixon.Address} (h : targetIsRoot 
 /-- **What `check` returned.** The input is the ingress of the bytes for the
 target at the options' kernel limits; the program's first root is the target; the
 environment is role-bound with the returned role table; and the proved checker
-accepted the returned certificate text for that input's program, at the input's
+accepted the returned certificate file for that input's program, at the input's
 configuration or that without the inline-round retry (which differ in the
 producer's budgets only), under the returned policy. -/
 theorem check_sound {envBytes : ByteArray} {target : Ixon.Address} {opts : Options} {c : Checked}
@@ -347,7 +347,7 @@ theorem executable_machine {layout : X86.Exe.Layout} {a : Recheck.Artifact} {x :
 /-- **What `build` returned.** The claim names the target, the options, the input's
 environment root and role table and the checker's policy; its `exe` is the BLAKE3
 digest of exactly the returned bytes and its `object` that of the artifact's object;
-the certificate text is the one the checker accepted; and the bytes, with the
+the certificate file is the one the checker accepted; and the bytes, with the
 claim's arity and rendering, are those of the executable written and checked for
 the artifact the checker made. -/
 theorem build_spec {target : Ixon.Address} {opts : Options} {c : Checked} {out : Output}

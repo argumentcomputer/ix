@@ -139,16 +139,23 @@ def negativeSecurityTests (a : Assert) : IO (Array String) := do
               if cid == natSucc then (cid, { fields := [.type] }) else (cid, kr)) } }
   expect a (refusedAt (IxCC.Recheck.front cfg P cForgedCtor) .relevance) "S1/A2-2: forged .type constructor field of Nat.succ not refused by the relevance check"
 
-  -- 4. Hostile scientific notation in JSON certificate must be rejected immediately.
-  let badSci := "{\"format\":\"ixcc/cert/1\",\"n\":1e100000000000}"
-  expect a (IxCC.Recheck.Cert.ofText badSci).isOk.not "A4-2: scientific notation accepted by Cert.ofText"
-  expect a (IxCC.Recheck.RcReplay.Cert.ofText badSci).isOk.not "A4-2: scientific notation accepted by RcReplay.Cert.ofText"
+  -- 4. A malformed certificate file must be refused by both readers: cut short, with a trailing
+  -- byte, a foreign magic, another format version, or another route's label.
+  let file := IxCC.Recheck.Cert.toBytes C
+  expect a (IxCC.Recheck.Cert.ofBytes file).isOk "A4-2: Cert.ofBytes refused the honest certificate file"
+  let setByte := fun (i : Nat) (b : UInt8) => ByteArray.mk (file.data.set! i b)
+  for (what, bad) in [("truncated", file.extract 0 (file.size - 1)), ("trailing byte", file.push 0),
+      ("foreign magic", setByte 0 0), ("other version", setByte 4 (IxCC.Recheck.Codec.certVersion + 1)),
+      ("relabelled to rc", setByte 5 IxCC.X86.Exe.Cert.Route.rc.toUInt8)] do
+    expect a (IxCC.Recheck.Cert.ofBytes bad).isOk.not s!"A4-2: {what} file accepted by Cert.ofBytes"
+    expect a (IxCC.Recheck.RcReplay.Cert.ofBytes bad).isOk.not
+      s!"A4-2: {what} file accepted by RcReplay.Cert.ofBytes"
 
-  -- 5. Huge NatMap key in certificate JSON must be rejected.
+  -- 5. Huge NatMap key in a certificate file must be rejected.
   let cHugeKey : IxCC.Recheck.Cert :=
     { C with table := { C.table with inline := [2000000] } }
-  expect a (IxCC.Recheck.Cert.ofText (IxCC.Recheck.Cert.toText cHugeKey)).isOk.not
-    "A4-5: key > maxNatMapKey accepted by Cert.ofText"
+  expect a (IxCC.Recheck.Cert.ofBytes (IxCC.Recheck.Cert.toBytes cHugeKey)).isOk.not
+    "A4-5: key > maxNatMapKey accepted by Cert.ofBytes"
 
   -- 6. Excessive Shrink rounds or smallJoin parameter must be rejected.
   let cBadShrink : IxCC.Recheck.Cert :=

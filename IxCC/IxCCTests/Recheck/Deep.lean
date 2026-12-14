@@ -352,13 +352,13 @@ def stage (name : String) (bs : ByteArray) (json : Lean.Json)
       { env := inp.env.root, roleTable := inp.env.bindingAddress
         target := (P.roots.head?.map (·.1)).getD default, policy := .immortal
         abiArity := 0, elfHash := Address.blake3Pure (ByteArray.mk #[0]) }
-    let text := base.toText
-    let sip : SipText := { cfg, claim, text, driver }
-    let rs := [("verifyBytes", CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text),
-      ("checkClaim", (IxCCTests.Recheck.Hostile.checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk),
+    let certBytes := base.toBytes
+    let sip : SipFile := { cfg, claim, bytes := certBytes, driver }
+    let rs := [("verifyBytes", CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute certBytes),
+      ("checkClaim", (IxCCTests.Recheck.Hostile.checkClaimFile cfg bs json claim claim.policy.stdRoute certBytes).isOk),
       ("Ring0Sip.verifyBytes", sip.verifyBytes bs json),
-      ("verifyProgram", verifyProgramText cfg P claim claim.policy.stdRoute text),
-      ("checkClaimProgram", (IxCCTests.Recheck.Hostile.checkClaimProgramText cfg P claim claim.policy.stdRoute text).isOk),
+      ("verifyProgram", verifyProgramFile cfg P claim claim.policy.stdRoute certBytes),
+      ("checkClaimProgram", (IxCCTests.Recheck.Hostile.checkClaimProgramFile cfg P claim claim.policy.stdRoute certBytes).isOk),
       ("Ring0Sip.verifyProgram", sip.verifyProgram P)]
     return s!"verify: {rs.map fun (n, b) => s!"{n} {b}"}"
   let (src, checked) ← match Recheck.front cfg P base with
@@ -394,20 +394,20 @@ def writeShrink (dir : System.FilePath) (d : Nat) (rounds : Nat := 64) (steps : 
   IO.FS.createDirAll dir
   IO.FS.writeBinFile (dir / s!"{stem}.ixe") bs
   IO.FS.writeFile (dir / s!"{stem}.equations.json") json.pretty
-  IO.FS.writeFile (dir / s!"{stem}.shrink.cert") cert.toText
-  IO.FS.writeFile (dir / s!"{stem}.base.cert") base.toText
-  IO.println s!"{stem}: {bs.size} bytes, certificate {cert.toText.utf8ByteSize} bytes"
+  IO.FS.writeBinFile (dir / s!"{stem}.shrink.cert") cert.toBytes
+  IO.FS.writeBinFile (dir / s!"{stem}.base.cert") base.toBytes
+  IO.println s!"{stem}: {bs.size} bytes, certificate {cert.toBytes.size} bytes"
 
 /-! ## Wide inputs, from bytes -/
 
-/-- A wide input as bytes, sidecar and certificate text: `tree N` (a constructor
+/-- A wide input as bytes, sidecar and certificate file: `tree N` (a constructor
 tree of depth `N` as a share DAG: its annotation holds one tag list of about
 `2^(N+2)` entries), `many N` (`N + 1` globals: as many table and annotation
 entries), `roots N` (a sidecar naming one root `N` times), `equations N` (a
 sidecar with `N` empty equation entries), or `tags N` (`tree 4` with a
 certificate whose annotation has one more term of `N` tags). The honest
 certificate is Stage A's. -/
-def wideInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × String) := do
+def wideInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × ByteArray) := do
   let honest := fun (e : Env) (main : Addr) (json : Lean.Json) => do
     let bs := bytes e
     let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
@@ -420,34 +420,34 @@ def wideInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × String) 
     let (e, main) := if kind == "tree" then treeEnv env0 n else manyEnv env0 n
     let json := sidecar [("main", main)]
     let (bs, json, cert) ← honest e main json
-    return (bs, json, cert.toText)
+    return (bs, json, cert.toBytes)
   | "roots" =>
     let (e, main) := deepAppEnv (← loadBase) 4
     let json := sidecar ((List.range n).map fun _ => ("main", main))
-    return (bytes e, json, "{}")
+    return (bytes e, json, ByteArray.empty)
   | "equations" =>
     let (e, main) := deepAppEnv (← loadBase) 4
     let json := Lean.Json.mkObj [("format", .str "ixcc/k1-equations/1"),
       ("roots", .arr #[Lean.Json.mkObj [("name", .str "main"), ("address", .str (toString main))]]),
       ("equations", .arr (Array.replicate n (Lean.Json.mkObj [])))]
-    return (bytes e, json, "{}")
+    return (bytes e, json, ByteArray.empty)
   | _ =>
     let (e, main) := treeEnv (← loadBase) 4
     let (bs, json, cert) ← honest e main (sidecar [("main", main)])
     let key := (cert.relevance.nodes.head?.map (·.1)).getD (.value 0)
     let wide : Recheck.Cert := { cert with relevance := { cert.relevance with
       nodes := cert.relevance.nodes ++ [(key, List.replicate n (.arg .rel))] } }
-    return (bs, json, wide.toText)
+    return (bs, json, wide.toBytes)
 
 /-- `tests-recheck --write-wide DIR KIND N`: `wideInput KIND N` as
 `KIND-N.ixe`, `KIND-N.equations.json` and `KIND-N.cert`. -/
 def writeWide (dir : System.FilePath) (kind : String) (n : Nat) : IO Unit := do
-  let (bs, json, text) ← wideInput kind n
+  let (bs, json, certBytes) ← wideInput kind n
   IO.FS.createDirAll dir
   IO.FS.writeBinFile (dir / s!"{kind}-{n}.ixe") bs
   IO.FS.writeFile (dir / s!"{kind}-{n}.equations.json") json.compress
-  IO.FS.writeFile (dir / s!"{kind}-{n}.cert") text
-  IO.println s!"{kind}-{n}: {bs.size} bytes, sidecar {json.compress.utf8ByteSize} bytes, certificate {text.utf8ByteSize} bytes"
+  IO.FS.writeBinFile (dir / s!"{kind}-{n}.cert") certBytes
+  IO.println s!"{kind}-{n}: {bs.size} bytes, sidecar {json.compress.utf8ByteSize} bytes, certificate {certBytes.size} bytes"
 
 /-- With `IXCC_STACK_TRACE` set, name the input about to run on standard error
 (flushed), so a run that overflows its stack shows which input did. -/
@@ -459,7 +459,7 @@ def traceInput (label : String) : IO Unit := do
 /-- The byte-level verifiers on one input (`verifyBytes`, `checkClaim`,
 `Ring0Sip.verifyBytes`, with a claim for the input's first root), and an in-process `check-cert`: the outcomes as a line. -/
 def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json : Lean.Json)
-    (text : String) : IO String := do
+    (certBytes : ByteArray) : IO String := do
   traceInput label
   let env ← IO.ofExcept (V3.decodeAnonymousEnv bs)
   let main := match Src.Hints.ofK1Json json with
@@ -470,15 +470,15 @@ def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json
                                 elfHash := Address.blake3Pure (ByteArray.mk #[0]) }
   let word := fun (b : Bool) => if b then "accepted" else "refused"
   let cfg : Recheck.Config := {}
-  let sip : SipText := { cfg, claim, text, driver }
-  let outs := #[s!"verifyBytes {word (CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text)}",
-    s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk}",
+  let sip : SipFile := { cfg, claim, bytes := certBytes, driver }
+  let outs := #[s!"verifyBytes {word (CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute certBytes)}",
+    s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimFile cfg bs json claim claim.policy.stdRoute certBytes).isOk}",
     s!"Ring0Sip.verifyBytes {word (sip.verifyBytes bs json)}"]
   IO.FS.writeBinFile (dir / "c.ixe") bs
   IO.FS.writeFile (dir / "c.json") json.compress
-  IO.FS.writeFile (dir / "cert.json") text
+  IO.FS.writeBinFile (dir / "c.cert") certBytes
   let o ← IO.ofExcept (IxCC.Cli.parse ["check-cert", (dir / "c.ixe").toString, "--equations",
-    (dir / "c.json").toString, "--cert", (dir / "cert.json").toString])
+    (dir / "c.json").toString, "--cert", (dir / "c.cert").toString])
   let cc ← match ← (IxCC.Cli.execute o).run with
     | .ok () => pure "accepted"
     | .error e => pure s!"refused ({e.stage.name}: {e.code})"
@@ -486,8 +486,8 @@ def bytesEntries (dir : System.FilePath) (label : String) (bs : ByteArray) (json
 
 /-- `tests-recheck --wide KIND N`: `bytesEntries` on `wideInput KIND N`. -/
 def probeWide (kind : String) (n : Nat) : IO UInt32 := IO.FS.withTempDir fun dir => do
-  let (bs, json, text) ← wideInput kind n
-  IO.println (← bytesEntries dir s!"{kind} {n} (certificate {text.utf8ByteSize} bytes)" bs json text)
+  let (bs, json, certBytes) ← wideInput kind n
+  IO.println (← bytesEntries dir s!"{kind} {n} (certificate {certBytes.size} bytes)" bs json certBytes)
   return 0
 
 /-- `tests-recheck --size-diag SHAPE N`: the honest allocation certificate of a
@@ -518,8 +518,8 @@ def writeAmp (dir : System.FilePath) (dF dG : Nat) : IO Unit := do
   IO.FS.createDirAll dir
   IO.FS.writeBinFile (dir / s!"amp-{dF}-{dG}.ixe") bs
   IO.FS.writeFile (dir / s!"amp-{dF}-{dG}.equations.json") json.pretty
-  IO.FS.writeFile (dir / s!"amp-{dF}-{dG}.hostile.cert") hostile.toText
-  IO.FS.writeFile (dir / s!"amp-{dF}-{dG}.base.cert") { hostile with mid := {} }.toText
+  IO.FS.writeBinFile (dir / s!"amp-{dF}-{dG}.hostile.cert") hostile.toBytes
+  IO.FS.writeBinFile (dir / s!"amp-{dF}-{dG}.base.cert") { hostile with mid := {} }.toBytes
 
 /-- `tests-recheck --write-amp-shrink DIR DF DG`: the inline amplifier `amp-DF-DG`
 as `amp-DF-DG.ixe` and its sidecar, with a certificate whose middle end is its
@@ -532,8 +532,8 @@ def writeAmpShrink (dir : System.FilePath) (dF dG : Nat) : IO Unit := do
   IO.FS.createDirAll dir
   IO.FS.writeBinFile (dir / s!"amp-{dF}-{dG}.ixe") bs
   IO.FS.writeFile (dir / s!"amp-{dF}-{dG}.equations.json") json.pretty
-  IO.FS.writeFile (dir / s!"amp-{dF}-{dG}.shrink.cert") cert.toText
-  IO.println s!"amp-{dF}-{dG}: {bs.size} bytes, certificate {cert.toText.utf8ByteSize} bytes"
+  IO.FS.writeBinFile (dir / s!"amp-{dF}-{dG}.shrink.cert") cert.toBytes
+  IO.println s!"amp-{dF}-{dG}: {bs.size} bytes, certificate {cert.toBytes.size} bytes"
 
 /-- `tests-recheck --probe-amp DF DG [STAGE]`: the inline amplifier with its single
 `inline` step (`Hostile.ampCase`), for a global the step grows to near the
@@ -595,12 +595,12 @@ def entryPoints (dir : System.FilePath) (label : String) (bs : ByteArray) (json 
     | .ok inp => match mkCert inp (Recheck.Config.forInput {} inp) with
       | .ok c => pure (Sum.inr inp, c)
       | .error m => throw (IO.userError s!"{label}: no certificate: {m}")
-  let text := cert.toText
+  let certBytes := cert.toBytes
   let word := fun (b : Bool) => if b then "accepted" else "refused"
   let cfg := match inp? with | .inr inp => Recheck.Config.forInput {} inp | .inl _ => {}
-  let sip : SipText := { cfg, claim, text, driver }
-  let bytesLevel := [s!"verifyBytes {word (CompileClaim.verifyBytesText cfg bs json claim claim.policy.stdRoute text)}",
-    s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimText cfg bs json claim claim.policy.stdRoute text).isOk}",
+  let sip : SipFile := { cfg, claim, bytes := certBytes, driver }
+  let bytesLevel := [s!"verifyBytes {word (CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute certBytes)}",
+    s!"checkClaim {word (IxCCTests.Recheck.Hostile.checkClaimFile cfg bs json claim claim.policy.stdRoute certBytes).isOk}",
     s!"Ring0Sip.verifyBytes {word (sip.verifyBytes bs json)}"]
   let rest ← match inp? with
     | .inl e => pure [s!"ingress refused ({e})"]
@@ -614,8 +614,8 @@ def entryPoints (dir : System.FilePath) (label : String) (bs : ByteArray) (json 
       let cc ← match ← checkCert dir cert [] with
         | .ok () => pure "accepted"
         | .error e => pure s!"refused ({e.stage.name}: {e.code})"
-      pure [s!"verifyProgram {word (verifyProgramText cfg P claim claim.policy.stdRoute text)}",
-        s!"checkClaimProgram {word (IxCCTests.Recheck.Hostile.checkClaimProgramText cfg P claim claim.policy.stdRoute text).isOk}",
+      pure [s!"verifyProgram {word (verifyProgramFile cfg P claim claim.policy.stdRoute certBytes)}",
+        s!"checkClaimProgram {word (IxCCTests.Recheck.Hostile.checkClaimProgramFile cfg P claim claim.policy.stdRoute certBytes).isOk}",
         s!"Ring0Sip.verifyProgram {word (sip.verifyProgram P)}", s!"Recheck.run {run}", s!"check-cert {cc}"]
   return s!"{label} ({bs.size} bytes): {", ".intercalate (bytesLevel ++ rest)}"
 
@@ -643,8 +643,8 @@ equation entries, and 4,001 globals. A line each. -/
 def widthLines : IO (Array String) := IO.FS.withTempDir fun dir => do
   let mut lines : Array String := #[]
   for (kind, n) in [("tree", 16), ("tags", 300000), ("roots", 300000), ("equations", 300000), ("many", 4000)] do
-    let (bs, json, text) ← wideInput kind n
-    lines := lines.push (← bytesEntries dir s!"width {kind} {n}" bs json text)
+    let (bs, json, certBytes) ← wideInput kind n
+    lines := lines.push (← bytesEntries dir s!"width {kind} {n}" bs json certBytes)
   return lines
 
 /-- Part of the 8 MiB child (`stack8`): every verifier entry point on the
@@ -1116,12 +1116,12 @@ location to itself before the first instruction of the last block of the
 first function that has one, `factregs N` adds registers `0 … N − 1` to the
 first fact of the last block of the first function that has one, `slots N`
 sets the last function's frame slots to `N`. -/
-def allocInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × String) := do
+def allocInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × ByteArray) := do
   let (bs, json, cert) ← honestTree9
   if kind == "slots" then
     let some o := cert.alloc.getLast? | throw (IO.userError "tree 9: no allocation")
     let cert' : Recheck.Cert := { cert with alloc := cert.alloc.dropLast ++ [{ o with numSlots := n }] }
-    return (bs, json, cert'.toText)
+    return (bs, json, cert'.toBytes)
   let some o := cert.alloc.head? | throw (IO.userError "tree 9: no allocation")
   let lastWith := fun (p : Xv.Alloc.BlockOut → Bool) =>
     ((o.blocks.zipIdx.filter fun (bo, _) => p bo).getLast?.map (·.2)).getD 0
@@ -1143,7 +1143,7 @@ def allocInput (kind : String) (n : Nat) : IO (ByteArray × Lean.Json × String)
           else bo }
     | _ => { o with numSlots := n }
   let cert' : Recheck.Cert := { cert with alloc := o' :: cert.alloc.tail }
-  return (bs, json, cert'.toText)
+  return (bs, json, cert'.toBytes)
 
 /-- The first and last functions of `honestTree9` as Xv: what
 `Xv.Validate.sizeOk` derives its caps from. -/
@@ -1185,8 +1185,8 @@ def allocLines : IO (Array String) := IO.FS.withTempDir fun dir => do
     ("slots", rLast + Xv.Validate.slotSlack, "at"), ("slots", rLast + Xv.Validate.slotSlack + 1, "past")]
   let mut lines : Array String := #[]
   for (kind, n, pos) in cases do
-    let (bs, json, text) ← allocInput kind n
-    lines := lines.push (← bytesEntries dir s!"alloc {kind} {n} ({pos} the cap)" bs json text)
+    let (bs, json, certBytes) ← allocInput kind n
+    lines := lines.push (← bytesEntries dir s!"alloc {kind} {n} ({pos} the cap)" bs json certBytes)
   return lines
 
 /-- The front and middle certificates' caps from bytes, on `tree 9` and its
@@ -1223,18 +1223,18 @@ def capLines : IO (Array String) := IO.FS.withTempDir fun dir => do
     let run := match Recheck.run cfg inp.program c with
       | .ok _ => "accepted"
       | .error e => s!"refused ({e.stage.name}: {e.code}: {e.message.take 96})"
-    lines := lines.push s!"{← bytesEntries dir s!"cap {label}" bs json c.toText}, Recheck.run {run}"
+    lines := lines.push s!"{← bytesEntries dir s!"cap {label}" bs json c.toBytes}, Recheck.run {run}"
   return lines
 
 /-- `tests-recheck --write-alloc DIR KIND N`: `allocInput KIND N` as files, for
 timing native `ixcc check-cert` on it. -/
 def writeAlloc (dir : System.FilePath) (kind : String) (n : Nat) : IO Unit := do
-  let (bs, json, text) ← allocInput kind n
+  let (bs, json, certBytes) ← allocInput kind n
   IO.FS.createDirAll dir
   IO.FS.writeBinFile (dir / s!"alloc-{kind}-{n}.ixe") bs
   IO.FS.writeFile (dir / s!"alloc-{kind}-{n}.equations.json") json.compress
-  IO.FS.writeFile (dir / s!"alloc-{kind}-{n}.cert") text
-  IO.println s!"alloc-{kind}-{n}: {bs.size} bytes, certificate {text.utf8ByteSize} bytes"
+  IO.FS.writeBinFile (dir / s!"alloc-{kind}-{n}.cert") certBytes
+  IO.println s!"alloc-{kind}-{n}: {bs.size} bytes, certificate {certBytes.size} bytes"
 
 /-- `tests-recheck --stack-8mib`, run by `stackPart` with `LEAN_STACK_SIZE_KB=8192`:
 `stack8Lines`, `nestingLines`, `widthLines`, `allocLines` and `capLines`, a line per input, then a

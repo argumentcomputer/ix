@@ -3,20 +3,20 @@ import IxCCTests.Corpus.Manifest
 
 /-! # `tests-cert-text`: a certificate `compile` writes is one `check-cert` accepts
 
-`ixcc compile` writes the producer's certificate file text, which the producer has read back
-through the verifier's reader (`Cert.readBack`, `RcReplay.Cert.readBack`), and it runs
-`check-cert`'s verifier (`Cli.checkText`: that reader with every text and decode limit, Stage A,
-the replay) on that text before it writes anything. Two parts:
+`ixcc compile` writes the producer's certificate file, which the producer has read back through
+the verifier's reader (`Cert.readBack`, `RcReplay.Cert.readBack`), and it runs `check-cert`'s
+verifier (`Cli.checkCert`: that reader with every decode limit, Stage A, the replay) on that file
+before it writes anything. Two parts:
 
 * **every root** of every committed corpus manifest (the nine registered families and `k1`,
   `ownership`, `phase2-arity`), of `fixtures/rc/budget` and of `fixtures/rc/deep`, under `--rc off`,
-  `on` and `auto`: what `compile` computes (`Cli.compileText`) either declines, so nothing is
-  written, or gives the text it writes; `check-cert`'s verifier, run again on that text, accepts it
-  and gives the same object;
+  `on` and `auto`: what `compile` computes (`Cli.compileCert`) either declines, so nothing is
+  written, or gives the file it writes; that file reads back (`RouteCert.ofBytes`) as a certificate
+  that re-encodes to the same bytes, and `check-cert`'s verifier, run again on it, accepts it and
+  gives the same object;
 * **certificate depth** (`fixtures/rc/deep`): both roots compile under every mode, plain RC under
-  `on` and `auto`; the ownership code of the 240-test chain is written as a token stream, so its
-  certificate nests no deeper than the 168-test one's; `check-cert` accepts each certificate
-  written, through the command line;
+  `on` and `auto`; each certificate file written reads back and re-encodes to the same bytes, and
+  `check-cert` accepts it, through the command line;
 * **data roots at the shaped level** (`dataRoots`, also run alone by `--data-roots`): a pair root
   and a pair-of-lists root compile under `--rc on --shape-only`, `--grounded` refuses a data root
   on its result type (the default level likewise, naming `--shape-only`), and the plain-RC shape check refuses the pair root at another parameter
@@ -84,6 +84,12 @@ def ingressOf (c : Case) : IO (Except Err Input) := do
 
 def modes : List (String × Cli.RcMode) := [("off", .off), ("on", .on), ("auto", .auto)]
 
+/-- Whether a certificate file reads back (`RouteCert.ofBytes`) and re-encodes to the same bytes. -/
+def reencodes (certBytes : ByteArray) : Bool :=
+  match RouteCert.ofBytes certBytes with
+  | .ok rc => rc.toBytes == certBytes
+  | .error _ => false
+
 /-- Counts: compiles, the certificates written and accepted again, declines. -/
 structure Counts where
   roots : Nat := 0
@@ -104,29 +110,30 @@ def everyRoot (r : IO.Ref Nat) : IO Counts := do
       | .error _ => n := { n with declined := n.declined + modes.length }
       | .ok () =>
         for (name, mode) in modes do
-          match Cli.compileText mode cfg inp with
+          match Cli.compileCert mode cfg inp with
           | .error _ => n := { n with declined := n.declined + 1 }
-          | .ok (text, _, a) =>
+          | .ok (certBytes, _, a) =>
             n := { n with compiled := n.compiled + 1 }
-            match Cli.checkText cfg inp text with
+            expect r (reencodes certBytes)
+              s!"{c.label} --rc {name}: the file compile writes does not re-encode to itself"
+            match Cli.checkCert cfg inp certBytes with
             | .ok (_, a') =>
               expect r (a'.object == a.object)
-                s!"{c.label} --rc {name}: check-cert's verifier gives another object from the text compile writes"
+                s!"{c.label} --rc {name}: check-cert's verifier gives another object from the file compile writes"
             | .error e =>
-              fail r s!"{c.label} --rc {name}: check-cert refuses the text compile writes: {e.render}"
+              fail r s!"{c.label} --rc {name}: check-cert refuses the file compile writes: {e.render}"
   return n
 
 /-- `ixcc` in process: the exit code. -/
 def ixcc (args : List String) : IO UInt32 := IxCC.Cli.main args
 
 /-- **Certificate depth**, through the command line (in process): every root of `rc/deep`
-compiles under every mode, plain RC under `on` and `auto`, and its certificate nests no deeper for
-the 240-test chain than for the 168-test one (the token-stream form of the ownership code). -/
+compiles under every mode, plain RC under `on` and `auto`, and each certificate file written reads
+back and re-encodes to the same bytes. -/
 def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   let dir : FilePath := "fixtures/rc/deep"
   let base := [(dir / "anonymous.ixe").toString, "--equations", (dir / "consumer.equations.json").toString]
   let mut out := #[]
-  let mut depths : List (String × Nat) := []
   let rows : List (String × String × String) :=
     [("deep240", "on", "plain RC"), ("deep240", "auto", "plain RC"), ("deep240", "off", "zero RC"),
      ("deep168", "on", "plain RC"), ("deep168", "auto", "plain RC"), ("deep168", "off", "zero RC")]
@@ -141,15 +148,11 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
     if mode == "auto" then
       expect r ((text.splitOn "rc policy: plain-rc").length > 1)
         s!"{root} --rc auto: not compiled under plain RC"
-    let depth := (Src.Hints.scanJson (← IO.FS.readFile cert)).maxDepth
-    depths := depths ++ [(s!"{root} {mode}", depth)]
+    let certBytes ← IO.FS.readBinFile cert
+    expect r (reencodes certBytes) s!"{root} --rc {mode}: the certificate file does not re-encode to itself"
     let code ← ixcc (["check-cert"] ++ base ++ rootArgs ++ ["--cert", cert.toString])
     expect r (code == 0) s!"{root} --rc {mode}: check-cert exit {code} on the certificate compile wrote"
-    out := out.push s!"{root} --rc {mode}: {what}, certificate nesting {depth}, check-cert accepts it"
-  for mode in ["on", "auto"] do
-    let d240 := (depths.lookup s!"deep240 {mode}").getD 0
-    let d168 := (depths.lookup s!"deep168 {mode}").getD 0
-    expect r (d240 == d168) s!"--rc {mode}: deep240 nests {d240}, deep168 {d168}"
+    out := out.push s!"{root} --rc {mode}: {what}, certificate of {certBytes.size} bytes re-encodes to itself, check-cert accepts it"
   return out
 
 /-- `ixcc` in process: the exit code and everything written to standard output and error. -/
@@ -364,7 +367,8 @@ def run (args : List String) : IO UInt32 := do
   let t0 ← IO.monoMsNow
   let n ← everyRoot r
   IO.println s!"  every root: {n.roots} roots × {modes.length} modes; {n.compiled} compiles, each \
-    certificate written accepted again by check-cert's verifier with the same object; {n.declined} \
+    certificate file written re-encoding to itself and accepted again by check-cert's verifier with \
+    the same object; {n.declined} \
     declined, {n.ingressDeclined} roots declined at ingress ({(← IO.monoMsNow) - t0} ms)"
   let failures ← r.get
   if failures == 0 then

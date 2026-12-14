@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Recheck.Rc.ReplayIO
 import IxCCTests.Own.Owned.Live
 import IxCCTests.Own.Owned.Mutate
@@ -333,7 +334,7 @@ def budget (logs : FilePath) : IO Unit := do
   let _ ← runNative logs "budget-fanOver-live" overArt fanCases (fanWant "fanOver")
   match ← IO.ofExcept ((Recheck.RcReplay.produceAuto cfg0 input).mapError (·.render)) with
   | .plainRc autoCert autoArt _ =>
-    unless autoCert.toText == overCert.toText && autoArt.backend.object == overArt.backend.object do
+    unless autoCert.toBytes == overCert.toBytes && autoArt.backend.object == overArt.backend.object do
       fail "fanOver --rc auto: .plainRc result differs from RcReplay.produce"
   | .immortal _ _ _ reason =>
     fail s!"fanOver --rc auto: unexpectedly fell back to immortal: {reason.render}"

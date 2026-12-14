@@ -11,7 +11,7 @@ and that it is the compiler the command line already runs:
 
 * **Twice in one process.** Every case is compiled twice (two separate
   evaluations, `compileRun 0` and `compileRun 1`) and the two outputs compared:
-  the executable's bytes, the certificate's text, every field of the claim; or the
+  the executable's bytes, the certificate's file, every field of the claim; or the
   refusal.
 * **Again in another process, in another environment.** The executable runs itself
   (`--child`) with a different working directory, with `IX_KERNEL_*`, `IX_BIGNAT_LIB`,
@@ -21,7 +21,7 @@ and that it is the compiler the command line already runs:
 * **Against the command line**, where the comparison is like for like:
   `ixcc compile CLOSURE --root <address> --no-opt --rc MODE --exe F -o O --emit-cert C`
   (in process, `IxCC.Cli.main`) writes the same executable, an object with the
-  claim's digest, and the same certificate text; and
+  claim's digest, and the same certificate file; and
   `ixcc compile … --no-opt --exe F --embed-cert` writes exactly the returned executable
   with the `.ix.cert` v1 trailer made from what `compile` and `check` return
   (`package`), which `Exe.Cert.verifyExeBytes` accepts for the claim's six-field
@@ -65,7 +65,7 @@ applications the compiler cannot share. -/
 /-- An output or a refusal, as what is compared. -/
 structure Result where
   exe : ByteArray := .empty
-  cert : String := ""
+  cert : ByteArray := .empty
   claim : String := ""
   error : String := ""
   deriving BEq
@@ -76,7 +76,7 @@ def Result.of : Except Err Compile.Output → Result
 
 def Result.describe (x : Result) : String :=
   if x.error.isEmpty then
-    s!"executable {x.exe.size} bytes (blake3 {Ixon.Address.blake3Pure x.exe}), certificate {x.cert.utf8ByteSize} bytes"
+    s!"executable {x.exe.size} bytes (blake3 {Ixon.Address.blake3Pure x.exe}), certificate {x.cert.size} bytes"
   else s!"refused: {x.error}"
 
 def modeName : Compile.Rc → String
@@ -152,7 +152,7 @@ def child (closure target mode kind stack region dir : String) : IO UInt32 := do
   match Compile.compile bytes target { rc, kind, layout := { stack, region } } with
   | .ok out =>
     IO.FS.writeBinFile (dir / "exe") out.exe
-    IO.FS.writeFile (dir / "cert") out.cert
+    IO.FS.writeBinFile (dir / "cert") out.cert
     IO.FS.writeFile (dir / "claim") (reprStr out.claim)
   | .error e => IO.FS.writeFile (dir / "error") e.render
   return 0
@@ -172,7 +172,7 @@ def inChild (work : FilePath) (c : Case) (opts : Compile.Options) : IO Result :=
     return { error := s!"the other process exited {out.exitCode}: {out.stderr}" }
   if ← (dir / "error").pathExists then
     return { error := ← IO.FS.readFile (dir / "error") }
-  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readFile (dir / "cert")
+  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readBinFile (dir / "cert")
            claim := ← IO.FS.readFile (dir / "claim") }
 
 /-! ## The command line -/
@@ -193,7 +193,7 @@ def kindArgs (opts : Compile.Options) : List String :=
 
 /-- **The developer path's file from what `compile` returns**: the returned
 executable with the `.ix.cert` v1 trailer whose payload is the claim's six-field
-projection, the returned certificate text, the environment's bytes and the derived
+projection, the returned certificate file, the environment's bytes and the derived
 hints as a sidecar (`Exe.Cert.buildCertifiedExe`'s payload, without rebuilding the
 executable). -/
 def package (envBytes : ByteArray) (target : Ixon.Address) (opts : Compile.Options) :
@@ -206,7 +206,7 @@ def package (envBytes : ByteArray) (target : Ixon.Address) (opts : Compile.Optio
     region := opts.layout.region
     rootNames := c.inp.names
     claimBytes := out.claim.legacy.toClaimBytes
-    certBytes := out.cert.toUTF8
+    certBytes := out.cert
     envBytes
     eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
     route := match c.replay with
@@ -306,7 +306,7 @@ def runCase (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) (c : Case) (o
           {firstDiff cliExe out.exe})"
       expect r (Ixon.Address.blake3Pure (← IO.FS.readBinFile obj) == out.claim.object)
         s!"{tag}: the command line's object does not have the claim's object digest"
-      expect r ((← IO.FS.readFile cert) == out.cert) s!"{tag}: the command line's certificate text differs"
+      expect r ((← IO.FS.readBinFile cert) == out.cert) s!"{tag}: the command line's certificate file differs"
   -- the developer path: the trailer made from what compile returns
   if withEmbed then
     if let .ok out := first then
@@ -483,7 +483,7 @@ def run (args : List String) : IO UInt32 := do
   let k ← n.get
   IO.println s!"  {k.cases} compiles ({k.compiled} compiled, {k.refused} refused): {k.twice} evaluated twice, \
     {k.children} repeated in another process and environment, {k.cli} compared with the command line \
-    (executable, object digest, certificate text), {k.embedded} packaged and compared with --embed-cert"
+    (executable, object digest, certificate file), {k.embedded} packaged and compared with --embed-cert"
   IO.println s!"  verify-exe on the {k.embedded} packaged files: {k.verified} accepted with the claim's projection"
   IO.println s!"  the seed-closure check: {k.seedClosureRefused} compiles refused there \
     ({k.cliWithoutSeedClosure} of which the command line compiles without --embed-cert)"

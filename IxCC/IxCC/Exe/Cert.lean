@@ -111,17 +111,16 @@ open IxCC.Recheck
 open IxCC.X86.Exe.Cert
 
 /-- The policy the claim of a certified executable binds, for a certificate `check-cert`'s
-verifier accepted (`certText`, with its artifact `a`): `plainRc` for a plain-RC certificate; for a
+verifier accepted (`rc`, with its artifact `a`): `plainRc` for a plain-RC certificate; for a
 zero-RC one, `zeroRc` when the program selects the zero-RC policy, once the contract recheck that
 claim stands on (`Recheck.runWithContracts`, which `verify-exe` replays for it) has accepted the
 certificate, else `immortal` (a program that selects plain RC, compiled under the immortal
-policy). A refusal by that recheck is an error (`exe.cert.policy`), never a weaker label, and so
-is a certificate that does not parse (its reader's error). -/
+policy). A refusal by that recheck is an error (`exe.cert.policy`), never a weaker label. -/
 def policyOfArtifact (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
-    (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
-  if isPlainRc then .ok .plainRc
-  else if OptReplay.isOptCertText certText then do
-    let cert ← OptReplay.OptReplayCert.parse certText
+    (rc : RouteCert) : Except Err CompilePolicy :=
+  match rc with
+  | .rc _ | .rcOpt _ => .ok .plainRc
+  | .opt cert =>
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
       match OptReplay.runOptWithContracts cfg inp.program cert with
       | .ok _ => pure .zeroRc
@@ -130,8 +129,7 @@ def policyOfArtifact (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.A
           s!"the program selects the zero-RC policy, and the contract recheck its claim stands on \
             refused the certificate ({e.render})")
     else pure .immortal
-  else do
-    let cert ← Recheck.Cert.ofText certText
+  | .plain cert =>
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
       match Recheck.runWithContracts cfg inp.program cert with
       | .ok _ => pure .zeroRc
@@ -160,12 +158,12 @@ structure BuiltCertifiedExe where
   deriving Inhabited
 
 /-- Build a hardened `.ix.cert` v1 (Mode `0x01`) certified standalone executable
-from a verified artifact `a`, its certificate text `certText`, its policy, and
+from a verified artifact `a`, its certificate file `certBytes`, its policy, and
 the `.ixe` / equations bytes to embed in `.ix.cert`. The trailer records the trap-allowing route
 when `trapAllowed` is set, and always for a standard-input executable, and ships the shape
 certificate `shapeBytes` (`Shape.Codec.encode`) the verifier checks at the recorded level. -/
 def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
-    (policy : CompilePolicy) (route : Route) (certText : String) (a : Recheck.Artifact)
+    (policy : CompilePolicy) (route : Route) (certBytes : ByteArray) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
     (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
@@ -200,7 +198,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     region := layout.region
     rootNames := rootSelection
     claimBytes := claim.toClaimBytes
-    certBytes := certText.toUTF8
+    certBytes
     envBytes
     eqBytes
     certLevel
@@ -254,7 +252,7 @@ standalone executable binding `coreHash`, `claimEnvAddr`, `roleTableAddr`,
 `targetAddr`, `layout`, static `QualityMetrics`, `certLevel`, and the self-contained
 verification bundle. -/
 def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
-    (policy : CompilePolicy) (route : Route) (certText : String) (a : Recheck.Artifact)
+    (policy : CompilePolicy) (route : Route) (certBytes : ByteArray) (a : Recheck.Artifact)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
     (certKind : CertKind := .soundness)
@@ -292,7 +290,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     region := layout.region
     rootNames := rootSelection
     claimBytes := claim.toClaimBytes
-    certBytes := certText.toUTF8
+    certBytes
     envBytes
     eqBytes
     certLevel
@@ -710,18 +708,15 @@ def envelope (exeBytes : ByteArray) : Except Err Envelope := do
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
 
-/-- The checker's inputs read from the payload by the text readers: closure bytes, the typed
-equations sidecar (`Recheck.hintsOfJson`) and the replay certificate (read as the format the
-payload's route names). Untrusted-facing; scheduled for deletion with trailer format 4. -/
-def textInputs (ev : Envelope) (extEnv? extEq? : Option ByteArray) :
+/-- The checker's inputs read from the payload: closure bytes, the typed equations sidecar
+(`Recheck.hintsOfJson`) and the replay certificate (`RouteCert.ofBytesAt` with the reader of the
+payload's route). -/
+def inputs (ev : Envelope) (extEnv? extEq? : Option ByteArray) :
     Except Err (ByteArray × Src.Hints × RouteCert) := do
   let envBytes ← resolveEnvBytes ev.payload extEnv?
   let eqRaw ← resolveEqBytes ev.payload extEq?
-  let certText ← optionToExcept
-    (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
-    (String.fromUTF8? ev.payload.certBytes)
   let equations ← parseEquationsJson eqRaw
-  let rc ← RouteCert.decodeText ev.payload.route certText
+  let rc ← RouteCert.ofBytesAt ev.payload.route ev.payload.certBytes
   let hints ← Recheck.hintsOfJson equations
   pure (envBytes, hints, rc)
 
@@ -792,15 +787,15 @@ open IxCC.X86.Exe.Cert
 /-- Core deterministic verifier returning both the `VerifiedExe` summary and the
 exact typed `VerifiedReplay` witness (so `verifyExeBytesGrounded` can verify a
 route-accurate `SrcShape` certificate — including `Recheck.RcReplay.Front` on
-plain-RC routes — in a single pass with zero duplicate replay): `Check.envelope`, the text
-readers `Check.textInputs`, then `Check.core`. -/
+plain-RC routes — in a single pass with zero duplicate replay): `Check.envelope`, the
+payload's readers `Check.inputs`, then `Check.core`. -/
 def verifyExeBytesTyped (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err (VerifiedExe × VerifiedReplay) := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← Check.inputs ev extEnv? extEq?
   let o ← Check.core exeBytes ev envBytes hints rc limits
   pure (o.verified, o.replay)
 
@@ -861,27 +856,21 @@ def checkBytesClaimFields (prog : Src.Program) (claim : CompileClaim) (src : Src
 immortal, plain-RC (`RcReplay.runUnifiedBytes`), and certified `--opt`
 (`OptReplay.runOptBytes` / `OptReplay.runOptWithContractsBytes` / `OptReplay.runOptRcBytes`). -/
 def policyOfArtifactBytes (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
-    (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
-  if isPlainRc then
-    if OptReplay.isRcOptCertText certText then do
-      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.policy" e
-      match OptReplay.runOptRcBytes cfg inp.program cert with
-      | .ok _ => pure .plainRc
-      | .error e =>
-        throw (Exe.err "exe.cert.policy"
-          s!"plain-RC --opt stdin certificate recheck refused ({e.render})")
-    else do
-      let cert ← (RcReplay.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.policy" e
-      match RcReplay.runUnifiedBytes cfg inp.program cert with
-      | .ok _ => pure .plainRc
-      | .error e =>
-        throw (Exe.err "exe.cert.policy"
-          s!"plain-RC stdin certificate recheck refused ({e.render})")
-  else if OptReplay.isOptCertText certText then do
-    let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.policy" e
+    (rc : RouteCert) : Except Err CompilePolicy :=
+  match rc with
+  | .rcOpt cert =>
+    match OptReplay.runOptRcBytes cfg inp.program cert with
+    | .ok _ => pure .plainRc
+    | .error e =>
+      throw (Exe.err "exe.cert.policy"
+        s!"plain-RC --opt stdin certificate recheck refused ({e.render})")
+  | .rc cert =>
+    match RcReplay.runUnifiedBytes cfg inp.program cert with
+    | .ok _ => pure .plainRc
+    | .error e =>
+      throw (Exe.err "exe.cert.policy"
+        s!"plain-RC stdin certificate recheck refused ({e.render})")
+  | .opt cert =>
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
       match OptReplay.runOptWithContractsBytes cfg inp.program cert with
       | .ok _ => pure .zeroRc
@@ -890,8 +879,7 @@ def policyOfArtifactBytes (cfg : Recheck.Config) (inp : Recheck.Input) (a : Rech
           s!"the program selects the zero-RC policy, and the contract --opt stdin recheck \
             refused the certificate ({e.render})")
     else pure .immortal
-  else do
-    let cert ← Recheck.Cert.ofText certText
+  | .plain cert =>
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
       match Recheck.runWithContractsBytes cfg inp.program cert with
       | .ok _ => pure .zeroRc
@@ -1076,7 +1064,7 @@ open IxCC.Recheck
 open IxCC.X86.Exe.Cert
 
 /-- **`verifyExeBytes` for a standard-input executable** (Mode `0x01` replay OR Mode `0x02`
-replay-backed envelope): `Check.envelope`, the text readers `Check.textInputs`, then
+replay-backed envelope): `Check.envelope`, the payload's readers `Check.inputs`, then
 `Check.coreBytes` (payload kind `bytes`; zero-RC, plain-RC, `--opt`, plain-RC `--opt`; core
 rebuilt by `Exe.buildBytesFor`). -/
 def verifyExeBytesStdin (exeBytes : ByteArray)
@@ -1085,7 +1073,7 @@ def verifyExeBytesStdin (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExe := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← Check.inputs ev extEnv? extEq?
   let o ← Check.coreBytes exeBytes ev envBytes hints rc limits
   pure o.verified
 

@@ -41,7 +41,7 @@ from the artifact the checker made, never from anything the producer computed, s
 `compile … = .ok out` implies that the checker accepted a certificate for the
 ingested program, and the checker's soundness theorems apply with no statement
 about any producer heuristic (`IxCC.Compile.Proof`, `IxCCCorrect.Compile`). The
-certificate's file text is returned beside the executable (`Output.cert`) for the
+certificate's file is returned beside the executable (`Output.cert`) for the
 developer path that embeds it; it is not part of the claim.
 
 **Two stages.** `check` is everything up to and including the certificate checker;
@@ -165,9 +165,9 @@ structure Output where
   section table, exactly the bytes `Exe.build` (or `Exe.buildMachine`) wrote and
   checked. -/
   exe : ByteArray
-  /-- The certificate's file text the checker accepted. Not part of the claim; the
+  /-- The certificate's file the checker accepted. Not part of the claim; the
   developer path embeds it (`X86.Exe.Cert`, mode `0x01`). -/
-  cert : String
+  cert : ByteArray
 
 /-! ## Small steps -/
 
@@ -314,9 +314,9 @@ structure Certified where
   cfg : Config
   /-- The policy compiled under. -/
   policy : CompilePolicy
-  /-- The certificate's file text, which the certificate replayed was read back
+  /-- The certificate's file, which the certificate replayed was read back
   from. -/
-  cert : String
+  cert : ByteArray
   replay : Replay
   /-- Reports only (the command line prints them): the allocation outcomes, the
   word hints after admission, and under `Rc.auto` why plain RC was refused. -/
@@ -332,7 +332,7 @@ def certifyZero (cfg : Config) (inp : Input) (p : Recheck.Produced) (note : Opti
     Except Err Certified := do
   let a ← checkZero cfg inp p.cert
   let policy ← zeroPolicy a
-  pure { cfg, policy, cert := p.text
+  pure { cfg, policy, cert := p.bytes
          replay := .zero p.cert a, alloc := p.alloc, wordHints := p.wordHints, note }
 
 /-- A produced plain-RC certificate that its replay accepted (`rc`): Stage A, and
@@ -341,14 +341,14 @@ def certifyPlain (cfg : Config) (inp : Input) (p : RcReplay.Produced) (rc : RcRe
     Except Err Certified := do
   let () ← require (checkCanonicalRelevance cfg inp p.cert.base.table p.cert.base.relevance) relevanceErr
   let a ← rc.toRecheckArtifact p.cert
-  pure { cfg, policy := .plainRc, cert := p.text, replay := .plain p.cert rc a, alloc := p.alloc
+  pure { cfg, policy := .plainRc, cert := p.bytes, replay := .plain p.cert rc a, alloc := p.alloc
          wordHints := p.front.wordHints }
 
 /-- `Rc.on`: the plain-RC producer, then its checker. -/
 def certifyOn (cfg : Config) (inp : Input) : Except Err Certified := do
   let p ← RcReplay.produceWith cfg inp
   let (rc, a) ← checkPlain cfg inp p.cert
-  pure { cfg, policy := .plainRc, cert := p.text, replay := .plain p.cert rc a, alloc := p.alloc
+  pure { cfg, policy := .plainRc, cert := p.bytes, replay := .plain p.cert rc a, alloc := p.alloc
          wordHints := p.front.wordHints }
 
 /-- `Rc.auto` once the front half is produced: zero RC when selected; plain RC when

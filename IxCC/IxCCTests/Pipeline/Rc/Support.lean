@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Recheck.Rc.Fixtures
 import IxCCTests.Rt.Machine
 import IxCCTests.Rt.Native
@@ -37,7 +38,7 @@ def compile (name : String) : IO Compiled := do
   let input ← IxCCTests.Recheck.Rc.Fixtures.source name
   let cfg : Recheck.Config := { names := [name] }
   let (written, produced) ← IO.ofExcept ((Recheck.RcReplay.produce cfg input).mapError (·.message))
-  let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText written.toText)
+  let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes written.toBytes)
   let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
   check (name ++ ": serialized replay ELF differs") (produced.backend.object == artifact.backend.object)
   let f := artifact.front
@@ -67,7 +68,7 @@ def compile (name : String) : IO Compiled := do
 
 def save (logs : System.FilePath) (c : Compiled) : IO Unit := do
   IO.FS.createDirAll logs
-  IO.FS.writeFile (logs / s!"{c.name}.rc.json") (c.cert.toText ++ "\n")
+  IO.FS.writeBinFile (logs / s!"{c.name}.rc") c.cert.toBytes
   IO.FS.writeBinFile (logs / s!"{c.name}.o") c.artifact.backend.object
 
 def observation {α : Type} (label : String) (read : α → Option Sem.Obs)

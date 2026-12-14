@@ -39,14 +39,14 @@ default-argument proofs of its root module, which the trust ledger admits as
 /-- info: 'IxCC.Recheck.compileHints_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.compileHints_bytes
 
-/-- info: 'IxCC.Recheck.compileInput_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.compileInput_text
+/-- info: 'IxCC.Recheck.compileInput_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.compileInput_bytes
 
-/-- info: 'IxCC.Compiler.produceImmortal_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.produceImmortal_text
+/-- info: 'IxCC.Compiler.produceImmortal_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.produceImmortal_bytes
 
-/-- info: 'IxCC.Compiler.producePlain_text' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Compiler.producePlain_text
+/-- info: 'IxCC.Compiler.producePlain_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Compiler.producePlain_bytes
 
 /-- info: 'IxCC.Recheck.sound_of_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.sound_of_eval
@@ -554,8 +554,8 @@ claims': every root it refuses, `rootParamsAllNat` refuses. -/
 /-- info: 'IxCC.Recheck.Codec.Own.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Codec.Own.decode_encode
 
-/-! The plain certificate's binary codec round-trips every certificate its decoder accepts in every
-part (`Cert.fits`). -/
+/-! The plain certificate's file reads back as every certificate its decoder accepts in every part
+(`Cert.fits`). -/
 
-/-- info: 'IxCC.Recheck.Cert.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.Cert.decode_encode
+/-- info: 'IxCC.Recheck.Cert.ofBytes_toBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.Cert.ofBytes_toBytes

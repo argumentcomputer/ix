@@ -612,22 +612,22 @@ def verifyBytesRc (cfg : Recheck.Config) (envBytes : ByteArray) (hints : Src.Hin
       verifyProgramRc cfg inp.program c rc
   | .error _ => false
 
-/-- `verifyBytesRc` on the sidecar's JSON text (`Recheck.hintsOfJson`) and certificate text
-read as the format `route` names (`Recheck.RouteCert.decodeText`); text either reader refuses
-is refused. A boundary for callers holding files; nothing is proved about this form. -/
-def verifyBytesText (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Json)
-    (c : CompileClaim) (route : Route) (certText : String) : Bool :=
-  match Recheck.hintsOfJson equations, Recheck.RouteCert.decodeText route certText with
+/-- `verifyBytesRc` on the sidecar's JSON text (`Recheck.hintsOfJson`) and a certificate file
+read with the reader of `route` (`Recheck.RouteCert.ofBytesAt`); input either reader refuses is
+refused. A boundary for callers holding files; nothing is proved about this form. -/
+def verifyBytesFile (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Json)
+    (c : CompileClaim) (route : Route) (certBytes : ByteArray) : Bool :=
+  match Recheck.hintsOfJson equations, Recheck.RouteCert.ofBytesAt route certBytes with
   | .ok hints, .ok rc => verifyBytesRc cfg envBytes hints c rc
   | _, _ => false
 
-/-- Produce `(claim, certText, elfBytes)` from `Recheck.Input` and `Compiler.RcMode`
-(defaulting to `.auto`, `Compiler.produceAuto`'s choice). `certText` is the certificate's file
-text that the producer read back (`Cert.readBack`), byte for byte what `ixcc compile --emit-cert`
-writes, so a verifier reading it (`Cert.ofText`, `RcReplay.Cert.ofText`) gets exactly the
-certificate the object was verified with. The claim binds the object's hash, not the text. -/
+/-- Produce `(claim, certBytes, elfBytes)` from `Recheck.Input` and `Compiler.RcMode`
+(defaulting to `.auto`, `Compiler.produceAuto`'s choice). `certBytes` is the certificate's file
+that the producer read back (`Cert.readBack`), byte for byte what `ixcc compile --emit-cert`
+writes, so a verifier reading it (`Cert.ofBytes`, `RcReplay.Cert.ofBytes`) gets exactly the
+certificate the object was verified with. The claim binds the object's hash, not the file. -/
 def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMode := .auto) :
-    Except Recheck.Err (CompileClaim × String × ByteArray) := do
+    Except Recheck.Err (CompileClaim × ByteArray × ByteArray) := do
   let some (target, _) := input.program.roots.head?
     | throw { stage := .ingress, code := "roots", message := "program has no root" }
   let inp := { input with names := cfg.names }
@@ -641,7 +641,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
   match mode with
   | .auto =>
     -- `Compiler.produceAuto` (`RcReplay.produceAuto`) over the produced records, which carry the
-    -- certificate's text
+    -- certificate's file
     let cfg := cfg.forInput inp
     let front ← Recheck.RcReplay.produceFir cfg inp
     match Recheck.RcReplay.autoPolicy front with
@@ -656,7 +656,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
         | throw { stage := .rt, code := "roots", message := "artifact has no root" }
       unless checkImmortalRoot a.src root do
         throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be scalar/enum for zeroRc" }
-      return (claimOf .zeroRc root.params a.backend.object, p.text, a.backend.object)
+      return (claimOf .zeroRc root.params a.backend.object, p.bytes, a.backend.object)
     | .plainRc =>
       match Recheck.RcReplay.producePlain cfg inp front with
       | .ok (p, a) =>
@@ -664,7 +664,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
           | throw { stage := .rt, code := "roots", message := "artifact has no root" }
         unless checkPlainRcRoot a.front.src root do
           throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be observable for plainRc" }
-        return (claimOf .plainRc root.params a.backend.object, p.text, a.backend.object)
+        return (claimOf .plainRc root.params a.backend.object, p.bytes, a.backend.object)
       | .error reason =>
         if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
             reason.code.startsWith "assert." then
@@ -675,7 +675,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
           | throw { stage := .rt, code := "roots", message := "artifact has no root" }
         unless checkImmortalRoot a.src root do
           throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be scalar/enum for immortal" }
-        return (claimOf .immortal root.params a.backend.object, p.text, a.backend.object)
+        return (claimOf .immortal root.params a.backend.object, p.bytes, a.backend.object)
   | .off | .immortal =>
     let p ← Recheck.produceWith cfg inp
     let a ← Recheck.DefAsserts.runWithReading cfg input.program input.kernel.rd p.cert
@@ -683,7 +683,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
       | throw { stage := .rt, code := "roots", message := "artifact has no root" }
     unless checkImmortalRoot a.src root do
       throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be scalar/enum for immortal" }
-    return (claimOf .immortal root.params a.backend.object, p.text, a.backend.object)
+    return (claimOf .immortal root.params a.backend.object, p.bytes, a.backend.object)
   | .zeroRc =>
     let p ← Recheck.produceWith cfg inp
     let a ← Recheck.runWithContracts cfg input.program p.cert
@@ -694,7 +694,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
       | throw { stage := .rt, code := "roots", message := "artifact has no root" }
     unless checkImmortalRoot a.src root do
       throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be scalar/enum for zeroRc" }
-    return (claimOf .zeroRc root.params a.backend.object, p.text, a.backend.object)
+    return (claimOf .zeroRc root.params a.backend.object, p.bytes, a.backend.object)
   | .on | .plainRc =>
     let cfg := cfg.forInput inp
     let p ← Recheck.RcReplay.produceWith cfg inp
@@ -703,7 +703,7 @@ def produce (cfg : Recheck.Config) (input : Recheck.Input) (mode : Compiler.RcMo
       | throw { stage := .rt, code := "roots", message := "artifact has no root" }
     unless checkPlainRcRoot a.front.src root do
       throw { stage := .cert, code := "roots", message := "root parameters must be Nat and result type must be observable for plainRc" }
-    return (claimOf .plainRc root.params a.backend.object, p.text, a.backend.object)
+    return (claimOf .plainRc root.params a.backend.object, p.bytes, a.backend.object)
 
 /-- Check a `CompileClaim` against a `Src.Program` (precondition: ingested, or passed
 `Recheck.checkSrc`, as for `Recheck.run`) and a typed certificate. -/
@@ -730,7 +730,7 @@ theorem checkClaim_ok_iff {cfg : Recheck.Config} {envBytes : ByteArray}
 in a single ingress + compilation pass without redundant re-ingress or double recheck. -/
 def makeClaim (cfg : Recheck.Config) (envBytes : ByteArray) (equations : Lean.Json)
     (mode : Compiler.RcMode := .auto) :
-    Except String (CompileClaim × String × ByteArray) := do
+    Except String (CompileClaim × ByteArray × ByteArray) := do
   let input ← (Recheck.ingress envBytes equations cfg.names).mapError (·.render)
   (produce cfg input mode).mapError (·.render)
 

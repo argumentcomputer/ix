@@ -236,7 +236,7 @@ def verifyExeBytesShapedWith
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeShaped := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← Check.inputs ev extEnv? extEq?
   let o ← Check.core exeBytes ev envBytes hints rc limits
   let sc ← shape ev.claim.policy ev.payload.exeKind ev.claim.abiArity ev.payload.shapeBytes
     o.replay.toRecheckArtifact
@@ -262,7 +262,7 @@ def verifyExeBytesShapedT (exeBytes : ByteArray)
 
 /-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape AND HOOK (b) grounding
 enforcement, over the shape decision `shape` and the grounding decisions `gZ`, `gRc`, `gRcF`**:
-`Check.envelope`, the text readers `Check.textInputs`, `Check.core`, then `shape` and
+`Check.envelope`, the payload's readers `Check.inputs`, `Check.core`, then `shape` and
 `checkArtifactGroundedRc gZ gRc gRcF` on the exact replayed artifact, shape certificate and typed
 replay certificate. -/
 def verifyExeBytesGroundedWith
@@ -279,7 +279,7 @@ def verifyExeBytesGroundedWith
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeGrounded := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← Check.inputs ev extEnv? extEq?
   let o ← Check.core exeBytes ev envBytes hints rc limits
   let a := o.replay.toRecheckArtifact
   let sc ← shape ev.claim.policy ev.payload.exeKind ev.claim.abiArity ev.payload.shapeBytes a
@@ -455,7 +455,7 @@ def verifyExeBytesShapedBytes (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeShaped := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← Check.inputs ev extEnv? extEq?
   let o ← Check.coreBytes exeBytes ev envBytes hints rc limits
   let sc ← checkArtifactShapeBytes ev.payload.shapeBytes o.art
   pure { verified := o.verified, shapeCert := sc }
@@ -468,7 +468,7 @@ def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err VerifiedExeGrounded := do
   let ev ← Check.envelope exeBytes
-  let (envBytes, hints, rc) ← Check.textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← Check.inputs ev extEnv? extEq?
   let o ← Check.coreBytes exeBytes ev envBytes hints rc limits
   let sc ← checkArtifactShapeBytes ev.payload.shapeBytes o.art
   let abi ← checkArtifactGroundedBytesRc o.inp ev.claim.policy ev.claim.target rc o.art sc
@@ -1636,15 +1636,14 @@ theorem checkArtifactGroundedBytesRc_spec {inp : Recheck.Input} {policy : Compil
     cases h
     exact ⟨r0, ids, ann, hr0, hids, hann, hgs, IxCC.Correct.trapFreeStdin_A hgs⟩
 
-/-- The closure bytes `Check.textInputs` returns are the ones `resolveEnvBytes` chose: the
+/-- The closure bytes `Check.inputs` returns are the ones `resolveEnvBytes` chose: the
 payload's own, or the external closure when one is given. -/
-private theorem textInputs_resolve {ev : Check.Envelope} {extEnv? extEq? : Option ByteArray}
+private theorem inputs_resolve {ev : Check.Envelope} {extEnv? extEq? : Option ByteArray}
     {envBytes : ByteArray} {hints : Src.Hints} {rc : RouteCert}
-    (h : Check.textInputs ev extEnv? extEq? = .ok (envBytes, hints, rc)) :
+    (h : Check.inputs ev extEnv? extEq? = .ok (envBytes, hints, rc)) :
     resolveEnvBytes ev.payload extEnv? = .ok envBytes := by
-  unfold Check.textInputs at h
+  unfold Check.inputs at h
   obtain ⟨e, he, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
   obtain ⟨_, -, h⟩ := except_bind_ok h
   obtain ⟨_, -, h⟩ := except_bind_ok h
   obtain ⟨_, -, h⟩ := except_bind_ok h
@@ -1715,7 +1714,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   dsimp only
   rw [hvc, hvk, hvl, hvr, hvs]
   exact ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
-    r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, textInputs_resolve htext, hing, henvRoot, hroleAddr,
+    r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, inputs_resolve htext, hing, henvRoot, hroleAddr,
     replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, htf, hgs⟩
 
 end IxCC.Exe.Cert

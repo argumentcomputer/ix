@@ -335,9 +335,9 @@ def CertifiedRouteSound {ε : Type}
 /-- **What a checked, shaped compile's executable satisfies**: the last conjunct of
 `CompiledSound`, from what the checker accepted, the executable `build` wrote, and the
 shape decision at the executable's parameter count. -/
-theorem executable_sound {cfg : Recheck.Config} {P : Src.Program} {text : String}
+theorem executable_sound {cfg : Recheck.Config} {P : Src.Program} {certBytes : ByteArray}
     {policy : CompilePolicy} {replay : Compile.Replay}
-    (hacc : replay.Accepted cfg P text policy)
+    (hacc : replay.Accepted cfg P certBytes policy)
     {kind : X86.Exe.Cert.ExeKind} {layout : Layout} {x : Compile.Executable}
     (hx : Compile.executable kind layout replay.artifact = .ok x)
     (hs : shapeDecide replay (paramsOf kind x.arity) = .ok ()) :
@@ -439,9 +439,9 @@ theorem compileCertified_seedClosure {envBytes : ByteArray} {target : Ixon.Addre
 /-! ## Production `Compile.compileShaped` and grounded `compileCertifiedGrounded` -/
 
 /-- `ExecutableSound` directly from production `Compile.checkShape`. -/
-theorem executable_sound_of_checkShape {cfg : Recheck.Config} {P : Src.Program} {text : String}
+theorem executable_sound_of_checkShape {cfg : Recheck.Config} {P : Src.Program} {certBytes : ByteArray}
     {policy : CompilePolicy} {replay : Compile.Replay}
-    (hacc : replay.Accepted cfg P text policy)
+    (hacc : replay.Accepted cfg P certBytes policy)
     {kind : X86.Exe.Cert.ExeKind} {layout : Layout} {x : Compile.Executable}
     (hx : Compile.executable kind layout replay.artifact = .ok x)
     {sc : SrcShape.Cert}

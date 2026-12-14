@@ -542,33 +542,37 @@ private def runTamperControls (inp : Recheck.Input) (optCert : OptReplayCert)
         need (!(runOptRc cfg inp.program { rcCert with trace := t }).isOk)
           s!"tamper: runOptRc accepted a trace with {what}!"
 
-  -- 2. The certificate text round-trips through the binary trace codec; trace bytes that are
-  --    truncated, extended, or altered in one byte either fail to decode or decode to a trace
-  --    that replay checks as such.
-  let text := optCert.toText
-  need ((OptReplayCert.ofText text).toOption.map (·.trace) == some optCert.trace)
-    "tamper: the zero-RC certificate text does not read back"
-  need ((RcOptReplayCert.ofText rcCert.toText).toOption.map (·.trace) == some rcCert.trace)
-    "tamper: the plain-RC certificate text does not read back"
-  match text.splitOn "\n" with
-  | [f, base, hex] =>
-    let mutants : List (String × String) :=
-      [("truncated trace bytes", hex.dropEnd 2 |>.toString), ("a trailing trace byte", hex ++ "00"),
-       ("upper-case hex", hex.toUpper), ("an odd hex length", hex.dropEnd 1 |>.toString)] ++
-      ((List.range 8).map fun k =>
-        let i := (hex.length / 2 / 8 * k + 40) * 2
-        let cs := hex.toList
-        let c := cs.getD i '0'
-        let c' := if c == 'f' then '0' else if c == '9' then 'a' else Char.ofNat (c.toNat + 1)
-        (s!"trace byte {i / 2} altered", String.ofList (cs.set i c')))
-    for (what, hex') in mutants do
-      match OptReplayCert.ofText s!"{f}\n{base}\n{hex'}" with
-      | .error _ => pure ()
-      | .ok c =>
-        need (c.trace != optCert.trace) s!"tamper: {what} decoded to the original trace"
-        if (runOpt cfg inp.program c).isOk then
-          printlnFlush s!"  ({what}: decoded to another trace the checker accepts)"
-  | _ => need false "tamper: the zero-RC certificate is not three lines"
+  -- 2. The certificate file reads back to the same trace and re-encodes to the same bytes; a
+  --    file with a changed magic, version or route byte, truncated, or with a trailing byte is
+  --    refused, and one with a body byte altered is refused or reads as another certificate.
+  let bytes := optCert.toBytes
+  let rcBytes := rcCert.toBytes
+  need (match OptReplayCert.ofBytes bytes with
+      | .ok c => c.trace == optCert.trace && c.toBytes == bytes
+      | .error _ => false)
+    "tamper: the zero-RC certificate file does not read back"
+  need (match RcOptReplayCert.ofBytes rcBytes with
+      | .ok c => c.trace == rcCert.trace && c.toBytes == rcBytes
+      | .error _ => false)
+    "tamper: the plain-RC certificate file does not read back"
+  let flip := fun (i : Nat) => bytes.set! i (bytes.get! i ^^^ 0x01)
+  let refusedMutants : List (String × ByteArray) :=
+    [("a changed magic byte", flip 0), ("a changed version byte", flip 4),
+     ("the rc-opt route byte", bytes.set! 5 X86.Exe.Cert.Route.rcOpt.toUInt8),
+     ("a truncated file", bytes.extract 0 (bytes.size - 1)), ("a trailing byte", bytes.push 0)]
+  for (what, bad) in refusedMutants do
+    need (!(OptReplayCert.ofBytes bad).isOk) s!"tamper: a file with {what} was read"
+  let bodyMutants : List (String × ByteArray) :=
+    (List.range 8).map fun k =>
+      let i := 6 + (bytes.size - 6) / 8 * k
+      (s!"byte {i} altered", flip i)
+  for (what, bad) in bodyMutants do
+    match OptReplayCert.ofBytes bad with
+    | .error _ => pure ()
+    | .ok c =>
+      need (c.toBytes != bytes) s!"tamper: {what} read as the original certificate"
+      if (runOpt cfg inp.program c).isOk then
+        printlnFlush s!"  ({what}: read as another certificate the checker accepts)"
 
   -- 4. Reserved register controls: rsp and r15 ALWAYS rejected even when allowRbp = true;
   --    rbp rejected under default allowRbp = false and accepted under allowRbp = true.

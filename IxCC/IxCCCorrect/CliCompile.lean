@@ -223,8 +223,8 @@ verifies a weaker level. -/
 theorem compileCore_default_grounded.{u} {o : IxCC.Cli.Options}
     {limits : Ix.Kernel.Admission.Limits} {hooks : IxCC.Cli.PipelineHooks}
     {cfg : Recheck.Config} {inp : Recheck.Input} {bytes eqBytes : ByteArray}
-    {certRoots : List String} {certText? : Option String} {r}
-    (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots certText? = .ok r)
+    {certRoots : List String} {certBytes? : Option ByteArray} {r}
+    (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots certBytes? = .ok r)
     (hd : o.certLevelExplicit = false) {e} (hexe : r.exe = some (.embedded e)) :
     GroundedShipped.{u} limits e.bytes :=
   compileCore_embedded_grounded.{u} r hexe (by simp [IxCC.Cli.Options.effectiveCertLevel, hd])
@@ -236,12 +236,12 @@ under the layout of the options; `Exe.Cert.buildCertifiedExe` wraps the same `Ex
 in the `.ix.cert` trailer for `--embed-cert`. No theorem states `Tier1`/`Tier2` of these
 trailer-less bytes for the optimised routes. -/
 theorem buildExecutable_plain {o : IxCC.Cli.Options} {cfg : Recheck.Config} {inp : Recheck.Input}
-    {certRoots : List String} {cc : IxCC.Cli.CliCert} {text : String} {a : Recheck.Artifact}
+    {certRoots : List String} {cc : IxCC.Cli.CliCert} {certBytes : ByteArray} {a : Recheck.Artifact}
     {bytes eqBytes : ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {trapAllowed : Bool} {shapeBytes : ByteArray}
     {x : IxCC.Cli.ExeOut limits o.effectiveCertLevel}
     (hemb : o.embedCert = false) (hm : o.machine = false) (hs : o.stdin = false)
-    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc text a bytes eqBytes limits
+    (h : IxCC.Cli.buildExecutable o cfg inp certRoots cc certBytes a bytes eqBytes limits
       trapAllowed shapeBytes = .ok x) :
     ∃ (inp' : X86.Exe.Input) (ce : X86.Exe.Certified inp'),
       IxCC.Exe.build a o.layout = .ok ⟨inp', ce⟩ ∧ x = .core ce.bytes ce.plan.placement := by

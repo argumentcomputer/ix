@@ -357,11 +357,11 @@ def stages (file eqs : System.FilePath) (mode : String) (roots : List String) : 
     let zero : IO String := do
       let c ← zeroCert rows cfg f
       let size ← check rows cfg inp.program c
-      pure s!"zero-rc, certificate {c.toText.utf8ByteSize} bytes, object {size} bytes"
+      pure s!"zero-rc, certificate {c.toBytes.size} bytes, object {size} bytes"
     let plain : IO String := do
       let c ← plainCert rows cfg f
       let a ← stage rows "check (plain-RC replay)" fun _ => Recheck.RcReplay.runUnified cfg inp.program c
-      pure s!"plain-rc, certificate {c.toText.utf8ByteSize} bytes, object {a.backend.object.size} bytes"
+      pure s!"plain-rc, certificate {c.toBytes.size} bytes, object {a.backend.object.size} bytes"
     match policy with
     | .zeroRc => zero
     | .plainRc =>

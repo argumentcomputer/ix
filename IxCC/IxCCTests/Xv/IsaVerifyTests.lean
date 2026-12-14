@@ -10,7 +10,7 @@ The verifier recomputes ISA admission from the replayed program instead of trust
   target `cfg.requireIsa` admits (`replayOne_isa`); verifying as `.base` therefore refuses any artifact
   carrying a BMI2/ADX row, such as the `.v3` program of `IxCCTests.Xv.IsaTargetLiveTests`, which
   `IsaTarget.base.programAllows` refuses there;
-- `Cli.checkText` ends in `Cli.checkIsa`, the same predicate;
+- `Cli.checkCert` ends in `Cli.checkIsa`, the same predicate;
 - `--isa` parses to the target; `--isa v3 --exe` is refused unless `--no-embed-cert` asks for an
   executable with no certificate.
 -/
@@ -69,11 +69,11 @@ theorem v3_rejected_as_base {cfg : Recheck.Config} {P : Src.Program} {cert : Zer
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--no-embed-cert", "--isa", "v3"]).toBool
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--stdin", "--isa", "base"]).toBool
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--isa", "base"]).toBool
-#guard (Cli.parse ["check-cert", "c.ixe", "--cert", "c.json", "--isa", "base"]).toBool
+#guard (Cli.parse ["check-cert", "c.ixe", "--cert", "c.cert", "--isa", "base"]).toBool
 
 /-- `check-cert --stdin` runs the same `--isa` gate as every other `check-cert` route. -/
-example (cfg : Recheck.Config) (inp : Recheck.Input) (t : String) :
-    Cli.checkTextBytes cfg inp t =
-      (do let r ← Cli.checkTextBytesReplay cfg inp t; Cli.checkIsa cfg r.2; pure r) := rfl
+example (cfg : Recheck.Config) (inp : Recheck.Input) (certBytes : ByteArray) :
+    Cli.checkCertBytes cfg inp certBytes =
+      (do let r ← Cli.checkCertBytesReplay cfg inp certBytes; Cli.checkIsa cfg r.2; pure r) := rfl
 
 end IxCCTests.Xv.IsaVerifyTests

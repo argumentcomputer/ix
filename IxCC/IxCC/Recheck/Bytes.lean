@@ -122,8 +122,8 @@ def produceWithBytes (cfg : Config) (inp : Input) : Except Err Produced := do
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let built : Cert := { table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert,
                         alloc := r.outs, frames := layouts, order }
-  let ⟨text, cert, read⟩ ← Cert.readBack built
-  pure { cert, text, read, tableDiags, tableStats, fires := trace.fires, stages, alloc := r.outcomes
+  let ⟨bytes, cert, read⟩ ← Cert.readBack built
+  pure { cert, bytes, read, tableDiags, tableStats, fires := trace.fires, stages, alloc := r.outcomes
          wordHints }
 
 /-- `DefAsserts.runWithReading` over `Recheck.runBytes`. -/
@@ -152,8 +152,8 @@ def RcReplay.finishZeroRcCertBytes (cfg : Config) (front : ProducedFir) : Except
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let built : Recheck.Cert := { table := front.tableCert, relevance := front.relevance, mid := front.mid,
                                 alloc := r.outs, frames := layouts, order }
-  let ⟨text, cert, read⟩ ← Recheck.Cert.readBack built
-  pure { cert, text, read, tableDiags := front.tableDiags, tableStats := front.tableStats
+  let ⟨bytes, cert, read⟩ ← Recheck.Cert.readBack built
+  pure { cert, bytes, read, tableDiags := front.tableDiags, tableStats := front.tableStats
          fires := front.fires, stages := front.stages, alloc := r.outcomes
          wordHints := front.wordHints }
 

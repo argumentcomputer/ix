@@ -1,5 +1,7 @@
 import IxCC.Recheck.DefAsserts
 import IxCC.Recheck.OptReplayCore
+import IxCC.Recheck.Codec.CertFile
+import IxCC.Recheck.Codec.RcCertFile
 import IxCC.VerifySound
 import IxCCTests.Recheck.Rc.CodecIO
 import IxCCTests.Recheck.Rc.ReplayIO
@@ -20,7 +22,7 @@ def verifyContractsAndPolicy : IO Unit := do
   let cfg := ReplayIO.config "reverseList"
   let p ← IO.ofExcept ((Recheck.RcReplay.produceWith cfg input).mapError (·.message))
   let (cert, artifact) ← IO.ofExcept ((Recheck.RcReplay.produce cfg input).mapError (·.message))
-  unless cert.toText == p.cert.toText do
+  unless cert.toBytes == p.cert.toBytes do
     throw (IO.userError "single-pass produceWith and produce certificates differ")
   let some rootFun := p.front.fir.exports.head? |
     throw (IO.userError "reverseList: missing exported FIR function")
@@ -64,7 +66,7 @@ def verifyContractsAndPolicy : IO Unit := do
     throw (IO.userError s!"reverseList selectPolicy expected .plainRc, got {repr pol}")
   match ← IO.ofExcept ((Recheck.RcReplay.produceAuto cfg input).mapError (·.message)) with
   | .plainRc autoCert autoArt _ =>
-    unless autoCert.toText == cert.toText && autoArt.backend.object == artifact.backend.object do
+    unless autoCert.toBytes == cert.toBytes && autoArt.backend.object == artifact.backend.object do
       throw (IO.userError "produceAuto (.plainRc) differs from produce")
   | .zeroRc .. =>
     throw (IO.userError "reverseList produceAuto unexpectedly selected .zeroRc")
@@ -80,7 +82,7 @@ def verifyContractsAndPolicy : IO Unit := do
   match ← IO.ofExcept ((Recheck.RcReplay.produceAuto gcdCfg gcdInput).mapError (·.message)) with
   | .zeroRc zeroCert zeroArt _ =>
     let (wantCert, wantArt) ← IO.ofExcept ((Recheck.compileInput gcdCfg gcdInput).mapError (·.message))
-    unless zeroCert.toText == wantCert.toText && zeroArt.object == wantArt.object do
+    unless zeroCert.toBytes == wantCert.toBytes && zeroArt.object == wantArt.object do
       throw (IO.userError "gcd produceAuto (.zeroRc) differs from Recheck.compileInput")
   | .plainRc .. | .immortal .. =>
     throw (IO.userError "gcd produceAuto did not select .zeroRc")

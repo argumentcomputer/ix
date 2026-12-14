@@ -104,7 +104,7 @@ def stageBytes (p : Params) (ev : Envelope) (rc : RouteCert) (o : CoreBytesOut) 
            shapeCert? := some sc, abi? := some abi, trapAllowed := p.trapAllowed }
 
 /-- **The executable checker**: accepts `exeBytes` at exactly the parameters `p`, in one pass:
-the trailer records `p`; S0 `envelope`; the payload's inputs (`textInputs`); S1–S6 by
+the trailer records `p`; S0 `envelope`; the payload's inputs (`inputs`); S1–S6 by
 executable kind (`coreBytes` for a standard-input executable, `core` otherwise); S7–S8 by level
 (`stageBytes`, `stage`). -/
 def run (p : Params) (exeBytes : ByteArray)
@@ -129,7 +129,7 @@ def run (p : Params) (exeBytes : ByteArray)
       "a standard-input executable at the shaped level has no shipped-file theorem \
         (compile it at the grounded level)")
   let ev ← envelope exeBytes
-  let (envBytes, hints, rc) ← textInputs ev extEnv? extEq?
+  let (envBytes, hints, rc) ← inputs ev extEnv? extEq?
   if isBytes then
     let o ← coreBytes exeBytes ev envBytes hints rc limits
     stageBytes p ev rc o
@@ -238,7 +238,7 @@ theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
       (p.exeKind = .bytes → p.trapAllowed = true) ∧ (p.exeKind = .bytes → p.level ≠ .shaped) ∧
       ∃ (ev : Check.Envelope) (envBytes : ByteArray) (hints : Src.Hints) (rc : RouteCert),
         Check.envelope exeBytes = .ok ev ∧
-        Check.textInputs ev extEnv? extEq? = .ok (envBytes, hints, rc) ∧
+        Check.inputs ev extEnv? extEq? = .ok (envBytes, hints, rc) ∧
         (p.exeKind = .bytes → ∃ o, Check.coreBytes exeBytes ev envBytes hints rc limits = .ok o ∧
           Check.stageBytes p ev rc o = .ok vc) ∧
         (p.exeKind ≠ .bytes → ∃ o, Check.core exeBytes ev envBytes hints rc limits = .ok o ∧

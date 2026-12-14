@@ -31,7 +31,7 @@ certificate has no field for an Own program (the plain-RC route wraps it with
 the proposed ownership code in `Recheck.RcReplay.Cert`), for selection (its rules are deterministic)
 or for rel8 choices (every branch is `rel32` or falls through, and linearisation
 decides the fall-through). The certificate is plain data, lists in
-function and label order; `Recheck.Json` serialises it. -/
+function and label order; `Recheck.Codec.CertFile` serialises it. -/
 
 namespace IxCC.Recheck
 

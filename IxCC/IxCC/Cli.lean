@@ -78,7 +78,7 @@ trap is shaped at most (`--shape-only`).
 then, when `--exe` is given, `Compile.build`, with the options `--rc`, `--machine`,
 `--stack`/`--region`, the kernel's limits and the root's name. Everything it writes is what they
 return (`-o` the checked artifact's object, `--exe` the executable, `--emit-cert` the certificate
-text, `--embed-cert` that executable with the trailer made from the returned claim), so the command
+file, `--embed-cert` that executable with the trailer made from the returned claim), so the command
 line under `--no-opt` and `Compile.compile` agree byte for byte by construction. The hints are
 derived inside `compile`, the seed-closure check runs on every compile, and a program that selects
 zero RC and whose contract recheck refuses is rejected (exit 3), never compiled as immortal.
@@ -90,14 +90,13 @@ object: `cx_<root>` for each root (the sidecar's names; every sidecar root
 when no `--root` is given) and `cx_init` (`IxCC.X86.Driver` models how they are
 called; `--exe` writes an executable that calls them). With `--cert`, the
 given certificate replaces `produce`'s (so the recheck needs nothing from the
-producer). `check-cert` runs its verifier (`checkText`: the text read with every
-text and decode limit, Stage A, `Recheck.run` or `RcReplay.runUnified`) on a certificate's
-text and reports acceptance or the rejection. `compile` runs the same verifier on
-the text it writes: the producer's certificate file text, which the producer has
-already read back through the same reader (`Cert.readBack`), or the given file's
-text; the object comes from that verdict, and `--emit-cert` writes exactly that
-text, so a certificate `compile` writes is one `check-cert` accepts. A
-certificate the producer makes past a text or decode limit declines the compile with the limit's
+producer). `check-cert` runs its verifier (`checkCert`: the file read with every
+decode limit, Stage A, `Recheck.run` or `RcReplay.runUnified`) on a certificate file and
+reports acceptance or the rejection. `compile` runs the same verifier on the file it
+writes: the producer's certificate file, which the producer has already read back through the
+same reader (`Cert.readBack`), or the given file; the object comes from that verdict, and
+`--emit-cert` writes exactly that file, so a certificate `compile` writes is one `check-cert`
+accepts. A certificate the producer makes past a decode limit declines the compile with the limit's
 reason (`cert: cert.parse: …`; a given one past it is rejected); under `--rc auto` a plain-RC one
 falls back to the immortal policy, as any plain-RC refusal does. A certificate's format fixes its RC policy, so `--rc` with `--cert` (and so with
 `check-cert`) is a usage error.
@@ -164,7 +163,7 @@ and exits with what kind of failure it is:
 | 0 | success | everything computed and written |
 | 1 | declined | the program is outside what the compiler accepts: ingress (the kernel's acceptance included), the producer, a root outside the executables' fragment, a definition assertion that does not hold (`assert.*`) |
 | 2 | usage error | the command line is malformed, or a file or root it names cannot be read, written or found (`cli.*`) |
-| 3 | rejected | a certificate or an artifact failed a check: `check-cert`'s verifier on any certificate text (the producer's or a given one), the policy recheck and executable verifier of `--embed-cert`, `verify-exe` and its `--expect-*` |
+| 3 | rejected | a certificate or an artifact failed a check: `check-cert`'s verifier on any certificate file (the producer's or a given one), the policy recheck and executable verifier of `--embed-cert`, `verify-exe` and its `--expect-*` |
 | 4 | internal error | the compiler failed in a way that is its own fault (`rt.internal`, an uncaught exception) |
 | 6 | declined by a kernel limit | below |
 
@@ -187,7 +186,7 @@ give, and a verifier under lower ones declines (exit 6), it does not reject. IxC
 (its decoder's caps, its consumer budget) are not settings yet.
 
 **All or nothing.** A run computes everything first (the object, the executable, the
-certificate text, the signatures, what it prints), then writes each file to a temporary file
+certificate file, the signatures, what it prints), then writes each file to a temporary file
 beside it and renames them all into place (`commit`). A run that fails at any point after its
 command line parsed creates no new output and leaves every file that already existed at an
 output's path (`-o`, `--exe`, `--emit-cert`, `--signatures`) untouched: the outputs present
@@ -707,9 +706,8 @@ def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json × ByteArr
     | .error e => throw { stage := .ingress, code := "hints", message := s!"{eqs}: {e}" }
   pure (bytes, json, text.toUTF8)
 
-/-- A certified CLI certificate: zero-RC (`ixcc/cert/1`), plain-RC (`ixcc/rc-cert/2`),
-certified `--opt` zero-RC (`ixcc/opt-cert/1`), certified `--opt` plain-RC
-(`ixcc/rc-opt-cert/1`). -/
+/-- A certified CLI certificate: zero-RC (route `plain`), plain-RC (`rc`), certified `--opt`
+zero-RC (`opt`), certified `--opt` plain-RC (`rcOpt`). -/
 inductive CliCert where
   | zeroRc (cert : Cert)
   | plainRc (cert : RcReplay.Cert)
@@ -740,24 +738,22 @@ def CliCert.isPlainRc : CliCert → Bool
   | .plainRc _ | .plainRcOpt _ => true
   | .zeroRc _ | .zeroRcOpt _ => false
 
-/-- The certificate a text is, by the format its envelope names:
-`OptReplay.RcOptReplayCert.parse` for `["ixcc/rc-opt-cert/1", …]`,
-`OptReplay.OptReplayCert.parse` for `["ixcc/opt-cert/1", …]`, `RcReplay.Cert.parse` for
-`["ixcc/rc-cert/2", …]`, `Cert.ofText` otherwise. The reader of `check-cert` and
-`compile --cert`, with every text and decode limit. -/
-def CliCert.ofText (text : String) : Except Err CliCert :=
-  if OptReplay.isRcOptCertText text then .plainRcOpt <$> OptReplay.RcOptReplayCert.parse text
-  else if OptReplay.isOptCertText text then .zeroRcOpt <$> OptReplay.OptReplayCert.parse text
-  else if text.trimAscii.toString.startsWith "[\"ixcc/rc-cert/2\"" then .plainRc <$> RcReplay.Cert.parse text
-  else .zeroRc <$> Cert.ofText text
+/-- The certificate a file is, along the route its header names (`RouteCert.ofBytes`): the reader
+of `check-cert` and `compile --cert`, with every decode limit. -/
+def CliCert.ofBytes (certBytes : ByteArray) : Except Err CliCert := do
+  match ← RouteCert.ofBytes certBytes with
+  | .plain c => pure (.zeroRc c)
+  | .opt c => pure (.zeroRcOpt c)
+  | .rc c => pure (.plainRc c)
+  | .rcOpt c => pure (.plainRcOpt c)
 
-/-- The replay half of `checkText`: the text read (`CliCert.ofText`), its
+/-- The replay half of `checkCert`: the file read (`CliCert.ofBytes`), its
 relevance annotation checked to be the annotator's (Stage A, `checkCanonicalRelevance`), the
 certificate replayed (`Recheck.run`, `RcReplay.runUnified`, `OptReplay.runOpt`,
 or `OptReplay.runOptRc`), and decoded Ixon v5 `Definition.asserts` enforced. -/
-private def checkTextReplay (cfg : Config) (inp : Input) (text : String) :
+private def checkCertReplay (cfg : Config) (inp : Input) (certBytes : ByteArray) :
     Except Err (CliCert × Artifact) := do
-  let cc ← CliCert.ofText text
+  let cc ← CliCert.ofBytes certBytes
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
             message := "certificate relevance annotation does not match canonical annotator output" }
@@ -781,12 +777,12 @@ private def checkTextReplay (cfg : Config) (inp : Input) (text : String) :
     OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
     return (cc, rcOptArt.toRecheckArtifact)
 
-/-- The replay half of `checkTextSplit`: the certified per-function
+/-- The replay half of `checkCertSplit`: the certified per-function
 split back-half rechecker (`Recheck.Split`) with identical Stage A relevance, `DefAsserts`,
 and `Compile.zeroPolicy` enforcement. -/
-private def checkTextSplitReplay (cfg : Config) (inp : Input) (text : String) :
+private def checkCertSplitReplay (cfg : Config) (inp : Input) (certBytes : ByteArray) :
     Except Err (CliCert × Artifact) := do
-  let cc ← CliCert.ofText text
+  let cc ← CliCert.ofBytes certBytes
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
             message := "certificate relevance annotation does not match canonical annotator output" }
@@ -820,21 +816,21 @@ def checkIsa (cfg : Config) (a : Artifact) : Except Err Unit :=
   else throw { stage := .x86, code := "x86.isa",
                message := "replayed program runs an instruction outside the --isa target" }
 
-/-- **`check-cert`'s verifier**, on a certificate's text: `checkTextReplay` (the text read, its
+/-- **`check-cert`'s verifier**, on a certificate file: `checkCertReplay` (the file read, its
 relevance annotation checked canonical, the certificate replayed, `Definition.asserts` enforced),
-then `checkIsa`. `compile` runs it on the text it is about to write, so a successful compile is
+then `checkIsa`. `compile` runs it on the file it is about to write, so a successful compile is
 one whose written certificate this accepts. -/
-def checkText (cfg : Config) (inp : Input) (text : String) :
+def checkCert (cfg : Config) (inp : Input) (certBytes : ByteArray) :
     Except Err (CliCert × Artifact) := do
-  let r ← checkTextReplay cfg inp text
+  let r ← checkCertReplay cfg inp certBytes
   checkIsa cfg r.2
   pure r
 
-/-- Split back-half twin of `checkText` (`--split-recheck`): `checkTextSplitReplay`, then
+/-- Split back-half twin of `checkCert` (`--split-recheck`): `checkCertSplitReplay`, then
 `checkIsa`. -/
-def checkTextSplit (cfg : Config) (inp : Input) (text : String) :
+def checkCertSplit (cfg : Config) (inp : Input) (certBytes : ByteArray) :
     Except Err (CliCert × Artifact) := do
-  let r ← checkTextSplitReplay cfg inp text
+  let r ← checkCertSplitReplay cfg inp certBytes
   checkIsa cfg r.2
   pure r
 
@@ -875,72 +871,72 @@ def checkArtifactCt (a : Artifact) : Except Err (Array String) := do
 optimization (`opt`) is enabled. Never falls back to immortal if written contracts or
 `assert.*` constraints would be weakened. -/
 private def produceAutoWith (opt : Bool) (cfg : Config) (inp : Input) :
-    Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
+    Except Err (ByteArray × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
   let front ← RcReplay.produceFir cfg inp
-  let finishZero : Except Err (String × List Xv.Alloc.Outcome) :=
+  let finishZero : Except Err (ByteArray × List Xv.Alloc.Outcome) :=
     if opt then do
       let p ← OptReplay.finishZeroRcOptCert cfg front
-      pure (p.text, p.alloc)
+      pure (p.bytes, p.alloc)
     else do
       let p ← RcReplay.finishZeroRcCert cfg front
-      pure (p.text, p.alloc)
+      pure (p.bytes, p.alloc)
   match RcReplay.autoPolicy front with
   | .zeroRc =>
-    let (text, alloc) ← finishZero
-    pure (text, alloc, some "zero-rc", front.wordHints)
+    let (certBytes, alloc) ← finishZero
+    pure (certBytes, alloc, some "zero-rc", front.wordHints)
   | .plainRc =>
-    let plainRes : Except Err (String × List Xv.Alloc.Outcome) :=
+    let plainRes : Except Err (ByteArray × List Xv.Alloc.Outcome) :=
       if opt then do
         let (p, _) ← OptReplay.produceOptPlain cfg inp front
-        pure (p.text, p.alloc)
+        pure (p.bytes, p.alloc)
       else do
         let (p, _) ← RcReplay.producePlain cfg inp front
-        pure (p.text, p.alloc)
+        pure (p.bytes, p.alloc)
     match plainRes with
-    | .ok (text, alloc) => pure (text, alloc, some "plain-rc", front.wordHints)
+    | .ok (certBytes, alloc) => pure (certBytes, alloc, some "plain-rc", front.wordHints)
     | .error reason =>
       if !Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf ||
           reason.code.startsWith "assert." then
         throw reason
-      let (text, alloc) ← finishZero
-      pure (text, alloc,
+      let (certBytes, alloc) ← finishZero
+      pure (certBytes, alloc,
         some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
         front.wordHints)
 
-/-- The certificate text `compile` writes under optimization flag `opt` and `--rc` mode `rc`
-(the producer's certificate file text), with the
+/-- The certificate file `compile` writes under optimization flag `opt` and `--rc` mode `rc`
+(the producer's), with the
 allocation outcomes, for `--rc auto` the policy compiled under, and the word hints after admission
 (stage W1). -/
-def produceTextWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
-    Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) :=
+def produceCertWith (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
+    Except Err (ByteArray × List Xv.Alloc.Outcome × Option String × Array Src.Diag) :=
   match rc with
   | .auto => produceAutoWith opt cfg inp
   | .off =>
     if opt then do
       let p ← OptReplay.produceOptWith cfg inp
-      pure (p.text, p.alloc, none, p.wordHints)
+      pure (p.bytes, p.alloc, none, p.wordHints)
     else do
       let p ← produceWith cfg inp
-      pure (p.text, p.alloc, none, p.wordHints)
+      pure (p.bytes, p.alloc, none, p.wordHints)
   | .on =>
     if opt then do
       let p ← OptReplay.produceOptRcWith cfg inp
-      pure (p.text, p.alloc, none, p.front.wordHints)
+      pure (p.bytes, p.alloc, none, p.front.wordHints)
     else do
       let p ← RcReplay.produceWith cfg inp
-      pure (p.text, p.alloc, none, p.front.wordHints)
+      pure (p.bytes, p.alloc, none, p.front.wordHints)
 
-/-- The certificate text `compile` writes without `--opt` under `--rc` mode `rc`. -/
-def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
-    Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) :=
-  produceTextWith false rc cfg inp
+/-- The certificate file `compile` writes without `--opt` under `--rc` mode `rc`. -/
+def produceCert (rc : RcMode) (cfg : Config) (inp : Input) :
+    Except Err (ByteArray × List Xv.Alloc.Outcome × Option String × Array Src.Diag) :=
+  produceCertWith false rc cfg inp
 
-/-- `checkTextReplay` for standard-input executables (`--stdin`): replays under
+/-- `checkCertReplay` for standard-input executables (`--stdin`): replays under
 `Recheck.runBytes`, `RcReplay.runUnifiedBytes`, `OptReplay.runOptBytes`, or
 `OptReplay.runOptRcBytes`. -/
-def checkTextBytesReplay (cfg : Config) (inp : Input) (text : String) :
+def checkCertBytesReplay (cfg : Config) (inp : Input) (certBytes : ByteArray) :
     Except Err (CliCert × Artifact) := do
-  let cc ← CliCert.ofText text
+  let cc ← CliCert.ofBytes certBytes
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
             message := "certificate relevance annotation does not match canonical annotator output" }
@@ -965,64 +961,64 @@ def checkTextBytesReplay (cfg : Config) (inp : Input) (text : String) :
     OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
     return (cc, rcOptArt.toRecheckArtifact)
 
-/-- `checkText` for standard-input executables (`--stdin`): `checkTextBytesReplay`, then
+/-- `checkCert` for standard-input executables (`--stdin`): `checkCertBytesReplay`, then
 `checkIsa`. -/
-def checkTextBytes (cfg : Config) (inp : Input) (text : String) :
+def checkCertBytes (cfg : Config) (inp : Input) (certBytes : ByteArray) :
     Except Err (CliCert × Artifact) := do
-  let r ← checkTextBytesReplay cfg inp text
+  let r ← checkCertBytesReplay cfg inp certBytes
   checkIsa cfg r.2
   pure r
 
-/-- `produceTextWith` for standard-input executables (`--stdin`), supporting `--opt` and
+/-- `produceCertWith` for standard-input executables (`--stdin`), supporting `--opt` and
 `--rc off|on|auto`. -/
-def produceTextBytes (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
-    Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
+def produceCertBytes (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
+    Except Err (ByteArray × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
   if opt then
     match rc with
     | .off =>
       let p ← OptReplay.produceOptWithBytes cfg inp
-      pure (p.text, p.alloc, none, p.wordHints)
+      pure (p.bytes, p.alloc, none, p.wordHints)
     | .on =>
       let p ← OptReplay.produceOptRcWithBytes cfg inp
-      pure (p.text, p.alloc, none, p.front.wordHints)
+      pure (p.bytes, p.alloc, none, p.front.wordHints)
     | .auto =>
       let front ← RcReplay.produceFir cfg inp
       match Own.Plain.selectRcPolicyForSrc front.src front.fir with
       | .zeroRc =>
         let p ← OptReplay.finishZeroRcOptCertBytes cfg front
-        pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+        pure (p.bytes, p.alloc, some "zero-rc", front.wordHints)
       | .plainRc =>
         match OptReplay.finishPlainRcOptCertBytes cfg front >>= fun p =>
             OptReplay.runOptRcBytes cfg inp.program p.cert >>= fun _ => pure p with
-        | .ok p => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
+        | .ok p => pure (p.bytes, p.alloc, some "plain-rc", front.wordHints)
         | .error reason =>
           if reason.code.startsWith "assert." then throw reason
           let p ← OptReplay.finishZeroRcOptCertBytes cfg front
-          pure (p.text, p.alloc,
+          pure (p.bytes, p.alloc,
             some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
             front.wordHints)
   else
     match rc with
     | .off =>
       let p ← produceWithBytes cfg inp
-      pure (p.text, p.alloc, none, p.wordHints)
+      pure (p.bytes, p.alloc, none, p.wordHints)
     | .on =>
       let p ← RcReplay.produceWithBytes cfg inp
-      pure (p.text, p.alloc, none, p.front.wordHints)
+      pure (p.bytes, p.alloc, none, p.front.wordHints)
     | .auto =>
       let front ← RcReplay.produceFir cfg inp
       match Own.Plain.selectRcPolicyForSrc front.src front.fir with
       | .zeroRc =>
         let p ← RcReplay.finishZeroRcCertBytes cfg front
-        pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+        pure (p.bytes, p.alloc, some "zero-rc", front.wordHints)
       | .plainRc =>
         match RcReplay.finishPlainRcCertBytes cfg front >>= fun p =>
             RcReplay.runUnifiedBytes cfg inp.program p.cert >>= fun _ => pure p with
-        | .ok p => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
+        | .ok p => pure (p.bytes, p.alloc, some "plain-rc", front.wordHints)
         | .error reason =>
           if reason.code.startsWith "assert." then throw reason
           let p ← RcReplay.finishZeroRcCertBytes cfg front
-          pure (p.text, p.alloc,
+          pure (p.bytes, p.alloc,
             some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
             front.wordHints)
 
@@ -1034,18 +1030,14 @@ def withRetry {m : Type → Type} {ε : Type} [Monad m] [MonadExcept ε m] {α :
     tryCatch (attempt cfg) fun e => tryCatch (attempt cfg.noRetry) fun _ => throw e
   else attempt cfg
 
-/-- What `compile` computes without a given certificate, as a pure function: the certificate text
-it writes (`produceText`) and `check-cert`'s verdict on that text (`checkText`), with the retry. -/
-def compileText (rc : RcMode) (cfg : Config) (inp : Input) : Except Err (String × CliCert × Artifact) :=
+/-- What `compile` computes without a given certificate, as a pure function: the certificate file
+it writes (`produceCert`) and `check-cert`'s verdict on that file (`checkCert`), with the retry. -/
+def compileCert (rc : RcMode) (cfg : Config) (inp : Input) :
+    Except Err (ByteArray × CliCert × Artifact) :=
   withRetry cfg fun cfg => do
-    let (text, _, _, _) ← produceText rc cfg inp
-    let (cc, a) ← checkText cfg inp text
-    pure (text, cc, a)
-
-def readText (f : FilePath) : ExceptT Err IO String := do
-  (IO.FS.readFile f).toBaseIO >>= fun
-    | .ok t => pure t
-    | .error e => throw (cliErr "cli.read" s!"{f}: {e}")
+    let (certBytes, _, _, _) ← produceCert rc cfg inp
+    let (cc, a) ← checkCert cfg inp certBytes
+    pure (certBytes, cc, a)
 
 def timed {ε α : Type} (action : ExceptT ε IO α) : ExceptT ε IO (α × Nat) := do
   let t0 ← IO.monoMsNow
@@ -1313,7 +1305,7 @@ def checkedCert (c : Compile.Checked) : Cert :=
 
 /-- **`--embed-cert` on the default path**: the returned executable with the `.ix.cert` v1
 trailer made from what `compile` returned (the claim's six-field projection
-`Compile.Claim.legacy`, the certificate text, the environment's bytes, the derived hints as a
+`Compile.Claim.legacy`, the certificate file, the environment's bytes, the derived hints as a
 sidecar, the root's name), once the executable verifier (`Exe.Cert.verifyExeBytes`, what
 `verify-exe` runs, under the run's kernel limits) has accepted these very bytes and returned
 that claim (else rejected, and nothing is written). The core under the trailer is the returned
@@ -1332,7 +1324,7 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
     region := opts.layout.region
     rootNames := c.inp.names
     claimBytes := out.claim.legacy.toClaimBytes
-    certBytes := out.cert.toUTF8
+    certBytes := out.cert
     envBytes
     eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
     certLevel
@@ -1844,7 +1836,7 @@ address and name (`Src.AutoHints.resolveRoots`, a pure step; the name is an opti
 `compile`), then `Compile.check` and, when an executable is asked for, `Compile.build`:
 `compile` exactly. Everything written comes from what they return: `-o` the object `check`'s
 artifact holds, `--exe` the executable `build` returned (with `--embed-cert` its trailer),
-`--emit-cert` the certificate text `check` accepted, `--signatures` and `--dump-ir` the
+`--emit-cert` the certificate file `check` accepted, `--signatures` and `--dump-ir` the
 artifact. Without `--exe` only `check` runs (the object needs no executable). `none` when
 `--root` names several roots: that run takes the sidecar-free multi-root path below. -/
 def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
@@ -1923,7 +1915,7 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   if let some n ← ExceptT.mk (pure (tierCheck o a.backend.program)) then IO.eprintln n
   if let some l := assertsLine c.inp a then stdout := stdout.push l
   stdout := stdout.push (requiresLine a.backend.program)
-  if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
+  if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert }
   if let some f := o.signatures then
     outputs := outputs.push { path := f, bytes := ((signaturesJson a).pretty ++ "\n").toUTF8 }
   for l in o.dumps do
@@ -1937,10 +1929,9 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
       within ingress"
     stdout := stdout.push s!"auto-hints: {c.inp.hints.proposals.size} proposals (derived by compile)"
     let cert := checkedCert c
-    let certBytes := if c.cert.endsWith "\n" then c.cert.utf8ByteSize - 1 else c.cert.utf8ByteSize
     stdout := stdout.push s!"time: read {tRead} ms, compile {tCheck} ms (ingress with the kernel's \
       acceptance, the producer, the certificate checker and the seed-closure check)"
-    stdout := stdout.push s!"certificate: {certBytes} bytes of JSON; {cert.table.resolve.length} table entries, \
+    stdout := stdout.push s!"certificate: {c.cert.size} bytes; {cert.table.resolve.length} table entries, \
       {cert.relevance.nodes.length} annotated terms, {cert.mid.steps.length} middle-end steps, \
       {cert.alloc.length} allocations, {cert.frames.length} frame layouts"
     stdout := stdout.push s!"claim: policy {repr c.policy}, role table {c.roleTable}, target {target}"
@@ -2005,12 +1996,12 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
 /-! ## Modular pipeline & subcommand extension hooks -/
 
 /-- Modular compiler-pipeline extension points for verification, post-object analysis, and
-target-specific checks. Defaults run the standard certified pipeline (`checkText`, no-op
+target-specific checks. Defaults run the standard certified pipeline (`checkCert`, no-op
 post-object hook). -/
 structure PipelineHooks where
   /-- Certificate verifier (override to plug in split/memoized back-half rechecking). -/
-  verifyCertText : Config → Input → String → Except Err (CliCert × Artifact) :=
-    fun cfg inp text => checkText cfg inp text
+  verifyCert : Config → Input → ByteArray → Except Err (CliCert × Artifact) :=
+    fun cfg inp certBytes => checkCert cfg inp certBytes
   /-- Optional post-object static verification pass (e.g., constant-time analysis), returning
   status lines to append to stdout. -/
   postObjectCheck : Artifact → Except Err (Array String) := fun _ => .ok #[]
@@ -2054,21 +2045,21 @@ returned only once `verify` has accepted the very bytes to be written and return
 cert mode and level built. -/
 def embedCertifiedWith (verify : ByteArray → Except Err Exe.Cert.VerifiedExeCertified)
     (cfg : Config) (inp : Input) (rootSelection : List String) (cc : CliCert)
-    (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
+    (certBytes : ByteArray) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray) (certMode : UInt8) (certLevel : X86.Exe.Cert.CertLevel)
     (trapAllowed : Bool) (shapeBytes : ByteArray) :
     Except Failure { b : Exe.Cert.BuiltCertifiedExe // ∃ vc, verify b.bytes = .ok vc } := do
   let route := cc.route
   let policy ← stepE .rejected
-    (if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a cc.isPlainRc text
-     else Exe.Cert.policyOfArtifact cfg inp a cc.isPlainRc text)
+    (if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a cc.routeCert
+     else Exe.Cert.policyOfArtifact cfg inp a cc.routeCert)
   let built ← stepE .declined
     (if certMode == X86.Exe.Cert.modeSuccinct then
-      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy route text a kind layout envBytes
+      Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy route certBytes a kind layout envBytes
         eqBytes
         (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes)
     else
-      Exe.Cert.buildCertifiedExe inp rootSelection policy route text a kind layout envBytes eqBytes
+      Exe.Cert.buildCertifiedExe inp rootSelection policy route certBytes a kind layout envBytes eqBytes
         (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes))
   match hv : verify built.bytes with
   | .error e => failE (classify .rejected e) e
@@ -2084,14 +2075,14 @@ def embedCertifiedWith (verify : ByteArray → Except Err Exe.Cert.VerifiedExeCe
 /-- `--embed-cert`: `embedCertifiedWith` under the executable verifier at `certLevel`
 (`Exe.Cert.verifyExeBytesCertified`, what `verify-exe` runs). -/
 def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (cc : CliCert)
-    (text : String) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
+    (certBytes : ByteArray) (a : Artifact) (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
     (certMode : UInt8) (certLevel : X86.Exe.Cert.CertLevel)
     (trapAllowed : Bool) (shapeBytes : ByteArray) :
     Except Failure (Embedded limits certLevel) := do
   let ⟨built, hv⟩ ← embedCertifiedWith
     (fun b => Exe.Cert.verifyExeBytesCertified certLevel b none none limits)
-    cfg inp rootSelection cc text a kind layout envBytes eqBytes certMode certLevel trapAllowed
+    cfg inp rootSelection cc certBytes a kind layout envBytes eqBytes certMode certLevel trapAllowed
     shapeBytes
   pure { bytes := built.bytes, placement := built.placement,
          coreSize := built.coreSize, payloadSize := built.payloadSize, claim := built.claim,
@@ -2102,14 +2093,14 @@ trailer recording the trap-allowing route when `trapAllowed` and shipping the sh
 `shapeBytes`), else the core of a `--machine`,
 `--stdin` or plain executable. -/
 def buildExecutable (o : Options) (cfg : Config) (inp : Input) (certRoots : List String)
-    (cliCert : CliCert) (text : String) (a : Artifact) (bytes eqBytes : ByteArray)
+    (cliCert : CliCert) (certBytes : ByteArray) (a : Artifact) (bytes eqBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits) (trapAllowed : Bool)
     (shapeBytes : ByteArray) :
     Except Failure (ExeOut limits o.effectiveCertLevel) := do
   if o.embedCert then
     let exeKind : X86.Exe.Cert.ExeKind :=
       if o.machine then .machine else if o.stdin then .bytes else .plain
-    .embedded <$> embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes
+    .embedded <$> embedCertified cfg inp certRoots cliCert certBytes a exeKind o.layout bytes eqBytes
       limits o.certMode o.effectiveCertLevel trapAllowed shapeBytes
   else if o.machine then
     let L : X86.Exe.Machine.Layout := { stack := o.layout.stack, region := o.layout.region }
@@ -2127,7 +2118,7 @@ certification level the options enforce: an embedded executable in `exe` was acc
 executable verifier at that level, which is never lower than the options ask for. -/
 structure Compiled (limits : Ix.Kernel.Admission.Limits)
     (level : X86.Exe.Cert.CertLevel) where
-  text : String
+  certBytes : ByteArray
   cliCert : CliCert
   artifact : Artifact
   outcomes : Option (List Xv.Alloc.Outcome)
@@ -2141,36 +2132,36 @@ structure Compiled (limits : Ix.Kernel.Admission.Limits)
   notes : Array String
 
 /-- **What `compile` and `check-cert` compute**, as a pure function of the options, the
-ingested input and the bytes read: the certificate text (`--cert`'s, or produced by the `--rc`
+ingested input and the bytes read: the certificate file (`--cert`'s, or produced by the `--rc`
 policy choice, with the inline-budget retry), its acceptance by the certificate checker
-(`hooks.verifyCertText`) and the seed-closure check, the shape and grounding checks of the
+(`hooks.verifyCert`) and the seed-closure check, the shape and grounding checks of the
 level the options enforce (`Options.effectiveCertLevel`; a refusal declines the build, never
 lowers the level), the executable (`buildExecutable`) and the tier check. `compilePlan` only
 reads the inputs before it and prints and writes after it; `-o` writes `artifact.object`,
 `--exe` writes `exe`'s bytes. -/
 def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : PipelineHooks)
     (cfg : Config) (inp : Input) (bytes eqBytes : ByteArray) (certRoots : List String)
-    (certText? : Option String) : Except Failure (Compiled limits o.effectiveCertLevel) := do
+    (certBytes? : Option ByteArray) : Except Failure (Compiled limits o.effectiveCertLevel) := do
   -- a root whose caller would pass a closure has no meaningful caller: refused
   -- before anything is produced (every producer refuses it too, `produceClosures`)
   if o.command == "compile" then stepE .declined (checkFnParams cfg.names inp.program)
-  -- Every compilation mode produces a self-contained certificate text, then verifies it with
-  -- `hooks.verifyCertText` and `Compile.seedClosure`.
+  -- Every compilation mode produces a self-contained certificate file, then verifies it with
+  -- `hooks.verifyCert` and `Compile.seedClosure`.
   let produceRun := fun (cfg : Config) => show Except Failure _ from do
-    let (text, outcomes, policy, hints) ←
-      match certText? with
-      | some t => pure (t, none, none, #[])
+    let (certBytes, outcomes, policy, hints) ←
+      match certBytes? with
+      | some b => pure (b, none, none, #[])
       | none =>
-        let (text, outcomes, policy, hints) ← stepE .declined
-          (if o.stdin then produceTextBytes o.opt o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
-        pure (text, some outcomes, policy, hints)
+        let (certBytes, outcomes, policy, hints) ← stepE .declined
+          (if o.stdin then produceCertBytes o.opt o.rc cfg inp else produceCertWith o.opt o.rc cfg inp)
+        pure (certBytes, some outcomes, policy, hints)
     let (cliCert, a) ← stepE .rejected
-      (if o.stdin then checkTextBytes cfg inp text else hooks.verifyCertText cfg inp text)
+      (if o.stdin then checkCertBytes cfg inp certBytes else hooks.verifyCert cfg inp certBytes)
     for (target, _) in inp.program.roots do
       stepE .rejected (Compile.seedClosure inp target cliCert.base.table limits)
-    pure (text, cliCert, outcomes, policy, a, hints)
-  let (text, cliCert, outcomes, policy, a, hints) ←
-    if certText?.isNone then withRetry cfg produceRun else produceRun cfg
+    pure (certBytes, cliCert, outcomes, policy, a, hints)
+  let (certBytes, cliCert, outcomes, policy, a, hints) ←
+    if certBytes?.isNone then withRetry cfg produceRun else produceRun cfg
   let postLines ← stepE .rejected (hooks.postObjectCheck a)
   let mut notes : Array String := #[]
   if let some l := Src.Table.wordHintLine hints then notes := notes.push l
@@ -2243,12 +2234,12 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
     | .replayOnly =>
       status := some (certStatusLine .replayOnly)
   let exe ← match o.exe with
-    | some _ => some <$> (buildExecutable o cfg inp certRoots cliCert text a bytes eqBytes limits
+    | some _ => some <$> (buildExecutable o cfg inp certRoots cliCert certBytes a bytes eqBytes limits
       trapAllowed shapeBytes)
     | none => pure none
   if o.command == "compile" then
     if let some n ← tierCheck o a.backend.program then notes := notes.push n
-  pure { text, cliCert, artifact := a, outcomes, policy, hints, postLines, status, exe, notes }
+  pure { certBytes, cliCert, artifact := a, outcomes, policy, hints, postLines, status, exe, notes }
 
 /-- `compile` and `check-cert`, the kernel under `limits`: read the inputs, run `compileCore`,
 then print and write what it returned. -/
@@ -2304,15 +2295,15 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       outputs := outputs.push { path := f, bytes, executable := true }
     return { outputs, stdout := #["certification: none (--nat-cells: uncertified staging route; \
       no certificate, no replay)", requiresLine p.backend.program] }
-  let certText? ← match o.cert with
-    | some f => some <$> phase .usage (readText f)
+  let certBytes? ← match o.cert with
+    | some f => some <$> phase .usage (readBin f)
     | none => pure none
   let (r, tCompile) ← timed (ExceptT.mk (IO.lazyPure fun _ =>
-    (compileCore o limits hooks cfg inp bytes eqBytes certRoots certText?).mapError
+    (compileCore o limits hooks cfg inp bytes eqBytes certRoots certBytes?).mapError
       fun f => { f with err := nameOrigins inp f.err }))
   for n in r.notes do IO.eprintln n
   let a := r.artifact
-  let text := r.text
+  let certBytes := r.certBytes
   let cliCert := r.cliCert
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := r.postLines
@@ -2333,8 +2324,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       | .core b _ =>
         stdout := stdout.push s!"executable: {b.size} bytes (object text {p.textSize}, shell {p.shellSize}), \
           stack {o.layout.stack} bytes, region {o.layout.region} bytes"
-  -- exactly the text that was verified
-  if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := text.toUTF8 }
+  -- exactly the file that was verified
+  if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
   if let some f := o.signatures then
     outputs := outputs.push { path := f, bytes := ((signaturesJson a).pretty ++ "\n").toUTF8 }
   for l in o.dumps do
@@ -2355,11 +2346,10 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     if let some (nProps, tAuto) := autoStats? then
       stdout := stdout.push s!"auto-hints: {nProps} proposals in {tAuto} ms"
     let cert := cliCert.base
-    let certBytes := if text.endsWith "\n" then text.utf8ByteSize - 1 else text.utf8ByteSize
     let producer := if o.cert.isSome then "certificate read and run" else "produce and run"
     stdout := stdout.push s!"time: read {tRead} ms, ingress {tIngress} ms (the kernel's acceptance included), \
       {producer} {tCompile} ms"
-    stdout := stdout.push s!"certificate: {certBytes} bytes of JSON; {cert.table.resolve.length} table entries, \
+    stdout := stdout.push s!"certificate: {certBytes.size} bytes; {cert.table.resolve.length} table entries, \
       {cert.relevance.nodes.length} annotated terms, {cert.mid.steps.length} middle-end steps, \
       {cert.alloc.length} allocations, {cert.frames.length} frame layouts"
     if cliCert matches .zeroRcOpt _ | .plainRcOpt _ then
@@ -2373,9 +2363,9 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
 
 /-- Construct `PipelineHooks` from parsed CLI `Options` (`--split-recheck`, `--check-ct`). -/
 def hooksOfOptions (o : Options) : PipelineHooks :=
-  { verifyCertText :=
-      if o.splitRecheck then fun cfg inp text => checkTextSplit cfg inp text
-      else fun cfg inp text => checkText cfg inp text
+  { verifyCert :=
+      if o.splitRecheck then fun cfg inp certBytes => checkCertSplit cfg inp certBytes
+      else fun cfg inp certBytes => checkCert cfg inp certBytes
     postObjectCheck :=
       if o.checkCt then checkArtifactCt else fun _ => .ok #[] }
 

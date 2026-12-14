@@ -448,23 +448,23 @@ theorem producePlain_parts {cfg : Recheck.Config} {inp : Recheck.Input}
         obtain ⟨rfl, rfl⟩ := h
         exact ⟨front', rfl, hf, (Recheck.DefAsserts.runRcWithReading_ok hr).1⟩
 
-/-- **The immortal finisher's text is what was verified.** The zero-RC certificate file text
-`RcReplay.produceImmortal` produced (`finishZeroRcCert`'s `text`) is read by the verifier's
-reader (`Cert.ofText`) as exactly the certificate `Recheck.run` accepted. -/
-theorem produceImmortal_text {cfg : Recheck.Config} {inp : Recheck.Input}
+/-- **The immortal finisher's file is what was verified.** The zero-RC certificate file
+`RcReplay.produceImmortal` produced (`finishZeroRcCert`'s `bytes`) is read by the verifier's
+reader (`Cert.ofBytes`) as exactly the certificate `Recheck.run` accepted. -/
+theorem produceImmortal_bytes {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.Produced} {a : Recheck.Artifact}
     (h : Recheck.RcReplay.produceImmortal cfg inp front = .ok (p, a)) :
-    Recheck.Cert.ofText p.text = .ok p.cert ∧ Recheck.run cfg inp.program p.cert = .ok a :=
+    Recheck.Cert.ofBytes p.bytes = .ok p.cert ∧ Recheck.run cfg inp.program p.cert = .ok a :=
   ⟨p.read, (produceImmortal_parts h).2⟩
 
-/-- **The plain-RC finisher's text is what was verified.** The plain-RC certificate file text
-`RcReplay.producePlain` produced (`finishPlainRcCert`'s `text`) is read by the verifier's reader
-(`RcReplay.Cert.parse`) as exactly the certificate `RcReplay.runUnified` accepted. -/
-theorem producePlain_text {cfg : Recheck.Config} {inp : Recheck.Input}
+/-- **The plain-RC finisher's file is what was verified.** The plain-RC certificate file
+`RcReplay.producePlain` produced (`finishPlainRcCert`'s `bytes`) is read by the verifier's
+reader (`RcReplay.Cert.ofBytes`) as exactly the certificate `RcReplay.runUnified` accepted. -/
+theorem producePlain_bytes {cfg : Recheck.Config} {inp : Recheck.Input}
     {front : Recheck.RcReplay.ProducedFir} {p : Recheck.RcReplay.Produced}
     {a : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.producePlain cfg inp front = .ok (p, a)) :
-    Recheck.RcReplay.Cert.parse p.text = .ok p.cert ∧
+    Recheck.RcReplay.Cert.ofBytes p.bytes = .ok p.cert ∧
       Recheck.RcReplay.runUnified cfg inp.program p.cert = .ok a :=
   let ⟨_, _, _, hrun⟩ := producePlain_parts h
   ⟨p.read, hrun⟩

@@ -1,5 +1,6 @@
 import IxCCTests.Recheck.Rc.ReplayIO
 import IxCC.X86.ELFRead
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Pipeline.Rc.Support
 
 /-! Actual-source failure and independent emitted-object corruption controls.
@@ -44,7 +45,7 @@ def copyBundle (original copy : FilePath) : IO Unit := do
   check "refusing to overwrite negative bundle" (!(← copy.pathExists))
   IO.FS.createDirAll copy
   for root in Fixtures.roots do
-    for suffix in [".rc.json", ".producer.o"] do
+    for suffix in [".rc", ".producer.o"] do
       IO.FS.writeBinFile (copy / (root ++ suffix)) (← IO.FS.readBinFile (original / (root ++ suffix)))
   hashBundle copy
 
@@ -81,8 +82,8 @@ def corruption (logs : FilePath) (reader : FilePath) : IO FilePath := do
   corruptText rehashed
   hashBundle rehashed
   check "certificate changed during object-only corruption"
-    ((← IO.FS.readBinFile (bundle / "reverseList.rc.json")) ==
-      (← IO.FS.readBinFile (rehashed / "reverseList.rc.json")))
+    ((← IO.FS.readBinFile (bundle / "reverseList.rc")) ==
+      (← IO.FS.readBinFile (rehashed / "reverseList.rc")))
   process logs "reject-object-rehashed" reader "read" rehashed 1
     (some "reverseList: fresh validated ELF differs byte-for-byte from producer ELF")
   let guarded ← IO.Process.output {
@@ -94,8 +95,8 @@ def tinyRegions (bundle logs : FilePath) : IO Unit := do
   let mut report : Array Json := #[]
   for root in Fixtures.roots do
     let input ← Fixtures.source root
-    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText
-      (← IO.FS.readFile (bundle / (root ++ ".rc.json"))))
+    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes
+      (← IO.FS.readBinFile (bundle / (root ++ ".rc"))))
     let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified (ReplayIO.config root) input.program cert).mapError (·.message))
     check "tiny-region replay ELF differs from persisted producer artifact"
       (artifact.backend.object == (← IO.FS.readBinFile (bundle / (root ++ ".producer.o"))))

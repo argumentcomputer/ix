@@ -1,6 +1,7 @@
 import IxCCTests.Pipeline.Rc.Support
 import IxCCTests.Rt.Native
 import IxCC.Recheck.Rc.Proof.KeyIndex
+import IxCC.Recheck.Codec.Own
 
 set_option autoImplicit false
 namespace IxCCTests.Pipeline.Rc.Levels
@@ -360,8 +361,9 @@ def run (logs : System.FilePath) : IO Unit := do
   check "400-let affine alias chain selects .zeroRc" (polZero == .zeroRc)
   check "400-let duplicating alias chain selects .plainRc" (polPlain == .plainRc)
   check s!"400-let alias chain selectRcPolicy took {t1 - t0} ms (expected < 50 ms)" (t1 - t0 < 50)
-  check "Certificate.Proposal.ofText rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.Proposal.ofText "[1e100000000000]").isOk)
+  check "Certificate.Proposal.decode refuses a natural at the codec bound"
+    (Own.Plain.Certificate.Proposal.decode (Own.Plain.Certificate.Proposal.encode
+      { format := .v1, bodies := .node (some (.act (.dec Recheck.Codec.natBound) .ret)) .leaf .leaf })).isNone
   verifyMixedScalarRealSource
   let mut report : List String := []
   for name in IxCCTests.Recheck.Rc.Fixtures.roots do

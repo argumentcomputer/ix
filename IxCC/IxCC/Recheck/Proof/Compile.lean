@@ -36,14 +36,14 @@ theorem compileInput_parts {cfg : Config} {inp : Input} {cert : Cert} {artifact 
       obtain ⟨rfl, rfl⟩ := accepted
       exact ⟨rfl, (DefAsserts.runWithReading_ok replayed).1⟩
 
-/-- **The producer's text is what was verified.** A successful `compileInput` produced a
-certificate file text (`produceWith`'s `text`) that the verifier's reader (`Cert.ofText`, the
+/-- **The producer's file is what was verified.** A successful `compileInput` produced a
+certificate file (`produceWith`'s `bytes`) that the verifier's reader (`Cert.ofBytes`, the
 reader of `ixcc check-cert` and `compile --cert`) reads as exactly the certificate `run`
 accepted, with the artifact returned. -/
-theorem compileInput_text {cfg : Config} {inp : Input} {cert : Cert} {artifact : Artifact}
+theorem compileInput_bytes {cfg : Config} {inp : Input} {cert : Cert} {artifact : Artifact}
     (accepted : compileInput cfg inp = .ok (cert, artifact)) :
     ∃ p, produceWith (cfg.forInput inp) inp = .ok p ∧ p.cert = cert ∧
-      Cert.ofText p.text = .ok cert ∧ run (cfg.forInput inp) inp.program cert = .ok artifact := by
+      Cert.ofBytes p.bytes = .ok cert ∧ run (cfg.forInput inp) inp.program cert = .ok artifact := by
   obtain ⟨produced, replayed⟩ := compileInput_parts accepted
   unfold produce at produced
   cases hp : produceWith (cfg.forInput inp) inp with

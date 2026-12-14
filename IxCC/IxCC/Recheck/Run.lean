@@ -49,7 +49,7 @@ evaluates both functions on the K1 artifacts (`IxCCTests.Recheck.Kernel`): `run`
 object bytes equal the native run's. Decoded Ixon v5 `Definition.asserts`
 (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) are enforced over the checked
 artifacts and frame layouts via `Recheck.DefAsserts.{checkWithReading,
-checkRcWithReading, runWithReading, runRcWithReading}` across `Cli.checkText`,
+checkRcWithReading, runWithReading, runRcWithReading}` across `Cli.checkCert`,
 `Recheck.compileInput`, `Recheck.compileInputWithContracts`,
 `RcReplay.{produce, produceImmortal, producePlain}`, and `CompileClaim`. -/
 

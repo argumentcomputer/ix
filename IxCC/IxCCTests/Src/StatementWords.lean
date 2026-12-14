@@ -1,6 +1,6 @@
 import IxCCTests.Src.WordRules
 import IxCC.Src.AutoHints
-import IxCC.Recheck.Json
+import IxCC.Recheck.Codec.Cert
 import IxCC.Recheck.Readback
 import IxCC.Rt.Rc.View
 
@@ -13,8 +13,8 @@ import IxCC.Rt.Rc.View
   for each of the four carry components (`addCarryLo`, `addCarryOut`, `subBorrowLo`,
   `subBorrowOut`, ternary, word carry), each a `word .w64 op` entry, through the table builder
   (`wordProposal` finds the operation by statement) and through the replay (`Table.validate`,
-  `Table.ofCert`, and the certificate's JSON entries, which name the operations by
-  `WordOp.leanName`).
+  `Table.ofCert`, and the certificate's binary entries, which name the operations by their index
+  in `Recheck.Codec.wordOps`).
 * **Refused**: true theorems that are near misses (the operands in the other order on either side,
   the carry operand in another position, another statement of the function, the formula with
   notation, another function's equation, the equation at width 32, another subject's theorem), by
@@ -140,7 +140,7 @@ def run (a : Assert) : IO (List String) := do
     "mulLo, mulHi32 and addLoCarryFirst are not word entries"
   expectEq a (entries.filter (fun e => statementOps.contains e.2.2.1)).length accepted.length
     "one entry per accepted proposal, no other"
-  -- the replay re-checks the built table, and the certificate's JSON entries read back
+  -- the replay re-checks the built table, and the certificate's entries read back from their encoding
   let props := accepted.filterMap fun (s, t, _) => do
     let sa ← names[s]?; let ta ← names[t]?
     pure { kind := .word, subject := sa, theorem? := some ta, name? := some s : Proposal }
@@ -159,11 +159,11 @@ def run (a : Assert) : IO (List String) := do
       "Table.validate and Table.ofCert accept every entry"
   | .error e, _ | _, .error e => expect a false s!"the replay refuses the built table: {e}"
   for op in Table.statementWordOps do
-    let j := Recheck.CertJson.entry (.word .w64 op hiEqn)
-    expect a (match Recheck.CertJson.entry? j with
-        | .ok (.word .w64 op' t) => op' == op && t == hiEqn
+    let bytes : ByteArray := ⟨(Recheck.Codec.putEntry (.word .w64 op hiEqn)).toArray⟩
+    expect a (match Recheck.Codec.decodeAll Recheck.Codec.getEntry bytes with
+        | some (.word .w64 op' t) => op' == op && t == hiEqn
         | _ => false)
-      s!"the certificate's JSON entry reads back: {j.compress}"
+      s!"the certificate's entry reads back from its encoding: {bytes.data}"
   -- refused, by the builder: no entry for the subject, a `word:` diagnostic
   for (s, t, what) in refused do
     let some sa := names[s]? | throw (IO.userError s!"{s} not in the fixture")

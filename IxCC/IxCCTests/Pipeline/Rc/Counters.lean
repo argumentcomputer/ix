@@ -227,7 +227,7 @@ def sparseSteps : IO Unit := do
     let input ← IO.ofExcept ((Recheck.ingress bytes eqs [root]).mapError (·.message))
     let cfg : Recheck.Config := { names := [root] }
     let (written, _) ← IO.ofExcept ((Recheck.RcReplay.produce cfg input).mapError (·.message))
-    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText written.toText)
+    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes written.toBytes)
     let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
     let P := artifact.front.cfg
     let some r := P.base.exports.head? | throw (IO.userError s!"{root}: no export")

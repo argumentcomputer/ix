@@ -541,8 +541,8 @@ def kernelRulings : RuntimeRulings where
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
   elaborationModules := #[`IxCK.Kernel.BasisGen]
   partialModules := #[`IxCC.Key]
-  -- The compiler's recursive JSON parser handles untrusted certificate text.
-  -- countDigits and compress are used when replaying canonical JSON.
+  -- The compiler's recursive JSON parser handles the untrusted equations sidecar.
+  -- countDigits and compress are used when re-encoding the sidecar's canonical JSON.
   -- Admit these partial definitions only, never externs or a module prefix.
   -- render prints signatures. The generated Lam.Term printers are only
   -- reached for --dump-ir and diagnostics.
@@ -569,15 +569,15 @@ run_cmd do
 
 /- Full certified verifier & pure compiler transitive closures across `IxCC.*`,
 `IxCK.*`, and `Blake3.*`: every public verification & compilation entrypoint
-(`CompileClaim.verifyBytesRc`/`verifyBytesText`, `Exe.Cert.verifyExeBytes*`, and `Compile.*`) must
+(`CompileClaim.verifyBytesRc`/`verifyBytesFile`, `Exe.Cert.verifyExeBytes*`, and `Compile.*`) must
 stay within the audited `IxCK` + `IxCC` rulings (strictly pure `Blake3.Pure`,
 zero `Blake3` `extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`/`Blake3.C.*`).
 `Lean.Data.Json` and `Lean.Data.Parsec` enter only for parsing the untrusted
-equations/certificate JSON. -/
+equations JSON. -/
 run_cmd do
   checkRuntimeWith
-    #[``IxCC.Cli.main, ``IxCC.Cli.checkText, ``IxCC.Cli.checkTextBytes,
-      ``IxCC.CompileClaim.verifyBytesRc, ``IxCC.CompileClaim.verifyBytesText,
+    #[``IxCC.Cli.main, ``IxCC.Cli.checkCert, ``IxCC.Cli.checkCertBytes,
+      ``IxCC.CompileClaim.verifyBytesRc, ``IxCC.CompileClaim.verifyBytesFile,
       ``IxCC.Exe.Cert.verifyExeBytes,
       ``IxCC.Exe.Cert.verifyExeBytesShaped,
       ``IxCC.Exe.Cert.verifyExeBytesGrounded,

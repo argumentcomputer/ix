@@ -1,20 +1,19 @@
 import IxCC.Recheck.Codec.Prim
-import IxCC.Recheck.Json
+import IxCC.Recheck.Cert
+import IxCC.Recheck.Err
 
 /-! # Binary codec for the plain replay certificate
 
 The on-disk form of `Recheck.Cert` (route `plain`), built from the primitives of
 `Codec/Prim.lean`. Sums are a one-byte tag then the fields in declaration order; structures are
 their fields in declaration order; maps are their `toList` entries; a primitive, word, array or
-limb operation is its index in the operation list the text reader searches (`Src.PrimOp.all`,
-`wordOps`, `Src.ArrayOp.all`, `Src.LimbOp.all`); a register is its index in `CertJson.gprs`.
+limb operation is its index in its operation list (`Src.PrimOp.all`, `wordOps`,
+`Src.ArrayOp.all`, `Src.LimbOp.all`); a register is its index in `gprs`.
 
-The decoder refuses everything the text reader `CertJson.cert?` refuses: keys above
-`CertJson.maxNatMapKey` wherever the text reader reads a key, a `proof` relevance or field class
-at `.never`, shrink, inline, P9 and post-P8 certificates their checkers refuse, shrink
-parameters out of bounds, more than `CertJson.maxMidSteps` middle-end steps and an allocation
-of more than `CertJson.maxAllocSlots` slots. It is narrower on one point: a natural must be
-below `natBound` (the text reader takes any JSON number). -/
+The decoder refuses keys above `maxNatMapKey`, a `proof` relevance or field class at `.never`,
+shrink, inline, P9 and post-P8 certificates their checkers refuse, shrink parameters out of
+bounds, more than `maxMidSteps` middle-end steps, an allocation of more than `maxAllocSlots`
+slots, and any natural at or above `natBound`. -/
 
 set_option autoImplicit false
 
@@ -22,10 +21,23 @@ namespace IxCC.Recheck.Codec
 
 /-! ## Shared pieces -/
 
-/-- A natural the text reader reads as a key (`CertJson.natKey?`). -/
+/-- Maximum constant/global index allowed as a `NatMap` or table key in a certificate. -/
+def maxNatMapKey : Nat := 1000000
+
+/-- Maximum middle-end steps allowed in a certificate. -/
+def maxMidSteps : Nat := 64
+
+/-- Maximum spill slots of one allocation. -/
+def maxAllocSlots : Nat := 4096
+
+/-- The registers, in the order of their index in a certificate. -/
+def gprs : List X86.GPR :=
+  [.rax, .rcx, .rdx, .rbx, .rsp, .rbp, .rsi, .rdi, .r8, .r9, .r10, .r11, .r12, .r13, .r14, .r15]
+
+/-- A natural read as a map key: at most `maxNatMapKey`. -/
 def getKey : Dec Nat := fun bs => do
   let (k, bs) ← getNat bs
-  if k ≤ CertJson.maxNatMapKey then pure (k, bs) else none
+  if k ≤ maxNatMapKey then pure (k, bs) else none
 
 
 def putIdx {α : Type} [BEq α] (xs : List α) (a : α) : List UInt8 := putNat (xs.idxOf a)
@@ -135,7 +147,7 @@ def getAnn : Dec Src.Relevance.Ann := fun bs => do
 
 /-! ## The table -/
 
-/-- The word operations the text reader names, in its search order. -/
+/-- The word operations, in the order of their index in a certificate. -/
 def wordOps : List (Src.Width × Src.WordOp) :=
   Src.Width.all.flatMap fun w => (Src.WordOp.allOfWidth w).map (w, ·)
 
@@ -290,15 +302,15 @@ def getMid : Dec Anf.Pipeline.Cert := fun bs => do
   let (shrink, bs) ← getParams bs
   if !shrink.checkCert then none
   let (steps, bs) ← getList getStep bs
-  if CertJson.maxMidSteps < steps.length then none
+  if maxMidSteps < steps.length then none
   let (post, bs) ← getOption getPostCert bs
   pure ({ shrink, steps, post }, bs)
 
 /-! ## The backend -/
 
-def putGpr (r : X86.GPR) : List UInt8 := putIdx (CertJson.gprs.map (·.1)) r
+def putGpr (r : X86.GPR) : List UInt8 := putIdx gprs r
 
-def getGpr : Dec X86.GPR := getIdx (CertJson.gprs.map (·.1))
+def getGpr : Dec X86.GPR := getIdx gprs
 
 def putLoc : Xv.Loc → List UInt8
   | .reg r => 0 :: putGpr r
@@ -339,7 +351,7 @@ def putOutput (o : Xv.Alloc.Output) : List UInt8 :=
 
 def getOutput : Dec Xv.Alloc.Output := fun bs => do
   let (numSlots, bs) ← getNat bs
-  if CertJson.maxAllocSlots < numSlots then none
+  if maxAllocSlots < numSlots then none
   let (blocks, bs) ← getList getBlockOut bs
   pure ({ numSlots, blocks }, bs)
 
@@ -370,12 +382,6 @@ def getCert : Dec Cert := fun bs => do
   let (allowRbp, bs) ← getBool bs
   pure ({ table, relevance, mid, alloc, frames, order, allowRbp }, bs)
 
-/-- The certificate's bytes. -/
-def _root_.IxCC.Recheck.Cert.encode (c : Cert) : ByteArray := ⟨(putCert c).toArray⟩
-
-/-- Read a certificate from its bytes, refusing trailing bytes. -/
-def _root_.IxCC.Recheck.Cert.decode (bs : ByteArray) : Option Cert := decodeAll getCert bs
-
 /-! ## Round trips and hostile inputs -/
 
 private def sample : Cert :=
@@ -394,17 +400,17 @@ private def sample : Cert :=
     order := [[0, 2, 1]]
     allowRbp := true }
 
-#guard (Cert.decode (Cert.encode sample)).map (putCert ·) == some (putCert sample)
-#guard (Cert.decode (Cert.encode {})).map (putCert ·) == some (putCert {})
-#guard (Cert.decode (Cert.encode sample)).map (·.allowRbp) == some true
-#guard (Cert.decode (ByteArray.mk ((Cert.encode sample).data.push 0))).isNone
-#guard (Cert.decode (ByteArray.mk ((Cert.encode sample).data.pop))).isNone
-#guard (Cert.decode ByteArray.empty).isNone
+#guard (decodeAll getCert ⟨(putCert sample).toArray⟩).map putCert == some (putCert sample)
+#guard (decodeAll getCert ⟨(putCert {}).toArray⟩).map putCert == some (putCert {})
+#guard (decodeAll getCert ⟨(putCert sample).toArray⟩).map (·.allowRbp) == some true
+#guard (decodeAll getCert ⟨((putCert sample) ++ [0]).toArray⟩).isNone
+#guard (decodeAll getCert ⟨(putCert sample).dropLast.toArray⟩).isNone
+#guard (decodeAll getCert ByteArray.empty).isNone
 #guard getRel [2, 0] == none
 #guard getFieldClass [2, 0] == none
 #guard (getRel [2, 1, 0]).isSome
-#guard getTermKey (0 :: putNat (CertJson.maxNatMapKey + 1)) == none
-#guard (getTermKey (0 :: putNat CertJson.maxNatMapKey)).isSome
+#guard getTermKey (0 :: putNat (maxNatMapKey + 1)) == none
+#guard (getTermKey (0 :: putNat maxNatMapKey)).isSome
 #guard (getOutput (putNat 4097 ++ [0])).isNone
 #guard (getOutput (putNat 4096 ++ [0])).isSome
 #guard (getEntry (0 :: putNat Src.PrimOp.all.length)).isNone

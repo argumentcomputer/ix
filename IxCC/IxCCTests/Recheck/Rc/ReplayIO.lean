@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Recheck.Rc.Fixtures
 import IxCCTests.Rt.Native
 import IxCCTests.Rt.Rc.ReuseSupport
@@ -12,14 +13,14 @@ def config (root : String) : Recheck.Config := { names := [root] }
 
 def files (bundle : FilePath) : Array String :=
   #[(fixtureRoot / "anonymous.ixe").toString, (fixtureRoot / "consumer.equations.json").toString] ++
-    (roots.flatMap fun root => [(bundle / s!"{root}.rc.json").toString,
+    (roots.flatMap fun root => [(bundle / s!"{root}.rc").toString,
       (bundle / s!"{root}.producer.o").toString]).toArray
 
 def write (bundle : FilePath) : IO Unit := do
   for root in roots do
     let input ← source root
     let (cert, artifact) ← IO.ofExcept ((Recheck.RcReplay.produce (config root) input).mapError (·.message))
-    IO.FS.writeFile (bundle / s!"{root}.rc.json") (cert.toText ++ "\n")
+    IO.FS.writeBinFile (bundle / s!"{root}.rc") cert.toBytes
     IO.FS.writeBinFile (bundle / s!"{root}.producer.o") artifact.backend.object
     IO.println s!"WROTE {root}: ownership plus{cert.base.alloc.length} allocation/{cert.base.frames.length} frame decisions; complete checked ELF"
   let hashes ← IO.Process.output { cmd := "sha256sum", args := files bundle }
@@ -52,7 +53,7 @@ def read (bundle logs : FilePath) : IO Unit := do
   for root in roots do
     let input ← source root
     let cfg := config root
-    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText (← IO.FS.readFile (bundle / s!"{root}.rc.json")))
+    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes (← IO.FS.readBinFile (bundle / s!"{root}.rc")))
     let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
     let some drop := artifact.front.lowered.program.funcs[artifact.front.drop]? |
       throw (IO.userError "public release entry is absent")

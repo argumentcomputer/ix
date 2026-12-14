@@ -1,5 +1,4 @@
 import IxCC.Recheck.Proof.BinaryCert
-import IxCC.Recheck.Json
 import IxCC.Target.VerifyOnly
 
 /-!
@@ -11,8 +10,7 @@ Covers:
    fail-closed rejection theorems, `admitClosure_sound`, and
    `admitClosure_rejects_violation`.
 2. `E9 09` binary certificate round-trip (multi-function, `ctVerified`,
-   `TargetClass`, large `CompactNat` boundary values, `Recheck.Cert` interop)
-   and verified byte-size savings vs `Recheck.Cert.toText` (JSON).
+   `TargetClass`, large `CompactNat` boundary values, `Recheck.Cert` interop).
 3. Fail-closed negative controls (≥10): empty stream, truncated header,
    bad magic (`E8 09`, `E9 08`), bad version (`01 01`, `02 00`), truncated
    payload, corrupted payload byte (checksum mismatch), corrupted header
@@ -172,9 +170,6 @@ private def encodedVerifyOnly : ByteArray := encodeBinaryCert sampleBinaryCertVe
 
 -- Mismatched alloc/frame presence fails closed in `toCertBackHalf` (no silent `filterMap` shift)
 #guard sampleBinaryCertVerifyOnly.toCertBackHalf.isOk == false
-
--- Compact binary size beats JSON `Cert.toText`
-#guard encodedNative.size < sampleRecheckCert.toText.utf8ByteSize
 
 /-! ## 4. Fail-closed negative controls (≥10) -/
 

@@ -2,17 +2,17 @@ import IxCC.Recheck.Codec.Cert
 
 /-! # Round trip of the plain replay certificate codec
 
-`Cert.decode_encode`: a certificate whose every part the decoder of `Codec/Cert.lean` accepts
-(`Cert.fits`) reads back from its encoding as itself. `fits` states exactly the decoder's
+`getCert_fits`: a certificate whose every part the decoder of `Codec/Cert.lean` accepts
+(`Cert.fits`) reads back from its encoding as itself (and so from its file, `Cert.ofBytes_toBytes`). `fits` states exactly the decoder's
 refusals, as a decidable condition on the certificate:
 
 * every natural and list length is below `natBound`, and every natural the decoder reads as a
-  key is at most `CertJson.maxNatMapKey`;
+  key is at most `maxNatMapKey`;
 * every primitive, word, array and limb operation and every register is in the list its index
   refers to;
 * the shrink, inline, narrowing and post-P8 certificates and the shrink parameters pass the
-  checkers the decoder runs, there are at most `CertJson.maxMidSteps` middle-end steps, and no
-  allocation has more than `CertJson.maxAllocSlots` slots;
+  checkers the decoder runs, there are at most `maxMidSteps` middle-end steps, and no
+  allocation has more than `maxAllocSlots` slots;
 * no `proof` relevance or field class is at `.never`;
 * the relevance maps are canonical: rebuilding each from its entries (`NatMap.ofList ∘ toList`,
   which is how the decoder builds them) gives the map back. -/
@@ -25,7 +25,7 @@ namespace IxCC.Recheck.Codec.CertRoundTrip
 
 def natFits (n : Nat) : Bool := n < natBound
 
-def keyFits (k : Nat) : Bool := k ≤ CertJson.maxNatMapKey
+def keyFits (k : Nat) : Bool := k ≤ maxNatMapKey
 
 def listFits {α : Type} (f : α → Bool) (xs : List α) : Bool := natFits xs.length && xs.all f
 
@@ -126,9 +126,9 @@ def postCertFits (pc : Anf.Pipeline.PostCert) : Bool :=
 
 def midFits (c : Anf.Pipeline.Cert) : Bool :=
   paramsFits c.shrink && c.shrink.checkCert && listFits stepFits c.steps &&
-    decide (c.steps.length ≤ CertJson.maxMidSteps) && c.post.all postCertFits
+    decide (c.steps.length ≤ maxMidSteps) && c.post.all postCertFits
 
-def gprFits (g : X86.GPR) : Bool := idxFits (CertJson.gprs.map (·.1)) g
+def gprFits (g : X86.GPR) : Bool := idxFits gprs g
 
 def locFits : Xv.Loc → Bool
   | .reg g => gprFits g
@@ -142,7 +142,7 @@ def blockOutFits (b : Xv.Alloc.BlockOut) : Bool :=
     listFits (fun e => locFits e.1 && listFits natFits e.2) b.cert
 
 def outputFits (o : Xv.Alloc.Output) : Bool :=
-  natFits o.numSlots && decide (o.numSlots ≤ CertJson.maxAllocSlots) &&
+  natFits o.numSlots && decide (o.numSlots ≤ maxAllocSlots) &&
     listFits blockOutFits o.blocks
 
 def frameFits (l : Xv.Stacking.FrameLayout) : Bool :=
@@ -153,7 +153,7 @@ end CertRoundTrip
 
 open CertRoundTrip in
 /-- Every part of the certificate is one the decoder accepts (see the module docstring): the
-certificates `Cert.decode_encode` covers. -/
+certificates `getCert_fits` covers. -/
 def _root_.IxCC.Recheck.Cert.fits (c : Cert) : Bool :=
   tableFits c.table && annFits c.relevance && midFits c.mid && listFits outputFits c.alloc &&
     listFits frameFits c.frames && listFits (listFits natFits) c.order
@@ -169,11 +169,11 @@ theorem getNat_fits {n : Nat} (h : natFits n = true) (r : List UInt8) :
     getNat (putNat n ++ r) = some (n, r) :=
   getNat_putNat n r (by simpa [natFits] using h)
 
-theorem maxNatMapKey_lt : CertJson.maxNatMapKey < natBound := by decide
+theorem maxNatMapKey_lt : maxNatMapKey < natBound := by decide
 
 theorem getKey_fits {k : Nat} (h : keyFits k = true) (r : List UInt8) :
     getKey (putNat k ++ r) = some (k, r) := by
-  have hk : k ≤ CertJson.maxNatMapKey := by simpa [keyFits] using h
+  have hk : k ≤ maxNatMapKey := by simpa [keyFits] using h
   simp [getKey, getNat_putNat k r (Nat.lt_of_le_of_lt hk maxNatMapKey_lt), hk]
 
 theorem putList_ne_nil {α : Type} (put : α → List UInt8) (xs : List α) : putList put xs ≠ [] := by
@@ -539,14 +539,5 @@ theorem getCert_fits {c : Cert} (h : c.fits = true) (r : List UInt8) :
   cases allowRbp <;>
     simp [putCert, getCert, List.append_assoc, getTable_fits h1, getAnn_fits h2,
       getMid_fits h3, e4, e5, e6, putBool, getBool]
-
-open CertRoundTrip in
-/-- **The plain certificate codec round-trips**: a certificate the decoder accepts in every part
-(`Cert.fits`) reads back from its encoding as itself. -/
-theorem _root_.IxCC.Recheck.Cert.decode_encode {c : Cert} (h : c.fits = true) :
-    Cert.decode c.encode = some c := by
-  have hall := getCert_fits h []
-  simp only [List.append_nil] at hall
-  simp [Cert.decode, Cert.encode, decodeAll, hall]
 
 end IxCC.Recheck.Codec

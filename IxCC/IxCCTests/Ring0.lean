@@ -277,7 +277,7 @@ def runRing0Tests : IO Unit := do
   let (gcdZeroClaim, gcdZeroCert, _gcdZeroElf) ← ofErr "Ring0 gcd zeroRc CompileClaim.produce" fun _ =>
     CompileClaim.produce gcdCfg gcdInp
   let gcdZeroRc ← IO.ofExcept
-    ((RouteCert.decodeText gcdZeroClaim.policy.stdRoute gcdZeroCert).mapError (·.render))
+    ((RouteCert.ofBytesAt gcdZeroClaim.policy.stdRoute gcdZeroCert).mapError (·.render))
   let sip1Zero : Ring0Sip := {
     cfg := gcdCfg
     claim := gcdZeroClaim
@@ -290,8 +290,8 @@ def runRing0Tests : IO Unit := do
     (sip1Zero.verifyProgram gcdInp.program)
   check "sip1 (gcd zeroRc) verifyBytes accepts valid claim"
     (sip1Zero.verifyBytes gcdBytes gcdHints)
-  check "M-5: sip1 (gcd zeroRc) tampered certificate text does not read as a certificate"
-    ((RouteCert.decodeText gcdZeroClaim.policy.stdRoute (gcdZeroCert ++ " bogus")).toOption.isNone)
+  check "M-5: sip1 (gcd zeroRc) tampered certificate file does not read as a certificate"
+    ((RouteCert.ofBytesAt gcdZeroClaim.policy.stdRoute (gcdZeroCert.push 0)).toOption.isNone)
   check "sip1 (gcd zeroRc) verifyProgram rejects tampered elfHash"
     (!( { sip1Zero with claim := { gcdZeroClaim with elfHash := badAddr } }.verifyProgram gcdInp.program ))
   check "sip1 (gcd zeroRc) verifyProgram rejects non-canonical driver (misaligned region)"
@@ -300,7 +300,7 @@ def runRing0Tests : IO Unit := do
   let (gcdRcClaim, gcdRcCert, _gcdRcElf) ← ofErr "Ring0 gcd plainRc CompileClaim.produce" fun _ =>
     CompileClaim.produce gcdCfg gcdInp .plainRc
   let gcdRcRc ← IO.ofExcept
-    ((RouteCert.decodeText gcdRcClaim.policy.stdRoute gcdRcCert).mapError (·.render))
+    ((RouteCert.ofBytesAt gcdRcClaim.policy.stdRoute gcdRcCert).mapError (·.render))
   let sip1Rc : Ring0Sip := {
     cfg := gcdCfg
     claim := gcdRcClaim
@@ -309,7 +309,7 @@ def runRing0Tests : IO Unit := do
   }
   check "sip1 (gcd plainRc) policy is .plainRc and verifyProgram accepts"
     (gcdRcClaim.policy == .plainRc && sip1Rc.verifyProgram gcdInp.program && sip1Rc.verifyBytes gcdBytes gcdHints)
-  let gcdRcCertParsed ← IO.ofExcept (RcReplay.Cert.ofText gcdRcCert)
+  let gcdRcCertParsed ← IO.ofExcept (RcReplay.Cert.ofBytes gcdRcCert)
   let gcdRcArt ← ofErr "Ring0 gcd plainRc RcReplay.runUnified" fun _ =>
     RcReplay.runUnified (Config.forInput gcdCfg gcdInp) gcdInp.program gcdRcCertParsed
 
@@ -324,7 +324,7 @@ def runRing0Tests : IO Unit := do
 
   let (osClaim, osCert, _osElf) ← ofErr "Ring0 OS16-plain CompileClaim.produce" fun _ =>
     CompileClaim.produce osCfg osInp
-  let osRc ← IO.ofExcept ((RouteCert.decodeText osClaim.policy.stdRoute osCert).mapError (·.render))
+  let osRc ← IO.ofExcept ((RouteCert.ofBytesAt osClaim.policy.stdRoute osCert).mapError (·.render))
   let sip2 : Ring0Sip := {
     cfg := osCfg
     claim := osClaim
@@ -340,7 +340,7 @@ def runRing0Tests : IO Unit := do
   check "sip2 (OS16-plain) verifyProgram rejects tampered elfHash"
     (!( { sip2 with claim := { osClaim with elfHash := badAddr } }.verifyProgram osInp.program ))
 
-  let osCertParsed ← IO.ofExcept (RcReplay.Cert.ofText osCert)
+  let osCertParsed ← IO.ofExcept (RcReplay.Cert.ofBytes osCert)
   let osArt ← ofErr "Ring0 OS16-plain RcReplay.runUnified" fun _ =>
     RcReplay.runUnified (Config.forInput osCfg osInp) osInp.program osCertParsed
 

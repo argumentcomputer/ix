@@ -3,7 +3,6 @@ import IxCC.Recheck.Cert
 import IxCC.Recheck.Run
 import IxCC.Recheck.DefAsserts
 import IxCC.Recheck.Produce
-import IxCC.Recheck.Json
 import IxCC.Own.Plain.Certificate
 
 /-! # The compiler: `produce` and `Recheck.run` (D17)
@@ -22,7 +21,7 @@ Phase 1:
   and validating the rest, in kernel-evaluable style as far as the stages
   allow;
 * `Recheck.compile`: ingress, `produce`, `run`;
-* `Recheck.Json`: the certificate's serialisation (`ixcc/cert/1`);
+* `Recheck.Codec.CertFile`: the certificate's file (`Cert.toBytes`, `Cert.ofBytes`);
 * `Recheck.Err`: every decline or rejection as `stage: code: message`.
 
 `Recheck.sound` (the per-artifact theorem, from which `compile_sound` and

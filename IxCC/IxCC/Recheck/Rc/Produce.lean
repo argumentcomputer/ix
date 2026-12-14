@@ -1,7 +1,7 @@
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Produce
 import IxCC.Own.Plain.Live
-import IxCC.Recheck.Codec.Own
+import IxCC.Recheck.Codec.RcCertFile
 
 set_option autoImplicit false
 
@@ -289,9 +289,9 @@ def produceFir (cfg : Config) (inp : Recheck.Input) (nativeArrays : Bool := fals
 /-- What single-pass `RcReplay.produceWith` found beside the certificate. -/
 structure Produced where
   cert : Cert
-  /-- The certificate's file text, which `cert` was read back from (`Cert.readBack`). -/
-  text : String
-  read : Cert.parse text = .ok cert
+  /-- The certificate's file, which `cert` was read back from (`Cert.readBack`). -/
+  bytes : ByteArray
+  read : Cert.ofBytes bytes = .ok cert
   front : ProducedFir
   own : Own.Plain.Program
   alloc : List Xv.Alloc.Outcome
@@ -340,10 +340,10 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  -- the certificate as the verifier reads it: its file text, read back through `Cert.parse`
-  -- (the ownership code was admitted above as a value; the read-back applies the text limits)
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownP }
-  pure { cert, text, read, front, own, alloc := allocated.outcomes }
+  -- the certificate as the verifier reads it: its file, read back through `Cert.ofBytes`
+  -- (the ownership code was admitted above as a value; the read-back applies the codec limits)
+  let ⟨bytes, cert, read⟩ ← Cert.readBack { base, own := ownP }
+  pure { cert, bytes, read, front, own, alloc := allocated.outcomes }
 
 /-! ## Array-Aware Ownership Placement (`ArrLive`) -/
 
@@ -541,8 +541,8 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownP }
-  pure { cert, text, read, front, own, alloc := allocated.outcomes }
+  let ⟨bytes, cert, read⟩ ← Cert.readBack { base, own := ownP }
+  pure { cert, bytes, read, front, own, alloc := allocated.outcomes }
 
 /-- Shared plain-RC ownership-proposal selection cascade (array-aware or array-free),
 invoking `finish own proposal` on each candidate in priority order after enforcing
@@ -655,11 +655,11 @@ def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.P
   let stacked ← (Xv.Stacking.run r.program layouts lowered.reps cfg.env).mapError
     (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  -- the certificate as the verifier reads it: its file text, read back (`Recheck.Cert.readBack`)
+  -- the certificate as the verifier reads it: its file, read back (`Recheck.Cert.readBack`)
   let built : Recheck.Cert := { table := front.tableCert, relevance := front.relevance, mid := front.mid,
                                 alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Recheck.Cert.readBack built
-  pure { cert, text, read, tableDiags := front.tableDiags, tableStats := front.tableStats
+  let ⟨bytes, cert, read⟩ ← Recheck.Cert.readBack built
+  pure { cert, bytes, read, tableDiags := front.tableDiags, tableStats := front.tableStats
          fires := front.fires, stages := front.stages, alloc := r.outcomes
          wordHints := front.wordHints }
 

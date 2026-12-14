@@ -1,11 +1,12 @@
 import IxCC.Exe.Cert
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Recheck.Rc.ReplayIO
 
 /-! # The big-`Nat` mode fails closed through the verifier (lane N, R-2b)
 
 For each real-source RC root: the producer's certificate replays; the same certificate with its
 ownership part under the big-`Nat` mode's tag (`Own.Plain.Certificate.formatNatCells`, the map, masks
-and signatures unchanged), written as text and read back, is refused with `own.plain` by the plain-RC
+and signatures unchanged), written as a certificate file and read back, is refused with `own.plain` by the plain-RC
 replay (`run`, `runUnified`), the `--opt` replay (`runOptRc`) and `verify-exe`'s certificate check
 (`Exe.Cert.replayRouteCert`), until the machine-level theorem at `true` exists. The statements are
 `IxCC/Exe/Cert/NatCells.lean`. -/
@@ -35,9 +36,9 @@ def run : IO Unit := do
     match Recheck.RcReplay.runUnified cfg input.program cert with
     | .error e => throw (IO.userError s!"{root}: the default certificate does not replay: {e.message}")
     | .ok _ => IO.println s!"PASS {root}: the default certificate replays"
-    let text := ({ cert with own := retag cert.own } : Recheck.RcReplay.Cert).toText
-    let tagged ← IO.ofExcept (Recheck.RcReplay.Cert.ofText text)
-    unless isNatCells tagged.own do throw (IO.userError s!"{root}: the tag did not survive the text")
+    let bytes := ({ cert with own := retag cert.own } : Recheck.RcReplay.Cert).toBytes
+    let tagged ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes bytes)
+    unless isNatCells tagged.own do throw (IO.userError s!"{root}: the tag did not survive the file")
     expectRefused s!"{root} run" (Recheck.RcReplay.runUnified cfg input.program tagged)
     expectRefused s!"{root} runUnified" (Recheck.RcReplay.runUnified cfg input.program tagged)
     expectRefused s!"{root} runOptRc"

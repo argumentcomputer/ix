@@ -7,12 +7,12 @@ Tier2`, relative to the kernel's meaning) on an executable file as `ixcc compile
 --cert-mode 01` writes it, with its `--opt` certificate when it was built with `--opt`:
 
 1. the file's trailer and payload (`extractTrailer`, `Payload.decode`), the embedded claim, closure,
-   equations and certificate text, and ingress exactly as `ixcc verify-exe` does
+   equations and certificate file, and ingress exactly as `ixcc verify-exe` does
    (`Exe.Cert.verifyExeBytes`);
-2. the certificate in the verifier's form (`ZeroOrRcRawCert`): an `ixcc/rc-opt-cert/1` certificate
+2. the certificate in the verifier's form (`ZeroOrRcRawCert`): a certificate of the rc-opt route
    becomes `.rcOpt` with its ownership part in the algebraic form, built from the replayed
-   ownership program (untrusted: the verifier replays it); `ixcc/opt-cert/1` becomes `.opt`; the
-   plain-RC and zero-RC certificates `.plainRc` and `.zero`;
+   ownership program (untrusted: the verifier replays it); one of the opt route `.opt`; the
+   plain-RC (rc route) and zero-RC (plain route) certificates `.plainRc` and `.zero`;
 3. the witnesses its producers compute (the core rebuilt from the replay, the key map, the
    closure, the instance walk, the shape certificates of `produceAllT` and `shapeCertOf`), then
    `verifySoundShipped` on the file's bytes: the verdict is the verifier's answer about the file,
@@ -104,32 +104,26 @@ def theoremFreeCert : ZeroOrRcRawCert → Option (ZeroOrRcRawCert × Src.CId)
       (.zero { c with table := { c.table with resolve := rs } }, f)
   | .opt _ => none
 
-/-! ## The verifier's certificate for the embedded text -/
+/-! ## The verifier's certificate for the embedded file -/
 
-/-- The grounded verifier's certificate for an embedded certificate text, with its kind. The
-algebraic ownership certificates are built from the replayed ownership program (untrusted; the
-verifier replays them). -/
-def rawCertOf (cfg : Recheck.Config) (P : Src.Program) (certText : String) :
-    Except String (String × ZeroOrRcRawCert) :=
-  if Recheck.OptReplay.isRcOptCertText certText then do
-    let c ← Recheck.OptReplay.RcOptReplayCert.ofText certText
+/-- The grounded verifier's certificate for an embedded certificate file, read along the route its
+header names, with its kind. The algebraic ownership certificates are built from the replayed
+ownership program (untrusted; the verifier replays them). -/
+def rawCertOf (cfg : Recheck.Config) (P : Src.Program) (certBytes : ByteArray) :
+    Except String (String × ZeroOrRcRawCert) := do
+  match ← (Recheck.RouteCert.ofBytes certBytes).mapError (·.render) with
+  | .rcOpt c =>
     let a ← (Recheck.OptReplay.runOptRc cfg P c).mapError (·.render)
     pure ("plain-RC --opt", .rcOpt
       { rc := Recheck.RcReplay.RcRawCert.ofOwned c.rc.base a.front.fir a.front.own.bodies
           a.front.own.borrows a.front.own.uniqs
         trace := c.trace })
-  else if Recheck.OptReplay.isOptCertText certText then do
-    let c ← Recheck.OptReplay.OptReplayCert.ofText certText
-    pure ("immortal/zero-RC --opt", .opt c)
-  else
-    match Recheck.RcReplay.Cert.ofText certText with
-    | .ok c => do
-      let a ← (Recheck.RcReplay.runUnified cfg P c).mapError (·.render)
-      pure ("plain-RC", .plainRc (Recheck.RcReplay.RcRawCert.ofOwned c.base a.front.fir
-        a.front.own.bodies a.front.own.borrows a.front.own.uniqs))
-    | .error _ => do
-      let c ← (Recheck.Cert.ofText certText).mapError (·.render)
-      pure ("immortal/zero-RC", .zero c)
+  | .opt c => pure ("immortal/zero-RC --opt", .opt c)
+  | .rc c =>
+    let a ← (Recheck.RcReplay.runUnified cfg P c).mapError (·.render)
+    pure ("plain-RC", .plainRc (Recheck.RcReplay.RcRawCert.ofOwned c.base a.front.fir
+      a.front.own.bodies a.front.own.borrows a.front.own.uniqs))
+  | .plain c => pure ("immortal/zero-RC", .zero c)
 
 /-! ## The run -/
 
@@ -156,8 +150,6 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     | IO.println "claim: malformed CompileClaim bytes"; return none
   let envBytes ← if payload.envBytes.isEmpty then IO.FS.readBinFile ixe else pure payload.envBytes
   let eqRaw ← if payload.eqBytes.isEmpty then IO.FS.readBinFile eqs else pure payload.eqBytes
-  let some certText := String.fromUTF8? payload.certBytes
-    | IO.println "certificate: not UTF-8"; return none
   let equations ← match Exe.Cert.parseEquationsJson eqRaw with
     | .ok j => pure j
     | .error e => IO.println s!"equations: {e.render}"; return none
@@ -171,7 +163,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     | .ok i => pure i
     | .error e => IO.println s!"ingress: {e.render}"; return none
   let cfg := Recheck.Config.forInput selCfg inp
-  let (kind, cert) ← match rawCertOf cfg inp.program certText with
+  let (kind, cert) ← match rawCertOf cfg inp.program payload.certBytes with
     | .ok p => pure p
     | .error m => IO.println s!"certificate: {m}"; return none
   let some rep := replayOne cfg inp.program cert

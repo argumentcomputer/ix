@@ -133,15 +133,15 @@ def shapedVerdicts (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work 
 
 /-- `root` of `strings05` as `ixcc compile <closure> --equations <sidecar> --root <root>` compiles
 it at the default options (`Cli.compileCore`'s producer and verifier): the sidecar converted for
-this root alone, ingress, `Cli.produceTextWith` under `--rc auto` with the optimizer, and
-`Cli.checkText`. Returns the verified certificate, the replayed artifact and the input. -/
+this root alone, ingress, `Cli.produceCertWith` under `--rc auto` with the optimizer, and
+`Cli.checkCert`. Returns the verified certificate, the replayed artifact and the input. -/
 def cliArtifact (root : String) : IO (Cli.CliCert × Recheck.Artifact × Recheck.Input) := do
   let bytes ← IO.FS.readBinFile s!"{dir}/strings05.ixe"
   let json ← readEquations bytes s!"{dir}/strings05.equations.json" [root]
   let inp ← IO.ofExcept ((Recheck.ingress bytes json []).mapError (·.render))
   let cfg := { Recheck.Config.forInput {} inp with isa := some .base, requireIsa := none }
-  let (text, _, _, _) ← IO.ofExcept ((Cli.produceTextWith true .auto cfg inp).mapError (·.render))
-  let (cc, a) ← IO.ofExcept ((Cli.checkText cfg inp text).mapError (·.render))
+  let (certBytes, _, _, _) ← IO.ofExcept ((Cli.produceCertWith true .auto cfg inp).mapError (·.render))
+  let (cc, a) ← IO.ofExcept ((Cli.checkCert cfg inp certBytes).mapError (·.render))
   return (cc, a, inp)
 
 /-- **Negative control on the `String` reading** (`SrcShape.strReads`), on the inputs the default
