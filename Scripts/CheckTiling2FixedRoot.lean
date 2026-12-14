@@ -27,12 +27,15 @@ prints is `tiling2FixedRootB` by definition.
 
 ```
 tiling2-fixed-root-check <predecessor-key> <hop-key.vk> <hop-input.json>
-    [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only]
+    [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]...
 ```
 
 `--cols`, `--rows`, `--ntt` are the parallelism of `StreamPar` (no digest depends on them);
 `--expect` compares the streamed root with a digest given in hexadecimal; `--shape-only` stops
-before the root. Exit status 0 only if every printed Boolean is true. Transparent keys only (the
+before the root. `--also KEY` (repeatable) evaluates, for another key of the same hop, `congrB`
+(what `FixedRootStream.fixedRootStreamed_congr` assumes, and equal fixed heights, so that `H`, `HT`,
+`specs` and the columns are the first key's) and that key's own shape, power-of-two and commitment
+conjuncts against the root computed once. Exit status 0 only if every printed Boolean is true. Transparent keys only (the
 hiding root `KeygenZk.fixedRootZk` has no streamed function). The number of task threads is
 `LEAN_NUM_THREADS`.
 -/
@@ -57,6 +60,16 @@ theorem tiling2FixedRootB_split (p : StreamPar) (sys : System Goldilocks Digest)
         decide (commit = some #[fixedRootStreamed p sys (fun ci => Nat.log2 (specs.getD ci default).rows) col])) :=
   rfl
 
+/-- The hypotheses of `FixedRootStream.fixedRootStreamed_congr` for `sys` and `sys'`, and equal fixed
+heights below the number of circuits (past it both heights are the default's, so `keyHeight sys`
+and `keyHeight sys'` are then the same function). -/
+def congrB (sys sys' : System Goldilocks Digest) : Bool :=
+  sys.fri.logBlowup == sys'.fri.logBlowup && sys.circuits.size == sys'.circuits.size &&
+  (List.range sys.circuits.size).all fun ci =>
+    (sys.preprocessedIndices.getD ci none).isNone == (sys'.preprocessedIndices.getD ci none).isNone &&
+    (sys.circuits.getD ci default).preprocessedWidth == (sys'.circuits.getD ci default).preprocessedWidth &&
+    keyHeight sys ci == keyHeight sys' ci
+
 def statusLine (key : String) : IO String := do
   let s ← IO.FS.readFile "/proc/self/status"
   match (s.splitOn "\n").find? (·.startsWith key) with
@@ -72,11 +85,13 @@ structure Opts where
   ntt : Nat := 0
   expect : Option String := none
   shapeOnly : Bool := false
+  also : List String := []
 
 def parseOpts : Opts → List String → Except String Opts
   | o, [] => .ok o
   | o, "--shape-only" :: rest => parseOpts { o with shapeOnly := true } rest
   | o, "--expect" :: h :: rest => parseOpts { o with expect := some h } rest
+  | o, "--also" :: k :: rest => parseOpts { o with also := o.also ++ [k] } rest
   | o, flag :: v :: rest =>
     match v.toNat? with
     | none => .error s!"{flag} {v}"
@@ -123,8 +138,26 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
   let shapeB := tiling2FixedShapeB sys specs
   let pow2B := tiling2FixedPow2B sys sys.fri.logBlowup
   IO.println s!"tiling2FastOkB={okB} tiling2FixedShapeB={shapeB} tiling2FixedPow2B={pow2B}"
+  -- The other keys of the hop: with `congrB`, their `H`, `HT`, `specs` and columns are this key's.
+  let mut others : Array (String × Option (Array Digest)) := #[]
+  let mut othersOk := true
+  for path in o.also do
+    let bytes ← IO.FS.readBinFile path
+    match decodeKey bytes with
+    | none => IO.println s!"also {path}: decodeKey none"; othersOk := false
+    | some k' =>
+      match k'.toSystem with
+      | none => IO.println s!"also {path}: toSystem none"; othersOk := false
+      | some sys' =>
+        let c := congrB sys sys'
+        let s' := tiling2FixedShapeB sys' specs
+        let p' := tiling2FixedPow2B sys' sys'.fri.logBlowup
+        IO.println s!"also {path}: blake3 {(Blake3.hash bytes).toHex}, congrB={c} \
+          tiling2FixedShapeB={s'} tiling2FixedPow2B={p'}"
+        othersOk := othersOk && c && s' && p'
+        others := others.push (path, k'.preprocessedCommit)
   out.flush
-  if !(okB && shapeB && pow2B) then return 1
+  if !(okB && shapeB && pow2B && othersOk) then return 1
   if o.shapeOnly then return 0
   let t2 ← IO.monoMsNow
   let tb ← IO.lazyPure fun _ => Tiling2FastColumns.mk E.base.S H HT E.wideUnits E.base.tables
@@ -139,10 +172,15 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
   let rootEq := decide (k.preprocessedCommit = some #[root])
   IO.println s!"commit = some #[root]: {rootEq}"
   IO.println s!"tiling2FixedRootB={shapeB && pow2B && rootEq} tiling2FastOkB={okB}"
+  let mut othersEq := true
+  for (path, commit') in others do
+    let eq' := decide (commit' = some #[root])
+    IO.println s!"also {path}: commit = some #[root]: {eq'}"
+    othersEq := othersEq && eq'
   match o.expect with
   | some h => IO.println s!"expected {h}: {if root.toHex == h then "match" else "MISMATCH"}"
   | none => pure ()
-  return if okB && shapeB && pow2B && rootEq then 0 else 1
+  return if okB && shapeB && pow2B && rootEq && othersEq then 0 else 1
 
 end CheckTiling2FixedRoot
 
@@ -154,5 +192,5 @@ def main (args : List String) : IO UInt32 :=
     | .error e => do IO.eprintln s!"bad option: {e}"; return 2
   | _ => do
     IO.eprintln "usage: tiling2-fixed-root-check <predecessor-key> <hop-key.vk> <hop-input.json> \
-      [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only]"
+      [--cols P] [--rows R] [--ntt N] [--expect HEX] [--shape-only] [--also KEY]..."
     return 2
