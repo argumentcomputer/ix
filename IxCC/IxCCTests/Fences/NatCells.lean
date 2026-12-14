@@ -87,6 +87,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsEntryResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlResult
+import IxCC.Cfg.Rc.Proof.Array.CellsResultMap
+import IxCC.Cfg.Rc.Proof.Array.CellsArgResult
+import IxCC.Cfg.Rc.Proof.Array.CellsAllocResult
+import IxCC.Cfg.Rc.Proof.Array.CellsRcUniqResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
 import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 import IxCC.Cfg.Rc.Proof.Array.CellsCallOwned
@@ -1593,3 +1597,24 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Own.Plain.rhs_step_nonprimN_refs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.rhs_step_nonprimN_refs
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.later_succ_bind' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.later_succ_bind
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsResultAt_of_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsResultAt_of_eq
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.retMap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.retMap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_arg_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_arg_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_fieldless_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_fieldless_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUnique_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUnique_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_arrK_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_arrK_step
