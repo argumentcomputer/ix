@@ -592,8 +592,9 @@ def verifiedArrLayout (F : Fir.Program) : Raw.ArrLayout :=
   if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
 
 /-- `Raw.inferArr` for the big-`Nat` cells layout: the certificate of `Fir.ShapeInfer.runCells`,
-whose arrays built from lists of naturals that may be cells are boxed; `Raw.inferArr F` when that
-layout fails `Raw.arrLayoutOk`. -/
+whose arrays built from lists of naturals that may be cells, and whose arrays listed by `toList`
+with 64-bit elements that may be `2^63` or more, are boxed; `Raw.inferArr F` when that layout
+fails `Raw.arrLayoutOk`. -/
 def inferArrCells (F : Fir.Program) : Raw.ArrLayout :=
   let (sc, ok) := Fir.ShapeInfer.runCells F
   let cand := Raw.demote F (Raw.layoutOfCert F sc)
@@ -603,5 +604,50 @@ def inferArrCells (F : Fir.Program) : Raw.ArrLayout :=
 def verifiedArrLayoutCells (F : Fir.Program) : Raw.ArrLayout :=
   let L := inferArrCells F
   if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
+
+/-! ## `toList` of packed 64-bit arrays under cells
+
+The packed `toList` procedure tags each element `w` as the immediate `2w + 1` and stops on an
+element from `2^63` on. Under the cells layout a `toList` may therefore read a `.packed .w64`
+array only when its certified element shape is below `2^63`; any other array it reads is boxed,
+whose elements are the naturals themselves, or of a narrower packed width, whose elements always
+fit an immediate. -/
+
+/-- Whether `toList` of the operand `a` of `f` under `L` reads no packed 64-bit element from
+`2^63` on: the operand's kind is not `.packed .w64`, or its certified element shape is below
+`2^63`. -/
+def toListOk (L : Raw.ArrLayout) (f : Fir.FunId) (a : Fir.Arg) : Bool :=
+  L.argArrKind f a != .packed .w64 ||
+    match Fir.Shape.argShape (L.cert.fn f) a with
+    | .arr e _ => e.le (.natLt (2 ^ 63))
+    | _ => false
+
+/-- Whether a right-hand side passes the packed-`toList` check: a `toList` passes `toListOk` on
+its operand; every other right-hand side passes. -/
+def toListRhsOk (L : Raw.ArrLayout) (f : Fir.FunId) : Fir.Rhs → Bool
+  | .prim (.arr .toList) (a :: _) => toListOk L f a
+  | _ => true
+
+mutual
+/-- The first `toList` binding of a body of `f` whose operand fails `toListOk`. -/
+def packedToListRefusedCode (L : Raw.ArrLayout) (f : Fir.FunId) : Fir.Code → Option Fir.Var
+  | .bind x rhs k => if toListRhsOk L f rhs then packedToListRefusedCode L f k else some x
+  | .jp _ _ _ b k => (packedToListRefusedCode L f b).orElse fun _ => packedToListRefusedCode L f k
+  | .case _ alts d =>
+    (packedToListRefusedAlts L f alts).orElse fun _ => packedToListRefusedOpt L f d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+def packedToListRefusedAlts (L : Raw.ArrLayout) (f : Fir.FunId) : List Fir.Alt → Option Fir.Var
+  | [] => none
+  | .mk _ b :: rest =>
+    (packedToListRefusedCode L f b).orElse fun _ => packedToListRefusedAlts L f rest
+def packedToListRefusedOpt (L : Raw.ArrLayout) (f : Fir.FunId) : Option Fir.Code → Option Fir.Var
+  | none => none
+  | some c => packedToListRefusedCode L f c
+end
+
+/-- **The packed-`toList` check**: the first function of `F` and `toList` binding in it whose
+operand fails `toListOk` under `L`. -/
+def packedToListRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option (Fir.FunId × Fir.Var) :=
+  F.funs.toList.findSome? fun (f, fd) => (packedToListRefusedCode L f fd.body).map (f, ·)
 
 end IxCC.Cfg.Rc.ArrayNative

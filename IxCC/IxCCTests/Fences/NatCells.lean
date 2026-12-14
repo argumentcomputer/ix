@@ -29,6 +29,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCompareBounded
 import IxCC.Cfg.Rc.Proof.Array.CellsEdgeMono
 import IxCC.Cfg.Rc.Proof.Array.CellsGuarded
 import IxCC.Cfg.Rc.Proof.Array.CellsGuardedDec
+import IxCC.Cfg.Rc.Proof.Array.CellsFastLeaf
+import IxCC.Cfg.Rc.Proof.Array.CellsLibrary
+import IxCC.Cfg.Rc.Proof.NatCells.LibraryGate
+import IxCC.Cfg.Rc.Proof.NatCells.PackedToList
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -716,3 +720,39 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untested_imm_pre' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untested_imm_pre
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_peel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_peel
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natSub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natSub
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.overflowTo_run_same' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.overflowTo_run_same
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.PackedToList.packedToList_cfg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedToList.packedToList_cfg
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.PackedToList.packedToListRefusal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedToList.packedToListRefusal_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.reachFrom_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.reachFrom_closed
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.libraryRefusal_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.libraryRefusal_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerNative_libraryOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerNative_libraryOk
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.function_library' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.function_library
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.holds_libraryStops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.holds_libraryStops
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.libStop_reaches_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.libStop_reaches_heap

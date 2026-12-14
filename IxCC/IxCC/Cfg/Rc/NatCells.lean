@@ -420,7 +420,8 @@ def wordBoxingRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.Arr
 reach marked as the library's, every one internal (`wrapRoots` exports the roots). Refused: a
 consumed program with a register defined twice in a function (`programDefsNodup`; the immediates
 `cellTables` reads off definitions need one each), one on which `W` fails `checkWordDefs`, a store
-into a packed 64-bit array of a value that may be a cell (`WordDefs.packedStoreRefusal`), and an
+into a packed 64-bit array of a value that may be a cell (`WordDefs.packedStoreRefusal`), a `toList` of
+a packed 64-bit array not certified below `2^63` (`ArrayNative.packedToListRefusal`), and an
 entry with a raw parameter or result (its slow edges pass and take tagged words), and a
 word-defined register at a tagged position (`wordBoxingRefusal`). -/
 def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
@@ -433,6 +434,9 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
   if let some (f, x) := WordDefs.packedStoreRefusal F arrL W then
     throw s!"natRep.packedStore: {funLabel F f}: x{x} stores into a packed 64-bit array a value \
       that may be a natural's cell (neither a word nor certified below 2^63)"
+  if let some (f, x) := ArrayNative.packedToListRefusal F arrL then
+    throw s!"natRep.packedToList: {funLabel F f}: x{x} lists a packed 64-bit array whose elements \
+      may be naturals' cells (not certified below 2^63)"
   let slow := { slow with
     library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
     inc := some l.incWrapper

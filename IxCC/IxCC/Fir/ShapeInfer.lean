@@ -2279,43 +2279,51 @@ def run (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
     let cert2 := settleFlows P (funInfos P) 32 (demoteAllPacked P cert)
     if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
 
-/-! ## Arrays from lists of naturals that may be cells
+/-! ## Arrays that may hold naturals' cells
 
-Under the big-`Nat` cells layout a natural from `2^63` on is a cell, so a list whose certified
-element shape is not below `2^63` may hold cells, which a packed array cannot store. -/
+Under the big-`Nat` cells layout a natural from `2^63` on is a cell. A list whose certified
+element shape is not below `2^63` may hold cells, which a packed array cannot store; and the packed
+`toList` tags each element as the immediate `2w + 1`, which a `.packed .w64` element from `2^63` on
+does not fit. Both arrays are made boxed, where each element is the natural itself. -/
 
 mutual
-/-- The variables of `f` bound by `ofList` of a list whose certified element shape is unknown or
-not below `2^63`. -/
-private def ofListCellsCode (P : Program) (cert : ShapeCert) (f : FunId) : Code → List (FunId × Var)
+/-- The array variables of `f` that must be boxed under cells: one bound by `ofList` of a list
+whose certified element shape is unknown or not below `2^63`, and the operand of a `toList` whose
+certified elements are packed 64-bit words not below `2^63`. -/
+private def cellArraysCode (P : Program) (cert : ShapeCert) (f : FunId) : Code → List (FunId × Var)
   | .bind x (.prim (.arr .ofList) [xs]) k =>
     let small := match argShape (cert.fn f) xs with
       | .data d => match listDataElem? P cert d with
         | some e => e.le (.natLt (2 ^ 63))
         | none => false
       | _ => false
-    (if small then [] else [(f, x)]) ++ ofListCellsCode P cert f k
-  | .bind _ _ k => ofListCellsCode P cert f k
-  | .jp _ _ _ b k => ofListCellsCode P cert f b ++ ofListCellsCode P cert f k
-  | .case _ alts d => ofListCellsAlts P cert f alts ++ ofListCellsOpt P cert f d
+    (if small then [] else [(f, x)]) ++ cellArraysCode P cert f k
+  | .bind _ (.prim (.arr .toList) (.var y :: _)) k =>
+    let big : Bool := match (cert.fn f).var y with
+      | .arr e _ => e.elemKind == .packed .w64 && !e.le (.natLt (2 ^ 63))
+      | _ => false
+    (if big then [(f, y)] else []) ++ cellArraysCode P cert f k
+  | .bind _ _ k => cellArraysCode P cert f k
+  | .jp _ _ _ b k => cellArraysCode P cert f b ++ cellArraysCode P cert f k
+  | .case _ alts d => cellArraysAlts P cert f alts ++ cellArraysOpt P cert f d
   | .jmp .. | .ret _ | .tcall .. | .trap => []
-private def ofListCellsAlts (P : Program) (cert : ShapeCert) (f : FunId) :
+private def cellArraysAlts (P : Program) (cert : ShapeCert) (f : FunId) :
     List Alt → List (FunId × Var)
   | [] => []
-  | .mk _ b :: rest => ofListCellsCode P cert f b ++ ofListCellsAlts P cert f rest
-private def ofListCellsOpt (P : Program) (cert : ShapeCert) (f : FunId) :
+  | .mk _ b :: rest => cellArraysCode P cert f b ++ cellArraysAlts P cert f rest
+private def cellArraysOpt (P : Program) (cert : ShapeCert) (f : FunId) :
     Option Code → List (FunId × Var)
   | none => []
-  | some c => ofListCellsCode P cert f c
+  | some c => cellArraysCode P cert f c
 end
 
-/-- `run` for the cells layout: the arrays `ofListCellsCode` finds are made boxed, with every
+/-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
 array they flow into or from (`settleFlows`), when the certificate passes `check` and
 `flowsOkArr` afterwards; otherwise `run`'s certificate. -/
 def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
   let (cert, ok) := run P cfg
   let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
-    acc ++ ofListCellsCode P cert f fd.body
+    acc ++ cellArraysCode P cert f fd.body
   if !ok || xs.isEmpty then (cert, ok)
   else
     let funs := funInfos P
