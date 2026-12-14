@@ -31,7 +31,7 @@ theorem toNat_divMod1_lt (a : Array UInt64) (d : UInt64) (ha : WF a) (hsz : a.si
     (hd : 1 < d.toNat) :
     toNat (divMod1 a d).1 < toNat a := by
   have hdne : d ≠ 0 := fun hz => by subst hz; simp at hd
-  have ⟨_, hdiv, _, _⟩ := divMod1_spec a d hdne
+  obtain ⟨_, hdiv, _, _⟩ := divMod1_spec a d hdne
   rw [hdiv]
   exact Nat.div_lt_self (toNat_pos_of_ne_zero a ha hsz) hd
 
@@ -318,9 +318,9 @@ theorem trialQhat_theorem_B (rem vn : Array UInt64) (j n : Nat)
     have h2 : (2 ^ 64) ^ n * (2 ^ 64) ^ (j + 1) = (2 ^ 64) ^ (p + 3) := by
       rw [← Nat.pow_add]; congr 1; omega
     omega
-  have ⟨hrem_lo3, hrem_hi3⟩ := toNat_top3 rem p hrem_pow
+  obtain ⟨hrem_lo3, hrem_hi3⟩ := toNat_top3 rem p hrem_pow
   rw [hp2, hp1] at hrem_lo3 hrem_hi3
-  have ⟨hvn_lo2, hvn_hi2⟩ := toNat_top2 vn n hn hsz
+  obtain ⟨hvn_lo2, hvn_hi2⟩ := toNat_top2 vn n hn hsz
   have hpow_split : (2 ^ 64) ^ (n - 2) * (2 ^ 64) ^ j = (2 ^ 64) ^ p := by
     rw [← Nat.pow_add]; congr 1; omega
   have hpow_pos : 0 < (2 ^ 64) ^ p := Nat.pow_pos (Nat.two_pow_pos 64)
@@ -370,7 +370,7 @@ theorem trialQhat_theorem_B (rem vn : Array UInt64) (j n : Nat)
       rcases hd : divWide64 u2 u1 vn1 hlt with ⟨qh, rh⟩
       rw [hd] at hdiv
       dsimp only at hdiv ⊢
-      have ⟨hup, hlo⟩ := refineQhat_spec qh rh vn1 vn2 u0 u2 u1 hnorm hdiv.1
+      obtain ⟨hup, hlo⟩ := refineQhat_spec qh rh vn1 vn2 u0 u2 u1 hnorm hdiv.1
       refine ⟨hup, hlo Q ?_ hQ_top3⟩
       -- Show Q ≤ qh.toNat
       have hQ_vn1 : Q * vn1.toNat ≤ u2.toNat * 2 ^ 64 + u1.toNat := by
@@ -437,7 +437,7 @@ theorem trialQhat_theorem_B (rem vn : Array UInt64) (j n : Nat)
               _ = 2 ^ 64 * vn1.toNat := by rw [Nat.sub_add_cancel hpos]
           rw [Nat.mul_comm vn1.toNat (2 ^ 64)]
           omega
-        have ⟨hup, hlo⟩ := refineQhat_spec maxWord64 rh vn1 vn2 u0 u2 u1 hnorm heqM
+        obtain ⟨hup, hlo⟩ := refineQhat_spec maxWord64 rh vn1 vn2 u0 u2 u1 hnorm heqM
         exact ⟨hup, hlo Q hQ_le_max hQ_top3⟩
       · simp only [↓reduceIte]
         simp only [Bool.toNat_true, Nat.one_mul] at hadd
@@ -622,7 +622,7 @@ private theorem subMulShiftLoop_props (rem vn : Array UInt64) (j n k : Nat)
       rw [Nat.add_mul] at hstep
       omega
     have hjk : j + k < rem.size := by omega
-    have ⟨hsz', hhi', heq'⟩ := ih (setLimb rem (j + k) diff) (k + 1) nextMulCarry borrow'
+    obtain ⟨hsz', hhi', heq'⟩ := ih (setLimb rem (j + k) diff) (k + 1) nextMulCarry borrow'
       (by omega) (by rw [size_setLimb]; exact hsz) (by omega)
     refine ⟨by rw [hsz', size_setLimb], ?_, ?_⟩
     · intro idx hidx
@@ -699,7 +699,7 @@ private theorem addShiftLoop_props (rem vn : Array UInt64) (j n k : Nat) (carry 
     rw [ha] at hac
     dsimp only at hac ⊢
     have hjk : j + k < rem.size := by omega
-    have ⟨hsz', hhi', cOut, heq'⟩ := ih (setLimb rem (j + k) s) (k + 1) c'
+    obtain ⟨hsz', hhi', cOut, heq'⟩ := ih (setLimb rem (j + k) s) (k + 1) c'
       (by omega) (by rw [size_setLimb]; exact hsz) (by omega)
     refine ⟨by rw [hsz', size_setLimb], ?_, cOut, ?_⟩
     · intro idx hidx
@@ -793,7 +793,7 @@ private theorem subMulCarryLoop_props (rem vn : Array UInt64) (j k count : Nat)
     have hlt : j + k < rem.size := by omega
     have hih := ih (setLimb rem (j + k) diff) (k + 1) carry' (by rw [size_setLimb]; omega)
     rw [size_setLimb] at hih
-    have ⟨hsz', hhi', heq'⟩ := hih
+    obtain ⟨hsz', hhi', heq'⟩ := hih
     have hidx1 : j + (k + 1) + count = j + k + (count + 1) := by omega
     have hidx2 : k + 1 + count = k + (count + 1) := by omega
     rw [hidx1] at hhi' heq'
@@ -857,7 +857,7 @@ private theorem knuthStep_spec (rem vn q : Array UInt64) (j n : Nat)
     (∀ k < j, getLimb res.1 k = 0) := by
   unfold knuthStep
   dsimp only
-  have ⟨hthB_hi, hthB_lo⟩ := trialQhat_theorem_B rem vn j n hn hvn_sz hnorm hrem_lt
+  obtain ⟨hthB_hi, hthB_lo⟩ := trialQhat_theorem_B rem vn j n hn hvn_sz hnorm hrem_lt
   generalize trialQhat (getLimb rem (j + n)) (getLimb rem (j + n - 1)) (getLimb rem (j + n - 2))
       (getLimb vn (n - 1)) (getLimb vn (n - 2)) = qhat at hthB_hi hthB_lo ⊢
   by_cases hq0_case : qhat == 0
@@ -887,7 +887,7 @@ private theorem knuthStep_spec (rem vn q : Array UInt64) (j n : Nat)
       have h1 : (2 ^ 64) ^ idx ≤ (getLimb rem idx).toNat * (2 ^ 64) ^ idx :=
         Nat.le_mul_of_pos_left _ hpos
       exact Nat.not_lt_of_ge (Nat.le_trans hpow (Nat.le_trans h1 hge)) hrem_pow
-    have ⟨hsub_sz, hsub_hi, hsub_eq⟩ := subMulCarryLoop_props rem vn j 0 n qhat 0 (by omega)
+    obtain ⟨hsub_sz, hsub_hi, hsub_eq⟩ := subMulCarryLoop_props rem vn j 0 n qhat 0 (by omega)
     rcases hsub : subMulCarryLoop rem vn j 0 qhat 0 n with ⟨rem1, borrow⟩
     rw [hsub] at hsub_sz hsub_hi hsub_eq
     dsimp only at hsub_sz hsub_hi hsub_eq ⊢
@@ -931,7 +931,7 @@ private theorem knuthStep_spec (rem vn q : Array UInt64) (j n : Nat)
           rw [hsub_eq, Nat.add_comm (toNat rem1)]
           exact Nat.add_lt_add_left hrem1_lt_pow _
         exact Nat.lt_of_add_lt_add_left hlt
-      have ⟨hadd_sz, hadd_hi, cOut, hadd_eq⟩ := addShiftLoop_props rem1 vn j n 0 false
+      obtain ⟨hadd_sz, hadd_hi, cOut, hadd_eq⟩ := addShiftLoop_props rem1 vn j n 0 false
         (Nat.zero_le n) (hsub_sz.symm ▸ hrem_sz) hvn_sz
       rw [toNatPrefix_zero, Nat.zero_mul, Nat.add_zero, Bool.toNat_false, Nat.zero_mul,
           Nat.add_zero (toNat rem1)] at hadd_eq
@@ -999,13 +999,13 @@ private theorem knuthLoop_spec (rem vn q : Array UInt64) (n steps : Nat)
   | succ j ih =>
     unfold knuthLoop
     dsimp only
-    have ⟨hq'_sz, hrem'_sz, hstep_eq, hrem'_lt, hq'_lo⟩ :=
+    obtain ⟨hq'_sz, hrem'_sz, hstep_eq, hrem'_lt, hq'_lo⟩ :=
       knuthStep_spec rem vn q j n hn hvn_sz hnorm (by omega) (by omega) hrem_lt
         (fun k hk => hq_lo k (by omega))
     rcases hs : knuthStep rem vn q j n (getLimb vn (n - 1)) (getLimb vn (n - 2)) with ⟨q', rem'⟩
     rw [hs] at hq'_sz hrem'_sz hstep_eq hrem'_lt hq'_lo
     dsimp only at hq'_sz hrem'_sz hstep_eq hrem'_lt hq'_lo ⊢
-    have ⟨hloop_eq, hloop_lt⟩ := ih rem' q' (by omega) (by omega) hrem'_lt hq'_lo
+    obtain ⟨hloop_eq, hloop_lt⟩ := ih rem' q' (by omega) (by omega) hrem'_lt hq'_lo
     exact ⟨by omega, hloop_lt⟩
 
 private theorem divModKnuthRaw_eq_knuthLoop (u v : Array UInt64)
@@ -1054,7 +1054,7 @@ theorem divModKnuth_spec (u v : Array UInt64)
     · exact hne
   let s := (clz64 vTop).toNat
   have hs_lt : s < 64 := clz64_lt_64 vTop hvTop_ne
-  have ⟨hnorm_lo, hnorm_hi⟩ := clz64_shift_norm vTop hvTop_ne
+  obtain ⟨hnorm_lo, hnorm_hi⟩ := clz64_shift_norm vTop hvTop_ne
   let vn := shiftLeftSmall v s
   let un := padZeros (shiftLeftSmall u s) (m + n + 1)
   have hvn_wf : WF vn := wf_shiftLeftSmall v s
@@ -1070,7 +1070,7 @@ theorem divModKnuth_spec (u v : Array UInt64)
   have hv_pref_lt : toNatPrefix v (n - 1) < (2 ^ 64) ^ (n - 1) := toNatPrefix_lt v (n - 1)
   have hvn_lt : toNat vn < (2 ^ 64) ^ n := by
     rw [hvn_toNat]
-    have ⟨_, hvTop_hi⟩ := clz64_spec vTop hvTop_ne
+    obtain ⟨_, hvTop_hi⟩ := clz64_spec vTop hvTop_ne
     have h5 : (vTop.toNat + 1) * 2 ^ s ≤ 2 ^ 64 := by
       have := Nat.mul_le_mul_right (2 ^ s) hvTop_hi
       rw [← Nat.pow_add, Nat.sub_add_cancel (Nat.le_of_lt hs_lt)] at this
@@ -1122,7 +1122,7 @@ theorem divModKnuth_spec (u v : Array UInt64)
     have hlt := Nat.lt_of_le_of_lt hvn_ge hvn_top
     have hlt' := Nat.lt_of_mul_lt_mul_right hlt
     omega
-  have ⟨hraw_eq, hraw_s⟩ := divModKnuthRaw_eq_knuthLoop u v hvn_sz hnorm
+  obtain ⟨hraw_eq, hraw_s⟩ := divModKnuthRaw_eq_knuthLoop u v hvn_sz hnorm
   dsimp only at hraw_eq hraw_s ⊢
   rcases hraw : divModKnuthRaw u v with ⟨q, rem, sRaw⟩
   rw [hraw] at hraw_eq hraw_s
@@ -1144,7 +1144,7 @@ theorem divModKnuth_spec (u v : Array UInt64)
           rw [Nat.mul_assoc, Nat.mul_comm ((2 ^ 64) ^ (m + 1)) (2 ^ s), ← Nat.mul_assoc]
   have hun_sz : m + 1 + n ≤ un.size := by
     rw [size_padZeros]; omega
-  have ⟨hloop_eq, hloop_lt⟩ := knuthLoop_spec un vn (mkZeros (m + 1)) n (m + 1)
+  obtain ⟨hloop_eq, hloop_lt⟩ := knuthLoop_spec un vn (mkZeros (m + 1)) n (m + 1)
     hge2 hvn_sz hnorm hun_sz (by rw [size_mkZeros]; exact Nat.le_refl _) hun_lt (fun k _ => getLimb_mkZeros _ k)
   rw [← hraw_eq] at hloop_eq hloop_lt
   dsimp only at hloop_eq hloop_lt ⊢
@@ -1210,7 +1210,7 @@ theorem wf_divMod (u v : Array UInt64) : WF (divMod u v).1 ∧ WF (divMod u v).2
           rw [show compare (toNat (normalize u)) (toNat (normalize v)) = .lt by
             simp [compare, compareOfLessAndEq, hltNat]] at hcmp
           exact hnotlt (by rw [hcmp]; rfl)
-        have ⟨h1, h2, _, _⟩ := divModKnuth_spec _ _ hu hv hge2 hle
+        obtain ⟨h1, h2, _, _⟩ := divModKnuth_spec _ _ hu hv hge2 hle
         exact ⟨h1, h2⟩
 
 theorem divMod_spec (u v : Array UInt64) :
@@ -1251,7 +1251,7 @@ theorem divMod_spec (u v : Array UInt64) :
         have htv1 : toNat v = (getLimb (normalize v) 0).toNat := by
           rw [← htv, toNat, hsz1, toNatPrefix_succ, toNatPrefix_zero]
           simp only [Nat.pow_zero, Nat.mul_one, Nat.zero_add]
-        have ⟨hwf1, hdiv1, hmod1, _⟩ := divMod1_spec (normalize u) (getLimb (normalize v) 0) hd_ne
+        obtain ⟨hwf1, hdiv1, hmod1, _⟩ := divMod1_spec (normalize u) (getLimb (normalize v) 0) hd_ne
         rw [htu, ← htv1] at hdiv1 hmod1
         refine ⟨hwf1, wf_ofUInt64 _, hdiv1, ?_⟩
         rw [toNat_ofUInt64, hmod1]
@@ -1273,7 +1273,7 @@ theorem divMod_spec (u v : Array UInt64) :
           rw [show compare (toNat (normalize u)) (toNat (normalize v)) = .lt by
             simp [compare, compareOfLessAndEq, hltNat]] at hcmp
           exact hnotlt (by rw [hcmp]; rfl)
-        have ⟨h1, h2, h3, h4⟩ := divModKnuth_spec _ _ hu hv hge2 hle
+        obtain ⟨h1, h2, h3, h4⟩ := divModKnuth_spec _ _ hu hv hge2 hle
         rw [htu, htv] at h3 h4
         exact ⟨h1, h2, h3, h4⟩
 
@@ -1359,7 +1359,7 @@ theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = q) (hne : q.
             split at hq
             · rename_i hqle
               cases hq
-              have ⟨hdm, hrh⟩ := divWide64_spec (getLimb u n) (getLimb u (n - 1)) vTop hlt
+              obtain ⟨hdm, hrh⟩ := divWide64_spec (getLimb u n) (getLimb u (n - 1)) vTop hlt
               refine ⟨wf_ofUInt64 _, ?_⟩
               rw [toNat_ofUInt64]
               have hupref := toNatPrefix_lt u (n - 1)
@@ -1533,7 +1533,7 @@ theorem divQuick1_spec (u v q : Array UInt64) (hq : divQuick1 u v = q) (hne : q.
                 have h2 := Nat.mul_le_mul_right ((2 ^ 64) ^ (n - 2)) (hmod_le_top (getLimb v (n - 2)))
                 rw [Nat.add_mul, ← hpow_n1, Nat.mul_comm (2 ^ s.toNat)] at h2
                 omega
-              have ⟨hdm, hrh⟩ := divWide64_spec u2 u1 vn1 hlt
+              obtain ⟨hdm, hrh⟩ := divWide64_spec u2 u1 vn1 hlt
               have hdivS : (toNat u * 2 ^ s.toNat) / (toNat v * 2 ^ s.toNat) =
                   (divWide64 u2 u1 vn1 hlt).1.toNat :=
                 divQuick1_bracket hP_pos hvn1_pos
@@ -1582,7 +1582,7 @@ theorem div_eq_divMod_fst (u v : Array UInt64) :
         have htv1 : toNat v = (getLimb (normalize v) 0).toNat := by
           rw [← htv, toNat, hsz1, toNatPrefix_succ, toNatPrefix_zero]
           simp only [Nat.pow_zero, Nat.mul_one, Nat.zero_add]
-        have ⟨hwf1, hdiv1, _, _⟩ := divMod1_spec (normalize u) (getLimb (normalize v) 0) hd_ne
+        obtain ⟨hwf1, hdiv1, _, _⟩ := divMod1_spec (normalize u) (getLimb (normalize v) 0) hd_ne
         rw [htu, ← htv1] at hdiv1
         exact ⟨hwf1, hdiv1⟩
       · rename_i hvne1
@@ -1605,14 +1605,14 @@ theorem div_eq_divMod_fst (u v : Array UInt64) :
             rw [show compare (toNat (normalize u)) (toNat (normalize v)) = .lt by
               simp [compare, compareOfLessAndEq, hltNat]] at hcmp
             exact hnotlt (by rw [hcmp]; rfl)
-          have ⟨h1, _, h3, _⟩ := divModKnuth_spec (normalize u) (normalize v) hu hv hge2 hle
+          obtain ⟨h1, _, h3, _⟩ := divModKnuth_spec (normalize u) (normalize v) hu hv hge2 hle
           unfold divModKnuth at h1 h3
           dsimp only at h1 h3
           rw [htu, htv] at h3
           exact ⟨h1, h3⟩
         · rename_i hq0
           have hne : (divQuick1 (normalize u) (normalize v)).size ≠ 0 := fun h => hq0 (by simp [h])
-          have ⟨hwf, hdiv⟩ := divQuick1_spec (normalize u) (normalize v) _ rfl hne
+          obtain ⟨hwf, hdiv⟩ := divQuick1_spec (normalize u) (normalize v) _ rfl hne
           rw [htu, htv] at hdiv
           exact ⟨hwf, hdiv⟩
 
