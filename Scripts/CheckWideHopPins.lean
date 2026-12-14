@@ -1,6 +1,8 @@
 import Ix.Cert.ProgramBridge.MultiStarkKeys
 import Ix.Cert.ProgramBridge.OuterLinkCheck
 import Ix.Cert.ProgramBridge.RootCheck
+import Ix.Cert.ProgramBridge.Retained
+import Ix.Cert.ProgramBridge.WideCompressWrapProgram
 import Lean.Data.Json
 
 /-!
@@ -30,8 +32,15 @@ This runner derives the key in Lean and evaluates the Boolean hypotheses that
   (`compact`), field balance, plain constraints, for the one-shard pinned profile whose row
   budgets are the largest the pinned system allows.
 
-It does not evaluate, and nothing here implies, the hypothesis
-`WideStatementRootMirrorProvider` (the source refinement of the wide `CompressWrap::verify_root`).
+It also evaluates the two hypotheses that
+`Refine.EndToEnd.ShippedWideFirstHopE2E.ShippedWidePinnedHop` has in place of the provider
+`WideStatementRootMirrorProvider` (the source refinement of the wide `CompressWrap::verify_root`,
+proved in `IxCCAiur.Compression.Refine.Outer.WideCompressWrapRefines`):
+
+* `matches`: `MultiStarkSource.WideCW.Matches`, that is, the program of
+  `Aiur.Modules.prepare MultiStark.compressWrapProgram` is `MultiStarkSource.WideCW.program` and
+  its tables are `IxVM_A.coreTables` (the derived `BEq` of the two structures);
+* `retained`: `retainedOkB retainedNamesRec` on the certificate.
 
 Usage: `wide-hop-pins [<outer-meta.json>] [--vk <hop-1 root-vk.bin>]`. With `--vk`, the bytes of
 the file (the hop-1 verifying key of a bundle build, `stage1-compact/hop1/root-vk.bin`) are also
@@ -146,6 +155,13 @@ def run (metaFile : String) (vkFile? : Option String) : IO UInt32 := do
   IO.println s!"prepare + buildExportedOf + exportExecution: {(← IO.monoMsNow) - t0} ms; \
     entry {entry} has callable number {entryIdx}"
   out.flush
+  let matchesOk := source.program == MultiStarkSource.WideCW.program &&
+    source.tables == IxVM_A.coreTables
+  IO.println s!"matches={matchesOk} functions={source.program.functions.length} \
+    (recursive verifier {MultiStarkSource.Recursion.program.functions.length})"
+  let retainedOk := retainedOkB retainedNamesRec built.2
+  IO.println s!"retained={retainedOk} names={retainedNamesRec.length}"
+  out.flush
   let entryOk := entryIdx == pin.entryFnIndex && pin.entryCallChannel == 1 && pin.wide
   IO.println s!"entry={entryOk}"
   let t1 ← IO.monoMsNow
@@ -218,7 +234,8 @@ def run (metaFile : String) (vkFile? : Option String) : IO UInt32 := do
   let keyOk := Pf.keyChecksPinnedImported .ultraZk vkBytes T false true
   IO.println s!"keyChecksPinnedImported={keyOk} ({(← IO.monoMsNow) - t4} ms)"
   out.flush
-  let ok := entryOk && digestMatch && vkFileOk && linkOk && rootOk && boundsOk && wireOk && keyOk
+  let ok := matchesOk && retainedOk && entryOk && digestMatch && vkFileOk && linkOk && rootOk &&
+    boundsOk && wireOk && keyOk
   IO.println (if ok then "wide-hop-pins: all checks passed"
     else "wide-hop-pins: FAILED (see the lines above)")
   return if ok then 0 else 1
