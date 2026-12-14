@@ -31,14 +31,19 @@ what cost, which no theorem states.
   its methods, on the shapes of the real constraints.
 
 `--paths` also runs the two methods of the check separately on every constraint and on the
-lookups, and prints the sizes of the normal forms.
+lookups, and prints the sizes of the normal forms and the budget they used.
+
+The normal-form method works within a budget (`Budget`, `PolyHom.lean`), by default
+`Budget.standard`; `--node-budget` and `--budget` set its two bounds. When a check returns `false`
+the program says whether the budget ran out, and on which side: the check fails closed, it does
+not run on.
 
 Exit code `0`: every circuit had a candidate other than itself and passed. `1`: some check
 returned `false`. `2`: bad input, or some circuit was unchecked or only checked against itself.
 
 ```
 check-tiling2-sem [--layout <layout.json>] [--width <W>] [--labels-per-shard <n>]
-    [--ids-per-shard <n>] [--self] [--paths] <key.vk>…
+    [--ids-per-shard <n>] [--node-budget <n>] [--budget <n>] [--self] [--paths] <key.vk>…
 ```
 -/
 
@@ -56,6 +61,7 @@ structure Options where
   idsPer : ℕ := 0
   self : Bool := false
   paths : Bool := false
+  budget : Budget := Budget.standard
   keys : List String := []
 
 def parseArgs (o : Options) : List String → Except String Options
@@ -73,6 +79,14 @@ def parseArgs (o : Options) : List String → Except String Options
     match n.toNat? with
     | some n => parseArgs { o with idsPer := n } rest
     | none => .error s!"--ids-per-shard: not a number: {n}"
+  | "--node-budget" :: n :: rest =>
+    match n.toNat? with
+    | some n => parseArgs { o with budget := { o.budget with node := n } } rest
+    | none => .error s!"--node-budget: not a number: {n}"
+  | "--budget" :: n :: rest =>
+    match n.toNat? with
+    | some n => parseArgs { o with budget := { o.budget with total := n } } rest
+    | none => .error s!"--budget: not a number: {n}"
   | "--self" :: rest => parseArgs { o with self := true } rest
   | "--paths" :: rest => parseArgs { o with paths := true } rest
   | a :: rest =>
@@ -179,8 +193,31 @@ def circuitSize (C : Aiur.Tiling.Circuit Fp) : ℕ :=
   (C.constraints.map exprSize).sum +
     (C.lookups.map fun l => exprSize l.multiplicity + (l.args.map exprSize).sum).sum
 
+/-- Where the normal-form method stands with the budget `b` on this pair: what each of its three
+passes used, or that it ran out. -/
+def runBudget (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+    (C : Aiur.Tiling.Circuit Fp) : IO Unit := do
+  let t0 ← IO.monoNanosNow
+  let (polys, left) := keyPolysRun b.node b.total C.width kc.graph.nodes
+  let sizes := polys.toList.map fun p => (p.map (·.length)).getD 0
+  let noPoly := (polys.toList.filter (·.isNone)).length
+  let used := match left with
+    | some f => s!"used {b.total - f} of {b.total} units"
+    | none => s!"RAN OUT OF BUDGET (one operation over {b.node} units, or {b.total} in all)"
+  IO.print s!"    normal forms of {polys.size} key nodes: none for {noPoly}, largest \
+    {sizes.foldl max 0} terms, {sizes.sum} terms in all; {used}"
+  let t1 ← IO.monoNanosNow
+  IO.println s!"  ({(t1 - t0) / 1000} us)"
+  let side (what : String) (left : Option ℕ) : IO Unit :=
+    match left with
+    | some f => IO.println s!"    normal forms of the circuit's {what}: used {b.total - f} units"
+    | none => IO.println s!"    normal forms of the circuit's {what}: RAN OUT OF BUDGET"
+  side "constraints" ((exprPolysF b.node C.constraints b.total).map (·.2))
+  side "lookups" ((lookupsPolyF b.node C.lookups b.total).map (·.2))
+
 /-- The two methods of the check, each on its own. -/
-def runPaths (kc : CertiFri.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp) : IO Unit := do
+def runPaths (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+    (C : Aiur.Tiling.Circuit Fp) : IO Unit := do
   let nodes := keyNodesFp kc
   let _ ← timed "    topoB" fun _ => topoB nodes
   let s := seed nodes
@@ -189,17 +226,10 @@ def runPaths (kc : CertiFri.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit F
     replayConstraintB s kc.graph.zeros zidx C.width C.fixedWidth e
   let _ ← timed s!"    replay: constraints {byReplay.length}/{C.constraints.length}, lookups"
     fun _ => replayLookupsB kc C s
-  let t0 ← IO.monoNanosNow
-  let polys := keyPolys C.width kc.graph.nodes
-  let sizes := polys.toList.map fun p => (p.map (·.length)).getD 0
-  let noPoly := (polys.toList.filter (·.isNone)).length
-  IO.print s!"    normal forms of {polys.size} key nodes: none for {noPoly}, largest \
-    {sizes.foldl max 0} terms, {sizes.sum} terms in all"
-  let t1 ← IO.monoNanosNow
-  IO.println s!"  ({(t1 - t0) / 1000} us)"
-  let byPoly := C.constraints.filter fun e => polyConstraintB polys kc.graph.zeros e
-  let _ ← timed s!"    normal form: constraints {byPoly.length}/{C.constraints.length}, lookups"
-    fun _ => polyLookupsB kc C
+  let _ ← timed "    normal form: all constraints" fun _ =>
+    polyConstraintsB b kc C.width C.constraints
+  let _ ← timed "    normal form: lookups" fun _ => polyLookupsB b kc C
+  runBudget b kc C
 
 /-- The result on one key: circuits that failed, and circuits unchecked or self-checked. -/
 def runKey (o : Options) (layout : Option Json) (path : String) : IO (ℕ × ℕ) := do
@@ -247,10 +277,14 @@ def runKey (o : Options) (layout : Option Json) (path : String) : IO (ℕ × ℕ
     | some (d, C, real) =>
       IO.println s!"    against {d}: {C.constraints.length} constraints, {C.lookups.length} \
         lookups, {circuitSize C} expression nodes"
-      let b ← timed "    tilingCircuitSemB" fun _ => tilingCircuitSemB kc C
+      let b ← timed "    tilingCircuitSemB" fun _ => tilingCircuitSemWithB o.budget kc C
       unless b do failed := failed + 1
       unless real do unchecked := unchecked + 1
-      if o.paths then runPaths kc C
+      unless b do
+        IO.println s!"    widths: main {decide (kc.mainWidth = C.width)}, fixed \
+          {decide (kc.preprocessedWidth = C.fixedWidth)}; in bounds: \
+          {Aiur.Tiling.SingleCircuit.Circuit.inBounds C}"
+      if o.paths || !b then runPaths o.budget kc C
     i := i + 1
   return (failed, unchecked)
 
@@ -265,7 +299,8 @@ def main (args : List String) : IO UInt32 := do
   | .ok o =>
     if o.keys.isEmpty then
       IO.eprintln "usage: check-tiling2-sem [--layout <layout.json>] [--width <W>] \
-        [--labels-per-shard <n>] [--ids-per-shard <n>] [--self] [--paths] <key.vk>…"
+        [--labels-per-shard <n>] [--ids-per-shard <n>] [--node-budget <n>] [--budget <n>] \
+        [--self] [--paths] <key.vk>…"
       return 2
     let layout ← match o.layout with
       | none => pure none

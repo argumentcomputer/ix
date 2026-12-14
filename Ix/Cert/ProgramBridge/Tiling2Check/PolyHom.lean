@@ -19,6 +19,9 @@ comparisons (`Poly.norm` inserts term by term, `O(n²)`).
 Only soundness is proved: every operation preserves `evalH`. Whether `fnorm` is canonical is not
 proved and not needed; a non-canonical result can only make a comparison fail.
 
+The last section computes the same normal forms within a budget (`exprPolyF`): a product of sums
+can be large, and a checker should stop with no answer rather than run on.
+
 Everything here is generic in the rings; nothing is about a key or a circuit.
 -/
 
@@ -202,5 +205,148 @@ theorem evalH_exprPoly (e : ArithExpr F) : evalH φ a (exprPoly e) = exprVal φ 
   | mul l r hl hr => simp only [exprPoly, exprVal, evalH_pmul, hl, hr]
 
 end Norm
+
+/-! ## Normal forms within a budget
+
+A normal form can be large: a product of sums has as many terms as the product of their term
+counts before equal monomials merge. The functions below compute the same normal forms and stop,
+returning `none`, when the work would pass a bound; nothing is proved about the bound itself, only
+that a result, when there is one, is the unbounded normal form. -/
+
+section Budget
+
+variable {F : Type}
+
+/-- The size of a polynomial: one unit for each term and one for each variable of its
+monomials. -/
+def psize (p : Poly F) : ℕ := p.foldl (fun n t => n + 1 + t.1.length) 0
+
+/-- A bound on the work of computing normal forms, in size units (`psize`). -/
+structure Budget where
+  /-- The most one sum or product may cost. -/
+  node : ℕ
+  /-- The most one pass (over a key graph, or over a list of expressions) may cost. -/
+  total : ℕ
+  deriving Repr
+
+/-- The budget of `tilingCircuitSemB`: `2 ^ 22` units for one operation, `2 ^ 26` for a pass. -/
+def Budget.standard : Budget := ⟨2 ^ 22, 2 ^ 26⟩
+
+/-- Pay `c` units from the fuel `f`, if one operation may cost `c` and the fuel covers it. -/
+def payFuel (cap c f : ℕ) : Option ℕ := if c ≤ cap ∧ c ≤ f then some (f - c) else none
+
+/-- A binary operation on two fuelled results, paying `cost` for the operation. -/
+def binF (cap : ℕ) (cost : Poly F → Poly F → ℕ) (op : Poly F → Poly F → Poly F)
+    (x : Option (Poly F × ℕ)) (k : ℕ → Option (Poly F × ℕ)) : Option (Poly F × ℕ) :=
+  match x with
+  | none => none
+  | some (p, f1) =>
+    match k f1 with
+    | none => none
+    | some (q, f2) =>
+      match payFuel cap (cost p q) f2 with
+      | none => none
+      | some f3 => some (op p q, f3)
+
+theorem binF_some {cap : ℕ} {cost : Poly F → Poly F → ℕ} {op : Poly F → Poly F → Poly F}
+    {x : Option (Poly F × ℕ)} {k : ℕ → Option (Poly F × ℕ)} {r : Poly F} {f' : ℕ}
+    (h : binF cap cost op x k = some (r, f')) :
+    ∃ p f1 q f2, x = some (p, f1) ∧ k f1 = some (q, f2) ∧ r = op p q := by
+  cases x with
+  | none => simp [binF] at h
+  | some pf =>
+    obtain ⟨p, f1⟩ := pf
+    cases hk : k f1 with
+    | none => simp [binF, hk] at h
+    | some qf =>
+      obtain ⟨q, f2⟩ := qf
+      cases hpay : payFuel cap (cost p q) f2 with
+      | none => simp [binF, hk, hpay] at h
+      | some f3 =>
+        simp only [binF, hk, hpay, Option.some.injEq, Prod.mk.injEq] at h
+        exact ⟨p, f1, q, f2, rfl, hk, h.1.symm⟩
+
+variable [CommRing F] [DecidableEq F]
+
+/-- The normal form of an expression with fuel: the polynomial and the fuel left, or `none` when
+an operation is over the cap or the fuel runs out. A sum costs the sizes of its operands, a
+product the product of their sizes. -/
+def exprPolyF (cap : ℕ) : ArithExpr F → ℕ → Option (Poly F × ℕ)
+  | .const c, f => some (pconst c, f)
+  | .var x, f => some (pvar x, f)
+  | .add l r, f =>
+    binF cap (fun p q => psize p + psize q) padd (exprPolyF cap l f) fun f1 => exprPolyF cap r f1
+  | .sub l r, f =>
+    binF cap (fun p q => psize p + psize q) psub (exprPolyF cap l f) fun f1 => exprPolyF cap r f1
+  | .mul l r, f =>
+    binF cap (fun p q => psize p * psize q) pmul (exprPolyF cap l f) fun f1 => exprPolyF cap r f1
+
+/-- A fuelled normal form is the normal form. -/
+theorem exprPolyF_eq (cap : ℕ) : ∀ (e : ArithExpr F) (f : ℕ) (p : Poly F) (f' : ℕ),
+    exprPolyF cap e f = some (p, f') → p = exprPoly e
+  | .const c, f, p, f', h => by
+    simp only [exprPolyF, Option.some.injEq, Prod.mk.injEq] at h
+    have hp := h.1
+    subst hp
+    simp only [exprPoly]
+  | .var x, f, p, f', h => by
+    simp only [exprPolyF, Option.some.injEq, Prod.mk.injEq] at h
+    have hp := h.1
+    subst hp
+    simp only [exprPoly]
+  | .add l r, f, p, f', h => by
+    simp only [exprPolyF] at h
+    obtain ⟨p1, f1, q1, f2, h1, h2, rfl⟩ := binF_some h
+    have e1 := exprPolyF_eq cap l f p1 f1 h1
+    have e2 := exprPolyF_eq cap r f1 q1 f2 h2
+    subst e1 e2
+    simp only [exprPoly]
+  | .sub l r, f, p, f', h => by
+    simp only [exprPolyF] at h
+    obtain ⟨p1, f1, q1, f2, h1, h2, rfl⟩ := binF_some h
+    have e1 := exprPolyF_eq cap l f p1 f1 h1
+    have e2 := exprPolyF_eq cap r f1 q1 f2 h2
+    subst e1 e2
+    simp only [exprPoly]
+  | .mul l r, f, p, f', h => by
+    simp only [exprPolyF] at h
+    obtain ⟨p1, f1, q1, f2, h1, h2, rfl⟩ := binF_some h
+    have e1 := exprPolyF_eq cap l f p1 f1 h1
+    have e2 := exprPolyF_eq cap r f1 q1 f2 h2
+    subst e1 e2
+    simp only [exprPoly]
+
+/-- The normal forms of a list of expressions, on one supply of fuel. -/
+def exprPolysF (cap : ℕ) : List (ArithExpr F) → ℕ → Option (List (Poly F) × ℕ)
+  | [], f => some ([], f)
+  | e :: es, f =>
+    match exprPolyF cap e f with
+    | none => none
+    | some (p, f1) =>
+      match exprPolysF cap es f1 with
+      | none => none
+      | some (ps, f2) => some (p :: ps, f2)
+
+theorem exprPolysF_eq (cap : ℕ) : ∀ (es : List (ArithExpr F)) (f : ℕ) (ps : List (Poly F))
+    (f' : ℕ), exprPolysF cap es f = some (ps, f') → ps = es.map exprPoly
+  | [], f, ps, f', h => by
+    simp only [exprPolysF, Option.some.injEq, Prod.mk.injEq] at h
+    exact h.1.symm
+  | e :: es, f, ps, f', h => by
+    cases h1 : exprPolyF cap e f with
+    | none => simp [exprPolysF, h1] at h
+    | some pf =>
+      obtain ⟨p, f1⟩ := pf
+      cases h2 : exprPolysF cap es f1 with
+      | none => simp [exprPolysF, h1, h2] at h
+      | some rf =>
+        obtain ⟨r, f2⟩ := rf
+        simp only [exprPolysF, h1, h2, Option.some.injEq, Prod.mk.injEq] at h
+        have e1 := exprPolyF_eq cap e f p f1 h1
+        have e2 := exprPolysF_eq cap es f1 r f2 h2
+        subst e1 e2
+        exact h.1.symm
+
+end Budget
 
 end Ix.Cert.ProgramBridge.Tiling2Check

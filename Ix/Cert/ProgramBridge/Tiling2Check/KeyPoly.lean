@@ -5,10 +5,17 @@ set_option autoImplicit false
 
 /-! # The polynomial of every node of a key graph
 
-`keyPolys W nodes` is one pass over the node vector of a key circuit, in the order of
+`keyPolys cap fuel W nodes` is one pass over the node vector of a key circuit, in the order of
 `CertiFri.Stark.Model.sweep`: node `i` gets the normal form (`PolyHom.lean`) of its value as a
 polynomial in the row, built from the normal forms already computed for its operands. Sharing
 costs nothing: a node is normalized once, however many nodes read it.
+
+The pass works within a budget. Each node costs `nodeCost` size units (`psize`): the sizes of the
+operands for a sum, their product for a product. A node that would cost more than `cap`, or more
+than the fuel left of `fuel`, ends the pass: it and every later node get no polynomial, and no
+further work is done. So the pass does at most `fuel` units of work and builds no intermediate
+polynomial of more than `cap` units, whatever the graph (a product of sums, or a monomial squared
+repeatedly, cannot make it run on).
 
 Both sides of the comparison use one variable space: main column `j` is variable `j`, fixed
 column `j` is variable `W + j`, with `W` the main width (`rowVar`). The key's constants are
@@ -64,9 +71,48 @@ def nodePoly (W : ℕ) (buf : Array (Option (Aiur.Tiling.Poly Fp))) :
     | _, _ => none
   | .neg x => (buf.getD x none).map pneg
 
-/-- **The polynomials of all nodes of a key graph**, first to last. -/
-def keyPolys (W : ℕ) (nodes : Array (Node Goldilocks)) : Array (Option (Aiur.Tiling.Poly Fp)) :=
-  nodes.foldl (fun buf n => buf.push (nodePoly W buf n)) #[]
+/-- The work of computing the polynomial of a node, in size units (`psize`): the sizes of the
+operands for a sum, their product for a product, and one unit for the node itself. -/
+def nodeCost (buf : Array (Option (Aiur.Tiling.Poly Fp))) : Node Goldilocks → ℕ
+  | .add x y =>
+    match buf.getD x none, buf.getD y none with
+    | some p, some q => psize p + psize q + 1
+    | _, _ => 1
+  | .sub x y =>
+    match buf.getD x none, buf.getD y none with
+    | some p, some q => psize p + psize q + 1
+    | _, _ => 1
+  | .mul x y =>
+    match buf.getD x none, buf.getD y none with
+    | some p, some q => psize p * psize q + 1
+    | _, _ => 1
+  | .neg x =>
+    match buf.getD x none with
+    | some p => psize p + 1
+    | none => 1
+  | _ => 1
+
+/-- One step of the pass with fuel. The state is the polynomials so far and the fuel left, `none`
+once it has run out; from then on every node gets no polynomial and no work is done. -/
+def polyStep (cap W : ℕ) (st : Array (Option (Aiur.Tiling.Poly Fp)) × Option ℕ)
+    (n : Node Goldilocks) : Array (Option (Aiur.Tiling.Poly Fp)) × Option ℕ :=
+  match st.2 with
+  | none => (st.1.push none, none)
+  | some f =>
+    match payFuel cap (nodeCost st.1 n) f with
+    | some f' => (st.1.push (nodePoly W st.1 n), some f')
+    | none => (st.1.push none, none)
+
+/-- The pass over a key graph with its final fuel: `none` if the budget ran out. -/
+def keyPolysRun (cap fuel W : ℕ) (nodes : Array (Node Goldilocks)) :
+    Array (Option (Aiur.Tiling.Poly Fp)) × Option ℕ :=
+  nodes.foldl (polyStep cap W) (#[], some fuel)
+
+/-- **The polynomials of all nodes of a key graph**, first to last, within a budget: no operation
+over `cap` size units, at most `fuel` in all. -/
+def keyPolys (cap fuel W : ℕ) (nodes : Array (Node Goldilocks)) :
+    Array (Option (Aiur.Tiling.Poly Fp)) :=
+  (keyPolysRun cap fuel W nodes).1
 
 section Sound
 
@@ -183,48 +229,79 @@ private theorem getD_push {α : Type} (buf : Array α) (x d : α) (i : ℕ) :
   simp only [Array.getD_eq_getD_getElem?, Array.getElem?_push]
   split <;> rfl
 
-/-- The invariant of the two passes run side by side, from any pair of buffers of one size. -/
-private theorem foldl_polys_sound (φ : Fp →+* R) (W : ℕ) (v : RowValues R)
+/-- A step of the pass with fuel pushes the polynomial of the node, or nothing. -/
+theorem polyStep_fst (cap W : ℕ) (st : Array (Option (Aiur.Tiling.Poly Fp)) × Option ℕ)
+    (n : Node Goldilocks) :
+    (polyStep cap W st n).1 = st.1.push (nodePoly W st.1 n) ∨
+      (polyStep cap W st n).1 = st.1.push none := by
+  unfold polyStep
+  split
+  · exact Or.inr rfl
+  · split
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+
+/-- The invariant of the two passes run side by side, from any pair of buffers of one size, for
+any pass on the polynomial side that pushes, for each node, the polynomial `nodePoly` gives or
+nothing. -/
+private theorem foldl_polys_sound {σ : Type} (φ : Fp →+* R) (W : ℕ) (v : RowValues R)
+    (buf : σ → Array (Option (Aiur.Tiling.Poly Fp))) (g : σ → Node Goldilocks → σ)
+    (hg : ∀ s n, buf (g s n) = (buf s).push (nodePoly W (buf s) n) ∨
+      buf (g s n) = (buf s).push none)
     (l : List (Node Goldilocks)) :
-    ∀ (pb : Array (Option (Aiur.Tiling.Poly Fp))) (vb : Array R), pb.size = vb.size →
-      (∀ i p, pb.getD i none = some p → evalH φ (rowVar W v) p = vb.getD i 0) →
-      ∀ i p, (l.foldl (fun buf n => buf.push (nodePoly W buf n)) pb).getD i none = some p →
+    ∀ (s : σ) (vb : Array R), (buf s).size = vb.size →
+      (∀ i p, (buf s).getD i none = some p → evalH φ (rowVar W v) p = vb.getD i 0) →
+      ∀ i p, (buf (l.foldl g s)).getD i none = some p →
         evalH φ (rowVar W v) p =
-          (l.foldl (fun buf n =>
-            buf.push (nodeVal (fun x => φ (Goldilocks.toZMod x)) v buf n)) vb).getD i 0 := by
+          (l.foldl (fun b n =>
+            b.push (nodeVal (fun x => φ (Goldilocks.toZMod x)) v b n)) vb).getD i 0 := by
   induction l with
   | nil =>
-    intro pb vb _ hinv
+    intro s vb _ hinv
     exact hinv
   | cons n l ih =>
-    intro pb vb hsize hinv
+    intro s vb hsize hinv
     rw [List.foldl_cons, List.foldl_cons]
     refine ih _ _ ?_ ?_
-    · rw [Array.size_push, Array.size_push, hsize]
+    · rcases hg s n with h | h
+      · rw [h, Array.size_push, Array.size_push, hsize]
+      · rw [h, Array.size_push, Array.size_push, hsize]
     · intro i p hp
-      rw [getD_push] at hp ⊢
-      by_cases hi : i = pb.size
+      rw [getD_push]
+      by_cases hi : i = (buf s).size
       · subst hi
-        simp only [↓reduceIte] at hp
         simp only [hsize, ↓reduceIte]
-        exact nodePoly_sound φ W v hinv hp
+        rcases hg s n with h | h
+        · rw [h, getD_push] at hp
+          simp only [↓reduceIte] at hp
+          exact nodePoly_sound φ W v hinv hp
+        · rw [h, getD_push] at hp
+          simp only [↓reduceIte] at hp
+          cases hp
       · have hi' : ¬ i = vb.size := fun h => hi (h.trans hsize.symm)
-        simp only [hi, ↓reduceIte] at hp
         simp only [hi', ↓reduceIte]
-        exact hinv i p hp
+        refine hinv i p ?_
+        rcases hg s n with h | h
+        · rw [h, getD_push] at hp
+          simp only [hi, ↓reduceIte] at hp
+          exact hp
+        · rw [h, getD_push] at hp
+          simp only [hi, ↓reduceIte] at hp
+          exact hp
 
 /-- **A polynomial computed for a key node has the node's value**, for every commutative ring
 `R`, every `φ : Fp →+* R` and every row. -/
-theorem keyPolys_sound (φ : Fp →+* R) (W : ℕ) (kc : CertiFri.Stark.Circuit Goldilocks)
-    (v : RowValues R) {z : ℕ} {p : Aiur.Tiling.Poly Fp}
-    (h : (keyPolys W kc.graph.nodes).getD z none = some p) :
+theorem keyPolys_sound (φ : Fp →+* R) (cap fuel W : ℕ)
+    (kc : CertiFri.Stark.Circuit Goldilocks) (v : RowValues R) {z : ℕ}
+    {p : Aiur.Tiling.Poly Fp}
+    (h : (keyPolys cap fuel W kc.graph.nodes).getD z none = some p) :
     evalH φ (rowVar W v) p = keyNodeVal φ kc v z := by
-  unfold keyPolys at h
+  unfold keyPolys keyPolysRun at h
   rw [← Array.foldl_toList] at h
   unfold keyNodeVal sweep
   rw [← Array.foldl_toList]
-  exact foldl_polys_sound φ W v kc.graph.nodes.toList #[] #[] rfl
-    (fun i p hp => by simp at hp) z p h
+  exact foldl_polys_sound φ W v Prod.fst (polyStep cap W) (polyStep_fst cap W)
+    kc.graph.nodes.toList (#[], some fuel) #[] rfl (fun i p hp => by simp at hp) z p h
 
 end Sound
 
