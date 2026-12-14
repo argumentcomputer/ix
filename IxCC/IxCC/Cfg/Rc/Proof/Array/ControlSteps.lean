@@ -231,7 +231,7 @@ private theorem arrShape_entry {F : Fir.Program} {H : Own.Heap} {addresses : Add
 /-- Specialization of `Own.Plain.jump_body_refs_with_uniq` that also exposes which variables are
 live in the join body (`y ∈ ef.params`, `Γb.isImm y`, or `y ∈ lexd ∧ Γ.avail y`) and lexical
 agreement `eo.env.get? c = ρo.get? c` on `lexd`. -/
-private theorem arr_bindAll_get_entryUniqueParams {y : Fir.Var} :
+theorem arr_bindAll_get_entryUniqueParams {y : Fir.Var} :
     ∀ (ρ : Own.Env) (ps : List Fir.Var) (us : List Bool) (vs : List Own.RVal),
       ps.Nodup → vs.length = ps.length → y ∈ Ctx.entryUniqueParams ps us →
       ∃ v, (Own.bindAll ρ ps vs).get? y = some v ∧ v ∈ Own.Plain.selectUniqueVals [] us vs
@@ -255,7 +255,8 @@ private theorem arr_bindAll_get_entryUniqueParams {y : Fir.Var} :
         arr_bindAll_get_entryUniqueParams (ρ.insert p u) ps us vs hnd' (by simpa using hlen) hm'
       exact ⟨v, hv, List.mem_cons_of_mem u hmem⟩
 
-private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.Heap} {external : Nat → Nat}
+theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {nc : Bool} {H : Own.Heap nc}
+    {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List Own.RVal}
     {lex : Own.Plain.Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List Own.Plain.JEntry}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
@@ -285,7 +286,7 @@ private theorem arr_jump_body_refs {functions : Own.Plain.Signatures} {H : Own.H
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf []
             jUniqs strictCtor0 duns retDun jDuns ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 false
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc
             duns retDun jDuns = .ok () ∧
           Own.Plain.eraseCode eo.body = ef.body ∧
           Own.Plain.scopeOk functions (lexd ++ ef.params) (Own.Plain.stackArities (ef.after restf)) ef.body = true ∧
