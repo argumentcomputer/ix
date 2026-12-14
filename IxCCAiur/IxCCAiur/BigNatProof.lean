@@ -755,31 +755,31 @@ Scope: only the fast path (`plan.isEmpty = true`) is covered. The slow path (a n
 plan, i.e. `KernelPrim::Limbs` slots in `tFunBigE`/`tCodeBigE`/`tRhsBigE`) has no whole-program
 backward theorem yet; the per-construct lemmas above cover its building blocks only. -/
 
-variable {fieldLower : Bool}
+variable {fieldLower : Bool} {profileRows : Std.HashMap String Nat}
 
 /-- On the fast path (empty inferred `BigNatPlan`), `lowerProgramWithBigNat` is exactly
-`TypedLower.lowerProgram` paired with `BigNatPlan.empty`. -/
+`TypedLower.lowerProgram` paired with `BigNatPlan.empty` (under any PGO `profileRows`). -/
 theorem lowerProgramWithBigNat_of_inferredEmpty {P : IxCC.Fir.Program}
     {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     (hEmpty : (inferBigNatPlanFast P cert sched
       (buildFastRepEnv P cert (TypedRep.scanFeatures P)) fieldLower).isEmpty = true) :
-    lowerProgramWithBigNat P cert sched fieldLower =
-      (TypedLower.lowerProgram P cert sched).map (fun lp => (lp, BigNatPlan.empty)) := by
+    lowerProgramWithBigNat P cert sched fieldLower profileRows =
+      (TypedLower.lowerProgram P cert sched profileRows).map (fun lp => (lp, BigNatPlan.empty)) := by
   unfold lowerProgramWithBigNat
   simp only [hEmpty, ↓reduceIte]
-  cases TypedLower.lowerProgram P cert sched <;> rfl
+  cases TypedLower.lowerProgram P cert sched profileRows <;> rfl
 
 /-- Any successful `lowerProgramWithBigNat` run whose *inferred* plan is empty yields
 `TypedLower.lowerProgram P cert sched = .ok lp`. -/
 theorem lowerProgramWithBigNat_lowered_of_inferredEmpty {P : IxCC.Fir.Program}
     {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
-    (hBig : lowerProgramWithBigNat P cert sched fieldLower = .ok (lp, plan))
+    (hBig : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     (hEmpty : (inferBigNatPlanFast P cert sched
       (buildFastRepEnv P cert (TypedRep.scanFeatures P)) fieldLower).isEmpty = true) :
-    TypedLower.lowerProgram P cert sched = .ok lp := by
+    TypedLower.lowerProgram P cert sched profileRows = .ok lp := by
   rw [lowerProgramWithBigNat_of_inferredEmpty hEmpty] at hBig
-  cases hL : TypedLower.lowerProgram P cert sched with
+  cases hL : TypedLower.lowerProgram P cert sched profileRows with
   | error e => rw [hL] at hBig; cases hBig
   | ok lp' =>
     rw [hL] at hBig
@@ -795,7 +795,7 @@ theorem lowerProgramWithBigNat_entry_backward_of_inferredEmpty
     (fc : TypedGadgets.FieldCompatible64 F)
     {P : IxCC.Fir.Program} {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
-    (hBig : lowerProgramWithBigNat P cert sched fieldLower = .ok (lp, plan))
+    (hBig : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     (hEmpty : (inferBigNatPlanFast P cert sched
       (buildFastRepEnv P cert (TypedRep.scanFeatures P)) fieldLower).isEmpty = true)
     (hnc : TypedBackward.natCoreProgram P cert = true)
@@ -819,7 +819,7 @@ theorem lowerProgramWithBigNat_entry_backward_of_inferredEmpty
 theorem lowerProgramWithBigNat_plan_of_inferredNonempty {P : IxCC.Fir.Program}
     {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
-    (hBig : lowerProgramWithBigNat P cert sched fieldLower = .ok (lp, plan))
+    (hBig : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     (hne : (inferBigNatPlanFast P cert sched
       (buildFastRepEnv P cert (TypedRep.scanFeatures P)) fieldLower).isEmpty = false) :
     plan = inferBigNatPlanFast P cert sched (buildFastRepEnv P cert (TypedRep.scanFeatures P)) fieldLower := by
@@ -835,9 +835,9 @@ theorem lowerProgramWithBigNat_plan_of_inferredNonempty {P : IxCC.Fir.Program}
 theorem lowerProgramWithBigNat_lowered_of_planEmpty {P : IxCC.Fir.Program}
     {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
-    (hBig : lowerProgramWithBigNat P cert sched fieldLower = .ok (lp, plan))
+    (hBig : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     (hPlan : plan.isEmpty = true) :
-    TypedLower.lowerProgram P cert sched = .ok lp := by
+    TypedLower.lowerProgram P cert sched profileRows = .ok lp := by
   cases hE : (inferBigNatPlanFast P cert sched
       (buildFastRepEnv P cert (TypedRep.scanFeatures P)) fieldLower).isEmpty with
   | true => exact lowerProgramWithBigNat_lowered_of_inferredEmpty hBig hE
@@ -852,7 +852,7 @@ theorem lowerProgramWithBigNat_entry_backward_of_planEmpty
     (fc : TypedGadgets.FieldCompatible64 F)
     {P : IxCC.Fir.Program} {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {plan : BigNatPlan}
-    (hBig : lowerProgramWithBigNat P cert sched fieldLower = .ok (lp, plan))
+    (hBig : lowerProgramWithBigNat P cert sched fieldLower profileRows = .ok (lp, plan))
     (hPlan : plan.isEmpty = true)
     (hnc : TypedBackward.natCoreProgram P cert = true)
     (s : Aiur.Generic.Source F) (hchk : TypedWorld.checkTypedWorld s lp = true)

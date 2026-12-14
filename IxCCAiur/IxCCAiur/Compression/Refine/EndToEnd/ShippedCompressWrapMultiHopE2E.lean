@@ -55,6 +55,10 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.ShippedCompressWrapMultiHopE2E
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
 open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
@@ -1508,7 +1512,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    constFold partialEvalTargeted true true = .ok l)
+    constFold partialEvalTargeted true true false profileRows = .ok l)
   (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -1812,7 +1816,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    constFold partialEvalTargeted true true = .ok l)
+    constFold partialEvalTargeted true true false profileRows = .ok l)
   (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}

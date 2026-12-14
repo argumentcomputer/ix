@@ -39,6 +39,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.Translate
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 /-! ## Section 1: Constructor CId Table & Canonical `IxCC.Src.Value` Encoders -/
 
 /-- Source constructor CIds for the 7 data constructors forming `IxCCAiur.IxVM.VerifyParams`. -/
@@ -1791,7 +1795,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
+    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched true profileRows =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -1926,7 +1930,7 @@ theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -2021,7 +2025,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2121,7 +2125,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_parametric (V : Type w) [I
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2217,7 +2221,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
+    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched true profileRows =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -2347,7 +2351,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2479,7 +2483,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2614,7 +2618,7 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2751,7 +2755,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2966,7 +2970,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)

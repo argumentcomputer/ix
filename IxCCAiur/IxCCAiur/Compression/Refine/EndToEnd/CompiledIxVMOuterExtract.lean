@@ -70,6 +70,10 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMOuterExtract
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
 open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
@@ -2163,7 +2167,7 @@ theorem outerCompact_transparent_extract_innerFails_core
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2252,7 +2256,7 @@ theorem outerCompact_zk_extract_innerFails_core
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2336,7 +2340,7 @@ theorem compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_vset_no_False_e2e
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2416,7 +2420,7 @@ theorem compiled_ixvm_outer_compact_extract_handwritten_aggr_vset_no_False_e2e
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2493,7 +2497,7 @@ theorem compiled_ixvm_outer_zk_extract_fixed_ixvm_aggr_vset_no_False_e2e
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2575,7 +2579,7 @@ theorem compiled_ixvm_outer_zk_extract_handwritten_aggr_vset_no_False_e2e
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2663,7 +2667,7 @@ theorem outerCompact_transparent_extract_innerFails_core_withCap_fused_stream_fr
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2752,7 +2756,7 @@ theorem outerCompact_zk_extract_innerFails_core_withCap_fused_stream_fromExport_
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2844,7 +2848,7 @@ theorem outerCompact_zk_pinnedVk_extract_innerFails_core_withCap_fused_stream_fr
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -2921,7 +2925,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     true false false compression fuelErase fuelEraseMin deadFieldErase
-    constFold partialEvalTargeted true true true = .ok l)
+    constFold partialEvalTargeted true true true profileRows = .ok l)
   (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
     none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -4036,7 +4040,7 @@ theorem shipped_multihop_extract_innerFails_core
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -4178,7 +4182,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     false false false compression fuelErase fuelEraseMin deadFieldErase
-    constFold partialEvalTargeted true true = .ok l)
+    constFold partialEvalTargeted true true false profileRows = .ok l)
   (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
     none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -4465,7 +4469,7 @@ theorem shipped_multihop_extract_innerFails_core_withCap_fused_stream_fromExport
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -4542,7 +4546,7 @@ variable (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
   {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
   (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
     true false false compression fuelErase fuelEraseMin deadFieldErase
-    constFold partialEvalTargeted true true true = .ok l)
+    constFold partialEvalTargeted true true true profileRows = .ok l)
   (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
     none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
   {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}

@@ -975,7 +975,8 @@ theorem isUnboundFnName_slowFunName_of_not_mem {boundFids : List FunId} {f : Fun
 variable {F : Type} [Field F] [DecidableEq F]
 
 /-- Tier- and BigNat-aware world hypothesis for a program lowered by
-`BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lp, plan)`:
+`BigNatLower.lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan)` for some PGO
+`profileRows` (untrusted advice: the profile only prunes `ptrEq` fast-path wrappers):
 * `byteCheck` whenever `lp.tier ≠ .none`;
 * `u64` and `u32Lib` whenever `lp.tier = .u64`;
 * `kprim : KernelPrimContracts world` whenever `plan.isEmpty = false`;
@@ -984,7 +985,8 @@ variable {F : Type} [Field F] [DecidableEq F]
 structure BigLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
     (boundFids : List FunId := []) : Prop where
-  lowered : lowerProgramWithBigNat P cert sched = .ok (lp, plan)
+  lowered : ∃ profileRows : Std.HashMap String Nat,
+    lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan)
   byteCheck : lp.tier ≠ .none → ByteCheckSpec world (lp.tier == .u32 || lp.tier == .u64)
   u64 : lp.tier = .u64 → U64Contracts world
   u32Lib : lp.tier = .u64 → U32LibraryContracts world
@@ -996,8 +998,8 @@ structure BigLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSched
 `KernelPrimSpec.checkKernelPrimWorld`. -/
 theorem bigLoweredWorld_of_check (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    {lp : LoweredProgram} {plan : BigNatPlan} {profileRows : Std.HashMap String Nat}
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (s : Generic.Source F)
     (hTyped : checkTypedWorld s lp = true)
     (hKp : plan.isEmpty = false → checkKernelPrimWorld s = true) :
@@ -1006,7 +1008,7 @@ theorem bigLoweredWorld_of_check (fc : FieldCompatible64 F)
   simp only [Bool.and_eq_true] at hTyped
   obtain ⟨htables, hfuncs⟩ := hTyped
   have hall : ∀ g ∈ lp.program.functions, World.checkFunction s g = true := List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)
@@ -1047,7 +1049,8 @@ theorem bigLoweredWorld_of_linkedCheck (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan}
     {aliasSpec? : Option CompressionIntrinsics.AliasSpec}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    {profileRows : Std.HashMap String Nat}
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (s : Generic.Source F)
     (hTyped : checkTypedWorld s lp = true)
     (hLink : checkKernelPrimLinkedWorld s lp aliasSpec? = true)
@@ -1062,18 +1065,20 @@ theorem BigLoweredWorld.toTypedLoweredWorld {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
     (lw : BigLoweredWorld P cert sched lp plan world) (hEmpty : plan.isEmpty = true) :
     TypedLoweredWorld P cert sched lp world :=
-  ⟨BigNatProof.lowerProgramWithBigNat_lowered_of_planEmpty lw.lowered hEmpty,
+  ⟨lw.lowered.elim fun _ hlowE =>
+     ⟨_, BigNatProof.lowerProgramWithBigNat_lowered_of_planEmpty hlowE hEmpty⟩,
    lw.byteCheck, lw.u64, lw.u32Lib, fun g hg => lw.hasFn g hg (isUnboundFnName_nil g.name)⟩
 
 end BigLoweredWorldDef
 
 /-! ### Unpacking `BigNatLower.lowerProgramWithBigNat` on a Non-Empty Plan -/
 
-/-- Exact structural unpacking of `lowerProgramWithBigNat P cert sched = .ok (lp, plan)`
-when `plan.isEmpty = false`. -/
+/-- Exact structural unpacking of `lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan)`
+when `plan.isEmpty = false` (for any PGO `profileRows`; the wrapper list is the one pruned by
+that profile). -/
 theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan}
-    (h : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    {lp : LoweredProgram} {plan : BigNatPlan} {profileRows : Std.HashMap String Nat}
+    (h : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (hne : plan.isEmpty = false) :
     let feat := scanFeatures P
     let fast := buildFastRepEnv P cert feat
@@ -1082,7 +1087,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
     let ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
     let repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
     let repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
-    let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+    let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
     plan = bigPlan ∧
     bigPlan.isEmpty = false ∧
     (P.ctors.map (·.key)).Nodup ∧
@@ -1123,7 +1128,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
           (r = .bigNat → s'.needBigNat = true)) →
         (do
           if bigPlan.isEmpty then
-            return (← TypedLower.lowerProgram P cert sched, .empty)
+            return (← TypedLower.lowerProgram P cert sched profileRows, .empty)
           unless allDistinct (P.ctors.map (·.key)) do
             throw "duplicate constructor key in constructor table"
           unless allDistinct (objCtorNames P) do
@@ -1134,7 +1139,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
             match fast.repOf s with | .data d => some d | _ => none
           let repEnumId (s : Shape) : Option Src.CId :=
             match fast.repOf s with | .enum ind => some ind | _ => none
-          let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+          let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
           let ((fns, entriesWithReps), st) ← (do
             for entry in cx.base.cert.datas.zipIdx do
               let D : IxCC.Shape.DataDecl CtorKey := entry.1
@@ -1178,7 +1183,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
         let ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
         let repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
         let repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
-        let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+        let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
         plan = bigPlan ∧
         bigPlan.isEmpty = false ∧
         (P.ctors.map (·.key)).Nodup ∧
@@ -1213,7 +1218,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
     cases hemp : bigPlan.isEmpty with
     | true =>
       simp only [hemp, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hrun
-      cases htl : TypedLower.lowerProgram P cert sched with
+      cases htl : TypedLower.lowerProgram P cert sched profileRows with
       | error e => simp [htl] at hrun
       | ok lp0 =>
         simp only [htl, Except.ok.injEq, Prod.mk.injEq] at hrun
@@ -1230,7 +1235,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
           set ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
           set repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
           set repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
-          set ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+          set ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
           have hForS : ∀ {α : Type} (xs : List α) (hit : α → Prop) (body : α → BLowerM (ForInStep PUnit)),
               (∀ a s, ∃ s', body a s = .ok (ForInStep.yield PUnit.unit, s') ∧
                 s'.base.lifted = s.base.lifted ∧
@@ -1374,6 +1379,9 @@ structure BigProgramState (P : Program) (cert : ShapeCert) (sched : CircuitSched
   stFinal : BState
   fnGroups : List (List Lower.Fn)
   entries : List (Lower.Fn × Rep)
+  /-- The PGO profile the program was lowered under (untrusted advice: it only prunes `ptrEq`
+  fast-path wrappers, see `PtrEqReflect.buildPtrEqWraps_mem_of_profileRows`). -/
+  profileRows : Std.HashMap String Nat := {}
   planEq : plan = inferBigNatPlanFast P cert sched (bigFast P cert)
   planNe : plan.isEmpty = false
   keysNd : (P.ctors.map (·.key)).Nodup
@@ -1391,7 +1399,7 @@ structure BigProgramState (P : Program) (cert : ShapeCert) (sched : CircuitSched
     let ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
     let repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
     let repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
-    let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+    let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
     P.funList.mapM (m := BLowerM)
       (fun (f, fd) => tFunBigE cx f fd (ptrEqWraps.find? (·.fid == f))) stDatas = .ok (fnGroups, stFuns)
   hEntries :
@@ -1425,12 +1433,14 @@ structure BigProgramState (P : Program) (cert : ShapeCert) (sched : CircuitSched
 
 theorem bigProgramState_of_lowered {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (h : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (h : ∃ profileRows : Std.HashMap String Nat,
+      lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (hne : plan.isEmpty = false) : Nonempty (BigProgramState P cert sched lp plan) := by
+  obtain ⟨profileRows, h⟩ := h
   obtain ⟨hplan, hne', hkeys, hnd, stDatas, stFuns, stFinal, fnGroups, entries,
     hlf, hdm, hfg, hen, hdem, hcert, hexp, htier, hfuncs⟩ := bigLowerProgram_inv h hne
   subst hplan
-  exact ⟨⟨stDatas, stFuns, stFinal, fnGroups, entries, rfl, hne', hkeys, hnd, hlf,
+  exact ⟨⟨stDatas, stFuns, stFinal, fnGroups, entries, profileRows, rfl, hne', hkeys, hnd, hlf,
     hdm, hfg, hen, hdem, hcert, hexp, htier, hfuncs⟩⟩
 
 /-! ### Tier Consequences and Helper Membership on `BigProgramState` -/
@@ -6750,7 +6760,7 @@ theorem BigProgramState.hasFun {F : Type} [Field F] [DecidableEq F]
   set ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
   set repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
   set repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
-  set ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+  set ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands ps.profileRows
   set paramReps := (fd.params.map (·.1)).map fun p => cx.varRep f p
   set retR := cx.retRep f
   set pns := (List.range fd.params.length).map (fun k => localName (st1.base.nextLocal + k))
@@ -6775,7 +6785,9 @@ theorem BigProgramState.hasFun {F : Type} [Field F] [DecidableEq F]
       have hUnb := isUnboundFnName_funName_of_not_mem hfNotBound
       simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn hUnb
     · right
-      have hwMem : w ∈ ptrEqWraps := List.mem_of_find?_eq_some hfind
+      have hwMem : w ∈ PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId
+          ptrEqCands :=
+        PtrEqReflect.buildPtrEqWraps_mem_of_profileRows (List.mem_of_find?_eq_some hfind)
       have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
       have hInW := hInProg _ (by rw [hfnsEq]; exact hWrap)
       have hInS := hInProg _ (by rw [hfnsEq]; exact hSlow)

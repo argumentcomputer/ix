@@ -48,6 +48,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.GroundedClaim
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library Aiur.Optimized
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open IxCC.Lam.Erase.Proof (CheckedProgram)
@@ -1677,7 +1681,7 @@ variable (hacc : Src.KernelFront.accept fr.input.env limits = .ok fr.input.kerne
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
   (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
   (hlow : ∀ lpRaw, l.loweredRaw? = some lpRaw →
-    lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
   (hbc : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true)
   (hexpOk : exportParamsOk l.firWork l.lowered.cert = true)
   (hplan : ∀ g0, fr.levels.fir.exports[0]? = some g0 → l.fuelErase.plan.get? g0 = none)

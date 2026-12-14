@@ -388,8 +388,8 @@ variable {F : Type} [Field F] [DecidableEq F]
 /-- If `(scanFeatures P).usesW32 || usesW64 || usesBitwiseNat = true`, then `lp.tier` is
 `.u32` or `.u64`. -/
 theorem tier_u32_or_u64_of_features {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {lp : LoweredProgram} {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (hfeat : ((scanFeatures P).usesW32 || (scanFeatures P).usesW64 || (scanFeatures P).usesBitwiseNat) = true) :
     lp.tier = .u32 ∨ lp.tier = .u64 := by
   obtain ⟨_, _, _, _, stFinal, _, _, _, _, _, _, _, _, htier, _⟩ := typedLowerProgram_inv hlow
@@ -410,10 +410,12 @@ theorem tier_u32_or_u64_of_features {P : Program} {cert : ShapeCert} {sched : Ci
 /-- If `w32TierOk P cert = true` and `programUsesW32Any P cert = true`, then `lp.tier = .u32 ∨ lp.tier = .u64`. -/
 theorem tier_u32_or_u64_of_w32TierOk {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    (hlow : ∃ profileRows : Std.HashMap String Nat,
+      TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (htok : w32TierOk P cert = true)
     (huses : programUsesW32Any P cert = true) :
     lp.tier = .u32 ∨ lp.tier = .u64 := by
+  obtain ⟨_, hlow⟩ := hlow
   unfold w32TierOk at htok
   simp only [huses, Bool.not_true, Bool.false_or] at htok
   apply tier_u32_or_u64_of_features hlow
@@ -426,8 +428,8 @@ theorem tier_u32_or_u64_of_w32TierOk {P : Program} {cert : ShapeCert} {sched : C
 /-- If ANY valid data declaration in `cert.datas` has a `.w64` field, `TypedLower.lowerProgram`
 marks `needU64Bitwise = true` during its initial `markRep` sweep, forcing `lp.tier = .u64`. -/
 theorem needU64Bitwise_of_validData_w64 {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {lp : LoweredProgram} {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     {d : Nat} {D : DataDecl CtorKey} {k : CtorKey} {fl : List Shape} {sh : Shape}
     (hD : cert.data? d = some D) (hv : validData P cert d = true)
     (hc : (k, fl) ∈ D.ctors) (hsh : sh ∈ fl)
@@ -443,7 +445,7 @@ theorem needU64Bitwise_of_validData_w64 {P : Program} {cert : ShapeCert} {sched 
           unless allDistinct (objCtorNames P) do
             throw "duplicate constructor name in constructor table"
           let feat := scanFeatures P
-          let ptrEqPlan := discoverPtrEqPlan P cert feat sched
+          let ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
           let cx : TCx := { P, cert, feat, sched }
           let ((fns, entriesWithReps), st) ← (do
             for entry in cx.cert.datas.zipIdx do
@@ -615,7 +617,7 @@ theorem needU64Bitwise_of_validData_w64 {P : Program} {cert : ShapeCert} {sched 
           exact congrFun (congrArg (forIn cert.datas.zipIdx PUnit.unit) hfeq) {}
         rw [hDatasRun'] at hrun
         cases hfg : P.funList.mapM (m := TLowerM)
-            (fun (f, fd) => tFunE cx f fd ((discoverPtrEqPlan P cert feat sched).wraps.find? (·.fid == f))) stDatas with
+            (fun (f, fd) => tFunE cx f fd ((discoverPtrEqPlan P cert feat sched profileRows).wraps.find? (·.fid == f))) stDatas with
         | error _ => simp [cx, hfg] at hrun
         | ok fg =>
           rcases fg with ⟨fnGroups, stFuns⟩
@@ -646,13 +648,16 @@ theorem needU64Bitwise_of_validData_w64 {P : Program} {cert : ShapeCert} {sched 
 
 theorem tier_eq_u64_of_validData_w64 {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    (hlow : ∃ profileRows : Std.HashMap String Nat,
+      TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     {d : Nat} {D : DataDecl CtorKey} {k : CtorKey} {fl : List Shape} {sh : Shape}
     (hD : cert.data? d = some D) (hv : validData P cert d = true)
     (hc : (k, fl) ∈ D.ctors) (hsh : sh ∈ fl)
     (hw64 : repOf P cert (scanFeatures P) sh = .w64) :
     lp.tier = .u64 :=
-  tier_eq_u64_of_needU64Bitwise hlow (needU64Bitwise_of_validData_w64 hlow hD hv hc hsh hw64)
+  hlow.elim fun _ hlowE =>
+    tier_eq_u64_of_needU64Bitwise ⟨_, hlowE⟩
+      (needU64Bitwise_of_validData_w64 hlowE hD hv hc hsh hw64)
 
 /-- General function extraction from `TypedLoweredWorld` WITHOUT `coreProgram` or `isCleanNoU32`
 (works for ALL lowered programs including `.w8`/`.w16`/`.w32`/`.w64`!). -/
@@ -690,8 +695,9 @@ theorem TypedLoweredWorld.hasFun_any
       (∀ g ∈ stOut.lifted,
         WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
           (qualifyExprF F (Peephole.rewriteExpr g.body))) := by
+  obtain ⟨profileRows, hlowE⟩ := lw.lowered
   obtain ⟨_, _, stDatas, stFuns, stFinal, fnGroups, entries, _, hfg, hen, hdem, _, _, _, hfuncs⟩ :=
-    typedLowerProgram_inv lw.lowered
+    typedLowerProgram_inv hlowE
   have hmemFL := funList_mem_of_fun? hfun hsz
   obtain ⟨hleFuns, _, hallFuns⟩ := mem_mapM_stateT
     (fun (p : FunId × Fun) _ _ _ _ hf => (tFunE_spec hf).1) hfg
@@ -703,7 +709,7 @@ theorem TypedLoweredWorld.hasFun_any
     rw [hdem]
     exact (hdOut2.trans hle2Funs.demand).trans hleEnt.demand
   set feat := scanFeatures P
-  set ptrEqPlan := discoverPtrEqPlan P cert feat sched
+  set ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
   set cx : TCx := { P, cert, feat, sched }
   set fsh := cx.funShapes f
   set paramReps := (fd.params.map Prod.fst).map fun p => cx.rep (fsh.var p)
@@ -729,7 +735,8 @@ theorem TypedLoweredWorld.hasFun_any
       have hIn := hInProg _ (by rw [hfnsEq]; exact hMain)
       simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn
     · right
-      have hwMem : w ∈ ptrEqPlan.wraps := List.mem_of_find?_eq_some hfind
+      have hwMem : w ∈ (discoverPtrEqPlan P cert feat sched).wraps :=
+        discoverPtrEqPlan_wraps_mem_of_profileRows (List.mem_of_find?_eq_some hfind)
       have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
       have hInW := hInProg _ (by rw [hfnsEq]; exact hWrap)
       have hInS := hInProg _ (by rw [hfnsEq]; exact hSlow)

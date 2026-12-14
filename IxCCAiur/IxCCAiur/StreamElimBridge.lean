@@ -45,6 +45,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.StreamElimBridge
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program FunId Fun CtorInfo)
 open IxCC.Fir.Shape (ShapeCert)
@@ -12420,7 +12424,7 @@ theorem bigLoweredWorld_virtualOrigWorld (fc : FieldCompatible64 F)
     {skip : List String}
     {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSchedule}
     {lpOrig : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
-    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lpOrig, plan))
+    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched true profileRows = .ok (lpOrig, plan))
     {s : Generic.Source F} {fnsRun : List Fn}
     {d : DataByteListDesc} {f13Spec? : Option F13StageASpec} {subNames : List String}
     (htier : InlineFuseDriverBridge.checkTypedTier s lpOrig.tier = true)
@@ -12441,7 +12445,7 @@ theorem bigLoweredWorld_virtualOrigWorld (fc : FieldCompatible64 F)
         lpOrig d (boundFids.map funName) f13Spec?) nm args h r h' →
       EvalFn s.world nm args h r h' :=
     fun _ _ _ _ _ hnp ev => evalFn_virtualOrigWorld_nonProg_to_source hlib hSubClosed hnp ev
-  refine ⟨hlow, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro hne
     apply InlineFuseDriverBridge.byteCheckSpec_transfer htr
     cases ht : lpOrig.tier with

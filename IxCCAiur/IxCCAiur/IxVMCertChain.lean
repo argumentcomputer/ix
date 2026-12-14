@@ -89,6 +89,10 @@ universe w u
 
 namespace IxCC.AiurBackend.IxVMCertChain
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program Fun FunId CtorInfo evalCall)
 open IxCC.Key (CtorKey)
@@ -1098,7 +1102,7 @@ theorem paramsEntry_inlineFuse_big_bound_firChain (fc : FieldCompatible64 F)
     {bindings : List (FunId × String)}
     {sPruned : Generic.Source F} {roots : List String}
     {u32D depth bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1186,7 +1190,7 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
     {bindings : List (FunId × String)}
     {sPruned : Generic.Source F} {roots : List String}
     {u32D depth bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1270,7 +1274,7 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
 theorem bigLoweredWorld_virtualOrigWorld_of_check (fc : FieldCompatible64 F)
     {skip : List String} {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lpOrig : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
-    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lpOrig, plan))
+    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched true profileRows = .ok (lpOrig, plan))
     {s : Generic.Source F} {fnsRun : List Fn}
     {d : DataByteListDesc} {closed extSet subNames : List String}
     {retCert : List (String × StreamElimBridge.RetSafety)}
@@ -1310,7 +1314,7 @@ theorem paramsEntryStream_inlineFuse_except_big_bound_firChain (fc : FieldCompat
     {f13Spec? : Option StreamElimBridge.F13StageASpec}
     {stageBSpecs : List StreamElimStageB.StageBSpec}
     {u32D depth bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hKp : bigPlan.isEmpty = false → KernelPrimSpec.checkKernelPrimWorld sPruned = true)
@@ -2232,7 +2236,7 @@ theorem ixvmC_sound_inlineFuse (V : Type w) [Ix.Kernel.SetTheory V]
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2342,7 +2346,7 @@ theorem ixvmC_sound_inlineFuse_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2434,7 +2438,7 @@ theorem ixvmC_sound_inlineFuse_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2525,7 +2529,7 @@ theorem ixvmC_sound_inlineFuse_except (V : Type w) [Ix.Kernel.SetTheory V]
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2634,7 +2638,7 @@ theorem ixvmC_sound_inlineFuse_except_of_rowCap (V : Type w) [Ix.Kernel.SetTheor
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2728,7 +2732,7 @@ theorem ixvmC_sound_inlineFuse_except_of_minFuel55 (V : Type w) [Ix.Kernel.SetTh
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2824,7 +2828,7 @@ theorem ixvmC_sound_inlineFuse_except_alias (V : Type w) [Ix.Kernel.SetTheory V]
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -2943,7 +2947,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_stream (V : Type w) [Ix.Kernel.SetTh
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hKp : bigPlan.isEmpty = false →
@@ -3067,7 +3071,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_of_rowCap (V : Type w) [Ix.Kernel.Se
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,

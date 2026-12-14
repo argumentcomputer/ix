@@ -76,6 +76,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.IxVMCert
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open IxCC.Key (CtorKey)
 open IxCC.Fir (Program FunId Fun)
@@ -968,7 +972,7 @@ private theorem h10_ixvmC_sound_core_parametric_below (V : Type w) [Ix.Kernel.Se
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1089,7 +1093,7 @@ theorem h10_ixvmC_sound_of_driverCertified_parametric_below (V : Type w) [Ix.Ker
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1188,7 +1192,7 @@ theorem h10_ixvmC_sound_of_compileAndExport_parametric_below (V : Type w) [Ix.Ke
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1262,7 +1266,7 @@ theorem h10_ixvmC_sound_of_exportCore_parametric_below (V : Type w) [Ix.Kernel.S
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1376,7 +1380,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametri
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1501,7 +1505,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_exportCore_parametric_bel
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
