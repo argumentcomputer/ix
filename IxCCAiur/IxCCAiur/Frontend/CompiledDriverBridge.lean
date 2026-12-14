@@ -336,6 +336,30 @@ theorem CertifiedCutoverAddrHyps.rootAddress
   subst hEq
   exact ⟨srcRoot, hRoot, hLook, hConst⟩
 
+/-- **Why the frontend needs its own statement.** For every root name other than
+`IxCCAiur.IxVM.verify`, the bundle `CertifiedCutoverHyps` proved by
+`certifiedCutoverChecks_implies_hyps` has no inhabitant: its root check is stated at the default
+expected address `none`, where it is `false` (`checkFrontPureVerifyRootName_nonDefault_none_false`).
+A theorem that takes `CertifiedCutoverHyps` at a frontend root name is therefore vacuous. -/
+theorem certifiedCutoverHyps_false_of_nonDefaultRoot
+    {l : Driver.TypedLinked} {fuelEraseMin : Nat} {inlineFuseEnabled : Bool} {rootIdx : Nat}
+    {fr : Driver.Front} {expectedRootName : String}
+    (hne : expectedRootName ≠ expectedCertifiedRootName) :
+    ¬ CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx (some fr) expectedRootName := by
+  intro h
+  obtain ⟨desc, hDesc⟩ := h.paramsActive
+  have hNm := (h.frontHyps fr rfl desc hDesc).2.1
+  rw [checkFrontPureVerifyRootName_nonDefault_none_false hne] at hNm
+  cases hNm
+
+/-- The four frontend root names are not the default certified root name. -/
+theorem frontendRootNames_ne_default :
+    "IxCCAiur.Frontend.verifyParsePure" ≠ expectedCertifiedRootName ∧
+    "IxCCAiur.Frontend.verifyElabPure" ≠ expectedCertifiedRootName ∧
+    "IxCCAiur.Frontend.verifyElabStxPure" ≠ expectedCertifiedRootName ∧
+    "IxCCAiur.Frontend.verifyElabIxonLitePure" ≠ expectedCertifiedRootName := by
+  decide
+
 end IxCC.AiurBackend.CertifiedBuild
 
 /-! ## Section 2: Source-to-Lean Agreement for a Generic Frontend Verifier -/
@@ -932,6 +956,14 @@ end DriverHeadline
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.CertifiedCutoverAddrHyps.rootAddress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.CertifiedBuild.CertifiedCutoverAddrHyps.rootAddress
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverHyps_false_of_nonDefaultRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCC.AiurBackend.CertifiedBuild.certifiedCutoverHyps_false_of_nonDefaultRoot
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.frontendRootNames_ne_default' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCC.AiurBackend.CertifiedBuild.frontendRootNames_ne_default
 
 /-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.frontFrontendAgreement_of_pureVerifyRun' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
