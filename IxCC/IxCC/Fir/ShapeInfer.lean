@@ -80,11 +80,13 @@ structure Config where
 (materialized to `.any` if unresolved at `certOf`). -/
 def emptyElem : Shape := .inter .any .any
 
-/-- Least fixed word-width bound at or above `n`, if `n ≤ 2^64`. -/
+/-- Least widening bound at or above `n`, if `n ≤ 2^64`: a word width, or `2^63`, the bound below
+which a natural is an immediate in the big-`Nat` mode (from `2^63` on it is a cell there). -/
 def wordCap? (n : Nat) : Option Nat :=
   if n ≤ 2 ^ 8 then some (2 ^ 8)
   else if n ≤ 2 ^ 16 then some (2 ^ 16)
   else if n ≤ 2 ^ 32 then some (2 ^ 32)
+  else if n ≤ 2 ^ 63 then some (2 ^ 63)
   else if n ≤ 2 ^ 64 then some (2 ^ 64)
   else none
 
