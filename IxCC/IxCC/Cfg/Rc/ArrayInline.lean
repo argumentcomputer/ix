@@ -1015,7 +1015,8 @@ with the checker in that mode, the array consumption resolves the limb operation
 (`ArrayNative.arrStaticOpId`), the `Nat` library reached from the slow entries `slow` must pass
 `NatCells.libraryRefusal`, and the functions lower through `NatCells.lowerFunctions` (leaf cells,
 tag tests, slow edges) instead of `Rt.LowerRaw.functions`. The consumption and that lowering
-share one layout, `NatCells.cellsLayout` over the word-defined registers
+share one layout, `NatCells.cellsLayout` over `verifiedArrLayoutCells` (whose arrays built from
+lists of naturals that may be cells are boxed) and the word-defined registers
 `WordDefs.checkedWordDefs`, and every root is exported through the wrapper `NatCells.wrapRoots`
 appends. Every theorem about this function is stated at the default, `false`, under which `slow`
 is unused. -/
@@ -1041,7 +1042,7 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
     throw "constructor table has a layout the counted heap does not allocate"
-  let arrL := verifiedArrLayout F
+  let arrL := if natCells then verifiedArrLayoutCells F else verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
     throw (Raw.arrLayoutRefusal F arrL)
   let W := if natCells then WordDefs.checkedWordDefs P.base l arrL else {}

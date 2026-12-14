@@ -22,7 +22,8 @@ open IxCC.Cfg.Rc.ArrayNative
 is bounded by the width (a raw slot cannot hold a cell, which an unbounded natural may need, so
 `natRaw64`'s overflow-checked form is never reached), and at 64 bits `σ` is below `2^63` or the
 register is word-defined (`word`). Any other natural from `2^63` on is a counted cell, which only
-a tagged register holds; a word-defined one holds a literal, delivered tagged as a static cell. -/
+a tagged register holds; a word-defined one holds a literal and never reaches a tagged position
+(`wordBoxingRefusal`: the producer coerces such a use by `UInt64.toNat`). -/
 def keepsRaw (w : Src.Width) (σ : IxCC.Shape.Shape) (word : Bool) : Bool :=
   σ.le (.natLt w.size) && (w != .w64 || σ.le (.natLt (2 ^ 63)) || word)
 
@@ -226,7 +227,8 @@ def boundedRegs (L : Raw.ArrLayout) (F : Fir.Program) : Src.NatMap Src.NatSet :=
 
 /-- Whether an operand, passed tagged, may be a limb cell: a register whose certified shape (in
 `shapes`) is a word's range, below `2^64` but not below `2^63` (tagged, its value is a cell from
-`2^63` on; raw at width 64, `checked64Cells` puts it in one), or a literal from `2^63` on. -/
+`2^63` on; raw at width 64 it is word-defined, and `UInt64.toNat` puts it in one), or a literal
+from `2^63` on. -/
 def cellOperand (shapes : Src.NatMap IxCC.Shape.Shape) : Fir.Arg → Bool
   | .var y =>
     let σ := shapes.getD y .any
@@ -296,13 +298,95 @@ def libraryRefusal (F : Fir.Program) (arrL : Raw.ArrLayout) (W : WordDefs.WordDe
     (libraryWordRefusal F arrL.cert (lib.toList.map (·.1))).orElse fun _ =>
       libraryCellRefusal F (cellsLayout W arrL) (lib.toList.map (·.1))
 
+/-! ## Word boxing
+
+A word-defined register (`WordDefs`) holds a raw word whose source value is a literal below
+`2^64`. Delivered to a tagged position, a word from `2^63` on would need a cell where the model
+holds a literal, so no tagged position receives one: the producer coerces each such use by
+`UInt64.toNat` (`NatCells.Box`), whose result the model places as a counted natural. -/
+
+/-- The refusal of one instruction of `f` (`shapes`: its registers' certified shapes) under the
+tables `R` of the cells layout `L` over `W`: a 64-bit word result bound tagged whose certified
+shape is not below `2^63` (`natRep.wordTagged`; below `2^63` it is delivered as an immediate), or
+a word-defined operand at a tagged position (`natRep.wordBoxing`). Literals, `UInt64.toNat`
+results and the predecessor of a raw successor are exempt: the first are program literals, the
+others naturals the source owns, delivered in counted cells. -/
+def boxingRefusedInstr (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout)
+    (shapes : Src.NatMap IxCC.Shape.Shape) (W : WordDefs.WordDefs) (f : Fir.FunId) :
+    Cfg.Instr → Option String
+  | .bind x r =>
+    let tagged := (R.varWidth f x).isNone
+    let isW : Fir.Arg → Bool := fun
+      | .var y => W.mem f y
+      | _ => false
+    let bad := fun (what : String) => some s!"natRep.wordBoxing: x{x}: {what}"
+    match r with
+    | .fir (.prim (.word w op) _) =>
+      if WordDefs.wordResult op && op.resultWidth w == .w64 && tagged &&
+          !(shapes.getD x .any).le (.natLt (2 ^ 63)) then
+        some s!"natRep.wordTagged: x{x}: a 64-bit word result bound to a tagged register"
+      else none
+    | .fir (.arg a) => if tagged && isW a then bad "a copy of a word-defined register" else none
+    | .alloc _ as _ =>
+      if as.any isW then bad "a word-defined constructor argument" else none
+    | .fir (.call g as) =>
+      if ((R.paramWidths g 0).zip as).any (fun (w, a) => w.isNone && isW a) then
+        bad s!"a word-defined argument at a tagged parameter of f{g}"
+      else if tagged && W.ret g then bad s!"the word result of f{g} bound tagged"
+      else none
+    | .fir (.prim op as) =>
+      if Rt.NatCells.isNatPrim op && !rawLowered L shapes f x op as && as.any isW then
+        bad s!"a word-defined operand of {op.name} lowered tagged"
+      else none
+    | _ => none
+
+/-- The refusal of the terminator of a block of `fd`, the function `f`: an edge passing a
+word-defined argument to a tagged parameter, a word-defined value returned tagged, or a tail call
+passing one to a tagged parameter or returning a word result tagged. -/
+def boxingRefusedTerm (R : Rt.LowerRaw.RawTables) (W : WordDefs.WordDefs) (f : Fir.FunId)
+    (fd : Cfg.Fun) (t : Cfg.Term) : Option String :=
+  let isW : Fir.Arg → Bool := fun
+    | .var y => W.mem f y
+    | _ => false
+  let edgeBad := t.edges.any fun e =>
+    match fd.block? e.target with
+    | some b => (b.params.zip e.args).any fun (p, a) => (R.varWidth f p.1).isNone && isW a
+    | none => false
+  if edgeBad then some "natRep.wordBoxing: a word-defined argument at a tagged block parameter"
+  else match t with
+    | .ret a =>
+      if (R.retWidth f).isNone && isW a then some "natRep.wordBoxing: a word-defined value returned tagged"
+      else none
+    | .tcall g as =>
+      if ((R.paramWidths g 0).zip as).any (fun (w, a) => w.isNone && isW a) then
+        some s!"natRep.wordBoxing: a word-defined argument at a tagged parameter of f{g}"
+      else if (R.retWidth f).isNone && W.ret g then
+        some s!"natRep.wordBoxing: the word result of f{g} returned tagged"
+      else none
+    | _ => none
+
+/-- The first refusal of the word-boxing check on the consumed program `P` (functions below `n`,
+with the `Fir` program `F` for the certified register shapes) under the tables `R` of the cells
+layout `L` over `W`, labelled with its function. -/
+def wordBoxingRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout)
+    (W : WordDefs.WordDefs) (P : Cfg.Program) (n : Nat) : Option String :=
+  (List.range n).findSome? fun f =>
+    match P.fun? f, F.fun? f with
+    | some fd, some ffd =>
+      let shapes := regShapes L f ffd
+      (fd.blocks.findSome? fun b =>
+        (b.body.findSome? (boxingRefusedInstr R L shapes W f)).orElse fun _ =>
+          boxingRefusedTerm R W f fd b.term).map fun why => s!"{funLabel F f}: {why}"
+    | _, _ => none
+
 /-- The source functions `0, …, n - 1` of the consumed program, lowered with cells: through
 `Rt.NatCells.functions` over `cellTables` of `cellsLayout W arrL`, the functions the entries
 reach marked as the library's, every one internal (`wrapRoots` exports the roots). Refused: a
 consumed program with a register defined twice in a function (`programDefsNodup`; the immediates
 `cellTables` reads off definitions need one each), one on which `W` fails `checkWordDefs`, a store
 into a packed 64-bit array of a value that may be a cell (`WordDefs.packedStoreRefusal`), and an
-entry with a raw parameter or result (its slow edges pass and take tagged words). -/
+entry with a raw parameter or result (its slow edges pass and take tagged words), and a
+word-defined register at a tagged position (`wordBoxingRefusal`). -/
 def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
     (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
     Except String (List Lir.Func) := do
@@ -318,6 +402,8 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
     inc := some l.incWrapper
     unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
   let RG := cellTables l (cellsLayout W arrL) consumed slow (boundedRegs arrL F)
+  if let some why := wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n then
+    throw why
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then
       unless (RG.paramWidths g 0).all (·.isNone) && (RG.retWidth g).isNone do

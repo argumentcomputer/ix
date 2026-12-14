@@ -13,9 +13,10 @@ The definitions follow `Rt.LowerRaw` from `toRaw` to `functions`, and call `Rt.L
 definitions wherever the code they emit is the same (`natRaw64`, `edgeDirect`, `switchKindRaw`,
 and the coercions `toRaw`, `toTagged`, `deliverRaw` outside their cell branches). The only
 differences are the tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the
-slow edges, and leaf cells (`CellTables.leafAlloc`) for a raw 64-bit word from `2^63` on
-delivered tagged (`checked64Cells`) and for literals from `2^63` on (`natLitCells`, static
-cells). A comparison whose operands are all below `2^64` reads them raw (`compareReadsRaw`), with
+slow edges, and leaf cells (`CellTables.leafAlloc`): counted for a natural the source owns from
+`2^63` on (`checked64Cells`: `UInt64.toNat`, the predecessor of a raw successor), static for a
+program literal from `2^63` on (`natLitCells`). A word-defined register never reaches a tagged
+position (`NatCells.wordBoxingRefusal`). A comparison whose operands are all below `2^64` reads them raw (`compareReadsRaw`), with
 no slow edge. Every root is lowered internal and exported through its `rootWrapper`, which takes
 untagged words and gives a natural from `2^63` on a counted leaf cell. Nothing is proved about
 this lowering yet. -/
@@ -185,12 +186,10 @@ def natLitCells (alloc? : Option FunId) (n : Nat) : M (Option Lir.Arg) :=
     pure (some (.v c))
   | none, none => pure none
 
-/-- `checked64` with cells: the raw 64-bit `r` as a tagged natural, `2r + 1` below `2^63` and a
-one-limb leaf cell (cold) from `2^63` on, static (`leafStmts`) for a word the source holds as a
-literal and counted with one reference (`leafCountedStmts`, `static := false`) for a natural it
-owns; with no allocator, `checked64`'s `natOverflow`. -/
-def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) (static : Bool := true) :
-    M Unit :=
+/-- `checked64` with cells: the raw 64-bit `r` as a tagged natural the source owns, `2r + 1` below
+`2^63` and a one-limb leaf cell counted with one reference (`leafCountedStmts`, cold) from `2^63`
+on; with no allocator, `checked64`'s `natOverflow`. -/
+def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
   match alloc? with
   | none => checked64 x r
   | some alloc => do
@@ -199,7 +198,7 @@ def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) (static : Bo
     let big ← newLabel
     let join ← newLabel
     close (.br .ugt r (.imm 0x7fffffffffffffff) (loc big) (loc small))
-    put big { body := (if static then leafStmts else leafCountedStmts) alloc c [r]
+    put big { body := leafCountedStmts alloc c [r]
               term := .jump ⟨.loc join, [.v c]⟩, cold := true }
     openAt small
     let t ← temp (retag r)
@@ -210,10 +209,12 @@ def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) (static : Bo
 def failHere : M Nat :=
   coldBlock (.fail .natOverflow)
 
-/-- `LowerRaw.deliverRaw` with `checked64Cells` (`static`) for a 64-bit word delivered tagged. -/
+/-- `LowerRaw.deliverRaw` with `checked64Cells` for a 64-bit natural delivered tagged: a value the
+source owns as a natural (`UInt64.toNat`, the predecessor of a raw successor), placed in a counted
+cell from `2^63` on. -/
 def deliverCells (alloc? : Option FunId) (x : VReg) (want : Option Src.Width) (srcW : Src.Width)
-    (r : Lir.Arg) (static : Bool := true) : M Unit :=
-  if want.isNone && srcW == .w64 then checked64Cells alloc? x r static
+    (r : Lir.Arg) : M Unit :=
+  if want.isNone && srcW == .w64 then checked64Cells alloc? x r
   else LowerRaw.deliverRaw x want srcW r
 
 /-- The increments of a slow edge's operands: a call of `inc` on each register occurrence. -/
@@ -390,15 +391,11 @@ def toRawLowArgs (f : FunId) (R : CellTables) : List Fir.Arg → M (Option (List
       | none => pure none
       | some las => pure (some (la :: las))
 
-/-- Coerce an operand into a tagged word (`2n + 1` or pointer): `LowerRaw.toTagged`, except that
-a raw 64-bit register goes through `checked64Cells` and a literal through `natLitCells`. -/
+/-- Coerce an operand into a tagged word (`2n + 1` or pointer): `LowerRaw.toTagged`, except that a
+literal goes through `natLitCells`. A raw 64-bit register reaching a tagged position is certified
+below `2^63` (`cellsLayout` keeps no other raw, and `wordBoxingRefusal` refuses a word-defined one
+there), so `LowerRaw.toTagged`'s retag applies. -/
 def toTagged (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
-  | .var y =>
-    if R.varWidth f y == some .w64 then do
-      let t ← freshReg
-      checked64Cells R.leafAlloc t (.v y)
-      pure (some (.v t))
-    else LowerRaw.toTagged f R.toRawTables (.var y)
   | .lit (.nat n) => natLitCells R.leafAlloc n
   | a => LowerRaw.toTagged f R.toRawTables a
 
@@ -529,7 +526,8 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
       else do
         let r ← freshReg
         wordRawW f r w op las
-        deliverCells R.leafAlloc x none (op.resultWidth w) (.v r) (static := op != .toNat)
+        if op == .toNat then deliverCells R.leafAlloc x none (op.resultWidth w) (.v r)
+        else LowerRaw.deliverRaw x none (op.resultWidth w) (.v r)
       pure true
   | .bind x (.fir (.prim op as)) =>
     match compareOf op, as with
@@ -569,7 +567,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
       | none, some w => do
         let t ← freshReg
         emit (.call [t] g las)
-        deliverCells R.leafAlloc x none w (.v t)
+        LowerRaw.deliverRaw x none w (.v t)
   | .bind _ (.fir (.ctor ..)) => throw (.form f "a Fir constructor in Cfg")
   | .bind _ (.fir (.proj ..)) => throw (.form f "a Fir projection in Cfg")
   | .bind x (.alloc c as _) =>
@@ -582,7 +580,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
         | none =>
           let t ← freshReg
           assign t (.bin .sub .w64 (.v y) (.imm 1))
-          deliverCells R.leafAlloc x none ((R.varWidth f y).getD .w64) (.v t) (static := false)
+          deliverCells R.leafAlloc x none ((R.varWidth f y).getD .w64) (.v t)
       else throw (.form f "a projection past the Nat successor's field")
     else match R.varWidth f x with
     | some w => do
@@ -704,7 +702,7 @@ def termRaw (f : FunId) (R : CellTables) (src : Nat) : Cfg.Term → M Unit
         let t ← freshReg
         emit (.call [t] g las)
         let r ← freshReg
-        deliverCells R.leafAlloc r none w (.v t)
+        LowerRaw.deliverRaw r none w (.v t)
         close (.ret (.v r))
   | .trap => close .trap
 

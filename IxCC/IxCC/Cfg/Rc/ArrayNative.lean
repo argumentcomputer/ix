@@ -591,4 +591,17 @@ def verifiedArrLayout (F : Fir.Program) : Raw.ArrLayout :=
   let L := Raw.inferArr F
   if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
 
+/-- `Raw.inferArr` for the big-`Nat` cells layout: the certificate of `Fir.ShapeInfer.runCells`,
+whose arrays built from lists of naturals that may be cells are boxed; `Raw.inferArr F` when that
+layout fails `Raw.arrLayoutOk`. -/
+def inferArrCells (F : Fir.Program) : Raw.ArrLayout :=
+  let (sc, ok) := Fir.ShapeInfer.runCells F
+  let cand := Raw.demote F (Raw.layoutOfCert F sc)
+  if ok && Raw.arrLayoutOk F cand then cand else Raw.inferArr F
+
+/-- `verifiedArrLayout` for the big-`Nat` cells layout, from `inferArrCells`. -/
+def verifiedArrLayoutCells (F : Fir.Program) : Raw.ArrLayout :=
+  let L := inferArrCells F
+  if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
+
 end IxCC.Cfg.Rc.ArrayNative

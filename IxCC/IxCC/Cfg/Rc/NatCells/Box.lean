@@ -259,7 +259,7 @@ def boxFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd 
 registers, and every function with its coercions; and whether anything changed. -/
 def round (P : Fir.Program) : Fir.Program × Bool :=
   let F := Own.Plain.plainLowerFir P
-  let L := ArrayNative.verifiedArrLayout F
+  let L := ArrayNative.verifiedArrLayoutCells F
   let W := wordDefs F L
   let L' := cellsLayout W L
   let fs := P.funs.toList.map fun (f, fd) => (f, boxFun F L' W f fd)
