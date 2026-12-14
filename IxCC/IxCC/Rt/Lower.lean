@@ -3073,17 +3073,50 @@ def isNatRaw64 : Lam.Prim → List Fir.Arg → Bool
   | .natShr, [_, _] => true
   | _, _ => false
 
+/-- A product with an immediate factor `k ≥ 2`, as `(other operand, k)`. -/
+def mulImm? : Lir.Arg → Lir.Arg → Option (Lir.Arg × Word)
+  | a, .imm k => if 2 ≤ k.toNat then some (a, k) else none
+  | .imm k, b => if 2 ≤ k.toNat then some (b, k) else none
+  | _, _ => none
+
+/-- The largest word whose product with `k` stays below `2^64`. -/
+def mulImmBound (k : Word) : Word := 0xffffffffffffffff / k
+
+/-- The index scale `s` with `s.word + 1 = k`, for the factors an address computes as
+`y + y * s` (`lea`). -/
+def scaleOf? (k : Word) : Option X86.Scale :=
+  if k = 2 then some .one
+  else if k = 3 then some .two
+  else if k = 5 then some .four
+  else if k = 9 then some .eight
+  else none
+
+/-- `y * k`, as an address `y + y * s` where `k` has a scale (`scaleOf?`), else a 64-bit
+multiplication by the immediate. -/
+def mulImmRhs (y : Lir.Arg) (k : Word) : Lir.Rhs :=
+  match y, scaleOf? k with
+  | .v r, some s => .addr { base := some (.v r), index := some (r, s) }
+  | _, _ => .bin .mul .w64 y (.imm k)
+
 /-- Direct raw 64-bit lowering of `Nat` primitives into a raw destination `x`, with no tag or
 untag shift. With `checked = false` (a destination whose layout bounds the result below its
 width) `natAdd` and `natMul` are plain `.w64` operations. With `checked = true` (a 64-bit
-destination of unbounded shape) they are `brOvf addC`/`mulOvf` and fail with `natOverflow` when
-the result reaches `2^64`; the other primitives never exceed their first operand or `2^64`. -/
+destination of unbounded shape) they fail with `natOverflow` when the result reaches `2^64`:
+`natAdd` by `brOvf addC`; `natMul` with an immediate factor `k ≥ 2` by comparing the other
+operand with `mulImmBound k` and then multiplying (an address for `k ∈ {2, 3, 5, 9}`), any
+other `natMul` by `brOvf mulOvf`. The other primitives never exceed their first operand or
+`2^64`. -/
 def natRaw64 (f : FunId) (x : VReg) (checked : Bool) : Lam.Prim → List Lir.Arg → M Unit
   | .natAdd, [a, b] =>
     if checked then check .natOverflow fun ok bad => .brOvf .addC x a b ok bad
     else assign x (.bin .add .w64 a b)
   | .natMul, [a, b] =>
-    if checked then check .natOverflow fun ok bad => .brOvf .mulOvf x a b ok bad
+    if checked then
+      match mulImm? a b with
+      | some (y, k) => do
+        check .natOverflow fun ok bad => .br .ugt y (.imm (mulImmBound k)) bad ok
+        assign x (mulImmRhs y k)
+      | none => check .natOverflow fun ok bad => .brOvf .mulOvf x a b ok bad
     else assign x (.bin .mul .w64 a b)
   | .natSub, [a, b] => do
     let d ← temp (.bin .sub .w64 a b)

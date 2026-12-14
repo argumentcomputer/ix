@@ -598,18 +598,207 @@ def layoutOfCert (F : Fir.Program) (sc : Fir.Shape.ShapeCert) : ArrLayout :=
       (vmAll', rmAll')
   { cert := sc, vars, rets }
 
+/-! ### Demotion of raw registers that only feed tagged positions (untrusted)
+
+`layoutOfCert` proposes every register on its own. A raw 64-bit register that flows into a
+tagged position (a tagged parameter of a callee or join point, a tagged result, an operand the
+lowering reads tagged) is converted there by `Rt.LowerRaw.toTagged`: a test against `2^63` and
+a retag. When the register is computed from tagged operands anyway, computing it tagged avoids
+the conversion, which otherwise runs on every pass of a loop or recursion. Likewise a raw result
+whose every call site wants it tagged costs a conversion at every call, and a tail call from a
+function with a tagged result becomes a call.
+
+`demote` drops a register only when every use of it is a tagged position and the first of them
+follows its binding with no branch in between, and a result only when every call site of the
+function takes it tagged. So the test against `2^63` moves at most from the use to the
+definition on the same straight-line path, or from the caller after the return to the callee
+before it: an execution that passed the old test passes the new one with the same values, and
+the range of values a program computes in is unchanged. It only removes entries, so its result
+passes `arrLayoutOk` whenever its input does. Only 64-bit entries whose shape is an unbounded
+natural or one below `2^63` are dropped: a `UInt64` keeps its raw register. -/
+
+/-- Whether a raw 64-bit register or result of shape `σ` may be held tagged instead: an unbounded
+natural, or a natural below `2^63`. -/
+def demotableShape (σ : Shape.Shape) : Bool :=
+  !σ.le (.natLt (2 ^ 64)) || σ.le (.natLt (2 ^ 63))
+
+namespace Demote
+
+/-- Register `x` of `f` is raw at 64 bits with a demotable shape. -/
+def rawVar (L : ArrLayout) (f x : Nat) : Bool :=
+  L.varWidth f x == some .w64 && demotableShape ((L.cert.fn f).var x)
+
+/-- The result of `g` is raw at 64 bits with a demotable shape. -/
+def rawRet (L : ArrLayout) (g : Nat) : Bool :=
+  L.retWidth g == some .w64 && demotableShape (L.cert.fn g).ret
+
+def taggedArg (L : ArrLayout) (f : Nat) : Fir.Arg → Bool
+  | .var y => (L.varWidth f y).isNone
+  | _ => true
+
+/-- A right-hand side whose value is as cheap to compute tagged as raw: a `Nat` primitive or
+projection over tagged operands, a copy of a tagged register or literal, or a call (whose result
+representation is the callee's). -/
+def taggedDef (L : ArrLayout) (f : Nat) : Fir.Rhs → Bool
+  | .prim (.word _ _) _ => false
+  | .prim _ as => as.all (taggedArg L f)
+  | .proj y _ _ => (L.varWidth f y).isNone
+  | .arg a => taggedArg L f a
+  | .call _ _ => true
+  | .ctor .. => false
+
+/-- The uses of registers in one walk: `(x, tagged)` per use. -/
+abbrev Uses := List (Fir.Var × Bool)
+
+def addUses (us : Uses) (tagged : Bool) (as : List Fir.Arg) : Uses :=
+  as.foldl (init := us) fun us a =>
+    match a with
+    | .var y => (y, tagged) :: us
+    | _ => us
+
+/-- Arguments flowing into the parameters `ps` of function `g`. -/
+def addFlows (L : ArrLayout) (us : Uses) (g : Nat) (ps : List Fir.Var) (as : List Fir.Arg) :
+    Uses :=
+  let us := (as.zip ps).foldl (init := us) fun us (a, p) =>
+    addUses us (L.varWidth g p).isNone [a]
+  addUses us false (as.drop ps.length)
+
+def calleeParams (F : Fir.Program) (g : Nat) : List Fir.Var :=
+  match F.fun? g with
+  | some gd => gd.params.map (·.1)
+  | none => []
+
+/-- The context of one function's walk. -/
+structure Cx where
+  L : ArrLayout
+  F : Fir.Program
+  f : Nat
+  jps : List (Fir.JoinId × List Fir.Var)
+
+/-- The uses in one right-hand side bound to `x`. -/
+def rhsUses (cx : Cx) (us : Uses) (x : Fir.Var) : Fir.Rhs → Uses
+  | .call g as => addFlows cx.L us g (calleeParams cx.F g) as
+  | .prim op as =>
+    match op, Rt.Lower.compareOf op with
+    | .word _ _, _ => addUses us false as
+    | _, some _ => addUses us false as
+    | _, none =>
+      addUses us ((cx.L.varWidth cx.f x).isNone || !Rt.LowerRaw.isNatRaw64 op as) as
+  | .arg a => addUses us (cx.L.varWidth cx.f x).isNone [a]
+  | .ctor _ as => addUses us true as
+  | .proj y _ _ => (y, false) :: us
+
+mutual
+def usesCode (cx : Cx) : Fir.Code → Uses → Uses
+  | .bind x r k, us => usesCode cx k (rhsUses cx us x r)
+  | .jp _ _ _ b k, us => usesCode cx k (usesCode cx b us)
+  | .case x alts dflt, us => usesOpt cx dflt (usesAlts cx alts ((x, false) :: us))
+  | .jmp j as, us => addFlows cx.L us cx.f ((cx.jps.lookup j).getD []) as
+  | .ret a, us => addUses us (cx.L.retWidth cx.f).isNone [a]
+  | .tcall g as, us => addFlows cx.L us g (calleeParams cx.F g) as
+  | .trap, us => us
+def usesAlts (cx : Cx) : List Fir.Alt → Uses → Uses
+  | [], us => us
+  | .mk _ b :: rest, us => usesAlts cx rest (usesCode cx b us)
+def usesOpt (cx : Cx) : Option Fir.Code → Uses → Uses
+  | none, us => us
+  | some c, us => usesCode cx c us
+end
+
+def argsMention (x : Fir.Var) (as : List Fir.Arg) : Bool := as.contains (.var x)
+
+def rhsMentions (x : Fir.Var) : Fir.Rhs → Bool
+  | .call _ as | .prim _ as | .ctor _ as => argsMention x as
+  | .arg a => a == .var x
+  | .proj y _ _ => y == x
+
+/-- Whether the straight-line continuation `k` of `x`'s binding uses `x` before any branch,
+join point or `trap`. -/
+def usedOnSpine (x : Fir.Var) : Fir.Code → Bool
+  | .bind _ r k => rhsMentions x r || usedOnSpine x k
+  | .jmp _ as | .tcall _ as => argsMention x as
+  | .ret a => a == .var x
+  | .jp .. | .case .. | .trap => false
+
+mutual
+/-- The registers of a body that `demote` may drop at their binding: raw, demotable, cheaply
+computed tagged, every use tagged (`tagged`), and used on the binding's spine. -/
+def dropCode (cx : Cx) (tagged : Fir.Var → Bool) : Fir.Code → List Fir.Var → List Fir.Var
+  | .bind x r k, d =>
+    let d := if rawVar cx.L cx.f x && taggedDef cx.L cx.f r && tagged x && usedOnSpine x k
+      then x :: d else d
+    dropCode cx tagged k d
+  | .jp _ _ _ b k, d => dropCode cx tagged k (dropCode cx tagged b d)
+  | .case _ alts dflt, d => dropOpt cx tagged dflt (dropAlts cx tagged alts d)
+  | .jmp .., d | .ret _, d | .tcall .., d | .trap, d => d
+def dropAlts (cx : Cx) (tagged : Fir.Var → Bool) : List Fir.Alt → List Fir.Var → List Fir.Var
+  | [], d => d
+  | .mk _ b :: rest, d => dropAlts cx tagged rest (dropCode cx tagged b d)
+def dropOpt (cx : Cx) (tagged : Fir.Var → Bool) : Option Fir.Code → List Fir.Var → List Fir.Var
+  | none, d => d
+  | some c, d => dropCode cx tagged c d
+end
+
+/-- What one round drops: registers as `(f, x)`, and results. -/
+structure Drop where
+  vars : List (Nat × Fir.Var) := []
+  rets : List Nat := []
+
+/-- The functions some call site of which takes the result raw: a call into a raw register, or
+a tail call from another function with a raw result (a self tail call returns the result as
+it is). -/
+def rawCallers (F : Fir.Program) (L : ArrLayout) : Src.NatSet :=
+  F.funs.toList.foldl (init := .leaf) fun s (f, fd) =>
+    let s := (callBinds fd.body).foldl (init := s) fun s (x, g) =>
+      if (L.varWidth f x).isSome then s.insert g else s
+    (tcallees fd.body).foldl (init := s) fun s g =>
+      if g != f && (L.retWidth f).isSome then s.insert g else s
+
+/-- One round over every function. -/
+def round (F : Fir.Program) (L : ArrLayout) : Drop :=
+  let raw := rawCallers F L
+  let rets := L.rets.toList.filterMap fun (g, _) =>
+    if rawRet L g && !raw.contains g then some g else none
+  F.funs.toList.foldl (init := { rets }) fun d (f, fd) =>
+    let cx : Cx := { L, F, f, jps := joinParams fd.body }
+    let us := usesCode cx fd.body []
+    let tagged := fun x => us.any (·.1 == x) && us.all fun (y, t) => y != x || t
+    let xs := dropCode cx tagged fd.body []
+    { d with vars := xs.map (f, ·) ++ d.vars }
+
+/-- `L` without the entries of `d`. -/
+def apply (L : ArrLayout) (d : Drop) : ArrLayout :=
+  { L with
+    vars := d.vars.foldl (init := L.vars) fun m (f, x) => m.modify f (·.erase x)
+    rets := d.rets.foldl (init := L.rets) fun m g => m.erase g }
+
+def loop (F : Fir.Program) : Nat → ArrLayout → ArrLayout
+  | 0, L => L
+  | fuel + 1, L =>
+    let d := round F L
+    if d.vars.isEmpty && d.rets.isEmpty then L else loop F fuel (apply L d)
+
+end Demote
+
+/-- **`L` with its raw registers and results that only feed tagged positions demoted.** Each
+round that does not stop drops at least one entry, so the number of entries bounds the rounds. -/
+def demote (F : Fir.Program) (L : ArrLayout) : ArrLayout :=
+  let entries := L.rets.size + L.vars.toList.foldl (init := 1) fun n (_, m) => n + m.size
+  Demote.loop F entries L
+
 /-- Untrusted producer of `ArrLayout` from `F`, verified by `arrLayoutOk F`: the inferred
-certificate with its raw registers; where that fails, the certificate repaired per function
-(`repairCert`); the trivial layout only when the repair fails. -/
+certificate with its raw registers, demoted where they only feed tagged positions (`demote`);
+where that fails, the certificate repaired per function (`repairCert`); the trivial layout only
+when the repair fails. -/
 def inferArr (F : Fir.Program) : ArrLayout :=
   let (sc, ok) := Fir.ShapeInfer.run F
-  let cand := layoutOfCert F sc
+  let cand := demote F (layoutOfCert F sc)
   if ok && arrLayoutOk F cand then cand
   else
     match repairCert F (if ok then sc else Fir.ShapeInfer.infer F) with
     | none => trivialArrLayout F
     | some sc' =>
-      let cand' := layoutOfCert F sc'
+      let cand' := demote F (layoutOfCert F sc')
       if arrLayoutOk F cand' then cand' else trivialArrLayout F
 
 end Raw
