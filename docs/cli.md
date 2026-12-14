@@ -108,6 +108,6 @@ Developer-facing commands are grouped under `ix dev` (top-level aliases remain f
 
 | Command | Summary |
 |---|---|
-| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`, `--bignat`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). The default certification level is grounded (`--certified`); it refuses `--opt` on plain executables, `--machine` and `--bignat`. `--shape-only` and `--uncertified` are the weaker levels that accept them, and the command prints the level it reached. |
+| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`, `--bignat`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). The default certification level is grounded (`--certified`); it refuses `--opt` on plain executables, `--machine` and `--bignat`. `--shape-only` accepts `--opt` and `--machine` at a weaker level (grounding not run); `--bignat` needs `--uncertified`. The command prints the level it reached. |
 | `ixcc check-cert <closure.ixe> [--equations eq.json] --root <target> --cert <file> [--stdin]` | Independently recheck an emitted compilation certificate (including `--stdin` `ByteArray` executable targets). |
 | `ixcc verify-exe <elf-bin> [--expect-target <addr>] [--expect-env <addr>]` | Verify an embedded certificate inside a standalone `--exe --embed-cert` ELF binary. |
