@@ -221,6 +221,27 @@ theorem segOuterKeyOfPlan_checks {fri : FriParams} {bc : Bytecode Fp}
   obtain ⟨_, -, hk, -, -⟩ := segOuterKeyOfPlan_spec h
   exact formalKeyOfWith_checks hk
 
+/-- The checks of the key of a certificate (`segOuterKeyOfPlan_checks`). -/
+theorem segOuterKeyOfCertOf_checks {src : Aiur.Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {cert : CompiledCertOf src entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ} {fri : FriParams} {key : Key}
+    (h : segOuterKeyOfCertOf fri cert ex entryIdx = .ok key) :
+    key.check = true ∧ key.wireOk = true ∧ key.params = outerPinnedParams fri := by
+  unfold segOuterKeyOfCertOf at h
+  simp only at h
+  split at h
+  · exact segOuterKeyOfPlan_checks h
+  · cases h
+
+/-- **The key of a certificate decodes from its own encoding.** -/
+theorem segOuterKeyOfCertOf_decode {src : Aiur.Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {cert : CompiledCertOf src entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ} {fri : FriParams} {key : Key}
+    (h : segOuterKeyOfCertOf fri cert ex entryIdx = .ok key) :
+    decodeKey (encodeKey key) = some key := by
+  obtain ⟨hc, hw, -⟩ := segOuterKeyOfCertOf_checks h
+  exact decodeKey_encodeKey key (Key.wireOk_spec hw) hc
+
 /-- What the segmented link checks give, on the key's pinned system `sys`. -/
 theorem segOuterLinkChecksB_spec {fri : FriParams} {bc : Bytecode Fp} {callableId : String → Nat}
     {plan : Grouping.Plan source id} {key : Key} {sys : System Goldilocks Digest}
@@ -262,8 +283,9 @@ theorem segOuterLinkChecksB_spec {fri : FriParams} {bc : Bytecode Fp} {callableI
 /-! ## The link -/
 
 /-- **The segmented link of the Lean-computed hop-1 key, from runnable checks** (see the module
-docstring). -/
-theorem segOuterLink_formalKey_of_checks {src : Aiur.Generic.Source Fp} {entry : String}
+docstring), with its certificate: the link's numbering and certificate are the ones the key was
+computed from, so a check on that certificate (`retainedOkB`) is a check on the link's. -/
+theorem segOuterLink_formalKey_of_checks_cert {src : Aiur.Generic.Source Fp} {entry : String}
     {groups : List (String × List String)} {widths : List ℕ}
     {id : String → Except String Nat} {cert : CompiledCertOf src entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ} {fri : FriParams} {key : Key}
@@ -276,9 +298,11 @@ theorem segOuterLink_formalKey_of_checks {src : Aiur.Generic.Source Fp} {entry :
       (callableIndexOf (certBytecodeOf cert ex)) cert.plan key = true)
     (hchk : rootChecksOfB cert widths (callableIndexFast (certBytecodeOf cert ex)) entryIdx =
       true) :
-    Nonempty (SegOuterLink src entry key sys
+    ∃ L : SegOuterLink src entry key sys
       (Ix.Cert.MultiStark.FixedTables.fixedTrace sys (outerTables fri (certBytecodeOf cert ex)))
-      entryIdx (tupleArgs (widths := widths)) (tupleWords (widths := widths))) := by
+      entryIdx (tupleArgs (widths := widths)) (tupleWords (widths := widths)),
+      (⟨L.id, L.cert⟩ : Σ id : String → Except String Nat, CompiledCertOf src entry id) =
+        ⟨id, cert⟩ := by
   set bc := certBytecodeOf cert ex with hbc
   set cid := callableIndexOf bc with hcid
   rw [callableIndexFast_eq] at hchk
@@ -346,7 +370,27 @@ theorem segOuterLink_formalKey_of_checks {src : Aiur.Generic.Source Fp} {entry :
         Ix.Cert.MultiStark.FormalKey.fixedRowFp at hfixSem
       exact hfixSem
     romLanes := hlanes
-    root := R }⟩
+    root := R }, rfl⟩
+
+/-- **The segmented link of the Lean-computed hop-1 key, from runnable checks.** -/
+theorem segOuterLink_formalKey_of_checks {src : Aiur.Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {widths : List ℕ}
+    {id : String → Except String Nat} {cert : CompiledCertOf src entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ} {fri : FriParams} {key : Key}
+    {sys : System Goldilocks Digest}
+    (hb : buildExportedOf src entry groups = .ok ⟨id, cert⟩)
+    (hex : src.exportExecution [entry] = .ok ex)
+    (hk : segOuterKeyOfCertOf fri cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hlink : segOuterLinkChecksB fri (certBytecodeOf cert ex)
+      (callableIndexOf (certBytecodeOf cert ex)) cert.plan key = true)
+    (hchk : rootChecksOfB cert widths (callableIndexFast (certBytecodeOf cert ex)) entryIdx =
+      true) :
+    Nonempty (SegOuterLink src entry key sys
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys (outerTables fri (certBytecodeOf cert ex)))
+      entryIdx (tupleArgs (widths := widths)) (tupleWords (widths := widths))) := by
+  obtain ⟨L, -⟩ := segOuterLink_formalKey_of_checks_cert hb hex hk hsys hlink hchk
+  exact ⟨L⟩
 
 /-! ## Axiom fence -/
 
@@ -361,6 +405,14 @@ theorem segOuterLink_formalKey_of_checks {src : Aiur.Generic.Source Fp} {entry :
 /-- info: 'Ix.Cert.ProgramBridge.segOuterKeyOfPlan_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms segOuterKeyOfPlan_checks
+
+/-- info: 'Ix.Cert.ProgramBridge.segOuterKeyOfCertOf_decode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms segOuterKeyOfCertOf_decode
+
+/-- info: 'Ix.Cert.ProgramBridge.segOuterLink_formalKey_of_checks_cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms segOuterLink_formalKey_of_checks_cert
 
 /-- info: 'Ix.Cert.ProgramBridge.segOuterLink_formalKey_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
