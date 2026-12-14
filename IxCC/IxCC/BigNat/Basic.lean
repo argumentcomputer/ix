@@ -101,15 +101,19 @@ def slice (xs : Array UInt64) (lo hi : Nat) : Array UInt64 :=
     sliceLoop xs lo len (Array.mkEmpty len)
   else #[]
 
+/-- Trim trailing zero limbs in place via `Array.pop`, inspecting limb `n - 1` first
+(`@[unique] xs`). Structural on `n`: from `n = xs.size` each pop decrements both, so the
+`k < xs.size` test always holds and the walk stops only at a nonzero top limb or at `#[]`. -/
+def normalizeLoop (xs : Array UInt64) : Nat → Array UInt64
+  | 0 => xs
+  | k + 1 =>
+    if h : k < xs.size then
+      if xs[k] == 0 then normalizeLoop xs.pop k else xs
+    else xs
+
 /-- Trim trailing zero limbs in place via `Array.pop` (`@[unique] xs`). -/
 def normalize (xs : Array UInt64) : Array UInt64 :=
-  if h : 0 < xs.size then
-    if xs[xs.size - 1] == 0 then
-      have : xs.pop.size < xs.size := by simp [Nat.sub_lt h Nat.one_pos]
-      normalize xs.pop
-    else xs
-  else xs
-termination_by xs.size
+  normalizeLoop xs xs.size
 
 /-- Promote a single `UInt64` word to canonical `BigNat`. -/
 @[inline] def ofUInt64 (x : UInt64) : Array UInt64 :=
@@ -198,13 +202,31 @@ theorem size_slice (xs : Array UInt64) (lo hi : Nat) :
   dsimp only
   split <;> split <;> simp only [size_sliceLoop, size_mkEmpty, Array.size_empty, Nat.zero_add] <;> omega
 
+theorem normalizeLoop_succ (xs : Array UInt64) (k : Nat) (hk : k < xs.size) :
+    normalizeLoop xs (k + 1) = if xs[k] == 0 then normalizeLoop xs.pop k else xs := by
+  simp only [normalizeLoop, hk, ↓reduceDIte]
+
+/-- One-step unfolding of `normalize`: drop the top limb while it is zero. -/
+theorem normalize_eq (xs : Array UInt64) :
+    normalize xs =
+      if h : 0 < xs.size then
+        if xs[xs.size - 1] == 0 then normalize xs.pop else xs
+      else xs := by
+  rcases Nat.eq_zero_or_pos xs.size with h0 | hpos
+  · simp only [normalize, h0, Nat.lt_irrefl, ↓reduceDIte, normalizeLoop]
+  · simp only [hpos, ↓reduceDIte]
+    rw [normalize, normalize, Array.size_pop]
+    have e : xs.size = (xs.size - 1) + 1 := by omega
+    conv => lhs; rw [e]
+    rw [normalizeLoop_succ xs (xs.size - 1) (by omega)]
+
 theorem size_normalize_le (xs : Array UInt64) : (normalize xs).size ≤ xs.size := by
   induction h : xs.size generalizing xs with
   | zero =>
-    unfold normalize
+    rw [normalize_eq]
     simp [h]
   | succ n ih =>
-    unfold normalize
+    rw [normalize_eq]
     have hpos : 0 < xs.size := by omega
     simp only [hpos, ↓reduceDIte]
     split

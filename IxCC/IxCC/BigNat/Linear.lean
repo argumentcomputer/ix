@@ -112,22 +112,24 @@ def sub (a b : Array UInt64) : Array UInt64 :=
     let (acc, borrow) := subLoop a b a.size 0 false (Array.mkEmpty a.size)
     if borrow then #[] else normalize acc
 
-/-- In-place borrow chain for `pred` (`@[unique] a`). -/
-def predLoop (a : Array UInt64) (i : Nat) : Array UInt64 :=
-  if h : i < a.size then
-    let v := a[i]
-    if v == 0 then
-      have : (a.set i maxWord64).size - (i + 1) < a.size - i := by simp; omega
-      predLoop (a.set i maxWord64) (i + 1)
+/-- In-place borrow chain for `pred` from limb `i`, for at most `rem` limbs (`@[unique] a`).
+Structural on `rem`; `pred` passes `rem = a.size - i`, so `rem` never runs out first. -/
+def predLoop (a : Array UInt64) (i rem : Nat) : Array UInt64 :=
+  match rem with
+  | 0 => #[]
+  | k + 1 =>
+    if h : i < a.size then
+      let v := a[i]
+      if v == 0 then
+        predLoop (a.set i maxWord64) (i + 1) k
+      else
+        normalize (a.set i (v - 1))
     else
-      normalize (a.set i (v - 1))
-  else
-    #[]
-termination_by a.size - i
+      #[]
 
 /-- Truncating predecessor (`pred 0 = 0`, in-place on `@[unique] a`). -/
 def pred (a : Array UInt64) : Array UInt64 :=
-  if a.size == 0 then #[] else predLoop a 0
+  if a.size == 0 then #[] else predLoop a 0 a.size
 
 /-! ### Bitwise Operations (`land`, `lor`, `xor`) -/
 

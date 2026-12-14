@@ -302,38 +302,37 @@ theorem toNat_sub {a b : Array UInt64} (ha : WF a) (hb : WF b) :
       have hlt : toNat acc < (2 ^ 64) ^ a.size := by rw [← hsz]; exact toNat_lt acc
       omega
 
-theorem wf_predLoop (a : Array UInt64) (i : Nat) : WF (predLoop a i) := by
-  induction hd : a.size - i generalizing a i with
+theorem wf_predLoop (a : Array UInt64) (i rem : Nat) : WF (predLoop a i rem) := by
+  induction rem generalizing a i with
   | zero =>
-    unfold predLoop
-    have hge : ¬ i < a.size := by omega
-    simp only [hge, ↓reduceDIte]
+    simp only [predLoop]
     exact Or.inl rfl
   | succ d ih =>
-    unfold predLoop
-    have hlt : i < a.size := by omega
-    simp only [hlt, ↓reduceDIte]
+    simp only [predLoop]
     split
-    · exact ih (a.set i maxWord64) (i + 1) (by simp; omega)
-    · exact wf_normalize _
+    · split
+      · exact ih (a.set i maxWord64) (i + 1)
+      · exact wf_normalize _
+    · exact Or.inl rfl
 
 theorem wf_pred (a : Array UInt64) : WF (pred a) := by
   unfold pred
   split
   · exact Or.inl rfl
-  · exact wf_predLoop a 0
+  · exact wf_predLoop a 0 a.size
 
-theorem toNat_predLoop (a : Array UInt64) (i : Nat)
+theorem toNat_predLoop (a : Array UInt64) (i rem : Nat) (hrem : a.size ≤ i + rem)
     (hex : ∃ k, i ≤ k ∧ k < a.size ∧ getLimb a k ≠ 0) :
-    toNat (predLoop a i) + (2 ^ 64) ^ i = toNat a := by
-  induction hd : a.size - i generalizing a i with
+    toNat (predLoop a i rem) + (2 ^ 64) ^ i = toNat a := by
+  induction rem generalizing a i with
   | zero =>
     rcases hex with ⟨k, h1, h2, _⟩
     omega
   | succ d ih =>
-    have hlt : i < a.size := by omega
-    unfold predLoop
-    simp only [hlt, ↓reduceDIte]
+    have hlt : i < a.size := by
+      rcases hex with ⟨k, h1, h2, _⟩
+      omega
+    simp only [predLoop, hlt, ↓reduceDIte]
     split
     · rename_i hz
       have h0 : a[i] = 0 := eq_of_beq hz
@@ -345,7 +344,7 @@ theorem toNat_predLoop (a : Array UInt64) (i : Nat)
         refine ⟨k, by omega, by simp [h2], ?_⟩
         rw [hset, getLimb_setLimb a i maxWord64 hlt k]
         simp [hki, hne]
-      have hih := ih (a.set i maxWord64) (i + 1) hex' (by simp; omega)
+      have hih := ih (a.set i maxWord64) (i + 1) (by rw [Array.size_set]; omega) hex'
       have hto : toNat (a.set i maxWord64) = toNat a + (2 ^ 64 - 1) * (2 ^ 64) ^ i := by
         rw [hset, toNat_setLimb_of_zero a i maxWord64 hlt (by rw [getLimb_lt hlt, h0]),
             maxWord64_toNat]
@@ -386,7 +385,7 @@ theorem toNat_pred {a : Array UInt64} (ha : WF a) : toNat (pred a) = toNat a - 1
       rcases ha with hz | hne
       · omega
       · exact ⟨a.size - 1, Nat.zero_le _, by omega, hne⟩
-    have h := toNat_predLoop a 0 hex
+    have h := toNat_predLoop a 0 a.size (by omega) hex
     simp only [Nat.pow_zero] at h
     omega
 

@@ -479,11 +479,11 @@ theorem toNat_inj {a b : Array UInt64} (ha : WF a) (hb : WF b)
 theorem wf_normalize (xs : Array UInt64) : WF (normalize xs) := by
   induction h : xs.size generalizing xs with
   | zero =>
-    unfold normalize
+    rw [normalize_eq]
     simp only [h, Nat.lt_irrefl, ↓reduceDIte]
     exact Or.inl h
   | succ n ih =>
-    unfold normalize
+    rw [normalize_eq]
     have hpos : 0 < xs.size := by omega
     simp only [hpos, ↓reduceDIte]
     split
@@ -497,10 +497,10 @@ theorem wf_normalize (xs : Array UInt64) : WF (normalize xs) := by
 theorem toNat_normalize (xs : Array UInt64) : toNat (normalize xs) = toNat xs := by
   induction h : xs.size generalizing xs with
   | zero =>
-    unfold normalize
+    rw [normalize_eq]
     simp [h]
   | succ n ih =>
-    unfold normalize
+    rw [normalize_eq]
     have hpos : 0 < xs.size := by omega
     simp only [hpos, ↓reduceDIte]
     split
