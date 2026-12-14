@@ -665,7 +665,9 @@ theorem ensureUniq_static {P : Lir.Program} {t : ArrStaticFns}
 cell) returns a word `u` of `n` that is an immediate or a counted leaf cell of one reference,
 owned by the caller as the value `r`: the heap is the model's `evalEnsureUnique` of `v`, except on
 a static cell, which the wrapper copies into a fresh cell (`r = .loc H.size`, the model's placement
-of `n`). Every static cell is kept, still in its reserved slot. Or the run stops with `.heap`. -/
+of `n`). Every static cell is kept, still in its reserved slot. The address map is kept, or
+extended by the fresh cell's address at `H.size`, and every surviving array cell keeps its kind.
+Or the run stops with `.heap`. -/
 theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : Nat}
@@ -688,7 +690,9 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       NatRep mem' n u ∧
       ((n < 2 ^ 63 ∧ u = UInt64.ofNat (2 * n + 1)) ∨
         ∃ cls cap limbs, BigNat.NatLeafCell mem' u 1 cls cap limbs n) ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
+      StaticNatCells mem' S ∧ StaticHome slots' S ∧
+      (addresses' = addresses ∨ addresses' = placeAddr addresses H.size u) ∧
+      ArrKindsPreserved H H' addresses addresses' mem mem') ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
       (Lir.State.mk mem ctx ({ fn, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 w } :: rest))
       (clock + c) (.resource .heap) := by
@@ -700,7 +704,7 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       subst hvl
       refine Or.inl ⟨_, mem, H, addresses, .lit (.nat n), bump, slots, lists, 0,
         ensureUniq_keep hfn (.inl ⟨hlt, rfl⟩) (fun hge => absurd hge (by omega)), h, hw, ?_,
-        .inl ⟨hlt, rfl⟩, .inl ⟨hlt, rfl⟩, hS, home⟩
+        .inl ⟨hlt, rfl⟩, .inl ⟨hlt, rfl⟩, hS, home, .inl rfl, ArrKindsPreserved.refl _ _ _⟩
       left
       simp [Own.Plain.evalEnsureUnique, hget0]
     · have hge := hleaf.ge
@@ -709,30 +713,31 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       · subst h1
         refine Or.inl ⟨_, mem, H, addresses, .loc l, bump, slots, lists, 0,
           ensureUniq_keep hfn (.inr ⟨hge, _, (NatLeafCell.view hleaf)⟩) (fun _ => ⟨_, _, _, hleaf⟩), h, hw, ?_,
-          .inr ⟨hge, _, (NatLeafCell.view hleaf)⟩, .inr ⟨_, _, _, hleaf⟩, hS, home⟩
+          .inr ⟨hge, _, (NatLeafCell.view hleaf)⟩, .inr ⟨_, _, _, hleaf⟩, hS, home, .inl rfl,
+          ArrKindsPreserved.refl _ _ _⟩
         left
         simp [Own.Plain.evalEnsureUnique, hget0, hcell]
       · have hgt : 1 < refs := by have := hleaf.cell.shell.refs_pos; omega
         rcases ensureUniq_shared hok hfn h hHok hS home hcell hgt ha with
           ⟨u, mem', bump', slots', lists', c, heval, hret, hready, ⟨cls, cap', limbs', hleaf'⟩,
-            hS', hH', -⟩ | hfail
+            hS', hH', hkinds⟩ | hfail
         · have hge' := hleaf'.ge
           unfold Own.natCellMin at hge'
           exact Or.inl ⟨u, mem', _, _, .loc H.size, bump', slots', lists', c, hret, hready,
             placeAddr_new addresses H.size u, .inl heval, .inr ⟨hge', _, (NatLeafCell.view hleaf')⟩,
-            .inr ⟨_, _, _, hleaf'⟩, hS', hH'⟩
+            .inr ⟨_, _, _, hleaf'⟩, hS', hH', .inr rfl, hkinds⟩
         · exact Or.inr hfail
   · simp only [Own.RVal.natIn, Option.some.injEq] at hn
     subst hn
     have hext : (fun k => ext k + Own.Rc.refsIn k [.lit (.nat m)]) = ext := funext fun k => by
       simp [Own.Rc.refsIn]
     rcases ensureUniq_static hok hfn (h.congr_external hext) hHok hS home hSw with
-      ⟨u, mem', bump', slots', lists', c, hret, hready, ⟨cls, cap', limbs', hleaf'⟩, hS', hH', -⟩ | hfail
+      ⟨u, mem', bump', slots', lists', c, hret, hready, ⟨cls, cap', limbs', hleaf'⟩, hS', hH', hkinds⟩ | hfail
     · have hge' := hleaf'.ge
       unfold Own.natCellMin at hge'
       exact Or.inl ⟨u, mem', _, _, .loc H.size, bump', slots', lists', c, hret, hready,
         placeAddr_new addresses H.size u, .inr ⟨hge, rfl, rfl, rfl⟩, .inr ⟨hge', _, (NatLeafCell.view hleaf')⟩,
-        .inr ⟨_, _, _, hleaf'⟩, hS', hH'⟩
+        .inr ⟨_, _, _, hleaf'⟩, hS', hH', .inr rfl, hkinds⟩
     · exact Or.inr hfail
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

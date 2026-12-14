@@ -31,9 +31,10 @@ open IxCC.X86 (Memory)
 /-- **Specification of the static drop.** On a value that is an immediate, or the only reference
 (`live 1 .dyn`) to a cell whose fields hold no reference, `Gen.freeLeaf` performs
 `dropAll H [value]`, keeps `UnifiedAllocatorReady` with the value's token gone, writes only the
-cell's first word and its class's free-list head (`ProtectedFrame`, `LiveTagPreserved`), charges
-nothing, and returns `1`. -/
-theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some freeLeaf)
+cell's first word and its class's free-list head (`ProtectedFrame`, `LiveTagPreserved`), keeps every
+reserved slot and every byte inside one (`ReservedKept`, `ReservedFrame`), charges nothing, and
+returns `1`. -/
+theorem freeLeaf_release_unified_kept {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some freeLeaf)
     {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {value : RVal} {word context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
@@ -43,7 +44,7 @@ theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
     (hw : valueWord addresses value = some word)
     (hleaf : ∀ l, value = .loc l → ∃ body, heap.cell? l = some (.live 1 .dyn body) ∧
       ∀ k, refsIn k body.fields = 0) :
-    ∃ heap' mem' slots' lists',
+    ∃ heap' mem' slots' lists', ReservedKept slots slots' ∧ ReservedFrame slots mem mem' ∧
       dropAll heap [value] = some heap' ∧
       UnifiedAllocatorReady heap' addresses mem' external context base bump limit slots' lists' ∧
       ProtectedFrame mem mem' context base bump ∧
@@ -85,8 +86,22 @@ theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
         exact ⟨fun j hj => hlc.cell.shell.access j (by omega), hlc.cell.shell.class_load,
           hlc.cell.shell.aligned⟩
     obtain ⟨hacc, hclsLoad, hal⟩ := hparts
-    obtain ⟨slots', lists', hinv, hprot, htag, hhead, hw1, hw2⟩ :=
-      recycle_unique_leaf hstart hc hidx hsk ha hacc hsc
+    obtain ⟨slots', lists', hkept, hinv, hprot, htag, hhead, hw1, hw2⟩ :=
+      recycle_unique_leaf_kept hstart hc hidx hsk ha hacc hsc
+    have hres : ReservedFrame slots mem (recycleParent mem context (UInt64.ofNat slots[idx].cls)
+        slots[idx].address ((lists slots[idx].cls).headD 0)) := by
+      have hsm' := List.getElem_mem hidxLt
+      have hv := hstart.slot_valid _ hsm'
+      have hb := hstart.bounds
+      have h8 := hstart.slot_bytes_pos hsm'
+      have f1 := MemFrame.write mem .w64 slots[idx].address ((lists slots[idx].cls).headD 0)
+        (by simp [X86.Width.bytes]; omega)
+      have f2 := MemFrame.write (mem.write .w64 slots[idx].address ((lists slots[idx].cls).headD 0))
+        .w64 (freeHeadAddress context (UInt64.ofNat slots[idx].cls)) slots[idx].address
+        (hstart.head_fit hv.2.1)
+      exact hstart.reservedFrame_push hsm' (by rw [hsk]; intro h'; cases h')
+        ((f1.mono (fun k hk => Or.inl (by unfold Span at hk; simpa [X86.Width.bytes] using hk))).trans
+          (f2.mono (fun k hk => Or.inr (by unfold Span at hk; simpa [X86.Width.bytes] using hk))))
     have hptr : Cond.holds .tnz .w64 slots[idx].address (UInt64.ofNat 1) = false := by
       have hbit : (slots[idx].address &&& 1).toNat = 0 := by
         rw [UInt64.toNat_and, show (UInt64.toNat 1) = 2 ^ 1 - 1 from rfl,
@@ -105,7 +120,7 @@ theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
       dsimp only
       rw [hdropEq]
       simp [dropAll]
-    refine ⟨setCell heap l .dead, _, slots', lists', hdrop, h.after_protected hprot hinv, hprot,
+    refine ⟨setCell heap l .dead, _, slots', lists', hkept, hres, hdrop, h.after_protected hprot hinv, hprot,
       htag, ?_⟩
     let e2 := ((decArrEnv slots[idx].address).insert 1 (UInt64.ofNat slots[idx].cls)).insert 2
       ((lists slots[idx].cls).headD 0)
@@ -128,12 +143,34 @@ theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
       cases value with
       | loc l => exact absurd rfl (hnonloc l)
       | lit _ | ctor0 _ | erased => simp [refsIn]
-    refine ⟨heap, mem, slots, lists, dropAll_nonloc hnonloc, h.congr_external hext,
+    refine ⟨heap, mem, slots, lists, ReservedKept.refl slots, ReservedFrame.refl slots mem,
+      dropAll_nonloc hnonloc, h.congr_external hext,
       ProtectedFrame.refl mem context base bump, LiveTagPreserved.refl heap addresses mem, ?_⟩
     refine returns1_of_star (lbl := 2) (env' := decArrEnv word) hfn rfl rfl (by arg_eval)
       (fun rest => ?_)
     refine star_br_true_fwd hfn rfl rfl rfl rfl (by unfold decArrEnv; arg_eval) (by arg_eval) hodd
       (evalArgs_nil _) rfl rfl ?_
     exact .refl _
+
+/-- **Specification of the static drop** (`freeLeaf_release_unified_kept` without the reserved-slot
+facts). -/
+theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some freeLeaf)
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {value : RVal} {word context base bump limit : Word}
+    {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem
+      (fun location => external location + refsIn location [value])
+      context base bump limit slots lists)
+    (hw : valueWord addresses value = some word)
+    (hleaf : ∀ l, value = .loc l → ∃ body, heap.cell? l = some (.live 1 .dyn body) ∧
+      ∀ k, refsIn k body.fields = 0) :
+    ∃ heap' mem' slots' lists',
+      dropAll heap [value] = some heap' ∧
+      UnifiedAllocatorReady heap' addresses mem' external context base bump limit slots' lists' ∧
+      ProtectedFrame mem mem' context base bump ∧
+      LiveTagPreserved heap' addresses mem mem' ∧
+      Returns1 P fn (decArrEnv word) mem context 0 1 mem' := by
+  obtain ⟨heap', mem', slots', lists', -, -, hrest⟩ := freeLeaf_release_unified_kept hfn h hw hleaf
+  exact ⟨heap', mem', slots', lists', hrest⟩
 
 end IxCC.Rt.Rc.Array
