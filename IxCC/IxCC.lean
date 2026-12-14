@@ -645,6 +645,7 @@ import IxCC.X86.Exe.Cells.Proof.RunParse
 import IxCC.X86.Exe.Cells.Proof.RunArgs
 import IxCC.X86.Exe.Cells.Proof.RunCalls
 import IxCC.X86.Exe.Cells.Proof.Render
+import IxCC.X86.Exe.Cells.Proof.RunResult
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
 import IxCC.X86.Exe.Bytes.Proof.Main
