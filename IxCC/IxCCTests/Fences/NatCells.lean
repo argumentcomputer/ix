@@ -116,6 +116,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsArrPrimResult
 import IxCC.Cfg.Rc.Proof.Array.CellsWholeCode
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryEntry
 import IxCC.Cfg.Rc.Proof.Array.CellsSound
+import IxCC.Recheck.Rc.Proof.CellsReplayParts
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1834,3 +1835,9 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_public_drop_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_public_drop_sound
+
+/-- info: 'IxCC.Recheck.RcReplay.runCells_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runCells_parts
+
+/-- info: 'IxCC.Recheck.RcReplay.runOptCells_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_parts
