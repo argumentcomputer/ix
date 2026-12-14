@@ -39,12 +39,16 @@ told apart from a program's own `natOverflow`.
 
 An entry owns its parameters and releases each one, so a slow edge first increments every
 register operand once per occurrence, by a call of `inc` (the count-increment procedure, which
-leaves an immediate and a static cell unchanged). With no `inc` the slow edge fails with
+leaves an immediate and a static cell unchanged). The caller takes the result as a fresh, unique
+value, but an entry may return one of its arguments; the slow edge passes the result through
+`unique` (the packed `w64` `ensureUnique` wrapper: an immediate or a cell of count one as it is,
+any other cell cloned and released). With no `inc` or no `unique` the slow edge fails with
 `natOverflow`, as it does with no entry. -/
 structure NatSlow where
   entry : Lam.Prim → Option FunId := fun _ => none
   library : FunId → Bool := fun _ => false
   inc : Option FunId := none
+  unique : Option FunId := none
 
 /-- `LowerRaw`'s tables with the slow-path entries and the tagged registers statically known to
 hold an immediate (`immVarsOf`). -/
@@ -116,9 +120,8 @@ def untested (op : Lam.Prim) (as : List Lir.Arg) (known : List Bool) : List Lir.
 /-! ## Slow edges -/
 
 /-- Store the count word of a static cell (`Rt.immortalRc`, the high half of the header) over a
-cell a library entry returned. The ownership map takes such a result as unique, but an entry may
-return one of its arguments, whose count the slow edge's increment raised; a static cell is
-neither counted nor released, so that uniqueness is never relied on. -/
+leaf cell `leafStmts` builds: a natural the source holds as a literal, which no release, counted
+or not, may free. -/
 def markStatic (r : VReg) : Lir.Stmt :=
   .store .w32 { base := some (.v r), disp := 4 } (.imm 0x80000000)
 
@@ -187,23 +190,20 @@ def incOperands (inc : FunId) (as : List Lir.Arg) : M (List Lir.Stmt) :=
     | .v x => do pure (some (.call [← freshReg] inc [.v x, .imm 3]))
     | _ => pure none
 
-/-- The cold slow block of `op` on `as`: the operands' increments and the call of its entry,
-whose result goes to `join` (a returned cell made static first); with no entry or no `inc`,
+/-- The cold slow block of `op` on `as`: the operands' increments, the call of its entry and the
+result made unique, which goes to `join`; with no entry, no `inc` or no `unique`,
 `fail natOverflow`. -/
 def slowBlock (S : NatSlow) (op : Lam.Prim) (as : List Lir.Arg) (join : Nat) : M Nat :=
-  match S.entry op, S.inc with
-  | some g, some inc => do
+  match S.entry op, S.inc, S.unique with
+  | some g, some inc, some unique => do
     let incs ← incOperands inc as
     let r ← freshReg
+    let u ← freshReg
     let l ← newLabel
-    let mark ← newLabel
-    let done ← newLabel
-    put l { body := incs ++ [.call [r] g as], term := .br .tz (.v r) (.imm 1) (loc mark) (loc done)
-            cold := true }
-    put mark { body := [markStatic r], term := .jump ⟨.loc join, [.v r]⟩, cold := true }
-    put done { term := .jump ⟨.loc join, [.v r]⟩, cold := true }
+    put l { body := incs ++ [.call [r] g as, .call [u] unique [.v r]]
+            term := .jump ⟨.loc join, [.v u]⟩, cold := true }
     pure l
-  | _, _ => coldBlock (.fail .natOverflow)
+  | _, _, _ => coldBlock (.fail .natOverflow)
 
 /-- Run `m` and send every `fail natOverflow` block it adds (its overflow edges) to `slow`. -/
 def overflowTo (slow : Nat) (m : M Unit) : M Unit := do

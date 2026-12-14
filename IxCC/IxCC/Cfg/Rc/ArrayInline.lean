@@ -1045,7 +1045,7 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
     if let some why := NatCells.libraryRefusal F arrL slow then throw why
   let uniqSets :=
     DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs natCells)
-  let pairs ← consumeAll P arrL uniqSets true natCells
+  let pairs ← consumeAll P (if natCells then NatCells.cellsLayout arrL else arrL) uniqSets true natCells
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))

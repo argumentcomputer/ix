@@ -4030,8 +4030,9 @@ structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
   listMatch : ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
     ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) = true
   arrLayoutOk : Raw.arrLayoutOk F (arrLayoutOf F) = true
-  consuming : ArrayNative.consumeAll P (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs natCells)
-    true natCells = .ok pairs
+  consuming : ArrayNative.consumeAll P
+    (if natCells then Cfg.Rc.NatCells.cellsLayout (arrLayoutOf F) else arrLayoutOf F)
+    (arrUniqSetsOf F bodies borrows uniqs natCells) true natCells = .ok pairs
   lowering : ArrLowersTo natCells slow F P config pairs functions
   switches : Rt.checkSwitches P.base = .ok ()
 

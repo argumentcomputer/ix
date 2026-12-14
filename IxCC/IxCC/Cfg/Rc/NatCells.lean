@@ -285,7 +285,8 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (consum
     Except String (List Lir.Func) := do
   let slow := { slow with
     library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
-    inc := some l.incWrapper }
+    inc := some l.incWrapper
+    unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
   let RG := cellTables l (cellsLayout arrL) consumed slow
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then
