@@ -25,6 +25,7 @@
   21. E2: Fail-closed circuit entrypoints (`verifyParseWith`, `verifyElabWith`, `verifyElabStxWith`) & `verifyElabClaimPure`
   22. CorePure-vs-monadic agreement on `hashAlphaEnvHost` & `hashExportsHost`
   23. E12-lite first-order `Ix.ConstantInfo -> Ixon.Constant` v5 serializer, `AssumptionTree` root, & `ElabCmd`
+  23b. `ix elab` kernel notes: the axioms of the emitted environment and the missing role binding
   24. Red-team soundness, >64-command fuel, and E12-lite fail-closed hardening
   25. Frontend output checked by IxCK in strict mode, with must-reject cases (`ixckSuite`)
 
@@ -1962,6 +1963,47 @@ def testE12LiteAndElabCmd : Bool :=
   | .ok b => b
   | .error _ => false
 
+/-! ## 23b. `ix elab` Kernel Notes (the axioms of the emitted environment, no role binding) -/
+
+def testElabKernelNotesResult : Except String Bool := do
+  let mentions (lines : List String) (part : String) : Bool :=
+    lines.any fun l => (l.splitOn part).length > 1
+  let envOf (src : String) (seedPrelude : Bool) : Except String Ixon.Env := do
+    let (_, _, env?, _) ← Ix.Cli.ElabCmd.buildElabArtifacts src "<notes>" .ixonEnv seedPrelude false false false
+    match env? with
+    | some env => pure env
+    | none     => throw "ElabCmd: no Ixon environment for --kind ixon"
+  -- The quickstart source over the default prelude: the prelude's 19 primitive axioms and `Char`.
+  let quick ← envOf "def idNat (n : Nat) : Nat := n\n" true
+  let preludeAxioms := #["Char", "Char.ofNat", "Char.toNat", "Char.utf8Size",
+    "Nat.add", "Nat.beq", "Nat.ble", "Nat.div", "Nat.mod", "Nat.mul", "Nat.pow", "Nat.pred", "Nat.sub",
+    "String.append", "String.back", "String.isEmpty", "String.length", "String.push",
+    "String.singleton", "String.utf8ByteSize"]
+  let quickAxioms := Ix.Cli.ElabCmd.envAxiomNames quick
+  if quickAxioms != preludeAxioms then
+    throw s!"the quickstart environment's axioms are not the 20 the notes and docs name: {quickAxioms}"
+  let quickNotes := Ix.Cli.ElabCmd.kernelNotes quick true
+  unless mentions quickNotes "20 axiom(s)" && mentions quickNotes "Nat.add" &&
+      mentions quickNotes "not Lean's Init" && mentions quickNotes "no role binding" do
+    throw s!"ix elab notes for the quickstart environment do not name its axioms, the prelude and the missing role binding: {quickNotes}"
+  -- A module that declares what it uses, without the prelude: no axiom, one note.
+  let clean ← envOf "inductive U : Type\n  | mk : U\n\ndef idU (u : U) : U := u\n" false
+  unless (Ix.Cli.ElabCmd.envAxiomNames clean).isEmpty do
+    throw s!"a prelude-free module without axioms lists axioms: {Ix.Cli.ElabCmd.envAxiomNames clean}"
+  let cleanNotes := Ix.Cli.ElabCmd.kernelNotes clean false
+  unless cleanNotes.length == 1 && mentions cleanNotes "no role binding" do
+    throw s!"ix elab notes for a clean prelude-free module should be the role-binding note alone: {cleanNotes}"
+  -- A user axiom is listed.
+  let withAxiom ← envOf "inductive U : Type\n  | mk : U\n\naxiom extra : U\n" false
+  unless Ix.Cli.ElabCmd.envAxiomNames withAxiom == #["extra"] do
+    throw s!"a user axiom is not listed: {Ix.Cli.ElabCmd.envAxiomNames withAxiom}"
+  return true
+
+def testElabKernelNotes : Bool :=
+  match testElabKernelNotesResult with
+  | .ok b => b
+  | .error _ => false
+
 /-! ## 24. Red-Team Soundness, >64-Command Fuel, and E12-Lite Fail-Closed Hardening -/
 
 def testRedTeamHardeningResult : Except String Bool := do
@@ -2422,6 +2464,8 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
     testCorePureMonadicParity
   itBool "23. E12-lite Ixon v5 serializer, AssumptionTree root parity, & ElabCmd round-trip"
     testE12LiteAndElabCmd
+  itBool "23b. ix elab kernel notes: the emitted environment's axioms (the prelude's 20) and the missing role binding"
+    testElabKernelNotes
   itBool "24. Red-team soundness, >64-command fuel, & E12-lite fail-closed hardening"
     testRedTeamHardening
 
@@ -2502,6 +2546,10 @@ run_meta do
   | .ok true => pure ()
   | .ok false => throwError "testE12LiteAndElabCmd returned false"
   | .error msg => throwError s!"testE12LiteAndElabCmd failed: {msg}"
+  match testElabKernelNotesResult with
+  | .ok true => pure ()
+  | .ok false => throwError "testElabKernelNotes returned false"
+  | .error msg => throwError s!"testElabKernelNotes failed: {msg}"
   match testRedTeamHardeningResult with
   | .ok true => pure ()
   | .ok false => throwError "testRedTeamHardening returned false"
