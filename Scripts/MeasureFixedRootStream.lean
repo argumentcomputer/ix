@@ -19,6 +19,9 @@ tiling2-fixed-root-stream ntt <k> <lb> <depth>
     down to <depth> levels (0: `cosetLde` as written). The checksum must not depend on <depth>.
 tiling2-fixed-root-stream cols <k> <lb> <n> <par> <depth>
     <n> columns extended and packed, <par> + 1 at a time.
+tiling2-fixed-root-stream hash <h> <width> <rows> <cols>
+    the digests of 2 ^ <h> rows of <width> packed columns (`groupDigests`, no extension): the
+    cost of the hashing alone, the rows in 2 ^ <rows> ranges.
 tiling2-fixed-root-stream stream <key.vk> [--shift S] [--cols P] [--rows R] [--ntt N]
     [--only CI] [--extra-blowup E] [--compare]
     the streamed root of a system with the fixed widths and heights of the key, heights divided
@@ -97,6 +100,27 @@ def colsBench (k lb n par depth : Nat) : IO UInt32 := do
   let t2 ← IO.monoMsNow
   IO.println s!"{n} columns extended and packed, {par + 1} at a time: {t2 - t1} ms \
     ({(t2 - t1) / (max 1 n)} ms a column of wall time) bytes={sz} {← mem}"
+  return 0
+
+def hashBench (h width rows cols : Nat) : IO UInt32 := do
+  let out ← IO.getStdout
+  IO.println s!"hash: rows=2^{h} width={width} ranges=2^{rows} start: {← mem}"
+  let t0 ← IO.monoMsNow
+  let packed ← IO.lazyPure fun _ => Array.ofFn (n := width) fun c : Fin width =>
+    Hashers.rowBytes (Array.ofFn (n := 2 ^ h) fun r : Fin (2 ^ h) => entry r.val c.val)
+  let sz := packed.foldl (fun acc b => acc + b.size) 0
+  let t1 ← IO.monoMsNow
+  IO.println s!"{width} packed columns: {t1 - t0} ms bytes={sz} {← mem}"
+  out.flush
+  let g : List (Nat × Nat) := (List.range width).map fun c => (0, c)
+  let p : StreamPar := { cols := cols, rows := rows, ntt := 0 }
+  let ds ← IO.lazyPure fun _ =>
+    groupDigests p DomainSep.v6Batch.leafKey Blake3.flagDeriveKeyMaterial h
+      (fun q => packed.getD q.2 ByteArray.empty) g
+  let w := digestWords (ds.getD (2 ^ h - 1) default)
+  let t2 ← IO.monoMsNow
+  IO.println s!"group digests: {t2 - t1} ms ({(t2 - t1) * 1000000 / 2 ^ h} ns a row) \
+    size={ds.size} last={w} {← mem}"
   return 0
 
 structure Opts where
@@ -194,6 +218,11 @@ def main (args : List String) : IO UInt32 :=
     | some k, some lb, some n, some par, some depth =>
       MeasureFixedRootStream.colsBench k lb n par depth
     | _, _, _, _, _ => do IO.eprintln "cols <k> <lb> <n> <par> <depth>"; return 2
+  | ["hash", h, width, rows, cols] =>
+    match h.toNat?, width.toNat?, rows.toNat?, cols.toNat? with
+    | some h, some width, some rows, some cols =>
+      MeasureFixedRootStream.hashBench h width rows cols
+    | _, _, _, _ => do IO.eprintln "hash <h> <width> <rows> <cols>"; return 2
   | "stream" :: path :: rest =>
     match MeasureFixedRootStream.parseOpts {} rest with
     | .ok o => MeasureFixedRootStream.stream path o
