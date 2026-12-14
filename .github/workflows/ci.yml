@@ -631,6 +631,7 @@ jobs:
           changed=$(git diff --name-only "$BASE_SHA"...HEAD -- \
             tools/formal-aiur.keys \
             'tools/ixvm-c*.json' \
+            tools/ep1-tiling2/ \
             'Tests/Fixtures/*-closure-manifest.txt' \
             '**/ClosureManifest.lean' \
             '**/CompiledIxVMClosureManifest.lean' \
@@ -647,7 +648,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             echo "Pin changes and closure root lists (old lines -, new lines +)"
             git diff --no-ext-diff --no-color --unified=0 "$BASE_SHA"...HEAD -- \
-              tools/formal-aiur.keys 'tools/ixvm-c*.json'
+              tools/formal-aiur.keys 'tools/ixvm-c*.json' tools/ep1-tiling2/
             git diff --no-ext-diff --no-color --unified=0 "$BASE_SHA"...HEAD -- \
               'Tests/Fixtures/*-closure-manifest.txt' | \
               awk '/^diff --git / || /^[+-]# (definitional closure of|constants) /'
