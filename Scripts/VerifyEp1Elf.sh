@@ -115,11 +115,12 @@ case "$profile" in
   tiling2-compact)
     # `stark compact 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-compact.vk
     # Pinned `blake3(vkBytes)` = cde5d905d8fb15367368ce831b12b03ef9b4c56205d6ca398afbce42d9352889
-    # The four pins are the output of --derive-pins; empty until that has been run and reviewed.
-    target=
-    env_root=
-    thm_digest=
-    spec=
+    # The four pins are the output of --derive-pins (for a tiling2-* profile, empty until that has
+    # been run and reviewed); spec is verifyEp1Tiling2CompactPinned_sound_bits_124_ep1.
+    target=97c2d3d2968e89c15fb11f014e402a70b1f3799a72ec73d819ffd6bb16d8e593
+    env_root=0cf3b65bef754318d9f1347007168851ea641fbf93a265e5938c6d9a1474540b
+    thm_digest=c2c2fa6d6bc697a8399ec37a95f674c7a52e8d9588f73953dc89df823fb834f6
+    spec=8612be0e2616c54b6ef4638c3ff59729c9834a256b855d430f8c8989473cbc01
     verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2CompactPinned
     helpers=Scripts/Ep1/Ep1Tiling2Helpers.lean
     theorem_src=Scripts/Ep1/Ep1Tiling2Theorem.lean
