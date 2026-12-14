@@ -114,10 +114,12 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {tf : ArrStaticFns}
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc tf (.packed .w64)))
     {T : Rt.Lower.Tables} (hT : BoolsOk T) {t e : Word} (hte : T.bools = some (t, e))
-    (hentry : EntryDecOk lp g op (ownTables T)) {pre : Lir.Env → Memory → List Nat → Prop}
+    {ok : Own.Body → Prop} (hentry : EntryDecOk lp g op (ownTables T) ok)
+    {pre : Lir.Env → Memory → List Nat → Prop}
     (hfast : FastLeafDec lp ctx fn off C op as t e pre fast)
     {ρ : Lir.Env} {H0 H' : Own.Heap true} {addresses : AddressMap} {mem : Memory}
-    {ext : Nat → Nat} {base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
+    {lists : Nat → List Word}
     {S : StaticSet} {vs : List Own.RVal} {ns : List Nat} {b : Bool} {v : Own.RVal}
     (hargs : ListRel (SlowArg ρ addresses S) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
     (htsr : ∀ a ∈ ts, ArgReads st.fresh a) {tws : List Word}
@@ -126,18 +128,17 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
       ∀ ρ' : Lir.Env, (∀ y, y < st.fresh → ρ'[y]? = ρ[y]?) → pre ρ' mem ns)
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v) (hns : Own.Plain.natArgsIn H0 vs = some ns)
     (hsem : op.sem ns = some (.bool b))
-    (heval : Own.Plain.evalPrim (ownTables T) H0 op vs = .ok (v, H')) (hHok : Own.Rc.HeapOk H0)
-    (ready : UnifiedAllocatorReady H0 addresses mem ext ctx base bump limit slots lists)
-    (hS : StaticNatCells mem S) (home : StaticHome slots S) (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' ρj c,
+    (heval : Own.Plain.evalPrim (ownTables T) H0 op vs = .ok (v, H'))
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (rest : List Lir.Frame) :
+    (∃ mem' addresses' bump' slots' lists' S' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[x]? = some (if b then t else e) ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
       H' = H0 ∧
-      UnifiedAllocatorReady H0 addresses' mem' ext ctx base bump' limit slots' lists' ∧
-      valueWord addresses' v = some (if b then t else e) ∧
-      (∀ k rc m b, H0.cell? k = some (.live rc m b) → addresses' k = addresses k) ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
+      SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
+        slots' lists' S' ∧
+      valueWord addresses' v = some (if b then t else e)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) (clock + c)
       (.resource .heap) := by
@@ -241,29 +242,28 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   have slowCase : ∀ (ρs : Lir.Env) (c0 : Nat), (∀ y, y < st.fresh → ρs[y]? = ρ[y]?) →
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c0
         (Lir.atState mem ctx fn (off + (st.next + 1)) 0 ρs rest) →
-      (∃ mem' addresses' bump' slots' lists' ρj c,
+      (∃ mem' addresses' bump' slots' lists' S' ρj c,
         Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
           (Lir.atState mem' ctx fn (off + st.next) 0 ρj rest) ∧
         ρj[x]? = some (if b then t else e) ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
         H' = H0 ∧
-        UnifiedAllocatorReady H0 addresses' mem' ext ctx base bump' limit slots' lists' ∧
-        valueWord addresses' v = some (if b then t else e) ∧
-        (∀ k rc m b, H0.cell? k = some (.live rc m b) → addresses' k = addresses k) ∧
-        StaticNatCells mem' S ∧ StaticHome slots' S) ∨
+        SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
+          slots' lists' S' ∧
+        valueWord addresses' v = some (if b then t else e)) ∨
       ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
         (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) (clock + c)
         (.resource .heap) := by
     intro ρs c0 hag hstar0
     rcases slowBlock_dec_spec (ctx := ctx) hF hH h3' hC2 hg hi hu hwrap hp huq hentry hjlb hjp
-        (slowArgs_agree hag hreads hargs) hreads hdup heval hctor hHok ready hS home rest with
-      ⟨uw, mem', addresses', bump', slots', lists', ρj, c, hstar, hx, hkeep, ready', hvw', haddr,
-        hS', home'⟩ | ⟨c, hreach⟩
+        (slowArgs_agree hag hreads hargs) hreads hdup heval hctor inv rest with
+      ⟨uw, mem', addresses', bump', slots', lists', S', ρj, c, hstar, hx, hkeep, hstep, hvw'⟩ |
+        ⟨c, hreach⟩
     · have huw : uw = if b then t else e := by
         rw [hvw addresses'] at hvw'
         exact (Option.some.inj hvw').symm
       subst huw
-      exact .inl ⟨mem', addresses', bump', slots', lists', ρj, _, hstar0.trans hstar, hx,
-        fun y hy hyx => (hkeep y hy hyx).trans (hag y hy), hH', ready', hvw', haddr, hS', home'⟩
+      exact .inl ⟨mem', addresses', bump', slots', lists', S', ρj, _, hstar0.trans hstar, hx,
+        fun y hy hyx => (hkeep y hy hyx).trans (hag y hy), hH', hstep, hvw'⟩
     · refine .inr ⟨c + c0, fun clock => ?_⟩
       rw [← Nat.add_assoc]
       exact Sem.Reaches.star hstar0 (hreach clock)
@@ -297,9 +297,9 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
         (ρ' := ρ2.insert x (if b then t else e)) (vals := [if b then t else e])
         hF hlb hpos hterm.symm (by simp [Lir.evalArgs, Lir.Arg.eval, hr2]) hjlb
         (by simp [hjp, Lir.bindParams])
-      refine .inl ⟨mem, addresses, bump, slots, lists, ρ2.insert x (if b then t else e), _,
+      refine .inl ⟨mem, addresses, bump, slots, lists, S, ρ2.insert x (if b then t else e), _,
         hstar1.trans (hstar2.trans (Lir.star_of_step hj)), by simp, fun y hy hyx => ?_,
-        hH', ready, hvw addresses, fun _ _ _ _ _ => rfl, hS, home⟩
+        hH', SlowStep.refl inv, hvw addresses⟩
       rw [Lir.env_insert_ne _ _ (Ne.symm hyx)]
       exact hag2 y hy
     · exact slowCase ρ2 _ hag2 (hstar1.trans hstar2)

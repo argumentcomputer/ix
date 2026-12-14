@@ -41,8 +41,8 @@ body of a block, `alloc` the `.packed .w64` allocator): on an operand `a` holdin
 as its size, and leave its address `u` in `c`. That is the model's placement of `w.toNat`
 (`Own.Plain.placeNat`): a fresh location bound to `u`, holding `Own.natBody w.toNat`, owned by
 the caller (one more external reference), under the allocator invariant, with every static cell
-kept, still in its reserved slot (`StaticHome`). When the allocator has no room the run stops with
-`.heap`. -/
+kept, still in its reserved slot (`StaticHome`), and the array kind recorded by every live cell of
+`H` kept. When the allocator has no room the run stops with `.heap`. -/
 theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : Lir.Block}
     {t : Ops.Fns} (hF : P.funcs[fn]? = some F) (hb : F.blocks[lbl]? = some blk)
     (hf : FnsOk P t (.packed .w64)) {c : VReg} {a : Lir.Arg}
@@ -60,7 +60,9 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
       UnifiedAllocatorReady (H.alloc .rc (Own.natBody w.toNat)).2 (placeAddr addresses H.size u)
         mem' (fun k => ext k + Own.Rc.refsIn k [.loc H.size]) ctx base bump' limit slots' lists' ∧
       (∃ cls cap, BigNat.NatLeafCell mem' u 1 cls cap [w] w.toNat) ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
+      StaticNatCells mem' S ∧ StaticHome slots' S ∧
+      ArrKindsPreserved H (H.alloc .rc (Own.natBody w.toNat)).2 addresses
+        (placeAddr addresses H.size u) mem mem') ∨
     ∀ rest, ∃ c', ∀ clock, Sem.Reaches (Lir.semStep P) (Lir.atState mem ctx fn lbl 0 ρ rest)
       (clock + c') (.resource .heap) := by
   have halloc : ArrayAllocator mem ctx base bump limit lists := ready.toArrayAllocator
@@ -156,7 +158,9 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
       (fun child hmem => by simp [Own.natBody] at hmem) (fun k => hbal1 k)
     refine .inl ⟨u, mem3, bump1, slots1, lists1, 2 + 0 + 1, fun rest => ?_,
       placeNat_big H hge, hready1, ⟨_, _, hleaf⟩,
-      StaticNatCells.of_alloc ready.idle halloc hS home hd.step hfr, home.mono hkept⟩
+      StaticNatCells.of_alloc ready.idle halloc hS home hd.step hfr, home.mono hkept,
+      ready.allocStep_arrKindsPreserved hd.step hfr fun l' r m b' hl hc' =>
+        ⟨r, m, b', by rwa [(Own.Proof.Ext.alloc .rc H _).2 l' hl] at hc'⟩⟩
     exact star_call1 hF hb hpos0 hst0 hargs0 hf.alloc hbind0 hret
       (star_store hF hb hpos1 hst1 hm1 ha1 hwr1
         (star_store hF hb hpos2 hst2 hm2 rfl hwr2 (.refl _)))
@@ -482,7 +486,7 @@ theorem rootWrapper_step {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
     rcases leafCounted_spec (P := P) (fn := wfn) (lbl := 3 * k + 1) (c := arity + k) (a := .v k)
         hw hbig hf rfl hwk hca hge ready hHok hS home with
       ⟨u, mem'', bump'', slots'', lists'', c', hstar2, hpl, hready2, ⟨cls, cap, hleaf⟩, hS2,
-        home2⟩ | hfail
+        home2, -⟩ | hfail
     · let ρ2 := ρ.insert (arity + k) u
       let ρ3 := ρ2.insert (3 * arity + k) u
       have hjump : ∀ rest, Sem.Star (Lir.semStep P)

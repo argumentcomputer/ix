@@ -1,4 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsUniq
+import IxCC.Cfg.Rc.Proof.Array.CellsSlowHeap
+import IxCC.Cfg.Rc.Proof.Physical.ReuseWrappers
 
 /-! # The slow block of a `Nat` primitive in the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -73,6 +75,38 @@ theorem placeNat_big {nc : Bool} (H : Own.Heap nc) {n : Nat} (h : 2 ^ 63 ≤ n) 
   simp only [Own.Plain.placeNat, Own.natCellMin, Nat.not_lt.mpr h, ↓reduceIte]
   rfl
 
+/-- `incList` on an ordered heap keeps every live cell live, with its mode and body. -/
+theorem incList_live_fwd {nc : Bool} {H H1 : Own.Heap nc} {vs : List Own.RVal}
+    (hok : Own.Rc.HeapOk H) (h : Own.Plain.incList H vs = some H1) {l r : Nat} {m : Own.OMode}
+    {b : Own.Body} (hc : H.cell? l = some (.live r m b)) :
+    ∃ r1, H1.cell? l = some (.live r1 m b) := by
+  have h1 := (incList_cell_exact h hok).2 l
+  rw [hc] at h1
+  cases m with
+  | dyn => exact ⟨_, h1⟩
+  | static => exact ⟨_, h1⟩
+
+/-- The model's placement of a natural keeps the heap's cells and adds at most a leaf cell. -/
+theorem placeNat_cells {nc : Bool} {H H'' : Own.Heap nc} {n : Nat} {r : Own.RVal}
+    (h : Own.Plain.placeNat H n = (r, H'')) :
+    H.size ≤ H''.size ∧ (∀ l, l < H.size → H''.cell? l = H.cell? l) ∧
+    ∀ l rc m b, H''.cell? l = some (.live rc m b) → H.size ≤ l → b = Own.natBody n := by
+  by_cases hn : n < 2 ^ 63
+  · rw [placeNat_small H hn] at h
+    cases h
+    exact ⟨Nat.le_refl _, fun _ _ => rfl, fun l _ _ _ hc hl =>
+      absurd (Own.Proof.cell?_some hc) (Nat.not_lt.mpr hl)⟩
+  · rw [placeNat_big H (Nat.le_of_not_lt hn)] at h
+    cases h
+    have hs := Own.Proof.alloc_size .rc H (Own.natBody n)
+    refine ⟨by omega, (Own.Proof.Ext.alloc .rc H _).2, fun l rc m b hc hl => ?_⟩
+    have hlt := Own.Proof.cell?_some hc
+    have hl' : l = H.size := by omega
+    subst hl'
+    rw [Own.Proof.alloc_cell] at hc
+    cases hc
+    rfl
+
 /-! ## The library entry -/
 
 /-- **What a library entry does to the owned heap**, from `H0`, the heap before the slow edge's
@@ -96,38 +130,54 @@ def EntryHeap (H0 : Own.Heap true) (S : StaticSet) (addresses' : AddressMap) (n 
     addresses' l = some rw ∧ H' = Own.Rc.setCell H0 l (.live (rc + 1) .dyn (Own.natBody n))) ∨
   (2 ^ 63 ≤ n ∧ rv = .lit (.nat n) ∧ S rw n ∧ H' = H0)
 
+/-- `EntryHeap`'s outcomes keep every live cell of `H0` live, with its mode and body. -/
+theorem EntryHeap.live_fwd {H0 H' : Own.Heap true} {S : StaticSet} {addresses' : AddressMap}
+    {n : Nat} {rv : Own.RVal} {rw : Word} (heh : EntryHeap H0 S addresses' n rv rw H')
+    {l r : Nat} {m : Own.OMode} {b : Own.Body} (hc : H0.cell? l = some (.live r m b)) :
+    H0.size ≤ H'.size ∧ ∃ r', H'.cell? l = some (.live r' m b) := by
+  have hl := Own.Proof.cell?_some hc
+  rcases heh with ⟨-, -, -, rfl⟩ | ⟨-, -, -, rfl⟩ | ⟨l0, rc, hc0, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+  · exact ⟨Nat.le_refl _, r, hc⟩
+  · refine ⟨by have := Own.Proof.alloc_size .rc H0 (Own.natBody n); omega, r, ?_⟩
+    rw [(Own.Proof.Ext.alloc .rc H0 _).2 l hl]; exact hc
+  · have hl0 := Own.Proof.cell?_some hc0
+    refine ⟨Nat.le_of_eq (Own.Rc.setCell_size H0 l0 _).symm, ?_⟩
+    rw [Own.Rc.setCell_cell H0 l0 _ hl0]
+    by_cases hk : l0 = l
+    · subst hk
+      rw [hc] at hc0
+      cases hc0
+      exact ⟨r + 1, by simp⟩
+    · simp only [hk, ↓reduceIte]; exact ⟨r, hc⟩
+  · exact ⟨Nat.le_refl _, r, hc⟩
+
 /-- **The premise on the library entry `g` of `op`.** Called on the words `ws` of argument values
 `vs` holding the naturals `ns`, each value's reference owned by the entry (the owned heap is
-`incList H0 vs` and the external counts carry `vs`), with every static cell of `S` in a reserved
-slot: `g` binds its parameters and either returns the word `rw` of a value `rv` holding
+`incList H0 vs` and the external counts carry `vs`), from a heap state of the slow edge
+(`SlowHeap`): `g` binds its parameters and either returns the word `rw` of a value `rv` holding
 `op`'s natural `n`, owned by the caller, after which the heap is one of `EntryHeap`'s four
-outcomes on `H0`, the allocator invariant holds, every live cell of `H0` keeps its address,
-the static cells are kept and every reserved slot is still a slot (`ReservedKept`); or it stops
-with `.heap`.
+outcomes on `H0` and the run is a `SlowStep` from the entry's start (the heap state again, every
+live cell at its address and with its array kind, the static set grown at most); or it stops with
+`.heap`.
 
 It assumes that the entry's results are canonical (`EntryHeap`): an immediate below `2^63`, a
-cell only from `2^63` on. The entry's run itself is not proved here, so its effect on the slot
-list is stated rather than derived: `ReservedKept` across the run, from which `StaticHome` after
-the entry follows (`StaticHome.mono`). It is what the allocator steps' `_kept` lemmas compose to,
-and holds for any entry built from them. -/
-def EntryOk (P : Lir.Program) (g : Nat) (op : Lam.Prim) : Prop :=
+cell only from `2^63` on. -/
+def EntryOk (P : Lir.Program) (g : Nat) (op : Lam.Prim) (ok : Own.Body → Prop) : Prop :=
   ∀ (H0 H1 : Own.Heap true) (addresses : AddressMap) (mem : Memory) (ext : Nat → Nat)
-    (ctx base bump limit : Word) (slots : List Slot) (lists : Nat → List Word) (S : StaticSet)
+    (ctx base bump limit : Word) (regionBytes : Nat) (slots : List Slot)
+    (lists : Nat → List Word) (S : StaticSet)
     (vs : List Own.RVal) (ws : List Word) (ns : List Nat) (n : Nat),
     ListRel (CellWord addresses S) vs ws →
     Own.Plain.natArgsIn H0 vs = some ns → op.sem ns = some (.nat n) →
     Own.Rc.HeapOk H0 → Own.Plain.incList H0 vs = some H1 →
-    UnifiedAllocatorReady H1 addresses mem (fun k => ext k + Own.Rc.refsIn k vs) ctx base bump
-      limit slots lists →
-    StaticNatCells mem S → StaticHome slots S →
+    SlowHeap ok H1 addresses mem (fun k => ext k + Own.Rc.refsIn k vs) ctx base bump limit
+      regionBytes slots lists S →
     ∃ gF env, P.funcs[g]? = some gF ∧ Lir.bindParams {} gF.params ws = some env ∧
-      ((∃ rw mem' H' addresses' rv bump' slots' lists' c,
+      ((∃ rw mem' H' addresses' rv bump' slots' lists' S' c,
         Returns1 P g env mem ctx c rw mem' ∧
-        UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [rv]) ctx base
-          bump' limit slots' lists' ∧
-        StaticNatCells mem' S ∧ ReservedKept slots slots' ∧
-        (∀ l rc m b, H0.cell? l = some (.live rc m b) → addresses' l = addresses l) ∧
-        EntryHeap H0 S addresses' n rv rw H') ∨
+        SlowStep ok H1 addresses mem S H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [rv])
+          ctx base bump' limit regionBytes slots' lists' S' ∧
+        EntryHeap H0 S' addresses' n rv rw H') ∨
       ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
         (Lir.State.mk mem ctx ({ fn := g, label := 0, pos := 0, env } :: rest)) (clock + c)
         (.resource .heap))
@@ -161,7 +211,8 @@ theorem entryResult_unique {P : Lir.Program} {t : ArrStaticFns}
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
         ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n) ∧
-      StaticNatCells mem'' S ∧ StaticHome slots'' S) ∨
+      StaticNatCells mem'' S ∧ StaticHome slots'' S ∧
+      ArrKindsPreserved H' H'' addresses' addresses'' mem' mem'') ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
       (Lir.State.mk mem' ctx ({ fn, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 rw } ::
         rest)) (clock + c) (.resource .heap) := by
@@ -170,7 +221,7 @@ theorem entryResult_unique {P : Lir.Program} {t : ArrStaticFns}
   · exact .inl ⟨_, mem', .lit (.nat n), H', addresses', bump, slots, lists, 0,
       ensureUniq_keep hfn (.inl ⟨hlt, rfl⟩) (fun hge => absurd hge (by omega)),
       placeNat_small H' hlt, h, by simp [valueWord, natWord_of_lt hlt], fun _ _ => rfl,
-      .inl ⟨hlt, rfl⟩, .inl ⟨hlt, rfl⟩, hS, home⟩
+      .inl ⟨hlt, rfl⟩, .inl ⟨hlt, rfl⟩, hS, home, ArrKindsPreserved.refl _ _ _⟩
   · have hcell : (H0.alloc .rc (Own.natBody n)).2.cell? H0.size =
         some (.live 1 .dyn (Own.natBody n)) := Own.Proof.alloc_cell .rc H0 _
     have hn : (Own.RVal.loc H0.size).natIn (H0.alloc .rc (Own.natBody n)).2 = some n := by
@@ -187,7 +238,7 @@ theorem entryResult_unique {P : Lir.Program} {t : ArrStaticFns}
       exact .inl ⟨_, mem', .loc H0.size, _, addresses', bump, slots, lists, 0,
         ensureUniq_keep hfn (.inr ⟨hge, _, NatLeafCell.view hleaf⟩) (fun _ => ⟨_, _, _, hleaf⟩),
         placeNat_big H0 hge, h, haddr, fun _ _ => rfl, .inr ⟨hge, _, NatLeafCell.view hleaf⟩,
-        .inr ⟨_, _, _, hleaf⟩, hS, home⟩
+        .inr ⟨_, _, _, hleaf⟩, hS, home, ArrKindsPreserved.refl _ _ _⟩
   · have hl := Own.Proof.cell?_some hc0
     have hrc : 0 < rc := (hHok l rc .dyn _ hc0).2.1
     have hcell : (Own.Rc.setCell H0 l (.live (rc + 1) .dyn (Own.natBody n))).cell? l =
@@ -197,22 +248,24 @@ theorem entryResult_unique {P : Lir.Program} {t : ArrStaticFns}
       Own.Rc.setCell_size H0 l _
     rcases ensureUniq_shared hok hfn h (Own.Rc.heapOk_set_count hHok hc0 (by omega)) hS home hcell
         (by omega) haddr with
-      ⟨u, mem'', bump'', slots'', lists'', c, -, hret, hready, ⟨cls, cap, limbs, hleaf⟩, hS'', hH''⟩ |
+      ⟨u, mem'', bump'', slots'', lists'', c, -, hret, hready, ⟨cls, cap, limbs, hleaf⟩, hS'', hH'',
+        hkinds⟩ |
         hfail
     · have hge : 2 ^ 63 ≤ n := hleaf.ge
-      rw [Nat.add_sub_cancel, setCell_alloc_setCell hc0, hsz] at hready
+      rw [Nat.add_sub_cancel, setCell_alloc_setCell hc0, hsz] at hready hkinds
       refine .inl ⟨u, mem'', .loc H0.size, _, _, bump'', slots'', lists'', c, hret,
         placeNat_big H0 hge, hready, placeAddr_new _ _ _, fun k hk => ?_,
-        .inr ⟨hge, _, NatLeafCell.view hleaf⟩, .inr ⟨_, _, _, hleaf⟩, hS'', hH''⟩
+        .inr ⟨hge, _, NatLeafCell.view hleaf⟩, .inr ⟨_, _, _, hleaf⟩, hS'', hH'', hkinds⟩
       simp [placeAddr, Nat.ne_of_lt hk]
     · exact .inr hfail
   · have hext : (fun k => ext k + Own.Rc.refsIn k [.lit (.nat n)]) = ext := funext fun k => by
       simp [Own.Rc.refsIn]
     rcases ensureUniq_static hok hfn (h.congr_external hext) hHok hS home hSw with
-      ⟨u, mem'', bump'', slots'', lists'', c, hret, hready, ⟨cls, cap, limbs, hleaf⟩, hS'', hH''⟩ | hfail
+      ⟨u, mem'', bump'', slots'', lists'', c, hret, hready, ⟨cls, cap, limbs, hleaf⟩, hS'', hH'',
+        hkinds⟩ | hfail
     · refine .inl ⟨u, mem'', .loc H'.size, _, _, bump'', slots'', lists'', c, hret,
         placeNat_big H' hge, hready, placeAddr_new _ _ _, fun k hk => ?_,
-        .inr ⟨hge, _, NatLeafCell.view hleaf⟩, .inr ⟨_, _, _, hleaf⟩, hS'', hH''⟩
+        .inr ⟨hge, _, NatLeafCell.view hleaf⟩, .inr ⟨_, _, _, hleaf⟩, hS'', hH'', hkinds⟩
       simp [placeAddr, Nat.ne_of_lt hk]
     · exact .inr hfail
 
@@ -343,29 +396,28 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hentry : EntryOk lp g op) {jb : Lir.Block} {x : VReg}
+    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    (hentry : EntryOk lp g op ok) {jb : Lir.Block} {x : VReg}
     (hjb : F.blocks[off + join]? = some jb) (hjp : jb.params = [x])
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
-    {base bump limit : Word} {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
-    {vs : List Own.RVal} {ns : List Nat} {n : Nat}
+    {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    {S : StaticSet} {vs : List Own.RVal} {ns : List Nat} {n : Nat}
     (hargs : ListRel (SlowArg ρ addresses S) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v) (hns : Own.Plain.natArgsIn H0 vs = some ns)
-    (hsem : op.sem ns = some (.nat n)) (hHok : Own.Rc.HeapOk H0)
-    (ready : UnifiedAllocatorReady H0 addresses mem ext ctx base bump limit slots lists)
-    (hS : StaticNatCells mem S) (home : StaticHome slots S) (rest : List Lir.Frame) :
-    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' ρj c,
+    (hsem : op.sem ns = some (.nat n))
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (rest : List Lir.Frame) :
+    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' S'' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest) c
         (Lir.atState mem'' ctx fn (off + join) 0 ρj rest) ∧
       ρj[x]? = some uw ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
       Own.Plain.placeNat H0 n = (r, H'') ∧
-      UnifiedAllocatorReady H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r]) ctx base
-        bump'' limit slots'' lists'' ∧
+      SlowStep ok H0 addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
+        ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
       valueWord addresses'' r = some uw ∧
-      (∀ k rc m b, H0.cell? k = some (.live rc m b) → addresses'' k = addresses k) ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
-        ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n) ∧
-      StaticNatCells mem'' S ∧ StaticHome slots'' S) ∨
+        ∃ cls cap limbs, BigNat.NatLeafCell mem'' uw 1 cls cap limbs n)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest)
       (clock + c) (.resource .heap) := by
   rw [slowBlock_run Sl op as join hg hi hu st] at hrun
@@ -385,9 +437,11 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
     exact incCalls_getElem inc _ _ _ hi
   have hfresh : ∀ y ∈ regOperands as, y < st.fresh := fun y hy =>
     hreads _ (mem_regOperands hy) y rfl
+  have hHok := inv.ordered
+  have ready := inv.ready
   rcases incCalls_spec hF hlb hwrap hp (regOperands as) rvs st.fresh 0 ρ H0 mem ext hbody0 hfresh
-      hreg (fun v hv => hdup v (hsub v hv)) ready hS home with
-    ⟨H1, mem1, ρ1, c1, hlist, ready1, hS1, hkeep, hstar1⟩ | hfail
+      hreg (fun v hv => hdup v (hsub v hv)) ready inv.statics inv.home with
+    ⟨H1, mem1, ρ1, c1, hlist, ready1, hS1, hk01, hkeep, hstar1⟩ | hfail
   rotate_left
   · exact .inr (hfail rest)
   rw [← hinc] at hlist
@@ -395,8 +449,23 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
     funext fun l => by rw [hrefs]
   rw [hext1] at ready1
   have hev1 : Lir.evalArgs ρ1 as = some ws := by rw [evalArgs_agree hkeep hreads, hev]
-  obtain ⟨gF, env, hgF, hbind, hres⟩ := hentry H0 H1 addresses mem1 ext ctx base bump limit slots
-    lists S vs ws ns n hws hns hsem hHok hlist ready1 hS1 home
+  have hb1 := incList_live_back hlist
+  have inv1 : SlowHeap ok H1 addresses mem1 (fun l => ext l + Own.Rc.refsIn l vs) ctx base bump
+      limit regionBytes slots lists S :=
+    { ready := ready1
+      ordered := Cfg.Rc.Native.heapOk_incList hHok hlist
+      balance := balance_of_ready ready1
+      bodies := fun ℓ rc m b hc =>
+        let ⟨r0, h0⟩ := hb1.2 ℓ rc m b hc
+        inv.bodies ℓ r0 m b h0
+      extent := inv.extent
+      statics := hS1
+      home := inv.home
+      packed := inv.packed.transfer ready hk01 fun ℓ rc m b hc _ =>
+        let ⟨r0, h0⟩ := hb1.2 ℓ rc m b hc
+        ⟨r0, m, h0⟩ }
+  obtain ⟨gF, env, hgF, hbind, hres⟩ := hentry H0 H1 addresses mem1 ext ctx base bump limit
+    regionBytes slots lists S vs ws ns n hws hns hsem hHok hlist inv1
   have hsize : lb.body.size = (regOperands as).length + 2 := by
     rw [← Array.length_toList, hbody]; simp [incCalls_length]
   have hgetg : lb.body[0 + (regOperands as).length]? =
@@ -412,8 +481,8 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
       List.getElem?_append_right (by rw [incCalls_length]; omega)]
     simp [incCalls_length]
   obtain ⟨hposu, hstu⟩ := Array.getElem?_eq_some_iff.mp hgetu
-  rcases hres with ⟨rw, mem', H', addresses', rv, bump', slots', lists', c2, hret, ready2, hS2,
-    hk2, haddr, heh⟩ | hfailg
+  rcases hres with ⟨rw, mem', H', addresses', rv, bump', slots', lists', S', c2, hret, st1, heh⟩ |
+    hfailg
   rotate_left
   · obtain ⟨c, hc⟩ := hfailg (⟨fn, off + st.next, 0 + (regOperands as).length + 1, ρ1,
       [st.fresh + (regOperands as).length]⟩ :: rest)
@@ -433,9 +502,9 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.next) 0 ρ rest)
         (c1 + (c2 + c' + 1)) s := fun hk =>
     (hstar1 rest).trans (star_call1 hF hlb hposg hstg hev1 hgF hbind hret hk)
-  rcases entryResult_unique hok huq ready2 hHok hS2 (home.mono hk2) heh with
+  rcases entryResult_unique hok huq st1.inv.ready hHok st1.inv.statics st1.inv.home heh with
     ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', c3, hret2, hplace, ready3, hvw,
-      haddr2, hrep, hshape, hS3, hH3⟩ | hfailu
+      haddr2, hrep, hshape, hS3, hH3, hk3⟩ | hfailu
   rotate_left
   · obtain ⟨c, hc⟩ := hfailu (⟨fn, off + st.next, 0 + (regOperands as).length + 1 + 1, ρ2,
       [st.fresh + (regOperands as).length + 1]⟩ :: rest)
@@ -448,11 +517,54 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
     (ρ' := ρ3.insert x uw) (vals := [uw]) (pos := 0 + (regOperands as).length + 1 + 1) hF hlb
     (by rw [hsize]; omega) hterm.symm
     (by simp [ρ3, Lir.evalArgs, Lir.Arg.eval]) hjb (by simp [hjp, Lir.bindParams])
-  refine .inl ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', ρ3.insert x uw, _,
+  have hpc := placeNat_cells hplace
+  have hback : ∀ ℓ rc m b, H''.cell? ℓ = some (.live rc m b) → ℓ < H0.size →
+      H0.cell? ℓ = some (.live rc m b) := fun ℓ rc m b hc hl => by
+    rw [← hpc.2.1 ℓ hl]; exact hc
+  have hkinds : ArrKindsPreserved H0 H'' addresses addresses'' mem mem'' := by
+    intro l rc m b k hl hc hk
+    have hc0 := hback l rc m b hc hl
+    obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc0
+    obtain ⟨hsz', r2, hc2⟩ := heh.live_fwd hc0
+    have k1 := hk01 l r1 m b k hl hc1 hk
+    have k2 := st1.kinds l r2 m b k (by rw [hb1.1]; exact hl) hc2 k1
+    exact hk3 l rc m b k (Nat.lt_of_lt_of_le hl hsz') hc k2
+  have hstep : SlowStep ok H0 addresses mem S H'' addresses'' mem''
+      (fun k => ext k + Own.Rc.refsIn k [r]) ctx base bump'' limit regionBytes slots'' lists''
+      S' :=
+    { inv :=
+        { ready := ready3
+          ordered := by
+            by_cases hn : n < 2 ^ 63
+            · rw [placeNat_small H0 hn] at hplace
+              cases hplace
+              exact hHok
+            · rw [placeNat_big H0 (Nat.le_of_not_lt hn)] at hplace
+              cases hplace
+              refine Own.Rc.heapOk_alloc hHok ⟨?_, ?_, ?_⟩ <;>
+                simp [Own.natBody, Own.natInfo, Fir.CtorInfo.arity]
+          balance := balance_of_ready ready3
+          bodies := fun ℓ rc m b hc => by
+            by_cases hl : ℓ < H0.size
+            · exact inv.bodies ℓ rc m b (hback ℓ rc m b hc hl)
+            · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]; exact hnat n
+          extent := inv.extent
+          statics := hS3
+          home := hH3
+          packed := inv.packed.transfer ready hkinds fun ℓ rc m b hc harr => by
+            by_cases hl : ℓ < H0.size
+            · exact ⟨rc, m, hback ℓ rc m b hc hl⟩
+            · have hb := hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)
+              subst hb
+              simp [Own.natBody, Own.natInfo, Fir.arrInfo] at harr }
+      addrs := fun l rc m b hc => by
+        obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc
+        exact (haddr2 l (Own.Proof.cell?_some hc)).trans (st1.addrs l r1 m b hc1)
+      kinds := hkinds
+      statics := st1.statics }
+  refine .inl ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', S', ρ3.insert x uw, _,
     hstarg (star_call1 hF hlb hposu hstu hevu huq hbindu hret2 (Lir.star_of_step hjump)),
-    by simp, fun y hy hyx => ?_, hplace, ready3, hvw,
-    fun k rc m b hc => (haddr2 k (Own.Proof.cell?_some hc)).trans (haddr k rc m b hc), hrep, hshape,
-    hS3, hH3⟩
+    by simp, fun y hy hyx => ?_, hplace, hstep, hvw, hrep, hshape⟩
   simp only [ρ3, ρ2]
   rw [Lir.env_insert_ne _ _ (Ne.symm hyx),
     Lir.env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hy (Nat.le_add_right_of_le (Nat.le_add_right _ _)))),
@@ -461,26 +573,24 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
 /-- **The premise on the library entry `g` of a decision `op`** (`natBeq`, `natBle`, `natBlt`)
 under the tables `T`: called as in `EntryOk` on argument values `vs` whose decision is the
 constructor value `r` (`Own.Plain.evalPrim`, the heap `H0` unchanged), `g` either returns the word
-of `r`, the owned heap `H0` again (every argument's extra reference released), under the
-allocator invariant with every live cell of `H0` at its address and the static cells kept; or it
-stops with `.heap`. As in `EntryOk`, `ReservedKept` across the entry's run is assumed, not
-derived. -/
-def EntryDecOk (P : Lir.Program) (g : Nat) (op : Lam.Prim) (T : Own.Tables) : Prop :=
+of `r`, the owned heap `H0` again (every argument's extra reference released), the run a
+`SlowStep` from the entry's start; or it stops with `.heap`. -/
+def EntryDecOk (P : Lir.Program) (g : Nat) (op : Lam.Prim) (T : Own.Tables)
+    (ok : Own.Body → Prop) : Prop :=
   ∀ (H0 H1 : Own.Heap true) (addresses : AddressMap) (mem : Memory) (ext : Nat → Nat)
-    (ctx base bump limit : Word) (slots : List Slot) (lists : Nat → List Word) (S : StaticSet)
+    (ctx base bump limit : Word) (regionBytes : Nat) (slots : List Slot)
+    (lists : Nat → List Word) (S : StaticSet)
     (vs : List Own.RVal) (ws : List Word) (r : Own.RVal),
     ListRel (CellWord addresses S) vs ws →
     Own.Plain.evalPrim T H0 op vs = .ok (r, H0) → (∃ c, r = .ctor0 c) →
     Own.Rc.HeapOk H0 → Own.Plain.incList H0 vs = some H1 →
-    UnifiedAllocatorReady H1 addresses mem (fun k => ext k + Own.Rc.refsIn k vs) ctx base bump
-      limit slots lists →
-    StaticNatCells mem S → StaticHome slots S →
+    SlowHeap ok H1 addresses mem (fun k => ext k + Own.Rc.refsIn k vs) ctx base bump limit
+      regionBytes slots lists S →
     ∃ gF env, P.funcs[g]? = some gF ∧ Lir.bindParams {} gF.params ws = some env ∧
-      ((∃ rw mem' addresses' bump' slots' lists' c,
+      ((∃ rw mem' addresses' bump' slots' lists' S' c,
         Returns1 P g env mem ctx c rw mem' ∧
-        UnifiedAllocatorReady H0 addresses' mem' ext ctx base bump' limit slots' lists' ∧
-        StaticNatCells mem' S ∧ ReservedKept slots slots' ∧
-        (∀ l rc m b, H0.cell? l = some (.live rc m b) → addresses' l = addresses l) ∧
+        SlowStep ok H1 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
+          slots' lists' S' ∧
         valueWord addresses' r = some rw) ∨
       ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
         (Lir.State.mk mem ctx ({ fn := g, label := 0, pos := 0, env } :: rest)) (clock + c)
@@ -518,25 +628,23 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    {T : Own.Tables} (hentry : EntryDecOk lp g op T) {jb : Lir.Block} {x : VReg}
-    (hjb : F.blocks[off + join]? = some jb) (hjp : jb.params = [x])
+    {T : Own.Tables} {ok : Own.Body → Prop} (hentry : EntryDecOk lp g op T ok) {jb : Lir.Block}
+    {x : VReg} (hjb : F.blocks[off + join]? = some jb) (hjp : jb.params = [x])
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
-    {base bump limit : Word} {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
-    {vs : List Own.RVal} {r : Own.RVal}
+    {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    {S : StaticSet} {vs : List Own.RVal} {r : Own.RVal}
     (hargs : ListRel (SlowArg ρ addresses S) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v)
     (heval : Own.Plain.evalPrim T H0 op vs = .ok (r, H0)) (hctor : ∃ c, r = .ctor0 c)
-    (hHok : Own.Rc.HeapOk H0)
-    (ready : UnifiedAllocatorReady H0 addresses mem ext ctx base bump limit slots lists)
-    (hS : StaticNatCells mem S) (home : StaticHome slots S) (rest : List Lir.Frame) :
-    (∃ uw mem' addresses' bump' slots' lists' ρj c,
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (rest : List Lir.Frame) :
+    (∃ uw mem' addresses' bump' slots' lists' S' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest) c
         (Lir.atState mem' ctx fn (off + join) 0 ρj rest) ∧
       ρj[x]? = some uw ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
-      UnifiedAllocatorReady H0 addresses' mem' ext ctx base bump' limit slots' lists' ∧
-      valueWord addresses' r = some uw ∧
-      (∀ k rc m b, H0.cell? k = some (.live rc m b) → addresses' k = addresses k) ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
+      SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
+        slots' lists' S' ∧
+      valueWord addresses' r = some uw) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn (off + l) 0 ρ rest)
       (clock + c) (.resource .heap) := by
   rw [slowBlock_run Sl op as join hg hi hu st] at hrun
@@ -556,9 +664,11 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     exact incCalls_getElem inc _ _ _ hi
   have hfresh : ∀ y ∈ regOperands as, y < st.fresh := fun y hy =>
     hreads _ (mem_regOperands hy) y rfl
+  have hHok := inv.ordered
+  have ready := inv.ready
   rcases incCalls_spec hF hlb hwrap hp (regOperands as) rvs st.fresh 0 ρ H0 mem ext hbody0 hfresh
-      hreg (fun v hv => hdup v (hsub v hv)) ready hS home with
-    ⟨H1, mem1, ρ1, c1, hlist, ready1, hS1, hkeep, hstar1⟩ | hfail
+      hreg (fun v hv => hdup v (hsub v hv)) ready inv.statics inv.home with
+    ⟨H1, mem1, ρ1, c1, hlist, ready1, hS1, hk01, hkeep, hstar1⟩ | hfail
   rotate_left
   · exact .inr (hfail rest)
   rw [← hinc] at hlist
@@ -566,8 +676,23 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     funext fun l => by rw [hrefs]
   rw [hext1] at ready1
   have hev1 : Lir.evalArgs ρ1 as = some ws := by rw [evalArgs_agree hkeep hreads, hev]
-  obtain ⟨gF, env, hgF, hbind, hres⟩ := hentry H0 H1 addresses mem1 ext ctx base bump limit slots
-    lists S vs ws r hws heval hctor hHok hlist ready1 hS1 home
+  have hb1 := incList_live_back hlist
+  have inv1 : SlowHeap ok H1 addresses mem1 (fun l => ext l + Own.Rc.refsIn l vs) ctx base bump
+      limit regionBytes slots lists S :=
+    { ready := ready1
+      ordered := Cfg.Rc.Native.heapOk_incList hHok hlist
+      balance := balance_of_ready ready1
+      bodies := fun ℓ rc m b hc =>
+        let ⟨r0, h0⟩ := hb1.2 ℓ rc m b hc
+        inv.bodies ℓ r0 m b h0
+      extent := inv.extent
+      statics := hS1
+      home := inv.home
+      packed := inv.packed.transfer ready hk01 fun ℓ rc m b hc _ =>
+        let ⟨r0, h0⟩ := hb1.2 ℓ rc m b hc
+        ⟨r0, m, h0⟩ }
+  obtain ⟨gF, env, hgF, hbind, hres⟩ := hentry H0 H1 addresses mem1 ext ctx base bump limit
+    regionBytes slots lists S vs ws r hws heval hctor hHok hlist inv1
   have hsize : lb.body.size = (regOperands as).length + 2 := by
     rw [← Array.length_toList, hbody]; simp [incCalls_length]
   have hgetg : lb.body[0 + (regOperands as).length]? =
@@ -583,8 +708,7 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       List.getElem?_append_right (by rw [incCalls_length]; omega)]
     simp [incCalls_length]
   obtain ⟨hposu, hstu⟩ := Array.getElem?_eq_some_iff.mp hgetu
-  rcases hres with ⟨rw, mem', addresses', bump', slots', lists', c2, hret, ready2, hS2, hk2, haddr,
-    hvw⟩ | hfailg
+  rcases hres with ⟨rw, mem', addresses', bump', slots', lists', S', c2, hret, st1, hvw⟩ | hfailg
   rotate_left
   · obtain ⟨c, hc⟩ := hfailg (⟨fn, off + st.next, 0 + (regOperands as).length + 1, ρ1,
       [st.fresh + (regOperands as).length]⟩ :: rest)
@@ -607,11 +731,20 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     (ρ' := ρ3.insert x rw) (vals := [rw]) (pos := 0 + (regOperands as).length + 1 + 1) hF hlb
     (by rw [hsize]; omega) hterm.symm
     (by simp [ρ3, Lir.evalArgs, Lir.Arg.eval]) hjb (by simp [hjp, Lir.bindParams])
-  refine .inl ⟨rw, mem', addresses', bump', slots', lists', ρ3.insert x rw, _,
+  have hstep : SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit
+      regionBytes slots' lists' S' :=
+    { inv := st1.inv
+      addrs := fun l rc m b hc => by
+        obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc
+        exact st1.addrs l r1 m b hc1
+      kinds := fun l rc m b k hl hc hk => by
+        obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc
+        exact st1.kinds l rc m b k (by rw [hb1.1]; exact hl) hc (hk01 l r1 m b k hl hc1 hk)
+      statics := st1.statics }
+  refine .inl ⟨rw, mem', addresses', bump', slots', lists', S', ρ3.insert x rw, _,
     (hstar1 rest).trans (star_call1 hF hlb hposg hstg hev1 hgF hbind hret
       (star_call1 hF hlb hposu hstu hevu huq hbindu hret2 (Lir.star_of_step hjump))),
-    by simp, fun y hy hyx => ?_, ready2, hvw, haddr, hS2,
-    home.mono hk2⟩
+    by simp, fun y hy hyx => ?_, hstep, hvw⟩
   simp only [ρ3, ρ2]
   rw [Lir.env_insert_ne _ _ (Ne.symm hyx),
     Lir.env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hy (Nat.le_add_right_of_le

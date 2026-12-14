@@ -33,6 +33,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsFastLeaf
 import IxCC.Cfg.Rc.Proof.Array.CellsLibrary
 import IxCC.Cfg.Rc.Proof.NatCells.LibraryGate
 import IxCC.Cfg.Rc.Proof.NatCells.PackedToList
+import IxCC.Cfg.Rc.Proof.Array.CellsFastLeafDec
+import IxCC.Cfg.Rc.Proof.Array.CellsRawDst
+import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
+import IxCC.BigNat.Proof.NatLibEqns
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -756,3 +760,180 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.libStop_reaches_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.libStop_reaches_heap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natAdd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natAdd
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natMul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natMul
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natLand' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natLand
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natLor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natLor
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natXor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natXor
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natPred' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natPred
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natShr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natShr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natShl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natShl
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeafDec_cmp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeafDec_cmp
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeafDec_natBeq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeafDec_natBeq
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.inc_live_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.inc_live_back
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incList_live_back' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incList_live_back
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.inc_arrKinds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.inc_arrKinds
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.EntryHeap.live_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.EntryHeap.live_fwd
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.placeNat_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.placeNat_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.transfer
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.liveArrKind_of_ready' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.liveArrKind_of_ready
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.of_fusedWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.of_fusedWords
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.mono
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.fails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.fails
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untagLow_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untagLow_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.toRawLow_star_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.toRawLow_star_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.toRawLowArgs_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.toRawLowArgs_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.checked64Cells_counted_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked64Cells_counted_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.deliverCells_raw_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.deliverCells_raw_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.rawDst_tail_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.rawDst_tail_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_lowerNative_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_lowerNative_parts
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_lowerPublic_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_lowerPublic_parts
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.of_lowerPublic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.of_lowerPublic
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.lowered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.lowered
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.init' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.init
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.place' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.place
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.refl' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.refl
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.LiveArrKind.unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.LiveArrKind.unique
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.balance_of_ready' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.balance_of_ready
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.of_noArr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.of_noArr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incList_live_fwd' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incList_live_fwd
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.slowHeap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.slowHeap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_slowHeap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_slowHeap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_arr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_arr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_natAdd' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_natAdd
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_natMul' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_natMul
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.rawDst_split' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.rawDst_split
+
+/-- info: 'IxCC.BigNat.NatEntry.add_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.add_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.sub_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.sub_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.land_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.land_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.lor_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.lor_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.xor_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.xor_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.ble_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.ble_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.blt_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.blt_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.mul_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.mul_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.div_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.div_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.mod_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.mod_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.pow_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.pow_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.gcd_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.gcd_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.shiftLeft_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftLeft_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.shiftRight_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.shiftRight_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.pred_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.pred_eqn
+
+/-- info: 'IxCC.BigNat.NatEntry.beq_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.BigNat.NatEntry.beq_eqn

@@ -5,6 +5,7 @@ import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.ArrayUniq
 import IxCC.Rt.Rc.Array.Proof.Exec
 import IxCC.BigNat.Proof.NatEntry
+import IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers
 
 /-! # The slow edge of a `Nat` primitive in the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -26,7 +27,7 @@ namespace IxCC.Cfg.Rc.Proof.Array.Cells
 open IxCC IxCC.Rt IxCC.Rt.Proof
 open IxCC.Rt.Rc.Procs (AddressMap valueWord Slot SlotKind)
 open IxCC.Rt.Rc.Array (UnifiedReleaseInvariant UnifiedAllocatorReady UnifiedCursorFrame
-  MemFrame IncStep IncAll CountWords Returns1)
+  MemFrame IncStep IncAll CountWords Returns1 ArrKindsPreserved)
 open IxCC.Rt.Rc (classBytes)
 open IxCC.Lir (Word VReg)
 open IxCC.X86 (Memory)
@@ -198,6 +199,110 @@ theorem canDup_live {nc : Bool} {H : Own.Heap nc} {l : Nat} (h : Own.Rc.CanDup H
   · next refs body hc => exact ⟨refs, .dyn, body, hc⟩
   · cases h
 
+/-- An increment keeps the heap's size, and every cell live after it was live before it with the
+same mode and body. -/
+theorem inc_live_back {nc : Bool} {H H1 : Own.Heap nc} {v : Own.RVal}
+    (hi : Own.Rc.inc H v 1 = some H1) :
+    H1.size = H.size ∧ ∀ l r m b, H1.cell? l = some (.live r m b) →
+      ∃ r0, H.cell? l = some (.live r0 m b) := by
+  cases v with
+  | loc l0 =>
+    cases hc : H.cell? l0 with
+    | none => simp [Own.Rc.inc, Own.Rc.changeCount, hc] at hi
+    | some c =>
+      cases c with
+      | dead => simp [Own.Rc.inc, Own.Rc.changeCount, hc] at hi
+      | live rc m0 b0 =>
+        cases m0 with
+        | static =>
+          simp only [Own.Rc.inc, Own.Rc.changeCount, hc, Option.some.injEq] at hi
+          subst hi; exact ⟨rfl, fun _ r _ _ h => ⟨r, h⟩⟩
+        | dyn =>
+          by_cases hz : rc = 0
+          · simp [Own.Rc.inc, Own.Rc.changeCount, hc, hz] at hi
+          · rw [Own.Rc.inc_dyn hc (by omega) 1] at hi
+            cases hi
+            have hl : l0 < H.size := (Array.getElem?_eq_some_iff.mp hc).1
+            refine ⟨Own.Rc.setCell_size _ _ _, fun l r m b h => ?_⟩
+            rw [Own.Rc.setCell_cell H l0 _ hl] at h
+            by_cases hk : l0 = l
+            · subst hk
+              simp only [↓reduceIte, Option.some.injEq] at h
+              cases h
+              exact ⟨rc, hc⟩
+            · simp only [hk, ↓reduceIte] at h
+              exact ⟨r, h⟩
+  | lit _ | ctor0 _ | erased =>
+    simp only [Own.Rc.inc, Own.Rc.changeCount, Option.some.injEq] at hi
+    subst hi; exact ⟨rfl, fun _ r _ _ h => ⟨r, h⟩⟩
+
+/-- `incList` keeps the heap's size, and every cell live after it was live before it with the
+same mode and body. -/
+theorem incList_live_back {nc : Bool} :
+    ∀ {vs : List Own.RVal} {H H' : Own.Heap nc}, Own.Plain.incList H vs = some H' →
+      H'.size = H.size ∧ ∀ l r m b, H'.cell? l = some (.live r m b) →
+        ∃ r0, H.cell? l = some (.live r0 m b)
+  | [], H, H', h => by
+    simp only [Own.Plain.incList, Option.some.injEq] at h
+    subst h; exact ⟨rfl, fun _ r _ _ h => ⟨r, h⟩⟩
+  | v :: vs, H, H', h => by
+    simp only [Own.Plain.incList, Option.bind_eq_bind] at h
+    cases hi : Own.Rc.inc H v 1 with
+    | none => simp [hi] at h
+    | some H1 =>
+      simp only [hi, Option.bind_some] at h
+      obtain ⟨hs1, hb1⟩ := inc_live_back hi
+      obtain ⟨hs2, hb2⟩ := incList_live_back h
+      refine ⟨hs2.trans hs1, fun l r m b hc => ?_⟩
+      obtain ⟨r1, hc1⟩ := hb2 l r m b hc
+      exact hb1 l r1 m b hc1
+
+/-- **An increment keeps every recorded array kind**: it writes at most the count word of the
+cell of its argument, which misses the header tag of every live cell. -/
+theorem inc_arrKinds {nc : Bool} {H H1 : Own.Heap nc} {addresses : AddressMap}
+    {mem mem1 : Memory} {ext : Nat → Nat} {context base bump limit : Word} {slots : List Slot}
+    {lists : Nat → List Word}
+    (ready : UnifiedAllocatorReady H addresses mem ext context base bump limit slots lists)
+    {v : Own.RVal} {x : Word} (hv : valueWord addresses v = some x)
+    (hlive : ∀ l, v = .loc l → ∃ refs mode body, H.cell? l = some (.live refs mode body))
+    (hi : Own.Rc.inc H v 1 = some H1) (hstep : IncStep mem x mem1) :
+    ArrKindsPreserved H H1 addresses addresses mem mem1 := by
+  have hptr : Lir.Cond.holds .tnz .w64 x 1 = false → ∃ slot ∈ slots, ∃ l,
+      slot.kind = .live l ∧ slot.address = x := by
+    intro hev
+    by_cases hnl : ∀ l, v ≠ .loc l
+    · rw [Rt.Rc.Array.valueWord_nonloc_odd hv hnl] at hev; cases hev
+    · obtain ⟨l, rfl⟩ : ∃ l, v = .loc l := by
+        cases v with
+        | loc l => exact ⟨l, rfl⟩
+        | _ => exact absurd (fun _ h => by cases h) hnl
+      obtain ⟨refs, mode, body, hc⟩ := hlive l rfl
+      obtain ⟨slot, hs, hk, ha⟩ := live_slot ready.idle hc
+      have hx : addresses l = some x := hv
+      rw [ha] at hx
+      exact ⟨slot, hs, l, hk, Option.some.inj hx⟩
+  have hf := (IncAll.cons hstep (.nil mem1)).frame (fun y hy hev => by
+    rw [List.mem_singleton] at hy
+    subst hy
+    obtain ⟨slot, hs, _, _, rfl⟩ := hptr hev
+    have := live_slot_fit ready.idle hs
+    omega)
+  refine Rt.Rc.Array.memFrame_arrKindsPreserved_of_live ready (fun _ _ => rfl) hf
+    (fun l refs mode body _ hc =>
+      let ⟨r0, h0⟩ := (inc_live_back hi).2 l refs mode body hc
+      ⟨r0, mode, body, h0⟩) ?_
+  intro slot l hs _ _ k hk1 hk2 ⟨y, hy, hev, hy1, hy2⟩
+  rw [List.mem_singleton] at hy
+  subst hy
+  obtain ⟨slot', hs', _, _, hsa'⟩ := hptr hev
+  by_cases hsame : slot'.address = slot.address
+  · rw [← hsa', hsame] at hy1
+    omega
+  · have h8 := ready.idle.slot_bytes_pos hs
+    have h8' := ready.idle.slot_bytes_pos hs'
+    rw [← hsa'] at hy1 hy2
+    rcases ready.idle.slot_disjoint_of_ne hs' hs hsame with hd | hd <;> omega
+
 
 
 /-- The increment wrapper (`incrementWrapper p`) on a word `x`: the increment `IncStep`
@@ -328,7 +433,8 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
       (∃ H' mem' ρ' c, Own.Plain.incList H vs = some H' ∧
         UnifiedAllocatorReady H' addresses mem' (fun l => ext l + Own.Rc.refsIn l vs) ctx base bump
           limit slots lists ∧
-        StaticNatCells mem' S ∧ (∀ y, y < d → ρ'[y]? = ρ[y]?) ∧
+        StaticNatCells mem' S ∧ ArrKindsPreserved H H' addresses addresses mem mem' ∧
+        (∀ y, y < d → ρ'[y]? = ρ[y]?) ∧
         ∀ rest, Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest) c
           (Lir.atState mem' ctx fn lbl (pos + xs.length) ρ' rest)) ∨
       ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest)
@@ -337,7 +443,7 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
     cases hvals
     have he : (fun l => ext l + Own.Rc.refsIn l []) = ext := funext fun l => by
       simp [Own.Rc.refsIn]
-    refine .inl ⟨H, mem, ρ, 0, rfl, he ▸ ready, hS, fun _ _ => rfl, fun rest => ?_⟩
+    refine .inl ⟨H, mem, ρ, 0, rfl, he ▸ ready, hS, Rt.Rc.Array.ArrKindsPreserved.refl _ _ _, fun _ _ => rfl, fun rest => ?_⟩
     exact .refl _
   | x :: xs, vs, d, pos, ρ, H, mem, ext, hbody, hfresh, hvals, hdup, ready, hS, home => by
     obtain ⟨v, vs', hxv, hrest, rfl⟩ : ∃ v vs', (∃ w, ρ[x]? = some w ∧ CellWord addresses S v w) ∧
@@ -354,16 +460,17 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
         Own.Rc.inc H v 1 = some H1 →
         UnifiedAllocatorReady H1 addresses mem1 (fun l => ext l + Own.Rc.refsIn l [v]) ctx base
           bump limit slots lists →
-        StaticNatCells mem1 S →
+        StaticNatCells mem1 S → ArrKindsPreserved H H1 addresses addresses mem mem1 →
         (∃ H' mem' ρ' c, Own.Plain.incList H (v :: vs') = some H' ∧
           UnifiedAllocatorReady H' addresses mem' (fun l => ext l + Own.Rc.refsIn l (v :: vs')) ctx
             base bump limit slots lists ∧
-          StaticNatCells mem' S ∧ (∀ y, y < d → ρ'[y]? = ρ[y]?) ∧
+          StaticNatCells mem' S ∧ ArrKindsPreserved H H' addresses addresses mem mem' ∧
+          (∀ y, y < d → ρ'[y]? = ρ[y]?) ∧
           ∀ rest, Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn lbl pos ρ rest) c
             (Lir.atState mem' ctx fn lbl (pos + (x :: xs).length) ρ' rest)) ∨
         ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
           (Lir.atState mem ctx fn lbl pos ρ rest) (clock + c) (.resource .heap) := by
-      intro H1 mem1 hstep hinc ready1 hS1
+      intro H1 mem1 hstep hinc ready1 hS1 hk1
       have ha1 : Lir.evalArgs ρ [.v x, .imm 3] = some [w, 3] := by
         simp [Lir.evalArgs, Lir.Arg.eval, hx]
       have hb1 : Lir.bindParams {} (Cfg.Rc.Native.incrementWrapper p).params [w, 3] =
@@ -384,13 +491,17 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
           (fun y hy => Nat.lt_succ_of_lt (hfresh y (List.mem_cons_of_mem _ hy)))
           (listRel_insert_above (fun y hy => hfresh y (List.mem_cons_of_mem _ hy)) hrest)
           (fun u hu => canDup_inc_keep (hdup u (List.mem_cons_of_mem _ hu)) hinc) ready1 hS1 home
-        with ⟨H', mem', ρ', c, hlist, ready', hS', hkeep, hstar⟩ | hfail
+        with ⟨H', mem', ρ', c, hlist, ready', hS', hk', hkeep, hstar⟩ | hfail
       · have he : (fun l => (fun l => ext l + Own.Rc.refsIn l [v]) l + Own.Rc.refsIn l vs') =
             (fun l => ext l + Own.Rc.refsIn l (v :: vs')) := funext fun l => by
           simp only [Own.Rc.refsIn]; omega
-        refine .inl ⟨H', mem', ρ', 1 + 0 + 1 + c, ?_, he ▸ ready', hS', fun y hy => ?_,
+        refine .inl ⟨H', mem', ρ', 1 + 0 + 1 + c, ?_, he ▸ ready', hS', ?_, fun y hy => ?_,
           fun rest => ?_⟩
         · simp [Own.Plain.incList, hinc, hlist]
+        · intro l refs mode body k hl hc hk
+          obtain ⟨hs1, -⟩ := inc_live_back hinc
+          obtain ⟨r1, hc1⟩ := (incList_live_back hlist).2 l refs mode body hc
+          exact hk' l refs mode body k (by rw [hs1]; exact hl) hc (hk1 l r1 mode body k hl hc1 hk)
         · rw [hkeep y (Nat.lt_succ_of_lt hy)]
           exact Lir.env_insert_ne _ _ (Nat.ne_of_gt hy)
         · have hp' : pos + 1 + xs.length = pos + (x :: xs).length := by simp; omega
@@ -404,6 +515,7 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
     · rcases ready.inc_or_fails hp hvw hdv with ⟨H1, mem1, hinc, hstep, ready1, _, _⟩ | hfail
       · exact cont H1 mem1 hstep hinc ready1 (StaticNatCells.of_incStep ready.idle hS home hvw
           (fun l hl => canDup_live (hl ▸ hdv)) hstep)
+          (inc_arrKinds ready hvw (fun l hl => canDup_live (hl ▸ hdv)) hinc hstep)
       · exact .inr fun rest => ⟨2, fun clock => Sem.Reaches.star
           (incCall_enter hF hb hwrap hp hpos hst hx mem ctx rest) (hfail _ clock)⟩
     · obtain ⟨limbs, hc⟩ := hS w n hSw
@@ -417,7 +529,7 @@ theorem incCalls_spec {nc : Bool} {lp : Lir.Program} {fn lbl : Nat} {F : Lir.Fun
         simp [Own.Rc.inc, Own.Rc.changeCount]
       have he : ext = (fun l => ext l + Own.Rc.refsIn l [.lit (.nat n)]) := funext fun l => by
         simp [Own.Rc.refsIn]
-      exact cont H mem hstep hinc (he ▸ ready) hS
+      exact cont H mem hstep hinc (he ▸ ready) hS (Rt.Rc.Array.ArrKindsPreserved.refl _ _ _)
 
 /-! ## `ensureUnique` on a natural's word -/
 
