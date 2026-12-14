@@ -77,6 +77,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsRcReuse
 import IxCC.Cfg.Rc.Proof.Array.CellsStepWord
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlSpecs
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrSpecs
+import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
+import IxCC.Cfg.Rc.Proof.Array.CellsPrimGuard
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1345,3 +1347,36 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_keepsVar' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_keepsVar
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_hkeeps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_hkeeps
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_hcmpx' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_hcmpx
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_hb64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_hb64
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_hval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_hval
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_hden' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_hden
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_rawLowered_compare' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_rawLowered_compare
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_rawLowered_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_rawLowered_nat
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_below64_of_regShapes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_below64_of_regShapes
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64_guarded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64_guarded
