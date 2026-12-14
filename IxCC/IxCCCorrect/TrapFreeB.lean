@@ -185,7 +185,7 @@ theorem verifyExeBytesGroundedAT_noTrap {record : ByteArray} {thm : Ixon.Address
         ∀ ns : List Nat, ns.length = arityOf a.src root →
           ∀ fuel, IxCC.Src.run a.src fuel root (ns.map Value.lit) ≠ .trap := by
   obtain ⟨hkind, payloadBytes, payload, envBytes, hints, rc, inp, _tc, _cl, a,
-    expectedCore, hext, hclm, hing, _henv, _hrole, hchk, hshape, hbuild, hcase⟩ :=
+    expectedCore, hext, hclm, hing, -, _henv, _hrole, hchk, hshape, hbuild, hcase⟩ :=
     Exe.Cert.verifyExeBytesGroundedWith_sound h
   refine ⟨hkind, payloadBytes, payload, envBytes, hints, rc, inp, a, expectedCore,
     hext, hclm, hing, hchk, hshape, hbuild, ?_⟩
@@ -324,7 +324,7 @@ theorem neverTraps_of_verifyExeBytesGroundedWith
       .ok vg) :
     NeverTraps limits bytes vg.verified := by
   obtain ⟨hkind, payloadBytes, _payload, envBytes, hints, _rc, inp, _tc, _cl, a,
-    expectedCore, hext, -, hing, henv, -, hchk, -, hbuild, hcase⟩ :=
+    expectedCore, hext, -, hing, -, henv, -, hchk, -, hbuild, hcase⟩ :=
     Exe.Cert.verifyExeBytesGroundedWith_sound h
   refine ⟨payloadBytes, expectedCore, envBytes, hints, inp, a, hext, hchk, hing, henv,
     .inl ⟨hkind, hbuild, ?_⟩⟩
@@ -369,7 +369,7 @@ theorem neverTraps_of_verifyExeBytesGroundedBytes {bytes : ByteArray}
     (V : Type u) [Ix.Kernel.SetTheory V] :
     NeverTraps limits bytes vg.verified := by
   obtain ⟨hkind, payloadBytes, _payload, envBytes, hints, rc, inp, a, r0, ids, _ann, inpExe,
-    ce, hext, -, -, -, hing, henv, -, hrep, hbuild, hchk, -, hr0, hids, -, htf, -⟩ :=
+    ce, hext, -, -, -, hing, -, henv, -, hrep, hbuild, hchk, -, hr0, hids, -, htf, -⟩ :=
     Exe.Cert.verifyExeBytesGroundedBytes_sound h
   refine ⟨payloadBytes, ce.checked.bytes, envBytes, hints, inp, a, hext, hchk, hing, henv,
     .inr ⟨hkind, ⟨inpExe, ce, hbuild, rfl⟩, ⟨rc, hrep⟩, ?_⟩⟩

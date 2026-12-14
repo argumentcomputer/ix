@@ -714,7 +714,9 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
@@ -749,6 +751,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
   obtain ⟨⟨envBytes, hints, rc⟩, hin, h⟩ := except_bind_ok h
   obtain ⟨⟨verified, rep', inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
   cases h
+  obtain ⟨⟨eqRaw, heqRaw, hhints⟩, hdec⟩ := Check.inputs_spec hin
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨hass, hing, henvRoot, hroleAddr, hrep, -, -, htyped, hparams, hcore, hcoreEq, hchk, hv01,
     hv02⟩ := Check.core_sound ho
@@ -761,7 +764,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
     subst hv
     exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl, expectedCore,
       htyped, hparams, hext, .inl ⟨rfl, hdecP⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest,
-      hmod, hrel, hass, hvp, hchk,
+      hmod, hrel, ⟨hass, hdec, eqRaw, heqRaw, hhints⟩, hvp, hchk,
       checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
       (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
       hImmRun, hRcRun, hPlain, hMachine⟩
@@ -780,7 +783,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdecP, rfl, rfl, congrArg some hmetEq.symm,
         hroleSome, hm02Hdr⟩,
       hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
-      hrel, hass, hvp, hchk,
+      hrel, ⟨hass, hdec, eqRaw, heqRaw, hhints⟩, hvp, hchk,
       checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
       (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
       hImmRun, hRcRun, hPlain, hMachine⟩
@@ -831,7 +834,9 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
@@ -904,7 +909,9 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
@@ -984,7 +991,9 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
@@ -1066,7 +1075,9 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
@@ -1155,7 +1166,9 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
@@ -1525,6 +1538,8 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       Recheck.ingressHints envBytes hints
         (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         Src.KernelFront.defaultLimits = .ok inp ∧
+      (RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
       StdinReplayAccepted cfg inp v.claim rc a Src.KernelFront.defaultLimits ∧
@@ -1540,9 +1555,10 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
         shdrTableSize := by
   unfold verifyExeBytesStdin at h
   obtain ⟨ev, hev, h⟩ := except_bind_ok h
-  obtain ⟨⟨envBytes, hints, rc⟩, -, h⟩ := except_bind_ok h
+  obtain ⟨⟨envBytes, hints, rc⟩, hin, h⟩ := except_bind_ok h
   obtain ⟨o, ho, h⟩ := except_bind_ok h
   cases h
+  obtain ⟨⟨eqRaw, heqRaw, hhints⟩, hdec⟩ := Check.inputs_spec hin
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨hkind, -, hing, henvRoot, hroleAddr, hrep, hbuild, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.coreBytes_sound ho
@@ -1555,7 +1571,7 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
   rw [hcoreEq] at hext
   rw [hvc, hvk, hvl]
   exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art, o.exe.1, o.exe.2,
-    hkind, hext, hclm, hing, henvRoot, hroleAddr,
+    hkind, hext, hclm, hing, ⟨hdec, eqRaw, heqRaw, hhints⟩, henvRoot, hroleAddr,
     replayRouteCertBytes_sound hrep, hbuild, hchk,
     checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
     (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk⟩

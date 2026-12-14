@@ -912,7 +912,9 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       shape v.claim.policy v.exeKind v.claim.abiArity payload.shapeBytes a = .ok vs.shapeCert ∧
@@ -942,6 +944,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
   obtain ⟨⟨verified, rep, inp, expectedCore⟩, ho, h⟩ := except_bind_ok h
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   cases h
+  obtain ⟨⟨eqRaw, heqRaw, hhints⟩, hdec⟩ := Check.inputs_spec hin
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨hass, hing, henvRoot, hroleAddr, hrep, -, -, -, har, hcore, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.core_sound ho
@@ -955,7 +958,8 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
     exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
       rep.toRecheckArtifact, expectedCore,
       hext, .inl ⟨rfl, hdecP⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
-      hrel, hass, hvp, hchk, hshape, har, hImmRun, hRcRun, hPlain, hMachine⟩
+      hrel, ⟨hass, hdec, eqRaw, heqRaw, hhints⟩, hvp, hchk, hshape, har, hImmRun, hRcRun, hPlain,
+      hMachine⟩
   · have hlvEq := Check.envelope_mode02_level hev hm
     obtain ⟨hv, hm02Hdr⟩ := hv02 m02 rt hm
     simp only at hv hm02Hdr
@@ -973,7 +977,8 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
       .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdecP, hlvEq, rfl, rfl,
         congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
       hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
-      hrel, hass, hvp, hchk, hshape, har, hImmRun, hRcRun, hPlain, hMachine⟩
+      hrel, ⟨hass, hdec, eqRaw, heqRaw, hhints⟩, hvp, hchk, hshape, har, hImmRun, hRcRun, hPlain,
+      hMachine⟩
 
 
 
@@ -1020,7 +1025,9 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       checkArtifactShape v.claim.policy v.exeKind v.claim.abiArity payload.shapeBytes a = .ok vs.shapeCert ∧
@@ -1086,7 +1093,9 @@ theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       checkArtifactShape v.claim.policy v.exeKind v.claim.abiArity payload.shapeBytes a = .ok vs.shapeCert ∧
@@ -1155,7 +1164,9 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Recheck.checkCanonicalRelevance cfg inp rc.table rc.relevance = true ∧
-      rc.route = payload.route ∧
+      (rc.route = payload.route ∧
+        RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       (∃ rootId, inp.program.roots.head? = some (v.claim.target, rootId)) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       checkArtifactShapeT v.claim.policy v.exeKind v.claim.abiArity payload.shapeBytes a = .ok vs.shapeCert ∧
@@ -1292,6 +1303,8 @@ theorem verifyExeBytesGroundedWith_sound
       Recheck.ingressHints envBytes hints
         (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
+      (RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
@@ -1325,6 +1338,7 @@ theorem verifyExeBytesGroundedWith_sound
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   obtain ⟨abi, hground, h⟩ := except_bind_ok h
   cases h
+  obtain ⟨⟨eqRaw, heqRaw, hhints⟩, hdec⟩ := Check.inputs_spec hin
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨hrt, hing, henvRoot, hroleAddr, hrep, -, -, -, -, hcore, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.core_sound ho
@@ -1351,7 +1365,8 @@ theorem verifyExeBytesGroundedWith_sound
   dsimp only
   rw [hvc, hvl, hvr, hvs, hvk]
   refine ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
-    rep.toRecheckArtifact, expectedCore, hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape,
+    rep.toRecheckArtifact, expectedCore, hext, hclm, hing, ⟨hdec, eqRaw, heqRaw, hhints⟩, henvRoot,
+    hroleAddr, hchk, hshape,
     hPlain hkind, ?_⟩
   by_cases hIZ : ev.claim.policy = .immortal ∨ ev.claim.policy = .zeroRc
   · rcases hGImm hIZ with ⟨cert, hrc, hgs⟩ | ⟨cert, hrc, hgs⟩
@@ -1392,6 +1407,8 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       Recheck.ingressHints envBytes hints
         (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
+      (RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
@@ -1442,6 +1459,8 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
       Recheck.ingressHints envBytes hints
         (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
+      (RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
@@ -1677,6 +1696,8 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       Recheck.ingressHints envBytes hints
         (CompileClaim.selectTargetRootsH selCfg hints v.claim.target)
         limits = .ok inp ∧
+      (RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧
+        ∃ eqRaw, resolveEqBytes payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
       inp.env.root = v.claim.env ∧
       inp.env.bindingAddress = v.claim.roleTable ∧
       StdinReplayAccepted cfg inp v.claim rc a limits ∧
@@ -1697,6 +1718,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   obtain ⟨sc, hshape, h⟩ := except_bind_ok h
   obtain ⟨abi, hgroundRc, h⟩ := except_bind_ok h
   cases h
+  obtain ⟨⟨eqRaw, heqRaw, hhints⟩, hdec⟩ := Check.inputs_spec htext
   obtain ⟨hext, hclm, hmodes⟩ := Check.envelope_spec hev
   obtain ⟨hkind, -, hing, henvRoot, hroleAddr, hrep, hbuild, hcoreEq, hchk, hv01, hv02⟩ :=
     Check.coreBytes_sound ho
@@ -1713,7 +1735,8 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   dsimp only
   rw [hvc, hvk, hvl, hvr, hvs]
   exact ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
-    r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, inputs_resolve htext, hing, henvRoot, hroleAddr,
+    r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, inputs_resolve htext, hing,
+    ⟨hdec, eqRaw, heqRaw, hhints⟩, henvRoot, hroleAddr,
     replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, htf, hgs⟩
 
 end IxCC.Exe.Cert
