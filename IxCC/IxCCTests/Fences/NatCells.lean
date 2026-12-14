@@ -65,6 +65,9 @@ import IxCC.Cfg.Rc.Proof.Array.CellsStageLibrary
 import IxCC.Cfg.Rc.Proof.Array.CellsReleaseKeep
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimGates
 import IxCC.Cfg.Rc.Proof.Array.CellsActivation
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlRet
+import IxCC.Cfg.Rc.Proof.Array.CellsStepArg
+import IxCC.Cfg.Rc.Proof.Array.CellsRcUnique
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1255,3 +1258,30 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.call_wordRet' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.call_wordRet
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.ret' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.ret
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.tail_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.tail_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_arg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_arg
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_arg_copy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_arg_copy
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_arg_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_arg_zero
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_uniqCall_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_uniqCall_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_nat_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_nat_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_arr_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_arr_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_dropSlot_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_dropSlot_step
