@@ -137,7 +137,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "structural-above" : Nat; "With --aggregate/--lanes: use structural joins above N subject leaves (default 0: every join). Verify with the same value."
     "range" : Nat; "Rejected: the aggregate controller never wraps a single claim; claims join directly."
     "no-cache"; "With --aggregate/--lanes: bypass aggregate cache reads and writes; leaf proofs still follow --no-index."
-    "fresh"; "Bypass prior leaf and aggregation proofs, replacing their cache entries with newly verified results. Reuse parameters and proving keys. Incompatible with --skip-proven."
+    "fresh"; "Bypass prior leaf and aggregation proofs, replacing their cache entries with newly verified results, and start from the --ixes partition rather than a checkpointed refinement of it. Reuse parameters and proving keys. Incompatible with --skip-proven."
     "jobs" : Nat; "Aiur: CPU prover lanes for manifest claims, or for --aggregate on a host without GPUs (default 1; 0 uses available cores). With --aggregate, passing it proves on the CPU even when GPUs are present. One shared execution pool; prover threads are divided among lanes."
     "aggregate"; "Aiur: prove manifest claims and their joins on the aggregate controller (one lane per visible GPU, or --jobs CPU lanes without GPUs), check the root against the manifest's expected statement, and print it. Requires --ixe and --ixes. --lanes and --compress imply it."
     "report" : String; "Aiur: write per-part plans, timings and persisted proof addresses to this JSON file (with --ixes). With --aggregate/--lanes only the verified root is written; progress is the controller's `[lanes]` log."
