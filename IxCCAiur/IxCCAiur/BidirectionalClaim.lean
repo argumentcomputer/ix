@@ -24,8 +24,11 @@ diagram into exact `↔` (`Iff`) equivalence theorems between Ix kernel denotati
 4. **Section 4**: Bidirectional `CompiledCert.TypedCert` corollaries (`ix_to_aiur_bidirectional_typedCert`,
    `_VSet`, `_artifact_VSet`, `_package_VSet` with `ArtifactBytesValid` / `Aiur.Artifact.package` BLAKE3 pin).
 5. **Section 5**: Concrete Goldilocks non-vacuity witnesses (`fib_bidirectional_source_goldilocks`,
-   `fib_5_bidirectional_goldilocks`, `fib_5_unconditional_forward_and_backward`,
-   `fib_bidirectional_typedCert_goldilocks`, `fib_5_bidirectional_typedCert_goldilocks`).
+   `fib_5_bidirectional_goldilocks`, `fib_5_unconditional_forward_and_backward`), and two
+   `CompiledCert.TypedCert` instances that are NOT non-vacuity witnesses
+   (`fib_bidirectional_typedCert_goldilocks`, `fib_5_bidirectional_typedCert_goldilocks`): both take
+   `hRefRefl : ∀ r : Modules.Ref, (r == r) = true`, which no declaration proves (`Modules.Ref`
+   derives `BEq` on a nested inductive; see the note in `IxCCAiur.FibCert`).
 6. **Section 6**: `#guard_msgs in #print axioms` fences pinning all 20 flagship theorems strictly to
    `[propext, Classical.choice, Quot.sound]`.
 
