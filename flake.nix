@@ -186,7 +186,17 @@
               # The pinned verifying keys and compiled-IxVM provenance pin `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
               ./tools/ixvm-c.pin.json
+              # The multi-hop outer-key digest manifest `FormalTiling2Keys` embeds.
+              ./tools/ep1-tiling2/manifest.json
             ];
+          };
+          # The pinned `lean-tiling2-v1` outer verifying keys and metadata. The
+          # packaged `ix` reads them from here (`IX_TILING2_OUTER_DIR`, set by
+          # its wrapper) and checks each against the digest `FormalTiling2Keys`
+          # embeds, exactly as a checkout's `ix` does with `tools/ep1-tiling2`.
+          ep1Tiling2 = pkgs.lib.fileset.toSource {
+            root = ./tools/ep1-tiling2;
+            fileset = ./tools/ep1-tiling2;
           };
           # Blake3.lean's `rust` package builds only its `Blake3Rust` library
           # (`Blake3.Rust` and the `Blake3` root). Ix also imports `Blake3.Pure`
@@ -340,7 +350,7 @@
             ++ map (d: "${d}/.lake/build/lib/lean") ([ ixLib ] ++ builtins.attrValues lakeDeps)
           );
           wrapBin =
-            drv:
+            drv: extraWrapperArgs:
             pkgs.runCommand drv.name { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
               mkdir -p $out/bin
               for f in ${drv}/bin/*; do
@@ -355,7 +365,7 @@
                       ]
                       ++ localPkgLeanPaths drv
                     )
-                  }:${leanPath}"
+                  }:${leanPath}" ${pkgs.lib.escapeShellArgs extraWrapperArgs}
               done
             '';
           # The CLI reuses ixLib's oleans. It imports Ix modules at run time, so
@@ -368,7 +378,12 @@
               name = "ix";
             }
           );
-          ixCLI = wrapBin ixExecutable;
+          # Outside a checkout `ix verify` finds the multi-hop outer keys here.
+          ixCLI = wrapBin ixExecutable [
+            "--set-default"
+            "IX_TILING2_OUTER_DIR"
+            "${ep1Tiling2}"
+          ];
           ixckExecutable = lake2nix.mkPackage (
             lakeBuildArgs
             // {
@@ -377,7 +392,7 @@
               name = "ixck";
             }
           );
-          ixckCLI = wrapBin ixckExecutable;
+          ixckCLI = wrapBin ixckExecutable [ ];
 
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
