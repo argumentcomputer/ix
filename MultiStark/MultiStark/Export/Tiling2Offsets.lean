@@ -97,6 +97,18 @@ theorem places_length : sys.places.length = sys.placeCount := sys.enumerate_leng
 theorem bound_eq : sys.bound = sys.keyCount + 1 + sys.placeCount * sys.width := by
   rw [bound, keys_length, places_length]
 
+/-- `bound`, without building the keys and places. -/
+def boundCount : Nat := sys.keyCount + 1 + sys.placeCount * sys.width
+
+theorem bound_eq_boundCount : sys.bound = sys.boundCount := sys.bound_eq
+
+/-- `(enumerate lookupCount).length`, without building the enumeration. -/
+def lookupPartCount : Nat :=
+  ((List.range sys.templates.length).map fun f => sys.cap f * sys.lookupCount f).sum
+
+theorem enumerate_lookupCount_length :
+    (sys.enumerate sys.lookupCount).length = sys.lookupPartCount := sys.enumerate_length _
+
 end System
 
 namespace Periodic
@@ -196,6 +208,18 @@ def labelCount : Nat := ((List.range S.shards.length).map fun k => (S.shadow k).
 omit [DecidableEq F] in
 theorem labelTotal_eq : S.labelTotal = S.labelCount := by
   simp [labelTotal, labelOffset, labelCount, System.keys_length]
+
+/-- Decides `∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound` without building
+the keys and places. -/
+def shadowBoundOk (bound : Nat) : Bool :=
+  (List.range S.shards.length).all fun k => decide (((S.layout k).shadow S.width).boundCount ≤ bound)
+
+omit [DecidableEq F] in
+theorem shadowBound_of_ok {bound : Nat} (h : S.shadowBoundOk bound = true) :
+    ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound := by
+  intro k hk
+  rw [System.bound_eq_boundCount]
+  exact of_decide_eq_true (List.all_eq_true.mp h k (List.mem_range.mpr hk))
 
 end Sharded
 
