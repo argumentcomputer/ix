@@ -331,6 +331,60 @@ theorem observations_of_deployed
   obtain ⟨ad, od, he⟩ := hexec m s hr
   exact ⟨ad, od, he, children_of_execution he⟩
 
+/-- The entry-claim check of the tree's verifier (`RecursionPcdDepth.entryClaimOk`) is this file's
+`checkEntry`. -/
+theorem entryClaimOk_eq_checkEntry (i : Nat) (m : ByteNode) :
+    Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk i m = checkEntry i m := rfl
+
+/-- **An aggregation node the entry-gated tree verifier accepts with a valid extracted witness is
+a `VerifiedNode`.** The batch policy is a consequence of acceptance (the gate checks it) and so is
+the entry row (`RecursionPcdDepth.twoKeyEntryRecSystem`), so neither is a separate condition on
+the node. -/
+theorem verifiedNode_of_entry_accepted
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    (ha : IsAggrNode kA kV n)
+    (hacc : Accepts (Ix.Cert.Aggr.RecursionPcdDepth.twoKeyEntryRecSystem (aiurProfile kA)
+      (aiurProfile kV) kA kV proofMessagesBytes idx hvA hvV children calls).verifier l n)
+    (good : twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n) :
+    VerifiedNode idx l n hvA hvV := by
+  obtain ⟨h₁, h₂⟩ := Ix.Cert.Aggr.RecursionPcdDepth.accepts_twoKeyEntry_iff.mp hacc
+  exact ⟨ha, h₁, good, (batchPolicyOk_of_twoKey_accepts h₁).1 ha,
+    (entryClaimOk_eq_checkEntry idx n).symm.trans (h₂ ha)⟩
+
+/-- **The execution of every accepted aggregation node of the entry-gated tree.** With the
+compiled aggregation entry linked to the key (`DigestLink`) and sound (`CompiledAggrEntrySound`),
+every aggregation node the entry-gated verifier accepts with a valid extracted witness has a local
+execution on its own decoded claim, whose whole-batch slots carry verified children. Nothing is
+assumed of the node beyond acceptance and the validity of its extracted witness: this is the
+execution half of the inner-node clause of the knowledge form, proved. -/
+theorem execution_of_entry_accepted
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    (hdec : decodeKey vkA = some kA)
+    (hchk : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hs : kA.toPinnedSystem = some sysA)
+    (link : DigestLink source entry kA sysA TA idx) (unit : link.result = .tuple [])
+    (hEntry : CompiledAggrEntrySound source entry)
+    (ha : IsAggrNode kA kV n)
+    (hacc : Accepts (Ix.Cert.Aggr.RecursionPcdDepth.twoKeyEntryRecSystem (aiurProfile kA)
+      (aiurProfile kV) kA kV proofMessagesBytes idx hvA hvV children calls).verifier l n)
+    (good : twoKeyGood (aiurProfile kA) (aiurProfile kV) kA kV
+      (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV l n) :
+    ∃ ad od s, LocalExecution source entry idx n ad od s ∧
+      (WholeBatch s → ∀ c ∈ slotNodes s,
+        ChildResult (parseAllowedBlob ad s.allowedBytes).val ad c) :=
+  execution_of_verified hdec hchk hs link unit hEntry (verifiedNode_of_entry_accepted ha hacc good)
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrExecution.verifiedNode_of_entry_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifiedNode_of_entry_accepted
+
+/-- info: 'Refine.EndToEnd.CompiledIxVMAggrExecution.execution_of_entry_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms execution_of_entry_accepted
+
 /-- info: 'Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult.family' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ChildResult.family
