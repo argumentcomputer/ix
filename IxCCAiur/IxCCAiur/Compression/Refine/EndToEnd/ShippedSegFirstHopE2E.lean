@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.Refine.EndToEnd.SegFirstHopE2E
+import IxCCAiur.Compression.Refine.EndToEnd.MatchesOfBEq
 import Ix.Cert.ProgramBridge.SegOuterLinkKey
 import Ix.Cert.ProgramBridge.SegOuterProfile
 import CertiFriProofs.P3.KeyCanonical
@@ -24,6 +25,9 @@ numbering, the certificate `buildExportedOf` returns), so a line of its output i
 without a further step. That the key is the pinned one (`digest_match`: the BLAKE3 digest of
 `encodeKey key` is `hop_pins[0].vk_digest`) is not a hypothesis of the hop: it says which key the
 ladder's second hop fixes, and belongs to the statement about the shipped ladder.
+
+`shippedSegPinnedHop_of_run` and `shippedSegStatedHop_of_run` take the line `matches` as the runner
+prints it (a `==` on the prepared program and tables) in place of `hm`.
 
 The last section relates the hop's key bytes to the key of its specification
 (`CompressWrapSegPinnedHop.toStated_pinnedKey`): the key generation of the specification, run
@@ -138,6 +142,75 @@ theorem shippedSegStatedHop_of_checks
   show h.Pf.bounds.shards + 1 = 2 ^ 16 + 1
   rw [hPf, segHopProfile_shards]
 
+/-! ## From the Booleans as the run prints them
+
+`hm` above is a pair of equations, and the runner's line `matches` is a `==` on the prepared
+program and tables. `MatchesOfBEq.wideCW_matches_of_beq` (from `Aiur.Generic.ProgramLawfulBEq`:
+this `==` is equality) turns the line into `hm`, so the two theorems below take the five Booleans
+exactly as `Scripts/CheckHop1SegLink.lean` prints them, and no `Matches` hypothesis. -/
+
+/-- **The shipped segmented first hop, from the five Booleans the run prints**
+(`matches`, `retained`, `segOuterLinkChecksB`, `rootChecksOfB`, `keyChecksPinnedImported`) and the
+values it computes. -/
+theorem shippedSegPinnedHop_of_run
+    {prep : Aiur.Modules.Prepared MultiStark.compressWrapProgram}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf prep.environment.source MultiStark.compressWrapEntry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key} {sys : System Goldilocks Digest}
+    (hmb : (prep.environment.source.program == MultiStarkSource.WideCW.program &&
+      prep.environment.source.tables == IxVM_A.coreTables) = true)
+    (hb : buildExportedOf prep.environment.source MultiStark.compressWrapEntry
+      MultiStark.functionGroups = .ok ⟨id, cert⟩)
+    (hex : prep.environment.source.exportExecution [MultiStark.compressWrapEntry] = .ok ex)
+    (hret : retainedOkB retainedNamesRec cert = true)
+    (hk : segOuterKeyOfCertOf OuterProfile.compact.fri cert ex
+      (callableIndexFast (certBytecodeOf cert ex) MultiStark.compressWrapEntry) = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hlink : segOuterLinkChecksB OuterProfile.compact.fri (certBytecodeOf cert ex)
+      (callableIndexFast (certBytecodeOf cert ex)) cert.plan key = true)
+    (hchk : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex))
+      (callableIndexFast (certBytecodeOf cert ex) MultiStark.compressWrapEntry) = true)
+    (hkc : (segHopProfile key sys).keyChecksPinnedImported .ultraZk (encodeKey key)
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+        (outerTables OuterProfile.compact.fri (certBytecodeOf cert ex))) false true = true) :
+    ∃ h : ShippedSegPinnedHop,
+      h.prep = prep ∧
+      h.idx = callableIndexFast (certBytecodeOf cert ex) MultiStark.compressWrapEntry ∧
+      h.vkBytes = encodeKey key ∧ h.key = key ∧ h.sys = sys ∧
+      h.Pf = segHopProfile key sys ∧ h.pre = .ultraZk ∧ h.balance = false :=
+  shippedSegPinnedHop_of_checks (MatchesOfBEq.wideCW_matches_of_beq hmb) hb hex hret hk hsys
+    hlink hchk hkc
+
+/-- **The shipped first hop as a stated hop of a ladder, from the five Booleans the run
+prints.** -/
+theorem shippedSegStatedHop_of_run
+    {prep : Aiur.Modules.Prepared MultiStark.compressWrapProgram}
+    {id : String → Except String Nat}
+    {cert : CompiledCertOf prep.environment.source MultiStark.compressWrapEntry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key} {sys : System Goldilocks Digest}
+    (hmb : (prep.environment.source.program == MultiStarkSource.WideCW.program &&
+      prep.environment.source.tables == IxVM_A.coreTables) = true)
+    (hb : buildExportedOf prep.environment.source MultiStark.compressWrapEntry
+      MultiStark.functionGroups = .ok ⟨id, cert⟩)
+    (hex : prep.environment.source.exportExecution [MultiStark.compressWrapEntry] = .ok ex)
+    (hret : retainedOkB retainedNamesRec cert = true)
+    (hk : segOuterKeyOfCertOf OuterProfile.compact.fri cert ex
+      (callableIndexFast (certBytecodeOf cert ex) MultiStark.compressWrapEntry) = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hlink : segOuterLinkChecksB OuterProfile.compact.fri (certBytecodeOf cert ex)
+      (callableIndexFast (certBytecodeOf cert ex)) cert.plan key = true)
+    (hchk : rootChecksOfB cert [8, 8] (callableIndexFast (certBytecodeOf cert ex))
+      (callableIndexFast (certBytecodeOf cert ex) MultiStark.compressWrapEntry) = true)
+    (hkc : (segHopProfile key sys).keyChecksPinnedImported .ultraZk (encodeKey key)
+      (Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+        (outerTables OuterProfile.compact.fri (certBytecodeOf cert ex))) false true = true) :
+    ∃ h : ShippedSegPinnedHop,
+      h.toStated.vkBytes = encodeKey key ∧
+      h.toStated.idx = callableIndexFast (certBytecodeOf cert ex) MultiStark.compressWrapEntry ∧
+      h.toStated.isTransparent = true ∧ h.toStated.loadCap = 2 ^ 16 + 1 :=
+  shippedSegStatedHop_of_checks (MatchesOfBEq.wideCW_matches_of_beq hmb) hb hex hret hk hsys
+    hlink hchk hkc
+
 /-! ## The key bytes of the hop and the key of its specification
 
 In the ladder conclusions the key of a hop is generated inside the experiment: `spec.setupO`
@@ -195,5 +268,13 @@ theorem ShippedSegPinnedHop.toStated_pinnedKey (h : ShippedSegPinnedHop) :
 /-- info: 'Refine.EndToEnd.SegFirstHopE2E.ShippedSegPinnedHop.toStated_pinnedKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ShippedSegPinnedHop.toStated_pinnedKey
+
+/-- info: 'Refine.EndToEnd.SegFirstHopE2E.shippedSegPinnedHop_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shippedSegPinnedHop_of_run
+
+/-- info: 'Refine.EndToEnd.SegFirstHopE2E.shippedSegStatedHop_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shippedSegStatedHop_of_run
 
 end Refine.EndToEnd.SegFirstHopE2E
