@@ -56,6 +56,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsEnvEnter
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryTransfer
 import IxCC.Cfg.Rc.Proof.Array.CellsStage
 import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
+import IxCC.Cfg.Rc.Proof.Array.CellsStageSim
+import IxCC.Cfg.Rc.Proof.Array.CellsStored
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1140,3 +1142,9 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_tagCall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_tagCall
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_inlined_eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_inlined_eval_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_accepted_eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_accepted_eval_sim
