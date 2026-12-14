@@ -2,6 +2,7 @@ import IxCC.Cfg.Rc.ArrayNative
 import IxCC.Cfg.Rc.Inline
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.FastDecArr
+import IxCC.Cfg.Rc.NatCells
 
 /-! # Certified Static-Kind Inline Fast Paths for RC Arrays (`IxCC.Cfg.Rc.ArrayInline`)
 
@@ -1009,14 +1010,19 @@ scalars (`Rt.LowerRaw`), inline RC & array fast paths, and the specialised relea
 (`FastDecArr.install`, `Gen.decArr` at `l.decProc` replaced by `fastDecArr`) applied right before
 `splitCriticalEdges`.
 
-`natCells` is the big-`Nat` staging switch (`ArrayNative.arrStaticOpId`). Every theorem about this
-function is stated at its default, `false`; only an uncertified driver passes `true`. -/
+`natCells` is the big-`Nat` switch. Under `true` the ownership gate and the uniqueness analysis run
+with the checker in that mode, the array consumption resolves the limb operations
+(`ArrayNative.arrStaticOpId`), the `Nat` library reached from the slow entries `slow` must pass
+`NatCells.libraryRefusal`, and the functions lower through `NatCells.lowerFunctions` (leaf cells,
+tag tests, slow edges) instead of `Rt.LowerRaw.functions`. Every theorem about this function is
+stated at the default, `false`, under which `slow` is unused. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
     (ll : Rt.Rc.Array.ListLayout := {})
-    (natCells : Bool := false) : Except String Rt.Lowered := do
-  unless checkScopedProgram F bodies P borrows uniqs do
+    (natCells : Bool := false) (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Rt.Lowered := do
+  unless checkScopedProgramN natCells F bodies P borrows uniqs do
     throw "unchecked RC Cfg candidate"
   unless !P.base.ctors.any (·.key == .arr) do
     throw "constructor table must not contain the reserved array key"
@@ -1035,16 +1041,21 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let arrL := verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
     throw (Raw.arrLayoutRefusal F arrL)
+  if natCells then
+    if let some why := NatCells.libraryRefusal F arrL slow then throw why
   let uniqSets :=
-    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs natCells)
   let pairs ← consumeAll P arrL uniqSets true natCells
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
   let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let rtables := rawTables l arrL consumed
-  let funcs ← (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
-    Rt.Error.render
+  let funcs ←
+    if natCells then NatCells.lowerFunctions F l arrL consumed slow roots P.base.size
+    else
+      let rtables := rawTables l arrL consumed
+      (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
+        Rt.Error.render
   let program : Lir.Program :=
     (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
   program.check
@@ -1060,8 +1071,9 @@ def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
     (ll : Rt.Rc.Array.ListLayout := {})
-    (natCells : Bool := false) : Except String Public.Lowered := do
-  let original ← lowerNative config F bodies P borrows uniqs ll natCells
+    (natCells : Bool := false) (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Public.Lowered := do
+  let original ← lowerNative config F bodies P borrows uniqs ll natCells slow
   let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   let drop := original.program.funcs.size
   let program : Lir.Program :=

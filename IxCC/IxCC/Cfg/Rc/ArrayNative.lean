@@ -334,6 +334,32 @@ theorem staticPush_packed {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqS
       | packed pw => exact ⟨arr, rest, pw, rfl, h1, by simp [arrOpKind, hk]⟩
     | _ => simp [staticPush] at h
 
+/-- A static drop releases a variable whose verified shape is an array. -/
+theorem staticDrop_isArrVar {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat}
+    (h : staticDrop L uniqSets f x = true) : ArrayUniq.isArrVar L f x = true := by
+  simp only [staticDrop, Bool.and_eq_true] at h
+  exact h.1.2
+
+/-- No literal, and so no natural, has an array shape. -/
+theorem not_valOk_arr_lit {cert : Fir.Shape.ShapeCert} {e : Shape.Shape} {n : Option Nat}
+    {lit : Lam.Lit} : ¬ Fir.Shape.ValOk cert Fir.Shape.arrEnc (.arr e n) (.lit lit) := by
+  intro h
+  cases h with
+  | arr hx _ _ => simp [Fir.Shape.arrEnc, Fir.Val.asArr] at hx
+
+/-- A static drop never releases a literal: the value of its variable, at the variable's verified
+shape, is not a natural. -/
+theorem staticDrop_not_lit {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat}
+    (h : staticDrop L uniqSets f x = true) {v : Fir.Val}
+    (hv : Fir.Shape.ValOk L.cert Fir.Shape.arrEnc ((L.cert.fn f).var x) v) (lit : Lam.Lit) :
+    v ≠ .lit lit := by
+  have hs := staticDrop_isArrVar h
+  simp only [ArrayUniq.isArrVar] at hs
+  revert hs hv
+  cases ((L.cert.fn f).var x) with
+  | arr e n => intro hv _ hl; subst hl; exact not_valOk_arr_lit hv
+  | _ => simp [ArrayUniq.isArrShape]
+
 /-- Base `FunId` where the constructor reuse runtime procedures (`isUnique`, `reset`/`resetU`,
 `reuse`/`reuseU` wrappers over `Gen.decArr`) start in `ArrayNative.rawProgram`, immediately after
 the 128 procedures of `arrayProcs l ll`. -/
@@ -434,6 +460,28 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
       throw s!"array primitive '{op.name}' arity mismatch"
     return .bind x (.fir (.call callee args))
   | _ => return i
+
+/-- `consume` turns a release marker into the counted release (the marker itself), the elided
+release of a raw register, or a static drop, which reads no count; the static drop only for a
+variable whose verified shape is an array. -/
+theorem consume_dec_countFree {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat} {i : Instr}
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse natCells : Bool} {dummy x : Nat}
+    {out : Instr} (hr : reserved P.base.size i = true)
+    (hd : decode P.base.size i = some (dummy, .dec x))
+    (hc : consume P l L f i uniqSets allowReuse natCells = .ok out) :
+    out = i ∨ out = .bind dummy (.fir (.arg (.lit (.nat 0)))) ∨
+      (out = .bind dummy (.fir (.call (freeLeafId l) [.var x])) ∧
+        ArrayUniq.isArrVar L f x = true) := by
+  unfold consume at hc
+  simp only [hr, hd, ↓reduceIte] at hc
+  split at hc
+  · simp only [pure, Except.pure, Except.ok.injEq] at hc
+    exact Or.inr (Or.inl hc.symm)
+  · split at hc
+    · simp only [pure, Except.pure, Except.ok.injEq] at hc
+      exact Or.inr (Or.inr ⟨hc.symm, staticDrop_isArrVar ‹_›⟩)
+    · simp only [pure, Except.pure, Except.ok.injEq] at hc
+      exact Or.inl hc.symm
 
 def consumeFunction (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (fd : Cfg.Fun)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)

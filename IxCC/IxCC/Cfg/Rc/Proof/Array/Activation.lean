@@ -1315,8 +1315,9 @@ theorem rawPublicArrProgram_arrReuseRuntimeFuncs {l : Layout} {funcs : List Lir.
 /-- The array lowering's uniqueness facts (`DropUniq.collectAll`: unique `set` sites and unique
 releases), as `ArrayInline.lowerNative` computes them. -/
 abbrev arrUniqSetsOf (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) : ArrayUniq.ProgramUniqSets :=
-  DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
+    (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) (natCells : Bool := false) :
+    ArrayUniq.ProgramUniqSets :=
+  DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs natCells)
 
 theorem arrConsume_function_parts {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat}
     {original actual : Cfg.Fun} {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
@@ -1800,6 +1801,8 @@ theorem arrayInline_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
       lowered.roots = rootsOf config P ∧
       lowered.program.check = .ok () := by
   unfold ArrayInline.lowerNative at accepted
+  simp only [show checkScopedProgramN false F bodies P borrows uniqs =
+    checkScopedProgram F bodies P borrows uniqs from rfl, Bool.false_eq_true, ↓reduceIte] at accepted
   cases hsc : checkScopedProgram F bodies P borrows uniqs with
   | false => simp [hsc, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at accepted
   | true =>
@@ -3999,13 +4002,27 @@ theorem ArrResultAt.charge {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
   | succ smaller =>
     exact ArrResultAt.prefix trace reachable hpriv history hlb hak (by omega) (next smaller rfl)
 
+/-- The source functions of the consumed program `pairs` lowered to `functions` in mode `natCells`,
+as `ArrayInline.lowerNative` lowers them: `Rt.LowerRaw.functions` over `arrRawTablesOf` at
+`false`; `NatCells.lowerFunctions` with the slow entries `slow` at `true`. -/
+def ArrLowersTo (natCells : Bool) (slow : Rt.NatCells.NatSlow) (F : Fir.Program) (P : Program)
+    (config : Rt.Config) (pairs : List (Nat × Cfg.Fun)) (functions : List Lir.Func) : Prop :=
+  match natCells with
+  | false => Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
+      (List.range P.base.size) = .ok functions
+  | true => Cfg.Rc.NatCells.lowerFunctions F (layoutOf P) (arrLayoutOf F) (consumed P pairs) slow
+      (rootsOf config P) P.base.size = .ok functions
+
 /-- Static admission contract for the certified RC array route (all 12/12 `Src.ArrOp`s,
-static `ElemKind` specialization, and width-indexed raw scalars). -/
+static `ElemKind` specialization, and width-indexed raw scalars) in mode `natCells` (slow
+entries `slow`). At the default, `false`, the gate, the consumption and the lowering are those
+of `ArrayPublic.lower` (`ArrCodeAdmission.of_public`). -/
 structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (config : Rt.Config) (pairs : List (Nat × Cfg.Fun))
     (functions : List Lir.Func) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) : Prop where
-  scopedProgram : checkScopedProgram F bodies P borrows uniqs = true
+    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) (natCells : Bool := false)
+    (slow : Rt.NatCells.NatSlow := {}) : Prop where
+  scopedProgram : checkScopedProgramN natCells F bodies P borrows uniqs = true
   noArrCtor : !P.base.ctors.any (·.key == .arr) = true
   noArrNatZero : P.base.known.natZero ≠ some .arr
   noArrNatSucc : P.base.known.natSucc ≠ some .arr
@@ -4013,9 +4030,9 @@ structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
   listMatch : ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
     ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) = true
   arrLayoutOk : Raw.arrLayoutOk F (arrLayoutOf F) = true
-  consuming : ArrayNative.consumeAll P (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs) = .ok pairs
-  lowering : Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
-    (List.range P.base.size) = .ok functions
+  consuming : ArrayNative.consumeAll P (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs natCells)
+    true natCells = .ok pairs
+  lowering : ArrLowersTo natCells slow F P config pairs functions
   switches : Rt.checkSwitches P.base = .ok ()
 
 theorem ArrCodeAdmission.arrLayoutParts {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}

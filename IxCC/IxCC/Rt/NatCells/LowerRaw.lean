@@ -2,19 +2,20 @@ import IxCC.Rt.Lower
 
 /-! # Raw-aware lowering with naturals' leaf cells (`IxCC.Rt.NatCells.LowerRaw`)
 
-Staging twin of `Rt.LowerRaw` for the big-`Nat` switch `natCells` (design `plans/onerc/design.md`
-§10.2.4). With cells on the heap a tagged `Nat` register holds either an immediate `2n + 1` or
+The lowering of `Cfg.Rc.ArrayInline.lowerNative` under `natCells := true`. With cells on the
+heap a tagged `Nat` register holds either an immediate `2n + 1` or
 the even address of a natural's leaf cell (a `.packed .w64` array cell whose limbs start at
 `Rt.Rc.Array.arrayPayloadOffset`). So every tagged `Nat` primitive whose operands are not known to
 be immediates tests the tag first (`and a b; test 1; jz slow`), and the slow edge either calls the
 primitive's library entry (`NatSlow`) or, while no entry is linked, fails with `natOverflow`.
 
-The definitions mirror `Rt.LowerRaw` from `toRaw` to `functions`; the only differences are the
-tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the slow edges, and leaf
-cells (`CellTables.leafAlloc`) for a raw 64-bit word from `2^63` on delivered tagged
-(`checked64Cells`) and for literals from `2^63` on (`natLitCells`, static cells). Nothing
-certified calls this module: `Cfg.Rc.NatCells.lowerPublic` is reachable only from the uncertified
-`--nat-cells` route. -/
+The definitions follow `Rt.LowerRaw` from `toRaw` to `functions`, and call `Rt.LowerRaw`'s own
+definitions wherever the code they emit is the same (`natRaw64`, `edgeDirect`, `switchKindRaw`,
+and the coercions `toRaw`, `toTagged`, `deliverRaw` outside their cell branches). The only
+differences are the tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the
+slow edges, and leaf cells (`CellTables.leafAlloc`) for a raw 64-bit word from `2^63` on
+delivered tagged (`checked64Cells`) and for literals from `2^63` on (`natLitCells`, static
+cells). Nothing is proved about this lowering yet. -/
 
 set_option autoImplicit false
 
@@ -34,10 +35,16 @@ every function an entry reaches, the entries included) calls no entry, and each 
 overflows is the resource stop `.heap` (`function`). Inside the library such an overflow is index
 arithmetic leaving the tagged range, which needs an operand of about `2^57` limbs or more: an
 allocation that cannot succeed. So the slow path never re-enters the slow path, and the stop is
-told apart from a program's own `natOverflow`. -/
+told apart from a program's own `natOverflow`.
+
+An entry owns its parameters and releases each one, so a slow edge first increments every
+register operand once per occurrence, by a call of `inc` (the count-increment procedure, which
+leaves an immediate and a static cell unchanged). With no `inc` the slow edge fails with
+`natOverflow`, as it does with no entry. -/
 structure NatSlow where
   entry : Lam.Prim → Option FunId := fun _ => none
   library : FunId → Bool := fun _ => false
+  inc : Option FunId := none
 
 /-- `LowerRaw`'s tables with the slow-path entries and the tagged registers statically known to
 hold an immediate (`immVarsOf`). -/
@@ -109,9 +116,9 @@ def untested (op : Lam.Prim) (as : List Lir.Arg) (known : List Bool) : List Lir.
 /-! ## Slow edges -/
 
 /-- Store the count word of a static cell (`Rt.immortalRc`, the high half of the header) over a
-cell a library entry returned. The ownership candidate of this route treats every `Nat` result
-as an immediate (it takes no token for it), so a counted cell could be released while still
-referenced; a static cell is never released. -/
+cell a library entry returned. The ownership map takes such a result as unique, but an entry may
+return one of its arguments, whose count the slow edge's increment raised; a static cell is
+neither counted nor released, so that uniqueness is never relied on. -/
 def markStatic (r : VReg) : Lir.Stmt :=
   .store .w32 { base := some (.v r), disp := 4 } (.imm 0x80000000)
 
@@ -168,28 +175,35 @@ def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
 def failHere : M Nat :=
   coldBlock (.fail .natOverflow)
 
-/-- `LowerRaw.deliverRaw` with `checked64Cells`. -/
+/-- `LowerRaw.deliverRaw` with `checked64Cells` for a 64-bit word delivered tagged. -/
 def deliverCells (alloc? : Option FunId) (x : VReg) (want : Option Src.Width) (srcW : Src.Width)
     (r : Lir.Arg) : M Unit :=
-  match want with
-  | some _ => assign x (.arg r)
-  | none => if srcW == .w64 then checked64Cells alloc? x r else assign x (retag r)
+  if want.isNone && srcW == .w64 then checked64Cells alloc? x r
+  else LowerRaw.deliverRaw x want srcW r
 
-/-- The cold slow block of `op` on `as`: the call of its entry, whose result goes to `join`
-(a returned cell made static first); with no entry, `fail natOverflow`. -/
+/-- The increments of a slow edge's operands: a call of `inc` on each register occurrence. -/
+def incOperands (inc : FunId) (as : List Lir.Arg) : M (List Lir.Stmt) :=
+  as.filterMapM fun
+    | .v x => do pure (some (.call [← freshReg] inc [.v x, .imm 3]))
+    | _ => pure none
+
+/-- The cold slow block of `op` on `as`: the operands' increments and the call of its entry,
+whose result goes to `join` (a returned cell made static first); with no entry or no `inc`,
+`fail natOverflow`. -/
 def slowBlock (S : NatSlow) (op : Lam.Prim) (as : List Lir.Arg) (join : Nat) : M Nat :=
-  match S.entry op with
-  | none => coldBlock (.fail .natOverflow)
-  | some g => do
+  match S.entry op, S.inc with
+  | some g, some inc => do
+    let incs ← incOperands inc as
     let r ← freshReg
     let l ← newLabel
     let mark ← newLabel
     let done ← newLabel
-    put l { body := [.call [r] g as], term := .br .tz (.v r) (.imm 1) (loc mark) (loc done)
+    put l { body := incs ++ [.call [r] g as], term := .br .tz (.v r) (.imm 1) (loc mark) (loc done)
             cold := true }
     put mark { body := [markStatic r], term := .jump ⟨.loc join, [.v r]⟩, cold := true }
     put done { term := .jump ⟨.loc join, [.v r]⟩, cold := true }
     pure l
+  | _, _ => coldBlock (.fail .natOverflow)
 
 /-- Run `m` and send every `fail natOverflow` block it adds (its overflow edges) to `slow`. -/
 def overflowTo (slow : Nat) (m : M Unit) : M Unit := do
@@ -296,29 +310,25 @@ def untagW (w : Src.Width) (t : VReg) (fail : M Nat) : M Lir.Arg :=
     openAt join [r]
     pure (.v r)
 
-/-- Coerce an operand into a raw untagged 64-bit word (`[0, 2^64)`); a tagged register not known
-to be an immediate goes through `untagW .w64`. -/
+/-- Coerce an operand into a raw untagged 64-bit word (`[0, 2^64)`): `LowerRaw.toRaw`, except
+that a tagged register not known to be an immediate goes through `untagW .w64`. -/
 def toRaw (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
   | .var y =>
-    if (R.varWidth f y).isSome then pure (some (.v y))
-    else if R.immVar f y then do pure (some (← bin .shr (.v y) (.imm 1)))
-    else do pure (some (← untagW .w64 y failHere))
-  | .lit (.nat n) => pure (if n < 2 ^ 64 then some (.imm (UInt64.ofNat n)) else none)
-  | .lit (.str _) => throw (.string f)
-  | .erased => pure none
+    if (R.varWidth f y).isNone && !R.immVar f y then do pure (some (← untagW .w64 y failHere))
+    else LowerRaw.toRaw f R.toRawTables (.var y)
+  | a => LowerRaw.toRaw f R.toRawTables a
 
-/-- Coerce an operand into a tagged word (`2n + 1` or pointer). -/
+/-- Coerce an operand into a tagged word (`2n + 1` or pointer): `LowerRaw.toTagged`, except that
+a raw 64-bit register goes through `checked64Cells` and a literal through `natLitCells`. -/
 def toTagged (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
   | .var y =>
-    match R.varWidth f y with
-    | none => pure (some (.v y))
-    | some .w64 => do
+    if R.varWidth f y == some .w64 then do
       let t ← freshReg
       checked64Cells R.leafAlloc t (.v y)
       pure (some (.v t))
-    | some _ => do pure (some (← temp (retag (.v y))))
+    else LowerRaw.toTagged f R.toRawTables (.var y)
   | .lit (.nat n) => natLitCells R.leafAlloc n
-  | a => Lower.operand f a
+  | a => LowerRaw.toTagged f R.toRawTables a
 
 /-- Coerce an operand to match `want` (`some _` = raw, `none` = tagged). -/
 def coerceAt (f : FunId) (R : CellTables) (want : Option Src.Width) (a : Fir.Arg) :
@@ -344,15 +354,6 @@ def withCoercedArgs (f : FunId) (R : CellTables) (ws : List (Option Src.Width))
   | some las => k las; pure true
   | none => close (.fail .natOverflow); pure false
 
-/-- Direct edge lowering when no argument needs runtime coercion (zero extra blocks). -/
-def edgeDirect (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
-  unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
-  let ws := R.paramWidths f e.target
-  let rawFlags := ws.map Option.isSome
-  match ← operandsAt f rawFlags e.args with
-  | some as => pure ⟨.blk e.target, as⟩
-  | none => pure (loc (← failHere))
-
 /-- Whether a tagged edge position receives a literal with no immediate word (`2^63` on), which
 the trampoline places in a leaf cell. -/
 def bigLitTagged : List (Option Src.Width) → List Fir.Arg → Bool
@@ -368,7 +369,7 @@ def edgeRaw (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge :=
   unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
   let ws := R.paramWidths f e.target
   if !edgeNeedsCoerce R.toRawTables f ws e.args &&
-      !(R.leafAlloc.isSome && bigLitTagged ws e.args) then edgeDirect f R src e
+      !(R.leafAlloc.isSome && bigLitTagged ws e.args) then LowerRaw.edgeDirect f R.toRawTables src e
   else do
     let savedCur ← get
     let tramp ← newLabel
@@ -378,22 +379,6 @@ def edgeRaw (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge :=
     -- restore caller's open block
     modify fun st => { st with cur := savedCur.cur, params := savedCur.params, acc := savedCur.acc }
     pure (loc tramp)
-
-/-- `natRaw64` whose overflow-checked `natAdd`/`natMul` carry goes to `failHere`. -/
-def natRaw64Cells (f : FunId) (R : CellTables) (x : VReg) (op : Lam.Prim) (as : List Lir.Arg) :
-    M Unit :=
-  match R.checkedVar f x, op, as with
-  | true, .natAdd, [a, b] => do
-    let bad ← failHere
-    let cont ← newLabel
-    close (.brOvf .addC x a b (loc cont) (loc bad))
-    openAt cont
-  | true, .natMul, [a, b] => do
-    let bad ← failHere
-    let cont ← newLabel
-    close (.brOvf .mulOvf x a b (loc cont) (loc bad))
-    openAt cont
-  | c, op, as => natRaw64 f x c op as
 
 /-- One instruction under `LowerRaw`. -/
 def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
@@ -423,7 +408,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
     | _, _ =>
       if (R.varWidth f x).isSome && isNatRaw64 op as then
         withCoercedArgs f R (List.replicate as.length (some .w64)) as
-          (natRaw64Cells f R x op)
+          (natRaw64 f x (R.checkedVar f x) op)
       else
         withCoercedArgs f R (List.replicate as.length none) as fun las => do
           match R.varWidth f x with
@@ -492,14 +477,9 @@ def chainOrRaw (f : FunId) (R : CellTables) (src : Nat) (x : Lir.Arg)
     | some (init, (_, last)) => chainRaw f R src x init last
     | none => close .trap
 
-def switchKindRaw (f : FunId) (R : CellTables) (src : Nat) (ke : Key.CtorKey × Cfg.Edge) :
-    M (KeyKind × Cfg.Edge) := do
-  let some kind := keyKind R.base ke.1 | throw (.switch f src "a key outside the constructor table")
-  pure (kind, ke.2)
-
 def switchRaw (f : FunId) (R : CellTables) (src : Nat) (x : VReg)
     (alts : List (Key.CtorKey × Cfg.Edge)) (d : Option Cfg.Edge) : M Unit := do
-  let es ← alts.mapM (switchKindRaw f R src)
+  let es ← alts.mapM (LowerRaw.switchKindRaw f R.toRawTables src)
   let nats := es.filter (·.1.isNat)
   if !nats.isEmpty then
     unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")

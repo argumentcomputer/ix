@@ -1,13 +1,13 @@
-import IxCC.Cfg.Rc.ArrayInline
+import IxCC.Cfg.Rc.ArrayNative
 import IxCC.Rt.NatCells.LowerRaw
 
-/-! # The RC array lowering with naturals' leaf cells (`IxCC.Cfg.Rc.NatCells`)
+/-! # The RC array lowering's cell parts (`IxCC.Cfg.Rc.NatCells`)
 
-Staging twins of `ArrayInline.lowerNative` and `lowerPublic` for the big-`Nat` switch `natCells`
-(design `plans/onerc/design.md` §10.2.4): the array consumption runs with `natCells := true` and
-every function lowers once through `Rt.NatCells` (tag tests, slow edges) over `cellsLayout`: only
-registers and returns whose certificate bounds them below their width stay raw.
-Only the uncertified `--nat-cells` route calls these; nothing is proved about them. -/
+What `ArrayInline.lowerNative` uses under `natCells := true`: the layout `cellsLayout`, in which
+only registers and returns whose certificate bounds them below their width stay raw; the tables
+`cellTables` over it; the static refusals of the `Nat` library (`libraryRefusal`); and
+`lowerFunctions`, which lowers every function once through `Rt.NatCells` (tag tests, slow
+edges). Nothing is proved about the lowering under `natCells := true` yet. -/
 
 set_option autoImplicit false
 
@@ -15,7 +15,6 @@ namespace IxCC.Cfg.Rc.NatCells
 
 open IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.ArrayNative
-open IxCC.Cfg.Rc.ArrayInline
 
 /-- The raw layout with cells: a raw register or return whose certified shape is not bounded by
 its width becomes tagged (a raw slot cannot hold a cell, which an unbounded natural may need), so
@@ -265,75 +264,33 @@ def libraryCellRefusal (F : Fir.Program) (L : Raw.ArrLayout) (lib : List Fir.Fun
       s!"natRep.libraryOverflow: {funLabel F f}: x{x} := {op.name} lowered tagged on an operand \
         that may be a limb cell (a word not bounded below 2^63, or a literal from 2^63 on)"
 
-/-- `ArrayInline.lowerNative` with cells. -/
-def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : Rt.Rc.Array.ListLayout := {})
-    (slow : Rt.NatCells.NatSlow := {}) : Except String Rt.Lowered := do
-  unless checkScopedProgram F bodies P borrows uniqs do
-    throw "unchecked RC Cfg candidate"
-  unless !P.base.ctors.any (·.key == .arr) do
-    throw "constructor table must not contain the reserved array key"
-  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
-    throw "known Nat constructors must not use the reserved array key"
-  unless ll.ok do
-    throw "list layout tags exceed physical header"
-  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
-      listLayoutMatches P.base.ctors P.base.known ll do
-    throw "list constructor pins must match list layout when toList or pinned List is used"
-  (Rt.checkSwitches P.base).mapError (·.render)
-  let some main := P.base.exports.head? | throw "no exports"
-  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
-  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
-    throw "constructor table has a layout the counted heap does not allocate"
-  let arrL := verifiedArrLayout F
-  unless Raw.arrLayoutOk F arrL do
-    throw (Raw.arrLayoutRefusal F arrL)
+/-- The static refusals of the library reached from the slow entries of `slow` under the verified
+layout `arrL`: `librarySharing`, `libraryWordRefusal`, `libraryCellRefusal`, in that order; none
+when no primitive has an entry. -/
+def libraryRefusal (F : Fir.Program) (arrL : Raw.ArrLayout) (slow : Rt.NatCells.NatSlow) :
+    Option String :=
   let entries := Rt.NatCells.natPrims.filterMap slow.entry
   let lib := reachFrom F entries
-  if !entries.isEmpty then
-    if let some why := librarySharing F lib entries then throw why
-    if let some why := libraryWordRefusal F arrL.cert (lib.toList.map (·.1)) then throw why
-    if let some why := libraryCellRefusal F (cellsLayout arrL) (lib.toList.map (·.1)) then
-      throw why
-  let slow := { slow with library := lib.contains }
-  let uniqSets :=
-    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs)
-  let pairs ← consumeAll P arrL uniqSets true true
-  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
-  let named := P.base.exports.zipIdx.map fun (f, i) =>
-    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
-  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  if entries.isEmpty then none
+  else (librarySharing F lib entries).orElse fun _ =>
+    (libraryWordRefusal F arrL.cert (lib.toList.map (·.1))).orElse fun _ =>
+      libraryCellRefusal F (cellsLayout arrL) (lib.toList.map (·.1))
+
+/-- The source functions `0, …, n - 1` of the consumed program, lowered with cells: through
+`Rt.NatCells.functions` over `cellTables` of `cellsLayout arrL`, the functions the entries reach
+marked as the library's. An entry with a raw parameter or result is refused (its slow edges pass
+and take tagged words). -/
+def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (consumed : Cfg.Program)
+    (slow : Rt.NatCells.NatSlow) (roots : List (Fir.FunId × String)) (n : Nat) :
+    Except String (List Lir.Func) := do
+  let slow := { slow with
+    library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
+    inc := some l.incWrapper }
   let RG := cellTables l (cellsLayout arrL) consumed slow
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then
       unless (RG.paramWidths g 0).all (·.isNone) && (RG.retWidth g).isNone do
         throw s!"the library entry f{g} of a Nat primitive has a raw parameter or result"
-  let funcs ← (Rt.NatCells.functions RG consumed roots (List.range P.base.size)).mapError
-    Rt.Error.render
-  let program : Lir.Program := (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
-  program.check
-  return {
-    program
-    init := l.init
-    natPow := l.init + 1
-    natGcd := l.init + 2
-    roots }
-
-/-- `ArrayInline.lowerPublic` with cells. -/
-def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : Rt.Rc.Array.ListLayout := {})
-    (slow : Rt.NatCells.NatSlow := {}) :
-    Except String Public.Lowered := do
-  let original ← lowerNative config F bodies P borrows uniqs ll slow
-  let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
-  let drop := original.program.funcs.size
-  let program : Lir.Program :=
-    { original.program with funcs := original.program.funcs.push (Public.dropWrapper layout.decProc) }
-  program.check
-  return { runtime := { original with program }, drop }
+  (Rt.NatCells.functions RG consumed roots (List.range n)).mapError Rt.Error.render
 
 end IxCC.Cfg.Rc.NatCells

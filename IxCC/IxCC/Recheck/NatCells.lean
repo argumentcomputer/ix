@@ -6,16 +6,12 @@ import IxCC.CompileClaim
 /-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
 
 `ixcc compile --nat-cells` (only with `--replay-only`): the plain-RC `--opt` producer
-(`OptReplay.finishPlainRcOptWith`'s steps) with the lowering `Cfg.Rc.NatCells.lowerPublic`
-(design `plans/onerc/design.md` §10.2.4). It emits an object (`-o`) and, with
-`--exe FILE --no-embed-cert`, the executable of the first root (`buildExe`), and no certificate:
-there is no replay, so nothing about the object is checked beyond what the producer's own steps
-check.
+(`OptReplay.finishPlainRcOptWith`'s steps) with the lowering `Cfg.Rc.ArrayInline.lowerPublic` under
+`natCells := true`. It emits an object (`-o`) and, with `--exe FILE --no-embed-cert`, the
+executable of the first root (`buildExe`), and no certificate: there is no replay, so nothing
+about the object is checked beyond what the producer's own steps check.
 
 Known gaps of this staging route, each recorded in the design:
-* the ownership candidate is the default mode's (no `natCells` producer exists), which takes no
-  token for a `Nat` result; a cell a library entry returns is therefore made static
-  (`Rt.NatCells.markStatic`): it is never released;
 * a primitive whose library entry the program does not export as a root (`slowOf`) keeps a slow
   edge that fails with `natOverflow`. -/
 
@@ -85,20 +81,28 @@ def slowOf (names : List String) (exports : List Fir.FunId) : Rt.NatCells.NatSlo
 def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
-  RcReplay.withPlainRcProposal front fun _ ownJson => do
+  do
+    (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
+      { stage := .cert, code := "own.plain", message }
+    (Own.Plain.writtenHonouredE front.enrichedFir .leaf .leaf).mapError fun message =>
+      { stage := .cert, code := "assert.contract.written", message }
+    let bodies := Own.Plain.Live.liveMap front.enrichedFir true
+    let ownJson := Own.Plain.Certificate.encodeNatCells front.fir bodies .leaf .leaf
+    RcReplay.checkOwnJsonLimits ownJson
     let ownP ← RcReplay.ownProposal ownJson
-    let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
+    let admittedOwn ← (Own.Plain.Certificate.admitNatCells front.fir ownP).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
       throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-    unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows
+    unless Cfg.Rc.checkScopedProgramN true front.fir admittedOwn.bodies candidate admittedOwn.borrows
         admittedOwn.uniqs do
       throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
     if !(Rt.lowerStrs candidate.base).isEmpty then
       throw { stage := .rt, code := "rt.string",
               message := "surviving string literal on the plain-RC path" }
-    let lowered ← (Cfg.Rc.NatCells.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
-        candidate admittedOwn.borrows admittedOwn.uniqs {} (slowOf cfg.names candidate.base.exports)).mapError
+    let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
+        candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
+        (slow := slowOf cfg.names candidate.base.exports)).mapError
         fun message =>
       { stage := .rt, code := "rc.lower", message }
     let (compactLir, gcMap) := Lir.Gc.compactExports (Lir.Opt.run lowered.runtime.program)
