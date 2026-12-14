@@ -27,6 +27,9 @@ This file adds, beside the existing theorems and without changing any of them:
 * `verify_check_no_False_mutMember_runHashed_anyAdvice` and its `CheckEnv` twin: an accepted
   self-contained claim whose target (or seed) is member `idx` of a mutual definition block whose
   wire type is the constant bound to `False` yields a run-hashed BLAKE3 collision.
+* `isRefFalseMutMember_satisfiable`: the predicate `IsRefFalseMutMember` those two theorems take
+  is inhabited by a synthetic one-member block (a witness for that hypothesis alone, not for an
+  accepting run).
 
 Scope. The member theorems are stated for `idx < 128`, the range in which the canonical `TagN(0)`
 index of the projection record is a single byte; that is the only injectivity fact about
@@ -1767,7 +1770,209 @@ theorem verify_checkEnv_no_False_mutMember_runHashed_anyAdvice (V : Type w) [Set
     · exact Or.inr (Or.inl hRoleCol)
   · exact Or.inl hClaimCol
 
-/-! ## Section 6: Axiom fences -/
+/-! ## Section 6: Satisfiability witness for `IsRefFalseMutMember` -/
+
+/-- Synthetic `.muts` block with one member, a `.thm`-kind safe definition with `lvls` level
+parameters whose type and value are both `.ref 0 .nil`, and `refs := [zeroDigestWords]`. -/
+def witnessFalseMutBlockBytes (lvls : Nat) : ByteArray :=
+  byteArrayOfByteList
+    (.cons 193 (.cons 0 (.cons 9 (.cons lvls (.cons 32 (.cons 0 (.cons 32 (.cons 0
+      (.cons 0 (.cons 1 (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))))))))))
+
+/-- The one member of the synthetic block: a `.thm`-kind safe definition with `lvls` level
+parameters whose wire type and value are both `.ref 0 .nil`. -/
+def witnessFalseMutMember (lvls : Nat) : WDef :=
+  { kind := .thm, safety := .safe, assertsCode := 0, lvls := lvls,
+    typ := .ref 0 .nil, value := .ref 0 .nil }
+
+private theorem witnessFalseRoleBytes_ok' :
+    ByteListOk (.cons 0xE8 (.cons 0x03 (.cons Ix.Kernel.specVersion (.cons 1
+      (.cons 16 (prependDigestWords zeroDigestWords (.cons 0 .nil))))))) :=
+  ⟨by decide, by decide, by decide, by decide, by decide,
+    byteListOk_prependDigestWords zeroDigestWords ⟨by decide, trivial⟩⟩
+
+private theorem witnessFalseMutBlockBytes_ok {lvls : Nat} (h : lvls < 128) :
+    ByteListOk (.cons 193 (.cons 0 (.cons 9 (.cons lvls (.cons 32 (.cons 0 (.cons 32 (.cons 0
+      (.cons 0 (.cons 1 (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))))))))))))) :=
+  ⟨by decide, by decide, by decide, by omega, by decide, by decide, by decide, by decide,
+    by decide, by decide,
+    byteListOk_prependDigestWords zeroDigestWords ⟨by decide, by decide, trivial⟩⟩
+
+/-- The synthetic block parses to a one-member `.muts` block whose member is a `.thm`-kind safe
+definition of wire type `.ref 0 .nil`, with `refs[0] = zeroDigestWords`. -/
+theorem witnessFalseMutBlock_parse (lvls : Nat) (hlt : lvls < 128) :
+    ∃ pc, parseWConstantWithRefs (byteListOfByteArray (witnessFalseMutBlockBytes lvls)) = some pc ∧
+      pc.c.info = .muts [.defn (witnessFalseMutMember lvls)] ∧
+      pc.c.refs[0]? = some zeroDigestWords := by
+  unfold witnessFalseMutBlockBytes
+  rw [byteListOfByteArray_ofByteList (witnessFalseMutBlockBytes_ok hlt)]
+  obtain ⟨f, hf⟩ : ∃ f, wireParseFuel = f + 2 := ⟨wireParseFuel - 2, by decide⟩
+  unfold parseWConstantWithRefs
+  dsimp only
+  rw [hf]
+  have hN0 : ∀ (n : Nat) (s : ByteList), n < 128 →
+      parseTagN0Small (.cons n s) = { ok := true, val := n, rest := s } := by
+    intro n s hn
+    unfold parseTagN0Small parseTagN0
+    simp only [hn, ↓reduceIte]
+  have hU : ∀ (b : Nat) (s : ByteList),
+      parseU8 (.cons b s) = { ok := true, val := b, rest := s } :=
+    fun _ _ => rfl
+  have hT193 : ∀ s : ByteList,
+      parseTagN4 (.cons 193 s) = { ok := true, flag := 12, lo32 := 1, hi32 := 0, rest := s } :=
+    fun _ => rfl
+  have hZeroOk : DigestWordsOk zeroDigestWords := by unfold DigestWordsOk zeroDigestWords; decide
+  have hRefParse : parseAddrWordsList 1
+      (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))) =
+      { ok := true, vals := [zeroDigestWords], rest := .cons 0 (.cons 0 .nil) } := by
+    unfold parseAddrWordsList
+    rw [parseAddrWords_prependDigestWords hZeroOk]
+    rfl
+  have hExpr : ∀ (acc : WConstRefs) (rest : ByteList),
+      parseWExprFuel (f + 2) acc (.cons 32 (.cons 0 rest)) =
+      { ok := true, val := .ref 0 .nil, refs := recordConstRefIdx acc 0, rest := rest } := by
+    intro acc rest
+    unfold parseWExprFuel
+    have hT32 : ∀ s : ByteList,
+        parseTagN4 (.cons 32 s) = { ok := true, flag := 2, lo32 := 0, hi32 := 0, rest := s } :=
+      fun _ => rfl
+    rw [hT32]
+    dsimp only
+    unfold parseWExprWarmFuel parseWRef
+    rw [hN0 0 _ (by decide)]
+    rfl
+  have hFlags : (Nat.ble (splitQuad (splitTag4 9).r).q 2 &&
+      Nat.ble (quadVal (splitQuad (splitTag4 9).r).r) 2 &&
+      validDefAssertsCode (splitTag4 9).q) = true := rfl
+  have hDef : ∀ (acc : WConstRefs) (rest : ByteList),
+      parseWDef (f + 2) acc
+        (.cons 9 (.cons lvls (.cons 32 (.cons 0 (.cons 32 (.cons 0 rest)))))) =
+      { ok := true,
+        val := witnessFalseMutMember lvls,
+        refs := recordConstRefIdx (recordConstRefIdx acc 0) 0,
+        rest := rest } := by
+    intro acc rest
+    unfold parseWDef
+    rw [hU 9]
+    dsimp only
+    rw [hFlags]
+    dsimp only
+    rw [hN0 lvls _ hlt]
+    dsimp only
+    rw [hExpr]
+    dsimp only
+    rw [hExpr]
+    rfl
+  have hMuts : ∀ (acc : WConstRefs) (rest : ByteList),
+      parseWMutConsts (f + 2) acc 1
+        (.cons 0 (.cons 9 (.cons lvls (.cons 32 (.cons 0 (.cons 32 (.cons 0 rest))))))) =
+      { ok := true,
+        vals := [.defn (witnessFalseMutMember lvls)],
+        refs := recordConstRefIdx (recordConstRefIdx acc 0) 0,
+        rest := rest } := by
+    intro acc rest
+    unfold parseWMutConsts
+    unfold parseWMutConstsAux
+    rw [hU 0]
+    dsimp only
+    rw [hDef]
+    dsimp only
+    unfold parseWMutConstsAux
+    rfl
+  have hInfo : parseWConstInfo (f + 2) emptyWConstRefs
+      (.cons 193 (.cons 0 (.cons 9 (.cons lvls (.cons 32 (.cons 0 (.cons 32 (.cons 0
+        (.cons 0 (.cons 1 (prependDigestWords zeroDigestWords
+          (.cons 0 (.cons 0 .nil))))))))))))) =
+      { ok := true,
+        val := .muts [.defn (witnessFalseMutMember lvls)],
+        refs := recordConstRefIdx (recordConstRefIdx emptyWConstRefs 0) 0,
+        rest := .cons 0 (.cons 1
+          (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := by
+    unfold parseWConstInfo
+    rw [hT193]
+    dsimp only
+    rw [hMuts]
+    rfl
+  have hShare : ∀ (rAcc : WConstRefs) (s : ByteList),
+      parseWExprListFuel (f + 2) 0 rAcc s =
+      { ok := true, vals := [], refs := rAcc, rest := s } := by
+    intro rAcc s
+    unfold parseWExprListFuel
+    rfl
+  rw [hInfo]
+  dsimp only
+  rw [hN0 0 _ (by decide)]
+  dsimp only
+  rw [hShare]
+  dsimp only
+  rw [hN0 1 _ (by decide)]
+  dsimp only
+  rw [hRefParse]
+  dsimp only
+  rw [hN0 0 _ (by decide)]
+  dsimp only [parseWUnivList]
+  rw [hN0 0 _ (by decide)]
+  dsimp only [parseWBinderBlockList]
+  refine ⟨_, rfl, rfl, rfl⟩
+
+/-- **`IsRefFalseMutMember` is satisfiable** (with zero `Blake3` kernel evaluation): for the
+synthetic role table `witnessFalseRoleBytes` binding `zeroDigestWords` to `False`, one of the two
+fixed synthetic blocks `witnessFalseMutBlockBytes 0`, `witnessFalseMutBlockBytes 1` satisfies
+`IsRefFalseMutMember` at member index `0`, unless the member projection addresses of **both**
+blocks are the all-zero digest. Scope: this witnesses the block-side predicate `hFalse` and the
+role-table parse `hRoleParse` only. It does not exhibit an accepting `verify = 1` run, and it does
+not prove that the claim-shape hypotheses of the consumer theorems (`hKind`, `hSC`, `hRoleHash`,
+`hTarget`) hold together with it; those have the form of the singleton theorem's, for which
+`AxiomsTreeSemantics.consumer_no_False_hyps_satisfiable` builds claim bytes at one fixed target. -/
+theorem isRefFalseMutMember_satisfiable :
+    (blake3PureWords (serWProjConstant 7 0 none
+        (digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseMutBlockBytes 0)))) =
+        zeroDigestWords ∧
+      blake3PureWords (serWProjConstant 7 0 none
+        (digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseMutBlockBytes 1)))) =
+        zeroDigestWords) ∨
+    ∃ (refBlockBytes : ByteArray) (rt : WRoleTable) (falseAddr : DigestWords),
+      parseWRoleTableExact (byteListOfByteArray witnessFalseRoleBytes) = some rt ∧
+      IsRefFalseMutMember rt refBlockBytes 0 falseAddr := by
+  have hRoleParse : ∃ rt,
+      parseWRoleTableExact (byteListOfByteArray witnessFalseRoleBytes) = some rt ∧
+      rt.byAddr = addrNatInsert .empty zeroDigestWords 17 ∧
+      keyOfAddr rt zeroDigestWords = falseName := by
+    unfold witnessFalseRoleBytes
+    rw [byteListOfByteArray_ofByteList witnessFalseRoleBytes_ok']
+    refine ⟨_, rfl, rfl, rfl⟩
+  obtain ⟨rt, hRTParse, hByAddr, hKeyFalse⟩ := hRoleParse
+  have hNotResOfNe : ∀ a : DigestWords, a ≠ zeroDigestWords →
+      reservedBasisNames.contains (keyOfAddr rt a) = false := by
+    intro a hne
+    have hLkNone : lookupRoleByAddr rt a = none := by
+      unfold lookupRoleByAddr
+      rw [hByAddr]
+      unfold addrNatInsert addrNatLookup addrNatLookupLeaf
+      dsimp only
+      have hdeq : digestWordsEq zeroDigestWords a = false := by
+        cases hq : digestWordsEq zeroDigestWords a with
+        | false => rfl
+        | true => exact False.elim (hne ((digestWordsEq_iff _ _).mp hq).symm)
+      rw [hdeq]
+    unfold keyOfAddr
+    rw [hLkNone]
+    rfl
+  by_cases h0 : blake3PureWords (serWProjConstant 7 0 none
+      (digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseMutBlockBytes 0)))) =
+      zeroDigestWords
+  · by_cases h1 : blake3PureWords (serWProjConstant 7 0 none
+        (digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseMutBlockBytes 1)))) =
+        zeroDigestWords
+    · exact Or.inl ⟨h0, h1⟩
+    · obtain ⟨pc, hP, hI, hR⟩ := witnessFalseMutBlock_parse 1 (by decide)
+      exact Or.inr ⟨witnessFalseMutBlockBytes 1, rt, zeroDigestWords, hRTParse,
+        by decide, hNotResOfNe _ h1, hKeyFalse, pc, _, _, 0, hP, hI, rfl, rfl, hR, by decide⟩
+  · obtain ⟨pc, hP, hI, hR⟩ := witnessFalseMutBlock_parse 0 (by decide)
+    exact Or.inr ⟨witnessFalseMutBlockBytes 0, rt, zeroDigestWords, hRTParse,
+      by decide, hNotResOfNe _ h0, hKeyFalse, pc, _, _, 0, hP, hI, rfl, rfl, hR, by decide⟩
+
+/-! ## Section 7: Axiom fences -/
 
 /-- info: 'IxCCAiur.IxVM.MutualMemberSemantics.buildDeclsFromLoaded_decl_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1792,5 +1997,9 @@ theorem verify_checkEnv_no_False_mutMember_runHashed_anyAdvice (V : Type w) [Set
 /-- info: 'IxCCAiur.IxVM.MutualMemberSemantics.verify_checkEnv_no_False_mutMember_runHashed_anyAdvice' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_no_False_mutMember_runHashed_anyAdvice
+
+/-- info: 'IxCCAiur.IxVM.MutualMemberSemantics.isRefFalseMutMember_satisfiable' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms isRefFalseMutMember_satisfiable
 
 end IxCCAiur.IxVM.MutualMemberSemantics
