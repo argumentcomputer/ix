@@ -458,6 +458,78 @@ theorem knowledgeSoundAfter_pairSetup {K₁ K₂ : Type} {s₁ : OracleComp Y K�
   exact h _ (afterSetup s₂ fun _ => adv) _ (queryBound_afterSetup h₂ fun _ => hQ)
     fun p => out ((p.1, p.2.1), p.2.2)
 
+/-! ## One more check that reads no oracle
+
+`V.gate g` is the verifier `V` with a further check `g` on the node itself. The check reads no
+oracle, so it costs no query and no knowledge error (`knowledgeSoundAfter_gate`), and every event
+of accepted runs has at most the probability it has without the check
+(`prob_accepted_gate_le`). -/
+
+/-- The verifier `V` with one more check `g` on the node, which reads no oracle: it accepts when
+`V` does and `g` holds. Its computation is `V`'s followed by the check, with the same queries. -/
+def RomVerifier.gate (V : RomVerifier Y Node) (g : Node → Bool) : RomVerifier Y Node where
+  verdict G n := V.verdict G n && g n
+  verifyM n := (V.verifyM n).bind fun b => .pure (b && g n)
+  queries := V.queries
+  run_eq n G := by rw [run_bind, V.run_eq]; rfl
+  queryBound n := queryBound_bind_pure (V.queryBound n) _
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- The gated verifier accepts exactly the nodes `V` accepts that pass the check. -/
+theorem accepts_gate {V : RomVerifier Y Node} {g : Node → Bool} {l : Log Y} {n : Node} :
+    Accepts (V.gate g) l n ↔ Accepts V l n ∧ g n = true := by
+  constructor
+  · rintro ⟨G, hG, hv⟩
+    have hv' : (V.verdict G n && g n) = true := hv
+    obtain ⟨h₁, h₂⟩ := Bool.and_eq_true_iff.mp hv'
+    exact ⟨⟨G, hG, h₁⟩, h₂⟩
+  · rintro ⟨⟨G, hG, hv⟩, hg⟩
+    have hv' : (V.verdict G n && g n) = true := Bool.and_eq_true_iff.mpr ⟨hv, hg⟩
+    exact ⟨G, hG, hv'⟩
+
+omit [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- The experiment of the gated verifier is the experiment of `V` with the check applied to its
+verdict. -/
+theorem experiment_gate (V : RomVerifier Y Node) (g : Node → Bool) {A : Type}
+    (adv : OracleComp Y A) (out : A → Node) :
+    experiment (V.gate g) adv out =
+      (experiment V adv out).bind fun r => .pure (r.1, r.2 && g (out r.1)) := by
+  simp only [experiment, RomVerifier.gate, bind_assoc, pure_bind]
+
+omit [∀ x, Nonempty (Y x)] in
+/-- An event of the gated verifier's experiment is the same event of `V`'s experiment, read with
+the check applied to the verdict. -/
+theorem prob_experiment_gate (V : RomVerifier Y Node) (g : Node → Bool) {A : Type}
+    (adv : OracleComp Y A) (out : A → Node) (E : A × Bool → Log Y → Prop) (l : Log Y) :
+    prob E (experiment (V.gate g) adv out) l =
+      prob (fun r l' => E (r.1, r.2 && g (out r.1)) l') (experiment V adv out) l := by
+  rw [experiment_gate, prob_bind_pure]
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **An event of accepted runs has at most the probability it has without the check**: the runs
+the gated verifier accepts are runs `V` accepts, with the same adversary output and the same
+log. -/
+theorem prob_accepted_gate_le (V : RomVerifier Y Node) (g : Node → Bool) {A : Type}
+    (adv : OracleComp Y A) (out : A → Node) (F : A → Log Y → Prop) (l : Log Y) :
+    prob (fun r l' => r.2 = true ∧ F r.1 l') (experiment (V.gate g) adv out) l ≤
+      prob (fun r l' => r.2 = true ∧ F r.1 l') (experiment V adv out) l := by
+  rw [prob_experiment_gate]
+  exact prob_mono (fun r l' h => by
+    have h₁ : (r.2 && g (out r.1)) = true := h.1
+    exact ⟨(Bool.and_eq_true_iff.mp h₁).1, h.2⟩) _ _
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The check costs no knowledge error.** If `V` is knowledge-sound after `setup` with error
+`κ`, so is `V` with one more check on the node, with the same validity and the same error. -/
+theorem knowledgeSoundAfter_gate {K : Type} {setup : OracleComp Y K} {V : RomVerifier Y Node}
+    {Good : Log Y → Node → Prop} {κ : ℕ → ℝ} (g : Node → Bool)
+    (h : KnowledgeSoundAfter setup V Good κ) : KnowledgeSoundAfter setup (V.gate g) Good κ := by
+  intro A adv Q hQ out
+  refine le_trans ?_ (h A adv Q hQ out)
+  rw [prob_experiment_gate]
+  exact prob_mono (fun r l hr => by
+    exact ⟨(accepts_gate.mp hr.1).1, hr.2⟩) _ _
+
 /-! ## Byte-level nodes under keys generated from fixed traces -/
 
 section Pinned

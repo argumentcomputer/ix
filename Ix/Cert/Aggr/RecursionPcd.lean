@@ -401,6 +401,85 @@ theorem childKnowledge_satisfiable_iff {K : Type} {setup : OracleComp Y K} {R : 
   ⟨fun ⟨_, h⟩ => acceptedSound_of_childKnowledge h hne,
     fun h => ⟨_, childKnowledge_one_of_acceptedSound setup R Class h⟩⟩
 
+/-! ## A system with one more check
+
+`R.gate g` is the system `R` whose verifier makes one more check `g` on the node, reading no
+oracle. It accepts fewer nodes, so the knowledge form of the gated system follows from that of `R`
+at the same errors (`ChildKnowledgeAfter.gate`): a theorem that assumes it for the gated system
+assumes less. Its deterministic part ranges only over the nodes that pass the check
+(`acceptedSound_gate_iff`), and the root's knowledge error is that of `R`
+(`RootKnowledgeAfter.gate`). The converse of `ChildKnowledgeAfter.gate` fails in general: the
+knowledge form of `R` also speaks of the accepted nodes that fail the check. -/
+
+/-- The system `R` whose verifier makes one more check `g` on the node. -/
+def RecSystem.gate (R : RecSystem Y Node) (g : Node → Bool) : RecSystem Y Node where
+  verifier := R.verifier.gate g
+  Good := R.Good
+  children := R.children
+  calls := R.calls
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- The gated system accepts exactly the nodes `R` accepts that pass the check. -/
+theorem accepts_recSystem_gate {R : RecSystem Y Node} {g : Node → Bool} {l : Log Y} {n : Node} :
+    Accepts (R.gate g).verifier l n ↔ Accepts R.verifier l n ∧ g n = true :=
+  accepts_gate (V := R.verifier)
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The root's knowledge error is unchanged by the check.** -/
+theorem RootKnowledgeAfter.gate {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {κ₀ : ℕ → ℝ} (g : Node → Bool) (h : RootKnowledgeAfter setup R κ₀) :
+    RootKnowledgeAfter setup (R.gate g) κ₀ :=
+  fun A adv Q hQ root =>
+    (prob_accepted_gate_le R.verifier g (afterSetup setup adv) root
+      (fun a l => ¬ R.Good l (root a)) []).trans (h A adv Q hQ root)
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The knowledge form of a system gives that of the system with one more check**, with the
+same extractor and the same errors. A theorem that assumes the knowledge form of the gated system
+therefore assumes less. -/
+theorem ChildKnowledgeAfter.gate {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ} (g : Node → Bool)
+    (h : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ) :
+    ChildKnowledgeAfter setup (R.gate g) Class Leaf Holds Witnessed κ := by
+  intro A adv Q hQ root hcl
+  obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := h A adv Q hQ root hcl
+  refine ⟨Valid, ch, hleaf, hwit,
+    fun l n hA hG => hgood l n (accepts_recSystem_gate.mp hA).1 hG, fun k => ?_⟩
+  exact (prob_accepted_gate_le R.verifier g (afterSetup setup adv) root
+    (fun a l => R.Good l (root a) ∧
+      (∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt ch l (root a) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = k + 1 ∧ ∃ m, nodeAt ch l (root a) p = some m ∧ ¬ Valid l m)
+    []).trans (hlev k)
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- **The deterministic part of the gated system** is the deterministic part of `R` asked only of
+the nodes that pass the check. -/
+theorem acceptedSound_gate_iff {R : RecSystem Y Node} {g : Node → Bool}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop} :
+    AcceptedSound (R.gate g) Leaf Holds Witnessed ↔
+      (∀ l n, Accepts R.verifier l n → g n = true → R.Good l n → Leaf n → Holds n) ∧
+      (∀ l n, Accepts R.verifier l n → g n = true → R.Good l n → ¬ Leaf n →
+        Witnessed n (R.children l n)) := by
+  constructor
+  · intro h
+    exact ⟨fun l n hA hg hG hL => h.leaf l n (accepts_recSystem_gate.mpr ⟨hA, hg⟩) hG hL,
+      fun l n hA hg hG hL => h.inner l n (accepts_recSystem_gate.mpr ⟨hA, hg⟩) hG hL⟩
+  · rintro ⟨h₁, h₂⟩
+    exact ⟨fun l n hA hG hL =>
+        h₁ l n (accepts_recSystem_gate.mp hA).1 (accepts_recSystem_gate.mp hA).2 hG hL,
+      fun l n hA hG hL =>
+        h₂ l n (accepts_recSystem_gate.mp hA).1 (accepts_recSystem_gate.mp hA).2 hG hL⟩
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- The deterministic part of `R` gives that of the gated system. -/
+theorem AcceptedSound.gate {R : RecSystem Y Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} (g : Node → Bool)
+    (h : AcceptedSound R Leaf Holds Witnessed) :
+    AcceptedSound (R.gate g) Leaf Holds Witnessed :=
+  acceptedSound_gate_iff.mpr ⟨fun l n hA _ hG hL => h.leaf l n hA hG hL,
+    fun l n hA _ hG hL => h.inner l n hA hG hL⟩
+
 /-! ## Controls -/
 
 /-- The recursive system whose verifier accepts everything, every witness is valid, and the one
