@@ -134,7 +134,8 @@ def callsReason (F G : Func) (plan : FuncPlan) (L L' : Label) (t1 t2 : Term) (st
   | i, c1 :: rest1, c2 :: rest2, inv :: invs =>
     if !(c1.fn == c2.fn && c1.rs.length == c2.rs.length) then s!"call {i}: callee or results"
     else if !checkArgsEquiv st c1.args c2.args then s!"call {i}: arguments"
-    else if !checkAfterCall st c1.rs c2.rs inv then s!"call {i}: invariant after the call"
+    else if !checkAfterCall #[] st c1.fn c1.args c1.rs c2.rs inv then
+      s!"call {i}: invariant after the call"
     else match checkSeg (funcRegBound F) inv c1.after c2.after with
       | none => s!"call {i}: statements after the call"
       | some st' => callsReason F G plan L L' t1 t2 st' (i + 1) rest1 rest2 invs

@@ -5546,11 +5546,97 @@ private theorem bindParams_zip_eq {ρ₁ ρ₂ ρ₁' ρ₂' : Env} {rs1 rs2 : L
                 exact ⟨v, by simp, by simp⟩
               · exact ih hb1 hb2 hnd1.2 hnd2.2 htail
 
+/-! ## Odd words and call summaries -/
+
+/-- `v` is odd: the fact `tnz v 1` holds of it. -/
+def OddWord (v : Word) : Prop := Cond.holds .tnz .w64 v 1 = true
+
+/-- Every value of `vals` at an index of `odd` exists and is odd. -/
+def OddAt (odd : List Nat) (vals : List Word) : Prop :=
+  ∀ i ∈ odd, ∃ v, vals[i]? = some v ∧ OddWord v
+
+theorem evalArgs_getElem? {ρ : Env} :
+    ∀ {as : List Arg} {vals : List Word}, evalArgs ρ as = some vals →
+      ∀ {i : Nat} {a : Arg}, as[i]? = some a → ∃ v, vals[i]? = some v ∧ a.eval ρ = some v
+  | [], _, _, _, _, ha => by simp at ha
+  | _ :: _, _, h, i, a, ha => by
+      simp only [IxCC.Lir.evalArgs_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.pure_def, Option.some.injEq] at h
+      obtain ⟨v, hv, vs, hvs, rfl⟩ := h
+      cases i with
+      | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at ha
+          subst ha
+          exact ⟨v, rfl, hv⟩
+      | succ i =>
+          simp only [List.getElem?_cons_succ] at ha ⊢
+          exact evalArgs_getElem? hvs ha
+
+theorem bindParams_mem_val :
+    ∀ {ρ ρ' : Env} {ps : List VReg} {vs : List Word}, bindParams ρ ps vs = some ρ' →
+      ∀ x ∈ ps, ∃ v ∈ vs, ρ'[x]? = some v
+  | _, _, [], [], _, _, hx => by cases hx
+  | ρ, _, p :: ps, v :: vs, h, x, hx => by
+      simp only [bindParams] at h
+      by_cases ht : x ∈ ps
+      · obtain ⟨w, hw, hxw⟩ := bindParams_mem_val h x ht
+        exact ⟨w, List.mem_cons_of_mem _ hw, hxw⟩
+      · rcases List.mem_cons.mp hx with rfl | hx'
+        · rw [bindParams_not_mem h x ht, env_insert_self]
+          exact ⟨v, by simp, rfl⟩
+        · exact absurd hx' ht
+  | _, _, [], _ :: _, h, _, _ | _, _, _ :: _, [], h, _, _ => by cases h
+
+theorem argOddIn_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem₀ mem₁ mem₂ : X86.Memory}
+    {ctx : Word} {snaps : MemSnaps} {a : Arg} {v : Word}
+    (h : SegInv st ρ₁₀ mem₀ ρ₁ mem₁ ρ₂ mem₂ ctx snaps)
+    (hodd : argOddIn st a = true) (ha : a.eval ρ₁ = some v) : OddWord v := by
+  unfold argOddIn at hodd
+  rw [beq_iff_eq] at hodd
+  exact condFromFactsEx_sound h.factsHold hodd
+    (SymExpr.norm_sound (argToSym_eval h.srcEnvEval ha)) rfl
+
+theorem summaryArgsOdd_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem₀ mem₁ mem₂ : X86.Memory}
+    {ctx : Word} {snaps : MemSnaps} {sums : Array (Option CallSummary)} {g : FunId}
+    {as : List Arg} {vals : List Word}
+    (h : SegInv st ρ₁₀ mem₀ ρ₁ mem₁ ρ₂ mem₂ ctx snaps)
+    (hodd : summaryArgsOdd sums st g as = true) (hev : evalArgs ρ₁ as = some vals) :
+    ∃ s, sums[g]? = some (some s) ∧ OddAt s.odd vals := by
+  unfold summaryArgsOdd at hodd
+  cases hg : sums[g]? with
+  | none => rw [hg] at hodd; cases hodd
+  | some o =>
+      cases o with
+      | none => rw [hg] at hodd; cases hodd
+      | some s =>
+          rw [hg] at hodd
+          refine ⟨s, rfl, fun i hi => ?_⟩
+          have hc := List.all_eq_true.1 hodd i hi
+          cases hai : as[i]? with
+          | none => rw [hai] at hc; cases hc
+          | some a =>
+              rw [hai] at hc
+              obtain ⟨v, hv, hav⟩ := evalArgs_getElem? hev hai
+              exact ⟨v, hv, argOddIn_sound h hc hav⟩
+
+theorem isOddResultFact_spec {rs : List VReg} {f : PFact} (h : isOddResultFact rs f = true) :
+    ∃ x, x ∈ rs ∧ f = oddFact (.reg x) := by
+  unfold isOddResultFact at h
+  cases hl : f.lhs <;> rw [hl] at h <;>
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+  exact ⟨_, by simpa using h.1, h.2⟩
+
+/-- Soundness of `checkAfterCall`: `postInv` holds after the call `.call rs1 g args` of the source
+and `.call rs2 g _` of the target return `vals`, provided `vals` are odd whenever `sums`
+summarises `g` and the summary's arguments `argVals` of the call are odd. -/
 theorem checkAfterCall_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ ρ₁' ρ₂' : Env}
     {mem₀ mem₁ mem₂ mem' : X86.Memory} {ctx : Word} {snaps : MemSnaps}
+    {sums : Array (Option CallSummary)} {g : FunId} {args : List Arg} {argVals : List Word}
     {rs1 rs2 : List VReg} {vals : List Word} {postInv : BlockInv}
     (h : SegInv st ρ₁₀ mem₀ ρ₁ mem₁ ρ₂ mem₂ ctx snaps)
-    (hchk : checkAfterCall st rs1 rs2 postInv = true)
+    (hchk : checkAfterCall sums st g args rs1 rs2 postInv = true)
+    (hargs : evalArgs ρ₁ args = some argVals)
+    (hres : ∀ s, sums[g]? = some (some s) → OddAt s.odd argVals → ∀ v ∈ vals, OddWord v)
     (hb1 : bindParams ρ₁ rs1 vals = some ρ₁')
     (hb2 : bindParams ρ₂ rs2 vals = some ρ₂') :
     postInv.Holds ρ₁' ρ₂' mem' ctx := by
@@ -5634,7 +5720,14 @@ theorem checkAfterCall_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ ρ₁' ρ₂'
         exact ⟨vx, hrx, by rw [heq]; exact hv1⟩
   · intro f hf
     have hck := hfactsChk f hf
-    obtain ⟨⟨⟨hl_tot, hr_tot⟩, hvnr⟩, hcf⟩ := hck
+    simp only [Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true] at hck
+    rcases hck with ⟨⟨⟨hl_tot, hr_tot⟩, hvnr⟩, hcf⟩ | ⟨hisOdd, hsumOdd⟩
+    rotate_left
+    · obtain ⟨x, hxmem, hfeq⟩ := isOddResultFact_spec hisOdd
+      obtain ⟨s, hs, hoddArgs⟩ := summaryArgsOdd_sound h hsumOdd hargs
+      obtain ⟨v, hvmem, hxv⟩ := bindParams_mem_val hb1 x hxmem
+      subst hfeq
+      exact ⟨v, 1, hxv, rfl, hres s hs hoddArgs v hvmem⟩
     rw [beq_iff_eq] at hcf
     have hmf_f := hmfFacts f hf
     simp only [PFact.isMemFree, Bool.and_eq_true] at hmf_f

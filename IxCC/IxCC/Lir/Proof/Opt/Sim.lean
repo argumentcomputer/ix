@@ -1,5 +1,5 @@
 import IxCC.Lir.Opt.Driver
-import IxCC.Lir.Proof.Opt.Seg
+import IxCC.Lir.Proof.Opt.Summary
 import IxCC.Lir.Proof.Opt.Inline
 import IxCC.Lir.Proof.Opt.Unroll
 import IxCC.Lir.Opt.Proof.Unroll
@@ -41,101 +41,6 @@ open IxCC.Lir (VReg Label FunId Width Ext Base Addr Arg Cond BinOp Ovf LimbOp
   step_ret_caller step_tail step_fail step_trap star_stmts fails_of_star star_of_step
   eval eval_mono runs_eval atState)
 
-/-! ## Reconstructing block bodies from `splitByCalls` -/
-
-/-- Reconstruct a block body from its leading segment and trailing call splits. -/
-def reconBody (seg0 : List Stmt) : List CallSplit → List Stmt
-  | [] => seg0
-  | c :: cs => seg0 ++ (.call c.rs c.fn c.args :: reconBody c.after cs)
-
-/-- Trailing suffix of a block starting at the next call (empty when `calls = []`). -/
-def callsTail : List CallSplit → List Stmt
-  | [] => []
-  | c :: cs => .call c.rs c.fn c.args :: reconBody c.after cs
-
-theorem reconBody_eq_append (seg0 : List Stmt) (calls : List CallSplit) :
-    reconBody seg0 calls = seg0 ++ callsTail calls := by
-  cases calls <;> simp [reconBody, callsTail]
-
-theorem splitByCallsAux_eq :
-    ∀ (acc stmts : List Stmt),
-      (∀ s ∈ acc, s.isCall = false) →
-      let (seg0, calls) := splitByCallsAux acc stmts
-      acc.reverse ++ stmts = reconBody seg0 calls ∧
-      (∀ s ∈ seg0, s.isCall = false) ∧
-      (∀ c ∈ calls, ∀ s ∈ c.after, s.isCall = false)
-  | acc, [], hacc => by
-      simp only [splitByCallsAux, reconBody, List.append_nil]
-      exact ⟨trivial, fun s hs => hacc s (by simpa using hs), fun _ h => by cases h⟩
-  | acc, .call rs f as :: rest, hacc => by
-      have ih := splitByCallsAux_eq [] rest (fun _ h => by cases h)
-      simp only [splitByCallsAux]
-      generalize hsp : splitByCallsAux [] rest = pair at ih ⊢
-      obtain ⟨seg1, more⟩ := pair
-      obtain ⟨heq, hnc1, hncm⟩ := ih
-      simp only [List.reverse_nil, List.nil_append] at heq
-      refine ⟨by simp [reconBody, heq], fun s hs => hacc s (by simpa using hs), ?_⟩
-      intro c hc
-      simp only [List.mem_cons] at hc
-      rcases hc with rfl | hc
-      · exact hnc1
-      · exact hncm c hc
-  | acc, .assign x r :: rest, hacc => by
-      have hacc' : ∀ s ∈ (Stmt.assign x r :: acc), s.isCall = false := fun s hs => by
-        simp only [List.mem_cons] at hs
-        rcases hs with rfl | hs
-        · rfl
-        · exact hacc s hs
-      have ih := splitByCallsAux_eq (.assign x r :: acc) rest hacc'
-      simpa [splitByCallsAux, List.reverse_cons, List.append_assoc] using ih
-  | acc, .limb r1 r2 op :: rest, hacc => by
-      have hacc' : ∀ s ∈ (Stmt.limb r1 r2 op :: acc), s.isCall = false := fun s hs => by
-        simp only [List.mem_cons] at hs
-        rcases hs with rfl | hs
-        · rfl
-        · exact hacc s hs
-      have ih := splitByCallsAux_eq (.limb r1 r2 op :: acc) rest hacc'
-      simpa [splitByCallsAux, List.reverse_cons, List.append_assoc] using ih
-  | acc, .store w m a :: rest, hacc => by
-      have hacc' : ∀ s ∈ (Stmt.store w m a :: acc), s.isCall = false := fun s hs => by
-        simp only [List.mem_cons] at hs
-        rcases hs with rfl | hs
-        · rfl
-        · exact hacc s hs
-      have ih := splitByCallsAux_eq (.store w m a :: acc) rest hacc'
-      simpa [splitByCallsAux, List.reverse_cons, List.append_assoc] using ih
-
-theorem splitByCalls_eq (stmts : List Stmt) :
-    let (seg0, calls) := splitByCalls stmts
-    stmts = reconBody seg0 calls ∧
-    (∀ s ∈ seg0, s.isCall = false) ∧
-    (∀ c ∈ calls, ∀ s ∈ c.after, s.isCall = false) := by
-  have h := splitByCallsAux_eq [] stmts (fun _ h => by cases h)
-  simpa [splitByCalls] using h
-
-theorem execList_append {ρ ρ₁ ρ₂ : Env} {mem mem₁ mem₂ : X86.Memory} {ctx : Word} :
-    ∀ {xs ys : List Stmt},
-      execList ρ mem ctx xs = some (ρ₁, mem₁) →
-      execList ρ₁ mem₁ ctx ys = some (ρ₂, mem₂) →
-      execList ρ mem ctx (xs ++ ys) = some (ρ₂, mem₂)
-  | [], _, h1, h2 => by
-      simp only [execList, Option.some.injEq, Prod.mk.injEq] at h1
-      obtain ⟨rfl, rfl⟩ := h1; exact h2
-  | s :: xs, ys, h1, h2 => by
-      simp only [execList] at h1
-      split at h1
-      · rename_i ρ' mem' hs
-        simp only [List.cons_append, execList, hs]
-        exact execList_append h1 h2
-      · cases h1
-
-theorem execList_snoc {ρ ρ₁ ρ₂ : Env} {mem mem₁ mem₂ : X86.Memory} {ctx : Word}
-    {xs : List Stmt} {s : Stmt}
-    (h1 : execList ρ mem ctx xs = some (ρ₁, mem₁))
-    (h2 : s.exec ρ₁ mem₁ ctx = some (ρ₂, mem₂)) :
-    execList ρ mem ctx (xs ++ [s]) = some (ρ₂, mem₂) :=
-  execList_append h1 (by simp [execList, h2])
-
 /-! ## Extracting validated facts from `checkProgramWithPlan` -/
 
 private theorem checkProgramWithPlan_func {p q : Program} {plan : ProgPlan}
@@ -143,10 +48,10 @@ private theorem checkProgramWithPlan_func {p q : Program} {plan : ProgPlan}
     (hF : p.funcs[fi]? = some F) :
     (q.funcs[fi]? = some F ∧ plan.funcs[fi]? = some none) ∨
     (∃ G fplan, q.funcs[fi]? = some G ∧ plan.funcs[fi]? = some (some fplan) ∧
-      checkFuncWithPlan F G fplan = true) := by
+      checkFuncWithPlan F G fplan plan.sums = true) := by
   unfold checkProgramWithPlan at hp
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hp
-  obtain ⟨⟨⟨_, hszq⟩, hszp⟩, hall⟩ := hp
+  obtain ⟨⟨⟨⟨_, hszq⟩, hszp⟩, _⟩, hall⟩ := hp
   have hlt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   have hmem : fi ∈ List.range p.funcs.size := List.mem_range.2 hlt
   have hfi := hall fi hmem
@@ -201,10 +106,10 @@ private theorem FuncPlan.findPlan_spec {fplan : FuncPlan} {L tgt : Label} {bp : 
             obtain ⟨hmem, ht'⟩ := hExtra (o := some bp0) h
             exact ⟨.inr hmem, ht'⟩
 
-private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan}
-    (hfp : checkFuncWithPlan F G fplan = true) {L : Label} {bp : BlockPlan}
+private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan} {sums : Array (Option CallSummary)}
+    (hfp : checkFuncWithPlan F G fplan sums = true) {L : Label} {bp : BlockPlan}
     (hbp : fplan.HasPlan L bp) :
-    checkBlock F G fplan L bp = true := by
+    checkBlock F G fplan L bp sums = true := by
   unfold checkFuncWithPlan at hfp
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hfp
   obtain ⟨⟨⟨⟨⟨_, _⟩, hsz⟩, _⟩, hall⟩, hextra⟩ := hfp
@@ -216,8 +121,8 @@ private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan}
     exact hL
   · exact hextra (L, bp) hmem
 
-private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan}
-    (hfp : checkFuncWithPlan F G fplan = true) :
+private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan} {sums : Array (Option CallSummary)}
+    (hfp : checkFuncWithPlan F G fplan sums = true) :
     G.params = F.params ∧ G.results = F.results ∧
     ∃ fb0 gb0 bp0,
       F.blocks[0]? = some fb0 ∧ G.blocks[0]? = some gb0 ∧
@@ -248,150 +153,6 @@ private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan}
 /-- Witness data for the active (top) execution frame: `fr₁` is mid-segment inside
 `done₁ ++ rem₁`, while `fr₂` is parked at the start of `seg₂` with memory `mem₂`
 (= segment-entry memory `mem₀`). -/
-private theorem maxRegList_ge (acc : VReg) (xs : List VReg) : acc ≤ maxRegList acc xs := by
-  induction xs generalizing acc with
-  | nil => exact Nat.le_refl _
-  | cons x rest ih => exact Nat.le_trans (Nat.le_max_left acc (x + 1)) (ih _)
-
-private theorem maxRegList_mem {acc : VReg} {xs : List VReg} {x : VReg} (hx : x ∈ xs) :
-    x < maxRegList acc xs := by
-  induction xs generalizing acc with
-  | nil => cases hx
-  | cons y rest ih =>
-      simp only [List.mem_cons] at hx
-      rcases hx with rfl | hx
-      · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self x) (Nat.le_max_right acc (x + 1)))
-          (maxRegList_ge _ rest)
-      · exact ih hx
-
-private theorem funcRegBound_fold_ge (m0 : VReg) (bs : List Block) :
-    m0 ≤ bs.foldl (fun acc blk =>
-      let acc1 := maxRegList acc blk.params
-      let acc2 := blk.body.foldl (init := acc1) fun a s => maxRegList a s.defs
-      maxRegList acc2 blk.term.defs) m0 := by
-  induction bs generalizing m0 with
-  | nil => exact Nat.le_refl _
-  | cons blk rest ih =>
-      have h1 : m0 ≤ maxRegList m0 blk.params := maxRegList_ge _ _
-      have h2 : maxRegList m0 blk.params ≤ blk.body.foldl (init := maxRegList m0 blk.params) fun a s => maxRegList a s.defs := by
-        rw [← Array.foldl_toList]
-        generalize maxRegList m0 blk.params = a0
-        induction blk.body.toList generalizing a0 with
-        | nil => exact Nat.le_refl _
-        | cons s ss ihs => exact Nat.le_trans (maxRegList_ge _ _) (ihs _)
-      have h3 := maxRegList_ge (blk.body.foldl (init := maxRegList m0 blk.params) fun a s => maxRegList a s.defs) blk.term.defs
-      exact Nat.le_trans (Nat.le_trans h1 (Nat.le_trans h2 h3)) (ih _)
-
-private theorem funcRegBound_param {F : Func} {x : VReg} (hx : x ∈ F.params) :
-    x < funcRegBound F := by
-  unfold funcRegBound
-  rw [← Array.foldl_toList]
-  exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (funcRegBound_fold_ge _ _)
-
-private theorem funcRegBound_block_ge {F : Func} {L : Label} {B : Block} (hB : F.blocks[L]? = some B) :
-    (∀ x ∈ B.params, x < funcRegBound F) ∧
-    (∀ s ∈ B.body.toList, ∀ x ∈ s.defs, x < funcRegBound F) ∧
-    (∀ x ∈ B.term.defs, x < funcRegBound F) := by
-  have hmem : B ∈ F.blocks.toList := by
-    have ⟨hLt, hEq⟩ := Array.getElem?_eq_some_iff.mp hB
-    rw [← hEq]; exact Array.getElem_mem_toList hLt
-  unfold funcRegBound
-  rw [← Array.foldl_toList]
-  generalize maxRegList 1 F.params = m0
-  generalize F.blocks.toList = blks at hmem ⊢
-  induction blks generalizing m0 with
-  | nil => cases hmem
-  | cons blk rest ih =>
-      simp only [List.mem_cons] at hmem
-      rcases hmem with rfl | hmem
-      · have hfold := funcRegBound_fold_ge (maxRegList (B.body.foldl (init := maxRegList m0 B.params) fun a s => maxRegList a s.defs) B.term.defs) rest
-        have hbody_ge : ∀ (ss : List Stmt) (a0 : VReg), a0 ≤ ss.foldl (fun a s => maxRegList a s.defs) a0 := by
-          intro ss; induction ss with
-          | nil => intro a0; exact Nat.le_refl _
-          | cons s rs ihr => intro a0; exact Nat.le_trans (maxRegList_ge _ _) (ihr _)
-        have hbody_mem : ∀ (ss : List Stmt) (a0 : VReg) (s : Stmt), s ∈ ss →
-            ∀ x ∈ s.defs, x < ss.foldl (fun a s => maxRegList a s.defs) a0 := by
-          intro ss; induction ss with
-          | nil => intro _ _ hs; cases hs
-          | cons s0 rs ihr =>
-              intro a0 s hs x hx
-              simp only [List.mem_cons] at hs
-              rcases hs with rfl | hs
-              · exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (hbody_ge rs _)
-              · exact ihr _ s hs x hx
-        have hstep2 := hbody_ge B.body.toList (maxRegList m0 B.params)
-        have hstep3 := maxRegList_ge (B.body.foldl (init := maxRegList m0 B.params) fun a s => maxRegList a s.defs) B.term.defs
-        refine ⟨fun x hx => ?_, fun s hs x hx => ?_, fun x hx => ?_⟩
-        · simp only [List.foldl_cons]
-          rw [← Array.foldl_toList] at hstep3 hfold ⊢
-          exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (Nat.le_trans hstep2 (Nat.le_trans hstep3 hfold))
-        · simp only [List.foldl_cons]
-          rw [← Array.foldl_toList] at hstep3 hfold ⊢
-          exact Nat.lt_of_lt_of_le (hbody_mem B.body.toList (maxRegList m0 B.params) s hs x hx)
-            (Nat.le_trans hstep3 hfold)
-        · exact Nat.lt_of_lt_of_le (maxRegList_mem hx) hfold
-      · exact ih _ hmem
-
-private theorem bindParams_keys_lt {B : VReg} :
-    ∀ {ρ ρ' : Env} {ps : List VReg} {vs : List Word},
-      (∀ u, B ≤ u → ρ[u]? = none) →
-      (∀ p ∈ ps, p < B) →
-      bindParams ρ ps vs = some ρ' →
-      ∀ u, B ≤ u → ρ'[u]? = none
-  | ρ, ρ', [], [], hρ, _, hbp => by
-      simp only [bindParams, Option.some.injEq] at hbp; subst hbp; exact hρ
-  | ρ, ρ', p :: ps, v :: vs, hρ, hps, hbp => by
-      simp only [bindParams] at hbp
-      have hp : p < B := hps p (by simp)
-      refine bindParams_keys_lt (fun u hu => ?_) (fun q hq => hps q (by simp [hq])) hbp
-      rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hp hu))]; exact hρ u hu
-  | _, _, [], _ :: _, _, _, hbp | _, _, _ :: _, [], _, _, hbp => by cases hbp
-
-private theorem stmt_exec_keys_lt {B : VReg} {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word} {s : Stmt}
-    (hρ : ∀ u, B ≤ u → ρ[u]? = none)
-    (hdefs : ∀ d ∈ s.defs, d < B)
-    (hx : s.exec ρ mem ctx = some (ρ', mem')) :
-    ∀ u, B ≤ u → ρ'[u]? = none := by
-  cases s with
-  | assign x r =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
-      obtain ⟨v, _, rfl, _⟩ := hx
-      have hxlt : x < B := hdefs x (by simp [Stmt.defs])
-      intro u hu; rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hxlt hu))]; exact hρ u hu
-  | limb r1 r2 op =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
-      obtain ⟨⟨v1, v2⟩, _, rfl, _⟩ := hx
-      have h1 : r1 < B := hdefs r1 (by simp [Stmt.defs])
-      have h2 : r2 < B := hdefs r2 (by simp [Stmt.defs])
-      intro u hu
-      rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le h2 hu)),
-          env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le h1 hu))]
-      exact hρ u hu
-  | store w m a =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
-      obtain ⟨va, _, vv, _, hwr⟩ := hx
-      cases hw : mem.write? w va vv with
-      | error _ => rw [hw] at hwr; cases hwr
-      | ok m2 => rw [hw] at hwr; simp only [Option.some.injEq, Prod.mk.injEq] at hwr; obtain ⟨rfl, _⟩ := hwr; exact hρ
-  | call _ _ _ => simp [Stmt.exec] at hx
-
-private theorem execList_keys_lt {B : VReg} {ctx : Word} :
-    ∀ {ss : List Stmt} {ρ ρ' : Env} {mem mem' : X86.Memory},
-      (∀ u, B ≤ u → ρ[u]? = none) →
-      (∀ s ∈ ss, ∀ d ∈ s.defs, d < B) →
-      execList ρ mem ctx ss = some (ρ', mem') →
-      ∀ u, B ≤ u → ρ'[u]? = none
-  | [], ρ, ρ', mem, mem', hρ, _, hx => by
-      simp only [execList, Option.some.injEq, Prod.mk.injEq] at hx; obtain ⟨rfl, _⟩ := hx; exact hρ
-  | s :: rest, ρ, ρ', mem, mem', hρ, hdefs, hx => by
-      simp only [execList] at hx
-      cases hs : s.exec ρ mem ctx with
-      | none => rw [hs] at hx; cases hx
-      | some p =>
-          rw [hs] at hx
-          have h1 := stmt_exec_keys_lt hρ (hdefs s (by simp)) hs
-          exact execList_keys_lt h1 (fun s' hs' => hdefs s' (by simp [hs'])) hx
-
 structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
     (mem₁ : X86.Memory) (fr₁ : Frame) (mem₂ : X86.Memory) (fr₂ : Frame) : Type where
   fnEq : fr₂.fn = fr₁.fn
@@ -433,7 +194,7 @@ structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hDone₁ : execList ρ₁₀ mem₂ ctx done₁ = some (fr₁.env, mem₁)
   st : SegState
   hCheckSeg : checkSeg (funcRegBound F) inv (done₁ ++ rem₁) seg₂ = some st
-  hCheckRest : checkCallsAndTerm F G fplan fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
+  hCheckRest : checkCallsAndTerm F G fplan plan.sums fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
 
 /-- Prop-level active frame relation (`Nonempty TopFrameData` or identical unchanged function). -/
 def TopFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
@@ -478,12 +239,13 @@ structure CallerFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hFresh₁ : ∀ u, funcRegBound F ≤ u → fr₁.env[u]? = none
   hDstsLt : ∀ x ∈ fr₁.dsts, x < funcRegBound F
   hResume : ∀ (mem' : X86.Memory) vals ρ₁' ρ₂',
+    ResultOk p plan.sums fr₁ vals →
     bindParams fr₁.env fr₁.dsts vals = some ρ₁' →
     bindParams fr₂.env fr₂.dsts vals = some ρ₂' →
     postInv.Holds ρ₁' ρ₂' mem' ctx
   st : SegState
   hCheckSeg : checkSeg (funcRegBound F) postInv seg₁ seg₂ = some st
-  hCheckRest : checkCallsAndTerm F G fplan fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
+  hCheckRest : checkCallsAndTerm F G fplan plan.sums fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
 
 /-- Prop-level caller frame relation (`Nonempty CallerFrameData` or identical unchanged function). -/
 def CallerFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
@@ -491,14 +253,19 @@ def CallerFrameRel (p q : Program) (plan : ProgPlan) (ctx : Word)
   Nonempty (CallerFrameData p q plan ctx fr₁ fr₂) ∨
   (fr₁ = fr₂ ∧ p.funcs[fr₁.fn]? = q.funcs[fr₁.fn]?)
 
-/-- Whole-state simulation relation between `s₁` (in `p`) and `s₂` (in `q`). -/
-def StateRel (p q : Program) (plan : ProgPlan) (s₁ s₂ : State) : Prop :=
+/-- Stack simulation relation between `s₁` (in `p`) and `s₂` (in `q`). -/
+def StackRel (p q : Program) (plan : ProgPlan) (s₁ s₂ : State) : Prop :=
   s₂.ctx = s₁.ctx ∧
   match s₁.stack, s₂.stack with
   | fr₁ :: rest₁, fr₂ :: rest₂ =>
       TopFrameRel p q plan s₁.ctx s₁.mem fr₁ s₂.mem fr₂ ∧
       ListRel (CallerFrameRel p q plan s₁.ctx) rest₁ rest₂
   | _, _ => False
+
+/-- Whole-state simulation relation: the stacks are related and the source state follows the call
+summaries of `plan`. -/
+def StateRel (p q : Program) (plan : ProgPlan) (s₁ s₂ : State) : Prop :=
+  StackRel p q plan s₁ s₂ ∧ SummaryInv p plan.sums s₁
 
 /-! ## Constructing `TopFrameRel` at block entry -/
 
@@ -1048,7 +815,7 @@ private theorem takeEdge_not_nonstuck {F : Func} {s : State} {fr : Frame} {rest 
 
 private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
     {mem : X86.Memory} {ctx : Word} {caller₁ caller₂ : Frame} {vals : List Word} {ρc₁ : Env}
-    (hcal : CallerFrameRel p q plan ctx caller₁ caller₂)
+    (hcal : CallerFrameRel p q plan ctx caller₁ caller₂) (hres : ResultOk p plan.sums caller₁ vals)
     (hbp1 : bindParams caller₁.env caller₁.dsts vals = some ρc₁) :
     ∃ ρc₂, bindParams caller₂.env caller₂.dsts vals = some ρc₂ ∧
       TopFrameRel p q plan ctx mem
@@ -1059,7 +826,7 @@ private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
   · have hlen_v := bindParams_length_eq hbp1
     obtain ⟨ρc₂, hbp2⟩ := bindParams_exists (ρ := caller₂.env) (ps := caller₂.dsts) (vs := vals)
       (by rw [hcal.dstsLenEq]; exact hlen_v)
-    have hinv_res := hcal.hResume mem vals ρc₁ ρc₂ hbp1 hbp2
+    have hinv_res := hcal.hResume mem vals ρc₁ ρc₂ hres hbp1 hbp2
     have hFresh_res := bindParams_keys_lt hcal.hFresh₁ hcal.hDstsLt hbp1
     exact ⟨ρc₂, hbp2, .inl
       ⟨{ fnEq := hcal.fnEq, dsts1 := rfl, dsts2 := rfl
@@ -1157,13 +924,14 @@ private theorem step_at_term' {p : Program} {F : Func} {B : Block} {mem : X86.Me
   | tail g tas =>
       cases evalArgs fr.env tas >>= enter p g <;> rfl
 
-/-- **Forward diagram for `checkProgramWithPlan`**: every `next` step and non-stuck
-`final` step of `p` is matched by `q` (or `q` fails with a resource error). -/
-theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
-    (hp : checkProgramWithPlan p q plan = true) :
-    Sem.Forward (semStep p) (semStep q) Eq (StateRel p q plan) where
-  next := by
-    intro s₁ s₁' s₂ b hrel hstep
+private theorem stackRel_next {p q : Program} {plan : ProgPlan}
+    (hp : checkProgramWithPlan p q plan = true) {s₁ s₁' s₂ : State} {b : Bool}
+    (hrel : StackRel p q plan s₁ s₂)
+    (hret : ∀ fr c rest vals, s₁.stack = fr :: c :: rest → Returns p fr vals →
+      ResultOk p plan.sums c vals)
+    (hstep : semStep p s₁ = .next s₁' b) :
+    (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StackRel p q plan s₁' s₂') ∨
+      Sem.Fails (semStep q) s₂ := by
     obtain ⟨hctx, hstack⟩ := hrel
     cases hs1 : s₁.stack with
     | nil => rw [hs1] at hstack; cases hstack
@@ -1276,7 +1044,8 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                         | some ρc₁ =>
                                             rw [hbp1] at hstep1; simp only [Step.next.injEq] at hstep1
                                             obtain ⟨rfl, rfl⟩ := hstep1
-                                            obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal hbp1
+                                            obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal
+                                              (hret fr₁ c₁ r₁ vs hs1 ⟨F, B, args, hF, hB, hlt, ht, hev⟩) hbp1
                                             rw [hbp2] at hstep2_term
                                             exact .inl ⟨0, _, star_of_step hstep2_term, Nat.le_refl _, rfl, htop_res, hcallers'⟩
                         | tail g args =>
@@ -1446,8 +1215,9 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                              hDstsLt := fun x hx =>
                                                (funcRegBound_block_ge htop.hB₁).2.1 (.call c₁.rs c₁.fn c₁.args)
                                                  (by rw [htop.hBody₁, hcalls1, callsTail]; simp) x (by simpa [Stmt.defs] using hx)
-                                             hResume := fun mem' vals' ρa ρb hba hbb =>
-                                               checkAfterCall_sound (mem' := mem') hseg hafter_chk hba hbb
+                                             hResume := fun mem' vals' ρa ρb hres hba hbb =>
+                                               checkAfterCall_sound (mem' := mem') hseg hafter_chk hev1
+                                                 (ResultOk.oddOfCall hres htop.hF htop.hB₁ hpos1_lt hget1 hev1) hba hbb
                                              st := stNext, hCheckSeg := hcs_next, hCheckRest := hnext_chk }⟩
                                         exact .inl ⟨0 + 1, _, hstar_all, Nat.le_refl _, rfl,
                                           htop_callee, .cons hcaller_new hcallers⟩
@@ -1503,7 +1273,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                 checkEdge htop.F htop.G htop.fplan srcEnv1 srcDef1 tgtEnv1 fs1
                                   htop.st.smem1 htop.st.memEq0 htop.bp.target
                                   (decide (e1.target ≤ fr₁.label)) e1 e2 maxEdgeHops = true →
-                                (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StateRel p q plan s₁' s₂') ∨
+                                (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StackRel p q plan s₁' s₂') ∨
                                   Sem.Fails (semStep q) s₂ := by
                               intro e1 ρ1Next srcEnv1 srcDef1 tgtEnv1 fs1 e2 ρ2Next hFreshNext hsrc1 hdef1 htgt1 hfs1 hte1 hst2 hce
                               unfold takeEdge at hte1
@@ -1675,14 +1445,14 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                       checkBrSplitArm htop.F htop.G htop.fplan fr₁.label htop.bp.target htop.st fsArm
                                                         c1 w1 (argToSym (srcLookup htop.st.srcEnv) a1).norm
                                                         (argToSym (srcLookup htop.st.srcEnv) b1).norm t1 f1 e2 = true →
-                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
+                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StackRel p q plan s₁' s₂') ∨
                                                       Sem.Fails (semStep q) s₂ := by
                                                     intro fsArm e2 hfsArm hstArm hchkArm
                                                     have finishRelay :
                                                         checkBrSplitRelay htop.F htop.G htop.fplan fr₁.label htop.bp.target htop.st fsArm
                                                           c1 w1 (argToSym (srcLookup htop.st.srcEnv) a1).norm
                                                           (argToSym (srcLookup htop.st.srcEnv) b1).norm t1 f1 e2 = true →
-                                                        (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
+                                                        (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StackRel p q plan s₁' s₂') ∨
                                                         Sem.Fails (semStep q) s₂ := by
                                                       intro hchkArm
                                                       unfold checkBrSplitRelay at hchkArm
@@ -1813,7 +1583,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                                       htop.st.smem1 htop.st.memEq0 lArm
                                                                       (decide (eSrc.target ≤ fr₁.label) && !edgeCharged)
                                                                       eSrc eTgt maxEdgeHops = true →
-                                                                    (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
+                                                                    (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StackRel p q plan s₁' s₂') ∨
                                                                     Sem.Fails (semStep q) s₂ := by
                                                                   intro eSrc eTgt fsFinal hfsFinal hs1e hst3 hck3
                                                                   unfold takeEdge at hs1e
@@ -2096,7 +1866,9 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                               simp only [Step.next.injEq] at hstep1
                                               obtain ⟨rfl, rfl⟩ := hstep1
                                               have hev2 := checkArgsEquiv_sound hseg hrest_chk hev1
-                                              obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal hbp1
+                                              obtain ⟨ρc₂, hbp2, htop_res⟩ := resumeCaller_rel (mem := s₁.mem) hcal
+                                                (hret fr₁ caller₁ rest₁' vals hs1
+                                                  ⟨htop.F, htop.B₁, as1, htop.hF, htop.hB₁, by omega, ht1, hev1⟩) hbp1
                                               have hst_ret := step_ret_caller (p := q) (F := htop.G) (B := htop.B₂)
                                                 (fr := { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] })
                                                 (caller := caller₂) (rest' := rest₂') (mem := s₁.mem) (ctx := s₁.ctx)
@@ -2131,8 +1903,13 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                               simp [ht1] at hstep1
                             · -- trap vs trap (not a `.next` step!)
                               simp [ht1] at hstep1
-  final := by
-    intro s₁ s₂ r hrel hfin hne_stuck
+
+private theorem stackRel_final {p q : Program} {plan : ProgPlan}
+    {s₁ s₂ : State}
+    {r : Sem.Result (List Word × X86.Memory)} (hrel : StackRel p q plan s₁ s₂)
+    (hfin : Sem.Final (semStep p s₁) r) (hne_stuck : r ≠ .stuck) :
+    (∃ c s₂' r₂, Sem.Star (semStep q) s₂ c s₂' ∧ Sem.Final (semStep q s₂') r₂ ∧
+      Sem.Result.Refines Eq r r₂) ∨ Sem.Fails (semStep q) s₂ := by
     obtain ⟨hctx, hstack⟩ := hrel
     cases hs1 : s₁.stack with
     | nil => rw [hs1] at hstack; cases hstack
@@ -2382,6 +2159,24 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                         | some _ => rw [hbind] at hst1_sem; rw [hst1_sem] at hfin; cases hfin
                         | none => rw [hbind] at hst1_sem; rw [hst1_sem] at hfin; cases hfin; exact absurd rfl hne_stuck
 
+/-- **Forward diagram for `checkProgramWithPlan`**: every `next` step and non-stuck
+`final` step of `p` is matched by `q` (or `q` fails with a resource error). -/
+theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
+    (hp : checkProgramWithPlan p q plan = true) :
+    Sem.Forward (semStep p) (semStep q) Eq (StateRel p q plan) where
+  next := by
+    intro s₁ s₁' s₂ b hrel hstep
+    obtain ⟨hstk, hsum⟩ := hrel
+    have hsum' := SummaryInv.preserved (checkProgramWithPlan_sums hp) hsum (semStep_next.1 hstep)
+    rcases stackRel_next hp hstk (fun _ _ _ _ hs hr => hsum.retOk hs hr) hstep with
+      ⟨c, s₂', hst, hc, hr⟩ | hf
+    · exact .inl ⟨c, s₂', hst, hc, hr, hsum'⟩
+    · exact .inr hf
+  final := by
+    intro s₁ s₂ r hrel hfin hne_stuck
+    obtain ⟨hstk, _⟩ := hrel
+    exact stackRel_final hstk hfin hne_stuck
+
 /-! ## Public simulation & refinement theorems -/
 
 /-- **Trusted validator clocked simulation (`Sem.Sim Eq id`)** for any accepted `plan`. -/
@@ -2397,14 +2192,14 @@ theorem checkProgramWithPlan_sim {p q : Program} {plan : ProgPlan}
       have hmain : q.main = p.main := by
         unfold checkProgramWithPlan at hp
         simp only [Bool.and_eq_true, beq_iff_eq] at hp
-        exact hp.1.1.1
+        exact hp.1.1.1.1
       simp only [State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hinit1
       obtain ⟨fr₁, hent₁, rfl⟩ := hinit1
       obtain ⟨fr₂, hent₂, htop⟩ := enter_rel hp (mem := mem) (ctx := ctx) hent₁
       have hinit2 : State.initial q args mem ctx = some { mem, ctx, stack := [fr₂] } := by
         simp [State.initial, hmain, hent₂]
       have hrel : StateRel p q plan { mem, ctx, stack := [fr₁] } { mem, ctx, stack := [fr₂] } :=
-        ⟨rfl, htop, .nil⟩
+        ⟨⟨rfl, htop, .nil⟩, SummaryInv.single⟩
       exact (checkProgramWithPlan_forward hp).sim hrel
         (runs_eval (by simp [State.initial, hent₁]))
         (runs_eval hinit2)
@@ -2484,7 +2279,7 @@ private theorem sameIface_of_checkProgramWithPlan {p q : Program} {plan : ProgPl
     (h : checkProgramWithPlan p q plan = true) : SameIface p q := by
   unfold checkProgramWithPlan at h
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨hmain, hszq⟩, hszp⟩, hall⟩ := h
+  obtain ⟨⟨⟨⟨hmain, hszq⟩, hszp⟩, _⟩, hall⟩ := h
   refine ⟨hmain, hszq, fun g F hF => ?_⟩
   have hlt : g < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   have hltq : g < q.funcs.size := by rw [hszq]; exact hlt
@@ -2849,7 +2644,7 @@ theorem runLocal_check (p : Program) :
   unfold checkProgramWithPlan Lir.Opt.runLocal Lir.Opt.localPlan
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.size_map, List.size_toArray,
     List.length_range, and_self, true_and]
-  intro fi hfi
+  refine ⟨checkSummaries_empty p, fun fi hfi => ?_⟩
   have hlt := List.mem_range.1 hfi
   have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hlt
   have hq : ((List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).1)[fi]? =
@@ -3031,7 +2826,7 @@ theorem checkProgramWithPlan_setFunc {p : Program} {fi : FunId} {F G : Func} {pl
   unfold checkProgramWithPlan
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.set!_eq_setIfInBounds,
     Array.size_setIfInBounds, Array.size_replicate, and_self, true_and]
-  intro j hj
+  refine ⟨checkSummaries_empty p, fun j hj => ?_⟩
   have hjlt := List.mem_range.1 hj
   by_cases hji : j = fi
   · subst hji
@@ -4554,7 +4349,7 @@ private theorem checkProgramWithPlan_withMain_eq {p q : Program} (hmain : q.main
     checkProgramWithPlan { p with main := g } { q with main := g } plan =
       checkProgramWithPlan p q plan := by
   unfold checkProgramWithPlan
-  simp only [beq_self_eq_true, hmain]
+  simp only [beq_self_eq_true, hmain, checkSummaries_withMain]
 
 private theorem acceptFuncStep_withMain {p : Program} {g fi : FunId} {q? : Option Program} :
     acceptFuncStep { p with main := g } fi (q?.map fun q => { q with main := g }) =

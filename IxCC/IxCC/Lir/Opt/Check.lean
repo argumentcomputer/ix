@@ -598,9 +598,27 @@ def writesEquivFacts (facts : List PFact) : List MemWrite → List MemWrite → 
         | none => false
   | _, _ => false
 
-/-- Verification plan for a whole program `p → q` (`none` means the function is identical). -/
+/-- Fact plan of one block of a summarised function: the facts over the source registers at
+block entry, and after each call of the block in order. -/
+structure SumBlock where
+  entry : BlockInv
+  afterCalls : List BlockInv := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Call summary of a function `f` of the source program: every activation of `f` whose
+parameters at the indices `odd` hold odd words either does not return or returns only odd words.
+`blocks[L]` is the fact plan of block `L` under which `checkSummary` validates the claim (`none`
+for a block the summary's precondition does not reach). -/
+structure CallSummary where
+  odd : List Nat
+  blocks : Array (Option SumBlock)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Verification plan for a whole program `p → q` (`none` means the function is identical).
+`sums[g]` is a call summary of function `g` of `p`, validated by `checkSummary`. -/
 structure ProgPlan where
   funcs : Array (Option FuncPlan)
+  sums : Array (Option CallSummary) := #[]
   deriving DecidableEq, Repr, Inhabited
 
 /-! ## Splitting a block body into call-free segments -/
@@ -1175,12 +1193,40 @@ def noDupVRegs : List VReg → Bool
   | [] => true
   | x :: xs => !xs.contains x && noDupVRegs xs
 
+/-- The fact "`e` is odd": `tnz e 1`. -/
+def oddFact (e : SymExpr) : PFact :=
+  { cond := .tnz, width := .w64, lhs := e, rhs := .imm 1, result := true }
+
+/-- Whether the source argument `a` is odd under the facts of `st`. -/
+def argOddIn (st : SegState) (a : Arg) : Bool :=
+  condFromFactsEx st.facts .tnz .w64 (argToSym (srcLookup st.srcEnv) a).norm (.imm 1) == some true
+
+/-- Whether `sums` summarises `g` and every source argument of `as` at an index of the summary is
+odd under the facts of `st`. -/
+def summaryArgsOdd (sums : Array (Option CallSummary)) (st : SegState) (g : FunId)
+    (as : List Arg) : Bool :=
+  match sums[g]? with
+  | some (some s) =>
+      s.odd.all fun i =>
+        match as[i]? with
+        | some a => argOddIn st a
+        | none => false
+  | _ => false
+
+/-- Whether `f` is the fact "result register `x` is odd" for some `x ∈ rs`. -/
+def isOddResultFact (rs : List VReg) (f : PFact) : Bool :=
+  match f.lhs with
+  | .reg x => rs.contains x && f == oddFact (.reg x)
+  | _ => false
+
 /-- Check that `postInv` is a sound invariant immediately after `.call rs1 g args1` / `.call rs2 g args2`
 (where `g` returns `vals` and may clobber all memory, and `rs1`/`rs2` may be renamed copies of the
 same return values). Every entry of `postInv` must be memory-free, `postInv.memEq` must be empty,
 every non-return register/fact must be total and provable from pre-call `st`, and every `(y, .reg x)`
-paired in `rs1.zip rs2` holds equal call results. -/
-def checkAfterCall (st : SegState) (rs1 rs2 : List VReg) (postInv : BlockInv) : Bool :=
+paired in `rs1.zip rs2` holds equal call results. A fact "result `x ∈ rs1` is odd" is also accepted
+when `sums` summarises `g` and the summary's arguments of `args1` are odd under `st`. -/
+def checkAfterCall (sums : Array (Option CallSummary)) (st : SegState) (g : FunId)
+    (args1 : List Arg) (rs1 rs2 : List VReg) (postInv : BlockInv) : Bool :=
   rs1.length == rs2.length &&
   noDupVRegs rs1 &&
   noDupVRegs rs2 &&
@@ -1204,11 +1250,12 @@ def checkAfterCall (st : SegState) (rs1 rs2 : List VReg) (postInv : BlockInv) : 
     expr.vars.all (fun v => !rs1.contains v && st.srcDef.contains v) &&
     exprEquivFactsEx st.facts (srcLookup st.srcEnv x) (expr.subst (srcLookup st.srcEnv))) &&
   postInv.facts.all (fun f =>
-    f.lhs.isTotal && f.rhs.isTotal &&
-    f.vars.all (fun v => !rs1.contains v && st.srcDef.contains v) &&
-    let lhs' := f.lhs.subst (srcLookup st.srcEnv)
-    let rhs' := f.rhs.subst (srcLookup st.srcEnv)
-    condFromFactsEx st.facts f.cond f.width lhs' rhs' == some f.result)
+    (f.lhs.isTotal && f.rhs.isTotal &&
+      f.vars.all (fun v => !rs1.contains v && st.srcDef.contains v) &&
+      let lhs' := f.lhs.subst (srcLookup st.srcEnv)
+      let rhs' := f.rhs.subst (srcLookup st.srcEnv)
+      condFromFactsEx st.facts f.cond f.width lhs' rhs' == some f.result) ||
+    (isOddResultFact rs1 f && summaryArgsOdd sums st g args1))
 
 /-- Whether edge `e` jumps with no args to an immediate `.fail r` block (no params, empty body). -/
 def isFailEdge (G : Func) (e : Edge) : Bool :=
@@ -1495,21 +1542,24 @@ def checkTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState)
   | _, _ => false
 
 /-- Verify a block's call chain and final terminator starting from segment 0's `st`. -/
-def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (t1 t2 : Term)
+def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary))
+    (L L' : Label) (t1 t2 : Term)
     (st : SegState) : List CallSplit → List CallSplit → List BlockInv → Bool
   | [], [], [] => checkTerm F G plan L L' st t1 t2
   | c1 :: rest1, c2 :: rest2, inv :: invs =>
       c1.fn == c2.fn &&
       c1.rs.length == c2.rs.length &&
       checkArgsEquiv st c1.args c2.args &&
-      checkAfterCall st c1.rs c2.rs inv &&
+      checkAfterCall sums st c1.fn c1.args c1.rs c2.rs inv &&
       match checkSeg (funcRegBound F) inv c1.after c2.after with
       | none => false
-      | some st' => checkCallsAndTerm F G plan L L' t1 t2 st' rest1 rest2 invs
+      | some st' => checkCallsAndTerm F G plan sums L L' t1 t2 st' rest1 rest2 invs
   | _, _, _ => false
 
-/-- Verify one planned block `L` of `F` against `bp.target` of `G`. -/
-def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan) : Bool :=
+/-- Verify one planned block `L` of `F` against `bp.target` of `G`, with the call summaries
+`sums` of the source program. -/
+def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan)
+    (sums : Array (Option CallSummary) := #[]) : Bool :=
   match F.blocks[L]?, G.blocks[bp.target]? with
   | some b1, some b2 =>
       bp.entryInv.isMemFree &&
@@ -1517,7 +1567,8 @@ def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan) : Boo
       let (seg2, calls2) := splitByCalls b2.body.toList
       match checkSeg (funcRegBound F) bp.entryInv seg1 seg2 with
       | none => false
-      | some st => checkCallsAndTerm F G plan L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
+      | some st =>
+          checkCallsAndTerm F G plan sums L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
   | _, _ => false
 
 /-- Check that `entryInv` is valid for any function entry state `bindParams {} F.params vals`. -/
@@ -1529,8 +1580,10 @@ def checkEntryInv (params : List VReg) (inv : BlockInv) : Bool :=
   inv.srcDef.all params.contains &&
   inv.tgtOf.all (fun (y, e) => e == .reg y && params.contains y)
 
-/-- Trusted validator for a single function pair `(F, G)` given `plan`. -/
-def checkFuncWithPlan (F G : Func) (plan : FuncPlan) : Bool :=
+/-- Trusted validator for a single function pair `(F, G)` given `plan`, with the call summaries
+`sums` of the source program (sound for summaries that `checkSummaries` accepts). -/
+def checkFuncWithPlan (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary) := #[]) :
+    Bool :=
   G.params == F.params &&
   G.results == F.results &&
   G.conv == F.conv &&
@@ -1542,20 +1595,137 @@ def checkFuncWithPlan (F G : Func) (plan : FuncPlan) : Bool :=
    | _, _, _ => false) &&
   ((List.range F.blocks.size).all fun L =>
     match plan.blocks[L]? with
-    | some (some bp) => checkBlock F G plan L bp
+    | some (some bp) => checkBlock F G plan L bp sums
     | some none => true
     | none => false) &&
-  plan.extra.all fun (L, bp) => checkBlock F G plan L bp
+  plan.extra.all fun (L, bp) => checkBlock F G plan L bp sums
+
+/-! ## Call summaries (a unary check over the source program) -/
+
+/-- Whether `inv` can be an entry of a summary fact plan: memory-free, with no target bindings
+and no memory facts. -/
+def BlockInv.isSumShape (inv : BlockInv) : Bool :=
+  inv.isMemFree && inv.tgtOf.isEmpty && inv.memEq.isEmpty
+
+/-- The source half of `checkSeg`: the symbolic state after the source segment `seg` from `inv`. -/
+def srcSeg (valOff : VReg) (inv : BlockInv) (seg : List Stmt) : SegState :=
+  (stepSrcList { SegState.ofInv inv with valOff } seg).withValFacts
+
+/-- Check that the source edge `e`, taken from the symbolic source state `(srcEnv, srcDef)` under
+`facts`, enters a block of `F` whose fact plan in `blocks` it entails. -/
+def checkSumEdge (F : Func) (blocks : Array (Option SumBlock)) (srcEnv : Src.NatMap SymExpr)
+    (srcDef : Src.NatSet) (facts : List PFact) (smem : SymMem) (memEq0 : List MemFact)
+    (e : Edge) : Bool :=
+  match F.blocks[e.target]?, blocks[e.target]? with
+  | some fTgt, some (some sb) =>
+      e.args.length == fTgt.params.length &&
+      checkEntails
+        (bindNatMap srcEnv fTgt.params (e.args.map fun a => (argToSym (srcLookup srcEnv) a).norm))
+        (insertDefs srcDef fTgt.params) .leaf facts smem memEq0 sb.entry
+  | _, _ => false
+
+/-- Check terminator `t` of a summarised function from the symbolic state `st`: returned values
+are odd, a tail call goes to a summarised function with odd summary arguments, and every edge
+the facts do not rule out entails the fact plan of its target. -/
+def checkSumTerm (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (st : SegState) : Term → Bool
+  | .ret as => as.all (argOddIn st)
+  | .tail g as => summaryArgsOdd sums st g as
+  | .fail _ => true
+  | .trap => true
+  | .jump e => checkSumEdge F blocks st.srcEnv st.srcDef st.facts st.smem1 st.memEq0 e
+  | .br c w a b tE fE =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      match condFromFactsEx st.facts c w ea eb with
+      | some true => checkSumEdge F blocks st.srcEnv st.srcDef st.facts st.smem1 st.memEq0 tE
+      | some false => checkSumEdge F blocks st.srcEnv st.srcDef st.facts st.smem1 st.memEq0 fE
+      | none =>
+          checkSumEdge F blocks st.srcEnv st.srcDef (addFact st.facts c w ea eb true) st.smem1
+            st.memEq0 tE &&
+          checkSumEdge F blocks st.srcEnv st.srcDef (addFact st.facts c w ea eb false) st.smem1
+            st.memEq0 fE
+  | .brOvf o x a b ok ovf =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let srcEnv' := st.srcEnv.insert x (ovfToSym o ea eb)
+      let srcDef' := st.srcDef.insert x
+      match ovfFromFacts st.facts o ea eb with
+      | some false => checkSumEdge F blocks srcEnv' srcDef' st.facts st.smem1 st.memEq0 ok
+      | some true => checkSumEdge F blocks srcEnv' srcDef' st.facts st.smem1 st.memEq0 ovf
+      | none =>
+          checkSumEdge F blocks srcEnv' srcDef' st.facts st.smem1 st.memEq0 ok &&
+          checkSumEdge F blocks srcEnv' srcDef' st.facts st.smem1 st.memEq0 ovf
+
+/-- Check the call chain and terminator of a block of a summarised function from segment 0's
+`st`, with `invs` the planned facts after each call. -/
+def checkSumCalls (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (t : Term) (st : SegState) : List CallSplit → List BlockInv → Bool
+  | [], [] => checkSumTerm sums F blocks st t
+  | c :: rest, inv :: invs =>
+      inv.isSumShape &&
+      checkAfterCall sums st c.fn c.args c.rs c.rs inv &&
+      checkSumCalls sums F blocks t (srcSeg (funcRegBound F) inv c.after) rest invs
+  | _, _ => false
+
+/-- Check block `L` of a summarised function `F` against its fact plan `sb`. -/
+def checkSumBlock (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (L : Label) (sb : SumBlock) : Bool :=
+  match F.blocks[L]? with
+  | some b =>
+      sb.entry.isSumShape &&
+      let (seg0, calls) := splitByCalls b.body.toList
+      checkSumCalls sums F blocks b.term (srcSeg (funcRegBound F) sb.entry seg0) calls sb.afterCalls
+  | none => false
+
+/-- Whether no block parameter, statement or terminator of `F` defines a parameter of `F`: a
+frame of `F` then keeps its parameters' entry values for its whole life. -/
+def paramsKept (F : Func) : Bool :=
+  F.blocks.all fun b => b.defs.all fun x => !F.params.contains x
+
+/-- Whether the entry fact plan `inv` follows from "the parameters at the indices `odd` are odd". -/
+def sumEntryOk (params : List VReg) (odd : List Nat) (inv : BlockInv) : Bool :=
+  inv.srcEq.isEmpty &&
+  inv.srcDef.all params.contains &&
+  inv.facts.all fun f =>
+    odd.any fun i =>
+      match params[i]? with
+      | some x => f == oddFact (.reg x)
+      | none => false
+
+/-- Trusted check of the call summary `sums[fi]` of function `fi` of `p`, assuming the summaries
+of `sums` at the calls and tail calls of `fi` (`checkSummaries` checks all of them together). -/
+def checkSummary (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Bool :=
+  match p.funcs[fi]?, sums[fi]? with
+  | some F, some (some s) =>
+      noDupVRegs F.params &&
+      paramsKept F &&
+      (match F.blocks[0]?, s.blocks[0]? with
+       | some _, some (some sb0) => sumEntryOk F.params s.odd sb0.entry
+       | _, _ => false) &&
+      (List.range F.blocks.size).all fun L =>
+        match s.blocks[L]? with
+        | some (some sb) => checkSumBlock sums F s.blocks L sb
+        | _ => true
+  | _, _ => false
+
+/-- Trusted check of every call summary of `sums` against `p`. -/
+def checkSummaries (p : Program) (sums : Array (Option CallSummary)) : Bool :=
+  (List.range sums.size).all fun g =>
+    match sums[g]? with
+    | some (some _) => checkSummary p sums g
+    | _ => true
 
 /-- Trusted validator for a whole program pair `(p, q)` given `plan`. -/
 def checkProgramWithPlan (p q : Program) (plan : ProgPlan) : Bool :=
   q.main == p.main &&
   q.funcs.size == p.funcs.size &&
   plan.funcs.size == p.funcs.size &&
+  checkSummaries p plan.sums &&
   (List.range p.funcs.size).all fun fi =>
     match p.funcs[fi]?, q.funcs[fi]?, plan.funcs[fi]? with
     | some F, some G, some none => F == G
-    | some F, some G, some (some fplan) => checkFuncWithPlan F G fplan
+    | some F, some G, some (some fplan) => checkFuncWithPlan F G fplan plan.sums
     | _, _, _ => false
 
 /-! ## Untrusted plan inference (outside the TCB) -/
