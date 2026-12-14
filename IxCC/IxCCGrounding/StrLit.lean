@@ -7,12 +7,10 @@ import IxCCGrounding.PcProp
    `List`, `List.nil`, `List.cons`, `Char`, `Char.ofNat`) plus `NatBasis` are stored with the exact
    types checked by `Ix.Kernel.strLitSupported`.
 2. **Model denotation (`str_den`)**: in every `Ix.Kernel.Model V env` satisfying `StrBasis env`,
-   `.lit (.strVal s)` denotes `strSet M φ s` (the constructor form `String.ofList [Char.ofNat c₀, …]`).
+   `.lit (.strVal s)` denotes `strSet M φ s` (the constructor form
+   `String.ofList [Char.ofNat c₀, …]`).
    Its parts lie in their types (`char_mem`, `char_mem_univ1`, `strList_mem`), which
    `str_denotes_inj` reads.
-3. **Literal-admitting correspondence (`corrStrSB`, `eqnCorrStrB`, `valueCorrStrB`)**: `corrSB`
-   widened to admit `.strLit s ↔ .lit (.strVal s)` into `TermCorrS.strLit`; the BigNat families
-   check their `eqnCorr` and `valueCorr` conjuncts with it.
 -/
 
 namespace IxCC.Grounding
@@ -415,7 +413,8 @@ theorem strList_mem (M : Model V env) (hcv : CvalParams M) (hS : StrBasis env)
     have hChar1 := char_mem_univ1 M hS φ
     obtain ⟨T, hT, hm⟩ := mem_key M hfN (fun _ => 0) (fun _ => empty)
     rw [htyN] at hT
-    have hU : Denotes M.cval env (fun _ => 0) (fun _ => empty) (.sort (.succ (.param pN))) (univ 1) := by
+    have hU : Denotes M.cval env (fun _ => 0) (fun _ => empty)
+        (.sort (.succ (.param pN))) (univ 1) := by
       rw [den_sort]; simp [Level.eval]
     obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hT hU hm hChar1
     rw [den_app] at hB
@@ -438,7 +437,8 @@ theorem strList_mem (M : Model V env) (hcv : CvalParams M) (hS : StrBasis env)
     have hcsm := strList_mem M hcv hS φ cs
     obtain ⟨T, hT, hm⟩ := mem_key M hfK (fun _ => 0) (fun _ => empty)
     rw [htyK] at hT
-    have hU : Denotes M.cval env (fun _ => 0) (fun _ => empty) (.sort (.succ (.param pK))) (univ 1) := by
+    have hU : Denotes M.cval env (fun _ => 0) (fun _ => empty)
+        (.sort (.succ (.param pK))) (univ 1) := by
       rw [den_sort]; simp [Level.eval]
     obtain ⟨B1, hB1, hm1⟩ := app_mem_den_pi hT hU hm hChar1
     obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 .bvar hm1 hcm
@@ -449,7 +449,8 @@ theorem strList_mem (M : Model V env) (hcv : CvalParams M) (hS : StrBasis env)
       refine .app ?_ (den_bvar.mpr hi.symm)
       have hconst := Denotes.const (cval := M.cval) (env := env) (φ := fun _ => 0) (ρ := ρ')
         (us := [.param pK]) hfL (by rw [hlpL]; rfl)
-      have heq : M.cval listName (Level.substFn (fun _ => 0) ciL.toConstantVal.levelParams [.param pK]) =
+      have heq :
+          M.cval listName (Level.substFn (fun _ => 0) ciL.toConstantVal.levelParams [.param pK]) =
           M.cval listName (fun _ => 0) :=
         hcv listName ciL hfL _ _ fun q hq => by
           rw [hlpL, List.mem_singleton] at hq; subst hq
@@ -463,129 +464,5 @@ theorem strList_mem (M : Model V env) (hcv : CvalParams M) (hS : StrBasis env)
 
 end Sem
 
-/-! ## String-admitting correspondence check (`corrStrSB`) -/
-
-/-- `corrSB` widened to admit string literals `.strLit s ↔ .lit (.strVal s)` (without changing
-`corrSB` itself, preserving all existing decline-corpus test assertions). -/
-def corrStrSB (κ : CId → KKey) (lps : List Nat) : Sig → Term → KExpr → Bool
-  | σ, .var i, e => match σ[i]? with | some (some e') => decide (e' = e) | _ => false
-  | _, .sort u, .sort l => univCorrB lps u l
-  | _, .const c us, .const k ls =>
-    decide (k = κ c) && us.length == ls.length && (us.zip ls).all fun (u, l) => univCorrB lps u l
-  | σ, .app f a _ _, .app f' a' => corrStrSB κ lps σ f f' && corrStrSB κ lps σ a a'
-  | σ, .lam _ d b, .lam d' b' _ => corrStrSB κ lps σ d d' && corrStrSB κ lps (liftσ σ) b b'
-  | σ, .pi _ d c, .forallE d' c' _ => corrStrSB κ lps σ d d' && corrStrSB κ lps (liftσ σ) c c'
-  | σ, .proj s i x, .proj k j x' => decide (k = κ s) && i == j && corrStrSB κ lps σ x x'
-  | _, .natLit n, .lit (.natVal m) => n == m
-  | _, .strLit s, .lit (.strVal s') => s == s'
-  | σ, .letE _ _ _ _ v b, e =>
-    match zcopy b e with
-    | some v' =>
-      (if subAt0B v' e then corrStrSB κ lps σ v v'
-        else if cloShapeB b e v' then
-          corrStrSB κ lps (σ.map (·.map (Expr.liftLooseBVars 1 0))) v (v'.liftLooseBVars 1 0)
-        else
-          match witSite? b e with
-          | some (Δ, cp) => corrStrSB κ lps (σ.map (·.map (Expr.liftLooseBVars Δ.length 0))) v cp
-          | none => false) &&
-        corrStrSB κ lps (some v' :: σ) b e
-    | none => corrStrSB κ lps (none :: σ) b e
-  | _, _, _ => false
-
-/-- **`corrStrSB` is sound** for `TermCorrS` (including `.strLit`). -/
-theorem termCorrS_of_corrStrSB {κ : CId → KKey} {lps : List Nat} :
-    ∀ (σ : Sig) (t : Term) (e : KExpr), corrStrSB κ lps σ t e = true → TermCorrS κ lps σ t e := by
-  intro σ t
-  induction t generalizing σ with
-  | var i =>
-    intro e h
-    simp only [corrStrSB] at h
-    split at h
-    · rename_i e' he
-      simp only [decide_eq_true_eq] at h
-      subst h
-      exact .var he
-    · cases h
-  | sort u =>
-    intro e h; cases e <;> simp [corrStrSB] at h; exact .sort (univCorr_of_check _ _ h)
-  | const c us =>
-    intro e h
-    cases e <;> simp only [corrStrSB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
-      List.all_eq_true, Bool.false_eq_true] at h
-    obtain ⟨⟨rfl, hlen⟩, hall⟩ := h
-    refine .const hlen fun i u l hu hl => univCorr_of_check _ _ ?_
-    exact hall (u, l) (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hu, hl⟩))
-  | app f a m r ihf iha =>
-    intro e h; cases e <;> simp [corrStrSB] at h; exact .app (ihf _ _ h.1) (iha _ _ h.2)
-  | lam b d body ihd ihb =>
-    intro e h; cases e <;> simp [corrStrSB] at h; exact .lam (ihd _ _ h.1) (ihb _ _ h.2)
-  | pi b d c ihd ihc =>
-    intro e h; cases e <;> simp [corrStrSB] at h; exact .pi (ihd _ _ h.1) (ihc _ _ h.2)
-  | letE nonDep m r ty v b _ ihv ihb =>
-    intro e h
-    simp only [corrStrSB] at h
-    split at h
-    · rename_i v' hz
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨hv, hb⟩ := h
-      cases hsub : subAt0B v' e
-      · simp only [hsub, Bool.false_eq_true, ↓reduceIte] at hv
-        cases hcs : cloShapeB b e v'
-        · simp only [hcs, Bool.false_eq_true, ↓reduceIte] at hv
-          cases hws : witSite? b e with
-          | none => rw [hws] at hv; cases hv
-          | some p =>
-            simp only [hws] at hv
-            obtain ⟨Δ, cp⟩ := p
-            obtain ⟨v1, hz1, _, _, hcp, _, _⟩ := witSite?_spec hws
-            rw [hz] at hz1
-            cases hz1
-            subst hcp
-            exact .letWit hz hws (ihv _ _ hv) (ihb _ _ hb)
-        · simp only [hcs, ↓reduceIte] at hv
-          cases b with
-          | lam bz d body =>
-            cases e with
-            | lam A b' mb =>
-              simp only [cloShapeB] at hcs
-              exact .letClo hz hsub hcs (ihv _ _ hv) (ihb _ _ hb)
-            | _ => simp [cloShapeB] at hcs
-          | _ => simp [cloShapeB] at hcs
-      · simp only [hsub, ↓reduceIte] at hv
-        exact .letLive hz hsub (ihv _ _ hv) (ihb _ _ hb)
-    · rename_i hz
-      exact .letDead hz (ihb _ _ h)
-  | proj s i x ih =>
-    intro e h
-    cases e <;> simp only [corrStrSB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
-      Bool.false_eq_true] at h
-    obtain ⟨⟨rfl, rfl⟩, hx⟩ := h
-    exact .proj (ih _ _ hx)
-  | natLit n =>
-    intro e h
-    cases e with
-    | lit l => cases l <;> simp [corrStrSB] at h; subst h; exact .natLit
-    | _ => simp [corrStrSB] at h
-  | strLit s =>
-    intro e h
-    cases e with
-    | lit l => cases l <;> simp [corrStrSB] at h; subst h; exact .strLit
-    | _ => simp [corrStrSB] at h
-
-def eqnCorrStrB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat) (c : CId) :
-    Bool :=
-  match p.table.resolveOf c with
-  | some (.eqn thm body) =>
-    match eqnData? env (κ c) (κ thm) with
-    | some d => corrStrSB κ (lpsOf c) [] body d.body
-    | none => false
-  | _ => true
-
-def valueCorrStrB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat) (c : CId) :
-    Bool :=
-  match p.table.resolveOf c, p.decl? c, env.find? (κ c) with
-  | none, some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
-    corrStrSB κ (lpsOf c) [] v val
-  | _, _, _ => true
 
 end IxCC.Grounding

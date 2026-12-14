@@ -4,7 +4,7 @@ import IxCCTests.Grounding.LetWit
 /-! # `tests-grounding`: Route M (`LetTyped`) `let`-under-binder checks
 
 Verifies that Route M (`IxCC.Ground.LetTyped` / `IxCCGrounding.LetTyped`) strictly widens
-`corrStrSPB` / `headRegimeSB`:
+`corrSB` / `headRegimeSB`:
 1. On `fib`'s root, planting `let x := v; (λ (_ : Nat → Nat). x) (λ n : Nat. n)` (a `let`
    whose copy sits under a non-closed function domain, where `subAt0B`, `cloSite?`, and `witSite?`
    all return `none`):

@@ -530,31 +530,6 @@ zero name collisions; exact equivalence is proved in `IxCCCorrect.GroundExt`. -/
 def strBasisPB (env : KEnv) : Bool :=
   natBasisB env && strLitSupported env
 
-/-- Production mirror of `StrLit.corrStrSB`: widens `corrSB` to admit `.strLit s ↔ .lit (.strVal s)`. -/
-def corrStrSPB (κ : CId → KKey) (lps : List Nat) : Sig → Term → KExpr → Bool
-  | σ, .var i, e => match σ[i]? with | some (some e') => decide (e' = e) | _ => false
-  | _, .sort u, .sort l => univCorrB lps u l
-  | _, .const c us, .const k ls =>
-    decide (k = κ c) && us.length == ls.length && (us.zip ls).all fun ul => univCorrB lps ul.1 ul.2
-  | σ, .app f a _ _, .app f' a' => corrStrSPB κ lps σ f f' && corrStrSPB κ lps σ a a'
-  | σ, .lam _ d b, .lam d' b' _ => corrStrSPB κ lps σ d d' && corrStrSPB κ lps (liftσ σ) b b'
-  | σ, .pi _ d c, .forallE d' c' _ => corrStrSPB κ lps σ d d' && corrStrSPB κ lps (liftσ σ) c c'
-  | σ, .proj s i x, .proj k j x' => decide (k = κ s) && i == j && corrStrSPB κ lps σ x x'
-  | _, .natLit n, .lit (.natVal m) => n == m
-  | _, .strLit s, .lit (.strVal s') => s == s'
-  | σ, .letE _ _ _ _ v b, e =>
-    match zcopy b e with
-    | some v' =>
-      (if subAt0B v' e then corrStrSPB κ lps σ v v'
-        else if cloShapeB b e v' then
-          corrStrSPB κ lps (σ.map (·.map (Expr.liftLooseBVars 1 0))) v (v'.liftLooseBVars 1 0)
-        else
-          match witSite? b e with
-          | some (Δ, cp) => corrStrSPB κ lps (σ.map (·.map (Expr.liftLooseBVars Δ.length 0))) v cp
-          | none => false) &&
-        corrStrSPB κ lps (some v' :: σ) b e
-    | none => corrStrSPB κ lps (none :: σ) b e
-  | _, _, _ => false
 
 /-- Production check that `List.nil` (1 param, 0 fields) and `List.cons` (1 param, 2 fields) are
 stored in `env`. -/

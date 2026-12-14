@@ -566,6 +566,24 @@ def const0TyB (env : KEnv) (k : KKey) (n : Nat) (mk : List BinderMeta → KExpr)
       decide (ci.toConstantVal.type = mk (piMetas n ci.toConstantVal.type))
   | none => false
 
+/-- **`toLimbs` and its two canonical equations stored** (decided): `toLimbs` at its type,
+`toLimbs_zero_eqn` and `toLimbs_succ_eqn` at their canonical statements, and `Nat.mod`/`Nat.div`. -/
+def toLimbsStoredB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys)
+    (kTo thmToZero thmToSucc : KKey) : Bool :=
+  const0TyB env kTo 1 (toTyK tk ak) &&
+  thm0B env thmToZero 0 (fun _ => toZeroK tk ak kTo) &&
+  thm0B env thmToSucc 1 (toSuccK tk ak kTo) &&
+  [IxCC.Src.PrimOp.mod, .div].all (fun o => keyStoredB env (primKey o))
+
+/-- **`ofLimbs` and its two canonical equations stored** (decided): `ofLimbs` at its type,
+`ofLimbs_nil_eqn` and `ofLimbs_cons_eqn` at their canonical statements, and `Nat.{add,mul,mod}`. -/
+def ofLimbsStoredB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys)
+    (kOf thmOfNil thmOfCons : KKey) : Bool :=
+  const0TyB env kOf 1 (ofTyK tk ak) &&
+  thm0B env thmOfNil 0 (fun _ => ofNilK tk ak kOf) &&
+  thm0B env thmOfCons 2 (ofConsK tk ak kOf) &&
+  [IxCC.Src.PrimOp.add, .mul, .mod].all (fun o => keyStoredB env (primKey o))
+
 /-- **The two primitives and their four equations stored** (decided): the primitives at their
 types, the theorems at their canonical statements, and `Nat`'s operations the statements name. -/
 def natRepStoredB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (nk : NatRepKeys) : Bool :=
@@ -647,20 +665,31 @@ def natRepKeysP (tk : TowKeys) (ak : ArrayKeys) : Option NatRepKeys := do
   pure { toLimbs := κ cT, ofLimbs := κ cO, thmToZero, thmToSucc := κ thT, thmOfNil,
          thmOfCons := κ thO }
 
+/-- **Per-primitive stored-equation check for `toLimbs` or `ofLimbs`**: finds the base-case
+theorem (`toLimbs_zero_eqn` or `ofLimbs_nil_eqn`) in `env` and checks only that primitive's type,
+canonical equations, and `Nat` operations. -/
+def natRepOpB (env : KEnv) (tk : TowKeys) (ak : ArrayKeys) (kC : KKey) (op : ArrayOp)
+    (kThm : KKey) : Bool :=
+  match op with
+  | .toLimbs =>
+    match findThm0EnvP env 0 fun _ => toZeroK tk ak kC with
+    | some thmToZero => toLimbsStoredB env tk ak kC thmToZero kThm
+    | none => false
+  | .ofLimbs =>
+    match findThm0EnvP env 0 fun _ => ofNilK tk ak kC with
+    | some thmOfNil => ofLimbsStoredB env tk ak kC thmOfNil kThm
+    | none => false
+  | _ => false
+
 /-- **A representation primitive's entry** (`NatRepEntryOk`): the 64-bit width's facts, `UInt64`'s
-basis, the two primitives and their four canonical equations stored (`natRepStoredB`, keys found by
-`natRepKeysP`), the entry's constant the primitive and its theorem the table's equation. -/
+basis, and the entry's own primitive and two canonical equations stored (`natRepOpB`: `toLimbs` and
+`ofLimbs` are checked independently). -/
 def natRepB (aux : ArrayAuxKeys) (c : CId) (op : ArrayOp) (thm : CId) : Bool :=
   widthB p env κ lpsOf Sl .w64 &&
   match towKeys? p κ .w64 with
   | some tk =>
     uint64BasisB env tk &&
-    match natRepKeysP p env κ Sl tk aux.ak with
-    | some nk =>
-      natRepStoredB env tk aux.ak nk &&
-      decide ((op = .toLimbs ∧ κ c = nk.toLimbs ∧ κ thm = nk.thmToSucc) ∨
-        (op = .ofLimbs ∧ κ c = nk.ofLimbs ∧ κ thm = nk.thmOfCons))
-    | none => false
+    natRepOpB env tk aux.ak (κ c) op (κ thm)
   | none => false
 
 /-- **The `Array` primitive check** (`ArrayFacts`, fail-closed): every `.array` entry of `Sl`
@@ -945,5 +974,46 @@ def checkPartsArrL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
 def groundCheckArrL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys) : Bool :=
   (checkPartsArrL p env κ lpsOf ann Sl arrAux).all (·.2) && Sl.all (punitSortB p env κ)
+
+section NatRepGuards
+
+private def nrTk : TowKeys :=
+  { ty := charName, ofNat := stringName, u := boolTrueName, b := boolFalseName,
+    f := eqReflName, le := eqName }
+
+private def nrAk : ArrayKeys :=
+  { array := listName, arrayMk := listNilName, toList := listConsName, lvlParam := 0 }
+
+private def nrAx (k : KKey) (T : KExpr) : ConstantInfo .anon :=
+  .axiomInfo { name := k, levelParams := [], type := T }
+
+private def nrThm (k : KKey) (T : KExpr) : ConstantInfo .anon :=
+  .thmInfo { name := k, levelParams := [], type := T } (.sort .zero)
+
+private def nrToOnlyEnv : KEnv :=
+  { consts := [
+      nrAx natSubName (toTyK nrTk nrAk []),
+      nrThm natPowName (toZeroK nrTk nrAk natSubName),
+      nrThm natGcdName (toSuccK nrTk nrAk natSubName []),
+      nrAx (primKey .mod) natK,
+      nrAx (primKey .div) natK] }
+
+private def nrOfOnlyEnv : KEnv :=
+  { consts := [
+      nrAx natBeqName (ofTyK nrTk nrAk []),
+      nrThm natBleName (ofNilK nrTk nrAk natBeqName),
+      nrThm natLandName (ofConsK nrTk nrAk natBeqName []),
+      nrAx (primKey .add) natK,
+      nrAx (primKey .mul) natK,
+      nrAx (primKey .mod) natK] }
+
+#guard natRepOpB nrToOnlyEnv nrTk nrAk natSubName .toLimbs natGcdName
+#guard !natRepOpB nrToOnlyEnv nrTk nrAk natBeqName .ofLimbs natLandName
+#guard !natRepOpB nrToOnlyEnv nrTk nrAk natSubName .toLimbs natPowName
+#guard natRepOpB nrOfOnlyEnv nrTk nrAk natBeqName .ofLimbs natLandName
+#guard !natRepOpB nrOfOnlyEnv nrTk nrAk natSubName .toLimbs natGcdName
+#guard !natRepOpB nrOfOnlyEnv nrTk nrAk natBeqName .ofLimbs natBleName
+
+end NatRepGuards
 
 end IxCC.Grounding

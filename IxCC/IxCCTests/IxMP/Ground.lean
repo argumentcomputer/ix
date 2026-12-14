@@ -181,9 +181,8 @@ def firstOrderK : IxCC.Grounding.KExpr → Bool
   | .const _ _ | .bvar _ | .lit _ | .sort _ => true
   | _ => false
 
-/-- **Why `corrStrSB` refuses** (the first failing node, for the census): structural on the Src term,
-as `corrStrSB`; at a `let` whose copy is under a binder and fits neither the closure-capture nor the
-witness shape, the path's λ domains (closed constants or not) and whether the copy is first-order. -/
+/-- **Why `corrLetSB` refuses** (the first failing node, for the census): structural on the Src
+term, as `corrLetSB`. -/
 def corrWhy (κ : Src.CId → IxCC.Grounding.KKey) (lps : List Nat) :
     IxCC.Grounding.Sig → Src.Term → IxCC.Grounding.KExpr → Option String
   | σ, .app f a _ _, .app f' a' =>
@@ -205,17 +204,12 @@ def corrWhy (κ : Src.CId → IxCC.Grounding.KKey) (lps : List Nat) :
       else
         match IxCC.Grounding.witSite? b e with
         | some (Δ, cp) =>
-          (corrWhy κ lps (σ.map (·.map (Ix.Kernel.Expr.liftLooseBVars Δ.length 0))) v cp).orElse body
-        | none =>
-          let doms := match IxCC.Grounding.lamPath v' 0 e with
-            | some Δ => s!"{Δ.length} λ(s) on the path, closed-constant domains \
-                {Δ.map IxCC.Grounding.constDomB}"
-            | none => "no λ path (under a ∀ or deeper)"
-          some s!"deep let: copy under a binder, neither closure-capture nor witness shape; {doms}; \
-            copy first-order {firstOrderK v'}"
+          (corrWhy κ lps
+            (σ.map (·.map (Ix.Kernel.Expr.liftLooseBVars Δ.length 0))) v cp).orElse body
+        | none => (corrWhy κ lps σ v v').orElse body
     | none => corrWhy κ lps (none :: σ) b e
   | σ, t, e =>
-    if IxCC.Grounding.corrStrSB κ lps σ t e then none
+    if IxCC.Grounding.corrLetSB κ lps σ t e then none
     else some s!"node mismatch ({match t with
       | .var _ => "var" | .sort _ => "sort" | .const .. => "const" | .app .. => "app"
       | .lam .. => "lam" | .pi .. => "pi" | .letE .. => "let" | .proj .. => "proj"
@@ -550,19 +544,20 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       notes := notes ++ (badProj.take 8).map fun c =>
         let via := (projReachers src Sl c).map (nameOf names src)
         s!"ground: proj refuses {nameOf names src c} (constructor reached from {via})"
-      -- the value correspondence (`valueCorrStr`, the array family's; `valueCorr`, the word family's):
-      -- a δ-unfolded definition whose Src body does not correspond to its stored value
-      let badValue := Sl.filter fun c => !IxCC.Grounding.valueCorrStrB src env' κFn lpsOf c
-      notes := notes ++ [s!"ground: valueCorrStr refuses {(badValue.take 8).map (nameOf names src)}"]
+      -- the value correspondence (`valueCorrLet`): a δ-unfolded definition whose Src body does not
+      -- correspond to its stored value
+      let badValue := Sl.filter fun c => !IxCC.Grounding.valueCorrLetB src env' κFn lpsOf c
+      notes := notes ++
+        [s!"ground: valueCorrLet refuses {(badValue.take 8).map (nameOf names src)}"]
       notes := notes ++ (badValue.take 8).map fun c =>
         let why := match src.decl? c, env'.find? (κFn c) with
           | some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
             (corrWhy κFn (lpsOf c) [] v val).getD "?"
           | _, _ => "not a δ value"
-        s!"ground: valueCorrStr at {nameOf names src c}: {why}"
+        s!"ground: valueCorrLet at {nameOf names src c}: {why}"
       -- the same for an `eqn` entry's body (a definition by well-founded recursion runs it)
-      let badEqn := Sl.filter fun c => !IxCC.Grounding.eqnCorrStrB src env' κFn lpsOf c
-      notes := notes ++ [s!"ground: eqnCorrStr refuses {(badEqn.take 8).map (nameOf names src)}"]
+      let badEqn := Sl.filter fun c => !IxCC.Grounding.eqnCorrLetB src env' κFn lpsOf c
+      notes := notes ++ [s!"ground: eqnCorrLet refuses {(badEqn.take 8).map (nameOf names src)}"]
       notes := notes ++ (badEqn.take 8).map fun c =>
         let why := match src.table.resolveOf c with
           | some (.eqn thm body) =>
@@ -570,7 +565,7 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
             | some d => (corrWhy κFn (lpsOf c) [] body d.body).getD "?"
             | none => "no equation data"
           | _ => "not an eqn entry"
-        s!"ground: eqnCorrStr at {nameOf names src c}: {why}"
+        s!"ground: eqnCorrLet at {nameOf names src c}: {why}"
       -- the recursors `recShape` refuses, with their class and the false sub-checks
       let badRec := Sl.filter fun c => !IxCC.Grounding.recShapeB src env' κFn lpsOf Sl c
       notes := notes ++ (badRec.take 8).map fun c =>

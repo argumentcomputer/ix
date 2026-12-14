@@ -8,9 +8,9 @@ The binary form of `Src.Hints` that an executable's trailer carries: the typed r
 `ixcc/k1-equations/1` sidecar (`Src.Hints.ofK1Json`). The layout follows the sidecar's: the
 roots, then the `equations`, the `theorems` and the `guesses` lists, each entry its fields in
 the sidecar's order; an address is its 32 hash bytes, a name its UTF-8 bytes behind a length.
-The decoder builds proposals exactly
-as `ofK1Json` does (equations first, then theorems, then guesses; a theorem's kind is `word`,
-`array` or `limb`), so it reads no sidecar the text reader could not have produced.
+The decoder builds proposals in the encoder's order (equations first, then theorems, then
+guesses; a theorem's kind is `word`, `array`, `limb` or `csimp`, where `csimp` carries its
+target address after its theorem address).
 
 `Src.Hints.ofBytes` accepts only bytes that are the encoding of the sidecar they decode to
 (`Src.Hints.ofBytes_eq`), and reads back every sidecar in the decoder's form
@@ -38,12 +38,14 @@ def getName : Dec String := fun bs => do
 def putTheoremKind : ProposalKind → List UInt8
   | .array => [1]
   | .limb => [2]
+  | .csimp => [3]
   | _ => [0]
 
 def getTheoremKind : Dec ProposalKind
   | 0 :: r => some (.word, r)
   | 1 :: r => some (.array, r)
   | 2 :: r => some (.limb, r)
+  | 3 :: r => some (.csimp, r)
   | _ => none
 
 def putRoot (r : Ixon.Address × Option String) : List UInt8 :=
@@ -62,14 +64,20 @@ def getEquation : Dec Proposal := fun bs => do
 
 def putTheorem (p : Proposal) : List UInt8 :=
   putTheoremKind p.kind ++ putAddress p.subject ++ putAddress (p.theorem?.getD p.subject) ++
+    (match p.kind with | .csimp => putAddress (p.target?.getD p.subject) | _ => []) ++
     putOption putName p.name?
 
 def getTheorem : Dec Proposal := fun bs => do
   let (kind, bs) ← getTheoremKind bs
   let (subject, bs) ← getAddress bs
   let (thm, bs) ← getAddress bs
+  let (target?, bs) ← match kind with
+    | .csimp => do
+      let (t, bs) ← getAddress bs
+      pure (some t, bs)
+    | _ => pure (none, bs)
   let (name?, bs) ← getOption getName bs
-  pure ({ kind, subject, theorem? := some thm, name? }, bs)
+  pure ({ kind, subject, theorem? := some thm, target?, name? }, bs)
 
 def putGuess (p : Proposal) : List UInt8 :=
   putAddress p.subject ++ putAddress (p.checker?.getD p.subject) ++
@@ -85,7 +93,8 @@ def getGuess : Dec Proposal := fun bs => do
   pure ({ kind := .guess, subject, checker? := some checker, theorem? := some thm, comp?, name? },
     bs)
 
-private def isTheoremKind (k : ProposalKind) : Bool := k == .word || k == .array || k == .limb
+private def isTheoremKind (k : ProposalKind) : Bool :=
+  k == .word || k == .array || k == .limb || k == .csimp
 
 def putHints (h : Hints) : List UInt8 :=
   let ps := h.proposals.toList
@@ -130,9 +139,10 @@ theorem _root_.IxCC.Src.Hints.ofBytes_eq {bs : ByteArray} {h : Hints}
 /-! ## Round trip
 
 `Src.Hints.fits` states exactly what the decoder builds: names and lists below `natBound`, every
-proposal in the form its group's decoder returns (a theorem address; for a guess a checker
-address; no target or arity; no checker or completeness theorem outside a guess), and the
-proposals in the encoder's order, equations, then theorems, then guesses. -/
+proposal in the form its group's decoder returns (a theorem address; for a `csimp` proposal a
+target address; for a guess a checker address; no arity; no checker or completeness theorem
+outside a guess), and the proposals in the encoder's order, equations, then theorems, then
+guesses. -/
 
 def nameFits (s : String) : Bool := decide (s.toUTF8.size < natBound)
 
@@ -145,11 +155,12 @@ def group : ProposalKind → Nat
   | _ => 1
 
 def proposalFits (p : Proposal) : Bool :=
-  p.theorem?.isSome && p.target?.isNone && p.arity?.isNone && p.name?.all nameFits &&
+  p.theorem?.isSome && p.arity?.isNone && p.name?.all nameFits &&
     match p.kind with
-    | .eqn | .word | .array | .limb => p.checker?.isNone && p.comp?.isNone
-    | .guess => p.checker?.isSome
-    | .csimp | .lazy | .inline | .case => false
+    | .eqn | .word | .array | .limb => p.target?.isNone && p.checker?.isNone && p.comp?.isNone
+    | .csimp => p.target?.isSome && p.checker?.isNone && p.comp?.isNone
+    | .guess => p.target?.isNone && p.checker?.isSome
+    | .lazy | .inline | .case => false
 
 def _root_.IxCC.Src.Hints.fits (h : Hints) : Bool :=
   decide (h.roots.size < natBound) && h.roots.toList.all rootFits &&
@@ -199,12 +210,12 @@ theorem getEquation_putEquation (p : Proposal) (hk : p.kind = .eqn) (hp : propos
   cases hk
   simp only [proposalFits, Bool.and_eq_true, Option.isSome_iff_exists, Option.isNone_iff_eq_none]
     at hp
-  obtain ⟨⟨⟨⟨⟨t, rfl⟩, rfl⟩, rfl⟩, -⟩, rfl, rfl⟩ := hp
+  obtain ⟨⟨⟨⟨t, rfl⟩, rfl⟩, -⟩, ⟨rfl, rfl⟩, rfl⟩ := hp
   simp only [getEquation, putEquation, Option.getD_some, List.append_assoc,
     getAddress_putAddress, getOption_putOption name? r hn, bind, Option.bind, pure]
 
 theorem getTheoremKind_putTheoremKind (k : ProposalKind) (hk : group k = 1)
-    (hk' : k ≠ .csimp ∧ k ≠ .lazy ∧ k ≠ .inline ∧ k ≠ .case) (r : List UInt8) :
+    (hk' : k ≠ .lazy ∧ k ≠ .inline ∧ k ≠ .case) (r : List UInt8) :
     getTheoremKind (putTheoremKind k ++ r) = some (k, r) := by
   cases k <;> simp_all [group, putTheoremKind, getTheoremKind]
 
@@ -213,16 +224,25 @@ theorem getTheorem_putTheorem (p : Proposal) (hk : group p.kind = 1)
     getTheorem (putTheorem p ++ r) = some (p, r) := by
   have hn := name_fits hp
   obtain ⟨kind, subject, thm?, target?, arity?, checker?, comp?, name?⟩ := p
-  have hk' : kind ≠ .csimp ∧ kind ≠ .lazy ∧ kind ≠ .inline ∧ kind ≠ .case := by
+  have hk' : kind ≠ .lazy ∧ kind ≠ .inline ∧ kind ≠ .case := by
     cases kind <;> simp_all [proposalFits]
   have hkind := getTheoremKind_putTheoremKind kind hk hk'
-  have hshape : thm?.isSome ∧ target? = none ∧ arity? = none ∧ checker? = none ∧
-      comp? = none := by
-    cases kind <;> simp_all [proposalFits, group, Option.isNone_iff_eq_none]
-  obtain ⟨hthm, rfl, rfl, rfl, rfl⟩ := hshape
-  obtain ⟨t, rfl⟩ := Option.isSome_iff_exists.1 hthm
-  simp only [getTheorem, putTheorem, Option.getD_some, List.append_assoc, hkind,
-    getAddress_putAddress, getOption_putOption name? r hn, bind, Option.bind, pure]
+  cases kind with
+  | csimp =>
+    simp only [proposalFits, Bool.and_eq_true, Option.isSome_iff_exists,
+      Option.isNone_iff_eq_none] at hp
+    obtain ⟨⟨⟨⟨t, rfl⟩, rfl⟩, -⟩, ⟨⟨g, rfl⟩, rfl⟩, rfl⟩ := hp
+    simp only [getTheorem, putTheorem, Option.getD_some, List.append_assoc, hkind,
+      getAddress_putAddress, getOption_putOption name? r hn, bind, Option.bind, pure]
+  | word | array | limb =>
+    simp only [proposalFits, Bool.and_eq_true, Option.isSome_iff_exists,
+      Option.isNone_iff_eq_none] at hp
+    obtain ⟨⟨⟨⟨t, rfl⟩, rfl⟩, -⟩, ⟨rfl, rfl⟩, rfl⟩ := hp
+    simp only [getTheorem, putTheorem, Option.getD_some, List.append_assoc, hkind,
+      getAddress_putAddress, getOption_putOption name? r hn, bind, Option.bind, pure,
+      List.nil_append]
+  | eqn | guess | lazy | inline | case =>
+    simp_all [group, proposalFits]
 
 theorem getGuess_putGuess (p : Proposal) (hk : p.kind = .guess) (hp : proposalFits p = true)
     (r : List UInt8) : getGuess (putGuess p ++ r) = some (p, r) := by
@@ -231,7 +251,7 @@ theorem getGuess_putGuess (p : Proposal) (hk : p.kind = .guess) (hp : proposalFi
   cases hk
   simp only [proposalFits, Bool.and_eq_true, Option.isSome_iff_exists, Option.isNone_iff_eq_none]
     at hp
-  obtain ⟨⟨⟨⟨⟨t, rfl⟩, rfl⟩, rfl⟩, -⟩, c, rfl⟩ := hp
+  obtain ⟨⟨⟨⟨t, rfl⟩, rfl⟩, -⟩, rfl, c, rfl⟩ := hp
   simp only [getGuess, putGuess, Option.getD_some, List.append_assoc, getAddress_putAddress,
     getOption_putOption comp? _ (fun a _ r => getAddress_putAddress a r),
     getOption_putOption name? r hn, bind, Option.bind, pure]
@@ -240,7 +260,7 @@ private theorem kind_beq (a b : ProposalKind) : (a == b) = decide (a = b) := by
   cases a <;> cases b <;> rfl
 
 private theorem kind_ok {p : Proposal} (hp : proposalFits p = true) :
-    p.kind ≠ .csimp ∧ p.kind ≠ .lazy ∧ p.kind ≠ .inline ∧ p.kind ≠ .case := by
+    p.kind ≠ .lazy ∧ p.kind ≠ .inline ∧ p.kind ≠ .case := by
   cases hk : p.kind <;> simp_all [proposalFits]
 
 private theorem filter_eqn_nil (qs : List Proposal) (h : ∀ q ∈ qs, 1 ≤ group q.kind) :
@@ -269,10 +289,9 @@ private theorem groups_eq (ps : List Proposal) (hk : ∀ p ∈ ps, proposalFits 
     have hge := hs.1
     cases hpk : p.kind
     case eqn => simpa [List.filter_cons, hpk, kind_beq, isTheoremKind] using ih
-    case csimp => exact absurd hpk hok.1
-    case lazy => exact absurd hpk hok.2.1
-    case inline => exact absurd hpk hok.2.2.1
-    case case => exact absurd hpk hok.2.2.2
+    case lazy => exact absurd hpk hok.1
+    case inline => exact absurd hpk hok.2.1
+    case case => exact absurd hpk hok.2.2
     case guess =>
       rw [hpk] at hge
       have hf0 := filter_eqn_nil qs fun q hq => Nat.le_trans (by decide) (hge q hq)
@@ -352,21 +371,29 @@ private def sample : Hints :=
     proposals := #[
       { kind := .eqn, subject := addr 3, theorem? := some (addr 4), name? := some "f" },
       { kind := .limb, subject := addr 5, theorem? := some (addr 6) },
+      { kind := .csimp, subject := addr 11, target? := some (addr 12),
+        theorem? := some (addr 13), name? := some "c" },
       { kind := .guess, subject := addr 7, checker? := some (addr 8), theorem? := some (addr 9),
         comp? := some (addr 10), name? := some "g" }] }
 
 #guard (Src.Hints.decode (Src.Hints.encode sample)).map (putHints ·) == some (putHints sample)
-#guard (Src.Hints.decode (Src.Hints.encode sample)).map (·.proposals.size) == some 3
+#guard (Src.Hints.decode (Src.Hints.encode sample)).map (·.proposals.size) == some 4
 #guard (Src.Hints.decode (Src.Hints.encode {})).map (·.roots.size) == some 0
 #guard (Src.Hints.decode ⟨(Src.Hints.encode sample).data.push 0⟩).isNone
 #guard (Src.Hints.decode ⟨(Src.Hints.encode sample).data.pop⟩).isNone
 #guard Src.Hints.fits sample
 #guard (Src.Hints.ofBytes (Src.Hints.encode sample)).toOption.map (putHints ·) ==
   some (putHints sample)
+#guard (Src.Hints.ofBytes (Src.Hints.encode sample)).toOption.map
+  (fun h => h.proposals[2]?.map fun p => (p.kind, p.target? == some (addr 12))) ==
+  some (some (.csimp, true))
+#guard !proposalFits { kind := .csimp, subject := addr 11, theorem? := some (addr 13) }
 #guard !(Src.Hints.ofBytes ⟨(Src.Hints.encode sample).data.push 0⟩ matches .ok _)
 #guard !Src.Hints.fits { sample with proposals := sample.proposals.reverse }
 #guard (getAddress (List.replicate 31 0)).isNone
-#guard (getTheoremKind [3]).isNone
+#guard getTheoremKind (putTheoremKind .csimp) == some (.csimp, [])
+#guard getTheoremKind [3] == some (.csimp, [])
+#guard (getTheoremKind [4]).isNone
 #guard (getName [2, 0xC3, 0x28]).isNone
 #guard (getName [2, 0x68, 0x69]).map (·.1) == some "hi"
 

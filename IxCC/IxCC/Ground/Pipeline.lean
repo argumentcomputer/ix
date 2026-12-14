@@ -1422,8 +1422,8 @@ theorem groundOkNatEntriesB_sound {src : Program} {ann : Src.Relevance.Ann}
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩ := h
   exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩
 
-/-- Why `natRepB` refuses: the first failing step, from the width facts to the stored equations
-(`natRepStoredB`, by conjunct) and the entry's keys. -/
+/-- Why `natRepB` refuses: the first failing step, from the width facts to the primitive's stored
+equations (`toLimbsStoredB` or `ofLimbsStoredB`, by conjunct). -/
 def natRepMiss (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (Sl : List CId) (aux : ArrayAuxKeys) (c : CId) (op : Src.ArrayOp) (thm : CId) : String :=
   if !widthB src env κ lpsOf Sl .w64 then "width"
@@ -1431,31 +1431,36 @@ def natRepMiss (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId →
     | none => "towKeys"
     | some tk =>
       if !uint64BasisB env tk then "uint64Basis"
-      else match natRepEntryP src Sl .toLimbs, natRepEntryP src Sl .ofLimbs with
-        | none, _ => "noToLimbsEntry"
-        | _, none => "noOfLimbsEntry"
-        | some (cT, thT), some (cO, thO) =>
-          let ak := aux.ak
-          match findThm0EnvP env 0 (fun _ => toZeroK tk ak (κ cT)),
-              findThm0EnvP env 0 (fun _ => ofNilK tk ak (κ cO)) with
-          | none, _ => s!"thmToZero (toLimbs {κ cT})"
-          | _, none => s!"thmOfNil (ofLimbs {κ cO})"
-          | some tz, some on =>
+      else
+        let ak := aux.ak
+        match op with
+        | .toLimbs =>
+          match findThm0EnvP env 0 (fun _ => toZeroK tk ak (κ c)) with
+          | none => s!"thmToZero (toLimbs {κ c})"
+          | some tz =>
             let parts : List (String × Bool) :=
-              [("toTy", const0TyB env (κ cT) 1 (toTyK tk ak)),
-               ("ofTy", const0TyB env (κ cO) 1 (ofTyK tk ak)),
-               ("toZero", thm0B env tz 0 (fun _ => toZeroK tk ak (κ cT))),
-               (s!"toSucc ({κ thT})", thm0B env (κ thT) 1 (toSuccK tk ak (κ cT))),
-               ("ofNil", thm0B env on 0 (fun _ => ofNilK tk ak (κ cO))),
-               (s!"ofCons ({κ thO})", thm0B env (κ thO) 2 (ofConsK tk ak (κ cO))),
-               ("primKeys", [IxCC.Src.PrimOp.add, .mul, .mod, .div].all
+              [("toTy", const0TyB env (κ c) 1 (toTyK tk ak)),
+               ("toZero", thm0B env tz 0 (fun _ => toZeroK tk ak (κ c))),
+               (s!"toSucc ({κ thm})", thm0B env (κ thm) 1 (toSuccK tk ak (κ c))),
+               ("primKeys", [IxCC.Src.PrimOp.mod, .div].all
                   (fun o => keyStoredB env (primKey o)))]
             match (parts.filter (!·.2)).map (·.1) with
-            | [] =>
-              if (op = .toLimbs ∧ c = cT ∧ thm = thT) ∨ (op = .ofLimbs ∧ c = cO ∧ thm = thO) then
-                "natRep"
-              else s!"entryKeys (entry {κ c}, theorem {κ thm})"
+            | [] => "natRep"
             | ms => s!"stored: {", ".intercalate ms}"
+        | .ofLimbs =>
+          match findThm0EnvP env 0 (fun _ => ofNilK tk ak (κ c)) with
+          | none => s!"thmOfNil (ofLimbs {κ c})"
+          | some on =>
+            let parts : List (String × Bool) :=
+              [("ofTy", const0TyB env (κ c) 1 (ofTyK tk ak)),
+               ("ofNil", thm0B env on 0 (fun _ => ofNilK tk ak (κ c))),
+               (s!"ofCons ({κ thm})", thm0B env (κ thm) 2 (ofConsK tk ak (κ c))),
+               ("primKeys", [IxCC.Src.PrimOp.add, .mul, .mod].all
+                  (fun o => keyStoredB env (primKey o)))]
+            match (parts.filter (!·.2)).map (·.1) with
+            | [] => "natRep"
+            | ms => s!"stored: {", ".intercalate ms}"
+        | _ => "notNatRep"
 
 /-- The parts of `arrayB` that fail on `Sl`, by name, then the first `.array` entry it refuses
 (Src index, operation, and whether the head, the representation check or the stored equation
@@ -1506,52 +1511,52 @@ def kExprTag : KExpr → String
   | .lit _ => "lit"
   | .proj k i _ => s!"proj {k}.{i}"
 
-/-- **Where `corrStrSPB` refuses** (diagnostic): the path to the first node at which the Src term
+/-- **Where `corrLetSB` refuses** (diagnostic): the path to the first node at which the Src term
 and the kernel term do not correspond, and the two heads there. -/
-def corrStrMiss (κ : CId → KKey) (lps : List Nat) : Src.Term → Sig → KExpr → Option String
+def corrLetMiss (κ : CId → KKey) (lps : List Nat) : Src.Term → Sig → KExpr → Option String
   | t@(.app f a _ _), σ, e =>
-    if corrStrSPB κ lps σ t e then none
+    if corrLetSB κ lps σ t e then none
     else match e with
       | .app f' a' =>
-        if !corrStrSPB κ lps σ f f' then (corrStrMiss κ lps f σ f').map ("app.f/" ++ ·)
-        else (corrStrMiss κ lps a σ a').map ("app.a/" ++ ·)
+        if !corrLetSB κ lps σ f f' then (corrLetMiss κ lps f σ f').map ("app.f/" ++ ·)
+        else (corrLetMiss κ lps a σ a').map ("app.a/" ++ ·)
       | _ => some s!"app ≠ {kExprTag e}"
   | t@(.lam _ d b), σ, e =>
-    if corrStrSPB κ lps σ t e then none
+    if corrLetSB κ lps σ t e then none
     else match e with
       | .lam d' b' _ =>
-        if !corrStrSPB κ lps σ d d' then (corrStrMiss κ lps d σ d').map ("lam.dom/" ++ ·)
-        else (corrStrMiss κ lps b (liftσ σ) b').map ("lam.body/" ++ ·)
+        if !corrLetSB κ lps σ d d' then (corrLetMiss κ lps d σ d').map ("lam.dom/" ++ ·)
+        else (corrLetMiss κ lps b (liftσ σ) b').map ("lam.body/" ++ ·)
       | _ => some s!"lam ≠ {kExprTag e}"
   | t@(.pi _ d c), σ, e =>
-    if corrStrSPB κ lps σ t e then none
+    if corrLetSB κ lps σ t e then none
     else match e with
       | .forallE d' c' _ =>
-        if !corrStrSPB κ lps σ d d' then (corrStrMiss κ lps d σ d').map ("pi.dom/" ++ ·)
-        else (corrStrMiss κ lps c (liftσ σ) c').map ("pi.cod/" ++ ·)
+        if !corrLetSB κ lps σ d d' then (corrLetMiss κ lps d σ d').map ("pi.dom/" ++ ·)
+        else (corrLetMiss κ lps c (liftσ σ) c').map ("pi.cod/" ++ ·)
       | _ => some s!"pi ≠ {kExprTag e}"
   | t@(.proj _ _ x), σ, e =>
-    if corrStrSPB κ lps σ t e then none
+    if corrLetSB κ lps σ t e then none
     else match e with
       | .proj _ _ x' =>
-        match corrStrMiss κ lps x σ x' with
+        match corrLetMiss κ lps x σ x' with
         | some m => some ("proj/" ++ m)
         | none => some s!"{srcTermTag t} ≠ {kExprTag e}"
       | _ => some s!"{srcTermTag t} ≠ {kExprTag e}"
   | t@(.letE _ _ _ _ v b), σ, e =>
-    if corrStrSPB κ lps σ t e then none
+    if corrLetSB κ lps σ t e then none
     else match zcopy b e with
-      | none => (corrStrMiss κ lps b (none :: σ) e).map ("let(unused)/" ++ ·)
+      | none => (corrLetMiss κ lps b (none :: σ) e).map ("let(unused)/" ++ ·)
       | some v' =>
-        if !corrStrSPB κ lps (some v' :: σ) b e then
-          (corrStrMiss κ lps b (some v' :: σ) e).map ("let.body/" ++ ·)
+        if !corrLetSB κ lps (some v' :: σ) b e then
+          (corrLetMiss κ lps b (some v' :: σ) e).map ("let.body/" ++ ·)
         else some s!"let.val: {srcTermTag v} vs copy {kExprTag v'} (in {kExprTag e})"
   | t, σ, e =>
-    if corrStrSPB κ lps σ t e then none else some s!"{srcTermTag t} ≠ {kExprTag e}"
+    if corrLetSB κ lps σ t e then none else some s!"{srcTermTag t} ≠ {kExprTag e}"
 
 /-- The parts of the entries' `BigNat` core check that fail on `Sl`, by name: the failing parts of
 `checkPartsBigNatCoreL` (with the first constant `valueCorrLetB` refuses and the first mismatch
-`corrStrMiss` finds in it), `letTypedCheckB`, `arrayB` (with its failing parts,
+`corrLetMiss` finds in it), `letTypedCheckB`, `arrayB` (with its failing parts,
 `natEntryArrayMisses`), the `.limb` entries `noLimbPB` refuses (at most eight), and the first
 constant `punitSortB` refuses. Constants are shown by their Src index. -/
 def natEntryCoreMisses (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -1562,7 +1567,7 @@ def natEntryCoreMisses (src : Program) (env : KEnv) (κ : CId → KKey) (lpsOf :
       | some c =>
         let site := match src.table.resolveOf c, src.decl? c, env.find? (κ c) with
           | none, some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
-            (corrStrMiss κ (lpsOf c) v [] val).getD "?"
+            (corrLetMiss κ (lpsOf c) v [] val).getD "?"
           | _, _, _ => "?"
         s!"valueCorrLet (c{c}={κ c}: {site})"
       | none => x.1

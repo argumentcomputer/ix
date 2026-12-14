@@ -14,7 +14,7 @@ BigNatRoot, CsimpQuot}`):
 
 1. **Exact production ↔ grounding equivalence bridges** (`FoTyExtP ↔ FoTyExt`,
    `ExtSchemaP ↔ ExtSchema`, `rootCheckExtPB = rootCheckExt`, `foValExtPB = foValExtB`,
-   `foArgsExtPB = foArgsExtB`, `strBasisPB = strBasisB`, `corrStrSPB = corrStrSB`,
+   `foArgsExtPB = foArgsExtB`, `strBasisPB = strBasisB`,
    `listCtorsPB = listCtorsB`, `bigNatOkPB = bigNatOkB`).
 2. **`groundCheckExt_sound` (+ `groundCheckExtRecheck_sound`, `groundCheckExtFir_sound`)**:
    unifies `Pipeline.groundCheckExt` with `RootCheckExt.rootSoundExt_of_check` across all 7
@@ -253,61 +253,6 @@ termination_by sizeOf v
 
 theorem strBasisPB_eq (env : KEnv) : strBasisPB env = strBasisB env := rfl
 
-theorem corrStrSPB_eq (κ : CId → KKey) (lps : List Nat) :
-    ∀ (σ : Sig) (t : Term) (e : KExpr), corrStrSPB κ lps σ t e = corrStrSB κ lps σ t e := by
-  intro σ t
-  induction t generalizing σ with
-  | var _ => intro e; rfl
-  | sort _ => intro e; cases e <;> rfl
-  | const _ _ => intro e; cases e <;> rfl
-  | app _ _ _ _ ihf iha =>
-    intro e
-    cases e with
-    | app f' a' => simp only [corrStrSPB, corrStrSB, ihf, iha]
-    | _ => rfl
-  | lam _ _ _ ihd ihb =>
-    intro e
-    cases e with
-    | lam d' b' _ => simp only [corrStrSPB, corrStrSB, ihd, ihb]
-    | _ => rfl
-  | pi _ _ _ ihd ihc =>
-    intro e
-    cases e with
-    | forallE d' c' _ => simp only [corrStrSPB, corrStrSB, ihd, ihc]
-    | _ => rfl
-  | proj _ _ _ ih =>
-    intro e
-    cases e with
-    | proj _ _ x' => simp only [corrStrSPB, corrStrSB, ih]
-    | _ => rfl
-  | natLit _ =>
-    intro e
-    cases e with
-    | lit l => cases l <;> rfl
-    | _ => rfl
-  | strLit _ =>
-    intro e
-    cases e with
-    | lit l => cases l <;> rfl
-    | _ => rfl
-  | letE _ _ _ _ v b _ ihv ihb =>
-    intro e
-    simp only [corrStrSPB, corrStrSB]
-    cases zcopy b e with
-    | none => exact ihb _ _
-    | some v' =>
-      dsimp only
-      rw [ihb (some v' :: σ) e]
-      apply congrArg (· && corrStrSB κ lps (some v' :: σ) b e)
-      by_cases h1 : subAt0B v' e = true
-      · simp only [h1, ↓reduceIte]; exact ihv _ _
-      · simp only [h1, Bool.false_eq_true, ↓reduceIte]
-        by_cases h2 : cloShapeB b e v' = true
-        · simp only [h2, ↓reduceIte]; exact ihv _ _
-        · simp only [h2, Bool.false_eq_true, ↓reduceIte]
-          cases witSite? b e with
-          | none => rfl
-          | some p => exact ihv _ _
 
 theorem listCtorsPB_eq (env : KEnv) : listCtorsPB env = listCtorsB env := rfl
 

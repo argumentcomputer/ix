@@ -347,12 +347,13 @@ structure ArrayPinsOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CI
     ∃ ci, env.find? listConsName = some ci ∧ lpsOf c = ci.toConstantVal.levelParams
 
 /-- **A representation primitive's entry** (`natRepB`): the 64-bit width's facts, `UInt64`'s
-basis, the two primitives `toLimbs`, `ofLimbs` and their four canonical equations stored
-(`NatRepStored`), and the entry's key the primitive of its operation. -/
+basis, and the entry's own primitive and two canonical equations stored (`ToLimbsStored` or
+`OfLimbsStored`). -/
 def NatRepEntryOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (S : CId → Prop) (ak : ArrayKeys) (c : CId) (op : ArrayOp) : Prop :=
-  ∃ tk nk, WidthFacts p env κ lpsOf S .w64 tk ∧ UInt64Basis env tk ∧ NatRepStored env tk ak nk ∧
-    (op = .toLimbs ∧ κ c = nk.toLimbs ∨ op = .ofLimbs ∧ κ c = nk.ofLimbs)
+  ∃ tk, WidthFacts p env κ lpsOf S .w64 tk ∧ UInt64Basis env tk ∧
+    ((op = .toLimbs ∧ ∃ thmZ thmS, ToLimbsStored env tk ak (κ c) thmZ thmS) ∨
+     (op = .ofLimbs ∧ ∃ thmN thmC, OfLimbsStored env tk ak (κ c) thmN thmC))
 
 /-- One `Array` entry's checked facts. -/
 def ArrayEntryFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -714,13 +715,21 @@ theorem natRepEntryOk_of_check {p : Program} {κ : CId → KKey} {lpsOf : CId �
   · rename_i tk htk
     simp only [Bool.and_eq_true] at h
     obtain ⟨hU, h⟩ := h
-    split at h
-    · rename_i nk _
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨hS, hk⟩ := h
-      exact ⟨tk, nk, width_of hW htk, uint64Basis_of_check hU, natRepStored_of_check hS,
-        hk.imp (fun h => ⟨h.1, h.2.1⟩) (fun h => ⟨h.1, h.2.1⟩)⟩
-    · cases h
+    refine ⟨tk, width_of hW htk, uint64Basis_of_check hU, ?_⟩
+    cases op with
+    | toLimbs =>
+      simp only [natRepOpB] at h
+      split at h
+      · rename_i thmZ _
+        exact .inl ⟨rfl, thmZ, κ thm, toLimbsStored_of_check h⟩
+      · cases h
+    | ofLimbs =>
+      simp only [natRepOpB] at h
+      split at h
+      · rename_i thmN _
+        exact .inr ⟨rfl, thmN, κ thm, ofLimbsStored_of_check h⟩
+      · cases h
+    | _ => simp [natRepOpB] at h
   · cases h
 
 /-- **`arrayB` is sound**: it establishes `ArrayFacts`. -/
@@ -1905,22 +1914,22 @@ theorem natRepFires (hL : LawsCore M) (hN : NatBasis env) {ak : ArrayKeys} {lc :
     (hFit : Fits M.cval env φ ρ ci.toConstantVal.type As σ R)
     (hRelVs : RelVsS strict M p κ lpsOf S Ok vs As) (hav : p.natRepValue op ls vs = .ok v) :
     RelVS strict M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ)) := by
-  obtain ⟨tk, nk, hWF, hU, hS, hop⟩ := hNR
+  obtain ⟨tk, hWF, hU, hop⟩ := hNR
   obtain ⟨kB, kR, kS, hBr⟩ := hWF.bridge
   have hcv := hL.cval_params
   have hacc := hL.nat_accel
   have hBr64 : BridgeStored env tk 64 size64 kB kR kS := hBr
-  have hR := natRepModel_of_stored M hacc hcv hN hE hLB hBr64 hU hAB hS φ
   have hU1 := uint64_mem_univ1 M hU φ
   have hW : ∀ l, l < size64 → towV M tk 64 size64 φ l ∈ˢ M.cval tk.ty φ :=
     fun l hl => towV_mem_of_ofNat M hacc hN hE hBr64 hU φ hl
-  obtain ⟨ciT, hfT, hlT, _⟩ := hU.ty
+  obtain ⟨_, hfT, hlT, _⟩ := hU.ty
   unfold Program.natRepValue at hav
   by_cases hls : (ls != []) = true
   · simp [hls] at hav
   simp only [hls, Bool.false_eq_true, ↓reduceIte] at hav
-  rcases hop with ⟨rfl, hk⟩ | ⟨rfl, hk⟩
+  rcases hop with ⟨rfl, _, _, hS⟩ | ⟨rfl, _, _, hS⟩
   · -- `toLimbs` of a literal
+    have hR := toLimbsModel_of_stored M hacc hcv hN hE hLB hBr64 hU hAB hS φ
     rcases vs with _ | ⟨a, _ | ⟨_, _⟩⟩
     · simp at hav
     · cases a with
@@ -1939,7 +1948,7 @@ theorem natRepFires (hL : LawsCore M) (hN : NatBasis env) {ak : ArrayKeys} {lc :
               have hX' := relV_lit_eq hL hN φ hX
               subst hX'
               simp only [List.foldl_cons, List.foldl_nil]
-              rw [hk, toLimbs_model hcv hLB hAB hU1 hW hR n]
+              rw [toLimbs_model hcv hLB hAB hU1 hW hR n]
               have hsU : RelSlotS strict M p κ lpsOf S Ok (.val (.irr (some (.const cU [])) [] []))
                   (M.cval tk.ty φ) :=
                 .val (.irrDen (φ := φ) (ρk := fun _ => empty) (e := .const tk.ty [])
@@ -1953,6 +1962,7 @@ theorem natRepFires (hL : LawsCore M) (hN : NatBasis env) {ak : ArrayKeys} {lc :
       | _ => simp at hav
     · simp at hav
   · -- `ofLimbs` of an array of words
+    have hR := ofLimbsModel_of_stored M hacc hcv hN hE hLB hBr64 hU hAB hS φ
     rcases vs with _ | ⟨a, _ | ⟨_, _⟩⟩
     · simp at hav
     · cases has : p.asArray? a with
@@ -1966,11 +1976,11 @@ theorem natRepFires (hL : LawsCore M) (hN : NatBasis env) {ak : ArrayKeys} {lc :
           cases hRelVs with
           | cons hXa hnil =>
             cases hnil
-            obtain ⟨ciO, _, hfO, _, htO⟩ := hS.ofTy
-            rw [hk, hfO] at hfC
+            obtain ⟨_, _, hfO, _, htO⟩ := hS.ofTy
+            rw [hfO] at hfC
             cases hfC
             rw [htO] at hFit
-            obtain ⟨cvA, _, _, hfA, hlpA, _⟩ := hAB.array
+            obtain ⟨_, _, _, hfA, hlpA, _⟩ := hAB.array
             cases hFit with
             | cons hD hm _ =>
               have hD' : Denotes M.cval env φ ρ (.app (.const ak.array [.zero]) (u64K tk))
@@ -1979,10 +1989,10 @@ theorem natRepFires (hL : LawsCore M) (hN : NatBasis env) {ak : ArrayKeys} {lc :
               rw [Denotes_functional hD hD'] at hm
               obtain ⟨Xs, rfl, hRXs, _⟩ := array_canon hL hE hLB hAB hLC hPins hU1 hXa has hm
               obtain ⟨rfl, hlt⟩ := towers_of_asWords hL hN hWF φ hRXs hns
-              obtain ⟨ciAdd, hfAdd, hlAdd⟩ := hS.ops .add (by simp)
-              obtain ⟨ciMul, hfMul, hlMul⟩ := hS.ops .mul (by simp)
+              obtain ⟨_, hfAdd, hlAdd⟩ := hS.ops .add (by simp)
+              obtain ⟨_, hfMul, hlMul⟩ := hS.ops .mul (by simp)
               simp only [List.foldl_cons, List.foldl_nil]
-              rw [hk, ofLimbs_model hacc hN hfAdd hlAdd hfMul hlMul hW hR ns hlt]
+              rw [ofLimbs_model hacc hN hfAdd hlAdd hfMul hlMul hW hR ns hlt]
               exact relV_lit_intro hN φ _
     · simp at hav
 

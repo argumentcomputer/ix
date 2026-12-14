@@ -2035,8 +2035,6 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.strList_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.strList_mem
 
-/-- info: 'IxCC.Grounding.termCorrS_of_corrStrSB' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.termCorrS_of_corrStrSB
 
 /-! ### `BigNatBridge`: `ArraySpec` / `Array` η-extensionality, `litSet_inj`, and Layer-1 × Layer-3 `BigNat` adequacy -/
 
@@ -2266,8 +2264,20 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.natRepEntryOk_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.natRepEntryOk_of_check
 
+/-- info: 'IxCC.Grounding.toLimbsStored_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.toLimbsStored_of_check
+
+/-- info: 'IxCC.Grounding.ofLimbsStored_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.ofLimbsStored_of_check
+
 /-- info: 'IxCC.Grounding.natRepStored_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.natRepStored_of_check
+
+/-- info: 'IxCC.Grounding.toLimbsModel_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.toLimbsModel_of_stored
+
+/-- info: 'IxCC.Grounding.ofLimbsModel_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.ofLimbsModel_of_stored
 
 /-- info: 'IxCC.Grounding.natRepModel_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.natRepModel_of_stored
