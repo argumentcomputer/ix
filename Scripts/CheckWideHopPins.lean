@@ -42,13 +42,8 @@ When the digest does not match, the runner also prints the digests of the varian
 derivation (`candidateKey`: fixed tables padded or not, ROM circuits segmented or not, pinning
 flag set or cleared), for diagnosis only.
 
-It must run compiled. `lakefile.lean` has no target for it yet; the target is
-
-```
-lean_exe «wide-hop-pins» where
-  root := `Scripts.CheckWideHopPins
-  supportInterpreter := true
-```
+It must run compiled: `lake exe wide-hop-pins` (the `lean_exe «wide-hop-pins»` target of
+`lakefile.lean`).
 -/
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
