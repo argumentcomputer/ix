@@ -80,11 +80,13 @@ entry is the export of the root named by `entryName`, if any. -/
 def slowOf (names : List String) (exports : List Fir.FunId) : Rt.NatCells.NatSlow where
   entry op := (entryName op).bind fun n => ((exports.zip names).find? (·.2 == n)).map (·.1)
 
-/-- How each export of `lowered` passes its arguments: a root's wrapper
-(`Rt.NatCells.rootWrapper`) takes untagged words, every other export as `lowered.reps` says. -/
+/-- How each export of `lowered` passes its arguments: the functions `Cfg.Rc.NatCells.wrapRoots`
+appends, from the first root's wrapper on, take words passed unchanged (a root's wrapper
+(`Rt.NatCells.rootWrapper`) untagged words, a root's `placedExport` placed tagged words); every
+other export as `lowered.reps` says. -/
 def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
     Option (List Xv.Stacking.ArgRep) :=
-  if lowered.runtime.roots.any (·.1 == f) then
+  if lowered.runtime.roots.any (·.1 ≤ f) then
     lowered.runtime.program.funcs[f]?.map fun fn => fn.params.map fun _ => .word
   else lowered.reps f
 

@@ -1,6 +1,8 @@
 import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Machine.Proof.Glue
 import IxCC.X86.Exe.Plain.Proof.Decimal
+import IxCC.X86.Exe.Plain.Proof.SpecBig
+import IxCC.X86.Exe.Plain.Proof.Div
 
 /-! # Plain Standalone Executable Shell Theorem (`plain_shell_sound`)
 

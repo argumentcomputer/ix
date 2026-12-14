@@ -445,14 +445,27 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
         throw s!"the library entry f{g} of a Nat primitive has a raw parameter or result"
   (Rt.NatCells.functions RG consumed (List.range n)).mapError Rt.Error.render
 
+/-- The export symbol of a root's placed export: the root's symbol and `.placed`. `Rt.Lower.symbolOf`
+never puts a `.` in a symbol, so no root's or runtime export's symbol is one of these. -/
+def placedSymbol (symbol : String) : String := symbol ++ ".placed"
+
+/-- A root's export on words its caller placed (`X86.placeArgs`): each argument is the tagged
+natural itself (`2n + 1`, or a counted leaf cell the caller put in the region), passed to the root
+unchanged, and the root's result returned. -/
+def placedExport (root arity : Nat) (symbol : String) : Lir.Func :=
+  { name := placedSymbol symbol, params := List.range arity, results := 1
+    blocks := #[{ body := #[.call [arity] root ((List.range arity).map .v)], term := .ret [.v arity] }]
+    conv := .sysvExport (placedSymbol symbol) }
+
 /-- The program `p` with one `Rt.NatCells.rootWrapper` per root of `roots` appended, the `i`-th at
-`p.funcs.size + i`, and the first of them as `main`. A root's arity is that of its function in
-`consumed`. -/
+`p.funcs.size + i`, and the first of them as `main`; then one `placedExport` per root. A root's
+arity is that of its function in `consumed`. -/
 def wrapRoots (l : Layout) (consumed : Cfg.Program) (roots : List (Fir.FunId × String))
     (p : Lir.Program) : Lir.Program :=
+  let arity (f : Fir.FunId) : Nat := ((consumed.fun? f).map (·.params.length)).getD 0
   { funcs := p.funcs ++ (roots.map fun (f, s) =>
-      Rt.NatCells.rootWrapper (packedOpsFns l .w64).alloc f
-        (((consumed.fun? f).map (·.params.length)).getD 0) s).toArray
+      Rt.NatCells.rootWrapper (packedOpsFns l .w64).alloc f (arity f) s).toArray ++
+      (roots.map fun (f, s) => placedExport f (arity f) s).toArray
     main := p.funcs.size }
 
 /-- The exports `wrapRoots` appends to a program of `base` functions: the `i`-th root's symbol at
