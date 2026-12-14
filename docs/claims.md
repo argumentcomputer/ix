@@ -75,7 +75,7 @@ Every theorem listed below is checked by Lean 4 using **only** the standard thre
 | **Certified Kernel (`IxCK`)** | `Ix.Kernel.model_exists`, `Ix.Kernel.model_exists_cfg`, `Ix.Kernel.Admission.checkBytesWith_no_empty_type`, `Ix.HostAdmission.Checked.no_empty_type`, `Ix.HostAdmission.Checked.tierTyped_readTier` | `IxCK/Kernel/MainTheorem.lean`, `IxCK/Kernel/Admission/Theorems.lean`, `Ix/HostAdmission/Theorems.lean` | For each `Ix.Kernel.SetTheory V` the logical environment has a model in which every denoted stored type is nonempty. `Consistent` alone excludes the literal `False` type. The separate tier is typed against its decoded declarations. |
 | **Lean-to-Ixon Compiler** | `Ix.Cert.ReaderStreamsTrace.compileCorrect` (`Ix.Cert.CompileCorrect`) | `Ix/Cert/CompileCorrect.lean`, `Ix/Cert/CompileCorrectProof.lean` | Partial correctness of pure `Ix.Cert.compileReport`: quotient-Source acceptance and clean compile imply reference Ixon acceptance (`IxonAcceptsRef`), injective name renaming (`RenamesSource`), and value-model preservation (`CommutesStrong`). |
 | **IxVM-A (Independent-TCB Aiur-Authored, `--ixvm-a`)** | `IxVM.Refinement.Endpoint.circuitComposed` | `IxVM_A_Refinement/Endpoint/ComposedResidual.lean` | End-to-end refinement from an accepted IxVM-A circuit trace to `Ix.Kernel.model_exists` (for unconditional `Check` / `CheckEnv` claims paired with a `Binding` claim). |
-| **IxVM-C (Default Certified Compiled) & 4/4 Frontend E2E** | `Refine.EndToEnd.CompiledIxVMClosureManifest` (**466 roots**, `59,789` constants, SHA-256 `55bc3105...`, across `Refine.EndToEnd.CompiledIxVM128`, `Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMFixedAggrE2E`, `Refine.EndToEnd.StreamDriverFixedE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.CompiledIxVMOuterExtract`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`, `Refine.EndToEnd.FrontendMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`, `Refine.EndToEnd.CompiledIxVMRecursiveBounds`, `IxCCAiur.Frontend.CompiledEndToEnd`) | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean`, `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` | Conditional 124b/123b classical byte-ROM (bits of hashing work) and ideal-sponge standard-QRO (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b/62.5b 8-hop explicit-chain union, in quantum oracle queries) soundness across all 4/4 Frontend circuits, compiled `IxVM-C`, both production aggregators (including the 19-shape fixed traversal, `checkLinked`-driven E2E routes with zero `CertifiedBindings23Cert`/`hBound`, and quantitative 1-hop/8-hop single-outer QROM bounds), concrete `FibCert` Shape-17 DLC witness, and 1..8-hop (`MAX_AIUR_HOPS = 8`) constructive `LeanTiling2V1` / `CompressWrap` / `FixedHop` outer STARKs (`VSet.{u}` `no-False`). |
+| **IxVM-C (Default Certified Compiled) & 4/4 Frontend E2E** | `Refine.EndToEnd.CompiledIxVMClosureManifest` (**466 roots**; constant count and digest under "Closure manifests" below; across `Refine.EndToEnd.CompiledIxVM128`, `Refine.EndToEnd.CompiledIxVMAggrE2E`, `Refine.EndToEnd.CompiledIxVMFixedAggrE2E`, `Refine.EndToEnd.StreamDriverFixedE2E`, `Refine.EndToEnd.CompiledIxVMOuterE2E`, `Refine.EndToEnd.CompiledIxVMOuterExtract`, `Refine.EndToEnd.ConstructiveMultiHopAllShapesE2E`, `Refine.EndToEnd.FrontendMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMDlcOuterE2E`, `Refine.EndToEnd.CompiledIxVMDlcWitness`, `Refine.EndToEnd.CompressWrapMultiHopE2E`, `Refine.EndToEnd.ShippedCompressWrapMultiHopE2E`, `Refine.EndToEnd.CompiledIxVMOuterQrom`, `Refine.EndToEnd.CompiledIxVMFullQrom`, `Refine.EndToEnd.CompiledIxVMShippedOuterQrom`, `Refine.EndToEnd.CompiledIxVMRecursiveBounds`, `IxCCAiur.Frontend.CompiledEndToEnd`) | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean`, `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` | Conditional 124b/123b classical byte-ROM (bits of hashing work) and ideal-sponge standard-QRO (~61.5b full-cap / 64.0b concrete `ixvm-2p23` single-proof; ~60.0b/62.5b 8-hop explicit-chain union, in quantum oracle queries) soundness across all 4/4 Frontend circuits, compiled `IxVM-C`, both production aggregators (including the 19-shape fixed traversal, `checkLinked`-driven E2E routes with zero `CertifiedBindings23Cert`/`hBound`, and quantitative 1-hop/8-hop single-outer QROM bounds), concrete `FibCert` Shape-17 DLC witness, and 1..8-hop (`MAX_AIUR_HOPS = 8`) constructive `LeanTiling2V1` / `CompressWrap` / `FixedHop` outer STARKs (`VSet.{u}` `no-False`). |
 | **Guarded compiled IxVM-C** | `Refine.EndToEnd.CompiledIxVMGuarded.compiledIxVM_guarded_withCap_133` | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMGuarded.lean` | The linked fused driver and pinned per-chip certificate yield the compiled conclusion under the fixed-trace shape, weighted cap, degree and row checks. The byte-ROM round term has denominator $2^{133}$. Collision and simulation terms remain separate. |
 | **Multi-STARK Batch (Inner `v6`)** | `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight`, `Ix.Cert.Security.guardedField_soundness_133`, `Ix.Cert.Security.guardedMemo_soundness_133`, `Ix.Cert.Security.guardedTrimmed_soundness_133`, `Ix.Cert.Security.guardedArity_soundness_133`, `Ix.Cert.Security.guardedPerChannel_soundness_133` | `Ix/Cert/MultiStark/PinnedSoundness.lean`, `Ix/Cert/Security/GuardedField.lean`, `Ix/Cert/Security/GuardedCounts.lean`, `Ix/Cert/Security/GuardedArity.lean`, `Ix/Cert/Security/GuardedPerChannel.lean` | Full-cap field balance has $\varepsilon_{\text{rbr}} \le \tfrac{3}{4}\cdot 2^{-128}$ ($\theta = 569/1024, L=5$). Under the fixed-trace inner shape, degree, shard and row gates the round term tightens to $\tfrac{3}{4}\cdot 2^{-133}$ ($\theta = 553/1024, L=7$). Ix's message and row policy yields the integer memo check. Under the guarded sender weight cap the same witness balances integer counts after trimming trailing zeroes. With checked lookup and public widths it also preserves raw counts for messages whose trimmed length exceeds the short-width cutoff, and via `GuardedPerChannel` for any tag-determined channel subset or ungrouped `keyPrefixArityOk 2` key (on both shipped grouped keys, all static 2-prefix channels have unique width, while grouped dynamic lookups retain the mixed-width obstruction). See [the key-specific limits](security.md). |
 | **Outer STARK (`IXSTARK6` v3, 1..8 hops)** | `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_sound`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7`, `Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify`, `Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict`, `Ix.Cert.MultiStark.OuterCompiled.verifyEp1CompactPinned_sound_bits_124_ep1`, `Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedPinned_sound_bits_124_ep1` | `Ix/Cert/MultiStark/OuterCompact.lean`, `Ix/Cert/MultiStark/OuterSound.lean`, `Ix/Cert/MultiStark/OuterZkSound.lean`, `Ix/Cert/MultiStark/OuterCompiledPinned.lean`, `Ix/Cert/MultiStark/OuterCompiledPinnedSound.lean`, `Ix/Cert/ProgramBridge/OuterTiling2Sound.lean` | Strict native Lean verification and classical byte-ROM soundness (bits of hashing work) for transparent `--stark` (124b; defaults to `ULTRA_COMPACT_400KB_ZK` + 1-hop `compiled-trace-v1`; pass `--balanced` for `COMPACT_400KB_BALANCED` and `--multihop` for `lean-tiling2-v1`), hiding `--stark-zk` (123.7b/123b, including pinned-VK `fixed.isEmpty`), 1..8-hop `LeanTiling2V1` (`outerClaimOkTiling2Checked`), and standalone key-pinning compiled EP1 verifier ELFs `verifyEp1CompactPinned` (CLI default `"compact"`) and `verifyEp1BalancedPinned` (`"balanced"`), both verified end-to-end by Route D (`Scripts/VerifyEp1Elf.sh`). |
@@ -90,6 +90,41 @@ The [binder inventory](claim-binders.md) gives the inputs and status for
 each theorem in this table, each CLI theorem citation, and each theorem
 in the compiled IxVM manifest. The inventory includes conditions inside
 quantified results. CI compares the index with the built Lean declarations.
+
+### Closure manifests
+
+Ten manifests list, for a set of root theorems, every constant in their
+definitional closure. Each is a fixture under `Tests/Fixtures/` whose first
+lines give the roots, the Lean version and the constant count, and whose
+SHA-256 is the `pinnedDigest` of the Lean module in the third column. Building
+that module recomputes the manifest and fails if the digest differs. The
+fixture and the module are the authority for these numbers. The table records
+them at the commit that last edited this section, and other documents refer
+here instead of repeating them.
+
+| Fixture (`Tests/Fixtures/…`) | Roots | Constants | Pin (`pinnedDigest`) | SHA-256 prefix | Write variable |
+|---|---:|---:|---|---|---|
+| `release-05-closure-manifest.txt` | 121 | 11,407 | `Ix/Cert/Security/ClosureManifest.lean` | `bfb79f41` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
+| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 60,000 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `1ff8ae8a` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
+| `ixvm-c-closure-manifest.txt` | 55 | 43,226 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `317ea4d5` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
+| `pipeline-closure-manifest.txt` | 29 | 20,970 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `c9a29364` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
+| `statement-closure-manifest.txt` | 652 | 19,373 | `Ix/Cert/StatementClosureManifest.lean` | `0db79d9c` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
+| `security-128-closure-manifest.txt` | 90 | 12,089 | `Ix/Cert/Security128ClosureManifest.lean` | `13301a28` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
+| `aiur-compression-closure-manifest.txt` | 46 | 9,492 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `4a842e1b` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
+| `compile-correct-closure-manifest.txt` | 1 | 11,345 | `Ix/Cert/ClosureManifest.lean` | `375cb3d7` | `IX_CERT_CLOSURE_MANIFEST_WRITE` |
+| `circuit-composed-closure-manifest.txt` | 1 | 9,076 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `d469a047` | `IXVM_CLOSURE_MANIFEST_WRITE` |
+| `check-bytes-closure-manifest.txt` | 4 | 7,101 | `IxCK/Kernel/Admission/ClosureManifest.lean` | `59e9e804` | `IXC_CLOSURE_MANIFEST_WRITE` |
+
+To regenerate one, build its module with the write variable set to the
+fixture's path, for example
+`IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt lake build Ix.Cert.Security.ClosureManifest`
+(for the three modules under `IxCCAiur/`, `lake -d IxCCAiur build <module>`
+with an absolute fixture path; each module's docstring states its command),
+then copy the reported digest into `pinnedDigest` and commit both files.
+`Scripts/CheckCiFilters.lean` checks that the CI path filters cover every
+project module of all ten. A manifest fixes which constants a theorem depends
+on. It says nothing about whether the theorem's hypotheses hold for a shipped
+artifact.
 
 ### Applying these results to a proof
 
@@ -107,9 +142,11 @@ the additional extractor error.
 The default full-cap bound is about 61.5–61.7 bits per proof.
 `ix verify --qrom64` accepts only direct, nonrecursive batches meeting the
 key shape, 4,096-shard limit, weighted row budget and 2^23 active and
-preprocessed height caps. The compiled key has 275 circuits and passes
-the updated key-shape test. The tighter theorem still requires the other
-checks on each proof. The flag refuses aggregate and compact proofs.
+preprocessed height caps. The pinned compiled key has 560 circuits
+(`Tests/Fixtures/fri-security/ixvm-c-2p23.json`, whose `artifact_blake3` is the
+`ixvm-c` identity in `tools/formal-aiur.keys`), under the 910-circuit cap of
+that shape (`ixVmC2p23MaxCircuits`). The tighter theorem still requires the
+other checks on each proof. The flag refuses aggregate and compact proofs.
 
 The following preconditions matter even for proofs that pass policy.
 
