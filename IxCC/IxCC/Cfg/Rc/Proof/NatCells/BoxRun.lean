@@ -1,13 +1,16 @@
 import IxCC.Cfg.Rc.Proof.NatCells.BoxEval
+import IxCC.Cfg.Rc.Proof.NatCells.BoxLit
 import IxCC.Cfg.Rc.Proof.Array.RawLower
 import IxCC.Own.Plain.Proof.AlphaRename
 import IxCC.Own.Plain.Proof.FirOpt
 
-/-! # Explicit word boxing preserves every run (`Box.run_sim`)
+/-! # Explicit word boxing and big literals preserve every run (`Box.run_sim`)
 
-A round of `Box.run` either changes no body (the layout is the trivial one, so no coercion fires:
-`boxCode_noFire`), or its layout's certificate checks, and then the rewritten program simulates
-the original one (`eval_sim`, through `SimEnv`). Rounds compose with `AlphaRename.run_sim`. -/
+The word-boxing step of a round of `Box.run` either changes no body (the layout is the trivial
+one, so no coercion fires: `boxCode_noFire`), or its layout's certificate checks, and then the
+rewritten program simulates the original one (`eval_sim`, through `SimEnv`). Its big-literal step
+simulates its input under any layout (`lit_sim`, through `LitEnv`). Rounds compose with
+`AlphaRename.run_sim`. -/
 
 set_option autoImplicit false
 
@@ -251,9 +254,6 @@ def boxProg (Q : Fir.Program) (L : Raw.ArrLayout) : Fir.Program :=
   let W := wordDefs F L
   { Q with funs := (Own.Plain.AlphaRename.mapWithKeyAux (boxFun F (cellsLayout W L) W) 0 1
       Q.funs).map (·.1) }
-
-theorem round_fst (Q : Fir.Program) :
-    (round Q).1 = boxProg Q (ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)) := rfl
 
 theorem boxProg_fun? (Q : Fir.Program) (L : Raw.ArrLayout) (g : FunId) :
     (boxProg Q L).fun? g = (Q.fun? g).map fun fd =>
@@ -621,15 +621,70 @@ theorem boxProg_trivial (Q : Fir.Program) :
   dsimp only
   rw [map_fst_mapWithKeyAux _ (fun k fd => boxFun_noFire (trivial_noFire _ _ hW hR k _))]
 
+/-- The program the big-literal step of a round produces from `Q` under the layout `L` over `W`
+(`F`: the program the layout was computed on). -/
+def litProg (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs.WordDefs) (Q : Fir.Program) :
+    Fir.Program :=
+  { Q with funs := (Own.Plain.AlphaRename.mapWithKeyAux (litFun F L W) 0 1 Q.funs).map (·.1) }
+
+theorem litProg_fun? (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs.WordDefs)
+    (Q : Fir.Program) (g : FunId) :
+    (litProg F L W Q).fun? g = (Q.fun? g).map fun fd => (litFun F L W g fd).1 := by
+  unfold litProg Fir.Program.fun?
+  dsimp only
+  rw [nm_get?_map, mapWithKeyAux_get?, Option.map_map]
+  simp only [Nat.zero_add, Nat.mul_one]
+  rfl
+
+/-- The simulation context of the big-literal step: any layout. -/
+def litEnv (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs.WordDefs) (Q : Fir.Program) :
+    LitEnv Q (litProg F L W Q) where
+  hR ρ r := by cases r <;> rfl
+  known := rfl
+  ctx g := ⟨F, L, W, g,
+    match Q.fun? g with
+    | some fd => regShapes L g fd
+    | none => .leaf⟩
+  base g := match Q.fun? g with
+    | some fd => max fd.vars (Own.Plain.NatDemand.freshBase fd)
+    | none => 0
+  funs g fdS hS := by
+    have hfr := foldl_max_fst_ge fdS.params 0
+    refine ⟨(litFun F L W g fdS).1, by rw [litProg_fun?, hS]; rfl, rfl, ?_, ?_,
+      max fdS.vars (Own.Plain.NatDemand.freshBase fdS), ?_, ?_⟩
+    · intro p hpm
+      simp only [hS]
+      exact Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (Nat.le_trans (hfr.2 p hpm)
+        (Nat.le_max_left _ _))) (Nat.le_max_right _ _)
+    · simp only [hS]
+      exact Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (Nat.le_max_right _ _)) (Nat.le_max_right _ _)
+    · simp only [hS]
+      exact Nat.le_refl _
+    · simp only [hS]
+      rfl
+
+
+
 theorem round_sim (Q : Fir.Program) (i : Nat × List Nat) :
     Sim Eq id (Fir.firRun Q i) (Fir.firRun (round Q).1 i) := by
-  rw [round_fst]
-  unfold ArrayNative.verifiedArrLayoutCells
-  dsimp only
-  split
-  · exact sim_of_soe (boxProg_soe Q _ ‹_› i)
-  · rw [boxProg_trivial]
-    exact sim_of_soe fun _ => SoE.refl _
+  have s1 : Sim Eq id (Fir.firRun Q i) (Fir.firRun (boxProg Q
+      (ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q))) i) := by
+    unfold ArrayNative.verifiedArrLayoutCells
+    dsimp only
+    split
+    · exact sim_of_soe (boxProg_soe Q _ ‹_› i)
+    · rw [boxProg_trivial]
+      exact sim_of_soe fun _ => SoE.refl _
+  have s2 := sim_of_soe (litRun_soe (litEnv (Own.Plain.plainLowerFir Q)
+    (cellsLayout (wordDefs (Own.Plain.plainLowerFir Q)
+      (ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))
+      (ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))
+    (wordDefs (Own.Plain.plainLowerFir Q)
+      (ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))
+    (boxProg Q (ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))) rfl i)
+  refine (Sim.comp (Lang.mono (round Q).1 i) s1 s2).mono ?_
+  rintro _ _ ⟨_, h1, h2⟩
+  exact h1.trans h2
 
 end Round
 

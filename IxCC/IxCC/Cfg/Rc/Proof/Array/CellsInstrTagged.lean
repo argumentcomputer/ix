@@ -534,7 +534,8 @@ theorem coercedPrim_dec_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
 /-- `instrRaw` of a `Nat` primitive that is no comparison into a tagged `x`. -/
 theorem instrRaw_natTagged_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
     {op : Lam.Prim} {as : List Fir.Arg} (hop : Rt.NatCells.isNatPrim op = true)
-    (hcmp : compareOf op = none) (hxw : R.varWidth f x = none) :
+    (hcmp : compareOf op = none) (hxw : R.varWidth f x = none)
+    (hfold : Rt.NatCells.litFold op as = none) :
     Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as))) =
       Rt.NatCells.withCoercedArgs f R (List.replicate as.length none) as fun las =>
         Rt.NatCells.primCells f R.base R.slow Rt.NatCells.failHere x op las
@@ -542,7 +543,7 @@ theorem instrRaw_natTagged_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : 
   have h64 : R.rawNat64 f x op as = false := by
     simp [Rt.NatCells.CellTables.rawNat64, hxw]
   cases op <;> simp [Rt.NatCells.isNatPrim] at hop <;> simp [compareOf] at hcmp <;>
-    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, Bool.false_eq_true, ↓reduceIte]
+    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, hfold, Bool.false_eq_true, ↓reduceIte]
 
 /-- `instrRaw` of a comparison that `compareReadsRaw` does not read raw. -/
 theorem instrRaw_cmpTagged_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
@@ -555,7 +556,8 @@ theorem instrRaw_cmpTagged_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : 
   cases op <;> simp [compareOf] at hc <;>
     simp only [Rt.NatCells.instrRaw, compareOf, hraw, Bool.false_eq_true, ↓reduceIte]
 
-/-- **(E): a `Nat` primitive with a natural result into a tagged register.** -/
+/-- **(E): a `Nat` primitive with a natural result into a tagged register**, not folded
+(`Rt.NatCells.litFold`). -/
 theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -566,7 +568,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {blk : Cfg.Block} (hb : blk ∈ fd.blocks) {x : VReg} {op : Lam.Prim} {as : List Fir.Arg}
     (hi : Cfg.Instr.bind x (.fir (.prim op as)) ∈ blk.body)
     (hop : Rt.NatCells.isNatPrim op = true) (hcmp : compareOf op = none)
-    (hxw : R.varWidth f x = none) {st st' : St}
+    (hxw : R.varWidth f x = none) (hfold : Rt.NatCells.litFold op as = none) {st st' : St}
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
     (hx : x < bound) (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd)
@@ -606,7 +608,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by
   subst hfn
-  rw [instrRaw_natTagged_eq hop hcmp hxw] at hrun
+  rw [instrRaw_natTagged_eq hop hcmp hxw hfold] at hrun
   obtain ⟨las, s1, hco, hpc⟩ := withCoercedArgsCells_true hrun
   obtain ⟨vs, ns, res, hvs, hns, hsem, hep⟩ := evalRhs_natPrim_args hop heval
   obtain ⟨n, rfl⟩ := sem_nat_of_compareOf_none hop hcmp hsem

@@ -408,12 +408,12 @@ theorem libraryWordRefusal_sound {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
 /-! ## The cell clause -/
 
 /-- The clause `libraryCellRefusal` checks at `x := rhs` of the library function `f` (layout
-`L`, register shapes `S`): a `Nat` primitive lowered tagged has no operand that may be a limb
-cell. -/
+`L`, register shapes `S`): a `Nat` primitive lowered tagged and not folded at compile time
+(`Rt.NatCells.litFold`) has no operand that may be a limb cell. -/
 def CellOk (L : Raw.ArrLayout) (S : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId) :
     Fir.Var → Fir.Rhs → Prop
   | x, .prim op as => Rt.NatCells.natPrims.contains op = true → rawLowered L S f x op as = false →
-      ∀ a ∈ as, cellOperand S a = false
+      Rt.NatCells.litFold op as = none → ∀ a ∈ as, cellOperand S a = false
   | _, _ => True
 
 section
@@ -429,13 +429,14 @@ theorem cellRefusedCode_sound :
       split at h
       · cases h
       · next hc =>
-        refine .bind (fun hn hr a ha => ?_) (cellRefusedCode_sound k h)
+        refine .bind (fun hn hr hl a ha => ?_) (cellRefusedCode_sound k h)
         cases hco : cellOperand S a
         · rfl
         · exfalso
           apply hc
-          simp only [cellRefused, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_true]
-          exact ⟨⟨hn, hr⟩, a, ha, hco⟩
+          simp only [cellRefused, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_true,
+            Option.isNone_iff_eq_none]
+          exact ⟨⟨⟨hn, hr⟩, hl⟩, a, ha, hco⟩
     | _ => simp only [cellRefusedCode] at h; exact .bind trivial (cellRefusedCode_sound k h)
   | .jp j ps r b k, h => by
     simp only [cellRefusedCode] at h

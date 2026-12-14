@@ -485,7 +485,8 @@ theorem cells_rawLowered_compare {F : Fir.Program} {P : Program} {pairs : List (
 theorem rawLowered_nonCompare {L : Raw.ArrLayout} {S : NatMap Shape.Shape} {f x : Nat}
     {op : Lam.Prim} {as : List Fir.Arg} (hnc : ∀ c a b, compareOf op = some c → as ≠ [a, b]) :
     NatCells.rawLowered L S f x op as =
-      (((L.vars.getD f .leaf).get? x).isSome && Rt.LowerRaw.isNatRaw64 op as) := by
+      (((L.vars.getD f .leaf).get? x).isSome && Rt.LowerRaw.isNatRaw64 op as &&
+        !as.any (NatCells.wideArg L S f)) := by
   unfold NatCells.rawLowered
   rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨d, rest⟩⟩⟩ <;> cases hc : compareOf op <;>
     first
@@ -493,7 +494,8 @@ theorem rawLowered_nonCompare {L : Raw.ArrLayout} {S : NatMap Shape.Shape} {f x 
     | exact absurd rfl (hnc _ a b hc)
 
 /-- **A non-comparison `instrRaw` lowers tagged is not `rawLowered`**, given that no operand is
-wide (`hnarrow`: `rawLowered` does not test the operands' wideness, `rawNat64` does). -/
+wide for the lowering (`hnarrow`: `rawNat64` and `rawLowered` each test the operands' wideness
+at their own tables). -/
 theorem cells_rawLowered_nat {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {slow : Rt.NatCells.NatSlow} {f x : Nat} {S : NatMap Shape.Shape} {op : Lam.Prim}
     {as : List Fir.Arg}
@@ -506,7 +508,6 @@ theorem cells_rawLowered_nat {F : Fir.Program} {P : Program} {pairs : List (Nat 
       !as.any ((cellsTablesOf F P pairs slow).wideOperand f)) = false := hr
   rw [hnarrow, cellsTablesOf_varWidth, Bool.not_false, Bool.and_true] at hr'
   simp only [Raw.ArrLayout.varWidth] at hr'
-  rw [rawLowered_nonCompare hnc]
-  exact hr'
+  rw [rawLowered_nonCompare hnc, hr', Bool.false_and]
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

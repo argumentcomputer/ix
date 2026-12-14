@@ -8,7 +8,8 @@ import IxCC.Fir.Descent
 What `ArrayInline.lowerNative` uses under `natCells := true`: the layout `cellsLayout`, in which
 only registers and returns whose certificate bounds them below their width stay raw, the 64-bit
 ones only below `2^63` or when word-defined; the tables
-`cellTables` over it; the static refusals of the `Nat` library (`libraryRefusal`); and
+`cellTables` over it; the static refusals of the `Nat` library (`libraryRefusal`); the refusal of
+a big literal at a tagged position (`bigLitRefusal`); and
 `lowerFunctions`, which lowers every function once through `Rt.NatCells` (tag tests, slow
 edges). Nothing is proved about the lowering under `natCells := true` yet. -/
 
@@ -240,24 +241,39 @@ def cellOperand (shapes : Src.NatMap IxCC.Shape.Shape) : Fir.Arg → Bool
   | .lit (.nat n) => 2 ^ 63 ≤ n
   | _ => false
 
+/-- Whether an operand of `f` may denote a natural from `2^64` on, read off the layout `L` and the
+register shapes: a register that is not raw and not certified below `2^64`, or a literal from
+`2^64` on. It holds of every operand `Rt.NatCells.CellTables.wideOperand` flags (which also
+exempts the registers known to be immediates). -/
+def wideArg (L : Raw.ArrLayout) (shapes : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId) :
+    Fir.Arg → Bool
+  | .var y => !((L.vars.getD f .leaf).get? y).isSome && !below64 shapes y
+  | .lit (.nat n) => 2 ^ 64 ≤ n
+  | _ => false
+
 /-- Whether `Rt.NatCells.instrRaw` lowers `x := op as` of `f` (register shapes `shapes`) as a raw
 machine operation: a comparison whose operands `Rt.NatCells.compareReadsRaw` reads raw, or a
-`Nat.*` operation of `isNatRaw64` into a raw register. Its operands are then raw words (`toRaw`:
-a one-limb cell gives its limb), and no cell reaches it. -/
+`Nat.*` operation of `isNatRaw64` into a raw register with no operand that may be from `2^64` on
+(`wideArg`; the lowering sends such a primitive through its tagged path). Its operands are then
+raw words (`toRaw`: a one-limb cell gives its limb), and no cell reaches it. -/
 def rawLowered (L : Raw.ArrLayout) (shapes : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId)
     (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) : Bool :=
   match Rt.Lower.compareOf op, as with
   | some _, [a, b] =>
     Rt.NatCells.compareReadsRaw (fun y => ((L.vars.getD f .leaf).get? y).isSome) (below64 shapes)
       a b
-  | _, _ => ((L.vars.getD f .leaf).get? x).isSome && Rt.LowerRaw.isNatRaw64 op as
+  | _, _ =>
+    ((L.vars.getD f .leaf).get? x).isSome && Rt.LowerRaw.isNatRaw64 op as &&
+      !as.any (wideArg L shapes f)
 
 /-- Whether the `Nat` primitive `x := op as` of `f` may meet a limb cell: lowered tagged
-(`rawLowered` fails) with an operand that may be a cell (`cellOperand`). In a library function
-such a primitive's slow edge is a stop. -/
+(`rawLowered` fails), not folded at compile time (`Rt.NatCells.litFold`: all operands literals,
+lowered to the result's immediate or counted leaf cell with no slow edge), with an operand that
+may be a cell (`cellOperand`). In a library function such a primitive's slow edge is a stop. -/
 def cellRefused (L : Raw.ArrLayout) (shapes : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId)
     (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) : Bool :=
-  Rt.NatCells.natPrims.contains op && !rawLowered L shapes f x op as && as.any (cellOperand shapes)
+  Rt.NatCells.natPrims.contains op && !rawLowered L shapes f x op as &&
+    (Rt.NatCells.litFold op as).isNone && as.any (cellOperand shapes)
 
 mutual
 /-- The first binding of a body of `f` (register shapes `S`) that `libraryCellRefusal` refuses. -/
@@ -416,6 +432,83 @@ def wordBoxingRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.Arr
           boxingRefusedTerm R W f fd b.term).map fun why => s!"{funLabel F f}: {why}"
     | _, _ => none
 
+/-! ## Big literals
+
+A `Nat` literal from `2^63` on has no immediate word. At a position the lowering coerces tagged
+(`Rt.NatCells.toTagged`) it would be a static leaf cell (`Rt.NatCells.natLitCells`), a value the
+heap relation's field words do not describe. So no such position receives one: the producer
+(`NatCells.Box`) binds each to a fresh register by an all-literal primitive, which the lowering
+folds into a counted cell (`Rt.NatCells.litFold`), and this check refuses any that is left. The
+positions and their widths are the lowering's own (`Rt.NatCells.bigLitTagged` over the width
+list `instrRaw`, `termRaw` and `edgeRaw` coerce with). An operand the lowering reads raw (a
+comparison `rawCompare` reads raw, a primitive `rawNat64` lowers raw) and the operands of a
+folded primitive are not coerced tagged and are exempt. A fused comparison's operands are
+coerced as the comparison's own (`fusedEndRaw`), so its instruction covers them. -/
+
+/-- The operands of the primitive `x := op as` of `f` that `Rt.NatCells.instrRaw` coerces tagged
+under the cell tables `R`: a comparison's two operands unless it reads them raw (`rawCompare`);
+any other primitive's operands unless it is lowered raw (`rawNat64`) or folded (`litFold`). -/
+def primTagged (R : Rt.NatCells.CellTables) (f : Fir.FunId) (x : Fir.Var) (op : Lam.Prim)
+    (as : List Fir.Arg) : List Fir.Arg :=
+  match Rt.Lower.compareOf op, as with
+  | some _, [a, b] => if R.rawCompare f a b then [] else [a, b]
+  | _, _ => if R.rawNat64 f x op as || (Rt.NatCells.litFold op as).isSome then [] else as
+
+/-- The operands of instruction `i` of `f` that `Rt.NatCells.instrRaw` coerces, with the widths it
+coerces them to (`none`: tagged). Word primitives coerce raw and projections take no operand
+that is a literal, so they contribute none. -/
+def instrSites (R : Rt.NatCells.CellTables) (f : Fir.FunId) :
+    Cfg.Instr → List (Option Src.Width) × List Fir.Arg
+  | .bind x (.fir (.arg a)) => ([R.varWidth f x], [a])
+  | .bind _ (.fir (.prim (.word _ _) _)) => ([], [])
+  | .bind x (.fir (.prim op as)) =>
+    let ts := primTagged R f x op as
+    (List.replicate ts.length none, ts)
+  | .bind _ (.fir (.call g as)) => (R.paramWidths g 0, as)
+  | .bind _ (.alloc _ as _) => (List.replicate as.length none, as)
+  | _ => ([], [])
+
+/-- The operands the terminator `t` of a block of `f` coerces, with their widths, one list per
+coercion: each edge's arguments at its target's parameters (`termRaw`, `edgeRaw`), a returned
+value at the result, a tail call's arguments at the callee's parameters. -/
+def termSites (R : Rt.NatCells.CellTables) (f : Fir.FunId) (t : Cfg.Term) :
+    List (List (Option Src.Width) × List Fir.Arg) :=
+  t.edges.map (fun e => (R.paramWidths f e.target, e.args)) ++
+    match t with
+    | .ret a => [([R.retWidth f], [a])]
+    | .tcall g as => [(R.paramWidths g 0, as)]
+    | _ => []
+
+/-- The refusal of one instruction of `f` under the cell tables `R`: a literal from `2^63` on at
+a position `Rt.NatCells.instrRaw` coerces tagged (`instrSites`). -/
+def bigLitRefusedInstr (R : Rt.NatCells.CellTables) (f : Fir.FunId) (i : Cfg.Instr) :
+    Option String :=
+  if Rt.NatCells.bigLitTagged (instrSites R f i).1 (instrSites R f i).2 then
+    match i with
+    | .bind x _ => some s!"natRep.bigLit: x{x}: a Nat literal from 2^63 on at a tagged position"
+  else none
+
+/-- The refusal of the terminator `t` of a block of `f`: a literal from `2^63` on passed to a
+tagged block parameter, returned tagged, or passed by a tail call to a tagged parameter
+(`termSites`). -/
+def bigLitRefusedTerm (R : Rt.NatCells.CellTables) (f : Fir.FunId) (t : Cfg.Term) :
+    Option String :=
+  if (termSites R f t).any fun s => Rt.NatCells.bigLitTagged s.1 s.2 then
+    some "natRep.bigLit: a Nat literal from 2^63 on passed, returned or jumped with tagged"
+  else none
+
+/-- The first refusal of the big-literal check on the consumed program `P` (functions below `n`)
+under the cell tables `R` the lowering uses, labelled with its function (named after `F`). -/
+def bigLitRefusal (F : Fir.Program) (R : Rt.NatCells.CellTables) (P : Cfg.Program) (n : Nat) :
+    Option String :=
+  (List.range n).findSome? fun f =>
+    match P.fun? f with
+    | some fd =>
+      (fd.blocks.findSome? fun b =>
+        (b.body.findSome? (bigLitRefusedInstr R f)).orElse fun _ =>
+          bigLitRefusedTerm R f b.term).map fun why => s!"{funLabel F f}: {why}"
+    | none => none
+
 /-- The library reached from the slow entries of `slow`, as a list. -/
 def descentLib (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : List Fir.FunId :=
   (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).toList.map (·.1)
@@ -440,8 +533,9 @@ consumed program with a register defined twice in a function (`programDefsNodup`
 into a packed 64-bit array of a value that may be a cell (`WordDefs.packedStoreRefusal`), a `toList` of
 a packed 64-bit array not certified below `2^63` (`ArrayNative.packedToListRefusal`), a library
 whose recursion the descent check refuses (`libraryDescentRefusal`), and an
-entry with a raw parameter or result (its slow edges pass and take tagged words), and a
-word-defined register at a tagged position (`wordBoxingRefusal`). -/
+entry with a raw parameter or result (its slow edges pass and take tagged words), a
+word-defined register at a tagged position (`wordBoxingRefusal`), and a literal from `2^63` on at
+a tagged position (`bigLitRefusal`). -/
 def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
     (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
     Except String (List Lir.Func) := do
@@ -462,7 +556,8 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
     inc := some l.incWrapper
     unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
   let RG := cellTables l (cellsLayout W arrL) consumed slow (boundedRegs arrL F)
-  if let some why := wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n then
+  if let some why := (wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n).orElse
+      fun _ => bigLitRefusal F RG consumed n then
     throw why
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then

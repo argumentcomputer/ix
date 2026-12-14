@@ -1,4 +1,4 @@
-import IxCC.Cfg.Rc.Proof.Array.CellsInstrRawDst
+import IxCC.Cfg.Rc.Proof.Array.CellsFoldLit
 
 /-! # A `Nat` primitive of `Rt.NatCells.instrRaw` (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -10,7 +10,9 @@ chooses:
 * a primitive into a raw `x` on raw 64-bit words (`instrRaw_natRaw64_sim`), when no operand is
   wide (`CellTables.rawNat64`);
 * a primitive into a raw `x` through cells (`instrRaw_natRawDst_sim`) otherwise;
-* a primitive into a tagged `x` (`instrRaw_natTagged_sim`).
+* a primitive into a tagged `x` (`instrRaw_natTagged_sim`);
+* a primitive on literals, folded into either kind of `x` (`instrRaw_foldTagged_sim`,
+  `instrRaw_foldRaw_sim`).
 
 Each reaches the end of the instruction's code with a `SlowStep` from `H` to the model's heap,
 the register relation with `x` bound and every register below `st.fresh` other than `x` kept, the
@@ -58,6 +60,12 @@ theorem natArgs_length {ρ : Own.Env} {H : Own.Heap true} :
             simp only [Own.Plain.natArgsIn, hn, hns', Option.some.injEq] at hns
             subst hns
             simp [natArgs_length has hns']
+/-- A comparison is never lowered on raw 64-bit words (`CellTables.rawNat64`). -/
+theorem rawNat64_of_compareOf {R : Rt.NatCells.CellTables} {f : Fir.FunId} {x : VReg}
+    {op : Lam.Prim} {as : List Fir.Arg} {c : Lir.Cond} (hc : compareOf op = some c) :
+    R.rawNat64 f x op as = false := by
+  cases op <;> simp [compareOf] at hc <;>
+    simp [Rt.NatCells.CellTables.rawNat64, LowerRaw.isNatRaw64]
 
 /-- **`x := op as` for a `Nat` primitive in the cell layout.** From `CellsEnvRel` and the
 `SlowHeap` state of the heap `H`, the run of the instruction's code reaches its end with a
@@ -67,8 +75,11 @@ the cell word of its value in `x`; or it stops with `.heap`.
 
 The table facts: a comparison's result is tagged (`hcmpx`); a tagged register certified below
 `2^64` holds a natural below `2^64` (`hb64`); a raw `x` of width `w` receives a natural below
-`w.size` and `2^63` (`hfit`). The operand facts `hlit` and `htag64` bound literal and raw 64-bit operands of the tagged forms below
-`2^63`. -/
+`w.size` and `2^63` (`hfit`); the leaf allocator is the `.packed .w64` allocator of `ta`
+(`hfa`, `halloc`). The operand facts `hlit` and `htag64` bound literal and raw 64-bit operands
+below `2^63` only where the lowering reads the operands tagged: not on raw words
+(`CellTables.rawNat64`), not in a comparison read raw (`CellTables.rawCompare`), and, for `hlit`,
+not in a folded primitive (`Rt.NatCells.litFold`). -/
 theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -91,6 +102,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hnat : ∀ m, ok (Own.natBody m))
+    {ta : Ops.Fns} (hfa : FnsOk lp ta (.packed .w64)) (halloc : R.leafAlloc = some ta.alloc)
     {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -101,8 +113,12 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
     (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
-    (hlit : ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
-    (htag64 : ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
+    (hlit : Rt.NatCells.litFold op as = none → R.rawNat64 f x op as = false →
+      (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
+      ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
+    (htag64 : R.rawNat64 f x op as = false →
+      (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
+      ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
       ∀ k, u.natIn H = some k → k < 2 ^ 63)
     (hcmpx : (compareOf op).isSome = true → R.varWidth f x = none)
     (hb64 : ∀ y u k, .var y ∈ as → R.below64 f y = true → fr.env.get? y = some u →
@@ -140,23 +156,49 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
       exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
         fun _ => ⟨w, hxr, hcw⟩⟩
     | false =>
+      have h64 : R.rawNat64 f x op [a, b] = false := rawNat64_of_compareOf hc
+      have hcg : ∀ a' b', [a, b] = [a', b'] → (compareOf op).isSome = true →
+          R.rawCompare f a' b' = false := fun a' b' h _ => by
+        simp only [List.cons.injEq, and_true] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact hraw
+      have hfold : Rt.NatCells.litFold op [a, b] = none := by
+        cases h : Rt.NatCells.litFold op [a, b] with
+        | none => rfl
+        | some m =>
+          obtain ⟨ns', -, hs'⟩ := litFold_sem h
+          obtain ⟨bb, hbb⟩ := sem_bool_of_compareOf_some hc hs'
+          cases hbb
       rcases instrRaw_cmpTagged_sim hF hH hfun hdefs hb hi hc hraw hxw hrun hC hl ho hsup hx hgcd
-          hT hte hcover hinc hu hwrap hp huq hfn rel himmT hlive heval hdup hlocs hlit htag64 inv
-          rest with
+          hT hte hcover hinc hu hwrap hp huq hfn rel himmT hlive heval hdup hlocs
+          (hlit hfold h64 hcg) (htag64 h64 hcg) inv rest with
         ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
       · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
           fun _ => ⟨w, hxr, hcw⟩⟩
       · exact .inr hheap
   | none =>
+    have hcg : ∀ a b, as = [a, b] → (compareOf op).isSome = true →
+        R.rawCompare f a b = false := fun _ _ _ h => by simp [hc] at h
     cases hxw : R.varWidth f x with
     | none =>
-      rcases instrRaw_natTagged_sim hF hH hfun hdefs hb hi hop hc hxw hrun hC hl ho hsup hx hgcd
-          hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs hlit htag64 inv
-          rest with
-        ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
-      · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
-          fun _ => ⟨w, hxr, hcw⟩⟩
-      · exact .inr hheap
+      have h64 : R.rawNat64 f x op as = false := by
+        simp [Rt.NatCells.CellTables.rawNat64, hxw]
+      cases hfold : Rt.NatCells.litFold op as with
+      | some m =>
+        rcases instrRaw_foldTagged_sim hF hH hfun hdefs hb hi hc hxw hfold hrun hC ho hsup hx hfa
+            halloc hnat hfn rel heval hlocs inv rest with
+          ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
+        · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+            fun _ => ⟨w, hxr, hcw⟩⟩
+        · exact .inr hheap
+      | none =>
+        rcases instrRaw_natTagged_sim hF hH hfun hdefs hb hi hop hc hxw hfold hrun hC hl ho hsup
+            hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs
+            (hlit hfold h64 hcg) (htag64 h64 hcg) inv rest with
+          ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
+        · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+            fun _ => ⟨w, hxr, hcw⟩⟩
+        · exact .inr hheap
     | some w =>
       cases h64 : R.rawNat64 f x op as with
       | true =>
@@ -166,12 +208,19 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
         exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
           fun h => by simp at h⟩
       | false =>
-        rcases instrRaw_natRawDst_sim hF hH hfun hdefs hb hi hop hc hxw h64 hrun hC hl ho hsup hx
-            hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs hlit
-            htag64 (hfit w hxw) inv rest with
-          ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
-        · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+        cases hfold : Rt.NatCells.litFold op as with
+        | some m =>
+          obtain ⟨ρl', c, hstar, hss, hrel, hkeep⟩ := instrRaw_foldRaw_sim hF hH hfun hdefs hb hi
+            hc hxw h64 hfold hrun hC ho hsup hx hfn rel heval (hfit w hxw) inv rest
+          exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
             fun h => by simp at h⟩
-        · exact .inr hheap
+        | none =>
+          rcases instrRaw_natRawDst_sim hF hH hfun hdefs hb hi hop hc hxw h64 hfold hrun hC hl ho
+              hsup hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup
+              hlocs (hlit hfold h64 hcg) (htag64 h64 hcg) (hfit w hxw) inv rest with
+            ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
+          · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+              fun h => by simp at h⟩
+          · exact .inr hheap
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

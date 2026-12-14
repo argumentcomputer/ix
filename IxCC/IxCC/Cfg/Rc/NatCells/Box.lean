@@ -3,7 +3,7 @@ import IxCC.Own.Plain.AlphaRename
 import IxCC.Own.Plain.NatDemand
 import IxCC.Own.Plain.Check
 
-/-! # Explicit word boxing under cells (`IxCC.Cfg.Rc.NatCells.Box`)
+/-! # Explicit word boxing and big literals under cells (`IxCC.Cfg.Rc.NatCells.Box`)
 
 An untrusted producer step of the cells route, run on the optimized `Fir` program before the
 ownership analysis. Under `NatCells.cellsLayout` a word-defined register (`WordDefs`) holds a raw
@@ -12,13 +12,21 @@ from `2^63` on only as a cell, which the model holds as a counted `.loc` unless 
 program literal. So every tagged use of a word-defined register gets an explicit coercion
 `y := UInt64.toNat x`: the model places its result with `placeNat`, and the lowering builds the
 matching counted cell. Every store into a `.packed .w64` array of a value that is neither a word
-source nor certified below `2^63` gets the inverse `y := UInt64.ofNat v`, a word result that the
-array stores raw.
+source nor certified below `2^64` gets the inverse `y := UInt64.ofNat v`, a word result that the
+array stores raw. Both coercions are the identity on every value the shape certificate admits
+there (a natural below `2^64`).
 
-Both coercions are the identity on every value the shape certificate admits there (a natural below
-`2^64`). The word-defined registers are found here by a transcription of `WordDefs.wordDefs` on
-`Fir`; `NatCells.wordBoxingRefusal` (on the consumed program) and `WordDefs.checkPackedStores`
-(on the lowered `Fir`) check the outcome, and nothing here is trusted. -/
+A natural literal from `2^63` on (`bigLit`) at a position the cells lowering may coerce tagged
+gets `y := n + 0` (`litRhs`, by `litCode`): the model places that sum with `placeNat` as a counted
+natural, the ownership analysis treats it as any owned primitive result, and the lowering folds
+the all-literal sum into a counted leaf cell (`Rt.NatCells.litFold`). So no register and no heap
+field holds a big literal. `n + 0` is `n` on every value, so this rewrite needs no certificate;
+where a position cannot be told raw, it is rewritten.
+
+The word-defined registers are found here by a transcription of `WordDefs.wordDefs` on `Fir`; the
+gates on the consumed program (`NatCells.wordBoxingRefusal`, the big-literal gate) and
+`WordDefs.checkPackedStores` (on the lowered `Fir`) check the outcome, and nothing here is
+trusted. -/
 
 set_option autoImplicit false
 
@@ -255,17 +263,136 @@ def boxFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd 
   let (body, n) := boxCode c [] fd.body base
   if n == base then (fd, false) else ({ fd with body, vars := n }, true)
 
-/-- One round: the layout of `P` as `ArrayInline.lowerNative` computes it, its word-defined
-registers, and every function with its coercions; and whether anything changed. The function
-table is mapped in place, so each function id keeps exactly its own entry whatever the shape of
-the table's trie. -/
+/-! ## Big literals -/
+
+/-- `y := n + 0`: the natural `n`, placed by the model as a counted natural and folded by the
+lowering into the counted leaf cell of `n`. -/
+def litRhs (n : Nat) : Rhs := .prim .natAdd [.lit (.nat n), .lit (.nat 0)]
+
+/-- Whether `a` is a natural literal with no immediate word (from `2^63` on). -/
+def bigLit : Arg → Bool
+  | .lit (.nat n) => (Rt.natWord n).isNone
+  | _ => false
+
+/-- The binding that replaces an operand: `litRhs` of a natural literal, a copy of any other
+operand. -/
+def litOf : Arg → Rhs
+  | .lit (.nat n) => litRhs n
+  | a => .arg a
+
+/-- `as` with each big literal at a tagged position (`ts`, by position; an operand past its end is
+left as it is) bound first by `litOf`. -/
+def litArgs : List Bool → List Arg → Nat → List (Var × Rhs) × List Arg × Nat
+  | _, [], n => ([], [], n)
+  | ts, a :: as, n =>
+    let (b, a', n) := coerceIf (ts.headD false && bigLit a) litOf a n
+    let (bs, as', n) := litArgs ts.tail as n
+    (b ++ bs, a' :: as', n)
+
+/-- Which arguments of the array operation `x := op as` of `c.f` may reach the lowering tagged:
+every one (array, index, size or boxed element), except the element of a store into an array
+whose elements are not boxed, which is raw. -/
+def arrTagged (c : Ctx) (x : Var) (op : Src.ArrOp) (as : List Arg) : List Bool :=
+  match op, as with
+  | .set, [a, _, _] => [true, true, (c.L.argArrKind c.f a).isBoxed]
+  | .push, [a, _] => [true, (c.L.argArrKind c.f a).isBoxed]
+  | .replicate, [_, _] => [true, (c.L.arrKind c.f x).isBoxed]
+  | _, _ => as.map fun _ => true
+
+/-- The bindings replacing `x := rhs` of `c.f`: every big literal the lowering may coerce tagged
+bound first. The operands of a primitive the lowering reads raw (`rawLowered`) or folds
+(`Rt.NatCells.litFold`) and of a word operation are raw or folded, and stay. -/
+def litBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat :=
+  let all (as : List Arg) : List Bool := as.map fun _ => true
+  match rhs with
+  | .ctor ci as =>
+    let (bs, as', n) := litArgs (all as) as n
+    (bs ++ [(x, .ctor ci as')], n)
+  | .prim (.arr op) as =>
+    let (bs, as', n) := litArgs (arrTagged c x op as) as n
+    (bs ++ [(x, .prim (.arr op) as')], n)
+  | .prim (.word ..) _ => ([(x, rhs)], n)
+  | .prim op as =>
+    if (Rt.NatCells.litFold op as).isSome || rawLowered c.L c.shapes c.f x op as then
+      ([(x, rhs)], n)
+    else
+      let (bs, as', n) := litArgs (all as) as n
+      (bs ++ [(x, .prim op as')], n)
+  | .arg a =>
+    let (bs, a', n) := coerceIf (c.tagged x && bigLit a) litOf a n
+    (bs ++ [(x, .arg a')], n)
+  | .call g as =>
+    let (bs, as', n) := litArgs (c.paramsTagged g) as n
+    (bs ++ [(x, .call g as')], n)
+  | .proj .. => ([(x, rhs)], n)
+
+mutual
+/-- A body of `c.f` with every big literal at a tagged position bound first (`jps`: the join
+points in scope with their parameters; `n`: the next fresh variable). -/
+def litCode (c : Ctx) (jps : List (JoinId × List Var)) : Code → Nat → Code × Nat
+  | .bind x rhs k, n =>
+    let (bs, n) := litBind c x rhs n
+    let (k', n) := litCode c jps k n
+    (wrap bs k', n)
+  | .jp j ps r b k, n =>
+    let (b', n) := litCode c ((j, ps) :: jps) b n
+    let (k', n) := litCode c ((j, ps) :: jps) k n
+    (.jp j ps r b' k', n)
+  | .jmp j as, n =>
+    let ts := ((jps.lookup j).getD []).map c.tagged
+    let (bs, as', n) := litArgs ts as n
+    (wrap bs (.jmp j as'), n)
+  | .case x alts d, n =>
+    let (alts', n) := litAlts c jps alts n
+    let (d', n) := litOpt c jps d n
+    (.case x alts' d', n)
+  | .ret a, n =>
+    let (bs, a', n) := coerceIf ((c.L.retWidth c.f).isNone && bigLit a) litOf a n
+    (wrap bs (.ret a'), n)
+  | .tcall g as, n =>
+    let (bs, as', n) := litArgs (c.paramsTagged g) as n
+    (wrap bs (.tcall g as'), n)
+  | .trap, n => (.trap, n)
+def litAlts (c : Ctx) (jps : List (JoinId × List Var)) : List Alt → Nat → List Alt × Nat
+  | [], n => ([], n)
+  | .mk key b :: rest, n =>
+    let (b', n) := litCode c jps b n
+    let (rest', n) := litAlts c jps rest n
+    (.mk key b' :: rest', n)
+def litOpt (c : Ctx) (jps : List (JoinId × List Var)) : Option Code → Nat → Option Code × Nat
+  | none, n => (none, n)
+  | some b, n =>
+    let (b', n) := litCode c jps b n
+    (some b', n)
+end
+
+/-- Function `f` with its big literals bound (`litCode`), and whether any was (otherwise the body
+is `fd`'s). Fresh variables start above every variable of `fd` (`NatDemand.freshBase`) and
+`fd.vars`, which becomes the next fresh variable. -/
+def litFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd : Fir.Fun) :
+    Fir.Fun × Bool :=
+  let c : Ctx := { F, L, W, f, shapes := regShapes L f fd }
+  let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
+  let (body, n) := litCode c [] fd.body base
+  ({ fd with body, vars := n }, n != base)
+
+/-! ## Rounds -/
+
+/-- One round: the layout of `P` as `ArrayInline.lowerNative` computes it and its word-defined
+registers; every function with its coercions (`boxFun`), then with its big literals bound
+(`litFun`, under the same layout); and whether anything changed. The function tables are mapped
+in place, so each function id keeps exactly its own entry whatever the shape of the table's
+trie. -/
 def round (P : Fir.Program) : Fir.Program × Bool :=
   let F := Own.Plain.plainLowerFir P
   let L := ArrayNative.verifiedArrLayoutCells F
   let W := wordDefs F L
   let L' := cellsLayout W L
   let fs := Own.Plain.AlphaRename.mapWithKeyAux (boxFun F L' W) 0 1 P.funs
-  ({ P with funs := fs.map (·.1) }, fs.toList.any fun (_, (_, changed)) => changed)
+  let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' W) 0 1 (fs.map (·.1))
+  ({ P with funs := gs.map (·.1) },
+    fs.toList.any (fun (_, (_, changed)) => changed) ||
+      gs.toList.any fun (_, (_, changed)) => changed)
 
 /-- **The pass**: rounds until one changes nothing (each round only adds coercions; a round can
 change the layout, and so the word-defined registers, of the next), binders renumbered after

@@ -32,6 +32,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsGuardedDec
 import IxCC.Cfg.Rc.Proof.Array.CellsFastLeaf
 import IxCC.Cfg.Rc.Proof.Array.CellsLibrary
 import IxCC.Cfg.Rc.Proof.NatCells.LibraryGate
+import IxCC.Cfg.Rc.Proof.NatCells.BigLitGate
+import IxCC.Cfg.Rc.Proof.Array.CellsNoBigLit
 import IxCC.Cfg.Rc.Proof.NatCells.PackedToList
 import IxCC.Cfg.Rc.Proof.Array.CellsFastLeafDec
 import IxCC.Cfg.Rc.Proof.Array.CellsRawDst
@@ -1380,3 +1382,30 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64_guarded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64_guarded
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.storedNotBigLit_of_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.storedNotBigLit_of_frame
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_foldTagged_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_foldTagged_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_foldRaw_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_foldRaw_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.countedLit_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.countedLit_spec
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.lit_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.lit_sim
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.litRun_soe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.litRun_soe
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.bigLitRefusal_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.bigLitRefusal_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_bigLit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_bigLit
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.InstrLitOk.hlit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.InstrLitOk.hlit

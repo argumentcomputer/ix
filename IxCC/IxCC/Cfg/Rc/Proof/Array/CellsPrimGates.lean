@@ -70,6 +70,7 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hnat : ∀ m, ok (Own.natBody m))
+    {ta : Ops.Fns} (hfa : FnsOk lp ta (.packed .w64)) (halloc : R.leafAlloc = some ta.alloc)
     {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -80,8 +81,12 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
     (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
-    (hlit : ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
-    (htag64 : ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
+    (hlit : Rt.NatCells.litFold op as = none → R.rawNat64 f x op as = false →
+      (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
+      ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
+    (htag64 : R.rawNat64 f x op as = false →
+      (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
+      ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
       ∀ k, u.natIn H = some k → k < 2 ^ 63)
     (hcmpx : (compareOf op).isSome = true → R.varWidth f x = none)
     (hb64 : ∀ y u k, .var y ∈ as → R.below64 f y = true → fr.env.get? y = some u →
@@ -110,7 +115,8 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       rcases NatCells.WordLits.wordRhs_prim (hfun.bind blk hb x _ hi hm) with
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
   refine instrRaw_prim_sim hF hH hfun hdefs hb hi hop hrun hC hl ho hsup hx hgcd hT hte hcover
-    hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs hlit htag64 hcmpx hb64
+    hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hlocs hlit htag64 hcmpx
+    hb64
     (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) inv rest
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

@@ -15,7 +15,9 @@ and the coercions `toRaw`, `toTagged`, `deliverRaw` outside their cell branches)
 differences are the tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the
 slow edges, and leaf cells (`CellTables.leafAlloc`): counted for a natural the source owns from
 `2^63` on (`checked64Cells`: `UInt64.toNat`, the predecessor of a raw successor), static for a
-program literal from `2^63` on (`natLitCells`). A word-defined register never reaches a tagged
+program literal from `2^63` on (`natLitCells`). A `Nat` primitive on literals (`litFold`) is not
+run: its natural is placed as such, from `2^63` on in a counted leaf cell (`foldCells`), with no
+slow edge. A word-defined register never reaches a tagged
 position (`NatCells.wordBoxingRefusal`). A comparison whose operands are all below `2^64` reads them raw (`compareReadsRaw`), with
 no slow edge. Every root is lowered internal and exported through its `rootWrapper`, which takes
 untagged words and gives a natural from `2^63` on a counted leaf cell. Nothing is proved about
@@ -492,6 +494,29 @@ def litFold (op : Lam.Prim) (as : List Fir.Arg) : Option Nat :=
         | some (.nat m) => some m
         | _ => none
 
+/-- The statements placing `n` in a fresh counted leaf cell `c` of one reference
+(`leafCountedStmts` of its canonical limbs). A natural of `2^64` limbs or more has a limb count no
+allocation request carries: it gets the request `2^64 - 1`, above every capacity, which the
+allocator refuses with the heap stop. -/
+def countedLitStmts (alloc : FunId) (c : VReg) (n : Nat) : List Lir.Stmt :=
+  if (limbImms n n).length < 2 ^ 64 then leafCountedStmts alloc c (limbImms n n)
+  else [.call [c] alloc [.imm (UInt64.ofNat (2 ^ 64 - 1))]]
+
+/-- The tagged natural `m` the lowering computes, in `x`: the immediate `2m + 1` below `2^63`;
+from `2^63` on a fresh counted leaf cell owned by `x` (`countedLitStmts`), or with no allocator
+`natOverflow`. -/
+def foldCells (alloc? : Option FunId) (x : VReg) (m : Nat) : M Bool :=
+  match natWord m, alloc? with
+  | some w, _ => do assign x (.arg (.imm w)); pure true
+  | none, some alloc => do (countedLitStmts alloc x m).forM emit; pure true
+  | none, none => do close (.fail .natOverflow); pure false
+
+/-- The raw natural `m` the lowering computes, in `x` of width `w`: the immediate when `m` is
+below `2^w`, else `natOverflow`. -/
+def foldRaw (w : Src.Width) (x : VReg) (m : Nat) : M Bool :=
+  if m < w.size then do assign x (.arg (.imm (UInt64.ofNat m))); pure true
+  else do close (.fail .natOverflow); pure false
+
 /-- The decision of the comparison `c` (`.eq`, `.ule` or `.ult`) of a word below `2^64` with a
 natural from `2^64` on, the latter on the left (`left`) or on the right: they are never equal, and
 `≤` and `<` hold exactly when the larger operand is on the right. -/
@@ -596,13 +621,17 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
         withCoercedArgs f R (List.replicate as.length (some .w64)) as
           (natRaw64 f x (R.checkedVar f x) op)
       else
-        withCoercedArgs f R (List.replicate as.length none) as fun las => do
-          match R.varWidth f x with
-          | some w => do
+        match R.varWidth f x, litFold op as with
+        | some w, some m => foldRaw w x m
+        | none, some m => foldCells R.leafAlloc x m
+        | some w, none =>
+          withCoercedArgs f R (List.replicate as.length none) as fun las => do
             let t ← freshReg
             primCells f R.base R.slow failHere t op las (as.map (R.known f))
             assign x (.arg (← untagW w t failHere))
-          | none => primCells f R.base R.slow failHere x op las (as.map (R.known f))
+        | none, none =>
+          withCoercedArgs f R (List.replicate as.length none) as fun las =>
+            primCells f R.base R.slow failHere x op las (as.map (R.known f))
   | .bind x (.fir (.call g as)) =>
     withCoercedArgs f R (R.paramWidths g 0) as fun las => do
       match R.varWidth f x, R.retWidth g with

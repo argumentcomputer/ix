@@ -42,7 +42,7 @@ theorem mono_rawDstTail (w : Src.Width) (x t : VReg) : Mono (rawDstTail w x t) :
 
 /-- Binding a raw `x` keeps `CellsEnvRel`, given `x`'s raw word and the other registers below
 the bound. -/
-private theorem CellsEnvRel.insertRawDst {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
+theorem CellsEnvRel.insertRawDst {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {fd : Cfg.Fun} {addresses addresses' : AddressMap} {S S' : StaticSet} {bound : Nat}
     {fr : Cfg.Frame} {ρl ρl' : Lir.Env} (h : CellsEnvRel R W fd addresses S bound fr ρl)
     {x : Nat} {v : Own.RVal} {w : Src.Width} (hx : x < bound) (hxw : R.varWidth fr.fn x = some w)
@@ -80,19 +80,19 @@ words. -/
 theorem instrRaw_natRawDst_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
     {op : Lam.Prim} {as : List Fir.Arg} {w : Src.Width} (hop : Rt.NatCells.isNatPrim op = true)
     (hcmp : compareOf op = none) (hxw : R.varWidth f x = some w)
-    (h64 : R.rawNat64 f x op as = false) :
+    (h64 : R.rawNat64 f x op as = false) (hfold : Rt.NatCells.litFold op as = none) :
     Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as))) =
       Rt.NatCells.withCoercedArgs f R (List.replicate as.length none) as (fun las => do
         let t ← freshReg
         Rt.NatCells.primCells f R.base R.slow Rt.NatCells.failHere t op las (as.map (R.known f))
         assign x (.arg (← Rt.NatCells.untagW w t Rt.NatCells.failHere))) := by
   cases op <;> simp [Rt.NatCells.isNatPrim] at hop <;> simp [compareOf] at hcmp <;>
-    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, Bool.false_eq_true, ↓reduceIte]
+    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, hfold, Bool.false_eq_true, ↓reduceIte]
 
-/-- **A `Nat` primitive into a raw register through cells.** With the model's natural below the
-width's bound and below `2^63` (`hfit`), the run reaches its end with a `SlowStep` from `H` to the
-model's heap, the register relation with `x` bound, and every register below `st.fresh` other
-than `x` kept; or it stops with `.heap`. -/
+/-- **A `Nat` primitive into a raw register through cells**, not folded (`litFold`). With the
+model's natural below the width's bound and below `2^63` (`hfit`), the run reaches its end with a
+`SlowStep` from `H` to the model's heap, the register relation with `x` bound, and every register
+below `st.fresh` other than `x` kept; or it stops with `.heap`. -/
 theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -104,6 +104,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hi : Cfg.Instr.bind x (.fir (.prim op as)) ∈ blk.body)
     (hop : Rt.NatCells.isNatPrim op = true) (hcmp : compareOf op = none)
     {w : Src.Width} (hxw : R.varWidth f x = some w) (h64 : R.rawNat64 f x op as = false)
+    (hfold : Rt.NatCells.litFold op as = none)
     {st st' : St}
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
@@ -144,7 +145,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by
   subst hfn
-  rw [instrRaw_natRawDst_eq hop hcmp hxw h64] at hrun
+  rw [instrRaw_natRawDst_eq hop hcmp hxw h64 hfold] at hrun
   obtain ⟨las, s1, hco, hk⟩ := withCoercedArgsCells_true hrun
   obtain ⟨s2, hpc, htail⟩ := rawDst_split hk
   obtain ⟨vs, ns, res, hvs, hns, hsem, hep⟩ := evalRhs_natPrim_args hop heval

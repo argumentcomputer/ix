@@ -1068,6 +1068,20 @@ theorem bm_instrCompare (f : Fir.FunId) (R : Rt.NatCells.CellTables) (x : VReg) 
       · exact Mono.pure' _
   · exact bm_withCoercedArgs _ _ _ _ fun las => (MF.primCells' _ _ _ MF.failHere' _ _ _ _).mono
 
+theorem bm_foldCells (alloc? : Option Nat) (x : VReg) (m : Nat) :
+    BM (Rt.NatCells.foldCells alloc? x m) := by
+  unfold Rt.NatCells.foldCells
+  split
+  · exact bm_bind (by unfold assign; exact Mono.emit' _) fun _ => bm_pure_true
+  · exact bm_bind (Mono.forM' (fun s => Mono.emit' s) _) fun _ => bm_pure_true
+  · exact bm_close_false
+
+theorem bm_foldRaw (w : Src.Width) (x : VReg) (m : Nat) : BM (Rt.NatCells.foldRaw w x m) := by
+  unfold Rt.NatCells.foldRaw
+  split
+  · exact bm_bind (by unfold assign; exact Mono.emit' _) fun _ => bm_pure_true
+  · exact bm_close_false
+
 theorem bm_instrPrim (f : Fir.FunId) (R : Rt.NatCells.CellTables) (x : VReg) (op : Lam.Prim)
     (as : List Fir.Arg) (hw : ∀ w o, op = .word w o → False)
     (hc : ∀ c a b, compareOf op = some c → as = [a, b] → False) :
@@ -1075,12 +1089,13 @@ theorem bm_instrPrim (f : Fir.FunId) (R : Rt.NatCells.CellTables) (x : VReg) (op
   rw [Rt.NatCells.instrRaw.eq_4 f R x op as hw hc]
   split
   · exact bm_withCoercedArgs _ _ _ _ fun las => mono_natRaw64Cells _ _ _ _ _
-  · refine bm_withCoercedArgs _ _ _ _ fun las => ?_
-    split
-    · exact Mono.bind' Mono.freshReg' fun t =>
+  · split
+    · exact bm_foldRaw _ _ _
+    · exact bm_foldCells _ _ _
+    · exact bm_withCoercedArgs _ _ _ _ fun las => Mono.bind' Mono.freshReg' fun t =>
         Mono.bind' (MF.primCells' _ _ _ MF.failHere' _ _ _ _).mono fun _ =>
           Mono.bind' (mono_untagWCells _ _) fun _ => by unfold assign; exact Mono.emit' _
-    · exact (MF.primCells' _ _ _ MF.failHere' _ _ _ _).mono
+    · exact bm_withCoercedArgs _ _ _ _ fun las => (MF.primCells' _ _ _ MF.failHere' _ _ _ _).mono
 
 theorem bm_instrProj (f : Fir.FunId) (R : Rt.NatCells.CellTables) (x y : VReg) (c : Key.CtorKey)
     (i : Nat) : BM (Rt.NatCells.instrRaw f R (.bind x (.proj y c i))) := by
