@@ -153,6 +153,15 @@ private theorem mono_natRaw64 (f : Fir.FunId) (x : Nat) (checked : Bool) (op : L
     · cases b <;> exact Mono.throw' _
   | _ => exact Mono.throw' _
 
+private theorem mono_natRaw64At (f : Fir.FunId) (x : Nat) (checked : Bool) (cap : Option Word)
+    (op : Lam.Prim) (las : List Lir.Arg) : Mono (LowerRaw.natRaw64At f x checked cap op las) := by
+  unfold LowerRaw.natRaw64At
+  split
+  · split
+    · exact Mono.bind' (Mono.check' _ _) fun _ => by unfold assign; exact Mono.emit' _
+    · exact mono_natRaw64 f x _ _ _
+  · exact mono_natRaw64 f x _ _ _
+
 /-- **An instruction under `LowerRaw` that continues its block keeps it open and grows the chunk.** -/
 theorem mono_instrRaw {f : Fir.FunId} {R : LowerRaw.RawTables} {i : Cfg.Instr} {st st' : St}
     (h : (LowerRaw.instrRaw f R i).run st = .ok (true, st')) (hl : Labels st) (ho : Open st) :
@@ -194,7 +203,7 @@ theorem mono_instrRaw {f : Fir.FunId} {R : LowerRaw.RawTables} {i : Cfg.Instr} {
           · exact Mono.pure' _
         · exact withCoercedArgs_mono (fun las => primitive_mono f R.base x _ las) h hl ho
       · split at h
-        · exact withCoercedArgs_mono (fun las => mono_natRaw64 f x _ _ las) h hl ho
+        · exact withCoercedArgs_mono (fun las => mono_natRaw64At f x _ _ _ las) h hl ho
         · refine withCoercedArgs_mono (fun las => ?_) h hl ho
           split
           · exact Mono.bind' Mono.freshReg' fun t =>
@@ -2865,8 +2874,269 @@ private theorem natRaw64_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {s
     simp [LowerRaw.natRaw64, throw, throwThe, MonadExceptOf.throw, StateT.lift,
       StateT.run, Except.bind, bind] at hrun
 
+/-- `natMul` by an immediate factor `k ≥ 2` compared with an operand bound `B` no larger than
+`(2^64 − 1) / k` (`LowerRaw.natRaw64At`'s capped form): with `y.toNat ≤ B` it binds `x` to
+`y * k` in 0 clock steps, the product being below `2^64`; otherwise the target reaches a
+`fail natOverflow` step. -/
+private theorem mulCap_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
+    {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {y : Lir.Arg} {k B : Word}
+    (hrun : (do
+        Lower.check .natOverflow fun ok bad =>
+          PTerm.br .ugt y (.imm B) bad ok
+        assign x (LowerRaw.mulImmRhs y k)).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (ho : Open st)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame} {wy : Word}
+    (hy : y.eval ρl = some wy) (hk : 2 ≤ k.toNat) (hB : B.toNat ≤ (2 ^ 64 - 1) / k.toNat) :
+    (wy.toNat * k.toNat < 2 ^ 64 ∧ ∃ ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      ρl'[x]? = some (wy * k) ∧ ∀ z, z ≠ x → ρl'[z]? = ρl[z]?) ∨
+    (∃ c s',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c s' ∧
+      Lir.step lp s' = .fail .natOverflow) := by
+  have hst : st' = CheckSt st .natOverflow [] [.assign x (LowerRaw.mulImmRhs y k)]
+      (.br .ugt y (.imm B) (loc st.next) (loc (st.next + 1))) st.fresh := by
+    have h0 : (do
+        Lower.check .natOverflow fun ok bad =>
+          PTerm.br .ugt y (.imm B) bad ok
+        assign x (LowerRaw.mulImmRhs y k)).run st =
+        .ok ((), CheckSt st .natOverflow [] [.assign x (LowerRaw.mulImmRhs y k)]
+          (.br .ugt y (.imm B) (loc st.next) (loc (st.next + 1)))
+          st.fresh) := rfl
+    rw [h0] at hrun
+    simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
+    exact hrun.symm
+  subst hst
+  obtain ⟨⟨lb, hlb, hbody, hterm⟩, hbad, ⟨cbk, post, hcb, hcp, hcbody⟩⟩ :=
+    check_code hH hC hl ho
+  simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
+    Except.ok.injEq] at hterm
+  have hpos : st.acc.length = lb.body.size := by
+    rw [← Array.length_toList, hbody]; simp
+  have hcur : st.cur < st.next := hl.cur
+  have hk0 : 0 < k.toNat := by omega
+  cases hz : Lir.Cond.holds .ugt .w64 wy B with
+  | false =>
+    have hle : wy.toNat ≤ (2 ^ 64 - 1) / k.toNat := by
+      have : ¬ wy > B := by
+        intro hgt; simp [Lir.Cond.holds, hgt] at hz
+      rw [gt_iff_lt, UInt64.lt_iff_toNat_lt] at this
+      omega
+    have hfit : wy.toNat * k.toNat < 2 ^ 64 := by
+      have := (Nat.le_div_iff_mul_le hk0).mp hle
+      omega
+    have hx2 : Lir.execList ρl mem ctx [Lir.Stmt.assign x (LowerRaw.mulImmRhs y k)] =
+        some (ρl.insert x (wy * k), mem) := by
+      simp [Lir.execList, Lir.Stmt.exec, mulImmRhs_eval (k := k) (mem := mem) (ctx := ctx) hy]
+    have h2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
+      (e := ⟨off + (st.next + 1), []⟩) (vals := []) (va := wy) (vb := B)
+      hF hlb hpos hterm.symm hy rfl (by simp [hz]) rfl hcb (by simp [hcp, Lir.bindParams])
+    have hfwd : decide (off + (st.next + 1) ≤ off + st.cur) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    rw [hfwd] at h2
+    have hstar2 : Sem.Star (Lir.semStep lp)
+        (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + (st.next + 1)) 0 ρl rest) :=
+      Lir.star_of_step h2
+    have h3 := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest) (pre := []) (post := post)
+      hF hcb (by simpa using hcbody) (by simp [Lir.Stmt.isCall]) hx2
+    have hstar3 : Sem.Star (Lir.semStep lp)
+        (Lir.atState mem ctx fn (off + (st.next + 1)) 0 ρl rest) 0
+        (Lir.atState mem ctx fn (off + (st.next + 1))
+          [Lir.Stmt.assign x (LowerRaw.mulImmRhs y k)].reverse.length (ρl.insert x (wy * k))
+          rest) := by
+      simpa using h3
+    exact .inl ⟨hfit, ρl.insert x (wy * k), hstar2.trans hstar3, Lir.env_insert_self ..,
+      fun z hzx => Lir.env_insert_ne _ _ (Ne.symm hzx)⟩
+  | true =>
+    have h2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
+      (e := ⟨off + st.next, []⟩) (vals := []) (va := wy) (vb := B)
+      hF hlb hpos hterm.symm hy rfl (by simp [hz]) rfl hbad rfl
+    have h3 := Lir.fail_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (pos := 0)
+      (ρ := ρl) hF hbad rfl rfl
+    exact .inr ⟨_, _, Lir.star_of_step h2, h3⟩
+
+private theorem capBound_le (c k : Word) :
+    (LowerRaw.capBound c k).toNat ≤ (2 ^ 64 - 1) / k.toNat := by
+  have hm : (LowerRaw.mulImmBound k).toNat = (2 ^ 64 - 1) / k.toNat := by
+    simp only [LowerRaw.mulImmBound, UInt64.toNat_div]
+    rfl
+  unfold LowerRaw.capBound
+  split
+  · rename_i h
+    rw [UInt64.lt_iff_toNat_lt] at h
+    omega
+  · omega
+
+/-- Core simulation of `LowerRaw.natRaw64At`: as `natRaw64_core`, the result bound into `x` or a
+`fail natOverflow` step; a capped product stops whenever its operand exceeds the cap. -/
+private theorem natRaw64At_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn : Nat}
+    {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : Nat} {checked : Bool} {cap : Option Word} {op : Lam.Prim}
+    {las : List Lir.Arg}
+    (hrun : (LowerRaw.natRaw64At f x checked cap op las).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (ho : Open st) (hsup : sup ≤ st.fresh)
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame}
+    {ns : List Nat} {ws : List Word} {nRes : Nat}
+    (hws : Lir.evalArgs ρl las = some ws)
+    (hreads : ∀ la ∈ las, ArgReads st.fresh la)
+    (hnat : ListRel (fun n w => n < 2 ^ 64 ∧ w = UInt64.ofNat n) ns ws)
+    (hsem : op.sem ns = some (.nat nRes))
+    (hltRes : checked = false → nRes < 2 ^ 64) :
+    (∃ ρl' r,
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      r.toNat = nRes ∧
+      ρl'[x]? = some r ∧
+      ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+    (∃ c s',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c s' ∧
+      Lir.step lp s' = .fail .natOverflow) := by
+  have plain : (LowerRaw.natRaw64 f x checked op las).run st = .ok ((), st') →
+      (∃ ρl' r,
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+          (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+        r.toNat = nRes ∧
+        ρl'[x]? = some r ∧
+        ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]?) ∨
+      (∃ c s',
+        Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c s' ∧
+        Lir.step lp s' = .fail .natOverflow) := fun h =>
+    (natRaw64_core (sup := sup) hF hH h hC hl ho hsup hws hreads hnat hsem hltRes).imp id
+      fun ⟨_, hf⟩ => hf
+  unfold LowerRaw.natRaw64At at hrun
+  split at hrun
+  · rename_i c la lb
+    split at hrun
+    · rename_i y k hm
+      obtain ⟨hk2, hcase⟩ := mulImm?_spec hm
+      have toNat_ofNat : ∀ {n : Nat}, n < 2 ^ 64 → (UInt64.ofNat n).toNat = n := fun hn => by
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hn]
+      simp only [Lir.evalArgs_cons, Lir.evalArgs_nil, Option.bind_eq_bind] at hws
+      cases hla : la.eval ρl with
+      | none => simp [hla] at hws
+      | some wa =>
+        cases hlb : lb.eval ρl with
+        | none => simp [hla, hlb] at hws
+        | some wb =>
+          simp only [hla, hlb, Option.bind_some, Lir.option_pure, Option.some.injEq] at hws
+          subst hws
+          cases hnat with
+          | cons h1 hrest =>
+            cases hrest with
+            | cons h2 hnil =>
+              cases hnil
+              rename_i p q
+              obtain ⟨hp, rfl⟩ := h1
+              obtain ⟨hq, rfl⟩ := h2
+              simp only [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Option.some.injEq,
+                Src.PrimResult.nat.injEq] at hsem
+              subst hsem
+              have hyk : ∃ wy, y.eval ρl = some wy ∧ wy.toNat * k.toNat = p * q := by
+                rcases hcase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+                · simp only [Lir.Arg.eval_imm, Option.some.injEq] at hlb
+                  refine ⟨UInt64.ofNat p, hla, ?_⟩
+                  rw [toNat_ofNat hp, hlb, toNat_ofNat hq]
+                · simp only [Lir.Arg.eval_imm, Option.some.injEq] at hla
+                  refine ⟨UInt64.ofNat q, hlb, ?_⟩
+                  rw [toNat_ofNat hq, hla, toNat_ofNat hp, Nat.mul_comm]
+              obtain ⟨wy, hy, hyprod⟩ := hyk
+              rcases mulCap_star (rest := rest) hF hH hrun hC hl ho hy hk2
+                  (capBound_le c k) with
+                ⟨hfit, ρl', hstar, hρx, hkeep⟩ | hfail
+              · refine .inl ⟨ρl', _, hstar, ?_, hρx, fun z _ hz => hkeep z hz⟩
+                rw [UInt64.toNat_mul, Nat.mod_eq_of_lt hfit, hyprod]
+              · exact .inr hfail
+    · exact plain hrun
+  · exact plain hrun
+
+/-- `sumCap k c` is the largest operand whose product by `k` plus `c` stays below `2^64`: past
+it, the sum reaches `2^64`. -/
+theorem sumCap_stop {k c n : Nat} (hk : 0 < k) (hc : c < 2 ^ 64)
+    (hn : (LowerRaw.sumCap k c).toNat < n) : 2 ^ 64 ≤ n * k + c := by
+  have hq : (2 ^ 64 - 1 - c) / k < 2 ^ 64 :=
+    Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (by omega)
+  have htn : (LowerRaw.sumCap k c).toNat = (2 ^ 64 - 1 - c) / k := by
+    simp only [LowerRaw.sumCap, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt hq
+  rw [htn] at hn
+  have hlt := Nat.lt_mul_div_succ (2 ^ 64 - 1 - c) hk
+  have hle : k * ((2 ^ 64 - 1 - c) / k + 1) ≤ n * k := by
+    rw [Nat.mul_comm n k]
+    exact Nat.mul_le_mul_left k hn
+  omega
+
+/-- A cap `mulCaps` gives the product `x` comes from two adjacent instructions of one block of
+`f`: `x := k * v` with a literal `k ≥ 2` and, right after it, `z := x + c` with a literal `c`; an
+operand above the cap whose product fits makes that sum reach `2^64`. -/
+theorem mulCaps_spec {P : Cfg.Program} {f x : Nat} {B : Word}
+    (h : LowerRaw.mulCaps P f x = some B) :
+    ∃ fd b pre post as z bs k c,
+      P.fun? f = some fd ∧ b ∈ fd.blocks ∧
+      b.body = pre ++ .bind x (.fir (.prim .natMul as)) ::
+        .bind z (.fir (.prim .natAdd bs)) :: post ∧
+      LowerRaw.mulLitFactor? as = some k ∧ LowerRaw.addLitTo? x bs = some c ∧
+      ∀ n, B.toNat < n → 2 ^ 64 ≤ n * k + c := by
+  unfold LowerRaw.mulCaps at h
+  cases hfd : P.fun? f with
+  | none => simp [hfd] at h
+  | some fd =>
+    simp only [hfd] at h
+    obtain ⟨b, hb, hbody⟩ := List.exists_of_findSome?_eq_some h
+    have body : ∀ (is : List Cfg.Instr), LowerRaw.bodyMulCap x is = some B →
+        ∃ pre post as z bs k c,
+          is = pre ++ .bind x (.fir (.prim .natMul as)) ::
+            .bind z (.fir (.prim .natAdd bs)) :: post ∧
+          LowerRaw.mulLitFactor? as = some k ∧ LowerRaw.addLitTo? x bs = some c ∧
+          B = LowerRaw.sumCap k c ∧ 2 ≤ k ∧ c < 2 ^ 64 := by
+      intro is
+      induction is with
+      | nil => intro h; simp [LowerRaw.bodyMulCap] at h
+      | cons i tl ih =>
+        intro h
+        cases tl with
+        | nil => simp [LowerRaw.bodyMulCap] at h
+        | cons j rest =>
+          simp only [LowerRaw.bodyMulCap] at h
+          cases hp : LowerRaw.pairMulCap x i j with
+          | none =>
+            simp only [hp, Option.orElse_none] at h
+            obtain ⟨pre, post, as, z, bs, k, c, heq, hk, hc, hB, hk2, hc64⟩ := ih h
+            exact ⟨i :: pre, post, as, z, bs, k, c, by simp [heq], hk, hc, hB, hk2, hc64⟩
+          | some B' =>
+            simp only [hp, Option.orElse_some, Option.some.injEq] at h
+            subst h
+            unfold LowerRaw.pairMulCap at hp
+            split at hp
+            · rename_i y as z bs
+              by_cases hyx : y = x
+              · subst hyx
+                simp only [beq_self_eq_true, ↓reduceIte] at hp
+                cases hk : LowerRaw.mulLitFactor? as with
+                | none => simp [hk] at hp
+                | some k =>
+                  cases hc : LowerRaw.addLitTo? y bs with
+                  | none => simp [hk, hc] at hp
+                  | some c =>
+                    simp only [hk, hc, Option.some.injEq] at hp
+                    have hk2 : 2 ≤ k := by
+                      unfold LowerRaw.mulLitFactor? at hk
+                      split at hk <;> (try split at hk) <;> simp_all
+                    have hc64 : c < 2 ^ 64 := by
+                      unfold LowerRaw.addLitTo? at hc
+                      split at hc <;> (try split at hc) <;> simp_all
+                    exact ⟨[], rest, as, z, bs, k, c, rfl, hk, hc, hp.symm, hk2, hc64⟩
+              · simp [hyx] at hp
+            · simp at hp
+    obtain ⟨pre, post, as, z, bs, k, c, heq, hk, hc, rfl, hk2, hc64⟩ := body _ hbody
+    exact ⟨fd, b, pre, post, as, z, bs, k, c, rfl, hb, heq, hk, hc,
+      fun n hn => sumCap_stop (by omega) hc64 hn⟩
+
 /-- Full simulation of `LowerRaw.withCoercedArgs f R (List.replicate as.length (some .w64)) as
-(natRaw64 f x checked op)` when `R.varWidth f x = some sw` and `LowerRaw.isNatRaw64 op as = true`,
+(natRaw64At f x checked (R.mulCap f x) op)` when `R.varWidth f x = some sw` and `LowerRaw.isNatRaw64 op as = true`,
 with `checked = R.checkedVar f x` (an unchecked result is bounded by `hunchecked`): the result is
 bound into `x`, or the target fails. -/
 private theorem natRaw64_sim {R : LowerRaw.RawTables} {f : Fir.FunId}
@@ -2876,7 +3146,7 @@ private theorem natRaw64_sim {R : LowerRaw.RawTables} {f : Fir.FunId}
     {st st' : St} {x : Nat} {sw : Src.Width} {op : Lam.Prim} {as : List Fir.Arg}
     (hwx : R.varWidth f x = some sw)
     (hrun : (LowerRaw.withCoercedArgs f R (List.replicate as.length (some .w64)) as
-      (LowerRaw.natRaw64 f x (R.checkedVar f x) op)).run st = .ok (true, st'))
+      (LowerRaw.natRaw64At f x (R.checkedVar f x) (R.mulCap f x) op)).run st = .ok (true, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) (hsup : sup ≤ st.fresh) (hx : x < sup)
     {addresses : AddressMap} {Fp : Nat → Prop} {ρ : Own.Env} {ρl : Lir.Env}
     {mem : X86.Memory} {rest : List Lir.Frame} {vs : List Own.RVal} {v : Own.RVal}
@@ -2898,7 +3168,7 @@ private theorem natRaw64_sim {R : LowerRaw.RawTables} {f : Fir.FunId}
     Nat.lt_of_lt_of_le (hunchecked hc nRes rfl) (width_size_le_u64 sw)
   rcases withCoercedArgs_run hrun with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
   · obtain ⟨hgCo, hl₁, ho₁⟩ := mono_coerceArgs f R (List.replicate as.length (some .w64)) as hco hl ho
-    have hC₁ : Ext C st₁ := (mono_natRaw64 f x _ op las hk hl₁ ho₁).1.ext hC
+    have hC₁ : Ext C st₁ := (mono_natRaw64At f x _ _ op las hk hl₁ ho₁).1.ext hC
     have hnatPrim : ∃ ns, Own.natArgs vs = some ns ∧ op.sem ns = some (.nat nRes) := by
       have hprim := hres
       unfold Own.primResult at hprim
@@ -3026,9 +3296,9 @@ private theorem natRaw64_sim {R : LowerRaw.RawTables} {f : Fir.FunId}
                 · exact hrestRd la' hmem
     obtain ⟨ρl₁, ws, hstarCo, hkeepCo, hwsEval, hreads, hrel⟩ :=
       hcoAll hco hC₁ hl ho hsup words raws hlive hvs hnat
-    rcases natRaw64_core (sup := sup) hF hH hk hC hl₁ ho₁ (Nat.le_trans hsup hgCo.fresh)
+    rcases natRaw64At_core (sup := sup) hF hH hk hC hl₁ ho₁ (Nat.le_trans hsup hgCo.fresh)
         hwsEval hreads hrel hsem hltUnchecked with
-      ⟨ρl₂, r, hstarOp, htoNat, hρx, hkeepOp⟩ | ⟨_, c, s', hstarF, hstepF⟩
+      ⟨ρl₂, r, hstarOp, htoNat, hρx, hkeepOp⟩ | ⟨c, s', hstarF, hstepF⟩
     · have hrawRes : RawValW sw (.lit (.nat nRes)) r :=
         RawValW.of_toNat htoNat (WantFit.lt_size_of_toNat hltSw htoNat)
       have hkeepAll : ∀ y < sup, y ≠ x → ∀ w0, ρl[y]? = some w0 → ρl₂[y]? = some w0 := by
@@ -3157,7 +3427,7 @@ theorem CursorRaw.step_prim_nonWord {R : LowerRaw.RawTables} (hT : BoolsOk R.bas
           obtain ⟨sw, hwx⟩ := Option.isSome_iff_exists.mp hxSome
           have hstepRaw : LowerRaw.instrRaw source.fn R (.bind x (.fir (.prim op as))) =
               LowerRaw.withCoercedArgs source.fn R (List.replicate as.length (some .w64)) as
-                (LowerRaw.natRaw64 source.fn x (R.checkedVar source.fn x) op) := by
+                (LowerRaw.natRaw64At source.fn x (R.checkedVar source.fn x) (R.mulCap source.fn x) op) := by
             cases op <;> rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;>
               simp [LowerRaw.isNatRaw64] at his
             all_goals simp [LowerRaw.instrRaw, compareOf, LowerRaw.isNatRaw64, hwx]

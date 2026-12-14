@@ -2867,6 +2867,10 @@ structure RawTables where
   /-- The raw registers whose natural is not bounded by their width's layout: `natAdd` and
   `natMul` into them are overflow-checked (`natRaw64`'s `checked`). -/
   checkedVar : FunId → VReg → Bool := fun _ _ => false
+  /-- An upper bound on the operand of a checked product by an immediate into `x`, below the one
+  the product alone needs (`mulImmBound`): the product is compared with it instead
+  (`natRaw64At`). -/
+  mulCap : FunId → VReg → Option Word := fun _ _ => none
 
 def lirWidth : Src.Width → Lir.Width
   | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
@@ -3174,6 +3178,63 @@ def natRaw64 (f : FunId) (x : VReg) (checked : Bool) : Lam.Prim → List Lir.Arg
     assign x (.select .uge .w64 b (.imm 64) (.imm 0) s)
   | op, _ => throw (.prim f op)
 
+/-- The operand bound of a checked product by `k` under the cap `c`: the smaller of `c` and
+`mulImmBound k`. -/
+def capBound (c k : Word) : Word := if c < mulImmBound k then c else mulImmBound k
+
+/-- `natRaw64`, except that a checked product by an immediate factor `k` into `x` compares its
+other operand with `capBound c k` when `cap = some c`. -/
+def natRaw64At (f : FunId) (x : VReg) (checked : Bool) (cap : Option Word) (op : Lam.Prim)
+    (las : List Lir.Arg) : M Unit :=
+  match cap, op, las with
+  | some c, .natMul, [a, b] =>
+    match checked, mulImm? a b with
+    | true, some (y, k) => do
+      check .natOverflow fun ok bad => .br .ugt y (.imm (capBound c k)) bad ok
+      assign x (mulImmRhs y k)
+    | _, _ => natRaw64 f x checked .natMul [a, b]
+  | _, _, _ => natRaw64 f x checked op las
+
+/-- The immediate factor `k` (`2 ≤ k < 2^64`) of a product of a variable and a literal. -/
+def mulLitFactor? : List Fir.Arg → Option Nat
+  | [.var _, .lit (.nat k)] | [.lit (.nat k), .var _] =>
+    if 2 ≤ k && k < 2 ^ 64 then some k else none
+  | _ => none
+
+/-- The literal `c < 2^64` added to `x` in a sum of `x` and a literal. -/
+def addLitTo? (x : VReg) : List Fir.Arg → Option Nat
+  | [.var y, .lit (.nat c)] | [.lit (.nat c), .var y] =>
+    if y == x && c < 2 ^ 64 then some c else none
+  | _ => none
+
+/-- `(2^64 − 1 − c) / k`: the largest operand whose product by `k` plus `c` stays below `2^64`. -/
+def sumCap (k c : Nat) : Word := UInt64.ofNat ((2 ^ 64 - 1 - c) / k)
+
+/-- The cap of the product `x` when `i` binds `x` to a product by a literal `k` and `j`, the
+instruction right after it, adds a literal `c` to `x`: `sumCap k c`. -/
+def pairMulCap (x : VReg) : Cfg.Instr → Cfg.Instr → Option Word
+  | .bind y (.fir (.prim .natMul as)), .bind _ (.fir (.prim .natAdd bs)) =>
+    if y == x then
+      match mulLitFactor? as, addLitTo? x bs with
+      | some k, some c => some (sumCap k c)
+      | _, _ => none
+    else none
+  | _, _ => none
+
+/-- The cap of `x` from the first adjacent pair of `is` that `pairMulCap` accepts. -/
+def bodyMulCap (x : VReg) : List Cfg.Instr → Option Word
+  | i :: j :: rest => (pairMulCap x i j).orElse fun _ => bodyMulCap x (j :: rest)
+  | _ => none
+
+/-- `RawTables.mulCap` for function `f` of `P`: a product by a literal whose very next
+instruction adds a literal to it is checked against `sumCap`. When the operand is above that
+bound but the product alone fits, the sum overflows at the next instruction, which nothing
+separates from the product (`sumCap_stop`). -/
+def mulCaps (P : Cfg.Program) (f : FunId) (x : VReg) : Option Word :=
+  match P.fun? f with
+  | none => none
+  | some fd => fd.blocks.findSome? fun b => bodyMulCap x b.body
+
 /-- One instruction under `LowerRaw`. -/
 def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
   | .bind x (.fir (.arg a)) =>
@@ -3201,7 +3262,7 @@ def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
     | _, _ =>
       if (R.varWidth f x).isSome && isNatRaw64 op as then
         withCoercedArgs f R (List.replicate as.length (some .w64)) as
-          (natRaw64 f x (R.checkedVar f x) op)
+          (natRaw64At f x (R.checkedVar f x) (R.mulCap f x) op)
       else
         withCoercedArgs f R (List.replicate as.length none) as fun las => do
           if (R.varWidth f x).isSome then do
