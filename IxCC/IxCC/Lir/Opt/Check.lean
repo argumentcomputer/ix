@@ -2889,6 +2889,26 @@ private def inferEdgeTarget (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (dom
             !(match fTgt.term with | .br .ule .w64 _ (.imm _) _ _ => true | _ => false)
         | _ => false
       let needBack := loopHdrsF.contains e1.target
+      -- The target block is the source header's own image when it makes the same test on the
+      -- same values (the source parameters bound to the edge's arguments): it is not a guard in
+      -- front of the header, so the entry edge pairs the two directly.
+      let isHeaderImage : Bool :=
+        match F.blocks[e1.target]?, G.blocks[e2.target]?, evalTgtArgs tgtEnv e2.args with
+        | some fb, some gb, some tArgs =>
+            fb.body.isEmpty && gb.body.isEmpty && tArgs.length == gb.params.length &&
+            match fb.term, gb.term with
+            | .br c1 w1 a1 b1 _ _, .br c2 w2 a2 b2 _ _ =>
+                let sEnv := bindNatMap srcEnv fb.params
+                  (e1.args.map fun a => (argToSym (srcLookup srcEnv) a).norm)
+                let tEnv := bindNatMap tgtEnv gb.params tArgs
+                c1 == c2 && w1 == w2 &&
+                match evalTgtArg tEnv a2, evalTgtArg tEnv b2 with
+                | some ea, some eb =>
+                    (argToSym (srcLookup sEnv) a1).norm == ea.norm &&
+                    (argToSym (srcLookup sEnv) b1).norm == eb.norm
+                | _, _ => false
+            | _, _ => false
+        | _, _, _ => false
       let tryHop : Bool :=
         if loopHdrsG.contains e2.target then false
         else if !needBack then
@@ -2916,6 +2936,7 @@ private def inferEdgeTarget (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (dom
                     (isBackTrampoline G t.target || isBackTrampoline G f.target)
                 | _ => false
           | _, _ => false
+        else if isHeaderImage then false
         else match G.blocks[e2.target]? with
         | some b =>
             !b.body.any (fun | .store .. | .call .. => true | _ => false) &&

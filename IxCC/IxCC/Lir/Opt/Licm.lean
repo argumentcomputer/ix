@@ -492,8 +492,12 @@ def stepStmtParity (pm : Src.NatMap Parity) : Stmt → Src.NatMap Parity
               | none => Parity.even
               | some (v, .one) => pm.getD v .unknown
               | some (_, _) => .even
+            -- `r + r*1` is `2r`, even whatever `r` is.
+            let pbi := match m.base, m.index with
+              | some (.v b), some (i, .one) => if b == i then Parity.even else pb.xor pi
+              | _, _ => pb.xor pi
             let pd := if Lir.dispWord m.disp &&& 1 == 0 then Parity.even else .odd
-            (pb.xor pi).xor pd
+            pbi.xor pd
         | _ => .unknown
       if p == .unknown then pm else pm.insert x p
   | .limb r1 r2 _ => (pm.insert r1 .unknown).insert r2 .unknown
