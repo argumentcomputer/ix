@@ -85,6 +85,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
 import IxCC.Cfg.Rc.Proof.Array.CellsShapeStep
 import IxCC.Cfg.Rc.Proof.Array.CellsPhysical
 import IxCC.Cfg.Rc.Proof.Array.CellsResultLib
+import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
+import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1443,3 +1445,30 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.libStopped
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.funFacts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.funFacts
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.lowerFunctions_defsNodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.lowerFunctions_defsNodup
+
+/-- info: 'IxCC.Src.NatMap.invNestedB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.NatMap.invNestedB_sound
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsLayout_varWidth_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsLayout_varWidth_sub
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsL_varWidth_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsL_varWidth_sub
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_dummyTagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_dummyTagged
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_regBoundOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_regBoundOk
+
+/-- info: 'IxCC.Src.NatMap.invB_sound' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Src.NatMap.invB_sound
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.funs_inv_of_invB' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.funs_inv_of_invB
