@@ -3,6 +3,7 @@ import Ix.Cert.ProgramBridge.OuterTiling2FixedRoot
 import Ix.Cert.ProgramBridge.Tiling2FastColumns
 import Ix.Cert.ProgramBridge.Tiling2Check.BuildBase
 import Ix.Cert.ProgramBridge.Tiling2Check.Links
+import Ix.Cert.ProgramBridge.SegOuterProfile
 
 set_option autoImplicit false
 
@@ -262,6 +263,51 @@ theorem tiling2PinnedProfileB_spec {Pf : Profile} {pre : Preset}
   simp only [tiling2PinnedProfileB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
+/-! ## The profile of a pinned tiling2 hop
+
+Hops 2 and 3 are verified by the next hop's circuit, `StarkVerifier::verify_batch_at` of
+`MultiStark/MultiStark/Modules/StarkVerifierOuterHop.lean`, the same verifier that verifies hop 1
+inside hop 2. Lane `hop1seg` models that verifier at the compact preset as `segHopProfile`
+(`SegOuterProfile.lean`). `tiling2HopProfile` is that profile with the three fields a tiling2 key
+changes, each with the circuit line that motivates it (by reading; no theorem relates the
+circuit's checks to a CertiFRI `Profile`):
+
+* one shard: the unsegmented-ROM gate, `circuit_has_unsegmented_rom` / `sys_has_unsegmented_rom`
+  (`StarkVerifierOuterHop.lean:3614-3660`), measured `true` on the hop keys by
+  `Scripts/CheckTiling2Keys.lean`;
+* no message: closure messages only at MEMSEG or ROM widths, `assert_closure_widths_ok` (`:3395`),
+  none on a tiling2 key;
+* inactive fixed tables rejected: an inactive circuit must have no preprocessed index,
+  `select_active_prep` (`:542-553`, the pattern `OptIdx::NoIdx` at `b = 0`);
+
+and the row budgets recomputed at one shard and no message. The FRI parameters stay those of
+`segHopProfile` (`FriParams.ultraCompact400KBZk`); the circuit admits them as its `Preset.ultraZk`
+tuple (`:3809-3829`), and `pinnedGateOk` checks that the key's are equal to them. -/
+
+/-- The size bounds of a pinned tiling2 hop: `aiurSizeBounds` at one shard and no message. -/
+def tiling2HopSizeBounds (key : Key) : BatchBounds :=
+  { Ix.Cert.MultiStark.Pinned.aiurSizeBounds key with shards := 1, messages := 0 }
+
+/-- The bounds of a pinned tiling2 hop: the row budget at the compact preset's list bound and the
+largest admissible lookup-row budget at those size bounds (as `segHopBounds`). -/
+def tiling2HopBounds (key : Key) (sys : System Goldilocks Digest) : BatchBounds :=
+  { tiling2HopSizeBounds key with
+    rows := segRowsBudget Preset.ultraZk.listBound
+    lookupRows := Ix.Cert.MultiStark.Pinned.lookupRowsBudget sys (tiling2HopSizeBounds key) }
+
+/-- **The profile of a pinned tiling2 hop (hops 2 and 3)**: `segHopProfile` with the bounds of a
+tiling2 hop and inactive fixed tables rejected. -/
+def tiling2HopProfile (key : Key) (sys : System Goldilocks Digest) : Profile :=
+  { segHopProfile key sys with
+    bounds := tiling2HopBounds key sys
+    rejectInactivePreprocessed := true }
+
+/-- The profile facts of a pinned hop package hold at `tiling2HopProfile` and the compact
+preset. -/
+theorem tiling2HopProfile_profileB (key : Key) (sys : System Goldilocks Digest) :
+    tiling2PinnedProfileB (tiling2HopProfile key sys) .ultraZk = true := by
+  simp [tiling2PinnedProfileB, tiling2HopProfile, tiling2HopBounds, tiling2HopSizeBounds]
+
 /-! ## Axiom fences -/
 
 /-- info: 'Ix.Cert.ProgramBridge.tiling2ExportRootB_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -283,5 +329,7 @@ theorem tiling2PinnedProfileB_spec {Pf : Profile} {pre : Preset}
 /-- info: 'Ix.Cert.ProgramBridge.tiling2PinnedProfileB_spec' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms tiling2PinnedProfileB_spec
+
+#print axioms tiling2HopProfile_profileB
 
 end Ix.Cert.ProgramBridge
