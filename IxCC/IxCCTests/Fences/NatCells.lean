@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCoerce
 import IxCC.Cfg.Rc.Proof.Array.CellsUniq
 import IxCC.Cfg.Rc.Proof.Array.CellsSlow
 import IxCC.Cfg.Rc.Proof.Array.CellsLimbs
+import IxCC.Cfg.Rc.Proof.Array.CellsRoot
+import IxCC.Cfg.Rc.Proof.Array.CellsCompare
 import IxCC.Cfg.Rc.Proof.NatCtorFree
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.NatCells
@@ -531,3 +533,24 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.run_natCtorFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.run_natCtorFree
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.leafCounted_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.leafCounted_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.rootWrapper_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.rootWrapper_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compareOf_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compareOf_sem
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compare_select_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compare_select_eval
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.NatCellView.big' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.NatCellView.big
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compare_big_right' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compare_big_right
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compare_big_left' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compare_big_left
