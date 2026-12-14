@@ -97,6 +97,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsBindContinue
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimModel
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlTailResult
+import IxCC.Own.Plain.Proof.NewArrAtResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
 import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 import IxCC.Cfg.Rc.Proof.Array.CellsCallOwned
@@ -1654,3 +1655,12 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.prim_bools' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.prim_bools
+
+/-- info: 'IxCC.Own.Plain.evalArr_newArr_eq_loc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_newArr_eq_loc
+
+/-- info: 'IxCC.Own.Plain.evalArr_newArrsAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalArr_newArrsAt
+
+/-- info: 'IxCC.Own.Plain.listCtors_hlc' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.listCtors_hlc
