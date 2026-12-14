@@ -71,6 +71,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.BoundHookBelow
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open IxCC.Key (CtorKey)
 open IxCC.Shape (Shape)
@@ -1571,7 +1575,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover_below (V : Type w) [Ix.Kernel.SetThe
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
     {lpOrig : LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
+    (hlow : lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched true profileRows =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -1702,7 +1706,7 @@ theorem h10_ixvmC_sound_of_driverCertified_below (V : Type w) [Ix.Kernel.SetTheo
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -1795,7 +1799,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_below (V : Type w) [Ix.Ker
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -1895,7 +1899,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_below
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2025,7 +2029,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGateStrict : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : Translate.PureVerifyCIds}
     (hBind : Translate.checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -3099,7 +3103,7 @@ theorem sq5_boundHookBelow_nonvacuous :
   obtain ⟨lp, hlow, hlpFns⟩ := demoBig_lowered_exists
   have hLw : BigLoweredWorld demoBigProg demoBigCert demoBigSched lp demoBigPlan
       demoBigSource.world [1] :=
-    { lowered := hlow
+    { lowered := ⟨_, hlow⟩
       byteCheck := fun _ => demoBigSource_byteCheck _
       u64 := fun _ => demoBigSource_u64Contracts
       u32Lib := fun _ => demoBigSource_u32Contracts
@@ -3234,7 +3238,7 @@ theorem sq5_boundHookBelow_circuit_instantiation
   obtain ⟨lp, hlow, hlpFns⟩ := demoBig_lowered_exists
   have hLwDemo : BigLoweredWorld demoBigProg demoBigCert demoBigSched lp demoBigPlan
       demoBigSource.world [1] :=
-    { lowered := hlow
+    { lowered := ⟨_, hlow⟩
       byteCheck := fun _ => demoBigSource_byteCheck _
       u64 := fun _ => demoBigSource_u64Contracts
       u32Lib := fun _ => demoBigSource_u32Contracts

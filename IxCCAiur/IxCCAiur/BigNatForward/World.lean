@@ -1258,10 +1258,13 @@ theorem lpHasObjBN_of_objEnumDeclWithBigNat {P : Program} {lp : LoweredProgram}
     List.any_eq_true]
   exact ⟨{ name := "BN", fields := [limbsTy] }, List.mem_append_right _ List.mem_cons_self, by simp⟩
 
-/-- Extract `BigFwdProgramState` from `BigNatWholeProof.BigProgramState` + `lpHasObjBN`. -/
+/-- Extract `BigFwdProgramState` from `BigNatWholeProof.BigProgramState` + `lpHasObjBN`.
+The forward state is stated for the profile-free lowering, so the backward state must be the one
+of the empty profile (`hProf`). -/
 def BigFwdProgramState.ofBigProgramState {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {plan : BigNatPlan}
     (bps : BigProgramState P cert sched lp plan)
+    (hProf : bps.profileRows = {})
     (hHasBN : bps.stFinal.base.demand.needObj = true → bps.stFinal.needBigNat = true →
       lpHasObjBN lp = true)
     (hFinalBig : ∀ d D ci k fl fi sh, cert.data? d = some D →
@@ -1292,7 +1295,10 @@ def BigFwdProgramState.ofBigProgramState {P : Program} {cert : ShapeCert}
   hDatasMarkFinal := hFinalBig
   hDatasMarkW64 := hFinalW64
   hDatasMarkW32 := hFinalW32
-  hFuns := bps.hFuns
+  hFuns := by
+    have h := bps.hFuns
+    rw [hProf] at h
+    exact h
   hDemand := bps.hDemand
   hCert := bps.hCert
   hHasObjBN := hHasBN

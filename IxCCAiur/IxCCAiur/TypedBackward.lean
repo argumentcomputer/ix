@@ -1067,13 +1067,15 @@ theorem DemandLe.trans {d1 d2 d3 : Demand} (h12 : DemandLe d1 d2) (h23 : DemandL
    fun h => h23.needDataCoerce (h12.needDataCoerce h)⟩
 
 /-- World hypothesis for a typed lowered program `lp`:
-* `TypedLower.lowerProgram P cert sched = .ok lp`;
+* `TypedLower.lowerProgram P cert sched profileRows = .ok lp` for some PGO `profileRows`
+  (untrusted advice: the profile only prunes `ptrEq` fast-path wrappers);
 * whenever `lp.tier ≠ .none`, `world` satisfies `ByteCheckSpec world (lp.tier == .u32 || lp.tier == .u64)`;
 * whenever `lp.tier = .u64`, `world` satisfies `U64Contracts world`;
 * every function in `lp.program.functions` is bound in `world` under `Prog::<name>` with its qualified body. -/
 structure TypedLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (world : World F) : Prop where
-  lowered : TypedLower.lowerProgram P cert sched = .ok lp
+  lowered : ∃ profileRows : Std.HashMap String Nat,
+    TypedLower.lowerProgram P cert sched profileRows = .ok lp
   byteCheck : lp.tier ≠ .none → ByteCheckSpec world (lp.tier == .u32 || lp.tier == .u64)
   u64 : lp.tier = .u64 → U64Contracts world
   u32Lib : lp.tier = .u64 → TypedWorld.U32LibraryContracts world
@@ -1084,7 +1086,8 @@ structure TypedLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSch
 check (plus `checkU8FromFields` only in the `.u32` tier). -/
 theorem typedLoweredWorld_of_check (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Generic.Source F)
     (hchk : checkTypedWorld s lp = true)
     (hu8f : lp.tier = .u32 → checkU8FromFields s = true) :
@@ -1093,7 +1096,7 @@ theorem typedLoweredWorld_of_check (fc : FieldCompatible64 F)
   simp only [Bool.and_eq_true] at hchk
   obtain ⟨htables, hfuncs⟩ := hchk
   have hall : ∀ g ∈ lp.program.functions, checkFunction s g = true := List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)
@@ -1130,7 +1133,8 @@ theorem typedLoweredWorld_of_check (fc : FieldCompatible64 F)
 ALL tiers (`.none`, `.byte256`, `.u32`, `.u64`), with no extra `.u32` hypothesis. -/
 theorem typedLoweredWorld_of_check_all (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Generic.Source F)
     (hchk : checkTypedWorld s lp = true) :
     TypedLoweredWorld P cert sched lp s.world := by
@@ -1138,7 +1142,7 @@ theorem typedLoweredWorld_of_check_all (fc : FieldCompatible64 F)
   simp only [Bool.and_eq_true] at hchk
   obtain ⟨htables, hfuncs⟩ := hchk
   have hall : ∀ g ∈ lp.program.functions, checkFunction s g = true := List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)
@@ -1175,7 +1179,8 @@ theorem typedLoweredWorld_of_check_all (fc : FieldCompatible64 F)
 (holds automatically for all `.none`, `.byte256`, and `.u64` programs). -/
 theorem typedLoweredWorld_of_check_noU32 (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (hne32 : lp.tier ≠ .u32)
     (s : Generic.Source F)
     (hchk : checkTypedWorld s lp = true) :
@@ -1184,11 +1189,13 @@ theorem typedLoweredWorld_of_check_noU32 (fc : FieldCompatible64 F)
 
 /-! ### Unpacking `TypedLower.lowerProgram` and Helper Membership -/
 
-/-- Exact structural unpacking of `TypedLower.lowerProgram P cert sched = .ok lp`. -/
+/-- Exact structural unpacking of `TypedLower.lowerProgram P cert sched profileRows = .ok lp`
+(for any PGO `profileRows`; the wrapper plan is the one pruned by that profile). -/
 theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} (h : TypedLower.lowerProgram P cert sched = .ok lp) :
+    {profileRows : Std.HashMap String Nat}
+    {lp : LoweredProgram} (h : TypedLower.lowerProgram P cert sched profileRows = .ok lp) :
     let feat := scanFeatures P
-    let ptrEqPlan := discoverPtrEqPlan P cert feat sched
+    let ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
     let cx : TCx := { P, cert, feat, sched }
     (P.ctors.map (·.key)).Nodup ∧
     (objCtorNames P).Nodup ∧
@@ -1223,7 +1230,7 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
           unless allDistinct (objCtorNames P) do
             throw "duplicate constructor name in constructor table"
           let feat := scanFeatures P
-          let ptrEqPlan := discoverPtrEqPlan P cert feat sched
+          let ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
           let cx : TCx := { P, cert, feat, sched }
           let ((fns, entriesWithReps), st) ← (do
             for entry in cx.cert.datas.zipIdx do
@@ -1261,7 +1268,7 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
             cert
           } : Except String LoweredProgram) = .ok lp →
         let feat := scanFeatures P
-        let ptrEqPlan := discoverPtrEqPlan P cert feat sched
+        let ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
         let cx : TCx := { P, cert, feat, sched }
         (P.ctors.map (·.key)).Nodup ∧
         (objCtorNames P).Nodup ∧
@@ -1294,7 +1301,7 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
       · simp only [hn, ↓reduceIte] at hrun
         set feat := scanFeatures P
         set cx : TCx := { P, cert, feat, sched }
-        set ptrEqPlan := discoverPtrEqPlan P cert feat sched
+        set ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
         have hDatas : ∃ stDatas : TState,
             (forIn (cert.datas.zipIdx) PUnit.unit fun entry _ =>
               if validData P cert entry.2 = true then
@@ -1375,10 +1382,12 @@ theorem typedLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitS
 set in `lp.demand`, `lp.tier ≠ .none`. -/
 theorem tier_ne_none_of_usesRangeCheck {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram}
-    (h : TypedLower.lowerProgram P cert sched = .ok lp)
+    (h : ∃ profileRows : Std.HashMap String Nat,
+      TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (hrc : (lp.demand.needCheckU56 || lp.demand.needCheckU16 || lp.demand.needCheckU24 ||
             lp.demand.needSubBorrow56 || lp.demand.needMul56 || lp.demand.needDivMod56) = true) :
     lp.tier ≠ .none := by
+  obtain ⟨_, h⟩ := h
   obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem, _, _, htier, _⟩ := typedLowerProgram_inv h
   rw [htier, ← hdem, hrc]
   by_cases hdl : sched.demandLink = true
@@ -1398,9 +1407,11 @@ theorem tier_ne_none_of_usesRangeCheck {P : Program} {cert : ShapeCert}
 /-- Whenever `lp.demand.needU64Bitwise = true`, `lp.tier = .u64`. -/
 theorem tier_eq_u64_of_needU64Bitwise {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram}
-    (h : TypedLower.lowerProgram P cert sched = .ok lp)
+    (h : ∃ profileRows : Std.HashMap String Nat,
+      TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (hu64 : lp.demand.needU64Bitwise = true) :
     lp.tier = .u64 := by
+  obtain ⟨_, h⟩ := h
   obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem, _, _, htier, _⟩ := typedLowerProgram_inv h
   rw [htier, ← hdem, hu64]
   cases sched.demandLink <;> simp
@@ -1408,7 +1419,8 @@ theorem tier_eq_u64_of_needU64Bitwise {P : Program} {cert : ShapeCert}
 /-- Helper: `lp.tier ≠ .u32` whenever `(scanFeatures P).usesW32 = false`. -/
 theorem tier_ne_u32_of_not_usesW32 {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram}
-    (h : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (h : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (hw32 : (scanFeatures P).usesW32 = false) :
     lp.tier ≠ .u32 := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, htier, _⟩ := typedLowerProgram_inv h
@@ -1435,7 +1447,8 @@ private theorem mem_demandedHelpers_of_flag {d : Demand} {usePair : Bool} {g : F
       lp.demand = d → (lp.tier == .u32 || lp.tier == .u64) = usePair →
       WorldHasFn world (Lower.qualified g.name) (g.params.map Prod.fst) (qualifyExprF F g.body) := by
   intro P cert sched lp world lw hdem hpair
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv lw.lowered
+  obtain ⟨_, hlowE⟩ := lw.lowered
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv hlowE
   apply lw.hasFn g
   rw [hfuncs]
   apply List.mem_append_right
@@ -1645,7 +1658,8 @@ theorem TypedLoweredWorld.hasDataToObj {P : Program} {cert : ShapeCert}
     (hD : cert.data? d = some D) (hv : validData P cert d = true) :
     WorldHasFn world (Lower.qualified (dataToObjFnName d)) ["x"]
       (qualifyExprF F (dataToObjFn { P, cert, feat := scanFeatures P, sched } d D).body) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv lw.lowered
+  obtain ⟨_, hlowE⟩ := lw.lowered
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv hlowE
   let cx : TCx := { P, cert, feat := scanFeatures P, sched }
   have hmemZip : (D, d) ∈ cert.datas.zipIdx := by
     have hget : (cert.datas.zipIdx)[d]? = some (D, d) := by
@@ -1675,7 +1689,8 @@ theorem TypedLoweredWorld.hasObjToData {P : Program} {cert : ShapeCert}
     (hD : cert.data? d = some D) (hv : validData P cert d = true) :
     WorldHasFn world (Lower.qualified (objToDataFnName d)) ["x"]
       (qualifyExprF F (objToDataFn { P, cert, feat := scanFeatures P, sched } d D).body) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv lw.lowered
+  obtain ⟨_, hlowE⟩ := lw.lowered
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ := typedLowerProgram_inv hlowE
   let cx : TCx := { P, cert, feat := scanFeatures P, sched }
   have hmemZip : (D, d) ∈ cert.datas.zipIdx := by
     have hget : (cert.datas.zipIdx)[d]? = some (D, d) := by
@@ -6868,13 +6883,13 @@ theorem TypedLoweredWorld.ctors_keys_nodup {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     {world : World F} (lw : TypedLoweredWorld P cert sched lp world) :
     (P.ctors.map (·.key)).Nodup :=
-  (typedLowerProgram_inv lw.lowered).1
+  lw.lowered.elim fun _ hlowE => (typedLowerProgram_inv hlowE).1
 
 theorem TypedLoweredWorld.ctors_names_nodup {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     {world : World F} (lw : TypedLoweredWorld P cert sched lp world) :
     (objCtorNames P).Nodup :=
-  (typedLowerProgram_inv lw.lowered).2.1
+  lw.lowered.elim fun _ hlowE => (typedLowerProgram_inv hlowE).2.1
 
 /-- Extract lowered function body, lifted join points, cleanliness, and `WorldHasFn`
 from `TypedLoweredWorld` for any function `f` in `P` (covering both direct lowering
@@ -6916,8 +6931,9 @@ theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
         isCleanNoU32 g.body = true ∧
         WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
           (qualifyExprF F (Peephole.rewriteExpr g.body))) := by
+  obtain ⟨profileRows, hlowE⟩ := lw.lowered
   obtain ⟨_, _, stDatas, stFuns, stFinal, fnGroups, entries, _, hfg, hen, hdem, _, _, _, hfuncs⟩ :=
-    typedLowerProgram_inv lw.lowered
+    typedLowerProgram_inv hlowE
   have hmemFL := funList_mem_of_fun? hfun hsz
   obtain ⟨hleFuns, _, hallFuns⟩ := mem_mapM_stateT
     (fun (p : FunId × Fun) _ _ _ _ hf => (tFunE_spec hf).1) hfg
@@ -6930,7 +6946,7 @@ theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
     rw [hdem]
     exact (hdOut2.trans hle2Funs.demand).trans hleEnt.demand
   set feat := scanFeatures P
-  set ptrEqPlan := discoverPtrEqPlan P cert feat sched
+  set ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
   set cx : TCx := { P, cert, feat, sched }
   set fsh := cx.funShapes f
   set paramReps := (fd.params.map Prod.fst).map fun p => cx.rep (fsh.var p)
@@ -6956,7 +6972,8 @@ theorem TypedLoweredWorld.hasFun {F : Type} [Field F] [DecidableEq F]
       have hIn := hInProg _ (by rw [hfnsEq]; exact hMain)
       simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn
     · right
-      have hwMem : w ∈ ptrEqPlan.wraps := List.mem_of_find?_eq_some hfind
+      have hwMem : w ∈ (discoverPtrEqPlan P cert feat sched).wraps :=
+        discoverPtrEqPlan_wraps_mem_of_profileRows (List.mem_of_find?_eq_some hfind)
       have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
       have hInW := hInProg _ (by rw [hfnsEq]; exact hWrap)
       have hInS := hInProg _ (by rw [hfnsEq]; exact hSlow)
@@ -6993,8 +7010,9 @@ theorem TypedLoweredWorld.hasEntry {F : Type} [Field F] [DecidableEq F]
       WorldHasFn world (qualified (entryName i))
         ((List.range fd.params.length).map entryParamName)
         (qualifyExprF F (callE (funName f) argEs)) := by
+  obtain ⟨_, hlowE⟩ := lw.lowered
   obtain ⟨_, _, _, stFuns, stFinal, _, entries, _, _, hen, hdem, _, hexpReps, _, hfuncs⟩ :=
-    typedLowerProgram_inv lw.lowered
+    typedLowerProgram_inv hlowE
   have hiLt : i < P.exports.length := (List.getElem?_eq_some_iff.mp hexp).1
   have hget : P.exports[i] = f := (List.getElem?_eq_some_iff.mp hexp).2
   have hzipGet : ((List.range P.exports.length).zip P.exports)[i]? = some (i, f) :=
@@ -14394,7 +14412,8 @@ variable {F : Type} [Field F] [DecidableEq F]
 theorem typedLoweredWorld_of_core (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     (hcore : coreProgram P cert = true)
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Generic.Source F) (hchk : checkTypedWorld s lp = true) :
     TypedLoweredWorld P cert sched lp s.world :=
   typedLoweredWorld_of_check_noU32 fc hlow
@@ -14405,7 +14424,8 @@ theorem typedLoweredWorld_of_core (fc : FieldCompatible64 F)
 theorem typedLoweredWorld_of_natCore (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     (hnc : natCoreProgram P cert = true)
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Generic.Source F) (hchk : checkTypedWorld s lp = true) :
     TypedLoweredWorld P cert sched lp s.world :=
   typedLoweredWorld_of_core fc (natCoreProgram_coreProgram hnc) hlow s hchk
