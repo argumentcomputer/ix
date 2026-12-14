@@ -76,7 +76,9 @@ Boolean a run evaluates or an equation naming the function that computes a value
 * `hE`: the export is what `buildTiling2Mixed` returns on the hop's source and tiling input;
 * `hfind`, `hdec`, `hsys`: the entry selection, the decoded key, its pinned system;
 * `hw`, `hck`, `hsysOk`, `hgate`: the cheap conjuncts of CertiFRI's pinned key check;
-* `hB`, `hSem`: the key-side bounds and the circuit semantics of every key circuit;
+* `hB`, `hSem`: the key-side bounds and the circuit semantics of every key circuit (lane
+  `t2sem`'s closed-form Boolean on the builder's own width, shard count, offsets, bus entries,
+  wide units and tables; the shard circuits' closed form is proved from the builder);
 * `hroot`: the root Boolean (shape, powers of two, and the key's commitment equal to the
   streamed root of the hop's fixed matrices);
 * `hprof`: the profile facts of the package. -/
@@ -97,7 +99,7 @@ theorem tiling2PinnedHop_of_run (predKey : ByteArray)
     (hdec : decodeKey vkBytes = some key) (hsys : key.toPinnedSystem = some sys)
     (hw : key.wireOk = true) (hck : key.check = true)
     (hB : tiling2MixedBoundsB sys E.base E.wideUnits.length = true)
-    (hSem : mixedSemB sys E.base.S E.base.idOf E.wideUnits E.base.tables = true)
+    (hSem : tiling2SemClosedB sys E = true)
     (p : FixedRootStream.StreamPar)
     (hroot : tiling2ExportRootB p sys key.preprocessedCommit E = true)
     (balance : Bool) (Pf : Profile) (pre : Preset)
@@ -113,7 +115,8 @@ theorem tiling2PinnedHop_of_run (predKey : ByteArray)
       (tiling2PinnedProfileB_spec hprof).1 (tiling2PinnedProfileB_spec hprof).2.1
       (tiling2PinnedProfileB_spec hprof).2.2.1 (tiling2PinnedProfileB_spec hprof).2.2.2
       vkBytes key sys (tiling2ExportTrace sys E)
-      (tiling2LinkChecksOfRun sys E hB hSem (tiling2ExportRootB_shape hroot))
+      (tiling2LinkChecksOfRunClosed sys E (buildTiling2Mixed_replicate hE) hB hSem
+        (tiling2ExportRootB_shape hroot))
       (buildTiling2Mixed_source hE) sel hfind (beq_iff_eq.mp hres) hret hdec hsys
       (tiling2KeyChecksPinned_of_run hdec hsys hw hck hroot hsysOk hgate),
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -144,7 +147,7 @@ theorem tiling2TransparentHop_of_run (predKey : ByteArray)
     (hdec : decodeKey vkBytes = some key) (hsys : key.toSystem = some sys)
     (hk : outerTiling2KeyCheckPinnedVk false true profile vkBytes = true)
     (hB : tiling2MixedBoundsB sys E.base E.wideUnits.length = true)
-    (hSem : mixedSemB sys E.base.S E.base.idOf E.wideUnits E.base.tables = true)
+    (hSem : tiling2SemClosedB sys E = true)
     (p : FixedRootStream.StreamPar)
     (hroot : tiling2ExportRootB p sys key.preprocessedCommit E = true) :
     ∃ h : ShippedMixedStrictTransparentHop,
@@ -154,7 +157,8 @@ theorem tiling2TransparentHop_of_run (predKey : ByteArray)
   ⟨mixedTransparentHopOfChecks (.fixedHop predKey (of_decide_eq_true hsz)) prep
       (narrowFixedHop_matches_of_beq hmb) profile Pf pre hP hpre vkBytes key sys
       (tiling2ExportTrace sys E)
-      (tiling2LinkChecksOfRun sys E hB hSem (tiling2ExportRootB_shape hroot))
+      (tiling2LinkChecksOfRunClosed sys E (buildTiling2Mixed_replicate hE) hB hSem
+        (tiling2ExportRootB_shape hroot))
       (buildTiling2Mixed_source hE) sel hfind (beq_iff_eq.mp hres) hret hdec hsys hk
       (tiling2ExportRootB_fixedTraceOk hroot) (tiling2ExportRootB_root hroot),
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -219,7 +223,7 @@ theorem shipped_ladder_4hop_of_runs
     (hdec2 : decodeKey vk2 = some key2) (hsys2 : key2.toPinnedSystem = some sys2)
     (hw2 : key2.wireOk = true) (hck2 : key2.check = true)
     (hB2 : tiling2MixedBoundsB sys2 E2.base E2.wideUnits.length = true)
-    (hSem2 : mixedSemB sys2 E2.base.S E2.base.idOf E2.wideUnits E2.base.tables = true)
+    (hSem2 : tiling2SemClosedB sys2 E2 = true)
     (p2 : FixedRootStream.StreamPar)
     (hroot2 : tiling2ExportRootB p2 sys2 key2.preprocessedCommit E2 = true)
     (balance2 : Bool) (Pf2 : Profile) (pre2 : Preset)
@@ -244,7 +248,7 @@ theorem shipped_ladder_4hop_of_runs
     (hdec3 : decodeKey vk3 = some key3) (hsys3 : key3.toPinnedSystem = some sys3)
     (hw3 : key3.wireOk = true) (hck3 : key3.check = true)
     (hB3 : tiling2MixedBoundsB sys3 E3.base E3.wideUnits.length = true)
-    (hSem3 : mixedSemB sys3 E3.base.S E3.base.idOf E3.wideUnits E3.base.tables = true)
+    (hSem3 : tiling2SemClosedB sys3 E3 = true)
     (p3 : FixedRootStream.StreamPar)
     (hroot3 : tiling2ExportRootB p3 sys3 key3.preprocessedCommit E3 = true)
     (balance3 : Bool) (Pf3 : Profile) (pre3 : Preset)
@@ -271,7 +275,7 @@ theorem shipped_ladder_4hop_of_runs
     (hdec4 : decodeKey vk4 = some key4) (hsys4 : key4.toSystem = some sys4)
     (hk4 : outerTiling2KeyCheckPinnedVk false true profile4 vk4 = true)
     (hB4 : tiling2MixedBoundsB sys4 E4.base E4.wideUnits.length = true)
-    (hSem4 : mixedSemB sys4 E4.base.S E4.base.idOf E4.wideUnits E4.base.tables = true)
+    (hSem4 : tiling2SemClosedB sys4 E4 = true)
     (p4 : FixedRootStream.StreamPar)
     (hroot4 : tiling2ExportRootB p4 sys4 key4.preprocessedCommit E4 = true)
     -- the inner recursion: the one assumption that is not a check

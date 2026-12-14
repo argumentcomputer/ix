@@ -26,6 +26,9 @@ or an equation saying that a value is what a named function returns:
 
 * `tiling2LinkChecksOfRun`: the record `Tiling2MixedLinkChecks` (hence the link) from
   `tiling2MixedBoundsB`, `mixedSemB` and `tiling2ExportShapeB`;
+* `tiling2LinkChecksOfRunClosed`: the same with `tiling2SemClosedB` (lane `t2sem`'s
+  `mixedSemClosedB` on the builder's own width, shard count, offsets and bus entries) in place of
+  `mixedSemB`, which is quadratic in the shards; the one the ladder uses;
 * `tiling2ExportRootB_root`, `tiling2ExportRootB_fixedTraceOk`: the root equation and CertiFRI's
   trace-shape check of the constructed fixed traces, from the root Boolean
   `tiling2ExportRootB` (with the fast column source of `Tiling2FastColumns`, whose `hcol` is
@@ -154,6 +157,80 @@ def tiling2LinkChecksOfRun (sys : System Goldilocks Digest) (E : Tiling2MixedExp
     (tiling2LinkChecksOfRun sys E hB hSem hShape).link.base = E.base :=
   rfl
 
+/-! ## The circuit semantics by the closed-form Boolean
+
+`mixedSemB` on the builder's `E.base.S` evaluates `S.circuit k`, which builds the shadow of every
+earlier shard (about `2 ^ 24` places each): quadratic in the shards. Lane `t2sem`'s
+`mixedSemClosedB` takes the shard count, width, bus entries and per-shard offsets as values, and
+`mixedSem_of_closedB` transfers it to any `S` with those values and closed-form shard circuits.
+Here the values are read off the builder's own `E.base.S`, so the transfer needs no relation to a
+layout file: `hn`, `hw`, `hb` are `rfl`, and the closed form of the shard circuits is `t2base`'s
+`Sharded.circuit_of_check_replicate`, from `E.base.ok` and the replicated shards of the builder. -/
+
+/-- The label offset between two shards of a sharded system, read off its first layout (the
+expression of `Sharded.circuit_of_check_replicate`). -/
+def tiling2LabelsPer (S : Aiur.Tiling.Periodic.Sharded Fp) : ℕ :=
+  (((S.layout 0).templates.zip (S.layout 0).caps).map fun (T, c) => c * T.slots.length).sum + 1
+
+/-- The id offset between two shards, read off the first layout. -/
+def tiling2IdsPer (S : Aiur.Tiling.Periodic.Sharded Fp) : ℕ :=
+  (S.layout 0).caps.sum
+
+theorem shards_replicate_layout {S : Aiur.Tiling.Periodic.Sharded Fp} {n : ℕ}
+    {L : Aiur.Tiling.Periodic.Layout Fp} (h : S.shards = List.replicate n L) :
+    S.shards = List.replicate S.shards.length (S.layout 0) := by
+  simp only [Aiur.Tiling.Periodic.Sharded.layout, h, List.length_replicate]
+  cases n with
+  | zero => rfl
+  | succ n => simp [List.replicate_succ]
+
+/-- The builder's sharded system is `shards` copies of one layout. -/
+theorem buildTiling2Mixed_replicate {source : Aiur.Generic.Source Fp} {entries : List String}
+    {input : Tiling2Input} {E : Tiling2MixedExport}
+    (h : buildTiling2Mixed source entries input = .ok E) :
+    E.base.S.shards = List.replicate E.base.S.shards.length (E.base.S.layout 0) := by
+  obtain ⟨K, _, rfl⟩ := buildTiling2Mixed_core h
+  exact shards_replicate_layout (n := K.input.shards) rfl
+
+/-- The shard circuits of an accepted replicated system in closed form. -/
+theorem tiling2_circuit_closed {S : Aiur.Tiling.Periodic.Sharded Fp} (ok : S.check = true)
+    (hrep : S.shards = List.replicate S.shards.length (S.layout 0)) :
+    ∀ k < S.shards.length, S.circuit k =
+      Aiur.Tiling.Periodic.narrowCircuit S.width (k * tiling2LabelsPer S) (k * tiling2IdsPer S) :=
+  fun _ hk => Aiur.Tiling.Periodic.Sharded.circuit_of_check_replicate (S := S) (ok := ok)
+    (hS := hrep) (hk := hk)
+
+/-- **The closed-form circuit Boolean of a hop**, on the builder's own values. -/
+def tiling2SemClosedB (sys : System Goldilocks Digest) (E : Tiling2MixedExport) : Bool :=
+  mixedSemClosedB sys E.base.S.width E.base.S.shards.length (tiling2LabelsPer E.base.S)
+    (tiling2IdsPer E.base.S) E.base.S.buses E.base.idOf E.wideUnits E.base.tables
+
+/-- **The parts of a hop's Mixed link, with the closed-form circuit Boolean**, for an export
+`E` the builder returned (`hrep` is `buildTiling2Mixed_replicate`). -/
+def tiling2LinkChecksOfRunClosed (sys : System Goldilocks Digest) (E : Tiling2MixedExport)
+    (hrep : E.base.S.shards = List.replicate E.base.S.shards.length (E.base.S.layout 0))
+    (hB : tiling2MixedBoundsB sys E.base E.wideUnits.length = true)
+    (hSem : tiling2SemClosedB sys E = true)
+    (hShape : tiling2ExportShapeB sys E = true) :
+    Tiling2MixedLinkChecks sys (tiling2ExportTrace sys E) where
+  base := E.base
+  wideUnits := E.wideUnits
+  wideIn := E.wideIn
+  wideOk := E.wideOk
+  capacity := E.capacity
+  lookups := E.lookups
+  parts := E.parts
+  bounds := hB
+  sem := mixedSem_of_closedB rfl rfl rfl (tiling2_circuit_closed E.base.ok hrep) hSem
+  shardFixed := tiling2Mixed_shardFixed (tiling2ExportShapeB_mixed hShape)
+  wideFixed := tiling2Mixed_wideFixed (tiling2ExportShapeB_mixed hShape)
+  tableFixed := tiling2Mixed_tableFixed (tiling2ExportShapeB_mixed hShape)
+
+@[simp] theorem tiling2LinkChecksOfRunClosed_base (sys : System Goldilocks Digest)
+    (E : Tiling2MixedExport) (hrep) (hB) (hSem) (hShape) :
+    (tiling2LinkChecksOfRunClosed sys E hrep hB hSem hShape).base = E.base :=
+  rfl
+
 /-! ## The key checks and the profile of a pinned hop (hops 2 and 3) -/
 
 /-- **CertiFRI's bundled pinned key check for the hop's fixed traces**, from its cheap conjuncts
@@ -194,6 +271,10 @@ theorem tiling2PinnedProfileB_spec {Pf : Profile} {pre : Preset}
 /-- info: 'Ix.Cert.ProgramBridge.tiling2LinkChecksOfRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms tiling2LinkChecksOfRun
+
+/-- info: 'Ix.Cert.ProgramBridge.tiling2LinkChecksOfRunClosed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms tiling2LinkChecksOfRunClosed
 
 /-- info: 'Ix.Cert.ProgramBridge.tiling2KeyChecksPinned_of_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
