@@ -4,3 +4,4 @@
 # Scripts/VerifyEp1Elf.sh --derive-pins), then rebuild both ELFs and record their digests here.
 compact 205b40ea76347853077f8a8c192b1dac30b549f09c7214eba149e495f10cc68e 32293408
 balanced 1bae6a8fe6d848e7b08ea60e534df7d5ed6645e7769d1c97c9d24eb7deae1e89 32289880
+tiling2-compact 6ce3abd93ddb455e1fec84ca5c8fb68d9a00ee5674da28f75a3ef068ab0c7456 32290152
