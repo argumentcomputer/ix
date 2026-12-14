@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# Reproducibly build a 5-hop `lean-tiling2-v1` Endpoint 1 compression bundle
+# Reproducibly build a 4-hop `lean-tiling2-v1` Endpoint 1 compression bundle
 # (`bundle.json`, hop `.ixa` packages, `layout.json`, `fixed.bin`, `tables.bin`)
-# compatible with the pinned `aggregation-c` verifying key (`tools/formal-aiur.keys`)
-# and CPU-provable on a 64-core / 512 GiB host without a GPU.
+# compatible with the pinned `aggregation-c` verifying key (`tools/formal-aiur.keys`),
+# producing sub-500 KiB (`~471 KiB`) `IXSTARK6` v3 proofs with full `< 2^-136`
+# analytical joint-Chernoff + deterministic MMCS query bounds.
 #
 # Ladder shape (intermediate hops use W=12 => 16 narrow lookups <= 16
-# `StarkVerifierOuterHop` vectorization lane bound; final outer Hop 5 is a single
-# `2^23`-row shard at W=24, total `lb=4` LDEs ~286 GiB):
+# `StarkVerifierOuterHop` vectorization lane bound and `lookup_group_size = 4`
+# under `lb=4` compact FRI; final outer Hop 4 is a 4-circuit `2^24`-row layout
+# at W=20 with a single wide unit `Blake3::g_function`):
 #   Hop 1 (wide):    `CompressWrap` (`compact`: lb=4, q=55, qpow=30, mla=3, lfp=8)
 #                    Accepts any aggregate root (`aggregation-c`, `aggregation`, `CheckEnv`, `Catalog`).
-#   Hop 2 (tiling2): `FixedHop(hop1_vk)`, W=12, 6 narrow shards, 55 wide units, 2 compact tables, `binary` FRI (lb=2).
-#   Hop 3 (tiling2): `FixedHop(hop2_vk)`, W=12, 6 narrow shards, 12 wide units, 2 compact tables, `binary` FRI (lb=2).
-#   Hop 4 (tiling2): `FixedHop(hop3_vk)`, W=12, 3 narrow shards,  2 wide units, 2 compact tables, `binary` FRI (lb=2) -> 15 KB VK / 3.2 MB proof.
-#   Hop 5 (outer):   `FixedHop(hop4_vk)`, W=24, 1 narrow shard (<= 2^23), 44 wide units, 2 compact tables, `lb=4` profiles.
+#   Hop 2 (tiling2): `FixedHop(hop1_vk)`, W=12, 6 narrow shards (<= 2^24), 55 wide units, 2 compact tables, `compact` FRI (lb=4, lgs=4).
+#   Hop 3 (tiling2): `FixedHop(hop2_vk)`, W=12, 5 narrow shards (<= 2^24),  7 small wide units (no `Blake3::compress`), 2 compact tables, `compact` FRI (lb=4, lgs=4) -> 14 circuits / ~890 KB proof.
+#   Hop 4 (outer):   `FixedHop(hop3_vk)`, W=20, 1 narrow shard  (<= 2^24),  1 wide unit (`Blake3::g_function`), 2 compact tables, `lb=4` profiles -> 4 circuits / ~471 KiB proof.
 #
 # Usage:
-#   Scripts/BuildEp1Tiling2Bundle.sh --root-dir <ROOT_EXPORT_DIR> [--out-dir /tmp/ep1-tiling2-bundle] [--work-dir /tmp/ep1-tiling2-work] [--update-pins]
+#   Scripts/BuildEp1Tiling2Bundle.sh --root-dir <ROOT_EXPORT_DIR> [--out-dir /tmp/ep1-tiling2-bundle] [--work-dir /tmp/ep1-tiling2-work] [--gpu-device <N>] [--update-pins]
 #
 # Where `<ROOT_EXPORT_DIR>` contains `root-vk.bin`, `root-claims.bin`, and `root-proof.bin`
 # exported from any 1-trace-shard `aggregation-c` root via:
@@ -29,6 +30,7 @@ OUT_DIR="/tmp/ep1-tiling2-bundle"
 WORK_DIR="/tmp/ep1-tiling2-work"
 UPDATE_PINS=0
 CPU_FLAG="--cpu"
+TILING2_CARGO_FEATURES="parallel,aiur/native"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -46,6 +48,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --gpu-device)
       CPU_FLAG="--device $2"
+      TILING2_CARGO_FEATURES="parallel,cuda,aiur/native"
       shift 2
       ;;
     --update-pins)
@@ -82,20 +85,20 @@ KEY_PARITY="$REPO_ROOT/.lake/build/bin/key-parity"
 
 echo "[ep1-tiling2] Building required Lean and Rust binaries..."
 (cd "$REPO_ROOT" && lake build multiStark/stark-export multiStark/tiling_export2 key-parity)
-(cd "$REPO_ROOT" && cargo build --release --features parallel,aiur/native -p stark-shrinker --example tiling2_size)
+(cd "$REPO_ROOT" && cargo build --locked --release --features "$TILING2_CARGO_FEATURES" -p stark-shrinker --example tiling2_size)
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 
-# Deterministic conflict-free wide-unit lists for Hops 2, 3, 4, 5 (all verified against
+# Deterministic conflict-free wide-unit lists for Hops 2, 3, 4 (all verified against
 # `chooseCarriers` channel exclusivity and `StarkVerifierOuterHop` <= 16 pull lanes).
-# Hops 2 and 5 also promote the collision-sized equality chips (`UInt64::eq`,
-# `StarkVerifier::assert_same_limbs`, and `Pcs::insert_at` on Hop 5) to wide units so
-# full `< 2^-136` joint-Chernoff + deterministic MMCS query bounds stay strictly inside
-# the existing power-of-2 shard heights (`2^24 / 2^24 / 2^25 / 2^23`).
+# Hop 2 also promotes the collision-sized equality chips (`UInt64::eq`,
+# `StarkVerifier::assert_same_limbs`) to wide units so full `< 2^-136`
+# joint-Chernoff + deterministic MMCS query bounds stay strictly inside `2^24`.
+# Hop 3 omits `Blake3::compress` so Hop 4 stays in 4 circuits (`W=20`, 1 wide
+# `Blake3::g_function`, `<= 2^24`) producing a sub-500 KiB (`~471 KiB`) outer proof.
 HOP2_WIDE_JSON='["Blake3::compress","Blake3::g_function","Blake3::take_block","Blake3::take_u32","StarkHash::b3_w4_onto","StarkVerifier::b8_onto","SystemDeserialize::read_vk_u16","SystemDeserialize::read_vk_u8","UInt32::less_than_fields","SystemDeserialize::read_nodes_n","SystemDeserialize::read_node_ids_n","SystemDeserialize::node_deg","VkDigest::lookup_jumps","${\"name\":\"Lists::drop\",\"types\":[\"field\"]}","SystemDeserialize::node_tdeg","SystemDeserialize::plain_prefix_len","SystemDeserialize::args_max_deg","VkDigest::ids_onto","VkDigest::degree","VkDigest::node_onto","StarkHash::b3_dk_next_layer","StarkHash::b3_dk_hash_blocks","ProofDeserialize::read_u64_vec_n","ProofDeserialize::read_ext_vec_n","StarkVerifier::build_affs","StarkVerifier::aff_lookup_jumps","StarkVerifier::aff_terms_add","${\"name\":\"Lists::drop\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysNode\"}}]}","StarkVerifier::circuit_lane_pulls_loop","StarkVerifier::scan_vbool_lite","StarkVerifier::collect_mul_factors","StarkVerifier::field_in_list","StarkVerifier::partition_aff_terms","StarkVerifier::collect_ancestors","StarkVerifier::pair_in_list","StarkVerifier::aff_terms_eq","StarkVerifier::score_mbool_peel","StarkVerifier::process_pair_dir","StarkVerifier::zwo_step_inner","StarkVerifier::try_lift_triple_perm","StarkVerifier::lift_tags_inner","${\"name\":\"Lists::concat\",\"types\":[\"field\"]}","Pcs::ext_row_onto","StarkVerifier::eval_at","StarkVerifier::logup_fingerprint","StarkVerifier::triple_mul","StarkHash::b3_rows_chunks","Pcs::select_rows","Pcs::select_rows_le","Mmcs::mmcs_compress","Pcs::ro_fold_2pt","Pcs::ro_fold_3pt","Pcs::bucket_update_1pt","UInt64::eq","StarkVerifier::assert_same_limbs"]'
-HOP3_WIDE_JSON='["Blake3::compress","Blake3::g_function","Blake3::take_u32","SystemDeserialize::read_nodes_n","VkDigest::lookup_jumps","ProofDeserialize::read_u64_vec_n","StarkVerifier::build_affs","StarkVerifier::aff_lookup_jumps","StarkHash::b3_rows_chunks","Pcs::select_rows","Pcs::ro_fold_2pt","Pcs::ro_fold_3pt"]'
-HOP4_WIDE_JSON='["Blake3::g_function","Blake3::compress"]'
-HOP5_WIDE_JSON='["Blake3::compress","Blake3::g_function","Blake3::take_block","Blake3::take_u32","SystemDeserialize::read_nodes_n","VkDigest::lookup_jumps","VkDigest::node_onto","StarkHash::b3_dk_next_layer","StarkHash::b3_dk_hash_blocks","ProofDeserialize::read_u64_vec_n","ProofDeserialize::read_ext_vec_n","ProofDeserialize::read_digest_vec_at_n","StarkVerifier::build_affs","StarkVerifier::aff_lookup_jumps","Pcs::ext_row_onto","StarkVerifier::eval_at","Mmcs::frontier_merge","StarkHash::b3_rows_chunks","Pcs::select_rows","Mmcs::frontier_level","Mmcs::mmcs_compress","Pcs::ro_fold_2pt","Pcs::ro_fold_3pt","Pcs::ro_fold_1pt","StarkVerifier::b8_onto","UInt32::less_than_fields","StarkVerifier::rev_onto","Pcs::exp_by_bits","Mmcs::frontier_split","Pcs::flatten_ext_list","${\"name\":\"Lists::drop\",\"types\":[\"field\"]}","StarkVerifier::logup_fingerprint","ProofDeserialize::read_count_at","StarkHash::b3_w4_onto","SystemDeserialize::read_vk_u8","StarkVerifier::triple_mul","SystemDeserialize::node_deg","VkDigest::degree","StarkVerifier::aff_terms_add","ProofDeserialize::read_u64_vec_vec_n","${\"name\":\"Lists::length\",\"types\":[\"field\"]}","UInt64::eq","StarkVerifier::assert_same_limbs","Pcs::insert_at"]'
+HOP3_WIDE_JSON='["Blake3::g_function","Pcs::rows_pop","Pcs::ro_fold_3pt","ProofDeserialize::read_u64_vec_n","VkDigest::lookup_jumps","Blake3::take_u32","StarkVerifier::aff_lookup_jumps"]'
+HOP4_WIDE_JSON='["Blake3::g_function"]'
 
 build_hop_input() {
   local optc_json="$1"
@@ -461,7 +464,7 @@ blake3_file() {
   "$KEY_PARITY" digest "$1" | sed -n 's/.*blake3 \([0-9a-f]\{64\}\).*/\1/p'
 }
 
-echo "[ep1-tiling2] Step 1/6: Export Hop 1 (CompressWrap) and prove compact witness..."
+echo "[ep1-tiling2] Step 1/5: Export Hop 1 (CompressWrap) and prove compact witness..."
 "$STARK_EXPORT" export-trace "$WORK_DIR/hop1-compress-wrap.ixa" --compress-wrap
 "$STARK_EXPORT" export-trace "$WORK_DIR/stark-shrink-narrow.ixa" --stark-shrink-narrow
 # shellcheck disable=SC2086
@@ -473,7 +476,7 @@ echo "[ep1-tiling2] Step 1/6: Export Hop 1 (CompressWrap) and prove compact witn
   --hop-count 2 --intermediate-fri compact \
   --width 16 --shards 1 --headroom 20 $CPU_FLAG
 
-echo "[ep1-tiling2] Step 2/6: Export, size, tile, and prove Hop 2 (FixedHop(hop1_vk), W=12, S=6, 55 wide, binary FRI)..."
+echo "[ep1-tiling2] Step 2/5: Export, size, tile, and prove Hop 2 (FixedHop(hop1_vk), W=12, S=6, 55 wide, compact FRI, lgs=4)..."
 "$STARK_EXPORT" export-trace "$WORK_DIR/hop2-fixed.ixa" \
   --fixed-hop "$WORK_DIR/stage1-compact/hop1/root-vk.bin"
 # shellcheck disable=SC2086
@@ -503,10 +506,10 @@ assert_layout_places_le "Hop 2" "$WORK_DIR/hop2-t2/layout.json" 16777216
   --narrow "$WORK_DIR/hop2-fixed.ixa" \
   --out-dir "$WORK_DIR/hop2-prove" \
   --hop-count 1 --width 16 --shards 1 --headroom 20 $CPU_FLAG \
-  --prover-cache-dir none \
-  --prove-tiling2 "$WORK_DIR/hop2-t2/layout.json,$WORK_DIR/hop2-t2/fixed.bin,$WORK_DIR/hop2-t2/tables.bin,binary"
+  --prover-cache-dir none --lookup-group-size 4 \
+  --prove-tiling2 "$WORK_DIR/hop2-t2/layout.json,$WORK_DIR/hop2-t2/fixed.bin,$WORK_DIR/hop2-t2/tables.bin,compact"
 
-echo "[ep1-tiling2] Step 3/6: Export, size, tile, and prove Hop 3 (FixedHop(hop2_vk), W=12, S=6, 12 wide, binary FRI)..."
+echo "[ep1-tiling2] Step 3/5: Export, size, tile, and prove Hop 3 (FixedHop(hop2_vk), W=12, S=5, 7 wide, compact FRI, lgs=4)..."
 "$STARK_EXPORT" export-trace "$WORK_DIR/hop3-fixed.ixa" \
   --fixed-hop "$WORK_DIR/hop2-prove/root-vk.bin"
 # shellcheck disable=SC2086
@@ -514,13 +517,13 @@ echo "[ep1-tiling2] Step 3/6: Export, size, tile, and prove Hop 3 (FixedHop(hop2
   --root-dir "$WORK_DIR/hop2-prove" \
   --narrow "$WORK_DIR/hop3-fixed.ixa" \
   --out-dir "$WORK_DIR/hop3-size" \
-  --hop-count 1 --width 16 --shards 1 --headroom 15 $CPU_FLAG
+  --hop-count 1 --width 12 --shards 1 --headroom 15 $CPU_FLAG
 mkdir -p "$WORK_DIR/hop3-t2"
 build_hop_input \
   "$WORK_DIR/hop3-size/outer-optc.input.json" \
   "$WORK_DIR/hop3-size/sizing-report.json" \
   "$WORK_DIR/hop3-t2/outer-optb.input.json" \
-  12 6 10 "$HOP3_WIDE_JSON" \
+  12 5 5 "$HOP3_WIDE_JSON" \
   "$WORK_DIR/hop2-prove/root-vk.bin" \
   "$WORK_DIR/hop2-prove/root-proof.bin" \
   0
@@ -535,11 +538,11 @@ assert_layout_places_le "Hop 3" "$WORK_DIR/hop3-t2/layout.json" 16777216
   --root-dir "$WORK_DIR/hop2-prove" \
   --narrow "$WORK_DIR/hop3-fixed.ixa" \
   --out-dir "$WORK_DIR/hop3-prove" \
-  --hop-count 1 --width 16 --shards 1 --headroom 15 $CPU_FLAG \
-  --prover-cache-dir none \
-  --prove-tiling2 "$WORK_DIR/hop3-t2/layout.json,$WORK_DIR/hop3-t2/fixed.bin,$WORK_DIR/hop3-t2/tables.bin,binary"
+  --hop-count 1 --width 12 --shards 1 --headroom 15 $CPU_FLAG \
+  --prover-cache-dir none --lookup-group-size 4 \
+  --prove-tiling2 "$WORK_DIR/hop3-t2/layout.json,$WORK_DIR/hop3-t2/fixed.bin,$WORK_DIR/hop3-t2/tables.bin,compact"
 
-echo "[ep1-tiling2] Step 4/6: Export, size, tile, and prove Hop 4 (FixedHop(hop3_vk), W=12, S=3, 2 wide, binary FRI)..."
+echo "[ep1-tiling2] Step 4/5: Export, size, and tile Hop 4 outer (FixedHop(hop3_vk), W=20, S=1, <= 2^24, 1 wide)..."
 "$STARK_EXPORT" export-trace "$WORK_DIR/hop4-fixed.ixa" \
   --fixed-hop "$WORK_DIR/hop3-prove/root-vk.bin"
 # shellcheck disable=SC2086
@@ -547,13 +550,13 @@ echo "[ep1-tiling2] Step 4/6: Export, size, tile, and prove Hop 4 (FixedHop(hop3
   --root-dir "$WORK_DIR/hop3-prove" \
   --narrow "$WORK_DIR/hop4-fixed.ixa" \
   --out-dir "$WORK_DIR/hop4-size" \
-  --hop-count 1 --width 16 --shards 1 --headroom 15 $CPU_FLAG
+  --hop-count 1 --width 20 --shards 1 --headroom 15 $CPU_FLAG
 mkdir -p "$WORK_DIR/hop4-t2"
 build_hop_input \
   "$WORK_DIR/hop4-size/outer-optc.input.json" \
   "$WORK_DIR/hop4-size/sizing-report.json" \
   "$WORK_DIR/hop4-t2/outer-optb.input.json" \
-  12 3 10 "$HOP4_WIDE_JSON" \
+  20 1 3 "$HOP4_WIDE_JSON" \
   "$WORK_DIR/hop3-prove/root-vk.bin" \
   "$WORK_DIR/hop3-prove/root-proof.bin" \
   0
@@ -562,42 +565,9 @@ build_hop_input \
   "$WORK_DIR/hop4-t2/layout.json" \
   "$WORK_DIR/hop4-t2/fixed.bin" \
   "$WORK_DIR/hop4-t2/tables.bin"
-assert_layout_places_le "Hop 4" "$WORK_DIR/hop4-t2/layout.json" 33554432
-# shellcheck disable=SC2086
-"$TILING2_SIZE" \
-  --root-dir "$WORK_DIR/hop3-prove" \
-  --narrow "$WORK_DIR/hop4-fixed.ixa" \
-  --out-dir "$WORK_DIR/hop4-prove" \
-  --hop-count 1 --width 16 --shards 1 --headroom 15 $CPU_FLAG \
-  --prover-cache-dir none \
-  --prove-tiling2 "$WORK_DIR/hop4-t2/layout.json,$WORK_DIR/hop4-t2/fixed.bin,$WORK_DIR/hop4-t2/tables.bin,binary"
+assert_layout_places_le "Hop 4" "$WORK_DIR/hop4-t2/layout.json" 16777216
 
-echo "[ep1-tiling2] Step 5/6: Export, size, and tile Hop 5 outer (FixedHop(hop4_vk), W=24, S=1, <= 2^23, 44 wide)..."
-"$STARK_EXPORT" export-trace "$WORK_DIR/hop5-fixed.ixa" \
-  --fixed-hop "$WORK_DIR/hop4-prove/root-vk.bin"
-# shellcheck disable=SC2086
-"$TILING2_SIZE" \
-  --root-dir "$WORK_DIR/hop4-prove" \
-  --narrow "$WORK_DIR/hop5-fixed.ixa" \
-  --out-dir "$WORK_DIR/hop5-size" \
-  --hop-count 1 --width 16 --shards 1 --headroom 15 $CPU_FLAG
-mkdir -p "$WORK_DIR/hop5-t2"
-build_hop_input \
-  "$WORK_DIR/hop5-size/outer-optc.input.json" \
-  "$WORK_DIR/hop5-size/sizing-report.json" \
-  "$WORK_DIR/hop5-t2/outer-optb.input.json" \
-  24 1 5 "$HOP5_WIDE_JSON" \
-  "$WORK_DIR/hop4-prove/root-vk.bin" \
-  "$WORK_DIR/hop4-prove/root-proof.bin" \
-  0
-"$TILING_EXPORT2" --goldilocks \
-  "$WORK_DIR/hop5-t2/outer-optb.input.json" \
-  "$WORK_DIR/hop5-t2/layout.json" \
-  "$WORK_DIR/hop5-t2/fixed.bin" \
-  "$WORK_DIR/hop5-t2/tables.bin"
-assert_layout_places_le "Hop 5" "$WORK_DIR/hop5-t2/layout.json" 8388608
-
-echo "[ep1-tiling2] Step 6/6: Assemble bundle in $OUT_DIR..."
+echo "[ep1-tiling2] Step 5/5: Assemble 4-hop bundle in $OUT_DIR..."
 cp "$WORK_DIR/hop1-compress-wrap.ixa" "$OUT_DIR/hop1-compress-wrap.ixa"
 cp "$WORK_DIR/hop2-fixed.ixa" "$OUT_DIR/hop2-fixed.ixa"
 cp "$WORK_DIR/hop2-t2/layout.json" "$OUT_DIR/hop2-layout.json"
@@ -611,21 +581,16 @@ cp "$WORK_DIR/hop4-fixed.ixa" "$OUT_DIR/hop4-fixed.ixa"
 cp "$WORK_DIR/hop4-t2/layout.json" "$OUT_DIR/hop4-layout.json"
 cp "$WORK_DIR/hop4-t2/fixed.bin" "$OUT_DIR/hop4-fixed.bin"
 cp "$WORK_DIR/hop4-t2/tables.bin" "$OUT_DIR/hop4-tables.bin"
-cp "$WORK_DIR/hop5-fixed.ixa" "$OUT_DIR/hop5-fixed.ixa"
-cp "$WORK_DIR/hop5-t2/layout.json" "$OUT_DIR/hop5-layout.json"
-cp "$WORK_DIR/hop5-t2/fixed.bin" "$OUT_DIR/hop5-fixed.bin"
-cp "$WORK_DIR/hop5-t2/tables.bin" "$OUT_DIR/hop5-tables.bin"
 
 HOP1_B3="$(blake3_file "$OUT_DIR/hop1-compress-wrap.ixa")"
 HOP2_B3="$(jq -r '.artifact_blake3' "$OUT_DIR/hop2-layout.json")"
 HOP3_B3="$(jq -r '.artifact_blake3' "$OUT_DIR/hop3-layout.json")"
 HOP4_B3="$(jq -r '.artifact_blake3' "$OUT_DIR/hop4-layout.json")"
-HOP5_B3="$(jq -r '.artifact_blake3' "$OUT_DIR/hop5-layout.json")"
 
 cat > "$OUT_DIR/bundle.json" <<JSON
 {
   "version": 1,
-  "hops": 5,
+  "hops": 4,
   "intermediate": [
     {
       "kind": "wide",
@@ -637,39 +602,29 @@ cat > "$OUT_DIR/bundle.json" <<JSON
       "kind": "tiling2",
       "package": "hop2-fixed.ixa",
       "package_blake3": "$HOP2_B3",
-      "fri": "binary",
+      "fri": "compact",
       "layout_json": "hop2-layout.json",
       "fixed_bin": "hop2-fixed.bin",
       "tables_bin": "hop2-tables.bin",
-      "lookup_group_size": 3
+      "lookup_group_size": 4
     },
     {
       "kind": "tiling2",
       "package": "hop3-fixed.ixa",
       "package_blake3": "$HOP3_B3",
-      "fri": "binary",
+      "fri": "compact",
       "layout_json": "hop3-layout.json",
       "fixed_bin": "hop3-fixed.bin",
       "tables_bin": "hop3-tables.bin",
-      "lookup_group_size": 3
-    },
-    {
-      "kind": "tiling2",
-      "package": "hop4-fixed.ixa",
-      "package_blake3": "$HOP4_B3",
-      "fri": "binary",
-      "layout_json": "hop4-layout.json",
-      "fixed_bin": "hop4-fixed.bin",
-      "tables_bin": "hop4-tables.bin",
-      "lookup_group_size": 3
+      "lookup_group_size": 4
     }
   ],
   "outer": {
-    "package": "hop5-fixed.ixa",
-    "package_blake3": "$HOP5_B3",
-    "layout_json": "hop5-layout.json",
-    "fixed_bin": "hop5-fixed.bin",
-    "tables_bin": "hop5-tables.bin"
+    "package": "hop4-fixed.ixa",
+    "package_blake3": "$HOP4_B3",
+    "layout_json": "hop4-layout.json",
+    "fixed_bin": "hop4-fixed.bin",
+    "tables_bin": "hop4-tables.bin"
   }
 }
 JSON
@@ -679,5 +634,5 @@ cat "$OUT_DIR/bundle.json"
 
 if [[ "$UPDATE_PINS" -eq 1 ]]; then
   echo "[ep1-tiling2] Updating tools/ep1-tiling2/ and tools/formal-aiur.keys..."
-  (cd "$REPO_ROOT" && IX_SHRINK_SPILL_DIR="${IX_SHRINK_SPILL_DIR:-none}" IX_SHRINK_PROVER_CACHE=none lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 "$OUT_DIR")
+  (cd "$REPO_ROOT" && IX_SHRINK_PROVER_CACHE=none lake env lean --run Scripts/CheckFormalKeys.lean --update-tiling2 "$OUT_DIR")
 fi
