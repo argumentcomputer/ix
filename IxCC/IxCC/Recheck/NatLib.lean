@@ -146,7 +146,8 @@ def reread (inp : Input) (cands : Array (Ixon.Address × Ixon.Address)) : Except
   let seeds := (Src.Ingress.Seeds.of inp.hints pins).withNatLib cands
   let records ← (Src.Ingress.reach inp.env seeds).mapError fun m =>
     { stage := .ingress, code := "decode", message := m }
-  let p ← (Src.Ingress.readConsts inp.env records (inp.hints.roots.map (·.1))).mapError fun m =>
+  let roots := (inp.hints.roots.toList.map (·.1)).toArray
+  let p ← (Src.Ingress.readConsts inp.env records roots).mapError fun m =>
     { stage := .ingress, code := "ingress", message := m }
   let p := { p with known := { pins } }
   let p := { p with known := Src.Pinned.known p }
@@ -238,14 +239,99 @@ def codeless (p : Src.Program) (d : Src.CId) : Bool :=
   | some (.thm ..) | some (.induct ..) | some (.ctor ..) => true
   | _ => false
 
+/-- Whether the constant `d` of `p` is a recursor. -/
+def isRecursor (p : Src.Program) (d : Src.CId) : Bool :=
+  match p.decl? d with
+  | some (.recr ..) => true
+  | _ => false
+
+/-- Whether the definition `d` of `p` is a `casesOn` (`Src.Table.casesOnShape`,
+`Src.Table.sparseCasesShape`): a recursor applied to select a case, without recursion. -/
+def casesShaped (p : Src.Program) (d : Src.CId) : Bool :=
+  (Src.Table.casesOnShape p d).isSome || (Src.Table.sparseCasesShape p d).isSome
+
+/-- Breadth-first search from `frontier` (already in `seen`) through definition values
+(`valueConsts`), entering no `casesOn` (`casesShaped`), for at most `fuel` rounds: whether a
+value it enters mentions a recursor. -/
+def recursorLoop (p : Src.Program) : Nat → Src.NatSet → List Src.CId → Bool
+  | 0, _, _ | _, _, [] => false
+  | fuel + 1, seen, frontier =>
+    let found : Src.NatSet := frontier.foldl (init := .leaf) fun acc c =>
+      if casesShaped p c then acc
+      else (Src.NatMap.toList (valueConsts p c)).foldl (fun acc (d, _) => acc.insert d) acc
+    let found := Src.NatMap.toList found
+    found.any (fun (d, _) => isRecursor p d) ||
+      let new := found.filterMap fun (d, _) => if seen.contains d then none else some d
+      recursorLoop p fuel (new.foldl Src.NatSet.insert seen) new
+
+/-- Whether running the constant `h` of `p` can run a recursor: `h` is one, or a recursor is
+mentioned by a definition value reached from `h` through definition values without entering a
+`casesOn` (`recursorLoop`). Recursion machinery passes this (`Nat.brecOn`, `WellFounded.Nat.fix`
+through its fuelled loop), and so does every recursive function. -/
+def runsRecursor (p : Src.Program) (h : Src.CId) : Bool :=
+  isRecursor p h || recursorLoop p (p.size + 1) (Src.NatSet.ofList [h]) [h]
+
+/-- Whether `t` mentions only constants that run no code (`codeless`). -/
+def onlyCodeless (p : Src.Program) (t : Src.Term) : Bool :=
+  (Src.NatMap.toList (termConsts t .leaf)).all fun (d, _) => codeless p d
+
+/-- The value of the definition `c` of `p` under its leading λs, as `h args` with a constant
+head `h` other than `c`; `none` for any other value, declaration, or a value whose tree exceeds
+`Src.Table.maxBodyNodes`. -/
+def valueCall? (p : Src.Program) (c : Src.CId) : Option (Src.CId × List Src.Term.Arg) :=
+  match p.decl? c with
+  | some (.defn _ _ _ _ v) =>
+    if v.nodesLe Src.Table.maxBodyNodes then
+      match v.lams.2.spine with
+      | (.const h _, args) => if h != c then some (h, args) else none
+      | _ => none
+    else none
+  | _ => none
+
+/-- Whether one of `args`, given to the constant `h` of `p`, sits at a parameter whose declared
+domain in `h`'s type is a function type (`Π`) and mentions a constant that runs code: the
+argument is code handed to `h` as a function. -/
+def passesCode (p : Src.Program) (h : Src.CId) (args : List Src.Term.Arg) : Bool :=
+  match p.decl? h with
+  | some d =>
+    (args.zip d.type.pis.1).any fun ((a, _, _), (_, dom)) =>
+      (match dom with | .pi .. => true | _ => false) && !onlyCodeless p a
+  | none => false
+
+/-- **Whether the definition `c` of `p` is recursive by its value**, for at most `fuel` steps of
+the second case: its value under its leading λs is `h args` (`valueCall?`) and either
+* `h` runs a recursor (`runsRecursor`) and some argument hands `h` code as a function
+  (`passesCode`): `c`'s body is the functional of recursion machinery (`T.brecOn` with `c._f`,
+  `WellFounded.Nat.fix` with a λ, a recursor with its minor premises); or
+* every argument mentions only constants that run no code (`onlyCodeless`: variables,
+  constructors, types, proofs) and `h` is recursive by its value: `c` only passes its arguments
+  on, possibly packed into constructors, as `f` does to `f._unary`.
+
+A definition whose value calls a recursive function with computed data arguments
+(`normalize xs := normalizeLoop xs xs.size`), or forwards its own function argument to a loop
+(`WellFounded.Nat.fix`, whose `F` is a variable), is not recursive by its value. Each step of the
+second case moves to the value of `h`; when `fuel` runs out the answer is `false`
+(`ownUnfolding?` gives `p.size + 1`, more than any chain of distinct constants). -/
+def recursiveByValue (p : Src.Program) : Nat → Src.CId → Bool
+  | 0, _ => false
+  | fuel + 1, c =>
+    match valueCall? p c with
+    | none => false
+    | some (h, args) =>
+      (passesCode p h args && runsRecursor p h) ||
+        (args.all (fun (a, _, _) => onlyCodeless p a) && recursiveByValue p fuel h)
+
 /-- How an unfolding proposal about a function `c` of the library `L` of `p` stands: `some (c, ty)`
 with its theorem's statement `ty` when it is `c`'s own unfolding, `none` otherwise. Its own
-unfolding is an equation `Src.Table.checkEqn` accepts whose right side mentions `c` (a recursive
-unfolding) and no constant that runs code (`codeless`) outside `L` but `c`: a recursive
-definition's `eq_def` calls what the definition's code calls. Anything else would replace `c`'s
-code by that right side: an entry's correctness theorem (`NatEntry.gcd a b = Nat.gcd a b`) by the
-primitive whose slow edge calls the entry, a helper's specification (`cmpLoop a b k = compare
-(toNatPrefix a k) (toNatPrefix b k)`) by computations on naturals the library exists to avoid. -/
+unfolding is an equation `Src.Table.checkEqn` accepts about a function recursive by its value
+(`recursiveByValue`), whose right side mentions `c` (a recursive unfolding) and no constant that
+runs code (`codeless`) outside `L` but `c`: a recursive definition's `eq_def` calls what the
+definition's code calls. Anything else would replace `c`'s code by that right side: an entry's
+correctness theorem (`NatEntry.gcd a b = Nat.gcd a b`) by the primitive whose slow edge calls the
+entry, a helper's specification (`cmpLoop a b k = compare (toNatPrefix a k) (toNatPrefix b k)`)
+by computations on naturals the library exists to avoid, a recursive lemma about a definition
+that is not recursive (`normalize xs = if … then normalize xs.pop else xs`) by a recursion the
+definition does not have. -/
 def ownUnfolding? (p : Src.Program) (L : Src.NatSet) (c : Src.CId) (prop : Src.Proposal) :
     Option (Src.CId × Src.Term) := do
   let t ← prop.theorem?.bind p.lookup
@@ -253,6 +339,7 @@ def ownUnfolding? (p : Src.Program) (L : Src.NatSet) (c : Src.CId) (prop : Src.P
   let (_, _, rhs) ← Src.Table.eqApp? p ty.pis.2
   guard (rhs.mentions c && (Src.NatMap.toList (termConsts rhs .leaf)).all fun (d, _) =>
     d == c || L.contains d || codeless p d)
+  guard (recursiveByValue p (p.size + 1) c)
   guard (Src.Table.checkEqn p c t).isOk
   pure (c, ty)
 
@@ -266,10 +353,15 @@ whatever the order of `props` and the theorems' addresses.
 What the rule does not see, since it decides by statements and not by names:
 * a function of `L` that is recursive, whose closure carries no own unfolding of it but carries a
   closed form, is compiled from its value;
-* a recursive equation that calls only functions of `L` but is not the definition's `eq_def` is
-  kept as an own unfolding (`normalize xs = if … then normalize xs.pop else xs` for a `normalize`
-  defined through a loop), and two such equations about one function that state different
-  equations withdraw both;
+* a recursive equation about a function recursive by its value (`recursiveByValue`) that calls
+  only functions of `L` but is not the definition's `eq_def` is kept as an own unfolding, and two
+  such equations about one function that state different equations withdraw both;
+* `recursiveByValue` reads the shape of the value, not the elaborator's record of a recursion: a
+  definition that hands a function with code to a recursive higher-order function
+  (`List.foldl (fun …) …`) counts as recursive by its value, so a recursive lemma about it is
+  kept: the library's descent gate then refuses the compile unless the lemma's recursion has a
+  descent rule, and the function's code still comes from a checked equation, never from a
+  statement that is not a theorem;
 * `L` is closed under the constants definition values mention, proofs inside them included
   (`libraryOf`), so a definition the library also calls from elsewhere, such as a core function,
   is in `L` and keeps only its own unfolding for every caller. -/
@@ -277,13 +369,14 @@ def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Propo
     Array Src.Proposal :=
   let about (prop : Src.Proposal) : Option Src.CId :=
     if prop.kind == .eqn then (p.lookup prop.subject).filter L.contains else none
-  let info := props.map fun prop => (prop, (about prop).map fun c => ownUnfolding? p L c prop)
+  let info := props.toList.map fun prop =>
+    (prop, (about prop).map fun c => ownUnfolding? p L c prop)
   let own := info.filterMap fun (_, o) => o.bind id
-  info.filterMap fun
+  (info.filterMap fun
     | (prop, none) => some prop
     | (_, some none) => none
     | (prop, some (some (c, ty))) =>
-      if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none
+      if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none).toArray
 
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's
 `nUser` roots, the entries, and the diagnostics of the candidates refused. -/
