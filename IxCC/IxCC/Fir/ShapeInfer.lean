@@ -411,6 +411,12 @@ def optGroupOf (t : Tables) (dynDatas : List DynData) (d : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d then (dynDatas[d - db]?).bind (·.optGroup?) else none
 
+/-- Whether the first field tag list is subsumed by the second, position by position: equal tags;
+an `optBot` entry under a concrete `autoOptions` entry of its group; or an array packed in a width
+at most the other's. Two entries of one constructor that meet at a binder hold values of one source type, so
+arrays whose packed widths differ there differ only in the element range seen so far (an array
+filled with `0` is bytes, the limb array it meets is words); taking the wider entry keeps the
+struct instead of losing it to `any`, which no later round recovers. -/
 private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData) :
     List FieldTag → List FieldTag → Bool
   | [], [] => true
@@ -422,12 +428,14 @@ private def fieldTagsMoreSpecific (t : Tables) (dynDatas : List DynData) :
           match isOptBot t b, optGroupOf t dynDatas d with
           | some gi1, some gi2 => gi1 == gi2
           | _, _ => false
+        | .arr (.packed w1), .arr (.packed w2) => decide (w1.size ≤ w2.size)
+        | .arrNested (.packed w1), .arrNested (.packed w2) => decide (w1.size ≤ w2.size)
         | _, _ => false
     ok && fieldTagsMoreSpecific t dynDatas r1 r2
   | _, _ => false
 
-/-- If `d1` and `d2` are `DynData` entries of the same constructor where one strictly specializes
-`optBot` fields of the other into concrete `autoOptions` entries, return the more specific index. -/
+/-- If `d1` and `d2` are `DynData` entries of the same constructor where one subsumes the other
+(`fieldTagsMoreSpecific`), return the subsuming index. -/
 def dynMoreSpecific (t : Tables) (dynDatas : List DynData) (d1 d2 : Nat) : Option Nat :=
   let db := dynBase t
   if db ≤ d1 && db ≤ d2 then
