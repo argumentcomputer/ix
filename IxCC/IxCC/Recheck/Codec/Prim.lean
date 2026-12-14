@@ -70,19 +70,19 @@ def getBool : Dec Bool
   | 1 :: r => some (true, r)
   | _ => none
 
-def getListN {α : Type} (f : Dec α) : Nat → Dec (List α)
-  | 0, bs => some ([], bs)
-  | n + 1, bs => match f bs with
-    | some (a, bs') => match getListN f n bs' with
-      | some (as, bs'') => some (a :: as, bs'')
-      | none => none
+/-- `n` elements after the ones already read, which `acc` holds in reverse. Tail-recursive, so a
+long list does not grow the native stack. -/
+def getListAcc {α : Type} (f : Dec α) : Nat → List α → Dec (List α)
+  | 0, acc, bs => some (acc.reverse, bs)
+  | n + 1, acc, bs => match f bs with
+    | some (a, bs') => getListAcc f n (a :: acc) bs'
     | none => none
 
 /-- A count, then that many elements. A count larger than the bytes left is refused before any
 element is read: every element encoding takes at least one byte. -/
 def getList {α : Type} (f : Dec α) : Dec (List α) := fun bs =>
   match getNat bs with
-  | some (n, bs') => if n ≤ bs'.length then getListN f n bs' else none
+  | some (n, bs') => if n ≤ bs'.length then getListAcc f n [] bs' else none
   | none => none
 
 def getPair {α β : Type} (f : Dec α) (g : Dec β) : Dec (α × β) := fun bs =>
@@ -149,14 +149,15 @@ theorem getNat_putNat (n : Nat) (r : List UInt8) (h : n < natBound) :
 theorem getBool_putBool (b : Bool) (r : List UInt8) : getBool (putBool b ++ r) = some (b, r) := by
   cases b <;> rfl
 
-theorem getListN_putList {α : Type} {f : Dec α} {put : α → List UInt8} (xs : List α)
-    (r : List UInt8) (h : ∀ x ∈ xs, ∀ r, f (put x ++ r) = some (x, r)) :
-    getListN f xs.length (xs.flatMap put ++ r) = some (xs, r) := by
-  induction xs with
-  | nil => rfl
+theorem getListAcc_putList {α : Type} {f : Dec α} {put : α → List UInt8} (xs : List α)
+    (acc : List α) (r : List UInt8) (h : ∀ x ∈ xs, ∀ r, f (put x ++ r) = some (x, r)) :
+    getListAcc f xs.length acc (xs.flatMap put ++ r) = some (acc.reverse ++ xs, r) := by
+  induction xs generalizing acc with
+  | nil => simp [getListAcc]
   | cons x xs ih =>
-    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, getListN,
-      h x List.mem_cons_self, ih (fun y hy => h y (List.mem_cons_of_mem x hy))]
+    simp only [List.length_cons, List.flatMap_cons, List.append_assoc, getListAcc,
+      h x List.mem_cons_self, ih (x :: acc) (fun y hy => h y (List.mem_cons_of_mem x hy)),
+      List.reverse_cons, List.append_assoc, List.singleton_append]
 
 private theorem length_le_flatMap {α : Type} {put : α → List UInt8} (xs : List α)
     (hne : ∀ x ∈ xs, put x ≠ []) : xs.length ≤ (xs.flatMap put).length := by
@@ -182,7 +183,7 @@ theorem getList_putList {α : Type} {f : Dec α} {put : α → List UInt8} (xs :
     simp only [List.length_append]
     omega
   simp only [getList, putList, List.append_assoc, getNat_putNat _ _ hlen, hle, ↓reduceIte,
-    getListN_putList xs r h]
+    getListAcc_putList xs [] r h, List.reverse_nil, List.nil_append]
 
 theorem getPair_putPair {α β : Type} {f : Dec α} {g : Dec β} {putA : α → List UInt8}
     {putB : β → List UInt8} (p : α × β) (r : List UInt8)

@@ -523,10 +523,10 @@ theorem getFrame_fits {l : Xv.Stacking.FrameLayout} (h : frameFits l = true) (r 
 end CertRoundTrip
 
 open CertRoundTrip in
-/-- **The plain certificate codec round-trips**: a certificate the decoder accepts in every part
-(`Cert.fits`) reads back from its encoding as itself. -/
-theorem _root_.IxCC.Recheck.Cert.decode_encode {c : Cert} (h : c.fits = true) :
-    Cert.decode c.encode = some c := by
+/-- A certificate the decoder accepts in every part (`Cert.fits`) reads back from its encoding
+followed by any bytes, leaving those bytes. -/
+theorem getCert_fits {c : Cert} (h : c.fits = true) (r : List UInt8) :
+    getCert (putCert c ++ r) = some (c, r) := by
   obtain ⟨table, relevance, mid, alloc, frames, order, allowRbp⟩ := c
   simp only [Cert.fits, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
@@ -536,11 +536,16 @@ theorem _root_.IxCC.Recheck.Cert.decode_encode {c : Cert} (h : c.fits = true) :
     (fun _ hx r => getFrame_fits hx r)
   have e6 := getList_fits (f := getNats) (put := putNats) h6 (fun x => putList_ne_nil putNat x)
     (fun _ hx r => getNats_fits hx r)
-  have hall : getCert (putCert ⟨table, relevance, mid, alloc, frames, order, allowRbp⟩ ++ []) =
-      some (⟨table, relevance, mid, alloc, frames, order, allowRbp⟩, []) := by
-    cases allowRbp <;>
-      simp [putCert, getCert, List.append_assoc, getTable_fits h1, getAnn_fits h2,
-        getMid_fits h3, e4, e5, e6, putBool, getBool]
+  cases allowRbp <;>
+    simp [putCert, getCert, List.append_assoc, getTable_fits h1, getAnn_fits h2,
+      getMid_fits h3, e4, e5, e6, putBool, getBool]
+
+open CertRoundTrip in
+/-- **The plain certificate codec round-trips**: a certificate the decoder accepts in every part
+(`Cert.fits`) reads back from its encoding as itself. -/
+theorem _root_.IxCC.Recheck.Cert.decode_encode {c : Cert} (h : c.fits = true) :
+    Cert.decode c.encode = some c := by
+  have hall := getCert_fits h []
   simp only [List.append_nil] at hall
   simp [Cert.decode, Cert.encode, decodeAll, hall]
 

@@ -9,14 +9,18 @@ fields in declaration order; an optional is `putOption`; a list of steps, fields
 alternatives is `putList`; a function-map trie (`SkelMap`, `Src.NatMap`) is a leaf byte `0` or a
 node byte `1`, the node's optional value, then its `zero` and `one` subtries.
 
-The recursive decoders (`getSkel`, `getSkelMap`, `getNatMap`) spend one unit of fuel per node,
-and `Proposal.decode` gives them the input's length: every node takes at least one byte, so no
-encoding runs out of fuel. They refuse truncation, trailing bytes (`decodeAll`), an out-of-range
-tag, a non-shortest natural and a natural or count at or above `natBound`.
+The recursive decoders (`getSkel`, `getSkelMap`, `getNatMap`) spend one unit of fuel per level
+of nesting, and `Proposal.decode` gives them `Certificate.maxDepth`, which bounds the native stack
+the decoder uses whatever the input. Admission spends at least as much: `bodyMap?` starts from
+`maxDepth` and `code?` spends one unit per level where `getSkel` does, and one more per
+alternative and default; so the bound refuses no proposal admission accepts. The decoders refuse
+truncation, trailing bytes (`decodeAll`), an out-of-range tag, a non-shortest natural, a natural
+or count at or above `natBound`, and nesting past the fuel.
 
 `decode_encode` is the round trip for every proposal whose naturals and list lengths are below
-`natBound` (`Proposal.fits`). The checker never depends on this codec: what decodes is what is
-checked (`bodyMap?` and the admissions run on the decoded proposal). -/
+`natBound` and whose nesting is within `maxDepth` (`Proposal.fits`). The checker never depends on
+this codec: what decodes is what is checked (`bodyMap?` and the admissions run on the decoded
+proposal). -/
 
 set_option autoImplicit false
 
@@ -207,7 +211,7 @@ def getFlags : Dec (List Bool) := getList getBool
 
 def getUniq : Dec (List Bool × Bool) := getPair getFlags getBool
 
-/-- A proposal; each recursive part may be as many nodes deep as there are bytes. -/
+/-- A proposal; each recursive part at most `fuel` levels deep. -/
 def getProposal (fuel : Nat) : Dec Proposal := fun bs => do
   let (format, bs) ← getFormat bs
   let (bodies, bs) ← getSkelMap fuel bs
@@ -218,9 +222,10 @@ def getProposal (fuel : Nat) : Dec Proposal := fun bs => do
 def _root_.IxCC.Own.Plain.Certificate.Proposal.encode (p : Proposal) : ByteArray :=
   ⟨(putProposal p).toArray⟩
 
-/-- Decode a whole ownership certificate, refusing trailing bytes. -/
+/-- Decode a whole ownership certificate, at most `Certificate.maxDepth` levels deep, refusing
+trailing bytes. -/
 def _root_.IxCC.Own.Plain.Certificate.Proposal.decode (bs : ByteArray) : Option Proposal :=
-  decodeAll (getProposal bs.size) bs
+  decodeAll (getProposal IxCC.Own.Plain.Certificate.maxDepth) bs
 
 /-! ## The bound of the round trip -/
 
@@ -272,10 +277,41 @@ def natMapFits {α : Type} (f : α → Bool) : Src.NatMap α → Bool
 
 def flagsFit (bs : List Bool) : Bool := natFits bs.length
 
-/-- Every natural and list length of a proposal is below `natBound`: the proposals
-`decode_encode` covers. -/
+mutual
+/-- The fuel `getSkel` spends reading a skeleton: one per level of nesting. -/
+def Skel.depth : Skel → Nat
+  | .seq _ k | .act _ k | .bind k | .reset _ _ _ _ _ k | .reuse _ _ k | .dropSlot _ k
+  | .ensureUnique k => Skel.depth k + 1
+  | .join _ body k => max (Skel.depth body) (Skel.depth k) + 1
+  | .jump | .ret | .tail | .trap => 1
+  | .case alts dflt => max (Skel.skelsDepth alts) (Skel.optDepth dflt) + 1
+
+def Skel.skelsDepth : List Skel → Nat
+  | [] => 0
+  | s :: ss => max (Skel.depth s) (Skel.skelsDepth ss)
+
+def Skel.optDepth : Option Skel → Nat
+  | none => 0
+  | some s => Skel.depth s
+end
+
+/-- The fuel `getSkelMap` spends reading a function map. -/
+def SkelMap.depth : SkelMap → Nat
+  | .leaf => 1
+  | .node v z o => max (Skel.optDepth v) (max (SkelMap.depth z) (SkelMap.depth o)) + 1
+
+/-- The fuel `getNatMap` spends reading a map. -/
+def natMapDepth {α : Type} : Src.NatMap α → Nat
+  | .leaf => 1
+  | .node _ z o => max (natMapDepth z) (natMapDepth o) + 1
+
+/-- Every natural and list length of a proposal is below `natBound` and its maps nest at most
+`Certificate.maxDepth` levels: the proposals `decode_encode` covers. -/
 def _root_.IxCC.Own.Plain.Certificate.Proposal.fits (p : Proposal) : Bool :=
-  SkelMap.fits p.bodies && natMapFits flagsFit p.borrows && natMapFits (fun u => flagsFit u.1) p.uniqs
+  SkelMap.fits p.bodies && natMapFits flagsFit p.borrows && natMapFits (fun u => flagsFit u.1) p.uniqs &&
+    decide (SkelMap.depth p.bodies ≤ IxCC.Own.Plain.Certificate.maxDepth) &&
+    decide (natMapDepth p.borrows ≤ IxCC.Own.Plain.Certificate.maxDepth) &&
+    decide (natMapDepth p.uniqs ≤ IxCC.Own.Plain.Certificate.maxDepth)
 
 /-! ## Round trip -/
 
@@ -354,52 +390,55 @@ theorem getNat_list {ns : List Nat} (hlen : natFits ns.length = true)
   exact getList_putList ns r (by simpa [natFits] using hlen) (fun n _ => putNat_ne_nil n)
     (fun n hn r => getNat_fits (h n hn) r)
 
+theorem Skel.depth_pos (s : Skel) : 0 < Skel.depth s := by
+  cases s <;> simp [Skel.depth]
+
 mutual
-/-- A skeleton round-trips with as much fuel as its encoding has bytes. -/
+/-- A skeleton round-trips with as much fuel as it nests. -/
 theorem getSkel_putSkel : ∀ (s : Skel), Skel.fits s = true → ∀ (fuel : Nat) (r : List UInt8),
-    (putSkel s).length ≤ fuel → getSkel fuel (putSkel s ++ r) = some (s, r)
+    Skel.depth s ≤ fuel → getSkel fuel (putSkel s ++ r) = some (s, r)
   | .seq steps rest, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
-    have ih := getSkel_putSkel rest h.2 fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel rest h.2 fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, List.append_assoc, getStep_list h.1.1 h.1.2, ih]
   | .act a k, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
-    have ih := getSkel_putSkel k h.2 fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel k h.2 fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, List.append_assoc, getAction_putAction h.1, ih]
   | .bind k, h, fuel + 1, r, hl => by
     simp only [Skel.fits] at h
-    have ih := getSkel_putSkel k h fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel k h fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, ih]
   | .reset s x ci fs u k, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
     obtain ⟨⟨⟨⟨hs, hx⟩, hci⟩, hfs⟩, hk⟩ := h
-    have ih := getSkel_putSkel k hk fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel k hk fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, List.append_assoc, getNat_fits hs, getNat_fits hx, getNat_fits hci,
       getFields_putFields hfs, getBool_putBool, ih]
   | .reuse s u k, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
-    have ih := getSkel_putSkel k h.2 fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel k h.2 fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, List.append_assoc, getNat_fits h.1, getBool_putBool, ih]
   | .dropSlot s k, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
-    have ih := getSkel_putSkel k h.2 fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel k h.2 fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, List.append_assoc, getNat_fits h.1, ih]
   | .ensureUnique k, h, fuel + 1, r, hl => by
     simp only [Skel.fits] at h
-    have ih := getSkel_putSkel k h fuel r (by simp [putSkel] at hl; omega)
+    have ih := getSkel_putSkel k h fuel r (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, ih]
   | .join captured body k, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
     obtain ⟨⟨⟨hlen, hc⟩, hb⟩, hk⟩ := h
-    have ihk := getSkel_putSkel k hk fuel r (by simp [putSkel] at hl; omega)
-    have ihb := getSkel_putSkel body hb fuel (putSkel k ++ r) (by simp [putSkel] at hl; omega)
+    have ihk := getSkel_putSkel k hk fuel r (by simp only [Skel.depth] at hl; omega)
+    have ihb := getSkel_putSkel body hb fuel (putSkel k ++ r)
+      (by simp only [Skel.depth] at hl; omega)
     simp [putSkel, getSkel, List.append_assoc, getNat_list hlen hc, ihb, ihk]
   | .jump, _, _ + 1, _, _ => rfl
   | .case alts dflt, h, fuel + 1, r, hl => by
     simp only [Skel.fits, Bool.and_eq_true] at h
     obtain ⟨⟨hlen, hs⟩, ho⟩ := h
-    have hl' : (putSkels alts).length + (putOptSkel dflt).length ≤ fuel := by
-      simp [putSkel] at hl; omega
+    simp only [Skel.depth] at hl
     have hlist : getList (getSkel fuel) (putList putSkel alts ++ (putOptSkel dflt ++ r)) =
         some (alts, putOptSkel dflt ++ r) :=
       getList_putList alts _ (by simpa [natFits] using hlen) (fun s _ => putSkel_ne_nil s)
@@ -411,15 +450,15 @@ theorem getSkel_putSkel : ∀ (s : Skel), Skel.fits s = true → ∀ (fuel : Nat
   | .ret, _, _ + 1, _, _ => rfl
   | .tail, _, _ + 1, _, _ => rfl
   | .trap, _, _ + 1, _, _ => rfl
-  | s, _, 0, _, hl => absurd hl (by have := List.length_pos_iff.mpr (putSkel_ne_nil s); omega)
+  | s, _, 0, _, hl => absurd hl (by have := Skel.depth_pos s; omega)
 
 theorem getSkels_putSkels : ∀ (ss : List Skel), Skel.skelsFit ss = true → ∀ (fuel : Nat),
-    (putSkels ss).length ≤ fuel →
+    Skel.skelsDepth ss ≤ fuel →
     ∀ s ∈ ss, ∀ (r : List UInt8), getSkel fuel (putSkel s ++ r) = some (s, r)
   | [], _, _, _, s, hs, _ => absurd hs (List.not_mem_nil)
   | t :: ts, h, fuel, hl, s, hs, r => by
     simp only [Skel.skelsFit, Bool.and_eq_true] at h
-    simp only [putSkels, List.length_append] at hl
+    simp only [Skel.skelsDepth] at hl
     have h1 := getSkel_putSkel t h.1 fuel r (by omega)
     have h2 := getSkels_putSkels ts h.2 fuel (by omega)
     rcases List.mem_cons.mp hs with rfl | hs
@@ -427,46 +466,46 @@ theorem getSkels_putSkels : ∀ (ss : List Skel), Skel.skelsFit ss = true → �
     · exact h2 s hs r
 
 theorem getOptSkel_putOptSkel : ∀ (o : Option Skel), Skel.optFits o = true → ∀ (fuel : Nat)
-    (r : List UInt8), (putOptSkel o).length ≤ fuel + 1 →
+    (r : List UInt8), Skel.optDepth o ≤ fuel →
     getOption (getSkel fuel) (putOptSkel o ++ r) = some (o, r)
   | none, _, _, _, _ => rfl
   | some s, h, fuel, r, hl => by
     simp only [Skel.optFits] at h
-    simp only [putOptSkel, List.length_cons] at hl
-    simp [putOptSkel, getOption, getSkel_putSkel s h fuel r (by omega)]
+    simp only [Skel.optDepth] at hl
+    simp [putOptSkel, getOption, getSkel_putSkel s h fuel r hl]
 end
 
 theorem getSkelMap_putSkelMap : ∀ (m : SkelMap), SkelMap.fits m = true → ∀ (fuel : Nat)
-    (r : List UInt8), (putSkelMap m).length ≤ fuel →
+    (r : List UInt8), SkelMap.depth m ≤ fuel →
     getSkelMap fuel (putSkelMap m ++ r) = some (m, r)
   | .leaf, _, _ + 1, _, _ => rfl
   | .node v z o, h, fuel + 1, r, hl => by
     simp only [SkelMap.fits, Bool.and_eq_true] at h
     obtain ⟨⟨hv, hz⟩, ho⟩ := h
-    simp only [putSkelMap, List.length_cons, List.length_append] at hl
+    simp only [SkelMap.depth] at hl
     have hv' := getOptSkel_putOptSkel v hv fuel (putSkelMap z ++ putSkelMap o ++ r) (by omega)
     have hz' := getSkelMap_putSkelMap z hz fuel (putSkelMap o ++ r) (by omega)
     have ho' := getSkelMap_putSkelMap o ho fuel r (by omega)
     simp only [putSkelMap, List.cons_append, List.append_assoc] at hv' ⊢
     simp [getSkelMap, hv', hz', ho']
-  | m, _, 0, _, hl => by cases m <;> simp [putSkelMap] at hl
+  | m, _, 0, _, hl => by cases m <;> simp [SkelMap.depth] at hl
 
 theorem getNatMap_putNatMap {α : Type} {f : Dec α} {put : α → List UInt8} {ok : α → Bool}
     (hf : ∀ a, ok a = true → ∀ r, f (put a ++ r) = some (a, r)) :
     ∀ (m : Src.NatMap α), natMapFits ok m = true → ∀ (fuel : Nat) (r : List UInt8),
-    (putNatMap put m).length ≤ fuel → getNatMap f fuel (putNatMap put m ++ r) = some (m, r)
+    natMapDepth m ≤ fuel → getNatMap f fuel (putNatMap put m ++ r) = some (m, r)
   | .leaf, _, _ + 1, _, _ => rfl
   | .node v z o, h, fuel + 1, r, hl => by
     simp only [natMapFits, Bool.and_eq_true, Option.all_eq_true] at h
     obtain ⟨⟨hv, hz⟩, ho⟩ := h
-    simp only [putNatMap, List.length_cons, List.length_append] at hl
+    simp only [natMapDepth] at hl
     have hv' := getOption_putOption (f := f) (put := put) v (putNatMap put z ++ putNatMap put o ++ r)
       (fun a ha r => hf a (hv a ha) r)
     have hz' := getNatMap_putNatMap hf z hz fuel (putNatMap put o ++ r) (by omega)
     have ho' := getNatMap_putNatMap hf o ho fuel r (by omega)
     simp only [List.append_assoc] at hv'
     simp [putNatMap, getNatMap, List.append_assoc, hv', hz', ho']
-  | m, _, 0, _, hl => by cases m <;> simp [putNatMap] at hl
+  | m, _, 0, _, hl => by cases m <;> simp [natMapDepth] at hl
 
 theorem getFlags_putFlags {bs : List Bool} (h : flagsFit bs = true) (r : List UInt8) :
     getFlags (putFlags bs ++ r) = some (bs, r) := by
@@ -478,33 +517,29 @@ theorem getFormat_putFormat (f : Format) (r : List UInt8) :
     getFormat (putFormat f ++ r) = some (f, r) := by
   cases f <;> rfl
 
-theorem getProposal_putProposal (p : Proposal) (h : p.fits = true) (fuel : Nat) (r : List UInt8)
-    (hl : (putProposal p).length ≤ fuel) : getProposal fuel (putProposal p ++ r) = some (p, r) := by
+theorem getProposal_putProposal (p : Proposal) (h : p.fits = true) (r : List UInt8) :
+    getProposal IxCC.Own.Plain.Certificate.maxDepth (putProposal p ++ r) = some (p, r) := by
   cases p with
   | mk format bodies borrows uniqs =>
-    simp only [Proposal.fits, Bool.and_eq_true] at h
-    obtain ⟨⟨hb, hbr⟩, hu⟩ := h
-    simp only [putProposal, List.length_append] at hl
-    have hb' := getSkelMap_putSkelMap bodies hb fuel
-      (putNatMap putFlags borrows ++ (putNatMap putUniq uniqs ++ r)) (by omega)
+    simp only [Proposal.fits, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨hb, hbr⟩, hu⟩, db⟩, dbr⟩, du⟩ := h
+    have hb' := getSkelMap_putSkelMap bodies hb _
+      (putNatMap putFlags borrows ++ (putNatMap putUniq uniqs ++ r)) db
     have hbr' := getNatMap_putNatMap (f := getFlags) (put := putFlags) (ok := flagsFit)
-      (fun a ha r => getFlags_putFlags ha r) borrows hbr fuel (putNatMap putUniq uniqs ++ r)
-      (by omega)
+      (fun a ha r => getFlags_putFlags ha r) borrows hbr _ (putNatMap putUniq uniqs ++ r) dbr
     have hu' := getNatMap_putNatMap (f := getUniq) (put := putUniq) (ok := fun u => flagsFit u.1)
       (fun a ha r => getPair_putPair a r (fun r => getFlags_putFlags ha r)
-        (fun r => getBool_putBool a.2 r)) uniqs hu fuel r (by omega)
+        (fun r => getBool_putBool a.2 r)) uniqs hu _ r du
     simp [putProposal, getProposal, List.append_assoc, getFormat_putFormat, hb', hbr', hu']
 
-/-- **Round trip.** Every proposal whose naturals and list lengths are below `natBound` decodes
-from its encoding. -/
+/-- **Round trip.** Every proposal whose naturals and list lengths are below `natBound` and whose
+maps nest within `Certificate.maxDepth` decodes from its encoding. -/
 theorem decode_encode (p : Proposal) (h : p.fits = true) : Proposal.decode p.encode = some p := by
-  have hrt := getProposal_putProposal p h (putProposal p).length [] (Nat.le_refl _)
+  have hrt := getProposal_putProposal p h []
   rw [List.append_nil] at hrt
-  have hsize : (Proposal.encode p).size = (putProposal p).length := by
-    simp [Proposal.encode, ByteArray.size]
   have hdata : (Proposal.encode p).data.toList = putProposal p := by simp [Proposal.encode]
   unfold Proposal.decode decodeAll
-  rw [hsize, hdata, hrt]
+  rw [hdata, hrt]
 
 /-! ## Hostile inputs -/
 
@@ -547,6 +582,11 @@ def sampleBytes : List UInt8 := putProposal sampleProposal
 #guard (Proposal.decode ⟨#[0, 1, 1, 1, 1, 3, 10, 0, 0, 0, 0]⟩).isSome
 #guard (Proposal.decode ⟨#[0, 1, 1, 4, 1, 2, 10, 0, 0, 0, 0]⟩).isNone
 #guard (Proposal.decode ⟨#[0, 1, 2, 0, 0, 0, 0]⟩).isNone
+-- nesting: the deepest skeleton the fuel admits, and one level more
+#guard (Proposal.decode ⟨(#[0, 1, 1] ++ (List.replicate (IxCC.Own.Plain.Certificate.maxDepth - 2) 2).toArray ++
+  #[10, 0, 0, 0, 0])⟩).isSome
+#guard (Proposal.decode ⟨(#[0, 1, 1] ++ (List.replicate (IxCC.Own.Plain.Certificate.maxDepth - 1) 2).toArray ++
+  #[10, 0, 0, 0, 0])⟩).isNone
 -- a list count larger than the bytes left
 #guard (Proposal.decode ⟨#[0, 1, 1, 9, 50, 10, 0, 0, 0, 0]⟩).isNone
 
