@@ -92,6 +92,9 @@ import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsEntryResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlResult
+import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
+import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
+import IxCC.Cfg.Rc.Proof.Array.CellsCallOwned
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1522,3 +1525,15 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_regBound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_regBound
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.programOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.programOk
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.retFit_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.retFit_of
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_call_argsFit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_call_argsFit
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_call_owned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_call_owned
