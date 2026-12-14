@@ -539,9 +539,10 @@ theorem instrRaw_natTagged_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : 
       Rt.NatCells.withCoercedArgs f R (List.replicate as.length none) as fun las =>
         Rt.NatCells.primCells f R.base R.slow Rt.NatCells.failHere x op las
           (as.map (R.known f)) := by
+  have h64 : R.rawNat64 f x op as = false := by
+    simp [Rt.NatCells.CellTables.rawNat64, hxw]
   cases op <;> simp [Rt.NatCells.isNatPrim] at hop <;> simp [compareOf] at hcmp <;>
-    simp only [Rt.NatCells.instrRaw, compareOf, hxw, Option.isSome_none, Bool.false_and,
-      Bool.false_eq_true, ↓reduceIte]
+    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, Bool.false_eq_true, ↓reduceIte]
 
 /-- `instrRaw` of a comparison that `compareReadsRaw` does not read raw. -/
 theorem instrRaw_cmpTagged_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}

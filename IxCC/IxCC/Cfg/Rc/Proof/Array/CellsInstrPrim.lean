@@ -7,8 +7,9 @@ chooses:
 
 * a comparison read raw (`instrRaw_cmpRaw_sim`), with a wide side or with both sides raw;
 * a comparison read tagged (`instrRaw_cmpTagged_sim`);
-* a primitive into a raw `x` on raw 64-bit words (`instrRaw_natRaw64_sim`);
-* a primitive into a raw `x` through cells (`instrRaw_natRawDst_sim`);
+* a primitive into a raw `x` on raw 64-bit words (`instrRaw_natRaw64_sim`), when no operand is
+  wide (`CellTables.rawNat64`);
+* a primitive into a raw `x` through cells (`instrRaw_natRawDst_sim`) otherwise;
 * a primitive into a tagged `x` (`instrRaw_natTagged_sim`).
 
 Each reaches the end of the instruction's code with a `SlowStep` from `H` to the model's heap,
@@ -66,8 +67,7 @@ the cell word of its value in `x`; or it stops with `.heap`.
 
 The table facts: a comparison's result is tagged (`hcmpx`); a tagged register certified below
 `2^64` holds a natural below `2^64` (`hb64`); a raw `x` of width `w` receives a natural below
-`w.size` and `2^63` (`hfit`); a primitive lowered on raw words has no wide operand (`hraw64`). The
-operand facts `hlit` and `htag64` bound literal and raw 64-bit operands of the tagged forms below
+`w.size` and `2^63` (`hfit`). The operand facts `hlit` and `htag64` bound literal and raw 64-bit operands of the tagged forms below
 `2^63`. -/
 theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
@@ -108,8 +108,6 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     (hb64 : ∀ y u k, .var y ∈ as → R.below64 f y = true → fr.env.get? y = some u →
       u.natIn H = some k → k < 2 ^ 64)
     (hfit : ∀ w, R.varWidth f x = some w → ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
-    (hraw64 : ∀ w, R.varWidth f x = some w → LowerRaw.isNatRaw64 op as = true →
-      ∀ a ∈ as, R.wideOperand f a = false)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
     (rest : List Lir.Frame) :
     (∃ mem' addresses' bump' slots' lists' S' ρl' c,
@@ -160,10 +158,10 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
           fun _ => ⟨w, hxr, hcw⟩⟩
       · exact .inr hheap
     | some w =>
-      cases h64 : LowerRaw.isNatRaw64 op as with
+      cases h64 : R.rawNat64 f x op as with
       | true =>
         obtain ⟨ρl', c, hstar, hss, hrel, hkeep⟩ := instrRaw_natRaw64_sim hF hH hfun hdefs hb hi
-          hop hc hxw h64 hrun hC hl ho hsup hx hfn rel himmT hlive heval (hraw64 w hxw h64) hb64
+          hop hc hxw h64 hrun hC hl ho hsup hx hfn rel himmT hlive heval hb64
           (hfit w hxw) inv rest
         exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
           fun h => by simp at h⟩

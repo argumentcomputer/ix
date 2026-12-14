@@ -89,8 +89,6 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {cert : Fir.Shape.ShapeCert} {σx : Shape.Shape} {wv : Fir.Val}
     (hkeeps : ∀ w, R.varWidth f x = some w → NatCells.keepsRaw w σx (W.mem f x) = true)
     (hden : Own.Proof.Den H' v wv) (hval : Fir.Shape.ValOk cert Fir.Shape.arrEnc σx wv)
-    (hraw64 : ∀ w, R.varWidth f x = some w → LowerRaw.isNatRaw64 op as = true →
-      ∀ a ∈ as, R.wideOperand f a = false)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
     (rest : List Lir.Frame) :
     (∃ mem' addresses' bump' slots' lists' S' ρl' c,
@@ -113,6 +111,6 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
   refine instrRaw_prim_sim hF hH hfun hdefs hb hi hop hrun hC hl ho hsup hx hgcd hT hte hcover
     hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs hlit htag64 hcmpx hb64
-    (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) hraw64 inv rest
+    (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) inv rest
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

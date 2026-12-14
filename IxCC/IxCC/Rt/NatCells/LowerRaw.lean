@@ -452,6 +452,46 @@ the left, `some false` on the right, `none` for neither. -/
 def CellTables.wideSide (R : CellTables) (f : FunId) (a b : Fir.Arg) : Option Bool :=
   if R.wideOperand f a then some true else if R.wideOperand f b then some false else none
 
+/-- Whether `x := op as` is lowered on raw 64-bit words (`natRaw64`): `x` is raw, `op` has a raw
+64-bit form (`isNatRaw64`), and no operand may denote a natural from `2^64` on (`wideOperand`),
+which no raw word holds. Otherwise the operands are read tagged and the primitive runs on cells. -/
+def CellTables.rawNat64 (R : CellTables) (f : FunId) (x : VReg) (op : Lam.Prim)
+    (as : List Fir.Arg) : Bool :=
+  (R.varWidth f x).isSome && isNatRaw64 op as && !as.any (R.wideOperand f)
+
+/-! ## Primitives on literals -/
+
+/-- The naturals of operands that are all natural literals, or `none`. -/
+def litNats : List Fir.Arg → Option (List Nat)
+  | [] => some []
+  | .lit (.nat n) :: as => (litNats as).map (n :: ·)
+  | _ :: _ => none
+
+/-- Whether folding `op` on `ns` stays within a bounded result: `natPow` only with exponent `0`,
+or an exponent `b ≤ 1024` and a base below `2 ^ (1024 / b)`; `natShl` only by `b ≤ 1024` of an
+operand below `2 ^ (1024 - b)`. Every other primitive's result is at most about the size of its
+operands together. -/
+def foldBounded : Lam.Prim → List Nat → Bool
+  | .natPow, [a, b] => b == 0 || (b ≤ 1024 && a < 2 ^ (1024 / b))
+  | .natShl, [a, b] => b ≤ 1024 && a < 2 ^ (1024 - b)
+  | _, _ => true
+
+/-- The natural `m` a `Nat` primitive denotes on operands that are all natural literals
+(`Lam.Prim.sem`), which the lowering places without running the primitive; `none` for a word or
+array primitive, an operand that is not a natural literal, a decision, or an unbounded fold
+(`foldBounded`). -/
+def litFold (op : Lam.Prim) (as : List Fir.Arg) : Option Nat :=
+  if !isNatPrim op then none
+  else
+    match litNats as with
+    | none => none
+    | some ns =>
+      if !foldBounded op ns then none
+      else
+        match op.sem ns with
+        | some (.nat m) => some m
+        | _ => none
+
 /-- The decision of the comparison `c` (`.eq`, `.ule` or `.ult`) of a word below `2^64` with a
 natural from `2^64` on, the latter on the left (`left`) or on the right: they are never equal, and
 `≤` and `<` hold exactly when the larger operand is on the right. -/
@@ -552,7 +592,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
         withCoercedArgs f R [none, none] [a, b] fun las =>
           primCells f R.base R.slow failHere x op las [R.known f a, R.known f b]
     | _, _ =>
-      if (R.varWidth f x).isSome && isNatRaw64 op as then
+      if R.rawNat64 f x op as then
         withCoercedArgs f R (List.replicate as.length (some .w64)) as
           (natRaw64 f x (R.checkedVar f x) op)
       else

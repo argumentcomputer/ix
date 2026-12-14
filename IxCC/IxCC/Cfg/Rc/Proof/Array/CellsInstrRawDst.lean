@@ -6,8 +6,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsLowerMono
 /-! # A `Nat` primitive into a raw register, through cells (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
 `x := op as` for a `Nat` primitive that is no comparison, with `x` kept raw at width `w` and the
-primitive not lowered on raw words (`isNatRaw64` false): the operands are coerced to tagged words,
-the primitive runs into a fresh register `t`, and `x := untagW w t failHere`.
+primitive not lowered on raw words (`CellTables.rawNat64` false): the operands are coerced to
+tagged words, the primitive runs into a fresh register `t`, and `x := untagW w t failHere`.
 
 The model's natural is below `w.size` and below `2^63` (`hfit`), so the model binds the literal
 itself and leaves the heap alone, and the untagging tail (`rawDst_tail_star`) reaches its join with
@@ -80,15 +80,14 @@ words. -/
 theorem instrRaw_natRawDst_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
     {op : Lam.Prim} {as : List Fir.Arg} {w : Src.Width} (hop : Rt.NatCells.isNatPrim op = true)
     (hcmp : compareOf op = none) (hxw : R.varWidth f x = some w)
-    (h64 : LowerRaw.isNatRaw64 op as = false) :
+    (h64 : R.rawNat64 f x op as = false) :
     Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as))) =
       Rt.NatCells.withCoercedArgs f R (List.replicate as.length none) as (fun las => do
         let t ← freshReg
         Rt.NatCells.primCells f R.base R.slow Rt.NatCells.failHere t op las (as.map (R.known f))
         assign x (.arg (← Rt.NatCells.untagW w t Rt.NatCells.failHere))) := by
   cases op <;> simp [Rt.NatCells.isNatPrim] at hop <;> simp [compareOf] at hcmp <;>
-    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, Option.isSome_some, Bool.true_and,
-      Bool.false_eq_true, ↓reduceIte]
+    simp only [Rt.NatCells.instrRaw, compareOf, hxw, h64, Bool.false_eq_true, ↓reduceIte]
 
 /-- **A `Nat` primitive into a raw register through cells.** With the model's natural below the
 width's bound and below `2^63` (`hfit`), the run reaches its end with a `SlowStep` from `H` to the
@@ -104,7 +103,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {blk : Cfg.Block} (hb : blk ∈ fd.blocks) {x : VReg} {op : Lam.Prim} {as : List Fir.Arg}
     (hi : Cfg.Instr.bind x (.fir (.prim op as)) ∈ blk.body)
     (hop : Rt.NatCells.isNatPrim op = true) (hcmp : compareOf op = none)
-    {w : Src.Width} (hxw : R.varWidth f x = some w) (h64 : LowerRaw.isNatRaw64 op as = false)
+    {w : Src.Width} (hxw : R.varWidth f x = some w) (h64 : R.rawNat64 f x op as = false)
     {st st' : St}
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
@@ -385,18 +384,29 @@ theorem coerceRawArgs_star {f : Fir.FunId} {R : Rt.NatCells.CellTables} {lp : Li
 
 /-- `instrRaw` of a `Nat` primitive into a raw `x` lowered on raw words. -/
 theorem instrRaw_natRaw64_eq {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
-    {op : Lam.Prim} {as : List Fir.Arg} {w : Src.Width} (hxw : R.varWidth f x = some w)
-    (h64 : LowerRaw.isNatRaw64 op as = true) :
+    {op : Lam.Prim} {as : List Fir.Arg} (h64 : R.rawNat64 f x op as = true) :
     Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as))) =
       Rt.NatCells.withCoercedArgs f R (List.replicate as.length (some .w64)) as
         (LowerRaw.natRaw64 f x (R.checkedVar f x) op) := by
+  have h64' : LowerRaw.isNatRaw64 op as = true := by
+    simp only [Rt.NatCells.CellTables.rawNat64, Bool.and_eq_true] at h64
+    exact h64.1.2
   cases op <;> first
-    | (simp [LowerRaw.isNatRaw64] at h64; done)
-    | (simp only [Rt.NatCells.instrRaw, compareOf, hxw, Option.isSome_some, Bool.true_and]
+    | (simp [LowerRaw.isNatRaw64] at h64'; done)
+    | (simp only [Rt.NatCells.instrRaw, compareOf]
        simp only [h64, ↓reduceIte])
 
-/-- **(D): a `Nat` primitive into a raw register on raw 64-bit words.** With no operand wide
-(`hraw64`), a tagged operand certified below `2^64` holding a natural below `2^64` (`hb64`) and
+/-- No operand of a primitive lowered on raw 64-bit words is wide. -/
+theorem rawNat64_not_wide {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
+    {op : Lam.Prim} {as : List Fir.Arg} (h64 : R.rawNat64 f x op as = true) :
+    ∀ a ∈ as, R.wideOperand f a = false := by
+  intro a ha
+  simp only [Rt.NatCells.CellTables.rawNat64, Bool.and_eq_true, Bool.not_eq_true',
+    List.any_eq_false] at h64
+  simpa using h64.2 a ha
+
+/-- **(D): a `Nat` primitive into a raw register on raw 64-bit words** (`rawNat64`, so no operand
+is wide). With a tagged operand certified below `2^64` holding a natural below `2^64` (`hb64`) and
 the model's natural below the width's bound and below `2^63` (`hfit`), the run reaches its end
 with the memory and the model's heap unchanged, the register relation with `x` bound, and every
 register below `st.fresh` other than `x` kept. -/
@@ -410,7 +420,7 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     {blk : Cfg.Block} (hb : blk ∈ fd.blocks) {x : VReg} {op : Lam.Prim} {as : List Fir.Arg}
     (hi : Cfg.Instr.bind x (.fir (.prim op as)) ∈ blk.body)
     (hop : Rt.NatCells.isNatPrim op = true) (hcmp : compareOf op = none)
-    {w : Src.Width} (hxw : R.varWidth f x = some w) (h64 : LowerRaw.isNatRaw64 op as = true)
+    {w : Src.Width} (hxw : R.varWidth f x = some w) (h64 : R.rawNat64 f x op as = true)
     {st st' : St}
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
@@ -423,7 +433,6 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
-    (hraw64 : ∀ a ∈ as, R.wideOperand f a = false)
     (hb64 : ∀ y u k, .var y ∈ as → R.below64 f y = true → fr.env.get? y = some u →
       u.natIn H = some k → k < 2 ^ 64)
     (hfit : ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
@@ -438,7 +447,7 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) := by
   subst hfn
-  rw [instrRaw_natRaw64_eq hxw h64] at hrun
+  rw [instrRaw_natRaw64_eq h64] at hrun
   obtain ⟨las, s1, hco, hk⟩ := withCoercedArgsCells_true hrun
   obtain ⟨vs, ns, res, hvs, hns, hsem, hep⟩ := evalRhs_natPrim_args hop heval
   obtain ⟨n, rfl⟩ := sem_nat_of_compareOf_none hop hcmp hsem
@@ -450,8 +459,8 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
   rw [hpl0] at hpl
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl
   have hn64 : n < 2 ^ 64 := Nat.lt_of_lt_of_le hnw (width_size_le_u64 w)
-  obtain ⟨hrel, hlt⟩ := rawOperands_below rel.words rel.raws rel.imm himmT inv hlive hraw64 hb64
-    hvs hns
+  obtain ⟨hrel, hlt⟩ := rawOperands_below rel.words rel.raws rel.imm himmT inv hlive
+    (rawNat64_not_wide h64) hb64 hvs hns
   obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgs_cells fr.fn R _ as hco hl ho
   have hC1 : Ext C s1 := (mono_natRaw64Cells fr.fn x _ op las hk hl1 ho1).1.ext hC
   have hreads0 : ∀ a ∈ as, ∀ y, a = .var y → y < st.fresh := by
