@@ -2,6 +2,8 @@ import Ix.Cert.ProgramBridge.OuterKey
 import Aiur.Tiling.Export
 import Aiur.Tiling.Periodic
 import Aiur.Tiling.PeriodicCompact
+import Aiur.Tiling.MixedIxa
+import MultiStark.StarkShrinkNarrow
 import CertiFriP3.WireZk
 import Lean.Data.Json
 
@@ -31,7 +33,7 @@ Here:
 
 The commitment to the fixed traces is not derived: it is copied from the key compared with.
 
-Two modes.
+Three modes.
 
 * `key-diff-tiling2 direct <key> [--width W] [--lookup-group-size N] [--out FILE]` needs no
   bundle file. For every circuit record of `<key>` that has the shape of a narrow shard
@@ -42,10 +44,20 @@ Two modes.
 * `key-diff-tiling2 layout <layout.json> <key> --profile balanced|fast|compact [--zk] [--pinned]
   [--lookup-group-size N] [--out FILE]` derives every circuit from the layout file of a bundle
   (`hop4-layout.json`), with the parameters of the profile, and compares the key bytes.
+* `key-diff-tiling2 program <key> [--chips A,B] [--pred-key FILE] [--width W]
+  [--lookup-group-size N]` needs no bundle file either. It compiles `FixedHop::verify_root` as
+  the trace export does, takes the chips named (default `Blake3::g_function`, the one wide unit
+  of hop 4), builds each wide-unit circuit (`IWideUnit.circuit`) and compares its record with
+  the record of `<key>` after the narrow shards. The bus codes are the exporter's closed form
+  (`busesOf`: tag + 4 * sub); whether a bus is a short one is read from the number of arguments
+  of the committed record's lookups, and the height from the committed record. Without
+  `--pred-key` the predecessor key is 64 dummy bytes: it enters fixed tables only.
 
-Exit code `0` if and only if every compared record (direct) or the key bytes (layout) agree.
+Exit code `0` if and only if every compared record (direct, program) or the key bytes (layout)
+agree.
 
-It runs interpreted (`lean --run`) against a built tree: the circuits are small.
+It runs interpreted (`lean --run`) against a built tree: the circuits are small. The program
+mode compiles the hop program first, a few minutes interpreted.
 -/
 
 open Aiur Aiur.MultiStarkSpec
@@ -352,6 +364,76 @@ def runLayout (layoutFile vkFile : String) (profile : OuterProfile) (isZk pinned
   IO.println s!"key-diff-tiling2 layout: key bytes equal: {same}"
   return if same then 0 else 1
 
+/-! ## Program mode -/
+
+def runProgram (vkFile : String) (W desired : Nat) (chipNames : List String)
+    (predKey : Option String) : IO UInt32 := do
+  let bytes ← IO.FS.readBinFile vkFile
+  let some d := decode bytes
+    | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
+  let isZk := d.layout == 6
+  let lb := d.key.params.logBlowup
+  let pred ← match predKey with
+    | some f => IO.FS.readBinFile f
+    | none => pure (ByteArray.mk (Array.replicate 64 7))
+  IO.println s!"{vkFile}: bytes={bytes.size} blake3={hexBytes (blake3 bytes)} layout={d.layout} \
+    log_blowup={lb} circuits={d.key.circuits.size}; shard width {W}, desired group {desired}; \
+    predecessor key: {match predKey with | some f => f | none => "64 dummy bytes"}"
+  (← IO.getStdout).flush
+  -- The chips and the callable numbering the trace export writes
+  -- (`StarkShrinkNarrow.compileSource` without groups; `Trace.exportBytecode`,
+  -- `Trace.exportTraceSection`).
+  let t0 ← IO.monoMsNow
+  let program := MultiStark.StarkShrinkNarrow.FixedHopKey.program pred
+  let entry := MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+  let prepared ← IO.ofExcept (Aiur.Modules.prepare program [entry])
+  let exported ← IO.ofExcept prepared.exportExecution
+  let compiled ← IO.ofExcept (prepared.compileOptimized {})
+  let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare compiled.circuit.artifact)
+  let (cfg, _, bytecode) ← IO.ofExcept (Aiur.Trace.exportBytecode MultiStark.modulus
+    compiled.circuit.inlined.program compiled.circuit.artifact physical exported)
+  let chips := (Aiur.Optimized.Depth.system cfg physical.system).chips
+  let callables := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  let idOf : String → Nat := fun n => callables.idxOf n
+  let t1 ← IO.monoMsNow
+  IO.println s!"{entry} compiled in {t1 - t0} ms: {chips.length} chips, \
+    {bytecode.functions.length} functions, {bytecode.maps.length} maps"
+  (← IO.getStdout).flush
+  let nShards := (d.key.circuits.toList.takeWhile fun c =>
+    c.mainWidth == W && c.preprocessedWidth == Aiur.Tiling.Periodic.fixedWidth W).length
+  let mut ok := true
+  let mut compared := 0
+  for (name, j) in chipNames.zipIdx do
+    let i := nShards + j
+    let some c := d.key.circuits[i]?
+      | IO.eprintln s!"no record {i} for the wide unit {name}"; return 1
+    let some chip := chips.find? (·.name == name)
+      | IO.eprintln s!"no chip {name} in the depth system"; return 1
+    let u : Aiur.Tiling.Periodic.IWideUnit Fp := ⟨Aiur.Tiling.Ixa.IChip.ofChip chip, 0, 0⟩
+    let keys := (u.looks idOf).flatMap fun l => (l.rowKeysS W).map (·.1)
+    let short := c.graph.lookups.toList.map fun lk => lk.args.size == 4
+    let buses : Aiur.Tiling.Periodic.Buses Fp :=
+      (keys.zip short).foldl (init := []) fun acc (k, lane) =>
+        if (acc.lookup k).isSome then acc else acc ++ [(k, ZMod.val k.1 + 4 * ZMod.val k.2, lane)]
+    let C := u.circuit idOf buses W
+    let inp := inputOf s!"tiling2_wide_{name}" C c.preprocessedHeight desired lb isZk
+    IO.println s!"circuit[{i}] wide unit {name}: callable number {idOf name}, \
+      {keys.length} narrow lookups (committed: {short.length}), buses (tag, sub, code, short): \
+      {buses.map fun (k, code, lane) => (ZMod.val k.1, ZMod.val k.2, code, lane)}"
+    match recordOf inp with
+    | .error e =>
+      ok := false
+      IO.println s!"  error: {e}"
+    | .ok r =>
+      let same := encKeyCircuit r == encKeyCircuit c
+      ok := ok && same
+      compared := compared + 1
+      IO.println s!"  record_equal={same}"
+      IO.println s!"  derived:   {circuitLine r}"
+      IO.println s!"  committed: {circuitLine c}"
+  IO.println s!"key-diff-tiling2 program: {compared} wide-unit records compared, all equal: {ok}"
+  return if ok && compared != 0 then 0 else 1
+
 structure Args where
   positional : List String := []
   width : Nat := 20
@@ -360,6 +442,8 @@ structure Args where
   zk : Bool := false
   pinned : Bool := false
   out : Option String := none
+  chips : List String := ["Blake3::g_function"]
+  predKey : Option String := none
 
 def parseArgs : List String → Args → Option Args
   | [], acc => some { acc with positional := acc.positional.reverse }
@@ -370,6 +454,8 @@ def parseArgs : List String → Args → Option Args
   | "--zk" :: rest, acc => parseArgs rest { acc with zk := true }
   | "--pinned" :: rest, acc => parseArgs rest { acc with pinned := true }
   | "--out" :: f :: rest, acc => parseArgs rest { acc with out := some f }
+  | "--chips" :: c :: rest, acc => parseArgs rest { acc with chips := c.splitOn "," }
+  | "--pred-key" :: f :: rest, acc => parseArgs rest { acc with predKey := some f }
   | f :: rest, acc =>
     if f.startsWith "--" then none else parseArgs rest { acc with positional := f :: acc.positional }
 
@@ -379,13 +465,16 @@ def main (args : List String) : IO UInt32 := do
   let usage : IO UInt32 := do
     IO.eprintln "usage: key-diff-tiling2 direct <key> [--width W] [--lookup-group-size N] \
       [--out FILE]\n       key-diff-tiling2 layout <layout.json> <key> \
-      --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--out FILE]"
+      --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--out FILE]\n       \
+      key-diff-tiling2 program <key> [--chips A,B] [--pred-key FILE] [--width W] \
+      [--lookup-group-size N]"
     return 2
   match KeyDiffTiling2.parseArgs args {} with
   | none => usage
   | some a =>
     match a.positional with
     | ["direct", vk] => KeyDiffTiling2.runDirect vk a.width a.group a.out
+    | ["program", vk] => KeyDiffTiling2.runProgram vk a.width a.group a.chips a.predKey
     | ["layout", layout, vk] =>
       match a.profile.bind KeyDiffTiling2.profileOf with
       | some p => KeyDiffTiling2.runLayout layout vk p a.zk a.pinned a.group a.out
