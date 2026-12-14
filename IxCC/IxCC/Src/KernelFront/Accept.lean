@@ -515,6 +515,33 @@ def checkTierRecordDefault (a : KAddr) (c : KConstant) : Except Refusal Unit :=
     throw { stage := .modeCheck, outcome := some .rejected,
             message := s!"malformed modes: {e}", record := some a }
 
+/-- **Where the mode checker's reading fails**: the first logical record, in the order
+`IxCK.Resource.readProg` reads them, one of whose references does not read, with that reference
+and the reading's message. It repeats the reading `IxCK.Resource.check` does (the same closure,
+classifier and run table), so it names the record a refusal or decline of the reading is about;
+it is `none` when the reading fails elsewhere (the run table, the raw recursors) or not at all.
+Only the message of a failed check uses it. -/
+def readingFailureAt (env : Ix.Kernel.Env .anon) (s : IxCK.Resource.Subject) :
+    Option (KAddr × String) :=
+  let rd := IxCK.Resource.Reading.make s
+  let cl := IxCK.Resource.oracleClassifier env (IxCK.Resource.ctorShapes rd) modeCheckLimits.oracle
+  match rd.runTable cl with
+  | .error _ => none
+  | .ok rt =>
+    rd.closure.findSome? fun a => do
+      let c ← s.store a
+      (IxCK.Resource.refsOf a c).findSome? fun r =>
+        match rd.readDef cl rt true r with
+        | .error e => some (a, s!"{(repr r).pretty}: {e}")
+        | .ok _ => none
+
+/-- A mode-check verdict's message, with the record whose reading fails when there is one. -/
+def readingFailureNote (env : Ix.Kernel.Env .anon) (s : IxCK.Resource.Subject) (msg : String) :
+    String :=
+  match readingFailureAt env s with
+  | some (a, e) => s!"{msg} (at record {a}, reference {e})"
+  | none => msg
+
 /-- **The `N5` mode check over a decoded closure**:
 1. every decoded record `(a, c) ∈ constants` (logical and tier) is `recordWellFormed`;
 2. every tier record carries only default modes and no definition assertions
@@ -548,15 +575,16 @@ def resourceModeCheckCore (table : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .an
   let _ ← (IxCK.Resource.checkDefAssertsPlacement subject).mapError fun e =>
     { stage := .modeCheck, outcome := some .rejected,
       message := s!"malformed modes: {e}" }
-  match IxCK.Resource.check modeCheckLimits env
-      { subject with runTable := runTableOf subject eqns } with
+  let checked := { subject with runTable := runTableOf subject eqns }
+  match IxCK.Resource.check modeCheckLimits env checked with
   | .accept _ _ => pure ()
   | .refuse at_ w =>
     throw { stage := .modeCheck, outcome := some .rejected,
-            message := s!"{at_}: {w}" }
+            message := if at_ == "the reading" then readingFailureNote env checked s!"{at_}: {w}"
+              else s!"{at_}: {w}" }
   | .decline r =>
     throw { stage := .modeCheck, outcome := some .declined,
-            message := r }
+            message := readingFailureNote env checked r }
 
 /-- N5 resource-mode checking gate backed by `IxCK.Resource.check` (`resourceModeCheckCore` on
 the accepted closure, its run table bound from `acc.eqns`). -/

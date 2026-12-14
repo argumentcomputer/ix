@@ -414,11 +414,14 @@ def checkClosureModes (defTable : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   }
   let _ ← (IxCK.Resource.checkDefAssertsPlacement subject).mapError fun e =>
     s!"KF-4 mode-check: malformed modes: {e}"
-  match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv
-      { subject with runTable := Src.KernelFront.runTableOf subject eqns } with
+  let checked := { subject with runTable := Src.KernelFront.runTableOf subject eqns }
+  match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv checked with
   | .accept _ _ => pure ()
-  | .refuse at_ w => throw s!"KF-4 mode-check: {at_}: {w}"
-  | .decline r => throw s!"KF-4 mode-check (declined): {r}"
+  | .refuse at_ w =>
+    throw s!"KF-4 mode-check: {if at_ == "the reading" then
+      Src.KernelFront.readingFailureNote closureEnv checked s!"{at_}: {w}" else s!"{at_}: {w}"}"
+  | .decline r =>
+    throw s!"KF-4 mode-check (declined): {Src.KernelFront.readingFailureNote closureEnv checked r}"
 
 /-- Witness that the seed closure `S = {target} ∪ theorems(table)` was accepted by
 the **pure logical** certified kernel entry `Ix.Kernel.Admission.checkBytes`
