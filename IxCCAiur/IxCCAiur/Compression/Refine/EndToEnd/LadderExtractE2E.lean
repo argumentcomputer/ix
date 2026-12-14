@@ -1096,6 +1096,25 @@ theorem not_finalSpec_outerAccepts_of_rejects (h : ShippedMixedStrictTransparent
   rw [hrej G hG] at hV
   cases hV
 
+/-- **Control: below the last hop nothing is checked against the oracle.** The verifier of the
+system of the conclusion accepts final-hop nodes only. So the `κ = 0` instances that need every
+child of an accepted node to be accepted by the verifier (`childKnowledge_of_forall`,
+`ixChildKnowledge_of_closed`) do not apply to this system: the validity of an intermediate-hop node
+or of an inner node comes from `ChildKnowledgeAfter` alone. -/
+theorem not_accepts_ladderExtract_of_not_finalHop {m : ℕ} {hLast : ShippedNarrowHop}
+    {children : Log ByteAns → MultiHopExtractNode m → List (MultiHopExtractNode m)}
+    {calls : Log ByteAns → MultiHopExtractNode m → MultiHopExtractNode m → Log ByteAns}
+    {l : Log ByteAns} {n : MultiHopExtractNode m}
+    (hn : ∀ ko cp, n ≠ .finalHop ko cp) :
+    ¬ Accepts (ladderExtractRecSystem m hLast children calls).verifier l n := by
+  rintro ⟨G, -, hv⟩
+  cases n with
+  | finalHop ko cp => exact hn ko cp rfl
+  | midHop _ _ =>
+    simp [ladderExtractRecSystem, multiHopExtractRecSystem, multiHopFinalOnlyRomVerifier] at hv
+  | inner _ =>
+    simp [ladderExtractRecSystem, multiHopExtractRecSystem, multiHopFinalOnlyRomVerifier] at hv
+
 /-- **The earlier event is contained in this one.** For a ladder of `ShippedNarrowHop`s bound to
 its pins, the failure event of `MultiHopExtractConclusion` for a claim chain implies
 `LadderExtractedFails` at the key bytes of the intermediate hops. -/
@@ -1376,6 +1395,10 @@ theorem fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_per
 /-- info: 'Refine.EndToEnd.LadderExtractE2E.childKnowledge_finalHop_stmtDig_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms childKnowledge_finalHop_stmtDig_unique
+
+/-- info: 'Refine.EndToEnd.LadderExtractE2E.not_accepts_ladderExtract_of_not_finalHop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms not_accepts_ladderExtract_of_not_finalHop
 
 /-- info: 'Refine.EndToEnd.LadderExtractE2E.firstLadder_shipped_eq_extractLadder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
