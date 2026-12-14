@@ -44,6 +44,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCoerceTagged
 import IxCC.Cfg.Rc.Proof.Array.CellsDescent
 import IxCC.Cfg.Rc.Proof.Array.CellsSlowTrans
 import IxCC.Cfg.Rc.Proof.Array.CellsLowered
+import IxCC.Cfg.Rc.Proof.Array.CellsInstrTagged
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1023,3 +1024,15 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans_same' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans_same
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_grows
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_natTagged_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_natTagged_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_cmpTagged_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_cmpTagged_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert
