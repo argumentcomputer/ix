@@ -71,6 +71,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsRcUnique
 import IxCC.Cfg.Rc.Proof.Array.CellsFunFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsStepAlloc
 import IxCC.Cfg.Rc.Proof.Array.CellsStepProj
+import IxCC.Cfg.Rc.Proof.Array.CellsStepProjModel
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlDispatch
+import IxCC.Cfg.Rc.Proof.Array.CellsRcReuse
+import IxCC.Cfg.Rc.Proof.Array.CellsStepWord
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1309,3 +1313,33 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_alloc_ctor_wrapper_step'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_alloc_ctor_wrapper_step'
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_switch_dispatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_switch_dispatch
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_reset_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_reset_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_reuse_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_reuse_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.FunOk.isWord_of_plainPrim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.FunOk.isWord_of_plainPrim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_word_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_word_true
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_word_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_word_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_word
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.projModel_of_eval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.projModel_of_eval
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.switch_step_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.switch_step_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wordBox_of_shapes
