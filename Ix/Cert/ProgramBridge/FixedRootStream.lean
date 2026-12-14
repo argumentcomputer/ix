@@ -19,13 +19,14 @@ fixed columns of a key. As written it holds every extended column of a circuit a
 * the tree is CertiFRI's `Tree.nodeFrom`, reading the leaf and injection digests from the tables
   computed that way (`nodeFromLevels`).
 
-Parallelism is by pure tasks only (`Task.spawn`): `par + 1` columns are extended at a time
-(`parMap`), and the rows are absorbed in `2 ^ depth` ranges (`parRange`).
+Parallelism is by pure tasks only (`Task.spawn`, settings `StreamPar`): several columns are extended at a time
+(`parMap`), the rows are absorbed in ranges (`parRange`), and the transform of a column splits into
+tasks (`nttGoPar`).
 
 This file has the definitions only, so that a runner can import it without the proofs. The equality
-`fixedRootStreamed par depth sys (fixedLog T) col = fixedRoot sys T` is
+`fixedRootStreamed p sys (fixedLog T) col = fixedRoot sys T` is
 `Ix.Cert.ProgramBridge.fixedRootStreamed_eq` (`Ix/Cert/ProgramBridge/OuterTiling2FixedRoot.lean`),
-for every `par` and `depth`, about these definitions. -/
+for every setting `p` of the parallelism, about these definitions. -/
 
 namespace Ix.Cert.ProgramBridge.FixedRootStream
 
@@ -60,6 +61,44 @@ def parRange (f : Nat → α) : (depth start len : Nat) → Array α
     t.get ++ r
 
 end Par
+
+/-- The three settings of the pure-task parallelism; the digest does not depend on them. -/
+structure StreamPar where
+  /-- `cols + 1` columns are extended at a time. -/
+  cols : Nat := 0
+  /-- The rows are hashed in `2 ^ rows` ranges. -/
+  rows : Nat := 0
+  /-- The transform of a column splits into two tasks down to `ntt` levels. -/
+  ntt : Nat := 0
+
+/-! ## The transform, its two halves as tasks -/
+
+section Ntt
+
+variable {F : Type} [FieldOps F]
+
+/-- `FixedKeygen.nttGo`, the transforms of the even and of the odd entries as two tasks down to
+`depth` levels. -/
+def nttGoPar (tw : Array F) : (depth m s : Nat) → Array F → Array F
+  | 0, m, s, a => nttGo tw m s a
+  | _ + 1, 0, s, a => nttGo tw 0 s a
+  | depth + 1, m + 1, s, a =>
+    let te := Task.spawn fun _ =>
+      nttGoPar tw depth m (2 * s) (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val) 0)
+    let o := nttGoPar tw depth m (2 * s) (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val + 1) 0)
+    let e := te.get
+    let t := Array.ofFn (n := 2 ^ m) fun j => tw.getD (j.val * s) 0 * o.getD j.val 0
+    Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 + t.getD j.val 0) ++
+      Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 - t.getD j.val 0)
+
+/-- `FixedKeygen.cosetLde` with both transforms by `nttGoPar`. -/
+def cosetLdePar (depth k lb : Nat) (twInv twFwd shiftPows : Array F) (nInv : F) (v : Array F) :
+    Array F :=
+  let c := nttGoPar twInv depth k 1 v
+  nttGoPar twFwd depth (k + lb) 1 (Array.ofFn (n := 2 ^ (k + lb)) fun i =>
+    if i.val < 2 ^ k then nInv * c.getD i.val 0 * shiftPows.getD i.val 0 else 0)
+
+end Ntt
 
 /-! ## BLAKE3 block by block -/
 
@@ -121,25 +160,25 @@ def blockCols (par : Nat) (pk : Nat × Nat → ByteArray) (g : List (Nat × Nat)
 /-- The digests of the `2 ^ h` rows of a group of columns `g`, from the states `st` of the rows
 before block `b`, with `fuel` blocks to absorb before the last. Row `j` reads entry
 `reverseBitsLen j h` of every column. -/
-def groupLoop (par depth : Nat) (key : Digest) (flags : UInt32) (h : Nat)
+def groupLoop (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
     (pk : Nat × Nat → ByteArray) (g : List (Nat × Nat)) :
     (fuel b : Nat) → Array RowState → Array Digest
   | 0, b, st =>
-    let c8 := blockCols par pk g b
+    let c8 := blockCols p.cols pk g b
     parRange (fun j => finishBlock key flags (8 * g.length) b (st.getD j default)
-      (blockAt c8 (reverseBitsLen j h))) depth 0 (2 ^ h)
+      (blockAt c8 (reverseBitsLen j h))) p.rows 0 (2 ^ h)
   | fuel + 1, b, st =>
-    let c8 := blockCols par pk g b
-    groupLoop par depth key flags h pk g fuel (b + 1)
+    let c8 := blockCols p.cols pk g b
+    groupLoop p key flags h pk g fuel (b + 1)
       (parRange (fun j => absorbBlock key flags b (st.getD j default)
-        (blockAt c8 (reverseBitsLen j h))) depth 0 (2 ^ h))
+        (blockAt c8 (reverseBitsLen j h))) p.rows 0 (2 ^ h))
 
 /-- **The digests of the rows of a height group**: entry `j` is the keyed BLAKE3 digest
 (`Blake3.hashBlocksWith key flags`) of the row made of entry `reverseBitsLen j h` of every
 column of `g`, eight bytes an element. -/
-def groupDigests (par depth : Nat) (key : Digest) (flags : UInt32) (h : Nat)
+def groupDigests (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
     (pk : Nat × Nat → ByteArray) (g : List (Nat × Nat)) : Array Digest :=
-  groupLoop par depth key flags h pk g (max 1 ((8 * g.length + 63) / 64) - 1) 0
+  groupLoop p key flags h pk g (max 1 ((8 * g.length + 63) / 64) - 1) 0
     (Array.replicate (2 ^ h) ⟨[], key⟩)
 
 /-! ## The tree -/
@@ -186,8 +225,8 @@ def ldeTables (k lb : Nat) : LdeTables where
   nInv := (fieldOfNat (2 ^ k) : Goldilocks)⁻¹
 
 /-- The low-degree extension of one column, as `FixedKeygen.fixedMatrix` computes it. -/
-def extend (k lb : Nat) (tb : LdeTables) (v : Array Goldilocks) : Array Goldilocks :=
-  cosetLde k lb tb.twInv tb.twFwd tb.shiftPows tb.nInv v
+def extend (depth k lb : Nat) (tb : LdeTables) (v : Array Goldilocks) : Array Goldilocks :=
+  cosetLdePar depth k lb tb.twInv tb.twFwd tb.shiftPows tb.nInv v
 
 section System
 
@@ -203,7 +242,7 @@ def heightDims (sys : System Goldilocks D) (logRows : Nat → Nat) : List Dimens
 
 /-- Whether circuit `ci` has a fixed matrix of `2 ^ h` committed rows. -/
 def inGroup (sys : System Goldilocks D) (logRows : Nat → Nat) (h ci : Nat) : Bool :=
-  !(sys.preprocessedIndices.getD ci none).isNone && logRows ci + sys.fri.logBlowup == h
+  !(sys.preprocessedIndices.getD ci none).isNone && decide (logRows ci + sys.fri.logBlowup = h)
 
 /-- The columns of the matrices of `2 ^ h` committed rows, in batch order: circuit and column. -/
 def groupCols (sys : System Goldilocks D) (logRows : Nat → Nat) (h : Nat) : List (Nat × Nat) :=
@@ -212,29 +251,29 @@ def groupCols (sys : System Goldilocks D) (logRows : Nat → Nat) (h : Nat) : Li
 
 /-- The digests of the rows of every height group of the fixed batch, under the leaf hash of
 `baseHasherSep sep`; `col ci c` is column `c` of the fixed trace of circuit `ci`. -/
-def fixedLevels (par depth : Nat) (sep : DomainSep) (sys : System Goldilocks D)
+def fixedLevels (p : StreamPar) (sep : DomainSep) (sys : System Goldilocks D)
     (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks) : Array (Option (Array Digest)) :=
   Array.ofFn (n := maxLogHeight (heightDims sys logRows) + 1) fun h =>
     if (List.range sys.circuits.size).any (inGroup sys logRows h.val) then
       let k := h.val - sys.fri.logBlowup
       let tb := ldeTables k sys.fri.logBlowup
-      some (groupDigests par depth sep.leafKey Blake3.flagDeriveKeyMaterial h.val
-        (fun q => Hashers.rowBytes (extend k sys.fri.logBlowup tb (col q.1 q.2)))
+      some (groupDigests p sep.leafKey Blake3.flagDeriveKeyMaterial h.val
+        (fun q => Hashers.rowBytes (extend p.ntt k sys.fri.logBlowup tb (col q.1 q.2)))
         (groupCols sys logRows h.val))
     else none
 
 /-- **The root of the fixed traces under `baseHasherSep sep`, column by column.** -/
-def fixedRootStreamedWith (par depth : Nat) (sep : DomainSep) (sys : System Goldilocks D)
+def fixedRootStreamedWith (p : StreamPar) (sep : DomainSep) (sys : System Goldilocks D)
     (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks) : Digest :=
-  nodeFromLevels (baseHasherSep sep) (fixedLevels par depth sep sys logRows col)
+  nodeFromLevels (baseHasherSep sep) (fixedLevels p sep sys logRows col)
     (maxLogHeight (heightDims sys logRows)) 0 0
 
 /-- **The commitment of a key to its fixed traces, column by column**: equal to
 `FixedKeygen.fixedRoot sys T` when `logRows` and `col` are the heights and the columns of `T`
 (`Ix.Cert.ProgramBridge.fixedRootStreamed_eq`). -/
-def fixedRootStreamed (par depth : Nat) (sys : System Goldilocks D) (logRows : Nat → Nat)
+def fixedRootStreamed (p : StreamPar) (sys : System Goldilocks D) (logRows : Nat → Nat)
     (col : Nat → Nat → Array Goldilocks) : Digest :=
-  fixedRootStreamedWith par depth .v6Batch sys logRows col
+  fixedRootStreamedWith p .v6Batch sys logRows col
 
 end System
 

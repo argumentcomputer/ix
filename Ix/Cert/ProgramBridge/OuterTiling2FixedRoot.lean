@@ -246,6 +246,425 @@ theorem nodeFromLevels_eq (H : MerkleHasher T D) (ms : List (RowsMatrix T))
 
 end Tree
 
+/-! ## The transform -/
+
+section Ntt
+
+variable {F : Type} [FieldOps F]
+
+/-- `nttGoPar` is `nttGo`. -/
+theorem nttGoPar_eq (tw : Array F) :
+    ∀ (depth m s : Nat) (a : Array F), nttGoPar tw depth m s a = nttGo tw m s a
+  | 0, _, _, _ => rfl
+  | _ + 1, 0, _, _ => rfl
+  | depth + 1, m + 1, s, a => by
+    show
+      (let e := nttGoPar tw depth m (2 * s) (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val) 0)
+       let o := nttGoPar tw depth m (2 * s)
+         (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val + 1) 0)
+       let t := Array.ofFn (n := 2 ^ m) fun j => tw.getD (j.val * s) 0 * o.getD j.val 0
+       Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 + t.getD j.val 0) ++
+         Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 - t.getD j.val 0)) = _
+    rw [nttGoPar_eq tw depth m (2 * s), nttGoPar_eq tw depth m (2 * s)]
+    rfl
+
+/-- `cosetLdePar` is `cosetLde`. -/
+theorem cosetLdePar_eq (depth k lb : Nat) (twInv twFwd shiftPows : Array F) (nInv : F)
+    (v : Array F) :
+    cosetLdePar depth k lb twInv twFwd shiftPows nInv v =
+      cosetLde k lb twInv twFwd shiftPows nInv v := by
+  unfold cosetLdePar cosetLde
+  rw [nttGoPar_eq, nttGoPar_eq]
+
+/-- Entry `r` of a column, zero past its end: the reading of `FixedKeygen.fixedMatrix`. -/
+def entryAt (a : Array F) (r : Nat) : F := a.getD r 0
+
+end Ntt
+
+/-! ## One height group -/
+
+theorem wordOrZero_entryAt (a : Array Goldilocks) (r : Nat) :
+    Hashers.wordOrZero a r = (entryAt a r).val := by
+  unfold Hashers.wordOrZero entryAt Array.getD
+  by_cases h : r < a.size
+  · simp only [h, ↓reduceDIte]
+    rfl
+  · simp only [h, ↓reduceDIte]
+    rfl
+
+/-- The word of column `p` of a group at entry `r`, zero for a column past the last. -/
+def wordAt (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat)) (r p : Nat) : UInt64 :=
+  Hashers.wordOrZero ((g[p]?.map ext).getD #[]) r
+
+/-- The row of a group made of entry `r` of every column. -/
+def groupRow (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat)) (r : Nat) :
+    Array Goldilocks :=
+  (g.map fun q => entryAt (ext q) r).toArray
+
+theorem groupRow_size (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat)) (r : Nat) :
+    (groupRow ext g r).size = g.length := by
+  simp [groupRow]
+
+theorem wordOrZero_groupRow (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat))
+    (r p : Nat) : Hashers.wordOrZero (groupRow ext g r) p = wordAt ext g r p := by
+  unfold wordAt groupRow
+  rw [wordOrZero_entryAt, wordOrZero_entryAt]
+  unfold entryAt
+  simp only [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map]
+  cases g[p]? <;> rfl
+
+theorem blockAt_blockCols (par : Nat) (ext : Nat × Nat → Array Goldilocks)
+    (g : List (Nat × Nat)) (b r : Nat) :
+    blockAt (blockCols par (fun q => Hashers.rowBytes (ext q)) g b) r =
+      Hashers.wordsBlock (wordAt ext g r (8 * b)) (wordAt ext g r (8 * b + 1))
+        (wordAt ext g r (8 * b + 2)) (wordAt ext g r (8 * b + 3)) (wordAt ext g r (8 * b + 4))
+        (wordAt ext g r (8 * b + 5)) (wordAt ext g r (8 * b + 6)) (wordAt ext g r (8 * b + 7)) := by
+  have key : ∀ i, i < 8 →
+      (blockCols par (fun q => Hashers.rowBytes (ext q)) g b).getD i (Hashers.rowBytes #[]) =
+        Hashers.rowBytes ((g[8 * b + i]?.map ext).getD #[]) := by
+    intro i hi
+    unfold blockCols
+    rw [parMap_eq]
+    simp only [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
+      List.getElem?_take, List.getElem?_drop, hi, ↓reduceIte]
+    cases g[8 * b + i]? <;> rfl
+  have lo : ∀ a : Array Goldilocks, LittleEndian.word32 (Hashers.rowBytes a) (8 * r) =
+      (Hashers.wordOrZero a r).toUInt32 := fun a => Encoding.word32_rowBytes a r 0 (by decide)
+  have hi : ∀ a : Array Goldilocks, LittleEndian.word32 (Hashers.rowBytes a) (8 * r + 4) =
+      (Hashers.wordOrZero a r >>> 32).toUInt32 := fun a => Encoding.word32_rowBytes a r 1 (by decide)
+  have k0 := key 0 (by decide)
+  rw [Nat.add_zero] at k0
+  simp only [blockAt, k0, key 1 (by decide), key 2 (by decide), key 3 (by decide),
+    key 4 (by decide), key 5 (by decide), key 6 (by decide), key 7 (by decide), lo, hi,
+    Hashers.wordsBlock, wordAt]
+
+/-- The block the streamed hash reads for row entry `r` and block `b` is the block of the row. -/
+theorem blockAt_eq_rowBlock (par : Nat) (ext : Nat × Nat → Array Goldilocks)
+    (g : List (Nat × Nat)) (b r : Nat) :
+    blockAt (blockCols par (fun q => Hashers.rowBytes (ext q)) g b) r =
+      Hashers.rowBlock (groupRow ext g r) b := by
+  rw [blockAt_blockCols]
+  simp only [Hashers.rowBlock, wordOrZero_groupRow]
+
+theorem groupLoop_spec (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
+    (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat)) :
+    ∀ (fuel b : Nat) (st : Array RowState),
+      (∀ j < 2 ^ h, st.getD j default =
+        streamState key flags (Hashers.rowBlock (groupRow ext g (reverseBitsLen j h))) b) →
+      ∀ j < 2 ^ h,
+        (groupLoop p key flags h (fun q => Hashers.rowBytes (ext q)) g fuel b st).getD j default =
+          finishBlock key flags (8 * g.length) (b + fuel)
+            (streamState key flags (Hashers.rowBlock (groupRow ext g (reverseBitsLen j h)))
+              (b + fuel))
+            (Hashers.rowBlock (groupRow ext g (reverseBitsLen j h)) (b + fuel))
+  | 0, b, st, hst, j, hj => by
+    show (parRange (fun j => finishBlock key flags (8 * g.length) b (st.getD j default)
+      (blockAt (blockCols p.cols (fun q => Hashers.rowBytes (ext q)) g b) (reverseBitsLen j h)))
+      p.rows 0 (2 ^ h)).getD j default = _
+    rw [parRange_getD _ _ _ _ _ hj, hst j hj, blockAt_eq_rowBlock]
+    rfl
+  | fuel + 1, b, st, hst, j, hj => by
+    have hst' : ∀ j' < 2 ^ h,
+        (parRange (fun j => absorbBlock key flags b (st.getD j default)
+          (blockAt (blockCols p.cols (fun q => Hashers.rowBytes (ext q)) g b)
+            (reverseBitsLen j h))) p.rows 0 (2 ^ h)).getD j' default =
+          streamState key flags (Hashers.rowBlock (groupRow ext g (reverseBitsLen j' h)))
+            (b + 1) := by
+      intro j' hj'
+      rw [parRange_getD _ _ _ _ _ hj', hst j' hj', blockAt_eq_rowBlock]
+      rfl
+    have hrec := groupLoop_spec p key flags h ext g fuel (b + 1) _ hst' j hj
+    rw [show b + 1 + fuel = b + (fuel + 1) by omega] at hrec
+    exact hrec
+
+/-- **The digests of a height group**: entry `j` of `groupDigests` is the BLAKE3 digest of the
+row made of entry `reverseBitsLen j h` of every extended column. -/
+theorem groupDigests_getD (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
+    (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat)) (j : Nat) (hj : j < 2 ^ h) :
+    (groupDigests p key flags h (fun q => Hashers.rowBytes (ext q)) g).getD j default =
+      Blake3.hashBlocksWith key flags (8 * g.length)
+        (Hashers.rowBlock (groupRow ext g (reverseBitsLen j h))) := by
+  have h0 : ∀ j' < 2 ^ h, (Array.replicate (2 ^ h) (⟨[], key⟩ : RowState)).getD j' default =
+      streamState key flags (Hashers.rowBlock (groupRow ext g (reverseBitsLen j' h))) 0 := by
+    intro j' hj'
+    simp [Array.getD_eq_getD_getElem?, hj', streamState]
+  have hrec := groupLoop_spec p key flags h ext g (max 1 ((8 * g.length + 63) / 64) - 1) 0 _ h0
+    j hj
+  rw [Nat.zero_add] at hrec
+  rw [hashBlocksWith_eq_stream]
+  exact hrec
+
 end FixedRootStream
+
+/-! ## The fixed traces of a system -/
+
+/-- Column `c` of the fixed trace of circuit `ci`, as `FixedKeygen.fixedMatrix` passes it to
+`cosetLde`: `2 ^ fixedLog T ci` entries, zero past the end of a row. -/
+def fixedColumn {F : Type} [FieldOps F] (T : FixedTrace F) (ci c : Nat) : Array F :=
+  Array.ofFn (n := 2 ^ fixedLog T ci) fun r => ((FixedKeygen.fixedRows T ci).getD r.val #[]).getD c 0
+
+namespace FixedRootStream
+
+section System
+
+variable {D : Type}
+
+theorem fixedMatrix_logHeight (lb : Nat) (T : FixedTrace Goldilocks) (ci w : Nat) :
+    (fixedMatrix lb T ci w).logHeight = fixedLog T ci + lb := by
+  unfold fixedMatrix
+  dsimp only
+  split <;> rfl
+
+theorem fixedMatrix_width (lb : Nat) (T : FixedTrace Goldilocks) (ci w : Nat) :
+    (fixedMatrix lb T ci w).width = w := by
+  unfold fixedMatrix
+  dsimp only
+  split <;> rfl
+
+/-- A row of `fixedMatrix`, inside the two-adicity: entry `reverseBitsLen j h` of the extended
+columns. -/
+theorem fixedMatrix_row_toList (ntt lb : Nat) (T : FixedTrace Goldilocks) (ci w j : Nat)
+    (hta : fixedLog T ci + lb ≤ TwoAdicOps.twoAdicity (F := Goldilocks)) :
+    ((fixedMatrix lb T ci w).row j).toList =
+      (List.range w).map fun c =>
+        entryAt (extend ntt (fixedLog T ci) lb (ldeTables (fixedLog T ci) lb)
+          (fixedColumn T ci c)) (reverseBitsLen j (fixedLog T ci + lb)) := by
+  unfold fixedMatrix
+  simp only [hta, ↓reduceIte]
+  apply List.ext_getElem
+  · simp
+  · intro i _ _
+    simp [Array.getD_eq_getD_getElem?, extend, cosetLdePar_eq, ldeTables, fixedColumn, entryAt]
+
+theorem inGroup_of_isNone {sys : System Goldilocks D} {logRows : Nat → Nat} {h ci : Nat}
+    (hno : (sys.preprocessedIndices.getD ci none).isNone = true) :
+    inGroup sys logRows h ci = false := by
+  unfold inGroup
+  rw [hno]
+  rfl
+
+theorem inGroup_of_not_isNone {sys : System Goldilocks D} {logRows : Nat → Nat} {h ci : Nat}
+    (hno : (sys.preprocessedIndices.getD ci none).isNone = false) :
+    inGroup sys logRows h ci = decide (logRows ci + sys.fri.logBlowup = h) := by
+  unfold inGroup
+  rw [hno]
+  rfl
+
+theorem groupAt_cons {T : Type} (M : RowsMatrix T) (ms : List (RowsMatrix T)) (h j : Nat) :
+    FixedKeygen.Tree.groupAt (M :: ms) h j =
+      (if M.logHeight = h then (M.row j).toList else []) ++ FixedKeygen.Tree.groupAt ms h j := by
+  unfold FixedKeygen.Tree.groupAt
+  by_cases hM : M.logHeight = h
+  · simp [hM]
+  · simp [hM]
+
+/-- The hypotheses on the heights and columns given to the streamed root, for the fixed traces
+`T`: the heights are those of `T`, every committed height is inside the two-adicity, and the
+columns are those of `T`. -/
+structure ColumnsOf (sys : System Goldilocks D) (T : FixedTrace Goldilocks) (logRows : Nat → Nat)
+    (col : Nat → Nat → Array Goldilocks) : Prop where
+  log : ∀ ci < sys.circuits.size, logRows ci = fixedLog T ci
+  twoAdic : ∀ ci < sys.circuits.size, (sys.preprocessedIndices.getD ci none).isNone = false →
+    fixedLog T ci + sys.fri.logBlowup ≤ TwoAdicOps.twoAdicity (F := Goldilocks)
+  col : ∀ ci < sys.circuits.size, ∀ c < (sys.circuits.getD ci default).preprocessedWidth,
+    col ci c = fixedColumn T ci c
+
+variable {sys : System Goldilocks D} {T : FixedTrace Goldilocks} {logRows : Nat → Nat}
+  {col : Nat → Nat → Array Goldilocks}
+
+/-- The matrix of circuit `ci` in the fixed batch, if it has a position under the commitment. -/
+def matOf (sys : System Goldilocks D) (T : FixedTrace Goldilocks) (ci : Nat) :
+    Option (RowsMatrix Goldilocks) :=
+  if (sys.preprocessedIndices.getD ci none).isNone then none
+  else some (fixedMatrix sys.fri.logBlowup T ci (sys.circuits.getD ci default).preprocessedWidth)
+
+/-- The dimensions `heightDims` gives circuit `ci`. -/
+def dimOf (sys : System Goldilocks D) (logRows : Nat → Nat) (ci : Nat) : Option Dimensions :=
+  if (sys.preprocessedIndices.getD ci none).isNone then none
+  else some { width := (sys.circuits.getD ci default).preprocessedWidth
+              logHeight := logRows ci + sys.fri.logBlowup }
+
+theorem matOf_none {ci : Nat} (hno : (sys.preprocessedIndices.getD ci none).isNone = true) :
+    matOf sys T ci = none := by
+  unfold matOf
+  rw [ite_eq_left hno]
+
+theorem matOf_some {ci : Nat} (hno : (sys.preprocessedIndices.getD ci none).isNone = false) :
+    matOf sys T ci = some (fixedMatrix sys.fri.logBlowup T ci
+      (sys.circuits.getD ci default).preprocessedWidth) := by
+  unfold matOf
+  rw [hno]
+  rfl
+
+theorem dimOf_none {ci : Nat} (hno : (sys.preprocessedIndices.getD ci none).isNone = true) :
+    dimOf sys logRows ci = none := by
+  unfold dimOf
+  rw [ite_eq_left hno]
+
+theorem dimOf_some {ci : Nat} (hno : (sys.preprocessedIndices.getD ci none).isNone = false) :
+    dimOf sys logRows ci = some { width := (sys.circuits.getD ci default).preprocessedWidth
+                                  logHeight := logRows ci + sys.fri.logBlowup } := by
+  unfold dimOf
+  rw [hno]
+  rfl
+
+theorem groupAt_fixedMats_aux (ntt : Nat) (hc : ColumnsOf sys T logRows col) (h j : Nat) :
+    ∀ l : List Nat, (∀ ci ∈ l, ci < sys.circuits.size) →
+      FixedKeygen.Tree.groupAt (l.filterMap (matOf sys T)) h j =
+        ((l.filter (inGroup sys logRows h)).flatMap fun ci =>
+          (List.range (sys.circuits.getD ci default).preprocessedWidth).map fun c => (ci, c)).map
+          fun q => entryAt (extend ntt (h - sys.fri.logBlowup) sys.fri.logBlowup
+            (ldeTables (h - sys.fri.logBlowup) sys.fri.logBlowup) (col q.1 q.2))
+            (reverseBitsLen j h)
+  | [], _ => rfl
+  | ci :: l, hl => by
+    have ih := groupAt_fixedMats_aux ntt hc h j l (fun x hx => hl x (List.mem_cons_of_mem _ hx))
+    have hci : ci < sys.circuits.size := hl ci (List.mem_cons_self ..)
+    have hlg := hc.log ci hci
+    by_cases hno : (sys.preprocessedIndices.getD ci none).isNone = true
+    · have hg : ¬ inGroup sys logRows h ci = true := by
+        rw [inGroup_of_isNone hno]; exact Bool.false_ne_true
+      rw [List.filterMap_cons_none (matOf_none hno), List.filter_cons_of_neg hg]
+      exact ih
+    · have hno' : (sys.preprocessedIndices.getD ci none).isNone = false :=
+        Bool.eq_false_of_not_eq_true hno
+      rw [List.filterMap_cons_some (matOf_some hno'), groupAt_cons, ih, fixedMatrix_logHeight]
+      by_cases hh : fixedLog T ci + sys.fri.logBlowup = h
+      · subst hh
+        have hg : inGroup sys logRows (fixedLog T ci + sys.fri.logBlowup) ci = true := by
+          rw [inGroup_of_not_isNone hno', hlg]; exact decide_eq_true rfl
+        rw [List.filter_cons_of_pos hg, List.flatMap_cons, List.map_append]
+        simp only [↓reduceIte]
+        congr 1
+        rw [fixedMatrix_row_toList ntt _ _ _ _ _ (hc.twoAdic ci hci hno'), List.map_map,
+          Nat.add_sub_cancel]
+        apply List.map_congr_left
+        intro c hc'
+        simp only [Function.comp_apply]
+        rw [hc.col ci hci c (List.mem_range.mp hc')]
+      · have hg : ¬ inGroup sys logRows h ci = true := by
+          rw [inGroup_of_not_isNone hno', hlg]; exact fun hd => hh (of_decide_eq_true hd)
+        rw [List.filter_cons_of_neg hg]
+        simp only [hh, ↓reduceIte, List.nil_append]
+
+/-- Row `j` of the matrices of log-height `h` of the fixed batch: entry `reverseBitsLen j h` of
+the extended columns of the group. -/
+theorem groupAt_fixedMats (ntt : Nat) (hc : ColumnsOf sys T logRows col) (h j : Nat) :
+    FixedKeygen.Tree.groupAt (fixedMats sys T) h j =
+      (groupCols sys logRows h).map fun q =>
+        entryAt (extend ntt (h - sys.fri.logBlowup) sys.fri.logBlowup
+          (ldeTables (h - sys.fri.logBlowup) sys.fri.logBlowup) (col q.1 q.2))
+          (reverseBitsLen j h) :=
+  groupAt_fixedMats_aux ntt hc h j _ (fun _ hci => List.mem_range.mp hci)
+
+theorem any_fixedMats_aux (hc : ColumnsOf sys T logRows col) (h : Nat) :
+    ∀ l : List Nat, (∀ ci ∈ l, ci < sys.circuits.size) →
+      ((l.filterMap (matOf sys T)).any fun M => decide (M.logHeight = h)) =
+        l.any (inGroup sys logRows h)
+  | [], _ => rfl
+  | ci :: l, hl => by
+    have ih := any_fixedMats_aux hc h l (fun x hx => hl x (List.mem_cons_of_mem _ hx))
+    have hlg := hc.log ci (hl ci (List.mem_cons_self ..))
+    by_cases hno : (sys.preprocessedIndices.getD ci none).isNone = true
+    · rw [List.filterMap_cons_none (matOf_none hno), List.any_cons, ih, inGroup_of_isNone hno]
+      rfl
+    · have hno' : (sys.preprocessedIndices.getD ci none).isNone = false :=
+        Bool.eq_false_of_not_eq_true hno
+      rw [List.filterMap_cons_some (matOf_some hno'), List.any_cons, List.any_cons, ih,
+        fixedMatrix_logHeight, inGroup_of_not_isNone hno', hlg]
+
+theorem dims_fixedMats_aux (hc : ColumnsOf sys T logRows col) :
+    ∀ l : List Nat, (∀ ci ∈ l, ci < sys.circuits.size) →
+      dims (l.filterMap (matOf sys T)) = l.filterMap (dimOf sys logRows)
+  | [], _ => rfl
+  | ci :: l, hl => by
+    have ih := dims_fixedMats_aux hc l (fun x hx => hl x (List.mem_cons_of_mem _ hx))
+    have hlg := hc.log ci (hl ci (List.mem_cons_self ..))
+    by_cases hno : (sys.preprocessedIndices.getD ci none).isNone = true
+    · rw [List.filterMap_cons_none (matOf_none hno), List.filterMap_cons_none (dimOf_none hno)]
+      exact ih
+    · have hno' : (sys.preprocessedIndices.getD ci none).isNone = false :=
+        Bool.eq_false_of_not_eq_true hno
+      rw [List.filterMap_cons_some (matOf_some hno'), List.filterMap_cons_some (dimOf_some hno')]
+      show ({ width := _, logHeight := _ } : Dimensions) :: dims _ = _
+      rw [ih, fixedMatrix_logHeight, fixedMatrix_width, hlg]
+
+/-- **The streamed root under `baseHasherSep sep` is `fixedRootWith`.** -/
+theorem fixedRootStreamedWith_eq (p : StreamPar) (sep : DomainSep)
+    (hc : ColumnsOf sys T logRows col) :
+    fixedRootStreamedWith p sep sys logRows col = fixedRootWith (baseHasherSep sep) sys T := by
+  have hdims : dims (fixedMats sys T) = heightDims sys logRows :=
+    dims_fixedMats_aux hc _ (fun _ hci => List.mem_range.mp hci)
+  have hany : ∀ h, ((fixedMats sys T).any fun M => decide (M.logHeight = h)) =
+      (List.range sys.circuits.size).any (inGroup sys logRows h) :=
+    fun h => any_fixedMats_aux hc h _ (fun _ hci => List.mem_range.mp hci)
+  unfold fixedRootStreamedWith fixedRootWith FixedKeygen.root
+  rw [hdims]
+  have hlvl : ∀ h ≤ maxLogHeight (heightDims sys logRows),
+      (fixedLevels p sep sys logRows col).getD h none =
+        if (List.range sys.circuits.size).any (inGroup sys logRows h) then
+          some (groupDigests p sep.leafKey Blake3.flagDeriveKeyMaterial h
+            (fun q => Hashers.rowBytes (extend p.ntt (h - sys.fri.logBlowup) sys.fri.logBlowup
+              (ldeTables (h - sys.fri.logBlowup) sys.fri.logBlowup) (col q.1 q.2)))
+            (groupCols sys logRows h))
+        else none := by
+    intro h hh
+    unfold fixedLevels
+    rw [getD_ofFn _ _ _ (by omega)]
+  refine nodeFromLevels_eq (baseHasherSep sep) (fixedMats sys T) _
+    (maxLogHeight (heightDims sys logRows)) ?_ ?_ _ 0 0 (Nat.add_zero _) (by decide)
+  · intro h hh
+    rw [hany h]
+    unfold lvlHas
+    rw [hlvl h hh]
+    by_cases hg : (List.range sys.circuits.size).any (inGroup sys logRows h) = true
+    · simp [hg]
+    · simp [hg]
+  · intro h hh j hj hhas
+    have hg : (List.range sys.circuits.size).any (inGroup sys logRows h) = true := by
+      unfold lvlHas at hhas
+      rw [hlvl h hh] at hhas
+      by_cases hg : (List.range sys.circuits.size).any (inGroup sys logRows h) = true
+      · exact hg
+      · simp [hg] at hhas
+    unfold lvlGet
+    rw [hlvl h hh]
+    simp only [hg, ↓reduceIte, Option.getD_some]
+    rw [groupDigests_getD p sep.leafKey Blake3.flagDeriveKeyMaterial h
+      (fun q => extend p.ntt (h - sys.fri.logBlowup) sys.fri.logBlowup
+        (ldeTables (h - sys.fri.logBlowup) sys.fri.logBlowup) (col q.1 q.2))
+      (groupCols sys logRows h) j hj, groupAt_fixedMats p.ntt hc h j,
+      ← groupRow_size (fun q => extend p.ntt (h - sys.fri.logBlowup) sys.fri.logBlowup
+        (ldeTables (h - sys.fri.logBlowup) sys.fri.logBlowup) (col q.1 q.2))
+        (groupCols sys logRows h) (reverseBitsLen j h)]
+    rfl
+
+end System
+
+end FixedRootStream
+
+open FixedRootStream in
+/-- **The streamed root is `FixedKeygen.fixedRoot`**, for every setting of the parallelism: when
+`logRows` and `col` are the heights and the columns of the fixed traces `T`, and the committed
+heights are inside the two-adicity (`FixedRootStream.ColumnsOf`). -/
+theorem fixedRootStreamed_eq {D : Type} (p : StreamPar) {sys : System Goldilocks D}
+    {T : FixedTrace Goldilocks} {logRows : Nat → Nat} {col : Nat → Nat → Array Goldilocks}
+    (hc : ColumnsOf sys T logRows col) :
+    fixedRootStreamed p sys logRows col = FixedKeygen.fixedRoot sys T :=
+  fixedRootStreamedWith_eq p .v6Batch hc
+
+/-! ## Axiom audit -/
+
+/-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.hashBlocksWith_eq_stream' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms FixedRootStream.hashBlocksWith_eq_stream
+
+/-- info: 'Ix.Cert.ProgramBridge.FixedRootStream.nodeFromLevels_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms FixedRootStream.nodeFromLevels_eq
+
+/-- info: 'Ix.Cert.ProgramBridge.fixedRootStreamed_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixedRootStreamed_eq
 
 end Ix.Cert.ProgramBridge
