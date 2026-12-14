@@ -146,12 +146,20 @@ def checkFun (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLayout) (W : Word
     | .tcall g as => callArgsOk P W f g as && (!W.ret f || W.ret g)
     | _ => true
 
-/-- **The checker.** No root has a member parameter or is in `W.rets`, and every function of `P`
-satisfies `checkFun`: every definition of a member is a `wordRhs`, every edge and every call
-passes a word source to each member parameter, and every return of a function in `W.rets`
-returns a word source or tail-calls a function in `W.rets`. -/
+/-- Every key of `W.rets` is a function of `P`. A call whose callee is not one, such as a runtime
+marker `P.size + k` (its binder gets a reset slot, a reused constructor or a unique copy), then
+never makes its binder a member through `W.ret`. -/
+def retsFunctions (P : Cfg.Program) (W : WordDefs) : Bool :=
+  W.rets.toList.all fun (g, _) => (P.fun? g).isSome
+
+/-- **The checker.** Every key of `W.rets` is a function of `P` (`retsFunctions`), no root has a
+member parameter or is in `W.rets`, and every function of `P` satisfies `checkFun`: every
+definition of a member is a `wordRhs`, every edge and every call passes a word source to each
+member parameter, and every return of a function in `W.rets` returns a word source or tail-calls
+a function in `W.rets`. -/
 def checkWordDefs (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLayout) (W : WordDefs) :
     Bool :=
+  retsFunctions P W &&
   P.exports.all (fun r =>
     !W.ret r && match P.fun? r with
       | some rd => rd.params.all fun p => !W.mem r p
@@ -179,7 +187,8 @@ theorem checkWordDefs_empty (P : Cfg.Program) (l : Native.Layout) (L : Raw.ArrLa
       split <;> simp [hc]
     · split <;> simp
     · split <;> simp [hc]
-  simp only [checkWordDefs, List.all_eq_true, Bool.and_eq_true, hr, Bool.not_false,
+  have hrf : retsFunctions P {} = true := rfl
+  simp only [checkWordDefs, hrf, List.all_eq_true, Bool.and_eq_true, hr, Bool.not_false,
     Bool.true_and]
   refine ⟨fun r _ => ?_, fun f _ => ?_⟩
   · split <;> simp [hm]

@@ -22,6 +22,8 @@ import IxCC.Cfg.Rc.Proof.NatCells.BoxRun
 import IxCC.Recheck.Rc.Proof.UnifiedSoundBig
 import IxCC.Cfg.Rc.Proof.Array.CellsEntry
 import IxCC.Cfg.Rc.Proof.Array.CellsCompareRaw
+import IxCC.Cfg.Rc.Proof.Array.CellsPrimPow
+import IxCC.Cfg.Rc.Proof.NatCells.WordLits
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -649,3 +651,18 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untagW_w64_to_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untagW_w64_to_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_pow_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_pow_star
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.WordLits.checkWordDefs_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.WordLits.checkWordDefs_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.WordLits.step_wl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.WordLits.step_wl
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.WordLits.stateWL_root' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.WordLits.stateWL_root
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.WordLits.reach_wl_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.WordLits.reach_wl_checked
