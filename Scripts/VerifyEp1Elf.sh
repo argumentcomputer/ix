@@ -15,8 +15,8 @@
 # Without an ELF argument the script compiles the ELF to --out (default
 # .lake/ep1/ep1-<profile>.elf) and keeps it; with one it checks that file. A successful check
 # prints the ELF's BLAKE3 digest. --check-digest also requires that digest to equal the profile's
-# line `<profile> <blake3> <bytes>` in Scripts/Ep1/elf-digests.txt, which is to be committed once
-# two builds of the ELF give the same bytes. --closures-only checks the two closures against the pins
+# line `<profile> <blake3> <bytes>` in Scripts/Ep1/elf-digests.txt, recorded once two builds of the ELF
+# gave the same bytes. --closures-only checks the two closures against the pins
 # without an executable. --derive-pins prints the four Route D pins of the current sources (needed
 # after a key rotation; see `lake exe ep1-pinned-keys`) and checks nothing; it needs `ix`, `jq` and
 # `b3sum` but no IxCC build (about 3 minutes and 12 GB). IX and B3SUM override the `ix` executable
@@ -91,8 +91,8 @@ fi
 # `lake exe ep1-pinned-keys` ties the two and evaluates the theorem's `outerKeyCheck` hypothesis
 # on those keys. Only the public claim commitment requires independent validation.
 # The four Route D pins of each profile are the output of --derive-pins for these Lean pins (the
-# same derivation reproduces all eight earlier pins from the earlier Lean pins). Route D has not
-# yet accepted them against an ELF: run this script without --derive-pins to do so.
+# same derivation reproduces all eight earlier pins from the earlier Lean pins). Route D accepted
+# them against the ELFs whose digests Scripts/Ep1/elf-digests.txt records.
 case "$profile" in
   compact)
     # CLI default: `stark compact 1 compiled-trace-v1` (`ULTRA_COMPACT_400KB_ZK`)
