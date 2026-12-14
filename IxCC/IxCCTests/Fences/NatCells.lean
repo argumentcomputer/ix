@@ -91,6 +91,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsResultMap
 import IxCC.Cfg.Rc.Proof.Array.CellsArgResult
 import IxCC.Cfg.Rc.Proof.Array.CellsAllocResult
 import IxCC.Cfg.Rc.Proof.Array.CellsRcUniqResult
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlJumpResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
 import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 import IxCC.Cfg.Rc.Proof.Array.CellsCallOwned
@@ -1618,3 +1619,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_arrK_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_ensureUniq_arrK_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_jump_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_jump_result
