@@ -290,9 +290,10 @@ def libraryCellRefusal (F : Fir.Program) (L : Raw.ArrLayout) (lib : List Fir.Fun
 
 /-- Whether `op` lowers to a runtime procedure (`Procs.natPow`, `Procs.natGcd`) whose own
 `natOverflow` stop is out of reach of `Rt.NatCells.libraryStops`, which rewrites only the stops in
-a library function's own blocks. -/
+a library function's own blocks, or `Array.toList`, whose packed-`w64` procedure stops with
+`natOverflow` on an element from `2^63` on. -/
 def procPrim : Lam.Prim → Bool
-  | .natPow | .natGcd => true
+  | .natPow | .natGcd | .arr .toList => true
   | _ => false
 
 mutual

@@ -28,6 +28,7 @@ import IxCC.Cfg.Rc.Proof.NatCells.PackedLits
 import IxCC.Cfg.Rc.Proof.Array.CellsCompareBounded
 import IxCC.Cfg.Rc.Proof.Array.CellsEdgeMono
 import IxCC.Cfg.Rc.Proof.Array.CellsGuarded
+import IxCC.Cfg.Rc.Proof.Array.CellsGuardedDec
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -700,3 +701,18 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.PackedLits.eval_arr_mem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedLits.eval_arr_mem
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.guarded_dec_entry_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.guarded_dec_entry_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.evalPrim_bool_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.evalPrim_bool_word
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.beq_word_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.beq_word_iff
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untested_beq_pre' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untested_beq_pre
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untested_imm_pre' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untested_imm_pre
