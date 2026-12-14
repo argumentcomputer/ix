@@ -3,10 +3,10 @@
 use super::*;
 use multi_stark::{
   batch::{BatchMessage, Retention},
+  pinning::BatchPins,
   system::Circuit,
-  witness::{PreparedWitness, TraceSource},
+  witness::{PreparedWitness, TraceGenerator, TraceSource},
 };
-#[cfg(all(feature = "cuda", test))]
 use std::sync::Arc;
 
 /// A streamed batch authenticates one public claim across independently
@@ -195,7 +195,7 @@ pub struct VerifyingKey {
   system: System<GoldilocksBlake3V6Config>,
   cp: CommitmentParameters,
   fp: FriParameters,
-  admission: std::sync::Arc<std::sync::OnceLock<SystemAdmission>>,
+  admission: Arc<std::sync::OnceLock<SystemAdmission>>,
 }
 impl Clone for VerifyingKey {
   fn clone(&self) -> Self {
@@ -272,12 +272,7 @@ impl VerifyingKey {
     {
       return Err("unsupported Aiur proving parameters".into());
     }
-    Ok(Self {
-      system,
-      cp,
-      fp,
-      admission: std::sync::Arc::new(std::sync::OnceLock::new()),
-    })
+    Ok(Self { system, cp, fp, admission: Arc::new(std::sync::OnceLock::new()) })
   }
   pub fn to_bytes(&self) -> Vec<u8> {
     stark_key::to_bytes(&self.system, self.cp, self.fp)
@@ -950,23 +945,22 @@ pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
 /// in `[0, M]` for `M <= nodes.len() + main_width << p` (never negative / never
 /// `p - count`).
 struct BoolAnalysis {
-  intern_map: rustc_hash::FxHashMap<Affine, usize>,
+  intern_map: FxHashMap<Affine, usize>,
   affs: Vec<Affine>,
   is_bool: Vec<bool>,
   multi_bool_ids: Vec<usize>,
   zero_vars: rustc_hash::FxHashSet<u32>,
   var_bool: rustc_hash::FxHashSet<u32>,
-  var_le: rustc_hash::FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
-  zwo_cols: rustc_hash::FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
-  var_anc: rustc_hash::FxHashMap<u32, Vec<usize>>,
-  le_edges: rustc_hash::FxHashMap<usize, Vec<usize>>,
-  var_pos_sums: rustc_hash::FxHashMap<u32, Vec<usize>>,
+  var_le: FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
+  zwo_cols: FxHashMap<u32, rustc_hash::FxHashSet<u32>>,
+  var_anc: FxHashMap<u32, Vec<usize>>,
+  le_edges: FxHashMap<usize, Vec<usize>>,
+  var_pos_sums: FxHashMap<u32, Vec<usize>>,
   disj_adj: Vec<Vec<usize>>,
   prod_set: rustc_hash::FxHashSet<(usize, usize)>,
   gate_vars: Vec<u32>,
-  gated_cache: std::cell::RefCell<rustc_hash::FxHashMap<u32, BoolAnalysis>>,
-  nonneg_bound_cache:
-    std::cell::RefCell<rustc_hash::FxHashMap<usize, Option<u64>>>,
+  gated_cache: std::cell::RefCell<FxHashMap<u32, BoolAnalysis>>,
+  nonneg_bound_cache: std::cell::RefCell<FxHashMap<usize, Option<u64>>>,
 }
 
 impl BoolAnalysis {
@@ -5005,10 +4999,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       )?;
       (pinning.absorb(pins.values()), pins)
     } else {
-      (
-        self.system.batch_transcript(&preamble),
-        multi_stark::pinning::BatchPins::default(),
-      )
+      (self.system.batch_transcript(&preamble), BatchPins::default())
     };
 
     let mut proofs: Vec<_> = (0..plan.shards).map(|_| None).collect();
@@ -5949,29 +5940,47 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       ));
     }
     let claim_slices = [claim.as_slice()];
-    let stage1 = self.system.prove_stage_1_streaming(traces);
+    // Evaluate `z0` pins directly from the 1x host preprocessed and main
+    // traces (and drop 1x main traces before round 2) instead of calling
+    // `batch_pins(..., &retained, ...)`, which invokes
+    // `get_evaluations_on_domain` on 4x/16x VRAM LDEs and materializes tens of
+    // GiB into host RAM.
+    let arc_traces: Vec<Arc<RowMajorMatrix<Val>>> =
+      traces.into_iter().map(Arc::new).collect();
+    let stage1 =
+      self.system.prove_stage_1_streaming(arc_traces.iter().map(|t| {
+        TraceSource::<Val>::Generated(Arc::new(ArcMatrixGenerator(Arc::clone(
+          t,
+        ))))
+      }));
     let preamble = multi_stark::batch::BatchPreamble {
       headers: vec![stage1.header(&claim_slices)],
       messages,
     };
     let pinning = self.system.pinning_transcript(&preamble);
-    let retained = [Some(stage1)];
-    let pins = self
-      .system
-      .batch_pins(
-        &self.key,
-        &preamble,
-        pinning.point(),
-        &retained,
-        |_| -> Result<PreparedWitness<Val>, String> {
-          unreachable!("shard 0 is retained")
+    let point = pinning.point();
+    let fixed = pinned_eval::fixed_values_from_system(
+      &self.system,
+      &self.key,
+      &stage1.active,
+      point,
+    );
+    let pin_traces = arc_traces
+      .into_iter()
+      .map(|arc| match Arc::try_unwrap(arc) {
+        Ok(matrix) => TraceSource::<Val>::Host(matrix),
+        Err(arc) => {
+          TraceSource::<Val>::Generated(Arc::new(ArcMatrixGenerator(arc)))
         },
-      )
-      .map_err(|e| format!("prove_normalized batch_pins failed: {e}"))?;
+      })
+      .collect();
+    let shard_pins = self.system.witness_pins(
+      PreparedWitness { traces: pin_traces, lookups: Vec::new() },
+      &fixed,
+      point,
+    );
+    let pins = BatchPins::new(vec![shard_pins]);
     let transcript = pinning.absorb(pins.values());
-    let [Some(stage1)] = retained else {
-      unreachable!("shard 0 is retained");
-    };
     let shard_proof = self
       .system
       .prove_batch_shard(
@@ -5990,6 +5999,225 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     };
     self.verify_normalized(entry, args, output, &proof)?;
     Ok((claim, proof))
+  }
+}
+
+/// Streaming `TraceGenerator` backed by a shared 1x host trace matrix.
+///
+/// Serves row tiles to both host and GPU streaming commits so the caller
+/// retains the 1x host matrix for `witness_pins` without cloning it.
+struct ArcMatrixGenerator(Arc<RowMajorMatrix<Val>>);
+
+impl TraceGenerator<Val> for ArcMatrixGenerator {
+  fn height(&self) -> usize {
+    self.0.height()
+  }
+
+  fn width(&self) -> usize {
+    self.0.width()
+  }
+
+  fn write_rows(&self, first: usize, output: &mut [Val]) {
+    let width = self.0.width();
+    let height = self.0.height();
+    if width == 0 || output.is_empty() {
+      return;
+    }
+    assert_eq!(output.len() % width, 0, "partial generated row");
+    assert!(height > 0, "write_rows on empty matrix");
+    let rows = output.len() / width;
+    let mut done = 0usize;
+    while done < rows {
+      let src_row = (first + done) % height;
+      let take = (rows - done).min(height - src_row);
+      let src_start = src_row * width;
+      let dst_start = done * width;
+      let cells = take * width;
+      output[dst_start..dst_start + cells]
+        .copy_from_slice(&self.0.values[src_start..src_start + cells]);
+      done += take;
+    }
+  }
+
+  #[cfg(feature = "cuda")]
+  fn write_device_rows(
+    &self,
+    output: multi_stark::cuda::DeviceTraceView<'_>,
+  ) -> Result<(), String> {
+    let width = self.0.width();
+    let height = self.0.height();
+    if output.width() != width {
+      return Err(format!(
+        "ArcMatrixGenerator width mismatch: tile {} != matrix {}",
+        output.width(),
+        width
+      ));
+    }
+    let rows = output.rows();
+    if width == 0 || rows == 0 {
+      return Ok(());
+    }
+    if height == 0 {
+      return Err(
+        "ArcMatrixGenerator write_device_rows on empty matrix".into(),
+      );
+    }
+    let first = output.first_row();
+    let mut done = 0usize;
+    while done < rows {
+      let src_row = (first + done) % height;
+      let take = (rows - done).min(height - src_row);
+      let src_start = src_row * width;
+      let dst_start = done * width;
+      let cells = take * width;
+      output.copy_from_host_slice(
+        dst_start,
+        &self.0.values[src_start..src_start + cells],
+      )?;
+      done += take;
+    }
+    Ok(())
+  }
+}
+
+/// Exact barycentric evaluation over 1x host matrices for stage-1 pinning
+/// without reading blown-up LDEs from `ProverData`.
+mod pinned_eval {
+  use multi_stark::{
+    config::ProofConfig,
+    p3_matrix::{Matrix, dense::RowMajorMatrix},
+    system::{ProverKey, System},
+    traits::{
+      Algebra, EvaluationDomain, Field, Pcs, TwoAdicField, batch_inverse,
+    },
+    types::{ExtVal3, GoldilocksBlake3V6Config, Val},
+  };
+  #[cfg(feature = "parallel")]
+  use rayon::prelude::*;
+  use std::{collections::HashMap, sync::Arc};
+
+  const WEIGHT_BLOCK_ROWS: usize = 1 << 10;
+
+  fn row_weights(
+    generator: Val,
+    shift: Val,
+    z: ExtVal3,
+    first: usize,
+    len: usize,
+  ) -> Vec<ExtVal3> {
+    let start = shift * generator.exp_u64(first as u64);
+    let points: Vec<Val> =
+      generator.powers().take(len).map(|power| start * power).collect();
+    let differences: Vec<ExtVal3> =
+      points.iter().map(|&x| z - ExtVal3::from(x)).collect();
+    batch_inverse(&differences)
+      .into_iter()
+      .zip(points)
+      .map(|(inverse, x)| inverse * x)
+      .collect()
+  }
+
+  /// Evaluate every column of `evals` (over `shift * <g>` in natural order)
+  /// at `z` via exact barycentric interpolation.
+  pub(super) fn evaluate_columns(
+    evals: &RowMajorMatrix<Val>,
+    shift: Val,
+    z: ExtVal3,
+  ) -> Vec<ExtVal3> {
+    let height = evals.height();
+    let width = evals.width();
+    let zero = <ExtVal3 as Algebra<ExtVal3>>::ZERO;
+    if height == 0 {
+      return vec![zero; width];
+    }
+    assert!(height.is_power_of_two(), "trace height must be a power of two");
+    let log_n = height.trailing_zeros() as usize;
+    let generator = Val::two_adic_generator(log_n);
+    let block_rows = WEIGHT_BLOCK_ROWS.clamp(1, height);
+    let eval_block = |acc: &mut [ExtVal3], block: usize| {
+      let first = block * block_rows;
+      let len = block_rows.min(height - first);
+      let weights = row_weights(generator, shift, z, first, len);
+      for (row, &weight) in weights.iter().enumerate() {
+        let start = (first + row) * width;
+        let values = &evals.values[start..start + width];
+        for (sum, &value) in acc.iter_mut().zip(values) {
+          *sum += weight * value;
+        }
+      }
+    };
+    let blocks = height.div_ceil(block_rows);
+    #[cfg(feature = "parallel")]
+    let sums = (0..blocks)
+      .into_par_iter()
+      .fold(
+        || vec![zero; width],
+        |mut acc, block| {
+          eval_block(&mut acc, block);
+          acc
+        },
+      )
+      .reduce(
+        || vec![zero; width],
+        |mut left, right| {
+          for (l, r) in left.iter_mut().zip(right) {
+            *l += r;
+          }
+          left
+        },
+      );
+    #[cfg(not(feature = "parallel"))]
+    let sums = {
+      let mut acc = vec![zero; width];
+      for block in 0..blocks {
+        eval_block(&mut acc, block);
+      }
+      acc
+    };
+    let shift_pow_n = shift.exp_power_of_2(log_n);
+    let factor = (z.exp_power_of_2(log_n) - ExtVal3::from(shift_pow_n))
+      * ExtVal3::from((Val::from_usize(height) * shift_pow_n).inverse());
+    sums.into_iter().map(|sum| sum * factor).collect()
+  }
+
+  /// Evaluate fixed-column values at `point` for active preprocessed circuits,
+  /// reading from the 1x host `circuit.preprocessed` matrix whenever retained
+  /// instead of touching `ProverData` via `get_evaluations_on_domain`.
+  pub(super) fn fixed_values_from_system(
+    system: &System<GoldilocksBlake3V6Config>,
+    key: &ProverKey<GoldilocksBlake3V6Config>,
+    active: &[bool],
+    point: ExtVal3,
+  ) -> Vec<Option<Vec<ExtVal3>>> {
+    let pcs = system.config.pcs();
+    let mut cached_by_ptr: HashMap<usize, Vec<ExtVal3>> = HashMap::new();
+    active
+      .iter()
+      .enumerate()
+      .map(|(ci, &is_active)| {
+        if !is_active || system.preprocessed_indices[ci].is_none() {
+          return None;
+        }
+        if let Some(prep) = system.circuits[ci].preprocessed.as_ref() {
+          let ptr_key = Arc::as_ptr(prep) as usize;
+          if let Some(prev) = cached_by_ptr.get(&ptr_key) {
+            return Some(prev.clone());
+          }
+          let vals = if prep.height() == 0 {
+            let zero = <ExtVal3 as Algebra<ExtVal3>>::ZERO;
+            vec![zero; prep.width()]
+          } else {
+            let shift =
+              pcs.natural_domain_for_degree(prep.height()).first_point();
+            evaluate_columns(prep, shift, point)
+          };
+          cached_by_ptr.insert(ptr_key, vals.clone());
+          Some(vals)
+        } else {
+          Some(system.fixed_values_at(key, ci, point))
+        }
+      })
+      .collect()
   }
 }
 
@@ -8600,5 +8828,64 @@ mod tests {
       circuit_has_unsegmented_rom_pull(&nonbool_sum_circuit),
       "unconstrained u as ROM multiplicity must still be rejected"
     );
+  }
+
+  #[test]
+  fn arc_matrix_generator_writes_and_wraps_rows() {
+    let values: Vec<Val> = (1..=12u64).map(Val::from_u64).collect();
+    let mat = Arc::new(RowMajorMatrix::new(values.clone(), 3));
+    let generator = ArcMatrixGenerator(Arc::clone(&mat));
+    assert_eq!(generator.height(), 4);
+    assert_eq!(generator.width(), 3);
+
+    let mut full = vec![Val::ZERO; 12];
+    generator.write_rows(0, &mut full);
+    assert_eq!(full, values);
+
+    let mut wrapped = vec![Val::ZERO; 15];
+    generator.write_rows(3, &mut wrapped);
+    let expected: Vec<Val> =
+      [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        .into_iter()
+        .map(Val::from_u64)
+        .collect();
+    assert_eq!(wrapped, expected);
+
+    let mut empty = Vec::new();
+    generator.write_rows(0, &mut empty);
+  }
+
+  #[test]
+  fn pinned_eval_matches_horner_polynomials() {
+    use multi_stark::p3_field::TwoAdicField;
+
+    fn horner(coeffs: &[u64], x: ExtVal3) -> ExtVal3 {
+      coeffs
+        .iter()
+        .rev()
+        .fold(ExtVal3::ZERO, |acc, &c| acc * x + ExtVal3::from_u64(c))
+    }
+
+    let columns = [[1u64, 2, 3, 4], [5, 0, 0, 9]];
+    let z =
+      ExtVal3::new([Val::from_u64(11), Val::from_u64(24), Val::from_u64(37)]);
+    let expected: Vec<ExtVal3> = columns.iter().map(|c| horner(c, z)).collect();
+    let g = Val::two_adic_generator(2);
+    for shift in [Val::ONE, Val::from_u64(7)] {
+      let mut values = Vec::new();
+      let mut x = shift;
+      for _ in 0..4 {
+        for c in &columns {
+          let y = c
+            .iter()
+            .rev()
+            .fold(Val::ZERO, |acc, &k| acc * x + Val::from_u64(k));
+          values.push(y);
+        }
+        x *= g;
+      }
+      let mat = RowMajorMatrix::new(values, 2);
+      assert_eq!(pinned_eval::evaluate_columns(&mat, shift, z), expected);
+    }
   }
 }

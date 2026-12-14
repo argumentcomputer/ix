@@ -4051,6 +4051,7 @@ dependencies = [
  "serde_json",
  "stark-key",
  "stark-verifier",
+ "tracing",
 ]
 
 [[package]]

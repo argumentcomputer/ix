@@ -29,7 +29,6 @@ use multi_stark::{
 };
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
-#[cfg(feature = "cuda")]
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -201,10 +200,15 @@ impl Parameters {
   }
 }
 
-/// Applies `LdeStorage::Stored` on large-VRAM, large-RAM CUDA hosts when
-/// `MULTI_STARK_LDE_STORAGE` is unset and disk spilling is disabled, so
-/// `construct_bounded` keeps planned trace shards GPU-resident instead of
-/// falling back to CPU recomputation under concurrent host execution load.
+/// Applies the default CUDA `LdeStorage` policy when `MULTI_STARK_LDE_STORAGE`
+/// is unset and disk spilling is disabled:
+/// - For high-blowup systems (`log_blowup >= 4`), selects
+///   `LdeStorage::Recompute` so 16x wide LDEs are regenerated on GPU from 1x
+///   traces instead of exhausting host RAM.
+/// - For lower-blowup systems (`log_blowup < 4`) on large-VRAM, large-RAM
+///   hosts, selects `LdeStorage::Stored` so `construct_bounded` keeps planned
+///   trace shards GPU-resident instead of falling back to CPU recomputation
+///   under concurrent host execution load.
 pub(super) fn apply_default_cuda_lde_storage(
   config: GoldilocksBlake3V6Config,
   device: Option<i32>,
@@ -213,6 +217,9 @@ pub(super) fn apply_default_cuda_lde_storage(
   if config.spill_dir().is_none()
     && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
   {
+    if config.log_blowup() >= 4 {
+      return config.with_lde_storage(multi_stark::cuda::LdeStorage::Recompute);
+    }
     let total_vram = if planning::gpu_count() > 0 {
       gpu::device_total_bytes(device.unwrap_or(0))
     } else {
