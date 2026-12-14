@@ -793,19 +793,31 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   let address ← StoreIO.toIO (Store.write bytes)
   return some (address, bytes)
 
-/-- Minimum manifest shard count before multi-shard `ix prove --aggregate`
-automatically amortizes role-binding validation into one `Binding` proof plus a
-root discharge join (shapes 13–14). Smaller partitions (`< 8` shards, e.g.
-`Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step unless
-`--binding-proof` is passed explicitly. -/
+/-- Minimum manifest shard count before multi-shard `ix prove --aggregate` on
+IxVM-A automatically amortizes role-binding validation into one `Binding` proof
+plus a root discharge join (shapes 13–14). Smaller IxVM-A partitions (`< 8`
+shards, e.g. `Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step
+unless `--binding-proof` is passed explicitly: IxVM-A validates each role group
+lazily and keeps native reduction, so in-claim validation stays cheap there. -/
 def autoBindingMinShards : Nat := 8
+
+/-- The same threshold on the compiled IxVM-C route: every multi-shard
+partition. A claim with an assumption tree that validates its binding in-claim
+(validator 3) runs without native `Int`/`BitVec`/`String` reduction, and from
+its first assumed `Nat`-operation role on without native `Nat` reduction either
+(`ClaimVerify.validatorAllowsNativePrims`, `ClaimVerify.planInterleavedLoopCircuit`),
+so its cost grows with the literals it reduces. A single-shard manifest has no
+such claim. -/
+def autoBindingMinShardsCompiled : Nat := 2
 
 /-- Whether multi-shard `ix prove --aggregate`/`--lanes`/`--compress` should
 automatically prove (or reuse) a single `Binding` proof so leaf shards assume
-their role binding and the aggregate root discharges it once (shapes 13–14). -/
+their role binding and the aggregate root discharges it once (shapes 13–14).
+`compiledIxvm` selects the IxVM-C threshold (`autoBindingMinShardsCompiled`). -/
 def shouldAutoAmortizeBinding (shardCount : Nat)
-    (explicitBindingProof noAssumeBinding : Bool) : Bool :=
-  shardCount ≥ autoBindingMinShards && !explicitBindingProof && !noAssumeBinding
+    (explicitBindingProof noAssumeBinding : Bool) (compiledIxvm : Bool := false) : Bool :=
+  shardCount ≥ (if compiledIxvm then autoBindingMinShardsCompiled else autoBindingMinShards) &&
+    !explicitBindingProof && !noAssumeBinding
 
 private def lanesShardIndexDir : IO System.FilePath := do
   match ← IO.getEnv "AIUR_LANES_CACHE_DIR" with
@@ -926,7 +938,7 @@ def runController (p : Cli.Parsed)
       | some b => pure (some b)
       | none =>
         if shouldAutoAmortizeBinding manifestView.shards.size false
-            (p.hasFlag "no-assume-binding") then
+            (p.hasFlag "no-assume-binding") ctx.compiledIxvm then
           autoBindingProof p ctx env options manifestView.shards.size
         else
           pure none

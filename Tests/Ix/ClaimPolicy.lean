@@ -1537,7 +1537,15 @@ def compiledAggrTests : IO Spec := do
       Ix.Cli.FormalAggregate.autoBindingMinShards true false &&
     !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
       Ix.Cli.FormalAggregate.autoBindingMinShards false true &&
-    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 28 true true
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 28 true true &&
+    -- IxVM-C: every multi-shard partition amortizes the binding.
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 1 false false true &&
+    Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding
+      Ix.Cli.FormalAggregate.autoBindingMinShardsCompiled false false true &&
+    Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 2 false false true &&
+    Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 false false true &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 true false true &&
+    !Ix.Cli.FormalAggregate.shouldAutoAmortizeBinding 4 false true true
   let autoBindingCliOk :=
     parseOk proveCmd ["--ixe", "e.ixe", "--ixes", "m.ixes", "--aggregate", "--no-assume-binding"] &&
     (← runExitsNonZero proveCmd Ix.Cli.ProveCmd.runProveCmd ["--no-assume-binding"]) &&
