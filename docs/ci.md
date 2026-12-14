@@ -47,7 +47,7 @@ that only run them.
 
 ## Review and dependency gates
 
-The release and integration branches (`release/**`, `ap/ixcc`, `jcb/ixcc`)
+The release and integration branches (`release/**`, `jcb/ixcc`)
 use the ready-PR job plan. Root and shared-package manifests must agree
 about checkouts, and the CertiFRI revision must agree with Cargo. The
 IxVM-C cache key comes from `.github/actions/ensure-ixvm-c/cache-hash.sh`

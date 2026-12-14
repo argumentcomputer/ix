@@ -19,7 +19,7 @@ on:
   # the one upload (IxCC's Cachix push) comes from sandboxed Nix builds on a
   # runner without sccache or a sticky disk.
   push:
-    branches: [main, 'release/**', 'ap/ixcc', 'jcb/ixcc'] # zizmor: ignore[cache-poisoning]
+    branches: [main, 'release/**', 'jcb/ixcc'] # zizmor: ignore[cache-poisoning]
   workflow_dispatch:
 
 permissions:
