@@ -13,11 +13,8 @@ program literal. So every tagged use of a word-defined register gets an explicit
 `y := UInt64.toNat x`: the model places its result with `placeNat`, and the lowering builds the
 matching counted cell. Every store into a `.packed .w64` array of a value that is neither a word
 source nor certified below `2^64` gets the inverse `y := UInt64.ofNat v`, a word result that the
-array stores raw. An element read `x := get a i` of a `.packed .w64` array into a tagged register
-that is not word-defined becomes `y := get a i; x := UInt64.toNat y` (`Ctx.getBoxed`): the
-lowering's packed `get` returns the element raw, and `toNat` places it in a counted cell from
-`2^63` on. These coercions are the identity on every value the shape certificate admits there (a
-natural below `2^64`).
+array stores raw. Both coercions are the identity on every value the shape certificate admits
+there (a natural below `2^64`).
 
 A natural literal from `2^63` on (`bigLit`) at a position the cells lowering may coerce tagged
 gets `y := n + 0` (`litRhs`, by `litCode`): the model places that sum with `placeNat` as a counted
@@ -156,16 +153,6 @@ def needsUnbox (c : Ctx) (v : Arg) : Bool :=
   let fs := c.L.cert.fn c.f
   !WordDefs.packedValueOk fs c.W c.f v && (Fir.Shape.argShape fs v).le (.natLt (2 ^ 64))
 
-/-- Whether the element read `x := get a _` of a `.packed .w64` array needs its result coerced by
-`toNat`: `x` is tagged and not word-defined, and certified below `2^64` but not below `2^63`. The
-packed `get` returns the element raw, which the lowering retags into a tagged register only
-below `2^63`; read into a fresh word register and coerced by `toNat`, an element from `2^63` on
-becomes a counted cell. -/
-def getBoxed (c : Ctx) (x : Var) (a : Arg) : Bool :=
-  let σ := (c.L.cert.fn c.f).var x
-  c.tagged x && !c.W.mem c.f x && c.L.argArrKind c.f a == .packed .w64 &&
-    σ.le (.natLt (2 ^ 64)) && !σ.le (.natLt (2 ^ 63))
-
 end Ctx
 
 /-- Bindings, in order, then `k`. -/
@@ -209,9 +196,6 @@ def boxBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat
     | .replicate, [m, v] =>
       let (bs, v', n) := store (c.L.arrKind c.f x) v n
       (bs ++ [(x, .prim (.arr .replicate) [m, v'])], n)
-    | .get, [a, i] =>
-      if c.getBoxed x a then ([(n, .prim (.arr .get) [a, i]), (x, toNatRhs (.var n))], n + 1)
-      else ([(x, rhs)], n)
     | _, _ => ([(x, rhs)], n)
   | .prim (.word ..) _ => ([(x, rhs)], n)
   | .prim op as =>

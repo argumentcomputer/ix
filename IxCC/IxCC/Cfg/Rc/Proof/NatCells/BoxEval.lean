@@ -30,15 +30,6 @@ theorem altsOkBound_mem {fs : FunShapes} {fact : Fir.Shape.NatBoundFact} {key : 
     · cases h; exact hb
     · exact altsOkBound_mem hr h
 
-/-- **A coerced packed element read is below `2^64`**: `Ctx.getBoxed` reads the certificate's
-shape of the destination, and the value the read binds has that shape. -/
-theorem getBoxed_bound (E : SimEnv S T cert) {f : FunId} {fs : FunShapes} {x : Var} {a : Arg}
-    {v : Val} (hnar : Narrow cert fs f) (hv : ValOk cert arrEnc (fs.var x) v)
-    (hg : (E.ctx f).getBoxed x a = true) : ∃ m, v = .lit (.nat m) ∧ m < 2 ^ 64 := by
-  simp only [Ctx.getBoxed, Bool.and_eq_true] at hg
-  rw [E.ctxCert f, E.ctxF f] at hg
-  exact valOk_le_natLt hg.1.2 (hnar x v hv)
-
 /-- **The rewritten body simulates the original one.** -/
 theorem eval_sim (E : SimEnv S T cert) :
     ∀ (k w : Nat) (f : FunId) (fs : FunShapes) (ρs ρt : Env) (Js Jt : List JEntry) (c : Code)
@@ -150,7 +141,7 @@ theorem eval_sim (E : SimEnv S T cert) :
     simp only [boxCode]
     cases hc with
     | bind hrhs hk' =>
-      refine boxBind_sim E.hR k Js Jt (E.ctx f) hbn hag hmx.2.1 hb ?_ ?_ ?_ ?_
+      refine boxBind_sim E.hR k Js Jt (E.ctx f) hbn hag hmx.2.1 hb ?_ ?_ ?_
       · intro g as vs e hvs
         subst e
         exact hcallk g vs (argsSound hρ _ _ _ (rhsOk_call_inv arrEnc hrhs).1 hvs)
@@ -158,9 +149,6 @@ theorem eval_sim (E : SimEnv S T cert) :
         subst e
         exact valOk_le_natLt (E.rbound f g hw)
           (callSound E.chk ihc (argsSound hρ _ _ _ (rhsOk_call_inv arrEnc hrhs).1 hvs) hv)
-      · intro a i v e hg hv
-        subst e
-        exact getBoxed_bound E hnar (rhsSound E.chk.wf hρ hrhs hv) hg
       · intro v ρt' hstep hag'
         have hv : ValOk cert arrEnc (fs.var x) v := by
           cases rhs with
@@ -174,8 +162,7 @@ theorem eval_sim (E : SimEnv S T cert) :
     | caseNatBound hfact hne hboolNe hrhs haltsB hd =>
       rename_i op args fact alts d
       refine boxBind_sim E.hR k Js Jt (E.ctx f) hbn hag hmx.2.1 hb (fun _ _ _ e => by cases e)
-        (fun _ _ _ _ e => by cases e)
-        (fun _ _ v _ hg hv => getBoxed_bound E hnar (rhsSound E.chk.wf hρ hrhs hv) hg) ?_
+        (fun _ _ _ _ e => by cases e) ?_
       intro rv ρt' hstep hag'
       have hrv : evalRhs S ρs (.prim op args) = .ok rv := hstep
       have hρ' : EnvOk cert arrEnc fs (ρs.insert x rv) :=
