@@ -2935,10 +2935,41 @@ def deliverRaw (x : VReg) (want : Option Src.Width) (srcW : Src.Width) (r : Lir.
   | some _ => assign x (.arg r)
   | none => if srcW == .w64 then checked64 x r else assign x (retag r)
 
+/-- 64-bit unsigned division / remainder (`n / 0 = 0`, `n % 0 = n`): a cold zero-divisor block,
+a 32-bit `div` when both operands are below `2^32` (the 64-bit `div` has a longer latency), and a
+cold 64-bit `div` otherwise. Every edge goes forward, to the join block last. -/
+def divModRaw64 (x : VReg) (o : Lir.BinOp) (isMod : Bool) (a b : Lir.Arg) : M Unit := do
+  let bv ← temp (.arg b)
+  let nz ← newLabel
+  let zBlk ← newLabel
+  let fast ← newLabel
+  let slow ← newLabel
+  let join ← newLabel
+  close (.br .eq bv (.imm 0) (loc zBlk) (loc nz))
+  let ab ← freshReg
+  let hi ← freshReg
+  put nz {
+    body := [.assign ab (.bin .or .w64 a bv), .assign hi (.bin .shr .w64 (.v ab) (.imm 32))]
+    term := .br .ne (.v hi) (.imm 0) (loc slow) (loc fast)
+  }
+  let q ← freshReg
+  put fast {
+    body := [.assign q (.bin o .w32 a bv)]
+    term := .jump ⟨.loc join, [.v q]⟩
+  }
+  let q' ← freshReg
+  put slow {
+    body := [.assign q' (.bin o .w64 a bv)]
+    term := .jump ⟨.loc join, [.v q']⟩
+    cold := true
+  }
+  put zBlk { term := .jump ⟨.loc join, [if isMod then a else .imm 0]⟩, cold := true }
+  openAt join [x]
+
 /-- Width-parametric unsigned division / remainder (`n / 0 = 0`, `n % 0 = n % 2^w`), unconditionally
 sound for all `[0, 2^64)` operands at any width `w ∈ {.w8, .w16, .w32, .w64}`. -/
 def divModRawW (w : Src.Width) (x : VReg) (o : Lir.BinOp) (isMod : Bool)
-    (a b : Lir.Arg) : M Unit := do
+    (a b : Lir.Arg) : M Unit := if w == .w64 then divModRaw64 x o isMod a b else do
   let lw := lirWidth w
   let bt ← if w == .w64 then pure b
     else temp (.bin .and .w64 b (.imm (UInt64.ofNat (w.size - 1))))

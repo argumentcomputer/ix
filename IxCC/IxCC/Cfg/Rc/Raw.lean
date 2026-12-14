@@ -613,8 +613,8 @@ follows its binding with no branch in between, and a result only when every call
 function takes it tagged. So the test against `2^63` moves at most from the use to the
 definition on the same straight-line path, or from the caller after the return to the callee
 before it: an execution that passed the old test passes the new one with the same values, and
-the range of values a program computes in is unchanged. It only removes entries, so its result
-passes `arrLayoutOk` whenever its input does. Only 64-bit entries whose shape is an unbounded
+the range of values a program computes in is unchanged (stated precisely at `demote`). Like any
+proposal, its result is checked by `arrLayoutOk` in `inferArr`. Only 64-bit entries whose shape is an unbounded
 natural or one below `2^63` are dropped: a `UInt64` keeps its raw register. -/
 
 /-- Whether a raw 64-bit register or result of shape `σ` may be held tagged instead: an unbounded
@@ -780,8 +780,24 @@ def loop (F : Fir.Program) : Nat → ArrLayout → ArrLayout
 
 end Demote
 
-/-- **`L` with its raw registers and results that only feed tagged positions demoted.** Each
-round that does not stop drops at least one entry, so the number of entries bounds the rounds. -/
+/-- **`L` with its raw registers and results that only feed tagged positions demoted.**
+
+A 64-bit register `x` of shape `demotableShape` is dropped when (`Demote.dropCode`): it is bound
+to a `Nat` primitive or projection over tagged operands, a copy, or a call (`taggedDef`); every
+use of it is a tagged position, so the lowering converts it with `checked64` at each use; and
+its binding's straight-line continuation reaches a use before any `case`, join point or `trap`
+(`usedOnSpine`). A 64-bit result of such a shape is dropped when no call site takes it raw: no
+call binds it to a raw register and no other function with a raw result tail-calls it
+(`rawCallers`).
+
+Guarantee: no execution of the lowered program that finishes under `L` stops under `demote F L`,
+and both compute the same values. The only test a demotion adds is the `2^63` bound of a tagged
+word, on the value that `checked64` tests under `L` at the first use (for a register) or right
+after the return (for a result), and on every path that use or return follows the new test
+with no branch in between. An execution that already stops may stop at the new test instead.
+
+Each round that does not stop drops at least one entry, so the number of entries bounds the
+rounds. -/
 def demote (F : Fir.Program) (L : ArrLayout) : ArrLayout :=
   let entries := L.rets.size + L.vars.toList.foldl (init := 1) fun n (_, m) => n + m.size
   Demote.loop F entries L

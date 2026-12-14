@@ -693,26 +693,92 @@ private theorem grows_divModRawWSt {st₁ : St} (hl : Labels st₁) (ho : Open s
     | none => rfl
     | some bj => have := hl.done hq; omega
 
+/-- State left by `LowerRaw.divModRaw64` after the divisor copy into `st₁`. -/
+def DivMod64St (st₁ : St) (x : Nat) (o : Lir.BinOp) (isMod : Bool) (a bv : Lir.Arg) : St :=
+  let n := st₁.next
+  let g := st₁.fresh
+  let curBlk : PBlock :=
+    { params := st₁.params, body := st₁.acc.reverse,
+      term := .br .eq bv (.imm 0) (loc (n + 1)) (loc n) }
+  let nzBlk : PBlock :=
+    { body := [.assign g (.bin .or .w64 a bv), .assign (g + 1) (.bin .shr .w64 (.v g) (.imm 32))],
+      term := .br .ne (.v (g + 1)) (.imm 0) (loc (n + 3)) (loc (n + 2)) }
+  let fastBlk : PBlock :=
+    { body := [.assign (g + 2) (.bin o .w32 a bv)], term := .jump ⟨.loc (n + 4), [.v (g + 2)]⟩ }
+  let slowBlk : PBlock :=
+    { body := [.assign (g + 3) (.bin o .w64 a bv)], term := .jump ⟨.loc (n + 4), [.v (g + 3)]⟩,
+      cold := true }
+  let zBlk : PBlock :=
+    { term := .jump ⟨.loc (n + 4), [if isMod then a else .imm 0]⟩, cold := true }
+  { done := ((((st₁.done.insert st₁.cur curBlk).insert n nzBlk).insert (n + 2) fastBlk).insert
+      (n + 3) slowBlk).insert (n + 1) zBlk,
+    cur := n + 4, params := [x], acc := [], next := n + 5, fresh := g + 4 }
+
+private theorem grows_divMod64St {st₁ : St} (hl : Labels st₁) (ho : Open st₁)
+    (x : Nat) (o : Lir.BinOp) (isMod : Bool) (a bv : Lir.Arg) :
+    Grows st₁ (DivMod64St st₁ x o isMod a bv) ∧
+    Labels (DivMod64St st₁ x o isMod a bv) ∧
+    Open (DivMod64St st₁ x o isMod a bv) := by
+  have hcur := hl.cur
+  refine ⟨⟨by simp [DivMod64St], by simp [DivMod64St], ?_, ?_⟩, ?_, ?_⟩
+  · intro j bj hj
+    have hjlt := hl.done hj
+    have hjne : j ≠ st₁.cur := fun e => by subst e; rw [ho] at hj; cases hj
+    simp only [DivMod64St]
+    rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+      NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+      NatMap.get?_insert_ne _ _ hjne]
+    exact hj
+  · intro _
+    let curBlk : PBlock :=
+      { params := st₁.params, body := st₁.acc.reverse,
+        term := .br .eq bv (.imm 0) (loc (st₁.next + 1)) (loc st₁.next) }
+    refine .inr ⟨curBlk, ?_, rfl, List.prefix_refl _⟩
+    simp only [DivMod64St]
+    rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+      NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+      NatMap.get?_insert_self]
+  · refine ⟨by simp only [DivMod64St]; omega, ?_⟩
+    intro j bj hj
+    simp only [DivMod64St, NatMap.get?_insert] at hj
+    show j < st₁.next + 5
+    split at hj
+    · omega
+    split at hj
+    · omega
+    split at hj
+    · omega
+    split at hj
+    · omega
+    split at hj
+    · omega
+    · have := hl.done hj; omega
+  · simp only [Open, DivMod64St]
+    rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+      NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+      NatMap.get?_insert_ne _ _ (by omega)]
+    cases hq : st₁.done.get? (st₁.next + 4) with
+    | none => rfl
+    | some bj => have := hl.done hq; omega
+
 theorem mono_divModRawW (w : Width) (x : Nat) (o : Lir.BinOp) (isMod : Bool) (a b : Lir.Arg) :
     Mono (LowerRaw.divModRawW w x o isMod a b) := by
   intro st _ st' h hl ho
   by_cases hw64 : w = .w64
   · subst hw64
-    cases isMod with
-    | false =>
-      simp only [LowerRaw.divModRawW, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, newLabel,
-        close, openAt, put, freshReg, StateT.run, bind, StateT.bind, pure, StateT.pure, modify,
-        modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
-        Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at h
-      subst h
-      exact grows_divModRawWSt hl ho .w64 x o false a b
-    | true =>
-      simp only [LowerRaw.divModRawW, beq_self_eq_true, ↓reduceIte, newLabel,
-        close, openAt, put, freshReg, StateT.run, bind, StateT.bind, pure, StateT.pure, modify,
-        modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
-        Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at h
-      subst h
-      exact grows_divModRawWSt hl ho .w64 x o true a b
+    let st₁ : St :=
+      { st with fresh := st.fresh + 1, acc := Lir.Stmt.assign st.fresh (.arg b) :: st.acc }
+    have hg0 : Grows st st₁ := grows_acc [_] (st.fresh + 1) (Nat.le_succ _)
+    have hl1 : Labels st₁ := labels_acc [_] (st.fresh + 1) hl
+    have ho1 : Open st₁ := open_acc [_] (st.fresh + 1) ho
+    simp only [LowerRaw.divModRawW, beq_self_eq_true, ↓reduceIte, LowerRaw.divModRaw64, temp,
+      assign, emit, newLabel, close, openAt, put, freshReg, StateT.run, bind, StateT.bind, pure,
+      StateT.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+      true_and] at h
+    subst h
+    obtain ⟨hg1, hl2, ho2⟩ := grows_divMod64St hl1 ho1 x o isMod a (.v st.fresh)
+    exact ⟨hg0.trans hg1, hl2, ho2⟩
   · have hne : (w == .w64) = false := beq_false_of_ne hw64
     let st₁ : St :=
       { st with
@@ -988,6 +1054,276 @@ private theorem divModRawW_afterMask {f : Fir.FunId} {lp : Lir.Program} {ctx : W
           simp only [ρ₁]; rw [Lir.env_insert_ne _ _ (Ne.symm hyx)]
           exact Lir.env_insert_ne _ _ (by omega)⟩
 
+/-- A zero high half of `a ||| b` puts both below `2^32`. -/
+private theorem hi32_small {wa wb : Word} (h : (wa ||| wb) >>> ((32 : Word) &&& 63) = 0) :
+    wa.toNat < 2 ^ 32 ∧ wb.toNat < 2 ^ 32 := by
+  have h' := congrArg UInt64.toNat h
+  rw [show ((32 : Word) &&& 63) = 32 by decide, UInt64.toNat_shiftRight, UInt64.toNat_or] at h'
+  simp only [UInt64.toNat_ofNat] at h'
+  rw [Nat.shiftRight_eq_div_pow] at h'
+  have hlt : wa.toNat ||| wb.toNat < 2 ^ 32 := by
+    rcases Nat.div_eq_zero_iff.mp h' with h0 | h0
+    · simp at h0
+    · simpa using h0
+  exact ⟨Nat.lt_of_le_of_lt Nat.left_le_or hlt, Nat.lt_of_le_of_lt Nat.right_le_or hlt⟩
+
+private theorem divMod64_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatMap Nat}
+    {C : List PBlock} (hH : Holds f F off starts C) {st₁ : St} {x : Nat}
+    {o : Lir.BinOp} {isMod : Bool} {a bv : Lir.Arg}
+    (hC : Ext C (DivMod64St st₁ x o isMod a bv)) (hl : Labels st₁) (ho : Open st₁) :
+    let n := st₁.next
+    let g := st₁.fresh
+    (∃ lb, F.blocks[off + st₁.cur]? = some lb ∧ lb.body.toList = st₁.acc.reverse ∧
+      lb.term = .br .eq .w64 bv (.imm 0) ⟨off + (n + 1), []⟩ ⟨off + n, []⟩) ∧
+    (∃ b, F.blocks[off + n]? = some b ∧ b.params = [] ∧
+      b.body.toList = [.assign g (.bin .or .w64 a bv),
+        .assign (g + 1) (.bin .shr .w64 (.v g) (.imm 32))] ∧
+      b.term = .br .ne .w64 (.v (g + 1)) (.imm 0) ⟨off + (n + 3), []⟩ ⟨off + (n + 2), []⟩) ∧
+    (∃ b, F.blocks[off + (n + 2)]? = some b ∧ b.params = [] ∧
+      b.body.toList = [.assign (g + 2) (.bin o .w32 a bv)] ∧
+      b.term = .jump ⟨off + (n + 4), [.v (g + 2)]⟩) ∧
+    (∃ b, F.blocks[off + (n + 3)]? = some b ∧ b.params = [] ∧
+      b.body.toList = [.assign (g + 3) (.bin o .w64 a bv)] ∧
+      b.term = .jump ⟨off + (n + 4), [.v (g + 3)]⟩) ∧
+    (∃ b, F.blocks[off + (n + 1)]? = some b ∧ b.params = [] ∧ b.body.toList = [] ∧
+      b.term = .jump ⟨off + (n + 4), [if isMod then a else .imm 0]⟩) ∧
+    (∃ jb, F.blocks[off + (n + 4)]? = some jb ∧ jb.params = [x]) := by
+  have hcur := hl.cur
+  let n := st₁.next
+  let g := st₁.fresh
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · obtain ⟨lb, hres, hlb⟩ := hH (hC.done (j := st₁.cur)
+      (b := { params := st₁.params, body := st₁.acc.reverse,
+              term := .br .eq bv (.imm 0) (loc (n + 1)) (loc n) }) (by
+        simp only [DivMod64St]
+        rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+          NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+          NatMap.get?_insert_self]))
+    obtain ⟨-, hbody, hterm⟩ := resolveBlock_ok hres
+    simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hterm
+    exact ⟨lb, hlb, hbody, hterm.symm⟩
+  · obtain ⟨b, hres, hb⟩ := hH (hC.done (j := n)
+      (b := { body := [.assign g (.bin .or .w64 a bv),
+                .assign (g + 1) (.bin .shr .w64 (.v g) (.imm 32))],
+              term := .br .ne (.v (g + 1)) (.imm 0) (loc (n + 3)) (loc (n + 2)) }) (by
+        simp only [DivMod64St]
+        rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+          NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_self]))
+    obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
+    simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hterm
+    exact ⟨b, hb, hp, hbody, hterm.symm⟩
+  · obtain ⟨b, hres, hb⟩ := hH (hC.done (j := n + 2)
+      (b := { body := [.assign (g + 2) (.bin o .w32 a bv)],
+              term := .jump ⟨.loc (n + 4), [.v (g + 2)]⟩ }) (by
+        simp only [DivMod64St]
+        rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_ne _ _ (by omega),
+          NatMap.get?_insert_self]))
+    obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
+    simp only [resolveTerm, resolveEdge, resolveTgt, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hterm
+    exact ⟨b, hb, hp, hbody, hterm.symm⟩
+  · obtain ⟨b, hres, hb⟩ := hH (hC.done (j := n + 3)
+      (b := { body := [.assign (g + 3) (.bin o .w64 a bv)],
+              term := .jump ⟨.loc (n + 4), [.v (g + 3)]⟩, cold := true }) (by
+        simp only [DivMod64St]
+        rw [NatMap.get?_insert_ne _ _ (by omega), NatMap.get?_insert_self]))
+    obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
+    simp only [resolveTerm, resolveEdge, resolveTgt, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hterm
+    exact ⟨b, hb, hp, hbody, hterm.symm⟩
+  · obtain ⟨b, hres, hb⟩ := hH (hC.done (j := n + 1)
+      (b := { term := .jump ⟨.loc (n + 4), [if isMod then a else .imm 0]⟩, cold := true }) (by
+        simp only [DivMod64St]
+        rw [NatMap.get?_insert_self]))
+    obtain ⟨hp, hbody, hterm⟩ := resolveBlock_ok hres
+    simp only [resolveTerm, resolveEdge, resolveTgt, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hterm
+    exact ⟨b, hb, hp, hbody, hterm.symm⟩
+  · have hopen : Open (DivMod64St st₁ x o isMod a bv) :=
+      (grows_divMod64St hl ho x o isMod a bv).2.2
+    obtain ⟨jb0, hjb0, hjp0, -⟩ := hC.cur hopen
+    obtain ⟨jb, hres, hjb⟩ := hH hjb0
+    obtain ⟨hjp, -, -⟩ := resolveBlock_ok hres
+    exact ⟨jb, hjb, hjp.trans hjp0⟩
+
+/-- The fast and the slow division block compute the same word once the operands fit. -/
+private theorem divMod64_leaf {lp : Lir.Program} {ctx : Word} {fn : Nat} {F : Lir.Func}
+    {L : Nat} {B : Lir.Block} {t : Nat} {lw : X86.Width} {o : Lir.BinOp} {la bv : Lir.Arg}
+    {J : Nat} {jb : Lir.Block} {x : Nat}
+    (hF : lp.funcs[fn]? = some F) (hB : F.blocks[L]? = some B)
+    (hbody : B.body.toList = [.assign t (.bin o lw la bv)])
+    (hterm : B.term = .jump ⟨J, [.v t]⟩) (hjb : F.blocks[J]? = some jb) (hjp : jb.params = [x])
+    (hfwd : decide (J ≤ L) = false)
+    {ρ : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame} {wa wb r : Word}
+    (ha : la.eval ρ = some wa) (hb : bv.eval ρ = some wb)
+    (hev : o.eval lw wa wb = some r) :
+    Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn L 0 ρ rest) 0
+      (Lir.atState mem ctx fn J 0 ((ρ.insert t r).insert x r) rest) := by
+  have hx : Lir.execList ρ mem ctx [.assign t (.bin o lw la bv)] = some (ρ.insert t r, mem) := by
+    simp [Lir.execList, Lir.Stmt.exec, Lir.Rhs.eval, ha, hb, hev]
+  have h1 := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest) (pre := []) (post := [])
+    hF hB (by simpa using hbody) (by simp [Lir.Stmt.isCall]) hx
+  have h1' : Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn L 0 ρ rest) 0
+      (Lir.atState mem ctx fn L 1 (ρ.insert t r) rest) := by simpa using h1
+  have hpos : 1 = B.body.size := by rw [← Array.length_toList, hbody]; rfl
+  have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρ.insert t r)
+    (ρ' := (ρ.insert t r).insert x r) (e := ⟨J, [.v t]⟩) (vals := [r]) hF hB hpos hterm
+    (by simp [Lir.evalArgs]) hjb (by simp [hjp, Lir.bindParams])
+  rw [hfwd] at hjmp
+  exact h1'.trans (Lir.star_of_step hjmp)
+
+private theorem divMod64_after {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn : Nat}
+    {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st₁ : St} {x : Nat} {o : Lir.BinOp} {isMod : Bool} {la bv : Lir.Arg}
+    (hC : Ext C (DivMod64St st₁ x o isMod la bv)) (hl : Labels st₁) (ho : Open st₁)
+    (hsup : sup ≤ st₁.fresh)
+    (hoCase : (o = .udiv ∧ isMod = false) ∨ (o = .urem ∧ isMod = true))
+    {ρl : Lir.Env} {mem : X86.Memory} {rest : List Lir.Frame} {p q : Nat} {wa wb : Word}
+    (ha : la.eval ρl = some wa) (hb : bv.eval ρl = some wb)
+    (hra : ArgReads sup la) (hrb : ArgReads sup bv)
+    (hwa : wa.toNat = p) (hwb : wb.toNat = q) :
+    ∃ ρl' r,
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st₁.cur) st₁.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + (DivMod64St st₁ x o isMod la bv).cur)
+          (DivMod64St st₁ x o isMod la bv).acc.length ρl' rest) ∧
+      r.toNat =
+        (if isMod then (WordOp.eval .w64 .mod p q).val else (WordOp.eval .w64 .div p q).val) ∧
+      ρl'[x]? = some r ∧
+      ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]? := by
+  obtain ⟨⟨lbk, hlb, hbody, hterm⟩, ⟨nzb, hnzb, hnzp, hnzbody, hnzterm⟩,
+    ⟨fb, hfb, hfp, hfbody, hfterm⟩, ⟨sb, hsb, hsp, hsbody, hsterm⟩,
+    ⟨zb, hzb, hzp, hzbody, hzterm⟩, ⟨jb, hjb, hjp⟩⟩ := divMod64_code hH hC hl ho
+  have hcur := hl.cur
+  have hpos : st₁.acc.length = lbk.body.size := by rw [← Array.length_toList, hbody]; simp
+  show ∃ ρl' r, Sem.Star (Lir.semStep lp)
+      (Lir.atState mem ctx fn (off + st₁.cur) st₁.acc.length ρl rest) 0
+      (Lir.atState mem ctx fn (off + (st₁.next + 4)) 0 ρl' rest) ∧ _
+  by_cases hz : wb = 0
+  · have hq0 : q = 0 := by rw [← hwb, hz]; rfl
+    subst hq0
+    have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
+      (e := ⟨off + (st₁.next + 1), []⟩) (vals := []) (va := 0) (vb := 0) hF hlb hpos hterm
+      (by simpa [hz] using hb) rfl (by simp [Lir.Cond.holds]) rfl hzb
+      (by simp [hzp, Lir.bindParams])
+    have hfwd1 : decide (off + (st₁.next + 1) ≤ off + st₁.cur) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    rw [hfwd1] at hbr
+    have hzpos : 0 = zb.body.size := by rw [← Array.length_toList, hzbody]; rfl
+    have hfwd2 : decide (off + (st₁.next + 4) ≤ off + (st₁.next + 1)) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    cases isMod with
+    | false =>
+      have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl)
+        (ρ' := ρl.insert x 0) (e := ⟨off + (st₁.next + 4), [.imm 0]⟩) (vals := [0]) hF hzb hzpos
+        (by simpa using hzterm) rfl hjb (by simp [hjp, Lir.bindParams])
+      rw [hfwd2] at hjmp
+      exact ⟨ρl.insert x 0, 0, (Lir.star_of_step hbr).trans (Lir.star_of_step hjmp),
+        by simp [WordOp.eval, Src.WordResult.val], Lir.env_insert_self ..,
+        fun y _ hyx => Lir.env_insert_ne _ _ (Ne.symm hyx)⟩
+    | true =>
+      have hjmp := Lir.jump_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl)
+        (ρ' := ρl.insert x wa) (e := ⟨off + (st₁.next + 4), [la]⟩) (vals := [wa]) hF hzb hzpos
+        (by simpa using hzterm) (by simp [Lir.evalArgs, ha]) hjb
+        (by simp [hjp, Lir.bindParams])
+      rw [hfwd2] at hjmp
+      exact ⟨ρl.insert x wa, wa, (Lir.star_of_step hbr).trans (Lir.star_of_step hjmp),
+        by simp [hwa, WordOp.eval, Src.WordResult.val], Lir.env_insert_self ..,
+        fun y _ hyx => Lir.env_insert_ne _ _ (Ne.symm hyx)⟩
+  · have hbr := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl) (ρ' := ρl)
+      (e := ⟨off + st₁.next, []⟩) (vals := []) (va := wb) (vb := 0) hF hlb hpos hterm
+      hb rfl (by simp [Lir.Cond.holds, hz]) rfl hnzb (by simp [hnzp, Lir.bindParams])
+    have hfwd1 : decide (off + st₁.next ≤ off + st₁.cur) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    rw [hfwd1] at hbr
+    let hv : Word := (wa ||| wb) >>> ((32 : Word) &&& 63)
+    let ρ₁ := (ρl.insert st₁.fresh (wa ||| wb)).insert (st₁.fresh + 1) hv
+    have hx1 : Lir.execList ρl mem ctx [.assign st₁.fresh (.bin .or .w64 la bv),
+        .assign (st₁.fresh + 1) (.bin .shr .w64 (.v st₁.fresh) (.imm 32))] = some (ρ₁, mem) := by
+      simp [lir_eval, ha, hb, ρ₁, hv]
+    have h1 := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest) (pre := []) (post := [])
+      hF hnzb (by simpa using hnzbody) (by simp [Lir.Stmt.isCall]) hx1
+    have h1' : Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st₁.next) 0 ρl rest) 0
+        (Lir.atState mem ctx fn (off + st₁.next) 2 ρ₁ rest) := by simpa using h1
+    have hnzpos : 2 = nzb.body.size := by rw [← Array.length_toList, hnzbody]; rfl
+    have hhv : (Lir.Arg.v (st₁.fresh + 1)).eval ρ₁ = some hv := by simp [ρ₁]
+    have ha1 : la.eval ρ₁ = some wa := by
+      simp only [ρ₁]
+      rw [arg_eval_temp hra (by omega), arg_eval_temp hra (by omega)]; exact ha
+    have hb1 : bv.eval ρ₁ = some wb := by
+      simp only [ρ₁]
+      rw [arg_eval_temp hrb (by omega), arg_eval_temp hrb (by omega)]; exact hb
+    have hbeq0 : (wb == 0) = false := beq_false_of_ne hz
+    have hkeep : ∀ r : Word, ∀ y, y < sup → y ≠ x → y ≠ st₁.fresh + 2 → y ≠ st₁.fresh + 3 →
+        (((ρ₁.insert (st₁.fresh + 2) r).insert x r)[y]? = ρl[y]? ∧
+          ((ρ₁.insert (st₁.fresh + 3) r).insert x r)[y]? = ρl[y]?) := by
+      intro r y hy hyx _ _
+      simp only [ρ₁]
+      constructor
+      · rw [Lir.env_insert_ne _ _ (Ne.symm hyx), Lir.env_insert_ne _ _ (by omega),
+          Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
+      · rw [Lir.env_insert_ne _ _ (Ne.symm hyx), Lir.env_insert_ne _ _ (by omega),
+          Lir.env_insert_ne _ _ (by omega), Lir.env_insert_ne _ _ (by omega)]
+    have hval : ∀ r : Word,
+        (o.eval .w64 wa wb = some r ∨ o.eval .w32 wa wb = some r ∧ hv = 0) →
+        r.toNat =
+          (if isMod then (WordOp.eval .w64 .mod p q).val else (WordOp.eval .w64 .div p q).val) := by
+      intro r hr
+      rcases hr with hr | ⟨hr, hh⟩
+      · rcases hoCase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · simp only [lir_eval, hz, ↓reduceIte, Option.some.injEq] at hr
+          subst hr; simp [UInt64.toNat_div, hwa, hwb, WordOp.eval, Src.WordResult.val]
+        · simp only [lir_eval, hz, ↓reduceIte, Option.some.injEq] at hr
+          subst hr; simp [UInt64.toNat_mod, hwa, hwb, WordOp.eval, Src.WordResult.val]
+      · obtain ⟨hsa, hsb⟩ := hi32_small hh
+        have htrA : (LowerRaw.lirWidth .w32).truncate wa = wa :=
+          lirWidth_truncate_eq_of_lt (by simpa [Width.size, Width.bits] using hsa)
+        have htrB : (LowerRaw.lirWidth .w32).truncate wb = wb :=
+          lirWidth_truncate_eq_of_lt (by simpa [Width.size, Width.bits] using hsb)
+        simp only [LowerRaw.lirWidth] at htrA htrB
+        rcases hoCase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · simp only [Lir.BinOp.eval, htrA, htrB, hbeq0, Bool.false_eq_true, ↓reduceIte,
+            Option.some.injEq] at hr
+          subst hr; simp [UInt64.toNat_div, hwa, hwb, WordOp.eval, Src.WordResult.val]
+        · simp only [Lir.BinOp.eval, htrA, htrB, hbeq0, Bool.false_eq_true, ↓reduceIte,
+            Option.some.injEq] at hr
+          subst hr; simp [UInt64.toNat_mod, hwa, hwb, WordOp.eval, Src.WordResult.val]
+    have hdef : ∃ r, o.eval .w64 wa wb = some r := by
+      rcases hoCase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [lir_eval, hz]
+    by_cases hh : hv = 0
+    · have hbr2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρ₁)
+        (ρ' := ρ₁) (e := ⟨off + (st₁.next + 2), []⟩) (vals := []) (va := hv) (vb := 0) hF hnzb hnzpos
+        hnzterm hhv rfl (by simp [lir_eval, hh]) rfl hfb (by simp [hfp, Lir.bindParams])
+      have hfwd2 : decide (off + (st₁.next + 2) ≤ off + st₁.next) = false := by
+        simp only [decide_eq_false_iff_not]; omega
+      rw [hfwd2] at hbr2
+      obtain ⟨hsa, hsb⟩ := hi32_small hh
+      have htrB : X86.Width.truncate .w32 wb = wb := by
+        have := lirWidth_truncate_eq_of_lt (w := .w32) (u := wb)
+          (by simpa [Width.size, Width.bits] using hsb)
+        simpa [LowerRaw.lirWidth] using this
+      obtain ⟨r, hr⟩ : ∃ r, o.eval .w32 wa wb = some r := by
+        rcases hoCase with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [Lir.BinOp.eval, htrB, hz]
+      have hleaf := divMod64_leaf (lp := lp) (ctx := ctx) (mem := mem) (rest := rest) hF hfb
+        hfbody hfterm hjb hjp (by simp only [decide_eq_false_iff_not]; omega) ha1 hb1 hr
+      exact ⟨_, r, (Lir.star_of_step hbr).trans (h1'.trans ((Lir.star_of_step hbr2).trans hleaf)),
+        hval r (.inr ⟨hr, hh⟩), Lir.env_insert_self ..,
+        fun y hy hyx => (hkeep r y hy hyx (by omega) (by omega)).1⟩
+    · have hbr2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρ₁)
+        (ρ' := ρ₁) (e := ⟨off + (st₁.next + 3), []⟩) (vals := []) (va := hv) (vb := 0) hF hnzb hnzpos
+        hnzterm hhv rfl (by simp [lir_eval, hh]) rfl hsb (by simp [hsp, Lir.bindParams])
+      have hfwd2 : decide (off + (st₁.next + 3) ≤ off + st₁.next) = false := by
+        simp only [decide_eq_false_iff_not]; omega
+      rw [hfwd2] at hbr2
+      obtain ⟨r, hr⟩ := hdef
+      have hleaf := divMod64_leaf (lp := lp) (ctx := ctx) (mem := mem) (rest := rest) hF hsb
+        hsbody hsterm hjb hjp (by simp only [decide_eq_false_iff_not]; omega) ha1 hb1 hr
+      exact ⟨_, r, (Lir.star_of_step hbr).trans (h1'.trans ((Lir.star_of_step hbr2).trans hleaf)),
+        hval r (.inl hr), Lir.env_insert_self ..,
+        fun y hy hyx => (hkeep r y hy hyx (by omega) (by omega)).2⟩
+
 /-- **Width-parametric division/remainder core (`divModRawW_core`)**: works for ALL 4 widths
 `w ∈ {.w8, .w16, .w32, .w64}` and both `.udiv` (`isMod = false`) and `.urem` (`isMod = true`) in
 0 clock steps with zero `natOverflow`. -/
@@ -1010,22 +1346,40 @@ theorem divModRawW_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn 
       ∀ y, y < sup → y ≠ x → ρl'[y]? = ρl[y]? := by
   by_cases hw64 : w = .w64
   · subst hw64
-    have hst' : st' = DivModRawWSt st .w64 x o isMod la lb := by
-      cases isMod with
-      | false =>
-        simp only [LowerRaw.divModRawW, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, newLabel,
-          close, openAt, put, freshReg, StateT.run, bind, StateT.bind, pure, StateT.pure, modify,
-          modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
-          Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
-        exact hrun.symm
-      | true =>
-        simp only [LowerRaw.divModRawW, beq_self_eq_true, ↓reduceIte, newLabel,
-          close, openAt, put, freshReg, StateT.run, bind, StateT.bind, pure, StateT.pure, modify,
-          modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet, Except.bind,
-          Except.pure, Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
-        exact hrun.symm
+    let s0 : Lir.Stmt := .assign st.fresh (.arg lb)
+    let st₁ : St := { st with fresh := st.fresh + 1, acc := s0 :: st.acc }
+    have hst' : st' = DivMod64St st₁ x o isMod la (.v st.fresh) := by
+      simp only [LowerRaw.divModRawW, beq_self_eq_true, ↓reduceIte, LowerRaw.divModRaw64, temp,
+        assign, emit, newLabel, close, openAt, put, freshReg, StateT.run, bind, StateT.bind, pure,
+        StateT.pure, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+        MonadState.modifyGet, Except.bind, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+        true_and] at hrun
+      exact hrun.symm
     subst hst'
-    exact divModRawW_afterMask hF hH hC hl ho hsup hoCase ha hb hwa hwb hp hq
+    have hl1 : Labels st₁ := labels_acc [s0] (st.fresh + 1) hl
+    have ho1 : Open st₁ := open_acc [s0] (st.fresh + 1) ho
+    have hg1 : Grows st₁ (DivMod64St st₁ x o isMod la (.v st.fresh)) :=
+      (grows_divMod64St hl1 ho1 x o isMod la (.v st.fresh)).1
+    have hC1 : Ext C { st with acc := [s0].reverse ++ st.acc, fresh := st.fresh + 1 } :=
+      hg1.ext hC
+    let ρ₀ := ρl.insert st.fresh wb
+    have hx0 : Lir.execList ρl mem ctx [s0] = some (ρ₀, mem) := by
+      simp [s0, lir_eval, hb, ρ₀]
+    have hstar0 := straight_star (rest := rest) hF hH hC1 ho (by simp [s0, Lir.Stmt.isCall]) hx0
+    have ha0 : la.eval ρ₀ = some wa := by
+      show la.eval (ρl.insert st.fresh wb) = some wa
+      rw [arg_eval_temp hra hsup]; exact ha
+    have hbt0 : (Lir.Arg.v st.fresh).eval ρ₀ = some wb := by simp [ρ₀]
+    obtain ⟨ρl', r, hstar1, hval, hρx, hkeep⟩ :=
+      divMod64_after (sup := st.fresh + 1) hF hH hC hl1 ho1 (Nat.le_refl _) hoCase ha0 hbt0
+        (fun y hy => by have := hra y hy; omega) (fun y hy => by cases hy; omega) hwa hwb
+    have hstar0' : Sem.Star (Lir.semStep lp)
+        (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + st₁.cur) st₁.acc.length ρ₀ rest) := by
+      simpa [st₁] using hstar0
+    refine ⟨ρl', r, hstar0'.trans hstar1, hval, hρx, fun y hy hyx => ?_⟩
+    rw [hkeep y (by omega) hyx]
+    exact Lir.env_insert_ne _ _ (by omega)
   · have hne : (w == .w64) = false := beq_false_of_ne hw64
     let mask : Word := UInt64.ofNat (w.size - 1)
     let s0 : Lir.Stmt := .assign st.fresh (.bin .and .w64 lb (.imm mask))
