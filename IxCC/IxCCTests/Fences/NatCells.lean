@@ -54,6 +54,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsLitAlloc
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlCoerce
 import IxCC.Cfg.Rc.Proof.Array.CellsEnvEnter
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryTransfer
+import IxCC.Cfg.Rc.Proof.Array.CellsStage
+import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1126,3 +1128,15 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.funBlocks_func' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.funBlocks_func
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_inc_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_inc_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_dec_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_dec_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_free_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_free_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_tagCall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_tagCall
