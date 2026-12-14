@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
 import IxCC.Cfg.Rc.Proof.NatCells.RawResultGate
+import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
 
 /-! # Raw 64-bit results delivered tagged in an admitted cells compile
 
@@ -66,5 +67,73 @@ theorem CellsAdmission.tcallRawResult {F : Fir.Program} {bodies : Src.NatMap Own
   rcases hk.2 with h | h
   · simp at h
   · exact h
+
+section Admission
+variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+  {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+  {functions : List Lir.Func}
+
+/-- **`getFit`**: a raw 64-bit call result bound tagged is certified below `2^63`. -/
+theorem CellsAdmission.getFit
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    ∀ (f x g : Nat) (as : List Fir.Arg) (fd : Cfg.Fun) (b : Cfg.Block),
+      (consumed P pairs).fun? f = some fd → b ∈ fd.blocks →
+      Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body →
+      (cellsTablesOf F P pairs slow).retWidth g = some .w64 →
+      (cellsTablesOf F P pairs slow).varWidth f x = none →
+      (((cellsL F P).cert.fn f).var x).le (.natLt (2 ^ 63)) = true :=
+  adm.rawResult
+
+/-- **The function map of an admitted compile is a trie `insert` builds.** -/
+theorem CellsAdmission.funsInv
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    Src.NatMap.Inv F.funs :=
+  funs_inv_of_invB (NatCells.lowerFunctions_mapInv adm.lowering).1
+
+/-- **The raw registers of `cellsL F P` are raw registers of `cellsArrL F`** on an admitted
+compile. -/
+theorem CellsAdmission.varWidth_sub
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) {f x : Nat}
+    {w : Src.Width} (h : (cellsL F P).varWidth f x = some w) :
+    (cellsArrL F).varWidth f x = some w :=
+  cellsL_varWidth_sub (NatCells.lowerFunctions_mapInv adm.lowering).2 h
+
+/-- **No register at or above `funcFirst` is raw** on an admitted compile. -/
+theorem CellsAdmission.dummyTagged
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    ∀ (f : Nat) (sfd : Fir.Fun) (d : Nat), F.fun? f = some sfd →
+      funcFirst bodies f sfd ≤ d → (cellsL F P).varWidth f d = none :=
+  cells_dummyTagged (NatCells.lowerFunctions_mapInv adm.lowering).2
+    (NatCells.lowerFunctions_layoutKeys adm.lowering)
+
+/-- **`RegBoundOk`** on an admitted compile. -/
+theorem CellsAdmission.regBoundOk
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
+    (f : Fir.FunId) (y : Fir.Var) : RegBoundOk F f y :=
+  cells_regBoundOk (NatCells.lowerFunctions_regBound adm.lowering) f y
+
+/-- **The slow-entry sites of an admitted compile**, outside the library. -/
+theorem CellsAdmission.entrySites
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) (f : Fir.FunId)
+    (fd : Cfg.Fun) (hP : (consumed P pairs).fun? f = some fd)
+    (hlib : (cellsTablesOf F P pairs slow).slow.library f = false) :
+    let R := cellsTablesOf F P pairs slow
+    (∀ b ∈ fd.blocks, ∀ x op as, Cfg.Instr.bind x (.fir (.prim op as)) ∈ b.body →
+      Rt.NatCells.isNatPrim op = true →
+      (∀ a a', as = [a, a'] → (Rt.Lower.compareOf op).isSome = true →
+        R.rawCompare f a a' = false) →
+      R.rawNat64 f x op as = false → Rt.NatCells.litFold op as = none →
+      (R.slow.entry op).isSome = true) ∧
+    (∀ b ∈ fd.blocks, ∀ x y c i, Cfg.Instr.bind x (.proj y c i) ∈ b.body →
+      R.base.known.natSucc = some c → R.varWidth f y = none → R.immVar f y = false →
+      (R.slow.entry .natPred).isSome = true) ∧
+    (∀ b ∈ fd.blocks, ∀ init c a a',
+      Rt.Lower.fusable R.base (Rt.Lower.useCounts fd) b = some (init, c, a, a') →
+      Rt.NatCells.fusedTested f R c a a' = true →
+      (R.slow.entry (Rt.NatCells.compareOp c)).isSome = true) :=
+  NatCells.lowerFunctions_entrySites adm.lowering f fd hP hlib
+
+end Admission
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

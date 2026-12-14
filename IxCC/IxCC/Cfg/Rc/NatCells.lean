@@ -2,6 +2,7 @@ import IxCC.Cfg.Rc.ArrayNative
 import IxCC.Cfg.Rc.WordDefs
 import IxCC.Rt.NatCells.LowerRaw
 import IxCC.Fir.Descent
+import IxCC.Src.NatMapInv
 
 /-! # The RC array lowering's cell parts (`IxCC.Cfg.Rc.NatCells`)
 
@@ -538,6 +539,14 @@ def rawResultRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.ArrL
     (fd.blocks.findSome? fun b => b.body.findSome? (rawResultRefusedInstr R L f)).map
       fun why => s!"{funLabel F f}: {why}"
 
+/-- The refusal of a function table of `F` or a register map of the layout `L` (outer or inner)
+that is not a trie `insert` builds (`Src.NatMap.invB`): on such a trie a listed entry need not be
+the value `get?` returns. -/
+def mapInvRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option String :=
+  if Src.NatMap.invB F.funs && Src.NatMap.invNestedB L.vars then none
+  else some "natRep.mapInv: the function table or a register map of the raw layout is not a \
+    trie that insertions build"
+
 /-- The refusal of a layout `L` that gives a width to a register of a function of `F` that is
 not one of its variables (`(x, _)` with `fd.vars ≤ x`). -/
 def layoutKeysRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option String :=
@@ -554,6 +563,51 @@ def regBoundRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option String :=
         !σ.le (.natLt (2 ^ 64)) || ((L.cert.fn f).var y).le (.natLt (2 ^ 64))).map fun (f, _) =>
     s!"natRep.regBound: {funLabel F f}: a register bounded below 2^64 by its join point's shape \
       is not so certified"
+
+/-! ## Slow entries consulted
+
+Outside the library, `Rt.NatCells.instrRaw` lowers a `Nat` primitive it reads tagged, neither
+lowered raw nor folded, through `primCells`, and the `natSucc` field of a tagged register that is
+not known to be an immediate through `projCells`; both consult the primitive's slow entry
+(`guarded`; `natPred` for the projection). A fused comparison consults its own instruction's entry
+(`blockCodeRaw`). With no entry `guarded` sends the slow edge to a failure where the model goes on,
+so no such instruction is accepted without its entry. -/
+
+/-- The primitive whose slow entry `Rt.NatCells.instrRaw` consults at instruction `i` of `f` under
+the tables `R`, if any. -/
+def consultedEntry (R : Rt.NatCells.CellTables) (f : Fir.FunId) : Cfg.Instr → Option Lam.Prim
+  | .bind x (.fir (.prim op as)) =>
+    if !Rt.NatCells.isNatPrim op then none
+    else
+      match Rt.Lower.compareOf op, as with
+      | some _, [a, b] => if R.rawCompare f a b then none else some op
+      | _, _ =>
+        if R.rawNat64 f x op as || (Rt.NatCells.litFold op as).isSome then none else some op
+  | .bind _ (.proj y c _) =>
+    if R.base.known.natSucc == some c && (R.varWidth f y).isNone && !R.immVar f y then
+      some .natPred
+    else none
+  | _ => none
+
+/-- The refusal of one instruction of `f`: it consults the slow entry of a primitive that has
+none. -/
+def missingEntryRefusedInstr (R : Rt.NatCells.CellTables) (f : Fir.FunId) (i : Cfg.Instr) :
+    Option String :=
+  (consultedEntry R f i).bind fun op =>
+    if (R.slow.entry op).isNone then
+      match i with
+      | .bind x _ => some s!"natRep.missingEntry: x{x}: {op.name} has no slow entry"
+    else none
+
+/-- The first refusal of the slow-entry check on the functions of the consumed program `P` outside
+the library (`R.slow.library`), labelled with its function (named after `F`). -/
+def missingEntryRefusal (F : Fir.Program) (R : Rt.NatCells.CellTables) (P : Cfg.Program) :
+    Option String :=
+  P.funs.toList.findSome? fun (f, fd) =>
+    if R.slow.library f then none
+    else
+      (fd.blocks.findSome? fun b => b.body.findSome? (missingEntryRefusedInstr R f)).map
+        fun why => s!"{funLabel F f}: {why}"
 
 /-- The library reached from the slow entries of `slow`, as a list. -/
 def descentLib (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : List Fir.FunId :=
@@ -582,9 +636,11 @@ whose recursion the descent check refuses (`libraryDescentRefusal`), and an
 entry with a raw parameter or result (its slow edges pass and take tagged words), a
 word-defined register at a tagged position (`wordBoxingRefusal`), a literal from `2^63` on at
 a tagged position (`bigLitRefusal`), a raw 64-bit call result bound to a tagged register not
-certified below `2^63` (`rawResultRefusal`), a layout width at a register that is not a
-variable of its function (`layoutKeysRefusal`), and a register bounded below `2^64` by its join
-point's shape but not by the certificate (`regBoundRefusal`). -/
+certified below `2^63` (`rawResultRefusal`), a function table or layout register map that
+insertions do not build (`mapInvRefusal`), a layout width at a register that is not a
+variable of its function (`layoutKeysRefusal`), a register bounded below `2^64` by its join
+point's shape but not by the certificate (`regBoundRefusal`), and an instruction outside the
+library that consults a slow entry the primitive does not have (`missingEntryRefusal`). -/
 def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
     (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
     Except String (List Lir.Func) := do
@@ -608,8 +664,10 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
   if let some why := (wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n).orElse
       fun _ => (bigLitRefusal F RG consumed n).orElse
       fun _ => (rawResultRefusal F RG.toRawTables arrL consumed).orElse
+      fun _ => (mapInvRefusal F arrL).orElse
       fun _ => (layoutKeysRefusal F arrL).orElse
-      fun _ => regBoundRefusal F arrL then
+      fun _ => (regBoundRefusal F arrL).orElse
+      fun _ => missingEntryRefusal F RG consumed then
     throw why
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then
