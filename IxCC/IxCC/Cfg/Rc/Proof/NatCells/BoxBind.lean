@@ -195,6 +195,7 @@ theorem boxBind_ge {c : Ctx} {x : Var} {rhs : Rhs} {n : Nat} {bs : List (Var × 
     | exact boxArgs_ge c (by assumption)
     | exact coerceIf_ge (by assumption)
     | exact Nat.le_succ_of_le (boxArgs_ge c (by assumption))
+    | exact Nat.le_succ _
 
 theorem boxBind_le (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : n ≤ (boxBind c x rhs n).2 :=
   boxBind_ge (n' := (boxBind c x rhs n).2) rfl
@@ -386,14 +387,16 @@ theorem args_sim (c : Ctx) {x : Var} {kk K : Code} {ρs ρt : Env} {b n : Nat}
     exact bind_sink hR k Js Jt (hnc as) (hnc _) (hmk _ _ _ _ he1) (hag.frame hbn hf1) hk
 
 /-- **One rewritten binding simulates the original one**, when its coerced operands have
-literals below `2^64` (`Bnd`), so does a coerced call result (`hret`), and the calls simulate
-(`hcall`). -/
+literals below `2^64` (`Bnd`), so do a coerced call result (`hret`) and a coerced packed element
+read (`hget`), and the calls simulate (`hcall`). -/
 theorem boxBind_sim (c : Ctx) {x : Var} {rhs : Rhs} {kk K : Code} {ρs ρt : Env} {b n : Nat}
     (hbn : b ≤ n) (hag : Agree b ρs ρt) (hr : maxRhsVar rhs < b) (hb : Bnd c ρs)
     (hcall : ∀ g as vs, rhs = .call g as → evalArgs ρs as = some vs →
       SoE (evalCall S k g vs) (evalCall T k g vs))
     (hret : ∀ g as vs v, rhs = .call g as → c.W.ret g = true → evalArgs ρs as = some vs →
       evalCall S k g vs = .ok v → ∃ m, v = .lit (.nat m) ∧ m < 2 ^ 64)
+    (hget : ∀ a i v, rhs = .prim (.arr .get) [a, i] → c.getBoxed x a = true →
+      evalRhs S ρs rhs = .ok v → ∃ m, v = .lit (.nat m) ∧ m < 2 ^ 64)
     (hk : ∀ v ρt', RhsStep S k ρs rhs v → Agree b (ρs.insert x v) ρt' →
       SoE (eval S k (ρs.insert x v) Js kk) (eval T k ρt' Jt K)) :
     SoE (eval S k ρs Js (.bind x rhs kk)) (eval T k ρt Jt (wrap (boxBind c x rhs n).1 K)) := by
@@ -461,6 +464,23 @@ theorem boxBind_sim (c : Ctx) {x : Var} {rhs : Rhs} {kk K : Code} {ρs ρt : Env
         · exact hstuck (pre := [m]) (idRhs_ofNat T) rfl (hbU v) hk
         · exact hstuck (pre := [m]) (need := false) (idRhs_toNat T) rfl
             (fun h => by cases h) hk
+    · next a i =>
+      dsimp only
+      split
+      · next hg =>
+        rw [wrap_cons, wrap_cons, wrap_nil, Fir.eval_bind_prim, Fir.eval_bind_prim,
+          evalRhs_agree hR hag (r := .prim (.arr .get) [a, i]) hr]
+        cases hv : evalRhs S ρs (.prim (.arr .get) [a, i]) with
+        | ok v =>
+          simp only [Result.bind_ok]
+          obtain ⟨m, rfl, hm⟩ := hget a i v rfl hg hv
+          rw [Fir.eval_bindRhs _ _ _ _ _ _ _ (fun _ _ h => by cases h),
+            evalRhs_toNat T _ (by simp [Fir.Arg.eval, Src.NatMap.get?_insert_self]) hm]
+          simp only [Result.bind_ok]
+          exact hk _ _ (rhsStep_of (fun _ _ h => by cases h) hv)
+            ((hag.insert_fresh hbn _).insert x _)
+        | _ => right; rfl
+      · exact same _ hr (fun _ _ h => by cases h) hk
     · exact same _ hr (fun _ _ h => by cases h) hk
   · exact same _ hr (fun _ _ h => by cases h) hk
   · next op as _ _ =>

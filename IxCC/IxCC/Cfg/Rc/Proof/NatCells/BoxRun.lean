@@ -54,6 +54,7 @@ theorem boxBind_id {c : Ctx} {x : Var} {rhs : Rhs} {n : Nat} (h : (boxBind c x r
     | (obtain ⟨b1, b2⟩ := boxArgs_id c _ _ _ h; rw [b1, b2]; rfl)
     | (obtain ⟨b1, b2⟩ := coerceIf_id h; rw [b1, b2]; rfl)
     | (exfalso; exact absurd (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (boxArgs_le c (c.paramsTagged _) _ n)) (Nat.le_of_eq h)) (Nat.lt_irrefl n))
+    | (exfalso; exact Nat.succ_ne_self n h)
 
 mutual
 theorem boxCode_id (c : Ctx) (jps : List (JoinId × List Var)) :
@@ -136,7 +137,7 @@ theorem boxBind_noFire {c : Ctx} (hN : NoFire c) (x : Var) (rhs : Rhs) (n : Nat)
   all_goals (try split)
   all_goals (try split)
   all_goals (try split)
-  all_goals simp_all [coerceIf, boxArgs_noFire ⟨h1, h2, h3, h4⟩]
+  all_goals simp_all [coerceIf, Ctx.getBoxed, boxArgs_noFire ⟨h1, h2, h3, h4⟩]
 
 mutual
 theorem boxCode_noFire {c : Ctx} (hN : NoFire c) (jps : List (JoinId × List Var)) :
