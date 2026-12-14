@@ -58,7 +58,7 @@ def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
 The slow edge of a program's `Nat` primitive calls the primitive's library entry
 (`IxCC.BigNat.NatEntry.<op>`, a root of the program). The library's own functions take no slow
 edge: lowered with `Rt.NatCells.NatSlow.library`, each of their `Nat` overflows is the resource
-stop `.heap`. Three checks, all by function, keep this sound and keep that stop to operands that
+stop `.heap`. Four checks, all by function, keep this sound and keep that stop to operands that
 cannot be in memory:
 * `librarySharing`: no function is reached both from the entries and from the program's other
   roots, so no function of the program is lowered as the library's;
@@ -72,7 +72,10 @@ cannot be in memory:
   an operand that may be a limb cell: a word not bounded below `2^63` (a cell from `2^63` on,
   whether its register is tagged or a raw 64-bit one delivered tagged) or a literal from `2^63`
   on. Such a primitive would take its slow edge for ordinary operands; lowered raw (`rawLowered`,
-  which includes every comparison of operands below `2^64`) it is a plain machine operation. -/
+  which includes every comparison of operands below `2^64`) it is a plain machine operation;
+* `libraryPrimRefusal`: no library function applies `natPow` or `natGcd`, whose runtime
+  procedures stop with `natOverflow` from inside the procedure, where `libraryStops` does not
+  rewrite it to `.heap`. -/
 
 /-- The functions reachable by calls from `roots`, the roots included (breadth first, one round
 per call depth). -/
@@ -285,10 +288,41 @@ def libraryCellRefusal (F : Fir.Program) (L : Raw.ArrLayout) (lib : List Fir.Fun
       s!"natRep.libraryOverflow: {funLabel F f}: x{x} := {op.name} lowered tagged on an operand \
         that may be a limb cell (a word not bounded below 2^63, or a literal from 2^63 on)"
 
+/-- Whether `op` lowers to a runtime procedure (`Procs.natPow`, `Procs.natGcd`) whose own
+`natOverflow` stop is out of reach of `Rt.NatCells.libraryStops`, which rewrites only the stops in
+a library function's own blocks. -/
+def procPrim : Lam.Prim → Bool
+  | .natPow | .natGcd => true
+  | _ => false
+
+mutual
+/-- The first binding of a body that `libraryPrimRefusal` refuses: a `procPrim` primitive. -/
+def primRefusedCode : Fir.Code → Option (Fir.Var × Lam.Prim)
+  | .bind x (.prim op _) k => if procPrim op then some (x, op) else primRefusedCode k
+  | .bind _ _ k => primRefusedCode k
+  | .jp _ _ _ b k => (primRefusedCode b).orElse fun _ => primRefusedCode k
+  | .case _ alts d => (primRefusedAlts alts).orElse fun _ => primRefusedOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+def primRefusedAlts : List Fir.Alt → Option (Fir.Var × Lam.Prim)
+  | [] => none
+  | .mk _ b :: rest => (primRefusedCode b).orElse fun _ => primRefusedAlts rest
+def primRefusedOpt : Option Fir.Code → Option (Fir.Var × Lam.Prim)
+  | none => none
+  | some c => primRefusedCode c
+end
+
+/-- The refusal of a library function that applies `natPow` or `natGcd` (`procPrim`). Inside the
+library the stop of such a primitive's procedure would stay a `natOverflow` stop, where every other
+`Nat` overflow of the library is the resource stop `.heap`. -/
+def libraryPrimRefusal (F : Fir.Program) (lib : List Fir.FunId) : Option String :=
+  lib.findSome? fun f => (F.fun? f).bind fun fd =>
+    (primRefusedCode fd.body).map fun (x, op) =>
+      s!"natRep.libraryPrim: {funLabel F f}: x{x} := {op.name} in a library function"
+
 /-- The static refusals of the library reached from the slow entries of `slow` under the verified
 layout `arrL` and the word-defined registers `W`: `librarySharing`, `libraryWordRefusal`,
-`libraryCellRefusal` (over `cellsLayout W arrL`), in that order; none when no primitive has an
-entry. -/
+`libraryCellRefusal` (over `cellsLayout W arrL`), `libraryPrimRefusal`, in that order; none when
+no primitive has an entry. -/
 def libraryRefusal (F : Fir.Program) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
     (slow : Rt.NatCells.NatSlow) : Option String :=
   let entries := Rt.NatCells.natPrims.filterMap slow.entry
@@ -296,7 +330,8 @@ def libraryRefusal (F : Fir.Program) (arrL : Raw.ArrLayout) (W : WordDefs.WordDe
   if entries.isEmpty then none
   else (librarySharing F lib entries).orElse fun _ =>
     (libraryWordRefusal F arrL.cert (lib.toList.map (·.1))).orElse fun _ =>
-      libraryCellRefusal F (cellsLayout W arrL) (lib.toList.map (·.1))
+      (libraryCellRefusal F (cellsLayout W arrL) (lib.toList.map (·.1))).orElse fun _ =>
+        libraryPrimRefusal F (lib.toList.map (·.1))
 
 /-! ## Word boxing
 
