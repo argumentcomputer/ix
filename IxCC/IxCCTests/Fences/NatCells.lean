@@ -1637,3 +1637,9 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Own.Plain.scalar_prim_step_refs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.scalar_prim_step_refs
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_sharedIncLoop_exec_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_sharedIncLoop_exec_heap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_reset_wrapper_shared_exec_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_reset_wrapper_shared_exec_heap

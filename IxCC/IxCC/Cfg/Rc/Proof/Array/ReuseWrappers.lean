@@ -1311,10 +1311,22 @@ private theorem arr_execList_append (env : Lir.Env) (mem : X86.Memory) (ctx : Li
     | none => rfl
     | some p => exact ih p.1 p.2
 
-private theorem arr_fails_prefix {α β : Type} {step : α → Sem.Step α β} {s s' : α} {c : Nat}
-    (h : Sem.Star step s c s') (hf : Sem.Fails step s') : Sem.Fails step s :=
-  let ⟨c', t, r, ht, hr⟩ := hf
-  ⟨c + c', t, r, h.trans ht, hr⟩
+private theorem arr_heap_prefix {α β : Type} {step : α → Sem.Step α β} {s s' : α} {c : Nat}
+    (h : Sem.Star step s c s') (hf : ∃ c' t, Sem.Star step s' c' t ∧ step t = .fail .heap) :
+    ∃ c' t, Sem.Star step s c' t ∧ step t = .fail .heap :=
+  let ⟨c', t, ht, hr⟩ := hf
+  ⟨c + c', t, h.trans ht, hr⟩
+
+private theorem arr_heap_of_reaches {P : Lir.Program} {s : Lir.State} {clock : Nat}
+    (h : Sem.Reaches (Lir.semStep P) s clock (.resource .heap)) :
+    ∃ c t, Sem.Star (Lir.semStep P) s c t ∧ Lir.semStep P t = .fail .heap := by
+  obtain ⟨cost, terminal, trace, _, final⟩ :=
+    (Sem.Reaches.iff_final (by simp : (Sem.Result.resource Sem.Resource.heap :
+      Sem.Result (List Lir.Word × X86.Memory)) ≠ .timeout)).mp h
+  refine ⟨cost, terminal, trace, ?_⟩
+  generalize outcome : Lir.semStep P terminal = result at final
+  cases final
+  rfl
 
 /-- Parameterized dead-field release loop over `UnifiedAllocatorReady` calling `Gen.decArr`. -/
 theorem arr_decLoop_exec {nc : Bool} {P : Lir.Program} {wrapper decProc baseLabel regBase n mask : Nat}
@@ -1469,9 +1481,10 @@ theorem arr_decLoop_exec {nc : Bool} {P : Lir.Program} {wrapper decProc baseLabe
             (hdecTrace.trans ((Sem.Star.single (Lir.semStep_next.mpr hstep3)).trans hrest)))
         simpa [afterCall, Nat.add_assoc] using htot
 
-/-- Shared-path live-field increment loop of `mkResetWrapper` on a live non-array constructor
-cell `l` over `UnifiedAllocatorReady`. -/
-theorem arr_sharedIncLoop_exec {nc : Bool} {P : Lir.Program} {wrapper isU incProc decProc cls mask : Nat}
+/-- `arr_sharedIncLoop_exec` with the failure strengthened to a stop with `.heap`: the loop's only
+call that can stop is the increment of a live field (`arr_inc_caller_unified`). -/
+theorem arr_sharedIncLoop_exec_heap {nc : Bool} {P : Lir.Program}
+    {wrapper isU incProc decProc cls mask : Nat}
     {ctor : Fir.CtorInfo}
     (hfn : P.funcs[wrapper]? = some (mkResetWrapper isU incProc decProc
       (CellLayout.ofFields ctor.arity ctor.tag) cls))
@@ -1507,9 +1520,11 @@ theorem arr_sharedIncLoop_exec {nc : Bool} {P : Lir.Program} {wrapper isU incPro
           cost
           { mem := mem', ctx := context,
             stack := { fn := wrapper, label := sharedBase + 2 * n, pos := 0, env := env' } :: callers }) ∨
-      Sem.Fails (Lir.semStep P)
+      ∃ c s', Sem.Star (Lir.semStep P)
         { mem, ctx := context,
-          stack := { fn := wrapper, label := sharedBase + 2 * (n - k), pos := 0, env } :: callers } := by
+          stack := { fn := wrapper, label := sharedBase + 2 * (n - k), pos := 0, env } ::
+            callers } c s' ∧
+        Lir.semStep P s' = .fail .heap := by
   intro n sharedBase k
   induction k with
   | zero =>
@@ -1575,7 +1590,7 @@ theorem arr_sharedIncLoop_exec {nc : Bool} {P : Lir.Program} {wrapper isU incPro
       · exact .inl ⟨H', mem', env', cost, rc', by rw [hrem']; exact hi, hcl', h0',
           by rw [hrem']; exact hready', hak,
           by simpa using (Sem.Star.single (Lir.semStep_next.mpr hstep)).trans hstar⟩
-      · exact .inr (arr_fails_prefix (Sem.Star.single (Lir.semStep_next.mpr hstep)) failed)
+      · exact .inr (arr_heap_prefix (Sem.Star.single (Lir.semStep_next.mpr hstep)) failed)
     | true =>
       let remNext := ((b.fields.drop (n - k)).zipIdx (n - k)).filterMap
         (fun (v, idx) => if Nat.testBit mask idx then some v else none)
@@ -1674,8 +1689,55 @@ theorem arr_sharedIncLoop_exec {nc : Bool} {P : Lir.Program} {wrapper isU incPro
             arrKindsPreserved_trans hak₁ hak₂ (LiveBack.of_inc hi1) (LiveBack.of_incList hi2), ?_⟩
           · rw [hrem']; simp only [Own.Plain.incList, hi1]; exact hi2
           · simpa [afterInc, Nat.add_assoc] using hpreFull.trans hrest
-        · exact .inr (arr_fails_prefix hpreFull failed)
-      · exact .inr (arr_fails_prefix hpre (reaches_resource_fails hfail))
+        · exact .inr (arr_heap_prefix hpreFull failed)
+      · exact .inr (arr_heap_prefix hpre (arr_heap_of_reaches hfail))
+
+/-- Shared-path live-field increment loop of `mkResetWrapper` on a live non-array constructor
+cell `l` over `UnifiedAllocatorReady`. -/
+theorem arr_sharedIncLoop_exec {nc : Bool} {P : Lir.Program} {wrapper isU incProc decProc cls mask : Nat}
+    {ctor : Fir.CtorInfo}
+    (hfn : P.funcs[wrapper]? = some (mkResetWrapper isU incProc decProc
+      (CellLayout.ofFields ctor.arity ctor.tag) cls))
+    (hinc : P.funcs[incProc]? = some Rt.Rc.Procs.inc)
+    (h61 : ctor.arity ≤ 61) (hmask : mask < 2 ^ 61)
+    {addresses : AddressMap} {external : Nat → Nat} {l : Nat} {a : Lir.Word} {b : Body}
+    (ha : addresses l = some a) (hbctor : b.ctor = ctor) (hneArr : b.ctor.key ≠ .arr)
+    (hnobj : ctor.nobj = ctor.arity) (hlen : b.fields.length = ctor.arity)
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    (callers : List Lir.Frame) :
+    let n := ctor.arity
+    let sharedBase := 3 + 2 * n
+    ∀ (k : Nat), k ≤ n → ∀ (H : Heap nc) (mem : X86.Memory) (env : Lir.Env)
+      (held : List RVal) (rc : Nat),
+      HeapOk H →
+      env[0]? = some a →
+      env[1]? = some (UInt64.ofNat (2 * mask + 1)) →
+      H.cell? l = some (.live rc .dyn b) →
+      UnifiedAllocatorReady H addresses mem (holdRoots external held)
+        context base bump limit slots lists →
+      let rem := ((b.fields.drop (n - k)).zipIdx (n - k)).filterMap
+        (fun (u, j) => if Nat.testBit mask j then some u else none)
+      (∃ H' mem' env' cost rc',
+        Own.Plain.incList H rem = some H' ∧
+        H'.cell? l = some (.live rc' .dyn b) ∧
+        env'[0]? = some a ∧
+        UnifiedAllocatorReady H' addresses mem' (holdRoots external (rem ++ held))
+          context base bump limit slots lists ∧
+        ArrKindsPreserved H H' addresses addresses mem mem' ∧
+        Sem.Star (Lir.semStep P)
+          { mem, ctx := context,
+            stack := { fn := wrapper, label := sharedBase + 2 * (n - k), pos := 0, env } :: callers }
+          cost
+          { mem := mem', ctx := context,
+            stack := { fn := wrapper, label := sharedBase + 2 * n, pos := 0, env := env' } :: callers }) ∨
+      Sem.Fails (Lir.semStep P)
+        { mem, ctx := context,
+          stack := { fn := wrapper, label := sharedBase + 2 * (n - k), pos := 0, env } :: callers } := by
+  intro n sharedBase k hk H mem env held rc hHok h0 h1 hcl hready rem
+  rcases arr_sharedIncLoop_exec_heap hfn hinc h61 hmask ha hbctor hneArr hnobj hlen callers k hk H
+      mem env held rc hHok h0 h1 hcl hready with h | ⟨c, s', hs, hf⟩
+  · exact .inl h
+  · exact .inr ⟨c, s', .heap, hs, hf⟩
 
 /-- Execute the unique-cell body (`loadOld ++ writeShell`, `arr_decLoop_exec`, `bRet`) shared by
 `mkResetWrapper` and `mkResetUWrapper` over `UnifiedAllocatorReady`. -/
@@ -1965,9 +2027,9 @@ theorem arr_reset_wrapper_unique_exec {nc : Bool} {P : Lir.Program}
       (hisUTrace.trans ((Sem.Star.single (Lir.semStep_next.mpr hbr)).trans hbodyTrace))
     simpa [Lir.atState, afterIsU, Nat.add_assoc] using hall
 
-/-- Execute `mkResetWrapper` starting at block 0 on a shared live non-array constructor cell `l`
-(`rc ≠ 1, mode = .dyn`) over `UnifiedAllocatorReady`. -/
-theorem arr_reset_wrapper_shared_exec {nc : Bool} {P : Lir.Program}
+/-- `arr_reset_wrapper_shared_exec` with the failure strengthened to a stop with `.heap`: the
+only call on the shared path that can stop is the increment of a live field. -/
+theorem arr_reset_wrapper_shared_exec_heap {nc : Bool} {P : Lir.Program}
     {wrapper isU incProc decProc dst mask : Nat}
     {ctor : Fir.CtorInfo} {cls : Nat}
     (hfn : P.funcs[wrapper]? = some (mkResetWrapper isU incProc decProc
@@ -2000,8 +2062,10 @@ theorem arr_reset_wrapper_shared_exec {nc : Bool} {P : Lir.Program}
         cost
         { mem := mem', ctx := context,
           stack := { caller with env := caller.env.insert dst 1, dsts := [] } :: callers }) ∨
-    Sem.Fails (Lir.semStep P)
-      { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers } := by
+    ∃ c s', Sem.Star (Lir.semStep P)
+      { mem, ctx := context,
+        stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers } c s' ∧
+      Lir.semStep P s' = .fail .heap := by
   intro liveFields
   obtain ⟨hpos, h61, _, _, hnsc, hnobj, _, _, _, _, _, _⟩ := validReuseCtor_full hvc
   have hneArrB : b.ctor.key ≠ .arr := by rw [hbctor]; exact hneArr
@@ -2039,7 +2103,8 @@ theorem arr_reset_wrapper_shared_exec {nc : Bool} {P : Lir.Program}
   have h0' : (env.insert 2 0)[0]? = some a := by rw [Lir.env_insert_ne _ _ (by omega)]; exact h0
   have h1' : (env.insert 2 0)[1]? = some (UInt64.ofNat (2 * mask + 1)) := by
     rw [Lir.env_insert_ne _ _ (by omega)]; exact h1
-  rcases arr_sharedIncLoop_exec hfn hinc h61 hmask ha hbctor hneArrB hnobj hblen (caller :: callers)
+  rcases arr_sharedIncLoop_exec_heap hfn hinc h61 hmask ha hbctor hneArrB hnobj hblen
+      (caller :: callers)
       ctor.arity (Nat.le_refl _) H mem (env.insert 2 0) (.loc l :: rest) rc hHok h0' h1' hc ready with
     ⟨H₁, mem₁, env₁, costLoop, rc₁, hi, _, h0₁, hready₁, hak₁, hloopTrace⟩ | failed
   · have hrebase : holdRoots external (liveFields ++ (.loc l :: rest)) =
@@ -2078,7 +2143,50 @@ theorem arr_reset_wrapper_shared_exec {nc : Bool} {P : Lir.Program}
       ((Sem.Star.single (Lir.semStep_next.mpr hcallDec)).trans
         (hdecTrace.trans (Sem.Star.single (Lir.semStep_next.mpr hret)))))
     simpa [afterDec, Nat.add_assoc] using hall
-  · exact .inr (arr_fails_prefix hpre (by simpa using failed))
+  · exact .inr (arr_heap_prefix hpre (by simpa using failed))
+
+/-- Execute `mkResetWrapper` starting at block 0 on a shared live non-array constructor cell `l`
+(`rc ≠ 1, mode = .dyn`) over `UnifiedAllocatorReady`. -/
+theorem arr_reset_wrapper_shared_exec {nc : Bool} {P : Lir.Program}
+    {wrapper isU incProc decProc dst mask : Nat}
+    {ctor : Fir.CtorInfo} {cls : Nat}
+    (hfn : P.funcs[wrapper]? = some (mkResetWrapper isU incProc decProc
+      (CellLayout.ofFields ctor.arity ctor.tag) cls))
+    (hisU : P.funcs[isU]? = some Gen.isUnique)
+    (hinc : P.funcs[incProc]? = some Rt.Rc.Procs.inc)
+    (hdec : P.funcs[decProc]? = some Gen.decArr)
+    (hneArr : ctor.key ≠ .arr)
+    (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls) (hmask : mask < 2 ^ 61)
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
+    {external : Nat → Nat} {l rc : Nat} {a : Lir.Word} {b : Body} {rest : List RVal}
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    (hHok : HeapOk H)
+    (ready : UnifiedAllocatorReady H addresses mem
+      (holdRoots external (.loc l :: rest)) context base bump limit slots lists)
+    (hc : H.cell? l = some (.live rc .dyn b)) (hrc : rc ≠ 1)
+    (ha : addresses l = some a) (hbctor : b.ctor = ctor)
+    {env : Lir.Env}
+    (h0 : env[0]? = some a) (h1 : env[1]? = some (UInt64.ofNat (2 * mask + 1)))
+    (caller : Lir.Frame) (callers : List Lir.Frame) (hdst : caller.dsts = [dst]) :
+    let liveFields := b.fields.zipIdx.filterMap (fun (u, j) => if Nat.testBit mask j then some u else none)
+    (∃ H₁ H₂ mem' slots' lists' cost,
+      Own.Plain.incList H liveFields = some H₁ ∧
+      dropAll H₁ [.loc l] = some H₂ ∧
+      UnifiedAllocatorReady H₂ addresses mem'
+        (holdRoots external (liveFields ++ rest)) context base bump limit slots' lists' ∧
+      ArrKindsPreserved H H₂ addresses addresses mem mem' ∧
+      Sem.Star (Lir.semStep P)
+        { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers }
+        cost
+        { mem := mem', ctx := context,
+          stack := { caller with env := caller.env.insert dst 1, dsts := [] } :: callers }) ∨
+    Sem.Fails (Lir.semStep P)
+      { mem, ctx := context, stack := { fn := wrapper, label := 0, pos := 0, env } :: caller :: callers } := by
+  intro liveFields
+  rcases arr_reset_wrapper_shared_exec_heap hfn hisU hinc hdec hneArr hvc hmask hHok ready hc hrc
+      ha hbctor h0 h1 caller callers hdst with h | ⟨c, s', hs, hf⟩
+  · exact .inl h
+  · exact .inr ⟨c, s', .heap, hs, hf⟩
 
 /-- Execute `mkResetWrapper` starting at block 0 on an immediate value `v` (`.ctor0`, `.lit`, or
 `.erased`) with `mask = 0` (`v1 = 1`) over `UnifiedAllocatorReady`. -/
