@@ -5,7 +5,8 @@
 # link, check the package against tools/ixvm-c.pin.json and tools/formal-aiur.keys,
 # then kernel-check the linked binding bodies against CheckIxvmFir.lean.in.
 # Build ix, ixcc-aiur and IxCCAiur.IxVM.Schedule first. The native checker
-# also needs IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedCheck and
+# also needs IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedCheck,
+# IxCCAiur.Compression.Refine.EndToEnd.ShippedLinkGate (the gate's checks and verdict) and
 # IxCCAiur.Compression.Refine.EndToEnd.StreamBindings.
 set -euo pipefail
 usage() {
@@ -69,7 +70,7 @@ for mod in StreamSlotCheck StreamSlice StreamStrings StreamUtf8 StreamScalarChec
   StreamHashCallerCheck StreamBlake StreamBlakeStack StreamBlakeWord StreamBlakeBlock \
   StreamBlakeLoop StreamBlakeRound StreamBlakeCompress StreamHashWords StreamHashChecks \
   StreamIntCalls StreamIntMore StreamIntDivision StreamIntCheck StreamSliceCheck \
-  StreamTagCheck StreamCodecs StreamStringCheck StreamLinkedCheck; do
+  StreamTagCheck StreamCodecs StreamStringCheck StreamLinkedCheck ShippedLinkGate; do
   add_module "Compression/Refine/EndToEnd/$mod"
 done
 lake env lean -R .. -DwarningAsError=true -c "$work/dump.c" ../Scripts/CheckIxvmFir.lean
