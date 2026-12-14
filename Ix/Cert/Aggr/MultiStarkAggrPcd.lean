@@ -1337,7 +1337,137 @@ theorem parametric_childKnowledge_one_max {PA : Profile} {vkV : ByteArray} {kA k
   childKnowledge_one_of_acceptedSound setup _ Class
     (parametric_acceptedSound_max hdecV hchkV hsV hAgg)
 
+/-! ### The entry-gated tree (`RecursionPcdDepth.twoKeyEntryRecSystem`)
+
+The engine of the headlines for any recursive system on byte nodes, and the deterministic part of
+the entry-gated tree for the program-parametric relation. With these, a headline for the
+entry-gated tree is the headline's own derivation run on `parametric_aggr_pcd_depth_tight_core_capped_of`
+with the root error transferred by `RootKnowledgeAfterLoad.gate`. -/
+
+/-- **The core engine for any recursive system on byte nodes.**
+`parametric_aggr_pcd_depth_tight_core_capped` with the system as a parameter: its proof reads the
+verifier only through acceptance of the root, so it holds of every system, in particular of the
+entry-gated tree. -/
+theorem parametric_aggr_pcd_depth_tight_core_capped_of {R : RecSystem ByteAns ByteNode}
+    {kA kV : Key}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {K ι : Type} {setup : OracleComp ByteAns K} {Class : AdversaryClass ByteAns K ByteNode}
+    {wt : ι → DomainSep.KeyedInput → ℕ} {κ₀ : ℕ → (ι → ℕ) → ℝ} {κ : ℕ → ℕ → ℝ}
+    {Holds LeafValid : ByteNode → Prop}
+    (h₀ : RootKnowledgeAfterLoad setup R wt κ₀)
+    (hK : ChildKnowledgeAfter setup R
+      Class (IsVmNode kA kV) Holds
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ)
+    (hLeaf : ∀ n, IsVmNode kA kV n → Holds n → LeafValid n)
+    (TreeFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (Valid : Log ByteAns → ByteNode → Prop)
+        (ch : Log ByteAns → ByteNode → List ByteNode) (l : Log ByteAns) (n₀ : ByteNode),
+      (∀ p n, p.length ≤ d → nodeAt ch l n₀ p = some n → Valid l n) →
+      (∀ l' n, Valid l' n → IsVmNode kA kV n → LeafValid n) →
+      (∀ l' n, Valid l' n → ¬ IsVmNode kA kV n →
+        AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l' n)) →
+      (∀ l' n, IsVmNode kA kV n → ch l' n = []) →
+      ¬ TreeFails ch n₀ d l)
+    {A : Type} (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → ByteNode) (hcl : Class A adv root)
+    {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    ∃ (Valid : Log ByteAns → ByteNode → Prop) (ch : Log ByteAns → ByteNode → List ByteNode),
+      (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+        AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+      (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n →
+        ch l n = R.children l n) ∧
+      (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+      prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤
+        min 1 (κ₀ Q W) + ∑ k : Fin d, κ k Q := by
+  obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
+  refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
+    fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
+    fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
+  have hRootCap :
+      prob (fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤ min 1 (κ₀ Q W) :=
+    le_min (prob_le_one _ _ _) (h₀ A adv Q W hQ root hW)
+  refine (prob_le_add_of_outcome
+    (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+    (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
+      (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
+        ¬ Valid l m)
+    fun r l hr ⟨hacc, hF⟩ => ?_).trans
+      (add_le_add hRootCap (prob_exists_key_le _ _ _ fun k => hlev k.1))
+  by_cases hG : R.Good l (root r.1)
+  · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
+    by_contra hno
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
+      (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
+    exact hNotFails Valid (pruneLeaves (IsVmNode kA kV) ch) l (root r.1)
+      (fun p n hp hm => hall p hp n (nodeAt_pruneLeaves hm))
+      (fun l' n hv hV => hLeaf n hV (hleaf l' n hv hV))
+      (fun l' n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l' n hv hL)
+      (fun l' n hL => pruneLeaves_of_leaf hL)
+      hF
+  · exact Or.inl ⟨hacc, hG⟩
+
+/-- **The deterministic part of the entry-gated tree at the shipped row cap.** On a deployed IxVM
+key, `AcceptedSound` holds of `twoKeyEntryRecSystem` for `VmChildStatementWithCap MAX_BATCH_ROWS`
+and `AggrWitnessedRelFor`, given the execution of the accepted aggregation nodes *that carry the
+entry claim* (`hexec`). The leaf half is proved; an accepted node is in one of the two key
+families. Compare `parametric_acceptedSound_max`, whose premise `AggregateExecutionRelFor` asks an
+execution of every accepted aggregation node, with or without an entry claim. -/
+theorem parametric_entry_acceptedSound_max {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx idxA : ℕ}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hexec : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → IsAggrNode kA kV n → entryClaimOk idxA n = true →
+      ∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+        (cs : List (Aiur.Generic.SourceSemantics.Call Fp)),
+        preparedA.ObsFn ixAggrEntry (argsOf n.2.1) value heap cs ∧
+          execChildren cs (children l n)) :
+    AcceptedSound
+      (twoKeyEntryRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes idxA hvA hvV children
+        calls)
+      (IsVmNode kA kV) (VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idx)
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) := by
+  unfold twoKeyEntryRecSystem
+  exact acceptedSound_gate_iff.mpr
+    ⟨fun _ _ hAcc _ hG _ hV d hcl => leafFactsWithCap_max_iff.mpr
+        (vmChildStatement_of_accepted_good hdecV hchkV hsV hAcc hG hV d hcl),
+      fun l n hAcc hg hG hL => by
+        have hA := isAggrNode_of_accepts_of_not_isVmNode hAcc hL
+        obtain ⟨value, heap, cs, hobs, hch⟩ :=
+          hexec l n hAcc hG hA (aggrEntryGate_eq_true_iff.mp hg hA)
+        exact Or.inl ⟨hA, value, heap, cs, hobs, hch⟩⟩
+
 /-! ## 6. Axiom Audit Fences -/
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_aggr_pcd_depth_tight_core_capped_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_aggr_pcd_depth_tight_core_capped_of
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_entry_acceptedSound_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_entry_acceptedSound_max
 
 /-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_acceptedSound_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
