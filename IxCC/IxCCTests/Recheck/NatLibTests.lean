@@ -6,7 +6,9 @@ the pinned constants, with a standard axiom closure, and refuses each one-point 
 constant, another operation, a level-polymorphic or unsafe theorem, a partial, opaque or
 mistyped entry, one binder changed, a proof through a user axiom, a theorem read by its statement
 only); `Recheck.NatLib.check` selects one entry per operation independently of the order of its
-candidates, and never a root. -/
+candidates, and never a root. `Recheck.NatLib.rewritesEntry` withdraws an unfolding proposal that
+would replace a selected entry's body, and keeps the rest; `Recheck.NatLib.natRepMissing` names
+the representation equations a table binding `toLimbs`/`ofLimbs` lacks. -/
 
 namespace IxCCTests.Recheck.NatLibTests
 
@@ -139,5 +141,45 @@ def sel (p : Program) (cs : List (Ixon.Address × Ixon.Address)) : List Recheck.
 #guard sel { P with roots := [(Pinned.addrOfNat 1008, 8)] } cands ==
   [⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩, ⟨.natAdd, 15, 16⟩]
 #guard (Recheck.NatLib.attach P (sel P cands)).roots.map (·.2) == [8, 10, 12]
+
+/-- `base` with 17, a recursive unfolding of `myAdd` (`myAdd a b = myAdd b a`). -/
+def Pr : Program :=
+  mk (base ++ [ent 1017 (.thm .safe 0
+    (fn2 (eqn natT (ap2 (.const 8 []) (.var 1) (.var 0)) (ap2 (.const 8 []) (.var 0) (.var 1))))
+    (pf 8))])
+
+def mkProp (k : ProposalKind) (s t : Nat) : Proposal :=
+  { kind := k, subject := Pinned.addrOfNat s, theorem? := some (Pinned.addrOfNat t) }
+
+def drops (p : Program) (pr : Proposal) : Bool :=
+  Recheck.NatLib.rewritesEntry p (sel P cands) pr
+
+-- an entry's own equation, as an unfolding proposal, is withdrawn; so is any other right side
+-- not calling the entry, and a theorem the program does not read
+#guard drops P (mkProp .eqn 1008 1009) && drops P (mkProp .eqn 1010 1011)
+#guard drops P (mkProp .eqn 1012 1013) && drops P (mkProp .eqn 1008 1013)
+#guard drops P (mkProp .eqn 1008 2000)
+-- kept: a recursive unfolding of an entry, an equation about a constant that is not a selected
+-- entry, and a proposal of another kind
+#guard !drops Pr (mkProp .eqn 1008 1017)
+#guard !drops P (mkProp .eqn 1015 1016) && !drops P (mkProp .eqn 2000 1009)
+#guard !drops P (mkProp .word 1008 1009) && !drops P (mkProp .array 1008 1009)
+
+/-- `P` with the table binding `toLimbs` at 8 (`thm` its table theorem; 8 itself in primitive
+mode) and `ofLimbs` at 10 in primitive mode. -/
+def Prep (thm : CId) : Program :=
+  { P with table := { resolve := (NatMap.leaf.insert 8 (.array .toLimbs thm)).insert 10
+                        (.array .ofLimbs 10) } }
+
+-- no representation primitive bound (the table before `Table.build`): nothing is missing
+#guard Recheck.NatLib.natRepMissing P (fun _ => []) == []
+-- primitive mode lacks the table theorem; the unquantified equations come from the environment
+#guard Recheck.NatLib.natRepMissing (Prep 8) (fun _ => []) ==
+  ["IxCC.NatRep.toLimbs_succ_eqn", "IxCC.NatRep.ofLimbs_cons_eqn",
+   "IxCC.NatRep.toLimbs_zero_eqn", "IxCC.NatRep.ofLimbs_nil_eqn"]
+#guard Recheck.NatLib.natRepMissing (Prep 9) (fun _ => [(.toLimbs, 0), (.ofLimbs, 0)]) ==
+  ["IxCC.NatRep.ofLimbs_cons_eqn"]
+#guard Recheck.NatLib.natRepMissing (Prep 9) (fun _ => [(.toLimbs, 1), (.ofLimbs, 0)]) ==
+  ["IxCC.NatRep.ofLimbs_cons_eqn", "IxCC.NatRep.toLimbs_zero_eqn"]
 
 end IxCCTests.Recheck.NatLibTests

@@ -67,15 +67,25 @@ def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
     lowered.runtime.program.funcs[f]?.map fun fn => fn.params.map fun _ => .word
   else lowered.reps f
 
+/-- The front of the cells route: the `Nat` library joined to `inp` (`NatLib.prepare`), the
+configuration for that input, and its `Fir` (`RcReplay.produceFir` with native arrays), refused
+(`NatLib.repChecked`) when the built table binds a representation primitive without its
+equations. -/
+def cellsFront (cfg : Config) (inp : Recheck.Input) :
+    Except Err (NatLib.Prepared × Config × RcReplay.ProducedFir) := do
+  let lib ← NatLib.prepare inp
+  let cfg := cfg.forInput lib.input
+  let front ← RcReplay.produceFir cfg lib.input (nativeArrays := true)
+  NatLib.repChecked lib.input lib.entries front.src
+  pure (lib, cfg, front)
+
 /-- The cells route's diagnostic dump (`--dump-ir natcells`), print-only. For each function of the
 optimized `Fir` after `Box.run`: the raw registers and result of `verifiedArrLayoutCells` with
 their widths and certified shapes, the word-defined registers `Box.wordDefs` finds on `Fir` (the
 lowering checks its own set, `WordDefs.checkedWordDefs`, on the consumed program), and the
 registers and result `cellsLayout` keeps raw; then that `Fir`. -/
 def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
-  let inp := (← NatLib.prepare inp).input
-  let cfg := cfg.forInput inp
-  let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
+  let (_, _, front) ← cellsFront cfg inp
   let F := Own.Plain.plainLowerFir (Cfg.Rc.NatCells.Box.run front.firRawOpt)
   let L := Cfg.Rc.ArrayNative.verifiedArrLayoutCells F
   let W := Cfg.Rc.NatCells.Box.wordDefs F L
@@ -96,14 +106,11 @@ def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
   pure ("\n".intercalate (["== natcells =="] ++ funs ++ ["== fir after Box ==", F.render]))
 
 /-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). The
-`Nat` library's entries are those the program proves (`NatLib.prepare`), compiled as internal
-roots after the user's; the slow edges call them (`NatLib.slowChecked`, which refuses a used
-primitive with no entry). -/
+`Nat` library's entries are those the program proves (`cellsFront`), compiled as internal roots
+after the user's; the slow edges call them (`NatLib.slowChecked`, which refuses a used primitive
+with no entry). -/
 def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
-  let lib ← NatLib.prepare inp
-  let inp := lib.input
-  let cfg := cfg.forInput inp
-  let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
+  let (lib, cfg, front) ← cellsFront cfg inp
   let boxed := Cfg.Rc.NatCells.Box.run front.firRawOpt
   let front := { front with firRawOpt := boxed, fir := Own.Plain.plainLowerFir boxed }
   do

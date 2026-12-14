@@ -19,7 +19,10 @@ Which constants are the slow entries of the `Nat` primitives, and how they join 
   only the user's roots.
 * `prepare` reads the candidates into the program (`reread`: entries by statement, theorems with
   their proofs, over the environment the kernel already accepted), then runs `check` and
-  `attach`.
+  `attach`, and withdraws every unfolding proposal that would replace a selected entry's body
+  (`rewritesEntry`), so that each entry is compiled from its own definition.
+* `repChecked` refuses (`natlib.rep`) a built table that binds a representation primitive
+  without its equations (`natRepMissing`).
 * `slow` maps each primitive to its entry's function, and `slowChecked` refuses an entry whose
   arity is not the primitive's (`natlib.abi`) and a program whose user code applies a primitive
   with no entry (`natlib.missing`, `missing`). -/
@@ -177,6 +180,38 @@ def natRepMissing (p : Src.Program) (eqns : Unit → List (Src.ArrayOp × Nat)) 
       absent .toLimbs "IxCC.NatRep.toLimbs_zero_eqn" ++
       absent .ofLimbs "IxCC.NatRep.ofLimbs_nil_eqn"
 
+/-- **The `natlib.rep` refusal**: with entries `E` selected, `src` (a program whose table is
+built, `Src.Table.build`) is refused when its table binds a representation primitive and the
+closure of `inp` lacks one of the representation equations (`natRepMissing`). -/
+def repChecked (inp : Input) (E : List Entry) (src : Src.Program) : Except Err Unit := do
+  if E.isEmpty then return
+  let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
+  let missingRep := natRepMissing src fun _ => Src.AutoHints.discoverNatRepEqns inp.env pins
+  unless missingRep.isEmpty do
+    throw { stage := .rt, code := "natlib.rep"
+            message := s!"the closure carries no {", ".intercalate missingRep} (the \
+              representation equations of IxCC.NatRep.toLimbs and ofLimbs, which the library's \
+              entries reach)" }
+
+/-- Whether `prop` is an unfolding proposal (`.eqn`) about one of the entries `E` of `p` whose
+theorem's right side does not mention the entry. Accepted, it would replace the entry's body (its
+own implementation) by that right side: for the entry's correctness theorem
+(`NatEntry.gcd a b = Nat.gcd a b`, `add a b = a + b`), by the very primitive whose slow edge calls
+the entry. A right side that mentions the entry is a recursive unfolding, not such a replacement;
+a theorem `p` does not read as an equation is refused by `Src.Table.build` either way. -/
+def rewritesEntry (p : Src.Program) (E : List Entry) (prop : Src.Proposal) : Bool :=
+  prop.kind == .eqn &&
+    match p.lookup prop.subject with
+    | none => false
+    | some c =>
+      E.any (·.entry == c) &&
+        match (prop.theorem?.bind p.lookup).bind p.decl? with
+        | some (.thm _ _ ty _) =>
+          match Src.Table.eqApp? p ty.pis.2 with
+          | some (_, _, rhs) => !rhs.mentions c
+          | none => true
+        | _ => true
+
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's
 `nUser` roots, the entries, and the diagnostics of the candidates refused. -/
 structure Prepared where
@@ -187,21 +222,17 @@ structure Prepared where
 
 /-- **The input of a counted-cells compile**: the candidates of the admitted environment
 (`Src.AutoHints.discoverNatLib`), read into the program (`reread`), selected (`check`) and
-attached as roots after the user's (`attach`). Refused (`natlib.rep`) when an entry is accepted
-and the closure lacks a representation equation (`natRepMissing`). -/
+attached as roots after the user's (`attach`), with the proposals that would replace a selected
+entry's body withdrawn (`rewritesEntry`), whether discovered or read from a sidecar. -/
 def prepare (inp : Input) : Except Err Prepared := do
   let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
   let cands := Src.AutoHints.discoverNatLib inp.env pins
   let inp ← reread inp cands
   let (entries, diags) := check inp.program cands.toList
-  if !entries.isEmpty then
-    let missingRep := natRepMissing inp.program fun _ => Src.AutoHints.discoverNatRepEqns inp.env pins
-    unless missingRep.isEmpty do
-      throw { stage := .rt, code := "natlib.rep"
-              message := s!"the closure carries no {", ".intercalate missingRep} (the \
-                representation equations of IxCC.NatRep.toLimbs and ofLimbs, which the library's \
-                entries reach)" }
+  let proposals := inp.hints.proposals.filter fun prop => !rewritesEntry inp.program entries prop
   let nUser := inp.program.roots.length
-  pure { input := { inp with program := attach inp.program entries }, entries, nUser, diags }
+  pure { input := { inp with program := attach inp.program entries
+                             hints := { inp.hints with proposals } }
+         entries, nUser, diags }
 
 end IxCC.Recheck.NatLib
