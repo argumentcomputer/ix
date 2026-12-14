@@ -44,17 +44,20 @@ Three modes.
 * `key-diff-tiling2 layout <layout.json> <key> --profile balanced|fast|compact [--zk] [--pinned]
   [--lookup-group-size N] [--out FILE]` derives every circuit from the layout file of a bundle
   (`hop4-layout.json`), with the parameters of the profile, and compares the key bytes.
-* `key-diff-tiling2 program <key> [--chips A,B] [--pred-key FILE] [--width W]
-  [--lookup-group-size N]` needs no bundle file either. It compiles `FixedHop::verify_root` as
-  the trace export does, takes the chips named (default `Blake3::g_function`, the one wide unit
-  of hop 4), builds each wide-unit circuit (`IWideUnit.circuit`) and compares its record with
-  the record of `<key>` after the narrow shards. The bus codes are the exporter's closed form
+* `key-diff-tiling2 program <key>... [--profile P1,P2,...] [--pinned] [--chips A,B]
+  [--pred-key FILE] [--width W] [--lookup-group-size N] [--out-dir DIR]` needs no bundle file
+  either. It compiles `FixedHop::verify_root` as the trace export does, takes the chips named
+  (default `Blake3::g_function`, the one wide unit of hop 4), builds each wide-unit circuit
+  (`IWideUnit.circuit`) and compares its record with the record of each `<key>` after the
+  narrow shards; the other records are derived as in the direct mode. With `--profile` (one
+  name per key file) it also assembles the whole key with the parameters of the profile, the
+  hiding mode of the key file and the commitment copied from it, and compares the key bytes. The bus codes are the exporter's closed form
   (`busesOf`: tag + 4 * sub); whether a bus is a short one is read from the number of arguments
   of the committed record's lookups, and the height from the committed record. Without
   `--pred-key` the predecessor key is 64 dummy bytes: it enters fixed tables only.
 
-Exit code `0` if and only if every compared record (direct, program) or the key bytes (layout)
-agree.
+Exit code `0` if and only if every compared record (direct, program) and the key bytes (layout,
+program with `--profile`) agree.
 
 It runs interpreted (`lean --run`) against a built tree: the circuits are small. The program
 mode compiles the hop program first, a few minutes interpreted.
@@ -309,26 +312,13 @@ def profileOf : String → Option OuterProfile
   | "compact" => some .compact
   | _ => none
 
-def runLayout (layoutFile vkFile : String) (profile : OuterProfile) (isZk pinned : Bool)
-    (desired : Nat) (out : Option String) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile vkFile
-  let some d := decode bytes
-    | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
-  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile layoutFile))
-  let L ← IO.ofExcept (parseLayout j)
-  let params : KeyParams := { outerKeyParams profile.fri with stage1Pinning := pinned }
-  IO.println s!"{vkFile}: bytes={bytes.size} blake3={hexBytes (blake3 bytes)} layout={d.layout}"
-  IO.println s!"{layoutFile}: places={L.places} narrow={L.narrow.length} \
-    wide={L.wide.map fun u => (u.chip, u.cap)} compact_rows={L.compact.map (·.1)}; \
-    profile {profile.name}, zk={isZk}, pinned={pinned}, desired group {desired}"
-  let inputs := layoutInputs L params isZk desired
-  let mut records : Array KeyCircuit := #[]
-  for inp in inputs do
-    match recordOf inp with
-    | .error e => IO.eprintln s!"{inp.name}: {e}"; return 1
-    | .ok r => records := records.push r
+/-- The key of the derived `records` with the parameters `params`, the commitment of the key
+file `d` and, for a hiding key, the least randomizer width and the least log trace height,
+compared with the bytes of the key file. -/
+def assembleCompare (d : Decoded) (bytes : ByteArray) (params : KeyParams) (isZk : Bool)
+    (names : List String) (records : Array KeyCircuit) (out : Option String) : IO Bool := do
   let some userMax := records.mapM (KeyCircuit.validate params.logBlowup)
-    | IO.eprintln "a derived circuit record fails KeyCircuit.validate"; return 1
+    | IO.eprintln "a derived circuit record fails KeyCircuit.validate"; return false
   let key : Key :=
     { vkDigest := if isZk then vkDigestOfZk records userMax else vkDigestOf records userMax
       params
@@ -350,34 +340,64 @@ def runLayout (layoutFile vkFile : String) (profile : OuterProfile) (isZk pinned
   IO.println s!"bytes_equal={same} params_equal={key.params == d.key.params} \
     vk_digest_equal={key.vkDigest == d.key.vkDigest} \
     circuits={records.size}/{d.key.circuits.size}"
-  for (inp, i) in inputs.zipIdx do
+  for (name, i) in names.zipIdx do
     match records[i]?, d.key.circuits[i]? with
     | some r, some c =>
-      IO.println s!"circuit[{i}] {inp.name}: record_equal={encKeyCircuit r == encKeyCircuit c}"
+      IO.println s!"circuit[{i}] {name}: record_equal={encKeyCircuit r == encKeyCircuit c}"
       IO.println s!"  derived:   {circuitLine r}"
       IO.println s!"  committed: {circuitLine c}"
-    | some r, none => IO.println s!"circuit[{i}] {inp.name}: derived only: {circuitLine r}"
+    | some r, none => IO.println s!"circuit[{i}] {name}: derived only: {circuitLine r}"
     | _, _ => pure ()
   if let some f := out then
     IO.FS.writeBinFile f derivedBytes
     IO.println s!"wrote the derived key to {f}"
+  return same
+
+def runLayout (layoutFile vkFile : String) (profile : OuterProfile) (isZk pinned : Bool)
+    (desired : Nat) (out : Option String) : IO UInt32 := do
+  let bytes ← IO.FS.readBinFile vkFile
+  let some d := decode bytes
+    | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
+  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile layoutFile))
+  let L ← IO.ofExcept (parseLayout j)
+  let params : KeyParams := { outerKeyParams profile.fri with stage1Pinning := pinned }
+  IO.println s!"{vkFile}: bytes={bytes.size} blake3={hexBytes (blake3 bytes)} layout={d.layout}"
+  IO.println s!"{layoutFile}: places={L.places} narrow={L.narrow.length} \
+    wide={L.wide.map fun u => (u.chip, u.cap)} compact_rows={L.compact.map (·.1)}; \
+    profile {profile.name}, zk={isZk}, pinned={pinned}, desired group {desired}"
+  let inputs := layoutInputs L params isZk desired
+  let mut records : Array KeyCircuit := #[]
+  for inp in inputs do
+    match recordOf inp with
+    | .error e => IO.eprintln s!"{inp.name}: {e}"; return 1
+    | .ok r => records := records.push r
+  let same ← assembleCompare d bytes params isZk (inputs.map (·.name)) records out
   IO.println s!"key-diff-tiling2 layout: key bytes equal: {same}"
   return if same then 0 else 1
 
 /-! ## Program mode -/
 
-def runProgram (vkFile : String) (W desired : Nat) (chipNames : List String)
-    (predKey : Option String) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile vkFile
-  let some d := decode bytes
-    | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
-  let isZk := d.layout == 6
-  let lb := d.key.params.logBlowup
+/-- The circuit of the wide unit of `chip` at shard width `W`, with its buses: the code of a bus
+is the exporter's closed form (`busesOf`: tag + 4 * sub), and whether it is a short bus is read
+from the number of arguments of the lookups of the committed record `c`. Also the number of
+narrow lookups of the unit. -/
+def wideCircuit (idOf : String → Nat) (W : Nat) (chip : Aiur.Circuit.Chip Fp) (c : KeyCircuit) :
+    Aiur.Tiling.Circuit Fp × Aiur.Tiling.Periodic.Buses Fp × Nat :=
+  let u : Aiur.Tiling.Periodic.IWideUnit Fp := ⟨Aiur.Tiling.Ixa.IChip.ofChip chip, 0, 0⟩
+  let keys := (u.looks idOf).flatMap fun l => (l.rowKeysS W).map (·.1)
+  let short := c.graph.lookups.toList.map fun lk => lk.args.size == 4
+  let buses : Aiur.Tiling.Periodic.Buses Fp :=
+    (keys.zip short).foldl (init := []) fun acc (k, lane) =>
+      if (acc.lookup k).isSome then acc else acc ++ [(k, ZMod.val k.1 + 4 * ZMod.val k.2, lane)]
+  (u.circuit idOf buses W, buses, keys.length)
+
+def runProgram (vkFiles : List String) (profiles : List OuterProfile) (pinned : Bool)
+    (W desired : Nat) (chipNames : List String) (predKey outDir : Option String) :
+    IO UInt32 := do
   let pred ← match predKey with
     | some f => IO.FS.readBinFile f
     | none => pure (ByteArray.mk (Array.replicate 64 7))
-  IO.println s!"{vkFile}: bytes={bytes.size} blake3={hexBytes (blake3 bytes)} layout={d.layout} \
-    log_blowup={lb} circuits={d.key.circuits.size}; shard width {W}, desired group {desired}; \
+  IO.println s!"shard width {W}, desired group {desired}, wide units {chipNames}; \
     predecessor key: {match predKey with | some f => f | none => "64 dummy bytes"}"
   (← IO.getStdout).flush
   -- The chips and the callable numbering the trace export writes
@@ -399,40 +419,67 @@ def runProgram (vkFile : String) (W desired : Nat) (chipNames : List String)
   IO.println s!"{entry} compiled in {t1 - t0} ms: {chips.length} chips, \
     {bytecode.functions.length} functions, {bytecode.maps.length} maps"
   (← IO.getStdout).flush
-  let nShards := (d.key.circuits.toList.takeWhile fun c =>
-    c.mainWidth == W && c.preprocessedWidth == Aiur.Tiling.Periodic.fixedWidth W).length
-  let mut ok := true
+  let mut allOk := true
   let mut compared := 0
-  for (name, j) in chipNames.zipIdx do
-    let i := nShards + j
-    let some c := d.key.circuits[i]?
-      | IO.eprintln s!"no record {i} for the wide unit {name}"; return 1
-    let some chip := chips.find? (·.name == name)
-      | IO.eprintln s!"no chip {name} in the depth system"; return 1
-    let u : Aiur.Tiling.Periodic.IWideUnit Fp := ⟨Aiur.Tiling.Ixa.IChip.ofChip chip, 0, 0⟩
-    let keys := (u.looks idOf).flatMap fun l => (l.rowKeysS W).map (·.1)
-    let short := c.graph.lookups.toList.map fun lk => lk.args.size == 4
-    let buses : Aiur.Tiling.Periodic.Buses Fp :=
-      (keys.zip short).foldl (init := []) fun acc (k, lane) =>
-        if (acc.lookup k).isSome then acc else acc ++ [(k, ZMod.val k.1 + 4 * ZMod.val k.2, lane)]
-    let C := u.circuit idOf buses W
-    let inp := inputOf s!"tiling2_wide_{name}" C c.preprocessedHeight desired lb isZk
-    IO.println s!"circuit[{i}] wide unit {name}: callable number {idOf name}, \
-      {keys.length} narrow lookups (committed: {short.length}), buses (tag, sub, code, short): \
-      {buses.map fun (k, code, lane) => (ZMod.val k.1, ZMod.val k.2, code, lane)}"
-    match recordOf inp with
-    | .error e =>
-      ok := false
-      IO.println s!"  error: {e}"
-    | .ok r =>
-      let same := encKeyCircuit r == encKeyCircuit c
-      ok := ok && same
-      compared := compared + 1
-      IO.println s!"  record_equal={same}"
-      IO.println s!"  derived:   {circuitLine r}"
-      IO.println s!"  committed: {circuitLine c}"
-  IO.println s!"key-diff-tiling2 program: {compared} wide-unit records compared, all equal: {ok}"
-  return if ok && compared != 0 then 0 else 1
+  let mut assembled := 0
+  for (vkFile, k) in vkFiles.zipIdx do
+    let bytes ← IO.FS.readBinFile vkFile
+    let some d := decode bytes
+      | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
+    let isZk := d.layout == 6
+    let lb := d.key.params.logBlowup
+    IO.println s!"{vkFile}: bytes={bytes.size} blake3={hexBytes (blake3 bytes)} \
+      layout={d.layout} log_blowup={lb} circuits={d.key.circuits.size}"
+    let nShards := (d.key.circuits.toList.takeWhile fun c =>
+      c.mainWidth == W && c.preprocessedWidth == Aiur.Tiling.Periodic.fixedWidth W).length
+    let mut records : Array KeyCircuit := #[]
+    let mut names : List String := []
+    for (c, i) in d.key.circuits.toList.zipIdx do
+      let mut derived : Except String (String × CircuitInput Fp) := .error "no closed form"
+      if nShards ≤ i && i < nShards + chipNames.length then
+        let name := chipNames.getD (i - nShards) ""
+        match chips.find? (·.name == name) with
+        | none => derived := .error s!"no chip {name} in the depth system"
+        | some chip =>
+          let (C, buses, n) := wideCircuit idOf W chip c
+          IO.println s!"circuit[{i}] wide unit {name}: callable number {idOf name}, \
+            {n} narrow lookups (committed: {c.graph.lookups.size}), \
+            buses (tag, sub, code, short): \
+            {buses.map fun (key, code, lane) => (ZMod.val key.1, ZMod.val key.2, code, lane)}"
+          derived := .ok (s!"wide unit {name}",
+            inputOf s!"tiling2_wide_{name}" C c.preprocessedHeight desired lb isZk)
+      else if let some (what, C) := closedForm W c then
+        derived := .ok (what, inputOf s!"circuit_{i}" C c.preprocessedHeight desired lb isZk)
+      match derived.bind fun (what, inp) => (recordOf inp).map (what, ·) with
+      | .error e =>
+        allOk := false
+        IO.println s!"circuit[{i}]: error: {e}. committed: {circuitLine c}"
+      | .ok (what, r) =>
+        let same := encKeyCircuit r == encKeyCircuit c
+        allOk := allOk && same
+        compared := compared + 1
+        records := records.push r
+        names := names ++ [what]
+        IO.println s!"circuit[{i}] {what}: record_equal={same}"
+    -- The whole key, when a profile is given for this key file.
+    match profiles[k]? with
+    | none => pure ()
+    | some profile =>
+      if records.size != d.key.circuits.size then
+        IO.println "the key is not assembled: a record is missing"
+      else
+        let params : KeyParams := { outerKeyParams profile.fri with stage1Pinning := pinned }
+        IO.println s!"profile {profile.name}, zk={isZk}, pinned={pinned}"
+        let out := outDir.map fun dir =>
+          s!"{dir}/derived-{(System.FilePath.mk vkFile).fileName.getD "key"}"
+        let same ← assembleCompare d bytes params isZk names records out
+        allOk := allOk && same
+        assembled := assembled + 1
+        IO.println s!"{vkFile}: key bytes equal: {same}"
+    (← IO.getStdout).flush
+  IO.println s!"key-diff-tiling2 program: {compared} records compared, {assembled} keys \
+    assembled, all equal: {allOk}"
+  return if allOk && compared != 0 then 0 else 1
 
 structure Args where
   positional : List String := []
@@ -444,6 +491,7 @@ structure Args where
   out : Option String := none
   chips : List String := ["Blake3::g_function"]
   predKey : Option String := none
+  outDir : Option String := none
 
 def parseArgs : List String → Args → Option Args
   | [], acc => some { acc with positional := acc.positional.reverse }
@@ -456,6 +504,7 @@ def parseArgs : List String → Args → Option Args
   | "--out" :: f :: rest, acc => parseArgs rest { acc with out := some f }
   | "--chips" :: c :: rest, acc => parseArgs rest { acc with chips := c.splitOn "," }
   | "--pred-key" :: f :: rest, acc => parseArgs rest { acc with predKey := some f }
+  | "--out-dir" :: f :: rest, acc => parseArgs rest { acc with outDir := some f }
   | f :: rest, acc =>
     if f.startsWith "--" then none else parseArgs rest { acc with positional := f :: acc.positional }
 
@@ -466,15 +515,20 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "usage: key-diff-tiling2 direct <key> [--width W] [--lookup-group-size N] \
       [--out FILE]\n       key-diff-tiling2 layout <layout.json> <key> \
       --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--out FILE]\n       \
-      key-diff-tiling2 program <key> [--chips A,B] [--pred-key FILE] [--width W] \
-      [--lookup-group-size N]"
+      key-diff-tiling2 program <key>... [--profile P1,P2,...] [--pinned] [--chips A,B] \
+      [--pred-key FILE] [--width W] [--lookup-group-size N] [--out-dir DIR]"
     return 2
   match KeyDiffTiling2.parseArgs args {} with
   | none => usage
   | some a =>
     match a.positional with
     | ["direct", vk] => KeyDiffTiling2.runDirect vk a.width a.group a.out
-    | ["program", vk] => KeyDiffTiling2.runProgram vk a.width a.group a.chips a.predKey
+    | "program" :: vks =>
+      match ((a.profile.map (·.splitOn ",")).getD []).mapM KeyDiffTiling2.profileOf with
+      | some ps =>
+        if vks.isEmpty then usage
+        else KeyDiffTiling2.runProgram vks ps a.pinned a.width a.group a.chips a.predKey a.outDir
+      | none => usage
     | ["layout", layout, vk] =>
       match a.profile.bind KeyDiffTiling2.profileOf with
       | some p => KeyDiffTiling2.runLayout layout vk p a.zk a.pinned a.group a.out
