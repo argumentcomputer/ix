@@ -25,12 +25,18 @@
   21. E2: Fail-closed circuit entrypoints (`verifyParseWith`, `verifyElabWith`, `verifyElabStxWith`) & `verifyElabClaimPure`
   22. CorePure-vs-monadic agreement on `hashAlphaEnvHost` & `hashExportsHost`
   23. E12-lite first-order `Ix.ConstantInfo -> Ixon.Constant` v5 serializer, `AssumptionTree` root, & `ElabCmd`
+  24. Red-team soundness, >64-command fuel, and E12-lite fail-closed hardening
+  25. Frontend output checked by IxCK in strict mode, with must-reject cases (`ixckSuite`)
+
+  Registered in `Tests/Main.lean`: `frontend` (suites 1-24, which the `run_meta` block below also
+  runs when this file is elaborated) and `frontend-ixck` (suite 25, compiled kernel only).
 -/
 import Lean
 import LSpec
 import Ix.Frontend
 import Ix.Frontend.Circuit.IxonLite
 import Ix.Cli.ElabCmd
+import Ix.Cli.CheckLeanCmd
 import Ix.Frontend.Circuit.Entry
 import Ix.Frontend.Circuit.Wire
 import Ix.Store
@@ -2244,6 +2250,134 @@ def testRedTeamHardening : Bool :=
   match testRedTeamHardeningResult with
   | .ok b => b
   | .error _ => false
+
+/-! ## 25. Frontend Output Checked by IxCK (strict record check, with must-reject cases)
+
+These cases need the compiled kernel, so they run in `IxTests` (`frontend-ixck`) and not in the
+`run_meta` block below. Each one takes the environment bytes exactly as `ix elab --out` writes
+them (`Ix.Cli.ElabCmd.buildElabArtifacts` / `buildOracleEnv`, then `Ixon.serEnv`) and runs
+`ixck check` on every declaration in its default, strict configuration: named mode, no
+`--allow-user-axioms`, no `--allow-declined`. -/
+
+namespace Tests.Ix.Frontend.Ixck
+
+open _root_.Ix.Cli.CheckLeanCmd
+
+private def ensure (ok : Bool) (message : String) : IO Unit :=
+  unless ok do throw (IO.userError message)
+
+/-- A module that needs nothing from the seeded prelude. -/
+def cleanSrc : String :=
+  "inductive U : Type\n  | mk : U\n\ndef idU (u : U) : U := u\n"
+
+/-- `cleanSrc` with one change: an axiom, and a definition that uses it. -/
+def userAxiomSrc : String :=
+  cleanSrc ++ "\naxiom extra : U\n\ndef useExtra : U := idU extra\n"
+
+/-- A definition over the seeded prelude that calls `Nat.add`, which the prelude seeds as an axiom. -/
+def preludeAxiomSrc : String :=
+  "def addOne (n : Nat) : Nat := Nat.add n 1\n"
+
+/-- A true statement that `norm_num` accepts and has no proof term for. -/
+def oracleSrc : String :=
+  "theorem two_pow_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num\n"
+
+/-- The `.ixe` bytes `ix elab <src> --out` writes: `--no-prelude` when `!seedPrelude`,
+    `--decide-oracle` when `oracle`. -/
+def elabOutBytes (src : String) (seedPrelude : Bool) (oracle : Bool := false) : IO ByteArray := do
+  let ixonEnv ←
+    if oracle then do
+      let (_, env) ← IO.ofExcept (Ix.Cli.ElabCmd.buildOracleEnv src "<frontend-ixck>" seedPrelude)
+      pure env
+    else do
+      let (_, _, env?, _) ← IO.ofExcept
+        (Ix.Cli.ElabCmd.buildElabArtifacts src "<frontend-ixck>" .ixonEnv seedPrelude false false false)
+      match env? with
+      | some env => pure env
+      | none     => throw (IO.userError "ix elab built no environment")
+  IO.ofExcept (Ixon.serEnv ixonEnv)
+
+/-- `ixck check` on every declaration of `bytes`, strict. -/
+def checkBytes (bytes : ByteArray) : IO CheckReport := do
+  let cfg : CheckCfg := { workers := 2, silent := true, progressMs := 0, slowMs := 0 }
+  let prepared ← IO.ofExcept ((← prepareInput bytes).mapError DriverError.message)
+  IO.ofExcept ((← runPrepared prepared cfg .all).mapError DriverError.message)
+
+/-- IxCK's result for the declaration `label`, which must be a subject exactly once. -/
+def subject (r : CheckReport) (label : String) : IO _root_.Ix.Cli.CheckLeanTargets.TargetResult :=
+  match r.targets.filter (·.target.label == label) with
+  | #[t] => pure t
+  | hits => throw (IO.userError
+      s!"{label}: {hits.size} IxCK subjects, expected 1 (subjects: {r.targets.map (·.target.label)})")
+
+/-- `label` has `outcome`, with `reasonPart` in the reason. -/
+def expectOutcome (r : CheckReport) (label outcome : String) (reasonPart : String := "") : IO Unit := do
+  let t ← subject r label
+  ensure (t.outcome == outcome && (reasonPart.isEmpty || (t.reason.splitOn reasonPart).length > 1))
+    s!"{label}: expected {outcome} {reasonPart}, IxCK said {t.outcome}: {t.reason}"
+
+/-- `axiomLabel` is declined as a non-standard axiom and `dependent` is blocked on its record. -/
+def expectDeclinedAxiom (r : CheckReport) (axiomLabel dependent : String) : IO Unit := do
+  expectOutcome r axiomLabel "decline" "non-standard axiom"
+  let ax ← subject r axiomLabel
+  expectOutcome r dependent "blocked" (toString ax.target.address)
+
+/-- The elaborator's output for a prelude-free module passes every per-declaration check. The
+    artifact carries no role binding (`ix elab` attaches none), so the run is a partial check:
+    the whole-artifact admission does not run and the exit status says so. -/
+def acceptsCleanModule : IO Unit := do
+  let r ← checkBytes (← elabOutBytes cleanSrc false)
+  let labels := ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"]
+  for l in labels do expectOutcome r l "accept"
+  ensure (r.targets.size == labels.length && r.failures.isEmpty && !r.hasReject)
+    s!"clean module: unexpected subjects or failures {r.failures}"
+  ensure (!r.bound && r.artifactAdmission.isNone && runExit r true == exitPartial)
+    s!"clean module: expected the partial-check exit {exitPartial}, got {runExit r true}"
+
+/-- Must-reject: one user axiom added to the clean module. -/
+def declinesUserAxiom : IO Unit := do
+  let r ← checkBytes (← elabOutBytes userAxiomSrc false)
+  expectDeclinedAxiom r "extra" "useExtra"
+  for l in ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"] do expectOutcome r l "accept"
+  ensure (r.failures.size == 2 && !r.hasReject && runExit r true == exitUnsupported)
+    s!"user axiom: expected exit {exitUnsupported} with two failing subjects, got {runExit r true}: {r.failures}"
+
+/-- Must-reject: a definition that uses an axiom the prelude seeds (`Nat.add`). -/
+def declinesPreludeAxiom : IO Unit := do
+  let r ← checkBytes (← elabOutBytes preludeAxiomSrc true)
+  expectDeclinedAxiom r "Nat.add" "addOne"
+  ensure (runExit r true != 0 && runExit r true != exitPartial)
+    s!"prelude axiom: the run was not refused (exit {runExit r true})"
+
+/-- Must-reject: the decision oracle. With the oracle on and unused, its axiom is the only
+    declined subject of the clean module; a theorem closed with it is not accepted. By default
+    the same theorem does not elaborate at all, so no environment exists to check. -/
+def declinesDecisionOracle : IO Unit := do
+  let unused ← checkBytes (← elabOutBytes cleanSrc false (oracle := true))
+  expectOutcome unused "_Ix.decideCert" "decline" "non-standard axiom"
+  for l in ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"] do expectOutcome unused l "accept"
+  ensure (unused.failures.size == 1 && runExit unused true == exitUnsupported)
+    s!"oracle, unused: expected exit {exitUnsupported} with one failing subject, got {runExit unused true}: {unused.failures}"
+  let used ← checkBytes (← elabOutBytes oracleSrc true (oracle := true))
+  expectOutcome used "_Ix.decideCert" "decline" "non-standard axiom"
+  let thm ← subject used "two_pow_lt"
+  ensure (!success thm.outcome) s!"oracle, used: IxCK said {thm.outcome} for a theorem closed with _Ix.decideCert"
+  match Ix.Cli.ElabCmd.buildElabArtifacts oracleSrc "<frontend-ixck>" .ixonEnv true false false false with
+  | .ok _    => throw (IO.userError "default ix elab built an environment for an oracle-only goal")
+  | .error _ => pure ()
+
+end Tests.Ix.Frontend.Ixck
+
+/-- Frontend output through IxCK (`IxTests frontend-ixck`). -/
+def Tests.Ix.Frontend.ixckSuite : LSpec.Spec := do
+  it "ix elab output for a prelude-free module: every declaration accepted, partial check (no role binding)" do
+    let _ ← Tests.Ix.Frontend.Ixck.acceptsCleanModule
+  it "must-reject: a user axiom is declined and its dependent blocked" do
+    let _ ← Tests.Ix.Frontend.Ixck.declinesUserAxiom
+  it "must-reject: a seeded prelude axiom (Nat.add) is declined and its dependent blocked" do
+    let _ ← Tests.Ix.Frontend.Ixck.declinesPreludeAxiom
+  it "must-reject: the decision oracle axiom _Ix.decideCert is declined, used or not" do
+    let _ ← Tests.Ix.Frontend.Ixck.declinesDecisionOracle
 
 /-! ## LSpec v3 Test Suite & Compile-Time Verification -/
 
