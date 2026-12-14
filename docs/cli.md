@@ -31,7 +31,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` and `ixck --version` both print `4.34.1|
 | `ix verify [flags] <proof...>` | Verify single, aggregate, catalog, dynamic-link, or shrunk `IXSTARK6` v3 STARK proofs under fail-closed claim policy (see §4). |
 | `ix addr-of` / `ix name-of` / `ix pack` / `ix merge` | Store inspection, name/address lookup, bundle packing, and environment utilities. |
 | `ix check` | Execute IxVM on Lean or `.ixe` constants. No proof is produced or verified, and circuit-only assertions are skipped unless `IX_AIUR_CIRCUIT_VERDICT=1`. Needs the IxVM artifact, like `ix prove`. |
-| `ix serve` / `ix connect` | Peer-to-peer object/proof transfer over `iroh` (Linux builds with `net`). |
+| `ix serve` / `ix connect` | Peer-to-peer object/proof transfer over `iroh` (Linux builds with `net`). A demonstration: the server has no per-peer quota and no tests. |
 
 ## 3. Amortized Margin Proofs: `ix margin`
 
