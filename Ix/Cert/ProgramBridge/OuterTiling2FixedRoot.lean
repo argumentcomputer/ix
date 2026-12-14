@@ -54,11 +54,25 @@ theorem parMapGo_eq (par : Nat) (f : α → β) :
 theorem parMap_eq (par : Nat) (f : α → β) (l : List α) : parMap par f l = l.map f :=
   parMapGo_eq par f l.length l (Nat.le_refl _)
 
+/-- Pushing `g 0, …, g (n - 1)` in turn is `Array.ofFn g`. -/
+theorem foldl_push_ofFn : ∀ {n : Nat} (g : Fin n → α) (c : Nat),
+    Fin.foldl n (fun acc i => acc.push (g i)) (Array.emptyWithCapacity c) = Array.ofFn g
+  | 0, g, c => by
+    rw [Fin.foldl_zero, Array.ofFn_zero]
+    rfl
+  | n + 1, g, c => by
+    rw [Fin.foldl_succ_last, Array.ofFn_succ]
+    exact congrArg (fun acc => acc.push (g (Fin.last n))) (foldl_push_ofFn (fun i => g i.castSucc) c)
+
+/-- `ownCopy` is the identity. -/
+theorem ownCopy_eq (a : Array α) : ownCopy a = a :=
+  Array.map_id a
+
 /-- `parRange` is `Array.ofFn`. -/
 theorem parRange_eq (f : Nat → α) :
     ∀ (depth start len : Nat),
       parRange f depth start len = Array.ofFn (n := len) fun i => f (start + i.val)
-  | 0, _, _ => rfl
+  | 0, start, len => foldl_push_ofFn (fun i : Fin len => f (start + i.val)) len
   | depth + 1, start, len => by
     show parRange f depth start (len / 2) ++ parRange f depth (start + len / 2) (len - len / 2) = _
     rw [parRange_eq f depth, parRange_eq f depth]
@@ -255,17 +269,19 @@ variable {F : Type} [FieldOps F]
 /-- `nttGoPar` is `nttGo`. -/
 theorem nttGoPar_eq (tw : Array F) :
     ∀ (depth m s : Nat) (a : Array F), nttGoPar tw depth m s a = nttGo tw m s a
-  | 0, _, _, _ => rfl
+  | 0, m, s, a => by
+    show nttGo (ownCopy tw) m s a = nttGo tw m s a
+    rw [ownCopy_eq]
   | _ + 1, 0, _, _ => rfl
   | depth + 1, m + 1, s, a => by
     show
       (let e := nttGoPar tw depth m (2 * s) (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val) 0)
        let o := nttGoPar tw depth m (2 * s)
          (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val + 1) 0)
-       let t := Array.ofFn (n := 2 ^ m) fun j => tw.getD (j.val * s) 0 * o.getD j.val 0
+       let t := Array.ofFn (n := 2 ^ m) fun j => (ownCopy tw).getD (j.val * s) 0 * o.getD j.val 0
        Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 + t.getD j.val 0) ++
          Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 - t.getD j.val 0)) = _
-    rw [nttGoPar_eq tw depth m (2 * s), nttGoPar_eq tw depth m (2 * s)]
+    rw [nttGoPar_eq tw depth m (2 * s), nttGoPar_eq tw depth m (2 * s), ownCopy_eq]
     rfl
 
 /-- `cosetLdePar` is `cosetLde`. -/
@@ -274,7 +290,7 @@ theorem cosetLdePar_eq (depth k lb : Nat) (twInv twFwd shiftPows : Array F) (nIn
     cosetLdePar depth k lb twInv twFwd shiftPows nInv v =
       cosetLde k lb twInv twFwd shiftPows nInv v := by
   unfold cosetLdePar cosetLde
-  rw [nttGoPar_eq, nttGoPar_eq]
+  simp only [nttGoPar_eq, ownCopy_eq]
 
 /-- Entry `r` of a column, zero past its end: the reading of `FixedKeygen.fixedMatrix`. -/
 def entryAt (a : Array F) (r : Nat) : F := a.getD r 0
@@ -334,7 +350,7 @@ theorem blockAt_blockCols (par : Nat) (ext : Nat × Nat → Array Goldilocks)
       (Hashers.wordOrZero a r >>> 32).toUInt32 := fun a => Encoding.word32_rowBytes a r 1 (by decide)
   have k0 := key 0 (by decide)
   rw [Nat.add_zero] at k0
-  simp only [blockAt, k0, key 1 (by decide), key 2 (by decide), key 3 (by decide),
+  simp only [blockAt, blockOf, k0, key 1 (by decide), key 2 (by decide), key 3 (by decide),
     key 4 (by decide), key 5 (by decide), key 6 (by decide), key 7 (by decide), lo, hi,
     Hashers.wordsBlock, wordAt]
 
@@ -345,6 +361,39 @@ theorem blockAt_eq_rowBlock (par : Nat) (ext : Nat × Nat → Array Goldilocks)
       Hashers.rowBlock (groupRow ext g r) b := by
   rw [blockAt_blockCols]
   simp only [Hashers.rowBlock, wordOrZero_groupRow]
+
+/-- `absorbBlock` on a block that ends no chunk. -/
+theorem absorbBlock_mid (key : Digest) (flags : UInt32) {b : Nat} (hb : ¬ b % 16 = 15)
+    (s : RowState) (m : Block) : absorbBlock key flags b s m = absorbMid flags b s m := by
+  unfold absorbBlock absorbMid
+  rw [ite_eq_right hb]
+
+/-- `absorbRows` is `absorbBlock` on every row. -/
+theorem absorbRows_eq (rows : Nat) (key : Digest) (flags : UInt32) (h : Nat)
+    (c8 : Array ByteArray) (b : Nat) (st : Array RowState) :
+    absorbRows rows key flags h c8 b st =
+      parRange (fun j => absorbBlock key flags b (st.getD j default)
+        (blockAt c8 (reverseBitsLen j h))) rows 0 (2 ^ h) := by
+  show (if b % 16 = 15 then
+      parRange (fun j => absorbBlock key flags b (st.getD j default)
+        (blockAt c8 (reverseBitsLen j h))) rows 0 (2 ^ h)
+    else
+      parRange (fun j => absorbMid flags b (st.getD j default)
+        (blockAt c8 (reverseBitsLen j h))) rows 0 (2 ^ h)) = _
+  by_cases hb : b % 16 = 15
+  · rw [ite_eq_left hb]
+  · rw [ite_eq_right hb]
+    congr 1
+    funext j
+    exact (absorbBlock_mid key flags hb _ _).symm
+
+/-- `finishRows` is `finishBlock` on every row. -/
+theorem finishRows_eq (rows : Nat) (key : Digest) (flags : UInt32) (h len : Nat)
+    (c8 : Array ByteArray) (b : Nat) (st : Array RowState) :
+    finishRows rows key flags h len c8 b st =
+      parRange (fun j => finishBlock key flags len b (st.getD j default)
+        (blockAt c8 (reverseBitsLen j h))) rows 0 (2 ^ h) :=
+  rfl
 
 theorem groupLoop_spec (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
     (ext : Nat × Nat → Array Goldilocks) (g : List (Nat × Nat)) :
@@ -358,20 +407,18 @@ theorem groupLoop_spec (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
               (b + fuel))
             (Hashers.rowBlock (groupRow ext g (reverseBitsLen j h)) (b + fuel))
   | 0, b, st, hst, j, hj => by
-    show (parRange (fun j => finishBlock key flags (8 * g.length) b (st.getD j default)
-      (blockAt (blockCols p.cols (fun q => Hashers.rowBytes (ext q)) g b) (reverseBitsLen j h)))
-      p.rows 0 (2 ^ h)).getD j default = _
-    rw [parRange_getD _ _ _ _ _ hj, hst j hj, blockAt_eq_rowBlock]
+    show (finishRows p.rows key flags h (8 * g.length)
+      (blockCols p.cols (fun q => Hashers.rowBytes (ext q)) g b) b st).getD j default = _
+    rw [finishRows_eq, parRange_getD _ _ _ _ _ hj, hst j hj, blockAt_eq_rowBlock]
     rfl
   | fuel + 1, b, st, hst, j, hj => by
     have hst' : ∀ j' < 2 ^ h,
-        (parRange (fun j => absorbBlock key flags b (st.getD j default)
-          (blockAt (blockCols p.cols (fun q => Hashers.rowBytes (ext q)) g b)
-            (reverseBitsLen j h))) p.rows 0 (2 ^ h)).getD j' default =
+        (absorbRows p.rows key flags h
+          (blockCols p.cols (fun q => Hashers.rowBytes (ext q)) g b) b st).getD j' default =
           streamState key flags (Hashers.rowBlock (groupRow ext g (reverseBitsLen j' h)))
             (b + 1) := by
       intro j' hj'
-      rw [parRange_getD _ _ _ _ _ hj', hst j' hj', blockAt_eq_rowBlock]
+      rw [absorbRows_eq, parRange_getD _ _ _ _ _ hj', hst j' hj', blockAt_eq_rowBlock]
       rfl
     have hrec := groupLoop_spec p key flags h ext g fuel (b + 1) _ hst' j hj
     rw [show b + 1 + fuel = b + (fuel + 1) by omega] at hrec

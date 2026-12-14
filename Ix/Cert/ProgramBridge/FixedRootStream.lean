@@ -52,13 +52,23 @@ def parMapGo (par : Nat) (f : α → β) : (fuel : Nat) → List α → List β
 def parMap (par : Nat) (f : α → β) (l : List α) : List β :=
   parMapGo par f l.length l
 
-/-- The array of `f start, …, f (start + len - 1)`, computed in `2 ^ depth` ranges as tasks. -/
-def parRange (f : Nat → α) : (depth start len : Nat) → Array α
-  | 0, start, len => Array.ofFn (n := len) fun i => f (start + i.val)
+/-- The array of `f start, …, f (start + len - 1)`, computed in `2 ^ depth` ranges as tasks.
+
+A range is a `Fin.foldl`, and the function is specialized at each use, so that the compiled loop
+calls no closure: a closure call bumps the reference count of every object the closure holds,
+and those counts are shared by the tasks. -/
+@[specialize] def parRange (f : Nat → α) : (depth start len : Nat) → Array α
+  | 0, start, len =>
+    Fin.foldl len (fun acc i => acc.push (f (start + i.val))) (Array.emptyWithCapacity len)
   | depth + 1, start, len =>
     let t := Task.spawn fun _ => parRange f depth start (len / 2)
     let r := parRange f depth (start + len / 2) (len - len / 2)
     t.get ++ r
+
+/-- `a`, as an array of its own. `Array.ofFn` calls its function as a closure, and each call bumps
+the reference count of every array the closure holds; when tasks read one table that count is
+one word they all write. A task reads its tables through `ownCopy`, whose count is its own. -/
+@[noinline] def ownCopy (a : Array α) : Array α := a.map id
 
 end Par
 
@@ -78,25 +88,28 @@ section Ntt
 variable {F : Type} [FieldOps F]
 
 /-- `FixedKeygen.nttGo`, the transforms of the even and of the odd entries as two tasks down to
-`depth` levels. -/
+`depth` levels. Every task reads the table `tw` through a copy of its own (`ownCopy`). -/
 def nttGoPar (tw : Array F) : (depth m s : Nat) → Array F → Array F
-  | 0, m, s, a => nttGo tw m s a
+  | 0, m, s, a => nttGo (ownCopy tw) m s a
   | _ + 1, 0, s, a => nttGo tw 0 s a
   | depth + 1, m + 1, s, a =>
     let te := Task.spawn fun _ =>
       nttGoPar tw depth m (2 * s) (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val) 0)
     let o := nttGoPar tw depth m (2 * s) (Array.ofFn (n := 2 ^ m) fun i => a.getD (2 * i.val + 1) 0)
     let e := te.get
-    let t := Array.ofFn (n := 2 ^ m) fun j => tw.getD (j.val * s) 0 * o.getD j.val 0
+    let twc := ownCopy tw
+    let t := Array.ofFn (n := 2 ^ m) fun j => twc.getD (j.val * s) 0 * o.getD j.val 0
     Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 + t.getD j.val 0) ++
       Array.ofFn (n := 2 ^ m) (fun j => e.getD j.val 0 - t.getD j.val 0)
 
-/-- `FixedKeygen.cosetLde` with both transforms by `nttGoPar`. -/
+/-- `FixedKeygen.cosetLde` with both transforms by `nttGoPar`, the table `shiftPows` read through
+a copy of the caller's own. -/
 def cosetLdePar (depth k lb : Nat) (twInv twFwd shiftPows : Array F) (nInv : F) (v : Array F) :
     Array F :=
   let c := nttGoPar twInv depth k 1 v
+  let sp := ownCopy shiftPows
   nttGoPar twFwd depth (k + lb) 1 (Array.ofFn (n := 2 ^ (k + lb)) fun i =>
-    if i.val < 2 ^ k then nInv * c.getD i.val 0 * shiftPows.getD i.val 0 else 0)
+    if i.val < 2 ^ k then nInv * c.getD i.val 0 * sp.getD i.val 0 else 0)
 
 end Ntt
 
@@ -132,17 +145,8 @@ def finishBlock (key : Digest) (flags : UInt32) (len b : Nat) (s : RowState) (m 
 /-! ## One height group -/
 
 /-- The block of row `r` of eight packed columns (`Hashers.rowBytes`): the two halves of the
-word of each column, a missing column reading as zero. -/
-def blockAt (c8 : Array ByteArray) (r : Nat) : Block :=
-  let e := Hashers.rowBytes #[]
-  let p0 := c8.getD 0 e
-  let p1 := c8.getD 1 e
-  let p2 := c8.getD 2 e
-  let p3 := c8.getD 3 e
-  let p4 := c8.getD 4 e
-  let p5 := c8.getD 5 e
-  let p6 := c8.getD 6 e
-  let p7 := c8.getD 7 e
+word of each column. -/
+def blockOf (p0 p1 p2 p3 p4 p5 p6 p7 : ByteArray) (r : Nat) : Block :=
   ⟨LittleEndian.word32 p0 (8 * r), LittleEndian.word32 p0 (8 * r + 4),
     LittleEndian.word32 p1 (8 * r), LittleEndian.word32 p1 (8 * r + 4),
     LittleEndian.word32 p2 (8 * r), LittleEndian.word32 p2 (8 * r + 4),
@@ -152,10 +156,61 @@ def blockAt (c8 : Array ByteArray) (r : Nat) : Block :=
     LittleEndian.word32 p6 (8 * r), LittleEndian.word32 p6 (8 * r + 4),
     LittleEndian.word32 p7 (8 * r), LittleEndian.word32 p7 (8 * r + 4)⟩
 
+/-- The block of row `r` of the packed columns `c8`, a missing column reading as zero. -/
+def blockAt (c8 : Array ByteArray) (r : Nat) : Block :=
+  let e := Hashers.rowBytes #[]
+  blockOf (c8.getD 0 e) (c8.getD 1 e) (c8.getD 2 e) (c8.getD 3 e) (c8.getD 4 e) (c8.getD 5 e)
+    (c8.getD 6 e) (c8.getD 7 e) r
+
 /-- The packed columns `8 b` to `8 b + 7` of the group `g`, `par + 1` at a time. -/
 def blockCols (par : Nat) (pk : Nat × Nat → ByteArray) (g : List (Nat × Nat)) (b : Nat) :
     Array ByteArray :=
   (parMap par pk ((g.drop (8 * b)).take 8)).toArray
+
+/-- `absorbBlock` for a block that does not end a chunk: the key is not read. -/
+def absorbMid (flags : UInt32) (b : Nat) (s : RowState) (m : Block) : RowState :=
+  { stack := s.stack
+    cv := Blake3.compress s.cv m (b / 16).toUInt64 64
+      (flags ||| if b % 16 = 0 then Blake3.flagChunkStart else 0) }
+
+/-- The states of the `2 ^ h` rows after block `b` of the packed columns `c8`, which is not the
+last block: `absorbBlock` on every row, row `j` reading entry `reverseBitsLen j h`. The eight
+columns are bound outside the function of a row, and a block that ends no chunk goes through
+`absorbMid`, so that the loop of a range of rows writes no reference count shared between
+tasks. -/
+def absorbRows (rows : Nat) (key : Digest) (flags : UInt32) (h : Nat) (c8 : Array ByteArray)
+    (b : Nat) (st : Array RowState) : Array RowState :=
+  let e := Hashers.rowBytes #[]
+  let p0 := c8.getD 0 e
+  let p1 := c8.getD 1 e
+  let p2 := c8.getD 2 e
+  let p3 := c8.getD 3 e
+  let p4 := c8.getD 4 e
+  let p5 := c8.getD 5 e
+  let p6 := c8.getD 6 e
+  let p7 := c8.getD 7 e
+  if b % 16 = 15 then
+    parRange (fun j => absorbBlock key flags b (st.getD j default)
+      (blockOf p0 p1 p2 p3 p4 p5 p6 p7 (reverseBitsLen j h))) rows 0 (2 ^ h)
+  else
+    parRange (fun j => absorbMid flags b (st.getD j default)
+      (blockOf p0 p1 p2 p3 p4 p5 p6 p7 (reverseBitsLen j h))) rows 0 (2 ^ h)
+
+/-- The digests of the `2 ^ h` rows from their states before the last block `b`, of the packed
+columns `c8`, of a message of `len` bytes: `finishBlock` on every row. -/
+def finishRows (rows : Nat) (key : Digest) (flags : UInt32) (h len : Nat)
+    (c8 : Array ByteArray) (b : Nat) (st : Array RowState) : Array Digest :=
+  let e := Hashers.rowBytes #[]
+  let p0 := c8.getD 0 e
+  let p1 := c8.getD 1 e
+  let p2 := c8.getD 2 e
+  let p3 := c8.getD 3 e
+  let p4 := c8.getD 4 e
+  let p5 := c8.getD 5 e
+  let p6 := c8.getD 6 e
+  let p7 := c8.getD 7 e
+  parRange (fun j => finishBlock key flags len b (st.getD j default)
+    (blockOf p0 p1 p2 p3 p4 p5 p6 p7 (reverseBitsLen j h))) rows 0 (2 ^ h)
 
 /-- The digests of the `2 ^ h` rows of a group of columns `g`, from the states `st` of the rows
 before block `b`, with `fuel` blocks to absorb before the last. Row `j` reads entry
@@ -164,14 +219,10 @@ def groupLoop (p : StreamPar) (key : Digest) (flags : UInt32) (h : Nat)
     (pk : Nat × Nat → ByteArray) (g : List (Nat × Nat)) :
     (fuel b : Nat) → Array RowState → Array Digest
   | 0, b, st =>
-    let c8 := blockCols p.cols pk g b
-    parRange (fun j => finishBlock key flags (8 * g.length) b (st.getD j default)
-      (blockAt c8 (reverseBitsLen j h))) p.rows 0 (2 ^ h)
+    finishRows p.rows key flags h (8 * g.length) (blockCols p.cols pk g b) b st
   | fuel + 1, b, st =>
-    let c8 := blockCols p.cols pk g b
     groupLoop p key flags h pk g fuel (b + 1)
-      (parRange (fun j => absorbBlock key flags b (st.getD j default)
-        (blockAt c8 (reverseBitsLen j h))) p.rows 0 (2 ^ h))
+      (absorbRows p.rows key flags h (blockCols p.cols pk g b) b st)
 
 /-- **The digests of the rows of a height group**: entry `j` is the keyed BLAKE3 digest
 (`Blake3.hashBlocksWith key flags`) of the row made of entry `reverseBitsLen j h` of every
