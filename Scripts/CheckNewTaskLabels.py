@@ -7,8 +7,15 @@ import sys
 
 LABEL = re.compile(r"\btasks?\s+#\d+", re.IGNORECASE)
 
+# Paths whose task references may not be reworded yet. The source text of
+# IxCK/Kernel/PropWhen.lean, comments included, is part of the pinned IxVM-C
+# closure: its olean carries the text, and closure_blake3 in
+# tools/ixvm-c.pin.json binds it. Its labels are to be reworded at the next pin
+# cascade, together with the new pin.
+EXEMPT = frozenset({"IxCK/Kernel/PropWhen.lean"})
 
-def additions(diff):
+
+def additions(diff, exempt=EXEMPT):
     path = ""
     in_hunk = False
     number = 0
@@ -21,7 +28,7 @@ def additions(diff):
             number = int(line.split()[2].split(",")[0])
             in_hunk = True
         elif in_hunk and line.startswith("+"):
-            if LABEL.search(line[1:]):
+            if path not in exempt and LABEL.search(line[1:]):
                 yield path, number
             number += 1
         elif in_hunk and line.startswith(" "):
@@ -43,6 +50,22 @@ def self_test():
 """
     if list(additions(diff.splitlines())) != [("A.lean", n) for n in [4, 5, 25]]:
         raise SystemExit("Task reference scanner control failed")
+    exempt_diff = """diff --git a/Ex/Pinned.lean b/Ex/Pinned.lean
+--- a/Ex/Pinned.lean
++++ b/Ex/Pinned.lean
+@@ -0,0 +1,2 @@
++-- task #7
++-- tasks #8 and #9
+diff --git a/Ex/Other.lean b/Ex/Other.lean
+--- a/Ex/Other.lean
++++ b/Ex/Other.lean
+@@ -0,0 +1,2 @@
++-- plain line
++-- task #7
+"""
+    found = list(additions(exempt_diff.splitlines(), frozenset({"Ex/Pinned.lean"})))
+    if found != [("Ex/Other.lean", 2)]:
+        raise SystemExit("Task reference exemption control failed")
 
 
 def main(base):
