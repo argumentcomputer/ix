@@ -1,5 +1,6 @@
 import IxCC.Src.Table.Shape
 import IxCC.Src.Proof.Shared
+import IxCC.Src.Proof.NatMapPure
 
 /-! # Unfolding-table checks
 
@@ -149,6 +150,120 @@ def axiomWalk (p : Program) : Nat → List CId → List CId → Except (CId × S
 def checkAxiomWalk (p : Program) (fuel : Nat) (todo seen : List CId) : Bool :=
   (axiomWalk p fuel todo seen).isOk
 
+/-- One occurrence of each element of `xs` added to the counts `T`. -/
+def addCounts (T : NatMap Nat) : List CId → NatMap Nat
+  | [] => T
+  | x :: xs => addCounts (T.insert x (T.getD x 0 + 1)) xs
+
+theorem getD_insert_nat (T : NatMap Nat) (k v x : Nat) :
+    (T.insert k v).getD x 0 = if x = k then v else T.getD x 0 := by
+  unfold NatMap.getD
+  rw [NatMap.get?_insert_pure]
+  split <;> rfl
+
+theorem addCounts_getD : ∀ (T : NatMap Nat) (xs : List CId) (x : Nat),
+    (addCounts T xs).getD x 0 = T.getD x 0 + xs.count x
+  | _, [], _ => by rw [addCounts, List.count_nil]; rfl
+  | T, y :: ys, x => by
+    rw [addCounts, addCounts_getD, getD_insert_nat, List.count_cons]
+    by_cases h : x = y
+    · subst h
+      rw [ite_eq_left rfl, ite_eq_left (beq_iff_eq.2 rfl)]
+      omega
+    · rw [ite_eq_right h, ite_eq_right (fun hb => h (beq_iff_eq.1 hb).symm)]
+      rfl
+
+theorem contains_insert_set (S : NatSet) (k x : Nat) :
+    (S.insert k).contains x = (x == k || S.contains x) := by
+  unfold NatSet.insert NatMap.contains
+  rw [NatMap.get?_insert_pure]
+  cases hb : (x == k)
+  · have h : ¬x = k := fun e => by rw [beq_iff_eq.2 e] at hb; cases hb
+    rw [ite_eq_right h]
+    rfl
+  · rw [ite_eq_left (beq_iff_eq.1 hb)]
+    rfl
+
+/-- `axiomWalk` with its membership tests on lookup tables: `S` holds the
+constants visited and `T` counts each constant's occurrences in `todo`, so a
+test is a trie lookup rather than a scan of `seen` or `todo`. It visits,
+refuses and spends fuel as `axiomWalk` does (`axiomWalkS_eq`). -/
+def axiomWalkS (p : Program) : Nat → List CId → NatMap Nat → NatSet → Except (CId × String) Unit
+  | 0, c :: _, _, _ => .error (c, "beyond the walk's step budget")
+  | _, [], _, _ => .ok ()
+  | fuel + 1, c :: todo, T, S =>
+    let T := T.insert c (T.getD c 0 - 1)
+    if S.contains c then
+      axiomWalkS p fuel todo T S
+    else
+      match p.decl? c with
+      | none => .error (c, "not a constant of the program")
+      | some d =>
+        if !declAxiomOk p c d then .error (c, declAxiomRefusal p c)
+        else
+          match declRefs d with
+          | none => .error (c, declRefsRefusal d)
+          | some refs =>
+            let newRefs := refs.filter (fun r => !S.contains r && T.getD r 0 == 0)
+            axiomWalkS p fuel (newRefs ++ todo) (addCounts T newRefs) (S.insert c)
+
+theorem axiomWalkS_eq (p : Program) :
+    ∀ (fuel : Nat) (todo seen : List CId) (T : NatMap Nat) (S : NatSet),
+      (∀ x, S.contains x = seen.contains x) → (∀ x, T.getD x 0 = todo.count x) →
+      axiomWalkS p fuel todo T S = axiomWalk p fuel todo seen
+  | 0, [], _, _, _, _, _ => rfl
+  | 0, _ :: _, _, _, _, _, _ => rfl
+  | _ + 1, [], _, _, _, _, _ => rfl
+  | fuel + 1, c :: todo, seen, T, S, hS, hT => by
+    have hT' : ∀ x, (T.insert c (T.getD c 0 - 1)).getD x 0 = todo.count x := by
+      intro x
+      rw [getD_insert_nat]
+      by_cases hx : x = c
+      · subst hx
+        rw [ite_eq_left rfl, hT, List.count_cons, ite_eq_left (beq_iff_eq.2 rfl)]
+        omega
+      · rw [ite_eq_right hx, hT, List.count_cons, ite_eq_right (fun hb => hx (beq_iff_eq.1 hb).symm)]
+        rfl
+    have hf : ∀ refs : List CId,
+        refs.filter (fun r => !S.contains r && (T.insert c (T.getD c 0 - 1)).getD r 0 == 0) =
+          refs.filter (fun r => !seen.contains r && !todo.contains r) := by
+      intro refs
+      apply List.filter_congr
+      intro r _
+      rw [hS r, hT' r]
+      congr 1
+      cases hc : todo.contains r
+      · have hm : r ∉ todo := fun hm => by rw [List.contains_iff_mem.2 hm] at hc; cases hc
+        rw [List.count_eq_zero_of_not_mem hm]
+        rfl
+      · have hp := List.count_pos_iff.2 (List.contains_iff_mem.1 hc)
+        cases hz : (List.count r todo == 0)
+        · rfl
+        · have := beq_iff_eq.1 hz
+          omega
+    simp only [axiomWalk, axiomWalkS, hS c]
+    split
+    · exact axiomWalkS_eq p fuel todo seen _ S hS hT'
+    · split
+      · rfl
+      · split
+        · rfl
+        · split
+          · rfl
+          · rw [hf]
+            apply axiomWalkS_eq p fuel
+            · intro x
+              rw [contains_insert_set, hS x, List.contains_cons]
+            · intro x
+              rw [addCounts_getD, hT' x, List.count_append]
+              omega
+
+/-- The message of a refused axiom-closure walk. -/
+def axiomClosureMessage (p : Program) (e : CId × String) : String :=
+  s!"theorem depends on a non-standard axiom or an unwalkable constant: \
+    constant {e.1} (address {String.ofList (Nat.toDigits 16 (Pinned.addrNat (p.addr e.1)))}) \
+    is {e.2}"
+
 /-- Verify that the transitive constant closure of `thm` in `p` contains no
 `Decl.axio` outside the standard Lean axioms (`propext`, `Quot.sound`,
 `Classical.choice`) and no constant read only by its statement
@@ -160,10 +275,16 @@ A theorem ingress read by its statement (`Program.byStatement`) is refused, at
 `thm` itself and at every transitively reached constant: its proof is not in
 `p`, so `p`'s closure of it says nothing about the axioms its proof uses. -/
 def checkAxiomClosure (p : Program) (thm : CId) : Except String Unit :=
-  (axiomWalk p (p.size * 2 + 16) [thm] []).mapError fun e =>
-    s!"theorem depends on a non-standard axiom or an unwalkable constant: \
-      constant {e.1} (address {String.ofList (Nat.toDigits 16 (Pinned.addrNat (p.addr e.1)))}) \
-      is {e.2}"
+  (axiomWalkS p (p.size * 2 + 16) [thm] (addCounts .leaf [thm]) .leaf).mapError
+    (axiomClosureMessage p)
+
+/-- `checkAxiomClosure` is the list-based walk `axiomWalk` from `thm`. -/
+theorem checkAxiomClosure_eq_walk (p : Program) (thm : CId) :
+    checkAxiomClosure p thm =
+      (axiomWalk p (p.size * 2 + 16) [thm] []).mapError (axiomClosureMessage p) := by
+  unfold checkAxiomClosure
+  rw [axiomWalkS_eq p _ [thm] [] _ _ (fun _ => rfl)
+    (fun x => by rw [addCounts_getD]; exact Nat.zero_add _)]
 
 /-- A constant in `p` is within bounds, was not read only by its statement
 (`Program.byStatement`), and, if an axiom, is a standard Lean axiom. -/
@@ -565,7 +686,7 @@ a term over `maxBodyNodes` and exhausted fuel. -/
 theorem checkAxiomClosure_sound {p : Program} {thm : CId}
     (h : checkAxiomClosure p thm = .ok ()) :
     thm < p.size ∧ ∀ c, AxiomReach p thm c → c < p.size → AxiomDeclOk p c := by
-  unfold checkAxiomClosure at h
+  rw [checkAxiomClosure_eq_walk] at h
   cases hwalk : axiomWalk p (p.size * 2 + 16) [thm] [] with
   | error e =>
     rw [hwalk] at h
@@ -641,8 +762,9 @@ theorem axiomWalk_withTable (p : Program) (t0 : Table) :
 /-- The axiom-closure check does not read the unfolding table. -/
 theorem checkAxiomClosure_withTable (p : Program) (t0 : Table) (thm : CId) :
     checkAxiomClosure { p with table := t0 } thm = checkAxiomClosure p thm := by
-  unfold checkAxiomClosure
-  rw [axiomWalk_withTable]
+  have h1 := checkAxiomClosure_eq_walk { p with table := t0 } thm
+  have h2 := checkAxiomClosure_eq_walk p thm
+  rw [h1, h2, axiomWalk_withTable]
   rfl
 
 /-! ## `eqn` -/
