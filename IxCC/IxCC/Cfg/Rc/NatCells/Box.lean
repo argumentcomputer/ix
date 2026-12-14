@@ -256,15 +256,16 @@ def boxFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd 
   if n == base then (fd, false) else ({ fd with body, vars := n }, true)
 
 /-- One round: the layout of `P` as `ArrayInline.lowerNative` computes it, its word-defined
-registers, and every function with its coercions; and whether anything changed. -/
+registers, and every function with its coercions; and whether anything changed. The function
+table is mapped in place, so each function id keeps exactly its own entry whatever the shape of
+the table's trie. -/
 def round (P : Fir.Program) : Fir.Program × Bool :=
   let F := Own.Plain.plainLowerFir P
   let L := ArrayNative.verifiedArrLayoutCells F
   let W := wordDefs F L
   let L' := cellsLayout W L
-  let fs := P.funs.toList.map fun (f, fd) => (f, boxFun F L' W f fd)
-  ({ P with funs := fs.foldl (fun m (f, (fd, _)) => m.insert f fd) P.funs },
-    fs.any fun (_, (_, changed)) => changed)
+  let fs := Own.Plain.AlphaRename.mapWithKeyAux (boxFun F L' W) 0 1 P.funs
+  ({ P with funs := fs.map (·.1) }, fs.toList.any fun (_, (_, changed)) => changed)
 
 /-- **The pass**: rounds until one changes nothing (each round only adds coercions; a round can
 change the layout, and so the word-defined registers, of the next), binders renumbered after

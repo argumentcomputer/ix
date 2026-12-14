@@ -15,6 +15,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Placement
 import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
 import IxCC.Rt.Rc.Gen.Proof.ReserveBump
 import IxCC.Rt.Rc.Gen.Proof.ReserveFree
+import IxCC.Cfg.Rc.Proof.NatCells.PackedStores
+import IxCC.Cfg.Rc.Proof.NatCells.BoxGate
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -583,3 +585,18 @@ end IxCCTests.Fences.NatCellsLibrary
  Classical.choice,
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.copySlice_packed_unified_kept
+
+/-- info: 'IxCC.Cfg.Rc.WordDefs.packedStoreRefusedCode_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.WordDefs.packedStoreRefusedCode_sound
+
+/-- info: 'IxCC.Cfg.Rc.WordDefs.checkPackedStores_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.WordDefs.checkPackedStores_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.boxingRefusedInstr_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.boxingRefusedInstr_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.boxingRefusedTerm_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.boxingRefusedTerm_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.wordBoxingRefusal_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.wordBoxingRefusal_sound
