@@ -359,7 +359,7 @@ def t2ExporterChecks (pkg : Ixa.Package Fp) (W bound : Nat) (entry : String) (ch
     ((chips ++ wide).all fun i =>
       (pkg.chips[i]!).checkEnables bound || TilingExport2.checkIChipFast (pkg.chips[i]!)) &&
     decide pkg.callables.toList.Nodup && pkg.checkRanges && pkg.checkEntryPlain entry &&
-    (match pkg.chips.find? (·.name == entry) with
+    (match pkg.chips.findRev? (·.name == entry) with
       | some x =>
         let request : List Fp := (Bridge.CALL : Fp) :: (pkg.idOf entry : Fp) ::
           List.replicate (x.inputs.length + x.output.length) 0
