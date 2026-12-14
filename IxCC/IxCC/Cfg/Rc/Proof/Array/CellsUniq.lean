@@ -14,7 +14,9 @@ the source's count (`ensureUniq_shared`, the model's `evalEnsureUnique` of the c
 Static cells sit in `.reserved` slots of the arena (`StaticHome`). Such a slot is allocated (below
 the bump pointer, apart from every free cell), so an allocation, which writes only the allocator's
 bytes and the fresh cell, leaves every static cell alone (`StaticNatCells.of_alloc`); a count store
-into a live slot does too (`StaticNatCells.of_storeCount`). -/
+into a live slot does too (`StaticNatCells.of_storeCount`). The allocation and the release keep
+every reserved slot (`ReservedKept`), so the static cells stay in their slots after the wrapper
+(`StaticHome.mono`). -/
 
 set_option autoImplicit false
 
@@ -182,7 +184,7 @@ word of a live counted leaf cell `l` of `n` with more than one reference. The ru
 `u` of a fresh leaf cell of `n` with one reference, placed at the fresh location `H.size`; the
 heap is the model's `evalEnsureUnique` of `l` (the fresh cell allocated, `l` down by one), the
 external counts trade the reference to `l` for the one to the fresh cell, and every static cell
-is kept. Or the allocation refuses and the run stops with `.heap`. -/
+is kept, still in its reserved slot. Or the allocation refuses and the run stops with `.heap`. -/
 theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : Nat}
@@ -205,7 +207,7 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
         (placeAddr addresses H.size u) mem' (fun k => ext k + Own.Rc.refsIn k [.loc H.size]) ctx
         base bump' limit slots' lists' ∧
       (∃ cls cap limbs, BigNat.NatLeafCell mem' u 1 cls cap limbs n) ∧
-      StaticNatCells mem' S) ∨
+      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
       (Lir.State.mk mem ctx ({ fn, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 w } :: rest))
       (clock + c) (.resource .heap) := by
@@ -272,8 +274,8 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
     have hbal1 := Own.Rc.balance_alloc hbal0
     have hlo := hcb.shell.cls_lo
     unfold minArrayClass at hlo
-    obtain ⟨slots1, hready1⟩ := h.install_fresh_cell hHok hstep (by omega) hcb.shell.cls_hi hal
-      (.nat _ rfl _ _ hleaf1 rfl) hfr (fun child hmem => by simp [Own.natBody] at hmem)
+    obtain ⟨slots1, hk1, hready1⟩ := h.install_fresh_cell_kept hHok hstep (by omega) hcb.shell.cls_hi
+      hal (.nat _ rfl _ _ hleaf1 rfl) hfr (fun child hmem => by simp [Own.natBody] at hmem)
       (fun k => hbal1 k)
     have hext : (fun k => (ext k + Own.Rc.refsIn k [.loc l]) +
           Own.Rc.refsIn k [(H.alloc .rc (Own.natBody n)).1]) =
@@ -281,8 +283,8 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
       funext k; rw [Own.Proof.alloc_fst]; omega
     have haddrL : valueWord (placeAddr addresses H.size b) (.loc l) = some slot.address := by
       simp [valueWord, placeAddr, Nat.ne_of_lt hlLt, ha]
-    obtain ⟨H₃, mem2, slots2, lists2, cdec, hdrop, hready2, _, _, hdecRet⟩ :=
-      decArr_release_unified_tags hdecFn (hready1.congr_external hext) haddrL
+    obtain ⟨H₃, mem2, slots2, lists2, cdec, hk2, hdrop, hready2, _, _, hdecRet⟩ :=
+      decArr_release_unified_tags_kept hdecFn (hready1.congr_external hext) haddrL
     have hc2 : (H.alloc .rc (Own.natBody n)).2.cell? l = some (.live (rc + 2) .dyn (Own.natBody n)) := by
       rw [(Own.Proof.Ext.alloc .rc H _).2 l hlLt]; exact hc
     have hH3 : H₃ = Own.Rc.setCell (H.alloc .rc (Own.natBody n)).2 l
@@ -307,7 +309,7 @@ theorem ensureUniq_shared {P : Lir.Program} {t : ArrStaticFns}
     have hS1 := StaticNatCells.of_alloc h.idle h.toArrayAllocator hS home hstep hfr
     have hS2 := StaticNatCells.of_storeCount h.idle hS1 home hsm hsk (UInt64.ofNat (rc + 2 - 2))
     refine Or.inl ⟨b, _, bump1, slots2, lists2, (copyCharges (.packed .w64) limbs.length + 4) + cdec + 3, ?_, ?_, hready2,
-      ⟨_, _, _, hleaf2⟩, hS2⟩
+      ⟨_, _, _, hleaf2⟩, hS2, home.mono (hk1.trans hk2)⟩
     · have hinc : Own.Plain.incList H (Own.natBody n).fields = some H := by
         simp [Own.natBody, Own.Plain.incList, Own.Rc.inc, Own.Rc.changeCount]
       simp only [Own.Plain.evalEnsureUnique, Src.NatMap.get?_insert_self, hc]
@@ -536,8 +538,8 @@ theorem StaticNatCell.arrRead {mem : Memory} {a : Word} {xs : List Word} {n : Na
 word `w` of a static cell of `n` in a reserved slot. Its count word is the immortal count, so the
 wrapper clones it: the run returns the word `u` of a fresh leaf cell of `n` with one reference,
 placed at the fresh location `H.size` and owned by the caller (the external counts gain its
-reference); the release of the static cell does nothing, and every static cell is kept. Or the
-allocation refuses and the run stops with `.heap`.
+reference); the release of the static cell does nothing, and every static cell is kept, still in
+its reserved slot. Or the allocation refuses and the run stops with `.heap`.
 
 The model's `evalEnsureUnique` returns a literal as it is; the fresh cell is the model's placement
 of `n` (`H.alloc .rc (natBody n)`), which a caller of the wrapper relates to its result. -/
@@ -555,7 +557,7 @@ theorem ensureUniq_static {P : Lir.Program} {t : ArrStaticFns}
       UnifiedAllocatorReady (H.alloc .rc (Own.natBody n)).2 (placeAddr addresses H.size u) mem'
         (fun k => ext k + Own.Rc.refsIn k [.loc H.size]) ctx base bump' limit slots' lists' ∧
       (∃ cls cap limbs, BigNat.NatLeafCell mem' u 1 cls cap limbs n) ∧
-      StaticNatCells mem' S) ∨
+      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
       (Lir.State.mk mem ctx ({ fn, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 w } :: rest))
       (clock + c) (.resource .heap) := by
@@ -609,15 +611,16 @@ theorem ensureUniq_static {P : Lir.Program} {t : ArrStaticFns}
     have hbal1 := Own.Rc.balance_alloc hbal0
     have hlo := hcb.shell.cls_lo
     unfold minArrayClass at hlo
-    obtain ⟨slots1, hready1⟩ := h.install_fresh_cell hHok hstep (by omega) hcb.shell.cls_hi hal
-      (.nat _ rfl _ _ hleaf1 rfl) hfr (fun child hmem => by simp [Own.natBody] at hmem)
+    obtain ⟨slots1, hk1, hready1⟩ := h.install_fresh_cell_kept hHok hstep (by omega) hcb.shell.cls_hi
+      hal (.nat _ rfl _ _ hleaf1 rfl) hfr (fun child hmem => by simp [Own.natBody] at hmem)
       (fun k => hbal1 k)
     have hS1 := StaticNatCells.of_alloc h.idle h.toArrayAllocator hS home hstep hfr
     obtain ⟨limbs1, hc1⟩ := hS1 w n hSw
     have hdecRet := decArr_returns_static (P := P) hdecFn mem1 ctx hc1.arrRead.ptr
       (hc1.count.load (by decide)) immortal_slt_zero
     refine Or.inl ⟨b, mem1, bump1, slots1, lists1,
-      (copyCharges (.packed .w64) limbs.length + 4) + 0 + 3, ?_, hready1, ⟨_, _, _, hleaf1⟩, hS1⟩
+      (copyCharges (.packed .w64) limbs.length + 4) + 0 + 3, ?_, hready1, ⟨_, _, _, hleaf1⟩, hS1,
+      home.mono hk1⟩
     let e3 := e2.insert 3 b
     refine returns1_of_star (lbl := 3) (env' := e3.insert 4 b) hfn rfl rfl
       (by arg_eval) (fun rest => ?_)
@@ -647,7 +650,7 @@ theorem ensureUniq_static {P : Lir.Program} {t : ArrStaticFns}
 cell) returns a word `u` of `n` that is an immediate or a counted leaf cell of one reference,
 owned by the caller as the value `r`: the heap is the model's `evalEnsureUnique` of `v`, except on
 a static cell, which the wrapper copies into a fresh cell (`r = .loc H.size`, the model's placement
-of `n`). Every static cell is kept. Or the run stops with `.heap`. -/
+of `n`). Every static cell is kept, still in its reserved slot. Or the run stops with `.heap`. -/
 theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : Nat}
@@ -670,7 +673,7 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       NatRep mem' n u ∧
       ((n < 2 ^ 63 ∧ u = UInt64.ofNat (2 * n + 1)) ∨
         ∃ cls cap limbs, BigNat.NatLeafCell mem' u 1 cls cap limbs n) ∧
-      StaticNatCells mem' S) ∨
+      StaticNatCells mem' S ∧ StaticHome slots' S) ∨
     ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep P)
       (Lir.State.mk mem ctx ({ fn, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 w } :: rest))
       (clock + c) (.resource .heap) := by
@@ -682,7 +685,7 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       subst hvl
       refine Or.inl ⟨_, mem, H, addresses, .lit (.nat n), bump, slots, lists, 0,
         ensureUniq_keep hfn (.inl ⟨hlt, rfl⟩) (fun hge => absurd hge (by omega)), h, hw, ?_,
-        .inl ⟨hlt, rfl⟩, .inl ⟨hlt, rfl⟩, hS⟩
+        .inl ⟨hlt, rfl⟩, .inl ⟨hlt, rfl⟩, hS, home⟩
       left
       simp [Own.Plain.evalEnsureUnique, hget0]
     · have hge := hleaf.ge
@@ -691,30 +694,30 @@ theorem ensureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       · subst h1
         refine Or.inl ⟨_, mem, H, addresses, .loc l, bump, slots, lists, 0,
           ensureUniq_keep hfn (.inr ⟨hge, _, (NatLeafCell.view hleaf)⟩) (fun _ => ⟨_, _, _, hleaf⟩), h, hw, ?_,
-          .inr ⟨hge, _, (NatLeafCell.view hleaf)⟩, .inr ⟨_, _, _, hleaf⟩, hS⟩
+          .inr ⟨hge, _, (NatLeafCell.view hleaf)⟩, .inr ⟨_, _, _, hleaf⟩, hS, home⟩
         left
         simp [Own.Plain.evalEnsureUnique, hget0, hcell]
       · have hgt : 1 < refs := by have := hleaf.cell.shell.refs_pos; omega
         rcases ensureUniq_shared hok hfn h hHok hS home hcell hgt ha with
           ⟨u, mem', bump', slots', lists', c, heval, hret, hready, ⟨cls, cap', limbs', hleaf'⟩,
-            hS'⟩ | hfail
+            hS', hH'⟩ | hfail
         · have hge' := hleaf'.ge
           unfold Own.natCellMin at hge'
           exact Or.inl ⟨u, mem', _, _, .loc H.size, bump', slots', lists', c, hret, hready,
             placeAddr_new addresses H.size u, .inl heval, .inr ⟨hge', _, (NatLeafCell.view hleaf')⟩,
-            .inr ⟨_, _, _, hleaf'⟩, hS'⟩
+            .inr ⟨_, _, _, hleaf'⟩, hS', hH'⟩
         · exact Or.inr hfail
   · simp only [Own.RVal.natIn, Option.some.injEq] at hn
     subst hn
     have hext : (fun k => ext k + Own.Rc.refsIn k [.lit (.nat m)]) = ext := funext fun k => by
       simp [Own.Rc.refsIn]
     rcases ensureUniq_static hok hfn (h.congr_external hext) hHok hS home hSw with
-      ⟨u, mem', bump', slots', lists', c, hret, hready, ⟨cls, cap', limbs', hleaf'⟩, hS'⟩ | hfail
+      ⟨u, mem', bump', slots', lists', c, hret, hready, ⟨cls, cap', limbs', hleaf'⟩, hS', hH'⟩ | hfail
     · have hge' := hleaf'.ge
       unfold Own.natCellMin at hge'
       exact Or.inl ⟨u, mem', _, _, .loc H.size, bump', slots', lists', c, hret, hready,
         placeAddr_new addresses H.size u, .inr ⟨hge, rfl, rfl, rfl⟩, .inr ⟨hge', _, (NatLeafCell.view hleaf')⟩,
-        .inr ⟨_, _, _, hleaf'⟩, hS'⟩
+        .inr ⟨_, _, _, hleaf'⟩, hS', hH'⟩
     · exact Or.inr hfail
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

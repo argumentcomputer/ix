@@ -554,3 +554,22 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compare_big_left' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compare_big_left
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.install_fresh_cell_kept' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.install_fresh_cell_kept
+
+/-- info: 'IxCC.Rt.Rc.Array.decArr_release_unified_tags_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.decArr_release_unified_tags_kept
+
+/-- info: 'IxCC.Rt.Rc.Array.recycle_unique_leaf_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.recycle_unique_leaf_kept
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.extract_packed_unified_kept' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.extract_packed_unified_kept
+
+/-- info: 'IxCC.Rt.Rc.Array.ReservedKept.set' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ReservedKept.set

@@ -897,8 +897,9 @@ theorem incs_reaches_fail {P : Program} {t : Fns}
 /-! ## Section 4: Unified slot updates (`AllocStep`, in-place reuse, and growth) -/
 
 /-- General bridge installing a newly allocated cell (constructor OR boxed array) into
-`UnifiedAllocatorReady` after an `AllocStep` (free-list pop or bump advance). -/
-theorem UnifiedAllocatorReady.install_fresh_cell
+`UnifiedAllocatorReady` after an `AllocStep` (free-list pop or bump advance), keeping every
+reserved slot. -/
+theorem UnifiedAllocatorReady.install_fresh_cell_kept
     {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
@@ -913,7 +914,7 @@ theorem UnifiedAllocatorReady.install_fresh_cell
     (hfieldsLive : ∀ child, .loc child ∈ body.fields →
       ∃ cr cb, heap.cell? child = some (.live cr .dyn cb))
     (hbal' : Balance (heap.alloc .rc body).2 external' []) :
-    ∃ slots',
+    ∃ slots', ReservedKept slots slots' ∧
       UnifiedAllocatorReady (heap.alloc .rc body).2 (placeAddr addresses heap.size b)
         mem' external' context base bump' limit slots' lists' := by
   have hb := h.idle.bounds
@@ -975,7 +976,7 @@ theorem UnifiedAllocatorReady.install_fresh_cell
     have hnodup := h.idle.free_distinct slots[idx].cls
     rw [hhead] at hnodup
     have hnotTail : slots[idx].address ∉ lists' slots[idx].cls := (List.nodup_cons.mp hnodup).1
-    refine ⟨slots', {
+    refine ⟨slots', ReservedKept.set hidx (fun hk => by rw [hfk] at hk; cases hk) _, {
       idle := {
         balance := by simpa [unifiedCursorTokens] using hbal'
         fields_live := hfields_live'
@@ -1094,7 +1095,7 @@ theorem UnifiedAllocatorReady.install_fresh_cell
     let newSlot : Slot := { address := b, cls := cls', kind := .live heap.size }
     let slots' := slots ++ [newSlot]
     have hnz : b ≠ 0 := hcell'.nonzero
-    refine ⟨slots', {
+    refine ⟨slots', ReservedKept.append slots [newSlot], {
       idle := {
         balance := by simpa [unifiedCursorTokens] using hbal'
         fields_live := hfields_live'
@@ -1192,6 +1193,60 @@ theorem UnifiedAllocatorReady.install_fresh_cell
       arena_access := halloc'.arena_access
     }⟩
 
+/-- General bridge installing a newly allocated cell (constructor OR boxed array) into
+`UnifiedAllocatorReady` after an `AllocStep` (free-list pop or bump advance). -/
+theorem UnifiedAllocatorReady.install_fresh_cell
+    {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
+    {external external' : Nat → Nat} {context base bump bump' limit : Word}
+    {slots : List Slot} {lists lists' : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk heap)
+    {body : Body} {b : Word} {cls' : Nat}
+    (hstep : AllocStep bump lists cls' b bump' lists')
+    (hcls1 : 1 ≤ cls') (hclsMax : cls' ≤ maxClass)
+    (halloc' : ArrayAllocator mem' context base bump' limit lists')
+    (hcell' : UnifiedLiveCell (nc := nc) (placeAddr addresses heap.size b) mem' b 1 cls' body)
+    (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y))
+    (hfieldsLive : ∀ child, .loc child ∈ body.fields →
+      ∃ cr cb, heap.cell? child = some (.live cr .dyn cb))
+    (hbal' : Balance (heap.alloc .rc body).2 external' []) :
+    ∃ slots',
+      UnifiedAllocatorReady (heap.alloc .rc body).2 (placeAddr addresses heap.size b)
+        mem' external' context base bump' limit slots' lists' := by
+  obtain ⟨slots', -, hready⟩ := h.install_fresh_cell_kept hHok hstep hcls1 hclsMax halloc' hcell'
+    hfr hfieldsLive hbal'
+  exact ⟨slots', hready⟩
+
+/-- Specialized version of `install_fresh_cell_kept` for a non-empty array cell of any supported
+element kind (`ElemKind.boxed`, `.packed .w8`, or `.packed .w32`), keeping every reserved slot. -/
+theorem UnifiedAllocatorReady.install_fresh_arr_kept
+    {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
+    {external external' : Nat → Nat} {context base bump bump' limit : Word}
+    {slots : List Slot} {lists lists' : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk heap)
+    {vs : List RVal} {ws : List Word} {b : Word} {cls' cap' : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
+    (hne : 0 < vs.length)
+    (hstep : AllocStep bump lists cls' b bump' lists')
+    (halloc' : ArrayAllocator mem' context base bump' limit lists')
+    (hac : ArrCell mem' b 1 cls' cap' k ws)
+    (hrel : ListRel (arrElemRel addresses k) vs ws)
+    (hvb : ∀ v ∈ vs, Own.Plain.Bounded heap.size v)
+    (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y))
+    (hfieldsLive : ∀ child, .loc child ∈ vs →
+      ∃ cr cb, heap.cell? child = some (.live cr .dyn cb))
+    (hbal' : Balance (heap.alloc .rc (Own.Plain.arrBody vs)).2 external' []) :
+    ∃ slots', ReservedKept slots slots' ∧
+      UnifiedAllocatorReady (heap.alloc .rc (Own.Plain.arrBody vs)).2
+        (placeAddr addresses heap.size b) mem' external' context base bump' limit slots' lists' := by
+  have hlo := hac.shell.cls_lo
+  unfold minArrayClass at hlo
+  have hcell' : UnifiedLiveCell (nc := nc) (placeAddr addresses heap.size b) mem' b 1 cls' (Own.Plain.arrBody vs) :=
+    .arr rfl hne k hk cap' ws hac (listRel_arrElemRel_placeAddr hrel hvb)
+  exact h.install_fresh_cell_kept hHok hstep (by omega) hac.shell.cls_hi halloc' hcell' hfr
+    hfieldsLive hbal'
+
 /-- Specialized version of `install_fresh_cell` for a non-empty array cell of any supported
 element kind (`ElemKind.boxed`, `.packed .w8`, or `.packed .w32`). -/
 theorem UnifiedAllocatorReady.install_fresh_arr
@@ -1215,17 +1270,14 @@ theorem UnifiedAllocatorReady.install_fresh_arr
     ∃ slots',
       UnifiedAllocatorReady (heap.alloc .rc (Own.Plain.arrBody vs)).2
         (placeAddr addresses heap.size b) mem' external' context base bump' limit slots' lists' := by
-  have hlo := hac.shell.cls_lo
-  unfold minArrayClass at hlo
-  have hcell' : UnifiedLiveCell (nc := nc) (placeAddr addresses heap.size b) mem' b 1 cls' (Own.Plain.arrBody vs) :=
-    .arr rfl hne k hk cap' ws hac (listRel_arrElemRel_placeAddr hrel hvb)
-  exact h.install_fresh_cell hHok hstep (by omega) hac.shell.cls_hi halloc' hcell' hfr
-    hfieldsLive hbal'
+  obtain ⟨slots', -, hready⟩ := h.install_fresh_arr_kept hHok hk hne hstep halloc' hac hrel hvb
+    hfr hfieldsLive hbal'
+  exact ⟨slots', hready⟩
 
-/-- Variant of `install_fresh_arr` for shared copying `set`/`push`/`pop` (including kind
+/-- Variant of `install_fresh_arr_kept` for shared copying `set`/`push`/`pop` (including kind
 promotion), where an existing shared array `la` (`refs > 1`) also decrements its count word
-(`refs ↦ refs - 1`) in the same operation. -/
-theorem UnifiedAllocatorReady.install_fresh_arr_dec
+(`refs ↦ refs - 1`) in the same operation; every reserved slot is kept. -/
+theorem UnifiedAllocatorReady.install_fresh_arr_dec_kept
     {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
@@ -1251,7 +1303,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
       ∃ cr cb, heap.cell? child = some (.live cr .dyn cb))
     (hbal' : Balance (setCell (heap.alloc .rc (Own.Plain.arrBody vs)).2 la
         (.live (refsA - 1) .dyn bodyA)) external' []) :
-    ∃ slots',
+    ∃ slots', ReservedKept slots slots' ∧
       UnifiedAllocatorReady
         (setCell (heap.alloc .rc (Own.Plain.arrBody vs)).2 la (.live (refsA - 1) .dyn bodyA))
         (placeAddr addresses heap.size b) mem' external' context base bump' limit slots' lists' := by
@@ -1537,10 +1589,47 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
     by_cases hcl' : la = child
     · subst hcl'; exact ⟨refsA - 1, bodyA, by simp [heap0, Own.Rc.setCell_cell heap la _ hlaLt la]⟩
     · exact ⟨cr, cb, by simp [heap0, Own.Rc.setCell_cell heap la _ hlaLt child, hcl', hch]⟩
-  obtain ⟨slots', hready'⟩ := h0.install_fresh_arr hH0ok hk hne hstep halloc' hac hrel
+  obtain ⟨slots', hkept, hready'⟩ := h0.install_fresh_arr_kept hH0ok hk hne hstep halloc' hac hrel
     (by rwa [hH0sz]) hmf0' hfl0 (by rw [hheapEq]; exact hbal')
   rw [hheapEq, hH0sz] at hready'
-  exact ⟨slots', hready'⟩
+  exact ⟨slots', hkept, hready'⟩
+
+/-- Variant of `install_fresh_arr` for shared copying `set`/`push`/`pop` (including kind
+promotion), where an existing shared array `la` (`refs > 1`) also decrements its count word
+(`refs ↦ refs - 1`) in the same operation. -/
+theorem UnifiedAllocatorReady.install_fresh_arr_dec
+    {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
+    {external external' : Nat → Nat} {context base bump bump' limit : Word}
+    {slots : List Slot} {lists lists' : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk heap)
+    {la refsA clsA capA : Nat} {kA : ElemKind} (hkA : SupportedKind kA)
+    {bodyA : Body} {a : Word} {xsA : List Word}
+    (hca : heap.cell? la = some (.live refsA .dyn bodyA)) (hsh : 1 < refsA)
+    (haa : addresses la = some a)
+    (haca' : ArrCell mem' a (refsA - 1) clsA capA kA xsA)
+    (hbodyA_arr : bodyA.ctor = Fir.arrInfo bodyA.fields.length ∧ 0 < bodyA.fields.length ∧
+      ListRel (arrElemRel addresses kA) bodyA.fields xsA)
+    {vs : List RVal} {ws : List Word} {b : Word} {cls' cap' : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
+    (hne : 0 < vs.length)
+    (hstep : AllocStep bump lists cls' b bump' lists')
+    (halloc' : ArrayAllocator mem' context base bump' limit lists')
+    (hac : ArrCell mem' b 1 cls' cap' k ws)
+    (hrel : ListRel (arrElemRel addresses k) vs ws)
+    (hvb : ∀ v ∈ vs, Own.Plain.Bounded heap.size v)
+    (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y ∨ CountWord a y))
+    (hfieldsLive : ∀ child, .loc child ∈ vs →
+      ∃ cr cb, heap.cell? child = some (.live cr .dyn cb))
+    (hbal' : Balance (setCell (heap.alloc .rc (Own.Plain.arrBody vs)).2 la
+        (.live (refsA - 1) .dyn bodyA)) external' []) :
+    ∃ slots',
+      UnifiedAllocatorReady
+        (setCell (heap.alloc .rc (Own.Plain.arrBody vs)).2 la (.live (refsA - 1) .dyn bodyA))
+        (placeAddr addresses heap.size b) mem' external' context base bump' limit slots' lists' := by
+  obtain ⟨slots', -, hready⟩ := h.install_fresh_arr_dec_kept hHok hkA hca hsh haa haca' hbodyA_arr
+    hk hne hstep halloc' hac hrel hvb hfr hfieldsLive hbal'
+  exact ⟨slots', hready⟩
 
 /-- In-place replacement of a unique array cell `l` (`reuseCell H l (arrBody vs')`) at the exact
 same physical slot `slot.address` (for unique `set`, unique `push` with room, and unique `pop`). -/
@@ -1752,8 +1841,9 @@ theorem UnifiedAllocatorReady.replace_unique_arr
   }, hprot⟩
 
 /-- Unique growing `push` (`push_grow_step`): installs the new larger cell `b` at `heap.size`
-via `AllocStep` AND recycles the old unique array slot `slotA` onto `pushFree lists' slotA.cls slotA.address`. -/
-theorem UnifiedAllocatorReady.grow_unique_arr
+via `AllocStep` AND recycles the old unique array slot `slotA` onto `pushFree lists' slotA.cls slotA.address`,
+keeping every reserved slot. -/
+theorem UnifiedAllocatorReady.grow_unique_arr_kept
     {heap heap₁ : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
@@ -1776,7 +1866,7 @@ theorem UnifiedAllocatorReady.grow_unique_arr
     (hfieldsLive : ∀ child, .loc child ∈ vs' →
       ∃ cr cb, heap₁.cell? child = some (.live cr .dyn cb))
     (hbal' : Balance heap₁ external' []) :
-    ∃ slots',
+    ∃ slots', ReservedKept slots slots' ∧
       UnifiedAllocatorReady heap₁ (placeAddr addresses heap.size b)
         mem' external' context base bump' limit slots' (pushFree lists' slotA.cls slotA.address) := by
   have hlo' := hac'.shell.cls_lo; unfold minArrayClass at hlo'
@@ -1922,7 +2012,8 @@ theorem UnifiedAllocatorReady.grow_unique_arr
     have hnodupB := h.idle.free_distinct slotB.cls
     rw [hhead] at hnodupB
     have hnotTailB : slotB.address ∉ lists' slotB.cls := (List.nodup_cons.mp hnodupB).1
-    refine ⟨slots', {
+    refine ⟨slots', fun s hs hk => hmemOther' s hs (fun e => by rw [e, hskA] at hk; cases hk)
+      (fun e => by rw [e, hfkB] at hk; cases hk), {
       idle := {
         balance := by simpa [unifiedCursorTokens] using hbal'
         fields_live := hfields_live'
@@ -2089,7 +2180,7 @@ theorem UnifiedAllocatorReady.grow_unique_arr
       have hv := h.idle.slot_valid slotA hsmA
       have h8 := h.idle.slot_bytes_pos hsmA
       intro e; rw [e] at hv; omega
-    refine ⟨slots', {
+    refine ⟨slots', fun s hs hk => hmemOther' s hs (fun e => by rw [e, hskA] at hk; cases hk), {
       idle := {
         balance := by simpa [unifiedCursorTokens] using hbal'
         fields_live := hfields_live'
@@ -2235,5 +2326,37 @@ theorem UnifiedAllocatorReady.grow_unique_arr
       bump_writable := halloc'.bump_writable
       arena_access := halloc'.arena_access
     }⟩
+
+/-- Unique growing `push` (`push_grow_step`): installs the new larger cell `b` at `heap.size`
+via `AllocStep` AND recycles the old unique array slot `slotA` onto `pushFree lists' slotA.cls slotA.address`. -/
+theorem UnifiedAllocatorReady.grow_unique_arr
+    {heap heap₁ : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
+    {external external' : Nat → Nat} {context base bump bump' limit : Word}
+    {slots : List Slot} {lists lists' : Nat → List Word}
+    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk heap)
+    {l : Nat} {body : Body} (hc : heap.cell? l = some (.live 1 .dyn body))
+    {slotA : Slot} (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l)
+    (haA : addresses l = some slotA.address)
+    {vs' : List RVal} {ws' : List Word} {b : Word} {cls' cap' : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
+    (hne : 0 < vs'.length)
+    (hreuse : reuseCell heap l (Own.Plain.arrBody vs') = some (.loc heap.size, heap₁))
+    (hstep : AllocStep bump lists cls' b bump' lists')
+    (halloc' : ArrayAllocator mem' context base bump' limit (pushFree lists' slotA.cls slotA.address))
+    (hac' : ArrCell mem' b 1 cls' cap' k ws')
+    (hrel' : ListRel (arrElemRel addresses k) vs' ws')
+    (hvb' : ∀ v ∈ vs', Own.Plain.Bounded heap.size v)
+    (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y ∨
+      CellBytes slotA.address slotA.cls y ∨ AllocBytes context lists' y))
+    (hfieldsLive : ∀ child, .loc child ∈ vs' →
+      ∃ cr cb, heap₁.cell? child = some (.live cr .dyn cb))
+    (hbal' : Balance heap₁ external' []) :
+    ∃ slots',
+      UnifiedAllocatorReady heap₁ (placeAddr addresses heap.size b)
+        mem' external' context base bump' limit slots' (pushFree lists' slotA.cls slotA.address) := by
+  obtain ⟨slots', -, hready⟩ := h.grow_unique_arr_kept hHok hc hsmA hskA haA hk hne hreuse hstep
+    halloc' hac' hrel' hvb' hfr hfieldsLive hbal'
+  exact ⟨slots', hready⟩
 
 end IxCC.Rt.Rc.Array

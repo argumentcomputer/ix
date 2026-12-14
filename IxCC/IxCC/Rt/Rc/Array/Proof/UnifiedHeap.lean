@@ -643,6 +643,37 @@ def UnifiedCursorChain (addresses : AddressMap) (heap : Heap nc) (mem : Memory) 
       frame.original frame.cls frame.kind ∧
     UnifiedCursorChain addresses heap mem tail
 
+/-! ## Reserved slots across allocator steps -/
+
+/-- Every `.reserved` slot of `slots` is still a slot of `slots'`. Allocation and release only
+rewrite free, live and pending slots or append new ones, so a reserved slot outlives them. -/
+def ReservedKept (slots slots' : List Slot) : Prop :=
+  ∀ s ∈ slots, s.kind = .reserved → s ∈ slots'
+
+theorem ReservedKept.refl (slots : List Slot) : ReservedKept slots slots :=
+  fun _ hs _ => hs
+
+theorem ReservedKept.trans {s₁ s₂ s₃ : List Slot} (h₁ : ReservedKept s₁ s₂)
+    (h₂ : ReservedKept s₂ s₃) : ReservedKept s₁ s₃ :=
+  fun s hs hk => h₂ s (h₁ s hs hk) hk
+
+theorem ReservedKept.append (slots extra : List Slot) : ReservedKept slots (slots ++ extra) :=
+  fun _ hs _ => List.mem_append_left _ hs
+
+/-- Overwriting a slot that is not reserved keeps every reserved slot. -/
+theorem ReservedKept.set {slots : List Slot} {idx : Nat} {s : Slot}
+    (hidx : slots[idx]? = some s) (hs : s.kind = .reserved → False) (s' : Slot) :
+    ReservedKept slots (slots.set idx s') := by
+  intro x hx hk
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
+  have hji : j ≠ idx := fun e => by
+    subst e
+    have := (List.getElem?_eq_getElem hj).symm.trans hidx
+    exact hs (Option.some.inj this ▸ hk)
+  have hlt : j < (slots.set idx s').length := by simpa using hj
+  have : (slots.set idx s')[j]'hlt = slots[j] := List.getElem_set_ne (Ne.symm hji) _
+  rw [← this]; exact List.getElem_mem _
+
 /-! ## Unified release invariant and allocator-ready state -/
 
 /-- Cutpoint invariant of `Gen.decArr` over a counted heap containing both

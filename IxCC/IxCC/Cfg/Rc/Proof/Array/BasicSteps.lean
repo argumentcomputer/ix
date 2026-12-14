@@ -8208,7 +8208,7 @@ theorem arr_ensureUnique_result
       Lir.step_call (mem := memory) (ctx := context) (rest := callers)
         hfnObj hblk hppos hstmt hevalArgs henter
     rcases hout with ⟨resW, mem', bump', addrs', slots', lists', charges,
-        hret1, hready', hresW, holdAddr, hak, hresKindOk, _, _⟩ | hfailEU
+        hret1, hready', -, hresW, holdAddr, hak, hresKindOk, _, _⟩ | hfailEU
     · have hretStar := hret1 { fn := target.fn, label := lbl, pos := ppos + 1, env := ρl₁, dsts := [dstReg] }
         callers dstReg rfl
       have hbalOwned : Balance H' (holdRoots external (owned' ++ slotVals)) [] := by

@@ -1004,13 +1004,14 @@ theorem arr_wrapSetUniq_spec {P : Lir.Program} {t : ArrStaticFns}
 /-- Outcome of executing `wrapEnsureUniq (t.forKind k) k` on an array value `a` of kind `k`. -/
 def ArrEnsureUniqOutcome (P : Lir.Program) (fn : FunId) (entryEnv : Env) (k : ElemKind)
     (H H' : Heap nc) (a res : RVal) (addresses : AddressMap) (mem : Memory)
-    (external : Nat → Nat) (context base _bump limit : Word) : Prop :=
+    (external : Nat → Nat) (context base _bump limit : Word) (slots : List Slot) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap)
       (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
     Returns1 P fn entryEnv mem context charges resW mem' ∧
     UnifiedAllocatorReady H' addresses' mem'
       (fun l' => external l' - refsIn l' [a] + refsIn l' [res])
       context base bump' limit slots' lists' ∧
+    ReservedKept slots slots' ∧
     valueWord addresses' res = some resW ∧
     (∀ l', l' < H.size → addresses' l' = addresses l') ∧
     ArrKindsPreserved H H' addresses addresses' mem mem' ∧
@@ -1048,7 +1049,8 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     ∃ wObj entryEnv,
       P.funcs[fn]? = some wObj ∧
       Lir.bindParams {} wObj.params [wA] = some entryEnv ∧
-      ArrEnsureUniqOutcome P fn entryEnv k H H' a res addresses mem external context base bump limit := by
+      ArrEnsureUniqOutcome P fn entryEnv k H H' a res addresses mem external context base bump limit
+        slots := by
   have hget0 : (Src.NatMap.insert .leaf 0 a).get? 0 = some a := Src.NatMap.get?_insert_self ..
   let e0 : Env := ({} : Env).insert 0 wA
   have hbind : Lir.bindParams {} (ArrayUniq.wrapEnsureUniqFunc t k).params [wA] = some e0 := by
@@ -1070,7 +1072,7 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     simp only [Own.Plain.evalEnsureUnique, hget0, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
     obtain ⟨rfl, rfl⟩ := heval
     refine Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_,
-      h.congr_external hsameExt.symm, valueWord_emptyArr addresses,
+      h.congr_external hsameExt.symm, ReservedKept.refl slots, valueWord_emptyArr addresses,
       fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem,
       (fun _ hEq => by cases hEq), rfl, rfl⟩
     refine returns1_of_star (lbl := 3) (env' := e0.insert 4 1) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -1117,7 +1119,7 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                 simp only [Own.Plain.evalEnsureUnique, hget0, hcA, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
                 obtain ⟨rfl, rfl⟩ := heval
                 refine Or.inl ⟨slotA.address, mem, bump, addresses, slots, lists, 0, ?_,
-                  h.congr_external hsameExt.symm, by simp [valueWord, haA],
+                  h.congr_external hsameExt.symm, ReservedKept.refl slots, by simp [valueWord, haA],
                   fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem,
                   fun l' hEq => by cases hEq; exact hliveK, rfl, rfl⟩
                 let e1 := e0.insert 1 0
@@ -1189,6 +1191,7 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                 have hExtract :
                     (∃ (H₁ : Heap nc) (b : Word) (mem1 : Memory) (bump1 : Word)
                         (slots1 : List Slot) (lists1 : Nat → List Word) (cex : Nat),
+                      ReservedKept slots slots1 ∧
                       Own.Plain.incList H bodyA.fields = some H₁ ∧
                       Returns1 P (t.forKind k).extract (extractEnv slotA.address 0 xs.length) mem context cex b mem1 ∧
                       UnifiedAllocatorReady (H₁.alloc .rc bodyA).2 (placeAddr addresses H.size b) mem1
@@ -1207,23 +1210,23 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                   cases k with
                   | boxed =>
                     have hrelB : ListRel (fun v u => valueWord addresses v = some u) bodyA.fields xs := hrelA
-                    rcases h.extract_boxed_unified hok hHok hcA hsmA hskA haA hacA hrelB
+                    rcases h.extract_boxed_unified_kept hok hHok hcA hsmA hskA haA hacA hrelB
                         (by omega) hlen64 hneEx with
-                      ⟨H₁, b, mem1, bump1, slots1, lists1, cex, hinc1, hexRet, hready1, hak1,
+                      ⟨H₁, b, mem1, bump1, slots1, lists1, cex, hkept1, hinc1, hexRet, hready1, hak1,
                         hnew1, hsz1, _, hrd1, hwr1⟩ | hfailEx
                     · rw [hexAll] at hinc1 hready1 hak1
                       rw [hbodyEq] at hready1 hak1
-                      exact Or.inl ⟨H₁, b, mem1, bump1, slots1, lists1, cex, hinc1, hexRet,
+                      exact Or.inl ⟨H₁, b, mem1, bump1, slots1, lists1, cex, hkept1, hinc1, hexRet,
                         hready1, hak1, hnew1, hsz1, hrd1, hwr1⟩
                     · exact Or.inr hfailEx
                   | packed pw =>
-                    rcases h.extract_packed_unified hok hHok hcA hsmA hskA hacA hrelA
+                    rcases h.extract_packed_unified_kept hok hHok hcA hsmA hskA hacA hrelA
                         (by omega) hlen64 hneEx with
-                      ⟨b, mem1, bump1, slots1, lists1, cex, hinc1, hexRet, hready1, hak1,
+                      ⟨b, mem1, bump1, slots1, lists1, cex, hkept1, hinc1, hexRet, hready1, hak1,
                         hnew1, _, hrd1, hwr1⟩ | hfailEx
                     · rw [hexAll] at hinc1 hready1 hak1
                       rw [hbodyEq] at hready1 hak1
-                      exact Or.inl ⟨H, b, mem1, bump1, slots1, lists1, cex, hinc1, hexRet,
+                      exact Or.inl ⟨H, b, mem1, bump1, slots1, lists1, cex, hkept1, hinc1, hexRet,
                         hready1, hak1, hnew1, rfl, hrd1, hwr1⟩
                     · exact Or.inr hfailEx
                 have hexFn : P.funcs[(t.forKind k).extract]? = some (Ops.extract (t.forKind k).ops k) := by
@@ -1231,7 +1234,7 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                   | boxed => exact hok.extract
                   | packed pw => exact hok.packedExtract pw
                 rcases hExtract with
-                  ⟨H₁, b, mem1, bump1, slots1, lists1, cex, hinc1, hexRet, hready1, hak1,
+                  ⟨H₁, b, mem1, bump1, slots1, lists1, cex, hkept1, hinc1, hexRet, hready1, hak1,
                     hnew1, hsz1, hrd1, hwr1⟩ | hfailEx
                 · -- Extract succeeded: now run `decArr a` (`dropAll H₂ [.loc l]`) and return `b`!
                   rw [hinc1] at hevalClone
@@ -1251,15 +1254,16 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                         (fun l' => (external l' - refsIn l' [.loc l] + refsIn l' [.loc H.size]) +
                           refsIn l' [.loc l]) := by
                       funext l'; have := hcons l'; omega
-                    obtain ⟨H₃', mem2, slots2, lists2, cdec, hdrop', hready2, hprot2, htag2, hdecRet⟩ :=
-                      decArr_release_unified_tags hdecFn (hready1.congr_external hextSplit) haddrL'
+                    obtain ⟨H₃', mem2, slots2, lists2, cdec, hkept2, hdrop', hready2, hprot2, htag2,
+                      hdecRet⟩ :=
+                      decArr_release_unified_tags_kept hdecFn (hready1.congr_external hextSplit) haddrL'
                     have hHeq : H₃' = H₃ := Option.some.inj (hdrop'.symm.trans hdrop)
                     subst hHeq
                     have hak2 := uniq_decArr_compose_arrKinds hak1 hdrop' htag2
                     have hnew2 : LiveArrKind (placeAddr addresses H.size b) mem2 H.size k :=
                       uniq_decArr_preserve_newKind hready2 (by simp [refsIn]) hnew1 htag2
                     refine Or.inl ⟨b, mem2, bump1, placeAddr addresses H.size b, slots2, lists2,
-                      cex + cdec + 3, ?_, hready2, placeAddr_new addresses H.size b,
+                      cex + cdec + 3, ?_, hready2, hkept1.trans hkept2, placeAddr_new addresses H.size b,
                       fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                       hak2, fun l' hEq => by cases hEq; exact hnew2,
                       hprot2.readable.trans hrd1, hprot2.writable.trans hwr1⟩
