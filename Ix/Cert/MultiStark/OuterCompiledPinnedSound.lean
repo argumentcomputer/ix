@@ -28,9 +28,13 @@ theorem whose top-level Pi type is literally
 
 Because key pinning (`Blake3.Pure.hash vkBytes = pinned...VkHash`) and strict preprocessed-circuit
 activation (`rejectInactivePreprocessed := true`) are enforced **inside** the compiled binary,
-a relying party only needs to trust the pinned VK digest (audited against `tools/formal-aiur.keys`)
-and validate the public claim commitment (`outerClaimOk*`), closing the unpinned-VK trust gap of
-the unpinned `verifyEp1BalancedCompiled` binary. -/
+the key in an accepted frame is the pinned one, closing the unpinned-VK trust gap of the unpinned
+`verifyEp1BalancedCompiled` binary. Conclusion 4 is conditional on `outerKeyCheck` of that key, a
+closed Boolean fact about the pinned bytes that no binary evaluates: `lake exe ep1-pinned-keys`
+(`Scripts/CheckEp1PinnedKeys.lean`) derives the key bytes, checks that they hash to the pins and
+that their `shrinker_vk_digest` is the `tools/formal-aiur.keys` line, and evaluates
+`outerKeyCheck false profile vkBytes fixed` on the outer fixed traces. A relying party trusts that
+run (or repeats it) and still validates the public claim commitment (`outerClaimOk*`) itself. -/
 
 set_option autoImplicit false
 
@@ -56,12 +60,12 @@ def digestToBlake3Hash (d : Digest) : Blake3.Blake3Hash :=
   ⟨d.toBytes, digest_toBytes_size d⟩
 
 /-- Pinned `Blake3.Pure.hash` of `vkBytes` for 1-hop `compiled-trace-v1` `"balanced"`
-(`c033feca35ce357c5bddd8e30e2c7ee604664b46e178d93c489cb2984beae071`). -/
+(`9f47247711ece9747328628b018be0e54725fd0ce7aa5b4e9e8e6dfe6e588e2a`). -/
 def pinnedBalancedVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedBalancedVkDigest
 
 /-- Pinned `Blake3.Pure.hash` of `vkBytes` for 1-hop `compiled-trace-v1` `"compact"`
-(`f04d5de183bf034531db8f81e12c899ded09c7889889f19d5597d6b08a003e5a`). -/
+(`e7b0eade7a4b8936deab09c7a237fc719e4973c5c0704553b525e370af3b8484`). -/
 def pinnedCompactVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedCompactVkDigest
 

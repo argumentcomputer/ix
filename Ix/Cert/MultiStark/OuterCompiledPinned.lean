@@ -21,16 +21,18 @@ Every entry point (`verifyEp1BalancedPinned`, `verifyEp1CompactPinned`):
 `tools/formal-aiur.keys` commits `shrinker_vk_digest` (`outerShrinkerVkDigest k 0` in
 `Ix.Cert.ProgramBridge.ShrinkerVk`), which hashes envelope/policy framing together with
 `k.vkDigest` and `k.preprocessedCommit` under `BLAKE3::derive_key("ix/stark-shrinker/aiur-wide/v3/vk")`.
-The pinned digests below are the exact plain 32-byte BLAKE3 digests (`CertiFri.P3.Blake3.hash` =
-`Blake3.Pure.hash`) of the canonical serialized verifying keys `encodeKey k` (`stark_key::try_to_bytes`)
-derived from `Ix.Cert.ProgramBridge.recursionSpec` via `outerKeyOfCertOf`, whose
-`outerShrinkerVkDigest k 0` matches `tools/formal-aiur.keys` bit-for-bit:
-- `stark balanced 1 compiled-trace-v1`:
-  - `tools/formal-aiur.keys` `shrinker_vk_digest`: `b1318cf98ca5022b15a5769e5caa234e76174ea092163003b4cb91a38d0d3edf`
-  - `blake3(vkBytes)` (`pinnedBalancedVkDigest`): `c033feca35ce357c5bddd8e30e2c7ee604664b46e178d93c489cb2984beae071`
-- `stark compact 1 compiled-trace-v1`:
-  - `tools/formal-aiur.keys` `shrinker_vk_digest`: `99ba611e4ec14b609e26b3e05d6d28cf1a9662311bad4886ff4de43f2406984e`
-  - `blake3(vkBytes)` (`pinnedCompactVkDigest`): `f04d5de183bf034531db8f81e12c899ded09c7889889f19d5597d6b08a003e5a`
+The pinned digests below are the plain 32-byte BLAKE3 digests (`CertiFri.P3.Blake3.hash` =
+`Blake3.Pure.hash`) of the serialized verifying keys `vkBytes = encodeKey k`, where `k` is the outer
+key `outerKeyOfCertOf` derives from `Ix.Cert.ProgramBridge.recursionSpec` at entry `0`, and
+`outerShrinkerVkDigest k 0` (also recomputed from `decodeKey vkBytes`) is the keys-file line.
+`lake exe ep1-pinned-keys` (`Scripts/CheckEp1PinnedKeys.lean`) re-derives both and fails when either
+differs, so a rotation of the 1-hop keys fails there until these pins are updated:
+- `stark balanced 1 compiled-trace-v1` (558,843 key bytes):
+  - `tools/formal-aiur.keys` `shrinker_vk_digest`: `fdac62e509981452a003ee62f1244484bceaf1ff7dd3a74c75b7c1aac25b1c1c`
+  - `blake3(vkBytes)` (`pinnedBalancedVkDigest`): `9f47247711ece9747328628b018be0e54725fd0ce7aa5b4e9e8e6dfe6e588e2a`
+- `stark compact 1 compiled-trace-v1` (558,843 key bytes):
+  - `tools/formal-aiur.keys` `shrinker_vk_digest`: `62da05ac2f96fe9d98332222f2557c591cfc2a5e0d51bcfcbba1a9f4c235559a`
+  - `blake3(vkBytes)` (`pinnedCompactVkDigest`): `e7b0eade7a4b8936deab09c7a237fc719e4973c5c0704553b525e370af3b8484`
 
 This module deliberately stays Mathlib-free (importing only `Ix.Cert.MultiStark.OuterCompiled`) so
 `ix compile` closure freezing and IxCC grounded ELF compilation remain fast and zero-trust.
@@ -52,23 +54,25 @@ def blake3KeyDigest32 (vkBytes : ByteArray) : Digest :=
 
 /-! ## Section 2: Pinned 1-Hop `compiled-trace-v1` Outer VK Digests & `compactKeyParams` -/
 
-/-- Pinned 32-byte plain BLAKE3 digest of `vkBytes = encodeKey k` (`559,982` bytes) for the
+/-- Pinned 32-byte plain BLAKE3 digest of `vkBytes = encodeKey k` (`558,843` bytes) for the
 shipped 1-hop `compiled-trace-v1` transparent `"balanced"` (`COMPACT_400KB_BALANCED`) outer VK.
-Hex: `c033feca35ce357c5bddd8e30e2c7ee604664b46e178d93c489cb2984beae071`.
+Hex: `9f47247711ece9747328628b018be0e54725fd0ce7aa5b4e9e8e6dfe6e588e2a`.
 Corresponding `tools/formal-aiur.keys` `shrinker_vk_digest`:
-`b1318cf98ca5022b15a5769e5caa234e76174ea092163003b4cb91a38d0d3edf`. -/
+`fdac62e509981452a003ee62f1244484bceaf1ff7dd3a74c75b7c1aac25b1c1c`
+(checked by `lake exe ep1-pinned-keys`). -/
 def pinnedBalancedVkDigest : Digest :=
-  ⟨0xcafe33c0, 0x7c35ce35, 0xe3d8dd5b, 0xe67e2c0e,
-   0x464b6604, 0x3cd978e1, 0x98b29c48, 0x71e0ea4b⟩
+  ⟨0x7724479f, 0x74e9ec11, 0x8b622873, 0xe5e08b01,
+   0x0cfd2547, 0x4e5baae7, 0xfe6d8e9e, 0x2a8e586e⟩
 
-/-- Pinned 32-byte plain BLAKE3 digest of `vkBytes = encodeKey k` (`559,982` bytes) for the
+/-- Pinned 32-byte plain BLAKE3 digest of `vkBytes = encodeKey k` (`558,843` bytes) for the
 shipped 1-hop `compiled-trace-v1` transparent `"compact"` (`ULTRA_COMPACT_400KB_ZK`) outer VK.
-Hex: `f04d5de183bf034531db8f81e12c899ded09c7889889f19d5597d6b08a003e5a`.
+Hex: `e7b0eade7a4b8936deab09c7a237fc719e4973c5c0704553b525e370af3b8484`.
 Corresponding `tools/formal-aiur.keys` `shrinker_vk_digest`:
-`99ba611e4ec14b609e26b3e05d6d28cf1a9662311bad4886ff4de43f2406984e`. -/
+`62da05ac2f96fe9d98332222f2557c591cfc2a5e0d51bcfcbba1a9f4c235559a`
+(checked by `lake exe ep1-pinned-keys`). -/
 def pinnedCompactVkDigest : Digest :=
-  ⟨0xe15d4df0, 0x4503bf83, 0x818fdb31, 0x9d892ce1,
-   0x88c709ed, 0x9df18998, 0xb0d69755, 0x5a3e008a⟩
+  ⟨0xdeeab0e7, 0x36894b7a, 0xc709abde, 0x71fc37a2,
+   0xc573499e, 0x534570c0, 0x70e325b5, 0x84843baf⟩
 
 /-- Exact key parameters admitted by `OuterCompact.outerAccepts false "compact"`
 (`OuterFriParams::ULTRA_COMPACT_400KB_ZK`: `lb=4, q=55, qpow=30, mla=3, lfp=8, stage1Pinning=false`). -/
