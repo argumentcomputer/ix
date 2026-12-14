@@ -342,6 +342,25 @@ def untagW (w : Src.Width) (t : VReg) (fail : M Nat) : M Lir.Arg :=
     openAt join [r]
     pure (.v r)
 
+/-- The low 64 bits of the tagged natural in `t`: an immediate untagged, a cell's least
+significant limb. A natural's cell is canonical with at least one limb (`natCell?`), so no size
+test is needed. -/
+def untagLow (t : VReg) : M Lir.Arg := do
+  let r ← freshReg
+  let u ← freshReg
+  let l ← freshReg
+  let imm ← newLabel
+  let cell ← newLabel
+  let join ← newLabel
+  close (.br .tz (.v t) (.imm 1) (loc cell) (loc imm))
+  put imm { body := [.assign u (.bin .shr .w64 (.v t) (.imm 1))]
+            term := .jump ⟨.loc join, [.v u]⟩ }
+  put cell { body := [.assign l (.load .w64 .zero
+               { base := some (.v t), disp := Rc.Array.arrayPayloadOffset })]
+             term := .jump ⟨.loc join, [.v l]⟩, cold := true }
+  openAt join [r]
+  pure (.v r)
+
 /-- Coerce an operand into a raw untagged 64-bit word (`[0, 2^64)`): `LowerRaw.toRaw`, except
 that a tagged register not known to be an immediate goes through `untagW .w64`. -/
 def toRaw (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
@@ -349,6 +368,27 @@ def toRaw (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
     if (R.varWidth f y).isNone && !R.immVar f y then do pure (some (← untagW .w64 y failHere))
     else LowerRaw.toRaw f R.toRawTables (.var y)
   | a => LowerRaw.toRaw f R.toRawTables a
+
+/-- Coerce an operand into its value modulo `2^64` as a raw word, the operand of `UInt*.ofNat`
+(whose meaning is the operand modulo `2^w`, `wordRawW` masking the rest): `toRaw`, except that a
+tagged register not known to be an immediate goes through `untagLow` and a literal is reduced. -/
+def toRawLow (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
+  | .var y =>
+    if (R.varWidth f y).isNone && !R.immVar f y then do pure (some (← untagLow y))
+    else LowerRaw.toRaw f R.toRawTables (.var y)
+  | .lit (.nat n) => pure (some (.imm (UInt64.ofNat n)))
+  | a => LowerRaw.toRaw f R.toRawTables a
+
+/-- `toRawLow` of every operand, or `none` when one has no raw word. -/
+def toRawLowArgs (f : FunId) (R : CellTables) : List Fir.Arg → M (Option (List Lir.Arg))
+  | [] => pure (some [])
+  | a :: as => do
+    match ← toRawLow f R a with
+    | none => pure none
+    | some la =>
+      match ← toRawLowArgs f R as with
+      | none => pure none
+      | some las => pure (some (la :: las))
 
 /-- Coerce an operand into a tagged word (`2n + 1` or pointer): `LowerRaw.toTagged`, except that
 a raw 64-bit register goes through `checked64Cells` and a literal through `natLitCells`. -/
@@ -395,6 +435,67 @@ def bigLitTagged : List (Option Src.Width) → List Fir.Arg → Bool
      | none, .lit (.nat n) => (natWord n).isNone
      | _, _ => false) || bigLitTagged ws.tail as
 
+/-- Whether an operand of `f` that a comparison reads raw may denote a natural from `2^64` on: a
+tagged register that is neither an immediate nor certified below `2^64`, or a literal from `2^64`
+on. `compareReadsRaw` reads such an operand raw only beside a raw register. -/
+def CellTables.wideOperand (R : CellTables) (f : FunId) : Fir.Arg → Bool
+  | .var y => (R.varWidth f y).isNone && !R.immVar f y && !R.below64 f y
+  | .lit (.nat n) => 2 ^ 64 ≤ n
+  | _ => false
+
+/-- The side of the wide operand (`wideOperand`) of a comparison of `a` and `b`: `some true` on
+the left, `some false` on the right, `none` for neither. -/
+def CellTables.wideSide (R : CellTables) (f : FunId) (a b : Fir.Arg) : Option Bool :=
+  if R.wideOperand f a then some true else if R.wideOperand f b then some false else none
+
+/-- The decision of the comparison `c` (`.eq`, `.ule` or `.ult`) of a word below `2^64` with a
+natural from `2^64` on, the latter on the left (`left`) or on the right: they are never equal, and
+`≤` and `<` hold exactly when the larger operand is on the right. -/
+def wideDecision (c : Lir.Cond) (left : Bool) : Bool :=
+  c != .eq && !left
+
+/-- A comparison operand read raw (`toRaw`), except that a wide register (`wideOperand`) is read
+by `untagW .w64` whose cell of two or more limbs, a natural from `2^64` on (the cells being
+canonical), goes to `big`. -/
+def toRawOr (f : FunId) (R : CellTables) (big : Nat) : Fir.Arg → M (Option Lir.Arg)
+  | .var y =>
+    if R.wideOperand f (.var y) then do pure (some (← untagW .w64 y (pure big)))
+    else toRaw f R (.var y)
+  | a => toRaw f R a
+
+/-- Whether an operand is a literal. -/
+def isLit : Fir.Arg → Bool
+  | .lit _ => true
+  | _ => false
+
+/-- `x := a c b` read raw with a wide operand on the left (`left`) or the right: a wide literal
+gives the decision `wideDecision`; a wide register's cell of two or more limbs gives it on a
+cold edge to the join that receives the selected word otherwise. Never stops and never
+allocates. -/
+def compareWide (f : FunId) (R : CellTables) (x : VReg) (c : Lir.Cond) (a b : Fir.Arg)
+    (left : Bool) : M Bool := do
+  let some (t, e) := R.base.bools | throw (.noBool f)
+  let k : Lir.Arg := .imm (if wideDecision c left then t else e)
+  if isLit (if left then a else b) then
+    assign x (.arg k)
+    pure true
+  else
+    let join ← newLabel
+    let big ← coldBlock (.jump ⟨.loc join, [k]⟩)
+    let la? ← toRawOr f R big a
+    let lb? ← toRawOr f R big b
+    match la?, lb? with
+    | some la, some lb =>
+      let r ← freshReg
+      assign r (.select c .w64 la lb (.imm t) (.imm e))
+      close (.jump ⟨.loc join, [.v r]⟩)
+      openAt join [x]
+      pure true
+    | _, _ =>
+      close (.fail .natOverflow)
+      pure false
+
+
 /-- Edge lowering supporting inline boundary coercions; emits a small trampoline block only when
 an edge argument actually crosses raw ↔ tagged or is a literal placed in a leaf cell. -/
 def edgeRaw (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
@@ -418,22 +519,30 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
     withCoercedArgs f R [R.varWidth f x] [a] fun
       | [la] => assign x (.arg la)
       | _ => pure ()
-  | .bind x (.fir (.prim (.word w op) as)) =>
-    withCoercedArgs f R (List.replicate as.length (some w)) as fun las => do
+  | .bind x (.fir (.prim (.word w op) as)) => do
+    let las? ← if op == .ofNat then toRawLowArgs f R as
+      else coerceArgs f R (List.replicate as.length (some w)) as
+    match las? with
+    | none => close (.fail .natOverflow); pure false
+    | some las =>
       if (R.varWidth f x).isSome then wordRawW f x w op las
       else do
         let r ← freshReg
         wordRawW f r w op las
         deliverCells R.leafAlloc x none (op.resultWidth w) (.v r) (static := op != .toNat)
+      pure true
   | .bind x (.fir (.prim op as)) =>
     match compareOf op, as with
     | some c, [a, b] =>
       if R.rawCompare f a b then
-        withCoercedArgs f R [some .w64, some .w64] [a, b] fun
-          | [la, lb] => do
-            let some (t, e) := R.base.bools | throw (.noBool f)
-            assign x (.select c .w64 la lb (.imm t) (.imm e))
-          | _ => pure ()
+        match R.wideSide f a b with
+        | some left => compareWide f R x c a b left
+        | none =>
+          withCoercedArgs f R [some .w64, some .w64] [a, b] fun
+            | [la, lb] => do
+              let some (t, e) := R.base.bools | throw (.noBool f)
+              assign x (.select c .w64 la lb (.imm t) (.imm e))
+            | _ => pure ()
       else
         withCoercedArgs f R [none, none] [a, b] fun las =>
           primCells f R.base R.slow failHere x op las [R.known f a, R.known f b]
@@ -539,6 +648,39 @@ def fusedSwitchRaw (f : FunId) (R : CellTables) (src : Nat) (c : Lir.Cond) (a b 
   let fe ← (boolEdge alts d R.base.known.boolFalse).mapM (edgeRaw f R src)
   fusedClose c a b te fe
 
+/-- The edge a fused `Bool` switch takes on the decision `d`, as `fusedClose` closes it: the
+decision's edge when both exist, the only edge when one does, a trap when none does. -/
+def decidedTerm (d : Bool) (te fe : Option PEdge) : PTerm :=
+  match te, fe with
+  | some t, some e => .jump (if d then t else e)
+  | some t, none | none, some t => .jump t
+  | none, none => .trap
+
+/-- `fusedSwitchRaw` of a comparison read raw with a wide operand on the left (`left`) or the
+right: a wide literal takes the edge of `wideDecision`; a wide register's cell of two or more
+limbs takes it from a cold block. Never stops and never allocates. -/
+def fusedWideRaw (f : FunId) (R : CellTables) (src : Nat) (c : Lir.Cond) (a a' : Fir.Arg)
+    (left : Bool) (alts : List (Key.CtorKey × Cfg.Edge)) (d : Option Cfg.Edge) : M Unit := do
+  let dec := wideDecision c left
+  if isLit (if left then a else a') then
+    let te ← (boolEdge alts d R.base.known.boolTrue).mapM (edgeRaw f R src)
+    let fe ← (boolEdge alts d R.base.known.boolFalse).mapM (edgeRaw f R src)
+    close (decidedTerm dec te fe)
+  else
+    let big ← newLabel
+    let la? ← toRawOr f R big a
+    let la'? ← toRawOr f R big a'
+    match la?, la'? with
+    | some la, some la' =>
+      let te ← (boolEdge alts d R.base.known.boolTrue).mapM (edgeRaw f R src)
+      let fe ← (boolEdge alts d R.base.known.boolFalse).mapM (edgeRaw f R src)
+      put big { term := decidedTerm dec te fe, cold := true }
+      fusedClose c la la' te fe
+    | _, _ =>
+      put big { term := .fail .natOverflow, cold := true }
+      close (.fail .natOverflow)
+
+
 def termRaw (f : FunId) (R : CellTables) (src : Nat) : Cfg.Term → M Unit
   | .jump e => do
     unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
@@ -579,22 +721,26 @@ def fusedTested (f : FunId) (R : CellTables) (c : Lir.Cond) (a a' : Fir.Arg) : B
 
 /-- `LowerRaw.fusedEndRaw`; a tagged comparison whose operands may be cells is tag-tested first,
 its slow edge failing with `natOverflow` (`blockCodeRaw` does not fuse it when the comparison
-has a library entry). -/
+has a library entry). A comparison read raw with an operand that may be a natural from `2^64` on
+(`wideSide`) branches through `fusedWideRaw`. -/
 def fusedEndRaw (f : FunId) (R : CellTables) (src : Nat) (b : Cfg.Block) (c : Lir.Cond)
     (a a' : Fir.Arg) : M Unit := do
   let raw := R.rawCompare f a a'
-  let ws : List (Option Src.Width) := if raw then [some .w64, some .w64] else [none, none]
-  let _ ← withCoercedArgs f R ws [a, a'] fun
-    | [la, la'] => do
-      if !raw then
-        let ts := untested (compareOp c) [la, la'] [R.known f a, R.known f a']
-        if !ts.isEmpty then
-          let bad ← failHere
-          tagTest ts bad
-      match b.term with
-      | .switch _ alts d => fusedSwitchRaw f R src c la la' alts d
-      | t => termRaw f R src t
-    | _ => pure ()
+  match (if raw then R.wideSide f a a' else none), b.term with
+  | some left, .switch _ alts d => fusedWideRaw f R src c a a' left alts d
+  | _, _ =>
+    let ws : List (Option Src.Width) := if raw then [some .w64, some .w64] else [none, none]
+    let _ ← withCoercedArgs f R ws [a, a'] fun
+      | [la, la'] => do
+        if !raw then
+          let ts := untested (compareOp c) [la, la'] [R.known f a, R.known f a']
+          if !ts.isEmpty then
+            let bad ← failHere
+            tagTest ts bad
+        match b.term with
+        | .switch _ alts d => fusedSwitchRaw f R src c la la' alts d
+        | t => termRaw f R src t
+      | _ => pure ()
 
 def blockCodeRaw (f : FunId) (R : CellTables) (uses : Src.NatMap Nat) (src : Nat)
     (b : Cfg.Block) : M Unit :=
