@@ -21,6 +21,7 @@ import IxCC.Cfg.Rc.Proof.NatCells.BoxEval
 import IxCC.Cfg.Rc.Proof.NatCells.BoxRun
 import IxCC.Recheck.Rc.Proof.UnifiedSoundBig
 import IxCC.Cfg.Rc.Proof.Array.CellsEntry
+import IxCC.Cfg.Rc.Proof.Array.CellsCompareRaw
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -636,3 +637,15 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.placeNatArgs_ready' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.placeNatArgs_ready
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compareWide_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compareWide_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fusedWideRaw_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fusedWideRaw_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.evalPrim_decision_word' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.evalPrim_decision_word
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untagW_w64_to_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untagW_w64_to_star
