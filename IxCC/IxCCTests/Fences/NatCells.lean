@@ -1,3 +1,4 @@
+import IxCC.Cfg.Rc.Proof.Array.CellsCoerce
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.Proof.CheckN
@@ -362,3 +363,35 @@ def limbShift : Fir.Program :=
   "natRep.libraryOverflow: f1 (constant c11): x3 := "
 
 end IxCCTests.Fences.NatCellsLibrary
+
+/-! Value representation of naturals in the cell layout. -/
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.frame' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.frame
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natWord_cells' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natWord_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natWord_cells_rep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natWord_cells_rep
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.argKnown_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.argKnown_sound
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.immResult_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.immResult_sound
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.immVarsOf_bind' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.immVarsOf_bind
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.tagTest_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.tagTest_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untagW_narrow_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untagW_narrow_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untagW_w64_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untagW_w64_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.toRaw_star_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.toRaw_star_cells
