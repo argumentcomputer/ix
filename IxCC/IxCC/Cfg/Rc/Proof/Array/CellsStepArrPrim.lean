@@ -6,12 +6,12 @@ import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
 
 `ArrayNative.consume … natCells := true` turns `x := arr op args` into a call
 `x := callee args` of a runtime procedure (the static-kind wrapper of the operation, the
-count-free `set`/`push`, or `ofLimbs`). `CellsCursor.step_arrPrim_ok` runs a non-trapping call
-(`ProcOutcomeOk`: returns a word of the result or stops with heap exhaustion) and delivers the
-result to the next instruction's cursor; `CellsCursor.step_arrPrim_trap` runs a trapping call
-(`ArrTrapOutcome`: out-of-bounds `get`/`set`); `CellsCursor.step_arrPrim` covers the combined
-three-way `ProcOutcome`. The tables, the program and the procedure's own facts (`Post`) are
-generic. -/
+count-free `set`/`push`, or `ofLimbs`). `CellsCursor.step_arrPrim_ok` / `step_arrPrim_okSat` run a
+non-trapping call (`ProcOutcomeOk`: returns a word of the result or stops with heap exhaustion) and
+deliver the result to the next instruction's cursor; `CellsCursor.step_arrPrim_trap` /
+`step_arrPrim_trapSat` run a trapping call (`ArrTrapOutcome`: out-of-bounds `get`/`set`);
+`CellsCursor.step_arrPrim` covers the combined three-way `ProcOutcome`. The tables, the program and
+the procedure's own facts (`Post`) are generic. -/
 
 set_option autoImplicit false
 
@@ -280,6 +280,141 @@ theorem CellsCursor.step_arrPrim_trap {R : Rt.NatCells.CellTables} {W : WordDefs
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
   rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head real hvs fits inv
+      callers with
+    ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
+      hstar, hstep, hfn', hblk, hstmt, hlas, hslots, -, -⟩ | hfail
+  · obtain ⟨wObj, entryEnv, hfn, hbind, htrap⟩ := call hslots hstep
+    have henter : Lir.enter lp callee words =
+        some { fn := callee, label := 0, pos := 0, env := entryEnv } := by
+      simp [Lir.enter, hfn, hbind]
+    have hcall := Lir.step_call (mem := mem₁) (ctx := context) (rest := callers)
+      (fr := { fn := target.fn, label := lbl, pos := pos, env := ρl₁ }) hfn' hblk hpos hstmt hlas
+      henter
+    have hpre := hstar.trans (Sem.Star.single (Lir.semStep_next.mpr hcall))
+    let caller : Lir.Frame :=
+      { fn := target.fn, label := lbl, pos := pos + 1, env := ρl₁, dsts := [dst] }
+    obtain ⟨_, hreach⟩ := htrap (caller :: callers)
+    obtain ⟨_, final, hst, htr⟩ := star_trap_of_reaches (hreach 0) rfl
+    exact .inl ⟨_, final, hpre.trans hst, htr⟩
+  · exact .inr hfail
+
+/-- **`CellsCursor.step_arrPrim_okSat`**: a non-trapping consumed array primitive under the cell
+lowering with saturating raw-64 parameters (`R.satParams callee`), passing `satVals` words to the
+procedure. -/
+theorem CellsCursor.step_arrPrim_okSat {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
+    {P : Cfg.Program} {lp : Lir.Program} {ok : Own.Body → Prop}
+    {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
+    (lookup : P.fun? source.fn = some fd)
+    (cursor : CellsCursor R P lp source target)
+    {addresses : AddressMap} {bound : Nat}
+    (rel : CellsEnvRel R W fd addresses bound source target.env)
+    (supply : bound ≤ supOf fd)
+    (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
+    (himmT : ∀ y, R.immVar source.fn y =
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+    {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
+    (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (real : x < bound)
+    {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
+    {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
+    {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    (fits : ArgsFitSat H R source.fn (R.paramWidths callee 0) (R.satParams callee) args vs)
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
+    {res : Own.RVal}
+    (retFit : RetFit (R.varWidth source.fn x) (R.retWidth callee) res)
+    (wordRes : W.mem source.fn x = true → NatCells.WordLits.IsWord res)
+    (Post : Memory → Word → List Slot → (Nat → List Word) → Word → Memory → AddressMap → Prop)
+    (call : ∀ {mem₁ : Memory} {bump₁ : Word} {slots₁ : List Slot} {lists₁ : Nat → List Word}
+        {words : List Word},
+      CellSlots addresses (R.paramWidths callee 0)
+        (satVals H (R.paramWidths callee 0) (R.satParams callee) vs) words →
+      SlowStep ok H addresses mem H addresses mem₁ ext context base bump₁ limit regionBytes
+        slots₁ lists₁ →
+      ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
+        Lir.bindParams {} wObj.params words = some entryEnv ∧
+        ProcOutcomeOk lp callee entryEnv mem₁ context fun resW mem' =>
+          ∃ addresses' : AddressMap,
+            Post mem₁ bump₁ slots₁ lists₁ resW mem' addresses' ∧
+            CellSlot addresses' (R.retWidth callee) res resW ∧
+            (∀ y l, source.env.get? y = some (.loc l) → addresses' l = addresses l))
+    (callers : List Lir.Frame) :
+    (∃ (mem₁ : Memory) (bump₁ : Word) (slots₁ : List Slot) (lists₁ : Nat → List Word)
+        (resW : Word) (mem' : Memory) (addresses' : AddressMap) (after : Lir.Frame) (c : Nat),
+      SlowStep ok H addresses mem H addresses mem₁ ext context base bump₁ limit regionBytes
+        slots₁ lists₁ ∧
+      Post mem₁ bump₁ slots₁ lists₁ resW mem' addresses' ∧
+      after.dsts = [] ∧
+      Sem.Star (Lir.semStep lp)
+        (Lir.atState mem context target.fn target.label target.pos target.env callers) c
+        (Lir.atState mem' context after.fn after.label after.pos after.env callers) ∧
+      CellsCursor R P lp { source with rest := tail, env := source.env.insert x res } after ∧
+      CellsEnvRel R W fd addresses' bound
+        { source with rest := tail, env := source.env.insert x res } after.env) ∨
+    FailsHeap lp
+      (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
+  rcases CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head real hvs fits inv
+      callers with
+    ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
+      hstar, hstep, hfn', hblk, hstmt, hlas, hslots, hkeep, hk⟩ | hfail
+  · obtain ⟨wObj, entryEnv, hfn, hbind, hout⟩ := call hslots hstep
+    have henter : Lir.enter lp callee words =
+        some { fn := callee, label := 0, pos := 0, env := entryEnv } := by
+      simp [Lir.enter, hfn, hbind]
+    have hcall := Lir.step_call (mem := mem₁) (ctx := context) (rest := callers)
+      (fr := { fn := target.fn, label := lbl, pos := pos, env := ρl₁ }) hfn' hblk hpos hstmt hlas
+      henter
+    have hpre := hstar.trans (Sem.Star.single (Lir.semStep_next.mpr hcall))
+    let caller : Lir.Frame :=
+      { fn := target.fn, label := lbl, pos := pos + 1, env := ρl₁, dsts := [dst] }
+    rcases hout with ⟨c', resW, mem', hret, addresses', hpost, hslot, haddr⟩ | hheap
+    · have rel1 : CellsEnvRel R W fd addresses' bound source ρl₁ :=
+        (rel.of_keep hkeep).mono haddr
+      obtain ⟨after, hdsts, hpost0, hcur, hrel'⟩ :=
+        hk (callers' := callers) hslot retFit rel1 wordRes
+      exact .inl ⟨mem₁, bump₁, slots₁, lists₁, resW, mem', addresses', after, _, hstep,
+        hpost, hdsts, (hpre.trans (hret caller callers dst rfl)).trans hpost0, hcur, hrel'⟩
+    · obtain ⟨_, hreach⟩ := hheap (caller :: callers)
+      exact .inr (FailsHeap.prefix hpre (failsHeap_of_reachesHeap (hreach 0)))
+  · exact .inr hfail
+
+/-- **`CellsCursor.step_arrPrim_trapSat`**: a trapping consumed array primitive (`get`/`set` out of
+bounds) under saturating raw-64 parameters (`R.satParams callee`), passing `satVals` words to the
+procedure. -/
+theorem CellsCursor.step_arrPrim_trapSat {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
+    {P : Cfg.Program} {lp : Lir.Program} {ok : Own.Body → Prop}
+    {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
+    (lookup : P.fun? source.fn = some fd)
+    (cursor : CellsCursor R P lp source target)
+    {addresses : AddressMap} {bound : Nat}
+    (rel : CellsEnvRel R W fd addresses bound source target.env)
+    (supply : bound ≤ supOf fd)
+    (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
+    (himmT : ∀ y, R.immVar source.fn y =
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+    {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
+    (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (real : x < bound)
+    {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
+    {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
+    {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    (fits : ArgsFitSat H R source.fn (R.paramWidths callee 0) (R.satParams callee) args vs)
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
+    (call : ∀ {mem₁ : Memory} {bump₁ : Word} {slots₁ : List Slot} {lists₁ : Nat → List Word}
+        {words : List Word},
+      CellSlots addresses (R.paramWidths callee 0)
+        (satVals H (R.paramWidths callee 0) (R.satParams callee) vs) words →
+      SlowStep ok H addresses mem H addresses mem₁ ext context base bump₁ limit regionBytes
+        slots₁ lists₁ →
+      ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
+        Lir.bindParams {} wObj.params words = some entryEnv ∧
+        Rt.Rc.Array.ArrTrapOutcome lp callee entryEnv mem₁ context)
+    (callers : List Lir.Frame) :
+    (∃ c final, Sem.Star (Lir.semStep lp)
+        (Lir.atState mem context target.fn target.label target.pos target.env callers) c final ∧
+      Lir.step lp final = .trap) ∨
+    FailsHeap lp
+      (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
+  rcases CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head real hvs fits inv
       callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
       hstar, hstep, hfn', hblk, hstmt, hlas, hslots, -, -⟩ | hfail

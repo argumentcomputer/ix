@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsArrPrimCall
 import IxCC.Cfg.Rc.Proof.Array.CellsArrPrimPacked
+import IxCC.Cfg.Rc.Proof.Array.CellsArrSat
 import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
 import IxCC.Cfg.Rc.Proof.Array.CellsRcUniqResult
 import IxCC.Cfg.Rc.Proof.Array.ReuseSteps
@@ -15,15 +16,14 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 
 Proves the array-primitive row (`ArrPrimResultSpec`) on the counted-cells route:
 * layout and shape facts (`arrOpKind_cellsL`, `staticPush_cellsL`, `CellsShapeState.toPrim`);
-* callee raw-ABI matching (`cellsArrPrim_abi_expected`) over `setUniq`, `pushUniq`, `ofLimbs`,
-  and every static-kind wrapper;
-* operand and result range lemmas (`arrPrim_argsFit`, `arrPrim_rawFit`, `packedValue_fit`,
-  `arrPrim_elemFit`, `arrPrim_retFit`, `valRepOk_natValue`);
+* callee raw-ABI and saturating-parameter matching (`cellsArrPrim_abi_expected`,
+  `cellsArrPrim_satParams`) over `setUniq`, `pushUniq`, `ofLimbs`, and every static-kind wrapper;
+* operand and result range lemmas (`arrPrim_argsFitSat`, `packedValue_fit`, `arrPrim_elemFit`,
+  `arrPrim_retFit`, `valRepOk_natValue`);
 * generic step wrappers (`cells_arrPrim_step`, `cells_arrPrim_step_trap`) keeping match-on-width
   predicates polymorphic in `R`;
 * per-activation composition `cells_arrPrim_at` ending in `cells_bind_continue` and top-level
-  row theorem `cells_arrPrim_result`, parameterized only by the replaceable `.w64` index-fit
-  lemma `ArrW64IndexFit`. -/
+  row theorem `cells_arrPrim_result`. -/
 
 set_option autoImplicit false
 
@@ -251,38 +251,141 @@ theorem cellsArrPrim_abi_expected (F : Fir.Program) (P : Program) (pairs : List 
       cellsTablesOf_retWidth_ge F P pairs slow hge]
     exact arrOp_abi_expected F P pairs hcid0
 
+/-- **The saturating parameter flags of a consumed array primitive's callee** on `cellsTablesOf`:
+matches `arrSatParams` across `setUniq`, `pushUniq`, and every static-kind wrapper. -/
+theorem cellsArrPrim_satParams (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (slow : Rt.NatCells.NatSlow) {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat}
+    {op : Src.ArrOp} {args : List Fir.Arg} {callee : Lir.FunId}
+    (hcid : (if op == .set && uniqSets.isUniqSet f x then
+        some (ArrayUniq.setUniqId (layoutOf P)
+          (ArrayNative.arrOpKind (cellsArrL F) f x op args true))
+       else if op == .push && ArrayNative.staticPush (cellsArrL F) uniqSets f x args then
+        ArrayNative.pushUniqId (layoutOf P)
+          (ArrayNative.arrOpKind (cellsArrL F) f x op args true)
+       else ArrayNative.arrStaticOpId (layoutOf P)
+          (ArrayNative.arrOpKind (cellsArrL F) f x op args true) op true) = some callee) :
+    (cellsTablesOf F P pairs slow).satParams callee =
+      arrSatParams (ArrayNative.arrOpKind (cellsArrL F) f x op args true) op := by
+  by_cases hu : (op == .set && uniqSets.isUniqSet f x) = true
+  · simp only [hu, ↓reduceIte, Option.some.injEq] at hcid
+    have hopS : op = .set := by simp only [Bool.and_eq_true, beq_iff_eq] at hu; exact hu.1
+    subst hopS hcid
+    exact cellsTablesOf_satParams_setUniq F P pairs slow _
+  simp only [hu, Bool.false_eq_true, ↓reduceIte] at hcid
+  by_cases hp : (op == .push && ArrayNative.staticPush (cellsArrL F) uniqSets f x args) = true
+  · simp only [hp, ↓reduceIte] at hcid
+    have hopP : op = .push := by simp only [Bool.and_eq_true, beq_iff_eq] at hp; exact hp.1
+    subst hopP
+    generalize ArrayNative.arrOpKind (cellsArrL F) f x .push args true = k at hcid ⊢
+    cases k with
+    | boxed => simp [ArrayNative.pushUniqId] at hcid
+    | packed pw =>
+      simp only [ArrayNative.pushUniqId, Option.some.injEq] at hcid
+      subst hcid
+      exact cellsTablesOf_satParams_pushUniq F P pairs slow pw
+  · simp only [hp, Bool.false_eq_true, ↓reduceIte] at hcid
+    exact cellsTablesOf_satParams_arr F P pairs slow hcid
+
 /-! ## The operands' and the result's ranges -/
 
-/-- A raw `.w64` operand of an array operation at a position other than its stored element (an
-index, a size or a bound) is a natural literal below `2^64`. -/
-def ArrW64IndexFit (pws : List (Option Src.Width)) (op : Src.ArrOp) (vs : List Own.RVal) :
-    Prop :=
-  ∀ (i : Nat) v, pws.getD i none = some .w64 → arrElemPos op ≠ some i → vs[i]? = some v →
-    ∃ n, v = .lit (.nat n) ∧ n < 2 ^ 64
+theorem satVals_length {nc : Bool} (H : Own.Heap nc) :
+    ∀ (ws : List (Option Src.Width)) (sats : List Bool) (vs : List Own.RVal),
+      (satVals H ws sats vs).length = vs.length
+  | _, _, [] => rfl
+  | ws, sats, _ :: vs => by
+    simp only [satVals, List.length_cons, satVals_length H ws.tail sats.tail vs]
 
-/-- **`ArgsFit` of an array operation's operands** at positions of widths `pws`: each raw
-position holds a natural literal below its width's bound (`hraw`); at a tagged position, a
-register `y` kept raw at `.w64` keeps a shape (`hkeepF`, `hvar`) and is not word-defined
-(`htag`). -/
-theorem arrPrim_argsFit {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
+theorem argsFitSat_of_get {nc : Bool} {H : Own.Heap nc} {R : Rt.NatCells.CellTables}
+    {f : Fir.FunId} :
+    ∀ {ws : List (Option Src.Width)} {sats : List Bool} {as : List Fir.Arg} {vs : List Own.RVal},
+      as.length = vs.length →
+      (∀ i a v, as[i]? = some a → vs[i]? = some v →
+        ArgFitSat H R f (ws.getD i none) (sats.getD i false) a v) →
+      ArgsFitSat H R f ws sats as vs
+  | ws, sats, [], [], _, _ => .nil ws sats
+  | _, _, [], _ :: _, h, _ => by simp at h
+  | _, _, _ :: _, [], h, _ => by simp at h
+  | ws, sats, a :: as, v :: vs, h, hi => by
+    refine .cons ?_ (argsFitSat_of_get (by simpa using h) fun i a' v' ha hv => ?_)
+    · have := hi 0 a v rfl rfl
+      cases ws <;> cases sats <;> simpa using this
+    · have := hi (i + 1) a' v' (by simpa using ha) (by simpa using hv)
+      cases ws <;> cases sats <;> simpa using this
+
+/-- Every non-saturating raw `.w64` position of an array operation is its stored-element slot. -/
+theorem arrExpectedParamWidths_w64_sat_or_elem (k : ElemKind) (op : Src.ArrOp) (i : Nat)
+    (hsw : (arrExpectedParamWidths k op).getD i none = some .w64)
+    (hsat : (arrSatParams k op).getD i false = false) :
+    arrElemPos op = some i := by
+  cases k with
+  | boxed => simp [arrExpectedParamWidths] at hsw
+  | packed pw =>
+    cases op with
+    | empty | size | toLimbs | ofLimbs => simp [arrExpectedParamWidths] at hsw
+    | pop | ofList | toList =>
+      cases i <;> simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | append =>
+      rcases i with _ | _ | _ <;> simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | replicate =>
+      match i with
+      | 0 => simp [arrSatParams] at hsat
+      | 1 => rfl
+      | _ + 2 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | get =>
+      match i with
+      | 0 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+      | 1 => simp [arrSatParams] at hsat
+      | _ + 2 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | set =>
+      match i with
+      | 0 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+      | 1 => simp [arrSatParams] at hsat
+      | 2 => rfl
+      | _ + 3 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | push =>
+      match i with
+      | 0 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+      | 1 => rfl
+      | _ + 2 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | extract =>
+      match i with
+      | 0 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+      | 1 | 2 => simp [arrSatParams] at hsat
+      | _ + 3 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+    | copySlice =>
+      match i with
+      | 0 | 2 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+      | 1 | 3 | 4 => simp [arrSatParams] at hsat
+      | _ + 5 => simp [arrExpectedParamWidths, arrOpParamWidths] at hsw
+
+/-- **`ArgsFitSat` of an array operation's operands** at `arrExpectedParamWidths` and
+`arrSatParams`: saturating `.w64` index/bound positions take any natural in `H` (`hfit`);
+non-saturating `.w64` positions are stored elements (`helem`); narrower raw positions fit below
+their width's bound (`hfit`); tagged positions satisfy `hkeepF`, `hvar`, `htag`. -/
+theorem arrPrim_argsFitSat {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {cert : Fir.Shape.ShapeCert} {H : Own.Heap true} {src : Nat}
-    {pws : List (Option Src.Width)} {σf : Nat → Shape.Shape} {args : List Fir.Arg}
+    {k : ElemKind} {op : Src.ArrOp} {σf : Nat → Shape.Shape} {args : List Fir.Arg}
     {vs : List Own.RVal} {logical : List Fir.Val} {ρ : Own.Env}
     (hvs : Own.evalArgs ρ args = some vs) (hden : Sem.Forall2 (Own.Proof.Den H) vs logical)
-    (hraw : ∀ (i : Nat) sw v, pws.getD i none = some sw → vs[i]? = some v →
-      ∃ n, v = .lit (.nat n) ∧ n < sw.size)
+    (hfit : ∀ (i : Nat) sw v, (arrExpectedParamWidths k op).getD i none = some sw →
+      vs[i]? = some v →
+      ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size))
+    (helem : ∀ (i : Nat) v, (arrExpectedParamWidths k op).getD i none = some .w64 →
+      arrElemPos op = some i → vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ n < 2 ^ 64)
     (hkeepF : ∀ y, R.varWidth src y = some .w64 →
       NatCells.keepsRaw .w64 (σf y) (W.mem src y) = true)
     (hvar : ∀ (i : Nat) y w, args[i]? = some (.var y) → logical[i]? = some w →
       Fir.Shape.ValOk cert Fir.Shape.arrEnc (σf y) w)
-    (htag : NatCells.TaggedArgsOk W src pws args) :
-    ArgsFit R src pws args vs := by
+    (htag : NatCells.TaggedArgsOk W src (arrExpectedParamWidths k op) args) :
+    ArgsFitSat H R src (arrExpectedParamWidths k op) (arrSatParams k op) args vs := by
   have hlv : args.length = vs.length := (Own.evalArgs_length ρ hvs).symm
-  refine argsFit_of_get hlv fun i a v ha hv => ?_
+  refine argsFitSat_of_get hlv fun i a v ha hv => ?_
   obtain ⟨w, hw, hd⟩ := hden.get hv
-  cases hpw : pws.getD i none with
-  | some sw => exact hraw i sw v hpw hv
+  unfold ArgFitSat
+  cases hpw : (arrExpectedParamWidths k op).getD i none with
   | none =>
+    have hne : ((none : Option Src.Width) == some .w64) = false := rfl
+    simp only [hne, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
     intro y hy hy64 n hn
     subst hy hn
     have hwf : W.mem src y = false := by
@@ -295,23 +398,24 @@ theorem arrPrim_argsFit {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hm
     subst hm
     exact h63 rfl
-
-/-- **The raw positions of an array operation**: below `.w64`, `arr_prim_fitArgsN`'s literal;
-at `.w64`, a literal below `2^64` (`h64`). -/
-theorem arrPrim_rawFit {H : Own.Heap true} {pws : List (Option Src.Width)} {vs : List Own.RVal}
-    (hfit : ∀ (i : Nat) sw v, pws.getD i none = some sw → vs[i]? = some v →
-      ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size))
-    (h64 : ∀ (i : Nat) v, pws.getD i none = some .w64 → vs[i]? = some v →
-      ∃ n, v = .lit (.nat n) ∧ n < 2 ^ 64) :
-    ∀ (i : Nat) sw v, pws.getD i none = some sw → vs[i]? = some v →
-      ∃ n, v = .lit (.nat n) ∧ n < sw.size := by
-  intro i sw v hsw hv
-  by_cases h : sw = .w64
-  · subst h
-    obtain ⟨n, hn, hlt⟩ := h64 i v hsw hv
-    exact ⟨n, hn, by simpa [Src.Width.size, Src.Width.bits] using hlt⟩
-  · obtain ⟨n, -, hn⟩ := hfit i sw v hsw hv
-    exact ⟨n, (hn h).1, (hn h).2⟩
+  | some sw =>
+    by_cases h64 : sw = .w64
+    · subst h64
+      cases hsat : (arrSatParams k op).getD i false with
+      | true =>
+        simp only [Bool.true_and, beq_self_eq_true, ↓reduceIte]
+        obtain ⟨n, hn, -⟩ := hfit i .w64 v hpw hv
+        exact ⟨n, hn⟩
+      | false =>
+        simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+        have hpos := arrExpectedParamWidths_w64_sat_or_elem k op i hpw hsat
+        obtain ⟨n, hn, hlt⟩ := helem i v hpw hpos hv
+        exact ⟨n, hn, by simpa [Src.Width.size, Src.Width.bits] using hlt⟩
+    · have hne : ((some sw : Option Src.Width) == some .w64) = false :=
+        beq_false_of_ne (fun h => h64 (Option.some.inj h))
+      simp only [hne, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+      obtain ⟨n, -, hn⟩ := hfit i sw v hpw hv
+      exact ⟨n, (hn h64).1, (hn h64).2⟩
 
 /-- **A `packedValueOk` operand** is a natural literal below `2^64`: a word source holds a word,
 an operand certified below `2^63` a literal. -/
@@ -491,9 +595,9 @@ theorem cellSlot_of_arrResRel {addresses : AddressMap} {rw : Option X86.Width}
     exact ⟨by cases pw <;> simpa [ArrayNative.x86ToSrcWidth, Src.Width.size, Src.Width.bits,
       X86.Width.bits] using hlt, rfl⟩
 
-/-- **`CellsCursor.step_arrPrim` at `source`**, generic in `R`: builds `ArgsFit`, `RetFit`,
-`ArrArgsRel` and `CellSlot` inside so the caller never instantiates match-on-width predicates at
-concrete table projections. -/
+/-- **`CellsCursor.step_arrPrim_okSat` at `source`**, generic in `R`: builds `ArgsFitSat`,
+`RetFit`, `ArrArgsRel` (at `satVals`) and `CellSlot` inside so the caller never instantiates
+match-on-width predicates at concrete table projections. -/
 theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {P : Cfg.Program} {lp : Lir.Program} {ok : Own.Body → Prop}
     {cert : Fir.Shape.ShapeCert} {σf : Nat → Shape.Shape}
@@ -515,9 +619,13 @@ theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {k : ElemKind} {op : Src.ArrOp}
     (hlen : vs.length = (arrOpParamWidths k op).length)
     (hpws : R.paramWidths callee 0 = arrExpectedParamWidths k op)
+    (hsats : R.satParams callee = arrSatParams k op)
     (hwg : R.retWidth callee = (arrOpRetWidth k op).map ArrayNative.x86ToSrcWidth)
-    (hraw : ∀ (i : Nat) sw v, (arrExpectedParamWidths k op).getD i none = some sw →
-      vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ n < sw.size)
+    (hfit : ∀ (i : Nat) sw v, (arrExpectedParamWidths k op).getD i none = some sw →
+      vs[i]? = some v →
+      ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size))
+    (helem : ∀ (i : Nat) v, (arrExpectedParamWidths k op).getD i none = some .w64 →
+      arrElemPos op = some i → vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ n < 2 ^ 64)
     (hkeepF : ∀ y, R.varWidth source.fn y = some .w64 →
       NatCells.keepsRaw .w64 (σf y) (W.mem source.fn y) = true)
     (hvar : ∀ (i : Nat) y w, args[i]? = some (.var y) → logical[i]? = some w →
@@ -538,7 +646,8 @@ theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
       AddressMap → Prop)
     (call : ∀ {mem₁ : X86.Memory} {bump₁ : Lir.Word} {slots₁ : List Slot}
         {lists₁ : Nat → List Lir.Word} {words : List Lir.Word},
-      ArrArgsRel addresses (arrOpParamWidths k op) vs words →
+      ArrArgsRel addresses (arrOpParamWidths k op)
+        (satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs) words →
       SlowStep ok H addresses mem H addresses mem₁ ext context base bump₁ limit regionBytes
         slots₁ lists₁ →
       ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
@@ -564,17 +673,20 @@ theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
         { source with rest := rest', env := source.env.insert x res } after.env) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  have hfits : ArgsFit R source.fn (R.paramWidths callee 0) args vs := by
-    rw [hpws]
-    exact arrPrim_argsFit hvs hden hraw hkeepF hvar htag
+  have hfits : ArgsFitSat H R source.fn (R.paramWidths callee 0) (R.satParams callee) args vs := by
+    rw [hpws, hsats]
+    exact arrPrim_argsFitSat hvs hden hfit helem hkeepF hvar htag
   have hretFit : RetFit (R.varWidth source.fn x) (R.retWidth callee) res :=
     arrPrim_retFit hdenRes hx vx wordRes hget
-  exact CellsCursor.step_arrPrim_ok
+  exact CellsCursor.step_arrPrim_okSat
     (source := { source with rest := .bind x (.fir (.call callee args)) :: rest' })
-    coerceCallSpec_of lookup cursor (rel.withRest _) supply hdefs
-    himmT rfl real hvs hfits inv hretFit wordRes Post (fun hslots hstep => by
-      rw [hpws] at hslots
-      have hargsRel := arrArgsRel_of_expected hlen (cellSlots_slotsRelW hslots)
+    lookup cursor (rel.withRest _) supply hdefs himmT rfl real hvs hfits inv hretFit wordRes Post
+    (fun hslots hstep => by
+      rw [hpws, hsats] at hslots
+      have hlen' : (satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs).length =
+          (arrOpParamWidths k op).length := by
+        rw [satVals_length]; exact hlen
+      have hargsRel := arrArgsRel_of_expected hlen' (cellSlots_slotsRelW hslots)
       obtain ⟨wObj, entryEnv, hfn, hbind, hout⟩ := call hargsRel hstep
       refine ⟨wObj, entryEnv, hfn, hbind, ?_⟩
       rcases hout with ⟨c, resW, mem', hret, addresses', hpost, hresRel, haddr⟩ | hheap
@@ -583,7 +695,7 @@ theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
         exact cellSlot_of_arrResRel hresRel
       · exact .inr hheap) callers
 
-/-- **`CellsCursor.step_arrPrim_trap` at `source`**, generic in `R`: for out-of-bounds trapping
+/-- **`CellsCursor.step_arrPrim_trapSat` at `source`**, generic in `R`: for out-of-bounds trapping
 `get`/`set`. -/
 theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {P : Cfg.Program} {lp : Lir.Program} {ok : Own.Body → Prop}
@@ -606,8 +718,12 @@ theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordD
     {k : ElemKind} {op : Src.ArrOp}
     (hlen : vs.length = (arrOpParamWidths k op).length)
     (hpws : R.paramWidths callee 0 = arrExpectedParamWidths k op)
-    (hraw : ∀ (i : Nat) sw v, (arrExpectedParamWidths k op).getD i none = some sw →
-      vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ n < sw.size)
+    (hsats : R.satParams callee = arrSatParams k op)
+    (hfit : ∀ (i : Nat) sw v, (arrExpectedParamWidths k op).getD i none = some sw →
+      vs[i]? = some v →
+      ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size))
+    (helem : ∀ (i : Nat) v, (arrExpectedParamWidths k op).getD i none = some .w64 →
+      arrElemPos op = some i → vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ n < 2 ^ 64)
     (hkeepF : ∀ y, R.varWidth source.fn y = some .w64 →
       NatCells.keepsRaw .w64 (σf y) (W.mem source.fn y) = true)
     (hvar : ∀ (i : Nat) y w, args[i]? = some (.var y) → logical[i]? = some w →
@@ -618,7 +734,8 @@ theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordD
     (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
     (call : ∀ {mem₁ : X86.Memory} {bump₁ : Lir.Word} {slots₁ : List Slot}
         {lists₁ : Nat → List Lir.Word} {words : List Lir.Word},
-      ArrArgsRel addresses (arrOpParamWidths k op) vs words →
+      ArrArgsRel addresses (arrOpParamWidths k op)
+        (satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs) words →
       SlowStep ok H addresses mem H addresses mem₁ ext context base bump₁ limit regionBytes
         slots₁ lists₁ →
       ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
@@ -630,15 +747,18 @@ theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordD
       Lir.step lp final = .trap) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  have hfits : ArgsFit R source.fn (R.paramWidths callee 0) args vs := by
-    rw [hpws]
-    exact arrPrim_argsFit hvs hden hraw hkeepF hvar htag
-  exact CellsCursor.step_arrPrim_trap
+  have hfits : ArgsFitSat H R source.fn (R.paramWidths callee 0) (R.satParams callee) args vs := by
+    rw [hpws, hsats]
+    exact arrPrim_argsFitSat hvs hden hfit helem hkeepF hvar htag
+  exact CellsCursor.step_arrPrim_trapSat
     (source := { source with rest := .bind x (.fir (.call callee args)) :: rest' })
-    coerceCallSpec_of lookup cursor (rel.withRest _) supply hdefs
-    himmT rfl real hvs hfits inv (fun hslots hstep => by
-      rw [hpws] at hslots
-      exact call (arrArgsRel_of_expected hlen (cellSlots_slotsRelW hslots)) hstep) callers
+    lookup cursor (rel.withRest _) supply hdefs himmT rfl real hvs hfits inv
+    (fun hslots hstep => by
+      rw [hpws, hsats] at hslots
+      have hlen' : (satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs).length =
+          (arrOpParamWidths k op).length := by
+        rw [satVals_length]; exact hlen
+      exact call (arrArgsRel_of_expected hlen' (cellSlots_slotsRelW hslots)) hstep) callers
 
 /-! ## Cells-level helpers for the owned side, shapes, and word results -/
 
@@ -1118,32 +1238,293 @@ theorem arrPrim_toListShape {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
   rw [hsh] at hvo
   exact ⟨_, e, len, hd, hvo, hle⟩
 
-/-- **Replaceable raw-operand fit**: combines `arr_prim_fitArgsN` (below `.w64`),
-`arrPrim_elemFit` (stored element at `.w64`), and the single open index-fit premise
-`ArrW64IndexFit` (non-element `.w64` positions). -/
-theorem arrPrim_rawFit_cells {F : Fir.Program} {L : Raw.ArrLayout} {W : WordDefs.WordDefs}
-    {H : Own.Heap true} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {f x : Nat}
-    {op : Src.ArrOp} {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
-    {ρo : Own.Env} {ρf : Fir.Env}
-    (henvOk : Fir.Shape.EnvOk L.cert Fir.Shape.arrEnc (L.cert.fn f) ρf)
-    (harrPrim : Raw.arrPrimConsistent F L.cert (L.cert.fn f) x op args = true)
-    (hstore : WordDefs.packedStoreOk F L W f x op args = true)
-    (hvs : Own.evalArgs ρo args = some vs) (hws : Fir.evalArgs ρf args = some ws)
-    (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
-    (hwl : ∀ y v, W.mem f y = true → ρo.get? y = some v → NatCells.WordLits.IsWord v)
-    (hne : op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck)
-    (hIdxFit : ArrW64IndexFit
-      (arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args true) op) op vs) :
-    ∀ (i : Nat) sw v,
+/-- `replicate` does not trap. -/
+private theorem evalArr_trap_ne_replicate {H : Own.Heap true} {op : Src.ArrOp}
+    {vs : List Own.RVal} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (htrap : Own.Plain.evalArr H op vs lc = .trap) : op ≠ .replicate := by
+  have hofOpt : ∀ {α : Type} {o : Option α}, Sem.Result.ofOption o ≠ .trap := by
+    intro α o; cases o <;> simp [Sem.Result.ofOption]
+  intro hrep; subst hrep
+  unfold Own.Plain.evalArr at htrap
+  cases hop : Src.ArrOp.replicate.eval (Own.pmodel H lc) (vs.map .val) with
+  | trap => exact absurd (Src.ArrOp.eval_trap hop) (by decide)
+  | stuck | timeout | resource _ => simp [hop] at htrap
+  | ok pv =>
+    simp only [hop] at htrap
+    cases pv with
+    | val u => exact hofOpt htrap
+    | arr ps =>
+      cases hp : Own.Plain.pvals ps with
+      | none => simp [hp] at htrap
+      | some us =>
+        simp only [hp, Own.Plain.placeArr] at htrap
+        cases us with
+        | nil => exact hofOpt htrap
+        | cons u us' =>
+          simp only [Own.Plain.inPlace, Own.Plain.placeCopy] at htrap
+          cases hinc : Own.Plain.incList H (u :: us') with
+          | none => simp [hinc] at htrap
+          | some _ => simp only [hinc] at htrap; exact hofOpt htrap
+    | list ps =>
+      cases lc with
+      | none => simp at htrap
+      | some pair =>
+        cases hp : Own.Plain.pvals ps with
+        | none => simp [hp] at htrap
+        | some us =>
+          simp only [hp] at htrap
+          cases ha : Own.Plain.allocList pair.1 pair.2 H us with
+          | none => simp [ha] at htrap
+          | some _ => simp only [ha] at htrap; exact hofOpt htrap
+
+private theorem hc0_satVals {H : Own.Heap true} {ws : List (Option Src.Width)}
+    {sats : List Bool} {vs : List Own.RVal}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0) :
+    ∀ v ∈ satVals H ws sats vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0 := by
+  intro v hv c hvc hck
+  rcases mem_satVals hv with h | ⟨_, rfl⟩
+  · exact hc0 v h c hvc hck
+  · cases hvc
+
+private theorem hdup_satVals {H : Own.Heap true} {ws : List (Option Src.Width)}
+    {sats : List Bool} {vs : List Own.RVal}
+    (hdup : ∀ v ∈ vs, Own.Rc.CanDup H v) :
+    ∀ v ∈ satVals H ws sats vs, Own.Rc.CanDup H v := by
+  intro v hv
+  rcases mem_satVals hv with h | ⟨_, rfl⟩
+  · exact hdup v h
+  · trivial
+
+private theorem hbnd_satVals {H : Own.Heap true} {ws : List (Option Src.Width)}
+    {sats : List Bool} {vs : List Own.RVal}
+    (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v) :
+    ∀ v ∈ satVals H ws sats vs, Own.Plain.Bounded H.size v := by
+  intro v hv
+  rcases mem_satVals hv with h | ⟨_, rfl⟩
+  · exact hbnd v h
+  · trivial
+
+private theorem huniqA_satVals {H : Own.Heap true} {k : ElemKind} {op : Src.ArrOp}
+    {vs : List Own.RVal} {p1 p2 : Bool}
+    (h1 : p1 = true → op = .set) (h2 : p2 = true → op = .push)
+    (huniqA : p1 = true ∨ p2 = true →
+      ∀ a rest l, vs = a :: rest → a = .loc l → ∃ b, H.cell? l = some (.live 1 .dyn b)) :
+    p1 = true ∨ p2 = true →
+      ∀ a rest l, satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs = a :: rest →
+        a = .loc l → ∃ b, H.cell? l = some (.live 1 .dyn b) := by
+  intro hp a rest l hsat hal
+  have hheadFalse : (arrSatParams k op).headD false = false := by
+    rcases hp with h | h
+    · rw [h1 h]; cases k <;> rfl
+    · rw [h2 h]; cases k <;> rfl
+  cases vs with
+  | nil => simp [satVals] at hsat
+  | cons v0 vs' =>
+    simp only [satVals, hheadFalse, satVal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+      List.cons.injEq] at hsat
+    obtain ⟨rfl, -⟩ := hsat
+    exact huniqA hp v0 vs' l rfl hal
+
+private theorem hkInL_satVals {H : Own.Heap true} {addresses : AddressMap} {mem : X86.Memory}
+    {k : ElemKind} {op : Src.ArrOp} {vs : List Own.RVal}
+    (hkInL : op = .ofLimbs → ∀ l, Own.RVal.loc l ∈ vs →
+      LiveArrKind addresses mem l (.packed .w64)) :
+    op = .ofLimbs → ∀ l, Own.RVal.loc l ∈
+        satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs →
+      LiveArrKind addresses mem l (.packed .w64) := by
+  intro hol l hmem
+  rcases mem_satVals hmem with h | ⟨_, h⟩
+  · exact hkInL hol l h
+  · cases h
+
+private theorem hbelow_satVals {H : Own.Heap true} {k : ElemKind} {op : Src.ArrOp}
+    {vs : List Own.RVal}
+    (hbelow : op = .toList → k = .packed .w64 → ∀ a qs, vs = [a] → a.asArr H = some qs →
+      ∀ q ∈ qs, ∃ n, n < 2 ^ 63 ∧ q = .lit (.nat n)) :
+    op = .toList → k = .packed .w64 →
+      ∀ a qs, satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs = [a] →
+        a.asArr H = some qs → ∀ q ∈ qs, ∃ n, n < 2 ^ 63 ∧ q = .lit (.nat n) := by
+  intro hop hk a qs hsat has
+  subst hop hk
+  rw [show arrSatParams (.packed .w64) .toList = [] from rfl, satVals_nil_sats] at hsat
+  exact hbelow rfl rfl a qs hsat has
+
+/-- **Trapping array call under saturated `.w64` operands**: trapping operations never include
+`replicate`, so `evalArr_satVals` preserves the trap directly. -/
+private theorem arrPrim_call_trap_sat {lp : Lir.Program} {l : Layout} {L : Raw.ArrLayout}
+    {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat} {op : Src.ArrOp} {args : List Fir.Arg}
+    {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hrun : ArrayInline.ArrRuntimeFuncs l lp)
+    (hwrap : ArrWrapperOk lp (ArrayNative.staticFns l)
+      (fun k op => ArrayNative.arrStaticOpId l k op true) ll)
+    (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
+    {callee : Lir.FunId}
+    (hcid : (if op == .set && uniqSets.isUniqSet f x then
+        some (ArrayUniq.setUniqId l (ArrayNative.arrOpKind L f x op args true))
+       else if op == .push && ArrayNative.staticPush L uniqSets f x args then
+        ArrayNative.pushUniqId l (ArrayNative.arrOpKind L f x op args true)
+       else ArrayNative.arrStaticOpId l (ArrayNative.arrOpKind L f x op args true) op true) =
+        some callee)
+    (hsup : op ≠ .ofLimbs → routeArrOp (ArrayNative.arrOpKind L f x op args true) op = true)
+    (htoListPin : op = .toList → lc.isSome = true)
+    {H : Own.Heap true} {addresses : AddressMap} {mem : X86.Memory} {ext : Nat → Nat}
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    (ready : UnifiedAllocatorReady H addresses mem ext context base bump limit slots lists)
+    (ordered : Own.Rc.HeapOk H) {vs : List Own.RVal} {words : List Lir.Word}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hcons : ∀ k', Own.Rc.refsIn k' (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) ≤
+      ext k')
+    (hdup : ∀ v ∈ vs, Own.Rc.CanDup H v) (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
+    (hargs : ArrArgsRel addresses
+      (arrOpParamWidths (ArrayNative.arrOpKind L f x op args true) op)
+      (satVals H (arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args true) op)
+        (arrSatParams (ArrayNative.arrOpKind L f x op args true) op) vs) words)
+    (hkIn : ArrInputsKindOk H lc addresses mem (ArrayNative.arrOpKind L f x op args true) op vs)
+    (huniqA : (op == .set && uniqSets.isUniqSet f x) = true ∨
+        (op == .push && ArrayNative.staticPush L uniqSets f x args) = true →
+      ∀ a rest l, vs = a :: rest → a = .loc l → ∃ b, H.cell? l = some (.live 1 .dyn b))
+    (hev : Own.Plain.evalArr H op vs lc = .trap) :
+    ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
+      Lir.bindParams {} wObj.params words = some entryEnv ∧
+      ArrTrapOutcome lp callee entryEnv mem context := by
+  have hne : op ≠ .replicate := evalArr_trap_ne_replicate hev
+  have hevSat : Own.Plain.evalArr H op
+      (satVals H (arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args true) op)
+        (arrSatParams (ArrayNative.arrOpKind L f x op args true) op) vs) lc = .trap := by
+    rw [evalArr_satVals hne (fun _ _ _ ha => asArr_length_lt_natCellMin ready ha)]
+    exact hev
+  exact arrPrim_call_trap hrun hwrap hll hlc hcid hsup htoListPin ready ordered
+    (hc0_satVals hc0) (fun k' => by rw [consumedVals_satVals]; exact hcons k')
+    (hdup_satVals hdup) (hbnd_satVals hbnd) hargs
+    ((arrInputsKindOk_satVals H lc addresses mem _ op vs).mpr hkIn)
+    (huniqA_satVals (fun h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; exact h.1)
+      (fun h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; exact h.1) huniqA)
+    hevSat
+
+/-- **Non-trapping array call under saturated `.w64` operands**: delegates to `arrPrim_call_ok`
+when saturation preserves `evalArr` (`evalArr_satVals`, `evalArr_satVals_replicate_lt`), and stops
+with `.heap` via `arrCallOutcomeK_replicate_big` for packed `replicate` at count `≥ 2^64`. -/
+private theorem arrPrim_call_ok_sat {lp : Lir.Program} {l : Layout} {L : Raw.ArrLayout}
+    {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat} {op : Src.ArrOp} {args : List Fir.Arg}
+    {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hrun : ArrayInline.ArrRuntimeFuncs l lp)
+    (hwrap : ArrWrapperOk lp (ArrayNative.staticFns l)
+      (fun k op => ArrayNative.arrStaticOpId l k op true) ll)
+    (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
+    (hofl : lp.funcs[ArrayNative.ofLimbsId l]? =
+      some (wrapOfLimbs ((ArrayNative.staticFns l).forKind (.packed .w64))))
+    {callee : Lir.FunId}
+    (hcid : (if op == .set && uniqSets.isUniqSet f x then
+        some (ArrayUniq.setUniqId l (ArrayNative.arrOpKind L f x op args true))
+       else if op == .push && ArrayNative.staticPush L uniqSets f x args then
+        ArrayNative.pushUniqId l (ArrayNative.arrOpKind L f x op args true)
+       else ArrayNative.arrStaticOpId l (ArrayNative.arrOpKind L f x op args true) op true) =
+        some callee)
+    (hsup : op ≠ .ofLimbs → routeArrOp (ArrayNative.arrOpKind L f x op args true) op = true)
+    (htoListPin : op = .toList → lc.isSome = true)
+    {H H' : Own.Heap true} {addresses : AddressMap} {mem : X86.Memory} {ext : Nat → Nat}
+    {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
+    (ready : UnifiedAllocatorReady H addresses mem ext context base bump limit slots lists)
+    (ordered : Own.Rc.HeapOk H) {vs : List Own.RVal} {words : List Lir.Word} {res : Own.RVal}
+    (hfit : ∀ (i : Nat) sw v,
       (arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args true) op).getD i none =
         some sw →
-      vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ n < sw.size := by
-  have hfit := arr_prim_fitArgsN (natCells := true) henvOk harrPrim hvs hws hds rfl hne
-  have helem := arrPrim_elemFit henvOk harrPrim hstore hvs hws hds hwl
-  refine arrPrim_rawFit hfit fun i v hsw hv => ?_
-  by_cases hpos : arrElemPos op = some i
-  · exact helem i v hsw hpos hv
-  · exact hIdxFit i v hsw hpos hv
+      vs[i]? = some v → ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size))
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hcons : ∀ k', Own.Rc.refsIn k' (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) ≤
+      ext k')
+    (hdup : ∀ v ∈ vs, Own.Rc.CanDup H v) (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
+    (hargs : ArrArgsRel addresses
+      (arrOpParamWidths (ArrayNative.arrOpKind L f x op args true) op)
+      (satVals H (arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args true) op)
+        (arrSatParams (ArrayNative.arrOpKind L f x op args true) op) vs) words)
+    (hkIn : ArrInputsKindOk H lc addresses mem (ArrayNative.arrOpKind L f x op args true) op vs)
+    (hkInL : op = .ofLimbs → ∀ l, Own.RVal.loc l ∈ vs → LiveArrKind addresses mem l (.packed .w64))
+    (huniqA : (op == .set && uniqSets.isUniqSet f x) = true ∨
+        (op == .push && ArrayNative.staticPush L uniqSets f x args) = true →
+      ∀ a rest l, vs = a :: rest → a = .loc l → ∃ b, H.cell? l = some (.live 1 .dyn b))
+    (hev : Own.Plain.evalArr H op vs lc = .ok (res, H'))
+    (hbelow : op = .toList → ArrayNative.arrOpKind L f x op args true = .packed .w64 →
+      ∀ a qs, vs = [a] → a.asArr H = some qs → ∀ q ∈ qs, ∃ n, n < 2 ^ 63 ∧ q = .lit (.nat n)) :
+    ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
+      Lir.bindParams {} wObj.params words = some entryEnv ∧
+      ProcOutcomeOk lp callee entryEnv mem context
+        (ArrPrimRet (ArrayNative.arrOpKind L f x op args true) op H H' res addresses
+          (arrNextExternal ext op vs res) context base limit mem slots) := by
+  have callAtSat : Own.Plain.evalArr H op
+      (satVals H (arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args true) op)
+        (arrSatParams (ArrayNative.arrOpKind L f x op args true) op) vs) lc = .ok (res, H') →
+      ∃ wObj entryEnv, lp.funcs[callee]? = some wObj ∧
+        Lir.bindParams {} wObj.params words = some entryEnv ∧
+        ProcOutcomeOk lp callee entryEnv mem context
+          (ArrPrimRet (ArrayNative.arrOpKind L f x op args true) op H H' res addresses
+            (arrNextExternal ext op vs res) context base limit mem slots) := by
+    intro hevSat
+    obtain ⟨wObj, entryEnv, hfn, hbind, hout⟩ := arrPrim_call_ok hrun hwrap hll hlc hofl hcid hsup
+      htoListPin ready ordered (hc0_satVals hc0)
+      (fun k' => by rw [consumedVals_satVals]; exact hcons k')
+      (hdup_satVals hdup) (hbnd_satVals hbnd) hargs
+      ((arrInputsKindOk_satVals H lc addresses mem _ op vs).mpr hkIn)
+      (hkInL_satVals hkInL)
+      (huniqA_satVals (fun h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; exact h.1)
+        (fun h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; exact h.1) huniqA)
+      hevSat (hbelow_satVals hbelow)
+    rw [arrNextExternal_satVals] at hout
+    exact ⟨wObj, entryEnv, hfn, hbind, hout⟩
+  by_cases hrep : op = .replicate
+  · subst hrep
+    cases hk : ArrayNative.arrOpKind L f x .replicate args true with
+    | boxed =>
+      rw [← hk]
+      refine callAtSat ?_
+      rw [hk, show arrSatParams .boxed .replicate = [] from rfl, satVals_nil_sats]
+      exact hev
+    | packed pw =>
+      have hargs' := hargs
+      rw [hk] at hargs'
+      rcases vs with _ | ⟨vn, _ | ⟨ve, _ | ⟨_, _⟩⟩⟩
+      · simp [arrOpParamWidths, satVals] at hargs'; cases hargs'
+      · simp [arrOpParamWidths, satVals] at hargs'; cases hargs' with | cons _ h => cases h
+      · obtain ⟨n, hn, -⟩ := hfit 0 .w64 vn
+          (by rw [hk]; simp [arrExpectedParamWidths, arrOpParamWidths, ArrayNative.x86ToSrcWidth])
+          rfl
+        by_cases hlt : n < 2 ^ 64
+        · rw [← hk]
+          refine callAtSat ?_
+          rw [hk, evalArr_satVals_replicate_lt hn hlt]
+          exact hev
+        · have hmin : min n (2 ^ 64 - 1) = 2 ^ 64 - 1 := by omega
+          have hsat : satVals H (arrExpectedParamWidths (.packed pw) .replicate)
+              (arrSatParams (.packed pw) .replicate) [vn, ve] =
+              [.lit (.nat (2 ^ 64 - 1)), ve] := by
+            simp [arrExpectedParamWidths, arrOpParamWidths, arrSatParams, satVals, satVal,
+              ArrayNative.x86ToSrcWidth, hn, hmin]
+          rw [hsat] at hargs'
+          cases hargs' with
+          | cons h0 hrest =>
+            cases hrest with
+            | cons _ hnil =>
+              cases hnil
+              obtain ⟨m, hm, -, rfl⟩ := h0
+              simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hm
+              rw [← hm]
+              obtain ⟨fn, wf, entryEnv, hwid, hfn, hbind, hout⟩ :=
+                arrCallOutcomeK_replicate_big hwrap ready (pw := pw) (H' := H')
+                  (external' := arrNextExternal ext .replicate [vn, ve] res) (res := res)
+                  (vs := [vn, ve])
+              have hcid' : ArrayNative.arrStaticOpId l (.packed pw) .replicate true =
+                  some callee := by
+                have h1 : (Src.ArrOp.replicate == Src.ArrOp.set) = false := rfl
+                have h2 : (Src.ArrOp.replicate == Src.ArrOp.push) = false := rfl
+                simpa only [h1, h2, Bool.false_and, Bool.false_eq_true, ↓reduceIte, hk] using hcid
+              have hfnEq : fn = callee := Option.some.inj (hwid.symm.trans hcid')
+              subst hfnEq
+              exact ⟨wf, entryEnv, hfn, hbind, ProcOutcomeOk.of_arrCall hout (fun h => by cases h)⟩
+      · simp [arrOpParamWidths, satVals] at hargs'
+        cases hargs' with | cons _ h1 => cases h1 with | cons _ h2 => cases h2
+  · refine callAtSat ?_
+    rw [evalArr_satVals hrep (fun _ _ _ ha => asArr_length_lt_natCellMin ready ha)]
+    exact hev
 
 /-! ## Per-activation composition (`cells_arrPrim_at`) and top-level row (`cells_arrPrim_result`) -/
 
@@ -1154,12 +1535,9 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
 
 /-- **`x := arr op args; k` at one activation on the cells route** (analogue of
-`arr_prim_result`), ending in `cells_bind_continue`. Every installed premise is discharged from
-`CellsAdmission`, `CellsProgramOk`, `CellsActivation` and `CellsHeapState`; only `hIdxFit`
-(`ArrW64IndexFit`) remains as the single replaceable index-fit premise. -/
+`arr_prim_result`), ending in `cells_bind_continue`. -/
 theorem cells_arrPrim_at
-    (hIdxFit : ∀ (k : ElemKind) (op : Src.ArrOp) (vs : List Own.RVal),
-      ArrW64IndexFit (arrExpectedParamWidths k op) op vs)
+    (facts : CellsFunFacts F bodies P pairs slow)
     (x : Fir.Var) (op : Src.ArrOp) (args : List Fir.Arg)
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
@@ -1171,7 +1549,6 @@ theorem cells_arrPrim_at
   intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
     sourceEnv ownedEnv roots lex ownedJoins sourceFunction function source target memory context
     base bump limit regionBytes slots lists callers sourceLookup before heap
-  have facts := adm.funFacts
   rw [show Own.Plain.eraseCode (.bind x (.prim (.arr op) args) k) =
       .bind x (.prim (.arr op) args) (Own.Plain.eraseCode k) from rfl, Fir.eval_bind_prim]
   have scope : x ∉ live ∧
@@ -1261,6 +1638,7 @@ theorem cells_arrPrim_at
     rwa [arrOpKind_cellsL, staticPush_cellsL] at hcidL
   have hcalleeGe := cellsArrPrim_callee_ge F P hcid
   have habi := cellsArrPrim_abi_expected F P pairs slow hcid
+  have hsatP := cellsArrPrim_satParams F P pairs slow hcid
   have hsup : op ≠ .ofLimbs →
       routeArrOp (ArrayNative.arrOpKind (cellsArrL F) source.fn x op args true) op = true :=
     cells_routeArrOp hcid
@@ -1435,8 +1813,9 @@ theorem cells_arrPrim_at
     have hevalTrap : Own.Plain.evalArr H op vs lc = .trap := by
       simpa [lc, Own.Plain.evalRhs_arr, hvs, Sem.Result.ofOption, Sem.Result.bind_ok] using hownTrap
     have hneStuck := evalArr_nonStuck_opEval (.inl hevalTrap)
-    have hraw := arrPrim_rawFit_cells hprimShape.envOk harrC.1 hstore hvs hws hds hwlOwned hneStuck
-      (hIdxFit _ op vs)
+    have hfitN := arr_prim_fitArgsN (natCells := true) hprimShape.envOk harrC.1 hvs hws hds rfl
+      hneStuck
+    have helemN := arrPrim_elemFit hprimShape.envOk harrC.1 hstore hvs hws hds hwlOwned
     have hkIn : ArrInputsKindOk H lc addresses memory
         (ArrayNative.arrOpKind (cellsArrL F) source.fn x op args true) op vs :=
       arr_prim_inputsKindOkN (natCells := true) heap.arr.ready heap.arr.ordered hparts
@@ -1446,9 +1825,10 @@ theorem cells_arrPrim_at
     rcases cells_arrPrim_step_trap (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
         lookup cursor before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
-        hraw hkeepF hvar htag inv (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
+        hsatP hfitN helemN hkeepF hvar htag inv
+        (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn
-          exact arrPrim_call_trap prog.runtime hwrapOk hllW hlcMatch hcid hsup htoListPin
+          exact arrPrim_call_trap_sat prog.runtime hwrapOk hllW hlcMatch hcid hsup htoListPin
             hstep.inv.ready heap.arr.ordered hc0 hconsBound hdup hbnd hargsRel hkIn₁ huniqA
             hevalTrap) callers with
       ⟨c, final, hstar, htrap⟩ | failed
@@ -1461,8 +1841,6 @@ theorem cells_arrPrim_at
     have hnoArrF : !F.ctors.any (·.key == .arr) = true := by
       rw [← hctorsEq]; simpa using adm.noArrCtor
     have hneStuck := evalArr_nonStuck_opEval (.inr ⟨(res, H'), hevalOk⟩)
-    have hraw := arrPrim_rawFit_cells hprimShape.envOk harrC.1 hstore hvs hws hds hwlOwned hneStuck
-      (hIdxFit _ op vs)
     have hfitN := arr_prim_fitArgsN (natCells := true) hprimShape.envOk harrC.1 hvs hws hds rfl
       hneStuck
     have helemN := arrPrim_elemFit hprimShape.envOk harrC.1 hstore hvs hws hds hwlOwned
@@ -1511,7 +1889,7 @@ theorem cells_arrPrim_at
     rcases cells_arrPrim_step (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
         lookup cursor before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
-        habi.2 hraw hkeepF hvar htag inv hdenRes hxKeeps hvalOkA hwordRes hget Post
+        hsatP habi.2 hfitN helemN hkeepF hvar htag inv hdenRes hxKeeps hvalOkA hwordRes hget Post
         (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn
           have hkInL₁ : op = .ofLimbs → ∀ l, Own.RVal.loc l ∈ vs →
@@ -1539,8 +1917,8 @@ theorem cells_arrPrim_at
           have hbelow₁ := arrPrim_toListBelow hstep.inv.ready
             (CellsHeapState.of_slowHeap hstep.inv).1.packed hkIn₁ htoListSh
           obtain ⟨wObj, entryEnv, hfn, hbindE, hout⟩ :=
-            arrPrim_call_ok prog.runtime hwrapOk hllW hlcMatch prog.ofLimbs hcid hsup htoListPin
-              hstep.inv.ready heap.arr.ordered hc0 hconsBound hdup hbnd hargsRel hkIn₁ hkInL₁
+            arrPrim_call_ok_sat prog.runtime hwrapOk hllW hlcMatch prog.ofLimbs hcid hsup htoListPin
+              hstep.inv.ready heap.arr.ordered hfitN hc0 hconsBound hdup hbnd hargsRel hkIn₁ hkInL₁
               huniqA hevalOk hbelow₁
           refine ⟨wObj, entryEnv, hfn, hbindE, ?_⟩
           rcases hout with ⟨c, resW, mem', hret, addresses', hpost⟩ | hheap
@@ -1633,14 +2011,11 @@ theorem cells_arrPrim_at
         hdsts ⟨rest', hrest', hcur⟩ (henv.withRest tail) hfused' htested'
     · exact CellsResultAt.of_failsHeap (by rw [hinit]; exact failed)
 
-/-- **The array-primitive row of the cells induction (`ArrPrimResultSpec`)**, parameterized only
-by the replaceable `.w64` index-fit lemma `ArrW64IndexFit`. -/
-theorem cells_arrPrim_result
-    (hIdxFit : ∀ (k : ElemKind) (op : Src.ArrOp) (vs : List Own.RVal),
-      ArrW64IndexFit (arrExpectedParamWidths k op) op vs) :
+/-- **The array-primitive row of the cells induction (`ArrPrimResultSpec`)**. -/
+theorem cells_arrPrim_result (facts : CellsFunFacts F bodies P pairs slow) :
     ArrPrimResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock :=
   fun x op args adm prog sourceJoins k next =>
-    cells_arrPrim_at hIdxFit x op args adm prog sourceJoins k next
+    cells_arrPrim_at facts x op args adm prog sourceJoins k next
 
 end
 

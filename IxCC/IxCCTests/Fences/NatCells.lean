@@ -113,6 +113,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsWordResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProjResult
 import IxCC.Cfg.Rc.Proof.Array.CellsArrSat
 import IxCC.Cfg.Rc.Proof.Array.CellsArrPrimResult
+import IxCC.Cfg.Rc.Proof.Array.CellsWholeCode
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1791,3 +1792,13 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_arrPrim_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_arrPrim_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_entries' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_entries
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_none' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_none
