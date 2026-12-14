@@ -17,8 +17,8 @@ consumed program `consumed P pairs` under the tables `cellsTablesOf F P pairs sl
   parameters read off the source function;
 * `keepsVar`, `keepsRet`: every register and result the layout keeps raw passes `keepsRaw` at its
   certified shape (`NatCells.cellsLayout`);
-* `boxOk`: no word-defined register reaches a tagged position (`BoxInstrOk`,
-  `wordBoxingRefusal_sound`). -/
+* `boxOk`, `boxTerm`: no word-defined register reaches a tagged position of an instruction
+  (`BoxInstrOk`) or of a terminator (`BoxTermOk`; `wordBoxingRefusal_sound`). -/
 
 set_option autoImplicit false
 
@@ -51,5 +51,8 @@ structure CellsFunFacts (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
     F.fun? f = some sfd → ∀ b ∈ fd.blocks, ∀ i ∈ b.body,
       NatCells.BoxInstrOk (cellsTablesOf F P pairs slow).toRawTables (cellsL F P)
         (NatCells.regShapes (cellsL F P) f sfd) (cellsW F P) f i
+  boxTerm : ∀ f fd sfd, f < P.base.size → (consumed P pairs).fun? f = some fd →
+    F.fun? f = some sfd → ∀ b ∈ fd.blocks,
+      NatCells.BoxTermOk (cellsTablesOf F P pairs slow).toRawTables (cellsW F P) f fd b.term
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

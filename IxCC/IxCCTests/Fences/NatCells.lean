@@ -81,6 +81,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCtlSpecs
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrSpecs
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimGuard
+import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
+import IxCC.Cfg.Rc.Proof.Array.CellsShapeStep
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1409,3 +1411,15 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.InstrLitOk.hlit' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.InstrLitOk.hlit
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.prefix
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.of_failsHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsResultAt.of_failsHeap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.prefix' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.prefix
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsShapeState.bind_update' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsShapeState.bind_update
