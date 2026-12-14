@@ -1131,7 +1131,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
 
   -- 5. Detached `.ix.cert` mode (omitted closure/equations, supplied externally) + mismatch refusal
   let envBytes ← IO.FS.readBinFile s!"{fx}/fib.ixe"
-  let eqBytes ← IO.FS.readBinFile s!"{fx}/fib.equations.json"
+  let eqText ← IO.FS.readFile s!"{fx}/fib.equations.json"
+  let eqJson ← IO.ofExcept (Lean.Json.parse eqText)
+  let eqBytes := (← IO.ofExcept ((Recheck.hintsOfJson eqJson).mapError (·.render))).encode
   let (_, payloadBytes) ← IO.ofExcept ((extractTrailer fibBytes).mapError (·.render))
   let payload ← IO.ofExcept ((Payload.decode payloadBytes).mapError (·.render))
   let coreBytes := zeroShdr (fibBytes.extract 0 vFib.coreSize)
@@ -1141,15 +1143,20 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expectRefused a "detached .ix.cert without --closure/--equations" detachedImg none none
   expectRefused a "detached .ix.cert with wrong --closure (gcd.ixe)" detachedImg (some gcdEnvBytes) (some eqBytes)
   expectRefused a "detached .ix.cert with corrupted --closure" detachedImg (some (envBytes.set! 10 (envBytes.get! 10 ^^^ 0xFF))) (some eqBytes)
+  expectRefused a "detached .ix.cert with a trailing byte after the external sidecar" detachedImg
+    (some envBytes) (some (eqBytes.push 0))
+  expectRefused a "detached .ix.cert with the external sidecar as JSON text" detachedImg
+    (some envBytes) (some eqText.toUTF8)
   match verifyExeBytes detachedImg (some envBytes) (some eqBytes) with
   | .ok vDet => expect a (vDet.claim == vFib.claim) "detached .ix.cert accepted with matching --closure/--equations"
   | .error e => expect a false s!"detached .ix.cert with matching external files refused: {e.render}"
   -- Embedded + mismatched external --closure must be refused!
   expectRefused a "embedded .ix.cert with mismatched external --closure" fibBytes (some (envBytes.push 0)) none
+  expectRefused a "embedded .ix.cert with mismatched external --equations" fibBytes none
+    (some (eqBytes.push 0))
   out := out.push "detached .ix.cert mode + external mismatch refusal passed"
 
   -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls (default `--opt` + `--rc on` + `--no-opt`)
-  let eqJson ← IO.ofExcept (Lean.Json.parse (String.fromUTF8! eqBytes))
   let inp ← IO.ofExcept ((Recheck.ingress envBytes eqJson []).mapError (·.render))
   let kernelAcceptedFile := fun (cfg : Recheck.Config) (claim : CompileClaim) (route : Route)
       (certBytes : ByteArray) =>

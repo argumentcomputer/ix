@@ -149,13 +149,11 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let some cclaim := CompileClaim.ofClaimBytes payload.claimBytes
     | IO.println "claim: malformed CompileClaim bytes"; return none
   let envBytes ← if payload.envBytes.isEmpty then IO.FS.readBinFile ixe else pure payload.envBytes
-  let eqRaw ← if payload.eqBytes.isEmpty then IO.FS.readBinFile eqs else pure payload.eqBytes
-  let equations ← match Exe.Cert.parseEquationsJson eqRaw with
-    | .ok j => pure j
-    | .error e => IO.println s!"equations: {e.render}"; return none
-  let hints ← match Recheck.hintsOfJson equations with
+  let hints? ← if payload.eqBytes.isEmpty then Src.Hints.ofK1String <$> IO.FS.readFile eqs
+    else pure ((Src.Hints.ofBytes payload.eqBytes).mapError (·.render))
+  let hints ← match hints? with
     | .ok h => pure h
-    | .error e => IO.println s!"equations: {e.render}"; return none
+    | .error e => IO.println s!"equations: {e}"; return none
   -- ingress as `verify-exe` does it
   let selCfg : Recheck.Config := { names := payload.rootNames }
   let roots := CompileClaim.selectTargetRootsH selCfg hints cclaim.target

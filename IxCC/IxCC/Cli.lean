@@ -214,7 +214,9 @@ It prints the claim (`executable certificate verified: …`).
 arity and sizes, then its environment root and role table; `--expect-target ADDR` and
 `--expect-env ADDR` (64 hexadecimal digits) reject (exit 3) an executable whose claim names
 another target or environment root, so "verified" can mean "a correct compile of this target in
-this environment". -/
+this environment". Its `--equations EQ.json` is `ix`'s sidecar, read as `compile` reads it; its
+binary encoding (`Src.Hints.encode`, the form the trailer carries) must equal the embedded one,
+or stands in for it when the trailer omits it. -/
 
 namespace IxCC.Cli
 
@@ -694,17 +696,26 @@ def readBin (f : FilePath) : ExceptT Err IO ByteArray := do
     | .ok b => pure b
     | .error e => throw (cliErr "cli.read" s!"{f}: {e}")
 
-def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json × ByteArray) := do
+def readText (f : FilePath) : ExceptT Err IO String := do
+  (IO.FS.readFile f).toBaseIO >>= fun
+    | .ok t => pure t
+    | .error e => throw (cliErr "cli.read" s!"{f}: {e}")
+
+/-- The JSON of `ix`'s equations sidecar `eqs` (`--equations`), its text bounded by
+`Src.Hints.checkJsonText` before it is parsed. -/
+def equationsOfText (eqs : FilePath) (text : String) : Except Err Lean.Json :=
+  match Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text with
+  | .ok j => .ok j
+  | .error e => .error { stage := .ingress, code := "hints", message := s!"{eqs}: {e}" }
+
+def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json) := do
   let some closure := o.closure | throw (cliErr "cli.args" "no closure")
   let some eqs := o.equations | throw (cliErr "cli.args" "no equations")
   let bytes ← readBin closure
-  let text ← (IO.FS.readFile eqs).toBaseIO >>= fun
-    | .ok t => pure t
-    | .error e => throw (cliErr "cli.read" s!"{eqs}: {e}")
-  let json ← match (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text) with
-    | .ok j => pure j
-    | .error e => throw { stage := .ingress, code := "hints", message := s!"{eqs}: {e}" }
-  pure (bytes, json, text.toUTF8)
+  let text ← readText eqs
+  match equationsOfText eqs text with
+  | .ok json => pure (bytes, json)
+  | .error e => throw e
 
 /-- A certified CLI certificate: zero-RC (route `plain`), plain-RC (`rc`), certified `--opt`
 zero-RC (`opt`), certified `--opt` plain-RC (`rcOpt`). -/
@@ -1084,7 +1095,7 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
     (Src.KernelFront.Reading.build acc p).mapError fun m =>
       { stage := .ingress, code := "faithful", message := m }
   let inp : Input := { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-  let eqBytes := if needEqBytes then (Src.Hints.toK1Json hints).compress.toUTF8 else ByteArray.empty
+  let eqBytes := if needEqBytes then hints.encode else ByteArray.empty
   pure (inp, proposals.size, tAutoMs, eqBytes)
 
 /-! ## Outcomes and exit statuses -/
@@ -1326,7 +1337,7 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
     claimBytes := out.claim.legacy.toClaimBytes
     certBytes := out.cert
     envBytes
-    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
+    eqBytes := c.inp.hints.encode
     certLevel
     trapAllowed
     shapeBytes
@@ -1946,9 +1957,12 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let extEnv? ← phase .usage (match o.closure with
     | some cf => some <$> readBin cf
     | none => pure none)
-  let extEq? ← phase .usage (match o.equations with
-    | some ef => some <$> readBin ef
-    | none => pure none)
+  let extEq? ← match o.equations with
+    | some ef => do
+      let text ← phase .usage (readText ef)
+      let hints ← phase .rejected (lift fun _ => equationsOfText ef text >>= hintsOfJson)
+      pure (some hints.encode)
+    | none => pure none
   let (vc, tVerify) ← phase .rejected (timed (lift fun _ =>
     Exe.Cert.verifyExeBytesCertified o.effectiveCertLevel exeBytes extEnv? extEq? limits))
   let v := vc.verified
@@ -2260,19 +2274,21 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
   let (bytes, eqBytes, inp, tRead, tIngress, autoStats?, certRoots) ← phase .declined do
     match o.equations with
     | some _ =>
-      let ((bytes, json, eqBytes), tRead) ← timed (readInputs o)
-      let (json, eqBytes, ingressRoots, converted) ← lift fun _ => do
+      let ((bytes, json), tRead) ← timed (readInputs o)
+      let (json, ingressRoots, converted) ← lift fun _ => do
         if ((json.getObjVal? "format") >>= (·.getStr?)).toOption == some "ix/compile-equations/2" then
           let env ← (Ixon.V3.decodeAnonymousEnv bytes).mapError fun m =>
             { stage := .ingress, code := "decode", message := m }
           let (k1, _) ← (Src.AutoHints.normalizeEquationsJson env json o.roots).mapError fun m =>
             { stage := .ingress, code := "hints", message := m }
-          pure (k1, (k1.compress ++ "\n").toUTF8, ([] : List String), true)
+          pure (k1, ([] : List String), true)
         else
-          pure (json, eqBytes, o.roots, false)
-      let (inp, tIngress) ← timed (lift fun _ => ingress bytes json ingressRoots limits)
+          pure (json, o.roots, false)
+      let ((sidecar, inp), tIngress) ← timed (lift fun _ => do
+        let sidecar ← hintsOfJson json
+        pure (sidecar, ← ingressHints bytes sidecar ingressRoots limits))
       let certRoots := if converted then inp.names else o.roots
-      pure (bytes, eqBytes, inp, tRead, tIngress, (none : Option (Nat × Nat)), certRoots)
+      pure (bytes, sidecar.encode, inp, tRead, tIngress, (none : Option (Nat × Nat)), certRoots)
     | none =>
       let some closure := o.closure | throw (cliErr "cli.args" "no closure")
       let (bytes, tRead) ← timed (readBin closure)

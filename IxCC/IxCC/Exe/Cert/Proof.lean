@@ -568,20 +568,21 @@ theorem replayRouteCert_body_sound
     exact ⟨root, ce, hb, rfl⟩
   exact ⟨rc.table, cl, ⟨rfl, hcl⟩, cl.accepted, cl.tableRestricted, cl.modesOk, hrel, hvalid,
     routeReplayValid_target hvalid, hImmRun, hRcRun, hPlain, hMachine⟩
-/-- What the readers of `Check.inputs` produced: the typed certificate is what the payload's
-certificate file reads as under the payload's route. -/
+/-- What the readers of `Check.inputs` produced: the typed sidecar is what the resolved sidecar
+bytes read as, and the typed certificate is what the payload's certificate file reads as under
+the payload's route. -/
 theorem _root_.IxCC.Check.inputs_spec {ev : Check.Envelope} {extEnv? extEq? : Option ByteArray}
     {envBytes : ByteArray} {hints : Src.Hints} {rc : RouteCert}
     (h : Check.inputs ev extEnv? extEq? = .ok (envBytes, hints, rc)) :
-    RouteCert.ofBytesAt ev.payload.route ev.payload.certBytes = .ok rc := by
+    (∃ eqRaw, resolveEqBytes ev.payload extEq? = .ok eqRaw ∧ Src.Hints.ofBytes eqRaw = .ok hints) ∧
+      RouteCert.ofBytesAt ev.payload.route ev.payload.certBytes = .ok rc := by
   unfold Check.inputs at h
   obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨rc', hdec, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
+  obtain ⟨eqRaw, heq, h⟩ := except_bind_ok h
+  obtain ⟨_, hhints, h⟩ := except_bind_ok h
+  obtain ⟨_, hdec, h⟩ := except_bind_ok h
   cases h
-  exact hdec
+  exact ⟨⟨eqRaw, heq, hhints⟩, hdec⟩
 
 /-- The `VerifiedExe` a Mode `0x01` envelope's checks return. -/
 def _root_.IxCC.Check.Envelope.verified01 (ev : Check.Envelope) (a : Recheck.Artifact)

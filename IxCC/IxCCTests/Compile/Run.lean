@@ -208,7 +208,7 @@ def package (envBytes : ByteArray) (target : Ixon.Address) (opts : Compile.Optio
     claimBytes := out.claim.legacy.toClaimBytes
     certBytes := out.cert
     envBytes
-    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
+    eqBytes := c.inp.hints.encode
     route := match c.replay with
       | .zero .. => .plain
       | .plain .. => .rc }

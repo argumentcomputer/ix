@@ -1,3 +1,4 @@
+import IxCC.Recheck.Codec.Hints
 import IxCC.Recheck.Proof.Compile
 import IxCC.Compiler.Proof
 import IxCC.CompileClaim.Proof
@@ -559,3 +560,12 @@ claims': every root it refuses, `rootParamsAllNat` refuses. -/
 
 /-- info: 'IxCC.Recheck.Cert.ofBytes_toBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.Cert.ofBytes_toBytes
+
+/-- info: 'IxCC.Src.Hints.ofBytes_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Hints.ofBytes_eq
+
+/-- info: 'IxCC.Src.Hints.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Hints.decode_encode
+
+/-- info: 'IxCC.Src.Hints.ofBytes_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.Hints.ofBytes_encode

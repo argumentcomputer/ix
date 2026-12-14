@@ -5,6 +5,7 @@ import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.Route
+import IxCC.Recheck.Codec.Hints
 
 /-! # End-to-End Certified Executable Builder & Verifier (`ixcc verify-exe`)
 
@@ -359,7 +360,8 @@ def resolveEnvBytes (payload : Payload) (extEnv? : Option ByteArray) : Except Er
       .error (Exe.err "exe.cert.env" ".ix.cert omits closure bytes; supply --closure")
     else .ok payload.envBytes
 
-/-- Resolve equations JSON bytes from `.ix.cert` and optional external `--equations`. -/
+/-- Resolve the equations sidecar bytes (`Src.Hints.encode`) from `.ix.cert` and an optional
+external sidecar of the same encoding. -/
 def resolveEqBytes (payload : Payload) (extEq? : Option ByteArray) : Except Err ByteArray :=
   match extEq? with
   | some ext =>
@@ -369,15 +371,6 @@ def resolveEqBytes (payload : Payload) (extEq? : Option ByteArray) : Except Err 
     if payload.eqBytes.isEmpty then
       .error (Exe.err "exe.cert.eq" ".ix.cert omits equations bytes; supply --equations")
     else .ok payload.eqBytes
-
-/-- Parse and validate equations JSON bytes. -/
-def parseEquationsJson (eqRaw : ByteArray) : Except Err Lean.Json :=
-  match String.fromUTF8? eqRaw with
-  | none => .error (Exe.err "exe.cert.utf8" "invalid UTF-8 in equations JSON")
-  | some eqText =>
-    match Src.Hints.checkJsonText eqText >>= fun () => Lean.Json.parse eqText with
-    | .ok j => .ok j
-    | .error e => .error (Exe.err "exe.cert.eq" s!"invalid equations JSON: {e}")
 
 /-- Refusal of a certificate route the claim's policy does not admit
 (`CompileClaim.routeMismatchText`). -/
@@ -709,15 +702,14 @@ def envelope (exeBytes : ByteArray) : Except Err Envelope := do
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
 
 /-- The checker's inputs read from the payload: closure bytes, the typed equations sidecar
-(`Recheck.hintsOfJson`) and the replay certificate (`RouteCert.ofBytesAt` with the reader of the
+(`Src.Hints.ofBytes`) and the replay certificate (`RouteCert.ofBytesAt` with the reader of the
 payload's route). -/
 def inputs (ev : Envelope) (extEnv? extEq? : Option ByteArray) :
     Except Err (ByteArray × Src.Hints × RouteCert) := do
   let envBytes ← resolveEnvBytes ev.payload extEnv?
   let eqRaw ← resolveEqBytes ev.payload extEq?
-  let equations ← parseEquationsJson eqRaw
+  let hints ← Src.Hints.ofBytes eqRaw
   let rc ← RouteCert.ofBytesAt ev.payload.route ev.payload.certBytes
-  let hints ← Recheck.hintsOfJson equations
   pure (envBytes, hints, rc)
 
 /-- What stages S1–S6 return: the summary, the typed replay, the ingressed input and the
@@ -811,7 +803,7 @@ def verifyExeBytesCore (exeBytes : ByteArray)
 
 /-- Deterministically verify a hardened `.ix.cert` (Mode `0x01` replay OR Mode
 `0x02` replay-backed envelope) certified executable from its raw file bytes (plus
-optional external `.ixe` closure and equations JSON bytes when omitted from or
+optional external `.ixe` closure and equations sidecar bytes when omitted from or
 cross-checked against `.ix.cert`). -/
 def verifyExeBytes (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)

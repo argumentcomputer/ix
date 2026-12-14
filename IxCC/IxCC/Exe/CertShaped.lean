@@ -1647,7 +1647,6 @@ private theorem inputs_resolve {ev : Check.Envelope} {extEnv? extEq? : Option By
   obtain ⟨_, -, h⟩ := except_bind_ok h
   obtain ⟨_, -, h⟩ := except_bind_ok h
   obtain ⟨_, -, h⟩ := except_bind_ok h
-  obtain ⟨_, -, h⟩ := except_bind_ok h
   cases h
   exact he
 
