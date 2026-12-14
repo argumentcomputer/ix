@@ -270,13 +270,11 @@
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
               substituteInPlace Main.lean \
-                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
-                --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
-                --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
+                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
               substituteInPlace Ix/Cli/LegacyCmd.lean \
-                --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
-                --replace-fail 'Ix.Cli.AiurStages.compressCmd' '_root_.compressCmd' \
-                --replace-fail '    Ix.Cli.AiurStages.runStagesCmd;' ""
+                --replace-fail 'public import Ix.Cli.AiurStages' 'public import Ix.Cli.CompressCmd' \
+                --replace-fail 'Ix.Cli.AiurStages.legacyCompressCmd' 'Ix.Cli.CompressCmd.legacyCompressBaseCmd' \
+                --replace-fail 'Ix.Cli.AiurStages.runStagesCmd, ' ""
             '';
             # Preserve workspace-relative paths instead of shadowing local packages.
             preConfigure = ''

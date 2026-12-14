@@ -6,6 +6,9 @@ public import Ix.Common
 public import Ix.IxVM.ClaimHarness
 public import Ix.Ixon
 public import Ix.Store
+public import Ix.Cli.ConstsFile
+public import Ix.Cli.Options
+public import Lean.Data.Json
 
 /-! # `ix tree`: Build and Persist `Ix.AssumptionTree` Values
 
@@ -19,92 +22,103 @@ direct `Store.read root` lookup:
 
 public section
 
-open System (FilePath)
-
 namespace Ix.Cli.TreeCmd
 
-private def addrOfHex! (label : String) (s : String) : IO Address := do
-  match Address.fromString s with
-  | some a => pure a
-  | none =>
-    throw <| IO.userError
-      s!"error: {label}: expected 64-char hex (32-byte address), got {s.length}-char {s}"
+open Ix.Cli.Options
 
-/-- Parse a comma-separated list of hex addresses. Whitespace ignored;
-    empty entries dropped. -/
-private def parseAddrList (raw : String) : IO (Array Address) := do
-  let chunks := (raw.splitOn ",").map (fun s =>
-    s.trimAscii.toString) |>.filter (fun s => !s.isEmpty)
-  let mut acc : Array Address := #[]
+private def parseAddrList (raw : String) : Except String (Array Address) := do
+  let chunks := Ix.Cli.ConstsFile.parseCommaList raw
+  let mut acc : Array Address := Array.mkEmpty chunks.size
   for c in chunks do
-    acc := acc.push (← addrOfHex! "leaf" c)
-  pure acc
+    acc := acc.push (← parseHexAddr "leaf" c)
+  return acc
 
 def runTreeCanonical (p : Cli.Parsed) : IO UInt32 := do
   let some leavesArg := p.positionalArg? "leaves"
-    | p.printError "error: must specify <comma-separated leaf hex>"; return 1
-  let leaves ← parseAddrList (leavesArg.as! String)
+    | p.printError "error: must specify <comma-separated leaf hex>"; return exitUsage
+  let leaves ← match parseAddrList (leavesArg.as! String) with
+    | .ok ls => pure ls
+    | .error e => p.printError s!"error: {e}"; return exitUsage
   if leaves.isEmpty then
-    IO.eprintln "error: empty leaf set; cannot build a tree"
-    return 1
+    p.printError "error: empty leaf set; cannot build a tree"
+    return exitUsage
   let some tree := Ix.AssumptionTree.canonical leaves
     | IO.eprintln "error: canonical tree build returned none (post-dedup empty)"
-      return 1
-  let bytes := Ix.AssumptionTree.ser tree
-  StoreIO.toIO (Store.writeAt tree.root bytes)
-  IO.println (toString tree.root)
-  return 0
+      return exitError
+  try
+    let bytes := Ix.AssumptionTree.ser tree
+    StoreIO.toIO (Store.writeAt tree.root bytes)
+    if p.hasFlag "json" then
+      IO.println (Lean.Json.mkObj [
+        ("kind", Lean.Json.str "canonical"),
+        ("root", Lean.Json.str (toString tree.root)),
+        ("leaves", Lean.toJson leaves.size)
+      ]).compress
+    else
+      IO.println (toString tree.root)
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
-/-- Build the canonical merkle tree over every `Ixon.Env` constant
-    address in Lean's logic (the unsafe and partial constants, which no claim
-    certifies, left out) and persist it at `~/.ix/store/<root>`. It is
-    `IxVM.ClaimHarness.envCanonicalTree`; the root is what
-    `Claim.checkEnv root _` expects. -/
 def runTreeEnv (p : Cli.Parsed) : IO UInt32 := do
   let some ixeArg := p.positionalArg? "ixe"
-    | p.printError "error: must specify <ixe-path>"; return 1
+    | p.printError "error: must specify <ixe-path>"; return exitUsage
   let ixePath := ixeArg.as! String
-  let bytes ← IO.FS.readBinFile ixePath
-  let ixonEnv ← match Ixon.rsDeEnv bytes with
-    | .error e =>
-      IO.eprintln s!"error: failed to deserialize {ixePath}: {e}"; return 1
-    | .ok env => pure env
-  let some tree := IxVM.ClaimHarness.envCanonicalTree ixonEnv
-    | IO.eprintln s!"error: {ixePath} has no consts; cannot build env tree"
-      return 1
-  let tbytes := Ix.AssumptionTree.ser tree
-  StoreIO.toIO (Store.writeAt tree.root tbytes)
-  IO.println (toString tree.root)
-  return 0
+  try
+    let bytes ← IO.FS.readBinFile ixePath
+    let ixonEnv ← match Ixon.rsDeEnv bytes with
+      | .error e =>
+        IO.eprintln s!"error: failed to deserialize {ixePath}: {e}"; return exitError
+      | .ok env => pure env
+    let some tree := IxVM.ClaimHarness.envCanonicalTree ixonEnv
+      | IO.eprintln s!"error: {ixePath} has no consts; cannot build env tree"
+        return exitError
+    let tbytes := Ix.AssumptionTree.ser tree
+    StoreIO.toIO (Store.writeAt tree.root tbytes)
+    if p.hasFlag "json" then
+      IO.println (Lean.Json.mkObj [
+        ("kind", Lean.Json.str "env"),
+        ("root", Lean.Json.str (toString tree.root)),
+        ("source", Lean.Json.str ixePath)
+      ]).compress
+    else
+      IO.println (toString tree.root)
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
 def runTree (p : Cli.Parsed) : IO UInt32 := do
   p.printHelp
-  return 0
+  return exitOk
 
 end Ix.Cli.TreeCmd
 
-open Ix.Cli.TreeCmd in
-def treeCanonicalCmd : Cli.Cmd := `[Cli|
-  canonical VIA runTreeCanonical;
-  "Build the canonical sorted+padded merkle tree over the listed leaf addresses and persist it at `~/.ix/store/<merkle-root-hex>`. Prints the merkle root hex on stdout — that root is what `--asm` arguments on claims reference."
+open Ix.Cli.TreeCmd Ix.Cli.Options in
+def treeCanonicalCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    canonical VIA runTreeCanonical;
+    "Build and persist the canonical sorted+padded Merkle tree over the listed leaf addresses"
 
-  ARGS:
-    leaves : String; "Comma-separated 64-char hex leaf addresses (e.g. `<addr1>,<addr2>,...`)."
-]
+    ARGS:
+      leaves : String; "Comma-separated 64-char hex leaf addresses."
+  ] #[jsonFlag]
 
-open Ix.Cli.TreeCmd in
-def treeEnvCmd : Cli.Cmd := `[Cli|
-  env VIA runTreeEnv;
-  "Compute the canonical merkle tree over every constant in Lean's logic in a `.ixe` (unsafe and partial constants left out) and persist it at `~/.ix/store/<env-root-hex>`. Prints the env root hex — that root is what `ix claim check-env <root>` expects."
+open Ix.Cli.TreeCmd Ix.Cli.Options in
+def treeEnvCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    env VIA runTreeEnv;
+    "Build and persist the canonical Merkle tree over every logical constant in a `.ixe`"
 
-  ARGS:
-    ixe : String; "Path to a serialized Ixon env (`.ixe`)."
-]
+    ARGS:
+      ixe : String; "Path to a serialized Ixon env (`.ixe`)."
+  ] #[jsonFlag]
 
 open Ix.Cli.TreeCmd in
 def treeCmd : Cli.Cmd := `[Cli|
   tree VIA runTree;
-  "Build and persist `Ix.AssumptionTree` values to `~/.ix/store/`"
+  "Build and persist `Ix.AssumptionTree` values to the content-addressed store"
 
   SUBCOMMANDS:
     treeCanonicalCmd;

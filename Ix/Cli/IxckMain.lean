@@ -1,5 +1,6 @@
 import Cli
 import Ix.Common
+import Ix.Cli.Options
 import Ix.Cli.CheckLeanCmd
 import Ix.Cli.VerifyHostCmd
 import Ix.Runtime.Allocator
@@ -19,7 +20,4 @@ def ixckCmd : Cli.Cmd := `[Cli|
 
 def main (args : List String) : IO UInt32 := do
   Ix.Runtime.configureAllocator ()
-  if args.isEmpty then
-    ixckCmd.printHelp
-    return 0
-  ixckCmd.validate args
+  Ix.Cli.Options.runCli ixckCmd args

@@ -83,10 +83,10 @@ the Margin!"* (preprint).
 | **Ixon & Certified Compiler** | `Ix/CompileM.lean`, `Ix/Cert/`, [crates/ixon/src/lib.rs](crates/ixon/src/lib.rs) | Alpha-invariant content-addressed wire format (v5) and certified Lean-to-Ixon compiler (`Ix.Cert.compileReport`, proved by `Ix.Cert.CompileCorrect`). |
 | **IxCK** | `IxCK/Kernel/`, [IxCK/Kernel.lean](IxCK/Kernel.lean) | Certified Ixon typechecker derived from [con-leche](https://github.com/leanprover/con-leche). `Ix.Kernel.Admission.checkBytes_has_model` proves every accepted environment has a model in any set theory with an $\omega$-chain of Grothendieck universes (`checkBytes_no_proof_of_False`). |
 | **IxVM & Formal Aiur** | `Aiur/`, `IxVM/`, `MultiStark/`, `crates/aiur/`, `crates/ixvm/`, `crates/ix-prover/` | First-order zkDSL and formal Aiur circuit implementation of Ixon typechecking and evaluation with recursive multi-STARK aggregation (`ix shard`, `ix prove`, `ix verify`) and optional CUDA acceleration. |
-| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`d2ea2677`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress --stark` / `--stark-zk`, `IXSTARK6` v3, 1–8 hops, zero trusted setup), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
+| **Post-Quantum CertiFRI STARKs** | `Ix/Cert/MultiStark/`, `crates/stark-key/`, `crates/stark-shrinker/` | The soundness theorems cover the Lean Protocol `v6` STARK verifier. Tests compare the Rust verifier with Lean. Both use [CertiFRI](https://github.com/argumentcomputer/CertiFRI) (`d2ea2677`). Supported compact output is the transparent Endpoint 1 STARK shrinker (`ix compress` with `--mode stark` / `--mode stark-zk`, `IXSTARK6` v3, 1–8 hops, zero trusted setup), verified live in Lean by `OuterCompact.outerAcceptsStrict`. |
 | **IxCC (Certified x86-64)** | `IxCC/`, [IxCC/README.md](IxCC/README.md) | Certified Ixon-to-x86-64 native compiler (`ixcc compile`, `check-cert [--stdin]`, `verify-exe`) with `0` native externs and `202/202` `RootUse` capstones, including a [Route D checker](IxCC/docs/ep1-bridge.md) for grounded standard-input binaries. Zero-RC and plain-RC routes carry covered provenance (`provenanceCovered = true`); arbitrary-precision `--bignat` uses lib-pinned partial replay (`uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved). |
 | **IxCCAiur & Certified Frontend** | `IxCCAiur/`, [IxCCAiur/README.md](IxCCAiur/README.md) | Certified Lean-to-Formal-Aiur circuit compiler (`open scoped Ix.Circuit`) targeting Goldilocks, BN254 `Fr`, and BLS12-381 `Fr`, with a 202-root `CompiledIxVMClosureManifest` (`54,515` constants, standard Lean axioms only) and all 4 `IxCCAiur.Frontend.*` circuits (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, `verifyElabIxonLitePure`) certified separately. `ix elab --verify-claim` replays native elaboration and gives no typing judgment. |
-| **P2P Artifact Sharing** | `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix serve`, `ix connect`). |
+| **P2P Artifact Sharing** | `Ix/Cli/NetCmd.lean`, `Ix/Cli/ServeCmd.lean`, `Ix/Cli/ConnectCmd.lean` | Content-addressed Ixon exchange over [iroh](https://www.iroh.computer/) (`ix dev net serve|put|get`). |
 
 **Documentation guides:** [docs/README.md](docs/README.md) (index),
 [AGENTS.md](AGENTS.md) (repo & contributor map),
@@ -115,20 +115,19 @@ See [claims and assumptions](docs/claims.md).
   BLAKE3-256 and mandatory Stage-1 pinning. The byte-ROM results give 124 bits
   for one proof and 123 bits for two runs with the required binding evidence.
   Pass `--ixvm-vk` or `--aggr-vk` for pure Lean batch verification.
-- **Fixed-key aggregation (`--fixed-ixvm-vk`)** is covered across all 19 shapes
+- **Fixed-key aggregation (`--aggr-mode fixed`)** is covered across all 19 shapes
   by `Refine.Aggr.FixedTraversal` (`CompiledIxVMFixedAggrE2E` /
   `StreamDriverFixedE2E`), with its executable `StaticPolicy` predicate
   live-verified on the shipped `ixvm-c` and `aggregation-c` keys; deriving the
   root claim still requires an observed `TreeClosed` witness tree and the
   recursive-composition hypotheses (`ChildKnowledgeAfter`, `WellFounded Dep`).
 - **Endpoint 1** uses the strict Lean verifier `OuterCompact.outerAcceptsStrict`.
-  The outer byte-ROM levels are 124 bits for `--stark` and 123.7 bits for
-  `--stark-zk`. The 123-bit classical composition results assume
-  `ChildKnowledgeAfter`, matching keys and a valid chain. The default is a
-  single compiled-trace hop (`compiled-trace-v1`), while `tools/ep1-tiling2/`
-  and `tools/formal-aiur.keys` also pin a 5-hop `lean-tiling2-v1` ladder
-  (`Scripts/BuildEp1Tiling2Bundle.sh`) for `--multihop` compression and
-  zero-flag `ix verify --aggregate`.
+  The outer byte-ROM levels are 124 bits for `--mode stark` and 123.7 bits for
+  `--mode stark-zk`. The 123-bit classical composition results assume
+  `ChildKnowledgeAfter`, matching keys and a valid chain. `tools/ep1-tiling2/`
+  and `tools/formal-aiur.keys` pin the default multi-hop `lean-tiling2-v1`
+  ladder (`Scripts/BuildEp1Tiling2Bundle.sh`) alongside 1-hop `compiled-trace-v1`
+  (`--hops 1`), both verified by zero-flag `ix verify --aggregate`.
 
 Classical byte-ROM levels count bits of hashing work, including transcript payload words.
 Counting oracle queries instead gives about 111.5 bits for one inner proof at
@@ -156,9 +155,9 @@ a 32-byte seed and has no proved hiding guarantee.
   (~100b classical exTNFS, 0b PQ) and BLS12-381 (~113.4b classical Cheon on
   Filecoin `challenge_19`, 0b PQ) KZG/PLONK compression (`ix legacy`,
   `--aiur-stages`, `--aiur-gl`, `--aiur-chain`) and Solidity verifiers
-  (`contracts/`) are retained as legacy demonstrations only and refused by
-  `ix verify` unless `--allow-legacy` is passed. No release verifying key or
-  stage manifest is bundled for them.
+  (`contracts/`) are retained as legacy demonstrations only, confined strictly
+  to `ix legacy`, and refused by production `ix verify`. No release verifying
+  key or stage manifest is bundled for them.
 
 ## Performance
 
@@ -232,17 +231,17 @@ lake exe ix elab <source>.ix --out <file>.ixe --claim-out <file>.claim
 lake exe ixck check <file>.ixe
 
 # Compute the content address of a constant
-lake exe ix addr-of --ixe <file>.ixe <Constant.Name>
+lake exe ix env addr --ixe <file>.ixe <Constant.Name>
 
 # Shard an environment and generate an aggregated multi-STARK proof
-lake exe ix shard <file>.ixe --out <file>.ixes
-lake exe ix prove --aggregate --ixe <file>.ixe --ixes <file>.ixes
+lake exe ix shard split <file>.ixe --out <file>.ixes
+lake exe ix prove env <file>.ixe --aggregate --ixes <file>.ixes
 
 # Verify an aggregate proof (from the store or a file)
 lake exe ix verify --aggregate <proof-addr-or-file>
 
 # Shrink an aggregate proof into a compact transparent Endpoint 1 STARK
-lake exe ix compress --stark <proof-addr-or-file>
+lake exe ix compress <proof-addr-or-file>
 lake exe ix verify --aggregate <shrunk-proof-addr-or-file>
 
 # Compile an Ixon closure to a certified native x86-64 ELF executable (IxCC)
@@ -262,15 +261,15 @@ CUDA toolkit or runtime. Build `ix` with `IX_CUDA=1` (also accepts `true` or
 ```sh
 IX_CUDA=1 lake build ix
 lake exe ix compile Benchmarks/Compile/CompileInitStd.lean --out InitStd.ixe
-lake exe ix prove --gpu-device 0 --ixe InitStd.ixe Vector.extract_append
+lake exe ix prove claim --gpu-device 0 --ixe InitStd.ixe Vector.extract_append
 ```
 
 GPU proofs use the same Goldilocks/BLAKE3 protocol and wire format as CPU proofs
 and remain verifiable on CPU. Multi-GPU sharded aggregation
-(`ix prove --aggregate --lanes N --gpu-device 0 --ixe E --ixes M`) is documented
+(`ix prove env E --aggregate --lanes N --gpu-device 0 --ixes M`) is documented
 in [crates/ix-prover/src/lib.rs](crates/ix-prover/src/lib.rs).
 Benchmarks are tracked at https://bencher.dev/console/projects/ix/plots
-(`ix bench`, [docs/benchmarking.md](docs/benchmarking.md)).
+(`ix dev bench`, [docs/benchmarking.md](docs/benchmarking.md)).
 
 ### Testing
 

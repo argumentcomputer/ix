@@ -4,7 +4,7 @@ Ix 0.5.0 (Lean `4.34.1`, CertiFRI `d2ea2677`) ships three primary executables:
 
 | Binary | Role | Typical size | CUDA / Prover linked |
 |---|---|---:|---|
-| `ixck` | Standalone certified Lean kernel checker and host admission verifier (`check`, `verify-host`; `--version` reports `ixck [4.34.1\|0.5.0]`) | ~148 MB | Neither (CPU-only) |
+| `ixck` | Standalone certified Lean kernel checker and host admission verifier (`check`, `verify-host`; `--version` reports `4.34.1\|0.5.0`) | ~148 MB | Neither (CPU-only) |
 | `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI (`--version` reports `4.34.1\|0.5.0`) | ~653 MB | CPU default; CUDA opt-in via `IX_CUDA=1` |
 | `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs, supports grounded standard-input executables) | — | CPU-only |
 

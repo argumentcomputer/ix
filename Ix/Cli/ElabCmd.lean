@@ -1,5 +1,6 @@
 module
 public import Cli
+public import Ix.Cli.Options
 public import Ix.Frontend
 public import Ix.Frontend.Circuit.Entry
 public import Ix.Frontend.Circuit.IxonLite
@@ -19,6 +20,8 @@ and/or fail-closed verifying an existing `ElabClaim` against `<source.ix>`
 public section
 
 namespace Ix.Cli.ElabCmd
+
+open Ix.Cli.Options
 
 open Ix.Frontend
 open Ix.Frontend.Parser
@@ -229,7 +232,7 @@ def buildElabArtifacts (srcText : String) (fileName : String)
 def runElab (p : Cli.Parsed) : IO UInt32 := do
   let some srcPathArg := p.positionalArg? "source"
     | p.printError "error: must specify input .ix source file"
-      return 1
+      return exitUsage
   let srcPath := srcPathArg.as! String
   let srcText ← IO.FS.readFile srcPath
   let useLite := p.hasFlag "lite"
@@ -240,7 +243,7 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
     match verifyElabClaimAnyKind claimBytes srcText useLite with
     | .error err =>
       IO.eprintln s!"[elab] verify error: {err}"
-      return 1
+      return exitError
     | .ok true =>
       let claim ← IO.ofExcept (Ixon.ElabClaim.de claimBytes)
       if asJson then
@@ -254,10 +257,10 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
         IO.println j.compress
       else
         IO.println s!"[elab] VERIFIED ({kindLabel claim.kind}) claim={toHexLower claim.commit.hash}"
-      return 0
+      return exitOk
     | .ok false =>
       IO.eprintln s!"[elab] REJECTED claim {claimPath} against {srcPath}"
-      return 1
+      return exitError
   let seedPrelude := !p.hasFlag "no-prelude"
   let withSyntax := p.hasFlag "with-syntax"
   let withExports := p.hasFlag "with-exports"
@@ -266,29 +269,33 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
     | .ok k => pure k
     | .error e =>
       p.printError e
-      return 1
+      return exitUsage
+  -- Validate `--out` compatibility before elaborating or writing any sidecar files.
+  if p.hasFlag "out" then
+    let canEmitEnv := !useLite && (kind == .ixonEnv || kind == .singleConst)
+    unless canEmitEnv do
+      p.printError "error: -o/--out requires --kind ixon|single without --lite"
+      return exitUsage
   let (claim, stxBytes, ixonEnv?, constCount) ←
     match buildElabArtifacts srcText srcPath kind seedPrelude withSyntax withExports useLite with
     | .ok res => pure res
     | .error err =>
       IO.eprintln s!"[elab] error: {err}"
-      return 1
-  if let some stxOutFlag := p.flag? "stx-out" then
-    let stxOut := stxOutFlag.as! String
-    IO.FS.writeBinFile stxOut stxBytes
+      return exitError
   if let some outFlag := p.flag? "out" then
     let outPath := outFlag.as! String
     match ixonEnv? with
     | some ixonEnv =>
       let ixeBytes ← IO.ofExcept (Ixon.serEnv ixonEnv)
-      IO.FS.writeBinFile outPath ixeBytes
+      writeAtomic outPath ixeBytes
     | none =>
       IO.eprintln "[elab] error: --out requires --kind ixon|single without --lite"
-      return 1
+      return exitUsage
+  if let some stxOutFlag := p.flag? "stx-out" then
+    writeAtomic (stxOutFlag.as! String) stxBytes
   let claimBytes := Ixon.ElabClaim.ser claim
   if let some claimOutFlag := p.flag? "claim-out" then
-    let claimOut := claimOutFlag.as! String
-    IO.FS.writeBinFile claimOut claimBytes
+    writeAtomic (claimOutFlag.as! String) claimBytes
   if asJson then
     let j := Lean.Json.mkObj [
       ("ok", .bool true),
@@ -305,29 +312,31 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
     IO.println s!"[elab] sourceAddr  {toHexLower claim.sourceAddr.hash}"
     IO.println s!"[elab] outputAddr  {toHexLower claim.outputAddr.hash}"
     IO.println s!"[elab] claimCommit {toHexLower claim.commit.hash}"
-  return 0
+  return exitOk
 
 end Ix.Cli.ElabCmd
 
-open Ix.Cli.ElabCmd in
-def elabCmd : Cli.Cmd := `[Cli|
-  "elab" VIA runElab;
-  "Parse, elaborate, and emit/verify content-addressed ElabClaim (0xE8 0x0B) artifacts for .ix sources"
+open Ix.Cli.ElabCmd Ix.Cli.Options in
+def elabCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    "elab" VIA runElab;
+    "Parse, elaborate, and emit/verify content-addressed ElabClaim (0xE8 0x0B) artifacts for .ix sources"
 
-  FLAGS:
-    kind : String; "Output commitment kind: parse | alpha | ixon (default) | single."
-    "no-prelude"; "Disable standard Ix core prelude seeding during elaboration."
-    "with-syntax"; "Include canonical syntaxAddr (flags |= 0x04) in the emitted ElabClaim."
-    "with-exports"; "Include canonical exportsAddr (flags |= 0x08) in the emitted ElabClaim."
-    lite; "Use the self-contained first-order E12-lite Ixon v5 compiler (closed non-mutual modules)."
-    out : String; "Write compiled Ixon.Env (.ixe) bytes to path."
-    "stx-out" : String; "Write canonical Stx wire bytes to path."
-    "claim-out" : String; "Write canonical ElabClaim (0xE8 0x0B | 04 03) bytes to path."
-    "verify-claim" : String; "Fail-closed verify an existing ElabClaim file against the input source."
-    json; "Emit compact JSON summary to stdout."
+    FLAGS:
+      kind : String; "Output commitment kind: parse | alpha | ixon (default) | single."
+      "no-prelude"; "Disable standard Ix core prelude seeding during elaboration."
+      "with-syntax"; "Include canonical syntaxAddr (flags |= 0x04) in the emitted ElabClaim."
+      "with-exports"; "Include canonical exportsAddr (flags |= 0x08) in the emitted ElabClaim."
+      lite; "Use the self-contained first-order E12-lite Ixon v5 compiler (closed non-mutual modules)."
+      "stx-out" : String; "Write canonical Stx wire bytes to path."
+      "claim-out" : String; "Write canonical ElabClaim (0xE8 0x0B | 04 03) bytes to path."
+      "verify-claim" : String; "Fail-closed verify an existing ElabClaim file against the input source."
 
-  ARGS:
-    source : String; "Input .ix source file."
-]
+    ARGS:
+      source : String; "Input .ix source file."
+  ] #[
+    outFlag "Write compiled Ixon.Env (.ixe) bytes to path.",
+    jsonFlag "Emit compact JSON summary to stdout."
+  ]
 
 end

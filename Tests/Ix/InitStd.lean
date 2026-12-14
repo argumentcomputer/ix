@@ -133,19 +133,19 @@ def admission (out : String) : Option (Nat × Nat) := do
   let refused ← (refused.splitOn " refused").head?
   return ((← admitted.trimAscii.toString.toNat?), (← refused.trimAscii.toString.toNat?))
 
-/-- The `[check-lean] P/T subjects passed` line of `ix check-lean`: `(P, T)`. -/
+/-- The `[check] P/T subjects passed` line of `ix check kernel`: `(P, T)`. -/
 def passedCount (out : String) : Option (Nat × Nat) := do
   let line ← (out.splitOn "\n").find? fun l =>
-    l.startsWith "[check-lean] " && (l.splitOn " subjects passed").length > 1
-  let rest ← ((line.splitOn "[check-lean] ")[1]?)
+    l.startsWith "[check] " && (l.splitOn " subjects passed").length > 1
+  let rest ← ((line.splitOn "[check] ")[1]?)
   let frac ← (rest.splitOn " subjects passed").head?
   let [p, t] := frac.splitOn "/" | none
   return ((← p.trimAscii.toString.toNat?), (← t.trimAscii.toString.toNat?))
 
-#guard admission "x\n[check-lean] bound roles: 103 admitted, 0 refused\n" == some (103, 0)
-#guard admission "[check-lean] bound roles: 57 admitted, 2 refused" == some (57, 2)
+#guard admission "x\n[check] bound roles: 103 admitted, 0 refused\n" == some (103, 0)
+#guard admission "[check] bound roles: 57 admitted, 2 refused" == some (57, 2)
 #guard admission "no binding" == none
-#guard passedCount "[check-lean] 3/4 subjects passed (0 typed only), 4 checked/read records\n" ==
+#guard passedCount "[check] 3/4 subjects passed (0 typed only), 4 checked/read records\n" ==
   some (3, 4)
 
 /-- Run `ix` with `args`, logging the command line, its exit code and time. -/
@@ -180,13 +180,13 @@ def reference : IO UInt32 := do
   let dir ← IO.FS.createTempDir
   try
     let artifact := dir / "initstd.ixe"
-    let compiled ← runIx #["compile-lean", source, "--out", artifact.toString]
+    let compiled ← runIx #["compile", source, "--no-equations", "--out", artifact.toString]
     for l in linesWith compiled.stdout ["] compile:", "post-steps", "wrote"] do
       IO.println l
     unless compiled.exitCode == 0 && (← artifact.pathExists) do
       IO.eprintln (tail compiled)
       return ← reportChecks "initstd-reference"
-        #[("ix compile-lean on Init+Std passes its report checks", false)]
+        #[("ix compile on Init+Std passes its report checks", false)]
     IO.FS.createDirAll (keptArtifact.parent.getD ".")
     IO.FS.writeBinFile keptArtifact (← IO.FS.readBinFile artifact)
     let digest ← Ix.FileDigest.blake3File artifact
@@ -202,9 +202,9 @@ def reference : IO UInt32 := do
     -- so whole-artifact admission succeeds. The tier axioms require exit 9.
     let roles := (← IO.ofExcept Ix.Kernel.Reader.defaultTable).bound.size
     let failOut := dir / "refused.txt"
-    let checked ← runIx #["check-lean", artifact.toString, "--anon", "--fail-out", failOut.toString]
+    let checked ← runIx #["check", "kernel", artifact.toString, "--anon", "--fail-out", failOut.toString]
     let both := checked.stdout ++ "\n" ++ checked.stderr
-    for l in linesWith both ["bound roles:", "subjects passed", "[check-lean]"] do
+    for l in linesWith both ["bound roles:", "subjects passed", "[check]"] do
       IO.println l
     let expectedExit : UInt32 := if expected.refused.isEmpty then 9 else 3
     let expectedAxioms := [
@@ -215,7 +215,7 @@ def reference : IO UInt32 := do
       "db7d03f6a460b3eb4583c8a5252eaf12a0398bb055e67a1dc9c1dd87d96e02fa",
       "febfc7933805192b4db4460a9072fd9773b650e91e0a9b0eeac00d109c235cc4"]
     let expectedWarnings := expectedAxioms.map fun a =>
-      s!"[check-lean] WARNING tier axiom {a} has only a checked type"
+      s!"[check] WARNING tier axiom {a} has only a checked type"
     let exited := checked.exitCode == expectedExit
     unless exited do IO.eprintln (tail checked)
     let refused := ((← try IO.FS.readFile failOut catch _ => pure "").splitOn "\n").toArray.filterMap
@@ -228,10 +228,10 @@ def reference : IO UInt32 := do
       IO.eprintln s!"[initstd] the kernel's verdicts on the artifact differ from {referencePath}: \
         refused {refused}. If the change is meant to move them, record them there."
     reportChecks "initstd-reference" #[
-      ("ix compile-lean on Init+Std passes its report checks", compiled.exitCode == 0),
+      ("ix compile on Init+Std passes its report checks", compiled.exitCode == 0),
       (s!"the artifact's Blake3 digest is the reference's ({expected.blake3})", digest == expected.blake3),
       (s!"the artifact's size is the reference's ({expected.bytes} bytes)", size == expected.bytes),
-      (s!"ix check-lean --anon exits {expectedExit}", exited),
+      (s!"ix check kernel --anon exits {expectedExit}", exited),
       ("it reports exactly the six reference tier axioms and the tier count",
         linesWith checked.stdout ["WARNING tier axiom", "WARNING main"] == expectedWarnings &&
         checked.stdout.contains "922 tier constants typed only"),
@@ -268,7 +268,7 @@ def fidelity : IO UInt32 := do
   let dir ← IO.FS.createTempDir
   try
     let reportPath := dir / "validate-report.json"
-    let mut args := #["validate-lean", source, "--report", reportPath.toString, "--workers", "32"]
+    let mut args := #["dev", "validate-lean", source, "--report", reportPath.toString, "--workers", "32"]
     if ← keptArtifact.pathExists then
       args := args ++ #["--ixe", keptArtifact.toString]
     let out ← runIx args

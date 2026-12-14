@@ -1,83 +1,105 @@
 module
+
 public import Cli
 public import Ix.Iroh.Connect
+public import Ix.Cli.Options
+public import Lean.Data.Json
 
-/-! # `ix connect`: Iroh Storage Client CLI (`put` / `get`)
+/-! # `ix dev net put` / `ix dev net get`: Experimental Iroh P2P Client
 
-Client subcommands for putting and fetching content-addressed bytes against a remote Iroh
-storage server (`Ix.Iroh.Connect`). Set `RUST_LOG` to control Rust-side Iroh logging. -/
+Uploads arbitrary binary or UTF-8 payloads (`readBinFile` for `-f` / `--file`) and downloads
+hash-verified bytes (`-o` / `--out` or raw stdout; client diagnostics go to stderr). -/
 
 public section
 
-open Iroh.Connect
+namespace Ix.Cli.ConnectCmd
 
--- Use the `RUST_LOG` env var to specify Iroh log level in Rust
+open Ix.Cli.Options
+
 def runPutCmd (p : Cli.Parsed) : IO UInt32 := do
-  if !p.hasFlag "node-id" || !p.hasFlag "addrs" || !p.hasFlag "relay-url" then
-    p.printError "error: must specify --node-id, --addrs, and --relay-url"
-    return 1
-  let nodeId : String := p.flag! "node-id" |>.as! String
-  let addrs : Array String := p.flag! "addrs" |>.as! (Array String)
-  let relayUrl : String := p.flag! "relay-url" |>.as! String
-  let input ← do
-    match (p.flag? "input", p.flag? "file") with
-    | (.some input, .none) => pure <| input.as! String
-    | (.none, .some file) => IO.FS.readFile <| file.as! String
-    | _ => throw <| IO.userError "must specify --input or --file but not both"
+  let (some nodeId, some addrs, some relayUrl) :=
+    (p.flag? "node-id", p.flag? "addrs", p.flag? "relay-url")
+    | p.printError "error: must specify --node-id, --addrs, and --relay-url"
+      return exitUsage
+  let payload : ByteArray ← match p.flag? "input", p.flag? "file" with
+    | some input, none => pure (input.as! String).toUTF8
+    | none, some file =>
+      try IO.FS.readBinFile (file.as! String)
+      catch e => IO.eprintln s!"error: failed to read {file.as! String}: {e}"; return exitError
+    | _, _ =>
+      p.printError "error: specify exactly one of -i/--input or -f/--file"
+      return exitUsage
+  try
+    let hash ← Iroh.Connect.putBytes (nodeId.as! String) (addrs.as! (Array String))
+      (relayUrl.as! String) payload
+    if p.hasFlag "json" then
+      IO.println (Lean.Json.mkObj [
+        ("ok", Lean.Json.bool true),
+        ("hash", Lean.Json.str hash),
+        ("bytes", Lean.toJson payload.size)
+      ]).compress
+    else
+      IO.println s!"Pinned hash {hash}"
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
-  putBytes nodeId addrs relayUrl input
-  return 0
+def putCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    put VIA runPutCmd;
+    "Send raw bytes or a file (binary-safe) to an Iroh server node and print its BLAKE3 hash."
 
-def put : Cli.Cmd := `[Cli|
-  put VIA runPutCmd;
-  "Put bytes onto Iroh storage server"
-
-  FLAGS:
-    "node-id"  : String; "ID (public key) of the server node"
-    addrs  : Array String; "Direct UDP addresses for the server node"
-    "relay-url" : String; "URL of the relay server at which the server node can also be reached"
-    i, input : String; "Input to send send as bytes to server node"
-    f, file : String; "Path to local file to parse into bytes and send to server node"
-]
+    FLAGS:
+      "node-id" : String;       "Node ID of server node (required)."
+      "addrs" : Array String;   "Comma-separated socket addresses of server node (required)."
+      "relay-url" : String;     "Relay URL of server node (required)."
+      i, input : String;        "UTF-8 text payload to send."
+      f, file : String;         "Binary or text file to send."
+  ] #[jsonFlag]
 
 def runGetCmd (p : Cli.Parsed) : IO UInt32 := do
-  if !p.hasFlag "node-id" || !p.hasFlag "addrs" || !p.hasFlag "relay-url" then
-    p.printError "error: must specify --node-id, --addrs, and --relay-url"
-    return 1
-  let nodeId : String := p.flag! "node-id" |>.as! String
-  let addrs : Array String := p.flag! "addrs" |>.as! (Array String)
-  let relayUrl : String := p.flag! "relay-url" |>.as! String
-  let writeToDisk := p.hasFlag "write-to-disk"
-  let hash : String := p.positionalArg! "hash" |>.as! String
-  getBytes nodeId addrs relayUrl hash writeToDisk
-  return 0
+  let (some nodeId, some addrs, some relayUrl) :=
+    (p.flag? "node-id", p.flag? "addrs", p.flag? "relay-url")
+    | p.printError "error: must specify --node-id, --addrs, and --relay-url"
+      return exitUsage
+  let some hashArg := p.positionalArg? "hash"
+    | p.printError "error: must specify <hash>"; return exitUsage
+  try
+    let (_canonicalHash, bytes) ← Iroh.Connect.getBytes
+      (nodeId.as! String) (addrs.as! (Array String)) (relayUrl.as! String) (hashArg.as! String)
+    match p.flag? "out" with
+    | some outFlag =>
+      let outPath := outFlag.as! String
+      writeAtomic outPath bytes
+      IO.eprintln s!"Wrote {bytes.size} bytes to {outPath}"
+    | none =>
+      let stdout ← IO.getStdout
+      stdout.write bytes
+      stdout.flush
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
-def get : Cli.Cmd := `[Cli|
-  get VIA runGetCmd;
-  "Get bytes from Iroh storage server"
+def getCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    get VIA runGetCmd;
+    "Retrieve hash-verified bytes from an Iroh server node (writes to `-o/--out` or raw stdout)."
 
-  FLAGS:
-    "node-id"  : String; "ID (public key) of the server node"
-    addrs  : Array String; "Direct UDP addresses for the server node"
-    "relay-url" : String; "URL of the relay server at which the server node can also be reached"
-    w, "write-to-disk"; "Optionally write the retrieved bytes to disk"
+    FLAGS:
+      "node-id" : String;       "Node ID of server node (required)."
+      "addrs" : Array String;   "Comma-separated socket addresses of server node (required)."
+      "relay-url" : String;     "Relay URL of server node (required)."
 
-  ARGS:
-    hash : String; "Hash of bytes to retrieve from server node"
-]
+    ARGS:
+      hash : String; "Canonical 64-char lowercase hex BLAKE3 hash to fetch."
+  ] #[outFlag "Write fetched raw bytes to this file instead of stdout."]
 
--- TODO: Figure out how to inherit flags from the parent command, rather than re-declaring for each subcommand
-def runConnect (p : Cli.Parsed) : IO UInt32 := do
-  p.printHelp
-  return 0
+end Ix.Cli.ConnectCmd
 
-def connectCmd : Cli.Cmd := `[Cli|
-  connect VIA runConnect;
-  "Connect to an Iroh storage server"
-
-  SUBCOMMANDS:
-    put;
-    get
-]
+open Ix.Cli.ConnectCmd Ix.Cli.Options in
+def connectCmd : Cli.Cmd :=
+  mkGroupCmd "connect" "Connect to an Iroh server node (`put`, `get`)." #[putCmd, getCmd]
 
 end

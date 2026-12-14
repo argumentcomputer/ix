@@ -361,17 +361,17 @@ public def units : LSpec.Spec :=
         ("tier anon CLI", (fun (fx : Fixture) => fx.tierPath), #["--anon"], 0, "tier constants typed only"),
         ("selected consts CLI", (fun (fx : Fixture) => fx.path), #["--consts", "Nat.div"], 0, "selected checking only"),
         ("invalid artifact CLI", (fun (fx : Fixture) => fx.badPath), #[], 3, "artifact")] do
-      it s!"bound artifact consumers: ix check-lean {label}" do
+      it s!"bound artifact consumers: ix check kernel {label}" do
         let fx ← getFx
-        let out ← IO.Process.output { cmd := fx.ix.toString, args := #["check-lean", (pickFile fx).toString] ++ args, env := vars }
+        let out ← IO.Process.output { cmd := fx.ix.toString, args := #["check", "kernel", (pickFile fx).toString] ++ args, env := vars }
         ensure (out.exitCode == code && (out.stdout ++ out.stderr).contains text)
           s!"bound CLI control failed: {out.exitCode}\n{out.stdout}\n{out.stderr}"
-    it "bound artifact consumers: ix check-lean aggregate fail-out" do
+    it "bound artifact consumers: ix check kernel aggregate fail-out" do
       let fx ← getFx
       let failures := fx.dir / "aggregate-failures.txt"
       let out ← IO.Process.output {
         cmd := fx.ix.toString
-        args := #["check-lean", fx.badPath.toString, "--fail-out", failures.toString]
+        args := #["check", "kernel", fx.badPath.toString, "--fail-out", failures.toString]
         env := vars }
       ensure (out.exitCode == 3 && out.stderr.contains "artifact") "aggregate refusal exit changed"
       let lines := (← IO.FS.readFile failures).splitOn "\n" |>.map (·.trimAscii.toString)
@@ -406,11 +406,11 @@ public def units : LSpec.Spec :=
         ("strict meta", (fun (fx : Fixture) => fx.cheatPath), #[], exitUnsupported, fun (_ : Fixture) => #[]),
         ("strict anon", (fun (fx : Fixture) => fx.cheatPath), #["--anon"], exitUnsupported, fun (_ : Fixture) => #[]),
         ("conditional meta", (fun (fx : Fixture) => fx.cheatPath), #["--allow-user-axioms"], exitConditional,
-          fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check-lean]   {fx.cheatAddress} cheat", "no host statement"]),
+          fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check]   {fx.cheatAddress} cheat", "no host statement"]),
         ("conditional anon", (fun (fx : Fixture) => fx.cheatPath), #["--anon", "--allow-user-axioms"], exitConditional,
-          fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check-lean]   {fx.cheatAddress}"]),
+          fun (fx : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", s!"[check]   {fx.cheatAddress}"]),
         ("conditional selected", (fun (fx : Fixture) => fx.cheatPath), #["--allow-user-axioms", "--consts", "useCheat"], exitConditional,
-          fun (fx : Fixture) => #["selected checking: CONDITIONAL on 1 user axioms:", s!"[check-lean]   {fx.cheatAddress} cheat"]),
+          fun (fx : Fixture) => #["selected checking: CONDITIONAL on 1 user axioms:", s!"[check]   {fx.cheatAddress} cheat"]),
         ("conditional tiered", (fun (fx : Fixture) => fx.tierCheatPath), #["--anon", "--allow-user-axioms"], exitConditional,
           fun (_ : Fixture) => #["whole artifact: CONDITIONAL on 1 user axioms:", "conditional logical entry and typing tier"]),
         ("clean artifact with flag", (fun (fx : Fixture) => fx.boundPath), #["--allow-user-axioms"], 0,
@@ -421,7 +421,7 @@ public def units : LSpec.Spec :=
           fun (_ : Fixture) => #["role binding"])] do
       it s!"bound artifact consumers: user-axiom CLI ({label})" do
         let fx ← getFx
-        let out ← IO.Process.output { cmd := fx.ix.toString, args := #["check-lean", (pickFile fx).toString] ++ args, env := vars }
+        let out ← IO.Process.output { cmd := fx.ix.toString, args := #["check", "kernel", (pickFile fx).toString] ++ args, env := vars }
         let text := out.stdout ++ out.stderr
         ensure (out.exitCode == code && (mkTexts fx).all (fun t => text.contains t) &&
           (code == 0 || !out.stdout.contains "accepted all"))
@@ -431,7 +431,7 @@ public def units : LSpec.Spec :=
       let unused := fx.dir / "conditional.ixhc"
       let out ← IO.Process.output {
         cmd := fx.ix.toString
-        args := #["check-lean", fx.cheatPath.toString, "--allow-user-axioms", "--host-out", unused.toString]
+        args := #["check", "kernel", fx.cheatPath.toString, "--allow-user-axioms", "--host-out", unused.toString]
         env := vars }
       let text := out.stdout ++ out.stderr
       ensure (out.exitCode == 2 && text.contains "CONDITIONAL on 1 user axioms and issues no host statement" &&

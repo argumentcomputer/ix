@@ -2,14 +2,14 @@
 
 This walkthrough takes a Lean 4 module (or `.ix` frontend source) through content-addressed compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Multi-STARK proving and aggregation (`ix prove`), verification (`ix verify`), transparent Endpoint 1 STARK compression (`ix compress`), and 257-byte Merkle margin proofs (`ix margin`).
 
-Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` reports `4.34.1|0.5.0` and `ixck --version` reports `ixck [4.34.1|0.5.0]`).
+Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` and `ixck --version` both report `4.34.1|0.5.0`).
 
 ## 1. Compile a Lean Environment to Ixon
 
-Compile a Lean module (or file) with the certified Lean-to-Ixon compiler:
+Compile a Lean file with the certified Lean-to-Ixon compiler:
 
 ```sh
-ix compile MyModule --out mymod.ixe
+ix compile MyModule.lean --out mymod.ixe
 ```
 
 `mymod.ixe` is a canonical, content-addressed environment with role bindings and certificates attached.
@@ -39,16 +39,16 @@ ixck check mymod.ixe --host-out mymod.ixhc
 ixck verify-host <reported-statement-address> mymod.ixe --statement-file mymod.ixhc
 ```
 
-*(Note: `ix check-lean` and `ix verify-host` remain available for one release as deprecated aliases printing a notice to stderr; prefer `ixck check` and `ixck verify-host`.)*
+*(Note: `ix check kernel` is an identical alias for `ixck check` inside the `ix` binary; prefer standalone `ixck` when you want zero prover/CUDA linkage.)*
 
 ## 3. Prove a Single Constant on CPU
 
 From a trusted self-compile, look up a constant's content address, persist a `Check` claim, prove it, and verify it:
 
 ```sh
-ADDR=$(ix addr-of MyModule.myTheorem --ixe mymod.ixe)
+ADDR=$(ix env addr MyModule.myTheorem --ixe mymod.ixe)
 CLAIM=$(ix claim check "$ADDR")
-ix prove --claim "$CLAIM" --ixe mymod.ixe > proof.log
+ix prove claim --claim "$CLAIM" --ixe mymod.ixe > proof.log
 PROOF=$(tail -n 1 proof.log)
 ix verify "$PROOF"
 ```
@@ -64,11 +64,11 @@ For larger modules or libraries (e.g. `Init`, `Std`, or Mathlib), partition the 
 
 ```sh
 # 1. Partition constants for the machine's RAM and GPU budget
-ix shard mymod.ixe --out mymod.ixes
+ix shard split mymod.ixe --out mymod.ixes
 
 # 2. Prove all shards and fold into one CheckEnv aggregate root
 export AIUR_LANES_CACHE_DIR=$PWD/cache
-ix prove --ixe mymod.ixe --ixes mymod.ixes --aggregate \
+ix prove env mymod.ixe --ixes mymod.ixes --aggregate \
   --out-ixes mymod-proven.ixes > prove.out 2> prove.err
 
 ROOT_PROOF=$(tail -n 1 prove.out)
@@ -92,12 +92,12 @@ What `ix verify` enforces by default:
 Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, 1–8 hops, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
 
 ```sh
-# Transparent Protocol v6 outer proof
-SHRUNK=$(ix compress --stark "$ROOT_PROOF")
+# Transparent Protocol v6 outer proof (default: --mode stark, --profile compact, pinned multi-hop ladder)
+SHRUNK=$(ix compress "$ROOT_PROOF")
 ix verify "$SHRUNK"
 
 # Blinded Protocol v6-zk outer proof. The Rust prover has no proved hiding guarantee.
-SHRUNK_ZK=$(ix compress --stark-zk "$ROOT_PROOF")
+SHRUNK_ZK=$(ix compress --mode stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
 ```
 
@@ -109,7 +109,7 @@ ix verify "$SHRUNK" \
   --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
 
-`ix compress --stark` and `--stark-zk` default to the `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`) and 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`), `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`), and `--multihop` / `--tiling2-bundle <DIR>` for multi-hop `lean-tiling2-v1` (~400 KiB). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
+`ix compress` defaults to transparent `--mode stark`, `--profile compact` (`ULTRA_COMPACT_400KB_ZK`, `q = 55, qpow = 30`), and the pinned multi-hop `lean-tiling2-v1` ladder (~400 KiB); pass `--profile balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`), `--profile fast` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`), `--hops 1` for fast 1-hop `compiled-trace-v1` (~5 MiB), and `--tiling2-bundle <DIR>` for a custom multi-hop bundle. Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) are strictly confined under `ix legacy`; see [legacy-pairing.md](legacy-pairing.md).
 
 ## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
 

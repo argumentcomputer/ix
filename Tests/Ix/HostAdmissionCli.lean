@@ -206,6 +206,7 @@ private def checks : IO Nat := do
   exercise checker { artifact with main := some falseAddress } 1
   exercise checker tierArtifact 2
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  let ixck ← IO.FS.realPath ".lake/build/bin/ixck"
   let dir ← IO.FS.createTempDir
   try
     let logical := dir / "logical.ixe"
@@ -224,16 +225,22 @@ private def checks : IO Nat := do
       IO.FS.writeBinFile path (← IO.ofExcept (Ixon.serEnv env))
     let vars := #[("IX_KERNEL_CHECK_PROGRESS_MS", some "0"), ("IX_KERNEL_CHECK_SLOW_MS", some "0")]
     let calls ← IO.mkRef 0
-    let call := fun (args : Array String) (code : UInt32) (text : String) => do
+    let callIx := fun (args : Array String) (code : UInt32) (text : String) => do
       calls.modify (· + 1)
       let output ← IO.Process.output { cmd := ix.toString, args, env := vars }
       ensure (output.exitCode == code && (output.stdout ++ output.stderr).contains text)
-        s!"host CLI: expected {code}/{text}, got {output.exitCode}\n{output.stdout}\n{output.stderr}"
+        s!"ix CLI: expected {code}/{text}, got {output.exitCode}\n{output.stdout}\n{output.stderr}"
+      return output
+    let callIxck := fun (args : Array String) (code : UInt32) (text : String) => do
+      calls.modify (· + 1)
+      let output ← IO.Process.output { cmd := ixck.toString, args, env := vars }
+      ensure (output.exitCode == code && (output.stdout ++ output.stderr).contains text)
+        s!"ixck CLI: expected {code}/{text}, got {output.exitCode}\n{output.stdout}\n{output.stderr}"
       return output
     for (path, flags, accepted) in [(logical, #[], "logical admission replayed"),
         (tier, #["--anon"], "tier constants typed only")] do
       let expected := if path == tier then _root_.Ix.Cli.CheckLeanCmd.exitTier else 0
-      let output ← call (#["check-lean", path.toString, "--host-out", statement.toString] ++ flags)
+      let output ← callIx (#["check", "kernel", path.toString, "--host-out", statement.toString] ++ flags)
         expected "host admission statement:"
       let raw ← IO.FS.readBinFile statement
       let address := Address.admissionHash raw
@@ -242,47 +249,47 @@ private def checks : IO Nat := do
       ensure (match parsed.kind with | .logical => path == logical | .tiered .. => path == tier)
         "whole CLI statement kind disagrees with actual input"
       let verify := #["verify-host", toString address, path.toString, "--statement-file", statement.toString]
-      let replay ← call verify expected accepted
+      let replay ← callIxck verify expected accepted
       ensure (replay.stdout.contains "published names not compared") "replay omitted its name policy"
       if path == tier then
         let line := s!"tier axiom {unsafeAddress}"
         ensure (output.stdout.contains line && replay.stdout.contains line)
           "tier admission or replay omitted the unsafe axiom address"
-      let _ ← call (verify.set! 1 (toString (Address.admissionHash "wrong address".toUTF8)))
+      let _ ← callIxck (verify.set! 1 (toString (Address.admissionHash "wrong address".toUTF8)))
         3 "stored bytes do not match their address"
       -- Readdress the changed expected statement so replay/equality, rather
       -- than the storage hash guard, must reject it against the same artifact.
       let changed := { parsed with bindingHash := Address.admissionHash "different binding".toUTF8 }
       let changedRaw ← IO.ofExcept changed.bytes
       IO.FS.writeBinFile tampered changedRaw
-      let _ ← call #["verify-host", toString (Address.admissionHash changedRaw), path.toString,
+      let _ ← callIxck #["verify-host", toString (Address.admissionHash changedRaw), path.toString,
         "--statement-file", tampered.toString] 3 "commitments differ from actual admitted artifact"
       for invalid in [unbound, thin] do
-        discard <| call (verify.set! 2 invalid.toString) 3 ""
+        discard <| callIxck (verify.set! 2 invalid.toString) 3 ""
       IO.FS.writeBinFile tampered (raw.set! 4 2)
-      discard <| call #["verify-host", toString (Address.admissionHash (raw.set! 4 2)), path.toString,
+      discard <| callIxck #["verify-host", toString (Address.admissionHash (raw.set! 4 2)), path.toString,
         "--statement-file", tampered.toString] 3 "unsupported version"
     for flags in [#["--consts", "Nat.div"], #["--max", "1"]] do
-      let _ ← call (#["check-lean", logical.toString, "--host-out", unused.toString] ++ flags)
+      let _ ← callIx (#["check", "kernel", logical.toString, "--host-out", unused.toString] ++ flags)
         2 "requires a complete bound artifact check"
       ensure (!(← unused.pathExists)) "ineligible selection persisted a host statement"
-    let _ ← call #["check-lean", thin.toString, "--host-out", unused.toString]
+    let _ ← callIx #["check", "kernel", thin.toString, "--host-out", unused.toString]
       3 "thin artifact assumptions"
     ensure (!(← unused.pathExists)) "thin refusal persisted a closed host statement"
     -- The binding is printed and compared with the default role table; literal
     -- support moved off the default table's records is refused by both commands unless
     -- --allow-custom-literal-support, which prints a warning.
-    let honest ← call #["check-lean", logical.toString] 0
+    let honest ← callIx #["check", "kernel", logical.toString] 0
       "literal support: every bound literal-support role is at the default table's record"
-    ensure (honest.stdout.contains "[check-lean] role binding: ") "check-lean did not print the binding"
+    ensure (honest.stdout.contains "[check] role binding: ") "check kernel did not print the binding"
     let movedLine := s!"String.ofList bound to {aliasOfList}, not the default table's {realOfList}"
     for flags in [#[], #["--anon"]] do
-      let out ← call (#["check-lean", moved.toString, "--host-out", unused.toString] ++ flags) 3
+      let out ← callIx (#["check", "kernel", moved.toString, "--host-out", unused.toString] ++ flags) 3
         "--allow-custom-literal-support"
       ensure (out.stdout.contains movedLine && !out.stdout.contains "accepted all")
         s!"moved literal support: refusal did not name the role, or the run went on\n{out.stdout}"
       ensure (!(← unused.pathExists)) "a refused binding persisted a host statement"
-    let allowed ← call #["check-lean", moved.toString, "--allow-custom-literal-support",
+    let allowed ← callIx #["check", "kernel", moved.toString, "--allow-custom-literal-support",
       "--host-out", statement.toString] 0 "WARNING (--allow-custom-literal-support)"
     ensure (allowed.stdout.contains movedLine && allowed.stdout.contains "accepted all")
       s!"--allow-custom-literal-support did not report the role or the admission\n{allowed.stdout}"
@@ -295,36 +302,24 @@ private def checks : IO Nat := do
     -- Moved True is STILL refused (exit 3) even under --allow-custom-literal-support
     let movedTrueLine := s!"True bound to {aliasTrue}, not the default table's {realTrue}"
     for flags in [#[], #["--allow-custom-literal-support"]] do
-      let refusedTrue ← call (#["check-lean", movedTrue.toString, "--host-out", unused.toString] ++ flags) 3
+      let refusedTrue ← callIx (#["check", "kernel", movedTrue.toString, "--host-out", unused.toString] ++ flags) 3
         "True and True.intro remain pinned"
       ensure (refusedTrue.stdout.contains movedTrueLine && !refusedTrue.stdout.contains "accepted all")
         s!"moved True was not refused with flags {flags}\n{refusedTrue.stdout}"
       ensure (!(← unused.pathExists)) "a refused moved-True binding persisted a host statement"
     let movedAddress := Address.admissionHash (← IO.FS.readBinFile statement)
     let replay := #["verify-host", toString movedAddress, moved.toString, "--statement-file", statement.toString]
-    let refusedReplay ← call replay 3 "--allow-custom-literal-support"
+    let refusedReplay ← callIxck replay 3 "--allow-custom-literal-support"
     ensure (refusedReplay.stdout.contains movedLine && !refusedReplay.stdout.contains "replayed")
       s!"verify-host accepted moved literal support by default\n{refusedReplay.stdout}"
-    let allowedReplay ← call (replay.push "--allow-custom-literal-support") 0
+    let allowedReplay ← callIxck (replay.push "--allow-custom-literal-support") 0
       "WARNING (--allow-custom-literal-support)"
     ensure (allowedReplay.stdout.contains released && allowedReplay.stdout.contains truePinned &&
         allowedReplay.stdout.contains "replayed")
       s!"verify-host under the flag did not describe RolePins.trustAnchors\n{allowedReplay.stdout}"
-    let _ ← call #["verify-host", "bad-address", logical.toString] 2 "64 hexadecimal characters"
-    let _ ← call #["verify-host", toString falseAddress, logical.toString,
+    let _ ← callIxck #["verify-host", "bad-address", logical.toString] 2 "64 hexadecimal characters"
+    let _ ← callIxck #["verify-host", toString falseAddress, logical.toString,
       "--statement-file", (dir / "missing").toString] 1 ""
-    -- Deprecated `ix check-lean` and `ix verify-host` emit deprecation warnings to stderr,
-    -- while standalone `ixck` carries `check` and `verify-host` without deprecation noise.
-    let deprCheck ← call #["check-lean", logical.toString] 0 "accepted all"
-    ensure (deprCheck.stderr.contains "deprecated" && deprCheck.stderr.contains "ixck check")
-      s!"ix check-lean did not emit deprecation warning to stderr:\n{deprCheck.stderr}"
-    let ixck ← IO.FS.realPath ".lake/build/bin/ixck"
-    let callIxck := fun (args : Array String) (code : UInt32) (text : String) => do
-      calls.modify (· + 1)
-      let output ← IO.Process.output { cmd := ixck.toString, args, env := vars }
-      ensure (output.exitCode == code && (output.stdout ++ output.stderr).contains text)
-        s!"ixck CLI: expected {code}/{text}, got {output.exitCode}\n{output.stdout}\n{output.stderr}"
-      return output
     let ixckHelp ← callIxck #["--help"] 0 "verify-host"
     ensure (ixckHelp.stdout.contains "check") s!"ixck --help omitted `check`:\n{ixckHelp.stdout}"
     -- These changes preserve the kernel reading but change the address.

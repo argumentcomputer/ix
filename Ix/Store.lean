@@ -26,25 +26,70 @@ def StoreIO.toIO (sio: StoreIO α) : IO α :=
 
 namespace Store
 
+/-- Process-level override for the content-addressed store directory, set by the
+global `--store <dir>` CLI flag. Takes precedence over `IX_STORE_DIR` and the
+default `$HOME/.ix/store`. -/
+private initialize storeDirOverrideRef : IO.Ref (Option FilePath) ← IO.mkRef none
+
+/-- Set or clear the process-level store directory override (`--store`). -/
+def setStoreDirOverride (dir? : Option FilePath) : IO Unit :=
+  storeDirOverrideRef.set dir?
+
+/-- Read the current process-level store directory override, if any. -/
+def getStoreDirOverride : IO (Option FilePath) :=
+  storeDirOverrideRef.get
+
 def getHomeDir : StoreIO FilePath := do
   match ← IO.getEnv "HOME" with
   | .some path => return ⟨path⟩
   | .none => throw .noHome
 
--- TODO: make this the default dir for the store, but customizable
+/-- Resolve the store directory in order: `--store` override, `IX_STORE_DIR`
+environment variable, then `$HOME/.ix/store`. Creates the directory if absent. -/
 def storeDir : StoreIO FilePath := do
-  let home ← getHomeDir
-  let path := home / ".ix" / "store"
+  let path ←
+    match ← storeDirOverrideRef.get with
+    | some p => pure p
+    | none =>
+      match ← IO.getEnv "IX_STORE_DIR" with
+      | some s =>
+        if s.isEmpty then pure ((← getHomeDir) / ".ix" / "store")
+        else pure ⟨s⟩
+      | none => pure ((← getHomeDir) / ".ix" / "store")
   if !(<- path.pathExists) then
     IO.toEIO .ioError (IO.FS.createDirAll path)
   return path
 
-/-- `~/.ix/cache/<namespace>` holds wipeable, keyed indexes into the
-content-addressed store. Unlike `storeDir`, filenames here are caller-defined
+/-- Resolve the cache directory for `namespace'`: `IX_CACHE_DIR/<namespace'>` if
+set, else `$HOME/.ix/cache/<namespace'>` (or `<storeDir>/../cache/<namespace'>`
+when a custom store is set without `HOME`). Filenames here are caller-defined
 lookup keys and their contents must always be treated as untrusted hints. -/
 def cacheDir (namespace' : String) : StoreIO FilePath := do
-  let home ← getHomeDir
-  let path := home / ".ix" / "cache" / namespace'
+  let base ←
+    match ← IO.getEnv "IX_CACHE_DIR" with
+    | some s =>
+      if !s.isEmpty then pure ⟨s⟩
+      else
+        match ← IO.getEnv "HOME" with
+        | some h => pure (FilePath.mk h / ".ix" / "cache")
+        | none =>
+          match ← storeDirOverrideRef.get with
+          | some p => pure (p / ".." / "cache")
+          | none =>
+            match ← IO.getEnv "IX_STORE_DIR" with
+            | some sd => if !sd.isEmpty then pure (FilePath.mk sd / ".." / "cache") else throw .noHome
+            | none => throw .noHome
+    | none =>
+      match ← IO.getEnv "HOME" with
+      | some h => pure (FilePath.mk h / ".ix" / "cache")
+      | none =>
+        match ← storeDirOverrideRef.get with
+        | some p => pure (p / ".." / "cache")
+        | none =>
+          match ← IO.getEnv "IX_STORE_DIR" with
+          | some sd => if !sd.isEmpty then pure (FilePath.mk sd / ".." / "cache") else throw .noHome
+          | none => throw .noHome
+  let path := base / namespace'
   if !(<- path.pathExists) then
     IO.toEIO .ioError (IO.FS.createDirAll path)
   return path
