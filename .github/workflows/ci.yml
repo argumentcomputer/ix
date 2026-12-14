@@ -13,8 +13,13 @@ on:
   # failure here removes the entry from the queue.
   merge_group:
   # Integration and release pushes use the ready-PR verification plan.
+  # zizmor reads a push filter naming `release` as a publishing workflow and
+  # flags every sccache step in the file. Nothing built with those caches is
+  # published: a release-branch push only runs the verification jobs, and
+  # the one upload (IxCC's Cachix push) comes from sandboxed Nix builds on a
+  # runner without sccache or a sticky disk.
   push:
-    branches: [main, 'release/**', 'ap/ixcc', 'jcb/ixcc']
+    branches: [main, 'release/**', 'ap/ixcc', 'jcb/ixcc'] # zizmor: ignore[cache-poisoning]
   workflow_dispatch:
 
 permissions:
@@ -1777,7 +1782,8 @@ jobs:
     if: needs.changes.outputs.run_ixcc == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/ixcc.yml
+    # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
+    uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
     secrets:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
