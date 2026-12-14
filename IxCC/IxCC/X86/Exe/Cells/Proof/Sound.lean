@@ -1,4 +1,5 @@
 import IxCC.X86.Exe.Cells.Proof.GlueModel
+import IxCC.X86.Exe.Cells.Proof.Place
 
 /-!
 # Soundness of the cells shell
@@ -9,7 +10,7 @@ C strings of nonzero bytes, satisfies `PlainShowsBig`, the counterpart of
 
 The run is followed block by block: the startup (`exe_confine_run`), the argument loop
 (`cells_args_run`), `cx_init`'s call and return (`cells_callInit_at`, `AtCall.lifts`,
-`cells_init_back`), the placement of the arguments (`PlaceRunSpec`), the root's call and return
+`cells_init_back`), the placement of the arguments (`place_run`), the root's call and return
 (`cells_callRoot_at`, `AtCall.lifts`, `cells_root_back`), the result's dispatch
 (`cells_result_path`) and, for an even word at `Nat`, the readback and rendering of a cell
 (`readNat_run`, `renderBig_run`, `cells_output_big`). The model's call (`LinkedAt.callBig`) runs
@@ -19,7 +20,8 @@ starts from the placement's bytes, the machine's from those with the argument sl
 slots lie outside the call's mapping (`rootCall_map_congr`). A run stopped by a memory fault has
 an empty trace, which every outcome of the model admits (`resArms_nil`).
 
-The placement run is the premise `PlaceRunSpec`.
+The placement is run against `X86.placeArgs` on the machine's bytes (`place_run`); its bytes agree
+with the placed memory everywhere but the argument slots (`SlotByte`).
 -/
 
 set_option autoImplicit false
@@ -32,44 +34,6 @@ open IxCC.X86.Exe.Process
 open IxCC.Sem (Result Obs Resource)
 open IxCC.X86.Exe.Plain (PlainCallMatchesBig PlainCallMatches objPlainCallBig PrintsResult ReportsMsg
   PlainOutcome writeSeq_nil PlainRootMatches plainResultOk failMessage parseArgsListBig PlainShowsBig)
-
-/-! ## The placement run -/
-
-/-- A byte of one of the five argument slots at `stackTop`. -/
-def PlaceSlotByte (L : Layout) (a : Word) : Prop :=
-  ∃ i < 5, ∃ j < 8, a = UInt64.ofNat (L.stackTop + 8 * i) + UInt64.ofNat j
-
-/-- The placement blocks' run, from block `B.place0` after a status-0 `cx_init`: when
-`placeArgs` fails, to the heap message with the file and every byte outside the region and the
-slots kept; when it places, to the root's call with the slots holding the argument words and
-every other byte the placed memory's, which is the input memory outside the region; or a
-memory fault. -/
-def PlaceRunSpec : Prop :=
-  ∀ {input : X86.Exe.Input} (ce : Certified input) {D : Driver}
-    (_hDr : D.region = UInt64.ofNat input.layout.regionStart)
-    (_hDs : D.size = UInt64.ofNat input.layout.region)
-    {sp0 : Word} {args : List (List Nat)} (_hargs : ArgsOk args) {ns : List Nat}
-    (_hp : parseArgsListBig args = .ok ns) (_hlen : args.length = input.arity)
-    {core : Core} {fl : ByteEval.Flags} (_hA : ArgsDone (cellsAt ce) (cellsSpec ce) sp0 args ns core),
-    (match X86.placeArgs D core.memory.bytes ns with
-     | none => ∃ n core' fl',
-        ByteEval.run ce.bytes fetchBase n ⟨core, (cellsAt ce).addr B.place0 0, fl⟩ =
-          .ok ⟨core', (cellsAt ce).addr (X86.Exe.B.message .heap) 0, fl'⟩ ∧
-        FileIn (cellsAt ce) core'.memory ∧
-        ∀ a, D.inRegion a = false → ¬ PlaceSlotByte input.layout a →
-          core'.memory.bytes a = core.memory.bytes a
-     | some (ws, m) => ∃ n core' fl',
-        ByteEval.run ce.bytes fetchBase n ⟨core, (cellsAt ce).addr B.place0 0, fl⟩ =
-          .ok ⟨core', (cellsAt ce).addr X86.Exe.B.callRoot 0, fl'⟩ ∧
-        core'.readReg .rbp = UInt64.ofNat input.layout.stackTop ∧
-        core'.readReg .r13 = UInt64.ofNat input.layout.stackTop ∧
-        core'.readReg .r14 = UInt64.ofNat input.layout.regionStart ∧
-        core'.readReg .rsp = UInt64.ofNat input.layout.shellTop ∧
-        (∀ k < 5, core'.memory.read64 (UInt64.ofNat (input.layout.stackTop + 8 * k)) = ws.getD k 0) ∧
-        FileIn (cellsAt ce) core'.memory ∧
-        (∀ a, ¬ PlaceSlotByte input.layout a → core'.memory.bytes a = m.bytes a) ∧
-        ∀ a, D.inRegion a = false → m.bytes a = core.memory.bytes a) ∨
-    ∃ m, FaultsWithin ce.bytes ⟨core, (cellsAt ce).addr B.place0 0, fl⟩ m
 
 /-! ## The arms at one model result -/
 
@@ -311,7 +275,7 @@ theorem root_arms {r : Linked.Root} (hrm : PlainRootMatches input r) (L : Linked
 /-! ## The placement and the root's call -/
 
 theorem slotByte_unmapped (s₀ : ByteEval.State) (site : Driver.Site) {a : Word}
-    (h : PlaceSlotByte input.layout a) : ((cellsInitDriver ce s₀).withSite site).mapped a = false := by
+    (h : SlotByte input.layout a) : ((cellsInitDriver ce s₀).withSite site).mapped a = false := by
   obtain ⟨i, hi, j, hj, rfl⟩ := h
   have hL := cellsLayout_numbers ce
   simp only at hL
@@ -324,7 +288,7 @@ theorem slotByte_unmapped (s₀ : ByteEval.State) (site : Driver.Site) {a : Word
 
 /-- From block `B.place0` after `cx_init` returned `v0` at clock `k`: the arms of the model's
 call. -/
-theorem place_arms (hplace : PlaceRunSpec) {roots : List Linked.Root} {r : Linked.Root}
+theorem place_arms {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : PlainRootMatches input r)
     {args : List (List Nat)} (hargs : ArgsOk args) {ns : List Nat}
     (hp : parseArgsListBig args = .ok ns) (hlen : args.length = input.arity)
@@ -349,7 +313,7 @@ theorem place_arms (hplace : PlaceRunSpec) {roots : List Linked.Root} {r : Linke
     unfold LinkedAt.callBig
     rw [hK', hbytes]
     rfl
-  rcases hplace ce (D := cellsInitDriver ce s₀) rfl rfl hargs hp hlen (fl := fl) hA with hpl | ⟨m, hf⟩
+  rcases place_run ce (D := cellsInitDriver ce s₀) rfl rfl hargs hp hlen (fl := fl) hA with hpl | ⟨m, hf⟩
   · cases hpa : X86.placeArgs (cellsInitDriver ce s₀) c.memory.bytes ns with
     | none =>
       rw [hpa] at hpl
@@ -374,7 +338,7 @@ theorem place_arms (hplace : PlaceRunSpec) {roots : List Linked.Root} {r : Linke
           (linkedOf input.object roots (cellsInitDriver ce s₀) (cellsRootSite ce c1 fl1)).linked r
           input.object r.symbol (D := (cellsInitDriver ce s₀).withSite (cellsRootSite ce c1 fl1))
           (Driver.withSite_mapped _ _) ws (b₁ := m.bytes) (b₂ := c1.memory.bytes) (fun a ha => by
-            by_cases hs : PlaceSlotByte input.layout a
+            by_cases hs : SlotByte input.layout a
             · rw [slotByte_unmapped ce s₀ _ hs] at ha; cases ha
             · exact (hslotb a hs).symm) (k + (n - n1 - 9))
         refine (congrArg (fun res => ResArms input.result input.arity res σ) hcong).mpr ?_
@@ -392,7 +356,7 @@ theorem place_arms (hplace : PlaceRunSpec) {roots : List Linked.Root} {r : Linke
 /-! ## `cx_init`'s call and return -/
 
 /-- From block 8 with the arguments parsed: the arms of the model's call. -/
-theorem init_arms (hplace : PlaceRunSpec) {roots : List Linked.Root} {r : Linked.Root}
+theorem init_arms {roots : List Linked.Root} {r : Linked.Root}
     (hroot0 : roots[0]? = some r) (hrm : PlainRootMatches input r)
     {args : List (List Nat)} (hargs : ArgsOk args) {ns : List Nat}
     (hp : parseArgsListBig args = .ok ns) (hlen : args.length = input.arity)
@@ -463,7 +427,7 @@ theorem init_arms (hplace : PlaceRunSpec) {roots : List Linked.Root} {r : Linked
       · exact absurd rfl h0
       rcases hback with rfl | ⟨c50, fl50, n50, ht50, hmem50, -, hA50⟩
       · exact hnil
-      exact place_arms ce hplace hroot0 hrm hargs hp hlen s₀ hcall hA50
+      exact place_arms ce hroot0 hrm hargs hp hlen s₀ hcall hA50
         (by rw [hmem50]; exact hbytes1) ht50
     · rw [TraceN.nil_of_faults hf ht0]
       exact hnil
@@ -472,10 +436,6 @@ end
 
 /-! ## The shell -/
 
-section
-variable (hplace : PlaceRunSpec)
-
-include hplace in
 /-- **The cells `--exe` shell theorem**: for every executable the cells shell's `writeChecked`
 made, run from `Process.Loaded` with `ArgsOk args`, every finite trace of the process satisfies
 `PlainShowsBig`. -/
@@ -517,8 +477,6 @@ theorem cells_shell_sound {input : X86.Exe.Input} (ce : Certified input)
       rcases hpar with rfl | ⟨c8, fl8, n8, ht8, hA⟩
       · exact .inr (.inl hpre)
       exact .inr (.inr ⟨_, rfl, .inr ⟨hlen, by
-        rw [hp]; exact init_arms ce hplace hroot0 hrm hargs hp hlen hA ht8⟩⟩)
-
-end
+        rw [hp]; exact init_arms ce hroot0 hrm hargs hp hlen hA ht8⟩⟩)
 
 end IxCC.X86.Exe.Cells
