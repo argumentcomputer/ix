@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCmpFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrSpecs
+import IxCC.Cfg.Rc.Proof.Array.CellsHeapSteps
 import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
 import IxCC.Cfg.Rc.Proof.Array.CellsShapeStep
 import IxCC.Cfg.Rc.Proof.Array.CellsFunFacts
@@ -12,9 +13,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsBindContinue
 /-!
 # The counted-cells natural primitive
 
-The binding `x := op args` of a natural primitive on the counted-cells route: the unique set
-across the checker's step, the constructor compatibility of the result, the Boolean words of a
-lowered comparison, the result's representation, and the step at one activation (`cells_prim_at`).
+The binding `x := op args` of a natural primitive on the counted-cells route: the constructor
+compatibility of the result, the Boolean words of a lowered comparison, the result's
+representation, the step at one activation (`cells_prim_at`), and the row specification
+(`cells_prim_result`).
 -/
 
 set_option autoImplicit false
@@ -307,10 +309,7 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat} {sourceJoins : List Fir.JEntry}
 
 /-- **`x := op args; k` at one activation** for a natural primitive, through
-`CellsCursor.step_prim`, given the step's three open premises: every natural's leaf body from
-`natCellMin` on is admitted (`hnat`), the frame's environment is bounded by the heap's size
-(`hbnd`), and the slow step
-keeps the addresses of the cells below the heap's size (`hretained`). -/
+`CellsCursor.step_prim`. -/
 theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
     (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
@@ -335,14 +334,7 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
       (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs true).duns
       retDun jDuns)
     (heap : CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
-      context base bump limit regionBytes slots lists)
-    (hnat : ∀ m, Own.natCellMin ≤ m → ArrBodyCtorOk (arrTablesOf P pairs) (Own.natBody m))
-    (hbnd : Own.Plain.EnvBounded H.size source.env)
-    (hretained : ∀ {H' : Own.Heap true} {addresses' : AddressMap} {mem' : X86.Memory}
-      {ext' : Nat → Nat} {bump' : Lir.Word} {slots' : List Slot} {lists' : Nat → List Lir.Word},
-      SlowStep (ArrBodyCtorOk (arrTablesOf P pairs)) H addresses memory H' addresses' mem' ext'
-        context base bump' limit regionBytes slots' lists' →
-      ∀ l, l < H.size → addresses' l = addresses l) :
+      context base bump limit regionBytes slots lists) :
     CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.bind x (.prim op args) k)))
@@ -437,7 +429,8 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
       lookup cursor hfun (before.frame.env.withRest _) supply hdefs himmT rfl hop real prog.gcd
       hT prog.entries hentry (cellsTablesOf_inc F P pairs slow)
       (cellsTablesOf_unique F P pairs slow)
-      hwrap hp hok huq hnat hfa halloc heval hdup hbnd htag64
+      hwrap hp hok huq (fun _ hm => arrBodyCtorOk_natBody P pairs hm) hfa halloc heval hdup
+      before.frame.bounded htag64
       (cells_hcmpx hop heval hden hvalOk) hb64 (cells_hkeeps (pairs := pairs) (slow := slow))
       hden hvalOk inv callers with
     ⟨mem', addresses', bump', slots', lists', after, c, hdsts, trace, hcur, hss, henv, -,
@@ -488,7 +481,7 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
         rw [rset_bindStep (r := .prim op args) (nc := true) hbindStep] at hs; exact hs))
       (primStep_lamSig_avail_sub hc) heap.arr.ready heap.arr.ordered
       (CellsHeapState.of_slowHeap inv').1 hbnd' hcompat hvalOk hrepOk reach hpriv
-      ⟨hlb.1, hretained hss⟩ hlb hss.kinds
+      (hss.history hlb.1) hlb hss.kinds
       (by rw [hinit, arr_state_eq (mem := mem') (context := context) (callers := callers) hdsts]
           exact trace)
       hdsts ⟨rest', hrest', hcur⟩ (henv.withRest tail)
@@ -497,5 +490,23 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
   · exact CellsResultAt.of_failsHeap (by rw [hinit]; exact failed)
 
 end At
+
+section
+variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+  {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+  {slow : Rt.NatCells.NatSlow} {main : Nat} {pairs : List (Nat × Cfg.Fun)}
+  {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
+
+/-- **`x := op args; k` on the cells route** for a natural primitive, through
+`CellsCursor.step_prim`. -/
+theorem cells_prim_result (facts : CellsFunFacts F bodies P pairs slow) :
+    PrimResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock := by
+  intro x op args hword harr adm prog sourceJoins k next H addresses external retUniq priv rslots
+    slotVals jUniqs retDun jDuns uniqVars live Γ Δ sourceEnv ownedEnv roots lex ownedJoins
+    sourceFunction function source target memory context base bump limit regionBytes slots lists
+    callers sourceLookup before heap
+  exact cells_prim_at facts adm prog hword harr next sourceLookup before heap
+
+end
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

@@ -109,6 +109,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCmpFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsRowHelpers
 import IxCC.Cfg.Rc.Proof.Array.CellsRcResetResult
 import IxCC.Cfg.Rc.Proof.Array.CellsRcReuseResult
+import IxCC.Cfg.Rc.Proof.Array.CellsWordResult
+import IxCC.Cfg.Rc.Proof.Array.CellsProjResult
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1763,3 +1765,12 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_reuse_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_reuse_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_prim_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_prim_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_word_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_word_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_proj_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_proj_result
