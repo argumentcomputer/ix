@@ -45,6 +45,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsDescent
 import IxCC.Cfg.Rc.Proof.Array.CellsSlowTrans
 import IxCC.Cfg.Rc.Proof.Array.CellsLowered
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrTagged
+import IxCC.Cfg.Rc.Proof.Array.CellsLibraryLayout
+import IxCC.Cfg.Rc.Proof.Array.CellsEnvInsert
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlSwitch
+import IxCC.Cfg.Rc.Proof.Array.CellsStaticKeep
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1036,3 +1040,36 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.LoweredCells.libraryStops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.LoweredCells.libraryStops
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.functionCells'_funLayout' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.functionCells'_funLayout
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.libClose_failsHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.libClose_failsHeap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsLibCursor.cons' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsLibCursor.cons
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert_of
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert_raw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.insert_raw
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.bind_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.bind_of
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.mono
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.switch_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.switch_step
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.TestedWord.of_last' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.TestedWord.of_last
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.switchCells_nil_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.switchCells_nil_eq
