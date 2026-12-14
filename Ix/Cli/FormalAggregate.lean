@@ -896,6 +896,31 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
     IO.eprintln s!"[aiur aggregate] binding proof {addr} verified and cached"
     return some (addr, bytes)
 
+/-- No binding proof and none proved automatically: every claim validates the
+role binding itself (validator 3). On IxVM-C a multi-shard partition then has
+claims with an assumption tree, which run without native `Int`/`BitVec`/`String`
+reduction and, from their first assumed `Nat`-operation role on, without native
+`Nat` reduction (`ClaimVerify.validatorAllowsNativePrims`,
+`ClaimVerify.planInterleavedLoopCircuit`): their cost grows with the literals
+they reduce, and on real environments they exceed the record ceiling. Refuse
+before any claim runs, naming `ix prove-binding`; with `--no-assume-binding`
+the user asked for it, so only warn. IxVM-A validates role groups lazily with
+native reduction and is unaffected. -/
+private def noBindingProof (p : Cli.Parsed) (ctx : Context) (ixe : String) (shardCount : Nat) :
+    IO (Option (Address × ByteArray)) := do
+  if ctx.compiledIxvm && shardCount > 1 then
+    if p.hasFlag "no-assume-binding" then
+      IO.eprintln s!"[aiur aggregate] warning: --no-assume-binding on IxVM-C: each of the \
+        {shardCount} claims validates the role binding itself, without native Nat reduction \
+        once it assumes a Nat-operation role; such claims can exceed the record ceiling"
+    else
+      throw (IO.userError s!"IxVM-C: {shardCount} shards and no binding proof, so every claim \
+        would validate the role binding itself, without native Nat reduction once it assumes a \
+        Nat-operation role. Prove the binding once with `ix prove-binding {ixe} --out \
+        binding.proof` and pass `--binding-proof binding.proof`, or pass --no-assume-binding \
+        to validate it in every claim anyway")
+  return none
+
 /-- `--lanes`/`--aggregate`: the aggregate controller legacy proves with,
 and its fold: claims join directly and only the root is wrapped. The root it
 returns is accepted only after `accept`, then printed and passed to
@@ -941,7 +966,7 @@ def runController (p : Cli.Parsed)
             (p.hasFlag "no-assume-binding") ctx.compiledIxvm then
           autoBindingProof p ctx env options manifestView.shards.size
         else
-          pure none
+          noBindingProof p ctx ixe manifestView.shards.size
     IO.FS.withTempDir fun scratch => do
       let out := ((p.flag? "out-ixes").map (·.as! String)).getD (scratch / "proven.ixes").toString
       let config : FormalProver.LaneConfig := {
