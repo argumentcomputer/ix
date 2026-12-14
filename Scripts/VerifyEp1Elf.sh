@@ -2,11 +2,15 @@
 # Rebuild both EP1 closures, compile the grounded stdin ELF of a key-pinning EP1 verifier, keep it,
 # and apply the pinned theorem to it with the Route D checker (IxCC/tools/VerifyRouteD.lean).
 # Prerequisites at the repository root: lake build ix Ix.Cert.MultiStark.OuterCompiledPinnedSound
+# (for a tiling2-* profile: Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound)
 #
 # Usage:
-#   Scripts/VerifyEp1Elf.sh [--profile compact|balanced] [--out ELF] [--check-digest] [existing-ELF]
-#   Scripts/VerifyEp1Elf.sh [--profile compact|balanced] --closures-only
-#   Scripts/VerifyEp1Elf.sh [--profile compact|balanced] --derive-pins
+#   Scripts/VerifyEp1Elf.sh [--profile PROFILE] [--out ELF] [--check-digest] [existing-ELF]
+#   Scripts/VerifyEp1Elf.sh [--profile PROFILE] --closures-only
+#   Scripts/VerifyEp1Elf.sh [--profile PROFILE] --derive-pins
+#
+# PROFILE is compact or balanced (1-hop compiled-trace-v1 outer keys) or tiling2-compact or
+# tiling2-balanced (the terminal outer keys of the 4-hop lean-tiling2-v1 ladder, tools/ep1-tiling2).
 #
 # Without an ELF argument the script compiles the ELF to --out (default
 # .lake/ep1/ep1-<profile>.elf) and keeps it; with one it checks that file. A successful check
@@ -21,7 +25,7 @@
 # Exit status: 0 on success, 2 on a usage error, 3 when Route D rejects, 4 when --check-digest fails.
 set -euo pipefail
 
-usage="usage: $0 [--profile compact|balanced] [--out ELF] [--check-digest] [existing-ELF|--closures-only|--derive-pins]"
+usage="usage: $0 [--profile compact|balanced|tiling2-compact|tiling2-balanced] [--out ELF] [--check-digest] [existing-ELF|--closures-only|--derive-pins]"
 profile=compact
 out=
 check_digest=0
@@ -108,12 +112,41 @@ case "$profile" in
     spec=25f6c754aa1015fc81410e25903fa41d826aba706e24d8b350a4bd2f1f6ba6a3
     verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedPinned
     ;;
+  tiling2-compact)
+    # `stark compact 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-compact.vk
+    # Pinned `blake3(vkBytes)` = cde5d905d8fb15367368ce831b12b03ef9b4c56205d6ca398afbce42d9352889
+    # The four pins are the output of --derive-pins; empty until that has been run and reviewed.
+    target=
+    env_root=
+    thm_digest=
+    spec=
+    verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2CompactPinned
+    helpers=Scripts/Ep1/Ep1Tiling2Helpers.lean
+    theorem_src=Scripts/Ep1/Ep1Tiling2Theorem.lean
+    ;;
+  tiling2-balanced)
+    # `stark balanced 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-balanced.vk
+    # Pinned `blake3(vkBytes)` = 5337669562e0111f4e2844461e00de9d265556ad35b2e328a462050d472d2077
+    target=
+    env_root=
+    thm_digest=
+    spec=
+    verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2BalancedPinned
+    helpers=Scripts/Ep1/Ep1Tiling2Helpers.lean
+    theorem_src=Scripts/Ep1/Ep1Tiling2Theorem.lean
+    ;;
   *)
-    echo "unknown profile '$profile' (expected compact or balanced)" >&2
+    echo "unknown profile '$profile' (expected compact, balanced, tiling2-compact or tiling2-balanced)" >&2
     exit 2
     ;;
 esac
 theorem=${verifier}_sound_bits_124_ep1
+helpers=${helpers:-Scripts/Ep1/Ep1Helpers.lean}
+theorem_src=${theorem_src:-Scripts/Ep1/Ep1Theorem.lean}
+if [[ $mode != derive && -z $target ]]; then
+  echo "profile $profile has no Route D pins yet: run --derive-pins, review the theorem, commit the pins" >&2
+  exit 2
+fi
 
 case $mode in
   build)
@@ -131,15 +164,15 @@ trap 'rm -rf "$work"' EXIT
 cd "$root"
 
 ix=$(realpath -e "${IX:-.lake/build/bin/ix}")
-lake env lean -R Scripts/Ep1 -o "$work/Ep1Helpers.olean" Scripts/Ep1/Ep1Helpers.lean
+lake env lean -R Scripts/Ep1 -o "$work/$(basename "$helpers" .lean).olean" "$helpers"
 # Preserve the name table so IxCC can resolve the Array equation proposals.
 # Automatic ingress infers word and definition equations only.
 lake env "$ix" compile --no-build --consts "$verifier" --equations \
-  --report "$work/bin.report.json" --out "$work/bin.ixe" Scripts/Ep1/Ep1Helpers.lean
+  --report "$work/bin.report.json" --out "$work/bin.ixe" "$helpers"
 thm_consts="$verifier,$theorem,ep1GetDNil,ep1GetDZero"
 lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; shift; exec "$@"' _ "$work" \
   "$ix" compile --no-build --consts "$thm_consts" \
-  --equations --anon --out "$work/thm.ixe" Scripts/Ep1/Ep1Theorem.lean
+  --equations --anon --out "$work/thm.ixe" "$theorem_src"
 
 if [[ $mode == derive ]]; then
   # Constant addresses are those of anonymous content, so the theorem's is read from a named
@@ -147,7 +180,7 @@ if [[ $mode == derive ]]; then
   # environment, which Route D compares with env_root.
   lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; shift; exec "$@"' _ "$work" \
     "$ix" compile --no-build --consts "$thm_consts" \
-    --equations --out "$work/thm-named.ixe" Scripts/Ep1/Ep1Theorem.lean
+    --equations --out "$work/thm-named.ixe" "$theorem_src"
   b3=${B3SUM:-b3sum}
   echo "Route D pins of the current sources ($profile):"
   echo "    target=$(lake env "$ix" addr-of "$verifier" --ixe "$work/bin.ixe")"
@@ -191,8 +224,16 @@ if [[ $elf == --closures-only ]]; then exit 0; fi
 digest=$(sed -n 's/^ELF BLAKE3 \([0-9a-f]\{64\}\)$/\1/p' "$work/route.out")
 echo "ELF $elf: $(stat -c %s "$elf") bytes, BLAKE3 $digest"
 echo "Applied ${theorem} to the stdin bytes in every model of the pinned theorem environment."
-echo "A modeled exit 0 printing #1 implies strict ${profile} acceptance under the pinned outer key."
-echo "The 124-bit ROM conclusion also needs outerKeyCheck of that key, which lake exe ep1-pinned-keys evaluates."
+echo "A modeled exit 0 printing #1 implies strict ${profile#tiling2-} acceptance under the pinned outer key."
+case "$profile" in
+  tiling2-*)
+    echo "The 124-bit ROM conclusion is about the terminal outer circuit only, and also needs the key checks:"
+    echo "lake exe ep1-tiling2-pinned-keys evaluates outerKeyCheckPinnedVk; the fixed-root hypothesis is evaluated by no run."
+    ;;
+  *)
+    echo "The 124-bit ROM conclusion also needs outerKeyCheck of that key, which lake exe ep1-pinned-keys evaluates."
+    ;;
+esac
 echo "Bind the intended public claims independently."
 if (( check_digest )); then
   want=$(awk -v p="$profile" '$1 == p { print $2 }' "$root/Scripts/Ep1/elf-digests.txt")
