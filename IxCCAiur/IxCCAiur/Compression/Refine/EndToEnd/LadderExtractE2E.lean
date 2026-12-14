@@ -1214,6 +1214,127 @@ theorem ladderHopsBindPins_three {h1 h2 h3 : LadderHop} {pins : Fin 3 → OuterH
   · exact e2
   · exact e3
 
+/-- **The pin binding of three intermediate keys**, from the three digest equations. -/
+theorem ladderKeysBindPins_three {vk1 vk2 vk3 : ByteArray} {pins : Fin 3 → OuterHopPin}
+    (e1 : (_root_.Address.blake3Pure vk1).hash = (pins 0).vkDigest)
+    (e2 : (_root_.Address.blake3Pure vk2).hash = (pins 1).vkDigest)
+    (e3 : (_root_.Address.blake3Pure vk3).hash = (pins 2).vkDigest) :
+    LadderKeysBindPins ![vk1, vk2, vk3] pins := by
+  intro i
+  fin_cases i
+  · exact e1
+  · exact e2
+  · exact e3
+
+/-- The key bytes of the three intermediate hops of the shipped four-hop ladder. -/
+theorem shipped_mids_vkBytes (h1 : LadderHop) (h2 h3 : ShippedPinnedHop) :
+    (fun i : Fin 3 => ((![h1, .narrow h2.toCompressWrapNarrowHop,
+      .narrow h3.toCompressWrapNarrowHop] : Fin 3 → LadderHop) i).vkBytes) =
+      ![h1.vkBytes, h2.vkBytes, h3.vkBytes] := by
+  funext i
+  fin_cases i
+  · rfl
+  · exact h2.toCompressWrapNarrowHop_vkBytes
+  · exact h3.toCompressWrapNarrowHop_vkBytes
+
+/-- **For the shipped four-hop ladder the two forms of the conclusion are one statement**: the
+conclusion for the ladder `firstLadder h1 ![h2, h3, h4]`
+(`firstLadder_shipped_eq_extractLadder`) is the conclusion at the three key byte strings. So the
+packages `h1`, `h2`, `h3` of the intermediate hops are not needed to have it. -/
+theorem ladderExtractConclusion_shipped_iff (h1 : LadderHop) (h2 h3 : ShippedPinnedHop)
+    (h4 : ShippedNarrowHop) (pins : Fin 3 → OuterHopPin)
+    (progA : Aiur.Modules.Program Fp) (kA kV : Key)
+    (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks) (idxV rowCap : Nat)
+    (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop) :
+    LadderExtractConclusion
+        ![h1, .narrow h2.toCompressWrapNarrowHop, .narrow h3.toCompressWrapNarrowHop] h4 pins
+        progA kA kV sysV TV idxV rowCap InnerFails ↔
+      LadderKeysExtractConclusion ![h1.vkBytes, h2.vkBytes, h3.vkBytes] h4 pins
+        progA kA kV sysV TV idxV rowCap InnerFails := by
+  unfold LadderExtractConclusion
+  rw [shipped_mids_vkBytes]
+
+/-- **The shipped four-hop shape**: three intermediate keys given by their bytes `vk1`, `vk2`,
+`vk3` (hop 1 the segmented batch, hops 2 and 3 pinned tiling2) and a terminal hop `h4`, over the
+shipped per-chip leaf. The hypotheses on the outer side are exactly: the package `h4` of the last
+hop; `InnerAggrKeyBound progA kA`; and the three digest equations between the intermediate key
+bytes and the pins. No package of an intermediate hop is a hypothesis. -/
+theorem fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perChip
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    (vk1 vk2 vk3 : ByteArray) (h4 : ShippedNarrowHop) (pins : Fin 3 → OuterHopPin)
+    {progA : Aiur.Modules.Program Fp} {kA : Key}
+    (hAggrKey : InnerAggrKeyBound progA kA)
+    (e1 : (_root_.Address.blake3Pure vk1).hash = (pins 0).vkDigest)
+    (e2 : (_root_.Address.blake3Pure vk2).hash = (pins 1).vkDigest)
+    (e3 : (_root_.Address.blake3Pure vk3).hash = (pins 2).vkDigest)
+    {rowCap : Nat}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : FrontOptions} {fr : Front}
+    (hFrontDrv : frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : CircuitSchedule}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
+    (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      true false false compression fuelErase fuelEraseMin deadFieldErase
+      constFold partialEvalTargeted true true true = .ok l)
+    (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
+      none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {bindSlope bindSlack maxDepth : Nat}
+    (hLinked : IxCC.AiurBackend.StreamBindings.checkLinked l = true)
+    (hClock : 63 ≤ bindSlope ∧ 139 ≤ bindSlack ∧ maxDepth ≤ IxCC.AiurBackend.Lower.natLimit)
+    {groupsV : List (String × List String)} {exV : Aiur.Execution.Export Fp}
+    {pCfg : PerChipConfig} {idV : String → Except String Nat}
+    {pcV : CompiledCertOfPerChip l.prepared.environment.source l.entry idV}
+    {idxV : Nat} {vkV : ByteArray} {kV : Key} {sysV : System Goldilocks Digest}
+    {pkgBytesV srcBytesV pinnedPkgV pinnedVkV : ByteArray}
+    (hbV : buildFromExportPerChip l.prepared.environment.source l.entry groupsV exV pCfg = .ok ⟨idV, pcV⟩)
+    (hkV : formalKeyOfCertPerChip pcV exV idxV = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hdecV : decodeKey vkV = some kV)
+    (hfixedV : Pinned.noFixedOk kV = false)
+    (hrootV : rootChecksFields8B pcV.cert (callableIndexFast (certBytecodeOf pcV.cert exV)) idxV = true)
+    (hpinV : checkCompiledIxVMKeyPinPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV = true)
+    (hDepthCap :
+      IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
+        (groupedCallDepth rowCap
+          pcV.cert.compiled.inlined.program.functions.length
+          pcV.cert.compiled.inlined.maxExpandDepth) ≤ maxDepth)
+    (hHfuel :
+      checkStaticHfuelParametric true rowCap fuelEraseMin
+        pcV.cert.compiled.inlined.program.functions.length
+        pcV.cert.compiled.inlined.maxExpandDepth
+        bindSlope bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound pcV.cert.compiled.system pcV.cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          rowCap)
+        IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth constFold = true)
+    (InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (hImp : ∀ chI n₀ d l,
+      ¬ CompiledIxVMVSetFullConsumerFails hΩ kA kV idxV chI n₀ d l →
+      ¬ InnerFails chI n₀ d l) :
+    Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
+    let TV := FixedTables.fixedTrace sysV (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables
+    IxVMKeyPinFactsPerChip pcV exV pkgBytesV vkV srcBytesV pinnedPkgV pinnedVkV ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen kV) ∧
+    (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
+    LadderKeysExtractConclusion ![vk1, vk2, vk3] h4 pins progA kA kV sysV TV idxV rowCap
+      InnerFails :=
+  ladder_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perChip hΩ
+    ![vk1, vk2, vk3] h4 pins hAggrKey (ladderKeysBindPins_three e1 e2 e3)
+    hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock
+    hbV hkV hsV hdecV hfixedV hrootV hpinV hDepthCap hHfuel InnerFails hImp
+
 /-! ## Axiom fences -/
 
 /-- info: 'Refine.EndToEnd.LadderExtractE2E.finalSpec_computes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1259,5 +1380,13 @@ theorem ladderHopsBindPins_three {h1 h2 h3 : LadderHop} {pins : Fin 3 → OuterH
 /-- info: 'Refine.EndToEnd.LadderExtractE2E.firstLadder_shipped_eq_extractLadder' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms firstLadder_shipped_eq_extractLadder
+
+/-- info: 'Refine.EndToEnd.LadderExtractE2E.ladderExtractConclusion_shipped_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ladderExtractConclusion_shipped_iff
+
+/-- info: 'Refine.EndToEnd.LadderExtractE2E.fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fourHop_keys_extract_innerFails_core_withCap_fused_stream_fromExport_perChip
 
 end Refine.EndToEnd.LadderExtractE2E
