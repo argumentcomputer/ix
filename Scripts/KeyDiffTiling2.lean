@@ -4,6 +4,7 @@ import Aiur.Tiling.Periodic
 import Aiur.Tiling.PeriodicCompact
 import Aiur.Tiling.MixedIxa
 import MultiStark.StarkShrinkNarrow
+import MultiStark.Export.TilingExport2
 import CertiFriP3.WireZk
 import Lean.Data.Json
 
@@ -56,8 +57,21 @@ Three modes.
   of the committed record's lookups, and the height from the committed record. Without
   `--pred-key` the predecessor key is 64 dummy bytes: it enters fixed tables only.
 
+* `key-diff-tiling2 caps <outer-optb.input.json> <pred-key> <key> --profile P [--zk] [--pinned]
+  [--lookup-group-size N] [--layout FILE] [--out FILE]` starts one step earlier, from what the
+  bundle build feeds the Lean exporter: the predecessor key and the capacities file
+  (`build_hop_input`'s `outer-optb.input.json`). It compiles the hop package as
+  `stark-export export-trace … --fixed-hop <pred-key>` does (`FixedHopKey.compilePackage`) and
+  compares its BLAKE3 with the file's `artifact_blake3`; decodes it (`Ixa.decodeChecked`); then
+  computes what `tiling_export2` writes into the layout and the key reads (`TilingExport2.run`
+  without its checks and without the fixed matrix): the lowering, the wide units and their
+  carriers, the buses, the compact tables, `places`, and the narrow, wide and compact circuits.
+  With `--layout` it compares those fields with a layout file; then it derives the key as the
+  layout mode does and compares the bytes.
+
 Exit code `0` if and only if every compared record (direct, program) and the key bytes (layout,
-program with `--profile`) agree.
+program with `--profile`, caps) agree, and in the caps mode the artifact digest and the layout
+fields compared agree too.
 
 It runs interpreted (`lean --run`) against a built tree: the circuits are small. The program
 mode compiles the hop program first, a few minutes interpreted.
@@ -481,6 +495,183 @@ def runProgram (vkFiles : List String) (profiles : List OuterProfile) (pinned : 
     assembled, all equal: {allOk}"
   return if allOk && compared != 0 then 0 else 1
 
+/-! ## Caps mode -/
+
+/-- The field's hash in `TilingExport2.run` (its section-local instance); `lowerCircuit` takes
+it. -/
+local instance (priority := high) exporterHashable : Hashable Fp := ⟨fun x => hash x.val⟩
+
+/-- The Goldilocks modulus the exporter runs over with `--goldilocks`. -/
+abbrev gl : Nat := Aiur.Library.U32.Goldilocks.modulus
+
+/-- What `TilingExport2.run` computes from an `ix-tiling-v2-input-2` file and the decoded
+package, up to the layout fields a key reads, without its checks and without the fixed matrix:
+the fields as the exporter writes them. Steps and names follow `readInput2` and `run`. -/
+def capsLayoutFields (j : Json) (pkg : Aiur.Tiling.Ixa.Package Fp) :
+    Except String (List (String × Json)) := do
+  let W ← Aiur.Tiling.TilingExport2.natField j "width"
+  let shards ← Aiur.Tiling.TilingExport2.natField j "shards"
+  let index : Std.HashMap String Nat :=
+    pkg.chips.zipIdx.foldl (fun m (x, i) => m.insert x.name i) {}
+  let resolve (cj : Json) : Except String Nat :=
+    match cj.getObjValAs? String "chip", cj.getObjValAs? Nat "chip_index" with
+    | .ok name, _ => match index[name]? with
+      | some i => pure i
+      | none => throw s!"no chip {name} in the artifact"
+    | .error _, .ok i => if i < pkg.chips.size then pure i else throw s!"no chip {i} in the artifact"
+    | .error _, .error _ => throw "a circuit names no chip"
+  -- `readInput2`
+  let circuitsJ ← (← j.getObjVal? "circuits").getArr?
+  let mut units : Array (Aiur.Tiling.Circuit Fp × Option (Aiur.Tiling.Unroll Fp) ×
+      Aiur.Tiling.Graph Fp × Option (String × Nat)) := #[]
+  let mut caps : Array Nat := #[]
+  for cj in circuitsJ do
+    let i ← resolve cj
+    let name := pkg.chips[i]!.name
+    let cap ← Aiur.Tiling.TilingExport2.natField cj "cap"
+    let unroll := (cj.getObjValAs? Bool "unroll").toOption.getD false
+    let C := pkg.chips[i]!.lower pkg.idOf
+    let U ← if unroll then do
+        let stages ← Aiur.Tiling.TilingExport2.natField cj "stages"
+        pure (some (← Aiur.Tiling.Periodic.compressUnroll C (pkg.idOf name) stages))
+      else pure none
+    units := units.push (C, U, Aiur.Tiling.Graph.ofCircuit C, some (name, i))
+    caps := caps.push cap
+  let laid := units.filterMap (·.2.2.2)
+  let roms ← (← (← j.getObjVal? "rom").getArr?).mapM fun e => do
+    let a ← e.getArr?
+    return (← a[0]!.getNat?, ← a[1]!.getNat?)
+  let mut chips : Array (Aiur.Tiling.Ixa.IChip Fp) := laid.map fun (_, i) => pkg.chips[i]!
+  let wideJ ← match j.getObjVal? "wide" with
+    | .ok wj => wj.getArr?
+    | .error _ => pure #[]
+  let wide ← wideJ.mapM fun wj => do
+    return (← resolve wj, ← Aiur.Tiling.TilingExport2.natField wj "cap")
+  -- `run`: lowering
+  let mut circuits : Array (Aiur.Tiling.Circuit Fp) := #[]
+  let mut templates : Array (Aiur.Tiling.Periodic.Template2 Fp) := #[]
+  for ((C, U, g, _), k) in units.toList.zipIdx do
+    match Aiur.Tiling.Periodic.lowerCircuit W C U g with
+    | .ok (T, C', _) =>
+      templates := templates.push T
+      circuits := circuits.push C'
+    | .error e => throw s!"circuit {k}: {e}"
+  -- wide units, carriers, map claims
+  let mut wideUnits : List (Aiur.Tiling.Periodic.IWideUnit Fp) := []
+  let mut tuples : List (List Fp) := pkg.claims fun n =>
+    laid.any fun (_, i) => pkg.chips[i]!.sends.any (·.channel == n)
+  if !wide.isEmpty then
+    let mut kb := shards * caps.toList.sum
+    for (i, cap) in wide do
+      wideUnits := wideUnits ++ [⟨pkg.chips[i]!, kb, cap⟩]
+      kb := kb + cap
+    let wideIdx : Std.HashSet Nat := wide.foldl (fun s (i, _) => s.insert i) {}
+    let laidIdx : Std.HashSet Nat := units.foldl (fun s u => match u.2.2.2 with
+      | some (_, i) => s.insert i
+      | none => s) {}
+    let cs ← Aiur.Tiling.TilingExport2.chooseCarriers gl W pkg wideUnits wideIdx laidIdx
+      templates.toList
+    for (i, C, T, C') in cs do
+      units := units.push (C, none, Aiur.Tiling.Graph.ofCircuit C, some (pkg.chips[i]!.name, i))
+      caps := caps.push 0
+      templates := templates.push T
+      circuits := circuits.push C'
+      chips := chips.push pkg.chips[i]!
+    let used := chips.toList ++ wideUnits.map (·.chip)
+    let called : Std.HashSet String :=
+      used.foldl (fun s x => x.sends.foldl (fun s y => s.insert y.channel) s) {}
+    tuples := pkg.claims called.contains
+  let toN := Aiur.Tiling.TilingExport2.toNat gl
+  let buses := Aiur.Tiling.Periodic.busesOf toN templates.toList
+  let compact : List (Aiur.Tiling.Periodic.Compact Fp) :=
+    [Aiur.Tiling.Periodic.Compact.ofMaps W tuples (shards * caps.toList.sum),
+      Aiur.Tiling.Periodic.Compact.ofRoms W roms.toList]
+  let ts := templates.toList
+  let keysPer : Nat := ((ts.zip caps.toList).map fun (T, c) => c * T.slots.length).sum
+  let places : Nat := ((ts.zip caps.toList).map fun (T, c) => c * T.rows.length).sum
+  let idsPer : Nat := caps.toList.sum
+  let cj := Aiur.Tiling.TilingExport2.circuitJson gl
+  let fld := Aiur.Tiling.Export.field toN
+  pure [
+    ("width", Json.num W), ("shards", Json.num shards), ("caps", Lean.toJson caps),
+    ("places", Json.num places), ("labels_per_shard", Json.num (keysPer + 1 : Nat)),
+    ("ids_per_shard", Json.num idsPer),
+    ("templates", Json.arr (templates.map (Aiur.Tiling.TilingExport2.templateJson gl))),
+    ("buses", Json.arr (buses.map fun ((tag, sub), code, lane) =>
+      Json.arr #[fld tag, fld sub, Json.str (toString code), Json.bool lane]).toArray),
+    ("compact", Json.arr (compact.toArray.map fun T =>
+      Json.mkObj [("n_fixed", Json.num T.nFixed), ("main_width", Json.num (T.mainWidth W)),
+        ("fixed_width", Json.num (T.nFixed + 3 : Nat)), ("rows", Json.num T.rows),
+        ("parts", Json.num T.parts.length)])),
+    ("narrow_circuits", Json.arr ((List.range shards).map fun k =>
+      cj (Aiur.Tiling.Periodic.narrowCircuit W (k * (keysPer + 1)) (k * idsPer))).toArray),
+    ("compact_circuits", Json.arr (compact.toArray.map fun T => cj (T.circuit W))),
+    ("map_claims", Json.num tuples.length),
+    ("wide_units", Json.arr (wideUnits.toArray.zip wide |>.map fun (u, (i, _)) => Json.mkObj [
+      ("chip", Json.str u.chip.name), ("chip_index", Json.num i), ("key_base", Json.num u.keyBase),
+      ("cap", Json.num u.rows), ("circuit", cj (u.circuit pkg.idOf buses W))]))]
+
+def runCaps (capsFile predFile vkFile : String) (profile : OuterProfile) (isZk pinned : Bool)
+    (desired : Nat) (layoutFile out : Option String) : IO UInt32 := do
+  let bytes ← IO.FS.readBinFile vkFile
+  let some d := decode bytes
+    | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
+  let pred ← IO.FS.readBinFile predFile
+  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile capsFile))
+  let expected := ((j.getObjValAs? String "artifact_blake3").toOption.getD "").toLower
+  IO.println s!"{vkFile}: bytes={bytes.size} blake3={hexBytes (blake3 bytes)} layout={d.layout}"
+  IO.println s!"{predFile}: predecessor key, bytes={pred.size} blake3={hexBytes (blake3 pred)}"
+  IO.println s!"{capsFile}: profile {profile.name}, zk={isZk}, pinned={pinned}, desired group {desired}"
+  (← IO.getStdout).flush
+  -- The artifact, as `stark-export export-trace hopN-fixed.ixa --fixed-hop <pred>` writes it
+  -- (`MultiStark/MultiStark/Main.lean`: no `--groups`, so no groups).
+  let t0 ← IO.monoMsNow
+  let pkgBytes ← MultiStark.StarkShrinkNarrow.FixedHopKey.compilePackage pred true []
+  let t1 ← IO.monoMsNow
+  let actual := hexBytes (blake3 pkgBytes)
+  let artifactOk := actual == expected
+  IO.println s!"artifact compiled in {t1 - t0} ms: bytes={pkgBytes.size} blake3={actual}; \
+    artifact_blake3 of the capacities file {expected}: equal={artifactOk}"
+  (← IO.getStdout).flush
+  let pkg ← IO.ofExcept (Aiur.Tiling.Ixa.decodeChecked (F := Fp) gl ZMod.val pkgBytes)
+  let t2 ← IO.monoMsNow
+  IO.println s!"decoded (decodeChecked) in {t2 - t1} ms: {pkg.chips.size} chips, \
+    {pkg.callables.size} callables"
+  (← IO.getStdout).flush
+  let fields ← IO.ofExcept (capsLayoutFields j pkg)
+  let t3 ← IO.monoMsNow
+  IO.println s!"layout fields computed in {t3 - t2} ms"
+  let fieldsJ := Json.mkObj fields
+  let mut fieldsOk := true
+  if let some lf := layoutFile then
+    let lj ← IO.ofExcept (Json.parse (← IO.FS.readFile lf))
+    for (k, v) in fields do
+      match lj.getObjVal? k with
+      | .ok w =>
+        let same := v.compress == w.compress
+        fieldsOk := fieldsOk && same
+        IO.println s!"layout field {k}: equal={same}"
+      | .error _ =>
+        fieldsOk := false
+        IO.println s!"layout field {k}: missing in {lf}"
+  (← IO.getStdout).flush
+  let L ← IO.ofExcept (parseLayout fieldsJ)
+  let params : KeyParams := { outerKeyParams profile.fri with stage1Pinning := pinned }
+  IO.println s!"derived layout: places={L.places} narrow={L.narrow.length} \
+    wide={L.wide.map fun u => (u.chip, u.cap)} compact_rows={L.compact.map (·.1)}"
+  let inputs := layoutInputs L params isZk desired
+  let mut records : Array KeyCircuit := #[]
+  for inp in inputs do
+    match recordOf inp with
+    | .error e => IO.eprintln s!"{inp.name}: {e}"; return 1
+    | .ok r => records := records.push r
+  let same ← assembleCompare d bytes params isZk (inputs.map (·.name)) records out
+  let t4 ← IO.monoMsNow
+  IO.println s!"key-diff-tiling2 caps: artifact digest equal: {artifactOk}, layout fields equal: \
+    {fieldsOk}{if layoutFile.isNone then " (not compared)" else ""}, key bytes equal: {same} \
+    ({t4 - t0} ms)"
+  return if same && artifactOk && fieldsOk then 0 else 1
+
 structure Args where
   positional : List String := []
   width : Nat := 20
@@ -492,6 +683,7 @@ structure Args where
   chips : List String := ["Blake3::g_function"]
   predKey : Option String := none
   outDir : Option String := none
+  layout : Option String := none
 
 def parseArgs : List String → Args → Option Args
   | [], acc => some { acc with positional := acc.positional.reverse }
@@ -505,6 +697,7 @@ def parseArgs : List String → Args → Option Args
   | "--chips" :: c :: rest, acc => parseArgs rest { acc with chips := c.splitOn "," }
   | "--pred-key" :: f :: rest, acc => parseArgs rest { acc with predKey := some f }
   | "--out-dir" :: f :: rest, acc => parseArgs rest { acc with outDir := some f }
+  | "--layout" :: f :: rest, acc => parseArgs rest { acc with layout := some f }
   | f :: rest, acc =>
     if f.startsWith "--" then none else parseArgs rest { acc with positional := f :: acc.positional }
 
@@ -516,7 +709,10 @@ def main (args : List String) : IO UInt32 := do
       [--out FILE]\n       key-diff-tiling2 layout <layout.json> <key> \
       --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--out FILE]\n       \
       key-diff-tiling2 program <key>... [--profile P1,P2,...] [--pinned] [--chips A,B] \
-      [--pred-key FILE] [--width W] [--lookup-group-size N] [--out-dir DIR]"
+      [--pred-key FILE] [--width W] [--lookup-group-size N] [--out-dir DIR]\n       \
+      key-diff-tiling2 caps <outer-optb.input.json> <pred-key> <key> \
+      --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--layout FILE] \
+      [--out FILE]"
     return 2
   match KeyDiffTiling2.parseArgs args {} with
   | none => usage
@@ -532,5 +728,9 @@ def main (args : List String) : IO UInt32 := do
     | ["layout", layout, vk] =>
       match a.profile.bind KeyDiffTiling2.profileOf with
       | some p => KeyDiffTiling2.runLayout layout vk p a.zk a.pinned a.group a.out
+      | none => usage
+    | ["caps", caps, pred, vk] =>
+      match a.profile.bind KeyDiffTiling2.profileOf with
+      | some p => KeyDiffTiling2.runCaps caps pred vk p a.zk a.pinned a.group a.layout a.out
       | none => usage
     | _ => usage
