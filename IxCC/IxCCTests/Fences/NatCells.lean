@@ -97,6 +97,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
 import IxCC.Cfg.Rc.Proof.Array.CellsCallOwned
 import IxCC.Cfg.Rc.Proof.Array.CellsRcSlot
 import IxCC.Cfg.Rc.Proof.Array.CellsFrameAtBlock
+import IxCC.Cfg.Rc.Proof.Array.CellsCmpFacts
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1566,3 +1567,42 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.TestedWord.at_head' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.TestedWord.at_head
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_mapInv' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_mapInv
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_entryAt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_entryAt
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_entrySites' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_entrySites
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.getFit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.getFit
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.funsInv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.funsInv
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.varWidth_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.varWidth_sub
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.dummyTagged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.dummyTagged
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.regBoundOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.regBoundOk
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.entrySites' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.entrySites
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_regBound_adm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_regBound_adm
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsActivation.operand_opd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsActivation.operand_opd
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_cmp_operands_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_cmp_operands_lt
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.arrValueCtorOk_of_evalPrim' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.arrValueCtorOk_of_evalPrim
