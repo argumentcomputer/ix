@@ -5256,6 +5256,38 @@ private theorem pmodel_asNat_some {H : Own.Heap} {lc : Option (Fir.CtorInfo × F
     | str _ => simp [Own.pmodel, Own.PVal.asNat] at h
   | ctor0 _ | loc _ | erased => simp [Own.pmodel, Own.PVal.asNat] at h
 
+private theorem pmodel_asNat_natIn {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    {v : Own.RVal} {n : Nat} (h : (Own.pmodel H lc).asNat (.val v) = some n) :
+    v.natIn H = some n := by
+  rw [← Own.PVal.asNat_val]; exact h
+
+theorem rval_asArr_lit {H : Own.Heap nc} {l : Lam.Lit} : (Own.RVal.lit l).asArr H = none := by
+  cases nc <;> rfl
+
+theorem rval_asArr_erased {H : Own.Heap nc} : Own.RVal.erased.asArr H = none := by
+  cases nc <;> rfl
+
+theorem rval_asArr_ctor0 {H : Own.Heap nc} {c : Fir.CtorInfo} :
+    (Own.RVal.ctor0 c).asArr H = if c.key = .arr then some [] else none := by
+  cases nc <;> rfl
+
+/-- In the default heap mode a value holding a natural is that natural's literal. -/
+theorem natIn_eq_lit_default {H : Own.Heap} {v : Own.RVal} {n : Nat}
+    (h : v.natIn H = some n) : v = .lit (.nat n) :=
+  pmodel_asNat_some (lc := none)
+    (show Own.PVal.asNat H (.val v) = some n by rw [Own.PVal.asNat_val]; exact h)
+
+/-- A value denoting a natural certified below `b` holds that natural (`RVal.natIn`), in either
+heap mode. -/
+theorem valOk_natLt_natIn {cert : Fir.Shape.ShapeCert} {H : Own.Heap nc}
+    {v : Own.RVal} {w : Fir.Val} {σ : Shape.Shape} {b : Nat}
+    (hden : Own.Proof.Den H v w) (hv : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ w)
+    (hle : σ.le (.natLt b) = true) : ∃ n, v.natIn H = some n ∧ n < b := by
+  have hnat : Fir.Shape.ValOk cert Fir.Shape.arrEnc (.natLt b) w :=
+    Fir.Proof.Shape.leSound Fir.Shape.arrEnc cert σ (.natLt b) w hle hv
+  obtain ⟨n, rfl, hn⟩ := Fir.Proof.Shape.valOk_natLt_inv hnat
+  exact ⟨n, by rw [Own.Proof.natIn_den hden]; rfl, hn⟩
+
 private theorem pmodel_asArr_some {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {v : Own.RVal} {ps : List Own.PVal} (h : (Own.pmodel H lc).asArr (.val v) = some ps) :
     ∃ fs, v.asArr H = some fs ∧ ps = fs.map .val := by
@@ -5269,20 +5301,20 @@ private theorem pvals_map_val (fs : List Own.RVal) : Own.Plain.pvals (fs.map .va
   | nil => rfl
   | cons a rest ih => simp [Own.Plain.pvals, ih]
 
-private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+private theorem arr_eval_nonStuck_asNat {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {op : Src.ArrOp} {vs : List Own.RVal}
     (hne : op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck) :
     match op, vs with
-    | .replicate, [vn, _] => ∃ n, vn = .lit (.nat n)
-    | .get, [va, vi] => (va.asArr H ≠ none) ∧ ∃ i, vi = .lit (.nat i)
-    | .set, [va, vi, _] => (va.asArr H ≠ none) ∧ ∃ i, vi = .lit (.nat i)
+    | .replicate, [vn, _] => ∃ n, vn.natIn H = some n
+    | .get, [va, vi] => (va.asArr H ≠ none) ∧ ∃ i, vi.natIn H = some i
+    | .set, [va, vi, _] => (va.asArr H ≠ none) ∧ ∃ i, vi.natIn H = some i
     | .push, [va, _] => va.asArr H ≠ none
     | .pop, [va] => va.asArr H ≠ none
     | .append, [va, vb] => va.asArr H ≠ none ∧ vb.asArr H ≠ none
-    | .extract, [va, vs0, vt0] => (va.asArr H ≠ none) ∧ (∃ s, vs0 = .lit (.nat s)) ∧ (∃ t, vt0 = .lit (.nat t))
+    | .extract, [va, vs0, vt0] => (va.asArr H ≠ none) ∧ (∃ s, vs0.natIn H = some s) ∧ (∃ t, vt0.natIn H = some t)
     | .copySlice, [va, vs0, vd, vt0, vn] =>
       (va.asArr H ≠ none) ∧ (vd.asArr H ≠ none) ∧
-      (∃ s, vs0 = .lit (.nat s)) ∧ (∃ t, vt0 = .lit (.nat t)) ∧ (∃ n, vn = .lit (.nat n))
+      (∃ s, vs0.natIn H = some s) ∧ (∃ t, vt0.natIn H = some t) ∧ (∃ n, vn.natIn H = some n)
     | .toList, [va] => va.asArr H ≠ none
     | _, _ => True := by
   cases op with
@@ -5292,7 +5324,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
     all_goals try trivial
     cases hn : (Own.pmodel H lc).asNat (.val vn) with
     | none => exfalso; apply hne; simp [Src.ArrOp.eval, hn]
-    | some n => exact ⟨n, pmodel_asNat_some hn⟩
+    | some n => exact ⟨n, pmodel_asNat_natIn hn⟩
   | get =>
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨_, _⟩⟩⟩
     all_goals try trivial
@@ -5303,7 +5335,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
       | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha, hi]
       | some i =>
         obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha
-        exact ⟨by simp [hfs], i, pmodel_asNat_some hi⟩
+        exact ⟨by simp [hfs], i, pmodel_asNat_natIn hi⟩
   | set =>
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩⟩
     all_goals try trivial
@@ -5314,7 +5346,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
       | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha, hi]
       | some i =>
         obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha
-        exact ⟨by simp [hfs], i, pmodel_asNat_some hi⟩
+        exact ⟨by simp [hfs], i, pmodel_asNat_natIn hi⟩
   | push =>
     rcases vs with _ | ⟨va, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩
     all_goals try trivial
@@ -5352,7 +5384,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
         | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha, hs, ht]
         | some t =>
           obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha
-          exact ⟨by simp [hfs], ⟨s, pmodel_asNat_some hs⟩, ⟨t, pmodel_asNat_some ht⟩⟩
+          exact ⟨by simp [hfs], ⟨s, pmodel_asNat_natIn hs⟩, ⟨t, pmodel_asNat_natIn ht⟩⟩
   | copySlice =>
     rcases vs with _ | ⟨va, _ | ⟨vs0, _ | ⟨vd, _ | ⟨vt0, _ | ⟨vn, _ | ⟨_, _⟩⟩⟩⟩⟩⟩
     all_goals try trivial
@@ -5373,8 +5405,8 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
             | some n =>
               obtain ⟨fsa, hfsa, _⟩ := pmodel_asArr_some ha
               obtain ⟨fsd, hfsd, _⟩ := pmodel_asArr_some hd
-              exact ⟨by simp [hfsa], by simp [hfsd], ⟨s, pmodel_asNat_some hs⟩,
-                ⟨t, pmodel_asNat_some ht⟩, ⟨n, pmodel_asNat_some hn⟩⟩
+              exact ⟨by simp [hfsa], by simp [hfsd], ⟨s, pmodel_asNat_natIn hs⟩,
+                ⟨t, pmodel_asNat_natIn ht⟩, ⟨n, pmodel_asNat_natIn hn⟩⟩
   | toList =>
     rcases vs with _ | ⟨va, _ | ⟨_, _⟩⟩
     all_goals try trivial
@@ -5382,7 +5414,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
     | none => exfalso; apply hne; simp [Src.ArrOp.eval, ha]
     | some _ => obtain ⟨fs, hfs, _⟩ := pmodel_asArr_some ha; simp [hfs]
 
-private theorem evalArr_nonStuck_opEval {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+theorem evalArr_nonStuck_opEval {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {op : Src.ArrOp} {vs : List Own.RVal}
     (h : Own.Plain.evalArr H op vs lc = .trap ∨ ∃ r, Own.Plain.evalArr H op vs lc = .ok r) :
     op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck := by
@@ -5393,7 +5425,7 @@ private theorem evalArr_nonStuck_opEval {H : Own.Heap nc} {lc : Option (Fir.Ctor
   · cases h1
   · cases h2
 
-private theorem arr_evalArgs_nth {ρo : Own.Env} {ρf : Fir.Env} {H : Own.Heap nc}
+theorem arr_evalArgs_nth {ρo : Own.Env} {ρf : Fir.Env} {H : Own.Heap nc}
     {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
     (hvs : Own.evalArgs ρo args = some vs) (hws : Fir.evalArgs ρf args = some ws)
     (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
@@ -5428,7 +5460,7 @@ private theorem arr_evalArgs_nth {ρo : Own.Env} {ρf : Fir.Env} {H : Own.Heap n
                 simp only [List.getElem?_cons_succ] at ha hv
                 exact ih hvas hwas hds' ha hv
 
-private theorem arg_eval_valOk_of_envOk {cert : Fir.Shape.ShapeCert} {fs : Fir.Shape.FunShapes}
+theorem arg_eval_valOk_of_envOk {cert : Fir.Shape.ShapeCert} {fs : Fir.Shape.FunShapes}
     {ρf : Fir.Env} (henv : Fir.Shape.EnvOk cert Fir.Shape.arrEnc fs ρf)
     {a : Fir.Arg} {w : Fir.Val} (ha : a.eval ρf = some w) :
     Fir.Shape.ValOk cert Fir.Shape.arrEnc (Fir.Shape.argShape fs a) w := by
@@ -5446,7 +5478,7 @@ private theorem arg_eval_valOk_of_envOk {cert : Fir.Shape.ShapeCert} {fs : Fir.S
     simp only [Fir.Arg.eval, Option.some.injEq] at ha; subst ha
     exact .irr
 
-private def arrExpectedParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option Src.Width) :=
+def arrExpectedParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option Src.Width) :=
   match k with
   | .boxed => []
   | .packed _ =>
@@ -5506,23 +5538,30 @@ private theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs 
     · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact h1 hc
     · rfl
 
-private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+theorem width_size_le_of_ne {sw : Src.Width} (h : sw ≠ .w64) : sw.size ≤ 2 ^ 63 := by
+  cases sw with
+  | w64 => exact absurd rfl h
+  | _ => decide
+
+/-- **The operands at an array wrapper's raw positions**, in either heap mode: an operand at a
+raw position of the wrapper's parameter widths `pws` holds a natural, and below a 64-bit
+position it is a literal fitting the position's width. -/
+theorem arr_prim_fitArgsN {F : Fir.Program} {L : Raw.ArrLayout} {natCells : Bool}
+    {H : Own.Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     {f x : Nat} {op : Src.ArrOp} {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
-    {ρo : Own.Env} {ρf : Fir.Env} {callee : Nat}
-    (henvOk : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc ((arrLayoutOf F).cert.fn f) ρf)
-    (harrPrim : Raw.arrPrimConsistent F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f) x op args = true)
+    {ρo : Own.Env} {ρf : Fir.Env} {pws : List (Option Src.Width)}
+    (henvOk : Fir.Shape.EnvOk L.cert Fir.Shape.arrEnc (L.cert.fn f) ρf)
+    (harrPrim : Raw.arrPrimConsistent F L.cert (L.cert.fn f) x op args = true)
     (hvs : Own.evalArgs ρo args = some vs) (hws : Fir.evalArgs ρf args = some ws)
     (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
-    (habi : (arrRawTablesOf F P pairs).paramWidths callee 0 =
-      arrExpectedParamWidths (ArrayNative.arrOpKind (arrLayoutOf F) f x op args) op)
+    (habi : pws = arrExpectedParamWidths (ArrayNative.arrOpKind L f x op args natCells) op)
     (hne : op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck) :
-    ∀ i sw v, ((arrRawTablesOf F P pairs).paramWidths callee 0).getD i none = some sw →
-      vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ (sw ≠ .w64 → n < sw.size) := by
+    ∀ i sw v, pws.getD i none = some sw → vs[i]? = some v →
+      ∃ n, v.natIn H = some n ∧ (sw ≠ .w64 → v = .lit (.nat n) ∧ n < sw.size) := by
   intro i sw v hsw hv
   have hnonStuck := arr_eval_nonStuck_asNat hne
   have hlen : vs.length = args.length := Own.evalArgs_length ρo hvs
-  cases hkk : ArrayNative.arrOpKind (arrLayoutOf F) f x op args with
+  cases hkk : ArrayNative.arrOpKind L f x op args natCells with
   | boxed =>
     rw [hkk] at habi
     simp only [arrExpectedParamWidths] at habi
@@ -5549,14 +5588,14 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv
         subst hv
-        obtain ⟨_, n, rfl⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, n, hn⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp [arrOpParamWidths] at hsw
     | replicate =>
       rw [habi] at hsw
       rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
       rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
-      have hkx : (arrLayoutOf F).arrKind f x = .packed pw := by
+      have hkx : L.arrKind f x = .packed pw := by
         simpa [ArrayNative.arrOpKind] using hkk
       simp only [Raw.ArrLayout.arrKind] at hkx
       rw [hkx] at harrPrim
@@ -5565,28 +5604,28 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
           List.getD_eq_getElem?_getD, List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨n, rfl⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨n, hn⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
           List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
           Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
         obtain ⟨_, w1, _, hw1, hden1⟩ := arr_evalArgs_nth hvs hws hds (i := 1) rfl rfl
-        have hle : (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a1).le
+        have hle : (Fir.Shape.argShape (L.cert.fn f) a1).le
             (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
           cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using harrPrim
-        obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
-        exact ⟨n, rfl, fun _ => hlt⟩
+        obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
+        exact ⟨n, hn, fun hne => ⟨natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (width_size_le_of_ne hne)), hlt⟩⟩
       · simp [arrOpParamWidths] at hsw
     | set =>
       rw [habi] at hsw
       rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
       rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
-      have hkx : (arrLayoutOf F).arrKind f x = .packed pw := by
+      have hkx : L.arrKind f x = .packed pw := by
         simpa [ArrayNative.arrOpKind] using hkk
       simp only [Raw.ArrLayout.arrKind] at hkx
-      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0) = .packed pw :=
+      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape (L.cert.fn f) a0) = .packed pw :=
         harrPrim.1.trans hkx
       have hlePrim := harrPrim.2; rw [hka] at hlePrim
       rcases i with _ | _ | _ | i'
@@ -5596,28 +5635,28 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
           Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, n, rfl⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, n, hn⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
           List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
           Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
         obtain ⟨_, w2, _, hw2, hden2⟩ := arr_evalArgs_nth hvs hws hds (i := 2) rfl rfl
-        have hle : (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a2).le
+        have hle : (Fir.Shape.argShape (L.cert.fn f) a2).le
             (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
           cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using hlePrim
-        obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hden2 (arg_eval_valOk_of_envOk henvOk hw2) hle
-        exact ⟨n, rfl, fun _ => hlt⟩
+        obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hden2 (arg_eval_valOk_of_envOk henvOk hw2) hle
+        exact ⟨n, hn, fun hne => ⟨natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (width_size_le_of_ne hne)), hlt⟩⟩
       · simp [arrOpParamWidths] at hsw
     | push =>
       rw [habi] at hsw
       rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrPrim
       rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
-      have hkx : (arrLayoutOf F).arrKind f x = .packed pw := by
+      have hkx : L.arrKind f x = .packed pw := by
         simpa [ArrayNative.arrOpKind] using hkk
       simp only [Raw.ArrLayout.arrKind] at hkx
-      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0) = .packed pw :=
+      have hka : Raw.ArrLayout.shapeArrKind (Fir.Shape.argShape (L.cert.fn f) a0) = .packed pw :=
         harrPrim.1.trans hkx
       have hlePrim := harrPrim.2; rw [hka] at hlePrim
       rcases i with _ | _ | i'
@@ -5628,11 +5667,11 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
         obtain ⟨_, w1, _, hw1, hden1⟩ := arr_evalArgs_nth hvs hws hds (i := 1) rfl rfl
-        have hle : (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a1).le
+        have hle : (Fir.Shape.argShape (L.cert.fn f) a1).le
             (.natLt (ArrayNative.x86ToSrcWidth pw).size) = true := by
           cases pw <;> simpa [ArrayNative.x86ToSrcWidth] using hlePrim
-        obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
-        exact ⟨n, rfl, fun _ => hlt⟩
+        obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hden1 (arg_eval_valOk_of_envOk henvOk hw1) hle
+        exact ⟨n, hn, fun hne => ⟨natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (width_size_le_of_ne hne)), hlt⟩⟩
       · simp [arrOpParamWidths] at hsw
     | extract =>
       rw [habi] at hsw
@@ -5645,15 +5684,15 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
           Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, ⟨n, rfl⟩, _⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, ⟨n, hn⟩, _⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
           ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
           List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, ⟨n, rfl⟩⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, _, ⟨n, hn⟩⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp [arrOpParamWidths] at hsw
     | copySlice =>
       rw [habi] at hsw
@@ -5667,35 +5706,53 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
           Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, ⟨n, rfl⟩, _, _⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, _, ⟨n, hn⟩, _, _⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp [arrOpParamWidths] at hsw
       · simp only [arrOpParamWidths, List.map_cons, Option.map_some, ArrayNative.x86ToSrcWidth,
           List.getD_eq_getElem?_getD, List.getElem?_cons_succ, List.getElem?_cons_zero,
           Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, _, ⟨n, rfl⟩, _⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, _, _, ⟨n, hn⟩, _⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp only [arrOpParamWidths, List.map_cons, List.map_nil, Option.map_some,
           ArrayNative.x86ToSrcWidth, List.getD_eq_getElem?_getD, List.getElem?_cons_succ,
           List.getElem?_cons_zero, Option.getD_some, Option.some.injEq] at hsw
         subst hsw
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hv; subst hv
-        obtain ⟨_, _, _, _, ⟨n, rfl⟩⟩ := hnonStuck
-        exact ⟨n, rfl, fun h => absurd rfl h⟩
+        obtain ⟨_, _, _, _, ⟨n, hn⟩⟩ := hnonStuck
+        exact ⟨n, hn, fun h => absurd rfl h⟩
       · simp [arrOpParamWidths] at hsw
 
-private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
+private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    {f x : Nat} {op : Src.ArrOp} {args : List Fir.Arg} {vs : List Own.RVal} {ws : List Fir.Val}
+    {ρo : Own.Env} {ρf : Fir.Env} {callee : Nat}
+    (henvOk : Fir.Shape.EnvOk (arrLayoutOf F).cert Fir.Shape.arrEnc ((arrLayoutOf F).cert.fn f) ρf)
+    (harrPrim : Raw.arrPrimConsistent F (arrLayoutOf F).cert ((arrLayoutOf F).cert.fn f) x op args = true)
+    (hvs : Own.evalArgs ρo args = some vs) (hws : Fir.evalArgs ρf args = some ws)
+    (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
+    (habi : (arrRawTablesOf F P pairs).paramWidths callee 0 =
+      arrExpectedParamWidths (ArrayNative.arrOpKind (arrLayoutOf F) f x op args) op)
+    (hne : op.eval (Own.pmodel H lc) (vs.map .val) ≠ .stuck) :
+    ∀ i sw v, ((arrRawTablesOf F P pairs).paramWidths callee 0).getD i none = some sw →
+      vs[i]? = some v → ∃ n, v = .lit (.nat n) ∧ (sw ≠ .w64 → n < sw.size) := by
+  intro i sw v hsw hv
+  obtain ⟨n, hn, hsmall⟩ :=
+    arr_prim_fitArgsN henvOk harrPrim hvs hws hds habi hne i sw v hsw hv
+  exact ⟨n, natIn_eq_lit_default hn, fun h => (hsmall h).2⟩
+
+theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {L : Raw.ArrLayout} {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H)
-    (hparts : ArrLayoutOkParts F (arrLayoutOf F)) :
+    (hparts : ArrLayoutOkParts F L) :
     ∀ {σ τ : Shape.Shape} {v : Own.RVal},
       (τ = .any ∨ ∃ e' len', τ = .arr e' len') →
-      ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem) σ v →
-      Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) σ τ = true →
+      ValRepOk L.cert (arrRepModel H addresses mem) σ v →
+      Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable L.cert) σ τ = true →
       Raw.ArrLayout.shapeArrKind σ = Raw.ArrLayout.shapeArrKind τ →
       ∀ {l : Nat}, v = .loc l → v.asArr H ≠ none →
       LiveArrKind addresses mem l (Raw.ArrLayout.shapeArrKind σ)
@@ -5711,26 +5768,30 @@ private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
     ValRepOk_allBoxed_liveArrKind hready hHok hb l hv hasArr
   | .data d, _, _, _, .data _ _ hNoArr _ _, _, _, l, hv, hasArr => by
     exfalso; subst hv
+    rw [Own.RVal.asArr_loc] at hasArr
     cases hc : H.cell? l with
-    | none => simp [Own.RVal.asArr, hc] at hasArr
+    | none => simp [hc] at hasArr
     | some cell =>
       cases cell with
-      | dead => simp [Own.RVal.asArr, hc] at hasArr
+      | dead => simp [hc] at hasArr
       | live r m b =>
-        simp only [Own.RVal.asArr, hc] at hasArr
+        simp only [hc] at hasArr
         split at hasArr
         · rename_i hkey
           obtain ⟨_, slot, _, _, _, hlc⟩ := hready.idle.live_slot hc
           cases hlc with
-          | ctor hne _ _ => exact absurd hkey hne
-          | nat _ _ _ _ _ hnc => cases hnc
+          | ctor hne _ _ => exact absurd hkey.1 hne
+          | nat n hb _ _ hlc hnc =>
+            subst hb hnc
+            have hge := hlc.ge
+            simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hkey
           | arr hctorEq _ _ _ _ _ _ _ => simp [arrRepModel, hc, hctorEq] at hNoArr
         · exact hasArr rfl
   | .inter a b, τ, v, hτ, .inter ha hb, hflow, hkEq, l, hv, hasArr => by
     have hkτ : Raw.ArrLayout.shapeArrKind τ = .boxed := hkEq.symm
     have hside : ∀ {s : Shape.Shape},
-        ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem) s v →
-        Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable (arrLayoutOf F).cert) s τ = true →
+        ValRepOk L.cert (arrRepModel H addresses mem) s v →
+        Fir.ShapeInfer.flowOkRep (Fir.ShapeInfer.allBoxedTable L.cert) s τ = true →
         Raw.ArrLayout.shapeArrKind s = .boxed := by
       intro s _ hfs
       cases s with
@@ -5752,7 +5813,7 @@ private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
       rw [← hkb]
       exact liveArrKind_of_valRepOk_eq hready hHok hparts hτ hb hfb (hkb.trans hkτ.symm) hv hasArr
 
-private theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
+theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
     {fs : Fir.Shape.FunShapes} {op : Src.ArrOp} {args : List Fir.Arg}
     (h1 : op ≠ .size) (h2 : op ≠ .get) (h3 : op ≠ .toList) (h4 : op ≠ .ofLimbs) :
     ∀ {τ}, Fir.Shape.RhsOk F cert fs (.prim (.arr op) args) τ →
@@ -5789,32 +5850,88 @@ private theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCer
     | _ => cases hEq
   intro τ hr; exact rec_s hr rfl
 
-private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
+/-- **The shape facts of an array primitive's binding** at a layout `L`, in either heap mode: what
+`arr_prim_fitArgsN`, `arr_prim_inputsKindOkN` and `arr_prim_resValRepOkN` read of the activation's
+shape state (`ArrShapeState.toPrim` at `arrLayoutOf F`). -/
+structure ArrPrimShape (F : Fir.Program) (L : Raw.ArrLayout) (H : Own.Heap nc)
+    (addresses : AddressMap) (memory : X86.Memory) (f : Nat) (Γ : Ctx) (sourceEnv : Fir.Env)
+    (ownedEnv : Own.Env) (code : Own.Plain.Code) : Prop where
+  codeOk : ∃ fs : Fir.Shape.FunShapes,
+    FsRefines fs (L.cert.fn f) ∧ Fir.Shape.CodeOk F L.cert fs (Own.Plain.eraseCode code)
+  codeFlows : Fir.ShapeInfer.codeFlowsData F L.cert
+    (Fir.ShapeInfer.allBoxedTable L.cert) (L.cert.fn f) (Own.Plain.eraseCode code) = true
+  arrCode : Raw.arrCodeConsistent F L.cert (L.cert.fn f) (Own.Plain.eraseCode code) = true
+  envOk : Fir.Shape.EnvOk L.cert Fir.Shape.arrEnc (L.cert.fn f) sourceEnv
+  envRepOk : ∀ x v, Γ.avail x = true → ownedEnv.get? x = some v →
+    RawW.ValRepOk L.cert (arrRepModel H addresses memory) ((L.cert.fn f).var x) v
+
+theorem ArrShapeState.toPrim {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
+    {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
+    {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {k : Own.Plain.Code}
+    (h : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
+      (.bind x (.prim (.arr op) args) k)) :
+    ArrPrimShape F (arrLayoutOf F) H addresses mem f Γ sourceEnv ownedEnv
+      (.bind x (.prim (.arr op) args) k) := by
+  obtain ⟨fs, href, hco0, _⟩ := h.codeOk
+  exact ⟨⟨fs, href, hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)⟩,
+    h.codeFlows, h.arrCode, h.envOk, h.envRepOk⟩
+
+theorem arrPrimShape_arg_valRepOk {F : Fir.Program} {L : Raw.ArrLayout} {H : Own.Heap nc}
+    {addresses : AddressMap} {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env}
+    {ownedEnv : Own.Env} {code : Own.Plain.Code}
+    (hshape : ArrPrimShape F L H addresses mem f Γ sourceEnv ownedEnv code)
+    {a : Fir.Arg} {v : Own.RVal}
+    (hev : Own.evalArg ownedEnv a = some v)
+    (havail : ∀ y, a = .var y → Γ.avail y = true) :
+    RawW.ValRepOk L.cert (arrRepModel H addresses mem) (Fir.Shape.argShape (L.cert.fn f) a) v := by
+  cases a with
+  | var y =>
+    exact hshape.envRepOk y v (havail y rfl) hev
+  | lit l =>
+    cases l with
+    | nat n =>
+      simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
+      exact .natLt (.atom rfl rfl)
+    | str s =>
+      simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
+      exact .any (.atom rfl rfl)
+  | erased =>
+    simp only [Own.evalArg, Option.some.injEq] at hev; subst hev
+    exact .irr (.atom rfl rfl)
+
+/-- **The input arrays of an array primitive have the operation's static kind**, in either heap
+mode. In the big-`Nat` mode an `ofList` into a packed 64-bit array reads a list whose certified
+element shape is below `2^63` (`hofList`; the packed-store check gives it on the cells route), so
+its elements are literals. -/
+theorem arr_prim_inputsKindOkN {F : Fir.Program} {L : Raw.ArrLayout} {natCells : Bool}
+    {H : Own.Heap nc}
     {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f x : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
-    {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {op : Src.ArrOp} {args : List Fir.Arg} {k : Own.Plain.Code}
     {vs : List Own.RVal} {ws : List Fir.Val}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H)
-    (hparts : ArrLayoutOkParts F (arrLayoutOf F))
-    (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
+    (hparts : ArrLayoutOkParts F L)
+    (hshape : ArrPrimShape F L H addresses mem f Γ sourceEnv ownedEnv
       (.bind x (.prim (.arr op) args) k))
     (havail : ∀ y, Fir.Arg.var y ∈ args → Γ.avail y = true)
     (hvs : Own.evalArgs ownedEnv args = some vs)
     (hws : Fir.evalArgs sourceEnv args = some ws)
     (hds : Sem.Forall2 (Own.Proof.Den H) vs ws)
-    (_hnoArrCtor : !F.ctors.any (·.key == .arr) = true)
-    (hne : op.eval (Own.pmodel H (Fir.listCtors F.ctors F.known)) (vs.map .val) ≠ .stuck) :
+    (hne : op.eval (Own.pmodel H (Fir.listCtors F.ctors F.known)) (vs.map .val) ≠ .stuck)
+    (hofList : nc = true → ∀ a0, args = [a0] → ∀ d e,
+      Fir.Shape.argShape (L.cert.fn f) a0 = .data d →
+      Fir.Shape.listDataElem? F L.cert d = some e → L.arrKind f x = .packed .w64 →
+      e.le (.natLt (2 ^ 63)) = true) :
     ArrInputsKindOk H (Fir.listCtors F.ctors F.known) addresses mem
-      (ArrayNative.arrOpKind (arrLayoutOf F) f x op args) op vs := by
-  obtain ⟨fsA, href, hco0, _⟩ := hshape.codeOk
-  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+      (ArrayNative.arrOpKind L f x op args natCells) op vs := by
+  obtain ⟨fsA, href, hcodeOk⟩ := hshape.codeOk
   obtain ⟨hrhsOk, _⟩ := codeOk_bind_arr_inv hcodeOk
   have hdstArrBase : op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs →
-      (((arrLayoutOf F).cert.fn f).var x) = .any ∨
-        ∃ e n, (((arrLayoutOf F).cert.fn f).var x) = .arr e n := fun h1 h2 h3 h4 => by
+      ((L.cert.fn f).var x) = .any ∨
+        ∃ e n, ((L.cert.fn f).var x) = .arr e n := fun h1 h2 h3 h4 => by
     rcases rhsOk_arr_dst_shape h1 h2 h3 h4 hrhsOk with hAny | ⟨e, n, hArr⟩
     · exact .inl ((href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny)
     · exact .inr ⟨e, n, (href.var_arr_iff x e n).mp hArr⟩
@@ -5826,10 +5943,10 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
   have hnonStuck := arr_eval_nonStuck_asNat hne
   have hlen : vs.length = args.length := Own.evalArgs_length ownedEnv hvs
   have hargRep : ∀ i a v, args[i]? = some a → vs[i]? = some v →
-      ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses mem)
-        (Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a) v := fun i a v ha hv => by
+      ValRepOk L.cert (arrRepModel H addresses mem)
+        (Fir.Shape.argShape (L.cert.fn f) a) v := fun i a v ha hv => by
     have hev := (arr_evalArgs_nth hvs hws hds ha hv).1
-    exact arrShape_arg_valRepOk hshape hev (fun y hy => by
+    exact arrPrimShape_arg_valRepOk hshape hev (fun y hy => by
       subst hy; exact havail y (List.mem_of_getElem? ha))
   cases op with
   | empty | replicate | size | toLimbs | ofLimbs => trivial
@@ -5840,7 +5957,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr0 := hargRep 0 a0 v0 rfl rfl
     have hfl0 := hflows.1; dsimp only at hfl0
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.argArrKind]
-    cases hs0 : Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0 with
+    cases hs0 : Fir.Shape.argShape (L.cert.fn f) a0 with
     | arr e len =>
       rw [hs0] at hr0
       exact ValRepOk_liveArrKind hready hHok hr0 l hv0
@@ -5856,7 +5973,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr0 := hargRep 0 a0 v0 rfl rfl
     have hfl0 := hflows.1; dsimp only at hfl0
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.argArrKind]
-    cases hs0 : Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0 with
+    cases hs0 : Fir.Shape.argShape (L.cert.fn f) a0 with
     | arr e len =>
       rw [hs0] at hr0
       exact ValRepOk_liveArrKind hready hHok hr0 l hv0
@@ -5945,13 +6062,13 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
     intro pw hpk fs hasL u hu
     have hc := harrC.1
-    have hkx : Raw.ArrLayout.shapeArrKind (((arrLayoutOf F).cert.fn f).var x) = .packed pw := by
+    have hkx : Raw.ArrLayout.shapeArrKind ((L.cert.fn f).var x) = .packed pw := by
       simpa [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind] using hpk
     rw [hkx] at hc; dsimp only at hc
-    cases hs0 : Fir.Shape.argShape ((arrLayoutOf F).cert.fn f) a0 with
+    cases hs0 : Fir.Shape.argShape (L.cert.fn f) a0 with
     | data d =>
       rw [hs0] at hc; dsimp only at hc
-      cases hle' : Fir.Shape.listDataElem? F (arrLayoutOf F).cert d with
+      cases hle' : Fir.Shape.listDataElem? F L.cert d with
       | none => simp [hle'] at hc
       | some e =>
         rw [hle'] at hc; dsimp only at hc
@@ -5976,9 +6093,9 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
           have hlistDenOk : ∀ (fuel : Nat) (vL : Own.RVal) (wL : Fir.Val) (xs : List Own.RVal),
               Own.RVal.asListAux nilC consC H fuel vL = some xs →
               Own.Proof.Den H vL wL →
-              Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc (.data d) wL →
+              Fir.Shape.ValOk L.cert Fir.Shape.arrEnc (.data d) wL →
               ∀ y ∈ xs, ∃ wy, Own.Proof.Den H y wy ∧
-                Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc e wy := by
+                Fir.Shape.ValOk L.cert Fir.Shape.arrEnc e wy := by
             intro fuel
             induction fuel with
             | zero =>
@@ -6008,8 +6125,10 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
                         rcases hbf : bd.fields with _ | ⟨hd, _ | ⟨tl, _ | ⟨_, _⟩⟩⟩
                         all_goals try simp [hbf] at haux
                         obtain ⟨rest, htl, rfl⟩ := haux
-                        obtain ⟨r', m', b', ws', hcl', rfl, htlDen⟩ := Own.Proof.den_loc hdL
+                        obtain ⟨r', m', b', hcl', hcase⟩ := Own.Proof.den_locN hdL
                         rw [hcl] at hcl'; cases hcl'
+                        rcases hcase with ⟨_, _, rfl⟩ | ⟨_, ws', rfl, htlDen⟩
+                        · cases hwL
                         rw [hbf] at htlDen
                         have htlF2 := Own.Proof.dens_of_toFirList (Nat.le_succ _) htlDen
                         cases hwL with
@@ -6032,22 +6151,37 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
                                   · exact ih tl _ rest htl htlD2 htlOk2 y hy'
                       · cases haux
           obtain ⟨wu, hdenU, hokU⟩ := hlistDenOk (H.size + 1) v0 w0 fs0 hal hden0 hw0Ok u hu
-          obtain ⟨n, rfl, hlt⟩ := ValOk_of_den_natLt hdenU hokU heLe
+          obtain ⟨n, hn, hlt⟩ := valOk_natLt_natIn hdenU hokU heLe
+          have hlit : u = .lit (.nat n) := by
+            cases nc with
+            | false => exact natIn_eq_lit_default hn
+            | true =>
+              cases pw with
+              | w64 =>
+                have hle63 := hofList rfl a0 rfl d e hs0 hle'
+                  (by simpa [ArrayNative.arrOpKind] using hpk)
+                obtain ⟨n', hn', hlt'⟩ := valOk_natLt_natIn hdenU hokU hle63
+                rw [hn] at hn'; cases hn'
+                exact natIn_lit_of_lt hn hlt'
+              | _ =>
+                exact natIn_lit_of_lt hn (Nat.lt_of_lt_of_le hlt (by
+                  simp [ArrayNative.x86ToSrcWidth, Src.Width.size, Src.Width.bits]))
+          subst hlit
           exact ⟨n, rfl, by cases pw <;> simpa [ArrayNative.x86ToSrcWidth, X86.Width.bits, Src.Width.bits, Src.Width.size] using hlt⟩
     | any | irr | nat | natLt _ | word _ | enum _ | fn _ _ | arr _ _ | inter _ _ =>
       simp [hs0] at hc
 
-private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
+theorem arr_prim_resValRepOkN {F : Fir.Program} {L : Raw.ArrLayout} {natCells : Bool}
+    {H H' : Own.Heap nc}
     {addresses addrs' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f x : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
-    {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {op : Src.ArrOp} {args : List Fir.Arg} {k : Own.Plain.Code}
     {vs : List Own.RVal} {ws : List Fir.Val} {res : Own.RVal} {logical : Fir.Val}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H)
-    (hparts : ArrLayoutOkParts F (arrLayoutOf F))
-    (hshape : ArrShapeState F H addresses mem f Γ sourceEnv ownedEnv sourceJoins ownedJoins
+    (hparts : ArrLayoutOkParts F L)
+    (hshape : ArrPrimShape F L H addresses mem f Γ sourceEnv ownedEnv
       (.bind x (.prim (.arr op) args) k))
     (havail : ∀ y, Fir.Arg.var y ∈ args → Γ.avail y = true)
     (hvs : Own.evalArgs ownedEnv args = some vs)
@@ -6057,20 +6191,18 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
     (hnoArrCtor : !F.ctors.any (·.key == .arr) = true)
     (heval : Own.Plain.evalArr H op vs (Fir.listCtors F.ctors F.known) = .ok (res, H'))
     (hdenRes : Own.Proof.Den H' res logical)
-    (hvalOk : Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc
-      (((arrLayoutOf F).cert.fn f).var x) logical)
+    (hvalOk : Fir.Shape.ValOk L.cert Fir.Shape.arrEnc
+      ((L.cert.fn f).var x) logical)
     (hak : ArrKindsPreserved H H' addresses addrs' mem mem')
     (hlb : LiveBack H H')
-    (hresKind : ArrResKindOk op (ArrayNative.arrOpKind (arrLayoutOf F) f x op args) addrs' mem' res) :
-    ValRepOk (arrLayoutOf F).cert (arrRepModel H' addrs' mem')
-      (((arrLayoutOf F).cert.fn f).var x) res := by
-  -- Extract `hrhsOk`, `hflows`, `harrC`, and `hresKind`!
-  obtain ⟨fsA, href, hco0, _⟩ := hshape.codeOk
-  have hcodeOk := hco0.of_nonCase (fun _ _ _ h => by simp [Own.Plain.eraseCode] at h)
+    (hresKind : ArrResKindOk op (ArrayNative.arrOpKind L f x op args natCells) addrs' mem' res)
+    (hofl : nc = true → op ≠ .ofLimbs) :
+    ValRepOk L.cert (arrRepModel H' addrs' mem') ((L.cert.fn f).var x) res := by
+  obtain ⟨fsA, href, hcodeOk⟩ := hshape.codeOk
   obtain ⟨hrhsOk, _⟩ := codeOk_bind_arr_inv hcodeOk
   have hdstArrBase : op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs →
-      (((arrLayoutOf F).cert.fn f).var x) = .any ∨
-        ∃ e n, (((arrLayoutOf F).cert.fn f).var x) = .arr e n := fun h1 h2 h3 h4 => by
+      ((L.cert.fn f).var x) = .any ∨
+        ∃ e n, ((L.cert.fn f).var x) = .arr e n := fun h1 h2 h3 h4 => by
     rcases rhsOk_arr_dst_shape h1 h2 h3 h4 hrhsOk with hAny | ⟨e, n, hArr⟩
     · exact .inl ((href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny)
     · exact .inr ⟨e, n, (href.var_arr_iff x e n).mp hArr⟩
@@ -6079,7 +6211,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
     Bool.and_eq_true] at hflows
   have harrC := hshape.arrCode
   simp only [Own.Plain.eraseCode, Raw.arrCodeConsistent, Bool.and_eq_true] at harrC
-  let cert := (arrLayoutOf F).cert
+  let cert := L.cert
   let fs := cert.fn f
   let tbl := Fir.ShapeInfer.allBoxedTable cert
   let dst := fs.var x
@@ -6106,7 +6238,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       simp [hEq]
   have hargRep0 : ∀ i a v, args[i]? = some a → vs[i]? = some v →
       ValRepOk cert rep0 (Fir.Shape.argShape fs a) v := fun i a v ha hv =>
-    arrShape_arg_valRepOk hshape (arr_evalArgs_nth hvs hws hds ha hv).1
+    arrPrimShape_arg_valRepOk hshape (arr_evalArgs_nth hvs hws hds ha hv).1
       (fun y hy => by subst hy; exact havail y (List.mem_of_getElem? ha))
   -- Helper: preserve a `ValRepOk` element from `H` into `H'` once it denotes in `H'`
   have hpresElem : ∀ {σ : Shape.Shape} {u : Own.RVal},
@@ -6122,11 +6254,11 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       Own.Plain.Bounded H.size a → a.asArr H = some xs → ∀ u ∈ xs, Own.Plain.Bounded H.size u := by
     intro a xs hba has u hu
     cases a with
-    | lit _ | erased => simp [Own.RVal.asArr] at has
+    | lit _ | erased => simp [rval_asArr_lit, rval_asArr_erased] at has
     | ctor0 _ =>
-      simp only [Own.RVal.asArr] at has; split at has <;> cases has; cases hu
+      rw [rval_asArr_ctor0] at has; split at has <;> cases has; cases hu
     | loc ℓ =>
-      simp only [Own.RVal.asArr] at has
+      rw [Own.RVal.asArr_loc] at has
       cases hc : H.cell? ℓ with
       | none => simp [hc] at has
       | some cell =>
@@ -6159,7 +6291,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hp
         exact .inl ⟨hp.1.symm, rfl⟩
     | cons u0 us' =>
-      have hlocCell : ∀ {l : Nat} {Hmid : Own.Heap} {dropVs : List Own.RVal},
+      have hlocCell : ∀ {l : Nat} {Hmid : Own.Heap nc} {dropVs : List Own.RVal},
           res = .loc l →
           Hmid.cell? l = some (.live 1 .dyn (Own.Plain.arrBody (u0 :: us'))) →
           Own.Rc.dropAll Hmid dropVs = some H' →
@@ -6264,14 +6396,14 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       (AllBoxed rep0 a → ∀ u ∈ xs, AllBoxed rep0 u) := by
     intro a xs σ hasA hrepA
     cases a with
-    | lit _ | erased => simp [Own.RVal.asArr] at hasA
+    | lit _ | erased => simp [rval_asArr_lit, rval_asArr_erased] at hasA
     | ctor0 c =>
-      simp only [Own.RVal.asArr] at hasA
+      rw [rval_asArr_ctor0] at hasA
       split at hasA
       · cases hasA; exact ⟨(fun _ _ _ _ hu => nomatch hu), (fun _ _ hu => nomatch hu)⟩
       · cases hasA
     | loc l =>
-      simp only [Own.RVal.asArr] at hasA
+      rw [Own.RVal.asArr_loc] at hasA
       cases hc : H.cell? l with
       | none => simp [hc] at hasA
       | some cell =>
@@ -6283,8 +6415,11 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             simp only [Option.some.injEq] at hasA; subst hasA
             obtain ⟨_, slot, _, _, _, hlc⟩ := hready.idle.live_slot hc
             cases hlc with
-            | ctor hne _ _ => exact absurd hkey hne
-            | nat _ _ _ _ _ hnc => cases hnc
+            | ctor hne _ _ => exact absurd hkey.1 hne
+            | nat n hb _ _ hlc hnc =>
+              subst hb hnc
+              have hge := hlc.ge
+              simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hkey
             | arr hctorEq _ _ _ _ _ _ _ =>
               have hA' : rep0.asArr (.loc l) = some (some (cellShapeElemKind addresses mem l), bd.fields) := by
                 simp [rep0, arrRepModel, hc, hctorEq]
@@ -6347,6 +6482,10 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         obtain ⟨k, _, rfl⟩ := List.mem_map.1 hu
         exact .atom rfl rfl
   | ofLimbs =>
+    obtain rfl : nc = false := by
+      cases nc with
+      | false => rfl
+      | true => exact absurd rfl (hofl rfl)
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
     unfold Own.Plain.evalArr at heval; dsimp only [List.map] at heval
@@ -6412,7 +6551,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
       | none => simp [hd, Sem.Result.ofOption] at heval
       | some H₁ =>
         simp only [hd, Option.map_some, Sem.Result.ofOption,
-          Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+          Own.Plain.placeVal, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
         obtain ⟨rfl, rfl⟩ := heval
         have hlogNat : logical = .lit (.nat ps.length) :=
           (by simpa [Own.Proof.Den, Own.Heap.value?, Own.toFir] using hdenRes : Fir.Val.lit (.nat ps.length) = logical).symm
@@ -6442,7 +6581,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             | none => simp [hd, Sem.Result.ofOption] at heval
             | some H₁ =>
               simp only [hd, Option.map_some, Sem.Result.ofOption,
-                Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+                Own.Plain.placeVal, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
               obtain ⟨rfl, rfl⟩ := heval
               have huMem : u ∈ fs0 := List.mem_of_getElem? hget0
               have huBnd : Own.Plain.Bounded H.size u := hElemBnd (hbnd v0 (by simp)) hfs0 u huMem
@@ -6498,7 +6637,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                 have hbox0 := (hInArrElems hfs0 hr0).2 (valRepOk_allBoxed hparts.allBoxedOk hr0 hfl0.1) u huMem
                 have hbox1 := hpresBox hbox0 huBnd ⟨logical, hdenRes⟩
                 rcases hgetRule hrhsOk rfl with hAny | ⟨e0, len0, hsha, _⟩
-                · have hAny0 : (((arrLayoutOf F).cert.fn f).var x) = .any :=
+                · have hAny0 : ((L.cert.fn f).var x) = .any :=
                     (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
                   rw [hAny0]; exact .any hbox1
                 · have hsha0 := (href.argShape_arr_iff a0 e0 len0).mp hsha
@@ -7227,7 +7366,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
             cases hsa : Fir.Shape.argShape fs a0 with
             | data d =>
               rw [hsa] at hr0 hfl; dsimp only at hfl
-              cases hlde : Fir.Shape.listDataElem? F (arrLayoutOf F).cert d with
+              cases hlde : Fir.Shape.listDataElem? F L.cert d with
               | none =>
                 rw [hlde] at hfl; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
                 have hboxL := valRepOk_allBoxed hparts.allBoxedOk hr0 hfl.2
@@ -7274,13 +7413,13 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
         | none => simp [hd, Sem.Result.ofOption] at heval
         | some H₁ =>
           simp only [hd, Option.map_some, Sem.Result.ofOption,
-            Own.Plain.placeVal_false, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
+            Own.Plain.placeVal, Sem.Result.ok.injEq, Prod.mk.injEq] at heval
           obtain ⟨rfl, rfl⟩ := heval
           have hlogE : logical = .erased :=
             (by simpa [Own.Proof.Den, Own.Heap.value?, Own.toFir] using hdenRes : Fir.Val.erased = logical).symm
           subst hlogE
-          have hvalErased : ∀ {σ}, Fir.Shape.ValOk (arrLayoutOf F).cert Fir.Shape.arrEnc σ .erased →
-              ValRepOk (arrLayoutOf F).cert (arrRepModel H₁ addrs' mem') σ .erased := by
+          have hvalErased : ∀ {σ}, Fir.Shape.ValOk L.cert Fir.Shape.arrEnc σ .erased →
+              ValRepOk L.cert (arrRepModel H₁ addrs' mem') σ .erased := by
             intro σ hok
             induction σ with
             | any => exact .any (.atom (by simp [arrRepModel]) (by simp [arrRepModel]))
@@ -7379,7 +7518,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                   | _ => simp [Shape.Shape.le] at hle
               | _ => cases hEq
             rcases htlRule hrhsOk rfl with hAny | ⟨d, e0, len0, e', hDataA, hsaA, hlde, hle'⟩
-            · have hAny0 : (((arrLayoutOf F).cert.fn f).var x) = .any :=
+            · have hAny0 : ((L.cert.fn f).var x) = .any :=
                 (href.var_eq_of_not_natLt x (fun _ h => by rw [hAny] at h; cases h)).symm.trans hAny
               rw [hAny0] at hfl ⊢
               have hboxU : ∀ u ∈ fs0.reverse, AllBoxed rep1 u := fun u hu => by
@@ -7396,7 +7535,7 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
                     ((hInArrElems hfs0 hr0).2 (valRepOk_allBoxed hparts.allBoxedOk hr0 hfl.1) u hu0)
               exact .any (allocListStep_allBoxed hconsNeArr halloc
                 (.ctor hnoArrNil hctorNil (fun _ hm => nomatch hm)) hboxU)
-            · have hData : (((arrLayoutOf F).cert.fn f).var x) = .data d :=
+            · have hData : ((L.cert.fn f).var x) = .data d :=
                 (href.var_eq_of_not_natLt x (fun _ h => by rw [hDataA] at h; cases h)).symm.trans hDataA
               have hsa := (href.argShape_arr_iff a0 e0 len0).mp hsaA
               rw [hData, hsa] at hfl; dsimp only at hfl; dsimp only [cert] at hlde; rw [hlde] at hfl
@@ -7701,8 +7840,9 @@ theorem arr_prim_result
     have hneStuck := evalArr_nonStuck_opEval (.inl hevalTrap)
     have hfitArgs := arr_prim_fitArgs (P := P) (pairs := pairs) before.shape.envOk harrC.1
       hvs hws hds habi.1 hneStuck
-    have hkIn := arr_prim_inputsKindOk heap.ready heap.ordered hparts before.shape havail
-      hvs hws hds hnoArrF hneStuck
+    have hkIn := arr_prim_inputsKindOkN (natCells := false) heap.ready heap.ordered hparts
+      before.shape.toPrim havail
+      hvs hws hds hneStuck (by intro h; cases h)
     rcases CursorRaw.step_call_nat64
         (source := { source with rest := .bind x (.fir (.call callee args)) :: rest })
         before.frame.lookup pos before.frame.words before.frame.raws supply
@@ -7758,8 +7898,9 @@ theorem arr_prim_result
     have hneStuck := evalArr_nonStuck_opEval (.inr ⟨(res, H'), hevalOk⟩)
     have hfitArgs := arr_prim_fitArgs (P := P) (pairs := pairs) before.shape.envOk harrC.1
       hvs hws hds habi.1 hneStuck
-    have hkIn := arr_prim_inputsKindOk heap.ready heap.ordered hparts before.shape havail
-      hvs hws hds hnoArrF hneStuck
+    have hkIn := arr_prim_inputsKindOkN (natCells := false) heap.ready heap.ordered hparts
+      before.shape.toPrim havail
+      hvs hws hds hneStuck (by intro h; cases h)
     rcases CursorRaw.step_call_nat64
         (source := { source with rest := .bind x (.fir (.call callee args)) :: rest })
         before.frame.lookup pos before.frame.words before.frame.raws supply
@@ -7856,8 +7997,9 @@ theorem arr_prim_result
             (source.env.insert x res)
           have hresRep : ValRepOk (arrLayoutOf F).cert (arrRepModel H' addrs' mem')
               (((arrLayoutOf F).cert.fn source.fn).var x) res :=
-            arr_prim_resValRepOk heap.ready heap.ordered hparts before.shape havail
+            arr_prim_resValRepOkN heap.ready heap.ordered hparts before.shape.toPrim havail
               hvs hws hds hbnd hnoArrF hevalOk hdenRes hvalOk hak hlb hresKindOk
+              (by intro h; cases h)
           have hshape' : ArrShapeState F H' addrs' mem' source.fn Γ'
               (sourceEnv.insert x logical) (ownedEnv.insert x res) sourceJoins ownedJoins k :=
             arrShape_bind_update before.shape heap.ready heap.ordered hak hlb before.lexical.2.2.2.1
