@@ -87,6 +87,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsPhysical
 import IxCC.Cfg.Rc.Proof.Array.CellsResultLib
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
+import IxCC.Cfg.Rc.Proof.Array.CellsEntryResult
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1472,3 +1473,12 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.funs_inv_of_invB' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.funs_inv_of_invB
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_entry_activation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_entry_activation
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.enter' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.enter
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsShape_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsShape_entry

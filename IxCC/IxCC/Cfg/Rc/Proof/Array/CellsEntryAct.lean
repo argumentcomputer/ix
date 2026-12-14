@@ -1,0 +1,303 @@
+import IxCC.Cfg.Rc.Proof.Array.CellsActivation
+import IxCC.Cfg.Rc.Proof.Array.CellsFunFacts
+import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
+import IxCC.Cfg.Rc.Proof.Array.CellsConsumed
+import IxCC.Cfg.Rc.Proof.Physical.EntryActivation
+
+/-! # The activation at a user function's entry (`IxCC.Cfg.Rc.Proof.Array.Cells`)
+
+The pieces of `EntryActivationSpec` that are not read off the program gate:
+
+* `CellsCursor.enter`: entering a function laid out by the cell lowering reaches the head of
+  block 0 with its parameters bound (through the entry jump when block 0 has predecessors);
+* `paramWord_of_cellSlots`: argument words at the callee's parameter widths (`CellSlots`) are
+  the `ParamWord`s `CellsEnvRel.bindParams` binds;
+* `immVarsOf_param`: when every register of a function is defined once (block parameters
+  included), no parameter is an immediate-known register;
+* `cellsShape_entry`: the shape state of a body entered with arguments of its parameter shapes;
+* `library_false_of_user`: a function of the program's side is not a library function. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Cfg.Rc.Proof.Array.Cells
+
+open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
+open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW
+open IxCC.Rt IxCC.Rt.Proof IxCC.Rt.Lower
+open IxCC.Rt.Rc.Procs (AddressMap)
+open IxCC.Lir (Word)
+open IxCC.Src (NatMap)
+open IxCC.Own.Plain (Ctx)
+
+/-! ## Entering the lowered function -/
+
+/-- **`CellsCursor.enter`**: entering a function the cell lowering laid out binds block 0's
+parameters (directly when block 0 is the function's first block, else through the forward
+entry jump) and reaches block 0's head at no cost. -/
+theorem CellsCursor.enter {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.Program}
+    {f : Nat} {fd : Cfg.Fun} {block : Cfg.Block} {function : Lir.Func}
+    {starts : NatMap Nat}
+    (sourceLookup : P.fun? f = some fd) (targetLookup : lp.funcs[f]? = some function)
+    (layout : LoweredCells R f fd function starts) (blockLookup : fd.blocks[0]? = some block)
+    (sourceEnv : Own.Env) (words : List Word) (arity : words.length = block.params.length)
+    (mem : X86.Memory) (context : Word) (callers : List Lir.Frame) :
+    ∃ callee prior targetEnv offset,
+      Lir.enter lp f words = some callee ∧
+      Lir.bindParams prior (block.params.map Prod.fst) words = some targetEnv ∧
+      Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := callee :: callers } 0
+        (Lir.atState mem context f offset 0 targetEnv callers) ∧
+      CellsCursor R P lp { fn := f, blk := 0, rest := block.body, env := sourceEnv }
+        { fn := f, label := offset, pos := 0, env := targetEnv } := by
+  obtain ⟨offset, start, entry⟩ := layout.entry blockLookup
+  rcases entry with ⟨merged, rfl, params⟩ |
+    ⟨merged, firstBlock, positive, distinct, _, paramsLength⟩
+  · obtain ⟨targetEnv, binding⟩ := bindParams_some ({} : Lir.Env)
+      (ps := function.params) (ws := words) (by rw [params]; simpa using arity.symm)
+    have entered : Lir.enter lp f words =
+        some { fn := f, label := 0, pos := 0, env := targetEnv } := by
+      simp [Lir.enter, targetLookup, binding]
+    refine ⟨_, {}, targetEnv, 0, entered, ?_, .refl _, ?_⟩
+    · rw [params] at binding; exact binding
+    · exact CellsCursor.head sourceLookup targetLookup layout blockLookup start sourceEnv targetEnv
+  · obtain ⟨initialEnv, binding⟩ := bindParams_some ({} : Lir.Env)
+      (ps := function.params) (ws := words) (by rw [paramsLength, arity])
+    have entered : Lir.enter lp f words =
+        some { fn := f, label := 0, pos := 0, env := initialEnv } := by
+      simp [Lir.enter, targetLookup, binding]
+    obtain ⟨targetBlock, targetBlockLookup, targetParams⟩ := layout.head blockLookup start
+    have parameters : targetBlock.params = block.params.map Prod.fst := by
+      rw [targetParams]; simp [headParams, merged]
+    obtain ⟨targetEnv, targetBinding⟩ := bindParams_some initialEnv
+      (ps := block.params.map Prod.fst) (ws := words) (by simpa using arity.symm)
+    have step := Lir.jump_at (p := lp) (mem := mem) (ctx := context) (rest := callers)
+      (pos := 0) (ρ := initialEnv) (e := { target := offset, args := function.params.map .v })
+      (vals := words) (ρ' := targetEnv) targetLookup firstBlock rfl rfl
+      (evalArgs_bindParams distinct binding) targetBlockLookup
+      (by rw [parameters]; exact targetBinding)
+    have forward : decide (offset ≤ 0) = false := by simp; omega
+    rw [forward] at step
+    exact ⟨_, initialEnv, targetEnv, offset, entered, targetBinding, Lir.star_of_step step,
+      CellsCursor.head sourceLookup targetLookup layout blockLookup start sourceEnv targetEnv⟩
+
+/-! ## The parameters' words -/
+
+/-- `CellSlots` by position: the `i`-th value and word are related at the `i`-th width. -/
+theorem CellSlots.get {addresses : AddressMap} {S : StaticSet} :
+    ∀ {ws : List (Option Src.Width)} {vs : List Own.RVal} {wds : List Word},
+      CellSlots addresses S ws vs wds →
+      ∀ {i : Nat} {v : Own.RVal} {u : Word}, vs[i]? = some v → wds[i]? = some u →
+        CellSlot addresses S (ws.getD i none) v u := by
+  intro ws vs wds h
+  induction h with
+  | nil => intro i v u hv _; simp at hv
+  | @cons ws v0 vs w0 wds h0 _ ih =>
+    intro i v u hv hu
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hv hu
+      subst hv hu
+      cases ws <;> simpa using h0
+    | succ i =>
+      have := ih (i := i) (by simpa using hv) (by simpa using hu)
+      cases ws <;> simpa using this
+
+/-- **Argument words at the parameter widths are parameter words**: a word at a tagged position
+is the cell word of its value, a word at a raw position of width `sw` its raw word. -/
+theorem paramWord_of_cellSlots {R : Rt.NatCells.CellTables} {addresses : AddressMap}
+    {S : StaticSet} {fd : Cfg.Fun} {f : Nat} {ps : List Nat} {values : List Own.RVal}
+    {words : List Word} (hslots : CellSlots addresses S (R.paramWidths f 0) values words)
+    (hpw : R.paramWidths f 0 = ps.map (R.varWidth f)) :
+    ∀ (i : Nat) x v u, ps[i]? = some x → values[i]? = some v → words[i]? = some u →
+      ParamWord addresses S (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) (R.varWidth f)
+        x v u := by
+  intro i x v u hx hv hu
+  have hs := hslots.get hv hu
+  rw [hpw] at hs
+  have hget : (ps.map (R.varWidth f)).getD i none = R.varWidth f x := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_map, hx]; rfl
+  rw [hget] at hs
+  cases hw : R.varWidth f x with
+  | none =>
+    rw [hw] at hs
+    exact ⟨fun _ => hs, fun _ h => by rw [hw] at h; cases h⟩
+  | some sw =>
+    rw [hw] at hs
+    refine ⟨fun hD => absurd (omitW_of_raw hw) hD, fun w h => ?_⟩
+    rw [hw] at h
+    cases h
+    exact hs
+
+/-! ## Parameters are not immediate-known -/
+
+/-- In a list of blocks whose definitions (parameters and instruction binders) are distinct, a
+parameter of one block is bound by no instruction. -/
+theorem param_not_instrDef {x : Nat} :
+    ∀ {bs : List Cfg.Block}, (bs.flatMap Cfg.Check.blockDefs).Nodup →
+      ∀ {i : Nat} {b : Cfg.Block}, bs[i]? = some b → x ∈ b.params.map Prod.fst →
+      ∀ b' ∈ bs, x ∉ Cfg.Check.instrDefs b'
+  | [], _, _, _, hb, _, _, _, _ => by simp at hb
+  | c :: cs, h, i, b, hb, hx, b', hb', hi => by
+    rw [List.flatMap_cons, List.nodup_append] at h
+    obtain ⟨hc, hrest, hdisj⟩ := h
+    have inRest : ∀ {d : Cfg.Block} {y : Nat}, d ∈ cs → y ∈ Cfg.Check.blockDefs d →
+        y ∈ cs.flatMap Cfg.Check.blockDefs := fun hd hy => List.mem_flatMap.mpr ⟨_, hd, hy⟩
+    have instrIn : ∀ {d : Cfg.Block} {y : Nat}, y ∈ Cfg.Check.instrDefs d →
+        y ∈ Cfg.Check.blockDefs d := fun hy => List.mem_append_right _ hy
+    have paramIn : ∀ {d : Cfg.Block} {y : Nat}, y ∈ d.params.map Prod.fst →
+        y ∈ Cfg.Check.blockDefs d := fun hy => List.mem_append_left _ hy
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hb
+      subst hb
+      rcases List.mem_cons.mp hb' with rfl | hb'
+      · have hn := hc
+        simp only [Cfg.Check.blockDefs] at hn
+        rw [List.nodup_append] at hn
+        exact hn.2.2 _ hx _ hi rfl
+      · exact hdisj _ (paramIn hx) _ (inRest hb' (instrIn hi)) rfl
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at hb
+      have hbm : b ∈ cs := List.mem_of_getElem? hb
+      rcases List.mem_cons.mp hb' with rfl | hb'
+      · exact hdisj _ (instrIn hi) _ (inRest hbm (paramIn hx)) rfl
+      · exact param_not_instrDef hrest hb hx b' hb' hi
+
+/-- **No parameter is an immediate-known register** of a function whose registers are defined
+once: `immVarsOf` knows only instruction binders. -/
+theorem immVarsOf_param {raw : Lir.VReg → Option Src.Width} {fd : Cfg.Fun}
+    (hnd : (fd.blocks.flatMap Cfg.Check.blockDefs).Nodup) {i : Nat} {b : Cfg.Block}
+    (hb : fd.blocks[i]? = some b) {x : Nat} (hx : x ∈ b.params.map Prod.fst) :
+    (Rt.NatCells.immVarsOf raw fd).contains x = false := by
+  cases hc : (Rt.NatCells.immVarsOf raw fd).contains x with
+  | false => rfl
+  | true =>
+    obtain ⟨b', hb', r, hr, -⟩ := immVarsOf_mem hc
+    exact absurd (List.mem_map.mpr ⟨_, hr, rfl⟩) (param_not_instrDef hnd hb hx b' hb')
+
+/-- A block whose compare is fused has a non-empty body. -/
+theorem fusable_body_ne_nil {T : Tables} {uses : NatMap Nat} {b : Cfg.Block}
+    {init : List Cfg.Instr} {c : Lir.Cond} {a a' : Fir.Arg}
+    (h : fusable T uses b = some (init, c, a, a')) : b.body ≠ [] := by
+  obtain ⟨x, op, alts, d, hbody, -⟩ := fusable_some h
+  rw [hbody]
+  simp
+
+/-! ## The program's side -/
+
+/-- A function of the program's side is not a function of the `Nat` library. -/
+theorem library_false_of_user {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {slow : Rt.NatCells.NatSlow}
+    (hlib : NatCells.LibraryOk F (cellsArrL F) (cellsW F P) slow) {f : Nat}
+    (huser : (NatCells.userSet F slow).contains f = true) :
+    (cellsTablesOf F P pairs slow).slow.library f = false := by
+  rw [cellsTablesOf_slow]
+  exact hlib.sharing f huser
+
+/-! ## The shape state at entry -/
+
+theorem cellsShape_bindAll_repOk {cert : Fir.Shape.ShapeCert} {rep : RawW.RepModel Own.RVal}
+    {fs : Fir.Shape.FunShapes} :
+    ∀ {ps : List Fir.Var} {σs : List Shape.Shape} {vs : List Own.RVal} {env : Own.Env},
+      Fir.Shape.ParamsOk fs ps σs →
+      Sem.Forall2 (RawW.ValRepOk cert rep) σs vs →
+      ∀ y v, y ∈ ps → (Own.bindAll env ps vs).get? y = some v →
+        RawW.ValRepOk cert rep (fs.var y) v
+  | [], [], [], _, .nil, .nil, _, _, hm, _ => nomatch hm
+  | p :: ps, _ :: σs, v0 :: vs, env, .cons hps, .cons hv0 hvs, y, v, hm, hget => by
+    by_cases hmem : y ∈ ps
+    · exact cellsShape_bindAll_repOk hps hvs y v hmem hget
+    · rcases List.mem_cons.mp hm with rfl | hmem'
+      · simp only [Own.bindAll] at hget
+        rw [Own.Plain.get_bindAll_untouched _ _ _ _ hmem, Src.NatMap.get?_insert_self] at hget
+        cases hget; exact hv0
+      · exact absurd hmem' hmem
+
+theorem cellsShape_bindAll_immRepOk {cert : Fir.Shape.ShapeCert}
+    {rep : RawW.RepModel Own.RVal} {fs : Fir.Shape.FunShapes} :
+    ∀ {ps : List Fir.Var} {σs : List Shape.Shape} {vs : List Own.RVal} {env : Own.Env},
+      Fir.Shape.ParamsOk fs ps σs →
+      Sem.Forall2 (RawW.ValRepOk cert rep) σs vs →
+      (∀ y v, env.get? y = some v → Own.Plain.ImmVal v → RawW.ValRepOk cert rep (fs.var y) v) →
+      ∀ y v, (Own.bindAll env ps vs).get? y = some v → Own.Plain.ImmVal v →
+        RawW.ValRepOk cert rep (fs.var y) v
+  | [], [], [], _, .nil, .nil, himm, y, v, hget, hv => himm y v hget hv
+  | p :: ps, _ :: σs, v0 :: vs, env, .cons hps, .cons hv0 hvs, himm, y, v, hget, hv => by
+    apply cellsShape_bindAll_immRepOk hps hvs (env := env.insert p v0) ?_ y v hget hv
+    intro z u hz hu
+    rw [Src.NatMap.get?_insert] at hz
+    split at hz
+    · rename_i heq; subst heq; cases hz; exact hv0
+    · exact himm z u hz hu
+
+/-- **The shape state at entry**, at any layout `L`: the body of `f` entered with logical
+arguments of its parameter shapes, under `L`'s checked certificate, the body's flow and array
+checks, and no raw register of `f` on a non-`Nat` switch. -/
+theorem shape_entry_of {F : Fir.Program} {L : Raw.ArrLayout} {H : Own.Heap true}
+    {addresses : AddressMap} {mem : X86.Memory} {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    {bs us ds : List Bool} {values : List Own.RVal} {logical : List Fir.Val}
+    (hchecked : Fir.Shape.Checked F L.cert)
+    (hflows : Fir.ShapeInfer.codeFlowsData F L.cert (Fir.ShapeInfer.allBoxedTable L.cert)
+      (L.cert.fn f) fd.body = true)
+    (harr : Raw.arrCodeConsistent F L.cert (L.cert.fn f) fd.body = true)
+    (hnoSwitch : ∀ x w, L.varWidth f x = some w →
+      (!(Raw.nonNatSwitchVars F.known fd.body .leaf).contains x) = true)
+    (hfd : F.fun? f = some fd) (herased : Own.Plain.eraseCode body = fd.body)
+    (hvalsOk : Fir.Shape.ValsOk L.cert Fir.Shape.arrEnc (L.cert.fn f).params logical)
+    (hrepsOk : Sem.Forall2 (RawW.ValRepOk L.cert (arrRepModel H addresses mem))
+      (L.cert.fn f).params values) :
+    CellsShapeState F L H addresses mem f
+      (Ctx.entryWith (fd.params.map Prod.fst) bs us ds)
+      (Fir.bindAll .leaf (fd.params.map Prod.fst) logical)
+      (Own.bindAll .leaf (fd.params.map Prod.fst) values) [] [] body := by
+  obtain ⟨hpsOk, hbodyOk⟩ := hchecked.funs f fd hfd
+  have henv0 : Fir.Shape.EnvOk L.cert Fir.Shape.arrEnc (L.cert.fn f)
+      (Fir.bindAll .leaf (fd.params.map Prod.fst) logical) :=
+    Fir.Proof.Shape.envOk_bindAll (fd.params.map Prod.fst) _ logical .leaf
+      (fun _ _ h => by simp [Src.NatMap.get?] at h) hpsOk hvalsOk
+  exact {
+    codeOk := ⟨L.cert.fn f, FsRefines.refl _, .inl (herased ▸ hbodyOk), henv0⟩
+    codeFlows := herased ▸ hflows
+    arrCode := herased ▸ harr
+    noSwitchRaw := fun x hx => by
+      cases hvw : L.varWidth f x with
+      | none => rfl
+      | some w =>
+        have hno := hnoSwitch x w hvw
+        rw [herased] at hx
+        simp [hx] at hno
+    envOk := henv0
+    envRepOk := fun x v _ hx => by
+      have hm : x ∈ fd.params.map Prod.fst :=
+        Classical.byContradiction fun hnot => by
+          rw [Own.Plain.get_bindAll_untouched .leaf _ values x hnot] at hx
+          simp [Src.NatMap.get?] at hx
+      exact cellsShape_bindAll_repOk hpsOk hrepsOk x v hm hx
+    immEnvRepOk := fun x v hx himm =>
+      cellsShape_bindAll_immRepOk hpsOk hrepsOk
+        (fun _ _ h _ => by simp [Src.NatMap.get?] at h) x v hx himm
+    joinsOk := fun _ h => nomatch h
+    joinsImmRepOk := fun _ h => nomatch h }
+
+/-- **The shape state at entry** at the cells layout `cellsL F P`, whose certificate is
+`cellsArrL F`'s (checked by `hparts`) and whose raw registers are among those of `cellsArrL F`
+(`hsub`). -/
+theorem cellsShape_entry {F : Fir.Program} {P : Program} {H : Own.Heap true}
+    {addresses : AddressMap} {mem : X86.Memory} {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    {bs us ds : List Bool} {values : List Own.RVal} {logical : List Fir.Val}
+    (hparts : ArrLayoutOkParts F (cellsArrL F))
+    (hsub : ∀ x w, (cellsL F P).varWidth f x = some w → (cellsArrL F).varWidth f x = some w)
+    (hfd : F.fun? f = some fd) (herased : Own.Plain.eraseCode body = fd.body)
+    (hvalsOk : Fir.Shape.ValsOk (cellsL F P).cert Fir.Shape.arrEnc
+      ((cellsL F P).cert.fn f).params logical)
+    (hrepsOk : Sem.Forall2 (RawW.ValRepOk (cellsL F P).cert (arrRepModel H addresses mem))
+      ((cellsL F P).cert.fn f).params values) :
+    CellsShapeState F (cellsL F P) H addresses mem f
+      (Ctx.entryWith (fd.params.map Prod.fst) bs us ds)
+      (Fir.bindAll .leaf (fd.params.map Prod.fst) logical)
+      (Own.bindAll .leaf (fd.params.map Prod.fst) values) [] [] body :=
+  shape_entry_of (by rw [cellsL_cert]; exact hparts.checked)
+    (by rw [cellsL_cert]; exact hparts.flowsOk hfd)
+    (by rw [cellsL_cert]; exact hparts.arrCodeOk hfd)
+    (fun x w hw => (hparts.varsOk hfd (hsub x w hw)).1) hfd herased hvalsOk hrepsOk
+
+end IxCC.Cfg.Rc.Proof.Array.Cells
