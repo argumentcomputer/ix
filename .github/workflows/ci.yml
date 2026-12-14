@@ -1639,11 +1639,12 @@ jobs:
           lean --run Scripts/CheckFormal.lean
       - name: Evaluate per-artifact root checks & shrinker/cert key pins (IX-3)
         run: |
-          lake build --wfail root-checks key-parity
+          lake build --wfail root-checks key-parity ep1-pinned-keys
           .lake/build/bin/root-checks ixvm
           .lake/build/bin/root-checks aggregation
           .lake/build/bin/root-checks verifier
           .lake/build/bin/root-checks shrinker-pins tools/formal-aiur.keys
+          .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys
           .lake/build/bin/key-parity pins tools/formal-aiur.keys
           .lake/build/bin/key-parity cert-pins tools/formal-aiur.keys
 
