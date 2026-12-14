@@ -633,6 +633,7 @@ import IxCC.X86.Exe.Plain.Proof.Blocks
 import IxCC.X86.Exe.Plain.Proof.Report
 import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Plain.Proof.Shell
+import IxCC.X86.Exe.Cells.Proof.Data
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
 import IxCC.X86.Exe.Bytes.Proof.Main

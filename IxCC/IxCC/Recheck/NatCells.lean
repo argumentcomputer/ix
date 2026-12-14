@@ -3,6 +3,7 @@ import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.NatCells.Box
 import IxCC.Fir.Print
 import IxCC.X86.Exe.ValidateK
+import IxCC.X86.Exe.CellsCode
 import IxCC.CompileClaim
 
 /-! # The uncertified big-`Nat` route (`IxCC.Recheck.NatCells`)
@@ -31,7 +32,8 @@ structure Produced where
   roots : List Root
 
 /-- The executable writer's input for the first root (`Exe.fragment`'s rules: at most
-`maxParams` `Nat` parameters, a `Nat` or a field-less constructor result). -/
+`maxParams` `Nat` parameters, a `Nat` or a field-less constructor result), calling the root's
+export on placed words (`Cfg.Rc.NatCells.placedSymbol`). -/
 def exeInput (p : Produced) (layout : X86.Exe.Layout) : Except Err X86.Exe.Input := do
   let err := fun (code message : String) => ({ stage := .exe, code, message } : Err)
   let some root := p.roots.head? | throw (err "exe.root" "the program has no root")
@@ -46,13 +48,15 @@ def exeInput (p : Produced) (layout : X86.Exe.Layout) : Except Err X86.Exe.Input
     | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array")
     | none => throw (err "exe.result" s!"root {root.name} has no readback type")
   unless layout.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
-  pure { object := p.backend.object, root := root.symbol, arity := root.params, result, layout }
+  pure { object := p.backend.object, root := Cfg.Rc.NatCells.placedSymbol root.symbol,
+         arity := root.params, result, layout }
 
-/-- The executable of the first root, without a certificate. -/
+/-- The executable of the first root, without a certificate: the cells shell
+(`X86.Exe.Cells.shell`), which passes and prints naturals of any size. -/
 def buildExe (p : Produced) (layout : X86.Exe.Layout) : Except Err ByteArray := do
   let i ← exeInput p layout
-  match X86.Exe.writeCheckedK i with
-  | .ok c => pure c.bytes
+  match X86.Exe.Cells.writeChecked i with
+  | .ok c => pure c.checked.bytes
   | .error e => throw { stage := .exe, code := "exe.write", message := e.render }
 
 /-- The library entry (`IxCC.BigNat.NatEntry`) that is the slow path of each `Nat` primitive. -/
