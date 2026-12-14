@@ -648,6 +648,7 @@ import IxCC.X86.Exe.Cells.Proof.RunCalls
 import IxCC.X86.Exe.Cells.Proof.Render
 import IxCC.X86.Exe.Cells.Proof.RunResult
 import IxCC.X86.Exe.Cells.Proof.GlueModel
+import IxCC.X86.Exe.Cells.Proof.Sound
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
 import IxCC.X86.Exe.Bytes.Proof.Main
