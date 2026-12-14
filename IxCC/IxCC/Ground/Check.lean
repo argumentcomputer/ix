@@ -2170,21 +2170,6 @@ def declOkWithQuotB (p : Program) (env : KEnv) (κ : CId → KKey) (adm : List R
     | none => false
   | _ => true
 
-/-- **Conjuncts widened for `.csimp` and `Quot`**: `checkParts` with `"noCsimp"` replaced by
-`"csimpOk"` (`csimpOkAllB`), `"declOk"` replaced by `"declOkQuot"` (`declOkWithQuotB`), plus
-`"quotOk"` (`quotOkAllB`). Leaves `checkParts` and `groundCheck` untouched. -/
-def checkPartsCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
-  ((checkParts p env κ lpsOf ann Sl).map fun nb =>
-    if nb.1 = "noCsimp" then ("csimpOk", csimpOkAllB p env κ lpsOf Sl)
-    else if nb.1 = "declOk" then ("declOkQuot", Sl.all (declOkWithQuotB p env κ admittedClasses))
-    else nb) ++ [("quotOk", quotOkAllB p env κ lpsOf Sl)]
-
-/-- **Check widened for `.csimp` and `Quot`.** -/
-def groundCheckCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  (checkPartsCsimpQuot p env κ lpsOf ann Sl).all (·.2)
-
 end QuotCheck
 
 end IxCC.Grounding

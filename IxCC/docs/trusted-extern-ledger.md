@@ -587,9 +587,9 @@ and `Resolve.limb` (5 pinned `IxCC.BigNat.LimbOps` 64-bit hardware primitives:
 `clz64`, `mulWide64`, `divWide64`, `addCarry64`, `subBorrow64`) end-to-end
 through `IxCC/Src` (`Hints`, `Table.{Array,Word,Build,Cert,Validate}`,
 `Semantics`) and `IxCCGrounding` (`Hyps`, `Fundamental`, `PcProp`, `ArrayFire`,
-`LimbFire`, `BigNatRoot`). `BigNatRoot.{allPK_of_checkBigNat,
-rootSound_678AGpBigNat_of_check, bigNat_binop_src_sound, bigNat_cmp_src_sound}`
-connect `IxCC.Src.run` directly to `BigNatBridge` (`array_canon`,
+`LimbFire`, `BigNatRoot`, `BigNatL`). `IxCC.Grounding.bigNat_binop_src_sound` and
+`IxCC.Grounding.bigNat_cmp_src_sound` (`IxCCGrounding/BigNatL.lean`) connect
+`IxCC.Src.run` directly to `BigNatBridge` (`array_canon`,
 `listOpsModel_of_stored`, `bigNat_binop_layer3_sound`,
 `bigNat_cmp_layer3_sound`) and `LimbWord` over `Ix.Kernel.Model` strictly
 within `[propext, Classical.choice, Quot.sound]` (fenced in
@@ -615,8 +615,8 @@ only at the uncertified level (`--uncertified`, `--replay-only`, `check-cert`)
 and refused by every grounding check (`wordB` refuses every `.array` entry,
 `arrayB` refuses every theorem-free entry other than `Array.mk`, proved in
 `IxCCGrounding.ArrayTheoremFree`). The standard shape check (`certOk`) has no
-rule for `.array` entries; the array route (`verifySoundShippedA`: `certOkT` +
-`groundPredA`, E1/E4/E7) requires stored equation theorems for every array
+rule for `.array` entries; the array route (`verifyExeBytesGroundedAT`: `certOkT` +
+`groundCheckA`) requires stored equation theorems for every array
 operation other than `Array.mk`.
 
 ## Target specification boundaries: x86-64 v0

@@ -17,7 +17,9 @@ Tier2`, relative to the kernel's meaning) on an executable file as `ixcc compile
    closure, the instance walk, the shape certificates of `produceAllT` and `shapeCertOf`), then
    `verifySoundShipped` on the file's bytes: the verdict is the verifier's answer about the file,
    since it checks the file's assembly (`checkTrailer core payload file`) against the core it
-   rebuilds itself;
+   rebuilds itself; when it refuses, the array route's verifier `Exe.Cert.verifyExeBytesGroundedT`
+   (`correctGroundedShippedA_of_verifyExeBytesGroundedT`) on the same file, closure and
+   equations;
 4. three negative controls, which must be refused: the certificate with one immediate operand of a
    validated replacement in its optimisation trace changed (`tamperTrace`), the file with one byte of its core changed, and
    certificate with one array entry made theorem-free (`theoremFreeCert`, the array-entry review's
@@ -148,7 +150,8 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     | .error e => IO.println s!"payload: {e.render}"; return none
   let some cclaim := CompileClaim.ofClaimBytes payload.claimBytes
     | IO.println "claim: malformed CompileClaim bytes"; return none
-  let envBytes ← if payload.envBytes.isEmpty then IO.FS.readBinFile ixe else pure payload.envBytes
+  let extEnv? ← if payload.envBytes.isEmpty then some <$> IO.FS.readBinFile ixe else pure none
+  let envBytes := extEnv?.getD payload.envBytes
   let hints? ← if payload.eqBytes.isEmpty then Src.Hints.ofK1String <$> IO.FS.readFile eqs
     else pure ((Src.Hints.ofBytes payload.eqBytes).mapError (·.render))
   let hints ← match hints? with
@@ -160,6 +163,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let inp ← match Recheck.ingressHints envBytes hints roots Src.KernelFront.defaultLimits with
     | .ok i => pure i
     | .error e => IO.println s!"ingress: {e.render}"; return none
+  let extEq? := if payload.eqBytes.isEmpty then some hints.encode else none
   let cfg := Recheck.Config.forInput selCfg inp
   let (kind, cert) ← match rawCertOf cfg inp.program payload.certBytes with
     | .ok p => pure p
@@ -200,13 +204,19 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let verify (c : ZeroOrRcRawCert) (shipped : ByteArray) : Bool :=
     (verifySoundShipped claim r core payloadBytes shipped cfg inp.program c scT κ Sl Inst).isSome ||
     (verifySoundShipped claim r core payloadBytes shipped cfg inp.program c sc κ Sl Inst).isSome
-  let accepted := verify cert exeBytes
-  let viaA := (verifySoundShippedA claim r core payloadBytes exeBytes cfg inp.program cert scT κ Sl
-    Inst).isSome
+  let verifyA (file : ByteArray) : Bool :=
+    match Exe.Cert.verifyExeBytesGroundedT file extEnv? extEq? with
+    | .ok _ => true
+    | .error _ => false
+  let viaScalar := verify cert exeBytes
+  let viaA := !viaScalar && verifyA exeBytes
+  let accepted := viaScalar || viaA
   -- the conjuncts, for the account
   let trailer := X86.Exe.Cert.checkTrailer core payloadBytes exeBytes
   let shapeT := SrcShape.certOkT src scT
-  let predA := groundShapePredA claim r scT κ Sl Inst src rep.checked rep.ann rep.view0
+  let predA := match groundShapeCheckSrcA inp.kernel src rep.checked rep.ann rep.view0 scT target with
+    | .ok _ => true
+    | .error _ => false
   let shape := SrcShape.certOk src sc
   let pred := groundShapePred claim r sc κ Sl Inst src rep.checked rep.ann rep.view0
   let κFn := keyFnOfMap κ
@@ -214,7 +224,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let env' := IxCC.Grounding.selEnv src r.kenv κFn Sl
   let badProj := Sl.filter fun c => !IxCC.Grounding.projGB src env' κFn Sl c
   let names := (Src.AutoHints.extractNamedMap env).toOption.getD {}
-  let route := if viaA then "array (certOkT, NeverStuck; groundPredA)"
+  let route := if viaA then "array (certOkT, NeverStuck; verifyExeBytesGroundedT)"
     else if accepted then "existing (certOk, NeverWrong; groundOkB)" else "none"
   -- the trace length, and whether the checked trace's output differs from `Lir.Opt.run`'s
   let optNote := match rep with
@@ -225,7 +235,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     | _ => "not an --opt certificate"
   let notes := [s!"certificate: {kind}; claim policy {repr cclaim.policy}; target matches the claim \
       {target == cclaim.target}", optNote,
-    s!"checkTrailer {trailer}; array route: certOkT {shapeT}, groundShapePredA {predA}; \
+    s!"checkTrailer {trailer}; array route: certOkT {shapeT}, groundShapeCheckSrcA {predA}; \
       existing route: certOk {shape}, groundShapePred {pred}; budget {budgetBK src tab κFn Sl}",
     s!"route: {route}"] ++
     (badProj.take 8).map fun c =>
@@ -247,7 +257,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
           {if rep' then "accepted it" else "refused it"})", verify c' exeBytes)]
     | none => []
   let controls := tampered ++ [(s!"one byte of the file's core changed (offset {flipAt})",
-    verify cert flipped)] ++ theoremFree
+    verify cert flipped || verifyA flipped)] ++ theoremFree
   let verdict : Verdict :=
     if accepted then { accepted := true, stage := "none", detail := "", notes }
     else

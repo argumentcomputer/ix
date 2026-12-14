@@ -889,18 +889,53 @@ def slWithArraysP (src : Program) (Sl : List CId) : List CId :=
   Sl ++ ([src.known.arrayMk, src.known.listNil, src.known.listCons].filterMap id).filter
     (!Sl.contains ·)
 
+/-! ## The `BigNat` core conjuncts with the typed-let correspondence -/
+
+/-- **The `BigNat` core conjuncts**: `checkPartsWP` with `"word"` narrowed to `wordBOnly`,
+`"caseShapeP"`/`"caseProg"` gated on reachable constants, `"eqnCorr"`, `"valueCorr"` and
+`"letWit"` read through `corrLetSB` and `witDomsL`, `"strs"` widened to the closure's literals
+checked (`strLitsB`), plus `listCtorsPB`. -/
+def checkPartsBigNatCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
+    else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
+    else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
+    else if nb.1 = "eqnCorr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
+    else if nb.1 = "valueCorr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
+    else if nb.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
+    else if nb.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
+    else nb) ++
+  [("listCtors", listCtorsPB env)]
+
+/-- The part names of `checkPartsBigNatCoreL`, in order. -/
+theorem checkPartsBigNatCoreL_names (p : Program) (env : KEnv) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) :
+    (checkPartsBigNatCoreL p env κ lpsOf ann Sl).map (·.1) =
+      ["stored", "lvls", "nodup", "noCsimp", "wordOnly", "declOk", "recShape", "notOpaque",
+       "prim", "ctor", "caseRecP", "defn", "eqnNames", "proj", "pins", "natBasis", "eqBasis",
+       "eqnShape", "eqnCorrLet", "eqnClosed", "valueCorrLet", "valueClosed", "letWitL",
+       "okClosed", "caseShapeOkP", "caseProgOkP", "strLits", "listCtors"] := by
+  simp [checkPartsBigNatCoreL, checkPartsWP, checkPartsW, checkParts, checkPartsWith]
+
+/-- **The `BigNat` core check**: `checkPartsBigNatCoreL`, `letTypedCheckB`, an array/limb
+callback (so production stays `Denotes`-free) and `punitSortB` on `Sl`. -/
+def groundCheckBigNatCoreL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
+    (arrLimbCheck : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool :=
+      fun _ _ _ _ _ => true) : Bool :=
+  (checkPartsBigNatCoreL p env κ lpsOf ann Sl).all (·.2) &&
+  letTypedCheckB p env κ lpsOf ann Sl &&
+  arrLimbCheck p env κ lpsOf Sl &&
+  Sl.all (punitSortB p env κ)
+
 /-- **Production Route M + F6a (`Array`) grounding conjuncts** (without limb entries):
-`checkPartsBigNatCoreB` with `"eqnCorrStr"` → `"eqnCorrLet"`, `"valueCorrStr"` → `"valueCorrLet"`,
-`"letWit"` → `"letWitL"`, plus `"array"` (`arrayB`), `"noLimb"` (`noLimbPB`), and
+`checkPartsBigNatCoreL` plus `"array"` (`arrayB`), `"noLimb"` (`noLimbPB`), and
 `"letTyped"` (`letTypedCheckB`). -/
 def checkPartsArrL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys) :
     List (String × Bool) :=
-  ((checkPartsBigNatCoreB p env κ lpsOf ann Sl).map fun nb =>
-    if nb.1 = "eqnCorrStr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
-    else if nb.1 = "valueCorrStr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
-    else if nb.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
-    else nb) ++
+  checkPartsBigNatCoreL p env κ lpsOf ann Sl ++
   [ ("array", arrayB p env κ lpsOf Sl arrAux),
     ("noLimb", noLimbPB p Sl),
     ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) ]

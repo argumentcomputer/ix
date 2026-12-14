@@ -150,8 +150,8 @@ structure GroundedNatAL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : 
   arrOk : arrOkCtorPB p ann Inst = true
   root : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args res
 
-/-- **The root on literals and its canonical result denote the same set** (as `GroundedA.same`,
-over the Route M array check). -/
+/-- **The root on literals and its canonical result denote the same set**, over the Route M
+array check. -/
 theorem GroundedNatAL.same {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {Inst : List (CId × Levels)}
     {aux : ArrayAuxKeys} {root : CId} {res : FoTy} {ns : List Nat}

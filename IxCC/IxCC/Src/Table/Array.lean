@@ -393,7 +393,7 @@ grounding check (`wordB` refuses every `.array` entry, and `arrayB` refuses ever
 entry other than `Array.mk`, `IxCCGrounding.ArrayTheoremFree`; `Array.mk` is admitted in `arrayB`
 only as the `Array` structure's constructor key via `ArrayMkOk`). The standard shape check
 (`certOk`) has no rule for `.array` entries; the array-aware shape check (`certOkT`, E4) and
-array grounding (`groundPredA`, E1) cover certified runs whose other array operations carry their
+array grounding (`groundCheckA`) cover certified runs whose other array operations carry their
 stored equation theorems. -/
 def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     Except String Unit := do

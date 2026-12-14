@@ -250,11 +250,11 @@ def groundRefusalExt (src : Program) (sch : ExtSchemaP) (ann : Src.Relevance.Ann
         | none => false),
      ("root.argTypes", fun _ => args.all (extTypeStoredPB src env' sch κ Sl)),
      ("root.resType", fun _ => extTypeStoredPB src env' sch κ Sl res),
-     ("check", fun _ => groundCheckWPP src env' κ lpsOf ann Sl),
+     ("check", fun _ => groundCheckWPL src env' κ lpsOf ann Sl),
      ("noCanon", fun _ => noCanonAB src env' κ Sl),
      ("litDefs", fun _ => litDefsB env'),
      ("instCheck", fun _ => instCheckB src env' κ lpsOf [root] Inst),
-     ("headRegime", fun _ => headRegimeSB src env' κ lpsOf ann Sl),
+     ("headRegime", fun _ => headRegimeSBL src env' κ lpsOf ann Sl),
      ("target", fun _ => decide (addr = target) && decide (key target = some (κ root)))]
   match parts.find? fun x => !x.2 () with
   | some (name, _) => name

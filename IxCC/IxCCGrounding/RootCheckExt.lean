@@ -3,6 +3,7 @@ import IxCCGrounding.WordBridge
 import IxCCGrounding.StrLit
 import IxCCGrounding.PcProp
 import IxCCGrounding.ArrayFire
+import IxCCGrounding.PcLet
 
 /-!
 # Structured, Fixed-Width Word, and `ByteArray` First-Order Root ABI (`IxCCGrounding.RootCheckExt`)
@@ -1688,9 +1689,10 @@ end CheckSound
 
 /-! ## Root Soundness for Extended First-Order ABI (`rootSoundExt_of_check`, S1-07)
 
-Connects `Fundamental.allPK` / `PcProp`'s `groundCheckWPP` check with `rootFactsExt_of_check`,
-`foArgsExt_of_check`, `foValExt_of_check`, and `foValExt_denotes` across all 7 `FoTyExt` shapes
-(`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`), **without `CtorCanon`**:
+Connects `PcLet.allPK_of_checkWPL` (the typed-let family's check `groundCheckWPL`) with
+`rootFactsExt_of_check`, `foArgsExt_of_check`, `foValExt_of_check`, and `foValExt_denotes` across
+all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`), **without
+`CtorCanon`**:
 
 - `.nat` and `.enum`: zero extra canonicalization hypotheses (`ExtArgCtorOk`, `ExtArgsSlotsOk`,
   and `ExtResCanon` all collapse to `True`).
@@ -3181,41 +3183,19 @@ theorem rootSoundExt_coreFaith {M : Model V env} (hL : LawsCore M)
   obtain rfl : Tres = Tres0 := Denotes_functional hTresD (hTres0D (pushAll Es ρ))
   exact relV_foValExtR_denotes hL hN φ ρ hR.resType hResC hO hrelv (hTres0D ρ) hXmem
 
-/-- **Core extended root soundness (`rootSoundExt_coreWK`)**: generalizes `Root.rootSound_coreWK`
-from `FoTy` (`{Nat, Enum}`) to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
-`list`, `byteArray`). -/
-theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
-    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
-    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {args : List FoTyExt} {res : FoTyExt} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
-    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root args res)
-    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
-    (hOkR : Ok' root [])
-    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' t)
-    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
-    (hA : FoArgsExt p sch κ args xs es)
-    (hPS : ExtArgsSlotsOk sch κ args xs)
-    (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hO : FoValExtR p sch κ res v eo)
-    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X :=
-  rootSoundExt_coreFaith hL hG.faith hG.natBasis hR hAllK hOkR hArgC hResC hA hPS hrun hO φ ρ X hX
-
-/-- **Checked extended root soundness directly over `env` (`rootSoundExtR_678AGWPP_of_check`)**,
-combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
-`foArgsExtB`, read at the result through `FoValExtR`. -/
-theorem rootSoundExtR_678AGWPP_of_check {M : Model V env}
+/-- **Checked extended root soundness directly over `env` (`rootSoundExtR_678AGWPL_of_check`)**,
+combining `groundCheckWPL`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSBL`, `rootCheckExt`,
+`foArgsExtB`, read at the result through `FoValExtR`: the typed-let family's `AllP`
+(`allPK_of_checkWPL`) with its faithfulness facts and `Nat` basis (`coreFacts_of_checkWPL`). -/
+theorem rootSoundExtR_678AGWPL_of_check {M : Model V env}
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p env κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p env κ lpsOf ann Sl = true)
     (hnc : noCanonAB p env κ Sl = true)
     (hld : litDefsB env = true)
     (hinst : instCheckB p env κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
     (hrc : rootCheckExt p env sch κ Sl ann root args res = true)
     (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl)
       (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
@@ -3228,29 +3208,17 @@ theorem rootSoundExtR_678AGWPP_of_check {M : Model V env}
     (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X := by
-  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
-  have hwp := groundCheckWP_of_WPP hchk
-  have hG := groundFactsWP_of_check hwp
-  have hC := caseFactsReadP_of_checkWP hwp
-  have hPU := punitPropFacts_of_checkWPP hchk
-  have hNC := noCanonA_of_check hnc
-  have hLD := litDefs_of_check hld
-  have hH := headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check hinst
+  obtain ⟨hfaith, hN, -, -⟩ := coreFacts_of_checkWPL hchk
   have hR := rootFactsExt_of_check hrc
-  have hLN := lawsNoCanon_of_model M hLD
-  exact rootSoundExt_coreWK hLN.core hG hR
-    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG
-      (sitesOk_of_headRegime M.defn_value M.graded hH) hI hU
-      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
-        hNC hU)
-      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)
-      (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))))
+  have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
+  exact rootSoundExt_coreFaith hLN.core hfaith hN hR
+    (allPK_of_checkWPL (M := M) hchk hnc hld hinst hhr)
     ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩
     hArgC hResC (foArgsExt_of_check hA) hPS hrun hO φ ρ X hX
 
 /-- **Extended root soundness theorem (`rootSoundExtR_of_check`, S1-07)** on `selEnv`:
-combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
+combining `groundCheckWPL`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSBL`, `rootCheckExt`,
 `foArgsExtB` on `selEnv p env κ Sl`, proves that whenever `Src.run p k root xs = .ok v`
 and `v` matches a `FoValExtR` `eo` at the root's `FoTyExt` return type `res`,
 `Denotes M.cval env φ ρ (mkAppN (.const (κ root) []) es) X → Denotes M.cval env φ ρ eo X`
@@ -3259,11 +3227,11 @@ theorem rootSoundExtR_of_check {M : Model V env}
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
     (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
       (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
@@ -3279,40 +3247,13 @@ theorem rootSoundExtR_of_check {M : Model V env}
   have hS := selRetype_selEnv p env κ Sl
   obtain ⟨M', hc⟩ := model_selRetype M hS
   have hden := denotes_selRetype hS M.cval φ
-  have h := rootSoundExtR_678AGWPP_of_check (M := M') hchk hnc hld hinst hhr hrc hArgC hResC
+  have h := rootSoundExtR_678AGWPL_of_check (M := M') hchk hnc hld hinst hhr hrc hArgC hResC
     hA hPS hrun hO φ ρ X (by rw [hc, hden]; exact hX)
   rw [hc, hden] at h
   exact h
 
-/-- **Checked extended root soundness directly over `env` (`rootSoundExt_678AGWPP_of_check`)**,
-combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
-`foArgsExtB`, and `foValExtB`. -/
-theorem rootSoundExt_678AGWPP_of_check {M : Model V env}
-    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
-    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p env κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p env κ Sl = true)
-    (hld : litDefsB env = true)
-    (hinst : instCheckB p env κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
-    (hrc : rootCheckExt p env sch κ Sl ann root args res = true)
-    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl)
-      (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
-    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
-    (hA : foArgsExtB p sch κ args xs es = true)
-    (hPS : ExtArgsSlotsOk sch κ args xs)
-    (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hO : foValExtB p sch κ res v eo = true)
-    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X :=
-  rootSoundExtR_678AGWPP_of_check hchk hnc hld hinst hhr hrc hArgC hResC hA hPS hrun
-    (foValExt_of_check hO).toR φ ρ X hX
-
 /-- **Extended root soundness theorem (`rootSoundExt_of_check`, S1-07)** on `selEnv`:
-combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
+combining `groundCheckWPL`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSBL`, `rootCheckExt`,
 `foArgsExtB`, and `foValExtB` on `selEnv p env κ Sl`, proves that whenever `Src.run p k root xs = .ok v`
 and `v` matches a `FoValExt` `eo` at the root's `FoTyExt` return type `res`,
 `Denotes M.cval env φ ρ (mkAppN (.const (κ root) []) es) X → Denotes M.cval env φ ρ eo X`
@@ -3321,11 +3262,11 @@ theorem rootSoundExt_of_check {M : Model V env}
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
     (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
       (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
@@ -3340,54 +3281,6 @@ theorem rootSoundExt_of_check {M : Model V env}
     Denotes M.cval env φ ρ eo X :=
   rootSoundExtR_of_check hchk hnc hld hinst hhr hrc hArgC hResC hA hPS hrun
     (foValExt_of_check hO).toR φ ρ X hX
-
-/-- Zero-extra-hypothesis specialization of `rootSoundExt_of_check` when all argument and return
-types are `Nat` or field-less enumerations (`FoTy.toExt`), matching `PcProp.rootSound_678AGpWPP_of_check`
-with no `ResultTag` obligation (since `FoValExt` carries the exact constructor `CId`). -/
-theorem rootSoundExt_natEnum_of_check {M : Model V env}
-    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
-    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root (args.map FoTy.toExt) res.toExt = true)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
-    (hA : foArgsExtB p sch κ (args.map FoTy.toExt) xs es = true)
-    (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hO : foValExtB p sch κ res.toExt v eo = true)
-    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X := by
-  have hArgC : ∀ t ∈ args.map FoTy.toExt,
-      ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
-        (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t := by
-    intro t ht
-    obtain ⟨t0, _, rfl⟩ := List.mem_map.mp ht
-    cases t0 <;> trivial
-  have hResC : ExtResCanon p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) res.toExt := by
-    cases res <;> trivial
-  have hPS : ExtArgsSlotsOk sch κ (args.map FoTy.toExt) xs := by
-    have go : ∀ (ts : List FoTy) (ys : List Value), ys.length = ts.length →
-        ExtArgsSlotsOk sch κ (ts.map FoTy.toExt) ys := by
-      intro ts
-      induction ts with
-      | nil =>
-        intro ys hlen
-        cases ys with
-        | nil => trivial
-        | cons _ _ => simp at hlen
-      | cons t0 ts0 ih =>
-        intro ys hlen
-        cases ys with
-        | nil => simp at hlen
-        | cons y ys0 =>
-          refine ⟨?_, ih ys0 (by simpa using hlen)⟩
-          cases t0 <;> simp [FoTy.toExt, ExtValSlotsOk]
-    exact go args xs (by simpa using (foArgsExt_length (foArgsExt_of_check hA)).1)
-  exact rootSoundExt_of_check hchk hnc hld hinst hhr hrc hArgC hResC hA hPS hrun hO φ ρ X hX
 
 end RootSoundExt
 
@@ -3432,17 +3325,8 @@ end RootSoundExt
 /-- info: 'IxCC.Grounding.rootSoundExt_coreFaith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreFaith
 
-/-- info: 'IxCC.Grounding.rootSoundExt_coreWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreWK
-
-/-- info: 'IxCC.Grounding.rootSoundExt_678AGWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_678AGWPP_of_check
-
 /-- info: 'IxCC.Grounding.rootSoundExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_of_check
-
-/-- info: 'IxCC.Grounding.rootSoundExt_natEnum_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_natEnum_of_check
 
 /-- info: 'IxCC.Grounding.relV_foValExtR_denotes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.relV_foValExtR_denotes

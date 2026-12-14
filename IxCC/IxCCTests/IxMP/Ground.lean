@@ -15,10 +15,11 @@ route exactly as the command line's certified path does (ingress with the `ix co
 `IxCC.Correct.verifySound` (and, when it accepts, `verifySoundShipped` on the file with an
 attached trailer) with the witnesses its producer side computes (`shapeCertOf`, the reading's key
 map, `closureOf`, `instWalk`), as `IxCCTests/EvalCert/VerifySoundProbe.lean` does for `fib`.
-First it runs `verifySoundShipped` with the certificate of the shape producer for arrays
-(`produceAllT`): when its array route accepts (`verifySoundShippedA`: `certOkT`, `NeverStuck`, a trap
-allowed and reported; the array family's grounding `groundPredA`), the verdict says so. The array
-family's parts and the array route's shape decision are printed under `ground` refusals.
+First it runs the array route's grounding with the certificate of the shape producer for arrays
+(`produceAllT`): when the replayed artifact rebuilds to the core and `groundShapeCheckSrcA`
+accepts (`groundCheckA`, `certOkT`: `NeverStuck`, a trap allowed and reported), the verdict says
+so. The array grounding's parts and the array route's shape decision are printed under `ground`
+refusals.
 
 An accepted program is **accepted by the grounded verifier** (`verifySoundShipped_sound`: `Tier1 ∧
 Tier2`, relative to the kernel's meaning). A refused one gets the first refusing stage, in
@@ -60,7 +61,7 @@ def kindOf : Option Src.Resolve → String
   | some (.limb op _) => s!"limb {op.leanName}"
   | none => "body"
 
-/-- Which of the array clause's keys `arrayAuxOf?` finds (diagnostic). -/
+/-- Which of the array clause's keys `arrayAuxOfEnv?` finds (diagnostic). -/
 def arrayKeysReport (r : EnvReading) : String :=
   let pins := Src.Table.ArrayPins.fixed
   let key := fun (n : Option Nat) => n.bind fun n => r.keyAt (Src.Pinned.addrOfNat n)
@@ -72,41 +73,41 @@ def arrayKeysReport (r : EnvReading) : String :=
     match ci with
     | .recInfo _ 4 4 [r0, _] => r0.ctor == Ix.Kernel.listNilName
     | _ => false).map (·.name)
-  let idEq := listRec.bind fun k => (thm0Keys r.kenv).find? fun t =>
+  let idEq := listRec.bind fun k => (IxCC.Grounding.thm0KeysP r.kenv).find? fun t =>
     IxCC.Grounding.listCanonB r.kenv { listRec := k, listIdEq := t }
   let ops := match key pins.listLength, key pins.listConcat, key pins.listDropLast, key pins.listSet,
       key pins.listGetD with
-    | some a, some b, some c, some d, some e => (listOpsKeysOf? r.kenv a b c d e).isSome
+    | some a, some b, some c, some d, some e =>
+      (IxCC.Grounding.listOpsKeysOfEnv? r.kenv a b c d e).isSome
     | _, _, _, _, _ => false
   s!"pinned keys missing {missingPins}, List.rec {listRec.isSome}, list_id_eq {idEq.isSome}, \
     List helpers {ops}"
 
-/-- The array family's grounding (`groundPredA`, E1) on the closure, with its parts (diagnostic). -/
+/-- The array grounding decision (`groundOkBAL`) on the closure, with its parts (diagnostic). -/
 def arrayFamilyNotes (claim : Claim) (r : EnvReading) (κ : Src.NatMap IxCC.Grounding.KKey)
     (Sl : List Src.CId) (Inst : List (Src.CId × Src.Levels)) (src : Src.Program)
     (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann)
     (view0 : Option Sem.Obs → Option (Option Sem.Obs)) (target : Ixon.Address) (root : Src.CId)
     (res : IxCC.Grounding.FoTy) : List String :=
-  let InstA := instWithArrays src Inst
-  let Sl := slWithArrays src Sl
+  let InstA := IxCC.Grounding.instWithArraysP src Inst
+  let Sl := IxCC.Grounding.slWithArraysP src Sl
   let κFn := keyFnOfMap κ
   let tab := IxCC.Grounding.KTab.of r.kenv
   let lpsOf := lpsMapK tab κFn
   let env' := IxCC.Grounding.selEnv src r.kenv κFn Sl
   let I := Lam.Erase.Input.ofProgram src checked
-  let predA := groundPredA claim r κ Sl Inst src checked ann view0
-  match arrayAuxOf? r with
-  | none => [s!"array family (E1): groundPredA {predA}; keys not found: {arrayKeysReport r}"]
+  match IxCC.Grounding.arrayAuxOfEnv? r.kenv r.keyAt with
+  | none => [s!"array grounding: keys not found: {arrayKeysReport r}"]
   | some aux =>
-    let parts := IxCC.Grounding.checkPartsBigNat src env' κFn lpsOf ann Sl aux limbAuxNone
+    let parts := IxCC.Grounding.checkPartsArrL src env' κFn lpsOf ann Sl aux
     let badArr := Sl.filter fun c => match src.table.resolveOf c with
       | some (.array op thm) =>
         !(IxCC.Grounding.arrayHeadB env' (κFn c) op &&
           (IxCC.Grounding.arrayStmtOkB env' aux.ak aux.lo (κFn c) (κFn thm) op ||
             IxCC.Grounding.arrayMkOkB aux.ak (κFn c) op))
       | _ => false
-    let gA := groundOkBA src ann I view0 r.keyAt claim.target target root res κFn lpsOf Sl env'
-      InstA aux limbAuxNone
+    let gA := groundOkBAL src ann I view0 r.keyAt claim.target target root res κFn lpsOf Sl env'
+      InstA aux
     let rootOk := IxCC.Grounding.rootCheck src env' κFn Sl ann root
       (List.replicate (arityOf src root) IxCC.Grounding.FoTy.nat) res
     let falseParts := (parts.filter (!·.2)).map (·.1)
@@ -114,8 +115,8 @@ def arrayFamilyNotes (claim : Claim) (r : EnvReading) (κ : Src.NatMap IxCC.Grou
     let noCanon := IxCC.Grounding.noCanonAB src env' κFn Sl
     let litDefs := IxCC.Grounding.litDefsB env'
     let instOk := IxCC.Grounding.instCheckB src env' κFn lpsOf [root] InstA
-    let headOk := IxCC.Grounding.headRegimeSB src env' κFn lpsOf ann Sl
-    let bigOk := arrOkB src ann InstA
+    let headOk := IxCC.Grounding.headRegimeSBL src env' κFn lpsOf ann Sl
+    let bigOk := IxCC.Grounding.arrOkCtorPB src ann InstA
     let resOk := resultOkB src I view0 r.keyAt κFn res
     let pinNotes := [("Array.mk", src.known.arrayMk, ([0] : Src.Levels)),
         ("List.nil", src.known.listNil, [0]), ("List.cons", src.known.listCons, [0]),
@@ -130,11 +131,12 @@ def arrayFamilyNotes (claim : Claim) (r : EnvReading) (κ : Src.NatMap IxCC.Grou
       ("listOpsStored", IxCC.Grounding.listOpsStoredB env' aux.lo),
       ("arrayPinsOk", IxCC.Grounding.arrayPinsOkB src env' κFn lpsOf Sl aux.ak)]
     let commonFalse := (common.filter (!·.2)).map (·.1)
-    [s!"array family (E1): groundPredA {predA}; groundOkBA {gA}; rootCheck {rootOk}, false parts \
+    [s!"array grounding: groundOkBAL {gA}; rootCheck {rootOk}, false parts \
         {falseParts}, punitSort {punit}, noCanonAB {noCanon}, litDefs {litDefs}, instCheck {instOk}, \
-        headRegime {headOk}, arrOk {bigOk}, noLimb {noLimbB src Sl}, result {resOk}"] ++
-      [s!"array family: false common parts {commonFalse}; pins {pinNotes}"] ++
-      (badArr.take 12).map fun c => s!"array family: arrayB refuses the entry {c} ({kindOf (src.table.resolveOf c)})"
+        headRegimeL {headOk}, arrOk {bigOk}, noLimb {IxCC.Grounding.noLimbPB src Sl}, \
+        result {resOk}"] ++
+      [s!"array grounding: false common parts {commonFalse}; pins {pinNotes}"] ++
+      (badArr.take 12).map fun c => s!"array grounding: arrayB refuses the entry {c} ({kindOf (src.table.resolveOf c)})"
 
 /-- What the tool found. -/
 structure Verdict where
@@ -449,9 +451,9 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
         | some (.array ..) | some (.limb ..) => true
         | _ => false).take 12 |>.map fun c =>
       s!"word conjunct (wordB) refuses {nameOf names src c} ({kindOf (src.table.resolveOf c)}, {thmOf c})")
-  -- the array route (E7): `verifySoundShipped` on the trailered file with the producer's
-  -- certificate for `certOkT` (`produceAllT`); the verifier checks the trailer's assembly, not the
-  -- payload's content, so the payload carries the metrics computed from the replay
+  -- the array route: the replayed artifact rebuilds to the core, and the array grounding with the
+  -- trap-allowing shape check (`groundShapeCheckSrcA`, as `verifyExeBytesGroundedT` runs it) accepts
+  -- with the producer's certificate for `certOkT` (`produceAllT`)
   let scT := SrcShape.Produce.produceAllT src (src.roots.map (·.2))
   let arrayNotes : List String := match replayOne cfg inp.program cert with
     | none => []
@@ -460,38 +462,42 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       let rootT := match res? with
         | some res => shapeRootB rep.src scT root (arityOf rep.src root) res
         | none => false
-      [s!"array route (E7): certOkT {shapeT} ({scT.insts.length} instances), shapeRoot {rootT}"]
-  let arrayRun : Option (QualityMetrics × Bool × ByteArray × ByteArray) := do
-    let rep ← replayOne cfg inp.program cert
-    let m0 := computeQualityMetrics rep.artifact out.exe rep.policyTier
-    let payload := X86.Exe.Cert.encodeMode02Payload
-      { coreHash := Ixon.Address.blake3Pure (X86.Exe.Cert.zeroShdr out.exe)
-        claimEnvAddr := claim.env, roleTableAddr := claim.roleTable, targetAddr := claim.target
-        layout := claim.layout, metrics := m0, certKind := .soundness
-        proofProtocol := .bn254Plonk, proofBytes := ByteArray.empty, bundleBytes := ByteArray.empty }
-    let shipped ← (X86.Exe.Cert.attachTrailer out.exe payload).toOption
-    let m ← verifySoundShipped claim r out.exe payload shipped cfg inp.program cert scT κ Sl Inst
-    pure (m, (verifySoundShippedA claim r out.exe payload shipped cfg inp.program cert scT κ Sl
-      Inst).isSome, payload, shipped)
-  if let some (m, viaA, payload, shipped) := arrayRun then
-    if viaA then
-      -- the negative control of the relaxed `proj` conjunct (task 3): each structure it admits
-      -- because every field is a proof, with its projection guards set to a data sort
-      let props := propStructs src env' κFn Sl
-      let ctl := props.map fun c =>
-        let r' : EnvReading := { r with kenv := guardsToData r.kenv (κFn c) }
-        let projOk := IxCC.Grounding.projGB src (IxCC.Grounding.selEnv src r'.kenv κFn Sl) κFn Sl c
-        let acc := (verifySoundShipped claim r' out.exe payload shipped cfg inp.program cert scT κ Sl
-          Inst).isSome
-        (s!"control: {nameOf names src c}'s projection guards set to a data sort: proj {projOk}, \
-          verifier {if acc then "ACCEPTED (failure)" else "refused"}", acc)
-      let propNote := s!"structures the proj conjunct admits because every field is a proof: \
-        {props.map fun c => (nameOf names src c, (projReachers src Sl c).map (nameOf names src))} \
-        (each with the constants whose run terms name its constructor)"
-      return some { accepted := true, stage := "none", detail := ""
-                    notes := [s!"route: array (certOkT, NeverStuck; groundPredA)", s!"metrics: {repr m}",
-                      propNote] ++ ctl.map (·.1) ++ recCtl.map (·.1)
-                    controlFailed := ctl.any (·.2) || recCtl.any (·.2) }
+      [s!"array route: certOkT {shapeT} ({scT.insts.length} instances), shapeRoot {rootT}"]
+  let arrayRoute (k : Src.KernelFront.Kernel) : Bool := match replayOne cfg inp.program cert with
+    | none => false
+    | some rep =>
+      let rebuilt := match buildExeK rep.artifact claim.layout with
+        | some ⟨_, ce⟩ => X86.ELF.bytesEq out.exe ce.bytes
+        | none => false
+      rebuilt && match groundShapeCheckSrcA k rep.src rep.checked rep.ann rep.view0 scT target with
+        | .ok abi => decide (abi = claim.abi)
+        | .error _ => false
+  -- the array grounding decision on a reading (the negative control's)
+  let arrayGround (kenv : IxCC.Grounding.KEnv) : Bool :=
+    match res?, IxCC.Grounding.arrayAuxOfEnv? kenv r.keyAt with
+    | some res, some aux =>
+      let SlA := IxCC.Grounding.slWithArraysP src Sl
+      groundOkBAL src ann I view0 r.keyAt claim.target target root res κFn
+        (lpsMapK (IxCC.Grounding.KTab.of kenv) κFn) SlA (IxCC.Grounding.selEnv src kenv κFn SlA)
+        (IxCC.Grounding.instWithArraysP src Inst) aux
+    | _, _ => false
+  if arrayRoute inp.kernel then
+    -- the negative control of the relaxed `proj` conjunct (task 3): each structure it admits
+    -- because every field is a proof, with its projection guards set to a data sort
+    let props := propStructs src env' κFn Sl
+    let ctl := props.map fun c =>
+      let r' : EnvReading := { r with kenv := guardsToData r.kenv (κFn c) }
+      let projOk := IxCC.Grounding.projGB src (IxCC.Grounding.selEnv src r'.kenv κFn Sl) κFn Sl c
+      let acc := arrayGround r'.kenv
+      (s!"control: {nameOf names src c}'s projection guards set to a data sort: proj {projOk}, \
+        groundOkBAL {if acc then "ACCEPTED (failure)" else "refused"}", acc)
+    let propNote := s!"structures the proj conjunct admits because every field is a proof: \
+      {props.map fun c => (nameOf names src c, (projReachers src Sl c).map (nameOf names src))} \
+      (each with the constants whose run terms name its constructor)"
+    return some { accepted := true, stage := "none", detail := ""
+                  notes := [s!"route: array (certOkT, NeverStuck; groundShapeCheckSrcA)",
+                    propNote] ++ ctl.map (·.1) ++ recCtl.map (·.1)
+                  controlFailed := ctl.any (·.2) || recCtl.any (·.2) }
   match verifySound claim r out.exe cfg inp.program cert sc κ Sl Inst with
   | some m =>
     let payload := X86.Exe.Cert.encodeMode02Payload

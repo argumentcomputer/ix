@@ -4,9 +4,8 @@ import IxCC.Ground.ExtraCheck
 /-!
 # Route M (`LetTyped`): Decidable `Denotes`-free grounding for `let`-under-binder (`IxCC.Ground.LetTyped`)
 
-Widens `corrStrSPB` / `evalSites` / `spinesPs` / `headRegimeSB` without modifying any landed
-decider (`corrSB`, `corrStrSPB`, `evalSites`, `groundCheck*` remain untouched so every existing
-`tests-grounding` assertion is preserved).
+The typed-let counterparts of `corrSB` / `evalSites` / `spinesPs` / `headRegimeSB`, and the
+default family's check over them (`groundCheckWPL`).
 
 When a Src `let x := v; b` has a kernel copy `zcopy b e = some v'` that occurs neither at depth 0
 (`subAt0B`), nor in the closure-capture shape (`cloShapeB`), nor under closed inhabited λ-domains
@@ -650,5 +649,51 @@ def letWitLB (p : Program) (env : KEnv) (κ : CId → KKey) (c : CId) : Bool :=
       (witDomsL v val).all (witnessB env)
     | _, _ => true
   | _ => true
+
+
+/-! ## The Pc family with the typed-let correspondence (`groundCheckWPL`)
+
+The default family's check with the `let` correspondence read by `corrLetSB`: a `let` whose copy
+is at none of the three syntactic placements (depth 0, closure capture, witnessed λ path) is
+related in the `let`'s own context, and `letTypedCheckB` decides that each such copy denotes there
+(and, where the `let` is relevant, has a graded reading). -/
+
+/-- **The conjuncts of the Pc family with the typed-let correspondence**: `checkPartsWP` with
+`"eqnCorr"`, `"valueCorr"` and `"letWit"` read through `corrLetSB` and `witDomsL`, plus
+`"letTyped"` (`letTypedCheckB`). -/
+def checkPartsWPL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "eqnCorr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
+    else if nb.1 = "valueCorr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
+    else if nb.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
+    else nb) ++
+  [("letTyped", letTypedCheckB p env κ lpsOf ann Sl)]
+
+/-- **The Pc family's check with the typed-let correspondence**: `checkPartsWPL` and
+`punitSortB` on `Sl`. -/
+def groundCheckWPL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsWPL p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
+
+/-! ## `.csimp` + `Quot` widened typed-let check -/
+
+/-- **The typed-let conjuncts widened for `.csimp` and `Quot`**: `checkPartsWPL` with
+`"noCsimp"` replaced by `"csimpOk"` (`csimpOkAllB`), `"declOk"` replaced by `"declOkQuot"`
+(`declOkWithQuotB`), plus `"quotOk"` (`quotOkAllB`) and `"csimpOkClosed"` (`csimpOkClosedB`). -/
+def checkPartsWPLCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsWPL p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "noCsimp" then ("csimpOk", csimpOkAllB p env κ lpsOf Sl)
+    else if nb.1 = "declOk" then ("declOkQuot", Sl.all (declOkWithQuotB p env κ admittedClasses))
+    else nb) ++
+  [("quotOk", quotOkAllB p env κ lpsOf Sl),
+   ("csimpOkClosed", csimpOkClosedB p ann Sl)]
+
+/-- **The typed-let check widened for `.csimp` and `Quot`**: `checkPartsWPLCsimpQuot` and
+`punitSortB` on `Sl`. -/
+def groundCheckWPLCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsWPLCsimpQuot p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
 
 end IxCC.Grounding

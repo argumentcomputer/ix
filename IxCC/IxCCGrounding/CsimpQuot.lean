@@ -1,4 +1,5 @@
 import IxCCGrounding.Fundamental
+import IxCCGrounding.PcLet
 import IxCCGrounding.PcProp
 import IxCCGrounding.WordCheck
 
@@ -32,9 +33,9 @@ Quot.sound]`, zero imports of `IxCCCorrect`):
    - `PinsVerifiedBase` & `PinsVerifiedWPP`: direct `env.find?` verification of all pinned
      constants (`Nat`, `Nat.zero`, `Nat.succ`, `Bool.true`, `Bool.false`, `Eq`, `.prim` ops, and
      word towers/bridges/statements) against `env` itself.
-   - `pins_verified_by_groundCheck`, `pins_verified_by_groundCheckWPP`,
+   - `pins_verified_by_groundCheck`, `pins_verified_by_groundCheckWPL`,
      `pins_verified_by_wordCheck`, and `groundCheck_pins_invariant`: once `groundCheck` /
-     `groundCheckWPP` / `wordB` passes, every pinned constant's kernel declaration, type, and
+     `groundCheckWPL` / `wordB` passes, every pinned constant's kernel declaration, type, and
      bridge theorem in `env` is certified directly regardless of how `p.known.pins` was discovered
      (`pinsOfTable` vs `Pins.fixed`).
 -/
@@ -734,7 +735,7 @@ structure PinsVerifiedWPP (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf 
   words : WordFacts p env κ lpsOf (· ∈ Sl)
 
 /-- Helper: extract `PinsVerifiedBase` from any `CheckSansKS` (shared across `groundCheck`,
-`groundCheckW`, `groundCheckWP`, `groundCheckWPP`, `groundCheckBigNat`). -/
+`groundCheckW`, `groundCheckWP`, `groundCheckWPL`, `groundCheckBigNatL`). -/
 theorem pinsVerifiedBase_of_sansKS {p : Program} {env : KEnv} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
     (h : CheckSansKS p env κ lpsOf ann Sl) :
@@ -784,17 +785,15 @@ theorem pins_verified_by_wordCheck {p : Program} {env : KEnv} {κ : CId → KKey
     WordFacts p env κ lpsOf (· ∈ Sl) :=
   wordFacts_of_check h
 
-/-- **Pin verification from `groundCheckWPP` (`S1-12`)**: once `groundCheckWPP` passes, BOTH
+/-- **Pin verification from `groundCheckWPL` (`S1-12`)**: once `groundCheckWPL` passes, BOTH
 all base pins (`Nat`, `Bool`, `Eq`, `.prim`) AND all word pins/towers/bridges/theorems
 (`WordFacts`) are verified directly against `env.find?`, completely independent of the provenance
 of `p.known.pins` (`pinsOfTable` vs `Pins.fixed`). -/
-theorem pins_verified_by_groundCheckWPP {p : Program} {env : KEnv} {κ : CId → KKey}
+theorem pins_verified_by_groundCheckWPL {p : Program} {env : KEnv} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    (h : groundCheckWPP p env κ lpsOf ann Sl = true) :
-    PinsVerifiedWPP p env κ lpsOf Sl := by
-  have hwp := groundCheckWP_of_WPP h
-  exact ⟨pinsVerifiedBase_of_sansKS (sansKS_of_sansK (sansK_of_checkWP hwp)),
-    wordFacts_of_check (word_of_checkWP hwp)⟩
+    (h : groundCheckWPL p env κ lpsOf ann Sl = true) :
+    PinsVerifiedWPP p env κ lpsOf Sl :=
+  ⟨pinsVerifiedBase_of_sansKS (sansKS_of_checkWPL h), wordFacts_of_check (word_of_checkWPL h)⟩
 
 /-- **Exact invariance of `groundCheck` under replacing `p.known.pins` (`S1-12`)**: replacing the
 raw pin table `p.known.pins` (e.g. swapping `KernelFront.pinsOfTable` for `Pins.fixed` or any
@@ -842,8 +841,8 @@ theorem groundCheck_pins_invariant (p : Program) (pins' : IxCC.Src.Pins)
 /-- info: 'IxCC.Grounding.pins_verified_by_wordCheck' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_wordCheck
 
-/-- info: 'IxCC.Grounding.pins_verified_by_groundCheckWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_groundCheckWPP
+/-- info: 'IxCC.Grounding.pins_verified_by_groundCheckWPL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.pins_verified_by_groundCheckWPL
 
 /-- info: 'IxCC.Grounding.groundCheck_pins_invariant' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.groundCheck_pins_invariant

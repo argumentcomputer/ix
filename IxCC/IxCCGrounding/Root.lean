@@ -167,12 +167,12 @@ theorem allP_of_facts (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : C
     obtain ⟨sh, hst, hpr⟩ := hC c r hc hr hk
     exact caseFires_of_shape hL hG.faith hG.natBasis hc hr hst hpr) hStr)
 
-/-- `rootSound_core` over any recursor and word clauses and any `case` kinds (steps W, Pc: the
-Pc family calls it). -/
-theorem rootSound_coreWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+/-- `rootSound_core` over any recursor and word clauses and any `case` kinds, from the faithfulness
+facts and the `Nat` basis alone, the two parts of `GroundFactsWithK` the proof reads. -/
+theorem rootSound_faithWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hfaith : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl)) (hN : NatBasis env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
     (hOkR : Ok' root [])
@@ -182,14 +182,13 @@ theorem rootSound_coreWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ eo X := by
-  have hN := hG.natBasis
   have hF0 := natFacts M hN φ
   have hAll := hAllK k
   obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
   -- δ on the root
   rw [IxCC.Src.run_eq] at hrun
   obtain ⟨f, hf, happ⟩ := Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hR.mem
   rw [hfr] at hf2
   cases hf2
   have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
@@ -220,7 +219,7 @@ theorem rootSound_coreWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
             rw [(hF0.natD ρ' Z).mp hZ]; exact lit_mem M hF0 n⟩
         | @enum D c i safe cs ty hd hc =>
           have hE := hR.enums D (Or.inl (hsub D (List.mem_cons_self ..)))
-          obtain ⟨hrel, hden, hmem⟩ := enum_argWK (M := M) (Ok' := Ok') hG.faith hE hd hc φ
+          obtain ⟨hrel, hden, hmem⟩ := enum_argWK (M := M) (Ok' := Ok') hfaith hE hd hc φ
           rw [(hden ρ Y).mp hY]
           exact ⟨hrel, fun ρ' Z hZ => hmem ρ' Z hZ⟩
       refine ⟨.cons (.val hYrel.1) ih1, fun E => ?_⟩
@@ -255,7 +254,7 @@ theorem rootSound_coreWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   | @enum D c i safe cs ty hd hc =>
     obtain ⟨c'', ls, ps, rfl, htag⟩ := readback_ctor hrb
     have hE := hR.enums D (Or.inr rfl)
-    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hG.faith hE hd hc φ
+    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hfaith hE hd hc φ
     obtain ⟨_, _, _, hd', _, hcs, _⟩ := hE
     rw [hd] at hd'
     injection hd' with hd''
@@ -276,6 +275,23 @@ theorem rootSound_coreWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     rw [List.nil_append, List.foldl_nil, hkey,
       hL.cval_params _ _ hfc ψ φ (by simp [ConstantInfo.toConstantVal, hlc])]
     exact (hden ρ _).mpr rfl
+
+/-- `rootSound_core` over any recursor and word clauses and any `case` kinds (steps W, Pc: the
+Pc family calls it). -/
+theorem rootSound_coreWK (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTy} {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
+    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
+    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
+    (hOkR : Ok' root [])
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
+    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
+    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X :=
+  rootSound_faithWK hL hG.faith hG.natBasis hR hAllK hOkR hA hrun hrb hRT hO φ ρ X hX
 
 /-- `rootSound_core` over any word clause (step W: the word family calls it). -/
 theorem rootSound_coreW (hL : LawsCore M) {p : Program} {κ : CId → KKey}

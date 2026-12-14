@@ -15,20 +15,17 @@ BigNatRoot, CsimpQuot}`):
 1. **Exact production ↔ grounding equivalence bridges** (`FoTyExtP ↔ FoTyExt`,
    `ExtSchemaP ↔ ExtSchema`, `rootCheckExtPB = rootCheckExt`, `foValExtPB = foValExtB`,
    `foArgsExtPB = foArgsExtB`, `strBasisPB = strBasisB`, `corrStrSPB = corrStrSB`,
-   `groundCheckBigNatCoreB ↔ IxCC.Grounding.groundCheckBigNat`).
+   `listCtorsPB = listCtorsB`, `bigNatOkPB = bigNatOkB`).
 2. **`groundCheckExt_sound` (+ `groundCheckExtRecheck_sound`, `groundCheckExtFir_sound`)**:
    unifies `Pipeline.groundCheckExt` with `RootCheckExt.rootSoundExt_of_check` across all 7
    `FoTyExt` shapes (`Nat`, `Enum`, `Word`, `Option`, `Prod`, `List`, `ByteArray`).
-3. **`groundCheckBigNat_sound` (+ `groundCheckBigNat_binop_sound`, `groundCheckBigNat_cmp_sound`)**:
-   unifies `Pipeline.groundCheckBigNat` with `BigNatRoot.bigNat_binop_src_sound` and
-   `BigNatRoot.bigNat_cmp_src_sound`.
-4. **`groundCheckCsimp_sound`**:
+3. **`groundCheckCsimp_sound`**:
    unifies `Pipeline.groundCheckCsimpQuot` with `CsimpQuot.{csimp_cval_eq, csimp_chain_resolves,
    csimp_evalConst_relV, quotMk_fire_relV, quotLift_fire_relV}` transferred across `selEnv` into
    every `Ix.Kernel.Model V k.acc.env`.
-5. **`pins_independent_of_source`**:
+4. **`pins_independent_of_source`**:
    unifies `Pipeline.groundCheck` / `groundCheck_sound` with
-   `CsimpQuot.{pins_verified_by_groundCheckWPP, groundCheck_pins_invariant}`, proving that once
+   `CsimpQuot.{pins_verified_by_groundCheckWPL, groundCheck_pins_invariant}`, proving that once
    grounding passes, every pinned constant's kernel declaration, type, tower, and bridge theorem
    are directly verified in `env` regardless of how `Src.Pins` were populated (`pinsOfTable` vs
    `Pins.fixed`).
@@ -312,71 +309,10 @@ theorem corrStrSPB_eq (κ : CId → KKey) (lps : List Nat) :
           | none => rfl
           | some p => exact ihv _ _
 
-private theorem eqnCorrStrPB_eq (p : Program) (env : KEnv) (κ : CId → KKey)
-    (lpsOf : CId → List Nat) :
-    eqnCorrStrPB p env κ lpsOf = eqnCorrStrB p env κ lpsOf := by
-  funext c
-  unfold eqnCorrStrPB eqnCorrStrB
-  cases p.table.resolveOf c with
-  | none => rfl
-  | some r =>
-    cases r with
-    | eqn thm body =>
-      dsimp only
-      cases eqnData? env (κ c) (κ thm) with
-      | none => rfl
-      | some d => exact corrStrSPB_eq κ (lpsOf c) [] body d.body
-    | _ => rfl
-
-private theorem valueCorrStrPB_eq (p : Program) (env : KEnv) (κ : CId → KKey)
-    (lpsOf : CId → List Nat) :
-    valueCorrStrPB p env κ lpsOf = valueCorrStrB p env κ lpsOf := by
-  funext c
-  unfold valueCorrStrPB valueCorrStrB
-  cases p.table.resolveOf c with
-  | some _ => rfl
-  | none =>
-    cases p.decl? c with
-    | some d =>
-      cases d with
-      | defn k s _ _ v =>
-        cases k <;> cases s <;> try rfl
-        cases env.find? (κ c) with
-        | some ci =>
-          cases ci with
-          | defnInfo _ val _ => exact corrStrSPB_eq κ (lpsOf c) [] v val
-          | _ => rfl
-        | none => rfl
-      | _ => rfl
-    | none => rfl
-
 theorem listCtorsPB_eq (env : KEnv) : listCtorsPB env = listCtorsB env := rfl
 
 theorem bigNatOkPB_eq (p : Program) (ann : Src.Relevance.Ann) (Inst : List (CId × Levels)) :
     bigNatOkPB p ann Inst = bigNatOkB p ann Inst := rfl
-
-theorem groundCheckBigNatCoreB_eq (p : Program) (env : KEnv) (κ : CId → KKey)
-    (lpsOf : CId → List Nat) (ann : Src.Relevance.Ann) (Sl : List CId)
-    (arrAux : ArrayAuxKeys) (limbAux : LimbAuxKeys) :
-    groundCheckBigNatCoreB p env κ lpsOf ann Sl
-        (fun p env κ lpsOf Sl => arrayB p env κ lpsOf Sl arrAux && limbB p env κ lpsOf Sl limbAux) =
-      IxCC.Grounding.groundCheckBigNat p env κ lpsOf ann Sl arrAux limbAux := by
-  have hCS : caseShapeOkPPB p env κ ann = caseShapeOkPB p env κ ann := rfl
-  have hCP : caseProgOkPPB p env κ ann Sl = caseProgOkPB p env κ ann Sl := rfl
-  unfold groundCheckBigNatCoreB IxCC.Grounding.groundCheckBigNat
-  unfold checkPartsBigNatCoreB checkPartsBigNat
-  rw [eqnCorrStrPB_eq, valueCorrStrPB_eq, hCS, hCP, listCtorsPB_eq]
-  simp only [List.all_append, List.all_cons, List.all_nil, Bool.and_true, Bool.and_assoc]
-  cases ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
-      if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
-      else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPB p env κ ann))
-      else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPB p env κ ann Sl))
-      else if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrB p env κ lpsOf))
-      else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrB p env κ lpsOf))
-      else if nb.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
-      else nb).all (·.2) <;>
-    cases listCtorsB env <;> cases arrayB p env κ lpsOf Sl arrAux <;>
-    cases limbB p env κ lpsOf Sl limbAux <;> cases Sl.all (punitSortB p env κ) <;> rfl
 
 /-! ## Section 2: Extended First-Order Root Soundness (`groundCheckExt_sound`, `S1-07`) -/
 
@@ -388,11 +324,11 @@ def GroundOkExt (acc : Src.KernelFront.Accepted) (src : Program) (sch : ExtSchem
       (Inst : List (CId × Levels)) (root : CId),
     src.roots.head? = some (target, root) ∧
     keyOf acc target = some (κ root) ∧
-    groundCheckWPP src (selEnv src acc.env κ Sl) κ lpsOf ann Sl = true ∧
+    groundCheckWPL src (selEnv src acc.env κ Sl) κ lpsOf ann Sl = true ∧
     noCanonAB src (selEnv src acc.env κ Sl) κ Sl = true ∧
     litDefsB (selEnv src acc.env κ Sl) = true ∧
     instCheckB src (selEnv src acc.env κ Sl) κ lpsOf [root] Inst = true ∧
-    headRegimeSB src (selEnv src acc.env κ Sl) κ lpsOf ann Sl = true ∧
+    headRegimeSBL src (selEnv src acc.env κ Sl) κ lpsOf ann Sl = true ∧
     rootCheckExt src (selEnv src acc.env κ Sl) sch.toGrounding κ Sl ann root
       (args.map FoTyExtP.toGrounding) res.toGrounding = true
 
@@ -514,252 +450,33 @@ theorem groundCheckExtFir_sound {inp : Recheck.Input} {c : Recheck.Cert} {a : Re
           exact ⟨hsig, hok, fid, fn, hexp, hfun, beq_iff_eq.mp har⟩
         · cases h
 
-/-! ## Section 3: BigNat Soundness (`groundCheckBigNat_sound`, `S1-07`) -/
+/-! ## Section 3: `.csimp` + `Quot` Pipeline Soundness (`groundCheckCsimp_sound`) -/
 
-/-- **Unified BigNat check extraction**: accepting `Pipeline.groundCheckBigNat` with
-`arrayB`/`limbB` establishes every checked premise of `BigNatRoot.bigNat_{binop,cmp}_src_sound`
-directly on `k.acc.env`. -/
-theorem groundCheckBigNat_ok {k : Src.KernelFront.Kernel} {src : Program}
-    {ann : Src.Relevance.Ann} {target : Ixon.Address} {extraSeeds : List CId}
-    {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys} {root : CId}
-    (h : IxCC.Correct.groundCheckBigNat k src ann target extraSeeds
-      (fun p env κ lpsOf Sl => arrayB p env κ lpsOf Sl arrAux && limbB p env κ lpsOf Sl limbAux)
-      = .ok root) :
-    src.roots.head? = some (target, root) ∧
-    keyOf k.acc target = some (keyMap k.rd root) ∧
-    IxCC.Grounding.groundCheckBigNat src k.acc.env (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd))
-      ann (closureOfExt src root extraSeeds) arrAux limbAux = true ∧
-    noCanonAB src k.acc.env (keyMap k.rd) (closureOfExt src root extraSeeds) = true ∧
-    litDefsB k.acc.env = true ∧
-    instCheckB src k.acc.env (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd)) [root]
-      ((instWalk src [root] instFuel).getD []) = true ∧
-    headRegimeSB src k.acc.env (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd)) ann
-      (closureOfExt src root extraSeeds) = true ∧
-    bigNatOkB src ann ((instWalk src [root] instFuel).getD []) = true ∧
-    root ∈ closureOfExt src root extraSeeds ∧
-    Ok src ann root [] := by
-  unfold IxCC.Correct.groundCheckBigNat at h
-  cases hr : src.roots.head? with
-  | none => rw [hr] at h; cases h
-  | some ar =>
-    obtain ⟨addr, root'⟩ := ar
-    rw [hr] at h
-    dsimp only at h
-    split at h
-    · split at h
-      · cases h
-      · split at h
-        · rename_i _ _ hok
-          simp only [Except.ok.injEq] at h
-          subst h
-          unfold groundOkBigNatProdB at hok
-          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
-          obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hchk, hnc⟩, hld⟩, hinst⟩, hhr⟩, hbok⟩, hmem⟩, ⟨hlvl, hcls⟩⟩, haddr⟩, hkey⟩ :=
-            hok
-          subst haddr
-          rw [groundCheckBigNatCoreB_eq] at hchk
-          rw [bigNatOkPB_eq] at hbok
-          have hOkR : Ok src ann root' [] := by
-            refine ⟨hlvl.symm, ?_⟩
-            cases hc : constClass ann root' with
-            | none => rw [hc] at hcls; cases hcls
-            | some r => simp only [hc, beq_iff_eq] at hcls; exact ⟨r, rfl, hcls⟩
-          exact ⟨rfl, by rw [keyOf_eq]; exact hkey, hchk, hnc, hld, hinst, hhr, hbok, hmem, hOkR⟩
-        · cases h
-    · cases h
-
-/-- An accepting `groundCheckBigNat` passed `rootStrArgsB` on the root. -/
-theorem groundCheckBigNat_strArgs {k : Src.KernelFront.Kernel} {src : Program}
-    {ann : Src.Relevance.Ann} {target : Ixon.Address} {extraSeeds : List CId}
-    {arrLimb : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool} {root : CId}
-    (h : IxCC.Correct.groundCheckBigNat k src ann target extraSeeds arrLimb = .ok root) :
-    rootStrArgsB src k.acc.env (keyMap k.rd) root = true := by
-  unfold IxCC.Correct.groundCheckBigNat at h
-  cases hr : src.roots.head? with
-  | none => rw [hr] at h; cases h
-  | some ar =>
-    obtain ⟨addr, root'⟩ := ar
-    rw [hr] at h
-    dsimp only at h
-    split at h
-    · split at h
-      · cases h
-      · rename_i hs
-        split at h
-        · simp only [Except.ok.injEq] at h
-          subst h
-          simpa using hs
-        · cases h
-    · cases h
-
-/-- **Unified BigNat binary arithmetic soundness (`groundCheckBigNat_binop_sound`, `S1-07`)**:
-composes `Pipeline.groundCheckBigNat` with `BigNatRoot.bigNat_binop_src_sound` over every
-`Ix.Kernel.Model V k.acc.env`. -/
-theorem groundCheckBigNat_binop_sound {V : Type w} [Ix.Kernel.SetTheory V]
-    {k : Src.KernelFront.Kernel} (M : Model V k.acc.env)
-    {src : Program} {ann : Src.Relevance.Ann}
-    {target : Ixon.Address} {extraSeeds : List CId}
-    {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys}
-    {tk : TowKeys} {bn : BigNatSpecKeys} {kB kR kS kNe kThm : KKey}
-    {op : PrimOp} {root cU64 : CId} {ta : TowAux}
-    {ciAdd ciMul ciPow ciToNat ciOp ciNatOp : ConstantInfo .anon} {mb1 mb2 : BinderMeta}
-    (h : IxCC.Correct.groundCheckBigNat k src ann target extraSeeds
-      (fun p env κ lpsOf Sl => arrayB p env κ lpsOf Sl arrAux && limbB p env κ lpsOf Sl limbAux)
-      = .ok root)
-    (hB : BoolBasis k.acc.env) (hE : EqBasis k.acc.env) (hLB : ListBasis k.acc.env)
-    (hBeq : NatBeqStored k.acc.env) (hNe : BoolTrueNeFalseStored k.acc.env kNe)
-    (hBr : BridgeStored k.acc.env tk 64 size64 kB kR kS)
-    (hT : TowerStored k.acc.env tk ta) (hU : UInt64Basis k.acc.env tk)
-    (hAB : ArrayBasis k.acc.env arrAux.ak) (hLC : ListCanonStored k.acc.env arrAux.lc)
-    (hWPins : TowPins src (keyMap k.rd) .w64 tk)
-    (hWInS : ∀ c, (src.wordCtor? .w64 = some c ∨ src.known.bitVecOfFin = some c ∨
-      src.known.finMk = some c) →
-      c ∈ closureOfExt src root extraSeeds ∧ lpsMap k.acc.env (keyMap k.rd) c = [])
-    (hAPins : ArrayPinsOk src k.acc.env (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd))
-      (· ∈ closureOfExt src root extraSeeds) arrAux.ak)
-    (hkU64 : keyMap k.rd cU64 = tk.ty) (har : op.arity = 2)
-    (hfAdd : k.acc.env.find? natAddName = some ciAdd) (hlAdd : ciAdd.toConstantVal.levelParams = [])
-    (hfMul : k.acc.env.find? natMulName = some ciMul) (hlMul : ciMul.toConstantVal.levelParams = [])
-    (hfPow : k.acc.env.find? natPowName = some ciPow) (hlPow : ciPow.toConstantVal.levelParams = [])
-    (hfTN : k.acc.env.find? bn.toNat = some ciToNat) (hlTN : ciToNat.toConstantVal.levelParams = [])
-    (hfOp : k.acc.env.find? (keyMap k.rd root) = some ciOp)
-    (hlOp : ciOp.toConstantVal.levelParams = [])
-    (htOp : ciOp.toConstantVal.type =
-      .forallE (.app (.const arrAux.ak.array [.zero]) (.const tk.ty []))
-        (.forallE (.app (.const arrAux.ak.array [.zero]) (.const tk.ty []))
-          (.app (.const arrAux.ak.array [.zero]) (.const tk.ty [])) mb2) mb1)
-    (hmb1 : mb1.pw = .never) (hmb2 : mb2.pw = .never)
-    (hfNO : k.acc.env.find? (primKey op) = some ciNatOp)
-    (hlNO : ciNatOp.toConstantVal.levelParams = [])
-    (hThm : BigNatBinThmStored k.acc.env tk arrAux.ak bn (keyMap k.rd root) (primKey op) kThm)
-    (hTN : ToNatModel M tk arrAux.ak bn (fun _ => 0))
-    {fuel : Nat} {xs ys zs : Array UInt64} {va vb vr : Value} {r : Nat}
-    (hmkA : mkLimbArrayVal? src cU64 xs = some va)
-    (hmkB : mkLimbArrayVal? src cU64 ys = some vb)
-    (hrun : IxCC.Src.run src fuel root [va, vb] = .ok vr)
-    (hrd : readLimbArrayVal? src vr = some zs)
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .nat r) :
-    IxCC.BigNat.toNat zs = r := by
-  obtain ⟨_, _, hchk, hnc, hld, hinst, hhr, hbok, hSroot, hOkRoot⟩ := groundCheckBigNat_ok h
-  exact bigNat_binop_src_sound (M := M) hchk hnc hld hinst hhr hbok hSroot hOkRoot
-    hB hE hLB hBeq hNe hBr hT hU hAB hLC hWPins hWInS hAPins hkU64 har
-    hfAdd hlAdd hfMul hlMul hfPow hlPow hfTN hlTN hfOp hlOp htOp hmb1 hmb2
-    hfNO hlNO hThm hTN hmkA hmkB hrun hrd hev
-
-/-- **Unified BigNat comparison soundness (`groundCheckBigNat_cmp_sound`, `S1-07`)**:
-composes `Pipeline.groundCheckBigNat` with `BigNatRoot.bigNat_cmp_src_sound` over every
-`Ix.Kernel.Model V k.acc.env`. -/
-theorem groundCheckBigNat_cmp_sound {V : Type w} [Ix.Kernel.SetTheory V]
-    {k : Src.KernelFront.Kernel} (M : Model V k.acc.env)
-    {src : Program} {ann : Src.Relevance.Ann}
-    {target : Ixon.Address} {extraSeeds : List CId}
-    {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys}
-    {tk : TowKeys} {bn : BigNatSpecKeys} {kB kR kS kNe kThm : KKey}
-    {op : PrimOp} {root cU64 : CId} {ta : TowAux}
-    {ciAdd ciMul ciPow ciToNat ciCmp ciNatCmp : ConstantInfo .anon} {mb1 mb2 : BinderMeta}
-    (h : IxCC.Correct.groundCheckBigNat k src ann target extraSeeds
-      (fun p env κ lpsOf Sl => arrayB p env κ lpsOf Sl arrAux && limbB p env κ lpsOf Sl limbAux)
-      = .ok root)
-    (hB : BoolBasis k.acc.env) (hE : EqBasis k.acc.env) (hLB : ListBasis k.acc.env)
-    (hNe : BoolTrueNeFalseStored k.acc.env kNe)
-    (hBr : BridgeStored k.acc.env tk 64 size64 kB kR kS)
-    (hT : TowerStored k.acc.env tk ta) (hU : UInt64Basis k.acc.env tk)
-    (hAB : ArrayBasis k.acc.env arrAux.ak)
-    (hWPins : TowPins src (keyMap k.rd) .w64 tk)
-    (hWInS : ∀ c, (src.wordCtor? .w64 = some c ∨ src.known.bitVecOfFin = some c ∨
-      src.known.finMk = some c) →
-      c ∈ closureOfExt src root extraSeeds ∧ lpsMap k.acc.env (keyMap k.rd) c = [])
-    (hAPins : ArrayPinsOk src k.acc.env (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd))
-      (· ∈ closureOfExt src root extraSeeds) arrAux.ak)
-    (hTruePin : ∀ c, src.known.boolTrue = some c → keyMap k.rd c = boolTrueName)
-    (hFalsePin : ∀ c, src.known.boolFalse = some c → keyMap k.rd c = boolFalseName)
-    (hkU64 : keyMap k.rd cU64 = tk.ty) (har : op.arity = 2)
-    (hfAdd : k.acc.env.find? natAddName = some ciAdd) (hlAdd : ciAdd.toConstantVal.levelParams = [])
-    (hfMul : k.acc.env.find? natMulName = some ciMul) (hlMul : ciMul.toConstantVal.levelParams = [])
-    (hfPow : k.acc.env.find? natPowName = some ciPow) (hlPow : ciPow.toConstantVal.levelParams = [])
-    (hfTN : k.acc.env.find? bn.toNat = some ciToNat) (hlTN : ciToNat.toConstantVal.levelParams = [])
-    (hfCmp : k.acc.env.find? (keyMap k.rd root) = some ciCmp)
-    (hlCmp : ciCmp.toConstantVal.levelParams = [])
-    (htCmp : ciCmp.toConstantVal.type =
-      .forallE (.app (.const arrAux.ak.array [.zero]) (.const tk.ty []))
-        (.forallE (.app (.const arrAux.ak.array [.zero]) (.const tk.ty []))
-          (.const boolKey []) mb2) mb1)
-    (hmb1 : mb1.pw = .never) (hmb2 : mb2.pw = .never)
-    (hfNC : k.acc.env.find? (primKey op) = some ciNatCmp)
-    (hlNC : ciNatCmp.toConstantVal.levelParams = [])
-    (hThm : BigNatCmpThmStored k.acc.env tk arrAux.ak bn (keyMap k.rd root) (primKey op) kThm)
-    (hTN : ToNatModel M tk arrAux.ak bn (fun _ => 0))
-    {fuel : Nat} {xs ys : Array UInt64} {va vb vr : Value} {b res : Bool}
-    (hmkA : mkLimbArrayVal? src cU64 xs = some va)
-    (hmkB : mkLimbArrayVal? src cU64 ys = some vb)
-    (hrun : IxCC.Src.run src fuel root [va, vb] = .ok vr)
-    (hb : src.asBool? vr = some b)
-    (hev : op.eval2 (IxCC.BigNat.toNat xs) (IxCC.BigNat.toNat ys) = .bool res) :
-    b = res := by
-  obtain ⟨_, _, hchk, hnc, hld, hinst, hhr, hbok, hSroot, hOkRoot⟩ := groundCheckBigNat_ok h
-  exact bigNat_cmp_src_sound (M := M) hchk hnc hld hinst hhr hbok hSroot hOkRoot
-    hB hE hLB hNe hBr hT hU hAB hWPins hWInS hAPins hTruePin hFalsePin hkU64 har
-    hfAdd hlAdd hfMul hlMul hfPow hlPow hfTN hlTN hfCmp hlCmp htCmp hmb1 hmb2
-    hfNC hlNC hThm hTN hmkA hmkB hrun hb hev
-
-/-- **Unified BigNat root soundness headline (`groundCheckBigNat_sound`, `S1-07`)**: combines
-`groundCheckBigNat_ok`, `BigNatRoot.allPK_of_checkBigNat`, and `BigNatRoot.rootSound_678AGBigNat_of_check`
-on `k.acc.env`. -/
-theorem groundCheckBigNat_sound {V : Type w} [Ix.Kernel.SetTheory V]
-    {k : Src.KernelFront.Kernel} {src : Program} {ann : Src.Relevance.Ann}
-    {target : Ixon.Address} {extraSeeds : List CId}
-    {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys} {root : CId}
-    (h : IxCC.Correct.groundCheckBigNat k src ann target extraSeeds
-      (fun p env κ lpsOf Sl => arrayB p env κ lpsOf Sl arrAux && limbB p env κ lpsOf Sl limbAux)
-      = .ok root) :
-    src.roots.head? = some (target, root) ∧
-    keyOf k.acc target = some (keyMap k.rd root) ∧
-    (∀ (M : Model V k.acc.env) (fuel : Nat),
-      AllP M src (keyMap k.rd) (lpsMap k.acc.env (keyMap k.rd))
-        (· ∈ closureOfExt src root extraSeeds)
-        (OkIn src ann ((instWalk src [root] instFuel).getD [])) fuel) ∧
-    (∀ (M : Model V k.acc.env) {args : List FoTy} {res : FoTy},
-      RootFacts src k.acc.env (keyMap k.rd) ann (· ∈ closureOfExt src root extraSeeds) root args res →
-      ∀ {fuel : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs}
-        {eo : KExpr},
-        FoArgs src (keyMap k.rd) args xs es →
-        IxCC.Src.run src fuel root xs = .ok v →
-        IxCC.Src.readbackAll src v = some o →
-        ResultTag src k.acc.env (keyMap k.rd) (· ∈ closureOfExt src root extraSeeds) res o →
-        FoObs src (keyMap k.rd) res o eo →
-        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V),
-          Denotes M.cval k.acc.env φ ρ (Expr.mkAppN (.const (keyMap k.rd root) []) es) X →
-          Denotes M.cval k.acc.env φ ρ eo X) := by
-  obtain ⟨hroot, hkey, hchk, hnc, hld, hinst, hhr, hbok, _, _⟩ := groundCheckBigNat_ok h
-  refine ⟨hroot, hkey, fun M fuel => allPK_of_checkBigNat (M := M) hchk hnc hld hinst hhr hbok fuel, ?_⟩
-  intro M _ _ hR _ _ _ _ _ _ hA hrun hrb hRT hO φ ρ X hX
-  exact rootSound_678AGBigNat_of_check (M := M) hchk hnc hld hinst hhr hbok hR
-    hA hrun hrb hRT hO φ ρ X hX
-
-/-! ## Section 4: `.csimp` + `Quot` Pipeline Soundness (`groundCheckCsimp_sound`, `S1-06`, `S1-07`) -/
-
-/-- Extract `csimpOkAllB`, `csimpOkClosedB`, and `quotOkAllB` from `groundCheckWPPCsimpQuot`. -/
+/-- Extract `csimpOkAllB`, `csimpOkClosedB`, and `quotOkAllB` from `groundCheckWPLCsimpQuot`. -/
 theorem csimpQuot_parts_of_check {p : Program} {env : KEnv} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : Src.Relevance.Ann} {Sl : List CId}
-    (h : groundCheckWPPCsimpQuot p env κ lpsOf ann Sl = true) :
+    (h : groundCheckWPLCsimpQuot p env κ lpsOf ann Sl = true) :
     csimpOkAllB p env κ lpsOf Sl = true ∧
     csimpOkClosedB p ann Sl = true ∧
     quotOkAllB p env κ lpsOf Sl = true := by
-  unfold groundCheckWPPCsimpQuot at h
+  unfold groundCheckWPLCsimpQuot at h
   simp only [Bool.and_eq_true] at h
   have hall := List.all_eq_true.mp h.1
   have hCsimpMem : ("csimpOk", csimpOkAllB p env κ lpsOf Sl) ∈
-      checkPartsWPCsimpQuot p env κ lpsOf ann Sl := by
+      checkPartsWPLCsimpQuot p env κ lpsOf ann Sl := by
     have hm0 : ("noCsimp", Sl.all (noCsimpB p)) ∈ checkParts p env κ lpsOf ann Sl :=
-      List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
+      List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
     have hmWP : ("noCsimp", Sl.all (noCsimpB p)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
       mem_checkPartsWP hm0 (by decide)
-    exact List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
+    have hmWPL : ("noCsimp", Sl.all (noCsimpB p)) ∈ checkPartsWPL p env κ lpsOf ann Sl :=
+      List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
+    exact List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWPL, by simp⟩)
   have hQuotMem : ("quotOk", quotOkAllB p env κ lpsOf Sl) ∈
-      checkPartsWPCsimpQuot p env κ lpsOf ann Sl :=
+      checkPartsWPLCsimpQuot p env κ lpsOf ann Sl :=
     List.mem_append_right _ (List.mem_cons_self ..)
   have hClosedMem : ("csimpOkClosed", csimpOkClosedB p ann Sl) ∈
-      checkPartsWPCsimpQuot p env κ lpsOf ann Sl :=
+      checkPartsWPLCsimpQuot p env κ lpsOf ann Sl :=
     List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
   exact ⟨hall _ hCsimpMem, hall _ hClosedMem, hall _ hQuotMem⟩
 
@@ -823,7 +540,7 @@ theorem groundCheckCsimp_sound {V : Type w} [Ix.Kernel.SetTheory V]
       · cases h
     · cases h
 
-/-! ## Section 5: Pin-Independence Headline Theorem (`pins_independent_of_source`, `S1-12`) -/
+/-! ## Section 4: Pin-Independence Headline Theorem (`pins_independent_of_source`, `S1-12`) -/
 
 /-- **Pin-independence of production grounding (`pins_independent_of_source`, `S1-12`)**:
 1. Whenever `Pipeline.groundCheck` accepts `target`, EVERY pinned constant used by the program
@@ -846,7 +563,7 @@ theorem pins_independent_of_source
           env κ lpsOf ann Sl =
         IxCC.Grounding.groundCheck src env κ lpsOf ann Sl) := by
   obtain ⟨κ, lpsOf, _, Sl, _, _, _, _, _, _, _, hG, _⟩ := groundCheck_sound h
-  exact ⟨⟨κ, lpsOf, Sl, pins_verified_by_groundCheckWPP hG.check⟩,
+  exact ⟨⟨κ, lpsOf, Sl, pins_verified_by_groundCheckWPL hG.check⟩,
     fun pins' env κ lpsOf Sl => groundCheck_pins_invariant src pins' env κ lpsOf ann Sl⟩
 
 /-! ## Axiom Pins (`IxCCCorrect.GroundExt`) -/
@@ -862,15 +579,6 @@ theorem pins_independent_of_source
 
 /-- info: 'IxCC.Correct.groundCheckExtFir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundCheckExtFir_sound
-
-/-- info: 'IxCC.Correct.groundCheckBigNat_binop_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.groundCheckBigNat_binop_sound
-
-/-- info: 'IxCC.Correct.groundCheckBigNat_cmp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.groundCheckBigNat_cmp_sound
-
-/-- info: 'IxCC.Correct.groundCheckBigNat_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.groundCheckBigNat_sound
 
 /-- info: 'IxCC.Correct.groundCheckCsimp_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.groundCheckCsimp_sound

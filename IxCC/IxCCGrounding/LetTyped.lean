@@ -1328,18 +1328,15 @@ end RunsL
 
 /-! ## Route M widened BigNat/Array grounding check (`groundCheckBigNatL`, `allPK_of_checkArrL`) -/
 
-/-- **Route M widened BigNat/Array grounding conjuncts**: `checkPartsBigNat` with
-`"eqnCorrStr"` → `"eqnCorrLet"`, `"valueCorrStr"` → `"valueCorrLet"`, `"letWit"` → `"letWitL"`,
-plus `"letTyped"` (`letTypedCheckB`). -/
+/-- **Route M widened BigNat/Array grounding conjuncts**: `checkPartsBigNatCoreL` plus `"array"`
+(`arrayB`), `"limb"` (`limbB`) and `"letTyped"` (`letTypedCheckB`). -/
 def checkPartsBigNatL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys)
     (limbAux : LimbAuxKeys) : List (String × Bool) :=
-  ((checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux).map fun nb =>
-    if nb.1 = "eqnCorrStr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
-    else if nb.1 = "valueCorrStr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
-    else if nb.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
-    else nb) ++
-  [ ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) ]
+  checkPartsBigNatCoreL p env κ lpsOf ann Sl ++
+  [ ("array", arrayB p env κ lpsOf Sl arrAux),
+    ("limb", limbB p env κ lpsOf Sl limbAux),
+    ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) ]
 
 /-- **Route M widened BigNat/Array grounding check**: `checkPartsBigNatL` plus `punitSortB`. -/
 def groundCheckBigNatL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -1393,12 +1390,11 @@ theorem letWitL_of_checkBigNatL
     (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → letWitLB p env κ c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
-  have hmBN : ("letWit", Sl.all (letWitB p env κ)) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    mem_checkPartsBigNat (by simp [checkParts, checkPartsWith]) (by decide)
+  have hmWP : ("letWit", Sl.all (letWitB p env κ)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
+    mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
   have hm : ("letWitL", Sl.all (letWitLB p env κ)) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
 theorem sansKS_of_checkBigNatL
@@ -1413,13 +1409,15 @@ theorem sansKS_of_checkBigNatL
     subst hb
     exact List.all_eq_true.mpr fun c hc => letWit_of_letWitL (letWitL_of_checkBigNatL h c hc)
   · have h1 := (Bool.and_eq_true _ _ ▸ h).1
-    have hmBN := mem_checkPartsBigNat (arrAux := arrAux) (limbAux := limbAux) hm hn
-    have hneE : name ≠ "eqnCorrStr" := by
+    obtain ⟨hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩ := hn
+    have hneW : name ≠ "word" := by
       intro heq; subst heq; simp [checkParts, checkPartsWith] at hm
-    have hneV : name ≠ "valueCorrStr" := by
+    have hneCS : name ≠ "caseShapeP" := by
       intro heq; subst heq; simp [checkParts, checkPartsWith] at hm
+    have hmWP := mem_checkPartsWP hm ⟨hn1, hn2, hn3⟩
     have hmL : (name, b) ∈ checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-      List.mem_append_left _ (List.mem_map.mpr ⟨(name, b), hmBN, by simp [hneE, hneV, hlw]⟩)
+      List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨(name, b), hmWP,
+        by simp [hneW, hneCS, hn4, hn5, hn6, hn7, hlw]⟩))
     exact List.all_eq_true.mp h1 _ hmL
 
 theorem letTyped_of_checkBigNatL
@@ -1435,26 +1433,21 @@ theorem eqnCorrLet_of_checkBigNatL
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("eqnCorr", Sl.all (eqnCorrB p env κ lpsOf)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
-  have hmBN : ("eqnCorrStr", Sl.all (eqnCorrStrB p env κ lpsOf)) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
   have hm : ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf)) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
 theorem valueCorrLet_of_checkBigNatL
     (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
     ∀ c, c ∈ Sl → valueCorrLetB p env κ lpsOf c = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
-  have hmWP : ("valueCorr", Sl.all (valueCorrB p env κ lpsOf)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
+  have hmWP : ("valueCorr", Sl.all (valueCorrB p env κ lpsOf)) ∈
+      checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
-  have hmBN : ("valueCorrStr", Sl.all (valueCorrStrB p env κ lpsOf)) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
   have hm : ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf)) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
 theorem wordOnly_of_checkBigNatL
@@ -1465,12 +1458,9 @@ theorem wordOnly_of_checkBigNatL
     List.mem_map.mpr ⟨("word", wordB p env κ lpsOf Sl),
       List.mem_map.mpr ⟨("noWord", Sl.all (noWordB p)), by simp [checkParts, checkPartsWith],
         by simp⟩, by simp⟩
-  have hmBN : ("wordOnly", wordBOnly p env κ lpsOf Sl) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
   have hm : ("wordOnly", wordBOnly p env κ lpsOf Sl) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp h1 _ hm
 
 theorem strLits_of_checkBigNatL
@@ -1479,48 +1469,32 @@ theorem strLits_of_checkBigNatL
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("strs", noE9StrsB p Sl) ∈ checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
-  have hmBN : ("strLits", strLitsB p env κ lpsOf Sl) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
   have hm : ("strLits", strLitsB p env κ lpsOf Sl) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp h1 _ hm
 
 theorem array_of_checkBigNatL
     (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
     arrayB p env κ lpsOf Sl arrAux = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
-  have hmBN : ("array", arrayB p env κ lpsOf Sl arrAux) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_right _ (by simp)
-  have hm : ("array", arrayB p env κ lpsOf Sl arrAux) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
-  exact List.all_eq_true.mp h1 _ hm
+  exact List.all_eq_true.mp h1 ("array", arrayB p env κ lpsOf Sl arrAux)
+    (List.mem_append_right _ (by simp))
 
 theorem limb_of_checkBigNatL
     (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
     limbB p env κ lpsOf Sl limbAux = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
-  have hmBN : ("limb", limbB p env κ lpsOf Sl limbAux) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_right _ (by simp)
-  have hm : ("limb", limbB p env κ lpsOf Sl limbAux) ∈
-      checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
-  exact List.all_eq_true.mp h1 _ hm
+  exact List.all_eq_true.mp h1 ("limb", limbB p env κ lpsOf Sl limbAux)
+    (List.mem_append_right _ (by simp))
 
 theorem listCtors_of_checkBigNatL
     (h : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true) :
     listCtorsB env = true := by
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
-  have hmBN : ("listCtors", listCtorsB env) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_right _ (by simp)
-  have hm : ("listCtors", listCtorsB env) ∈
+  have hm : ("listCtors", listCtorsPB env) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_right _ (by simp))
   exact List.all_eq_true.mp h1 _ hm
 
 theorem caseRecP_of_checkBigNatL
@@ -1529,14 +1503,12 @@ theorem caseRecP_of_checkBigNatL
   have h1 := (Bool.and_eq_true _ _ ▸ h).1
   have hmWP : ("caseRecP", Sl.all (caseRecPB p env κ ann Sl)) ∈ checkPartsWP p env κ lpsOf ann Sl :=
     List.mem_map.mpr ⟨("caseRec", Sl.all (caseRecB p env κ)),
-      List.mem_map.mpr ⟨("caseRec", Sl.all (caseRecB p env κ)), by simp [checkParts, checkPartsWith],
+      List.mem_map.mpr ⟨("caseRec", Sl.all (caseRecB p env κ)),
+        by simp [checkParts, checkPartsWith],
         by simp⟩, by simp⟩
-  have hmBN : ("caseRecP", Sl.all (caseRecPB p env κ ann Sl)) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
   have hm : ("caseRecP", Sl.all (caseRecPB p env κ ann Sl)) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
 theorem caseShapeOkP_of_checkBigNatL
@@ -1547,12 +1519,9 @@ theorem caseShapeOkP_of_checkBigNatL
     List.mem_map.mpr ⟨("caseShape", Sl.all (caseShapeB p env κ)),
       List.mem_map.mpr ⟨("caseShape", Sl.all (caseShapeB p env κ)),
         by simp [checkParts, checkPartsWith], by simp⟩, by simp⟩
-  have hmBN : ("caseShapeOkP", Sl.all (caseShapeOkPB p env κ ann)) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
-  have hm : ("caseShapeOkP", Sl.all (caseShapeOkPB p env κ ann)) ∈
+  have hm : ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann)) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
 theorem caseProgOkP_of_checkBigNatL
@@ -1562,12 +1531,9 @@ theorem caseProgOkP_of_checkBigNatL
   have hmWP : ("caseProg", Sl.all (caseProgOkB p env κ Sl)) ∈
       checkPartsWP p env κ lpsOf ann Sl :=
     mem_checkPartsWP (by simp [checkParts, checkPartsWith]) (by decide)
-  have hmBN : ("caseProgOkP", Sl.all (caseProgOkPB p env κ ann Sl)) ∈
-      checkPartsBigNat p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩)
-  have hm : ("caseProgOkP", Sl.all (caseProgOkPB p env κ ann Sl)) ∈
+  have hm : ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl)) ∈
       checkPartsBigNatL p env κ lpsOf ann Sl arrAux limbAux :=
-    List.mem_append_left _ (List.mem_map.mpr ⟨_, hmBN, by simp⟩)
+    List.mem_append_left _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, hmWP, by simp⟩))
   exact List.all_eq_true.mp (List.all_eq_true.mp h1 _ hm)
 
 theorem caseRecK_of_checkBigNatL
@@ -1940,57 +1906,12 @@ theorem groundCheckArrL_implies_bigNatL {p : Program} {κ : CId → KKey} {lpsOf
   simp only [Bool.and_eq_true, List.all_eq_true]
   refine ⟨?_, hpu⟩
   intro x hx
-  unfold checkPartsBigNatL checkPartsBigNat at hx
-  simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at hx
-  rcases hx with ⟨y, hy, rfl⟩ | rfl
-  · rcases hy with ⟨w, hw, rfl⟩ | rfl | rfl | rfl
-    · have hmemArr : (let nb1 := if w.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
-          else if w.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
-          else if w.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
-          else if w.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
-          else if w.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
-          else if w.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
-          else w
-        if nb1.1 = "eqnCorrStr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
-        else if nb1.1 = "valueCorrStr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
-        else if nb1.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
-        else nb1) ∈ checkPartsArrL p env κ lpsOf ann Sl arrAux := by
-        unfold checkPartsArrL checkPartsBigNatCoreB
-        apply List.mem_append_left
-        exact List.mem_map.mpr ⟨_, List.mem_append_left _ (List.mem_map.mpr ⟨w, hw, rfl⟩), rfl⟩
-      have hval := hparts _ hmemArr
-      by_cases h1 : w.1 = "eqnCorr"
-      · simpa [h1] using hval
-      · by_cases h2 : w.1 = "valueCorr"
-        · simpa [h1, h2] using hval
-        · by_cases h3 : w.1 = "word"
-          · simpa [h1, h2, h3] using hval
-          · by_cases h4 : w.1 = "caseShapeP"
-            · simpa [h1, h2, h3, h4, caseShapeOkPB, caseShapeOkPPB] using hval
-            · by_cases h5 : w.1 = "caseProg"
-              · simpa [h1, h2, h3, h4, h5, caseProgOkPB, caseProgOkPPB] using hval
-              · by_cases h6 : w.1 = "eqnCorrStr"
-                · simpa [h1, h2, h3, h4, h5, h6] using hval
-                · by_cases h7 : w.1 = "valueCorrStr"
-                  · simpa [h1, h2, h3, h4, h5, h6, h7] using hval
-                  · by_cases h8 : w.1 = "letWit"
-                    · simpa [h1, h2, h3, h4, h5, h6, h7, h8] using hval
-                    · by_cases h9 : w.1 = "strs"
-                      · simpa [h9] using hval
-                      · simpa [h1, h2, h3, h4, h5, h6, h7, h8, h9] using hval
-    · simpa using hparts ("array", arrayB p env κ lpsOf Sl arrAux) (by simp [checkPartsArrL])
-    · simpa using hLimbTrue
-    · have hlc := hparts ("listCtors", listCtorsPB env) (by simp [checkPartsArrL, checkPartsBigNatCoreB])
-      simp only [listCtorsPB, Bool.and_eq_true] at hlc
-      obtain ⟨h1, h2⟩ := hlc
-      simp only [String.reduceEq, ↓reduceIte, listCtorsB, Bool.and_eq_true]
-      refine ⟨?_, ?_⟩
-      · split at h1
-        · rename_i _ hf; simp [hf]
-        · cases h1
-      · split at h2
-        · rename_i _ hf; simp [hf]
-        · cases h2
+  unfold checkPartsBigNatL at hx
+  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with hx | rfl | rfl | rfl
+  · exact hparts x (List.mem_append_left _ hx)
+  · simpa using hparts ("array", arrayB p env κ lpsOf Sl arrAux) (by simp [checkPartsArrL])
+  · simpa using hLimbTrue
   · exact hparts ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) (by simp [checkPartsArrL])
 
 private theorem optOkInB_of_optOkInPB {p : Program} {ann : IxCC.Src.Relevance.Ann}

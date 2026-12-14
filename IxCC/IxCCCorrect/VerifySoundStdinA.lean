@@ -202,91 +202,6 @@ structure GroundedByteA (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId �
   root : RootFactsExt p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root [.byteArray] res.toExt
   ctors : ByteArrayCtors p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst)
 
-/-- **`rootCanon_coreWK_byte` taking only `FaithWithK` and `NatBasis`** (no `TermCorrS`
-assumption, so Route M `LetTyped` connects directly without requiring `corrSB`). -/
-private theorem rootCanon_coreWK_byte_faith {M : Model V env} (hL : LawsCore M)
-    (hgr : GradedLaw M.cval env) {p : Program} {sch : ExtSchema} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
-    (hfaith : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl)) (hN : NatBasis env)
-    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
-    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
-    (hOkR : Ok' root [])
-    (hCtors : ByteArrayCtors p env sch κ lpsOf (· ∈ Sl) Ok')
-    {bs : List UInt8} {vBa : Value}
-    (hBa : byteArrayVal? p sch (u8TypeSlot sch) (u8TypeSlot sch) bs = some vBa)
-    {k : Nat} {v : Value}
-    (hrun : IxCC.Src.run p k root [vBa] = .ok v)
-    (hcan : CanonAt p res v) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
-    Denotes M.cval env φ ρ (canonTerm κ v) X := by
-  have hF0 := natFacts M hN φ
-  have hAll := hAllK k
-  obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
-  have hBaSt : ExtTypeStored p env sch κ (· ∈ Sl) .byteArray := hR.argTypes .byteArray (by simp)
-  obtain ⟨hNatSt, hBA⟩ := hBaSt
-  rw [IxCC.Src.run_eq] at hrun
-  obtain ⟨f, hf, happ⟩ := Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hR.mem
-  rw [hfr] at hf2
-  cases hf2
-  have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i _ h; simp at h
-  have hrelf := hAll.evalConst [] root f φ hf hR.mem hOkR hlv
-  obtain ⟨F, A, hFd, hAd, rfl⟩ := den_app.mp hX
-  obtain rfl : F = M.cval (κ root) φ := (den_const0 hfr hlr).mp hFd
-  obtain ⟨ciU, hfU, hlU, _⟩ := hBA.u8.ty
-  obtain ⟨ciAM, _, _, _, hfAM, hlAM, _⟩ := hBA.arrayMk
-  obtain ⟨ciBI, hfBI, hlBI, _⟩ := hBA.baInd
-  obtain ⟨ciBM, _, hfBM, hlBM, _⟩ := hBA.baMk
-  have hDenBa : Denotes M.cval env φ ρ (byteArrayE sch κ bs) (byteArraySet M sch κ φ bs) :=
-    .app ((den_const0 hfBM hlBM).mpr rfl)
-      (.app (.app ((den_const_zero1 hL.cval_params hfAM hlAM).mpr rfl) ((den_const0 hfU hlU).mpr rfl))
-        ((byteListE_den M hL.cval_params hNatSt hBA φ ρ bs _).mpr rfl))
-  obtain rfl : A = byteArraySet M sch κ φ bs := Denotes_functional hAd hDenBa
-  obtain ⟨hRelBa, hMemBa⟩ :=
-    relV_byteArrayVal M hL.cval_params hL.nat_accel hgr hNatSt hBA hCtors φ hBa
-  obtain ⟨TT, hTT, hmem⟩ := mem_key M hfr φ ρ
-  rw [htr] at hTT
-  have hFit : Fits M.cval env φ ρ
-      (piTele [((FoTyExt.byteArray).kexpr sch κ, { pw := PropWhen.never })] (res.toExt.kexpr sch κ))
-      [byteArraySet M sch κ φ bs]
-      (push (byteArraySet M sch κ φ bs) ρ)
-      (res.toExt.kexpr sch κ) :=
-    .cons ((den_const0 hfBI hlBI).mpr rfl) hMemBa .nil
-  have hchain : AppChain (M.cval (κ root) φ) [byteArraySet M sch κ φ bs] :=
-    appChain_of_fits _ _ hTT hmem hFit (by simp) (fun b hb => by
-      simp only [List.mem_map, List.mem_singleton, exists_eq_left] at hb
-      subst hb
-      simp [regime])
-  have hrelv := hAll.applyAll f [.val vBa] v _ [byteArraySet M sch κ φ bs] happ hrelf
-    (.cons (.val hRelBa) .nil) hchain
-  simp only [List.foldl_cons, List.foldl_nil] at hrelv
-  cases res with
-  | nat =>
-    obtain ⟨w, rfl⟩ := hcan
-    rw [relV_lit_eq hL hN φ hrelv]
-    exact (lit_den M hF0 ρ w _).mpr rfl
-  | enum D =>
-    obtain ⟨c, ls, ps, s, lv, i, tyc, rfl, hdc⟩ := hcan
-    have hE : EnumStored p env κ (· ∈ Sl) D := hR.resType.1
-    obtain ⟨safe, ty, cs, hd, -, hctors, hback⟩ := hR.resType.1
-    generalize hXv : app (M.cval (κ root) φ) (byteArraySet M sch κ φ bs) = Xv at hrelv ⊢
-    cases hrelv with
-    | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc hSc _ hfc' hPl hFl _ hfs _ =>
-    have hc : cs[i]? = some c := hback c hSc s lv i 0 0 tyc hdc
-    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hfaith hE hd hc φ
-    obtain ⟨_, _, cvc, hfc, hlc, _⟩ := hctors i c hc
-    obtain rfl := List.eq_nil_of_length_eq_zero (relVs_length hfs)
-    have hnf : nf = 0 := by simpa using hFl.symm
-    subst hnf
-    rw [hfc] at hfc'
-    simp only [Option.some.injEq, ConstantInfo.ctorInfo.injEq] at hfc'
-    obtain ⟨rfl, rfl, -⟩ := hfc'
-    obtain rfl := List.eq_nil_of_length_eq_zero hPl
-    rw [List.nil_append, List.foldl_nil,
-      hL.cval_params _ _ hfc ψ φ (by simp [ConstantInfo.toConstantVal, hlc])]
-    exact (hden ρ _).mpr rfl
-
 /-- **Combined semantic soundness (`GroundedByteA.same`)**: in every model of `env`, the root
 applied to `byteArrayE sch κ bs` and the canonical result's term both denote the same set,
 using Route M (`LetTyped`) + F6a (`Array`) via `allPK_of_groundCheckArrL`. -/
@@ -331,7 +246,7 @@ theorem GroundedByteA.same {p : Program} {sch : ExtSchema} {κ : CId → KKey}
       (.app ((den_const0 hfBM hlBM).mpr rfl)
         (.app (.app ((den_const_zero1 hLN.cval_params hfAM hlAM).mpr rfl) ((den_const0 hfU hlU).mpr rfl))
           ((byteListE_den M' hLN.cval_params hNatSt hBA φ ρ bs _).mpr rfl)))
-  have hRes' := rootCanon_coreWK_byte_faith (M := M') hLN.core M'.graded hfaith hN h.root
+  have hRes' := rootCanon_faithWK_byte (M := M') hLN.core M'.graded hfaith hN h.root
     (allPK_of_groundCheckArrL_ctor (M := M') h.check h.noCanon h.litDefs h.inst h.headRegime h.arrOk)
     ⟨h.root.ok.1, .inl h.root.ok, hroot⟩ h.ctors hBa hrun hcan φ ρ _ hApp'
   rw [hc, hden] at hApp' hRes'

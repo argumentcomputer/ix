@@ -125,11 +125,11 @@ theorem srcs_nil_of_punit {c r : CId} {w : IxCC.Src.PropWhen} {srcs : List IxCC.
   have := List.all_eq_true.mp h ("srcs", srcs.isEmpty) (by simp [punitClauses])
   simpa using this
 
-/-- **`caseRecP` is sound**: the `case` clause at the kinds `KindsP`. -/
-theorem caseRecK_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
+/-- **`caseRecP` is sound**, from the conjunct alone: the `case` clause at the kinds `KindsP`. -/
+theorem caseRecK_of_caseRecP (h : ∀ c, c ∈ Sl → caseRecPB p env κ ann Sl c = true) :
     CaseRecK (KindsP p) p env κ (· ∈ Sl) := by
   intro c r hc hr
-  have h0 := caseRecP_of_checkWP h c hc
+  have h0 := h c hc
   simp only [caseRecPB, hr, Bool.and_eq_true] at h0
   obtain ⟨h1, h2⟩ := h0
   refine ⟨?_, ?_⟩
@@ -144,14 +144,17 @@ theorem caseRecK_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
       exact ⟨ci, hf, of_decide_eq_true h2⟩
     · cases h2
 
-/-- **`caseShapeP` and `caseProg` are sound**: the shapes at every entry not of kind `empty`. -/
-theorem caseFactsReadP_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
-    CaseFactsReadP p env κ (· ∈ Sl) := by
+/-- **`caseRecP` is sound**: the `case` clause at the kinds `KindsP`. -/
+theorem caseRecK_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
+    CaseRecK (KindsP p) p env κ (· ∈ Sl) :=
+  caseRecK_of_caseRecP (caseRecP_of_checkWP h)
+
+/-- **`caseShapeP` and `caseProg` are sound**, from the two conjuncts alone. -/
+theorem caseFactsReadP_of_parts (hS : ∀ c, c ∈ Sl → caseShapePB p env κ c = true)
+    (hP : ∀ c, c ∈ Sl → caseProgOkB p env κ Sl c = true) : CaseFactsReadP p env κ (· ∈ Sl) := by
   intro c r hc hr hk
-  have h1 := caseShapeP_of_checkWP h c hc
-  have h2 : caseProgOkB p env κ Sl c = true :=
-    List.all_eq_true.mp (List.all_eq_true.mp h _ (mem_checkPartsWP (name := "caseProg")
-      (by simp [checkParts, checkPartsWith]) (by decide))) c hc
+  have h1 := hS c hc
+  have h2 := hP c hc
   obtain ⟨sh, hsh, hst⟩ : ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧
       CaseStoredWith (fun _ _ => True) env (κ c) (κ r) sh := by
     simp only [caseShapePB, hr] at h1
@@ -168,6 +171,13 @@ theorem caseFactsReadP_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = tru
   refine ⟨sh, hsh, hst, ?_⟩
   simp only [caseProgOkB, hr, hsh] at h2
   exact caseProg_of_check h2
+
+/-- **`caseShapeP` and `caseProg` are sound**: the shapes at every entry not of kind `empty`. -/
+theorem caseFactsReadP_of_checkWP (h : groundCheckWP p env κ lpsOf ann Sl = true) :
+    CaseFactsReadP p env κ (· ∈ Sl) :=
+  caseFactsReadP_of_parts (caseShapeP_of_checkWP h) fun c hc =>
+    List.all_eq_true.mp (List.all_eq_true.mp h _ (mem_checkPartsWP (name := "caseProg")
+      (by simp [checkParts, checkPartsWith]) (by decide))) c hc
 
 /-- **The Pc family's check is sound**: every fact `GroundFactsW` names, at the kinds `KindsP`, with
 the word clause `WordFacts`. -/

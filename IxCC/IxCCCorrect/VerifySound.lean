@@ -973,11 +973,11 @@ def GroundOkExtR (r : EnvReading) (src : Program) (sch : ExtSchema)
       (Inst : List (CId × Levels)) (root : CId),
     src.roots.head? = some (target, root) ∧
     r.keyAt target = some (κ root) ∧
-    groundCheckWPP src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
+    groundCheckWPL src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
     noCanonAB src (selEnv src r.kenv κ Sl) κ Sl = true ∧
     litDefsB (selEnv src r.kenv κ Sl) = true ∧
     instCheckB src (selEnv src r.kenv κ Sl) κ lpsOf [root] Inst = true ∧
-    headRegimeSB src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
+    headRegimeSBL src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
     RootFactsExt src (selEnv src r.kenv κ Sl) sch κ ann (· ∈ Sl) root args res
 
 theorem GroundOkExtR.target_key {r : EnvReading} {src : Program} {sch : ExtSchema}
@@ -1036,11 +1036,11 @@ def groundOkExtB (src : Program) (sch : ExtSchema) (ann : Src.Relevance.Ann)
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) : Bool :=
   rootCheckExt src env' sch κ Sl ann root args res &&
-  groundCheckWPP src env' κ lpsOf ann Sl &&
+  groundCheckWPL src env' κ lpsOf ann Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
   decide (addr = target) &&
   decide (key target = some (κ root))
 
@@ -1051,11 +1051,11 @@ theorem groundOkExtB_sound {src : Program} {sch : ExtSchema} {ann : Src.Relevanc
     {Inst : List (CId × Levels)}
     (h : groundOkExtB src sch ann key target addr root args res κ lpsOf Sl env' Inst = true) :
     RootFactsExt src env' sch κ ann (· ∈ Sl) root args res ∧
-    groundCheckWPP src env' κ lpsOf ann Sl = true ∧
+    groundCheckWPL src env' κ lpsOf ann Sl = true ∧
     noCanonAB src env' κ Sl = true ∧
     litDefsB env' = true ∧
     instCheckB src env' κ lpsOf [root] Inst = true ∧
-    headRegimeSB src env' κ lpsOf ann Sl = true ∧
+    headRegimeSBL src env' κ lpsOf ann Sl = true ∧
     addr = target ∧
     key target = some (κ root) := by
   simp only [groundOkExtB, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1126,7 +1126,9 @@ theorem groundShapePredExt_sound {claim : Claim} {r : EnvReading} {sch : ExtSche
          hr, h8, h2, h3, h4, h5, h6, hRFExt⟩⟩
       rw [← habi]
       exact ⟨keyFnOfMap κ, lpsMapK (KTab.of r.kenv) (keyFnOfMap κ), ann, Sl, Inst, root, res,
-        hr, hres, h8, rfl, ⟨h2, h3, h4, h5, h6, hRF⟩, resultOk_sound hresOk⟩
+        hr, hres, h8, rfl,
+        ⟨h2, h3, h4, h5, h6, hRF⟩,
+        resultOk_sound hresOk⟩
 
 /-- **Upgraded pure soundness verifier (`verifySoundExt`)** backed by
 `RootCheckExt.FoTyExt` (`rootCheckExt`). -/

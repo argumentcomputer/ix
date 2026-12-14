@@ -13,7 +13,7 @@ soundness proofs in `IxCCGrounding.{RecLevels,CaseLevels,GradedHead,SelRetype,Pc
   `spinesPs`, `headRegimeSB1`, `headRegimeSB`
 - `selIdx`, `selDomB`, `selTeleB`, `retypeCI`, `selEnv`
 - `pwNamed`, `famSort?`, `punitClauses`, `punitShapeB`, `caseRecPB`, `caseShapePB`,
-  `checkPartsWP`, `groundCheckWP`, `pcInstB`, `punitSortB`, `groundCheckWPP`
+  `checkPartsWP`, `groundCheckWP`, `pcInstB`, `punitSortB`
 
 All stay in `namespace IxCC.Grounding` so every downstream proof in `IxCCGrounding` and
 `IxCCCorrect` uses the exact same production definitions without duplication. Imports neither
@@ -505,29 +505,7 @@ def punitSortB (p : Program) (env : KEnv) (κ : CId → KKey) (c : CId) : Bool :
     | _ => true
   | _ => true
 
-/-- **The Pc-Prop family's check**: `groundCheckWP` plus `punitSortB` on `Sl`. -/
-def groundCheckWPP (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  groundCheckWP p env κ lpsOf ann Sl && Sl.all (punitSortB p env κ)
-
-/-! ## `.csimp` + `Quot` widened Pc-Prop checks (`S1-06`, `S1-07`) -/
-
-/-- **Pc-Prop conjuncts widened for `.csimp` and `Quot`**: `checkPartsWP` with `"noCsimp"`
-replaced by `"csimpOk"` (`csimpOkAllB`), `"declOk"` replaced by `"declOkQuot"`
-(`declOkWithQuotB`), plus `"quotOk"` (`quotOkAllB`) and `"csimpOkClosed"` (`csimpOkClosedB`). -/
-def checkPartsWPCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
-  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
-    if nb.1 = "noCsimp" then ("csimpOk", csimpOkAllB p env κ lpsOf Sl)
-    else if nb.1 = "declOk" then ("declOkQuot", Sl.all (declOkWithQuotB p env κ admittedClasses))
-    else nb) ++
-  [("quotOk", quotOkAllB p env κ lpsOf Sl),
-   ("csimpOkClosed", csimpOkClosedB p ann Sl)]
-
-/-- **Pc-Prop check widened for `.csimp` and `Quot`**, plus `punitSortB` on `Sl`. -/
-def groundCheckWPPCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  (checkPartsWPCsimpQuot p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
+/-! ## `Quot` instance level uniformity -/
 
 /-- Level uniformity for `Quot.lift` / `Quot.mk` instances in `Inst`: every `Quot.mk` instance's
 single universe level agrees with every `Quot.lift` instance's `u` level parameter. -/
@@ -578,22 +556,6 @@ def corrStrSPB (κ : CId → KKey) (lps : List Nat) : Sig → Term → KExpr →
     | none => corrStrSPB κ lps (none :: σ) b e
   | _, _, _ => false
 
-def eqnCorrStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (c : CId) : Bool :=
-  match p.table.resolveOf c with
-  | some (.eqn thm body) =>
-    match eqnData? env (κ c) (κ thm) with
-    | some d => corrStrSPB κ (lpsOf c) [] body d.body
-    | none => false
-  | _ => true
-
-def valueCorrStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (c : CId) : Bool :=
-  match p.table.resolveOf c, p.decl? c, env.find? (κ c) with
-  | none, some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
-    corrStrSPB κ (lpsOf c) [] v val
-  | _, _, _ => true
-
 /-- Production check that `List.nil` (1 param, 0 fields) and `List.cons` (1 param, 2 fields) are
 stored in `env`. -/
 def listCtorsPB (env : KEnv) : Bool :=
@@ -634,31 +596,5 @@ def caseShapeOkPPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Sr
 def caseProgOkPPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Src.Relevance.Ann)
     (Sl : List CId) (c : CId) : Bool :=
   (constClass ann c).isNone || caseProgOkB p env κ Sl c
-
-/-- Production BigNat core conjuncts (`checkPartsWP` with `"word"` narrowed to `wordBOnly`,
-`caseShapeP`/`caseProg` gated on reachable constants, `"eqnCorr"`/`"valueCorr"` checked by the
-literal-admitting `corrStrSPB`, `"strs"` widened to the closure's literals checked (`strLitsB`),
-plus `listCtorsPB`). -/
-def checkPartsBigNatCoreB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
-  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
-    if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
-    else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
-    else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
-    else if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
-    else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
-    else if nb.1 = "strs" then ("strLits", strLitsB p env κ lpsOf Sl)
-    else nb) ++
-  [("listCtors", listCtorsPB env)]
-
-/-- Production BigNat core check (`checkPartsBigNatCoreB` + `punitSortB`), parameterized by an
-optional array/limb checker callback so production stays `Denotes`-free. -/
-def groundCheckBigNatCoreB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
-    (arrLimbCheck : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool :=
-      fun _ _ _ _ _ => true) : Bool :=
-  (checkPartsBigNatCoreB p env κ lpsOf ann Sl).all (·.2) &&
-  arrLimbCheck p env κ lpsOf Sl &&
-  Sl.all (punitSortB p env κ)
 
 end IxCC.Grounding

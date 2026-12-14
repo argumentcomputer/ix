@@ -24,8 +24,9 @@ with no new model law and no constructor canonicity:
 5. `caseIotaGWith` then evaluates `casesOn` applied to `As` directly to minor 0 (`CaseSubFires`),
    matching `SrcEval`'s subsingleton branch without forcing the major.
 
-**`rootSound_678AGpWPP_of_check`** has the exact statement of `rootSound_678AGpWP_of_check` with
-`groundCheckWPP` (`groundCheckWP` plus `punitSortB`) and **without `pcInstB`**.
+`caseSubFires_of_instWPP` and `fundHypsK_of_instBigNat` carry this to the fundamental lemma's
+hypotheses; the typed-let root theorem (`IxCCGrounding.PcLet.rootSound_678AGpWPL_of_check`) reads
+them through `allPK_of_checkWPL`, without `pcInstB`.
 -/
 
 namespace IxCC.Grounding
@@ -55,31 +56,20 @@ def PUnitPropFacts (p : Program) (env : KEnv) (κ : CId → KKey) (S : CId → P
     p.table.recKindOf r = some (.subsingleton w srcs) →
     ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧ PUnitPropShape env sh w
 
--- `punitSortB`, `groundCheckWPP` live in production `IxCC.Ground.ExtraCheck`.
+-- `punitSortB` lives in production `IxCC.Ground.ExtraCheck`.
 
-theorem groundCheckWP_of_WPP {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
+/-- **`caseRecP` and `punitSort` give `PUnitPropFacts`**: every `subsingleton`-kind `case` entry
+of `Sl` has the PUnit shape with `.sort s` stored directly as the inductive's type. -/
+theorem punitPropFacts_of_parts {p : Program} {env : KEnv} {κ : CId → KKey}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    (h : groundCheckWPP p env κ lpsOf ann Sl = true) :
-    groundCheckWP p env κ lpsOf ann Sl = true :=
-  (Bool.and_eq_true _ _ ▸ h).1
-
-theorem punitSort_of_checkWPP {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
-    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    (h : groundCheckWPP p env κ lpsOf ann Sl = true) :
-    ∀ c, c ∈ Sl → punitSortB p env κ c = true :=
-  List.all_eq_true.mp (Bool.and_eq_true _ _ ▸ h).2
-
-/-- **`groundCheckWPP` gives `PUnitPropFacts`**: every `subsingleton`-kind `case` entry of `Sl` has
-the PUnit shape with `.sort s` stored directly as the inductive's type. -/
-theorem punitPropFacts_of_checkWPP {p : Program} {env : KEnv} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    (h : groundCheckWPP p env κ lpsOf ann Sl = true) :
+    (hR : ∀ c, c ∈ Sl → caseRecPB p env κ ann Sl c = true)
+    (hP : ∀ c, c ∈ Sl → punitSortB p env κ c = true) :
     PUnitPropFacts p env κ (· ∈ Sl) := by
   intro c r w srcs hc hr hk
-  have hrec := caseRecP_of_checkWP (groundCheckWP_of_WPP h) c hc
+  have hrec := hR c hc
   simp only [caseRecPB, hr, hk, Bool.and_eq_true] at hrec
   have hpu : punitShapeB p env κ ann Sl c r w srcs = true := hrec.1
-  have hps := punitSort_of_checkWPP h c hc
+  have hps := hP c hc
   simp only [punitSortB, hr, hk] at hps
   cases hsh : caseShape? env (κ c) (κ r) with
   | none => rw [hsh] at hps; cases hps
@@ -313,7 +303,7 @@ theorem caseSubFires_of_punit (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hc
   rw [show sh.nP + 1 + 0 + 1 = sh.nP + 2 + 0 by omega]
   exact hMn
 
-/-! ## The root theorem stack without `pcInstB` -/
+/-! ## `CaseSubFires` and the fundamental lemma's hypotheses without `pcInstB` -/
 
 /-- `CaseSubFires` at every `subsingleton`-kind `case` entry of `S`, from `CaseFactsReadP`,
 `NoCanonA`, and `PUnitPropFacts`. -/
@@ -389,130 +379,6 @@ theorem fundHypsK_of_instBigNat (hL : LawsCore M) {p : Program} {κ : CId → KK
       fun ls φ hOk hlv => runs_of_sitesInWK hL hG hT hI hS hOk (.eqn hr hsh) hlv⟩
   value := fun c ls _ _ _ _ _ _ hS hOk hr hd hf φ hlv =>
     runs_of_sitesInWK hL hG hT hI hS hOk (.value hr hd hf) hlv
-
-/-- **The fundamental lemma's hypotheses at `OkIn`, without `PcInst`**: specialized to
-`WordFacts` (`WordFactsOnly ∧ NoArray ∧ NoLimb`), discharging `ArrayFires` and `LimbFires`
-vacuously while keeping all existing callers unchanged. -/
-theorem fundHypsK_of_instWPP (hL : LawsCore M) {p : Program} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop}
-    {Inst : List (CId × Levels)}
-    (hcanon : CtorCanon M ∨ ∀ r, S r →
-      (recClassB p env κ r = some .flat ∨ recClassB p env κ r = some .noParams) →
-        RecNoLevels env (κ r))
-    (hG : GroundFactsWithK (RecFacts p env κ lpsOf S) (WordFacts p env κ lpsOf S) (KindsP p) p env
-      κ lpsOf ann S)
-    (hT : SitesOk M p κ lpsOf ann S) (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst)
-    (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r ≠ some .empty → CaseFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hsub : ∀ c r w, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r = some (.subsingleton w []) →
-      CaseSubFires M p κ lpsOf S (OkIn p ann Inst) c)
-    (hW : WordFires M p κ lpsOf S (OkIn p ann Inst))
-    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (OkIn p ann Inst) s) :
-    FundHypsK M p κ lpsOf S (OkIn p ann Inst) :=
-  fundHypsK_of_instBigNat hL hcanon hG hT hI hU
-    (fun c r hS _ hr hk => hcases c r hS hr hk)
-    (fun c r w hS _ hr hk => hsub c r w hS hr hk) hW
-    (arrayFires_of_noArray hG.faith.words.2.1) (limbFires_of_noLimb hG.faith.words.2.2) hStr
-
-/-- `rootSound_678ASWP` without `PcInst`, directly over `Ix.Kernel.Model`. -/
-theorem rootSound_678ASWPP {p : Program}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
-    (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
-      (KindsP p) p env κ lpsOf ann (· ∈ Sl))
-    (hC : CaseFactsReadP p env κ (· ∈ Sl))
-    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
-    (hPU : PUnitPropFacts p env κ (· ∈ Sl))
-    (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
-    (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
-    (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
-    (hT : SitesOk M p κ lpsOf ann (· ∈ Sl))
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X :=
-  have hLN := lawsNoCanon_of_model M hLD
-  rootSound_coreWK hLN.core hG hR
-    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG hT hI hU
-      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
-        hNC hU)
-      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words) hStr))
-    ⟨hR.ok, hroot⟩ hA hrun hrb hRT hO φ ρ X hX
-
-/-- `rootSound_678ASWPP` with every site typed from `M.graded`. -/
-theorem rootSound_678AGWPP {p : Program}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
-    (hG : GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) (WordFacts p env κ lpsOf (· ∈ Sl))
-      (KindsP p) p env κ lpsOf ann (· ∈ Sl))
-    (hC : CaseFactsReadP p env κ (· ∈ Sl))
-    (hStr : ∀ s, ClosureLit p (· ∈ Sl) s → StrFact M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) s)
-    (hPU : PUnitPropFacts p env κ (· ∈ Sl))
-    (hNC : NoCanonA p env κ (· ∈ Sl)) (hLD : LitDefs env)
-    (hI : InstClosed p Inst) (hU : InstUniform p env κ lpsOf Inst) (hroot : (root, []) ∈ Inst)
-    (hH : HeadRegime p env κ lpsOf ann (· ∈ Sl))
-    (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X :=
-  rootSound_678ASWPP hG hC hStr hPU hNC hLD hI hU hroot hR
-    (sitesOk_of_headRegime M.defn_value M.graded hH) hA hrun hrb hRT hO φ ρ X hX
-
-/-- `rootSound_678AGWP_of_check` with `groundCheckWPP` and **without `pcInstB`**. -/
-theorem rootSound_678AGWPP_of_check {p : Program}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p env κ lpsOf ann Sl = true) (hnc : noCanonAB p env κ Sl = true)
-    (hld : litDefsB env = true) (hinst : instCheckB p env κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
-    (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o) (hRT : ResultTag p env κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X := by
-  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
-  have hwp := groundCheckWP_of_WPP hchk
-  exact rootSound_678AGWPP (groundFactsWP_of_check hwp) (caseFactsReadP_of_checkWP hwp)
-    (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))
-    (punitPropFacts_of_checkWPP hchk) (noCanonA_of_check hnc) (litDefs_of_check hld) hI hU
-    (hseeds root (List.mem_singleton_self _))
-    (headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr) hR hA hrun hrb hRT hO φ ρ X hX
-
-/-- **The Pc-Prop root theorem**, directly over `Ix.Kernel.Model`: `rootSound_678AGpWP_of_check`
-with `groundCheckWPP` and **`pcInstB` completely discharged** (admitting `PUnit.casesOn` at both
-ordinary and `Prop` instances). -/
-theorem rootSound_678AGpWPP_of_check {p : Program}
-    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {root : CId} {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o)
-    (hRT : ResultTag p (selEnv p env κ Sl) κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X := by
-  have hS := selRetype_selEnv p env κ Sl
-  obtain ⟨M', hc⟩ := model_selRetype M hS
-  have hden := denotes_selRetype hS M.cval φ
-  have h := rootSound_678AGWPP_of_check (M := M') hchk hnc hld hinst hhr hR hA hrun hrb hRT
-    hO φ ρ X (by rw [hc, hden]; exact hX)
-  rw [hc, hden] at h
-  exact h
 
 end Sem
 

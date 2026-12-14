@@ -22,6 +22,7 @@ import IxCCGrounding.EmptyRec
 import IxCCGrounding.NoTrap
 import IxCCGrounding.StrictRuns
 import IxCCGrounding.NoTrapL
+import IxCCGrounding.BigNatL
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
 the three standard axioms. Building the library checks it (`#guard_msgs`). -/
@@ -1999,15 +2000,6 @@ end ConclusionsAGpWP
 
 /-! ### `PcProp`: `PUnit.casesOn` at `Prop` (`Step Pc-Prop`, discharging `pcInstB`) -/
 
-/-- info: 'IxCC.Grounding.groundCheckWP_of_WPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.groundCheckWP_of_WPP
-
-/-- info: 'IxCC.Grounding.punitSort_of_checkWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.punitSort_of_checkWPP
-
-/-- info: 'IxCC.Grounding.punitPropFacts_of_checkWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.punitPropFacts_of_checkWPP
-
 /-- info: 'IxCC.Grounding.pwNamed_holds_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.pwNamed_holds_zero
 
@@ -2019,21 +2011,6 @@ end ConclusionsAGpWP
 
 /-- info: 'IxCC.Grounding.caseSubFires_of_instWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.caseSubFires_of_instWPP
-
-/-- info: 'IxCC.Grounding.fundHypsK_of_instWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.fundHypsK_of_instWPP
-
-/-- info: 'IxCC.Grounding.rootSound_678ASWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678ASWPP
-
-/-- info: 'IxCC.Grounding.rootSound_678AGWPP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGWPP
-
-/-- info: 'IxCC.Grounding.rootSound_678AGWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGWPP_of_check
-
-/-- info: 'IxCC.Grounding.rootSound_678AGpWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpWPP_of_check
 
 /-! ### `StrLit`: `Lit.str` denotation and the literal-admitting correspondence check -/
 
@@ -2195,38 +2172,6 @@ end ConclusionsAGpWP
 /-- info: 'IxCC.Grounding.bigNat_unop_layer3_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_unop_layer3_sound
 
-/-! **`rootSound_678AGpWPP_of_check` discharges `pcInstB`**, with the same kernel model laws and
-zero extra axioms. -/
-
-section ConclusionsW3
-
-open IxCC.Grounding Ix.Kernel Ix.Kernel.SetTheory
-open IxCC.Src (Value CId Program Levels)
-
-variable {V : Type} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env}
-
-/-- `rootSound_678AGpWPP_of_check` has no `pcInstB` hypothesis: `PUnit.casesOn` at `Prop`
-(`Step Pc-Prop`) is discharged directly via `M.mem` + `mem_univ_zero` + `M.iota`. -/
-example {p : Program} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
-    {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args res)
-    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {o : IxCC.Sem.Obs} {eo : KExpr}
-    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
-    (hrb : IxCC.Src.readbackAll p v = some o)
-    (hRT : ResultTag p (selEnv p env κ Sl) κ (· ∈ Sl) res o)
-    (hO : FoObs p κ res o eo) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
-    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
-    Denotes M.cval env φ ρ eo X :=
-  rootSound_678AGpWPP_of_check hchk hnc hld hinst hhr hR hA hrun hrb hRT hO φ ρ X hX
-
-end ConclusionsW3
-
 /-! ## Phase 2.2 Tier-2 `guess f c θ [θc]` verification, zero-TCB grounding, and `SrcG` (`S2`) -/
 
 /-- info: 'IxCC.Src.Table.Guess.checkDoesNotReach_sound' depends on axioms: [propext, Quot.sound] -/
@@ -2342,20 +2287,17 @@ end ConclusionsW3
 /-- info: 'IxCC.Grounding.natRepFires' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.natRepFires
 
-/-- info: 'IxCC.Grounding.allPK_of_checkBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkBigNat
-
-/-- info: 'IxCC.Grounding.rootSound_678AGBigNat_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGBigNat_of_check
-
-/-- info: 'IxCC.Grounding.rootSound_678AGpBigNat_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpBigNat_of_check
-
 /-- info: 'IxCC.Grounding.relV_mkLimbArray' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.relV_mkLimbArray
 
 /-- info: 'IxCC.Grounding.limbArraySet_of_relV' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.limbArraySet_of_relV
+
+/-- info: 'IxCC.Grounding.bigNat_binop_src_sound_of_allP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_src_sound_of_allP
+
+/-- info: 'IxCC.Grounding.bigNat_cmp_src_sound_of_allP' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound_of_allP
 
 /-- info: 'IxCC.Grounding.bigNat_binop_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_binop_src_sound

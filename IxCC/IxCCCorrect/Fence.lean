@@ -496,6 +496,24 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.Grounded.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Grounded.same
 
+/-- info: 'IxCC.Correct.rootCanon_faithWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.rootCanon_faithWK
+
+/-- info: 'IxCC.Grounding.allPK_of_checkWPL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkWPL
+
+/-- info: 'IxCC.Grounding.rootSound_faithWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSound_faithWK
+
+/-- info: 'IxCC.Grounding.rootSound_678AGpWPL_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpWPL_of_check
+
+/-- info: 'IxCC.Grounding.rootSoundExtR_678AGWPL_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExtR_678AGWPL_of_check
+
+/-- info: 'IxCC.Correct.rootCanon_faithWK_byte' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.rootCanon_faithWK_byte
+
 /-! ## `IxCCCorrect.GroundCheck` -/
 
 /-- info: 'IxCC.Correct.viewTag_some' depends on axioms: [propext] -/

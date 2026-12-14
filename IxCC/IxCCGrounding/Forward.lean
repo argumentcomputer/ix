@@ -1,4 +1,5 @@
 import IxCCGrounding.PcProp
+import IxCCGrounding.PcLet
 import IxCCGrounding.RecRun
 import IxCCGrounding.RootCheckExt
 import IxCCGrounding.StrLit
@@ -45,7 +46,7 @@ This module closes two complementary gaps in the grounding chain:
      propositional equality, whereas `Src.eval` intentionally evaluates axioms, theorems, and
      non-allowlisted opaques to `.stuck` (non-computational terms cannot be executed). Thus forward
      simulation necessarily ranges over programs on the terminating computational CBV fragment.
-   * **Forward simulation theorems**: Given a `groundCheckWPP`-checked program, a non-vacuous
+   * **Forward simulation theorems**: Given a `groundCheckWPL`-checked program, a non-vacuous
      set-theoretic model `(V : Type w) [SetTheory V] (M : Model V env)`, a CBV termination witness
      (`ReturnsNat` / `ReturnsEnum`), and either a kernel denotation witness or a closed well-typed
      `DefEq` witness (`DefEq env 0 (mkAppN (κ root) es) (litE n)` or `.const (κ c) []`),
@@ -54,11 +55,6 @@ This module closes two complementary gaps in the grounding chain:
      and the same holds after `Lazify.run` (`src_forward_lazify_of_defEq_nat`,
      `src_forward_lazify_of_defEq_enum`).
 
-   * **Decidable CBV grounding fragment (`cbvGroundFragmentB`, `cbvGroundFragmentStructB`)**:
-     Combines `groundCheckWPP`, `SrcShape.certOk`, `SrcShape.natRootOk` / `structRootOk`, and
-     an explicit check that no constant in `Sl` is `isOpaqueByValue`, extracting grounding,
-     `NeverStuck` / `NeverWrong`, and non-opacity in `cbvGroundFragmentB_spec` and
-     `cbvGroundFragmentStructB_spec`.
    * **Extended `FoValExt` and `StrLit` forward simulation (S1-02 + S1-07)**:
      Extends denotation injectivity and `Ix → IxCC.Src` forward simulation from `Nat`/`Enum`
      to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`:
@@ -983,18 +979,18 @@ def ReturnsEnum (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId)
     ResultTag p env κ (· ∈ Sl) (.enum D) (.ctor j []) ∧
     FoObs p κ (.enum D) (.ctor j []) eo
 
-/-- **Forward simulation `Ix → IxCC.Src` (`Nat`, from `Denotes`)**: if `p` passes `groundCheckWPP`
+/-- **Forward simulation `Ix → IxCC.Src` (`Nat`, from `Denotes`)**: if `p` passes `groundCheckWPL`
 on `selEnv`, terminates on `xs` returning some canonical `Nat` (`ReturnsNat`), and in a non-vacuous
 model `M : Model V env` the kernel application `mkAppN (κ root) es` denotes the same set as `litE n`,
 then `Src.run` evaluates to `some (.nat n)`. -/
 theorem src_forward_of_denotes_nat {V : Type w} [SetTheory V] {env : KEnv} (M : Model V env)
     {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
     {Sl : List CId} {root : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .nat)
     (hN : NatBasis env) (hRec : NatRecStoredG env)
     {xs : List Value} {es : List KExpr} (hA : FoArgs p κ args xs es)
@@ -1005,25 +1001,25 @@ theorem src_forward_of_denotes_nat {V : Type w} [SetTheory V] {env : KEnv} (M : 
     ∃ k v, IxCC.Src.run p k root xs = .ok v ∧ IxCC.Src.readbackAll p v = some (.nat n) := by
   obtain ⟨k, v, m, hrun, hrb⟩ := hterm
   have hden_m : Denotes M.cval env φ ρ (litE m) X :=
-    rootSound_678AGpWPP_of_check (M := M) hchk hnc hld hinst hhr hR hA hrun hrb trivial
+    rootSound_678AGpWPL_of_check (M := M) hchk hnc hld hinst hhr hR hA hrun hrb trivial
       (.nat m) φ ρ X hApp
   have hmn : m = n := nat_denotes_inj M hN hRec hden_m hLit
   subst hmn
   exact ⟨k, v, hrun, hrb⟩
 
 /-- **Forward simulation `Ix → IxCC.Src` (`Nat`, from `DefEq`, S1-02 + S1-09)**: if `p` passes
-`groundCheckWPP`, terminates with a canonical `Nat` (`ReturnsNat`), `env` has a strong model
+`groundCheckWPL`, terminates with a canonical `Nat` (`ReturnsNat`), `env` has a strong model
 `sm : StrongModel V env`, and the closed well-typed kernel term `mkAppN (κ root) es` is
 definitionally equal to `litE n`, then `Src.run` produces `some (.nat n)`. -/
 theorem src_forward_of_defEq_nat {V : Type w} [SetTheory V] {env : KEnv}
     (sm : StrongModel V env)
     {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
     {Sl : List CId} {root : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .nat)
     (hN : NatBasis env) (hRec : NatRecStoredG env)
     {xs : List Value} {es : List KExpr} (hA : FoArgs p κ args xs es)
@@ -1039,33 +1035,6 @@ theorem src_forward_of_defEq_nat {V : Type w} [SetTheory V] {env : KEnv}
     defEq_denotes_exists sm hcl₁ hcl₂ hi₁ hi₂ hde (fun _ => 0) (fun _ => empty)
   exact src_forward_of_denotes_nat sm.model hchk hnc hld hinst hhr hR hN hRec hA hterm hApp hLit
 
-/-- Executable `isDefEqCore` variant of `src_forward_of_defEq_nat`. -/
-theorem src_forward_of_isDefEqCore_nat {V : Type w} [SetTheory V] {env : KEnv}
-    (sm : StrongModel V env)
-    {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
-    {Sl : List CId} {root : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
-    (hld : litDefsB (selEnv p env κ Sl) = true)
-    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
-    (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .nat)
-    (hN : NatBasis env) (hRec : NatRecStoredG env)
-    {xs : List Value} {es : List KExpr} (hA : FoArgs p κ args xs es)
-    (hterm : ReturnsNat p root xs)
-    {n fuel₁ fuel₂ fuel : Nat} {t₁ t₂ : KExpr}
-    (hcl₁ : ClosedExpr (Expr.mkAppN (.const (κ root) []) es))
-    (hi₁ : Ix.Kernel.inferTypeCore .verified env fuel₁ 0
-      (Expr.mkAppN (.const (κ root) []) es) = .ok t₁)
-    (hi₂ : Ix.Kernel.inferTypeCore .verified env fuel₂ 0 (litE n) = .ok t₂)
-    (hde : Ix.Kernel.isDefEqCore .verified env fuel 0
-      (Expr.mkAppN (.const (κ root) []) es) (litE n) = .ok true) :
-    ∃ k v, IxCC.Src.run p k root xs = .ok v ∧ IxCC.Src.readbackAll p v = some (.nat n) :=
-  src_forward_of_defEq_nat sm hchk hnc hld hinst hhr hR hN hRec hA hterm hcl₁
-    (Ix.Kernel.Rules.inferTypeCore_bridge hi₁)
-    (Ix.Kernel.Rules.inferTypeCore_bridge hi₂)
-    (Ix.Kernel.Rules.isDefEqCore_bridge hde)
-
 /-- **Forward simulation `Ix → Lazify(IxCC.Src)` (`Nat`)**: composes `src_forward_of_defEq_nat`
 with `IxCC.Src.Lazify.run_lazify_forward_readbackAll`. -/
 theorem src_forward_lazify_of_defEq_nat {V : Type w} [SetTheory V] {env : KEnv}
@@ -1073,11 +1042,11 @@ theorem src_forward_lazify_of_defEq_nat {V : Type w} [SetTheory V] {env : KEnv}
     {p : Program} (keys : List IxCC.Src.TermKey)
     {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
     {Sl : List CId} {root : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args .nat)
     (hN : NatBasis env) (hRec : NatRecStoredG env)
     {xs : List Value} {es : List KExpr} (hA : FoArgs p κ args xs es)
@@ -1094,18 +1063,18 @@ theorem src_forward_lazify_of_defEq_nat {V : Type w} [SetTheory V] {env : KEnv}
   exact IxCC.Src.Lazify.run_lazify_forward_readbackAll p keys hrun hrb
 
 /-- **Forward simulation `Ix → IxCC.Src` (canonical enumeration, from `Denotes`)**: if `p` passes
-`groundCheckWPP`, terminates returning a canonical constructor of enumeration `D` (`ReturnsEnum`),
+`groundCheckWPL`, terminates returning a canonical constructor of enumeration `D` (`ReturnsEnum`),
 `env` stores `D`'s recursor `kr` over constructor keys `cs.map κ`, and in `M : Model V env` the
 kernel term `mkAppN (κ root) es` denotes the same set as constructor `cs[j]? = some c`, then
 `Src.run` evaluates to `some (.ctor j [])`. -/
 theorem src_forward_of_denotes_enum {V : Type w} [SetTheory V] {env : KEnv} (M : Model V env)
     {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
     {Sl : List CId} {root D : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args (.enum D))
     {safe : Bool} {ty : Term} {cs : List CId} {kr : KKey}
     (hdD : p.decl? D = some (.induct safe 0 0 0 ty cs))
@@ -1119,7 +1088,7 @@ theorem src_forward_of_denotes_enum {V : Type w} [SetTheory V] {env : KEnv} (M :
     ∃ k v, IxCC.Src.run p k root xs = .ok v ∧ IxCC.Src.readbackAll p v = some (.ctor j []) := by
   obtain ⟨k, v, j', eo, hrun, hrb, hRT, hO⟩ := hterm
   have hden_eo : Denotes M.cval env φ ρ eo X :=
-    rootSound_678AGpWPP_of_check (M := M) hchk hnc hld hinst hhr hR hA hrun hrb hRT hO φ ρ X hApp
+    rootSound_678AGpWPL_of_check (M := M) hchk hnc hld hinst hhr hR hA hrun hrb hRT hO φ ρ X hApp
   cases hO with
   | @enum _ c' _ safe' cs' ty' hdD' hcs' =>
     rw [hdD] at hdD'
@@ -1137,11 +1106,11 @@ theorem src_forward_of_defEq_enum {V : Type w} [SetTheory V] {env : KEnv}
     (sm : StrongModel V env)
     {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
     {Sl : List CId} {root D : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args (.enum D))
     {safe : Bool} {ty : Term} {cs : List CId} {kr : KKey}
     (hdD : p.decl? D = some (.induct safe 0 0 0 ty cs))
@@ -1166,11 +1135,11 @@ theorem src_forward_lazify_of_defEq_enum {V : Type w} [SetTheory V] {env : KEnv}
     {p : Program} (keys : List IxCC.Src.TermKey)
     {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
     {Sl : List CId} {root D : CId} {args : List FoTy} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hR : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args (.enum D))
     {safe : Bool} {ty : Term} {cs : List CId} {kr : KKey}
     (hdD : p.decl? D = some (.induct safe 0 0 0 ty cs))
@@ -1189,107 +1158,6 @@ theorem src_forward_lazify_of_defEq_enum {V : Type w} [SetTheory V] {env : KEnv}
   exact IxCC.Src.Lazify.run_lazify_forward_readbackAll p keys hrun hrb
 
 end ForwardSim
-
-/-! ## Part E: Decidable Total-CBV Grounding Fragment (`cbvGroundFragmentB`, S1-02)
-
-Packages the decidable checks that isolate the safe, opaque-free, shape-certified CBV grounding
-fragment: `groundCheckWPP` (grounding soundness over every `Ix.Kernel.Model`), `SrcShape.certOk`
-+ `SrcShape.natRootOk` / `SrcShape.structRootOk` (progress: never stuck and never trapping at any
-clock), and absence of `opaqueByValue` allowlisted opaques on `Sl`. -/
-
-section CbvGroundFragment
-
-/-- Decidable check for the `Nat`-root CBV grounding fragment (`S1-02`): checks `groundCheckWPP`
-on `(p, env, κ, lpsOf, ann, Sl)`, shape certificate validity (`IxCC.SrcShape.certOk p sc`),
-`Nat` root arity/result (`IxCC.SrcShape.natRootOk p sc r n`), and that no constant in `Sl` is
-evaluated as an allowlisted `opaqueByValue`. -/
-def cbvGroundFragmentB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (sc : IxCC.SrcShape.Cert) (r n : Nat) : Bool :=
-  groundCheckWPP p env κ lpsOf ann Sl &&
-  IxCC.SrcShape.certOk p sc &&
-  IxCC.SrcShape.natRootOk p sc r n &&
-  Sl.all (fun c => !p.table.isOpaqueByValue c)
-
-/-- General structured-root version of `cbvGroundFragmentB` (`S1-02`): replaces `natRootOk` with
-`IxCC.SrcShape.structRootOk p sc r argTys retTy` for arbitrary structured argument/result shapes. -/
-def cbvGroundFragmentStructB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (sc : IxCC.SrcShape.Cert) (r : Nat)
-    (argTys : List IxCC.Shape.Shape) (retTy : IxCC.Shape.Shape) : Bool :=
-  groundCheckWPP p env κ lpsOf ann Sl &&
-  IxCC.SrcShape.certOk p sc &&
-  IxCC.SrcShape.structRootOk p sc r argTys retTy &&
-  Sl.all (fun c => !p.table.isOpaqueByValue c)
-
-/-- `cbvGroundFragmentB` implies `cbvGroundFragmentStructB` at `List.replicate n .nat → .nat`. -/
-theorem cbvGroundFragmentB_imp_struct {p : Program} {env : KEnv} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {sc : IxCC.SrcShape.Cert} {r n : Nat}
-    (h : cbvGroundFragmentB p env κ lpsOf ann Sl sc r n = true) :
-    cbvGroundFragmentStructB p env κ lpsOf ann Sl sc r (List.replicate n .nat) .nat = true := by
-  unfold cbvGroundFragmentB at h
-  unfold cbvGroundFragmentStructB
-  simp only [Bool.and_eq_true] at h ⊢
-  exact ⟨⟨⟨h.1.1.1, h.1.1.2⟩, IxCC.SrcShape.natRootOk_imp_structRootOk h.1.2⟩, h.2⟩
-
-/-- Specification of `cbvGroundFragmentStructB`: extracts `groundCheckWPP = true`, `certOk = true`,
-`structRootOk = true`, absence of `opaqueByValue` on `Sl`, and progress (never stuck / never trap)
-at every clock `k` for every shape-valid structured argument tuple `args`. -/
-theorem cbvGroundFragmentStructB_spec {p : Program} {env : KEnv} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {sc : IxCC.SrcShape.Cert} {r : Nat} {argTys : List IxCC.Shape.Shape} {retTy : IxCC.Shape.Shape}
-    (h : cbvGroundFragmentStructB p env κ lpsOf ann Sl sc r argTys retTy = true) :
-    groundCheckWPP p env κ lpsOf ann Sl = true ∧
-    IxCC.SrcShape.certOk p sc = true ∧
-    IxCC.SrcShape.structRootOk p sc r argTys retTy = true ∧
-    (∀ c ∈ Sl, p.table.isOpaqueByValue c = false) ∧
-    (∃ addr c, p.roots[r]? = some (addr, c) ∧
-      ∀ (args : List Value), IxCC.SrcShape.argsOk p sc args argTys →
-        ∀ k, IxCC.Src.run p k c args ≠ .stuck ∧ IxCC.Src.run p k c args ≠ .trap) := by
-  unfold cbvGroundFragmentStructB at h
-  simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨hchk, hcert⟩, hroot⟩, hopaq⟩ := h
-  obtain ⟨addr, c, hrc, hinst⟩ := IxCC.SrcShape.structRootOk_spec hroot
-  exact ⟨hchk, hcert, hroot, hopaq,
-    ⟨addr, c, hrc, fun args hargs k =>
-      IxCC.SrcShape.neverStuck_structured_checked hcert hinst hargs k⟩⟩
-
-/-- Specification of `cbvGroundFragmentB` (`S1-02`): extracts `groundCheckWPP = true`,
-`certOk = true`, `natRootOk = true`, absence of `opaqueByValue` on `Sl`, unviewed `Src.run`
-never-stuck / never-trap at every clock for every `n`-tuple of `Nat` literals, AND viewed
-`IxCC.Progress.NeverStuck` / `NeverWrong` on any `Recheck.Front` whose source program is `p`. -/
-theorem cbvGroundFragmentB_spec {p : Program} {env : KEnv} {κ : CId → KKey}
-    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
-    {sc : IxCC.SrcShape.Cert} {r n : Nat}
-    (h : cbvGroundFragmentB p env κ lpsOf ann Sl sc r n = true) :
-    groundCheckWPP p env κ lpsOf ann Sl = true ∧
-    IxCC.SrcShape.certOk p sc = true ∧
-    IxCC.SrcShape.natRootOk p sc r n = true ∧
-    (∀ c ∈ Sl, p.table.isOpaqueByValue c = false) ∧
-    (∃ addr c, p.roots[r]? = some (addr, c) ∧
-      ∀ (ns : List Nat), ns.length = n →
-        ∀ k, IxCC.Src.run p k c (ns.map Value.lit) ≠ .stuck ∧
-          IxCC.Src.run p k c (ns.map Value.lit) ≠ .trap) ∧
-    (∀ (f : IxCC.Recheck.Front), f.src = p →
-      ∀ (ns : List Nat), ns.length = n →
-        IxCC.Progress.NeverStuck f.source (r, ns) ∧ IxCC.Progress.NeverWrong f.source (r, ns)) := by
-  have hs := cbvGroundFragmentStructB_spec (cbvGroundFragmentB_imp_struct h)
-  unfold cbvGroundFragmentB at h
-  simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at h
-  obtain ⟨⟨⟨hchk, hcert⟩, hnat⟩, hopaq⟩ := h
-  obtain ⟨_, _, _, _, addr, c, hrc, hrun⟩ := hs
-  refine ⟨hchk, hcert, hnat, hopaq, ?_, ?_⟩
-  · refine ⟨addr, c, hrc, fun ns hlen k => ?_⟩
-    have hargs : IxCC.SrcShape.argsOk p sc (ns.map Value.lit) (List.replicate n .nat) := by
-      rw [← hlen]
-      exact IxCC.SrcShape.argsOk_lits ns
-    exact hrun (ns.map Value.lit) hargs k
-  · intro f hf ns hlen
-    subst hf
-    rw [← hlen] at hnat
-    have hnw := IxCC.SrcShape.neverWrong_of_check hcert ns hnat
-    exact ⟨hnw.neverStuck, hnw⟩
-
-end CbvGroundFragment
 
 /-! ## Part F: Extended `FoValExt` and `StrLit` Injectivity & Forward Simulation (S1-02 + S1-07)
 
@@ -2391,11 +2259,11 @@ theorem src_forward_of_denotes_ext {V : Type w} [SetTheory V] {env : KEnv} (M : 
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
     (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
       (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
@@ -2437,11 +2305,11 @@ theorem src_forward_of_defEq_ext {V : Type w} [SetTheory V] {env : KEnv}
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
     (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
       (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
@@ -2472,11 +2340,11 @@ theorem src_forward_of_isDefEqCore_ext {V : Type w} [SetTheory V] {env : KEnv}
     {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
-    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hchk : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
     (hld : litDefsB (selEnv p env κ Sl) = true)
     (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
-    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hhr : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
     (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
     (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
       (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
@@ -4128,17 +3996,6 @@ end PureSynSim
 
 /-- info: 'IxCC.Grounding.src_forward_lazify_of_defEq_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms src_forward_lazify_of_defEq_enum
-
--- Part E: Decidable CBV grounding fragment (S1-02)
-
-/-- info: 'IxCC.Grounding.cbvGroundFragmentB_imp_struct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms cbvGroundFragmentB_imp_struct
-
-/-- info: 'IxCC.Grounding.cbvGroundFragmentStructB_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms cbvGroundFragmentStructB_spec
-
-/-- info: 'IxCC.Grounding.cbvGroundFragmentB_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms cbvGroundFragmentB_spec
 
 -- Part F: FoValExt and StrLit denotation injectivity & forward simulation (S1-02 + S1-07)
 

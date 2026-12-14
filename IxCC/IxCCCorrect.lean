@@ -20,6 +20,7 @@ import IxCCCorrect.CompileAdmitted
 import IxCCCorrect.GroundRoot
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.GroundExt
+import IxCCCorrect.NatEntryRoot
 import IxCCCorrect.GroundExtRes
 import IxCCCorrect.Compose
 import IxCCCorrect.ComposeExe

@@ -1,9 +1,9 @@
-import IxCCGrounding.PcProp
+import IxCCGrounding.PcLet
 
 /-!
 # The grounding root theorem at a canonical result (`IxCCCorrect.GroundRoot`)
 
-The grounding library's root theorem (`IxCC.Grounding.rootSound_678AGpWPP_of_check`) reads the
+The grounding library's root theorem (`IxCC.Grounding.rootSound_678AGpWPL_of_check`) reads the
 result of SrcEval through `Src.readbackAll` and a per-result condition (`ResultTag`, "checked per
 observed tag after the run"), and concludes an implication: *if* the root applied to its arguments
 denotes `X`, the observation's term denotes `X`. A compiler pipeline has neither a run nor a model
@@ -20,13 +20,12 @@ at hand, so this module restates the theorem in the form the composition with th
 * **one statement** (`Grounded.same`): in every model, the root applied to literals and the
   canonical form's term denote, and denote the same set.
 
-`Grounded` packages the decided hypotheses of the Pc-Prop root theorem (the five checks on
-`selEnv` and `RootFacts`); `IxCCCorrect.GroundCheck` decides it.
+`Grounded` packages the decided hypotheses of the Pc-Prop root theorem with the typed-`let`
+correspondence (the five checks on `selEnv` and `RootFacts`); `IxCCCorrect.GroundCheck` decides it.
 
-The proof of `rootCanon_coreWK` is `IxCC.Grounding.rootSound_coreWK`'s up to the readback; the
-chain above it (`Grounded.canon_sound`) is the Pc-Prop chain (`rootSound_678ASWPP`,
-`rootSound_678AGWPP`, `rootSound_678AGWPP_of_check`, `rootSound_678AGpWPP_of_check`) in one step.
-No grounding module is edited.
+The proof of `rootCanon_faithWK` is `IxCC.Grounding.rootSound_coreWK`'s up to the readback; the
+chain above it (`Grounded.canon_sound`) reads the `AllP` of the typed-`let` family
+(`IxCC.Grounding.allPK_of_checkWPL`) on `selEnv` in one step.
 -/
 
 set_option autoImplicit false
@@ -84,15 +83,16 @@ theorem denotesList_lits (M : Model V env) {φ : LevelParam → Nat} (hF : NatFa
 
 /-! ## The root theorem's core, at a canonical result -/
 
-/-- **`rootSound_coreWK` at a canonical result**: its statement with `readbackAll`, `ResultTag` and
-`FoObs` replaced by `CanonAt`, and the observation's term by `canonTerm`. The proof is
-`rootSound_coreWK`'s up to the value relation of the result; a literal's set is the literal's, and
-a constructor of the result enumeration is the listed one at its declared index (`EnumStored`'s
-last clause, at a member of `Sl`, which the value relation gives). -/
-theorem rootCanon_coreWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+/-- **`rootSound_coreWK` at a canonical result, from the faithfulness facts and the `Nat` basis**:
+its statement with `readbackAll`, `ResultTag` and `FoObs` replaced by `CanonAt`, and the
+observation's term by `canonTerm`. The proof is `rootSound_coreWK`'s up to the value relation of the
+result; a literal's set is the literal's, and a constructor of the result enumeration is the listed
+one at its declared index (`EnumStored`'s last clause, at a member of `Sl`, which the value relation
+gives). -/
+theorem rootCanon_faithWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {args : List FoTy} {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hfaith : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl)) (hN : NatBasis env)
     (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
     {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
     (hOkR : Ok' root [])
@@ -101,14 +101,13 @@ theorem rootCanon_coreWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ :
     (hcan : CanonAt p res v) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
     Denotes M.cval env φ ρ (canonTerm κ v) X := by
-  have hN := hG.natBasis
   have hF0 := natFacts M hN φ
   have hAll := hAllK k
   obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
   -- δ on the root
   rw [IxCC.Src.run_eq] at hrun
   obtain ⟨f, hf, happ⟩ := Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hR.mem
   rw [hfr] at hf2
   cases hf2
   have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
@@ -139,7 +138,7 @@ theorem rootCanon_coreWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ :
             rw [(hF0.natD ρ' Z).mp hZ]; exact lit_mem M hF0 n⟩
         | @enum D c i safe cs ty hd hc =>
           have hE := hR.enums D (Or.inl (hsub D (List.mem_cons_self ..)))
-          obtain ⟨hrel, hden, hmem⟩ := enum_argWK (M := M) (Ok' := Ok') hG.faith hE hd hc φ
+          obtain ⟨hrel, hden, hmem⟩ := enum_argWK (M := M) (Ok' := Ok') hfaith hE hd hc φ
           rw [(hden ρ Y).mp hY]
           exact ⟨hrel, fun ρ' Z hZ => hmem ρ' Z hZ⟩
       refine ⟨.cons (.val hYrel.1) ih1, fun E => ?_⟩
@@ -179,7 +178,7 @@ theorem rootCanon_coreWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ :
     cases hrelv with
     | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc hSc _ hfc' hPl hFl _ hfs _ =>
     have hc : cs[i]? = some c := hback c hSc s lv i 0 0 tyc hdc
-    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hG.faith hE hd hc φ
+    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hfaith hE hd hc φ
     obtain ⟨_, _, cvc, hfc, hlc, _⟩ := hctors i c hc
     obtain rfl := List.eq_nil_of_length_eq_zero (relVs_length hfs)
     have hnf : nf = 0 := by simpa using hFl.symm
@@ -192,21 +191,38 @@ theorem rootCanon_coreWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ :
       hL.cval_params _ _ hfc ψ φ (by simp [ConstantInfo.toConstantVal, hlc])]
     exact (hden ρ _).mpr rfl
 
+/-- **`rootSound_coreWK` at a canonical result**: `rootCanon_faithWK` at the faithfulness facts and
+the `Nat` basis of `GroundFactsWithK`. -/
+theorem rootCanon_coreWK {M : Model V env} (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTy} {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
+    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hR : RootFacts p env κ ann (· ∈ Sl) root args res)
+    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
+    (hOkR : Ok' root [])
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value}
+    (hA : FoArgs p κ args xs es) (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hcan : CanonAt p res v) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ (canonTerm κ v) X :=
+  rootCanon_faithWK hL hG.faith hG.natBasis hR hAllK hOkR hA hrun hcan φ ρ X hX
+
 /-! ## The decided hypotheses, and the theorem over them -/
 
-/-- **The decided hypotheses of the Pc-Prop root theorem** at a root: the family's check, the
-canonicity-free fact, the literal definitions, the instance set and the per-spine typing, each on
+/-- **The decided hypotheses of the Pc-Prop root theorem** at a root: the family's check with the
+typed-`let` correspondence (`groundCheckWPL`), the canonicity-free fact, the literal definitions,
+the instance set and the per-spine typing (`headRegimeSBL`), each on
 `selEnv` of the reading and the closure `Sl`; and the root's facts (in `Sl`, `Ok` at no level,
 stored without level parameters at the first-order type `args → res`, its enumerations stored).
 Every field is a Boolean check's value or follows from one (`rootFacts_of_check`). -/
 structure Grounded (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (Inst : List (CId × Levels)) (root : CId)
     (args : List FoTy) (res : FoTy) : Prop where
-  check : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true
+  check : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true
   noCanon : noCanonAB p (selEnv p env κ Sl) κ Sl = true
   litDefs : litDefsB (selEnv p env κ Sl) = true
   inst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true
-  headRegime : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true
+  headRegime : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true
   root : RootFacts p (selEnv p env κ Sl) κ ann (· ∈ Sl) root args res
 
 variable {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
@@ -225,24 +241,12 @@ theorem Grounded.canon_sound (h : Grounded p env κ lpsOf ann Sl Inst root args 
   have hS := selRetype_selEnv p env κ Sl
   obtain ⟨M', hc⟩ := model_selRetype M hS
   have hden := denotes_selRetype hS M.cval φ
-  have hwp := groundCheckWP_of_WPP h.check
-  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check h.inst
-  have hG := groundFactsWP_of_check hwp
-  have hC := caseFactsReadP_of_checkWP hwp
-  have hPU := punitPropFacts_of_checkWPP h.check
-  have hNC := noCanonA_of_check h.noCanon
-  have hLD := litDefs_of_check h.litDefs
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check h.inst
+  obtain ⟨hfaith, hN, -, -⟩ := coreFacts_of_checkWPL h.check
   have hroot : (root, ([] : Levels)) ∈ Inst := hseeds root (List.mem_singleton_self _)
-  have hH := headRegimeS_of_sansK (sansK_of_checkWP hwp) h.headRegime
-  have hT := sitesOk_of_headRegime M'.defn_value M'.graded hH
-  have hLN := lawsNoCanon_of_model M' hLD
-  have hres := rootCanon_coreWK (M := M') hLN.core hG h.root
-    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG hT hI hU
-      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
-        hNC hU)
-      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words)
-      (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))))
+  have hLN := lawsNoCanon_of_model M' (litDefs_of_check h.litDefs)
+  have hres := rootCanon_faithWK (M := M') hLN.core hfaith hN h.root
+    (allPK_of_checkWPL h.check h.noCanon h.litDefs h.inst h.headRegime)
     ⟨h.root.ok, hroot⟩ hA hrun hcan φ ρ X (by rw [hc, hden]; exact hX)
   rw [hc, hden] at hres
   exact hres
@@ -258,8 +262,8 @@ theorem Grounded.app_denotes {ns : List Nat}
   have hS := selRetype_selEnv p env κ Sl
   obtain ⟨M', hc⟩ := model_selRetype M hS
   have hden := denotes_selRetype hS M.cval φ
-  have hG := groundFactsWP_of_check (groundCheckWP_of_WPP h.check)
-  have hF0 := natFacts M' hG.natBasis φ
+  have hN := (coreFacts_of_checkWPL h.check).2.1
+  have hF0 := natFacts M' hN φ
   obtain ⟨ci, hfr, hlr, -⟩ := h.root.stored
   have hd : Denotes M'.cval (selEnv p env κ Sl) φ ρ
       (Expr.mkAppN (.const (κ root) []) (ns.map fun n => (litE n : KExpr)))

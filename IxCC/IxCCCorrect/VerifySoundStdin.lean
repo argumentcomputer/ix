@@ -446,13 +446,14 @@ section GroundedByte
 
 variable {V : Type u} [Ix.Kernel.SetTheory V] {env : KEnv}
 
-/-- **`rootSound_coreWK_byte` at a canonical result**: mirrors `GroundRoot.rootCanon_coreWK`
-using `IxCCGrounding.ByteRoot.relV_byteArrayVal`. -/
-theorem rootCanon_coreWK_byte {M : Model V env} (hL : LawsCore M) (hgr : GradedLaw M.cval env)
+/-- **The `ByteArray`-input root theorem at a canonical result, from the faithfulness facts and the
+`Nat` basis**: mirrors `GroundRoot.rootCanon_faithWK` using
+`IxCCGrounding.ByteRoot.relV_byteArrayVal`. -/
+theorem rootCanon_faithWK_byte {M : Model V env} (hL : LawsCore M) (hgr : GradedLaw M.cval env)
     {p : Program} {sch : ExtSchema} {κ : CId → KKey}
     {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
     {res : FoTy} {R Wd : Prop} {Kd : CId → Prop}
-    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hfaith : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl)) (hN : NatBasis env)
     (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root [.byteArray] res.toExt)
     {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
     (hOkR : Ok' root [])
@@ -464,7 +465,6 @@ theorem rootCanon_coreWK_byte {M : Model V env} (hL : LawsCore M) (hgr : GradedL
     (hcan : CanonAt p res v) (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
     (hX : Denotes M.cval env φ ρ (.app (.const (κ root) []) (byteArrayE sch κ bs)) X) :
     Denotes M.cval env φ ρ (canonTerm κ v) X := by
-  have hN := hG.natBasis
   have hF0 := natFacts M hN φ
   have hAll := hAllK k
   obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
@@ -472,7 +472,7 @@ theorem rootCanon_coreWK_byte {M : Model V env} (hL : LawsCore M) (hgr : GradedL
   obtain ⟨hNatSt, hBA⟩ := hBaSt
   rw [IxCC.Src.run_eq] at hrun
   obtain ⟨f, hf, happ⟩ := Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root hR.mem
   rw [hfr] at hf2
   cases hf2
   have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i _ h; simp at h
@@ -519,7 +519,7 @@ theorem rootCanon_coreWK_byte {M : Model V env} (hL : LawsCore M) (hgr : GradedL
     cases hrelv with
     | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc hSc _ hfc' hPl hFl _ hfs _ =>
     have hc : cs[i]? = some c := hback c hSc s lv i 0 0 tyc hdc
-    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hG.faith hE hd hc φ
+    obtain ⟨_, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hfaith hE hd hc φ
     obtain ⟨_, _, cvc, hfc, hlc, _⟩ := hctors i c hc
     obtain rfl := List.eq_nil_of_length_eq_zero (relVs_length hfs)
     have hnf : nf = 0 := by simpa using hFl.symm
@@ -532,15 +532,15 @@ theorem rootCanon_coreWK_byte {M : Model V env} (hL : LawsCore M) (hgr : GradedL
       hL.cval_params _ _ hfc ψ φ (by simp [ConstantInfo.toConstantVal, hlc])]
     exact (hden ρ _).mpr rfl
 
-/-- **The decided hypotheses of the Pc-Prop `ByteArray`-input root theorem** (on `selEnv`). -/
+/-- **The decided hypotheses of the typed-let `ByteArray`-input root theorem** (on `selEnv`). -/
 structure GroundedByte (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
     (lpsOf : CId → List Nat) (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
     (Inst : List (CId × Levels)) (root : CId) (res : FoTy) : Prop where
-  check : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true
+  check : groundCheckWPL p (selEnv p env κ Sl) κ lpsOf ann Sl = true
   noCanon : noCanonAB p (selEnv p env κ Sl) κ Sl = true
   litDefs : litDefsB (selEnv p env κ Sl) = true
   inst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true
-  headRegime : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true
+  headRegime : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true
   root : RootFactsExt p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root [.byteArray] res.toExt
   ctors : ByteArrayCtors p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) (OkIn p ann Inst)
 
@@ -559,17 +559,10 @@ theorem GroundedByte.same {p : Program} {sch : ExtSchema} {κ : CId → KKey}
   have hS := selRetype_selEnv p env κ Sl
   obtain ⟨M', hc⟩ := model_selRetype M hS
   have hden := denotes_selRetype hS M.cval φ
-  have hwp := groundCheckWP_of_WPP h.check
-  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check h.inst
-  have hG := groundFactsWP_of_check hwp
-  have hC := caseFactsReadP_of_checkWP hwp
-  have hPU := punitPropFacts_of_checkWPP h.check
-  have hNC := noCanonA_of_check h.noCanon
-  have hLD := litDefs_of_check h.litDefs
+  obtain ⟨hseeds, -, -⟩ := instFacts_of_check h.inst
+  obtain ⟨hfaith, hN, -, -⟩ := coreFacts_of_checkWPL h.check
   have hroot : (root, ([] : Levels)) ∈ Inst := hseeds root (List.mem_singleton_self _)
-  have hH := headRegimeS_of_sansK (sansK_of_checkWP hwp) h.headRegime
-  have hT := sitesOk_of_headRegime M'.defn_value M'.graded hH
-  have hLN := lawsNoCanon_of_model M' hLD
+  have hLN := lawsNoCanon_of_model M' (litDefs_of_check h.litDefs)
   -- Existence of denotation in `M'` (and hence in `M`)
   obtain ⟨ci, hfr, hlr, -⟩ := h.root.stored
   have hBaSt : ExtTypeStored p (selEnv p env κ Sl) sch κ (· ∈ Sl) .byteArray :=
@@ -585,13 +578,8 @@ theorem GroundedByte.same {p : Program} {sch : ExtSchema} {κ : CId → KKey}
       (.app ((den_const0 hfBM hlBM).mpr rfl)
         (.app (.app ((den_const_zero1 hLN.cval_params hfAM hlAM).mpr rfl) ((den_const0 hfU hlU).mpr rfl))
           ((byteListE_den M' hLN.cval_params hNatSt hBA φ ρ bs _).mpr rfl)))
-  have hRes' := rootCanon_coreWK_byte (M := M') hLN.core M'.graded hG h.root
-    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG hT hI hU
-      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
-        hNC hU)
-      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
-      (wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words)
-      (strFacts_of_noE9B (noE9_of_sansK (sansK_of_checkWP hwp)))))
+  have hRes' := rootCanon_faithWK_byte (M := M') hLN.core M'.graded hfaith hN h.root
+    (allPK_of_checkWPL (M := M') h.check h.noCanon h.litDefs h.inst h.headRegime)
     ⟨h.root.ok, hroot⟩ h.ctors hBa hrun hcan φ ρ _ hApp'
   rw [hc, hden] at hApp' hRes'
   exact ⟨_, hApp', hRes'⟩
@@ -618,11 +606,11 @@ def groundOkStdinB (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Inpu
     (Inst : List (CId × Levels)) : Bool :=
   rootCheckExt src env' sch κ Sl ann root [.byteArray] res.toExt &&
   byteArrayCtorsB src env' sch κ lpsOf ann Sl Inst &&
-  groundCheckWPP src env' κ lpsOf ann Sl &&
+  groundCheckWPL src env' κ lpsOf ann Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
   decide (addr = target) &&
   decide (key target = some (κ root)) &&
   bytesAddrsMatchB addrs key sch κ &&
@@ -782,14 +770,14 @@ theorem groundShapeStdinPred_sound {claim : Claim} {addrs : BytesAddrs} {r : Env
       obtain ⟨⟨⟨-, hok⟩, hshape⟩, habi⟩ := h
       unfold groundOkStdinB at hok
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hRext, hCtors⟩, hWPP⟩, hNC⟩, hLD⟩, hInst⟩, hHR⟩, haddr⟩, hkey⟩,
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hRext, hCtors⟩, hWPL⟩, hNC⟩, hLD⟩, hInst⟩, hHR⟩, haddr⟩, hkey⟩,
         hAddrs⟩, hIds⟩, hResOk⟩ := hok
       subst haddr
       refine ⟨?_, root, res, rfl, hres, hshape⟩
       rw [← habi]
       exact ⟨sch, keyFnOfMap κ, lpsMapK (KTab.of r.kenv) (keyFnOfMap κ), ann, Sl, Inst, root, res,
         hr, hres, hkey, bytesAddrsMatch_of_check hAddrs, idsMatchSchema_of_check hIds,
-        ⟨hWPP, hNC, hLD, hInst, hHR, rootFactsExt_of_check hRext, byteArrayCtors_of_check hCtors⟩,
+        ⟨hWPL, hNC, hLD, hInst, hHR, rootFactsExt_of_check hRext, byteArrayCtors_of_check hCtors⟩,
         resultOk_sound hResOk⟩
 
 /-! ## Canonical results and `AgreesStdin` from `srcByteEval` -/

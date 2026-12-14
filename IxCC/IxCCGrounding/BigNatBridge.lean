@@ -49,7 +49,7 @@ What remains for Wave 3b / Wave 4 (outside `IxCCGrounding/**`, after `arrays-wir
    `LimbWord`'s already-proved adequacy theorems (`clz64_accel`, `mulWide64_accel`,
    `divWide64_accel`, `addCarry64_accel`, `subBorrow64_accel`).
 3. Freezing `IxCC.BigNat.NatEntry` in `Ixon` together with its Layer-1 theorem proofs and
-   `ArraySpec` / `LimbOps` equation seeds, and running `groundCheckBigNat` + `BigNatBridge`'s
+   `ArraySpec` / `LimbOps` equation seeds, and running `groundCheckBigNatL` + `BigNatBridge`'s
    decidable basis/equation checks on the frozen closure.
 
 Until (1)–(3) are wired on the frozen `BigNat` closure, the minimal remaining Layer-3 entry in
