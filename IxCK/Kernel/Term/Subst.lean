@@ -20,7 +20,7 @@ substitution facts that are actually needed are *semantic* ones
 (`IxCK/Kernel/Semantics/*`).  Everything below is definitions plus their
 constructor-wise `rfl` equations; what syntactic commutation the
 bridge does need is filed with the bridge, in
-`IxCK/Kernel/Verify/Denote/SubstAlgebra.lean` until task #221 deleted it
+`IxCK/Kernel/Verify/Denote/SubstAlgebra.lean` until it was deleted
 unread; the live algebra is `IxCK/Kernel/Model/IndSubst.lean`'s, at
 `AnnotTerm`.
 -/

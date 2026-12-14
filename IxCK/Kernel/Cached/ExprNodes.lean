@@ -50,7 +50,7 @@ enumerated here by hand and this list is the pin.  It has ONE row.
 1. **The `@[computed_field]` machinery**.  The per-node derived
    data (`hash`, `bvarB`, `fvarB`, `hasLP` — since task #167 one
    packed `UInt64`, `Expr.data`, and since 2026-11 the 64-bit hash in a
-   second word, `Expr.hashW`; since task #176 P3 also
+   second word, `Expr.hashW`; also
    `Name.hashData` and `Level.hashData`, the cached hashes
    `Lean.Name`/`Lean.Level` and the C++ kernel keep too, and
    `Level.hasParamData`, the has-parameter bit they keep beside the
@@ -133,7 +133,7 @@ so nothing is added at runtime. -/
 
 /-! ## Equality, hashing and the trust census
 
-Both moved to `IxCK/Kernel/Expr.lean` at task #172 B3a, with the type
+Both moved to `IxCK/Kernel/Expr.lean`, with the type
 itself: `BEq Expr` must be **one** instance tree-wide (the pure tier
 compares `Expr`s too, and two defeq-but-distinct instances make `rw`
 and `simp` fail across the seam — measured, on `DiscC5`'s `defeqStep`

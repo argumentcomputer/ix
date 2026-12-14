@@ -7,7 +7,7 @@ import IxCK.Kernel.Verify.IotaWalkInv
 @[expose] public section
 
 /-!
-# The declaration-level RUN inversions (task #148 T6; the derivation
+# The declaration-level RUN inversions (the derivation
 half removed 2026-09-05)
 
 Three inversions from `checkDecl`'s own steps into the V-free run
@@ -39,7 +39,7 @@ open Ix.Kernel.Term Ix.Kernel.Verify
 
 variable {ev : Evidences md}
 
-/-- **`certifyNatEqs`, exposed as runs** (task #161 P4 H1 at the
+/-- **`certifyNatEqs`, exposed as runs** (at the
 literal tier): the verdict is one `isDefEqCore` success per equation,
 and the recorded form is the checker's literal call —
 `fueledOps_isDefEq` at fuel `F`, depth `2`.  The P tier's
@@ -100,7 +100,7 @@ theorem foldlM_installBasisDecl_invR :
 
 /-- **The pinned-block install, bridged.**  Stated over
 `checkBasisDecl` and not over `checkDecl`'s `.basisDecl` arm, because
-since task #293 three arms share that body: the fold's own
+three arms share that body: the fold's own
 `basisDecl` kind, a stream block `basisPinHit` recognises, and the
 first quotient record `quotPinHit` recognises. -/
 theorem declBasisRunOf {env env₂ : Env md} {kind : BasisKind}

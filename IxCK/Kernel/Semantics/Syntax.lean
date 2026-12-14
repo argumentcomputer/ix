@@ -5,7 +5,7 @@ public import IxCK.Kernel.Term.Subst
 @[expose] public section
 
 /-!
-# `AnnotTerm`: the sort-annotated variant of `Term` (task #151, tier A)
+# `AnnotTerm`: the sort-annotated variant of `Term`
 
 `Term` (`IxCK/Kernel/Term/Syntax.lean`) carries **no** universe information at
 its binders: `pi A B` and `lam A b` are the bare formers.  Without a
@@ -23,7 +23,7 @@ numeral sorts**:
 | `lam A b` | `lam u A b` | the sort `u` of the body's **type** (the codomain), which `interp` dispatches on |
 | everything else | the same node | none |
 
-**Design rulings this file implements** (task #151's own):
+**Design rulings this file implements**:
 
 * **Ground numerals, not `Level`s.**  `Term` already evaluates every
   level expression at its use site (`IxCK/Kernel/Term/Syntax.lean`'s "universe
@@ -35,11 +35,11 @@ numeral sorts**:
   it: the rules tier's `Infer.forallE` carries the sort premises of
   both binder positions and `Infer.lam` the codomain's
   (`IxCK/Kernel/Rules/Rel.lean`).  Hence:
-* **There is no `letE` former at all** (task #241) — the slot question
+* **There is no `letE` former at all** — the slot question
   is moot: no stored expression carries a `let`, so the denotation's
   `letE` clause is `none` and the node never reaches this syntax.  See
   `IxCK/Kernel/Term/Syntax.lean` and `IxCK/Kernel/Verify/Denote.lean`.
-* **`eqE` gets no annotation**, and since task #237 carries no type
+* **`eqE` gets no annotation**, and carries no type
   slot either — exactly as `Term` does; see
   `IxCK/Kernel/Term/Syntax.lean` on why the type was never constrained.
 
@@ -79,7 +79,7 @@ inductive AnnotTerm where
   /-- `(_ : ty) → body`, with `ty`'s sort `u` and `body`'s sort `v` -/
   | pi (u v : Nat) (ty body : AnnotTerm)
   /-- `@Eq _ lhs rhs`; no annotation, and no type slot either, as in
-  `Term` (task #237) -/
+  `Term` -/
   | eqE (lhs rhs : AnnotTerm)
   /-- first field of a pair -/
   | fst (e : AnnotTerm)
@@ -178,7 +178,7 @@ def mkAppN (f : AnnotTerm) : List AnnotTerm → AnnotTerm
     mkAppN f (a :: as) = mkAppN (.app f a) as := rfl
 
 /-- `Term.projPair?`'s transpose: decode the checker's projection index
-for the pinned pair (task #225).  The bound `i < 2` that the single
+for the pinned pair.  The bound `i < 2` that the single
 `proj i e` former carried as a side condition is this function's
 `none` branch. -/
 def projPair? : Nat → AnnotTerm → Option AnnotTerm

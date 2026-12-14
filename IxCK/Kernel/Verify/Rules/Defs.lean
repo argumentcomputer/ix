@@ -9,7 +9,7 @@ import IxCK.Kernel.Verify.InferLemmas
 public section
 
 /-!
-# The bridge's statements: run ⇒ derivation (task #305)
+# The bridge's statements: run ⇒ derivation
 
 One predicate per fueled entry point of the `.verified` pure knot: an
 accepting run at `fuel` yields a derivation in the rules tier

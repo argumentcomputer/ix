@@ -18,13 +18,13 @@ environment, and a fully checked environment carries the graded model
 (`fullyChecked_sound`), so no constant of type `False` (or `Empty`) is
 stored in what the fold accepts.
 
-**At every evidence** (task #304, step 4): the fold's evidence parameter is
+**At every evidence** (step 4): the fold's evidence parameter is
 free in all three letters below (`checkDecls μ ev ds`), because
 nothing the model tier consumes reads which evidence enabled an
 operation.  Each entry's statements are these at the evidence of the role
 table it admitted.
 
-Retired at task #172 with the arena they were fed from: the
+Retired with the arena they were fed from: the
 `checkDecls` letters (`SPC_*` and `input_SPC_*`), which took a
 `WFStore` and a `List DeclP` and converted once before folding.
 
@@ -84,7 +84,7 @@ theorem no_proof_of_False_cached_cfg (V : Type w) [SetTheory V]
   obtain ⟨mp⟩ := checkDecls_sound_cfg (V := V) hμ h
   exact fun c hc hty => no_constant_of_False mp c hc hty
 
-/-- **The fold's letter about `False`** (task #181): the same letter at
+/-- **The fold's letter about `False`**: the same letter at
 the pinned `False` block — no hypothesis about how the stream declared
 `False`.  The step the main corollary rests on is this at `.verified`. -/
 theorem no_proof_of_False_cached (V : Type w) [SetTheory V]

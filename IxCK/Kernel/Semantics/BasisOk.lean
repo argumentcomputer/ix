@@ -8,7 +8,7 @@ public import IxCK.Kernel.Semantics.Interp
 /-!
 # `bval_mem_type` — every built-in inhabits its annotated type
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161: the
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2: the
 module already imported nothing but base, and the graded lane needs it.
 Path and module name changed; namespaces, statements and proofs
 verbatim.)*

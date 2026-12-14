@@ -100,7 +100,7 @@ theorem checkProjTy_inv {env' : Env md} {T ctorName : Key md} {lps : List LevelP
     pty.looseBVarsBounded 0 = true ∧
     pty.hasFvar = false ∧
     pty.allLevelParamsDefined lps = true ∧
-    -- task #148 T6: the telescope guard, which `ProjFnR` records
+    -- the telescope guard, which `ProjFnR` records
     (pty.stripPis (nP + 1)).isSome = true := by
   simp only [checkProjTy, Bind.bind, Except.bind] at h
   by_cases hround : ((mty.renameConsts (projBack T ctorName nF)).renameConsts
@@ -273,8 +273,8 @@ theorem checkProjRule_inv {env' : Env md} {pty : Expr md} {cvj : ConstantVal md}
 type slot carries no syntactic pin (hygienic binder names and
 dependent field types spelled through projections defeat any pin);
 instead both equation sides carry definitional type certificates at
-the opened telescope (task #100 stage 3), and the slot itself one
-against the sort its `Eq.{ℓA}` names (task #146). -/
+the opened telescope, and the slot itself one
+against the sort its `Eq.{ℓA}` names. -/
 theorem checkProjIota_inv {env' : Env md} {T ctorName : Key md}
     {lps : List LevelParam} {cvj : ConstantVal md} {nP nF i : Nat} {u : Unit}
     (h : checkProjIota mode (fueledOps mode F) env' env' T ctorName lps cvj nP
@@ -308,8 +308,8 @@ theorem checkProjIota_inv {env' : Env md} {T ctorName : Key md}
             (sbodyO.getAppArgs.getD 2 (.bvar 0)) = .ok tr ∧
           isDefEqCore mode env' F (nP + nF) tr
             (sbodyO.getAppArgs.getD 0 (.bvar 0)) = .ok true) ∧
-        -- task #146's slot-sort certification is a TT-lane check
-        -- (task #147): delivered only at `mode.ttChecks`
+        -- the slot-sort certification is a TT-lane check:
+        -- delivered only at `mode.ttChecks`
         (mode.ttChecks = true →
           ∃ tα, inferTypeCore mode env' F (nP + nF)
             (sbodyO.getAppArgs.getD 0 (.bvar 0)) = .ok tα ∧
@@ -463,7 +463,7 @@ theorem checkProjIota_inv {env' : Env md} {T ctorName : Key md}
   intro h
   dsimp only [Expr.getAppFn, eqHeadLevel] at h
   try dsimp only at h
-  -- task #147: the slot-sort certification is gated on the mode
+  -- the slot-sort certification is gated on the mode
   cases htt : mode.ttChecks with
   | false =>
     exact ⟨tcv, tval, sbinders, cbindersR, cbody, tySlot, ℓA,

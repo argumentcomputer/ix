@@ -7,7 +7,7 @@ public import IxCK.Kernel.Verify.EnvPreds
 @[expose] public section
 
 /-!
-# Canonical annotations (task #151 tier C — the R1 resolution of WALL 3)
+# Canonical annotations (the R1 resolution of WALL 3)
 
 `denoteAnnot` is `denote` fused with the checker's *own* sort computation:
 each binder numeral is the sort `inferTypeCore` + `whnf` produce — the
@@ -187,7 +187,7 @@ def denoteAnnot (mode : CheckMode) (acval : Key md → (LevelParam → Nat) → 
     let aa ← denoteAnnot mode acval env φ fuel d a
     some (.app fa aa)
   | _, .letE _ _ _ _ =>
-    -- **`none` by design** (task #241); see `denoteMeta`'s clause
+    -- **`none` by design**; see `denoteMeta`'s clause
     none
   | d, .proj sn i e => do
     let ea ← denoteAnnot mode acval env φ fuel d e

@@ -11,7 +11,7 @@ The pinned basis blocks, the standard-axiom prerequisite families and
 the compiler-trust pins are all *raw* `ConstantInfo`s: exactly what an
 export carries for them, which is exactly the toolchain's own
 `Init.Prelude` declaration — binder names and infos
-are not part of an `Expr` (task #205; `piI`/`lmI` mark where the
+are not part of an `Expr` (`piI`/`lmI` mark where the
 signature says `{…}`, for the reader), the `pw` datum at the parse
 placeholder `.never` — and every install-computed recursor-rule
 field at its parse placeholder (`ctorParams := 0`, `fire := .inert`).
@@ -74,8 +74,8 @@ def type1 : Expr md := .sort (.succ .zero)
 /-- A constant, at the given universe arguments. -/
 def cnst (n : Key md) (us : List Level := []) : Expr md := .const n us
 
-/-! **Binder names and binder infos are for the reader only** (tasks
-#203/#205).  `Expr` carries neither (task #205: the official kernel's
+/-! **Binder names and binder infos are for the reader only**.
+`Expr` carries neither (the official kernel's
 equality and hash ignore both, so the fields were dropped outright), so
 `pi "a"`/`piI "α"`/`lm`/`lmI` take the `Init.Prelude` spelling purely
 so a reader can line the pin up binder by binder; `piI`/`lmI` mark

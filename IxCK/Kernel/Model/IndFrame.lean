@@ -5,7 +5,7 @@ import IxCK.Kernel.Model.Annot.BitInst
 public section
 
 /-!
-# The P-tier frame kit (task #161, IND TIER part 3, step 1)
+# The P-tier frame kit (IND TIER part 3, step 1)
 
 `Install/IndFrameS.lean`'s machinery at the validated-reading currency
 — the environment vocabulary the surviving modeled-iota stages

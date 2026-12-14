@@ -7,7 +7,7 @@ import IxCK.Kernel.Verify.Mono
 public section
 
 /-!
-# The two halves are `checkDecl` (task #253)
+# The two halves are `checkDecl`
 
 `installConstantVal`/`installValue` and `checkValueGroup`
 (`IxCK/Kernel/CheckerSplit.lean`) are the install and check halves

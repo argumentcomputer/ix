@@ -230,11 +230,11 @@ def liftLooseBVars (amount : Nat) : (cutoff : Nat) → Expr md → Expr md
   | _, .lit l => .lit l
   | c, .proj s i e => .proj s i (liftLooseBVars amount c e)
 
-/-! ### `liftLooseBVars`, memoized (task #210 Part B)
+/-! ### `liftLooseBVars`, memoized
 
 The recursor generators lift every constructor field domain into the
 rule and recursor telescopes; on a DAG-shared field type the tree walk
-does not finish (task #215's `tower_struct`).  The same `@[csimp]`
+does not finish (e.g. `tower_struct`).  The same `@[csimp]`
 arrangement as `instantiate1` below; keyed by the node and the cutoff,
 dropped after each call (the answer depends on `amount`). -/
 
@@ -458,9 +458,9 @@ def instantiate1 (e : Expr md) (v : Expr md) (d : Nat := 0) : Expr md :=
   | .lit l => .lit l
   | .proj s i e => .proj s i (instantiate1 e v d)
 
-/-! ### `instantiate1`, memoized (task #215)
+/-! ### `instantiate1`, memoized
 
-The third row of task #213's tree-size-budget audit: `instantiate1`
+The third row of the tree-size-budget audit: `instantiate1`
 inside `openPisAtFvars` (`IxCK/Kernel/CheckerBase.lean`) opens a
 `∀`-telescope one binder at a time, and each step rebuilds the whole
 remaining telescope — `O(tree)` per binder on a DAG-shared type.
@@ -673,7 +673,7 @@ def instantiate1Fast (e v : Expr md) (d : Nat := 0) : Expr md :=
     exact instantiate1_of_bvarBound_le e v d (by rwa [← bvarB_eq])
   · exact (instantiate1Go_spec e d {} Inst1MemoInv.empty).1.symm
 
-/-- Bulk instantiation (task #50): substitute the replacement list `vs`
+/-- Bulk instantiation: substitute the replacement list `vs`
 for the bound variables `bvar d, bvar (d + 1), …` in one traversal —
 `vs[0]` replaces `bvar d` (the *innermost* binder of a peeled
 telescope), `vs[i]` replaces `bvar (d + i)`; loose `bvar`s above the
@@ -719,11 +719,11 @@ decreasing_by
     | (apply Prod.Lex.left; simp [List.length_take]; omega)
     | (apply Prod.Lex.right; simp; omega)
 
-/-! ### `instantiateList`, memoized (task #210 Part B)
+/-! ### `instantiateList`, memoized
 
 `openPisAtFvars` (`IxCK/Kernel/CheckerBase.lean`) instantiates
 each domain of a telescope in one `instantiateList` pass — a tree walk
-that does not finish on a DAG-shared domain (task #215's
+that does not finish on a DAG-shared domain (e.g.
 `tower_struct`).  The same `@[csimp]` arrangement as `instantiate1`
 above, keyed by the node and the cursor with the replacement list
 fixed; the `bvar` case (the recursion into a replacement, the identity
@@ -940,7 +940,7 @@ def instantiateListFast (e : Expr md) (vs : List (Expr md)) (d : Nat := 0) : Exp
     exact instantiateList_of_bvarBound_le e vs d (by rwa [← bvarB_eq])
   · exact (instantiateListGo_spec e d {} InstLMemoInv.empty).1.symm
 
-/-! ### `resetMeta` (task #210 Part D)
+/-! ### `resetMeta`
 
 Every binder's datum reset to the parse placeholder `.never`, its
 contracts kept: the stream's recursor rules are compared syntactically
@@ -1177,7 +1177,7 @@ def abstract1 (e : Expr md) (d : Nat) (k : Nat := 0) : Expr md :=
   | .lit l => .lit l
   | .proj s i e => .proj s i (abstract1 e d k)
 
-/-- Bulk abstraction (task #72): close `k` binders in one traversal —
+/-- Bulk abstraction: close `k` binders in one traversal —
 replace `fvar (d + i) …` leaves (`i < k`) by the bound variable of the
 `i`-th binder counted outermost-first, i.e. `bvar (c + (d + k - 1 - idx))`
 at the traversal cursor `c` (bumped under binders; `fvar` type
@@ -1263,7 +1263,7 @@ decreasing_by all_goals first
 `k` at the root)?  Input declarations must satisfy `looseBVarsBounded 0`.
 The pure walk is the specification; the executed function is the
 `O(1)` loose-bvar field read (`looseBVarsBoundedFast`, `@[csimp]`
-below, task #210 Part B). -/
+below). -/
 def looseBVarsBounded (k : Nat) : Expr md → Bool
   | .bvar i => i < k
   | .fvar _ _ => true
@@ -1278,7 +1278,7 @@ def looseBVarsBounded (k : Nat) : Expr md → Bool
 /-- Is the expression a λ?  The λ-rule's codomain-sort check (task
 #152) fires once per λ *chain* — at the innermost binder, whose body
 is not itself a λ — because that is the granularity the interned
-binder-telescope loop (task #72) can reproduce. -/
+binder-telescope loop can reproduce. -/
 def isLam : Expr md → Bool
   | .lam .. => true
   | _ => false
@@ -1293,7 +1293,7 @@ def lamPw : Expr md → Option PropWhen
   | _ => none
 
 /-- The ∀ twin of `lamPw`: a ∀ node's prop-ness datum, read off the
-node.  Task #161 P5 repair — `annotPwPi` reads it to realise the
+node.  `annotPwPi` reads it to realise the
 telescope collapse (`zeronessOf (imax u v) = zeronessOf v`) as a chain
 rule, exactly as `annotPwLam` reads `lamPw`. -/
 def forallPw : Expr md → Option PropWhen
@@ -1379,7 +1379,7 @@ def renameConsts (f : Key md → Key md) : Expr md → Expr md
   -- rename-invariant by construction.
   | .proj s i e => .proj s i (renameConsts f e)
 
-/-! ### `renameConsts`, memoized (task #215)
+/-! ### `renameConsts`, memoized
 
 `renameConsts` is a plain structural **rebuild**, so on a DAG-shared
 argument it costs `O(tree)`, not `O(DAG)` — the second row of task
@@ -1756,7 +1756,7 @@ field read license the traversal cutoff it guards.  Self-contained:
 they mention nothing but `Expr`.
 
 They lived in `IxCK/Kernel/ArenaWF.lean` (the parallel-array
-exactness proofs) and `IxCK/Kernel/Verify/IExpr.lean` until task #172's
+exactness proofs) and `IxCK/Kernel/Verify/IExpr.lean` until the
 interned removal; the cached engine's field facts
 (`IxCK/Kernel/Verify/Cached/Erase.lean`) are stated against them. -/
 
@@ -1798,7 +1798,7 @@ theorem fvarRange_bne_zero {x : Expr md} : (x.fvarRange != 0) = x.hasFvar := by
       cases hh
     simpa using hne
 
-/-! ## The saturated branch of the packed range fields (task #167)
+/-! ## The saturated branch of the packed range fields
 
 `Expr.bvarBRaw`/`Expr.fvarBRaw` (`Kernel/Expr.lean`) are the packed
 word's 15-bit range fields; they *saturate* at `satRange`.  The
@@ -1861,11 +1861,11 @@ saturated branch alone — the exact memoized recomputation.  Equal to
   if r == satRange then fvarRangeMemo e else r
 
 
-/-! ### The range fields are exact; `looseBVarsBounded` and `hasFvar` read them (task #210 Part B)
+/-! ### The range fields are exact; `looseBVarsBounded` and `hasFvar` read them
 
-Moved here from `Verify/Cached/Erase.lean` (task #172 B3a) so that the
+Moved here from `Verify/Cached/Erase.lean` so that the
 executed `looseBVarsBounded` and `hasFvar` can be the `O(1)` field
-reads: the tree walks did not finish on task #215's `tower_struct` (a
+reads: the tree walks did not finish on `tower_struct` (a
 depth-60 DAG tower in a structure field), where the recursor-generation
 checks ask them of the block's types.  Swapped in by `@[csimp]`, as the
 memos above: kernel-checked, no trust point, the pure walks stay the
@@ -2018,7 +2018,7 @@ def looseBVarsBoundedFast (k : Nat) (e : Expr md) : Bool := decide (e.bvarB ≤ 
 
 
 /-! ### `abstract1` reads the fvar-range field, and memoizes
-(tasks #226, #233)
+
 
 `abstract1` closes a binder body by turning `fvar d` leaves into
 `bvar k`, and it rebuilds every node on the way — so on a
@@ -2038,7 +2038,7 @@ says the field is the range, and `@[csimp]` swaps the guarded walk in
 for the pure one: kernel-checked, no trust point, and the pure
 definition stays the one every proof consumes.
 
-**The cutoff is not the whole answer** (task #233).  It stops the walk
+**The cutoff is not the whole answer**.  It stops the walk
 at a subterm that cannot contain `fvar d`; it cannot stop it at one
 that does.  A tower built *over* the very variable being abstracted —
 `tests/e2e/tower_usedlater.ndjson`, whose field type is a depth-60
@@ -2076,7 +2076,7 @@ theorem Abs1MemoInv.insert {d : Nat} {memo : Std.HashMap (Expr md × Nat) (Expr 
 
 /-- The executed `abstract1`: the fvar-range field read cuts the walk
 off at every node that cannot contain `fvar d`, and the memo shares
-the rebuild of every node that can (task #233 — the cutoff and the
+the rebuild of every node that can (the cutoff and the
 memo are complementary: a term whose shared tower is built *over* the
 fvar being abstracted passes the cutoff at every node and was rebuilt
 once per path).  The memo is keyed by the node and the binder cursor
@@ -2228,7 +2228,7 @@ def abstract1Fast (e : Expr md) (d : Nat) (k : Nat := 0) : Expr md :=
 /-! ### `lowerBVars` reads the loose-bvar bound, and memoizes
 
 `lowerBVars` rebuilds every node it walks, so on a DAG-shared term it
-is `O(tree)` — the same shape `abstract1` had before task #233.  It is
+is `O(tree)` — the same shape `abstract1` used to have.  It is
 the walk the modeled route runs on the rule-prefix pins
 (`Kernel/Inductives/Modeled.lean`, `Kernel/DeclCheck.lean`) and the
 in-process modeller runs on the nested rung's motives, pins and
@@ -2450,7 +2450,7 @@ def lowerBVarsFast (amount : Nat) (c : Nat) (e : Expr md) : Expr md :=
 
 The pure capture-avoiding substitution is the last of the three
 rebuilds on an install path without either guard (the cached engine's
-twin, `Cached.instantiate1Lift`, has carried both since task #214):
+twin, `Cached.instantiate1Lift`, has carried both):
 `Frontend/ProjRec` and `structProjBodiesGo` run it down a constructor
 telescope, and the in-process modeller's nested rung runs it through
 the specialised container.  `tests/e2e/tower_nested.ndjson` is what
@@ -2693,12 +2693,12 @@ succeeds without walking either expression. -/
 `hasLP` computed field (`IxCK/Kernel/Expr.lean`); the lemmas below
 are the shortcuts a `false` reading licenses.  Self-contained, and the
 cached engine's field facts (`IxCK/Kernel/Verify/Cached/Erase.lean`) are
-stated against them.  They lived in `IxCK/Kernel/ArenaWF.lean` until
-task #172. -/
+stated against them.  They lived in `IxCK/Kernel/ArenaWF.lean` before.
+-/
 
 /-- Whether a level mentions any parameter (the spec function of the
-eager `lparamBs` entries; official kernel `level.cpp` `has_param`,
-task #87). -/
+eager `lparamBs` entries; official kernel `level.cpp` `has_param`).
+-/
 def _root_.Ix.Kernel.Level.hasParam : Level → Bool
   | .param _ => true
   | .zero => false
@@ -2720,7 +2720,7 @@ theorem _root_.Ix.Kernel.Level.allParamsDefined_of_not_hasParam
 /-- Whether an expression mentions any level parameter (the spec
 function of the eager `eparamBs` entries; `fvar` type annotations
 included, matching `Expr.instantiateLevelParams`; binder prop-ness
-data included since task #161 — `instantiateLevelParams` substitutes
+data included — `instantiateLevelParams` substitutes
 into them, so the shortcut must see their parameters). -/
 def _root_.Ix.Kernel.Expr.hasLevelParam : Expr md → Bool
   | .bvar _ | .lit _ => false
@@ -2806,8 +2806,8 @@ theorem _root_.Ix.Kernel.Expr.instantiateLevelParams_eq_self
 
 /-! ### `instantiateLevelParams` reads the level-param flag, and memoizes
 
-The cached engine's twin (`Cached.instLevelParams`) has had both since
-task #210 Part B; the pure walk, which the install paths and the
+The cached engine's twin (`Cached.instLevelParams`) has had both;
+the pure walk, which the install paths and the
 in-process modeller run, had neither.  `tests/e2e/tower_mutual.ndjson`
 is what walks it — the modeller's generated declarations carry the
 block's constructor domains, and the substitution rebuilds each shared

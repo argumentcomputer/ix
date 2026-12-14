@@ -218,7 +218,7 @@ theorem denote_shiftFrom (hcl : ∀ n ψ, Term.Closed (cval n ψ)) {p : Nat} :
       | none => rfl
       | some B => simp only [Option.map_some, Term.liftN_lam]
   | .letE ty val body _, d, hpd, hfb => by
-    -- task #241: `denote` is `none` at a `letE`, on both sides
+    -- `denote` is `none` at a `letE`, on both sides
     simp only [Expr.shiftFrom, denote_letE, Option.map_none]
   | .proj s i e, d, hpd, hfb => by
     simp only [Expr.shiftFrom, denote_proj]

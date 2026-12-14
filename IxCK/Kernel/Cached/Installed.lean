@@ -29,7 +29,7 @@ declaration from CHECKING it:
   (`ValueGroup`, `IxCK/Kernel/CheckerSplit.lean` — the annotated
   value of a definition or opaque, the raw value of a theorem) together
   with the environment counter the declaration was installed at
-  (`fe.visibleBelow`, task #108).  Every other kind — axioms,
+  (`fe.visibleBelow`).  Every other kind — axioms,
   inductive and basis blocks, and the pinned `Nat`-operation and
   `reduce*` branches, whose checks are not separable from their
   installs — takes the ordinary step `checkDeclStepC`.  Every step
@@ -53,7 +53,7 @@ declaration from CHECKING it:
   `fullyChecked_checkDecls` says `checkDecls` returns its environment,
   `checkDecls_fullyChecked` that every accept yields one.
 
-**THE PIN LIST IS A PARAMETER** (task #304).  Every function of this
+**THE PIN LIST IS A PARAMETER**.  Every function of this
 fold — `checkDecls`, `annotDeclStep`, `annotStepC` and, below them,
 `checkDeclStepC`/`checkDeclC` and the `Expr`-level `checkDecl` — takes
 the role table's evidence (`Evidences`) its install gate checks,

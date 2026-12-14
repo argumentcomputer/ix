@@ -10,7 +10,7 @@ public import IxCK.Kernel.Verify.Denote.Install
 /-!
 # The `acval` install algebra — the install tier's V-free half
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161.
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2.
 The module's own title says it: this is the V-free half, and the one
 theorem that does mention `V` (`acvalWith_wellDenoted`) takes `WellDenoted` as a
 hypothesis and returns it — no `EnvS`, no `EnvModel`.  Its

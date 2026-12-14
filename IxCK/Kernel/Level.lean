@@ -1253,11 +1253,11 @@ def leq (l r : Level) : Option Bool :=
 
 /-- Decide semantic equality of two levels; `none` is an internal error.
 Syntactic equality decides directly — first on the levels themselves
-(`l == r`, which is pointer- and hash-first, task #176 P2), then on
+(`l == r`, which is pointer- and hash-first), then on
 their simplified forms (the reference kernels' fast path); otherwise
 antisymmetric `leq`, short-circuited.
 
-**Conformance note (restrictions-are-findings, task #176 P2).**  The
+**Conformance note (restrictions-are-findings).**  The
 first disjunct is what official's `is_equivalent` does and con-leche did
 not: `bool is_equivalent(level const & lhs, level const & rhs) {
 return lhs == rhs || normalize(lhs) == normalize(rhs); }`
@@ -1570,7 +1570,7 @@ def isNonZero : Level → Bool
   | .imax _ b => b.isNonZero
   | .param _ => false
 
-/-- The zero-ness datum of a level (task #161): the exact reading of
+/-- The zero-ness datum of a level: the exact reading of
 `{φ | eval φ l = 0}`.  `Ix.Kernel.Verify.PropWhen` proves
 `(zeronessOf l).holds φ = (eval φ l == 0)`.  Case notes: a `max` is
 zero iff both sides are (`inter`); an `imax` is zero iff its right
@@ -1645,11 +1645,11 @@ def zeronessOfFast (l : Level) : PropWhen :=
   · exact (zeronessOfPlain_eq l).symm
   · exact (zeronessGo_spec l {} MemoInv.empty).1.symm
 
-/-- Push a level-parameter substitution through a zero-ness datum
-(task #161): each parameter becomes its replacement's datum,
+/-- Push a level-parameter substitution through a zero-ness datum:
+each parameter becomes its replacement's datum,
 intersected — `Z(subst ks vs l)` is exactly
 `substPW ks vs (zeronessOf l)` (`Verify.PropWhen.zeronessOf_subst`).
-Canonical on output (`PropWhen.bindZ`, task #194): an unlisted
+Canonical on output (`PropWhen.bindZ`): an unlisted
 parameter reproduces `ifAllZero [n]`, so instantiating a declaration
 at its own parameters is the identity here too (`substPW_self`) —
 unconditionally, because every datum is canonical by construction. -/
@@ -1686,7 +1686,7 @@ def Expr.instantiateLevelParams (ks : List LevelParam) (us : List Level) : Expr 
   | .proj s i e => .proj s i (e.instantiateLevelParams ks us)
 
 /-- Are all level parameters occurring in `e` among `params`?  Binder
-prop-ness data included (task #161): their parameters are level
+prop-ness data included: their parameters are level
 parameters of the term — `instantiateLevelParams` substitutes into
 them, and its composition law needs them covered exactly as it needs
 the levels'. -/
@@ -1704,11 +1704,11 @@ def Expr.allLevelParamsDefined (params : List LevelParam) : Expr md → Bool
   | .lit _ => true
   | .proj _ _ e => e.allLevelParamsDefined params
 
-/-! ### `allLevelParamsDefined`, memoized (task #210 Part B)
+/-! ### `allLevelParamsDefined`, memoized
 
 The recursor-generation checks ask it of the recursor's type and of
 every rule body; a tree walk does not finish on a DAG-shared field
-type (task #215's `tower_struct`).  Swapped in by `@[csimp]` (the
+type (e.g. `tower_struct`).  Swapped in by `@[csimp]` (the
 arrangement of `IxCK/Kernel/ExprOps.lean`): kernel-checked, no
 trust point, the pure walk stays the spec.  Keyed by the node, dropped
 after each call (the answer depends on `params`). -/

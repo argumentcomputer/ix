@@ -61,7 +61,7 @@ theorem fvarsBelow_mono {d d' : Nat} (h : d ≤ d') :
   | .proj s i e => .proj s i (shiftFrom p e)
 
 /-- Shifting preserves the head shape, so the λ-rule's chain guard
-(task #152) reads the same on both sides of a shift. -/
+reads the same on both sides of a shift. -/
 theorem isLam_shiftFrom {p : Nat} :
     ∀ (e : Expr md), (shiftFrom p e).isLam = e.isLam := by
   intro e
@@ -712,7 +712,7 @@ theorem pisToLams_shiftFrom {p : Nat} :
     cases t <;> try rfl
     case fvar => simp only [shiftFrom]; split <;> rfl
     case forallE ty rest mb =>
-      -- task #161 P5: `pisToLams` emits the parse placeholder `.never`
+      -- `pisToLams` emits the parse placeholder `.never`
       -- (a ∀'s `pw` is not the λ's claim); the shift commutation is
       -- unaffected — `shiftFrom` never reads binder metadata.
       show (Expr.pisToLams k (shiftFrom p rest) (shiftFrom p body)).map

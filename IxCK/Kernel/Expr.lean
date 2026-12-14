@@ -307,12 +307,12 @@ instance : Inhabited (Squash Name) := ⟨LetDisplay.anon⟩
   eq_true (Subsingleton.elim a b)
 
 /-- Metadata carried by a binder (`forallE`, `lam`): the codomain
-prop-ness annotation `pw` (task #161 — the validated-annotation design;
+prop-ness annotation `pw` (the validated-annotation design;
 one datum per binder, written by the untrusted annotate pass or the
 input stream and *validated* by the checker; the reduction rules never
 read it).  Unannotated input defaults to `.never` at the parser — a
 definite, validatable claim.  The display `BinderInfo` that used to
-sit beside it is gone (task #205): the official kernel's equality and
+sit beside it is gone: the official kernel's equality and
 hash ignore it, so it was never data the checker held — the frontend
 validates a stream's spelling and drops it (`parseBinderInfo`).
 
@@ -477,10 +477,10 @@ def levelsHaveParam : List Level → Bool
   | u :: us => levelHasParam u || levelsHaveParam us
 
 /-- A level's hash: the cached `@[computed_field]`, so a `.sort`/`.const`
-node's `hash` field is `O(1)` in the level's size *and* exact (before
-task #176 P3 this was a depth-4-bounded walk, `Level.hashB`, because
+node's `hash` field is `O(1)` in the level's size *and* exact (formerly
+this was a depth-4-bounded walk, `Level.hashB`, because
 the level had nowhere to put a hash — the same trade `Expr.hashB` made
-before task #172 B3a). -/
+earlier). -/
 @[inline] def levelHash (u : Level) : UInt64 := u.hashData
 
 /-- `levelHash` folded over a level list. -/
@@ -488,7 +488,7 @@ def levelsHash : List Level → UInt64
   | [] => 13
   | u :: us => mixHash (levelHash u) (levelsHash us)
 
-/-! ## The packed node word (task #167)
+/-! ## The packed node word
 
 `Lean.Expr` stores its derived data in one `UInt64` (`Lean.Expr.Data`:
 a 32-bit hash, a 20-bit `looseBVarRange`, flags).  `Ix.Kernel.Expr` does
@@ -624,10 +624,10 @@ theorem lpOfData_pack (b f : UInt64) (lp : Bool)
 `fvar idx type`: an opened variable, identified by its de Bruijn level
 `idx` *and* its type.  Closed input terms contain no `fvar`s.
 
-## No display data (task #205, user ruling)
+## No display data (user ruling)
 
 The official kernel's `is_equal` and `hash` ignore binder names and
-`BinderInfo`s (`expr_eq_fn.cpp:52, :100-103`).  Task #203 first made
+`BinderInfo`s (`expr_eq_fn.cpp:52, :100-103`).  An earlier change first made
 every term the checker holds carry them at one normal form; the user's
 ruling on that — *"if we don't keep the names we should drop the
 fields!"* — is why `lam`/`forallE`/`letE` carry no binder name,
@@ -642,7 +642,7 @@ reader-facing argument (`IxCK/Kernel/Basis/Builder.lean`).  Error
 messages never printed a binder name; positions (de Bruijn level,
 constant name) are what they carry.
 
-## The computed field (task #172 B3a; packed at task #167)
+## The computed field (packed)
 
 Every node carries a block of derived data, **computed once at
 construction time** by Lean's `@[computed_field]` feature — exactly
@@ -757,7 +757,7 @@ namespace Expr
 /-- The node's 64-bit hash (`O(1)`, the `hashW` word).  The recurrence reads exactly
 what `is_equal` in the official kernel reads (`expr_eq_fn.cpp`) plus
 the validated `pw` datum and the binder modes
-(`BinderMeta.hashData`); there is no display data in a node (task #205),
+(`BinderMeta.hashData`); there is no display data in a node,
 so hashing and `DecidableEq` are α-equivalence outright. -/
 @[inline] def hash (e : Expr md) : UInt64 := e.hashW
 
@@ -776,7 +776,7 @@ end Expr
 /-- Hashing is the computed field: `O(1)`, no traversal.  (Before task
 #172 B3a this was a *node-budgeted* walk, `Expr.hashB`, because the
 pure representation had nowhere to put a hash.  `levelHash` kept a
-depth budget for the same reason until task #176 P3 gave `Level` its
+depth budget for the same reason until `Level` got its
 own computed field; no hash in the tree is budgeted any more.) -/
 instance : Hashable (Expr md) := ⟨Expr.hash⟩
 
@@ -1161,7 +1161,7 @@ by pointer and never walks. -/
     | _, _ => ⟨false, fun h => Bool.noConfusion h⟩
   else ⟨false, fun h => Bool.noConfusion h⟩
 
-/-! ### The memo discipline: memoise only what is shared (task #319)
+/-! ### The memo discipline: memoise only what is shared
 
 The memo is the substitution walks' (`IxCK/Kernel/Cached/ExprOpsC.lean`,
 "The substitution walks"), and the tree has ONE such discipline: at
@@ -1172,8 +1172,8 @@ recorded — a pair with an exclusive side cannot be queried again
 within this comparison, so it costs no key, no probe and no entry.
 This is the official kernel's `expr_eq_fn::check_cache` guard
 (`src/kernel/expr_eq_fn.cpp`: `if (is_shared(a) && is_shared(b))` in
-front of the probe and the write), which the task #240 record could
-not port because a Lean walk saw its arguments owned; task #317's
+front of the probe and the write), which an earlier record could
+not port because a Lean walk saw its arguments owned; now
 `withExclusive` reads a borrowed node's count, and `beqGoX`'s terms
 are borrowed already.
 
@@ -1181,7 +1181,7 @@ The child step `enterBeq` plays `enter*P`'s part: the pointer test,
 the computed-word test, the leaf test, then the two exclusivity
 reads.  There is NO cutoff — the node budget that used to keep the
 table away from small comparisons was the tree's second heuristic
-cutoff after the walks' and went with it (task #319) — so the table
+cutoff after the walks' and went with it — so the table
 appears at the first shared/shared pair proved equal, the root pair
 is never asked (it reaches `beqGoX` past `beqMemo`'s pointer and word
 tests and cannot recur), and nothing bounds the table but the
@@ -1390,7 +1390,7 @@ instance : LawfulBEq (Expr md) where
   eq_of_beq h := of_decide_eq_true h
   rfl := by simp [BEq.beq, Expr.beq]
 
-/-! ## The shared `bvar` pool (task #177)
+/-! ## The shared `bvar` pool
 
 A `bvar` node is the smallest thing this checker builds and the one it
 builds most: every substitution shifts loose indices, every abstraction

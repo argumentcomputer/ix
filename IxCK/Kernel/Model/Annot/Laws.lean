@@ -9,15 +9,15 @@ public import IxCK.Kernel.Verify.EnvGuards
 public section
 
 /-!
-# The environment laws (task #305 closing)
+# The environment laws
 
-The environment laws (task #305 closing): the definitions `EnvModelM`'s
+The environment laws: the definitions `EnvModelM`'s
 fields are stated over — the `Nat` recurrences, the `Eq` and opaque
 laws, the structure-capability laws, the fired modeled-iota contract,
 the tower projection law — in a module of their own so that the rules
 tier's inputs (`Model/Rules/Inputs.lean`) can name them without
 importing `EnvModelM`'s establishment surface.  They were in
-`Model/Annot/EnvModelM.lean` until task #305 closing; the docstrings
+`Model/Annot/EnvModelM.lean` before; the docstrings
 are the ones they carried there.
 -/
 
@@ -39,7 +39,7 @@ universe w
 variable {V : Type w} [SetTheory V]
 
 /-- **The structural-`Nat` recurrence law at the validated-annotation
-tier** (task #161, the wall's supplier): every stored structural
+tier** (the wall's supplier): every stored structural
 operation's defining equations read under `denoteMeta` and hold as
 `interp` equalities at the two-variable `Nat` context — `NatOpsV`
 (`Sound/Motives.lean`) with `denote`/`interp`/`cval` replaced by
@@ -130,7 +130,7 @@ tower is made of (the literal-tier seal II finding 1).  See the task
         interp V ρ (.app (.app (.app (m.acval eqName ψ) Aa) la) ra)
           ∈ˢ (univZero : V)
 
-/-! ## The structure-capability laws (task #161, caps tier)
+/-! ## The structure-capability laws (caps tier)
 
 `CapsOkV`'s mirror at the validated-annotation currency: the stored
 families' fired η and unit-like laws, value-level, keyed exactly as
@@ -278,7 +278,7 @@ install — `IndStepPB`'s bill). -/
     Ix.Kernel.reservedBasisNames.contains T = false →
     ∀ φ' : LevelParam → Nat, UnitLaw m φ' T cvT caps)
 
-/-! ## The fired modeled-iota contract (task #161, iota tier)
+/-! ## The fired modeled-iota contract (iota tier)
 
 `RecRuleLawV`/`RecRulesV`'s mirror (`Sound/Motives.lean:145/207`) at
 the validated-annotation currency.  This is the campaign's long pole;
@@ -320,7 +320,7 @@ deviation from the v1 shape is a recorded decision:
   `NatOps`/caps carried-reading pattern — establishment stores,
   preservation transfers forward, consumers identify by determinism).
 
-The statements are FROZEN (task #161, after the consumer validation
+The statements are FROZEN (after the consumer validation
 pass); they landed in `Interp/IotaLawP.lean` and moved here verbatim
 when `RecRules` became an `EnvModelM` field, exactly as the caps
 statements did — the field must mention them and `IotaLawP` imported
@@ -405,7 +405,7 @@ every deviation). -/
         = some Ra ∧
       (∀ ρ : Nat → V, WellDenotedV V ρ Ra) ∧
       -- The nested pins' open readings are carried with a
-      -- CONTEXT-GUARDED chain grading (task #161 part-6 probe
+      -- CONTEXT-GUARDED chain grading (a probe
       -- repair, ratified: the unconditional `∀ ρ` form was REFUTED —
       -- `not_uniform_wellDenoted_open_app` — because the checker's
       -- `checkAnnotList` certificate is about `pinsP`, the pins
@@ -665,7 +665,7 @@ dummy binders carry the reading only; the law never reads them. -/
   (∃ (cvT : ConstantVal md) (capsT : IndCaps md),
     env.find? T = some (.indInfo cvT capsT) ∧
     cvT.levelParams = entry.levelParams ∧
-    -- the η record, IF the family claims η (task #210 Part A: a
+    -- the η record, IF the family claims η (a
     -- recursive structure-like stores a table but claims no η —
     -- official's `is_structure_like` has `!is_rec`): the family is
     -- not a proposition, and the record names this table's shape
@@ -733,7 +733,7 @@ a real one, so the law is uniform — no flag premise. -/
     env.findProj? T i = some entry →
     TowerEntryLaw m φ T i entry
 
-/-! ## The install-tier residues (from `Model/Steps/*`, task #305 closing) -/
+/-! ## The install-tier residues (from `Model/Steps/*`) -/
 
 /-- **The leaf-validity residue** (the P tier's one new routed
 obligation): every stored leaf of the annotated valuation is

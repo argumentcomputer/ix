@@ -2,8 +2,8 @@ module
 
 /-!
 # The zero-ness datum `PropWhen` — representation, API and laws
-(task #161; the small-list constructors, 2026-09-06; the canonical
-representation, task #194, 2026-09-06)
+(the small-list constructors, 2026-09-06; the canonical
+representation, 2026-09-06)
 
 The binder annotation of the validated-annotation design: the reading
 of a codomain sort's zero-ness predicate `Z(l) = {φ | eval φ l = 0}`.
@@ -20,12 +20,12 @@ and never sees a constructor:
 * the comparison — which is **equality**: `=`/`==`/`DecidableEq`
   decide zero-ness agreement at every valuation (`eq_iff_holds`), so
   the checker's validation and defeq sites compare with `==` and no
-  separate comparison exists (task #197 deleted `equiv`);
+  separate comparison exists (`equiv` is gone);
 * the `inter`/`bindZ` algebra the substitution laws rest on
   (`inter_assoc`, `bindZ_inter`, `bindZ_go_append`,
   `bindZ_congr_names`, `bindZ_unit`, `paramsDefined_inter_of`).
 
-**Canonical by construction (task #194).**  Every value of the type is
+**Canonical by construction.**  Every value of the type is
 the unique representative of its parameter *set*: the parameter list
 is strictly ascending in `Nat`'s order (a universe parameter is a
 position, `LevelParam`), the invariant is carried by the constructors
@@ -35,8 +35,8 @@ themselves, and every producer (`ifAllZero`, `inter`, `bindZ`, hence
 (`ifAllZero_eq_iff`), `=`/`==`/`DecidableEq`/`Hashable` all decide
 zero-ness agreement, and the level-instantiation identity law
 (`Level.substPW_self`, `IxCK/Kernel/Verify/PropWhen.lean`) holds
-unconditionally — amendment 2's counterexample (DESIGN.md, task #161
-P1) was a *normalizing* substitution meeting a *non-canonical* input,
+unconditionally — amendment 2's counterexample (DESIGN.md)
+was a *normalizing* substitution meeting a *non-canonical* input,
 and non-canonical inputs no longer exist.
 
 What is *not* here is what is not about the datum alone: the laws
@@ -231,8 +231,8 @@ theorem canon_pair (p q : LevelParam) : canon [p, q] = merge [p] [q] := by
 
 end PropWhen
 
-/-- The private representation of the zero-ness datum (canonical since
-task #194).  The census (DESIGN.md, "THE PACKED `pw` DATUM" §1) found
+/-- The private representation of the zero-ness datum (canonical).
+The census (DESIGN.md, "THE PACKED `pw` DATUM" §1) found
 the parameter lists tiny: on init-full 605 492 data are `ifAllZero
 []`, 123 332 are one parameter, 16 are two and **none** is longer.
 So the small cases get dedicated, allocation-free constructors, and
@@ -258,7 +258,7 @@ private inductive PropWhenRepr where
   deriving Inhabited, Hashable
 
 /-- The zero-ness datum of a binder's codomain sort — the regime
-discriminator of the validated-annotation design (task #161).  For
+discriminator of the validated-annotation design.  For
 every level `l`, the set `Z(l) := {φ | eval φ l = 0}` of zeroing
 valuations is either empty (`never`) or of the form "every parameter
 in `ps` is zero" (`ifAllZero ps`; `ps = []` = always zero) — see
@@ -266,7 +266,7 @@ in `ps` is zero" (`ifAllZero ps`; `ps = []` = always zero) — see
 `Ix.Kernel.Verify.PropWhen`.
 
 `ps` is a parameter *set*, and the datum is its **canonical**
-representative (task #194): the smart constructor `ifAllZero` sorts
+representative: the smart constructor `ifAllZero` sorts
 and deduplicates, `inter`/`bindZ` (hence `Level.substPW`) produce
 canonical output from canonical input, and no other producer exists.
 So syntactic equality decides zero-ness agreement at every valuation
@@ -588,7 +588,7 @@ private theorem holds_eq_toList (φ : LevelParam → Nat) {pw : PropWhen} (h : p
 /-- Is the datum `never` — "the codomain sort is nonzero at *every*
 valuation", the graph regime everywhere?  This is the **only**
 kernel-decidable reading of the annotation that the verification tier
-licenses a check-skip on (task #161 bucket 2): the P-tier claims split
+licenses a check-skip on: the P-tier claims split
 their certificate cases on `pwBit φ m.pw = 0`, and `isNever` is
 exactly the ∀-`φ` uniform version of the positive branch —
 `pwBit φ .never = 1` at every `φ`, and no other datum has that
@@ -598,7 +598,7 @@ rests on `holds_never`/`holds_ifAllZero` here.
 
 The datum may be read **only** to skip a re-check; it must never
 select a reduct, a computed type, or a comparison result (law 1 as
-amended at task #161: "annotations never change a reduct or a computed
+amended: "annotations never change a reduct or a computed
 type; annotation-gated check-skipping is permitted where the skip's
 soundness is a P-tier theorem *and* the gate fires only where the
 licensing theorems' hypotheses hold — `μ.verifiedChecks = true`").  Every
@@ -622,7 +622,7 @@ theorem isNever_iff {pw : PropWhen} : isNever pw = true ↔ pw = never := by
 
 /-- Does the datum mention any level parameter — is `Level.substPW`
 ever non-trivial on it?  Folded into `Expr.hasLevelParam` and the
-eager `eparamBs` recurrence (task #87), so the has-param shortcut of
+eager `eparamBs` recurrence, so the has-param shortcut of
 the interned level-instantiation walk stays exact. -/
 @[inline] def hasParams (pw : PropWhen) : Bool :=
   match pw.repr with
@@ -648,7 +648,7 @@ private theorem hasParams_eq_toList (pw : PropWhen) :
   rw [hasParams_eq_toList, toList_ifAllZero, isEmpty_canon]
 
 /-- Are all parameters of the datum among `params`?  Folded into
-`Expr.allLevelParamsDefined` (task #161): level instantiation's
+`Expr.allLevelParamsDefined`: level instantiation's
 composition law (`Level.substPW_comp`) is *false* for data whose
 parameters escape the declaration's — exactly as for the levels
 themselves. -/
@@ -866,7 +866,7 @@ end PropWhen
 Everything below is a fact about the datum alone; it needs no `Level`
 and no `Expr`.  Moved here from `IxCK/Kernel/Verify/PropWhen.lean` on
 2026-09-06 (the `Std.HashMap` pattern: the structure carries its
-laws), statements unchanged — and unchanged again at task #194, when
+laws), statements unchanged — and unchanged again, when
 the representation became canonical: the proofs below go through the
 exported `never`/`ifAllZero` equations only, and those kept their
 statements. -/

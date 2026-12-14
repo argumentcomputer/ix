@@ -84,7 +84,7 @@ theorem map_srcAV_interp {nIdx D' : Nat} {ρ₀ σ : Nat → V} (h : RecFrameS D
 /-! ## The major's projections -/
 
 /-- The major's own `sigmaSet` package — the payload both projection
-nodes' gradings ask for (task #225: one fact, two clause equations). -/
+nodes' gradings ask for (one fact, two clause equations). -/
 theorem major_sigma {w : Nat} (hw : w ≠ 0) {ρ₀ σ : Nat → V} {Fss' : List (List AnnotTerm)}
     (hok : SumFieldsOkB w ρ₀ Fss') (ht : σ 0 ∈ˢ sumSet w (sumFibre w ρ₀ Fss')) :
     ∃ u v A Bf, interp V σ (.bvar 0) ∈ˢ sigmaSet (Nat.max u v) A Bf ∧

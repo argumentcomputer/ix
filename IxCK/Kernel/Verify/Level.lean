@@ -371,7 +371,7 @@ theorem isEquiv_sound {l r : Level} (h : isEquiv l r = some true) :
 
 /-! ## Substitution under pointwise-equal evaluations
 
-Relocated from `IxCK/Kernel/TTVerify/DefEqStep.lean` (task #148, T3): the
+Relocated from `IxCK/Kernel/TTVerify/DefEqStep.lean`: the
 fact both lanes' same-head spine short-circuits need, and a statement
 about levels alone. -/
 

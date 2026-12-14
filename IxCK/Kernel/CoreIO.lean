@@ -95,7 +95,7 @@ supplies them — and `infer` is `inferBodyIO` tied to the io knot one
 level down.  The full knot never mentions this one: that asymmetry is
 the mode-provenance discipline, engineered rather than reviewed.
 
-Task #172 B4: `inferBodyIO` itself moved to `IxCK/Kernel/Core.lean`
+`inferBodyIO` itself moved to `IxCK/Kernel/Core.lean`
 (byte-identical) so the executable knot's io slot can tie it; this
 leaf lane stays as the *statement subject* the io claims and the io
 gate's kernel fixtures are phrased at, and the knot equations

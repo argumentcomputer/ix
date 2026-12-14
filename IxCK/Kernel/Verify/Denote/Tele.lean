@@ -13,7 +13,7 @@ term — and the two `mkAppN` transport lemmas built on it.
 **What this file used to also hold.**  `TeleTyped`/`VTeleTyped`, the
 telescope walk with *typing* where `TeleFitI` had membership, lived
 here as the hypothesis of the declarative lane's fired modeled-iota
-contract.  That lane was retired (task #148 T7b) and the set route
+contract.  That lane was retired and the set route
 states its own fit as `TeleFitV` over memberships, so the typed walk
 had no consumer left and went with it.  The spine half stayed: it is
 denotation-only, judgment-free, and both the bridge's `majorToCtor`

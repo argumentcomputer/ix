@@ -5,7 +5,7 @@ public import IxCK.Kernel.Checker
 @[expose] public section
 
 /-!
-# The declaration checker, split at the install/check seam (task #253)
+# The declaration checker, split at the install/check seam
 
 `checkDecl` (`IxCK/Kernel/Checker.lean`) installs a declaration and
 checks it in one run.  For a `defn`, `thm` or `opaque` the two halves

@@ -8,9 +8,9 @@ public import IxCK.Kernel.Semantics.BasisOk
 @[expose] public section
 
 /-!
-# The second soundness's per-former skeleton (task #151, arc step 4)
+# The second soundness's per-former skeleton (arc step 4)
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161: the
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2: the
 per-former rows are stated over `WellDenoted`/`interp`/`Sat` and nothing
 else — that is the module's own design rule — so they carry no
 environment, and BOTH lanes' inference quarters close their rows with

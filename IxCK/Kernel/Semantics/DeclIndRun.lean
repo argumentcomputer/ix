@@ -12,7 +12,7 @@ public import IxCK.Kernel.Semantics.DeclRun
 as a **parameter** `Ind` — S4's slot, held open because the ind tier's
 run projection was not yet designed.  This module supplies it.
 
-**The shape, and why it is exactly this** (task #161 S10 ruling 1,
+**The shape, and why it is exactly this** (
 "payload ZERO"): the family below is `DeclIndRun`
 (`SetBase/Decl.lean`) with every `∀ φ : LevelParam → Nat, …` conjunct struck
 out.  That is not a preference — it is a measurement.  The S10 seal
@@ -385,7 +385,7 @@ def ProjInstallRun (μ : CheckMode) (F : Nat)
 /-! ## The assembly -/
 
 /-- **The inductive kind's run/guard record** — `DeclRun`'s `Ind`
-parameter, at last (task #161 S11b).
+parameter, at last.
 
 `DeclIndRun` with every `∀ φ` conjunct struck and the valuation column
 gone with them.  The block split pins, the member fold, the recursor

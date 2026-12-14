@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Semantics.EraseInv
-import IxCK.Kernel.Verify.Denote -- shake: keep (the `open Ix.Kernel.Term` below; task #223)
+import IxCK.Kernel.Verify.Denote -- shake: keep (the `open Ix.Kernel.Term` below)
 
 public section
 

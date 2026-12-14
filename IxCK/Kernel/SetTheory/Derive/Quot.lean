@@ -180,7 +180,7 @@ theorem app_eq_of_quotClass_eq {u : Nat} {A R f a b : V}
     rw [eq_pt_of_mem_univZero hA ha, eq_pt_of_mem_univZero hA hb]
   · exact app_eq_of_rel hinv (rel_of_qclass_eq ha hb hq)
 
-/-! ## pt-freshness refutation evidence (task #109)
+/-! ## pt-freshness refutation evidence
 
 Quotient types are **not** unconditionally pt-fresh, for *any*
 constructible proof point: classes are arbitrary nonempty subsets of

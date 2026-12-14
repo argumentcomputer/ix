@@ -124,7 +124,7 @@ theorem pureFns_mono (env : Env md) : ∀ {f f' : Nat}, f ≤ f' →
       fun d a b => defeqBody_mono ih d a b,
       fun d e => annotateBody_mono ih d e,
       fun d e => ?_⟩
-    -- the io slot (task #172 B4): both fuels select the same branch
+    -- the io slot: both fuels select the same branch
     show MRefines
       (if mode.betaGate then
         inferBodyIO mode (CoreFns.ioView (pureFns mode env f)) env d e
