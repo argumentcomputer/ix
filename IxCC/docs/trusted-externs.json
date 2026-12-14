@@ -3726,7 +3726,7 @@
         "IxCK/Kernel/Exclusive.lean": "a1510e8af60cc1cd65eb838930fbb875da8c312465791f40b30f1f8e6eb6a806",
         "IxCK/Kernel/Inductives/Modeled.lean": "4d208266a8773360fcff1493c80a376a6f253bbe2280f646f0cbe1c9a5898e00",
         "IxCK/Kernel/Cached/CoreC.lean": "d2fe60e10ae828b1b0774c968ee09470ffdcfca693e3f551e5e7e386da44ee78",
-        "IxCK/Kernel/PropWhen.lean": "2c2c78146ef87d956215bec86b600ae346b24880812f78a785d69590161c7a50",
+        "IxCK/Kernel/PropWhen.lean": "5f1ede1d2566e9ff17b1d631aab52e15410e09b2e19a8550dda7c078b5c36af5",
         "IxCK/Resource/Eval.lean": "b3c4cc7ccf8d8e55b873af8740847a6b90c0fcb97033c31b981977205acabbfc",
         "IxCK/Host/Limits.lean": "f0db32f4ddfbd4023d4898c65749ce6f69c5b4b9a1cd783fc8c60607e61d321c",
         "IxCK/Ixon/Codec.lean": "426bd47a489807e617983259381b65654f3839848429adf5d91d491e88cc8dd2",
