@@ -87,9 +87,8 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
     (Own.Plain.writtenHonouredE front.enrichedFir .leaf .leaf).mapError fun message =>
       { stage := .cert, code := "assert.contract.written", message }
     let bodies := Own.Plain.Live.liveMap front.enrichedFir true
-    let ownJson := Own.Plain.Certificate.encodeNatCells front.fir bodies .leaf .leaf
-    RcReplay.checkOwnJsonLimits ownJson
-    let ownP ← RcReplay.ownProposal ownJson
+    let ownP := Own.Plain.Certificate.proposalNatCells front.fir bodies .leaf .leaf
+    RcReplay.checkProposalFits ownP
     let admittedOwn ← (Own.Plain.Certificate.admitNatCells front.fir ownP).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |

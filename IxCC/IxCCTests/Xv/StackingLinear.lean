@@ -129,8 +129,8 @@ and instead lower on the plain-RC array route (`Cfg.Rc.ArrayPublic.lower`). -/
 def lirRoutes (names : List String) (env : Xl.Env) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) :
     Except String (List (String × Lir.Program × (FunId → Option (List ArgRep)) × Xl.Env)) := do
   if F.hasArrPrim then
-    let (_, _, _, ownJson) := Recheck.RcReplay.ArrLive.proposeArrOwn F
-    let admittedOwn ← Own.Plain.Certificate.admit F (← Own.Plain.Certificate.Proposal.ofJson ownJson)
+    let (_, _, _, ownP) := Recheck.RcReplay.ArrLive.proposeArrOwn F
+    let admittedOwn ← Own.Plain.Certificate.admit F ownP
     let some cand := Cfg.Rc.generate F admittedOwn.bodies | return []
     let pub ← Cfg.Rc.ArrayPublic.lower { names } F admittedOwn.bodies cand admittedOwn.borrows admittedOwn.uniqs
     let layout : Cfg.Rc.Native.Layout := ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩

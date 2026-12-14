@@ -155,9 +155,8 @@ def Artifact.toRecheckArtifactBytes (c : Cert) (a : Artifact) : Except Err Reche
 /-! ## Untrusted plain-RC `--stdin` producers -/
 
 private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
-    (encoded? : Option Lean.Json := none) (ll : ListLayout := {}) : Except Err Produced := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let ownP ← RcReplay.ownProposal ownJson
+    (proposal? : Option Own.Plain.Certificate.Proposal := none) (ll : ListLayout := {}) : Except Err Produced := do
+  let ownP := proposal?.getD (Own.Plain.Certificate.proposalWith own.bodies own.borrows)
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
@@ -206,19 +205,19 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
     let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArr front.fir
     let fullOwn : Own.Plain.Program :=
       { source := enriched, bodies := arrBodies, borrows := arrBorrows, uniqs := arrUniqs }
-    let fullJson := Own.Plain.Certificate.encodeFull front.fir arrBodies arrBorrows arrUniqs
-    match finishPlainRcBytesWith cfg front fullOwn (some fullJson) ll with
+    let fullP := Own.Plain.Certificate.proposalFull front.fir arrBodies arrBorrows arrUniqs
+    match finishPlainRcBytesWith cfg front fullOwn (some fullP) ll with
     | .ok p => pure p
     | .error _ =>
       let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArr front.fir
       let borrowOwn : Own.Plain.Program := { source := enriched, bodies := bBodies, borrows := bBorrows }
-      let borrowJson := Own.Plain.Certificate.encodeWith bBodies bBorrows
-      match finishPlainRcBytesWith cfg front borrowOwn (some borrowJson) ll with
+      let borrowP := Own.Plain.Certificate.proposalWith bBodies bBorrows
+      match finishPlainRcBytesWith cfg front borrowOwn (some borrowP) ll with
       | .ok p => pure p
       | .error _ =>
         let bodies := ArrLive.placeArrMap front.fir
         let arrOwn : Own.Plain.Program := { source := enriched, bodies }
-        finishPlainRcBytesWith cfg front arrOwn (some (Own.Plain.Certificate.encode bodies)) ll
+        finishPlainRcBytesWith cfg front arrOwn (some (Own.Plain.Certificate.proposal bodies)) ll
   else
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
     let fbipOwn : Own.Plain.Program :=
@@ -226,11 +225,9 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
     let fbipAttempt : Except Err Produced := do
       (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-      unless ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "FBIP ownership exceeds certificate text/depth limits" }
-      finishPlainRcBytesWith cfg front fbipOwn (some ownJson) ll
+      let ownP := Own.Plain.Certificate.proposalFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
+      RcReplay.checkProposalFits ownP
+      finishPlainRcBytesWith cfg front fbipOwn (some ownP) ll
     match fbipAttempt with
     | .ok p => pure p
     | .error _ =>
@@ -239,11 +236,9 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
       let borrowAttempt : Except Err Produced := do
         (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-        unless ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcBytesWith cfg front borrowOwn (some ownJson) ll
+        let ownP := Own.Plain.Certificate.proposalWith borrowOwn.bodies borrowOwn.borrows
+        RcReplay.checkProposalFits ownP
+        finishPlainRcBytesWith cfg front borrowOwn (some ownP) ll
       match borrowAttempt with
       | .ok p => pure p
       | .error _ =>
@@ -252,11 +247,9 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
         let liveAttempt : Except Err Produced := do
           (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) liveOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-          unless ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "liveness ownership exceeds certificate text/depth limits" }
-          finishPlainRcBytesWith cfg front liveOwn (some ownJson) ll
+          let ownP := Own.Plain.Certificate.proposal liveOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcBytesWith cfg front liveOwn (some ownP) ll
         match liveAttempt with
         | .ok p => pure p
         | .error _ =>
@@ -265,11 +258,9 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
               bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
           (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) canonicalOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
-          unless ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "canonical ownership exceeds certificate text/depth limits" }
-          finishPlainRcBytesWith cfg front canonicalOwn (some ownJson) ll
+          let ownP := Own.Plain.Certificate.proposal canonicalOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcBytesWith cfg front canonicalOwn (some ownP) ll
 
 /-- Single-pass plain-RC `--stdin` producer. -/
 def produceWithBytes (cfg : Config) (input : Recheck.Input) : Except Err Produced := do
@@ -390,10 +381,9 @@ def produceOptWithBytes (cfg : Config) (inp : Recheck.Input) :
   finishZeroRcOptCertBytes cfg front
 
 private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedFir)
-    (own : Own.Plain.Program) (encoded? : Option Lean.Json) :
+    (own : Own.Plain.Program) (proposal? : Option Own.Plain.Certificate.Proposal) :
     Except Err ProducedOptRc := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let ownP ← RcReplay.ownProposal ownJson
+  let ownP := proposal?.getD (Own.Plain.Certificate.proposalWith own.bodies own.borrows)
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
@@ -439,14 +429,12 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
   if front.fir.hasArrPrim then
-    let (bodies, borrows, uniqs, ownJson) := RcReplay.ArrLive.proposeArrOwn front.fir
+    let (bodies, borrows, uniqs, ownP) := RcReplay.ArrLive.proposeArrOwn front.fir
     let arrOwn : Own.Plain.Program := { source := enriched, bodies, borrows, uniqs }
     (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
-    unless RcReplay.ownJsonFitsLimits ownJson do
-      throw { stage := .cert, code := "cert.parse",
-              message := "array ownership exceeds certificate text/depth limits" }
-    finishPlainRcOptBytesWith cfg front arrOwn (some ownJson)
+    RcReplay.checkProposalFits ownP
+    finishPlainRcOptBytesWith cfg front arrOwn (some ownP)
   else
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
     let fbipOwn : Own.Plain.Program :=
@@ -454,11 +442,9 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
     let fbipAttempt : Except Err ProducedOptRc := do
       (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-      unless RcReplay.ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "FBIP ownership exceeds certificate text/depth limits" }
-      finishPlainRcOptBytesWith cfg front fbipOwn (some ownJson)
+      let ownP := Own.Plain.Certificate.proposalFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
+      RcReplay.checkProposalFits ownP
+      finishPlainRcOptBytesWith cfg front fbipOwn (some ownP)
     match fbipAttempt with
     | .ok p => pure p
     | .error _ =>
@@ -467,11 +453,9 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
       let borrowAttempt : Except Err ProducedOptRc := do
         (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-        unless RcReplay.ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcOptBytesWith cfg front borrowOwn (some ownJson)
+        let ownP := Own.Plain.Certificate.proposalWith borrowOwn.bodies borrowOwn.borrows
+        RcReplay.checkProposalFits ownP
+        finishPlainRcOptBytesWith cfg front borrowOwn (some ownP)
       match borrowAttempt with
       | .ok p => pure p
       | .error _ =>
@@ -480,11 +464,9 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
         let liveAttempt : Except Err ProducedOptRc := do
           (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) liveOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-          unless RcReplay.ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "liveness ownership exceeds certificate text/depth limits" }
-          finishPlainRcOptBytesWith cfg front liveOwn (some ownJson)
+          let ownP := Own.Plain.Certificate.proposal liveOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcOptBytesWith cfg front liveOwn (some ownP)
         match liveAttempt with
         | .ok p => pure p
         | .error _ =>
@@ -493,11 +475,9 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
               bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
           (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) canonicalOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
-          unless RcReplay.ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "canonical ownership exceeds certificate text/depth limits" }
-          finishPlainRcOptBytesWith cfg front canonicalOwn (some ownJson)
+          let ownP := Own.Plain.Certificate.proposal canonicalOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcOptBytesWith cfg front canonicalOwn (some ownP)
 
 /-- Untrusted producer for plain-RC certified `--opt --stdin`. -/
 def produceOptRcWithBytes (cfg : Config) (inp : Recheck.Input) :

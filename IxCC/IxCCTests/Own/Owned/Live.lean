@@ -179,7 +179,7 @@ def runChecks : Array String := Id.run do
     let m := liveMap P
     if !checkOwned P m then
       errs := errs.push s!"live-unit/{label}: checkOwned refused"
-    match Certificate.Proposal.ofJson (Certificate.encode m) >>= (Certificate.decode P ·) with
+    match Certificate.decode P (Certificate.proposal m) with
     | .ok back =>
       if !bodyMapEq back m then errs := errs.push s!"live-unit/{label}: certificate round trip differs"
     | .error e => errs := errs.push s!"live-unit/{label}: certificate decode failed: {e}"
@@ -222,7 +222,7 @@ def runChecks : Array String := Id.run do
     errs := errs.push s!"borrow-unit/infer: expected f1 borrows [true, true], got {repr (bSigs.getD 1 [])}"
   if !checkOwned borrowProg bBodies bSigs then
     errs := errs.push "borrow-unit/infer: checkOwned refused liveMapWith output"
-  match Certificate.Proposal.ofJson (Certificate.encodeWith bBodies bSigs) >>= (Certificate.decodeWith borrowProg ·) with
+  match Certificate.decodeWith borrowProg (Certificate.proposalWith bBodies bSigs) with
   | .ok (backM, backB) =>
     if !bodyMapEq backM bBodies || backB.getD 1 [] != [true, true] then
       errs := errs.push "borrow-unit/v2-cert: round trip differs"
@@ -275,7 +275,7 @@ def runChecks : Array String := Id.run do
   if checkOwned badConsumeProg badConsume aliasBorrows then
     errs := errs.push "borrow-unit/neg-consume: returning borrowed param without inc was accepted"
   -- Track A4: dynamic `reset`/`reuse`, static `@[unique]` unconditional reuse, certificate v3
-  -- (`encodeFull`/`decodeFull`), and negative safety controls.
+  -- (`proposalFull`/`decodeFull`), and negative safety controls.
   -- Positive 1: dynamic `reset`/`reuse` on tail-recursive list reverse (`revAux`).
   let revAux : Fir.Fun :=
     { (default : Fir.Fun) with
@@ -303,7 +303,7 @@ def runChecks : Array String := Id.run do
     errs := errs.push "reuse-unit/rev: checkOwned refused liveMapFull output"
   if !(revBodies.get? 1 |>.map hasReuse |>.getD false) then
     errs := errs.push "reuse-unit/rev: expected reset/reuse in revAux"
-  match Certificate.Proposal.ofJson (Certificate.encodeFull revProg revBodies revBorrows revUniqs) >>= (Certificate.decodeFull revProg ·) with
+  match Certificate.decodeFull revProg (Certificate.proposalFull revProg revBodies revBorrows revUniqs) with
   | .ok (backM, backB, backU) =>
     let sameBorrow := (List.range 2).all fun idx =>
       (backB.getD 1 []).getD idx false == (revBorrows.getD 1 []).getD idx false
@@ -340,7 +340,7 @@ def runChecks : Array String := Id.run do
     errs := errs.push s!"reuse-unit/static-uniq: expected swapUniq uniqs ([true], true), got {repr (uUniqs.getD 1 ([], false))}"
   if !(uBodies.get? 1 |>.map hasStaticReuse |>.getD false) then
     errs := errs.push "reuse-unit/static-uniq: expected static uniq=true reset/reuse in swapUniq"
-  match Certificate.Proposal.ofJson (Certificate.encodeFull uniqProg uBodies uBorrows uUniqs) >>= (Certificate.decodeFull uniqProg ·) with
+  match Certificate.decodeFull uniqProg (Certificate.proposalFull uniqProg uBodies uBorrows uUniqs) with
   | .ok (backM, _, backU) =>
     if !bodyMapEq backM uBodies || backU.getD 1 ([], false) != ([true], true) then
       errs := errs.push "reuse-unit/static-uniq-v3-cert: round trip differs"

@@ -50,7 +50,7 @@ def noActions : Fir.Code → Own.Plain.Code
   | _ => .trap
 
 def certText (F : Fir.Program) : String :=
-  Own.Plain.Certificate.toText (F.funs.map fun fd => noActions fd.body)
+  (Own.Plain.Certificate.proposal (F.funs.map fun fd => noActions fd.body)).toJson.compress
 
 /-- `G` functions of `P` parameters whose bodies are `trap`, then one of `extra` parameters. -/
 def functionForm (P G extra : Nat) : Fir.Program :=

@@ -231,11 +231,6 @@ structure Cert where
   base : Recheck.Cert
   own : Own.Plain.Certificate.Proposal
 
-/-- The typed ownership certificate of a producer's JSON proposal, refused as admission refuses. -/
-def ownProposal (ownJson : Json) : Except Err Own.Plain.Certificate.Proposal :=
-  (Own.Plain.Certificate.Proposal.ofJson ownJson).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-
 def Cert.toText (c : Cert) : String :=
   (Json.arr #[.str "ixcc/rc-cert/2", CertJson.cert c.base, c.own.toJson]).compress
 

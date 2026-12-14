@@ -1002,9 +1002,8 @@ def run (logs : System.FilePath) : IO Nat := do
   -- 6h. Stub pass (`Cfg.Rc.Public.Lowered.stub`): `progLifecycle` never calls `Array.ofList`, yet
   -- its boxed `ofList` wrapper keeps its body, because the `--stdin` entry appended after lowering
   -- (`RcReplay.bytesArrEntry`) calls it; procedures nothing reaches become one-block `trap` stubs.
-  let (_, _, _, lcJson) := Recheck.RcReplay.ArrLive.proposeArrOwn progLifecycle
-  let lcOwn ← IO.ofExcept <|
-    Own.Plain.Certificate.Proposal.ofJson lcJson >>= Own.Plain.Certificate.admit progLifecycle
+  let (_, _, _, lcP) := Recheck.RcReplay.ArrLive.proposeArrOwn progLifecycle
+  let lcOwn ← IO.ofExcept <| Own.Plain.Certificate.admit progLifecycle lcP
   let some lcCand := Cfg.Rc.generate progLifecycle lcOwn.bodies
     | throw (IO.userError "FAIL RcLowerTest: Cfg.Rc.generate failed on progLifecycle")
   let lcLow ← IO.ofExcept <| Cfg.Rc.Public.lowerUnifiedAuto { names := ["lifecycle", "pop_edge"] }
@@ -1261,8 +1260,8 @@ def run (logs : System.FilePath) : IO Nat := do
   unless (arrUniqs.getD 2 ([], false)) == ([true, false, false], true) ||
       ((arrUniqs.getD 2 ([], false)).1.getD 0 false && (arrUniqs.getD 2 ([], false)).2) do
     throw (IO.userError s!"FAIL RcLowerTest 9d: expected f2 mutating array helper to infer @unique on arr param + return, got {reprStr (arrUniqs.getD 2 ([], false))}")
-  let ownJ9d := Own.Plain.Certificate.encodeFull progArrBorrowUniq arrB arrBorrows arrUniqs
-  match Own.Plain.Certificate.Proposal.ofJson ownJ9d >>= (Own.Plain.Certificate.admit progArrBorrowUniq ·) with
+  let ownP9d := Own.Plain.Certificate.proposalFull progArrBorrowUniq arrB arrBorrows arrUniqs
+  match Own.Plain.Certificate.admit progArrBorrowUniq ownP9d with
   | .ok _ => pure ()
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 9d: Certificate.admit refused liveMapArr: {e}")
   let (_, _, buArt) ← compileInlined progArrBorrowUniq ["inl_arr_bu"]

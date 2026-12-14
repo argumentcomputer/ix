@@ -21,7 +21,7 @@ def write (bundle : FilePath) : IO Unit := do
     let (cert, artifact) ← IO.ofExcept ((Recheck.compileInput cfg inp).mapError (·.message))
     IO.FS.writeFile (bundle / s!"{root}.cert.json") (cert.toText ++ "\n")
     IO.FS.writeFile (bundle / s!"{root}.own.json")
-      (Own.Plain.Certificate.toText (Own.Plain.Program.canonical artifact.fir).bodies ++ "\n")
+      ((Own.Plain.Certificate.proposal (Own.Plain.Program.canonical artifact.fir).bodies).toJson.compress ++ "\n")
     IO.println s!"WROTE {root}: base certificate and explicit ownership overlay"
   let hashes ← IO.Process.output { cmd := "sha256sum", args := manifestFiles bundle }
   unless hashes.exitCode == 0 do throw (IO.userError "certificate bundle hash failed")

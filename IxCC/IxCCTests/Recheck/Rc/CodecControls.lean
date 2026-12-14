@@ -82,7 +82,7 @@ def syntheticControls : IO Unit := do
     funs := .node (some fd) (.node none .leaf .leaf) .leaf
     size := 1, exports := [0], ctors := [], known := {} }
   let candidate := Own.Plain.Program.canonical F
-  let j := Own.Plain.Certificate.encode candidate.bodies
+  let j := (Own.Plain.Certificate.proposal candidate.bodies).toJson
   let _ ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofJson j >>= (Own.Plain.Certificate.admit F ·))
   for kind in ["capture-remove", "capture-duplicate", "branch-remove",
       "branch-extra", "default-remove", "occupied-entry-null", "empty-entry-code"] do
@@ -100,11 +100,11 @@ def syntheticControls : IO Unit := do
   match Own.Plain.Certificate.Proposal.ofJson reordered >>= (Own.Plain.Certificate.admit F ·) with
   | .ok _ => IO.println "PASS acceptance capture-order (another placement the checker types)"
   | .error e => throw (IO.userError s!"reordered captured list refused: {e}")
-  let encoded := Own.Plain.Certificate.code (Own.Plain.lowerCode [0, 1] [] body)
+  let encoded := Own.Plain.Certificate.skel (Own.Plain.Certificate.skelOf [] (Own.Plain.lowerCode [0, 1] [] body))
   match Own.Plain.Certificate.skel? 4096 encoded >>= (Own.Plain.Certificate.code? F.ctors 0 · body) with
   | .error _ => IO.println "PASS refusal action-depth"
   | .ok _ => throw (IO.userError "zero code depth accepted")
-  match Own.Plain.Certificate.skelMap? 4096 (Own.Plain.Certificate.bodyMap candidate.bodies) >>=
+  match Own.Plain.Certificate.skelMap? 4096 (Own.Plain.Certificate.skelMap (Own.Plain.Certificate.skelMapOf [] candidate.bodies)) >>=
       (Own.Plain.Certificate.bodyMap? F.ctors 1 · F.funs) with
   | .error _ => IO.println "PASS refusal map-depth"
   | .ok _ => throw (IO.userError "insufficient map depth accepted")
@@ -122,7 +122,7 @@ def syntheticControls : IO Unit := do
     funs := .node (some deepFd) .leaf .leaf
     size := 1, exports := [0], ctors := [], known := {} }
   let deepBodies := Own.Plain.Live.liveMap deepF
-  let deepText := Own.Plain.Certificate.toText deepBodies
+  let deepText := (Own.Plain.Certificate.proposal deepBodies).toJson.compress
   match Src.Hints.checkJsonText deepText with
   | .ok () => pure ()
   | .error e => throw (IO.userError s!"deep flat seq certificate failed checkJsonText: {e}")

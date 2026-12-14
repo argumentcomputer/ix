@@ -301,11 +301,11 @@ private def a2Prog : Fir.Program :=
     size := 3, exports := [0], ctors := commonCtors, known := commonKnown }
 
 private def a2Full := Live.liveMapFull a2Prog
-private def a2Json := Certificate.encodeFull a2Prog a2Full.1 a2Full.2.1 a2Full.2.2
+private def a2Proposal := Certificate.proposalFull a2Prog a2Full.1 a2Full.2.1 a2Full.2.2
 
 -- Plain `admit` refuses annotated program, while `admitContractHonoured` ADMITS it!
-#guard (Certificate.Proposal.ofJson a2Json >>= (Certificate.admit a2Prog ·)).isOk == false
-#guard (Certificate.Proposal.ofJson a2Json >>= (Certificate.admitContractHonoured a2Prog ·)).isOk == true
+#guard (Certificate.admit a2Prog a2Proposal).isOk == false
+#guard (Certificate.admitContractHonoured a2Prog a2Proposal).isOk == true
 #guard writtenHonoured a2Prog a2Full.2.1 a2Full.2.2 == true
 #guard a2Full.2.1.getD 1 [] == [true]
 #guard a2Full.2.1.getD 2 [] == [false]
@@ -617,8 +617,8 @@ private def treePlainProg : Fir.Program := stripContracts treeProg
 private def deepPipelineOk (F : Fir.Program) : Bool :=
   let (bodies, borrows, uniqs, _, _, _) := Live.liveMapDeep F
   let stats := mapResetStats bodies
-  let json := Certificate.encodeFull F bodies borrows uniqs
-  match Certificate.Proposal.ofJson json >>= (Certificate.admit F ·) with
+  let json := Certificate.proposalFull F bodies borrows uniqs
+  match Certificate.admit F json with
   | .error _ => false
   | .ok P =>
     match Cfg.Rc.generate F P.bodies with
@@ -654,8 +654,7 @@ private def forgedPlainBodies : Src.NatMap Code :=
   Src.NatMap.insert .leaf 0 forgedResetBody
 
 #guard checkOwnedAuto forgedPlainProg forgedPlainBodies .leaf .leaf == false
-#guard (Certificate.Proposal.ofJson
-  (Certificate.encodeFull forgedPlainProg forgedPlainBodies .leaf .leaf) >>= (Certificate.admit forgedPlainProg ·)).isOk == false
+#guard (Certificate.admit forgedPlainProg (Certificate.proposalFull forgedPlainProg forgedPlainBodies .leaf .leaf)).isOk == false
 
 -- Negative control M16: On array-using programs (`hasArrPrim = true`), `checkOwnedAuto` never
 -- falls back to `checkDeepOwned` (`checkOwnedAuto_arr_iff`).
@@ -737,7 +736,7 @@ private def mismatchedArityResetBody : Code :=
 #guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
   sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
 
-/-! ## Live CLI / `DefAsserts` / `--rc on --opt` Acceptance Gates (O1, O2, A1, A2, A4, `checkOwnJsonLimits`) -/
+/-! ## Live CLI / `DefAsserts` / `--rc on --opt` Acceptance Gates (O1, O2, A1, A2, A4, `checkProposalFits`) -/
 
 /-- info: 'IxCC.Own.Plain.FirOpt.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.FirOpt.run_sim
@@ -806,8 +805,7 @@ private def buildLiveRcCtxs (F : Fir.Program) (useDeep : Bool := true) :
       (d.1, d.2.1, d.2.2.1)
     else
       Live.liveMapFull Fraw
-  let ownJson := Certificate.encodeFull Fnorm bodies borrows uniqs
-  match Certificate.Proposal.ofJson ownJson >>= (Certificate.admit Fnorm ·) with
+  match Certificate.admit Fnorm (Certificate.proposalFull Fnorm bodies borrows uniqs) with
   | .error _ => none
   | .ok P =>
     match Cfg.Rc.generate Fnorm P.bodies with
@@ -1023,18 +1021,19 @@ private def dropOnlyProg : Fir.Program :=
     | _, _ => false
   | none => false
 
--- Deliverable 3 (`4151b1d33` port): `RcReplay.checkOwnJsonLimits` reports exact depth/size
--- limit diagnostics matching `Cert.parse` and accepts valid JSON.
-private def nestJson : Nat → Lean.Json
-  | 0 => Lean.Json.num 0
-  | n + 1 => Lean.Json.arr #[nestJson n]
+-- `RcReplay.checkProposalFits` refuses a proposal nested past the codec's `maxDepth` at
+-- `cert.parse`, before the backend runs, and passes one within it.
+private def nestSkel : Nat → Certificate.Skel
+  | 0 => .ret
+  | n + 1 => .bind (nestSkel n)
 
-#guard (Recheck.RcReplay.checkOwnJsonLimits (nestJson 10)).isOk == true
-#guard match Recheck.RcReplay.checkOwnJsonLimits (nestJson 520) with
-  | .error e =>
-    e.stage == .cert && e.code == "cert.parse" &&
-    (e.message.splitOn "JSON nesting depth").length > 1 &&
-    (e.message.splitOn "512").length > 1
+private def nestProposal (n : Nat) : Certificate.Proposal :=
+  { format := .v1, bodies := .node (some (nestSkel n)) .leaf .leaf }
+
+#guard (Recheck.RcReplay.checkProposalFits (nestProposal 10)).isOk == true
+#guard (Recheck.RcReplay.checkProposalFits (nestProposal (Certificate.maxDepth - 2))).isOk == true
+#guard match Recheck.RcReplay.checkProposalFits (nestProposal (Certificate.maxDepth + 1)) with
+  | .error e => e.stage == .cert && e.code == "cert.parse"
   | .ok () => false
 
 /-! ## Wave B: Single-Ctor `.proj` `resetU`/`reuseU`, Scalar-Proj Zero-`inc`, and `UnboxProd` Contract Guard -/

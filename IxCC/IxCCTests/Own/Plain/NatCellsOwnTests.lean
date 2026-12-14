@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Live
 import IxCC.Own.Plain.Certificate
+import IxCC.Recheck.Codec.Own
 import IxCC.Cfg.Rc.Scoped
 
 /-! # Ownership in the big-`Nat` mode (`IxCCTests.Own.Plain.NatCellsOwnTests`)
@@ -7,7 +8,7 @@ import IxCC.Cfg.Rc.Scoped
 The liveness producer in the big-`Nat` mode (`Live.liveMap F true`) against the checker in the mode,
 on small programs whose naturals pass `2^63` (literals from `2^70`, products of such):
 
-* positive: the producer's map, written under `formatNatCells` (`encodeNatCells`), is admitted by
+* positive: the producer's map, written under `formatNatCells` (`proposalNatCells`), is admitted by
   `admitNatCells`, and the scoped gate in the mode (`checkScopedProgramN true`) accepts the program
   `generate` builds from it;
 * negative controls: the same map with one release of a dead `Nat` result removed (a leak) or
@@ -82,8 +83,7 @@ private def programs : List Fir.Program := [straight, loop, joined, stored]
 
 /-- Admission in the mode of `bodies`, written under the mode's tag. -/
 private def admitsCells (F : Fir.Program) (bodies : Src.NatMap Code) : Bool :=
-  match Certificate.Proposal.ofJson (Certificate.encodeNatCells F bodies .leaf .leaf) >>=
-      (Certificate.admitNatCells F ·) with
+  match Certificate.admitNatCells F (Certificate.proposalNatCells F bodies .leaf .leaf) with
   | .ok _ => true
   | .error _ => false
 
@@ -138,14 +138,12 @@ private def cellsMap : Src.NatMap Code := Live.liveMap straight true
 #guard !gateCells straight (Live.liveMap straight)
 
 -- (iv) The default admission refuses the mode's tag.
-#guard match Certificate.Proposal.ofJson (Certificate.encodeNatCells straight cellsMap .leaf .leaf)
-    >>= (Certificate.admit straight ·) with
+#guard match Certificate.admit straight (Certificate.proposalNatCells straight cellsMap .leaf .leaf) with
   | .ok _ => false
   | .error _ => true
 
 -- The mode's admission refuses a default-mode certificate of the same map.
-#guard match Certificate.Proposal.ofJson (Certificate.encodeFull straight cellsMap .leaf .leaf)
-    >>= (Certificate.admitNatCells straight ·) with
+#guard match Certificate.admitNatCells straight (Certificate.proposalFull straight cellsMap .leaf .leaf) with
   | .ok _ => false
   | .error _ => true
 
@@ -153,11 +151,12 @@ private def cellsMap : Src.NatMap Code := Live.liveMap straight true
 
 In the mode, `v1` is released after its last read and the parameter `v0` after its own; the `Bool`
 `v3` is an immediate. In the default mode every operand and result of a primitive is an immediate,
-so the map has no action at all. Compared through the certificate's code form, which keeps every
-action and the control shape. -/
+so the map has no action at all. Compared through the bytes of the annotation trees (`skelOf`),
+which keep every action and the control shape. -/
 
 private def sameCode (a b : Code) : Bool :=
-  (Certificate.code a).compress == (Certificate.code b).compress
+  Recheck.Codec.Own.putSkel (Certificate.skelOf [] a) ==
+    Recheck.Codec.Own.putSkel (Certificate.skelOf [] b)
 
 private def straightCells : Code :=
   .bind 1 (.prim .natMul [.var 0, .var 0]) <|
@@ -178,8 +177,7 @@ private def straightDefault : Code :=
 /-! ## The default mode is unchanged -/
 
 #guard programs.all fun F =>
-  match Certificate.Proposal.ofJson (Certificate.encodeFull F (Live.liveMap F) .leaf .leaf) >>=
-      (Certificate.admit F ·) with
+  match Certificate.admit F (Certificate.proposalFull F (Live.liveMap F) .leaf .leaf) with
   | .ok _ => true
   | .error _ => false
 

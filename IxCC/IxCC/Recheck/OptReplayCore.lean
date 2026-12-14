@@ -508,10 +508,9 @@ def compileOpt (cfg : Config) (inp : Recheck.Input) :
   pure (cert, art)
 
 private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
-    (own : Own.Plain.Program) (encoded? : Option Lean.Json) :
+    (own : Own.Plain.Program) (proposal? : Option Own.Plain.Certificate.Proposal) :
     Except Err ProducedOptRc := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let ownP ← RcReplay.ownProposal ownJson
+  let ownP := proposal?.getD (Own.Plain.Certificate.proposalWith own.bodies own.borrows)
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   (Own.Plain.writtenHonouredE front.enrichedFir admittedOwn.borrows admittedOwn.uniqs).mapError
@@ -553,8 +552,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
 (unified 12/12 array-aware dispatch, sharing `RcReplay.withPlainRcProposal`). -/
 def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) :
     Except Err ProducedOptRc :=
-  RcReplay.withPlainRcProposal front fun own ownJson =>
-    finishPlainRcOptWith cfg front own (some ownJson)
+  RcReplay.withPlainRcProposal front fun own ownP =>
+    finishPlainRcOptWith cfg front own (some ownP)
 
 /-- Untrusted producer for plain-RC certified `--opt` replay, returning the
 certificate text, front-end witness, and allocation outcomes. -/

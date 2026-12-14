@@ -231,9 +231,9 @@ map). It lowers as the replay (`RcReplay.runFrontUnified`) does, through
 lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcReplay.Cert := do
   let own ← stage rows "own.canonical" fun _ => .ok (Own.Plain.Program.canonicalForSrc f.src f.fir)
-  let ownJson ← stage rows "own.encode" fun _ => .ok (Own.Plain.Certificate.encode own.bodies)
+  let ownP ← stage rows "own.propose" fun _ => .ok (Own.Plain.Certificate.proposal own.bodies)
   let admitted ← stage rows "own.admit" fun _ =>
-    (Own.Plain.Certificate.Proposal.ofJson ownJson >>= (Own.Plain.Certificate.admit f.fir ·)).mapError
+    (Own.Plain.Certificate.admit f.fir ownP).mapError
       (errOf .cert "own.plain")
   let candidate ← stage rows "rc.generate" fun _ =>
     match Cfg.Rc.generate f.fir admitted.bodies with
@@ -256,7 +256,7 @@ def plainCert (rows : Rows) (cfg : Recheck.Config) (f : Front) : IO Recheck.RcRe
   let base : Recheck.Cert :=
     { table := f.tableCert, relevance := f.relevance, mid := f.mid, alloc, frames, order,
       allowRbp := cfg.env.allowRbp }
-  return { base, own := ← IO.ofExcept (Own.Plain.Certificate.Proposal.ofJson ownJson) }
+  return { base, own := ownP }
 
 /-- `Recheck.run` from Cfg on, step by step. -/
 def checkBack (rows : Rows) (cfg : Recheck.Config) (C : Cfg.Program) (root : Addr)
