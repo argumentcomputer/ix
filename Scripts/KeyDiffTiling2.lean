@@ -601,7 +601,10 @@ def capsLayoutFields (j : Json) (pkg : Aiur.Tiling.Ixa.Package Fp) :
       Json.arr #[fld tag, fld sub, Json.str (toString code), Json.bool lane]).toArray),
     ("compact", Json.arr (compact.toArray.map fun T =>
       Json.mkObj [("n_fixed", Json.num T.nFixed), ("main_width", Json.num (T.mainWidth W)),
-        ("fixed_width", Json.num (T.nFixed + 3 : Nat)), ("rows", Json.num T.rows),
+        -- `T.rows` (`T.counts.sum`) as a left fold: the interpreter overflows its stack on
+        -- `List.sum` (a right fold) over the million parts of a ROM table.
+        ("fixed_width", Json.num (T.nFixed + 3 : Nat)),
+        ("rows", Json.num (T.parts.foldl (fun (n : Nat) q => n + q.nrows) 0 : Nat)),
         ("parts", Json.num T.parts.length)])),
     ("narrow_circuits", Json.arr ((List.range shards).map fun k =>
       cj (Aiur.Tiling.Periodic.narrowCircuit W (k * (keysPer + 1)) (k * idsPer))).toArray),
