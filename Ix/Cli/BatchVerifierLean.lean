@@ -1,6 +1,6 @@
 import Ix.Cert.ProgramBridge.ShrinkerVk
 import Ix.Cli.StarkShrinker
-import Ix.Cert.MultiStark.BatchLogDeg23
+import Ix.Cert.MultiStark.BatchLogDeg23Core
 import Ix.Cert.MultiStark.ConsumerChecks
 import Ix.Cert.MultiStark.ConsumerKeyCheck
 import Ix.Cert.MultiStark.OuterZkCompact
