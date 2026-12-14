@@ -108,7 +108,21 @@ def termReason (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState) (t1
           "accepted"
       | none =>
         s!"conditions not related: source `{(toString (repr ea1)).take 160}` vs target `{(toString (repr ea2)).take 160}` (split-arm path)"
-    | _, _ => "target condition operands do not evaluate"
+    | _, _ =>
+      let unbound := [a2, b2].filterMap fun a =>
+        match a with
+        | .v r => if (st.tgtEnv.get? r).isNone then some r else none
+        | _ => none
+      let planned : List Nat :=
+        match plan.blocks[L]? with
+        | some (some bp) => bp.entryInv.tgtOf.map (·.1)
+        | _ => []
+      let tgtParams : List Nat := ((G.blocks[L']?).map (·.params)).getD []
+      s!"target condition operands do not evaluate: unbound {unbound.map (s!"v{·}")}; the \
+        invariant binds {planned.map (s!"v{·}")}; target block parameters \
+        {tgtParams.map (s!"v{·}")}; the target block defines \
+        {(((G.blocks[L']?).map fun b => b.body.toList.filterMap fun s =>
+            match s with | .assign r _ => some s!"v{r}" | _ => none).getD [])}"
   | _, _ => s!"terminator `{t1.text}` vs `{t2.text}`"
 
 /-- The first call split of a block that `checkCallsAndTerm` refuses, and the part refused. -/
