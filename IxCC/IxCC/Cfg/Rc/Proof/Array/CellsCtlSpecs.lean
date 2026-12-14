@@ -34,14 +34,14 @@ def JumpResultSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
   CellsAdmission F bodies P borrows uniqs ll slow main pairs functions →
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   (∀ k, k < clock → CellsPhysicalAtClock F P pairs slow lp k borrows bodies uniqs
-    (Own.Plain.ownSigs F bodies borrows uniqs).duns) →
+    (Own.Plain.ownSigs F bodies borrows uniqs true).duns) →
   ∀ (sourceJoins : List Fir.JEntry) (j : Fir.JoinId) (args : List Fir.Arg),
     (∀ entry rest, Fir.lookupJ j sourceJoins = some (entry, rest) → entry.charged = false →
       ∀ body : Own.Plain.Code, Own.Plain.eraseCode body = entry.body →
         CellsPhysicalCode F P pairs slow lp clock (entry.after rest) body borrows bodies uniqs
-          (Own.Plain.ownSigs F bodies borrows uniqs).duns) →
+          (Own.Plain.ownSigs F bodies borrows uniqs true).duns) →
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (.jmp j args) borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 /-- **The case step of the cells induction**: with every code smaller than `.case x alts dflt`
 at `clock`, the case has its `CellsResultAt` at `clock`. -/
@@ -56,9 +56,9 @@ def CaseResultSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
     (∀ body : Own.Plain.Code,
       (Own.Plain.eraseCode body).size < (Own.Plain.eraseCode (.case x alts dflt)).size →
       CellsPhysicalCode F P pairs slow lp clock sourceJoins body borrows bodies uniqs
-        (Own.Plain.ownSigs F bodies borrows uniqs).duns) →
+        (Own.Plain.ownSigs F bodies borrows uniqs true).duns) →
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (.case x alts dflt) borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 /-- **The return step of the cells induction**: the code `.ret arg` has its `CellsResultAt` at
 every clock. -/
@@ -70,7 +70,7 @@ def RetResultSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Pr
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   ∀ (sourceJoins : List Fir.JEntry) (arg : Fir.Arg),
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (.ret arg) borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 /-- **The tail-call step of the cells induction**: with every activation's code at clocks below
 `clock` (the callee's run), the code `.tcall f args` has its `CellsResultAt` at `clock`. -/
@@ -81,10 +81,10 @@ def TailResultSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
   CellsAdmission F bodies P borrows uniqs ll slow main pairs functions →
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   (∀ k, k < clock → CellsPhysicalAtClock F P pairs slow lp k borrows bodies uniqs
-    (Own.Plain.ownSigs F bodies borrows uniqs).duns) →
+    (Own.Plain.ownSigs F bodies borrows uniqs true).duns) →
   ∀ (sourceJoins : List Fir.JEntry) (f : Fir.FunId) (args : List Fir.Arg),
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (.tcall f args) borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 /-- **The trap step of the cells induction**: the code `.trap` has its `CellsResultAt` at every
 clock. -/
@@ -96,6 +96,6 @@ def TrapResultSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   ∀ (sourceJoins : List Fir.JEntry),
     CellsPhysicalCode F P pairs slow lp clock sourceJoins .trap borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

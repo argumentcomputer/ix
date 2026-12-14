@@ -34,9 +34,9 @@ def InstrStepSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Pr
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   ∀ (sourceJoins : List Fir.JEntry) (k : Own.Plain.Code),
     CellsPhysicalCode F P pairs slow lp clock sourceJoins k borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns →
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns →
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (step k) borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 section
 variable (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Program)

@@ -1,6 +1,7 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsStepCall
 import IxCC.Cfg.Rc.Proof.Array.CellsStage
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlSwitch
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlFused
 import IxCC.Cfg.Rc.Proof.Array.CellsEnvEnter
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimDispatch
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimPow
@@ -45,21 +46,22 @@ def CellsConsumedCursor (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
 
 /-- **The frame of an activation of the cell lowering**: the consumed function, the lowering
 position, the register relation, the bounds and constructor facts of the source env, and for the
-block the frame is in, the fused compare's register (`FusedDone`) and, at the end of the block,
-the word of a switch tested by a slow compare (`TestedWord`). -/
+block the frame is in, the fused compare's register (`FusedDoneCells`, read in the heap `H`) and,
+at the end of the block, the word of a switch tested by a slow compare (`TestedWord`). -/
 structure CellsFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (addresses : AddressMap) (S : StaticSet)
-    (heapSize bound : Nat) (function : Cfg.Fun) (source : Cfg.Frame) (target : Lir.Frame)
+    (H : Own.Heap true) (bound : Nat) (function : Cfg.Fun) (source : Cfg.Frame)
+    (target : Lir.Frame)
     (uniqSets : ArrayUniq.ProgramUniqSets) : Prop where
   lookup : (consumed P pairs).fun? source.fn = some function
   cursor : CellsConsumedCursor F P pairs slow lp source target uniqSets
   env : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S bound source
     target.env
-  bounded : Own.Plain.EnvBounded heapSize source.env
+  bounded : Own.Plain.EnvBounded H.size source.env
   compatible : ArrFusedCtorOk (arrTablesOf P pairs)
     (Rt.Proof.Fused (cellsTablesOf F P pairs slow).base function) source.env
   fused : ∀ block, function.blocks[source.blk]? = some block →
-    Rt.Proof.FusedDone (cellsTablesOf F P pairs slow).base function block source
+    FusedDoneCells (cellsTablesOf F P pairs slow) function block H source
   tested : ∀ block, function.blocks[source.blk]? = some block →
     TestedWord (cellsTablesOf F P pairs slow) function block addresses S source target.env
 
@@ -69,7 +71,9 @@ structure CellsFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × 
 laid out by the cell lowering (`cellsStage_user`); the runtime procedures of the array route
 (`cellsSourceStage_arrRuntimeFuncs`); the library entries of the natural primitives
 (`EntriesCover`), the `gcd` procedure and the wrappers `natPow`'s slow path calls; and the leaf
-allocator of the tables with its array procedures (`FnsOk`) at packed 64-bit elements. -/
+allocator of the tables with its array procedures (`FnsOk`) at packed 64-bit elements; and the
+wrappers of the array operations (`ArrWrapperOk` at the ids the consumed program calls) with
+`ofLimbs`, and the procedure freeing a leaf cell. -/
 structure CellsProgramOk (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (ok : Own.Body → Prop) : Prop where
   user : ∀ f, f < P.base.size → (cellsTablesOf F P pairs slow).slow.library f = false →
@@ -89,6 +93,13 @@ structure CellsProgramOk (F : Fir.Program) (P : Program) (pairs : List (Nat × C
       lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64))
   leaf : ∃ t : Rt.Rc.Array.Ops.Fns, (cellsTablesOf F P pairs slow).leafAlloc = some t.alloc ∧
     FnsOk lp t (.packed .w64)
+  wrappers : ∃ ll : ListLayout, ll.ok = true ∧
+    ListCtorsMatch ll (Fir.listCtors F.ctors F.known) ∧
+    ArrWrapperOk lp (ArrayNative.staticFns (layoutOf P))
+      (fun k op => ArrayNative.arrStaticOpId (layoutOf P) k op true) ll
+  ofLimbs : lp.funcs[ArrayNative.ofLimbsId (layoutOf P)]? =
+    some (Rt.Rc.Array.wrapOfLimbs ((ArrayNative.staticFns (layoutOf P)).forKind (.packed .w64)))
+  freeLeaf : lp.funcs[ArrayNative.freeLeafId (layoutOf P)]? = some Rt.Rc.Gen.freeLeaf
 
 /-! ## The shape state -/
 
@@ -163,7 +174,7 @@ structure CellsActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × 
   typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 true
     duns retDun jDuns = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
-  frame : CellsFrameState F P pairs slow lp addresses S H.size bound function source target
+  frame : CellsFrameState F P pairs slow lp addresses S H bound function source target
     uniqSets
   shape : CellsShapeState F (cellsL F P) H addresses memory source.fn Γ sourceEnv ownedEnv
     sourceJoins ownedJoins code
@@ -352,7 +363,7 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
       (!Own.Plain.mapHasEnsureUnique bodies)) →
   (∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f [])
       (Own.Plain.zipAnd (uniqs.getD f ([], false)).1
-        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) values →
+        ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).1) values →
     Own.Plain.DunVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
       (!Own.Plain.mapHasEnsureUnique bodies)) →
   Own.Plain.IsoClosed H priv →
@@ -380,7 +391,7 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
         env := Own.bindAll .leaf (source.params.map Prod.fst) values } sourceCallers H) true ∧
     CellsActivation F P pairs slow lp H addresses mem S external (source.params.map Prod.fst)
       (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1
-        ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).1) .leaf
+        ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).1) .leaf
       (Fir.bindAll .leaf (source.params.map Prod.fst) logical)
       (Own.bindAll .leaf (source.params.map Prod.fst) values)
       (Own.Plain.selectOwnedVals (borrows.getD f []) values) [] [] []
@@ -389,13 +400,13 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
         env := Own.bindAll .leaf (source.params.map Prod.fst) values }
       { fn := f, label := offset, pos := 0, env := targetEnv }
       borrows uniqs (uniqs.getD f ([], false)).2 priv .leaf []
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jUniqs.getD f .leaf)
+      ((Own.Plain.ownSigs F bodies borrows uniqs true).jUniqs.getD f .leaf)
       (arrUniqSetsOf F bodies borrows uniqs true)
       (ArrayUniq.funEntryUniq (source.params.map Prod.fst) (borrows.getD f [])
         (uniqs.getD f ([], false)).1)
-      (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs).duns
-      ((Own.Plain.ownSigs F bodies borrows uniqs).duns.getD f ([], false)).2
-      ((Own.Plain.ownSigs F bodies borrows uniqs).jDuns.getD f .leaf)
+      (!Own.Plain.mapHasEnsureUnique bodies) (Own.Plain.ownSigs F bodies borrows uniqs true).duns
+      ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).2
+      ((Own.Plain.ownSigs F bodies borrows uniqs true).jDuns.getD f .leaf)
 
 /-- **The call step of the cells induction** (the analogue of `arr_call_result`): in a program
 `lp` of a cells compile (`CellsAdmission`, `CellsProgramOk`), with every activation's code at
@@ -408,11 +419,11 @@ def CallResultSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : P
   CellsAdmission F bodies P borrows uniqs ll slow main pairs functions →
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   (∀ k, k < clock → CellsPhysicalAtClock F P pairs slow lp k borrows bodies uniqs
-    (Own.Plain.ownSigs F bodies borrows uniqs).duns) →
+    (Own.Plain.ownSigs F bodies borrows uniqs true).duns) →
   ∀ (sourceJoins : List Fir.JEntry) (x f : Nat) (args : List Fir.Arg) (k : Own.Plain.Code),
     CellsPhysicalCode F P pairs slow lp clock sourceJoins k borrows bodies uniqs
-      (Own.Plain.ownSigs F bodies borrows uniqs).duns →
+      (Own.Plain.ownSigs F bodies borrows uniqs true).duns →
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (.bind x (.call f args) k) borrows
-      bodies uniqs (Own.Plain.ownSigs F bodies borrows uniqs).duns
+      bodies uniqs (Own.Plain.ownSigs F bodies borrows uniqs true).duns
 
 end IxCC.Cfg.Rc.Proof.Array.Cells
