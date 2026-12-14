@@ -77,6 +77,14 @@ entry is the export of the root named by `entryName`, if any. -/
 def slowOf (names : List String) (exports : List Fir.FunId) : Rt.NatCells.NatSlow where
   entry op := (entryName op).bind fun n => ((exports.zip names).find? (·.2 == n)).map (·.1)
 
+/-- How each export of `lowered` passes its arguments: a root's wrapper
+(`Rt.NatCells.rootWrapper`) takes untagged words, every other export as `lowered.reps` says. -/
+def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
+    Option (List Xv.Stacking.ArgRep) :=
+  if lowered.runtime.roots.any (·.1 == f) then
+    lowered.runtime.program.funcs[f]?.map fun fn => fn.params.map fun _ => .word
+  else lowered.reps f
+
 /-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). -/
 def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
   let cfg := cfg.forInput inp
@@ -116,7 +124,7 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
     let bcfg : Backend.Config :=
       { lowered.runtime.config provenance with
         layouts := some (Xv.Stacking.produce allocated.program)
-        reps := Lir.Gc.remapReps gcMap lowered.reps, env }
+        reps := Lir.Gc.remapReps gcMap (cellsReps lowered), env }
     let (stacked, program, exports) ← (Backend.lay allocated.program bcfg).mapError Err.ofBackend
     let backend ← (Backend.finish allocated.program.main stacked program exports provenance).mapError
       Err.ofBackend

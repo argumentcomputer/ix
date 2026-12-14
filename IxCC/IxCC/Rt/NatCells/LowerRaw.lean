@@ -15,7 +15,10 @@ and the coercions `toRaw`, `toTagged`, `deliverRaw` outside their cell branches)
 differences are the tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the
 slow edges, and leaf cells (`CellTables.leafAlloc`) for a raw 64-bit word from `2^63` on
 delivered tagged (`checked64Cells`) and for literals from `2^63` on (`natLitCells`, static
-cells). Nothing is proved about this lowering yet. -/
+cells). A comparison whose operands are all below `2^64` reads them raw (`compareReadsRaw`), with
+no slow edge. Every root is lowered internal and exported through its `rootWrapper`, which takes
+untagged words and gives a natural from `2^63` on a counted leaf cell. Nothing is proved about
+this lowering yet. -/
 
 set_option autoImplicit false
 
@@ -58,6 +61,28 @@ structure CellTables extends RawTables where
   /-- The `.packed .w64` array allocator (capacity in; one reference, size `0`) leaf cells for
   naturals from `2^63` on come from, or `none`: such a natural fails with `natOverflow`. -/
   leafAlloc : Option FunId := none
+  /-- The tagged registers whose certified bound is below `2^64`: each holds an immediate or a
+  one-limb leaf cell, which `untagW .w64` reads as a raw word. -/
+  below64 : FunId → VReg → Bool := fun _ _ => false
+
+/-- Whether a comparison of `a` and `b` reads both operands as raw words, given the raw registers
+(`raw`) and the tagged registers certified below `2^64` (`below`): one operand is a raw register;
+or each is a raw register, a literal below `2^64`, or a register in `below`. A tagged value below
+`2^64` is an immediate or a one-limb leaf cell, static or counted, and reading it changes neither
+its representation nor its ownership. -/
+def compareReadsRaw (raw below : Fir.Var → Bool) (a b : Fir.Arg) : Bool :=
+  let isRaw : Fir.Arg → Bool := fun
+    | .var y => raw y
+    | _ => false
+  let bounded : Fir.Arg → Bool := fun
+    | .var y => raw y || below y
+    | .lit (.nat n) => n < 2 ^ 64
+    | _ => false
+  isRaw a || isRaw b || (bounded a && bounded b)
+
+/-- `compareReadsRaw` over the tables of `f`. -/
+def CellTables.rawCompare (R : CellTables) (f : FunId) (a b : Fir.Arg) : Bool :=
+  compareReadsRaw (fun y => (R.varWidth f y).isSome) (R.below64 f) a b
 
 /-! ## Operands statically known to be immediates -/
 
@@ -134,16 +159,19 @@ def limbImms : Nat → Nat → List Lir.Arg
   | fuel + 1, n =>
     if n = 0 then [] else .imm (UInt64.ofNat (n % 2 ^ 64)) :: limbImms fuel (n / 2 ^ 64)
 
-/-- The statements placing the limbs `ls` (least significant first, canonical) in a static leaf
+/-- The statements placing the limbs `ls` (least significant first, canonical) in a counted leaf
 cell `c`: a fresh `.packed .w64` array cell from `alloc` (one reference, size `0`), its limbs and
-size stored, made static (`markStatic`). -/
-def leafStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.Stmt :=
+size stored. -/
+def leafCountedStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.Stmt :=
   [.call [c] alloc [.imm (UInt64.ofNat ls.length)]] ++
     ls.zipIdx.map (fun (l, i) =>
       .store .w64 { base := some (.v c), disp := Rc.Array.arrayPayloadOffset + 8 * i } l) ++
     [.store .w64 { base := some (.v c), disp := Rc.Array.arraySizeOffset }
-       (.imm (UInt64.ofNat ls.length)),
-     markStatic c]
+       (.imm (UInt64.ofNat ls.length))]
+
+/-- `leafCountedStmts`, the cell then made static (`markStatic`). -/
+def leafStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.Stmt :=
+  leafCountedStmts alloc c ls ++ [markStatic c]
 
 /-- A literal `n` as a tagged operand: `2n + 1` below `2^63`; from `2^63` on, a static leaf cell
 built where it is used (each execution allocates one, never released), or `none` with no
@@ -158,8 +186,11 @@ def natLitCells (alloc? : Option FunId) (n : Nat) : M (Option Lir.Arg) :=
   | none, none => pure none
 
 /-- `checked64` with cells: the raw 64-bit `r` as a tagged natural, `2r + 1` below `2^63` and a
-one-limb leaf cell (cold) from `2^63` on; with no allocator, `checked64`'s `natOverflow`. -/
-def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
+one-limb leaf cell (cold) from `2^63` on, static (`leafStmts`) for a word the source holds as a
+literal and counted with one reference (`leafCountedStmts`, `static := false`) for a natural it
+owns; with no allocator, `checked64`'s `natOverflow`. -/
+def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) (static : Bool := true) :
+    M Unit :=
   match alloc? with
   | none => checked64 x r
   | some alloc => do
@@ -168,7 +199,8 @@ def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
     let big ← newLabel
     let join ← newLabel
     close (.br .ugt r (.imm 0x7fffffffffffffff) (loc big) (loc small))
-    put big { body := leafStmts alloc c [r], term := .jump ⟨.loc join, [.v c]⟩, cold := true }
+    put big { body := (if static then leafStmts else leafCountedStmts) alloc c [r]
+              term := .jump ⟨.loc join, [.v c]⟩, cold := true }
     openAt small
     let t ← temp (retag r)
     close (.jump ⟨.loc join, [t]⟩)
@@ -178,10 +210,10 @@ def checked64Cells (alloc? : Option FunId) (x : VReg) (r : Lir.Arg) : M Unit :=
 def failHere : M Nat :=
   coldBlock (.fail .natOverflow)
 
-/-- `LowerRaw.deliverRaw` with `checked64Cells` for a 64-bit word delivered tagged. -/
+/-- `LowerRaw.deliverRaw` with `checked64Cells` (`static`) for a 64-bit word delivered tagged. -/
 def deliverCells (alloc? : Option FunId) (x : VReg) (want : Option Src.Width) (srcW : Src.Width)
-    (r : Lir.Arg) : M Unit :=
-  if want.isNone && srcW == .w64 then checked64Cells alloc? x r
+    (r : Lir.Arg) (static : Bool := true) : M Unit :=
+  if want.isNone && srcW == .w64 then checked64Cells alloc? x r static
   else LowerRaw.deliverRaw x want srcW r
 
 /-- The increments of a slow edge's operands: a call of `inc` on each register occurrence. -/
@@ -392,11 +424,11 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
       else do
         let r ← freshReg
         wordRawW f r w op las
-        deliverCells R.leafAlloc x none (op.resultWidth w) (.v r)
+        deliverCells R.leafAlloc x none (op.resultWidth w) (.v r) (static := op != .toNat)
   | .bind x (.fir (.prim op as)) =>
     match compareOf op, as with
     | some c, [a, b] =>
-      if hasRawVar R.toRawTables f [a, b] then
+      if R.rawCompare f a b then
         withCoercedArgs f R [some .w64, some .w64] [a, b] fun
           | [la, lb] => do
             let some (t, e) := R.base.bools | throw (.noBool f)
@@ -542,7 +574,7 @@ def compareOp : Lir.Cond → Lam.Prim
 
 /-- Whether a fused comparison of tagged `a`, `a'` needs a tag test (`untested`). -/
 def fusedTested (f : FunId) (R : CellTables) (c : Lir.Cond) (a a' : Fir.Arg) : Bool :=
-  !hasRawVar R.toRawTables f [a, a'] &&
+  !R.rawCompare f a a' &&
     !(untested (compareOp c) [.v 0, .v 0] [R.known f a, R.known f a']).isEmpty
 
 /-- `LowerRaw.fusedEndRaw`; a tagged comparison whose operands may be cells is tag-tested first,
@@ -550,7 +582,7 @@ its slow edge failing with `natOverflow` (`blockCodeRaw` does not fuse it when t
 has a library entry). -/
 def fusedEndRaw (f : FunId) (R : CellTables) (src : Nat) (b : Cfg.Block) (c : Lir.Cond)
     (a a' : Fir.Arg) : M Unit := do
-  let raw := hasRawVar R.toRawTables f [a, a']
+  let raw := R.rawCompare f a a'
   let ws : List (Option Src.Width) := if raw then [some .w64, some .w64] else [none, none]
   let _ ← withCoercedArgs f R ws [a, a'] fun
     | [la, la'] => do
@@ -627,15 +659,39 @@ def function (R : CellTables) (f : FunId) (fd : Cfg.Fun) (conv : Lir.Conv) :
   pure (Lir.Func.splitCriticalEdges
     { name := s!"f{f}", params, results := 1, blocks := (pruneWith seen raw).toArray, conv })
 
-def functions (R : CellTables) (P : Cfg.Program) (roots : List (FunId × String)) :
-    List Nat → Except Error (List Lir.Func)
+/-- The functions `fs` of `P`, each internal: a root is exported through its `rootWrapper`. -/
+def functions (R : CellTables) (P : Cfg.Program) : List Nat → Except Error (List Lir.Func)
   | [] => pure []
   | f :: fs => do
     let some fd := P.fun? f | throw (.missingFun f)
-    let conv := match roots.lookup f with
-      | some s => .sysvExport s
-      | none => .internal
-    pure ((← function R f fd conv) :: (← functions R P roots fs))
+    pure ((← function R f fd .internal) :: (← functions R P fs))
 
+/-! ## Root wrappers -/
+
+/-- The export `symbol` of the root `root` of `arity` parameters. Each argument comes as an
+untagged word (`Xv.Stacking.ArgRep.word`) and is passed on as the tagged natural the model places
+for it (`Rt.Proof.placeNatArg`): `2w + 1` below `2^63`, a fresh counted one-limb leaf cell from
+`alloc` from `2^63` on, owned by the root. Argument `i` is register `i`; block `3i` tests it,
+`3i + 1` builds its cell, `3i + 2` tags it, and block `3(i + 1)` receives the tagged word as its
+parameter `3 * arity + i`. Block `3 * arity` calls the root and returns its result. -/
+def rootWrapper (alloc root : FunId) (arity : Nat) (symbol : String) : Lir.Func :=
+  let tagged (i : Nat) : VReg := 3 * arity + i
+  let canon (i : Nat) : List Lir.Block :=
+    [{ term := .br .ugt .w64 (.v i) (.imm 0x7fffffffffffffff)
+                 ⟨3 * i + 1, []⟩ ⟨3 * i + 2, []⟩ },
+     { body := (leafCountedStmts alloc (arity + i) [.v i]).toArray
+       term := .jump ⟨3 * i + 3, [.v (arity + i)]⟩, cold := true },
+     { body := #[.assign (2 * arity + i) (retag (.v i))]
+       term := .jump ⟨3 * i + 3, [.v (2 * arity + i)]⟩ }]
+  let r : VReg := 4 * arity
+  let last : Lir.Block :=
+    { params := if arity = 0 then [] else [tagged (arity - 1)]
+      body := #[.call [r] root ((List.range arity).map (.v ∘ tagged))]
+      term := .ret [.v r] }
+  let blocks := (List.range arity).flatMap canon
+  let blocks := blocks.mapIdx fun j b =>
+    if j % 3 == 0 && j ≠ 0 then { b with params := [tagged (j / 3 - 1)] } else b
+  { name := symbol, params := List.range arity, results := 1
+    blocks := (blocks ++ [last]).toArray, conv := .sysvExport symbol }
 
 end IxCC.Rt.NatCells

@@ -1,10 +1,12 @@
 import IxCC.Cfg.Rc.ArrayNative
+import IxCC.Cfg.Rc.WordDefs
 import IxCC.Rt.NatCells.LowerRaw
 
 /-! # The RC array lowering's cell parts (`IxCC.Cfg.Rc.NatCells`)
 
 What `ArrayInline.lowerNative` uses under `natCells := true`: the layout `cellsLayout`, in which
-only registers and returns whose certificate bounds them below their width stay raw; the tables
+only registers and returns whose certificate bounds them below their width stay raw, the 64-bit
+ones only below `2^63` or when word-defined; the tables
 `cellTables` over it; the static refusals of the `Nat` library (`libraryRefusal`); and
 `lowerFunctions`, which lowers every function once through `Rt.NatCells` (tag tests, slow
 edges). Nothing is proved about the lowering under `natCells := true` yet. -/
@@ -16,29 +18,39 @@ namespace IxCC.Cfg.Rc.NatCells
 open IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.ArrayNative
 
-/-- The raw layout with cells: a raw register or return whose certified shape is not bounded by
-its width becomes tagged (a raw slot cannot hold a cell, which an unbounded natural may need), so
-`natRaw64`'s overflow-checked form is never reached. Bounded ones stay raw. -/
-def cellsLayout (L : Raw.ArrLayout) : Raw.ArrLayout :=
+/-- Whether a raw register or return of width `w`, certified shape `σ`, stays raw with cells: `σ`
+is bounded by the width (a raw slot cannot hold a cell, which an unbounded natural may need, so
+`natRaw64`'s overflow-checked form is never reached), and at 64 bits `σ` is below `2^63` or the
+register is word-defined (`word`). Any other natural from `2^63` on is a counted cell, which only
+a tagged register holds; a word-defined one holds a literal, delivered tagged as a static cell. -/
+def keepsRaw (w : Src.Width) (σ : IxCC.Shape.Shape) (word : Bool) : Bool :=
+  σ.le (.natLt w.size) && (w != .w64 || σ.le (.natLt (2 ^ 63)) || word)
+
+/-- The raw layout with cells over the word-defined registers `W`: the registers and returns of
+`L` that `keepsRaw` keeps. -/
+def cellsLayout (W : WordDefs.WordDefs) (L : Raw.ArrLayout) : Raw.ArrLayout :=
   { L with
     vars := Src.NatMap.ofList (L.vars.toList.map fun (f, m) =>
       (f, Src.NatMap.ofList (m.toList.filter fun (x, w) =>
-        ((L.cert.fn f).var x).le (.natLt w.size))))
+        keepsRaw w ((L.cert.fn f).var x) (W.mem f x))))
     rets := Src.NatMap.ofList (L.rets.toList.filter fun (f, w) =>
-      (L.cert.fn f).ret.le (.natLt w.size)) }
+      keepsRaw w (L.cert.fn f).ret (W.ret f)) }
+
 
 /-- The cell tables of a consumed program: `ArrayNative.rawTables` over `cellsLayout`, the slow
-entries `slow`, the tagged registers each function knows to be immediates, and the `.packed .w64`
-allocator leaf cells come from. -/
-def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) :
-    Rt.NatCells.CellTables :=
+entries `slow`, the tagged registers each function knows to be immediates, the registers of each
+function certified below `2^64` (`bounded`), and the `.packed .w64` allocator leaf cells come
+from. -/
+def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
+    (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet) : Rt.NatCells.CellTables :=
   let R := rawTables l L consumed
   let imm : Src.NatMap Src.NatSet := Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
     (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))
   { R with
     slow
     immVar := (fun f x => (imm.getD f .leaf).contains x)
-    leafAlloc := some (packedOpsFns l .w64).alloc }
+    leafAlloc := some (packedOpsFns l .w64).alloc
+    below64 := fun f x => (bounded.getD f .leaf).contains x }
 
 /-! ## The library's own `Nat` arithmetic
 
@@ -58,8 +70,8 @@ cannot be in memory:
 * `libraryCellRefusal`: no library function applies a `Nat` primitive that is lowered tagged to
   an operand that may be a limb cell: a word not bounded below `2^63` (a cell from `2^63` on,
   whether its register is tagged or a raw 64-bit one delivered tagged) or a literal from `2^63`
-  on. Such a primitive, a comparison of two limbs included, would take its slow edge for ordinary
-  operands; lowered raw (`rawLowered`) it is a plain machine operation. -/
+  on. Such a primitive would take its slow edge for ordinary operands; lowered raw (`rawLowered`,
+  which includes every comparison of operands below `2^64`) it is a plain machine operation. -/
 
 /-- The functions reachable by calls from `roots`, the roots included (breadth first, one round
 per call depth). -/
@@ -195,17 +207,22 @@ def libraryWordRefusal (F : Fir.Program) (cert : Fir.Shape.ShapeCert) (lib : Lis
       s!"natRep.libraryOverflow: {funLabel F f}: x{x} := {op.name} of a limb read as a natural \
         (UInt64.toNat), with a result not bounded below 2^64"
 
-/-- Whether operand `a` of a `Nat` primitive in `f` is a raw register of the layout `L`. -/
-def rawOperand (L : Raw.ArrLayout) (f : Fir.FunId) : Fir.Arg → Bool
-  | .var y => ((L.vars.getD f .leaf).get? y).isSome
-  | _ => false
-
 /-- The certified shape of each register of `fd`, the function `f`: its parameters and variables,
 and its join points' parameters by position (`FunShapes.var` lists no join parameter). -/
 def regShapes (L : Raw.ArrLayout) (f : Fir.FunId) (fd : Fir.Fun) : Src.NatMap IxCC.Shape.Shape :=
   let fs := L.cert.fn f
   (Raw.joinParams fd.body).foldl (init := fs.vars) fun m (j, xs) =>
     (xs.zip (fs.join j)).foldl (init := m) fun m (x, σ) => m.insert x σ
+
+/-- Whether register `y` is certified below `2^64` in `shapes`. -/
+def below64 (shapes : Src.NatMap IxCC.Shape.Shape) (y : Fir.Var) : Bool :=
+  (shapes.getD y .any).le (.natLt (2 ^ 64))
+
+/-- The registers of each function of `F` certified below `2^64` (`below64` of `regShapes`). -/
+def boundedRegs (L : Raw.ArrLayout) (F : Fir.Program) : Src.NatMap Src.NatSet :=
+  Src.NatMap.ofList (F.funs.toList.map fun (f, fd) =>
+    let S := regShapes L f fd
+    (f, Src.NatSet.ofList ((S.toList.filter fun (y, _) => below64 S y).map (·.1))))
 
 /-- Whether an operand, passed tagged, may be a limb cell: a register whose certified shape (in
 `shapes`) is a word's range, below `2^64` but not below `2^63` (tagged, its value is a cell from
@@ -217,14 +234,16 @@ def cellOperand (shapes : Src.NatMap IxCC.Shape.Shape) : Fir.Arg → Bool
   | .lit (.nat n) => 2 ^ 63 ≤ n
   | _ => false
 
-/-- Whether `Rt.NatCells.instrRaw` lowers `x := op as` of `f` as a raw machine operation: a
-comparison of two operands one of which is a raw register, or a `Nat.*` operation of
-`isNatRaw64` into a raw register. Its operands are then raw words (`toRaw`: a one-limb cell gives
-its limb), and no cell reaches it. -/
-def rawLowered (L : Raw.ArrLayout) (f : Fir.FunId) (x : Fir.Var) (op : Lam.Prim)
-    (as : List Fir.Arg) : Bool :=
+/-- Whether `Rt.NatCells.instrRaw` lowers `x := op as` of `f` (register shapes `shapes`) as a raw
+machine operation: a comparison whose operands `Rt.NatCells.compareReadsRaw` reads raw, or a
+`Nat.*` operation of `isNatRaw64` into a raw register. Its operands are then raw words (`toRaw`:
+a one-limb cell gives its limb), and no cell reaches it. -/
+def rawLowered (L : Raw.ArrLayout) (shapes : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId)
+    (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) : Bool :=
   match Rt.Lower.compareOf op, as with
-  | some _, [a, b] => rawOperand L f a || rawOperand L f b
+  | some _, [a, b] =>
+    Rt.NatCells.compareReadsRaw (fun y => ((L.vars.getD f .leaf).get? y).isSome) (below64 shapes)
+      a b
   | _, _ => ((L.vars.getD f .leaf).get? x).isSome && Rt.LowerRaw.isNatRaw64 op as
 
 /-- Whether the `Nat` primitive `x := op as` of `f` may meet a limb cell: lowered tagged
@@ -232,7 +251,7 @@ def rawLowered (L : Raw.ArrLayout) (f : Fir.FunId) (x : Fir.Var) (op : Lam.Prim)
 such a primitive's slow edge is a stop. -/
 def cellRefused (L : Raw.ArrLayout) (shapes : Src.NatMap IxCC.Shape.Shape) (f : Fir.FunId)
     (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) : Bool :=
-  Rt.NatCells.natPrims.contains op && !rawLowered L f x op as && as.any (cellOperand shapes)
+  Rt.NatCells.natPrims.contains op && !rawLowered L shapes f x op as && as.any (cellOperand shapes)
 
 mutual
 /-- The first binding of a body of `f` (register shapes `S`) that `libraryCellRefusal` refuses. -/
@@ -265,33 +284,55 @@ def libraryCellRefusal (F : Fir.Program) (L : Raw.ArrLayout) (lib : List Fir.Fun
         that may be a limb cell (a word not bounded below 2^63, or a literal from 2^63 on)"
 
 /-- The static refusals of the library reached from the slow entries of `slow` under the verified
-layout `arrL`: `librarySharing`, `libraryWordRefusal`, `libraryCellRefusal`, in that order; none
-when no primitive has an entry. -/
-def libraryRefusal (F : Fir.Program) (arrL : Raw.ArrLayout) (slow : Rt.NatCells.NatSlow) :
-    Option String :=
+layout `arrL` and the word-defined registers `W`: `librarySharing`, `libraryWordRefusal`,
+`libraryCellRefusal` (over `cellsLayout W arrL`), in that order; none when no primitive has an
+entry. -/
+def libraryRefusal (F : Fir.Program) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
+    (slow : Rt.NatCells.NatSlow) : Option String :=
   let entries := Rt.NatCells.natPrims.filterMap slow.entry
   let lib := reachFrom F entries
   if entries.isEmpty then none
   else (librarySharing F lib entries).orElse fun _ =>
     (libraryWordRefusal F arrL.cert (lib.toList.map (·.1))).orElse fun _ =>
-      libraryCellRefusal F (cellsLayout arrL) (lib.toList.map (·.1))
+      libraryCellRefusal F (cellsLayout W arrL) (lib.toList.map (·.1))
 
 /-- The source functions `0, …, n - 1` of the consumed program, lowered with cells: through
-`Rt.NatCells.functions` over `cellTables` of `cellsLayout arrL`, the functions the entries reach
-marked as the library's. An entry with a raw parameter or result is refused (its slow edges pass
-and take tagged words). -/
-def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (consumed : Cfg.Program)
-    (slow : Rt.NatCells.NatSlow) (roots : List (Fir.FunId × String)) (n : Nat) :
+`Rt.NatCells.functions` over `cellTables` of `cellsLayout W arrL`, the functions the entries
+reach marked as the library's, every one internal (`wrapRoots` exports the roots). Refused: a
+consumed program with a register defined twice in a function (`programDefsNodup`; the immediates
+`cellTables` reads off definitions need one each), one on which `W` fails `checkWordDefs`, and an
+entry with a raw parameter or result (its slow edges pass and take tagged words). -/
+def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
+    (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
     Except String (List Lir.Func) := do
+  unless WordDefs.programDefsNodup consumed do
+    throw "natCells: a register of the consumed program is defined twice in one function"
+  unless WordDefs.checkWordDefs consumed l arrL W do
+    throw "natCells: the word-defined registers fail their check on the consumed program"
   let slow := { slow with
     library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
     inc := some l.incWrapper
     unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
-  let RG := cellTables l (cellsLayout arrL) consumed slow
+  let RG := cellTables l (cellsLayout W arrL) consumed slow (boundedRegs arrL F)
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then
       unless (RG.paramWidths g 0).all (·.isNone) && (RG.retWidth g).isNone do
         throw s!"the library entry f{g} of a Nat primitive has a raw parameter or result"
-  (Rt.NatCells.functions RG consumed roots (List.range n)).mapError Rt.Error.render
+  (Rt.NatCells.functions RG consumed (List.range n)).mapError Rt.Error.render
+
+/-- The program `p` with one `Rt.NatCells.rootWrapper` per root of `roots` appended, the `i`-th at
+`p.funcs.size + i`, and the first of them as `main`. A root's arity is that of its function in
+`consumed`. -/
+def wrapRoots (l : Layout) (consumed : Cfg.Program) (roots : List (Fir.FunId × String))
+    (p : Lir.Program) : Lir.Program :=
+  { funcs := p.funcs ++ (roots.map fun (f, s) =>
+      Rt.NatCells.rootWrapper (packedOpsFns l .w64).alloc f
+        (((consumed.fun? f).map (·.params.length)).getD 0) s).toArray
+    main := p.funcs.size }
+
+/-- The exports `wrapRoots` appends to a program of `base` functions: the `i`-th root's symbol at
+`base + i`. -/
+def wrappedRoots (base : Nat) (roots : List (Fir.FunId × String)) : List (Lir.FunId × String) :=
+  roots.zipIdx.map fun ((_, s), i) => (base + i, s)
 
 end IxCC.Cfg.Rc.NatCells

@@ -1014,8 +1014,11 @@ scalars (`Rt.LowerRaw`), inline RC & array fast paths, and the specialised relea
 with the checker in that mode, the array consumption resolves the limb operations
 (`ArrayNative.arrStaticOpId`), the `Nat` library reached from the slow entries `slow` must pass
 `NatCells.libraryRefusal`, and the functions lower through `NatCells.lowerFunctions` (leaf cells,
-tag tests, slow edges) instead of `Rt.LowerRaw.functions`. Every theorem about this function is
-stated at the default, `false`, under which `slow` is unused. -/
+tag tests, slow edges) instead of `Rt.LowerRaw.functions`. The consumption and that lowering
+share one layout, `NatCells.cellsLayout` over the word-defined registers
+`WordDefs.checkedWordDefs`, and every root is exported through the wrapper `NatCells.wrapRoots`
+appends. Every theorem about this function is stated at the default, `false`, under which `slow`
+is unused. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
@@ -1041,23 +1044,27 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let arrL := verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
     throw (Raw.arrLayoutRefusal F arrL)
+  let W := if natCells then WordDefs.checkedWordDefs P.base l arrL else {}
   if natCells then
-    if let some why := NatCells.libraryRefusal F arrL slow then throw why
+    if let some why := NatCells.libraryRefusal F arrL W slow then throw why
   let uniqSets :=
     DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs natCells)
-  let pairs ← consumeAll P (if natCells then NatCells.cellsLayout arrL else arrL) uniqSets true natCells
+  let pairs ←
+    consumeAll P (if natCells then NatCells.cellsLayout W arrL else arrL) uniqSets true natCells
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
     (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
   let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
   let funcs ←
-    if natCells then NatCells.lowerFunctions F l arrL consumed slow roots P.base.size
+    if natCells then NatCells.lowerFunctions F l arrL W consumed slow P.base.size
     else
       let rtables := rawTables l arrL consumed
       (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
         Rt.Error.render
-  let program : Lir.Program :=
+  let base : Lir.Program :=
     (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+  let program := if natCells then NatCells.wrapRoots l consumed roots base else base
+  let roots := if natCells then NatCells.wrappedRoots base.funcs.size roots else roots
   program.check
   return {
     program

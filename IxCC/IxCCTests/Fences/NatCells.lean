@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCoerce
+import IxCC.Cfg.Rc.Proof.Array.CellsUniq
 import IxCC.Cfg.Rc.Proof.Array.CellsSlow
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.NatCells
@@ -316,18 +317,30 @@ def shared (callsHelper : Bool) : Fir.Program :=
   (Cfg.Rc.NatCells.reachFrom (shared false) [0]) [0]).isNone
 
 /-! `libraryCellRefusal`: a `Nat` primitive of a library function, lowered tagged, that may meet a
-limb cell. A tagged operand compared with a literal from `2^63` on is refused by name; the same
-comparison on a raw word passes, so does a raw word compared with a tagged one (both read raw),
-and so does an index comparison with a small literal. With no register raw (a layout stating
-none), a limb read as a natural is a tagged word, and its comparison and its shift are refused. -/
+limb cell. A tagged operand with no bound below `2^64` compared with a literal from `2^63` on is
+refused by name; an index comparison with a small literal passes. A comparison whose operands are
+all certified below `2^64` reads them raw (`Rt.NatCells.compareReadsRaw`) and passes, with or
+without raw registers: a limb read as a natural compared with a large literal, and a word carried
+in a constructor field compared with a literal or with another such field. A comparison with one
+operand not bounded below `2^64` is lowered tagged: refused in the library, and in a program a
+slow edge to the library entry. A limb's shift is refused with no raw register. -/
 
 /-- `libraryCellRefusal` over the functions reached from `f0`, under the cells layout of the
-verified layout of `F`, or under a layout with no raw register (`raw := false`). -/
+verified layout of `F` with no word-defined register, or under a layout with no raw register
+(`raw := false`). -/
 def cellRefusal (F : Fir.Program) (raw : Bool := true) : Option String :=
   let L := Cfg.Rc.ArrayNative.verifiedArrLayout F
   Cfg.Rc.NatCells.libraryCellRefusal F
-    (if raw then Cfg.Rc.NatCells.cellsLayout L else { cert := L.cert })
+    (if raw then Cfg.Rc.NatCells.cellsLayout {} L else { cert := L.cert })
     ((Cfg.Rc.NatCells.reachFrom F [0]).toList.map (·.1))
+
+/-- Whether `x := op as` of the helper `f1` of `F` is lowered raw (`rawLowered`) under the cells
+layout of `cellRefusal`. -/
+def helperRaw (F : Fir.Program) (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) : Bool :=
+  let L := Cfg.Rc.NatCells.cellsLayout {} (Cfg.Rc.ArrayNative.verifiedArrLayout F)
+  match F.fun? 1 with
+  | some fd => Cfg.Rc.NatCells.rawLowered L (Cfg.Rc.NatCells.regShapes L 1 fd) 1 x op as
+  | none => false
 
 /-- `a < 2^63` on the helper's parameter. -/
 def bigLitCompare : Fir.Program :=
@@ -335,14 +348,15 @@ def bigLitCompare : Fir.Program :=
 
 #guard startsWith (cellRefusal bigLitCompare) "natRep.libraryOverflow: f1 (constant c11): x2 := "
 
-/-- `a.toNat < 2^63`: the limb is a raw word. -/
+/-- `a.toNat < 2^63`: both operands below `2^64`. -/
 def rawBigLitCompare : Fir.Program :=
   prog [entry, helper 4 <| toNat 2 0 <| nat 3 .natBlt [.var 2, .lit (.nat (2 ^ 63))] (.ret (.var 3))]
 
 #guard (cellRefusal rawBigLitCompare).isNone
 
-#guard startsWith (cellRefusal rawBigLitCompare (raw := false))
-  "natRep.libraryOverflow: f1 (constant c11): x3 := "
+#guard (cellRefusal rawBigLitCompare (raw := false)).isNone
+
+#guard helperRaw rawBigLitCompare 3 .natBlt [.var 2, .lit (.nat (2 ^ 63))]
 
 /-- `a < 5`: an index comparison. -/
 def smallLitCompare : Fir.Program :=
@@ -350,11 +364,52 @@ def smallLitCompare : Fir.Program :=
 
 #guard (cellRefusal smallLitCompare).isNone
 
-/-- `a.toNat < b`: one raw operand, so a raw comparison. -/
+/-- `a.toNat < b`: `b` has no bound below `2^64`, so the comparison is lowered tagged. -/
 def mixedCompare : Fir.Program :=
   prog [entry, helper 4 <| toNat 2 0 <| nat 3 .natBlt [.var 2, .var 1] (.ret (.var 3))]
 
-#guard (cellRefusal mixedCompare).isNone
+#guard startsWith (cellRefusal mixedCompare)
+  "natRep.libraryOverflow: f1 (constant c11): x3 := "
+
+#guard !helperRaw mixedCompare 3 .natBlt [.var 2, .var 1]
+
+/-- A two-field constructor. -/
+def boxCtor : Fir.CtorInfo :=
+  { key := .src 12, tag := 0, nobj := 2, fieldKinds := [.shared, .shared] }
+
+/-- `prog` with the constructor `boxCtor`. -/
+def progBox (funs : List Fir.Fun) : Fir.Program :=
+  { prog funs with ctors := [{ key := .src 12, tag := 0, arity := 2 }] }
+
+/-- `(a.toNat, b.toNat)` built, its fields read back, then `k`. -/
+def fields (k : Fir.Code) : Fir.Code :=
+  toNat 2 0 <| toNat 3 1 <| .bind 4 (.ctor boxCtor [.var 2, .var 3]) <|
+    .bind 5 (.proj 4 (.src 12) 0) <| .bind 6 (.proj 4 (.src 12) 1) k
+
+/-- A word carried in a constructor field compared with a literal. -/
+def fieldLitCompare : Fir.Program :=
+  progBox [entry, helper 8 <| fields <| nat 7 .natBeq [.var 5, .lit (.nat 0)] (.ret (.var 7))]
+
+#guard (cellRefusal fieldLitCompare).isNone
+
+#guard helperRaw fieldLitCompare 7 .natBeq [.var 5, .lit (.nat 0)]
+
+/-- Two words carried in constructor fields compared. -/
+def fieldFieldCompare : Fir.Program :=
+  progBox [entry, helper 8 <| fields <| nat 7 .natBlt [.var 5, .var 6] (.ret (.var 7))]
+
+#guard (cellRefusal fieldFieldCompare).isNone
+
+#guard helperRaw fieldFieldCompare 7 .natBlt [.var 5, .var 6]
+
+/-- A word carried in a constructor field compared with `b`, not bounded below `2^64`. -/
+def fieldOpenCompare : Fir.Program :=
+  progBox [entry, helper 8 <| fields <| nat 7 .natBlt [.var 5, .var 1] (.ret (.var 7))]
+
+#guard startsWith (cellRefusal fieldOpenCompare)
+  "natRep.libraryOverflow: f1 (constant c11): x7 := "
+
+#guard !helperRaw fieldOpenCompare 7 .natBlt [.var 5, .var 1]
 
 /-- `a.toNat >>> 1`. -/
 def limbShift : Fir.Program :=
@@ -420,3 +475,15 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_keep
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_shared
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_static
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.allocated' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.allocated

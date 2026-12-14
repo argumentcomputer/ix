@@ -4010,8 +4010,9 @@ def ArrLowersTo (natCells : Bool) (slow : Rt.NatCells.NatSlow) (F : Fir.Program)
   match natCells with
   | false => Rt.LowerRaw.functions (arrRawTablesOf F P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok functions
-  | true => Cfg.Rc.NatCells.lowerFunctions F (layoutOf P) (arrLayoutOf F) (consumed P pairs) slow
-      (rootsOf config P) P.base.size = .ok functions
+  | true => Cfg.Rc.NatCells.lowerFunctions F (layoutOf P) (arrLayoutOf F)
+      (Cfg.Rc.WordDefs.checkedWordDefs P.base (layoutOf P) (arrLayoutOf F)) (consumed P pairs) slow
+      P.base.size = .ok functions
 
 /-- Static admission contract for the certified RC array route (all 12/12 `Src.ArrOp`s,
 static `ElemKind` specialization, and width-indexed raw scalars) in mode `natCells` (slow
@@ -4031,7 +4032,10 @@ structure ArrCodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code
     ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) = true
   arrLayoutOk : Raw.arrLayoutOk F (arrLayoutOf F) = true
   consuming : ArrayNative.consumeAll P
-    (if natCells then Cfg.Rc.NatCells.cellsLayout (arrLayoutOf F) else arrLayoutOf F)
+    (if natCells then
+      Cfg.Rc.NatCells.cellsLayout
+        (Cfg.Rc.WordDefs.checkedWordDefs P.base (layoutOf P) (arrLayoutOf F)) (arrLayoutOf F)
+    else arrLayoutOf F)
     (arrUniqSetsOf F bodies borrows uniqs natCells) true natCells = .ok pairs
   lowering : ArrLowersTo natCells slow F P config pairs functions
   switches : Rt.checkSwitches P.base = .ok ()
