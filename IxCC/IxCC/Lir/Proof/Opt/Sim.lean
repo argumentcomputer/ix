@@ -3574,18 +3574,20 @@ private theorem slowExitAt_cases {p q : Program} {fi : FunId} (h : slowExitAt p 
   unfold slowExitAt at h
   split at h
   · cases h
-  · dsimp only at h
+  · rename_i F hF
+    dsimp only at h
     split at h
     · cases h
     · split at h
       · cases h
-      · split at h
+      · rename_i G _
+        split at h
         · cases h
         · split at h
           · rename_i hcond
             cases h
             rw [Bool.and_eq_true] at hcond
-            exact ⟨⟨_, hcond.1⟩, hcond.2, fun fj hne => by
+            exact ⟨⟨_, checkProgramWithPlan_setFunc hF hcond.2⟩, hcond.1, fun fj hne => by
               simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
           · cases h
 
@@ -3596,11 +3598,13 @@ theorem slowExitStep_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed =
   | none => exact hwf
   | some q =>
       dsimp only
-      obtain ⟨⟨_, hc⟩, hfw, hoth⟩ := slowExitAt_cases h
       split
-      · exact mergeJumpAt_wellFormed (runLocalAt_wellFormed
-          (wellFormed_of_sameIfaceAt hwf ⟨sameIface_of_checkProgramWithPlan hc, hoth⟩ hfw))
       · exact hwf
+      · obtain ⟨⟨_, hc⟩, hfw, hoth⟩ := slowExitAt_cases h
+        split
+        · exact mergeJumpAt_wellFormed (runLocalAt_wellFormed
+            (wellFormed_of_sameIfaceAt hwf ⟨sameIface_of_checkProgramWithPlan hc, hoth⟩ hfw))
+        · exact hwf
 
 theorem slowExitStep_sim (p : Program) (fi : FunId)
     (args : List Word) (mem : X86.Memory) (ctx : Word) :
@@ -3611,12 +3615,14 @@ theorem slowExitStep_sim (p : Program) (fi : FunId)
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some q =>
       dsimp only
-      obtain ⟨⟨_, hc⟩, _, _⟩ := slowExitAt_cases h
       split
-      · exact sim_eq_comp (eval_mono _ args mem ctx) (checkProgramWithPlan_sim hc args mem ctx)
-          (sim_eq_comp (eval_mono _ args mem ctx) (runLocalAt_sim q fi args mem ctx)
-            (mergeJumpAt_sim (runLocalAt q fi) fi args mem ctx))
       · exact Sem.Sim.refl (fun _ => rfl) _
+      · obtain ⟨⟨_, hc⟩, _, _⟩ := slowExitAt_cases h
+        split
+        · exact sim_eq_comp (eval_mono _ args mem ctx) (checkProgramWithPlan_sim hc args mem ctx)
+            (sim_eq_comp (eval_mono _ args mem ctx) (runLocalAt_sim q fi args mem ctx)
+              (mergeJumpAt_sim (runLocalAt q fi) fi args mem ctx))
+        · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem slowExitPass_wellFormed : ∀ (fis : List FunId) {p : Program},
     p.wellFormed = true → (slowExitPass fis p).wellFormed = true
@@ -3637,17 +3643,21 @@ theorem tailLoopAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = t
   unfold tailLoopAt
   split
   · exact hwf
-  · split
+  · rename_i F hF
+    split
     · exact hwf
     · split
       · exact hwf
-      · dsimp only
+      · rename_i G _
+        dsimp only
         split
         · rename_i hcond
           rw [Bool.and_eq_true] at hcond
-          exact wellFormed_of_sameIfaceAt hwf
-            ⟨sameIface_of_checkProgramWithPlan hcond.1, fun fj hne => by
-              simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hcond.2
+          have hcp := checkProgramWithPlan_setFuncSelf hF (checkSummaries_empty p) hcond.2
+          exact mergeJumpAt_wellFormed (runLocalAt_wellFormed
+            (wellFormed_of_sameIfaceAt hwf
+              ⟨sameIface_of_checkProgramWithPlan hcp, fun fj hne => by
+                simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hcond.1))
         · exact hwf
 
 theorem tailLoopAt_sim (p : Program) (fi : FunId)
@@ -3657,15 +3667,20 @@ theorem tailLoopAt_sim (p : Program) (fi : FunId)
   unfold tailLoopAt
   split
   · exact Sem.Sim.refl (fun _ => rfl) _
-  · split
+  · rename_i F hF
+    split
     · exact Sem.Sim.refl (fun _ => rfl) _
     · split
       · exact Sem.Sim.refl (fun _ => rfl) _
-      · dsimp only
+      · rename_i G _
+        dsimp only
         split
         · rename_i hcond
           rw [Bool.and_eq_true] at hcond
-          exact checkProgramWithPlan_sim hcond.1 args mem ctx
+          have hcp := checkProgramWithPlan_setFuncSelf hF (checkSummaries_empty p) hcond.2
+          exact sim_eq_comp (eval_mono _ args mem ctx) (checkProgramWithPlan_sim hcp args mem ctx)
+            (sim_eq_comp (eval_mono _ args mem ctx) (runLocalAt_sim _ fi args mem ctx)
+              (mergeJumpAt_sim _ fi args mem ctx))
         · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem tailLoopPass_wellFormed : ∀ (fis : List FunId) {p : Program},
@@ -4378,10 +4393,12 @@ private theorem slowExitStep_sameIface (p : Program) (fi : FunId) :
   | some q =>
       dsimp only
       split
-      · obtain ⟨⟨_, hc⟩, _, _⟩ := slowExitAt_cases h
-        exact ((sameIface_of_checkProgramWithPlan hc).trans (runLocalAt_sameIface q fi)).trans
-          (mergeJumpAt_sameIface _ fi)
       · exact SameIface.refl p
+      · split
+        · obtain ⟨⟨_, hc⟩, _, _⟩ := slowExitAt_cases h
+          exact ((sameIface_of_checkProgramWithPlan hc).trans (runLocalAt_sameIface q fi)).trans
+            (mergeJumpAt_sameIface _ fi)
+        · exact SameIface.refl p
 
 private theorem slowExitPass_sameIface : ∀ (fis : List FunId) (p : Program),
     SameIface p (slowExitPass fis p)
@@ -4392,15 +4409,19 @@ private theorem tailLoopAt_sameIface (p : Program) (fi : FunId) : SameIface p (t
   unfold tailLoopAt
   split
   · exact SameIface.refl p
-  · split
+  · rename_i F hF
+    split
     · exact SameIface.refl p
     · split
       · exact SameIface.refl p
-      · dsimp only
+      · rename_i G _
+        dsimp only
         split
         · rename_i hcond
           rw [Bool.and_eq_true] at hcond
-          exact sameIface_of_checkProgramWithPlan hcond.1
+          have hcp := checkProgramWithPlan_setFuncSelf hF (checkSummaries_empty p) hcond.2
+          exact ((sameIface_of_checkProgramWithPlan hcp).trans (runLocalAt_sameIface _ fi)).trans
+            (mergeJumpAt_sameIface _ fi)
         · exact SameIface.refl p
 
 private theorem tailLoopPass_sameIface : ∀ (fis : List FunId) (p : Program),
@@ -5100,15 +5121,9 @@ private theorem slowExitAt_withMain (p : Program) (g fi : FunId) :
                 dsimp only
                 split
                 · rfl
-                · have hck := checkProgramWithPlan_withMain_eq
-                    (p := { main := main, funcs })
-                    (q := { main := main, funcs := funcs.set! fi G })
-                    rfl
-                    { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F G)) }
-                    g
-                  have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
-                  dsimp only at hck hwf
-                  rw [hck, hwf]
+                · have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
+                  dsimp only at hwf
+                  rw [hwf]
                   split <;> rfl
 
 private theorem slowExitStep_withMain (p : Program) (g fi : FunId) :
@@ -5119,11 +5134,25 @@ private theorem slowExitStep_withMain (p : Program) (g fi : FunId) :
   | none => rfl
   | some q =>
       dsimp only [Option.map]
-      rw [runLocalAt_withMain, mergeJumpAt_withMain]
-      have e : ∀ r : Program, hotSizeAt { r with main := g } fi = hotSizeAt r fi := fun _ => rfl
-      rw [e, e]
-      by_cases hc : hotSizeAt (mergeJumpAt (runLocalAt q fi) fi) fi < hotSizeAt p fi <;>
-        simp only [hc, ↓reduceIte]
+      rw [runLocalAt_withMain]
+      have hsi := runLocalAt_sameIface q fi
+      generalize hq1 : runLocalAt q fi = q1 at hsi ⊢
+      have heq : (({ q1 with main := g } : Program) == { q with main := g }) = (q1 == q) := by
+        cases q1 with
+        | mk qf qm =>
+            cases q with
+            | mk pf pm =>
+                have hmain : qm = pm := hsi.1
+                subst hmain
+                simp [BEq.beq]
+      rw [heq]
+      split
+      · rfl
+      · rw [mergeJumpAt_withMain]
+        have e : ∀ r : Program, hotSizeAt { r with main := g } fi = hotSizeAt r fi := fun _ => rfl
+        rw [e, e]
+        by_cases hc : hotSizeAt (mergeJumpAt q1 fi) fi < hotSizeAt p fi <;>
+          simp only [hc, ↓reduceIte]
 
 private theorem slowExitPass_withMain : ∀ (fis : List FunId) (p : Program) (g : FunId),
     slowExitPass fis { p with main := g } = { slowExitPass fis p with main := g }
@@ -5148,16 +5177,16 @@ private theorem tailLoopAt_withMain (p : Program) (g fi : FunId) :
             | none => rfl
             | some G =>
                 dsimp only
-                have hck := checkProgramWithPlan_withMain_eq
-                  (p := { main := main, funcs })
-                  (q := { main := main, funcs := funcs.set! fi G })
-                  rfl
-                  { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F G)) }
-                  g
                 have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi G } g fi
-                dsimp only at hck hwf
-                rw [hck, hwf]
-                split <;> rfl
+                dsimp only at hwf
+                rw [hwf]
+                split
+                · have h1 := runLocalAt_withMain { main := main, funcs := funcs.set! fi G } g fi
+                  have h2 := mergeJumpAt_withMain
+                    (runLocalAt { main := main, funcs := funcs.set! fi G } fi) g fi
+                  dsimp only at h1 h2
+                  rw [h1, h2]
+                · rfl
 
 private theorem tailLoopPass_withMain : ∀ (fis : List FunId) (p : Program) (g : FunId),
     tailLoopPass fis { p with main := g } = { tailLoopPass fis p with main := g }

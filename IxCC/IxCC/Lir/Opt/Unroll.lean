@@ -207,10 +207,12 @@ def loopCloneOk (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Labe
   isStrictlySorted nonLeafExits &&
   nodes.all (fun b => decide (b < n)) &&
   leafExits.all (fun b => decide (0 < b) && decide (b < n) && !nodeSet.contains b) &&
-  nonLeafExits.all (fun b => decide (cut ≤ b) && decide (b < n) && !nodeSet.contains b && !leafSet.contains b) &&
+  nonLeafExits.all (fun b =>
+    decide (cut ≤ b) && decide (b < n) && !nodeSet.contains b && !leafSet.contains b) &&
   funcRegsLt F off &&
   -- Every leaf exit truly has no outgoing CFG edges
-  leafExits.all (fun b => match F.blocks[b]? with | some blk => blk.term.edges.isEmpty | none => false) &&
+  leafExits.all (fun b =>
+    match F.blocks[b]? with | some blk => blk.term.edges.isEmpty | none => false) &&
   -- All edges from `nodes` are either back-edges to `h`, strictly forward inside `nodes`,
   -- to `leafExits`, or to `nonLeafExits`
   nodes.all (fun b =>
@@ -323,7 +325,9 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
       if nodeSet.contains b then
         { blk with term := mapLoopTerm clonedDefs off 0 (remapCopyTarget 0) blk.term }
       else
-        { blk with term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
+        { blk with
+          term := blk.term.setEdges
+            (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
   let trampRegBase (c : Nat) : VReg := U * off + c * (T * off)
   let copy0Tramps : List Block := buildTrampBlocks F nonLeafExits delta (trampRegBase 0) off
   let copiesBlks : List Block :=
@@ -346,7 +350,9 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
   let suffixBlks : List Block :=
     (List.range (F.blocks.size - cut)).map fun d =>
       let blk := F.blocks[cut + d]!
-      { blk with term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
+      { blk with
+        term := blk.term.setEdges
+          (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
   { F with blocks := (prefixBlks ++ copy0Tramps ++ copiesBlks ++ suffixBlks).toArray }
 
 /-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F`. -/
@@ -366,7 +372,7 @@ def classifyLoopExits (F : Func) (h : Label) :
       let cut0 := maxNode0 + 1
       -- Absorb internal forward-only exit DAG blocks `t ∈ (h, cut0)` (e.g. `brOvf -> ret, fail`)
       -- whose predecessors are all inside `nodeSet` and whose outgoing edges are strictly forward
-      -- (`t < e.target`), so their terminal leaves (`ret`/`fail`/`trap`) classify cleanly as `leafExits`.
+      -- (`t < e.target`), so their terminal leaves (`ret`/`fail`/`trap`) classify as `leafExits`.
       let absorbOnce (ns : Src.NatSet) : Src.NatSet :=
         (List.range cut0).foldl (init := ns) fun s t =>
           if t ≤ h || s.contains t then s
@@ -435,7 +441,7 @@ def buildDispAndChainAux (accReg nextReg : VReg) : List VReg → List Stmt × VR
       let (ss, finalReg) := buildDispAndChainAux nextReg (nextReg + 1) rest
       (.assign nextReg (.bin .and .w64 (.v accReg) (.v r)) :: ss, finalReg)
 
-/-- Build the dispatch-block bitwise-AND body and final test register for a non-empty list `regs`. -/
+/-- Build the dispatch-block bitwise-AND body and final test register for non-empty `regs`. -/
 def buildDispAndChain (regs : List VReg) (andBase : VReg) : List Stmt × VReg :=
   match regs with
   | [] => ([], andBase)
@@ -546,7 +552,9 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
       if nodeSet.contains b then
         { blk with term := mapLoopTerm clonedDefs off 0 remapSlowTarget blk.term, cold := true }
       else
-        { blk with term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := remapOutside e.target }) }
+        { blk with
+          term := blk.term.setEdges
+            (blk.term.edges.map fun e => { e with target := remapOutside e.target }) }
   let slowTramps := buildTrampBlocks F nonLeafExits delta (3 * off) off
   let fastTramps := buildTrampBlocks F nonLeafExits delta (3 * off + T * off) off
   let fastNodes : List Block := nodes.map fun b =>
@@ -564,7 +572,9 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
   let suffixBlks : List Block :=
     (List.range (F.blocks.size - cut)).map fun d =>
       let blk := F.blocks[cut + d]!
-      { blk with term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := remapOutside e.target }) }
+      { blk with
+        term := blk.term.setEdges
+          (blk.term.edges.map fun e => { e with target := remapOutside e.target }) }
   { F with
     blocks := (prefixBlks ++ [dispBlk, slowHopBlk, fastHopBlk] ++ slowTramps ++
       fastNodes ++ fastExits ++ fastTramps ++ suffixBlks).toArray }
@@ -580,8 +590,10 @@ def versionOddLoopSite (p : Program) (fi : FunId) (h : Label)
       | some (nodes, leafExits, nonLeafExits) =>
           let off := nextFreshVReg F
           let availMap := computeLoopAvail F h nodes leafExits
-          if versionOddLoopOk F h nodes leafExits nonLeafExits testParamIdxs outerTestRegs off availMap then
-            let F' := buildVersionedOddFunc F h nodes leafExits nonLeafExits testParamIdxs outerTestRegs off
+          if versionOddLoopOk F h nodes leafExits nonLeafExits
+              testParamIdxs outerTestRegs off availMap then
+            let F' := buildVersionedOddFunc F h nodes leafExits nonLeafExits
+              testParamIdxs outerTestRegs off
             some { p with funcs := p.funcs.set! fi F' }
           else none
 
@@ -773,7 +785,7 @@ private def parityFlowSet (F : Func) (lbls : List Label) (p : VReg) : Src.NatSet
   loop 4 (Src.NatSet.ofList [p])
 
 /-- Whether any register in `flowSet` is used as the base of a non-RC heap load/store
-(displacement `≠ 4`), distinguishing heap-cell pointers (`List`/`Tree`) from tagged scalars (`Nat`). -/
+(displacement `≠ 4`), separating heap-cell pointers (`List`/`Tree`) from tagged scalars (`Nat`). -/
 private def flowHasNonRcDeref (F : Func) (lbls : List Label) (flowSet : Src.NatSet) : Bool :=
   lbls.any fun b =>
     match F.blocks[b]? with
@@ -922,7 +934,8 @@ private def funcParamNeedsOddVersion (F : Func) (p : VReg) : Bool :=
 /-- Find an eligible function `F` and its odd-scalar parameters for entry-level odd versioning. -/
 def findVersionOddFuncSite (F : Func) : Option (List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 100 || F.params.isEmpty || F.params.length > 6 then none
+  if n ≤ 1 || n > 250 || funcWeightedBlockCount F > 100 ||
+     F.params.isEmpty || F.params.length > 6 then none
   else
     let oddParams := (F.params.filter (funcParamNeedsOddVersion F)).eraseDups
     if oddParams.isEmpty then none
@@ -961,7 +974,7 @@ def findVersionOddFuncSiteIn (p : Program) (fi : FunId) (F : Func) : Option (Lis
       else if versionOddFuncOk F ps' (nextFreshVReg F) then some ps'
       else none
 
-/-- Whether a loop body contains a tag test (`br .tz/.tnz _ 1`) on parameter `p` (or a parity-derived
+/-- Whether a loop body contains a tag test (`br .tz/.tnz _ 1`) on `p` (or a parity-derived
 or `&&&`-combined register), and `p` is not dereferenced as a heap cell (`disp ≠ 4`). -/
 private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Bool :=
   let flowSet := parityFlowSet F nodes p
@@ -987,19 +1000,20 @@ private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Boo
               andOfP.contains r
           | _ => false
 
-/-- Find an eligible natural loop `(h, testParamIdxs, outerTestRegs)` in `F` for odd-fixnum versioning.
+/-- Find an eligible natural loop `(h, testParamIdxs, outerTestRegs)` in `F` for odd versioning.
 Tests ALL header parameters and function parameters involved in scalar tag checks
 inside the loop! -/
 def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 180 then none
+  if n ≤ 1 || n > 360 || funcWeightedBlockCount F > 180 then none
   else
     -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
       match classifyLoopExits F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
-          let loopStmts := nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
+          let loopStmts :=
+            nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
           if nodes.length > 48 || loopStmts > 128 then none
           else
             let off := nextFreshVReg F
@@ -1015,7 +1029,8 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
                   let outerRegs := (F.params.filter fun r =>
                     !clonedDefs.contains r && loopTestsTagOnParam F nodes r).eraseDups
                   if !(paramIdxs.isEmpty && outerRegs.isEmpty) &&
-                     versionOddLoopOk F h nodes leafExits nonLeafExits paramIdxs outerRegs off availMap then
+                     versionOddLoopOk F h nodes leafExits nonLeafExits
+                       paramIdxs outerRegs off availMap then
                     some (h, paramIdxs, outerRegs)
                   else none
 
@@ -1035,7 +1050,8 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
           | some hBlk =>
               if hBlk.cold then none
               else
-                let loopStmts := nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
+                let loopStmts :=
+            nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
                 let hasCall := nodes.any fun b =>
                   match F.blocks[b]? with
                   | some blk => blk.body.any fun | .call .. => true | _ => false
@@ -1046,12 +1062,15 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
                       | .store _ m _ => m.index.isSome
                       | _ => false
                   | none => false
-                let isTight := nodes.length ≤ 3 && (loopStmts ≤ 14 || (hasIndexedStore && loopStmts ≤ 20))
+                let isTight :=
+                  nodes.length ≤ 3 && (loopStmts ≤ 14 || (hasIndexedStore && loopStmts ≤ 20))
                 let maxStmts := if hasIndexedStore then 20 else 18
-                if hasCall || nodes.length > 6 || loopStmts > maxStmts || (!isTight && n > 180) then none
+                if hasCall || nodes.length > 6 || loopStmts > maxStmts ||
+                   (!isTight && n > 180) then none
                 else
                   let U := if isTight || (nodes.length ≤ 5 && loopStmts ≤ 12) then 4 else 2
-                  let extra := nonLeafExits.length + (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
+                  let extra := nonLeafExits.length +
+                    (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
                   let maxN := if isTight then 450 else 200
                   if n + extra > maxN then none
                   else
@@ -1210,7 +1229,8 @@ def smMapAddr (ps : List VReg) (ivIdx step : Nat) (ivMap : Src.NatMap IvExpr)
           { base := base', index := some (smMapReg ps nonIvDefs off lane x, sc), disp := m.disp }
 
 def smMapLimbOp (ps : List VReg) (nonIvDefs : Src.NatSet) (off lane : Nat) : LimbOp → LimbOp
-  | .mulWide64 a b => .mulWide64 (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
+  | .mulWide64 a b =>
+      .mulWide64 (smMapArg ps nonIvDefs off lane a) (smMapArg ps nonIvDefs off lane b)
   | .divWide64 hi lo d =>
       .divWide64 (smMapArg ps nonIvDefs off lane hi) (smMapArg ps nonIvDefs off lane lo)
         (smMapArg ps nonIvDefs off lane d)
@@ -1493,7 +1513,8 @@ def buildStripMine4Func (F : Func) (site : StripMine4Site) : Func :=
   -- Redirect `ph`'s jump from `h` to `g0`
   let origBlocks : Array Block :=
     match F.blocks[site.ph]? with
-    | some phBlk => F.blocks.set! site.ph { phBlk with term := .jump { target := g0Lbl, args := [] } }
+    | some phBlk =>
+        F.blocks.set! site.ph { phBlk with term := .jump { target := g0Lbl, args := [] } }
     | none => F.blocks
   let g0Blk : Block :=
     { params := [], body := #[]
@@ -1506,18 +1527,22 @@ def buildStripMine4Func (F : Func) (site : StripMine4Site) : Func :=
         { target := g2Lbl, args := [] } { target := hopOrig1Lbl, args := [] }
       cold := false }
   let hopOrig0Blk : Block :=
-    { params := [], body := #[], term := .jump { target := site.h, args := site.initArgs }, cold := true }
+    { params := [], body := #[],
+      term := .jump { target := site.h, args := site.initArgs }, cold := true }
   let g2Blk : Block :=
     { params := [], body := #[]
       term := .br .uge .w64 site.ivInit (.imm minIvW)
         { target := hopFastLbl, args := [] } { target := hopOrig2Lbl, args := [] }
       cold := false }
   let hopOrig1Blk : Block :=
-    { params := [], body := #[], term := .jump { target := site.h, args := site.initArgs }, cold := true }
+    { params := [], body := #[],
+      term := .jump { target := site.h, args := site.initArgs }, cold := true }
   let hopFastBlk : Block :=
-    { params := [], body := #[], term := .jump { target := h4Lbl, args := site.initArgs }, cold := false }
+    { params := [], body := #[],
+      term := .jump { target := h4Lbl, args := site.initArgs }, cold := false }
   let hopOrig2Blk : Block :=
-    { params := [], body := #[], term := .jump { target := site.h, args := site.initArgs }, cold := true }
+    { params := [], body := #[],
+      term := .jump { target := site.h, args := site.initArgs }, cold := true }
   let h4Blk : Block :=
     { params := ps4, body := #[]
       term := .br .ult .w64 (.v iv4Param) (.v lim4Reg)
@@ -1527,7 +1552,8 @@ def buildStripMine4Func (F : Func) (site : StripMine4Site) : Func :=
     if site.step == 2 then [.assign idx0Reg (.bin .shr .w64 (.v iv4Param) (.imm 1))] else []
   let laneStmts : List Stmt :=
     [0, 1, 2, 3].flatMap fun lane =>
-      site.info.emitted.map (smEmitStmt ps site.ivIdx site.step site.info.ivMap site.info.nonIvDefs off lane)
+      site.info.emitted.map
+        (smEmitStmt ps site.ivIdx site.step site.info.ivMap site.info.nonIvDefs off lane)
   let tailIvStmt : Stmt := .assign ivNext4Reg (.bin .add .w64 (.v iv4Param) (.imm step4W))
   let backArgs4 : List Arg :=
     (List.range ps.length).map fun k =>
@@ -1538,13 +1564,14 @@ def buildStripMine4Func (F : Func) (site : StripMine4Site) : Func :=
       term := .jump { target := h4Lbl, args := backArgs4 }
       cold := false }
   let hopTailBlk : Block :=
-    { params := [], body := #[], term := .jump { target := site.h, args := ps4.map .v }, cold := false }
+    { params := [], body := #[],
+      term := .jump { target := site.h, args := ps4.map .v }, cold := false }
   let extra : Array Block :=
     #[g0Blk, g1Blk, hopOrig0Blk, g2Blk, hopOrig1Blk, hopFastBlk, hopOrig2Blk,
       h4Blk, fastBodyBlk, hopTailBlk]
   { F with blocks := origBlocks ++ extra }
 
-/-- Apply 4× straight-line strip-mining at `(fi, ph, h, b, ivIdx, step)` if all soundness checks pass. -/
+/-- Apply 4× straight-line strip-mining at `(fi, ph, h, b, ivIdx, step)` if checks pass. -/
 def stripMine4LoopSite (p : Program) (fi : FunId) (ph h b ivIdx step : Nat) : Option Program :=
   match p.funcs[fi]? with
   | none => none
@@ -1554,7 +1581,8 @@ def stripMine4LoopSite (p : Program) (fi : FunId) (ph h b ivIdx step : Nat) : Op
       | some site => some { p with funcs := p.funcs.set! fi (buildStripMine4Func F site) }
 
 /-- Checked single-site 4× strip-mining preserving `Program.wellFormed`. -/
-def stripMine4LoopSiteChecked (p : Program) (fi : FunId) (ph h b ivIdx step : Nat) : Program × Bool :=
+def stripMine4LoopSiteChecked (p : Program) (fi : FunId) (ph h b ivIdx step : Nat) :
+    Program × Bool :=
   match stripMine4LoopSite p fi ph h b ivIdx step with
   | none => (p, false)
   | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
@@ -1611,7 +1639,8 @@ def stripMine4ProgramFuel : Nat → Src.NatSet → Program → Program
       let found := (List.range p.funcs.size).findSome? fun fi =>
         if doneFns.contains fi then none
         else match p.funcs[fi]? with
-        | some F => (findStripMine4Site F).map fun (ph, h, b, ivIdx, step) => (fi, ph, h, b, ivIdx, step)
+        | some F =>
+            (findStripMine4Site F).map fun (ph, h, b, ivIdx, step) => (fi, ph, h, b, ivIdx, step)
         | none => none
       match found with
       | none => p

@@ -160,7 +160,7 @@ def isTrivialStub (F : Func) : Bool :=
   (F.params.isEmpty && F.blocks.size > 400)
 
 /-- Single-function well-formedness check (`O(|F|)` instead of whole-program `Program.check`).
-Sound whenever `p.wellFormed` held before updating function `fi` with an interface-preserving body. -/
+Sound when `p.wellFormed` held before updating function `fi` with an interface-preserving body. -/
 def checkFuncWf (p : Program) (fi : FunId) : Bool :=
   match p.funcs[fi]? with
   | none => false
@@ -261,14 +261,16 @@ def loopVersionPair (p : Program) (i : Nat) : Func × Option FuncPlan :=
       match GuardPeel.versionFunc F with
       | none => (F, none)
       | some (G, pl) =>
-          if checkFuncWithPlan F G pl && (G.checkShape p i).toBool && (G.checkSsa i).toBool then (G, some pl)
+          if checkFuncWithPlan F G pl && (G.checkShape p i).toBool && (G.checkSsa i).toBool then
+            (G, some pl)
           else (F, none)
 
 /-- Validated loop versioning, the last stage of `run` before the jump coalescing: every function's
 `loopVersionPair`, checked again in one `checkProgramWithPlan` pass (as `runLocal`). The producer
 (`TagUnswitch`, `GuardPeel`) is untrusted; `runLoopVersion_sim` holds for any. -/
 def runLoopVersion (p : Program) : Program :=
-  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map (loopVersionPair p)
+  let pairs : Array (Func × Option FuncPlan) :=
+    (List.range p.funcs.size).toArray.map (loopVersionPair p)
   let cand : Program := { p with funcs := pairs.map Prod.fst }
   let plan : ProgPlan := { funcs := pairs.map Prod.snd }
   if checkProgramWithPlan p cand plan then cand else p
@@ -282,13 +284,15 @@ def stripMinePair (p : Program) (i : Nat) : Func × Option FuncPlan :=
       match TagUnswitch.stripMine4Func F with
       | none => (F, none)
       | some (G, pl) =>
-          if checkFuncWithPlan F G pl && (G.checkShape p i).toBool && (G.checkSsa i).toBool then (G, some pl)
+          if checkFuncWithPlan F G pl && (G.checkShape p i).toBool && (G.checkSsa i).toBool then
+            (G, some pl)
           else (F, none)
 
 /-- Validated 4× loop strip-mining: every function's `stripMinePair`, checked in one
 `checkProgramWithPlan` pass (as `runLoopVersion`). -/
 def runStripMine (p : Program) : Program :=
-  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map (stripMinePair p)
+  let pairs : Array (Func × Option FuncPlan) :=
+    (List.range p.funcs.size).toArray.map (stripMinePair p)
   let cand : Program := { p with funcs := pairs.map Prod.fst }
   let plan : ProgPlan := { funcs := pairs.map Prod.snd }
   if checkProgramWithPlan p cand plan then cand else p
@@ -453,8 +457,8 @@ def hotSizeAt (p : Program) (fi : FunId) : Nat :=
   | none => 0
   | some F => F.blocks.toList.foldl (fun n b => if b.cold then n else n + b.size) 0
 
-/-- `slowExitFunc` at `fi`, when the validator accepts it under its inferred plan and `fi` stays
-well formed; `none` otherwise. -/
+/-- `slowExitFunc` at `fi`, when `fi` stays well formed and the validator accepts it under its
+inferred plan; `none` otherwise. -/
 def slowExitAt (p : Program) (fi : FunId) : Option Program :=
   match p.funcs[fi]? with
   | none => none
@@ -466,24 +470,28 @@ def slowExitAt (p : Program) (fi : FunId) : Option Program :=
             if G.blocks.size > maxLocalOptBlocks then none
             else
               let cand : Program := { p with funcs := p.funcs.set! fi G }
-              let plan : ProgPlan :=
-                { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
-              if checkProgramWithPlan p cand plan && checkFuncWf cand fi then some cand else none
+              if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) then some cand
+              else none
 
-/-- `slowExitAt` followed by `runLocalAt` and `mergeJumpAt`, kept only when it leaves less hot code
-in `fi` than before. -/
+/-- `slowExitAt` followed by `runLocalAt` and `mergeJumpAt`, kept only when `runLocalAt` changes
+`fi` and the result leaves less hot code in `fi` than before. -/
 def slowExitStep (p : Program) (fi : FunId) : Program :=
   match slowExitAt p fi with
   | none => p
   | some q =>
-      let r := mergeJumpAt (runLocalAt q fi) fi
-      if hotSizeAt r fi < hotSizeAt p fi then r else p
+      let q1 := runLocalAt q fi
+      if q1 == q then p
+      else
+        let r := mergeJumpAt q1 fi
+        if hotSizeAt r fi < hotSizeAt p fi then r else p
 
 /-- `slowExitStep` on each function of `fis` in turn. -/
 def slowExitPass (fis : List FunId) (p : Program) : Program :=
   fis.foldl slowExitStep p
-/-- `tailLoopFunc` at `fi`, kept when the validator accepts it as function `fi` under its inferred
-plan and `fi` stays well formed. -/
+
+/-- `tailLoopFunc` at `fi`, kept when `fi` stays well formed and the validator accepts it as
+function `fi` under its inferred plan, followed by `runLocalAt` and `mergeJumpAt` to fold newly
+exposed loop-header facts and prune dead copies. -/
 def tailLoopAt (p : Program) (fi : FunId) : Program :=
   match p.funcs[fi]? with
   | none => p
@@ -493,9 +501,9 @@ def tailLoopAt (p : Program) (fi : FunId) : Program :=
         | none => p
         | some G =>
             let cand : Program := { p with funcs := p.funcs.set! fi G }
-            let plan : ProgPlan :=
-              { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
-            if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+            if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) #[] (some fi) then
+              mergeJumpAt (runLocalAt cand fi) fi
+            else p
 
 /-- `tailLoopAt` on each function of `fis` in turn. -/
 def tailLoopPass (fis : List FunId) (p : Program) : Program :=
@@ -572,7 +580,9 @@ def versionOddFuncLoop : Nat → Src.NatSet → Program → Program
       | none => p
       | some (fi, oddParams) =>
           let (p1, ch) := acceptFuncStep p fi (versionOddFuncSite p fi oddParams)
-          if ch then versionOddFuncLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
+          if ch then
+            versionOddFuncLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi)
+          else p
 
 /-- Iterated bounded tail-helper inlining (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`),
 cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step; only sites
@@ -606,7 +616,9 @@ def versionOddLoop : Nat → Src.NatSet → Program → Program
       | none => p
       | some (fi, h, idxs, outers) =>
           let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
-          if ch then versionOddLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
+          if ch then
+            versionOddLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi)
+          else p
 
 /-- Iterated diamond if-conversion on a single function `fi`, converting all ready diamonds before
 running the single post-pass local cleanup in `ifConvDiamondStep`. -/
@@ -634,8 +646,9 @@ def ifConvDiamondStep (p : Program) (fi : FunId) (b : Label) : Program × Bool :
       let q2 := runCompactAt (mergeJumpOnlyAt (runLocalAt (mergeJumpOnlyAt q1 fi) fi) fi) fi
       if checkFuncWf q2 fi then (q2, true) else (p, false)
 
-/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt` after each step.
-Functions whose site fails `ifConvDiamondStep` are recorded in `skipFns` so remaining functions still convert. -/
+/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt`
+after each step. Functions whose site fails `ifConvDiamondStep` are recorded in `skipFns` so
+remaining functions still convert. -/
 def ifConvLoop : Nat → Src.NatSet → Program → Program
   | 0, _, p => p
   | fuel + 1, skipFns, p =>
@@ -655,7 +668,8 @@ def inlineSelfLoop : Nat → Src.NatMap Nat → Program → Program
       | some (fi, blk, pos) =>
           let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
           if ch then
-            inlineSelfLoop fuel (counts.insert fi (counts.getD fi 0 + 1)) (mergeJumpAt (runLocalAt p1 fi) fi)
+            let counts' := counts.insert fi (counts.getD fi 0 + 1)
+            inlineSelfLoop fuel counts' (mergeJumpAt (runLocalAt p1 fi) fi)
           else p
 
 /-- Iterated bounded hot-loop unrolling (`1 ≤ U ≤ 4`, at most one loop per function),
@@ -668,7 +682,9 @@ def unrollLoop : Nat → Src.NatSet → Program → Program
       | some (fi, h, U) =>
           if 1 ≤ U && U ≤ 4 then
             let (p1, ch) := acceptFuncStep p fi (unrollLoopSite p fi h U)
-            if ch then unrollLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
+            if ch then
+              unrollLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi)
+            else p
           else p
 
 /-- Clock scaling for `n` inlining steps (`k ↦ 2k + 1` iterated `n` times). -/
@@ -715,9 +731,10 @@ def postLoopStages (unchanged : Src.NatSet) (p : Program) : Program :=
 8. Multi-operand odd-fixnum loop versioning (`versionOddLoop`)
 9. Branchless diamond if-conversion (`ifConvLoop`)
 10. Bounded self-recursive peeling (`inlineSelfLoop`)
-11. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`), then dead-load sinking (`sinkLoadPassLoop`)
-12. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`), then
-    forward jump-block coalescing on the functions it changed (`loopStages`)
+11. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`), then dead-load sinking
+    (`sinkLoadPassLoop`)
+12. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`),
+    then forward jump-block coalescing on the functions it changed (`loopStages`)
 13. Post-versioning 4× loop unrolling, guarded 4× strip-mining (`runStripMine`), and straight-line
     block coalescing (`postLoopStages`)
 

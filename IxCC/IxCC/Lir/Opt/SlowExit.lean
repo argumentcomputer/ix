@@ -40,11 +40,11 @@ structure SlowExit where
 
 /-- Whether `b` calls a function. -/
 def blockCalls (b : Block) : Bool :=
-  b.body.toList.any fun s => match s with | .call .. => true | _ => false
+  b.body.any fun s => match s with | .call .. => true | _ => false
 
-/-- The slow exits of `F`: a cold block other than the entry that calls a function and ends in a
-jump with arguments into a block that is neither cold, nor the entry, nor in `hdrs`. -/
-def slowExitEdges (F : Func) (hdrs : Src.NatSet) : List (Label × Label) :=
+/-- Raw candidate slow-exit edges of `F` before loop-header filtering: a cold non-entry block
+containing a call that jumps with arguments into a hot non-entry block. -/
+private def rawSlowExitEdges (F : Func) : List (Label × Label) :=
   (List.range F.blocks.size).filterMap fun s =>
     match F.blocks[s]? with
     | none => none
@@ -55,20 +55,37 @@ def slowExitEdges (F : Func) (hdrs : Src.NatSet) : List (Label × Label) :=
               | some bj => !bj.cold
               | none => false
             if s != 0 && b.cold && blockCalls b && !e.args.isEmpty && e.target != 0 &&
-                !hdrs.contains e.target && hotJoin then some (s, e.target)
+                hotJoin then some (s, e.target)
             else none
         | _ => none
 
+/-- The slow exits of `F`: a cold block other than the entry that calls a function and ends in a
+jump with arguments into a block that is neither cold, nor the entry, nor in `hdrs`. -/
+def slowExitEdges (F : Func) (hdrs : Src.NatSet) : List (Label × Label) :=
+  (rawSlowExitEdges F).filter fun (_, j) => !hdrs.contains j
+
+/-- The blocks `j` reaches without entering `hdrs`, `j` included, in ascending label order;
+`none` once the region exceeds `limit` blocks. -/
+def exitRegionBounded (F : Func) (hdrs : Src.NatSet) (edgeFuel limit : Nat) (j : Label) :
+    Option (List Label) :=
+  if limit == 0 || j >= F.blocks.size then none
+  else
+    let rec go : Nat → List Label → Src.NatSet → Nat → Option Src.NatSet
+      | 0, _, seen, _ => some seen
+      | _, [], seen, _ => some seen
+      | fuel + 1, l :: todo, seen, count =>
+          let (todo', seen', count') := (F.succs l).foldl (init := (todo, seen, count))
+            fun (td, sn, cnt) t =>
+              if t >= F.blocks.size || hdrs.contains t || sn.contains t then (td, sn, cnt)
+              else (t :: td, sn.insert t, cnt + 1)
+          if count' > limit then none
+          else go fuel todo' seen' count'
+    (go edgeFuel [j] (Src.NatSet.insert .leaf j) 1).map fun seen =>
+      (seen.toList.map Prod.fst).mergeSort (· ≤ ·)
+
 /-- The blocks `j` reaches without entering a block of `hdrs`, `j` included, in label order. -/
 def exitRegion (F : Func) (hdrs : Src.NatSet) (j : Label) : List Label :=
-  let rec go : Nat → List Label → Src.NatSet → Src.NatSet
-    | 0, _, seen => seen
-    | _, [], seen => seen
-    | fuel + 1, l :: todo, seen =>
-        let next := (F.succs l).filter fun t => !hdrs.contains t && !seen.contains t
-        go fuel (next ++ todo) (next.foldl Src.NatSet.insert seen)
-  let seen := go (F.edgeCount + 1) [j] (Src.NatSet.insert .leaf j)
-  (List.range F.blocks.size).filter seen.contains
+  (exitRegionBounded F hdrs (F.edgeCount + 1) F.blocks.size j).getD []
 
 /-- The registers the blocks `r` of `F` define. -/
 def regionDefs (F : Func) (r : List Label) : Src.NatSet :=
@@ -86,6 +103,29 @@ def regionKept (F : Func) (r : List Label) (defs : Src.NatSet) : Src.NatSet :=
         reads.foldl (fun s x => if defs.contains x then s else Src.NatSet.insert s x) s
     | none => s
 
+private def blockMaySimplify (jParams : Src.NatSet) (b : Block) : Bool :=
+  !b.cold &&
+    ((match b.term with | .br .. | .brOvf .. => true | _ => false) ||
+      b.body.any fun s =>
+        (match s with
+         | .assign _ (.load ..) | .assign _ (.select ..) | .assign _ (.test ..) => true
+         | _ => false) ||
+        s.uses.any jParams.contains)
+
+/-- Whether splitting a slow exit into join `j` with region `r` can simplify hot code: either `r`
+is a 1-block empty relay (`j` merges directly into its fast predecessor), or a hot block of `r`
+has a branch, overflow check, load, select/test, or statement using a parameter of `j`. -/
+def regionWorthSplitting (F : Func) (j : Label) (r : List Label) : Bool :=
+  match F.blocks[j]? with
+  | none => false
+  | some bj =>
+      (r == [j] && bj.body.isEmpty) ||
+        let jParams := Src.NatSet.ofList bj.params
+        r.any fun l => (F.blocks[l]?.map (blockMaySimplify jParams)).getD false
+
+private def regionEntersHdr (F : Func) (hdrs : Src.NatSet) (r : List Label) : Bool :=
+  r.any fun l => (F.succs l).any hdrs.contains
+
 /-- Whether the copy of region `r` for the slow block `src` keeps the validator's clock and SSA:
 every edge of `r` into a header `t` either goes forward or to a header before `src`, and no
 register `r` defines is live into `t` (`liveIn` excludes `t`'s parameters, which the edge binds). -/
@@ -100,15 +140,34 @@ def exitAdmissible (F : Func) (hdrs : Src.NatSet) (liveIn : Array Src.NatSet) (s
 /-- The slow exits `slowExitFunc` copies, in label order of their slow blocks, while the copies
 together stay within `budget` blocks. -/
 def chooseSlowExits (F : Func) (budget : Nat) : List SlowExit :=
-  let hdrs := Src.NatSet.ofList (TagUnswitch.loopHeaders F)
-  let liveIn := computeLiveIn F
-  let (_, chosen) := (slowExitEdges F hdrs).foldl (init := (budget, ([] : List SlowExit)))
-    fun (left, acc) (s, j) =>
-      let r := exitRegion F hdrs j
-      if r.length ≤ left && exitAdmissible F hdrs liveIn s r (regionDefs F r) then
-        (left - r.length, { src := s, join := j, region := r } :: acc)
-      else (left, acc)
-  chosen.reverse
+  let raw := rawSlowExitEdges F
+  if raw.isEmpty then []
+  else
+    let hdrList := TagUnswitch.loopHeaders F
+    let hdrs := Src.NatSet.ofList hdrList
+    let edges := raw.filter fun (_, j) => !hdrs.contains j
+    if edges.isEmpty then []
+    else
+      let edgeFuel := F.edgeCount + 1
+      let hasHdrs := !hdrList.isEmpty
+      let cands := edges.filterMap fun (s, j) =>
+        match exitRegionBounded F hdrs edgeFuel budget j with
+        | none => none
+        | some r =>
+            if regionWorthSplitting F j r then some (s, j, r) else none
+      if cands.isEmpty then []
+      else
+        let needsLive := hasHdrs && cands.any fun (_, _, r) => regionEntersHdr F hdrs r
+        let liveIn := if needsLive then computeLiveIn F else #[]
+        let (_, chosen) := cands.foldl (init := (budget, ([] : List SlowExit)))
+          fun (left, acc) (s, j, r) =>
+            if r.length ≤ left then
+              let ok := !needsLive || !regionEntersHdr F hdrs r ||
+                exitAdmissible F hdrs liveIn s r (regionDefs F r)
+              if ok then (left - r.length, { src := s, join := j, region := r } :: acc)
+              else (left, acc)
+            else (left, acc)
+        chosen.reverse
 
 /-- `t` with every edge target replaced by `tgt` of it. -/
 def retargetTerm (tgt : Label → Label) (t : Term) : Term :=

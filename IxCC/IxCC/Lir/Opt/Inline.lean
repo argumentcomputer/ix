@@ -143,7 +143,8 @@ def inlineTailFreshRs (callee : Func) (rs : List VReg) (off : VReg) (j : Nat) : 
 
 /-- Rewrite callee block `j` for splicing at `callBlk + 1 + j` with continuation `callBlk + M + 1`.
 If the block ends in `.tail g tas`, the tail call becomes a normal `.call freshRs g (shift tas)`
-followed by `.jump contLbl (freshRs)` so tail-recursive callees (`ackermann`, `tak`) inline cleanly. -/
+followed by `.jump contLbl (freshRs)` so tail-recursive callees (`ackermann`, `tak`) inline
+cleanly. -/
 def inlineCalleeBlock (callee : Func) (callBlk : Label) (blk : Block)
     (rs : List VReg) (off : VReg) (j : Nat) (b : Block) : Block :=
   let baseLbl := callBlk + 1
@@ -188,7 +189,8 @@ def buildInlinedFunc (caller callee : Func) (callBlk callPos : Label)
   let suffixBlks : List Block :=
     (caller.blocks.toList.drop (callBlk + 1)).map fun b =>
       { b with term := remapCallerTerm callBlk delta b.term }
-  { caller with blocks := (prefixBlks ++ [callBlk'] ++ inlinedBlks ++ [contBlk] ++ suffixBlks).toArray }
+  let allBlks := prefixBlks ++ [callBlk'] ++ inlinedBlks ++ [contBlk] ++ suffixBlks
+  { caller with blocks := allBlks.toArray }
 
 /-- Inline the `.call rs gi as` at `(fi, callBlk, callPos)` in `p` if all soundness
 preconditions hold, returning `none` otherwise. -/
@@ -282,6 +284,15 @@ private def funcStmtCount (F : Func) : Nat :=
 
 private def funcHotBlockCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => if b.cold then acc else acc + 1) 0
+
+/-- Weighted block count: hot blocks at full weight, cold blocks (laid out away from the hot
+path) at a quarter weight. -/
+def weightedBlockCount (totalBlks hotBlks : Nat) : Nat :=
+  hotBlks + (totalBlks - hotBlks) / 4
+
+/-- Weighted block count of `F`: hot blocks plus a quarter of its cold blocks. -/
+def funcWeightedBlockCount (F : Func) : Nat :=
+  weightedBlockCount F.blocks.size (funcHotBlockCount F)
 
 private def funcHotStmtCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => if b.cold then acc else acc + b.body.size) 0
@@ -379,14 +390,15 @@ def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                         let hot := inLoop.contains b
                         let hotBlks := funcHotBlockCount callee
                         let hotStmts := funcHotStmtCount callee
+                        let weightedBlks := weightedBlockCount callee.blocks.size hotBlks
                         let hasHotStore := funcHasHotStore callee
                         let hasNonRcStore := funcHasHotNonRcStore callee
                         let smallEnough :=
                           if hot then
                             if hasNonRcStore then
-                              hotBlks ≤ 8 && hotStmts ≤ 48 && callee.blocks.size ≤ 16
+                              hotBlks ≤ 8 && hotStmts ≤ 48 && weightedBlks ≤ 16
                             else if hasHotStore then
-                              hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
+                              hotBlks ≤ 14 && hotStmts ≤ 36 && weightedBlks ≤ 48
                             else
                               hotBlks ≤ 20 && hotStmts ≤ 60
                           else
@@ -484,9 +496,7 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
         else if nCalls ≤ 1 then 96
         else 64
       let totalCap := if hasHeapStore then 260 else 200
-      -- Each peel copies the cold blocks too, but they are laid out away from the hot path, so
-      -- they count at a quarter towards the size caps.
-      let size := hotBlks + (F.blocks.size - hotBlks) / 4
+      let size := weightedBlockCount F.blocks.size hotBlks
       if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
          hotBlks > 48 || hotStmts > 140 || size > totalCap || !funcHasRet F then
         none
@@ -498,14 +508,16 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
         none
       else
         let pickLast := peelCount % 2 == 1
-        let blkOrder := if pickLast then (List.range F.blocks.size).reverse else List.range F.blocks.size
+        let blkOrder :=
+          if pickLast then (List.range F.blocks.size).reverse else List.range F.blocks.size
         blkOrder.findSome? fun b =>
           match F.blocks[b]? with
           | none => none
           | some blk =>
               if blk.cold then none
               else
-                let stmtOrder := if pickLast then blk.body.toList.zipIdx.reverse else blk.body.toList.zipIdx
+                let stmtOrder :=
+                  if pickLast then blk.body.toList.zipIdx.reverse else blk.body.toList.zipIdx
                 stmtOrder.findSome? fun (s, pos) =>
                   match s with
                   | .call rs gi as =>

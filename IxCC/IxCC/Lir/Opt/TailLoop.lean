@@ -58,12 +58,13 @@ def tailLoopFunc (F : Func) (fi : FunId) : Option Func :=
         let mainEdge (e : Edge) : Edge :=
           if e.target == 0 then e else { e with target := n + e.target }
         let copyBlock (b : Block) (l : Label) : Block :=
+          -- Keep cold slow-path tail calls as `.tail` so cold blocks stay outside the hot loop.
           { b with
             params := if l == 0 then F.params.map ren else b.params.map ren
             body := b.body.map (fastMapStmt .leaf off)
-            term := tailLoopTerm fi true copyEdge (fastMapTerm .leaf off 0 b.term) }
+            term := tailLoopTerm fi (!b.cold) copyEdge (fastMapTerm .leaf off 0 b.term) }
         let mainBlock (b : Block) (l : Label) : Block :=
-          { b with term := tailLoopTerm fi (l != 0) mainEdge b.term }
+          { b with term := tailLoopTerm fi (l != 0 && !b.cold) mainEdge b.term }
         let bs := F.blocks.toList.zipIdx
         let copies := bs.map fun (b, l) => copyBlock b l
         let rest := (bs.drop 1).map fun (b, l) => mainBlock b l

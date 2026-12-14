@@ -179,7 +179,8 @@ def setChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option 
 
 /-- Replace `fi` (currently `F`) by `G`, validated under `pl`, kept if `fi` stays well formed. -/
 def keepChecked (p : Program) (fi : FunId) (F G : Func) (pl : FuncPlan) : Option (Program × Step) :=
-  match setChecked p fi F G pl with
+  if !(G.checkShape p fi).toBool || !(G.checkSsa fi).toBool then none
+  else match setChecked p fi F G pl with
   | some (cand, s) => if checkFuncWf cand fi then some (cand, s) else none
   | none => none
 
@@ -198,12 +199,14 @@ def localAtT (p : Program) (fi : FunId) : Program × Steps :=
 /-- A validated replacement of `fi` by `G` whose plan is inferred, kept if it checks and leaves
 `fi` well formed. -/
 def inferredAtT (p : Program) (fi : FunId) (F G : Func) : Program × Steps :=
-  let pl := inferFuncPlan F G
-  if checkFuncWithPlan F G pl then
-    match setChecked p fi F G pl with
-    | some (cand, s) => if checkFuncWf cand fi then (cand, #[.step s]) else (p, #[])
-    | none => (p, #[])
-  else (p, #[])
+  if !(G.checkShape p fi).toBool || !(G.checkSsa fi).toBool then (p, #[])
+  else
+    let pl := inferFuncPlan F G
+    if checkFuncWithPlan F G pl then
+      match setChecked p fi F G pl with
+      | some (cand, s) => if checkFuncWf cand fi then (cand, #[.step s]) else (p, #[])
+      | none => (p, #[])
+    else (p, #[])
 
 /-- `runCompactAt` with its step. -/
 def compactAtT (p : Program) (fi : FunId) : Program × Steps :=
@@ -311,7 +314,8 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
                     let sums' := progSums q1'
                     let ok := sums' == sums || checkFuncWithPlan Fp G pl sums'
                     match (if ok then keepChecked q1' fi Fp G pl else none) with
-                    | some (cand, s) => (cand, (s2.push (.tier { e with applied := true })).push (.step s))
+                    | some (cand, s) =>
+                        (cand, (s2.push (.tier { e with applied := true })).push (.step s))
                     | none => (q1', s2.push (.tier e))
 
 /-- `mergeJumpAt` with its steps. -/
@@ -339,13 +343,22 @@ def slowExitStepT (p : Program) (fi : FunId) : Program × Steps :=
       else match slowExitFunc F with
         | none => (p, #[])
         | some G =>
-            if G.blocks.size > maxLocalOptBlocks then (p, #[])
+            if G.blocks.size > maxLocalOptBlocks ||
+               !(G.checkShape p fi).toBool || !(G.checkSsa fi).toBool then (p, #[])
             else
-              let (q, s) := inferredAtT p fi F G
-              if s.isEmpty then (p, #[])
+              let pl := inferFuncPlan F G
+              if !checkFuncWithPlan F G pl then (p, #[])
               else
-                let (r, sc) := cleanupAtT q fi
-                if hotSizeAt r fi < hotSizeAt p fi then (r, s ++ sc) else (p, #[])
+                let q : Program := { p with funcs := p.funcs.set! fi G }
+                let (q1, s1) := localAtT q fi
+                if q1 == q then (p, #[])
+                else
+                  let (r, s2) := mergeJumpAtT q1 fi
+                  if hotSizeAt r fi < hotSizeAt p fi then
+                    match setChecked p fi F G pl with
+                    | some (_, s0) => (r, (#[.step s0] ++ s1) ++ s2)
+                    | none => (p, #[])
+                  else (p, #[])
 
 /-- `slowExitPass` with its steps. -/
 def slowExitPassT (fis : List FunId) (p : Program) : Program × Steps :=
@@ -353,7 +366,7 @@ def slowExitPassT (fis : List FunId) (p : Program) : Program × Steps :=
     let (r, s) := slowExitStepT q fi
     (r, acc ++ s)
 
-/-- `tailLoopAt` with its step. -/
+/-- `tailLoopAt` with its steps. -/
 def tailLoopAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
   | none => (p, #[])
@@ -362,12 +375,16 @@ def tailLoopAtT (p : Program) (fi : FunId) : Program × Steps :=
       else match tailLoopFunc F fi with
         | none => (p, #[])
         | some G =>
-            let pl := inferFuncPlan F G
-            if checkFuncWithPlan F G pl #[] (some fi) then
-              match keepChecked p fi F G pl with
-              | some (cand, s) => (cand, #[.step s])
-              | none => (p, #[])
-            else (p, #[])
+            if !(G.checkShape p fi).toBool || !(G.checkSsa fi).toBool then (p, #[])
+            else
+              let pl := inferFuncPlan F G
+              if checkFuncWithPlan F G pl #[] (some fi) then
+                match keepChecked p fi F G pl with
+                | some (cand, s0) =>
+                    let (r, sc) := cleanupAtT cand fi
+                    (r, #[.step s0] ++ sc)
+                | none => (p, #[])
+              else (p, #[])
 
 /-- `tailLoopPass` with its steps. -/
 def tailLoopPassT (fis : List FunId) (p : Program) : Program × Steps :=
@@ -519,7 +536,9 @@ def inlineSelfLoopT : Nat → Src.NatMap Nat → Program → Steps → Program �
       | some (fi, blk, pos) =>
           match structStepT p fi (.inlineCall fi blk pos) with
           | none => (p, acc)
-          | some (q, s) => inlineSelfLoopT fuel (counts.insert fi (counts.getD fi 0 + 1)) q (acc ++ s)
+          | some (q, s) =>
+              let counts' := counts.insert fi (counts.getD fi 0 + 1)
+              inlineSelfLoopT fuel counts' q (acc ++ s)
 
 /-- `unrollLoop` with its steps. -/
 def unrollLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
@@ -572,7 +591,8 @@ def stripMine4ProgramFuelT : Nat → Src.NatSet → Program → Steps → Progra
       let found := (List.range p.funcs.size).findSome? fun fi =>
         if doneFns.contains fi then none
         else match p.funcs[fi]? with
-        | some F => (findStripMine4Site F).map fun (ph, h, b, ivIdx, step) => (fi, ph, h, b, ivIdx, step)
+        | some F =>
+            (findStripMine4Site F).map fun (ph, h, b, ivIdx, step) => (fi, ph, h, b, ivIdx, step)
         | none => none
       match found with
       | none => (p, acc)
