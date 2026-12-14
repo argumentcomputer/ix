@@ -649,6 +649,9 @@ import IxCC.X86.Exe.Cells.Proof.Render
 import IxCC.X86.Exe.Cells.Proof.RunResult
 import IxCC.X86.Exe.Cells.Proof.GlueModel
 import IxCC.X86.Exe.Cells.Proof.Sound
+import IxCC.X86.Exe.Cells.Proof.PlaceParse
+import IxCC.X86.Exe.Cells.Proof.PlaceCell
+import IxCC.X86.Exe.Cells.Proof.Place
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
 import IxCC.X86.Exe.Bytes.Proof.Main

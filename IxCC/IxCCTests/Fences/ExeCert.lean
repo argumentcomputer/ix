@@ -2,6 +2,7 @@ import IxCC.Exe.Plain.Exe
 import IxCC.Exe.CertShaped
 import IxCC.Compile.Proof
 import IxCC.X86.Exe.Cells.Proof.Sound
+import IxCC.X86.Exe.Cells.Proof.Place
 
 /-! Exact axiom fences for:
 1. Hardened `.ix.cert` v1 ELF64 trailer invariants (`X86.Exe.Cert.*`);
@@ -96,3 +97,12 @@ import IxCC.X86.Exe.Cells.Proof.Sound
 
 /-- info: 'IxCC.X86.Exe.Cells.cells_shell_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.Cells.cells_shell_sound
+
+/-- info: 'IxCC.X86.Exe.Cells.accum_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Cells.accum_run
+
+/-- info: 'IxCC.X86.Exe.Cells.cell_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Cells.cell_run
+
+/-- info: 'IxCC.X86.Exe.Cells.place_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Exe.Cells.place_run
