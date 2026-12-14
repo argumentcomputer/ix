@@ -18,7 +18,7 @@ By induction on the trace, one case per step kind, each reusing the step's simul
 | `mergeJump` | `mergeJumpSite_sim` |
 | `splitEdges` | `splitCriticalEdgesAt_sim` |
 | `sinkLoad` | `sinkLoadSite_sim` |
-| `check` | `checkProgramWithPlan_setFunc`, `checkProgramWithPlan_sim` |
+| `check` | `checkProgramWithPlan_setFuncSums`, `checkProgramWithPlan_sim` |
 
 None of them assumes anything of the program the step is applied to beyond the step applying.
 The copy gate only refuses steps, so it adds no case to the simulation; `replaySteps_cons` states
@@ -35,6 +35,7 @@ open IxCC.Sem (Sim)
 theorem checkStep_withMain (p : Program) (g fi : FunId) (pt : FuncPatch) (pl : PlanCode) :
     checkStep { p with main := g } fi pt pl = (checkStep p fi pt pl).map fun q => { q with main := g } := by
   unfold checkStep
+  rw [progSums_withMain]
   cases p.funcs[fi]? with
   | none => rfl
   | some F =>
@@ -69,7 +70,8 @@ theorem applyStep_withMain (p : Program) (g : FunId) (s : Step) :
 theorem checkStep_spec {p q : Program} {fi : FunId} {pt : FuncPatch} {pc : PlanCode}
     (h : checkStep p fi pt pc = some q) :
     ∃ F pl, p.funcs[fi]? = some F ∧ pc.expand (planListBound F (pt.apply F)) = some pl ∧
-      checkFuncWithPlan F (pt.apply F) pl = true ∧
+      checkSummaries p (progSums p) = true ∧
+      checkFuncWithPlan F (pt.apply F) pl (progSums p) = true ∧
       q = { p with funcs := p.funcs.set! fi (pt.apply F) } := by
   unfold checkStep at h
   cases hF : p.funcs[fi]? with
@@ -83,7 +85,7 @@ theorem checkStep_spec {p q : Program} {fi : FunId} {pt : FuncPatch} {pc : PlanC
           split at h
           · rename_i hc
             cases h
-            exact ⟨F, pl, rfl, hpl, hc, rfl⟩
+            exact ⟨F, pl, rfl, hpl, checkSummaries_progSums p, hc, rfl⟩
           · cases h
       · cases h
 /-- One step simulates under its clock map. -/
@@ -117,8 +119,8 @@ theorem applyStep_sim {p q : Program} {s : Step} (h : applyStep p s = some q)
       exact splitCriticalEdgesAt_sim p fi args mem ctx
   | sinkLoad fi b pos x w ext addr t1 in1 t2 in2 => exact sinkLoadSite_sim h args mem ctx
   | check fi pt pl =>
-      obtain ⟨F, _, hF, _, hc, rfl⟩ := checkStep_spec h
-      exact checkProgramWithPlan_sim (checkProgramWithPlan_setFunc hF hc) args mem ctx
+      obtain ⟨F, _, hF, _, hs, hc, rfl⟩ := checkStep_spec h
+      exact checkProgramWithPlan_sim (checkProgramWithPlan_setFuncSums hF hs hc) args mem ctx
 
 /-- One step preserves `main`, the function count and every function's interface. -/
 theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some q) :
@@ -142,7 +144,7 @@ theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some
       exact (splitCriticalEdgesAt_sameIfaceAt p fi).1
   | sinkLoad fi b pos x w ext addr t1 in1 t2 in2 => exact (sinkLoadSite_sameIfaceAt h).1
   | check fi pt pl =>
-      obtain ⟨F, _, hF, _, hc, rfl⟩ := checkStep_spec h
+      obtain ⟨F, _, hF, _, _, hc, rfl⟩ := checkStep_spec h
       unfold checkFuncWithPlan at hc
       simp only [Bool.and_eq_true, beq_iff_eq] at hc
       exact sameIface_of_set hF hc.1.1.1.1.2 hc.1.1.1.1.1.1 hc.1.1.1.1.1.2

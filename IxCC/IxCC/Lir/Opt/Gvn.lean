@@ -145,6 +145,9 @@ private structure GvnScope where
   facts : List PFact := []
   /-- Known memory-contents facts `(w, addr, val)` valid on store-free single-pred paths. -/
   memEq : List MemFact := []
+  /-- Odd parameter indices of the summarised callees: a call to one with odd arguments there
+  gives odd results. -/
+  oddSums : Array (Option (List Nat)) := #[]
 
 /-- Per-segment state (reset at block entry and at every `.call`). -/
 private structure SegOpt where
@@ -792,8 +795,15 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
          { sg with smem := smem', storeVals := storeVals', hasMemWrite := true }, fresh)
   | .call rs f as =>
       let as' := as.map (substArg sc.copyMap)
+      let argOdd (a : Arg) : Bool :=
+        condFromFactsEx sc.facts .tnz .w64 (argToSym (symOf sc) a).norm (.imm 1) == some true
+      let resOdd : Bool :=
+        match sc.oddSums[f]? with
+        | some (some idxs) => idxs.all fun i => (as'[i]?).any argOdd
+        | _ => false
+      let facts := if resOdd then rs.map (fun r => oddFact (.reg r)) ++ sc.facts else sc.facts
       -- Reset per-segment memory state and cross-block `memEq` across `.call`!
-      ([.call rs f as'], { sc with memEq := [] }, { hasMemWrite := true }, fresh)
+      ([.call rs f as'], { sc with memEq := [], facts }, { hasMemWrite := true }, fresh)
 
 /-- Registers whose ONLY uses in `F` are inside `.assign _ (.bin .or .w64 (.v x) (.imm 1))`
 or `.assign _ (.bin .or .w64 (.imm 1) (.v x))` (eligible for even-`brOvf .addC` tag cancellation). -/
@@ -1286,7 +1296,8 @@ private def identicalMergeParams (F : Func) (doms : Array Nat) (defMap : Src.Nat
 
 /-- Dominator-tree preorder GVN + algebraic simplification + div strength reduction +
 branch/brOvf folding + store-to-load forwarding + load CSE. -/
-def gvnPassFunc (F : Func) (keep : List Term := []) : Func :=
+def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSummary) := #[]) :
+    Func :=
   let n := F.blocks.size
   if n == 0 then F
   else
@@ -1297,7 +1308,8 @@ def gvnPassFunc (F : Func) (keep : List Term := []) : Func :=
     let preds := F.predCounts
     let fresh0 := nextFreshVReg F
     let or1Set := or1OnlyUses F
-    let blockParities := inferBlockParities F
+    let oddSums := sums.map (·.map (·.odd))
+    let blockParities := inferBlockParities F oddSums
     let blockSumInvs := inferBlockSumInvs F
     let loopStores := inferLoopStores F
     let rec dfs (fuel : Nat) (b : Label) (sc : GvnScope) (bs : Array Block) (fresh : VReg) :
@@ -1350,7 +1362,7 @@ def gvnPassFunc (F : Func) (keep : List Term := []) : Func :=
                       let ea := (argToSym (symOf sc1) a).norm
                       { s with copyMap := s.copyMap.insert p a, symMap := s.symMap.insert p ea }
                 dfs fuel ch scChild bsAcc frAcc
-    let (bsFinal, _) := dfs (n + 1) 0 {} F.blocks fresh0
+    let (bsFinal, _) := dfs (n + 1) 0 { oddSums } F.blocks fresh0
     { F with blocks := bsFinal }
 
 /-! ## Intra-block Dead Store Elimination (DSE) -/
@@ -2075,12 +2087,13 @@ def widenMemOpsFunc (F : Func) : Func :=
 non-loop cold-OOB marking + unreachable-block pruning pass on one function.
 Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned, so newly
 exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
-def gvnFunc (F : Func) (keep : List Term := []) : Func :=
+def gvnFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSummary) := #[]) :
+    Func :=
   let F0 := elimRedundantMasksFunc F
   let rec gvnIter : Nat → Func → Func
     | 0, cur => cur
     | fuel + 1, cur =>
-        let g1 := gvnPassFunc cur keep
+        let g1 := gvnPassFunc cur keep sums
         let g2 := pruneUnreachable g1
         if g2.blocks.size < cur.blocks.size then gvnIter fuel g2 else g2
   let F2 := gvnIter 3 F0

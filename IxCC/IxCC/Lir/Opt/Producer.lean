@@ -188,7 +188,7 @@ def localAtT (p : Program) (fi : FunId) : Program × Steps :=
   match p.funcs[fi]? with
   | none => (p, #[])
   | some F =>
-      match tierEntry fi F with
+      match tierEntry fi F (progSums p) with
       | (e, some (G, some pl)) =>
           match keepChecked p fi F G pl with
           | some (cand, s) => (cand, #[.tier { e with applied := true }, .step s])
@@ -290,7 +290,8 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
         if Fp == F || !checkFuncWf q1 fi || !(mergeJumpOnlyAtT q1 fi).2.isEmpty then seq ()
         else if isTrivialStub Fp then seq ()
         else
-          let (G, pl?, t, tried) := optimizeFuncTier Fp
+          let sums := progSums p
+          let (G, pl?, t, tried) := optimizeFuncTier Fp sums
           let e : TierEntry := { fi, blocks := Fp.blocks.size, tier := t, tried }
           match pl? with
           | none =>
@@ -298,7 +299,7 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
               (q, #[.tier e] ++ s)
           | some pl =>
               let pl' := unprunePlan F pl
-              match (if checkFuncWithPlan F G pl' then keepChecked p fi F G pl' else none) with
+              match (if checkFuncWithPlan F G pl' sums then keepChecked p fi F G pl' else none) with
               | some (cand, s) => (cand, #[.tier { e with applied := true }, .step s])
               | none =>
                   let (q1', s2) := pruneAtT p fi
@@ -306,7 +307,10 @@ def pruneLocalAtT (p : Program) (fi : FunId) : Program × Steps :=
                     let (b1, s3) := mergeJumpOnlyAtT q1' fi
                     let (b2, s4) := localAtT b1 fi
                     (b2, #[.tier e] ++ s3 ++ s4)
-                  else match keepChecked q1' fi Fp G pl with
+                  else
+                    let sums' := progSums q1'
+                    let ok := sums' == sums || checkFuncWithPlan Fp G pl sums'
+                    match (if ok then keepChecked q1' fi Fp G pl else none) with
                     | some (cand, s) => (cand, (s2.push (.tier { e with applied := true })).push (.step s))
                     | none => (q1', s2.push (.tier e))
 
@@ -586,9 +590,10 @@ def composePlans (F G H : Func) (pl1 pl2 : FuncPlan) : Option FuncPlan :=
 
 /-- One function's validated replacements within a run of `.check` steps, `(before, after,
 step)` in order, folded left: each step is merged into the current one when `composePlans`
-gives a plan the validator accepts from the current step's start, else the current step is
-emitted and the next one starts. -/
-def mergeChain (p : Program) (fi : FunId) (chain : List (Func × Func × Step)) : Array Step :=
+gives a plan the validator accepts from the current step's start under the call summaries `sums`
+of the program the chain starts from, else the current step is emitted and the next one starts. -/
+def mergeChain (p : Program) (fi : FunId) (chain : List (Func × Func × Step))
+    (sums : Array (Option CallSummary)) : Array Step :=
   let planOf (F G : Func) : Step → Option FuncPlan
     | .check _ _ pc => pc.expand (planListBound F G)
     | _ => none
@@ -603,7 +608,7 @@ def mergeChain (p : Program) (fi : FunId) (chain : List (Func × Func × Step)) 
             let pl1 ← pl1?
             let pl2 ← planOf F G s
             let pl ← composePlans F0 G0 G pl1 pl2
-            if checkFuncWithPlan F0 G pl then
+            if checkFuncWithPlan F0 G pl sums then
               let (_, s') ← setChecked p fi F0 G pl
               pure (F0, G, some pl, s')
             else none
@@ -615,8 +620,9 @@ def mergeChain (p : Program) (fi : FunId) (chain : List (Func × Func × Step)) 
   | none => out
 
 /-- Within a run of consecutive `.check` steps applied to `p`, merge the steps on each function
-by `mergeChain`. Returns the program after the run and the run's steps; steps on different
-functions commute, so each function's steps are emitted together in their order. -/
+by `mergeChain`. Returns the program after the run and the run's steps. A step's check depends on
+the other functions through `progSums`, so only consecutive steps on one function are merged,
+checked under the summaries of the program they start from, and the order is kept. -/
 def mergeCheckRun (p : Program) (run : List Step) : Program × List Step :=
   let (q, items, other) := run.foldl
     (init := (p, (#[] : Array (FunId × Func × Func × Step)), (#[] : Array Step)))
@@ -629,10 +635,16 @@ def mergeCheckRun (p : Program) (run : List Step) : Program × List Step :=
               ({ q with funcs := q.funcs.set! fi G }, items.push (fi, F, G, s), other)
           | none => (q, items, other.push s)
       | _ => (q, items, other.push s)
-  let fis := items.foldl (init := (#[] : Array FunId)) fun acc (fi, _) =>
-    if acc.contains fi then acc else acc.push fi
-  let steps := fis.foldl (init := other) fun acc fi =>
-    acc ++ mergeChain p fi ((items.filter (·.1 == fi)).toList.map (·.2))
+  let groups : Array (FunId × Array (Func × Func × Step)) :=
+    items.foldl (init := #[]) fun acc (fi, c) =>
+      match acc.back? with
+      | some (fj, cs) => if fj == fi then acc.pop.push (fi, cs.push c) else acc.push (fi, #[c])
+      | none => acc.push (fi, #[c])
+  let (_, steps) := groups.foldl (init := (p, other)) fun (cur, acc) (fi, cs) =>
+    let acc' := acc ++ mergeChain cur fi cs.toList (progSums cur)
+    match cs.back? with
+    | some (_, G, _) => ({ cur with funcs := cur.funcs.set! fi G }, acc')
+    | none => (cur, acc')
   (q, steps.toList)
 
 /-- Merge the validated replacements of each run of consecutive `.check` steps of trace `t`

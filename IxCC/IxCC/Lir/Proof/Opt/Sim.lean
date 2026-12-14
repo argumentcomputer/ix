@@ -2567,8 +2567,8 @@ private theorem wellFormed_of_sameIfaceAt {p q : Program} {fi : FunId}
   wellFormed_of_sameIface_allFuncWf hwf h.1 fun fj _ =>
     if hne : fj = fi then .inr (hne ▸ hfi) else .inl (h.2 fj hne)
 
-theorem pruneFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
-    (h : pruneFuncWithPlan F = (G, some pl)) : checkFuncWithPlan F G pl = true := by
+theorem pruneFuncWithPlan_checked {F G : Func} {pl : FuncPlan} {sums : Array (Option CallSummary)}
+    (h : pruneFuncWithPlan F sums = (G, some pl)) : checkFuncWithPlan F G pl sums = true := by
   unfold pruneFuncWithPlan at h
   dsimp only at h
   split at h
@@ -2578,9 +2578,9 @@ theorem pruneFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
     · cases h
 
 /-- Every candidate `repairFullWithPlan` returns was accepted by `checkFuncWithPlan`. -/
-theorem repairFullWithPlan_checked {F G' : Func} {pl' : FuncPlan} :
+theorem repairFullWithPlan_checked {F G' : Func} {pl' : FuncPlan} {sums : Array (Option CallSummary)} :
     ∀ {n : Nat} {keep : List Lir.Term} {G : Func} {pl : FuncPlan},
-      repairFullWithPlan F n keep G pl = some (G', pl') → checkFuncWithPlan F G' pl' = true
+      repairFullWithPlan F sums n keep G pl = some (G', pl') → checkFuncWithPlan F G' pl' sums = true
   | 0, _, _, _, h => by simp [repairFullWithPlan] at h
   | n + 1, keep, G, pl, h => by
     unfold repairFullWithPlan at h
@@ -2592,8 +2592,8 @@ theorem repairFullWithPlan_checked {F G' : Func} {pl' : FuncPlan} :
       | exact repairFullWithPlan_checked h
 
 /-- Every tier `optimizeFuncWithPlan` returns with a plan was accepted by `checkFuncWithPlan`. -/
-theorem optimizeFuncWithPlan_checked {F G : Func} {pl : FuncPlan}
-    (h : optimizeFuncWithPlan F = (G, some pl)) : checkFuncWithPlan F G pl = true := by
+theorem optimizeFuncWithPlan_checked {F G : Func} {pl : FuncPlan} {sums : Array (Option CallSummary)}
+    (h : optimizeFuncWithPlan F sums = (G, some pl)) : checkFuncWithPlan F G pl sums = true := by
   unfold optimizeFuncWithPlan at h
   dsimp only at h
   repeat' split at h
@@ -2818,15 +2818,16 @@ theorem runStripMine_sim (p : Program) (args : List Word) (mem : X86.Memory) (ct
 
 /-- Replacing function `fi` by a `G` that `checkFuncWithPlan` accepts passes the trusted validator
 under the singleton plan. -/
-theorem checkProgramWithPlan_setFunc {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
-    (hF : p.funcs[fi]? = some F) (hc : checkFuncWithPlan F G pl = true) :
+theorem checkProgramWithPlan_setFuncSums {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
+    {sums : Array (Option CallSummary)} (hF : p.funcs[fi]? = some F)
+    (hs : checkSummaries p sums = true) (hc : checkFuncWithPlan F G pl sums = true) :
     checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
-      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) } = true := by
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl), sums } = true := by
   have hlt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   unfold checkProgramWithPlan
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Array.set!_eq_setIfInBounds,
     Array.size_setIfInBounds, Array.size_replicate, and_self, true_and]
-  refine ⟨checkSummaries_empty p, fun j hj => ?_⟩
+  refine ⟨hs, fun j hj => ?_⟩
   have hjlt := List.mem_range.1 hj
   by_cases hji : j = fi
   · subst hji
@@ -2836,9 +2837,15 @@ theorem checkProgramWithPlan_setFunc {p : Program} {fi : FunId} {F G : Func} {pl
     rw [hpj]
     simp [Ne.symm hji, hjlt]
 
+theorem checkProgramWithPlan_setFunc {p : Program} {fi : FunId} {F G : Func} {pl : FuncPlan}
+    (hF : p.funcs[fi]? = some F) (hc : checkFuncWithPlan F G pl = true) :
+    checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) } = true :=
+  checkProgramWithPlan_setFuncSums hF (checkSummaries_empty p) hc
+
 private theorem runLocalAt_cases (p : Program) (fi : FunId) :
     runLocalAt p fi = p ∨
-      ∃ F G pl, p.funcs[fi]? = some F ∧ checkFuncWithPlan F G pl = true ∧
+      ∃ F G pl, p.funcs[fi]? = some F ∧ checkFuncWithPlan F G pl (progSums p) = true ∧
         runLocalAt p fi = { p with funcs := p.funcs.set! fi G } ∧
         checkFuncWf { p with funcs := p.funcs.set! fi G } fi = true := by
   unfold runLocalAt
@@ -2848,7 +2855,7 @@ private theorem runLocalAt_cases (p : Program) (fi : FunId) :
       dsimp only
       split
       · exact .inl rfl
-      · cases hopt : optimizeFuncWithPlan F with
+      · cases hopt : optimizeFuncWithPlan F (progSums p) with
         | mk G opl =>
             cases opl with
             | none => exact .inl rfl
@@ -2864,7 +2871,7 @@ private theorem runLocalAt_sameIfaceAt (p : Program) (fi : FunId) :
   rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, _⟩
   · rw [h]; exact SameIfaceAt.refl p fi
   · rw [h]
-    exact ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFunc hF hc), fun fj hne => by
+    exact ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFuncSums hF (checkSummaries_progSums p) hc), fun fj hne => by
       simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
 
 /-- `Lir.Opt.runLocalAt` preserves `Lir.Program.wellFormed`. -/
@@ -2874,7 +2881,7 @@ theorem runLocalAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = t
   · rw [h]; exact hwf
   · rw [h]
     exact wellFormed_of_sameIfaceAt hwf
-      ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFunc hF hc), fun fj hne => by
+      ⟨sameIface_of_checkProgramWithPlan (checkProgramWithPlan_setFuncSums hF (checkSummaries_progSums p) hc), fun fj hne => by
         simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩ hfw
 
 /-- **Clocked simulation for `Lir.Opt.runLocalAt`** (`Sem.Sim Eq id`). -/
@@ -2884,7 +2891,7 @@ theorem runLocalAt_sim (p : Program) (fi : FunId)
       (fun k => eval (Lir.Opt.runLocalAt p fi) k args mem ctx) := by
   rcases runLocalAt_cases p fi with h | ⟨_, _, _, hF, hc, h, _⟩
   · rw [h]; exact Sem.Sim.refl (fun _ => rfl) _
-  · rw [h]; exact checkProgramWithPlan_sim (checkProgramWithPlan_setFunc hF hc) args mem ctx
+  · rw [h]; exact checkProgramWithPlan_sim (checkProgramWithPlan_setFuncSums hF (checkSummaries_progSums p) hc) args mem ctx
 
 private theorem runPruneAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (runPruneAt p fi) fi := by
@@ -4441,9 +4448,10 @@ private theorem runStripMine_withMain {p : Program} {g : FunId} :
 
 private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
     runLocalAt { p with main := g } fi = { runLocalAt p fi with main := g } := by
+  unfold runLocalAt
+  rw [progSums_withMain]
   cases p with
   | mk funcs main =>
-      unfold runLocalAt
       dsimp only
       cases funcs[fi]? with
       | none => rfl

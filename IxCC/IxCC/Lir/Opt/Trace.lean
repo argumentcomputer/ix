@@ -254,7 +254,8 @@ def Step.kind : Step → String
 
 /-- The validated replacement of function `fi` by `pt` applied to it, accepted only under the
 plan `pc` expands to. The patch may grow the function only by blocks it lists, so the rebuilt
-function's size is bounded by `F`'s and the patch's. -/
+function's size is bounded by `F`'s and the patch's. After a call, the plan may use the call
+summaries `progSums p` of the program the step applies to. -/
 def checkStep (p : Program) (fi : FunId) (pt : FuncPatch) (pc : PlanCode) : Option Program :=
   match p.funcs[fi]? with
   | none => none
@@ -264,7 +265,8 @@ def checkStep (p : Program) (fi : FunId) (pt : FuncPatch) (pc : PlanCode) : Opti
         match pc.expand (planListBound F G) with
         | none => none
         | some pl =>
-            if checkFuncWithPlan F G pl then some { p with funcs := p.funcs.set! fi G } else none
+            if checkFuncWithPlan F G pl (progSums p) then some { p with funcs := p.funcs.set! fi G }
+            else none
       else none
 
 /-- Apply one step; `none` refuses it. Unrolling is limited to factors `2..4`. -/

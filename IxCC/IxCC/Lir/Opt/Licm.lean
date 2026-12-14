@@ -500,8 +500,27 @@ def stepStmtParity (pm : Src.NatMap Parity) : Stmt → Src.NatMap Parity
   | .call rs _ _ => rs.foldl (fun m r => m.insert r .unknown) pm
   | .store .. => pm
 
-/-- Forward parity dataflow over `F.rpo`, returning per-block entry parity maps. -/
-def inferBlockParityMaps (F : Func) : Array (Option (Src.NatMap Parity)) :=
+/-- `stepStmtParity`, where a call to a function whose summary in `oddSums` (its odd parameter
+indices) has odd arguments gives odd results. -/
+def stepStmtParitySum (oddSums : Array (Option (List Nat))) (pm : Src.NatMap Parity) :
+    Stmt → Src.NatMap Parity
+  | .call rs g as =>
+      let argOdd (i : Nat) : Bool :=
+        match as[i]? with
+        | some (.imm k) => k &&& 1 == 1
+        | some (.v x) => pm.getD x .unknown == .odd
+        | none => false
+      match oddSums[g]? with
+      | some (some idxs) =>
+          if idxs.all argOdd then rs.foldl (fun m r => m.insert r .odd) pm
+          else stepStmtParity pm (.call rs g as)
+      | _ => stepStmtParity pm (.call rs g as)
+  | s => stepStmtParity pm s
+
+/-- Forward parity dataflow over `F.rpo`, returning per-block entry parity maps; `oddSums` are
+the odd parameter indices of the summarised callees. -/
+def inferBlockParityMaps (F : Func) (oddSums : Array (Option (List Nat)) := #[]) :
+    Array (Option (Src.NatMap Parity)) :=
   let n := F.blocks.size
   if n == 0 then #[]
   else
@@ -571,7 +590,7 @@ def inferBlockParityMaps (F : Func) : Array (Option (Src.NatMap Parity)) :=
                 let ap' := match s with
                   | .assign x (.bin .and .w64 (.v r1) (.v r2)) => ap.insert x (r1, r2)
                   | _ => ap
-                (stepStmtParity pm s, ap')
+                (stepStmtParitySum oddSums pm s, ap')
             let outs : List (Nat × Edge × Src.NatMap Parity) := match blk.term with
               | .jump e => [(0, e, pm1)]
               | .br c w a b t f =>
@@ -615,12 +634,14 @@ def inferBlockParityMaps (F : Func) : Array (Option (Src.NatMap Parity)) :=
     fix (4 * n + 4) initBlocks initEdges
 
 /-- Forward parity dataflow over `F.rpo` to discover inductive LSB parity facts at loop
-headers and merge points (e.g., odd tagged `Nat` accumulators and counters). -/
-def inferBlockParities (F : Func) : Array (List PFact) :=
+headers and merge points (e.g., odd tagged `Nat` accumulators and counters), with odd results
+after calls to the callees `oddSums` summarises. -/
+def inferBlockParities (F : Func) (oddSums : Array (Option (List Nat)) := #[]) :
+    Array (List PFact) :=
   let n := F.blocks.size
   if n == 0 then #[]
   else
-    let finalMaps := inferBlockParityMaps F
+    let finalMaps := inferBlockParityMaps F oddSums
     (List.range n).toArray.map fun b =>
       match finalMaps[b]?, F.blocks[b]? with
       | some (some pm), some blk =>

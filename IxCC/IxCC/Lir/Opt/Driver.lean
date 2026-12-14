@@ -35,25 +35,28 @@ open IxCC.Lir (FunId Label Func Program)
 
 /-- Unreachable-block pruning of `F` with its validated `FuncPlan` (`(F, none)` if nothing is
 pruned or the plan is rejected). -/
-def pruneFuncWithPlan (F : Func) : Func × Option FuncPlan :=
+def pruneFuncWithPlan (F : Func) (sums : Array (Option CallSummary) := #[]) :
+    Func × Option FuncPlan :=
   let P := pruneUnreachable F
   if P == F then (F, none)
   else
-    let pl := inferFuncPlan F P
-    if checkFuncWithPlan F P pl then (P, some pl) else (F, none)
+    let pl := inferFuncPlan F P sums
+    if checkFuncWithPlan F P pl sums then (P, some pl) else (F, none)
 
 /-- The full local pipeline with the terminators listed in `keep` left as written: the result
 after the first GVN, and the full result. -/
-def fullPipeline (F : Func) (keep : List Term := []) : Func × Func :=
-  let F1 := gvnFunc F keep
-  (F1, hoistLargeConstsFunc (gvnFunc (licmFunc F1) keep))
+def fullPipeline (F : Func) (keep : List Term := []) (sums : Array (Option CallSummary) := #[]) :
+    Func × Func :=
+  let F1 := gvnFunc F keep sums
+  (F1, hoistLargeConstsFunc (gvnFunc (licmFunc F1) keep sums))
 
 /-- The `keep` keys of the conditional terminators of `F` whose blocks `checkBlock` refuses under
 `plan` although their first call-free segment checks (the refusal lies in the terminator, the
 edges it takes, or the call chain), and which the candidate `G` changed: a terminator that the
 pipeline left as written (same condition, operands and edge arguments) cannot be kept any
 more than it already is. -/
-def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
+def refusedTermKeys (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary) := #[]) :
+    List Term :=
   let refused (L : Label) (bp : BlockPlan) : Option Term :=
     match F.blocks[L]?, G.blocks[bp.target]? with
     | some b1, some b2 =>
@@ -62,7 +65,7 @@ def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
             (splitByCalls b2.body.toList).1).isSome
         let changed := termKeepKey? b1.term != termKeepKey? b2.term ||
           b1.term.edges.map (·.args) != b2.term.edges.map (·.args)
-        if segOk && changed && !checkBlock F G plan L bp then termKeepKey? b1.term else none
+        if segOk && changed && !checkBlock F G plan L bp sums then termKeepKey? b1.term else none
     | _, _ => none
   let main := (List.range F.blocks.size).filterMap fun L =>
     match plan.blocks[L]? with
@@ -74,19 +77,20 @@ def refusedTermKeys (F G : Func) (plan : FuncPlan) : List Term :=
 candidate `G` (rejected under `pl`) as written, accumulating them in `keep`. Returns the first
 candidate the validator accepts, with its plan; `none` once `rounds` are used up, no new
 terminator is refused, or the candidate is the input or the previous candidate. -/
-def repairFullWithPlan (F : Func) : Nat → List Term → Func → FuncPlan → Option (Func × FuncPlan)
+def repairFullWithPlan (F : Func) (sums : Array (Option CallSummary)) :
+    Nat → List Term → Func → FuncPlan → Option (Func × FuncPlan)
   | 0, _, _, _ => none
   | rounds + 1, keep, G, pl =>
-      let keep' := (refusedTermKeys F G pl).foldl
+      let keep' := (refusedTermKeys F G pl sums).foldl
         (fun k t => if k.contains t then k else k ++ [t]) keep
       if keep'.length == keep.length then none
       else
-        let G' := (fullPipeline F keep').2
+        let G' := (fullPipeline F keep' sums).2
         if G' == F || G' == G then none
         else
-          let pl' := inferFuncPlan F G'
-          if checkFuncWithPlan F G' pl' then some (G', pl')
-          else repairFullWithPlan F rounds keep' G' pl'
+          let pl' := inferFuncPlan F G' sums
+          if checkFuncWithPlan F G' pl' sums then some (G', pl')
+          else repairFullWithPlan F sums rounds keep' G' pl'
 
 /-- Rounds `optimizeFuncWithPlan` spends leaving refused terminators of the full candidate as
 written before it falls back to weaker candidates. -/
@@ -96,35 +100,36 @@ def repairRounds : Nat := 2
 already-inferred `FuncPlan` whenever the validator accepts a change (`(F, none)` if unchanged).
 When the full candidate is refused, the full pipeline is rerun with the refused conditional
 terminators left as written (`repairFullWithPlan`) before weaker candidates are tried. -/
-def optimizeFuncWithPlan (F : Func) : Func × Option FuncPlan :=
-  let F1 := gvnFunc F
+def optimizeFuncWithPlan (F : Func) (sums : Array (Option CallSummary) := #[]) :
+    Func × Option FuncPlan :=
+  let F1 := gvnFunc F (sums := sums)
   let F2 := licmFunc F1
-  let F3 := gvnFunc F2
+  let F3 := gvnFunc F2 (sums := sums)
   let G := hoistLargeConstsFunc F3
   if G == F then (F, none)
   else
-    let plG := inferFuncPlan F G
-    if checkFuncWithPlan F G plG then (G, some plG)
-    else match repairFullWithPlan F repairRounds [] G plG with
+    let plG := inferFuncPlan F G sums
+    if checkFuncWithPlan F G plG sums then (G, some plG)
+    else match repairFullWithPlan F sums repairRounds [] G plG with
     | some (Gk, plK) => (Gk, some plK)
     | none =>
       let F2p := licmPureFunc F1
-      let Gp := hoistLargeConstsFunc (gvnFunc F2p)
+      let Gp := hoistLargeConstsFunc (gvnFunc F2p (sums := sums))
       if Gp != G && Gp != F && Gp != F1 then
-        let plP := inferFuncPlan F Gp
-        if checkFuncWithPlan F Gp plP then (Gp, some plP)
+        let plP := inferFuncPlan F Gp sums
+        if checkFuncWithPlan F Gp plP sums then (Gp, some plP)
         else
-          let pl1 := inferFuncPlan F F1
-          if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+          let pl1 := inferFuncPlan F F1 sums
+          if F1 != F && checkFuncWithPlan F F1 pl1 sums then (F1, some pl1)
           else
-            pruneFuncWithPlan F
+            pruneFuncWithPlan F sums
       else if F1 != G then
-        let pl1 := inferFuncPlan F F1
-        if F1 != F && checkFuncWithPlan F F1 pl1 then (F1, some pl1)
+        let pl1 := inferFuncPlan F F1 sums
+        if F1 != F && checkFuncWithPlan F F1 pl1 sums then (F1, some pl1)
         else
-          pruneFuncWithPlan F
+          pruneFuncWithPlan F sums
       else
-        pruneFuncWithPlan F
+        pruneFuncWithPlan F sums
 
 /-- Untrusted optimization pipeline on a single function:
 1. GVN/CSE + algebraic simplification + div strength reduction + branch/brOvf fold +
@@ -190,15 +195,16 @@ def localPlan (p : Program) : ProgPlan :=
   { funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2 }
 
 /-- Validated single-function local optimization: optimizes only function `fi` and
-keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan`, then checks only that
-function's shape and SSA (`checkFuncWf`); the singleton-plan `checkProgramWithPlan` holds by
-construction (`runLocalAt_check`), so untouched functions are never re-compared. -/
+keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan` under the call summaries
+`progSums p`, then checks only that function's shape and SSA (`checkFuncWf`); the
+singleton-plan `checkProgramWithPlan` holds by construction (`runLocalAt_check`), so untouched
+functions are never re-compared. -/
 def runLocalAt (p : Program) (fi : FunId) : Program :=
   match p.funcs[fi]? with
   | none => p
   | some F =>
       if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
-      else match optimizeFuncWithPlan F with
+      else match optimizeFuncWithPlan F (progSums p) with
       | (_, none) => p
       | (G, some _) =>
           let cand : Program := { p with funcs := p.funcs.set! fi G }

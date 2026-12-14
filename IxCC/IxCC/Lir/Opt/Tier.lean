@@ -61,42 +61,44 @@ def TierAttempt.text : TierAttempt → String
   | .same t => s!"{t.text} not tried (same candidate)"
 
 /-- `optimizeFuncWithPlan F` with the tier it keeps and the stronger tiers it passed over. -/
-def optimizeFuncTier (F : Func) : Func × Option FuncPlan × LocalTier × List TierAttempt :=
-  let F1 := gvnFunc F
+def optimizeFuncTier (F : Func) (sums : Array (Option CallSummary) := #[]) :
+    Func × Option FuncPlan × LocalTier × List TierAttempt :=
+  let F1 := gvnFunc F (sums := sums)
   let F2 := licmFunc F1
-  let F3 := gvnFunc F2
+  let F3 := gvnFunc F2 (sums := sums)
   let G := hoistLargeConstsFunc F3
   let prune (tried : List TierAttempt) : Func × Option FuncPlan × LocalTier × List TierAttempt :=
-    let r := pruneFuncWithPlan F
+    let r := pruneFuncWithPlan F sums
     (r.1, r.2, if r.2.isSome then .prune else .rejected, tried)
   let gvnTried : TierAttempt := if F1 != F then .rejected .gvnOnly else .same .gvnOnly
   if G == F then (F, none, .unchanged, [])
   else
-    let plG := inferFuncPlan F G
-    if checkFuncWithPlan F G plG then (G, some plG, .full, [])
-    else match repairFullWithPlan F repairRounds [] G plG with
+    let plG := inferFuncPlan F G sums
+    if checkFuncWithPlan F G plG sums then (G, some plG, .full, [])
+    else match repairFullWithPlan F sums repairRounds [] G plG with
     | some (Gk, plK) => (Gk, some plK, .fullKeep, [.rejected .full])
     | none =>
       let F2p := licmPureFunc F1
-      let Gp := hoistLargeConstsFunc (gvnFunc F2p)
+      let Gp := hoistLargeConstsFunc (gvnFunc F2p (sums := sums))
       if Gp != G && Gp != F && Gp != F1 then
-        let plP := inferFuncPlan F Gp
-        if checkFuncWithPlan F Gp plP then (Gp, some plP, .pureLicm, [.rejected .full])
+        let plP := inferFuncPlan F Gp sums
+        if checkFuncWithPlan F Gp plP sums then (Gp, some plP, .pureLicm, [.rejected .full])
         else
-          let pl1 := inferFuncPlan F F1
-          if F1 != F && checkFuncWithPlan F F1 pl1 then
+          let pl1 := inferFuncPlan F F1 sums
+          if F1 != F && checkFuncWithPlan F F1 pl1 sums then
             (F1, some pl1, .gvnOnly, [.rejected .full, .rejected .pureLicm])
           else prune [.rejected .full, .rejected .pureLicm, gvnTried]
       else if F1 != G then
-        let pl1 := inferFuncPlan F F1
-        if F1 != F && checkFuncWithPlan F F1 pl1 then
+        let pl1 := inferFuncPlan F F1 sums
+        if F1 != F && checkFuncWithPlan F F1 pl1 sums then
           (F1, some pl1, .gvnOnly, [.rejected .full, .same .pureLicm])
         else prune [.rejected .full, .same .pureLicm, gvnTried]
       else prune [.rejected .full, .same .pureLicm, .same .gvnOnly]
 
 /-- `optimizeFuncTier` keeps exactly what `optimizeFuncWithPlan` keeps. -/
-theorem optimizeFuncTier_eq (F : Func) :
-    ((optimizeFuncTier F).1, (optimizeFuncTier F).2.1) = optimizeFuncWithPlan F := by
+theorem optimizeFuncTier_eq (F : Func) (sums : Array (Option CallSummary) := #[]) :
+    ((optimizeFuncTier F sums).1, (optimizeFuncTier F sums).2.1) =
+      optimizeFuncWithPlan F sums := by
   unfold optimizeFuncTier optimizeFuncWithPlan
   dsimp only
   repeat' split
@@ -121,13 +123,14 @@ structure TierEntry where
   deriving Repr
 
 /-- The entry for running the local pipeline on `F` (function `fi`), with the candidate and plan
-it keeps; the candidate is `none` when the pipeline was not attempted. -/
-def tierEntry (fi : FunId) (F : Func) :
+it keeps under the call summaries `sums`; the candidate is `none` when the pipeline was not
+attempted. -/
+def tierEntry (fi : FunId) (F : Func) (sums : Array (Option CallSummary) := #[]) :
     TierEntry × Option (Func × Option FuncPlan) :=
   match localSkipReason F with
   | some why => ({ fi, blocks := F.blocks.size, tier := .skipped, skip := some why }, none)
   | none =>
-      let (G, pl, t, tried) := optimizeFuncTier F
+      let (G, pl, t, tried) := optimizeFuncTier F sums
       ({ fi, blocks := F.blocks.size, tier := t, tried }, some (G, pl))
 
 /-- The last entry of each function, with the number of local runs it had, by function. -/

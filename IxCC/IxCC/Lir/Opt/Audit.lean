@@ -205,7 +205,8 @@ def pairUnboundParams (F G : Func) (plan : FuncPlan) : Option (Label × List Nat
       | none => none
     | _, _ => none
 
-/-- `--stats` lines: how many functions keep each tier, and every function that falls back. -/
+/-- `--stats` lines: how many functions keep each tier, the call summaries `progSums` finds, and
+every function that falls back. -/
 def auditLines (p : Program) : List String :=
   let tiers := (List.range p.funcs.size).filterMap fun fi =>
     (p.funcs[fi]?).map fun F => (fi, F, localTier F)
@@ -214,8 +215,18 @@ def auditLines (p : Program) : List String :=
     [LocalTier.full, .fullKeep, .unchanged, .pureLicm, .gvnOnly, .prune, .rejected, .skipped].map
       fun t => s!"{t.text} {count t}"
   let fallbacks := tiers.filter (·.2.2.isFallback)
+  let sums := progSums p
+  let summarised := (List.range sums.size).filterMap fun g =>
+    match sums[g]? with
+    | some (some s) => some s!"f{g} (odd parameters {s.odd})"
+    | _ => none
+  let sumLine :=
+    s!"lir.opt audit: call summaries of the optimised program: {(sumCandidates p).length} \
+      odd-entry dispatch(es), {summarised.length} summarised\
+      {if summarised.isEmpty then "" else ": " ++ ", ".intercalate summarised}"
   s!"lir.opt audit: {p.funcs.size} functions, local tier on the optimised program: \
     {", ".intercalate summary}; {fallbacks.length} fall back" ::
+  sumLine ::
   fallbacks.flatMap fun (fi, F, t) =>
     let named := if F.name == s!"f{fi}" || F.name.isEmpty then "" else s!" {F.name}"
     s!"lir.opt audit: f{fi}{named} ({F.blocks.size} blocks): full pipeline rejected, keeps {t.text}" ::

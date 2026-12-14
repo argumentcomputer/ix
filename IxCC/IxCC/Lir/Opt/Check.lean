@@ -2568,8 +2568,11 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
   { srcDef := defList, tgtOf, srcEq, facts := newFacts, memEq := newMemEq }
 
 /-- Build a post-call `BlockInv` right after `.call rs1 g as1` / `.call rs2 g as2` from `st`,
-pruned to registers live after the call (plus variables referenced by carried `facts`). -/
-private def buildAfterCallInv (st : SegState) (hoistedTgt : Src.NatSet) (rs1 rs2 : List VReg)
+pruned to registers live after the call (plus variables referenced by carried `facts`). When
+`sums` summarises `g` and the summary's arguments of `as1` are odd under `st`, the results `rs1`
+are stated odd. -/
+private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState)
+    (hoistedTgt : Src.NatSet) (g : FunId) (as1 : List Arg) (rs1 rs2 : List VReg)
     (liveF liveG : Src.NatSet) : BlockInv :=
   let fmVars0 := factMemVarSet st.facts []
   let fmVars := st.tgtEnv.toList.foldl (init := fmVars0) fun s (y, ty) =>
@@ -2831,7 +2834,9 @@ private def buildAfterCallInv (st : SegState) (hoistedTgt : Src.NatSet) (rs1 rs2
                 else []
               else []
             hiF ++ loF).take 48
-  let facts := (dedupList (parityFacts ++ carriedFacts ++ rangeFacts)).take 64
+  let resFacts : List PFact :=
+    if summaryArgsOdd sums st g as1 then rs1.map fun x => oddFact (.reg x) else []
+  let facts := (dedupList (resFacts ++ parityFacts ++ carriedFacts ++ rangeFacts)).take 64
   { srcDef, tgtOf := retTgt ++ keptTgt, srcEq, facts }
 
 /-- Advance along a single outgoing edge `(e1, e2)` during untrusted plan inference,
@@ -3073,7 +3078,7 @@ private def inferTermEdges (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (domD
   | _, _ => []
 
 /-- Run one block's segments and calls to infer `afterCalls` and the final `SegState`. -/
-private def inferBlockCalls (valOff : VReg) (hoistedTgt : Src.NatSet) (inv : BlockInv) (liveOutF liveOutG : Src.NatSet)
+private def inferBlockCalls (sums : Array (Option CallSummary)) (valOff : VReg) (hoistedTgt : Src.NatSet) (inv : BlockInv) (liveOutF liveOutG : Src.NatSet)
     (t1 t2 : Term) (seg1 seg2 : List Stmt)
     (calls1 calls2 : List CallSplit) : Option (List BlockInv × SegState) :=
   let rec go (st : SegState) (acc : List BlockInv) :
@@ -3082,7 +3087,7 @@ private def inferBlockCalls (valOff : VReg) (hoistedTgt : Src.NatSet) (inv : Blo
     | c1 :: r1, c2 :: r2 =>
         let liveF := liveAfterCallSeg liveOutF t1 c1.after r1
         let liveG := liveAfterCallSeg liveOutG t2 c2.after r2
-        let postInv := buildAfterCallInv st hoistedTgt c1.rs c2.rs liveF liveG
+        let postInv := buildAfterCallInv sums st hoistedTgt c1.fn c1.args c1.rs c2.rs liveF liveG
         let st1 := stepSrcList { SegState.ofInv postInv with valOff } c1.after
         match stepTgtList st1 c2.after with
         | some st2 => go st2.withValFacts (postInv :: acc) r1 r2
@@ -3106,7 +3111,8 @@ blocks via `FuncPlan.extra`). `domDefsOf F` gives, per source loop header, the o
 registers an inferred invariant there may keep (`none`: no filter); see `inferFuncPlan` and
 `inferFuncPlanAllDefs`. -/
 def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Func)
-    (passes : Nat := 12) (sticky : Bool := false) : FuncPlan :=
+    (passes : Nat := 12) (sticky : Bool := false) (sums : Array (Option CallSummary) := #[]) :
+    FuncPlan :=
   let n := F.blocks.size
   if n == 0 || G.blocks.size == 0 then { blocks := Array.replicate n none }
   else
@@ -3234,7 +3240,7 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
                       let (seg2, calls2) := splitByCalls b2.body.toList
                       let liveOutF := unionSuccLive liveInF b1.term
                       let liveOutG := unionSuccLive liveInG b2.term
-                      match inferBlockCalls valOff hoistedTgt bp.entryInv liveOutF liveOutG b1.term b2.term seg1 seg2 calls1 calls2 with
+                      match inferBlockCalls sums valOff hoistedTgt bp.entryInv liveOutF liveOutG b1.term b2.term seg1 seg2 calls1 calls2 with
                       | none => (curA, edgesA, todoA, ndA, chA)
                       | some (afterCalls, stFinal) =>
                           let (ps1, chAc) := setAfterCalls curA[L]! bp.target afterCalls
@@ -3341,13 +3347,14 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
     match cut? with
     | none => plan
     | some es =>
-        if checkFuncWithPlan F G plan then plan
+        if checkFuncWithPlan F G plan sums then plan
         else toPlan (settle maxBudget (allPlanned finalPlans) finalPlans es)
 
 /-- `inferFuncPlanWith` keeping, at a source loop header, only the registers defined in its
-strict dominators (`entryDomDefs`). The inference the pipeline and `check` use. -/
-def inferFuncPlan (F G : Func) : FuncPlan :=
-  inferFuncPlanWith entryDomDefs F G inferPlanMaxPasses
+strict dominators (`entryDomDefs`). The inference the pipeline and `check` use; after a call, the
+plan may use the call summaries `sums` of the source program. -/
+def inferFuncPlan (F G : Func) (sums : Array (Option CallSummary) := #[]) : FuncPlan :=
+  inferFuncPlanWith entryDomDefs F G inferPlanMaxPasses (sums := sums)
 
 /-- `inferFuncPlanWith` with no filter at loop headers: an invariant keeps every source register
 defined on all incoming edges of its `(source, target)` pair (the meet over those edges decides).
@@ -3356,12 +3363,245 @@ previous iteration (`Lir.Opt.GuardPeel`). Untrusted like `inferFuncPlan`. -/
 def inferFuncPlanAllDefs (F G : Func) (passes : Nat := 12) : FuncPlan :=
   inferFuncPlanWith (fun F => Array.replicate F.blocks.size none) F G passes (sticky := true)
 
-/-- Infer a `ProgPlan` for `(p, q)` (skipping unchanged functions in O(1)). -/
+/-! ## Call summary inference (untrusted)
+
+`progSums p` infers call summaries for the functions of `p` whose entry block dispatches on the
+oddness of some of their parameters, and keeps a table only when `checkSummaries` accepts it. -/
+
+/-- The leaves of the chain of 64-bit `and`s that `defs` gives `t`, at most `fuel` deep. -/
+def andChainLeaves (defs : Src.NatMap (VReg × VReg)) : Nat → VReg → List VReg
+  | 0, t => [t]
+  | fuel + 1, t =>
+      match defs.get? t with
+      | some (a, b) => andChainLeaves defs fuel a ++ andChainLeaves defs fuel b
+      | none => [t]
+
+/-- The indices of the parameters of `F` whose oddness its entry block dispatches on: block 0
+ends in `br tnz t 1`, where `t` is a chain of 64-bit `and`s of parameters defined in block 0. -/
+def oddDispatchIdxs (F : Func) : Option (List Nat) :=
+  match F.blocks[0]? with
+  | none => none
+  | some b =>
+      match b.term with
+      | .br .tnz .w64 (.v t) (.imm 1) _ _ =>
+          let defs : Src.NatMap (VReg × VReg) := b.body.foldl (init := .leaf) fun m s =>
+            match s with
+            | .assign x (.bin .and .w64 (.v a) (.v c)) => m.insert x (a, c)
+            | _ => m
+          let leaves := andChainLeaves defs (b.body.size + 1) t
+          let idxs := leaves.filterMap fun r => (F.params.zipIdx.find? (·.1 == r)).map (·.2)
+          if idxs.isEmpty || idxs.length != leaves.length then none
+          else some (dedupList idxs)
+      | _ => none
+
+/-- The functions of `p` with an odd-entry dispatch, with their dispatched parameter indices. -/
+def sumCandidates (p : Program) : List (FunId × List Nat) :=
+  (List.range p.funcs.size).filterMap fun fi =>
+    match p.funcs[fi]? with
+    | some F => (oddDispatchIdxs F).map (fi, ·)
+    | none => none
+
+/-- The fact plan "the registers `S` are odd". -/
+def oddInv (S : List VReg) : BlockInv :=
+  { srcDef := S, facts := S.map fun x => oddFact (.reg x) }
+
+/-- The registers among `cands` that `facts` prove odd, read through `env`. -/
+def oddRegsUnder (env : Src.NatMap SymExpr) (facts : List PFact) (cands : List VReg) :
+    List VReg :=
+  cands.filter fun x =>
+    condFromFactsEx facts .tnz .w64 ((SymExpr.reg x).subst (srcLookup env)) (.imm 1) == some true
+
+/-- The odd set that edge `e`, taken from `(srcEnv, srcDef)` under `facts`, gives its target:
+the target's parameters and live-in registers that the facts prove odd. -/
+private def sumEdgeOdd (F : Func) (liveIn : Array Src.NatSet) (srcEnv : Src.NatMap SymExpr)
+    (srcDef : Src.NatSet) (facts : List PFact) (e : Edge) : List (Label × List VReg) :=
+  match F.blocks[e.target]? with
+  | some fTgt =>
+      if e.args.length == fTgt.params.length then
+        let env1 := bindNatMap srcEnv fTgt.params
+          (e.args.map fun a => (argToSym (srcLookup srcEnv) a).norm)
+        let live := liveIn[e.target]?.getD .leaf
+        let kept := (srcDef.toList.map Prod.fst).filter fun x =>
+          live.contains x && !fTgt.params.contains x
+        [(e.target, (oddRegsUnder env1 facts (fTgt.params ++ kept)).mergeSort (· ≤ ·))]
+      else []
+  | none => []
+
+/-- The odd sets the edges of terminator `t` give their targets from `st`, each tagged with the
+edge's slot; as in `checkSumTerm`, an edge the facts rule out gives none. -/
+private def sumTermEdges (F : Func) (liveIn : Array Src.NatSet) (st : SegState) (t : Term) :
+    List (Nat × Label × List VReg) :=
+  let slot (k : Nat) (l : List (Label × List VReg)) : List (Nat × Label × List VReg) :=
+    l.map fun (T, S) => (k, T, S)
+  match t with
+  | .jump e => slot 0 (sumEdgeOdd F liveIn st.srcEnv st.srcDef st.facts e)
+  | .br c w a b tE fE =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      match condFromFactsEx st.facts c w ea eb with
+      | some true => slot 0 (sumEdgeOdd F liveIn st.srcEnv st.srcDef st.facts tE)
+      | some false => slot 1 (sumEdgeOdd F liveIn st.srcEnv st.srcDef st.facts fE)
+      | none =>
+          slot 0 (sumEdgeOdd F liveIn st.srcEnv st.srcDef (addFact st.facts c w ea eb true) tE) ++
+          slot 1 (sumEdgeOdd F liveIn st.srcEnv st.srcDef (addFact st.facts c w ea eb false) fE)
+  | .brOvf o x a b ok ovf =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let srcEnv' := st.srcEnv.insert x (ovfToSym o ea eb)
+      let srcDef' := st.srcDef.insert x
+      match ovfFromFacts st.facts o ea eb with
+      | some false => slot 0 (sumEdgeOdd F liveIn srcEnv' srcDef' st.facts ok)
+      | some true => slot 1 (sumEdgeOdd F liveIn srcEnv' srcDef' st.facts ovf)
+      | none =>
+          slot 0 (sumEdgeOdd F liveIn srcEnv' srcDef' st.facts ok) ++
+          slot 1 (sumEdgeOdd F liveIn srcEnv' srcDef' st.facts ovf)
+  | _ => []
+
+/-- Run block `b` of `F` from the odd set `S` at its entry, as `checkSumBlock` does: the odd sets
+after each call (the live registers kept odd, and the results when the callee's summary
+arguments are odd), and the odd sets its edges give their targets. -/
+private def sumBlockFlow (sums : Array (Option CallSummary)) (F : Func)
+    (liveIn : Array Src.NatSet) (b : Block) (S : List VReg) :
+    List (List VReg) × List (Nat × Label × List VReg) :=
+  let valOff := funcRegBound F
+  let liveOut : Src.NatSet := b.term.edges.foldl (init := .leaf) fun acc e =>
+    match liveIn[e.target]? with
+    | none => acc
+    | some s => s.toList.foldl (fun a (x, _) => a.insert x) acc
+  let rec go (st : SegState) (acc : List (List VReg)) :
+      List CallSplit → List (List VReg) × SegState
+    | [] => (acc.reverse, st)
+    | c :: rest =>
+        let live := liveAfterCallSeg liveOut b.term c.after rest
+        let kept := oddRegsUnder st.srcEnv st.facts
+          ((st.srcDef.toList.map Prod.fst).filter fun x => live.contains x && !c.rs.contains x)
+        let res := if summaryArgsOdd sums st c.fn c.args then c.rs else []
+        let S' := (dedupList (res ++ kept)).mergeSort (· ≤ ·)
+        go (srcSeg valOff (oddInv S') c.after) (S' :: acc) rest
+  let (seg0, calls) := splitByCalls b.body.toList
+  let (afters, st) := go (srcSeg valOff (oddInv S) seg0) [] calls
+  (afters, sumTermEdges F liveIn st b.term)
+
+/-- `xs` with `v` stored under key `k`. -/
+private def upsertKey {κ α : Type} [BEq κ] : List (κ × α) → κ → α → List (κ × α)
+  | [], k, v => [(k, v)]
+  | (k', v') :: rest, k, v => if k' == k then (k, v) :: rest else (k', v') :: upsertKey rest k v
+
+/-- The fact plans of a summary of `F` on the parameter indices `odd`, under the summaries
+`sums` at its calls: a forward pass over the blocks the summary's precondition reaches, where a
+block's entry states odd the registers every incoming edge proves odd, repeated until nothing
+changes or the passes run out. -/
+def inferSumBlocks (sums : Array (Option CallSummary)) (F : Func) (odd : List Nat) :
+    Array (Option SumBlock) :=
+  let n := F.blocks.size
+  if n == 0 then #[]
+  else
+    let liveIn := computeLiveIn F
+    let order := F.rpo.toList
+    let S0 : List VReg := (dedupList (odd.filterMap fun i => F.params[i]?)).mergeSort (· ≤ ·)
+    let meetAll (base : Option (List VReg)) (cs : List ((Label × Nat) × List VReg)) :
+        Option (List VReg) :=
+      cs.foldl (init := base) fun acc (_, S) =>
+        match acc with
+        | none => some S
+        | some A => some (A.filter S.contains)
+    let pass (ents : Array (Option (List VReg)))
+        (contrib : Array (List ((Label × Nat) × List VReg))) :
+        Array (Option (List VReg)) × Array (List ((Label × Nat) × List VReg)) × Bool :=
+      order.foldl (init := (ents, contrib, false)) fun (es, cs, ch) L =>
+        match es[L]?, F.blocks[L]? with
+        | some (some S), some b =>
+            (sumBlockFlow sums F liveIn b S).2.foldl (init := (es, cs, ch))
+              fun (es, cs, ch) (k, T, ST) =>
+                if T < n then
+                  let csT := upsertKey (cs[T]?.getD []) (L, k) ST
+                  let merged := meetAll (if T == 0 then some S0 else none) csT
+                  let cs' := cs.set! T csT
+                  if es[T]? == some merged then (es, cs', ch) else (es.set! T merged, cs', true)
+                else (es, cs, ch)
+        | _, _ => (es, cs, ch)
+    let rec fix : Nat → Array (Option (List VReg)) → Array (List ((Label × Nat) × List VReg)) →
+        Array (Option (List VReg))
+      | 0, es, _ => es
+      | fuel + 1, es, cs =>
+          let (es', cs', ch) := pass es cs
+          if ch then fix fuel es' cs' else es'
+    let ents := fix (2 * n + 4) ((Array.replicate n none).set! 0 (some S0)) (Array.replicate n [])
+    (List.range n).toArray.map fun L =>
+      match ents[L]?, F.blocks[L]? with
+      | some (some S), some b =>
+          some { entry := oddInv S, afterCalls := (sumBlockFlow sums F liveIn b S).1.map oddInv }
+      | _, _ => none
+
+/-- Summaries of the candidates `cands` of `p`, each with fact plans inferred under all of them. -/
+def inferSumTable (p : Program) (cands : List (FunId × List Nat)) : Array (Option CallSummary) :=
+  let base : Array (Option CallSummary) :=
+    cands.foldl (init := Array.replicate p.funcs.size none) fun t (fi, odd) =>
+      t.set! fi (some { odd, blocks := #[] })
+  cands.foldl (init := base) fun t (fi, odd) =>
+    match p.funcs[fi]? with
+    | some F => t.set! fi (some { odd, blocks := inferSumBlocks base F odd })
+    | none => t
+
+/-- Greatest fixpoint of the summaries of `cands`: the first table `checkSummaries` accepts,
+dropping the candidates whose summary fails and inferring again; `#[]` when no candidate is left
+or `fuel` runs out. -/
+def sumsFix (p : Program) : List (FunId × List Nat) → Nat → Array (Option CallSummary)
+  | _, 0 => #[]
+  | [], _ + 1 => #[]
+  | c :: cs, fuel + 1 =>
+      let s := inferSumTable p (c :: cs)
+      if checkSummaries p s then s
+      else sumsFix p ((c :: cs).filter fun (fi, _) => checkSummary p s fi) fuel
+
+/-- The call summaries of `p` that a check of a replacement in `p` may use: `sumsFix` over the
+functions with an odd-entry dispatch, `#[]` when there is none. -/
+def progSums (p : Program) : Array (Option CallSummary) :=
+  let cands := sumCandidates p
+  sumsFix p cands (cands.length + 1)
+
+theorem checkSummaries_sumsFix (p : Program) :
+    ∀ (cands : List (FunId × List Nat)) (fuel : Nat),
+      checkSummaries p (sumsFix p cands fuel) = true
+  | _, 0 => rfl
+  | [], _ + 1 => rfl
+  | c :: cs, fuel + 1 => by
+      simp only [sumsFix]
+      split
+      · assumption
+      · exact checkSummaries_sumsFix p _ fuel
+
+/-- `checkSummaries` accepts `progSums p`. -/
+theorem checkSummaries_progSums (p : Program) : checkSummaries p (progSums p) = true :=
+  checkSummaries_sumsFix p _ _
+
+theorem sumsFix_withMain (p : Program) (g : FunId) :
+    ∀ (cands : List (FunId × List Nat)) (fuel : Nat),
+      sumsFix { p with main := g } cands fuel = sumsFix p cands fuel
+  | _, 0 => rfl
+  | [], _ + 1 => rfl
+  | c :: cs, fuel + 1 => by
+      have hi : inferSumTable { p with main := g } (c :: cs) = inferSumTable p (c :: cs) := rfl
+      have hs : ∀ s, checkSummaries { p with main := g } s = checkSummaries p s := fun _ => rfl
+      have h1 : ∀ s fi, checkSummary { p with main := g } s fi = checkSummary p s fi :=
+        fun _ _ => rfl
+      simp only [sumsFix, hi, hs, h1, sumsFix_withMain p g _ fuel]
+
+/-- `progSums` reads only the functions of the program. -/
+theorem progSums_withMain (p : Program) (g : FunId) :
+    progSums { p with main := g } = progSums p := by
+  have hc : sumCandidates { p with main := g } = sumCandidates p := rfl
+  simp only [progSums, hc, sumsFix_withMain]
+
+/-- Infer a `ProgPlan` for `(p, q)` (skipping unchanged functions in O(1)), under the call
+summaries `progSums p`. -/
 def inferProgPlan (p q : Program) : ProgPlan :=
+  let sums := progSums p
   { funcs := (List.range p.funcs.size).toArray.map fun fi =>
       match p.funcs[fi]?, q.funcs[fi]? with
-      | some F, some G => if F == G then none else some (inferFuncPlan F G)
-      | _, _ => none }
+      | some F, some G => if F == G then none else some (inferFuncPlan F G sums)
+      | _, _ => none
+    sums }
 
 /-- **The formally validated Lir optimization checker.**
 Accepts `(p, q)` only when the trusted validator `checkProgramWithPlan` accepts the
