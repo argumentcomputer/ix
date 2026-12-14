@@ -1544,6 +1544,11 @@ jobs:
           pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
           test -n "$pinnedr05"
           printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
+          # leanchecker replays every module it is given in a task of its own,
+          # all at once, each holding the module's whole import closure. One
+          # call over these 39 modules peaked at 280 GB, more than this
+          # runner's 256 GiB; four calls over the same modules peak at
+          # 31/57/73/72 GB.
           lake env leanchecker \
             IxVM_A.CompiledCert \
             IxVM_A_Refinement.Endpoint.ComposedResidual \
@@ -1553,7 +1558,8 @@ jobs:
             IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
             Ix.IxVM_A.ConsistencyAudit \
             Ix.IxVM.ConsistencyModelAudit \
-            Ix.IxVM_A.Refinement.Audit \
+            Ix.IxVM_A.Refinement.Audit
+          lake env leanchecker \
             Ix.Cert.Compile \
             Ix.Cert.MultiStark.Audit \
             Ix.Cert.MultiStarkRefinement.Audit \
@@ -1562,7 +1568,8 @@ jobs:
             Ix.Cert.Aggr.RecursionAudit \
             Ix.Cert.Aggr.RecursionChainAudit \
             Ix.Cert.Aggr.FixedIxvmKey \
-            Ix.Cert.Aggr.CompiledLeaf \
+            Ix.Cert.Aggr.CompiledLeaf
+          lake env leanchecker \
             Ix.Cert.Compression.Audit \
             Ix.Cert.Compression.Bls12381.Audit \
             Ix.Cert.Compression.StarkShrinkerAudit \
@@ -1572,7 +1579,8 @@ jobs:
             Ix.Cert.Compression.Security128Audit \
             Ix.Cert.Security128ClosureManifest \
             Ix.Cert.StatementClosureManifest \
-            Ix.Cert.AiurCompressionClosureManifest \
+            Ix.Cert.AiurCompressionClosureManifest
+          lake env leanchecker \
             Ix.Cert.Security.SecurityAudit \
             Ix.Cert.Security.ParamBridge \
             Ix.Cert.Security.ClosureManifest \
