@@ -646,6 +646,65 @@ def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
   | .prim op args => primStep Γ (primSig ctors op args.length natCells) x args
   | r => bindCtx Γ x r borrows uniqs ctors duns
 
+/-- **The field of a `Nat.succ` in the big-`Nat` mode** (the key `succ`): the scrutinee of a
+projection that the checker reads as an owned result rather than a borrowed field. The model's
+step is `placeNat` of the natural's predecessor (a literal, or a fresh cell with one reference),
+or, on a constructor cell under the key, the field retained (`Own.Plain.succField`): one token in
+every case. `none` in the default mode (`succProj_false`) and on every other right-hand side. -/
+def succProj (natCells : Bool) (succ : Option Key.CtorKey) (r : Rhs) : Option Var :=
+  match natCells, r with
+  | true, .proj y c i => if succ == some c && i == 0 then some y else none
+  | _, _ => none
+
+theorem succProj_false (succ : Option Key.CtorKey) (r : Rhs) : succProj false succ r = none := rfl
+
+theorem succProj_some {natCells : Bool} {succ : Option Key.CtorKey} {r : Rhs} {y : Var}
+    (h : succProj natCells succ r = some y) :
+    ∃ c, natCells = true ∧ succ = some c ∧ r = .proj y c 0 := by
+  cases natCells with
+  | false => cases h
+  | true =>
+    cases r with
+    | proj y' c i =>
+      simp only [succProj] at h
+      cases hc : (succ == some c && i == 0)
+      · simp [hc] at h
+      · simp only [hc, ↓reduceIte, Option.some.injEq] at h
+        simp only [Bool.and_eq_true, beq_iff_eq] at hc
+        obtain ⟨h1, rfl⟩ := hc
+        exact ⟨c, rfl, h1, by rw [h]⟩
+    | _ => cases h
+
+/-- The signature the checker reads the field of a `Nat.succ` under in the big-`Nat` mode: the
+scrutinee read, the result owned with one token (not statically unique: a retained field may be
+shared), and `shareRead`: a retained field is a cell the scrutinee reaches, so it may be reachable
+from a deeply unique variable, whose deep uniqueness then ends (`Ctx.cutDunIf`). -/
+def succSig : PrimSig :=
+  { args := [.read], result := .fresh false, release := false, shareRead := true }
+
+/-- **The checker's step at `x := r` in mode `natCells`**: the field of a `Nat.succ` (`succProj`)
+under `succSig`; every other binding by `bindStep`, which it is in the default mode
+(`bindStepN_false`). -/
+def bindStepN (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (ctors : List Lam.CtorInfo) (natCells : Bool) (duns : DunSigs) (succ : Option Key.CtorKey) :
+    Except String Ctx :=
+  match succProj natCells succ r with
+  | some y => primStep Γ succSig x [.var y]
+  | none => bindStep Γ x r borrows uniqs ctors natCells duns
+
+theorem bindStepN_false (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (ctors : List Lam.CtorInfo) (duns : DunSigs) (succ : Option Key.CtorKey) :
+    bindStepN Γ x r borrows uniqs ctors false duns succ = bindStep Γ x r borrows uniqs ctors false duns :=
+  rfl
+
+theorem bindStepN_of_none {Γ : Ctx} {x : Var} {r : Rhs} {borrows : BorrowSigs} {uniqs : UniqSigs}
+    {ctors : List Lam.CtorInfo} {natCells : Bool} {duns : DunSigs} {succ : Option Key.CtorKey}
+    (h : succProj natCells succ r = none) :
+    bindStepN Γ x r borrows uniqs ctors natCells duns succ =
+      bindStep Γ x r borrows uniqs ctors natCells duns := by
+  simp only [bindStepN, h]
+
+
 /-- Join-capture context: join id to the variables whose tokens a jump hands to the body. -/
 abbrev JCtx := Src.NatMap (List Var)
 
@@ -695,7 +754,7 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     if Γ.known x then throw s!"v{x} rebound"
     unless Γ.callDunOk r borrows duns do
       throw s!"v{x}: an argument passed to a deep-unique parameter is not deeply unique"
-    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells duns) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
+    checkCode Δ (← bindStepN Γ x r borrows uniqs ctors natCells duns known.natSucc) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
       throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"
@@ -1510,6 +1569,30 @@ def bindStepDeep (Γ : DeepCtx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .le
       else Γ.setBorrow x
     return Γ'.setProj x y key idx
 
+/-- `bindStepN` under `DeepCtx`: the field of a `Nat.succ` in the big-`Nat` mode under `succSig`
+(`natPred`'s step, its result owned and not deeply unique; every non-immediate deeply unique
+variable loses its marker, `clearNonImmDun`, as for a read-sharing array primitive), every other
+binding by `bindStepDeep`, which it is in the default mode (`bindStepDeepN_false`). -/
+def bindStepDeepN (Γ : DeepCtx) (x : Var) (r : Rhs) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (duns : DunSigs) (ctors : List Lam.CtorInfo) (natCells : Bool) (succ : Option Key.CtorKey) :
+    Except String DeepCtx :=
+  match succProj natCells succ r with
+  | some y => (primStepDeep Γ .natPred succSig x [.var y]).map DeepCtx.clearNonImmDun
+  | none => Γ.bindStepDeep x r borrows uniqs duns ctors natCells
+
+theorem bindStepDeepN_false (Γ : DeepCtx) (x : Var) (r : Rhs) (borrows : BorrowSigs)
+    (uniqs : UniqSigs) (duns : DunSigs) (ctors : List Lam.CtorInfo) (succ : Option Key.CtorKey) :
+    Γ.bindStepDeepN x r borrows uniqs duns ctors false succ =
+      Γ.bindStepDeep x r borrows uniqs duns ctors false :=
+  rfl
+
+theorem bindStepDeepN_of_none {Γ : DeepCtx} {x : Var} {r : Rhs} {borrows : BorrowSigs}
+    {uniqs : UniqSigs} {duns : DunSigs} {ctors : List Lam.CtorInfo} {natCells : Bool}
+    {succ : Option Key.CtorKey} (h : succProj natCells succ r = none) :
+    Γ.bindStepDeepN x r borrows uniqs duns ctors natCells succ =
+      Γ.bindStepDeep x r borrows uniqs duns ctors natCells := by
+  simp only [bindStepDeepN, h]
+
 /-- Join-body entry context inheriting immediates, valid immediate `dun`, `pbrw`, and certified
 join-parameter uniqueness (`jUniqs`) and deep uniqueness (`jDuns ⊆ jUniqs`). -/
 def enterWith (Γ : DeepCtx) (captured params : List Var)
@@ -1543,7 +1626,7 @@ def checkDeepCode (Δ : JCtx) (Γ : DeepCtx) (c : Code) (borrows : BorrowSigs :=
     checkDeepCode Δ (← Γ.dec x) k borrows uniqs duns retUniq retDun ctors known jUniqs jDuns allowUniqReset natCells
   | .bind x r k => do
     if Γ.ctx.known x then throw s!"v{x} rebound"
-    checkDeepCode Δ (← Γ.bindStepDeep x r borrows uniqs duns ctors natCells) k borrows uniqs duns retUniq retDun ctors known jUniqs jDuns allowUniqReset natCells
+    checkDeepCode Δ (← Γ.bindStepDeepN x r borrows uniqs duns ctors natCells known.natSucc) k borrows uniqs duns retUniq retDun ctors known jUniqs jDuns allowUniqReset natCells
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
       throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"
@@ -1733,7 +1816,7 @@ def checkNoRcCode (noRcFuns : Src.NatSet) (Δ : JCtx) (Γ : DeepCtx) (c : Code)
       unless arrOpNoRcOk Γ aop args do
         throw s!"no_rc: array op '{aop.name}' requires dynamic RC"
     | _ => pure ()
-    checkNoRcCode noRcFuns Δ (← Γ.bindStepDeep x r borrows uniqs duns ctors natCells) k
+    checkNoRcCode noRcFuns Δ (← Γ.bindStepDeepN x r borrows uniqs duns ctors natCells known.natSucc) k
       borrows uniqs duns retUniq retDun ctors known jUniqs jDuns natCells
   | .reset s x ctor fields uniq k => do
     unless uniq do

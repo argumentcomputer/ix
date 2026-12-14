@@ -70,15 +70,45 @@ def checkProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (candida
     | none => false
     | some expected => programEq expected candidate
 
+/-- A key the big-`Nat` mode represents as a natural rather than as a constructor cell. -/
+def natKey (known : Lam.Known) (k : Key.CtorKey) : Bool :=
+  known.natZero == some k || known.natSucc == some k
+
+mutual
+/-- No binding or reuse in the body builds a constructor cell with a `Nat` key. -/
+def codeNoNatCtor (known : Lam.Known) : Own.Plain.Code → Bool
+  | .bind _ (.ctor c _) k => !natKey known c.key && codeNoNatCtor known k
+  | .reuse _ _ c _ _ k => !natKey known c.key && codeNoNatCtor known k
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .dropSlot _ k | .ensureUnique _ _ k =>
+    codeNoNatCtor known k
+  | .jp _ _ _ _ b k => codeNoNatCtor known b && codeNoNatCtor known k
+  | .case _ alts d => altsNoNatCtor known alts && optNoNatCtor known d
+  | .jmp .. | .ret .. | .tcall .. | .trap => true
+def altsNoNatCtor (known : Lam.Known) : List Own.Plain.Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => codeNoNatCtor known b && altsNoNatCtor known rest
+def optNoNatCtor (known : Lam.Known) : Option Own.Plain.Code → Bool
+  | none => true
+  | some c => codeNoNatCtor known c
+end
+
+/-- No body builds a constructor cell with a `Nat` key. In the big-`Nat` mode a natural is a
+literal or a natural cell, never a `Nat.zero`/`Nat.succ` cell, which is what lets that mode read
+`Nat.succ`'s field as the predecessor. -/
+def noNatCtor (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) : Bool :=
+  bodies.toList.all fun p => codeNoNatCtor F.known p.2
+
 /-- `checkProgram` with the ownership checker in mode `natCells` (`Own.Plain.checkOwnedJ … natCells`
-at `ownSigs … natCells`); at `false` it is `checkProgram` (`checkProgramN_false`). -/
+at `ownSigs … natCells`), and in the big-`Nat` mode also `noNatCtor`; at `false` it is
+`checkProgram` (`checkProgramN_false`). -/
 def checkProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (candidate : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
   Own.Plain.checkOwnedJ F bodies borrows uniqs natCells
       (Own.Plain.ownSigs F bodies borrows uniqs natCells) &&
-    match generate F bodies candidate.raw with
-    | none => false
-    | some expected => programEq expected candidate
+    ((!natCells || noNatCtor F bodies) &&
+      match generate F bodies candidate.raw with
+      | none => false
+      | some expected => programEq expected candidate)
 
 end IxCC.Cfg.Rc

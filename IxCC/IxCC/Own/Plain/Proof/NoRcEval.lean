@@ -1839,7 +1839,7 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
               | false => simp [hfnr, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hchk
               | true =>
                 simp only [hfnr, ↓reduceIte, bind, Except.bind] at hchk
-                cases hbs : Γ.bindStepDeep x (.call f args) borrows uniqs duns F.ctors nc with
+                cases hbs : Γ.bindStepDeepN x (.call f args) borrows uniqs duns F.ctors nc F.known.natSucc with
                 | error _ => simp [hbs] at hchk
                 | ok Γ' =>
                   simp only [hbs] at hchk
@@ -1851,7 +1851,10 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                   let retU := (uniqs.getD f ([], false)).2
                   let ds := (duns.getD f ([], false)).1
                   let retD := (duns.getD f ([], false)).2
-                  have hbc : Γ.bindStepDeep x (.call f args) borrows uniqs duns F.ctors nc = .ok Γ' := hbs
+                  have hbc : Γ.bindStepDeep x (.call f args) borrows uniqs duns F.ctors nc = .ok Γ' := by
+                    rw [DeepCtx.bindStepDeepN_of_none
+                      (succProj_of_not_proj (fun _ _ _ h => by cases h))] at hbs
+                    exact hbs
                   simp only [DeepCtx.bindStepDeep] at hbc
                   obtain ⟨Γ₁, ht, hbc'⟩ := except_bind_ok hbc
                   obtain ⟨⟨⟩, hchkB, hΓ⟩ := except_bind_ok hbc'
@@ -2296,14 +2299,14 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                 cases haok : arrOpNoRcOk Γ op args with
                 | false => simp [haok, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hchk
                 | true => rfl
-              have hbindStep : ∃ Γ', Γ.bindStepDeep x r borrows uniqs duns F.ctors nc = .ok Γ' ∧
+              have hbindStep : ∃ Γ', Γ.bindStepDeepN x r borrows uniqs duns F.ctors nc F.known.natSucc = .ok Γ' ∧
                   checkNoRcCode noRcFuns Δ Γ' body borrows uniqs duns retUniq retDun F.ctors F.known
                     jUniqs jDuns nc = .ok () := by
                 cases r with
                 | call f args => exact absurd rfl (hn f args)
                 | arg _ | ctor _ _ | proj _ _ _ =>
                   simp only [bind, Except.bind] at hchk
-                  cases hbs : Γ.bindStepDeep x _ borrows uniqs duns F.ctors nc with
+                  cases hbs : Γ.bindStepDeepN x _ borrows uniqs duns F.ctors nc F.known.natSucc with
                   | error _ => simp [hbs] at hchk
                   | ok Γ' => simp only [hbs] at hchk; exact ⟨Γ', rfl, hchk⟩
                 | prim op args =>
@@ -2311,17 +2314,27 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                   | arr aop =>
                     have haok := hArrPart aop args rfl
                     simp only [haok, ↓reduceIte, bind, Except.bind] at hchk
-                    cases hbs : Γ.bindStepDeep x (.prim (.arr aop) args) borrows uniqs duns F.ctors nc with
+                    cases hbs : Γ.bindStepDeepN x (.prim (.arr aop) args) borrows uniqs duns F.ctors nc
+                        F.known.natSucc with
                     | error _ => simp [hbs] at hchk
                     | ok Γ' => simp only [hbs] at hchk; exact ⟨Γ', rfl, hchk⟩
                   | _ =>
                     simp only [bind, Except.bind] at hchk
-                    cases hbs : Γ.bindStepDeep x _ borrows uniqs duns F.ctors nc with
+                    cases hbs : Γ.bindStepDeepN x _ borrows uniqs duns F.ctors nc F.known.natSucc with
                     | error _ => simp [hbs] at hchk
                     | ok Γ' => simp only [hbs] at hchk; exact ⟨Γ', rfl, hchk⟩
               obtain ⟨Γ', hbs, hchkK⟩ := hbindStep
               have hpbrwSub : ∀ y, Γ.ctx.pbrw.contains y = true → Γ'.ctx.pbrw.contains y = true := by
                 intro y hy
+                obtain ⟨y', hsp⟩ | hsp : (∃ y', succProj nc F.known.natSucc r = some y') ∨
+                    succProj nc F.known.natSucc r = none := by
+                  cases succProj nc F.known.natSucc r <;> simp
+                · obtain ⟨c, rfl, _, rfl⟩ := succProj_some hsp
+                  simp only [DeepCtx.bindStepDeepN, hsp] at hbs
+                  obtain ⟨hc, _⟩ := primStepDeep_succSig hbs
+                  obtain ⟨_, hΓc⟩ := primStep_succSig hc
+                  rw [hΓc]; exact hy
+                rw [DeepCtx.bindStepDeepN_of_none hsp] at hbs
                 have hctx := DeepCtx.bindStepDeep_ctx st.dunSubUniq hbs
                 cases r with
                 | call f args => exact absurd rfl (hn f args)
@@ -2451,7 +2464,7 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                       intro c args he _; subst he
                       simp only [rhsIn, Bool.and_eq_true, decide_eq_true_eq] at hr; exact hr.1.1.2
                     obtain ⟨v, H', owned', hev, st', _, _⟩ :=
-                      deep_rhs_step pins st hx hn ha hnsCtor hbs hw
+                      deep_rhs_stepN pins st hx hn ha hnsCtor hbs hw
                     change match evalRhs { ctors := F.ctors, known := F.known } ρo H r with
                       | .ok (v, H') => NoRcEval _ _ _ _ _ _ _ _ | _ => True
                     rw [hev]
@@ -2460,6 +2473,8 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
                       hc' hchkK hnoRes hnonstuck
                 | true =>
                   obtain ⟨aop, aargs, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
+                  rw [DeepCtx.bindStepDeepN_of_none
+                    (succProj_of_not_proj (fun _ _ _ h => by cases h))] at hbs
                   rcases deep_arr_step st hx hbs with hst | ⟨_, hot⟩ |
                       ⟨w, v, H', owned', hw, hev, st', _, _⟩
                   · rw [hst] at hnonstuck; exact absurd rfl hnonstuck

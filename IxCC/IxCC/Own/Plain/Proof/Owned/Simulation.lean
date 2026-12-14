@@ -758,7 +758,9 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       have hs : (signatures F).lookup f = some args.length ∧ args.all (argIn live) = true := by
         simpa [rhsIn, Bool.and_eq_true] using hr
       obtain ⟨fd, hf, _, _⟩ := signatures_lookup hs.1
-      have hbc : bindCtx Γ x (.call f args) borrows uniqs F.ctors duns = .ok Γ' := hbs
+      have hbc : bindCtx Γ x (.call f args) borrows uniqs F.ctors duns = .ok Γ' := by
+        rw [bindStepN_of_none (succProj_of_not_proj (fun _ _ _ h => by cases h))] at hbs
+        exact hbs
       simp only [bindCtx] at hbc
       obtain ⟨Γ₁, ht, hbc'⟩ := except_bind_ok hbc
       obtain ⟨⟨⟩, hchk, hΓ⟩ := except_bind_ok hbc'
@@ -932,8 +934,8 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
         exact (owned_eval domain pins bodies smaller c' st' hc' typed').preheap hreach'.of_holdRoots
           (hpriv'.mono (fun _ h => Or.inl h))
     · have hn : ∀ f args, r ≠ .call f args := fun f args h => call ⟨f, args, h⟩
-      have hbs : bindStep Γ x r borrows uniqs F.ctors nc = .ok Γ' :=
-        (bindStep_duns_of_not_call hn).symm.trans hbs
+      have hbs : bindStepN Γ x r borrows uniqs F.ctors nc .leaf F.known.natSucc = .ok Γ' :=
+        (bindStepN_duns_of_not_call hn).symm.trans hbs
       show ResultRelFull H external priv F.ctors retUniq allowUniqReset retDun
         (Fir.eval F k ρf Jf (.bind x r (eraseCode c'))) _
       rw [Fir.eval_bindRhs F k ρf Jf x r (eraseCode c') hn,
@@ -956,6 +958,7 @@ theorem owned_eval (domain : contractProgramDomain F = true) (pins : BoolPinsOk 
       | true =>
         -- an array primitive: stuck, both trap (an index out of range), or both return
         obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
+        rw [bindStepN_of_none (succProj_of_not_proj (fun _ _ _ h => by cases h))] at hbs
         rcases arr_step st hx (bindStep_prim hbs) with hstuck | ⟨hft, hot⟩ |
             ⟨w, v, H', owned', hw, hev, st', hreach, hpriv⟩
         · rw [hstuck]; exact .stuck

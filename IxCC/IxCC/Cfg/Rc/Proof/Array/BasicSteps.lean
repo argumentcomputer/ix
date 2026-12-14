@@ -2073,7 +2073,8 @@ theorem arr_checkCode_bind {Δ : JCtx} {Γ : Ctx} {x : Fir.Var} {r : Fir.Rhs} {k
       checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset false
         duns retDun jDuns = .ok () := by
   obtain ⟨Γ', hb, hk⟩ := Own.Plain.checkCode_bindStep h
-  rw [Own.Plain.bindStep_duns_of_not_call hc, Own.Plain.bindStep_eq_bindCtx _ _ _ _ _ _ hr] at hb
+  rw [Own.Plain.bindStepN_false, Own.Plain.bindStep_duns_of_not_call hc,
+    Own.Plain.bindStep_eq_bindCtx _ _ _ _ _ _ hr] at hb
   exact ⟨Γ', hb, hk⟩
 
 /-- **`.act (.inc x n) k`** on the certified RC array route. -/

@@ -320,8 +320,9 @@ def evalArr (H : Own.Heap nc) (op : Src.ArrOp) (vs : List Own.RVal)
 A `Nat` at or above `Own.natCellMin` that a `Nat` primitive computes is a fresh leaf cell
 (`Own.natBody`, design section 4.1); below it, a literal. A scalar primitive (every primitive but an
 array one) reads each operand as a natural, a literal or a natural's cell (`RVal.natIn`), computes
-`Lam.Prim.sem`, and places the result (`evalPrim`): a natural by `placeNat`, a word as its literal
-(a word is below `2^64` and never a cell), a Boolean as the pinned field-less constructor. Operands
+`Lam.Prim.sem`, and places the result (`evalPrim`) by its type (`scalarImmResult`, the classification
+`lamSig … true` reads): a natural by `placeNat` (a word's `toNat` included), a word as its literal (a
+word is below `2^64` and never a cell), a Boolean as the pinned field-less constructor. Operands
 are only read: no count changes. -/
 
 /-- Every operand as a natural (`RVal.natIn`). -/
@@ -338,7 +339,7 @@ def evalPrim (T : Own.Tables) (H : Own.Heap nc) (p : Lam.Prim) (vs : List Own.RV
   match natArgsIn H vs with
   | some ns =>
     match p.sem ns with
-    | some (.nat n) => if p.isWord then .ok (.lit (.nat n), H) else .ok (placeNat H n)
+    | some (.nat n) => if scalarImmResult p then .ok (.lit (.nat n), H) else .ok (placeNat H n)
     | some (.bool b) =>
       match (if b then T.known.boolTrue else T.known.boolFalse) with
       | some c => (Result.ofOption (Own.ctor0Of T c)).map (·, H)
@@ -346,10 +347,28 @@ def evalPrim (T : Own.Tables) (H : Own.Heap nc) (p : Lam.Prim) (vs : List Own.RV
     | none => .stuck
   | none => .stuck
 
+/-- The field of a cell under the `Nat.succ` key that is not a natural's cell (a constructor cell
+built under the key), retained: the projection, and one more reference to the field, so that the
+result is owned as the checker binds it. A checked program builds no such cell (`noNatCtor`). -/
+def succField (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) (y : Fir.Var) (c : Key.CtorKey) :
+    Result (Own.RVal × Own.Heap nc) :=
+  match Own.evalRhs .rc T ρ H (.proj y c 0) with
+  | .ok (f, H₁) =>
+    match Own.Rc.inc H₁ f 1 with
+    | some H₂ => .ok (f, H₂)
+    | none => .stuck
+  | .timeout => .timeout
+  | .trap => .trap
+  | .resource r => .resource r
+  | .stuck => .stuck
+
 /-- A right-hand side other than a call: an array primitive by `evalArr`; in the big-`Nat` mode
-(`Heap true`) every other primitive by `evalPrim`; every other one by `Own.evalRhs` under the
-reference-counted policy (in the default mode a scalar primitive is `Own.primResult`'s, on
-literals). -/
+(`Heap true`) every other primitive by `evalPrim`, and the field of a `Nat.succ` as the natural's
+predecessor placed by `placeNat` (`natPred` on a natural that is not zero: an owned canonical value,
+whether the scrutinee is a cell or a literal; stuck on zero; on a constructor cell under the key,
+`succField`, the field retained);
+every other one by `Own.evalRhs` under the reference-counted policy (in the default mode a scalar
+primitive is `Own.primResult`'s, on literals, and a projection peels a literal). -/
 def evalRhs (T : Own.Tables) (ρ : Own.Env) :
     {nc : Bool} → Own.Heap nc → Fir.Rhs → Result (Own.RVal × Own.Heap nc)
   | _, H, .prim (.arr op) args =>
@@ -360,6 +379,16 @@ def evalRhs (T : Own.Tables) (ρ : Own.Env) :
     match Own.evalArgs ρ args with
     | some vs => evalPrim T H op vs
     | none => .stuck
+  | true, H, .proj y c i =>
+    if T.known.natSucc == some c && i == 0 then
+      match ρ.get? y with
+      | some v =>
+        match v.natIn H with
+        | some (_ + 1) => evalPrim T H .natPred [v]
+        | some 0 => .stuck
+        | none => succField T ρ H y c
+      | none => .stuck
+    else Own.evalRhs .rc T ρ H (.proj y c i)
   | _, H, r => Own.evalRhs .rc T ρ H (match r with
     | .ctor c args => .alloc c args .shared
     | .proj x c i => .proj x c i
@@ -386,17 +415,45 @@ theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) (op : Src.
   simp only [evalRhs]
   cases Own.evalArgs ρ args <;> rfl
 
-/-- In either mode, every right-hand side that is not a primitive is `Own.evalRhs`'s, under the
-reference-counted policy. -/
+/-- In either mode, every right-hand side that is neither a primitive nor a projection is
+`Own.evalRhs`'s, under the reference-counted policy (a projection: `evalRhs_proj_of_not_succ`,
+`evalRhs_proj_succ`). -/
 theorem evalRhs_of_not_prim (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) {r : Fir.Rhs}
-    (hr : ∀ op args, r ≠ .prim op args) :
+    (hr : ∀ op args, r ≠ .prim op args) (hp : ∀ y c i, r ≠ .proj y c i) :
     evalRhs T ρ H r = Own.evalRhs .rc T ρ H (match r with
       | .ctor c args => .alloc c args .shared
-      | .proj x c i => .proj x c i
       | _ => .fir r) := by
   cases r with
   | prim op args => exact absurd rfl (hr op args)
-  | _ => rfl
+  | proj y c i => exact absurd rfl (hp y c i)
+  | _ => cases nc <;> rfl
+
+/-- A projection other than the field of a `Nat.succ` in the big-`Nat` mode is `Own.evalRhs`'s. -/
+theorem evalRhs_proj_of_not_succ (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) {y : Fir.Var}
+    {c : Key.CtorKey} {i : Nat} (hs : nc = false ∨ (T.known.natSucc == some c && i == 0) = false) :
+    evalRhs T ρ H (.proj y c i) = Own.evalRhs .rc T ρ H (.proj y c i) := by
+  cases nc with
+  | false => rfl
+  | true =>
+    rcases hs with h | h
+    · cases h
+    · simp only [evalRhs, h, Bool.false_eq_true, ↓reduceIte]
+
+/-- **The field of a `Nat.succ` in the big-`Nat` mode** is the natural's predecessor placed by
+`placeNat` (`natPred` of a natural that is not zero), whether the scrutinee is a cell or a literal;
+stuck on zero; the retained field of a constructor cell under the key (`succField`). -/
+theorem evalRhs_proj_succ (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap true) {y : Fir.Var}
+    {c : Key.CtorKey} (hs : T.known.natSucc = some c) :
+    evalRhs T ρ H (.proj y c 0) =
+      match ρ.get? y with
+      | some v =>
+        match v.natIn H with
+        | some (_ + 1) => evalPrim T H .natPred [v]
+        | some 0 => .stuck
+        | none => succField T ρ H y c
+      | none => .stuck := by
+  simp only [evalRhs, hs, beq_self_eq_true, Bool.and_self, ↓reduceIte]
+
 
 /-- In the default mode a scalar primitive is `Own.evalRhs`'s (`Own.primResult`, on literals). -/
 theorem evalRhs_prim_false (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap false) {op : Lam.Prim}

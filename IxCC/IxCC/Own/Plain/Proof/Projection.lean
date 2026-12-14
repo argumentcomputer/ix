@@ -74,13 +74,16 @@ theorem asCtor_field_imm {H : Heap nc} {K : Lam.Known} {parent v : RVal}
     simp at hm
   | erased => simp [RVal.asCtor] at hc
 
+/-- A projection other than the field of a `Nat.succ` in the big-`Nat` mode (`hs`; that one is
+`natPred` of the scrutinee, `evalRhs_proj_succ`) reads the field and keeps the heap. -/
 theorem projection_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry)
     (H : Heap nc) (x y : Fir.Var) (key : Key.CtorKey) (i : Nat) (c : Code)
     {external : Nat → Nat} {roots : List RVal} {parent : RVal} {source : Fir.Val}
     {fields : List Fir.Val} {w : Fir.Val}
     (hb : Balance H external roots) (hy : ρ.get? y = some parent)
     (hd : Proof.Den H parent source)
-    (hc : source.asCtor P.source.known = some (key, fields)) (hi : fields[i]? = some w) :
+    (hc : source.asCtor P.source.known = some (key, fields)) (hi : fields[i]? = some w)
+    (hs : nc = false ∨ (P.tables.known.natSucc == some key && i == 0) = false) :
     ∃ v H',
       eval P k ρ J H (.bind x (.proj y key i) (.act (.inc x 1) c)) =
         eval P k (ρ.insert x v) J H' c ∧
@@ -95,7 +98,8 @@ theorem projection_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry
   · rw [eval_bindRhs P k ρ J H x (.proj y key i) (.act (.inc x 1) c)
       (by intro f args h; cases h)]
     have hr : evalRhs P.tables ρ H (.proj y key i) = .ok (v, H) := by
-      simp [evalRhs, Own.evalRhs, hy, Program.tables, hview, hget, Result.ofOption, Result.map]
+      rw [evalRhs_proj_of_not_succ _ _ _ hs]
+      simp [Own.evalRhs, hy, Program.tables, hview, hget, Result.ofOption, Result.map]
     rw [hr]
     simp only [Result.bind_ok]
     rw [eval_act]
@@ -111,7 +115,8 @@ theorem projection_imm_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JE
     (hb : Balance H external roots) (hy : ρ.get? y = some parent)
     (hp : ∀ l, parent ≠ .loc l)
     (hd : Proof.Den H parent source)
-    (hc : source.asCtor P.source.known = some (key, fields)) (hi : fields[i]? = some w) :
+    (hc : source.asCtor P.source.known = some (key, fields)) (hi : fields[i]? = some w)
+    (hs : nc = false ∨ (P.tables.known.natSucc == some key && i == 0) = false) :
     ∃ v,
       eval P k ρ J H (.bind x (.proj y key i) c) =
         eval P k (ρ.insert x v) J H c ∧
@@ -126,7 +131,8 @@ theorem projection_imm_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JE
   refine ⟨v, ?_, hb', hv, himm⟩
   rw [eval_bindRhs P k ρ J H x (.proj y key i) c (by intro f args h; cases h)]
   have hr : evalRhs P.tables ρ H (.proj y key i) = .ok (v, H) := by
-    simp [evalRhs, Own.evalRhs, hy, Program.tables, hview, hget, Result.ofOption, Result.map]
+    rw [evalRhs_proj_of_not_succ _ _ _ hs]
+    simp [Own.evalRhs, hy, Program.tables, hview, hget, Result.ofOption, Result.map]
   rw [hr, Result.bind_ok]
 
 

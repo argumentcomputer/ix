@@ -52,7 +52,7 @@ theorem checkCode_bind_of {Δ : JCtx} {Γ Γ' : Ctx} {x : Var} {r : Fir.Rhs} {k 
     (hr : r.isArrPrim = false := by rfl) :
     checkCode Δ Γ (.bind x r k) .leaf .leaf false ctors known = .ok () := by
   simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte, Ctx.callDunOk_leaf]
-  rw [bindStep_eq_bindCtx _ _ _ _ _ _ hr, hb]
+  rw [bindStepN_false, bindStep_eq_bindCtx _ _ _ _ _ _ hr, hb]
   exact hc
 
 theorem checkCode_jp_of {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured : List Var}

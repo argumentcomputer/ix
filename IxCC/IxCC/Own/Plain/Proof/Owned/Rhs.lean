@@ -424,6 +424,7 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     (hp : ∀ op args, r ≠ .prim op args)
     (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
+    (hsp : ∀ y c i, r = .proj y c i → nc = false ∨ (F.known.natSucc == some c && i == 0) = false)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors (natCells := nc) = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
@@ -694,7 +695,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
         have hvNP : ∀ l, priv l → v ≠ .loc l :=
           asCtor_field_noPriv st.privClosed hview hm (fun l hl h => st.privNoVar l hl y hy (h ▸ hvy))
         have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y key' i) = .ok (v, H) := by
-          simp [evalRhs, Own.evalRhs, hvy, hview, hget, Result.ofOption, Result.map]
+          rw [evalRhs_proj_of_not_succ _ _ _ (hsp y key' i rfl)]
+          simp [Own.evalRhs, hvy, hview, hget, Result.ofOption, Result.map]
         refine ⟨v, H, owned, hev, ?_, same, sameP⟩
         subst hΓ
         have hxlive : x ∈ live ++ [x] := List.mem_append_right _ (List.mem_singleton_self _)
@@ -756,7 +758,7 @@ theorem rhs_step_scalar {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
     obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden sound
     exact ⟨v, H, owned', hev, st', same, sameP⟩
   · exact rhs_step_nonprimN pins st hx hn (fun op args h => hpr ⟨op, args, h⟩)
-      (fun _ _ _ h => by cases h) hc hw
+      (fun _ _ _ h => by cases h) (fun _ _ _ _ => .inl rfl) hc hw
 
 /-- An argument binding (a move, immediate copy, or borrowed copy) changes no heap and keeps the
 token count: the bound value's token is the argument's (or vacuous). -/

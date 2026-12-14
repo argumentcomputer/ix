@@ -440,6 +440,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
     (hn : ∀ f args, r ≠ .call f args)
     (ha : r.isArrPrim = false)
     (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
+    (hsp : succProj nc F.known.natSucc r = none)
     (hbind : Γ.bindStepDeep x r borrows uniqs duns F.ctors nc = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned',
@@ -449,12 +450,24 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         jUniqs jDuns strictCtor0 ∧
       ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
   have hctx := DeepCtx.bindStepDeep_ctx st.dunSubUniq hbind
-  obtain ⟨v, H', owned', hev, flat', hreach, _⟩ := rhs_stepN pins st.flat hx hn hns hctx hw
+  have hsp' : ∀ y c i, r = .proj y c i →
+      nc = false ∨ (F.known.natSucc == some c && i == 0) = false := by
+    intro y c i hr
+    subst hr
+    cases nc with
+    | false => exact .inl rfl
+    | true =>
+      refine .inr ?_
+      cases hb : (F.known.natSucc == some c && i == 0) with
+      | false => rfl
+      | true => simp [succProj, hb] at hsp
+  obtain ⟨v, H', owned', hev, flat', hreach, _⟩ :=
+    rhs_stepN pins st.flat hx hn hns (by rw [bindStepN_of_none hsp]; exact hctx) hw
   cases r with
   | call f args => exact absurd rfl (hn f args)
   | arg a =>
     have hH' : H' = H ∧ Own.evalArg ρo a = some v := by
-      rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h)] at hev
+      rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)] at hev
       simp only [Own.evalRhs] at hev
       cases ha' : Own.evalArg ρo a with
       | none => simp [ha'] at hev
@@ -906,7 +919,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
       have hflC : c.fieldless = true := by
         simp only [Fir.CtorInfo.fieldless]; exact har
       have hH' : v = .ctor0 c ∧ H' = H := by
-        rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h)] at hev
+        rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)] at hev
         simp only [Own.evalRhs] at hev
         cases hvs : Own.evalArgs ρo args with
         | none => simp [hvs] at hev
@@ -1005,7 +1018,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
           simp only [Fir.CtorInfo.fieldless]; exact har
         have hAlloc : ∃ vs, Own.evalArgs ρo args = some vs ∧
             (v, H') = H.alloc .rc { ctor := c, fields := vs } := by
-          rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h)] at hev
+          rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)] at hev
           simp only [Own.evalRhs] at hev
           cases hvs : Own.evalArgs ρo args with
           | none => simp [hvs] at hev
@@ -1139,7 +1152,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
       have havy : Γ.ctx.avail y = true := Ctx.need_avail hneed
       have hProj : H' = H ∧ ∃ vy fs, ρo.get? y = some vy ∧ vy.asCtor F.known H = some (key, fs) ∧
           fs[idx]? = some v := by
-        rw [evalRhs_of_not_prim _ _ _ (fun _ _ h => by cases h)] at hev
+        rw [evalRhs_proj_of_not_succ _ _ _ (hsp' y key idx rfl)] at hev
         simp only [Own.evalRhs] at hev
         cases hvy : ρo.get? y with
         | none => simp [hvy] at hev
@@ -1364,7 +1377,7 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
               simp only [hsem] at hev
               cases res with
               | nat n =>
-                cases hw' : op.isWord with
+                cases hw' : scalarImmResult op with
                 | true =>
                   simp only [hw', ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hev
                   obtain ⟨rfl, rfl⟩ := hev
@@ -1431,5 +1444,192 @@ theorem deep_rhs_step {F : Fir.Program} {functions : Signatures} {H : Heap nc}
         cases scalarImmResult op <;> simp
     exact deep_bind_readOnly st hx (lamSig op args.length nc) hev flat' hreach hΓ'Eq hresCase
       hPrimHeap
+
+/-! ## Section 3: the field of a `Nat.succ` in the big-`Nat` mode -/
+
+/-- **The heap after the field of a `Nat.succ` in the big-`Nat` mode**: the same heap and an
+immediate, a fresh natural's leaf cell, or the field of a constructor cell under the key with one
+more reference (`succField`). -/
+theorem evalRhs_succ_heap {T : Own.Tables} {ρ : Own.Env} {H : Heap true} {y : Var}
+    {c : Key.CtorKey} (hs : T.known.natSucc = some c) {v : RVal} {H' : Heap true}
+    (h : evalRhs T ρ H (.proj y c 0) = .ok (v, H')) :
+    (H' = H ∧ ImmVal v) ∨ (∃ n, (v, H') = H.alloc .rc (Own.natBody n)) ∨
+    ∃ vy fs, ρ.get? y = some vy ∧ vy.asCtor T.known H = some (c, fs) ∧ fs[0]? = some v ∧
+      Rc.inc H v 1 = some H' := by
+  rw [evalRhs_proj_succ T ρ H hs] at h
+  cases hvy : ρ.get? y with
+  | none => simp [hvy] at h
+  | some vy =>
+    simp only [hvy] at h
+    cases hn : vy.natIn H with
+    | none =>
+      simp only [hn, succField] at h
+      right; right
+      cases hac : vy.asCtor T.known H with
+      | none => simp [Own.evalRhs, hvy, hac] at h
+      | some p =>
+        obtain ⟨key', fs⟩ := p
+        by_cases hk : key' = c
+        · subst hk
+          cases hget : fs[0]? with
+          | none =>
+            simp [Own.evalRhs, hvy, hac, hget, Result.ofOption, Result.map, Result.bind] at h
+          | some f =>
+            simp only [Own.evalRhs, hvy, hac, ↓reduceIte, hget, Result.ofOption, Result.map,
+              Result.bind_ok] at h
+            cases hi : Rc.inc H f 1 with
+            | none => simp [hi] at h
+            | some H₂ =>
+              simp only [hi, Result.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨vy, fs, rfl, hac, hget, hi⟩
+        · simp [Own.evalRhs, hvy, hac, hk] at h
+    | some n =>
+      cases n with
+      | zero => simp [hn] at h
+      | succ m =>
+        have hna : natArgsIn H [vy] = some [m + 1] := by simp [natArgsIn, hn]
+        simp only [hn, evalPrim, hna, Lam.Prim.sem, Src.PrimOp.eval2, scalarImmResult,
+          Bool.false_eq_true, ↓reduceIte, placeNat, Nat.add_sub_cancel] at h
+        split at h
+        · simp only [Result.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact Or.inl ⟨rfl, fun _ h => by cases h⟩
+        · exact Or.inr (Or.inl ⟨m, (Result.ok.inj h).symm⟩)
+
+/-- The deep checker's step at the field of a `Nat.succ` (`DeepCtx.bindStepDeepN`): the flat
+step under `succSig`, and only the immediate deeply unique variables stay marked. -/
+theorem primStepDeep_succSig {Γ Γ' : DeepCtx} {x y : Var}
+    (h : (Γ.primStepDeep .natPred succSig x [.var y]).map DeepCtx.clearNonImmDun = .ok Γ') :
+    primStep Γ.ctx succSig x [.var y] = .ok Γ'.ctx ∧ Γ'.dun = interSet Γ'.ctx.imm Γ.dun := by
+  cases h0 : Γ.primStepDeep .natPred succSig x [.var y] with
+  | error e => rw [h0] at h; cases h
+  | ok Γ₀ =>
+    rw [h0] at h
+    simp only [Except.map, Except.ok.injEq] at h
+    subst h
+    obtain ⟨hc, Γ₁, allCD, _, ht, _, hEq⟩ := DeepCtx.primStepDeep_ctx h0
+    rw [takeConsumedDun_noConsume Γ _ (by simp [succSig])] at ht
+    cases ht
+    refine ⟨hc, ?_⟩
+    rw [hEq]
+    rfl
+
+/-- **The field of a `Nat.succ` in the big-`Nat` mode under `DeepCtx`**: `succ_proj_step` on the
+flat state; the isolated cells are untouched (an immediate, a fresh cell, or the increment of a
+field of an available value, `asCtor_field_avoid_iso`), and every surviving deeply unique variable
+is an immediate. -/
+theorem deep_succ_step {F : Fir.Program} {functions : Signatures} {H : Heap true}
+    {external : Nat → Nat} {live : List Var} {Γ Γ' : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env}
+    {owned : List RVal} {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
+    {retUniq retDun : Bool} {iso : Nat → Prop}
+    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool}
+    (pins : BoolPinsOk F)
+    (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals jUniqs jDuns strictCtor0)
+    {x y : Var} (hx : x ∉ live) {c : Key.CtorKey} (hs : F.known.natSucc = some c)
+    (hbind : (Γ.primStepDeep .natPred succSig x [.var y]).map DeepCtx.clearNonImmDun = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf (.proj y c 0) = .ok w) :
+    ∃ v H' owned',
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) = .ok (v, H') ∧
+      DeepOwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v)
+        owned' lex Δ Jf Jo borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals
+        jUniqs jDuns strictCtor0 ∧
+      ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
+  obtain ⟨hc, hdunEq⟩ := primStepDeep_succSig hbind
+  obtain ⟨hy, hΓc⟩ := primStep_succSig hc
+  obtain ⟨v, H', owned', hev, flat', hreach, _⟩ := succ_proj_step pins st.flat hx hs hc hw
+  have hisoAll : IsoPreserved H H' iso ∧ IsoClosed H' iso ∧ (∀ k, iso k → v ≠ .loc k) := by
+    rcases evalRhs_succ_heap (T := { ctors := F.ctors, known := F.known }) hs hev with
+      ⟨hH, himm⟩ | ⟨n, hEqA⟩ | ⟨vy, fs, hvy, hac, hget, hinc⟩
+    · rw [hH]; exact ⟨IsoPreserved.refl H iso, st.isoClosed, fun k _ => himm k⟩
+    · have hvEq : v = (H.alloc .rc (Own.natBody n)).1 := (Prod.mk.inj hEqA).1
+      have hHEq : H' = (H.alloc .rc (Own.natBody n)).2 := (Prod.mk.inj hEqA).2
+      subst hvEq; subst hHEq
+      obtain ⟨hpA, hcl⟩ := IsoPreserved.alloc st.isoClosed (b := Own.natBody n) (fun _ _ => rfl)
+      refine ⟨hpA, hcl, fun k hk hEq => ?_⟩
+      simp only [Heap.alloc, RVal.loc.injEq] at hEq
+      have hlt := st.isoClosed.1 k hk; simp only [Heap.size] at hlt; omega
+    · have hu : ∀ k, iso k → v ≠ .loc k :=
+        asCtor_field_avoid_iso st.isoClosed (fun k hk hEq => st.isoNoVar k hk y hy (hEq ▸ hvy))
+          hac (List.mem_of_getElem? hget)
+      obtain ⟨h1, h2⟩ := IsoPreserved.inc st.isoClosed hu hinc
+      exact ⟨h1, h2, hu⟩
+  have himmDun : ∀ z, Γ'.isDun z = true → Γ'.ctx.isImm z = true ∧ Γ.isDun z = true := by
+    intro z hz
+    simp only [DeepCtx.isDun, hdunEq, contains_interSet, Bool.and_eq_true] at hz
+    exact hz
+  have hsub' : ∀ z, Γ'.isDun z = true → Γ'.ctx.isUniq z = true := by
+    intro z hz
+    have h0 := st.dunSubUniq z (himmDun z hz).2
+    rw [hΓc]
+    exact h0
+  have hdun' : ∀ z, Γ'.isDun z = true →
+      ∃ u, (ρo.insert x v).get? z = some u ∧
+        DeepUniqVal F.ctors H' external (owned' ++ slotVals) u strictCtor0 := by
+    intro z hz
+    obtain ⟨u, hu, himm⟩ := flat'.immOk z (himmDun z hz).1
+    obtain ⟨_, u', hu', hvu⟩ := flat'.uniqOk z (hsub' z hz)
+    have : u' = u := Option.some.inj (hu'.symm.trans hu); subst u'
+    refine ⟨u, hu, ?_⟩
+    cases u with
+    | loc l => exact absurd rfl (himm l)
+    | lit _ | erased => exact ⟨trivial, fun k hr => False.elim (ReachFromVal.imm_false himm hr)⟩
+    | ctor0 c => exact ⟨hvu, fun k hr => False.elim (ReachFromVal.imm_false himm hr)⟩
+  have hrsetEq : Γ'.ctx.rset = Γ.ctx.rset := by rw [hΓc]; rfl
+  have hpbrwEq : Γ'.ctx.pbrw = Γ.ctx.pbrw := by rw [hΓc]; rfl
+  refine ⟨v, H', owned', hev,
+    ⟨flat', hisoAll.2.1,
+     fun k hk z hz => by
+       by_cases hzx : z = x
+       · subst z; rw [Src.NatMap.get?_insert_self]
+         exact fun h => hisoAll.2.2 k hk (Option.some.inj h)
+       · rw [Src.NatMap.get?_insert_ne _ _ hzx]
+         rw [hΓc] at hz
+         simp only [Ctx.avail_eq, Ctx.isImm_addOwn, Ctx.tokens_addOwn, hzx, ↓reduceIte,
+           Ctx.borrowed_eq, Ctx.brw_addOwn, Ctx.epoch_addOwn, Ctx.isPbrw_addOwn] at hz
+         exact st.isoNoVar k hk z ((Ctx.cutDunIf_weaker Γ.ctx true).avail (by
+           simp only [Ctx.avail_eq, Ctx.borrowed_eq]; exact hz)),
+     fun k hk s hs => st.isoNoSlot k hk s (by rw [← hrsetEq]; exact hs),
+     hsub', hdun',
+     by rw [hpbrwEq]; exact st.stack.bind x v w hx,
+     st.scope.bind x⟩,
+    hreach, hisoAll.1⟩
+
+/-- **A binding that calls nothing and is not an array primitive, under `DeepCtx`, against the
+source's step**, under the deep checker's step `bindStepDeepN`: the field of a `Nat.succ` in the
+big-`Nat` mode by `deep_succ_step`, every other one by `deep_rhs_step`. -/
+theorem deep_rhs_stepN {F : Fir.Program} {functions : Signatures} {H : Heap nc}
+    {external : Nat → Nat} {live : List Var} {Γ Γ' : DeepCtx} {ρf : Fir.Env} {ρo : Own.Env}
+    {owned : List RVal} {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {duns : DunSigs}
+    {retUniq retDun : Bool} {iso : Nat → Prop}
+    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {jUniqs : JUniq} {jDuns : JDun} {strictCtor0 : Bool}
+    (pins : BoolPinsOk F)
+    (st : DeepOwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals jUniqs jDuns strictCtor0)
+    {x : Var} {r : Fir.Rhs} (hx : x ∉ live)
+    (hn : ∀ f args, r ≠ .call f args)
+    (ha : r.isArrPrim = false)
+    (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
+    (hbind : Γ.bindStepDeepN x r borrows uniqs duns F.ctors nc F.known.natSucc = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
+    ∃ v H' owned',
+      evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
+      DeepOwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v)
+        owned' lex Δ Jf Jo borrows uniqs duns retUniq retDun F.ctors F.known iso slots slotVals
+        jUniqs jDuns strictCtor0 ∧
+      ReachablePreserved H H' external ∧ IsoPreserved H H' iso := by
+  obtain ⟨y, hsp⟩ | hsp : (∃ y, succProj nc F.known.natSucc r = some y) ∨
+      succProj nc F.known.natSucc r = none := by
+    cases succProj nc F.known.natSucc r <;> simp
+  · obtain ⟨c, rfl, hs, rfl⟩ := succProj_some hsp
+    simp only [DeepCtx.bindStepDeepN, hsp] at hbind
+    exact deep_succ_step pins st hx hs hbind hw
+  rw [DeepCtx.bindStepDeepN_of_none hsp] at hbind
+  exact deep_rhs_step pins st hx hn ha hns hsp hbind hw
 
 end IxCC.Own.Plain

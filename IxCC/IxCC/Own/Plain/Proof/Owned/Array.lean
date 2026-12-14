@@ -2610,14 +2610,14 @@ theorem evalPrim_sound {F : Fir.Program} {H : Heap nc} {op : Lam.Prim} {vs : Lis
       | nat n =>
         simp only [hs, Result.ok.injEq] at hresult
         subst w
-        cases hw : op.isWord with
+        cases hw : scalarImmResult op with
         | true =>
           exact .inl ⟨.lit (.nat n), by simp, Proof.den_lit H _, ⟨(fun _ h => by cases h), trivial⟩⟩
         | false =>
           by_cases hlt : n < natCellMin
           · refine .inl ⟨.lit (.nat n), ?_, Proof.den_lit H _, ⟨(fun _ h => by cases h), trivial⟩⟩
             simp [placeNat, hlt]
-          · refine .inr ⟨n, rfl, by omega, scalarImmResult_of_nat hs hw, ?_⟩
+          · refine .inr ⟨n, rfl, by omega, rfl, ?_⟩
             simp [placeNat, hlt]
       | bool b =>
         simp only [hs] at hresult ⊢
@@ -2713,6 +2713,43 @@ theorem bind_natCell {H : Heap true} {F : Fir.Program}
   exact ⟨pre₂.bindUniqOwned hx hden hbal' hvU hpvNew, hreach,
     hprivLoc.mono (fun _ h => Or.inl h)⟩
 
+/-- `bind_natCell` with the result owned with one token and no unique claim. -/
+theorem bind_natCell_owned {H : Heap true} {F : Fir.Program}
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {x : Var} (hx : x ∉ live) {n : Nat} (hge : natCellMin ≤ n) :
+    OwnedState functions (H.alloc .rc (natBody n)).2 external (live ++ [x]) (Γ.addOwn x 1)
+        (ρf.insert x (.lit (.nat n))) (ρo.insert x (H.alloc .rc (natBody n)).1)
+        ((H.alloc .rc (natBody n)).1 :: owned)
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
+      ReachablePreserved H (H.alloc .rc (natBody n)).2 external ∧
+      PrivPreserved H (H.alloc .rc (natBody n)).2 priv := by
+  have hx' := Proof.Ext.alloc .rc H (natBody n)
+  have hreach := ReachablePreserved.alloc H external (natBody n)
+  have hden : Proof.Den (H.alloc .rc (natBody n)).2 (H.alloc .rc (natBody n)).1 (.lit (.nat n)) := by
+    rw [Proof.alloc_fst]
+    exact Proof.den_natCellN (Proof.alloc_cell .rc H (natBody n)) (natCell?_natBody hge)
+  have hfields0 : ∀ l, refsIn l (natBody n).fields = 0 := by intro l; simp [natBody, refsIn]
+  have hprivLoc : PrivPreserved H (H.alloc .rc (natBody n)).2 st.pre.localPriv :=
+    PrivPreserved.alloc st.pre.localPriv_closed (fun l _ => hfields0 l)
+  have pre₂ := st.pre.transport (fun _ _ h => Proof.Den.ext hx' h) (fun v hv => hv.alloc _)
+    hreach (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
+  have h0 : Balance H (holdRoots external (owned ++ slotVals)) (natBody n).fields := by
+    apply balance_hold.mp
+    refine SameRefs.balance ?_ st.counts
+    intro k; simp only [refsIn_append, hfields0 k, Nat.zero_add]
+  have hbal' : Balance (H.alloc .rc (natBody n)).2 external
+      (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) := by
+    refine SameRefs.balance ?_ (balance_resume (balance_alloc h0))
+    intro k; simp only [List.cons_append, refsIn_append, refsIn]; omega
+  have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc (natBody n)).1 ≠ .loc l := by
+    intro l hl hEq
+    have hlt : l < H.size :=
+      (st.pre.localPriv_closed.1 _ (st.pre.localPrivK_of_privPreserved pre₂ hprivLoc hl))
+    simp only [Heap.alloc, Heap.size] at hEq hlt
+    cases hEq; omega
+  exact ⟨pre₂.bindOwned hx hden hbal' hpvNew, hreach, hprivLoc.mono (fun _ h => Or.inl h)⟩
+
 /-- **A scalar primitive in the big-`Nat` mode, against the source's step**: under
 `lamSig … true` the result is an immediate in the same heap (`prim_step_pure`), or a fresh
 natural's leaf cell (`evalPrim_sound`), bound as an owned, statically unique value. The operands
@@ -2755,6 +2792,141 @@ theorem scalar_prim_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
     subst hΓ
     obtain ⟨st', hreach, hpriv⟩ := bind_natCell st hx hge
     exact ⟨_, _, _, hev _ hres, st', hreach, hpriv⟩
+
+/-- The checker's step under `succSig`: the scrutinee available, the result owned with one token,
+every non-immediate deeply unique variable unmarked. -/
+theorem primStep_succSig {Γ Γ' : Ctx} {x y : Var} (hc : primStep Γ succSig x [.var y] = .ok Γ') :
+    Γ.avail y = true ∧ Γ' = (Γ.cutDunIf true).addOwn x 1 := by
+  obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
+  rw [takeConsumed_noConsume Γ [.var y] (fun u hu => by
+    simp only [succSig, List.mem_singleton] at hu
+    rw [hu]; exact fun h => by cases h)] at htake
+  cases htake
+  refine ⟨Ctx.needArgs_avail hneed y List.mem_cons_self, ?_⟩
+  rw [hΓ', Ctx.resultDun_of_ne (by simp [succSig]), Ctx.markDun_false]
+  simp only [succSig, Bool.false_eq_true, ↓reduceIte]
+  rw [markImm_noImm Γ _ (by simp)]
+  rfl
+
+/-- **The field of a `Nat.succ` in the big-`Nat` mode, against the source's step**: the checker's
+step under `succSig` (the scrutinee read, the result owned with one token, every non-immediate
+deeply unique variable unmarked). A natural that is not zero gives its predecessor placed by
+`placeNat` (`evalPrim natPred`): an immediate in the same heap, or a fresh natural's leaf cell; a
+constructor cell under the key gives its field with one more reference (`succField`). -/
+theorem succ_proj_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {x y : Var} (hx : x ∉ live) {c : Key.CtorKey} (hs : F.known.natSucc = some c)
+    {Γ' : Ctx} (hc : primStep Γ succSig x [.var y] = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf (.proj y c 0) = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  obtain ⟨hy, hΓ⟩ := primStep_succSig hc
+  obtain ⟨vy, wy, hvy, hwy, hdy⟩ := st.den y hy
+  have hT : ({ ctors := F.ctors, known := F.known } : Own.Tables).known.natSucc = some c := hs
+  simp only [Fir.evalRhs, hwy] at hw
+  have hnat := Proof.natIn_den hdy
+  cases hn : vy.natIn H with
+  | some n =>
+    rw [hn] at hnat
+    have hwy' : wy = .lit (.nat n) := by
+      cases wy with
+      | lit l =>
+        cases l with
+        | nat k => simp only [Fir.Val.asNat, Option.some.injEq] at hnat; rw [hnat]
+        | str _ => simp [Fir.Val.asNat] at hnat
+      | _ => simp [Fir.Val.asNat] at hnat
+    subst hwy'
+    cases n with
+    | zero =>
+      exfalso
+      cases hz : F.known.natZero with
+      | none => simp [Fir.Val.asCtor, hz] at hw
+      | some z =>
+        simp only [Fir.Val.asCtor, hz, Option.map_some] at hw
+        split at hw
+        · simp [Result.ofOption] at hw
+        · cases hw
+    | succ m =>
+      simp only [Fir.Val.asCtor, hs, Option.map_some, ↓reduceIte, List.getElem?_cons_zero,
+        Result.ofOption, Result.ok.injEq] at hw
+      subst hw
+      have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) =
+          evalPrim { ctors := F.ctors, known := F.known } H .natPred [vy] := by
+        rw [evalRhs_proj_succ _ _ _ hT]; simp only [hvy, hn]
+      have hres : Fir.primResult F .natPred [.lit (.nat (m + 1))] = .ok (.lit (.nat m)) := by
+        simp [Fir.primResult, Fir.natArgs, Lam.Prim.sem, Src.PrimOp.eval2]
+      have hds : Sem.Forall2 (Proof.Den H) [vy] [.lit (.nat (m + 1))] := .cons hdy .nil
+      have hvs : Own.evalArgs ρo [.var y] = some [vy] := by simp [Own.evalArgs, Own.evalArg, hvy]
+      rcases evalPrim_sound pins hds rfl hres with ⟨v, hpr, hden, himm⟩ |
+          ⟨k, hk, hge, _, hpr⟩
+      · have sound : succSig.PureSound F.ctors [vy] v :=
+          ⟨fun _ _ hi _ => by
+             have := List.mem_of_getElem? hi; simp [succSig] at this,
+           fun _ _ hi _ => by
+             have := List.mem_of_getElem? hi; simp [succSig] at this,
+           himm⟩
+        obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden sound
+        exact ⟨v, H, owned', hev.trans hpr, st', ReachablePreserved.refl H external,
+          PrivPreserved.refl⟩
+      · cases hk
+        rw [hΓ]
+        obtain ⟨st', hreach, hpriv⟩ :=
+          bind_natCell_owned ((st.pre.cutDunIf true).toState st.counts) hx hge
+        exact ⟨_, _, _, hev.trans hpr, st', hreach, hpriv⟩
+  | none =>
+    have hev0 : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) =
+        succField { ctors := F.ctors, known := F.known } ρo H y c := by
+      rw [evalRhs_proj_succ _ _ _ hT]; simp only [hvy, hn]
+    cases hcw : wy.asCtor F.known with
+    | none => rw [hcw] at hw; cases hw
+    | some p =>
+      obtain ⟨key', fields⟩ := p
+      rw [hcw] at hw
+      by_cases hk : key' = c
+      · subst hk
+        simp only [↓reduceIte] at hw
+        have hi : fields[0]? = some w := Result.ofOption_ok hw
+        obtain ⟨vs, hview, hfields⟩ := (Values.asCtor_den F.known hdy).1 key' fields hcw
+        obtain ⟨f, hget, hf⟩ := hfields.get' hi
+        have hm : f ∈ vs := List.mem_of_getElem? hget
+        have hvNP : ∀ l, priv l → f ≠ .loc l :=
+          asCtor_field_noPriv st.privClosed hview hm (fun l hl h => st.privNoVar l hl y hy (h ▸ hvy))
+        have hbv : BorrowVal H f := BorrowVal.asCtor_field hview hm
+        obtain ⟨H', hinc, hb', hvals⟩ := inc_root st.counts (hbv.canDup st.counts)
+        have pre₀ := st.pre.cutDunIf true
+        have hnoDun : ∀ z, (Γ.cutDunIf true).isDun z = true →
+            (Γ.cutDunIf true).isImm z = false → False := by
+          intro z hz hi
+          have himm : Γ.isImm z = true := (Ctx.isDun_cutDunIf.1 hz).1 rfl
+          change Γ.isImm z = false at hi
+          rw [himm] at hi; cases hi
+        have hneLoc : ∀ l, pre₀.localPriv l → f ≠ .loc l :=
+          pre₀.localPrivK_avoid_of_borrow (fun z _ hz hi => hnoDun z hz hi) hbv hvNP
+        have hreach : ReachablePreserved H H' external := ReachablePreserved.inc hinc
+        have hprivBase : PrivPreserved H H' priv := PrivPreserved.inc st.privClosed hvNP hinc
+        have hprivLoc : PrivPreserved H H' pre₀.localPriv :=
+          PrivPreserved.inc pre₀.localPriv_closed hneLoc hinc
+        have pre := pre₀.transport (H' := H')
+          (fun u w' h => by change H'.value? u = some w'; rw [← hvals u]; exact h)
+          (fun u hu => hu.inc hinc) hreach (fun _ _ _ _ _ _ hac => asCtor_inc hinc hac) hprivLoc
+        have hdf : Proof.Den H' f w := by change H'.value? f = some w; rw [← hvals f]; exact hf
+        have hpv : ∀ l, pre.localPriv l → f ≠ .loc l := by
+          intro l hl
+          rcases hl with h | h | h | ⟨z, _, _, hz, hi, _⟩
+          · exact hneLoc l (Or.inl h)
+          · exact hneLoc l (Or.inr (Or.inl h))
+          · exact hneLoc l (Or.inr (Or.inr (Or.inl h)))
+          · exact (hnoDun z hz hi).elim
+        have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y key' 0) =
+            .ok (f, H') := by
+          rw [hev0]
+          simp [succField, Own.evalRhs, hvy, hview, hget, Result.ofOption, Result.map, hinc]
+        rw [hΓ]
+        exact ⟨f, H', f :: owned, hev, pre.bindOwned hx hdf hb' hpv, hreach, hprivBase⟩
+      · simp only [hk, ↓reduceIte] at hw; cases hw
 
 /-- **`ofLimbs` in the big-`Nat` mode, against the source's step**: the source is stuck, or both
 trap, or both return the natural: below `natCellMin` an immediate in the same heap, otherwise a
@@ -2867,8 +3039,9 @@ theorem arr_step {F : Fir.Program} {H : Heap nc}
     subst hnc hop
     exact ofLimbs_step_true st hx hc
 
-/-- **A binding that calls nothing, against the source's step, in either mode**: in the default
-mode `rhs_step`; in the big-`Nat` mode an array primitive by `arr_step`, a scalar primitive by
+/-- **A binding that calls nothing, against the source's step, in either mode**, under the
+checker's step `bindStepN`: in the default mode `rhs_step`; in the big-`Nat` mode the field of a
+`Nat.succ` by `succ_proj_step`, an array primitive by `arr_step`, a scalar primitive by
 `scalar_prim_step`, any other right-hand side by `rhs_step_nonprimN` (a constructor allocation has
 no scalar field, `hns`, from the scope check `rhsIn`). -/
 theorem rhs_stepN {F : Fir.Program} (pins : BoolPinsOk F)
@@ -2876,12 +3049,30 @@ theorem rhs_stepN {F : Fir.Program} (pins : BoolPinsOk F)
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
-    {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors (natCells := nc) = .ok Γ')
+    {Γ' : Ctx} (hc : bindStepN Γ x r borrows uniqs F.ctors nc .leaf F.known.natSucc = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  obtain ⟨y, hsp⟩ | hsp : (∃ y, succProj nc F.known.natSucc r = some y) ∨
+      succProj nc F.known.natSucc r = none := by
+    cases succProj nc F.known.natSucc r <;> simp
+  · obtain ⟨c, rfl, hs, rfl⟩ := succProj_some hsp
+    simp only [bindStepN, hsp] at hc
+    exact succ_proj_step pins st hx hs hc hw
+  rw [bindStepN_of_none hsp] at hc
+  have hsp' : ∀ y c i, r = .proj y c i →
+      nc = false ∨ (F.known.natSucc == some c && i == 0) = false := by
+    intro y c i hr
+    subst hr
+    cases nc with
+    | false => exact .inl rfl
+    | true =>
+      refine .inr ?_
+      cases hb : (F.known.natSucc == some c && i == 0) with
+      | false => rfl
+      | true => simp [succProj, hb] at hsp
   cases nc with
   | false => exact rhs_step pins st hx hn hc hw
   | true =>
@@ -2899,7 +3090,7 @@ theorem rhs_stepN {F : Fir.Program} (pins : BoolPinsOk F)
       · obtain ⟨op, args, rfl⟩ := hpr
         have hpa : op.isArr = false := ha
         exact scalar_prim_step pins st hx hpa (bindStep_prim_scalar hpa hc) hw
-      · exact rhs_step_nonprimN pins st hx hn (fun op args h => hpr ⟨op, args, h⟩) hns hc hw
+      · exact rhs_step_nonprimN pins st hx hn (fun op args h => hpr ⟨op, args, h⟩) hns hsp' hc hw
 
 end
 

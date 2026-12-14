@@ -87,13 +87,49 @@ def PrimSig.bigNat (arity : Nat) (immResult : Bool) : PrimSig :=
     result := if immResult then .imm else .fresh true
     release := false }
 
-/-- Whether a scalar primitive's result is never a natural's leaf cell: a `Bool` (`natBeq`,
-`natBle`, `natBlt`) or a word (a literal below `2^64`). Every other scalar primitive is
-`Nat`-valued. -/
+/-- Whether a word operation's result is a `Nat`, read off the result kind of its meaning
+`Src.WordOp.eval` (a word of a width, a `Nat`, or a decision). The kind depends on the operation
+only (`wordNatValued_eval`), and the ternary operations return words (`wordNatValued_eval3`). -/
+def wordNatValued (op : Src.WordOp) : Bool :=
+  match op.eval .w64 0 0 with
+  | .nat _ => true
+  | _ => false
+
+/-- **Whether a scalar primitive's result is an immediate in the big-`Nat` mode**, by its result
+type: a `Bool` (`natBeq`, `natBle`, `natBlt`) or a word (a word operation whose result is not a
+`Nat`, `wordNatValued`) is never a natural's leaf cell. Every other scalar primitive, `toNat` of a
+word included, is `Nat`-valued: `lamSig … true` gives it an owned result and `evalPrim` places it
+with `placeNat`. -/
 def scalarImmResult : Lam.Prim → Bool
   | .natBeq | .natBle | .natBlt => true
-  | .word .. => true
+  | .word _ op => !wordNatValued op
   | _ => false
+
+/-- The result kind of a word operation's meaning is the operation's, at every width and
+argument. -/
+theorem wordNatValued_eval (op : Src.WordOp) (w : Src.Width) (a b : Nat) :
+    (match op.eval w a b with
+     | .nat _ => true
+     | _ => false) = wordNatValued op := by
+  cases op <;> simp only [Src.WordOp.eval, wordNatValued]
+  case convert t =>
+    by_cases h1 : w.bits ≤ t.bits <;> by_cases h2 : Src.Width.w64.bits ≤ t.bits <;> simp [h1, h2]
+
+/-- A ternary word operation's meaning is a word. -/
+theorem wordNatValued_eval3 {op : Src.WordOp} {w : Src.Width} {a b c : Nat}
+    {r : Src.WordResult} (h : op.eval3 w a b c = some r) : ∃ w' n, r = .word w' n := by
+  cases op <;> (try simp only [Src.WordOp.eval3] at h)
+  all_goals
+    first
+    | (cases h; exact ⟨_, _, rfl⟩)
+    | (split at h
+       · cases h; exact ⟨_, _, rfl⟩
+       · cases h)
+    | cases h
+
+/-- Of the word operations, exactly `toNat` is `Nat`-valued. -/
+theorem wordNatValued_iff (op : Src.WordOp) : wordNatValued op = true ↔ op = .toNat := by
+  cases op <;> simp [wordNatValued, Src.WordOp.eval]
 
 /-- **The signature of a scalar primitive.** In the default mode (`natCells = false`: `Nat` below
 `2^63` at run time, words tagged) every primitive has `PrimSig.scalar`: operands are literals and

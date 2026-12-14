@@ -37,7 +37,7 @@ theorem checkProgramN_parts (h : checkProgramN nc F bodies P borrows uniqs = tru
   cases hg : generate F bodies P.raw with
   | none => simp [hg] at h
   | some expected =>
-    have eq : expected = P := (programEq_iff ..).mp (by simpa [hg] using h.2)
+    have eq : expected = P := (programEq_iff ..).mp (by simpa [hg] using h.2.2)
     rw [eq]
 
 theorem checkScopedProgramN_parts (h : checkScopedProgramN nc F bodies P borrows uniqs = true) :
@@ -81,20 +81,38 @@ theorem checked_names_fullN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
   obtain ⟨p, hmem, rfl⟩ := List.mem_map.mp hx
   exact of_decide_eq_true ((List.all_eq_true.mp hp) p hmem)
 
+/-- In the big-`Nat` mode the gate refuses a body that builds a constructor cell with a `Nat`
+key. -/
+theorem checkProgramN_noNatCtor (h : checkProgramN true F bodies P borrows uniqs = true) :
+    noNatCtor F bodies = true := by
+  simp only [checkProgramN, Bool.and_eq_true] at h
+  simpa using h.2.1
 
-/-- A binding other than a scalar primitive, in either mode: the checker's step is `bindCtx`
-(the mode changes only a primitive's signature, `bindStep`). -/
+theorem checkScopedProgramN_noNatCtor
+    (h : checkScopedProgramN true F bodies P borrows uniqs = true) : noNatCtor F bodies = true :=
+  checkProgramN_noNatCtor (checkScopedProgramN_parts h).1
+
+/-- Under `noNatCtor` every body builds no constructor cell with a `Nat` key. -/
+theorem noNatCtor_body (h : noNatCtor F bodies = true) {f : Nat} {body : Own.Plain.Code}
+    (code : bodies.get? f = some body) : codeNoNatCtor F.known body = true :=
+  (List.all_eq_true.mp h) (f, body) (Src.NatMap.mem_toList code)
+
+/-- A binding other than a primitive and, in the big-`Nat` mode, the field of a `Nat.succ`
+(`hs`, which holds of every binding in the default mode): the checker's step is `bindCtx` (the
+mode changes only a primitive's signature, `bindStep`, and that projection's step,
+`bindStepN`). -/
 theorem checkCode_bindN {Δ : Own.Plain.JCtx} {Γ : Own.Plain.Ctx} {x : Fir.Var} {r : Fir.Rhs}
     {k : Own.Plain.Code} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {retUniq : Bool} {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : Own.Plain.JUniq}
     {allowUniqReset natCells : Bool}
     (h : Own.Plain.checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs
       allowUniqReset natCells = .ok ())
-    (hr : ∀ op args, r ≠ .prim op args) :
+    (hr : ∀ op args, r ≠ .prim op args)
+    (hs : Own.Plain.succProj natCells known.natSucc r = none) :
     ∃ Γ', Own.Plain.bindCtx Γ x r borrows uniqs ctors = .ok Γ' ∧
       Own.Plain.checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset
         natCells = .ok () := by
-  obtain ⟨Γ', hb, hk⟩ := Own.Plain.checkCode_bindStep h
+  obtain ⟨Γ', hb, hk⟩ := Own.Plain.checkCode_bindStep_of_none h hs
   refine ⟨Γ', ?_, hk⟩
   cases r with
   | prim op args => exact absurd rfl (hr op args)

@@ -44,7 +44,7 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool} {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
     (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns = .ok ()) :
-    ∃ Γ', bindStep Γ x r borrows uniqs ctors natCells duns = .ok Γ' ∧
+    ∃ Γ', bindStepN Γ x r borrows uniqs ctors natCells duns known.natSucc = .ok Γ' ∧
       checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun jDuns = .ok () := by
   rw [checkCode] at h
   cases hk : Γ.known x
@@ -53,11 +53,38 @@ theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : C
     · rw [hd] at h
       cases h
     rw [hd] at h
-    cases hb : bindStep Γ x r borrows uniqs ctors natCells duns with
+    cases hb : bindStepN Γ x r borrows uniqs ctors natCells duns known.natSucc with
     | error e => rw [hb] at h; cases h
     | ok Γ' => rw [hb] at h; exact ⟨Γ', rfl, h⟩
   · rw [hk] at h
     cases h
+
+/-- Every right-hand side but a projection is not the field of a `Nat.succ`. -/
+theorem succProj_of_not_proj {natCells : Bool} {succ : Option Key.CtorKey} {r : Fir.Rhs}
+    (hp : ∀ y c i, r ≠ .proj y c i) : succProj natCells succ r = none := by
+  cases natCells with
+  | false => rfl
+  | true =>
+    cases r with
+    | proj y c i => exact absurd rfl (hp y c i)
+    | _ => rfl
+
+/-- The step the checker ran at a binding other than the field of a `Nat.succ` in the big-`Nat`
+mode (every binding in the default mode, `succProj_false`; every binding but a projection,
+`succProj_of_not_proj`). -/
+theorem checkCode_bindStep_of_none {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : Code}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    {duns : DunSigs} {retDun : Bool} {jDuns : JDun}
+    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+      duns retDun jDuns = .ok ())
+    (hv : succProj natCells known.natSucc r = none) :
+    ∃ Γ', bindStep Γ x r borrows uniqs ctors natCells duns = .ok Γ' ∧
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells duns retDun
+        jDuns = .ok () := by
+  obtain ⟨Γ', hb, hk⟩ := checkCode_bindStep h
+  rw [bindStepN_of_none hv] at hb
+  exact ⟨Γ', hb, hk⟩
 
 /-- The deep-uniqueness signatures change only a call's step. -/
 theorem bindStep_duns_of_not_call {Γ : Ctx} {x : Var} {r : Fir.Rhs} {borrows : BorrowSigs}
@@ -68,6 +95,17 @@ theorem bindStep_duns_of_not_call {Γ : Ctx} {x : Var} {r : Fir.Rhs} {borrows : 
   | call f args => exact absurd rfl (hn f args)
   | arg a => cases a <;> rfl
   | _ => rfl
+
+/-- `bindStep_duns_of_not_call` for `bindStepN`. -/
+theorem bindStepN_duns_of_not_call {Γ : Ctx} {x : Var} {r : Fir.Rhs} {borrows : BorrowSigs}
+    {uniqs : UniqSigs} {ctors : List Lam.CtorInfo} {natCells : Bool} {duns : DunSigs}
+    {succ : Option Key.CtorKey} (hn : ∀ f args, r ≠ .call f args) :
+    bindStepN Γ x r borrows uniqs ctors natCells duns succ =
+      bindStepN Γ x r borrows uniqs ctors natCells .leaf succ := by
+  unfold bindStepN
+  cases succProj natCells succ r with
+  | some _ => rfl
+  | none => exact bindStep_duns_of_not_call hn
 
 /-- With no deep-uniqueness signatures every binding passes the call-argument rule. -/
 theorem Ctx.callDunOk_leaf (Γ : Ctx) (r : Fir.Rhs) (borrows : BorrowSigs) :

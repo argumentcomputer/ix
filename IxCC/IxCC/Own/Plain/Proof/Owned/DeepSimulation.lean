@@ -131,7 +131,7 @@ theorem checkDeepCode_bindStep {Δ : JCtx} {Γ : DeepCtx} {x : Var} {r : Fir.Rhs
     {allowUniqReset : Bool}
     (h : checkDeepCode Δ Γ (.bind x r k) borrows uniqs duns retUniq retDun ctors known
       jUniqs jDuns allowUniqReset nc = .ok ()) :
-    ∃ Γ', Γ.bindStepDeep x r borrows uniqs duns ctors nc = .ok Γ' ∧
+    ∃ Γ', Γ.bindStepDeepN x r borrows uniqs duns ctors nc known.natSucc = .ok Γ' ∧
       checkDeepCode Δ Γ' k borrows uniqs duns retUniq retDun ctors known
         jUniqs jDuns allowUniqReset nc = .ok () := by
   unfold checkDeepCode at h
@@ -139,7 +139,7 @@ theorem checkDeepCode_bindStep {Δ : JCtx} {Γ : DeepCtx} {x : Var} {r : Fir.Rhs
   | true => simp [hk, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   | false =>
     simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
-    cases hb : Γ.bindStepDeep x r borrows uniqs duns ctors nc with
+    cases hb : Γ.bindStepDeepN x r borrows uniqs duns ctors nc known.natSucc with
     | error _ => simp [hb, bind, Except.bind] at h
     | ok Γ' => simp only [hb, bind, Except.bind] at h; exact ⟨Γ', rfl, h⟩
 
@@ -892,7 +892,9 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
       let retU := (uniqs.getD f ([], false)).2
       let ds := (duns.getD f ([], false)).1
       let retD := (duns.getD f ([], false)).2
-      have hbc : Γ.bindStepDeep x (.call f args) borrows uniqs duns F.ctors nc = .ok Γ' := hbs
+      have hbc : Γ.bindStepDeep x (.call f args) borrows uniqs duns F.ctors nc = .ok Γ' := by
+        rw [DeepCtx.bindStepDeepN_of_none (succProj_of_not_proj (fun _ _ _ h => by cases h))] at hbs
+        exact hbs
       simp only [DeepCtx.bindStepDeep] at hbc
       obtain ⟨Γ₁, ht, hbc'⟩ := except_bind_ok hbc
       obtain ⟨⟨⟩, hchk, hΓ⟩ := except_bind_ok hbc'
@@ -1291,7 +1293,7 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
             simp only [rhsIn, Bool.and_eq_true, decide_eq_true_eq] at hr
             exact hr.1.1.2
           obtain ⟨v, H', owned', hev, st', hreach, hiso⟩ :=
-            deep_rhs_step pins st hx hn ha hns hbs hw
+            deep_rhs_stepN pins st hx hn ha hns hbs hw
           rw [hw, Result.bind_ok]
           change ResultRelDeep H external iso F.ctors retUniq retDun allowUniqReset _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)
@@ -1299,6 +1301,7 @@ theorem deep_eval {H : Heap nc} {external : Nat → Nat} {iso : Nat → Prop} {r
           exact (deep_eval c' st' hc' typed').preheap hreach hiso
       | true =>
         obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
+        rw [DeepCtx.bindStepDeepN_of_none (succProj_of_not_proj (fun _ _ _ h => by cases h))] at hbs
         rcases deep_arr_step st hx hbs with hstuck | ⟨hft, hot⟩ |
             ⟨w, v, H', owned', hw, hev, st', hreach, hiso⟩
         · rw [hstuck]; exact .stuck

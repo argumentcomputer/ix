@@ -74,7 +74,7 @@ theorem checkNoRcCode_sound_parts {noRcFuns : Src.NatSet} {borrows : BorrowSigs}
     unfold checkNoRcCode at h
     cases hk : Γ.ctx.known x
     · simp only [hk, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at h
-      have hbody : (Γ.bindStepDeep x r borrows uniqs duns ctors natCells).bind (fun Γ' =>
+      have hbody : (Γ.bindStepDeepN x r borrows uniqs duns ctors natCells known.natSucc).bind (fun Γ' =>
           checkNoRcCode noRcFuns Δ Γ' k borrows uniqs duns retUniq retDun ctors known jUniqs jDuns natCells) = .ok () := by
         cases r with
         | call g args =>
@@ -91,7 +91,7 @@ theorem checkNoRcCode_sound_parts {noRcFuns : Src.NatSet} {borrows : BorrowSigs}
             · simp only [ha, ↓reduceIte] at h; exact h
           | _ => exact h
         | _ => exact h
-      cases hb : Γ.bindStepDeep x r borrows uniqs duns ctors natCells with
+      cases hb : Γ.bindStepDeepN x r borrows uniqs duns ctors natCells known.natSucc with
       | error e => simp [hb, Except.bind] at hbody
       | ok Γ' =>
         simp only [hb, Except.bind] at hbody

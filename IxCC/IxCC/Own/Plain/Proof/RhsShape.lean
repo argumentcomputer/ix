@@ -76,7 +76,7 @@ theorem evalPrim_shape {H H' : Heap nc} {T : Own.Tables} {op : Lam.Prim} {vs : L
       cases r with
       | nat n =>
         simp only [hs] at hop
-        by_cases hw : op.isWord = true
+        by_cases hw : scalarImmResult op = true
         · simp only [hw, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hop
           obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
           exact ⟨hh, Nat.le_refl _, trivial⟩
@@ -106,12 +106,46 @@ theorem evalPrim_shape {H H' : Heap nc} {T : Own.Tables} {op : Lam.Prim} {vs : L
             obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
             exact ⟨hh, Nat.le_refl _, trivial⟩
 
+/-- **A `Nat`-valued scalar primitive returns no literal from `natCellMin` on**, in either mode:
+its result at or above `natCellMin` is a fresh natural's leaf cell (`placeNat`). So a literal at
+or above `natCellMin` that a scalar primitive returns is a word (`scalarImmResult`). -/
+theorem evalPrim_natValued_lit {H H' : Heap nc} {T : Own.Tables} {op : Lam.Prim}
+    {vs : List RVal} {n : Nat} (hv : scalarImmResult op = false)
+    (hop : evalPrim T H op vs = .ok (.lit (.nat n), H')) : n < natCellMin := by
+  unfold evalPrim at hop
+  cases hn : natArgsIn H vs with
+  | none => simp [hn] at hop
+  | some ns =>
+    simp only [hn] at hop
+    cases hs : op.sem ns with
+    | none => simp [hs] at hop
+    | some r =>
+      cases r with
+      | nat m =>
+        simp only [hs, hv, Bool.false_eq_true, ↓reduceIte, placeNat] at hop
+        by_cases hlt : m < natCellMin
+        · simp only [hlt, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, RVal.lit.injEq,
+            Lam.Lit.nat.injEq] at hop
+          obtain ⟨rfl, _⟩ := hop
+          exact hlt
+        · simp [hlt, Heap.alloc] at hop
+      | bool b =>
+        simp only [hs] at hop
+        cases hk : (if b then T.known.boolTrue else T.known.boolFalse) with
+        | none => simp [hk] at hop
+        | some key =>
+          cases hi : Fir.CtorInfo.ofKey T.ctors key with
+          | none => simp [hk, Own.ctor0Of, hi, Result.ofOption, Result.map, Result.bind] at hop
+          | some info =>
+            cases hz : info.fieldless <;>
+              simp [hk, Own.ctor0Of, hi, hz, Result.ofOption, Result.map, Result.bind] at hop
+
 theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} {v : RVal}
     (hh : HeapOk H) (henv : EnvBounded H.size ρ) (hop : evalRhs T ρ H rhs = .ok (v, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
   cases rhs with
   | arg a =>
-    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)] at hop
     cases ha : Own.evalArg ρ a with
     | none => simp [Own.evalRhs, ha] at hop
     | some w =>
@@ -119,7 +153,7 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
       rcases hop with ⟨rfl, rfl⟩
       exact ⟨hh, Nat.le_refl _, henv.arg ha⟩
   | ctor c args =>
-    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)] at hop
     cases ha : Own.evalArgs ρ args with
     | none => simp [Own.evalRhs, ha] at hop
     | some fields =>
@@ -173,7 +207,49 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
         simp only [ha, Result.ofOption, Result.bind_ok] at hop
         exact evalPrim_shape hh hop
   | proj x key i =>
-    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
+    by_cases hs : nc = true ∧ (T.known.natSucc == some key && i == 0) = true
+    · obtain ⟨rfl, hs⟩ := hs
+      simp only [Bool.and_eq_true, beq_iff_eq] at hs
+      obtain ⟨hs, rfl⟩ := hs
+      rw [evalRhs_proj_succ T ρ H hs] at hop
+      cases hx : ρ.get? x with
+      | none => simp [hx] at hop
+      | some value =>
+        simp only [hx] at hop
+        cases hn : value.natIn H with
+        | none =>
+          simp only [hn, succField] at hop
+          cases hc : value.asCtor T.known H with
+          | none => simp [Own.evalRhs, hx, hc] at hop
+          | some pair =>
+            obtain ⟨key', fields⟩ := pair
+            by_cases hk : key' = key
+            · subst hk
+              cases hf : fields[0]? with
+              | none => simp [Own.evalRhs, hx, hc, hf, Result.ofOption, Result.map, Result.bind] at hop
+              | some field =>
+                simp only [Own.evalRhs, hx, hc, ↓reduceIte, hf, Result.ofOption, Result.map,
+                  Result.bind_ok] at hop
+                cases hi : Rc.inc H field 1 with
+                | none => simp [hi] at hop
+                | some H₂ =>
+                  simp only [hi, Result.ok.injEq, Prod.mk.injEq] at hop
+                  obtain ⟨rfl, rfl⟩ := hop
+                  have hsz : H.size = H₂.size := (changeCount_sameBodies hi).1
+                  refine ⟨changeCount_heapOk hh hi, Nat.le_of_eq hsz, ?_⟩
+                  rw [← hsz]
+                  exact asCtor_bounded hh T.known hc field (List.mem_of_getElem? hf)
+            · simp [Own.evalRhs, hx, hc, hk] at hop
+        | some n =>
+          cases n with
+          | zero => simp [hn] at hop
+          | succ n =>
+            simp only [hn] at hop
+            exact evalPrim_shape hh hop
+    rw [evalRhs_proj_of_not_succ T ρ H (by
+      cases nc with
+      | false => exact .inl rfl
+      | true => exact .inr (by simpa using hs))] at hop
     cases hx : ρ.get? x with
     | none => simp [Own.evalRhs, hx] at hop
     | some value =>
@@ -191,7 +267,7 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
             exact ⟨hh, Nat.le_refl _, asCtor_bounded hh T.known hc field (List.mem_of_getElem? hf)⟩
         · simp [Own.evalRhs, hx, hc, hk] at hop
   | call f args =>
-    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)] at hop
     simp [Own.evalRhs] at hop
 
 private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap nc}
@@ -261,5 +337,42 @@ theorem evalEnsureUnique_shape {H H' : Heap nc} {ρ : Own.Env}
                 have hloc : (H₁.alloc .rc b).1 = .loc H₁.size := Proof.alloc_fst .rc H₁ b
                 refine ⟨hh₃, by omega, ?_⟩
                 rw [hloc]; change H₁.size < H₃.size; omega
+
+/-- **No `Nat.succ` constructor cell** in the big-`Nat` mode: every live cell that is not a natural
+cell (`natCell?`) has a key other than `Nat.succ`'s. A natural is then a literal or a natural cell,
+and a field-less `ctor0` under that key has no field to project. -/
+def NatCtorFree (K : Lam.Known) (H : Heap true) : Prop :=
+  ∀ ℓ rc m b, H.cell? ℓ = some (.live rc m b) → natCell? m b = none → K.natSucc ≠ some b.ctor.key
+
+/-- Under `NatCtorFree`, the projection of `Nat.succ`'s field from a value that is not a natural
+(`succField`, the third branch of `evalRhs`'s projection in the big-`Nat` mode) never succeeds. -/
+theorem succField_not_ok {T : Own.Tables} {ρ : Own.Env} {H : Heap true} {y : Fir.Var}
+    {c : Key.CtorKey} {v : RVal} (free : NatCtorFree T.known H) (hs : T.known.natSucc = some c)
+    (hy : ρ.get? y = some v) (hn : v.natIn H = none) (r : RVal × Heap true) :
+    succField T ρ H y c ≠ .ok r := by
+  intro h
+  unfold succField at h
+  simp only [Own.evalRhs, hy] at h
+  cases v with
+  | loc ℓ =>
+    cases hcell : H.cell? ℓ with
+    | none => simp [RVal.asCtor, hcell] at h
+    | some cell =>
+      cases cell with
+      | dead => simp [RVal.asCtor, hcell] at h
+      | live rc m b =>
+        have hnc : natCell? m b = none := by simpa [RVal.natIn, hcell] using hn
+        have hk := free ℓ rc m b hcell hnc
+        simp only [RVal.asCtor, hcell, hnc] at h
+        by_cases he : b.ctor.key = c
+        · exact hk (he ▸ hs)
+        · simp [he] at h
+  | ctor0 c' =>
+    by_cases hk : c'.key = c <;> simp [RVal.asCtor, hk, Result.ofOption, Result.map, Result.bind] at h
+  | erased => simp [RVal.asCtor] at h
+  | lit l =>
+    cases l with
+    | nat n => simp [RVal.natIn] at hn
+    | str s => simp [RVal.asCtor] at h
 
 end IxCC.Own.Plain

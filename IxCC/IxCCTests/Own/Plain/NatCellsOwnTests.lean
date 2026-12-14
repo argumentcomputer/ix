@@ -6,7 +6,8 @@ import IxCC.Cfg.Rc.Scoped
 /-! # Ownership in the big-`Nat` mode (`IxCCTests.Own.Plain.NatCellsOwnTests`)
 
 The liveness producer in the big-`Nat` mode (`Live.liveMap F true`) against the checker in the mode,
-on small programs whose naturals pass `2^63` (literals from `2^70`, products of such):
+on small programs whose naturals pass `2^63` (literals from `2^70`, products of such, a word's
+`toNat`):
 
 * positive: the producer's map, written under `formatNatCells` (`proposalNatCells`), is admitted by
   `admitNatCells`, and the scoped gate in the mode (`checkScopedProgramN true`) accepts the program
@@ -15,6 +16,8 @@ on small programs whose naturals pass `2^63` (literals from `2^70`, products of 
   duplicated (a double release) is refused in the mode; the default mode's map, in which a `Nat`
   result takes no token, is refused in the mode; the default admission `admit` refuses the mode's
   tag, and `admitNatCells` refuses a default-mode certificate;
+* `Nat.succ`'s field is an owned predecessor in the mode, released after its read; and the gate in
+  the mode refuses a body that builds a `Nat.succ` cell, which the default gate accepts;
 * the default mode is unchanged: the producer's map at `false` is the immediate-only placement, and
   `admit` accepts it. -/
 
@@ -79,7 +82,15 @@ private def stored : Fir.Program :=
     .bind 2 (.ctor pairInfo [.var 1, .var 1]) <|
     .ret (.var 2)) [0] 3
 
-private def programs : List Fir.Program := [straight, loop, joined, stored]
+/-- `f a := let w := UInt64.ofNat a; let n := w.toNat; let b := n == a; b`: a word converted to a
+`Nat` (an owned result, a cell from `2^63` on) and dropped after its one read. -/
+private def widened : Fir.Program :=
+  one (.bind 1 (.prim (.word .w64 .ofNat) [.var 0]) <|
+    .bind 2 (.prim (.word .w64 .toNat) [.var 1]) <|
+    .bind 3 (.prim .natBeq [.var 2, .var 0]) <|
+    .ret (.var 3)) [0] 4
+
+private def programs : List Fir.Program := [straight, loop, joined, stored, widened]
 
 /-- Admission in the mode of `bodies`, written under the mode's tag. -/
 private def admitsCells (F : Fir.Program) (bodies : Src.NatMap Code) : Bool :=
@@ -142,10 +153,61 @@ private def cellsMap : Src.NatMap Code := Live.liveMap straight true
   | .ok _ => false
   | .error _ => true
 
+-- A word's `toNat` is a `Nat` result: the producer releases it after its read, and the map with
+-- that release removed leaks and is refused.
+#guard ((Live.liveMap widened true).get? 0).any (releases 2)
+#guard !admitsCells widened ((Live.liveMap widened true).map (dropRelease 2))
+
 -- The mode's admission refuses a default-mode certificate of the same map.
 #guard match Certificate.admitNatCells straight (Certificate.proposalFull straight cellsMap .leaf .leaf) with
   | .ok _ => false
   | .error _ => true
+
+/-! ## The field of a `Nat.succ`
+
+In the mode a natural is a literal or a natural cell, so `Nat.succ`'s field is the predecessor, a
+fresh owned `Nat` result: the producer releases it after its last read, and the checker refuses
+the map without that release. A body that builds a `Nat.succ` cell is refused by the gate in the
+mode. -/
+
+private def natZeroKey : Key.CtorKey := .src 983
+private def natSuccKey : Key.CtorKey := .src 984
+
+private def natSuccInfo : Fir.CtorInfo :=
+  { key := natSuccKey, tag := 1, nobj := 1, nscalar := 0, fieldKinds := [.shared] }
+
+/-- `one` with `Nat`'s constructors in the table and in `known`. -/
+private def oneNat (body : Fir.Code) (params : List Fir.Var) (vars : Nat) : Fir.Program :=
+  { one body params vars with
+    ctors := ctors ++ [{ key := natZeroKey, tag := 0, arity := 0 },
+      { key := natSuccKey, tag := 1, arity := 1 }]
+    known := { known with natZero := some natZeroKey, natSucc := some natSuccKey } }
+
+/-- `f n := let p := n.succ-field; let b := p == n; b`: the predecessor read once and dropped. -/
+private def peeled : Fir.Program :=
+  oneNat (.bind 1 (.proj 0 natSuccKey 0) <|
+    .bind 2 (.prim .natBeq [.var 1, .var 0]) <|
+    .ret (.var 2)) [0] 3
+
+/-- `f n := Nat.succ n`: a `Nat.succ` cell built by a constructor. -/
+private def built : Fir.Program :=
+  oneNat (.bind 1 (.ctor natSuccInfo [.var 0]) (.ret (.var 1))) [0] 2
+
+#guard admitsCells peeled (Live.liveMap peeled true)
+#guard gateCells peeled (Live.liveMap peeled true)
+#guard ((Live.liveMap peeled true).get? 0).any (releases 1)
+#guard !admitsCells peeled ((Live.liveMap peeled true).map (dropRelease 1))
+
+-- In the default mode the field is a borrowed projection: no release, and `admit` accepts it.
+#guard !((Live.liveMap peeled).get? 0).any (releases 1)
+#guard match Certificate.admit peeled (Certificate.proposalFull peeled (Live.liveMap peeled) .leaf .leaf) with
+  | .ok _ => true
+  | .error _ => false
+
+#guard !gateCells built (Live.liveMap built true)
+#guard match Cfg.Rc.generate built (Live.liveMap built) with
+  | some P => Cfg.Rc.checkScopedProgramN false built (Live.liveMap built) P
+  | none => false
 
 /-! ## The placements, written out
 
