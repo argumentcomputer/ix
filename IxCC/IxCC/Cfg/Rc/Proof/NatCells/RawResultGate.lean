@@ -1,0 +1,152 @@
+import IxCC.Cfg.Rc.Proof.NatCells.BigLitGate
+
+/-! # The raw-result and layout-key checks as propositions
+
+`NatCells.rawResultRefusal` read positively (`RawResultOk`): a call whose callee's result is raw
+at 64 bits, bound to a tagged register, binds a register whose certified shape is below `2^63`.
+`NatCells.layoutKeysRefusal` read positively: every register the layout gives a width is a
+variable of its function. Both hold on every accepted `lowerFunctions`
+(`lowerFunctions_rawResult`, `lowerFunctions_layoutKeys`). -/
+
+set_option autoImplicit false
+
+namespace IxCC.Cfg.Rc.NatCells
+
+/-- The clause `rawResultRefusedInstr` checks at instruction `i` of `f`. -/
+def RawResultOk (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout) (f : Fir.FunId) :
+    Cfg.Instr → Prop
+  | .bind x (.fir (.call g _)) =>
+    R.retWidth g = some .w64 → R.varWidth f x = none →
+      ((L.cert.fn f).var x).le (.natLt (2 ^ 63)) = true
+  | _ => True
+
+section
+variable {R : Rt.LowerRaw.RawTables} {L : Raw.ArrLayout} {f : Fir.FunId}
+
+theorem rawResultRefusedInstr_sound {i : Cfg.Instr} (h : rawResultRefusedInstr R L f i = none) :
+    RawResultOk R L f i := by
+  obtain ⟨x, r⟩ := i
+  cases r with
+  | fir r =>
+    cases r with
+    | call g as =>
+      simp only [rawResultRefusedInstr] at h
+      simp only [RawResultOk]
+      intro hg hx
+      cases hle : ((L.cert.fn f).var x).le (.natLt (2 ^ 63))
+      · simp [hg, hx, hle] at h
+      · rfl
+    | _ => simp [RawResultOk]
+  | _ => simp [RawResultOk]
+
+/-- **The raw-result check is sound**: when it refuses nothing, every instruction of every block
+of every function of `P` satisfies `RawResultOk`. -/
+theorem rawResultRefusal_sound {F : Fir.Program} {P : Cfg.Program}
+    (h : rawResultRefusal F R L P = none) :
+    ∀ f fd, P.fun? f = some fd → ∀ b ∈ fd.blocks, ∀ i ∈ b.body, RawResultOk R L f i := by
+  intro f fd hP b hb i hi
+  simp only [rawResultRefusal, List.findSome?_eq_none_iff] at h
+  have hf := h (f, fd) (Src.NatMap.mem_toList hP)
+  simp only [Option.map_eq_none_iff, List.findSome?_eq_none_iff] at hf
+  exact rawResultRefusedInstr_sound (hf b hb i hi)
+
+end
+
+/-- **The layout-key check is sound**: every register `L` gives a width in a function of `F` is
+below the function's variable count. -/
+theorem layoutKeysRefusal_sound {F : Fir.Program} {L : Raw.ArrLayout}
+    (h : layoutKeysRefusal F L = none) :
+    ∀ f fd, (f, fd) ∈ F.funs.toList → ∀ x w, (x, w) ∈ (L.vars.getD f .leaf).toList →
+      x < fd.vars := by
+  intro f fd hm x w hx
+  simp only [layoutKeysRefusal, Option.map_eq_none_iff, List.find?_eq_none] at h
+  have hf := h (f, fd) hm
+  simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true, decide_eq_true_eq] at hf
+  exact hf (x, w) hx
+
+/-- **The register-bound check is sound**: a register that `regShapes L` bounds below `2^64` is
+so bounded by the certificate of `L`. -/
+theorem regBoundRefusal_sound {F : Fir.Program} {L : Raw.ArrLayout}
+    (h : regBoundRefusal F L = none) :
+    ∀ f fd, (f, fd) ∈ F.funs.toList → ∀ y σ, (y, σ) ∈ (regShapes L f fd).toList →
+      σ.le (.natLt (2 ^ 64)) = true → ((L.cert.fn f).var y).le (.natLt (2 ^ 64)) = true := by
+  intro f fd hm y σ hy hσ
+  simp only [regBoundRefusal, Option.map_eq_none_iff, List.find?_eq_none] at h
+  have hf := h (f, fd) hm
+  simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true] at hf
+  have hyσ := hf (y, σ) hy
+  simp only [Bool.or_eq_true, Bool.not_eq_true'] at hyσ
+  rcases hyσ with h1 | h1
+  · rw [hσ] at h1
+    cases h1
+  · exact h1
+
+/-- **A cells compile passed the raw-result check** under the tables it lowers with. -/
+theorem lowerFunctions_rawResultOk {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    ∀ f fd, consumed.fun? f = some fd → ∀ b ∈ fd.blocks, ∀ i ∈ b.body,
+      RawResultOk (lowerTables F l arrL W consumed slow).toRawTables arrL f i := by
+  apply rawResultRefusal_sound (F := F)
+  unfold lowerFunctions at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hr : rawResultRefusal F (lowerTables F l arrL W consumed slow).toRawTables arrL
+      consumed with
+  | none => rfl
+  | some why =>
+    exfalso
+    simp only [lowerTables] at hr
+    simp only [hr, throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals simp_all
+
+/-- **A raw 64-bit call result bound tagged is certified below `2^63`** on an accepted
+`lowerFunctions`: the certificate's shape of the destination. -/
+theorem lowerFunctions_rawResult {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    ∀ (f x g : Nat) (as : List Fir.Arg) (fd : Cfg.Fun) (b : Cfg.Block),
+      consumed.fun? f = some fd → b ∈ fd.blocks →
+      Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body →
+      (lowerTables F l arrL W consumed slow).retWidth g = some .w64 →
+      (lowerTables F l arrL W consumed slow).varWidth f x = none →
+      ((arrL.cert.fn f).var x).le (.natLt (2 ^ 63)) = true :=
+  fun f _ _ _ fd b hP hb hi => lowerFunctions_rawResultOk h f fd hP b hb _ hi
+
+/-- **A cells compile passed the layout-key check**: every register the layout gives a width is
+a variable of its function. -/
+theorem lowerFunctions_layoutKeys {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    ∀ f fd, (f, fd) ∈ F.funs.toList → ∀ x w, (x, w) ∈ (arrL.vars.getD f .leaf).toList →
+      x < fd.vars := by
+  apply layoutKeysRefusal_sound
+  unfold lowerFunctions at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hr : layoutKeysRefusal F arrL with
+  | none => rfl
+  | some why =>
+    exfalso
+    simp only [hr, throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals simp_all
+
+/-- **A cells compile passed the register-bound check**: a register that `regShapes arrL` bounds
+below `2^64` is so bounded by the certificate. -/
+theorem lowerFunctions_regBound {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    ∀ f fd, (f, fd) ∈ F.funs.toList → ∀ y σ, (y, σ) ∈ (regShapes arrL f fd).toList →
+      σ.le (.natLt (2 ^ 64)) = true → ((arrL.cert.fn f).var y).le (.natLt (2 ^ 64)) = true := by
+  apply regBoundRefusal_sound
+  unfold lowerFunctions at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hr : regBoundRefusal F arrL with
+  | none => rfl
+  | some why =>
+    exfalso
+    simp only [hr, throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals simp_all
+
+end IxCC.Cfg.Rc.NatCells

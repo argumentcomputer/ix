@@ -435,8 +435,8 @@ def wordBoxingRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.Arr
 /-! ## Big literals
 
 A `Nat` literal from `2^63` on has no immediate word. At a position the lowering coerces tagged
-(`Rt.NatCells.toTagged`) it would be a static leaf cell (`Rt.NatCells.natLitCells`), a value the
-heap relation's field words do not describe. So no such position receives one: the producer
+(`Rt.NatCells.toTagged`) it has no operand form, and the lowering fails on it
+(`Rt.NatCells.natLitCells`). So no such position receives one: the producer
 (`NatCells.Box`) binds each to a fresh register by an all-literal primitive, which the lowering
 folds into a counted cell (`Rt.NatCells.litFold`), and this check refuses any that is left. The
 positions and their widths are the lowering's own (`Rt.NatCells.bigLitTagged` over the width
@@ -509,6 +509,52 @@ def bigLitRefusal (F : Fir.Program) (R : Rt.NatCells.CellTables) (P : Cfg.Progra
           bigLitRefusedTerm R f b.term).map fun why => s!"{funLabel F f}: {why}"
     | none => none
 
+/-! ## Raw results bound tagged
+
+`Rt.NatCells.instrRaw` binds a call's raw 64-bit result to a tagged register by `checked64`,
+which stops on a word from `2^63` on where the model binds the natural. A source callee's raw
+64-bit result is certified below `2^63` or word-defined (`cellsLayout`), but a runtime wrapper's
+is raw whatever its value (the packed 64-bit `get`). So no such call is bound to a tagged
+register unless that register's certified shape is below `2^63`. -/
+
+/-- The refusal of one instruction of `f` under the tables `R` and the certificate of `L`: a call
+whose callee's result is raw at 64 bits, bound to a tagged register whose certified shape is not
+below `2^63`. -/
+def rawResultRefusedInstr (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout) (f : Fir.FunId) :
+    Cfg.Instr → Option String
+  | .bind x (.fir (.call g _)) =>
+    if R.retWidth g == some .w64 && (R.varWidth f x).isNone &&
+        !((L.cert.fn f).var x).le (.natLt (2 ^ 63)) then
+      some s!"natRep.rawResult: x{x}: the raw 64-bit result of f{g} bound to a tagged register \
+        not certified below 2^63"
+    else none
+  | _ => none
+
+/-- The first refusal of the raw-result check on every function of the consumed program `P`,
+labelled with its function (named after `F`). -/
+def rawResultRefusal (F : Fir.Program) (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout)
+    (P : Cfg.Program) : Option String :=
+  P.funs.toList.findSome? fun (f, fd) =>
+    (fd.blocks.findSome? fun b => b.body.findSome? (rawResultRefusedInstr R L f)).map
+      fun why => s!"{funLabel F f}: {why}"
+
+/-- The refusal of a layout `L` that gives a width to a register of a function of `F` that is
+not one of its variables (`(x, _)` with `fd.vars ≤ x`). -/
+def layoutKeysRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option String :=
+  (F.funs.toList.find? fun (f, fd) =>
+      !(L.vars.getD f .leaf).toList.all fun e => decide (e.1 < fd.vars)).map fun (f, _) =>
+    s!"natRep.layoutKeys: {funLabel F f}: the raw layout gives a width to a register that is \
+      not a variable of the function"
+
+/-- The refusal of a function of `F` with a register that `regShapes L` bounds below `2^64` (a
+join parameter takes its join point's shape there) and the certificate of `L` does not. -/
+def regBoundRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option String :=
+  (F.funs.toList.find? fun (f, fd) =>
+      !(regShapes L f fd).toList.all fun (y, σ) =>
+        !σ.le (.natLt (2 ^ 64)) || ((L.cert.fn f).var y).le (.natLt (2 ^ 64))).map fun (f, _) =>
+    s!"natRep.regBound: {funLabel F f}: a register bounded below 2^64 by its join point's shape \
+      is not so certified"
+
 /-- The library reached from the slow entries of `slow`, as a list. -/
 def descentLib (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : List Fir.FunId :=
   (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).toList.map (·.1)
@@ -534,8 +580,11 @@ into a packed 64-bit array of a value that may be a cell (`WordDefs.packedStoreR
 a packed 64-bit array not certified below `2^63` (`ArrayNative.packedToListRefusal`), a library
 whose recursion the descent check refuses (`libraryDescentRefusal`), and an
 entry with a raw parameter or result (its slow edges pass and take tagged words), a
-word-defined register at a tagged position (`wordBoxingRefusal`), and a literal from `2^63` on at
-a tagged position (`bigLitRefusal`). -/
+word-defined register at a tagged position (`wordBoxingRefusal`), a literal from `2^63` on at
+a tagged position (`bigLitRefusal`), a raw 64-bit call result bound to a tagged register not
+certified below `2^63` (`rawResultRefusal`), a layout width at a register that is not a
+variable of its function (`layoutKeysRefusal`), and a register bounded below `2^64` by its join
+point's shape but not by the certificate (`regBoundRefusal`). -/
 def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : WordDefs.WordDefs)
     (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (n : Nat) :
     Except String (List Lir.Func) := do
@@ -557,7 +606,10 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
     unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
   let RG := cellTables l (cellsLayout W arrL) consumed slow (boundedRegs arrL F)
   if let some why := (wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n).orElse
-      fun _ => bigLitRefusal F RG consumed n then
+      fun _ => (bigLitRefusal F RG consumed n).orElse
+      fun _ => (rawResultRefusal F RG.toRawTables arrL consumed).orElse
+      fun _ => (layoutKeysRefusal F arrL).orElse
+      fun _ => regBoundRefusal F arrL then
     throw why
   for op in Rt.NatCells.natPrims do
     if let some g := slow.entry op then
