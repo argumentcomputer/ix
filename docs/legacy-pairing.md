@@ -51,7 +51,7 @@ The security of an endpoint is the **minimum** across every component:
    - Broken in polynomial time by Shor's algorithm (`0` bits PQ).
 
 3. **Formal Verification Scope of Pairing Endpoints:**
-   - As documented in [endpoint-security-review.md](../Ix/Cert/AiurCompression/EndpointSecurity.lean), the pairing chain theorems (`l3_run_chain_sound_bn254`, `l3_run_chain_sound_bls12381`, `ixvm_pipeline_consumer_sound_*`) rest on multiple unproved heuristic assumptions (`PlonkBsb22KnowledgeSound*`, `QDlogHard`, `OptimalAteBilinear*`, `HonestAnchors*`, `CompilerBridges*`, and concrete-hash extraction across in-circuit verifications).
+   - As documented in [EndpointSecurity.lean](../Ix/Cert/AiurCompression/EndpointSecurity.lean), the pairing chain theorems (`l3_run_chain_sound_bn254`, `l3_run_chain_sound_bls12381`, `ixvm_pipeline_consumer_sound_*`) rest on multiple unproved heuristic assumptions (`PlonkBsb22KnowledgeSound*`, `QDlogHard`, `OptimalAteBilinear*`, `HonestAnchors*`, `CompilerBridges*`, and concrete-hash extraction across in-circuit verifications).
    - Neither `ix verify --l3-verifier` nor `ix verify --aggregate --allow-legacy --aiur-gl/--aiur-chain` runs a pure-Lean verifier — verification runs through Rust FFI only (`BatchVerifier.rustOnlyNotice`) and prints `AiurCompression.legacyPairingNotice`.
 
 ---

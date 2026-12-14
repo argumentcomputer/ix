@@ -95,7 +95,7 @@ IX_FORMAL_COMPILED_TRACE=1 lake build ix
 
 Lake auto-detects installed GPU SM architectures; set `MULTI_STARK_CUDA_ARCHS` explicitly for cross-builds (for example `120` for Blackwell or `80` for Ampere/CI).
 
-CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via `$ORIGIN/../lib`. If you copy `.lake/build/bin/ix` out of the build tree, copy `.lake/build/lib/` beside it. If building under a Nix toolchain on a non-NixOS Linux host, see the `LD_PRELOAD` note in [aiur-gpu-proving.md](../crates/aiur/src/trace/stark/gpu.rs).
+CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via `$ORIGIN/../lib`. If you copy `.lake/build/bin/ix` out of the build tree, copy `.lake/build/lib/` beside it. A binary linked by the Nix Rust toolchain on a non-NixOS Linux host runs on Nix glibc, whose loader does not search `/usr/lib/x86_64-linux-gnu`; the CUDA runtime then fails to open `libcuda.so.1` and reports "CUDA driver version is insufficient" (error 35). Give it the driver library and the matching `libstdc++`, and nothing else: `export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libcuda.so.1` and `export LD_LIBRARY_PATH="$(dirname "$(gcc -print-file-name=libstdc++.so.6)"):$LD_LIBRARY_PATH"`. Binaries built with the host toolchain need neither. (This note is restored from the removed GPU guide and was not re-tested for this release.)
 
 ### Build `ixcc` (certified Lean-to-x86-64 compiler)
 

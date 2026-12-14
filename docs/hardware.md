@@ -20,7 +20,7 @@ Verification and proving have dramatically different hardware footprints. Verify
 
 ## 3. Prover Memory and Sharding Controls
 
-`ix shard` and `ix prove --aggregate` share a host-memory budget model (see [prover-resource-defaults.md](../crates/aggregate-controller/src/plan.rs) and [aiur-gpu-proving.md](../crates/aiur/src/trace/stark/gpu.rs)). The default budget is 80% of the smaller of physical memory and the static cgroup ceiling, when present. An explicit `--max-ram` sets the budget for the whole process.
+`ix shard` and `ix prove --aggregate` share a host-memory budget model (implemented in [the aggregation planner](../crates/aggregate-controller/src/plan.rs) and [the GPU trace code](../crates/aiur/src/trace/stark/gpu.rs)). The default budget is 80% of the smaller of physical memory and the static cgroup ceiling, when present. An explicit `--max-ram` sets the budget for the whole process.
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -42,4 +42,4 @@ Verification and proving have dramatically different hardware footprints. Verify
 - Always pair `--out-ixes <proven.ixes>` with `ix prove --aggregate`: if any heavy leaf exceeds `AIUR_RECORD_MAX_BYTES` and is bisected, `--out-ixes` writes the updated partition required by `ix verify --aggregate --ixes`.
 - **Host & VRAM hardening:** The controller pairs predicted-record admission with a live OS `VmRSS` safety guard (deferring additional concurrent executions when `VmRSS + predicted_record > host_limit`, while always allowing at least one active executor to prevent deadlock). On CUDA lanes, prover setup is serialized (`gpu_use`), cached CUDA memory pools are released cleanly on `Ixvm` ↔ `Aggr` switches, and `DeviceTrace::write_rows` fallback tiles are bounded to 64 MiB (`WRITE_ROWS_TILE_BYTES`).
 - Keep `AIUR_LANES_CACHE_DIR` and `--spill-dir` on fast local NVMe storage; cache keys incorporate verifying keys and STARK parameters so stale proofs are never reused across parameter changes.
-- For full multi-GPU scheduling, device trace population, and reproducible benchmark harness scripts, see [aiur-gpu-proving.md](../crates/aiur/src/trace/stark/gpu.rs).
+- The guide to multi-GPU scheduling and device trace population was removed in the documentation consolidation and has no replacement in this tree. The code is [the GPU trace module](../crates/aiur/src/trace/stark/gpu.rs), and the benchmark harness is described in [benchmarking.md](benchmarking.md).

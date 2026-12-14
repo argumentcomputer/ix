@@ -62,7 +62,7 @@ through this argument.
 
 Separate non-STARK or auxiliary claim tools in Ix 0.5:
 
-- **Host admission receipts (`IXHC` v1 by default, v2 with explicit opt-in):** produced by standalone `ixck check --host-out` and replayed by `ixck verify-host` (`ix check-lean` / `ix verify-host` remain one-release deprecated aliases); see [host-admission.md](../Ix/HostAdmission.lean).
+- **Host admission receipts (`IXHC` v1 by default, v2 with explicit opt-in):** produced by standalone `ixck check --host-out` and replayed by `ixck verify-host` (`ix check-lean` / `ix verify-host` remain one-release deprecated aliases); see [Ix/HostAdmission.lean](../Ix/HostAdmission.lean).
 - **Frontend elaboration commitments** use `Ixon.ElabClaim` (`0xE8 0x0B`). `ix elab --verify-claim` reruns Ix's native frontend for `parseOnly`, `alphaEnv`, `ixonEnv` or `singleConst`. A match establishes no typing judgment or agreement with Lean. The four certified frontend circuits in `IxCCAiur/IxCCAiur/Frontend/CompiledEndToEnd.lean` are separate. No shipped verifier accepts an elaboration STARK, and `ix verify` reserves that tag.
 - **Margin inclusion proofs (`ix margin <export|prove|verify>`):** 257-byte BLAKE3 Merkle inclusion proofs over curated 256-constant export tables (≤ 262 bytes) anchored to a verified `CheckEnv` STARK root.
 
