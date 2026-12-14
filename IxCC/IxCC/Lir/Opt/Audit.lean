@@ -28,6 +28,7 @@ def entailsReason (srcEnv1 : Src.NatMap SymExpr) (srcDef1 : Src.NatSet)
     (tgtEnv1 : Src.NatMap SymExpr) (allFacts : List PFact) (smem : SymMem)
     (memEq0 : List MemFact) (inv : BlockInv) : String :=
   let one (part : String) (ok : Bool) : Option String := if ok then none else some part
+  let short (f : Std.Format) : String := ((toString f).take 240).toString
   let parts := [
     one "memory in the invariant" inv.isMemFree,
     one "a source register the invariant needs is undefined"
@@ -37,11 +38,18 @@ def entailsReason (srcEnv1 : Src.NatMap SymExpr) (srcDef1 : Src.NatSet)
         match tgtEnv1.get? y with
         | none => false
         | some ty => exprEquivFactsEx allFacts (expr.subst (srcLookup srcEnv1)) ty)).map
-      fun (y, _) => s!"target register v{y} does not match its source expression",
+      fun (y, expr) =>
+        s!"target register v{y} does not match its source expression {short (repr expr)} \
+          (target value {short (repr (tgtEnv1.get? y))})",
     (inv.srcEq.find? fun (x, expr) =>
       !(expr.isTotal && srcDef1.contains x && expr.vars.all srcDef1.contains &&
         exprEquivFactsEx allFacts (srcLookup srcEnv1 x) (expr.subst (srcLookup srcEnv1)))).map
-      fun (x, _) => s!"source equality on v{x} not implied",
+      fun (x, expr) =>
+        s!"source equality v{x} = {short (repr expr)} not implied: source value \
+          {short (repr (srcLookup srcEnv1 x))}, expression evaluates to \
+          {short (repr (expr.subst (srcLookup srcEnv1)))}; \
+          v{x} defined: {srcDef1.contains x}, expression total: {expr.isTotal}, its registers \
+          defined: {expr.vars.all srcDef1.contains}",
     one "a branch fact of the invariant is not implied"
       (checkEntails srcEnv1 srcDef1 tgtEnv1 allFacts smem memEq0
         { inv with memEq := [] }),
@@ -137,17 +145,17 @@ def rejectReason (F G : Func) (plan : FuncPlan) : String :=
   if !(G.params == F.params && G.results == F.results && G.conv == F.conv) then "interface"
   else if plan.blocks.size != F.blocks.size then "plan size"
   else
-    let bad := (List.range F.blocks.size).find? fun L =>
+    let bad := (List.range F.blocks.size).filter fun L =>
       match plan.blocks[L]? with
       | some (some bp) => !checkBlock F G plan L bp
       | some none => false
       | none => true
-    match bad with
-    | some L =>
+    let lines := (bad.take 4).map fun L =>
       match plan.blocks[L]? with
       | some (some bp) => s!"block b{L} (target b{bp.target}): {blockReason F G plan L bp}"
       | _ => s!"block b{L}: no plan"
-    | none =>
+    if !lines.isEmpty then s!"{bad.length} block(s) refused; " ++ " | ".intercalate lines
+    else
       match plan.extra.find? fun (L, bp) => !checkBlock F G plan L bp with
       | some (L, bp) => s!"versioned block b{L} (target b{bp.target}): {blockReason F G plan L bp}"
       | none =>
