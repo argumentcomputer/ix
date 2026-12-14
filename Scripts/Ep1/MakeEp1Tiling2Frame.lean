@@ -1,0 +1,222 @@
+import Lean.Data.Json
+import Ix.Claim
+import Ix.Cert.MultiStark.OuterTiling2CompiledPinned
+
+/-! # A frame for a 4-hop key-pinning EP1 verifier from a `lean-tiling2-v1` envelope (`Scripts/Ep1/MakeEp1Tiling2Frame.lean`)
+
+```
+lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean ENVELOPE FRAME [DIR [KEYS]]
+```
+
+`ENVELOPE` is a multi-hop `lean-tiling2-v1` `IXSTARK6\0` v3 envelope under the bundled keys, either
+the envelope bytes themselves or the store object `ix compress` writes (`Ixon.Proof.ser`, whose
+`proof` field is the envelope). `DIR` (default `tools/ep1-tiling2`) holds `manifest.json`,
+`outer-meta.json` and the terminal keys; `KEYS` defaults to `tools/formal-aiur.keys`. Writes
+`FRAME = encodeEp1Frame key claims payload`, the input of the pinned verifier of the envelope's mode
+and profile (`Ix.Cert.MultiStark.OuterTiling2CompiledPinned`; for a transparent envelope the
+standard input of its ELF, `Scripts/VerifyEp1Elf.sh --profile tiling2-<profile>`, run with
+`Scripts/Ep1/accept.sh`):
+- `key` is `DIR/outer-<mode>-<profile>.vk`, whose BLAKE3 must be the Lean pin;
+- `payload` is the envelope's proof bytes after the 143-byte header, whose length field it must
+  match;
+- `claims` is the terminal circuit's claim, recomputed as `ix verify` does: the header's inner
+  key digest and claim digest chained through the hop pins of `outer-meta.json`
+  (`OuterCompact.tiling2ExpectedArgs`), laid out by the terminal claim template
+  (`tiling2EncodeClaims`), serialized (`serializeMultiClaimWords`). The result is checked with
+  `OuterCompact.outerClaimOkTiling2Checked`.
+
+Refuses an envelope in another configuration (version, lowering, hop count, key policy, profile
+without a pin) and a header whose shrinker key digest is not the `KEYS` line. The verifier checks
+the proof against these claims only. Comparing the two header digests with the statement you mean
+is the caller's job (`ix verify` derives them from the aggregate root); this tool does not do it.
+Exit status `0` when the frame is written, `1` when the inputs are refused, `2` on a usage
+error. -/
+
+open Ix.Cert.MultiStark
+
+/-- Lower-case hexadecimal of a byte string. -/
+def t2FrameHex (b : ByteArray) : String :=
+  String.join (b.toList.map fun x =>
+    let s := String.ofList (Nat.toDigits 16 x.toNat)
+    if s.length == 1 then "0" ++ s else s)
+
+/-- Little-endian unsigned integer of `n` bytes at `pos`. -/
+def t2FrameLe (b : ByteArray) (pos n : Nat) : Nat :=
+  (List.range n).foldr (fun i acc => acc * 256 + b[pos + i]!.toNat) 0
+
+/-- The header is 38 parameter bytes, three 32-byte digests, the key policy byte and a
+little-endian 64-bit payload length. -/
+def t2FrameHeaderSize : Nat := 143
+
+/-- Outer FRI profile of the header parameters (bytes `20..34`). -/
+def t2FrameProfile (env : ByteArray) : Option String :=
+  let p (i : Nat) := t2FrameLe env (20 + 2 * i) 2
+  if p 0 == 4 && p 1 == 0 && p 2 == 8 && p 3 == 3 && p 5 == 0 then
+    match p 4, p 6 with
+    | 58, 28 => some "balanced"
+    | 62, 24 => some "fast"
+    | 55, 30 => some "compact"
+    | _, _ => none
+  else none
+
+/-- The 32 bytes written by 64 hexadecimal digits. -/
+def t2FrameDigestBytes (hex : String) : Option ByteArray :=
+  (CertiFri.P3.Digest.ofHex? hex).map (·.toBytes)
+
+/-- The envelope in `input`: the bytes themselves when they start with the `IXSTARK6\0` magic,
+else the `proof` field of the stored `Ixon.Proof` they serialize. -/
+def t2FrameEnvelope (input : ByteArray) : Except String ByteArray :=
+  if input.extract 0 9 == "IXSTARK6\x00".toUTF8 then .ok input
+  else match Ixon.Proof.de input with
+    | .ok p => .ok p.proof
+    | .error e => .error s!"neither an IXSTARK6 envelope nor a stored Ixon.Proof ({e})"
+
+/-- The one `shrinker <mode> <profile> <hops> lean-tiling2-v1` line of the keys file. -/
+def t2FrameShrinkerPin (keys mode profile : String) (hops : Nat) : Except String String := do
+  let prefix_ := s!"shrinker {mode} {profile} {hops} lean-tiling2-v1 "
+  match (keys.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith prefix_) with
+  | [line] => return (line.drop prefix_.length).toString
+  | _ => throw s!"expected one keys-file line {prefix_}<hex>"
+
+/-- The claim template of `outer-meta.json` or of one of its hop pins. -/
+def t2FrameClaimSpec (label : String) (j : Lean.Json) :
+    Except String OuterCompact.Tiling2ClaimSpec := do
+  let shardWidth ← (j.getObjValAs? Nat "shard_width").mapError fun e =>
+    s!"{label}.shard_width: {e}"
+  let template ← (j.getObjVal? "request_template").mapError fun e =>
+    s!"{label}.request_template: {e}"
+  let rows ← template.getArr?.mapError fun e => s!"{label}.request_template: {e}"
+  let requestTemplate ← rows.mapM fun row => do
+    let words ← row.getArr?.mapError fun e => s!"{label}.request_template: {e}"
+    words.mapM fun w => w.getNat?.mapError fun e => s!"{label}.request_template: {e}"
+  return { shardWidth, requestTemplate }
+
+/-- A hop pin of `outer-meta.json`, in the form the claim check reads. -/
+def t2FrameHopPin (idx : Nat) (j : Lean.Json) : Except String OuterCompact.OuterHopPin := do
+  let hex ← (j.getObjValAs? String "vk_digest").mapError fun e =>
+    s!"hop_pins[{idx}].vk_digest: {e}"
+  let some vkDigest := t2FrameDigestBytes hex
+    | throw s!"hop_pins[{idx}].vk_digest: expected 64 hexadecimal digits, got `{hex}`"
+  let entryCallChannel ← (j.getObjValAs? Nat "entry_call_channel").mapError fun e =>
+    s!"hop_pins[{idx}].entry_call_channel: {e}"
+  let entryFnIndex ← (j.getObjValAs? Nat "entry_fn_index").mapError fun e =>
+    s!"hop_pins[{idx}].entry_fn_index: {e}"
+  let tiling2Spec? ← match j.getObjVal? "tiling2_claim_shape" with
+    | .ok Lean.Json.null => pure none
+    | .ok shape => some <$> t2FrameClaimSpec s!"hop_pins[{idx}].tiling2_claim_shape" shape
+    | .error _ => pure none
+  return { vkDigest, entryCallChannel, entryFnIndex, tiling2Spec? }
+
+/-- `outer-meta.json` as the claim check reads it (`Ix.Cli.StarkShrinker.parseTiling2PinnedMeta`):
+the terminal claim template, whether the entrypoint takes the chained statement root, and the hop
+pins. -/
+def t2FrameMeta (text : String) :
+    Except String (OuterCompact.Tiling2ClaimSpec × Bool × List OuterCompact.OuterHopPin) := do
+  let j ← (Lean.Json.parse text).mapError fun e => s!"outer-meta.json: invalid JSON: {e}"
+  let entrypoint ← (j.getObjValAs? String "entrypoint").mapError fun e =>
+    s!"outer-meta.json: entrypoint: {e}"
+  let statementRoot ← match entrypoint with
+    | "CompressWrap::verify_root" | "FixedHop::verify_root" => pure true
+    | "MultiStark::verify_multi_stark_proof" | "FixedHop::verify_pinned" => pure false
+    | other => throw s!"outer-meta.json: unknown entrypoint `{other}`"
+  let spec ← t2FrameClaimSpec "outer-meta.json" j
+  let hopPins ← match j.getObjVal? "hop_pins" with
+    | .ok Lean.Json.null => pure []
+    | .ok pins => do
+      let arr ← pins.getArr?.mapError fun e => s!"outer-meta.json: hop_pins: {e}"
+      (List.range arr.size).mapM fun i => t2FrameHopPin i arr[i]!
+    | .error _ => pure []
+  return (spec, statementRoot, hopPins)
+
+/-- The Lean pin of a mode and profile, for those with a pinned verifier. -/
+def t2FramePin (zk : Bool) (profile : String) : Option CertiFri.P3.Digest :=
+  match zk, profile with
+  | false, "compact" => some OuterCompiled.pinnedTiling2CompactVkDigest
+  | false, "balanced" => some OuterCompiled.pinnedTiling2BalancedVkDigest
+  | true, "compact" => some OuterCompiled.pinnedTiling2ZkCompactVkDigest
+  | true, "balanced" => some OuterCompiled.pinnedTiling2ZkBalancedVkDigest
+  | _, _ => none
+
+/-- Mode and profile of an envelope this tool admits, with the hop count it carries. -/
+def t2FrameConfig (hops : Nat) (env : ByteArray) : Except String (Bool × String) := do
+  unless env.size > t2FrameHeaderSize && env.extract 0 9 == "IXSTARK6\x00".toUTF8 &&
+      t2FrameLe env 9 2 == 3 do
+    throw "not an IXSTARK6 v3 envelope"
+  unless env[19]! == 3 && env[134]! == 0 do
+    throw "not a lean-tiling2-v1 envelope under the pinned key policy"
+  unless env[18]!.toNat == hops do
+    throw s!"the envelope has {env[18]!.toNat} hops, the bundled keys are for {hops}"
+  let zk ← match env[15]! with
+    | 1 => pure false
+    | 2 => pure true
+    | m => throw s!"unknown mode tag {m}"
+  let some profile := t2FrameProfile env
+    | throw "unknown outer FRI profile"
+  return (zk, profile)
+
+/-- The frame of `env` and `key`, or why they are refused. -/
+def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile : String)
+    (env key : ByteArray) : Except String (String × ByteArray) := do
+  let mode := if zk then "stark-zk" else "stark"
+  let some pin := t2FramePin zk profile
+    | throw s!"{mode} {profile} has no pinned verifier"
+  let shrinkerPin ← t2FrameShrinkerPin keys mode profile hops
+  unless t2FrameHex (env.extract 38 70) == shrinkerPin do
+    throw s!"header shrinker key digest {t2FrameHex (env.extract 38 70)} is not the keys-file \
+      pin {shrinkerPin}"
+  unless CertiFri.P3.Blake3.hash key == pin do
+    throw s!"BLAKE3 of the key is not the Lean pin of {mode} {profile} (wrong key file?)"
+  unless env.size == t2FrameHeaderSize + t2FrameLe env 135 8 do
+    throw "the header's payload length differs from the envelope size"
+  let payload := env.extract t2FrameHeaderSize env.size
+  let innerVk := env.extract 70 102
+  let claimDigest := env.extract 102 134
+  let (spec, statementRoot, hopPins) ← t2FrameMeta metaText
+  unless hopPins.length + 1 == hops do
+    throw s!"outer-meta.json has {hopPins.length} hop pins, the manifest {hops} hops"
+  let some args := OuterCompact.tiling2ExpectedArgs statementRoot hopPins innerVk claimDigest
+    | throw "the header digests do not chain through the hop pins"
+  let some rows := OuterCompact.tiling2EncodeClaims spec args
+    | throw "the terminal claim template does not admit the chained statement"
+  let claims := OuterCompact.serializeMultiClaimWords rows
+  unless OuterCompact.outerClaimOkTiling2Checked spec statementRoot hopPins claims innerVk
+      claimDigest do
+    throw "internal: the claims do not pass outerClaimOkTiling2Checked"
+  return (s!"{mode} {profile} {hops} hops: inner key digest {t2FrameHex innerVk}, claim digest \
+    {t2FrameHex claimDigest}, {rows.size} claim row(s), proof {payload.size} bytes",
+    OuterCompiled.encodeEp1Frame key claims payload)
+
+def main (args : List String) : IO UInt32 := do
+  let (envPath, outPath, dir, keysPath) ← match args with
+    | [e, o] => pure (e, o, "tools/ep1-tiling2", "tools/formal-aiur.keys")
+    | [e, o, d] => pure (e, o, d, "tools/formal-aiur.keys")
+    | [e, o, d, f] => pure (e, o, d, f)
+    | _ =>
+      IO.eprintln "usage: lake env lean --run Scripts/Ep1/MakeEp1Tiling2Frame.lean ENVELOPE FRAME [DIR [KEYS]]"
+      return 2
+  let dirPath := System.FilePath.mk dir
+  let input ← IO.FS.readBinFile envPath
+  let keys ← IO.FS.readFile keysPath
+  let manifestText ← IO.FS.readFile (dirPath / "manifest.json")
+  let metaText ← IO.FS.readFile (dirPath / "outer-meta.json")
+  let prepared : Except String (ByteArray × Nat × Bool × String) := do
+    let env ← t2FrameEnvelope input
+    let j ← (Lean.Json.parse manifestText).mapError fun e => s!"manifest.json: invalid JSON: {e}"
+    let hops ← (j.getObjValAs? Nat "hops").mapError fun e => s!"manifest.json: hops: {e}"
+    let (zk, profile) ← t2FrameConfig hops env
+    return (env, hops, zk, profile)
+  match prepared with
+  | .error e =>
+    IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
+    return 1
+  | .ok (env, hops, zk, profile) =>
+    let mode := if zk then "stark-zk" else "stark"
+    let key ← IO.FS.readBinFile (dirPath / s!"outer-{mode}-{profile}.vk")
+    match makeTiling2Frame keys metaText hops zk profile env key with
+    | .error e =>
+      IO.eprintln s!"MakeEp1Tiling2Frame: {e}"
+      return 1
+    | .ok (summary, frame) =>
+      IO.FS.writeBinFile outPath frame
+      IO.println s!"{summary}; wrote {frame.size} bytes to {outPath}"
+      return 0
