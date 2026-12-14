@@ -1,5 +1,6 @@
 import IxCC.Recheck.OptReplayCore
 import IxCC.Cfg.Rc.NatCells
+import IxCC.Recheck.NatLib
 import IxCC.Cfg.Rc.NatCells.Box
 import IxCC.Fir.Print
 import IxCC.X86.Exe.ValidateK
@@ -13,11 +14,8 @@ import IxCC.CompileClaim
 `natCells := true`, the optimized `Fir` first given its explicit word coercions
 (`Cfg.Rc.NatCells.Box.run`). It emits an object (`-o`) and, with `--exe FILE --no-embed-cert`, the
 executable of the first root (`buildExe`), and no certificate: there is no replay, so nothing
-about the object is checked beyond what the producer's own steps check.
-
-Known gaps of this staging route, each recorded in the design:
-* a primitive whose library entry the program does not export as a root (`slowOf`) keeps a slow
-  edge that fails with `natOverflow`. -/
+about the object is checked beyond what the producer's own steps check. The `Nat` library is the
+closure's own: the entries the program proves (`NatLib`), compiled as internal roots. -/
 
 set_option autoImplicit false
 
@@ -59,31 +57,6 @@ def buildExe (p : Produced) (layout : X86.Exe.Layout) : Except Err ByteArray := 
   | .ok c => pure c.checked.bytes
   | .error e => throw { stage := .exe, code := "exe.write", message := e.render }
 
-/-- The library entry (`IxCC.BigNat.NatEntry`) that is the slow path of each `Nat` primitive. -/
-def entryName : Lam.Prim → Option String
-  | .natAdd => some "IxCC.BigNat.NatEntry.add"
-  | .natSub => some "IxCC.BigNat.NatEntry.sub"
-  | .natMul => some "IxCC.BigNat.NatEntry.mul"
-  | .natDiv => some "IxCC.BigNat.NatEntry.div"
-  | .natMod => some "IxCC.BigNat.NatEntry.mod"
-  | .natPow => some "IxCC.BigNat.NatEntry.pow"
-  | .natGcd => some "IxCC.BigNat.NatEntry.gcd"
-  | .natBeq => some "IxCC.BigNat.NatEntry.beq"
-  | .natBle => some "IxCC.BigNat.NatEntry.ble"
-  | .natBlt => some "IxCC.BigNat.NatEntry.blt"
-  | .natLand => some "IxCC.BigNat.NatEntry.land"
-  | .natLor => some "IxCC.BigNat.NatEntry.lor"
-  | .natXor => some "IxCC.BigNat.NatEntry.xor"
-  | .natShl => some "IxCC.BigNat.NatEntry.shiftLeft"
-  | .natShr => some "IxCC.BigNat.NatEntry.shiftRight"
-  | .natPred => some "IxCC.BigNat.NatEntry.pred"
-  | _ => none
-
-/-- The slow entries of a program whose roots `names` are the exports `exports`: a primitive's
-entry is the export of the root named by `entryName`, if any. -/
-def slowOf (names : List String) (exports : List Fir.FunId) : Rt.NatCells.NatSlow where
-  entry op := (entryName op).bind fun n => ((exports.zip names).find? (·.2 == n)).map (·.1)
-
 /-- How each export of `lowered` passes its arguments: the functions `Cfg.Rc.NatCells.wrapRoots`
 appends, from the first root's wrapper on, take words passed unchanged (a root's wrapper
 (`Rt.NatCells.rootWrapper`) untagged words, a root's `placedExport` placed tagged words); every
@@ -100,6 +73,7 @@ their widths and certified shapes, the word-defined registers `Box.wordDefs` fin
 lowering checks its own set, `WordDefs.checkedWordDefs`, on the consumed program), and the
 registers and result `cellsLayout` keeps raw; then that `Fir`. -/
 def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
+  let inp := (← NatLib.prepare inp).input
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
   let F := Own.Plain.plainLowerFir (Cfg.Rc.NatCells.Box.run front.firRawOpt)
@@ -121,8 +95,13 @@ def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
       cells raw [{" ".intercalate kept}] ret {width (C.retWidth f)}"
   pure ("\n".intercalate (["== natcells =="] ++ funs ++ ["== fir after Box ==", F.render]))
 
-/-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). -/
+/-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). The
+`Nat` library's entries are those the program proves (`NatLib.prepare`), compiled as internal
+roots after the user's; the slow edges call them (`NatLib.slowChecked`, which refuses a used
+primitive with no entry). -/
 def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
+  let lib ← NatLib.prepare inp
+  let inp := lib.input
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
   let boxed := Cfg.Rc.NatCells.Box.run front.firRawOpt
@@ -145,10 +124,10 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
     if !(Rt.lowerStrs candidate.base).isEmpty then
       throw { stage := .rt, code := "rt.string",
               message := "surviving string literal on the plain-RC path" }
+    let slow ← NatLib.slowChecked front.fir lib.entries lib.nUser lib.diags
     let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
         candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
-        (slow := slowOf cfg.names candidate.base.exports)).mapError
-        fun message =>
+        (slow := slow)).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
     let (compactLir, gcMap) := Lir.Gc.compactExports (Lir.Opt.run lowered.runtime.program)
     let layout : Cfg.Rc.Native.Layout :=

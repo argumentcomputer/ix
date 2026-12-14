@@ -296,7 +296,8 @@ structure Options where
   experimental : Bool := false
 
   /-- `--nat-cells`: the uncertified big-`Nat` staging route (`Recheck.NatCells.produceObject`):
-  naturals from `2^63` on as leaf cells, an object and no certificate. Only with `--replay-only`. -/
+  naturals from `2^63` on as leaf cells, an object and no certificate. Only with `--replay-only`.
+  The slow paths call the `Nat` library entries the closure proves (`Recheck.NatLib`). -/
   natCells : Bool := false
 
   /-- `verify-exe --expect-target ADDR`: the target the claim must name. -/
@@ -371,7 +372,8 @@ def usage : String :=
     "      enforced; stuck-source escape present; required for loops outside shape);",
     "  --nat-cells (with --replay-only; -o, or --exe with --no-embed-cert): uncertified big-Nat",
     "      staging route; naturals from 2^63 on as leaf cells; emits an object or executable and no",
-    "      certificate (no replay); refused at every other level; each function lowered once;",
+    "      certificate (no replay); refused at every other level; each function lowered once; the
+      slow paths call the Nat library entries the closure proves (natlib.missing otherwise);",
     "--split-recheck and --check-ct are experimental and need --experimental; their results are",
     "      advisory and not covered by the certificate, the claim or the .ix.cert trailer:",
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",

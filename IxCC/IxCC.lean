@@ -594,6 +594,7 @@ import IxCC.BigNat.Bootstrap
 import IxCC.Nat.Rep
 import IxCC.BigNat.NatEntry
 import IxCC.BigNat.Proof.NatEntry
+import IxCC.BigNat.Proof.NatLibEqns
 import IxCC.BigNat.Proof.NatPrim
 import IxCC.Rt.BigNat.Cell
 import IxCC.Xv.Alloc.Interference
@@ -634,6 +635,7 @@ import IxCC.X86.Exe.Plain.Proof.Report
 import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Plain.Proof.Shell
 import IxCC.X86.Exe.Cells.Proof.Data
+import IxCC.X86.Exe.Cells.Proof.Blocks
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
 import IxCC.X86.Exe.Bytes.Proof.Main

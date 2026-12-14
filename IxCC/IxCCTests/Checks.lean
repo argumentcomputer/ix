@@ -31,6 +31,7 @@ import IxCCTests.Lir.Opt.WideningBceTests
 import IxCCTests.Recheck.BinaryCertTests
 import IxCCTests.Recheck.PerfContractTests
 import IxCCTests.Recheck.SplitTests
+import IxCCTests.Recheck.NatLibTests
 import IxCCTests.EvalCert.RecheckFibEval
 import IxCCTests.EvalCert.RecheckFibCheck
 import IxCCTests.Lam.KernelK1

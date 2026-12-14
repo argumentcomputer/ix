@@ -644,6 +644,12 @@ def Seeds.of (h : Hints) (pins : Pins) : Seeds :=
       let acc := match p.checker? with | some c => acc.push (p.subject, c) | none => acc
       match p.comp? with | some cp => acc.push (p.subject, cp) | none => acc }
 
+/-- `s` with the `Nat` library's candidates (`AutoHints.discoverNatLib`, `(entry, theorem)`
+pairs) added: each entry read by statement (a definition's body is read whole) and each theorem
+read with its proof, so that `Table.checkNatEntry` can walk its axiom closure. -/
+def Seeds.withNatLib (s : Seeds) (cands : Array (Ixon.Address × Ixon.Address)) : Seeds :=
+  { s with statement := s.statement ++ cands.map (·.1), proofs := s.proofs ++ cands.map (·.2) }
+
 /-- Every record of an environment, read with proofs: the whole artifact, as
 ingress read it before it read only what the seeds reach (for tools and
 tests that compare the two readings). -/

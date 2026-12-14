@@ -1005,6 +1005,12 @@ theorem finishProgram_get_ne (l : Layout) (p : Lir.Program) {f : Lir.FunId} (hf 
 theorem finishProgram_main_upd (l : Layout) (p : Lir.Program) (m : Lir.FunId) :
     finishProgram l { p with main := m } = { finishProgram l p with main := m } := rfl
 
+/-- The roots the cells lowering wraps and exports: every root but the slow entries of `slow`,
+which stay internal functions a slow edge calls. -/
+def cellsUserRoots (slow : Rt.NatCells.NatSlow) (roots : List (Fir.FunId × String)) :
+    List (Fir.FunId × String) :=
+  roots.filter fun (f, _) => !Rt.NatCells.natPrims.any fun op => slow.entry op == some f
+
 /-- Certified RC array native lowering with static `ElemKind` specialization, unboxed fixed-width
 scalars (`Rt.LowerRaw`), inline RC & array fast paths, and the specialised release
 (`FastDecArr.install`, `Gen.decArr` at `l.decProc` replaced by `fastDecArr`) applied right before
@@ -1016,10 +1022,11 @@ with the checker in that mode, the array consumption resolves the limb operation
 `NatCells.libraryRefusal`, and the functions lower through `NatCells.lowerFunctions` (leaf cells,
 tag tests, slow edges) instead of `Rt.LowerRaw.functions`. The consumption and that lowering
 share one layout, `NatCells.cellsLayout` over `verifiedArrLayoutCells` (whose arrays built from
-lists of naturals that may be cells are boxed) and the word-defined registers
-`WordDefs.checkedWordDefs`, and every root is exported through the wrapper `NatCells.wrapRoots`
-appends. Every theorem about this function is stated at the default, `false`, under which `slow`
-is unused. -/
+lists of naturals that may be cells, and whose arrays listed by `toList` with 64-bit elements that
+may be `2^63` or more, are boxed) and the word-defined registers
+`WordDefs.checkedWordDefs`, and every root other than a slow entry is exported through the
+wrapper `NatCells.wrapRoots` appends (`cellsUserRoots`). Every theorem about this function is
+stated at the default, `false`, under which `slow` is unused. -/
 def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf)
@@ -1064,8 +1071,10 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
         Rt.Error.render
   let base : Lir.Program :=
     (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
-  let program := if natCells then NatCells.wrapRoots l consumed roots base else base
-  let roots := if natCells then NatCells.wrappedRoots base.funcs.size roots else roots
+  let program :=
+    if natCells then NatCells.wrapRoots l consumed (cellsUserRoots slow roots) base else base
+  let roots :=
+    if natCells then NatCells.wrappedRoots base.funcs.size (cellsUserRoots slow roots) else roots
   program.check
   return {
     program

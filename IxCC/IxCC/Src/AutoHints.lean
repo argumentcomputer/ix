@@ -591,6 +591,64 @@ def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
         found := found ++ ps
   return (msort (fun a b => cmpProposal a b == .lt) found.toList).toArray
 
+/-! ## The `Nat` library's candidate entries -/
+
+/-- The entry a standalone theorem's statement `typ` (`lvls` level parameters) proposes: with no
+level parameter, one or two `∀`s over `@Eq.{1} T lhs rhs` whose left side is a constant applied
+to the bound variables in order and whose right side's head is a pinned primitive (`prims`), that
+constant. A coarse filter only: `Src.Table.checkNatEntry` decides the statement term for term. -/
+private def natLibEntryOf (pidx : PinIndex) (prims : List Ixon.Address)
+    (resolve : UInt64 → Option _root_.Ixon.Expr) (refAt : UInt64 → Option Ixon.Address)
+    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Ixon.Address := do
+  guard (lvls == 0)
+  let eqAddr ← pidx.eqAddr?
+  let (k, body) := stripAlls resolve 2048 0 typ
+  guard (k == 1 || k == 2)
+  let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
+  let .ref eqIdx eqUs := eqHead | none
+  guard (eqUs.size == 1 && eqArgs.size == 3 && refAt eqIdx == some eqAddr)
+  let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
+  let .ref cIdx cUs := lhsHead | none
+  guard (cUs.isEmpty && lhsArgs.size == k)
+  guard ((List.range k).all fun i => isVar resolve (lhsArgs[i]!) (k - 1 - i))
+  let (rhsHead, _) := spineUnshared resolve 2048 (eqArgs[2]!) []
+  let .ref pIdx _ := rhsHead | none
+  guard ((refAt pIdx).any prims.contains)
+  refAt cIdx
+
+/-- Inspect one standalone safe theorem record for a `Nat` library candidate, without decoding
+its proof term. -/
+private def inspectNatLibThm (pidx : PinIndex) (prims : List Ixon.Address)
+    (thmAddr : Ixon.Address) (bytes : ByteArray) : Option (Ixon.Address × Ixon.Address) :=
+  let m : _root_.Ixon.GetM (Option (Ixon.Address × Ixon.Address)) := do
+    let lvls := (← _root_.Ixon.getTagN 0).value
+    let typ ← _root_.Ixon.getExpr
+    skipExpr
+    let needShare := exprHasShare typ
+    let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
+    let resolve := if needShare then shareAt bytes offsets else fun _ => none
+    let refAt := refSliceAt bytes refsOffset numRefs
+    return (natLibEntryOf pidx prims resolve refAt lvls typ).map (·, thmAddr)
+  match m.run { bytes, idx := 2 } with
+  | .ok r _ => r
+  | .error _ _ => none
+
+/-- **The `Nat` library's candidate entries** of a decoded environment under `pins`, as
+`(entry, theorem)` address pairs: every standalone safe theorem whose statement has the coarse
+shape of a canonical entry equation (`natLibEntryOf`), scanning statements only. Untrusted: each
+candidate is decided by `Recheck.NatLib.check` on the program read, which neither depends on the
+order nor trusts any candidate. -/
+def discoverNatLib (env : V3.Env) (pins : Pins) : Array (Ixon.Address × Ixon.Address) := Id.run do
+  let pidx := PinIndex.of pins
+  if pidx.eqAddr?.isNone then return #[]
+  let prims := pins.prims.map fun (_, n) => Pinned.addrOfNat n
+  let mut found : Array (Ixon.Address × Ixon.Address) := #[]
+  for (addr, bytes) in env.consts do
+    if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
+      if let some c := inspectNatLibThm pidx prims addr bytes then
+        found := found.push c
+  return found
+
 /-! ## Named `.ixe` metadata table (§4 names + §5 named → §2 constant rank) -/
 
 private def natFromBytesLE (bs : ByteArray) : Nat := Id.run do
