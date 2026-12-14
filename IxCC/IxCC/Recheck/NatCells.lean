@@ -1,6 +1,7 @@
 import IxCC.Recheck.OptReplayCore
 import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.NatCells.Box
+import IxCC.Fir.Print
 import IxCC.X86.Exe.ValidateK
 import IxCC.CompileClaim
 
@@ -86,6 +87,33 @@ def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
   if lowered.runtime.roots.any (·.1 == f) then
     lowered.runtime.program.funcs[f]?.map fun fn => fn.params.map fun _ => .word
   else lowered.reps f
+
+/-- The cells route's diagnostic dump (`--dump-ir natcells`), print-only. For each function of the
+optimized `Fir` after `Box.run`: the raw registers and result of `verifiedArrLayoutCells` with
+their widths and certified shapes, the word-defined registers `Box.wordDefs` finds on `Fir` (the
+lowering checks its own set, `WordDefs.checkedWordDefs`, on the consumed program), and the
+registers and result `cellsLayout` keeps raw; then that `Fir`. -/
+def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
+  let cfg := cfg.forInput inp
+  let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
+  let F := Own.Plain.plainLowerFir (Cfg.Rc.NatCells.Box.run front.firRawOpt)
+  let L := Cfg.Rc.ArrayNative.verifiedArrLayoutCells F
+  let W := Cfg.Rc.NatCells.Box.wordDefs F L
+  let C := Cfg.Rc.NatCells.cellsLayout W L
+  let width : Option Src.Width → String := fun
+    | some w => s!"w{w.bits}"
+    | none => "tagged"
+  let funs := F.funs.toList.map fun (f, fd) =>
+    let S := Cfg.Rc.NatCells.regShapes L f fd
+    let raw := (L.vars.getD f .leaf).toList.map fun (x, w) =>
+      s!"x{x}:w{w.bits}:{Fir.ShapeInfer.render (S.getD x .any)}"
+    let ws := (W.vars.getD f .leaf).toList.map fun (x, _) => s!"x{x}"
+    let kept := (C.vars.getD f .leaf).toList.map fun (x, _) => s!"x{x}"
+    s!"{Cfg.Rc.NatCells.funLabel F f}\n  raw [{" ".intercalate raw}] ret \
+      {width (L.retWidth f)}:{Fir.ShapeInfer.render (L.cert.fn f).ret}\n  \
+      words [{" ".intercalate ws}] ret {W.ret f}\n  \
+      cells raw [{" ".intercalate kept}] ret {width (C.retWidth f)}"
+  pure ("\n".intercalate (["== natcells =="] ++ funs ++ ["== fir after Box ==", F.render]))
 
 /-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). -/
 def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do

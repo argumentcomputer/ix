@@ -135,7 +135,8 @@ certificate on the immortal backend.
 forms of its result type and signature (`type`, `sig`; JSON; `null` when bounded ground
 first-order signature discovery does not support the result type).
 `--dump-ir LEVEL` prints a level (`lam`, `anf`, `fir`,
-`cfg`, `lir`, `xv`, `xl`, or `all`) to standard output; `--stats` prints
+`cfg`, `lir`, `xv`, `xl`, or `all`) to standard output (`natcells`, with
+`--nat-cells` only, prints that route's representation tables and its Fir); `--stats` prints
 the closure's envelope, constant root and role table address, the certified
 kernel's acceptance (records and tier constants), timings, sizes and the
 allocation outcomes, then each of the producer's word hints in full.
@@ -355,7 +356,7 @@ def usage : String :=
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] [--stats]",
-    "dump levels: lam anf fir cfg lir xv xl all",
+    "dump levels: lam anf fir cfg lir xv xl all; natcells (with --nat-cells only)",
     "defaults: --rc auto (certified zero-RC/plain-RC; --rc on strict, --rc off legacy immortal)",
     "      and certified validated Lir SSA optimization enabled (OptReplay, ixcc/opt-cert/1 or",
     "      ixcc/rc-opt-cert/1; pass --no-opt for unoptimized baseline, --opt is accepted);",
@@ -486,6 +487,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--dump-ir" :: l :: rest =>
     if l == "all" then parseRest { o with dumps := o.dumps ++ dumpLevels } rest
     else if dumpLevels.contains l then parseRest { o with dumps := o.dumps ++ [l] } rest
+    else if l == "natcells" then parseRest { o with dumps := o.dumps ++ [l] } rest
     else throw s!"unknown IR level {l}"
   | "--stats" :: rest => parseRest { o with stats := true } rest
   | "--max-records" :: v :: rest => parseRest { o with kernel := o.kernel ++ [(.maxRecords, v)] } rest
@@ -586,11 +588,13 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     throw s!"{lvl.render} mode refuses --nat-cells (an uncertified staging route with no certificate; \
       pass --replay-only)"
   if o.natCells && (o.cert.isSome || o.emitCert.isSome || o.embedCert ||
-      o.signatures.isSome || !o.dumps.isEmpty || o.stdin || o.machine || o.stats ||
+      o.signatures.isSome || o.dumps.any (· != "natcells") || o.stdin || o.machine || o.stats ||
       (o.rcExplicit && o.rc == .off) || (o.optExplicit && !o.opt)) then
     throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... --replay-only \
       [-o OUT.o] [--exe FILE --no-embed-cert [--stack BYTES] [--region BYTES]] [--rc auto|on] \
-      [--isa base|v3]"
+      [--isa base|v3] [--dump-ir natcells]"
+  if !o.natCells && o.dumps.contains "natcells" then
+    throw "--dump-ir natcells applies only with --nat-cells"
   if cmd == .compile && lvl == .grounded && o.machine then
     throw s!"the grounded level (the default) refuses --machine (HOOK (b) grounding covers plain \
       and standard-input executables only); {shapeOnlyHint}"
@@ -2302,6 +2306,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       failure .declined { stage := .rt, code := "assert.route",
                           message := "--nat-cells checks no definition assertions (@[no_rc], @[no_alloc], \
           @[in_place], @[unboxed]); a closure that carries one is refused on this route" }
+    if o.dumps.contains "natcells" then
+      IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp))
     let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
       Recheck.NatCells.produceObject cfg inp)
     let mut outputs : Array Output := #[]
