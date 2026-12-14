@@ -17,6 +17,7 @@ import IxCC.Rt.Rc.Gen.Proof.ReserveBump
 import IxCC.Rt.Rc.Gen.Proof.ReserveFree
 import IxCC.Cfg.Rc.Proof.NatCells.PackedStores
 import IxCC.Cfg.Rc.Proof.NatCells.BoxGate
+import IxCC.Cfg.Rc.Proof.NatCells.BoxEval
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -600,3 +601,9 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.wordBoxingRefusal_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.wordBoxingRefusal_sound
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.boxBind_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.boxBind_sim
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.eval_sim
