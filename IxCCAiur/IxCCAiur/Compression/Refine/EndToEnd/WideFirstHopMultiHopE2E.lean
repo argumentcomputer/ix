@@ -6,25 +6,37 @@ import Ix.Cert.ProgramBridge.OuterPinnedSourceSound
 
 The shipped `lean-tiling2-v1` ladder (`tools/ep1-tiling2/manifest.json`, `"hops": 4`) is
 
-* hop 1: a WIDE lowering (`Ix.Cert.ProgramBridge.OuterLink`) of `CompressWrap::verify_root` of
-  `MultiStark.compressWrapProgram`, proved at the compact multi-arity FRI profile under a key with
-  stage-1 pinning (`outer-meta.json`, `hop_pins[0]`, no tiling2 claim shape);
+* hop 1: `CompressWrap::verify_root` of the WIDE `MultiStark.compressWrapProgram`, proved at the
+  compact multi-arity FRI profile under a key with stage-1 pinning (`outer-meta.json`,
+  `hop_pins[0]`, no tiling2 claim shape). The Rust wrapper builds it as a SEGMENTED one-shard
+  batch backend with the FRI-aware lookup grouping
+  (`crates/stark-verifier/src/compress_wrap.rs`, `Wrapper::new_with_fri_and_entry`), and every
+  proof carries two memory-segment boundary messages per ROM width;
 * hops 2 and 3: tiling2 `FixedHop(prev_vk)` hops under pinned keys;
 * hop 4: the tiling2 `FixedHop(hop3_vk)` outer hop.
 
 Every constructor of `CompressWrapNarrowHop` carries a tiling2 link, so the multi-hop combinators
-of `CompressWrapMultiHopE2E` have no instance whose first hop is the shipped one. This file adds
-the missing hop and the combinator over ladders that contain it:
+of `CompressWrapMultiHopE2E` have no instance whose first hop has the 18-word claim of hop 1. This
+file adds hops with that claim and the combinator over ladders that contain them:
 
 * `CompressWrapWidePinnedHop`: a one-shard pinned multi-arity hop whose link is the wide
   `OuterLink` of an entry with two `[Field; 8]` parameters. Its per-hop soundness is
   `Ix.Cert.ProgramBridge.outerVerify_pinned_source_sound_bits_124` (124 bits, the same CertiFRI
-  theorems and the same key checker as the tiling2 pinned hops).
-* `LadderHop`: a wide pinned hop or any `CompressWrapNarrowHop`, with `LadderHop.toBound`.
+  theorems and the same key checker as the tiling2 pinned hops). **This is not the shipped
+  hop 1**: `OuterLink` is the UNSEGMENTED wide lowering (`lowerFullSystem … false …`, the 1-hop
+  shrinker's shape) and the hop takes `hM0 : Pf.bounds.messages = 0`, so its verifier accepts no
+  proof with boundary messages. It has the claim shape and the entry of the shipped hop 1, not
+  its circuits.
+* `WideStatedHop`: a hop with the same 18-word claim and mirror statement, given by its outer
+  specification and its per-hop soundness. This is the slot for the segmented hop 1.
+* `LadderHop`: a wide pinned hop, a stated hop or any `CompressWrapNarrowHop`, with
+  `LadderHop.toBound`.
 * `ladder_threeStage_multihop_heterogeneous_pcd_compose`: the heterogeneous three-stage
   combinator of `compressWrap_threeStage_multihop_heterogeneous_pcd_compose` over any
   `Fin (m + 1) → LadderHop`, with the same adversary model, the same `ChildKnowledgeAfter`
   assumption and the same bound shape (`workO / 2 ^ 123.7 + workI / 2 ^ 123 + ∑ κ`).
+* `firstLadder h0 tail`: any first hop followed by shipped hops; the combinator applies to it
+  as it stands.
 * `shipped_wideFirst_threeStage_multihop_heterogeneous_pcd_compose` and its four-hop instance:
   the ladder shape (wide, shipped pinned or terminal hops …).
 
@@ -44,16 +56,19 @@ package without the field: use that file's combinators for the shipped ladder.
 ## The other fields of a wide hop are hypotheses too
 
 As for every hop package of `CompressWrapMultiHopE2E`, the remaining fields of
-`CompressWrapWidePinnedHop` (the link `LO`, `hdec`, `hsys`, `hkc`) are hypotheses on a key; this
-file does not discharge them for the pinned hop-1 key. `Scripts/CheckWideHopPins.lean` evaluates
-their Boolean form on the pinned compact key Lean derives for the wide `CompressWrap::verify_root`
-(`outerKeyOfCertOf`, the derivation `outerLink_formalKey_of_checks` has a link for) and compares
-that key with `hop_pins[0].vk_digest`: every Boolean holds and the digest differs, so the shipped
-hop-1 key is not yet the key of a Lean derivation with a link theorem.
+`CompressWrapWidePinnedHop` (the link `LO`, `hdec`, `hsys`, `hkc`) are hypotheses on a key.
+`Scripts/CheckWideHopPins.lean` evaluates their Boolean form on the pinned compact key Lean
+derives for the wide `CompressWrap::verify_root` (`outerKeyOfCertOf`, the derivation
+`outerLink_formalKey_of_checks` has a link for) and compares that key with
+`hop_pins[0].vk_digest`: every Boolean holds and the digest differs. The difference is expected:
+that derivation is unsegmented with the plain lookup regrouping, and the shipped key is segmented
+with the FRI-aware one. The pinned hop-1 key is the key of no `OuterLink`.
 
-What this file does not do: the lifting from the per-hop mirror statements to the live claim
-chain (`ShippedLiveOuterClaimHolds`, which asks a tiling2 claim witness of every hop) is not
-restated for a wide first hop, and the four-stage and frontend variants are not restated.
+What this file does not do. The four-stage and frontend variants are not restated. The lifting
+to the live claim chain is in `ShippedWideFirstHopLiveClaimE2E`. As in
+`CompressWrapMultiHopHeterogeneousPcdConclusion`, the hop specifications are bound existentially
+in `LadderHeterogeneousPcdConclusion`, with their query counts and statements exposed and their
+acceptance predicates not.
 -/
 
 set_option autoImplicit false
@@ -134,10 +149,13 @@ theorem outerSourceHolds_to_compressWrap_wide_lenient
 /-! ## The wide pinned hop -/
 
 /-- **A one-shard pinned multi-arity hop with a wide link** (`stage1Pinning = true`,
-`key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`, one shard, no messages): the
-shape of hop 1 of the shipped ladder. The fields are those of `CompressWrapSinglePinnedHop`
-with the wide `OuterLink` and `WideStatementRootMirrorProvider` in place of the tiling2 link,
-its retention check and `StatementRootMirrorProvider`. -/
+`key.toPinnedSystem = some sys`, `pre ∈ {.balanced, .ultraZk}`, one shard, no messages). It has
+the entry and the claim of hop 1 of the shipped ladder and not its circuits: `OuterLink` is the
+unsegmented wide lowering, and the shipped hop 1 is a segmented batch whose proofs carry
+boundary messages, which `hM0` excludes (see the module docstring; `WideStatedHop` is the slot
+for that hop). The fields are those of `CompressWrapSinglePinnedHop` with the wide `OuterLink`
+and `WideStatementRootMirrorProvider` in place of the tiling2 link, its retention check and
+`StatementRootMirrorProvider`. -/
 structure CompressWrapWidePinnedHop where
   source : Aiur.Generic.Source Fp
   entry : String
@@ -159,46 +177,204 @@ structure CompressWrapWidePinnedHop where
   hsys : key.toPinnedSystem = some sys
   hkc : Pf.keyChecksPinnedImported pre vkBytes T balance true = true
 
-/-- **A hop of a ladder**: a wide pinned hop or any hop of `CompressWrapNarrowHop`. -/
+private theorem div_pow124_le_rpow123_7' {x : ℝ} (hx : 0 ≤ x) :
+    x / (2 : ℝ) ^ (124 : ℕ) ≤ x / (2 : ℝ) ^ (123.7 : ℝ) := by
+  have hpow : (2 : ℝ) ^ (123.7 : ℝ) ≤ (2 : ℝ) ^ (124 : ℕ) := by
+    rw [← Real.rpow_natCast (2 : ℝ) 124]
+    exact Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
+  exact div_le_div_of_nonneg_left hx (Real.rpow_pos_of_pos (by norm_num) _) hpow
+
+/-! ## A hop with the wide claim, given by its per-hop soundness -/
+
+/-- **A statement-root hop with the wide 18-word claim, given by its outer specification and its
+per-hop soundness.** The slot for a hop whose circuits are not those of `OuterLink`, such as the
+segmented batch that is hop 1 of the shipped ladder.
+
+* `idx` is the entry's callable number (word 1 of the claim), `vkBytes` the hop's key bytes
+  (the next hop's target digest is their BLAKE3 hash);
+* `spec` is the hop's outer specification (key setup, verifier, acceptance predicate), with the
+  query counts `setupQueries` and `verifyQueries`, and its statement is the wide mirror statement
+  `OuterWideCompressWrapMirrorLenientHolds idx` on the preamble of the pinned batch decoded from
+  the proof bytes (`stmt_eq`);
+* `load` is the per-query transcript load the hop's bounds are stated under, with `loadCap` a
+  bound on it. A one-shard hop has `outerHopLoad` and `2`; a hop whose verifier admits up to `S`
+  shards has a load that dominates `transcriptLoad .v6Batch (S + 1)` and the cap `S + 1`;
+* `sound_124_of_transparent` and `sound_123_7` are the two per-hop bounds of `LadderHop.Bound`,
+  in the experiment and with the work term of every other hop, for an adversary whose cost
+  under `load` is at most `W`.
+
+`WideStatedHop.ofSound124` builds one from the 124-bit bound alone. -/
+structure WideStatedHop where
+  idx : ℕ
+  vkBytes : ByteArray
+  AttO : Type
+  setupQueries : ℕ
+  verifyQueries : ℕ
+  isTransparent : Bool
+  load : DomainSep.KeyedInput → ℕ
+  loadCap : ℕ
+  load_le : ∀ x, load x ≤ loadCap
+  spec : ThreeStageOuterSpec Digest AttO
+  setupQ_eq : spec.queryBoundSetupO = setupQueries
+  verifyQ_eq : spec.queryBoundVerifyO = verifyQueries
+  stmt_eq : spec.OuterStmt = fun _ cp =>
+    OuterWideCompressWrapMirrorLenientHolds idx (pinnedBatchOf cp.2).batch.preamble
+  sound_124_of_transparent :
+    isTransparent = true →
+    ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+      (∀ vk, (adv vk).QueryBound Q) →
+      (∀ vk, (adv vk).QueryCost load W) →
+      ∀ output : A → ByteArray × ByteArray,
+        prob (fun out l =>
+            spec.OuterAccepts out.1.1 (output out.1.2) l ∧
+            ¬ spec.OuterStmt out.1.1 (output out.1.2))
+          (byteExperiment spec.verifyO
+            (spec.setupO.bind fun ko => (adv (spec.vkBytesO ko)).bind fun a => .pure (ko, a))
+            (fun p => spec.attemptO p.1 (output p.2))) [] ≤
+          (((setupQueries + Q) + verifyQueries + W : ℕ) : ℝ) / 2 ^ 124
+  sound_123_7 :
+    ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+      (∀ vk, (adv vk).QueryBound Q) →
+      (∀ vk, (adv vk).QueryCost load W) →
+      ∀ output : A → ByteArray × ByteArray,
+        prob (fun out l =>
+            spec.OuterAccepts out.1.1 (output out.1.2) l ∧
+            ¬ spec.OuterStmt out.1.1 (output out.1.2))
+          (byteExperiment spec.verifyO
+            (spec.setupO.bind fun ko => (adv (spec.vkBytesO ko)).bind fun a => .pure (ko, a))
+            (fun p => spec.attemptO p.1 (output p.2))) [] ≤
+          (((setupQueries + Q) + verifyQueries +
+            (if isTransparent then W else 0) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ)
+
+/-- **A stated hop from its 124-bit bound** (a transparent hop): the 123.7-bit bound follows. -/
+def WideStatedHop.ofSound124 (idx : ℕ) (vkBytes : ByteArray) {AttO : Type}
+    (setupQueries verifyQueries : ℕ) (load : DomainSep.KeyedInput → ℕ) (loadCap : ℕ)
+    (load_le : ∀ x, load x ≤ loadCap) (spec : ThreeStageOuterSpec Digest AttO)
+    (setupQ_eq : spec.queryBoundSetupO = setupQueries)
+    (verifyQ_eq : spec.queryBoundVerifyO = verifyQueries)
+    (stmt_eq : spec.OuterStmt = fun _ cp =>
+      OuterWideCompressWrapMirrorLenientHolds idx (pinnedBatchOf cp.2).batch.preamble)
+    (h124 : ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+      (∀ vk, (adv vk).QueryBound Q) →
+      (∀ vk, (adv vk).QueryCost load W) →
+      ∀ output : A → ByteArray × ByteArray,
+        prob (fun out l =>
+            spec.OuterAccepts out.1.1 (output out.1.2) l ∧
+            ¬ spec.OuterStmt out.1.1 (output out.1.2))
+          (byteExperiment spec.verifyO
+            (spec.setupO.bind fun ko => (adv (spec.vkBytesO ko)).bind fun a => .pure (ko, a))
+            (fun p => spec.attemptO p.1 (output p.2))) [] ≤
+          (((setupQueries + Q) + verifyQueries + W : ℕ) : ℝ) / 2 ^ 124) :
+    WideStatedHop where
+  idx := idx
+  vkBytes := vkBytes
+  AttO := AttO
+  setupQueries := setupQueries
+  verifyQueries := verifyQueries
+  isTransparent := true
+  load := load
+  loadCap := loadCap
+  load_le := load_le
+  spec := spec
+  setupQ_eq := setupQ_eq
+  verifyQ_eq := verifyQ_eq
+  stmt_eq := stmt_eq
+  sound_124_of_transparent := fun _ => h124
+  sound_123_7 := fun A adv Q W hQ hW output =>
+    le_trans (h124 A adv Q W hQ hW output) (div_pow124_le_rpow123_7' (Nat.cast_nonneg _))
+
+/-- **A hop of a ladder**: a wide pinned hop, a stated hop with the wide claim, or any hop of
+`CompressWrapNarrowHop`. -/
 inductive LadderHop where
   | wide (h : CompressWrapWidePinnedHop)
+  | stated (h : WideStatedHop)
   | narrow (h : CompressWrapNarrowHop)
 
 namespace LadderHop
 
 def vkBytes : LadderHop → ByteArray
   | .wide h => h.vkBytes
+  | .stated h => h.vkBytes
   | .narrow h => h.vkBytes
 
 def AttO : LadderHop → Type
   | .wide _ => Digest × PinnedBatch
+  | .stated h => h.AttO
   | .narrow h => h.AttO
 
 def preambleOf : LadderHop → ByteArray × ByteArray → BatchPreamble Goldilocks Digest
   | .wide _, cp => (pinnedBatchOf cp.2).batch.preamble
+  | .stated _, cp => (pinnedBatchOf cp.2).batch.preamble
   | .narrow h, cp => h.preambleOf cp
 
 noncomputable def setupQueries : LadderHop → ℕ
   | .wide h => fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
+  | .stated h => h.setupQueries
   | .narrow h => h.setupQueries
 
 noncomputable def verifyQueries : LadderHop → ℕ
   | .wide h =>
       fixedRootQueries GoldilocksExt3.starkModel h.sys h.T +
         ByteQueries.pinnedBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
+  | .stated h => h.verifyQueries
   | .narrow h => h.verifyQueries
 
 def isTransparent : LadderHop → Bool
   | .wide _ => true
+  | .stated h => h.isTransparent
   | .narrow h => h.isTransparent
+
+/-- The per-query transcript load a hop's bounds are stated under: `outerHopLoad` for the one-shard
+hops, a stated hop's own. -/
+def load : LadderHop → DomainSep.KeyedInput → ℕ
+  | .wide _ => outerHopLoad
+  | .stated h => h.load
+  | .narrow _ => outerHopLoad
+
+/-- A bound on `LadderHop.load`: what one query of another party is charged in the hop's work
+term. -/
+def loadCap : LadderHop → ℕ
+  | .wide _ => 2
+  | .stated h => h.loadCap
+  | .narrow _ => 2
+
+theorem load_le : (h : LadderHop) → ∀ x, h.load x ≤ h.loadCap
+  | .wide _ => outerHopLoad_le
+  | .stated h => h.load_le
+  | .narrow _ => outerHopLoad_le
 
 /-- The mirror statement of a hop on the preamble of its proof. -/
 def Stmt : LadderHop → BatchPreamble Goldilocks Digest → Prop
   | .wide h, pre => OuterWideCompressWrapMirrorLenientHolds h.idx pre
+  | .stated h, pre => OuterWideCompressWrapMirrorLenientHolds h.idx pre
   | .narrow h, pre => OuterTiling2CompressWrapMirrorLenientHolds h.extName h.base pre
 
+/-- **The entry's callable number of a hop with the wide 18-word claim** (`none` for a tiling2
+hop). A hop with `wideIdx? = some idx` has the statement
+`OuterWideCompressWrapMirrorLenientHolds idx` on the preamble of the pinned batch decoded from
+its proof bytes (`stmt_of_wideIdx`, `preambleOf_of_wideIdx`). -/
+def wideIdx? : LadderHop → Option ℕ
+  | .wide h => some h.idx
+  | .stated h => some h.idx
+  | .narrow _ => none
+
+theorem preambleOf_of_wideIdx {h : LadderHop} {idx : ℕ} (hw : h.wideIdx? = some idx)
+    (cp : ByteArray × ByteArray) : h.preambleOf cp = (pinnedBatchOf cp.2).batch.preamble := by
+  cases h with
+  | wide h => rfl
+  | stated h => rfl
+  | narrow h => cases hw
+
+theorem stmt_of_wideIdx {h : LadderHop} {idx : ℕ} (hw : h.wideIdx? = some idx)
+    (pre : BatchPreamble Goldilocks Digest) :
+    h.Stmt pre = OuterWideCompressWrapMirrorLenientHolds idx pre := by
+  cases h with
+  | wide h => cases hw; rfl
+  | stated h => cases hw; rfl
+  | narrow h => cases hw
+
 /-- The outer specification and per-hop soundness of a ladder hop: `CompressWrapNarrowHop.Bound`
-with the statement `LadderHop.Stmt`. -/
+with the statement `LadderHop.Stmt` and the load `LadderHop.load`. -/
 structure Bound (h : LadderHop) where
   spec : ThreeStageOuterSpec Digest h.AttO
   setupQ_eq : spec.queryBoundSetupO = h.setupQueries
@@ -208,7 +384,7 @@ structure Bound (h : LadderHop) where
     h.isTransparent = true →
     ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
       (∀ vk, (adv vk).QueryBound Q) →
-      (∀ vk, (adv vk).QueryCost outerHopLoad W) →
+      (∀ vk, (adv vk).QueryCost h.load W) →
       ∀ output : A → ByteArray × ByteArray,
         prob (fun out l =>
             spec.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -220,7 +396,7 @@ structure Bound (h : LadderHop) where
   sound_123_7 :
     ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
       (∀ vk, (adv vk).QueryBound Q) →
-      (∀ vk, (adv vk).QueryCost outerHopLoad W) →
+      (∀ vk, (adv vk).QueryCost h.load W) →
       ∀ output : A → ByteArray × ByteArray,
         prob (fun out l =>
             spec.OuterAccepts out.1.1 (output out.1.2) l ∧
@@ -230,13 +406,6 @@ structure Bound (h : LadderHop) where
             (fun p => spec.attemptO p.1 (output p.2))) [] ≤
           (((h.setupQueries + Q) + h.verifyQueries +
             (if h.isTransparent then W else 0) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ)
-
-private theorem div_pow124_le_rpow123_7' {x : ℝ} (hx : 0 ≤ x) :
-    x / (2 : ℝ) ^ (124 : ℕ) ≤ x / (2 : ℝ) ^ (123.7 : ℝ) := by
-  have hpow : (2 : ℝ) ^ (123.7 : ℝ) ≤ (2 : ℝ) ^ (124 : ℕ) := by
-    rw [← Real.rpow_natCast (2 : ℝ) 124]
-    exact Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
-  exact div_le_div_of_nonneg_left hx (Real.rpow_pos_of_pos (by norm_num) _) hpow
 
 /-- **Per-hop discharge for a wide pinned hop**: 124 bits, from
 `outerVerify_pinned_source_sound_bits_124` and the hop's `WideStatementRootMirrorProvider`. -/
@@ -276,10 +445,18 @@ theorem toBound_wide (h : CompressWrapWidePinnedHop) : Nonempty (Bound (.wide h)
       le_trans (h124 A adv Q W hQ hW output) (div_pow124_le_rpow123_7' (Nat.cast_nonneg _))
   }⟩
 
-/-- Every ladder hop has its bound: a wide hop by `toBound_wide`, a narrow hop by
-`CompressWrapNarrowHop.toBound`. -/
+/-- Every ladder hop has its bound: a wide hop by `toBound_wide`, a stated hop by its fields, a
+narrow hop by `CompressWrapNarrowHop.toBound`. -/
 theorem toBound : (h : LadderHop) → Nonempty (Bound h)
   | .wide h => toBound_wide h
+  | .stated h => ⟨{
+      spec := h.spec
+      setupQ_eq := h.setupQ_eq
+      verifyQ_eq := h.verifyQ_eq
+      stmt_eq := h.stmt_eq
+      sound_124_of_transparent := h.sound_124_of_transparent
+      sound_123_7 := h.sound_123_7
+    }⟩
   | .narrow h => by
     obtain ⟨b⟩ := CompressWrapNarrowHop.toBound h
     exact ⟨{
@@ -307,20 +484,24 @@ theorem ladderMirrorHolds_narrow {k : ℕ} (hops : Fin k → CompressWrapNarrowH
       CompressWrapMultiHopMirrorHolds (fun i => (hops i).extName) (fun i => (hops i).base) pres :=
   Iff.rfl
 
-private theorem multiHopOuterAdv_queryCost_outerHopLoad' {m : ℕ} {KAV A : Type}
+/-- The cost of the adversary of hop `j` under a load `load` bounded by `cap`: the setups of the
+other parties at `cap` per query, and the cost of `adv` under `load`. -/
+private theorem multiHopOuterAdv_queryCost_load {m : ℕ} {KAV A : Type}
     {AttO : Fin (m + 1) → Type} (j : Fin (m + 1))
     {setupAV : OracleComp ByteAns KAV} {NSAV : ℕ} (hSAV : setupAV.QueryBound NSAV)
     (specs : (i : Fin (m + 1)) → ThreeStageOuterSpec Digest (AttO i))
+    {load : DomainSep.KeyedInput → ℕ} {cap : ℕ} (hcap : ∀ x, load x ≤ cap)
     {adv : KAV × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A} {WO : ℕ}
-    (hWO : ∀ p, (adv p).QueryCost outerHopLoad WO) (vkj : ByteArray) :
-    (multiHopOuterAdv j setupAV specs adv vkj).QueryCost outerHopLoad
-      ((NSAV + ∑ i : Fin m, (specs (j.succAbove i)).queryBoundSetupO) * 2 + WO) := by
+    (hWO : ∀ p, (adv p).QueryCost load WO) (vkj : ByteArray) :
+    (multiHopOuterAdv j setupAV specs adv vkj).QueryCost load
+      ((NSAV + ∑ i : Fin m, (specs (j.succAbove i)).queryBoundSetupO) * cap + WO) := by
   unfold multiHopOuterAdv
   have hRest := (runFinComp_queryBound (fun i : Fin m =>
-    (specs (j.succAbove i)).setupO_queryBound)).queryCost outerHopLoad_le
-  refine ((hSAV.queryCost outerHopLoad_le).bind fun kAV =>
+    (specs (j.succAbove i)).setupO_queryBound)).queryCost hcap
+  refine ((hSAV.queryCost hcap).bind fun kAV =>
     hRest.bind fun ksRest =>
       (hWO _).bind fun _ => queryCost_pure _ 0).mono ?_
+  rw [Nat.add_mul]
   omega
 
 /-- **The heterogeneous three-stage conclusion over a ladder**:
@@ -328,7 +509,11 @@ private theorem multiHopOuterAdv_queryCost_outerHopLoad' {m : ℕ} {KAV A : Type
 `CompressWrapNarrowHop` and `LadderMirrorHolds` in place of `CompressWrapMultiHopMirrorHolds`.
 The experiment (`multiHopJointExp`: one shared oracle, every hop's proof output by the adversary
 and accepted natively), the assumption (`ChildKnowledgeAfter` with free `κ`) and the three bounds
-are unchanged. -/
+are unchanged, except that the adversary's transcript cost is measured per hop: `WO j` bounds its
+cost under `(hops j).load`, and in the work term of hop `j` every setup query of another party is
+charged `(hops j).loadCap`. On a ladder of wide pinned and narrow hops every load is
+`outerHopLoad` and every cap is `2`, which is the accounting of the narrow conclusion with one
+`WO` per hop. -/
 def LadderHeterogeneousPcdConclusion
     {m : ℕ} (hops : Fin (m + 1) → LadderHop)
     {progA : Aiur.Modules.Program Fp}
@@ -365,9 +550,9 @@ def LadderHeterogeneousPcdConclusion
         Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
         (AggrRel preparedA argsOf execChildren) κ →
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
-        (Q WO : ℕ),
+        (Q : ℕ) (WO : Fin (m + 1) → ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost outerHopLoad WO) →
+        (∀ j p, (adv p).QueryCost (hops j).load (WO j)) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -388,7 +573,7 @@ def LadderHeterogeneousPcdConclusion
         let workHop : Fin (m + 1) → ℝ := fun j =>
           (((NTO + NS + Q) + (hops j).verifyQueries +
             (if (hops j).isTransparent then
-              (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * 2 + WO
+              (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * (hops j).loadCap + WO j
             else 0) : ℕ) : ℝ)
         let workO : ℝ := ∑ j : Fin (m + 1), workHop j
         let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
@@ -561,28 +746,33 @@ theorem ladder_threeStage_multihop_heterogeneous_pcd_compose
           ∑ i : Fin m, (hops (j.succAbove i)).setupQueries :=
       Finset.sum_congr rfl fun i _ => (bounds (j.succAbove i)).setupQ_eq
     have hQ_j := multiHopOuterAdv_queryBound j hNS_QB specs hQ
-    have hW_j := multiHopOuterAdv_queryCost_outerHopLoad' j hNS_QB specs hWO
+    have hW_j := multiHopOuterAdv_queryCost_load j hNS_QB specs (hops j).load_le (hWO j)
     rw [hRestEq] at hQ_j hW_j
     have hB := (bounds j).sound_123_7 ((Digest × Digest) × A)
       (multiHopOuterAdv j
         (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) specs adv)
       (NS + (∑ i : Fin m, (hops (j.succAbove i)).setupQueries) + Q)
-      ((NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * 2 + WO)
+      ((NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * (hops j).loadCap + WO j)
       hQ_j hW_j (hopOut j)
     have hSumJ : (hops j).setupQueries + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries = NTO :=
       (Fin.sum_univ_succAbove (fun i => (hops i).setupQueries) j).symm
+    have hHead :
+        (hops j).setupQueries +
+            (NS + (∑ i : Fin m, (hops (j.succAbove i)).setupQueries) + Q) =
+          NTO + NS + Q := by
+      omega
     have hWorkEq :
         ((hops j).setupQueries +
             (NS + (∑ i : Fin m, (hops (j.succAbove i)).setupQueries) + Q)) +
           (hops j).verifyQueries +
           (if (hops j).isTransparent then
-            (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * 2 + WO
+            (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * (hops j).loadCap + WO j
           else 0) =
         (NTO + NS + Q) + (hops j).verifyQueries +
           (if (hops j).isTransparent then
-            (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * 2 + WO
+            (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * (hops j).loadCap + WO j
           else 0) := by
-      omega
+      rw [hHead]
     simpa only [workHop, hWorkEq] using hB
   have hUnion := (ladder_prob_union_of_perHop hops bounds
     (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
@@ -598,11 +788,44 @@ theorem ladder_threeStage_multihop_heterogeneous_pcd_compose
 
 /-! ## The shipped ladder shape -/
 
-/-- **A ladder with a wide pinned first hop followed by shipped hops** (`ShippedMultiHop`:
-pinned intermediate `FixedHop`/`CompressWrap` tiling2 hops or a terminal unpinned hop). -/
+/-- **A ladder with any first hop followed by shipped hops** (`ShippedMultiHop`: pinned
+intermediate `FixedHop`/`CompressWrap` tiling2 hops or a terminal unpinned hop). The combinator
+`ladder_threeStage_multihop_heterogeneous_pcd_compose` applies to it for every first hop, so a
+`WideStatedHop` takes the place of the wide pinned hop with no restatement. -/
+def firstLadder {m : ℕ} (h0 : LadderHop)
+    (tail : Fin (m + 1) → ShippedMultiHop) : Fin (m + 1 + 1) → LadderHop :=
+  Fin.cons h0 fun i => .narrow (tail i).toCompressWrapNarrowHop
+
+theorem firstLadder_zero {m : ℕ} (h0 : LadderHop) (tail : Fin (m + 1) → ShippedMultiHop) :
+    firstLadder h0 tail 0 = h0 :=
+  Fin.cons_zero _ _
+
+theorem firstLadder_succ {m : ℕ} (h0 : LadderHop) (tail : Fin (m + 1) → ShippedMultiHop)
+    (i : Fin (m + 1)) :
+    firstLadder h0 tail i.succ = .narrow (tail i).toCompressWrapNarrowHop :=
+  Fin.cons_succ _ _ i
+
+/-- **The combinator on a ladder with any first hop and `m + 1` shipped hops.** -/
+theorem first_threeStage_multihop_heterogeneous_pcd_compose
+    {m : ℕ} (h0 : LadderHop) (tail : Fin (m + 1) → ShippedMultiHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    LadderHeterogeneousPcdConclusion (firstLadder h0 tail) kA TA sysA kV TV sysV idxV rowCap
+      AggrRel InnerFails :=
+  ladder_threeStage_multihop_heterogeneous_pcd_compose (firstLadder h0 tail) hInner
+
+/-- **A ladder with a wide pinned first hop followed by shipped hops**: `firstLadder` at
+`.wide h0`. -/
 def wideFirstLadder {m : ℕ} (h0 : CompressWrapWidePinnedHop)
     (tail : Fin (m + 1) → ShippedMultiHop) : Fin (m + 1 + 1) → LadderHop :=
-  Fin.cons (.wide h0) fun i => .narrow (tail i).toCompressWrapNarrowHop
+  firstLadder (.wide h0) tail
 
 /-- **The combinator on a ladder with a wide pinned first hop and `m + 1` shipped hops.** -/
 theorem shipped_wideFirst_threeStage_multihop_heterogeneous_pcd_compose
@@ -620,13 +843,16 @@ theorem shipped_wideFirst_threeStage_multihop_heterogeneous_pcd_compose
       AggrRel InnerFails :=
   ladder_threeStage_multihop_heterogeneous_pcd_compose (wideFirstLadder h0 tail) hInner
 
-/-- **The shipped four-hop shape** (`tools/ep1-tiling2/manifest.json`, `"hops": 4`): a wide
-pinned `CompressWrap` hop, two pinned tiling2 hops, and the terminal tiling2 outer hop. -/
+/-- **The four-hop shape with a wide pinned first hop**: a wide pinned `CompressWrap` hop, two
+pinned tiling2 hops, and the terminal tiling2 outer hop. The shipped ladder
+(`tools/ep1-tiling2/manifest.json`, `"hops": 4`) has these claims and entries; its first hop is
+a segmented batch, for which the first hop here is to be a `LadderHop.stated`
+(`firstLadder (.stated h) ![…]`). -/
 def shippedFourHopLadder (h1 : CompressWrapWidePinnedHop) (h2 h3 : ShippedPinnedHop)
     (h4 : ShippedNarrowHop) : Fin 4 → LadderHop :=
   wideFirstLadder (m := 2) h1 ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4]
 
-/-- **The combinator on the shipped four-hop shape** (wide, tiling2, tiling2, outer). -/
+/-- **The combinator on the four-hop shape** (wide, tiling2, tiling2, outer). -/
 theorem shipped_wideFirst_threeStage_4hop_heterogeneous_pcd_compose
     (h1 : CompressWrapWidePinnedHop) (h2 h3 : ShippedPinnedHop) (h4 : ShippedNarrowHop)
     {progA : Aiur.Modules.Program Fp}
@@ -642,8 +868,7 @@ theorem shipped_wideFirst_threeStage_4hop_heterogeneous_pcd_compose
       rowCap AggrRel InnerFails :=
   ladder_threeStage_multihop_heterogeneous_pcd_compose (shippedFourHopLadder h1 h2 h3 h4) hInner
 
-/-- The first hop of the shipped four-hop shape is the wide hop, and its statement is the wide
-mirror statement. -/
+/-- The first hop of the four-hop shape is the wide hop. -/
 theorem shippedFourHopLadder_zero (h1 : CompressWrapWidePinnedHop) (h2 h3 : ShippedPinnedHop)
     (h4 : ShippedNarrowHop) : shippedFourHopLadder h1 h2 h3 h4 0 = .wide h1 := rfl
 

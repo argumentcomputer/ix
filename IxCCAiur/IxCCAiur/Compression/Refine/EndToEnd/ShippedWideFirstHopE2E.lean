@@ -2,7 +2,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.WideFirstHopMultiHopE2E
 import IxCCAiur.Compression.Refine.Outer.WideCompressWrapRefines
 
 /-!
-# The shipped wide first hop, with its source refinement proved (`Refine.EndToEnd.ShippedWideFirstHopE2E`)
+# The wide pinned first hop of the shipped program, with its source refinement proved (`Refine.EndToEnd.ShippedWideFirstHopE2E`)
 
 `WideFirstHopMultiHopE2E` composes ladders whose first hop is a `CompressWrapWidePinnedHop`, and
 that hop carries the field `prov : WideStatementRootMirrorProvider …` as a hypothesis. This file
@@ -12,8 +12,13 @@ proves that field for the shipped program:
   `MultiStark.compressWrapProgram` with `MultiStarkSource.WideCW.Matches` and a certificate on
   which `retainedOkB retainedNamesRec` passes, the provider holds
   (`Refine.Outer.verify_root_compressWrap_wide_source_lenient`).
-* `ShippedWidePinnedHop`: hop 1 of the shipped ladder as a package with no provider field. In its
-  place it has `hm : MultiStarkSource.WideCW.Matches prep` and
+* `ShippedWidePinnedHop`: the wide pinned hop at the shipped program
+  `MultiStark.compressWrapProgram`, as a package with no provider field. It has the program, the
+  entry and the claim of hop 1 of the shipped ladder; its link is the unsegmented `OuterLink` with
+  no batch messages, and the shipped hop 1 is a segmented batch with boundary messages, so this
+  package is not that hop (see the module docstring of `WideFirstHopMultiHopE2E`; the source
+  refinement proved here does not depend on the lowering and serves a segmented hop as well). In
+  place of the provider it has `hm : MultiStarkSource.WideCW.Matches prep` and
   `hret : retainedOkB retainedNamesRec LO.cert = true`,
   the two hypotheses of the same kind that every shipped tiling2 hop carries
   (`ShippedSinglePinnedHop.hm`, `.hret`). `Scripts/CheckWideHopPins.lean` evaluates both on the
@@ -22,8 +27,8 @@ proves that field for the shipped program:
   combinators of `WideFirstHopMultiHopE2E` over `ShippedWidePinnedHop`.
 
 What stays a hypothesis of the wide hop is what stays one for every hop package: the link `LO`
-and the key facts `hdec`, `hsys`, `hkc` (see the module docstring of `WideFirstHopMultiHopE2E`:
-the pinned hop-1 key is not yet the key of a Lean derivation with a link theorem).
+and the key facts `hdec`, `hsys`, `hkc`. They cannot hold of the pinned hop-1 key, which is
+segmented (see the module docstring of `WideFirstHopMultiHopE2E`).
 -/
 
 set_option autoImplicit false
@@ -77,9 +82,11 @@ theorem wideStatementRootMirrorProvider_of_matches
     Refine.Outer.verify_root_compressWrap_wide_source_lenient hm hobs
       (fun name hn j => hfb name (retainedOkB_spec hret name hn) j)
 
-/-- **Hop 1 of the shipped ladder** (`tools/ep1-tiling2/manifest.json`): the one-shard pinned
-multi-arity hop with the wide link of `CompressWrap::verify_root` of
-`MultiStark.compressWrapProgram`. The fields are those of `CompressWrapWidePinnedHop` with the
+/-- **The wide pinned hop at the shipped program**: the one-shard pinned multi-arity hop with the
+wide (unsegmented, no-message) link of `CompressWrap::verify_root` of
+`MultiStark.compressWrapProgram`. It has the program, entry and claim of hop 1 of the shipped
+ladder (`tools/ep1-tiling2/manifest.json`) and not its circuits, which are a segmented batch. The
+fields are those of `CompressWrapWidePinnedHop` with the
 source fixed to a matching preparation and the Boolean `hret` in place of the provider. -/
 structure ShippedWidePinnedHop where
   prep : Aiur.Modules.Prepared MultiStark.compressWrapProgram
@@ -132,7 +139,7 @@ theorem toWidePinnedHop_idx (h : ShippedWidePinnedHop) : h.toWidePinnedHop.idx =
 
 end ShippedWidePinnedHop
 
-/-- **The combinator on a ladder with the shipped wide first hop and `m + 1` shipped hops.** No
+/-- **The combinator on a ladder with the wide pinned first hop and `m + 1` shipped hops.** No
 provider hypothesis: the wide hop's source refinement is
 `wideStatementRootMirrorProvider_of_matches`. -/
 theorem shipped_wide_threeStage_multihop_heterogeneous_pcd_compose
@@ -150,8 +157,8 @@ theorem shipped_wide_threeStage_multihop_heterogeneous_pcd_compose
       sysV idxV rowCap AggrRel InnerFails :=
   shipped_wideFirst_threeStage_multihop_heterogeneous_pcd_compose h0.toWidePinnedHop tail hInner
 
-/-- **The combinator on the shipped four-hop ladder** (wide, tiling2, tiling2, outer), the wide
-hop's source refinement proved. -/
+/-- **The combinator on the four-hop ladder with the wide pinned first hop** (wide, tiling2,
+tiling2, outer), the wide hop's source refinement proved. -/
 theorem shipped_wide_threeStage_4hop_heterogeneous_pcd_compose
     (h1 : ShippedWidePinnedHop) (h2 h3 : ShippedPinnedHop) (h4 : ShippedNarrowHop)
     {progA : Aiur.Modules.Program Fp}
@@ -167,7 +174,7 @@ theorem shipped_wide_threeStage_4hop_heterogeneous_pcd_compose
       kV TV sysV idxV rowCap AggrRel InnerFails :=
   shipped_wideFirst_threeStage_4hop_heterogeneous_pcd_compose h1.toWidePinnedHop h2 h3 h4 hInner
 
-/-- The statement the combinator proves of the first hop of the shipped four-hop ladder: the wide
+/-- The statement the combinator proves of the first hop of the four-hop ladder: the wide
 mirror statement at the hop's entry index. -/
 theorem shippedFourHopLadder_zero_stmt (h1 : ShippedWidePinnedHop) (h2 h3 : ShippedPinnedHop)
     (h4 : ShippedNarrowHop) (pre : BatchPreamble Goldilocks Digest) :

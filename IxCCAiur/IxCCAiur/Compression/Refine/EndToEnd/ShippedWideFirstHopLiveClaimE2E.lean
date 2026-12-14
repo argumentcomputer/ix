@@ -1,34 +1,39 @@
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedWideFirstHopE2E
 
 /-!
-# The live claim chain of a ladder with a wide first hop (`Refine.EndToEnd.ShippedWideFirstHopLiveClaimE2E`)
+# The live claim chain of a ladder whose first hop has the wide claim (`Refine.EndToEnd.ShippedWideFirstHopLiveClaimE2E`)
 
 `ShippedCompressWrapMultiHopE2E` lifts the per-hop mirror statements of a tiling2 ladder to the
 live claim chain: `ShippedLiveOuterClaimHolds` (what the checked claim validators and the pin
 chain say of the hop proofs) gives `ShippedLiveOuterClaimUnchained` (the pin chain evaluates, and
 every hop's target `(vkDig i, cb i)` has an accepting proof, up to a second preimage of the
 statement digest). Both predicates ask a tiling2 claim witness of every hop, so they have no
-instance on the shipped ladder, whose first hop is wide (`WideFirstHopMultiHopE2E`). This file is
-the same lifting for a ladder whose first hop is the shipped wide hop.
+instance on the shipped ladder, whose first hop has the wide 18-word claim
+(`WideFirstHopMultiHopE2E`). This file is the same lifting for a ladder whose first hop is any
+`LadderHop` with that claim (`LadderHop.wideIdx?`): the wide pinned hop, or a `WideStatedHop`,
+the slot for the segmented hop 1 of the shipped ladder.
 
 * `batchClaimsFp_of_outerClaimOkWideCompressWrapWithEntry_pinned`: a pinned acceptance on claim
   bytes that pass `OuterCompact.outerClaimOkWideCompressWrapWithEntry idx` has, as the one claim
   of its preamble, the 18 words `1`, `idx`, eight zeros and the words of the statement digest.
   This is the wide counterpart of
   `batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned`.
-* `ShippedWideHopOuterClaimWitness`: the claim witness of the wide hop (the two hypotheses of
-  that lemma), the counterpart of `ShippedHopOuterClaimWitness.pinned`.
+* `ShippedWideHopOuterClaimWitness`: the claim witness of a hop with the wide claim (the two
+  hypotheses of that lemma, for any message bytes), the counterpart of
+  `ShippedHopOuterClaimWitness.pinned`.
 * `LadderClaimHolds`, `ladderMirror_chain_of_hopPins`: the deterministic chain theorem
   `compressWrapMultiHopMirror_chain_of_hopPins` over any `Fin (m + 1) → LadderHop`.
-* `ShippedWideLiveOuterClaimHolds`, `ShippedWideLiveOuterClaimUnchained`,
-  `shipped_wide_outerClaim_multihop_chain_sound`: the live predicates and their soundness for the
-  ladder `wideFirstLadder h0.toWidePinnedHop tail`.
+* `WideFirstLiveOuterClaimHolds`, `WideFirstLiveOuterClaimUnchained`,
+  `wideFirst_outerClaim_multihop_chain_sound`: the live predicates and their soundness for the
+  ladder `firstLadder h0 tail`; `ShippedWideLiveOuterClaim…` and
+  `shipped_wide_outerClaim_multihop_chain_sound` are their instances at the wide pinned hop.
 * `LadderLivePcdConclusion`, `ladder_live_of_threeStage_heterogeneous_conclusion`: any
   deterministic consequence of the mirror statements moved inside the event of
   `LadderHeterogeneousPcdConclusion` (`prob_mono`; the experiment, the assumption and the three
   bounds are unchanged).
-* `shipped_wide_threeStage_multihop_liveOuterClaim_pcd_compose` and its four-hop instance: the
-  three-stage conclusion on the shipped ladder shape with the live event.
+* `wideFirst_threeStage_multihop_liveOuterClaim_pcd_compose` and its four-hop instance: the
+  three-stage conclusion with the live event, for any first hop with the wide claim;
+  `shipped_wide_threeStage_…_liveOuterClaim_pcd_compose` are the instances at the wide pinned hop.
 
 The pin chain needs no new fact: `outerHopPinClaimsBytes` already has the wide branch
 (`tiling2Spec? = none`), and `outerHopPinClaimsBytes_wide` states what it computes there.
@@ -36,7 +41,8 @@ The pin chain needs no new fact: `outerHopPinClaimsBytes` already has the wide b
 What this file does not do. As in `ShippedLiveOuterClaimHolds`, the live predicate is a condition
 on the outcome inside the event, and its claim witnesses (`hacc`, `hclaim`) are conjuncts of it,
 not facts derived from the hop specifications. The hypotheses of the hop packages are unchanged
-(see `ShippedWideFirstHopE2E`). The four-stage and frontend liftings are not restated.
+(see `ShippedWideFirstHopE2E`); the wide pinned hop is not the shipped hop 1 (see
+`WideFirstHopMultiHopE2E`). The four-stage and frontend liftings are not restated.
 -/
 
 set_option autoImplicit false
@@ -149,7 +155,8 @@ private theorem wideClaimRow_toZMod {c : Array Goldilocks} {d0 d1 : Goldilocks} 
   rfl
 
 /-- **The claim of a wide statement-root hop, from its pinned acceptance.** If the pinned
-multi-arity byte verifier accepts `proofBytes` on `claimsBytes`, and `claimsBytes` passes the wide
+multi-arity byte verifier accepts `proofBytes` on `claimsBytes` with any message bytes (none for a
+one-shard unsegmented hop, the boundary messages for a segmented one), and `claimsBytes` passes the wide
 statement-root claim check `outerClaimOkWideCompressWrapWithEntry idx` for the inner key digest
 `innerVk` and the digest of the inner claims `innerCb`, then the preamble of the proof has one
 claim: `1`, `idx`, eight zeros, and the words of
@@ -157,9 +164,8 @@ claim: `1`, `idx`, eight zeros, and the words of
 `OuterWideCompressWrapMirrorLenientHolds idx` at `zeroDigest8` and that digest. -/
 theorem batchClaimsFp_of_outerClaimOkWideCompressWrapWithEntry_pinned
     {P : Profile} {G : DomainSep.KeyedInput → Digest} {vkBytes : ByteArray} {idx : ℕ}
-    {claimsBytes proofBytes innerVk innerCb : ByteArray}
-    (hacc : P.verifyBytesPinnedOf G vkBytes claimsBytes
-      (CertiFri.P3.Wire.encodeMessages #[]) proofBytes = true)
+    {claimsBytes messagesBytes proofBytes innerVk innerCb : ByteArray}
+    (hacc : P.verifyBytesPinnedOf G vkBytes claimsBytes messagesBytes proofBytes = true)
     (hclaim : outerClaimOkWideCompressWrapWithEntry idx claimsBytes innerVk
       (CertiFri.P3.blake3 innerCb) = true) :
     innerVk.size = 32 ∧
@@ -192,15 +198,14 @@ theorem batchClaimsFp_of_outerClaimOkWideCompressWrapWithEntry_pinned
   rfl
 
 /-- **The claim witness of the wide hop** on a proof `cp = (claims bytes, proof bytes)`, for the
-target `(targetVk, targetCb)`: some pinned multi-arity acceptance of `cp`, and the wide
-statement-root claim check on its claim bytes. The counterpart of
+target `(targetVk, targetCb)`: some pinned multi-arity acceptance of `cp` (any profile, key and
+message bytes), and the wide statement-root claim check on its claim bytes. The counterpart of
 `ShippedHopOuterClaimWitness.pinned` for a hop with no tiling2 claim shape. -/
 inductive ShippedWideHopOuterClaimWitness (idx : ℕ) (cp : ByteArray × ByteArray)
     (targetVk targetCb : ByteArray) : Prop where
   | pinned
-      {P : Profile} {G : DomainSep.KeyedInput → Digest} {vkBytes : ByteArray}
-      (hacc : P.verifyBytesPinnedOf G vkBytes cp.1
-        (CertiFri.P3.Wire.encodeMessages #[]) cp.2 = true)
+      {P : Profile} {G : DomainSep.KeyedInput → Digest} {vkBytes messagesBytes : ByteArray}
+      (hacc : P.verifyBytesPinnedOf G vkBytes cp.1 messagesBytes cp.2 = true)
       (hclaim : outerClaimOkWideCompressWrapWithEntry idx cp.1
         targetVk (CertiFri.P3.blake3 targetCb) = true)
 
@@ -246,11 +251,15 @@ theorem outerHopPinClaimsBytes_wide {pin : OuterHopPin} (hspec : pin.tiling2Spec
 /-! ## The deterministic chain theorem over a ladder -/
 
 /-- **The claim of a ladder hop on a preamble, for the target `(vkDig, cb)`**: what the hop's
-mirror statement `LadderHop.Stmt` is applied to. For a wide hop, the one 18-word claim; for a
-narrow hop, a tiling2 root specification of the hop's entry with the two digest arguments whose
+mirror statement `LadderHop.Stmt` is applied to. For a wide or stated hop, the one 18-word claim;
+for a narrow hop, a tiling2 root specification of the hop's entry with the two digest arguments whose
 request rows are the claims. -/
 def LadderClaimHolds : LadderHop → BatchPreamble Goldilocks Digest → ByteArray → ByteArray → Prop
   | .wide h, pre, vkDig, cb =>
+      batchClaimsFp pre =
+        [(1 : Fp) :: (h.idx : Fp) ::
+          (List.ofFn zeroDigest8 ++ List.ofFn (compressWrapStmtDigest vkDig cb))]
+  | .stated h, pre, vkDig, cb =>
       batchClaimsFp pre =
         [(1 : Fp) :: (h.idx : Fp) ::
           (List.ofFn zeroDigest8 ++ List.ofFn (compressWrapStmtDigest vkDig cb))]
@@ -268,6 +277,19 @@ theorem ladderClaimHolds_wide {h : CompressWrapWidePinnedHop}
       [(1 : Fp) :: (h.idx : Fp) ::
         (List.ofFn zeroDigest8 ++ List.ofFn (compressWrapStmtDigest vkDig cb))]) :
     LadderClaimHolds (.wide h) pre vkDig cb := hc
+
+/-- The claim of any hop with the wide claim shape (`LadderHop.wideIdx?`), on the preamble of
+its proof. -/
+theorem ladderClaimHolds_of_wideIdx {h : LadderHop} {idx : ℕ} (hw : h.wideIdx? = some idx)
+    {cp : ByteArray × ByteArray} {vkDig cb : ByteArray}
+    (hc : batchClaimsFp (pinnedBatchOf cp.2).batch.preamble =
+      [(1 : Fp) :: (idx : Fp) ::
+        (List.ofFn zeroDigest8 ++ List.ofFn (compressWrapStmtDigest vkDig cb))]) :
+    LadderClaimHolds h (h.preambleOf cp) vkDig cb := by
+  cases h with
+  | wide h => cases hw; exact hc
+  | stated h => cases hw; exact hc
+  | narrow h => cases hw
 
 theorem ladderClaimHolds_narrow {h : CompressWrapNarrowHop}
     {pre : BatchPreamble Goldilocks Digest} {vkDig cb : ByteArray}
@@ -292,6 +314,12 @@ theorem ladderMirror_of_claimHolds (h : LadderHop) {pre : BatchPreamble Goldiloc
     CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigest vkDig cb) := by
   cases h with
   | wide h =>
+    have hS' : OuterWideCompressWrapMirrorLenientHolds h.idx pre := hS
+    have hC' : batchClaimsFp pre =
+        [(1 : Fp) :: (h.idx : Fp) ::
+          (List.ofFn zeroDigest8 ++ List.ofFn (compressWrapStmtDigest vkDig cb))] := hC
+    exact hS' zeroDigest8 _ hC'
+  | stated h =>
     have hS' : OuterWideCompressWrapMirrorLenientHolds h.idx pre := hS
     have hC' : batchClaimsFp pre =
         [(1 : Fp) :: (h.idx : Fp) ::
@@ -380,38 +408,39 @@ theorem ladderMirror_chain_of_hopPins {m : ℕ} {hops : Fin (m + 1) → LadderHo
     tiling2ExpectedArgs_ofFn_eq pins vkDig cb hvk0 hpinSizes hvkStep hcbStep,
     ladderMirror_chain_lenient hChain vkDig cb hvkAll hcbSize hclaims⟩
 
-/-! ## The live predicates of a ladder with the shipped wide first hop -/
+/-! ## The live predicates of a ladder whose first hop has the wide claim -/
 
 theorem wideFirstLadder_zero {m : ℕ} (h0 : CompressWrapWidePinnedHop)
     (tail : Fin (m + 1) → ShippedMultiHop) : wideFirstLadder h0 tail 0 = .wide h0 :=
-  Fin.cons_zero _ _
+  firstLadder_zero (.wide h0) tail
 
 theorem wideFirstLadder_succ {m : ℕ} (h0 : CompressWrapWidePinnedHop)
     (tail : Fin (m + 1) → ShippedMultiHop) (i : Fin (m + 1)) :
     wideFirstLadder h0 tail i.succ = .narrow (tail i).toCompressWrapNarrowHop :=
-  Fin.cons_succ _ _ i
+  firstLadder_succ (.wide h0) tail i
 
-/-- **The live claim facts of a ladder with the shipped wide first hop and `m + 1` shipped
-hops**, the counterpart of `ShippedLiveOuterClaimHolds`. Hop `0` is the wide hop `h0`, hop
-`i.succ` is `tail i`; hop `i` proves the statement root of the target `(vkDig i, cb i)`.
+/-- **The live claim facts of a ladder whose first hop has the wide claim, followed by `m + 1`
+shipped hops**, the counterpart of `ShippedLiveOuterClaimHolds`. Hop `0` has key bytes `vk0` and
+entry number `idx0`, hop `i.succ` is `tail i`; hop `i` proves the statement root of the target
+`(vkDig i, cb i)`.
 
 * the tail is pinned except for its last hop;
-* each hop's key hashes to the key digest of the next target (`h0.vkBytes` to `vkDig 1`);
+* each hop's key hashes to the key digest of the next target (`vk0` to `vkDig 1`);
 * the pins chain the targets (`outerHopPinClaimsBytes`), with 32-byte digests and bounded claims;
-* the wide hop's proof has a `ShippedWideHopOuterClaimWitness` for `(vkDig 0, cb 0)`;
+* the first hop's proof has a `ShippedWideHopOuterClaimWitness` for `(vkDig 0, cb 0)`;
 * each tail hop's proof has a `ShippedHopOuterClaimWitness` for its target, on a root
   specification `R i` of its entry with the two digest arguments.
 
 `(vkDig 0).size = 32` is not asked: the wide claim check gives it. -/
-def ShippedWideLiveOuterClaimHolds {m : ℕ}
-    (h0 : ShippedWidePinnedHop) (tail : Fin (m + 1) → ShippedMultiHop)
+def WideFirstLiveOuterClaimHolds {m : ℕ}
+    (vk0 : ByteArray) (idx0 : ℕ) (tail : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1 + 1) → ByteArray × ByteArray)
     (pins : Fin (m + 1) → OuterHopPin)
     (vkDig cb : Fin (m + 1 + 1) → ByteArray)
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (tail i).toCompressWrapNarrowHop.base) : Prop :=
   (∀ i : Fin m, (tail i.castSucc).isPinned = true) ∧
   (tail (Fin.last m)).isPinned = false ∧
-  (_root_.Address.blake3Pure h0.vkBytes).hash = vkDig 1 ∧
+  (_root_.Address.blake3Pure vk0).hash = vkDig 1 ∧
   (∀ i : Fin m, (_root_.Address.blake3Pure (tail i.castSucc).vkBytes).hash = vkDig i.succ.succ) ∧
   (∀ i : Fin (m + 1), (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin (m + 1), vkDig i.succ = (pins i).vkDigest) ∧
@@ -423,23 +452,23 @@ def ShippedWideLiveOuterClaimHolds {m : ℕ}
   (∀ i : Fin (m + 1), (R i).args =
     [IxVM.Refinement.digestValue zeroDigest8,
      IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig i.succ) (cb i.succ))]) ∧
-  ShippedWideHopOuterClaimWitness h0.idx (cps 0) (vkDig 0) (cb 0) ∧
+  ShippedWideHopOuterClaimWitness idx0 (cps 0) (vkDig 0) (cb 0) ∧
   (∀ i : Fin (m + 1),
     ShippedHopOuterClaimWitness (tail i) (cps i.succ) (R i) (vkDig i.succ) (cb i.succ))
 
-/-- **The unchained conclusion on a ladder with the shipped wide first hop**, the counterpart of
-`ShippedLiveOuterClaimUnchained`: the pinning discipline and the key-hash chain of the live
+/-- **The unchained conclusion on a ladder whose first hop has the wide claim**, the counterpart
+of `ShippedLiveOuterClaimUnchained`: the pinning discipline and the key-hash chain of the live
 predicate, the pin chain as `HopChainValid`, `chainHopStatementsChecked` and
 `tiling2ExpectedArgs true`, and for every target `(vkDig i, cb i)` (target `0` is the one the
-wide hop proves) a key of that digest and a proof the recursive verifier accepts on `cb i`, or a
+first hop proves) a key of that digest and a proof the recursive verifier accepts on `cb i`, or a
 second preimage of some target's statement digest. -/
-def ShippedWideLiveOuterClaimUnchained {m : ℕ}
-    (h0 : ShippedWidePinnedHop) (tail : Fin (m + 1) → ShippedMultiHop)
+def WideFirstLiveOuterClaimUnchained {m : ℕ}
+    (vk0 : ByteArray) (tail : Fin (m + 1) → ShippedMultiHop)
     (pins : Fin (m + 1) → OuterHopPin)
     (vkDig cb : Fin (m + 1 + 1) → ByteArray) : Prop :=
   (∀ i : Fin m, (tail i.castSucc).isPinned = true) ∧
   (tail (Fin.last m)).isPinned = false ∧
-  (_root_.Address.blake3Pure h0.vkBytes).hash = vkDig 1 ∧
+  (_root_.Address.blake3Pure vk0).hash = vkDig 1 ∧
   (∀ i : Fin m, (_root_.Address.blake3Pure (tail i.castSucc).vkBytes).hash = vkDig i.succ.succ) ∧
   HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
     (vkDig (Fin.last (m + 1))) (CertiFri.P3.blake3 (cb (Fin.last (m + 1)))) ∧
@@ -460,9 +489,76 @@ def ShippedWideLiveOuterClaimUnchained {m : ℕ}
         (WireBridge.ofBytes pb.data.toList) = 1) ∨
   (∃ i : Fin (m + 1 + 1), CompressWrapStatementSecondPreimage (vkDig i) (cb i)))
 
-/-- **Live claim chain soundness on a ladder with the shipped wide first hop**: the mirror
-statements of every hop and the live claim facts give the unchained conclusion. The counterpart
-of `shipped_outerClaimOkTiling2Checked_multihop_chain_sound`. -/
+/-- The live claim facts for the wide pinned first hop `h0`: `WideFirstLiveOuterClaimHolds` at
+its key bytes and entry number. -/
+def ShippedWideLiveOuterClaimHolds {m : ℕ}
+    (h0 : ShippedWidePinnedHop) (tail : Fin (m + 1) → ShippedMultiHop)
+    (cps : Fin (m + 1 + 1) → ByteArray × ByteArray)
+    (pins : Fin (m + 1) → OuterHopPin)
+    (vkDig cb : Fin (m + 1 + 1) → ByteArray)
+    (R : (i : Fin (m + 1)) → Tiling2RootSpec (tail i).toCompressWrapNarrowHop.base) : Prop :=
+  WideFirstLiveOuterClaimHolds h0.vkBytes h0.idx tail cps pins vkDig cb R
+
+/-- The unchained conclusion for the wide pinned first hop `h0`:
+`WideFirstLiveOuterClaimUnchained` at its key bytes. -/
+def ShippedWideLiveOuterClaimUnchained {m : ℕ}
+    (h0 : ShippedWidePinnedHop) (tail : Fin (m + 1) → ShippedMultiHop)
+    (pins : Fin (m + 1) → OuterHopPin)
+    (vkDig cb : Fin (m + 1 + 1) → ByteArray) : Prop :=
+  WideFirstLiveOuterClaimUnchained h0.vkBytes tail pins vkDig cb
+
+/-- **Live claim chain soundness on a ladder whose first hop has the wide claim**: the mirror
+statements of every hop and the live claim facts give the unchained conclusion. The first hop is
+any `LadderHop` with `wideIdx? = some idx0` (a wide pinned hop or a `WideStatedHop`). The
+counterpart of `shipped_outerClaimOkTiling2Checked_multihop_chain_sound`. -/
+theorem wideFirst_outerClaim_multihop_chain_sound {m : ℕ}
+    (h0 : LadderHop) {idx0 : ℕ} (hw : h0.wideIdx? = some idx0)
+    (tail : Fin (m + 1) → ShippedMultiHop)
+    (cps : Fin (m + 1 + 1) → ByteArray × ByteArray)
+    (hChain : LadderMirrorHolds (firstLadder h0 tail)
+      (fun i => (firstLadder h0 tail i).preambleOf (cps i)))
+    (pins : Fin (m + 1) → OuterHopPin)
+    (vkDig cb : Fin (m + 1 + 1) → ByteArray)
+    (R : (i : Fin (m + 1)) → Tiling2RootSpec (tail i).toCompressWrapNarrowHop.base)
+    (hLive : WideFirstLiveOuterClaimHolds h0.vkBytes idx0 tail cps pins vkDig cb R) :
+    WideFirstLiveOuterClaimUnchained h0.vkBytes tail pins vkDig cb := by
+  obtain ⟨hPinPre, hLastUnp, hVk0, hVkBind, hpinSizes, hvkStep, hcbStep, hcbSize,
+    hRname, hRargs, hwit0, hwit⟩ := hLive
+  have hclaims : ∀ i : Fin (m + 1 + 1),
+      LadderClaimHolds (firstLadder h0 tail i)
+        ((firstLadder h0 tail i).preambleOf (cps i)) (vkDig i) (cb i) := by
+    intro i
+    refine Fin.cases ?_ (fun j => ?_) i
+    · rw [firstLadder_zero]
+      exact ladderClaimHolds_of_wideIdx hw hwit0.batchClaimsFp_eq
+    · rw [firstLadder_succ]
+      exact ladderClaimHolds_narrow (R j) (hRname j) (hRargs j)
+        (hwit j).batchClaimsFp_eq_requestClaimRows
+  obtain ⟨hchk, hexp, hlen⟩ := ladderMirror_chain_of_hopPins hChain pins vkDig cb
+    hwit0.targetVk_size hpinSizes hvkStep hcbStep hcbSize hclaims
+  exact ⟨hPinPre, hLastUnp, hVk0, hVkBind,
+    (chainHopStatementsChecked_eq_some_iff _ _ _ _ _).mp hchk, hchk, hexp, hlen⟩
+
+/-- **The innermost statement root from the first hop's claim witness**: the mirror statements of
+the ladder and the first hop's witness for `(innerVk, innerClaims)` give the mirror of the
+statement root of the inner proof. The counterpart of
+`shipped_outerClaimOkTiling2Checked_multihop_innerRoot`. -/
+theorem wideFirst_outerClaim_multihop_innerRoot {m : ℕ}
+    (h0 : LadderHop) {idx0 : ℕ} (hw : h0.wideIdx? = some idx0)
+    (tail : Fin (m + 1) → ShippedMultiHop)
+    (cps : Fin (m + 1 + 1) → ByteArray × ByteArray)
+    (hChain : LadderMirrorHolds (firstLadder h0 tail)
+      (fun i => (firstLadder h0 tail i).preambleOf (cps i)))
+    {innerVk innerClaims : ByteArray}
+    (hwit₀ : ShippedWideHopOuterClaimWitness idx0 (cps 0) innerVk innerClaims) :
+    CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigest innerVk innerClaims) := by
+  have h : (firstLadder h0 tail 0).Stmt ((firstLadder h0 tail 0).preambleOf (cps 0)) := hChain 0
+  rw [firstLadder_zero] at h
+  exact ladderMirror_of_claimHolds h0 h
+    (ladderClaimHolds_of_wideIdx hw hwit₀.batchClaimsFp_eq)
+
+/-- **Live claim chain soundness on a ladder with the wide pinned first hop**:
+`wideFirst_outerClaim_multihop_chain_sound` at `.wide h0.toWidePinnedHop`. -/
 theorem shipped_wide_outerClaim_multihop_chain_sound {m : ℕ}
     (h0 : ShippedWidePinnedHop) (tail : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1 + 1) → ByteArray × ByteArray)
@@ -472,28 +568,12 @@ theorem shipped_wide_outerClaim_multihop_chain_sound {m : ℕ}
     (vkDig cb : Fin (m + 1 + 1) → ByteArray)
     (R : (i : Fin (m + 1)) → Tiling2RootSpec (tail i).toCompressWrapNarrowHop.base)
     (hLive : ShippedWideLiveOuterClaimHolds h0 tail cps pins vkDig cb R) :
-    ShippedWideLiveOuterClaimUnchained h0 tail pins vkDig cb := by
-  obtain ⟨hPinPre, hLastUnp, hVk0, hVkBind, hpinSizes, hvkStep, hcbStep, hcbSize,
-    hRname, hRargs, hwit0, hwit⟩ := hLive
-  have hclaims : ∀ i : Fin (m + 1 + 1),
-      LadderClaimHolds (wideFirstLadder h0.toWidePinnedHop tail i)
-        ((wideFirstLadder h0.toWidePinnedHop tail i).preambleOf (cps i)) (vkDig i) (cb i) := by
-    intro i
-    refine Fin.cases ?_ (fun j => ?_) i
-    · rw [wideFirstLadder_zero]
-      exact ladderClaimHolds_wide (h := h0.toWidePinnedHop) hwit0.batchClaimsFp_eq
-    · rw [wideFirstLadder_succ]
-      exact ladderClaimHolds_narrow (R j) (hRname j) (hRargs j)
-        (hwit j).batchClaimsFp_eq_requestClaimRows
-  obtain ⟨hchk, hexp, hlen⟩ := ladderMirror_chain_of_hopPins hChain pins vkDig cb
-    hwit0.targetVk_size hpinSizes hvkStep hcbStep hcbSize hclaims
-  exact ⟨hPinPre, hLastUnp, hVk0, hVkBind,
-    (chainHopStatementsChecked_eq_some_iff _ _ _ _ _).mp hchk, hchk, hexp, hlen⟩
+    ShippedWideLiveOuterClaimUnchained h0 tail pins vkDig cb :=
+  wideFirst_outerClaim_multihop_chain_sound (.wide h0.toWidePinnedHop) (idx0 := h0.idx) rfl
+    tail cps hChain pins vkDig cb R hLive
 
-/-- **The innermost statement root from the wide hop's claim witness**: the mirror statements of
-the ladder and the wide hop's witness for `(innerVk, innerClaims)` give the mirror of the
-statement root of the inner proof. The counterpart of
-`shipped_outerClaimOkTiling2Checked_multihop_innerRoot`. -/
+/-- **The innermost statement root from the wide pinned hop's claim witness**:
+`wideFirst_outerClaim_multihop_innerRoot` at `.wide h0.toWidePinnedHop`. -/
 theorem shipped_wide_outerClaim_multihop_innerRoot {m : ℕ}
     (h0 : ShippedWidePinnedHop) (tail : Fin (m + 1) → ShippedMultiHop)
     (cps : Fin (m + 1 + 1) → ByteArray × ByteArray)
@@ -501,11 +581,9 @@ theorem shipped_wide_outerClaim_multihop_innerRoot {m : ℕ}
       (fun i => (wideFirstLadder h0.toWidePinnedHop tail i).preambleOf (cps i)))
     {innerVk innerClaims : ByteArray}
     (hwit₀ : ShippedWideHopOuterClaimWitness h0.idx (cps 0) innerVk innerClaims) :
-    CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigest innerVk innerClaims) := by
-  have h := hChain 0
-  rw [wideFirstLadder_zero] at h
-  exact ladderMirror_of_claimHolds (.wide h0.toWidePinnedHop) h
-    (ladderClaimHolds_wide (h := h0.toWidePinnedHop) hwit₀.batchClaimsFp_eq)
+    CompressWrapMirrorLenient zeroDigest8 (compressWrapStmtDigest innerVk innerClaims) :=
+  wideFirst_outerClaim_multihop_innerRoot (.wide h0.toWidePinnedHop) (idx0 := h0.idx) rfl
+    tail cps hChain hwit₀
 
 /-! ## The live event inside the three-stage conclusion -/
 
@@ -556,9 +634,9 @@ def LadderLivePcdConclusion
         Class (IsVmNode kA kV) (VmChildStatementWithCap rowCap kA kV sysV TV idxV)
         (AggrRel preparedA argsOf execChildren) κ →
       ∀ (A : Type) (adv : (Digest × Digest) × (Fin (m + 1) → ByteArray) → OracleComp ByteAns A)
-        (Q WO : ℕ),
+        (Q : ℕ) (WO : Fin (m + 1) → ℕ),
         (∀ p, (adv p).QueryBound Q) →
-        (∀ p, (adv p).QueryCost outerHopLoad WO) →
+        (∀ j p, (adv p).QueryCost (hops j).load (WO j)) →
         ∀ (hopOut : (i : Fin (m + 1)) → (Digest × Digest) × A → ByteArray × ByteArray)
           (rootI : (Digest × Digest) ×
             (((Fin (m + 1) → Digest) × A) × (Fin (m + 1) → Bool)) → ByteNode),
@@ -582,7 +660,7 @@ def LadderLivePcdConclusion
         let workHop : Fin (m + 1) → ℝ := fun j =>
           (((NTO + NS + Q) + (hops j).verifyQueries +
             (if (hops j).isTransparent then
-              (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * 2 + WO
+              (NS + ∑ i : Fin m, (hops (j.succAbove i)).setupQueries) * (hops j).loadCap + WO j
             else 0) : ℕ) : ℝ)
         let workO : ℝ := ∑ j : Fin (m + 1), workHop j
         let workI : ℝ := (((NS + Q_in) + R.verifier.queries + max (W_in true) (W_in false) : ℕ) : ℝ)
@@ -677,7 +755,7 @@ theorem ladder_live_of_threeStage_heterogeneous_conclusion
       _ _
   exact ⟨Valid, ch, hValid, hChGood, hChVm, hMono.trans hp1, hMono.trans hp2, hMono.trans hp3⟩
 
-/-- **The three-stage conclusion with the live event, on a ladder with the shipped wide first
+/-- **The three-stage conclusion with the live event, on a ladder with the wide pinned first
 hop and `m + 1` shipped hops.** In the joint experiment of
 `shipped_wide_threeStage_multihop_heterogeneous_pcd_compose` (same adversary, same
 `ChildKnowledgeAfter` assumption, same three bounds), the event "every hop's proof is accepted,
@@ -705,8 +783,8 @@ theorem shipped_wide_threeStage_multihop_liveOuterClaim_pcd_compose
       shipped_wide_outerClaim_multihop_chain_sound h0 tail cps hMir pins vkDig cb R hLive)
     (shipped_wide_threeStage_multihop_heterogeneous_pcd_compose h0 tail hInner)
 
-/-- **The three-stage conclusion with the live event on the shipped four-hop ladder** (wide,
-tiling2, tiling2, outer). -/
+/-- **The three-stage conclusion with the live event on the four-hop ladder with the wide pinned
+first hop** (wide, tiling2, tiling2, outer). -/
 theorem shipped_wide_threeStage_4hop_liveOuterClaim_pcd_compose
     (h1 : ShippedWidePinnedHop) (h2 h3 : ShippedPinnedHop) (h4 : ShippedNarrowHop)
     {progA : Aiur.Modules.Program Fp}
@@ -730,7 +808,79 @@ theorem shipped_wide_threeStage_4hop_liveOuterClaim_pcd_compose
   shipped_wide_threeStage_multihop_liveOuterClaim_pcd_compose (m := 2) h1
     ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4] hInner
 
+/-- **The three-stage conclusion with the live event, on a ladder whose first hop has the wide
+claim, followed by `m + 1` shipped hops.** The first hop is any `LadderHop` with
+`wideIdx? = some idx0`: a wide pinned hop, or a `WideStatedHop` given by its own per-hop
+soundness (the slot for the segmented hop 1 of the shipped ladder). In the joint experiment of
+`first_threeStage_multihop_heterogeneous_pcd_compose` (same adversary, same
+`ChildKnowledgeAfter` assumption, same three bounds), the event "every hop's proof is accepted,
+the inner verifier accepts, `WideFirstLiveOuterClaimHolds` holds of the hop proofs, and
+`WideFirstLiveOuterClaimUnchained` fails or the inner statement fails" has the stated
+probability bound. -/
+theorem wideFirst_threeStage_multihop_liveOuterClaim_pcd_compose
+    {m : ℕ} (h0 : LadderHop) {idx0 : ℕ} (hw : h0.wideIdx? = some idx0)
+    (tail : Fin (m + 1) → ShippedMultiHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    LadderLivePcdConclusion (firstLadder h0 tail) kA TA sysA kV TV sysV idxV
+      rowCap AggrRel InnerFails
+      ((i : Fin (m + 1)) → Tiling2RootSpec (tail i).toCompressWrapNarrowHop.base)
+      (WideFirstLiveOuterClaimHolds h0.vkBytes idx0 tail)
+      (WideFirstLiveOuterClaimUnchained h0.vkBytes tail) :=
+  ladder_live_of_threeStage_heterogeneous_conclusion (firstLadder h0 tail)
+    (fun cps pins vkDig cb R hMir hLive =>
+      wideFirst_outerClaim_multihop_chain_sound h0 hw tail cps hMir pins vkDig cb R hLive)
+    (first_threeStage_multihop_heterogeneous_pcd_compose h0 tail hInner)
+
+/-- **The three-stage conclusion with the live event on a four-hop ladder whose first hop has
+the wide claim** (first hop, tiling2, tiling2, outer): the shape of the shipped ladder, for any
+first hop `h1` with `wideIdx? = some idx1`. -/
+theorem wideFirst_threeStage_4hop_liveOuterClaim_pcd_compose
+    (h1 : LadderHop) {idx1 : ℕ} (hw : h1.wideIdx? = some idx1)
+    (h2 h3 : ShippedPinnedHop) (h4 : ShippedNarrowHop)
+    {progA : Aiur.Modules.Program Fp}
+    {kA : Key} {TA : FixedTrace Goldilocks} {sysA : System Goldilocks Digest}
+    {kV : Key} {TV : FixedTrace Goldilocks} {sysV : System Goldilocks Digest}
+    {idxV rowCap : Nat}
+    {AggrRel : Aiur.Modules.Prepared progA → (ByteArray → List (Aiur.SourceValue Fp)) →
+      (List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop) →
+      ByteNode → List ByteNode → Prop}
+    {InnerFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop}
+    (hInner : InnerPcd123Bound kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails) :
+    LadderLivePcdConclusion
+      (firstLadder (m := 2) h1
+        ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4])
+      kA TA sysA kV TV sysV idxV rowCap AggrRel InnerFails
+      ((i : Fin 3) → Tiling2RootSpec
+        ((![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4] :
+          Fin 3 → ShippedMultiHop) i).toCompressWrapNarrowHop.base)
+      (WideFirstLiveOuterClaimHolds h1.vkBytes idx1
+        ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4])
+      (WideFirstLiveOuterClaimUnchained h1.vkBytes
+        ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4]) :=
+  wideFirst_threeStage_multihop_liveOuterClaim_pcd_compose (m := 2) h1 hw
+    ![.pinnedIntermediate h2, .pinnedIntermediate h3, .terminalUnpinned h4] hInner
+
 /-! ## Axiom fences -/
+
+/-- info: 'Refine.EndToEnd.ShippedWideFirstHopLiveClaimE2E.wideFirst_outerClaim_multihop_chain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms wideFirst_outerClaim_multihop_chain_sound
+
+/-- info: 'Refine.EndToEnd.ShippedWideFirstHopLiveClaimE2E.wideFirst_outerClaim_multihop_innerRoot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms wideFirst_outerClaim_multihop_innerRoot
+
+/-- info: 'Refine.EndToEnd.ShippedWideFirstHopLiveClaimE2E.wideFirst_threeStage_4hop_liveOuterClaim_pcd_compose' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms wideFirst_threeStage_4hop_liveOuterClaim_pcd_compose
 
 /-- info: 'Refine.EndToEnd.ShippedWideFirstHopLiveClaimE2E.batchClaimsFp_of_outerClaimOkWideCompressWrapWithEntry_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
