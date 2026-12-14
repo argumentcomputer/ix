@@ -300,6 +300,10 @@ private def funcCallsFun (F : Func) (g : FunId) : Bool :=
     b.body.any (fun | .call _ g' _ => g' == g | _ => false) ||
     match b.term with | .tail g' _ => g' == g | _ => false
 
+/-- Whether `F` calls `g` other than by a tail call. -/
+private def funcCallsFunNonTail (F : Func) (g : FunId) : Bool :=
+  F.blocks.any fun b => b.body.any fun | .call _ g' _ => g' == g | _ => false
+
 /-- Set of blocks belonging to any natural loop in `F`. -/
 private def loopBlockSet (F : Func) : Src.NatSet :=
   let n := F.blocks.size
@@ -398,9 +402,13 @@ def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                         else none
                 | _ => none
 
-/-- Find a non-recursive `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`)
-to expose constant initial arguments and small helper bodies directly to the caller, whose callee
-`deny` lets into `fi`. -/
+/-- Find a `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`) to
+expose constant initial arguments and small helper bodies directly to the caller, whose callee
+`deny` lets into `fi`. The callee may reach `fi` again only by tail calls, so a pair of mutually
+tail-recursive functions becomes one function with a self tail call; and that self tail call is
+itself a site (`gi = fi`, no other self call), so the merged body is copied into itself while it
+stays within the size caps. Each copy lets the caller's facts (a parity tested at entry) fold the
+copied entry tests. -/
 def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : Option Label :=
   match p.funcs[fi]? with
   | none => none
@@ -413,13 +421,16 @@ def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
             if blk.cold then none
             else match blk.term with
             | .tail gi as =>
-                if gi == fi || copyDenied deny gi fi then none
+                if copyDenied deny gi fi then none
                 else match p.funcs[gi]? with
                 | none => none
                 | some callee =>
                     let hotBlks := funcHotBlockCount callee
                     let hotStmts := funcHotStmtCount callee
                     let hasNonRcStore := funcHasHotNonRcStore callee
+                    let recOk :=
+                      if gi == fi then !funcCallsFunNonTail callee fi
+                      else !funcCallsFun callee gi && !funcCallsFunNonTail callee fi
                     let smallEnough :=
                       if hasNonRcStore then
                         if isWrapper then hotBlks ≤ 16 && hotStmts ≤ 64 && callee.blocks.size ≤ 32
@@ -429,8 +440,7 @@ def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                         else hotBlks ≤ 8 && hotStmts ≤ 24
                     if smallEnough &&
                        caller.blocks.size + callee.blocks.size ≤ 200 &&
-                       !funcCallsFun callee gi &&
-                       !funcCallsFun callee fi &&
+                       recOk &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then
                       some b
