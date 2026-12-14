@@ -94,7 +94,7 @@ theorem family (r : Run kb cb pb) (weak : verifyBatchBytesPinnedWeak kb cb pb = 
   simp only [hd, Bool.and_eq_true] at weak
   refine ⟨d, hc, he, ?_, weak.1.2⟩
   simp only [familyGateWeak, decide_eq_true_eq]
-  exact ⟨⟨root, by rw [VerifyBytesPinnedImported.keyWith_eq_self hr, hk]⟩, _, hv⟩
+  exact ⟨⟨root, by rw [VerifyBytesPinnedImported.keyWith_eq_self hr, hk]⟩, ⟨_, hv⟩, weak.1.2⟩
 
 /-- info: 'Refine.EndToEnd.CompiledIxVMFixedLeaf.public_claim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

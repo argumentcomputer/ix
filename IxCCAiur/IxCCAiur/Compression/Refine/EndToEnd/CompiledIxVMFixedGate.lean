@@ -55,7 +55,7 @@ private theorem gate_of_pinned (hd : decodeKey kb = some k)
     familyGate (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true := by
   simp only [verifyBatchBytesPinned, verifyBatchBytesPinnedWith, hd, Bool.and_eq_true] at strong
   simp only [familyGate, decide_eq_true_eq]
-  refine ⟨⟨root, ?_⟩, CertiFri.P3.Encoding.keyedDigest, ?_⟩
+  refine ⟨⟨root, ?_⟩, ⟨CertiFri.P3.Encoding.keyedDigest, ?_⟩, strong.1.2⟩
   · rw [VerifyBytesPinnedImported.keyWith_eq_self hr, encodeKey_of_decodeKey hd]
   · rw [Profile.verifyBytesPinnedOf_keyedDigest]
     exact strong.2

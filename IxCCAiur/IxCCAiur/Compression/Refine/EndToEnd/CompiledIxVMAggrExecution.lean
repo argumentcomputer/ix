@@ -123,7 +123,7 @@ theorem checkedBatch_of_verified
   have ha : familyIdx kA kV n = some true := h.aggr
   simp only [twoKeyVerifier, RomVerifier.dispatch, ha, Option.elim, twoKeyVerifiers,
     Bool.cond_true, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
-  obtain ⟨⟨d, hd⟩, G, hg⟩ := hv.2
+  obtain ⟨⟨d, hd⟩, ⟨G, hg⟩, -⟩ := hv.2
   obtain ⟨a, b, row⟩ := checkEntry_spec h.row
   have claims := claims_of_accepted hg row
   rw [hd] at hg
@@ -243,7 +243,7 @@ theorem ChildResult.family {ap : AllowedParams} {ad : Digest32Words}
   simp only [hd, Bool.and_eq_true] at weak
   refine ⟨?_, weak.1.2, fun hkind => ?_⟩
   · simp only [familyGateWeak, decide_eq_true_eq]
-    exact ⟨⟨root, by rw [VerifyBytesPinnedImported.keyWith_eq_self hr, hk]⟩, _, hv⟩
+    exact ⟨⟨root, by rw [VerifyBytesPinnedImported.keyWith_eq_self hr, hk]⟩, ⟨_, hv⟩, weak.1.2⟩
   · rcases hc with ⟨hzero, _⟩ | ⟨_, a, b, ⟨row, hdecode, hwords⟩, _, _⟩
     · omega
     obtain ⟨-, -, _, _, _, _, pb, -, -, -, hcl, -, hb, -, -, hpre, -, -⟩ :=
