@@ -1,16 +1,20 @@
 import IxCC.Recheck.DefAsserts
 import IxCC.Cfg.Rc.Proof.Array.Activation
+import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 
 /-! # The raw-program gate: what it proves about the program the lowering inlined
 
-* `lowerNative_rawLower`: the raw program `DefAsserts.rawLower` recomputes is the program
-  `ArrayInline.lowerNative` finished (`ArrayNative.rawProgram l funcs main ll`).
+* `lowerNative_rawLower` / `lowerNative_rawLowerCells`: the raw program `DefAsserts.rawLower` /
+  `DefAsserts.rawLowerCells` recomputes is the program `ArrayInline.lowerNative` finished
+  (`ArrayNative.rawProgram l funcs main ll`).
 * `allowProcs_rawProgram`: every id an annotation admits names, in that raw program, the
   procedure `Cfg.Rc.RawGate.allowProcs` pairs it with.
 * `run_frames_reach`: along `Lir.step` on any program, every frame of every state reached from
   activations of `Reach raw f` runs a function of `Reach raw f`.
 * `checkRaw_frames`: under the gate, every executed frame runs a source function or an admitted
-  procedure; `noRc_frames` and `noAlloc_frames` name the procedures that are never entered. -/
+  procedure; `noRc_frames`, `noAlloc_frames`, `cells_noRc_frames`, `cells_noAlloc_frames`, and
+  `checkRaw_noSlowUnique` name the procedures (including counted-cells slow edges, leaf-cell
+  allocations, and limb wrappers) that are never entered. -/
 
 set_option autoImplicit false
 
@@ -43,6 +47,30 @@ theorem lowerNative_rawLower {config : Rt.Config} {F : Fir.Program}
   simp only [arrRawTablesOf, arrLayoutOf_eq, layoutOf, consumed] at hfn
   unfold rawLower
   simp only [hmain, hca, hfn, bind, Except.bind, pure, Except.pure, Except.mapError, layoutOf]
+
+/-- The raw program `rawLowerCells` recomputes from the lowering's inputs and slow table is the
+program `ArrayInline.lowerNative … (natCells := true) slow` finished (`ArrayInline.finishProgram`),
+split, and wrapped with `NatCells.wrapRoots`. -/
+theorem lowerNative_rawLowerCells {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {slow : Rt.NatCells.NatSlow}
+    {lowered : Rt.Lowered}
+    (h : ArrayInline.lowerNative config F bodies P borrows uniqs ll true slow = .ok lowered) :
+    ∃ funcs main pairs rs,
+      funcs.length = (layoutOf P).sourceCount ∧
+      rawLowerCells F bodies P borrows uniqs ll slow =
+        .ok (ArrayNative.rawProgram (layoutOf P) funcs main ll) ∧
+      lowered.program = NatCells.wrapRoots (layoutOf P) (consumed P pairs) rs
+        ((ArrayInline.finishProgram (layoutOf P)
+          (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges) := by
+  obtain ⟨main, pairs, funcs, rs, adm, -, hprog, -⟩ := Cells.cells_lowerNative_parts h
+  refine ⟨funcs, main, pairs, rs, adm.lowered.2, ?_, hprog⟩
+  have hmain := adm.exportsHead
+  have hca := adm.consuming
+  have hfn := adm.lowering
+  simp only [Cells.cellsL, Cells.cellsW, Cells.cellsArrL, layoutOf, consumed] at hca hfn
+  unfold rawLowerCells
+  simp only [hmain, hca, hfn, bind, Except.bind, pure, Except.pure, layoutOf]
 
 /-! ## Each admitted id names its procedure in the raw program -/
 
@@ -77,7 +105,7 @@ private theorem toRaw {t : Nat} {fn : Lir.Func}
   simp only [hne, ↓reduceIte] at h
   exact h
 
-private theorem raw_arr {t k : Nat} (ht : t = ArrayNative.arrBase l + k) (hk : k < 117)
+private theorem raw_arr {t k : Nat} (ht : t = ArrayNative.arrBase l + k) (hk : k < 128)
     {fn : Lir.Func} (hfn : (ArrayNative.arrayProcs l ll)[k]? = some fn) :
     (ArrayNative.rawProgram l funcs main ll).funcs[t]? = some fn := by
   subst ht
@@ -102,7 +130,8 @@ private theorem raw_packed {j : Nat} (hj : j < 80) {fn : Lir.Func}
     (ArrayNative.rawProgram l funcs main ll).funcs[ArrayNative.arrBase l + 27 + j]? = some fn := by
   refine raw_arr hlen main ll (k := 27 + j) (by omega) (by omega) ?_
   rw [arrayProcs_eq, show 27 + j = 15 + (12 + j) by omega,
-    getElem?_append_of_len (arrBaseProcs_length _ _ ll), getElem?_append_of_len (arrWrapperFuncs_length' _),
+    getElem?_append_of_len (arrBaseProcs_length _ _ ll),
+    getElem?_append_of_len (arrWrapperFuncs_length' _),
     List.getElem?_append_left (by rw [arrPackedProcs_length']; exact hj)]
   exact hfn
 
@@ -111,10 +140,37 @@ private theorem raw_uniq {i : Nat} (hi : i < 10) {fn : Lir.Func}
     (ArrayNative.rawProgram l funcs main ll).funcs[ArrayNative.arrBase l + 107 + i]? = some fn := by
   refine raw_arr hlen main ll (k := 107 + i) (by omega) (by omega) ?_
   rw [arrayProcs_eq, show 107 + i = 15 + (12 + (80 + i)) by omega,
-    getElem?_append_of_len (arrBaseProcs_length _ _ ll), getElem?_append_of_len (arrWrapperFuncs_length' _),
+    getElem?_append_of_len (arrBaseProcs_length _ _ ll),
+    getElem?_append_of_len (arrWrapperFuncs_length' _),
     getElem?_append_of_len (arrPackedProcs_length' _),
     List.getElem?_append_left (by rw [ArrayUniq.arrUniqProcs_length]; exact hi)]
   exact hfn
+
+private theorem raw_toLimbs :
+    (ArrayNative.rawProgram l funcs main ll).funcs[ArrayNative.toLimbsId l]? =
+      some (wrapToLimbs (packedWrappers l .w64)) := by
+  refine raw_arr hlen main ll (k := 126) rfl (by decide) ?_
+  rw [arrayProcs_eq, show 126 = 15 + (12 + (80 + (10 + (1 + (8 + 0))))) by decide,
+    getElem?_append_of_len (arrBaseProcs_length _ _ ll),
+    getElem?_append_of_len (arrWrapperFuncs_length' _),
+    getElem?_append_of_len (arrPackedProcs_length' _),
+    getElem?_append_of_len (ArrayUniq.arrUniqProcs_length _ _),
+    getElem?_append_of_len (n := 1) rfl,
+    getElem?_append_of_len (n := 8) rfl]
+  rfl
+
+private theorem raw_ofLimbs :
+    (ArrayNative.rawProgram l funcs main ll).funcs[ArrayNative.ofLimbsId l]? =
+      some (wrapOfLimbs (packedWrappers l .w64)) := by
+  refine raw_arr hlen main ll (k := 127) rfl (by decide) ?_
+  rw [arrayProcs_eq, show 127 = 15 + (12 + (80 + (10 + (1 + (8 + 1))))) by decide,
+    getElem?_append_of_len (arrBaseProcs_length _ _ ll),
+    getElem?_append_of_len (arrWrapperFuncs_length' _),
+    getElem?_append_of_len (arrPackedProcs_length' _),
+    getElem?_append_of_len (ArrayUniq.arrUniqProcs_length _ _),
+    getElem?_append_of_len (n := 1) rfl,
+    getElem?_append_of_len (n := 8) rfl]
+  rfl
 
 private theorem raw_packedOps (pw : X86.Width) {j : Nat} (hj : j < 10) {fn : Lir.Func}
     (hfn : (arrPackedProcs (ArrayNative.staticFns l) ll)[10 * ArrayNative.packedKindIndex pw + j]? =
@@ -129,8 +185,9 @@ private theorem raw_packedOps (pw : X86.Width) {j : Nat} (hj : j < 10) {fn : Lir
   exact raw_packed hlen main ll hk hfn
 
 private theorem raw_packedWrap (pw : X86.Width) {j : Nat} (hj : j < 10) {fn : Lir.Func}
-    (hfn : (arrPackedProcs (ArrayNative.staticFns l) ll)[40 + 10 * ArrayNative.packedKindIndex pw + j]? =
-      some fn) :
+    (hfn :
+      (arrPackedProcs (ArrayNative.staticFns l) ll)[40 + 10 * ArrayNative.packedKindIndex pw + j]?
+        = some fn) :
     (ArrayNative.rawProgram l funcs main ll).funcs[ArrayNative.arrPackedWrapperId l pw j]? =
       some fn := by
   have hk : 40 + 10 * ArrayNative.packedKindIndex pw + j < 80 := by
@@ -185,9 +242,12 @@ theorem pureProcs_rawProgram :
   · exact raw_arr hlen main ll (k := 3) rfl (by decide) rfl
   · exact raw_arr hlen main ll (k := 5) rfl (by decide) rfl
   · exact raw_arr hlen main ll (k := 6) rfl (by decide) rfl
-  · exact raw_arr hlen main ll (k := 15) (by unfold ArrayNative.arrOpWrapperId; omega) (by decide) rfl
-  · exact raw_arr hlen main ll (k := 17) (by unfold ArrayNative.arrOpWrapperId; omega) (by decide) rfl
-  · exact raw_arr hlen main ll (k := 18) (by unfold ArrayNative.arrOpWrapperId; omega) (by decide) rfl
+  · exact raw_arr hlen main ll (k := 15) (by unfold ArrayNative.arrOpWrapperId; omega)
+      (by decide) rfl
+  · exact raw_arr hlen main ll (k := 17) (by unfold ArrayNative.arrOpWrapperId; omega)
+      (by decide) rfl
+  · exact raw_arr hlen main ll (k := 18) (by unfold ArrayNative.arrOpWrapperId; omega)
+      (by decide) rfl
   · exact raw_packedOps hlen main ll pw (j := 1) (by decide) (by cases pw <;> rfl)
   · exact raw_packedOps hlen main ll pw (j := 2) (by decide) (by cases pw <;> rfl)
   · exact raw_packedWrap hlen main ll pw (j := 1) (by decide) (by cases pw <;> rfl)
@@ -198,7 +258,8 @@ theorem allocProcs_rawProgram :
   intro p hp
   simp only [allocProcs, packedWidths, List.mem_append, List.mem_cons, List.mem_flatMap,
     List.not_mem_nil, or_false] at hp
-  rcases hp with (⟨⟨c, i⟩, hci, (rfl | rfl)⟩ | (rfl | rfl)) | ⟨pw, -, (rfl | rfl | rfl | rfl)⟩
+  rcases hp with (⟨⟨c, i⟩, hci, (rfl | rfl)⟩ | (rfl | rfl | rfl | rfl)) |
+    ⟨pw, -, (rfl | rfl | rfl | rfl)⟩
   · have hc : l.ctors[i]? = some c := List.mem_zipIdx_iff_getElem?.mp hci
     exact toRaw hlen main ll
       (by have := bound_ctor hc; simp only [Layout.allocWrapper, ArrayNative.arrReuseBase,
@@ -211,6 +272,8 @@ theorem allocProcs_rawProgram :
       (arrRaw_alloc_proc hlen main i hc ll)
   · exact raw_arr hlen main ll (k := 2) rfl (by decide) rfl
   · exact raw_arr hlen main ll (k := 13) rfl (by decide) rfl
+  · exact raw_toLimbs hlen main ll
+  · exact raw_ofLimbs hlen main ll
   · exact raw_packedOps hlen main ll pw (j := 0) (by decide) (by cases pw <;> rfl)
   · exact raw_packedOps hlen main ll pw (j := 6) (by decide) (by cases pw <;> rfl)
   · exact raw_packedWrap hlen main ll pw (j := 0) (by decide) (by cases pw <;> rfl)
@@ -247,13 +310,16 @@ theorem countProcs_rawProgram :
   have hb : ∀ t, t ≤ l.init → t < ArrayNative.arrReuseBase l + 1 + 4 * l.ctors.length := by
     intro t ht; simp only [ArrayNative.arrReuseBase, ArrayNative.arrBase]; omega
   rcases hp with (rfl | rfl | rfl | rfl) | rfl
-  · exact toRaw hlen main ll (hb _ (by simp only [Layout.incWrapper, Layout.init, Layout.incProc]; omega))
+  · exact toRaw hlen main ll
+      (hb _ (by simp only [Layout.incWrapper, Layout.init, Layout.incProc]; omega))
       (arrRaw_inc_wrapper hlen main ll)
-  · exact toRaw hlen main ll (hb _ (by simp only [Layout.decWrapper, Layout.init, Layout.incProc]; omega))
+  · exact toRaw hlen main ll
+      (hb _ (by simp only [Layout.decWrapper, Layout.init, Layout.incProc]; omega))
       (arrRaw_dec_wrapper hlen main ll)
   · exact toRaw hlen main ll (hb _ (by simp only [Layout.init, Layout.incProc]; omega))
       (arrRaw_inc_proc hlen main ll)
-  · exact toRaw hlen main ll (hb _ (by simp only [Layout.decProc, Layout.init, Layout.incProc]; omega))
+  · exact toRaw hlen main ll
+      (hb _ (by simp only [Layout.decProc, Layout.init, Layout.incProc]; omega))
       (arrRaw_dec_proc hlen main ll)
   · exact raw_arr hlen main ll (k := 4) rfl (by decide) rfl
 
@@ -272,7 +338,8 @@ theorem staticReuseProcs_rawProgram :
       (arrRaw_reuseUWrapper hlen main i hc ll)
 
 theorem staticReleaseProcs_rawProgram :
-    ∀ p ∈ staticReleaseProcs l, (ArrayNative.rawProgram l funcs main ll).funcs[p.1]? = some p.2 := by
+    ∀ p ∈ staticReleaseProcs l,
+      (ArrayNative.rawProgram l funcs main ll).funcs[p.1]? = some p.2 := by
   intro p hp
   simp only [staticReleaseProcs, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with (rfl | rfl) | hp
@@ -332,11 +399,13 @@ theorem allowProcs_rawProgram (a : Annot) :
     · exact raw_arr hlen main ll (k := 0) rfl (by decide) rfl
     · exact raw_arr hlen main ll (k := 1) rfl (by decide) rfl
     · exact raw_arr hlen main ll (k := 5) rfl (by decide) rfl
-    · exact raw_arr hlen main ll (k := 17) (by unfold ArrayNative.arrOpWrapperId; omega) (by decide) rfl
+    · exact raw_arr hlen main ll (k := 17) (by unfold ArrayNative.arrOpWrapperId; omega)
+        (by decide) rfl
     · exact packedBlock_rawProgram hlen main ll p hp
     · exact packedUniqProcs_rawProgram hlen main ll p hp
     · exact pushUniqProcs_rawProgram hlen main ll p hp
-    · exact countProcs_rawProgram hlen main ll p (by simp only [countProcs, List.mem_append]; exact Or.inl hp)
+    · exact countProcs_rawProgram hlen main ll p
+        (by simp only [countProcs, List.mem_append]; exact Or.inl hp)
     · exact freeProcs_rawProgram hlen main ll p hp
 
 /-- Every id the semantic `@[no_rc]` route admits names its procedure in the raw program. -/
@@ -558,9 +627,10 @@ def resetReuseIds (l : Layout) (i : Nat) : List Lir.FunId :=
   [ ArrayNative.arrResetWrapper l i, ArrayNative.arrResetUWrapper l i,
     ArrayNative.arrReuseWrapper l i, ArrayNative.arrReuseUWrapper l i ]
 
-/-- The array runtime procedures that allocate or free a cell. -/
+/-- The array and `Nat`-limb runtime procedures that allocate or free a cell. -/
 def arrAllocIds (l : Layout) : List Lir.FunId :=
-  [ArrayNative.arrBase l + 2, ArrayNative.arrBase l + 13, ArrayNative.freeLeafId l] ++
+  [ArrayNative.arrBase l + 2, ArrayNative.arrBase l + 13, ArrayNative.freeLeafId l,
+   ArrayNative.toLimbsId l, ArrayNative.ofLimbsId l] ++
     packedWidths.flatMap fun pw =>
       [ ArrayNative.arrPackedOpsBase l pw, ArrayNative.arrPackedOpsBase l pw + 6,
         ArrayNative.arrPackedWrapperId l pw 0, ArrayNative.arrPackedWrapperId l pw 6,
@@ -578,7 +648,7 @@ private theorem mem_allocProcs {l : Layout} {ll : ListLayout} {x : Lir.FunId}
     · exact ⟨i, hi, Or.inl rfl⟩
     · exact ⟨i, hi, Or.inr rfl⟩
   · right
-    rcases hp with rfl | rfl <;> simp [arrAllocIds]
+    rcases hp with rfl | rfl | rfl | rfl <;> simp [arrAllocIds]
   · right
     simp only [arrAllocIds, List.mem_append, List.mem_flatMap]
     right
@@ -621,7 +691,8 @@ private theorem notMem_forbidden_of_noAlloc {l : Layout} {ll : ListLayout} {x : 
       Layout.allocProc, Layout.decProc, Layout.init, Layout.incProc, ArrayNative.arrBase,
       ArrayNative.arrReuseBase, ArrayNative.arrIsUniqueProc, ArrayNative.arrResetWrapper,
       ArrayNative.arrResetUWrapper, ArrayNative.arrReuseWrapper, ArrayNative.arrReuseUWrapper,
-      ArrayNative.freeLeafId, ArrayNative.arrOpWrapperId, ArrayNative.arrPackedOpsBase,
+      ArrayNative.freeLeafId, ArrayNative.toLimbsId, ArrayNative.ofLimbsId,
+      ArrayNative.arrOpWrapperId, ArrayNative.arrPackedOpsBase,
       ArrayNative.arrPackedWrapperId, ArrayNative.arrPackedWrapperBase,
       ArrayNative.opsPushUniqId, ArrayNative.pushUniqWrapId, ArrayNative.packedKindIndex,
       ArrayUniq.setUniqId, ArrayUniq.setUniqBase, ArrayUniq.ensureUniqId,
@@ -651,10 +722,10 @@ private theorem notMem_forbidden_of_noRc {l : Layout} {ll : ListLayout} {x : Lir
         Layout.incProc, ArrayNative.arrBase, ArrayNative.arrReuseBase,
         ArrayNative.arrIsUniqueProc, ArrayNative.arrResetWrapper, ArrayNative.arrResetUWrapper,
         ArrayNative.arrReuseWrapper, ArrayNative.arrReuseUWrapper, ArrayNative.freeLeafId,
-        ArrayNative.arrPackedOpsBase, ArrayNative.arrPackedWrapperId,
-        ArrayNative.arrPackedWrapperBase, ArrayNative.opsPushUniqId, ArrayNative.pushUniqWrapId,
-        ArrayNative.packedKindIndex, ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase,
-        ArrayUniq.elemKindIndex] at hx ⊢
+        ArrayNative.toLimbsId, ArrayNative.ofLimbsId, ArrayNative.arrPackedOpsBase,
+        ArrayNative.arrPackedWrapperId, ArrayNative.arrPackedWrapperBase,
+        ArrayNative.opsPushUniqId, ArrayNative.pushUniqWrapId, ArrayNative.packedKindIndex,
+        ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex] at hx ⊢
       delta Lir.FunId at *
       omega
 
@@ -700,5 +771,195 @@ theorem noRc_frames {l : Layout} {ll : ListLayout} {funcs : List Lir.Func}
   rcases hb with hb | ⟨p, hp, hpe, -⟩
   · exact Or.inl hb
   · exact Or.inr (List.mem_map.mpr ⟨p, hp, hpe⟩)
+
+/-! ## Counted-cells slow edges and leaf-cell allocations -/
+
+/-- The slow-edge uniqueness wrapper (`ArrayUniq.ensureUniqId l (.packed .w64)`) is not admitted
+by `@[no_alloc]`, `@[no_rc]`, or `@[in_place]`. -/
+theorem notMem_slowUnique_allow (l : Layout) (ll : ListLayout) {a : Annot}
+    (ha : a ≠ .unboxed) :
+    ArrayUniq.ensureUniqId l (.packed .w64) ∉ allow l ll a := by
+  intro hmem
+  cases a with
+  | noAlloc =>
+    obtain ⟨-, huniq, -, -⟩ := notMem_forbidden_of_noAlloc (Or.inr hmem)
+    exact huniq (by simp [uniqTestIds])
+  | noRc =>
+    obtain ⟨-, huniq, -⟩ := notMem_forbidden_of_noRc (Or.inr hmem)
+    exact huniq (by simp [uniqTestIds])
+  | inPlace =>
+    simp only [allow, allowProcs, List.map_append, List.mem_append] at hmem
+    rcases hmem with ((((hmem | hmem) | hmem) | hmem) | hmem)
+    · obtain ⟨-, huniq, -, -⟩ := notMem_forbidden_of_noAlloc (ll := ll) (Or.inr hmem)
+      exact huniq (by simp [uniqTestIds])
+    · simp only [countProcs, cellCountProcs, List.map_append, List.map_cons, List.map_nil,
+        List.mem_append, List.mem_cons, List.not_mem_nil, or_false,
+        ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        ArrayNative.arrBase, Layout.incWrapper, Layout.decWrapper, Layout.decProc,
+        Layout.init, Layout.incProc] at hmem
+      delta Lir.FunId at *
+      omega
+    · simp only [staticReuseProcs, List.mem_map, List.mem_flatMap, List.mem_cons,
+        List.not_mem_nil, or_false] at hmem
+      obtain ⟨p, ⟨⟨c, i⟩, _, rfl | rfl⟩, heq⟩ := hmem
+      · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+          ArrayNative.arrResetUWrapper, ArrayNative.arrReuseBase, ArrayNative.arrBase,
+          Layout.init, Layout.incProc] at heq
+        delta Lir.FunId at *
+        omega
+      · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+          ArrayNative.arrReuseUWrapper, ArrayNative.arrReuseBase, ArrayNative.arrBase,
+          Layout.init, Layout.incProc] at heq
+        delta Lir.FunId at *
+        omega
+    · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
+        ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        ArrayUniq.setUniqId, ArrayUniq.setUniqBase, Layout.init, Layout.incProc] at hmem
+      delta Lir.FunId at *
+      omega
+    · simp only [freeProcs, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
+        ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        ArrayNative.freeLeafId, ArrayNative.arrBase, Layout.init, Layout.incProc] at hmem
+      delta Lir.FunId at *
+      omega
+  | unboxed => exact absurd rfl ha
+
+/-- The slow-edge uniqueness wrapper (`ArrayUniq.ensureUniqId l (.packed .w64)`) is not admitted
+by the semantic `@[no_rc]` route either. -/
+theorem notMem_slowUnique_allowStaticRelease (l : Layout) (ll : ListLayout) :
+    ArrayUniq.ensureUniqId l (.packed .w64) ∉ allowStaticRelease l ll := by
+  intro hmem
+  simp only [allowStaticRelease, List.mem_append] at hmem
+  rcases hmem with hmem | hmem
+  · exact notMem_slowUnique_allow l ll (by decide) hmem
+  · simp only [staticReleaseProcs, staticReuseProcs, List.map_append, List.map_cons,
+      List.map_nil, List.mem_append, List.mem_map, List.mem_flatMap, List.mem_cons,
+      List.not_mem_nil, or_false] at hmem
+    rcases hmem with (hmem | hmem) | ⟨p, ⟨⟨c, i⟩, _, rfl | rfl⟩, heq⟩
+    · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        Layout.decWrapper, Layout.init, Layout.incProc] at hmem
+      delta Lir.FunId at *
+      omega
+    · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        Layout.decProc, Layout.init, Layout.incProc] at hmem
+      delta Lir.FunId at *
+      omega
+    · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        ArrayNative.arrResetUWrapper, ArrayNative.arrReuseBase, ArrayNative.arrBase,
+        Layout.init, Layout.incProc] at heq
+      delta Lir.FunId at *
+      omega
+    · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+        ArrayNative.arrReuseUWrapper, ArrayNative.arrReuseBase, ArrayNative.arrBase,
+        Layout.init, Layout.incProc] at heq
+      delta Lir.FunId at *
+      omega
+
+/-- **No counted-cells slow edge under `@[no_alloc]`, `@[no_rc]`, or `@[in_place]`**: under
+`checkRaw`, no function reachable from `f` in `raw` calls the slow-edge uniqueness wrapper
+`ArrayUniq.ensureUniqId l (.packed .w64)` (which every counted-cells slow block calls). -/
+theorem checkRaw_noSlowUnique {l : Layout} {ll : ListLayout} {raw : Lir.Program}
+    {a : Annot} (ha : a ≠ .unboxed) {f : Lir.FunId}
+    (hg : checkRaw l ll raw a f = .ok ()) :
+    ∀ g, Reach raw f g → ∀ fn, raw.funcs[g]? = some fn →
+      ArrayUniq.ensureUniqId l (.packed .w64) ∉ callees fn := by
+  intro g hrg fn hfn hcal
+  obtain ⟨fn', hfn', -, hcs⟩ := checkRaw_sound hg g hrg
+  rw [hfn] at hfn'
+  cases hfn'
+  rcases hcs _ hcal with hlt | hmem
+  · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+      Layout.init, Layout.incProc] at hlt
+    delta Lir.FunId at *
+    omega
+  · exact notMem_slowUnique_allow l ll ha hmem
+
+/-- **No counted-cells slow edge on the semantic `@[no_rc]` route**: under `checkRawWith` over
+`allowStaticRelease`, no function reachable from `f` in `raw` calls the slow-edge uniqueness
+wrapper `ArrayUniq.ensureUniqId l (.packed .w64)`. -/
+theorem checkRawWith_staticRelease_noSlowUnique {label : String} {l : Layout} {ll : ListLayout}
+    {raw : Lir.Program} {f : Lir.FunId}
+    (hg : checkRawWith label l (allowStaticRelease l ll) raw f = .ok ()) :
+    ∀ g, Reach raw f g → ∀ fn, raw.funcs[g]? = some fn →
+      ArrayUniq.ensureUniqId l (.packed .w64) ∉ callees fn := by
+  intro g hrg fn hfn hcal
+  obtain ⟨fn', hfn', -, hcs⟩ := checkRawWith_sound hg g hrg
+  rw [hfn] at hfn'
+  cases hfn'
+  rcases hcs _ hcal with hlt | hmem
+  · simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex,
+      Layout.init, Layout.incProc] at hlt
+    delta Lir.FunId at *
+    omega
+  · exact notMem_slowUnique_allowStaticRelease l ll hmem
+
+/-- **`@[no_alloc]` on a counted-cells raw program**: for any accepted cells lowering
+(`ArrayInline.lowerNative … true slow = .ok lowered`), when `checkRaw … .noAlloc f` accepts its
+raw program `raw` (`rawLowerCells`), every frame reached from `f` in `raw` runs a source function
+or a pure procedure of `pureProcs`, and never enters `l.incWrapper`, the slow-edge uniqueness
+wrapper `ArrayUniq.ensureUniqId l (.packed .w64)`, the counted leaf-cell allocator
+`(ArrayNative.packedOpsFns l .w64).alloc`, `wrapToLimbs`/`wrapOfLimbs`, or any other count,
+uniqueness-test, reset/reuse, or allocation/free procedure. -/
+theorem cells_noAlloc_frames {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {slow : Rt.NatCells.NatSlow}
+    {lowered : Rt.Lowered} {raw : Lir.Program} {f : Lir.FunId}
+    (h : ArrayInline.lowerNative config F bodies P borrows uniqs ll true slow = .ok lowered)
+    (hraw : rawLowerCells F bodies P borrows uniqs ll slow = .ok raw)
+    (hg : checkRaw (layoutOf P) ll raw .noAlloc f = .ok ())
+    {s t : Lir.State} (hs : ∀ fr ∈ s.stack, Reach raw f fr.fn) (hsteps : Steps raw s t) :
+    let l := layoutOf P
+    ∀ fr ∈ t.stack,
+      (fr.fn < l.sourceCount ∨
+        ∃ p ∈ pureProcs l, p.1 = fr.fn ∧ raw.funcs[fr.fn]? = some p.2) ∧
+      fr.fn ≠ l.incWrapper ∧
+      fr.fn ≠ ArrayUniq.ensureUniqId l (.packed .w64) ∧
+      fr.fn ≠ (ArrayNative.packedOpsFns l .w64).alloc ∧
+      fr.fn ≠ ArrayNative.toLimbsId l ∧
+      fr.fn ≠ ArrayNative.ofLimbsId l ∧
+      fr.fn ∉ countIds l ∧ fr.fn ∉ uniqTestIds l ∧ fr.fn ∉ arrAllocIds l := by
+  obtain ⟨funcs, main, -, -, hlen, hraw', -⟩ := lowerNative_rawLowerCells h
+  rw [hraw'] at hraw
+  cases hraw
+  dsimp only
+  intro fr hfr
+  obtain ⟨hb, hc, hu, ha, -⟩ := noAlloc_frames hlen hg hs hsteps fr hfr
+  refine ⟨hb, fun heq => hc (heq ▸ by simp [countIds]),
+    fun heq => hu (heq ▸ by simp [uniqTestIds]),
+    fun heq => ha (heq ▸ by simp [arrAllocIds, packedWidths, ArrayNative.packedOpsFns]),
+    fun heq => ha (heq ▸ by simp [arrAllocIds]),
+    fun heq => ha (heq ▸ by simp [arrAllocIds]), hc, hu, ha⟩
+
+/-- **`@[no_rc]` on a counted-cells raw program**: for any accepted cells lowering
+(`ArrayInline.lowerNative … true slow = .ok lowered`), when `checkRaw … .noRc f` accepts its raw
+program `raw` (`rawLowerCells`), every frame reached from `f` in `raw` runs a source function or
+a procedure of `allowProcs l ll .noRc` (which includes `wrapToLimbs`, `wrapOfLimbs`, and the
+packed 64-bit leaf-cell allocator), and never enters `l.incWrapper`, the slow-edge uniqueness
+wrapper `ArrayUniq.ensureUniqId l (.packed .w64)`, or any count, uniqueness-test, or reset/reuse
+procedure. -/
+theorem cells_noRc_frames {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {slow : Rt.NatCells.NatSlow}
+    {lowered : Rt.Lowered} {raw : Lir.Program} {f : Lir.FunId}
+    (h : ArrayInline.lowerNative config F bodies P borrows uniqs ll true slow = .ok lowered)
+    (hraw : rawLowerCells F bodies P borrows uniqs ll slow = .ok raw)
+    (hg : checkRaw (layoutOf P) ll raw .noRc f = .ok ())
+    {s t : Lir.State} (hs : ∀ fr ∈ s.stack, Reach raw f fr.fn) (hsteps : Steps raw s t) :
+    let l := layoutOf P
+    ∀ fr ∈ t.stack,
+      (fr.fn < l.sourceCount ∨
+        ∃ p ∈ allowProcs l ll .noRc, p.1 = fr.fn ∧ raw.funcs[fr.fn]? = some p.2) ∧
+      fr.fn ≠ l.incWrapper ∧
+      fr.fn ≠ ArrayUniq.ensureUniqId l (.packed .w64) ∧
+      fr.fn ∉ countIds l ∧ fr.fn ∉ uniqTestIds l ∧
+      ∀ i < l.ctors.length, fr.fn ∉ resetReuseIds l i := by
+  obtain ⟨funcs, main, -, -, hlen, hraw', -⟩ := lowerNative_rawLowerCells h
+  rw [hraw'] at hraw
+  cases hraw
+  dsimp only
+  intro fr hfr
+  obtain ⟨hb, hc, hu, hr⟩ := noRc_frames hlen hg hs hsteps fr hfr
+  refine ⟨hb, fun heq => hc (heq ▸ by simp [countIds]),
+    fun heq => hu (heq ▸ by simp [uniqTestIds]), hc, hu, hr⟩
 
 end IxCC.Recheck.RawGate

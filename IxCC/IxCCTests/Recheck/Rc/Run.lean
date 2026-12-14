@@ -109,9 +109,9 @@ def verifyContractsAndPolicy : IO Unit := do
 
   -- M-1 regression: the raw gate's admitted ids (`Cfg.Rc.RawGate.allow`) classify every array
   -- runtime procedure of `ArrayNative.rawProgram`: the read-only helpers are admitted by
-  -- `@[no_alloc]` and `@[no_rc]`, the allocation-only procedures and the static drop by `@[no_rc]`
-  -- only, and every procedure that counts, tests uniqueness or copies on write, and the `Nat`
-  -- representation wrappers (`+126`, `+127`), by neither.
+  -- `@[no_alloc]` and `@[no_rc]`, the allocation-only procedures (including the `Nat` limb
+  -- wrappers `+126`, `+127`) and the static drop by `@[no_rc]` only, and every procedure that
+  -- counts, tests uniqueness or copies on write by neither.
   let lay := art14.front.layout
   let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
   let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
@@ -147,8 +147,7 @@ def verifyContractsAndPolicy : IO Unit := do
     let pid := arrBase + off
     let got := (noAllocIds.contains pid, noRcIds.contains pid)
     let (rc, alloc) := expectedClass off
-    let limb := off == 126 || off == 127
-    let want := (!rc && !alloc && off != 117 && !limb, !rc && !limb)
+    let want := (!rc && !alloc && off != 117, !rc)
     unless got == want do
       throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
   IO.println s!"PASS M-1: RawGate.allow exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
@@ -264,10 +263,9 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
 
 -- Compile-time exhaustive `#guard` over all 128 `ArrayNative.arrayProcs` offsets (`+0..127`): the
 -- read-only helpers are admitted by `@[no_alloc]` and `@[no_rc]`; the static drop (`+117`), the
--- packed `replicate`/`extract` wrappers, `Ops.extract` and the count-free push (`+118..125`) by
--- `@[no_rc]` only; every procedure that counts, tests uniqueness or copies on write, and the
--- `Nat` representation wrappers `wrapToLimbs`/`wrapOfLimbs` (`+126`, `+127`, which no
--- `Cfg.Rc.RawGate.allow` list admits), by neither.
+-- packed `replicate`/`extract` wrappers, `Ops.extract`, the count-free push (`+118..125`), and the
+-- `Nat` limb wrappers `wrapToLimbs`/`wrapOfLimbs` (`+126`, `+127`) by `@[no_rc]` only; every
+-- procedure that counts, tests uniqueness or copies on write by neither.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
@@ -278,9 +276,8 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
       let (rc, alloc) := expectedArrProcClass off
-      let limb := off == 126 || off == 127
       (noAllocIds.contains pid, noRcIds.contains pid) ==
-        (!rc && !alloc && off != 117 && !limb, !rc && !limb)
+        (!rc && !alloc && off != 117, !rc)
 
 -- Compile-time `#guard` negative & positive controls for Round 2:
 -- 1. P0 #2 (pre/post `DefAsserts` check):

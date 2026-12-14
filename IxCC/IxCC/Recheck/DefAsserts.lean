@@ -465,6 +465,26 @@ def rawLower (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Cfg.Rc.
     (List.range P.base.size)).mapError Rt.Error.render
   pure (Cfg.Rc.ArrayNative.rawProgram l funcs main ll)
 
+/-- The raw program the certified plain-RC lowering builds under `natCells := true` before
+`ArrayInline` and `NatCells.wrapRoots` (`ArrayInline.lowerNative`'s
+`ArrayNative.rawProgram l funcs main ll`), recomputed from the lowering's inputs and slow table.
+`RawGate.lowerNative_rawLowerCells` proves it is the program the lowering inlined and wrapped. -/
+def rawLowerCells (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Cfg.Rc.Program)
+    (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) (ll : Rt.Rc.Array.ListLayout)
+    (slow : Rt.NatCells.NatSlow) : Except String Lir.Program := do
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Cfg.Rc.Native.Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let arrL := Cfg.Rc.ArrayNative.verifiedArrLayoutCells F
+  let W := Cfg.Rc.WordDefs.checkedWordDefs P.base l arrL
+  let uniqSets :=
+    Cfg.Rc.DropUniq.collectAll F bodies borrows uniqs
+      (Own.Plain.ownSigs F bodies borrows uniqs true)
+  let pairs ← Cfg.Rc.ArrayNative.consumeAll P (Cfg.Rc.NatCells.cellsLayout W arrL) uniqSets
+    true true
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let funcs ← Cfg.Rc.NatCells.lowerFunctions F l arrL W consumed slow P.base.size
+  pure (Cfg.Rc.ArrayNative.rawProgram l funcs main ll)
+
 /-- A raw program with the layout, list layout and array layout it was built with. -/
 structure RawProg where
   layout : Cfg.Rc.Native.Layout
@@ -495,6 +515,14 @@ def RawInput.lower (I : RawInput) : Except String RawProg := do
   pure
     { layout := I.layout, ll := I.ll, arrLayout := Cfg.Rc.ArrayNative.verifiedArrLayout I.fir,
       program }
+
+/-- The counted-cells raw program of `I` with slow table `slow`. -/
+def RawInput.lowerCells (I : RawInput) (slow : Rt.NatCells.NatSlow) : Except String RawProg := do
+  let program ← rawLowerCells I.fir I.bodies I.cfg I.borrows I.uniqs I.ll slow
+  let arrL := Cfg.Rc.ArrayNative.verifiedArrLayoutCells I.fir
+  let W := Cfg.Rc.WordDefs.checkedWordDefs I.cfg.base I.layout arrL
+  pure
+    { layout := I.layout, ll := I.ll, arrLayout := Cfg.Rc.NatCells.cellsLayout W arrL, program }
 
 /-- The raw-program inputs of a replayed plain-RC front (the list layout of
 `RcReplay.runUnified`). -/

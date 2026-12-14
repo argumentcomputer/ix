@@ -8,9 +8,12 @@ then the runtime procedures at fixed ids. In that program a source function's ow
 no count operation and no allocation: `ArrayNative.consume` turns every count marker the lowering
 keeps into a call of `l.incWrapper`/`l.decWrapper` (or `freeLeafId l` for a static drop), every
 non-fieldless constructor allocation into a call of `l.allocWrapper i`, every reset/reuse marker
-into a call of a reset/reuse wrapper, and every array primitive into a call of its wrapper.
-Counting, allocation, uniqueness tests and reset/reuse are therefore visible only as the runtime
-procedures a source function's call graph reaches.
+into a call of a reset/reuse wrapper, and every array primitive into a call of its wrapper. Under
+the counted-cells `Nat` lowering (`natCells := true`), leaf-cell allocations likewise call the
+packed 64-bit array allocator and slow edges call `l.incWrapper`, the `NatEntry` library entry,
+and `ArrayUniq.ensureUniqId l (.packed .w64)`. Counting, allocation, uniqueness tests and
+reset/reuse are therefore visible only as the runtime procedures a source function's call graph
+reaches.
 
 Each annotation admits an explicit list of runtime procedures, each paired with the procedure
 that sits at its id (`allowProcs`; `Recheck.RawGate.allowProcs_rawProgram` proves the pairing
@@ -66,17 +69,22 @@ def pureProcs (l : Layout) : List (Lir.FunId × Lir.Func) :=
 
 /-- Procedures that allocate a fresh cell (writing its header) and perform no count operation on
 any existing cell: the constructor allocation wrappers and allocators, the array and list-cell
-allocators, and the packed `replicate` and `extract`. -/
+allocators, the `Nat` limb wrappers (`wrapToLimbs`/`wrapOfLimbs`), and the packed `replicate` and
+`extract`. -/
 def allocProcs (l : Layout) (ll : ListLayout) : List (Lir.FunId × Lir.Func) :=
   let A := ArrayNative.arrBase l
   (l.ctors.zipIdx.flatMap fun (c, i) =>
     [ (l.allocWrapper i, allocationWrapper (l.allocProc i) c.arity),
       (l.allocProc i, Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag)) ]) ++
   [ (A + 2, Ops.alloc (ArrayNative.opsFns l) .boxed),
-    (A + 13, Ops.allocCell ListLayout.consCls ll.consHeader) ] ++
+    (A + 13, Ops.allocCell ListLayout.consCls ll.consHeader),
+    (ArrayNative.toLimbsId l, wrapToLimbs (packedWrappers l .w64)),
+    (ArrayNative.ofLimbsId l, wrapOfLimbs (packedWrappers l .w64)) ] ++
   packedWidths.flatMap fun pw =>
-    [ (ArrayNative.arrPackedOpsBase l pw + 0, Ops.alloc (ArrayNative.packedOpsFns l pw) (.packed pw)),
-      (ArrayNative.arrPackedOpsBase l pw + 6, Ops.extract (ArrayNative.packedOpsFns l pw) (.packed pw)),
+    [ (ArrayNative.arrPackedOpsBase l pw + 0,
+        Ops.alloc (ArrayNative.packedOpsFns l pw) (.packed pw)),
+      (ArrayNative.arrPackedOpsBase l pw + 6,
+        Ops.extract (ArrayNative.packedOpsFns l pw) (.packed pw)),
       (ArrayNative.arrPackedWrapperId l pw 0, wrapReplicateRawK (packedWrappers l pw) (.packed pw)),
       (ArrayNative.arrPackedWrapperId l pw 6, wrapExtractRawK (packedWrappers l pw) (.packed pw)) ]
 
