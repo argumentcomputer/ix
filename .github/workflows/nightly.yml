@@ -289,7 +289,7 @@ jobs:
       - name: Compile the ELF and check it with Route D
         env:
           PROFILE: ${{ matrix.profile }}
-        run: Scripts/VerifyEp1Elf.sh --profile "$PROFILE" --out "$RUNNER_TEMP/ep1/ep1-$PROFILE.elf"
+        run: Scripts/VerifyEp1Elf.sh --profile "$PROFILE" --out "$RUNNER_TEMP/ep1/ep1-$PROFILE.elf" --check-digest
       - name: Keep the checked ELF
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
