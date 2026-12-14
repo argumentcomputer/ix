@@ -2470,7 +2470,7 @@ private theorem mulImm_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
 Unchecked (`checked = false`) the caller supplies `nRes < 2^64`. Checked, `natAdd` and `natMul`
 need no bound: the result fits in 64 bits, or (exactly when `2^64 ≤ nRes`) the target reaches a
 `fail natOverflow` step; every other primitive's result is below `2^64` by its operands. -/
-private theorem natRaw64_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn : Nat}
+theorem natRaw64_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     {st st' : St} {x : Nat} {checked : Bool} {op : Lam.Prim} {las : List Lir.Arg}
