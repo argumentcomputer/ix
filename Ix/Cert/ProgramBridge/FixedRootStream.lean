@@ -326,6 +326,89 @@ def fixedRootStreamed (p : StreamPar) (sys : System Goldilocks D) (logRows : Nat
     (col : Nat → Nat → Array Goldilocks) : Digest :=
   fixedRootStreamedWith p .v6Batch sys logRows col
 
+/-! ### What the streamed root reads of the system
+
+Of `sys` the streamed root reads the blowup, the number of circuits and, per circuit, whether it
+has a fixed matrix and its width. Two systems that agree on these (the three transparent hop-4
+keys, which differ in their FRI parameters only) have one streamed root for the same columns. -/
+
+section Congr
+
+private theorem filterMap_congr_mem {α β : Type} {f g : α → Option β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g
+  | [], _ => rfl
+  | a :: l, h => by
+    simp only [List.filterMap_cons, h a List.mem_cons_self,
+      filterMap_congr_mem (fun x hx => h x (List.mem_cons_of_mem a hx))]
+
+private theorem flatMap_congr_mem {α β : Type} {f g : α → List β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.flatMap f = l.flatMap g
+  | [], _ => rfl
+  | a :: l, h => by
+    simp only [List.flatMap_cons, h a List.mem_cons_self,
+      flatMap_congr_mem (fun x hx => h x (List.mem_cons_of_mem a hx))]
+
+private theorem any_congr_mem {α : Type} {p q : α → Bool} :
+    ∀ {l : List α}, (∀ x ∈ l, p x = q x) → l.any p = l.any q
+  | [], _ => rfl
+  | a :: l, h => by
+    simp only [List.any_cons, h a List.mem_cons_self,
+      any_congr_mem (fun x hx => h x (List.mem_cons_of_mem a hx))]
+
+variable {sys sys' : System Goldilocks D} (logRows : Nat → Nat)
+  (hlb : sys.fri.logBlowup = sys'.fri.logBlowup) (hn : sys.circuits.size = sys'.circuits.size)
+  (hc : ∀ ci < sys.circuits.size,
+    (sys.preprocessedIndices.getD ci none).isNone = (sys'.preprocessedIndices.getD ci none).isNone ∧
+    (sys.circuits.getD ci default).preprocessedWidth = (sys'.circuits.getD ci default).preprocessedWidth)
+include hlb hc
+
+private theorem inGroup_congr (h : Nat) {ci : Nat} (hci : ci < sys.circuits.size) :
+    inGroup sys logRows h ci = inGroup sys' logRows h ci := by
+  simp only [inGroup, (hc ci hci).1, hlb]
+
+include hn
+
+private theorem heightDims_congr : heightDims sys logRows = heightDims sys' logRows := by
+  unfold heightDims
+  rw [← hn]
+  exact filterMap_congr_mem fun ci hci => by
+    simp only [(hc ci (List.mem_range.mp hci)).1, (hc ci (List.mem_range.mp hci)).2, hlb]
+
+private theorem anyGroup_congr (h : Nat) :
+    (List.range sys.circuits.size).any (inGroup sys logRows h) =
+      (List.range sys'.circuits.size).any (inGroup sys' logRows h) := by
+  rw [← hn]
+  exact any_congr_mem fun ci hci => inGroup_congr logRows hlb hc h (List.mem_range.mp hci)
+
+private theorem groupCols_congr (h : Nat) : groupCols sys logRows h = groupCols sys' logRows h := by
+  unfold groupCols
+  rw [← hn, List.filter_congr (l := List.range sys.circuits.size) (p := inGroup sys logRows h)
+    (q := inGroup sys' logRows h) fun ci hci => inGroup_congr logRows hlb hc h (List.mem_range.mp hci)]
+  exact flatMap_congr_mem fun ci hci => by
+    simp only [(hc ci (List.mem_range.mp (List.mem_filter.mp hci).1)).2]
+
+private theorem fixedLevels_congr (p : StreamPar) (sep : DomainSep) (col : Nat → Nat → Array Goldilocks) :
+    fixedLevels p sep sys logRows col = fixedLevels p sep sys' logRows col := by
+  unfold fixedLevels
+  rw [heightDims_congr logRows hlb hn hc]
+  congr 1
+  funext h
+  rw [anyGroup_congr logRows hlb hn hc h.val, groupCols_congr logRows hlb hn hc h.val, hlb]
+
+end Congr
+
+/-- **One streamed root for systems that agree on what it reads**: the blowup, the number of
+circuits, and per circuit whether it has a fixed matrix and its width. -/
+theorem fixedRootStreamed_congr (p : StreamPar) {sys sys' : System Goldilocks D}
+    (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks)
+    (hlb : sys.fri.logBlowup = sys'.fri.logBlowup) (hn : sys.circuits.size = sys'.circuits.size)
+    (hc : ∀ ci < sys.circuits.size,
+      (sys.preprocessedIndices.getD ci none).isNone = (sys'.preprocessedIndices.getD ci none).isNone ∧
+      (sys.circuits.getD ci default).preprocessedWidth = (sys'.circuits.getD ci default).preprocessedWidth) :
+    fixedRootStreamed p sys logRows col = fixedRootStreamed p sys' logRows col := by
+  unfold fixedRootStreamed fixedRootStreamedWith
+  rw [fixedLevels_congr logRows hlb hn hc p .v6Batch col, heightDims_congr logRows hlb hn hc]
+
 end System
 
 end Ix.Cert.ProgramBridge.FixedRootStream
