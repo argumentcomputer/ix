@@ -39,7 +39,8 @@ def CellsConsumedCursor (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
     (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (source : Cfg.Frame) (target : Lir.Frame)
     (uniqSets : ArrayUniq.ProgramUniqSets) : Prop :=
   ∃ rest, source.rest.mapM (fun instr =>
-      ArrayNative.consume P (layoutOf P) (cellsL F P) source.fn instr uniqSets) = .ok rest ∧
+      ArrayNative.consume P (layoutOf P) (cellsL F P) source.fn instr uniqSets true true) =
+        .ok rest ∧
     CellsCursor (cellsTablesOf F P pairs slow) (consumed P pairs) lp { source with rest } target
 
 /-- **The frame of an activation of the cell lowering**: the consumed function, the lowering
@@ -67,8 +68,8 @@ structure CellsFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × 
 /-- **What the call and primitive steps read of the Lir program `lp`**: every user function is
 laid out by the cell lowering (`cellsStage_user`); the runtime procedures of the array route
 (`cellsSourceStage_arrRuntimeFuncs`); the library entries of the natural primitives
-(`EntriesCover`), the `gcd` procedure and the wrappers `natPow`'s slow path calls; and the code of
-big literals (`NatLitSpec`) at the tables' leaf allocator. -/
+(`EntriesCover`), the `gcd` procedure and the wrappers `natPow`'s slow path calls; and the leaf
+allocator of the tables with its array procedures (`FnsOk`) at packed 64-bit elements. -/
 structure CellsProgramOk (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (ok : Own.Body → Prop) : Prop where
   user : ∀ f, f < P.base.size → (cellsTablesOf F P pairs slow).slow.library f = false →
@@ -86,8 +87,8 @@ structure CellsProgramOk (F : Fir.Program) (P : Program) (pairs : List (Nat × C
     ∃ (t : ArrStaticFns) (wrapId : ElemKind → Src.ArrOp → Option Lir.FunId) (ll : ListLayout),
       ArrWrapperOk lp t wrapId ll ∧
       lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64))
-  literals : ∃ alloc, (cellsTablesOf F P pairs slow).leafAlloc = some alloc ∧
-    NatLitSpec lp alloc ok
+  leaf : ∃ t : Rt.Rc.Array.Ops.Fns, (cellsTablesOf F P pairs slow).leafAlloc = some t.alloc ∧
+    FnsOk lp t (.packed .w64)
 
 /-! ## The shape state -/
 
