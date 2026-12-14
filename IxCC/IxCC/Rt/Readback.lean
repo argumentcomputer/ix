@@ -440,7 +440,12 @@ unchanged for every existing Phase 1 / `Recheck.Proof.RootShape` / `ReadbackCong
   living either in the dynamic counted heap or in read-only ELF `.rodata`.
 * `.ind i`: identical to `Rt.readback` except constructor fields are recursively read
   back via `readbackBig`, so `Nat × Nat`, `List Nat`, `Option Nat`, etc. all carry
-  arbitrary-precision `Nat` values. -/
+  arbitrary-precision `Nat` values.
+* `.arr t`: identical to `Rt.readback` except boxed elements and constructor-layout fields are
+  read back via `readbackBig`, so an `Array Nat` element may be a limb cell; packed elements are
+  raw values, as there.
+
+Wherever `Rt.readback` is defined, `readbackBig` is defined and equal (`readbackBig_of_readback`). -/
 
 /-- Object-kind tag for `BigNat` `LimbArray` cells (`0x7F03`, matching `X86.ELFRodata.tagLimbArray`). -/
 def bigNatTag : Nat := 0x7F03
@@ -486,7 +491,7 @@ def readbackNatWord (m : X86.Memory) (w : Word) : Option Nat :=
     | _, _, _ => none
 
 /-- Phase 4 arbitrary-precision first-order observation readback. An array reads as `readback`
-reads it: its elements are small. -/
+reads it, with its boxed elements and constructor-layout fields read back by `readbackBig`. -/
 def readbackBig (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Obs
   | _, m, .nat, w => (readbackNatWord m w).map .nat
   | fuel, m, .ind i, w =>
@@ -513,7 +518,15 @@ def readbackBig (sig : Sig) : Nat → X86.Memory → FoTy → Word → Option Ob
                 | .error _ => none).map (.ctor tag)
             else none
           | none => none
-  | fuel, m, .arr t, w => readback sig fuel m (.arr t) w
+  | fuel, m, .arr t, w =>
+    if w &&& 1 == 1 then some (.arr [])
+    else
+      match fuel with
+      | 0 => none
+      | fuel + 1 =>
+        match m.read64? w with
+        | .error _ => none
+        | .ok h => arrCell m w h t (fun t' v => readbackBig sig fuel m t' v)
 
 /-- Observe a `cx_result` using Phase 4 arbitrary-precision `readbackBig`. -/
 def observeBig (sig : Sig) (fuel : Nat) (m : X86.Memory) (ty : FoTy) (status value : Word) :
@@ -582,6 +595,62 @@ theorem readbackNatWord_congr_read64 {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.
     · rw [readWordsList_congr hr w 0 _]
     · rfl
 
+theorem readbackBig_arr_odd {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy} {w : Word}
+    (hw : w &&& 1 = 1) : readbackBig sig fuel m (.arr t) w = some (.arr []) := by
+  have hodd : (w &&& 1 == 1) = true := by rw [hw]; rfl
+  rw [readbackBig.eq_def]
+  simp only [hodd, ↓reduceIte]
+
+theorem readbackBig_arr_zero {sig : Sig} {m : X86.Memory} {t : FoTy} {w : Word}
+    (hw : w &&& 1 ≠ 1) : readbackBig sig 0 m (.arr t) w = none := by
+  unfold readbackBig
+  simp [hw]
+
+/-- An array cell (an even word with fuel) reads back through `arrCell` at its header, with
+`readbackBig` for the elements. -/
+theorem readbackBig_arr_even {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy} {w h : Word}
+    (hw : w &&& 1 ≠ 1) (hh : m.read64? w = .ok h) :
+    readbackBig sig (fuel + 1) m (.arr t) w =
+      arrCell m w h t (fun t' v => readbackBig sig fuel m t' v) := by
+  have hodd : (w &&& 1 == 1) = false := by simpa using hw
+  rw [readbackBig.eq_def]
+  simp only [hodd, Bool.false_eq_true, ↓reduceIte, hh]
+
+private theorem readbackBig_arr_error {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy}
+    {w : Word} {e : X86.MemoryFault} (hw : w &&& 1 ≠ 1) (hh : m.read64? w = .error e) :
+    readbackBig sig (fuel + 1) m (.arr t) w = none := by
+  have hodd : (w &&& 1 == 1) = false := by simpa using hw
+  rw [readbackBig.eq_def]
+  simp only [hodd, Bool.false_eq_true, ↓reduceIte, hh]
+
+private theorem readback_arr_error {sig : Sig} {fuel : Nat} {m : X86.Memory} {t : FoTy}
+    {w : Word} {e : X86.MemoryFault} (hw : w &&& 1 ≠ 1) (hh : m.read64? w = .error e) :
+    readback sig (fuel + 1) m (.arr t) w = none := by
+  have hodd : (w &&& 1 == 1) = false := by simpa using hw
+  rw [readback.eq_def]
+  simp only [hodd, Bool.false_eq_true, ↓reduceIte, hh]
+
+/-- A packed array cell does not read its elements through the element readback. -/
+theorem arrCell_packed_indep {m : X86.Memory} {a h : Word} {t : FoTy} {width : X86.Width}
+    (hk : arrayKindOfTag ((h >>> 16) &&& 0xFFFF).toNat = some (.packed width))
+    (rd rd' : FoTy → Word → Option Obs) : arrCell m a h t rd = arrCell m a h t rd' := by
+  unfold arrCell
+  rw [hk]
+
+theorem wordElems_congr {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.read64? a = m₂.read64? a)
+    {a : Word} {off : Nat} {rd₁ rd₂ : FoTy → Word → Option Obs}
+    (hrd : ∀ t v, rd₁ t v = rd₂ t v) (tys : List FoTy) :
+    wordElems m₁ a off rd₁ tys = wordElems m₂ a off rd₂ tys := by
+  unfold wordElems
+  congr 1
+  funext p
+  obtain ⟨t, j⟩ := p
+  dsimp only
+  rw [hr]
+  cases m₂.read64? (a + UInt64.ofNat (off + 8 * j)) with
+  | error _ => rfl
+  | ok v => exact hrd t v
+
 theorem readbackBig_congr_read64 {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.read64? a = m₂.read64? a)
     (sig : Sig)
     (harr : ∀ fuel t w, readback sig fuel m₁ (.arr t) w = readback sig fuel m₂ (.arr t) w) : ∀ (fuel : Nat) (ty : FoTy) (w : Word),
@@ -613,7 +682,43 @@ theorem readbackBig_congr_read64 {m₁ m₂ : X86.Memory} (hr : ∀ a, m₁.read
             | error _ => rfl
             | ok v => exact readbackBig_congr_read64 hr sig harr fuel p.1 v
           · rfl
-  | fuel, .arr t, w => by unfold readbackBig; exact harr fuel t w
+  | 0, .arr t, w => by
+    by_cases hw : w &&& 1 = 1
+    · rw [readbackBig_arr_odd hw, readbackBig_arr_odd hw]
+    · rw [readbackBig_arr_zero hw, readbackBig_arr_zero hw]
+  | fuel + 1, .arr t, w => by
+    by_cases hw : w &&& 1 = 1
+    · rw [readbackBig_arr_odd hw, readbackBig_arr_odd hw]
+    · cases hh : m₂.read64? w with
+      | error e =>
+        rw [readbackBig_arr_error hw ((hr w).trans hh), readbackBig_arr_error hw hh]
+      | ok hd =>
+        have hh1 : m₁.read64? w = .ok hd := (hr w).trans hh
+        rw [readbackBig_arr_even hw hh1, readbackBig_arr_even hw hh]
+        have hel : ∀ t' v, readbackBig sig fuel m₁ t' v = readbackBig sig fuel m₂ t' v :=
+          fun t' v => readbackBig_congr_read64 hr sig harr fuel t' v
+        cases hk : arrayKindOfTag ((hd >>> 16) &&& 0xFFFF).toNat with
+        | none =>
+          unfold arrCell
+          rw [hk]
+          exact congrArg (Option.map Obs.arr) (wordElems_congr hr hel _)
+        | some k =>
+          cases k with
+          | packed width =>
+            have e1 : arrCell m₁ w hd t (fun t' v => readbackBig sig fuel m₁ t' v) =
+                arrCell m₁ w hd t (fun t' v => readback sig fuel m₁ t' v) :=
+              arrCell_packed_indep hk _ _
+            have e2 : arrCell m₂ w hd t (fun t' v => readbackBig sig fuel m₂ t' v) =
+                arrCell m₂ w hd t (fun t' v => readback sig fuel m₂ t' v) :=
+              arrCell_packed_indep hk _ _
+            rw [e1, e2, ← readback_arr_even hw hh1, ← readback_arr_even hw hh]
+            exact harr (fuel + 1) t w
+          | boxed =>
+            unfold arrCell
+            rw [hk, hr (w + 8)]
+            cases m₂.read64? (w + 8) with
+            | error _ => rfl
+            | ok size => exact congrArg (Option.map Obs.arr) (wordElems_congr hr hel _)
 
 private theorem mapM_some_of_some {α β : Type} {f g : α → Option β} :
     ∀ {xs : List α} {ys : List β}, (∀ x ∈ xs, ∀ y, f x = some y → g x = some y) →
@@ -683,8 +788,54 @@ theorem readbackBig_of_readback (sig : Sig) (m : X86.Memory) :
                 | ok v => exact readbackBig_of_readback sig m fuel p.1 v y) hvs]
               rfl
             · exact id
-  | fuel, .arr t, w, o, h => by
-    unfold readbackBig
-    exact h
+  | 0, .arr t, w, o, h => by
+    by_cases hw : w &&& 1 = 1
+    · rw [readbackBig_arr_odd hw]; rw [readback_arr_odd hw] at h; exact h
+    · rw [readback_arr_zero hw] at h; cases h
+  | fuel + 1, .arr t, w, o, h => by
+    by_cases hw : w &&& 1 = 1
+    · rw [readbackBig_arr_odd hw]; rw [readback_arr_odd hw] at h; exact h
+    · cases hh : m.read64? w with
+      | error e => rw [readback_arr_error hw hh] at h; cases h
+      | ok hd =>
+        rw [readback_arr_even hw hh] at h
+        rw [readbackBig_arr_even hw hh]
+        have hel : ∀ (t' : FoTy) (v : Word) (o' : Obs), readback sig fuel m t' v = some o' →
+            readbackBig sig fuel m t' v = some o' :=
+          fun t' v o' hro => readbackBig_of_readback sig m fuel t' v o' hro
+        have hwe : ∀ {off : Nat} {tys : List FoTy} {vs : List Obs},
+            wordElems m w off (fun t' v => readback sig fuel m t' v) tys = some vs →
+            wordElems m w off (fun t' v => readbackBig sig fuel m t' v) tys = some vs := by
+          intro off tys vs hv
+          unfold wordElems at hv ⊢
+          exact mapM_some_of_some (fun p _ y hy => by
+            obtain ⟨t', j⟩ := p
+            revert hy
+            dsimp only
+            cases m.read64? (w + UInt64.ofNat (off + 8 * j)) with
+            | error _ => exact id
+            | ok v => exact hel t' v y) hv
+        unfold arrCell at h ⊢
+        cases hk : arrayKindOfTag ((hd >>> 16) &&& 0xFFFF).toNat with
+        | none =>
+          rw [hk] at h
+          dsimp only at h ⊢
+          obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp h
+          rw [hwe hvs]
+          rfl
+        | some k =>
+          rw [hk] at h
+          dsimp only at h ⊢
+          cases hs : m.read64? (w + 8) with
+          | error _ => rw [hs] at h; simp at h
+          | ok size =>
+            rw [hs] at h
+            dsimp only at h ⊢
+            cases k with
+            | packed width => exact h
+            | boxed =>
+              obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp h
+              rw [hwe hvs]
+              rfl
 
 end IxCC.Rt
