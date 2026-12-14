@@ -3,8 +3,7 @@
 The same computation as `IxmpAdd.lean` (same `entry` signature, same operands, same output) with
 the arithmetic done by Lean's `Nat` (`+`, truncated `-`) instead of limb loops. Compiled by Lean
 (`lean -c`, `leanc`), whose `Nat` is GMP, it is the IxMP harness's independent oracle and its `lean`
-timing row; compiled by `ixcc --rc off --bignat`, it is the side-path baseline row (diagnostic: that
-route has no source-to-object theorem). The generator and the checksum are copied from
+timing row. The generator and the checksum are copied from
 `IxmpAdd.lean` character for character; the operands become `Nat`s by halving, and the result
 becomes limbs by halving, so both conversions are `O(n log n)`. -/
 namespace RulePairBoolNat

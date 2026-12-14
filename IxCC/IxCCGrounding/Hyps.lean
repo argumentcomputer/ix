@@ -77,21 +77,25 @@ theorem wordFires_of_noWord {strict : Bool} {M : Model V env} {p : Program} {κ 
   fun c w op thm hS hr => absurd hr (h.1 c w op thm hS)
 
 /-- Shape relating `As` to `A` and `toForceAs` for an `ArrayOp` (`set` and `getInternal` have an
-unforced trailing proof arg). -/
+unforced trailing proof arg). The representation primitives `toLimbs` and `ofLimbs` take no type
+parameter: every argument is forced, and `A` (their `irr none` slot) is not among `As`. -/
 def ArrayForceAs (op : IxCC.Src.ArrayOp) (A : V) (As toForceAs : List V) : Prop :=
   match op with
   | .set | .getInternal => ∃ Xh, As = A :: toForceAs ++ [Xh]
+  | .toLimbs | .ofLimbs => As = toForceAs
   | _ => As = A :: toForceAs
 
 /-- **F6a at the `Array` primitive entries of `S`** (`Resolve.array`): the stored constant is a
-1-level-parameter head with a binder for every argument, and whenever F6a returns a value on its
+1-level-parameter head (level-monomorphic for the representation primitives) with a binder for
+every argument, and whenever F6a returns a value on its
 type-parameter slot `sα` and forced value arguments `vs` (with all arguments `args` related to `As`
 fitting the stored type), the key applied to `As` is related to it. -/
 def ArrayFiresS (strict : Bool) (M : Model V env) (p : Program) (κ : CId → KKey)
     (lpsOf : CId → List Nat) (S : CId → Prop) (Ok : CId → Levels → Prop) : Prop :=
   ∀ c op thm, S c → p.table.resolveOf c = some (.array op thm) →
     (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧
-      ci.toConstantVal.levelParams.length = 1 ∧ op.srcArity ≤ kPis ci.toConstantVal.type) ∧
+      ci.toConstantVal.levelParams.length = (if op.isNatRep then 0 else 1) ∧
+      op.srcArity ≤ kPis ci.toConstantVal.type) ∧
     ∀ (ls : Levels) (φ : LevelParam → Nat) (ci : ConstantInfo .anon)
       (ρ σ : BVarIdx → V) (R : KExpr) (args : List Slot) (As : List V)
       (sα : Slot) (toForce : List Slot) (A : V) (toForceAs : List V)

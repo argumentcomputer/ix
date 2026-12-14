@@ -27,7 +27,6 @@ import IxCCTests.Fences.ArraySpec
 import IxCCTests.Fences.RtRcInline
 import IxCCTests.Fences.OwnBorrow
 import IxCCTests.Fences.OwnReuse
-import IxCCTests.Fences.BigNatWire
 import IxCCTests.Fences.LirOpt
 import IxCCTests.Fences.IxMP
 import IxCCTests.Fences.IxMPGuards
@@ -39,7 +38,6 @@ import IxCCTests.Fences.RecheckCert
 import IxCCTests.Fences.X86Ct
 import IxCCTests.Fences.X86Avx2
 import IxCCTests.Fences.X86Shells
-import IxCCTests.Fences.LowerRepBig
 import IxCCTests.Fences.RcSpaceBound
 import IxCCTests.Fences.SelectTarget
 import IxCCTests.Fences.LirTrmc

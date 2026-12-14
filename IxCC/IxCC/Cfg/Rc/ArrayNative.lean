@@ -148,6 +148,12 @@ def arrPackedWrapperBase (l : Layout) (pw : X86.Width) : Nat :=
 def arrPackedWrapperId (l : Layout) (pw : X86.Width) (idx : Nat) : Nat :=
   arrPackedWrapperBase l pw + idx
 
+/-- `FunId` of `wrapToLimbs` over the `.packed .w64` table (`arrBase l + 126`). -/
+def toLimbsId (l : Layout) : Lir.FunId := arrBase l + 126
+
+/-- `FunId` of `wrapOfLimbs` over the `.packed .w64` table (`arrBase l + 127`). -/
+def ofLimbsId (l : Layout) : Lir.FunId := arrBase l + 127
+
 /-- Construct the `Ops.Fns` table for packed width `pw`. -/
 def packedOpsFns (l : Layout) (pw : X86.Width) : Ops.Fns where
   inc := l.incProc
@@ -188,22 +194,36 @@ def staticFns (l : Layout) : ArrStaticFns where
   u16 := u16KindFns l
 
 /-- Resolve the `FunId` of the static-kind wrapper for `(k, op)`. `empty` and `size` always
-use the shared wrappers (`arrOpWrapperId l 0` and `arrOpWrapperId l 2`). -/
-def arrStaticOpId (l : Layout) (k : ElemKind) (op : Src.ArrOp) : Option Nat :=
+use the shared wrappers (`arrOpWrapperId l 0` and `arrOpWrapperId l 2`).
+
+`natCells` is the big-`Nat` staging switch: only with it on does `ofLimbs` resolve (to
+`ofLimbsId l`, over a `.packed .w64` argument). `wrapOfLimbs` returns a leaf cell for a natural
+`≥ 2^63`, which the route's theorems (stated at the default `natCells := false`) do not admit. -/
+def arrStaticOpId (l : Layout) (k : ElemKind) (op : Src.ArrOp) (natCells : Bool := false) :
+    Option Nat :=
   match k with
   | .boxed => (arrOpIndex op).map (arrOpWrapperId l)
   | .packed pw =>
     match op with
     | .empty => some (arrOpWrapperId l 0)
     | .size => some (arrOpWrapperId l 2)
+    | .toLimbs => match pw with
+      | .w64 => some (toLimbsId l)
+      | _ => none
+    | .ofLimbs => match pw, natCells with
+      | .w64, true => some (ofLimbsId l)
+      | _, _ => none
     | _ => (packedOpIndex op).map (arrPackedWrapperId l pw)
 
 /-- Determine the static `ElemKind` for an array primitive binding `x := op args` in function `f`
-from verified `ArrLayout` `L`. -/
-def arrOpKind (L : Raw.ArrLayout) (f x : Nat) (op : Src.ArrOp) (args : List Fir.Arg) : ElemKind :=
+from verified `ArrLayout` `L`. With the staging switch `natCells` (`arrStaticOpId`), `ofLimbs`
+takes its argument's kind: its result is a natural, not an array. -/
+def arrOpKind (L : Raw.ArrLayout) (f x : Nat) (op : Src.ArrOp) (args : List Fir.Arg)
+    (natCells : Bool := false) : ElemKind :=
   match op, args with
   | .empty, _ | .size, _ => .boxed
   | .get, a :: _ | .toList, a :: _ => L.argArrKind f a
+  | .ofLimbs, a :: _ => if natCells then L.argArrKind f a else L.arrKind f x
   | _, _ => L.arrKind f x
 
 /-- Convert `X86.Width` to `Src.Width`. -/
@@ -316,8 +336,8 @@ theorem staticPush_packed {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqS
 
 /-- Base `FunId` where the constructor reuse runtime procedures (`isUnique`, `reset`/`resetU`,
 `reuse`/`reuseU` wrappers over `Gen.decArr`) start in `ArrayNative.rawProgram`, immediately after
-the 126 procedures of `arrayProcs l ll`. -/
-def arrReuseBase (l : Layout) : Nat := arrBase l + 126
+the 128 procedures of `arrayProcs l ll`. -/
+def arrReuseBase (l : Layout) : Nat := arrBase l + 128
 
 def arrIsUniqueProc (l : Layout) : Lir.FunId := arrReuseBase l
 def arrResetWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + i
@@ -337,8 +357,8 @@ def arrReuseUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 
 * non-fieldless constructor allocations rewrite to `l.allocWrapper index`;
 * supported array primitives rewrite to their static-kind wrapper `arrStaticOpId l k op`. -/
 def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
-    Except String Instr := do
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String Instr := do
   if reserved P.base.size i then
     match decode P.base.size i with
     | some (dummy, .inc x 1) =>
@@ -404,11 +424,11 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
     let some index := ctorIndex l c.key | throw "missing allocation wrapper"
     return .bind x (.fir (.call (l.allocWrapper index) args))
   | .bind x (.fir (.prim (.arr op) args)) =>
-    let k := arrOpKind L f x op args
+    let k := arrOpKind L f x op args natCells
     let some callee :=
       if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
       else if op == .push && staticPush L uniqSets f x args then pushUniqId l k
-      else arrStaticOpId l k op |
+      else arrStaticOpId l k op natCells |
       throw s!"array primitive '{op.name}' is not supported on the certified RC array route"
     unless args.length == op.arity do
       throw s!"array primitive '{op.name}' arity mismatch"
@@ -416,20 +436,20 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
   | _ => return i
 
 def consumeFunction (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (fd : Cfg.Fun)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
-    Except String Cfg.Fun := do
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String Cfg.Fun := do
   let blocks ← fd.blocks.mapM fun b => do
-    let body ← b.body.mapM fun i => consume P l L f i uniqSets allowReuse
+    let body ← b.body.mapM fun i => consume P l L f i uniqSets allowReuse natCells
     pure { b with body }
   return { fd with blocks }
 
 def consumeAll (P : Program) (L : Raw.ArrLayout)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true) :
-    Except String (List (Nat × Cfg.Fun)) :=
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String (List (Nat × Cfg.Fun)) :=
   let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   (List.range P.base.size).mapM fun f => do
     let some fd := P.base.fun? f | throw "missing admitted source function"
-    let lowered ← consumeFunction P l L f fd uniqSets allowReuse
+    let lowered ← consumeFunction P l L f fd uniqSets allowReuse natCells
     pure (f, lowered)
 
 /-- Runtime wrapper list (`incWrapper`, `decWrapper`, `allocWrapper 0..k-1`). -/
@@ -459,12 +479,16 @@ def arrPushUniqProcs (l : Layout) : List Lir.Func :=
 15 boxed `Ops` (`+0..14`) + 12 boxed wrappers (`+15..26`) + 40 packed `Ops` (`+27..66`) +
 40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`)
 + the static drop `Rt.Rc.Gen.freeLeaf` (`+117`, `freeLeafId`)
-+ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`). -/
++ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`)
++ the `Nat` representation wrappers over the `.packed .w64` table: `wrapToLimbs` (`+126`,
+`toLimbsId`) and `wrapOfLimbs` (`+127`, `ofLimbsId`). -/
 def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   arrBaseProcs (opsFns l) (arrBase l + 13) ll ++
   arrWrapperFuncs (wrapperFns l) ll ++
   arrPackedProcs (staticFns l) ll ++
-  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l)
+  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l ++
+    [wrapToLimbs ((staticFns l).forKind (.packed .w64)),
+      wrapOfLimbs ((staticFns l).forKind (.packed .w64))])
 
 /-- Constructor `reset`/`reuse` runtime procedures appended after `arrayProcs l ll` inside
 `ArrayNative.rawProgram` (`[isUnique] ++ resetWrappers ++ resetUWrappers ++ reuseWrappers ++

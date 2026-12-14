@@ -111,7 +111,7 @@ def arrayOk (p : Program) (cert : Cert) (op : ArrayOp) (σ : Shape) : Bool :=
   | .mk =>
     arrKnownB p && listEntryB p cert (dataIdx (argAt 1 σ)) (elemOf (resAfter 2 σ)) &&
       decide (σ = arrows [argAt 0 σ, .data (dataIdx (argAt 1 σ))] (.arr (elemOf (resAfter 2 σ)) none))
-  | .extract | .copySlice | .swap => false
+  | .extract | .copySlice | .swap | .toLimbs | .ofLimbs => false
 
 theorem arrayOk_sound {p : Program} {cert : Cert} {op : ArrayOp} {σ : Shape}
     (h : arrayOk p cert op σ = true) :
@@ -138,6 +138,27 @@ theorem arrayOk_sound {p : Program} {cert : Cert} {op : ArrayOp} {σ : Shape}
   · -- pop
     exact ⟨_, _, .arrPop (argAt 0 σ) (elemOf (argAt 1 σ)) (arrKnown_of h.1), h.2⟩
 
+/-- **A representation primitive at an instance** (`HeadOkT`'s rules `natToLimbs`, `natOfLimbs`,
+decided). -/
+def natRepOk (p : Program) (cert : Cert) (op : ArrayOp) (σ : Shape) : Bool :=
+  match op with
+  | .toLimbs =>
+    arrKnownB p && p.known.uint64.isSome && (cert.sig.words .w64).isSome &&
+      decide (σ = arrows [.nat] (.arr (.word .w64) none))
+  | .ofLimbs => decide (σ = arrows [.arr (.word .w64) none] .nat)
+  | _ => false
+
+theorem natRepOk_sound {p : Program} {cert : Cert} {op : ArrayOp} {σ : Shape}
+    (h : natRepOk p cert op σ = true) :
+    ∃ σs τ, HeadOkT p cert.sig (.array op) [] σs τ ∧ σ = arrows σs τ := by
+  cases op <;> simp only [natRepOk, Bool.and_eq_true, decide_eq_true_eq, Bool.false_eq_true] at h
+  · -- toLimbs
+    obtain ⟨⟨⟨hk, hu⟩, hw⟩, hσ⟩ := h
+    obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hw
+    exact ⟨_, _, .natToLimbs d (arrKnown_of hk) hu hd, hσ⟩
+  · -- ofLimbs
+    exact ⟨_, _, .natOfLimbs, h⟩
+
 /-- The instance has exactly `n` arguments, of any shapes, and any result (a head that traps). -/
 def arityShapeOk (n : Nat) (σ : Shape) : Bool :=
   decide ((argsUpTo n σ).length = n) && decide (σ = arrows (argsUpTo n σ) (resAfter n σ))
@@ -160,12 +181,14 @@ theorem isEmptyKind_sound {k : Option RecKind} (h : isEmptyKind k = true) : k = 
     | ordinary => simp [isEmptyKind] at h
     | subsingleton _ _ => simp [isEmptyKind] at h
 
-/-- **The instances beyond `entryOk`**: an array primitive at levels `[0]`, a word operation of
+/-- **The instances beyond `entryOk`**: an array primitive at levels `[0]` (a representation
+primitive at `[]`), a word operation of
 `wordArgsT`, an empty recursor or a `case` entry over one (any arguments, any result: F4 traps),
 and a body, an ordinary or a subsingleton recursor checked with `synthT`. -/
 def entryExtOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : Bool :=
   match p.table.resolveOf c with
-  | some (.array op _) => decide (ls = [0]) && arrayOk p cert op σ
+  | some (.array op _) =>
+    (decide (ls = [0]) && arrayOk p cert op σ) || (decide (ls = []) && natRepOk p cert op σ)
   | some (.word w op _) => wordOkT cert w op σ
   | some (.eqn _ body) => chkT cert ls [] body σ
   | some (.case r) =>
@@ -246,10 +269,12 @@ theorem entryOkT_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ :
     | some res =>
       cases res with
       | array op thm =>
-        simp only [hres, Bool.and_eq_true, decide_eq_true_eq] at h
-        obtain ⟨rfl, h⟩ := h
-        obtain ⟨σs, τ, hh, rfl⟩ := arrayOk_sound h
-        exact .head (.array hres) hh
+        simp only [hres, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+        rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩
+        · obtain ⟨σs, τ, hh, rfl⟩ := arrayOk_sound h
+          exact .head (.array hres) hh
+        · obtain ⟨σs, τ, hh, rfl⟩ := natRepOk_sound h
+          exact .head (.array hres) hh
       | word w op thm =>
         simp only [hres] at h
         unfold wordOkT at h

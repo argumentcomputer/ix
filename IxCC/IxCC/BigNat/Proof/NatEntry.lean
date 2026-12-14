@@ -138,6 +138,54 @@ theorem wf_iff_canonical (a : Array UInt64) :
     WF a ↔ CanonicalLimbs (a.toList.map UInt64.toNat) :=
   Iff.intro canonical_of_wf wf_of_canonical
 
+/-! ## The count test -/
+
+/-- The low limb of `toLimbs n` (the library's total read, `0` past the end) is `n` modulo `2^64`. -/
+theorem getLimb_toLimbs_zero (n : Nat) : getLimb (toLimbs n) 0 = UInt64.ofNat n := by
+  by_cases h : n = 0
+  · subst h
+    rfl
+  · have hl := IxCC.NatRep.toList_toLimbs_of_ne h
+    have hsz : 0 < (toLimbs n).size := by
+      rw [← Array.length_toList, hl]
+      exact Nat.succ_pos _
+    rw [getLimb_lt hsz, ← Array.getElem_toList]
+    simp only [hl, List.getElem_cons_zero]
+    exact IxCC.NatRep.ofNat_mod_limbBase n
+
+/-- An operand of at most `k` limbs is below `2 ^ s` for every `s ≥ 64 k`. -/
+theorem lt_two_pow_of_size {a s k : Nat} (hsz : (toLimbs a).size ≤ k) (hk : 64 * k ≤ s) :
+    a < 2 ^ s := by
+  have ha := (IxCC.NatRep.size_toLimbs_le_iff a k).mp hsz
+  rw [show IxCC.NatRep.limbBase = 2 ^ 64 from rfl, ← Nat.pow_mul] at ha
+  exact Nat.lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) hk)
+
+/-- **`countBig` answers `true` only for counts of at least `2^63`.** -/
+theorem le_of_countBig {s : Nat} (h : countBig s = true) : 2 ^ 63 ≤ s := by
+  have h6364 : (2 : Nat) ^ 63 ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by decide)
+  unfold countBig at h
+  simp only [Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with h | h
+  · have hs : s ≠ 0 := by
+      intro h0
+      subst h0
+      exact absurd h (by decide)
+    have hp := IxCC.NatRep.pow_size_toLimbs_le hs
+    have h1 : IxCC.NatRep.limbBase ^ 1 ≤ IxCC.NatRep.limbBase ^ ((toLimbs s).size - 1) :=
+      Nat.pow_le_pow_right IxCC.NatRep.limbBase_pos (by omega)
+    rw [Nat.pow_one] at h1
+    exact Nat.le_trans h6364 (Nat.le_trans h1 hp)
+  · rw [getLimb_toLimbs_zero] at h
+    have h1 : 0 < (UInt64.ofNat s >>> 63).toNat := UInt64.lt_iff_toNat_lt.mp h
+    rw [IxMP.Word.toNat_shr _ 63 (by decide), UInt64.toNat_ofNat'] at h1
+    rw [show (63 : UInt64).toNat = 63 from rfl] at h1
+    have h2 : 2 ^ 63 ≤ s % 2 ^ 64 := by
+      apply Nat.le_of_not_lt
+      intro hlt
+      rw [Nat.div_eq_of_lt hlt] at h1
+      exact Nat.lt_irrefl 0 h1
+    exact Nat.le_trans h2 (Nat.mod_le s _)
+
 /-! ## One equation per entry -/
 
 theorem add_eq (a b : Nat) : add a b = a + b := by
@@ -166,7 +214,23 @@ theorem mod_eq (a b : Nat) : mod a b = a % b := by
 
 theorem pow_eq (a e : Nat) : pow a e = a ^ e := by
   unfold pow
-  rw [ofLimbs_eq_toNat, toNat_pow, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hb, hsz⟩, hl⟩ := h
+    have he : 0 < e := Nat.lt_of_lt_of_le (Nat.two_pow_pos 63) (le_of_countBig hb)
+    have ha : a < 2 ^ 64 := by
+      have h1 := (IxCC.NatRep.size_toLimbs_le_iff a 1).mp hsz
+      rwa [Nat.pow_one] at h1
+    rw [getLimb_toLimbs_zero, UInt64.le_iff_toNat_le, UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt ha] at hl
+    rcases Nat.le_one_iff_eq_zero_or_eq_one.mp hl with h0 | h1
+    · subst h0
+      exact (Nat.zero_pow he).symm
+    · subst h1
+      exact (Nat.one_pow e).symm
+  · rw [ofLimbs_eq_toNat, toNat_pow, toNat_toLimbs]
 
 theorem gcd_eq (a b : Nat) : gcd a b = Nat.gcd a b := by
   unfold gcd
@@ -211,7 +275,15 @@ theorem shiftLeft_eq_mul (a s : Nat) : shiftLeft a s = a * 2 ^ s := by
 
 theorem shiftRight_eq (a s : Nat) : shiftRight a s = a >>> s := by
   unfold shiftRight
-  rw [ofLimbs_eq_toNat, toNat_shiftRight, toNat_toLimbs]
+  dsimp only
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hb, hsz⟩ := h
+    have hlt : a < 2 ^ s :=
+      lt_two_pow_of_size hsz (Nat.le_trans (by decide) (le_of_countBig hb))
+    rw [Nat.shiftRight_eq_div_pow, Nat.div_eq_of_lt hlt]
+  · rw [ofLimbs_eq_toNat, toNat_shiftRight, toNat_toLimbs]
 
 theorem shiftRight_eq_div (a s : Nat) : shiftRight a s = a / 2 ^ s := by
   rw [shiftRight_eq, Nat.shiftRight_eq_div_pow]

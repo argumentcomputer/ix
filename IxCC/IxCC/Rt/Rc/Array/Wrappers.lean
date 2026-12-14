@@ -50,13 +50,29 @@ def ListLayout.ok (ll : ListLayout) : Bool :=
 
 theorem ListLayout.ok_default : ({} : ListLayout).ok = true := by decide
 
-/-- The 12 list `Src.ArrOp`s are supported on the certified RC array route. The two
-representation primitives of `Nat` (`toLimbs`, `ofLimbs`) are not yet: the lowering refuses them
-(`arrOpIndex` and `packedOpIndex` are `none`), until their native procedures on packed limb cells
-exist (IxMP track 2, stage R-3). -/
+/-- The 12 list `Src.ArrOp`s, which have a wrapper at every kind (`arrOpIndex`). The two
+representation primitives of `Nat` (`toLimbs`, `ofLimbs`) have no table wrapper (`routeArrOp`
+admits `toLimbs` at the packed limb kind). -/
 def supportedArrOp : Src.ArrOp → Bool
   | .toLimbs | .ofLimbs => false
   | _ => true
+
+/-- Whether the certified RC array route lowers `op` at static kind `k`: the twelve list
+operations at every kind, and `toLimbs` at `.packed .w64`, the kind of the limb array it returns. -/
+def routeArrOp : ElemKind → Src.ArrOp → Bool
+  | .packed .w64, .toLimbs => true
+  | _, op => supportedArrOp op
+
+theorem routeArrOp_of_supported {op : Src.ArrOp} (h : supportedArrOp op = true) (k : ElemKind) :
+    routeArrOp k op = true := by
+  cases op <;> simp [supportedArrOp] at h <;> cases k <;> simp [routeArrOp, supportedArrOp]
+  all_goals rename_i pw; cases pw <;> rfl
+
+theorem supportedArrOp_of_route {k : ElemKind} {op : Src.ArrOp} (h : routeArrOp k op = true)
+    (hne : op ≠ .toLimbs) : supportedArrOp op = true := by
+  cases k with
+  | boxed => exact h
+  | packed pw => cases pw <;> cases op <;> first | exact absurd rfl hne | exact h
 
 /-- Ordered list of all 12 supported `Src.ArrOp`s (matches wrapper table indexing). -/
 def supportedArrOps : List Src.ArrOp :=
@@ -115,16 +131,18 @@ def wrapEmpty : Func where
     { term := .ret [i 1] }]
 
 /-- `arrReplicate(n, v) -> a`:
-* `n' = n >>> 1`; if `n' == 0`, releases `v` via `decArr` and returns `1`;
+* `n'` is `n` decoded by `ror (n - 1), 1`; if `n' == 0`, releases `v` via `decArr` and returns `1`;
 * otherwise allocates a boxed array cell of capacity `n'`, stores `v` at slot `0`,
-  increments `v` and stores it into slots `1 ..< n'`, sets size `= n'`, and returns the cell. -/
+  increments `v` and stores it into slots `1 ..< n'`, sets size `= n'`, and returns the cell.
+  A natural held in a leaf cell decodes to `n' ≥ 2^63`, above every capacity, so the
+  allocation is refused. -/
 def wrapReplicate (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_replicate"
   params := [0, 1]
   results := 1
   blocks := #[
-    -- 0: untag n, branch on n == 0
-    { body := #[.assign 2 (.bin .shr .w64 (v 0) (i 1))]
+    -- 0: decode n, branch on n == 0
+    { body := #[.assign 6 (.bin .sub .w64 (v 0) (i 1)), .assign 2 (.bin .ror .w64 (v 6) (i 1))]
       term := .br .eq .w64 (v 2) (i 0) (to 1) (to 2) },
     -- 1: n == 0 -> drop v, return empty immediate 1
     { body := #[.call [] t.ops.dec [v 1]]
@@ -163,7 +181,9 @@ def wrapSize (t : ArrWrapperFns) : Func where
       term := .ret [v 3] }]
 
 /-- `arrGet(a, idx) -> elem`:
-traps on empty array or out-of-bounds index; otherwise returns borrowed element `a[idx >>> 1]`. -/
+traps on empty array or out-of-bounds index; otherwise returns borrowed element `a[n]` of the
+natural `n` that `idx` denotes. `idx` is decoded by `ror (w - 1), 1`: a natural held in a leaf cell
+decodes to a word `≥ 2^63`, which the bounds test of `Ops.get` sends to the trap. -/
 def wrapGet (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_get"
   params := [0, 1]
@@ -172,13 +192,15 @@ def wrapGet (t : ArrWrapperFns) : Func where
     { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
     { term := .trap, cold := true },
     { body := #[
-        .assign 2 (.bin .shr .w64 (v 1) (i 1)),
+        .assign 4 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 2 (.bin .ror .w64 (v 4) (i 1)),
         .call [3] t.get [v 0, v 2]]
       term := .ret [v 3] }]
 
 /-- `arrSet(a, idx, val) -> a'`:
 traps on empty array or out-of-bounds index; otherwise delegates to `Ops.set .boxed`,
-releases the overwritten element via `decArr`, and returns `a'`. -/
+releases the overwritten element via `decArr`, and returns `a'`. `idx` is decoded as in
+`wrapGet`. -/
 def wrapSet (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_set"
   params := [0, 1, 2]
@@ -187,7 +209,8 @@ def wrapSet (t : ArrWrapperFns) : Func where
     { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
     { term := .trap, cold := true },
     { body := #[
-        .assign 3 (.bin .shr .w64 (v 1) (i 1)),
+        .assign 6 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 3 (.bin .ror .w64 (v 6) (i 1)),
         .call [4, 5] t.set [v 0, v 3, v 2],
         .call [] t.ops.dec [v 5]]
       term := .ret [v 4] }]
@@ -264,7 +287,9 @@ def wrapAppend (t : ArrWrapperFns) : Func where
       term := .ret [v 8] }]
 
 /-- `arrExtract(a, start, stop) -> extractList a start stop`:
-returns `1` when `a` is empty or the slice is empty; otherwise delegates to `Ops.extract .boxed`. -/
+returns `1` when `a` is empty or the slice is empty; otherwise delegates to `Ops.extract .boxed`.
+`start` and `stop` are decoded by `ror (w - 1), 1`: a natural held in a leaf cell decodes to a word
+`≥ 2^63`, which the clamp and the comparison treat as any bound past the end. -/
 def wrapExtract (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_extract"
   params := [0, 1, 2]
@@ -274,8 +299,10 @@ def wrapExtract (t : ArrWrapperFns) : Func where
     { term := .ret [i 1] },
     { body := #[
         .call [3] t.size [v 0],
-        .assign 4 (.bin .shr .w64 (v 1) (i 1)),
-        .assign 5 (.bin .shr .w64 (v 2) (i 1)),
+        .assign 8 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 4 (.bin .ror .w64 (v 8) (i 1)),
+        .assign 9 (.bin .sub .w64 (v 2) (i 1)),
+        .assign 5 (.bin .ror .w64 (v 9) (i 1)),
         .assign 6 (.select .ult .w64 (v 5) (v 3) (v 5) (v 3))]
       term := .br .ult .w64 (v 4) (v 6) (to 3) (to 4) },
     { body := #[.call [7] t.extract [v 0, v 4, v 5]]
@@ -284,7 +311,10 @@ def wrapExtract (t : ArrWrapperFns) : Func where
 
 /-- `arrCopySlice(src, sOff, dst, dOff, len) -> copySliceList src sOff dst dOff len`:
 reads `src`, consumes `dst`. Handles empty `dst` / empty `src` cleanly and delegates the
-both-non-empty case to `Ops.copySlice .boxed`. -/
+both-non-empty case to `Ops.copySlice .boxed`. The natural operands are decoded by `ror (w - 1), 1`
+(a natural held in a leaf cell decodes to a word `≥ 2^63`). With `dst` empty the result is
+`extractList src sOff (sOff + len)`; `sOff` and `len` are first clamped to `|src|`, which gives the
+same slice and keeps `sOff + len` below `2^64`. -/
 def wrapCopySlice (t : ArrWrapperFns) : Func where
   name := "rt_rc_arr_copy_slice"
   params := [0, 1, 2, 3, 4]
@@ -299,8 +329,12 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
     -- 3: dst empty, src non-empty -> extract src sOff (sOff + len)
     { body := #[
         .call [5] t.size [v 0],
-        .assign 6 (.bin .shr .w64 (v 1) (i 1)),
-        .assign 7 (.bin .shr .w64 (v 4) (i 1)),
+        .assign 17 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 18 (.bin .ror .w64 (v 17) (i 1)),
+        .assign 19 (.bin .sub .w64 (v 4) (i 1)),
+        .assign 20 (.bin .ror .w64 (v 19) (i 1)),
+        .assign 6 (.select .ult .w64 (v 18) (v 5) (v 18) (v 5)),
+        .assign 7 (.select .ult .w64 (v 20) (v 5) (v 20) (v 5)),
         .assign 8 (.bin .add .w64 (v 6) (v 7)),
         .assign 9 (.select .ult .w64 (v 8) (v 5) (v 8) (v 5))]
       term := .br .ult .w64 (v 6) (v 9) (to 4) (to 8) },
@@ -317,9 +351,12 @@ def wrapCopySlice (t : ArrWrapperFns) : Func where
       term := .ret [v 12] },
     -- 7: both non-empty -> Ops.copySlice .boxed
     { body := #[
-        .assign 13 (.bin .shr .w64 (v 1) (i 1)),
-        .assign 14 (.bin .shr .w64 (v 3) (i 1)),
-        .assign 15 (.bin .shr .w64 (v 4) (i 1)),
+        .assign 21 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 13 (.bin .ror .w64 (v 21) (i 1)),
+        .assign 22 (.bin .sub .w64 (v 3) (i 1)),
+        .assign 14 (.bin .ror .w64 (v 22) (i 1)),
+        .assign 23 (.bin .sub .w64 (v 4) (i 1)),
+        .assign 15 (.bin .ror .w64 (v 23) (i 1)),
         .call [16] t.copySlice [v 0, v 13, v 2, v 14, v 15]]
       term := .ret [v 16] },
     -- 8: empty extract from src into empty dst

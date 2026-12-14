@@ -2000,7 +2000,8 @@ private theorem checkArrayEntry_withTable (pins : Src.Table.ArrayPins) (p : Src.
     (t0 : Src.Table) (f : Src.CId) (op : Src.ArrayOp) (thm : Src.CId) :
     Src.Table.checkArrayEntry pins { p with table := t0 } f op thm =
       Src.Table.checkArrayEntry pins p f op thm := by
-  unfold Src.Table.checkArrayEntry Src.Table.checkArrayOp
+  unfold Src.Table.checkArrayEntry Src.Table.checkArrayThm Src.Table.checkArrayOp
+    Src.Table.checkNatRepOp
   simp only [Src.Table.checkAxiomClosure_withTable]
   rfl
 

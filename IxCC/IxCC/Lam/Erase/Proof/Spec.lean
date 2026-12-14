@@ -288,7 +288,8 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       I.hasArray = true → ArrayPinsOk I →
       I.known.boolFalse = some bf → I.known.boolTrue = some bt →
       BindR cx (args.map (·, false)) lets refs cx' →
-      RefR cx' (refs.getD 1 .box) v1 → RefR cx' (refs.getD 2 .box) v2 →
+      (op.isNatRep = true → I.wordUnboxAtB .w64 = true) →
+      RefR cx' (refs.getD op.firstArg .box) v1 → RefR cx' (refs.getD 2 .box) v2 →
       RefR cx' (refs.getD 3 .box) v3 →
       arrayPrimTerm bt bf op v1 v2 v3 = some body →
       SatR cx (.array op) q args (wrapLets lets body)
@@ -600,8 +601,9 @@ inductive WrapR (h : Head) (q : Profile) : Term → Prop
   | array {op : Src.ArrayOp} {bt bf : CId} {body : Term} :
       h = .array op → I.hasArray = true → ArrayPinsOk I →
       I.known.boolFalse = some bf → I.known.boolTrue = some bt →
+      (op.isNatRep = true → I.wordUnboxAtB .w64 = true) →
       arrayPrimTerm bt bf op
-        (if 1 < headArity I h then (wrapCx q (headArity I h)).lvl 1 else .box)
+        (if op.firstArg < headArity I h then (wrapCx q (headArity I h)).lvl op.firstArg else .box)
         (if 2 < headArity I h then (wrapCx q (headArity I h)).lvl 2 else .box)
         (if 3 < headArity I h then (wrapCx q (headArity I h)).lvl 3 else .box) = some body →
       WrapR h q (Term.lams (List.replicate (headArity I h) .strict) body)

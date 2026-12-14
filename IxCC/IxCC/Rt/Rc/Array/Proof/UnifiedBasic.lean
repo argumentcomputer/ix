@@ -212,6 +212,55 @@ theorem valueWord_nat_shr1 {addresses : AddressMap} {n : Nat} {w : Word}
   rw [u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]
   omega
 
+/-! The decode of a natural operand of an array wrapper, `ror (w - 1), 1`: a tagged small natural
+`2n + 1` gives `n`; a word with its tag bit clear (the address of a natural's leaf cell) gives a word
+`≥ 2^63`, above every array length, so the bounds comparisons and clamps that follow treat it as
+any operand `≥ size`. -/
+
+theorem rorWord_one_toNat (a : Word) :
+    (rorWord .w64 a (UInt64.ofNat 1 &&& shiftMask .w64)).toNat =
+      2 ^ 63 * (a.toNat % 2) + a.toNat / 2 := by
+  have ha := a.toNat_lt
+  have hr : (UInt64.ofNat 1 &&& shiftMask .w64).toNat % X86.Width.w64.bits = 1 := by decide
+  simp only [rorWord, hr, w64_trunc, show ((1 : Nat) == 0) = false by decide, Bool.false_eq_true,
+    ↓reduceIte]
+  rw [UInt64.toNat_or, UInt64.toNat_shiftRight, UInt64.toNat_shiftLeft,
+    show (UInt64.ofNat 1).toNat % 64 = 1 by decide,
+    show (UInt64.ofNat (X86.Width.w64.bits - 1)).toNat % 64 = 63 by decide,
+    Nat.shiftRight_eq_div_pow, Nat.pow_one, Nat.shiftLeft_eq,
+    show (2 : Nat) ^ 64 = 2 ^ 63 * 2 by decide, Nat.mul_comm a.toNat, Nat.mul_mod_mul_left,
+    Nat.or_comm, ← Nat.two_pow_add_eq_or_of_lt (by omega)]
+
+/-- The natural-operand decode `ror (w - 1), 1` of a tagged small natural `2n + 1` is `n`. -/
+theorem natDecode_small {n : Nat} (hn : n < 2 ^ 63) :
+    BinOp.eval .sub .w64 (UInt64.ofNat (2 * n + 1)) (UInt64.ofNat 1) = some (UInt64.ofNat (2 * n)) ∧
+      BinOp.eval .ror .w64 (UInt64.ofNat (2 * n)) (UInt64.ofNat 1) = some (UInt64.ofNat n) := by
+  have h64 : 2 * n + 1 < 2 ^ 64 := by omega
+  have h1 : (UInt64.ofNat 1).toNat = 1 := by decide
+  constructor
+  · simp only [BinOp.eval, w64_trunc, Option.some.injEq]
+    apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_sub, u64_toNat_ofNat_lt h64, u64_toNat_ofNat_lt (show 2 * n < 2 ^ 64 by omega)]
+    omega
+  · simp only [BinOp.eval, Option.some.injEq]
+    apply UInt64.toNat_inj.mp
+    rw [rorWord_one_toNat, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]
+    omega
+
+/-- The decode of a word with its tag bit clear (a cell address) is at least `2^63`. -/
+theorem natDecode_even {w : Word} (hw : w.toNat % 2 = 0) :
+    BinOp.eval .sub .w64 w (UInt64.ofNat 1) = some (w - UInt64.ofNat 1) ∧
+      ∃ d, BinOp.eval .ror .w64 (w - UInt64.ofNat 1) (UInt64.ofNat 1) = some d ∧
+        2 ^ 63 ≤ d.toNat := by
+  refine ⟨by simp [BinOp.eval], _, rfl, ?_⟩
+  rw [rorWord_one_toNat]
+  have h1 : (UInt64.ofNat 1).toNat = 1 := by decide
+  have hodd : (w - UInt64.ofNat 1).toNat % 2 = 1 := by
+    rw [UInt64.toNat_sub]
+    have := w.toNat_lt
+    omega
+  rw [hodd]; omega
+
 /-- Retagging an array length `n ≤ ElemKind.boxed.maxCap` via `(n <<< 1) ||| 1` produces the exact
 `Nat` immediate `UInt64.ofNat (2 * n + 1)`. -/
 theorem retag_size_eval (addresses : AddressMap) {n : Nat} (hn : n ≤ ElemKind.boxed.maxCap) :

@@ -60,7 +60,6 @@ import IxCCTests.Fences.ArraySpec
 import IxCCTests.Fences.RtRcInline
 import IxCCTests.Fences.OwnBorrow
 import IxCCTests.Fences.OwnReuse
-import IxCCTests.Fences.BigNatWire
 import IxCCTests.Fences.LirOpt
 import IxCCTests.Fences.ArrayPrims
 import IxCCTests.Fences.VerifySound
@@ -71,7 +70,6 @@ import IxCCTests.Fences.VerifySoundShipped
 import IxCCTests.Fences.X86PerfW3
 import IxCCTests.Fences.PolyShapeAbi
 import IxCCTests.Fences.ArrayRc12
-import IxCCTests.Fences.BigNatReplay
 import IxCCTests.Fences.StatementWords
 import IxCCTests.Fences.IxMPMpn
 import IxCCTests.Fences.IxMPAlgs

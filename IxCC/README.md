@@ -47,11 +47,10 @@ relative to the source evaluator (and grounded in `IxCK.Kernel.Model` via
 
 **What compiles today.** First-order and closed-world higher-order (via P8
 defunctionalisation, inlining and specialisation) Lean programs over `Nat`
-(63-bit tagged scalars or arbitrary-precision via `--bignat` and Phase B `IxMP`
-`mulFast`), fixed-width words (`UInt8`–`UInt64`, `USize`), inductive types,
-monomorphic unboxed arrays and `ByteArray` (`--exe --stdin`), with recursion
-through equation theorems. Memory is immortal or general plain reference counting
-(constructors of up to 254 scanned fields). Roots take up to five `Nat`
+(63-bit tagged scalars; arbitrary precision through Phase B `IxMP` `mulFast`), fixed-width
+words (`UInt8`–`UInt64`, `USize`), inductive types, monomorphic unboxed arrays and
+`ByteArray` (`--exe --stdin`), with recursion through equation theorems. Memory is immortal or
+general plain reference counting (constructors of up to 254 scanned fields). Roots take up to five `Nat`
 arguments (or a single `ByteArray` from standard input under `--exe --stdin`, or
 a numeric state machine under `--exe --machine`) and return a `Nat`, an
 enumeration, or a first-order constructor tree. General strings and arbitrary
@@ -100,12 +99,11 @@ and identify enum constructors by address in the pinned environment. Display
 names from the payload or sidecar are unauthenticated.
 
 `--rc on|auto` uses unified RC replay (`Recheck.RcReplay.runUnified`).
-`--opt` validates Lir SSA optimization (`Recheck.OptReplay`). `--bignat`
-requires explicit replay-only mode, including on `check-cert`. To verify,
-also supply `--bignat-lib FILE` or `--expect-bignat-digest ADDR`.
-`Recheck.BigNatReplay.run_sound` establishes partial replay with a pinned
-library. The lowering through `Rt.BigNat.lowerRepBig` lacks a source-to-object
-soundness theorem. See [compiler design](docs/compiler-design.md#the-command-line-fails-closed).
+`--opt` validates Lir SSA optimization (`Recheck.OptReplay`). `--nat-cells`
+(only with `--replay-only`) is an uncertified staging route that holds naturals
+from 2^63 on in leaf cells: it writes an object or executable with no
+certificate, and it refuses a closure that carries definition assertions,
+which it does not check. See [compiler design](docs/compiler-design.md#the-command-line-fails-closed).
 
 The [roadmap](docs/roadmap.md) states the fragment exactly, plans the way to
 end-to-end certification for both back ends, and keeps the decision register.

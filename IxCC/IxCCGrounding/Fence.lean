@@ -2318,6 +2318,30 @@ end ConclusionsW3
 /-- info: 'IxCC.Grounding.arrayFires_of_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.arrayFires_of_facts
 
+/-- info: 'IxCC.Grounding.natRepEntryOk_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natRepEntryOk_of_check
+
+/-- info: 'IxCC.Grounding.natRepStored_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natRepStored_of_check
+
+/-- info: 'IxCC.Grounding.natRepModel_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natRepModel_of_stored
+
+/-- info: 'IxCC.Grounding.toLimbs_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.toLimbs_model
+
+/-- info: 'IxCC.Grounding.ofLimbs_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.ofLimbs_model
+
+/-- info: 'IxCC.Grounding.relVs_mkLimbWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relVs_mkLimbWords
+
+/-- info: 'IxCC.Grounding.towers_of_asWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.towers_of_asWords
+
+/-- info: 'IxCC.Grounding.natRepFires' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.natRepFires
+
 /-- info: 'IxCC.Grounding.allPK_of_checkBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkBigNat
 

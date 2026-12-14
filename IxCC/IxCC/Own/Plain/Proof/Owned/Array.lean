@@ -2149,7 +2149,7 @@ theorem arr_step_base {F : Fir.Program}
     simp only [Fir.evalRhs, hws]; exact Fir.primResult_arr F op ws
   have hown : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) =
       evalArr H op vs lc := by
-    rw [evalRhs_arr_base _ _ _ hbase, hvs]; rfl
+    rw [evalRhs_arr, hvs]; rfl
   rw [hfir, hown]
   -- the signature: `arrSig`'s uses and release; no argument is an immediate
   change takeConsumed Γ (arrSig op).args args = .ok Γ₁ at htake
@@ -2234,14 +2234,14 @@ theorem arr_step_base {F : Fir.Program}
     obtain ⟨hnil, hu⟩ : ResultOrigin H lc op vs (.val u) := eval_origin ht
     have hd : Proof.Den H u wf := by cases hp with | val h => exact h
     have hev : evalArr H op vs lc = .ok (u, H) := by
-      rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+      rw [evalArr_val_base hbase ht, hnil]; simp [Rc.dropAll, Result.ofOption]
     rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, ha, fs, hfs, hmem⟩ | ⟨rfl, n, rfl⟩
     · -- `size`: an immediate
       have sound : (primSig F.ctors (.arr .size) args.length nc).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .size),
          fun _ _ hi _ => by
-           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf, PrimSig.natResultIf] at this,
+           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
          ⟨(fun _ h => by cases h), trivial⟩⟩
       obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
@@ -2250,7 +2250,7 @@ theorem arr_step_base {F : Fir.Program}
       have sound : (primSig F.ctors (.arr .toList) args.length nc).PureSound F.ctors vs .erased :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .toList),
          fun _ _ hi _ => by
-           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf, PrimSig.natResultIf] at this,
+           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
          ⟨(fun _ h => by cases h), trivial⟩⟩
       obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
@@ -2272,7 +2272,7 @@ theorem arr_step_base {F : Fir.Program}
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),
          fun _ _ hi _ => by
-           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf, PrimSig.natResultIf] at this,
+           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
          ⟨(fun _ h => by cases h), trivial⟩⟩
       obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
@@ -2288,7 +2288,7 @@ theorem arr_step_base {F : Fir.Program}
       have hconsNil : consumedVals (arrSig .toList).args vs = [] :=
         consumedVals_nil_of vs (by simp [arrSig])
       have hΓres : Γ' = bindResult (Γ₁.cutDunIf true) x (.fresh false) := by
-        rw [hΓ', primSig_arr _ _ hbase]; rfl
+        rw [hΓ', primSig_arr _ _ (by decide)]; rfl
       have hbalNil : Balance H external (.ctor0 nilC :: (owned₁ ++ slotVals)) := by
         rw [hconsNil, List.nil_append] at hbal₀
         exact (SameRefs.imm_cons (fun _ h => by cases h) _).symm.balance hbal₀
@@ -2324,7 +2324,9 @@ theorem arr_step_base {F : Fir.Program}
       | arr hps => exact ⟨_, rfl, dens_of_pdens_map hps⟩
     rw [evalArr_arr ht]
     -- the result: a fresh array, unique when the table leaves `.arr` field-less
-    rw [primSig_arr _ _ hbase, uniqueIf_fresh hres] at hΓ'
+    have hop : op ≠ .ofLimbs := by
+      rintro rfl; obtain ⟨_, h⟩ := eval_ofLimbs_val ht; cases h
+    rw [primSig_arr _ _ hop, uniqueIf_fresh hres] at hΓ'
     subst hΓ'
     -- the elements: consumed values, or fields of an argument array/list
     have helemHeld : ∀ u, u ∈ us →
@@ -2779,9 +2781,9 @@ theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
       Src.ArrOp.eval (Fir.modelOf lc) .ofLimbs ws := by
     simp only [Fir.evalRhs, hws]; exact Fir.primResult_arr F .ofLimbs ws
   have hown : evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr .ofLimbs) args) =
-      evalArrN H .ofLimbs vs lc := by
-    rw [evalRhs_arrN, hvs]; rfl
-  rw [hfir, hown, evalArrN_ofLimbs_true]
+      evalArr H .ofLimbs vs lc := by
+    rw [evalRhs_arr, hvs]; rfl
+  rw [hfir, hown]
   have hR := Src.ArrOp.eval_refines
     (Own.Proof.modelRel_pden (lc := lc) (fun n c h => let s := Fir.listCtors_spec h; ⟨s.2.2.1, s.2.2.2.1⟩) H)
     .ofLimbs (Own.Proof.forall2_val_of_dens (lc := lc) hds)
@@ -2800,8 +2802,8 @@ theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
     obtain ⟨hop, _⟩ := eval_list_vals ht
     cases hop
   | arr ps =>
-    obtain ⟨hres, _⟩ : ResultOrigin H lc .ofLimbs vs (.arr ps) := eval_origin ht
-    cases hres
+    obtain ⟨_, h⟩ := eval_ofLimbs_val ht
+    cases h
   | val u =>
   obtain ⟨hnil, hu⟩ : ResultOrigin H lc .ofLimbs vs (.val u) := eval_origin ht
   obtain ⟨n, rfl⟩ : ∃ n, u = .lit (.nat n) := by
@@ -2813,21 +2815,21 @@ theorem ofLimbs_step_true {H : Heap true} {F : Fir.Program}
   have hd : Proof.Den H (.lit (.nat n)) wf := by cases hp with | val h => exact h
   have hwf : wf = .lit (.nat n) := (Option.some.inj ((Proof.den_lit H _).symm.trans hd)).symm
   subst hwf
-  have hev : evalArr H .ofLimbs vs lc = .ok (.lit (.nat n), H) := by
-    rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
+  have hev : evalArr H .ofLimbs vs lc = .ok (placeNat H n) := by
+    rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption, placeVal]
   rw [hev]
   by_cases hlt : n < natCellMin
   · have sound : (primSig F.ctors (.arr .ofLimbs) args.length true).PureSound F.ctors vs
         (.lit (.nat n)) :=
       ⟨fun _ _ hi _ => by
-         have := List.mem_of_getElem? hi; simp [primSig_ofLimbs_true] at this,
+         have := List.mem_of_getElem? hi; simp [primSig_ofLimbs] at this,
        fun _ _ hi _ => by
-         have := List.mem_of_getElem? hi; simp [primSig_ofLimbs_true] at this,
+         have := List.mem_of_getElem? hi; simp [primSig_ofLimbs] at this,
        ⟨(fun _ h => by cases h), trivial⟩⟩
     obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
     exact ⟨_, _, H, owned', rfl, by simp [placeNat, hlt], st', ReachablePreserved.refl H external,
       PrivPreserved.refl⟩
-  · rw [primSig_ofLimbs_true] at htake hΓ'
+  · rw [primSig_ofLimbs] at htake hΓ'
     rw [takeConsumed_noConsume Γ args (by simp)] at htake
     cases htake
     have hΓ : Γ' = Γ.addUniqOwn x := by

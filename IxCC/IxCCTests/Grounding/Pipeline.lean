@@ -1,4 +1,5 @@
 import IxCC.Recheck.Produce
+import IxCC.Src.AutoHints
 import IxCC.Recheck.Proof.Front
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.GroundShape

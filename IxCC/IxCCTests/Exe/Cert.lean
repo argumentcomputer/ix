@@ -370,8 +370,8 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   let vgFib ← match Exe.Cert.verifyExeBytesGrounded fibCertBytes with
     | .ok vg => pure vg
     | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib): {e.render}")
-  expect a (!vgFib.verified.isBigNat && vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
-    "S7-5: verifyExeBytesGrounded verified fib (non-BigNat, plain, grounded)"
+  expect a (vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
+    "S7-5: verifyExeBytesGrounded verified fib (plain, grounded)"
   let rcOk : Bool := match Exe.Cert.verifyExeBytesGrounded fibRcBytes with
     | .ok vg => vg.verified.claim.policy == .plainRc && vg.verified.certLevel == .grounded
     | .error _ => false
@@ -436,8 +436,7 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
         runChecked a s!"{name} {arg}" gExe [arg] 0 expected ""
   let fibRef := [s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json"]
   for (label, flags, code) in [
-      ("--opt --grounded --bignat", ["--opt", "--grounded", "--bignat"], (2 : UInt32)),
-      ("--bignat (default level)", ["--bignat"], 2),
+      ("--bignat (unknown option)", ["--bignat"], (2 : UInt32)),
       ("--opt --grounded --machine", ["--opt", "--grounded", "--machine"], 2)] do
     let rExe := work / "fib_opt_grounded_refused"
     let (rOut, rCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
@@ -663,14 +662,17 @@ private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
   -- Fail-closed usage controls (exit 2)
   let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--bignat",
     "--exe", (work / "fib_cert_bn_refused").toString]
-  expectEq a cCertBn 2 "S7-5: default ixcc compile --bignat rejected as usage error (exit 2)"
+  expectEq a cCertBn 2 "S7-5: ixcc compile --bignat rejected as usage error (exit 2)"
+  let vcCertBnDig ← IxCC.Cli.main ["verify-exe", fibCertExe.toString, "--expect-bignat-digest",
+    (Ixon.Address.replicate 0).toHex]
+  expectEq a vcCertBnDig 2 "S7-5: ixcc verify-exe --expect-bignat-digest rejected (exit 2)"
   let cConflict ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--certified", "--uncertified",
     "-o", (work / "conflict.o").toString]
   expectEq a cConflict 2 "S7-5: conflicting --certified --uncertified rejected (exit 2)"
   if o.run then
     runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
   out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
-    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
+    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 10 anti-downgrade/usage controls refused"
   return out
 
 def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
@@ -1293,58 +1295,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_rc_opt_m02_cert 20" fibRcM2Exe ["20"] 0 "6765\n" ""
   out := out.push s!"mode 0x02 (--opt & --rc on --opt): core {vFibM2.coreSize} B, {m2Probes.length} tamper controls refused"
 
-  -- 8. `--bignat --embed-cert` is refused by name (`exe.cert.bignat`, exit 2) in mode `0x01` and
-  --    `0x02`: no `.ix.cert` replay route names a big-Nat certificate, so `verify-exe` cannot
-  --    accept one. The big-Nat certificate itself stays checkable by `check-cert`, which refuses
-  --    a forged library with and without the real one pinned.
-  let bnCoreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
-    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
-    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
-    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
-  let bnTestLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
-    { funcs := bnCoreOps.map fun (op, arity) =>
-        { name := s!"exe_test_bn_{op.key}", params := List.range arity, results := 1
-        , blocks := #[{ term := .ret [.imm 1] }], conv := .internal }
-      entries := bnCoreOps.zipIdx.map fun ((op, _), i) => (op, i)
-      smallTag := 0, bigTag := 1, smallFieldRep := .obj
-      optNoneTag := 0, optSomeTag := 1, boolFalseTag := 0, boolTrueTag := 1
-      rawNatOverflowCount := 0 }
-  let bnLibPath := work / "exe-test-bignat-lib.json"
-  IO.FS.writeFile bnLibPath (BigNatReplay.Codec.compiledLibFileJson bnTestLib).compress
-  let bnDig := BigNatReplay.bigNatLibDigest bnTestLib
-  for (tag, extra) in [("mode 0x01", ([] : List String)), ("--opt mode 0x02", ["--opt", "--cert-mode", "02"])] do
-    let bnExe := work / "fib_bignat_embed_refused"
-    if ← bnExe.pathExists then IO.FS.removeFile bnExe
-    let cBn ← IxCC.Cli.main (["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-      "--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString, "--exe", bnExe.toString,
-      "--embed-cert"] ++ extra)
-    expectEq a cBn 2 s!"ixcc compile --bignat --embed-cert ({tag}) refused by name (exit 2)"
-    expect a (!(← bnExe.pathExists)) s!"ixcc compile --bignat --embed-cert ({tag}) writes no executable"
-  -- C-1 forgery: an attacker's self-consistent `evilLib` certificate is refused by `check-cert`
-  let evilLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
-    { bnTestLib with
-      funcs := bnCoreOps.map fun (op, arity) =>
-        { name := s!"evil_bn_{op.key}", params := List.range arity, results := 1
-        , blocks := #[{ term := .ret [.imm 0xBAD] }], conv := .internal } }
-  let evilLibPath := work / "evil-bignat-lib.json"
-  IO.FS.writeFile evilLibPath (BigNatReplay.Codec.compiledLibFileJson evilLib).compress
-  let forgedCertPath := work / "fib_forged_bignat.cert.json"
-  let cEvil ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--bignat", "--uncertified", "--bignat-lib", evilLibPath.toString,
-    "-o", (work / "fib_forged_bignat.o").toString, "--emit-cert", forgedCertPath.toString]
-  expectEq a cEvil 0 "C-1 setup: attacker emits a self-consistent forged BigNat certificate with evilLib"
-  let ccEvilDefault ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString]
-  expectEq a ccEvilDefault 3 "C-1 forgery: evilLib cert rejected by unpinned ixcc check-cert (exit 3)"
-  let ccEvilPinLib ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString, "--bignat-lib", bnLibPath.toString]
-  expectEq a ccEvilPinLib 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --bignat-lib REAL"
-  let ccEvilPinDig ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString, "--expect-bignat-digest", bnDig.toHex]
-  expectEq a ccEvilPinDig 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --expect-bignat-digest REAL"
-  out := out.push "--bignat --embed-cert refused by name (mode 01 & 02); C-1 forged certificate refused by check-cert"
-
-  -- 9. CertLevel wire encoding (Mode 0x01 byte [9] high nibble + Mode 0x02 byte [11]) &
+  -- 8. CertLevel wire encoding (Mode 0x01 byte [9] high nibble + Mode 0x02 byte [11]) &
   --    `verifyExeBytesCertified` `max minLevel embeddedLevel` anti-downgrade controls
   let (fibCoreSz, fibPayBytes) ← IO.ofExcept ((extractTrailer fibBytes).mapError (·.render))
   let fibCore := zeroShdr (fibBytes.extract 0 fibCoreSz)

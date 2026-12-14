@@ -630,7 +630,7 @@ inductive MachineReplaySource (cfg : Recheck.Config) (P : Src.Program) :
       MachineReplaySource cfg P a.toRecheckArtifact (Exe.Machine.RcOpt.srcCall a)
         (fun s e => a.front.GoesWrong (0, [s, e]))
 
-/-- **Plain executables accepted by `ixcc verify-exe`** (`v.exeKind = .plain`, no BigNat,
+/-- **Plain executables accepted by `ixcc verify-exe`** (`v.exeKind = .plain`,
 default kernel limits). There are an ingested input `inp` whose seed closure the kernel
 admitted for the claim's target, an artifact `a` that a replay of `inp.program` under some
 certificate produced (`ReplaySource`), and the core image `ce.bytes` that `Exe.build a`
@@ -645,8 +645,7 @@ unconstrained wherever the replay's program goes wrong (W1, W3, W4 of `IxCCCorre
 theorem verifyExeBytes_plain_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .plain)
-    (hnoBigNat : v.isBigNat = false) :
+    (hkind : v.exeKind = .plain) :
     ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (a : Recheck.Artifact) (inpExe : X86.Exe.Input) (ce : X86.Exe.Certified inpExe)
@@ -670,12 +669,12 @@ theorem verifyExeBytes_plain_sound {exeBytes : ByteArray} {extEnv? extEq? : Opti
             (fileBase + ce.plan.placement.dataOffset) args σ) := by
   obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, hcore, hsled, -, -,
-    hImmRun, -, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
+    hImmRun, hRcRun, hPlain, -⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨inpExe, ce, hb, hceEq⟩ := hPlain hkind
   subst hceEq
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce, _, _,
         hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
         fun {_} hargs {_} hload {_} hσ => plain_exe_sound hrun hb hargs hload hσ⟩
@@ -683,7 +682,7 @@ theorem verifyExeBytes_plain_sound {exeBytes : ByteArray} {extEnv? extEq? : Opti
         hacc, hrest, hmod, hb, .optReplay hrun, hcore, hsled, hchk,
         fun {_} hargs {_} hload {_} hσ => Opt.plain_exe_sound hrun hb hargs hload hσ⟩
   | zeroRc =>
-    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, inpExe, ce, _, _,
         hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
         fun {_} hargs {_} hload {_} hσ => plain_exe_sound hrun hb hargs hload hσ⟩
@@ -707,8 +706,7 @@ past a state and event where the replay's program goes wrong. -/
 theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {v : Exe.Cert.VerifiedExe}
     (h : Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
-    (hkind : v.exeKind = .machine)
-    (hnoBigNat : v.isBigNat = false) :
+    (hkind : v.exeKind = .machine) :
     let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
     ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
@@ -735,7 +733,7 @@ theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
   intro L
   obtain ⟨payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, -, -, -, -, -, hacc, hrest, hmod, -, -, -, hchk, hcore, hsled, -, -,
-    hImmRun, -, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
+    hImmRun, hRcRun, -, hMach⟩ := Exe.Cert.verifyExeBytes_sound h
   obtain ⟨root, ce, hb, hceEq⟩ := hMach hkind
   subst hceEq
   have hm : Exe.machine a = .ok root := by
@@ -754,7 +752,7 @@ theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
       · cases hb
   cases hpol : v.claim.policy with
   | immortal =>
-    rcases hImmRun hnoBigNat (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inl hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce, _, _,
         hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
         fun {_} hargs {_} hload {_} hσ => machine_exe_sound hrun hm ce hargs hload hσ⟩
@@ -762,7 +760,7 @@ theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
         hacc, hrest, hmod, hb, .optReplay hrun, hcore, hsled, hchk,
         fun {_} hargs {_} hload {_} hσ => Opt.machine_exe_sound hrun hm ce hargs hload hσ⟩
   | zeroRc =>
-    rcases hImmRun hnoBigNat (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
+    rcases hImmRun (.inr hpol) with ⟨cert, _, hrun⟩ | ⟨cert, optArt, _, hrun, rfl⟩
     · exact ⟨payloadBytes, inp, tc, cl, a, root, ce, _, _,
         hacc, hrest, hmod, hb, .replay hrun, hcore, hsled, hchk,
         fun {_} hargs {_} hload {_} hσ => machine_exe_sound hrun hm ce hargs hload hσ⟩

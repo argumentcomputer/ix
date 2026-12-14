@@ -18,7 +18,8 @@ value seen" for every variable, parameter, result and constructor field:
   word of its width);
 * a constructor application is `enum I`, `data d` or a closure (`fn any any`), by the table
   below, and joins its arguments' shapes into the fields of its entry; a projection out of a
-  `data d` reads the field's shape; the predecessor a `Nat` peels to is `nat`;
+  `data d` reads the field's shape (none yet out of a single-payload sum of which only the
+  payload-less constructor has been seen); the predecessor a `Nat` peels to is `nat`;
 * a call joins its arguments into the callee's parameters and reads the callee's result; a jump
   joins its arguments into the join point's parameters; `ret` and a tail call join into the
   function's result.
@@ -658,7 +659,10 @@ def rhsShape (cx : Cx) (w : W) : Rhs → Option Shape × W
         else (some .any, w)
       | none =>
         match isOptBot cx.t d with
-        | some _ => (some .any, w)
+        -- So far only the payload-less constructor reaches `y`: the payload is unseen, not
+        -- `any`. An `any` here would be final (`any` absorbs every join) and would spread from
+        -- the arm into every loop and structure its value reaches.
+        | some _ => (none, w)
         | none =>
           let db := dynBase cx.t
           if db ≤ d then
@@ -754,10 +758,12 @@ def goAltsBound (cx : Cx) (fact : NatBoundFact) : List Alt → W → W
           else σ
         | none => .natLt fact.bound
       let wAfter := goCode cx b { w with vm := w.vm.insert fact.var refined }
+      -- An unseen variable stays unseen after the arm: `any` here would be final (`any` absorbs
+      -- every join), as for a join point's parameter whose body comes before its jumps.
       let vmRestored :=
         match saved with
         | some σ => wAfter.vm.insert fact.var σ
-        | none => wAfter.vm.insert fact.var .any
+        | none => wAfter.vm.erase fact.var
       goAltsBound cx fact rest { wAfter with vm := vmRestored }
     else
       goAltsBound cx fact rest (goCode cx b w)
@@ -1050,8 +1056,11 @@ array that never receives an element (an empty subtrahend, an empty result), and
 packed, every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
 fit); a class of arrays that never receive an element (an empty subtrahend passed to a kernel, and
 the kernel's parameter) is given 64-bit words, the widest packed kind, since any kind fits no
-element and a value read from it then has a word's shape instead of none. The forward rounds then
-run again from there. Raising a shape only weakens it, so the
+element and a value read from it then has a word's shape instead of none. A class holding the
+result of a `toLimbs` or the argument of an `ofLimbs` is raised to 64-bit words whatever its other
+packed kinds: the representation of a `Nat` is an array of limbs, which the array layout requires
+to be packed in words (a `#[1]` limb literal would otherwise be bytes, a `#[]` one boxed). The
+forward rounds then run again from there. Raising a shape only weakens it, so the
 certificate stays a forward fixed point; the checker decides it as before. A class whose join is
 not packed is left to the demotion. -/
 
@@ -1115,6 +1124,25 @@ private def arrEdgesOpt (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
   | some c, acc => arrEdgesCode fiMap fi c acc
 end
 
+mutual
+/-- The limb arrays of a body: each `toLimbs` result and each `ofLimbs` argument. -/
+private def limbPosCode (f : FunId) : Code → List APos → List APos
+  | .bind x (.prim (.arr .toLimbs) _) k, acc => limbPosCode f k (.var f x :: acc)
+  | .bind _ (.prim (.arr .ofLimbs) [.var y]) k, acc => limbPosCode f k (.var f y :: acc)
+  | .bind _ _ k, acc => limbPosCode f k acc
+  | .jp _ _ _ b k, acc => limbPosCode f k (limbPosCode f b acc)
+  | .case _ alts d, acc => limbPosOpt f d (limbPosAlts f alts acc)
+  | .jmp .., acc | .ret _, acc | .tcall .., acc | .trap, acc => acc
+
+private def limbPosAlts (f : FunId) : List Alt → List APos → List APos
+  | [], acc => acc
+  | .mk _ b :: rest, acc => limbPosAlts f rest (limbPosCode f b acc)
+
+private def limbPosOpt (f : FunId) : Option Code → List APos → List APos
+  | none, acc => acc
+  | some c, acc => limbPosCode f c acc
+end
+
 private def posShape (st : St) : APos → Option Shape
   | .var f x => (st.vars.getD f .leaf).get? x
   | .ret f => st.rets.get? f
@@ -1152,9 +1180,12 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
   let edges := edges.filter fun (a, b) => isArr a && isArr b
   let adj : Std.HashMap APos (List APos) := edges.foldl (init := {}) fun m (a, b) =>
     (m.insert a (b :: m.getD a [])).insert b (a :: m.getD b [])
+  let limbs := (funs.foldl (init := []) fun acc fi => limbPosCode fi.f fi.fd.body acc).filter isArr
+  let limbSet : Std.HashSet APos := limbs.foldl (fun s p => s.insert p) ∅
   let bound := edges.length * 2 + 1
-  let (_, out) := adj.toList.foldl (init := ((∅ : Std.HashSet APos), ([] : List (APos × Shape))))
-    fun (done, out) (p, _) =>
+  let (_, out) := (adj.toList.map (·.1) ++ limbs).foldl
+    (init := ((∅ : Std.HashSet APos), ([] : List (APos × Shape))))
+    fun (done, out) p =>
       if done.contains p then (done, out)
       else
         let (members, seen) := classOf adj p bound
@@ -1163,10 +1194,13 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
         let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
           if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
         let hasEmpty := members.any fun q => elemAt q == some none
-        -- the element to raise the class to: the join of its packed kinds; for a class of arrays
-        -- that never receive an element, the widest packed kind (any is sound: there is no element)
+        -- the element to raise the class to: 64-bit words for a class of limb arrays; else the
+        -- join of its packed kinds; for a class of arrays that never receive an element, the
+        -- widest packed kind (any is sound: there is no element)
         let j? : Option Shape :=
           if kinds.contains .boxed then none
+          else if members.any limbSet.contains then
+            if kinds == [.packed .w64] && !hasEmpty then none else some (.natLt (2 ^ 64))
           else if kinds.isEmpty then (if hasEmpty then some (.natLt (2 ^ 64)) else none)
           else if kinds.length < 2 && !hasEmpty then none
           else some (elems.foldl (join true) emptyElem)
@@ -1754,6 +1788,11 @@ def rhsFlowsData (P : Program) (cert : ShapeCert) (tbl : Array Bool) (fs : FunSh
         | none => shapeAllBoxed tbl e && tbl.getD d false
       | .arr e _, _ => shapeAllBoxed tbl e && shapeAllBoxed tbl dst
       | σ, _ => shapeAllBoxed tbl σ && shapeAllBoxed tbl dst
+    | .toLimbs, [_] =>
+      match dst with
+      | .arr e _ => flowOkRep tbl (.natLt (2 ^ 64)) e
+      | _ => shapeAllBoxed tbl dst
+    | .ofLimbs, [_] => flowOkRep tbl .nat dst
     | _, _ => false
   | .prim _ _ => true
   | .call g as =>

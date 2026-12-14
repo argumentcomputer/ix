@@ -221,8 +221,11 @@ theorem arrayValue_ne_trap {op : ArrayOp} (hop : op ≠ .getInternal) (ls : Leve
   intro h
   unfold Program.arrayValue at h
   split at h
-  · cases h
-  · split at h <;> (repeat' split at h) <;> simp_all [ofOption_ne_trap]
+  · unfold Program.natRepValue at h
+    (repeat' split at h) <;> simp_all [ofOption_ne_trap]
+  · split at h
+    · cases h
+    · split at h <;> (repeat' split at h) <;> simp_all [ofOption_ne_trap]
 
 /-- **F6a never traps at the `Array` entries of `S`** on value arguments related to sets that,
 with the type parameter's set and any trailing proof argument, fit the entry's stored type. -/
@@ -257,7 +260,8 @@ theorem arrayNoTrap_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayA
     have hb : (ls != [0]) = true := bne_iff_ne.mpr h0
     simp [Program.arrayValue, hb] at htrap
   subst hls0
-  simp only [Program.arrayValue, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at htrap
+  simp only [Program.arrayValue, show IxCC.Src.ArrayOp.isNatRep .getInternal = false from rfl,
+    bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at htrap
   simp only [ArrayForceAs] at hAs
   obtain ⟨Xh, rfl⟩ := hAs
   rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨_, _⟩⟩⟩

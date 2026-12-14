@@ -15,7 +15,7 @@ Provides two composable, formally verified CFG loop transformations:
 2. **`versionOddLoopSite`**: specializes a natural loop `(h, nodes)` on a header
    parameter `p = h.params[testParamIdx]` via a pre-loop `br .tnz p, 1` guard
    dispatching to a cloned fast loop copy (where `p` is provably odd on entry so
-   subsequent `Lir.Opt.runLocal` eliminates `--bignat` tag checks and `brOvf`) or
+   subsequent `Lir.Opt.runLocal` eliminates tag checks and `brOvf`) or
    the original slow fallback loop.
    Proved directly via `Sem.Forward` (`Sem.Sim Eq id`).
 -/
@@ -479,7 +479,7 @@ Layout:
 - `cut + 2`: `fastHop` (`jump fastBase(dispParams)`).
 - `cut + 3 .. cut + 3 + T - 1`: `slowTramps`.
 - `fastBase = cut + 3 + T`: `K` fast loop blocks (whose back-edges to `h` re-enter `disp = cut`
-  so an overflowed BigNat return automatically deoptimizes to the slow loop while keeping every
+  so an even (cell) value automatically falls back to the slow loop while keeping every
   fast-header variable provably odd!) + `E` fast leaf exits + `T` fast trampolines.
 - `[cut + delta .. n + delta - 1]`: shifted suffix blocks. -/
 def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Label)
@@ -988,7 +988,7 @@ private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Boo
           | _ => false
 
 /-- Find an eligible natural loop `(h, testParamIdxs, outerTestRegs)` in `F` for odd-fixnum versioning.
-Tests ALL header parameters and function parameters involved in `--bignat` or RC scalar tag checks
+Tests ALL header parameters and function parameters involved in scalar tag checks
 inside the loop! -/
 def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) :=
   let n := F.blocks.size
@@ -1020,7 +1020,7 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
                   else none
 
 /-- Find an eligible tight call-free natural loop `(h, U)` in `F` for bounded `U`-way unrolling
-(including tight array and BigNat limb loops containing `.store`). -/
+(including tight array and limb loops containing `.store`). -/
 def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let n := F.blocks.size
   if n ≤ 1 || n > 400 then none

@@ -1202,18 +1202,27 @@ private theorem arrayValue_withTable (P : Src.Program) (table : Src.Table)
     Src.Program.arrayValue { P with table } op ls sα vs = P.arrayValue op ls sα vs := by
   unfold Src.Program.arrayValue
   split
-  · rfl
+  · have hw : Src.Program.mkWord? { P with table } = P.mkWord? := rfl
+    have hu : Src.Program.asWord? { P with table } = P.asWord? := rfl
+    have ha : Src.Program.asArray? { P with table } = P.asArray? :=
+      funext (asArray?_withTable P table)
+    have hm : Src.Program.mkArray? { P with table } = P.mkArray? :=
+      funext fun sα => funext (mkArray?_withTable P table sα)
+    unfold Src.Program.natRepValue
+    rw [hw, hu, ha, hm]
   · split
-    · simp only [asList?_withTable, mkArray?_withTable]
-    · simp only [mkArray?_withTable]
-    · simp only [asArray?_withTable]
-    · simp only [asArray?_withTable, mkArray?_withTable]
-    · simp only [asArray?_withTable, mkArray?_withTable]
-    · simp only [asArray?_withTable, mkArray?_withTable]
-    · simp only [asArray?_withTable]
-    · simp only [asArray?_withTable, mkArray?_withTable]
-    · simp only [asArray?_withTable]
     · rfl
+    · split
+      · simp only [asList?_withTable, mkArray?_withTable]
+      · simp only [mkArray?_withTable]
+      · simp only [asArray?_withTable]
+      · simp only [asArray?_withTable, mkArray?_withTable]
+      · simp only [asArray?_withTable, mkArray?_withTable]
+      · simp only [asArray?_withTable, mkArray?_withTable]
+      · simp only [asArray?_withTable]
+      · simp only [asArray?_withTable, mkArray?_withTable]
+      · simp only [asArray?_withTable]
+      · rfl
 
 private theorem limbValue_withTable (P : Src.Program) (table : Src.Table)
     (op : Src.LimbOp) (vs : List Src.Value) :

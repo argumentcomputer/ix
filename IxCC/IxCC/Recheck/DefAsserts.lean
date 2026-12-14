@@ -22,7 +22,7 @@ Ixon v5 definitions carry five compiler-checked assertions
   procedures (`Cfg.Rc.RawGate.staticReleaseProcs`), and the Own-level check proves every release
   frees a unique cell. Everything after the raw program (`ArrayInline`, `Lir.Opt`) is covered by
   the compiler's behaviour-preservation theorems. On the routes without reference counts
-  (zero-RC, immortal, BigNat) `@[no_rc]` requires a closed call graph free of count markers, and
+  (zero-RC, immortal) `@[no_rc]` requires a closed call graph free of count markers, and
   `@[no_alloc]` in addition no constructor allocation in Cfg and no `Lir.Term.fail .heap` or
   bump-pointer store (`ctx + Rt.bumpOff`) in `Reach(f)`, the inline allocation those routes emit.
 * **`@[in_place]`** (`inPlace = true`) and **`@[unboxed]`** (`unboxed = true`), plain-RC route
@@ -388,7 +388,7 @@ def checkReachClosed (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) 
 
 /-! ## Count and allocation predicates on the routes without reference counts
 
-The zero-RC, immortal and BigNat routes have no reference counts and allocate inline (a bump of
+The zero-RC and immortal routes have no reference counts and allocate inline (a bump of
 `ctx + Rt.bumpOff` guarded by a `.fail .heap` exit). Their `@[no_rc]`/`@[no_alloc]` checks read
 the Cfg program and the LIR program those routes emit. -/
 
@@ -660,7 +660,7 @@ structure CheckCtx where
   /-- Optional plain-RC ownership context for O1 written-contract verification and O2 semantic
   `@[no_rc]` checking (`ctxOfRcFront` populates this; zero-RC/immortal routes leave it `none`). -/
   rcOwn : Option RcOwnCtx := none
-  /-- Optional contract-enriched `Fir.Program` on zero-RC / immortal / BigNat routes
+  /-- Optional contract-enriched `Fir.Program` on zero-RC / immortal routes
   (where `rcOwn = none`), used by `DefAsserts.check` to enforce written `@borrowed`/`@unique`
   contracts fail-closed against empty verified signatures `(.leaf, .leaf)` — refusing
   uncertified zero-RC / immortal certificates whenever written contracts are present. -/
@@ -761,49 +761,6 @@ def checkNoAllocAssert (ctx : CheckCtx) (f : Lir.FunId) (raw? : Option RawProg)
     if checkNoAlloc ctx.cfg ctx.lir f reach then pure ()
     else throw { stage := .rt, code := "assert.no_alloc",
                  message := s!"function {f}: @[no_alloc] violated ({firstViolation ctx true reach})" }
-
-/-! ## `@[no_rc]` / `@[no_alloc]` on the `--bignat` route -/
-
-/-- Whether a statement writes the 32-bit count word of a cell (`[p + 4]`) with anything other
-than the immortal header value the lowering initialises it with. -/
-def stmtWritesCountWord : Lir.Stmt → Bool
-  | .store .w32 { base := some (.v _), index := none, disp := 4 } (.imm w) =>
-    w != UInt64.ofNat Rt.immortalRc
-  | .store .w32 { base := some (.v _), index := none, disp := 4 } (.v _) => true
-  | _ => false
-
-/-- The first function of `reach` that is a runtime procedure of `ctx.lir` (`g ≥ ctx.cfg.size`)
-or writes a count word (`stmtWritesCountWord`), with what it is. -/
-def bigNatRuntimeViolation (ctx : CheckCtx) (reach : List Lir.FunId) : Option String :=
-  match reach.find? (· ≥ ctx.cfg.size) with
-  | some g => some s!"it reaches runtime procedure {g}"
-  | none =>
-    (reach.find? fun g => match ctx.lir.funcs[g]? with
-      | some fn => fn.blocks.any fun blk => blk.body.toList.any stmtWritesCountWord
-      | none => true).map fun g => s!"function {g} writes a reference-count word"
-
-/-- `@[no_rc]` and `@[no_alloc]` on the `--bignat` route. That route has no raw program, so
-`checkNoRc` / `checkNoAlloc` see only `Cfg` count markers: they do not inspect runtime procedures
-(the big-number helpers, which compact limbs and write cell headers, and the embedded array
-procedures) nor LIR stores. A function carrying either assertion is therefore refused, by name and
-with the assertion's code (`assert.no_rc` / `assert.no_alloc`), when its call graph in `ctx.lir`
-reaches any runtime procedure (`g ≥ ctx.cfg.size`) or any function that writes a count word. -/
-def checkBigNatNoRuntime (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
-    Except Err Unit :=
-  ctx.cfg.funList.forM fun (f, fd) =>
-    match (funAsserts asserts fd).alloc with
-    | .unrestricted => pure ()
-    | alloc => do
-      let (name, code) :=
-        if alloc == .noRc then ("@[no_rc]", "assert.no_rc") else ("@[no_alloc]", "assert.no_alloc")
-      let some reach := computeReach ctx.lir f
-        | throw { stage := .rt, code := "assert.reach",
-                  message := s!"function {f}: call-graph reachability failed" }
-      match bigNatRuntimeViolation ctx reach with
-      | none => pure ()
-      | some why =>
-        throw { stage := .rt, code,
-                message := s!"{ctx.funLabel f} {name} refused on --bignat: {why}; this route does not inspect runtime procedures or LIR stores" }
 
 /-- The ownership context `@[in_place]` and `@[unboxed]` are checked against on raw program
 `R`: the plain-RC ownership witness, with `R`'s layout and list layout. -/
@@ -1556,7 +1513,7 @@ theorem check_writtenHonoured {ctx : CheckCtx} {asserts : NatMap _root_.Ixon.Def
   | error e => simp [hw] at h
   | ok u => simp [Own.Plain.writtenHonoured, hw, Except.isOk, Except.toBool]
 
-/-- **O1 Written-contract fail-closed soundness on zero-RC / immortal / BigNat routes**:
+/-- **O1 Written-contract fail-closed soundness on zero-RC / immortal routes**:
 whenever `DefAsserts.check` accepts a context with `ctx.rcOwn = none` and
 `ctx.writtenFir = some fir`, `fir` carries no enforced written `@borrowed` or `@unique`
 contract (`Own.Plain.writtenHonoured fir .leaf .leaf = true`). -/

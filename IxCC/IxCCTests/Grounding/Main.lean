@@ -13,6 +13,7 @@ import IxCCTests.Grounding.StatementWords
 import IxCCTests.Grounding.LetTyped
 import IxCCTests.Grounding.WordParams
 import IxCCTests.Grounding.Strings
+import IxCCTests.Grounding.NatRep
 
 /-- `tests-grounding` runs the grounding check on the committed closures, with its negative
 controls (`IxCCTests.Grounding.Run`), the canonicity-free family's decided fact on the
@@ -33,6 +34,9 @@ alone refuses it (`IxCCTests.Grounding.Strings.canonProbe`); it asserts nothing.
 
 `tests-grounding strings-cost` reports the literal part's own time per closure
 (`IxCCTests.Grounding.Strings.cost`); it asserts nothing.
+
+`tests-grounding natrep CLOSURE EQUATIONS NOZERO` runs instead the representation primitives'
+gate on a closure carrying their canonical equations and one without the zero equation (`IxCCTests.Grounding.NatRep`).
 
 `tests-grounding pipeline` runs instead the report of the pipeline's grounding check
 (`IxCC.Correct.groundCheck`) on every committed root (`IxCCTests.Grounding.Pipeline`); it asserts
@@ -59,6 +63,9 @@ def main (args : List String) : IO UInt32 := do
   if args == ["strings-cost"] then
     IxCCTests.Grounding.Strings.cost
     return 0
+  if let ["natrep", closure, eqs, noZero] := args then
+    let ok ← IxCCTests.Grounding.NatRep.run closure eqs noZero
+    return if ok then 0 else 1
   if args == ["statement-words"] then
     let ok ← IxCCTests.Grounding.StatementWords.run
     return if ok then 0 else 1

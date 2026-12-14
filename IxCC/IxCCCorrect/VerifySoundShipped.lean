@@ -1271,7 +1271,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGrounded_sound h
   subst hceEq
@@ -1435,7 +1435,7 @@ theorem correctGroundedShippedA_of_verifyExeBytesGroundedT {exe : ByteArray}
         tiers := { functional := true, safety := true, total := false }
       }
       LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, rc, inp, tc, cl, a, expectedCore,
     -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedT_sound h
   subst hceEq
@@ -2272,7 +2272,7 @@ theorem correctGroundedShippedStdin_reading {exe : ByteArray}
       let claim := shippedStdinClaim vg roleTable limits
       ReadsClaim claim envBytes r ∧ LayoutIs claim exe ∧
       Tier1Stdin.{u} claim addrs envBytes exe ∧ Tier2 claim exe := by
-  obtain ⟨-, -, payloadBytes, payload, envBytes, hints, rc, inp, a, r0, ids, ann,
+  obtain ⟨-, payloadBytes, payload, envBytes, hints, rc, inp, a, r0, ids, ann,
     inpExe, ce, -, -, -, hresolve, hing, henv, hrole, hrep, hbuild, hchk, -, hhead, hids, -, -, hgs⟩ :=
     IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound h
   obtain ⟨addrs, dBa, root, res, hconv, hok, hcertOk, hroot, hres, hshape⟩ :=

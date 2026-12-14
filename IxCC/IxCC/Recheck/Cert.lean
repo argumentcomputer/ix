@@ -60,7 +60,7 @@ structure Config where
   /-- The target ISA the replay selects for (`Xv.Select.selectFor`): the portable x86-64 base
   by default, `some .v3` for x86-64-v3, `none` for `Xv.Select.select` itself (BMI2 `mulx` for
   every widening multiply). Routes that do not thread a target (plain RC without `--opt`, the
-  standard-input routes, BigNat) replay `select` whatever this says; the tier their programs
+  standard-input routes) replay `select` whatever this says; the tier their programs
   need is read off the replayed program (`Exe.Cert.requiredIsaOf`). -/
   isa : Option Xv.Select.IsaTarget := some .base
   /-- The tier every replayed program must stay within (`Xv.Select.programAllowsIsa`, the
@@ -84,25 +84,14 @@ An `ixir1Policy` provenance note ends in two little-endian 32-bit words, the low
 the pass-policy version (`X86.ELF.Provenance.bytes`). Every object the certified routes write has
 pass policy 1 (or 2 for certified `OptReplay` `--opt`) and lowering 1 (zero RC, `defaultProvenance`)
 or 3 (plain RC). `--uncertified` selects replay only. `uncertifiedPolicyBit` (the top bit of
-the pass-policy word) now marks objects whose lowering is not end-to-end covered by a soundness
-theorem — specifically lib-pinned partial-replay `--bignat` objects (lowering `4 = bigNatLowering`,
-pass policy `1` or `2` with `uncertifiedPolicyBit` set). A provenance note alone does not establish
-the certification level or the semantics of the pinned library. -/
+the pass-policy word) marks an object whose lowering no certificate replay covers; no route of
+this compiler sets it. A provenance note alone does not establish the certification level. -/
 
 /-- The bit of the pass-policy word that marks an object without end-to-end coverage. -/
 def uncertifiedPolicyBit : UInt32 := 0x80000000
 
 /-- The pass-policy version of an object built by `Backend.compileOpt` (`--opt`). -/
 def optPassPolicy : UInt32 := 2
-
-/-- The lowering version of an object built by `Rt.BigNat.lowerRepBig` (`--bignat`). -/
-def bigNatLowering : UInt32 := 4
-
-/-- The provenance of an uncertified object compiled from the root at `root`: lowering
-`lowering`, pass policy `passPolicy` with `uncertifiedPolicyBit` set. -/
-def uncertifiedProvenance (root : Ixon.Address) (lowering passPolicy : UInt32) :
-    X86.ELF.Provenance :=
-  .ixir1Policy root lowering (passPolicy ||| uncertifiedPolicyBit)
 
 /-- Whether a provenance says the object is covered by certificate replay (its pass-policy word
 without `uncertifiedPolicyBit`). -/

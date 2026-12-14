@@ -1,6 +1,7 @@
 import IxCC.Src.Value
 import IxCC.Src.Prim
 import IxCC.Sem.Result
+import IxCC.Nat.Rep
 
 /-! # SrcEval
 
@@ -249,10 +250,14 @@ def mkProd? (p : Program) (cA cB : CId) (va vb : Value) : Option Value := do
   pure (.con pm [0, 0] [sA, sB] [va, vb])
 
 /-- Relevant argument slots forced by F6a (excluding arg 0 `α`, `.set`'s proof arg 4,
-and `.getInternal`'s proof arg 3). -/
+and `.getInternal`'s proof arg 3), with the type parameter slot. `toLimbs` and `ofLimbs` have no
+type parameter: their one argument is forced, and the type slot is an `irr` placeholder they do not
+read. -/
 def arrayForceSlots (op : ArrayOp) : List Slot → Option (Slot × List Slot)
   | sα :: rest =>
     match op, rest with
+    | .toLimbs, [] | .ofLimbs, [] => some (.val (.irr none [] []), [sα])
+    | .toLimbs, _ | .ofLimbs, _ => none
     | .set, [sa, si, sv, _] => some (sα, [sa, si, sv])
     | .set, _ => none
     | .getInternal, [sa, si, _] => some (sα, [sa, si])
@@ -267,6 +272,26 @@ def limbForceSlots (op : LimbOp) (args : List Slot) : Option (List Slot) :=
   | .divWide64, _ => none
   | _, _ => some args
 
+/-- The two representation primitives of `IxCC.NatRep` on their forced argument (no universe
+level): `toLimbs` of a literal is the array of its canonical limbs (`NatRep.limbsOf`) as `UInt64`
+words, `ofLimbs` of an array of `UInt64` words is the natural they denote (`NatRep.natOfLimbs`);
+anything else is stuck. -/
+def natRepValue (p : Program) (op : ArrayOp) (ls : Levels) (vs : List Value) : Result Value :=
+  if ls != [] then .stuck
+  else match op, vs, p.known.uint64 with
+    | .toLimbs, [.lit n], some cU64 =>
+      match (NatRep.limbsOf n).mapM (p.mkWord? .w64) with
+      | some ws => Result.ofOption (p.mkArray? (.val (.irr (some (.const cU64 [])) [] [])) ws)
+      | none => .stuck
+    | .ofLimbs, [a], _ =>
+      match p.asArray? a with
+      | some xs =>
+        match xs.mapM (p.asWord? .w64) with
+        | some ns => .ok (.lit (NatRep.natOfLimbs ns))
+        | none => .stuck
+      | none => .stuck
+    | _, _, _ => .stuck
+
 /-- F6a on the type parameter slot `sα` and forced value arguments (at universe `0`): hand-written
 list-level rules for the nine pinned array constants (`mk`, `emptyWithCapacity`, `size`, `push`,
 `pop`, `setIfInBounds`, `getD`, `set`, `getInternal`). Eight of them (all but `mk`) are proved to
@@ -277,7 +302,8 @@ operation other than `mk` are unproved and refused by every grounding check (`wo
 `.array` entry, `arrayB` refuses theorem-free entries other than `mk` via `ArrayTheoremFree`). -/
 def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : List Value) :
     Result Value :=
-  if ls != [0] then .stuck
+  if op.isNatRep then p.natRepValue op ls vs
+  else if ls != [0] then .stuck
   else match op, vs with
     | .mk, [l] =>
       match p.asList? l with

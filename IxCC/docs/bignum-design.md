@@ -1,8 +1,9 @@
 # Bignums: a limb library compiled by IxCC
 
-Written 2026-11-09 (updated 2026-11-30). **Status: implemented (Phase 4, `--bignat --uncertified`).**
-Clean-room pure-Lean multi-precision `BigNat` arithmetic is implemented and wired behind
-`ixcc compile --bignat --uncertified` (pending certified replay integration). The [roadmap](roadmap.md) owns scheduling; the
+Written 2026-11-09 (updated 2026-11-30). **Status: the library is implemented; the `--bignat` route that linked it is retired.**
+Clean-room pure-Lean multi-precision `BigNat` arithmetic is implemented and proved; its `Nat`
+entries (`IxCC.BigNat.NatEntry`) are being bound as the slow path of the one default pipeline's limb cells
+(`plans/onerc/design.md` section 10.2.5). The [roadmap](roadmap.md) owns scheduling; the
 [data design](data-and-roots-design.md) owns the fixed-width words and arrays
 this design builds on.
 

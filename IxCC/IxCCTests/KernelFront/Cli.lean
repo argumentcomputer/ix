@@ -275,7 +275,7 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
      ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
      ("default compile grounded", #[], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
      ("--opt --grounded zero-RC grounded", #["--opt", "--grounded"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
-     ("--bignat under default grounded refused", #["--bignat"], 2, "refuses --bignat"),
+     ("--bignat an unknown option", #["--bignat"], 2, "unknown option --bignat"),
      ("--certified --uncertified conflict refused", #["--certified", "--uncertified"], 2, "conflicting")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain

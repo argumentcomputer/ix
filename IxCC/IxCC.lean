@@ -574,6 +574,7 @@ import IxCC.Rt.Rc.Array.Proof.OpsGrow
 import IxCC.Rt.Rc.Array.Proof.OpsCopying
 import IxCC.Rt.Rc.Array.Proof.OpsExtract
 import IxCC.Rt.Rc.Array.Proof.OpsLimbs
+import IxCC.Rt.Rc.Array.Proof.UnifiedLimbs
 import IxCC.Rt.Rc.Array.Proof.OpsIncs
 import IxCC.Rt.Rc.Array.Proof.OpsBoxed
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
@@ -589,18 +590,12 @@ import IxCC.Rt.Readback.Array
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Inline
 import IxCC.Cfg.Rc.FastDecArr
-import IxCC.BigNat.Entry
 import IxCC.BigNat.Bootstrap
-import IxCC.BigNat.Proof.Entry
 import IxCC.Nat.Rep
 import IxCC.BigNat.NatEntry
 import IxCC.BigNat.Proof.NatEntry
 import IxCC.BigNat.Proof.NatPrim
-import IxCC.BigNat.Proof.Legacy
 import IxCC.Rt.BigNat.Cell
-import IxCC.Rt.BigNat.Dispatch
-import IxCC.Rt.BigNat.ProofProcs
-import IxCC.Rt.BigNat.Proof
 import IxCC.Xv.Alloc.Interference
 import IxCC.Xv.Alloc.GraphColor
 import IxCC.Lam.Erase.Array
@@ -652,9 +647,6 @@ import IxCC.Lir.Proof.Opt.Mem
 import IxCC.Lir.Proof.Opt.Seg
 import IxCC.Lir.Proof.Opt.Sim
 import IxCC.Lir.Proof.Opt.Backend
-import IxCC.Rt.BigNat.Link
-import IxCC.Rt.BigNat.LowerBig
-import IxCC.Rt.BigNat.LowerBigProof
 import IxCC.Cfg.Rc.Raw
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.VerifySound
@@ -671,7 +663,6 @@ import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Cfg.Rc.Proof.Array.Reentry
 import IxCC.Recheck.Rc.Proof.UnifiedDrop
 import IxCC.Recheck.OptReplay
-import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.PolyShape
 import IxCC.Fir.Proof.ArrayLower
 import IxCC.Recheck.Bytes

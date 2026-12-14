@@ -91,9 +91,9 @@ lean_lib IxCCTranslate where
 nothing beyond Lean's `Init` so that every backend can state its representation through it
 (checked at build time by `IxCCTests.Fences.IxMPGuards`); the word layer `IxMP.Word`; the kernel
 layer and the operations; and the bridge theorems to the compiler's existing limb readings
-(`IxMP.Bridge`). A library of this package, not a package of its own, because the word layer and
-the bridges import the compiler and the compiler's link step will import the library. Nothing in
-the production library (`IxCC`) imports it yet. Every module under `IxMP/` is built with it. -/
+(`IxMP.Bridge`). A library of this package, not a package of its own, because the bridges import
+the compiler and the compiler imports the library: the production library (`IxCC`) imports
+`IxMP.Word` through `IxCC.BigNat.LimbOps`. Every module under `IxMP/` is built with it. -/
 lean_lib IxMP where
   roots := #[`IxMP]
   globs := #[.andSubmodules `IxMP]
@@ -330,14 +330,6 @@ lean_exe «tests-soundness» where
 /- Pure-Lean BigNat differential fuzz suite against GMP-backed Nat (157,911 checks). -/
 lean_exe «tests-bignat» where
   root := `IxCCTests.BigNat.DiffTest
-
-/- Phase 4 arbitrary-precision Nat slow-path entrypoints, bootstrap verifier, .rodata literals, and zero-natOverflow LIR dispatch tests (18,271 checks). -/
-lean_exe «tests-bignat-slowpath» where
-  root := `IxCCTests.BigNat.SlowPathTest
-
-/- Pure-Lean 100k+ arbitrary-precision differential harness comparing BigNat or compiled ixcc executables against Lean 4 GMP. -/
-lean_exe «tests-bignat-nativediff» where
-  root := `IxCCTests.BigNat.NativeDiff
 
 /- The IxMP harness: certified-route build with `verify-exe`, the differential test against the
 `Nat` and GMP twins, timing against GMP, and IR dumps, for `benchmarks/fixtures/ixmp-*`. -/

@@ -35,7 +35,6 @@ import IxCCTests.EvalCert.RecheckFibEval
 import IxCCTests.EvalCert.RecheckFibCheck
 import IxCCTests.Lam.KernelK1
 import IxCCTests.Fir.UnitTests
-import IxCCTests.Rt.BigNat.LowerRepBigTests
 import IxCCTests.Ring0.UpperHalfTests
 import IxCCTests.Shape.FlatLayoutTests
 import IxCCTests.Word.WordTests

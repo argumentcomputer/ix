@@ -2,7 +2,7 @@ import IxCC.Recheck
 import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
+
 import IxCC.Recheck.Split.BackHalf
 import IxCC.Compile
 import IxCC.Compile.WordArgs
@@ -21,27 +21,26 @@ import IxCC.VerifySound
 import IxCC.Exe.CertShaped
 import IxCC.Exe.Isa
 import IxCC.Exe.CertGrounded
-import IxCC.Rt.BigNat.Link
-import IxCC.Rt.BigNat.LowerBig
+
 import IxCC.Cli.Thread
 import IxCC.X86.Ct.Check
+import IxCC.Recheck.NatCells
 import IxCK.Host.Limits
 
 /-! # The `ixcc` command line
 
 ```text
 ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o
-    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]
+    [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--nat-cells]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
     [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]
     [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]
 ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE
-    [--experimental [--split-recheck] [--check-ct]] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]
+    [--experimental [--split-recheck] [--check-ct]] [--stdin]
     [-o OUT.o] [--signatures FILE] [--stats]
 ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]
     [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]
-    [--expect-target ADDR] [--expect-env ADDR]
-    [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]
+    [--expect-target ADDR] [--expect-env ADDR] [--stats]
 ```
 
 **Production defaults.** `ixcc compile` defaults to `--rc auto` (certified zero-RC when heap-free,
@@ -61,9 +60,8 @@ the refusal names the explicit flag that would accept a weaker certificate (`lev
 `--shape-only` for `--machine`, several roots, and a root the shape check accepts and grounding
 refuses (for example a result type grounding does not cover); `--replay-only` for a root the
 shape check refuses (a result type HOOK (a) does not type). A data root of `Nat`s on plain RC
-that the data-result gate grounds is grounded, not a weaker level. `--bignat` needs
-`--uncertified`. `verify-exe` reports the level an executable records and never verifies below
-the level asked for; a shaped or replay-only executable needs `--shape-only` or `--replay-only`.
+that the data-result gate grounds is grounded, not a weaker level. `verify-exe` reports the level
+an executable records and never verifies below the level asked for; a shaped or replay-only executable needs `--shape-only` or `--replay-only`.
 
 The grounded level is trap-free: a root it accepts never traps. On the scalar shape route the shape
 check gives it; on the trap-allowing shape route (an array or standard-input root) the grounding
@@ -74,7 +72,7 @@ also runs the trap-free decisions (`trapFree.lets`, `.arrayLt`, `.emptyRec`, `.e
 trap is shaped at most (`--shape-only`).
 
 **The pure-compiler path (`defaultPlan?`).** `ixcc compile CLOSURE.ixe --no-opt [--root R]` with no
-`--equations` sidecar, no `--cert`, and no `--bignat`, naming one root, is an IO wrapper around
+`--equations` sidecar and no `--cert`, naming one root, is an IO wrapper around
 `IxCC.Compile.compile`: it reads the closure, resolves `--root` (`NAME`, `<64-hex>`,
 `NAME=<64-hex>`, or the default `entry`/`main`) to an address and a name, and calls `Compile.check`
 then, when `--exe` is given, `Compile.build`, with the options `--rc`, `--machine`,
@@ -85,7 +83,7 @@ line under `--no-opt` and `Compile.compile` agree byte for byte by construction.
 derived inside `compile`, the seed-closure check runs on every compile, and a program that selects
 zero RC and whose contract recheck refuses is rejected (exit 3), never compiled as immortal.
 Without `--exe` only `check` runs. Certified optimization (`opt = true`, the default), several
-`--root`s, a sidecar, a given certificate, or `--bignat` take the certified CLI paths below.
+`--root`s, a sidecar, or a given certificate take the certified CLI paths below.
 
 `compile` runs ingress, `produce` and `Recheck.run` and writes the ELF
 object: `cx_<root>` for each root (the sidecar's names; every sidecar root
@@ -201,18 +199,9 @@ pre-existing file, keeps this run's content. A malformed command line or kernel-
 (exit 2 before anything runs) touches no file. No two outputs may name the same file, and no
 output may name an input (a usage error).
 
-**Certified optimization and lib-pinned `--bignat` modes:**
-- Certified LIR SSA optimization (`opt = true` by default; disable with `--no-opt`) validates
-  `Lir` SSA optimization via `OptReplay` (`"ixcc/opt-cert/1"` or `"ixcc/rc-opt-cert/1"`,
-  lowering `1` or `3`, pass policy `2`).
-- `--bignat` (implicitly `--rc off` unless an incompatible `--rc` is passed explicitly) compiles
-  Phase 4 arbitrary-precision `Nat` via `BigNatReplay` (`"ixcc/bignat-cert/1"`, lowering `4`).
-  `check-cert` and `verify-exe` **fail closed by default** on `"ixcc/bignat-cert/1"` unless the
-  verifier explicitly supplies a trusted `--bignat-lib FILE` or `--expect-bignat-digest ADDR`
-  (64 hex digits), blocking untrusted self-referential embedded-library forgery.
-  `--bignat-lib FILE` loads a pre-frozen `"ixcc/bignat-bootstrap/1"` or pre-compiled
-  `"ixcc/bignat-compiled/1"` library JSON (under `compile --bignat`, falling back to
-  `IX_BIGNAT_LIB` or on-demand freezing via `ix`).
+**Certified optimization:** certified LIR SSA optimization (`opt = true` by default; disable with
+`--no-opt`) validates `Lir` SSA optimization via `OptReplay` (`"ixcc/opt-cert/1"` or
+`"ixcc/rc-opt-cert/1"`, lowering `1` or `3`, pass policy `2`).
 
 **`--exe`** embeds the `.ix.cert` certificate by default (`--embed-cert` names the default;
 `--no-embed-cert` writes the bare executable, with no certificate and no end-to-end claim) and
@@ -303,18 +292,11 @@ structure Options where
   /-- `--experimental`: allow `--split-recheck` and `--check-ct`, whose results are advisory
   (bound to no claim, certificate or trailer). -/
   experimental : Bool := false
-  /-- `--bignat`: compile via DR3/DR4 + Phase 4 arbitrary-precision `Nat`
-  (`BigNatReplay`, `"ixcc/bignat-cert/1"`, lib-pinned partial replay, default OFF). -/
-  bignat : Bool := false
-  /-- `--bignat-lib FILE`: pre-frozen `ixcc/bignat-bootstrap/1` or pre-compiled
-  `ixcc/bignat-compiled/1` library JSON for `--bignat`, `check-cert`, or `verify-exe`. -/
-  bignatLib : Option FilePath := none
-  /-- `--bignat-validated-lib`: restrict `Rt.BigNat.compileLibrary` strictly to
-  formally validated `Lir.Opt` passes (disabling unvalidated structural rewrites). -/
-  bignatValidatedLib : Bool := false
-  /-- `--expect-bignat-digest ADDR`: verifier-pinned BLAKE3-256 digest of the
-  trusted `CompiledBigNatLib` for `check-cert` / `verify-exe` (or cross-checking `--bignat`). -/
-  expectBigNatDigest : Option Ixon.Address := none
+
+  /-- `--nat-cells`: the uncertified big-`Nat` staging route (`Recheck.NatCells.produceObject`):
+  naturals from `2^63` on as leaf cells, an object and no certificate. Only with `--replay-only`. -/
+  natCells : Bool := false
+
   /-- `verify-exe --expect-target ADDR`: the target the claim must name. -/
   expectTarget : Option Ixon.Address := none
   /-- `verify-exe --expect-env ADDR`: the environment root the claim must name. -/
@@ -346,7 +328,7 @@ structure Options where
   - `.shaped` (`--shape-only` / `--strict-shape`): replay + HOOK (a) shape only (`CompiledSound`,
     no stuck-source escape; grounding not run).
   - `.replayOnly` (`--uncertified` / `--replay-only`): mandatory certificate replay only
-    (neither shape nor grounding enforced; required for `--bignat` and loops outside shape). -/
+    (neither shape nor grounding enforced; required for loops outside shape). -/
   certLevel : X86.Exe.Cert.CertLevel := .grounded
   certLevelExplicit : Bool := false
   /-- `--isa base|v3`: the selection target, threaded through the producer and the replay, and
@@ -361,31 +343,33 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--bignat [--bignat-lib FILE]]",
+    "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--nat-cells]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] [--isa base|v3]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
-    "      [--experimental [--split-recheck] [--check-ct]] [--stdin] [--bignat-lib FILE] [--expect-bignat-digest ADDR]",
+    "      [--experimental [--split-recheck] [--check-ct]] [--stdin]",
     "      [--isa base|v3]",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
-    "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3]",
-    "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]",
+    "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
     "defaults: --rc auto (certified zero-RC/plain-RC; --rc on strict, --rc off legacy immortal)",
     "      and certified validated Lir SSA optimization enabled (OptReplay, ixcc/opt-cert/1 or",
     "      ixcc/rc-opt-cert/1; pass --no-opt for unoptimized baseline, --opt is accepted);",
     "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
     "  --certified / --grounded: replay + HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2",
-    "      grounding (fail-closed; refuses --bignat, --machine, several roots, and ungrounded",
+    "      grounding (fail-closed; refuses --machine, several roots, and ungrounded",
     "      programs); the default for compile and verify-exe, never lowered without a flag: what",
     "      it does not cover is refused, naming --shape-only or --replay-only to accept less;",
     "  --shape-only / --strict-shape: replay + HOOK (a) shape only (eliminates the stuck-source escape;",
-    "      grounding not run — kernel meaning not established; refuses --bignat);",
+    "      grounding not run — kernel meaning not established);",
     "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
-    "      enforced; stuck-source escape present; required for --bignat and loops outside shape);",
+    "      enforced; stuck-source escape present; required for loops outside shape);",
+    "  --nat-cells (with --replay-only; -o, or --exe with --no-embed-cert): uncertified big-Nat",
+    "      staging route; naturals from 2^63 on as leaf cells; emits an object or executable and no",
+    "      certificate (no replay); refused at every other level; each function lowered once;",
     "--split-recheck and --check-ct are experimental and need --experimental; their results are",
     "      advisory and not covered by the certificate, the claim or the .ix.cert trailer:",
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
@@ -393,15 +377,12 @@ def usage : String :=
     "      not the executable's shell, not re-run by verify-exe, ISA not bound);",
     "--isa base|v3 selects for the x86-64 baseline (the default) or x86-64-v3 (BMI2/ADX) and refuses a",
     "      certificate whose replayed program runs an instruction outside the target; routes that do not",
-    "      select for a target (plain RC without --opt, --stdin, --bignat) are refused past an explicit",
+    "      select for a target (plain RC without --opt, --stdin) are refused past an explicit",
     "      --isa base, noted on standard error by default; --isa v3 --exe needs --no-embed-cert;",
     "      every command reports the tier the replayed program requires (requires: x86-64 base or",
     "      x86-64-v3); verify-exe --isa base|v3 refuses an executable that requires more;",
     "thread-exe is not available (worker objects are not certificate-replayed);",
-    "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
-    "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; requires",
-    "      --uncertified / --replay-only; check-cert and verify-exe fail closed without --bignat-lib or",
-    "      --expect-bignat-digest);",
+
     "--exe embeds the .ix.cert certificate by default (--embed-cert names the default): it records the",
     "      certification level and writes the executable only once verify-exe's verifier accepts its",
     "      bytes at that level; --no-embed-cert writes the bare executable, with no certificate and no",
@@ -489,13 +470,7 @@ def parseRest (o : Options) : List String → Except String Options
   | "--strict-shape" :: rest => do parseRest (← setCertLevel o .shaped) rest
   | "--uncertified" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--replay-only" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
-  | "--bignat" :: rest => parseRest { o with bignat := true } rest
-  | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
-  | "--bignat-validated-lib" :: rest => parseRest { o with bignatValidatedLib := true } rest
-  | "--expect-bignat-digest" :: a :: rest =>
-    match Ixon.Address.fromString a with
-    | some d => parseRest { o with expectBigNatDigest := some d } rest
-    | none => throw s!"--expect-bignat-digest takes an address of 64 hexadecimal digits, not {a}"
+  | "--nat-cells" :: rest => parseRest { o with natCells := true } rest
   | "--expect-target" :: a :: rest =>
     match Ixon.Address.fromString a with
     | some t => parseRest { o with expectTarget := some t } rest
@@ -559,7 +534,7 @@ def Options.outputs (o : Options) : List FilePath := [o.out, o.exe, o.emitCert, 
 
 /-- The files a run reads, as given. -/
 def Options.inputs (o : Options) : List FilePath :=
-  [o.closure, o.equations, o.cert, o.bignatLib].filterMap id
+  [o.closure, o.equations, o.cert].filterMap id
 
 /-- A path as written, without its `.` components and repeated separators: two outputs, or an
 output and an input, that name the same file this way are refused. -/
@@ -587,9 +562,7 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if o.machine && o.exe.isNone then throw "--machine applies to --exe"
   if o.stdin && cmd != .checkCert && o.exe.isNone then throw "--stdin applies to --exe (or check-cert)"
   if o.stdin && o.machine then throw "cannot combine --stdin with --machine"
-  if o.stdin && o.bignat then throw "cannot combine --stdin with --bignat"
-  if o.stdin && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
-    throw "cannot combine --stdin with --bignat-lib or --expect-bignat-digest"
+
   if o.stdin && o.splitRecheck then throw "cannot combine --stdin with --split-recheck"
   if (o.splitRecheck || o.checkCt) && !o.experimental then
     throw "--split-recheck and --check-ct are experimental (advisory, not covered by the certificate); pass --experimental"
@@ -606,26 +579,25 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if o.certLevelExplicit && cmd == .checkCert then
     throw "--certified, --shape-only, and --uncertified apply to compile and verify-exe"
   let lvl := o.effectiveCertLevel
-  if cmd == .compile && lvl != .replayOnly && o.bignat then
-    throw s!"{lvl.render} mode refuses --bignat (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
+
+  if o.natCells && cmd != .compile then throw "--nat-cells applies only to compile"
+  if o.natCells && lvl != .replayOnly then
+    throw s!"{lvl.render} mode refuses --nat-cells (an uncertified staging route with no certificate; \
+      pass --replay-only)"
+  if o.natCells && (o.cert.isSome || o.emitCert.isSome || o.embedCert ||
+      o.signatures.isSome || !o.dumps.isEmpty || o.stdin || o.machine || o.stats ||
+      (o.rcExplicit && o.rc == .off) || (o.optExplicit && !o.opt)) then
+    throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... --replay-only \
+      [-o OUT.o] [--exe FILE --no-embed-cert [--stack BYTES] [--region BYTES]] [--rc auto|on] \
+      [--isa base|v3]"
   if cmd == .compile && lvl == .grounded && o.machine then
     throw s!"the grounded level (the default) refuses --machine (HOOK (b) grounding covers plain \
       and standard-input executables only); {shapeOnlyHint}"
-  if o.bignat && cmd == .checkCert then throw "--bignat applies only to compile"
-  if o.bignat && o.cert.isSome then throw "cannot combine --bignat with --cert"
-  if o.bignat && o.machine then throw "cannot combine --bignat with --machine"
-  if o.bignat && o.rcExplicit && o.rc != .off then throw "--bignat requires --rc off"
   if o.isa == some .v3 && o.embedCert then
     throw "--isa v3 cannot embed a certificate in --exe (the .ix.cert trailer does not record the \
       target, and verify-exe replays for the base target); pass --no-embed-cert for an executable \
       with no certificate and no end-to-end claim"
-  let o := if o.bignat then { o with rc := .off } else o
-  if o.bignatLib.isSome && !o.bignat && o.cert.isNone then
-    throw "--bignat-lib applies to --bignat or --cert"
-  if o.bignatValidatedLib && !o.bignat && o.bignatLib.isNone then
-    throw "--bignat-validated-lib applies to --bignat or --bignat-lib"
-  if o.expectBigNatDigest.isSome && !o.bignat && o.cert.isNone then
-    throw "--expect-bignat-digest applies to verify-exe, --bignat, or --cert"
+
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
   -- A certificate fixes the RC policy (its format), so `--rc` with one is a usage error.
@@ -639,16 +611,11 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.verifyExe.isNone then throw "no executable given"
   if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
       o.signatures.isSome || !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
-      o.splitRecheck || o.checkCt || o.experimental || o.bignat || o.layoutGiven ||
+      o.splitRecheck || o.checkCt || o.experimental || o.layoutGiven ||
       o.machine || o.stdin || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
     throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
       [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] \
-      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] \
-      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats] and kernel limits"
-  let lvl := o.effectiveCertLevel
-  if lvl != .replayOnly && (o.bignatLib.isSome || o.expectBigNatDigest.isSome || o.bignatValidatedLib) then
-    throw s!"{lvl.render} mode refuses --bignat-lib, --expect-bignat-digest, or --bignat-validated-lib \
-      (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
+      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] [--stats] and kernel limits"
   pure o
 
 def parse : List String → Except String Options
@@ -742,52 +709,44 @@ def readInputs (o : Options) : ExceptT Err IO (ByteArray × Lean.Json × ByteArr
 
 /-- A certified CLI certificate: zero-RC (`ixcc/cert/1`), plain-RC (`ixcc/rc-cert/2`),
 certified `--opt` zero-RC (`ixcc/opt-cert/1`), certified `--opt` plain-RC
-(`ixcc/rc-opt-cert/1`), or certified `--bignat` (`ixcc/bignat-cert/1`, with or
-without `--opt`). -/
+(`ixcc/rc-opt-cert/1`). -/
 inductive CliCert where
   | zeroRc (cert : Cert)
   | plainRc (cert : RcReplay.Cert)
   | zeroRcOpt (cert : OptReplay.OptReplayCert)
   | plainRcOpt (cert : OptReplay.RcOptReplayCert)
-  | bigNat (cert : BigNatReplay.BigNatReplayCert)
 
 def CliCert.base : CliCert → Cert
   | .zeroRc c => c
   | .plainRc c => c.base
   | .zeroRcOpt c => c.base
   | .plainRcOpt c => c.rc.base
-  | .bigNat c => c.base
 
-/-- The `.ix.cert` replay route recording this certificate's format; `none` for a big-Nat
-certificate, which no route names. -/
-def CliCert.route? : CliCert → Option X86.Exe.Cert.Route
-  | .zeroRc _ => some .plain
-  | .zeroRcOpt _ => some .opt
-  | .plainRc _ => some .rc
-  | .plainRcOpt _ => some .rcOpt
-  | .bigNat _ => none
+/-- The `.ix.cert` replay route recording this certificate's format. -/
+def CliCert.route : CliCert → X86.Exe.Cert.Route
+  | .zeroRc _ => .plain
+  | .zeroRcOpt _ => .opt
+  | .plainRc _ => .rc
+  | .plainRcOpt _ => .rcOpt
 
-/-- The typed replay certificate the checker consumes; `none` for a big-Nat certificate, which
-no route names. -/
-def CliCert.routeCert? : CliCert → Option RouteCert
-  | .zeroRc c => some (.plain c)
-  | .zeroRcOpt c => some (.opt c)
-  | .plainRc c => some (.rc c)
-  | .plainRcOpt c => some (.rcOpt c)
-  | .bigNat _ => none
+/-- The typed replay certificate the checker consumes. -/
+def CliCert.routeCert : CliCert → RouteCert
+  | .zeroRc c => .plain c
+  | .zeroRcOpt c => .opt c
+  | .plainRc c => .rc c
+  | .plainRcOpt c => .rcOpt c
 
 def CliCert.isPlainRc : CliCert → Bool
   | .plainRc _ | .plainRcOpt _ => true
-  | .zeroRc _ | .zeroRcOpt _ | .bigNat _ => false
+  | .zeroRc _ | .zeroRcOpt _ => false
 
-/-- The certificate a text is, by the format its envelope names: `BigNatReplayCert.parse`
-for `"ixcc/bignat-cert/1"`, `OptReplay.RcOptReplayCert.parse` for `["ixcc/rc-opt-cert/1", …]`,
+/-- The certificate a text is, by the format its envelope names:
+`OptReplay.RcOptReplayCert.parse` for `["ixcc/rc-opt-cert/1", …]`,
 `OptReplay.OptReplayCert.parse` for `["ixcc/opt-cert/1", …]`, `RcReplay.Cert.parse` for
 `["ixcc/rc-cert/2", …]`, `Cert.ofText` otherwise. The reader of `check-cert` and
 `compile --cert`, with every text and decode limit. -/
 def CliCert.ofText (text : String) : Except Err CliCert :=
-  if BigNatReplay.isBigNatCertText text then .bigNat <$> BigNatReplay.BigNatReplayCert.parse text
-  else if OptReplay.isRcOptCertText text then .plainRcOpt <$> OptReplay.RcOptReplayCert.parse text
+  if OptReplay.isRcOptCertText text then .plainRcOpt <$> OptReplay.RcOptReplayCert.parse text
   else if OptReplay.isOptCertText text then .zeroRcOpt <$> OptReplay.OptReplayCert.parse text
   else if text.trimAscii.toString.startsWith "[\"ixcc/rc-cert/2\"" then .plainRc <$> RcReplay.Cert.parse text
   else .zeroRc <$> Cert.ofText text
@@ -795,9 +754,9 @@ def CliCert.ofText (text : String) : Except Err CliCert :=
 /-- The replay half of `checkText`: the text read (`CliCert.ofText`), its
 relevance annotation checked to be the annotator's (Stage A, `checkCanonicalRelevance`), the
 certificate replayed (`Recheck.run`, `RcReplay.runUnified`, `OptReplay.runOpt`,
-`OptReplay.runOptRc`, or `BigNatReplay.run`), and decoded Ixon v5 `Definition.asserts` enforced. -/
-private def checkTextReplay (cfg : Config) (inp : Input) (text : String)
-    (bigNatTrust : Exe.Cert.BigNatTrust := {}) : Except Err (CliCert × Artifact) := do
+or `OptReplay.runOptRc`), and decoded Ixon v5 `Definition.asserts` enforced. -/
+private def checkTextReplay (cfg : Config) (inp : Input) (text : String) :
+    Except Err (CliCert × Artifact) := do
   let cc ← CliCert.ofText text
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
@@ -821,17 +780,12 @@ private def checkTextReplay (cfg : Config) (inp : Input) (text : String)
     let rcOptArt ← OptReplay.runOptRc cfg inp.program cert
     OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
     return (cc, rcOptArt.toRecheckArtifact)
-  | .bigNat cert =>
-    let lib ← Exe.Cert.resolveBigNatLib bigNatTrust cert
-    let bnArt ← BigNatReplay.run cfg lib inp.program cert
-    BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert
-    return (cc, bnArt.toRecheckArtifact)
 
 /-- The replay half of `checkTextSplit`: the certified per-function
 split back-half rechecker (`Recheck.Split`) with identical Stage A relevance, `DefAsserts`,
 and `Compile.zeroPolicy` enforcement. -/
-private def checkTextSplitReplay (cfg : Config) (inp : Input) (text : String)
-    (bigNatTrust : Exe.Cert.BigNatTrust := {}) : Except Err (CliCert × Artifact) := do
+private def checkTextSplitReplay (cfg : Config) (inp : Input) (text : String) :
+    Except Err (CliCert × Artifact) := do
   let cc ← CliCert.ofText text
   unless checkCanonicalRelevance cfg inp cc.base.table cc.base.relevance do
     throw { stage := .relevance, code := "relevance-canonical",
@@ -857,11 +811,6 @@ private def checkTextSplitReplay (cfg : Config) (inp : Input) (text : String)
     let rcOptArt ← Recheck.Split.runOptRcSplit cfg inp.program cert
     OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
     return (cc, rcOptArt.toRecheckArtifact)
-  | .bigNat cert =>
-    let lib ← Exe.Cert.resolveBigNatLib bigNatTrust cert
-    let bnArt ← BigNatReplay.run cfg lib inp.program cert
-    BigNatReplay.checkBigNatWithReading inp.kernel.rd bnArt cert
-    return (cc, bnArt.toRecheckArtifact)
 
 /-- Refuses an artifact whose program runs an instruction the required target `cfg.requireIsa`
 (an explicit `--isa`) does not admit (`Xv.Select.programAllowsIsa`, recomputed from the replayed program; without a target
@@ -875,17 +824,17 @@ def checkIsa (cfg : Config) (a : Artifact) : Except Err Unit :=
 relevance annotation checked canonical, the certificate replayed, `Definition.asserts` enforced),
 then `checkIsa`. `compile` runs it on the text it is about to write, so a successful compile is
 one whose written certificate this accepts. -/
-def checkText (cfg : Config) (inp : Input) (text : String)
-    (bigNatTrust : Exe.Cert.BigNatTrust := {}) : Except Err (CliCert × Artifact) := do
-  let r ← checkTextReplay cfg inp text bigNatTrust
+def checkText (cfg : Config) (inp : Input) (text : String) :
+    Except Err (CliCert × Artifact) := do
+  let r ← checkTextReplay cfg inp text
   checkIsa cfg r.2
   pure r
 
 /-- Split back-half twin of `checkText` (`--split-recheck`): `checkTextSplitReplay`, then
 `checkIsa`. -/
-def checkTextSplit (cfg : Config) (inp : Input) (text : String)
-    (bigNatTrust : Exe.Cert.BigNatTrust := {}) : Except Err (CliCert × Artifact) := do
-  let r ← checkTextSplitReplay cfg inp text bigNatTrust
+def checkTextSplit (cfg : Config) (inp : Input) (text : String) :
+    Except Err (CliCert × Artifact) := do
+  let r ← checkTextSplitReplay cfg inp text
   checkIsa cfg r.2
   pure r
 
@@ -1015,9 +964,6 @@ def checkTextBytesReplay (cfg : Config) (inp : Input) (text : String) :
     let rcOptArt ← OptReplay.runOptRcBytes cfg inp.program cert
     OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
     return (cc, rcOptArt.toRecheckArtifact)
-  | .bigNat _ =>
-    throw (Exe.err "exe.cert.policy"
-      "BigNat standard-input executables are not supported")
 
 /-- `checkText` for standard-input executables (`--stdin`): `checkTextBytesReplay`, then
 `checkIsa`. -/
@@ -1108,87 +1054,6 @@ def timed {ε α : Type} (action : ExceptT ε IO α) : ExceptT ε IO (α × Nat)
 
 /-- A pure stage, evaluated when the action runs (so `timed` measures it). -/
 def lift {α : Type} (x : Unit → Except Err α) : ExceptT Err IO α := ExceptT.mk (IO.lazyPure x)
-
-/-- Resolve the `ix` executable path for on-demand `--bignat` bootstrap freezing. -/
-private def resolveIxBin : IO String := do
-  if let some envBin ← IO.getEnv "IX_BIN" then
-    if !envBin.isEmpty then return envBin
-  for p in [FilePath.mk "../.lake/build/bin/ix", FilePath.mk ".lake/build/bin/ix"] do
-    if ← p.pathExists then
-      let resolved := (← (IO.FS.realPath p).toBaseIO).toOption.getD p
-      return resolved.toString
-  return "ix"
-
-/-- Load a trusted `CompiledBigNatLib` strictly from an explicit JSON file path `f`
-(supporting both pre-compiled `ixcc/bignat-compiled/1` and pre-frozen
-`ixcc/bignat-bootstrap/1` formats). Used by `verify-exe` and `check-cert` so
-verification never implicitly trusts ambient environment variables or untrusted
-certificate payloads. -/
-def loadBigNatLibFromFile (f : FilePath) (validatedOnly : Bool := false) :
-    ExceptT Err IO Rt.BigNat.CompiledBigNatLib := do
-  let text ← readText f
-  let j ← match Lean.Json.parse text with
-    | .ok j => pure j
-    | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
-  if ((j.getObjVal? "format") >>= (·.getStr?)).toOption ==
-      some BigNatReplay.Codec.compiledLibFormatTag then
-    match BigNatReplay.Codec.compiledLibFileJson? j with
-    | .ok lib => return lib
-    | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
-  else
-    let fl ← match BigNat.Bootstrap.FrozenLibrary.ofJson j with
-      | .ok fl => pure fl
-      | .error e => throw (cliErr "cli.bignat" s!"{f}: {e}")
-    match Rt.BigNat.compileLibrary fl validatedOnly with
-    | .ok lib => pure lib
-    | .error e =>
-      throw { stage := .rt, code := "rt.internal",
-              message := s!"the BigNat runtime library does not compile: {e}" }
-
-/-- Locate `IxCC/BigNat/Entry.lean` from `IX_BIGNAT_ENTRY` or standard repo paths. -/
-private def locateBigNatEntry : ExceptT Err IO (Option FilePath × FilePath) := do
-  if let some s ← IO.getEnv "IX_BIGNAT_ENTRY" then
-    if !s.isEmpty then return (none, FilePath.mk s)
-  if ← (FilePath.mk "IxCC/BigNat/Entry.lean").pathExists then
-    pure (none, FilePath.mk "IxCC/BigNat/Entry.lean")
-  else if ← (FilePath.mk "IxCC/IxCC/BigNat/Entry.lean").pathExists then
-    pure (some (FilePath.mk "IxCC"), FilePath.mk "IxCC/BigNat/Entry.lean")
-  else
-    throw (cliErr "cli.bignat" "cannot locate IxCC/BigNat/Entry.lean; pass --bignat-lib FILE or set IX_BIGNAT_ENTRY")
-
-/-- Load (from `--bignat-lib` / `IX_BIGNAT_LIB`, supporting both pre-frozen
-`ixcc/bignat-bootstrap/1` and pre-compiled `ixcc/bignat-compiled/1` JSON) or
-bootstrap-freeze `IxCC.BigNat.Entry` and compile the zero-C, zero-GMP Phase 4
-BigNat runtime library. -/
-def loadBigNatLib (o : Options) : ExceptT Err IO Rt.BigNat.CompiledBigNatLib := do
-  let libFile? : Option FilePath ← match o.bignatLib with
-    | some f => pure (some f)
-    | none =>
-      match ← IO.getEnv "IX_BIGNAT_LIB" with
-      | some s => pure (if s.isEmpty then none else some (FilePath.mk s))
-      | none => pure none
-  match libFile? with
-  | some f => loadBigNatLibFromFile f o.bignatValidatedLib
-  | none =>
-    let (cwd, sourceFile) ← locateBigNatEntry
-    let ixBin ← resolveIxBin
-    let stamp ← IO.monoNanosNow
-    let fcfg : BigNat.Bootstrap.FreezeConfig :=
-      { ix := ixBin
-      , sourceFile
-      , outDir := FilePath.mk s!"/tmp/ixcc-bignat-cli-{stamp}"
-      , cwd
-      , includeLimbEqns := false
-      , ops := BigNat.Bootstrap.SlowPathOp.numericOps }
-    let frozen ← match ← (BigNat.Bootstrap.freezeClosure fcfg).toBaseIO with
-      | .ok fl => pure fl
-      | .error e => throw (cliErr "cli.bignat" s!"{e}")
-    match Rt.BigNat.compileLibrary frozen o.bignatValidatedLib with
-    | .ok lib => pure lib
-    | .error e =>
-      -- the BigNat runtime library is the compiler's own: its failing to compile (an array
-      -- analysis past its bound among the reasons) is an internal error, not a usage error
-      throw { stage := .rt, code := "rt.internal", message := s!"the BigNat runtime library does not compile: {e}" }
 
 /-- Auto-discovered ingress when `--equations` is omitted: decodes the envelope, resolves
 `--root` specs (`NAME`, `<64-hex>`, `NAME=<64-hex>`, or default `entry`/`main`), runs the
@@ -1356,10 +1221,9 @@ def claimLine (c : CompileClaim) : String :=
 /-! ## The pure-compiler path (`Compile.compile`) -/
 
 /-- Whether a run delegates directly to `IxCC.Compile.compile` (`compile --no-opt` with no
-`--equations` sidecar, no given certificate, no `--bignat`, no `--split-recheck`, and no
-`--check-ct`). -/
+`--equations` sidecar, no given certificate, no `--split-recheck`, and no `--check-ct`). -/
 def Options.defaultPath (o : Options) : Bool :=
-  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.opt && !o.bignat &&
+  o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.opt &&
     !o.splitRecheck && !o.checkCt && !o.stdin
 
 /-- The pure compiler's policy request for `--rc`. -/
@@ -1806,7 +1670,7 @@ def stepLevel {α : Type} (lvl : X86.Exe.Cert.CertLevel) (x : Except Err α) : E
 
 /-- `compile`'s check of a build against its tier (`--isa`, base by default). The routes that
 select for a target meet it by construction; the others (plain RC without `--opt`, standard
-input, BigNat) select with BMI2 `mulx`. An explicit `--isa` the build exceeds is refused; a
+input) select with BMI2 `mulx`. An explicit `--isa` the build exceeds is refused; a
 default build that needs x86-64-v3 is kept, with the note returned for standard error. -/
 def tierCheck (o : Options) (p : X86.Program) : Except Failure (Option String) := do
   let req := Exe.Cert.requiredIsaOf p
@@ -2145,8 +2009,8 @@ target-specific checks. Defaults run the standard certified pipeline (`checkText
 post-object hook). -/
 structure PipelineHooks where
   /-- Certificate verifier (override to plug in split/memoized back-half rechecking). -/
-  verifyCertText : Config → Input → String → Exe.Cert.BigNatTrust → Except Err (CliCert × Artifact) :=
-    fun cfg inp text trust => checkText cfg inp text trust
+  verifyCertText : Config → Input → String → Except Err (CliCert × Artifact) :=
+    fun cfg inp text => checkText cfg inp text
   /-- Optional post-object static verification pass (e.g., constant-time analysis), returning
   status lines to append to stdout. -/
   postObjectCheck : Artifact → Except Err (Array String) := fun _ => .ok #[]
@@ -2194,9 +2058,7 @@ def embedCertifiedWith (verify : ByteArray → Except Err Exe.Cert.VerifiedExeCe
     (envBytes eqBytes : ByteArray) (certMode : UInt8) (certLevel : X86.Exe.Cert.CertLevel)
     (trapAllowed : Bool) (shapeBytes : ByteArray) :
     Except Failure { b : Exe.Cert.BuiltCertifiedExe // ∃ vc, verify b.bytes = .ok vc } := do
-  let some route := cc.route?
-    | failE .usage (Exe.err "exe.cert.bignat"
-        "a --bignat certificate has no .ix.cert replay route; --embed-cert is refused for it")
+  let route := cc.route
   let policy ← stepE .rejected
     (if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a cc.isPlainRc text
      else Exe.Cert.policyOfArtifact cfg inp a cc.isPlainRc text)
@@ -2288,10 +2150,7 @@ reads the inputs before it and prints and writes after it; `-o` writes `artifact
 `--exe` writes `exe`'s bytes. -/
 def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : PipelineHooks)
     (cfg : Config) (inp : Input) (bytes eqBytes : ByteArray) (certRoots : List String)
-    (bigNatLib? : Option Rt.BigNat.CompiledBigNatLib) (certText? : Option String) :
-    Except Failure (Compiled limits o.effectiveCertLevel) := do
-  let trust : Exe.Cert.BigNatTrust :=
-    { expectedDigest? := o.expectBigNatDigest, trustedLib? := bigNatLib? }
+    (certText? : Option String) : Except Failure (Compiled limits o.effectiveCertLevel) := do
   -- a root whose caller would pass a closure has no meaningful caller: refused
   -- before anything is produced (every producer refuses it too, `produceClosures`)
   if o.command == "compile" then stepE .declined (checkFnParams cfg.names inp.program)
@@ -2302,18 +2161,11 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
       match certText? with
       | some t => pure (t, none, none, #[])
       | none =>
-        if o.bignat then
-          let some lib := bigNatLib?
-            | failE .internal { stage := .rt, code := "rt.internal", message := "missing BigNat library" }
-          let p ← stepE .declined
-            (BigNatReplay.produceWith cfg lib inp o.opt (withPlan := true) (embedLib := true))
-          pure (p.text, some p.alloc, none, p.wordHints)
-        else
-          let (text, outcomes, policy, hints) ← stepE .declined
-            (if o.stdin then produceTextBytes o.opt o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
-          pure (text, some outcomes, policy, hints)
+        let (text, outcomes, policy, hints) ← stepE .declined
+          (if o.stdin then produceTextBytes o.opt o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
+        pure (text, some outcomes, policy, hints)
     let (cliCert, a) ← stepE .rejected
-      (if o.stdin then checkTextBytes cfg inp text else hooks.verifyCertText cfg inp text trust)
+      (if o.stdin then checkTextBytes cfg inp text else hooks.verifyCertText cfg inp text)
     for (target, _) in inp.program.roots do
       stepE .rejected (Compile.seedClosure inp target cliCert.base.table limits)
     pure (text, cliCert, outcomes, policy, a, hints)
@@ -2332,9 +2184,7 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
     let lvl := o.effectiveCertLevel
     match lvl with
     | .grounded =>
-      let some rc := cliCert.routeCert?
-        | failE .rejected (Exe.err "exe.cert.bignat"
-            "--certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
+      let rc := cliCert.routeCert
       if a.roots.length != 1 then
         failE .declined (withLevelHint lvl (Exe.err "ground.multiroot"
           s!"the grounded level (the default) covers single-root builds only, got {a.roots.length} roots"))
@@ -2372,9 +2222,6 @@ def compileCore (o : Options) (limits : Ix.Kernel.Admission.Limits) (hooks : Pip
         (objectTheorem := if o.exe.isSome then o.embedCert else !o.stdin)
         (scalarObject := o.exe.isNone))
     | .shaped =>
-      if cliCert matches .bigNat _ then
-        failE .rejected (Exe.err "exe.cert.bignat"
-          "--shape-only refuses BigNat certificates (lowerRepBig refinement unproved; pass --uncertified)")
       let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
       if o.stdin then
         let shipped := Shape.Codec.encode (Exe.Cert.produceShapeBytes a)
@@ -2441,22 +2288,27 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       let ((inp, nProps, tAutoMs, eqBytes), tIngress) ← timed (ingressAuto bytes o.roots limits o.embedCert)
       pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
-  -- Load or bootstrap-compile the pure-Lean BigNat runtime library when `--bignat`
-  -- was requested, or load strictly from `--bignat-lib FILE` when verifying a cert.
-  let (bigNatLib?, tLib?) ←
-    if o.bignat then do
-      let (lib, tLib) ← phase .declined (timed (loadBigNatLib o))
-      pure (some lib, some tLib)
-    else if let some bf := o.bignatLib then do
-      let (lib, tLib) ← phase .usage (timed (loadBigNatLibFromFile bf o.bignatValidatedLib))
-      pure (some lib, some tLib)
-    else
-      pure (none, none)
+  if o.natCells then
+    -- This route runs no assertion checker, so a closure that asserts anything is refused
+    -- rather than compiled with its assertions unchecked.
+    unless (inp.kernel.rd.assertsMap inp.program).toList.isEmpty do
+      failure .declined { stage := .rt, code := "assert.route",
+                          message := "--nat-cells checks no definition assertions (@[no_rc], @[no_alloc], \
+          @[in_place], @[unboxed]); a closure that carries one is refused on this route" }
+    let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
+      Recheck.NatCells.produceObject cfg inp)
+    let mut outputs : Array Output := #[]
+    if let some f := o.out then outputs := outputs.push { path := f, bytes := p.backend.object }
+    if let some f := o.exe then
+      let bytes ← phase .declined (lift fun _ => Recheck.NatCells.buildExe p o.layout)
+      outputs := outputs.push { path := f, bytes, executable := true }
+    return { outputs, stdout := #["certification: none (--nat-cells: uncertified staging route; \
+      no certificate, no replay)", requiresLine p.backend.program] }
   let certText? ← match o.cert with
     | some f => some <$> phase .usage (readText f)
     | none => pure none
   let (r, tCompile) ← timed (ExceptT.mk (IO.lazyPure fun _ =>
-    (compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib? certText?).mapError
+    (compileCore o limits hooks cfg inp bytes eqBytes certRoots certText?).mapError
       fun f => { f with err := nameOrigins inp f.err }))
   for n in r.notes do IO.eprintln n
   let a := r.artifact
@@ -2505,22 +2357,13 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
     let cert := cliCert.base
     let certBytes := if text.endsWith "\n" then text.utf8ByteSize - 1 else text.utf8ByteSize
     let producer := if o.cert.isSome then "certificate read and run" else "produce and run"
-    let libStr := match tLib? with | some tLib => s!", bignat-lib {tLib} ms" | none => ""
-    stdout := stdout.push s!"time: read {tRead} ms, ingress {tIngress} ms (the kernel's acceptance included){libStr}, \
+    stdout := stdout.push s!"time: read {tRead} ms, ingress {tIngress} ms (the kernel's acceptance included), \
       {producer} {tCompile} ms"
     stdout := stdout.push s!"certificate: {certBytes} bytes of JSON; {cert.table.resolve.length} table entries, \
       {cert.relevance.nodes.length} annotated terms, {cert.mid.steps.length} middle-end steps, \
       {cert.alloc.length} allocations, {cert.frames.length} frame layouts"
-    if o.bignat || (cliCert matches .bigNat _) then
-      stdout := stdout.push "bignat: enabled (lib-pinned partial replay, ixcc/bignat-cert/1; \
-        front+back replayed, lowerRepBig refinement unproved; zero C/GMP)"
-    let optUsed := (cliCert matches .zeroRcOpt _ | .plainRcOpt _) ||
-      (o.cert.isNone && o.bignat && o.opt)
-    if optUsed then
-      stdout := stdout.push (if o.bignat || (cliCert matches .bigNat _) then
-        "lir.opt: enabled (BigNatReplay + certified OptReplay; covered by LIR opt replay)"
-      else
-        "lir.opt: enabled (certified OptReplay; covered by certificate replay)")
+    if cliCert matches .zeroRcOpt _ | .plainRcOpt _ then
+      stdout := stdout.push "lir.opt: enabled (certified OptReplay; covered by certificate replay)"
       for l in Lir.Opt.auditLines a.lowered.program do stdout := stdout.push l
     if o.splitRecheck then
       stdout := stdout.push "split-recheck: enabled (Recheck.Split per-function back-half rechecker)"
@@ -2531,8 +2374,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
 /-- Construct `PipelineHooks` from parsed CLI `Options` (`--split-recheck`, `--check-ct`). -/
 def hooksOfOptions (o : Options) : PipelineHooks :=
   { verifyCertText :=
-      if o.splitRecheck then fun cfg inp text trust => checkTextSplit cfg inp text trust
-      else fun cfg inp text trust => checkText cfg inp text trust
+      if o.splitRecheck then fun cfg inp text => checkTextSplit cfg inp text
+      else fun cfg inp text => checkText cfg inp text
     postObjectCheck :=
       if o.checkCt then checkArtifactCt else fun _ => .ok #[] }
 

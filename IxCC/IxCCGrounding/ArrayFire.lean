@@ -1,4 +1,4 @@
-import IxCCGrounding.LimbFire
+import IxCCGrounding.NatRepStmt
 import IxCCGrounding.RecOrdinary
 
 /-!
@@ -346,15 +346,25 @@ structure ArrayPinsOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CI
     S c ∧ κ c = listConsName ∧
     ∃ ci, env.find? listConsName = some ci ∧ lpsOf c = ci.toConstantVal.levelParams
 
+/-- **A representation primitive's entry** (`natRepB`): the 64-bit width's facts, `UInt64`'s
+basis, the two primitives `toLimbs`, `ofLimbs` and their four canonical equations stored
+(`NatRepStored`), and the entry's key the primitive of its operation. -/
+def NatRepEntryOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (S : CId → Prop) (ak : ArrayKeys) (c : CId) (op : ArrayOp) : Prop :=
+  ∃ tk nk, WidthFacts p env κ lpsOf S .w64 tk ∧ UInt64Basis env tk ∧ NatRepStored env tk ak nk ∧
+    (op = .toLimbs ∧ κ c = nk.toLimbs ∨ op = .ofLimbs ∧ κ c = nk.ofLimbs)
+
 /-- One `Array` entry's checked facts. -/
 def ArrayEntryFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (S : CId → Prop) (aux : ArrayAuxKeys) (c : CId) (op : ArrayOp) (thm : CId) : Prop :=
   (∃ ci : ConstantInfo .anon, env.find? (κ c) = some ci ∧
-    ci.toConstantVal.levelParams.length = 1 ∧ op.srcArity ≤ kPis ci.toConstantVal.type) ∧
+    ci.toConstantVal.levelParams.length = (if op.isNatRep then 0 else 1) ∧
+    op.srcArity ≤ kPis ci.toConstantVal.type) ∧
   EqBasis env ∧ ListBasis env ∧ ArrayBasis env aux.ak ∧
   ListCanonStored env aux.lc ∧ ListOpsStored env aux.lo ∧
   ArrayPinsOk p env κ lpsOf S aux.ak ∧
-  (arrayStmtOk env aux.ak aux.lo (κ c) (κ thm) op ∨ ArrayMkOk aux.ak (κ c) op)
+  (if op.isNatRep then NatRepEntryOk p env κ lpsOf S aux.ak c op
+   else arrayStmtOk env aux.ak aux.lo (κ c) (κ thm) op ∨ ArrayMkOk aux.ak (κ c) op)
 
 /-- Every `Array` entry in `S` has its checked facts. -/
 def ArrayFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -508,16 +518,6 @@ theorem key1Stored_of_check {k : KKey} (h : key1StoredB env k = true) : Key1Stor
       | cons _ _ => simp [hlp] at h
   · cases h
 
-theorem thm0_of_check {k : KKey} {n : Nat} {mk : List BinderMeta → KExpr}
-    (h : thm0B env k n mk = true) :
-    ∃ (cv : ConstantVal .anon) (pf : KExpr) (ms : List BinderMeta),
-      env.find? k = some (.thmInfo cv pf) ∧ cv.levelParams = [] ∧ cv.type = mk ms := by
-  unfold thm0B at h
-  split at h
-  · rename_i cv pf hf
-    simp only [Bool.and_eq_true, List.isEmpty_iff, decide_eq_true_eq] at h
-    exact ⟨cv, pf, piMetas n cv.type, hf, h.1, h.2⟩
-  · cases h
 
 theorem listCanon_of_check {lc : ListCanonKeys} (h : listCanonB env lc = true) :
     ListCanonStored env lc := by
@@ -634,7 +634,7 @@ theorem arrayOpTyOk_of_check {ak : ArrayKeys} {p : LevelParam} {op : ArrayOp} {T
         | _ => cases h
       | _ => cases h
     | _ => cases h
-  | mk | extract | copySlice | swap => simp [arrayOpTyOkB] at h
+  | mk | extract | copySlice | swap | toLimbs | ofLimbs => simp [arrayOpTyOkB] at h
 
 theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey} {op : ArrayOp}
     (h : arrayStmtOkB env ak lo kc kThm op = true) : arrayStmtOk env ak lo kc kThm op := by
@@ -662,7 +662,7 @@ theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey
         obtain ⟨D3, m1, m2, m3, m4, hDef, hCiTy⟩ := hTy
         rw [hCiTy] at hEqB
         exact ⟨D3, m1, m2, m3, m4, _, _, _, _, _, hDef, hCiTy, of_decide_eq_true hEqB⟩
-      | mk | extract | copySlice | swap => simp at hEqB
+      | mk | extract | copySlice | swap | toLimbs | ofLimbs => simp at hEqB
     · cases h
   · cases h
 
@@ -674,7 +674,8 @@ theorem arrayMkOk_of_check {ak : ArrayKeys} {kc : KKey} {op : ArrayOp}
 
 theorem arrayHead_of_check {k : KKey} {op : ArrayOp} (h : arrayHeadB env k op = true) :
     ∃ ci : ConstantInfo .anon, env.find? k = some ci ∧
-      ci.toConstantVal.levelParams.length = 1 ∧ op.srcArity ≤ kPis ci.toConstantVal.type := by
+      ci.toConstantVal.levelParams.length = (if op.isNatRep then 0 else 1) ∧
+      op.srcArity ≤ kPis ci.toConstantVal.type := by
   unfold arrayHeadB at h
   split at h
   · rename_i ci hf
@@ -701,6 +702,27 @@ theorem arrayPinsOk_of_check {p : Program} {κ : CId → KKey} {lpsOf : CId → 
     · rename_i ci hf; exact ⟨hS, hk, ci, hf, of_decide_eq_true hfind⟩
     · cases hfind
 
+/-- `natRepB` decides `NatRepEntryOk`. -/
+theorem natRepEntryOk_of_check {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {Sl : List CId} {aux : ArrayAuxKeys} {c : CId} {op : ArrayOp} {thm : CId}
+    (h : natRepB p env κ lpsOf Sl aux c op thm = true) :
+    NatRepEntryOk p env κ lpsOf (· ∈ Sl) aux.ak c op := by
+  unfold natRepB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨hW, h⟩ := h
+  split at h
+  · rename_i tk htk
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hU, h⟩ := h
+    split at h
+    · rename_i nk _
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨hS, hk⟩ := h
+      exact ⟨tk, nk, width_of hW htk, uint64Basis_of_check hU, natRepStored_of_check hS,
+        hk.imp (fun h => ⟨h.1, h.2.1⟩) (fun h => ⟨h.1, h.2.1⟩)⟩
+    · cases h
+  · cases h
+
 /-- **`arrayB` is sound**: it establishes `ArrayFacts`. -/
 theorem arrayFacts_of_check {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {Sl : List CId} {aux : ArrayAuxKeys}
@@ -711,10 +733,15 @@ theorem arrayFacts_of_check {p : Program} {κ : CId → KKey} {lpsOf : CId → L
   obtain ⟨⟨⟨⟨⟨⟨hE, hL⟩, hA⟩, hLC⟩, hLO⟩, hP⟩, hAll⟩ := h
   have hEntry := List.all_eq_true.mp hAll c hc
   simp only [hr, Bool.and_eq_true] at hEntry
-  exact ⟨arrayHead_of_check hEntry.1, eqBasis_of_check hE, listBasis_of_check hL,
+  refine ⟨arrayHead_of_check hEntry.1, eqBasis_of_check hE, listBasis_of_check hL,
     arrayBasis_of_check hA, listCanon_of_check hLC, listOpsStored_of_check hLO,
-    arrayPinsOk_of_check hP,
-    (Bool.or_eq_true_iff.mp hEntry.2).imp arrayStmtOk_of_check arrayMkOk_of_check⟩
+    arrayPinsOk_of_check hP, ?_⟩
+  have h2 := hEntry.2
+  by_cases hnr : op.isNatRep = true
+  · simp only [hnr, ↓reduceIte] at h2 ⊢
+    exact natRepEntryOk_of_check h2
+  · simp only [hnr, Bool.false_eq_true, ↓reduceIte] at h2 ⊢
+    exact (Bool.or_eq_true_iff.mp h2).imp arrayStmtOk_of_check arrayMkOk_of_check
 
 end CheckSound
 
@@ -1795,6 +1822,170 @@ theorem relV_mkArray (hcv : CvalParams M) (hLB : ListBasis env) {ak : ArrayKeys}
         (.inr (hOkArr cMk (.inl hc)))
       simpa [hkMk, arraySet] using hCon
 
+/-- F6w's towers of a limb list are related to the limbs' words (`relV_mkWord`). -/
+theorem relVs_mkLimbWords (hacc : NatAccel M) (hN : NatBasis env) {tk : TowKeys}
+    (hWF : WidthFacts p env κ lpsOf S .w64 tk) (φ : LevelParam → Nat) :
+    ∀ (ls : List Nat) (ws : List Value), (∀ l ∈ ls, l < size64) →
+      ls.mapM (p.mkWord? .w64) = some ws →
+      RelVsS strict M p κ lpsOf S Ok ws (limbWords M tk φ ls)
+  | [], ws, _, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h
+    exact .nil
+  | l :: ls, ws, hlt, h => by
+    cases h1 : p.mkWord? .w64 l with
+    | none => simp [List.mapM_cons, h1] at h
+    | some w =>
+      cases h2 : ls.mapM (p.mkWord? .w64) with
+      | none => simp [List.mapM_cons, h1, h2] at h
+      | some ws' =>
+        simp only [List.mapM_cons, h1, h2, bind, Option.bind_some, pure,
+          Option.some.injEq] at h
+        subst h
+        obtain ⟨kB, kR, kS, hB⟩ := hWF.bridge
+        obtain ⟨ta, hT⟩ := hWF.tower
+        exact .cons (relV_mkWord hacc hN M.graded hB hT hWF.pins hWF.inS
+            (hlt l (List.mem_cons_self ..)) h1 φ)
+          (relVs_mkLimbWords hacc hN hWF φ ls ws' (fun l' h' => hlt l' (List.mem_cons_of_mem _ h')) h2)
+
+/-- A list of values read as 64-bit words is related only to the words' towers
+(`tower_canon`). -/
+theorem towers_of_asWords (hL : LawsCore M) (hN : NatBasis env) {tk : TowKeys}
+    (hWF : WidthFacts p env κ lpsOf S .w64 tk) (φ : LevelParam → Nat) :
+    ∀ {xs : List Value} {Xs : List V} {ns : List Nat}, RelVsS strict M p κ lpsOf S Ok xs Xs →
+      xs.mapM (p.asWord? .w64) = some ns →
+      Xs = limbWords M tk φ ns ∧ ∀ l ∈ ns, l < size64
+  | [], [], ns, .nil, h => by
+    simp only [List.mapM_nil, pure, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, by simp⟩
+  | x :: xs, X :: Xs, ns, .cons hx hxs, h => by
+    cases h1 : p.asWord? .w64 x with
+    | none => simp [List.mapM_cons, h1] at h
+    | some n =>
+      cases h2 : xs.mapM (p.asWord? .w64) with
+      | none => simp [List.mapM_cons, h1, h2] at h
+      | some ns' =>
+        simp only [List.mapM_cons, h1, h2, bind, Option.bind_some, pure,
+          Option.some.injEq] at h
+        subst h
+        obtain ⟨kB, kR, kS, hB⟩ := hWF.bridge
+        obtain ⟨ta, hT⟩ := hWF.tower
+        have hX := tower_canon hL M.proj_law M.graded hN hB hT hWF.pins rfl hx h1 φ
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hn⟩ := asWord?_some h1
+        obtain ⟨hXs, hlt⟩ := towers_of_asWords hL hN hWF φ hxs h2
+        refine ⟨?_, fun l hl => ?_⟩
+        · rw [hX, hXs]; rfl
+        · rcases List.mem_cons.mp hl with rfl | hl'
+          · exact hn
+          · exact hlt l hl'
+
+omit [Ix.Kernel.SetTheory V] in
+/-- The representation primitives' arguments are all forced. -/
+theorem arrayForceAs_natRep {op : ArrayOp} {A : V} {As toForceAs : List V}
+    (h : op.isNatRep = true) (hAs : ArrayForceAs op A As toForceAs) : As = toForceAs := by
+  cases op <;> simp_all [ArrayForceAs]
+
+/-- **F6a at the representation primitives** (`toLimbs`, `ofLimbs`), from the stored canonical
+equations (`NatRepModel`): `toLimbs` of a literal is the array of its canonical limbs' towers
+(`toLimbs_model`), `ofLimbs` of an array of towers the literal its limbs denote
+(`ofLimbs_model`). -/
+theorem natRepFires (hL : LawsCore M) (hN : NatBasis env) {ak : ArrayKeys} {lc : ListCanonKeys}
+    (hE : EqBasis env) (hLB : ListBasis env) (hAB : ArrayBasis env ak)
+    (hLC : ListCanonStored env lc) (hPins : ArrayPinsOk p env κ lpsOf S ak)
+    {c : CId} {op : ArrayOp} (hNR : NatRepEntryOk p env κ lpsOf S ak c op)
+    {cvN cvK : ConstantVal .anon}
+    (hfN : env.find? listNilName = some (.ctorInfo cvN 1 0))
+    (hfK : env.find? listConsName = some (.ctorInfo cvK 1 2))
+    (hOkArr : ∀ c, (p.known.arrayMk = some c ∨ p.known.listNil = some c ∨
+      p.known.listCons = some c) → Ok c [0])
+    {ls : Levels} {φ : LevelParam → Nat} {ci : ConstantInfo .anon} {ρ σ : BVarIdx → V}
+    {R : KExpr} {As : List V} {vs : List Value} {v : Value}
+    (hfC : env.find? (κ c) = some ci)
+    (hFit : Fits M.cval env φ ρ ci.toConstantVal.type As σ R)
+    (hRelVs : RelVsS strict M p κ lpsOf S Ok vs As) (hav : p.natRepValue op ls vs = .ok v) :
+    RelVS strict M p κ lpsOf S Ok v (As.foldl app (M.cval (κ c) φ)) := by
+  obtain ⟨tk, nk, hWF, hU, hS, hop⟩ := hNR
+  obtain ⟨kB, kR, kS, hBr⟩ := hWF.bridge
+  have hcv := hL.cval_params
+  have hacc := hL.nat_accel
+  have hBr64 : BridgeStored env tk 64 size64 kB kR kS := hBr
+  have hR := natRepModel_of_stored M hacc hcv hN hE hLB hBr64 hU hAB hS φ
+  have hU1 := uint64_mem_univ1 M hU φ
+  have hW : ∀ l, l < size64 → towV M tk 64 size64 φ l ∈ˢ M.cval tk.ty φ :=
+    fun l hl => towV_mem_of_ofNat M hacc hN hE hBr64 hU φ hl
+  obtain ⟨ciT, hfT, hlT, _⟩ := hU.ty
+  unfold Program.natRepValue at hav
+  by_cases hls : (ls != []) = true
+  · simp [hls] at hav
+  simp only [hls, Bool.false_eq_true, ↓reduceIte] at hav
+  rcases hop with ⟨rfl, hk⟩ | ⟨rfl, hk⟩
+  · -- `toLimbs` of a literal
+    rcases vs with _ | ⟨a, _ | ⟨_, _⟩⟩
+    · simp at hav
+    · cases a with
+      | lit n =>
+        cases hu : p.known.uint64 with
+        | none => simp [hu] at hav
+        | some cU =>
+          cases hws : (IxCC.NatRep.limbsOf n).mapM (p.mkWord? .w64) with
+          | none => simp [hu, hws] at hav
+          | some ws =>
+            simp only [hu, hws] at hav
+            have hmk := ofOption_eq_ok.mp hav
+            cases hRelVs with
+            | cons hX hnil =>
+              cases hnil
+              have hX' := relV_lit_eq hL hN φ hX
+              subst hX'
+              simp only [List.foldl_cons, List.foldl_nil]
+              rw [hk, toLimbs_model hcv hLB hAB hU1 hW hR n]
+              have hsU : RelSlotS strict M p κ lpsOf S Ok (.val (.irr (some (.const cU [])) [] []))
+                  (M.cval tk.ty φ) :=
+                .val (.irrDen (φ := φ) (ρk := fun _ => empty) (e := .const tk.ty [])
+                  ((den_const0 hfT hlT).mpr rfl))
+              exact relV_mkArray hcv hLB hAB hPins hOkArr hsU hU1 hfN hfK
+                (relVs_mkLimbWords hacc hN hWF φ _ ws (limbsOf_lt_size64 n) hws)
+                (fun X hX => by
+                  obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hX
+                  exact hW l (limbsOf_lt_size64 n l hl))
+                hmk
+      | _ => simp at hav
+    · simp at hav
+  · -- `ofLimbs` of an array of words
+    rcases vs with _ | ⟨a, _ | ⟨_, _⟩⟩
+    · simp at hav
+    · cases has : p.asArray? a with
+      | none => simp [has] at hav
+      | some xs =>
+        cases hns : xs.mapM (p.asWord? .w64) with
+        | none => simp [has, hns] at hav
+        | some ns =>
+          simp only [has, hns] at hav
+          cases hav
+          cases hRelVs with
+          | cons hXa hnil =>
+            cases hnil
+            obtain ⟨ciO, _, hfO, _, htO⟩ := hS.ofTy
+            rw [hk, hfO] at hfC
+            cases hfC
+            rw [htO] at hFit
+            obtain ⟨cvA, _, _, hfA, hlpA, _⟩ := hAB.array
+            cases hFit with
+            | cons hD hm _ =>
+              have hD' : Denotes M.cval env φ ρ (.app (.const ak.array [.zero]) (u64K tk))
+                  (app (M.cval ak.array (fun _ => 0)) (M.cval tk.ty φ)) :=
+                .app ((den_const_zero1 hcv hfA hlpA).mpr rfl) ((den_const0 hfT hlT).mpr rfl)
+              rw [Denotes_functional hD hD'] at hm
+              obtain ⟨Xs, rfl, hRXs, _⟩ := array_canon hL hE hLB hAB hLC hPins hU1 hXa has hm
+              obtain ⟨rfl, hlt⟩ := towers_of_asWords hL hN hWF φ hRXs hns
+              obtain ⟨ciAdd, hfAdd, hlAdd⟩ := hS.ops .add (by simp)
+              obtain ⟨ciMul, hfMul, hlMul⟩ := hS.ops .mul (by simp)
+              simp only [List.foldl_cons, List.foldl_nil]
+              rw [hk, ofLimbs_model hacc hN hfAdd hlAdd hfMul hlMul hW hR ns hlt]
+              exact relV_lit_intro hN φ _
+    · simp at hav
+
 /-- **F6a's meaning from the checked `Array` facts (`ArrayFacts`).** -/
 theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAuxKeys}
     (hAF : ArrayFacts p env κ lpsOf S aux)
@@ -1809,15 +2000,23 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
   refine ⟨hHead, ?_⟩
   intro ls φ ci ρ σ R args As sα toForce A toForceAs vs v hlv hfC hlps hOk hFit hRelSlots hfs
     hsα hRelVs hAs hav
+  by_cases hnrT : op.isNatRep = true
+  · simp only [hnrT, ↓reduceIte] at hStmt
+    simp only [Program.arrayValue, hnrT, ↓reduceIte] at hav
+    have hAs' := arrayForceAs_natRep hnrT hAs
+    subst hAs'
+    exact natRepFires hL hN hE hLB hAB hLC hPins hStmt hfN hfK hOkArr hfC hFit hRelVs hav
+  have hnr : op.isNatRep = false := by simpa using hnrT
+  simp only [hnr, Bool.false_eq_true, ↓reduceIte] at hStmt
+  simp only [Program.arrayValue, hnr, Bool.false_eq_true, ↓reduceIte] at hav
   -- `arrayValue` requires `ls = [0]`
   have hls0 : ls = [0] := by
-    unfold Program.arrayValue at hav
     by_cases h0 : ls = [0]
     · exact h0
     · have hb : (ls != [0]) = true := bne_iff_ne.mpr h0
       simp [hb] at hav
   subst hls0
-  simp only [Program.arrayValue, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hav
+  simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hav
   refine hStmt.elim (fun hStmt => ?main) (fun hMk => ?mk)
   case mk =>
     -- `Array.mk`'s entry (IxMP lane R, E1): the constructor applied to the argument list's set,
@@ -2550,7 +2749,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
                         exact hRelX
       | _ => simp at hav
     · simp at hav
-  | mk | extract | copySlice | swap => exact absurd hTyOk (by simp [arrayOpTyOk])
+  | mk | extract | copySlice | swap | toLimbs | ofLimbs => exact absurd hTyOk (by simp [arrayOpTyOk])
 
 end Fire
 

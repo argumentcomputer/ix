@@ -1,7 +1,5 @@
 import IxCC.Recheck.DefAsserts
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
-import IxCC.Rt.BigNat.Link
 import IxCC.VerifySound
 import IxCCTests.Recheck.Rc.CodecIO
 import IxCCTests.Recheck.Rc.ReplayIO
@@ -110,15 +108,16 @@ def verifyContractsAndPolicy : IO Unit := do
   -- M-1 regression: the raw gate's admitted ids (`Cfg.Rc.RawGate.allow`) classify every array
   -- runtime procedure of `ArrayNative.rawProgram`: the read-only helpers are admitted by
   -- `@[no_alloc]` and `@[no_rc]`, the allocation-only procedures and the static drop by `@[no_rc]`
-  -- only, and every procedure that counts, tests uniqueness or copies on write by neither.
+  -- only, and every procedure that counts, tests uniqueness or copies on write, and the `Nat`
+  -- representation wrappers (`+126`, `+127`), by neither.
   let lay := art14.front.layout
   let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
   let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
-  unless nArrProcs == 126 do
-    throw (IO.userError s!"M-1: expected 126 arrayProcs (+0..125), got {nArrProcs}")
-  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 125`!
+  unless nArrProcs == 128 do
+    throw (IO.userError s!"M-1: expected 128 arrayProcs (+0..127), got {nArrProcs}")
+  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 127`!
   let expectedClass (off : Nat) : Bool × Bool :=
     if off == 0 || off == 1 || off == 3 || off == 5 || off == 6 then (false, false)
     else if off == 2 || off == 13 then (false, true)
@@ -146,7 +145,8 @@ def verifyContractsAndPolicy : IO Unit := do
     let pid := arrBase + off
     let got := (noAllocIds.contains pid, noRcIds.contains pid)
     let (rc, alloc) := expectedClass off
-    let want := (!rc && !alloc && off != 117, !rc)
+    let limb := off == 126 || off == 127
+    let want := (!rc && !alloc && off != 117 && !limb, !rc && !limb)
     unless got == want do
       throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
   IO.println s!"PASS M-1: RawGate.allow exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
@@ -260,90 +260,28 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   else if off == 117 then (false, false)
   else (false, true)
 
--- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): the
+-- Compile-time exhaustive `#guard` over all 128 `ArrayNative.arrayProcs` offsets (`+0..127`): the
 -- read-only helpers are admitted by `@[no_alloc]` and `@[no_rc]`; the static drop (`+117`), the
 -- packed `replicate`/`extract` wrappers, `Ops.extract` and the count-free push (`+118..125`) by
--- `@[no_rc]` only; every procedure that counts, tests uniqueness or copies on write by neither.
+-- `@[no_rc]` only; every procedure that counts, tests uniqueness or copies on write, and the
+-- `Nat` representation wrappers `wrapToLimbs`/`wrapOfLimbs` (`+126`, `+127`, which no
+-- `Cfg.Rc.RawGate.allow` list admits), by neither.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
   let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
   let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
-  nArrProcs == 126 &&
+  nArrProcs == 128 &&
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
       let (rc, alloc) := expectedArrProcClass off
-      (noAllocIds.contains pid, noRcIds.contains pid) == (!rc && !alloc && off != 117, !rc)
+      let limb := off == 126 || off == 127
+      (noAllocIds.contains pid, noRcIds.contains pid) ==
+        (!rc && !alloc && off != 117 && !limb, !rc && !limb)
 
 -- Compile-time `#guard` negative & positive controls for Round 2:
--- 1. P1 #4a: shape+SSA-valid bogus BigNat lib rewrite (`add → sub`) is REJECTED by
---    `Rt.BigNat.validateLibFuncRewrite`, `applyLibPassValidated`, and `BigNatReplay.validateBigNatLibOpt`.
-#guard
-  let fnOk : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[{ body := #[.assign 2 (.bin .add .w64 (.v 0) (.v 1))],
-                    term := .ret [.v 2] }] }
-  let fnBogus : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[{ body := #[.assign 2 (.bin .sub .w64 (.v 0) (.v 1))],
-                    term := .ret [.v 2] }] }
-  let pOk : Lir.Program := { funcs := #[fnOk], main := 0 }
-  let pBogus : Lir.Program := { funcs := #[fnBogus], main := 0 }
-  pBogus.wellFormed &&
-  !Rt.BigNat.validateLibFuncRewrite fnOk fnBogus &&
-  Rt.BigNat.applyLibPassValidated 1 pOk (fun _ => fnBogus) == pOk &&
-  !(Recheck.BigNatReplay.validateBigNatLibOpt pOk pBogus).isOk
-
--- 2. P1 #4b: injecting a hoisted `.fail .natOverflow` guard (accepted by `checkOptCert` alone via
---    `isFailEdge` / `Refines.resource`) is REJECTED by `BigNatReplay.validateBigNatLibOpt` with `bignat.no_ovf`.
-#guard
-  let fnOk : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .jump { target := 1 } },
-        { body := #[.assign 2 (.bin .add .w64 (.v 0) (.v 1))],
-          term := .ret [.v 2] }
-      ] }
-  let fnOvf : Lir.Func :=
-    { name := "lib_add", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .br .eq .w64 (.v 0) (.imm 0) { target := 2 } { target := 1 } },
-        { body := #[.assign 2 (.bin .add .w64 (.v 0) (.v 1))],
-          term := .ret [.v 2] },
-        { term := .fail .natOverflow, cold := true }
-      ] }
-  let pOk : Lir.Program := { funcs := #[fnOk], main := 0 }
-  let pOvf : Lir.Program := { funcs := #[fnOvf], main := 0 }
-  (Recheck.OptReplay.checkOptCert pOk pOvf none).isOk &&
-  match Recheck.BigNatReplay.validateBigNatLibOpt pOk pOvf with
-  | .error e => e.code == "bignat.no_ovf"
-  | .ok _ => false
-
--- 3. P1 #4c: valid simplification + cold marking is ACCEPTED by `validateLibFuncRewrite`,
---    `applyLibPassValidated`, and `BigNatReplay.validateBigNatLibOpt`.
-#guard
-  let fnColdSrc : Lir.Func :=
-    { name := "lib_cold", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .br .ult .w64 (.v 0) (.v 1) { target := 1 } { target := 2 } },
-        { body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 0))], term := .ret [.v 2] },
-        { term := .ret [.v 1], cold := false }
-      ] }
-  let fnColdValid : Lir.Func :=
-    { name := "lib_cold", params := [0, 1], results := 1,
-      blocks := #[
-        { term := .br .ult .w64 (.v 0) (.v 1) { target := 1 } { target := 2 } },
-        { term := .ret [.v 0] },
-        { term := .ret [.v 1], cold := true }
-      ] }
-  let pColdSrc : Lir.Program := { funcs := #[fnColdSrc], main := 0 }
-  let pColdValid : Lir.Program := { funcs := #[fnColdValid], main := 0 }
-  Rt.BigNat.validateLibFuncRewrite fnColdSrc fnColdValid &&
-  Rt.BigNat.applyLibPassValidated 1 pColdSrc (fun _ => fnColdValid) == pColdValid &&
-  (Recheck.BigNatReplay.validateBigNatLibOpt pColdSrc pColdValid).isOk
-
--- 4. P0 #2 (`BigNatReplayCore.checkBigNatWithReading` pre/post `DefAsserts` check):
+-- 1. P0 #2 (pre/post `DefAsserts` check):
 --    pre-opt `DefAsserts.check` catches an allocating helper even if post-opt drops the call edge.
 #guard
   let bnCaller : Lir.Func :=
@@ -376,7 +314,7 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     (Recheck.DefAsserts.check { cfg := bnCfg, lir := bnPost, frames := bnFrames } bnAsserts none).isOk
   bnPreRejected && bnPostWouldPassAlone
 
--- 5. G21 / D-X2 (`SrcShape.rcDataRootOk` on `Recheck.RcReplay.Front`):
+-- 2. G21 / D-X2 (`SrcShape.rcDataRootOk` on `Recheck.RcReplay.Front`):
 --    verifies that `SrcShape.rcDataRootOk` checks `Nat` roots at exact arity AND checks enum roots
 --    against the RC front's actual `treeViewOf` (accepting when `anf.ctors` exposes the ctors
 --    and rejecting when `treeViewOf` cannot read back an enum constructor).

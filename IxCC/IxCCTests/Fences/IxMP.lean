@@ -34,10 +34,10 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Bridge.mulWideHi_eq_limbOps' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Bridge.mulWideHi_eq_limbOps
 
-/-- info: 'IxMP.Bridge.divWideQ_eq_limbOps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Bridge.divWideQ_eq_limbOps' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Bridge.divWideQ_eq_limbOps
 
-/-- info: 'IxMP.Bridge.divWideR_eq_limbOps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Bridge.divWideR_eq_limbOps' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Bridge.divWideR_eq_limbOps
 
 /-- info: 'IxMP.Bridge.clz_eq_limbOps' depends on axioms: [propext, Quot.sound] -/
@@ -58,13 +58,13 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Bridge.mulWideLo_eval' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Bridge.mulWideLo_eval
 
-/-- info: 'IxMP.Bridge.mulWideHi_eval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Bridge.mulWideHi_eval' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Bridge.mulWideHi_eval
 
-/-- info: 'IxMP.Bridge.divWideQ_eval3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Bridge.divWideQ_eval3' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Bridge.divWideQ_eval3
 
-/-- info: 'IxMP.Bridge.divWideR_eval3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Bridge.divWideR_eval3' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Bridge.divWideR_eval3
 
 /-- info: 'IxMP.Bridge.clz_eval' depends on axioms: [propext, Quot.sound] -/
@@ -399,7 +399,7 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 
 /-! ### `IxMP.Spec.Word` (5 fences) -/
 
-/-- info: 'IxMP.Spec.carryOf_le_one' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Spec.carryOf_le_one' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Spec.carryOf_le_one
 
 /-- info: 'IxMP.Spec.carryOf_of_le_one' depends on axioms: [propext, Quot.sound] -/
@@ -434,13 +434,13 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Word.sel_le_neg' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Word.sel_le_neg
 
-/-- info: 'IxMP.Word.carryBit_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.carryBit_toNat' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Word.carryBit_toNat
 
-/-- info: 'IxMP.Word.addCarry_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.addCarry_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.addCarry_spec
 
-/-- info: 'IxMP.Word.addCarryOut_le_one' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.addCarryOut_le_one' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.addCarryOut_le_one
 
 /-- info: 'IxMP.Word.addCarryLo_toNat' depends on axioms: [propext, Quot.sound] -/
@@ -455,10 +455,10 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Word.addCarryOut_sem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.addCarryOut_sem
 
-/-- info: 'IxMP.Word.subBorrow_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.subBorrow_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.subBorrow_spec
 
-/-- info: 'IxMP.Word.subBorrowOut_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.subBorrowOut_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.subBorrowOut_toNat
 
 /-- info: 'IxMP.Word.subBorrowLo_toNat' depends on axioms: [propext, Quot.sound] -/
@@ -467,28 +467,28 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Word.subBorrowLo_sem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.subBorrowLo_sem
 
-/-- info: 'IxMP.Word.subBorrowOut_sem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.subBorrowOut_sem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.subBorrowOut_sem
 
 /-- info: 'IxMP.Word.hi32_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.hi32_toNat
 
-/-- info: 'IxMP.Word.lo32_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.lo32_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.lo32_toNat
 
 /-- info: 'IxMP.Word.toNat_mul_half' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.toNat_mul_half
 
-/-- info: 'IxMP.Word.mul_expand' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.mul_expand' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.mul_expand
 
 /-- info: 'IxMP.Word.mulWideLo_toNat' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Word.mulWideLo_toNat
 
-/-- info: 'IxMP.Word.mulWideHi_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.mulWideHi_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.mulWideHi_toNat
 
-/-- info: 'IxMP.Word.mulWideHi_eqn' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.mulWideHi_eqn' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.mulWideHi_eqn
 
 /-! The carry components' pin equations (added by lane W, stage W-b). -/
@@ -505,46 +505,46 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Word.subBorrowOut_eqn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.subBorrowOut_eqn
 
-/-- info: 'IxMP.Word.mulWide_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.mulWide_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.mulWide_spec
 
 /-- info: 'IxMP.Word.mulWideLo_sem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.mulWideLo_sem
 
-/-- info: 'IxMP.Word.mulWideHi_sem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.mulWideHi_sem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.mulWideHi_sem
 
-/-- info: 'IxMP.Word.divStep_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.divStep_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divStep_spec
 
-/-- info: 'IxMP.Word.bit_toNat' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.bit_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.bit_toNat
 
-/-- info: 'IxMP.Word.divLoop_alg' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Word.divLoop_alg' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divLoop_alg
 
-/-- info: 'IxMP.Word.divWideLoop_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Word.divWideLoop_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divWideLoop_spec
 
-/-- info: 'IxMP.Word.divWide_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Word.divWide_spec' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divWide_spec
 
-/-- info: 'IxMP.Word.divWideQ_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Word.divWideQ_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divWideQ_toNat
 
-/-- info: 'IxMP.Word.divWideR_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Word.divWideR_toNat' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divWideR_toNat
 
-/-- info: 'IxMP.Word.divWideQ_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Word.divWideQ_sem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divWideQ_sem
 
-/-- info: 'IxMP.Word.divWideR_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Word.divWideR_sem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.divWideR_sem
 
 /-- info: 'IxMP.Word.clz_step' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.clz_step
 
-/-- info: 'IxMP.Word.clz_zero' depends on axioms: [propext] -/
+/-- info: 'IxMP.Word.clz_zero' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Word.clz_zero
 
 /-- info: 'IxMP.Word.clz_toNat' depends on axioms: [propext, Quot.sound] -/

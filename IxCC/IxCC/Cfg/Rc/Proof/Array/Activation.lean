@@ -367,6 +367,29 @@ theorem ArrHeapCtorOk.allocListStep {tables : RTables} {consC : Fir.CtorInfo}
         (acc := (H₁.alloc .rc { ctor := consC, fields := [x, acc] }).1) trivial
         (fun u hu => hxs u (List.mem_cons_of_mem _ hu)) h
 
+/-- Placing a scalar result keeps `ArrHeapCtorOk`: the big-`Nat` mode's `ofLimbs` may add a
+natural's leaf cell, which is an admitted body. -/
+theorem ArrHeapCtorOk.placeVal {tables : RTables} {H : Heap nc} (op : Src.ArrOp) {u : RVal}
+    (before : ArrHeapCtorOk tables H) (hu : ArrValueCtorOk tables u) :
+    ArrHeapCtorOk tables (Own.Plain.placeVal op u H).2 ∧
+      ArrValueCtorOk tables (Own.Plain.placeVal op u H).1 := by
+  unfold Own.Plain.placeVal
+  split
+  · rename_i n
+    cases nc
+    · exact ⟨before, hu⟩
+    · simp only [↓reduceIte, Own.Plain.placeNat]
+      by_cases hlt : n < Own.natCellMin
+      · simp only [hlt, ↓reduceIte]
+        exact ⟨before, trivial⟩
+      · simp only [hlt, ↓reduceIte]
+        refine ⟨before.alloc ⟨Or.inr (Or.inr ⟨n, rfl, Nat.le_of_not_lt hlt⟩), ?_⟩, trivial⟩
+        intro v hv
+        simp only [Own.natBody, List.mem_singleton] at hv
+        subst hv
+        trivial
+  · exact ⟨before, hu⟩
+
 /-- Every `Own.Plain.evalArr` preserves `ArrHeapCtorOk` and returns an `ArrValueCtorOk` value. -/
 theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
@@ -419,15 +442,16 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
       | none => simp [hd, Sem.Result.ofOption] at he
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq,
-          Prod.mk.injEq] at he
-        obtain ⟨rfl, rfl⟩ := he
-        refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, _, fs, has, hu⟩ | ⟨_, n, rfl⟩
-        · trivial
-        · trivial
-        · exact harrOk a fs u has hu
-        · trivial
+        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
+        have huOk : ArrValueCtorOk tables u := by
+          rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, _, fs, has, hu⟩ | ⟨_, n, rfl⟩
+          · trivial
+          · trivial
+          · exact harrOk a fs u has hu
+          · trivial
+        have hpl := (before.dropAll H _ hd).placeVal op huOk
+        rw [he] at hpl
+        exact hpl
     | list ps =>
       obtain ⟨hopEq, hlcSome, us, rfl, husOrig⟩ := Own.Plain.eval_list_vals hop
       cases hlcEq : lc with
@@ -666,7 +690,11 @@ theorem arrPackedProcs_length' (t : ArrStaticFns) {ll : ListLayout} :
     (arrPackedProcs t ll).length = 80 := rfl
 
 theorem arrProcs_length (l : Layout) {ll : ListLayout} :
-    (ArrayNative.arrayProcs l ll).length = 126 := rfl
+    (ArrayNative.arrayProcs l ll).length = 128 := by
+  simp only [ArrayNative.arrayProcs, List.length_append, arrBaseProcs_length,
+    arrWrapperFuncs_length', arrPackedProcs_length', ArrayUniq.arrUniqProcs_length,
+    List.length_cons, List.length_nil]
+  rfl
 
 theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
@@ -772,7 +800,7 @@ theorem arrRaw_natGcd {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length 
   simpa using arrRaw_after_procs hlen main 2 ll
 
 theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main k : Nat) (hk : k < 117) (ll : ListLayout := {}) :
+    (main k : Nat) (hk : k < 128) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrBase l + k]? =
       (ArrayNative.arrayProcs l ll)[k]? := by
   rw [show ArrayNative.arrBase l + k = l.init + (3 + k) by simp [ArrayNative.arrBase]; omega,
@@ -842,16 +870,16 @@ private theorem arrRaw_reuseProc {l : Layout} {funcs : List Lir.Func}
     (hk : k < (ArrayNative.arrReuseProcs l).length) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrReuseBase l + k]? =
       (ArrayNative.arrReuseProcs l)[k]? := by
-  rw [show ArrayNative.arrReuseBase l + k = l.init + (3 + (126 + k)) by
+  rw [show ArrayNative.arrReuseBase l + k = l.init + (3 + (128 + k)) by
       simp only [ArrayNative.arrReuseBase, ArrayNative.arrBase]; omega,
-    arrRaw_after_procs hlen main (3 + (126 + k)) ll]
+    arrRaw_after_procs hlen main (3 + (128 + k)) ll]
   simp only [List.append_assoc]
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
-    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (126 + k)]? = _
-  rw [show 3 + (126 + k) =
-      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + (126 + k) from rfl,
+    (ArrayNative.arrayProcs l ll ++ (ArrayNative.arrReuseProcs l ++ [Public.dropWrapper l.decProc])))[3 + (128 + k)]? = _
+  rw [show 3 + (128 + k) =
+      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + (128 + k) from rfl,
     suffix_at,
-    show 126 + k = (ArrayNative.arrayProcs l ll).length + k by rw [arrProcs_length],
+    show 128 + k = (ArrayNative.arrayProcs l ll).length + k by rw [arrProcs_length],
     suffix_at, List.getElem?_append_left hk]
 
 theorem arrRaw_isUniqueProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
@@ -945,7 +973,7 @@ theorem arrRaw_wrapSetUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.le
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayUniq.setUniqId l k]? =
       some (ArrayUniq.wrapSetUniqFunc l.decProc k) := by
-  have hk : 107 + ArrayUniq.elemKindIndex k < 117 := by
+  have hk : 107 + ArrayUniq.elemKindIndex k < 128 := by
     have := ArrayUniq.elemKindIndex_lt k; omega
   have heq : ArrayUniq.setUniqId l k = ArrayNative.arrBase l + (107 + ArrayUniq.elemKindIndex k) := by
     simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase, ArrayNative.arrBase, Lir.FunId]; omega
@@ -958,7 +986,7 @@ theorem arrRaw_wrapEnsureUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayUniq.ensureUniqId l k]? =
       some (ArrayUniq.wrapEnsureUniqFunc (ArrayNative.staticFns l) k) := by
-  have hk : 112 + ArrayUniq.elemKindIndex k < 117 := by
+  have hk : 112 + ArrayUniq.elemKindIndex k < 128 := by
     have := ArrayUniq.elemKindIndex_lt k; omega
   have heq : ArrayUniq.ensureUniqId l k = ArrayNative.arrBase l + (112 + ArrayUniq.elemKindIndex k) := by
     simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayNative.arrBase, Lir.FunId]; omega
@@ -1114,7 +1142,9 @@ theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
   wrapperPacked := fun pw op => by
     cases op with
     | empty | size => rfl
-    | toLimbs | ofLimbs => trivial
+    | toLimbs => exact fun _ => ⟨ArrayNative.toLimbsId l, rfl,
+        (arrRaw_arrayProc hlen main 126 (by omega) ll).trans rfl⟩
+    | ofLimbs => trivial
     | replicate =>
       cases pw
       · exact ⟨ArrayNative.arrPackedWrapperId l .w8 0, _, rfl, rfl, (arrRaw_arrayProc hlen main 67 (by omega) ll).trans rfl⟩
@@ -1629,7 +1659,7 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
       (if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
        else if op == .push && ArrayNative.staticPush L uniqSets f x args then ArrayNative.pushUniqId l k
        else ArrayNative.arrStaticOpId l k op) = some callee ∧
-      supportedArrOp op = true ∧ args.length = op.arity ∧
+      routeArrOp k op = true ∧ args.length = op.arity ∧
       out = .bind x (.fir (.call callee args)) := by
   simp only [ArrayNative.consume, reserved, isReuseOp, isEnsureUniqOp, Bool.false_eq_true, ↓reduceIte] at hc
   cases hcid : (if op == .set && uniqSets.isUniqSet f x then
@@ -1644,9 +1674,17 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
     simp only [hcid] at hc
     by_cases har : (args.length == op.arity) = true
     · simp only [har, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hc
-      have hsup : supportedArrOp op = true := by
-        cases op <;> simp [ArrayNative.arrStaticOpId, supportedArrOp, arrOpIndex, packedOpIndex] at hcid ⊢
-        all_goals (split at hcid <;> simp at hcid)
+      have hsup : routeArrOp (ArrayNative.arrOpKind L f x op args) op = true := by
+        by_cases hop : op = .toLimbs
+        · subst hop
+          revert hcid
+          cases ArrayNative.arrOpKind L f x .toLimbs args with
+          | boxed => simp [ArrayNative.arrStaticOpId, arrOpIndex]
+          | packed pw => cases pw <;> simp [ArrayNative.arrStaticOpId, routeArrOp]
+        · refine routeArrOp_of_supported ?_ _
+          cases op <;> (try exact absurd rfl hop) <;>
+            simp [ArrayNative.arrStaticOpId, supportedArrOp, arrOpIndex, packedOpIndex] at hcid ⊢
+          all_goals (split at hcid <;> simp at hcid)
       exact ⟨callee, hcid, hsup, beq_iff_eq.mp har, hc.symm⟩
     · simp [har, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
 
@@ -2338,6 +2376,18 @@ theorem LiveBack.of_allocList {nilC consC : Fir.CtorInfo} {H H' : Own.Heap nc}
     (h : Own.Plain.allocList nilC consC H vs = some (res, H')) : LiveBack H H' :=
   LiveBack.of_allocListStep h
 
+theorem LiveBack.of_placeVal (op : Src.ArrOp) (u : Own.RVal) (H : Own.Heap nc) :
+    LiveBack H (Own.Plain.placeVal op u H).2 := by
+  unfold Own.Plain.placeVal
+  split
+  · cases nc
+    · exact .refl H
+    · simp only [↓reduceIte, Own.Plain.placeNat]
+      split
+      · exact .refl H
+      · exact LiveBack.of_alloc H .rc _
+  · exact .refl H
+
 theorem LiveBack.of_evalArr {H H' : Own.Heap nc} {op : Src.ArrOp} {vs : List Own.RVal}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {res : Own.RVal}
     (he : Own.Plain.evalArr H op vs lc = .ok (res, H')) : LiveBack H H' := by
@@ -2352,9 +2402,9 @@ theorem LiveBack.of_evalArr {H H' : Own.Heap nc} {op : Src.ArrOp} {vs : List Own
       cases hd : Own.Rc.dropAll H (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) with
       | none => simp [hd, Sem.Result.ofOption] at he
       | some H₁ =>
-        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at he
-        rcases he with ⟨_, rfl⟩
-        exact LiveBack.of_dropAll _ _ hd
+        simp only [hd, Option.map_some, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
+        rw [← show (Own.Plain.placeVal op u H₁).2 = H' by rw [he]]
+        exact (LiveBack.of_dropAll _ _ hd).trans (LiveBack.of_placeVal op u H₁)
     | list ps =>
       cases hlc : lc with
       | none => simp [hlc] at he
@@ -2855,7 +2905,7 @@ structure ArrShapeState (F : Fir.Program) (H : Own.Heap nc) (addresses : Address
     RawW.ValRepOk (arrLayoutOf F).cert (arrRepModel H addresses memory)
       (((arrLayoutOf F).cert.fn f).var x) v
 
-theorem ArrShapeState.preserve {F : Fir.Program} {H H' : Own.Heap}
+theorem ArrShapeState.preserve {F : Fir.Program} {H H' : Own.Heap nc}
     {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     {f : Nat} {Γ Γ' : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}

@@ -149,6 +149,9 @@ root corollaries). `IxCCCorrect.GroundShapeT`'s theorem is fenced in its own mod
 /-- info: 'IxCC.SrcShape.arrayValueT_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.arrayValueT_ok
 
+/-- info: 'IxCC.SrcShape.natRepValueT_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.natRepValueT_ok
+
 /-- info: 'IxCC.SrcShape.forceAllT_nat' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.forceAllT_nat
 
@@ -214,6 +217,9 @@ root corollaries). `IxCCCorrect.GroundShapeT`'s theorem is fenced in its own mod
 
 /-- info: 'IxCC.SrcShape.arrayOk_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.arrayOk_sound
+
+/-- info: 'IxCC.SrcShape.natRepOk_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.natRepOk_sound
 
 /-- info: 'IxCC.SrcShape.arityShapeOk_sound' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.SrcShape.arityShapeOk_sound

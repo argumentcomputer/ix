@@ -106,40 +106,6 @@ theorem evalPrim_shape {H H' : Heap nc} {T : Own.Tables} {op : Lam.Prim} {vs : L
             obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
             exact ⟨hh, Nat.le_refl _, trivial⟩
 
-/-- The shape of an array primitive's result in either mode (`evalArrN`): `evalArr`'s, and for the
-big-`Nat` mode's `ofLimbs` its natural placed by `placeNat`. -/
-theorem evalArrN_shape {H H' : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
-    (hlc : ∀ nilC consC, lc = some (nilC, consC) → consC.arity = 2)
-    {op : Src.ArrOp} {vs : List RVal} {v : RVal}
-    (hh : HeapOk H) (hvs : ValuesBounded H.size vs) (hop : evalArrN H op vs lc = .ok (v, H')) :
-    HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
-  by_cases hbase : nc = false ∨ op ≠ .ofLimbs
-  · rw [evalArrN_base hbase] at hop
-    exact evalArr_shape hlc hh hvs hop
-  have hnc : nc = true := by
-    have h : ¬nc = false := fun h => hbase (Or.inl h)
-    simpa using h
-  have hop' : op = .ofLimbs := Classical.byContradiction fun h => hbase (Or.inr h)
-  subst hnc hop'
-  rw [evalArrN_ofLimbs_true] at hop
-  split at hop
-  · rename_i n H₁ he
-    obtain ⟨hh₁, hle₁, _⟩ := evalArr_shape hlc hh hvs he
-    simp only [placeNat, Result.ok.injEq] at hop
-    by_cases hlt : n < natCellMin
-    · simp only [hlt, ↓reduceIte, Prod.mk.injEq] at hop
-      obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
-      exact ⟨hh₁, hle₁, trivial⟩
-    · simp only [hlt, ↓reduceIte] at hop
-      have hbody : BodyOk H₁.size (natBody n) :=
-        ⟨by simp [natBody, natInfo, Fir.CtorInfo.arity],
-          by simp [natBody, natInfo, Fir.CtorInfo.arity],
-          fun l hl => by simp [natBody] at hl⟩
-      cases hop
-      exact ⟨heapOk_alloc hh₁ hbody, by simp [Heap.size] at hle₁ ⊢; omega,
-        by simp [Heap.size, Bounded]⟩
-  · exact evalArr_shape hlc hh hvs hop
-
 theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} {v : RVal}
     (hh : HeapOk H) (henv : EnvBounded H.size ρ) (hop : evalRhs T ρ H rhs = .ok (v, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
@@ -178,12 +144,12 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
     cases hpa : op.isArr with
     | true =>
       obtain ⟨a, rfl⟩ := Lam.Prim.isArr_eq_true hpa
-      rw [evalRhs_arrN] at hop
+      rw [evalRhs_arr] at hop
       cases ha : Own.evalArgs ρ args with
       | none => simp [ha, Result.ofOption, Result.bind] at hop
       | some values =>
         simp only [ha, Result.ofOption, Result.bind_ok] at hop
-        exact evalArrN_shape (fun _ _ h => (Fir.listCtors_spec h).2.1) hh (henv.args args ha) hop
+        exact evalArr_shape (fun _ _ h => (Fir.listCtors_spec h).2.1) hh (henv.args args ha) hop
     | false =>
     cases nc with
     | false =>

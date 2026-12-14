@@ -10,8 +10,7 @@ Builds unhardened `lean-clang`, `clang-O2`/`clang-O3` (with automatic GMP
 resolution for C+GMP twins), optional `gcc-O2`/`gcc-O3` (`--gcc`), optional
 single-threaded intrusive-RC recycling C++ controls (`--rc-twins`), and
 optional `ixcc` standalone executables (`--closures DIR`, `--rc`, `--opt`,
-`--bignat`, `--bignat-lib`, `--embed-cert`, `--blake3-harness`). All `ixcc`
-rows (including `--opt` via `OptReplay` and `--bignat` via `BigNatReplay`) are
+`--embed-cert`). All `ixcc` rows (including `--opt` via `OptReplay`) are
 certified and support `--embed-cert` and `ixcc verify-exe`.
 
 Hardened provenance guarantees:
@@ -19,7 +18,7 @@ Hardened provenance guarantees:
   invoking any compiler in every `build*Row`.
 - Writes `k45-build.json` (`format: "ixcc/k45-build/2"`) with full provenance
   and SHA-256 digests of every built binary, object, closure, equations sidecar,
-  harness source, compiler binary, and optional BigNat library.
+  and compiler binary.
 - Uses `k45-build.json` as the SOLE source of truth in `cmdCheck` and
   `cmdMeasure`: refuses missing manifests, ignores/skips non-`"built"` rows,
   recomputes SHA-256 on every executable and fails hard on mismatch or missing
@@ -51,13 +50,9 @@ structure Options where
   ixccExplicit : Bool := false
   closures : Option FilePath := none
   rcMode : String := "off"
-  rcExplicit : Bool := false
   opt : Bool := false
-  bignat : Bool := false
-  bignatLib : Option FilePath := none
   gcc : Bool := false
   embedCert : Bool := false
-  blake3Harness : Bool := false
   rcTwins : Bool := false
   stackBytes : Option Nat := none
   regionBytes : Option Nat := none
@@ -72,35 +67,21 @@ structure IxccRowSpec where
   rowName : String
   rcFlag : String
   opt : Bool
-  bignat : Bool
   deriving Repr, BEq
 
 def configuredIxccSpecs (o : Options) : List IxccRowSpec :=
   if o.closures.isNone then []
+  else if o.rcMode == "both" then
+    [{ rowName := "ixcc-off", rcFlag := "off", opt := false }] ++
+    (if o.opt then [{ rowName := "ixcc-opt", rcFlag := "off", opt := true }] else []) ++
+    [{ rowName := "ixcc-on", rcFlag := "on", opt := false }] ++
+    (if o.opt then [{ rowName := "ixcc-on-opt", rcFlag := "on", opt := true }] else [])
+  else if o.rcMode == "on" then
+    [{ rowName := "ixcc-on", rcFlag := "on", opt := false }] ++
+    (if o.opt then [{ rowName := "ixcc-on-opt", rcFlag := "on", opt := true }] else [])
   else
-    -- When `--bignat` is requested without an explicit `--rc`, build only the
-    -- BigNat rows (`ixcc-bignat`, plus `ixcc-bignat-opt` with `--opt`) so K4/K5
-    -- runs do not compile Stage-W1/W2 non-array/fixnum rows that cannot execute
-    -- K4/K5 workloads. Passing `--rc` explicitly alongside `--bignat` builds both.
-    let base : List IxccRowSpec :=
-      if o.bignat && !o.rcExplicit then []
-      else if o.rcMode == "both" then
-        [{ rowName := "ixcc-off", rcFlag := "off", opt := false, bignat := false }] ++
-        (if o.opt then [{ rowName := "ixcc-opt", rcFlag := "off", opt := true, bignat := false }] else []) ++
-        [{ rowName := "ixcc-on", rcFlag := "on", opt := false, bignat := false }] ++
-        (if o.opt then [{ rowName := "ixcc-on-opt", rcFlag := "on", opt := true, bignat := false }] else [])
-      else if o.rcMode == "on" then
-        [{ rowName := "ixcc-on", rcFlag := "on", opt := false, bignat := false }] ++
-        (if o.opt then [{ rowName := "ixcc-on-opt", rcFlag := "on", opt := true, bignat := false }] else [])
-      else
-        [{ rowName := "ixcc", rcFlag := o.rcMode, opt := false, bignat := false }] ++
-        (if o.opt then [{ rowName := "ixcc-opt", rcFlag := o.rcMode, opt := true, bignat := false }] else [])
-    let bn : List IxccRowSpec :=
-      if o.bignat then
-        [{ rowName := "ixcc-bignat", rcFlag := "off", opt := false, bignat := true }] ++
-        (if o.opt then [{ rowName := "ixcc-bignat-opt", rcFlag := "off", opt := true, bignat := true }] else [])
-      else []
-    base ++ bn
+    [{ rowName := "ixcc", rcFlag := o.rcMode, opt := false }] ++
+    (if o.opt then [{ rowName := "ixcc-opt", rcFlag := o.rcMode, opt := true }] else [])
 
 def configuredRowOrder (o : Options) : List String :=
   ["lean-clang", "clang-O2", "clang-O3"] ++
@@ -153,7 +134,6 @@ structure BuildRecord where
   objectSha256 : Option String := none
   closureSha256 : Option String := none
   equationsSha256 : Option String := none
-  harnessSha256 : Option String := none
   compileArgs : List String := []
   embedCert : Bool := false
   compileMs : Option Float := none
@@ -184,7 +164,6 @@ def BuildRecord.toJson (r : BuildRecord) : Json :=
     ("object_sha256", optStrJson r.objectSha256),
     ("closure_sha256", optStrJson r.closureSha256),
     ("equations_sha256", optStrJson r.equationsSha256),
-    ("harness_sha256", optStrJson r.harnessSha256),
     ("compile_args", Lean.toJson r.compileArgs),
     ("embed_cert", Lean.toJson r.embedCert),
     ("compile_ms", optFloatJson r.compileMs),
@@ -224,7 +203,6 @@ def BuildRecord.fromJson (j : Json) : Except String BuildRecord := do
   let objectSha256 ← getOptStr j "object_sha256"
   let closureSha256 ← getOptStr j "closure_sha256"
   let equationsSha256 ← getOptStr j "equations_sha256"
-  let harnessSha256 ← getOptStr j "harness_sha256"
   let compileArgs ← match j.getObjVal? "compile_args" with
     | .ok v => (← v.getArr?).toList.mapM (·.getStr?)
     | .error _ => pure []
@@ -236,7 +214,7 @@ def BuildRecord.fromJson (j : Json) : Except String BuildRecord := do
   let detail ← getOptStr j "detail"
   return {
     fixture, rung, row, status, binaryPath, binarySha256, objectPath, objectSha256,
-    closureSha256, equationsSha256, harnessSha256, compileArgs, embedCert,
+    closureSha256, equationsSha256, compileArgs, embedCert,
     compileMs, textBytes, detail
   }
 
@@ -464,13 +442,9 @@ def buildGccRow (root out : FilePath) (rowName level : String) (srcRel : FilePat
   }
 
 /-- The `ixcc compile` flags of a row. All modes are certified: `--opt` rows via
-`OptReplay`, `--bignat` rows (with or without `--opt`) via `BigNatReplay`. -/
-private def ixccModeArgs (o : Options) (spec : IxccRowSpec) : List String :=
-  (if spec.bignat then
-    ["--bignat"] ++ (match o.bignatLib with | some l => ["--bignat-lib", l.toString] | none => [])
-   else
-    ["--rc", spec.rcFlag]) ++
-  (if spec.opt then ["--opt"] else [])
+`OptReplay`. -/
+private def ixccModeArgs (spec : IxccRowSpec) : List String :=
+  ["--rc", spec.rcFlag] ++ (if spec.opt then ["--opt"] else [])
 
 private def ixccLayoutArgs (o : Options) : List String :=
   (match o.stackBytes with | some s => ["--stack", toString s] | none => []) ++
@@ -505,27 +479,14 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
   let obj := objPath out spec.rowName f
   let cmd := o.ixcc.headD "ixcc"
   let lead := o.ixcc.drop 1
-  let modeArgs := ixccModeArgs o spec
+  let modeArgs := ixccModeArgs spec
   let layoutArgs := ixccLayoutArgs o
-  let mkExeArgs (embed : Bool) : List String :=
+  let usedArgs : List String :=
     lead ++ ["compile", closure.toString, "--equations", equations.toString] ++
     modeArgs ++ ["-o", obj.toString, "--exe", target.toString] ++
-    (if embed then ["--embed-cert"] else []) ++ layoutArgs ++ ["--stats"]
+    (if o.embedCert then ["--embed-cert"] else []) ++ layoutArgs ++ ["--stats"]
   let start ← IO.monoNanosNow
-  let firstArgs := mkExeArgs o.embedCert
-  let res0 ← IO.Process.output { cmd, args := firstArgs.toArray }
-  -- If `--embed-cert` was requested on an `--opt` or `--bignat` row and this `ixcc`
-  -- binary explicitly declines combining them (CLI exit 2), retry without `--embed-cert`
-  -- and record `embed_cert = false` honestly in the manifest.
-  let (res, usedArgs, usedEmbed, note?) ←
-    if o.embedCert && spec.bignat && res0.exitCode == 2 &&
-        hasSubstr res0.stderr "cannot combine" then
-      unlinkRowArtifacts out spec.rowName f
-      let retryArgs := mkExeArgs false
-      let res1 ← IO.Process.output { cmd, args := retryArgs.toArray }
-      pure (res1, retryArgs, false, some s!"--embed-cert unsupported for {spec.rowName} by this ixcc binary")
-    else
-      pure (res0, firstArgs, o.embedCert, none)
+  let res ← IO.Process.output { cmd, args := usedArgs.toArray }
   let stop ← IO.monoNanosNow
   let wallMs := (stop - start).toFloat / 1e6
   if res.exitCode == 0 then
@@ -538,8 +499,8 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
       binaryPath := some target.toString, binarySha256 := some binSha,
       objectPath := objSha.map fun _ => obj.toString, objectSha256 := objSha,
       closureSha256 := closSha, equationsSha256 := eqSha,
-      compileArgs := cmd :: usedArgs, embedCert := usedEmbed,
-      compileMs := some wallMs, textBytes := sz, detail := note?
+      compileArgs := cmd :: usedArgs, embedCert := o.embedCert,
+      compileMs := some wallMs, textBytes := sz
     }
   else
     -- Ensure no partial/stale executable remains before falling back to object-only.
@@ -572,98 +533,12 @@ def buildIxccRow (o : Options) (out : FilePath) (spec : IxccRowSpec) (f : Fixtur
       compileMs := some wallMs, textBytes := none
     }
 
-/-- Build a runnable K4 `blake3` executable by compiling `blake3.o` via `ixcc`
-and linking it against `benchmarks/fixtures/blake3/harness.c`.
-Unconditionally unlinks stale artifacts BEFORE invoking any compiler. -/
-def buildBlake3HarnessRow (o : Options) (root out : FilePath) (spec : IxccRowSpec) (f : Fixture) :
-    IO (Option BuildRecord) := do
-  let some dir := o.closures | return none
-  unlinkRowArtifacts out spec.rowName f
-  let closure := dir / s!"{f.name}.ixe"
-  let equations := dir / s!"{f.name}.equations.json"
-  let harnessSrc := root / "blake3" / "harness.c"
-  let closSha ← sha256File? closure
-  let eqSha ← sha256File? equations
-  let harnessSha ← sha256File? harnessSrc
-  unless ← closure.pathExists do
-    return some {
-      fixture := f.name, rung := f.rung, row := spec.rowName,
-      status := s!"unavailable: no closure {closure}",
-      closureSha256 := closSha, equationsSha256 := eqSha, harnessSha256 := harnessSha
-    }
-  unless ← equations.pathExists do
-    return some {
-      fixture := f.name, rung := f.rung, row := spec.rowName,
-      status := s!"unavailable: no equations {equations}",
-      closureSha256 := closSha, equationsSha256 := eqSha, harnessSha256 := harnessSha
-    }
-  unless ← harnessSrc.pathExists do
-    return some {
-      fixture := f.name, rung := f.rung, row := spec.rowName,
-      status := s!"unavailable: no blake3 harness {harnessSrc}",
-      closureSha256 := closSha, equationsSha256 := eqSha, harnessSha256 := none
-    }
-  let target := binPath out spec.rowName f
-  IO.FS.createDirAll (target.parent.getD out)
-  let objDir := out / "ixcc" / spec.rowName
-  IO.FS.createDirAll objDir
-  let obj := objPath out spec.rowName f
-  let cmd := o.ixcc.headD "ixcc"
-  let lead := o.ixcc.drop 1
-  let modeArgs := ixccModeArgs o spec
-  let ixccArgs := lead ++ ["compile", closure.toString, "--equations", equations.toString] ++
-    modeArgs ++ ["-o", obj.toString, "--stats"]
-  let start ← IO.monoNanosNow
-  let res ← IO.Process.output { cmd, args := ixccArgs.toArray }
-  if res.exitCode != 0 then
-    let stop ← IO.monoNanosNow
-    unlinkIfExists obj
-    unlinkIfExists target
-    return some {
-      fixture := f.name, rung := f.rung, row := spec.rowName,
-      status := s!"declined: {res.stderr.trimAscii.toString}",
-      closureSha256 := closSha, equationsSha256 := eqSha, harnessSha256 := harnessSha,
-      compileArgs := cmd :: ixccArgs, embedCert := false,
-      compileMs := some ((stop - start).toFloat / 1e6)
-    }
-  IO.FS.writeFile (objDir / s!"{f.name}.stats.txt") res.stdout
-  let objSha ← sha256File obj
-  let sz ← textSizeBytes obj
-  let linkArgs := ["-O2"] ++ omitFpFlags ++ ["-Wall", "-Wextra", "-Werror",
-    "-o", target.toString, harnessSrc.toString, obj.toString]
-  let linkRes ← IO.Process.output { cmd := "clang", args := linkArgs.toArray, env := ccEnv }
-  let stop ← IO.monoNanosNow
-  let wallMs := (stop - start).toFloat / 1e6
-  if linkRes.exitCode != 0 then
-    unlinkIfExists target
-    return some {
-      fixture := f.name, rung := f.rung, row := spec.rowName,
-      status := s!"harness-link-failed: {linkRes.stderr.trimAscii.toString}",
-      objectPath := some obj.toString, objectSha256 := some objSha,
-      closureSha256 := closSha, equationsSha256 := eqSha, harnessSha256 := harnessSha,
-      compileArgs := (cmd :: ixccArgs) ++ ["--"] ++ ("clang" :: linkArgs),
-      embedCert := false, compileMs := some wallMs, textBytes := sz
-    }
-  let binSha ← sha256File target
-  return some {
-    fixture := f.name, rung := f.rung, row := spec.rowName, status := "built",
-    binaryPath := some target.toString, binarySha256 := some binSha,
-    objectPath := some obj.toString, objectSha256 := some objSha,
-    closureSha256 := closSha, equationsSha256 := eqSha, harnessSha256 := harnessSha,
-    compileArgs := (cmd :: ixccArgs) ++ ["--"] ++ ("clang" :: linkArgs),
-    embedCert := false, compileMs := some wallMs, textBytes := sz,
-    detail := some "linked via benchmarks/fixtures/blake3/harness.c"
-  }
-
 /-! ## Subcommands: build, check, measure, report -/
 
 def cmdBuild (manifest : Manifest) (root out : FilePath) (o : Options) : IO Unit := do
   IO.FS.createDirAll out
   let out ← IO.FS.realPath out
   let fixtures := manifest.fixtures.filter o.selects
-  let bignatLibSha? ← match o.bignatLib with
-    | some p => some <$> sha256File p
-    | none => pure none
   let gmpCache ← IO.mkRef (none : Option (List String))
   let getGmp : IO (List String) := do
     match ← gmpCache.get with
@@ -695,12 +570,7 @@ def cmdBuild (manifest : Manifest) (root out : FilePath) (o : Options) : IO Unit
             records := records.push (← buildGccRow root out rowName level rcRel rcTwinTemplate getGmp f)
     -- optional ixcc rows
     for spec in ixccSpecs do
-      let rec? ←
-        if f.name == "blake3" && o.blake3Harness && spec.bignat then
-          buildBlake3HarnessRow o root out spec f
-        else
-          buildIxccRow o out spec f
-      if let some r := rec? then
+      if let some r ← buildIxccRow o out spec f then
         records := records.push r
     IO.println s!"built {f.name} ({f.rung})"
 
@@ -715,8 +585,6 @@ def cmdBuild (manifest : Manifest) (root out : FilePath) (o : Options) : IO Unit
     ("git_dirty", match gitDirty with | some b => toJson b | none => Json.null),
     ("ixcc_cmd", toJson o.ixcc),
     ("ixcc_sha256", optStrJson ixccSha?),
-    ("bignat_lib", optStrJson (o.bignatLib.map FilePath.toString)),
-    ("bignat_lib_sha256", optStrJson bignatLibSha?),
     ("versions", vers),
     ("host", hostJson),
     ("cli_args", toJson o.rawArgs),
@@ -725,13 +593,10 @@ def cmdBuild (manifest : Manifest) (root out : FilePath) (o : Options) : IO Unit
   let optionsJson := Json.mkObj [
     ("rc_mode", Json.str o.rcMode),
     ("opt", toJson o.opt),
-    ("bignat", toJson o.bignat),
     ("gcc", toJson o.gcc),
     ("embed_cert", toJson o.embedCert),
-    ("blake3_harness", toJson o.blake3Harness),
     ("rc_twins", toJson o.rcTwins),
     ("closures", optStrJson (o.closures.map FilePath.toString)),
-    ("bignat_lib", optStrJson (o.bignatLib.map FilePath.toString)),
     ("stack_bytes", optNatJson o.stackBytes),
     ("region_bytes", optNatJson o.regionBytes),
     ("cpu", toJson o.cpu),
@@ -912,10 +777,6 @@ private def rowSemanticLabel (row : String) : String :=
     "IxCC plain-RC (`--rc on --opt`: certified OptReplay; single-threaded RC with cell recycling)"
   else if row == "ixcc-on" then
     "IxCC plain-RC (`--rc on`, single-threaded RC with cell recycling)"
-  else if row == "ixcc-bignat-opt" then
-    "IxCC BigNat immortal (`--bignat --opt`: certified BigNatReplay + OptReplay; arbitrary-precision Nat, bump-allocated region)"
-  else if row == "ixcc-bignat" then
-    "IxCC BigNat immortal (`--bignat`: certified BigNatReplay; arbitrary-precision Nat, bump-allocated region)"
   else if row == "ixcc-opt" then
     "IxCC immortal (`--rc off --opt`: certified OptReplay; bump-allocated region)"
   else if row.startsWith "ixcc" then
@@ -961,7 +822,6 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : Options) : IO Unit := 
   let gitCommit := (prov.getObjValD "git_commit").getStr?.toOption.getD "unavailable"
   let gitDirty := (prov.getObjValD "git_dirty").getBool?.toOption
   let ixccSha := (prov.getObjValD "ixcc_sha256").getStr?.toOption.getD "unavailable"
-  let bignatLibSha? := (prov.getObjValD "bignat_lib_sha256").getStr?.toOption
   let blocksStr := (json.getObjValD "blocks").compress
   let warmupStr := (json.getObjValD "warmup").compress
   let timeoutStr := match (json.getObjValD "timeout").getNat?.toOption with
@@ -978,8 +838,6 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : Options) : IO Unit := 
     s!"- **Build manifest SHA-256:** `{manifestSha}`",
     s!"- **ixcc SHA-256:** `{ixccSha}`"
   ]
-  if let some bnSha := bignatLibSha? then
-    lines := lines.push s!"- **BigNat library SHA-256:** `{bnSha}`"
   lines := lines ++ #[
     s!"- **Host:** {env.getObjValD "cpu_model" |>.compress}, worker CPU {env.getObjValD "worker_cpu" |>.compress}, load {env.getObjValD "loadavg" |>.compress}",
     s!"- **Sampling:** {blocksStr} randomized paired blocks, {warmupStr} warmup run(s), timeout {timeoutStr}, {resamples}-resample deterministic percentile bootstrap 95% CIs",
@@ -1143,12 +1001,7 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : Options) : IO Unit := 
         let cmStr := match r.compileMs with | some m => fmt m 1 | none => "-"
         let ecStr := if r.embedCert then "yes (`verify-exe`)" else "no"
         let shaStr := match r.binarySha256 with | some h => s!"`{(h.take 12).toString}`" | none => "-"
-        let noteStr :=
-          match r.harnessSha256, r.detail with
-          | some hh, some d => s!"{d}; harness `{(hh.take 12).toString}`"
-          | some hh, none => s!"harness `{(hh.take 12).toString}`"
-          | none, some d => d
-          | none, none => ""
+        let noteStr := r.detail.getD ""
         lines := lines.push s!"| {r.fixture} | {r.row} | {szStr} | {cmStr} | {ecStr} | {shaStr} | {noteStr} |"
     let skipped := bm.rows.filter fun r =>
       r.status != "built" && (selectedFixtures.any (·.name == r.fixture))
@@ -1162,7 +1015,7 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : Options) : IO Unit := 
     "- **Upstream leaky C++ vs intrusive-RC C++ controls vs IxCC immortal/RC:**",
     "  - `clang-O2`, `clang-O3`, `gcc-O2`, `gcc-O3` on `nqueens` (`upstream/nqueens.cpp`) and `const_fold` (`cfold.cpp`) intentionally **do not free memory**, preserving upstream Koka/Perceus benchmark parity.",
     "  - `clang-O2-rc`, `clang-O3-rc`, `gcc-O2-rc`, `gcc-O3-rc` (enabled via `--rc-twins`) compile `nqueens_rc.cpp` and `cfold_rc.cpp`, which implement single-threaded non-atomic intrusive reference counting with Perceus-style in-place unique-cell reuse and zero memory leaks.",
-    "  - `ixcc`, `ixcc-off`, `ixcc-opt`, `ixcc-bignat`, `ixcc-bignat-opt` use **IxCC immortal** bump-allocated regions (no per-cell freeing).",
+    "  - `ixcc`, `ixcc-off`, `ixcc-opt` use **IxCC immortal** bump-allocated regions (no per-cell freeing).",
     "  - `ixcc-on`, `ixcc-on-opt` use **IxCC plain-RC** (single-threaded reference counting with cell recycling).",
     "  - `lean-clang` uses Lean 4's compiled C backend (`leanc -O3`) and Lean's reference-counted runtime.",
     "", "| Row | Semantics / Allocator |", "| --- | --- |"]
@@ -1218,7 +1071,7 @@ def cmdSelfTest (manifest : Manifest) (root : FilePath) (outOpt : Option FilePat
   -- refuse to run or measure it.
   -- =========================================================================
   let dirA := testRoot / "testA"
-  let specA : IxccRowSpec := { rowName := "ixcc", rcFlag := "off", opt := false, bignat := false }
+  let specA : IxccRowSpec := { rowName := "ixcc", rcFlag := "off", opt := false }
   let liveCfold ← match o.closures with
     | some cdir =>
       pure ((← (cdir / "const_fold.ixe").pathExists) && (← (FilePath.mk (o.ixcc.headD "")).pathExists))
@@ -1237,7 +1090,7 @@ def cmdSelfTest (manifest : Manifest) (root : FilePath) (outOpt : Option FilePat
 
   let (recA, modeLabel) ←
     if liveCfold then
-      let oReal : Options := { o with blake3Harness := false, embedCert := false }
+      let oReal : Options := { o with embedCert := false }
       let some r ← buildIxccRow oReal dirA specA targetFxA
         | throw (IO.userError "self-test Test A: buildIxccRow returned none")
       unless r.status.startsWith "object-only" do
@@ -1248,7 +1101,7 @@ def cmdSelfTest (manifest : Manifest) (root : FilePath) (outOpt : Option FilePat
       IO.FS.createDirAll fakeClos
       IO.FS.writeFile (fakeClos / s!"{targetFxA.name}.ixe") "not-a-valid-ixe"
       IO.FS.writeFile (fakeClos / s!"{targetFxA.name}.equations.json") "{}"
-      let oFail : Options := { o with closures := some fakeClos, ixcc := ["false"], blake3Harness := false }
+      let oFail : Options := { o with closures := some fakeClos, ixcc := ["false"] }
       let some r ← buildIxccRow oFail dirA specA targetFxA
         | throw (IO.userError "self-test Test A: buildIxccRow returned none")
       pure (r, s!"failing buildIxccRow on {targetFxA.name}")
@@ -1303,9 +1156,7 @@ def cmdSelfTest (manifest : Manifest) (root : FilePath) (outOpt : Option FilePat
     closures := none,
     gcc := false,
     opt := false,
-    bignat := false,
     embedCert := false,
-    blake3Harness := false,
     rcTwins := false,
     rawArgs := ["self-test"]
   }
@@ -1332,8 +1183,8 @@ def usage : String :=
    \n\
    run       [--rungs K4,K5] [--fixtures a,b] [--cpu N] [--blocks B] [--warmup W]\n\
    \x20         [--timeout SEC] [--ixcc CMD] [--closures DIR] [--rc off|on|auto|both]\n\
-   \x20         [--opt] [--bignat] [--bignat-lib FILE] [--gcc] [--embed-cert]\n\
-   \x20         [--blake3-harness] [--rc-twins] [--stack BYTES] [--region BYTES] OUT\n\
+   \x20         [--opt] [--gcc] [--embed-cert] [--rc-twins]\n\
+   \x20         [--stack BYTES] [--region BYTES] OUT\n\
    build     [same build options] OUT\n\
    check     [--rungs K4,K5] [--fixtures a,b] [--timeout SEC] [--ixcc CMD] OUT\n\
    measure   [--rungs K4,K5] [--fixtures a,b] [--cpu N] [--blocks B] [--warmup W]\n\
@@ -1344,11 +1195,11 @@ def usage : String :=
    Run from IxCC/benchmarks/runner; reads ../fixtures/manifest.json."
 
 def boolFlags : List String :=
-  ["opt", "bignat", "gcc", "embed-cert", "blake3-harness", "rc-twins"]
+  ["opt", "gcc", "embed-cert", "rc-twins"]
 
 def valueFlags : List String :=
   ["rungs", "fixtures", "cpu", "blocks", "warmup", "timeout",
-   "ixcc", "closures", "rc", "bignat-lib", "stack", "region"]
+   "ixcc", "closures", "rc", "stack", "region"]
 
 def parseFlags : List String → Except String (List (String × String) × List String × Option String)
   | [] => .ok ([], [], none)
@@ -1402,10 +1253,6 @@ def main (args : List String) : IO UInt32 := do
     let rcMode := (get "rc").getD "off"
     unless ["off", "on", "auto", "both"].contains rcMode do
       throw (IO.userError s!"unknown --rc mode '{rcMode}' (expected off|on|auto|both)")
-    let bignat := hasFlag "bignat"
-    let bignatLib := (get "bignat-lib").map FilePath.mk
-    if bignatLib.isSome && !bignat then
-      throw (IO.userError "--bignat-lib requires --bignat")
     let o : BenchK45.Options := {
       rungs := ((get "rungs").map (·.splitOn ",")).getD ["K4", "K5"]
       fixtures := (get "fixtures").map (·.splitOn ",")
@@ -1418,13 +1265,9 @@ def main (args : List String) : IO UInt32 := do
       ixccExplicit := (get "ixcc").isSome
       closures := (get "closures").map FilePath.mk
       rcMode
-      rcExplicit := (get "rc").isSome
       opt := hasFlag "opt"
-      bignat
-      bignatLib
       gcc := hasFlag "gcc"
       embedCert := hasFlag "embed-cert"
-      blake3Harness := hasFlag "blake3-harness"
       rcTwins := hasFlag "rc-twins"
       stackBytes := ← optNat "stack"
       regionBytes := ← optNat "region"

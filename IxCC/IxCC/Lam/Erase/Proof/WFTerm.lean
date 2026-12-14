@@ -247,7 +247,7 @@ theorem arrayPrimTerm_wf {depth : Nat} {op : Src.ArrayOp} {bt bf : CId} {v1 v2 v
     rw [← hal] at hn ⊢
     simpa [Input.keptCount, Input.rank] using E.ctor_arity hd hn []
   cases op with
-  | mk | emptyWithCapacity | size | pop =>
+  | mk | emptyWithCapacity | size | pop | toLimbs | ofLimbs =>
     simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
     exact ⟨by simp [Prim.arity, Src.ArrOp.arity], ⟨h1, trivial⟩⟩
   | push | getInternal =>
@@ -435,7 +435,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha'
       exact h₁ b hb
   | _, _, _, _, _, .array (op := op) (bt := bt) (bf := bf) (v1 := v1) (v2 := v2) (v3 := v3)
-      (body := body) _ hp hbf hbt hb hr1 hr2 hr3 hbody, hcx, _, hr => by
+      (body := body) _ hp hbf hbt hb _ hr1 hr2 hr3 hbody, hcx, _, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     have hneName : ∀ {xs : List (Src.Term.Arg × Bool)} {cx₀ cx₁ : Cx} {ls : List Term}
@@ -466,7 +466,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       | lvl => exact .var _
       | name _ => exact absurd rfl (hni _)
     exact hB.wrap (arrayPrimTerm_wf E hp hbf hbt hbody
-      (refR_wf hr1 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr1 (hnn 1)))
+      (refR_wf hr1 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr1 (hnn op.firstArg)))
       (refR_wf hr2 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr2 (hnn 2)))
       (refR_wf hr3 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr3 (hnn 3)))
       hrb)

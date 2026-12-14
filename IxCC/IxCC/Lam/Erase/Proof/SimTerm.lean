@@ -453,13 +453,13 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
         rw [Sem.Result.bind_assoc]
         exact Sem.Result.bind_congr _ fun ss => Src.fire_word S.p k ls' w op ss)
       (fun k => Lam.eval_prim S.L k ρ' _ _)
-  | _, _, _, _, _, .array (op := op) (body := body) ha hp hbf hbt hbind hr1 hr2 hr3 hbody,
+  | _, _, _, _, _, .array (op := op) (body := body) ha hp hbf hbt hbind hw hr1 hr2 hr3 hbody,
       _, _, hlen, ρ, ρ', ls, ls', he, hag, _ => by
     refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.array op) ls' ss) (X := body)
       fun ss ys hrs he' => ?_).congr (fun k => by rw [map_fst_pair]) (fun k => rfl)
     have hl : ss.length = op.srcArity := by
       rw [← hrs.length, hbind.refs_length]; simpa [headArity] using hlen
-    exact S.array_form ha hp hbf hbt he'.depth (FormArgs.of_forall2 hrs) hl hbind.getD_ne_name
+    exact S.array_form ha hp hw hbf hbt he'.depth (FormArgs.of_forall2 hrs) hl hbind.getD_ne_name
       hr1 hr2 hr3 hbody
   | _, _, _, _, _, .natZero (c := c) (args := args) hd hz, _, _, hlen, ρ, ρ', ls, ls', _, _,
       _ => by

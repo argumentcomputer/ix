@@ -862,7 +862,7 @@ theorem verifyExeBytesShapedWith_refines {exeBytes : ByteArray}
   simp only [bind, Except.bind, pure, Except.pure, Functor.map, Except.map, hev, hin, ho]
 
 /-- **`verifyExeBytesShaped` refines `verifyExeBytes`**: it only refuses more (adding
-HOOK (a) shape enforcement and failing closed on `--bignat`). -/
+HOOK (a) shape enforcement). -/
 theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vs : VerifiedExeShaped}
@@ -870,20 +870,12 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
     verifyExeBytes exeBytes extEnv? extEq? limits = .ok vs.verified :=
   verifyExeBytesShapedWith_refines h
 
-/-- `verifyExeBytesShaped` fails closed on every `--bignat` executable. -/
-theorem verifyExeBytesShaped_noBigNat {exeBytes : ByteArray}
-    {extEnv? extEq? : Option ByteArray} {vs : VerifiedExeShaped}
-    (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :
-    vs.verified.isBigNat = false :=
-  verifyExeBytes_default_noBigNat (verifyExeBytesShaped_refines h)
-
 /-- `verifyExeBytesShaped_sound_at` for `verifyExeBytesShapedWith shape`, at any shape decision `shape`. -/
 theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {shape : CompilePolicy → ExeKind → Nat → ByteArray → Recheck.Artifact → Except Err SrcShape.Cert}
     {vs : VerifiedExeShaped}
     (h : verifyExeBytesShapedWith shape exeBytes extEnv? extEq? limits = .ok vs) :
-    vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
@@ -960,7 +952,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
   · have hv := hv01 hm
     simp only at hv
     subst hv
-    exact ⟨rfl, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
+    exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
       rep.toRecheckArtifact, expectedCore,
       hext, .inl ⟨rfl, hdecP⟩, hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
       hrel, hass, hvp, hchk, hshape, har, hImmRun, hRcRun, hPlain, hMachine⟩
@@ -975,7 +967,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
       hm02Parts.2.2.2.2.2
     have hroleEq : rt = m02.roleTableAddr := hm02Parts.2.2.1.symm
     rw [hroleEq] at hroleSome hm02Hdr
-    exact ⟨rfl, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
+    exact ⟨ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
       rep.toRecheckArtifact, expectedCore,
       hext,
       .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdecP, hlvEq, rfl, rfl,
@@ -986,13 +978,12 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
 
 
 /-- **End-to-end soundness of `verifyExeBytesShaped` at arbitrary kernel `limits`**:
-gives every guarantee of `verifyExeBytes_sound` at `limits`, PLUS `vs.verified.isBigNat = false`,
+gives every guarantee of `verifyExeBytes_sound` at `limits`, PLUS
 exact root-0 arity equality, and `checkArtifactShape` acceptance on the exact replayed artifact `a`. -/
 theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vs : VerifiedExeShaped}
     (h : verifyExeBytesShaped exeBytes extEnv? extEq? limits = .ok vs) :
-    vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
@@ -1059,7 +1050,6 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
 theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {vs : VerifiedExeShaped}
     (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :
-    vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
@@ -1129,7 +1119,6 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vs : VerifiedExeShaped}
     (h : verifyExeBytesShapedT exeBytes extEnv? extEq? limits = .ok vs) :
-    vs.verified.isBigNat = false ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : RouteCert) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
@@ -1271,7 +1260,7 @@ theorem checkArtifactGroundedRc_spec
       | opt _ => cases hg
 
 /-- **End-to-end soundness of `verifyExeBytesGroundedWith` at arbitrary kernel `limits`**:
-gives a plain, non-BigNat certified executable with exact trailer verification, HOOK (a)
+gives a plain certified executable with exact trailer verification, HOOK (a)
 `shape`, AND HOOK (b) on the exact replayed artifact and shape certificate, stated over the
 typed replay certificate `rc` the checker replayed: `gZ` after `Recheck.run` (zero-RC /
 immortal), `gRc` after `RcReplay.runUnified` (plain-RC), `gZ` on the base certificate after
@@ -1289,7 +1278,6 @@ theorem verifyExeBytesGroundedWith_sound
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vg : VerifiedExeGrounded}
     (h : verifyExeBytesGroundedWith shape gZ gRc gRcF exeBytes extEnv? extEq? limits = .ok vg) :
-    vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
@@ -1344,25 +1332,25 @@ theorem verifyExeBytesGroundedWith_sound
   have hvf : verified.claim = ev.claim ∧
       verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       verified.rootNames = ev.payload.rootNames ∧ verified.coreSize = expectedCore.size ∧
-      verified.exeKind = ev.payload.exeKind ∧ verified.isBigNat = false := by
+      verified.exeKind = ev.payload.exeKind := by
     rcases hmodes with ⟨hm, -⟩ | ⟨m02, rt, hm, -⟩
     · have hv := hv01 hm
       simp only at hv
       subst hv
-      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
     · obtain ⟨hv, -⟩ := hv02 m02 rt hm
       simp only at hv
       subst hv
-      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-  obtain ⟨hvc, hvl, hvr, hvs, hvk, hvb⟩ := hvf
+      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨hvc, hvl, hvr, hvs, hvk⟩ := hvf
   obtain ⟨hkind, hGImm, hGRc⟩ := checkArtifactGroundedRc_spec hground
   obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
     replayRouteCert_body_sound hrep hcore
   rw [hcoreEq] at hext
   rw [hkind] at hshape
   dsimp only
-  rw [hvc, hvl, hvr, hvs, hvk, hvb]
-  refine ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
+  rw [hvc, hvl, hvr, hvs, hvk]
+  refine ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
     rep.toRecheckArtifact, expectedCore, hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape,
     hPlain hkind, ?_⟩
   by_cases hIZ : ev.claim.policy = .immortal ∨ ev.claim.policy = .zeroRc
@@ -1390,7 +1378,6 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vg : VerifiedExeGrounded}
     (h : verifyExeBytesGrounded exeBytes extEnv? extEq? limits = .ok vg) :
-    vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
@@ -1441,7 +1428,6 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vg : VerifiedExeGrounded}
     (h : verifyExeBytesGroundedT exeBytes extEnv? extEq? limits = .ok vg) :
-    vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
@@ -1677,7 +1663,6 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vg : VerifiedExeGrounded}
     (h : verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits = .ok vg) :
-    vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .bytes ∧
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
@@ -1721,15 +1706,15 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   have hvf : o.verified.claim = ev.claim ∧ o.verified.exeKind = ev.payload.exeKind ∧
       o.verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       o.verified.rootNames = ev.payload.rootNames ∧
-      o.verified.coreSize = o.exe.2.checked.bytes.size ∧ o.verified.isBigNat = false := by
+      o.verified.coreSize = o.exe.2.checked.bytes.size := by
     rcases hmodes with ⟨hm, -⟩ | ⟨m02, rt, hm, -⟩
-    · rw [hv01 hm]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-    · rw [(hv02 m02 rt hm).1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-  obtain ⟨hvc, hvk, hvl, hvr, hvs, hvb⟩ := hvf
+    · rw [hv01 hm]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+    · rw [(hv02 m02 rt hm).1]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨hvc, hvk, hvl, hvr, hvs⟩ := hvf
   rw [hcoreEq] at hext
   dsimp only
-  rw [hvc, hvk, hvl, hvr, hvs, hvb]
-  exact ⟨rfl, hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
+  rw [hvc, hvk, hvl, hvr, hvs]
+  exact ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
     r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, textInputs_resolve htext, hing, henvRoot, hroleAddr,
     replayRouteCertBytes_sound hrep, hbuild, hchk, hshape, hr0, hids, hann, htf, hgs⟩
 

@@ -82,7 +82,7 @@ private theorem raw_arr {t k : Nat} (ht : t = ArrayNative.arrBase l + k) (hk : k
     (ArrayNative.rawProgram l funcs main ll).funcs[t]? = some fn := by
   subst ht
   refine toRaw hlen main ll (by unfold ArrayNative.arrReuseBase; omega) ?_
-  rw [arrRaw_arrayProc hlen main k hk ll]
+  rw [arrRaw_arrayProc hlen main k (by omega) ll]
   exact hfn
 
 omit hlen in
@@ -92,7 +92,9 @@ private theorem arrayProcs_eq :
       (arrWrapperFuncs (ArrayNative.wrapperFns l) ll ++
       (arrPackedProcs (ArrayNative.staticFns l) ll ++
       (ArrayUniq.arrUniqProcs l.decProc (ArrayNative.staticFns l) ++
-      ([Rt.Rc.Gen.freeLeaf] ++ ArrayNative.arrPushUniqProcs l)))) := by
+      ([Rt.Rc.Gen.freeLeaf] ++ (ArrayNative.arrPushUniqProcs l ++
+        [wrapToLimbs ((ArrayNative.staticFns l).forKind (.packed .w64)),
+          wrapOfLimbs ((ArrayNative.staticFns l).forKind (.packed .w64))]))))) := by
   simp only [ArrayNative.arrayProcs, List.append_assoc]
 
 private theorem raw_packed {j : Nat} (hj : j < 80) {fn : Lir.Func}

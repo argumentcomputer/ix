@@ -121,6 +121,13 @@ inductive HeadOkT (p : Program) (sig : Sig) : Head → Levels → List Shape →
   /-- `Array.mk α l` on a `List` entry -/
   | arrMk (sα e : Shape) (d : Nat) : ArrKnown p → ListEntry p sig d e →
       HeadOkT p sig (.array .mk) [0] [sα, .data d] (.arr e none)
+  /-- `IxCC.NatRep.toLimbs n` (no level, no type parameter): the array of `n`'s canonical 64-bit
+  limbs as `UInt64` words, where the pinned array constructors and `UInt64` are present and the
+  64-bit width has an entry -/
+  | natToLimbs (d : Nat) : ArrKnown p → p.known.uint64.isSome = true → sig.words .w64 = some d →
+      HeadOkT p sig (.array .toLimbs) [] [.nat] (.arr (.word .w64) none)
+  /-- `IxCC.NatRep.ofLimbs a` (no level, no type parameter): the natural `a`'s words denote -/
+  | natOfLimbs : HeadOkT p sig (.array .ofLimbs) [] [.arr (.word .w64) none] .nat
   /-- F4: an empty recursor at these levels (`False.rec`, the absurd eliminator) traps, whatever
   its arguments -/
   | recrEmpty (r : CId) (ls : Levels) (σs : List Shape) (τ : Shape) (s kk : Bool)
@@ -687,6 +694,8 @@ theorem HeadOkT.arity (hsig : SigOkT p sig) {h : Head} {ls : Levels} {σs : List
   | arrSet sα e sh hk => rfl
   | arrSetIf sα e hk => rfl
   | arrMk sα e d hk hL => rfl
+  | natToLimbs d hk hu hw => rfl
+  | natOfLimbs => rfl
   | recrEmpty r ls σs τ s kk lv np nmot nmin ni ind rules ty hdecl _ hlen =>
     simp [Program.headArity, hdecl, Decl.recArity, hlen]
   | casesEmpty c r ls σs τ s kk lv np nmot nmin ni ind rules ty hres hdecl _ hlen =>
@@ -1160,13 +1169,73 @@ theorem applyAllT_ok {k : Nat}
       · rw [ha]
         exact applyAllT_ok happ ss _ v hss hv
 
+/-- The canonical limbs of a natural are F6w's words of the 64-bit width's entry. -/
+theorem mkLimbWords_ok (hsig : SigOkT p sig) {d : Nat} (hw : sig.words .w64 = some d) :
+    ∀ ls : List Nat, (∀ l ∈ ls, l < Width.w64.size) →
+      ∃ ws, ls.mapM (p.mkWord? .w64) = some ws ∧ ∀ x ∈ ws, ValOkT p sig x (.word .w64)
+  | [], _ => ⟨[], rfl, by simp⟩
+  | l :: ls, h => by
+    obtain ⟨v, hv, ha, hd⟩ := hsig.words .w64 d hw l (h l (List.mem_cons_self ..))
+    obtain ⟨ws, hws, hall⟩ :=
+      mkLimbWords_ok hsig hw ls (fun l' h' => h l' (List.mem_cons_of_mem _ h'))
+    refine ⟨v :: ws, by simp [List.mapM_cons, hv, hws], fun x hx => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact .word ha hw hd
+    · exact hall x hx
+
+/-- Values of a word shape are read as words. -/
+theorem asLimbWords_ok {w : Width} :
+    ∀ xs : List Value, (∀ x ∈ xs, ValOkT p sig x (.word w)) →
+      ∃ ns, xs.mapM (p.asWord? w) = some ns
+  | [], _ => ⟨[], rfl⟩
+  | x :: xs, h => by
+    obtain ⟨n, _, hn, -⟩ := (h x (List.mem_cons_self ..)).word_inv
+    obtain ⟨ns, hns⟩ := asLimbWords_ok xs (fun x' h' => h x' (List.mem_cons_of_mem _ h'))
+    exact ⟨n :: ns, by simp [List.mapM_cons, hn, hns]⟩
+
+/-- **The representation primitives on forced arguments of their shapes return a value of the
+result shape** (`toLimbs`: an array of words; `ofLimbs`: a natural). -/
+theorem natRepValueT_ok (hsig : SigOkT p sig) {op : ArrayOp} {ls : Levels} {σs : List Shape}
+    {τ : Shape} (hh : HeadOkT p sig (.array op) ls σs τ) (hnr : op.isNatRep = true)
+    {vs : List Value} (hvs : ValsOkT p sig vs σs) :
+    ∃ v, p.natRepValue op ls vs = .ok v ∧ ValOkT p sig v τ := by
+  cases hh with
+  | natToLimbs d hk hu hw =>
+    obtain ⟨a, rfl, ha⟩ := hvs.one_inv
+    obtain ⟨n, rfl⟩ := ha.nat_inv
+    obtain ⟨cU, hcU⟩ := Option.isSome_iff_exists.mp hu
+    obtain ⟨ws, hws, hall⟩ :=
+      mkLimbWords_ok hsig hw (NatRep.limbsOf n) (NatRep.canonical_limbsOf n).1
+    obtain ⟨arr, hmk, harr⟩ := mkArray_ok hk (.val (.irr (some (.const cU [])) [] [])) ws
+    exact ⟨arr, by simp [Program.natRepValue, hcU, hws, hmk, Result.ofOption], .arr harr hall⟩
+  | natOfLimbs =>
+    obtain ⟨a, rfl, ha⟩ := hvs.one_inv
+    obtain ⟨-, xs, hxs, hall⟩ := ha.arr_inv
+    obtain ⟨ns, hns⟩ := asLimbWords_ok xs hall
+    exact ⟨.lit (NatRep.natOfLimbs ns), by simp [Program.natRepValue, hxs, hns], .lit⟩
+  | old hh => cases hh
+  | _ => simp at hnr
+
+theorem arrayForceSlots_natRep {op : ArrayOp} (h : op.isNatRep = true) (s : Slot) :
+    Program.arrayForceSlots op [s] = some (.val (.irr none [] []), [s]) := by
+  cases op <;> simp_all [Program.arrayForceSlots]
+
 /-- **F6a fired on slots of the shapes of an array head** times out, traps, or returns a value of
 the result shape. -/
-theorem fire_arrayT_ok {k : Nat}
+theorem fire_arrayT_ok (hsig : SigOkT p sig) {k : Nat}
     (hslot : ∀ (s : Slot) (σ : Shape), SlotOkT p sig s σ → ResOkT p sig σ (force p k s))
     {op : ArrayOp} {ls : Levels} {σs : List Shape} {τ : Shape} {slots : List Slot}
     (hh : HeadOkT p sig (.array op) ls σs τ) (hslots : EnvOkT p sig slots σs) :
     ResOkT p sig τ (fire p k (.array op) ls slots) := by
+  have hfinNR : ∀ s0 : Slot, op.isNatRep = true → slots = [s0] →
+      ResOkT p sig τ (fire p k (.array op) ls slots) := by
+    intro s0 hnr hsl
+    subst hsl
+    rw [fire_array, arrayForceSlots_natRep hnr]
+    refine ResOkT.forceAll_bind hslot hslots fun vs hvs => ?_
+    obtain ⟨v, h, hv⟩ := natRepValueT_ok hsig hh hnr hvs
+    simp only [Program.arrayValue, hnr, ↓reduceIte, h]
+    exact .inr (.inr ⟨v, rfl, hv⟩)
   have hfin : ∀ (sα : Slot) (toForce : List Slot), ls = [0] →
       Program.arrayForceSlots op slots = some (sα, toForce) →
       EnvOkT p sig toForce (arrForced op σs) →
@@ -1237,6 +1306,14 @@ theorem fire_arrayT_ok {k : Nat}
     obtain ⟨s1, r1, rfl, h1, h1'⟩ := h0.cons_inv
     obtain rfl := h1'.nil_inv
     exact hfin s0 [s1] rfl rfl (.cons h1 .nil)
+  | natToLimbs _ _ _ _ =>
+    obtain ⟨s0, r0, rfl, -, h0⟩ := hslots.cons_inv
+    obtain rfl := h0.nil_inv
+    exact hfinNR s0 rfl rfl
+  | natOfLimbs =>
+    obtain ⟨s0, r0, rfl, -, h0⟩ := hslots.cons_inv
+    obtain rfl := h0.nil_inv
+    exact hfinNR s0 rfl rfl
 
 /-! ## Soundness: never stuck -/
 
@@ -1563,7 +1640,7 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
       cases k with
       | zero => exact .inl rfl
       | succ k => exact .inr (.inl rfl)
-    | _ => exact fire_arrayT_ok hslot hh' hslots
+    | _ => exact fire_arrayT_ok hsig hslot hh' hslots
   -- E8 (δ)
   have hconst : ∀ (ls : Levels) (c : CId) (σ : Shape), sig.inst c ls σ →
       ResOkT p sig σ (evalConst p k ls c) := by

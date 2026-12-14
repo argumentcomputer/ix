@@ -770,6 +770,13 @@ def RulesOk (p : Program) (r : CId) : Prop :=
     ∀ (j : Nat) (rule : Rule), rules[j]? = some rule →
       ∃ sf' lv' np' ty', p.decl? rule.ctor = some (.ctor sf' lv' ind j np' rule.fields ty')
 
+/-- The table entry of `c` builds `UInt64`-style word towers (`Program.mkWord?`): a word or limb
+operation (F6w, F6l), or `toLimbs`, whose array holds the towers of its limbs. -/
+def BuildsWords (p : Program) (c : CId) : Prop :=
+  (∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
+  (∃ op thm, p.table.resolveOf c = some (.limb op thm)) ∨
+  (∃ thm, p.table.resolveOf c = some (.array .toLimbs thm))
+
 /-- What `checkCanonical p ann ch = []` establishes. -/
 structure Canonical (p : Program) (ann : Ann) (ch : Checked) : Prop where
   consts : ∀ c cr, ann.constRel? c = some cr → ConstCanon p c cr
@@ -814,12 +821,10 @@ structure Canonical (p : Program) (ann : Ann) (ch : Checked) : Prop where
       p.decl? shape.recr = some (.recr sf k lv np nmot nmin ni ind rules ty) →
       p.table.recKindOf shape.recr = some (.subsingleton w srcs) → rules[0]? = some rule →
       srcs.length = ctorFields p rule
-  /-- Where a word or limb entry is reached, the pinned `Fin.mk` is a constructor of two fields
-  and drops its proof field at the empty profile (F6w/F6l build a word's tower with two fields
-  for it and `irr` as the proof, `Program.mkWord?`). -/
-  finProof : ∀ c ∈ ch.reached,
-    ((∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
-     (∃ op thm, p.table.resolveOf c = some (.limb op thm))) →
+  /-- Where an entry that builds word towers is reached (`BuildsWords`), the pinned `Fin.mk` is a
+  constructor of two fields and drops its proof field at the empty profile (F6w/F6l and `toLimbs`
+  build a word's tower with two fields for it and `irr` as the proof, `Program.mkWord?`). -/
+  finProof : ∀ c ∈ ch.reached, BuildsWords p c →
     ∀ fin, p.known.finMk = some fin →
       (∃ sf lv ind cidx np ty, p.decl? fin = some (.ctor sf lv ind cidx np 2 ty)) ∧
         ch.keepsP fin [] 1 = false
@@ -1243,7 +1248,7 @@ theorem checkCanonical_sound {p : Program} {ann : Ann} {ch : Checked}
           some (RelError.of "S1" "a word operation builds its tower with `irr` as Fin.mk's proof \
             field, which the pinned Fin.mk's record keeps at the empty profile" (some fin))
         else none) = none := by
-        rcases hwl with ⟨w, op, thm, hres⟩ | ⟨op, thm, hres⟩ <;>
+        rcases (hwl : BuildsWords p c) with ⟨w, op, thm, hres⟩ | ⟨op, thm, hres⟩ | ⟨thm, hres⟩ <;>
           (rw [hres, hfin] at h1; exact h1)
       cases hn : ctorFieldsIs p fin 2 with
       | false => rw [hn] at h1'; simp at h1'

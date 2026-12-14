@@ -2,7 +2,6 @@ import IxCC.Recheck.Run
 import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
 import IxCC.CompileClaim
 import IxCC.Exe.Cert
 import IxCC.Exe.CertShaped
@@ -554,9 +553,9 @@ def kernelRulings : RuntimeRulings where
     Lean.mkPrivateNameCore `Lean.Data.Json.Basic `Lean.JsonNumber.countDigits.loop,
     Lean.mkPrivateNameCore `Lean.Data.Json.Printer `Lean.Json.compress.go]
 
-/- Pure-Lean replay closures (`Recheck`, `RcReplay`, `BytesReplay`, `OptReplay`,
-`BigNatReplay`): strictly `Init` and `Std`, only the 6 proved `@[csimp]`s and
-`IxCC.Key`'s `deriving Repr` (no `unsafe`, `extern`, or `implemented_by`
+/- Pure-Lean replay closures (`Recheck`, `RcReplay`, `BytesReplay`, `OptReplay`): strictly
+`Init` and `Std`, only the 6 proved `@[csimp]`s and `IxCC.Key`'s `deriving Repr` (no
+`unsafe`, `extern`, or `implemented_by`
 anywhere in `IxCC.*`, `IxCK.*`, or `Blake3.*`). -/
 run_cmd do
   checkRuntimeWith
@@ -564,8 +563,7 @@ run_cmd do
       ``IxCC.Recheck.RcReplay.runUnified,
       ``IxCC.Recheck.RcReplay.runUnifiedBytes,
       ``IxCC.Recheck.OptReplay.runOpt, ``IxCC.Recheck.OptReplay.runOptRc,
-      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes,
-      ``IxCC.Recheck.BigNatReplay.run]
+      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes]
     #[`Init, `Std]
     recheckRulings
 

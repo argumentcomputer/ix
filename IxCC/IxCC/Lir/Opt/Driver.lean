@@ -17,7 +17,7 @@ Combines the validated intra-procedural optimizer (`runLocal`: `gvnFunc → licm
 gated by `Lir.Opt.check`) with the directly-proved structural passes:
 - `inlineTailLoop`: bounded non-recursive `.tail` helper inlining (`Lir.Opt.Inline`)
 - `inlineHelpersLoop`: bounded non-recursive helper inlining (`Lir.Opt.Inline`)
-- `versionOddLoop`: odd-fixnum loop versioning for `--bignat` scalar loops (`Lir.Opt.Unroll`)
+- `versionOddLoop`: odd-fixnum loop versioning for tagged scalar loops (`Lir.Opt.Unroll`)
 - `ifConvLoop`: branchless diamond if-conversion (`Lir.Opt.IfConv`)
 - `inlineSelfLoop`: bounded recursive self-inlining/peeling (`Lir.Opt.Inline`)
 - `unrollLoop`: bounded 2×–4× hot scalar loop unrolling (`Lir.Opt.Unroll`)

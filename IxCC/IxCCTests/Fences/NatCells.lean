@@ -1,4 +1,5 @@
 import IxCC.Exe.Cert.NatCells
+import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.Proof.CheckN
 import IxCC.Cfg.Rc.Proof.Array.UniqOps
 import IxCC.Cfg.Rc.Proof.Array.RawControl
@@ -216,3 +217,148 @@ example (F : Fir.Program) (P : Program) (config : Rt.Config) (pairs : List (Nat 
       ArrPhysicalCode F P config pairs main clock joins code (natCells := false) := rfl
 
 end IxCC.Cfg.Rc.Proof.Array
+
+/-! The library checks of the cell route (`Cfg.Rc.NatCells`), on programs built in memory. The
+entry `f0 a b := f1 a b` takes two limbs; `f1` (constant `c11`) is the helper under test. A helper
+that applies a growing `Nat` operation to a limb read as a natural is refused by name, directly,
+through a copy, and through a callee's parameter; subtraction of such naturals, an addition whose
+certified result stays below `2^64`, and index arithmetic pass. A helper reached from both the
+library and another root is refused by name. -/
+
+namespace IxCCTests.Fences.NatCellsLibrary
+
+open IxCC
+
+def prog (funs : List Fir.Fun) (exports : List Fir.FunId := [0]) : Fir.Program :=
+  { funs := Src.NatMap.ofDense funs, size := funs.length, exports, ctors := [], known := {} }
+
+def entry : Fir.Fun :=
+  { key := .const 10 [], params := [(0, .word), (1, .word)], vars := 3,
+    body := .bind 2 (.call 1 [.var 0, .var 1]) (.ret (.var 2)) }
+
+def helper (vars : Nat) (body : Fir.Code) : Fir.Fun :=
+  { key := .const 11 [], params := [(0, .word), (1, .word)], vars, body }
+
+def toNat (x a : Fir.Var) (k : Fir.Code) : Fir.Code :=
+  .bind x (.prim (.word .w64 .toNat) [.var a]) k
+
+def nat (x : Fir.Var) (op : Lam.Prim) (as : List Fir.Arg) (k : Fir.Code) : Fir.Code :=
+  .bind x (.prim op as) k
+
+/-- `libraryWordRefusal` over the functions reached from the entry `f0`. -/
+def wordRefusal (F : Fir.Program) : Option String :=
+  Cfg.Rc.NatCells.libraryWordRefusal F (Cfg.Rc.ArrayNative.verifiedArrLayout F).cert
+    ((Cfg.Rc.NatCells.reachFrom F [0]).toList.map (·.1))
+
+def startsWith (s : Option String) (pre : String) : Bool :=
+  s.any (·.startsWith pre)
+
+/-- `a.toNat + b.toNat`. -/
+def plantedAdd : Fir.Program :=
+  prog [entry, helper 5 <| toNat 2 0 <| toNat 3 1 <|
+    nat 4 .natAdd [.var 2, .var 3] (.ret (.var 4))]
+
+#guard startsWith (wordRefusal plantedAdd) "natRep.libraryOverflow: f1 (constant c11): x4 := "
+
+/-- `let c := a.toNat; c * b.toNat`. -/
+def plantedCopyMul : Fir.Program :=
+  prog [entry, helper 6 <| toNat 2 0 <| toNat 3 1 <| .bind 4 (.arg (.var 2)) <|
+    nat 5 .natMul [.var 4, .var 3] (.ret (.var 5))]
+
+#guard startsWith (wordRefusal plantedCopyMul) "natRep.libraryOverflow: f1 (constant c11): x5 := "
+
+/-- `f2 a.toNat b.toNat` with `f2 p q := p + q` (constant `c12`). -/
+def plantedCallee : Fir.Program :=
+  prog [entry, helper 5 <| toNat 2 0 <| toNat 3 1 <|
+      .bind 4 (.call 2 [.var 2, .var 3]) (.ret (.var 4)),
+    { key := .const 12 [], params := [(0, .tobj), (1, .tobj)], vars := 3,
+      body := nat 2 .natAdd [.var 0, .var 1] (.ret (.var 2)) }]
+
+#guard startsWith (wordRefusal plantedCallee) "natRep.libraryOverflow: f2 (constant c12): x2 := "
+
+/-- `a.toNat - b.toNat`: not growing. -/
+def limbSub : Fir.Program :=
+  prog [entry, helper 5 <| toNat 2 0 <| toNat 3 1 <|
+    nat 4 .natSub [.var 2, .var 3] (.ret (.var 4))]
+
+#guard (wordRefusal limbSub).isNone
+
+/-- `a.toNat + b.toNat` on 32-bit words: the certified result is below `2^64`. -/
+def halfAdd : Fir.Program :=
+  prog [entry, helper 5 <| .bind 2 (.prim (.word .w32 .toNat) [.var 0]) <|
+    .bind 3 (.prim (.word .w32 .toNat) [.var 1]) <|
+    nat 4 .natAdd [.var 2, .var 3] (.ret (.var 4))]
+
+#guard (wordRefusal halfAdd).isNone
+
+/-- `(a.toNat >>> 1) + 1`: the shift's result is not a limb read as a natural. -/
+def indexAdd : Fir.Program :=
+  prog [entry, helper 5 <| toNat 2 0 <| nat 3 .natShr [.var 2, .lit (.nat 1)] <|
+    nat 4 .natAdd [.var 3, .lit (.nat 1)] (.ret (.var 4))]
+
+#guard (wordRefusal indexAdd).isNone
+
+/-- A second root `f2` (constant `c12`) that calls the helper `f1` or not. -/
+def shared (callsHelper : Bool) : Fir.Program :=
+  prog (exports := [0, 2]) [entry, helper 5 <| toNat 2 0 <| toNat 3 1 <|
+      nat 4 .natSub [.var 2, .var 3] (.ret (.var 4)),
+    { key := .const 12 [], params := [(0, .word), (1, .word)], vars := 3,
+      body := if callsHelper then .bind 2 (.call 1 [.var 0, .var 1]) (.ret (.var 2))
+        else .ret (.lit (.nat 0)) }]
+
+#guard startsWith
+  (Cfg.Rc.NatCells.librarySharing (shared true) (Cfg.Rc.NatCells.reachFrom (shared true) [0]) [0])
+  "natRep.librarySharing: f1 (constant c11) is reached both from the program and from the Nat library"
+
+#guard (Cfg.Rc.NatCells.librarySharing (shared false)
+  (Cfg.Rc.NatCells.reachFrom (shared false) [0]) [0]).isNone
+
+/-! `libraryCellRefusal`: a `Nat` primitive of a library function, lowered tagged, that may meet a
+limb cell. A tagged operand compared with a literal from `2^63` on is refused by name; the same
+comparison on a raw word passes, so does a raw word compared with a tagged one (both read raw),
+and so does an index comparison with a small literal. With no register raw (a layout stating
+none), a limb read as a natural is a tagged word, and its comparison and its shift are refused. -/
+
+/-- `libraryCellRefusal` over the functions reached from `f0`, under the cells layout of the
+verified layout of `F`, or under a layout with no raw register (`raw := false`). -/
+def cellRefusal (F : Fir.Program) (raw : Bool := true) : Option String :=
+  let L := Cfg.Rc.ArrayNative.verifiedArrLayout F
+  Cfg.Rc.NatCells.libraryCellRefusal F
+    (if raw then Cfg.Rc.NatCells.cellsLayout L else { cert := L.cert })
+    ((Cfg.Rc.NatCells.reachFrom F [0]).toList.map (·.1))
+
+/-- `a < 2^63` on the helper's parameter. -/
+def bigLitCompare : Fir.Program :=
+  prog [entry, helper 3 <| nat 2 .natBlt [.var 0, .lit (.nat (2 ^ 63))] (.ret (.var 2))]
+
+#guard startsWith (cellRefusal bigLitCompare) "natRep.libraryOverflow: f1 (constant c11): x2 := "
+
+/-- `a.toNat < 2^63`: the limb is a raw word. -/
+def rawBigLitCompare : Fir.Program :=
+  prog [entry, helper 4 <| toNat 2 0 <| nat 3 .natBlt [.var 2, .lit (.nat (2 ^ 63))] (.ret (.var 3))]
+
+#guard (cellRefusal rawBigLitCompare).isNone
+
+#guard startsWith (cellRefusal rawBigLitCompare (raw := false))
+  "natRep.libraryOverflow: f1 (constant c11): x3 := "
+
+/-- `a < 5`: an index comparison. -/
+def smallLitCompare : Fir.Program :=
+  prog [entry, helper 3 <| nat 2 .natBlt [.var 0, .lit (.nat 5)] (.ret (.var 2))]
+
+#guard (cellRefusal smallLitCompare).isNone
+
+/-- `a.toNat < b`: one raw operand, so a raw comparison. -/
+def mixedCompare : Fir.Program :=
+  prog [entry, helper 4 <| toNat 2 0 <| nat 3 .natBlt [.var 2, .var 1] (.ret (.var 3))]
+
+#guard (cellRefusal mixedCompare).isNone
+
+/-- `a.toNat >>> 1`. -/
+def limbShift : Fir.Program :=
+  prog [entry, helper 4 <| toNat 2 0 <| nat 3 .natShr [.var 2, .lit (.nat 1)] (.ret (.var 3))]
+
+#guard startsWith (cellRefusal limbShift (raw := false))
+  "natRep.libraryOverflow: f1 (constant c11): x3 := "
+
+end IxCCTests.Fences.NatCellsLibrary

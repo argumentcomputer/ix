@@ -600,13 +600,9 @@ closure (`fixtures/bignat/bignat-ground.{ixe,equations.json}`), checking all
 multi-limb `Src.run` executions, and 7 planted negative controls.
 
 Note that retiring `bignat-layer3-src-array-fire` discharges **Layer-3 `SrcEval`
-grounding** (`IxCC.Src.run` to `Ix.Kernel.Model`) only; it does **not** certify
-end-to-end `--bignat` native x86-64 compilation (`BigNatReplay`,
-`"ixcc/bignat-cert/1"`). Until `Fir/Cfg → Lir` semantic refinement through
-`Rt.BigNat.lowerRepBig` is proved, `--bignat` remains a lib-pinned partial
-replay whose provenance sets `uncertifiedPolicyBit` (`provenanceCovered = false`)
-and which `check-cert` / `verify-exe` refuse by default unless the verifier
-explicitly pins `--bignat-lib` or `--bignat-lib-digest`.
+grounding** (`IxCC.Src.run` to `Ix.Kernel.Model`) only; it does **not** certify native
+x86-64 compilation of arbitrary-precision `Nat` (the retired `--bignat` route never did; the one
+default pipeline's limb cells are design note `plans/onerc/design.md` section 10.2.5).
 
 This covers array entries that carry their stored equation theorem (now eight
 operations, adding `Array.getInternal` via E1, plus `Array.mk` admitted in

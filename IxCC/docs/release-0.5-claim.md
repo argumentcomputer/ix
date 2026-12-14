@@ -187,7 +187,7 @@ or refuses by name; shaped and replay-only are reached only through `--shape-onl
 at the default level (and under `--grounded`) are `ground.*` and `ground.multiroot` (naming
 `--shape-only`), `shape.*` (naming `--replay-only`), `level.data-unread` (a data result the
 data-result gate grounded without deciding its kernel reading; naming `--shape-only` and
-`--replay-only`), `exe.cert.bignat`, and the parse-time refusals of `--machine` and of
+`--replay-only`), and the parse-time refusals of `--machine` and of
 `--stdin` without `--exe` (exit 2). `compile --exe --no-embed-cert` exits 0 with the line
 `certification: none carried (--no-embed-cert): …`, which states what was checked at compile
 time on an executable that carries no certificate; `check-cert` prints
@@ -414,8 +414,7 @@ refuses it, naming `--shape-only`; `sharedReverse` in `fixtures/rc/real-source` 
 below the level asked for: a shaped or replay-only file needs `--shape-only` or `--replay-only`.
 
 The trailer (format 3, `IXCERT\0\3`; formats 1 and 2 are refused by name) also records the
-replay route of its certificate (`plain`, `opt`, `rc`, `rcOpt`; none names a big-Nat certificate,
-so `--bignat --embed-cert` is refused), the shape route, and ships the shape certificate:
+replay route of its certificate (`plain`, `opt`, `rc`, `rcOpt`), the shape route, and ships the shape certificate:
 
 - **Route.** A trap-allowing bit names the shape discipline: scalar (`NeverWrong`) or array
   (`NeverStuck`: the source may trap and the file reports the trap). `verify-exe` replays once,
@@ -502,7 +501,8 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 
 | Request | Result |
 |---|---|
-| `--bignat` at `grounded` or `shaped` | Refused. `--bignat` requires `--uncertified` / `--replay-only`. |
+| `--bignat`, `--bignat-lib` | Refused, exit 2: unknown options (the route is retired). |
+| `--nat-cells` | Refused at every level but `--replay-only` (exit 2). With `--replay-only` it is an uncertified staging route (no certificate, no replay, `certification: none`), and a closure that carries a definition assertion is refused (`assert.route`, exit 1): the route checks none. |
 | At the default level (or `--grounded`), a program that grounding or the shape check rejects | Refused, exit 1, nothing written; the message names `--shape-only` after a grounding refusal and `--replay-only` after a shape refusal (§2). The default never lowers the level; the only route change is from the scalar shape check to the array route (§1), at the same level. |
 | A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts and `dataResShapeB` holds (§2); if the gate accepts and `dataResShapeB` does not hold, refused at the default level and under `--grounded` (`level.data-unread`, naming `--shape-only` and `--replay-only`). Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
 | At the default level, `--grounded` or `--shape-only`, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Refused (`shape.root: …; pass --replay-only …`). |
@@ -511,15 +511,10 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | `--exe` on a root whose result is data (anything but a `Nat` or a constructor without fields) | Refused (`exe.result`) at every level; compile it with `-o` (§2). |
 | `--machine` or several roots at the default level or under `--grounded` | Refused, naming `--shape-only`. |
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
-| `verify-exe` on a BigNat file without `--bignat-lib` / `--expect-bignat-digest` | Refused. |
 | `thread-exe` / `threads` / `--threads` | Refused, exit 2. Thread executables link a worker object that no certificate replay checks, and `thread-exe verify` checks headers only. |
 | `--check-ct` or `--split-recheck` without `--experimental` | Refused, exit 2. |
 | `--isa v3` with `--exe`, without `--no-embed-cert` | Refused, exit 2. The trailer does not record the target. |
 | `--no-embed-cert` together with `--embed-cert` or `--cert-mode` | Refused, exit 2. |
-
-When `verify-exe` accepts a BigNat file, it prints `executable replayed, NOT verified` and
-names the trust flag the acceptance relied on. BigNat's `lowerRepBig` refinement is unproved,
-and every end-to-end theorem assumes `isBigNat = false`.
 
 ## 5. Experimental and advisory
 
@@ -550,8 +545,8 @@ secret data.
   rotates by whole bytes stay `psrld`/`pslld`/`por`; `pshufb` is emitted only for v3).
   `--isa v3` opts into BMI2 (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`) and ADX carry chains.
 - **Other routes may still need x86-64-v3.** Plain RC without `--opt`, the standard-input
-  routes (`--stdin`) and `--bignat` select with `Xv.Select.select`. That emits BMI2 `mulx` for
-  every `mulWide64` limb operation, which the BigNat runtime and the limb primitives produce.
+  routes (`--stdin`) select with `Xv.Select.select`. That emits BMI2 `mulx` for every
+  `mulWide64` limb operation, which the limb primitives produce.
   `compile` refuses such a build when `--isa base` is given. Without a tier flag it keeps the
   build and prints a note on standard error that it requires x86-64-v3. A file that contains
   `mulx` gets `SIGILL` on a processor without BMI2.
@@ -614,7 +609,7 @@ The theorems hold under the following assumptions.
   in `docs/trusted-externs.json` are trusted to implement the functions the theorems are about.
 - **The CLI shell.** Everything `compile` and `check-cert` decide after reading their inputs is
   one pure function, `Cli.compileCore`. The exception is `compile --no-opt` without a sidecar,
-  a given certificate or `--bignat`. That run goes through `Cli.defaultPlan?`: an IO wrapper
+  or a given certificate. That run goes through `Cli.defaultPlan?`: an IO wrapper
   around `Compile.check` and `Compile.build`, with its own trailer embedding (`embedOutput`),
   which also verifies its output. `compileCore` covers:
   - the `--rc` policy choice and the inline-budget retry;
@@ -625,7 +620,7 @@ The theorems hold under the following assumptions.
   - the executable build;
   - the tier check.
 
-  `Cli.compilePlan` reads the closure, sidecars, certificate and BigNat library, calls
+  `Cli.compilePlan` reads the closure, sidecars and certificate, calls
   `compileCore` once, then prints and writes what it returned. The following theorems are
   stated about that function (`IxCCCorrect/CliCompile.lean`, fenced in
   `IxCCCorrect/Fence.lean`):

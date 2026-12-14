@@ -55,13 +55,23 @@ theorem noE9_isQuotCtor : p.noE9.isQuotCtor = p.isQuotCtor := rfl
 
 theorem noE9_strExpand (s : String) : p.noE9.strExpand? s = none := rfl
 
+theorem noE9_natRepValue : p.noE9.natRepValue = p.natRepValue := by
+  funext op ls vs
+  have ha : p.noE9.asArray? = p.asArray? := funext (Program.asArray?_congr rfl rfl rfl)
+  have hm : p.noE9.mkArray? = p.mkArray? := Program.mkArray?_congr rfl rfl rfl
+  have hw : p.noE9.mkWord? = p.mkWord? := Program.mkWord?_congr rfl rfl rfl
+  have hu : p.noE9.asWord? = p.asWord? := rfl
+  have hk : p.noE9.known.uint64 = p.known.uint64 := rfl
+  unfold Program.natRepValue
+  rw [ha, hm, hw, hu, hk]
+
 theorem noE9_arrayValue : p.noE9.arrayValue = p.arrayValue := by
   funext op ls sα vs
   have hl : p.noE9.asList? = p.asList? := funext (Program.asList?_congr rfl rfl)
   have ha : p.noE9.asArray? = p.asArray? := funext (Program.asArray?_congr rfl rfl rfl)
   have hm : p.noE9.mkArray? = p.mkArray? := Program.mkArray?_congr rfl rfl rfl
   unfold Program.arrayValue
-  rw [hl, ha, hm]
+  rw [hl, ha, hm, noE9_natRepValue]
 
 theorem noE9_projectField_extends (s i : Nat) (v : Value) :
     Extends (p.projectField s i v) (p.noE9.projectField s i v) := by

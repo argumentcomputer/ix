@@ -225,7 +225,7 @@ def strRunControl (fails : IO.Ref Nat) : IO Unit := IO.FS.withTempDir fun work =
   for (root, cases) in strRuns do
     let (cc, a, inp) ← cliArtifact root
     let some (target, r) := a.src.roots.head? | check fails false s!"{root}: no root"
-    let some rcert := cc.routeCert? | check fails false s!"{root}: no route certificate"
+    let rcert := cc.routeCert
     let pol : CompilePolicy := if cc.isPlainRc then .plainRc else .immortal
     let ann ← IO.ofExcept ((Exe.Cert.relevanceOfRouteCert pol rcert).mapError (·.render))
     let n := (cases.head?.map fun c => c.1.length).getD 0
@@ -401,7 +401,7 @@ def strBytesControl (fails : IO.Ref Nat) : IO Unit := do
     let (cc, a, inp) ← cliArtifact root
     let some (target, r) := a.src.roots.head? | check fails false s!"{root}: no root"
     let want := s.toUTF8.toList.map (·.toNat)
-    let some rcert := cc.routeCert? | check fails false s!"{root}: no route certificate"
+    let rcert := cc.routeCert
     let pol : CompilePolicy := if cc.isPlainRc then .plainRc else .immortal
     let ann ← IO.ofExcept ((Exe.Cert.relevanceOfRouteCert pol rcert).mapError (·.render))
     let g := groundCheckAStrRes inp.kernel a.src ann 0 target
@@ -438,7 +438,7 @@ def strBytesControl (fails : IO.Ref Nat) : IO Unit := do
     | _ => check fails false s!"{root}: SrcEval does not return a value"
   let (cc, a, inp) ← cliArtifact "Strings.size"
   let some (target, _) := a.src.roots.head? | check fails false "Strings.size: no root"
-  let some rcert := cc.routeCert? | check fails false "Strings.size: no route certificate"
+  let rcert := cc.routeCert
   let pol : CompilePolicy := if cc.isPlainRc then .plainRc else .immortal
   let ann ← IO.ofExcept ((Exe.Cert.relevanceOfRouteCert pol rcert).mapError (·.render))
   let gSize := match groundCheckAStrRes inp.kernel a.src ann 1 target with

@@ -199,7 +199,7 @@ theorem shipped_of_verifyExeBytesCertified.{u} {minLevel : X86.Exe.Cert.CertLeve
           correctGroundedShippedA_of_verifyExeBytesGroundedT.{u}
             (IxCC.Exe.Cert.verifyExeBytesGroundedAT_T (hT (by simp [hk]) rfl)) hrole'
         exact ⟨vg, envBytes, hvg, hc⟩
-    · have := (IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound (hB hk)).2.1
+    · have := (IxCC.Exe.Cert.verifyExeBytesGroundedBytes_sound (hB hk)).1
       rw [hkind'] at this
       cases this
 
@@ -223,10 +223,8 @@ verifies a weaker level. -/
 theorem compileCore_default_grounded.{u} {o : IxCC.Cli.Options}
     {limits : Ix.Kernel.Admission.Limits} {hooks : IxCC.Cli.PipelineHooks}
     {cfg : Recheck.Config} {inp : Recheck.Input} {bytes eqBytes : ByteArray}
-    {certRoots : List String} {bigNatLib? : Option IxCC.Rt.BigNat.CompiledBigNatLib}
-    {certText? : Option String} {r}
-    (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots bigNatLib?
-      certText? = .ok r)
+    {certRoots : List String} {certText? : Option String} {r}
+    (_h : IxCC.Cli.compileCore o limits hooks cfg inp bytes eqBytes certRoots certText? = .ok r)
     (hd : o.certLevelExplicit = false) {e} (hexe : r.exe = some (.embedded e)) :
     GroundedShipped.{u} limits e.bytes :=
   compileCore_embedded_grounded.{u} r hexe (by simp [IxCC.Cli.Options.effectiveCertLevel, hd])

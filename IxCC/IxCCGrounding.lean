@@ -55,6 +55,8 @@ import IxCCGrounding.LimbWord
 import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
 import IxCCGrounding.BigNatBridge
+import IxCCGrounding.NatRepModel
+import IxCCGrounding.NatRepStmt
 import IxCCGrounding.Guess
 import IxCCGrounding.Fence
 import IxCCGrounding.RootCheckExt

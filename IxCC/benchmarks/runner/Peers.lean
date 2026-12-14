@@ -17,8 +17,6 @@ computation, the fixture's Lean `entry` ([fixtures](../fixtures/README.md)):
 | `ixcc-off-opt` | immortal bump (zero free) | certified: `ixcc compile --rc off --opt` (`OptReplay`) |
 | `ixcc-rc` | plain RC + cell reuse | certified: `ixcc compile --rc on --no-opt` (`ixcc/rc-cert/2`) |
 | `ixcc-rc-opt` | plain RC + cell reuse | certified: `ixcc compile --rc on --opt` (`ixcc/rc-opt-cert/1`) |
-| `ixcc-bignat` (diagnostic, K4–K5) | immortal bump (zero free) | `ixcc compile --rc off --bignat` (diagnostic until `lowerRepBig` refinement & C-1 pinning) |
-| `ixcc-bignat-opt` (diagnostic, K4–K5) | immortal bump (zero free) | `ixcc compile --rc off --bignat --opt` (diagnostic, same reason) |
 | `lean-clang` | RC + cell reuse (`libleanrt`) | `lean -c`, `leanc -O3 -DNDEBUG` (unhardened) |
 | `clang-O2`, `clang-O3`, `gcc-O2`, `gcc-O3` | manual / twin-specific (`--rc-twins`) | C/C++ twin at that level (unhardened) |
 | `compcert` | manual / intrusive-RC C99 (K2–K3) | `ccomp -O -fstruct-passing` (pure-C K2–K3 twins included) |
@@ -77,7 +75,7 @@ def needEnv (name : String) : IO String := do
   | none => throw (IO.userError s!"{name} is not set: run inside IxCC/benchmarks/comparisons/shell.nix")
 
 inductive Kind where
-  | ixcc (flags : List String) (bignat : Bool)
+  | ixcc (flags : List String)
   | leanClang
   | cc (gcc : Bool) (level : String)
   | compcert
@@ -100,33 +98,27 @@ structure RowDef where
   deriving Inhabited
 
 def rowDefs : List RowDef := [
-  { name := "ixcc-default", kind := .ixcc [] false, flagless := true,
+  { name := "ixcc-default", kind := .ixcc [], flagless := true,
     memoryPolicy := "compile's default (--rc auto, --opt)",
     note := "ixcc compile with no flag beyond its inputs and outputs: the out-of-the-box policy, optimiser and certification level (grounded); a fixture the defaults refuse is declined, never built at a lower level" },
-  { name := "ixcc", kind := .ixcc ["--rc", "auto", "--no-opt"] false,
+  { name := "ixcc", kind := .ixcc ["--rc", "auto", "--no-opt"],
     memoryPolicy := "RC (auto, fallback immortal)",
     note := "certified: ixcc compile --rc auto --no-opt (explicitly passed; plain RC where accepted, immortal bump arena on decline)" },
-  { name := "ixcc-off", kind := .ixcc ["--rc", "off", "--no-opt"] false,
+  { name := "ixcc-off", kind := .ixcc ["--rc", "off", "--no-opt"],
     memoryPolicy := "immortal bump (zero free)",
     note := "certified: ixcc compile --rc off --no-opt (immortal bump-allocated region; pair with ixcc-rc and peak RSS)" },
-  { name := "ixcc-opt", kind := .ixcc ["--rc", "auto", "--opt"] false,
+  { name := "ixcc-opt", kind := .ixcc ["--rc", "auto", "--opt"],
     memoryPolicy := "RC (auto, fallback immortal)",
     note := "certified: ixcc compile --rc auto --opt (OptReplay: ixcc/opt-cert/1 or ixcc/rc-opt-cert/1)" },
-  { name := "ixcc-off-opt", kind := .ixcc ["--rc", "off", "--opt"] false,
+  { name := "ixcc-off-opt", kind := .ixcc ["--rc", "off", "--opt"],
     memoryPolicy := "immortal bump (zero free)",
     note := "certified: ixcc compile --rc off --opt (OptReplay: ixcc/opt-cert/1 on immortal bump region)" },
-  { name := "ixcc-rc", kind := .ixcc ["--rc", "on", "--no-opt"] false,
+  { name := "ixcc-rc", kind := .ixcc ["--rc", "on", "--no-opt"],
     memoryPolicy := "plain RC + cell reuse",
     note := "certified: ixcc compile --rc on --no-opt (ixcc/rc-cert/2; single-threaded RC with Perceus-style cell reuse)" },
-  { name := "ixcc-rc-opt", kind := .ixcc ["--rc", "on", "--opt"] false,
+  { name := "ixcc-rc-opt", kind := .ixcc ["--rc", "on", "--opt"],
     memoryPolicy := "plain RC + cell reuse",
     note := "certified: ixcc compile --rc on --opt (ixcc/rc-opt-cert/1; plain RC + OptReplay)" },
-  { name := "ixcc-bignat", kind := .ixcc ["--rc", "off", "--bignat"] true, diagnostic := true,
-    memoryPolicy := "immortal bump (zero free)",
-    note := "diagnostic (K4-K5): ixcc compile --rc off --bignat (kept diagnostic until end-to-end lowerRepBig refinement and C-1 BigNat library digest pinning land)" },
-  { name := "ixcc-bignat-opt", kind := .ixcc ["--rc", "off", "--bignat", "--opt"] true, diagnostic := true,
-    memoryPolicy := "immortal bump (zero free)",
-    note := "diagnostic (K4-K5): ixcc compile --rc off --bignat --opt (kept diagnostic until end-to-end lowerRepBig refinement and C-1 BigNat library digest pinning land)" },
   { name := "lean-clang", kind := .leanClang,
     memoryPolicy := "RC + cell reuse (libleanrt)",
     note := "lean -c; leanc -O3 -DNDEBUG, unhardened" },
@@ -162,7 +154,7 @@ def rowDefs : List RowDef := [
     note := "the Rust twin, rustc 1.98.1, rustc -C opt-level=3" }]
 
 def defaultRows : List String :=
-  ["ixcc-default", "ixcc-rc-opt", "ixcc-rc", "ixcc-off-opt", "ixcc-bignat", "ixcc-bignat-opt",
+  ["ixcc-default", "ixcc-rc-opt", "ixcc-rc", "ixcc-off-opt",
    "lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3",
    "compcert", "ocaml", "oxcaml", "cakeml", "koka", "rustc"]
 
@@ -178,7 +170,7 @@ def k5GmpRows : List String :=
   ["lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3", "compcert", "ocaml", "oxcaml", "rustc"]
 
 def k5PureBignumRows : List String :=
-  ["ixcc-bignat", "ixcc-bignat-opt", "cakeml"]
+  ["cakeml"]
 
 /-- Relative path to the intrusive-RC C++ sibling for fixtures that provide one
 (mirroring `BenchK45.rcTwinRelPath?`). Enabled by default (`--no-rc-twins` opts out). -/
@@ -205,7 +197,6 @@ structure POpts where
   closures : Option FilePath := none
   ixcc : String := "../../.lake/build/bin/ixcc"
   ix : String := "../../../.lake/build/bin/ix"
-  bignatLib : Option String := none
   oxcaml : Option FilePath := none
   rcTwins : Bool := true
   fairBigDiv : Bool := true
@@ -604,10 +595,9 @@ standalone executable (with `--embed-cert` on certified non-diagnostic rows) for
 a `Nat` result or the C harness (`comparisons/ixcc_harness.c`) otherwise.
 When `<name>.equations.json` is absent, omits `--equations` so `ixcc` runs
 sidecar-free `ingressAuto`. -/
-def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f : Fixture) :
+def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (f : Fixture) :
     IO (List Rec) := do
   let base : Rec := { fixture := f.name, rung := f.rung, row := rd.name, profile := "process", status := "" }
-  if bignat && !(f.rung == "K4" || f.rung == "K5") then return []
   let dir := closuresDir c.o c.out
   let closure := dir / s!"{f.name}.ixe"
   let eqs := dir / s!"{f.name}.equations.json"
@@ -623,7 +613,6 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
   let macro? := harnessMacro? f
   let eqExists ← eqs.pathExists
   let eqFlags := if eqExists then ["--equations", eqs.toString] else []
-  let libFlags := if bignat then (match c.o.bignatLib with | some l => ["--bignat-lib", l] | none => []) else []
   let extraFlags := if rd.flagless then [] else c.o.ixccFlags
   let level? := if rd.flagless || (flags ++ extraFlags).any levelFlagNames.contains then none
     else fixtureLevel? f flags
@@ -641,10 +630,10 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
         ["--emit-cert", certFile.toString]
       else []
     ["compile", closure.toString] ++ eqFlags ++ ["--root", f.entryName, "-o", obj.toString] ++
-      exeFlags ++ flags ++ extraFlags ++ levelFlags ++ libFlags
+      exeFlags ++ flags ++ extraFlags ++ levelFlags
   let runCompile (embed emitCert : Bool) := do
     let args := mkArgs embed emitCert
-    let (o, ms) ← timed (exec c.o.ixcc args (env := #[("IX_BIGNAT_LIB", c.o.bignatLib)]))
+    let (o, ms) ← timed (exec c.o.ixcc args)
     return (o, ms, args)
   let (o1, ms1, args1) ← runCompile wantEmbed wantEmitCert
   -- Graceful fallback if an older ixcc binary rejects `--embed-cert` / `--cert-mode` / `--emit-cert` (exit 2)
@@ -1014,7 +1003,7 @@ def buildRustc (c : Ctx) (rd : RowDef) (f : Fixture) : IO (List Rec) := do
 
 def buildRow (c : Ctx) (rd : RowDef) (f : Fixture) : IO (List Rec) :=
   match rd.kind with
-  | .ixcc flags bignat => buildIxcc c rd flags bignat f
+  | .ixcc flags => buildIxcc c rd flags f
   | .leanClang => buildLean c rd f
   | .cc useGcc level => buildCc c rd useGcc level f
   | .compcert => buildCompcert c rd f
@@ -1044,8 +1033,7 @@ def toolVersions (o : POpts) : IO Json := do
     ("koka", .str (← versionLine (← get "BENCH_KOKA") ["--version"])),
     ("rustc", .str (← versionLine ((← env? "BENCH_RUSTC").getD "rustc") ["--version"])),
     ("oxcaml", ox),
-    ("ixcc", .str o.ixcc), ("ixcc_sha256", .str ixccSha),
-    ("bignat_lib", optJ o.bignatLib)]
+    ("ixcc", .str o.ixcc), ("ixcc_sha256", .str ixccSha)]
 
 def cmdBuild (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
   IO.FS.createDirAll out
@@ -1663,7 +1651,7 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
   for r in recs.filter (·.status != "built") do
     statusMd := statusMd ++ s!"| {r.fixture} | {r.row} | {r.profile} | {r.status} | {((r.detail.splitOn "\n").headD "").replace "|" "\\|"} |\n"
   let sizeMd := Id.run do
-    let mut s := "## Code size and compile time (process programs)\n\nNote: `ixcc` `.text` includes IxCC's entire LIR runtime (`rt_rc_*`, `rt_bignat_*`) linked inside `f.o`, whereas `lean-clang` `.text` measures `f.o` alone (excluding shared `libleanrt`).\n\n| Fixture | Row | `.text` B | file B | compile ms | cert verification |\n|---|---|---:|---:|---:|---|\n"
+    let mut s := "## Code size and compile time (process programs)\n\nNote: `ixcc` `.text` includes IxCC's entire LIR runtime (`rt_rc_*`) linked inside `f.o`, whereas `lean-clang` `.text` measures `f.o` alone (excluding shared `libleanrt`).\n\n| Fixture | Row | `.text` B | file B | compile ms | cert verification |\n|---|---|---:|---:|---:|---|\n"
     for r in (recs.filter fun r => r.status == "built" && r.profile == "process") do
       let certCol :=
         match r.certLevel with
@@ -1695,12 +1683,12 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
       s := s ++ s!"| `{rd.name}` | {if rd.diagnostic then "yes" else ""} | {rd.memoryPolicy} | {rd.note} |\n"
     return s
   let fairnessMd := "## Fairness & Methodology Notes\n\n" ++
-    "- **Certified-RC headline row:** Certified `ixcc-rc-opt` (`--rc on --opt`, verified via `ixcc verify-exe` on standalone binaries and `ixcc check-cert` on `.o`-harnessed fixtures) is the primary headline row; never mix immortal `--rc off` fallbacks and `--rc on` in one unstratified `--rc auto` headline geomean. Pair immortal rows (`ixcc-off`, `ixcc-off-opt`, `ixcc-bignat`) with the Peak RSS table above.\n" ++
+    "- **Certified-RC headline row:** Certified `ixcc-rc-opt` (`--rc on --opt`, verified via `ixcc verify-exe` on standalone binaries and `ixcc check-cert` on `.o`-harnessed fixtures) is the primary headline row; never mix immortal `--rc off` fallbacks and `--rc on` in one unstratified `--rc auto` headline geomean. Pair immortal rows (`ixcc-off`, `ixcc-off-opt`) with the Peak RSS table above.\n" ++
     "- **C++ & CompCert twins (`--rc-twins` default ON):** Upstream `nqueens.cpp` and `cfold.cpp` do not free memory; `--rc-twins` (default ON; `--no-rc-twins` to opt out) builds intrusive-RC recycling C++ controls (`nqueens_rc.cpp`, `cfold_rc.cpp`). CompCert uses pure-C99 intrusive-RC twins on K2–K3 (`nqueens.c`, `rbmap.c` with genuine `rc == 1` reuse checks, `const_fold.c`, `deriv.c` with 64-entry stack drop buffer).\n" ++
     "- **Clang/GCC optimization parity:** Both `-O2` and `-O3` rows (`clang-O2`, `clang-O3`, `gcc-O2`, `gcc-O3`) are built and reported alongside `leanc -O3` and `ocamlopt -O3`.\n" ++
     "- **`sum-loop` closed-form collapse:** Excluded from Clang/GCC/rustc geometric means because Clang/GCC/rustc fold the loop to O(1) closed-form arithmetic.\n" ++
     "- **K1 startup bias:** `paper-table.tex` computes K1 headline geometric means **strictly from the `entry` profile** (never falling back to process-profile `tak`/`gcd`/`even-odd`).\n" ++
-    "- **K5 bignum stratification (`--fair-big-div` default ON):** K5 separates GMP-assembly peers (`lean-clang`, C, `compcert`, `ocaml`, `oxcaml`, `rustc`) from verified pure bignums (`ixcc-bignat`, `cakeml`). `--fair-big-div` (default ON; `--no-fair-big-div` to opt out) selects the 2-call `mpz_tdiv_q` + `mpz_tdiv_r` twin matching Lean/IxCC/OCaml/CakeML.\n" ++
+    "- **K5 bignum stratification (`--fair-big-div` default ON):** K5 separates GMP-assembly peers (`lean-clang`, C, `compcert`, `ocaml`, `oxcaml`, `rustc`) from verified pure bignums (`cakeml`). `--fair-big-div` (default ON; `--no-fair-big-div` to opt out) selects the 2-call `mpz_tdiv_q` + `mpz_tdiv_r` twin matching Lean/IxCC/OCaml/CakeML.\n" ++
     "- **Peer harness asymmetries:** OCaml's K1 entry harness calls through an indirect closure (`Sys.opaque_identity`) and boxes `Int64` in `gcd`; CakeML v3479 boxes every `Word64` op (`blake3`) and uses `--gc=simple` (heap-size sensitive, configured in `twins/cakeml/env.json`).\n"
   IO.FS.writeFile (out / "report.md") (s!"# IxCC peer comparison\n\nRepository `{(build.getObjValD "repository").getStr?.toOption.getD "?"}`; base row `{base}`; versions and fairness flags in `build.json`.\n\n" ++
     warningBannerMd ++ rowsMd ++ "\n" ++ fairnessMd ++ "\n" ++ pmd ++ "\n" ++ emd ++ "\n" ++ statusMd ++ "\n" ++ sizeMd)
@@ -1740,7 +1728,7 @@ def usage : String :=
    \n\
    freeze    OUT [--ix PATH] [--closures DIR] [--fixtures a,b] [--suite core|extended|all|annotated]\n\
    build     OUT [--rows r,s] [--fixtures a,b] [--suite core|extended|all|annotated] [--closures DIR]\n\
-   \x20          [--ixcc PATH] [--bignat-lib FILE] [--oxcaml DIR]\n\
+   \x20          [--ixcc PATH] [--oxcaml DIR]\n\
    \x20          [--rc-twins | --no-rc-twins] [--fair-big-div | --no-fair-big-div]\n\
    \x20          [--embed-cert | --no-embed-cert] [--cert-mode 01|02] [--stack BYTES] [--region BYTES]\n\
    \x20          [--ixcc-flags F,G,…]   (extra ixcc compile flags, comma-separated; --isa,v3 executables need --no-embed-cert)\n\
@@ -1786,7 +1774,7 @@ def main (args : List String) : IO UInt32 := do
       | some v => match v.toNat? with
         | some x => pure x
         | none => throw (IO.userError s!"--{n} expects a number, got {v}")
-    let known := ["fixtures", "rows", "suite", "base", "closures", "ixcc", "ix", "bignat-lib", "oxcaml",
+    let known := ["fixtures", "rows", "suite", "base", "closures", "ixcc", "ix", "oxcaml",
       "rc-twins", "no-rc-twins", "fair-big-div", "no-fair-big-div", "embed-cert", "no-embed-cert", "cert-mode", "ixcc-flags",
       "stack", "region", "cpu", "check-cpu", "blocks", "timeout", "bench",
       "gate", "gate-wait", "gate-attempts", "target-ms", "bench-limit", "profile"]
@@ -1815,7 +1803,7 @@ def main (args : List String) : IO UInt32 := do
       closures := (get "closures").map FilePath.mk
       ixcc := (get "ixcc").getD "../../.lake/build/bin/ixcc"
       ix := (get "ix").getD "../../../.lake/build/bin/ix"
-      bignatLib := get "bignat-lib", oxcaml := (get "oxcaml").map FilePath.mk
+      oxcaml := (get "oxcaml").map FilePath.mk
       rcTwins, fairBigDiv
       embedCert, certMode
       ixccFlags := ((get "ixcc-flags").map fun v => (v.splitOn ",").filter (· != "")).getD []

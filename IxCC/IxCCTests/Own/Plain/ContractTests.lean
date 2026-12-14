@@ -7,7 +7,6 @@ import IxCC.Own.Plain.Proof.NoRcEval
 import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
 import IxCC.Recheck.Proof.DefAssertsNoRc
 
 /-! # Ownership Contracts (O1), Deep Uniqueness & Semantic `@[no_rc]` Tests (O2, A1–A4)
@@ -1653,8 +1652,8 @@ private def forgedInlinedAnf? : Option Anf.Program :=
     | .error _ => false
   | none => false
 
--- Build forged artifacts (zero-RC `ixcc/cert/1`, opt `ixcc/opt-cert/1`, bignat `ixcc/bignat-cert/1`,
--- and plain-RC `ixcc/rc-cert/2`) from the inlined/pruned `forgedInlinedAnf?`:
+-- Build forged artifacts (zero-RC `ixcc/cert/1`, opt `ixcc/opt-cert/1`, and plain-RC
+-- `ixcc/rc-cert/2`) from the inlined/pruned `forgedInlinedAnf?`:
 private def mkMidForgedZeroArtifact? : Option Recheck.Artifact :=
   match forgedInlinedAnf? with
   | none => none
@@ -1694,20 +1693,6 @@ private def mkMidForgedOptArtifact? : Option Recheck.OptReplay.OptArtifact :=
         xl := { funcs := #[], main := 0 },
         backend, roots := [] }
 
-private def mkMidForgedBigNatArtifact? : Option Recheck.BigNatReplay.BigNatArtifact :=
-  match mkMidForgedZeroArtifact? with
-  | none => none
-  | some a =>
-    some {
-      front := {
-        src := a.src, checked := a.checked, lam := a.lam, info := default, anf := a.anf,
-        fir := a.fir, own := a.own, cfg := a.cfg,
-        lowered0 := a.lowered, lowered := a.lowered },
-      finalLir := a.lowered.program,
-      xv := { funcs := #[], main := 0 },
-      xl := { funcs := #[], main := 0 },
-      backend := a.backend, roots := [] }
-
 -- (1) Direct `checkMidNoUnsafeInline` rejects the forged inline step with empty `asserts`!
 #guard match Recheck.DefAsserts.checkMidNoUnsafeInline .leaf midBypassSrc midBypassLam forgedInlineMid with
   | .error e => e.code == "assert.contract.written"
@@ -1738,20 +1723,7 @@ private def mkMidForgedBigNatArtifact? : Option Recheck.BigNatReplay.BigNatArtif
     | _, _ => false
   | none => false
 
--- (4) `BigNatReplay.checkBigNatWithReading` (`ixcc/bignat-cert/1`) rejects BOTH with `forgedInlineMid`
--- AND even if `cert.mid` were empty (via `checkPreAnfAsserts`)!
-#guard match mkMidForgedBigNatArtifact? with
-  | some art =>
-    let mkCert (m : Anf.Pipeline.Cert) : Recheck.BigNatReplay.BigNatReplayCert :=
-      { base := { mid := m }, lib := none, optLir := none, optPlan := none }
-    match Recheck.BigNatReplay.checkBigNatWithReading emptyReading art (mkCert forgedInlineMid),
-          Recheck.BigNatReplay.checkBigNatWithReading emptyReading art (mkCert default) with
-    | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
-    | _, _ => false
-  | none => false
-
--- (5) Plain-RC route (`DefAsserts.check` with `lam := some midBypassLam` on the inlined/pruned FIR)
+-- (4) Plain-RC route (`DefAsserts.check` with `lam := some midBypassLam` on the inlined/pruned FIR)
 -- rejects fail-closed via `checkPreAnfAsserts` with `code == "assert.contract.written"`!
 #guard match forgedInlinedAnf? with
   | some anf =>
@@ -1770,7 +1742,7 @@ private def mkMidForgedBigNatArtifact? : Option Recheck.BigNatReplay.BigNatArtif
     | .error _ => false
   | none => false
 
--- (6) Producer guard (`Recheck.withAssertedNoInline`) puts `991` into `noInlineOrigins` even when
+-- (5) Producer guard (`Recheck.withAssertedNoInline`) puts `991` into `noInlineOrigins` even when
 -- `asserts` is empty, so honest `Anf.Pipeline.produce` NEVER inlines/prunes `f`!
 #guard (Recheck.withAssertedNoInline emptyReading midBypassSrc {}).inline.noInlineOrigins.contains 991 == true
 #guard match Anf.Pipeline.produce (Recheck.withAssertedNoInline emptyReading midBypassSrc {}) midBypassLam with

@@ -5,7 +5,6 @@ import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.Route
-import IxCC.Recheck.BigNatReplayCore
 
 /-! # End-to-End Certified Executable Builder & Verifier (`ixcc verify-exe`)
 
@@ -121,12 +120,6 @@ is a certificate that does not parse (its reader's error). -/
 def policyOfArtifact (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
     (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
   if isPlainRc then .ok .plainRc
-  else if BigNatReplay.isBigNatCertText certText then do
-    let cert ← BigNatReplay.BigNatReplayCert.parse certText
-    unless cert.lib.isSome do
-      throw (Exe.err "exe.cert.bignat"
-        "embedded BigNat certificate must carry its compiled BigNat library")
-    pure .immortal
   else if OptReplay.isOptCertText certText then do
     let cert ← OptReplay.OptReplayCert.parse certText
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
@@ -314,67 +307,6 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     certMode := modeSuccinct, certLevel, coreHash? := some coreHash, metrics? := some metrics
   }
 
-/-- Verifier-supplied trust anchor for `--bignat` (`ixcc/bignat-cert/1`) certificates.
-Both fields default to `none`, which fails closed on every BigNat certificate so
-an untrusted certificate can never authenticate its own embedded `CompiledBigNatLib`. -/
-structure BigNatTrust where
-  expectedDigest? : Option Ixon.Address := none
-  trustedLib? : Option Rt.BigNat.CompiledBigNatLib := none
-  deriving Inhabited
-
-/-- Resolve the `CompiledBigNatLib` to replay for a BigNat certificate `cert` under
-verifier-supplied `trust`:
-* Fails closed when both `trust.trustedLib?` and `trust.expectedDigest?` are `none`.
-* When `trust.expectedDigest? = some expectedDig` (and `trustedLib? = none`), requires
-  `cert.bigNatLibDigest == expectedDig` and `cert.lib = some embLib` (`BigNatReplay.run`
-  then verifies `bigNatLibDigest embLib == cert.bigNatLibDigest == expectedDig`).
-* When `trust.trustedLib? = some extLib`, replays strictly with `extLib` after verifying
-  `cert.bigNatLibDigest == bigNatLibDigest extLib`, matching `expectedDigest?` if also
-  given, and checking that any embedded `cert.lib` agrees with the trusted digest. -/
-def resolveBigNatLib (trust : BigNatTrust) (cert : BigNatReplay.BigNatReplayCert) :
-    Except Err Rt.BigNat.CompiledBigNatLib :=
-  match trust.trustedLib?, trust.expectedDigest? with
-  | none, none =>
-    .error (Exe.err "exe.cert.bignat"
-      "BigNat certificate refused without verifier-supplied --bignat-lib or --expect-bignat-digest")
-  | none, some expectedDig =>
-    if cert.bigNatLibDigest != expectedDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"BigNat library digest {cert.bigNatLibDigest.toHex} does not match expected {expectedDig.toHex}")
-    else
-      match cert.lib with
-      | some embLib => .ok embLib
-      | none =>
-        .error (Exe.err "exe.cert.bignat"
-          "embedded BigNat certificate omits compiled BigNat library")
-  | some extLib, none =>
-    let extDig := BigNatReplay.bigNatLibDigest extLib
-    if cert.bigNatLibDigest != extDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"BigNat library digest {cert.bigNatLibDigest.toHex} does not match trusted library digest {extDig.toHex}")
-    else
-      match cert.lib with
-      | some embLib =>
-        if BigNatReplay.bigNatLibDigest embLib == extDig then .ok extLib
-        else .error (Exe.err "exe.cert.bignat"
-          "embedded BigNat library digest disagrees with trusted --bignat-lib")
-      | none => .ok extLib
-  | some extLib, some expectedDig =>
-    let extDig := BigNatReplay.bigNatLibDigest extLib
-    if extDig != expectedDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"trusted --bignat-lib digest {extDig.toHex} does not match --expect-bignat-digest {expectedDig.toHex}")
-    else if cert.bigNatLibDigest != expectedDig then
-      .error (Exe.err "exe.cert.bignat"
-        s!"BigNat library digest {cert.bigNatLibDigest.toHex} does not match expected {expectedDig.toHex}")
-    else
-      match cert.lib with
-      | some embLib =>
-        if BigNatReplay.bigNatLibDigest embLib == expectedDig then .ok extLib
-        else .error (Exe.err "exe.cert.bignat"
-          "embedded BigNat library digest disagrees with expected digest")
-      | none => .ok extLib
-
 /-- The weakest x86-64 tier a typed program runs on. `beyondV3` is a program with a row
 neither tier admits (AES-NI or PCLMULQDQ: `Op.isaTier` assigns no row to AVX2). -/
 inductive RequiredIsa where
@@ -416,8 +348,6 @@ structure VerifiedExe where
   coreHash? : Option Ixon.Address := none
   metrics? : Option IxCC.QualityMetrics := none
   mode02? : Option CertMode02Payload := none
-  isBigNat : Bool := false
-  bigNatLibDigest? : Option Ixon.Address := none
   deriving Repr, Inhabited
 
 /-- Resolve `.ixe` closure bytes from `.ix.cert` and optional external `--closure`. -/

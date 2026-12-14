@@ -1,7 +1,6 @@
 import IxCC.Exe.Cert
 import IxCC.CompileClaim.Proof
 import IxCC.Recheck.OptReplay
-import IxCC.Recheck.BigNatReplay
 
 /-! # End-to-End Soundness of `IxCC.Exe.Cert.verifyExeBytes`
 
@@ -54,72 +53,6 @@ private theorem requireBool_ok {c : Bool} {e : Err}
 private theorem except_bind_eq {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {a : α}
     (hx : x = .ok a) : (x >>= f) = f a := by
   rw [hx]; rfl
-
-/-- **Fail-closed default**: with empty `BigNatTrust` (`expectedDigest? = none`,
-`trustedLib? = none`), `resolveBigNatLib` rejects EVERY BigNat certificate. -/
-theorem resolveBigNatLib_empty_error (cert : BigNatReplay.BigNatReplayCert) :
-    ∃ e, resolveBigNatLib {} cert = .error e :=
-  ⟨_, rfl⟩
-
-/-- **No self-authentication**: whenever `resolveBigNatLib trust cert = .ok lib`,
-the verifier supplied a non-empty trust anchor (`trust.expectedDigest?` or
-`trust.trustedLib?`), pinning `cert.bigNatLibDigest` to the verifier's anchor. -/
-theorem resolveBigNatLib_pinned {trust : BigNatTrust} {cert : BigNatReplay.BigNatReplayCert}
-    {lib : Rt.BigNat.CompiledBigNatLib}
-    (h : resolveBigNatLib trust cert = .ok lib) :
-    (∃ expectedDig, trust.expectedDigest? = some expectedDig ∧
-      cert.bigNatLibDigest = expectedDig) ∨
-    (∃ extLib, trust.trustedLib? = some extLib ∧ lib = extLib ∧
-      cert.bigNatLibDigest = BigNatReplay.bigNatLibDigest extLib) := by
-  unfold resolveBigNatLib at h
-  cases htl : trust.trustedLib? with
-  | none =>
-    cases hed : trust.expectedDigest? with
-    | none => simp [htl, hed] at h
-    | some expectedDig =>
-      simp only [htl, hed] at h
-      split at h
-      · cases h
-      · rename_i hne
-        have heq : cert.bigNatLibDigest = expectedDig := by
-          cases hb : (cert.bigNatLibDigest == expectedDig) with
-          | true => exact beq_iff_eq.mp hb
-          | false => simp [bne, hb] at hne
-        exact .inl ⟨expectedDig, rfl, heq⟩
-  | some extLib =>
-    cases hed : trust.expectedDigest? with
-    | none =>
-      simp only [htl, hed] at h
-      split at h
-      · cases h
-      · rename_i hne
-        have heq : cert.bigNatLibDigest = BigNatReplay.bigNatLibDigest extLib := by
-          cases hb : (cert.bigNatLibDigest == BigNatReplay.bigNatLibDigest extLib) with
-          | true => exact beq_iff_eq.mp hb
-          | false => simp [bne, hb] at hne
-        cases hcl : cert.lib with
-        | none =>
-          simp only [hcl, Except.ok.injEq] at h
-          exact .inr ⟨extLib, rfl, h.symm, heq⟩
-        | some embLib =>
-          simp only [hcl] at h
-          split at h
-          · simp only [Except.ok.injEq] at h
-            exact .inr ⟨extLib, rfl, h.symm, heq⟩
-          · cases h
-    | some expectedDig =>
-      simp only [htl, hed] at h
-      split at h
-      · cases h
-      · split at h
-        · cases h
-        · rename_i _ hne
-          have heq : cert.bigNatLibDigest = expectedDig := by
-            cases hb : (cert.bigNatLibDigest == expectedDig) with
-            | true => exact beq_iff_eq.mp hb
-            | false => simp [bne, hb] at hne
-          exact .inl ⟨expectedDig, rfl, heq⟩
-
 
 private theorem roots_head_params_of_checkImmortal {prog : Src.Program} {claim : CompileClaim}
     {a : Recheck.Artifact} (h : checkImmortalClaimFields prog claim a = true) :
@@ -793,12 +726,11 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       exeBytes.size = X86.Exe.alignUp
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
-      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
         (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
         (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
-      v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
         (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
@@ -833,7 +765,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       hmod, hrel, hass, hvp, hchk,
       checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
       (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
-      fun _ => hImmRun, rfl, hRcRun, hPlain, hMachine⟩
+      hImmRun, hRcRun, hPlain, hMachine⟩
   · obtain ⟨hv, hm02Hdr⟩ := hv02 m02 rt hm
     simp only at hv hm02Hdr
     subst hv
@@ -852,7 +784,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       hrel, hass, hvp, hchk,
       checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
       (checkTrailer_payload_eq hchk).2.2, checkTrailer_flush_eof hchk,
-      fun _ => hImmRun, rfl, hRcRun, hPlain, hMachine⟩
+      hImmRun, hRcRun, hPlain, hMachine⟩
 
 /-- Exact decomposition of `verifyExeBytesTyped`: establishes every guarantee of
 `verifyExeBytes_sound` for the EXACT returned typed replay `rep` — including
@@ -911,12 +843,11 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       exeBytes.size = X86.Exe.alignUp
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
-      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
         (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
         (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
-      v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
         (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
@@ -985,12 +916,11 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
       exeBytes.size = X86.Exe.alignUp
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
-      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
         (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
         (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
-      v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
         (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
@@ -1066,12 +996,11 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
       exeBytes.size = X86.Exe.alignUp
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
-      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
         (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
         (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
-      v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
         (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
@@ -1149,12 +1078,11 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
       exeBytes.size = X86.Exe.alignUp
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
-      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
         (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
         (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
-      v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
         (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
@@ -1239,12 +1167,11 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       exeBytes.size = X86.Exe.alignUp
         (X86.Exe.alignUp expectedCore.size certPageSize + payloadBytes.size + shstrtabBytes.size) 8 +
         shdrTableSize ∧
-      (v.isBigNat = false → (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
         (∃ cert, rc = .plain cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
         (∃ cert optArt, rc = .opt cert ∧
           OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
           optArt.toRecheckArtifact = a)) ∧
-      v.isBigNat = false ∧
       (v.claim.policy = .plainRc →
         (∃ cert rcArt, rc = .rc cert ∧
           Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
@@ -1260,28 +1187,6 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
         ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
           Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
   verifyExeBytes_sound_at h
-
-/-- **No BigNat executable**: `verifyExeBytes` never accepts a BigNat executable
-(`v.isBigNat = false`); no certificate route names the BigNat replay.
-Stated at any kernel `limits`. -/
-theorem verifyExeBytes_default_noBigNat_at {exeBytes : ByteArray}
-    {extEnv? extEq? : Option ByteArray} {v : VerifiedExe}
-    {limits : Ix.Kernel.Admission.Limits}
-    (h : verifyExeBytes exeBytes extEnv? extEq? limits = .ok v) :
-    v.isBigNat = false := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
-    -, hnoBn, -, -, -⟩ := verifyExeBytes_sound_at h
-  exact hnoBn
-
-/-- **No BigNat executable**: `verifyExeBytes` never accepts a BigNat executable
-(`v.isBigNat = false`).
-The `defaultLimits` instance of `verifyExeBytes_default_noBigNat_at`. -/
-theorem verifyExeBytes_default_noBigNat {exeBytes : ByteArray}
-    {extEnv? extEq? : Option ByteArray} {v : VerifiedExe}
-    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
-    v.isBigNat = false :=
-  verifyExeBytes_default_noBigNat_at h
 
 /-- **Mode `0x02` soundness corollary of `verifyExeBytes`**: when `verifyExeBytes`
 accepts a Mode `0x02` executable (`v.certMode = modeSuccinct`), the decoded
@@ -1309,7 +1214,7 @@ theorem verifyExeBytes_mode02_sound {exeBytes : ByteArray} {extEnv? extEq? : Opt
       m02.metrics = IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy) ∧
       IxCC.MetricsMatch a expectedCore m02.metrics := by
   obtain ⟨payloadBytes, _, _, _, _, _, _, _, a, expectedCore,
-    hext, hmodes, -, -, -, -, -, -, -, -, -, -, -, hchk, -, -, -, -, -, -, -, -, -⟩ :=
+    hext, hmodes, -, -, -, -, -, -, -, -, -, -, -, hchk, -, -, -, -, -, -, -, -⟩ :=
     verifyExeBytes_sound h
   rcases hmodes with ⟨h01, _⟩ | ⟨_, m02, hdec, hkind, hproof, -, hm02, -, -, hrole, hhdr⟩
   · rw [hmode] at h01; cases h01

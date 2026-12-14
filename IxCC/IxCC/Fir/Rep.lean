@@ -27,12 +27,12 @@ import IxCC.Lam.Erase.Array
   word and a tagged position, from the derived representations: the first step of the native
   back end, not the hand-off.
 
-**The frozen side path** (`compileBigNat`, `--bignat`, DR3 arrays as bound functions,
-`Rt.lowerRep`, `Rt.BigNat.lowerRepBig`) keeps its own layout, inputs unchanged: `inferWithArrays`
-chooses it and `checkWithArrays` tests it for internal consistency. Neither is a certificate:
-nothing on the certified path reads either, and no theorem mentions `checkWithArrays`. `check`
-(with `Fir.Proof.Rep.check_sound`) and `infer` stay for the side path's `Rt.lowerRep` and its
-tests. All of it is retired with the side path (design note, section 5). -/
+**The frozen side path** (DR3 arrays as bound functions, `Rt.lowerRep`) keeps its own layout,
+inputs unchanged: `inferWithArrays` chooses it and `checkWithArrays` tests it for internal
+consistency. Neither is a certificate: nothing on the certified path reads either, and no
+theorem mentions `checkWithArrays`. `check` (with `Fir.Proof.Rep.check_sound`) and `infer` stay
+for the side path's `Rt.lowerRep` and its tests. All of it is retired with the side path (design
+note, section 5). -/
 
 set_option autoImplicit false
 
@@ -759,8 +759,8 @@ def checkFunWithArrays (P : Program) (cert : Cert) (f : FunId) (fd : Fun) : Bool
   | none => checkFun P cert f fd
 
 /-- **The frozen side path's consistency test of its own layout** (`inferWithArrays`'s
-output; `compileBigNat`, the big-number wire tests): constructor scalar-tail overrides, every
-pinned array/bytearray binding by `checkArrayPrimSpec` (arity and index bounds only: any
+output): constructor scalar-tail overrides, every pinned array/bytearray binding by
+`checkArrayPrimSpec` (arity and index bounds only: any
 function is accepted as an array primitive), and `checkFun` on every other function.
 **Not a certificate**: no theorem mentions it, and nothing on the certified path runs it; the
 hand-off's facts come from `Fir.Shape.check`. Retired with the side path. -/
@@ -826,6 +826,7 @@ def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Lam.Erase.Array.PinnedOp)
     (get5 1 2 3 4 5).map fun ps => { op := .copySlice, kind := arrKind, argIdx := ps }
   | .arr .swap | .arrSwapIfInBounds =>
     (get3 1 2 3).map fun ps => { op := .swap, kind := arrKind, argIdx := ps }
+  | .arr .toLimbs | .arr .ofLimbs => none
   -- ByteArray ops (monomorphic, no α param)
   | .ba .emptyWithCapacity =>
     some { op := .emptyCap, kind := .bytes, argIdx := (findPos? positions 0).toList }

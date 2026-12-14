@@ -205,6 +205,8 @@ def procRole (l : Layout) (g : Lir.FunId) : String :=
   else if g < A + 112 then "an in-place array store (setUniq)"
   else if g < A + 117 then "an array copy-on-write uniqueness test (ensureUnique)"
   else if g == A + 117 then "the static drop"
+  else if g == ArrayNative.toLimbsId l then "the Nat.toLimbs wrapper"
+  else if g == ArrayNative.ofLimbsId l then "the Nat.ofLimbs wrapper"
   else if g < R then "a count-free array push"
   else if g == R then "the uniqueness test (isUnique)"
   else if g < R + 1 + k then s!"the dynamic reset wrapper of constructor {g - (R + 1)}"

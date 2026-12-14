@@ -191,6 +191,10 @@ theorem sound_arrayForm (cx : Cx) (op : Src.ArrayOp) (q : Profile) (args : List 
   · next bf hbf =>
     split
     · next bt hbt =>
+      refine Sound.ite (fun hw => ?_) fun _ => Sound.decline_bind
+      have hw' : op.isNatRep = true → I.wordUnboxAtB .w64 = true := fun h => by
+        rw [h] at hw
+        simpa using hw
       refine Sound.bind (sound_registerArrayPins I) fun _ =>
         Sound.bind (sound_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
           Sound.bind (sound_refTerm hrec cx' _) fun v1 =>
@@ -198,7 +202,7 @@ theorem sound_arrayForm (cx : Cx) (op : Src.ArrayOp) (q : Profile) (args : List 
               Sound.bind (sound_refTerm hrec cx' _) fun v3 => ?_
       split
       · next body hbody =>
-        exact Sound.pure fun _ hr3 hr2 hr1 hb _ => .array ha hp hbf hbt hb hr1 hr2 hr3 hbody
+        exact Sound.pure fun _ hr3 hr2 hr1 hb _ => .array ha hp hbf hbt hb hw' hr1 hr2 hr3 hbody
       · exact Sound.decline
     · exact Sound.decline
   · exact Sound.decline

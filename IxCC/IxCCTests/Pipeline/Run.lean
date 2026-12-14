@@ -10,9 +10,8 @@ import IxCCTests.Pipeline.Words
 * the `ixcc` command line on the bench-k1 closures and `k1.ixe`,
   `produce` + `run` against the stage suites' pipeline, the certificate's
   round trip, declines and rejections (`Compiler`);
-* the command line failing closed: `--opt` and `--bignat` only with `--uncertified` (marked in
-  the provenance note, one standard-error line, definition assertions declined), outputs all or
-  nothing, the exit statuses, `--embed-cert`'s executable verifier and `verify-exe
+* the command line failing closed: `--uncertified` retired, `--bignat` an unknown option, outputs
+  all or nothing, the exit statuses, `--embed-cert`'s executable verifier and `verify-exe
   --expect-target`/`--expect-env` (`Compiler.failClosed`);
 * certificate mutations (`Mutants`);
 * every level of every K1 program on its test input (`Levels`);
@@ -122,7 +121,7 @@ def suite (a : Assert) (o : Options) (work : FilePath) : IO Unit := do
   if want "declines" then part a "declines and rejections" (Compiler.declines a tools)
   if want "reports" then part a "the command line's parser, IR dumps, statistics and signatures" (Compiler.reports a)
   if want "failclosed" then
-    part a "the command line failing closed: retired --uncertified, certified --opt/--bignat, all-or-nothing outputs, exit statuses, \
+    part a "the command line failing closed: retired --uncertified, certified --opt, unknown --bignat, all-or-nothing outputs, exit statuses, \
       --embed-cert's verifier, verify-exe's expectations" (Compiler.failClosed a tools)
   if want "mutants" then
     part a s!"certificate mutations ({o.mutants} per class per entry){if native.isSome then ", natively too" else ""}"

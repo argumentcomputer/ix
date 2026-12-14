@@ -153,7 +153,6 @@ theorem verifyExeBytesGroundedAT_noTrap {record : ByteArray} {thm : Ixon.Address
     {limits : Ix.Kernel.Admission.Limits} {vg : Exe.Cert.VerifiedExeGrounded}
     (h : Exe.Cert.verifyExeBytesGroundedAT record thm exeBytes extEnv? extEq? limits = .ok vg)
     (V : Type u) [Ix.Kernel.SetTheory V] :
-    vg.verified.isBigNat = false ∧
     vg.verified.exeKind = .plain ∧
     ∃ (payloadBytes : ByteArray) (payload : X86.Exe.Cert.Payload) (envBytes : ByteArray)
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
@@ -185,10 +184,10 @@ theorem verifyExeBytesGroundedAT_noTrap {record : ByteArray} {thm : Ixon.Address
       ∃ root, a.src.roots.head? = some (v.claim.target, root) ∧
         ∀ ns : List Nat, ns.length = arityOf a.src root →
           ∀ fuel, IxCC.Src.run a.src fuel root (ns.map Value.lit) ≠ .trap := by
-  obtain ⟨hbn, hkind, payloadBytes, payload, envBytes, hints, rc, inp, _tc, _cl, a,
+  obtain ⟨hkind, payloadBytes, payload, envBytes, hints, rc, inp, _tc, _cl, a,
     expectedCore, hext, hclm, hing, _henv, _hrole, hchk, hshape, hbuild, hcase⟩ :=
     Exe.Cert.verifyExeBytesGroundedWith_sound h
-  refine ⟨hbn, hkind, payloadBytes, payload, envBytes, hints, rc, inp, a, expectedCore,
+  refine ⟨hkind, payloadBytes, payload, envBytes, hints, rc, inp, a, expectedCore,
     hext, hclm, hing, hchk, hshape, hbuild, ?_⟩
   rcases hcase with ⟨_, cert, hcert, hrun, hg⟩ | ⟨_, cert, rcArt, hcert, hrun, hto, hg⟩ |
       ⟨_, cert, optArt, hcert, hrun, hto, hg⟩ | ⟨_, cert, optArt, hcert, hrun, hto, hg⟩
@@ -324,7 +323,7 @@ theorem neverTraps_of_verifyExeBytesGroundedWith
     (h : Exe.Cert.verifyExeBytesGroundedWith shape gZ gRc gRcF bytes extEnv? extEq? limits =
       .ok vg) :
     NeverTraps limits bytes vg.verified := by
-  obtain ⟨-, hkind, payloadBytes, _payload, envBytes, hints, _rc, inp, _tc, _cl, a,
+  obtain ⟨hkind, payloadBytes, _payload, envBytes, hints, _rc, inp, _tc, _cl, a,
     expectedCore, hext, -, hing, henv, -, hchk, -, hbuild, hcase⟩ :=
     Exe.Cert.verifyExeBytesGroundedWith_sound h
   refine ⟨payloadBytes, expectedCore, envBytes, hints, inp, a, hext, hchk, hing, henv,
@@ -369,7 +368,7 @@ theorem neverTraps_of_verifyExeBytesGroundedBytes {bytes : ByteArray}
     (h : Exe.Cert.verifyExeBytesGroundedBytes bytes extEnv? extEq? limits = .ok vg)
     (V : Type u) [Ix.Kernel.SetTheory V] :
     NeverTraps limits bytes vg.verified := by
-  obtain ⟨-, hkind, payloadBytes, _payload, envBytes, hints, rc, inp, a, r0, ids, _ann, inpExe,
+  obtain ⟨hkind, payloadBytes, _payload, envBytes, hints, rc, inp, a, r0, ids, _ann, inpExe,
     ce, hext, -, -, -, hing, henv, -, hrep, hbuild, hchk, -, hr0, hids, -, htf, -⟩ :=
     Exe.Cert.verifyExeBytesGroundedBytes_sound h
   refine ⟨payloadBytes, ce.checked.bytes, envBytes, hints, inp, a, hext, hchk, hing, henv,

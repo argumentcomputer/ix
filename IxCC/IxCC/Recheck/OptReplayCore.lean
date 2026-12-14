@@ -46,7 +46,7 @@ def optStage (deny : Lir.Opt.CopyDeny) (p : Lir.Program) (t : Lir.Opt.Trace) : E
   (Lir.Opt.replayTrace deny p t).mapError fun message => { stage := .select, code := "lir.opt", message }
 
 /-- Validate an externally supplied optimized `Lir.Program` (and optional
-explicit proof plan) against `p` (the `--bignat` route's library optimisation). -/
+explicit proof plan) against lowered program `p`. -/
 def checkOptCert (p optLir : Lir.Program) (optPlan : Option Lir.Opt.ProgPlan) :
     Except Err Lir.Program :=
   match optPlan with

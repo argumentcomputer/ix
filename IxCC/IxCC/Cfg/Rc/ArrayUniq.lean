@@ -1183,9 +1183,10 @@ def wrapSetUniqBoxed (decFn : Lir.FunId) : Lir.Func where
   blocks := #[
     -- 0: empty check
     { term := .br .tnz .w64 (v 0) (i 1) (to 4) (to 1) },
-    -- 1: untag idx + bounds check
+    -- 1: decode idx by `ror (w - 1), 1` (a leaf-cell natural decodes `≥ 2^63`) + bounds check
     { body := #[
-        .assign 3 (.bin .shr .w64 (v 1) (i 1)),
+        .assign 6 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 3 (.bin .ror .w64 (v 6) (i 1)),
         .assign 4 (.load .w64 .zero (cellAddr 0 8))]
       term := .br .uge .w64 (v 3) (v 4) (to 4) (to 2) },
     -- 2: load old, store new, skip dec if odd immediate
@@ -1295,9 +1296,9 @@ def elemAddrK (k : ElemKind) (arr idx : Lir.VReg) : Lir.Addr :=
 def setUniqExtra (k : ElemKind) : Nat :=
   if k.isBoxed then 5 else 3
 
-/-- Number of fresh temporary VRegs consumed by `expandArrSetUniq` (3 for packed, 4 for boxed). -/
+/-- Number of fresh temporary VRegs consumed by `expandArrSetUniq` (3 for packed, 5 for boxed). -/
 def setUniqTemps (k : ElemKind) : Nat :=
-  if k.isBoxed then 4 else 3
+  if k.isBoxed then 5 else 3
 
 /-- Number of closed blocks emitted by `expandEnsureUniq` (always 3). -/
 def ensureUniqExtra : Nat := 3
@@ -1318,15 +1319,14 @@ def expandArrSetUniq (decProc : Lir.FunId) (cold : Bool)
   let t0 := nextTmp
   let tVal := nextTmp + 1
   let tSz := nextTmp + 2
-  let idxStmt : Lir.Stmt :=
-    if k.isBoxed then .assign t0 (.bin .shr .w64 idx (.imm 1))
-    else .assign t0 (.arg idx)
   if k.isBoxed then
     let tOld := nextTmp + 3
+    let tX := nextTmp + 4
     let trapLbl := cur + 4
     let joinLbl := cur + 5
     let b0 : Lir.Block :=
-      { params, body := (Lir.Stmt.assign tVal (.arg val) :: idxStmt :: acc).reverse.toArray
+      { params, body := (Lir.Stmt.assign tVal (.arg val) :: Lir.Stmt.assign t0 (.bin .ror .w64 (.v tX) (.imm 1)) ::
+          Lir.Stmt.assign tX (.bin .sub .w64 idx (.imm 1)) :: acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
         cold }
     let b1 : Lir.Block :=
@@ -1347,12 +1347,12 @@ def expandArrSetUniq (decProc : Lir.FunId) (cold : Bool)
       { body := #[]
         term := .trap
         cold := true }
-    ([b0, b1, bStore, bDec, bTrap], joinLbl, nextTmp + 4, [dst], [])
+    ([b0, b1, bStore, bDec, bTrap], joinLbl, nextTmp + 5, [dst], [])
   else
     let trapLbl := cur + 2
     let contLbl := cur + 3
     let b0 : Lir.Block :=
-      { params, body := (Lir.Stmt.assign tVal (.arg val) :: idxStmt :: acc).reverse.toArray
+      { params, body := (Lir.Stmt.assign tVal (.arg val) :: Lir.Stmt.assign t0 (.arg idx) :: acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
         cold }
     let b1 : Lir.Block :=

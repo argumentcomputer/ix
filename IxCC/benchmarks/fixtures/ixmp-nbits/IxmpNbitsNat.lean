@@ -1,8 +1,7 @@
 /-! # IxMP fixture `ixmp-nbits`: the `Nat` twin
 
 The same computation as `IxmpNbits.lean` with Lean's `Nat` (`<<<`, `>>>`, `&&&`, `|||`, `^^^`, `- 1`,
-`Nat.log2`, `/`, `%`): the harness's independent oracle (`lean -c`, GMP) and, under `--bignat`, the
-side-path baseline row. Generator and checksum copied from `IxmpNdivNat.lean`. -/
+`Nat.log2`, `/`, `%`): the harness's independent oracle (`lean -c`, GMP). Generator and checksum copied from `IxmpNdivNat.lean`. -/
 namespace IxmpNbitsNat
 
 def top : UInt64 := (1 : UInt64) <<< 63

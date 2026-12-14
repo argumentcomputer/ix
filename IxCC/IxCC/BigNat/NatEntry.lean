@@ -17,34 +17,31 @@ An entry applies no `Nat` operation to an operand except through `toLimbs`; the 
 are, so those algorithms' arithmetic on the count is ordinary `Nat` arithmetic and is exact for
 every count.
 
-These replace the entries over `SlowNat` (`IxCC.BigNat.Entry`), which stay only for the frozen
-`--bignat` side path and are to be removed with it.
+## Internal quantities
 
-## Internal quantities (a statement, not proved)
+Compiled through the pipeline, the library's functions (every function an entry reaches) take no
+slow-path call: each `Nat` primitive inside them has its fast path and, when a value leaves the
+tagged range, the resource stop `.heap` (`IxCC.Rt.NatCells.NatSlow.library`), never a call back
+into an entry. What keeps that stop to operands that cannot be in memory is enforced as follows.
 
-Compiled through the pipeline, every `Nat` operation inside the library has a fast path and a
-cold slow-path call back into these entries; the call is correct if taken (design note 4.5), so
-nothing below is needed for `NatLib.Spec`. It is what would make the cold calls unreachable.
-The lemma would be about the library's image `L` at `Fir`, with an instrumented run that
-records each `Nat` primitive it executes: for every entry and literal arguments with
+* Limb arithmetic is word arithmetic: `IxCC.BigNat.LimbOps` is defined over `IxMP.Word`, so no
+  limb, carry, product or quotient passes through a `Nat` operation.
+* No limb read as a natural feeds growing arithmetic: the native lowering refuses a program in
+  which a library function applies `Nat` addition, multiplication, power or left shift to a value
+  derived from `UInt64.toNat` (`IxCC.Cfg.Rc.NatCells.libraryWordRefusal`, diagnostic
+  `natRep.libraryOverflow`), and one in which a function is reached both from an entry and from
+  the program's other roots (`librarySharing`).
+* Counts are clamped: `pow` and `shiftRight` decide a count of at least `2^63` on its limbs
+  (`countBig`) and answer without the limb algorithm when the result is determined (`pow` of `0`
+  or `1`, `shiftRight` of any operand of at most `2^57` limbs). `shiftLeft` of `0` uses no count;
+  any other `pow` or `shiftLeft` by such a count has a result that cannot be allocated.
 
-* every operand that goes through `toLimbs` below `2^(64·2^57)`, i.e. fewer than `2^57` limbs
-  (`IxCC.NatRep.size_toLimbs_le_iff`), and likewise the result (`mul`: the sum of the limb
-  counts; `pow`: the base's limb count times the exponent; `shiftLeft`: the limb count plus
-  `s / 64 + 1`), and
-* the count of `shiftLeft`, `shiftRight` and the exponent of `pow` below `2^63`,
-
-every operand and result of every executed `Nat` primitive is below `2^63` (indices and loop
-bounds are at most a limb count plus one, `log2` is below `64·2^57 = 2^63`, the decimal fuels
-are linear in the limb count). Proving it needs that instrumented semantics; per loop it is
-the observation that each index is bounded by a limb count. The first condition holds for any
-operand in memory (x86-64 user space is below `2^47` bytes, `2^44` limbs). The second does not:
-`shiftRight a (2^64)` and `pow 1 (2^64)` have small results and operands of two limbs, but
-`BigNat.shiftRight` and `BigNat.pow` compute `s == 0`, `s / 64`, `s % 64`, `e == 0` on the count
-itself, so those slow paths are reachable (and correct). A clamp of the count in these two
-entries would remove them: a count of at least `2^63` gives `0` for `shiftRight` of any operand
-in memory, `0` or `1` for `pow` of `0` or `1`, and otherwise a result that does not fit in
-memory.
+What remains is index and loop arithmetic (indices, lengths, `s / 64`, decimal fuels), whose
+values are at most a limb count times `64` plus a constant, below `2^63` for any operand of fewer
+than `2^57` limbs (`IxCC.NatRep.size_toLimbs_le_iff`). That bound is a statement about the
+library's code, not a proved lemma: it would need a semantics that records each executed `Nat`
+primitive. Nothing in `NatLib.Spec` depends on it; it is what makes `.heap` the only outcome of an
+overflow inside the library.
 -/
 
 set_option autoImplicit false
@@ -52,6 +49,14 @@ set_option autoImplicit false
 namespace IxCC.BigNat.NatEntry
 
 open IxCC.NatRep (toLimbs ofLimbs)
+
+/-! ## Counts -/
+
+/-- Whether a count (an exponent or a shift) is at least `2^63`, decided on its limbs: at run
+time such a count is a limb cell, so a `Nat` comparison on it would be a slow-path call. -/
+def countBig (s : Nat) : Bool :=
+  let sl := toLimbs s
+  1 < sl.size || (0 : UInt64) < getLimb sl 0 >>> 63
 
 /-! ## Arithmetic -/
 
@@ -79,9 +84,13 @@ def div (a b : Nat) : Nat :=
 def mod (a b : Nat) : Nat :=
   ofLimbs (BigNat.mod (toLimbs a) (toLimbs b))
 
-/-- Slow path of `Nat.pow`. -/
+/-- Slow path of `Nat.pow`. For an exponent of at least `2^63` (`countBig`) and a base `0` or `1`,
+the result is the base. Any other base with such an exponent has a power of at least `2^63`
+bits, which cannot be allocated: the library's arithmetic on the exponent stops. -/
 def pow (a e : Nat) : Nat :=
-  ofLimbs (BigNat.pow (toLimbs a) e)
+  let al := toLimbs a
+  if countBig e && al.size ≤ 1 && getLimb al 0 ≤ 1 then a
+  else ofLimbs (BigNat.pow al e)
 
 /-- Slow path of `Nat.gcd`. -/
 def gcd (a b : Nat) : Nat :=
@@ -119,13 +128,19 @@ def lor (a b : Nat) : Nat :=
 def xor (a b : Nat) : Nat :=
   ofLimbs (BigNat.xor (toLimbs a) (toLimbs b))
 
-/-- Slow path of `Nat.shiftLeft`. -/
+/-- Slow path of `Nat.shiftLeft`. Needs no clamp of the count: `BigNat.shiftLeft` answers `#[]`
+for a zero operand before it reads the count, and any other operand shifted by `2^63` or more
+has a result that cannot be allocated. -/
 def shiftLeft (a s : Nat) : Nat :=
   ofLimbs (BigNat.shiftLeft (toLimbs a) s)
 
-/-- Slow path of `Nat.shiftRight`. -/
+/-- Slow path of `Nat.shiftRight`. A count of at least `2^63` (`countBig`) shifts out every bit
+of an operand of at most `2^57` limbs (at most `2^63` bits), so the result is `0` without
+the library's arithmetic on the count. -/
 def shiftRight (a s : Nat) : Nat :=
-  ofLimbs (BigNat.shiftRight (toLimbs a) s)
+  let al := toLimbs a
+  if countBig s && al.size ≤ 144115188075855872 then 0
+  else ofLimbs (BigNat.shiftRight al s)
 
 /-- Slow path of `Nat.log2` (`log2 0 = 0`). -/
 def log2 (a : Nat) : Nat :=
