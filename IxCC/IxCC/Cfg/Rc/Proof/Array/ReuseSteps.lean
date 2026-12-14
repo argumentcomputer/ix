@@ -65,7 +65,7 @@ theorem arrRawTablesOf_reuse_abi (F : Fir.Program) (P : Program) (pairs : List (
     dsimp only
     rw [h1, ite_eq_right (by decide)]
 
-private theorem arr_reset_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
+theorem arr_reset_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
     {s : Nat} {x : Fir.Var} {ctor : Fir.CtorInfo}
     {fields : List (Option Fir.Var)} {uniq : Bool} {xIsDun : Bool} {Γ' : Ctx}
     (h : Γ.reset ctors s x ctor fields uniq K xIsDun = .ok Γ') :
@@ -130,7 +130,7 @@ private theorem arr_reset_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
                       simp only [hprom, Except.ok.injEq] at h
                       exact ⟨hct', hnz, hns, cls, rfl, rfl, hco', hfl', rfl, huq', Γ₁, Γ₂, rfl, hprom, h.symm⟩
 
-private theorem arr_reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
+theorem arr_reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : Ctx}
     {x : Fir.Var} {s : Nat} {ctor : Fir.CtorInfo}
     {args : List Fir.Arg} {uniq : Bool} {Γ' : Ctx}
     (h : Γ.reuse ctors x s ctor args uniq K = .ok Γ') :
@@ -191,7 +191,7 @@ private theorem arr_reuse_inv {ctors : List Lam.CtorInfo} {K : Lam.Known} {Γ : 
                     simp only [ht, Except.ok.injEq] at h
                     exact ⟨rfl, hct', hnz, hns, slotCls, slotUniq, rfl, hal', rfl, huq', Γ₂, rfl, h.symm⟩
 
-private theorem arr_promoteResetFields_props {Γ0 : Ctx} {x : Fir.Var} {key : Key.CtorKey}
+theorem arr_promoteResetFields_props {Γ0 : Ctx} {x : Fir.Var} {key : Key.CtorKey}
     {xIsDun : Bool} {U : Src.NatSet} (hpn : ∀ z, Γ0.projOf.get? z ≠ none → U.contains z = false) :
     ∀ {idx : Nat} {fields : List (Option Fir.Var)} {Γc Γ₂ : Ctx},
       ArrayUniq.UOk Γc U →
@@ -236,7 +236,7 @@ private theorem arr_promoteResetFields_props {Γ0 : Ctx} {x : Fir.Var} {key : Ke
         · cases hm
         · exact hm
 
-private theorem arr_ctx_release_avail_sub {Γ : Ctx}
+theorem arr_ctx_release_avail_sub {Γ : Ctx}
     (hepoch : ∀ y e, Γ.brw.get? y = some e → e ≤ Γ.epoch)
     {z : Fir.Var} (hz : Γ.release.avail z = true) : Γ.avail z = true := by
   simp only [Ctx.avail_eq, Ctx.release, Ctx.isImm, Ctx.tokens, Ctx.borrowed, Ctx.isPbrw,
@@ -247,13 +247,13 @@ private theorem arr_ctx_release_avail_sub {Γ : Ctx}
   · exfalso; have hge := hepoch z (Γ.epoch + 1) (by simpa using h3); omega
   · exact .inr h4
 
-private theorem arr_ctx_addUniqOwn_avail_ne {Γ : Ctx} {x z : Fir.Var} (hne : z ≠ x)
+theorem arr_ctx_addUniqOwn_avail_ne {Γ : Ctx} {x z : Fir.Var} (hne : z ≠ x)
     (hz : (Γ.addUniqOwn x).avail z = true) : Γ.avail z = true := by
   simp only [Ctx.avail_eq, Ctx.addUniqOwn, Ctx.addOwn, Ctx.isImm, Ctx.tokens, Ctx.borrowed,
     Ctx.isPbrw, Src.NatMap.getD, Src.NatMap.get?_insert, hne, ↓reduceIte] at hz ⊢
   exact hz
 
-private theorem arr_takeArgs_avail {Γ Γ' : Ctx} {args : List Fir.Arg}
+theorem arr_takeArgs_avail {Γ Γ' : Ctx} {args : List Fir.Arg}
     (ht : Γ.takeArgs args = .ok Γ') : ∀ y, Fir.Arg.var y ∈ args → Γ.avail y = true := by
   induction args generalizing Γ with
   | nil => intro _ hm; cases hm
@@ -311,7 +311,7 @@ private theorem arr_envRoots_perm {ρ : Own.Env} {xs ys : List Nat}
     obtain ⟨v2, h2, hs2⟩ := ih2 h1
     exact ⟨v2, h2, fun l => (hs1 l).trans (hs2 l)⟩
 
-private theorem reuse_slotVals_erase_sameRefs {Γ Γ' : Ctx} {rslots : Src.NatMap RVal}
+theorem reuse_slotVals_erase_sameRefs {Γ Γ' : Ctx} {rslots : Src.NatMap RVal}
     {slotVals slotVals' : List RVal} {s : Nat} {sv : RVal}
     (hs1 : ∃ keys, Ctx.SlotKeys Γ keys ∧ Own.Plain.EnvRoots rslots keys slotVals)
     (hs2 : ∃ keys', Ctx.SlotKeys Γ' keys' ∧ Own.Plain.EnvRoots (rslots.erase s) keys' slotVals')
@@ -353,14 +353,14 @@ private theorem reuse_bindParams_range_aux : ∀ (n off : Nat) (env : Lir.Env) (
         have := hhi j' (by omega)
         simpa [show off + (j' + 1) = off + 1 + j' by omega] using this
 
-private theorem reuse_bindParams_range (n : Nat) (ws : List Lir.Word) (hlen : ws.length = n) :
+theorem reuse_bindParams_range (n : Nat) (ws : List Lir.Word) (hlen : ws.length = n) :
     ∃ env', Lir.bindParams {} (List.range n) ws = some env' ∧
       ∀ j (hj : j < n), env'[j]? = some (ws[j]'(by omega)) := by
   obtain ⟨env', hbp, _, hset⟩ := reuse_bindParams_range_aux n 0 {} ws hlen
   refine ⟨env', ?_, fun j hj => by simpa using hset j hj⟩
   simpa using hbp
 
-private theorem arr_heapHistory_reuseCell {nc : Bool} {H H' : Heap nc} {l : Nat} {b' : Body}
+theorem arr_heapHistory_reuseCell {nc : Bool} {H H' : Heap nc} {l : Nat} {b' : Body}
     (hc : H.cell? l = some (.live 1 .dyn b'))
     {b'' : Body} (hrc : reuseCell H l b'' = some (.loc H.size, H'))
     (addresses : AddressMap) (address : Lir.Word) :
@@ -370,7 +370,7 @@ private theorem arr_heapHistory_reuseCell {nc : Bool} {H H' : Heap nc} {l : Nat}
   refine ⟨reusedHeap_size H l b'', ⟨by rw [reusedHeap_size]; omega, ?_⟩⟩
   intro loc hlt; simp [placeAddr, Nat.ne_of_lt hlt]
 
-private theorem arr_envBounded_insert {n : Nat} {env : Own.Env}
+theorem arr_envBounded_insert {n : Nat} {env : Own.Env}
     (hb : Own.Plain.EnvBounded n env) {x : Nat} {v : RVal} (hv : Own.Plain.Bounded n v) :
     Own.Plain.EnvBounded n (env.insert x v) := by
   intro y u hy
@@ -378,7 +378,7 @@ private theorem arr_envBounded_insert {n : Nat} {env : Own.Env}
   · subst h; rw [Src.NatMap.get?_insert_self] at hy; cases hy; exact hv
   · rw [Src.NatMap.get?_insert_ne _ _ h] at hy; exact hb y u hy
 
-private theorem arr_shape_withCode {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
+theorem arr_shape_withCode {F : Fir.Program} {H : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {f : Nat} {Γ : Ctx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {c₁ c₂ : Own.Plain.Code}
@@ -395,7 +395,7 @@ private theorem arr_shape_withCode {F : Fir.Program} {H : Own.Heap nc} {addresse
     joinsOk := s.joinsOk
     joinsImmRepOk := s.joinsImmRepOk }
 
-private theorem reuse_args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
+theorem reuse_args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
     {fs fs0 : Fir.Shape.FunShapes} {ρ : Own.Env} {tbl : Array Bool}
     (href : FsRefines fs fs0)
     (htbl : Fir.ShapeInfer.allBoxedTableOk cert tbl = true) :
@@ -424,7 +424,7 @@ private theorem reuse_args_valRepOk_of_flow {cert : Fir.Shape.ShapeCert} {rep : 
           (reuse_args_valRepOk_of_flow href htbl hrest hflow.2 hvas
             (fun b u hb hu => hrep b u (List.mem_cons_of_mem _ hb) hu))
 
-private theorem reuse_args_allBoxed_of_flow_any {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
+theorem reuse_args_allBoxed_of_flow_any {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal}
     {fs : Fir.Shape.FunShapes} {ρ : Own.Env} {tbl : Array Bool}
     (htbl : Fir.ShapeInfer.allBoxedTableOk cert tbl = true) :
     ∀ {as : List Fir.Arg} {vs : List Own.RVal},
@@ -450,7 +450,7 @@ private theorem reuse_args_allBoxed_of_flow_any {cert : Fir.Shape.ShapeCert} {re
         · exact reuse_args_allBoxed_of_flow_any htbl hflow.2 hvas
             (fun b u hb hu => hrep b u (List.mem_cons_of_mem _ hb) hu) v hv'
 
-private theorem arr_evalArgs_mem_den {H' : Heap} {ρo : Own.Env} {as : List Fir.Arg}
+theorem arr_evalArgs_mem_den {H' : Heap nc} {ρo : Own.Env} {as : List Fir.Arg}
     {vs : List RVal} {ws : List Fir.Val}
     (hev : Own.evalArgs ρo as = some vs) (hden : Sem.Forall2 (Own.Proof.Den H') vs ws) :
     ∀ a v, a ∈ as → Own.evalArg ρo a = some v → ∃ w, Own.Proof.Den H' v w := by
@@ -472,7 +472,7 @@ private theorem arr_evalArgs_mem_den {H' : Heap} {ρo : Own.Env} {as : List Fir.
           · rw [h0] at hv; cases hv; exact ⟨_, hd0⟩
           · exact ih h1 hds a v hm' hv
 
-private theorem arr_ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+theorem arr_ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs}
     {uniqs : Own.Plain.UniqSigs} {ctor : Fir.CtorInfo} {cls : Nat}
     (checked : checkScopedProgram F bodies P borrows uniqs = true)
@@ -488,10 +488,11 @@ private theorem arr_ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap 
   refine ⟨by rw [arrTablesOf_ctors, hctors]; exact hof, ?_, htag⟩
   simp [Rt.Lower.isNatKey, arrTablesOf_known, hknown, beq_false_of_ne hnz, beq_false_of_ne hns]
 
-private theorem arr_ctor_ne_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+/-- `arr_ctor_ne_arr` with the scoped gate in either ownership mode. -/
+theorem arr_ctor_ne_arrN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     {ctor : Fir.CtorInfo}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     (hnoArr : (!decide ((P.base.ctors.any (·.key == .arr)) = true)) = true)
     (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor) :
     ctor.key ≠ .arr := by
@@ -507,7 +508,16 @@ private theorem arr_ctor_ne_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain
         List.find?_some (p := fun (z : Lam.CtorInfo) => z.key == .arr) hf⟩
     simp [hany] at hnoArr
 
-private theorem toFirList_to_dens {H : Heap} :
+theorem arr_ctor_ne_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {ctor : Fir.CtorInfo}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (hnoArr : (!decide ((P.base.ctors.any (·.key == .arr)) = true)) = true)
+    (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor) :
+    ctor.key ≠ .arr :=
+  arr_ctor_ne_arrN (nc := false) checked hnoArr hof
+
+theorem toFirList_to_dens {H : Heap nc} :
     ∀ {vs : List RVal} {ws : List Fir.Val},
       Own.toFirList H (H.size + 1) vs = some ws → Sem.Forall2 (Own.Proof.Den H) vs ws
   | [], [], _ => .nil
@@ -532,7 +542,7 @@ private theorem toFirList_to_dens {H : Heap} :
         obtain ⟨rfl, rfl⟩ := h
         exact .cons h1 (toFirList_to_dens h2)
 
-private theorem listRel_getElem? {α β : Type} {R : α → β → Prop} :
+theorem listRel_getElem? {α β : Type} {R : α → β → Prop} :
     ∀ {xs : List α} {ys : List β}, ListRel R xs ys →
       ∀ {j : Nat} {x : α}, xs[j]? = some x → ∃ y, ys[j]? = some y ∧ R x y
   | [], [], .nil, _, _, h => by simp at h
@@ -543,7 +553,7 @@ private theorem listRel_getElem? {α β : Type} {R : α → β → Prop} :
     simp only [List.getElem?_cons_succ] at h ⊢
     exact listRel_getElem? hrest h
 
-private theorem arr_fails_prefix_res {α β : Type} {step : α → Sem.Step α β} {s s' : α} {c : Nat}
+theorem arr_fails_prefix_res {α β : Type} {step : α → Sem.Step α β} {s s' : α} {c : Nat}
     (h : Sem.Star step s c s') (hf : Sem.Fails step s') : Sem.Fails step s :=
   let ⟨c', t, r, ht, hr⟩ := hf
   ⟨c + c', t, r, h.trans ht, hr⟩

@@ -1578,3 +1578,18 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_reset_wrapper_shared_exec_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_reset_wrapper_shared_exec_heap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_evalArgs_mem_den' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_evalArgs_mem_den
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.toFirList_to_dens' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.toFirList_to_dens
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_ctor_ne_arrN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_ctor_ne_arrN
+
+/-- info: 'IxCC.Own.Plain.succ_proj_step_refs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.succ_proj_step_refs
+
+/-- info: 'IxCC.Own.Plain.rhs_step_nonprimN_refs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.rhs_step_nonprimN_refs

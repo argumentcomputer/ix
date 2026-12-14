@@ -417,8 +417,9 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
     exact ⟨owned₂, pre₃.bindBorrow hx hd hbrw (fun l _ h => himm l h) hbal, hs⟩
 
 /-- A binding that calls nothing and is not a primitive, against the source's step, in either
-mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`). -/
-theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
+mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`), with its roots
+at a projection: a projection keeps the heap and the owned roots. -/
+theorem rhs_step_nonprimN_refs {F : Fir.Program} (_pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
@@ -430,7 +431,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
-      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv ∧
+      (∀ y c i, r = .proj y c i → H' = H ∧ owned' = owned) := by
   have same : ReachablePreserved H H external := ReachablePreserved.refl H external
   have sameP : PrivPreserved H H priv := PrivPreserved.refl
   cases r with
@@ -462,10 +464,12 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             | loc l => exact absurd rfl (himm l)
             | ctor0 c => exact hvu
             | lit _ | erased => trivial
-          exact ⟨u', H, owned, hev, st.pre.bindImmUniq hx hd himmU st.counts, same, sameP⟩
+          exact ⟨u', H, owned, hev, st.pre.bindImmUniq hx hd himmU st.counts, same, sameP,
+            fun _ _ _ h => by cases h⟩
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte]
-          exact ⟨u, H, owned, hev, st.pre.bindImm hx hd himm st.counts, same, sameP⟩
+          exact ⟨u, H, owned, hev, st.pre.bindImm hx hd himm st.counts, same, sameP,
+            fun _ _ _ h => by cases h⟩
       | false =>
         simp only [hi, Bool.false_eq_true, ↓reduceIte] at hc
         by_cases hpb : (Γ.tokens y == 0 && Γ.isPbrw y) = true
@@ -480,7 +484,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
           have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.arg (.var y)) = .ok (u, H) := by
             simp [evalRhs, Own.evalRhs, Own.evalArg, hv]
           have hpv : ∀ l, priv l → u ≠ .loc l := fun l hl hEq => st.privNoVar l hl y havy (hEq ▸ hv)
-          exact ⟨u, H, owned, hev, st.pre.bindPbrw hx hd hreach st.counts hpv, same, sameP⟩
+          exact ⟨u, H, owned, hev, st.pre.bindPbrw hx hd hreach st.counts hpv, same, sameP,
+            fun _ _ _ h => by cases h⟩
         · have hpbF : (Γ.tokens y == 0 && Γ.isPbrw y) = false := by
             cases hb : (Γ.tokens y == 0 && Γ.isPbrw y)
             · rfl
@@ -516,7 +521,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             have hvU : UniqVal F.ctors H external ((u' :: owned₁) ++ slotVals) u' strictCtor0 :=
               hvu.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])
             refine ⟨u', H, u' :: owned₁, hev,
-              (pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v).markDun (fun hdd => ?_), same, sameP⟩
+              (pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v).markDun (fun hdd => ?_), same, sameP,
+                fun _ _ _ h => by cases h⟩
             obtain ⟨hdy, -⟩ := (Bool.and_eq_true _ _).mp hdd
             obtain ⟨u'', hu'', hdv⟩ := st.dunOk y hdy
             have : u'' = u' := Option.some.inj (hu''.symm.trans hu')
@@ -529,18 +535,21 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
               · exact absurd hb hwu
             simp only [hwuF, Bool.false_eq_true, ↓reduceIte]
             refine ⟨v, H, v :: owned₁, hev,
-              (pre₁.bindOwned hx hd hbal' hpriv_v).markDun (fun hdd => ?_), same, sameP⟩
+              (pre₁.bindOwned hx hd hbal' hpriv_v).markDun (fun hdd => ?_), same, sameP,
+                fun _ _ _ h => by cases h⟩
             obtain ⟨hdy, htk⟩ := (Bool.and_eq_true _ _).mp hdd
             exact (hwu (by simp [st.dunSubUniq y hdy, htk])).elim
     | lit l =>
       cases hc
       have : w = .lit l := (Option.some.inj (Result.ofOption_ok hw)).symm; subst this
-      refine ⟨.lit l, H, owned, by simp [evalRhs, Own.evalRhs, Own.evalArg], ?_, same, sameP⟩
+      refine ⟨.lit l, H, owned, by simp [evalRhs, Own.evalRhs, Own.evalArg], ?_, same, sameP,
+        fun _ _ _ h => by cases h⟩
       exact st.pre.bindImmUniq hx (Proof.den_lit H l) ⟨(fun _ h => by cases h), trivial⟩ st.counts
     | erased =>
       cases hc
       have : w = .erased := (Option.some.inj (Result.ofOption_ok hw)).symm; subst this
-      refine ⟨.erased, H, owned, by simp [evalRhs, Own.evalRhs, Own.evalArg], ?_, same, sameP⟩
+      refine ⟨.erased, H, owned, by simp [evalRhs, Own.evalRhs, Own.evalArg], ?_, same, sameP,
+        fun _ _ _ h => by cases h⟩
       exact st.pre.bindImmUniq hx (Proof.den_erased H) ⟨(fun _ h => by cases h), trivial⟩ st.counts
   | ctor c args =>
     replace hc : bindCtx Γ x (.ctor c args) borrows uniqs F.ctors = .ok Γ' := hc
@@ -565,11 +574,13 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
           | true =>
             simp only [↓reduceIte]
             exact ⟨.ctor0 c, H, owned, hev, st.pre.bindImmUniq hx (Proof.den_ctor0 H c)
-              ⟨(fun _ h => by cases h), fun _ => ctor0Valid_ok hcv⟩ st.counts, same, sameP⟩
+              ⟨(fun _ h => by cases h), fun _ => ctor0Valid_ok hcv⟩ st.counts, same, sameP,
+                fun _ _ _ h => by cases h⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte]
             exact ⟨.ctor0 c, H, owned, hev, st.pre.bindImm hx (Proof.den_ctor0 H c)
-              (fun _ h => by cases h) st.counts, same, sameP⟩
+              (fun _ h => by cases h) st.counts, same, sameP,
+                fun _ _ _ h => by cases h⟩
         · have hz' : (c.arity == 0) = false := by simpa using hz
           simp only [bindCtx, hz', Bool.false_eq_true, ↓reduceIte] at hc
           obtain ⟨Γ₁, ht, hΓ⟩ := except_bind_ok hc
@@ -669,7 +680,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
             (pre₂.bindUniqOwned hx hresult hbal' hvU hpvNew).markDun (fun hd =>
               ⟨by simp [Ctx.isUniq_addUniqOwn], _, Src.NatMap.get?_insert_self ..,
                 DunVal.of_alloc_fields hbal' hvU (st.pre.allDun_fields hvs hd)⟩), hreach,
-            hprivLoc.mono (fun _ h => Or.inl h)⟩
+            hprivLoc.mono (fun _ h => Or.inl h),
+            fun _ _ _ h => by cases h⟩
       · simp [Fir.evalRhs, hws, harity] at hw
   | proj y key i =>
     replace hc : bindCtx Γ x (.proj y key i) borrows uniqs F.ctors = .ok Γ' := hc
@@ -697,7 +709,8 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
         have hev : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y key' i) = .ok (v, H) := by
           rw [evalRhs_proj_of_not_succ _ _ _ (hsp y key' i rfl)]
           simp [Own.evalRhs, hvy, hview, hget, Result.ofOption, Result.map]
-        refine ⟨v, H, owned, hev, ?_, same, sameP⟩
+        refine ⟨v, H, owned, hev, ?_, same, sameP,
+          fun _ _ _ _ => ⟨rfl, rfl⟩⟩
         subst hΓ
         have hxlive : x ∈ live ++ [x] := List.mem_append_right _ (List.mem_singleton_self _)
         have hylive' : y ∈ live ++ [x] := List.mem_append_left _ hylive
@@ -727,6 +740,25 @@ theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
               hxlive hylive' hvy' hview hget hvx'
       · simp only [hk, ↓reduceIte] at hw; cases hw
   | prim op args => exact absurd rfl (hp op args)
+
+/-- A binding that calls nothing and is not a primitive, against the source's step, in either
+mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`). -/
+theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
+    (hp : ∀ op args, r ≠ .prim op args)
+    (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
+    (hsp : ∀ y c i, r = .proj y c i → nc = false ∨ (F.known.natSucc == some c && i == 0) = false)
+    {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors (natCells := nc) = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  obtain ⟨v, H', owned', hev, st', hreach, hpriv, -⟩ :=
+    rhs_step_nonprimN_refs _pins st hx hn hp hns hsp hc hw
+  exact ⟨v, H', owned', hev, st', hreach, hpriv⟩
 
 /-- A binding that calls nothing and is not an array primitive, against the source's step (the
 array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/

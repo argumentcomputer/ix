@@ -2841,8 +2841,9 @@ theorem primStep_succSig {Γ Γ' : Ctx} {x y : Var} (hc : primStep Γ succSig x 
 step under `succSig` (the scrutinee read, the result owned with one token, every non-immediate
 deeply unique variable unmarked). A natural that is not zero gives its predecessor placed by
 `placeNat` (`evalPrim natPred`): an immediate in the same heap, or a fresh natural's leaf cell; a
-constructor cell under the key gives its field with one more reference (`succField`). -/
-theorem succ_proj_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
+constructor cell under the key gives its field with one more reference (`succField`). The owned
+roots after the step hold the references of those before and of the result. -/
+theorem succ_proj_step_refs {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
     {x y : Var} (hx : x ∉ live) {c : Key.CtorKey} (hs : F.known.natSucc = some c)
@@ -2851,7 +2852,8 @@ theorem succ_proj_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
-      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv ∧
+      SameRefs owned' (v :: owned) := by
   obtain ⟨hy, hΓ⟩ := primStep_succSig hc
   obtain ⟨vy, wy, hvy, hwy, hdy⟩ := st.den y hy
   have hT : ({ ctors := F.ctors, known := F.known } : Own.Tables).known.natSucc = some c := hs
@@ -2897,14 +2899,20 @@ theorem succ_proj_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
            fun _ _ hi _ => by
              have := List.mem_of_getElem? hi; simp [succSig] at this,
            himm⟩
-        obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden sound
-        exact ⟨v, H, owned', hev.trans hpr, st', ReachablePreserved.refl H external,
-          PrivPreserved.refl⟩
+        obtain ⟨owned', st', hsame⟩ := prim_step_pure st hx hc hvs hden sound
+        refine ⟨v, H, owned', hev.trans hpr, st', ReachablePreserved.refl H external,
+          PrivPreserved.refl, fun l => ?_⟩
+        have h0 : refsIn l [v] = 0 := by
+          cases v with
+          | loc k => exact absurd rfl (himm.1 k)
+          | _ => simp [refsIn]
+        rw [show v :: owned = [v] ++ owned from rfl, refsIn_append, h0, ← hsame l]
+        omega
       · cases hk
         rw [hΓ]
         obtain ⟨st', hreach, hpriv⟩ :=
           bind_natCell_owned ((st.pre.cutDunIf true).toState st.counts) hx hge
-        exact ⟨_, _, _, hev.trans hpr, st', hreach, hpriv⟩
+        exact ⟨_, _, _, hev.trans hpr, st', hreach, hpriv, SameRefs.refl _⟩
   | none =>
     have hev0 : evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) =
         succField { ctors := F.ctors, known := F.known } ρo H y c := by
@@ -2954,8 +2962,27 @@ theorem succ_proj_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
           rw [hev0]
           simp [succField, Own.evalRhs, hvy, hview, hget, Result.ofOption, Result.map, hinc]
         rw [hΓ]
-        exact ⟨f, H', f :: owned, hev, pre.bindOwned hx hdf hb' hpv, hreach, hprivBase⟩
+        exact ⟨f, H', f :: owned, hev, pre.bindOwned hx hdf hb' hpv, hreach, hprivBase,
+          SameRefs.refl _⟩
       · simp only [hk, ↓reduceIte] at hw; cases hw
+
+/-- **The field of a `Nat.succ` in the big-`Nat` mode, against the source's step**: the checker's
+step under `succSig` (the scrutinee read, the result owned with one token, every non-immediate
+deeply unique variable unmarked). A natural that is not zero gives its predecessor placed by
+`placeNat` (`evalPrim natPred`): an immediate in the same heap, or a fresh natural's leaf cell; a
+constructor cell under the key gives its field with one more reference (`succField`). -/
+theorem succ_proj_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns)
+    {x y : Var} (hx : x ∉ live) {c : Key.CtorKey} (hs : F.known.natSucc = some c)
+    {Γ' : Ctx} (hc : primStep Γ succSig x [.var y] = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf (.proj y c 0) = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H (.proj y c 0) = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  obtain ⟨v, H', owned', hev, st', hreach, hpriv, -⟩ := succ_proj_step_refs pins st hx hs hc hw
+  exact ⟨v, H', owned', hev, st', hreach, hpriv⟩
 
 /-- **`ofLimbs` in the big-`Nat` mode, against the source's step**: the source is stuck, or both
 trap, or both return the natural: below `natCellMin` an immediate in the same heap, otherwise a
