@@ -57,6 +57,12 @@ structure StaticNatCell (mem : Memory) (addr : Word) (limbs : List Word) (n : Na
   wf : IxCC.BigNat.WF limbs.toArray
   val : IxCC.BigNat.toNat limbs.toArray = n
   ge : Own.natCellMin ≤ n
+  /-- The whole header word: scan `0`, the limb cells' tag, any size class, and the immortal count
+  (the count half is `count`). -/
+  header_word : ∃ cls, cls < 256 ∧
+    WordAt mem addr (IxCC.Rt.header 0 cls IxCC.Rt.bigNatTag IxCC.Rt.immortalRc)
+  /-- The capacity word at `+16`, at least the size. -/
+  cap_word : ∃ cap : Word, limbs.length ≤ cap.toNat ∧ WordAt mem (addr + 16) cap
 
 /-- Static leaf cells by address, with the natural each holds. -/
 abbrev StaticSet := Word → Nat → Prop
@@ -139,7 +145,8 @@ theorem StaticNatCell.frame {mem mem' : Memory} {t : Nat → Prop} {addr : Word}
   unfold Rc.Array.arrayPayloadOffset at hfit hout
   have h4 : (addr + 4).toNat = addr.toNat + 4 := addr_toNat (i := 4) (by omega)
   have h8 : (addr + 8).toNat = addr.toNat + 8 := addr_toNat (i := 8) (by omega)
-  refine ⟨h.aligned, h.nonzero, h.fit, ?_, ?_, ?_, h.wf, h.val, h.ge⟩
+  have h16 : (addr + 16).toNat = addr.toNat + 16 := addr_toNat (i := 16) (by omega)
+  refine ⟨h.aligned, h.nonzero, h.fit, ?_, ?_, ?_, h.wf, h.val, h.ge, ?_, ?_⟩
   · exact hf.valAt h.count (by rw [h4]; simp [X86.Width.bytes]; omega)
       (fun k h1 h2 => hout k (by omega) (by rw [h4] at h1 h2; simp [X86.Width.bytes] at h2; omega))
   · exact (hf.valAt (ValAt.of_wordAt h.size_word) (by rw [h8]; simp [X86.Width.bytes]; omega)
@@ -158,6 +165,55 @@ theorem StaticNatCell.frame {mem mem' : Memory} {t : Nat → Prop} {addr : Word}
     rw [hb] at hv ⊢
     exact hf.valAt hv (by rw [hj']; simp [X86.Width.bytes]; omega)
       (fun k h1 h2 => hout k (by omega) (by rw [hj'] at h1 h2; simp [X86.Width.bytes] at h2; omega))
+  · obtain ⟨cls, hcls, hw⟩ := h.header_word
+    exact ⟨cls, hcls, (hf.valAt (ValAt.of_wordAt hw) (by simp [X86.Width.bytes]; omega)
+      (fun k h1 h2 => hout k h1 (by simp [X86.Width.bytes] at h2; omega))).toWordAt⟩
+  · obtain ⟨cap, hle, hw⟩ := h.cap_word
+    exact ⟨cap, hle, (hf.valAt (ValAt.of_wordAt hw) (by rw [h16]; simp [X86.Width.bytes]; omega)
+      (fun k h1 h2 => hout k (by omega) (by
+        rw [h16] at h1 h2; simp [X86.Width.bytes] at h2; omega))).toWordAt⟩
+
+/-- A static leaf cell reads back as its natural (`Rt.readbackNatWord`, the `Nat` case of
+`Rt.readbackBig`). -/
+theorem StaticNatCell.readbackNatWord {mem : Memory} {addr : Word} {limbs : List Word} {n : Nat}
+    (h : StaticNatCell mem addr limbs n) : IxCC.Rt.readbackNatWord mem addr = some n := by
+  obtain ⟨cls, hcls, hhw⟩ := h.header_word
+  obtain ⟨cap, hle, hcw⟩ := h.cap_word
+  have hfit := h.fit
+  unfold Rc.Array.arrayPayloadOffset at hfit
+  have hev : (addr &&& 1 == 1) = false := by rw [even_of_aligned h.aligned]; rfl
+  have hsz : (UInt64.ofNat limbs.length).toNat = limbs.length := by
+    rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+  have hpay : IxCC.Rt.Rc.Array.ArrayPayload mem addr (.limbs limbs) := fun j hj =>
+    ValAt.toWordAt (h.elems j hj)
+  have htag : IxCC.Rt.bigNatTag < 65536 := by unfold IxCC.Rt.bigNatTag; omega
+  have hrc : IxCC.Rt.immortalRc < 2 ^ 32 := by unfold IxCC.Rt.immortalRc; omega
+  have hlimb : IxCC.Rt.Readback.readbackLimbArray mem addr = some limbs.toArray := by
+    unfold IxCC.Rt.Readback.readbackLimbArray
+    have r0 : mem.read64? addr = .ok (IxCC.Rt.header 0 cls IxCC.Rt.bigNatTag IxCC.Rt.immortalRc) :=
+      hhw.read64
+    have r8 : mem.read64? (addr + 8) = .ok (UInt64.ofNat limbs.length) := h.size_word.read64
+    have r16 : mem.read64? (addr + 16) = .ok cap := hcw.read64
+    rw [hev, ite_eq_right (fun h => absurd h Bool.false_ne_true), r0, r8, r16]
+    have hs0 := IxCC.Rt.Rc.header_scan (scan := 0) (by omega) hcls htag hrc
+    have ht0 := IxCC.Rt.Rc.header_tag (scan := 0) (by omega) hcls htag hrc
+    simp only [hs0, ht0, hsz, decide_eq_true hle, IxCC.Rt.Readback.readWordsRange_of_limbs hpay,
+      Option.map_some]
+    simp only [IxCC.Rt.Rc.Array.ArrayKind.scan, IxCC.Rt.Rc.Array.ArrayKind.tag, IxCC.Rt.bigNatTag,
+      IxCC.X86.ELFRodata.tagLimbArray]
+    rfl
+  rw [IxCC.Rt.BigNat.readbackNatWord_eq_readbackBigNat]
+  unfold IxCC.Rt.Readback.readbackBigNat
+  rw [hev, ite_eq_right (fun h => absurd h Bool.false_ne_true), hlimb]
+  have hcan := (IxCC.Rt.Readback.isCanonicalBigNat_iff limbs.toArray).mpr
+    ⟨h.wf, by rw [h.val]; exact h.ge⟩
+  simp [hcan, h.val]
+
+/-- Every static leaf cell of `S` reads back as its natural. -/
+theorem StaticNatCells.readbackNatWord {mem : Memory} {S : StaticSet} (h : StaticNatCells mem S)
+    {a : Word} {n : Nat} (hs : S a n) : IxCC.Rt.readbackNatWord mem a = some n :=
+  let ⟨_, hc⟩ := h a n hs
+  hc.readbackNatWord
 
 /-- Static leaf cells none of whose bytes a memory change touches. -/
 theorem StaticNatCells.frame {mem mem' : Memory} {t : Nat → Prop} {S : StaticSet}

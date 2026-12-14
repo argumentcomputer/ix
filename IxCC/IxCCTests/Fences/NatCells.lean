@@ -607,3 +607,11 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.Box.eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.eval_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.readbackNatWord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.readbackNatWord
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.readbackNatWord' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.readbackNatWord
