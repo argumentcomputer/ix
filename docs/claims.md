@@ -139,6 +139,64 @@ The honest-verifier zero-knowledge result uses fixed challenges and the
 Lean-model prover. The Rust prover derives salts with keyed BLAKE3 from
 a 32-byte seed and has no proved hiding guarantee.
 
+### Scope limits
+
+Each of the following is a property a reader might expect and that no theorem
+in this tree states. The identifiers are those of the December 2026 audit.
+
+**An IxCK accept is a statement about Ix's rules, not about Lean's kernel (IX-46).**
+An accepted environment has a model under the Ix rules. Whether Lean's kernel
+accepts the same declarations is a separate question, and no theorem relates
+the two. IxCK's conversion is wider than Lean's in three places
+([the rules](../IxCK/Kernel/Rules/Rel.lean)): `DefEq.proofIrrel` relates two
+proofs without comparing their propositions, `DefEq.proofFast` decides on head
+information, and `DefEq.unitLike` relates unit-like inhabitants without
+comparing universe levels. Each of these rules is sound in the model. IxCK is
+narrower elsewhere: theorems, opaque constants and typing-tier declarations do
+not unfold. The [CI comparison](../Scripts/CheckIxckDifferential.py) runs Lean
+and `ixck` on four small sources, all of which Lean accepts, and compares
+recorded verdicts. It contains no source that Lean rejects and gives no general
+equivalence result. One recorded difference is in the
+[must-reject corpus](../Tests/Ix/IxVM/MustReject.lean): IxCK and IxVM-C accept
+the `eta/iPos` equality by `rfl`, which Lean 4.34.1 rejects. That an accepted
+environment is the one a Lean source meant is the subject of the compiler
+theorem and of the address comparison in section 3. The kernel theorems do not
+state it.
+
+**IxVM-C's consumer-level no-`False` statement covers singleton constants only (IX-19).**
+The semantic conclusion of the compiled route, `CheckSelfContainedSemantic`
+([compiled verifier semantics](../IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean)),
+says that the claimed constant is stored in the loaded environment and that
+the environment has a model. That part holds for every target. For a constant
+that stands alone, `DeclMatchesSingleton` also ties the type and value the
+kernel checked to the stored record. For a member of a mutual definition
+block, `DeclFromLoaded` fixes the member's name and kind and leaves its type
+and value unconstrained. For members of inductive blocks,
+`IndBlockMemberOrigin` is a condition on names. The corollary a consumer would
+use, `verify_check_no_False_runHashed_anyAdvice`
+([its statement](../IxCCAiur/IxCCAiur/IxVM/AxiomsTreeSemantics.lean)), takes
+`IsRefFalseConst`: the target is a single definition or axiom whose stored
+type is a reference to `False`. No theorem states the same for a member of a
+mutual block. The audit reports no input on which the stored and checked
+declarations of a block member differ, and it did not review the functions
+that convert stored blocks.
+
+**Two bidirectional-claim results carry a hypothesis that nothing discharges (IX-62).**
+In [the bidirectional claim module](../IxCCAiur/IxCCAiur/BidirectionalClaim.lean),
+`fib_bidirectional_typedCert_goldilocks` and
+`fib_5_bidirectional_typedCert_goldilocks` take
+`hRefRefl : ∀ r : Modules.Ref, (r == r) = true`. `Modules.Ref` is a nested
+inductive that derives `BEq` and no lawfulness instance
+([its definition](../Aiur/Aiur/Modules/AST.lean)), Lean compiles the derived
+comparison to an opaque function ([note](../IxCCAiur/IxCCAiur/FibCert.lean)),
+and no declaration in the tree proves the hypothesis. These two theorems
+therefore do not witness non-vacuity of the typed-certificate statement. The
+results that do not take `hRefRefl` are stated for the source program and not
+for `CompiledCert.TypedCert`: `fib_5_unconditional_forward_and_backward` has no
+hypothesis, while `fib_bidirectional_source_goldilocks` and
+`fib_5_bidirectional_goldilocks` take `htrace`, a bound of `2^39` on the node
+count of a derivation.
+
 ## 3. Consumer Trust Boundary & 5-Step Self-Compile / Audit Guide
 
 The handwritten two-run bound

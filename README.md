@@ -182,6 +182,9 @@ in every set theory with an $\omega$-chain of Grothendieck universes,
 `Ix.Kernel.SetTheory`), yielding `checkBytes_no_proof_of_False`. The proofs use
 only Lean's standard three axioms (`propext`, `Classical.choice`, `Quot.sound`);
 `Models/SetTheory` constructs a set theory from $\omega$ inaccessible cardinals.
+An IxCK accept is a statement about these rules. Their conversion differs from
+that of Lean's kernel, and no theorem relates the two verdicts
+([scope limits](docs/claims.md#scope-limits)).
 See [IxCK/Kernel.lean](IxCK/Kernel.lean) for what is proved, what is trusted, and
 what the audit gate checks:
 
