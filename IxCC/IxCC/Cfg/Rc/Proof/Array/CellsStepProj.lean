@@ -126,6 +126,7 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     (hsucc : R.base.known.natSucc = some c)
     (hC : Ext C st') (hl : Labels st) (ho : Open st)
     {T : Own.Tables} {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp T ok)
+    (hentry : R.immVar f y = false → (R.slow.entry .natPred).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -195,7 +196,7 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
       ext_refsIn_lit ext n ▸ SlowStep.refl inv, ?_⟩
     simp [valueWord, natWord_of_lt (by omega : n < 2 ^ 63)]
   | false =>
-    obtain ⟨g, hg, -, hent⟩ := hcover.entry .natPred (by simp [Rt.NatCells.natPrims])
+    obtain ⟨g, hg, -, hent⟩ := hcover.get (by simp [Rt.NatCells.natPrims]) (hentry himmy)
     have hrep := slowHeap_natRep inv hy hcw hn
     rcases projCells_star hF hH hrun hsucc himmy hC hl ho hg hinc hu hwrap hp hok huq hnat
         (hent (by simp [decLeafPrims])) (fastLeaf_peel hF hH hsucc) hy hcw hrep hyf hdup hn
@@ -325,6 +326,8 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (himmT : ∀ z, R.immVar source.fn z =
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains z)
     {T : Own.Tables} {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp T ok)
+    (hentry : R.base.known.natSucc = some c → R.varWidth source.fn y = none →
+      R.immVar source.fn y = false → (R.slow.entry .natPred).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -543,7 +546,8 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
           Nat.lt_of_lt_of_le (env.words.dom hyu) (Nat.le_trans hsup hle)
         have himm : R.immVar source.fn y = true → ImmVal u := fun h =>
           env.imm y u (by rw [← himmT]; exact h) hyu
-        rcases projCells_succ_star targetLookup held hpr hsucc hC2 hl0 ho0 hcover hinc hu hwrap
+        rcases projCells_succ_star targetLookup held hpr hsucc hC2 hl0 ho0 hcover
+            (hentry hsucc hyw) hinc hu hwrap
             hp hok huq hnat hρy hcw hyf hn hdup himm inv callers with
           ⟨uw, mem'', r, H'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hpl', hss,
             hvw⟩ | hheap

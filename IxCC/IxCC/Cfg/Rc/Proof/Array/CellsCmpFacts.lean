@@ -10,9 +10,10 @@ Facts at a binding `x := op [a, a']` that the frame state after it reads:
 * `cells_regBound_adm`: a cells compile passed the register-bound check (`RegBoundOk`);
 * `CellsActivation.operand_opd`: an available operand register of an activation denotes a source
   value of its certified shape;
-* `cells_cmp_operands_lt`: an operand register `below64` marks holds a natural below `2^64`;
-* `arrValueCtorOk_of_evalPrim`: the result of a scalar primitive is constructor-compatible with
-  the tables (a `Bool` is a pinned field-less constructor). -/
+* `cells_cmp_operands_lt`: an operand register `below64` marks holds a natural below `2^64`.
+
+The constructor compatibility of a scalar primitive's result, `arrValueCtorOk_of_evalPrim`, is in
+`CellsStepPrim`, whose step reads it. -/
 
 set_option autoImplicit false
 
@@ -78,49 +79,5 @@ theorem cells_cmp_operands_lt {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
   intro y u n hy
   exact cells_hb64 (pairs := pairs) (slow := slow) (fun z _ => cells_regBound_adm adm f z) hopd
     y u n (by rcases hy with rfl | rfl <;> simp)
-
-/-- **The result of a scalar primitive is constructor-compatible**: a natural is a literal or a
-fresh cell, and a `Bool` is the pinned field-less constructor the tables' Boolean words name. -/
-theorem arrValueCtorOk_of_evalPrim {T : Rt.Lower.Tables} (hT : BoolsOk T)
-    (hb : ∃ t e, T.bools = some (t, e)) {H H' : Own.Heap true} {op : Lam.Prim}
-    {vs : List Own.RVal} {v : Own.RVal}
-    (h : Own.Plain.evalPrim (ownTables T) H op vs = .ok (v, H')) : ArrValueCtorOk T v := by
-  unfold Own.Plain.evalPrim at h
-  split at h
-  · split at h
-    · split at h
-      · cases h
-        trivial
-      · unfold Own.Plain.placeNat at h
-        split at h
-        · cases h
-          trivial
-        · have hv : v = .loc H.size := (congrArg Prod.fst (Sem.Result.ok.inj h)).symm
-          rw [hv]
-          trivial
-    · rename_i b _
-      obtain ⟨t, e, hte⟩ := hb
-      split at h
-      · rename_i c hk
-        cases hc : Own.ctor0Of (ownTables T) c with
-        | none =>
-          rw [hc] at h
-          cases h
-        | some v0 =>
-          rw [hc] at h
-          have hv0 : v0 = v := congrArg Prod.fst (Sem.Result.ok.inj h)
-          subst hv0
-          have hv : (match (if b then T.known.boolTrue else T.known.boolFalse) with
-              | some c => Sem.Result.ofOption (Own.ctor0Of (ownTables T) c)
-              | none => .stuck) = .ok v0 := by
-            rw [show (if b then T.known.boolTrue else T.known.boolFalse) = some c from hk]
-            simp only [hc, Sem.Result.ofOption]
-          have hrel := bool_rel (P := []) hT hte hv
-          cases v0 with
-          | ctor0 c0 => exact .inl hrel.2
-          | _ => trivial
-      · cases h
-    · cases h
-  · cases h
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

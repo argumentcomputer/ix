@@ -35,14 +35,16 @@ private theorem run_bind_eq {α β : Type} {m : M α} {k : α → M β} {st st�
 
 /-- **Past a comparison that the cell lowering tests and lowers as an instruction** (its block is
 `fusable`, `fusedTested`, and the comparison has a library entry), the switch's register holds
-the cell word of its value. -/
+the cell word of its value, and that value is constructor-compatible with the tables
+(`ArrValueCtorOk`). -/
 def TestedWord (R : Rt.NatCells.CellTables) (fd : Cfg.Fun) (block : Cfg.Block)
     (addresses : AddressMap) (source : Cfg.Frame) (target : Lir.Env) : Prop :=
   ∀ init c a a', fusable R.base (useCounts fd) block = some (init, c, a, a') →
     Rt.NatCells.fusedTested source.fn R c a a' = true →
     (R.slow.entry (Rt.NatCells.compareOp c)).isSome = true → source.rest = [] →
     ∀ x alts d, block.term = .switch x alts d →
-    ∀ v, source.env.get? x = some v → ∃ w, CellWord addresses v w ∧ target[x]? = some w
+    ∀ v, source.env.get? x = some v →
+      ∃ w, CellWord addresses v w ∧ target[x]? = some w ∧ ArrValueCtorOk R.base v
 
 /-- Before the end of the block, `TestedWord` says nothing. -/
 theorem TestedWord.of_rest {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
@@ -51,13 +53,13 @@ theorem TestedWord.of_rest {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : 
   fun _ _ _ _ _ _ _ hr => absurd hr h
 
 /-- **`TestedWord` from the last instruction**: the block's last instruction binds `y` by a
-primitive, and `y` holds the cell word `w` of its value `v`. -/
+primitive, `y` holds the cell word `w` of its value `v`, and `v` is constructor-compatible. -/
 theorem TestedWord.of_last {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
     {addresses : AddressMap} {source : Cfg.Frame} {target : Lir.Env}
     {y : Nat} {v : Own.RVal} {w : Word}
     (last : ∃ pre op as, block.body = pre ++ [.bind y (.fir (.prim op as))])
     (value : source.env.get? y = some v) (word : CellWord addresses v w)
-    (register : target[y]? = some w) :
+    (register : target[y]? = some w) (compatible : ArrValueCtorOk R.base v) :
     TestedWord R fd block addresses source target := by
   intro init c a a' hf _ _ _ x alts d hterm v' hv'
   obtain ⟨x', op', alts', d', hbody, _, hterm', _⟩ := fusable_some hf
@@ -70,7 +72,7 @@ theorem TestedWord.of_last {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : 
   obtain ⟨rfl, -⟩ := hl
   rw [value] at hv'
   cases hv'
-  exact ⟨w, word, register⟩
+  exact ⟨w, word, register, compatible⟩
 
 /-! ## Switch lowerings over argument-free edges -/
 
@@ -788,7 +790,8 @@ theorem CellsCursor.switch_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       rw [hterm] at lowering
       simp only [Rt.NatCells.termRaw] at lowering
       rw [Bool.and_eq_true] at hgate
-      exact ⟨lowering, fun _ => tested init c a a' hf hgate.1 hgate.2 empty x alts d hterm v hval⟩
+      obtain ⟨w, hw, hr, -⟩ := tested init c a a' hf hgate.1 hgate.2 empty x alts d hterm v hval
+      exact ⟨lowering, fun _ => ⟨w, hw, hr⟩⟩
   obtain ⟨lowering, hxWord⟩ := hcode
   cases hwx : R.varWidth source.fn x with
   | none =>

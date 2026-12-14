@@ -147,6 +147,10 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     (hT : BoolsOk R.base)
     (hbools : (compareOf op).isSome = true → ∃ te ee : Word, R.base.bools = some (te, ee))
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (∀ a b, as = [a, b] → (compareOf op).isSome = true →
+        R.rawCompare f a b = false) →
+      R.rawNat64 f x op as = false → Rt.NatCells.litFold op as = none →
+      (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -212,9 +216,10 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
         simp only [List.cons.injEq, and_true] at h
         obtain ⟨rfl, rfl⟩ := h
         exact hraw
+      have hfold : Rt.NatCells.litFold op [a, b] = none := litFold_of_compareOf hc [a, b]
       rcases instrRaw_cmpTagged_sim hF hH hfun hdefs hb hi hc hraw hxw hrun hC hl ho hsup hx hgcd
-          hT hte hcover hinc hu hwrap hp huq hfn rel himmT hlive heval hdup hlocs
-          (htag64 h64 hcg) inv rest with
+          hT hte hcover (hentry hcg h64 hfold) hinc hu hwrap hp huq hfn rel himmT hlive heval hdup
+          hlocs (htag64 h64 hcg) inv rest with
         ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
       · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
           fun _ => ⟨w, hxr, hcw⟩⟩
@@ -236,7 +241,8 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
         · exact .inr hheap
       | none =>
         rcases instrRaw_natTagged_sim hF hH hfun hdefs hb hi hop hc hxw hfold hrun hC hl ho hsup
-            hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs
+            hx hgcd hcover (hentry hcg h64 hfold) hinc hu hwrap hp hok huq hnat hfn rel himmT hlive
+            heval hdup hlocs
             (htag64 h64 hcg) inv rest with
           ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
         · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
@@ -259,7 +265,8 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
             fun h => by simp at h⟩
         | none =>
           rcases instrRaw_natRawDst_sim hF hH hfun hdefs hb hi hop hc hxw h64 hfold hrun hC hl ho
-              hsup hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup
+              hsup hx hgcd hcover (hentry hcg h64 hfold) hinc hu hwrap hp hok huq hnat hfn rel
+              himmT hlive heval hdup
               hlocs (htag64 h64 hcg) (hfit w hxw) inv rest with
             ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
           · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
@@ -284,6 +291,10 @@ theorem instrRaw_prim_sim_guarded' {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
     (hT : BoolsOk R.base)
     (hbools : (compareOf op).isSome = true → ∃ te ee : Word, R.base.bools = some (te, ee))
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (∀ a b, as = [a, b] → (compareOf op).isSome = true →
+        R.rawCompare f a b = false) →
+      R.rawNat64 f x op as = false → Rt.NatCells.litFold op as = none →
+      (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -333,7 +344,7 @@ theorem instrRaw_prim_sim_guarded' {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
       rcases NatCells.WordLits.wordRhs_prim (hfun.bind blk hb x _ hi hm) with
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
   refine instrRaw_prim_sim_guarded hF hH hfun hdefs hb hi hop hrun hC hl ho hsup hx hgcd hT hbools
-    hcover
+    hcover hentry
     hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hlocs htag64 hcmpx
     hb64
     (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) inv rest
@@ -857,6 +868,68 @@ theorem restCells_cons_tested {f : Fir.FunId} {R : Rt.NatCells.CellTables}
       rw [List.dropLast_cons_of_ne_nil hne] at h
       exact instrsCells_then h
 
+/-- **The operand bound past a binding**: `x` is none of the operands, so binding it keeps each
+operand register's natural that `below64` marks below `2^64`. -/
+theorem below64_insert {R : Rt.NatCells.CellTables} {f : Fir.FunId} {ρ : Own.Env}
+    {H : Own.Heap true} {x : Nat} {v : Own.RVal} {a a' : Fir.Arg}
+    (different : ∀ z ∈ Cfg.Check.argVars [a, a'], z ≠ x)
+    (hb64 : ∀ y u k, .var y ∈ [a, a'] → R.below64 f y = true → ρ.get? y = some u →
+      u.natIn H = some k → k < 2 ^ 64) :
+    ∀ y u n, (a = .var y ∨ a' = .var y) → R.below64 f y = true →
+      (ρ.insert x v).get? y = some u → u.natIn H = some n → n < 2 ^ 64 := by
+  intro y u n hy hb hu hn
+  have hyx : y ≠ x := by
+    refine different y ?_
+    rcases hy with rfl | rfl
+    · simp [Cfg.Check.argVars]
+    · cases a <;> simp [Cfg.Check.argVars]
+  rw [Src.NatMap.get?_insert_ne _ _ hyx] at hu
+  exact hb64 y u n (by rcases hy with rfl | rfl <;> simp) hb hu hn
+
+/-- **The result of a scalar primitive is constructor-compatible**: a natural is a literal or a
+fresh cell, and a `Bool` is the pinned field-less constructor the tables' Boolean words name. -/
+theorem arrValueCtorOk_of_evalPrim {T : Rt.Lower.Tables} (hT : BoolsOk T)
+    (hb : ∃ t e, T.bools = some (t, e)) {H H' : Own.Heap true} {op : Lam.Prim}
+    {vs : List Own.RVal} {v : Own.RVal}
+    (h : Own.Plain.evalPrim (ownTables T) H op vs = .ok (v, H')) : ArrValueCtorOk T v := by
+  unfold Own.Plain.evalPrim at h
+  split at h
+  · split at h
+    · split at h
+      · cases h
+        trivial
+      · unfold Own.Plain.placeNat at h
+        split at h
+        · cases h
+          trivial
+        · have hv : v = .loc H.size := (congrArg Prod.fst (Sem.Result.ok.inj h)).symm
+          rw [hv]
+          trivial
+    · rename_i b _
+      obtain ⟨t, e, hte⟩ := hb
+      split at h
+      · rename_i c hk
+        cases hc : Own.ctor0Of (ownTables T) c with
+        | none =>
+          rw [hc] at h
+          cases h
+        | some v0 =>
+          rw [hc] at h
+          have hv0 : v0 = v := congrArg Prod.fst (Sem.Result.ok.inj h)
+          subst hv0
+          have hv : (match (if b then T.known.boolTrue else T.known.boolFalse) with
+              | some c => Sem.Result.ofOption (Own.ctor0Of (ownTables T) c)
+              | none => .stuck) = .ok v0 := by
+            rw [show (if b then T.known.boolTrue else T.known.boolFalse) = some c from hk]
+            simp only [hc, Sem.Result.ofOption]
+          have hrel := bool_rel (P := []) hT hte hv
+          cases v0 with
+          | ctor0 c0 => exact .inl hrel.2
+          | _ => trivial
+      · cases h
+    · cases h
+  · cases h
+
 /-- **The `Nat` primitive step of the cell lowering.** At a cursor whose next instruction is
 `x := op as` for a `Nat` primitive `op`, with the premises of the primitive simulation
 (`instrRaw_prim_sim_guarded'`), the machine reaches a cursor past the instruction (with no code
@@ -882,6 +955,10 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (hop : Rt.NatCells.isNatPrim op = true) (real : x < bound)
     (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd) (hT : BoolsOk R.base)
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (∀ a b, as = [a, b] → (compareOf op).isSome = true →
+        R.rawCompare source.fn a b = false) →
+      R.rawNat64 source.fn x op as = false → Rt.NatCells.litFold op as = none →
+      (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -988,7 +1065,7 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
         exact instr_live (T := R.base) blockLookup body x
           (by simpa [Cfg.Check.rhsVars] using member) omitted
       refine ⟨FusedDoneCells.of_last ⟨pre, by simpa using body.symm⟩ ?_ hep
-        (Src.NatMap.get?_insert_self _ _ _), ?_⟩
+        (Src.NatMap.get?_insert_self _ _ _) (below64_insert different hb64), ?_⟩
       · rw [evalArgs_insert_irrel different]
         exact hvs
       · intro init' c' b0 b0' hf' ht' he' _
@@ -1043,7 +1120,8 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     obtain ⟨grows, labeled', opened'⟩ := mono_instrCells lowered labeled opened
     have nextExt : Ext chunk next := (restCells_grows rest labeled' opened').ext extension
     rcases instrRaw_prim_sim_guarded' targetLookup held hfun hdefs hblockMem hinstrMem hop lowered
-        nextExt labeled opened hsup real hgcd hT hbools hcover hinc hu hwrap hp hok huq hnat hfa
+        nextExt labeled opened hsup real hgcd hT hbools hcover hentry hinc hu hwrap hp hok huq
+        hnat hfa
         halloc rfl rel himmT hlive heval hdup hlocs htag64 hcmpx hb64 hkeeps hden hval inv
         callers with
       ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, hxw⟩ | ⟨c, hheap⟩
@@ -1086,9 +1164,10 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
               exact instr_live (T := R.base) blockLookup body x
                 (by simpa [Cfg.Check.rhsVars] using member) omitted
             refine ⟨FusedDoneCells.of_last ⟨pre, by simpa using body.symm⟩ ?_ hep
-              (Src.NatMap.get?_insert_self _ _ _),
+              (Src.NatMap.get?_insert_self _ _ _) (below64_insert different hb64),
               TestedWord.of_last ⟨pre, op, [a, a'], by simpa using body.symm⟩
-                (Src.NatMap.get?_insert_self _ _ _) hcw hxr⟩
+                (Src.NatMap.get?_insert_self _ _ _) hcw hxr
+                (arrValueCtorOk_of_evalPrim hT (hbools (by simp [hc])) hep)⟩
             rw [evalArgs_insert_irrel different]
             exact hvs
         · exact ⟨FusedDoneCells.of_rest htl, TestedWord.of_rest htl⟩

@@ -31,16 +31,26 @@ def valueLeafPrims : List Lam.Prim :=
 /-- The comparison primitives, whose `primCells` code decides a `Bool`. -/
 def decLeafPrims : List Lam.Prim := [.natBeq, .natBle, .natBlt]
 
-/-- **Every `Nat` primitive has a library entry with its contract**: an entry `g` of `Sl` for each
-op of `Rt.NatCells.natPrims`, with `EntryDecOk` for the comparisons and `EntryOk` for the
-primitives with a natural result, and the increment and uniqueness procedures the slow edge
-calls. -/
+/-- **Every library entry of a `Nat` primitive has its contract**: each entry `g` of `Sl` for an
+op of `Rt.NatCells.natPrims` satisfies `EntryDecOk` for the comparisons and `EntryOk` for the
+primitives with a natural result; and the increment and uniqueness procedures the slow edge calls
+exist. Which entries exist is a fact of the lowering's gate (the entry sites), not of this
+cover. -/
 structure EntriesCover (Sl : Rt.NatCells.NatSlow) (lp : Lir.Program) (T : Own.Tables)
     (ok : Own.Body → Prop) : Prop where
-  entry : ∀ op ∈ Rt.NatCells.natPrims, ∃ g, Sl.entry op = some g ∧
+  entry : ∀ op ∈ Rt.NatCells.natPrims, ∀ g, Sl.entry op = some g →
     (op ∈ decLeafPrims → EntryDecOk lp g op T ok) ∧ (op ∉ decLeafPrims → EntryOk lp g op ok)
   inc : Sl.inc.isSome = true
   unique : Sl.unique.isSome = true
+
+/-- The entry of `op` with its contract, when `op` has one. -/
+theorem EntriesCover.get {Sl : Rt.NatCells.NatSlow} {lp : Lir.Program} {T : Own.Tables}
+    {ok : Own.Body → Prop} (h : EntriesCover Sl lp T ok) {op : Lam.Prim}
+    (hop : op ∈ Rt.NatCells.natPrims) (hentry : (Sl.entry op).isSome = true) :
+    ∃ g, Sl.entry op = some g ∧
+      (op ∈ decLeafPrims → EntryDecOk lp g op T ok) ∧ (op ∉ decLeafPrims → EntryOk lp g op ok) := by
+  obtain ⟨g, hg⟩ := Option.isSome_iff_exists.mp hentry
+  exact ⟨g, hg, h.entry op hop g hg⟩
 
 /-- **The fast leaf of a binary primitive with a natural result.** -/
 theorem primCells_value {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}

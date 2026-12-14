@@ -67,6 +67,16 @@ theorem rawNat64_of_compareOf {R : Rt.NatCells.CellTables} {f : Fir.FunId} {x : 
   cases op <;> simp [compareOf] at hc <;>
     simp [Rt.NatCells.CellTables.rawNat64, LowerRaw.isNatRaw64]
 
+/-- A comparison is never folded to a literal natural (`Rt.NatCells.litFold`). -/
+theorem litFold_of_compareOf {op : Lam.Prim} {c : Lir.Cond} (hc : compareOf op = some c)
+    (as : List Fir.Arg) : Rt.NatCells.litFold op as = none := by
+  cases hlf : Rt.NatCells.litFold op as with
+  | none => rfl
+  | some m =>
+    obtain ⟨ns, -, hs⟩ := litFold_sem hlf
+    obtain ⟨_, h⟩ := sem_bool_of_compareOf_some hc hs
+    cases h
+
 /-- **`x := op as` for a `Nat` primitive in the cell layout.** From `CellsEnvRel` and the
 `SlowHeap` state of the heap `H`, the run of the instruction's code reaches its end with a
 `SlowStep` from `H` to the model's heap after the binding, the register relation of the frame with
@@ -94,6 +104,10 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     (hx : x < bound) (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd)
     (hT : BoolsOk R.base) {te ee : Word} (hte : R.base.bools = some (te, ee))
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (∀ a b, as = [a, b] → (compareOf op).isSome = true →
+        R.rawCompare f a b = false) →
+      R.rawNat64 f x op as = false → Rt.NatCells.litFold op as = none →
+      (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -158,9 +172,10 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
         simp only [List.cons.injEq, and_true] at h
         obtain ⟨rfl, rfl⟩ := h
         exact hraw
+      have hfold : Rt.NatCells.litFold op [a, b] = none := litFold_of_compareOf hc [a, b]
       rcases instrRaw_cmpTagged_sim hF hH hfun hdefs hb hi hc hraw hxw hrun hC hl ho hsup hx hgcd
-          hT hte hcover hinc hu hwrap hp huq hfn rel himmT hlive heval hdup hlocs
-          (htag64 h64 hcg) inv rest with
+          hT hte hcover (hentry hcg h64 hfold) hinc hu hwrap hp huq hfn rel himmT hlive heval hdup
+          hlocs (htag64 h64 hcg) inv rest with
         ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
       · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
           fun _ => ⟨w, hxr, hcw⟩⟩
@@ -182,7 +197,8 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
         · exact .inr hheap
       | none =>
         rcases instrRaw_natTagged_sim hF hH hfun hdefs hb hi hop hc hxw hfold hrun hC hl ho hsup
-            hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs
+            hx hgcd hcover (hentry hcg h64 hfold) hinc hu hwrap hp hok huq hnat hfn rel himmT hlive
+            heval hdup hlocs
             (htag64 h64 hcg) inv rest with
           ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
         · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
@@ -205,7 +221,8 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
             fun h => by simp at h⟩
         | none =>
           rcases instrRaw_natRawDst_sim hF hH hfun hdefs hb hi hop hc hxw h64 hfold hrun hC hl ho
-              hsup hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup
+              hsup hx hgcd hcover (hentry hcg h64 hfold) hinc hu hwrap hp hok huq hnat hfn rel
+              himmT hlive heval hdup
               hlocs (htag64 h64 hcg) (hfit w hxw) inv rest with
             ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
           · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,

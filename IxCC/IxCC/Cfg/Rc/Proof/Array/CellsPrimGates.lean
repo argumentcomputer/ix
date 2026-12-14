@@ -63,6 +63,10 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     (hx : x < bound) (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd)
     (hT : BoolsOk R.base) {te ee : Word} (hte : R.base.bools = some (te, ee))
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (∀ a b, as = [a, b] → (compareOf op).isSome = true →
+        R.rawCompare f a b = false) →
+      R.rawNat64 f x op as = false → Rt.NatCells.litFold op as = none →
+      (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -112,6 +116,7 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       rcases NatCells.WordLits.wordRhs_prim (hfun.bind blk hb x _ hi hm) with
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
   refine instrRaw_prim_sim hF hH hfun hdefs hb hi hop hrun hC hl ho hsup hx hgcd hT hte hcover
+    hentry
     hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hlocs htag64 hcmpx hb64
     (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) inv rest
 

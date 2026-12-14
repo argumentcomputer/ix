@@ -556,6 +556,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
     (hx : x < bound) (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd)
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -597,7 +598,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   have hdec := notDec_of_compareOf_none hcmp
   have hpl : Own.Plain.placeNat H n = (v, H') :=
     evalPrim_nat hep hns hsem (scalarImm_of_compareOf_none hop hcmp)
-  obtain ⟨g, hg, -, hent⟩ := hcover.entry op (mem_natPrims hop)
+  obtain ⟨g, hg, -, hent⟩ := hcover.get (mem_natPrims hop) hentry
   have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v) :=
     immVarsOf_bind (T := ownTables R.base) (H := H) hdefs rel.raws rel.imm hb hi
       (fun _ => ⟨vs, H', hvs, hep⟩)
@@ -638,6 +639,7 @@ theorem instrRaw_cmpTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hx : x < bound) (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd)
     (hT : BoolsOk R.base) {te ee : Word} (hte : R.base.bools = some (te, ee))
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -676,7 +678,7 @@ theorem instrRaw_cmpTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   obtain ⟨vs, ns, res, hvs, hns, hsem, hep⟩ := evalRhs_natPrim_args hop heval
   obtain ⟨bb, rfl⟩ := sem_bool_of_compareOf_some hc hsem
   obtain ⟨⟨info, rfl⟩, hHH⟩ := evalPrim_bool hep hns hsem
-  obtain ⟨g, hg, hent, -⟩ := hcover.entry op (mem_natPrims hop)
+  obtain ⟨g, hg, hent, -⟩ := hcover.get (mem_natPrims hop) hentry
   have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
       (fr.env.insert x (.ctor0 info)) :=
     immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi

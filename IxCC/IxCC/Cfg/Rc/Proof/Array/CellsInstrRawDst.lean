@@ -109,6 +109,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
     (hx : x < bound) (hgcd : lp.funcs[R.base.natGcd]? = some Procs.natGcd)
     {ok : Own.Body → Prop} (hcover : EntriesCover R.slow lp (ownTables R.base) ok)
+    (hentry : (R.slow.entry op).isSome = true)
     {inc uq p : Nat} (hinc : R.slow.inc = some inc) (hu : R.slow.unique = some uq)
     (hwrap : lp.funcs[inc]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hp : lp.funcs[p]? = some Rt.Rc.Procs.inc) {t : ArrStaticFns}
@@ -156,7 +157,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     simp [Own.Plain.placeNat, Own.natCellMin, hn63]
   rw [hpl0] at hpl
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl
-  obtain ⟨g, hg, -, hent⟩ := hcover.entry op (mem_natPrims hop)
+  obtain ⟨g, hg, -, hent⟩ := hcover.get (mem_natPrims hop) hentry
   have hws : ∀ w ∈ List.replicate as.length (none : Option Src.Width), w = none :=
     fun w hw => List.eq_of_mem_replicate hw
   obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgs_cells fr.fn R _ as hco hl ho

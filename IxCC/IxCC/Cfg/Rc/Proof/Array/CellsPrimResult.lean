@@ -406,6 +406,9 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
   have hb : block ∈ function.blocks := List.mem_of_getElem? blockLookup
   have hi : Cfg.Instr.bind x (.fir (.prim op args)) ∈ block.body := by
     rw [← hbody]; simp
+  have hentry := (adm.entrySites source.fn function lookup
+    (by rw [cellsTablesOf_slow]; exact adm.libraryOk.1.sharing _ before.user)).1
+    block hb x op args hi hop
   have hlastR : tail = [] → rest' = [] := by
     intro htail
     subst htail
@@ -441,7 +444,8 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
   rcases CellsCursor.step_prim (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
       (source := { source with rest := .bind x (.fir (.prim op args)) :: rest' })
       lookup cursor hfun (before.frame.env.withRest _) supply hdefs himmT rfl hop real prog.gcd
-      hT prog.entries (cellsTablesOf_inc F P pairs slow) (cellsTablesOf_unique F P pairs slow)
+      hT prog.entries hentry (cellsTablesOf_inc F P pairs slow)
+      (cellsTablesOf_unique F P pairs slow)
       hwrap hp hok huq hnat hfa halloc heval hdup hlocs htag64
       (cells_hcmpx hop heval hden hvalOk) hb64 (cells_hkeeps (pairs := pairs) (slow := slow))
       hden hvalOk inv callers with

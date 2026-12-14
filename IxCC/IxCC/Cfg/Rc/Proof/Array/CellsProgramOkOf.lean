@@ -227,4 +227,29 @@ theorem CellsAdmission.programOk {F : Fir.Program} {bodies : Src.NatMap Own.Plai
       ofLimbs := hm ((arrRaw_arrayProc hlen entry 127 (by omega) ll).trans rfl) rfl
       freeLeaf := hm (arrRaw_freeLeaf hlen entry ll) rfl }
 
+/-! ## The entries bundle -/
+
+/-- **The entries bundle of a cells compile from its entries' contracts**: the increment and
+uniqueness procedures are present in every cells compile (`cellsSlow`), so `EntriesCover` asks
+only the contract of each library entry the compile has. -/
+theorem cellsEntriesCover {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {slow : Rt.NatCells.NatSlow} {lp : Lir.Program} {ok : Own.Body → Prop}
+    (contracts : ∀ op ∈ Rt.NatCells.natPrims, ∀ g, slow.entry op = some g →
+      (op ∈ decLeafPrims →
+        EntryDecOk lp g op (ownTables (cellsTablesOf F P pairs slow).base) ok) ∧
+      (op ∉ decLeafPrims → EntryOk lp g op ok)) :
+    EntriesCover (cellsTablesOf F P pairs slow).slow lp
+      (ownTables (cellsTablesOf F P pairs slow).base) ok where
+  entry := contracts
+  inc := by rw [cellsTablesOf_slow]; rfl
+  unique := by rw [cellsTablesOf_slow]; rfl
+
+/-- **The entries bundle of a cells compile without library entries** holds outright. -/
+theorem cellsEntriesCover_of_none {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {lp : Lir.Program}
+    {ok : Own.Body → Prop} (none : ∀ op, slow.entry op = none) :
+    EntriesCover (cellsTablesOf F P pairs slow).slow lp
+      (ownTables (cellsTablesOf F P pairs slow).base) ok :=
+  cellsEntriesCover fun op _ g hg => by rw [none op] at hg; cases hg
+
 end IxCC.Cfg.Rc.Proof.Array.Cells

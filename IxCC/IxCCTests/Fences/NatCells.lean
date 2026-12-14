@@ -1177,9 +1177,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.fused_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.fused_step
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.compareEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.compareEntry
-
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.limbStores_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.limbStores_exec
 
@@ -1677,3 +1674,18 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_ctorOk_of_validReuseN' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_ctorOk_of_validReuseN
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.get' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.get
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.litFold_of_compareOf' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.litFold_of_compareOf
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.below64_insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.below64_insert
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_none

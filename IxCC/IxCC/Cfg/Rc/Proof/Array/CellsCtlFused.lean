@@ -39,14 +39,17 @@ private theorem run_bind_eq {α β : Type} {m : M α} {k : α → M β} {st st�
 /-! ## The model's side -/
 
 /-- **In a fused block past its comparison, at heap `H`**: the comparison's operands hold
-naturals at `H` (`Own.Plain.evalPrim`), and its result is the switch's register. -/
+naturals at `H` (`Own.Plain.evalPrim`), its result is the switch's register, and each operand
+register that `below64` marks holds a natural below `2^64` at `H`. -/
 def FusedDoneCells (R : Rt.NatCells.CellTables) (fd : Cfg.Fun) (block : Cfg.Block)
     (H : Own.Heap true) (source : Cfg.Frame) : Prop :=
   ∀ init c a a', fusable R.base (useCounts fd) block = some (init, c, a, a') → source.rest = [] →
     ∃ x op va vb v H', block.body = init ++ [.bind x (.fir (.prim op [a, a']))] ∧
       Own.evalArgs source.env [a, a'] = some [va, vb] ∧
       Own.Plain.evalPrim (ownTables R.base) H op [va, vb] = .ok (v, H') ∧
-      source.env.get? x = some v
+      source.env.get? x = some v ∧
+      (∀ y u n, (a = .var y ∨ a' = .var y) → R.below64 source.fn y = true →
+        source.env.get? y = some u → u.natIn H = some n → n < 2 ^ 64)
 
 /-- Before the end of the block, `FusedDoneCells` says nothing. -/
 theorem FusedDoneCells.of_rest {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
@@ -55,14 +58,17 @@ theorem FusedDoneCells.of_rest {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {bloc
   fun _ _ _ _ _ hr => absurd hr h
 
 /-- **`FusedDoneCells` from the last instruction**: the block's last instruction binds `y` to the
-result `v` of the primitive `op` on operands evaluating to `va`, `vb`. -/
+result `v` of the primitive `op` on operands evaluating to `va`, `vb`, and its operand registers
+that `below64` marks hold naturals below `2^64`. -/
 theorem FusedDoneCells.of_last {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
     {H : Own.Heap true} {source : Cfg.Frame} {y : Nat} {op : Lam.Prim} {b b' : Fir.Arg}
     {va vb v : Own.RVal} {H' : Own.Heap true}
     (last : ∃ pre, block.body = pre ++ [.bind y (.fir (.prim op [b, b']))])
     (operands : Own.evalArgs source.env [b, b'] = some [va, vb])
     (result : Own.Plain.evalPrim (ownTables R.base) H op [va, vb] = .ok (v, H'))
-    (value : source.env.get? y = some v) :
+    (value : source.env.get? y = some v)
+    (bounded : ∀ z u n, (b = .var z ∨ b' = .var z) → R.below64 source.fn z = true →
+      source.env.get? z = some u → u.natIn H = some n → n < 2 ^ 64) :
     FusedDoneCells R fd block H source := by
   intro init c a a' hf _
   obtain ⟨x0, op0, _, _, hbody0, -⟩ := fusable_some hf
@@ -71,15 +77,7 @@ theorem FusedDoneCells.of_last {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {bloc
   simp only [List.getLast?_concat, Option.some.injEq, Cfg.Instr.bind.injEq, Own.Rhs.fir.injEq,
     Fir.Rhs.prim.injEq, List.cons.injEq, and_true] at hl
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hl
-  exact ⟨_, _, va, vb, v, H', hbody0, operands, result, value⟩
-
-/-- **A comparison has a library entry** when every `Nat` primitive has one (`EntriesCover`). -/
-theorem EntriesCover.compareEntry {Sl : Rt.NatCells.NatSlow} {lp : Lir.Program}
-    {T : Own.Tables} {ok : Own.Body → Prop} (h : EntriesCover Sl lp T ok) (c : Lir.Cond) :
-    (Sl.entry (Rt.NatCells.compareOp c)).isSome = true := by
-  obtain ⟨g, hg, -⟩ := h.entry (Rt.NatCells.compareOp c)
-    (by cases c <;> simp [Rt.NatCells.compareOp, Rt.NatCells.natPrims])
-  simp [hg]
+  exact ⟨_, _, va, vb, v, H', hbody0, operands, result, value, bounded⟩
 
 /-- The key of a comparison's `Bool` under the cell model. -/
 private theorem fused_key {T : Tables} {H : Own.Heap true} {op : Lam.Prim} {va vb v : Own.RVal}
@@ -530,10 +528,10 @@ private theorem compareOp_of {op : Lam.Prim} {c : Lir.Cond} (hc : Rt.Lower.compa
 
 /-- **The switch step of a fused comparison** (`Rt.NatCells.fusedEndRaw`): the block is
 `fusable` with comparison `c` of `a`, `a'`, not tested with a library entry (`fused`; the other
-case is `CellsCursor.switch_step`), and the comparison has a library entry (`entryCmp`), so it is
-not tested at all. Past the comparison (`FusedDoneCells` at the heap `H` of the slow-edge state
-`inv`), the machine compares the operands and takes the edge of the model's decision. A tagged
-register certified below `2^64` holds a natural below `2^64` (`hbelow`). The step never stops. -/
+case is `CellsCursor.switch_step`), and a tested comparison has a library entry (`entryCmp`), so
+it is not tested at all. Past the comparison (`FusedDoneCells` at the heap `H` of the slow-edge
+state `inv`, which also bounds the operand registers certified below `2^64`), the machine
+compares the operands and takes the edge of the model's decision. The step never stops. -/
 theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {lp : Lir.Program} {W : WordDefs.WordDefs}
     {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun} {block targetBlock : Cfg.Block}
@@ -543,7 +541,8 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     (hf : fusable R.base (useCounts fd) block = some (init, c, a, a'))
     (fused : (Rt.NatCells.fusedTested source.fn R c a a' &&
       (R.slow.entry (Rt.NatCells.compareOp c)).isSome) = false)
-    (entryCmp : (R.slow.entry (Rt.NatCells.compareOp c)).isSome = true)
+    (entryCmp : Rt.NatCells.fusedTested source.fn R c a a' = true →
+      (R.slow.entry (Rt.NatCells.compareOp c)).isSome = true)
     {x : Nat} {alts : List (Key.CtorKey × Cfg.Edge)} {d : Option Cfg.Edge}
     (hterm : block.term = .switch x alts d)
     (haltsNil : ∀ ke ∈ alts, ke.2.args = []) (hdNil : ∀ e, d = some e → e.args = [])
@@ -557,8 +556,6 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {lists : Nat → List Word}
     (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
     (done : FusedDoneCells R fd block H source)
-    (hbelow : ∀ y u n, (a = .var y ∨ a' = .var y) → R.below64 source.fn y = true →
-      source.env.get? y = some u → u.natIn H = some n → n < 2 ^ 64)
     {v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal} {e : Cfg.Edge}
     (hval : source.env.get? x = some v)
     (hctor : v.asCtor R.base.known H = some (key, fields))
@@ -620,14 +617,16 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
   have hokE : EdgeOk chunk source.fn R.base e ⟨.blk e.target, []⟩ :=
     .inl ⟨[], by simp [Lower.operandsAt, heOk.1, pure, Except.pure], rfl⟩
   have hnt : Rt.NatCells.fusedTested source.fn R c a a' = false := by
-    rw [entryCmp, Bool.and_true] at fused; exact fused
+    cases ht : Rt.NatCells.fusedTested source.fn R c a a' with
+    | false => rfl
+    | true => rw [ht, entryCmp ht, Bool.and_true] at fused; cases fused
   unfold restActCells at lowering
   simp only [hf, fused, Bool.false_eq_true, ↓reduceIte, List.dropLast_nil,
     Rt.NatCells.instrsRaw, StateT.run, bind, StateT.bind, pure, StateT.pure, Except.bind,
     Except.pure] at lowering
   -- The model's side: the comparison `op` of `a`, `a'` evaluated to the scrutinee `v`.
   obtain ⟨x0, op, alts0, d0, hbody, hcmp, hterm0, _, _⟩ := fusable_some hf
-  obtain ⟨x1, op1, va, vb, v1, H', hbody1, hevs, hprim, hx1⟩ := done init c a a' hf empty
+  obtain ⟨x1, op1, va, vb, v1, H', hbody1, hevs, hprim, hx1, hbelow⟩ := done init c a a' hf empty
   rw [hbody] at hbody1
   simp only [List.append_cancel_left_eq, List.cons.injEq, Cfg.Instr.bind.injEq,
     Own.Rhs.fir.injEq, Fir.Rhs.prim.injEq, and_true] at hbody1
