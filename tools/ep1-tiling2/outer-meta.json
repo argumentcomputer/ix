@@ -5,7 +5,7 @@
       "entry_call_channel": 1,
       "entry_fn_index": 0,
       "tiling2_claim_shape": null,
-      "vk_digest": "dc6eafbc91f0d123c32499d9c48e79721c773810f48fc3696b9c7bacfb6fcb54"
+      "vk_digest": "836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1"
     },
     {
       "entry_call_channel": 17179869185,
@@ -43,7 +43,7 @@
         ],
         "shard_width": 12
       },
-      "vk_digest": "33672e2eae3f4c3d6b7c9c179f51ee50f0c57c7eb233e333dab2896711f6db88"
+      "vk_digest": "75811f11a283c6155bb8abbcab7ac16ea50e953426d59e0458f4a9e215416772"
     },
     {
       "entry_call_channel": 17179869185,
@@ -81,7 +81,7 @@
         ],
         "shard_width": 12
       },
-      "vk_digest": "9fbd4c8a7388e3325fcc1dad4e9d7d6a2aee0172a84aa38bd03db531bbbc05d9"
+      "vk_digest": "135eeefbc501fb5dec89f98112c9fd975a31a4641ef8de5b70c396b0b519612b"
     },
     {
       "entry_call_channel": 17179869185,
@@ -119,7 +119,7 @@
         ],
         "shard_width": 12
       },
-      "vk_digest": "5e0c62a992d566d4e3f76dc7d15ccd7a092feb49f16fce385b9dc69a1d3fbdca"
+      "vk_digest": "ed13a1faffa41c302b6220759db97a91536c7f630702854a762fdcd06802d530"
     }
   ],
   "request_template": [
