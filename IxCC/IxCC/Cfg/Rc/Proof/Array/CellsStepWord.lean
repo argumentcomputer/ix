@@ -202,7 +202,7 @@ theorem instrRaw_word_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     (hx : x < bound)
     {t : Rt.Rc.Array.Ops.Fns} (halloc : R.leafAlloc = some t.alloc)
     (hfns : FnsOk lp t (.packed .w64))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -212,7 +212,7 @@ theorem instrRaw_word_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim (.word w op) as) =
       .ok (v, H'))
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (hfit : WantFit (R.varWidth f x) v)
     (hbox : WordDefs.wordResult op = true → op.resultWidth w = .w64 → R.varWidth f x = none →
       ∀ n, v = .lit (.nat n) → n < 2 ^ 63)
@@ -345,8 +345,7 @@ theorem instrRaw_word_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
       · rw [hun, htoNat rfl] at hpl
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl
         have haddr : ∀ y l, fr.env.get? y = some (.loc l) → a'' l = addresses l := fun y l hy =>
-          let ⟨rc, m, b', hc⟩ := hlocs y l hy
-          hss.addrs l rc m b' hc
+          hss.retained l (hbnd y _ hy)
         have hkeepAll : ∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]? := fun y hy hyx =>
           (hkeep2 y (Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le hy hfresh1)
             (Nat.le_trans (Nat.le_succ _) hfreshB)) hyx).trans (hkeepB y hy)
@@ -464,12 +463,11 @@ theorem CellsCursor.step_word {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (real : x < bound)
     {t : Rt.Rc.Array.Ops.Fns} (halloc : R.leafAlloc = some t.alloc)
     (hfns : FnsOk lp t (.packed .w64))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {H H' : Own.Heap true} {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) source.env H (.prim (.word w op) as) =
       .ok (v, H'))
-    (hlocs : ∀ y l, source.env.get? y = some (.loc l) →
-      ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size source.env)
     (hfit : WantFit (R.varWidth source.fn x) v)
     (hbox : WordDefs.wordResult op = true → op.resultWidth w = .w64 →
       R.varWidth source.fn x = none → ∀ n, v = .lit (.nat n) → n < 2 ^ 63)
@@ -515,7 +513,7 @@ theorem CellsCursor.step_word {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
   obtain ⟨grows, labeled', opened'⟩ := mono_instrCells lowered labeled opened
   have nextExt : Ext chunk next := (restCells_grows rest labeled' opened').ext extension
   rcases instrRaw_word_sim targetLookup held hfun hdefs hblockMem hinstrMem lowered nextExt
-      labeled opened hsup real halloc hfns hnat rfl rel himmT hlive heval hlocs hfit hbox inv
+      labeled opened hsup real halloc hfns hnat rfl rel himmT hlive heval hbnd hfit hbox inv
       callers with
     ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, -, u, hxu, hslot⟩ | ⟨c, hheap⟩
   · refine .inl ⟨mem', a', b', sl', li',

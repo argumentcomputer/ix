@@ -133,7 +133,7 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hnat : ∀ m, ok (Own.natBody m))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {ρl : Lir.Env} {H : Own.Heap true} {addresses : AddressMap} {mem : Memory}
     {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word} {u : Own.RVal} {n : Nat} {wy : Word}
@@ -334,14 +334,14 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hnat : ∀ m, ok (Own.natBody m))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {fns : IxCC.Rt.Rc.Array.Ops.Fns} (halloc : R.leafAlloc = some fns.alloc)
     (hfns : FnsOk lp fns (.packed .w64))
     {addresses : AddressMap} {H H' : Own.Heap true} {mem : Memory}
     {ext ext' : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}
     (env : CellsEnvRel R W fd addresses bound source target.env)
-    (hlocs : ∀ z l, source.env.get? z = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size source.env)
     {v : Own.RVal}
     (model : ProjModel R.base.known source.env H target.env addresses mem ext y c i v H' ext')
     (hfit : ∀ w, R.varWidth source.fn x = some w →
@@ -384,11 +384,9 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
   have hwl : W.mem source.fn x = true → NatCells.WordLits.IsWord v := fun hm => by
     have h := hfun.bind block hb x _ hi hm
     cases h
-  have haddr : ∀ (a' : AddressMap), (∀ l rc m b, H.cell? l = some (.live rc m b) →
-      a' l = addresses l) → ∀ z l, source.env.get? z = some (.loc l) → a' l = addresses l :=
-    fun a' hs z l hz =>
-      let ⟨rc, m, b, hc⟩ := hlocs z l hz
-      hs l rc m b hc
+  have haddr : ∀ (a' : AddressMap), (∀ l, l < H.size → a' l = addresses l) →
+      ∀ z l, source.env.get? z = some (.loc l) → a' l = addresses l :=
+    fun a' hs z l hz => hs l (hbnd z _ hz)
   have finish : ∀ (ρl' : Lir.Env) (mem' : Memory) (a' : AddressMap) (b' : Word)
       (sl' : List Slot) (li' : Nat → List Word) (cost : Nat),
       Sem.Star (Lir.semStep lp)
@@ -419,7 +417,7 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         labeled', opened', Nat.le_trans fresh grows.fresh,
         ⟨pre ++ [.bind x (.proj y c i)], by simpa using body⟩, rfl, rfl, rfl⟩
     · exact env.bind_of hdefs hb hi (T := T) (H := H) trivial real hword hraw
-        (fun z hz hzx => hkeep z (Nat.lt_of_lt_of_le hz hsup) hzx) (haddr a' hss.addrs)
+        (fun z hz hzx => hkeep z (Nat.lt_of_lt_of_le hz hsup) hzx) (haddr a' hss.retained)
         hwl tail
   have stop : (∃ c', ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers)

@@ -51,6 +51,20 @@ theorem CellsTimeoutOrHeap.star {lp : Lir.Program} {s s' : Lir.State} {c k : Nat
     · exact .inl (e ▸ h.star hst)
     · exact .inr (e ▸ h.star hst)
 
+/-! ## Slow steps -/
+
+/-- A slow step to a heap at least as large is a heap history: every location of the first
+heap's range keeps its address (`SlowStep.retained`). -/
+theorem SlowStep.history {ok : Own.Body → Prop} {H0 H' : Own.Heap true}
+    {addresses addresses' : AddressMap} {mem mem' : X86.Memory} {ext' : Nat → Nat}
+    {ctx base bump' limit : Lir.Word} {regionBytes : Nat} {slots' : List Slot}
+    {lists' : Nat → List Lir.Word}
+    (step : SlowStep ok H0 addresses mem H' addresses' mem' ext' ctx base bump' limit regionBytes
+      slots' lists')
+    (growth : H0.size ≤ H'.size) :
+    HeapHistory H0.size addresses H'.size addresses' :=
+  ⟨growth, step.retained⟩
+
 /-! ## Results -/
 
 /-- A returned activation measured from an earlier heap, address map and memory. -/

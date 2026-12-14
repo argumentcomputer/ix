@@ -380,7 +380,7 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     (hentry : EntryOk lp g op ok) {jb : Lir.Block} {x : VReg}
     (hjb : F.blocks[off + join]? = some jb) (hjp : jb.params = [x])
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
@@ -528,7 +528,11 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
           bodies := fun ℓ rc m b hc => by
             by_cases hl : ℓ < H0.size
             · exact inv.bodies ℓ rc m b (hback ℓ rc m b hc hl)
-            · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]; exact hnat n
+            · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]
+              refine hnat n (Nat.le_of_not_lt fun hn => hl ?_)
+              rw [placeNat_small H0 hn] at hplace
+              cases hplace
+              exact Own.Proof.cell?_some hc
           extent := inv.extent
           packed := inv.packed.transfer ready hkinds fun ℓ rc m b hc harr => by
             by_cases hl : ℓ < H0.size
@@ -539,6 +543,7 @@ theorem slowBlock_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
       addrs := fun l rc m b hc => by
         obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc
         exact (haddr2 l (Own.Proof.cell?_some hc)).trans (st1.addrs l r1 m b hc1)
+      retained := fun l hl => (haddr2 l hl).trans (st1.retained l (by rw [hb1.1]; exact hl))
       kinds := hkinds }
   refine .inl ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', ρ3.insert x uw, _,
     hstarg (star_call1 hF hlb hposu hstu hevu huq hbindu hret2 (Lir.star_of_step hjump)),
@@ -713,6 +718,7 @@ theorem slowBlock_dec_spec {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       addrs := fun l rc m b hc => by
         obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc
         exact st1.addrs l r1 m b hc1
+      retained := fun l hl => st1.retained l (by rw [hb1.1]; exact hl)
       kinds := fun l rc m b k hl hc hk => by
         obtain ⟨r1, hc1⟩ := incList_live_fwd hHok hlist hc
         exact st1.kinds l rc m b k (by rw [hb1.1]; exact hl) hc (hk01 l r1 m b k hl hc1 hk) }

@@ -648,19 +648,14 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
 
 /-- **`x := ctor args; k` with a constructor with fields on the cells route** (the analogue of
-`arr_allocation_result`), through `cells_alloc_step`. Two program-level facts are hypotheses:
-`wordFree`, no word-defined operand at a call with no width list (the word-boxing gate), and
-`retained`, a slow step keeps the address of every old location. -/
+`arr_allocation_result`), through `cells_alloc_step`. One program-level fact is a
+hypothesis: `wordFree`, no word-defined operand at a call with no width list (the word-boxing
+gate). -/
 theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
     (wordFree : ∀ f fd, (consumed P pairs).fun? f = some fd → ∀ b ∈ fd.blocks,
       ∀ x g as, Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body →
       (cellsTablesOf F P pairs slow).paramWidths g 0 = [] →
       ∀ a ∈ as, ¬ NatCells.WordOperand (cellsW F P) f a)
-    (retained : ∀ {ok : Own.Body → Prop} {H H' : Own.Heap true} {addresses addresses' : AddressMap}
-      {mem mem' : X86.Memory} {ext : Nat → Nat} {ctx base bump limit : Lir.Word}
-      {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Lir.Word},
-      SlowStep ok H addresses mem H' addresses' mem' ext ctx base bump limit regionBytes slots
-        lists → ∀ l, l < H.size → addresses' l = addresses l)
     (x : Fir.Var) (ctor : Fir.CtorInfo) (args : List Fir.Arg) (positive : 0 < ctor.arity) :
     InstrStepSpec F bodies P borrows uniqs ll slow main pairs functions lp clock
       (.bind x (.ctor ctor args)) := by
@@ -941,7 +936,7 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
   rw [hext'] at inv'
   have heap' := (CellsHeapState.of_slowHeap inv').1
   exact CellsResultAt.prefix trace hreach (hprivLoc.mono (fun _ h => Or.inl h))
-    ⟨by rw [Own.Proof.alloc_size]; omega, fun l hl => retained hstep l hl⟩ hlb hstep.kinds
+    ⟨by rw [Own.Proof.alloc_size]; omega, hstep.retained⟩ hlb hstep.kinds
     (by omega)
     (next allocated.2 addresses' external retUniq priv rslots slotVals jUniqs retDun jDuns
       (ArrayUniq.stepUniqBind uniqVars x (.ctor ctor args) uniqs F.ctors) (live ++ [x]) _ Δ
@@ -951,22 +946,17 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
       base bump' limit regionBytes slots' lists' callers sourceLookup activation heap')
 
 /-- **`x := ctor args; k` on the cells route**, field-less or not: `AllocResultSpec`, under the
-two program-level hypotheses of `cells_alloc_wrapper_result`. -/
+program-level hypothesis of `cells_alloc_wrapper_result`. -/
 theorem cells_alloc_result (facts : CellsFunFacts F bodies P pairs slow)
     (wordFree : ∀ f fd, (consumed P pairs).fun? f = some fd → ∀ b ∈ fd.blocks,
       ∀ x g as, Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body →
       (cellsTablesOf F P pairs slow).paramWidths g 0 = [] →
-      ∀ a ∈ as, ¬ NatCells.WordOperand (cellsW F P) f a)
-    (retained : ∀ {ok : Own.Body → Prop} {H H' : Own.Heap true} {addresses addresses' : AddressMap}
-      {mem mem' : X86.Memory} {ext : Nat → Nat} {ctx base bump limit : Lir.Word}
-      {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Lir.Word},
-      SlowStep ok H addresses mem H' addresses' mem' ext ctx base bump limit regionBytes slots
-        lists → ∀ l, l < H.size → addresses' l = addresses l) :
+      ∀ a ∈ as, ¬ NatCells.WordOperand (cellsW F P) f a) :
     AllocResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock := by
   intro x ctor args
   rcases Nat.eq_zero_or_pos ctor.arity with zero | positive
   · exact cells_fieldless_result facts x ctor args zero
-  · exact cells_alloc_wrapper_result facts wordFree retained x ctor args positive
+  · exact cells_alloc_wrapper_result facts wordFree x ctor args positive
 
 end
 

@@ -177,7 +177,8 @@ theorem guarded_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m)) (hentry : EntryOk lp g op ok)
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
+    (hentry : EntryOk lp g op ok)
     {pre : List Nat → Prop} (hfast : FastLeaf lp ctx fn off C op as pre fast)
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -476,7 +477,8 @@ theorem projCells_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m)) (hentry : EntryOk lp g .natPred ok)
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
+    (hentry : EntryOk lp g .natPred ok)
     (hfast : FastLeaf lp ctx fn off C .natPred [.v y] (fun ns => ∃ k, ns = [k + 1])
       (fun _ r => proj f R.base r y c i))
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}

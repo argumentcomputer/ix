@@ -27,15 +27,6 @@ open IxCC.Rt IxCC.Rt.Proof IxCC.Rt.Rc IxCC.Rt.Rc.Procs IxCC.Rt.Rc.Array
 open IxCC.Rt.Lower
 open IxCC.Own.Plain (Ctx JCtx checkCode)
 
-/-- A natural's leaf body from `natCellMin` on is constructor-compatible with the array
-route's tables. -/
-theorem arrBodyCtorOk_natBody (P : Program) (pairs : List (Nat × Cfg.Fun)) {m : Nat}
-    (hm : Own.natCellMin ≤ m) : ArrBodyCtorOk (arrTablesOf P pairs) (Own.natBody m) :=
-  ⟨.inr (.inr ⟨m, rfl, hm⟩), fun v hv => by
-    simp only [Own.natBody, List.mem_singleton] at hv
-    subst hv
-    trivial⟩
-
 
 /-- A natural primitive with a `Bool` result is a comparison. -/
 theorem compareOf_of_sem_bool {op : Lam.Prim} (hop : Rt.NatCells.isNatPrim op = true)
@@ -316,8 +307,9 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat} {sourceJoins : List Fir.JEntry}
 
 /-- **`x := op args; k` at one activation** for a natural primitive, through
-`CellsCursor.step_prim`, given the step's three open premises: every natural's leaf body is
-admitted (`hnat`), every location of the frame's environment is live (`hlocs`), and the slow step
+`CellsCursor.step_prim`, given the step's three open premises: every natural's leaf body from
+`natCellMin` on is admitted (`hnat`), the frame's environment is bounded by the heap's size
+(`hbnd`), and the slow step
 keeps the addresses of the cells below the heap's size (`hretained`). -/
 theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
     (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions)
@@ -344,9 +336,8 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
       retDun jDuns)
     (heap : CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists)
-    (hnat : ∀ m, ArrBodyCtorOk (arrTablesOf P pairs) (Own.natBody m))
-    (hlocs : ∀ y l, source.env.get? y = some (.loc l) →
-      ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ArrBodyCtorOk (arrTablesOf P pairs) (Own.natBody m))
+    (hbnd : Own.Plain.EnvBounded H.size source.env)
     (hretained : ∀ {H' : Own.Heap true} {addresses' : AddressMap} {mem' : X86.Memory}
       {ext' : Nat → Nat} {bump' : Lir.Word} {slots' : List Slot} {lists' : Nat → List Lir.Word},
       SlowStep (ArrBodyCtorOk (arrTablesOf P pairs)) H addresses memory H' addresses' mem' ext'
@@ -446,7 +437,7 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
       lookup cursor hfun (before.frame.env.withRest _) supply hdefs himmT rfl hop real prog.gcd
       hT prog.entries hentry (cellsTablesOf_inc F P pairs slow)
       (cellsTablesOf_unique F P pairs slow)
-      hwrap hp hok huq hnat hfa halloc heval hdup hlocs htag64
+      hwrap hp hok huq hnat hfa halloc heval hdup hbnd htag64
       (cells_hcmpx hop heval hden hvalOk) hb64 (cells_hkeeps (pairs := pairs) (slow := slow))
       hden hvalOk inv callers with
     ⟨mem', addresses', bump', slots', lists', after, c, hdsts, trace, hcur, hss, henv, -,

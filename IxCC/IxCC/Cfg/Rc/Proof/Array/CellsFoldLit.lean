@@ -156,7 +156,7 @@ array kind kept; or, when the allocator has no room or the limb count is
 past every capacity, the run reaches the heap stop. This is `leafCounted_spec` for any number of
 limbs. -/
 theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.packed .w64))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {f : Fir.FunId} {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat}
     {C : List PBlock} {st : St} {x : VReg} {n : Nat} {ctx : Word} {ρl : Lir.Env}
     {rest : List Lir.Frame} {H : Own.Heap true} {addresses : AddressMap} {mem : Memory}
@@ -308,7 +308,7 @@ theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.pack
                 · rw [hpc.2.1 ℓ hl] at hc
                   exact inv.bodies ℓ rc m b hc
                 · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]
-                  exact hnat _
+                  exact hnat _ hn
               extent := inv.extent
               packed := inv.packed.transfer inv.ready hk2 fun ℓ rc m b hc harr => by
                 by_cases hl : ℓ < H.size
@@ -320,6 +320,7 @@ theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.pack
           addrs := fun k rc m b hk => by
             have hlt := Own.Proof.cell?_some hk
             simp [placeAddr, Nat.ne_of_lt hlt]
+          retained := fun k hk => by simp [placeAddr, Nat.ne_of_lt hk]
           kinds := hk2 }
     · right
       have hno : (ElemKind.packed .w64).maxCap < (litLimbs n).length ∨
@@ -403,14 +404,14 @@ theorem instrRaw_foldTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} 
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh) (hx : x < bound)
     {t : Ops.Fns} (hf : FnsOk lp t (.packed .w64)) (halloc : R.leafAlloc = some t.alloc)
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
     (∃ mem' addresses' bump' slots' lists' ρl' c,
@@ -467,8 +468,7 @@ theorem instrRaw_foldTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} 
         placeAddr_new _ _ _
       have haddr : ∀ y l, fr.env.get? y = some (.loc l) →
           placeAddr addresses H.size u l = addresses l := fun y l hy =>
-        let ⟨rc, m', b', hc⟩ := hlocs y l hy
-        hss.addrs l rc m' b' hc
+        hss.retained l (hbnd y _ hy)
       exact .inl ⟨mem', _, bump', slots', lists', ρl.insert x u, c, hstar, hss,
         fun rs => rel.insert hx hxw (Lir.env_insert_self _ _ _) hvw
           (fun y hy hyx => hkeep u y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr himm'

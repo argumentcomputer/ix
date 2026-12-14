@@ -1693,3 +1693,9 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_case_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_case_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.history' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.history
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.arrBodyCtorOk_natBody' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.arrBodyCtorOk_natBody

@@ -73,7 +73,7 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hnat : ∀ m, ok (Own.natBody m))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {ta : Ops.Fns} (hfa : FnsOk lp ta (.packed .w64)) (halloc : R.leafAlloc = some ta.alloc)
     {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
@@ -84,7 +84,7 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (htag64 : R.rawNat64 f x op as = false →
       (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
       ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
@@ -117,7 +117,7 @@ theorem instrRaw_prim_sim' {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
   refine instrRaw_prim_sim hF hH hfun hdefs hb hi hop hrun hC hl ho hsup hx hgcd hT hte hcover
     hentry
-    hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hlocs htag64 hcmpx hb64
+    hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hbnd htag64 hcmpx hb64
     (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) inv rest
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

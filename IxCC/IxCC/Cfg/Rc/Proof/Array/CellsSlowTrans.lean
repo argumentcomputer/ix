@@ -37,6 +37,8 @@ theorem SlowStep.trans {ok : Own.Body → Prop} {H0 H1 H2 : Own.Heap true}
   addrs := fun l rc m b h0 => by
     obtain ⟨rc', m', b', h1⟩ := hlive l rc m b h0
     exact (s2.addrs l rc' m' b' h1).trans (s1.addrs l rc m b h0)
+  retained := fun l hl =>
+    (s2.retained l (Nat.lt_of_lt_of_le hl hsize)).trans (s1.retained l hl)
   kinds := fun l rc m b k hl h2 hk => by
     obtain ⟨rc', m', b', h1⟩ := hback l rc m b hl h2
     exact s2.kinds l rc m b k (Nat.lt_of_lt_of_le hl hsize) h2 (s1.kinds l rc' m' b' k hl h1 hk)

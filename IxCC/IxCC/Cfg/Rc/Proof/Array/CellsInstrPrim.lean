@@ -114,7 +114,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hnat : ∀ m, ok (Own.natBody m))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {ta : Ops.Fns} (hfa : FnsOk lp ta (.packed .w64)) (halloc : R.leafAlloc = some ta.alloc)
     {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
@@ -125,7 +125,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (htag64 : R.rawNat64 f x op as = false →
       (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
       ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
@@ -175,7 +175,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
       have hfold : Rt.NatCells.litFold op [a, b] = none := litFold_of_compareOf hc [a, b]
       rcases instrRaw_cmpTagged_sim hF hH hfun hdefs hb hi hc hraw hxw hrun hC hl ho hsup hx hgcd
           hT hte hcover (hentry hcg h64 hfold) hinc hu hwrap hp huq hfn rel himmT hlive heval hdup
-          hlocs (htag64 h64 hcg) inv rest with
+          hbnd (htag64 h64 hcg) inv rest with
         ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
       · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
           fun _ => ⟨w, hxr, hcw⟩⟩
@@ -190,7 +190,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
       cases hfold : Rt.NatCells.litFold op as with
       | some m =>
         rcases instrRaw_foldTagged_sim hF hH hfun hdefs hb hi hc hxw hfold hrun hC ho hsup hx hfa
-            halloc hnat hfn rel heval hlocs inv rest with
+            halloc hnat hfn rel heval hbnd inv rest with
           ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
         · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
             fun _ => ⟨w, hxr, hcw⟩⟩
@@ -198,7 +198,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
       | none =>
         rcases instrRaw_natTagged_sim hF hH hfun hdefs hb hi hop hc hxw hfold hrun hC hl ho hsup
             hx hgcd hcover (hentry hcg h64 hfold) hinc hu hwrap hp hok huq hnat hfn rel himmT hlive
-            heval hdup hlocs
+            heval hdup hbnd
             (htag64 h64 hcg) inv rest with
           ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
         · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
@@ -223,7 +223,7 @@ theorem instrRaw_prim_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : 
           rcases instrRaw_natRawDst_sim hF hH hfun hdefs hb hi hop hc hxw h64 hfold hrun hC hl ho
               hsup hx hgcd hcover (hentry hcg h64 hfold) hinc hu hwrap hp hok huq hnat hfn rel
               himmT hlive heval hdup
-              hlocs (htag64 h64 hcg) (hfit w hxw) inv rest with
+              hbnd (htag64 h64 hcg) (hfit w hxw) inv rest with
             ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
           · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
               fun h => by simp at h⟩

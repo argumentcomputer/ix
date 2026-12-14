@@ -381,6 +381,7 @@ theorem cells_alloc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
       addrs := fun l _ _ _ hc => by
         have hl : l < H.size := Own.Proof.cell?_some hc
         simp [placeAddr, Nat.ne_of_lt hl]
+      retained := fun l hl => by simp [placeAddr, Nat.ne_of_lt hl]
       kinds := hak }
   have hstepAll := hss.trans_same hstep2 (fun l rc m b hl hc =>
     ⟨rc, m, b, by rwa [(Own.Proof.Ext.alloc .rc H _).2 l hl] at hc⟩)

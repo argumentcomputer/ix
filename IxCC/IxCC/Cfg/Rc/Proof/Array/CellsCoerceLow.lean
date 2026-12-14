@@ -458,7 +458,7 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
     (hrun : (Rt.NatCells.checked64Cells (some t.alloc) x r).run st = .ok ((), st'))
     (hC : Ext C st') (hl : Labels st) (hr : ArgReads st.fresh r)
     {ρl : Lir.Env} {u : Word} (hu : r.eval ρl = some u)
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
     (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
@@ -556,7 +556,7 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
                 · rw [hpc.2.1 ℓ hl] at hc
                   exact inv.bodies ℓ rc m b hc
                 · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]
-                  exact hnat _
+                  exact hnat _ hge
               extent := inv.extent
               packed := inv.packed.transfer inv.ready hk2 fun ℓ rc m b hc harr => by
                 by_cases hl : ℓ < H0.size
@@ -568,6 +568,7 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
           addrs := fun k rc m b hk => by
             have hlt := Own.Proof.cell?_some hk
             simp [placeAddr, Nat.ne_of_lt hlt]
+          retained := fun k hk => by simp [placeAddr, Nat.ne_of_lt hk]
           kinds := hk2 }
       refine .inl ⟨uc, mem', .loc H0.size, _, placeAddr addresses H0.size uc, bump', slots',
         lists', _, _, (Lir.star_of_step h1).trans ((hstar2 rest).trans h3),

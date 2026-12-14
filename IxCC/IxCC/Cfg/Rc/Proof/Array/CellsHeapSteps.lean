@@ -53,6 +53,12 @@ theorem arrBodyCtorOk_natNew {T : RTables} {b : Own.Body} (h : NatNew b) :
   subst hv
   trivial
 
+/-- A natural's leaf body from `natCellMin` on is constructor-compatible with the array route's
+tables. -/
+theorem arrBodyCtorOk_natBody (P : Program) (pairs : List (Nat × Cfg.Fun)) {m : Nat}
+    (hm : Own.natCellMin ≤ m) : ArrBodyCtorOk (arrTablesOf P pairs) (Own.natBody m) :=
+  arrBodyCtorOk_natNew ⟨m, rfl, hm⟩
+
 /-- New canonical leaf cells keep `ArrHeapCtorOk`. -/
 theorem ArrHeapCtorOk.of_natNew {T : RTables} {H H' : Own.Heap true}
     (h : ArrHeapCtorOk T H) (hn : NewBodies H H' NatNew) : ArrHeapCtorOk T H' := by

@@ -391,7 +391,8 @@ theorem coercedPrim_nat_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m)) (hentry : EntryOk lp g op ok)
+    {ok : Own.Body → Prop} (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
+    (hentry : EntryOk lp g op ok)
     {addresses : AddressMap} {ρ : Own.Env} {ρl : Lir.Env}
     {H0 : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -563,7 +564,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hnat : ∀ m, ok (Own.natBody m))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -573,7 +574,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (htag64 : ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
       ∀ k, u.natIn H = some k → k < 2 ^ 63)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
@@ -613,8 +614,7 @@ theorem instrRaw_natTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   · rw [hpl] at hpl'
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl'
     have haddr : ∀ y l, fr.env.get? y = some (.loc l) → a'' l = addresses l := fun y l hy =>
-      let ⟨rc, m, b', hc⟩ := hlocs y l hy
-      hss.addrs l rc m b' hc
+      hss.retained l (hbnd y _ hy)
     exact .inl ⟨mem'', a'', b'', sl'', li'', ρj, c, hstar, hss,
       fun rs => rel.insert hx hxw hxj hvw
         (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr himm' hwl rs,
@@ -653,7 +653,7 @@ theorem instrRaw_cmpTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op [a, b]) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env [a, b] = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (htag64 : ∀ y u, .var y ∈ [a, b] → R.varWidth f y = some .w64 → fr.env.get? y = some u →
       ∀ k, u.natIn H = some k → k < 2 ^ 63)
     (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
@@ -694,8 +694,7 @@ theorem instrRaw_cmpTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
       htag64 inv rest with
     ⟨mem', a', b', sl', li', ρj, c, hstar, hxj, hkeep, -, hss, hvw⟩ | hheap
   · have haddr : ∀ y l, fr.env.get? y = some (.loc l) → a' l = addresses l := fun y l hy =>
-      let ⟨rc, m, b'', hcell⟩ := hlocs y l hy
-      hss.addrs l rc m b'' hcell
+      hss.retained l (hbnd y _ hy)
     exact .inl ⟨mem', a', b', sl', li', ρj, c, hstar, by rw [hHH, hext]; exact hss,
       fun rs => rel.insert hx hxw hxj hvw
         (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr himm' hwl rs,

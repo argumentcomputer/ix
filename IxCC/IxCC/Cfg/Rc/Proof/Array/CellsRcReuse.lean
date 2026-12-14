@@ -20,8 +20,8 @@ model's `evalReuseVal` for tagged operands: the slot's unique reset shell is rew
 or, on an `.erased` slot, a fresh cell is allocated.
 
 The wrapper specifications (`arr_reset_wrapper_unique_exec`, `_shared_exec`, `_imm_exec`) are
-stated for either heap mode. The shared path's failure is `Sem.Fails` in its
-specification; that it is heap exhaustion is the named premise `sharedFailsHeap`. -/
+stated for either heap mode. The shared path stops only with `.heap`
+(`arr_reset_wrapper_shared_exec_heap`). -/
 
 set_option autoImplicit false
 
@@ -137,8 +137,7 @@ theorem evalResetMask_shared {nc : Bool} {ρ : Own.Env} {H : Own.Heap nc} {x : N
 `sv` and of the kept live fields (`resetKept`), the old locations keep their addresses, and the
 cursor and the register relation move past the call. The run stops otherwise only with `.heap`.
 
-Outside premises: the cell of `x` holds a body of `ctor` (`hctor`); a failure of the shared path is
-heap exhaustion (`sharedFailsHeap`). -/
+Outside premise: the cell of `x` holds a body of `ctor` (`hctor`). -/
 theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.Program}
     {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
@@ -168,14 +167,7 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
       base bump limit slots lists)
     (hHok : Own.Rc.HeapOk H) {bound : Nat}
     (env : CellsEnvRel R W fd addresses bound source target.env)
-    (hdst : slot < bound) (running : target.dsts = []) (callers : List Lir.Frame)
-    (sharedFailsHeap : ∀ (calleeEnv : Lir.Env) (caller : Lir.Frame),
-      Sem.Fails (Lir.semStep lp)
-        (Lir.State.mk mem ctx
-          ({ fn := g, label := 0, pos := 0, env := calleeEnv } :: caller :: callers)) →
-      FailsHeap lp
-        (Lir.State.mk mem ctx
-          ({ fn := g, label := 0, pos := 0, env := calleeEnv } :: caller :: callers))) :
+    (hdst : slot < bound) (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ (addresses' : AddressMap) (mem' : Memory) (slots' : List Slot) (lists' : Nat → List Word)
         (cost : Nat) (after : Lir.Frame),
       after.dsts = [] ∧ LiveBack H H' ∧
@@ -308,8 +300,8 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
         · obtain ⟨huF, hmodel⟩ := evalResetMask_shared frameLookup hc hrc heval
           subst huF
           simp only [Bool.false_eq_true, ↓reduceIte] at hfn hb1
-          rcases arr_reset_wrapper_shared_exec (rest := []) (external := ext) hfn hisU hinc hdec
-              hneArr hvc hmask hHok
+          rcases arr_reset_wrapper_shared_exec_heap (rest := []) (external := ext) hfn hisU hinc
+              hdec hneArr hvc hmask hHok
               (ready.congr_external (funext fun k => by simp [Own.Rc.holdRoots]))
               hc hrc ha hbctor h0 h1
               { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv, dsts := [slot] } callers
@@ -321,7 +313,7 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
               (ready'.congr_external
                 (funext fun k => by simp [Own.Rc.holdRoots, hkept, Own.Rc.refsIn]))
               kinds star)
-          · obtain ⟨c, s', star, hfail'⟩ := sharedFailsHeap _ _ hfail
+          · obtain ⟨c, s', star, hfail'⟩ := hfail
             exact .inr ⟨c + 1, s', Rt.Rc.Array.star_call hF hb hpos hst' ha1 hfn hb1 star, hfail'⟩
   · have himm : ∀ l, value ≠ .loc l := fun l h => hloc ⟨l, h⟩
     obtain ⟨rfl, rfl, rfl, hHH⟩ := evalResetMask_imm frameLookup himm heval

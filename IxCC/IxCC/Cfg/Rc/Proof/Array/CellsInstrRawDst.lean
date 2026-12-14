@@ -116,7 +116,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
-    (hnat : ∀ m, ok (Own.natBody m))
+    (hnat : ∀ m, Own.natCellMin ≤ m → ok (Own.natBody m))
     {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
@@ -126,7 +126,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
-    (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
+    (hbnd : Own.Plain.EnvBounded H.size fr.env)
     (htag64 : ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
       ∀ k, u.natIn H = some k → k < 2 ^ 63)
     (hfit : ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
@@ -192,8 +192,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
       rw [hkeep3 y (Nat.lt_of_lt_of_le (Nat.lt_succ_of_lt hy1) hg2.fresh) hyx,
         hkeep2 y (Nat.lt_succ_of_lt hy1) (Nat.ne_of_lt hy1), hkeep1 y hy]
     have haddr : ∀ y l, fr.env.get? y = some (.loc l) → a'' l = addresses l := fun y l hy =>
-      let ⟨rc, m, b', hc⟩ := hlocs y l hy
-      hss.addrs l rc m b' hc
+      hss.retained l (hbnd y _ hy)
     have himm' : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd)
         (fr.env.insert x (.lit (.nat n))) :=
       immVarsOf_bind (T := ownTables R.base) hdefs rel.raws rel.imm hb hi

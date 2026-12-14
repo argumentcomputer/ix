@@ -112,13 +112,15 @@ structure SlowHeap (ok : Own.Body → Prop) (H : Own.Heap true) (addresses : Add
   packed : PackedLitsAt H addresses mem
 
 /-- **A run from the heap `H0` to a `SlowHeap` state**: the state after is a `SlowHeap` state,
-and every live cell of `H0` keeps its address and its array kind. -/
+every live cell of `H0` keeps its address and its array kind, and every location of `H0`'s range
+keeps its address. -/
 structure SlowStep (ok : Own.Body → Prop) (H0 : Own.Heap true) (addresses : AddressMap)
     (mem : Memory) (H' : Own.Heap true) (addresses' : AddressMap)
     (mem' : Memory) (ext' : Nat → Nat) (ctx base bump' limit : Word) (regionBytes : Nat)
     (slots' : List Slot) (lists' : Nat → List Word) : Prop where
   inv : SlowHeap ok H' addresses' mem' ext' ctx base bump' limit regionBytes slots' lists'
   addrs : ∀ l rc m b, H0.cell? l = some (.live rc m b) → addresses' l = addresses l
+  retained : ∀ l, l < H0.size → addresses' l = addresses l
   kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem'
 
 /-- A state is a step from itself. -/
@@ -127,6 +129,6 @@ theorem SlowStep.refl {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : 
     {slots : List Slot} {lists : Nat → List Word}
     (h : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
     SlowStep ok H addresses mem H addresses mem ext ctx base bump limit regionBytes slots lists :=
-  ⟨h, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ hk => hk⟩
+  ⟨h, fun _ _ _ _ _ => rfl, fun _ _ => rfl, fun _ _ _ _ _ _ _ hk => hk⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells
