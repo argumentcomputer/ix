@@ -191,6 +191,39 @@ theorem lowerFunctions_rawResult {F : Fir.Program} {l : Native.Layout} {arrL : R
       ((arrL.cert.fn f).var x).le (.natLt (2 ^ 63)) = true :=
   fun f _ _ _ fd b hP hb hi => lowerFunctions_rawResultOk h f fd hP b hb _ hi
 
+/-- **A cells compile passed the packed-store check** (`WordDefs.checkPackedStores`) at the layout
+and word-defined registers it lowers with. -/
+theorem lowerFunctions_packedStores {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    WordDefs.checkPackedStores F arrL W = true := by
+  unfold WordDefs.checkPackedStores
+  unfold lowerFunctions at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hr : WordDefs.packedStoreRefusal F arrL W with
+  | none => rfl
+  | some p =>
+    exfalso
+    simp only [hr, throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals simp_all
+
+/-- **A cells compile passed the packed-`toList` check** (`ArrayNative.packedToListRefusal`) at the
+layout it lowers with. -/
+theorem lowerFunctions_packedToList {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}
+    {W : WordDefs.WordDefs} {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {n : Nat}
+    {fs : List Lir.Func} (h : lowerFunctions F l arrL W consumed slow n = .ok fs) :
+    ArrayNative.packedToListRefusal F arrL = none := by
+  unfold lowerFunctions at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases hr : ArrayNative.packedToListRefusal F arrL with
+  | none => rfl
+  | some p =>
+    exfalso
+    simp only [hr, throw, throwThe, MonadExceptOf.throw] at h
+    repeat' split at h
+    all_goals simp_all
+
 /-- **A cells compile passed the map check**: its function table and the layout's register maps
 are tries `insert` builds, as `Src.NatMap.invB` decides. -/
 theorem lowerFunctions_mapInv {F : Fir.Program} {l : Native.Layout} {arrL : Raw.ArrLayout}

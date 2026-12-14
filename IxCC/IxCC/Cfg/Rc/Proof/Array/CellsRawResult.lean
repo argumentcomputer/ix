@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
 import IxCC.Cfg.Rc.Proof.NatCells.RawResultGate
 import IxCC.Cfg.Rc.Proof.Array.CellsTableFacts
+import IxCC.Cfg.Rc.Proof.NatCells.PackedLits
+import IxCC.Cfg.Rc.Proof.NatCells.PackedToList
 
 /-! # Raw 64-bit results delivered tagged in an admitted cells compile
 
@@ -91,6 +93,12 @@ theorem CellsAdmission.funsInv
     Src.NatMap.Inv F.funs :=
   funs_inv_of_invB (NatCells.lowerFunctions_mapInv adm.lowering).1
 
+/-- **The register widths of `cellsArrL F` are tries `insert` builds** on an admitted compile. -/
+theorem CellsAdmission.varsInvNested
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    Src.NatMap.invNestedB (cellsArrL F).vars = true :=
+  (NatCells.lowerFunctions_mapInv adm.lowering).2
+
 /-- **The raw registers of `cellsL F P` are raw registers of `cellsArrL F`** on an admitted
 compile. -/
 theorem CellsAdmission.varWidth_sub
@@ -133,6 +141,42 @@ theorem CellsAdmission.entrySites
       Rt.NatCells.fusedTested f R c a a' = true →
       (R.slow.entry (Rt.NatCells.compareOp c)).isSome = true) :=
   NatCells.lowerFunctions_entrySites adm.lowering f fd hP hlib
+
+/-- **Every array-operation instruction of an admitted compile passes `WordDefs.packedStoreOk`**
+at the layout and word-defined registers the lowering checks them with. -/
+theorem CellsAdmission.packedStores
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    ∀ f fd, P.base.fun? f = some fd → ∀ b ∈ fd.blocks, ∀ i ∈ b.body,
+      NatCells.PackedLits.StoreInstr F (cellsArrL F) (cellsW F P) f i :=
+  NatCells.PackedLits.packedStores_cfg adm.scopedProgram
+    (NatCells.lowerFunctions_packedStores adm.lowering)
+
+/-- **An `ofList` into a packed 64-bit array reads a list certified below `2^63`** on an admitted
+compile. -/
+theorem CellsAdmission.packedOfList
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    ∀ f fd, P.base.fun? f = some fd → ∀ b ∈ fd.blocks, ∀ (x : Nat) (a0 : Fir.Arg),
+      Cfg.Instr.bind x (.fir (.prim (.arr .ofList) [a0])) ∈ b.body → ∀ d e,
+      Fir.Shape.argShape ((cellsL F P).cert.fn f) a0 = .data d →
+      Fir.Shape.listDataElem? F (cellsL F P).cert d = some e →
+      (cellsL F P).arrKind f x = .packed .w64 →
+      e.le (.natLt (2 ^ 63)) = true := by
+  intro f fd hf b hb x a0 hi d e hs he hk
+  have h := adm.packedStores f fd hf b hb _ hi x .ofList [a0] rfl
+  simp only [Raw.ArrLayout.arrKind, cellsL_cert] at hs he hk
+  simp only [WordDefs.packedStoreOk, Raw.ArrLayout.arrKind, hk, hs, he] at h
+  simpa using h
+
+/-- **A `toList` of a packed 64-bit array lists elements certified below `2^63`** on an admitted
+compile, at the layout the lowering uses. -/
+theorem CellsAdmission.packedToList
+    (adm : CellsAdmission F bodies P borrows uniqs ll slow main pairs functions) :
+    ∀ f fd, P.base.fun? f = some fd → ∀ b ∈ fd.blocks, ∀ i ∈ b.body,
+      NatCells.PackedToList.ToListInstr (cellsL F P) f i := by
+  intro f fd hf b hb i hi
+  have h := NatCells.PackedToList.packedToList_cfg adm.scopedProgram
+    (NatCells.lowerFunctions_packedToList adm.lowering) f fd hf b hb i hi
+  simpa only [NatCells.PackedToList.ToListInstr, Raw.ArrLayout.argArrKind, cellsL_cert] using h
 
 end Admission
 
