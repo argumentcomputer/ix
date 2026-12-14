@@ -37,7 +37,7 @@ theorem cells_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
         actual.blocks[i]? = some { block with body })
     (hinv : Src.NatMap.invNestedB (cellsArrL F).vars = true) :
     EntryActivationSpec F bodies P borrows uniqs ll slow main pairs functions lp := by
-  intro adm progOk f source H external addresses mem S priv values logical words sourceLookup
+  intro adm progOk f source H external addresses mem priv values logical words sourceLookup
     huser den balance hbrw huniq hdun hprivC hprivArgs hslots hword compatible hvalsOk hrepsOk
     arity sourceCallers context callers
   have facts := adm.funFacts
@@ -79,7 +79,7 @@ theorem cells_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
   let empty : Cfg.Frame := { fn := f, blk := 0, rest := block.body, env := .leaf }
   obtain ⟨after, hbind, rel⟩ :=
     (CellsEnvRel.empty (R := cellsTablesOf F P pairs slow) (W := cellsW F P) (fd := consumedFd)
-      (addresses := addresses) (S := S) (bound := funcFirst bodies f source) (fr := empty) rfl
+      (addresses := addresses) (bound := funcFirst bodies f source) (fr := empty) rfl
       prior).bindParams hslot hlenPV hslots.length_eq hb
   have sameEnv : after = targetEnv := Option.some.inj (hbind.symm.trans binding)
   subst sameEnv

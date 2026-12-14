@@ -742,9 +742,7 @@ theorem mono_toTaggedCells (f : Fir.FunId) (R : Rt.NatCells.CellTables) (a : Fir
       simp only [Rt.NatCells.toTagged, Rt.NatCells.natLitCells]
       split
       · exact Mono.pure' _
-      · exact Mono.bind' Mono.freshReg' fun _ =>
-          Mono.bind' (Mono.forM' (fun s => Mono.emit' s) _) fun _ => Mono.pure' _
-      · exact Mono.pure' _
+      · exact Mono.throw' _
     | str s => simp only [Rt.NatCells.toTagged]; exact mono_toTagged f R.toRawTables _
   | var y => simp only [Rt.NatCells.toTagged]; exact mono_toTagged f R.toRawTables _
   | erased => simp only [Rt.NatCells.toTagged]; exact mono_toTagged f R.toRawTables _

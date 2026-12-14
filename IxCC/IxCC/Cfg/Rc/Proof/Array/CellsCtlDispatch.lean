@@ -5,11 +5,10 @@ import IxCC.Cfg.Rc.Proof.Array.ControlSteps
 
 `Lower.switch` lowers a switch on a tagged register: a `Nat` switch compares the word with the
 immediate of `0`; any other switch tests the low bit, then field-less constructors' words or the
-loaded tag of a cell. At `Heap true` a natural has three words (`CellWord`): its immediate, the
-address of a counted leaf cell, or the address of a static leaf cell. Both cells' addresses are
-even and their naturals are at least `natCellMin` (`natCell?_eq_some`, `StaticNatCell.ge`), so
-the comparison with the immediate of `0` fails and the successor edge is taken, which is the edge
-`Cfg` selects for a nonzero natural.
+loaded tag of a cell. At `Heap true` a natural has two words (`CellWord`): its immediate or the
+address of a counted leaf cell. The cell's address is even and its natural is at least
+`natCellMin` (`natCell?_eq_some`), so the comparison with the immediate of `0` fails and the
+successor edge is taken, which is the edge `Cfg` selects for a nonzero natural.
 
 `cells_switch_dispatch` is the premise `dispatch` of `CellsCursor.switch_step`;
 `CellsCursor.switch_step_cells` is that step with it discharged. The switch check (`switchOk`,
@@ -402,7 +401,7 @@ private theorem dispatch_ctorCell {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Li
 
 /-- **The tagged dispatch of a switch at `Heap true`** (the premise `dispatch` of
 `CellsCursor.switch_step`). The scrutinee `v` has the cell word `w` in `x`; the heap is ready
-(`UnifiedAllocatorReady`) with its static cells (`StaticNatCells`); the switch passed the switch
+(`UnifiedAllocatorReady`); the switch passed the switch
 check (`pinsApart`, `switchOk`); the scrutinee and the heap are admitted (`ArrValueCtorOk`,
 `ArrHeapCtorOk`), and the selected key is not the array key. The lowered code reaches the lowered
 edge of the alternative `Cfg` selects, keeping every register below `bound`. -/
@@ -412,12 +411,12 @@ theorem cells_switch_dispatch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Pr
     {src x : Nat} {alts : List (Key.CtorKey × Cfg.Edge)} {d : Option Cfg.Edge} {st st' : St}
     (hrun : (Lower.switch f T src x alts d).run st = .ok ((), st')) (hl : Labels st)
     (ho : Open st) (hC : Ext C st')
-    {addresses : AddressMap} {S : StaticSet} {H : Own.Heap true} {ctx base bump limit : Word}
+    {addresses : AddressMap} {H : Own.Heap true} {ctx base bump limit : Word}
     {mem : X86.Memory} {external : Nat → Nat} {slots : List Slot} {lists : Nat → List Word}
     {rest : List Lir.Frame} {bound : Nat} {ρl : Lir.Env}
     (hready : UnifiedAllocatorReady H addresses mem external ctx base bump limit slots lists)
-    (hstatic : StaticNatCells mem S) (hsup : bound ≤ st.fresh)
-    {v : Own.RVal} {w : Word} (hword : CellWord addresses S v w) (hx : ρl[x]? = some w)
+    (hsup : bound ≤ st.fresh)
+    {v : Own.RVal} {w : Word} (hword : CellWord addresses v w) (hx : ρl[x]? = some w)
     {c : Key.CtorKey} {fs : List Own.RVal} (hac : v.asCtor T.known H = some (c, fs))
     {e : Cfg.Edge} (hsel : Cfg.selectEdge c alts d = some e)
     (hpins : pinsApart T.known = true) (hok : switchOk T alts d = true)
@@ -449,8 +448,8 @@ theorem cells_switch_dispatch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Pr
       exact .inr ⟨fun h0 => hpins' k h0 hk, hk, hs (Nat.succ_ne_zero m)⟩
   have hHd : ArrHeapCtorOk T ({ cells := H.cells } : Own.Heap) :=
     fun l rc m b h => hheap l rc m b h
-  rcases hword with hvw | ⟨n, rfl, hge, hS⟩
-  · cases v with
+  have hvw : valueWord addresses v = some w := hword
+  cases v with
     | loc ℓ =>
       have haddr : addresses ℓ = some w := hvw
       have hac' := hac
@@ -514,16 +513,6 @@ theorem cells_switch_dispatch {T : Rt.Lower.Tables} {f : Fir.FunId} {lp : Lir.Pr
           (arr_compatible_dispatches hpins hok hv hHd hacD hsel hneArr)
       exact ⟨pe, le, ρl, h1, h2, h3, h4, fun _ _ => rfl⟩
     | erased => simp [Own.RVal.asCtor] at hac
-  · obtain ⟨limbs, hcellS⟩ := hstatic w n hS
-    have heven : w &&& 1 = 0 := (StaticNatCell.view hcellS).even
-    rw [dispatch_asCtor_natLit] at hac
-    have hkey := hkeyOf n hac
-      (fun h0 => by subst h0; unfold Own.natCellMin at hge; omega)
-      (fun _ => dispatch_ne_one_of_even heven)
-    obtain ⟨pe, le, h1, h2, h3, h4⟩ :=
-      dispatch_natural (mem := mem) (ctx := ctx) (rest := rest) hF hH hrun hl ho hC hx hkey
-        hd hsel
-    exact ⟨pe, le, ρl, h1, h2, h3, h4, fun _ _ => rfl⟩
 
 /-- **The switch step of the cell lowering, comparison not fused, dispatch discharged**:
 `CellsCursor.switch_step` with its premise `dispatch` given by `cells_switch_dispatch`. -/
@@ -542,9 +531,9 @@ theorem CellsCursor.switch_step_cells {R : Rt.NatCells.CellTables} {P : Cfg.Prog
     (unfused : ∀ init c a a', fusable R.base (useCounts fd) block = some (init, c, a, a') →
       (Rt.NatCells.fusedTested source.fn R c a a' &&
         (R.slow.entry (Rt.NatCells.compareOp c)).isSome) = true)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
-    (tested : TestedWord R fd block addresses S source target.env)
+    {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
+    (tested : TestedWord R fd block addresses source target.env)
     (supply : bound ≤ supOf fd)
     {H : Own.Heap true} {v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal}
     {e : Cfg.Edge}
@@ -556,7 +545,6 @@ theorem CellsCursor.switch_step_cells {R : Rt.NatCells.CellTables} {P : Cfg.Prog
     (running : target.dsts = []) (mem : X86.Memory) (context : Word) (callers : List Lir.Frame)
     {base bump limit : Word} {external : Nat → Nat} {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (statics : StaticNatCells mem S)
     (pins : pinsApart R.base.known = true) (accepted : switchOk R.base alts d = true)
     (compatible : ArrValueCtorOk R.base v) (compatibleHeap : ArrHeapCtorOk R.base H)
     (hneArr : key ≠ .arr) :
@@ -567,14 +555,14 @@ theorem CellsCursor.switch_step_cells {R : Rt.NatCells.CellTables} {P : Cfg.Prog
       CellsCursor R P lp
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         targetEnv :=
   CellsCursor.switch_step lookup blockLookup cursor empty hterm hxOk haltsNil hdNil unfused env
     tested supply hval hctor hsel targetBlockLookup htpNil running mem context callers
     (fun hF held hrun hl ho hC hfresh hword _ =>
       let ⟨_, hw, hx⟩ := hword
-      cells_switch_dispatch hF held hrun hl ho hC ready statics hfresh hw hx hctor hsel pins
+      cells_switch_dispatch hF held hrun hl ho hC ready hfresh hw hx hctor hsel pins
         accepted compatible compatibleHeap hneArr)
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

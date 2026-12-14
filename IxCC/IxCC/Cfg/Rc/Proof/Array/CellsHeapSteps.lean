@@ -5,13 +5,12 @@ import IxCC.Cfg.Rc.Proof.Array.CellsSlowEdge
 
 How `CellsHeapState` and its packed-literal clause `PackedLitsAt` survive a step of the owned heap:
 
-* `CellsHeapState.of_heap`: the machine half (the allocator state, the array kinds, the static
-  cells) comes from the step's own lemma; the model half needs the new heap ordered
-  (`Own.Rc.HeapOk`), every live body admitted (`ArrHeapCtorOk`), and every live array body of
-  the new heap a body that was live at its location before (so the packed-literal clause carries
-  over through `PackedLitsAt.transfer`). A heap whose new bodies are canonical leaf cells of
-  naturals (`NatNew`) meets the last two.
-* `CellsHeapState.of_entryHeap`: the four outcomes of a library entry (`EntryHeap`), and
+* `CellsHeapState.of_heap`: the machine half (the allocator state and the array kinds) comes from
+  the step's own lemma; the model half needs the new heap ordered (`Own.Rc.HeapOk`), every live body
+  admitted (`ArrHeapCtorOk`), and every live array body of the new heap a body that was live at its
+  location before (so the packed-literal clause carries over through `PackedLitsAt.transfer`). A
+  heap whose new bodies are canonical leaf cells of naturals (`NatNew`) meets the last two.
+* `CellsHeapState.of_entryHeap`: the three outcomes of a library entry (`EntryHeap`), and
   `CellsHeapState.of_placeNat`: the model's placement of a primitive's natural, which is what the
   entry's result becomes after `ensureUnique` (`entryResult_unique`).
 * `PackedLitsAt.of_newBodies`: across a step whose new bodies satisfy `Q` (`NewBodies`), a
@@ -76,34 +75,31 @@ theorem ArrBodiesBack.of_natNew {H H' : Own.Heap true} (hn : NewBodies H H' NatN
 
 /-! ## The heap relation across a step -/
 
-/-- **The cells relation after a step**, from the machine half of the step (the allocator state,
-array kinds and static cells) and the model half (order, admitted bodies, array bodies kept). -/
+/-- **The cells relation after a step**, from the machine half of the step (the allocator state and
+array kinds) and the model half (order, admitted bodies, array bodies kept). -/
 theorem CellsHeapState.of_heap {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {H0 H' : Own.Heap true} {addresses addresses' : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {roots roots' : List Own.RVal}
     {ctx base bump bump' limit : Word} {regionBytes : Nat} {slots slots' : List Slot}
-    {lists lists' : Nat → List Word} {S S' : StaticSet}
+    {lists lists' : Nat → List Word}
     (h0 : CellsHeapState P pairs H0 addresses mem external roots ctx base bump limit regionBytes
-      slots lists S)
+      slots lists)
     (ready : UnifiedAllocatorReady H' addresses' mem' (Own.Rc.holdRoots external' roots') ctx base
       bump' limit slots' lists')
     (kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem')
-    (statics : StaticNatCells mem' S') (home : StaticHome slots' S')
     (ordered : Own.Rc.HeapOk H') (compatible : ArrHeapCtorOk (arrTablesOf P pairs) H')
     (back : ArrBodiesBack H0 H') :
     CellsHeapState P pairs H' addresses' mem' external' roots' ctx base bump' limit regionBytes
-      slots' lists' S' where
+      slots' lists' where
   arr := ⟨ready, ordered, compatible, h0.arr.extent⟩
-  statics := statics
-  home := home
   packed := h0.packed.transfer h0.arr.ready kinds back
 
 /-- The new bodies of `EntryHeap`'s outcomes are canonical leaf cells, and the heap stays
 ordered. -/
-theorem EntryHeap.natNew {H0 H' : Own.Heap true} {S : StaticSet} {addresses' : AddressMap}
-    {n : Nat} {rv : Own.RVal} {rw : Word} (heh : EntryHeap H0 S addresses' n rv rw H')
+theorem EntryHeap.natNew {H0 H' : Own.Heap true} {addresses' : AddressMap}
+    {n : Nat} {rv : Own.RVal} {rw : Word} (heh : EntryHeap H0 addresses' n rv rw H')
     (hok : Own.Rc.HeapOk H0) : Own.Rc.HeapOk H' ∧ NewBodies H0 H' NatNew := by
-  rcases heh with ⟨-, -, -, rfl⟩ | ⟨hn, -, -, rfl⟩ | ⟨l0, rc, hc0, -, -, rfl⟩ | ⟨-, -, -, rfl⟩
+  rcases heh with ⟨-, -, -, rfl⟩ | ⟨hn, -, -, rfl⟩ | ⟨l0, rc, hc0, -, -, rfl⟩
   · exact ⟨hok, .refl _ _⟩
   · exact ⟨Own.Rc.heapOk_alloc hok (bodyOk_natBody _ _), .alloc _ ⟨n, rfl, hn⟩ .rc⟩
   · refine ⟨Own.Rc.heapOk_set_count hok hc0 (Nat.succ_pos rc), fun l r m b hc => .inl ?_⟩
@@ -116,26 +112,24 @@ theorem EntryHeap.natNew {H0 H' : Own.Heap true} {S : StaticSet} {addresses' : A
       exact ⟨rc, .dyn, hc0⟩
     · rw [ite_eq_right hk] at hc
       exact ⟨r, m, hc⟩
-  · exact ⟨hok, .refl _ _⟩
 
-/-- **The cells relation after a library entry**: each of `EntryHeap`'s four outcomes keeps it,
+/-- **The cells relation after a library entry**: each of `EntryHeap`'s three outcomes keeps it,
 given the entry's machine half. -/
 theorem CellsHeapState.of_entryHeap {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {H0 H' : Own.Heap true} {addresses addresses' : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {roots roots' : List Own.RVal}
     {ctx base bump bump' limit : Word} {regionBytes : Nat} {slots slots' : List Slot}
-    {lists lists' : Nat → List Word} {S S' : StaticSet} {n : Nat} {rv : Own.RVal} {rw : Word}
+    {lists lists' : Nat → List Word} {n : Nat} {rv : Own.RVal} {rw : Word}
     (h0 : CellsHeapState P pairs H0 addresses mem external roots ctx base bump limit regionBytes
-      slots lists S)
-    (heh : EntryHeap H0 S' addresses' n rv rw H')
+      slots lists)
+    (heh : EntryHeap H0 addresses' n rv rw H')
     (ready : UnifiedAllocatorReady H' addresses' mem' (Own.Rc.holdRoots external' roots') ctx base
       bump' limit slots' lists')
-    (kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem')
-    (statics : StaticNatCells mem' S') (home : StaticHome slots' S') :
+    (kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem') :
     CellsHeapState P pairs H' addresses' mem' external' roots' ctx base bump' limit regionBytes
-      slots' lists' S' :=
+      slots' lists' :=
   have hn := heh.natNew h0.arr.ordered
-  h0.of_heap ready kinds statics home hn.1 (ArrHeapCtorOk.of_natNew h0.arr.compatible hn.2)
+  h0.of_heap ready kinds hn.1 (ArrHeapCtorOk.of_natNew h0.arr.compatible hn.2)
     (.of_natNew hn.2)
 
 /-- The model's placement of a natural adds at most a canonical leaf cell and keeps the heap
@@ -158,18 +152,17 @@ theorem CellsHeapState.of_placeNat {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {H0 H' : Own.Heap true} {addresses addresses' : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {roots roots' : List Own.RVal}
     {ctx base bump bump' limit : Word} {regionBytes : Nat} {slots slots' : List Slot}
-    {lists lists' : Nat → List Word} {S S' : StaticSet} {n : Nat} {r : Own.RVal}
+    {lists lists' : Nat → List Word} {n : Nat} {r : Own.RVal}
     (h0 : CellsHeapState P pairs H0 addresses mem external roots ctx base bump limit regionBytes
-      slots lists S)
+      slots lists)
     (hpl : Own.Plain.placeNat H0 n = (r, H'))
     (ready : UnifiedAllocatorReady H' addresses' mem' (Own.Rc.holdRoots external' roots') ctx base
       bump' limit slots' lists')
-    (kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem')
-    (statics : StaticNatCells mem' S') (home : StaticHome slots' S') :
+    (kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem') :
     CellsHeapState P pairs H' addresses' mem' external' roots' ctx base bump' limit regionBytes
-      slots' lists' S' :=
+      slots' lists' :=
   have hn := placeNat_natNew hpl h0.arr.ordered
-  h0.of_heap ready kinds statics home hn.1 (ArrHeapCtorOk.of_natNew h0.arr.compatible hn.2)
+  h0.of_heap ready kinds hn.1 (ArrHeapCtorOk.of_natNew h0.arr.compatible hn.2)
     (.of_natNew hn.2)
 
 /-! ## The packed-literal clause across a step -/

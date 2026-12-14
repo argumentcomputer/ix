@@ -5,8 +5,9 @@ import IxCC.Rt.Proof.Block
 
 `NatCells.bigLitRefusal` read positively (`NoTaggedBigLit`): on every block of every checked
 function, no operand the lowering coerces tagged (`instrSites`, `termSites`) is a literal from
-`2^63` on. Then the static-cell branch of `Rt.NatCells.natLitCells` is never reached
-(`natLitCells_small_of_gate`), and each coercion site meets the premise its simulation takes:
+`2^63` on. Then `Rt.NatCells.natLitCells` coerces each such literal to its immediate
+(`natLitCells_small_of_gate`); a coercion that succeeds is one by itself (`natLitCells_ok`). Each
+coercion site meets the premise its simulation takes:
 the operands of a primitive lowered tagged and not folded (`InstrLitOk.prim`), of a comparison
 read tagged, fused or not (`InstrLitOk.compare`, `NoTaggedBigLit.fused`), of a constructor
 (`InstrLitOk.alloc`), a copy (`InstrLitOk.arg`), and the arguments of calls, edges, returns and
@@ -119,21 +120,34 @@ theorem small_of_bigLitTagged_replicate {as : List Fir.Arg} {m : Nat}
   small_of_bigLitTagged_tagged (fun _ hw => List.eq_of_mem_replicate hw) h
 
 /-- A literal below `2^63` coerced tagged is its immediate: `natLitCells` emits nothing. -/
-theorem natLitCells_small {alloc? : Option Fir.FunId} {k : Nat} (hk : k < 2 ^ 63)
+theorem natLitCells_small {f : Fir.FunId} {k : Nat} (hk : k < 2 ^ 63)
     (st : Rt.Lower.St) :
-    (Rt.NatCells.natLitCells alloc? k).run st = .ok (some (.imm (UInt64.ofNat (2 * k + 1))), st) := by
+    (Rt.NatCells.natLitCells f k).run st = .ok (some (.imm (UInt64.ofNat (2 * k + 1))), st) := by
   have hw : Rt.natWord k = some (UInt64.ofNat (2 * k + 1)) := by
     simp [Rt.natWord, Rt.natLimit, hk]
   simp only [Rt.NatCells.natLitCells, hw]
   rfl
 
-/-- **The static-cell branch of `natLitCells` is not reached on an accepted site**: a literal at a
-tagged position of a coercion list `bigLitTagged` passes is coerced to its immediate. -/
+/-- **A literal coerced tagged is below `2^63`**: `natLitCells` ends `.ok` only on a literal with
+an immediate, and then on that immediate, the state unchanged. -/
+theorem natLitCells_ok {f : Fir.FunId} {k : Nat} {o : Option Lir.Arg} {st st' : Rt.Lower.St}
+    (h : (Rt.NatCells.natLitCells f k).run st = .ok (o, st')) :
+    k < 2 ^ 63 ∧ o = some (.imm (UInt64.ofNat (2 * k + 1))) ∧ st' = st := by
+  unfold Rt.NatCells.natLitCells at h
+  by_cases hk : k < 2 ^ 63
+  · rw [show Rt.natWord k = some (UInt64.ofNat (2 * k + 1)) from ite_eq_left hk] at h
+    cases h
+    exact ⟨hk, rfl, rfl⟩
+  · rw [show Rt.natWord k = none from ite_eq_right hk] at h
+    cases h
+
+/-- **A literal at an accepted site is its immediate**: a literal at a tagged position of a
+coercion list `bigLitTagged` passes is coerced to its immediate. -/
 theorem natLitCells_small_of_gate {ws : List (Option Src.Width)} {as : List Fir.Arg}
     (h : Rt.NatCells.bigLitTagged ws as = false) {i k : Nat}
     (ha : as[i]? = some (.lit (.nat k))) (hw : ws.getD i none = none)
-    (alloc? : Option Fir.FunId) (st : Rt.Lower.St) :
-    (Rt.NatCells.natLitCells alloc? k).run st = .ok (some (.imm (UInt64.ofNat (2 * k + 1))), st) :=
+    (f : Fir.FunId) (st : Rt.Lower.St) :
+    (Rt.NatCells.natLitCells f k).run st = .ok (some (.imm (UInt64.ofNat (2 * k + 1))), st) :=
   natLitCells_small (small_of_bigLitTagged h i k ha hw) st
 
 /-! ## The sites -/

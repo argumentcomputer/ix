@@ -8,13 +8,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsSlowTrans
 positions: the arguments of a jump, an edge, a call or a tail call, and a returned value. A
 tagged position receives the value's cell word (`CellWord`); a raw position its raw word.
 
-* `NatLitSpec`: what the code of a literal from `2^63` on does (`natLitCells`): it reaches its
-  end with a static leaf cell of the literal added to the static set, the heap and the owned
-  cells unchanged, or it stops with heap exhaustion.
 * `ArgsFit`: what the program's layout promises of each coerced value, so that no coercion stops
   with `natOverflow`: a raw `.w64` register reaching a tagged position holds a natural below
   `2^63`; a raw position receives a natural below its width's bound.
-* `coerceCtl_some`: under `ArgsFit` and a leaf allocator, `coerceArgs` never gives up, so the
+* `coerceCtl_some`: under `ArgsFit`, `coerceArgs` never gives up, so the
   `fail natOverflow` of `withCoercedArgs` is never emitted.
 * `coerceCtl_star`: the run of the coercion code, from a `SlowHeap` state. -/
 
@@ -32,59 +29,24 @@ open IxCC.Src (NatMap)
 
 /-! ## Definitions -/
 
-/-- **The code of a literal `n` from `2^63` on** (`natLitCells` with the allocator `alloc`), run
-from a `SlowHeap` state: it reaches its end, keeping the registers below the starting `fresh`,
-with its operand the address `a` of a static leaf cell of `n` added to the static set and the
-heap unchanged; or it stops with heap exhaustion. -/
-def NatLitSpec (lp : Lir.Program) (alloc : Nat) (ok : Own.Body → Prop) : Prop :=
-  ∀ {f : Fir.FunId} {fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat}
-    {C : List PBlock} {st st' : St} {n : Nat} {la : Lir.Arg} {ctx : Word} {ρl : Lir.Env}
-    {rest : List Lir.Frame} {H : Own.Heap true} {addresses : AddressMap} {mem : Memory}
-    {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
-    {lists : Nat → List Word} {S : StaticSet},
-    lp.funcs[fn]? = some F → Holds f F off starts C →
-    (Rt.NatCells.natLitCells (some alloc) n).run st = .ok (some la, st') →
-    Ext C st' → Labels st → Open st → 2 ^ 63 ≤ n →
-    SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S →
-    (∃ c ρl' mem' bump' slots' lists' a,
-      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
-        (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ la.eval ρl' = some a ∧ ArgReads st'.fresh la ∧
-      SlowStep ok H addresses mem S H addresses mem' ext ctx base bump' limit regionBytes slots'
-        lists' (S.insert a n)) ∨
-    FailsHeap lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest)
-
 /-- A value's word at a tagged position (`none`: its cell word) or at a raw position of width
 `sw` (its raw word). -/
-def CellSlot (addresses : AddressMap) (S : StaticSet) : Option Src.Width → Own.RVal → Word → Prop
-  | none, v, w => CellWord addresses S v w
+def CellSlot (addresses : AddressMap) : Option Src.Width → Own.RVal → Word → Prop
+  | none, v, w => CellWord addresses v w
   | some sw, v, w => RawValW sw v w
 
-theorem CellSlot.mono {addresses : AddressMap} {S S' : StaticSet} (hS : ∀ a n, S a n → S' a n)
-    {want : Option Src.Width} {v : Own.RVal} {w : Word} (h : CellSlot addresses S want v w) :
-    CellSlot addresses S' want v w := by
-  cases want with
-  | none => exact CellWord.mono hS h
-  | some _ => exact h
-
 /-- Values' words at width-indexed positions (a missing width is tagged). -/
-inductive CellSlots (addresses : AddressMap) (S : StaticSet) :
+inductive CellSlots (addresses : AddressMap) :
     List (Option Src.Width) → List Own.RVal → List Word → Prop
-  | nil (ws : List (Option Src.Width)) : CellSlots addresses S ws [] []
+  | nil (ws : List (Option Src.Width)) : CellSlots addresses ws [] []
   | cons {ws : List (Option Src.Width)} {v : Own.RVal} {vs : List Own.RVal} {w : Word}
       {wds : List Word} :
-      CellSlot addresses S (ws.headD none) v w → CellSlots addresses S ws.tail vs wds →
-      CellSlots addresses S ws (v :: vs) (w :: wds)
+      CellSlot addresses (ws.headD none) v w → CellSlots addresses ws.tail vs wds →
+      CellSlots addresses ws (v :: vs) (w :: wds)
 
-theorem CellSlots.mono {addresses : AddressMap} {S S' : StaticSet} (hS : ∀ a n, S a n → S' a n) :
-    ∀ {ws : List (Option Src.Width)} {vs : List Own.RVal} {wds : List Word},
-      CellSlots addresses S ws vs wds → CellSlots addresses S' ws vs wds
-  | _, _, _, .nil ws => .nil ws
-  | _, _, _, .cons h t => .cons (h.mono hS) (CellSlots.mono hS t)
-
-theorem CellSlots.length_eq {addresses : AddressMap} {S : StaticSet}
+theorem CellSlots.length_eq {addresses : AddressMap}
     {ws : List (Option Src.Width)} {vs : List Own.RVal} {wds : List Word}
-    (h : CellSlots addresses S ws vs wds) : vs.length = wds.length := by
+    (h : CellSlots addresses ws vs wds) : vs.length = wds.length := by
   induction h with
   | nil => rfl
   | cons _ _ ih => simp [ih]
@@ -115,24 +77,18 @@ theorem mono_coerceAt_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables)
   | some _ => exact mono_toRaw_cells f R a
 
 /-- The cell word of a natural, as code reads it. -/
-theorem cellWord_natRep {mem : Memory} {S : StaticSet} {addresses : AddressMap} {n : Nat}
-    {w : Word} (hS : StaticNatCells mem S) (h : CellWord addresses S (.lit (.nat n)) w) :
+theorem cellWord_natRep {mem : Memory} {addresses : AddressMap} {n : Nat}
+    {w : Word} (h : CellWord addresses (.lit (.nat n)) w) :
     NatRep mem n w := by
-  rcases h with hvw | ⟨k, hk, hge, hs⟩
-  · have hvw' : natWord n = some w := hvw
-    have hlt := natWord_lt hvw'
-    rw [natWord_of_lt hlt, Option.some.injEq] at hvw'
-    exact .inl ⟨hlt, hvw'.symm⟩
-  · simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hk
-    subst hk
-    obtain ⟨limbs, hc⟩ := hS w _ hs
-    unfold Own.natCellMin at hge
-    exact .inr ⟨hge, limbs, hc.view⟩
+  have hvw : natWord n = some w := h
+  have hlt := natWord_lt hvw
+  rw [natWord_of_lt hlt, Option.some.injEq] at hvw
+  exact .inl ⟨hlt, hvw.symm⟩
 
 /-- A slow-edge argument's operand evaluates to a cell word of its value. -/
-theorem slowArg_eval {ρl : Lir.Env} {addresses : AddressMap} {S : StaticSet} {la : Lir.Arg}
-    {v : Own.RVal} (h : SlowArg ρl addresses S la v) :
-    ∃ w, la.eval ρl = some w ∧ CellWord addresses S v w := by
+theorem slowArg_eval {ρl : Lir.Env} {addresses : AddressMap} {la : Lir.Arg}
+    {v : Own.RVal} (h : SlowArg ρl addresses la v) :
+    ∃ w, la.eval ρl = some w ∧ CellWord addresses v w := by
   cases la with
   | v z =>
     obtain ⟨w, hz, hcw⟩ := h
@@ -141,12 +97,11 @@ theorem slowArg_eval {ρl : Lir.Env} {addresses : AddressMap} {S : StaticSet} {l
 
 /-! ## Coercion never gives up -/
 
-/-- **One coercion gives an operand** under `ArgFit` and a leaf allocator. -/
+/-- **One coercion gives an operand** under `ArgFit`. -/
 theorem coerceAtCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {want : Option Src.Width}
-    {a : Fir.Arg} {o : Option Lir.Arg} {st st' : St} {ρ : Own.Env} {v : Own.RVal} {alloc : Nat}
+    {a : Fir.Arg} {o : Option Lir.Arg} {st st' : St} {ρ : Own.Env} {v : Own.RVal}
     (hrun : (Rt.NatCells.coerceAt f R want a).run st = .ok (o, st'))
-    (heval : Own.evalArg ρ a = some v) (hfit : ArgFit R f want a v)
-    (halloc : R.leafAlloc = some alloc) : o.isSome = true := by
+    (heval : Own.evalArg ρ a = some v) (hfit : ArgFit R f want a v) : o.isSome = true := by
   cases want with
   | none =>
     change (Rt.NatCells.toTagged f R a).run st = .ok (o, st') at hrun
@@ -173,22 +128,9 @@ theorem coerceAtCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {want : Op
     | lit l =>
       cases l with
       | nat k =>
-        change (Rt.NatCells.natLitCells R.leafAlloc k).run st = .ok (o, st') at hrun
-        rw [halloc] at hrun
-        cases hk : natWord k with
-        | some w =>
-          simp only [Rt.NatCells.natLitCells, hk, StateT.run, pure, StateT.pure, Except.pure,
-            Except.ok.injEq, Prod.mk.injEq] at hrun
-          obtain ⟨rfl, -⟩ := hrun
-          rfl
-        | none =>
-          simp only [Rt.NatCells.natLitCells, hk] at hrun
-          obtain ⟨_, _, _, h2⟩ := run_bind hrun
-          obtain ⟨_, _, _, h3⟩ := run_bind h2
-          simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
-            Prod.mk.injEq] at h3
-          obtain ⟨rfl, -⟩ := h3
-          rfl
+        change (Rt.NatCells.natLitCells f k).run st = .ok (o, st') at hrun
+        obtain ⟨-, rfl, -⟩ := Cfg.Rc.NatCells.natLitCells_ok hrun
+        rfl
       | str s =>
         change (LowerRaw.toTagged f R.toRawTables (.lit (.str s))).run st = .ok (o, st') at hrun
         simp [LowerRaw.toTagged, Lower.operand, StateT.run, MonadLift.monadLift, liftM,
@@ -236,10 +178,9 @@ theorem coerceAtCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {want : Op
       | str s => simp [Own.evalArg] at heval
     | erased => simp [Own.evalArg] at heval
 
-/-- **`coerceArgs` gives every operand** under `ArgsFit` and a leaf allocator: the
-`fail natOverflow` of `withCoercedArgs` is never emitted. -/
-theorem coerceCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : Nat}
-    (halloc : R.leafAlloc = some alloc) {ρ : Own.Env} :
+/-- **`coerceArgs` gives every operand** under `ArgsFit`: the `fail natOverflow` of
+`withCoercedArgs` is never emitted. -/
+theorem coerceCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {ρ : Own.Env} :
     ∀ {ws : List (Option Src.Width)} {as : List Fir.Arg} {vs : List Own.RVal}
       {o : Option (List Lir.Arg)} {st st' : St},
       (Rt.NatCells.coerceArgs f R ws as).run st = .ok (o, st') →
@@ -263,12 +204,12 @@ theorem coerceCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : Nat
         | cons hf1 hf2 =>
           simp only [Rt.NatCells.coerceArgs] at hrun
           obtain ⟨oa, s1, h1, h2⟩ := run_bind hrun
-          have hs1 := coerceAtCtl_some h1 hva hf1 halloc
+          have hs1 := coerceAtCtl_some h1 hva hf1
           cases oa with
           | none => simp at hs1
           | some la =>
             obtain ⟨ob, s2, h3, h4⟩ := run_bind h2
-            have hs2 := coerceCtl_some halloc h3 hvas hf2
+            have hs2 := coerceCtl_some h3 hvas hf2
             cases ob with
             | none => simp at hs2
             | some las =>
@@ -281,32 +222,30 @@ theorem coerceCtl_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : Nat
 
 /-- **One operand coerced at a control transfer**, from a `SlowHeap` state: the code reaches its
 end with the operand evaluating to the value's word at the position (`CellSlot`), keeping the
-registers below the starting `fresh`, the heap unchanged and the static set grown by a big
-literal's cell; or it stops with heap exhaustion. -/
+registers below the starting `fresh` and the heap unchanged; or it stops with heap exhaustion. -/
 theorem coerceAtCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    {R : Rt.NatCells.CellTables} {alloc : Nat} {ok : Own.Body → Prop}
-    (hlit : NatLitSpec lp alloc ok) (halloc : R.leafAlloc = some alloc)
+    {R : Rt.NatCells.CellTables} {ok : Own.Body → Prop}
     {want : Option Src.Width} {a : Fir.Arg} {la : Lir.Arg} {st st' : St}
     (hrun : (Rt.NatCells.coerceAt f R want a).run st = .ok (some la, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
-    {addresses : AddressMap} {S : StaticSet} {Fp : Nat → Prop} {ρ : Own.Env} {ρl : Lir.Env}
+    {addresses : AddressMap} {Fp : Nat → Prop} {ρ : Own.Env} {ρl : Lir.Env}
     {rest : List Lir.Frame} {v : Own.RVal}
-    (words : CellWords addresses S (OmitW (R.varWidth f) Fp) bound ρ ρl)
+    (words : CellWords addresses (OmitW (R.varWidth f) Fp) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl) (hlive : LiveArg Fp a)
     (himm : ∀ y u, R.immVar f y = true → ρ.get? y = some u → ImmVal u)
     (heval : Own.evalArg ρ a = some v) (hfit : ArgFit R f want a v)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S) :
-    (∃ c ρl' mem' bump' slots' lists' S' w,
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
+    (∃ c ρl' mem' bump' slots' lists' w,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
       (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ la.eval ρl' = some w ∧
-      CellSlot addresses S' want v w ∧ ArgReads st'.fresh la ∧
-      SlowStep ok H addresses mem S H addresses mem' ext ctx base bump' limit regionBytes slots'
-        lists' S') ∨
+      CellSlot addresses want v w ∧ ArgReads st'.fresh la ∧
+      SlowStep ok H addresses mem H addresses mem' ext ctx base bump' limit regionBytes slots'
+        lists') ∨
     FailsHeap lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   have refl := SlowStep.refl inv
   cases want with
@@ -326,7 +265,7 @@ theorem coerceAtCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : N
             · exact hlive y rfl hf
             · simp [hw] at hr
           obtain ⟨w, hcw, hreg⟩ := words.word heval hnot
-          exact ⟨w, hreg, cellWord_natRep inv.statics hcw⟩
+          exact ⟨w, hreg, cellWord_natRep hcw⟩
         imm := fun y hy _ him => by
           subst hy
           rcases himm y _ him heval with ⟨m, hm, heq⟩ | ⟨c, hc⟩
@@ -342,7 +281,7 @@ theorem coerceAtCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : N
     have h64 : n < 2 ^ 64 := Nat.lt_of_lt_of_le hlt (width_size_le_u64 sw)
     obtain ⟨ρl', hstar, hkeep, hla, hrd⟩ :=
       (toRaw_star_cells (ctx := ctx) (rest := rest) hF hH hrun hC hl ho hreads hop).1 h64
-    exact .inl ⟨0, ρl', mem, bump, slots, lists, S, _, hstar, hkeep, hla, ⟨hlt, rfl⟩, hrd, refl⟩
+    exact .inl ⟨0, ρl', mem, bump, slots, lists, _, hstar, hkeep, hla, ⟨hlt, rfl⟩, hrd, refl⟩
   | none =>
     change (Rt.NatCells.toTagged f R a).run st = .ok (some la, st') at hrun
     cases a with
@@ -361,38 +300,27 @@ theorem coerceAtCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : N
           · exact hlive y rfl hf
           · simp [hw] at hr
         obtain ⟨w, hcw, hreg⟩ := words.word heval hnot
-        refine .inl ⟨0, ρl, mem, bump, slots, lists, S, w, .refl _, fun _ _ => rfl, hreg, hcw,
+        refine .inl ⟨0, ρl, mem, bump, slots, lists, w, .refl _, fun _ _ => rfl, hreg, hcw,
           ?_, refl⟩
         intro y' eq; cases eq; exact Nat.lt_of_lt_of_le (words.dom heval) hsup
       | some sw =>
         obtain ⟨word, -, hraw⟩ := raws.word heval hw
         obtain ⟨k, rfl, -, -⟩ := hraw.lit
-        obtain ⟨ρl', hstar, hkeep, hsa, hra⟩ := toTaggedCells_star (S := S) (H := H) (n := k)
+        obtain ⟨ρl', hstar, hkeep, hsa, hra⟩ := toTaggedCells_star (H := H) (n := k)
           (mem := mem) (rest := rest) hF hH hrun hC hl ho hsup words raws hlive heval rfl
-          (fun _ h => by cases h)
           (fun y' hy' hw' => by cases hy'; exact hfit y rfl hw' k rfl)
         obtain ⟨w, hla, hcw⟩ := slowArg_eval hsa
-        exact .inl ⟨0, ρl', mem, bump, slots, lists, S, w, hstar, hkeep, hla, hcw, hra, refl⟩
+        exact .inl ⟨0, ρl', mem, bump, slots, lists, w, hstar, hkeep, hla, hcw, hra, refl⟩
     | lit l =>
       cases l with
       | nat k =>
         simp only [Own.evalArg, Option.some.injEq] at heval
         subst heval
-        by_cases hk : k < 2 ^ 63
-        · obtain ⟨ρl', hstar, hkeep, hsa, hra⟩ := toTaggedCells_star (S := S) (H := H) (n := k)
-            (mem := mem) (rest := rest) hF hH hrun hC hl ho hsup words raws hlive rfl rfl
-            (fun _ h => by cases h; exact hk) (fun _ h => by cases h)
-          obtain ⟨w, hla, hcw⟩ := slowArg_eval hsa
-          exact .inl ⟨0, ρl', mem, bump, slots, lists, S, w, hstar, hkeep, hla, hcw, hra, refl⟩
-        · have hrun' : (Rt.NatCells.natLitCells (some alloc) k).run st = .ok (some la, st') := by
-            rw [← halloc]; exact hrun
-          rcases hlit hF hH hrun' hC hl ho (by omega) inv (ρl := ρl) (rest := rest) with
-            ⟨c, ρl', mem', bump', slots', lists', w, hstar, hkeep, hla, hrd, hstep⟩ | hfail
-          · refine .inl ⟨c, ρl', mem', bump', slots', lists', S.insert w k, w, hstar, hkeep, hla,
-              .inr ⟨k, rfl, ?_, .inl ⟨rfl, rfl⟩⟩, hrd, hstep⟩
-            unfold Own.natCellMin
-            omega
-          · exact .inr hfail
+        obtain ⟨ρl', hstar, hkeep, hsa, hra⟩ := toTaggedCells_star (H := H) (n := k)
+          (mem := mem) (rest := rest) hF hH hrun hC hl ho hsup words raws hlive rfl rfl
+          (fun _ h => by cases h)
+        obtain ⟨w, hla, hcw⟩ := slowArg_eval hsa
+        exact .inl ⟨0, ρl', mem, bump, slots, lists, w, hstar, hkeep, hla, hcw, hra, refl⟩
       | str s =>
         exfalso
         change (LowerRaw.toTagged f R.toRawTables (.lit (.str s))).run st = .ok (some la, st')
@@ -407,49 +335,49 @@ theorem coerceAtCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : N
         monadLift, StateT.lift, bind, Except.bind, pure, Except.pure, Except.ok.injEq,
         Prod.mk.injEq, Option.some.injEq] at hrun
       obtain ⟨rfl, rfl⟩ := hrun
-      exact .inl ⟨0, ρl, mem, bump, slots, lists, S, _, .refl _, fun _ _ => rfl, rfl,
-        .inl (by simp [valueWord, erasedWord]), ArgReads.imm _ _, refl⟩
+      exact .inl ⟨0, ρl, mem, bump, slots, lists, _, .refl _, fun _ _ => rfl, rfl,
+        (show valueWord addresses .erased = some 1 by simp [valueWord]),
+        ArgReads.imm _ _, refl⟩
 
 /-- **Operands coerced at a control transfer** (`Rt.NatCells.coerceArgs`), from a `SlowHeap`
 state: the code reaches its end with the operands evaluating to the values' words at their
-positions (`CellSlots`), keeping the registers below the starting `fresh`, the heap unchanged and
-the static set grown by the big literals' cells; or it stops with heap exhaustion. -/
+positions (`CellSlots`), keeping the registers below the starting `fresh` and the heap unchanged; or
+it stops with heap exhaustion. -/
 theorem coerceCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    {R : Rt.NatCells.CellTables} {alloc : Nat} {ok : Own.Body → Prop}
-    (hlit : NatLitSpec lp alloc ok) (halloc : R.leafAlloc = some alloc)
+    {R : Rt.NatCells.CellTables} {ok : Own.Body → Prop}
     {bound : Nat} {addresses : AddressMap} {Fp : Nat → Prop} {ρ : Own.Env}
     {rest : List Lir.Frame}
     (himm : ∀ y u, R.immVar f y = true → ρ.get? y = some u → ImmVal u)
     {H : Own.Heap true} {ext : Nat → Nat} {base limit : Word} {regionBytes : Nat} :
     ∀ {ws : List (Option Src.Width)} {as : List Fir.Arg} {las : List Lir.Arg}
       {vs : List Own.RVal} {st st' : St} {ρl : Lir.Env} {mem : Memory} {bump : Word}
-      {slots : List Slot} {lists : Nat → List Word} {S : StaticSet},
+      {slots : List Slot} {lists : Nat → List Word},
       (Rt.NatCells.coerceArgs f R ws as).run st = .ok (some las, st') →
       Ext C st' → Labels st → Open st → bound ≤ st.fresh →
-      CellWords addresses S (OmitW (R.varWidth f) Fp) bound ρ ρl →
+      CellWords addresses (OmitW (R.varWidth f) Fp) bound ρ ρl →
       RawWordsW (R.varWidth f) ρ ρl → (∀ a ∈ as, LiveArg Fp a) →
       Own.evalArgs ρ as = some vs → ArgsFit R f ws as vs →
-      SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S →
-      (∃ c ρl' mem' bump' slots' lists' S' wds,
+      SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists →
+      (∃ c ρl' mem' bump' slots' lists' wds,
         Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest)
           c (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
         (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ Lir.evalArgs ρl' las = some wds ∧
-        CellSlots addresses S' ws vs wds ∧ (∀ la ∈ las, ArgReads st'.fresh la) ∧
-        SlowStep ok H addresses mem S H addresses mem' ext ctx base bump' limit regionBytes
-          slots' lists' S') ∨
+        CellSlots addresses ws vs wds ∧ (∀ la ∈ las, ArgReads st'.fresh la) ∧
+        SlowStep ok H addresses mem H addresses mem' ext ctx base bump' limit regionBytes
+          slots' lists') ∨
       FailsHeap lp (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest)
-  | ws, [], las, vs, st, st', ρl, mem, bump, slots, lists, S, hrun, _, _, _, _, _, _, _, hvs, _,
+  | ws, [], las, vs, st, st', ρl, mem, bump, slots, lists, hrun, _, _, _, _, _, _, _, hvs, _,
       inv => by
     simp only [Rt.NatCells.coerceArgs, StateT.run, pure, StateT.pure, Except.pure,
       Except.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hrun
     obtain ⟨rfl, rfl⟩ := hrun
     simp only [Own.evalArgs, Option.some.injEq] at hvs
     subst hvs
-    exact .inl ⟨0, ρl, mem, bump, slots, lists, S, [], .refl _, fun _ _ => rfl, rfl, .nil ws,
+    exact .inl ⟨0, ρl, mem, bump, slots, lists, [], .refl _, fun _ _ => rfl, rfl, .nil ws,
       (fun _ h => by cases h), SlowStep.refl inv⟩
-  | ws, a :: as, las, vs, st, st', ρl, mem, bump, slots, lists, S, hrun, hC, hl, ho, hsup, words,
+  | ws, a :: as, las, vs, st, st', ρl, mem, bump, slots, lists, hrun, hC, hl, ho, hsup, words,
       raws, hlive, hvs, hfit, inv => by
     simp only [Own.evalArgs] at hvs
     cases hva : Own.evalArg ρ a with
@@ -477,30 +405,30 @@ theorem coerceCtl_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
               obtain ⟨hg1, hl1, ho1⟩ := mono_coerceAt_cells f R (ws.headD none) a h1 hl ho
               obtain ⟨hg2, -, -⟩ := mono_coerceArgs_cells f R ws.tail as h3 hl1 ho1
               have hC1 : Ext C s1 := hg2.ext hC
-              rcases coerceAtCtl_star (rest := rest) hF hH hlit halloc h1 hC1 hl ho hsup words
+              rcases coerceAtCtl_star (rest := rest) hF hH h1 hC1 hl ho hsup words
                   raws (hlive a List.mem_cons_self) himm hva hf1 inv with
-                ⟨c1, ρ1, m1, b1, sl1, li1, S1, w1, hstar1, hkeep1, hla1, hslot1, hrd1, hstep1⟩ |
+                ⟨c1, ρ1, m1, b1, sl1, li1, w1, hstar1, hkeep1, hla1, hslot1, hrd1, hstep1⟩ |
                   hfail1
               · have hag1 : ∀ y, y < bound → ρ1[y]? = ρl[y]? :=
                   fun y hy => hkeep1 y (Nat.lt_of_lt_of_le hy hsup)
-                have words1 := CellWords.mono hstep1.statics (words.agree hag1)
+                have words1 := words.agree hag1
                 have raws1 : RawWordsW (R.varWidth f) ρ ρ1 :=
                   raws.agree fun lookup _ => hag1 _ (words.dom lookup)
-                rcases coerceCtl_star hF hH hlit halloc himm h3 hC hl1 ho1
+                rcases coerceCtl_star hF hH himm h3 hC hl1 ho1
                     (Nat.le_trans hsup hg1.fresh) words1 raws1
                     (fun b hb => hlive b (List.mem_cons_of_mem _ hb)) hvas hf2 hstep1.inv with
-                  ⟨c2, ρ2, m2, b2, sl2, li2, S2, wds, hstar2, hkeep2, hev2, hslots2, hrd2,
+                  ⟨c2, ρ2, m2, b2, sl2, li2, wds, hstar2, hkeep2, hev2, hslots2, hrd2,
                     hstep2⟩ | ⟨c, s', hs, hf⟩
                 · have hla2 : la.eval ρ2 = some w1 := by
                     rw [← hla1]
                     cases la with
                     | imm _ => rfl
                     | v z => exact hkeep2 z (hrd1 z rfl)
-                  refine .inl ⟨c1 + c2, ρ2, m2, b2, sl2, li2, S2, w1 :: wds,
+                  refine .inl ⟨c1 + c2, ρ2, m2, b2, sl2, li2, w1 :: wds,
                     hstar1.trans hstar2, fun y hy => (hkeep2 y
                       (Nat.lt_of_lt_of_le hy hg1.fresh)).trans (hkeep1 y hy),
                     by simp [Lir.evalArgs_cons, hla2, hev2],
-                    .cons (hslot1.mono hstep2.statics) hslots2, ?_,
+                    .cons hslot1 hslots2, ?_,
                     hstep1.trans_same hstep2 (fun _ rc m b _ h => ⟨rc, m, b, h⟩)⟩
                   intro b hb
                   rcases List.mem_cons.mp hb with rfl | hb

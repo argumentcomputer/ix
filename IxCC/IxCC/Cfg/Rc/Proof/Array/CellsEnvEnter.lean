@@ -21,17 +21,17 @@ open IxCC.Rt.Rc.Procs (AddressMap)
 
 /-- A word for the value `v` at the register `x`: the cell word when `x` is outside `D`, the raw
 word of width `w` when `x` has width `w`. -/
-def ParamWord (addresses : AddressMap) (S : StaticSet) (D : Nat → Prop)
+def ParamWord (addresses : AddressMap) (D : Nat → Prop)
     (width : Nat → Option Src.Width) (x : Nat) (v : Own.RVal) (u : Lir.Word) : Prop :=
-  (¬ D x → CellWord addresses S v u) ∧ ∀ w, width x = some w → RawValW w v u
+  (¬ D x → CellWord addresses v u) ∧ ∀ w, width x = some w → RawValW w v u
 
 /-- One register bound to a word that relates its value keeps `CellWords`. -/
-theorem CellWords.insert_word {addresses : AddressMap} {S : StaticSet} {D : Nat → Prop}
+theorem CellWords.insert_word {addresses : AddressMap} {D : Nat → Prop}
     {bound : Nat} {source : Own.Env} {target target' : Lir.Env}
-    (h : CellWords addresses S D bound source target) {x : Nat} {v : Own.RVal} {u : Lir.Word}
-    (hx : x < bound) (hw : ¬ D x → CellWord addresses S v u) (hu : target'[x]? = some u)
+    (h : CellWords addresses D bound source target) {x : Nat} {v : Own.RVal} {u : Lir.Word}
+    (hx : x < bound) (hw : ¬ D x → CellWord addresses v u) (hu : target'[x]? = some u)
     (hkeep : ∀ y, y < bound → y ≠ x → target'[y]? = target[y]?) :
-    CellWords addresses S D bound (source.insert x v) target' where
+    CellWords addresses D bound (source.insert x v) target' where
   dom := fun {y _} hy => by
     rw [Src.NatMap.get?_insert] at hy
     split at hy
@@ -52,17 +52,17 @@ theorem CellWords.insert_word {addresses : AddressMap} {S : StaticSet} {D : Nat 
 
 /-- **Binding parameters** keeps the tagged and the raw register relations, and the machine's
 binding succeeds. -/
-theorem cellWords_bindParams {addresses : AddressMap} {S : StaticSet} {D : Nat → Prop}
+theorem cellWords_bindParams {addresses : AddressMap} {D : Nat → Prop}
     {width : Nat → Option Src.Width} {bound : Nat} :
     ∀ {params : List Nat} {values : List Own.RVal} {words : List Lir.Word}
       {source : Own.Env} {target : Lir.Env},
-      CellWords addresses S D bound source target → RawWordsW width source target →
+      CellWords addresses D bound source target → RawWordsW width source target →
       (∀ (i : Nat) x v u, params[i]? = some x → values[i]? = some v → words[i]? = some u →
-        ParamWord addresses S D width x v u) →
+        ParamWord addresses D width x v u) →
       params.length = values.length → values.length = words.length →
       (∀ x ∈ params, x < bound) →
       ∃ after, Lir.bindParams target params words = some after ∧
-        CellWords addresses S D bound (Own.bindAll source params values) after ∧
+        CellWords addresses D bound (Own.bindAll source params values) after ∧
         RawWordsW width (Own.bindAll source params values) after
   | [], [], [], _, target, hw, hr, _, _, _, _ => ⟨target, rfl, hw, hr⟩
   | [], _ :: _, _, _, _, _, _, _, hl, _, _ => by simp at hl
@@ -119,11 +119,11 @@ with machine words `words` keeps the register relation of an activation of `fd` 
 frame `fr'` (same function, environment `Own.bindAll fr.env params values`), given each
 parameter's word (`ParamWord`), `ImmEnv` and the word clause of the entered frame. -/
 theorem CellsEnvRel.bindParams {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
-    {fd : Cfg.Fun} {addresses : AddressMap} {S : StaticSet} {bound : Nat} {fr : Cfg.Frame}
-    {ρl : Lir.Env} (h : CellsEnvRel R W fd addresses S bound fr ρl)
+    {fd : Cfg.Fun} {addresses : AddressMap} {bound : Nat} {fr : Cfg.Frame}
+    {ρl : Lir.Env} (h : CellsEnvRel R W fd addresses bound fr ρl)
     {params : List Nat} {values : List Own.RVal} {words : List Lir.Word}
     (hslot : ∀ (i : Nat) x v u, params[i]? = some x → values[i]? = some v → words[i]? = some u →
-      ParamWord addresses S (OmitW (R.varWidth fr.fn) (Rt.Proof.Fused R.base fd))
+      ParamWord addresses (OmitW (R.varWidth fr.fn) (Rt.Proof.Fused R.base fd))
         (R.varWidth fr.fn) x v u)
     (hl1 : params.length = values.length) (hl2 : values.length = words.length)
     (hb : ∀ x ∈ params, x < bound) :
@@ -131,7 +131,7 @@ theorem CellsEnvRel.bindParams {R : Rt.NatCells.CellTables} {W : WordDefs.WordDe
       ∀ fr' : Cfg.Frame, fr'.fn = fr.fn → fr'.env = Own.bindAll fr.env params values →
         ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) fr'.env →
         NatCells.WordLits.FrameWL W fr' →
-        CellsEnvRel R W fd addresses S bound fr' after := by
+        CellsEnvRel R W fd addresses bound fr' after := by
   obtain ⟨after, hbind, hw, hr⟩ := cellWords_bindParams h.words h.raws hslot hl1 hl2 hb
   refine ⟨after, hbind, fun fr' hfn henv himm hwl => ?_⟩
   exact {
@@ -143,8 +143,8 @@ theorem CellsEnvRel.bindParams {R : Rt.NatCells.CellTables} {W : WordDefs.WordDe
 /-- **A callee's frame before its parameters**: the empty environment is related to any
 registers. -/
 theorem CellsEnvRel.empty {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
-    {fd : Cfg.Fun} {addresses : AddressMap} {S : StaticSet} {bound : Nat} {fr : Cfg.Frame}
-    (henv : fr.env = .leaf) (ρl : Lir.Env) : CellsEnvRel R W fd addresses S bound fr ρl where
+    {fd : Cfg.Fun} {addresses : AddressMap} {bound : Nat} {fr : Cfg.Frame}
+    (henv : fr.env = .leaf) (ρl : Lir.Env) : CellsEnvRel R W fd addresses bound fr ρl where
   words := {
     dom := fun {y _} hy => by
       rw [henv] at hy

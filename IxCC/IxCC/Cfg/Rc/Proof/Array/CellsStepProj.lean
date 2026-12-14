@@ -20,8 +20,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
   a load from the operand's cell.
 
 `ProjModel` is what the model binds, read the way the lowering reads it. A loaded field's word is
-the word of the field's value under `valueWord` (the field clause of the live-cell invariant), so
-the field case never needs a static cell. -/
+the word of the field's value under `valueWord` (the field clause of the live-cell invariant). -/
 
 set_option autoImplicit false
 
@@ -101,10 +100,10 @@ theorem projCells_field_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
 /-- The word of a natural held by a slow-heap state, as code reads it. -/
 theorem slowHeap_natRep {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : AddressMap}
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    {slots : List Slot} {lists : Nat → List Word}
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {ρl : Lir.Env} {y : VReg} {u : Own.RVal} {wy : Word} {n : Nat}
-    (hy : ρl[y]? = some wy) (hcw : CellWord addresses S u wy) (hn : u.natIn H = some n) :
+    (hy : ρl[y]? = some wy) (hcw : CellWord addresses u wy) (hn : u.natIn H = some n) :
     NatRep mem n wy := by
   have h := slowArg_natRep inv (las := [.v y]) (vs := [u]) (ns := [n])
     (.cons ⟨wy, hy, hcw⟩ .nil) (by simp [Own.Plain.natArgsIn, hn])
@@ -136,19 +135,19 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     (hnat : ∀ m, ok (Own.natBody m))
     {ρl : Lir.Env} {H : Own.Heap true} {addresses : AddressMap} {mem : Memory}
     {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
-    {lists : Nat → List Word} {S : StaticSet} {u : Own.RVal} {n : Nat} {wy : Word}
-    (hy : ρl[y]? = some wy) (hcw : CellWord addresses S u wy) (hyf : y < st.fresh)
+    {lists : Nat → List Word} {u : Own.RVal} {n : Nat} {wy : Word}
+    (hy : ρl[y]? = some wy) (hcw : CellWord addresses u wy) (hyf : y < st.fresh)
     (hn : u.natIn H = some (n + 1)) (hdup : Own.Rc.CanDup H u)
     (himm : R.immVar f y = true → ImmVal u)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' S'' ρj c',
+    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' ρj c',
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c'
         (Lir.atState mem'' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[d]? = some uw ∧ (∀ z, z < st.fresh → z ≠ d → ρj[z]? = ρl[z]?) ∧
       Own.Plain.placeNat H n = (r, H'') ∧
-      SlowStep ok H addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
-        ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
+      SlowStep ok H addresses mem H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
+        ctx base bump'' limit regionBytes slots'' lists'' ∧
       valueWord addresses'' r = some uw) ∨
     ∃ c', ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c')
@@ -171,14 +170,9 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
       · simp [Own.RVal.natIn] at hn
     obtain ⟨hk, rfl⟩ := hk
     have hwy : wy = UInt64.ofNat (2 * (n + 1) + 1) := by
-      rcases hcw with hvw | ⟨k, hkv, hge, -⟩
-      · have hvw' : natWord (n + 1) = some wy := hvw
-        rw [natWord_of_lt hk, Option.some.injEq] at hvw'
-        exact hvw'.symm
-      · simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hkv
-        subst hkv
-        unfold Own.natCellMin at hge
-        omega
+      have hvw' : natWord (n + 1) = some wy := hcw
+      rw [natWord_of_lt hk, Option.some.injEq] at hvw'
+      exact hvw'.symm
     subst hwy
     have hw : natWord (n + 1) = some (UInt64.ofNat (2 * (n + 1) + 1)) := natWord_of_lt hk
     have hpw := natPred_word hw
@@ -196,7 +190,7 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     have hstar := straight_star (ss := [.assign d (.bin .sub .w64 (.v y) (.imm 2))])
       (f' := st.fresh) (rest := rest) hF hH hC ho (by simp [Lir.Stmt.isCall]) hx
     refine .inl ⟨UInt64.ofNat (2 * n + 1), mem, .lit (.nat n), H, addresses, bump, slots, lists,
-      S, ρl.insert d (UInt64.ofNat (2 * n + 1)), 0, hstar, by simp,
+      ρl.insert d (UInt64.ofNat (2 * n + 1)), 0, hstar, by simp,
       fun z _ hzd => Lir.env_insert_ne _ _ (Ne.symm hzd), placeNat_small' (by omega),
       ext_refsIn_lit ext n ▸ SlowStep.refl inv, ?_⟩
     simp [valueWord, natWord_of_lt (by omega : n < 2 ^ 63)]
@@ -206,9 +200,9 @@ theorem projCells_succ_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     rcases projCells_star hF hH hrun hsucc himmy hC hl ho hg hinc hu hwrap hp hok huq hnat
         (hent (by simp [decLeafPrims])) (fastLeaf_peel hF hH hsucc) hy hcw hrep hyf hdup hn
         inv rest with
-      ⟨uw, mem'', r, H'', a'', b'', sl'', li'', S'', ρj, c', hstar, hx, hkeep, hpl, hss, hvw,
+      ⟨uw, mem'', r, H'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hpl, hss, hvw,
         -, -⟩ | hheap
-    · exact .inl ⟨uw, mem'', r, H'', a'', b'', sl'', li'', S'', ρj, c', hstar, hx, hkeep, hpl,
+    · exact .inl ⟨uw, mem'', r, H'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hpl,
         hss, hvw⟩
     · exact .inr hheap
 
@@ -340,27 +334,27 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (hnat : ∀ m, ok (Own.natBody m))
     {fns : IxCC.Rt.Rc.Array.Ops.Fns} (halloc : R.leafAlloc = some fns.alloc)
     (hfns : FnsOk lp fns (.packed .w64))
-    {addresses : AddressMap} {S : StaticSet} {H H' : Own.Heap true} {mem : Memory}
+    {addresses : AddressMap} {H H' : Own.Heap true} {mem : Memory}
     {ext ext' : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (hlocs : ∀ z l, source.env.get? z = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
     {v : Own.RVal}
     (model : ProjModel R.base.known source.env H target.env addresses mem ext y c i v H' ext')
     (hfit : ∀ w, R.varWidth source.fn x = some w →
       ∃ n, v = .lit (.nat n) ∧ n < w.size ∧ n < 2 ^ 63)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (callers : List Lir.Frame) :
     (∃ (after : Lir.Frame) (mem' : Memory) (addresses' : AddressMap) (bump' : Word)
-        (slots' : List Slot) (lists' : Nat → List Word) (S' : StaticSet) (cost : Nat),
+        (slots' : List Slot) (lists' : Nat → List Word) (cost : Nat),
       after.dsts = [] ∧
       Sem.Star (Lir.semStep lp)
         (Lir.atState mem ctx target.fn target.label target.pos target.env callers) cost
         (Lir.atState mem' ctx after.fn after.label after.pos after.env callers) ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert x v } after ∧
-      SlowStep ok H addresses mem S H' addresses' mem' ext' ctx base bump' limit regionBytes
-        slots' lists' S' ∧
-      CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' ext' ctx base bump' limit regionBytes
+        slots' lists' ∧
+      CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert x v } after.env) ∨
     FailsHeap lp (Lir.atState mem ctx target.fn target.label target.pos target.env callers) := by
   obtain ⟨otherFd, block, function, starts, off, chunk, state, final, sourceLookup, blockLookup,
@@ -393,29 +387,29 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
       let ⟨rc, m, b, hc⟩ := hlocs z l hz
       hs l rc m b hc
   have finish : ∀ (ρl' : Lir.Env) (mem' : Memory) (a' : AddressMap) (b' : Word)
-      (sl' : List Slot) (li' : Nat → List Word) (S' : StaticSet) (cost : Nat),
+      (sl' : List Slot) (li' : Nat → List Word) (cost : Nat),
       Sem.Star (Lir.semStep lp)
         (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers) cost
         (Lir.atState mem' ctx source.fn (off + st₁.cur) st₁.acc.length ρl' callers) →
-      SlowStep ok H addresses mem S H' a' mem' ext' ctx base b' limit regionBytes sl' li' S' →
+      SlowStep ok H addresses mem H' a' mem' ext' ctx base b' limit regionBytes sl' li' →
       (¬ OmitW (R.varWidth source.fn) (Rt.Proof.Fused R.base fd) x →
-        ∃ u, CellWord a' S' v u ∧ ρl'[x]? = some u) →
+        ∃ u, CellWord a' v u ∧ ρl'[x]? = some u) →
       (∀ w, R.varWidth source.fn x = some w → ∃ word, ρl'[x]? = some word ∧ RawValW w v word) →
       (∀ z, z < state.fresh → z ≠ x → ρl'[z]? = target.env[z]?) →
       ∃ (after : Lir.Frame) (mem' : Memory) (addresses' : AddressMap) (bump' : Word)
-        (slots' : List Slot) (lists' : Nat → List Word) (S' : StaticSet) (cost : Nat),
+        (slots' : List Slot) (lists' : Nat → List Word) (cost : Nat),
       after.dsts = [] ∧
       Sem.Star (Lir.semStep lp)
         (Lir.atState mem ctx target.fn target.label target.pos target.env callers) cost
         (Lir.atState mem' ctx after.fn after.label after.pos after.env callers) ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert x v } after ∧
-      SlowStep ok H addresses mem S H' addresses' mem' ext' ctx base bump' limit regionBytes
-        slots' lists' S' ∧
-      CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' ext' ctx base bump' limit regionBytes
+        slots' lists' ∧
+      CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert x v } after.env := by
-    intro ρl' mem' a' b' sl' li' S' cost hstar hss hword hraw hkeep
+    intro ρl' mem' a' b' sl' li' cost hstar hss hword hraw hkeep
     refine ⟨Lir.Frame.mk source.fn (off + st₁.cur) st₁.acc.length ρl' [], mem', a', b',
-      sl', li', S', cost, rfl, ?_, ?_, hss, ?_⟩
+      sl', li', cost, rfl, ?_, ?_, hss, ?_⟩
     · rw [fn, label, pos]; exact hstar
     · exact ⟨fd, block, function, starts, off, chunk, st₁, final,
         lookup, blockLookup, targetLookup, layout, start, held, rest, extension,
@@ -423,7 +417,7 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         ⟨pre ++ [.bind x (.proj y c i)], by simpa using body⟩, rfl, rfl, rfl⟩
     · exact env.bind_of hdefs hb hi (T := T) (H := H) trivial real hword hraw
         (fun z hz hzx => hkeep z (Nat.lt_of_lt_of_le hz hsup) hzx) (haddr a' hss.addrs)
-        hss.statics hwl tail
+        hwl tail
   have stop : (∃ c', ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers)
       (clock + c') (.resource .heap)) →
@@ -455,7 +449,7 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         simp [lir_eval, hρy]
       have hstar := straight_star (rest := callers) (f' := state.fresh) targetLookup held nextExt
         opened (by simp [Lir.Stmt.isCall]) hexec
-      exact .inl (finish _ mem addresses bump slots lists S 0 hstar
+      exact .inl (finish _ mem addresses bump slots lists 0 hstar
         (ext_refsIn_lit ext n ▸ SlowStep.refl inv)
         (fun hom => absurd (omitW_of_raw hwx) hom)
         (fun w hw => by
@@ -492,13 +486,13 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
             (fun z hz => by cases hz; exact Nat.lt_succ_self _)
             (ρl := target.env.insert state.fresh (UInt64.ofNat n)) (u := UInt64.ofNat n)
             hev hnat inv callers with
-          ⟨uw, mem'', v0, H'', a'', b'', sl'', li'', S'', ρl', c', hstar2, hx, hkeep2, hpl',
+          ⟨uw, mem'', v0, H'', a'', b'', sl'', li'', ρl', c', hstar2, hx, hkeep2, hpl',
             hss, hvw, -, -⟩ | ⟨c', h⟩
         · rw [toNat_ofNat_lt hn64, hpl] at hpl'
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl'
           subst hext
-          exact .inl (finish ρl' mem'' a'' b'' sl'' li'' S'' _ (hstar1.trans hstar2) hss
-            (fun _ => ⟨uw, .inl hvw, hx⟩) (fun w hw => by rw [hwx] at hw; cases hw)
+          exact .inl (finish ρl' mem'' a'' b'' sl'' li'' _ (hstar1.trans hstar2) hss
+            (fun _ => ⟨uw, hvw, hx⟩) (fun w hw => by rw [hwx] at hw; cases hw)
             (hkeepB ρl' hkeep2))
         · exact .inr (stop ⟨c', fun clock => by simpa using Sem.Reaches.star hstar1 (h clock)⟩)
       · obtain ⟨ρl', w0, hstar2, hx, hslot, hkeep2⟩ := deliverCells_raw_star (ctx := ctx)
@@ -510,9 +504,9 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         rw [placeNat_small' hn63] at hpl
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl
         subst hext
-        exact .inl (finish ρl' mem addresses bump slots lists S _ (hstar1.trans hstar2)
+        exact .inl (finish ρl' mem addresses bump slots lists _ (hstar1.trans hstar2)
           (ext_refsIn_lit ext n ▸ SlowStep.refl inv)
-          (fun _ => ⟨w0, .inl hslot, hx⟩) (fun w hw => by rw [hwx] at hw; cases hw)
+          (fun _ => ⟨w0, hslot, hx⟩) (fun w hw => by rw [hwx] at hw; cases hw)
           (hkeepB ρl' fun z _ hzx => hkeep2 z hzx))
   · -- `projCells`, into `x` or into a fresh register untagged into a raw `x`
     rcases hcases with ⟨h1, h2, -, -⟩ | ⟨-, hB⟩
@@ -521,14 +515,14 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         (Rt.NatCells.projCells source.fn R d y c i).run s0 = .ok ((), s2) → Ext chunk s2 →
         Labels s0 → Open s0 → s0.cur = state.cur → s0.acc = state.acc →
         state.fresh ≤ s0.fresh →
-        (∃ uw mem'' a'' b'' sl'' li'' S'' ρj c',
+        (∃ uw mem'' a'' b'' sl'' li'' ρj c',
           Sem.Star (Lir.semStep lp)
             (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers) c'
             (Lir.atState mem'' ctx source.fn (off + s2.cur) s2.acc.length ρj callers) ∧
           ρj[d]? = some uw ∧ (∀ z, z < s0.fresh → z ≠ d → ρj[z]? = target.env[z]?) ∧
-          SlowStep ok H addresses mem S H' a'' mem'' ext' ctx base b'' limit regionBytes sl''
-            li'' S'' ∧
-          CellWord a'' S'' v uw) ∨
+          SlowStep ok H addresses mem H' a'' mem'' ext' ctx base b'' limit regionBytes sl''
+            li'' ∧
+          CellWord a'' v uw) ∨
         ∃ c', ∀ clock, Sem.Reaches (Lir.semStep lp)
           (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers)
           (clock + c') (.resource .heap) := by
@@ -551,22 +545,22 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
           env.imm y u (by rw [← himmT]; exact h) hyu
         rcases projCells_succ_star targetLookup held hpr hsucc hC2 hl0 ho0 hcover hinc hu hwrap
             hp hok huq hnat hρy hcw hyf hn hdup himm inv callers with
-          ⟨uw, mem'', r, H'', a'', b'', sl'', li'', S'', ρj, c', hstar, hx, hkeep, hpl', hss,
+          ⟨uw, mem'', r, H'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hpl', hss,
             hvw⟩ | hheap
         · rw [hpl] at hpl'
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl'
           subst hext
-          exact .inl ⟨uw, mem'', a'', b'', sl'', li'', S'', ρj, c', hstar, hx, hkeep, hss, .inl hvw⟩
+          exact .inl ⟨uw, mem'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hss, hvw⟩
         · exact .inr hheap
       · subst hext
-        exact .inl ⟨fieldW, mem, addresses, bump, slots, lists, S, target.env.insert d fieldW, 0,
+        exact .inl ⟨fieldW, mem, addresses, bump, slots, lists, target.env.insert d fieldW, 0,
           projCells_field_star targetLookup held hpr hne hC2 ho0 hy hload, by simp,
-          fun z _ hzd => Lir.env_insert_ne _ _ (Ne.symm hzd), SlowStep.refl inv, .inl hvw⟩
+          fun z _ hzd => Lir.env_insert_ne _ _ (Ne.symm hzd), SlowStep.refl inv, hvw⟩
     rcases hB with ⟨w, s2, hwx, hpr, htail'⟩ | ⟨hwx, hcode⟩
     rotate_left
     · rcases core x state st₁ hcode nextExt labeled opened rfl rfl (Nat.le_refl _) with
-        ⟨uw, mem'', a'', b'', sl'', li'', S'', ρj, c', hstar, hx, hkeep, hss, hcw⟩ | hheap
-      · exact .inl (finish ρj mem'' a'' b'' sl'' li'' S'' c' hstar hss (fun _ => ⟨uw, hcw, hx⟩)
+        ⟨uw, mem'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hss, hcw⟩ | hheap
+      · exact .inl (finish ρj mem'' a'' b'' sl'' li'' c' hstar hss (fun _ => ⟨uw, hcw, hx⟩)
           (fun w hw => by rw [hwx] at hw; cases hw) hkeep)
       · exact .inr (stop hheap)
     · have hmt : Mono (rawDstTail w x state.fresh) := by
@@ -576,13 +570,13 @@ theorem CellsCursor.step_proj {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
       obtain ⟨hg2, hl2, ho2⟩ := (MF.projCells' source.fn R state.fresh y c i).mono hpr hl4 ho4
       have hCt : Ext chunk s2 := (hmt htail' hl2 ho2).1.ext nextExt
       rcases core state.fresh _ s2 hpr hCt hl4 ho4 rfl rfl (Nat.le_succ _) with
-        ⟨uw, mem'', a'', b'', sl'', li'', S'', ρj, c', hstar, hx, hkeep, hss, hcw⟩ | hheap
+        ⟨uw, mem'', a'', b'', sl'', li'', ρj, c', hstar, hx, hkeep, hss, hcw⟩ | hheap
       · obtain ⟨m, rfl, hm, -⟩ := hfit w hwx
-        have hrep : NatRep mem'' m uw := cellWord_natRep hss.inv.statics hcw
+        have hrep : NatRep mem'' m uw := cellWord_natRep hcw
         obtain ⟨ρl', hstar3, hxr, hkeep3⟩ := rawDst_tail_star (ctx := ctx) (rest := callers)
           targetLookup held htail' nextExt hl2 ho2
           (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hg2.fresh) hx hrep hm
-        exact .inl (finish ρl' mem'' a'' b'' sl'' li'' S'' _ (hstar.trans hstar3) hss
+        exact .inl (finish ρl' mem'' a'' b'' sl'' li'' _ (hstar.trans hstar3) hss
           (fun hom => absurd (omitW_of_raw hwx) hom)
           (fun w' hw' => by
             rw [hwx] at hw'

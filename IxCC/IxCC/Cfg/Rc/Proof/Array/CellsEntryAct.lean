@@ -82,11 +82,11 @@ theorem CellsCursor.enter {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : L
 /-! ## The parameters' words -/
 
 /-- `CellSlots` by position: the `i`-th value and word are related at the `i`-th width. -/
-theorem CellSlots.get {addresses : AddressMap} {S : StaticSet} :
+theorem CellSlots.get {addresses : AddressMap} :
     ∀ {ws : List (Option Src.Width)} {vs : List Own.RVal} {wds : List Word},
-      CellSlots addresses S ws vs wds →
+      CellSlots addresses ws vs wds →
       ∀ {i : Nat} {v : Own.RVal} {u : Word}, vs[i]? = some v → wds[i]? = some u →
-        CellSlot addresses S (ws.getD i none) v u := by
+        CellSlot addresses (ws.getD i none) v u := by
   intro ws vs wds h
   induction h with
   | nil => intro i v u hv _; simp at hv
@@ -104,11 +104,11 @@ theorem CellSlots.get {addresses : AddressMap} {S : StaticSet} :
 /-- **Argument words at the parameter widths are parameter words**: a word at a tagged position
 is the cell word of its value, a word at a raw position of width `sw` its raw word. -/
 theorem paramWord_of_cellSlots {R : Rt.NatCells.CellTables} {addresses : AddressMap}
-    {S : StaticSet} {fd : Cfg.Fun} {f : Nat} {ps : List Nat} {values : List Own.RVal}
-    {words : List Word} (hslots : CellSlots addresses S (R.paramWidths f 0) values words)
+    {fd : Cfg.Fun} {f : Nat} {ps : List Nat} {values : List Own.RVal}
+    {words : List Word} (hslots : CellSlots addresses (R.paramWidths f 0) values words)
     (hpw : R.paramWidths f 0 = ps.map (R.varWidth f)) :
     ∀ (i : Nat) x v u, ps[i]? = some x → values[i]? = some v → words[i]? = some u →
-      ParamWord addresses S (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) (R.varWidth f)
+      ParamWord addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) (R.varWidth f)
         x v u := by
   intro i x v u hx hv hu
   have hs := hslots.get hv hu

@@ -5,7 +5,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCtlEdge
 The control transfers of `Rt.NatCells.termRaw` that leave the function:
 
 * `CellsCursor.ret`: a `ret` terminator coerces its argument to the function's return position
-  (a big literal becoming a static cell) and reaches a `ret` with that word;
+  and reaches a `ret` with that word;
 * `CellsCursor.tail_step`: a `tcall` terminator coerces its arguments to the callee's parameter
   positions and either tail-calls (the caller and callee return alike, raw or tagged), or calls
   and coerces the callee's result to the caller's return position before returning.
@@ -57,17 +57,15 @@ theorem retAt_return_cells {lp : Lir.Program} {afterCallee caller : Lir.Frame}
     (by simp [hdsts, Lir.bindParams])
 
 /-- **`CellsCursor.ret`**: a `ret` terminator coerces its argument to the function's return
-position (a big literal becoming a static cell) and reaches a `ret` of a word in that position;
-or it stops with heap exhaustion. -/
+position and reaches a `ret` of a word in that position; or it stops with heap exhaustion. -/
 theorem CellsCursor.ret {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.Program}
     {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun} {block : Cfg.Block}
     (lookup : P.fun? source.fn = some fd) (blockLookup : fd.blocks[source.blk]? = some block)
     (cursor : CellsCursor R P lp source target)
     (empty : source.rest = []) {a : Fir.Arg} (hterm : block.term = .ret a)
-    {alloc : Nat} {ok : Own.Body → Prop} (hlit : NatLitSpec lp alloc ok)
-    (halloc : R.leafAlloc = some alloc)
-    {W : WordDefs.WordDefs} {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {ok : Own.Body → Prop}
+    {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (himmT : ∀ y, R.immVar source.fn y =
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     (supply : bound ≤ supOf fd)
@@ -75,14 +73,14 @@ theorem CellsCursor.ret {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir
     (hfit : ArgsFit R source.fn [R.retWidth source.fn] [a] [v])
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
     (running : target.dsts = []) (callers : List Lir.Frame) :
-    (∃ cost after word mem' bump' slots' lists' S',
+    (∃ cost after word mem' bump' slots' lists',
       Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := target :: callers } cost
         { mem := mem', ctx := context, stack := after :: callers } ∧
-      CellSlot addresses S' (R.retWidth source.fn) v word ∧ RetAt lp after word ∧
-      SlowStep ok H addresses mem S H addresses mem' ext context base bump' limit regionBytes
-        slots' lists' S') ∨
+      CellSlot addresses (R.retWidth source.fn) v word ∧ RetAt lp after word ∧
+      SlowStep ok H addresses mem H addresses mem' ext context base bump' limit regionBytes
+        slots' lists') ∨
     FailsHeap lp { mem, ctx := context, stack := target :: callers } := by
   obtain ⟨otherFd, otherBlock, function, starts, off, chunk, state, final, sourceLookup,
     otherBlockLookup, targetLookup, layout, start, held, lowering, extension, labeled, opened,
@@ -123,9 +121,9 @@ theorem CellsCursor.ret {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir
           Prod.mk.injEq, true_and] at hk
         subst hk
         exact extension
-    rcases coerceCtl_star (rest := callers) targetLookup held hlit halloc himm hco hC1 labeled
+    rcases coerceCtl_star (rest := callers) targetLookup held himm hco hC1 labeled
         opened hsup env.words env.raws hlive hvs hfit inv with
-      ⟨c, ρ1, m1, b1, sl1, li1, S1, wds, hstar, -, hev, hslots, -, hstep⟩ | hfail
+      ⟨c, ρ1, m1, b1, sl1, li1, wds, hstar, -, hev, hslots, -, hstep⟩ | hfail
     · cases hslots with
       | cons hslot tail =>
         cases tail
@@ -148,27 +146,26 @@ theorem CellsCursor.ret {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir
           closedAt_of held (Grows.refl _) extension (by simp [resolveTerm, pure, Except.pure])
         let after : Lir.Frame :=
           { fn := source.fn, label := off + st₁.cur, pos := st₁.acc.length, env := ρ1 }
-        exact .inl ⟨c, after, word, m1, b1, sl1, li1, S1, hstar, by simpa using hslot,
+        exact .inl ⟨c, after, word, m1, b1, sl1, li1, hstar, by simpa using hslot,
           ⟨rfl, function, lb, la, targetLookup, hlb, hsize.symm, htermL, hla⟩, hstep⟩
     · exact .inr hfail
-  · exact absurd (coerceCtl_some halloc hco hvs hfit) (by simp)
+  · exact absurd (coerceCtl_some hco hvs hfit) (by simp)
 
 /-- **`CellsCursor.tail_step`**: a `tcall` terminator coerces its arguments to the callee's
-parameter positions (big literals becoming static cells), then enters the callee. When the caller
-and callee return alike (both raw or both tagged) it is a tail call; otherwise it calls the
-callee and, once the callee returns, coerces the result to the caller's return position and
-returns it. A result coerced from tagged to raw must fit the caller's return width (with its
-natural representation `NatRep`); one coerced from raw 64 bits to tagged must be below `2^63`.
-The only stop is heap exhaustion while coercing the arguments. -/
+parameter positions, then enters the callee. When the caller and callee return alike (both raw
+or both tagged) it is a tail call; otherwise it calls the callee and, once the callee returns,
+coerces the result to the caller's return position and returns it. A result coerced from tagged
+to raw must fit the caller's return width (with its natural representation `NatRep`); one coerced
+from raw 64 bits to tagged must be below `2^63`. The only stop is heap exhaustion while coercing
+the arguments. -/
 theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.Program}
     {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun} {block : Cfg.Block}
     (lookup : P.fun? source.fn = some fd) (blockLookup : fd.blocks[source.blk]? = some block)
     (cursor : CellsCursor R P lp source target)
     (empty : source.rest = []) {g : Nat} {as : List Fir.Arg} (hterm : block.term = .tcall g as)
-    {alloc : Nat} {ok : Own.Body → Prop} (hlit : NatLitSpec lp alloc ok)
-    (halloc : R.leafAlloc = some alloc)
-    {W : WordDefs.WordDefs} {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {ok : Own.Body → Prop}
+    {W : WordDefs.WordDefs} {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (himmT : ∀ y, R.immVar source.fn y =
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     (supply : bound ≤ supOf fd)
@@ -176,12 +173,12 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (hfit : ArgsFit R source.fn (R.paramWidths g 0) as vs)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
     (running : target.dsts = []) (callers : List Lir.Frame) :
-    (∃ cost wds mem' bump' slots' lists' S',
-      CellSlots addresses S' (R.paramWidths g 0) vs wds ∧
-      SlowStep ok H addresses mem S H addresses mem' ext context base bump' limit regionBytes
-        slots' lists' S' ∧
+    (∃ cost wds mem' bump' slots' lists',
+      CellSlots addresses (R.paramWidths g 0) vs wds ∧
+      SlowStep ok H addresses mem H addresses mem' ext context base bump' limit regionBytes
+        slots' lists' ∧
       ∀ {callee : Lir.Frame}, Lir.enter lp g wds = some callee →
         ((R.retWidth source.fn).isSome = (R.retWidth g).isSome ∧
           Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := target :: callers }
@@ -189,10 +186,10 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         (∃ callerFrame : Lir.Frame,
           Sem.Star (Lir.semStep lp) { mem, ctx := context, stack := target :: callers }
             (cost + 1) { mem := mem', ctx := context, stack := callee :: callerFrame :: callers } ∧
-          ∀ {addresses' : AddressMap} {S'' : StaticSet} {mem'' : Memory} {res : Own.RVal}
+          ∀ {addresses' : AddressMap} {mem'' : Memory} {res : Own.RVal}
               {retW : Word} {afterCallee : Lir.Frame},
             RetAt lp afterCallee retW →
-            CellSlot addresses' S'' (R.retWidth g) res retW →
+            CellSlot addresses' (R.retWidth g) res retW →
             (∀ w, R.retWidth source.fn = some w → R.retWidth g = none →
               ∃ n, res = .lit (.nat n) ∧ n < w.size ∧ NatRep mem'' n retW) →
             (R.retWidth source.fn = none → R.retWidth g = some .w64 →
@@ -202,7 +199,7 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
                 { mem := mem'', ctx := context, stack := afterCallee :: callerFrame :: callers } 0
                 { mem := mem'', ctx := context, stack := finalFrame :: callers } ∧
               RetAt lp finalFrame finalW ∧
-              CellSlot addresses' S'' (R.retWidth source.fn) res finalW)) ∨
+              CellSlot addresses' (R.retWidth source.fn) res finalW)) ∨
     FailsHeap lp { mem, ctx := context, stack := target :: callers } := by
   obtain ⟨otherFd, otherBlock, function, starts, off, chunk, state, final, sourceLookup,
     otherBlockLookup, targetLookup, _, _, held, lowering, extension, labeled, opened, fresh,
@@ -260,10 +257,10 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
         subst hD2
         exact (((hgA.trans hgB).trans hgC).trans hgD).trans (grows_close hoD _)
     have hC1 : Ext chunk st₁ := hgTail.ext extension
-    rcases coerceCtl_star (rest := callers) targetLookup held hlit halloc himm hco hC1 labeled
+    rcases coerceCtl_star (rest := callers) targetLookup held himm hco hC1 labeled
         opened hsup env.words env.raws hlive hvs hfit inv with
-      ⟨c, ρl₁, m1, b1, sl1, li1, S1, wds, hstarCo, -, hlas, hslots, -, hstep⟩ | hfail
-    · refine .inl ⟨c, wds, m1, b1, sl1, li1, S1, hslots, hstep, fun {callee} henter => ?_⟩
+      ⟨c, ρl₁, m1, b1, sl1, li1, wds, hstarCo, -, hlas, hslots, -, hstep⟩ | hfail
+    · refine .inl ⟨c, wds, m1, b1, sl1, li1, hslots, hstep, fun {callee} henter => ?_⟩
       cases hrf : R.retWidth source.fn with
       | none =>
         cases hrg : R.retWidth g with
@@ -322,7 +319,7 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
             { fn := source.fn, label := off + st₁.cur, pos := st₁.acc.length + 1,
               env := ρl₁, dsts := [st₁.fresh] }
           refine .inr ⟨callerFrame, hstarCo.trans (Lir.star_of_step hcallStep), ?_⟩
-          intro addresses' S'' mem'' res retW afterCallee hretC hslotG _ hfit64
+          intro addresses' mem'' res retW afterCallee hretC hslotG _ hfit64
           obtain ⟨n, rfl, hlt, hto⟩ := RawValW.lit hslotG
           have hretStep := retAt_return_cells hretC (mem := mem'') (ctx := context)
             (caller := callerFrame) (rest := callers) (dst := st₁.fresh) rfl
@@ -349,7 +346,7 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
               { fn := source.fn, label := off + sD.cur, pos := sD.acc.length, env := ρlD }
             refine ⟨finalFrame, wOut, ?_,
               ⟨rfl, function, lb, .v (st₁.fresh + 1), targetLookup, hlb, hsize.symm, htermL,
-                hρr⟩, CellWord.of_valueWord hslotOut⟩
+                hρr⟩, hslotOut⟩
             have h1 := Lir.star_of_step hretStep
             rw [← hstPost] at h1
             exact h1.trans hstarD
@@ -406,7 +403,7 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
             { fn := source.fn, label := off + st₁.cur, pos := st₁.acc.length + 1,
               env := ρl₁, dsts := [st₁.fresh] }
           refine .inr ⟨callerFrame, hstarCo.trans (Lir.star_of_step hcallStep), ?_⟩
-          intro addresses' S'' mem'' res retW afterCallee hretC _ hfitR _
+          intro addresses' mem'' res retW afterCallee hretC _ hfitR _
           obtain ⟨n, rfl, hlt, hrep⟩ := hfitR wf rfl rfl
           have hretStep := retAt_return_cells hretC (mem := mem'') (ctx := context)
             (caller := callerFrame) (rest := callers) (dst := st₁.fresh) rfl
@@ -442,6 +439,6 @@ theorem CellsCursor.tail_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
           rw [← hstPost] at h1
           exact h1.trans hstarU
     · exact .inr hfail
-  · exact absurd (coerceCtl_some halloc hco hvs hfit) (by simp)
+  · exact absurd (coerceCtl_some hco hvs hfit) (by simp)
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

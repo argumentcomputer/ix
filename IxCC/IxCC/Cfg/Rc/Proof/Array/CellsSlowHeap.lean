@@ -9,10 +9,9 @@ bundle (`SlowHeap`), and what a run from one such state to another keeps across 
 
 `SlowHeap ok H …` is the heap half of the cells simulation's relation with every frame's
 references counted in `ext`: the allocator invariant, the heap's order, the reference balance,
-every live body admitted by `ok` (the program's constructor tables), the arena's extent, the static
-leaf cells `S` of program literals, each in a reserved slot, and the packed-literal clause
-`PackedLitsAt`. A library entry is simulated from it (it is what the entry's own step lemmas
-need) and must give it back (it is what the caller's next step needs). -/
+every live body admitted by `ok` (the program's constructor tables), the arena's extent, and the
+packed-literal clause `PackedLitsAt`. A library entry is simulated from it (it is what the entry's
+own step lemmas need) and must give it back (it is what the caller's next step needs). -/
 
 set_option autoImplicit false
 
@@ -104,34 +103,30 @@ theorem balance_of_ready {H : Own.Heap true} {addresses : AddressMap} {mem : Mem
 counted in `ext`. -/
 structure SlowHeap (ok : Own.Body → Prop) (H : Own.Heap true) (addresses : AddressMap)
     (mem : Memory) (ext : Nat → Nat) (ctx base bump limit : Word) (regionBytes : Nat)
-    (slots : List Slot) (lists : Nat → List Word) (S : StaticSet) : Prop where
+    (slots : List Slot) (lists : Nat → List Word) : Prop where
   ready : UnifiedAllocatorReady H addresses mem ext ctx base bump limit slots lists
   ordered : Own.Rc.HeapOk H
   balance : Own.Rc.Balance H ext []
   bodies : ∀ ℓ rc m b, H.cell? ℓ = some (.live rc m b) → ok b
   extent : limit.toNat - base.toNat ≤ regionBytes
-  statics : StaticNatCells mem S
-  home : StaticHome slots S
   packed : PackedLitsAt H addresses mem
 
 /-- **A run from the heap `H0` to a `SlowHeap` state**: the state after is a `SlowHeap` state,
-every live cell of `H0` keeps its address and its array kind, and the static set only grows. -/
+and every live cell of `H0` keeps its address and its array kind. -/
 structure SlowStep (ok : Own.Body → Prop) (H0 : Own.Heap true) (addresses : AddressMap)
-    (mem : Memory) (S : StaticSet) (H' : Own.Heap true) (addresses' : AddressMap)
+    (mem : Memory) (H' : Own.Heap true) (addresses' : AddressMap)
     (mem' : Memory) (ext' : Nat → Nat) (ctx base bump' limit : Word) (regionBytes : Nat)
-    (slots' : List Slot) (lists' : Nat → List Word) (S' : StaticSet) : Prop where
-  inv : SlowHeap ok H' addresses' mem' ext' ctx base bump' limit regionBytes slots' lists' S'
+    (slots' : List Slot) (lists' : Nat → List Word) : Prop where
+  inv : SlowHeap ok H' addresses' mem' ext' ctx base bump' limit regionBytes slots' lists'
   addrs : ∀ l rc m b, H0.cell? l = some (.live rc m b) → addresses' l = addresses l
   kinds : ArrKindsPreserved H0 H' addresses addresses' mem mem'
-  statics : ∀ a n, S a n → S' a n
 
 /-- A state is a step from itself. -/
 theorem SlowStep.refl {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : AddressMap}
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
-    (h : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S) :
-    SlowStep ok H addresses mem S H addresses mem ext ctx base bump limit regionBytes slots
-      lists S :=
-  ⟨h, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ hk => hk, fun _ _ hs => hs⟩
+    {slots : List Slot} {lists : Nat → List Word}
+    (h : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
+    SlowStep ok H addresses mem H addresses mem ext ctx base bump limit regionBytes slots lists :=
+  ⟨h, fun _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ hk => hk⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

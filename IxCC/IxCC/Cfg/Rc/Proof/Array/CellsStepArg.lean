@@ -12,13 +12,12 @@ reference count (counts change only at the explicit `inc`/`dec` markers).
 
 * `CellsCursor.step_arg`: from `CellsEnvRel` and a `SlowHeap` state, the code reaches the next
   instruction's cursor with `x` bound to the value's word at its position (`CellSlot`), the
-  model heap unchanged and a `SlowStep` of the machine heap (a big literal at a tagged `x` adds
-  its static leaf cell to the static set: `S' = S.insert w n`); or it stops with `.heap`. The
-  coercion never gives up under `ArgFit` and a leaf allocator (`coerceAtCtl_some`), so the
-  `fail natOverflow` of `withCoercedArgs` is never reached.
-* What `x` holds, by operand (`cellSlot_small`, `cellSlot_big`, `cellSlot_raw`): a small literal
-  its immediate `2n + 1`; a literal from `2^63` on a static cell of the static set; a raw `x`
-  the untagged value.
+  model heap unchanged and a `SlowStep` of the machine heap; a literal at a tagged `x` is below
+  `2^63`, as its coercion succeeded; or it stops with `.heap`. The coercion never gives up under
+  `ArgFit` (`coerceAtCtl_some`), so the `fail natOverflow` of `withCoercedArgs` is never reached.
+* What `x` holds, by operand (`cellSlot_small`, `cellSlot_big`, `cellSlot_raw`): a literal its
+  immediate `2n + 1`, below `2^63` (no word of a tagged position is one of a literal from `2^63`
+  on); a raw `x` the untagged value.
 * `CellsCursor.step_arg_copy`: a tagged register copied into a tagged `x` is one move of the
   same word, with no heap premise and no cost.
 * `CellsCursor.step_arg_zero`: `x := 0`, the dummy that `ArrayNative.consume` leaves for an
@@ -193,24 +192,24 @@ theorem assign_arg_star {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.F
 /-! ## The register relation after the copy -/
 
 /-- **Binding `x` to the copied value** keeps `CellsEnvRel`, given the value's word in `x` at
-its position (`CellSlot`), the other registers below `bound` kept and the static set growing. -/
+its position (`CellSlot`), and the other registers below `bound` kept. -/
 theorem CellsEnvRel.bind_arg {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs} {fd : Cfg.Fun}
     {Q : Cfg.Program} {lay : Native.Layout} {L : Raw.ArrLayout}
-    {addresses : AddressMap} {S S' : StaticSet} {bound : Nat} {fr : Cfg.Frame}
-    {ρl ρl' : Lir.Env} (h : CellsEnvRel R W fd addresses S bound fr ρl)
+    {addresses : AddressMap} {bound : Nat} {fr : Cfg.Frame}
+    {ρl ρl' : Lir.Env} (h : CellsEnvRel R W fd addresses bound fr ρl)
     (hfun : NatCells.WordLits.FunOk Q lay L W fr.fn fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup) {b : Cfg.Block}
     (hb : b ∈ fd.blocks) {x : Nat} {a : Fir.Arg}
     (hi : Cfg.Instr.bind x (.fir (.arg a)) ∈ b.body) (H : Own.Heap true) {v : Own.RVal}
     (hva : Own.evalArg fr.env a = some v) (hx : x < bound) {w : Word}
-    (hxw : ρl'[x]? = some w) (hslot : CellSlot addresses S' (R.varWidth fr.fn x) v w)
+    (hxw : ρl'[x]? = some w) (hslot : CellSlot addresses (R.varWidth fr.fn x) v w)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
-    (hS : ∀ a n, S a n → S' a n) (rest : List Cfg.Instr) :
-    CellsEnvRel R W fd addresses S' bound { fr with rest, env := fr.env.insert x v } ρl' := by
+    (rest : List Cfg.Instr) :
+    CellsEnvRel R W fd addresses bound { fr with rest, env := fr.env.insert x v } ρl' := by
   have he : Own.evalRhs .rc (ownTables R.base) fr.env H (.fir (.arg a)) = .ok (v, H) := by
     simp [Own.evalRhs, hva]
   refine h.bind_of (T := ownTables R.base) (H := H) hdefs hb hi hva hx ?_ ?_ hkeep
-    (fun _ _ _ => rfl) hS (FunOk.isWord_of_bind hfun h.wl hb hi he) rest
+    (fun _ _ _ => rfl) (FunOk.isWord_of_bind hfun h.wl hb hi he) rest
   · intro hD
     cases hw : R.varWidth fr.fn x with
     | none =>
@@ -231,9 +230,9 @@ instruction's cursor with:
 * `x` holding the value's word at its position (`CellSlot`: a cell word at a tagged `x`, the
   untagged value at a raw `x`), and the register relation of the frame with `x` bound;
 * the other registers below `bound` unchanged;
-* a `SlowStep` of the machine heap from `H` to `H` at the same addresses, the static set growing;
+* a `SlowStep` of the machine heap from `H` to `H` at the same addresses;
 * for a tagged register copied into a tagged `x`, the same word as the source register;
-* for a literal `n ≥ 2^63` at a tagged `x`, the static set grown by exactly `x`'s cell of `n`.
+* for a literal `n` at a tagged `x`, `n < 2^63`.
 
 Or the code stops with heap exhaustion (`FailsHeap`). The code's `fail natOverflow` is excluded
 by `ArgFit` and the leaf allocator. -/
@@ -247,36 +246,34 @@ theorem CellsCursor.step_arg {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp 
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
-    {alloc : Nat} (halloc : R.leafAlloc = some alloc)
-    {ok : Own.Body → Prop} (hlit : NatLitSpec lp alloc ok)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {ok : Own.Body → Prop}
+    {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (supply : bound ≤ supOf fd) (real : x < bound)
     {H H' : Own.Heap true} {v : Own.RVal}
     (effect : Own.Plain.evalRhs (ownTables R.base) source.env H (.arg a) = .ok (v, H'))
     (hfit : ArgFit R source.fn (R.varWidth source.fn x) a v)
     {mem : Memory} {ctx : Word} {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat}
     {slots : List Slot} {lists : Nat → List Word}
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (callers : List Lir.Frame) :
     H' = H ∧
     ((∃ (after : Lir.Frame) (c : Nat) (mem' : Memory) (bump' : Word) (slots' : List Slot)
-        (lists' : Nat → List Word) (S' : StaticSet) (w : Word),
+        (lists' : Nat → List Word) (w : Word),
       after.dsts = [] ∧
       Sem.Star (Lir.semStep lp)
         (Lir.atState mem ctx target.fn target.label target.pos target.env callers) c
         (Lir.atState mem' ctx after.fn after.label after.pos after.env callers) ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert x v } after ∧
-      CellsEnvRel R W fd addresses S' bound
+      CellsEnvRel R W fd addresses bound
         { source with rest := tail, env := source.env.insert x v } after.env ∧
-      SlowStep ok H addresses mem S H addresses mem' ext ctx base bump' limit regionBytes slots'
-        lists' S' ∧
-      after.env[x]? = some w ∧ CellSlot addresses S' (R.varWidth source.fn x) v w ∧
+      SlowStep ok H addresses mem H addresses mem' ext ctx base bump' limit regionBytes slots'
+        lists' ∧
+      after.env[x]? = some w ∧ CellSlot addresses (R.varWidth source.fn x) v w ∧
       (∀ y, y < bound → y ≠ x → after.env[y]? = target.env[y]?) ∧
       (∀ y, a = .var y → R.varWidth source.fn y = none → R.varWidth source.fn x = none →
         target.env[y]? = some w) ∧
-      (∀ n, a = .lit (.nat n) → R.varWidth source.fn x = none → 2 ^ 63 ≤ n →
-        ∀ b m, S' b m ↔ S.insert w n b m)) ∨
+      (∀ n, a = .lit (.nat n) → R.varWidth source.fn x = none → n < 2 ^ 63)) ∨
     FailsHeap lp (Lir.atState mem ctx target.fn target.label target.pos target.env callers)) := by
   obtain ⟨hH, hva⟩ := plain_evalRhs_arg effect
   refine ⟨hH, ?_⟩
@@ -285,7 +282,7 @@ theorem CellsCursor.step_arg {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp 
     fun y u hy hu => env.imm y u (by rw [← himmT]; exact hy) hu
   obtain ⟨block, function, starts, off, chunk, state, st₁, la, blockLookup, hi, targetLookup,
     held, hco, hC, labeled, opened, fresh, hlive, fn, label, pos, next⟩ :=
-    CellsCursor.arg_parts lookup cursor head fun hrun => coerceAtCtl_some hrun hva hfit halloc
+    CellsCursor.arg_parts lookup cursor head fun hrun => coerceAtCtl_some hrun hva hfit
   have hsup : bound ≤ state.fresh := Nat.le_trans supply fresh
   obtain ⟨-, labeled₁, opened₁⟩ := mono_coerceAt_cells source.fn R _ a hco labeled opened
   have hC₁ : Ext chunk st₁ :=
@@ -293,60 +290,41 @@ theorem CellsCursor.step_arg {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp 
   have hb : block ∈ fd.blocks := List.mem_of_getElem? blockLookup
   rw [fn, label, pos]
   have outcome : (∃ (c : Nat) (ρl₁ : Lir.Env) (mem' : Memory) (bump' : Word)
-      (slots' : List Slot) (lists' : Nat → List Word) (S' : StaticSet) (w : Word),
+      (slots' : List Slot) (lists' : Nat → List Word) (w : Word),
       Sem.Star (Lir.semStep lp)
         (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers) c
         (Lir.atState mem' ctx source.fn (off + st₁.cur) st₁.acc.length ρl₁ callers) ∧
       (∀ y, y < state.fresh → ρl₁[y]? = target.env[y]?) ∧ la.eval ρl₁ = some w ∧
-      CellSlot addresses S' (R.varWidth source.fn x) v w ∧
-      SlowStep ok H addresses mem S H addresses mem' ext ctx base bump' limit regionBytes slots'
-        lists' S' ∧
-      (∀ n, a = .lit (.nat n) → R.varWidth source.fn x = none → 2 ^ 63 ≤ n →
-        ∀ b m, S' b m ↔ S.insert w n b m)) ∨
+      CellSlot addresses (R.varWidth source.fn x) v w ∧
+      SlowStep ok H addresses mem H addresses mem' ext ctx base bump' limit regionBytes slots'
+        lists' ∧
+      (∀ n, a = .lit (.nat n) → R.varWidth source.fn x = none → n < 2 ^ 63)) ∨
       FailsHeap lp
         (Lir.atState mem ctx source.fn (off + state.cur) state.acc.length target.env callers) := by
-    by_cases hbig : R.varWidth source.fn x = none ∧ ∃ n, a = .lit (.nat n) ∧ 2 ^ 63 ≤ n
-    · obtain ⟨hwx, n, rfl, hn⟩ := hbig
-      have hrun' : (Rt.NatCells.natLitCells (some alloc) n).run state = .ok (some la, st₁) := by
-        rw [← halloc]
-        rw [hwx] at hco
-        exact hco
-      rcases hlit targetLookup held hrun' hC₁ labeled opened hn inv (ρl := target.env)
-          (rest := callers) with
-        ⟨c, ρl₁, mem', bump', slots', lists', w, hstar, hkeep, hla, -, hstep⟩ | hfail
-      · refine .inl ⟨c, ρl₁, mem', bump', slots', lists', S.insert w n, w, hstar, hkeep, hla,
-          ?_, hstep, ?_⟩
-        · rw [hwx]
-          have hv : v = .lit (.nat n) := by
-            simp only [Own.evalArg, Option.some.injEq] at hva
-            exact hva.symm
-          exact .inr ⟨n, hv, by unfold Own.natCellMin; omega, .inl ⟨rfl, rfl⟩⟩
-        · intro m hm _ _ b k
-          simp only [Fir.Arg.lit.injEq, Lam.Lit.nat.injEq] at hm
-          subst hm
-          exact Iff.rfl
-      · exact .inr hfail
-    · rcases coerceAtCtl_star (rest := callers) targetLookup held hlit halloc hco hC₁ labeled
-          opened hsup env.words env.raws hlive himm hva hfit inv with
-        ⟨c, ρl₁, mem', bump', slots', lists', S', w, hstar, hkeep, hla, hslot, -, hstep⟩ | hfail
-      · refine .inl ⟨c, ρl₁, mem', bump', slots', lists', S', w, hstar, hkeep, hla, hslot,
-          hstep, ?_⟩
-        intro n hn hwx hge
-        exact absurd ⟨hwx, n, hn, hge⟩ hbig
-      · exact .inr hfail
+    rcases coerceAtCtl_star (rest := callers) targetLookup held hco hC₁ labeled
+        opened hsup env.words env.raws hlive himm hva hfit inv with
+      ⟨c, ρl₁, mem', bump', slots', lists', w, hstar, hkeep, hla, hslot, -, hstep⟩ | hfail
+    · refine .inl ⟨c, ρl₁, mem', bump', slots', lists', w, hstar, hkeep, hla, hslot,
+        hstep, ?_⟩
+      intro n hn hwx
+      subst hn
+      rw [hwx] at hco
+      change (Rt.NatCells.natLitCells source.fn n).run state = _ at hco
+      exact (Cfg.Rc.NatCells.natLitCells_ok hco).1
+    · exact .inr hfail
   rcases outcome with
-    ⟨c, ρl₁, mem', bump', slots', lists', S', w, hstar, hkeep, hla, hslot, hstep, hbig⟩ | hfail
+    ⟨c, ρl₁, mem', bump', slots', lists', w, hstar, hkeep, hla, hslot, hstep, hsmallLit⟩ | hfail
   · have hkeepB : ∀ y, y < bound → y ≠ x → (ρl₁.insert x w)[y]? = target.env[y]? :=
       fun y hy hne => by
         rw [Lir.env_insert_ne _ _ (Ne.symm hne)]
         exact hkeep y (Nat.lt_of_lt_of_le hy hsup)
     refine .inl ⟨{ fn := source.fn, label := off + st₁.cur, pos := st₁.acc.length + 1,
                    env := ρl₁.insert x w, dsts := [] },
-      c, mem', bump', slots', lists', S', w, rfl,
+      c, mem', bump', slots', lists', w, rfl,
       hstar.trans (assign_arg_star targetLookup held hC opened₁ hla), next _ _ _,
       env.bind_arg hfun hdefs hb hi H hva real (Lir.env_insert_self ..) hslot hkeepB
-        hstep.statics tail,
-      hstep, Lir.env_insert_self .., hslot, hkeepB, ?_, hbig⟩
+        tail,
+      hstep, Lir.env_insert_self .., hslot, hkeepB, ?_, hsmallLit⟩
     intro y hy hwy hwx
     subst hy
     rw [hwx] at hco
@@ -368,32 +346,23 @@ theorem CellsCursor.step_arg {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp 
 /-! ## What `x` holds -/
 
 /-- A literal below `2^63` at a tagged position is its immediate `2n + 1`. -/
-theorem cellSlot_small {addresses : AddressMap} {S : StaticSet} {n : Nat} {w : Word}
-    (h : CellSlot addresses S none (.lit (.nat n)) w) (hn : n < 2 ^ 63) :
+theorem cellSlot_small {addresses : AddressMap} {n : Nat} {w : Word}
+    (h : CellSlot addresses none (.lit (.nat n)) w) (hn : n < 2 ^ 63) :
     w = UInt64.ofNat (2 * n + 1) := by
-  rcases h with h | ⟨k, hk, hge, -⟩
-  · have h' : natWord n = some w := h
-    rw [natWord_of_lt hn, Option.some.injEq] at h'
-    exact h'.symm
-  · simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hk
-    subst hk
-    unfold Own.natCellMin at hge
-    omega
+  have h' : natWord n = some w := h
+  rw [natWord_of_lt hn, Option.some.injEq] at h'
+  exact h'.symm
 
-/-- A literal from `2^63` on at a tagged position is the address of a static cell of it. -/
-theorem cellSlot_big {addresses : AddressMap} {S : StaticSet} {n : Nat} {w : Word}
-    (h : CellSlot addresses S none (.lit (.nat n)) w) (hn : 2 ^ 63 ≤ n) : S w n := by
-  rcases h with h | ⟨k, hk, -, hs⟩
-  · have h' : natWord n = some w := h
-    have := natWord_lt h'
-    omega
-  · simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hk
-    subst hk
-    exact hs
+/-- No word at a tagged position is one of a literal from `2^63` on. -/
+theorem cellSlot_big {addresses : AddressMap} {n : Nat} {w : Word}
+    (h : CellSlot addresses none (.lit (.nat n)) w) (hn : 2 ^ 63 ≤ n) : False := by
+  have h' : natWord n = some w := h
+  have := natWord_lt h'
+  omega
 
 /-- A value at a raw position of width `sw` is its untagged word. -/
-theorem cellSlot_raw {addresses : AddressMap} {S : StaticSet} {sw : Src.Width} {v : Own.RVal}
-    {w : Word} (h : CellSlot addresses S (some sw) v w) : RawValW sw v w := h
+theorem cellSlot_raw {addresses : AddressMap} {sw : Src.Width} {v : Own.RVal}
+    {w : Word} (h : CellSlot addresses (some sw) v w) : RawValW sw v w := h
 
 /-! ## Copies with no coercion code -/
 
@@ -407,8 +376,8 @@ theorem CellsCursor.step_arg_copy {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {Q : Cfg.Program} {lay : Native.Layout} {L : Raw.ArrLayout}
     (hfun : NatCells.WordLits.FunOk Q lay L W source.fn fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env) (real : x < bound)
+    {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env) (real : x < bound)
     (hxw : R.varWidth source.fn x = none) (hyw : R.varWidth source.fn y = none)
     {H H' : Own.Heap true} {v : Own.RVal}
     (effect : Own.Plain.evalRhs (ownTables R.base) source.env H (.arg (.var y)) = .ok (v, H'))
@@ -418,7 +387,7 @@ theorem CellsCursor.step_arg_copy {R : Rt.NatCells.CellTables} {P : Cfg.Program}
         (Lir.atState mem ctx target.fn target.label target.pos target.env callers) 0
         (Lir.atState mem ctx after.fn after.label after.pos after.env callers) ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert x v } after ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { source with rest := tail, env := source.env.insert x v } after.env ∧
       target.env[y]? = some w ∧ after.env = target.env.insert x w := by
   obtain ⟨hH, hva⟩ := plain_evalRhs_arg effect
@@ -453,7 +422,7 @@ theorem CellsCursor.step_arg_copy {R : Rt.NatCells.CellTables} {P : Cfg.Program}
   refine ⟨{ fn := source.fn, label := off + state.cur, pos := state.acc.length + 1,
             env := target.env.insert x w, dsts := [] }, w, rfl, ?_, next _ _ _,
     env.bind_arg hfun hdefs hb hi H hva real (Lir.env_insert_self ..) (by rw [hxw]; exact hcw)
-      hkeepB (fun _ _ h => h) tail, hreg, rfl⟩
+      hkeepB tail, hreg, rfl⟩
   rw [fn, label, pos]
   exact assign_arg_star targetLookup held hC opened (by simpa [lir_eval] using hreg)
 
@@ -465,8 +434,7 @@ theorem width_size_pos (sw : Src.Width) : 0 < sw.size := by
   cases sw <;> decide
 
 /-- **`x := 0`**, the dummy of an elided reference-count marker (`ArrayNative.consume`): the
-single move of `zeroWord` into `x`, in no clock step, with no heap change and the static set
-unchanged. -/
+single move of `zeroWord` into `x`, in no clock step, with no heap change. -/
 theorem CellsCursor.step_arg_zero {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {lp : Lir.Program} {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame}
     {fd : Cfg.Fun} (lookup : P.fun? source.fn = some fd)
@@ -475,8 +443,8 @@ theorem CellsCursor.step_arg_zero {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {Q : Cfg.Program} {lay : Native.Layout} {L : Raw.ArrLayout}
     (hfun : NatCells.WordLits.FunOk Q lay L W source.fn fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env) (real : x < bound)
+    {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env) (real : x < bound)
     {H H' : Own.Heap true} {v : Own.RVal}
     (effect : Own.Plain.evalRhs (ownTables R.base) source.env H (.arg (.lit (.nat 0))) =
       .ok (v, H'))
@@ -486,7 +454,7 @@ theorem CellsCursor.step_arg_zero {R : Rt.NatCells.CellTables} {P : Cfg.Program}
         (Lir.atState mem ctx target.fn target.label target.pos target.env callers) 0
         (Lir.atState mem ctx after.fn after.label after.pos after.env callers) ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert x v } after ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { source with rest := tail, env := source.env.insert x v } after.env ∧
       after.env = target.env.insert x (zeroWord (R.varWidth source.fn x)) := by
   obtain ⟨hH, hva⟩ := plain_evalRhs_arg effect
@@ -507,11 +475,10 @@ theorem CellsCursor.step_arg_zero {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     | some sw =>
       simp only [Rt.NatCells.coerceAt, Rt.NatCells.toRaw, LowerRaw.toRaw]
       rfl
-  have hslot : CellSlot addresses S (R.varWidth source.fn x) (.lit (.nat 0))
+  have hslot : CellSlot addresses (R.varWidth source.fn x) (.lit (.nat 0))
       (zeroWord (R.varWidth source.fn x)) := by
     cases R.varWidth source.fn x with
     | none =>
-      left
       show natWord 0 = some 1
       rw [natWord_of_lt (show 0 < 2 ^ 63 by decide)]
       rfl
@@ -534,7 +501,7 @@ theorem CellsCursor.step_arg_zero {R : Rt.NatCells.CellTables} {P : Cfg.Program}
             env := target.env.insert x (zeroWord (R.varWidth source.fn x)), dsts := [] },
     rfl, ?_, next _ _ _,
     env.bind_arg hfun hdefs hb hi H hva real (Lir.env_insert_self ..) hslot hkeepB
-      (fun _ _ h => h) tail, rfl⟩
+      tail, rfl⟩
   rw [fn, label, pos]
   exact assign_arg_star targetLookup held hC opened rfl
 

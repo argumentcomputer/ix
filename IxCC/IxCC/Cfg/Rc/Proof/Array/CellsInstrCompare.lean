@@ -33,35 +33,29 @@ open IxCC.Src (NatMap)
 /-- The word of a value holding a natural, on a `SlowHeap` state, represents the natural. -/
 theorem cellWord_natRep_natIn {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : AddressMap}
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    {slots : List Slot} {lists : Nat → List Word}
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {v : Own.RVal} {n : Nat} {w : Word} (hn : v.natIn H = some n)
-    (hcw : CellWord addresses S v w) : NatRep mem n w := by
-  rcases hcw with hvw | ⟨k, rfl, hge, hs⟩
-  · rcases Rt.Rc.Array.natIn_word inv.ready hvw hn with hsmall |
-        ⟨l, refs, slot, cap, limbs, -, -, -, -, -, hwq, hleaf⟩
-    · exact .inl hsmall
-    · have hge := hleaf.ge
-      unfold Own.natCellMin at hge
-      exact .inr ⟨hge, limbs, hwq ▸ NatLeafCell.view hleaf⟩
-  · simp only [Own.RVal.natIn, Option.some.injEq] at hn
-    subst hn
-    obtain ⟨limbs, hc⟩ := inv.statics w k hs
+    (hcw : CellWord addresses v w) : NatRep mem n w := by
+  rcases Rt.Rc.Array.natIn_word inv.ready hcw hn with hsmall |
+      ⟨l, refs, slot, cap, limbs, -, -, -, -, -, hwq, hleaf⟩
+  · exact .inl hsmall
+  · have hge := hleaf.ge
     unfold Own.natCellMin at hge
-    exact .inr ⟨hge, limbs, hc.view⟩
+    exact .inr ⟨hge, limbs, hwq ▸ NatLeafCell.view hleaf⟩
 
 /-- **An operand of the frame as `toRaw` expects it.** A live operand holding a natural `n` in
 the model is a `RawOperand` of `n` and is not erased. -/
 theorem rawOperand_of_rel {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
     {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : AddressMap}
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet} {bound : Nat}
+    {slots : List Slot} {lists : Nat → List Word} {bound : Nat}
     {ρ : Own.Env} {ρl : Lir.Env}
-    (words : CellWords addresses S (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
+    (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
     (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {a : Fir.Arg} (hlive : LiveArg (Rt.Proof.Fused R.base fd) a) {v : Own.RVal} {n : Nat}
     (hv : Own.evalArg ρ a = some v) (hn : v.natIn H = some n) :
     RawOperand f R mem ρl a n ∧ a ≠ .erased := by
@@ -116,8 +110,8 @@ theorem evalArgs_two {ρ : Own.Env} {H : Own.Heap true} {a b : Fir.Arg} {vs : Li
           exact ⟨va, vb, na, nb, rfl, hns.symm, rfl, rfl, hna, hnb⟩
 
 /-- A register operand of the model's environment is below the bound. -/
-theorem reads_of_words {addresses : AddressMap} {S : StaticSet} {D : Nat → Prop} {bound : Nat}
-    {ρ : Own.Env} {ρl : Lir.Env} (words : CellWords addresses S D bound ρ ρl) {a b : Fir.Arg}
+theorem reads_of_words {addresses : AddressMap} {D : Nat → Prop} {bound : Nat}
+    {ρ : Own.Env} {ρl : Lir.Env} (words : CellWords addresses D bound ρ ρl) {a b : Fir.Arg}
     {va vb : Own.RVal} (ha : Own.evalArg ρ a = some va) (hb : Own.evalArg ρ b = some vb) :
     ∀ y, (a = .var y ∨ b = .var y) → y < bound := by
   rintro y (rfl | rfl)
@@ -154,27 +148,27 @@ theorem instrRaw_cmpRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
     (hx : x < bound) (hT : BoolsOk R.base) {te ee : Word} (hte : R.base.bools = some (te, ee))
     {ok : Own.Body → Prop}
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
     (hlive : ∀ a' ∈ [a, b], LiveArg (Rt.Proof.Fused R.base fd) a')
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op [a, b]) = .ok (v, H'))
     (hbelow : ∀ y u k, (a = .var y ∨ b = .var y) → R.below64 f y = true →
       fr.env.get? y = some u → u.natIn H = some k → k < 2 ^ 64)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
     okr = true ∧ ∃ ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses mem (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump limit regionBytes slots lists S ∧
-      (∀ rs, CellsEnvRel R W fd addresses S bound
+      SlowStep ok H addresses mem H' addresses mem (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump limit regionBytes slots lists ∧
+      (∀ rs, CellsEnvRel R W fd addresses bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) ∧
-      ∃ w, ρl'[x]? = some w ∧ CellWord addresses S v w := by
+      ∃ w, ρl'[x]? = some w ∧ CellWord addresses v w := by
   subst hfn
   have hop := isNatPrim_of_compareOf_some hc
   obtain ⟨vs, ns, res, hvs, hns, hsem, hep⟩ := evalRhs_natPrim_args hop heval
@@ -216,9 +210,9 @@ theorem instrRaw_cmpRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn 
   have hext : (fun k => ext k + Own.Rc.refsIn k [.ctor0 info]) = ext :=
     funext fun k => by simp [Own.Rc.refsIn]
   refine ⟨hok, ρl', cl, hstar, by rw [hHH, hext]; exact SlowStep.refl inv,
-    fun rs => rel.insert hx hxw hxr (.inl hvw)
+    fun rs => rel.insert hx hxw hxr hvw
       (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) (fun _ _ _ => rfl)
-      (fun _ _ h => h) himm' hwl rs,
-    hkeep, _, hxr, .inl hvw⟩
+      himm' hwl rs,
+    hkeep, _, hxr, hvw⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

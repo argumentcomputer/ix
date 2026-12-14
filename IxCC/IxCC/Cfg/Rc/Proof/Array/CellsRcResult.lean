@@ -1,11 +1,11 @@
-import IxCC.Cfg.Rc.Proof.Array.CellsReleaseKeep
+import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrSpecs
 import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
 import IxCC.Cfg.Rc.Proof.Array.CellsRcReuse
 import IxCC.Cfg.Rc.Proof.Array.CellsStepArg
 import IxCC.Cfg.Rc.Proof.Array.CellsShapeStep
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimTables
-import IxCC.Cfg.Rc.Proof.Array.CellsLitSpec
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlCoerce
 import IxCC.Cfg.Rc.Proof.Array.CellsHeapSteps
 import IxCC.Cfg.Rc.Proof.Physical.CheckedPrefix
 
@@ -224,14 +224,13 @@ theorem ArrBodiesBack.of_liveBack {H H' : Own.Heap true} (hlb : LiveBack H H')
 theorem CellsHeapState.congr_roots {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {H : Own.Heap true} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {roots roots' : List Own.RVal} {context base bump limit : Lir.Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Lir.Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
     (h : CellsHeapState P pairs H addresses mem external roots context base bump limit
-      regionBytes slots lists S)
+      regionBytes slots lists)
     (he : Own.Rc.holdRoots external roots = Own.Rc.holdRoots external roots') :
     CellsHeapState P pairs H addresses mem external roots' context base bump limit regionBytes
-      slots lists S :=
-  ⟨⟨h.arr.ready.congr_external he, h.arr.ordered, h.arr.compatible, h.arr.extent⟩, h.statics,
-    h.home, h.packed⟩
+      slots lists :=
+  ⟨⟨h.arr.ready.congr_external he, h.arr.ordered, h.arr.compatible, h.arr.extent⟩, h.packed⟩
 
 /-! ## Contexts -/
 
@@ -287,7 +286,7 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
       funcFirst bodies f sfd ≤ d → (cellsL F P).varWidth f d = none) :
     IncResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock := by
   intro x n adm prog sourceJoins k next
-  intro H addresses S external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
     sourceEnv ownedEnv roots lex ownedJoins sourceFunction function source target memory context
     base bump limit regionBytes slots lists callers sourceLookup before heap
   obtain ⟨Γ', hinc, typed⟩ := Own.Plain.checkCode_inc before.typed
@@ -332,9 +331,9 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         before.frame.lookup cursor rfl
         (cellsTablesOf_inc_abi F P pairs slow).1 (cellsTablesOf_inc_abi F P pairs slow).2 tagged
         hdummy prog.runtime.incWrap prog.runtime.incProc frameLookup permission
-        (absent first (Nat.le_refl _)) heap.arr.ready heap.statics heap.home
+        (absent first (Nat.le_refl _)) heap.arr.ready
         (before.frame.env.withRest _) before.running callers with
-      ⟨H₂, mem', cost, afterF, hrun, hincH, ready', statics', kinds, hlb, trace, cursor', env'⟩ |
+      ⟨H₂, mem', cost, afterF, hrun, hincH, ready', kinds, hlb, trace, cursor', env'⟩ |
         failed
     · have heq : H' = H₂ := by
         simp only [Own.Plain.evalAction, ownLookup, hincH, Sem.Result.ofOption,
@@ -342,12 +341,12 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         exact ownAction.symm
       subst heq
       have heap' : CellsHeapState P pairs H' addresses mem' external (owned' ++ slotVals) context
-          base bump limit regionBytes slots lists S :=
+          base bump limit regionBytes slots lists :=
         CellsHeapState.of_heap heap
           (ready'.congr_external (funext fun l => by
             have h1 := refsAll l
             simp only [holdRoots, refsIn] at h1 ⊢; omega))
-          kinds statics' heap.home (actions_heapOk heap.arr.ordered hsingle)
+          kinds (actions_heapOk heap.arr.ordered hsingle)
           (heap.arr.compatible.changeCount hincH) (ArrBodiesBack.of_liveBack hlb hsize)
       have shape' := CellsShapeState.keep (code' := k) (Γ' := Γ') before.shape rfl heap.arr.ready
         heap.arr.ordered kinds hlb hbnd (rcCtx_inc_avail_sub hinc)
@@ -355,7 +354,7 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
           obtain ⟨v', w', hv', _, hdw⟩ := state.den z ha
           have : v' = v := Option.some.inj (hv'.symm.trans hz); subst this
           exact ⟨w', hdw⟩)
-      have frame' : CellsFrameState F P pairs slow lp addresses S H'
+      have frame' : CellsFrameState F P pairs slow lp addresses H'
           (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
           (arrUniqSetsOf F bodies borrows uniqs true) :=
         { lookup := before.frame.lookup
@@ -367,7 +366,7 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
             rw [nf hr block hb] at hf; cases hf
           tested := fun block hb init c a a' hf _ _ hr => by
             rw [nf hr block hb] at hf; cases hf }
-      have activation : CellsActivation F P pairs slow lp H' addresses mem' S external live Γ' Δ
+      have activation : CellsActivation F P pairs slow lp H' addresses mem' external live Γ' Δ
           sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
           (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
           borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs true)
@@ -392,8 +391,8 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
             (fun s hs => by rw [rset_inc hinc] at hs; exact hs)
           user := before.user }
       exact CellsResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb kinds
-        (fun _ _ h => h) (Nat.le_add_right _ _)
-        (next H' addresses S external retUniq priv rslots slotVals jUniqs retDun jDuns
+        (Nat.le_add_right _ _)
+        (next H' addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
           (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
           function { source with rest := tail } afterF mem' context base bump limit regionBytes
           slots lists callers sourceLookup activation heap')
@@ -412,12 +411,11 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
     have hlt : source.fn < P.base.size :=
       by rw [generate_size (checkScopedProgramN_generate adm.scopedProgram)]
          exact checkScopedProgramN_dense adm.scopedProgram sourceLookup
-    obtain ⟨t, hleaf, hfns⟩ := prog.leaf
     have hsupply := facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup
     have hreal : first < supOf function := CellsCursor.bind_lt_supOf
       (source := { source with rest := .bind first (.fir (.arg (.lit (.nat 0)))) :: rest' })
       before.frame.lookup cursor rfl
-    have envSup : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S
+    have envSup : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses
         (supOf function) { source with rest := .bind first (.fir (.arg (.lit (.nat 0)))) :: rest' }
         target.env :=
       { words := { dom := fun h => Nat.lt_of_lt_of_le (before.frame.env.words.dom h) hsupply
@@ -433,17 +431,17 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
       before.frame.lookup cursor rfl
       (facts.funOk source.fn function hlt before.frame.lookup)
       (facts.defs source.fn function hlt before.frame.lookup)
-      (facts.immT source.fn function before.frame.lookup) hleaf (natLitSpec_of_fns hfns _)
+      (facts.immT source.fn function before.frame.lookup)
       envSup (Nat.le_refl _) hreal (H' := H) (v := .lit (.nat 0)) rfl
       (by rw [hdummy]; intro _ h; cases h) (heap.slowHeap hbal) callers
-    · obtain ⟨afterF, c, mem', bump', slots', lists', S', w, hrun, trace, cursor', -, slowStep,
+    · obtain ⟨afterF, c, mem', bump', slots', lists', w, hrun, trace, cursor', -, slowStep,
         -, -, hkeep, -, -⟩ := stepped
       have hsame : Own.Rc.holdRoots external (roots ++ slotVals) =
           Own.Rc.holdRoots external (owned' ++ slotVals) := funext fun l => by
         have h1 := refsAll l
         simp only [holdRoots, refsIn, refsIn_append, reduceCtorEq, ↓reduceIte] at h1 ⊢; omega
       have heap' : CellsHeapState P pairs H addresses mem' external (owned' ++ slotVals) context
-          base bump' limit regionBytes slots' lists' S' :=
+          base bump' limit regionBytes slots' lists' :=
         (CellsHeapState.of_slowHeap slowStep.inv).1.congr_roots hsame
       have shape' := CellsShapeState.keep (code' := k) (Γ' := Γ') before.shape rfl heap.arr.ready
         heap.arr.ordered slowStep.kinds (LiveBack.refl H) hbnd (rcCtx_inc_avail_sub hinc)
@@ -451,13 +449,13 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
           obtain ⟨v', w', hv', _, hdw⟩ := state.den z ha
           have : v' = v := Option.some.inj (hv'.symm.trans hz); subst this
           exact ⟨w', hdw⟩)
-      have env' : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S'
+      have env' : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses
           (funcFirst bodies source.fn sourceFunction) { source with rest := tail } afterF.env :=
         ((before.frame.env.of_keep fun y hy =>
             hkeep y (Nat.lt_of_lt_of_le hy hsupply)
               (Nat.ne_of_lt (Nat.lt_of_lt_of_le hy hfirst))).mono
-          (fun _ _ _ => rfl) slowStep.statics).withRest tail
-      have frame' : CellsFrameState F P pairs slow lp addresses S' H
+          (fun _ _ _ => rfl)).withRest tail
+      have frame' : CellsFrameState F P pairs slow lp addresses H
           (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
           (arrUniqSetsOf F bodies borrows uniqs true) :=
         { lookup := before.frame.lookup
@@ -469,7 +467,7 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
             rw [nf hr block hb] at hf; cases hf
           tested := fun block hb init c a a' hf _ _ hr => by
             rw [nf hr block hb] at hf; cases hf }
-      have activation : CellsActivation F P pairs slow lp H addresses mem' S' external live Γ' Δ
+      have activation : CellsActivation F P pairs slow lp H addresses mem' external live Γ' Δ
           sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
           (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
           borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs true)
@@ -494,11 +492,11 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
             (fun s hs => by rw [rset_inc hinc] at hs; exact hs)
           user := before.user }
       exact CellsResultAt.prefix (by rw [arr_state_eq before.running]; exact trace) hreach hpriv
-        ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H) slowStep.kinds slowStep.statics
+        ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H) slowStep.kinds
         (Nat.le_add_right _ _)
         (by
           rw [← arr_state_eq hrun]
-          exact next H addresses S' external retUniq priv rslots slotVals jUniqs retDun jDuns
+          exact next H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
             (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
             function { source with rest := tail } afterF mem' context base bump' limit regionBytes
             slots' lists' callers sourceLookup activation heap')
@@ -577,8 +575,7 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 
 /-- The release of a tagged register `x` at the head of the frame's rest, in either consumed form:
 the release wrapper's call (`cells_dec_step`) or, for a static drop, the call of `freeLeaf`
-(`cells_free_step`). The static drop's premises `notLit` and `hleaf` are needed only on that
-form. -/
+(`cells_free_step`). The static drop's premise `hleaf` is needed only on that form. -/
 theorem cells_release_step
     (prog : CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)))
     {U : ArrayUniq.ProgramUniqSets} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
@@ -593,41 +590,39 @@ theorem cells_release_step
         out = .bind d (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))))
     (dummy : (cellsTablesOf F P pairs slow).varWidth source.fn d = none)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
-    (notLit : ArrayNative.staticDrop (cellsL F P) U source.fn x = true → ∀ kk, value ≠ .lit kk)
     (hleaf : ArrayNative.staticDrop (cellsL F P) U source.fn x = true →
       ∀ l, value = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
         ∀ kk, Own.Rc.refsIn kk body.fields = 0)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : X86.Memory} {ext : Nat → Nat} {ctx base bump limit : Lir.Word}
-    {slots : List Slot} {lists : Nat → List Lir.Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : UnifiedAllocatorReady H addresses mem (fun l => ext l + Own.Rc.refsIn l [value]) ctx
       base bump limit slots lists)
-    (statics : StaticNatCells mem S) (home : StaticHome slots S) {bound : Nat}
-    (env : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) fd addresses S bound source
+    {bound : Nat}
+    (env : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) fd addresses bound source
       target.env)
     (running : target.dsts = []) (callers : List Lir.Frame) :
     ∃ (H₂ : Own.Heap true) (mem' : X86.Memory) (slots' : List Slot)
       (lists' : Nat → List Lir.Word) (cost : Nat) (afterF : Lir.Frame),
       afterF.dsts = [] ∧ Own.Rc.dropAll H [value] = some H₂ ∧
       UnifiedAllocatorReady H₂ addresses mem' ext ctx base bump limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       ArrKindsPreserved H H₂ addresses addresses mem mem' ∧ LiveBack H H₂ ∧
       Sem.Star (Lir.semStep lp) { mem := mem, ctx := ctx, stack := target :: callers }
         cost { mem := mem', ctx := ctx, stack := afterF :: callers } ∧
       CellsCursor (cellsTablesOf F P pairs slow) (consumed P pairs) lp
         { source with rest := tail } afterF ∧
-      CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) fd addresses S bound
+      CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) fd addresses bound
         { source with rest := tail } afterF.env := by
   have tagged : (cellsTablesOf F P pairs slow).varWidth source.fn x = none := by
     rw [cellsTablesOf_varWidth]; rcases hform with ⟨hw, _⟩ | ⟨hw, _⟩ <;> exact hw
   rcases hform with ⟨_, _, rfl⟩ | ⟨_, hsd, rfl⟩
-  · exact cells_dec_step decArrKeepsStatics_holds (d := d) (x := x) (g := P.base.size + 1)
+  · exact cells_dec_step (d := d) (x := x) (g := P.base.size + 1)
       (tail := tail) lookup cursor head (cellsTablesOf_dec_abi F P pairs slow).1
       (cellsTablesOf_dec_abi F P pairs slow).2 tagged dummy prog.runtime.decWrap
-      prog.runtime.decProc frameLookup absent ready statics home env running callers
-  · exact cells_free_step freeLeafKeepsStatics_holds lookup cursor head
+      prog.runtime.decProc frameLookup absent ready env running callers
+  · exact cells_free_step lookup cursor head
       (cellsTablesOf_freeLeaf_abi F P pairs slow).1 (cellsTablesOf_freeLeaf_abi F P pairs slow).2
-      tagged dummy prog.freeLeaf frameLookup (notLit hsd) (hleaf hsd) absent ready statics home
+      tagged dummy prog.freeLeaf frameLookup (hleaf hsd) absent ready
       env running callers
 
 /-- **`dec x; k`** at `Heap true` (the analogue of `arr_physical_dec`). The marker is the release
@@ -639,7 +634,7 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
       funcFirst bodies f sfd ≤ d → (cellsL F P).varWidth f d = none) :
     DecResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock := by
   intro x adm prog sourceJoins k next
-  intro H addresses S external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
     sourceEnv ownedEnv roots lex ownedJoins sourceFunction function source target memory context
     base bump limit regionBytes slots lists callers sourceLookup before heap
   obtain ⟨Γ', hdec, typed⟩ := Own.Plain.checkCode_dec before.typed
@@ -717,20 +712,11 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
             simpa [Raw.ArrLayout.arrKind, Raw.ArrLayout.shapeArrKind, hs] using hnb
           exact ValRepOk_packed_noRefs heap.arr.ready heap.arr.ordered hrep hpk l 1 b rfl hcb
         | _ => simp [ArrayUniq.isArrVar, ArrayUniq.isArrShape, hs] at harr
-    have notLit : ArrayNative.staticDrop (cellsL F P) (arrUniqSetsOf F bodies borrows uniqs true)
-        source.fn x = true → ∀ kk, value ≠ .lit kk := by
-      intro hsd kk hv
-      obtain ⟨Γ₁, ht, _⟩ := Own.Plain.Ctx.dec_ok hdec
-      obtain ⟨v', w', hv', hw', hdw⟩ := before.owned.den x (rcCtx_take_avail ht)
-      have hvv : v' = value := Option.some.inj (hv'.symm.trans ownLookup)
-      rw [hvv, hv] at hdw
-      have hwl : w' = .lit kk := Option.some.inj (hdw.symm.trans (Own.Proof.den_lit H kk))
-      exact ArrayNative.staticDrop_not_lit hsd (before.shape.envOk x w' hw') kk hwl
-    obtain ⟨H₂, mem', slots', lists', cost, afterF, hrun, hdrop, ready', statics', home', kinds,
+    obtain ⟨H₂, mem', slots', lists', cost, afterF, hrun, hdrop, ready', kinds,
       hlb, trace, cursor', env'⟩ :=
       cells_release_step (source := { source with rest := out :: rest' }) prog
-        before.frame.lookup cursor rfl hcounted hdummy frameLookup notLit hleaf
-        (absent first (Nat.le_refl _)) hreadySplit heap.statics heap.home
+        before.frame.lookup cursor rfl hcounted hdummy frameLookup hleaf
+        (absent first (Nat.le_refl _)) hreadySplit
         (before.frame.env.withRest _) before.running callers
     have heq : H' = H₂ := by
       simp only [Own.Plain.evalAction, ownLookup, hdrop, Sem.Result.ofOption,
@@ -738,13 +724,13 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
       exact ownAction.symm
     subst heq
     have heap' : CellsHeapState P pairs H' addresses mem' external (owned' ++ slotVals) context
-        base bump limit regionBytes slots' lists' S :=
-      CellsHeapState.of_heap heap ready' kinds statics' home'
+        base bump limit regionBytes slots' lists' :=
+      CellsHeapState.of_heap heap ready' kinds
         (actions_heapOk heap.arr.ordered hsingle) (heap.arr.compatible.dropAll H [value] hdrop)
         (ArrBodiesBack.of_liveBack hlb hsize)
     have shape' := CellsShapeState.keep (code' := k) (Γ' := Γ') before.shape rfl heap.arr.ready
       heap.arr.ordered kinds hlb hbnd (rcCtx_dec_avail_sub before.owned.pre.epochs hdec) hden
-    have frame' : CellsFrameState F P pairs slow lp addresses S H'
+    have frame' : CellsFrameState F P pairs slow lp addresses H'
         (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
         (arrUniqSetsOf F bodies borrows uniqs true) :=
       { lookup := before.frame.lookup
@@ -756,7 +742,7 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
           rw [nf hr block hb] at hf; cases hf
         tested := fun block hb init c a a' hf _ _ hr => by
           rw [nf hr block hb] at hf; cases hf }
-    have activation : CellsActivation F P pairs slow lp H' addresses mem' S external live Γ' Δ
+    have activation : CellsActivation F P pairs slow lp H' addresses mem' external live Γ' Δ
         sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
         (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
         borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs true)
@@ -781,8 +767,8 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
           (fun s hs => by rw [rset_dec hdec] at hs; exact hs)
         user := before.user }
     exact CellsResultAt.prefix trace hreach hpriv ⟨by omega, fun _ _ => rfl⟩ hlb kinds
-      (fun _ _ h => h) (Nat.le_add_right _ _)
-      (next H' addresses S external retUniq priv rslots slotVals jUniqs retDun jDuns
+      (Nat.le_add_right _ _)
+      (next H' addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
         (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
         function { source with rest := tail } afterF mem' context base bump limit regionBytes
         slots' lists' callers sourceLookup activation heap')
@@ -802,12 +788,11 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
     have hlt : source.fn < P.base.size := by
       rw [generate_size (checkScopedProgramN_generate adm.scopedProgram)]
       exact checkScopedProgramN_dense adm.scopedProgram sourceLookup
-    obtain ⟨t, hleaf, hfns⟩ := prog.leaf
     have hsupply := facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup
     have hreal : first < supOf function := CellsCursor.bind_lt_supOf
       (source := { source with rest := .bind first (.fir (.arg (.lit (.nat 0)))) :: rest' })
       before.frame.lookup cursor rfl
-    have envSup : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S
+    have envSup : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses
         (supOf function) { source with rest := .bind first (.fir (.arg (.lit (.nat 0)))) :: rest' }
         target.env :=
       { words := { dom := fun h => Nat.lt_of_lt_of_le (before.frame.env.words.dom h) hsupply
@@ -823,28 +808,28 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
       before.frame.lookup cursor rfl
       (facts.funOk source.fn function hlt before.frame.lookup)
       (facts.defs source.fn function hlt before.frame.lookup)
-      (facts.immT source.fn function before.frame.lookup) hleaf (natLitSpec_of_fns hfns _)
+      (facts.immT source.fn function before.frame.lookup)
       envSup (Nat.le_refl _) hreal (H' := H) (v := .lit (.nat 0)) rfl
       (by rw [hdummy]; intro _ h; cases h) (heap.slowHeap hbal) callers
-    · obtain ⟨afterF, c, mem', bump', slots', lists', S', w, hrun, trace, cursor', -, slowStep,
+    · obtain ⟨afterF, c, mem', bump', slots', lists', w, hrun, trace, cursor', -, slowStep,
         -, -, hkeep, -, -⟩ := stepped
       have hsame : Own.Rc.holdRoots external (roots ++ slotVals) =
           Own.Rc.holdRoots external (owned' ++ slotVals) := funext fun l => by
         have h1 := refs l
         simp only [holdRoots, refsIn, refsIn_append, reduceCtorEq, ↓reduceIte] at h1 ⊢; omega
       have heap' : CellsHeapState P pairs H addresses mem' external (owned' ++ slotVals) context
-          base bump' limit regionBytes slots' lists' S' :=
+          base bump' limit regionBytes slots' lists' :=
         (CellsHeapState.of_slowHeap slowStep.inv).1.congr_roots hsame
       have shape' := CellsShapeState.keep (code' := k) (Γ' := Γ') before.shape rfl heap.arr.ready
         heap.arr.ordered slowStep.kinds (LiveBack.refl H) hbnd
         (rcCtx_dec_avail_sub before.owned.pre.epochs hdec) hden
-      have env' : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S'
+      have env' : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses
           (funcFirst bodies source.fn sourceFunction) { source with rest := tail } afterF.env :=
         ((before.frame.env.of_keep fun y hy =>
             hkeep y (Nat.lt_of_lt_of_le hy hsupply)
               (Nat.ne_of_lt (Nat.lt_of_lt_of_le hy hfirst))).mono
-          (fun _ _ _ => rfl) slowStep.statics).withRest tail
-      have frame' : CellsFrameState F P pairs slow lp addresses S' H
+          (fun _ _ _ => rfl)).withRest tail
+      have frame' : CellsFrameState F P pairs slow lp addresses H
           (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
           (arrUniqSetsOf F bodies borrows uniqs true) :=
         { lookup := before.frame.lookup
@@ -856,7 +841,7 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
             rw [nf hr block hb] at hf; cases hf
           tested := fun block hb init c a a' hf _ _ hr => by
             rw [nf hr block hb] at hf; cases hf }
-      have activation : CellsActivation F P pairs slow lp H addresses mem' S' external live Γ' Δ
+      have activation : CellsActivation F P pairs slow lp H addresses mem' external live Γ' Δ
           sourceEnv ownedEnv owned' lex sourceJoins ownedJoins k
           (funcFirst bodies source.fn sourceFunction) function { source with rest := tail } afterF
           borrows uniqs retUniq priv rslots slotVals jUniqs (arrUniqSetsOf F bodies borrows uniqs true)
@@ -881,11 +866,11 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
             (fun s hs => by rw [rset_dec hdec] at hs; exact hs)
           user := before.user }
       exact CellsResultAt.prefix (by rw [arr_state_eq before.running]; exact trace) hreach hpriv
-        ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H) slowStep.kinds slowStep.statics
+        ⟨Nat.le_refl _, fun _ _ => rfl⟩ (LiveBack.refl H) slowStep.kinds
         (Nat.le_add_right _ _)
         (by
           rw [← arr_state_eq hrun]
-          exact next H addresses S' external retUniq priv rslots slotVals jUniqs retDun jDuns
+          exact next H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
             (uniqVars.erase x) live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction
             function { source with rest := tail } afterF mem' context base bump' limit regionBytes
             slots' lists' callers sourceLookup activation heap')

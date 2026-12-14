@@ -1,5 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrRawDst
-import IxCC.Cfg.Rc.Proof.Array.CellsLit
+import IxCC.Cfg.Rc.Proof.Array.CellsLeafLimbs
 
 /-! # A `Nat` primitive on literals (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
@@ -152,7 +152,7 @@ open block, `n` from `2^63` on): from a `SlowHeap` state the statements reach th
 address `u` of a fresh `.packed .w64` cell of the canonical limbs of `n` and one reference in `x`,
 which is the model's placement of `n` (`Own.Plain.placeNat`: a fresh location holding
 `Own.natBody n`, owned by `x`, one more external reference), with every live cell's address and
-array kind and every static cell kept; or, when the allocator has no room or the limb count is
+array kind kept; or, when the allocator has no room or the limb count is
 past every capacity, the run reaches the heap stop. This is `leafCounted_spec` for any number of
 limbs. -/
 theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.packed .w64))
@@ -161,19 +161,19 @@ theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.pack
     {C : List PBlock} {st : St} {x : VReg} {n : Nat} {ctx : Word} {ρl : Lir.Env}
     {rest : List Lir.Frame} {H : Own.Heap true} {addresses : AddressMap} {mem : Memory}
     {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
-    {lists : Nat → List Word} {S : StaticSet}
+    {lists : Nat → List Word}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     (hC : Ext C { st with acc := (Rt.NatCells.countedLitStmts t.alloc x n).reverse ++ st.acc })
     (ho : Open st) (hn : 2 ^ 63 ≤ n)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S) :
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
     (∃ c u mem' bump' slots' lists',
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem' ctx fn (off + st.cur)
           ((Rt.NatCells.countedLitStmts t.alloc x n).reverse ++ st.acc).length
           (ρl.insert x u) rest) ∧
-      SlowStep ok H addresses mem S (H.alloc .rc (Own.natBody n)).2
+      SlowStep ok H addresses mem (H.alloc .rc (Own.natBody n)).2
         (placeAddr addresses H.size u) mem' (fun k => ext k + Own.Rc.refsIn k [.loc H.size])
-        ctx base bump' limit regionBytes slots' lists' S) ∨
+        ctx base bump' limit regionBytes slots' lists') ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by
@@ -310,8 +310,6 @@ theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.pack
                 · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]
                   exact hnat _
               extent := inv.extent
-              statics := StaticNatCells.of_alloc ready.idle halloc inv.statics inv.home hd.step hfr
-              home := inv.home.mono hkept
               packed := inv.packed.transfer inv.ready hk2 fun ℓ rc m b hc harr => by
                 by_cases hl : ℓ < H.size
                 · rw [hpc.2.1 ℓ hl] at hc
@@ -322,8 +320,7 @@ theorem countedLit_spec {lp : Lir.Program} {t : Ops.Fns} (hf : FnsOk lp t (.pack
           addrs := fun k rc m b hk => by
             have hlt := Own.Proof.cell?_some hk
             simp [placeAddr, Nat.ne_of_lt hlt]
-          kinds := hk2
-          statics := fun _ _ h => h }
+          kinds := hk2 }
     · right
       have hno : (ElemKind.packed .w64).maxCap < (litLimbs n).length ∨
           ((litLimbs n).length ≤ (ElemKind.packed .w64).maxCap ∧
@@ -407,24 +404,24 @@ theorem instrRaw_foldTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} 
     (hC : Ext C st') (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh) (hx : x < bound)
     {t : Ops.Fns} (hf : FnsOk lp t (.packed .w64)) (halloc : R.leafAlloc = some t.alloc)
     {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S' ρl' c,
+    (∃ mem' addresses' bump' slots' lists' ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump' limit regionBytes slots' lists' S' ∧
-      (∀ rs, CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump' limit regionBytes slots' lists' ∧
+      (∀ rs, CellsEnvRel R W fd addresses' bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) ∧
-      ∃ w, ρl'[x]? = some w ∧ CellWord addresses' S' v w) ∨
+      ∃ w, ρl'[x]? = some w ∧ CellWord addresses' v w) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by
@@ -449,12 +446,12 @@ theorem instrRaw_foldTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} 
     have hext : (fun k => ext k + Own.Rc.refsIn k [.lit (.nat m)]) = ext :=
       funext fun k => by simp [Own.Rc.refsIn]
     have hvw : valueWord addresses (.lit (.nat m)) = some w := by simp [valueWord, hw]
-    exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl.insert x w, 0, hstar,
+    exact .inl ⟨mem, addresses, bump, slots, lists, ρl.insert x w, 0, hstar,
       hext ▸ SlowStep.refl inv,
-      fun rs => rel.insert hx hxw (Lir.env_insert_self _ _ _) (.inl hvw)
+      fun rs => rel.insert hx hxw (Lir.env_insert_self _ _ _) hvw
         (fun y hy hyx => hkeep w y (Nat.lt_of_lt_of_le hy hsup) hyx) (fun _ _ _ => rfl)
-        (fun _ _ h => h) himm' hwl rs,
-      hkeep w, w, Lir.env_insert_self _ _ _, .inl hvw⟩
+        himm' hwl rs,
+      hkeep w, w, Lir.env_insert_self _ _ _, hvw⟩
   | none =>
     have hm : 2 ^ 63 ≤ m := by
       refine Nat.le_of_not_lt fun hlt => ?_
@@ -472,11 +469,11 @@ theorem instrRaw_foldTagged_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} 
           placeAddr addresses H.size u l = addresses l := fun y l hy =>
         let ⟨rc, m', b', hc⟩ := hlocs y l hy
         hss.addrs l rc m' b' hc
-      exact .inl ⟨mem', _, bump', slots', lists', S, ρl.insert x u, c, hstar, hss,
-        fun rs => rel.insert hx hxw (Lir.env_insert_self _ _ _) (.inl hvw)
-          (fun y hy hyx => hkeep u y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr hss.statics himm'
+      exact .inl ⟨mem', _, bump', slots', lists', ρl.insert x u, c, hstar, hss,
+        fun rs => rel.insert hx hxw (Lir.env_insert_self _ _ _) hvw
+          (fun y hy hyx => hkeep u y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr himm'
           hwl rs,
-        hkeep u, u, Lir.env_insert_self _ _ _, .inl hvw⟩
+        hkeep u, u, Lir.env_insert_self _ _ _, hvw⟩
     · exact .inr hheap
 
 /-- **A folded primitive into a raw register** not lowered on raw words: with the model's natural
@@ -498,21 +495,21 @@ theorem instrRaw_foldRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh) (hx : x < bound)
     {ok : Own.Body → Prop}
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hfit : ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
     ∃ ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses mem (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump limit regionBytes slots lists S ∧
-      (∀ rs, CellsEnvRel R W fd addresses S bound
+      SlowStep ok H addresses mem H' addresses mem (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump limit regionBytes slots lists ∧
+      (∀ rs, CellsEnvRel R W fd addresses bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) := by
   subst hfn
@@ -539,7 +536,7 @@ theorem instrRaw_foldRaw_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn
   exact ⟨ρl.insert x (UInt64.ofNat m), 0, hstar, hext ▸ SlowStep.refl inv,
     fun rs => rel.insertRawDst (v := .lit (.nat m)) hx hxw (Lir.env_insert_self _ _ _)
       ⟨hmw, rfl⟩ (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) (fun _ _ _ => rfl)
-      (fun _ _ h => h) himm' hwl rs,
+      himm' hwl rs,
     hkeep⟩
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

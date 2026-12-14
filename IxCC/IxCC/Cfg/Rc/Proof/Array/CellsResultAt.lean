@@ -4,8 +4,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsActivation
 
 The cells versions of `ArrReturned.preheap` and `ArrResultAt.prefix`: a run that reaches an
 activation's state and then has that activation's `CellsResultAt` has its own `CellsResultAt`,
-measured against the heap, the address map, the memory and the static set at its start
-(`CellsResultAt.prefix`). Heap exhaustion is kept along a prefix (`FailsHeap.prefix`), and a timeout
+measured against the heap, the address map and the memory at its start (`CellsResultAt.prefix`).
+Heap exhaustion is kept along a prefix (`FailsHeap.prefix`), and a timeout
 or heap stop (`CellsTimeoutOrHeap`) survives a prefix (`CellsTimeoutOrHeap.star`) and a smaller
 clock (`CellsTimeoutOrHeap.down`). -/
 
@@ -53,28 +53,26 @@ theorem CellsTimeoutOrHeap.star {lp : Lir.Program} {s s' : Lir.State} {c k : Nat
 
 /-! ## Results -/
 
-/-- A returned activation measured from an earlier heap, address map, memory and static set. -/
+/-- A returned activation measured from an earlier heap, address map and memory. -/
 def CellsReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
     {H₀ H₁ : Own.Heap true} {addresses₀ addresses₁ : AddressMap} {mem₀ mem₁ : X86.Memory}
-    {S₀ S₁ : StaticSet} {external : Nat → Nat} {context base limit : Lir.Word}
+    {external : Nat → Nat} {context base limit : Lir.Word}
     {regionBytes : Nat} {logical : Fir.Val} {ctors : List Lam.CtorInfo} {retUniq : Bool}
     {priv : Nat → Prop} {retW : Option Src.Width} {retWord : Bool}
     {retShape : Fir.Shape.ShapeCert × Shape.Shape} {strictCtor0 retDun : Bool}
-    (after : CellsReturned P pairs lp H₁ addresses₁ mem₁ S₁ external context base limit
+    (after : CellsReturned P pairs lp H₁ addresses₁ mem₁ external context base limit
       regionBytes logical ctors retUniq priv retW retWord retShape strictCtor0 retDun)
     (reachable : Own.Plain.ReachablePreserved H₀ H₁ external)
     (hpriv : Own.Plain.PrivPreserved H₀ H₁ priv)
     (history : HeapHistory H₀.size addresses₀ H₁.size addresses₁)
     (hlb : LiveBack H₀ H₁)
-    (hak : ArrKindsPreserved H₀ H₁ addresses₀ addresses₁ mem₀ mem₁)
-    (hS : ∀ a n, S₀ a n → S₁ a n) :
-    CellsReturned P pairs lp H₀ addresses₀ mem₀ S₀ external context base limit regionBytes
+    (hak : ArrKindsPreserved H₀ H₁ addresses₀ addresses₁ mem₀ mem₁) :
+    CellsReturned P pairs lp H₀ addresses₀ mem₀ external context base limit regionBytes
       logical ctors retUniq priv retW retWord retShape strictCtor0 retDun := {
   heap := after.heap, addresses := after.addresses, memory := after.memory
-  statics := after.statics, bump := after.bump, slots := after.slots, lists := after.lists
+  bump := after.bump, slots := after.slots, lists := after.lists
   frame := after.frame, value := after.value, word := after.word, den := after.den
   balance := after.balance, state := after.state
-  grown := fun a n h => after.grown a n (hS a n h)
   terminator := after.terminator, represented := after.represented
   wordRet := after.wordRet, bounded := after.bounded, compatible := after.compatible
   preserved := (reachable.trans after.reachable).externalPreserved
@@ -92,13 +90,13 @@ def CellsReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Li
 /-- Heap exhaustion is a `CellsResultAt` of every source result. -/
 theorem CellsResultAt.of_failsHeap {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {H : Own.Heap true} {addresses : AddressMap} {mem : X86.Memory}
-    {S : StaticSet} {external : Nat → Nat} {context base limit : Lir.Word}
+    {external : Nat → Nat} {context base limit : Lir.Word}
     {regionBytes clock : Nat} {initial : Lir.State} {callers : List Lir.Frame}
     {result : Sem.Result Fir.Val} {ctors : List Lam.CtorInfo} {retUniq : Bool}
     {priv : Nat → Prop} {retW : Option Src.Width} {retWord : Bool}
     {retShape : Fir.Shape.ShapeCert × Shape.Shape} {strictCtor0 retDun : Bool}
     (failed : FailsHeap lp initial) :
-    CellsResultAt P pairs lp H addresses mem S external context base limit regionBytes clock
+    CellsResultAt P pairs lp H addresses mem external context base limit regionBytes clock
       initial callers result ctors retUniq priv retW retWord retShape strictCtor0 retDun := by
   cases result with
   | ok _ | trap => exact .inr failed
@@ -108,11 +106,11 @@ theorem CellsResultAt.of_failsHeap {P : Program} {pairs : List (Nat × Cfg.Fun)}
 
 /-- **A prefix of a run**: from `initial` the run reaches `middle` at cost `cost`, and from
 `middle` it has its `CellsResultAt` against a later heap state at a clock `clock₁` with
-`clock₀ ≤ clock₁ + cost`; then from `initial` it has its `CellsResultAt` at `clock₀` against the
-earlier state. -/
+`clock₀ ≤ clock₁ + cost`; then from `initial` it has its `CellsResultAt` at `clock₀` against
+the earlier state. -/
 theorem CellsResultAt.prefix {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
     {H₀ H₁ : Own.Heap true} {addresses₀ addresses₁ : AddressMap} {mem₀ mem₁ : X86.Memory}
-    {S₀ S₁ : StaticSet} {external : Nat → Nat} {context base limit : Lir.Word}
+    {external : Nat → Nat} {context base limit : Lir.Word}
     {regionBytes clock₀ clock₁ cost : Nat} {initial middle : Lir.State}
     {callers : List Lir.Frame} {result : Sem.Result Fir.Val} {ctors : List Lam.CtorInfo}
     {retUniq : Bool} {priv : Nat → Prop} {retW : Option Src.Width} {retWord : Bool}
@@ -123,18 +121,17 @@ theorem CellsResultAt.prefix {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp :
     (history : HeapHistory H₀.size addresses₀ H₁.size addresses₁)
     (hlb : LiveBack H₀ H₁)
     (hak : ArrKindsPreserved H₀ H₁ addresses₀ addresses₁ mem₀ mem₁)
-    (hS : ∀ a n, S₀ a n → S₁ a n)
     (clockBound : clock₀ ≤ clock₁ + cost)
-    (execution : CellsResultAt P pairs lp H₁ addresses₁ mem₁ S₁ external context base limit
+    (execution : CellsResultAt P pairs lp H₁ addresses₁ mem₁ external context base limit
       regionBytes clock₁ middle callers result ctors retUniq priv retW retWord retShape
       strictCtor0 retDun) :
-    CellsResultAt P pairs lp H₀ addresses₀ mem₀ S₀ external context base limit regionBytes
+    CellsResultAt P pairs lp H₀ addresses₀ mem₀ external context base limit regionBytes
       clock₀ initial callers result ctors retUniq priv retW retWord retShape strictCtor0
       retDun := by
   cases result with
   | ok logical =>
     rcases execution with ⟨after, more, rest⟩ | failed
-    · exact .inl ⟨after.preheap reachable hpriv history hlb hak hS, cost + more,
+    · exact .inl ⟨after.preheap reachable hpriv history hlb hak, cost + more,
         trace.trans rest⟩
     · exact .inr (failed.prefix trace)
   | trap =>

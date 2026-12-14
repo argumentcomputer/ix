@@ -1,26 +1,46 @@
-import IxCC.Cfg.Rc.Proof.Array.CellsLitAlloc
 import IxCC.Cfg.Rc.Proof.Array.CellsRoot
+import IxCC.Cfg.Rc.Proof.Array.CellsUniq
 import IxCC.BigNat.Proof.NatEntry
 
-/-! # The cell of a big `Nat` literal (`IxCC.Cfg.Rc.Proof.Array.Cells`)
+/-! # The limbs of a counted leaf cell (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
-The pieces of `Rt.NatCells.natLitCells` that concern one cell: the limbs it stores
+The pieces of `Rt.NatCells.leafCountedStmts` that write one cell: the limbs a literal stores
 (`limbImms n n` is the canonical limbs of `n`, `litLimbs`), the limb stores into a fresh cell
-(`limbStores_exec`), the size store that makes it an array cell of its limbs
-(`arrCell_of_sizeStore`), and the count store of `markStatic` that makes it a static leaf cell
-of `n` (`staticCell_of_mark`). -/
+(`limbStores_exec`) and the size store that makes it an array cell of its limbs
+(`arrCell_of_sizeStore`). `forM_emit_run` and `body_at` read emitted statements back. -/
 
 set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array.Cells
 
 open IxCC IxCC.Rt IxCC.Rt.Proof
-open IxCC.Rt.Rc.Procs (AddressMap Slot storeCount storeCount_bytes storeCount_word
-  storeCount_frame countAddress)
+open IxCC.Rt.Rc.Procs (AddressMap Slot)
 open IxCC.Rt.Rc.Array
 open IxCC.Rt.Rc (classBytes maxClass)
 open IxCC.Lir (Word VReg)
 open IxCC.X86 (Memory)
+open IxCC.Rt.Lower
+
+/-! ## Emitted statements -/
+
+theorem forM_emit_run :
+    ∀ (ss : List Lir.Stmt) (st : St),
+      (ss.forM emit).run st = .ok ((), { st with acc := ss.reverse ++ st.acc })
+  | [], _ => rfl
+  | s :: ss, st => by
+    have hstep : ((s :: ss).forM emit).run st = (ss.forM emit).run { st with acc := s :: st.acc } :=
+      rfl
+    rw [hstep, forM_emit_run ss]
+    simp
+
+/-- The statement at an index of a block body given as a list. -/
+theorem body_at {B : Lir.Block} {pre post : List Lir.Stmt} {s : Lir.Stmt} {i : Nat}
+    (h : B.body.toList = pre ++ s :: post) (hi : i = pre.length) :
+    ∃ hpos : i < B.body.size, B.body[i]'hpos = s := by
+  subst hi
+  have h1 : B.body.toList[pre.length]? = some s := by rw [h]; simp
+  rw [Array.getElem?_toList] at h1
+  exact Array.getElem?_eq_some_iff.mp h1
 
 /-! ## The limbs of a literal -/
 
@@ -68,13 +88,6 @@ theorem limbStores_noCall (c : VReg) (las : List Lir.Arg) (k : Nat) :
   simp only [limbStores, List.mem_map] at hs
   obtain ⟨_, _, rfl⟩ := hs
   rfl
-
-theorem leafStmts_eq (alloc : Fir.FunId) (c : VReg) (ls : List Lir.Arg) :
-    Rt.NatCells.leafStmts alloc c ls =
-      .call [c] alloc [.imm (UInt64.ofNat ls.length)] :: (limbStores c ls 0 ++
-        [.store .w64 { base := some (.v c), disp := Rt.Rc.Array.arraySizeOffset }
-          (.imm (UInt64.ofNat ls.length)), Rt.NatCells.markStatic c]) := by
-  simp [Rt.NatCells.leafStmts, Rt.NatCells.leafCountedStmts, limbStores]
 
 /-! ## Executing the stores -/
 
@@ -142,8 +155,8 @@ theorem limbStores_exec {ρ : Lir.Env} {c : VReg} {u : Word} (hc : ρ[c]? = some
     rw [hl] at hx
     refine ⟨m', ?_, hs', by simpa using he', ?_⟩
     · rw [List.map_cons, limbStores_cons]
-      simp only [Lir.execList, Lir.Stmt.exec, limbAddr_eval hc ctx, Lir.Arg.eval, Option.bind_eq_bind,
-        Option.bind_some, hwr]
+      simp only [Lir.execList, Lir.Stmt.exec, limbAddr_eval hc ctx, Lir.Arg.eval,
+        Option.bind_eq_bind, Option.bind_some, hwr]
       exact hx
     · refine (hfr1.mono fun y hy => ?_).trans hfr'
       unfold Span at hy; rw [hja'] at hy; unfold CellBytes; unfold arrayPayloadOffset at hy hjb
@@ -170,90 +183,11 @@ theorem arrCell_of_sizeStore {m : Memory} {u : Word} {refs cls cap size : Nat} {
         unfold Span at hy; rw [h8] at hy; rw [hs.off16] at h1 h2; simp [X86.Width.bytes] at hy
         omega)
   · exact hfr.elems hs he hlen (fun y h1 h2 hy => by
-      unfold Span at hy; rw [h8] at hy; simp [X86.Width.bytes] at hy; unfold arrayPayloadOffset at h1
+      unfold Span at hy; rw [h8] at hy; simp [X86.Width.bytes] at hy
+      unfold arrayPayloadOffset at h1
       omega)
 
 theorem elemsFit_w64 (xs : List Word) : ElemsFit (.packed .w64) xs :=
   fun x _ => x.toNat_lt
-
-/-! ## The static mark -/
-
-/-- The header word of a cell of class `cls` and one reference with the immortal count stored. -/
-theorem header_of_mark {m : Memory} {u : Word} {cls : Nat}
-    (hw : WordAt m u ((ElemKind.packed .w64).header cls 1)) (hc : cls < 256)
-    (hfit : u.toNat + 8 < 2 ^ 63) :
-    WordAt (storeCount m u (UInt64.ofNat Rt.immortalRc)) u
-      (IxCC.Rt.header 0 cls IxCC.Rt.bigNatTag IxCC.Rt.immortalRc) where
-  bytes i hi := by
-    have h4 : (u + 4).toNat = u.toNat + 4 := countAddress (by omega)
-    have ht : X86.ELFRodata.tagLimbArray < 65536 := by decide
-    have hto := IxCC.Rt.Rc.header_toNat (scan := 0) (rc := 0) (by decide) hc ht (by decide)
-    have hto' := IxCC.Rt.Rc.header_toNat (scan := 0) (rc := Rt.immortalRc) (by decide) hc ht
-      (by decide)
-    have htag : IxCC.Rt.bigNatTag = X86.ELFRodata.tagLimbArray := rfl
-    have hold : (ElemKind.packed .w64).header cls 1 =
-        IxCC.Rt.header 0 cls X86.ELFRodata.tagLimbArray 0 := rfl
-    rw [htag]
-    by_cases hlow : i < 4
-    · have hout := (storeCount_frame m u (UInt64.ofNat Rt.immortalRc) (by omega)).outside
-        (u + UInt64.ofNat i) (by rw [addr_toNat (by omega)]; omega)
-      rw [hout, hw.bytes i hi]
-      apply UInt8.toNat_inj.mp
-      rw [byte_of_shift _ _ (by omega), byte_of_shift _ _ (by omega), hold, hto, hto']
-      unfold Rt.immortalRc
-      rcases (show i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 by omega) with rfl | rfl | rfl | rfl <;> omega
-    · have hai : u + UInt64.ofNat i = (u + 4) + UInt64.ofNat (i - 4) := by
-        apply UInt64.toNat_inj.mp
-        rw [addr_toNat (by omega), addr_toNat (by omega), h4]
-        omega
-      rw [hai, storeCount_bytes m u (UInt64.ofNat Rt.immortalRc) (by omega)]
-      apply UInt8.toNat_inj.mp
-      rw [byte_of_shift _ _ (by omega), byte_of_shift _ _ (by omega)]
-      have hrc' : (UInt64.ofNat Rt.immortalRc).toNat = Rt.immortalRc := by
-        unfold Rt.immortalRc; decide
-      rw [hrc', hto']
-      unfold Rt.immortalRc
-      rcases (show i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 by omega) with rfl | rfl | rfl | rfl <;> omega
-  readable i hi := by simpa [storeCount, X86.Memory.write] using hw.readable i hi
-
-/-- **The count store of `markStatic`** makes an array cell of the canonical limbs of `n` with one
-reference a static leaf cell of `n`. -/
-theorem staticCell_of_mark {m : Memory} {u : Word} {cls cap n : Nat}
-    (h : ArrCell m u 1 cls cap (.packed .w64) (litLimbs n)) (hn : 2 ^ 63 ≤ n) :
-    StaticNatCell (storeCount m u (UInt64.ofNat Rt.immortalRc)) u (litLimbs n) n := by
-  have hs := h.shell
-  have hfit := hs.fit
-  have h24 := hs.classBytes_ge_24
-  have hp := hs.payload_le
-  have hsz := hs.size_le
-  have hkb : (ElemKind.packed .w64).bytes = 8 := rfl
-  rw [hkb] at hp
-  have hfr := storeCount_frame m u (UInt64.ofNat Rt.immortalRc) (by omega)
-  have hframe : MemFrame m (storeCount m u (UInt64.ofNat Rt.immortalRc))
-      (Span (u.toNat + 4) 4) :=
-    ⟨hfr.readable, hfr.writable, fun a ha => hfr.outside a (by unfold Span at ha; omega)⟩
-  have hcap := hs.cap_lt
-  have hcls := hs.cls_hi
-  refine
-    { aligned := hs.aligned
-      nonzero := hs.nonzero
-      fit := by
-        have := Nat.mul_le_mul_left 8 hsz
-        omega
-      count := by
-        apply valAt_write
-        exact hs.readable_at (off := 4) (n := 4) (by omega)
-      size_word := storeCount_word hs.size_word (by omega) (by rw [hs.off8]; omega)
-        (by rw [hs.off8]; omega)
-      elems := hframe.elems hs h.elems hsz (fun y h1 h2 hy => by
-        unfold Span at hy; unfold arrayPayloadOffset at h1; omega)
-      wf := litLimbs_wf n
-      val := litLimbs_val n
-      ge := by unfold Own.natCellMin; omega
-      header_word := ⟨cls, by unfold maxClass at hcls; omega,
-        header_of_mark hs.header_word (by unfold maxClass at hcls; omega) (by omega)⟩
-      cap_word := ⟨UInt64.ofNat cap, by rw [toNat_ofNat_lt (by omega)]; exact hsz,
-        storeCount_word hs.cap_word (by omega) (by rw [hs.off16]; omega)
-          (by rw [hs.off16]; omega)⟩ }
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

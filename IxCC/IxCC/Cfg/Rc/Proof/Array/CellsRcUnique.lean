@@ -15,7 +15,7 @@ On the cells route a counted `ensureUnique dst x` is, in the consumed program, t
   or the old one with the fresh location `H.size` placed at `u`. The register relation moves to
   the new address map, `dst` bound to `r`.
 * `cells_ensureUniq_nat_step`: the outcome on a natural (`ensureUniq_spec`): the model's
-  `evalEnsureUnique`, or for a static leaf cell a fresh copy at `H.size`.
+  `evalEnsureUnique`.
 * `cells_ensureUniq_arr_step`: the outcome on an array, over the named premise
   `EnsureUniqArrTrue` (the wrapper on an array value at `Heap true`). -/
 
@@ -137,18 +137,17 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (bounded : Own.Plain.EnvBounded H.size source.env)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base limit : Word}
-    {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env) (hdst : dst < bound)
+    {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env) (hdst : dst < bound)
     (running : target.dsts = []) (callers : List Lir.Frame)
     (Q : Own.RVal → Own.Heap true → AddressMap → Memory → Prop)
-    (hout : ∀ w, CellWord addresses S value w →
+    (hout : ∀ w, CellWord addresses value w →
       (∃ (u : Word) (mem' : Memory) (H' : Own.Heap true) (addresses' : AddressMap) (r : Own.RVal)
           (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (c : Nat),
         Returns1 lp g (({} : Lir.Env).insert 0 w) mem ctx c u mem' ∧
         UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [r]) ctx base
           bump' limit slots' lists' ∧
         valueWord addresses' r = some u ∧ Q r H' addresses' mem' ∧
-        StaticNatCells mem' S ∧ StaticHome slots' S ∧
         (∀ l, l < H.size → addresses' l = addresses l) ∧
         ArrKindsPreserved H H' addresses addresses' mem mem') ∨
       ∀ rest, ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
@@ -161,13 +160,12 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
       after.dsts = [] ∧ Q r H' addresses' mem' ∧
       UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [r]) ctx base
         bump' limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       (∀ l, l < H.size → addresses' l = addresses l) ∧
       ArrKindsPreserved H H' addresses addresses' mem mem' ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert dst r } after ∧
-      CellsEnvRel R W fd addresses' S bound
+      CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert dst r } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   have has : ∀ a ∈ [Fir.Arg.var x], TagArg R source.fn a := by
@@ -193,18 +191,18 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
   have hb1 : Lir.bindParams {} gF.params [w] = some (({} : Lir.Env).insert 0 w) := by
     rw [hgp]; simp [Lir.bindParams]
   rcases hout w hcw with
-    ⟨u, mem', H', addresses', r, bump', slots', lists', c, hret1, ready', hru, hQ, statics',
-      home', hkeep, kinds⟩ | hfail
+    ⟨u, mem', H', addresses', r, bump', slots', lists', c, hret1, ready', hru, hQ, hkeep,
+      kinds⟩ | hfail
   · refine .inl ⟨H', addresses', r, mem', bump', slots', lists', c + 0 + 1,
       { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv.insert dst u }, rfl, hQ, ready',
-      statics', home', hkeep, kinds, ?_,
+      hkeep, kinds, ?_,
       (hcur (tenv.insert dst u) []).withEnvs (source.env.insert dst r) (tenv.insert dst u) [], ?_⟩
     · exact Rt.Rc.Array.star_call1 (c := c) (c' := 0) hF hb hpos hst' ha1 hg hb1 hret1 (.refl _)
     · exact env.bind_of (T := default) (H := H) hdefs hbm hi trivial hdst
-        (fun _ => ⟨u, .inl hru, Lir.env_insert_self _ _ _⟩)
+        (fun _ => ⟨u, hru, Lir.env_insert_self _ _ _⟩)
         (fun w' hw' => by rw [dstTagged] at hw'; cases hw')
         (fun y _ hy => Lir.env_insert_ne _ _ (Ne.symm hy))
-        (fun y l hy => hkeep l (bounded y _ hy)) (fun _ _ h => h)
+        (fun y l hy => hkeep l (bounded y _ hy))
         (fun hm => by rw [notWord] at hm; cases hm) tail
   · obtain ⟨c, hc⟩ :=
       hfail ({ fn := tfn, label := tlabel, pos := tpos + 1, env := tenv, dsts := [dst] } :: callers)
@@ -215,11 +213,10 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
 
 /-- **`ensureUnique` on a natural at `Heap true`.** The call `.bind dst (.fir (.call g [.var x]))`
 of the packed `w64` `ensureUnique` wrapper on a register holding the natural `n` binds `dst` to a
-value `r` of `n` that is an immediate or a counted leaf cell of one reference: the heap is the
-model's `evalEnsureUnique` of `x`'s value, or, for a static leaf cell, the model's placement of
-`n` at `H.size`. Every static cell is kept in its reserved slot, the old locations keep their
-addresses, and the cursor and the register relation move past the call. Otherwise the run stops
-with `.heap` (the copy's allocation refused). -/
+value `r` of `n` that is an immediate or a counted leaf cell of one reference: `r` and the heap
+are the model's `evalEnsureUnique` of `x`'s value, the old locations keep their addresses, and the
+cursor and the register relation move past the call. Otherwise the run stops with `.heap` (the
+copy's allocation refused). -/
 theorem cells_ensureUniq_nat_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {lp : Lir.Program} {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame}
     {fd : Cfg.Fun} (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
@@ -236,88 +233,60 @@ theorem cells_ensureUniq_nat_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {n : Nat} (hn : value.natIn H = some n)
     (bounded : Own.Plain.EnvBounded H.size source.env)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [value]) ctx
       base bump limit slots lists)
-    (hHok : Own.Rc.HeapOk H) (statics : StaticNatCells mem S) (home : StaticHome slots S)
-    {bound : Nat} (env : CellsEnvRel R W fd addresses S bound source target.env)
+    (hHok : Own.Rc.HeapOk H)
+    {bound : Nat} (env : CellsEnvRel R W fd addresses bound source target.env)
     (hdst : dst < bound) (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ (H' : Own.Heap true) (addresses' : AddressMap) (r : Own.RVal) (mem' : Memory)
         (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (cost : Nat)
         (after : Lir.Frame),
       after.dsts = [] ∧
-      (Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (r, H') ∨
-        (Own.natCellMin ≤ n ∧ value = .lit (.nat n) ∧ r = .loc H.size ∧
-          H' = (H.alloc .rc (Own.natBody n)).2)) ∧
+      Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (r, H') ∧
       LiveBack H H' ∧
       UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [r]) ctx base
         bump' limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       (∀ l, l < H.size → addresses' l = addresses l) ∧
       ArrKindsPreserved H H' addresses addresses' mem mem' ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert dst r } after ∧
-      CellsEnvRel R W fd addresses' S bound
+      CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert dst r } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   rcases cells_uniqCall_step lookup cursor head hparams hret tagged dstTagged hwrap rfl hdefs
       notWord frameLookup bounded env hdst running callers
       (fun r H' _ _ =>
-        Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (r, H') ∨
-        (Own.natCellMin ≤ n ∧ value = .lit (.nat n) ∧ r = .loc H.size ∧
-          H' = (H.alloc .rc (Own.natBody n)).2))
+        Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (r, H'))
       (fun w hcw => by
-        rcases ensureUniq_spec hok hwrap ready hHok statics home hcw hn with
+        rcases ensureUniq_spec hok hwrap ready hHok hcw hn with
           ⟨u, mem', H', addresses', r, bump', slots', lists', c, hret1, ready', hru, hQ, -, -,
-            statics', home', haddr, kinds⟩ | hfail
+            haddr, kinds⟩ | hfail
         · have hkeep : ∀ l, l < H.size → addresses' l = addresses l := by
             rcases haddr with rfl | rfl
             · intro l _; rfl
             · intro l hl; simp [placeAddr, Nat.ne_of_lt hl]
           exact .inl ⟨u, mem', H', addresses', r, bump', slots', lists', c, hret1, ready', hru, hQ,
-            statics', home', hkeep, kinds⟩
+            hkeep, kinds⟩
         · exact .inr hfail) with
-    ⟨H', addresses', r, mem', bump', slots', lists', cost, after, hd, hQ, ready', statics', home',
-      hkeep, kinds, star, cur, rel⟩ | hfail
-  · have hlb : LiveBack H H' := by
-      rcases hQ with he | ⟨-, -, -, rfl⟩
-      · exact liveBack_evalEnsureUnique he
-      · exact LiveBack.of_alloc H .rc _
-    exact .inl ⟨H', addresses', r, mem', bump', slots', lists', cost, after, hd, hQ, hlb, ready',
-      statics', home', hkeep, kinds, star, cur, rel⟩
+    ⟨H', addresses', r, mem', bump', slots', lists', cost, after, hd, hQ, ready', hkeep,
+      kinds, star, cur, rel⟩ | hfail
+  · exact .inl ⟨H', addresses', r, mem', bump', slots', lists', cost, after, hd, hQ,
+      liveBack_evalEnsureUnique hQ, ready', hkeep, kinds, star, cur, rel⟩
   · exact .inr hfail
 
 
 /-! ## `ensureUnique` on an array -/
 
-/-- **The `ensureUnique` wrapper on an array keeps every static leaf cell.** From an idle allocator
-state holding the array's reference outside the heap, with the static cells of `S` each in a
-reserved slot, the memory the packed `w64` wrapper returns with on the word of an array value
-still holds every static cell of `S` (the shared case allocates the copy and releases one
-reference, `StaticNatCells.of_alloc` and `DecArrKeepsStatics`). -/
-def EnsureUniqArrTrue : Prop :=
-  ∀ (lp : Lir.Program) (t : ArrStaticFns) (wrapId : ElemKind → Src.ArrOp → Option Lir.FunId)
-    (ll : ListLayout), ArrWrapperOk lp t wrapId ll →
-  ∀ (fn : Nat), lp.funcs[fn]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)) →
-  ∀ (H : Own.Heap true) (addresses : AddressMap) (mem : Memory) (ext : Nat → Nat)
-    (ctx base bump limit : Word) (slots : List Slot) (lists : Nat → List Word) (S : StaticSet)
-    (v : Own.RVal) (fs : List Own.RVal) (w : Word) (c : Nat) (u : Word) (mem' : Memory),
-    UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [v]) ctx base bump
-      limit slots lists →
-    StaticNatCells mem S → StaticHome slots S → v.asArr H = some fs →
-    valueWord addresses v = some w →
-    Returns1 lp fn (({} : Lir.Env).insert 0 w) mem ctx c u mem' → StaticNatCells mem' S
-
 /-- **`ensureUnique` on a packed `w64` array at `Heap true`.** The call
 `.bind dst (.fir (.call g [.var x]))` of the packed `w64` `ensureUnique` wrapper on a register
 holding an array binds `dst` to the model's result `res` of `evalEnsureUnique` (`heval`): the
 array itself when it is empty or unique, else a fresh copy. The result keeps the array's kind,
-every static cell is kept in its reserved slot (`EnsureUniqArrTrue`), and the cursor and the
-register relation move past the call. Otherwise the run stops with `.heap`. The operand's
-facts are those of `arr_wrapEnsureUniq_spec`: an array (`has`), the empty array's constructor
-(`hc0`) and its packed `w64` kind (`hkA`). -/
-theorem cells_ensureUniq_arr_step (keeps : EnsureUniqArrTrue) {R : Rt.NatCells.CellTables}
+and the cursor and the register relation move past the call. Otherwise the run stops with `.heap`.
+The operand's facts are those of `arr_wrapEnsureUniq_spec`: an array (`has`), the empty array's
+constructor (`hc0`) and its packed `w64` kind (`hkA`). -/
+theorem cells_ensureUniq_arr_step {R : Rt.NatCells.CellTables}
     {P : Cfg.Program} {lp : Lir.Program} {W : WordDefs.WordDefs} {source : Cfg.Frame}
     {target : Lir.Frame} {fd : Cfg.Fun} (lookup : P.fun? source.fn = some fd)
     (cursor : CellsCursor R P lp source target) {dst x g : Nat} {tail : List Cfg.Instr}
@@ -333,29 +302,28 @@ theorem cells_ensureUniq_arr_step (keeps : EnsureUniqArrTrue) {R : Rt.NatCells.C
     {fs : List Own.RVal} (has : value.asArr H = some fs)
     (hc0 : ∀ c, value = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Word}
     (hkA : ∀ l, value = .loc l → Rt.Rc.Array.LiveArrKind addresses mem l (.packed .w64))
     {res : Own.RVal} {H' : Own.Heap true}
     (heval : Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (res, H'))
     (bounded : Own.Plain.EnvBounded H.size source.env)
     (ready : UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [value]) ctx
       base bump limit slots lists)
-    (hHok : Own.Rc.HeapOk H) (statics : StaticNatCells mem S) (home : StaticHome slots S)
-    {bound : Nat} (env : CellsEnvRel R W fd addresses S bound source target.env)
+    (hHok : Own.Rc.HeapOk H)
+    {bound : Nat} (env : CellsEnvRel R W fd addresses bound source target.env)
     (hdst : dst < bound) (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ (addresses' : AddressMap) (mem' : Memory) (bump' : Word) (slots' : List Slot)
         (lists' : Nat → List Word) (cost : Nat) (after : Lir.Frame),
       after.dsts = [] ∧ LiveBack H H' ∧
       UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [res]) ctx base
         bump' limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       (∀ l, l < H.size → addresses' l = addresses l) ∧
       ArrKindsPreserved H H' addresses addresses' mem mem' ∧
       (∀ l, res = .loc l → Rt.Rc.Array.LiveArrKind addresses' mem' l (.packed .w64)) ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert dst res } after ∧
-      CellsEnvRel R W fd addresses' S bound
+      CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert dst res } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   rcases cells_uniqCall_step lookup cursor head hparams hret tagged dstTagged hwrap rfl hdefs
@@ -363,12 +331,8 @@ theorem cells_ensureUniq_arr_step (keeps : EnsureUniqArrTrue) {R : Rt.NatCells.C
       (fun r H'' a' m' => r = res ∧ H'' = H' ∧
         ∀ l, r = .loc l → Rt.Rc.Array.LiveArrKind a' m' l (.packed .w64))
       (fun w hcw => by
-        have hvw : valueWord addresses value = some w := by
-          rcases hcw with h | ⟨n, rfl, _, _⟩
-          · exact h
-          · simp [Own.RVal.asArr] at has
         obtain ⟨wObj, entryEnv, hfnW, hbind, hout⟩ :=
-          arr_wrapEnsureUniq_spec hok hwrap ready hHok hc0 (fun _ => Nat.le_add_left _ _) hvw
+          arr_wrapEnsureUniq_spec hok hwrap ready hHok hc0 (fun _ => Nat.le_add_left _ _) hcw
             has hkA heval
         rw [hwrap] at hfnW
         cases hfnW
@@ -381,28 +345,25 @@ theorem cells_ensureUniq_arr_step (keeps : EnsureUniqArrTrue) {R : Rt.NatCells.C
           exact Option.some.inj (hbind.symm.trans h2)
         subst henv
         rcases hout with
-          ⟨resW, mem', bump', addresses', slots', lists', charges, hret1, ready', hkept, hres,
+          ⟨resW, mem', bump', addresses', slots', lists', charges, hret1, ready', -, hres,
             hkeep, kinds, hresK, -, -⟩ | hfail
         · have hext : (fun l' => (ext l' + Own.Rc.refsIn l' [value]) - Own.Rc.refsIn l' [value] +
                 Own.Rc.refsIn l' [res]) = (fun k => ext k + Own.Rc.refsIn k [res]) :=
             funext fun l' => by omega
           exact .inl ⟨resW, mem', H', addresses', res, bump', slots', lists', charges, hret1,
-            ready'.congr_external hext, hres, ⟨rfl, rfl, hresK⟩,
-            keeps lp t wrapId ll hok g hwrap H addresses mem ext ctx base bump limit slots lists S
-              value fs w charges resW mem' ready statics home has hvw hret1,
-            home.mono hkept, hkeep, kinds⟩
+            ready'.congr_external hext, hres, ⟨rfl, rfl, hresK⟩, hkeep, kinds⟩
         · exact .inr hfail) with
     ⟨H'', addresses', r, mem', bump', slots', lists', cost, after, hd, ⟨rfl, rfl, hresK⟩, ready',
-      statics', home', hkeep, kinds, star, cur, rel⟩ | hfail
+      hkeep, kinds, star, cur, rel⟩ | hfail
   · exact .inl ⟨addresses', mem', bump', slots', lists', cost, after, hd,
-      liveBack_evalEnsureUnique heval, ready', statics', home', hkeep, kinds, hresK, star, cur, rel⟩
+      liveBack_evalEnsureUnique heval, ready', hkeep, kinds, hresK, star, cur, rel⟩
   · exact .inr hfail
 
 /-! ## `dropSlot` -/
 
 /-- **A slot release at `Heap true`.** In the consumed program `dropSlot s` is the release marker
 on the slot's register `slotBase + s`: `cells_dec_step` at that register. -/
-theorem cells_dropSlot_step (keeps : DecArrKeepsStatics) {R : Rt.NatCells.CellTables}
+theorem cells_dropSlot_step {R : Rt.NatCells.CellTables}
     {P : Cfg.Program} {lp : Lir.Program}
     {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
@@ -416,21 +377,20 @@ theorem cells_dropSlot_step (keeps : DecArrKeepsStatics) {R : Rt.NatCells.CellTa
     {H : Own.Heap true} {sv : Own.RVal} (slotLookup : source.env.get? (slotBase + s) = some sv)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [sv]) ctx
       base bump limit slots lists)
-    (statics : StaticNatCells mem S) (home : StaticHome slots S) {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (running : target.dsts = []) (callers : List Lir.Frame) :
     ∃ H' mem' slots' lists' cost after, after.dsts = [] ∧ Own.Rc.dropAll H [sv] = some H' ∧
       UnifiedAllocatorReady H' addresses mem' ext ctx base bump limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       ArrKindsPreserved H H' addresses addresses mem mem' ∧ LiveBack H H' ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
-      CellsEnvRel R W fd addresses S bound { source with rest := tail } after.env :=
-  cells_dec_step keeps lookup cursor head hparams hret tagged dummy hwrap hproc slotLookup absent
-    ready statics home env running callers
+      CellsEnvRel R W fd addresses bound { source with rest := tail } after.env :=
+  cells_dec_step lookup cursor head hparams hret tagged dummy hwrap hproc slotLookup absent
+    ready env running callers
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

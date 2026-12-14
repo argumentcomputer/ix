@@ -7,10 +7,7 @@ each argument as an untagged word and passes on the tagged natural the model pla
 (`Own.Plain.placeNat`): the immediate `2w + 1` below `2^63`, from `2^63` on a fresh counted leaf
 cell of one limb and one reference (`Rt.NatCells.leafCountedStmts`). The cells are allocated in
 argument order, so the heap at the root's entry is the left-to-right fold of `placeNat` over the
-arguments (`placeNats`).
-
-Static leaf cells sit in reserved slots of the arena (`StaticHome`), which every allocation keeps
-(`ReservedKept`) and leaves alone: the allocator's bytes and the fresh cell are apart from them. -/
+arguments (`placeNats`). -/
 
 set_option autoImplicit false
 
@@ -40,9 +37,9 @@ body of a block, `alloc` the `.packed .w64` allocator): on an operand `a` holdin
 `2^63` on, the block's statements allocate a cell of one reference, store `w` as its limb and `1`
 as its size, and leave its address `u` in `c`. That is the model's placement of `w.toNat`
 (`Own.Plain.placeNat`): a fresh location bound to `u`, holding `Own.natBody w.toNat`, owned by
-the caller (one more external reference), under the allocator invariant, with every static cell
-kept, still in its reserved slot (`StaticHome`), and the array kind recorded by every live cell of
-`H` kept. When the allocator has no room the run stops with `.heap`. -/
+the caller (one more external reference), under the allocator invariant, with the array kind
+recorded by every live cell of `H` kept. When the allocator has no room the run stops with `.heap`.
+-/
 theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : Lir.Block}
     {t : Ops.Fns} (hF : P.funcs[fn]? = some F) (hb : F.blocks[lbl]? = some blk)
     (hf : FnsOk P t (.packed .w64)) {c : VReg} {a : Lir.Arg}
@@ -50,9 +47,9 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
     {ρ : Lir.Env} {w : Word} (ha : a.eval ρ = some w) (hca : ∀ y, a = .v y → y ≠ c)
     (hge : 2 ^ 63 ≤ w.toNat)
     {H : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
-    {ctx base bump limit : Word} {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {ctx base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem ext ctx base bump limit slots lists)
-    (hHok : Own.Rc.HeapOk H) (hS : StaticNatCells mem S) (home : StaticHome slots S) :
+    (hHok : Own.Rc.HeapOk H) :
     (∃ u mem' bump' slots' lists' c',
       (∀ rest, Sem.Star (Lir.semStep P) (Lir.atState mem ctx fn lbl 0 ρ rest) c'
         (Lir.atState mem' ctx fn lbl 3 (ρ.insert c u) rest)) ∧
@@ -60,7 +57,6 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
       UnifiedAllocatorReady (H.alloc .rc (Own.natBody w.toNat)).2 (placeAddr addresses H.size u)
         mem' (fun k => ext k + Own.Rc.refsIn k [.loc H.size]) ctx base bump' limit slots' lists' ∧
       (∃ cls cap, BigNat.NatLeafCell mem' u 1 cls cap [w] w.toNat) ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       ArrKindsPreserved H (H.alloc .rc (Own.natBody w.toNat)).2 addresses
         (placeAddr addresses H.size u) mem mem') ∨
     ∀ rest, ∃ c', ∀ clock, Sem.Reaches (Lir.semStep P) (Lir.atState mem ctx fn lbl 0 ρ rest)
@@ -153,12 +149,11 @@ theorem leafCounted_spec {P : Lir.Program} {fn lbl : Nat} {F : Lir.Func} {blk : 
     have hbal0 : Own.Rc.Balance H ext (Own.natBody w.toNat).fields := fun k => by
       simpa [Own.natBody, Own.Rc.refsIn] using hbal k
     have hbal1 := Own.Rc.balance_alloc hbal0
-    obtain ⟨slots1, hkept, hready1⟩ := ready.install_fresh_cell_kept hHok hd.step
+    obtain ⟨slots1, -, hready1⟩ := ready.install_fresh_cell_kept hHok hd.step
       (by unfold minArrayClass at hlo; omega) hhi halloc3 (.nat _ rfl _ _ hleaf rfl) hfr
       (fun child hmem => by simp [Own.natBody] at hmem) (fun k => hbal1 k)
     refine .inl ⟨u, mem3, bump1, slots1, lists1, 2 + 0 + 1, fun rest => ?_,
       placeNat_big H hge, hready1, ⟨_, _, hleaf⟩,
-      StaticNatCells.of_alloc ready.idle halloc hS home hd.step hfr, home.mono hkept,
       ready.allocStep_arrKindsPreserved hd.step hfr fun l' r m b' hl hc' =>
         ⟨r, m, b', by rwa [(Own.Proof.Ext.alloc .rc H _).2 l' hl] at hc'⟩⟩
     exact star_call1 hF hb hpos0 hst0 hargs0 hf.alloc hbind0 hret
@@ -418,11 +413,10 @@ theorem retag_eval {ρ : Lir.Env} {mem : Memory} {ctx : Word} {x : VReg} {w : Wo
 registers, and the tagged words `tws` of the first `k` arguments in registers `3 * arity + j`. The
 heap is the model's placement of those arguments' naturals in order (`placeNats`), each placed
 value `v` holding its natural and named by its tagged word, owned by the wrapper (one external
-reference each), under the allocator invariant; the addresses of `H`'s cells and the static cells
-are kept, the static cells in their reserved slots. -/
+reference each), under the allocator invariant; the addresses of `H`'s cells are kept. -/
 def WrapInv (P : Lir.Program) (wfn arity : Nat) (ws : List Word) (env0 : Lir.Env)
     (H : Own.Heap true) (addresses : AddressMap) (mem : Memory) (ext : Nat → Nat)
-    (ctx base limit : Word) (S : StaticSet) (k : Nat) : Prop :=
+    (ctx base limit : Word) (k : Nat) : Prop :=
   ∃ (vs : List Own.RVal) (H' : Own.Heap true) (tws : List Word) (mem' : Memory)
     (addresses' : AddressMap) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word)
     (c : Nat) (ρ : Lir.Env),
@@ -432,7 +426,6 @@ def WrapInv (P : Lir.Program) (wfn arity : Nat) (ws : List Word) (env0 : Lir.Env
     UnifiedAllocatorReady H' addresses' mem' (fun l => ext l + Own.Rc.refsIn l vs) ctx base bump'
       limit slots' lists' ∧
     Own.Rc.HeapOk H' ∧ H.size ≤ H'.size ∧ (∀ l, l < H.size → addresses' l = addresses l) ∧
-    StaticNatCells mem' S ∧ StaticHome slots' S ∧
     (∀ j (hj : j < ws.length), ρ[j]? = some ws[j]) ∧
     (∀ j (hj : j < tws.length), ρ[3 * arity + j]? = some tws[j]) ∧
     ∀ rest, Sem.Star (Lir.semStep P) (Lir.atState mem ctx wfn 0 0 env0 rest) c
@@ -450,12 +443,12 @@ theorem rootWrapper_step {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
     (hw : P.funcs[wfn]? = some (Rt.NatCells.rootWrapper t.alloc root arity symbol))
     {ws : List Word} (hlen : ws.length = arity) {env0 : Lir.Env} {H : Own.Heap true}
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base limit : Word}
-    {S : StaticSet} {k : Nat} (hk : k < arity)
-    (inv : WrapInv P wfn arity ws env0 H addresses mem ext ctx base limit S k) :
-    WrapInv P wfn arity ws env0 H addresses mem ext ctx base limit S (k + 1) ∨
+    {k : Nat} (hk : k < arity)
+    (inv : WrapInv P wfn arity ws env0 H addresses mem ext ctx base limit k) :
+    WrapInv P wfn arity ws env0 H addresses mem ext ctx base limit (k + 1) ∨
       WrapStop P wfn env0 mem ctx := by
   obtain ⟨vs, H', tws, mem', addresses', bump', slots', lists', c, ρ, hplace, hwords, hnats,
-    ready, hHok, hsz, haddr, hS, home, hparams, htagged, hstar⟩ := inv
+    ready, hHok, hsz, haddr, hparams, htagged, hstar⟩ := inv
   have hkw : k < ws.length := by omega
   have hwk : ρ[k]? = some ws[k] := hparams k hkw
   have hlenk : ((ws.take k).map UInt64.toNat).length = k := by simp; omega
@@ -484,9 +477,9 @@ theorem rootWrapper_step {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
         (by simp [hc]) rfl hbig rfl
       exact star_cast (Lir.star_of_step h) (by simp)
     rcases leafCounted_spec (P := P) (fn := wfn) (lbl := 3 * k + 1) (c := arity + k) (a := .v k)
-        hw hbig hf rfl hwk hca hge ready hHok hS home with
-      ⟨u, mem'', bump'', slots'', lists'', c', hstar2, hpl, hready2, ⟨cls, cap, hleaf⟩, hS2,
-        home2, -⟩ | hfail
+        hw hbig hf rfl hwk hca hge ready hHok with
+      ⟨u, mem'', bump'', slots'', lists'', c', hstar2, hpl, hready2, ⟨cls, cap, hleaf⟩,
+        -⟩ | hfail
     · let ρ2 := ρ.insert (arity + k) u
       let ρ3 := ρ2.insert (3 * arity + k) u
       have hjump : ∀ rest, Sem.Star (Lir.semStep P)
@@ -503,7 +496,7 @@ theorem rootWrapper_step {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
           some (.live 1 .dyn (Own.natBody ws[k].toNat)) := Own.Proof.alloc_cell .rc H' _
       refine .inl ⟨vs ++ [.loc H'.size], (H'.alloc .rc (Own.natBody ws[k].toNat)).2,
         tws ++ [u], mem'', placeAddr addresses' H'.size u, bump'', slots'', lists'', _,
-        ρ3, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hS2, home2, ?_, ?_, fun rest =>
+        ρ3, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun rest =>
           ((hstar rest).trans (hstep1 rest)).trans ((hstar2 rest).trans (hjump rest))⟩
       · simp only [htake, placeNats_snoc, hplace, hpl]
       · refine listRel_snoc (hwords.mono fun v w h => ⟨?_, h.2.mono (by omega)⟩)
@@ -560,7 +553,7 @@ theorem rootWrapper_step {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
       refine star_cast ((Lir.star_of_step h1).trans
         (star_assign hw hsmall (by simp) rfl (retag_eval hwk) (Lir.star_of_step h2))) (by simp)
     refine .inl ⟨vs ++ [.lit (.nat ws[k].toNat)], H', tws ++ [tw], mem', addresses', bump',
-      slots', lists', _, ρ3, ?_, ?_, ?_, ?_, hHok, hsz, haddr, hS, home, ?_, ?_, fun rest =>
+      slots', lists', _, ρ3, ?_, ?_, ?_, ?_, hHok, hsz, haddr, ?_, ?_, fun rest =>
         (hstar rest).trans (hrun rest)⟩
     · simp only [htake, placeNats_snoc, hplace, placeNat_small H' hlt]
     · exact listRel_snoc hwords ⟨by simp [tw, valueWord, natWord_of_lt hlt], trivial⟩
@@ -608,12 +601,12 @@ argument's natural as the model does, in order (`placeNats`): a word below `2^63
 immediate `2w + 1`, a word from `2^63` on a fresh counted leaf cell of one limb holding it. Each
 placed value is named by its tagged word, which is its natural's word (`NatRep`), and is owned by
 the root (one external reference each); the allocator invariant holds, the addresses of `H`'s
-cells and the static cells are kept, still in their reserved slots. Whatever the root returns, the
+cells are kept. Whatever the root returns, the
 wrapper returns. Or the run stops with `.heap`: an allocation found no room.
 
 Assumed: `t`'s functions are in place (`FnsOk`), the root is a function of `arity` parameters, and
-the wrapper's registers are bound to `ws` (`env0`); the allocator invariant, the heap's shape, the
-static cells, and that each lies in a reserved slot (`StaticHome`) hold at the entry. -/
+the wrapper's registers are bound to `ws` (`env0`); the allocator invariant and the heap's shape
+hold at the entry. -/
 theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packed .w64))
     {wfn root arity : Nat} {symbol : String}
     (hw : P.funcs[wfn]? = some (Rt.NatCells.rootWrapper t.alloc root arity symbol))
@@ -621,9 +614,9 @@ theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
     {ws : List Word} (hlen : ws.length = arity) {env0 : Lir.Env}
     (henv : Lir.bindParams {} (List.range arity) ws = some env0)
     {H : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
-    {ctx base bump limit : Word} {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {ctx base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem ext ctx base bump limit slots lists)
-    (hHok : Own.Rc.HeapOk H) (hS : StaticNatCells mem S) (home : StaticHome slots S) :
+    (hHok : Own.Rc.HeapOk H) :
     (∃ (vs : List Own.RVal) (H' : Own.Heap true) (tws : List Word) (rootEnv : Lir.Env)
       (mem' : Memory) (addresses' : AddressMap) (bump' : Word) (slots' : List Slot)
       (lists' : Nat → List Word) (c : Nat) (ρ : Lir.Env),
@@ -633,7 +626,6 @@ theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
       UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k vs) ctx base
         bump' limit slots' lists' ∧
       Own.Rc.HeapOk H' ∧ (∀ l, l < H.size → addresses' l = addresses l) ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       Lir.bindParams {} rootF.params tws = some rootEnv ∧
       (∀ rest, Sem.Star (Lir.semStep P)
         (Lir.State.mk mem ctx ({ fn := wfn, label := 0, pos := 0, env := env0 } :: rest)) c
@@ -649,7 +641,7 @@ theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
     have := bindParams_get henv List.nodup_range j (by simp; omega) hj
     rwa [List.getElem_range] at this
   have hinv : ∀ k, k ≤ arity →
-      WrapInv P wfn arity ws env0 H addresses mem ext ctx base limit S k ∨
+      WrapInv P wfn arity ws env0 H addresses mem ext ctx base limit k ∨
         WrapStop P wfn env0 mem ctx := by
     intro k
     induction k with
@@ -657,7 +649,7 @@ theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
       intro _
       refine .inl ⟨[], H, [], mem, addresses, bump, slots, lists, 0, env0, by simp [placeNats],
         .nil, by simpa using ListRel.nil, ready.congr_external (funext fun l => by
-          simp [Own.Rc.refsIn]), hHok, Nat.le_refl _, fun _ _ => rfl, hS, home, hparams0,
+          simp [Own.Rc.refsIn]), hHok, Nat.le_refl _, fun _ _ => rfl, hparams0,
         fun j hj => absurd hj (Nat.not_lt_zero _), fun rest => .refl _⟩
     | succ k ih =>
       intro hk
@@ -666,7 +658,7 @@ theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
       · exact .inr h
   rcases hinv arity (Nat.le_refl _) with
     ⟨vs, H', tws, mem', addresses', bump', slots', lists', c, ρ, hplace, hwords, hnats, ready',
-      hHok', -, haddr, hS', home', -, htagged, hstar⟩ | hstop
+      hHok', -, haddr, -, htagged, hstar⟩ | hstop
   · rw [List.take_of_length_le (Nat.le_of_eq hlen)] at hplace hnats
     have htwl : tws.length = arity := by
       rw [← hwords.length_eq, ← hnats.length_eq, List.length_map, hlen]
@@ -681,8 +673,8 @@ theorem rootWrapper_spec {P : Lir.Program} {t : Ops.Fns} (hf : FnsOk P t (.packe
     have hst : (wrapLast root arity).body[0]'hpos =
         .call [4 * arity] root ((List.range arity).map fun i => .v (3 * arity + i)) := rfl
     refine .inl ⟨vs, H', tws, rootEnv, mem', addresses', bump', slots', lists', c + 1, ρ, hplace,
-      hwords.mono fun _ _ h => h.1, natRep_list ready' hnats hwords, ready', hHok', haddr, hS',
-      home', hbind, fun rest => (hstar rest).trans (Sem.Star.single
+      hwords.mono fun _ _ h => h.1, natRep_list ready' hnats hwords, ready', hHok', haddr,
+      hbind, fun rest => (hstar rest).trans (Sem.Star.single
         (Rt.Rc.Array.step_call hw hlast hpos hst hargs hroot hbind)), fun c' u mem'' hret => ?_⟩
     rw [show c + 1 + c' = c + (c' + 0 + 1) by omega]
     refine returns1_of_star (lbl := 3 * arity) (env' := ρ.insert (4 * arity) u) hw hlast rfl

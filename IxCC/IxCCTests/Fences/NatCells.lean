@@ -33,7 +33,6 @@ import IxCC.Cfg.Rc.Proof.Array.CellsFastLeaf
 import IxCC.Cfg.Rc.Proof.Array.CellsLibrary
 import IxCC.Cfg.Rc.Proof.NatCells.LibraryGate
 import IxCC.Cfg.Rc.Proof.NatCells.BigLitGate
-import IxCC.Cfg.Rc.Proof.Array.CellsNoBigLit
 import IxCC.Cfg.Rc.Proof.NatCells.RawResultGate
 import IxCC.Cfg.Rc.Proof.Array.CellsRawResult
 import IxCC.Cfg.Rc.Proof.Array.CellsStepPrim
@@ -53,21 +52,17 @@ import IxCC.Cfg.Rc.Proof.Array.CellsInstrTagged
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryLayout
 import IxCC.Cfg.Rc.Proof.Array.CellsEnvInsert
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlSwitch
-import IxCC.Cfg.Rc.Proof.Array.CellsStaticKeep
 import IxCC.Cfg.Rc.Proof.Array.CellsHeapSteps
-import IxCC.Cfg.Rc.Proof.Array.CellsLitAlloc
+import IxCC.Cfg.Rc.Proof.Array.CellsLeafLimbs
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlCoerce
 import IxCC.Cfg.Rc.Proof.Array.CellsEnvEnter
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryTransfer
 import IxCC.Cfg.Rc.Proof.Array.CellsStage
 import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
 import IxCC.Cfg.Rc.Proof.Array.CellsStageSim
-import IxCC.Cfg.Rc.Proof.Array.CellsStored
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlEdge
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlFused
-import IxCC.Cfg.Rc.Proof.Array.CellsLitSpec
 import IxCC.Cfg.Rc.Proof.Array.CellsStageLibrary
-import IxCC.Cfg.Rc.Proof.Array.CellsReleaseKeep
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimGates
 import IxCC.Cfg.Rc.Proof.Array.CellsActivation
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlRet
@@ -510,9 +505,6 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-! Value representation of naturals in the cell layout. -/
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.frame' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.frame
-
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natWord_cells' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natWord_cells
 
@@ -540,15 +532,6 @@ end IxCCTests.Fences.NatCellsLibrary
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.toRaw_star_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.toRaw_star_cells
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.limbs_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.limbs_eq
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.apart' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.apart
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_incStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_incStep
-
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incWrapper_returns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incWrapper_returns
 
@@ -567,14 +550,8 @@ end IxCCTests.Fences.NatCellsLibrary
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_shared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_shared
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_static
-
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_spec
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.allocated' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.allocated
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.slowBlock_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.slowBlock_spec
@@ -596,9 +573,6 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_natRep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_natRep
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_static
 
 /-- info: 'IxCC.Own.Plain.eval_natCtorFree' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.eval_natCtorFree
@@ -688,14 +662,6 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.Box.eval_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.eval_sim
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.readbackNatWord' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.readbackNatWord
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.readbackNatWord' depends on axioms: [propext,
- Classical.choice,
- Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.readbackNatWord
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.Box.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.run_sim
@@ -876,9 +842,6 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.of_fusedWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.of_fusedWords
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.mono' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellWords.mono
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.fails' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.fails
@@ -1166,9 +1129,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.step_libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.step_libStopped
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ready_install_reserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ready_install_reserved
-
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.funBlocks_func' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.funBlocks_func
 
@@ -1208,15 +1168,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.compareEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.EntriesCover.compareEntry
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natLitCells_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natLitCells_spec
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natLitSpec_of_fns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natLitSpec_of_fns
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.staticCell_of_mark' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.staticCell_of_mark
-
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.limbStores_exec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.limbStores_exec
 
@@ -1243,19 +1194,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsSourceStage_arrRuntimeFuncs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsSourceStage_arrRuntimeFuncs
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.decArrKeepsStatics_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.decArrKeepsStatics_holds
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.freeLeafKeepsStatics_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.freeLeafKeepsStatics_holds
-
-/--
-info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
--/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_prim_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_prim_sim
@@ -1332,7 +1270,7 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.rawNat64_not_wide' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.rawNat64_not_wide
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellSlots_stored' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellSlots_stored' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellSlots_stored
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_alloc_ctor_wrapper_step'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1400,9 +1338,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64_guarded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_htag64_guarded
-
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.storedNotBigLit_of_frame' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.storedNotBigLit_of_frame
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_foldTagged_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.instrRaw_foldTagged_sim

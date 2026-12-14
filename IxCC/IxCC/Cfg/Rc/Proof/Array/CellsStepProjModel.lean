@@ -130,8 +130,8 @@ operand's duplicability for the slow edge, `x := proj y c i` binds as `ProjModel
 external counts `ext'` that the binding's ownership needs. -/
 theorem projModel_of_eval {T : Own.Tables} {tables : Tables} (hknown : tables.known = T.known)
     {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs} {fd : Cfg.Fun} {addresses : AddressMap}
-    {S : StaticSet} {bound : Nat} {fr : Cfg.Frame} {ρl : Lir.Env}
-    (env : CellsEnvRel R W fd addresses S bound fr ρl)
+    {bound : Nat} {fr : Cfg.Frame} {ρl : Lir.Env}
+    (env : CellsEnvRel R W fd addresses bound fr ρl)
     {y : Nat} (hyNotFused : ¬ Rt.Proof.Fused R.base fd y) {c : Key.CtorKey} {i : Nat}
     (hkey : c ≠ .arr)
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
@@ -197,10 +197,7 @@ theorem projModel_of_eval {T : Own.Tables} {tables : Tables} (hknown : tables.kn
       · exact hyNotFused hf
       · simp [hyw] at hr
     obtain ⟨wy, hcw, hρy⟩ := env.words.word hy hnotOm
-    have haddr : addresses ℓ = some wy := by
-      rcases hcw with hvw | ⟨n, hv, -, -⟩
-      · exact hvw
-      · cases hv
+    have haddr : addresses ℓ = some wy := hcw
     obtain ⟨-, slot, -, -, ha, hlc⟩ := ready.idle.live_slot hcl
     rw [haddr, Option.some.injEq] at ha
     subst ha

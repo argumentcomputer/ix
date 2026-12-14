@@ -99,8 +99,8 @@ model binds `v`; the tested operands `ts` evaluate to the words `tws`, and once 
 the fast leaf's precondition holds of every register file agreeing with `ρ` below `st.fresh`
 (`hpre`). From the open block the run reaches the join with `x` holding the word of `b`'s
 constructor, the word of `v`; the model's heap is `H0`, under the allocator invariant, with the
-addresses of `H0`'s live cells, the registers below `st.fresh` other than `x` and the static cells
-kept, each in its reserved slot. Or the run stops with `.heap`. -/
+addresses of `H0`'s live cells, and the registers below `st.fresh` other than `x`
+kept. Or the run stops with `.heap`. -/
 theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -120,8 +120,8 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     {ρ : Lir.Env} {H0 H' : Own.Heap true} {addresses : AddressMap} {mem : Memory}
     {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}
-    {S : StaticSet} {vs : List Own.RVal} {ns : List Nat} {b : Bool} {v : Own.RVal}
-    (hargs : ListRel (SlowArg ρ addresses S) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
+    {vs : List Own.RVal} {ns : List Nat} {b : Bool} {v : Own.RVal}
+    (hargs : ListRel (SlowArg ρ addresses) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
     (htsr : ∀ a ∈ ts, ArgReads st.fresh a) {tws : List Word}
     (htsw : Lir.evalArgs ρ ts = some tws)
     (hpre : (∀ w ∈ tws, w &&& 1 = 1) →
@@ -129,15 +129,15 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v) (hns : Own.Plain.natArgsIn H0 vs = some ns)
     (hsem : op.sem ns = some (.bool b))
     (heval : Own.Plain.evalPrim (ownTables T) H0 op vs = .ok (v, H'))
-    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S' ρj c,
+    (∃ mem' addresses' bump' slots' lists' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[x]? = some (if b then t else e) ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
       H' = H0 ∧
-      SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
-        slots' lists' S' ∧
+      SlowStep ok H0 addresses mem H0 addresses' mem' ext ctx base bump' limit regionBytes
+        slots' lists' ∧
       valueWord addresses' v = some (if b then t else e)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) (clock + c)
@@ -242,13 +242,13 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   have slowCase : ∀ (ρs : Lir.Env) (c0 : Nat), (∀ y, y < st.fresh → ρs[y]? = ρ[y]?) →
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c0
         (Lir.atState mem ctx fn (off + (st.next + 1)) 0 ρs rest) →
-      (∃ mem' addresses' bump' slots' lists' S' ρj c,
+      (∃ mem' addresses' bump' slots' lists' ρj c,
         Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
           (Lir.atState mem' ctx fn (off + st.next) 0 ρj rest) ∧
         ρj[x]? = some (if b then t else e) ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
         H' = H0 ∧
-        SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
-          slots' lists' S' ∧
+        SlowStep ok H0 addresses mem H0 addresses' mem' ext ctx base bump' limit regionBytes
+          slots' lists' ∧
         valueWord addresses' v = some (if b then t else e)) ∨
       ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
         (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) (clock + c)
@@ -256,13 +256,13 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     intro ρs c0 hag hstar0
     rcases slowBlock_dec_spec (ctx := ctx) hF hH h3' hC2 hg hi hu hwrap hp huq hentry hjlb hjp
         (slowArgs_agree hag hreads hargs) hreads hdup heval hctor inv rest with
-      ⟨uw, mem', addresses', bump', slots', lists', S', ρj, c, hstar, hx, hkeep, hstep, hvw'⟩ |
+      ⟨uw, mem', addresses', bump', slots', lists', ρj, c, hstar, hx, hkeep, hstep, hvw'⟩ |
         ⟨c, hreach⟩
     · have huw : uw = if b then t else e := by
         rw [hvw addresses'] at hvw'
         exact (Option.some.inj hvw').symm
       subst huw
-      exact .inl ⟨mem', addresses', bump', slots', lists', S', ρj, _, hstar0.trans hstar, hx,
+      exact .inl ⟨mem', addresses', bump', slots', lists', ρj, _, hstar0.trans hstar, hx,
         fun y hy hyx => (hkeep y hy hyx).trans (hag y hy), hH', hstep, hvw'⟩
     · refine .inr ⟨c + c0, fun clock => ?_⟩
       rw [← Nat.add_assoc]
@@ -297,7 +297,7 @@ theorem guarded_dec_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
         (ρ' := ρ2.insert x (if b then t else e)) (vals := [if b then t else e])
         hF hlb hpos hterm.symm (by simp [Lir.evalArgs, Lir.Arg.eval, hr2]) hjlb
         (by simp [hjp, Lir.bindParams])
-      refine .inl ⟨mem, addresses, bump, slots, lists, S, ρ2.insert x (if b then t else e), _,
+      refine .inl ⟨mem, addresses, bump, slots, lists, ρ2.insert x (if b then t else e), _,
         hstar1.trans (hstar2.trans (Lir.star_of_step hj)), by simp, fun y hy hyx => ?_,
         hH', SlowStep.refl inv, hvw addresses⟩
       rw [Lir.env_insert_ne _ _ (Ne.symm hyx)]

@@ -36,7 +36,7 @@ theorem cells_regBound_adm {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
 to a source value, and that source value has the register's certified shape. -/
 theorem CellsActivation.operand_opd {F : Fir.Program} {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {lp : Lir.Program}
-    {H : Own.Heap true} {addresses : AddressMap} {memory : X86.Memory} {S : StaticSet}
+    {H : Own.Heap true} {addresses : AddressMap} {memory : X86.Memory}
     {external : Nat → Nat} {live : List Fir.Var} {Γ : Own.Plain.Ctx} {Δ : Own.Plain.JCtx}
     {sourceEnv : Fir.Env} {ownedEnv : Own.Env} {roots : List Own.RVal} {lex : Own.Plain.Joins}
     {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
@@ -46,7 +46,7 @@ theorem CellsActivation.operand_opd {F : Fir.Program} {P : Program}
     {slotVals : List Own.RVal} {jUniqs : Own.Plain.JUniq}
     {uniqSets : ArrayUniq.ProgramUniqSets} {uniqVars : Src.NatSet} {strictCtor0 : Bool}
     {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
-    (before : CellsActivation F P pairs slow lp H addresses memory S external live Γ Δ sourceEnv
+    (before : CellsActivation F P pairs slow lp H addresses memory external live Γ Δ sourceEnv
       ownedEnv roots lex sourceJoins ownedJoins code bound function source target borrows uniqs
       retUniq priv rslots slotVals jUniqs uniqSets uniqVars strictCtor0 duns retDun jDuns)
     {as : List Fir.Arg} (havail : ∀ y, .var y ∈ as → Γ.avail y = true) :

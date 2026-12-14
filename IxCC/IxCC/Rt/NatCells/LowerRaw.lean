@@ -13,15 +13,15 @@ The definitions follow `Rt.LowerRaw` from `toRaw` to `functions`, and call `Rt.L
 definitions wherever the code they emit is the same (`natRaw64`, `edgeDirect`, `switchKindRaw`,
 and the coercions `toRaw`, `toTagged`, `deliverRaw` outside their cell branches). The only
 differences are the tag tests, the `natSucc` peel and coercions of a possibly-cell operand, the
-slow edges, and leaf cells (`CellTables.leafAlloc`): counted for a natural the source owns from
-`2^63` on (`checked64Cells`: `UInt64.toNat`, the predecessor of a raw successor), static for a
-program literal from `2^63` on (`natLitCells`). A `Nat` primitive on literals (`litFold`) is not
-run: its natural is placed as such, from `2^63` on in a counted leaf cell (`foldCells`), with no
-slow edge. A word-defined register never reaches a tagged
-position (`NatCells.wordBoxingRefusal`). A comparison whose operands are all below `2^64` reads them raw (`compareReadsRaw`), with
-no slow edge. Every root is lowered internal and exported through its `rootWrapper`, which takes
-untagged words and gives a natural from `2^63` on a counted leaf cell. Nothing is proved about
-this lowering yet. -/
+slow edges, and counted leaf cells (`CellTables.leafAlloc`) for a natural the source owns from
+`2^63` on (`checked64Cells`: `UInt64.toNat`, the predecessor of a raw successor). A `Nat`
+primitive on literals (`litFold`) is not run: its natural is placed as such, from `2^63` on in a
+counted leaf cell (`foldCells`), with no slow edge. A tagged position receives a literal only
+below `2^63` (`natLitCells`; the compile fails on a larger one). A word-defined register never
+reaches a tagged position (`NatCells.wordBoxingRefusal`). A comparison whose operands are all
+below `2^64` reads them raw (`compareReadsRaw`), with no slow edge. Every root is lowered internal
+and exported through its `rootWrapper`, which takes untagged words and gives a natural from `2^63`
+on a counted leaf cell. Nothing is proved about this lowering yet. -/
 
 set_option autoImplicit false
 
@@ -45,7 +45,7 @@ told apart from a program's own `natOverflow`.
 
 An entry owns its parameters and releases each one, so a slow edge first increments every
 register operand once per occurrence, by a call of `inc` (the count-increment procedure, which
-leaves an immediate and a static cell unchanged). The caller takes the result as a fresh, unique
+leaves an immediate unchanged). The caller takes the result as a fresh, unique
 value, but an entry may return one of its arguments; the slow edge passes the result through
 `unique` (the packed `w64` `ensureUnique` wrapper: an immediate or a cell of count one as it is,
 any other cell cloned and released). With no `inc` or no `unique` the slow edge fails with
@@ -71,7 +71,7 @@ structure CellTables extends RawTables where
 /-- Whether a comparison of `a` and `b` reads both operands as raw words, given the raw registers
 (`raw`) and the tagged registers certified below `2^64` (`below`): one operand is a raw register;
 or each is a raw register, a literal below `2^64`, or a register in `below`. A tagged value below
-`2^64` is an immediate or a one-limb leaf cell, static or counted, and reading it changes neither
+`2^64` is an immediate or a one-limb leaf cell, and reading it changes neither
 its representation nor its ownership. -/
 def compareReadsRaw (raw below : Fir.Var → Bool) (a b : Fir.Arg) : Bool :=
   let isRaw : Fir.Arg → Bool := fun
@@ -147,12 +147,6 @@ def untested (op : Lam.Prim) (as : List Lir.Arg) (known : List Bool) : List Lir.
 
 /-! ## Slow edges -/
 
-/-- Store the count word of a static cell (`Rt.immortalRc`, the high half of the header) over a
-leaf cell `leafStmts` builds: a natural the source holds as a literal, which no release, counted
-or not, may free. -/
-def markStatic (r : VReg) : Lir.Stmt :=
-  .store .w32 { base := some (.v r), disp := 4 } (.imm 0x80000000)
-
 /-! ## Cells for naturals from `2^63` on -/
 
 /-- The canonical limbs of `n` (least significant first; none for `0`) as immediates; `fuel ≥ n`
@@ -172,28 +166,14 @@ def leafCountedStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.S
     [.store .w64 { base := some (.v c), disp := Rc.Array.arraySizeOffset }
        (.imm (UInt64.ofNat ls.length))]
 
-/-- `leafCountedStmts`, the cell then made static (`markStatic`). -/
-def leafStmts (alloc : FunId) (c : VReg) (ls : List Lir.Arg) : List Lir.Stmt :=
-  leafCountedStmts alloc c ls ++ [markStatic c]
-
-/-- The statements of a static leaf cell of `n` in `c` (`leafStmts`). A natural of `2^64` limbs or
-more has a limb count no allocation request carries: it gets the request `2^64 - 1`, above every
-capacity, which the allocator refuses with the heap stop. -/
-def bigLitStmts (alloc : FunId) (c : VReg) (n : Nat) : List Lir.Stmt :=
-  if (limbImms n n).length < 2 ^ 64 then leafStmts alloc c (limbImms n n)
-  else [.call [c] alloc [.imm (UInt64.ofNat (2 ^ 64 - 1))]]
-
-/-- A literal `n` as a tagged operand: `2n + 1` below `2^63`; from `2^63` on, a static leaf cell
-built where it is used (each execution allocates one, never released), or `none` with no
-allocator. -/
-def natLitCells (alloc? : Option FunId) (n : Nat) : M (Option Lir.Arg) :=
-  match natWord n, alloc? with
-  | some w, _ => pure (some (.imm w))
-  | none, some alloc => do
-    let c ← freshReg
-    (bigLitStmts alloc c n).forM emit
-    pure (some (.v c))
-  | none, none => pure none
+/-- A literal `n` as a tagged operand of `f`: its immediate `2n + 1`, below `2^63`. A literal from
+`2^63` on has no tagged operand form: the producer (`NatCells.Box`) binds each to a counted cell
+by an all-literal primitive (`litFold`), and the big-literal gate (`NatCells.bigLitRefusal`)
+refuses a program with one left at a tagged position, so the compile fails on one here. -/
+def natLitCells (f : FunId) (n : Nat) : M (Option Lir.Arg) :=
+  match natWord n with
+  | some w => pure (some (.imm w))
+  | none => throw (.internal f "a natural literal from 2^63 on at a tagged position")
 
 /-- `checked64` with cells: the raw 64-bit `r` as a tagged natural the source owns, `2r + 1` below
 `2^63` and a one-limb leaf cell counted with one reference (`leafCountedStmts`, cold) from `2^63`
@@ -405,7 +385,7 @@ literal goes through `natLitCells`. A raw 64-bit register reaching a tagged posi
 below `2^63` (`cellsLayout` keeps no other raw, and `wordBoxingRefusal` refuses a word-defined one
 there), so `LowerRaw.toTagged`'s retag applies. -/
 def toTagged (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
-  | .lit (.nat n) => natLitCells R.leafAlloc n
+  | .lit (.nat n) => natLitCells f n
   | a => LowerRaw.toTagged f R.toRawTables a
 
 /-- Coerce an operand to match `want` (`some _` = raw, `none` = tagged). -/
@@ -433,7 +413,7 @@ def withCoercedArgs (f : FunId) (R : CellTables) (ws : List (Option Src.Width))
   | none => close (.fail .natOverflow); pure false
 
 /-- Whether a tagged edge position receives a literal with no immediate word (`2^63` on), which
-the trampoline places in a leaf cell. -/
+the trampoline coerces, and the compile then refuses (`natLitCells`). -/
 def bigLitTagged : List (Option Src.Width) → List Fir.Arg → Bool
   | _, [] => false
   | ws, a :: as =>
@@ -566,12 +546,13 @@ def compareWide (f : FunId) (R : CellTables) (x : VReg) (c : Lir.Cond) (a b : Fi
 
 
 /-- Edge lowering supporting inline boundary coercions; emits a small trampoline block only when
-an edge argument actually crosses raw ↔ tagged or is a literal placed in a leaf cell. -/
+an edge argument actually crosses raw ↔ tagged or is a literal from `2^63` on at a tagged
+position. -/
 def edgeRaw (f : FunId) (R : CellTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
   unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
   let ws := R.paramWidths f e.target
   if !edgeNeedsCoerce R.toRawTables f ws e.args &&
-      !(R.leafAlloc.isSome && bigLitTagged ws e.args) then LowerRaw.edgeDirect f R.toRawTables src e
+      !bigLitTagged ws e.args then LowerRaw.edgeDirect f R.toRawTables src e
   else do
     let savedCur ← get
     let tramp ← newLabel

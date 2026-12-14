@@ -7,8 +7,7 @@ The big-`Nat` counterparts of `arrReturned_observe` and `arrReturned_view`: a va
 the counted array heap in the big-`Nat` mode (`ArrReturned` at `Own.Heap true`) reads back
 through `Rt.readbackBig`, and so through `Rt.Entry.observeBig`, as its source observation. The
 returned value's word is `valueWord` (an immediate or the address of an owned cell, counted leaf
-cells included); the general form, which also takes static leaf cells of literals, is
-`Cfg.Rc.Proof.Array.Cells.readbackBig_toFir_cells`. -/
+cells included), read back by `Cfg.Rc.Proof.Array.Cells.readbackBig_toFir_cells`. -/
 
 set_option autoImplicit false
 
@@ -107,8 +106,8 @@ theorem arrReturned_observeBig {P : Cfg.Rc.Program} {pairs : List (Nat × Cfg.Fu
     Own.Proof.toFir_ext (Own.Proof.Ext.refl returned.heap) small
       (Readback.toFir_totalLive returned.state.ordered returned.den)
   rw [Cells.readbackBig_toFir_cells returned.state.ready
-    (scannedCtors_of_arrHeapCtorOk returned.state.compatible) (S := fun _ _ => False)
-    (fun _ _ h => h.elim) (regionBytes / 8) exactValue tree (.inl returned.represented),
+    (scannedCtors_of_arrHeapCtorOk returned.state.compatible)
+    (regionBytes / 8) exactValue tree returned.represented,
     exactValue]
   exact tree.observations.2
 

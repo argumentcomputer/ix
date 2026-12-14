@@ -201,34 +201,28 @@ theorem decidedTerm_selected {K : Lam.Known} {alts : List (Key.CtorKey × Cfg.Ed
 
 private theorem cellWord_natRep_ctl {ok : Own.Body → Prop} {H : Own.Heap true}
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {v : Own.RVal} {n : Nat} {w : Word} (hn : v.natIn H = some n)
-    (hcw : CellWord addresses S v w) : NatRep mem n w := by
-  rcases hcw with hvw | ⟨k, rfl, hge, hs⟩
-  · rcases Rt.Rc.Array.natIn_word inv.ready hvw hn with hsmall |
-        ⟨l, refs, slot, cap, limbs, -, -, -, -, -, hwq, hleaf⟩
-    · exact .inl hsmall
-    · have hge := hleaf.ge
-      unfold Own.natCellMin at hge
-      exact .inr ⟨hge, limbs, hwq ▸ NatLeafCell.view hleaf⟩
-  · simp only [Own.RVal.natIn, Option.some.injEq] at hn
-    subst hn
-    obtain ⟨limbs, hc⟩ := inv.statics w k hs
+    (hcw : CellWord addresses v w) : NatRep mem n w := by
+  rcases Rt.Rc.Array.natIn_word inv.ready hcw hn with hsmall |
+      ⟨l, refs, slot, cap, limbs, -, -, -, -, -, hwq, hleaf⟩
+  · exact .inl hsmall
+  · have hge := hleaf.ge
     unfold Own.natCellMin at hge
-    exact .inr ⟨hge, limbs, hc.view⟩
+    exact .inr ⟨hge, limbs, hwq ▸ NatLeafCell.view hleaf⟩
 
 /-- A live operand of the frame holding a natural `n` is a `RawOperand` of `n`. -/
 private theorem rawOperand_ctl {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
     {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : AddressMap}
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet} {bound : Nat}
+    {slots : List Slot} {lists : Nat → List Word} {bound : Nat}
     {ρ : Own.Env} {ρl : Lir.Env}
-    (words : CellWords addresses S (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
+    (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
     (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     {a : Fir.Arg} (hlive : LiveArg (Rt.Proof.Fused R.base fd) a) {v : Own.RVal} {n : Nat}
     (hv : Own.evalArg ρ a = some v) (hn : v.natIn H = some n) :
     RawOperand f R mem ρl a n ∧ a ≠ .erased := by
@@ -372,12 +366,11 @@ private theorem taggedCompare_sem {op : Lam.Prim} {c : Lir.Cond}
       simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Lir.holds_eq, hne, hnn]
     · omega
 
-/-- `toTagged` of an operand that is no raw register, no literal from `2^63` on, not erased and
-no string gives a word. -/
+/-- `toTagged` of an operand that is no raw register, not erased and no string gives a word. -/
 private theorem toTaggedCells_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} {a : Fir.Arg}
     {st st' : St} {o : Option Lir.Arg} (h : (Rt.NatCells.toTagged f R a).run st = .ok (o, st'))
     (hw : ∀ y, a = .var y → R.varWidth f y = none)
-    (hlit : ∀ k, a = .lit (.nat k) → k < 2 ^ 63) (hne : a ≠ .erased)
+    (hne : a ≠ .erased)
     (hstr : ∀ s, a ≠ .lit (.str s)) : ∃ la, o = some la := by
   cases a with
   | var y =>
@@ -387,9 +380,8 @@ private theorem toTaggedCells_some {f : Fir.FunId} {R : Rt.NatCells.CellTables} 
   | lit l =>
     cases l with
     | nat k =>
-      simp only [Rt.NatCells.toTagged, Rt.NatCells.natLitCells, natWord_of_lt (hlit k rfl),
-        StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-      exact ⟨_, h.1.symm⟩
+      simp only [Rt.NatCells.toTagged] at h
+      exact ⟨_, (Cfg.Rc.NatCells.natLitCells_ok h).2.1⟩
     | str s => exact absurd rfl (hstr s)
   | erased => exact absurd rfl hne
 
@@ -420,7 +412,7 @@ private theorem complete_nil_fused_cells
     {source : Cfg.Frame} {off : Nat} {e : Cfg.Edge} {targetBlock : Cfg.Block}
     {pe : PEdge} {le : Lir.Edge} {mem : X86.Memory} {ctx : Word} {callers : List Lir.Frame}
     {ρl ρl' : Lir.Env} {s : Lir.State} {W : WordDefs.WordDefs} {addresses : AddressMap}
-    {S : StaticSet} {bound : Nat}
+    {bound : Nat}
     (lookup : P.fun? source.fn = some fd) (targetLookup : lp.funcs[source.fn]? = some function)
     (layout : LoweredCells R source.fn fd function starts)
     (start : starts.get? source.blk = some off)
@@ -430,14 +422,14 @@ private theorem complete_nil_fused_cells
     (hres : resolveEdge source.fn off starts pe = .ok le)
     (hreach : ReachesEdge lp source.fn function mem ctx callers off s le ρl')
     (hkeep : ∀ y < bound, ρl'[y]? = ρl[y]?)
-    (env : CellsEnvRel R W fd addresses S bound source ρl) :
+    (env : CellsEnvRel R W fd addresses bound source ρl) :
     ∃ cost targetEnv offset,
       e.back.toNat ≤ cost ∧
       Sem.Star (Lir.semStep lp) s cost (Lir.atState mem ctx source.fn offset 0 targetEnv callers) ∧
       CellsCursor R P lp
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         targetEnv := by
   obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
@@ -457,7 +449,7 @@ private theorem complete_nil_fused_cells
   subst hres
   obtain ⟨c0, L, pos, hlow, hstar, hstep⟩ := hreach
   have h1 := hstep [] tb ρl' rfl htb (by simp [htbParams, Lir.bindParams])
-  have env' : CellsEnvRel R W fd addresses S bound
+  have env' : CellsEnvRel R W fd addresses bound
       { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env } ρl' :=
     ⟨env.words.agree hkeep, env.raws.agree fun hl _ => hkeep _ (env.words.dom hl), env.imm,
       env.wl⟩
@@ -541,8 +533,7 @@ private theorem compareOp_of {op : Lam.Prim} {c : Lir.Cond} (hc : Rt.Lower.compa
 case is `CellsCursor.switch_step`), and the comparison has a library entry (`entryCmp`), so it is
 not tested at all. Past the comparison (`FusedDoneCells` at the heap `H` of the slow-edge state
 `inv`), the machine compares the operands and takes the edge of the model's decision. A tagged
-register certified below `2^64` holds a natural below `2^64` (`hbelow`), and a comparison read
-tagged has no literal from `2^63` on (`taggedLits`). The step never stops. -/
+register certified below `2^64` holds a natural below `2^64` (`hbelow`). The step never stops. -/
 theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {lp : Lir.Program} {W : WordDefs.WordDefs}
     {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun} {block targetBlock : Cfg.Block}
@@ -558,18 +549,16 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     (haltsNil : ∀ ke ∈ alts, ke.2.args = []) (hdNil : ∀ e, d = some e → e.args = [])
     (himmT : ∀ y, R.immVar source.fn y =
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (supply : bound ≤ supOf fd)
     {ok : Own.Body → Prop} {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {context base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}
-    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
     (done : FusedDoneCells R fd block H source)
     (hbelow : ∀ y u n, (a = .var y ∨ a' = .var y) → R.below64 source.fn y = true →
       source.env.get? y = some u → u.natIn H = some n → n < 2 ^ 64)
-    (taggedLits : R.rawCompare source.fn a a' = false →
-      ∀ k, Fir.Arg.lit (.nat k) ∈ [a, a'] → k < 2 ^ 63)
     {v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal} {e : Cfg.Edge}
     (hval : source.env.get? x = some v)
     (hctor : v.asCtor R.base.known H = some (key, fields))
@@ -584,7 +573,7 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       CellsCursor R P lp
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         targetEnv := by
   obtain ⟨otherFd, otherBlock, function, starts, off, chunk, state, final, sourceLookup,
@@ -623,7 +612,7 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
         CellsCursor R P lp
           { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
           { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
-        CellsEnvRel R W fd addresses S bound
+        CellsEnvRel R W fd addresses bound
           { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
           targetEnv :=
     fun pe le ρl' hok hres hreach hkeep => complete_nil_fused_cells lookup targetLookup layout
@@ -734,7 +723,6 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       Prod.mk.injEq] at hpure
     obtain ⟨-, rfl⟩ := hpure
     have htag := rawCompare_false_var hraw
-    have hlits := taggedLits hraw
     have hstr : ∀ {arg : Fir.Arg} {u : Own.RVal} {n : Nat}, Own.evalArg source.env arg = some u →
         u.natIn H = some n → ∀ s, arg ≠ .lit (.str s) := by
       rintro arg u n hu hn s rfl
@@ -743,10 +731,10 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       simp [Own.RVal.natIn] at hn
     have hsomeA : ∀ {s s' oa}, (Rt.NatCells.toTagged source.fn R a).run s = .ok (oa, s') →
         ∃ la, oa = some la := fun h => toTaggedCells_some h (fun y hy => htag y (.inl hy))
-          (fun k hk => hlits k (by simp [hk])) hae (hstr hva hna)
+          hae (hstr hva hna)
     have hsomeB : ∀ {s s' ob}, (Rt.NatCells.toTagged source.fn R a').run s = .ok (ob, s') →
         ∃ lb, ob = some lb := fun h => toTaggedCells_some h (fun y hy => htag y (.inr hy))
-          (fun k hk => hlits k (by simp [hk])) hbe (hstr hvb hnb)
+          hbe (hstr hvb hnb)
     rcases withCoercedArgs_runCells hwca with ⟨las, st₁, hco, -, hk⟩ | ⟨st₁, hco, -, -⟩
     · obtain ⟨la, lb, rfl⟩ := coerceArgs_two_shape hco
       have hts0 : Rt.NatCells.untested (Rt.NatCells.compareOp c) [.v 0, .v 0]
@@ -759,7 +747,7 @@ theorem CellsCursor.fused_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       have hC1 : Ext chunk st₁ := (mono_fusedSwitchCells hk hl1 ho1).ext extension
       obtain ⟨ρl', hstar, hkeep, hrel, -⟩ := coerceTagged_star (ctx := context)
         (rest := callers) targetLookup held (by simp) hco hC1 labeled opened hsup env.words
-        env.raws hlive hevs hns hlits (by
+        env.raws hlive hevs hns (by
           intro y u hy hw
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
           rcases hy with h | h

@@ -227,8 +227,6 @@ theorem fwd_toTagged_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables) (a : Fir
       simp only [Rt.NatCells.toTagged, Rt.NatCells.natLitCells]
       split
       · fwd
-      · exact Fwd.bind' Fwd.freshReg' fun c =>
-          Fwd.bind' (Fwd.forM' (fun s => Fwd.emit' s) _) fun _ => Fwd.pure' _
       · fwd
     | str s => simp only [Rt.NatCells.toTagged, LowerRaw.toTagged]; fwd
   | erased => simp only [Rt.NatCells.toTagged, LowerRaw.toTagged]; fwd

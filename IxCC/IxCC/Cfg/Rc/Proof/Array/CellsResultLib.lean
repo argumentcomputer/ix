@@ -47,15 +47,15 @@ theorem step_trap_libStopped (h : LibStopped lp' lp lib) {s : Lir.State}
 /-- **A result of `lp'` is a result of `lp`.** -/
 theorem CellsResultAt.libStopped (h : LibStopped lp' lp lib) {P : Program}
     {pairs : List (Nat × Cfg.Fun)} {origin : Own.Heap true} {originAddresses : AddressMap}
-    {originMem : X86.Memory} {S : StaticSet} {external : Nat → Nat}
+    {originMem : X86.Memory} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes clock : Nat} {initial : Lir.State}
     {callers : List Lir.Frame} {result : Sem.Result Fir.Val} {ctors : List Lam.CtorInfo}
     {retUniq : Bool} {priv : Nat → Prop} {retW : Option Src.Width} {retWord : Bool}
     {retShape : Fir.Shape.ShapeCert × Shape.Shape} {strictCtor0 retDun : Bool}
-    (hr : CellsResultAt P pairs lp' origin originAddresses originMem S external context base
+    (hr : CellsResultAt P pairs lp' origin originAddresses originMem external context base
       limit regionBytes clock initial callers result ctors retUniq priv retW retWord retShape
       strictCtor0 retDun) :
-    CellsResultAt P pairs lp origin originAddresses originMem S external context base limit
+    CellsResultAt P pairs lp origin originAddresses originMem external context base limit
       regionBytes clock initial callers result ctors retUniq priv retW retWord retShape
       strictCtor0 retDun := by
   cases result with

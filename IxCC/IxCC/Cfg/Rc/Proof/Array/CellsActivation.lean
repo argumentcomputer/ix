@@ -12,7 +12,7 @@ The cells analogues of `ArrActivation`, `ArrReturned`, `ArrResultAt`, `ArrPhysic
 `ArrPhysicalCode`, against which the whole-code induction of the cells route is stated:
 
 * the frame (`CellsFrameState`) is a `CellsCursor` over `Rt.NatCells.instrRaw` with the register
-  relation `CellsEnvRel` (a big literal's register may hold a static leaf cell of `S`);
+  relation `CellsEnvRel`;
 * the shape state (`CellsShapeState`) is `ArrShapeState` at an explicit layout, the cells layout
   `cellsL F P` (whose certificate is `cellsArrL F`'s);
 * the heap is `Own.Heap true` with `CellsHeapState`;
@@ -49,13 +49,13 @@ position, the register relation, the bounds and constructor facts of the source 
 block the frame is in, the fused compare's register (`FusedDoneCells`, read in the heap `H`) and,
 at the end of the block, the word of a switch tested by a slow compare (`TestedWord`). -/
 structure CellsFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
-    (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (addresses : AddressMap) (S : StaticSet)
+    (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (addresses : AddressMap)
     (H : Own.Heap true) (bound : Nat) (function : Cfg.Fun) (source : Cfg.Frame)
     (target : Lir.Frame)
     (uniqSets : ArrayUniq.ProgramUniqSets) : Prop where
   lookup : (consumed P pairs).fun? source.fn = some function
   cursor : CellsConsumedCursor F P pairs slow lp source target uniqSets
-  env : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S bound source
+  env : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses bound source
     target.env
   bounded : Own.Plain.EnvBounded H.size source.env
   compatible : ArrFusedCtorOk (arrTablesOf P pairs)
@@ -63,7 +63,7 @@ structure CellsFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × 
   fused : ∀ block, function.blocks[source.blk]? = some block →
     FusedDoneCells (cellsTablesOf F P pairs slow) function block H source
   tested : ∀ block, function.blocks[source.blk]? = some block →
-    TestedWord (cellsTablesOf F P pairs slow) function block addresses S source target.env
+    TestedWord (cellsTablesOf F P pairs slow) function block addresses source target.env
 
 /-! ## The program -/
 
@@ -155,10 +155,10 @@ structure CellsShapeState (F : Fir.Program) (L : Raw.ArrLayout) (H : Own.Heap tr
 
 /-- **An activation of the cell lowering**: `ArrActivation` at `Heap true` with the cells frame
 and shape state, a function of the program's side (`userSet`: no library function runs as an
-activation of this induction), and the static set `S` of its registers' big literals. -/
+activation of this induction). -/
 structure CellsActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (slow : Rt.NatCells.NatSlow) (lp : Lir.Program) (H : Own.Heap true) (addresses : AddressMap)
-    (memory : X86.Memory) (S : StaticSet) (external : Nat → Nat)
+    (memory : X86.Memory) (external : Nat → Nat)
     (live : List Fir.Var) (Γ : Ctx) (Δ : JCtx) (sourceEnv : Fir.Env) (ownedEnv : Own.Env)
     (roots : List Own.RVal) (lex : Own.Plain.Joins) (sourceJoins : List Fir.JEntry)
     (ownedJoins : List Own.Plain.JEntry) (code : Own.Plain.Code) (bound : Nat)
@@ -174,7 +174,7 @@ structure CellsActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × 
   typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 true
     duns retDun jDuns = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
-  frame : CellsFrameState F P pairs slow lp addresses S H bound function source target
+  frame : CellsFrameState F P pairs slow lp addresses H bound function source target
     uniqSets
   shape : CellsShapeState F (cellsL F P) H addresses memory source.fn Γ sourceEnv ownedEnv
     sourceJoins ownedJoins code
@@ -201,19 +201,17 @@ structure CellsActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × 
 /-! ## Results -/
 
 /-- **A returned activation of the cell lowering**: `ArrReturned` at `Heap true`, with the cells
-heap relation over a static set `statics` grown from the activation's `S`, the result word at the
-function's result width (`CellSlot`), and, for a function whose result is word-defined
-(`retWord`, `WordDefs.ret`), a result below `2^64`. -/
+heap relation, the result word at the function's result width (`CellSlot`), and, for a function
+whose result is word-defined (`retWord`, `WordDefs.ret`), a result below `2^64`. -/
 structure CellsReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
     (origin : Own.Heap true) (originAddresses : AddressMap) (originMem : X86.Memory)
-    (S : StaticSet) (external : Nat → Nat) (context base limit : Lir.Word) (regionBytes : Nat)
+    (external : Nat → Nat) (context base limit : Lir.Word) (regionBytes : Nat)
     (logical : Fir.Val) (ctors : List Lam.CtorInfo) (retUniq : Bool) (priv : Nat → Prop)
     (retW : Option Src.Width) (retWord : Bool) (retShape : Fir.Shape.ShapeCert × Shape.Shape)
     (strictCtor0 retDun : Bool) where
   heap : Own.Heap true
   addresses : AddressMap
   memory : X86.Memory
-  statics : StaticSet
   bump : Lir.Word
   slots : List Slot
   lists : Nat → List Lir.Word
@@ -223,10 +221,9 @@ structure CellsReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.
   den : Own.Proof.Den heap value logical
   balance : Balance heap external [value]
   state : CellsHeapState P pairs heap addresses memory external [value]
-    context base bump limit regionBytes slots lists statics
-  grown : ∀ a n, S a n → statics a n
+    context base bump limit regionBytes slots lists
   terminator : Rt.Proof.RetAt lp frame word
-  represented : CellSlot addresses statics retW value word
+  represented : CellSlot addresses retW value word
   wordRet : retWord = true → NatCells.WordLits.IsWord value
   bounded : Own.Plain.Bounded heap.size value
   compatible : ArrValueCtorOk (arrTablesOf P pairs) value
@@ -254,14 +251,14 @@ one), so the `.resource` arm is not reached by a source result; it is stated as 
 like the others. -/
 def CellsResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
     (origin : Own.Heap true) (originAddresses : AddressMap) (originMem : X86.Memory)
-    (S : StaticSet) (external : Nat → Nat) (context base limit : Lir.Word)
+    (external : Nat → Nat) (context base limit : Lir.Word)
     (regionBytes clock : Nat) (initial : Lir.State) (callers : List Lir.Frame)
     (result : Sem.Result Fir.Val) (ctors : List Lam.CtorInfo) (retUniq : Bool)
     (priv : Nat → Prop) (retW : Option Src.Width) (retWord : Bool)
     (retShape : Fir.Shape.ShapeCert × Shape.Shape) (strictCtor0 retDun : Bool) : Prop :=
   match result with
   | .ok logical =>
-      (∃ after : CellsReturned P pairs lp origin originAddresses originMem S external context base
+      (∃ after : CellsReturned P pairs lp origin originAddresses originMem external context base
           limit regionBytes logical ctors retUniq priv retW retWord retShape strictCtor0 retDun,
         ∃ cost, Sem.Star (Lir.semStep lp) initial cost
           { mem := after.memory, ctx := context, stack := after.frame :: callers }) ∨
@@ -281,7 +278,7 @@ def CellsPhysicalAtClock (F : Fir.Program) (P : Program) (pairs : List (Nat × C
     (borrows : Own.Plain.BorrowSigs) (bodies : Src.NatMap Own.Plain.Code)
     (uniqs : Own.Plain.UniqSigs) (duns : Own.Plain.DunSigs) : Prop :=
   ∀ (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
-    (H : Own.Heap true) (addresses : AddressMap) (S : StaticSet) (external : Nat → Nat)
+    (H : Own.Heap true) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (jUniqs : Own.Plain.JUniq) (retDun : Bool) (jDuns : Own.Plain.JDun) (uniqVars : Src.NatSet)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
@@ -292,14 +289,14 @@ def CellsPhysicalAtClock (F : Fir.Program) (P : Program) (pairs : List (Nat × C
     (context base bump limit : Lir.Word) (regionBytes : Nat)
     (slots : List Slot) (lists : Nat → List Lir.Word) (callers : List Lir.Frame),
     F.fun? source.fn = some sourceFunction →
-    CellsActivation F P pairs slow lp H addresses memory S external live Γ Δ sourceEnv ownedEnv
+    CellsActivation F P pairs slow lp H addresses memory external live Γ Δ sourceEnv ownedEnv
       roots lex sourceJoins ownedJoins code (funcFirst bodies source.fn sourceFunction) function
       source target borrows uniqs retUniq priv rslots slotVals jUniqs
       (arrUniqSetsOf F bodies borrows uniqs true) uniqVars (!Own.Plain.mapHasEnsureUnique bodies)
       duns retDun jDuns →
     CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
-      context base bump limit regionBytes slots lists S →
-    CellsResultAt P pairs lp H addresses memory S external context base limit regionBytes clock
+      context base bump limit regionBytes slots lists →
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
       F.ctors retUniq priv ((cellsL F P).retWidth source.fn) ((cellsW F P).ret source.fn)
@@ -312,7 +309,7 @@ def CellsPhysicalCode (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.
     (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs) (bodies : Src.NatMap Own.Plain.Code)
     (uniqs : Own.Plain.UniqSigs) (duns : Own.Plain.DunSigs) : Prop :=
-  ∀ (H : Own.Heap true) (addresses : AddressMap) (S : StaticSet) (external : Nat → Nat)
+  ∀ (H : Own.Heap true) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (jUniqs : Own.Plain.JUniq) (retDun : Bool) (jDuns : Own.Plain.JDun) (uniqVars : Src.NatSet)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
@@ -323,14 +320,14 @@ def CellsPhysicalCode (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.
     (context base bump limit : Lir.Word) (regionBytes : Nat)
     (slots : List Slot) (lists : Nat → List Lir.Word) (callers : List Lir.Frame),
     F.fun? source.fn = some sourceFunction →
-    CellsActivation F P pairs slow lp H addresses memory S external live Γ Δ sourceEnv ownedEnv
+    CellsActivation F P pairs slow lp H addresses memory external live Γ Δ sourceEnv ownedEnv
       roots lex sourceJoins ownedJoins code (funcFirst bodies source.fn sourceFunction) function
       source target borrows uniqs retUniq priv rslots slotVals jUniqs
       (arrUniqSetsOf F bodies borrows uniqs true) uniqVars (!Own.Plain.mapHasEnsureUnique bodies)
       duns retDun jDuns →
     CellsHeapState P pairs H addresses memory external (roots ++ slotVals)
-      context base bump limit regionBytes slots lists S →
-    CellsResultAt P pairs lp H addresses memory S external context base limit regionBytes clock
+      context base bump limit regionBytes slots lists →
+    CellsResultAt P pairs lp H addresses memory external context base limit regionBytes clock
       { mem := memory, ctx := context, stack := target :: callers } callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
       F.ctors retUniq priv ((cellsL F P).retWidth source.fn) ((cellsW F P).ret source.fn)
@@ -350,7 +347,7 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
   CellsAdmission F bodies P borrows uniqs ll slow main pairs functions →
   CellsProgramOk F P pairs slow lp (ArrBodyCtorOk (arrTablesOf P pairs)) →
   ∀ {f : Nat} {source : Fir.Fun} {H : Own.Heap true} {external : Nat → Nat}
-    {addresses : AddressMap} {mem : X86.Memory} {S : StaticSet} {priv : Nat → Prop}
+    {addresses : AddressMap} {mem : X86.Memory} {priv : Nat → Prop}
     {values : List Own.RVal} {logical : List Fir.Val} {words : List Lir.Word},
   F.fun? f = some source →
   (NatCells.userSet F slow).contains f = true →
@@ -368,7 +365,7 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
       (!Own.Plain.mapHasEnsureUnique bodies)) →
   Own.Plain.IsoClosed H priv →
   (∀ l, priv l → ∀ v, v ∈ values → v ≠ .loc l) →
-  CellSlots addresses S ((cellsTablesOf F P pairs slow).paramWidths f 0) values words →
+  CellSlots addresses ((cellsTablesOf F P pairs slow).paramWidths f 0) values words →
   (∀ p v, (p, v) ∈ (source.params.map Prod.fst).zip values → (cellsW F P).mem f p = true →
     NatCells.WordLits.IsWord v) →
   (∀ value ∈ values, ArrValueCtorOk (arrTablesOf P pairs) value) →
@@ -389,7 +386,7 @@ def EntryActivationSpec (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (
         blk := 0
         rest := block.body
         env := Own.bindAll .leaf (source.params.map Prod.fst) values } sourceCallers H) true ∧
-    CellsActivation F P pairs slow lp H addresses mem S external (source.params.map Prod.fst)
+    CellsActivation F P pairs slow lp H addresses mem external (source.params.map Prod.fst)
       (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1
         ((Own.Plain.ownSigs F bodies borrows uniqs true).duns.getD f ([], false)).1) .leaf
       (Fir.bindAll .leaf (source.params.map Prod.fst) logical)

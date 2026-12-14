@@ -104,10 +104,10 @@ theorem tagTest_mono_fwd (ts : List Lir.Arg) (slow : Nat) :
 
 /-! ## Operands kept across code that keeps their registers -/
 
-theorem slowArgs_agree {sup : Nat} {ρ ρ' : Lir.Env} {addresses : AddressMap} {S : StaticSet}
+theorem slowArgs_agree {sup : Nat} {ρ ρ' : Lir.Env} {addresses : AddressMap}
     (hag : ∀ y, y < sup → ρ'[y]? = ρ[y]?) :
     ∀ {as : List Lir.Arg} {vs : List Own.RVal}, (∀ a ∈ as, ArgReads sup a) →
-      ListRel (SlowArg ρ addresses S) as vs → ListRel (SlowArg ρ' addresses S) as vs
+      ListRel (SlowArg ρ addresses) as vs → ListRel (SlowArg ρ' addresses) as vs
   | [], [], _, .nil => .nil
   | .v x :: as, v :: vs, h, .cons ⟨w, hx, hc⟩ hr =>
     .cons ⟨w, by rw [hag x (h _ List.mem_cons_self x rfl)]; exact hx, hc⟩
@@ -161,9 +161,8 @@ operands `as` hold the values `vs` (naturals `ns`, `op`'s natural `n`) of the he
 tested operands `ts` evaluate to the words `tws`, and when all of them are odd every operand holds
 an immediate (`himm`). From the open block the run reaches the join with `x` holding a word `uw`
 of `n`: the heap is the model's placement of `n` on `H0` (`Own.Plain.placeNat`), `uw` the immediate
-below `2^63` or a fresh leaf cell of one reference; addresses of `H0`'s live cells, the registers
-below `st.fresh` other than `x` and the static cells are kept, each in its reserved slot. Or the
-run stops with `.heap`. -/
+below `2^63` or a fresh leaf cell of one reference; addresses of `H0`'s live cells and the registers
+below `st.fresh` other than `x` are kept. Or the run stops with `.heap`. -/
 theorem guarded_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
@@ -182,21 +181,21 @@ theorem guarded_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {pre : List Nat → Prop} (hfast : FastLeaf lp ctx fn off C op as pre fast)
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    {S : StaticSet} {vs : List Own.RVal} {ns : List Nat} {n : Nat}
-    (hargs : ListRel (SlowArg ρ addresses S) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
+    {vs : List Own.RVal} {ns : List Nat} {n : Nat}
+    (hargs : ListRel (SlowArg ρ addresses) as vs) (hreads : ∀ a ∈ as, ArgReads st.fresh a)
     (htsr : ∀ a ∈ ts, ArgReads st.fresh a) {tws : List Word}
     (htsw : Lir.evalArgs ρ ts = some tws) (himm : (∀ w ∈ tws, w &&& 1 = 1) → ImmArgs ρ as ns)
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v) (hns : Own.Plain.natArgsIn H0 vs = some ns)
     (hsem : op.sem ns = some (.nat n)) (hpre : pre ns)
-    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' S'' ρj c,
+    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
         (Lir.atState mem'' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[x]? = some uw ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
       Own.Plain.placeNat H0 n = (r, H'') ∧
-      SlowStep ok H0 addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
-        ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
+      SlowStep ok H0 addresses mem H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
+        ctx base bump'' limit regionBytes slots'' lists'' ∧
       valueWord addresses'' r = some uw ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
@@ -302,13 +301,13 @@ theorem guarded_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
   have slowCase : ∀ (ρs : Lir.Env) (c0 : Nat), (∀ y, y < st.fresh → ρs[y]? = ρ[y]?) →
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c0
         (Lir.atState mem ctx fn (off + (st.next + 1)) 0 ρs rest) →
-      (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' S'' ρj c,
+      (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' ρj c,
         Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
           (Lir.atState mem'' ctx fn (off + st.next) 0 ρj rest) ∧
         ρj[x]? = some uw ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
         Own.Plain.placeNat H0 n = (r, H'') ∧
-        SlowStep ok H0 addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
-          ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
+        SlowStep ok H0 addresses mem H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
+          ctx base bump'' limit regionBytes slots'' lists'' ∧
         valueWord addresses'' r = some uw ∧
         NatRep mem'' n uw ∧
         ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
@@ -319,9 +318,9 @@ theorem guarded_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     intro ρs c0 hag hstar0
     rcases slowBlock_spec (ctx := ctx) hF hH h3' hC2 hg hi hu hwrap hp hok huq hnat hentry hjlb
         hjp (slowArgs_agree hag hreads hargs) hreads hdup hns hsem inv rest with
-      ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', S'', ρj, c, hstar, hx, hkeep,
+      ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', ρj, c, hstar, hx, hkeep,
         rest'⟩ | ⟨c, hreach⟩
-    · exact .inl ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', S'', ρj, _,
+    · exact .inl ⟨uw, mem'', r, H'', addresses'', bump'', slots'', lists'', ρj, _,
         hstar0.trans hstar, hx, fun y hy hyx => (hkeep y hy hyx).trans (hag y hy), rest'⟩
     · refine .inr ⟨c + c0, fun clock => ?_⟩
       rw [← Nat.add_assoc]
@@ -362,7 +361,7 @@ theorem guarded_entry_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
       have hext : ext = (fun k => ext k + Own.Rc.refsIn k [.lit (.nat m)]) :=
         funext fun k => by simp [Own.Rc.refsIn]
       refine .inl ⟨UInt64.ofNat (2 * m + 1), mem, .lit (.nat m), H0, addresses, bump, slots, lists,
-        S, ρ2.insert x (UInt64.ofNat (2 * m + 1)), _,
+        ρ2.insert x (UInt64.ofNat (2 * m + 1)), _,
         hstar1.trans (hstar2.trans (Lir.star_of_step hj)), by simp, fun y hy hyx => ?_,
         placeNat_small H0 hm, hext ▸ SlowStep.refl inv,
         by simp [valueWord, natWord_of_lt hm], .inl ⟨hm, rfl⟩, .inl ⟨hm, rfl⟩⟩
@@ -482,18 +481,18 @@ theorem projCells_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat
       (fun _ r => proj f R.base r y c i))
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    {S : StaticSet} {v : Own.RVal} {n : Nat} {wy : Word}
-    (hy : ρ[y]? = some wy) (hcw : CellWord addresses S v wy) (hrep : NatRep mem (n + 1) wy)
+    {v : Own.RVal} {n : Nat} {wy : Word}
+    (hy : ρ[y]? = some wy) (hcw : CellWord addresses v wy) (hrep : NatRep mem (n + 1) wy)
     (hyf : y < st.fresh) (hdup : Own.Rc.CanDup H0 v) (hns : v.natIn H0 = some (n + 1))
-    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' S'' ρj c,
+    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
         (Lir.atState mem'' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[x]? = some uw ∧ (∀ z, z < st.fresh → z ≠ x → ρj[z]? = ρ[z]?) ∧
       Own.Plain.placeNat H0 n = (r, H'') ∧
-      SlowStep ok H0 addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
-        ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
+      SlowStep ok H0 addresses mem H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
+        ctx base bump'' limit regionBytes slots'' lists'' ∧
       valueWord addresses'' r = some uw ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨

@@ -20,7 +20,7 @@ import IxCC.Rt.Rc.Proof.Readback.Initial
   `cellsTablesOf` (`CellsAdmission.functions`), the word-defined registers checked
   (`CellsAdmission.wordDefs`), and the library facts (`CellsAdmission.libraryOk`).
 * `cx_init` is at `lowered.runtime.init` (`cells_accepted_init`), and running it gives the cells
-  relation over the empty heap with no static cell (`CellsHeapState.init`); placing a root's
+  relation over the empty heap (`CellsHeapState.init`); placing a root's
   naturals with `Rt.placeNatArgs` keeps the relation (`CellsHeapState.place`). -/
 
 set_option autoImplicit false
@@ -351,8 +351,7 @@ theorem cxInit_ready_extent_cells {q : Lir.Program} {g : FunId}
   have lower := ready.context_before
   omega
 
-/-- **The cells relation after `cx_init`**: the empty heap at `Heap true`, no root, no static
-cell. -/
+/-- **The cells relation after `cx_init`**: the empty heap at `Heap true`, no root. -/
 theorem CellsHeapState.init {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {borrows : Own.Plain.BorrowSigs}
     {uniqs : Own.Plain.UniqSigs} {ll : ListLayout} {slow : Rt.NatCells.NatSlow}
@@ -365,7 +364,7 @@ theorem CellsHeapState.init {config : Rt.Config} {F : Fir.Program}
         clock [size, budget] memory context = .ok ([left], initialized)) ∧
       Rt.Proof.InitPost context budget memory initialized ∧
       CellsHeapState P pairs ({} : Own.Heap true) (fun _ => none) initialized (fun _ => 0) []
-        context base base limit size.toNat [] (fun _ => []) (fun _ _ => False) := by
+        context base base limit size.toNat [] (fun _ => []) := by
   obtain ⟨left, initialized, base, limit, execution, post, ready, extent⟩ :=
     cxInit_ready_extent_cells (q := { lowered.runtime.program with main := lowered.runtime.init })
       (cells_accepted_init accepted) rfl region readable
@@ -409,14 +408,14 @@ theorem CellsHeapState.place {P : Program} {pairs : List (Nat × Cfg.Fun)} {mem 
     {ctx base limit : Lir.Word} {regionBytes : Nat} {ns : List Nat} {ws : List Lir.Word}
     {mem' : X86.Memory}
     (h : CellsHeapState P pairs ({} : Own.Heap true) (fun _ => none) mem (fun _ => 0) [] ctx base
-      base limit regionBytes [] (fun _ => []) (fun _ _ => False))
+      base limit regionBytes [] (fun _ => []))
     (hp : Rt.placeNatArgs ctx mem ns = some (ws, mem')) :
     ∃ (vs : List Own.RVal) (H' : Own.Heap true) (addresses' : AddressMap) (bump' : Lir.Word)
       (slots' : List Slot),
       placeNats ({} : Own.Heap true) ns = (vs, H') ∧
       Rt.Proof.ListRel (fun v w => valueWord addresses' v = some w) vs ws ∧
       CellsHeapState P pairs H' addresses' mem' (fun _ => 0) vs ctx base bump' limit regionBytes
-        slots' (fun _ => []) (fun _ _ => False) := by
+        slots' (fun _ => []) := by
   obtain ⟨vs, H', addresses', bump', slots', hplace, hwords, ready, hHok, -⟩ :=
     placeNatArgs_ready (fun _ => rfl) h.arr.ready h.arr.ordered hp
   have hbodies : ∀ {Q : Own.Body → Prop}, (∀ n, Own.natCellMin ≤ n → Q (Own.natBody n)) →

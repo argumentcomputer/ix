@@ -8,21 +8,15 @@ import IxCC.Own.Plain.Semantics
 
 /-! # Values of the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
-Under `Own.Heap true` a natural has three machine forms in the cell layout
+Under `Own.Heap true` a natural has two machine forms in the cell layout
 (`Rt.NatCells.LowerRaw`):
 
 * the immediate `2n + 1` of a literal `.lit (.nat n)` below `2^63`;
 * the address of a counted leaf cell (`BigNat.NatLeafCell`) of a `.loc` holding `natBody n`, a
-  live cell of the owned heap (`UnifiedReleaseInvariant`);
-* the address of a static leaf cell (`StaticNatCell`) of a literal `.lit (.nat n)` from `2^63`
-  on. Such a cell is outside the owned heap: its count word is the immortal count, so no
-  increment, release or allocation writes it, and nothing in the source heap stands for it.
+  live cell of the owned heap (`UnifiedReleaseInvariant`).
 
-`CellWord` relates a value to its word: `valueWord` for the first two forms, membership in a
-static set `S` (an address and the natural its cell holds) for the third. `StaticNatCells mem S`
-is the memory side of `S`, kept by every step that does not touch the static cells' bytes
-(`StaticNatCells.frame`). `NatCellView` is what code reads of either kind of cell, and `NatRep`
-the one form the code lemmas consume.
+`CellWord` relates a value to its word, `valueWord`. `NatCellView` is what code reads of a leaf
+cell, and `NatRep` the one form the code lemmas consume.
 
 The second part is the static analysis of operands known to be immediates (`Rt.NatCells.argKnown`,
 `immResult`, `immVarsOf`) against the source semantics at `Heap true` (`Own.Plain.evalPrim`). The
@@ -40,58 +34,13 @@ open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW
 open IxCC.Lir (Word VReg)
 open IxCC.X86 (Memory)
 
-/-! ## Static leaf cells -/
+/-- **A value's word in the cell layout**: `valueWord`, an immediate or the address of an owned
+cell. -/
+abbrev CellWord (addresses : AddressMap) (v : Own.RVal) (w : Word) : Prop :=
+  valueWord addresses v = some w
 
-/-- **A static leaf cell of the natural `n` at `addr`**: a `.packed .w64` array cell whose count
-word is the immortal count (`Rt.immortalRc`, negative as a 32-bit count, so the increment and
-release procedures leave it alone), whose size word and limbs are `limbs`, canonical and denoting
-`n ≥ 2^63`. The size class is not constrained: a cell made static in the arena and a read-only
-cell of class `0` are both static leaf cells. -/
-structure StaticNatCell (mem : Memory) (addr : Word) (limbs : List Word) (n : Nat) : Prop where
-  aligned : addr.toNat % 8 = 0
-  nonzero : addr ≠ 0
-  fit : addr.toNat + (Rc.Array.arrayPayloadOffset + 8 * limbs.length) < 2 ^ 63
-  count : ValAt mem (addr + 4) .w32 (UInt64.ofNat Rt.immortalRc)
-  size_word : WordAt mem (addr + 8) (UInt64.ofNat limbs.length)
-  elems : Elems mem addr (.packed .w64) limbs
-  wf : IxCC.BigNat.WF limbs.toArray
-  val : IxCC.BigNat.toNat limbs.toArray = n
-  ge : Own.natCellMin ≤ n
-  /-- The whole header word: scan `0`, the limb cells' tag, any size class, and the immortal count
-  (the count half is `count`). -/
-  header_word : ∃ cls, cls < 256 ∧
-    WordAt mem addr (IxCC.Rt.header 0 cls IxCC.Rt.bigNatTag IxCC.Rt.immortalRc)
-  /-- The capacity word at `+16`, at least the size. -/
-  cap_word : ∃ cap : Word, limbs.length ≤ cap.toNat ∧ WordAt mem (addr + 16) cap
-
-/-- Static leaf cells by address, with the natural each holds. -/
-abbrev StaticSet := Word → Nat → Prop
-
-/-- `S` with the static cell of `n` at `a` added. -/
-def StaticSet.insert (S : StaticSet) (a : Word) (n : Nat) : StaticSet :=
-  fun a' n' => (a' = a ∧ n' = n) ∨ S a' n'
-
-/-- **The memory side of a static set**: every address of `S` holds a static leaf cell of its
-natural. -/
-def StaticNatCells (mem : Memory) (S : StaticSet) : Prop :=
-  ∀ a n, S a n → ∃ limbs, StaticNatCell mem a limbs n
-
-/-- **A value's word in the cell layout**: `valueWord` (an immediate, or the address of an owned
-cell), or for a literal from `2^63` on the address of a static leaf cell of it in `S`. -/
-def CellWord (addresses : AddressMap) (S : StaticSet) (v : Own.RVal) (w : Word) : Prop :=
-  valueWord addresses v = some w ∨ ∃ n, v = .lit (.nat n) ∧ Own.natCellMin ≤ n ∧ S w n
-
-theorem CellWord.of_valueWord {addresses : AddressMap} {S : StaticSet} {v : Own.RVal} {w : Word}
-    (h : valueWord addresses v = some w) : CellWord addresses S v w := .inl h
-
-theorem CellWord.mono {addresses : AddressMap} {S S' : StaticSet} (hS : ∀ a n, S a n → S' a n)
-    {v : Own.RVal} {w : Word} (h : CellWord addresses S v w) : CellWord addresses S' v w := by
-  rcases h with h | ⟨n, hv, hge, hs⟩
-  · exact .inl h
-  · exact .inr ⟨n, hv, hge, hS _ _ hs⟩
-
-/-- **What code reads of a natural's leaf cell**, counted or static: an even address, the size
-word at `+8`, and the canonical limbs from `+24` on. -/
+/-- **What code reads of a natural's leaf cell**: an even address, the size word at `+8`, and the
+canonical limbs from `+24` on. -/
 structure NatCellView (mem : Memory) (addr : Word) (limbs : List Word) (n : Nat) : Prop where
   even : addr &&& 1 = 0
   size : Lir.loadWord mem .w64 .zero (addr + 8) = some (UInt64.ofNat limbs.length)
@@ -124,117 +73,11 @@ theorem NatLeafCell.view {mem : Memory} {addr : Word} {refs cls cap n : Nat} {li
   val := h.val
   ge := h.ge
 
-theorem StaticNatCell.view {mem : Memory} {addr : Word} {limbs : List Word} {n : Nat}
-    (h : StaticNatCell mem addr limbs n) : NatCellView mem addr limbs n where
-  even := even_of_aligned h.aligned
-  size := Rc.Array.wordAt_load64 h.size_word
-  elems j hj := (h.elems j hj).load (UInt64.toNat_lt _)
-  small := by have := h.fit; unfold Rc.Array.arrayPayloadOffset at this; omega
-  wf := h.wf
-  val := h.val
-  ge := h.ge
-
-/-- A static leaf cell none of whose bytes a memory change touches. -/
-theorem StaticNatCell.frame {mem mem' : Memory} {t : Nat → Prop} {addr : Word}
-    {limbs : List Word} {n : Nat} (h : StaticNatCell mem addr limbs n) (hf : MemFrame mem mem' t)
-    (hout : ∀ k, addr.toNat ≤ k →
-      k < addr.toNat + (Rc.Array.arrayPayloadOffset + 8 * limbs.length) →
-      ¬ t k) :
-    StaticNatCell mem' addr limbs n := by
-  have hfit := h.fit
-  unfold Rc.Array.arrayPayloadOffset at hfit hout
-  have h4 : (addr + 4).toNat = addr.toNat + 4 := addr_toNat (i := 4) (by omega)
-  have h8 : (addr + 8).toNat = addr.toNat + 8 := addr_toNat (i := 8) (by omega)
-  have h16 : (addr + 16).toNat = addr.toNat + 16 := addr_toNat (i := 16) (by omega)
-  refine ⟨h.aligned, h.nonzero, h.fit, ?_, ?_, ?_, h.wf, h.val, h.ge, ?_, ?_⟩
-  · exact hf.valAt h.count (by rw [h4]; simp [X86.Width.bytes]; omega)
-      (fun k h1 h2 => hout k (by omega) (by rw [h4] at h1 h2; simp [X86.Width.bytes] at h2; omega))
-  · exact (hf.valAt (ValAt.of_wordAt h.size_word) (by rw [h8]; simp [X86.Width.bytes]; omega)
-      (fun k h1 h2 => hout k (by omega) (by
-        rw [h8] at h1 h2; simp [X86.Width.bytes] at h2
-        have : 1 ≤ limbs.length ∨ limbs.length = 0 := by omega
-        omega))).toWordAt
-  · intro j hj
-    have hkb : (ElemKind.packed .w64).bytes = 8 := rfl
-    have hj' : (elemAddr addr (.packed .w64) j).toNat = addr.toNat + (24 + 8 * j) := by
-      unfold elemAddr Rc.Array.arrayPayloadOffset
-      rw [hkb]
-      exact addr_toNat (by omega)
-    have hb : (ElemKind.packed .w64).width = .w64 := rfl
-    have hv := h.elems j hj
-    rw [hb] at hv ⊢
-    exact hf.valAt hv (by rw [hj']; simp [X86.Width.bytes]; omega)
-      (fun k h1 h2 => hout k (by omega) (by rw [hj'] at h1 h2; simp [X86.Width.bytes] at h2; omega))
-  · obtain ⟨cls, hcls, hw⟩ := h.header_word
-    exact ⟨cls, hcls, (hf.valAt (ValAt.of_wordAt hw) (by simp [X86.Width.bytes]; omega)
-      (fun k h1 h2 => hout k h1 (by simp [X86.Width.bytes] at h2; omega))).toWordAt⟩
-  · obtain ⟨cap, hle, hw⟩ := h.cap_word
-    exact ⟨cap, hle, (hf.valAt (ValAt.of_wordAt hw) (by rw [h16]; simp [X86.Width.bytes]; omega)
-      (fun k h1 h2 => hout k (by omega) (by
-        rw [h16] at h1 h2; simp [X86.Width.bytes] at h2; omega))).toWordAt⟩
-
-/-- A static leaf cell reads back as its natural (`Rt.readbackNatWord`, the `Nat` case of
-`Rt.readbackBig`). -/
-theorem StaticNatCell.readbackNatWord {mem : Memory} {addr : Word} {limbs : List Word} {n : Nat}
-    (h : StaticNatCell mem addr limbs n) : IxCC.Rt.readbackNatWord mem addr = some n := by
-  obtain ⟨cls, hcls, hhw⟩ := h.header_word
-  obtain ⟨cap, hle, hcw⟩ := h.cap_word
-  have hfit := h.fit
-  unfold Rc.Array.arrayPayloadOffset at hfit
-  have hev : (addr &&& 1 == 1) = false := by rw [even_of_aligned h.aligned]; rfl
-  have hsz : (UInt64.ofNat limbs.length).toNat = limbs.length := by
-    rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
-  have hpay : IxCC.Rt.Rc.Array.ArrayPayload mem addr (.limbs limbs) := fun j hj =>
-    ValAt.toWordAt (h.elems j hj)
-  have htag : IxCC.Rt.bigNatTag < 65536 := by unfold IxCC.Rt.bigNatTag; omega
-  have hrc : IxCC.Rt.immortalRc < 2 ^ 32 := by unfold IxCC.Rt.immortalRc; omega
-  have hlimb : IxCC.Rt.Readback.readbackLimbArray mem addr = some limbs.toArray := by
-    unfold IxCC.Rt.Readback.readbackLimbArray
-    have r0 : mem.read64? addr = .ok (IxCC.Rt.header 0 cls IxCC.Rt.bigNatTag IxCC.Rt.immortalRc) :=
-      hhw.read64
-    have r8 : mem.read64? (addr + 8) = .ok (UInt64.ofNat limbs.length) := h.size_word.read64
-    have r16 : mem.read64? (addr + 16) = .ok cap := hcw.read64
-    rw [hev, ite_eq_right (fun h => absurd h Bool.false_ne_true), r0, r8, r16]
-    have hs0 := IxCC.Rt.Rc.header_scan (scan := 0) (by omega) hcls htag hrc
-    have ht0 := IxCC.Rt.Rc.header_tag (scan := 0) (by omega) hcls htag hrc
-    simp only [hs0, ht0, hsz, decide_eq_true hle, IxCC.Rt.Readback.readWordsRange_of_limbs hpay,
-      Option.map_some]
-    simp only [IxCC.Rt.Rc.Array.ArrayKind.scan, IxCC.Rt.Rc.Array.ArrayKind.tag, IxCC.Rt.bigNatTag,
-      IxCC.X86.ELFRodata.tagLimbArray]
-    rfl
-  rw [IxCC.Rt.BigNat.readbackNatWord_eq_readbackBigNat]
-  unfold IxCC.Rt.Readback.readbackBigNat
-  rw [hev, ite_eq_right (fun h => absurd h Bool.false_ne_true), hlimb]
-  have hcan := (IxCC.Rt.Readback.isCanonicalBigNat_iff limbs.toArray).mpr
-    ⟨h.wf, by rw [h.val]; exact h.ge⟩
-  simp [hcan, h.val]
-
-/-- Every static leaf cell of `S` reads back as its natural. -/
-theorem StaticNatCells.readbackNatWord {mem : Memory} {S : StaticSet} (h : StaticNatCells mem S)
-    {a : Word} {n : Nat} (hs : S a n) : IxCC.Rt.readbackNatWord mem a = some n :=
-  let ⟨_, hc⟩ := h a n hs
-  hc.readbackNatWord
-
-/-- Static leaf cells none of whose bytes a memory change touches. -/
-theorem StaticNatCells.frame {mem mem' : Memory} {t : Nat → Prop} {S : StaticSet}
-    (h : StaticNatCells mem S) (hf : MemFrame mem mem' t)
-    (hout : ∀ a n limbs, S a n → StaticNatCell mem a limbs n → ∀ k, a.toNat ≤ k →
-      k < a.toNat + (Rc.Array.arrayPayloadOffset + 8 * limbs.length) → ¬ t k) :
-    StaticNatCells mem' S := fun a n hs =>
-  let ⟨limbs, hc⟩ := h a n hs
-  ⟨limbs, hc.frame hf (hout a n limbs hs hc)⟩
-
-theorem StaticNatCells.insert {mem : Memory} {S : StaticSet} (h : StaticNatCells mem S)
-    {a : Word} {limbs : List Word} {n : Nat} (hc : StaticNatCell mem a limbs n) :
-    StaticNatCells mem (S.insert a n) := by
-  rintro a' n' (⟨rfl, rfl⟩ | hs)
-  · exact ⟨limbs, hc⟩
-  · exact h a' n' hs
 
 /-! ## The value relation -/
 
-/-- **A value of a shape below `natLt b` at `Heap true`** is a natural below `b`: a literal (an
-immediate below `2^63`, static from there on), or a live leaf cell of it. -/
+/-- **A value of a shape below `natLt b` at `Heap true`** is a natural below `b`: a literal, or a
+live leaf cell of it. -/
 theorem ValOk_of_den_natLt_cells {cert : Fir.Shape.ShapeCert} {H : Own.Heap true}
     {v : Own.RVal} {w : Fir.Val} {σ : Shape.Shape} {b : Nat}
     (hden : Own.Proof.Den H v w) (hv : Fir.Shape.ValOk cert Fir.Shape.arrEnc σ w)
@@ -271,17 +114,15 @@ theorem ValOk_of_den_natLt_cells {cert : Fir.Shape.ShapeCert} {H : Own.Heap true
     · cases hw
 
 /-- **The word of a natural at `Heap true`**: the immediate of a literal below `2^63`; the address
-of a static leaf cell of a literal from `2^63` on; the address of the owned leaf cell of a
-`.loc`. -/
+of the owned leaf cell of a `.loc`. A literal from `2^63` on has no word. -/
 theorem natWord_cells {H : Own.Heap true} {addresses : AddressMap} {mem : Memory}
     {external : Nat → Nat} {current : Option Own.RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (inv : UnifiedReleaseInvariant H addresses mem external current frames context base bump limit
       slots lists)
-    {S : StaticSet} (hS : StaticNatCells mem S) {v : Own.RVal} {n : Nat} {w : Word}
-    (hn : v.natIn H = some n) (hw : CellWord addresses S v w) :
+    {v : Own.RVal} {n : Nat} {w : Word}
+    (hn : v.natIn H = some n) (hw : CellWord addresses v w) :
     (n < 2 ^ 63 ∧ v = .lit (.nat n) ∧ w = UInt64.ofNat (2 * n + 1)) ∨
-    (2 ^ 63 ≤ n ∧ v = .lit (.nat n) ∧ ∃ limbs, StaticNatCell mem w limbs n) ∨
     (2 ^ 63 ≤ n ∧ ∃ l, v = .loc l ∧
       ∃ refs cls cap limbs, IxCC.Rt.BigNat.NatLeafCell mem w refs cls cap limbs n) := by
   cases v with
@@ -290,15 +131,10 @@ theorem natWord_cells {H : Own.Heap true} {addresses : AddressMap} {mem : Memory
     | nat m =>
       simp only [Own.RVal.natIn, Option.some.injEq] at hn
       subst hn
-      rcases hw with hw | ⟨k, hk, hge, hSk⟩
-      · have hw' : natWord m = some w := hw
-        have hlt := natWord_lt hw'
-        rw [natWord_of_lt hlt, Option.some.injEq] at hw'
-        exact .inl ⟨hlt, rfl, hw'.symm⟩
-      · simp only [Own.RVal.lit.injEq, Lam.Lit.nat.injEq] at hk
-        subst hk
-        obtain ⟨limbs, hc⟩ := hS w m hSk
-        exact .inr (.inl ⟨hge, rfl, limbs, hc⟩)
+      have hw' : natWord m = some w := hw
+      have hlt := natWord_lt hw'
+      rw [natWord_of_lt hlt, Option.some.injEq] at hw'
+      exact .inl ⟨hlt, rfl, hw'.symm⟩
     | str s => simp [Own.RVal.natIn] at hn
   | loc l =>
     cases hc : H.cell? l with
@@ -315,12 +151,10 @@ theorem natWord_cells {H : Own.Heap true} {addresses : AddressMap} {mem : Memory
           simp [Own.natBody] at this
           omega
         subst hkn
-        rcases hw with hw | ⟨_, hk, _, _⟩
-        · have hw' : addresses l = some w := hw
-          rw [ha, Option.some.injEq] at hw'
-          subst hw'
-          exact .inr (.inr ⟨hge, l, rfl, r, slot.cls, cap, limbs, hcell⟩)
-        · cases hk
+        have hw' : addresses l = some w := hw
+        rw [ha, Option.some.injEq] at hw'
+        subst hw'
+        exact .inr ⟨hge, l, rfl, r, slot.cls, cap, limbs, hcell⟩
   | ctor0 _ => simp [Own.RVal.natIn] at hn
   | erased => simp [Own.RVal.natIn] at hn
 
@@ -330,12 +164,10 @@ theorem natWord_cells_rep {H : Own.Heap true} {addresses : AddressMap} {mem : Me
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (inv : UnifiedReleaseInvariant H addresses mem external current frames context base bump limit
       slots lists)
-    {S : StaticSet} (hS : StaticNatCells mem S) {v : Own.RVal} {n : Nat} {w : Word}
-    (hn : v.natIn H = some n) (hw : CellWord addresses S v w) : NatRep mem n w := by
-  rcases natWord_cells inv hS hn hw with ⟨hlt, _, rfl⟩ | ⟨hge, _, limbs, hc⟩ |
-      ⟨hge, _, _, _, _, _, limbs, hc⟩
+    {v : Own.RVal} {n : Nat} {w : Word}
+    (hn : v.natIn H = some n) (hw : CellWord addresses v w) : NatRep mem n w := by
+  rcases natWord_cells inv hn hw with ⟨hlt, _, rfl⟩ | ⟨hge, _, _, _, _, _, limbs, hc⟩
   · exact .inl ⟨hlt, rfl⟩
-  · exact .inr ⟨hge, limbs, hc.view⟩
   · exact .inr ⟨hge, limbs, NatLeafCell.view hc⟩
 
 /-- The low bit of a natural's word tells an immediate from a cell. -/
@@ -359,10 +191,9 @@ theorem natWord_cells_odd_iff {H : Own.Heap true} {addresses : AddressMap} {mem 
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (inv : UnifiedReleaseInvariant H addresses mem external current frames context base bump limit
       slots lists)
-    {S : StaticSet} (hS : StaticNatCells mem S) {v : Own.RVal} {n : Nat} {w : Word}
-    (hn : v.natIn H = some n) (hw : CellWord addresses S v w) : w &&& 1 = 1 ↔ n < 2 ^ 63 :=
-  (natWord_cells_rep inv hS hn hw).odd_iff
-
+    {v : Own.RVal} {n : Nat} {w : Word}
+    (hn : v.natIn H = some n) (hw : CellWord addresses v w) : w &&& 1 = 1 ↔ n < 2 ^ 63 :=
+  (natWord_cells_rep inv hn hw).odd_iff
 
 /-! ## Operands statically known to be immediates -/
 

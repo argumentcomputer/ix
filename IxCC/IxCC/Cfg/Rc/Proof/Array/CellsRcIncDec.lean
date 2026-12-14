@@ -1,6 +1,8 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsLowered
 import IxCC.Cfg.Rc.Proof.Array.CellsHeapRel
-import IxCC.Cfg.Rc.Proof.Array.CellsStaticKeep
+import IxCC.Cfg.Rc.Proof.Array.CellsSlow
+import IxCC.Rt.Rc.Array.Proof.DecArr
+import IxCC.Rt.Rc.Array.Proof.FreeLeaf
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 import IxCC.Cfg.Rc.Proof.Array.BasicSteps
 
@@ -13,11 +15,11 @@ reach the call as they are (a tagged register, a literal below `2^63`), so the c
 the one statement `.call [d] g las` (`instrCells_tagCall`, `CellsCursor.step_tagCall`).
 
 * `cells_inc_step`: the increment wrapper over `Procs.inc`. A counted cell's count goes up by one;
-  an immediate and a static leaf cell (immortal count) are left alone, as `Own.Rc.inc` leaves a
-  literal. The run stops otherwise only with `.heap` (a saturated count).
+  an immediate is left alone, as `Own.Rc.inc` leaves a literal. The run stops otherwise only with
+  `.heap` (a saturated count).
 * `cells_dec_step`: the release wrapper over `Gen.decArr`. A counted value is released
-  (`Own.Rc.dropAll`; a natural's counted leaf cell like any other cell), a static leaf cell is
-  left alone. That the release keeps the static cells is the named premise `DecArrKeepsStatics`.
+  (`Own.Rc.dropAll`; a natural's counted leaf cell like any other cell), an immediate is left
+  alone.
 
 The register relation `CellsEnvRel` carries over: the marker binds no source register, and the
 dummy `d` is absent from the source environment. -/
@@ -178,10 +180,10 @@ theorem CellsCursor.step_tagCall {R : Rt.NatCells.CellTables} {P : Cfg.Program}
 /-- **A marker keeps the register relation**: it binds no source register, and its dummy result
 lands in a register absent from the source environment. -/
 theorem CellsEnvRel.insert_absent {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
-    {fd : Cfg.Fun} {addresses : AddressMap} {S : StaticSet} {bound : Nat} {fr : Cfg.Frame}
-    {target : Lir.Env} (h : CellsEnvRel R W fd addresses S bound fr target) {d : Nat}
+    {fd : Cfg.Fun} {addresses : AddressMap} {bound : Nat} {fr : Cfg.Frame}
+    {target : Lir.Env} (h : CellsEnvRel R W fd addresses bound fr target) {d : Nat}
     (absent : fr.env.get? d = none) (w : Word) (tail : List Cfg.Instr) :
-    CellsEnvRel R W fd addresses S bound { fr with rest := tail } (target.insert d w) := by
+    CellsEnvRel R W fd addresses bound { fr with rest := tail } (target.insert d w) := by
   have hne : ∀ {x v}, fr.env.get? x = some v → d ≠ x := fun hx heq => by
     subst heq; rw [absent] at hx; cases hx
   exact
@@ -237,9 +239,8 @@ theorem cellsTablesOf_dec_abi (F : Fir.Program) (P : Program) (pairs : List (Nat
 /-- **The counted increment of a register at `Heap true`.** The call
 `.bind d (.fir (.call g [.var x, .lit (.nat 1)]))` of the increment wrapper `g` over `Procs.inc`
 increments the value of `x`: the owned heap moves to `Own.Rc.inc H value 1` under the allocator
-invariant, the external counts gaining the value's reference, every static leaf cell is kept, and
-the cursor and the register relation move past the marker. Otherwise the run stops with `.heap`
-(a saturated count). -/
+invariant, the external counts gaining the value's reference, and the cursor and the register
+relation move past the marker. Otherwise the run stops with `.heap` (a saturated count). -/
 theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.Program}
     {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
@@ -252,20 +253,20 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (permission : Own.Rc.CanDup H value) (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem ext ctx base bump limit slots lists)
-    (statics : StaticNatCells mem S) (home : StaticHome slots S) {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (running : target.dsts = []) (callers : List Lir.Frame) :
     (∃ H' mem' cost after, after.dsts = [] ∧ Own.Rc.inc H value 1 = some H' ∧
       UnifiedAllocatorReady H' addresses mem' (fun k => ext k + Own.Rc.refsIn k [value]) ctx base
         bump limit slots lists ∧
-      StaticNatCells mem' S ∧ ArrKindsPreserved H H' addresses addresses mem mem' ∧
+      ArrKindsPreserved H H' addresses addresses mem mem' ∧
       LiveBack H H' ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
-      CellsEnvRel R W fd addresses S bound { source with rest := tail } after.env) ∨
+      CellsEnvRel R W fd addresses bound { source with rest := tail } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
   have has : ∀ a ∈ [Fir.Arg.var x, .lit (.nat 1)], TagArg R source.fn a := by
     intro a ha
@@ -295,44 +296,29 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
       Own.Rc.inc H value 1 = some H1 →
       UnifiedAllocatorReady H1 addresses mem1 (fun k => ext k + Own.Rc.refsIn k [value]) ctx base
         bump limit slots lists →
-      StaticNatCells mem1 S → ArrKindsPreserved H H1 addresses addresses mem mem1 →
+      ArrKindsPreserved H H1 addresses addresses mem mem1 →
       ∃ (H' : Own.Heap true) (mem' : Memory) (cost : Nat) (after : Lir.Frame), after.dsts = [] ∧ Own.Rc.inc H value 1 = some H' ∧
         UnifiedAllocatorReady H' addresses mem' (fun k => ext k + Own.Rc.refsIn k [value]) ctx
           base bump limit slots lists ∧
-        StaticNatCells mem' S ∧ ArrKindsPreserved H H' addresses addresses mem mem' ∧
+        ArrKindsPreserved H H' addresses addresses mem mem' ∧
         LiveBack H H' ∧
         Sem.Star (Lir.semStep lp)
           { mem, ctx, stack := { fn := tfn, label := tlabel, pos := tpos, env := tenv } :: callers }
           cost { mem := mem', ctx, stack := after :: callers } ∧
         CellsCursor R P lp { source with rest := tail } after ∧
-        CellsEnvRel R W fd addresses S bound { source with rest := tail } after.env := by
-    intro H1 mem1 hstep hinc ready1 statics1 kinds1
+        CellsEnvRel R W fd addresses bound { source with rest := tail } after.env := by
+    intro H1 mem1 hstep hinc ready1 kinds1
     refine ⟨H1, mem1, 1 + 0 + 1,
       { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv.insert d 1 }, rfl, hinc, ready1,
-      statics1, kinds1, LiveBack.of_inc hinc, ?_, hcur _ [], env.insert_absent absent 1 tail⟩
+      kinds1, LiveBack.of_inc hinc, ?_, hcur _ [], env.insert_absent absent 1 tail⟩
     exact Rt.Rc.Array.star_call1 hF hb hpos hst' ha1 hwrap hb1
       (incWrapper_returns hwrap hproc hstep) (.refl _)
-  rcases hcw with hvw | ⟨n, rfl, _, hSw⟩
-  · rcases ready.inc_or_fails hproc hvw permission with
+  rcases ready.inc_or_fails hproc hcw permission with
       ⟨H1, mem1, hinc, hstep, ready1, _, _⟩ | hfail
-    · exact .inl (cont H1 mem1 hstep hinc ready1
-        (StaticNatCells.of_incStep ready.idle statics home hvw
-          (fun l hl => canDup_live (hl ▸ permission)) hstep)
-        (inc_arrKinds ready hvw (fun l hl => canDup_live (hl ▸ permission)) hinc hstep))
-    · exact .inr (failsHeap_of_reaches (Sem.Reaches.star
-        (incCall_enter hF hb hwrap hproc hpos hst' hx mem ctx callers) (hfail _ 0)))
-  · obtain ⟨limbs, hc⟩ := statics w n hSw
-    have hev : Lir.Cond.holds .tnz .w64 w 1 = false := by
-      simp [Lir.Cond.holds, hc.view.even]
-    have hload : Lir.loadWord mem .w32 .zero (w + 4) = some (UInt64.ofNat Rt.immortalRc) :=
-      hc.count.load (by decide)
-    have hstep : IncStep mem w mem := .inr (.inl ⟨_, hev, hload, by decide, rfl⟩)
-    have hinc : Own.Rc.inc H (.lit (.nat n)) 1 = some H := by
-      simp [Own.Rc.inc, Own.Rc.changeCount]
-    have he : ext = (fun k => ext k + Own.Rc.refsIn k [.lit (.nat n)]) := funext fun k => by
-      simp [Own.Rc.refsIn]
-    exact .inl (cont H mem hstep hinc (he ▸ ready) statics
-      (Rt.Rc.Array.ArrKindsPreserved.refl _ _ _))
+  · exact .inl (cont H1 mem1 hstep hinc ready1
+      (inc_arrKinds ready hcw (fun l hl => canDup_live (hl ▸ permission)) hinc hstep))
+  · exact .inr (failsHeap_of_reaches (Sem.Reaches.star
+      (incCall_enter hF hb hwrap hproc hpos hst' hx mem ctx callers) (hfail _ 0)))
 
 /-! ## `dec` -/
 
@@ -356,10 +342,8 @@ theorem decWrapper_returns {lp : Lir.Program} {g p : Nat}
 `.bind d (.fir (.call g [.var x]))` of the release wrapper `g` over `Gen.decArr` releases the value
 of `x`: the owned heap moves to `Own.Rc.dropAll H [value]` under the allocator invariant, the
 external counts giving up the value's reference. A counted cell, a natural's leaf cell among
-them, is released; an immediate and a static leaf cell are left alone. Every reserved slot is
-kept, so the static cells stay in their slots; that their bytes are kept is `DecArrKeepsStatics`.
-The release cannot fail. -/
-theorem cells_dec_step (keeps : DecArrKeepsStatics) {R : Rt.NatCells.CellTables}
+them, is released; an immediate is left alone. The release cannot fail. -/
+theorem cells_dec_step {R : Rt.NatCells.CellTables}
     {P : Cfg.Program} {lp : Lir.Program}
     {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
@@ -372,20 +356,19 @@ theorem cells_dec_step (keeps : DecArrKeepsStatics) {R : Rt.NatCells.CellTables}
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [value]) ctx
       base bump limit slots lists)
-    (statics : StaticNatCells mem S) (home : StaticHome slots S) {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (running : target.dsts = []) (callers : List Lir.Frame) :
     ∃ H' mem' slots' lists' cost after, after.dsts = [] ∧ Own.Rc.dropAll H [value] = some H' ∧
       UnifiedAllocatorReady H' addresses mem' ext ctx base bump limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       ArrKindsPreserved H H' addresses addresses mem mem' ∧ LiveBack H H' ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
-      CellsEnvRel R W fd addresses S bound { source with rest := tail } after.env := by
+      CellsEnvRel R W fd addresses bound { source with rest := tail } after.env := by
   have has : ∀ a ∈ [Fir.Arg.var x], TagArg R source.fn a := by
     intro a ha
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -408,57 +391,16 @@ theorem cells_dec_step (keeps : DecArrKeepsStatics) {R : Rt.NatCells.CellTables}
   have hb1 : Lir.bindParams {} (Cfg.Rc.Native.decrementWrapper p).params [w] =
       some (({} : Lir.Env).insert 0 w) := by
     simp [Cfg.Rc.Native.decrementWrapper, Lir.bindParams]
-  rcases hcw with hvw | ⟨n, rfl, _, hSw⟩
-  · obtain ⟨H', mem', slots', lists', charges, hkept, hdrop, ready', _, htag, hret0⟩ :=
-      Rt.Rc.Array.decArr_release_unified_tags_kept hproc ready hvw
-    refine ⟨H', mem', slots', lists', (charges + 0 + 1) + 0 + 1,
-      { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv.insert d 1 }, rfl, hdrop, ready',
-      keeps lp p hproc H addresses mem ext ctx base bump limit slots lists S value w charges mem'
-        ready statics home hvw hret0,
-      home.mono hkept, Rt.Rc.Array.TagPreserved.to_arrKindsPreserved (fun _ _ => rfl) htag,
-      LiveBack.of_dropAll H [value] hdrop, ?_, hcur _ [], env.insert_absent absent 1 tail⟩
-    exact Rt.Rc.Array.star_call1 (c := charges + 0 + 1) (c' := 0) hF hb hpos hst' ha1 hwrap hb1
-      (decWrapper_returns hwrap hproc hret0) (.refl _)
-  · obtain ⟨limbs, hc⟩ := statics w n hSw
-    have hev : Lir.Cond.holds .tnz .w64 w 1 = false := by
-      simp [Lir.Cond.holds, hc.view.even]
-    have hload : Lir.loadWord mem .w32 .zero (w + 4) = some (UInt64.ofNat Rt.immortalRc) :=
-      hc.count.load (by decide)
-    have hret0 : Returns0 lp p (decArrEnv w) mem ctx 0 mem :=
-      Rt.Rc.Array.decArr_returns_static hproc mem ctx hev hload Rt.Rc.Array.immortal_slt_zero
-    have he : (fun k => ext k + Own.Rc.refsIn k [.lit (.nat n)]) = ext := funext fun k => by
-      simp [Own.Rc.refsIn]
-    refine ⟨H, mem, slots, lists, (0 + 0 + 1) + 0 + 1,
-      { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv.insert d 1 }, rfl,
-      by simp [Own.Rc.dropAll, Own.Rc.releaseOne], he ▸ ready, statics, home,
-      Rt.Rc.Array.ArrKindsPreserved.refl _ _ _, LiveBack.refl H, ?_, hcur _ [],
-      env.insert_absent absent 1 tail⟩
-    exact Rt.Rc.Array.star_call1 (c := 0 + 0 + 1) (c' := 0) hF hb hpos hst' ha1 hwrap hb1
-      (decWrapper_returns hwrap hproc hret0) (.refl _)
+  obtain ⟨H', mem', slots', lists', charges, -, hdrop, ready', _, htag, hret0⟩ :=
+    Rt.Rc.Array.decArr_release_unified_tags_kept hproc ready hcw
+  refine ⟨H', mem', slots', lists', (charges + 0 + 1) + 0 + 1,
+    { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv.insert d 1 }, rfl, hdrop, ready',
+    Rt.Rc.Array.TagPreserved.to_arrKindsPreserved (fun _ _ => rfl) htag,
+    LiveBack.of_dropAll H [value] hdrop, ?_, hcur _ [], env.insert_absent absent 1 tail⟩
+  exact Rt.Rc.Array.star_call1 (c := charges + 0 + 1) (c' := 0) hF hb hpos hst' ha1 hwrap hb1
+    (decWrapper_returns hwrap hproc hret0) (.refl _)
 
 /-! ## The static drop -/
-
-/-- **A static drop by `freeLeaf` keeps every static leaf cell.** The run of
-`Rt.Rc.Gen.freeLeaf` on the word of a value that is an immediate or the only reference to a cell
-without references, from an idle allocator state holding that reference outside the heap and
-with the static cells of `S` each in a reserved slot: `freeLeaf_release_unified`'s outcome, and
-the static cells of `S` are kept, each still in a reserved slot. -/
-def FreeLeafKeepsStatics : Prop :=
-  ∀ (lp : Lir.Program) (fn : Nat), lp.funcs[fn]? = some Rt.Rc.Gen.freeLeaf →
-    ∀ (H : Own.Heap true) (addresses : AddressMap) (mem : Memory) (ext : Nat → Nat)
-      (ctx base bump limit : Word) (slots : List Slot) (lists : Nat → List Word)
-      (S : StaticSet) (v : Own.RVal) (w : Word),
-      UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [v]) ctx base bump
-        limit slots lists →
-      StaticNatCells mem S → StaticHome slots S → valueWord addresses v = some w →
-      (∀ l, v = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
-        ∀ k, Own.Rc.refsIn k body.fields = 0) →
-      ∃ (H' : Own.Heap true) (mem' : Memory) (slots' : List Slot) (lists' : Nat → List Word),
-        Own.Rc.dropAll H [v] = some H' ∧
-        UnifiedAllocatorReady H' addresses mem' ext ctx base bump limit slots' lists' ∧
-        Rt.Rc.Array.LiveTagPreserved H' addresses mem mem' ∧
-        Returns1 lp fn (decArrEnv w) mem ctx 0 1 mem' ∧
-        StaticNatCells mem' S ∧ StaticHome slots' S
 
 /-- The static drop's call takes and returns tagged words. -/
 theorem cellsTablesOf_freeLeaf_abi (F : Fir.Program) (P : Program)
@@ -474,10 +416,9 @@ theorem cellsTablesOf_freeLeaf_abi (F : Fir.Program) (P : Program)
   exact ⟨(fun _ h => nomatch h), rfl⟩
 
 /-- **A static drop at `Heap true`.** The call `.bind d (.fir (.call g [.var x]))` of
-`Gen.freeLeaf` releases the value of `x`, which is not a literal (a static drop's variable has an
-array shape, `ArrayNative.staticDrop_not_lit`) and is an immediate or the only reference to a cell
+`Gen.freeLeaf` releases the value of `x`, which is an immediate or the only reference to a cell
 without references (`hleaf`, as in `arr_free_marker_step`). The release cannot fail. -/
-theorem cells_free_step (keeps : FreeLeafKeepsStatics) {R : Rt.NatCells.CellTables}
+theorem cells_free_step {R : Rt.NatCells.CellTables}
     {P : Cfg.Program} {lp : Lir.Program}
     {W : WordDefs.WordDefs} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
@@ -487,25 +428,23 @@ theorem cells_free_step (keeps : FreeLeafKeepsStatics) {R : Rt.NatCells.CellTabl
     (tagged : R.varWidth source.fn x = none) (dummy : R.varWidth source.fn d = none)
     (hproc : lp.funcs[g]? = some Rt.Rc.Gen.freeLeaf)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
-    (notLit : ∀ k, value ≠ .lit k)
     (hleaf : ∀ l, value = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
       ∀ k, Own.Rc.refsIn k body.fields = 0)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet}
+    {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem (fun k => ext k + Own.Rc.refsIn k [value]) ctx
       base bump limit slots lists)
-    (statics : StaticNatCells mem S) (home : StaticHome slots S) {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
+    {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
     (running : target.dsts = []) (callers : List Lir.Frame) :
     ∃ H' mem' slots' lists' cost after, after.dsts = [] ∧ Own.Rc.dropAll H [value] = some H' ∧
       UnifiedAllocatorReady H' addresses mem' ext ctx base bump limit slots' lists' ∧
-      StaticNatCells mem' S ∧ StaticHome slots' S ∧
       ArrKindsPreserved H H' addresses addresses mem mem' ∧ LiveBack H H' ∧
       Sem.Star (Lir.semStep lp) { mem, ctx, stack := target :: callers } cost
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
-      CellsEnvRel R W fd addresses S bound { source with rest := tail } after.env := by
+      CellsEnvRel R W fd addresses bound { source with rest := tail } after.env := by
   have has : ∀ a ∈ [Fir.Arg.var x], TagArg R source.fn a := by
     intro a ha
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -519,10 +458,6 @@ theorem cells_free_step (keeps : FreeLeafKeepsStatics) {R : Rt.NatCells.CellTabl
     · exact hlive (.var x) List.mem_cons_self x rfl hf
     · simp [tagged] at hr
   obtain ⟨w, hcw, hx⟩ := env.words.word frameLookup hnotOm
-  have hvw : valueWord addresses value = some w := by
-    rcases hcw with hvw | ⟨n, hv, _, _⟩
-    · exact hvw
-    · exact absurd hv (notLit _)
   obtain ⟨tfn, tlabel, tpos, tenv, tdsts⟩ := target
   simp only at running
   subst running
@@ -531,12 +466,11 @@ theorem cells_free_step (keeps : FreeLeafKeepsStatics) {R : Rt.NatCells.CellTabl
     simp [Lir.evalArgs, Lir.Arg.eval, hx]
   have hb1 : Lir.bindParams {} Rt.Rc.Gen.freeLeaf.params [w] = some (decArrEnv w) := by
     first | rfl | simp [Rt.Rc.Gen.freeLeaf, Lir.bindParams, decArrEnv]
-  obtain ⟨H', mem', slots', lists', hdrop, ready', htag, hret1, statics', home'⟩ :=
-    keeps lp g hproc H addresses mem ext ctx base bump limit slots lists S value w ready statics
-      home hvw hleaf
+  obtain ⟨H', mem', slots', lists', -, -, hdrop, ready', -, htag, hret1⟩ :=
+    Rt.Rc.Array.freeLeaf_release_unified_kept hproc ready hcw hleaf
   refine ⟨H', mem', slots', lists', 0 + 0 + 1,
     { fn := tfn, label := tlabel, pos := tpos + 1, env := tenv.insert d 1 }, rfl, hdrop, ready',
-    statics', home', Rt.Rc.Array.TagPreserved.to_arrKindsPreserved (fun _ _ => rfl) htag,
+    Rt.Rc.Array.TagPreserved.to_arrKindsPreserved (fun _ _ => rfl) htag,
     LiveBack.of_dropAll H [value] hdrop, ?_, hcur _ [], env.insert_absent absent 1 tail⟩
   exact Rt.Rc.Array.star_call1 (c := 0) (c' := 0) hF hb hpos hst' ha1 hproc hb1 hret1 (.refl _)
 

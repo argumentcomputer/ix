@@ -43,16 +43,15 @@ theorem mono_rawDstTail (w : Src.Width) (x t : VReg) : Mono (rawDstTail w x t) :
 /-- Binding a raw `x` keeps `CellsEnvRel`, given `x`'s raw word and the other registers below
 the bound. -/
 theorem CellsEnvRel.insertRawDst {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
-    {fd : Cfg.Fun} {addresses addresses' : AddressMap} {S S' : StaticSet} {bound : Nat}
-    {fr : Cfg.Frame} {ρl ρl' : Lir.Env} (h : CellsEnvRel R W fd addresses S bound fr ρl)
+    {fd : Cfg.Fun} {addresses addresses' : AddressMap} {bound : Nat}
+    {fr : Cfg.Frame} {ρl ρl' : Lir.Env} (h : CellsEnvRel R W fd addresses bound fr ρl)
     {x : Nat} {v : Own.RVal} {w : Src.Width} (hx : x < bound) (hxw : R.varWidth fr.fn x = some w)
     {word : Word} (hxv : ρl'[x]? = some word) (hrv : RawValW w v word)
     (hkeep : ∀ y, y < bound → y ≠ x → ρl'[y]? = ρl[y]?)
     (haddr : ∀ y l, fr.env.get? y = some (.loc l) → addresses' l = addresses l)
-    (hS : ∀ a n, S a n → S' a n)
     (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth fr.fn) fd) (fr.env.insert x v))
     (hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord v) (rest : List Cfg.Instr) :
-    CellsEnvRel R W fd addresses' S' bound { fr with rest, env := fr.env.insert x v } ρl' where
+    CellsEnvRel R W fd addresses' bound { fr with rest, env := fr.env.insert x v } ρl' where
   words := {
     dom := fun {y u} hy => by
       rw [Src.NatMap.get?_insert] at hy
@@ -69,7 +68,7 @@ theorem CellsEnvRel.insertRawDst {R : Rt.NatCells.CellTables} {W : WordDefs.Word
         exact absurd (omitW_of_raw hxw) hD
       · rename_i ne
         obtain ⟨w', hw, hρ⟩ := h.words.word hy hD
-        exact ⟨w', hw.transfer hS (fun l hl => haddr y l (hl ▸ hy)),
+        exact ⟨w', hw.transfer (fun l hl => haddr y l (hl ▸ hy)),
           (hkeep y (h.words.dom hy) ne).trans hρ⟩ }
   raws := h.raws.insert_raw_of h.words.dom hxw hrv hxv hkeep
   imm := himm
@@ -117,28 +116,27 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     (hok : ArrWrapperOk lp t wrapId ll)
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hnat : ∀ m, ok (Own.natBody m))
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
     (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
-    (hlit : ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
     (htag64 : ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
       ∀ k, u.natIn H = some k → k < 2 ^ 63)
     (hfit : ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S' ρl' c,
+    (∃ mem' addresses' bump' slots' lists' ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump' limit regionBytes slots' lists' S' ∧
-      (∀ rs, CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump' limit regionBytes slots' lists' ∧
+      (∀ rs, CellsEnvRel R W fd addresses' bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
@@ -171,7 +169,7 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
   have hCt : Ext C s2 := (mono_rawDstTail w x s1.fresh htail hl2 ho2).1.ext hC
   have hC1 : Ext C s1 := let h := hg2.ext hCt; ⟨h.done, h.cur⟩
   obtain ⟨ρ1, hstar1, hkeep1, hargs, hreads⟩ := coerceTagged_star (mem := mem) (ctx := ctx)
-    (rest := rest) hF hH hws hco hC1 hl ho hsup rel.words rel.raws hlive hvs hns hlit htag64
+    (rest := rest) hF hH hws hco hC1 hl ho hsup rel.words rel.raws hlive hvs hns htag64
   have hrep := slowArg_natRep inv hargs hns
   have hkn : KnownArgs las (as.map (R.known fr.fn)) ns :=
     knownArgs_of_zip (by simp [hlen]) hkz
@@ -181,11 +179,11 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
       ⟨hl1.cur, hl1.done⟩ ho1
       (isWord_of_isNatPrim hop) hdec hg hinc hu hwrap hp hok huq hnat (hent hdec) hargs hreads'
       hrep hkn (hdup vs hvs) hns hsem inv rest with
-    ⟨uw, mem'', r, H'', a'', b'', sl'', li'', S'', ρj, c, hstar2, hxj, hkeep2, hpl', hss, hvw,
+    ⟨uw, mem'', r, H'', a'', b'', sl'', li'', ρj, c, hstar2, hxj, hkeep2, hpl', hss, hvw,
       -, -⟩ | ⟨c, hheap⟩
   · rw [hpl0] at hpl'
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hpl'
-    have hrep2 : NatRep mem'' n uw := cellWord_natRep_natIn hss.inv rfl (.inl hvw)
+    have hrep2 : NatRep mem'' n uw := cellWord_natRep_natIn hss.inv rfl hvw
     obtain ⟨ρl', hstar3, hxr, hkeep3⟩ := rawDst_tail_star (ctx := ctx) (rest := rest) hF hH htail
       hC hl2 ho2 (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) hg2.fresh) hxj hrep2 hnw
     have hkeep : ∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]? := fun y hy hyx => by
@@ -202,10 +200,10 @@ theorem instrRaw_natRawDst_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {
     have hwl : W.mem fr.fn x = true → NatCells.WordLits.IsWord (.lit (.nat n)) := fun hm => by
       rcases NatCells.WordLits.wordRhs_prim (hfun.bind blk hb x _ hi hm) with
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
-    exact .inl ⟨mem'', a'', b'', sl'', li'', S'', ρl', _, hstar1.trans (hstar2.trans hstar3),
+    exact .inl ⟨mem'', a'', b'', sl'', li'', ρl', _, hstar1.trans (hstar2.trans hstar3),
       hss,
       fun rs => rel.insertRawDst (v := .lit (.nat n)) hx hxw hxr ⟨hnw, rfl⟩
-        (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr hss.statics himm' hwl rs,
+        (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) haddr himm' hwl rs,
       hkeep⟩
   · refine .inr ⟨c, fun clock => ?_⟩
     simpa using Sem.Reaches.star hstar1 (hheap clock)
@@ -246,13 +244,13 @@ every natural is below `2^64`. -/
 theorem rawOperands_below {f : Fir.FunId} {R : Rt.NatCells.CellTables} {fd : Cfg.Fun}
     {ok : Own.Body → Prop} {H : Own.Heap true} {addresses : AddressMap}
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
-    {slots : List Slot} {lists : Nat → List Word} {S : StaticSet} {bound : Nat}
+    {slots : List Slot} {lists : Nat → List Word} {bound : Nat}
     {ρ : Own.Env} {ρl : Lir.Env}
-    (words : CellWords addresses S (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
+    (words : CellWords addresses (OmitW (R.varWidth f) (Rt.Proof.Fused R.base fd)) bound ρ ρl)
     (raws : RawWordsW (R.varWidth f) ρ ρl)
     (himm : ImmEnv (Rt.NatCells.immVarsOf (R.varWidth f) fd) ρ)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S) :
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists) :
     ∀ {as : List Fir.Arg} {vs : List Own.RVal} {ns : List Nat},
       (∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a) →
       (∀ a ∈ as, R.wideOperand f a = false) →
@@ -426,10 +424,10 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op as)))).run st = .ok (true, st'))
     (hC : Ext C st') (hl : Labels st) (ho : Open st) {bound : Nat} (hsup : bound ≤ st.fresh)
     (hx : x < bound) {ok : Own.Body → Prop}
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
@@ -437,14 +435,14 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     (hb64 : ∀ y u k, .var y ∈ as → R.below64 f y = true → fr.env.get? y = some u →
       u.natIn H = some k → k < 2 ^ 64)
     (hfit : ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
     ∃ ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses mem (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump limit regionBytes slots lists S ∧
-      (∀ rs, CellsEnvRel R W fd addresses S bound
+      SlowStep ok H addresses mem H' addresses mem (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump limit regionBytes slots lists ∧
+      (∀ rs, CellsEnvRel R W fd addresses bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) := by
   subst hfn
@@ -490,7 +488,7 @@ theorem instrRaw_natRaw64_sim {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {f
     exact ⟨ρl', _, hs1.trans hs2, by rw [hext]; exact SlowStep.refl inv,
       fun rs => rel.insertRawDst (v := .lit (.nat n)) hx hxw hxr hrv
         (fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx) (fun _ _ _ => rfl)
-        (fun _ _ h => h) himm' hwl rs,
+        himm' hwl rs,
       hkeep⟩
   · exact absurd hge (Nat.not_le.mpr hn64)
 

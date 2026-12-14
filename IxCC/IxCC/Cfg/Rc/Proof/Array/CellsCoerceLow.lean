@@ -448,7 +448,7 @@ the `.packed .w64` array functions): on a raw word `u` in `r`, the run reaches t
 holding the word of the model's placement of `u.toNat` (`Own.Plain.placeNat`): below `2^63` the
 immediate `2u + 1`, the heap and memory unchanged; from `2^63` on a fresh counted leaf cell of
 one limb and one reference, owned by the caller, under the allocator invariant, with the
-addresses of the live cells and the static cells kept. When the allocator has no room the run
+addresses of the live cells kept. When the allocator has no room the run
 stops with `.heap`. Every register below `st.fresh` other than `x` is kept. -/
 theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
@@ -461,16 +461,15 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
     {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m))
     {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    {S : StaticSet}
-    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ uw mem'' v H'' addresses'' bump'' slots'' lists'' S'' ρl' c,
+    (∃ uw mem'' v H'' addresses'' bump'' slots'' lists'' ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem'' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
       ρl'[x]? = some uw ∧ (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) ∧
       Own.Plain.placeNat H0 u.toNat = (v, H'') ∧
-      SlowStep ok H0 addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
+      SlowStep ok H0 addresses mem H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump'' limit regionBytes slots'' lists'' ∧
       valueWord addresses'' v = some uw ∧
       NatRep mem'' u.toNat uw ∧
       ((u.toNat < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * u.toNat + 1)) ∨
@@ -537,16 +536,16 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
       simpa using hbbody
     have hca : ∀ y, r = .v y → y ≠ st.fresh := fun y hy => Nat.ne_of_lt (hr y hy)
     rcases leafCounted_spec (P := lp) (fn := fn) (lbl := off + (st.next + 1)) hF hbb hf hbody'
-        hu hca hge inv.ready inv.ordered inv.statics inv.home with
-      ⟨uc, mem', bump', slots', lists', c', hstar2, hpl, hready2, ⟨cls, cap, hleaf⟩, hS2,
-        home2, hk2⟩ | hfail
+        hu hca hge inv.ready inv.ordered with
+      ⟨uc, mem', bump', slots', lists', c', hstar2, hpl, hready2, ⟨cls, cap, hleaf⟩,
+        hk2⟩ | hfail
     · have h3 := hjoin (k := 0) (ρ := ρl.insert st.fresh uc) (m := mem') uc hbb
         (by rw [hbody']; try rfl) hbterm.symm (by simp) (by omega)
       have hpc := placeNat_cells hpl
-      have hstep : SlowStep ok H0 addresses mem S (H0.alloc .rc (Own.natBody u.toNat)).2
+      have hstep : SlowStep ok H0 addresses mem (H0.alloc .rc (Own.natBody u.toNat)).2
           (placeAddr addresses H0.size uc) mem'
           (fun k => ext k + Own.Rc.refsIn k [.loc H0.size]) ctx base bump' limit regionBytes
-          slots' lists' S :=
+          slots' lists' :=
         { inv :=
             { ready := hready2
               ordered := Own.Rc.heapOk_alloc inv.ordered ⟨rfl, Nat.zero_lt_one, fun k hk => by
@@ -559,8 +558,6 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
                 · rw [hpc.2.2 ℓ rc m b hc (Nat.le_of_not_lt hl)]
                   exact hnat _
               extent := inv.extent
-              statics := hS2
-              home := home2
               packed := inv.packed.transfer inv.ready hk2 fun ℓ rc m b hc harr => by
                 by_cases hl : ℓ < H0.size
                 · rw [hpc.2.1 ℓ hl] at hc
@@ -571,10 +568,9 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
           addrs := fun k rc m b hk => by
             have hlt := Own.Proof.cell?_some hk
             simp [placeAddr, Nat.ne_of_lt hlt]
-          kinds := hk2
-          statics := fun _ _ h => h }
+          kinds := hk2 }
       refine .inl ⟨uc, mem', .loc H0.size, _, placeAddr addresses H0.size uc, bump', slots',
-        lists', S, _, _, (Lir.star_of_step h1).trans ((hstar2 rest).trans h3),
+        lists', _, _, (Lir.star_of_step h1).trans ((hstar2 rest).trans h3),
         by simp, ?_, hpl, hstep, placeAddr_new _ _ _, .inr ⟨hge, _, NatLeafCell.view hleaf⟩,
         .inr ⟨_, _, _, hleaf⟩⟩
       intro y hy hyx
@@ -602,7 +598,7 @@ theorem checked64Cells_counted_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Wo
     have hw := retag_word hlt
     have hext : (fun k => ext k + Own.Rc.refsIn k [.lit (.nat u.toNat)]) = ext :=
       funext fun k => by simp [Own.Rc.refsIn]
-    refine .inl ⟨u + u + 1, mem, .lit (.nat u.toNat), H0, addresses, bump, slots, lists, S, _, 0,
+    refine .inl ⟨u + u + 1, mem, .lit (.nat u.toNat), H0, addresses, bump, slots, lists, _, 0,
       (Lir.star_of_step h1).trans h2,
       by simp, ?_, placeNat_small H0 hlt, hext ▸ SlowStep.refl inv,
       by simp [valueWord, natWord_of_lt hlt, hw], .inl ⟨hlt, hw⟩, .inl ⟨hlt, hw⟩⟩

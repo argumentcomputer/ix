@@ -30,10 +30,10 @@ theorem FusedDoneCells.at_head {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {bloc
 
 /-- **`TestedWord` at the head of a block** whose body is the consumption of `sourceBody`. -/
 theorem TestedWord.at_head {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
-    {addresses : AddressMap} {S : StaticSet} {fn t : Nat} {env : Own.Env}
+    {addresses : AddressMap} {fn t : Nat} {env : Own.Env}
     {sourceBody : List Cfg.Instr} {target : Lir.Env}
     (empty : sourceBody = [] → block.body = []) :
-    TestedWord R fd block addresses S { fn, blk := t, rest := sourceBody, env } target := by
+    TestedWord R fd block addresses { fn, blk := t, rest := sourceBody, env } target := by
   cases sourceBody with
   | cons _ _ => exact TestedWord.of_rest (by simp)
   | nil =>
@@ -47,7 +47,7 @@ with the `CellsCursor` `cursor` and the register relation `envRel` over the envi
 which is bounded and constructor-compatible. Then the source frame at `t`, whose rest is the
 source body, has its `CellsFrameState`. -/
 theorem CellsFrameState.at_block {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {slow : Rt.NatCells.NatSlow} {lp : Lir.Program} {addresses : AddressMap} {S : StaticSet}
+    {slow : Rt.NatCells.NatSlow} {lp : Lir.Program} {addresses : AddressMap}
     {H : Own.Heap true} {bound : Nat} {function : Cfg.Fun} {fn t : Nat} {env : Own.Env}
     {target : Lir.Frame} {uniqSets : ArrayUniq.ProgramUniqSets} {tb : Cfg.Block}
     {body : List Cfg.Instr}
@@ -57,12 +57,12 @@ theorem CellsFrameState.at_block {F : Fir.Program} {P : Program} {pairs : List (
         ArrayNative.consume P (layoutOf P) (cellsL F P) fn instr uniqSets true true) = .ok body)
     (cursor : CellsCursor (cellsTablesOf F P pairs slow) (consumed P pairs) lp
       { fn, blk := t, rest := body, env } target)
-    (envRel : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses S bound
+    (envRel : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses bound
       { fn, blk := t, rest := body, env } target.env)
     (bounded : Own.Plain.EnvBounded H.size env)
     (compatible : ArrFusedCtorOk (arrTablesOf P pairs)
       (Rt.Proof.Fused (cellsTablesOf F P pairs slow).base function) env) :
-    CellsFrameState F P pairs slow lp addresses S H bound function
+    CellsFrameState F P pairs slow lp addresses H bound function
       { fn, blk := t, rest := tb.body, env } target uniqSets := by
   have empty : ∀ block, function.blocks[t]? = some block → tb.body = [] → block.body = [] := by
     intro block found hnil

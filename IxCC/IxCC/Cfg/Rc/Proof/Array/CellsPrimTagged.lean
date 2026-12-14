@@ -134,20 +134,20 @@ theorem primCells_nat_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {ok : Own.Body → Prop} (hnat : ∀ m, ok (Own.natBody m)) (hentry : EntryOk lp g op ok)
     {ρ : Lir.Env} {H0 : Own.Heap true} {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    {S : StaticSet} {vs : List Own.RVal} {ns : List Nat} {n : Nat}
-    (hargs : ListRel (SlowArg ρ addresses S) las vs) (hreads : ∀ a ∈ las, ArgReads st.fresh a)
+    {vs : List Own.RVal} {ns : List Nat} {n : Nat}
+    (hargs : ListRel (SlowArg ρ addresses) las vs) (hreads : ∀ a ∈ las, ArgReads st.fresh a)
     (hrep : RepArgs ρ mem las ns) (hk : KnownArgs las known ns)
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v) (hns : Own.Plain.natArgsIn H0 vs = some ns)
     (hsem : op.sem ns = some (.nat n))
-    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' S'' ρj c,
+    (∃ uw mem'' r H'' addresses'' bump'' slots'' lists'' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
         (Lir.atState mem'' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[x]? = some uw ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
       Own.Plain.placeNat H0 n = (r, H'') ∧
-      SlowStep ok H0 addresses mem S H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
-        ctx base bump'' limit regionBytes slots'' lists'' S'' ∧
+      SlowStep ok H0 addresses mem H'' addresses'' mem'' (fun k => ext k + Own.Rc.refsIn k [r])
+        ctx base bump'' limit regionBytes slots'' lists'' ∧
       valueWord addresses'' r = some uw ∧
       NatRep mem'' n uw ∧
       ((n < 2 ^ 63 ∧ uw = UInt64.ofNat (2 * n + 1)) ∨
@@ -204,21 +204,21 @@ theorem primCells_dec_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn :
     {ρ : Lir.Env} {H0 H' : Own.Heap true} {addresses : AddressMap} {mem : Memory}
     {ext : Nat → Nat} {base bump limit : Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Word}
-    {S : StaticSet} {vs : List Own.RVal} {ns : List Nat} {b : Bool} {v : Own.RVal}
-    (hargs : ListRel (SlowArg ρ addresses S) las vs) (hreads : ∀ a ∈ las, ArgReads st.fresh a)
+    {vs : List Own.RVal} {ns : List Nat} {b : Bool} {v : Own.RVal}
+    (hargs : ListRel (SlowArg ρ addresses) las vs) (hreads : ∀ a ∈ las, ArgReads st.fresh a)
     (hrep : RepArgs ρ mem las ns) (hk : KnownArgs las known ns)
     (hdup : ∀ v ∈ vs, Own.Rc.CanDup H0 v) (hns : Own.Plain.natArgsIn H0 vs = some ns)
     (hsem : op.sem ns = some (.bool b))
     (heval : Own.Plain.evalPrim (ownTables T) H0 op vs = .ok (v, H'))
-    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H0 addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S' ρj c,
+    (∃ mem' addresses' bump' slots' lists' ρj c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρj rest) ∧
       ρj[x]? = some (if b then t else e) ∧ (∀ y, y < st.fresh → y ≠ x → ρj[y]? = ρ[y]?) ∧
       H' = H0 ∧
-      SlowStep ok H0 addresses mem S H0 addresses' mem' ext ctx base bump' limit regionBytes
-        slots' lists' S' ∧
+      SlowStep ok H0 addresses mem H0 addresses' mem' ext ctx base bump' limit regionBytes
+        slots' lists' ∧
       valueWord addresses' v = some (if b then t else e)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρ rest) (clock + c)

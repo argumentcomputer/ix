@@ -31,7 +31,7 @@ open IxCC.Own.Plain (Ctx JCtx)
 point pushed: on the context `Δ`, the lexical joins, and the source and owned join stacks. -/
 theorem CellsActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {slow : Rt.NatCells.NatSlow} {lp : Lir.Program} {H : Own.Heap true}
-    {addresses : AddressMap} {memory : X86.Memory} {S : StaticSet} {external : Nat → Nat}
+    {addresses : AddressMap} {memory : X86.Memory} {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {roots : List Own.RVal} {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry}
     {ownedJoins : List Own.Plain.JEntry} {j : Fir.JoinId} {params captured : List Fir.Var}
@@ -41,11 +41,11 @@ theorem CellsActivation.declare {F : Fir.Program} {P : Program} {pairs : List (N
     {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
     {jUniqs : Own.Plain.JUniq} {uniqSets : ArrayUniq.ProgramUniqSets} {uniqVars : Src.NatSet}
     {strictCtor0 : Bool} {duns : Own.Plain.DunSigs} {retDun : Bool} {jDuns : Own.Plain.JDun}
-    (before : CellsActivation F P pairs slow lp H addresses memory S external live Γ Δ sourceEnv
+    (before : CellsActivation F P pairs slow lp H addresses memory external live Γ Δ sourceEnv
       ownedEnv roots lex sourceJoins ownedJoins (.jp j params captured rec body cont) bound
       function source target borrows uniqs retUniq priv rslots slotVals jUniqs uniqSets uniqVars
       strictCtor0 duns retDun jDuns) :
-    CellsActivation F P pairs slow lp H addresses memory S external live Γ (Δ.insert j captured)
+    CellsActivation F P pairs slow lp H addresses memory external live Γ (Δ.insert j captured)
       sourceEnv ownedEnv roots ((j, live) :: lex)
       ({ id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
          isRec := rec } :: sourceJoins)
@@ -129,14 +129,14 @@ theorem cells_declare_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
            isRec := rec } :: sourceJoins) cont borrows bodies uniqs duns) :
     CellsPhysicalCode F P pairs slow lp clock sourceJoins (.jp j params captured rec body cont)
       borrows bodies uniqs duns := by
-  intro H addresses S external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
+  intro H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns uniqVars live Γ Δ
     sourceEnv ownedEnv roots lex ownedJoins sourceFunction function source target memory context
     base bump limit regionBytes slots lists callers sourceLookup before heap
-  show CellsResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+  show CellsResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins
       (.jp j params rec (Own.Plain.eraseCode body) (Own.Plain.eraseCode cont))) _ _ _ _ _ _ _ _
   rw [Fir.eval_jp]
-  exact next sourceEnv H addresses S external retUniq priv rslots slotVals jUniqs retDun jDuns
+  exact next sourceEnv H addresses external retUniq priv rslots slotVals jUniqs retDun jDuns
     uniqVars live Γ (Δ.insert j captured) sourceEnv ownedEnv roots ((j, live) :: lex) _
     sourceFunction function source target memory context base bump limit regionBytes slots lists
     callers sourceLookup before.declare heap

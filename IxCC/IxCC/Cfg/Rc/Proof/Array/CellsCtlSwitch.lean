@@ -37,28 +37,28 @@ private theorem run_bind_eq {α β : Type} {m : M α} {k : α → M β} {st st�
 `fusable`, `fusedTested`, and the comparison has a library entry), the switch's register holds
 the cell word of its value. -/
 def TestedWord (R : Rt.NatCells.CellTables) (fd : Cfg.Fun) (block : Cfg.Block)
-    (addresses : AddressMap) (S : StaticSet) (source : Cfg.Frame) (target : Lir.Env) : Prop :=
+    (addresses : AddressMap) (source : Cfg.Frame) (target : Lir.Env) : Prop :=
   ∀ init c a a', fusable R.base (useCounts fd) block = some (init, c, a, a') →
     Rt.NatCells.fusedTested source.fn R c a a' = true →
     (R.slow.entry (Rt.NatCells.compareOp c)).isSome = true → source.rest = [] →
     ∀ x alts d, block.term = .switch x alts d →
-    ∀ v, source.env.get? x = some v → ∃ w, CellWord addresses S v w ∧ target[x]? = some w
+    ∀ v, source.env.get? x = some v → ∃ w, CellWord addresses v w ∧ target[x]? = some w
 
 /-- Before the end of the block, `TestedWord` says nothing. -/
 theorem TestedWord.of_rest {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
-    {addresses : AddressMap} {S : StaticSet} {source : Cfg.Frame} {target : Lir.Env}
-    (h : source.rest ≠ []) : TestedWord R fd block addresses S source target :=
+    {addresses : AddressMap} {source : Cfg.Frame} {target : Lir.Env}
+    (h : source.rest ≠ []) : TestedWord R fd block addresses source target :=
   fun _ _ _ _ _ _ _ hr => absurd hr h
 
 /-- **`TestedWord` from the last instruction**: the block's last instruction binds `y` by a
 primitive, and `y` holds the cell word `w` of its value `v`. -/
 theorem TestedWord.of_last {R : Rt.NatCells.CellTables} {fd : Cfg.Fun} {block : Cfg.Block}
-    {addresses : AddressMap} {S : StaticSet} {source : Cfg.Frame} {target : Lir.Env}
+    {addresses : AddressMap} {source : Cfg.Frame} {target : Lir.Env}
     {y : Nat} {v : Own.RVal} {w : Word}
     (last : ∃ pre op as, block.body = pre ++ [.bind y (.fir (.prim op as))])
-    (value : source.env.get? y = some v) (word : CellWord addresses S v w)
+    (value : source.env.get? y = some v) (word : CellWord addresses v w)
     (register : target[y]? = some w) :
-    TestedWord R fd block addresses S source target := by
+    TestedWord R fd block addresses source target := by
   intro init c a a' hf _ _ _ x alts d hterm v' hv'
   obtain ⟨x', op', alts', d', hbody, _, hterm', _⟩ := fusable_some hf
   rw [hterm] at hterm'
@@ -601,7 +601,7 @@ private theorem complete_nil_switch_cells
     {source : Cfg.Frame} {off : Nat} {e : Cfg.Edge} {targetBlock : Cfg.Block}
     {pe : PEdge} {le : Lir.Edge} {mem : X86.Memory} {ctx : Word} {callers : List Lir.Frame}
     {ρl ρl' : Lir.Env} {s : Lir.State} {W : WordDefs.WordDefs} {addresses : AddressMap}
-    {S : StaticSet} {bound : Nat}
+    {bound : Nat}
     (lookup : P.fun? source.fn = some fd) (targetLookup : lp.funcs[source.fn]? = some function)
     (layout : LoweredCells R source.fn fd function starts)
     (start : starts.get? source.blk = some off)
@@ -611,14 +611,14 @@ private theorem complete_nil_switch_cells
     (hres : resolveEdge source.fn off starts pe = .ok le)
     (hreach : ReachesEdge lp source.fn function mem ctx callers off s le ρl')
     (hkeep : ∀ y < bound, ρl'[y]? = ρl[y]?)
-    (env : CellsEnvRel R W fd addresses S bound source ρl) :
+    (env : CellsEnvRel R W fd addresses bound source ρl) :
     ∃ cost targetEnv offset,
       e.back.toNat ≤ cost ∧
       Sem.Star (Lir.semStep lp) s cost (Lir.atState mem ctx source.fn offset 0 targetEnv callers) ∧
       CellsCursor R P lp
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         targetEnv := by
   obtain ⟨ot, _, _, _, hot, _, _, _, _, _⟩ := layout.chunk targetBlockLookup
@@ -638,7 +638,7 @@ private theorem complete_nil_switch_cells
   subst hres
   obtain ⟨c0, L, pos, hlow, hstar, hstep⟩ := hreach
   have h1 := hstep [] tb ρl' rfl htb (by simp [htbParams, Lir.bindParams])
-  have env' : CellsEnvRel R W fd addresses S bound
+  have env' : CellsEnvRel R W fd addresses bound
       { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env } ρl' :=
     ⟨env.words.agree hkeep, env.raws.agree fun hl _ => hkeep _ (env.words.dom hl), env.imm,
       env.wl⟩
@@ -685,9 +685,9 @@ theorem CellsCursor.switch_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     (unfused : ∀ init c a a', fusable R.base (useCounts fd) block = some (init, c, a, a') →
       (Rt.NatCells.fusedTested source.fn R c a a' &&
         (R.slow.entry (Rt.NatCells.compareOp c)).isSome) = true)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (env : CellsEnvRel R W fd addresses S bound source target.env)
-    (tested : TestedWord R fd block addresses S source target.env)
+    {addresses : AddressMap} {bound : Nat}
+    (env : CellsEnvRel R W fd addresses bound source target.env)
+    (tested : TestedWord R fd block addresses source target.env)
     (supply : bound ≤ supOf fd)
     {H : Own.Heap true} {v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal}
     {e : Cfg.Edge}
@@ -702,7 +702,7 @@ theorem CellsCursor.switch_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       Holds source.fn function off starts chunk →
       (Lower.switch source.fn R.base source.blk x alts d).run state = .ok ((), final) →
       Labels state → Open state → Ext chunk final → bound ≤ state.fresh →
-      (∃ w, CellWord addresses S v w ∧ target.env[x]? = some w) →
+      (∃ w, CellWord addresses v w ∧ target.env[x]? = some w) →
       R.varWidth source.fn x = none →
       ∃ pe le ρl', EdgeOk chunk source.fn R.base e pe ∧
         e.back = decide (e.target ≤ source.blk) ∧
@@ -719,7 +719,7 @@ theorem CellsCursor.switch_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       CellsCursor R P lp
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         { fn := source.fn, label := offset, pos := 0, env := targetEnv } ∧
-      CellsEnvRel R W fd addresses S bound
+      CellsEnvRel R W fd addresses bound
         { fn := source.fn, blk := e.target, rest := targetBlock.body, env := source.env }
         targetEnv := by
   obtain ⟨otherFd, otherBlock, function, starts, off, chunk, state, final, sourceLookup,
@@ -748,7 +748,7 @@ theorem CellsCursor.switch_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
   have hcode : (Rt.NatCells.switchRaw source.fn R source.blk x alts d).run state =
         .ok ((), final) ∧
       (R.varWidth source.fn x = none →
-        ∃ w, CellWord addresses S v w ∧ target.env[x]? = some w) := by
+        ∃ w, CellWord addresses v w ∧ target.env[x]? = some w) := by
     unfold restActCells at lowering
     cases hf : fusable R.base (useCounts fd) block with
     | none =>

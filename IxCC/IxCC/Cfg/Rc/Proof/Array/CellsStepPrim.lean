@@ -155,19 +155,16 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hnat : ∀ m, ok (Own.natBody m))
     {ta : Ops.Fns} (hfa : FnsOk lp ta (.packed .w64)) (halloc : R.leafAlloc = some ta.alloc)
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
     (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
-    (hlit : Rt.NatCells.litFold op as = none → R.rawNat64 f x op as = false →
-      (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
-      ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
     (htag64 : R.rawNat64 f x op as = false →
       (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
       ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
@@ -176,17 +173,17 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
     (hb64 : ∀ y u k, .var y ∈ as → R.below64 f y = true → fr.env.get? y = some u →
       u.natIn H = some k → k < 2 ^ 64)
     (hfit : ∀ w, R.varWidth f x = some w → ∀ k, v.natIn H' = some k → k < w.size ∧ k < 2 ^ 63)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S' ρl' c,
+    (∃ mem' addresses' bump' slots' lists' ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump' limit regionBytes slots' lists' S' ∧
-      (∀ rs, CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump' limit regionBytes slots' lists' ∧
+      (∀ rs, CellsEnvRel R W fd addresses' bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) ∧
-      (R.varWidth f x = none → ∃ w, ρl'[x]? = some w ∧ CellWord addresses' S' v w)) ∨
+      (R.varWidth f x = none → ∃ w, ρl'[x]? = some w ∧ CellWord addresses' v w)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by
@@ -206,7 +203,7 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
       obtain ⟨-, ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ := instrRaw_cmpRaw_sim hF hH hfun
         hdefs hb hi hc hraw hxw hrun hC hl ho hsup hx hT hte hfn rel himmT hlive heval
         (fun y u k hy => hb64 y u k (by rcases hy with h | h <;> simp [h])) inv rest
-      exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
+      exact .inl ⟨mem, addresses, bump, slots, lists, ρl', c, hstar, hss, hrel, hkeep,
         fun _ => ⟨w, hxr, hcw⟩⟩
     | false =>
       have h64 : R.rawNat64 f x op [a, b] = false := rawNat64_of_compareOf hc
@@ -215,18 +212,11 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
         simp only [List.cons.injEq, and_true] at h
         obtain ⟨rfl, rfl⟩ := h
         exact hraw
-      have hfold : Rt.NatCells.litFold op [a, b] = none := by
-        cases h : Rt.NatCells.litFold op [a, b] with
-        | none => rfl
-        | some m =>
-          obtain ⟨ns', -, hs'⟩ := litFold_sem h
-          obtain ⟨bb, hbb⟩ := sem_bool_of_compareOf_some hc hs'
-          cases hbb
       rcases instrRaw_cmpTagged_sim hF hH hfun hdefs hb hi hc hraw hxw hrun hC hl ho hsup hx hgcd
           hT hte hcover hinc hu hwrap hp huq hfn rel himmT hlive heval hdup hlocs
-          (hlit hfold h64 hcg) (htag64 h64 hcg) inv rest with
-        ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
-      · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+          (htag64 h64 hcg) inv rest with
+        ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
+      · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
           fun _ => ⟨w, hxr, hcw⟩⟩
       · exact .inr hheap
   | none =>
@@ -240,16 +230,16 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
       | some m =>
         rcases instrRaw_foldTagged_sim hF hH hfun hdefs hb hi hc hxw hfold hrun hC ho hsup hx hfa
             halloc hnat hfn rel heval hlocs inv rest with
-          ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
-        · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+          ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
+        · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
             fun _ => ⟨w, hxr, hcw⟩⟩
         · exact .inr hheap
       | none =>
         rcases instrRaw_natTagged_sim hF hH hfun hdefs hb hi hop hc hxw hfold hrun hC hl ho hsup
             hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup hlocs
-            (hlit hfold h64 hcg) (htag64 h64 hcg) inv rest with
-          ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
-        · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+            (htag64 h64 hcg) inv rest with
+          ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, w, hxr, hcw⟩ | hheap
+        · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
             fun _ => ⟨w, hxr, hcw⟩⟩
         · exact .inr hheap
     | some w =>
@@ -258,21 +248,21 @@ theorem instrRaw_prim_sim_guarded {f : Fir.FunId} {lp : Lir.Program} {ctx : Word
         obtain ⟨ρl', c, hstar, hss, hrel, hkeep⟩ := instrRaw_natRaw64_sim hF hH hfun hdefs hb hi
           hop hc hxw h64 hrun hC hl ho hsup hx hfn rel himmT hlive heval hb64
           (hfit w hxw) inv rest
-        exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
+        exact .inl ⟨mem, addresses, bump, slots, lists, ρl', c, hstar, hss, hrel, hkeep,
           fun h => by simp at h⟩
       | false =>
         cases hfold : Rt.NatCells.litFold op as with
         | some m =>
           obtain ⟨ρl', c, hstar, hss, hrel, hkeep⟩ := instrRaw_foldRaw_sim hF hH hfun hdefs hb hi
             hc hxw h64 hfold hrun hC ho hsup hx hfn rel heval (hfit w hxw) inv rest
-          exact .inl ⟨mem, addresses, bump, slots, lists, S, ρl', c, hstar, hss, hrel, hkeep,
+          exact .inl ⟨mem, addresses, bump, slots, lists, ρl', c, hstar, hss, hrel, hkeep,
             fun h => by simp at h⟩
         | none =>
           rcases instrRaw_natRawDst_sim hF hH hfun hdefs hb hi hop hc hxw h64 hfold hrun hC hl ho
               hsup hx hgcd hcover hinc hu hwrap hp hok huq hnat hfn rel himmT hlive heval hdup
-              hlocs (hlit hfold h64 hcg) (htag64 h64 hcg) (hfit w hxw) inv rest with
-            ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
-          · exact .inl ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep,
+              hlocs (htag64 h64 hcg) (hfit w hxw) inv rest with
+            ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep⟩ | hheap
+          · exact .inl ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep,
               fun h => by simp at h⟩
           · exact .inr hheap
 
@@ -302,19 +292,16 @@ theorem instrRaw_prim_sim_guarded' {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
     (huq : lp.funcs[uq]? = some (Cfg.Rc.ArrayUniq.wrapEnsureUniqFunc t (.packed .w64)))
     (hnat : ∀ m, ok (Own.natBody m))
     {ta : Ops.Fns} (hfa : FnsOk lp ta (.packed .w64)) (halloc : R.leafAlloc = some ta.alloc)
-    {addresses : AddressMap} {S : StaticSet} {fr : Cfg.Frame} {ρl : Lir.Env}
+    {addresses : AddressMap} {fr : Cfg.Frame} {ρl : Lir.Env}
     {H H' : Own.Heap true} {mem : Memory} {ext : Nat → Nat}
     {base bump limit : Word} {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
-    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses S bound fr ρl)
+    (hfn : fr.fn = f) (rel : CellsEnvRel R W fd addresses bound fr ρl)
     (himmT : ∀ y, R.immVar f y = (Rt.NatCells.immVarsOf (R.varWidth f) fd).contains y)
     (hlive : ∀ a ∈ as, LiveArg (Rt.Proof.Fused R.base fd) a)
     {v : Own.RVal}
     (heval : Own.Plain.evalRhs (ownTables R.base) fr.env H (.prim op as) = .ok (v, H'))
     (hdup : ∀ vs, Own.evalArgs fr.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
     (hlocs : ∀ y l, fr.env.get? y = some (.loc l) → ∃ rc m b, H.cell? l = some (.live rc m b))
-    (hlit : Rt.NatCells.litFold op as = none → R.rawNat64 f x op as = false →
-      (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
-      ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
     (htag64 : R.rawNat64 f x op as = false →
       (∀ a b, as = [a, b] → (compareOf op).isSome = true → R.rawCompare f a b = false) →
       ∀ y u, .var y ∈ as → R.varWidth f y = some .w64 → fr.env.get? y = some u →
@@ -325,17 +312,17 @@ theorem instrRaw_prim_sim_guarded' {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
     {cert : Fir.Shape.ShapeCert} {σx : Shape.Shape} {wv : Fir.Val}
     (hkeeps : ∀ w, R.varWidth f x = some w → NatCells.keepsRaw w σx (W.mem f x) = true)
     (hden : Own.Proof.Den H' v wv) (hval : Fir.Shape.ValOk cert Fir.Shape.arrEnc σx wv)
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (rest : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S' ρl' c,
+    (∃ mem' addresses' bump' slots' lists' ρl' c,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
         (Lir.atState mem' ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      SlowStep ok H addresses mem S H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump' limit regionBytes slots' lists' S' ∧
-      (∀ rs, CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump' limit regionBytes slots' lists' ∧
+      (∀ rs, CellsEnvRel R W fd addresses' bound
         { fr with rest := rs, env := fr.env.insert x v } ρl') ∧
       (∀ y, y < st.fresh → y ≠ x → ρl'[y]? = ρl[y]?) ∧
-      (R.varWidth f x = none → ∃ w, ρl'[x]? = some w ∧ CellWord addresses' S' v w)) ∨
+      (R.varWidth f x = none → ∃ w, ρl'[x]? = some w ∧ CellWord addresses' v w)) ∨
     ∃ c, ∀ clock, Sem.Reaches (Lir.semStep lp)
       (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) (clock + c)
       (.resource .heap) := by
@@ -347,7 +334,7 @@ theorem instrRaw_prim_sim_guarded' {f : Fir.FunId} {lp : Lir.Program} {ctx : Wor
         ⟨w', wop, rfl, -⟩ | ⟨aop, rfl⟩ <;> simp [Rt.NatCells.isNatPrim] at hop
   refine instrRaw_prim_sim_guarded hF hH hfun hdefs hb hi hop hrun hC hl ho hsup hx hgcd hT hbools
     hcover
-    hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hlocs hlit htag64 hcmpx
+    hinc hu hwrap hp hok huq hnat hfa halloc hfn rel himmT hlive heval hdup hlocs htag64 hcmpx
     hb64
     (fun w hw => fit_of_keepsRaw (by rw [← hword]; exact hkeeps w hw) hden hval) inv rest
 
@@ -394,11 +381,10 @@ theorem toRaw_isSome_cells {f : Fir.FunId} {R : Rt.NatCells.CellTables} {a : Fir
         StateT.lift, Functor.map, Except.map] at hrun
   | erased => exact absurd rfl hne
 
-/-- **One coercion gives an operand** when the operand evaluates, the tables have a leaf
-allocator, and a literal at a raw position is below `2^64`. -/
+/-- **One coercion gives an operand** when the operand evaluates and a literal at a raw
+position is below `2^64`. -/
 theorem coerceAt_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {want : Option Src.Width}
     {a : Fir.Arg} {o : Option Lir.Arg} {st st' : St} {ρ : Own.Env} {v : Own.RVal}
-    {alloc : Nat} (halloc : R.leafAlloc = some alloc)
     (hrun : (Rt.NatCells.coerceAt f R want a).run st = .ok (o, st'))
     (heval : Own.evalArg ρ a = some v) (hne : a ≠ .erased)
     (hlit : ∀ n, a = .lit (.nat n) → want.isSome = true → n < 2 ^ 64) : o.isSome = true := by
@@ -428,22 +414,9 @@ theorem coerceAt_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {want : Opt
     | lit l =>
       cases l with
       | nat k =>
-        change (Rt.NatCells.natLitCells R.leafAlloc k).run st = .ok (o, st') at hrun
-        rw [halloc] at hrun
-        cases hk : natWord k with
-        | some w =>
-          simp only [Rt.NatCells.natLitCells, hk, StateT.run, pure, StateT.pure, Except.pure,
-            Except.ok.injEq, Prod.mk.injEq] at hrun
-          obtain ⟨rfl, -⟩ := hrun
-          rfl
-        | none =>
-          simp only [Rt.NatCells.natLitCells, hk] at hrun
-          obtain ⟨_, _, _, h2⟩ := run_bind hrun
-          obtain ⟨_, _, _, h3⟩ := run_bind h2
-          simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
-            Prod.mk.injEq] at h3
-          obtain ⟨rfl, -⟩ := h3
-          rfl
+        change (Rt.NatCells.natLitCells f k).run st = .ok (o, st') at hrun
+        obtain ⟨-, rfl, -⟩ := IxCC.Cfg.Rc.NatCells.natLitCells_ok hrun
+        rfl
       | str s =>
         change (LowerRaw.toTagged f R.toRawTables (.lit (.str s))).run st = .ok (o, st') at hrun
         simp [LowerRaw.toTagged, Lower.operand, StateT.run, MonadLift.monadLift, liftM,
@@ -458,10 +431,8 @@ theorem coerceAt_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {want : Opt
   | some sw =>
     exact toRaw_isSome_cells hrun hne fun n h => hlit n h rfl
 
-/-- **`coerceArgs` gives every operand** when the operands evaluate, the tables have a leaf
-allocator, and every literal is below `2^64` unless every position is tagged. -/
-theorem coerceArgs_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : Nat}
-    (halloc : R.leafAlloc = some alloc) {ρ : Own.Env} :
+/-- **`coerceArgs` gives every operand** when the operands evaluate and every literal is below `2^64` unless every position is tagged. -/
+theorem coerceArgs_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {ρ : Own.Env} :
     ∀ {ws : List (Option Src.Width)} {as : List Fir.Arg} {vs : List Own.RVal}
       {o : Option (List Lir.Arg)} {st st' : St},
       (Rt.NatCells.coerceArgs f R ws as).run st = .ok (o, st') →
@@ -482,7 +453,7 @@ theorem coerceArgs_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : 
       | some vs' =>
         simp only [Rt.NatCells.coerceArgs] at hrun
         obtain ⟨oa, s1, h1, h2⟩ := run_bind hrun
-        have hs1 := coerceAt_isSome halloc h1 hva (hne a (List.mem_cons_self ..))
+        have hs1 := coerceAt_isSome h1 hva (hne a (List.mem_cons_self ..))
           (fun n hn hw => by
           subst hn
           rcases hlit n (List.mem_cons_self ..) with h | h
@@ -495,7 +466,7 @@ theorem coerceArgs_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : 
         | none => simp at hs1
         | some la =>
           obtain ⟨ob, s2, h3, h4⟩ := run_bind h2
-          have hs2 := coerceArgs_isSome halloc h3 hvas
+          have hs2 := coerceArgs_isSome h3 hvas
             (fun a' ha => hne a' (List.mem_cons_of_mem _ ha))
             (fun n hn => by
             rcases hlit n (List.mem_cons_of_mem _ hn) with h | h
@@ -510,8 +481,8 @@ theorem coerceArgs_isSome {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : 
             rfl
 
 /-- A run of `withCoercedArgs` whose coercion gives every operand reports `true`. -/
-theorem withCoercedArgs_true {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc : Nat}
-    (halloc : R.leafAlloc = some alloc) {ρ : Own.Env} {ws : List (Option Src.Width)}
+theorem withCoercedArgs_true {f : Fir.FunId} {R : Rt.NatCells.CellTables}
+    {ρ : Own.Env} {ws : List (Option Src.Width)}
     {as : List Fir.Arg} {vs : List Own.RVal} {k : List Lir.Arg → M Unit} {b : Bool} {st st' : St}
     (hrun : (Rt.NatCells.withCoercedArgs f R ws as k).run st = .ok (b, st'))
     (hvs : Own.evalArgs ρ as = some vs) (hne : ∀ a ∈ as, a ≠ .erased)
@@ -520,7 +491,7 @@ theorem withCoercedArgs_true {f : Fir.FunId} {R : Rt.NatCells.CellTables} {alloc
   | true => rfl
   | false =>
     obtain ⟨st₁, hco⟩ := withCoercedArgsCells_false hrun
-    have := coerceArgs_isSome halloc hco hvs hne hlit
+    have := coerceArgs_isSome hco hvs hne hlit
     simp at this
 
 /-- The operands of a primitive the model evaluates on naturals are not erased. -/
@@ -641,13 +612,13 @@ theorem instrRaw_prim_true {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VRe
       | none =>
         rw [hside] at hrun
         obtain ⟨hwa, hwb⟩ := wideSide_none hside
-        refine withCoercedArgs_true halloc hrun hvs hne fun n hn => .inl ?_
+        refine withCoercedArgs_true hrun hvs hne fun n hn => .inl ?_
         simp only [List.mem_cons, List.mem_nil_iff, or_false] at hn
         rcases hn with rfl | rfl
         · exact lit_lt_of_not_wide hwa
         · exact lit_lt_of_not_wide hwb
     · rw [ite_eq_right hraw] at hrun
-      exact withCoercedArgs_true halloc hrun hvs hne fun n _ => .inr (by simp)
+      exact withCoercedArgs_true hrun hvs hne fun n _ => .inr (by simp)
   · rw [Rt.NatCells.instrRaw.eq_4 f R x op as hnw
       (fun c a b hc h => hpair ⟨c, a, b, hc, h⟩)] at hrun
     by_cases hr : R.rawNat64 f x op as = true
@@ -655,7 +626,7 @@ theorem instrRaw_prim_true {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VRe
       have hany : as.any (R.wideOperand f) = false := by
         simp only [Rt.NatCells.CellTables.rawNat64, Bool.and_eq_true, Bool.not_eq_true'] at hr
         exact hr.2
-      refine withCoercedArgs_true halloc hrun hvs hne fun n hn => .inl ?_
+      refine withCoercedArgs_true hrun hvs hne fun n hn => .inl ?_
       rw [List.any_eq_false] at hany
       exact lit_lt_of_not_wide (Bool.eq_false_iff.mpr (hany _ hn))
     · rw [ite_eq_right hr] at hrun
@@ -672,7 +643,7 @@ theorem instrRaw_prim_true {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VRe
           exact h2.1.symm
         | none =>
           simp only [hw, hl] at hrun
-          exact withCoercedArgs_true halloc hrun hvs hne fun n _ =>
+          exact withCoercedArgs_true hrun hvs hne fun n _ =>
             .inr fun w hw' => List.eq_of_mem_replicate hw'
       | none =>
         cases hl : Rt.NatCells.litFold op as with
@@ -693,7 +664,7 @@ theorem instrRaw_prim_true {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VRe
             simp at hno
         | none =>
           simp only [hw, hl] at hrun
-          exact withCoercedArgs_true halloc hrun hvs hne fun n _ =>
+          exact withCoercedArgs_true hrun hvs hne fun n _ =>
             .inr fun w hw' => List.eq_of_mem_replicate hw'
 
 /-! ## A lowered comparison has the Boolean words -/
@@ -803,8 +774,8 @@ theorem primCells_cmp_bools {f : Fir.FunId} {T : Rt.Lower.Tables} {S : Rt.NatCel
 `x := op [a, b]` with `op` a comparison reads `R.base.bools` once its operands are coerced, and
 throws `noBool` without them. -/
 theorem instrRaw_compare_bools {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x : VReg}
-    {op : Lam.Prim} {c : Lir.Cond} {a b : Fir.Arg} {st st' : St} {ok : Bool} {alloc : Nat}
-    (halloc : R.leafAlloc = some alloc) (hc : compareOf op = some c)
+    {op : Lam.Prim} {c : Lir.Cond} {a b : Fir.Arg} {st st' : St} {ok : Bool}
+    (hc : compareOf op = some c)
     {ρ : Own.Env} {vs : List Own.RVal} (hvs : Own.evalArgs ρ [a, b] = some vs)
     (hne : ∀ a' ∈ [a, b], a' ≠ .erased)
     (hrun : (Rt.NatCells.instrRaw f R (.bind x (.fir (.prim op [a, b])))).run st =
@@ -832,7 +803,7 @@ theorem instrRaw_compare_bools {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x :
         obtain ⟨hwa, hwb⟩ := wideSide_none hside
         unfold Rt.NatCells.withCoercedArgs at hrun
         obtain ⟨o, s1, h1, h2⟩ := run_bind hrun
-        have hs := coerceArgs_isSome halloc h1 hvs hne fun n hn => .inl (by
+        have hs := coerceArgs_isSome h1 hvs hne fun n hn => .inl (by
           simp only [List.mem_cons, List.mem_nil_iff, or_false] at hn
           rcases hn with rfl | rfl
           · exact lit_lt_of_not_wide hwa
@@ -847,7 +818,7 @@ theorem instrRaw_compare_bools {f : Fir.FunId} {R : Rt.NatCells.CellTables} {x :
     · rw [ite_eq_right hraw] at hrun
       unfold Rt.NatCells.withCoercedArgs at hrun
       obtain ⟨o, s1, h1, h2⟩ := run_bind hrun
-      have hs := coerceArgs_isSome halloc h1 hvs hne fun n _ => .inr (by simp)
+      have hs := coerceArgs_isSome h1 hvs hne fun n _ => .inr (by simp)
       obtain ⟨las, rfl⟩ := Option.isSome_iff_exists.1 hs
       have hlen := coerceArgs_length h1
       obtain ⟨u, s2, h3, -⟩ := run_bind h2
@@ -900,8 +871,8 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (cursor : CellsCursor R P lp source target)
     {Q : Cfg.Program} {lay : Native.Layout} {L : Raw.ArrLayout}
     (hfun : NatCells.WordLits.FunOk Q lay L W source.fn fd)
-    {addresses : AddressMap} {S : StaticSet} {bound : Nat}
-    (rel : CellsEnvRel R W fd addresses S bound source target.env)
+    {addresses : AddressMap} {bound : Nat}
+    (rel : CellsEnvRel R W fd addresses bound source target.env)
     (supply : bound ≤ supOf fd)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
@@ -924,10 +895,6 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (hdup : ∀ vs, Own.evalArgs source.env as = some vs → ∀ u ∈ vs, Own.Rc.CanDup H u)
     (hlocs : ∀ y l, source.env.get? y = some (.loc l) →
       ∃ rc m b, H.cell? l = some (.live rc m b))
-    (hlit : Rt.NatCells.litFold op as = none → R.rawNat64 source.fn x op as = false →
-      (∀ a b, as = [a, b] → (compareOf op).isSome = true →
-        R.rawCompare source.fn a b = false) →
-      ∀ k, .lit (.nat k) ∈ as → k < 2 ^ 63)
     (htag64 : R.rawNat64 source.fn x op as = false →
       (∀ a b, as = [a, b] → (compareOf op).isSome = true →
         R.rawCompare source.fn a b = false) →
@@ -942,22 +909,22 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (hden : Own.Proof.Den H' v wv) (hval : Fir.Shape.ValOk cert Fir.Shape.arrEnc σx wv)
     {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word} {regionBytes : Nat}
     {slots : List Slot} {lists : Nat → List Word}
-    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists S)
+    (inv : SlowHeap ok H addresses mem ext ctx base bump limit regionBytes slots lists)
     (callers : List Lir.Frame) :
-    (∃ mem' addresses' bump' slots' lists' S', ∃ after : Lir.Frame, ∃ c,
+    (∃ mem' addresses' bump' slots' lists', ∃ after : Lir.Frame, ∃ c,
       after.dsts = [] ∧
       Sem.Star (Lir.semStep lp)
         (Lir.atState mem ctx target.fn target.label target.pos target.env callers) c
         (Lir.atState mem' ctx after.fn after.label after.pos after.env callers) ∧
       CellsCursor R P lp { source with rest := tail, env := source.env.insert x v } after ∧
-      SlowStep ok H addresses mem S H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
-        ctx base bump' limit regionBytes slots' lists' S' ∧
-      CellsEnvRel R W fd addresses' S' bound
+      SlowStep ok H addresses mem H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [v])
+        ctx base bump' limit regionBytes slots' lists' ∧
+      CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert x v } after.env ∧
       (∀ y, y < bound → y ≠ x → after.env[y]? = target.env[y]?) ∧
       ∀ block, fd.blocks[source.blk]? = some block →
         FusedDoneCells R fd block H' { source with rest := tail, env := source.env.insert x v } ∧
-        TestedWord R fd block addresses' S'
+        TestedWord R fd block addresses'
           { source with rest := tail, env := source.env.insert x v } after.env) ∨
     FailsHeap lp
       (Lir.atState mem ctx target.fn target.label target.pos target.env callers) := by
@@ -995,10 +962,10 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     obtain ⟨⟨info, rfl⟩, rfl⟩ := evalPrim_bool hep hns hsem
     have hext : (fun k => ext k + Own.Rc.refsIn k [.ctor0 info]) = ext :=
       funext fun k => by simp [Own.Rc.refsIn]
-    refine .inl ⟨mem, addresses, bump, slots, lists, S, { target with dsts := [] }, 0, rfl,
+    refine .inl ⟨mem, addresses, bump, slots, lists, { target with dsts := [] }, 0, rfl,
       .refl _, ?_, by rw [hext]; exact SlowStep.refl inv,
       rel.insert_omitted real omitted hxw (fun _ _ _ => rfl) (fun _ _ _ => rfl)
-        (fun _ _ h => h) himm' hwl [], fun _ _ _ => rfl, ?_⟩
+        himm' hwl [], fun _ _ _ => rfl, ?_⟩
     · refine ⟨fd, block, function, starts, off, chunk, state, final, lookup, blockLookup,
         targetLookup, layout, start, held, ?_, extension, labeled, opened, fresh,
         ⟨pre ++ [.bind x (.fir (.prim op [a, a']))], by simpa using body⟩, fn, label, pos⟩
@@ -1069,7 +1036,7 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
       obtain ⟨na, nb, rfl⟩ := sem_binary (isWord_of_isNatPrim hop) hpred hsem
       have hlen := natArgs_length hvs hns
       match as, hlen, hvs, hne, lowered with
-      | [a, b], _, hvs, hne, lowered => exact instrRaw_compare_bools halloc hc hvs hne lowered
+      | [a, b], _, hvs, hne, lowered => exact instrRaw_compare_bools hc hvs hne lowered
     have hb₁ : b₁ = true := instrRaw_prim_true halloc hop hvs hne hbools hfold lowered
     subst hb₁
     obtain ⟨_, rest⟩ := hk.resolve_right fun ⟨h, _⟩ => Bool.noConfusion h
@@ -1077,10 +1044,10 @@ theorem CellsCursor.step_prim {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     have nextExt : Ext chunk next := (restCells_grows rest labeled' opened').ext extension
     rcases instrRaw_prim_sim_guarded' targetLookup held hfun hdefs hblockMem hinstrMem hop lowered
         nextExt labeled opened hsup real hgcd hT hbools hcover hinc hu hwrap hp hok huq hnat hfa
-        halloc rfl rel himmT hlive heval hdup hlocs hlit htag64 hcmpx hb64 hkeeps hden hval inv
+        halloc rfl rel himmT hlive heval hdup hlocs htag64 hcmpx hb64 hkeeps hden hval inv
         callers with
-      ⟨mem', a', b', sl', li', S', ρl', c, hstar, hss, hrel, hkeep, hxw⟩ | ⟨c, hheap⟩
-    · refine .inl ⟨mem', a', b', sl', li', S',
+      ⟨mem', a', b', sl', li', ρl', c, hstar, hss, hrel, hkeep, hxw⟩ | ⟨c, hheap⟩
+    · refine .inl ⟨mem', a', b', sl', li',
         { fn := source.fn, label := off + next.cur, pos := next.acc.length, env := ρl' }, c, rfl,
         ?_, ?_, hss, hrel tail, fun y hy hyx => hkeep y (Nat.lt_of_lt_of_le hy hsup) hyx, ?_⟩
       · rw [fn, label, pos]

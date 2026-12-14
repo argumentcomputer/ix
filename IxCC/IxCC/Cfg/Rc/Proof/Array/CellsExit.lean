@@ -4,13 +4,12 @@ import IxCC.Rt.Rc.Proof.Readback.Structural
 
 /-! # Reading a result back in the cell layout (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
-At `Own.Heap true` a natural from `2^63` on is a counted leaf cell of the owned heap or, for a
-literal, a static leaf cell outside it (`CellWord`). The machine observation of a result word is
-`Rt.readbackBig`, which reads a `Nat` word as an immediate or a limb cell and recurses with
-itself into constructor fields and boxed array elements. `readbackBig_toFir_cells` states that on
-a ready unified heap whose static cells hold (`StaticNatCells`) the machine observation of a
-value's word is the observation of the value's denotation (`Own.toFir`, then `Fir.readback`), at
-every type the value has (`Readback.SourceTree`). -/
+At `Own.Heap true` a natural from `2^63` on is a counted leaf cell of the owned heap (`CellWord`).
+The machine observation of a result word is `Rt.readbackBig`, which reads a `Nat` word as an
+immediate or a limb cell and recurses with itself into constructor fields and boxed array
+elements. `readbackBig_toFir_cells` states that on a ready unified heap the machine observation
+of a value's word is the observation of the value's denotation (`Own.toFir`, then
+`Fir.readback`), at every type the value has (`Readback.SourceTree`). -/
 
 set_option autoImplicit false
 
@@ -130,27 +129,26 @@ def ScannedCtors {nc : Bool} (H : Own.Heap nc) : Prop :=
   ∀ l refs mode body, H.cell? l = some (.live refs mode body) → body.ctor.key ≠ .arr →
     body.ctor.nscalar = 0
 
-/-- **Reading back a value of the cell layout.** On a ready unified heap at `Heap true` whose static
-leaf cells hold, a value `v` with word `w` (`CellWord`: an immediate, the address of an owned
-cell, or the address of a static leaf cell of a literal) whose denotation has the tree type `ty`
-reads back, through `Rt.readbackBig`, as the observation of its denotation. Naturals of any size
-are read: a counted leaf cell (`natBody n`) and a static one both give `.nat n`, in the result
+/-- **Reading back a value of the cell layout.** On a ready unified heap at `Heap true`, a value `v`
+with word `w` (`CellWord`: an immediate or the address of an owned cell) whose denotation has the
+tree type `ty` reads back, through `Rt.readbackBig`, as the observation of its denotation.
+Naturals of any size are read: a counted leaf cell (`natBody n`) gives `.nat n`, in the result
 itself, in a constructor field or in a boxed array element. -/
 theorem readbackBig_toFir_cells {table : List Lam.CtorInfo} {sig : Sig}
     {H : Own.Heap true} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (scanned : ScannedCtors H) {S : StaticSet} (hS : StaticNatCells mem S) :
+    (scanned : ScannedCtors H) :
     ∀ fuel {ty : FoTy} {v : Own.RVal} {logical : Fir.Val} {source target : Obs} {w : Word},
       Own.toFir H fuel v = some logical →
       Rc.Procs.Readback.SourceTree table sig ty logical source target →
-      CellWord addresses S v w →
+      CellWord addresses v w →
       Rt.readbackBig sig fuel mem ty w = (Own.toFir H fuel v).bind Fir.readback := by
   -- the values that are not locations, at any fuel
   have imm : ∀ fuel {ty : FoTy} {v : Own.RVal} {logical : Fir.Val} {source target : Obs}
       {w : Word}, (∀ l, v ≠ .loc l) → Own.toFir H fuel v = some logical →
       Rc.Procs.Readback.SourceTree table sig ty logical source target →
-      CellWord addresses S v w →
+      CellWord addresses v w →
       Rt.readbackBig sig fuel mem ty w = (Own.toFir H fuel v).bind Fir.readback := by
     intro fuel ty v logical source target w hnl hto tree hrep
     cases v with
@@ -158,19 +156,13 @@ theorem readbackBig_toFir_cells {table : List Lam.CtorInfo} {sig : Sig}
     | lit l =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree
-      rcases hrep with hrep | ⟨n', hv, _, hs⟩
-      · simpa [Own.toFir, Fir.readback] using readbackBig_nat_small hrep
-      · cases hv
-        simp [Own.toFir, Fir.readback, Rt.readbackBig, hS.readbackNatWord hs]
+      simpa [Own.toFir, Fir.readback] using readbackBig_nat_small hrep
     | erased =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
       cases tree
     | ctor0 c =>
       simp only [Own.toFir, Option.some.injEq] at hto; subst logical
-      have hrep' : valueWord addresses (.ctor0 c) = some w := by
-        rcases hrep with h | ⟨_, h, _, _⟩
-        · exact h
-        · cases h
+      have hrep' : valueWord addresses (.ctor0 c) = some w := hrep
       cases tree with
       | ctor hkey _ hsig _ hforest =>
         cases hforest
@@ -196,10 +188,7 @@ theorem readbackBig_toFir_cells {table : List Lam.CtorInfo} {sig : Sig}
     cases v with
     | lit _ | erased | ctor0 _ => exact imm _ (fun _ h => by cases h) hto tree hrep
     | loc location =>
-      have hw : addresses location = some w := by
-        rcases hrep with h | ⟨_, h, _, _⟩
-        · exact h
-        · cases h
+      have hw : addresses location = some w := hrep
       rw [Own.toFir_succ_loc] at hto ⊢
       cases hcell : H.cell? location with
       | none => rw [hcell] at hto; cases hto
@@ -263,7 +252,7 @@ theorem readbackBig_toFir_cells {table : List Lam.CtorInfo} {sig : Sig}
                 rw [loaded]
                 obtain ⟨lf, hlf, htoF⟩ := hrel.get hu
                 obtain ⟨sf, tf, subtree⟩ := forest.get j t lf ht hlf
-                exact ih htoF subtree (.inl hvalW)
+                exact ih htoF subtree hvalW
             | @arr t _ _ _ _ hkey forest =>
               obtain ⟨_, slot, _, _, ha, hcellU⟩ := ready.idle.live_slot hcell
               have hweq : slot.address = w := Option.some.inj (ha.symm.trans hw)
@@ -314,7 +303,7 @@ theorem readbackBig_toFir_cells {table : List Lam.CtorInfo} {sig : Sig}
                     obtain ⟨lf, hlf, htoF⟩ := hrel.get hu
                     have hj : j < fs.length := (List.getElem?_eq_some_iff.mp hlf).1
                     obtain ⟨_, _, subtree⟩ := forest.get j t' lf (by simp [hj]) hlf
-                    exact ih htoF subtree (.inl hux)
+                    exact ih htoF subtree hux
                 | packed width =>
                   obtain ⟨x0, hx0, hr0⟩ := hwords.get (List.getElem?_eq_getElem hne)
                   obtain ⟨n0, hn0, _, _⟩ := hr0
