@@ -458,7 +458,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit slots := by
+        (arrNextExternal external .set vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, iv, v], heval =>
     obtain ⟨w0, w1, w2, rfl, hw0, hw1, hw2⟩ := listRel_3 hrel
@@ -821,7 +821,7 @@ theorem wrapSetUniqRawK_spec_ok {P : Lir.Program} {pw : X86.Width}
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) (.packed pw) .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit slots := by
+        (arrNextExternal external .set vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, idx, v], heval =>
     cases hargs with
@@ -961,7 +961,7 @@ theorem arr_wrapSetUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       (∀ {res H'}, Own.Plain.evalArr H .set vs lc = .ok (res, H') →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv k .set H H' res addresses mem
-            (arrNextExternal external .set vs res) context base bump limit slots) ∧
+            (arrNextExternal external .set vs res) context base bump limit slots vs) ∧
       (Own.Plain.evalArr H .set vs lc = .trap →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by
@@ -1363,7 +1363,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .push vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) (.packed pw) .push H H' res addresses mem
-        (arrNextExternal external .push vs res) context base bump limit slots := by
+        (arrNextExternal external .push vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, v], heval =>
     cases hargs with
@@ -1474,7 +1474,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
             exact star_store hfn rfl (by body_pos) rfl
               (cellAddr_eval_8 (by env_lookup)) (by arg_eval) hw2 (.refl _)
           · have href := pushUniq_refused_of_not_room h1cap hroom
-            refine ⟨1, wV, rfl, ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨3, fun clock => ?_⟩)⟩
+            refine ⟨1, wV, rfl, ArrCallOutcomeK.of_heap (fun rest => ⟨3, fun clock => ?_⟩)⟩
             have hcall := reaches_call (lbl := 1) (pos := 0) (env := env2 1 wV) (rest := rest)
               (k := clock + 2) hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval))
               (hok.packedFns pw).alloc rfl
@@ -1599,7 +1599,8 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                   have heqMax : xs.length = (ElemKind.packed pw).maxCap := by
                     have := hacA.len_le_maxCap; omega
                   rw [heqMax]; cases pw <;> decide
-              refine ⟨slotA.address, wV, rfl, ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨4, fun clock => ?_⟩)⟩
+              refine ⟨slotA.address, wV, rfl, ArrCallOutcomeK.of_heap
+                  (fun rest => ⟨4, fun clock => ?_⟩)⟩
               have hcall := reaches_call (lbl := 2) (pos := 0) (env := env2 slotA.address wV) (rest := rest)
                 (k := clock + 2 + 1) hfn rfl (by body_pos) rfl
                 (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval))
@@ -1633,7 +1634,7 @@ theorem arr_wrapPushUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       (∀ {res} {H' : Own.Heap nc}, Own.Plain.evalArr H .push vs lc = .ok (res, H') →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv (.packed pw) .push H H' res addresses mem
-            (arrNextExternal external .push vs res) context base bump limit slots) ∧
+            (arrNextExternal external .push vs res) context base bump limit slots vs) ∧
       (Own.Plain.evalArr H .push vs lc = .trap →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by

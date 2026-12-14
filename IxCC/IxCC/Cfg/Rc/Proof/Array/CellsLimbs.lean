@@ -92,7 +92,7 @@ theorem wrapOfLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
     obtain ⟨-, hrep, hshape⟩ := natRep_of_placeNat hready hres' hpl
     exact .inl ⟨resW, mem', bump', addresses', slots', lists', c, hret, hready,
       hres', haddr, hrep, hshape⟩
-  · exact .inr hstop
+  · obtain ⟨r, -, hs⟩ := hstop; exact .inr ⟨r, hs⟩
 
 /-- **`natToLimbs` reads its argument's natural** (`wrapToLimbsK_spec` with the argument read
 through `NatRep`): the argument word `w0` is the word of the natural `n` the argument holds, and
@@ -113,7 +113,7 @@ theorem wrapToLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
           H' = (H.alloc .rc
             (Own.Plain.arrBody ((IxCC.NatRep.limbsOf n).map fun m => .lit (.nat m)))).2)) ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .toLimbs H H' res addresses mem
-        (arrNextExternal ext .toLimbs [v] res) ctx base bump limit slots := by
+        (arrNextExternal ext .toLimbs [v] res) ctx base bump limit slots [v] := by
   obtain ⟨w0, hws, hout⟩ := wrapToLimbsK_spec hok hfn h hHok hargs heval
   subst hws
   obtain ⟨n, hn, hcase⟩ := evalArr_toLimbs heval

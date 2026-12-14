@@ -174,7 +174,51 @@ def boxArgs (c : Ctx) : List Bool → List Arg → Nat → List (Var × Rhs) × 
     let (bs, as', n) := boxArgs c ts.tail as n
     (b ++ bs, a' :: as', n)
 
-/-- The bindings replacing `x := rhs` of `c.f`. -/
+/-- Which operand positions of the array operation `x := op as` are tagged in the cells wrapper of
+element kind `k`: every position when `k` is boxed or for `empty`/`size`/`toLimbs`/`ofLimbs`
+(whose wrapper width list is empty), and the `none` positions of the packed wrapper otherwise
+(`get`, `set`, `push`, `pop`, `append`, `extract`, `copySlice`, `ofList`, `toList`, `replicate`). -/
+def arrOpTagged (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp) (as : List Arg) : List Bool :=
+  match k with
+  | .boxed => as.map fun _ => true
+  | .packed _ =>
+    match op with
+    | .empty | .size | .toLimbs | .ofLimbs => as.map fun _ => true
+    | .replicate => [false, false]
+    | .get => [true, false]
+    | .set => [true, false, false]
+    | .push => [true, false]
+    | .pop => [true]
+    | .append => [true, true]
+    | .extract => [true, false, false]
+    | .copySlice => [true, false, true, false, false]
+    | .ofList => [true]
+    | .toList => [true]
+
+/-- For a `.packed .w64` store (`set`, `push`, `replicate`), coerce the stored element by
+`UInt64.ofNat` when `c.needsUnbox`; leave every other array operation unchanged. -/
+def arrUnbox (c : Ctx) (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp) (as : List Arg) (n : Nat) :
+    List (Var × Rhs) × List Arg × Nat :=
+  if k == .packed .w64 then
+    match op, as with
+    | .set, [a, i, v] =>
+      let (bs, v', n) := coerceIf (c.needsUnbox v) ofNatRhs v n
+      (bs, [a, i, v'], n)
+    | .push, [a, v] =>
+      let (bs, v', n) := coerceIf (c.needsUnbox v) ofNatRhs v n
+      (bs, [a, v'], n)
+    | .replicate, [m, v] =>
+      let (bs, v', n) := coerceIf (c.needsUnbox v) ofNatRhs v n
+      (bs, [m, v'], n)
+    | _, _ => ([], as, n)
+  else ([], as, n)
+
+/-- The bindings replacing `x := rhs` of `c.f`. For `.prim (.arr op) as`, derives the element kind
+`k` from `ArrayNative.arrOpKind c.L c.f x op as true`, coerces every word-defined operand at a
+tagged wrapper position (`arrOpTagged k op as`: all positions for boxed ops and for
+`empty`/`size`/`toLimbs`/`ofLimbs`, and the `none` positions of `runtimeParamWidths` otherwise) by
+`UInt64.toNat`, and then coerces the stored element of `.packed .w64` `set`/`push`/`replicate` by
+`UInt64.ofNat` when `c.needsUnbox`. -/
 def boxBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat :=
   let all (as : List Arg) : List Bool := as.map fun _ => true
   match rhs with
@@ -182,21 +226,10 @@ def boxBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat
     let (bs, as', n) := boxArgs c (all as) as n
     (bs ++ [(x, .ctor ci as')], n)
   | .prim (.arr op) as =>
-    let store (k : Rt.Rc.Array.ElemKind) (v : Arg) (n : Nat) : List (Var × Rhs) × Arg × Nat :=
-      if k.isBoxed then coerceIf (c.isW v) toNatRhs v n
-      else if k == .packed .w64 then coerceIf (c.needsUnbox v) ofNatRhs v n
-      else ([], v, n)
-    match op, as with
-    | .set, [a, i, v] =>
-      let (bs, v', n) := store (c.L.argArrKind c.f a) v n
-      (bs ++ [(x, .prim (.arr .set) [a, i, v'])], n)
-    | .push, [a, v] =>
-      let (bs, v', n) := store (c.L.argArrKind c.f a) v n
-      (bs ++ [(x, .prim (.arr .push) [a, v'])], n)
-    | .replicate, [m, v] =>
-      let (bs, v', n) := store (c.L.arrKind c.f x) v n
-      (bs ++ [(x, .prim (.arr .replicate) [m, v'])], n)
-    | _, _ => ([(x, rhs)], n)
+    let k := ArrayNative.arrOpKind c.L c.f x op as true
+    let (bs1, as1, n) := boxArgs c (arrOpTagged k op as) as n
+    let (bs2, as2, n) := arrUnbox c k op as1 n
+    (bs1 ++ bs2 ++ [(x, .prim (.arr op) as2)], n)
   | .prim (.word ..) _ => ([(x, rhs)], n)
   | .prim op as =>
     if rawLowered c.L c.shapes c.f x op as then ([(x, rhs)], n)

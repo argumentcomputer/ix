@@ -177,24 +177,40 @@ theorem coerceIf_le (need : Bool) (rhs : Arg → Rhs) (a : Arg) (n : Nat) :
 theorem boxArgs_le (c : Ctx) (ts : List Bool) (as : List Arg) (n : Nat) :
     n ≤ (boxArgs c ts as n).2.2 := boxArgs_ge c (n' := (boxArgs c ts as n).2.2) rfl
 
+theorem arrUnbox_ge (c : Ctx) {k : Rt.Rc.Array.ElemKind} {op : Src.ArrOp} {as : List Arg}
+    {n : Nat} {bs : List (Var × Rhs)} {as' : List Arg} {n' : Nat}
+    (h : arrUnbox c k op as n = (bs, as', n')) : n ≤ n' := by
+  unfold arrUnbox at h
+  split at h
+  · split at h
+    · simp only [Prod.mk.injEq] at h; obtain ⟨-, -, rfl⟩ := h; exact coerceIf_le ..
+    · simp only [Prod.mk.injEq] at h; obtain ⟨-, -, rfl⟩ := h; exact coerceIf_le ..
+    · simp only [Prod.mk.injEq] at h; obtain ⟨-, -, rfl⟩ := h; exact coerceIf_le ..
+    · simp only [Prod.mk.injEq] at h; omega
+  · simp only [Prod.mk.injEq] at h; omega
+
+theorem arrUnbox_le (c : Ctx) (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp) (as : List Arg)
+    (n : Nat) : n ≤ (arrUnbox c k op as n).2.2 :=
+  arrUnbox_ge c (n' := (arrUnbox c k op as n).2.2) rfl
+
 theorem boxBind_ge {c : Ctx} {x : Var} {rhs : Rhs} {n : Nat} {bs : List (Var × Rhs)} {n' : Nat}
     (h : boxBind c x rhs n = (bs, n')) : n ≤ n' := by
   unfold boxBind at h
-  repeat' split at h
-  all_goals (try simp only at h)
-  all_goals (try split at h)
-  all_goals (try split at h)
-  all_goals (try split at h)
-  all_goals (try simp only [Prod.mk.injEq] at h)
-  all_goals obtain ⟨-, rfl⟩ := h
-  all_goals first
-    | exact Nat.le_refl _
-    | exact boxArgs_le ..
-    | exact coerceIf_le ..
-    | exact Nat.le_succ_of_le (boxArgs_le ..)
-    | exact boxArgs_ge c (by assumption)
-    | exact coerceIf_ge (by assumption)
-    | exact Nat.le_succ_of_le (boxArgs_ge c (by assumption))
+  split at h
+  · simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact boxArgs_le ..
+  · simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
+    exact Nat.le_trans (boxArgs_le ..) (arrUnbox_le ..)
+  · simp only [Prod.mk.injEq] at h; omega
+  · split at h
+    · simp only [Prod.mk.injEq] at h; omega
+    · simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact boxArgs_le ..
+  · simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact coerceIf_le ..
+  · dsimp only at h
+    split at h
+    · simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h
+      exact Nat.le_succ_of_le (boxArgs_le ..)
+    · simp only [Prod.mk.injEq] at h; obtain ⟨-, rfl⟩ := h; exact boxArgs_le ..
+  · simp only [Prod.mk.injEq] at h; omega
 
 theorem boxBind_le (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : n ≤ (boxBind c x rhs n).2 :=
   boxBind_ge (n' := (boxBind c x rhs n).2) rfl
@@ -301,6 +317,42 @@ theorem boxArgs_eval (c : Ctx) : ∀ (ts : List Bool) (as : List Arg) (n : Nat) 
           rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2, arg_eval_frame hf2 hv1, he1]
         · simp only [boxArgs, wrap_append, hw1, hw2]
 
+theorem boxArgs_length (c : Ctx) : ∀ (ts : List Bool) (as : List Arg) (n : Nat),
+    (boxArgs c ts as n).2.1.length = as.length
+  | _, [], _ => rfl
+  | ts, a :: as, n => by
+    simp only [boxArgs, List.length_cons, boxArgs_length c ts.tail as]
+
+theorem boxArgs_varsLt (c : Ctx) : ∀ (ts : List Bool) (as : List Arg) (n : Nat),
+    (∀ a ∈ as, VarsLt n a) →
+    ∀ a' ∈ (boxArgs c ts as n).2.1, VarsLt (boxArgs c ts as n).2.2 a'
+  | _, [], _, _, _, ha => by cases ha
+  | ts, a :: as, n, hv, a', ha' => by
+    simp only [boxArgs, List.mem_cons] at ha'
+    have h1 := coerceIf_le (ts.headD false && c.isW a) toNatRhs a n
+    have h2 := boxArgs_le c ts.tail as (coerceIf (ts.headD false && c.isW a) toNatRhs a n).2.2
+    rcases ha' with rfl | ha'
+    · refine VarsLt.mono ?_ h2
+      cases hb : (ts.headD false && c.isW a) with
+      | false => simpa [coerceIf, hb] using hv a List.mem_cons_self
+      | true =>
+        intro y hy
+        simp only [coerceIf, ↓reduceIte] at hy ⊢
+        injection hy with hy; subst hy; exact Nat.lt_succ_self n
+    · exact boxArgs_varsLt c ts.tail as _
+        (fun x hx => (hv x (List.mem_cons_of_mem _ hx)).mono h1) a' ha'
+
+private theorem arrUnbox_noop_len (c : Ctx) (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp)
+    (as : List Arg) (n : Nat) (h : as.length ≠ op.arity) :
+    arrUnbox c k op as n = ([], as, n) := by
+  unfold arrUnbox; split
+  · split
+    · simp [Src.ArrOp.arity] at h
+    · simp [Src.ArrOp.arity] at h
+    · simp [Src.ArrOp.arity] at h
+    · rfl
+  · rfl
+
 end
 
 /-! ## One rewritten binding -/
@@ -366,6 +418,36 @@ theorem store_sim {x : Var} {op : Src.ArrOp} {pre : List Arg} {v : Arg} {kk K : 
       (arg_eval_frame hf1 ((varsLt_of_max (hpre a ha)).mono hbn)).trans
         (arg_eval_agree hag (hpre a ha))]
 
+/-- Coerce the trailing stored element `v` of `pre1 ++ [v]` in `ρ1` (produced from `pre ++ [v]`
+by an earlier pass of bindings `bs1`), preserving the evaluated argument list. -/
+theorem unbox_last_sim {x : Var} {op : Src.ArrOp} {pre pre1 : List Arg} {v : Arg} {kk K : Code}
+    {ρs ρt ρ1 : Env} {b n n1 : Nat} {need : Bool} {bs1 : List (Var × Rhs)}
+    (hbn : b ≤ n) (hn1 : n ≤ n1) (hag : Agree b ρs ρt) (hf1 : Frame n ρt ρ1)
+    (hpre1 : ∀ a ∈ pre1, VarsLt n1 a) (hv : maxArgVar v < b)
+    (he1 : evalArgs ρ1 (pre1 ++ [v]) = evalArgs ρs (pre ++ [v]))
+    (hw1 : ∀ M, eval T k ρt Jt (wrap bs1 M) = eval T k ρ1 Jt M)
+    (hb : need = true → ∀ w, v.eval ρs = some w → ∃ m, w = .lit (.nat m) ∧ m < 2 ^ 64)
+    (hk : ∀ w ρt', RhsStep S k ρs (.prim (.arr op) (pre ++ [v])) w →
+      Agree b (ρs.insert x w) ρt' →
+      SoE (eval S k (ρs.insert x w) Js kk) (eval T k ρt' Jt K)) :
+    SoE (eval S k ρs Js (.bind x (.prim (.arr op) (pre ++ [v])) kk))
+      (eval T k ρt Jt (wrap (bs1 ++ (coerceIf need ofNatRhs v n1).1 ++
+        [(x, .prim (.arr op) (pre1 ++ [(coerceIf need ofNatRhs v n1).2.1]))]) K)) := by
+  have hv1 : v.eval ρ1 = v.eval ρs :=
+    (arg_eval_frame hf1 ((varsLt_of_max hv).mono hbn)).trans (arg_eval_agree hag hv)
+  rcases coerceIf_eval T k Jt (idRhs_ofNat T) (n := n1) (need := need)
+      ((varsLt_of_max hv).mono (Nat.le_trans hbn hn1)) hv1 hb with hn | ⟨ρ2, hf2, he2, _, hw2⟩
+  · left
+    rw [Fir.eval_bind_prim, Fir.evalRhs_prim,
+      evalArgs_none_of_mem (List.mem_append_right pre List.mem_cons_self) hn]
+    rfl
+  · rw [wrap_append, wrap_append, hw1, hw2, wrap_cons, wrap_nil]
+    have hag2 := hag.frame hbn (hf1.trans hf2 hn1)
+    refine bind_sink hR k Js Jt (fun _ _ h => by cases h) (fun _ _ h => by cases h) ?_ hag2 hk
+    simp only [Fir.evalRhs_prim]
+    rw [evalArgs_append_last (he2.trans hv1.symm)
+      (fun a ha => arg_eval_frame hf2 (hpre1 a ha)), he1]
+
 theorem args_sim (c : Ctx) {x : Var} {kk K : Code} {ρs ρt : Env} {b n : Nat}
     (mk : List Arg → Rhs) (ts : List Bool) (as : List Arg)
     (hbn : b ≤ n) (hag : Agree b ρs ρt) (has : maxArgsVar as < b) (hb : Bnd c ρs)
@@ -422,46 +504,110 @@ theorem boxBind_sim (c : Ctx) {x : Var} {rhs : Rhs} {kk K : Code} {ρs ρt : Env
       (fun ρ as h => by simp only [Fir.evalRhs_ctor, h]; rfl) hk
   · next o as =>
     have has : maxArgsVar as < b := hr
-    have hstuck : ∀ {need : Bool} {rhs : Arg → Rhs}, IdRhs T rhs → ∀ {op : Src.ArrOp}
-        {pre : List Arg} {v : Arg}, as = pre ++ [v] →
-        (need = true → ∀ w, v.eval ρs = some w → ∃ m, w = .lit (.nat m) ∧ m < 2 ^ 64) →
-        (∀ w ρt', RhsStep S k ρs (.prim (.arr op) (pre ++ [v])) w →
-          Agree b (ρs.insert x w) ρt' →
-          SoE (eval S k (ρs.insert x w) Js kk) (eval T k ρt' Jt K)) →
-        SoE (eval S k ρs Js (.bind x (.prim (.arr op) (pre ++ [v])) kk))
-          (eval T k ρt Jt (wrap ((coerceIf need rhs v n).1 ++
-            [(x, .prim (.arr op) (pre ++ [(coerceIf need rhs v n).2.1]))]) K)) := by
-      intro need rhs hrhs op pre v e hb' hk'
-      subst e
-      exact store_sim hR k Js Jt hrhs hbn hag
-        (fun a ha => maxArgsVar_lt has a (List.mem_append_left _ ha))
-        (maxArgsVar_lt has v (List.mem_append_right _ List.mem_cons_self)) hb' hk'
-    split
-    · next a i v =>
-      dsimp only
-      split
-      · exact hstuck (pre := [a, i]) (idRhs_toNat T) rfl (hbW v) hk
-      · split
-        · exact hstuck (pre := [a, i]) (idRhs_ofNat T) rfl (hbU v) hk
-        · exact hstuck (pre := [a, i]) (need := false) (idRhs_toNat T) rfl
-            (fun h => by cases h) hk
-    · next a v =>
-      dsimp only
-      split
-      · exact hstuck (pre := [a]) (idRhs_toNat T) rfl (hbW v) hk
-      · split
-        · exact hstuck (pre := [a]) (idRhs_ofNat T) rfl (hbU v) hk
-        · exact hstuck (pre := [a]) (need := false) (idRhs_toNat T) rfl
-            (fun h => by cases h) hk
-    · next m v =>
-      dsimp only
-      split
-      · exact hstuck (pre := [m]) (idRhs_toNat T) rfl (hbW v) hk
-      · split
-        · exact hstuck (pre := [m]) (idRhs_ofNat T) rfl (hbU v) hk
-        · exact hstuck (pre := [m]) (need := false) (idRhs_toNat T) rfl
-            (fun h => by cases h) hk
-    · exact same _ hr (fun _ _ h => by cases h) hk
+    dsimp only
+    generalize hk0_eq : ArrayNative.arrOpKind c.L c.f x o as true = k0
+    have hvl : ∀ a ∈ as, VarsLt n a :=
+      fun a ha => (varsLt_of_max (maxArgsVar_lt has a ha)).mono hbn
+    rcases boxArgs_eval T k Jt c (arrOpTagged k0 o as) as n hvl
+        (fun a ha => arg_eval_agree hag (maxArgsVar_lt has a ha)) hb with hn | ⟨ρ1, hf1, he1, hw1⟩
+    · left; rw [Fir.eval_bind_prim, Fir.evalRhs_prim, hn]; rfl
+    · have hvl1 := boxArgs_varsLt c (arrOpTagged k0 o as) as n hvl
+      have hn1 := boxArgs_le c (arrOpTagged k0 o as) as n
+      have hnoop : arrUnbox c k0 o (boxArgs c (arrOpTagged k0 o as) as n).2.1
+            (boxArgs c (arrOpTagged k0 o as) as n).2.2 =
+          ([], (boxArgs c (arrOpTagged k0 o as) as n).2.1,
+            (boxArgs c (arrOpTagged k0 o as) as n).2.2) →
+          SoE (eval S k ρs Js (.bind x (.prim (.arr o) as) kk))
+            (eval T k ρt Jt (wrap ((boxArgs c (arrOpTagged k0 o as) as n).1 ++
+              (arrUnbox c k0 o (boxArgs c (arrOpTagged k0 o as) as n).2.1
+                (boxArgs c (arrOpTagged k0 o as) as n).2.2).1 ++
+              [(x, .prim (.arr o) (arrUnbox c k0 o (boxArgs c (arrOpTagged k0 o as) as n).2.1
+                (boxArgs c (arrOpTagged k0 o as) as n).2.2).2.1)]) K)) := by
+        intro hno
+        rw [hno, List.append_nil, wrap_append, hw1, wrap_cons, wrap_nil]
+        exact bind_sink hR k Js Jt (fun _ _ h => by cases h) (fun _ _ h => by cases h)
+          (hprim _ _ (.arr o) _ _ he1) (hag.frame hbn hf1) hk
+      by_cases hk64 : k0 = .packed .w64
+      · cases o with
+        | set =>
+          match as with
+          | [a, i, v] =>
+            have hba : boxArgs c (arrOpTagged k0 .set [a, i, v]) [a, i, v] n =
+                ((coerceIf (c.isW a) toNatRhs a n).1,
+                  [(coerceIf (c.isW a) toNatRhs a n).2.1, i, v],
+                  (coerceIf (c.isW a) toNatRhs a n).2.2) := by
+              simp [hk64, arrOpTagged, boxArgs, coerceIf]
+            have hvl1' : ∀ u ∈ [(coerceIf (c.isW a) toNatRhs a n).2.1, i],
+                VarsLt (coerceIf (c.isW a) toNatRhs a n).2.2 u := fun u hu => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+              rcases hu with hu | hu
+              · rw [hu]; simpa [hba] using hvl1 _ (by rw [hba]; simp)
+              · rw [hu]; simpa [hba] using hvl1 i (by rw [hba]; simp)
+            have he1' : evalArgs ρ1 ([(coerceIf (c.isW a) toNatRhs a n).2.1, i] ++ [v]) =
+                evalArgs ρs ([a, i] ++ [v]) := by simpa [hba] using he1
+            have hw1' : ∀ M, eval T k ρt Jt (wrap (coerceIf (c.isW a) toNatRhs a n).1 M) =
+                eval T k ρ1 Jt M := by simpa [hba] using hw1
+            have hv' : maxArgVar v < b := maxArgsVar_lt has v (by simp)
+            rw [hba, hk64]
+            simpa only [arrUnbox, beq_self_eq_true, ↓reduceIte, List.cons_append,
+                List.nil_append] using
+              unbox_last_sim hR k Js Jt (op := .set) (pre := [a, i])
+                (pre1 := [(coerceIf (c.isW a) toNatRhs a n).2.1, i]) (v := v)
+                hbn (by simpa [hba] using hn1) hag hf1 hvl1' hv' he1' hw1' (hbU v) hk
+          | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ =>
+            exact hnoop (arrUnbox_noop_len c k0 .set _ _
+              (by rw [boxArgs_length]; simp [Src.ArrOp.arity]))
+        | push =>
+          match as with
+          | [a, v] =>
+            have hba : boxArgs c (arrOpTagged k0 .push [a, v]) [a, v] n =
+                ((coerceIf (c.isW a) toNatRhs a n).1,
+                  [(coerceIf (c.isW a) toNatRhs a n).2.1, v],
+                  (coerceIf (c.isW a) toNatRhs a n).2.2) := by
+              simp [hk64, arrOpTagged, boxArgs, coerceIf]
+            have hvl1' : ∀ u ∈ [(coerceIf (c.isW a) toNatRhs a n).2.1],
+                VarsLt (coerceIf (c.isW a) toNatRhs a n).2.2 u := fun u hu => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+              rw [hu]; simpa [hba] using hvl1 _ (by rw [hba]; simp)
+            have he1' : evalArgs ρ1 ([(coerceIf (c.isW a) toNatRhs a n).2.1] ++ [v]) =
+                evalArgs ρs ([a] ++ [v]) := by simpa [hba] using he1
+            have hw1' : ∀ M, eval T k ρt Jt (wrap (coerceIf (c.isW a) toNatRhs a n).1 M) =
+                eval T k ρ1 Jt M := by simpa [hba] using hw1
+            have hv' : maxArgVar v < b := maxArgsVar_lt has v (by simp)
+            rw [hba, hk64]
+            simpa only [arrUnbox, beq_self_eq_true, ↓reduceIte, List.cons_append,
+                List.nil_append] using
+              unbox_last_sim hR k Js Jt (op := .push) (pre := [a])
+                (pre1 := [(coerceIf (c.isW a) toNatRhs a n).2.1]) (v := v)
+                hbn (by simpa [hba] using hn1) hag hf1 hvl1' hv' he1' hw1' (hbU v) hk
+          | [] | [_] | _ :: _ :: _ :: _ =>
+            exact hnoop (arrUnbox_noop_len c k0 .push _ _
+              (by rw [boxArgs_length]; simp [Src.ArrOp.arity]))
+        | replicate =>
+          match as with
+          | [m, v] =>
+            have hba : boxArgs c (arrOpTagged k0 .replicate [m, v]) [m, v] n = ([], [m, v], n) := by
+              simp [hk64, arrOpTagged, boxArgs, coerceIf]
+            have hvl1' : ∀ u ∈ [m], VarsLt n u := fun u hu => by
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+              rw [hu]; simpa [hba] using hvl1 m (by rw [hba]; simp)
+            have he1' : evalArgs ρ1 ([m] ++ [v]) = evalArgs ρs ([m] ++ [v]) := by
+              simpa [hba] using he1
+            have hw1' : ∀ M, eval T k ρt Jt (wrap [] M) = eval T k ρ1 Jt M := by
+              simpa [hba] using hw1
+            have hv' : maxArgVar v < b := maxArgsVar_lt has v (by simp)
+            rw [hba, hk64]
+            simpa only [arrUnbox, beq_self_eq_true, ↓reduceIte, List.cons_append,
+                List.nil_append] using
+              unbox_last_sim hR k Js Jt (op := .replicate) (pre := [m]) (pre1 := [m]) (v := v)
+                hbn (Nat.le_refl n) hag hf1 hvl1' hv' he1' hw1' (hbU v) hk
+          | [] | [_] | _ :: _ :: _ :: _ =>
+            exact hnoop (arrUnbox_noop_len c k0 .replicate _ _
+              (by rw [boxArgs_length]; simp [Src.ArrOp.arity]))
+        | empty | size | get | pop | append | extract | copySlice | ofList | toList
+        | toLimbs | ofLimbs =>
+          exact hnoop (by simp [arrUnbox, hk64])
+      · exact hnoop (by simp [arrUnbox, beq_false_of_ne hk64])
   · exact same _ hr (fun _ _ h => by cases h) hk
   · next op as _ _ =>
     split
@@ -515,5 +661,334 @@ theorem boxBind_sim (c : Ctx) {x : Var} {rhs : Rhs} {kk K : Code} {ρs ρt : Env
   · exact same _ hr (fun _ _ h => by cases h) hk
 
 end
+
+/-! ## Agreement between `arrOpTagged` and the cells wrapper parameter widths -/
+
+/-- Every operand at a position marked `true` in `ts` is not word-defined after `boxArgs`,
+provided fresh variables from `n` on are not in `c.W`. -/
+theorem boxArgs_tagged_not_isW (c : Ctx) :
+    ∀ (ts : List Bool) (as : List Arg) (n : Nat),
+      (∀ y, n ≤ y → c.W.mem c.f y = false) →
+      ∀ (i : Nat) (a' : Arg), (boxArgs c ts as n).2.1[i]? = some a' → ts[i]? = some true →
+        c.isW a' = false
+  | _, [], _, _, _, _, ha, _ => by simp [boxArgs] at ha
+  | ts, a :: as, n, hfresh, 0, a', ha, ht => by
+    simp only [boxArgs, List.getElem?_cons_zero, Option.some.injEq] at ha
+    subst ha
+    have hhd : ts.headD false = true := by
+      cases ts with
+      | nil => simp at ht
+      | cons b bs => simp only [List.getElem?_cons_zero, Option.some.injEq] at ht; simp [ht]
+    simp only [hhd, Bool.true_and, coerceIf]
+    cases hw : c.isW a with
+    | false => simp [hw]
+    | true => simp [Ctx.isW, hfresh n (Nat.le_refl n)]
+  | ts, a :: as, n, hfresh, i + 1, a', ha, ht => by
+    simp only [boxArgs, List.getElem?_cons_succ] at ha
+    have hle := coerceIf_le (ts.headD false && c.isW a) toNatRhs a n
+    have ht' : ts.tail[i]? = some true := by
+      cases ts with
+      | nil => simp at ht
+      | cons b bs => simpa using ht
+    exact boxArgs_tagged_not_isW c ts.tail as _
+      (fun y hy => hfresh y (Nat.le_trans hle hy)) i a' ha ht'
+
+private theorem runtimeParamWidths_empty_of_range (l : Native.Layout) {g : Nat}
+    (h1 : g < ArrayNative.arrBase l + 67 ∨ ArrayNative.arrBase l + 107 ≤ g)
+    (h2 : g < ArrayNative.arrBase l + 122 ∨ ArrayNative.arrBase l + 126 ≤ g)
+    (h3 : g < ArrayUniq.setUniqBase l + 1 ∨ ArrayUniq.setUniqBase l + 5 ≤ g) :
+    ArrayNative.runtimeParamWidths l g = [] := by
+  unfold ArrayNative.runtimeParamWidths ArrayUniq.uniqRuntimeParamWidths
+  have b1 : (ArrayNative.arrBase l + 67 ≤ g && g < ArrayNative.arrBase l + 67 + 40) = false := by
+    rw [Bool.and_eq_false_iff]
+    rcases h1 with h | h
+    · left; exact decide_eq_false (Nat.not_le.mpr h)
+    · right; exact decide_eq_false (Nat.not_lt.mpr h)
+  have b2 : (ArrayNative.arrBase l + 122 ≤ g && g < ArrayNative.arrBase l + 126) = false := by
+    rw [Bool.and_eq_false_iff]
+    rcases h2 with h | h
+    · left; exact decide_eq_false (Nat.not_le.mpr h)
+    · right; exact decide_eq_false (Nat.not_lt.mpr h)
+  have b3 : (ArrayUniq.setUniqBase l + 1 ≤ g && g < ArrayUniq.setUniqBase l + 5) = false := by
+    rw [Bool.and_eq_false_iff]
+    rcases h3 with h | h
+    · left; exact decide_eq_false (Nat.not_le.mpr h)
+    · right; exact decide_eq_false (Nat.not_lt.mpr h)
+  simp only [b1, b2, b3, Bool.false_eq_true, ↓reduceIte]
+
+private theorem runtimeParamWidths_packed (l : Native.Layout) (pw : X86.Width) (idx : Nat)
+    (hidx : idx < 10) :
+    (ArrayNative.runtimeParamWidths l (ArrayNative.arrPackedWrapperId l pw idx)).map
+        Option.isNone =
+      match idx with
+      | 0 => [false, false]
+      | 1 => [true, false]
+      | 2 => [true, false, false]
+      | 3 => [true, false]
+      | 4 => [true]
+      | 5 => [true, true]
+      | 6 => [true, false, false]
+      | 7 => [true, false, true, false, false]
+      | 8 => [true]
+      | _ => [true] := by
+  dsimp only [ArrayNative.runtimeParamWidths, ArrayNative.arrPackedWrapperId,
+    ArrayNative.arrPackedWrapperBase]
+  have hpk : ArrayNative.packedKindIndex pw < 4 := by cases pw <;> decide
+  have hcond : (ArrayNative.arrBase l + 67 ≤
+      ArrayNative.arrBase l + 67 + 10 * ArrayNative.packedKindIndex pw + idx &&
+      ArrayNative.arrBase l + 67 + 10 * ArrayNative.packedKindIndex pw + idx <
+      ArrayNative.arrBase l + 67 + 40) = true := by
+    rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq]; omega
+  simp only [hcond, ↓reduceIte]
+  have hsub : ArrayNative.arrBase l + 67 + 10 * ArrayNative.packedKindIndex pw + idx -
+      (ArrayNative.arrBase l + 67) = 10 * ArrayNative.packedKindIndex pw + idx := by omega
+  have hmod : (10 * ArrayNative.packedKindIndex pw + idx) % 10 = idx := by omega
+  rw [hsub, hmod]
+  match idx with
+  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => rfl
+  | _ + 10 => omega
+
+private theorem map_isNone_getElem? {xs : List (Option Src.Width)} {bs : List Bool}
+    (h : xs.map Option.isNone = bs) {i : Nat} (hi : i < bs.length) :
+    bs[i]? = some (xs.getD i none).isNone := by
+  have hi' : i < xs.length := by have := congrArg List.length h; simp at this; omega
+  rw [← h, List.getElem?_map, List.getElem?_eq_getElem hi', Option.map_some,
+    List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi', Option.getD_some]
+
+/-- `arrOpTagged` agrees at every operand position `i < op.arity` with the positional gate's
+tagged predicate `((runtimeParamWidths l callee).getD i none).isNone` for every cells array
+wrapper (`arrStaticOpId`, `setUniqId`, `pushUniqId`). -/
+theorem arrOpTagged_matches_runtime (l : Native.Layout) (k : Rt.Rc.Array.ElemKind)
+    (op : Src.ArrOp) (as : List Arg) (hlen : as.length = op.arity) {callee : Nat}
+    (hcallee : ArrayNative.arrStaticOpId l k op true = some callee ∨
+      (op = .set ∧ callee = ArrayUniq.setUniqId l k) ∨
+      (op = .push ∧ ArrayNative.pushUniqId l k = some callee))
+    {i : Nat} (hi : i < as.length) :
+    (arrOpTagged k op as)[i]? =
+      some ((ArrayNative.runtimeParamWidths l callee).getD i none).isNone := by
+  have hnil : ArrayNative.runtimeParamWidths l callee = [] →
+      (as.map fun _ => true)[i]? =
+        some ((ArrayNative.runtimeParamWidths l callee).getD i none).isNone := fun h => by
+    simp [h, List.getElem?_eq_getElem hi]
+  rcases hcallee with hstat | ⟨rfl, rfl⟩ | ⟨rfl, hpush⟩
+  · cases k with
+    | boxed =>
+      simp only [ArrayNative.arrStaticOpId] at hstat
+      cases op <;> simp only [Rt.Rc.Array.arrOpIndex, Option.map_some, Option.map_none,
+        Option.some.injEq, reduceCtorEq] at hstat
+      all_goals subst hstat
+      all_goals exact hnil (runtimeParamWidths_empty_of_range l
+        (Or.inl (by simp only [ArrayNative.arrOpWrapperId]; omega))
+        (Or.inl (by simp only [ArrayNative.arrOpWrapperId]; omega))
+        (Or.inl (by simp only [ArrayNative.arrOpWrapperId, ArrayUniq.setUniqBase,
+            ArrayNative.arrBase]; omega)))
+    | packed pw =>
+      cases op with
+      | empty =>
+        simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hstat; subst hstat
+        exact hnil (runtimeParamWidths_empty_of_range l
+          (Or.inl (by simp only [ArrayNative.arrOpWrapperId]; omega))
+          (Or.inl (by simp only [ArrayNative.arrOpWrapperId]; omega))
+          (Or.inl (by simp only [ArrayNative.arrOpWrapperId, ArrayUniq.setUniqBase,
+              ArrayNative.arrBase]; omega)))
+      | size =>
+        simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hstat; subst hstat
+        exact hnil (runtimeParamWidths_empty_of_range l
+          (Or.inl (by simp only [ArrayNative.arrOpWrapperId]; omega))
+          (Or.inl (by simp only [ArrayNative.arrOpWrapperId]; omega))
+          (Or.inl (by simp only [ArrayNative.arrOpWrapperId, ArrayUniq.setUniqBase,
+              ArrayNative.arrBase]; omega)))
+      | toLimbs =>
+        cases pw <;> simp only [ArrayNative.arrStaticOpId, Option.some.injEq, reduceCtorEq] at hstat
+        subst hstat
+        exact hnil (runtimeParamWidths_empty_of_range l
+          (Or.inr (by simp only [ArrayNative.toLimbsId]; omega))
+          (Or.inr (Nat.le_refl _))
+          (Or.inr (by show (l.init + 110 + 5 : Nat) ≤ l.init + 3 + 126; omega)))
+      | ofLimbs =>
+        cases pw <;> simp only [ArrayNative.arrStaticOpId, Option.some.injEq, reduceCtorEq] at hstat
+        subst hstat
+        exact hnil (runtimeParamWidths_empty_of_range l
+          (Or.inr (by simp only [ArrayNative.ofLimbsId]; omega))
+          (Or.inr (Nat.le_succ _))
+          (Or.inr (by show (l.init + 110 + 5 : Nat) ≤ l.init + 3 + 127; omega)))
+      | replicate =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 0 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | get =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 1 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | set =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 2 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | push =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 3 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | pop =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 4 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | append =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 5 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | extract =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 6 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | copySlice =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 7 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | ofList =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 8 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+      | toList =>
+        simp only [ArrayNative.arrStaticOpId, Rt.Rc.Array.packedOpIndex, Option.map_some,
+          Option.some.injEq] at hstat; subst hstat; simp only [Src.ArrOp.arity] at hlen
+        exact map_isNone_getElem? (runtimeParamWidths_packed l pw 9 (by decide))
+          (by simpa [arrOpTagged, hlen] using hi)
+  · cases k with
+    | boxed =>
+      exact hnil (runtimeParamWidths_empty_of_range l
+        (Or.inr (by simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase, ArrayUniq.elemKindIndex,
+            ArrayNative.arrBase]; omega))
+        (Or.inl (by simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase, ArrayUniq.elemKindIndex,
+            ArrayNative.arrBase]; omega))
+        (Or.inl (by simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase,
+            ArrayUniq.elemKindIndex]; omega)))
+    | packed pw =>
+      simp only [Src.ArrOp.arity] at hlen
+      have hpw : (ArrayNative.runtimeParamWidths l (ArrayUniq.setUniqId l (.packed pw))).map
+          Option.isNone = [true, false, false] := by
+        dsimp only [ArrayNative.runtimeParamWidths, ArrayUniq.uniqRuntimeParamWidths,
+          ArrayUniq.setUniqId]
+        have hk : 1 ≤ ArrayUniq.elemKindIndex (.packed pw) ∧
+            ArrayUniq.elemKindIndex (.packed pw) < 5 := by cases pw <;> decide
+        have h1 : (ArrayNative.arrBase l + 67 ≤
+            ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) &&
+            ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) <
+            ArrayNative.arrBase l + 67 + 40) = false := by
+          rw [Bool.and_eq_false_iff]; right
+          refine decide_eq_false (Nat.not_lt.mpr ?_)
+          show (l.init + 3 + 67 + 40 : Nat) ≤ l.init + 110 + ArrayUniq.elemKindIndex (.packed pw)
+          omega
+        have h2 : (ArrayNative.arrBase l + 122 ≤
+            ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) &&
+            ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) <
+            ArrayNative.arrBase l + 126) = false := by
+          rw [Bool.and_eq_false_iff]; left
+          exact decide_eq_false (by simp only [ArrayNative.arrBase, ArrayUniq.setUniqBase]; omega)
+        have h3 : (ArrayUniq.setUniqBase l + 1 ≤
+            ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) &&
+            ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) <
+            ArrayUniq.setUniqBase l + 5) = true := by
+          rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq]
+          exact ⟨Nat.add_le_add_left hk.1 _, Nat.add_lt_add_left hk.2 _⟩
+        simp only [h1, h2, h3, Bool.false_eq_true, ↓reduceIte]
+        have hsub : ArrayUniq.setUniqBase l + ArrayUniq.elemKindIndex (.packed pw) -
+            ArrayUniq.setUniqBase l = ArrayUniq.elemKindIndex (.packed pw) :=
+          Nat.add_sub_cancel_left ..
+        rw [hsub]
+        cases pw <;> rfl
+      exact map_isNone_getElem? hpw (by simpa [arrOpTagged, hlen] using hi)
+  · cases k with
+    | boxed => simp [ArrayNative.pushUniqId] at hpush
+    | packed pw =>
+      simp only [ArrayNative.pushUniqId, Option.some.injEq] at hpush; subst hpush
+      simp only [Src.ArrOp.arity] at hlen
+      have hpw : (ArrayNative.runtimeParamWidths l (ArrayNative.pushUniqWrapId l pw)).map
+          Option.isNone = [true, false] := by
+        dsimp only [ArrayNative.runtimeParamWidths, ArrayNative.pushUniqWrapId]
+        have hpk : ArrayNative.packedKindIndex pw < 4 := by cases pw <;> decide
+        have h1 : (ArrayNative.arrBase l + 67 ≤
+            ArrayNative.arrBase l + 122 + ArrayNative.packedKindIndex pw &&
+            ArrayNative.arrBase l + 122 + ArrayNative.packedKindIndex pw <
+            ArrayNative.arrBase l + 67 + 40) = false := by
+          rw [Bool.and_eq_false_iff]; right; exact decide_eq_false (by omega)
+        have h2 : (ArrayNative.arrBase l + 122 ≤
+            ArrayNative.arrBase l + 122 + ArrayNative.packedKindIndex pw &&
+            ArrayNative.arrBase l + 122 + ArrayNative.packedKindIndex pw <
+            ArrayNative.arrBase l + 126) = true := by
+          rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq]; omega
+        simp only [h1, h2, Bool.false_eq_true, ↓reduceIte]; rfl
+      exact map_isNone_getElem? hpw (by simpa [arrOpTagged, hlen] using hi)
+
+/-- After `boxBind` on an array operation `x := op as` (`as.length = op.arity`), every operand of
+the rewritten operation at a position that the positional gate considers tagged for the cells
+wrapper `callee` is not word-defined in `c.W` (assuming fresh variables from `n` on are not in
+`c.W`). -/
+theorem boxBind_arr_tagged_not_isW (c : Ctx) (l : Native.Layout) (x : Var) (op : Src.ArrOp)
+    (as : List Arg) (n : Nat) (hlen : as.length = op.arity)
+    (hfresh : ∀ y, n ≤ y → c.W.mem c.f y = false)
+    {callee : Nat}
+    (hcallee :
+      let k := ArrayNative.arrOpKind c.L c.f x op as true
+      ArrayNative.arrStaticOpId l k op true = some callee ∨
+        (op = .set ∧ callee = ArrayUniq.setUniqId l k) ∨
+        (op = .push ∧ ArrayNative.pushUniqId l k = some callee)) :
+    let k := ArrayNative.arrOpKind c.L c.f x op as true
+    let (_, as1, n1) := boxArgs c (arrOpTagged k op as) as n
+    let (_, as2, _) := arrUnbox c k op as1 n1
+    ∀ (i : Nat) (a' : Arg), as2[i]? = some a' →
+      ((ArrayNative.runtimeParamWidths l callee).getD i none).isNone = true →
+      c.isW a' = false := by
+  dsimp only
+  intro i a' ha' htag
+  generalize hk_def : ArrayNative.arrOpKind c.L c.f x op as true = k at hcallee ha'
+  have hlen1 : (boxArgs c (arrOpTagged k op as) as n).2.1.length = as.length :=
+    boxArgs_length c (arrOpTagged k op as) as n
+  have hlen2 : (arrUnbox c k op (boxArgs c (arrOpTagged k op as) as n).2.1
+      (boxArgs c (arrOpTagged k op as) as n).2.2).2.1.length = as.length := by
+    rw [← hlen1]; unfold arrUnbox
+    split
+    · split <;> simp [*]
+    · rfl
+  have hi : i < as.length := hlen2 ▸ (List.getElem?_eq_some_iff.mp ha').1
+  have hts : (arrOpTagged k op as)[i]? = some true := by
+    rw [arrOpTagged_matches_runtime l k op as hlen hcallee hi, htag]
+  have hsame : (arrUnbox c k op (boxArgs c (arrOpTagged k op as) as n).2.1
+      (boxArgs c (arrOpTagged k op as) as n).2.2).2.1[i]? =
+      (boxArgs c (arrOpTagged k op as) as n).2.1[i]? := by
+    unfold arrUnbox
+    split
+    · next hk64 =>
+      have hk : k = .packed .w64 := by simpa using hk64
+      split
+      · next a1 i1 v1 h1 =>
+        have hts' : arrOpTagged k .set as = [true, false, false] := by simp [hk, arrOpTagged]
+        match i with
+        | 0 => simp [h1]
+        | 1 | 2 => simp [hts'] at hts
+        | _ + 3 => simp [hts'] at hts
+      · next a1 v1 h1 =>
+        have hts' : arrOpTagged k .push as = [true, false] := by simp [hk, arrOpTagged]
+        match i with
+        | 0 => simp [h1]
+        | 1 => simp [hts'] at hts
+        | _ + 2 => simp [hts'] at hts
+      · next m1 v1 h1 =>
+        have hts' : arrOpTagged k .replicate as = [false, false] := by simp [hk, arrOpTagged]
+        match i with
+        | 0 | 1 => simp [hts'] at hts
+        | _ + 2 => simp [hts'] at hts
+      · rfl
+    · rfl
+  rw [hsame] at ha'
+  exact boxArgs_tagged_not_isW c (arrOpTagged k op as) as n hfresh i a' ha' hts
 
 end IxCC.Cfg.Rc.NatCells.Box

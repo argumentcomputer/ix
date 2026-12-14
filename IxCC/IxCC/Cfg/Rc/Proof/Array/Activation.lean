@@ -1594,8 +1594,9 @@ theorem arrConsume_reuse {P : Program} {l : Layout} {L : Raw.ArrLayout} {f dst s
                   by simpa [List.contains_iff_mem] using hovw'.1, hovw'.2, hw1, hw2, hc.symm⟩
 
 theorem arrConsume_ensureUnique {P : Program} {l : Layout} {L : Raw.ArrLayout} {f dst src : Nat}
-    {out : Cfg.Instr} {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse : Bool}
-    (hc : ArrayNative.consume P l L f (ensureUniqMarker P.base.size dst src) uniqSets allowReuse = .ok out) :
+    {out : Cfg.Instr} {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse natCells : Bool}
+    (hc : ArrayNative.consume P l L f (ensureUniqMarker P.base.size dst src) uniqSets allowReuse
+      natCells = .ok out) :
     ArrayUniq.isArrVar L f src = true ∧
     L.arrKind f dst = L.arrKind f src ∧
     out = .bind dst (.fir (.call (ArrayUniq.ensureUniqId l (L.arrKind f src)) [.var src])) := by

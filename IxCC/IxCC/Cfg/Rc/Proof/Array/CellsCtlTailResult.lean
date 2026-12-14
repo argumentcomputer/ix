@@ -166,20 +166,21 @@ theorem cells_self_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
       NatCells.WordLits.IsWord v := by
     intro i p v hp hv hm
     exact hwordT i p v (by rw [psEq]; exact hp) hv hm
+  have hlen : ({ entryBlock with body := entryBody } : Cfg.Block).params.length =
+      fields.length := entryLength.trans arity.symm
   have htag : NatCells.TaggedArgsOk (cellsW F P) source.fn
       ((sourceFunction.params.map Prod.fst).map
         ((cellsTablesOf F P pairs slow).varWidth source.fn)) args := by
     rw [← psEq]
     exact taggedArgs_of_params ((facts.boxTerm source.fn function sourceFunction nativeRange
       before.frame.lookup sourceLookup _ blockMem).1 edge member _ consumedEntry)
+      (Nat.le_of_eq (by rw [← Own.evalArgs_length ownedEnv arguments, ← hlen]))
   have hpw := cellsTablesOf_paramWidths_block (F := F) (slow := slow) nativeRange
     before.frame.lookup consumedEntry
   have hfit : ArgsFit (cellsTablesOf F P pairs slow) source.fn
       ((cellsTablesOf F P pairs slow).paramWidths source.fn edge.target) args fields := by
     rw [hpw, psEq]
     exact hfit0 hword htag
-  have hlen : ({ entryBlock with body := entryBody } : Cfg.Block).params.length =
-      fields.length := entryLength.trans arity.symm
   have hps : ∀ p ∈ ({ entryBlock with body := entryBody } : Cfg.Block).params,
       p.1 < funcFirst bodies source.fn sourceFunction := fun p hp =>
     functionBounds_params bounds entryBlockLookup p.1 (List.mem_map.mpr ⟨p, hp, rfl⟩)

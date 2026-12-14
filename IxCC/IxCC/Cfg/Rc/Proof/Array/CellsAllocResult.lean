@@ -648,14 +648,8 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {functions : List Lir.Func} {lp : Lir.Program} {clock : Nat}
 
 /-- **`x := ctor args; k` with a constructor with fields on the cells route** (the analogue of
-`arr_allocation_result`), through `cells_alloc_step`. One program-level fact is a
-hypothesis: `wordFree`, no word-defined operand at a call with no width list (the word-boxing
-gate). -/
+`arr_allocation_result`), through `cells_alloc_step`. -/
 theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
-    (wordFree : ∀ f fd, (consumed P pairs).fun? f = some fd → ∀ b ∈ fd.blocks,
-      ∀ x g as, Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body →
-      (cellsTablesOf F P pairs slow).paramWidths g 0 = [] →
-      ∀ a ∈ as, ¬ NatCells.WordOperand (cellsW F P) f a)
     (x : Fir.Var) (ctor : Fir.CtorInfo) (args : List Fir.Arg) (positive : 0 < ctor.arity) :
     InstrStepSpec F bodies P borrows uniqs ll slow main pairs functions lp clock
       (.bind x (.ctor ctor args)) := by
@@ -807,12 +801,15 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
     simp [Rt.Lower.isNatKey, arrTablesOf_known, beq_false_of_ne hnz, beq_false_of_ne hns]
   have hbodyOk : ArrBodyCtorOk (arrTablesOf P pairs) { ctor, fields } :=
     ⟨Or.inl ⟨⟨hof, hnotNat, htag⟩, hflF⟩, hfieldsOk⟩
+  have hwordFree : ∀ a ∈ args, ¬ NatCells.WordOperand (cellsW F P) source.fn a :=
+    (facts.boxOk source.fn function sourceFunction hrange lookup sourceLookup
+      block hb _ hi).1.wordFree_of_nil habi.1
   rcases cells_alloc_call_step (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
       (source := source) (x := x) (as := args) (rest' := rest') (cert := (cellsArrL F).cert)
       (certL := (cellsL F P).cert) (sourceEnv := sourceEnv) (H := H)
       lookup cursor hdefs himmT hb hi habi.1 habi.2 hxTagged positive hsmall htag hneArr hnobj
       hnsc hshared hwrap hproc frameArgs arity (cellsL_cert F P) hkeeps before.shape.envOk
-      (wordFree source.fn function lookup block hb x _ args hi habi.1) hden hbodyOk inv
+      hwordFree hden hbodyOk inv
       before.frame.bounded supply real before.frame.env hwl before.running callers with
     ⟨cost, mem', addresses', bump', slots', lists', after, hdsts, trace, hstep, hcur, henv⟩ |
       failed
@@ -945,18 +942,13 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
       { source with rest := tail, env := source.env.insert x allocated.1 } after mem' context
       base bump' limit regionBytes slots' lists' callers sourceLookup activation heap')
 
-/-- **`x := ctor args; k` on the cells route**, field-less or not: `AllocResultSpec`, under the
-program-level hypothesis of `cells_alloc_wrapper_result`. -/
-theorem cells_alloc_result (facts : CellsFunFacts F bodies P pairs slow)
-    (wordFree : ∀ f fd, (consumed P pairs).fun? f = some fd → ∀ b ∈ fd.blocks,
-      ∀ x g as, Cfg.Instr.bind x (.fir (.call g as)) ∈ b.body →
-      (cellsTablesOf F P pairs slow).paramWidths g 0 = [] →
-      ∀ a ∈ as, ¬ NatCells.WordOperand (cellsW F P) f a) :
+/-- **`x := ctor args; k` on the cells route**, field-less or not: `AllocResultSpec`. -/
+theorem cells_alloc_result (facts : CellsFunFacts F bodies P pairs slow) :
     AllocResultSpec F bodies P borrows uniqs ll slow main pairs functions lp clock := by
   intro x ctor args
   rcases Nat.eq_zero_or_pos ctor.arity with zero | positive
   · exact cells_fieldless_result facts x ctor args zero
-  · exact cells_alloc_wrapper_result facts wordFree x ctor args positive
+  · exact cells_alloc_wrapper_result facts x ctor args positive
 
 end
 

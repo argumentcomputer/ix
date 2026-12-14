@@ -197,12 +197,12 @@ theorem cells_call_argsFit {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
   | none =>
     intro y hy hy64 n hn
     subst hy hn
-    have hmem : ((none : Option Src.Width), Fir.Arg.var y) ∈ (R.paramWidths g 0).zip args :=
-      List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨by rw [hpos, hvw], ha⟩)
     have hwf : W.mem src y = false := by
       cases h : W.mem src y with
       | false => rfl
-      | true => exact absurd (⟨y, rfl, h⟩ : NatCells.WordOperand W src (.var y)) (hbox _ _ hmem rfl)
+      | true =>
+        exact absurd (⟨y, rfl, h⟩ : NatCells.WordOperand W src (.var y))
+          (hbox i _ ha (hget.trans hvw))
     have hk := hkeepF y hy64
     rw [hwf] at hk
     obtain ⟨m, hm, -, h63⟩ := rawFit hk hd (hvar i y w ha hw) (fun h => by cases h)

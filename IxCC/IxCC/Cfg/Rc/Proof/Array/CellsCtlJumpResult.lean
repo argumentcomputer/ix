@@ -87,12 +87,12 @@ theorem cells_params_argsFit {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs
   | none =>
     intro y hy hy64 n hn
     subst hy hn
-    have hmem : ((none : Option Src.Width), Fir.Arg.var y) ∈ ws.zip args :=
-      List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨by rw [hpos, hvw], ha⟩)
     have hwf : W.mem src y = false := by
       cases h : W.mem src y with
       | false => rfl
-      | true => exact absurd (⟨y, rfl, h⟩ : NatCells.WordOperand W src (.var y)) (hbox _ _ hmem rfl)
+      | true =>
+        exact absurd (⟨y, rfl, h⟩ : NatCells.WordOperand W src (.var y))
+          (hbox i _ ha (hget.trans hvw))
     have hk := hkeepF y hy64
     rw [hwf] at hk
     obtain ⟨m, hm, -, h63⟩ := rawFit hk hd (hvar i y w ha hw) (fun h => by cases h)
@@ -183,14 +183,16 @@ private theorem jumpFrame_rest {source : Cfg.Frame} (h : source.rest = []) :
 the word-boxing check. -/
 theorem taggedArgs_of_params {W : WordDefs.WordDefs} {f : Nat} {vw : Nat → Option Src.Width}
     {ps : List (Fir.Var × Own.PSig)} {as : List Fir.Arg}
-    (h : ∀ p a, (p, a) ∈ ps.zip as → vw p.1 = none → ¬ NatCells.WordOperand W f a) :
+    (h : ∀ p a, (p, a) ∈ ps.zip as → vw p.1 = none → ¬ NatCells.WordOperand W f a)
+    (hlen : as.length ≤ ps.length) :
     NatCells.TaggedArgsOk W f ((ps.map Prod.fst).map vw) as := by
-  intro w a hm hw
-  rw [List.map_map, List.zip_map_left, List.mem_map] at hm
-  obtain ⟨⟨p, a'⟩, hm', he⟩ := hm
-  simp only [Prod.map, Function.comp_apply, id, Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl⟩ := he
-  exact h p _ hm' hw
+  intro i a ha hw
+  have hi : i < ps.length := Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp ha).1 hlen
+  have hp : ps[i]? = some ps[i] := List.getElem?_eq_getElem hi
+  refine h ps[i] a (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hp, ha⟩)) ?_
+  simp only [List.getD_eq_getElem?_getD, List.map_map, List.getElem?_map, hp, Option.map_some,
+    Option.getD_some, Function.comp_apply] at hw
+  exact hw
 
 /-- A block of a source function of an admitted compile, in the consumed function, with its body
 consumed (at any index; `CellsActivation.consumedBlock` is the frame's own block). -/
@@ -309,11 +311,15 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
       (cellsW F P).mem source.fn p = true → NatCells.WordLits.IsWord v := by
     intro i p v hp hv hm
     exact hwordT i p v (by rw [hpsEq]; exact hp) hv hm
+  have hargsLen : args.length ≤
+      ({ targetBlock with body := targetBody } : Cfg.Block).params.length :=
+    Nat.le_of_eq (by rw [← Own.evalArgs_length ownedEnv arguments, arity, ← hpsEq,
+      List.length_map])
   have htag : NatCells.TaggedArgsOk (cellsW F P) source.fn
       (eo.params.map ((cellsTablesOf F P pairs slow).varWidth source.fn)) args := by
     rw [← hpsEq]
     exact taggedArgs_of_params ((facts.boxTerm source.fn function sourceFunction nativeRange
-      before.frame.lookup sourceLookup _ blockMem).1 edge member _ consumedTarget)
+      before.frame.lookup sourceLookup _ blockMem).1 edge member _ consumedTarget) hargsLen
   have hpw := cellsTablesOf_paramWidths_block (F := F) (slow := slow) nativeRange
     before.frame.lookup consumedTarget
   have hfit' : ArgsFit (cellsTablesOf F P pairs slow) source.fn

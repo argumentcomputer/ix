@@ -267,7 +267,7 @@ theorem wrapEmpty_spec {P : Program}
     (heval : Own.Plain.evalArr H .empty vs = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) k .empty H H' res addresses mem
-        (arrNextExternal external .empty vs res) context base bump limit slots := by
+        (arrNextExternal external .empty vs res) context base bump limit slots vs := by
   match vs, heval with
   | [c], heval =>
     obtain ⟨w0, rfl, _⟩ := listRel_1 hrel
@@ -304,7 +304,7 @@ theorem wrapSize_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .size vs = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) k .size H H' res addresses mem
-        (arrNextExternal external .size vs res) context base bump limit slots := by
+        (arrNextExternal external .size vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a], heval =>
     obtain ⟨w0, rfl, hw0⟩ := listRel_1 hrel
@@ -389,7 +389,7 @@ theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .get vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .get H H' res addresses mem
-        (arrNextExternal external .get vs res) context base bump limit slots := by
+        (arrNextExternal external .get vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, iv], heval =>
     obtain ⟨w0, w1, rfl, hw0, hw1⟩ := listRel_2 hrel
@@ -626,7 +626,7 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit slots := by
+        (arrNextExternal external .set vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, iv, v], heval =>
     obtain ⟨w0, w1, w2, rfl, hw0, hw1, hw2⟩ := listRel_3 hrel
@@ -1043,7 +1043,7 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
                   exact star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
                     (evalArgs1 (by arg_eval)) hok.dec rfl hdecRet (.refl _) (by omega)
                 · -- Arena refused!
-                  refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨2 * xs.length + 5, fun clock => ?_⟩)
+                  refine ArrCallOutcomeK.of_heap (fun rest => ⟨2 * xs.length + 5, fun clock => ?_⟩)
                   have href := refused_of_not_room hacA.len_le_maxCap hroom
                   have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
                     (reaches_call hfn rfl (by body_pos) rfl
@@ -1053,7 +1053,7 @@ theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
                         hall1 hptrF (fun y hy => ⟨hAlAp y hy, hCbAp slotA l hsmA hskA hnoSelfF y hy⟩) _ clock))
                   simpa [Nat.add_assoc] using hcomb
               · -- Saturation during `Ops.incs`!
-                refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨2 * pre.length + 3, fun clock => ?_⟩)
+                refine ArrCallOutcomeK.of_heap (fun rest => ⟨2 * pre.length + 3, fun clock => ?_⟩)
                 have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
                   (reaches_call hfn rfl (by body_pos) rfl
                     (evalArgs3 (by unfold e2 env3; arg_eval) (by unfold e2; arg_eval) (by unfold e2 env3; arg_eval))
@@ -1083,7 +1083,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .push vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .push H H' res addresses mem
-        (arrNextExternal external .push vs res) context base bump limit slots := by
+        (arrNextExternal external .push vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, v], heval =>
     obtain ⟨w0, w1, rfl, hw0, hw1⟩ := listRel_2 hrel
@@ -1203,7 +1203,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
               (by unfold env2; arg_eval) hwElem ?_
             exact star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 (by env_lookup))
               (by arg_eval) hwSz (.refl _)
-          · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨3, fun clock => ?_⟩)
+          · refine ArrCallOutcomeK.of_heap (fun rest => ⟨3, fun clock => ?_⟩)
             have href := refused_of_not_room h1cap hroom
             have := Sem.Reaches.star (c := 0) (hto1 rest)
               (reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval))
@@ -1413,7 +1413,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
                       unfold ElemKind.maxCap maxWordCap arrayHeaderWords
                       rw [IxCC.Rt.Rc.maxCellWords_eq]; decide
                     split <;> omega
-                refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨4, fun clock => ?_⟩)
+                refine ArrCallOutcomeK.of_heap (fun rest => ⟨4, fun clock => ?_⟩)
                 have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
                   (reaches_call hfn rfl (by body_pos) rfl
                     (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval)) hok.push rfl
@@ -1587,7 +1587,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
             · -- Refused!
               have href : Refused bump limit lists .boxed (xs.length + 1) :=
                 refused_of_not_can (by intro ⟨h1, h2⟩; exact hcan ⟨by omega, h2⟩)
-              refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨2 * xs.length + 5, fun clock => ?_⟩)
+              refine ArrCallOutcomeK.of_heap (fun rest => ⟨2 * xs.length + 5, fun clock => ?_⟩)
               have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
                 (reaches_call hfn rfl (by body_pos) rfl
                   (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval)) hok.push rfl
@@ -1595,7 +1595,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
                     hall1 hptrF (fun y hy => ⟨hAlAp y hy, hCbAp slotA l hsmA hskA hnoSelfF y hy⟩) _ clock))
               simpa [Nat.add_assoc] using hcomb
           · -- Saturation during `Ops.incs`!
-            refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨2 * pre.length + 3, fun clock => ?_⟩)
+            refine ArrCallOutcomeK.of_heap (fun rest => ⟨2 * pre.length + 3, fun clock => ?_⟩)
             have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
               (reaches_call hfn rfl (by body_pos) rfl
                 (evalArgs2 (by unfold env2; arg_eval) (by unfold env2; arg_eval)) hok.push rfl
@@ -1620,7 +1620,7 @@ theorem wrapPop_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .pop vs = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) .boxed .pop H H' res addresses mem
-        (arrNextExternal external .pop vs res) context base bump limit slots := by
+        (arrNextExternal external .pop vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a], heval =>
     obtain ⟨w0, rfl, hw0⟩ := listRel_1 hrel
@@ -2045,7 +2045,8 @@ theorem wrapPop_spec {P : Program} {t : ArrStaticFns}
                 exact star_cast ((hto4 rest).trans htail) (by omega)
               · -- Refused!
                 have href := refused_of_not_room (by have := hacA.len_le_maxCap; omega) hroom
-                refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨2 * (xs.length - 1) + 6, fun clock => ?_⟩)
+                refine ArrCallOutcomeK.of_heap
+                    (fun rest => ⟨2 * (xs.length - 1) + 6, fun clock => ?_⟩)
                 have hcomb := Sem.Reaches.star (c := 1) (hto4 rest)
                   (reaches_call hfn rfl (by body_pos) rfl
                     (evalArgs1 (by unfold e4 env1; arg_eval)) hok.pop rfl
@@ -2054,7 +2055,7 @@ theorem wrapPop_spec {P : Program} {t : ArrStaticFns}
                 rw [show clock + (2 * (xs.length - 1) + 6) = (clock + 2 * (xs.length - 1) + 4 + 1) + 1 by omega]
                 exact hcomb
             · -- Saturation!
-              refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨2 * pre.length + 4, fun clock => ?_⟩)
+              refine ArrCallOutcomeK.of_heap (fun rest => ⟨2 * pre.length + 4, fun clock => ?_⟩)
               have hcomb := Sem.Reaches.star (c := 1) (hto4 rest)
                 (reaches_call hfn rfl (by body_pos) rfl
                   (evalArgs1 (by unfold e4 env1; arg_eval)) hok.pop rfl
@@ -2487,7 +2488,7 @@ theorem wrapReplicate_specN {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .replicate vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .replicate H H' res addresses mem
-        (arrNextExternal external .replicate vs res) context base bump limit slots := by
+        (arrNextExternal external .replicate vs res) context base bump limit slots vs := by
   match vs, heval with
   | [nv, v], heval =>
     obtain ⟨w0, w1, rfl, hw0, hw1⟩ := listRel_2 hrel
@@ -2522,7 +2523,7 @@ theorem wrapReplicate_specN {P : Program} {t : ArrStaticFns}
                 (evalArgs_nil _) rfl rfl (.refl _)))
         have href := refused_of_not_can (bump := bump) (limit := limit) (lists := lists)
           (k := .boxed) (n := m) (fun hc => by have := ElemKind.maxCap_lt .boxed; have := hc.1; omega)
-        refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨3, fun clock => ?_⟩)
+        refine ArrCallOutcomeK.of_heap (fun rest => ⟨3, fun clock => ?_⟩)
         have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
           (reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by unfold e2; arg_eval))
             hok.fns.alloc rfl
@@ -2766,14 +2767,14 @@ theorem wrapReplicate_specN {P : Program} {t : ArrStaticFns}
               exact h12.trans (star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 he3End)
                 (by arg_eval) hwrSz (.refl _))
           · -- Loop hit refcount saturation!
-            refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+            refine ArrCallOutcomeK.of_heap (fun rest => ?_)
             obtain ⟨c, hc⟩ := hloopFail rest
             refine ⟨c + 3, fun clock => ?_⟩
             have := Sem.Reaches.star (hpreLoop rest) (hc clock)
             rwa [show clock + c + 3 = clock + (c + 3) by omega] at this
         · -- `alloc (k + 1)` refused!
           have href := refused_of_not_can hcan
-          refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ⟨3, fun clock => ?_⟩)
+          refine ArrCallOutcomeK.of_heap (fun rest => ⟨3, fun clock => ?_⟩)
           have hcomb := Sem.Reaches.star (c := 0) (hto2 rest)
             (reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by unfold e2; arg_eval))
               hok.fns.alloc rfl
@@ -2815,7 +2816,7 @@ theorem wrapExtract_specN {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .extract vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .extract H H' res addresses mem
-        (arrNextExternal external .extract vs res) context base bump limit slots := by
+        (arrNextExternal external .extract vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, stV, spV], heval =>
     obtain ⟨w0, w1, w2, rfl, hw0, hw1, hw2⟩ := listRel_3 hrel
@@ -2935,7 +2936,7 @@ theorem wrapExtract_specN {P : Program} {t : ArrStaticFns}
                     (evalArgs3 (by unfold e2 env3; arg_eval) (by unfold e2; arg_eval) (by unfold e2; arg_eval))
                     hok.extract rfl hexRet (.refl _) rfl))
                 rw [show cEx + 2 = 1 + (cEx + 1) by omega]; exact h1
-              · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+              · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
                 obtain ⟨c, hc⟩ := hfailEx ({ fn, label := 3, pos := 1, env := e2, dsts := [7] } :: rest)
                 refine ⟨c + 2, fun clock => ?_⟩
                 have h1 := (hpre2 rest).trans (star_br_true_fwd hfn rfl rfl rfl rfl
@@ -3043,7 +3044,7 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .copySlice vs = .ok (res, H')) :
     ∃ w0 w1 w2 w3 w4, ws = [w0, w1, w2, w3, w4] ∧
       ArrCallOutcomeK P fn (env5 w0 w1 w2 w3 w4) .boxed .copySlice H H' res addresses mem
-        (arrNextExternal external .copySlice vs res) context base bump limit slots := by
+        (arrNextExternal external .copySlice vs res) context base bump limit slots vs := by
   match vs, heval with
   | [src, sOffV, dst, dOffV, lenV], heval =>
     obtain ⟨w0, w1, w2, w3, w4, rfl, hw0, hw1, hw2, hw3, hw4⟩ := listRel_5 hrel
@@ -3209,7 +3210,7 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
                           (evalArgs3 (by unfold e3 env5; arg_eval) (by unfold e3; arg_eval) (by unfold e3; arg_eval))
                           hok.extract rfl hexRet (.refl _) rfl))
                       rw [show cEx + 2 = 1 + (cEx + 1) by omega]; exact h1
-                    · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+                    · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
                       obtain ⟨c, hc⟩ := hfailEx ({ fn, label := 4, pos := 1, env := e3, dsts := [10] } :: rest)
                       refine ⟨c + 2, fun clock => ?_⟩
                       have h1 := (hpre3 rest).trans (star_br_true_fwd hfn rfl rfl rfl rfl
@@ -3314,7 +3315,7 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
                       hok.extract rfl hexRet ?_ (by omega)
                     exact star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
                       (evalArgs1 (by unfold env5; arg_eval)) hok.dec rfl hdecRet (.refl _) (by omega)
-                  · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+                  · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
                     let e6 := (env5 1 w1 slotD.address w3 w4).insert 11 (UInt64.ofNat zs.length)
                     obtain ⟨c, hc⟩ := hfailEx ({ fn, label := 6, pos := 2, env := e6, dsts := [12] } :: rest)
                     refine ⟨c + 2, fun clock => ?_⟩
@@ -3400,7 +3401,7 @@ theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
                       (evalArgs5 (by unfold env5; arg_eval) (by arg_eval) (by unfold env5; arg_eval)
                         (by arg_eval) (by arg_eval))
                       hok.copySlice rfl hcsRet (.refl _) (by omega)
-                  · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+                  · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
                     let e7 := ((((((env5 slotS.address w1 slotD.address w3 w4).insert 21 x1).insert 13
                       (UInt64.ofNat sOff')).insert 22 x3).insert 14 (UInt64.ofNat dOff')).insert 23 x4).insert 15
                       (UInt64.ofNat len')
@@ -3450,7 +3451,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .append vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .append H H' res addresses mem
-        (arrNextExternal external .append vs res) context base bump limit slots := by
+        (arrNextExternal external .append vs res) context base bump limit slots vs := by
   match vs, heval with
   | [a, b], heval =>
     obtain ⟨w0, w1, rfl, hw0, hw1⟩ := listRel_2 hrel
@@ -3538,7 +3539,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
               exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl
                 (evalArgs3 (by unfold env2; arg_eval) (by arg_eval) (by arg_eval))
                 hok.extract rfl hexRet (.refl _) (by omega)
-            · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+            · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
               let e3 := (env2 1 slotB.address).insert 2 (UInt64.ofNat ys.length)
               obtain ⟨c, hc⟩ := hfailEx ({ fn, label := 3, pos := 2, env := e3, dsts := [3] } :: rest)
               refine ⟨c + 2, fun clock => ?_⟩
@@ -3622,7 +3623,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
                 hok.extract rfl hexRet ?_ (by omega)
               exact star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
                 (evalArgs1 (by unfold env2; arg_eval)) hok.dec rfl hdecRet (.refl _) (by omega)
-            · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+            · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
               let e5 := (env2 slotA.address 1).insert 4 (UInt64.ofNat xs.length)
               obtain ⟨c, hc⟩ := hfailEx ({ fn, label := 5, pos := 2, env := e5, dsts := [5] } :: rest)
               refine ⟨c + 2, fun clock => ?_⟩
@@ -3695,7 +3696,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
                 (evalArgs5 (by unfold env2; arg_eval) (by arg_eval) (by unfold env2; arg_eval)
                   (by arg_eval) (by arg_eval))
                 hok.copySlice rfl hcsRet (.refl _) (by omega)
-            · refine ArrCallOutcomeK.of_resource (r := .heap) (fun rest => ?_)
+            · refine ArrCallOutcomeK.of_heap (fun rest => ?_)
               let e6 := ((env2 slotA.address slotB.address).insert 6 (UInt64.ofNat xs.length)).insert 7
                 (UInt64.ofNat ys.length)
               obtain ⟨c, hc⟩ := hfailCS ({ fn, label := 6, pos := 3, env := e6, dsts := [8] } :: rest)
@@ -3798,7 +3799,7 @@ theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
       (∀ {res H'}, Own.Plain.evalArr H op vs lc = .ok (res, H') →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem
-            (arrNextExternal external op vs res) context base bump limit slots) ∧
+            (arrNextExternal external op vs res) context base bump limit slots vs) ∧
       (Own.Plain.evalArr H op vs lc = .trap →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by
@@ -4122,7 +4123,7 @@ theorem wrapGet_spec_ok {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .get vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .get H H' res addresses mem
-        (arrNextExternal external .get vs res) context base bump limit slots :=
+        (arrNextExternal external .get vs res) context base bump limit slots vs :=
   wrapGet_spec_okN hok hfn h hHok hc0 hrel hkIn heval
 
 theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
@@ -4169,7 +4170,7 @@ theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit slots :=
+        (arrNextExternal external .set vs res) context base bump limit slots vs :=
   wrapSet_spec_okN hok hfn h hHok hc0 hcons hdup hbnd hrel hkIn heval
 
 theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
@@ -4186,7 +4187,7 @@ theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .replicate vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) .boxed .replicate H H' res addresses mem
-        (arrNextExternal external .replicate vs res) context base bump limit slots :=
+        (arrNextExternal external .replicate vs res) context base bump limit slots vs :=
   wrapReplicate_specN hok hfn h hHok hcons hdup hbnd hrel heval
 
 theorem wrapExtract_spec {P : Program} {t : ArrStaticFns}
@@ -4202,7 +4203,7 @@ theorem wrapExtract_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .extract vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .extract H H' res addresses mem
-        (arrNextExternal external .extract vs res) context base bump limit slots :=
+        (arrNextExternal external .extract vs res) context base bump limit slots vs :=
   wrapExtract_specN hok hfn h hHok hc0 hrel hkIn heval
 
 theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
@@ -4219,7 +4220,7 @@ theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .copySlice vs = .ok (res, H')) :
     ∃ w0 w1 w2 w3 w4, ws = [w0, w1, w2, w3, w4] ∧
       ArrCallOutcomeK P fn (env5 w0 w1 w2 w3 w4) .boxed .copySlice H H' res addresses mem
-        (arrNextExternal external .copySlice vs res) context base bump limit slots :=
+        (arrNextExternal external .copySlice vs res) context base bump limit slots vs :=
   wrapCopySlice_specN hok hfn h hHok hc0 hcons hrel hkIn heval
 
 theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
@@ -4242,7 +4243,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
       (∀ {res H'}, Own.Plain.evalArr H op vs lc = .ok (res, H') →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem
-            (arrNextExternal external op vs res) context base bump limit slots) ∧
+            (arrNextExternal external op vs res) context base bump limit slots vs) ∧
       (Own.Plain.evalArr H op vs lc = .trap →
         ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) :=

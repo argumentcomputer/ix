@@ -256,8 +256,8 @@ theorem cursorRaw_bind_lt_supOf {R : LowerRaw.RawTables} {P : Cfg.Program} {lp :
   unfold Rt.Proof.supOf
   omega
 
-theorem canDup_of_den_unified {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
-    {external : Nat → Nat} {context base bump limit : Lir.Word}
+theorem canDup_of_den_unified {nc : Bool} {H : Own.Heap nc} {addresses : AddressMap}
+    {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {v : Own.RVal} {w : Fir.Val} (hd : Own.Proof.Den H v w) : CanDup H v := by
@@ -266,10 +266,10 @@ theorem canDup_of_den_unified {H : Own.Heap} {addresses : AddressMap} {mem : X86
   | loc l =>
     unfold Own.Proof.Den Own.Heap.value? at hd
     cases hcl : H.cell? l with
-    | none => simp [Own.toFir, hcl] at hd
+    | none => cases nc <;> simp [Own.toFir, hcl] at hd
     | some c =>
       cases c with
-      | dead => simp [Own.toFir, hcl] at hd
+      | dead => cases nc <;> simp [Own.toFir, hcl] at hd
       | live rc m bd =>
         obtain ⟨rfl, _⟩ := ready.idle.placed l rc m bd hcl
         obtain ⟨_, _, _, _, _, hlc⟩ := ready.idle.live_slot hcl
@@ -1973,7 +1973,7 @@ private theorem ctx_release_avail_sub {Γ : Ctx}
     omega
   · exact .inr h4
 
-private theorem ctx_setImm_avail_ne {Γ : Ctx} {x z : Fir.Var} (hne : z ≠ x)
+theorem ctx_setImm_avail_ne {Γ : Ctx} {x z : Fir.Var} (hne : z ≠ x)
     (hz : (Γ.setImm x).avail z = true) : Γ.avail z = true := by
   simp only [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.setImm, Own.Plain.Ctx.isImm,
     Own.Plain.Ctx.tokens, Own.Plain.Ctx.borrowed, Own.Plain.Ctx.isPbrw,
@@ -4264,7 +4264,7 @@ private theorem arr_proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : O
         have : v = .lit (.nat n) := by simpa using hm
         subst this; exact ⟨(fun _ h => by cases h), trivial⟩
 
-private theorem valsRepOk_get {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal} :
+theorem valsRepOk_get {cert : Fir.Shape.ShapeCert} {rep : RepModel Own.RVal} :
     ∀ {fl : List Shape.Shape} {fs : List Own.RVal},
       ValsRepOk cert rep fl fs →
       ∀ {i : Nat} {σ : Shape.Shape} {v : Own.RVal},
@@ -5486,7 +5486,7 @@ def arrExpectedParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option Src.Wi
     | .empty | .size | .toLimbs | .ofLimbs => []
     | _ => (arrOpParamWidths k op).map (Option.map ArrayNative.x86ToSrcWidth)
 
-private theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     {k : ElemKind} {op : Src.ArrOp} {callee : Nat}
     (hcid : ArrayNative.arrStaticOpId (layoutOf P) k op = some callee) :
     (arrRawTablesOf F P pairs).paramWidths callee 0 = arrExpectedParamWidths k op ∧
@@ -5497,7 +5497,7 @@ private theorem arrOp_abi_expected (F : Fir.Program) (P : Program) (pairs : List
   | boxed => exact h
   | packed pw => cases op <;> exact h
 
-private theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (k : ElemKind) :
     (arrRawTablesOf F P pairs).paramWidths (ArrayUniq.setUniqId (layoutOf P) k) 0 =
       arrExpectedParamWidths k .set ∧
@@ -5508,7 +5508,7 @@ private theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs :
   | packed pw => exact arrSetUniq_abi_match F P pairs (.packed pw)
 
 /-- The count-free push wrapper's raw ABI is the packed `push`'s (lane D, D3). -/
-private theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     (pw : X86.Width) :
     (arrRawTablesOf F P pairs).paramWidths (ArrayNative.pushUniqWrapId (layoutOf P) pw) 0 =
       arrExpectedParamWidths (.packed pw) .push ∧
@@ -7728,7 +7728,7 @@ theorem arr_prim_result
           ∃ entryEnv, Lir.bindParams {} wObj.params argWords = some entryEnv ∧
             ArrCallOutcomeK lp callee entryEnv kKind op H H' res addresses memory
               (arrNextExternal (holdRoots external (roots ++ slotVals)) op vs res)
-              context base bump limit slots) ∧
+              context base bump limit slots vs) ∧
         (Own.Plain.evalArr H op vs lc = .trap →
           ∃ entryEnv, Lir.bindParams {} wObj.params argWords = some entryEnv ∧
             ArrTrapOutcome lp callee entryEnv memory context) := by
@@ -7941,7 +7941,7 @@ theorem arr_prim_result
         Lir.step_call (mem := memory) (ctx := context) (rest := callers)
           hfnObj hblk hppos hstmt hevalArgs henter
       rcases hout with ⟨resW, mem', bump', addrs', slots', lists', charges,
-          hret1, hready', -, hresRel, holdAddr, hak, hresKindOk, _, _⟩ | ⟨_, hresFail⟩
+          hret1, hready', -, hresRel, holdAddr, hak, hresKindOk, _, _⟩ | ⟨_, -, hresFail⟩
       · have hretStar := hret1 { fn := target.fn, label := lbl, pos := ppos + 1, env := ρl₁, dsts := [dst] }
           callers dst rfl
         have hbalOwned : Balance H' (holdRoots external (owned' ++ slotVals)) [] := by
@@ -8055,7 +8055,7 @@ theorem arr_prim_result
 
 /-! ## Section 7: Certified Loop-Entry `ensureUnique` (`.ensureUnique dst src k`) -/
 
-private theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {fr : Cfg.Frame}
+theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {fr : Cfg.Frame}
     {ρ : Own.Env} {saved : List Own.Plain.JEntry} {dst src : Fir.Var} {k : Own.Plain.Code}
     {rslots : Src.NatMap Own.RVal}
     (stateRel : At F P fr ρ saved (.ensureUnique dst src k) rslots) :
@@ -8083,9 +8083,9 @@ private theorem arr_ensureUnique_continuation {F : Fir.Program} {P : Program} {f
     intro y hy
     exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ dst)
 
-private theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
-    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+theorem checked_ensureUniq_realN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {nc : Bool}
+    (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
     {dst src : Fir.Var} {k : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
     (before : At F P source ρ saved (.ensureUnique dst src k) rslots)
@@ -8094,7 +8094,8 @@ private theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap O
   obtain ⟨fd, scope, params, acc, next, first, lo, slotBase, lookup, range, layout, _,
     _, _, _, _, _, _, _, _⟩ := before
   obtain ⟨_, blockLookup⟩ := Cfg.Proof.impl_head layout
-  have bound := functionBounds_block (checked_source_bounds checked range sourceLookup lookup) blockLookup
+  have bound := functionBounds_block
+    (checked_source_boundsN checked range sourceLookup lookup) blockLookup
   have member : ensureUniqMarker P.base.size dst src ∈
       acc.reverse ++ Cfg.Proof.spine (skeleton P.base.size first (.ensureUnique dst src k) F.ctors slotBase) := by
     simp [skeleton, ensureUniqMarker, Cfg.Proof.spine]
@@ -8110,7 +8111,17 @@ private theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap O
     Bool.and_eq_true, decide_eq_true_eq] at hbi
   exact hbi.1
 
-private theorem ensureUnique_avail_sub {Γ Γ' : Ctx} {dst src : Fir.Var}
+theorem checked_ensureUniq_real {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {source : Cfg.Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
+    {dst src : Fir.Var} {k : Own.Plain.Code} {rslots : Src.NatMap Own.RVal}
+    (before : At F P source ρ saved (.ensureUnique dst src k) rslots)
+    {sourceFunction : Fir.Fun} (sourceLookup : F.fun? source.fn = some sourceFunction) :
+    dst < funcFirst bodies source.fn sourceFunction :=
+  checked_ensureUniq_realN (nc := false) checked before sourceLookup
+
+theorem ensureUnique_avail_sub {Γ Γ' : Ctx} {dst src : Fir.Var}
     (hepoch : ∀ y e, Γ.brw.get? y = some e → e ≤ Γ.epoch)
     (h : Γ.ensureUnique dst src = .ok Γ') :
     (Γ.avail src = true) ∧ (∀ z, z ≠ dst → Γ'.avail z = true → Γ.avail z = true) := by
@@ -8140,7 +8151,7 @@ private theorem ensureUnique_avail_sub {Γ Γ' : Ctx} {dst src : Fir.Var}
         refine ⟨ctx_take_avail ht, fun z hne hz =>
           hw.avail (ctx_release_avail_sub he1 (ctx_addUniqOwn_avail_ne hne hz))⟩
 
-private theorem ensureUnique_avail_self {Γ Γ' : Ctx} {dst src : Fir.Var}
+theorem ensureUnique_avail_self {Γ Γ' : Ctx} {dst src : Fir.Var}
     (h : Γ.ensureUnique dst src = .ok Γ') : Γ'.avail dst = true := by
   unfold Own.Plain.Ctx.ensureUnique at h
   cases hk : Γ.known dst with

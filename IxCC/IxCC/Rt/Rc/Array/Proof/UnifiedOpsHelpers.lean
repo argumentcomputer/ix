@@ -124,15 +124,36 @@ def ArrResKindOk (op : Src.ArrOp) (k : ElemKind) (addresses' : AddressMap) (mem'
     LiveArrKind addresses' mem' l k
   | _, _ => True
 
-/-- Generalized outcome of calling a static-kind wrapper procedure when
+/-- The resources a static-kind wrapper for `op` at kind `k` on the operands `vs` may stop with:
+`.heap` always, and `.natOverflow` only for `toList` of a `.packed .w64` array holding a natural
+from `2^63` on, which the packed procedure cannot tag as an immediate. -/
+def ArrStopOk (op : Src.ArrOp) (k : ElemKind) (H : Heap nc) (vs : List RVal)
+    (r : Sem.Resource) : Prop :=
+  r = .heap ∨ (r = .natOverflow ∧ op = .toList ∧ k = .packed .w64 ∧
+    ∃ a qs n, vs = [a] ∧ a.asArr H = some qs ∧ RVal.lit (.nat n) ∈ qs ∧ 2 ^ 63 ≤ n)
+
+/-- With every element of a `toList` operand of kind `.packed .w64` a natural below `2^63`, the
+only resource a wrapper may stop with is `.heap`. -/
+theorem ArrStopOk.eq_heap {op : Src.ArrOp} {k : ElemKind} {H : Heap nc} {vs : List RVal}
+    {r : Sem.Resource} (hr : ArrStopOk op k H vs r)
+    (hbelow : op = .toList → k = .packed .w64 → ∀ a qs, vs = [a] → a.asArr H = some qs →
+      ∀ q ∈ qs, ∃ n, n < 2 ^ 63 ∧ q = .lit (.nat n)) :
+    r = .heap := by
+  rcases hr with hr | ⟨_, hop, hk, a, qs, n, hvs, has, hmem, hn⟩
+  · exact hr
+  · obtain ⟨m, hm, hq⟩ := hbelow hop hk a qs hvs has _ hmem
+    cases hq
+    omega
+
+/-- Generalized outcome of calling a static-kind wrapper procedure on the operands `vs` when
 `Own.Plain.evalArr H op vs lc = .ok (res, H')`:
 either returns `resW` matching `ArrResRel` in an updated `UnifiedAllocatorReady` heap preserving
 all prior `addresses`/`LiveArrKind`, keeping every reserved slot of the entry slot list `slots`,
-and giving the result array kind `k`, OR halts with a valid runtime resource stop (`.heap` or
-`.natOverflow`). -/
+and giving the result array kind `k`, OR halts with a resource stop allowed by `ArrStopOk`. -/
 def ArrCallOutcomeK (P : Program) (fn : FunId) (entryEnv : Env) (k : ElemKind) (op : Src.ArrOp)
     (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
-    (external' : Nat → Nat) (context base _bump limit : Word) (slots : List Slot) : Prop :=
+    (external' : Nat → Nat) (context base _bump limit : Word) (slots : List Slot)
+    (vs : List RVal) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
     Returns1 P fn entryEnv mem context charges resW mem' ∧
@@ -144,22 +165,22 @@ def ArrCallOutcomeK (P : Program) (fn : FunId) (entryEnv : Env) (k : ElemKind) (
     ArrResKindOk op k addresses' mem' res ∧
     mem'.readable = mem.readable ∧
     mem'.writable = mem.writable) ∨
-  (∃ r : Sem.Resource, ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+  (∃ r : Sem.Resource, ArrStopOk op k H vs r ∧ ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
     Sem.Reaches (semStep P)
       (State.mk mem context ({ fn, label := 0, pos := 0, env := entryEnv } :: rest))
       (clock + c) (.resource r))
 
-theorem ArrCallOutcomeK.of_resource {P : Program} {fn : FunId} {entryEnv : Env}
+theorem ArrCallOutcomeK.of_heap {P : Program} {fn : FunId} {entryEnv : Env}
     {k : ElemKind} {op : Src.ArrOp} {H H' : Heap nc} {res : RVal}
     {addresses : AddressMap} {mem : Memory} {external' : Nat → Nat}
-    {context base bump limit : Word} {slots : List Slot} {r : Sem.Resource}
+    {context base bump limit : Word} {slots : List Slot} {vs : List RVal}
     (h : ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
       Sem.Reaches (semStep P)
         (State.mk mem context ({ fn, label := 0, pos := 0, env := entryEnv } :: rest))
-        (clock + c) (.resource r)) :
+        (clock + c) (.resource .heap)) :
     ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem external' context base bump limit
-      slots :=
-  Or.inr ⟨r, h⟩
+      slots vs :=
+  Or.inr ⟨.heap, .inl rfl, h⟩
 
 theorem TagPreserved.to_arrKindsPreserved {H H' : Heap nc} {addresses addresses' : AddressMap}
     {mem mem' : Memory}

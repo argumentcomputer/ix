@@ -1699,3 +1699,56 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.arrBodyCtorOk_natBody' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.arrBodyCtorOk_natBody
+
+/-! Public array-route lemmas reused by the cells rows, positional box gate, and array-op boxing. -/
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.canDup_of_den_unified' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.canDup_of_den_unified
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.valsRepOk_get' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.valsRepOk_get
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.checked_ensureUniq_realN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.checked_ensureUniq_realN
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.checked_ensureUniq_real' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.checked_ensureUniq_real
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_ensureUnique_continuation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_ensureUnique_continuation
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ensureUnique_avail_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ensureUnique_avail_sub
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ensureUnique_avail_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ensureUnique_avail_self
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ctx_setImm_avail_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ctx_setImm_avail_ne
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrConsume_ensureUnique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrConsume_ensureUnique
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrOp_abi_expected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrOp_abi_expected
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrSetUniq_abi_expected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrSetUniq_abi_expected
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrPushUniq_abi_expected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrPushUniq_abi_expected
+
+/-- info: 'IxCC.Rt.Rc.Array.ArrStopOk.eq_heap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.ArrStopOk.eq_heap
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.TaggedArgsOk.wordFree_of_nil' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.TaggedArgsOk.wordFree_of_nil
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.taggedArgs_of_params' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.taggedArgs_of_params
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.arrOpTagged_matches_runtime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.arrOpTagged_matches_runtime
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.boxBind_arr_tagged_not_isW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.boxBind_arr_tagged_not_isW

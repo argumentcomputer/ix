@@ -362,7 +362,8 @@ holds a literal, so no tagged position receives one: the producer coerces each s
 /-- The refusal of one instruction of `f` (`shapes`: its registers' certified shapes) under the
 tables `R` of the cells layout `L` over `W`: a 64-bit word result bound tagged whose certified
 shape is not below `2^63` (`natRep.wordTagged`; below `2^63` it is delivered as an immediate), or
-a word-defined operand at a tagged position (`natRep.wordBoxing`). Literals, `UInt64.toNat`
+a word-defined operand at a tagged position (`natRep.wordBoxing`; a call's operand past the
+callee's parameter widths is at a tagged position). Literals, `UInt64.toNat`
 results and the predecessor of a raw successor are exempt: the first are program literals, the
 others naturals the source owns, delivered in counted cells. -/
 def boxingRefusedInstr (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout)
@@ -384,7 +385,7 @@ def boxingRefusedInstr (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout)
     | .alloc _ as _ =>
       if as.any isW then bad "a word-defined constructor argument" else none
     | .fir (.call g as) =>
-      if ((R.paramWidths g 0).zip as).any (fun (w, a) => w.isNone && isW a) then
+      if as.zipIdx.any (fun (a, i) => ((R.paramWidths g 0).getD i none).isNone && isW a) then
         bad s!"a word-defined argument at a tagged parameter of f{g}"
       else if tagged && W.ret g then bad s!"the word result of f{g} bound tagged"
       else none
@@ -396,7 +397,8 @@ def boxingRefusedInstr (R : Rt.LowerRaw.RawTables) (L : Raw.ArrLayout)
 
 /-- The refusal of the terminator of a block of `fd`, the function `f`: an edge passing a
 word-defined argument to a tagged parameter, a word-defined value returned tagged, or a tail call
-passing one to a tagged parameter or returning a word result tagged. -/
+passing one to a tagged parameter (or past the callee's parameter widths) or returning a word
+result tagged. -/
 def boxingRefusedTerm (R : Rt.LowerRaw.RawTables) (W : WordDefs.WordDefs) (f : Fir.FunId)
     (fd : Cfg.Fun) (t : Cfg.Term) : Option String :=
   let isW : Fir.Arg → Bool := fun
@@ -412,7 +414,7 @@ def boxingRefusedTerm (R : Rt.LowerRaw.RawTables) (W : WordDefs.WordDefs) (f : F
       if (R.retWidth f).isNone && isW a then some "natRep.wordBoxing: a word-defined value returned tagged"
       else none
     | .tcall g as =>
-      if ((R.paramWidths g 0).zip as).any (fun (w, a) => w.isNone && isW a) then
+      if as.zipIdx.any (fun (a, i) => ((R.paramWidths g 0).getD i none).isNone && isW a) then
         some s!"natRep.wordBoxing: a word-defined argument at a tagged parameter of f{g}"
       else if (R.retWidth f).isNone && W.ret g then
         some s!"natRep.wordBoxing: the word result of f{g} returned tagged"

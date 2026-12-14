@@ -40,20 +40,59 @@ theorem boxArgs_id (c : Ctx) : ∀ (ts : List Bool) (as : List Arg) (n : Nat),
     rw [c1, c2, b1, b2]
     simp
 
+theorem arrUnbox_id (c : Ctx) (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp) (as : List Arg)
+    (n : Nat) (h : (arrUnbox c k op as n).2.2 = n) :
+    (arrUnbox c k op as n).1 = [] ∧ (arrUnbox c k op as n).2.1 = as := by
+  unfold arrUnbox at h ⊢
+  split at h
+  · next hk =>
+    simp only [hk, ↓reduceIte]
+    split at h <;> simp only at h
+    · obtain ⟨c1, c2⟩ := coerceIf_id h; simp [c1, c2]
+    · obtain ⟨c1, c2⟩ := coerceIf_id h; simp [c1, c2]
+    · obtain ⟨c1, c2⟩ := coerceIf_id h; simp [c1, c2]
+    · exact ⟨rfl, rfl⟩
+  · next hk => simp [hk]
+
 theorem boxBind_id {c : Ctx} {x : Var} {rhs : Rhs} {n : Nat} (h : (boxBind c x rhs n).2 = n) :
     (boxBind c x rhs n).1 = [(x, rhs)] := by
-  unfold boxBind at h ⊢
-  split
-  all_goals (try dsimp only at h ⊢)
-  all_goals (try split)
-  all_goals (try split)
-  all_goals (try split)
-  all_goals (try simp only [*, ↓reduceIte, Bool.false_eq_true] at h)
-  all_goals first
-    | rfl
-    | (obtain ⟨b1, b2⟩ := boxArgs_id c _ _ _ h; rw [b1, b2]; rfl)
-    | (obtain ⟨b1, b2⟩ := coerceIf_id h; rw [b1, b2]; rfl)
-    | (exfalso; exact absurd (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (boxArgs_le c (c.paramsTagged _) _ n)) (Nat.le_of_eq h)) (Nat.lt_irrefl n))
+  cases rhs with
+  | ctor ci as =>
+    simp only [boxBind] at h ⊢
+    obtain ⟨b1, b2⟩ := boxArgs_id c _ as n h; rw [b1, b2]; rfl
+  | prim op as =>
+    cases op with
+    | arr aop =>
+      simp only [boxBind] at h ⊢
+      have h1 := boxArgs_le c (arrOpTagged (ArrayNative.arrOpKind c.L c.f x aop as true) aop as)
+        as n
+      have h2 := arrUnbox_le c (ArrayNative.arrOpKind c.L c.f x aop as true) aop
+        (boxArgs c (arrOpTagged (ArrayNative.arrOpKind c.L c.f x aop as true) aop as) as n).2.1
+        (boxArgs c (arrOpTagged (ArrayNative.arrOpKind c.L c.f x aop as true) aop as) as n).2.2
+      have e1 : (boxArgs c (arrOpTagged (ArrayNative.arrOpKind c.L c.f x aop as true) aop as)
+          as n).2.2 = n := Nat.le_antisymm (Nat.le_trans h2 (Nat.le_of_eq h)) h1
+      obtain ⟨b1, a1⟩ := boxArgs_id c _ as n e1
+      obtain ⟨b2, a2⟩ := arrUnbox_id c _ aop _ n (by rw [e1] at h; exact h)
+      rw [e1, b1, b2, a2, a1]; rfl
+    | word w wop => simp [boxBind]
+    | _ =>
+      simp only [boxBind] at h ⊢
+      split at h
+      · next ht => simp [ht]
+      · next ht => simp only [ht, Bool.false_eq_true, ↓reduceIte]
+                   obtain ⟨b1, b2⟩ := boxArgs_id c _ as n h; rw [b1, b2]; rfl
+  | arg a =>
+    simp only [boxBind] at h ⊢
+    obtain ⟨b1, b2⟩ := coerceIf_id h; rw [b1, b2]; rfl
+  | call g as =>
+    simp only [boxBind] at h ⊢
+    split at h
+    · exfalso
+      exact absurd (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (boxArgs_le c (c.paramsTagged g) as n))
+        (Nat.le_of_eq h)) (Nat.lt_irrefl n)
+    · next ht => simp only [ht, Bool.false_eq_true, ↓reduceIte]
+                 obtain ⟨b1, b2⟩ := boxArgs_id c _ as n h; rw [b1, b2]; rfl
+  | proj y ci i => simp [boxBind]
 
 mutual
 theorem boxCode_id (c : Ctx) (jps : List (JoinId × List Var)) :
@@ -127,16 +166,33 @@ theorem boxArgs_noFire {c : Ctx} (hN : NoFire c) :
     simp only [boxArgs, hN.1 a, Bool.and_false]
     exact boxArgs_noFire hN ts.tail as n
 
+theorem arrOpKind_not_packed64 {c : Ctx} (hN : NoFire c) (x : Var) (op : Src.ArrOp)
+    (as : List Arg) : (ArrayNative.arrOpKind c.L c.f x op as true == .packed .w64) = false := by
+  unfold ArrayNative.arrOpKind
+  split <;> first | decide | exact hN.2.1 _ | exact hN.2.2.1 x |
+    (simp only [↓reduceIte]; exact hN.2.1 _)
+
+theorem arrUnbox_noFire (c : Ctx) {k : Rt.Rc.Array.ElemKind} (hk : (k == .packed .w64) = false)
+    (op : Src.ArrOp) (as : List Arg) (n : Nat) : (arrUnbox c k op as n).2.2 = n := by
+  simp [arrUnbox, hk]
+
 theorem boxBind_noFire {c : Ctx} (hN : NoFire c) (x : Var) (rhs : Rhs) (n : Nat) :
     (boxBind c x rhs n).2 = n := by
-  obtain ⟨h1, h2, h3, h4⟩ := hN
-  unfold boxBind
-  split
-  all_goals (try dsimp only)
-  all_goals (try split)
-  all_goals (try split)
-  all_goals (try split)
-  all_goals simp_all [coerceIf, boxArgs_noFire ⟨h1, h2, h3, h4⟩]
+  cases rhs with
+  | ctor ci as => exact boxArgs_noFire hN _ as n
+  | prim op as =>
+    cases op with
+    | arr aop =>
+      simp only [boxBind]
+      rw [arrUnbox_noFire c (arrOpKind_not_packed64 hN x aop as)]
+      exact boxArgs_noFire hN _ as n
+    | word w wop => rfl
+    | _ => simp only [boxBind]; split <;> first | rfl | exact boxArgs_noFire hN _ as n
+  | arg a => simp [boxBind, coerceIf, hN.1 a]
+  | call g as =>
+    simp only [boxBind, hN.2.2.2 g, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    exact boxArgs_noFire hN _ as n
+  | proj y ci i => rfl
 
 mutual
 theorem boxCode_noFire {c : Ctx} (hN : NoFire c) (jps : List (JoinId × List Var)) :

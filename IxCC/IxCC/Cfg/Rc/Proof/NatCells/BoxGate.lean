@@ -15,10 +15,19 @@ namespace IxCC.Cfg.Rc.NatCells
 def WordOperand (W : WordDefs.WordDefs) (f : Fir.FunId) (a : Fir.Arg) : Prop :=
   ∃ y, a = .var y ∧ W.mem f y = true
 
-/-- No word-defined operand of `as` meets a tagged (`none`) entry of `ws`, position by position. -/
+/-- No word-defined operand of `as` sits at a tagged position of `ws`: one whose entry is `none`,
+or one past the end of `ws`. -/
 def TaggedArgsOk (W : WordDefs.WordDefs) (f : Fir.FunId) (ws : List (Option Src.Width))
     (as : List Fir.Arg) : Prop :=
-  ∀ w a, (w, a) ∈ ws.zip as → w = none → ¬ WordOperand W f a
+  ∀ i a, as[i]? = some a → ws.getD i none = none → ¬ WordOperand W f a
+
+/-- Against an empty width list every position is tagged: no operand is word-defined. -/
+theorem TaggedArgsOk.wordFree_of_nil {W : WordDefs.WordDefs} {f : Fir.FunId}
+    {ws : List (Option Src.Width)} {as : List Fir.Arg} (h : TaggedArgsOk W f ws as)
+    (hws : ws = []) : ∀ a ∈ as, ¬ WordOperand W f a := by
+  intro a ha
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp ha
+  exact h i a hi (by subst hws; rfl)
 
 /-- The clauses of `boxingRefusedInstr` for one instruction of `f` (register shapes `S`):
 - a 64-bit word result bound tagged is certified below `2^63`;
@@ -91,8 +100,9 @@ theorem boxingRefusedInstr_sound {i : Cfg.Instr} (h : boxingRefusedInstr R L S W
       have h2 := (ite_some_none h).1
       simp only [BoxInstrOk]
       refine ⟨?_, fun ht => ?_⟩
-      · rintro w a hm rfl ⟨y, rfl, hy⟩
-        exact not_any h1 _ hm hy
+      · rintro i a ha hw ⟨y, rfl, hy⟩
+        exact not_any h1 (.var y, i) (List.mem_zipIdx_iff_getElem?.mpr ha)
+          (by simp only [hw, hy, Option.isNone_none, Bool.and_self])
       · cases hg : W.ret g
         · rfl
         · exact absurd (by rw [ht, hg]; rfl) h2
@@ -148,8 +158,9 @@ theorem boxingRefusedTerm_sound {fd : Cfg.Fun} {t : Cfg.Term}
       obtain ⟨h1, h⟩ := ite_some_none h
       have h2 := (ite_some_none h).1
       refine ⟨?_, fun hr => ?_⟩
-      · rintro w a hm rfl ⟨y, rfl, hy⟩
-        exact not_any h1 _ hm hy
+      · rintro i a ha hw ⟨y, rfl, hy⟩
+        exact not_any h1 (.var y, i) (List.mem_zipIdx_iff_getElem?.mpr ha)
+          (by simp only [hw, hy, Option.isNone_none, Bool.and_self])
       · cases hg : W.ret g
         · rfl
         · exact absurd (by rw [hr, hg]; rfl) h2

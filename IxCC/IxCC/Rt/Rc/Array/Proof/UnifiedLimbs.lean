@@ -255,7 +255,7 @@ theorem wrapToLimbsK_spec
     (heval : Own.Plain.evalArr H .toLimbs vs = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .toLimbs H H' res addresses mem
-        (arrNextExternal external .toLimbs vs res) context base bump limit slots := by
+        (arrNextExternal external .toLimbs vs res) context base bump limit slots vs := by
   have hf : FnsOk P (t.forKind (.packed .w64)).ops (.packed .w64) := hok.packedFns .w64
   have hx : P.funcs[(t.forKind (.packed .w64)).extract]? =
       some (extract (t.forKind (.packed .w64)).ops (.packed .w64)) := hok.packedExtract .w64
@@ -303,7 +303,7 @@ theorem wrapToLimbsK_spec
             h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _),
             LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcell, hfr.readable,
             hfr.writable⟩
-        · exact Or.inr ⟨.heap, fun rest => ⟨3, fun clock =>
+        · exact Or.inr ⟨.heap, .inl rfl, fun rest => ⟨3, fun clock =>
             wrapToLimbs_small_refuses hfn hf h.toArrayAllocator hpos h63 (refused_of_not_can hroom)
               rest clock⟩⟩
       · have hallocA := h.idle.slot_allocated hsm (by rw [hsk]; intro hc; cases hc)
@@ -319,7 +319,7 @@ theorem wrapToLimbsK_spec
             h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _),
             LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcell, hfr.readable,
             hfr.writable⟩
-        · exact Or.inr ⟨.heap, fun rest => ⟨4, fun clock =>
+        · exact Or.inr ⟨.heap, .inl rfl, fun rest => ⟨4, fun clock =>
             wrapToLimbs_big_refuses hfn hf hx h.toArrayAllocator hleaf (refused_of_not_can hroom)
               rest clock⟩⟩
   | [], hargs => nomatch hargs
@@ -341,7 +341,7 @@ theorem wrapOfLimbsK_spec
     (heval : Own.Plain.evalArr H .ofLimbs vs none = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .ofLimbs H H' res addresses mem
-        (fun k => external k + refsIn k [res]) context base bump limit slots := by
+        (fun k => external k + refsIn k [res]) context base bump limit slots vs := by
   have hf : FnsOk P (t.forKind (.packed .w64)).ops (.packed .w64) := hok.packedFns .w64
   have hx : P.funcs[(t.forKind (.packed .w64)).extract]? =
       some (extract (t.forKind (.packed .w64)).ops (.packed .w64)) := hok.packedExtract .w64
@@ -405,7 +405,7 @@ theorem wrapOfLimbsK_spec
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
             h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _), trivial, hfr.readable,
             hfr.writable⟩
-        · exact Or.inr ⟨.heap, fun rest => ⟨_, fun clock =>
+        · exact Or.inr ⟨.heap, .inl rfl, fun rest => ⟨_, fun clock =>
             wrapOfLimbs_big_refuses hfn hf hx h.toArrayAllocator hacA (by omega)
               (refused_of_not_can hroom) rest clock⟩⟩
   | [], hargs => nomatch hargs
