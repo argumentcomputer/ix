@@ -5,16 +5,18 @@ import IxCC.Cfg.Rc.Proof.Array.CellsCtlCoerce
 
 /-! # A call under the cell lowering (`IxCC.Cfg.Rc.Proof.Array.Cells`)
 
-`Rt.NatCells.instrRaw` lowers `x := g as` as `withCoercedArgs (R.paramWidths g 0)`, then the call,
-then, on a raw-width mismatch of the result, `untagW` (tagged result into a raw `x`) or
-`LowerRaw.deliverRaw` (raw result into a tagged `x`). `CellsCursor.step_call` runs the code up to
-the call statement and gives, for any word the callee returns, the run from the return point to
-the next instruction's cursor.
+`Rt.NatCells.instrRaw` lowers `x := g as` as
+`withCoercedArgsSat (R.paramWidths g 0) (R.satParams g)`, then the call, then, on a raw-width
+mismatch of the result, `untagW` (tagged result into a raw `x`) or `LowerRaw.deliverRaw` (raw
+result into a tagged `x`). `CellsCursor.step_callSat` runs the code up to the call statement and
+gives, for any word the callee returns, the run from the return point to the next instruction's
+cursor; `CellsCursor.step_call` is its corollary under `ArgsFit`.
 
 The coercion of the operands is `CoerceCallSpec` (`coerceCallSpec_of`). The stops of the code
-are excluded by the operands' and the result's ranges: `ArgsFit` (a raw parameter's natural is
-below its width's bound, so `untagW` reaches its join; a raw 64-bit register passed tagged is
-below `2^63`, so `checked64` does not fail) and `RetFit` (likewise for the result). -/
+are excluded by the operands' and the result's ranges: `ArgsFitSat` / `ArgsFit` (a saturating raw
+64-bit parameter takes any natural in the heap; a non-saturating raw parameter's natural is below
+its width's bound, so `untagW` reaches its join; a raw 64-bit register passed tagged is below
+`2^63`, so `checked64` does not fail) and `RetFit` (likewise for the result). -/
 
 set_option autoImplicit false
 
@@ -150,14 +152,14 @@ private theorem stmtAt {f off : Nat} {F : Lir.Func} {starts : NatMap Nat} {C : L
 
 /-! ## The call -/
 
-/-- **`CellsCursor.step_call`**: `x := g as` under the cell lowering. The code coerces the
-operands to `g`'s parameter widths and reaches the call statement with their words (`CellSlots`), or
-stops with heap exhaustion. For any word
-`retW` the callee returns (`CellSlot` at its result width), the run from the return point reaches,
-with no clock step, the cursor of the next instruction with `x` bound to the result. -/
-theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
+/-- **`CellsCursor.step_callSat`**: `x := g as` under the cell lowering with saturating raw-64
+parameters (`R.satParams g`). The code coerces the operands to `g`'s parameter widths (saturating
+flagged `.w64` naturals to `2^64 - 1`) and reaches the call statement with the saturated values'
+words (`CellSlots`), or stops with heap exhaustion. For any word `retW` the callee returns
+(`CellSlot` at its result width), the run from the return point reaches, with no clock step, the
+cursor of the next instruction with `x` bound to the result. -/
+theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {P : Cfg.Program} {lp : Lir.Program} {ok : Own.Body → Prop}
-    (coerce : CoerceCallSpec lp ok R)
     {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
     (lookup : P.fun? source.fn = some fd)
     (cursor : CellsCursor R P lp source target)
@@ -171,9 +173,9 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
     (head : source.rest = .bind x (.fir (.call g as)) :: tail)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env as = some vs)
-    (fits : ArgsFit R source.fn (R.paramWidths g 0) as vs)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    (fits : ArgsFitSat H R source.fn (R.paramWidths g 0) (R.satParams g) as vs)
     (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
     (callers : List Lir.Frame) :
     (∃ (mem₁ : Memory) (bump₁ : Word) (slots₁ : List Slot) (lists₁ : Nat → List Word)
@@ -186,7 +188,8 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
         slots₁ lists₁ ∧
       lp.funcs[target.fn]? = some function ∧ function.blocks[lbl]? = some blk ∧
       blk.body[pos] = .call [dst] g las ∧ Lir.evalArgs ρl₁ las = some words ∧
-      CellSlots addresses (R.paramWidths g 0) vs words ∧
+      CellSlots addresses (R.paramWidths g 0)
+        (satVals H (R.paramWidths g 0) (R.satParams g) vs) words ∧
       (∀ y, y < bound → ρl₁[y]? = target.env[y]?) ∧
       ∀ {addresses' : AddressMap} {mem' : Memory} {callers' : List Lir.Frame}
         {res : Own.RVal} {retW : Word},
@@ -201,7 +204,8 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
           CellsCursor R P lp { source with rest := tail, env := source.env.insert x res } after ∧
           CellsEnvRel R W fd addresses' bound
             { source with rest := tail, env := source.env.insert x res } after.env) ∨
-    FailsHeap lp (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
+    FailsHeap lp
+      (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
   obtain ⟨otherFd, block, function, starts, off, chunk, state, final, sourceLookup, blockLookup,
     targetLookup, layout, start, held, lowering, extension, labeled, opened, fresh,
     ⟨pre, body⟩, fn, label, pos⟩ := cursor
@@ -224,9 +228,10 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
   obtain ⟨b₁, next, lowered, ⟨rfl, rest⟩ | ⟨rfl, rfl⟩⟩ := restCells_cons lowering unfused
   · obtain ⟨grows, labeled', opened'⟩ := mono_instrCells lowered labeled opened
     have nextExt : Ext chunk next := (restCells_grows rest labeled' opened').ext extension
-    rcases withCoercedArgs_runCells lowered with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
-    · obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgsCells source.fn R (R.paramWidths g 0) as hco
-        labeled opened
+    rcases withCoercedArgsSat_runCells lowered with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
+    · obtain ⟨hg1, hl1, ho1⟩ :=
+        mono_coerceArgsSatCells source.fn R (R.paramWidths g 0) (R.satParams g) as hco
+          labeled opened
       have hsup1 : bound ≤ st₁.fresh := Nat.le_trans hsup hg1.fresh
       have hkm : Mono (match R.varWidth source.fn x, R.retWidth g with
           | some _, some _ | none, none => emit (.call [x] g las)
@@ -247,14 +252,12 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
         · exact Mono.bind' Mono.freshReg' fun t =>
             Mono.bind' (Mono.emit' _) fun _ => mono_deliverRaw x none _ (.v t)
       have hC1 : Ext chunk st₁ := (hkm hk hl1 ho1).1.ext nextExt
-      obtain ⟨las', hsome, hres⟩ := coerce (ctx := context) (rest := callers) targetLookup held
-        hco hC1 labeled opened hsup rel.words rel.raws himm hlive hvs fits inv
-      cases hsome
-      refine hres.elim (fun hres => ?_) (fun hfail => ?_)
+      rcases coerceCtlSat_star (rest := callers) targetLookup held himm hco hC1 labeled opened
+          hsup rel.words rel.raws hlive hvs fits inv with
+        ⟨c, ρl₁, mem₁, bump₁, slots₁, lists₁, words, hstarCo, hkeepCo, hlas, hslots, -, hstep⟩ |
+          hfail
       rotate_left
       · exact .inr (by rw [fn, label, pos]; exact hfail)
-      obtain ⟨mem₁, bump₁, slots₁, lists₁, ρl₁, words, c, hstarCo, hkeepCo, hlas,
-        hslots, hstep⟩ := hres
       have hkeep1 : ∀ y, y < bound → ρl₁[y]? = target.env[y]? :=
         fun y hy => hkeepCo y (Nat.lt_of_lt_of_le hy hsup)
       have hstar1 : Sem.Star (Lir.semStep lp)
@@ -414,14 +417,69 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
             show ρl'[y]? = ρl₁[y]?
             rw [hkeepT y (by show y < st₁.fresh + 1; omega) hne, Lir.env_insert_ne _ _ (by omega)]
     · cases hf
-  · rcases withCoercedArgs_runCells lowered with ⟨_, _, _, hf, _⟩ | ⟨st₁, hco, _, hst⟩
+  · rcases withCoercedArgsSat_runCells lowered with ⟨_, _, _, hf, _⟩ | ⟨_, hco, _, _⟩
     · cases hf
-    · obtain ⟨_, hl1, ho1⟩ := mono_coerceArgsCells source.fn R (R.paramWidths g 0) as hco
-        labeled opened
-      have hC1 : Ext chunk st₁ := (grows_close ho1 _).ext (hst ▸ extension)
-      obtain ⟨las', hsome, -⟩ := coerce (ctx := context) (rest := callers) (mem := mem)
-        targetLookup held hco hC1 labeled opened hsup rel.words rel.raws himm hlive hvs fits inv
-      cases hsome
+    · exact absurd (coerceCtlSat_some (ρ := source.env) hco hvs fits) (by simp)
+
+/-- **`CellsCursor.step_call`**: `x := g as` under the cell lowering. The code coerces the
+operands to `g`'s parameter widths and reaches the call statement with their words (`CellSlots`), or
+stops with heap exhaustion. For any word
+`retW` the callee returns (`CellSlot` at its result width), the run from the return point reaches,
+with no clock step, the cursor of the next instruction with `x` bound to the result. -/
+theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
+    {P : Cfg.Program} {lp : Lir.Program} {ok : Own.Body → Prop}
+    (coerce : CoerceCallSpec lp ok R)
+    {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
+    (lookup : P.fun? source.fn = some fd)
+    (cursor : CellsCursor R P lp source target)
+    {addresses : AddressMap} {bound : Nat}
+    (rel : CellsEnvRel R W fd addresses bound source target.env)
+    (supply : bound ≤ supOf fd)
+    (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
+    (himmT : ∀ y, R.immVar source.fn y =
+      (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
+    {x g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
+    (head : source.rest = .bind x (.fir (.call g as)) :: tail)
+    (real : x < bound)
+    {vs : List Own.RVal} (hvs : Own.evalArgs source.env as = some vs)
+    (fits : ArgsFit R source.fn (R.paramWidths g 0) as vs)
+    {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
+    {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Word}
+    (inv : SlowHeap ok H addresses mem ext context base bump limit regionBytes slots lists)
+    (callers : List Lir.Frame) :
+    (∃ (mem₁ : Memory) (bump₁ : Word) (slots₁ : List Slot) (lists₁ : Nat → List Word)
+        (c lbl pos dst : Nat) (las : List Lir.Arg) (words : List Word)
+        (ρl₁ : Lir.Env) (function : Lir.Func) (blk : Lir.Block) (hpos : pos < blk.body.size),
+      Sem.Star (Lir.semStep lp)
+        (Lir.atState mem context target.fn target.label target.pos target.env callers) c
+        (Lir.atState mem₁ context target.fn lbl pos ρl₁ callers) ∧
+      SlowStep ok H addresses mem H addresses mem₁ ext context base bump₁ limit regionBytes
+        slots₁ lists₁ ∧
+      lp.funcs[target.fn]? = some function ∧ function.blocks[lbl]? = some blk ∧
+      blk.body[pos] = .call [dst] g las ∧ Lir.evalArgs ρl₁ las = some words ∧
+      CellSlots addresses (R.paramWidths g 0) vs words ∧
+      (∀ y, y < bound → ρl₁[y]? = target.env[y]?) ∧
+      ∀ {addresses' : AddressMap} {mem' : Memory} {callers' : List Lir.Frame}
+        {res : Own.RVal} {retW : Word},
+        CellSlot addresses' (R.retWidth g) res retW →
+        RetFit (R.varWidth source.fn x) (R.retWidth g) res →
+        CellsEnvRel R W fd addresses' bound source ρl₁ →
+        (W.mem source.fn x = true → NatCells.WordLits.IsWord res) →
+        ∃ after : Lir.Frame, after.dsts = [] ∧
+          Sem.Star (Lir.semStep lp)
+            (Lir.atState mem' context target.fn lbl (pos + 1) (ρl₁.insert dst retW) callers') 0
+            (Lir.atState mem' context after.fn after.label after.pos after.env callers') ∧
+          CellsCursor R P lp { source with rest := tail, env := source.env.insert x res } after ∧
+          CellsEnvRel R W fd addresses' bound
+            { source with rest := tail, env := source.env.insert x res } after.env) ∨
+    FailsHeap lp
+      (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
+  have _ : CoerceCallSpec lp ok R := coerce
+  have hsat := satVals_of_argsFit (H := H) fits (R.satParams g)
+  have hres := CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head real hvs
+    (argsFitSat_of_argsFit fits (R.satParams g)) inv callers
+  rw [hsat] at hres
+  exact hres
 
 /-! ## The callee of a user function -/
 
@@ -477,9 +535,8 @@ theorem call_return_star {lp : Lir.Program} {mem mem' : Memory} {ctx : Word}
     hf hb hpos hstmt hargs he)
   have h3 := Lir.star_of_step (Lir.step_ret_caller (p := lp) (fr := frame) (mem := mem')
     (ctx := ctx) (rest' := callers)
-    (caller := { fn, label := lbl, pos := pos + 1, env := ρ, dsts := [dst] }) (ρ := ρ.insert dst word)
-    hF' hlb hp ht (vals := [word]) (by simp [Lir.evalArgs, hla])
-    rfl)
+    (caller := { fn, label := lbl, pos := pos + 1, env := ρ, dsts := [dst] })
+    (ρ := ρ.insert dst word) hF' hlb hp ht (vals := [word]) (by simp [Lir.evalArgs, hla]) rfl)
   simpa [Lir.atState] using (h1.trans run).trans h3
 
 /-! ## A word-defined call destination -/

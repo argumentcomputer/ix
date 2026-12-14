@@ -283,14 +283,16 @@ theorem cells_alloc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     cases equal.2
   obtain ⟨b₁, st₁, hi, hk⟩ := restCells_cons lowering unfused
   have hi' := hi
-  simp only [Rt.NatCells.instrRaw, Rt.NatCells.withCoercedArgs] at hi'
+  simp only [Rt.NatCells.instrRaw, withCoercedArgsSat_all_none _ _ _ _ _ _ hparams,
+    Rt.NatCells.withCoercedArgs] at hi'
   obtain ⟨o, stA, hco, -⟩ := run_bind hi'
   cases o with
   | none => exact absurd (coerceCtl_some hco hargs fit) (by simp)
   | some las =>
   have lowered : (Rt.NatCells.instrRaw source.fn R (.bind x (.fir (.call g as)))).run state =
       .ok (true, { stA with acc := .call [x] g las :: stA.acc }) := by
-    simp only [Rt.NatCells.instrRaw, Rt.NatCells.withCoercedArgs]
+    simp only [Rt.NatCells.instrRaw, withCoercedArgsSat_all_none _ _ _ _ _ _ hparams,
+      Rt.NatCells.withCoercedArgs]
     refine run_bind_of hco ?_
     simp only [hxTagged, hret]
     rfl

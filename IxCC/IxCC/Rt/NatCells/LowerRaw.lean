@@ -67,6 +67,10 @@ structure CellTables extends RawTables where
   /-- The tagged registers whose certified bound is below `2^64`: each holds an immediate or a
   one-limb leaf cell, which `untagW .w64` reads as a raw word. -/
   below64 : FunId → VReg → Bool := fun _ _ => false
+  /-- The parameters of each callee that saturate (`coerceAtSat`): a raw 64-bit index, size or
+  bound of an array procedure, where every natural from `2^64` on means the same as `2^64 - 1`
+  because no array has `2^63` elements. A missing entry does not saturate. -/
+  satParams : FunId → List Bool := fun _ => []
 
 /-- Whether a comparison of `a` and `b` reads both operands as raw words, given the raw registers
 (`raw`) and the tagged registers certified below `2^64` (`below`): one operand is a raw register;
@@ -332,6 +336,33 @@ def untagW (w : Src.Width) (t : VReg) (fail : M Nat) : M Lir.Arg :=
     openAt join [r]
     pure (.v r)
 
+/-- The largest raw 64-bit word, `2^64 - 1`: the saturated value of a natural from `2^64` on. -/
+def satWord : Word := UInt64.ofNat (2 ^ 64 - 1)
+
+/-- `untagW .w64` saturating: a cell of more than one limb (a natural from `2^64` on) gives
+`satWord` instead of failing. The immediate and one-limb paths are `untagW .w64`'s. -/
+def untagSat (t : VReg) : M Lir.Arg := do
+  let r ← freshReg
+  let u ← freshReg
+  let n ← freshReg
+  let l ← freshReg
+  let imm ← newLabel
+  let cell ← newLabel
+  let one ← newLabel
+  let join ← newLabel
+  let big ← coldBlock (.jump ⟨.loc join, [.imm satWord]⟩)
+  close (.br .tz (.v t) (.imm 1) (loc cell) (loc imm))
+  put imm { body := [.assign u (.bin .shr .w64 (.v t) (.imm 1))]
+            term := .jump ⟨.loc join, [.v u]⟩ }
+  put cell { body := [.assign n (.load .w64 .zero
+               { base := some (.v t), disp := Rc.Array.arraySizeOffset })]
+             term := .br .ne (.v n) (.imm 1) (loc big) (loc one), cold := true }
+  put one { body := [.assign l (.load .w64 .zero
+              { base := some (.v t), disp := Rc.Array.arrayPayloadOffset })]
+            term := .jump ⟨.loc join, [.v l]⟩, cold := true }
+  openAt join [r]
+  pure (.v r)
+
 /-- The low 64 bits of the tagged natural in `t`: an immediate untagged, a cell's least
 significant limb. A natural's cell is canonical with at least one limb (`natCell?`), so no size
 test is needed. -/
@@ -367,6 +398,16 @@ def toRawLow (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
     if (R.varWidth f y).isNone && !R.immVar f y then do pure (some (← untagLow y))
     else LowerRaw.toRaw f R.toRawTables (.var y)
   | .lit (.nat n) => pure (some (.imm (UInt64.ofNat n)))
+  | a => LowerRaw.toRaw f R.toRawTables a
+
+/-- Coerce an operand into the raw word of `min n (2^64 - 1)` for the natural `n` it denotes:
+`toRaw`, except that a tagged register not known to be an immediate goes through `untagSat` and a
+literal is saturated. -/
+def toRawSat (f : FunId) (R : CellTables) : Fir.Arg → M (Option Lir.Arg)
+  | .var y =>
+    if (R.varWidth f y).isNone && !R.immVar f y then do pure (some (← untagSat y))
+    else LowerRaw.toRaw f R.toRawTables (.var y)
+  | .lit (.nat n) => pure (some (.imm (UInt64.ofNat (min n (2 ^ 64 - 1)))))
   | a => LowerRaw.toRaw f R.toRawTables a
 
 /-- `toRawLow` of every operand, or `none` when one has no raw word. -/
@@ -409,6 +450,30 @@ def coerceArgs (f : FunId) (R : CellTables) :
 def withCoercedArgs (f : FunId) (R : CellTables) (ws : List (Option Src.Width))
     (as : List Fir.Arg) (k : List Lir.Arg → M Unit) : M Bool := do
   match ← coerceArgs f R ws as with
+  | some las => k las; pure true
+  | none => close (.fail .natOverflow); pure false
+
+/-- `coerceAt`, or `toRawSat` at a saturating raw 64-bit position (a flag at any other position
+has no effect). -/
+def coerceAtSat (f : FunId) (R : CellTables) (want : Option Src.Width) (sat : Bool)
+    (a : Fir.Arg) : M (Option Lir.Arg) :=
+  if sat && want == some .w64 then toRawSat f R a else coerceAt f R want a
+
+/-- `coerceArgs` with the saturating positions `sats` (a missing entry does not saturate). -/
+def coerceArgsSat (f : FunId) (R : CellTables) :
+    List (Option Src.Width) → List Bool → List Fir.Arg → M (Option (List Lir.Arg))
+  | _, _, [] => pure (some [])
+  | ws, sats, a :: as => do
+    match ← coerceAtSat f R (ws.headD none) (sats.headD false) a with
+    | none => pure none
+    | some la =>
+      match ← coerceArgsSat f R ws.tail sats.tail as with
+      | none => pure none
+      | some las => pure (some (la :: las))
+
+def withCoercedArgsSat (f : FunId) (R : CellTables) (ws : List (Option Src.Width))
+    (sats : List Bool) (as : List Fir.Arg) (k : List Lir.Arg → M Unit) : M Bool := do
+  match ← coerceArgsSat f R ws sats as with
   | some las => k las; pure true
   | none => close (.fail .natOverflow); pure false
 
@@ -614,7 +679,7 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
           withCoercedArgs f R (List.replicate as.length none) as fun las =>
             primCells f R.base R.slow failHere x op las (as.map (R.known f))
   | .bind x (.fir (.call g as)) =>
-    withCoercedArgs f R (R.paramWidths g 0) as fun las => do
+    withCoercedArgsSat f R (R.paramWidths g 0) (R.satParams g) as fun las => do
       match R.varWidth f x, R.retWidth g with
       | some _, some _ | none, none => emit (.call [x] g las)
       | some w, none => do

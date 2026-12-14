@@ -85,6 +85,55 @@ theorem mono_toRaw_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables) (a : Fir.A
   | lit l => exact IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW.mono_toRaw f R.toRawTables (.lit l)
   | erased => exact IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW.mono_toRaw f R.toRawTables .erased
 
+/-- `Rt.NatCells.untagSat` grows the chunk and leaves its join open. -/
+theorem mono_untagSat (t : VReg) : Mono (Rt.NatCells.untagSat t) := by
+  intro st r st' h hl ho
+  rw [untagSat_run] at h
+  simp only [Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨-, rfl⟩ := h
+  have hcur := hl.cur
+  refine grows_closeOpen hl ho (.br .tz (.v t) (.imm 1) (loc (st.next + 1)) (loc st.next))
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_
+  · exact Nat.le_add_right _ 5
+  · exact Nat.le_add_right _ 4
+  · simp only [untagStT, NatMap.get?_insert]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
+    simp only [↓reduceIte]
+  · intro j hj hjc
+    simp only [untagStT, NatMap.get?_insert]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right hjc, ite_eq_right (by omega)]
+  · intro j b hj
+    simp only [untagStT, NatMap.get?_insert] at hj ⊢
+    repeat (split at hj; · omega)
+    exact Nat.lt_of_lt_of_le (hl.done hj) (by omega)
+  · show st.next + 3 < st.next + 5; omega
+  · simp only [Open, untagStT, NatMap.get?_insert]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_right (by omega)]
+    cases hq : st.done.get? (st.next + 3) with
+    | none => rfl
+    | some b => have := hl.done hq; omega
+
+/-- `Rt.NatCells.toRawSat` grows the chunk and leaves a block open. -/
+theorem mono_toRawSat_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables) (a : Fir.Arg) :
+    Mono (Rt.NatCells.toRawSat f R a) := by
+  cases a with
+  | var y =>
+    simp only [Rt.NatCells.toRawSat]
+    split
+    · exact Mono.bind' (mono_untagSat y) fun _ => Mono.pure' _
+    · exact IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW.mono_toRaw f R.toRawTables (.var y)
+  | lit l =>
+    cases l with
+    | nat _ => exact Mono.pure' _
+    | str s =>
+      simp only [Rt.NatCells.toRawSat]
+      exact IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW.mono_toRaw f R.toRawTables (.lit (.str s))
+  | erased =>
+    simp only [Rt.NatCells.toRawSat]
+    exact IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW.mono_toRaw f R.toRawTables .erased
+
 /-! ## Operands that are not wide -/
 
 /-- An operand that is not wide (`CellTables.wideOperand`), not erased, and that denotes `n` as

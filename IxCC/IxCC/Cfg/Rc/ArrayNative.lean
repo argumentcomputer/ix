@@ -254,6 +254,23 @@ def runtimeParamWidths (l : Layout) (g : Lir.FunId) : List (Option Src.Width) :=
       | 0 => .w8 | 1 => .w32 | 2 => .w64 | _ => .w16)]
   else ArrayUniq.uniqRuntimeParamWidths l g
 
+/-- The saturating parameters (`Rt.NatCells.CellTables.satParams`) of any runtime procedure
+`g ≥ l.sourceCount`: the raw 64-bit index, size and bound positions of the packed array wrappers
+(`runtimeParamWidths`) and of the packed uniquely held `set` wrappers; never a stored element. -/
+def runtimeSatParams (l : Layout) (g : Lir.FunId) : List Bool :=
+  let base := arrBase l + 67
+  if base ≤ g && g < base + 40 then
+    match (g - base) % 10 with
+    | 0 => [true, false]                        -- replicate(n, v)
+    | 1 => [false, true]                        -- get(a, i)
+    | 2 => [false, true, false]                 -- set(a, i, v)
+    | 6 => [false, true, true]                  -- extract(a, s, e)
+    | 7 => [false, true, false, true, true]     -- copySlice(s, so, d, do, n)
+    | _ => []
+  else if ArrayUniq.setUniqBase l + 1 ≤ g && g < ArrayUniq.setUniqBase l + 5 then
+    [false, true, false]                        -- set(a, i, v)
+  else []
+
 /-- Return raw-ness ABI of any runtime procedure `g ≥ l.sourceCount`. -/
 def runtimeRetWidth (l : Layout) (g : Lir.FunId) : Option Src.Width :=
   let base := arrBase l + 67

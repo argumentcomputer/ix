@@ -810,16 +810,75 @@ theorem throw_run_false {α : Type} {e : Error} {s s' : St} {a : α}
 
 theorem bm_throw (e : Error) : BM (throw e) := fun _ _ _ h => (throw_run_false h).elim
 
+theorem mono_coerceAtSatCells (f : Fir.FunId) (R : Rt.NatCells.CellTables)
+    (want : Option Src.Width) (sat : Bool) (a : Fir.Arg) :
+    Mono (Rt.NatCells.coerceAtSat f R want sat a) := by
+  simp only [Rt.NatCells.coerceAtSat]
+  split
+  · exact mono_toRawSat_cells f R a
+  · simp only [Rt.NatCells.coerceAt]
+    split
+    · exact mono_toRaw_cells f R a
+    · exact mono_toTaggedCells f R a
+
+theorem mono_coerceArgsSatCells (f : Fir.FunId) (R : Rt.NatCells.CellTables) :
+    ∀ (ws : List (Option Src.Width)) (sats : List Bool) (as : List Fir.Arg),
+      Mono (Rt.NatCells.coerceArgsSat f R ws sats as)
+  | _, _, [] => Mono.pure' _
+  | ws, sats, a :: as => by
+    simp only [Rt.NatCells.coerceArgsSat]
+    refine Mono.bind' (mono_coerceAtSatCells f R (ws.headD none) (sats.headD false) a) fun o => ?_
+    cases o with
+    | none => exact Mono.pure' _
+    | some _ =>
+      refine Mono.bind' (mono_coerceArgsSatCells f R ws.tail sats.tail as) fun o' => ?_
+      cases o' with
+      | none => exact Mono.pure' _
+      | some _ => exact Mono.pure' _
+
+theorem withCoercedArgsSat_runCells {f : Fir.FunId} {R : Rt.NatCells.CellTables}
+    {ws : List (Option Src.Width)} {sats : List Bool} {as : List Fir.Arg}
+    {k : List Lir.Arg → M Unit} {st st' : St} {b : Bool}
+    (h : (Rt.NatCells.withCoercedArgsSat f R ws sats as k).run st = .ok (b, st')) :
+    (∃ las st₁, (Rt.NatCells.coerceArgsSat f R ws sats as).run st = .ok (some las, st₁) ∧
+      b = true ∧ (k las).run st₁ = .ok ((), st')) ∨
+    (∃ st₁, (Rt.NatCells.coerceArgsSat f R ws sats as).run st = .ok (none, st₁) ∧
+      b = false ∧ st' = closeSt st₁ (.fail .natOverflow)) := by
+  unfold Rt.NatCells.withCoercedArgsSat at h
+  obtain ⟨o, st₁, hco, hrest⟩ := run_bind h
+  cases o with
+  | none =>
+    obtain ⟨⟨⟩, st₂, hcl, hpure⟩ := run_bind hrest
+    rw [close_run] at hcl
+    simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at hcl
+    subst hcl
+    simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at hpure
+    exact .inr ⟨st₁, hco, hpure.1.symm, hpure.2.symm⟩
+  | some las =>
+    obtain ⟨⟨⟩, st₂, hk, hpure⟩ := run_bind hrest
+    simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
+      Prod.mk.injEq] at hpure
+    obtain ⟨rfl, rfl⟩ := hpure
+    exact .inl ⟨las, st₁, hco, rfl, hk⟩
+
+theorem bm_withCoercedArgsSat (f : Fir.FunId) (R : Rt.NatCells.CellTables)
+    (ws : List (Option Src.Width)) (sats : List Bool) (as : List Fir.Arg)
+    {k : List Lir.Arg → M Unit} (hk : ∀ las, Mono (k las)) :
+    BM (Rt.NatCells.withCoercedArgsSat f R ws sats as k) := by
+  intro st b st' h hl ho
+  rcases withCoercedArgsSat_runCells h with ⟨las, st₁, hco, rfl, hrun⟩ | ⟨st₁, hco, rfl, rfl⟩
+  · obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgsSatCells f R ws sats as hco hl ho
+    obtain ⟨hg2, hl2, ho2⟩ := hk las hrun hl1 ho1
+    exact ⟨fun _ => ⟨hg1.trans hg2, hl2, ho2⟩, fun h => by cases h⟩
+  · obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgsSatCells f R ws sats as hco hl ho
+    exact ⟨(fun h => by cases h), fun _ => ⟨st₁, hg1, hl1, ho1, rfl⟩⟩
+
 theorem bm_withCoercedArgs (f : Fir.FunId) (R : Rt.NatCells.CellTables)
     (ws : List (Option Src.Width)) (as : List Fir.Arg) {k : List Lir.Arg → M Unit}
     (hk : ∀ las, Mono (k las)) : BM (Rt.NatCells.withCoercedArgs f R ws as k) := by
-  intro st b st' h hl ho
-  rcases withCoercedArgs_runCells h with ⟨las, st₁, hco, rfl, hrun⟩ | ⟨st₁, hco, rfl, rfl⟩
-  · obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgsCells f R ws as hco hl ho
-    obtain ⟨hg2, hl2, ho2⟩ := hk las hrun hl1 ho1
-    exact ⟨fun _ => ⟨hg1.trans hg2, hl2, ho2⟩, fun h => by cases h⟩
-  · obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgsCells f R ws as hco hl ho
-    exact ⟨(fun h => by cases h), fun _ => ⟨st₁, hg1, hl1, ho1, rfl⟩⟩
+  rw [← withCoercedArgsSat_nil f R ws as k]
+  exact bm_withCoercedArgsSat f R ws [] as hk
 
 theorem bm_then {m : M Unit} (hm : Mono m) : BM (do m; pure true) := by
   intro st b st' h hl ho
@@ -1130,7 +1189,15 @@ theorem bm_instrCells (f : Fir.FunId) (R : Rt.NatCells.CellTables) :
       · exact bm_instrPrim f R x op as hw' fun c a b h1 h2 => hc ⟨c, a, b, h1, h2⟩
   | .bind x (.fir (.call g as)) => by
     dsimp only [Rt.NatCells.instrRaw]
-    cells_bm
+    refine bm_withCoercedArgsSat _ _ _ _ _ fun _ => ?_
+    split
+    · exact Mono.emit' _
+    · exact Mono.emit' _
+    · exact Mono.bind' Mono.freshReg' fun t =>
+        Mono.bind' (Mono.emit' _) fun _ =>
+          Mono.bind' (mono_untagWCells _ t) fun _ => by unfold assign; exact Mono.emit' _
+    · exact Mono.bind' Mono.freshReg' fun t =>
+        Mono.bind' (Mono.emit' _) fun _ => mono_deliverRaw x none _ (.v t)
   | .bind _ (.fir (.ctor ..)) => bm_throw _
   | .bind _ (.fir (.proj ..)) => bm_throw _
   | .bind x (.alloc c as _) => by

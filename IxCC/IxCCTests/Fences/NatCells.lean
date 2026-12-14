@@ -111,6 +111,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsRcResetResult
 import IxCC.Cfg.Rc.Proof.Array.CellsRcReuseResult
 import IxCC.Cfg.Rc.Proof.Array.CellsWordResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProjResult
+import IxCC.Cfg.Rc.Proof.Array.CellsArrSat
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1774,3 +1775,15 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_proj_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_proj_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_callSat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsCursor.step_callSat
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.evalArr_satVals' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.evalArr_satVals
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.arrCallOutcomeK_replicate_big' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.arrCallOutcomeK_replicate_big
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsTablesOf_satParams_arr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsTablesOf_satParams_arr

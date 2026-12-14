@@ -38,22 +38,36 @@ theorem mono_toTagged_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables) (a : Fi
   | var y => simp only [Rt.NatCells.toTagged]; exact mono_toTagged f R.toRawTables _
   | erased => simp only [Rt.NatCells.toTagged]; exact mono_toTagged f R.toRawTables _
 
-theorem mono_coerceArgs_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables) :
-    ∀ (ws : List (Option Src.Width)) (as : List Fir.Arg), Mono (Rt.NatCells.coerceArgs f R ws as)
-  | _, [] => Mono.pure' _
-  | ws, a :: as => by
-    simp only [Rt.NatCells.coerceArgs]
-    refine Mono.bind' ?_ fun o => ?_
-    · cases ws.headD none with
-      | none => exact mono_toTagged_cells f R a
-      | some _ => exact mono_toRaw_cells f R a
-    · cases o with
-      | none => exact Mono.pure' _
-      | some la =>
-        exact Mono.bind' (mono_coerceArgs_cells f R ws.tail as) fun o' => by
-          cases o' with
-          | none => exact Mono.pure' _
-          | some _ => exact Mono.pure' _
+theorem mono_coerceAtSat_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables)
+    (want : Option Src.Width) (sat : Bool) (a : Fir.Arg) :
+    Mono (Rt.NatCells.coerceAtSat f R want sat a) := by
+  simp only [Rt.NatCells.coerceAtSat]
+  split
+  · exact mono_toRawSat_cells f R a
+  · cases want with
+    | none => exact mono_toTagged_cells f R a
+    | some _ => exact mono_toRaw_cells f R a
+
+theorem mono_coerceArgsSat_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables) :
+    ∀ (ws : List (Option Src.Width)) (sats : List Bool) (as : List Fir.Arg),
+      Mono (Rt.NatCells.coerceArgsSat f R ws sats as)
+  | _, _, [] => Mono.pure' _
+  | ws, sats, a :: as => by
+    simp only [Rt.NatCells.coerceArgsSat]
+    refine Mono.bind' (mono_coerceAtSat_cells f R (ws.headD none) (sats.headD false) a) fun o => ?_
+    cases o with
+    | none => exact Mono.pure' _
+    | some _ =>
+      exact Mono.bind' (mono_coerceArgsSat_cells f R ws.tail sats.tail as) fun o' => by
+        cases o' with
+        | none => exact Mono.pure' _
+        | some _ => exact Mono.pure' _
+
+theorem mono_coerceArgs_cells (f : Fir.FunId) (R : Rt.NatCells.CellTables)
+    (ws : List (Option Src.Width)) (as : List Fir.Arg) :
+    Mono (Rt.NatCells.coerceArgs f R ws as) := by
+  rw [← coerceArgsSat_nil f R ws as]
+  exact mono_coerceArgsSat_cells f R ws [] as
 
 /-- `CellWords` reads only the registers below its bound. -/
 theorem CellWords.agree {addresses : AddressMap} {D : Nat → Prop} {bound : Nat}

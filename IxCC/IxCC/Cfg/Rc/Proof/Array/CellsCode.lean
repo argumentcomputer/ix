@@ -370,60 +370,88 @@ theorem untagW_w64_run (st : St) (t : VReg) (res : Sem.Resource) :
   iterate 14 (refine run_bind_of (by rfl) ?_; try dsimp only)
   rfl
 
-/-- **`untagW` at 64 bits** (`Rt.NatCells.untagW .w64 t (coldBlock (.fail res))`): on the word of
-a natural (an immediate or the address of a leaf cell), no clock step and the memory unchanged.
-Below `2^64` it reaches the join with the natural's raw word (an immediate shifted, the one limb
-of a cell); from `2^64` on it fails. -/
-theorem untagW_w64_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
+/-- `untagSt` with any terminator `big` of the block a natural from `2^64` on reaches. -/
+def untagStT (st : St) (t : VReg) (big : PTerm) : St :=
+  { done := ((((st.done.insert (st.next + 4) { term := big, cold := true }).insert st.cur
+        { params := st.params, body := st.acc.reverse,
+          term := .br .tz (.v t) (.imm 1) (loc (st.next + 1)) (loc st.next) }).insert st.next
+        { body := [.assign (st.fresh + 1) (.bin .shr .w64 (.v t) (.imm 1))]
+          term := .jump ⟨.loc (st.next + 3), [.v (st.fresh + 1)]⟩ }).insert (st.next + 1)
+        { body := [.assign (st.fresh + 2) (.load .w64 .zero
+            { base := some (.v t), disp := Rc.Array.arraySizeOffset })]
+          term := .br .ne (.v (st.fresh + 2)) (.imm 1) (loc (st.next + 4)) (loc (st.next + 2))
+          cold := true }).insert (st.next + 2)
+        { body := [.assign (st.fresh + 3) (.load .w64 .zero
+            { base := some (.v t), disp := Rc.Array.arrayPayloadOffset })]
+          term := .jump ⟨.loc (st.next + 3), [.v (st.fresh + 3)]⟩
+          cold := true }
+    cur := st.next + 3, params := [st.fresh], acc := [], next := st.next + 5,
+    fresh := st.fresh + 4 }
+
+theorem untagSt_eq (st : St) (t : VReg) (res : Sem.Resource) :
+    untagSt st t res = untagStT st t (.fail res) :=
+  rfl
+
+theorem untagSat_run (st : St) (t : VReg) :
+    (Rt.NatCells.untagSat t).run st =
+      .ok (.v st.fresh,
+        untagStT st t (.jump ⟨.loc (st.next + 3), [.imm Rt.NatCells.satWord]⟩)) := by
+  simp only [Rt.NatCells.untagSat]
+  iterate 14 (refine run_bind_of (by rfl) ?_; try dsimp only)
+  rfl
+
+/-- **The untagging blocks** (`untagStT`, whatever the terminator `big`): on the word of a natural
+(an immediate or the address of a leaf cell), no clock step and the memory unchanged. Below `2^64`
+they reach the join with the natural's raw word (an immediate shifted, the one limb of a cell) in
+the result register `st.fresh`; from `2^64` on they reach the block of `big`. -/
+theorem untagStT_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
     {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
-    {t : VReg} {res : Sem.Resource} {st st' : St} {r : Lir.Arg}
-    (hrun : (Rt.NatCells.untagW .w64 t (coldBlock (.fail res))).run st = .ok (r, st'))
-    (hC : Ext C st') (hl : Labels st) (htf : t < st.fresh)
+    {t : VReg} {big : PTerm} {st : St}
+    (hC : Ext C (untagStT st t big)) (hl : Labels st) (htf : t < st.fresh)
     {ρl : Lir.Env} {mem : Memory} {rest : List Lir.Frame} {wt : Word} {n : Nat}
     (ht : ρl[t]? = some wt) (hrep : NatRep mem n wt) :
     (n < 2 ^ 64 → ∃ ρl' u,
       Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
-        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
-      (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ r.eval ρl' = some u ∧ u.toNat = n ∧
-      ArgReads st'.fresh r) ∧
-    (2 ^ 64 ≤ n → Sem.Fails (Lir.semStep lp)
-      (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest)) := by
-  rw [untagW_w64_run] at hrun
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hrun
-  obtain ⟨rfl, rfl⟩ := hrun
+        (Lir.atState mem ctx fn (off + (st.next + 3)) 0 ρl' rest) ∧
+      (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ (Lir.Arg.v st.fresh).eval ρl' = some u ∧
+      u.toNat = n ∧ ArgReads (st.fresh + 4) (.v st.fresh)) ∧
+    (2 ^ 64 ≤ n → ∃ ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + (st.next + 4)) 0 ρl' rest) ∧
+      (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?)) := by
   have hcur := hl.cur
   have hdone : ∀ {j : Nat} {b : PBlock}, st.done.get? j = some b → j < st.next := hl.done
   -- the blocks
   obtain ⟨lb, hlb, -, hbody, hterm⟩ := blockAt hH (hC.done (j := st.cur) (by
-    simp only [untagSt, NatMap.get?_insert, ↓reduceIte]
+    simp only [untagStT, NatMap.get?_insert, ↓reduceIte]
     repeat rw [ite_eq_right (by omega)]
     try rfl))
   obtain ⟨ib, hib, hibp, hibody, hiterm⟩ := blockAt hH (hC.done (j := st.next) (by
-    simp only [untagSt, NatMap.get?_insert, ↓reduceIte]
+    simp only [untagStT, NatMap.get?_insert, ↓reduceIte]
     repeat rw [ite_eq_right (by omega)]
     try rfl))
   obtain ⟨cb, hcb, hcbp, hcbody, hcterm⟩ := blockAt hH (hC.done (j := st.next + 1) (by
-    simp only [untagSt, NatMap.get?_insert, ↓reduceIte]
+    simp only [untagStT, NatMap.get?_insert, ↓reduceIte]
     repeat rw [ite_eq_right (by omega)]
     try rfl))
   obtain ⟨ob, hob, hobp, hobody, hoterm⟩ := blockAt hH (hC.done (j := st.next + 2) (by
-    simp only [untagSt, NatMap.get?_insert, ↓reduceIte]
+    simp only [untagStT, NatMap.get?_insert, ↓reduceIte]
     repeat rw [ite_eq_right (by omega)]
     try rfl))
-  obtain ⟨fb, hfb, hfbp, hfbody, hfterm⟩ := blockAt hH (hC.done (j := st.next + 4) (by
-    simp only [untagSt, NatMap.get?_insert, ↓reduceIte]
+  obtain ⟨fb, hfb, hfbp, -, -⟩ := blockAt hH (hC.done (j := st.next + 4) (by
+    simp only [untagStT, NatMap.get?_insert, ↓reduceIte]
     repeat rw [ite_eq_right (by omega)]
     try rfl))
   obtain ⟨jb, hjb, hjbp, -⟩ := hC.cur (by
-    simp only [Open, untagSt, NatMap.get?_insert]
+    simp only [Open, untagStT, NatMap.get?_insert]
     repeat rw [ite_eq_right (by omega)]
     cases h : st.done.get? (st.next + 3) with
     | none => rfl
     | some b => have := hdone h; omega)
   obtain ⟨jlb, hjlb, hjlbp, -, -⟩ := blockAt hH hjb
   simp only [resolveTerm, resolveEdge, resolveTgt, loc, bind, Except.bind, pure, Except.pure,
-    Except.ok.injEq] at hterm hiterm hcterm hoterm hfterm
+    Except.ok.injEq] at hterm hiterm hcterm hoterm
   simp only at hibp hcbp hobp hibody hcbody hobody hjbp
   have hpos : st.acc.length = lb.body.size := by
     rw [← Array.length_toList, hbody]; simp
@@ -437,7 +465,7 @@ theorem untagW_w64_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Na
     intro L B ρ k v hB hsz hjt hv hL
     have h := Lir.jump_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρ)
       (ρ' := ρ.insert st.fresh v) (vals := [v]) hF hB hsz.symm hjt (by simp [hv]) hjlb
-      (by simp [hjlbp, hjbp, untagSt, Lir.bindParams])
+      (by simp [hjlbp, hjbp, untagStT, Lir.bindParams])
     have hfwd : decide (off + (st.next + 3) ≤ L) = false := by
       simp only [decide_eq_false_iff_not]; omega
     rw [hfwd] at h
@@ -468,7 +496,7 @@ theorem untagW_w64_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Na
       · intro y hy
         rw [Lir.env_insert_ne _ _ (Nat.ne_of_gt hy),
           Lir.env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hy (Nat.le_add_right _ 1)))]
-      · intro y hy; cases hy; show st.fresh < st.fresh + 4; exact Nat.lt_add_of_pos_right (by decide)
+      · intro y hy; cases hy; exact Nat.lt_add_of_pos_right (by decide)
     · -- a cell
       obtain ⟨l, rfl, hln⟩ := hv.one_limb hn
       have hev := hv.even
@@ -515,7 +543,7 @@ theorem untagW_w64_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Na
       · rw [Lir.env_insert_ne _ _ (Nat.ne_of_gt hy),
           Lir.env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hy (Nat.le_add_right _ 3))),
           Lir.env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hy (Nat.le_add_right _ 2)))]
-      · intro y hy; cases hy; show st.fresh < st.fresh + 4; exact Nat.lt_add_of_pos_right (by decide)
+      · intro y hy; cases hy; exact Nat.lt_add_of_pos_right (by decide)
   · intro hn
     rcases hrep with ⟨hlt, _⟩ | ⟨hge, limbs, hv⟩
     · omega
@@ -547,11 +575,104 @@ theorem untagW_w64_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Na
         (e := ⟨off + (st.next + 4), []⟩) (vals := []) hF hcb
         (by rw [← Array.length_toList, hcbody] <;> rfl) hcterm.symm (by simp) rfl
         (by rw [holds_ne_one hne] <;> rfl) rfl hfb (by simp [hfbp, Lir.bindParams])
-      have h4 := Lir.fail_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (pos := 0)
-        (ρ := ρl.insert (st.fresh + 2) (UInt64.ofNat limbs.length)) (r := res) hF hfb
-        (by rw [← Array.length_toList, hfbody]; rfl) hfterm.symm
-      exact Lir.fails_of_star ((Lir.star_of_step h1).trans ((by simpa using h2 :
-        Sem.Star _ _ 0 _).trans (Lir.star_of_step h3))) h4
+      have hf1 : decide (off + (st.next + 1) ≤ off + st.cur) = false := by
+        simp only [decide_eq_false_iff_not]; omega
+      rw [hf1] at h1
+      have hf3 : decide (off + (st.next + 4) ≤ off + (st.next + 1)) = false := by
+        simp only [decide_eq_false_iff_not]; omega
+      rw [hf3] at h3
+      exact ⟨_, (Lir.star_of_step h1).trans ((by simpa using h2 :
+        Sem.Star _ _ 0 _).trans (Lir.star_of_step h3)),
+        fun y hy =>
+          Lir.env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hy (Nat.le_add_right _ 2)))⟩
+
+/-- **`untagW` at 64 bits** (`Rt.NatCells.untagW .w64 t (coldBlock (.fail res))`): on the word of
+a natural (an immediate or the address of a leaf cell), no clock step and the memory unchanged.
+Below `2^64` it reaches the join with the natural's raw word (an immediate shifted, the one limb
+of a cell); from `2^64` on it fails. -/
+theorem untagW_w64_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
+    {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {t : VReg} {res : Sem.Resource} {st st' : St} {r : Lir.Arg}
+    (hrun : (Rt.NatCells.untagW .w64 t (coldBlock (.fail res))).run st = .ok (r, st'))
+    (hC : Ext C st') (hl : Labels st) (htf : t < st.fresh)
+    {ρl : Lir.Env} {mem : Memory} {rest : List Lir.Frame} {wt : Word} {n : Nat}
+    (ht : ρl[t]? = some wt) (hrep : NatRep mem n wt) :
+    (n < 2 ^ 64 → ∃ ρl' u,
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) 0
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ r.eval ρl' = some u ∧ u.toNat = n ∧
+      ArgReads st'.fresh r) ∧
+    (2 ^ 64 ≤ n → Sem.Fails (Lir.semStep lp)
+      (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest)) := by
+  rw [untagW_w64_run] at hrun
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hrun
+  obtain ⟨rfl, rfl⟩ := hrun
+  have hcur := hl.cur
+  have hdone : ∀ {j : Nat} {b : PBlock}, st.done.get? j = some b → j < st.next := hl.done
+  have hgen := untagStT_star (ctx := ctx) (rest := rest) hF hH (big := .fail res) hC hl htf ht hrep
+  refine ⟨hgen.1, fun hn => ?_⟩
+  obtain ⟨ρl', hstar, -⟩ := hgen.2 hn
+  obtain ⟨fb, hfb, -, hfbody, hfterm⟩ := blockAt hH (hC.done (j := st.next + 4) (by
+    simp only [untagSt, NatMap.get?_insert, ↓reduceIte]
+    repeat rw [ite_eq_right (by omega)]
+    try rfl))
+  simp only [resolveTerm, pure, Except.pure, Except.ok.injEq] at hfterm
+  have h4 := Lir.fail_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (pos := 0)
+    (ρ := ρl') (r := res) hF hfb (by rw [← Array.length_toList, hfbody]; rfl) hfterm.symm
+  exact Lir.fails_of_star hstar h4
+
+/-- **`untagSat`** (`Rt.NatCells.untagSat t`): on the word of a natural `n` (an immediate or the
+address of a leaf cell), the memory unchanged, it reaches the join with the raw
+word of `min n (2^64 - 1)`. -/
+theorem untagSat_star {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat}
+    {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {t : VReg} {st st' : St} {r : Lir.Arg}
+    (hrun : (Rt.NatCells.untagSat t).run st = .ok (r, st'))
+    (hC : Ext C st') (hl : Labels st) (htf : t < st.fresh)
+    {ρl : Lir.Env} {mem : Memory} {rest : List Lir.Frame} {wt : Word} {n : Nat}
+    (ht : ρl[t]? = some wt) (hrep : NatRep mem n wt) :
+    ∃ c ρl' u,
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      (∀ y, y < st.fresh → ρl'[y]? = ρl[y]?) ∧ r.eval ρl' = some u ∧
+      u.toNat = min n (2 ^ 64 - 1) ∧ ArgReads st'.fresh r := by
+  rw [untagSat_run] at hrun
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hrun
+  obtain ⟨rfl, rfl⟩ := hrun
+  have hcur := hl.cur
+  have hdone : ∀ {j : Nat} {b : PBlock}, st.done.get? j = some b → j < st.next := hl.done
+  have hgen := untagStT_star (ctx := ctx) (rest := rest) hF hH hC hl htf ht hrep
+  by_cases hn : n < 2 ^ 64
+  · obtain ⟨ρl', u, hstar, hkeep, hu, hun, hrd⟩ := hgen.1 hn
+    exact ⟨0, ρl', u, hstar, hkeep, hu, by rw [hun]; omega, hrd⟩
+  · obtain ⟨ρl', hstar, hkeep⟩ := hgen.2 (by omega)
+    obtain ⟨fb, hfb, -, hfbody, hfterm⟩ := blockAt hH (hC.done (j := st.next + 4) (by
+      simp only [untagStT, NatMap.get?_insert, ↓reduceIte]
+      repeat rw [ite_eq_right (by omega)]
+      try rfl))
+    obtain ⟨jb, hjb, hjbp, -⟩ := hC.cur (by
+      simp only [Open, untagStT, NatMap.get?_insert]
+      repeat rw [ite_eq_right (by omega)]
+      cases h : st.done.get? (st.next + 3) with
+      | none => try rfl
+      | some b => have := hdone h; omega)
+    obtain ⟨jlb, hjlb, hjlbp, -, -⟩ := blockAt hH hjb
+    simp only [resolveTerm, resolveEdge, resolveTgt, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at hfterm
+    have h := Lir.jump_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl')
+      (ρ' := ρl'.insert st.fresh Rt.NatCells.satWord) (vals := [Rt.NatCells.satWord]) hF hfb
+      (by rw [← Array.length_toList, hfbody]) hfterm.symm (by simp [Lir.evalArgs]) hjlb
+      (by simp [hjlbp, hjbp, untagStT, Lir.bindParams])
+    have hfwd : decide (off + (st.next + 3) ≤ off + (st.next + 4)) = true := by
+      simp only [decide_eq_true_eq]; omega
+    rw [hfwd] at h
+    refine ⟨_, _, Rt.NatCells.satWord, hstar.trans (Lir.star_of_step h), fun y hy => ?_,
+      by simp only [Lir.Arg.eval_v, Lir.env_insert_get, ↓reduceIte], ?_, ?_⟩
+    · rw [Lir.env_insert_ne _ _ (Nat.ne_of_gt hy)]; exact hkeep y hy
+    · rw [show Rt.NatCells.satWord.toNat = 2 ^ 64 - 1 from rfl]; omega
+    · intro y hy; cases hy; show st.fresh < st.fresh + 4; exact Nat.lt_add_of_pos_right (by decide)
 
 end untag
 

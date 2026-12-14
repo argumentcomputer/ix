@@ -54,7 +54,8 @@ def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
     slow
     immVar := (fun f x => (imm.getD f .leaf).contains x)
     leafAlloc := some (packedOpsFns l .w64).alloc
-    below64 := fun f x => (bounded.getD f .leaf).contains x }
+    below64 := fun f x => (bounded.getD f .leaf).contains x
+    satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g }
 
 /-! ## The library's own `Nat` arithmetic
 

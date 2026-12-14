@@ -118,7 +118,8 @@ theorem instrCells_tagCall {f : Fir.FunId} {R : Rt.NatCells.CellTables} {d g : N
     (hd : R.varWidth f d = none) (hg : R.retWidth g = none) :
     (Rt.NatCells.instrRaw f R (.bind d (.fir (.call g as)))).run st =
       .ok (true, { st with acc := .call [d] g (as.map tagArg) :: st.acc }) := by
-  simp only [Rt.NatCells.instrRaw, Rt.NatCells.withCoercedArgs]
+  simp only [Rt.NatCells.instrRaw, withCoercedArgsSat_all_none _ _ _ _ _ _ hws,
+    Rt.NatCells.withCoercedArgs]
   refine run_bind_of (coerceArgs_tagArgs st hws has) ?_
   simp only [hd, hg]
   rfl
