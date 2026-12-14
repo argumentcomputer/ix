@@ -6,9 +6,11 @@ the pinned constants, with a standard axiom closure, and refuses each one-point 
 constant, another operation, a level-polymorphic or unsafe theorem, a partial, opaque or
 mistyped entry, one binder changed, a proof through a user axiom, a theorem read by its statement
 only); `Recheck.NatLib.check` selects one entry per operation independently of the order of its
-candidates, and never a root. `Recheck.NatLib.rewritesEntry` withdraws an unfolding proposal that
-would replace a selected entry's body, and keeps the rest; `Recheck.NatLib.natRepMissing` names
-the representation equations a table binding `toLimbs`/`ofLimbs` lacks. -/
+candidates, and never a root. `Recheck.NatLib.libraryOf` collects what the entries reach through
+definition values, and `Recheck.NatLib.libraryProposals` withdraws an unfolding proposal that
+would replace the code of one of those functions, and keeps the rest;
+`Recheck.NatLib.natRepMissing` names the representation equations a table binding
+`toLimbs`/`ofLimbs` lacks. -/
 
 namespace IxCCTests.Recheck.NatLibTests
 
@@ -142,28 +144,58 @@ def sel (p : Program) (cs : List (Ixon.Address × Ixon.Address)) : List Recheck.
   [⟨.natBlt, 10, 11⟩, ⟨.natPred, 12, 13⟩, ⟨.natAdd, 15, 16⟩]
 #guard (Recheck.NatLib.attach P (sel P cands)).roots.map (·.2) == [8, 10, 12]
 
-/-- `base` with 17, a recursive unfolding of `myAdd` (`myAdd a b = myAdd b a`). -/
-def Pr : Program :=
-  mk (base ++ [ent 1017 (.thm .safe 0
-    (fn2 (eqn natT (ap2 (.const 8 []) (.var 1) (.var 0)) (ap2 (.const 8 []) (.var 0) (.var 1))))
-    (pf 8))])
+/-- `base` with `myAdd` (8) calling 17, then: 17 a helper `h` calling 18, 18 a helper, 19 a user
+function `u` calling 18, and equations: 20 `h a b = Nat.add a b` (a closed form of `h`), 21
+`myAdd a b = fun x => myAdd x x` and 22 `h a b = fun x => h x x` (recursive unfoldings), 23
+`u a b = Nat.add a b` (a closed form of the user function), 24 `h a b = fun x => h x (Nat.add x x)`
+(recursive, through `Nat.add`, outside the library), 25 `h a b = fun x => h x h2` (another
+recursive unfolding of `h`). -/
+def Pl : Program :=
+  let fn (v : Term) := Decl.defn .defn .safe 0 (fn2 natT) v
+  let thm (c : CId) (rhs : Term) := Decl.thm .safe 0
+    (fn2 (eqn natT (ap2 (.const c []) (.var 1) (.var 0)) rhs)) (pf c)
+  let rec_ (c : CId) (arg : Term) : Term := .lam {} natT (ap2 (.const c []) (.var 0) arg)
+  mk (base.set 8 (ent 1008 (fn (.const 17 []))) ++
+    [ent 1017 (fn (.const 18 [])), ent 1018 (fn (.sort .zero)), ent 1019 (fn (.const 18 [])),
+     ent 1020 (thm 17 (ap2 (.const addC []) (.var 1) (.var 0))),
+     ent 1021 (thm 8 (rec_ 8 (.var 0))), ent 1022 (thm 17 (rec_ 17 (.var 0))),
+     ent 1023 (thm 19 (ap2 (.const addC []) (.var 1) (.var 0))),
+     ent 1024 (thm 17 (rec_ 17 (ap2 (.const addC []) (.var 0) (.var 0)))),
+     ent 1025 (thm 17 (rec_ 17 (.const 18 [])))])
+
+def lib : NatSet := Recheck.NatLib.libraryOf Pl (sel Pl cands)
+
+-- the library: the entries and what their values reach, not the user function nor `myAdd'`
+#guard sel Pl cands == sel P cands
+#guard [8, 10, 12, 17, 18].all lib.contains && ![15, 19, 20].any lib.contains
 
 def mkProp (k : ProposalKind) (s t : Nat) : Proposal :=
   { kind := k, subject := Pinned.addrOfNat s, theorem? := some (Pinned.addrOfNat t) }
 
-def drops (p : Program) (pr : Proposal) : Bool :=
-  Recheck.NatLib.rewritesEntry p (sel P cands) pr
+def kept (ps : List (Nat × Nat)) : List (Option Ixon.Address) :=
+  (Recheck.NatLib.libraryProposals Pl lib (ps.map fun (s, t) => mkProp .eqn s t).toArray).toList.map
+    (·.theorem?)
 
--- an entry's own equation, as an unfolding proposal, is withdrawn; so is any other right side
--- not calling the entry, and a theorem the program does not read
-#guard drops P (mkProp .eqn 1008 1009) && drops P (mkProp .eqn 1010 1011)
-#guard drops P (mkProp .eqn 1012 1013) && drops P (mkProp .eqn 1008 1013)
-#guard drops P (mkProp .eqn 1008 2000)
--- kept: a recursive unfolding of an entry, an equation about a constant that is not a selected
--- entry, and a proposal of another kind
-#guard !drops Pr (mkProp .eqn 1008 1017)
-#guard !drops P (mkProp .eqn 1015 1016) && !drops P (mkProp .eqn 2000 1009)
-#guard !drops P (mkProp .word 1008 1009) && !drops P (mkProp .array 1008 1009)
+def drops (s t : Nat) : Bool := kept [(s, t)] == []
+
+-- withdrawn: an entry's own equation, any other equation about an entry that is no recursive
+-- unfolding, a helper's closed form, a recursive equation through a constant outside the library,
+-- and a theorem the program does not read
+#guard drops 1008 1009 && drops 1010 1011 && drops 1012 1013 && drops 1008 1013
+#guard drops 1017 1020 && drops 1017 1024 && drops 1008 2000
+-- kept: recursive unfoldings of an entry and of a helper, the closed form of a user function, an
+-- equation about an entry that is not selected
+#guard !drops 1008 1021 && !drops 1017 1022 && !drops 1017 1025
+#guard !drops 1019 1023 && !drops 1015 1016 && !drops 2000 1009
+-- among an entry's proposals, its own unfolding stays
+#guard kept [(1008, 1009), (1008, 1021)] == [some (Pinned.addrOfNat 1021)]
+-- two own unfoldings of one function stating different equations withdraw both, in either
+-- order; two stating the same equation stay
+#guard kept [(1017, 1022), (1017, 1025)] == [] && kept [(1017, 1025), (1017, 1022)] == []
+#guard (kept [(1017, 1022), (1017, 1022)]).length == 2
+-- other kinds are kept
+#guard (Recheck.NatLib.libraryProposals Pl lib
+  #[mkProp .word 1008 1009, mkProp .array 1008 1009]).size == 2
 
 /-- `P` with the table binding `toLimbs` at 8 (`thm` its table theorem; 8 itself in primitive
 mode) and `ofLimbs` at 10 in primitive mode. -/

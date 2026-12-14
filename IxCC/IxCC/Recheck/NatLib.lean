@@ -19,8 +19,9 @@ Which constants are the slow entries of the `Nat` primitives, and how they join 
   only the user's roots.
 * `prepare` reads the candidates into the program (`reread`: entries by statement, theorems with
   their proofs, over the environment the kernel already accepted), then runs `check` and
-  `attach`, and withdraws every unfolding proposal that would replace a selected entry's body
-  (`rewritesEntry`), so that each entry is compiled from its own definition.
+  `attach`, and withdraws every unfolding proposal that would replace the code of a function the
+  entries reach (`libraryOf`, `libraryProposals`) by anything but its own unfolding, so that
+  the library is compiled from its own definitions.
 * `repChecked` refuses (`natlib.rep`) a built table that binds a representation primitive
   without its equations (`natRepMissing`).
 * `slow` maps each primitive to its entry's function, and `slowChecked` refuses an entry whose
@@ -193,24 +194,96 @@ def repChecked (inp : Input) (E : List Entry) (src : Src.Program) : Except Err U
               representation equations of IxCC.NatRep.toLimbs and ofLimbs, which the library's \
               entries reach)" }
 
-/-- Whether `prop` is an unfolding proposal (`.eqn`) about one of the entries `E` of `p` whose
-theorem's right side does not mention the entry. Accepted, it would replace the entry's body (its
-own implementation) by that right side: for the entry's correctness theorem
-(`NatEntry.gcd a b = Nat.gcd a b`, `add a b = a + b`), by the very primitive whose slow edge calls
-the entry. A right side that mentions the entry is a recursive unfolding, not such a replacement;
-a theorem `p` does not read as an equation is refused by `Src.Table.build` either way. -/
-def rewritesEntry (p : Src.Program) (E : List Entry) (prop : Src.Proposal) : Bool :=
-  prop.kind == .eqn &&
-    match p.lookup prop.subject with
-    | none => false
-    | some c =>
-      E.any (·.entry == c) &&
-        match (prop.theorem?.bind p.lookup).bind p.decl? with
-        | some (.thm _ _ ty _) =>
-          match Src.Table.eqApp? p ty.pis.2 with
-          | some (_, _, rhs) => !rhs.mentions c
-          | none => true
-        | _ => true
+/-- The constants `t` mentions, added to `acc`. -/
+def termConsts : Src.Term → Src.NatSet → Src.NatSet
+  | .const c _, acc => acc.insert c
+  | .app f a _ _, acc => termConsts a (termConsts f acc)
+  | .lam _ d t, acc | .pi _ d t, acc => termConsts t (termConsts d acc)
+  | .letE _ _ _ t v b, acc => termConsts b (termConsts v (termConsts t acc))
+  | .proj s _ e, acc => termConsts e (acc.insert s)
+  | _, acc => acc
+
+/-- The constants the value of the definition `c` mentions: none for any other declaration, and
+none for a value whose tree exceeds `Src.Table.maxBodyNodes`, which bounds the walk (the callees
+of such a value then keep their proposals). -/
+def valueConsts (p : Src.Program) (c : Src.CId) : Src.NatSet :=
+  match p.decl? c with
+  | some (.defn _ _ _ _ v) =>
+    if v.nodesLe Src.Table.maxBodyNodes then termConsts v .leaf else .leaf
+  | _ => .leaf
+
+/-- Breadth-first closure of `seen` from `frontier` (both already in `seen`) under
+`valueConsts`, for at most `fuel` rounds; each round that continues adds a constant. -/
+def libraryLoop (p : Src.Program) : Nat → Src.NatSet → List Src.CId → Src.NatSet
+  | 0, seen, _ | _, seen, [] => seen
+  | fuel + 1, seen, frontier =>
+    let found : Src.NatSet := frontier.foldl (init := .leaf) fun acc c =>
+      (Src.NatMap.toList (valueConsts p c)).foldl (fun acc (d, _) => acc.insert d) acc
+    let new := (Src.NatMap.toList found).filterMap fun (d, _) =>
+      if seen.contains d then none else some d
+    libraryLoop p fuel (new.foldl Src.NatSet.insert seen) new
+
+/-- **The `Nat` library** of `p` for the entries `E`: the constants the entries reach through
+definition values (`valueConsts`), the entries included. A theorem, type or inductive is not
+followed; a definition mentioned only inside a proof within a value is included. Whatever the
+names, a constant of the program is in it exactly when an entry's code can call it. -/
+def libraryOf (p : Src.Program) (E : List Entry) : Src.NatSet :=
+  let roots := E.map (·.entry)
+  libraryLoop p (p.size + 1) (Src.NatSet.ofList roots) roots
+
+/-- Whether the constant `d` of `p` runs no code of its own: a theorem (a proof), an inductive type
+or a constructor. -/
+def codeless (p : Src.Program) (d : Src.CId) : Bool :=
+  match p.decl? d with
+  | some (.thm ..) | some (.induct ..) | some (.ctor ..) => true
+  | _ => false
+
+/-- How an unfolding proposal about a function `c` of the library `L` of `p` stands: `some (c, ty)`
+with its theorem's statement `ty` when it is `c`'s own unfolding, `none` otherwise. Its own
+unfolding is an equation `Src.Table.checkEqn` accepts whose right side mentions `c` (a recursive
+unfolding) and no constant that runs code (`codeless`) outside `L` but `c`: a recursive
+definition's `eq_def` calls what the definition's code calls. Anything else would replace `c`'s
+code by that right side: an entry's correctness theorem (`NatEntry.gcd a b = Nat.gcd a b`) by the
+primitive whose slow edge calls the entry, a helper's specification (`cmpLoop a b k = compare
+(toNatPrefix a k) (toNatPrefix b k)`) by computations on naturals the library exists to avoid. -/
+def ownUnfolding? (p : Src.Program) (L : Src.NatSet) (c : Src.CId) (prop : Src.Proposal) :
+    Option (Src.CId × Src.Term) := do
+  let t ← prop.theorem?.bind p.lookup
+  let some (.thm _ _ ty _) := p.decl? t | none
+  let (_, _, rhs) ← Src.Table.eqApp? p ty.pis.2
+  guard (rhs.mentions c && (Src.NatMap.toList (termConsts rhs .leaf)).all fun (d, _) =>
+    d == c || L.contains d || codeless p d)
+  guard (Src.Table.checkEqn p c t).isOk
+  pure (c, ty)
+
+/-- **The proposals a counted-cells compile keeps** of `props`, for the library `L` of `p`
+(`libraryOf`). A proposal that is no unfolding (`.eqn`), or whose subject is not in `L`, is kept.
+An unfolding proposal about a function `c` of `L` is kept only when it is `c`'s own unfolding
+(`ownUnfolding?`) and every other own unfolding of `c` among `props` states the same equation;
+otherwise it is withdrawn, so that `c` is compiled from its value or from that one equation,
+whatever the order of `props` and the theorems' addresses.
+
+What the rule does not see, since it decides by statements and not by names:
+* a function of `L` that is recursive, whose closure carries no own unfolding of it but carries a
+  closed form, is compiled from its value;
+* a recursive equation that calls only functions of `L` but is not the definition's `eq_def` is
+  kept as an own unfolding (`normalize xs = if … then normalize xs.pop else xs` for a `normalize`
+  defined through a loop), and two such equations about one function that state different
+  equations withdraw both;
+* `L` is closed under the constants definition values mention, proofs inside them included
+  (`libraryOf`), so a definition the library also calls from elsewhere, such as a core function,
+  is in `L` and keeps only its own unfolding for every caller. -/
+def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Proposal) :
+    Array Src.Proposal :=
+  let about (prop : Src.Proposal) : Option Src.CId :=
+    if prop.kind == .eqn then (p.lookup prop.subject).filter L.contains else none
+  let info := props.map fun prop => (prop, (about prop).map fun c => ownUnfolding? p L c prop)
+  let own := info.filterMap fun (_, o) => o.bind id
+  info.filterMap fun
+    | (prop, none) => some prop
+    | (_, some none) => none
+    | (prop, some (some (c, ty))) =>
+      if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none
 
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's
 `nUser` roots, the entries, and the diagnostics of the candidates refused. -/
@@ -222,14 +295,15 @@ structure Prepared where
 
 /-- **The input of a counted-cells compile**: the candidates of the admitted environment
 (`Src.AutoHints.discoverNatLib`), read into the program (`reread`), selected (`check`) and
-attached as roots after the user's (`attach`), with the proposals that would replace a selected
-entry's body withdrawn (`rewritesEntry`), whether discovered or read from a sidecar. -/
+attached as roots after the user's (`attach`), with the unfolding proposals about the library's
+functions reduced to their own unfoldings (`libraryOf`, `libraryProposals`), whether discovered or
+read from a sidecar. -/
 def prepare (inp : Input) : Except Err Prepared := do
   let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
   let cands := Src.AutoHints.discoverNatLib inp.env pins
   let inp ← reread inp cands
   let (entries, diags) := check inp.program cands.toList
-  let proposals := inp.hints.proposals.filter fun prop => !rewritesEntry inp.program entries prop
+  let proposals := libraryProposals inp.program (libraryOf inp.program entries) inp.hints.proposals
   let nUser := inp.program.roots.length
   pure { input := { inp with program := attach inp.program entries
                              hints := { inp.hints with proposals } }
