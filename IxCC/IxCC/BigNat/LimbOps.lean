@@ -187,6 +187,12 @@ theorem clz64_le_64 (x : UInt64) : (clz64 x).toNat ≤ 64 := by
   · subst hx; decide
   · exact Nat.le_of_lt (clz64_lt_64 x hx)
 
+/-- A leading-zero count fits in a byte, so narrowing it to `UInt8` keeps its value. -/
+theorem clz64_toUInt8_toNat (x : UInt64) : (clz64 x).toUInt8.toNat = (clz64 x).toNat := by
+  have := clz64_le_64 x
+  rw [UInt64.toNat_toUInt8]
+  omega
+
 theorem log2_uint64_lt_64 (x : UInt64) : Nat.log2 x.toNat < 64 := by
   by_cases hx : x.toNat = 0
   · rw [hx]; decide

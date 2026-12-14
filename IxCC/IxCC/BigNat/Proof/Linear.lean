@@ -1056,7 +1056,7 @@ theorem log2_spec {a : Array UInt64} (ha : WF a) :
   unfold log2
   by_cases h0 : a.size = 0
   · simp [h0, toNat]
-  · simp only [h0, ↓reduceDIte]
+  · simp only [h0, ↓reduceDIte, clz64_toUInt8_toNat]
     have htop_ne : a[a.size - 1]'(Nat.sub_lt (Nat.pos_of_ne_zero h0) Nat.one_pos) ≠ 0 := by
       rcases ha with hz | hne
       · omega

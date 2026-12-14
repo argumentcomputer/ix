@@ -1023,6 +1023,7 @@ private theorem divModKnuthRaw_eq_knuthLoop (u v : Array UInt64)
     raw.2.2 = s := by
   unfold divModKnuthRaw
   dsimp only
+  simp only [clz64_toUInt8_toNat]
   have hshr_ne : (getLimb (shiftLeftSmall v (clz64 (getLimb v (v.size - 1))).toNat) (v.size - 1) >>> (63 : UInt64)) ≠ 0 := by
     intro h0
     have hto := congrArg UInt64.toNat h0

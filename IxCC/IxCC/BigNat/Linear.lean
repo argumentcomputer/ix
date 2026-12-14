@@ -265,7 +265,7 @@ def log2 (a : Array UInt64) : Nat :=
   if h : a.size = 0 then 0
   else
     let top := a[a.size - 1]'(Nat.sub_lt (Nat.pos_of_ne_zero h) Nat.one_pos)
-    let lz := (clz64 top).toNat
+    let lz := (clz64 top).toUInt8.toNat
     (a.size - 1) * 64 + (63 - lz)
 
 /-! ### Lightweight Size Lemmas (used by Karatsuba termination in `Mul.lean`) -/

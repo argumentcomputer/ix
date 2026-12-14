@@ -199,7 +199,7 @@ def knuthLoopInv (rem vn q : Array UInt64) (vn1 vn2 inv : UInt64) :
 Uses Möller–Granlund `invert21` + `knuthLoopInv` exclusively (zero duplicate Knuth loop). -/
 def divModKnuthRaw (u v : Array UInt64) : Array UInt64 × Array UInt64 × Nat :=
   let n := v.size
-  let s := (clz64 (getLimb v (n - 1))).toNat
+  let s := (clz64 (getLimb v (n - 1))).toUInt8.toNat
   let vn := shiftLeftSmall v s
   let vn1 := getLimb vn (n - 1)
   if hvn : (vn1 >>> (63 : UInt64)) ≠ 0 then
