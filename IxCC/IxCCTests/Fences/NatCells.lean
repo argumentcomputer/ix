@@ -40,6 +40,10 @@ import IxCC.BigNat.Proof.NatLibEqns
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimTagged
 import IxCC.Cfg.Rc.Proof.Array.CellsEntryAbi
 import IxCC.Cfg.Rc.Proof.Array.CellsConsumed
+import IxCC.Cfg.Rc.Proof.Array.CellsCoerceTagged
+import IxCC.Cfg.Rc.Proof.Array.CellsDescent
+import IxCC.Cfg.Rc.Proof.Array.CellsSlowTrans
+import IxCC.Cfg.Rc.Proof.Array.CellsLowered
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -979,3 +983,43 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.lowerFunctions_entryAbi' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.lowerFunctions_entryAbi
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.toTaggedCells_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.toTaggedCells_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.coerceTagged_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.coerceTagged_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.slowArg_natRep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.slowArg_natRep
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.mono_coerceArgs_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.mono_coerceArgs_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminates' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminates
+
+/--
+info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir
+
+/-- info: 'IxCC.Fir.Descent.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Descent.check_sound
+
+/-- info: 'IxCC.Fir.Descent.slowTerminates_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Fir.Descent.slowTerminates_of_check
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.descent_of_lowerFunctions' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.descent_of_lowerFunctions
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans_ext' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans_ext
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.SlowStep.trans_same
