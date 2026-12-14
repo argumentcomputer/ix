@@ -1470,6 +1470,29 @@ def collectAutoImplicitGroups (scope : ScopeSnapshot) (modIdx : ModuleIndex)
       { names := #[nm], typeStx? := some defaultTypeStx, binderInfo := .implicit, contract := default } :: mkGroups rest
   mkGroups autoNames
 
+/-! ## Universe Levels of Finished Declarations -/
+
+/-- The error for a universe level metavariable that is left in a finished declaration.
+    (`str%` / `strAppendPure`: the in-circuit elaborator uses this too.) -/
+def leftoverLevelMVarMsg (what : String) : String :=
+  strAppendPure (strAppendPure (str% "could not determine a universe level in the ") what)
+    (str% ": a universe level metavariable is left after elaboration and is not defaulted to 0; write the universe explicitly")
+
+/-- A finished declaration holds no universe level metavariable. `e` is a type or value after
+    `instantiateMVars`; a level metavariable still in it is either unconstrained or assigned below
+    the instantiation depth. Replacing it with `0` (`defaultUnassignedExprLevelMVars`) can yield a
+    well-typed declaration at a universe that the source does not state and that unification did
+    not solve for, so both elaborators fail instead (`CorePure` tests `hasExprLevelMVar` inline). -/
+def ensureNoLevelMVars (what : String) (e : Ix.Expr) (stx? : Option Stx := none) : IxElabM Ix.Expr :=
+  if hasExprLevelMVar e then throwElabError (leftoverLevelMVarMsg what) stx? else pure e
+
+/-- True if the type or value of any of `ds` holds a universe level metavariable. -/
+def defsHaveLevelMVarLoop : List Ix.DefinitionVal → Bool
+  | [] => false
+  | d :: rest =>
+    if hasExprLevelMVar d.cnst.type || hasExprLevelMVar d.value then true
+    else defsHaveLevelMVarLoop rest
+
 /-! ## Inductive, Structure, and Class SCC Elaboration -/
 
 /-- Elaborate the header `(numParams, numIndices, levelParams, fullType)` of an
@@ -1506,7 +1529,7 @@ def elabInductiveHeaderWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
       let nIndices := countForalls 64 resultTy
       let fullType ← mkForallFVars paramFVars resultTy
       let fullType ← instantiateMVars 32 fullType
-      let fullType := defaultUnassignedExprLevelMVars fullType
+      let fullType ← ensureNoLevelMVars (str% "type of the inductive declaration") fullType (some decl.stx)
       let st ← get
       let lvlParams := Array.mk (decl.univParams ++ decl.scope.levelNames ++ st.autoBoundUnivs).eraseDups
       return (paramFVars.size, nIndices, lvlParams, fullType)
@@ -1644,7 +1667,7 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
         let allFVars := paramFVars ++ fieldFVars
         let fullCtorTy ← mkForallFVars allFVars targetRet retContract
         let fullCtorTy ← instantiateMVars 32 fullCtorTy
-        let fullCtorTy := defaultUnassignedExprLevelMVars fullCtorTy
+        let fullCtorTy ← ensureNoLevelMVars (str% "constructor type") fullCtorTy (some ctorStx)
         if hasExprMVar fullCtorTy then
           throwElabError (str% "unsolved metavariables in constructor type") (some ctorStx)
         let numFields := fieldFVars.size + extraFields
@@ -1823,7 +1846,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
         let allFVars := paramFVars ++ fieldFVars
         let ctorTy ← mkForallFVars allFVars retTy
         let ctorTy ← instantiateMVars 32 ctorTy
-        let ctorTy := defaultUnassignedExprLevelMVars ctorTy
+        let ctorTy ← ensureNoLevelMVars (str% "structure constructor type") ctorTy (some decl.stx)
         if hasExprMVar ctorTy then
           throwElabError (str% "unsolved metavariables in structure constructor type") (some decl.stx)
         let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
@@ -1874,7 +1897,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
               let fnVal ← mkLambdaFVars (paramFVars.push selfFvId) ctorCall
               let fnTy ← instantiateMVars 32 fnTy
               let fnVal ← instantiateMVars 32 fnVal
-              pure (defaultUnassignedExprLevelMVars fnTy, defaultUnassignedExprLevelMVars fnVal)
+              pure (← ensureNoLevelMVars (str% "type of the parent projection") fnTy (some decl.stx), ← ensureNoLevelMVars (str% "value of the parent projection") fnVal (some decl.stx))
             let tpDef : Ix.DefinitionVal := {
               cnst := { name := toParentName, levelParams := lvlParams, type := tpTy }
               value := tpVal
@@ -1968,8 +1991,8 @@ def elabDerivingHandlersWith (elabTermFn : Nat → Stx → Option Ix.Expr → Ix
             let inhZero := Level.mkZero
             let instRetTy := Expr.mkApp (Expr.mkConst (Name.simple (str% "Inhabited")) #[inhZero]) indApplied
             let instBody := Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Inhabited") (str% "mk")) #[inhZero]) #[indApplied, defaultVal]
-            let instFullTy := defaultUnassignedExprLevelMVars (closeForalls allHdrDecls instRetTy)
-            let instFullVal := defaultUnassignedExprLevelMVars (closeLambdas allHdrDecls instBody)
+            let instFullTy ← ensureNoLevelMVars (str% "type of the derived Inhabited instance") (closeForalls allHdrDecls instRetTy) (some decl.stx)
+            let instFullVal ← ensureNoLevelMVars (str% "value of the derived Inhabited instance") (closeLambdas allHdrDecls instBody) (some decl.stx)
             let instName := Name.fromComponents ((Name.components decl.fullName).dropLast ++ [strAppendPure (str% "instInhabited") shortDecl])
             modifyEnv fun env =>
               let env := env.addConst (.defnInfo {
@@ -2042,8 +2065,8 @@ def elabDerivingHandlersWith (elabTermFn : Nat → Stx → Option Ix.Expr → Ix
           let beqZero := Level.mkZero
           let instRetTy := Expr.mkApp (Expr.mkConst (Name.simple (str% "BEq")) #[beqZero]) indApplied
           let instBody := Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "BEq") (str% "mk")) #[beqZero]) #[indApplied, beqLam]
-          let instFullTy := defaultUnassignedExprLevelMVars (closeForalls allHdrDecls instRetTy)
-          let instFullVal := defaultUnassignedExprLevelMVars (closeLambdas allHdrDecls instBody)
+          let instFullTy ← ensureNoLevelMVars (str% "type of the derived BEq instance") (closeForalls allHdrDecls instRetTy) (some decl.stx)
+          let instFullVal ← ensureNoLevelMVars (str% "value of the derived BEq instance") (closeLambdas allHdrDecls instBody) (some decl.stx)
           let instName := Name.fromComponents ((Name.components decl.fullName).dropLast ++ [strAppendPure (str% "instBEq") shortDecl])
           modifyEnv fun env =>
             let env := env.addConst (.defnInfo {
@@ -2270,8 +2293,16 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
             return (lvls, piTy, bcs)
 
         -- Pre-register temporary `.axiomInfo` header for recursive calls (or final `.axiomInfo` for `axiom`)
+        -- For an `axiom` this header is the finished declaration: a leftover universe level
+        -- metavariable is an error. For the other kinds it is temporary (the finished declaration
+        -- replaces it and is checked where it is built); a level that the body has yet to fix
+        -- stands at 0 in the temporary header only.
+        let headerType ←
+          if k == SyntaxKind.axiomDecl then
+            ensureNoLevelMVars (str% "type of the axiom") fullType (some decl.stx)
+          else pure (defaultUnassignedExprLevelMVars fullType)
         let tempAx : Ix.AxiomVal := {
-          cnst := { name := decl.fullName, levelParams := lvlParams, type := defaultUnassignedExprLevelMVars fullType }
+          cnst := { name := decl.fullName, levelParams := lvlParams, type := headerType }
           isUnsafe := isUnsafe
         }
         modifyEnv (·.addConst (.axiomInfo tempAx))
@@ -2401,8 +2432,8 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
             let fullVal ← mkLambdaFVars allParamFVars bodyExpr
             let fullTy ← instantiateMVars 32 fullTy
             let fullVal ← instantiateMVars 32 fullVal
-            let fullTy := defaultUnassignedExprLevelMVars fullTy
-            let fullVal := defaultUnassignedExprLevelMVars fullVal
+            let fullTy ← ensureNoLevelMVars (str% "type of the declaration") fullTy (some cmd)
+            let fullVal ← ensureNoLevelMVars (str% "value of the declaration") fullVal (some cmd)
             if hasExprMVar fullTy || hasExprMVar fullVal then
               throwElabError (str% "unsolved metavariables in declaration") (some cmd)
             let ctxNow ← read

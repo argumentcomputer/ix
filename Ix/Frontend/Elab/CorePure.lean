@@ -1786,8 +1786,10 @@ def elabInductiveHeaderCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
     | .error e => .error e
     | .ok resultTy st2 =>
       let nIndices := countForalls 64 resultTy
-      let fullType := defaultUnassignedExprLevelMVars
-        (instantiateMVarsPure st2.mctx 32 (mkForallFVarsPure ctx2 paramFVars resultTy))
+      let fullType := instantiateMVarsPure st2.mctx 32 (mkForallFVarsPure ctx2 paramFVars resultTy)
+      if hasExprLevelMVar fullType then
+        errPure ctx2 (leftoverLevelMVarMsg (str% "type of the inductive declaration")) (some decl.stx)
+      else
       let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ st2.autoBoundUnivs))
       .ok (paramFVars.size, nIndices, lvlParams, fullType) st2
 
@@ -1833,9 +1835,10 @@ def elabOneConstructorCorePure (ctx : ElabContext) (st : ElabState) (decl : Modu
       | .error e => .error e
       | .ok (targetRet, extraFields) st3 =>
         let allFVars := paramFVars ++ fieldFVars
-        let fullCtorTy := defaultUnassignedExprLevelMVars
-          (instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctx3 allFVars targetRet retContract))
-        if hasExprMVar fullCtorTy then
+        let fullCtorTy := instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctx3 allFVars targetRet retContract)
+        if hasExprLevelMVar fullCtorTy then
+          errPure ctx3 (leftoverLevelMVarMsg (str% "constructor type")) (some ctorStx)
+        else if hasExprMVar fullCtorTy then
           errPure ctx3 (str% "unsolved metavariables in constructor type") (some ctorStx)
         else
           let numFields := fieldFVars.size + extraFields
@@ -2011,9 +2014,10 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
         let paramExprs := mkFVarExprsLoop paramFVars.toList []
         let retTy := Expr.mkAppN (Expr.mkConst decl.fullName indUnivs) paramExprs
         let allFVars := paramFVars ++ fieldFVars
-        let ctorTy := defaultUnassignedExprLevelMVars
-          (instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctxAfterFields allFVars retTy))
-        if hasExprMVar ctorTy then
+        let ctorTy := instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctxAfterFields allFVars retTy)
+        if hasExprLevelMVar ctorTy then
+          errPure ctxAfterFields (leftoverLevelMVarMsg (str% "structure constructor type")) (some decl.stx)
+        else if hasExprMVar ctorTy then
           errPure ctxAfterFields (str% "unsolved metavariables in structure constructor type") (some decl.stx)
         else
         let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
@@ -2048,16 +2052,18 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
             let (selfFvId, selfExpr, ctxSelf, s1) := pushLocalDeclPure ctxAfterFields s0 (Name.simple (str% "self")) retTy selfBi default none none false
             let ctorCall := buildParentCtorCallLoop decl.fullName fieldInfoList selfExpr pInfo.fields.toList
               (Expr.mkAppN (Expr.mkConst pInfo.ctorName pUnivs) pArgs)
-            let tpTy := defaultUnassignedExprLevelMVars
-              (instantiateMVarsPure s1.mctx 32 (mkForallFVarsPure ctxSelf (paramFVars.push selfFvId) pRetTy))
-            let tpVal := defaultUnassignedExprLevelMVars
-              (instantiateMVarsPure s1.mctx 32 (mkLambdaFVarsPure ctxSelf (paramFVars.push selfFvId) ctorCall))
+            -- Level metavariables left here are rejected below (`defsHaveLevelMVarLoop`).
+            let tpTy := instantiateMVarsPure s1.mctx 32 (mkForallFVarsPure ctxSelf (paramFVars.push selfFvId) pRetTy)
+            let tpVal := instantiateMVarsPure s1.mctx 32 (mkLambdaFVarsPure ctxSelf (paramFVars.push selfFvId) ctorCall)
             let tpDef : Ix.DefinitionVal := {
               cnst := { name := toParentName, levelParams := lvlParams, type := tpTy }
               value := tpVal, hints := .abbrev, safety := tpSafety, all := #[toParentName]
             }
             buildToParentDefs s1 restPS (tpDef :: revOut)
         let (toParentDefs, st4) := buildToParentDefs st3 parentSpecs.toList []
+        if defsHaveLevelMVarLoop toParentDefs.toList then
+          errPure ctxAfterFields (leftoverLevelMVarMsg (str% "parent projection")) (some decl.stx)
+        else
         .ok (cval, sInfo, bcs, toParentDefs) st4
 
 def extractIdsLoop : List Stx → List Ix.Name → List Ix.Name
@@ -2149,8 +2155,11 @@ def elabDerivingHandlersCorePure (ctx : ElabContext) (st : ElabState)
                 let inhZero := Level.mkZero
                 let instRetTy := Expr.mkApp (Expr.mkConst (Name.simple (str% "Inhabited")) #[inhZero]) indApplied
                 let instBody := Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "Inhabited") (str% "mk")) #[inhZero]) #[indApplied, defaultVal]
-                let instFullTy := defaultUnassignedExprLevelMVars (closeForalls allHdrDecls instRetTy)
-                let instFullVal := defaultUnassignedExprLevelMVars (closeLambdas allHdrDecls instBody)
+                let instFullTy := closeForalls allHdrDecls instRetTy
+                let instFullVal := closeLambdas allHdrDecls instBody
+                if hasExprLevelMVar instFullTy || hasExprLevelMVar instFullVal then
+                  errPure ctx (leftoverLevelMVarMsg (str% "derived Inhabited instance")) (some decl.stx)
+                else
                 let instName := Name.fromComponents ((Name.components decl.fullName).dropLast ++ [strAppendPure (str% "instInhabited") shortDecl])
                 let env1 := (s1.env.addConst (.defnInfo {
                   cnst := { name := instName, levelParams := ival.cnst.levelParams, type := instFullTy }
@@ -2218,8 +2227,11 @@ def elabDerivingHandlersCorePure (ctx : ElabContext) (st : ElabState)
             let beqZero := Level.mkZero
             let instRetTy := Expr.mkApp (Expr.mkConst (Name.simple (str% "BEq")) #[beqZero]) indApplied
             let instBody := Expr.mkAppN (Expr.mkConst (Name.mkStr2 (str% "BEq") (str% "mk")) #[beqZero]) #[indApplied, beqLam]
-            let instFullTy := defaultUnassignedExprLevelMVars (closeForalls allHdrDecls instRetTy)
-            let instFullVal := defaultUnassignedExprLevelMVars (closeLambdas allHdrDecls instBody)
+            let instFullTy := closeForalls allHdrDecls instRetTy
+            let instFullVal := closeLambdas allHdrDecls instBody
+            if hasExprLevelMVar instFullTy || hasExprLevelMVar instFullVal then
+              errPure ctx (leftoverLevelMVarMsg (str% "derived BEq instance")) (some decl.stx)
+            else
             let instName := Name.fromComponents ((Name.components decl.fullName).dropLast ++ [strAppendPure (str% "instBEq") shortDecl])
             let env1 := (s1.env.addConst (.defnInfo {
               cnst := { name := instName, levelParams := ival.cnst.levelParams, type := instFullTy }
@@ -2504,11 +2516,13 @@ def finalizeValueDefPure (ctx2 : ElabContext) (s4 : ElabState) (decl : ModuleDec
     (cmd : Stx) (attrs : Array Ix.Name) (sccNames : List Ix.Name)
     (isRecursive : Bool) (isSingleDecl : Bool) (retContract : Ixon.ValueContract)
     (allParamFVars : Array Ix.Name) (bodyExpr bodyRetTy : Ix.Expr) : ElabRes Ix.Def :=
-  let finalType := defaultUnassignedExprLevelMVars
-    (instantiateMVarsPure s4.mctx 32 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract))
-  let finalVal0 := defaultUnassignedExprLevelMVars
-    (instantiateMVarsPure s4.mctx 32 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr))
-  if hasExprMVar finalType || hasExprMVar finalVal0 then
+  let finalType := instantiateMVarsPure s4.mctx 32 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract)
+  let finalVal0 := instantiateMVarsPure s4.mctx 32 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr)
+  if hasExprLevelMVar finalType then
+    errPure ctx2 (leftoverLevelMVarMsg (str% "type of the declaration")) (some cmd)
+  else if hasExprLevelMVar finalVal0 then
+    errPure ctx2 (leftoverLevelMVarMsg (str% "value of the declaration")) (some cmd)
+  else if hasExprMVar finalType || hasExprMVar finalVal0 then
     errPure ctx2 (str% "unsolved metavariables in declaration") (some cmd)
   else
   let finalBcs : Array Ixon.BinderContract := collectBinderContractsLoop ctx2.lctx allParamFVars.toList []
@@ -2596,6 +2610,13 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
         | .error e => .error e
         | .ok retTy s3 =>
           let fullType := instantiateMVarsPure s3.mctx 32 (mkForallFVarsPure ctx2 paramFVars retTy retContract)
+          -- For an `axiom` this header is the finished declaration: a leftover universe level
+          -- metavariable is an error. For the other kinds it is temporary (the finished declaration
+          -- replaces it and is checked in `finalizeValueDefPure`); a level that the body has yet to
+          -- fix stands at 0 in the temporary header only.
+          if k == SyntaxKind.axiomDecl && hasExprLevelMVar fullType then
+            errPure ctx2 (leftoverLevelMVarMsg (str% "type of the axiom")) (some decl.stx)
+          else
           let bcs : Array Ixon.BinderContract := collectBinderContractsLoop ctx2.lctx paramFVars.toList []
           let lvlParams := Array.mk (dedupNamesAcc [] (decl.univParams ++ decl.scope.levelNames ++ s3.autoBoundUnivs))
           let tempAx : Ix.AxiomVal := {

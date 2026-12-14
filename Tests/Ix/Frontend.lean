@@ -27,6 +27,7 @@
   23. E12-lite first-order `Ix.ConstantInfo -> Ixon.Constant` v5 serializer, `AssumptionTree` root, & `ElabCmd`
   23b. `ix elab` kernel notes: the axioms of the emitted environment and the missing role binding
   24. Red-team soundness, >64-command fuel, and E12-lite fail-closed hardening
+  24b. A universe level that nothing fixes is refused by both elaborators (never defaulted to 0)
   25. Frontend output checked by IxCK in strict mode, with must-reject cases (`ixckSuite`)
 
   Registered in `Tests/Main.lean`: `frontend` (suites 1-24, which the `run_meta` block below also
@@ -2168,8 +2169,8 @@ def testRedTeamHardeningResult : Except String Bool := do
       | mk (n : Nat) : BoxedIdx (Nat.succ n)
 
     inductive PolyTwo.{u} : Sort u
-      | a : PolyTwo
-      | b : PolyTwo
+      | a : PolyTwo.{u}
+      | b : PolyTwo.{u}
   "
   let (stxPE, _) ← parseModuleWithEnv polyElimSrc "<poly-elim>"
   let envPE ← elabModuleSyntaxCorePure stxPE IxElabEnv.empty true
@@ -2290,6 +2291,80 @@ def testRedTeamHardeningResult : Except String Bool := do
 
 def testRedTeamHardening : Bool :=
   match testRedTeamHardeningResult with
+  | .ok b => b
+  | .error _ => false
+
+/-! ## 24b. Leftover Universe Level Metavariables Are Refused (never defaulted to 0) -/
+
+/-- Both elaborators on `src` with the prelude: `(monadic, in-circuit)`. -/
+def elabBothForLevels (src : String) : Except String IxElabEnv × Except String IxElabEnv :=
+  let run (core : Bool) : Except String IxElabEnv := do
+    let (stx, _) ← parseModuleWithEnv src "<levels>"
+    if core then elabModuleSyntaxCorePure stx IxElabEnv.empty true
+    else elabModuleSyntax stx IxElabEnv.empty true
+  (run false, run true)
+
+/-- Sources in which a universe level is fixed by nothing. Each was accepted before with the level
+    set to `0` (`pu : PUnit.{0}`, `pe : ∀ (a : PUnit.{0}), a = a`, a constructor `Q.a : Q.{0}` of
+    `Q.{u}`); the first five are well typed at `0`, so the kernel accepted them too. With the
+    place the error must name. -/
+def leftoverLevelCases : List (String × String × String) := [
+  ("def without a type", "def pu := PUnit.unit", "type of the declaration"),
+  ("theorem binder", "theorem pe (a : PUnit) : a = a := Eq.refl a", "type of the declaration"),
+  ("axiom", "axiom pa : PUnit → PUnit", "type of the axiom"),
+  ("value only", "def k : Nat := (fun (_ : PUnit) => 0) PUnit.unit", "value of the declaration"),
+  ("structure field", "structure SP where\n  x : PUnit", "structure constructor type"),
+  ("constructor field", "inductive W : Type\n  | mk : PUnit → W", "constructor type"),
+  ("inductive index", "inductive V : PUnit → Type\n  | mk : V PUnit.unit", "type of the inductive declaration"),
+  ("constructor result of a universe-polymorphic inductive",
+    "inductive Q.{u} : Type u\n  | a : Q", "constructor type")
+]
+
+/-- Sources whose universe levels are all fixed (by a declared universe, by the expected type, or
+    by unification), with a declaration to look at and the levels its type must carry. -/
+def determinedLevelCases : List (String × String × Ix.Name × List Ix.Level) := [
+  ("expected type fixes the level", "universe v\ndef pv : PUnit.{v} := PUnit.unit", Name.simple "pv",
+    [Ix.Frontend.Level.mkParam (Name.simple "v")]),
+  ("explicit constructor result", "inductive Q.{u} : Type u\n  | a : Q.{u}", Name.mkStr2 "Q" "a",
+    [Ix.Frontend.Level.mkParam (Name.simple "u")]),
+  ("the body fixes a level of the header", "universe v\ndef hb (x : PUnit) : PUnit.{v} := x", Name.simple "hb",
+    [Ix.Frontend.Level.mkParam (Name.simple "v"), Ix.Frontend.Level.mkParam (Name.simple "v")]),
+  ("Unit", "def un : Unit := ()", Name.simple "un", [])
+]
+
+/-- The level arguments of the constants in `e`, in order. -/
+partial def constLevelArgs : Ix.Expr → List Ix.Level
+  | .const _ us _ => us.toList
+  | .app f a _ => constLevelArgs f ++ constLevelArgs a
+  | .lam _ t b _ _ => constLevelArgs t ++ constLevelArgs b
+  | .forallE _ t b _ _ => constLevelArgs t ++ constLevelArgs b
+  | .letE _ t v b _ _ => constLevelArgs t ++ constLevelArgs v ++ constLevelArgs b
+  | .proj _ _ s _ => constLevelArgs s
+  | .mdata _ x _ => constLevelArgs x
+  | _ => []
+
+def testLeftoverLevelMVarsResult : Except String Bool := do
+  for (label, src, place) in leftoverLevelCases do
+    let (m, c) := elabBothForLevels src
+    unless isErrorMentioning m ["could not determine a universe level", place] do
+      throw s!"monadic elaborator did not refuse '{label}' at the {place}: {match m with | .ok _ => "accepted" | .error e => e}"
+    unless isErrorMentioning c ["could not determine a universe level"] do
+      throw s!"in-circuit elaborator did not refuse '{label}': {match c with | .ok _ => "accepted" | .error e => e}"
+  for (label, src, nm, expected) in determinedLevelCases do
+    let (m, c) := elabBothForLevels src
+    for (who, r) in [("monadic", m), ("in-circuit", c)] do
+      match r with
+      | .error e => throw s!"{who} elaborator refused '{label}': {e}"
+      | .ok env =>
+        match env.find? nm with
+        | none => throw s!"{who} elaborator: the declaration is missing for {label}"
+        | some ci =>
+          unless constLevelArgs ci.getCnst.type == expected do
+            throw s!"{who} elaborator: the declaration of {label} carries other levels than expected"
+  return true
+
+def testLeftoverLevelMVars : Bool :=
+  match testLeftoverLevelMVarsResult with
   | .ok b => b
   | .error _ => false
 
@@ -2468,6 +2543,8 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
     testElabKernelNotes
   itBool "24. Red-team soundness, >64-command fuel, & E12-lite fail-closed hardening"
     testRedTeamHardening
+  itBool "24b. leftover universe level metavariables are refused by both elaborators, never defaulted to 0"
+    testLeftoverLevelMVars
 
 run_meta do
   unless testParserBasic do
@@ -2554,6 +2631,10 @@ run_meta do
   | .ok true => pure ()
   | .ok false => throwError "testRedTeamHardening returned false"
   | .error msg => throwError s!"testRedTeamHardening failed: {msg}"
+  match testLeftoverLevelMVarsResult with
+  | .ok true => pure ()
+  | .ok false => throwError "testLeftoverLevelMVars returned false"
+  | .error msg => throwError s!"testLeftoverLevelMVars failed: {msg}"
   let env ← Lean.getEnv
   let (gateOk, gateSummary) := checkClosureCertification env
   IO.println gateSummary
