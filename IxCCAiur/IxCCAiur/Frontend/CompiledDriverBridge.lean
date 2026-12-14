@@ -33,7 +33,13 @@ no inhabitant for a frontend root. `CertifiedCutoverAddrHyps` is the same bundle
 at the address the gate was actually evaluated with.
 
 The construction covers the unfused link with no `DeadJpErase` change and no const-fold, which is
-what `CertifiedFrontendLinkedBelow` (a plain `FirChain`) can describe. -/
+what `CertifiedFrontendLinkedBelow` (a plain `FirChain`) can describe.
+
+Section 4 restates the bounded single-run package theorem
+(`CompiledEndToEnd.compiled_frontend_package_fields8_single_run_soundness_bounded_withCap`) with
+the certificate hypothesis replaced by these inputs, for any verifier and for each of the four
+circuits. Its key hypotheses (`hb`, `hk`) are those of the package theorem: the uniform-budget
+build `buildExportedOf` and key `formalKeyOfCertOf`. -/
 
 set_option autoImplicit false
 
