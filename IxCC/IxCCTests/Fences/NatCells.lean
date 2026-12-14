@@ -37,6 +37,9 @@ import IxCC.Cfg.Rc.Proof.Array.CellsFastLeafDec
 import IxCC.Cfg.Rc.Proof.Array.CellsRawDst
 import IxCC.Cfg.Rc.Proof.Array.CellsAdmission
 import IxCC.BigNat.Proof.NatLibEqns
+import IxCC.Cfg.Rc.Proof.Array.CellsPrimTagged
+import IxCC.Cfg.Rc.Proof.Array.CellsEntryAbi
+import IxCC.Cfg.Rc.Proof.Array.CellsConsumed
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -937,3 +940,42 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.BigNat.NatEntry.beq_eqn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.BigNat.NatEntry.beq_eqn
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natDiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natDiv
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natMod
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natGcd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.fastLeaf_natGcd
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_value' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_value
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_pred' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_pred
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_dec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_dec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_nat_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_nat_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.primCells_dec_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.primCells_dec_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.consumedFromFir_of_consumeAll' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.consumedFromFir_of_consumeAll
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.consumedFromFir_of_admission' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.consumedFromFir_of_admission
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.overflowTo_run_noFail' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.overflowTo_run_noFail
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.mem_untested' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.mem_untested
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.lowerFunctions_entryAbi' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.lowerFunctions_entryAbi
