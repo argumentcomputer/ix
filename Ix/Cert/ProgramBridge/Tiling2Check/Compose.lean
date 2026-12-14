@@ -330,6 +330,8 @@ theorem tiling2HopProfile_profileB (key : Key) (sys : System Goldilocks Digest) 
 #guard_msgs (whitespace := lax) in
 #print axioms tiling2PinnedProfileB_spec
 
+/-- info: 'Ix.Cert.ProgramBridge.tiling2HopProfile_profileB' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
 #print axioms tiling2HopProfile_profileB
 
 end Ix.Cert.ProgramBridge

@@ -36,8 +36,13 @@ and prints one line per Boolean, named as the hypothesis it is:
 | `outerProfileStrict`, `outerPreset`, `keyCheck` | `hP`, `hpre`, `hk` | at `--terminal <profile>` |
 | `root` | `hroot` | `tiling2ExportRootB {} sys key.preprocessedCommit E`; only with `--root` |
 
-and, not hypotheses of the hop, for reading the result: `shape` and `pow2` (two conjuncts of
-`root`, cheap), the admission lines of `Scripts/CheckTiling2Keys.lean` (`single_shard`,
+`root` is a compiled-run line (2^28-row columns at the shipped sizes; lane `t2fixed` estimates
+about 3 h and 150 GB for a hop-4 key). For hop 4 it is lane `t2fixed`'s
+`Scripts/CheckTiling2FixedRoot.lean`, which evaluates the same two conjuncts (`tiling2FastOkB`
+and `tiling2FixedRootB` with the fast columns) on the same `E`; do not pass `--root` there.
+
+And, not hypotheses of the hop, for reading the result: `shape`, `pow2` and `fastOk` (cheap
+conjuncts of `root`), the admission lines of `Scripts/CheckTiling2Keys.lean` (`single_shard`,
 `no_closure_widths`: why a pinned hop is modelled with one shard and no message), and the BLAKE3
 digests of both key files (the live event of the ladder ties hops by them).
 
