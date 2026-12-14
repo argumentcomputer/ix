@@ -1191,57 +1191,116 @@ def depIfExample (p : Prop) [Decidable p] : Nat :=
       throw s!"missing expected Wave 2 declaration '{nm}'"
   return true
 
+/-- Elaborate `src` with the decision oracle on: the environment is seeded with
+    `axiom _Ix.decideCert : ∀ (p : Prop), p` first (the `ix elab --decide-oracle` opt-in). -/
+def elabSourceWithOracle (src : String) : Except String IxElabEnv :=
+  elabSource src "<oracle>" (enableDecisionOracle IxElabEnv.empty)
+
+/-- `r` is an error whose message contains every element of `parts`. -/
+def isErrorMentioning {α : Type} (r : Except String α) (parts : List String) : Bool :=
+  match r with
+  | .ok _    => false
+  | .error e => parts.all fun p => (e.splitOn p).length > 1
+
+/-- Sources whose goal a decision procedure accepts but has no proof term for, with the tactic
+    name and a piece of the goal that the default error must show. -/
+def decisionOracleOnlyCases : List (String × String × String) := [
+  ("norm_num", "LT.lt", "theorem norm_num_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num"),
+  ("norm_num", "Ne", "theorem norm_num_ne : 7 * 8 ≠ 55 := by\n  norm_num"),
+  ("norm_num", "Not", "theorem norm_num_logic : (3 ≤ 3 ∧ 4 < 9) ∧ ¬ (5 < 2) := by\n  norm_num"),
+  ("norm_num at h", "evaluates to False", "theorem norm_num_at (h : 2 + 2 = 5) : 1 = 2 := by\n  norm_num at h"),
+  ("ring", "Nat.mul", "theorem ring_binomial_sq (x y : Nat) :\n    (x + y) * (x + y) = x * x + 2 * x * y + y * y := by\n  ring"),
+  ("ring", "Nat.add", "theorem ring_comm (x y : Nat) : x + y = y + x := by\n  ring"),
+  ("omega", "LT.lt", "theorem omega_trans_strict (x y z : Nat) (h1 : x < y) (h2 : y ≤ z) : x < z + 1 := by\n  omega"),
+  ("omega", "Eq Nat a b", "theorem omega_antisymm_eq (a b : Nat) (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by\n  omega")
+]
+
 def testWave3DecisionAndHintsResult : Except String Bool := do
-  let src := "
+  -- (a) Default mode, goals with a proof term: `rfl` / `assumption` / `contradiction` under
+  -- `And` / `Or` close what the procedure accepted. No oracle axiom anywhere.
+  let realSrc := "
 theorem norm_num_eq : 12 * 12 + 5 = 149 := by
   norm_num
 
-theorem norm_num_lt : 2 ^ 5 + 3 < 40 := by
+theorem norm_num_and_or : (2 + 2 = 4 ∧ 3 * 3 = 9) ∧ (1 = 2 ∨ 6 = 2 * 3) := by
   norm_num
 
-theorem norm_num_ne : 7 * 8 ≠ 55 := by
-  norm_num
-
-theorem norm_num_logic : (3 ≤ 3 ∧ 4 < 9) ∧ ¬ (5 < 2) := by
-  norm_num
-
-theorem ring_binomial_sq (x y : Nat) :
-    (x + y) * (x + y) = x * x + 2 * x * y + y * y := by
+theorem ring_refl (x y : Nat) : x + y = x + y := by
   ring
 
-theorem ring_cube_identity (a b : Nat) :
-    (a + b) * (a * a + b * b) = a ^ 3 + a * b * b + b * a * a + b ^ 3 := by
-  ring
-
-theorem ring_comm_assoc (x y z : Nat) :
-    (x + y) + z * (x + 1) = z * x + (y + x) + z := by
-  ring
-
-theorem omega_trans_strict (x y z : Nat) (h1 : x < y) (h2 : y ≤ z) : x < z + 1 := by
-  omega
-
-theorem omega_antisymm_eq (a b : Nat) (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by
-  omega
-
-theorem omega_linear_combo (x y : Nat) (h1 : x + y ≤ 10) (h2 : y ≥ 6) : x ≤ 4 := by
+theorem omega_hyp (x y : Nat) (h : x ≤ y) : x ≤ y := by
   omega
 "
-  let env ← elabSource src
+  let realEnv ← elabSource realSrc
+  if realEnv.contains decisionCertName then
+    throw "default elaboration put '_Ix.decideCert' into the environment"
+  let (realIxon, _) ← compileElabEnvToIxon realEnv
+  if (realIxon.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isSome then
+    throw "default elaboration emitted '_Ix.decideCert' into the compiled environment"
+  let realHints ← generateElabHints realSrc
+  let realHinted ← elabSourceWithHints realSrc realHints
+  if realHinted.contains decisionCertName then
+    throw "default hinted elaboration put '_Ix.decideCert' into the environment"
+  let (realHintedIxon, _) ← compileElabEnvToIxon realHinted
+  for (addr, _) in realIxon.consts do
+    if !realHintedIxon.consts.contains addr then
+      throw s!"Hinted Ixon.Env missing content-addressed constant {addr} on the proof-term module"
+  -- (b) Default mode, goals without a proof term: an error naming the tactic and the goal.
+  for (tacName, goalPart, src) in decisionOracleOnlyCases do
+    let r := elabSource src
+    unless isErrorMentioning r [s!"'{tacName}' has no proof term for goal", goalPart, "_Ix.decideCert"] do
+      match r with
+      | .ok _    => throw s!"default elaboration accepted an oracle-only '{tacName}' goal: {src}"
+      | .error e => throw s!"default '{tacName}' error does not name the tactic and the goal: {e}"
+  -- (c) Oracle on (explicit opt-in): the same goals elaborate, and the environment is marked by
+  -- the axiom itself, before and after compilation.
+  let src := String.intercalate "\n\n" (decisionOracleOnlyCases.map fun (_, _, s) => s)
+  let env ← elabSourceWithOracle src
+  unless decisionOracleEnabled env do
+    throw "oracle elaboration lost the '_Ix.decideCert' marker"
   let (ixonEnv, cenv) ← compileElabEnvToIxon env
   if !cenv.ungrounded.isEmpty || ixonEnv.consts.isEmpty then
-    throw s!"Wave 1 Ixon compilation left {cenv.ungrounded.size} ungrounded constants"
-  let hints ← generateElabHints src
-  let hintedEnv ← elabSourceWithHints src hints
+    throw s!"Wave 3 Ixon compilation left {cenv.ungrounded.size} ungrounded constants"
+  if (ixonEnv.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isNone then
+    throw "oracle elaboration compiled to an environment without the '_Ix.decideCert' marker"
+  -- The opt-in marks the environment even when no tactic needs the oracle.
+  let unusedEnv ← elabSourceWithOracle realSrc
+  unless decisionOracleEnabled unusedEnv do
+    throw "oracle opt-in is not visible in an environment that did not need it"
+  -- (d) Hints made with the oracle replay with the oracle and are refused without it.
+  let oracleInit := enableDecisionOracle IxElabEnv.empty
+  let hints ← generateElabHints src "<oracle>" oracleInit
+  let hintedEnv ← elabSourceWithHints src hints "<oracle>" oracleInit
   let (hintedIxon, _) ← compileElabEnvToIxon hintedEnv
   for (addr, _) in ixonEnv.consts do
     if !hintedIxon.consts.contains addr then
       throw s!"Hinted Ixon.Env missing content-addressed constant {addr} on tactic module"
-  if (elabSource "theorem bad_norm : 2 + 2 = 5 := by norm_num").isOk then
-    throw "norm_num accepted a false equality 2 + 2 = 5"
-  if (elabSource "theorem bad_ring (x y : Nat) : x + y = x + 2 * y := by ring").isOk then
-    throw "ring accepted a non-identity x + y = x + 2 * y"
-  if (elabSource "theorem bad_omega (x y : Nat) (h : x ≤ y) : y < x := by omega").isOk then
-    throw "omega accepted a satisfiable counterexample x ≤ y ⊢ y < x"
+  unless isErrorMentioning (elabSourceWithHints src hints) ["_Ix.decideCert", "off by default"] do
+    throw "default hinted elaboration accepted a hint that uses the decision oracle"
+  -- (e) A constant of that name with another type does not switch the oracle on.
+  let wrongType := "axiom _Ix.decideCert : Nat\n\ntheorem norm_num_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num"
+  unless isErrorMentioning (elabSource wrongType) ["'norm_num' has no proof term for goal"] do
+    throw "a constant named '_Ix.decideCert' of another type enabled the decision oracle"
+  -- (f) What the procedures refuse stays refused, oracle or not.
+  for (label, bad) in [
+      ("norm_num accepted a false equality 2 + 2 = 5",
+        "theorem bad_norm : 2 + 2 = 5 := by norm_num"),
+      ("ring accepted a non-identity x + y = x + 2 * y",
+        "theorem bad_ring (x y : Nat) : x + y = x + 2 * y := by ring"),
+      ("omega accepted a satisfiable counterexample x ≤ y ⊢ y < x",
+        "theorem bad_omega (x y : Nat) (h : x ≤ y) : y < x := by omega")] do
+    if (elabSource bad).isOk then throw label
+    if (elabSourceWithOracle bad).isOk then throw s!"with the oracle on, {label}"
+  -- (g) The `ix elab` builders: the default one refuses an oracle-only goal, and the opt-in one
+  -- (`--decide-oracle`) returns an environment that carries the marker.
+  let cliSrc := "theorem norm_num_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num"
+  for kind in [Ixon.ElabOutputKind.ixonEnv, Ixon.ElabOutputKind.singleConst] do
+    unless isErrorMentioning (Ix.Cli.ElabCmd.buildElabArtifacts cliSrc "<cli>" kind true false false false)
+        ["'norm_num' has no proof term for goal"] do
+      throw s!"ElabCmd: default buildElabArtifacts accepted an oracle-only goal for kind={repr kind}"
+  let (_, oracleIxon) ← Ix.Cli.ElabCmd.buildOracleEnv cliSrc "<cli-oracle>" true
+  if (oracleIxon.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isNone then
+    throw "ElabCmd: buildOracleEnv returned an environment without the '_Ix.decideCert' marker"
   return true
 
 def testWave1MathlibTactics : Bool :=

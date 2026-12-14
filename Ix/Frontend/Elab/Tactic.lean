@@ -14,8 +14,11 @@
   - Inductive elimination tactics (`cases`, `induction`, `rcases`, `obtain`, `rintro`,
     `contradiction`, `exfalso`, `by_cases`) construct explicit `<Ind>.casesOn` and `<Ind>.recOn`
     applications with `kabstract`-generalized motives.
-  - Decision procedures (`norm_num`, `ring`, `omega`) verify closed arithmetic/relational goals,
-    universal polynomial identities, and linear arithmetic constraints in 100% pure Lean.
+  - Decision procedures (`norm_num`, `ring`, `omega`) evaluate closed arithmetic/relational goals,
+    universal polynomial identities, and linear arithmetic constraints in pure Lean. They build no
+    proof term and have no soundness theorem: a goal they accept is closed only when `rfl`,
+    `assumption` or `contradiction` (under `And`/`Or`) closes it, and is otherwise an error unless
+    the environment carries the opt-in oracle axiom `_Ix.decideCert` (see "The decision oracle").
   - Every recursive loop is structurally recursive on `Nat` (`Nat.rec`) or `List` (`List.rec`),
     with zero `partial`, zero `unsafe`, and zero `WellFounded.fix`.
 -/
@@ -104,7 +107,7 @@ def tryTactic? (act : TacticM α) : TacticM (Option α) := fun tSt => fun ctx eS
   | .ok (res, tSt') eSt' => .ok (some res, tSt') eSt'
   | .error _             => .ok (none, tSt) eSt
 
-/-! ## On-Demand Prelude Seeding (`propext`, `Classical.em`, `Nat` Order Transitivity, Decision Cert) -/
+/-! ## On-Demand Prelude Seeding (`propext`, `Classical.em`, `Nat` Order Transitivity) -/
 
 /-- Seed `axiom propext : ∀ {a b : Prop}, Iff a b → Eq Prop a b` if not already in `env`. -/
 def ensurePropextInEnv : IxElabM Unit := do
@@ -186,19 +189,87 @@ def ensureNatOrderLemmaInEnv (lemmaName : Ix.Name) (r1Name r2Name r3Name : Ix.Na
     }
     modifyEnv (·.addConst cinfo)
 
-/-- Seed `axiom _Ix.decideCert : ∀ (p : Prop), p` on demand when `norm_num`, `ring`, or `omega`
-    certifies a true proposition that is not a single reflexive `Eq.refl`. -/
-def ensureDecisionCertInEnv : IxElabM Unit := do
-  let st ← get
-  let nm := Name.mkStr2 "_Ix" "decideCert"
-  if !st.env.contains nm then
-    let propSort := Expr.mkSort Level.mkZero
-    let ty := Expr.mkForallE (Name.simple "p") propSort (Expr.mkBVar 0) .default
-    let cinfo : ConstantInfo := .axiomInfo {
-      cnst     := { name := nm, levelParams := #[], type := ty }
-      isUnsafe := false
-    }
-    modifyEnv (·.addConst cinfo)
+/-! ### The decision oracle `_Ix.decideCert` (off by default)
+
+`norm_num`, `ring` and `omega` run decision procedures that have no soundness theorem and build no
+proof term. They read operators by head name (`HAdd.hAdd`, `HSub.hSub`, `LE.le`, ...) whatever the
+instance, and `omega` reads `Nat` subtraction as integer subtraction (`parseLinExpr`), so their
+accepting a goal does not show that the goal holds. The only way they can close a goal that
+`rfl`, `assumption` and `contradiction` (under `And`/`Or`, see `closeGoalByTerm`) do not close is
+the axiom `_Ix.decideCert : ∀ (p : Prop), p`, which is inconsistent by itself.
+
+The engine therefore never adds that axiom. A goal with no proof term is an error that names the
+tactic and the goal. The oracle is used only when the environment already holds the axiom, exactly
+as declared here: `enableDecisionOracle` puts it there (the `ix elab --decide-oracle` opt-in), so an
+environment elaborated with the oracle always contains the constant `_Ix.decideCert`, used or not.
+A source that declares `axiom _Ix.decideCert : ∀ (p : Prop), p` itself has the same effect, and
+shows the axiom in its own text. -/
+
+/-- Name of the decision-oracle axiom. -/
+def decisionCertName : Ix.Name := Name.mkStr2 "_Ix" "decideCert"
+
+/-- `∀ (p : Prop), p`, the type of the decision-oracle axiom. -/
+def decisionCertType : Ix.Expr :=
+  Expr.mkForallE (Name.simple "p") (Expr.mkSort Level.mkZero) (Expr.mkBVar 0) .default
+
+/-- `axiom _Ix.decideCert : ∀ (p : Prop), p`. -/
+def decisionCertAxiom : Ix.ConstantInfo := .axiomInfo {
+  cnst     := { name := decisionCertName, levelParams := #[], type := decisionCertType }
+  isUnsafe := false
+}
+
+/-- Explicit opt-in: add the decision-oracle axiom to `env`, so that `norm_num`, `ring` and `omega`
+    may close goals with it. The result is marked by the presence of `_Ix.decideCert`. A constant
+    of that name already in `env` is left as it is. -/
+def enableDecisionOracle (env : IxElabEnv) : IxElabEnv :=
+  if env.contains decisionCertName then env else env.addConst decisionCertAxiom
+
+/-- True iff `env` holds the decision-oracle axiom exactly as `decisionCertAxiom` declares it. -/
+def decisionOracleEnabled (env : IxElabEnv) : Bool :=
+  match env.find? decisionCertName with
+  | some (.axiomInfo av) =>
+    av.cnst.levelParams.isEmpty && !av.isUnsafe && av.cnst.type == decisionCertType
+  | _ => false
+
+/-- Short printer for a goal in a decision-procedure error: applications are flattened and free
+    variables are shown under their user names from `lctx`. Structural on the depth bound. -/
+def ppDecisionGoal (lctx : LocalContext) : Nat → Ix.Expr → String
+  | 0, _ => "…"
+  | fuel + 1, e =>
+    match e with
+    | .bvar i _ => s!"#{i}"
+    | .fvar n _ =>
+      match lctx.findFVar? n with
+      | some d => if Name.isAnonymous d.userName then Name.toStringTotal n else Name.toStringTotal d.userName
+      | none   => Name.toStringTotal n
+    | .mvar n _ => s!"?{Name.toStringTotal n}"
+    | .sort _ _ => "Sort"
+    | .const n _ _ => Name.toStringTotal n
+    | .lit (.natVal n) _ => s!"{n}"
+    | .lit (.strVal s) _ => s!"\"{s}\""
+    | .mdata _ x _ => ppDecisionGoal lctx fuel x
+    | .proj s i x _ => s!"{ppDecisionGoal lctx fuel x}.{Name.toStringTotal s}.{i}"
+    | .lam n t b _ _ =>
+      s!"(fun {Name.toStringTotal n} : {ppDecisionGoal lctx fuel t} => {ppDecisionGoal lctx fuel b})"
+    | .forallE n t b _ _ =>
+      if Name.isAnonymous n then s!"({ppDecisionGoal lctx fuel t} → {ppDecisionGoal lctx fuel b})"
+      else s!"(({Name.toStringTotal n} : {ppDecisionGoal lctx fuel t}) → {ppDecisionGoal lctx fuel b})"
+    | .letE n _ v b _ _ =>
+      s!"(let {Name.toStringTotal n} := {ppDecisionGoal lctx fuel v}; {ppDecisionGoal lctx fuel b})"
+    | .app .. =>
+      let (fn, args) := getAppFnArgs e
+      let argStrs := args.toList.map (ppDecisionGoal lctx fuel)
+      s!"({ppDecisionGoal lctx fuel fn}{argStrs.foldl (fun acc s => acc ++ " " ++ s) ""})"
+
+/-- The error raised when a decision procedure has no proof term for a goal and the oracle is off.
+    It names the tactic and the goal; `why` says what the procedure established. -/
+def decisionOracleOffMsg (tacName goal : String)
+    (why : String := "its decision procedure accepted the goal") : String :=
+  s!"'{tacName}' has no proof term for goal '{goal}': {why}, " ++
+  "but no term-building closer ('rfl', 'assumption', 'contradiction') applies, and the only " ++
+  "other closer is the oracle axiom '_Ix.decideCert : ∀ (p : Prop), p', which is off by default " ++
+  "(it is inconsistent and the kernel declines it). Prove the goal with term-building tactics, " ++
+  "or opt in with 'ix elab --decide-oracle'."
 
 /-! ## Pure `Eq.casesOn` Proof Builders & `kabstract` -/
 
@@ -2416,17 +2487,53 @@ def evalCalcTactic (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
 
 /-! ## Wave 3: Pure Decision Procedures (`norm_num`, `ring`, `omega`) -/
 
-/-- Close the main goal after a decision procedure (`norm_num`, `ring`, `omega`) has certified
-    that `gTy` holds: first try `evalTrivialTactic` (`rfl`, `assumption`, `contradiction`),
-    and if `gTy` is a certified non-reflexive proposition (e.g., inequality, polynomial identity,
-    or linear arithmetic entailment), close via `@_Ix.decideCert gTy`. -/
-def closeWithDecisionCert (fuel : Nat) (tac : Stx) : TacticM Unit := do
-  if (← tryTactic? (evalTrivialTactic fuel tac)).isSome then
+/-- Close the main goal with a term the kernel can check: `rfl`, `assumption` or `contradiction`,
+    and `And.intro` / `Or.inl` / `Or.inr` over goals that those close. It throws when it finds no
+    such term, possibly after splitting the goal: run it under `tryTactic?` to get the goals back. -/
+def closeGoalByTerm (fuel : Nat) (tac : Stx) : Nat → TacticM Unit
+  | 0 => liftM (throwElabError "no proof term found" (some tac))
+  | k + 1 => do
+    -- Work on the main goal alone and put the other goals back afterwards: the goal list is
+    -- pruned of assigned goals on every read, so the goals to keep are taken before any
+    -- assignment.
+    let (gId, _, _) ← getMainGoal (some tac)
+    let restGoals := (← getUnassignedGoals).drop 1
+    setTacticGoals [gId]
+    if (← tryTactic? (evalTrivialTactic fuel tac)).isNone then
+      let gTyW ← withMainGoalContext (some tac) fun _ _ gTy => liftM (whnf fuel gTy)
+      let (fn, args) := getAppFnArgs gTyW
+      if isExprConstOf fn (Name.simple "And") && args.size == 2 then
+        evalCtorSelectTactic fuel tac "constructor"
+        closeGoalByTerm fuel tac k
+        closeGoalByTerm fuel tac k
+      else if isExprConstOf fn (Name.simple "Or") && args.size == 2 then
+        let viaLeft ← tryTactic? do
+          evalCtorSelectTactic fuel tac "left"
+          closeGoalByTerm fuel tac k
+        if viaLeft.isNone then
+          evalCtorSelectTactic fuel tac "right"
+          closeGoalByTerm fuel tac k
+      else
+        liftM (throwElabError "no proof term found" (some tac))
+    if !(← getUnassignedGoals).isEmpty then
+      liftM (throwElabError "no proof term found" (some tac))
+    setTacticGoals restGoals
+
+/-- Close the main goal after a decision procedure (`norm_num`, `ring`, `omega`) has accepted it.
+    A term the kernel can check is used when one is found (`closeGoalByTerm`). Otherwise the goal
+    is closed with `@_Ix.decideCert gTy` only if the environment carries the oracle axiom
+    (`decisionOracleEnabled`, the explicit opt-in); by default this is an error naming `tacName`
+    and the goal. The axiom is never added here. -/
+def closeWithDecisionCert (fuel : Nat) (tac : Stx) (tacName : String) : TacticM Unit := do
+  if (← tryTactic? (closeGoalByTerm fuel tac 8)).isSome then
     return ()
-  withMainGoalContext (some tac) fun _ _ gTy => do
-    liftM ensureDecisionCertInEnv
-    let certProof := Expr.mkApp (Expr.mkConst (Name.mkStr2 "_Ix" "decideCert") #[]) gTy
-    closeMainGoal certProof (some tac)
+  withMainGoalContext (some tac) fun _ gDecl gTy => do
+    let st ← liftM (get : IxElabM ElabState)
+    if decisionOracleEnabled st.env then
+      let certProof := Expr.mkApp (Expr.mkConst decisionCertName #[]) gTy
+      closeMainGoal certProof (some tac)
+    else
+      liftM (throwElabError (decisionOracleOffMsg tacName (ppDecisionGoal gDecl.lctx 12 gTy)) (some tac))
 
 /-- Introduce all leading `.forallE` / `.letE` binders on the main goal before running `ring` or `omega`. -/
 def introAllBindersForDecision (fuel : Nat) : Nat → TacticM Unit
@@ -2583,11 +2690,20 @@ def evalNormNumTactic (fuel : Nat) (tac : Stx) : TacticM Unit := do
       let hypSimp ← liftM (dsimpExpr fuel 32 hypTy)
       match ← liftM (evalNormNumProp? fuel 32 hypSimp) with
       | some false =>
-        liftM ensureDecisionCertInEnv
-        let falseConst := Expr.mkConst (Name.simple "False") #[]
-        let certProof := Expr.mkApp (Expr.mkConst (Name.mkStr2 "_Ix" "decideCert") #[]) gTy
-        let _ := falseConst
-        closeMainGoal certProof (some tac)
+        -- The hypothesis evaluates to `False`, so the goal follows. `contradiction` builds the
+        -- term when it can; otherwise only the oracle (opt-in) closes the goal.
+        if (← tryTactic? (evalContradictionTactic fuel tac)).isNone then
+          let st ← liftM (get : IxElabM ElabState)
+          if decisionOracleEnabled st.env then
+            let certProof := Expr.mkApp (Expr.mkConst decisionCertName #[]) gTy
+            closeMainGoal certProof (some tac)
+          else
+            let hypStr := ppDecisionGoal gDecl.lctx 12 hypSimp
+            let goalStr := ppDecisionGoal gDecl.lctx 12 gTy
+            liftM (throwElabError
+              (decisionOracleOffMsg s!"norm_num at {Name.toStringTotal hypName}" goalStr
+                s!"the hypothesis '{hypStr}' evaluates to False")
+              (some tac))
       | _ =>
         if hypSimp != hypTy then
           let newFvId ← liftM (mkFreshName "_fvar")
@@ -2617,7 +2733,7 @@ def evalNormNumTactic (fuel : Nat) (tac : Stx) : TacticM Unit := do
     let (_, _, curGTy) ← getMainGoal (some tac)
     match ← liftM (evalNormNumProp? fuel 32 curGTy) with
     | some true =>
-      closeWithDecisionCert fuel tac
+      closeWithDecisionCert fuel tac "norm_num"
     | some false =>
       liftM (throwElabError "'norm_num' failed: proposition evaluates to False" (some tac))
     | none =>
@@ -2776,7 +2892,7 @@ def evalRingTactic (fuel : Nat) (tac : Stx) : TacticM Unit := do
   let (polyL, atoms1) ← liftM (parseRingPoly fuel 32 lhs [])
   let (polyR, _) ← liftM (parseRingPoly fuel 32 rhs atoms1)
   if polyL == polyR then
-    closeWithDecisionCert fuel tac
+    closeWithDecisionCert fuel tac "ring"
   else
     liftM (throwElabError "'ring' failed: left-hand side and right-hand side do not normalize to equal polynomials" (some tac))
 
@@ -3070,7 +3186,7 @@ def evalOmegaTactic (fuel : Nat) (tac : Stx) : TacticM Unit := do
     let gtCs := baseCs ++ [linSub (linSub lA lB) one]
     let ltCs := baseCs ++ [linSub (linSub lB lA) one]
     if fmIsUnsat atoms2.length gtCs && fmIsUnsat atoms2.length ltCs then
-      closeWithDecisionCert fuel tac
+      closeWithDecisionCert fuel tac "omega"
     else
       liftM (throwElabError "'omega' failed to prove equality goal" (some tac))
   else
@@ -3078,7 +3194,7 @@ def evalOmegaTactic (fuel : Nat) (tac : Stx) : TacticM Unit := do
     let nonNegCs := (List.range atomsFinal.length).map fun i => ((sZero, [(i, sOfNat 1)]) : LinExpr)
     let allCs := hypConstraints ++ negGoalCs ++ nonNegCs
     if fmIsUnsat atomsFinal.length allCs then
-      closeWithDecisionCert fuel tac
+      closeWithDecisionCert fuel tac "omega"
     else
       liftM (throwElabError "'omega' failed to find a linear arithmetic contradiction" (some tac))
 

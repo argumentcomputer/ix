@@ -14,7 +14,11 @@ compiler), emitting:
 - canonical `Stx` wire stream (`--stx-out`),
 and/or fail-closed verifying an existing `ElabClaim` against `<source.ix>`
 (`--verify-claim`) across all four commitment kinds (`parseOnly`, `alphaEnv`,
-`ixonEnv`, `singleConst`). -/
+`ixonEnv`, `singleConst`).
+
+By default the elaborator never adds the decision-oracle axiom `_Ix.decideCert : ∀ (p : Prop), p`:
+a `norm_num`/`ring`/`omega` goal with no proof term is an error. `--decide-oracle` opts in
+(`buildOracleEnv`); it emits an environment that contains the axiom and no claim. -/
 
 public section
 
@@ -226,6 +230,60 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       }
       return (claim, stxBytes, some ixonEnv, ixonEnv.consts.size)
 
+/-- Opt-in oracle elaboration (`ix elab --decide-oracle`). The source is elaborated by the monadic
+    elaborator from an environment that already holds `axiom _Ix.decideCert : ∀ (p : Prop), p`
+    (`enableDecisionOracle`), so `norm_num`, `ring` and `omega` may close with it the goals they
+    have no proof term for. The returned environment always contains that axiom under its name,
+    which is its marker: `ixck check` declines it and blocks every declaration that depends on it.
+    No `ElabClaim` is built here: the claim format has no bit that records the oracle, so a claim
+    could not carry the marker. Returns the `Stx` wire bytes and the compiled environment. -/
+def buildOracleEnv (srcText : String) (fileName : String) (seedPrelude : Bool) :
+    Except String (ByteArray × Ixon.Env) := do
+  let (stx, _pEnv) ← parseModuleWithEnv srcText fileName defaultParserEnv
+  let stxBytes := byteListToByteArray (encodeSyntaxAcc stx .nil)
+  let elabEnv ← elabModuleSyntax stx (enableDecisionOracle IxElabEnv.empty) seedPrelude
+  let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
+  if (ixonEnv.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isNone then
+    throw "elab: the oracle marker '_Ix.decideCert' is missing from the compiled environment"
+  return (stxBytes, ixonEnv)
+
+/-- `ix elab --decide-oracle`: write the environment (and syntax) only, and say on every output
+    channel that the oracle axiom is in it. Every claim-related flag is refused. -/
+private def runElabOracle (p : Cli.Parsed) (srcPath srcText : String) : IO UInt32 := do
+  let refused : List String :=
+    (if p.hasFlag "lite" then ["--lite"] else []) ++
+    (if p.hasFlag "with-syntax" then ["--with-syntax"] else []) ++
+    (if p.hasFlag "with-exports" then ["--with-exports"] else []) ++
+    (if (p.flag? "claim-out").isSome then ["--claim-out"] else []) ++
+    (if (p.flag? "kind").isSome then ["--kind"] else [])
+  if !refused.isEmpty then
+    IO.eprintln s!"[elab] error: --decide-oracle cannot be combined with {String.intercalate ", " refused}: it emits an Ixon environment only (--out, --stx-out), never an ElabClaim, and only from the default (non-lite) elaborator"
+    return 1
+  match buildOracleEnv srcText srcPath (!p.hasFlag "no-prelude") with
+  | .error err =>
+    IO.eprintln s!"[elab] error: {err}"
+    return 1
+  | .ok (stxBytes, ixonEnv) =>
+    if let some stxOutFlag := p.flag? "stx-out" then
+      IO.FS.writeBinFile (stxOutFlag.as! String) stxBytes
+    if let some outFlag := p.flag? "out" then
+      let ixeBytes ← IO.ofExcept (Ixon.serEnv ixonEnv)
+      IO.FS.writeBinFile (outFlag.as! String) ixeBytes
+    if p.hasFlag "json" then
+      let j := Lean.Json.mkObj [
+        ("ok", .bool true),
+        ("kind", .str "ixonEnv"),
+        ("consts", .num ixonEnv.consts.size),
+        ("decideOracle", .bool true),
+        ("oracleAxiom", .str "_Ix.decideCert"),
+        ("claim", .null)
+      ]
+      IO.println j.compress
+    else
+      IO.println s!"[elab] {srcPath} (ixonEnv, DECISION ORACLE ON): {ixonEnv.consts.size} const(s), no claim"
+      IO.println "[elab] oracle axiom '_Ix.decideCert : ∀ (p : Prop), p' is in this environment: it is inconsistent, 'ixck check' declines it and blocks every declaration that depends on it"
+    return 0
+
 def runElab (p : Cli.Parsed) : IO UInt32 := do
   let some srcPathArg := p.positionalArg? "source"
     | p.printError "error: must specify input .ix source file"
@@ -234,6 +292,12 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
   let srcText ← IO.FS.readFile srcPath
   let useLite := p.hasFlag "lite"
   let asJson := p.hasFlag "json"
+  let decideOracle := p.hasFlag "decide-oracle"
+  if decideOracle && (p.flag? "verify-claim").isSome then
+    IO.eprintln "[elab] error: --decide-oracle cannot be combined with --verify-claim: no ElabClaim is made or replayed for an oracle environment"
+    return 1
+  if decideOracle then
+    return ← runElabOracle p srcPath srcText
   if let some claimPathFlag := p.flag? "verify-claim" then
     let claimPath := claimPathFlag.as! String
     let claimBytes ← IO.FS.readBinFile claimPath
@@ -324,6 +388,7 @@ def elabCmd : Cli.Cmd := `[Cli|
     "stx-out" : String; "Write canonical Stx wire bytes to path."
     "claim-out" : String; "Write canonical ElabClaim (0xE8 0x0B | 04 03) bytes to path."
     "verify-claim" : String; "Fail-closed verify an existing ElabClaim file against the input source."
+    "decide-oracle"; "UNSOUND opt-in: let norm_num/ring/omega close goals they have no proof term for with the axiom _Ix.decideCert : ∀ (p : Prop), p. The emitted environment contains that axiom (ixck declines it) and no ElabClaim is emitted. Off by default: such goals are errors."
     json; "Emit compact JSON summary to stdout."
 
   ARGS:

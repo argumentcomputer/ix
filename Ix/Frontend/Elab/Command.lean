@@ -3041,7 +3041,17 @@ def exprRefsConst : Nat → Ix.Name → Ix.Expr → Bool
   | fuel + 1, target, .mdata _ b _ => exprRefsConst fuel target b
   | _, _, _ => false
 
-/-- Apply a verified `DeclHint` directly to `IxElabEnv` without running `elabValueSCC`. -/
+/-- True when `hint`'s value mentions the decision-oracle axiom `_Ix.decideCert` and `env` does not
+    carry it (`decisionOracleEnabled`). Such a hint is refused: the hinted path never adds the
+    axiom, exactly as the tactic engine never does (`closeWithDecisionCert`). -/
+def hintNeedsDisabledOracle (env : IxElabEnv) (hint : DeclHint) : Bool :=
+  match hint.value? with
+  | some val => exprRefsConst 1000000 decisionCertName val && !decisionOracleEnabled env
+  | none     => false
+
+/-- Apply a verified `DeclHint` directly to `IxElabEnv` without running `elabValueSCC`.
+    It adds the hinted constant only. In particular it does not add `_Ix.decideCert`: callers
+    refuse a hint that needs it first (`hintNeedsDisabledOracle`). -/
 def applyVerifiedDeclHint (env : IxElabEnv) (decl : ModuleDecl) (hint : DeclHint) : IxElabEnv :=
   let cmd := decl.stx
   let k := Syntax.getKind cmd
@@ -3058,13 +3068,6 @@ def applyVerifiedDeclHint (env : IxElabEnv) (decl : ModuleDecl) (hint : DeclHint
     env.addConst (.axiomInfo ax)
   else
     let val := hint.value?.getD (Expr.mkBVar 0)
-    let certNm := Name.mkStr2 (str% "_Ix") (str% "decideCert")
-    let env :=
-      if !env.contains certNm && exprRefsConst 64 certNm val then
-        let propSort := Expr.mkSort Level.mkZero
-        let ty := Expr.mkForallE (Name.simple (str% "p")) propSort (Expr.mkBVar 0) .default
-        env.addConst (.axiomInfo { cnst := { name := certNm, levelParams := #[], type := ty }, isUnsafe := false })
-      else env
     let env := env.addContracts hint.fullName hint.binderContracts hint.retContract hint.letContracts
     let env :=
       if hint.isInstance then
@@ -3124,7 +3127,9 @@ def elabModuleScheduleWithHints (sched : ModuleSchedule) (hints : ElabHints)
               match hints.find? decl.fullName with
               | some hint =>
                 let stNow ← get
-                if checkDeclMatchesSyntax 128 sched.modIdx stNow.env decl hint then
+                if hintNeedsDisabledOracle stNow.env hint then
+                  throwElabError s!"ElabHint for declaration '{decl.fullName}' uses the decision oracle '_Ix.decideCert', which is off by default (opt in with enableDecisionOracle / 'ix elab --decide-oracle')" (some decl.stx)
+                else if checkDeclMatchesSyntax 128 sched.modIdx stNow.env decl hint then
                   modifyEnv (fun env => applyVerifiedDeclHint env decl hint)
                 else
                   throwElabError s!"ElabHint verification failed for declaration '{decl.fullName}'" (some decl.stx)
@@ -3149,7 +3154,9 @@ def tryVerifyDeclsInOrder (modIdx : ModuleIndex) (hints : ElabHints) (env : IxEl
       match hints.find? decl.fullName with
       | none => none
       | some hint =>
-        if checkDeclMatchesSyntax 128 modIdx env decl hint then
+        if hintNeedsDisabledOracle env hint then
+          some (.error s!"ElabHint for declaration '{decl.fullName}' uses the decision oracle '_Ix.decideCert', which is off by default (opt in with enableDecisionOracle / 'ix elab --decide-oracle')")
+        else if checkDeclMatchesSyntax 128 modIdx env decl hint then
           (applyVerifiedDeclHint env decl hint).bindEnv fun env' =>
             tryVerifyDeclsInOrder modIdx hints env' rest
         else
