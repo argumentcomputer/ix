@@ -263,8 +263,9 @@ proofs, and handwritten typing without binding evidence. A binding proof
 does not establish that a custom table assigns the intended literal meaning.
 
 ```sh
-# 1. Self-compile the Lean source to canonical content-addressed Ixon and record the anonymous address
-ix compile MyModule --out mymod.ixe
+# 1. Self-compile the Lean source file (a path inside a Lake project, not a module name)
+#    to canonical content-addressed Ixon and record the anonymous address
+ix compile MyModule.lean --out mymod.ixe
 ADDR=$(ix addr-of MyModule.myTheorem --ixe mymod.ixe)
 
 # 2. Independently check the compiled .ixe with the standalone certified kernel (no prover, no CUDA)
@@ -278,9 +279,10 @@ PROOF=$(tail -n 1 proof.log)
 # 4. Check the proof and read the printed scope. The compiled route has open assumptions.
 ix verify "$PROOF"
 
-# 5. Cross-check environment closure and confirm the committed CheckEnv root matches the self-compiled .ixe
-ix check --ixe mymod.ixe MyModule.myTheorem
-# (For a full CheckEnv root proof, compare the printed subject root with `ix tree env mymod.ixe` / `ix claim check-env`.)
+# 5. Compare the subject that `ix verify` printed with your own compile: for a Check claim, the
+#    address is ADDR above; for a CheckEnv root proof, compare the printed subject root with
+#    `ix tree env mymod.ixe` / `ix claim check-env`.
+#    (`ix check --ixe mymod.ixe MyModule.myTheorem` re-executes IxVM on the constant. It verifies no proof.)
 ```
 
 ## 4. Explicit Named Assumptions and Scope Boundaries

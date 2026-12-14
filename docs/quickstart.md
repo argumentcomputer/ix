@@ -2,17 +2,29 @@
 
 This walkthrough takes a Lean 4 module (or `.ix` frontend source) through content-addressed compilation (`ix compile` / `ix elab`), standalone kernel checking (`ixck`), Multi-STARK proving and aggregation (`ix prove`), verification (`ix verify`), transparent Endpoint 1 STARK compression (`ix compress`), and 257-byte Merkle margin proofs (`ix margin`).
 
-Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` reports `4.34.1|0.5.0` and `ixck --version` reports `ixck [4.34.1|0.5.0]`).
+Assume `.lake/build/bin` is on your `PATH` (see [install.md](install.md); `ix --version` and `ixck --version` both print `4.34.1|0.5.0`).
 
 ## 1. Compile a Lean Environment to Ixon
 
-Compile a Lean module (or file) with the certified Lean-to-Ixon compiler:
+Compile a Lean source file with the certified Lean-to-Ixon compiler. The
+argument is a path to a `.lean` file, not a module name:
 
 ```sh
-ix compile MyModule --out mymod.ixe
+ix compile MyModule.lean --out mymod.ixe
 ```
 
-`mymod.ixe` is a canonical, content-addressed environment with role bindings and certificates attached.
+The file must be inside a Lake project (a `lake-manifest.json` at or above
+it): `ix compile` first runs `lake build` for the file's module, and fetches
+the Mathlib cache if the project depends on Mathlib. Pass `--no-build` to
+skip that step when the imports are already built. Without a selector the
+whole import environment is compiled; `--local` compiles only the
+declarations of the file and their dependencies, and `--consts A,B` compiles
+the named constants and their dependencies. For a selected closure the
+command also writes `mymod.ixe.equations.json`, which `ixcc` reads.
+
+`mymod.ixe` is a canonical, content-addressed environment with role bindings
+attached. The examples below assume the file declares
+`theorem MyModule.myTheorem`.
 
 For a `.ix` source, emit an `ElabClaim` and replay it with the native Ix frontend.
 A match checks the source and output commitments. It gives no typing judgment or
@@ -43,7 +55,7 @@ ixck verify-host <reported-statement-address> mymod.ixe --statement-file mymod.i
 
 ## 3. Prove a Single Constant on CPU
 
-From a trusted self-compile, look up a constant's content address, persist a `Check` claim, prove it, and verify it:
+From a trusted self-compile, look up a constant's content address, persist a `Check` claim, prove it, and verify it. Proving and verifying on the default route load the pinned compiled IxVM-C artifact. An `ix` run from the checkout it was built in builds and caches the artifact under `.lake/aiur/` on first use, which takes tens of minutes. An `ix` copied elsewhere needs `IX_ROOT` (a checkout of the same revision), `IX_AIUR_CACHE` (a populated artifact cache) or `--ixvm-compiled <artifact.ixa>`, and stops with a message naming these otherwise:
 
 ```sh
 ADDR=$(ix addr-of MyModule.myTheorem --ixe mymod.ixe)
@@ -109,15 +121,25 @@ ix verify "$SHRUNK" \
   --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
 
-`ix compress --stark` and `--stark-zk` default to the `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`) and 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`), `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`), and `--multihop` / `--tiling2-bundle <DIR>` for multi-hop `lean-tiling2-v1` (~400 KiB). Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
+`ix compress --stark` and `--stark-zk` default to the `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`) and 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`) and `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`).
+
+The 4-hop `lean-tiling2-v1` ladder (`--multihop`, under 500 KiB) needs a prover bundle (`bundle.json`, hop packages and fixed tables) that the repository does not ship: `tools/ep1-tiling2/` holds only the outer verifying keys and metadata that verification uses. Build a bundle with `Scripts/BuildEp1Tiling2Bundle.sh` (its header gives the inputs, including an exported aggregate root) and pass `--tiling2-bundle <DIR>` or set `IX_TILING2_BUNDLE_DIR`. Without one, `ix compress --stark --multihop` stops with "bundle manifest not found".
+
+The two entry points have opposite defaults: `ix compress --stark` uses one hop unless `--multihop` is given, while `ix prove ... --aggregate --compress stark` uses the multi-hop ladder unless `--1hop` is given. Until you have a bundle, write `ix prove --ixe mymod.ixe --ixes mymod.ixes --aggregate --compress stark --1hop`. Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
 
 ## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
 
-Once an aggregate `CheckEnv` proof commits to a curated table of up to **256 constants** (a sorted canonical Merkle tree of depth ≤ 8), any individual constant in the table can be proved included in **257 bytes** (`1`-byte leaf index + `8 × 32`-byte siblings, fitting inside Fermat's 262-byte margin budget) and verified in microseconds:
+A margin table is a sorted canonical Merkle tree over at most **256 constants** (depth ≤ 8). A constant in the table is proved included in **257 bytes** at depth 8 (`1`-byte leaf index + `8 × 32`-byte siblings, inside Fermat's 262-byte margin budget).
+
+Binding a table to a proof has a limit in 0.5. `margin export --proof` and `margin verify --proof` require the table's root to equal the root in the `CheckEnv` claim, and that root covers every claimable constant of the proven environment. So the table must be the whole claimable set of that environment, which must have at most 256 constants. A curated subset of a larger environment (for example 256 chosen theorems of a library) is refused with "commits to CheckEnv root ..., which does not match exported table root ...". Two flows work:
+
+- prove an environment of at most 256 claimable constants and export its whole table (omit `--consts` and `--consts-file`); no test covers this path with a real proof, and it was not run for this release;
+- or export any curated table without `--proof`, and establish its root by other means before passing it with `--root`. In that case the commands check Merkle inclusion only and say so.
 
 ```sh
-# 1. Export a curated table of up to 256 constants bound to a CheckEnv root
-ix margin export --ixe mymod.ixe --consts-file famous256.txt \
+# 1. Export the table of an environment with at most 256 claimable constants,
+#    bound to its CheckEnv root
+ix margin export --ixe mymod.ixe \
   --proof "$ROOT_PROOF" --out margin256.json
 
 # 2. Generate a compact 257-byte inclusion proof for one constant

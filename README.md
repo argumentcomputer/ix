@@ -226,8 +226,12 @@ checkout via `IX_ROOT`, or accepts prebuilt artifacts via `--aiur-artifact` /
 ### Common Commands
 
 ```sh
-# Compile a Lean file to a content-addressed Ixon environment (.ixe)
+# Compile a Lean file to a content-addressed Ixon environment (.ixe).
+# The argument is a path to a .lean file inside a Lake project, not a module name.
+# --local selects the file's own declarations and their dependencies and also
+# writes <file>.ixe.equations.json, which ixcc reads.
 lake exe ix compile <file>.lean --out <file>.ixe
+lake exe ix compile --local <file>.lean --out <file>.ixe
 
 # Parse and elaborate .ix source and emit a native replay commitment
 lake exe ix elab <source>.ix --out <file>.ixe --claim-out <file>.claim
@@ -249,10 +253,15 @@ lake exe ix verify --aggregate <proof-addr-or-file>
 lake exe ix compress --stark <proof-addr-or-file>
 lake exe ix verify --aggregate <shrunk-proof-addr-or-file>
 
-# Compile an Ixon closure to a certified native x86-64 ELF executable (IxCC)
-lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.equations.json \
-  --root <Constant.Name> --rc on --opt --exe <out-bin> --embed-cert
-lake -d IxCC exe ixcc check-cert <file>.ixe --equations <file>.equations.json \
+# Compile an Ixon closure to a certified native x86-64 ELF executable (IxCC).
+# The default certification level is grounded; it refuses --opt on plain
+# executables (add --shape-only to use --opt at the weaker level).
+lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.ixe.equations.json \
+  --root <Constant.Name> --rc on --exe <out-bin> --embed-cert
+# Emit a certificate with an object file, then recheck it
+lake -d IxCC exe ixcc compile <file>.ixe --equations <file>.ixe.equations.json \
+  --root <Constant.Name> --emit-cert <out>.cert -o <out>.o
+lake -d IxCC exe ixcc check-cert <file>.ixe --equations <file>.ixe.equations.json \
   --root <Constant.Name> --cert <out>.cert [--stdin]
 lake -d IxCC exe ixcc verify-exe <out-bin>
 ```
