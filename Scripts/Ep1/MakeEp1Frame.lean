@@ -1,3 +1,4 @@
+import Ix.Claim
 import Ix.Cert.MultiStark.OuterCompiledPinned
 
 /-! # A frame for a key-pinning EP1 verifier ELF from a 1-hop envelope (`Scripts/Ep1/MakeEp1Frame.lean`)
@@ -7,7 +8,10 @@ lake env lean --run Scripts/Ep1/MakeEp1Frame.lean ENVELOPE KEY FRAME [KEYS]
 ```
 
 `ENVELOPE` is a transparent 1-hop `compiled-trace-v1` `IXSTARK6\0` v3 envelope
-(`ix compress --stark --1hop [--balanced]`) and `KEY` the outer key bytes of its profile
+(`ix compress --stark --1hop [--balanced]`), either the envelope bytes themselves or the store
+object `ix compress` writes and names by its address (`Ixon.Proof.ser`, at
+`~/.ix/store/<hex 0..2>/<hex 2..4>/<hex 4..6>/<hex 6..>`, whose `proof` field is the envelope), and
+`KEY` the outer key bytes of its profile
 (`lake exe ep1-pinned-keys --out DIR` writes `DIR/stark-<profile>.key.bin`). Writes
 `FRAME = encodeEp1Frame KEY claims payload`, the standard input of the pinned verifier ELF
 (`Scripts/VerifyEp1Elf.sh`; run it with `Scripts/Ep1/accept.sh`):
@@ -60,8 +64,17 @@ def frameShrinkerPin (keys profile : String) : Except String String := do
   | [line] => return (line.drop prefix_.length).toString
   | _ => throw s!"expected one keys-file line {prefix_}<hex>"
 
-/-- The frame of `env` and `key`, or why they are refused. -/
-def makeFrame (keys : String) (env key : ByteArray) : Except String (String × ByteArray) := do
+/-- The envelope in `input`: the bytes themselves when they start with the `IXSTARK6\0` magic,
+else the `proof` field of the stored `Ixon.Proof` they serialize. -/
+def frameEnvelope (input : ByteArray) : Except String ByteArray :=
+  if input.extract 0 9 == "IXSTARK6\x00".toUTF8 then .ok input
+  else match Ixon.Proof.de input with
+    | .ok p => .ok p.proof
+    | .error e => .error s!"neither an IXSTARK6 envelope nor a stored Ixon.Proof ({e})"
+
+/-- The frame of `input` and `key`, or why they are refused. -/
+def makeFrame (keys : String) (input key : ByteArray) : Except String (String × ByteArray) := do
+  let env ← frameEnvelope input
   unless env.size > frameHeaderSize && env.extract 0 9 == "IXSTARK6\x00".toUTF8 &&
       frameLe env 9 2 == 3 do
     throw "not an IXSTARK6 v3 envelope"
