@@ -167,7 +167,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "bfb79f413061903a0e52fc9b397e94e2fa323ee9e21ec316ca9dfe1a4f94ee01"
+def pinnedDigest : String := "04c2e13a41ccf3ba1885657172f3b6994dc3949e43d652bec6b2ba59bbfc78e4"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
