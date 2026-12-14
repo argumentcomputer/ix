@@ -15,12 +15,12 @@ in the shapes in which the runs and the root lane deliver them:
 3. `hdec`, `hsys`: the key decodes to `k` and describes the system `sys`, evaluated;
 4. the fixed-root hypothesis, `hT : KeyChecks.fixedTraceOk sys T = true` and
    `hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]` (hiding: `fixedTraceOkZk`,
-   `k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]`). These are the conclusions that
-   lane `t2fixed` announces for its root Boolean (`notes/t2-interface.md`, entry `t2fixed, 20:39Z`):
-   `tiling2MixedFixedRootB_fixedTraceOk` and `tiling2MixedFixedRootB_root`, at
-   `commit := k.preprocessedCommit` and `T := tiling2MixedFixedTrace S H HT wideUnits tables`. One
-   evaluation of `tiling2MixedFixedRootB p sys k.preprocessedCommit S H HT wideUnits tables` on a
-   pinned key therefore supplies both.
+   `k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]`). For transparent keys these are
+   the conclusions of `tiling2FixedRootB_fixedTraceOk` and `tiling2FixedRootB_root`
+   (`Ix.Cert.ProgramBridge.OuterTiling2FixedRoot`) at `commit := k.preprocessedCommit` and
+   `T := tiling2FixedTraceOfSpecs specs`. `Ix.Cert.ProgramBridge.OuterTiling2PinnedRootRun` composes
+   the two modules, so that one evaluation of that Boolean on a pinned key supplies both. Neither
+   is imported here.
 
 ## What follows (`verifyEp1Tiling2*_sound_of_committedKey`)
 For a frame the pinned verifier accepts: either the frame's key bytes are `key₀` and CertiFRI's
@@ -31,11 +31,10 @@ rather than a silent identification. The 1-hop pinned theorems rest on the same 
 to the pin" as "is the pinned key".
 
 ## What this module does not do
-It evaluates nothing, and it does not prove the fixed-root hypothesis: when this was written the
-Boolean of item 4 and its two theorems were announced by name and type, not yet proved (lane
-`t2fixed`), so no Lean statement here mentions them. It says nothing new about the meaning of the
-terminal circuit, the hops below it, the claims, the envelope header or hiding (see
-`OuterTiling2CompiledPinnedSound`).
+It evaluates nothing, and it does not prove the fixed-root hypothesis: `hT` and `hRoot` are
+hypotheses here (item 4 says where the transparent ones come from; the hiding keys have no root
+Boolean). It says nothing new about the meaning of the terminal circuit, the hops below it, the
+claims, the envelope header or hiding (see `OuterTiling2CompiledPinnedSound`).
 
 Axioms: `[propext, Classical.choice, Quot.sound]`, fenced at the end of the file. -/
 
@@ -85,8 +84,8 @@ with CertiFRI's 124-bit bound for the terminal outer circuit, or whose key bytes
 collision with `key₀`.
 
 `hpin`, `hk`, `hdec`, `hsys` are evaluations on the committed file
-(`Scripts/CheckEp1Tiling2PinnedKeys.lean`). `hT` and `hRoot` are what lane `t2fixed`'s root Boolean
-concludes (module docstring); until that Boolean is proved and evaluated they are hypotheses. Not
+(`Scripts/CheckEp1Tiling2PinnedKeys.lean`). `hT` and `hRoot` are hypotheses here; the root Boolean
+of `Ix.Cert.ProgramBridge.OuterTiling2FixedRoot` concludes them (module docstring, item 4). Not
 covered: the meaning of the terminal circuit, hops 1 to 3, the claims, the envelope header. -/
 theorem verifyEp1Tiling2CompactPinned_sound_of_committedKey (bs : ByteArray)
     (h : verifyEp1Tiling2CompactPinned bs = true)
