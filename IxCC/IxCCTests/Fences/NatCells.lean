@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCoerce
+import IxCC.Cfg.Rc.Proof.Array.CellsSlow
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.Proof.CheckN
@@ -395,3 +396,27 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.toRaw_star_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.toRaw_star_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.limbs_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCell.limbs_eq
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.apart' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.apart
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_incStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_incStep
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incWrapper_returns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incWrapper_returns
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incCall_enter' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incCall_enter
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incOperands_run' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incOperands_run
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.incCalls_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.incCalls_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_keep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ensureUniq_keep
