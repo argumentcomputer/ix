@@ -97,6 +97,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsBindContinue
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimModel
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlTailResult
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlCaseResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCallResult
 import IxCC.Own.Plain.Proof.NewArrAtResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
@@ -1689,3 +1690,6 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_none
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_case_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_case_result
