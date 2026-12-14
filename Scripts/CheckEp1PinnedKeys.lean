@@ -27,8 +27,8 @@ requires:
    `verifyEp1{Balanced,Compact}Pinned_sound_bits_124_ep1`, evaluated on the pinned key.
 
 A rotation of the 1-hop keys therefore fails here until the Lean pins (and with them the Route D
-pins of `Scripts/VerifyEp1Elf.sh` and the ELF digests in `Scripts/Ep1/elf-digests.txt`) are
-re-derived. On a mismatch the derived digest is printed together with its `Digest` literal.
+pins of `Scripts/VerifyEp1Elf.sh`, `--derive-pins`) are re-derived. On a mismatch the derived
+digest is printed together with its `Digest` literal.
 
 ```
 lake build ep1-pinned-keys
