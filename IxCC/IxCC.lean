@@ -636,6 +636,14 @@ import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Plain.Proof.Shell
 import IxCC.X86.Exe.Cells.Proof.Data
 import IxCC.X86.Exe.Cells.Proof.Blocks
+import IxCC.X86.Exe.Cells.Proof.RunSpec
+import IxCC.X86.Exe.Cells.Proof.ReadNat
+import IxCC.Fir.Descent
+import IxCC.Fir.Proof.Descent
+import IxCC.X86.Exe.Cells.Proof.RunExe
+import IxCC.X86.Exe.Cells.Proof.RunParse
+import IxCC.X86.Exe.Cells.Proof.RunArgs
+import IxCC.X86.Exe.Cells.Proof.RunCalls
 import IxCC.Exe.Plain.Exe
 import IxCC.X86.Exe.Bytes.Proof.Calls
 import IxCC.X86.Exe.Bytes.Proof.Main
