@@ -97,6 +97,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsBindContinue
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimModel
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimResult
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlTailResult
+import IxCC.Cfg.Rc.Proof.Array.CellsCallResult
 import IxCC.Own.Plain.Proof.NewArrAtResult
 import IxCC.Cfg.Rc.Proof.Array.CellsProgramOkOf
 import IxCC.Cfg.Rc.Proof.Array.CellsCallArgs
@@ -1664,3 +1665,15 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Own.Plain.listCtors_hlc' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.listCtors_hlc
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_call_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_call_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_wrapper_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cells_alloc_wrapper_result
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_ctorOk_of_validReuseN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_ctorOk_of_validReuseN

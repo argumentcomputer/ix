@@ -472,10 +472,11 @@ theorem arr_evalArgs_mem_den {H' : Heap nc} {ρo : Own.Env} {as : List Fir.Arg}
           · rw [h0] at hv; cases hv; exact ⟨_, hd0⟩
           · exact ih h1 hds a v hm' hv
 
-theorem arr_ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+/-- `arr_ctorOk_of_validReuse` with the scoped gate in either ownership mode. -/
+theorem arr_ctorOk_of_validReuseN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs}
     {uniqs : Own.Plain.UniqSigs} {ctor : Fir.CtorInfo} {cls : Nat}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
     (hnz : F.known.natZero ≠ some ctor.key) (hns : F.known.natSucc ≠ some ctor.key)
     (hvc : Ctx.validReuseCtor ctor = some cls) :
@@ -487,6 +488,16 @@ theorem arr_ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap Own.Plai
   obtain ⟨_, _, _, htag, _, _, _, _, _, _, _, _⟩ := validReuseCtor_full hvc
   refine ⟨by rw [arrTablesOf_ctors, hctors]; exact hof, ?_, htag⟩
   simp [Rt.Lower.isNatKey, arrTablesOf_known, hknown, beq_false_of_ne hnz, beq_false_of_ne hns]
+
+theorem arr_ctorOk_of_validReuse {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {pairs : List (Nat × Cfg.Fun)} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {ctor : Fir.CtorInfo} {cls : Nat}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
+    (hnz : F.known.natZero ≠ some ctor.key) (hns : F.known.natSucc ≠ some ctor.key)
+    (hvc : Ctx.validReuseCtor ctor = some cls) :
+    Rt.Proof.CtorOk (arrTablesOf P pairs) ctor :=
+  arr_ctorOk_of_validReuseN (nc := false) checked hof hnz hns hvc
 
 /-- `arr_ctor_ne_arr` with the scoped gate in either ownership mode. -/
 theorem arr_ctor_ne_arrN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
