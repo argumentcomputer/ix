@@ -330,5 +330,7 @@ nix develop
 
 Pass `--accept-flake-config` to use the Cachix binary cache
 (`https://argumentcomputer.cachix.org`). Nix builds compile Rust with portable
-`x86-64-v3` codegen for cacheability; inside `nix develop`, `cargo` and `lake`
-use `-Ctarget-cpu=native` via `.cargo/config.toml`.
+`x86-64-v3` codegen on x86-64 for cacheability. Cargo and Lake builds, inside
+or outside `nix develop`, use the Rust target baseline: `.cargo/config.toml`
+sets no `target-cpu`. For a local benchmark build, set
+`RUSTFLAGS="-Ctarget-cpu=native"` yourself, as the benchmark jobs do.
