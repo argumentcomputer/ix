@@ -24,6 +24,10 @@ import IxCC.Cfg.Rc.Proof.Array.CellsEntry
 import IxCC.Cfg.Rc.Proof.Array.CellsCompareRaw
 import IxCC.Cfg.Rc.Proof.Array.CellsPrimPow
 import IxCC.Cfg.Rc.Proof.NatCells.WordLits
+import IxCC.Cfg.Rc.Proof.NatCells.PackedLits
+import IxCC.Cfg.Rc.Proof.Array.CellsCompareBounded
+import IxCC.Cfg.Rc.Proof.Array.CellsEdgeMono
+import IxCC.Cfg.Rc.Proof.Array.CellsGuarded
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -666,3 +670,33 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.NatCells.WordLits.reach_wl_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.WordLits.reach_wl_checked
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.compareRaw_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.compareRaw_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.edgeMono_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.edgeMono_cells
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.guarded_entry_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.guarded_entry_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.projCells_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.projCells_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untested_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untested_sound
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.untested_cover' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.untested_cover
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.PackedLits.packedStores_cfg' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedLits.packedStores_cfg
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.PackedLits.evalArr_new' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedLits.evalArr_new
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.PackedLits.packedGetWord_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedLits.packedGetWord_of
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.PackedLits.eval_arr_mem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.PackedLits.eval_arr_mem
