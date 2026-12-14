@@ -3108,24 +3108,45 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
       order.foldl (init := .leaf) fun s L =>
         if !(bs[L]?.getD []).isEmpty then s.insert L else s
     let maxBudget := min (8 * n + 8) passes
+    -- Returns the plans and, when the budget ran out before a fixpoint, the edge invariants of
+    -- the last pass.
     let rec fix : Nat → Bool → Src.NatSet → Array (List BlockPlan) →
-        Array (List (Label × List ((Label × Label × Nat) × BlockInv))) → Array (List BlockPlan)
-      | 0, _, _, bs, _ => bs
+        Array (List (Label × List ((Label × Label × Nat) × BlockInv))) →
+        Array (List BlockPlan) × Option (Array (List (Label × List ((Label × Label × Nat) × BlockInv))))
+      | 0, _, _, bs, es => (bs, some es)
       | fuel + 1, prevWiden, dirty, bs, es =>
           let widen := fuel + 1 + 4 ≤ maxBudget
           let stk := sticky && widen
           let dirtyIn := if widen && !prevWiden then allPlanned bs else dirty
           let (bs', es', nextDirty, ch) := pass stk widen dirtyIn bs es
-          if !ch && nextDirty.toList.isEmpty then bs'
+          if !ch && nextDirty.toList.isEmpty then (bs', none)
           else fix fuel widen nextDirty bs' es'
-    let finalPlans := fix maxBudget false (Src.NatSet.insert .leaf 0) initPlans initInEdges
-    let blocks : Array (Option BlockPlan) := finalPlans.map List.head?
-    let extra : List (Label × BlockPlan) :=
-      (List.range n).flatMap fun L =>
-        match finalPlans[L]? with
-        | some (_ :: more) => more.map (L, ·)
-        | _ => []
-    { blocks, extra }
+    -- Sticky passes only weaken a planned invariant (each is met with the one it replaces), so they
+    -- settle: at their fixpoint every planned invariant is implied by each incoming edge as
+    -- recomputed from its source's final invariant.
+    let rec settle : Nat → Src.NatSet → Array (List BlockPlan) →
+        Array (List (Label × List ((Label × Label × Nat) × BlockInv))) → Array (List BlockPlan)
+      | 0, _, bs, _ => bs
+      | fuel + 1, dirty, bs, es =>
+          let (bs', es', nextDirty, ch) := pass true true dirty bs es
+          if !ch && nextDirty.toList.isEmpty then bs' else settle fuel nextDirty bs' es'
+    let toPlan (bs : Array (List BlockPlan)) : FuncPlan :=
+      { blocks := bs.map List.head?
+        extra := (List.range n).flatMap fun L =>
+          match bs[L]? with
+          | some (_ :: more) => more.map (L, ·)
+          | _ => [] }
+    let (finalPlans, cut?) := fix maxBudget false (Src.NatSet.insert .leaf 0) initPlans initInEdges
+    let plan := toPlan finalPlans
+    -- A plan cut off by the budget can still state, at a block, an equality that held on the
+    -- incoming edges seen in early passes (a loop header parameter's first-iteration value, say)
+    -- but not on the others. If the checker refuses it, the passes go on as sticky passes until
+    -- every planned invariant follows from all of its incoming edges.
+    match cut? with
+    | none => plan
+    | some es =>
+        if checkFuncWithPlan F G plan then plan
+        else toPlan (settle maxBudget (allPlanned finalPlans) finalPlans es)
 
 /-- `inferFuncPlanWith` keeping, at a source loop header, only the registers defined in its
 strict dominators (`entryDomDefs`). The inference the pipeline and `check` use. -/

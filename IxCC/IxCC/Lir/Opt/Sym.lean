@@ -1127,10 +1127,14 @@ def refineRangeOnce (facts : List PFact) (e : SymExpr) (p : Parity) (r0 : URange
       (refineRangeFact e acc f).refineParity p
     else acc
 
-/-- Iterate `refineRangeOnce` `n` times to reach a fixpoint across chained `!=` / parity facts. -/
+/-- Iterate `refineRangeOnce` up to `n` times to reach a fixpoint across chained `!=` / parity
+facts. A pass that leaves the range unchanged ends the iteration: every later pass would see the
+same input and return it again. -/
 def refineRangeN : Nat → List PFact → SymExpr → Parity → URange → URange
   | 0, _, _, _, r => r
-  | n + 1, facts, e, p, r => refineRangeN n facts e p (refineRangeOnce facts e p r)
+  | n + 1, facts, e, p, r =>
+      let r' := refineRangeOnce facts e p r
+      if r' = r then r else refineRangeN n facts e p r'
 
 /-- Non-recursive 1-level range lookup for `e` directly from `facts` and parity
 (used by `refineSumFact` without mutual recursion with `rangeOf`). -/

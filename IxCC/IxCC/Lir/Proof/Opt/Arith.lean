@@ -3479,8 +3479,38 @@ theorem refineRangeN_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (hp : p.Holds v) :
     ∀ (n : Nat) (r0 : URange), r0.Contains v → (refineRangeN n facts e p r0).Contains v
   | 0, _, hr0 => hr0
-  | n + 1, _, hr0 =>
-      refineRangeN_contains hfacts he hp n _ (refineRangeOnce_contains hfacts he hp hr0)
+  | n + 1, r0, hr0 => by
+      unfold refineRangeN
+      dsimp only
+      split
+      · exact hr0
+      · exact refineRangeN_contains hfacts he hp n _ (refineRangeOnce_contains hfacts he hp hr0)
+
+/-- `n` unconditional passes of `refineRangeOnce`. -/
+def refineRangeIter (facts : List PFact) (e : SymExpr) (p : Parity) : Nat → URange → URange
+  | 0, r => r
+  | n + 1, r => refineRangeIter facts e p n (refineRangeOnce facts e p r)
+
+private theorem refineRangeIter_fixed (facts : List PFact) (e : SymExpr) (p : Parity) (r : URange)
+    (h : refineRangeOnce facts e p r = r) : ∀ n, refineRangeIter facts e p n r = r
+  | 0 => rfl
+  | n + 1 => by
+      show refineRangeIter facts e p n (refineRangeOnce facts e p r) = r
+      rw [h]; exact refineRangeIter_fixed facts e p r h n
+
+/-- `refineRangeN n` returns what `n` unconditional passes of `refineRangeOnce` return. -/
+theorem refineRangeN_eq_iter (facts : List PFact) (e : SymExpr) (p : Parity) :
+    ∀ (n : Nat) (r : URange), refineRangeN n facts e p r = refineRangeIter facts e p n r
+  | 0, _ => rfl
+  | n + 1, r => by
+      unfold refineRangeN
+      dsimp only
+      show _ = refineRangeIter facts e p n (refineRangeOnce facts e p r)
+      split
+      · rename_i h
+        rw [h]
+        exact (refineRangeIter_fixed facts e p r h n).symm
+      · exact refineRangeN_eq_iter facts e p n _
 
 theorem directRangeOf_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     {facts : List PFact} {e : SymExpr} {v : Word}
