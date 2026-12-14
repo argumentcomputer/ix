@@ -1,12 +1,32 @@
 #!/usr/bin/env bash
+# The shipped-link gate (Scripts/CheckIxvmFir.lean): link the pinned closure as the
+# shipped IxVM-C artifact is built (the PGO profile and grouping options of
+# .github/actions/ensure-ixvm-c), evaluate the pinned theorem's hypotheses on that
+# link, check the package against tools/ixvm-c.pin.json and tools/formal-aiur.keys,
+# then kernel-check the linked binding bodies against CheckIxvmFir.lean.in.
 # Build ix, ixcc-aiur and IxCCAiur.IxVM.Schedule first. The native checker
 # also needs IxCCAiur.Compression.Refine.EndToEnd.StreamLinkedCheck and
 # IxCCAiur.Compression.Refine.EndToEnd.StreamBindings.
 set -euo pipefail
+usage() {
+  echo "usage: $0 [--package IXVM-C.ixa] [CLOSURE.ixe EQUATIONS.json]" >&2
+  echo "  --package defaults to \$IX_IXVM_COMPILED_ARTIFACT" >&2
+  exit 2
+}
+package=${IX_IXVM_COMPILED_ARTIFACT:-}
+if (( $# >= 1 )) && [[ $1 == --package ]]; then
+  (( $# >= 2 )) || usage
+  package=$2
+  shift 2
+fi
 if (( $# != 0 && $# != 2 )); then
-  echo "usage: $0 [CLOSURE.ixe EQUATIONS.json]" >&2
+  usage
+fi
+if [[ -z $package ]]; then
+  echo "error: no IxVM-C package (pass --package or set IX_IXVM_COMPILED_ARTIFACT)" >&2
   exit 2
 fi
+package=$(realpath -e "$package")
 if (( $# == 2 )); then
   closure=$(realpath -e "$1")
   equations=$(realpath -e "$2")
@@ -55,6 +75,8 @@ done
 lake env lean -R .. -DwarningAsError=true -c "$work/dump.c" ../Scripts/CheckIxvmFir.lean
 lake env leanc -O1 -o "$work/dump" "$work/dump.c" "${support[@]}" "@$work/link.rsp"
 "$work/dump" "$closure" "$equations" ../tools/ixvm-c.pin.json \
-  ../Scripts/CheckIxvmFir.lean.in "$work/Verify.lean"
+  ../Scripts/CheckIxvmFir.lean.in "$work/Verify.lean" \
+  ../tools/ixvm-c-pgo.json ../tools/ixvm-c.certified-bindings.json "$package" \
+  ../tools/formal-aiur.keys
 lake env lean -DwarningAsError=true "$work/Verify.lean"
 echo "Linked FIR body checks passed"
