@@ -71,6 +71,8 @@ jobs:
               - 'Apps.lean'
               - 'Apps/**'
               - 'Benchmarks/**'
+              # The derivations' preBuild import-closure guard.
+              - 'Scripts/CheckNixExeClosure.lean'
               # The packaged `ix` compiles Aiur, IxVM and MultiStark modules and
               # embeds the pinned verifying keys.
               - 'Aiur/**'

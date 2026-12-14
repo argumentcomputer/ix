@@ -204,7 +204,8 @@
             src = leanSrc;
             # Formal Aiur's proofs require mathlib, which brings these packages
             # into the workspace. Nothing the flake builds (the Ix library and
-            # its executables) imports them, so Lake needs only their
+            # its executables) imports them (`Scripts/CheckNixExeClosure.lean`
+            # checks it in `preBuild`), so Lake needs only their
             # sources to resolve the workspace. Building them would compile all
             # of Mathlib and its shared library, and lean4-nix's library target
             # guess (`Proofwidgets`) does not exist.
@@ -277,6 +278,12 @@
                 --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
                 --replace-fail 'Ix.Cli.AiurStages.compressCmd' '_root_.compressCmd' \
                 --replace-fail '    Ix.Cli.AiurStages.runStagesCmd;' ""
+            '';
+            # The packaged targets must not import Mathlib or CertiFriProofs,
+            # whose builds `lakeDeps` stubs: Lake would compile them here, for
+            # hours. Fail in seconds with the import chain instead.
+            preBuild = ''
+              lean --run Scripts/CheckNixExeClosure.lean
             '';
             # Preserve workspace-relative paths instead of shadowing local packages.
             preConfigure = ''
