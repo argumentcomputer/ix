@@ -15,6 +15,7 @@ import IxCCTests.Own.Plain.ArityRaiseTests
 import IxCCTests.Own.Plain.OneGateTests
 import IxCCTests.Own.Plain.CopyGateTests
 import IxCCTests.Own.Plain.NatCellsOwnTests
+import IxCCTests.Own.Plain.NatCtorFreeTests
 
 /-! Explicit aggregate of the preserved pure ownership/checker controls.
 The compiled runtime has its own narrow Main → Runtime entry point. -/

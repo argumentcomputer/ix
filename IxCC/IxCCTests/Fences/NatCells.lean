@@ -1,6 +1,8 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsCoerce
 import IxCC.Cfg.Rc.Proof.Array.CellsUniq
 import IxCC.Cfg.Rc.Proof.Array.CellsSlow
+import IxCC.Cfg.Rc.Proof.Array.CellsLimbs
+import IxCC.Cfg.Rc.Proof.NatCtorFree
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.NatCells
 import IxCC.Cfg.Rc.Proof.CheckN
@@ -487,3 +489,45 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.allocated' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticHome.allocated
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.slowBlock_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.slowBlock_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.slowBlock_dec_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.slowBlock_dec_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.entryResult_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.entryResult_unique
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.setCell_alloc_setCell' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.setCell_alloc_setCell
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.natRep_of_placeNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.natRep_of_placeNat
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wrapOfLimbs_natRep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wrapOfLimbs_natRep
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_natRep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_natRep
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.wrapToLimbs_static
+
+/-- info: 'IxCC.Own.Plain.eval_natCtorFree' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.eval_natCtorFree
+
+/-- info: 'IxCC.Own.Plain.evalCall_natCtorFree' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalCall_natCtorFree
+
+/-- info: 'IxCC.Own.Plain.evalRhs_succ_of_free' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalRhs_succ_of_free
+
+/-- info: 'IxCC.Cfg.Rc.step_free' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.step_free
+
+/-- info: 'IxCC.Cfg.Rc.cfgFree_of_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.cfgFree_of_gate
+
+/-- info: 'IxCC.Cfg.Rc.run_natCtorFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.run_natCtorFree
