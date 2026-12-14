@@ -185,7 +185,7 @@ def run (keyFile predFile inputFile : String) (a : Args) : IO UInt32 := do
       return 1
   ok := (← line "system" true s!"(circuits={sys.circuits.size} logBlowup={sys.fri.logBlowup})")
     && ok
-  if let .ok raw := Ix.Cert.MultiStark.decodeRaw vk then
+  if let .ok raw := Ix.Cert.MultiStark.StarkKey.decodeRaw vk then
     let single := Ix.Cert.MultiStark.StarkKey.systemHasUnsegmentedRom raw
     let noWidths := raw.circuits.all (fun c =>
         (Ix.Cert.MultiStark.AdmissionSpec.circuitMemsegWidth? c.toAdmissionView).isNone &&
