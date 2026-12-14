@@ -264,4 +264,73 @@ theorem checkedWordDefs_check (P : Cfg.Program) (l : Native.Layout) (L : Raw.Arr
   · assumption
   · exact checkWordDefs_empty P l L
 
+/-! ## Stores into packed 64-bit arrays
+
+A `.packed .w64` array holds raw words, so under cells every element it stores must be a value
+the source holds as a literal, never a natural's cell: the machine's store reads a raw word, and
+a cell stored there would be neither released nor read back as the source's value. The packed
+`ofList` reads each list head as an immediate (`head >>> 1`), so a list whose elements may be
+cells must not become such an array. -/
+
+/-- Whether `v`, an operand of `f` (certified shapes `fs`), is held by the source as a literal
+below `2^64`: a word source (`wordArg`), or an operand certified below `2^63`, the least natural
+held in a cell. -/
+def packedValueOk (fs : Fir.Shape.FunShapes) (W : WordDefs) (f : Fir.FunId) (v : Fir.Arg) :
+    Bool :=
+  wordArg W f v || (Fir.Shape.argShape fs v).le (.natLt (2 ^ 63))
+
+/-- The clause of `checkPackedStores` for `x := .arr op as` of `f`: a `set`, `push` or
+`replicate` into a `.packed .w64` array stores a `packedValueOk` value, and an `ofList` into one
+reads a list whose certified element shape is below `2^63`. Every other operation keeps or reads
+the element kind of its operands. -/
+def packedStoreOk (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : Fir.FunId)
+    (x : Fir.Var) (op : Src.ArrOp) (as : List Fir.Arg) : Bool :=
+  let fs := L.cert.fn f
+  let packed64 (k : Rt.Rc.Array.ElemKind) : Bool := k == .packed .w64
+  match op, as with
+  | .replicate, [_, v] => !packed64 (L.arrKind f x) || packedValueOk fs W f v
+  | .set, [a, _, v] | .push, [a, v] => !packed64 (L.argArrKind f a) || packedValueOk fs W f v
+  | .ofList, [xs] =>
+    !packed64 (L.arrKind f x) ||
+      match Fir.Shape.argShape fs xs with
+      | .data d =>
+        match Fir.Shape.listDataElem? F L.cert d with
+        | some e => e.le (.natLt (2 ^ 63))
+        | none => false
+      | _ => false
+  | _, _ => true
+
+mutual
+/-- The first array binding of a body of `f` that fails `packedStoreOk`. -/
+def packedStoreRefusedCode (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs)
+    (f : Fir.FunId) : Fir.Code → Option Fir.Var
+  | .bind x (.prim (.arr op) as) k =>
+    if packedStoreOk F L W f x op as then packedStoreRefusedCode F L W f k else some x
+  | .bind _ _ k => packedStoreRefusedCode F L W f k
+  | .jp _ _ _ b k =>
+    (packedStoreRefusedCode F L W f b).orElse fun _ => packedStoreRefusedCode F L W f k
+  | .case _ alts d =>
+    (packedStoreRefusedAlts F L W f alts).orElse fun _ => packedStoreRefusedOpt F L W f d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+def packedStoreRefusedAlts (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs)
+    (f : Fir.FunId) : List Fir.Alt → Option Fir.Var
+  | [] => none
+  | .mk _ b :: rest =>
+    (packedStoreRefusedCode F L W f b).orElse fun _ => packedStoreRefusedAlts F L W f rest
+def packedStoreRefusedOpt (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs)
+    (f : Fir.FunId) : Option Fir.Code → Option Fir.Var
+  | none => none
+  | some c => packedStoreRefusedCode F L W f c
+end
+
+/-- The first function of `F` and array binding in it that fails `packedStoreOk`. -/
+def packedStoreRefusal (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) :
+    Option (Fir.FunId × Fir.Var) :=
+  F.funs.toList.findSome? fun (f, fd) => (packedStoreRefusedCode F L W f fd.body).map (f, ·)
+
+/-- **The packed-store check**: every array binding of every function of `F` passes
+`packedStoreOk` under the layout `L` and the word-defined registers `W`. -/
+def checkPackedStores (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) : Bool :=
+  (packedStoreRefusal F L W).isNone
+
 end IxCC.Cfg.Rc.WordDefs

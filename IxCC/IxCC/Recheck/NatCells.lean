@@ -1,5 +1,6 @@
 import IxCC.Recheck.OptReplayCore
 import IxCC.Cfg.Rc.NatCells
+import IxCC.Cfg.Rc.NatCells.Box
 import IxCC.X86.Exe.ValidateK
 import IxCC.CompileClaim
 
@@ -7,7 +8,8 @@ import IxCC.CompileClaim
 
 `ixcc compile --nat-cells` (only with `--replay-only`): the plain-RC `--opt` producer
 (`OptReplay.finishPlainRcOptWith`'s steps) with the lowering `Cfg.Rc.ArrayInline.lowerPublic` under
-`natCells := true`. It emits an object (`-o`) and, with `--exe FILE --no-embed-cert`, the
+`natCells := true`, the optimized `Fir` first given its explicit word coercions
+(`Cfg.Rc.NatCells.Box.run`). It emits an object (`-o`) and, with `--exe FILE --no-embed-cert`, the
 executable of the first root (`buildExe`), and no certificate: there is no replay, so nothing
 about the object is checked beyond what the producer's own steps check.
 
@@ -89,6 +91,8 @@ def cellsReps (lowered : Cfg.Rc.Public.Lowered) (f : Lir.FunId) :
 def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp (nativeArrays := true)
+  let boxed := Cfg.Rc.NatCells.Box.run front.firRawOpt
+  let front := { front with firRawOpt := boxed, fir := Own.Plain.plainLowerFir boxed }
   do
     (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
