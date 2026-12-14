@@ -475,6 +475,219 @@ def versionOddLoopOk (F : Func) (h : Label) (nodes leafExits nonLeafExits : List
         blk.term.edges.all fun e =>
           e.target != h || decide (u < h) || decide (cut ≤ u)
 
+private inductive LoopParity where
+  | odd
+  | even
+  | unknown
+  deriving DecidableEq, BEq, Inhabited
+
+private def LoopParity.join : LoopParity → LoopParity → LoopParity
+  | .odd, .odd => .odd
+  | .even, .even => .even
+  | _, _ => .unknown
+
+private def LoopParity.meet : LoopParity → LoopParity → LoopParity
+  | .unknown, p => p
+  | p, .unknown => p
+  | .odd, .odd => .odd
+  | .even, .even => .even
+  | _, _ => .unknown
+
+private def LoopParity.xor : LoopParity → LoopParity → LoopParity
+  | .odd, .odd => .even
+  | .even, .even => .even
+  | .odd, .even => .odd
+  | .even, .odd => .odd
+  | _, _ => .unknown
+
+private def LoopParity.mul : LoopParity → LoopParity → LoopParity
+  | .even, _ => .even
+  | _, .even => .even
+  | .odd, .odd => .odd
+  | _, _ => .unknown
+
+private def LoopParity.or : LoopParity → LoopParity → LoopParity
+  | .odd, _ => .odd
+  | _, .odd => .odd
+  | .even, .even => .even
+  | _, _ => .unknown
+
+private def LoopParity.and : LoopParity → LoopParity → LoopParity
+  | .even, _ => .even
+  | _, .even => .even
+  | .odd, .odd => .odd
+  | _, _ => .unknown
+
+private def loopArgParity (pm : Src.NatMap LoopParity) : Arg → LoopParity
+  | .imm k => if k &&& 1 == 0 then .even else .odd
+  | .v x => pm.getD x .unknown
+
+private def stepLoopStmtParity (pm : Src.NatMap LoopParity) : Stmt → Src.NatMap LoopParity
+  | .assign x r =>
+      let p : LoopParity := match r with
+        | .arg a => loopArgParity pm a
+        | .bin .add .w64 a b | .bin .sub .w64 a b | .bin .xor .w64 a b =>
+            (loopArgParity pm a).xor (loopArgParity pm b)
+        | .bin .mul .w64 a b => (loopArgParity pm a).mul (loopArgParity pm b)
+        | .bin .or .w64 a b => (loopArgParity pm a).or (loopArgParity pm b)
+        | .bin .and .w64 a b => (loopArgParity pm a).and (loopArgParity pm b)
+        | .bin .shl .w64 a (.imm k) =>
+            if (k &&& 63) != 0 then .even else loopArgParity pm a
+        | .select _ _ _ _ t f => (loopArgParity pm t).join (loopArgParity pm f)
+        | .addr m =>
+            let pb := match m.base with
+              | none => LoopParity.even
+              | some (.v v) => pm.getD v .unknown
+              | some .ctx => .unknown
+            let pi := match m.index with
+              | none => LoopParity.even
+              | some (v, .one) => pm.getD v .unknown
+              | some (_, _) => .even
+            let pbi := match m.base, m.index with
+              | some (.v b), some (i, .one) =>
+                  if b == i then LoopParity.even else pb.xor pi
+              | _, _ => pb.xor pi
+            let pd := if m.disp % 2 == 0 then LoopParity.even else .odd
+            pbi.xor pd
+        | _ => .unknown
+      pm.insert x p
+  | .limb r1 r2 _ => (pm.insert r1 .unknown).insert r2 .unknown
+  | .call rs _ _ => rs.foldl (fun m r => m.insert r .unknown) pm
+  | .store .. => pm
+
+private def loopMarkAndOdd :
+    Nat → Src.NatMap LoopParity → Src.NatMap (VReg × VReg) → VReg → Src.NatMap LoopParity
+  | 0, pm, _, _ => pm
+  | fuel + 1, pm, ap, x =>
+      match ap.get? x with
+      | some (x1, x2) =>
+          let pm1 := (pm.insert x1 ((pm.getD x1 .unknown).meet .odd)).insert x2
+            ((pm.getD x2 .unknown).meet .odd)
+          loopMarkAndOdd fuel (loopMarkAndOdd fuel pm1 ap x1) ap x2
+      | none => pm
+
+private def loopParityFromCondImm (w : Width) (c : Cond) (k : Word) (res : Bool) : LoopParity :=
+  if w != .w64 then .unknown
+  else
+    match c, res with
+    | .eq, true => if k &&& 1 == 0 then .even else .odd
+    | .tnz, true => if k == 1 then .odd else .unknown
+    | .tnz, false => if k &&& 1 == 1 then .even else .unknown
+    | .tz, true => if k &&& 1 == 1 then .even else .unknown
+    | .tz, false => if k == 1 then .odd else .unknown
+    | _, _ => .unknown
+
+private def loopRefineBr (pm : Src.NatMap LoopParity) (ap : Src.NatMap (VReg × VReg))
+    (c : Cond) (w : Width) (a b : Arg) (res : Bool) : Src.NatMap LoopParity :=
+  let applySide (x : VReg) (k : Word) : Src.NatMap LoopParity :=
+    let p := loopParityFromCondImm w c k res
+    let pm1 := if p == .unknown then pm else pm.insert x ((pm.getD x .unknown).meet p)
+    let isTnzOdd := w == .w64 && k == 1 && ((c == .tnz && res) || (c == .tz && !res))
+    if isTnzOdd then loopMarkAndOdd 8 pm1 ap x else pm1
+  match a, b with
+  | .v x, .imm k => applySide x k
+  | .imm k, .v x => applySide x k
+  | _, _ => pm
+
+private def loopEvalBrParity (pm : Src.NatMap LoopParity)
+    (c : Cond) (w : Width) (a b : Arg) : Option Bool :=
+  let checkSide (p : LoopParity) (k : Word) : Option Bool :=
+    if w == .w64 && k == 1 then
+      match c, p with
+      | .tnz, .odd => some true
+      | .tnz, .even => some false
+      | .tz, .even => some true
+      | .tz, .odd => some false
+      | _, _ => none
+    else none
+  match a, b with
+  | .v x, .imm k => checkSide (pm.getD x .unknown) k
+  | .imm k, .v x => checkSide (pm.getD x .unknown) k
+  | _, _ => none
+
+/-- Compute the loop blocks `u ∈ nodes` whose unconditional `.jump h(args)` back-edge
+preserves oddness of every tested header parameter `testParamIdxs` when
+`h.params[testParamIdxs]` and `outerTestRegs` are odd on entry to `h`.
+Fast-copy back-edges from blocks in this set target `fastNodeBase` directly instead of
+re-dispatching through `dispLbl`. -/
+def fastBackStaySet (F : Func) (h : Label) (nodes : List Label)
+    (testParamIdxs : List Nat) (outerTestRegs : List VReg) : Src.NatSet :=
+  let nodeSet := Src.NatSet.ofList nodes
+  let hParams := (F.blocks[h]?.map (·.params)).getD []
+  let pmH0 := outerTestRegs.foldl (init := (Src.NatMap.leaf : Src.NatMap LoopParity))
+    fun m r => m.insert r .odd
+  let pmH := testParamIdxs.foldl (init := pmH0) fun m idx =>
+    match hParams[idx]? with
+    | some p => m.insert p .odd
+    | none => m
+  let meetMap (a b : Src.NatMap LoopParity) : Src.NatMap LoopParity :=
+    a.toList.foldl (init := .leaf) fun acc (x, pa) =>
+      let p := pa.join (b.getD x .unknown)
+      if p == .unknown then acc else acc.insert x p
+  let propEdge (inMaps : Src.NatMap (Src.NatMap LoopParity)) (inSeen : Src.NatSet)
+      (e : Edge) (pmEdge : Src.NatMap LoopParity) :
+      Src.NatMap (Src.NatMap LoopParity) × Src.NatSet :=
+    if e.target != h && nodeSet.contains e.target then
+      match F.blocks[e.target]? with
+      | none => (inMaps, inSeen)
+      | some tBlk =>
+          let pVals := e.args.map (loopArgParity pmEdge)
+          let pmTgt := (tBlk.params.zip pVals).foldl (init := pmEdge) fun m (p, pv) =>
+            m.insert p pv
+          if inSeen.contains e.target then
+            (inMaps.insert e.target (meetMap (inMaps.getD e.target .leaf) pmTgt), inSeen)
+          else
+            (inMaps.insert e.target pmTgt, inSeen.insert e.target)
+    else (inMaps, inSeen)
+  let initMaps : Src.NatMap (Src.NatMap LoopParity) := (Src.NatMap.leaf).insert h pmH
+  let initSeen : Src.NatSet := Src.NatSet.insert .leaf h
+  let (_, _, stay) := nodes.foldl (init := (initMaps, initSeen, (.leaf : Src.NatSet)))
+    fun (inMaps, inSeen, stay) u =>
+      if !inSeen.contains u then (inMaps, inSeen, stay)
+      else match F.blocks[u]? with
+      | none => (inMaps, inSeen, stay)
+      | some blk =>
+          let pm0 := inMaps.getD u .leaf
+          let (pm1, ap) := blk.body.toList.foldl
+            (init := (pm0, (Src.NatMap.leaf : Src.NatMap (VReg × VReg))))
+            fun (pm, apAcc) s =>
+              let ap' := match s with
+                | .assign x (.bin .and .w64 (.v r1) (.v r2)) => apAcc.insert x (r1, r2)
+                | _ => apAcc
+              (stepLoopStmtParity pm s, ap')
+          match blk.term with
+          | .jump e =>
+              if e.target == h then
+                let allOdd := testParamIdxs.all fun idx =>
+                  match e.args[idx]? with
+                  | some a => loopArgParity pm1 a == .odd
+                  | none => false
+                (inMaps, inSeen, if allOdd then Src.NatSet.insert stay u else stay)
+              else
+                let (m', s') := propEdge inMaps inSeen e pm1
+                (m', s', stay)
+          | .br c w a b t f =>
+              let outs : List (Edge × Src.NatMap LoopParity) :=
+                match loopEvalBrParity pm1 c w a b with
+                | some true => [(t, loopRefineBr pm1 ap c w a b true)]
+                | some false => [(f, loopRefineBr pm1 ap c w a b false)]
+                | none =>
+                    [(t, loopRefineBr pm1 ap c w a b true),
+                     (f, loopRefineBr pm1 ap c w a b false)]
+              let (m', s') := outs.foldl (init := (inMaps, inSeen))
+                fun (mAcc, sAcc) (e, pmE) => propEdge mAcc sAcc e pmE
+              (m', s', stay)
+          | .brOvf o x a b ok ovf =>
+              let px := match o with
+                | .addC | .subB => (loopArgParity pm1 a).xor (loopArgParity pm1 b)
+                | .mulOvf => (loopArgParity pm1 a).mul (loopArgParity pm1 b)
+              let pm2 := pm1.insert x px
+              let (m1, s1) := propEdge inMaps inSeen ok pm2
+              let (m2, s2) := propEdge m1 s1 ovf pm2
+              (m2, s2, stay)
+          | _ => (inMaps, inSeen, stay)
+  stay
+
 /-- Build the odd-fixnum versioned function for loop `(h, nodes)`.
 Layout:
 - `[0 .. maxNode]`: original prefix & slow loop (outside edges `u → h` redirected to `disp = cut`;
@@ -484,9 +697,9 @@ Layout:
 - `cut + 1`: `slowHop` (`jump h(dispParams)`).
 - `cut + 2`: `fastHop` (`jump fastBase(dispParams)`).
 - `cut + 3 .. cut + 3 + T - 1`: `slowTramps`.
-- `fastBase = cut + 3 + T`: `K` fast loop blocks (whose back-edges to `h` re-enter `disp = cut`
-  so an even (cell) value automatically falls back to the slow loop while keeping every
-  fast-header variable provably odd!) + `E` fast leaf exits + `T` fast trampolines.
+- `fastBase = cut + 3 + T`: `K` fast loop blocks (odd-preserving `.jump h` back-edges jump
+  directly to `fastBase`, bypassing `disp`; other back-edges re-enter `disp = cut` so an even
+  value falls back to the slow loop) + `E` fast leaf exits + `T` fast trampolines.
 - `[cut + delta .. n + delta - 1]`: shifted suffix blocks. -/
 def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Label)
     (testParamIdxs : List Nat) (outerTestRegs : List VReg) (off : VReg) : Func :=
@@ -534,8 +747,9 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
     else match listIndexOf nonLeafExits tgt with
     | some tidx => slowTrampBase + tidx
     | none => remapOrig tgt
-  let remapFastTarget (tgt : Label) : Label :=
-    if tgt == h then dispLbl
+  let staySet := fastBackStaySet F h nodes testParamIdxs outerTestRegs
+  let remapFastTarget (stayFast : Bool) (tgt : Label) : Label :=
+    if tgt == h then (if stayFast then fastNodeBase else dispLbl)
     else if nodeSet.contains tgt then
       match listIndexOf nodes tgt with
       | some idx => fastNodeBase + idx
@@ -561,7 +775,7 @@ def buildVersionedOddFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits :
     let blk := F.blocks[b]!
     { params := blk.params.map (loopMapReg clonedDefs off 1)
       body := blk.body.map (loopMapStmt clonedDefs off 1)
-      term := mapLoopTerm clonedDefs off 1 remapFastTarget blk.term
+      term := mapLoopTerm clonedDefs off 1 (remapFastTarget (staySet.contains b)) blk.term
       cold := blk.cold }
   let fastExits : List Block := leafExits.map fun b =>
     let blk := F.blocks[b]!

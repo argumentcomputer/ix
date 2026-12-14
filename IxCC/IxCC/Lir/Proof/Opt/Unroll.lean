@@ -3461,8 +3461,8 @@ private def verRemapSlowTarget (tgt : Nat) : Nat :=
   | some tidx => verSlowTrampBase h nodes + tidx
   | none => verRemapOrig h nodes leafExits nonLeafExits tgt
 
-private def verRemapFastTarget (tgt : Nat) : Nat :=
-  if tgt == h then verDisp h nodes
+private def verRemapFastTarget (stayFast : Bool) (tgt : Nat) : Nat :=
+  if tgt == h then (if stayFast then verFastNodeBase h nodes nonLeafExits else verDisp h nodes)
   else if (Src.NatSet.ofList nodes).contains tgt then
     match listIndexOf nodes tgt with
     | some idx => verFastNodeBase h nodes nonLeafExits + idx
@@ -3591,7 +3591,8 @@ private theorem buildVersioned_blocks_fastNode {idx b : Nat} {B : Block}
       some { params := B.params.map (loopMapReg (collectBlocksDefs F (nodes ++ leafExits)) off 1)
              body := B.body.map (loopMapStmt (collectBlocksDefs F (nodes ++ leafExits)) off 1)
              term := mapLoopTerm (collectBlocksDefs F (nodes ++ leafExits)) off 1
-               (verRemapFastTarget h nodes leafExits nonLeafExits) B.term
+               (verRemapFastTarget h nodes leafExits nonLeafExits
+                 ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains b)) B.term
              cold := B.cold } := by
   have hidxLt : idx < nodes.length := (List.getElem?_eq_some_iff.1 hidx).1
   have hget : F.blocks[b]! = B := array_getElem!_of_getElem? hB
@@ -4511,8 +4512,9 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
       takeEdge F { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₁, d₁⟩ :: rest₁ }
         ⟨fi, u, pos, ρ₁, d₁⟩ rest₁ ρ₁ e = .next s₁' b →
       let qLbl := if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx
+      let stayFast := (fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u
       let qRemap := if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
-                    else verRemapFastTarget h nodes leafExits nonLeafExits
+                    else verRemapFastTarget h nodes leafExits nonLeafExits stayFast
       let qEdge : Edge := { target := qRemap e.target, args := e.args.map (loopMapArg clonedDefs off c) }
       ∃ cStep s₂',
         step q { mem := mem, ctx := ctx, stack := ⟨fi, qLbl, pos, ρ₂fr, d₂⟩ :: rest₂ } =
@@ -4577,18 +4579,79 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   · have hc1 : c = 1 := by omega
                     subst hc1
                     simp only [Nat.one_ne_zero, ↓reduceIte]
-                    have hremF : verRemapFastTarget h nodes leafExits nonLeafExits e.target = verDisp h nodes := by
-                      simp [verRemapFastTarget, hth]
-                    have hchgF : decide (verDisp h nodes ≤ verFastNodeBase h nodes nonLeafExits + idx) = true :=
-                      decide_eq_true (by unfold verDisp verFastNodeBase; omega)
-                    obtain ⟨cStep, s₂', hgo⟩ := dispDispatch mem ctx ρ₁ ρ₁' ρ₂ d₁ d₂ rest₁ rest₂ vs hBlk avH
-                      (verFastNodeBase h nodes nonLeafExits + idx) pos ρ₂fr
-                      { target := verRemapFastTarget h nodes leafExits nonLeafExits e.target,
-                        args := e.args.map (loopMapArg clonedDefs off 1) } true
-                      hhB havH havHsub hbp hcopy.1 hpd1 hrest hev2 hremF hchgF
-                    refine ⟨cStep, s₂', fun hst => ?_⟩
-                    obtain ⟨hstar, hle, hrel'⟩ := hgo hst
-                    exact ⟨hstar, by rw [hbp1]; exact hle, by rw [hth]; exact hrel'⟩
+                    let stayFast :=
+                      (fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u
+                    by_cases hstay : stayFast = true
+                    · have hparDefs : ∀ d ∈ hBlk.params, clonedDefs.contains d = true :=
+                        (collectBlocksDefs_mem
+                          (List.mem_append_left _ (List.mem_of_getElem? hh0)) hhB).1
+                      obtain ⟨ρ₂', hbp2, hcopyN⟩ :=
+                        hcopy.1.toCopyLeaf (c := 1) |>.bindParams_defs hparDefs hbp
+                      have hcopyH :
+                          LoopCopyRel clonedDefs off 1 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                        hcopyN.mono fun x hx => by
+                          rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                      have hremF :
+                          verRemapFastTarget h nodes leafExits nonLeafExits stayFast e.target =
+                            verFastNodeBase h nodes nonLeafExits := by
+                        simp [verRemapFastTarget, hth, hstay]
+                      have hB' := buildVersioned_blocks_fastNode F h nodes leafExits nonLeafExits
+                        testParamIdxs outerTestRegs off hh0 hhB
+                      simp only [Nat.add_zero] at hB'
+                      have hback :
+                          decide (verFastNodeBase h nodes nonLeafExits ≤
+                            verFastNodeBase h nodes nonLeafExits + idx) = true :=
+                        decide_eq_true (Nat.le_add_right _ _)
+                      refine ⟨1,
+                        { mem := mem, ctx := ctx,
+                          stack :=
+                            ⟨fi, verFastNodeBase h nodes nonLeafExits, 0, ρ₂', d₂⟩ :: rest₂ },
+                        fun hst => ?_⟩
+                      have hte2 :
+                          takeEdge F'
+                            { mem := mem, ctx := ctx,
+                              stack :=
+                                ⟨fi, verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ ::
+                                  rest₂ }
+                            ⟨fi, verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩
+                            rest₂ ρ₂
+                            { target :=
+                                verRemapFastTarget h nodes leafExits nonLeafExits stayFast e.target,
+                              args := e.args.map (loopMapArg clonedDefs off 1) } =
+                          .next
+                            { mem := mem, ctx := ctx,
+                              stack :=
+                                ⟨fi, verFastNodeBase h nodes nonLeafExits, 0, ρ₂', d₂⟩ :: rest₂ }
+                            true := by
+                        rw [hremF, ← hback]
+                        exact takeEdge_ok hev2 hB' hbp2
+                      refine ⟨star_of_step (hst.trans hte2), by simp [hbp1],
+                        ⟨rfl, rfl, .cons ?_ hrest⟩⟩
+                      rw [hth]
+                      simpa using VersionFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                        (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                        (off := off) (availMap := availMap) (isTop := true)
+                        (b := h) (idx := 0) (c := 1) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                        (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                        (by simpa using hcopyH)
+                    · have hstayF : stayFast = false := Bool.eq_false_iff.mpr hstay
+                      have hremF :
+                          verRemapFastTarget h nodes leafExits nonLeafExits stayFast e.target =
+                            verDisp h nodes := by
+                        simp [verRemapFastTarget, hth, hstayF]
+                      have hchgF :
+                          decide (verDisp h nodes ≤
+                            verFastNodeBase h nodes nonLeafExits + idx) = true :=
+                        decide_eq_true (by unfold verDisp verFastNodeBase; omega)
+                      obtain ⟨cStep, s₂', hgo⟩ := dispDispatch mem ctx ρ₁ ρ₁' ρ₂ d₁ d₂ rest₁ rest₂
+                        vs hBlk avH (verFastNodeBase h nodes nonLeafExits + idx) pos ρ₂fr
+                        { target :=
+                            verRemapFastTarget h nodes leafExits nonLeafExits stayFast e.target,
+                          args := e.args.map (loopMapArg clonedDefs off 1) } true
+                        hhB havH havHsub hbp hcopy.1 hpd1 hrest hev2 hremF hchgF
+                      refine ⟨cStep, s₂', fun hst => ?_⟩
+                      obtain ⟨hstar, hle, hrel'⟩ := hgo hst
+                      exact ⟨hstar, by rw [hbp1]; exact hle, by rw [hth]; exact hrel'⟩
                 · -- Forward internal edge `e.target ∈ nodes ∧ u < e.target` (`0 ≤ 0`)!
                   have ht_ne_h : e.target ≠ h := Nat.ne_of_gt (Nat.lt_of_le_of_lt (hf.h_le_node huMem) hult)
                   have hbp0 : decide (e.target ≤ u) = false := decide_eq_false (Nat.not_le.2 hult)
@@ -4612,7 +4675,9 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       · exact .inr h1
                       · exact .inl h2
                   have hrem : (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
-                      else verRemapFastTarget h nodes leafExits nonLeafExits) e.target =
+                      else verRemapFastTarget h nodes leafExits nonLeafExits
+                        ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
+                      e.target =
                       if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx' := by
                     have hneB : (e.target == h) = false := beq_false_of_ne ht_ne_h
                     have hmemB : (Src.NatSet.ofList nodes).contains e.target = true := (natSet_ofList_contains nodes e.target).2 htn
@@ -4635,7 +4700,10 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx', 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                      { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits else verRemapFastTarget h nodes leafExits nonLeafExits) e.target,
+                      { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
+                            else verRemapFastTarget h nodes leafExits nonLeafExits
+                              ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
+                          e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
                       .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else verFastNodeBase h nodes nonLeafExits + idx', 0, ρ₂', d₂⟩ :: rest₂ } false := by
                     rw [hrem, ← hfwd]; exact takeEdge_ok hev2 hB' (by rw [hpar']; exact hbp2)
@@ -4660,7 +4728,9 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       · exact .inr h1
                       · exact .inl h2
                   have hrem : (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
-                      else verRemapFastTarget h nodes leafExits nonLeafExits) e.target =
+                      else verRemapFastTarget h nodes leafExits nonLeafExits
+                        ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
+                      e.target =
                       if c = 0 then verRemapOrig h nodes leafExits nonLeafExits e.target
                       else verFastExitBase h nodes nonLeafExits + eidx := by
                     have hneB : (e.target == h) = false := beq_false_of_ne ht_ne_h
@@ -4697,7 +4767,10 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           else verFastExitBase h nodes nonLeafExits + eidx, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                      { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits else verRemapFastTarget h nodes leafExits nonLeafExits) e.target,
+                      { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
+                            else verRemapFastTarget h nodes leafExits nonLeafExits
+                              ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
+                          e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
                       .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then verRemapOrig h nodes leafExits nonLeafExits e.target
                           else verFastExitBase h nodes nonLeafExits + eidx, 0, ρ₂', d₂⟩ :: rest₂ } false := by
@@ -4714,7 +4787,9 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   have htidxLt : tidx < nonLeafExits.length := (List.getElem?_eq_some_iff.1 htidx).1
                   let trampLbl := (if c = 0 then verSlowTrampBase h nodes else verFastTrampBase h nodes leafExits nonLeafExits) + tidx
                   have hrem : (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
-                      else verRemapFastTarget h nodes leafExits nonLeafExits) e.target = trampLbl := by
+                      else verRemapFastTarget h nodes leafExits nonLeafExits
+                        ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
+                      e.target = trampLbl := by
                     have hneB : (e.target == h) = false := beq_false_of_ne ht_ne_h
                     have hnnB : (Src.NatSet.ofList nodes).contains e.target = false := (natSet_ofList_contains_false nodes e.target).2 htnn
                     have hnlNone : listIndexOf leafExits e.target = none := listIndexOf_none_of_not_mem htNotLeaf
@@ -4758,7 +4833,10 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, e.target + delta, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte1 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                      { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits else verRemapFastTarget h nodes leafExits nonLeafExits) e.target,
+                      { target := (if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
+                            else verRemapFastTarget h nodes leafExits nonLeafExits
+                              ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u))
+                          e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
                       .next { mem := mem, ctx := ctx, stack := ⟨fi, trampLbl, 0, ρ₂t, d₂⟩ :: rest₂ } false := by
                     rw [hrem, ← hfwd1]; exact takeEdge_ok hev2 htramp hbpt
@@ -5082,6 +5160,7 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
             let qLbl := if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx
             let qRemap := if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
                           else verRemapFastTarget h nodes leafExits nonLeafExits
+                            ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u)
             have hB2 : ∃ B2, F'.blocks[qLbl]? = some B2 ∧
                 ∃ (hsz : B2.body.size = blk.body.size),
                 (∀ k (hk : k < blk.body.size), B2.body[k]'(hsz ▸ hk) = loopMapStmt clonedDefs off c (blk.body[k]'hk)) ∧
@@ -5472,6 +5551,7 @@ theorem versionOddLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
             let qLbl := if c = 0 then u else verFastNodeBase h nodes nonLeafExits + idx
             let qRemap := if c = 0 then verRemapSlowTarget h nodes leafExits nonLeafExits
                           else verRemapFastTarget h nodes leafExits nonLeafExits
+                            ((fastBackStaySet F h nodes testParamIdxs outerTestRegs).contains u)
             have hB2 : ∃ B2, F'.blocks[qLbl]? = some B2 ∧ B2.body.size = blk.body.size ∧
                 B2.term = mapLoopTerm clonedDefs off c qRemap blk.term := by
               by_cases hc0 : c = 0

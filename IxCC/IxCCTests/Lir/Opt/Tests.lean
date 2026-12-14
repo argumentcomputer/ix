@@ -515,10 +515,73 @@ def unitStructural : IO Unit := do
   | none => throw (IO.userError "[version-odd-loop] versionOddLoopSite returned none!")
   | some q =>
       unless q.wellFormed do throw (IO.userError s!"[version-odd-loop] ill-formed: {q.check}")
+      -- Fast back-edge from `b3` (`n' = n - 2`, odd) bypasses `dispLbl` (4) and targets
+      -- `fastNodeBase` (7) directly, leaving zero per-iteration tag dispatch.
+      let qF := q.funcs[0]!
+      let fastLatchTargets := (qF.blocks[9]!.term.edges).map (·.target)
+      unless fastLatchTargets == [7] do
+        throw (IO.userError
+          s!"[version-odd-loop] expected fast latch -> [7], got {fastLatchTargets}")
       match evalEqual pOddLoop q [[1], [3], [11], [21], [2], [8]] with
       | .error e => throw (IO.userError s!"[version-odd-loop] {e}")
       | .ok () => pure ()
   expectOk "version-odd-loop-full" pOddLoop [[1], [3], [11], [21], [2], [8]]
+
+  -- 5c1. Mixed odd/unknown back-edges: odd fast latch jumps directly to `fastNodeBase`,
+  -- while unknown-parity call latch still re-dispatches via `dispLbl` to reach slow loop.
+  let pMixedOddLoop : Program :=
+    { funcs := #[
+        mkFunc [0] 1 #[
+          { params := [], body := #[], term := .jump ⟨1, [.v 0, .imm 1]⟩ },
+          -- b1: loop(n, acc); if n == 1 then exit else tag check
+          { params := [1, 2], body := #[], term := .br .eq .w64 (.v 1) (.imm 1) ⟨7, []⟩ ⟨2, []⟩ },
+          -- b2: if (n & 1) != 0 then branch on n == 5 else slow fallback
+          { params := [], body := #[], term := .br .tnz .w64 (.v 1) (.imm 1) ⟨3, []⟩ ⟨6, []⟩ },
+          -- b3: if n == 5 then call helper (may return even) else fast n' = n - 2
+          { params := [], body := #[], term := .br .eq .w64 (.v 1) (.imm 5) ⟨5, []⟩ ⟨4, []⟩ },
+          -- b4 (hot odd back-edge): n' = n - 2; acc' = acc + 2; jump b1(n', acc')
+          { params := []
+            body := #[
+              .assign 3 (.bin .sub .w64 (.v 1) (.imm 2)),
+              .assign 4 (.bin .add .w64 (.v 2) (.imm 2))
+            ]
+            term := .jump ⟨1, [.v 3, .v 4]⟩ },
+          -- b5 (unknown-parity call back-edge): n2 = call f1(n); jump b1(n2, acc)
+          { params := []
+            body := #[.call [5] 1 [.v 1]]
+            term := .jump ⟨1, [.v 5, .v 2]⟩ },
+          -- b6 (even fallback): ret acc + 1000
+          { params := []
+            body := #[.assign 6 (.bin .add .w64 (.v 2) (.imm 1000))]
+            term := .ret [.v 6] },
+          -- b7: ret acc
+          { params := [], body := #[], term := .ret [.v 2] }
+        ],
+        -- f1(x): returns x - 1 (even when x is odd, forcing slow fallback!)
+        mkFunc [0] 1 #[
+          { params := []
+            body := #[.assign 1 (.bin .sub .w64 (.v 0) (.imm 1))]
+            term := .ret [.v 1] }
+        ]
+      ]
+      main := 0 }
+  match versionOddLoopSite pMixedOddLoop 0 1 [0] [] with
+  | none => throw (IO.userError "[version-odd-loop-mixed] versionOddLoopSite returned none!")
+  | some q =>
+      unless q.wellFormed do
+        throw (IO.userError s!"[version-odd-loop-mixed] ill-formed: {q.check}")
+      let qF := q.funcs[0]!
+      -- nodes = [1,2,3,4,5], cut = dispLbl = 6, fastNodeBase = 9;
+      -- fast b4 (blk 12) stays fast (-> 9); fast b5 (blk 13) re-dispatches (-> 6).
+      let fastOddTargets := (qF.blocks[12]!.term.edges).map (·.target)
+      let fastUnkTargets := (qF.blocks[13]!.term.edges).map (·.target)
+      unless fastOddTargets == [9] && fastUnkTargets == [6] do
+        throw (IO.userError
+          s!"[version-odd-loop-mixed] bad targets odd={fastOddTargets} unk={fastUnkTargets}")
+      match evalEqual pMixedOddLoop q [[1], [3], [5], [9], [2], [8]] with
+      | .error e => throw (IO.userError s!"[version-odd-loop-mixed] {e}")
+      | .ok () => pure ()
+  expectOk "version-odd-loop-mixed-full" pMixedOddLoop [[1], [3], [5], [9], [2], [8]]
 
   -- 5c2. Entry tail-call inlining (`inlineTailSite`) exposing odd constants to a loop
   let pTailWrap : Program :=

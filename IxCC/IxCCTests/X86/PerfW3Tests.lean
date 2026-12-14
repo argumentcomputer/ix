@@ -90,7 +90,8 @@ private def k1Cases : List (String × List Nat × List Nat × Bool) :=
    ("sfib",        [1000],           [20],         false),
    ("even-odd",    [1001],           [21],         false)]
 
-private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptReplayCert × RcOptReplayCert) := do
+private def runOptReplayBenchmarks (work : FilePath) :
+    IO (Recheck.Input × OptReplayCert × RcOptReplayCert) := do
   printlnFlush "=== Part 1: Certified --opt Replay (Zero-RC & Plain-RC) & 14-GPR on K1 Fixtures ==="
   let tools : Rt.Native.Tools := { work := work / "opt-k1" }
   IO.FS.createDirAll tools.work
@@ -137,9 +138,11 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
     need (natBase.obs == natBase14.obs && natBase.value == natBase14.value)
       s!"{name}: native mismatch base13 vs base14"
     need (natBase.obs == natOpt.obs && natBase.value == natOpt.value)
-      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) opt13=({natOpt.obs},{natOpt.value})"
+      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) \
+        opt13=({natOpt.obs},{natOpt.value})"
     need (natBase.obs == natOpt14.obs && natBase.value == natOpt14.value)
-      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) opt14=({natOpt14.obs},{natOpt14.value})"
+      s!"{name}: native mismatch base=({natBase.obs},{natBase.value}) \
+        opt14=({natOpt14.obs},{natOpt14.value})"
 
     let stmts0 := countStmts baseArt.lowered.program
     let stmts1 := countStmts optArt.optLir
@@ -161,7 +164,8 @@ private def runOptReplayBenchmarks (work : FilePath) : IO (Recheck.Input × OptR
 
     printlnFlush s!"  [zero-RC] {name} {args} (sim {simArgs}): obs={natOpt.obs.getD "-"} | \
       stmts {stmts0}→{stmts1} ({pctDelta stmts0 stmts1}) | \
-      text base={text0}B (14r={text0_14}B), opt={text1}B ({pctDelta text0 text1}), opt14={text14}B ({pctDelta text0 text14}) | \
+      text base={text0}B (14r={text0_14}B), opt={text1}B ({pctDelta text0 text1}), \
+      opt14={text14}B ({pctDelta text0 text14}) | \
       typed {tSteps0}→{tSteps1} ({pctDelta tSteps0 tSteps1}), opt14={tSteps14} | \
       bytes {bSteps0}→{bSteps1} ({pctDelta bSteps0 bSteps1}), opt14={bSteps14} | \
       spills base {spBase13}→{spBase14}, opt {spOpt13}→{spOpt14} ({rbpFlag})"
@@ -369,8 +373,10 @@ private def measurePressureOne (tools : IxCCTests.Backend.Native.Tools)
 
   let env13 : Xv.Xl.Env := { allowRbp := false }
   let env14 : Xv.Xl.Env := { allowRbp := true }
-  let cfg13 : Backend.Config := { provenance := testProv, reps := wordReps args.length, env := env13 }
-  let cfg14 : Backend.Config := { provenance := testProv, reps := wordReps args.length, env := env14 }
+  let cfg13 : Backend.Config :=
+    { provenance := testProv, reps := wordReps args.length, env := env13 }
+  let cfg14 : Backend.Config :=
+    { provenance := testProv, reps := wordReps args.length, env := env14 }
 
   -- IRC Graph Coloring & LinearScan: 13 GPR vs 14 GPR
   let alloc13 ← IO.ofExcept (Xv.Alloc.run env13 xv)
@@ -451,7 +457,8 @@ private def measurePressureOne (tools : IxCCTests.Backend.Native.Tools)
   let lsSp13 := countSpillSlots ls13.program
   let lsSp14 := countSpillSlots ls14.program
   need (sp14 < sp13) s!"{name}: expected IRC 14-reg spills ({sp14}) < 13-reg spills ({sp13})"
-  need (lsSp14 < lsSp13) s!"{name}: expected LinearScan 14-reg spills ({lsSp14}) < 13-reg spills ({lsSp13})"
+  need (lsSp14 < lsSp13)
+    s!"{name}: expected LinearScan 14-reg spills ({lsSp14}) < 13-reg spills ({lsSp13})"
 
   let sz13 := art13.encoded.text.size
   let sz14 := art14.encoded.text.size
@@ -670,7 +677,8 @@ private def jmpFallUnalignedOk : Bool :=
   match jmpFallProg.checkK with
   | .error _ => false
   | .ok checked =>
-    match X86.StreamCompact.encodeWith checked plan, X86.StreamCompact.encodeKWith checked planK with
+    match X86.StreamCompact.encodeWith checked plan,
+          X86.StreamCompact.encodeKWith checked planK with
     | .ok c1, .ok c2 =>
       let instrBytes := X86.Stream.instructionSize addRaxRdi
       let expectedSize := instrBytes + instrBytes + 1
@@ -686,10 +694,11 @@ private def jmpFallUnalignedOk : Bool :=
        let base : X86.Word := 0x1000
        let rsp0 : X86.Word := 0x4000
        let mem0 : X86.Memory :=
-         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } : X86.Memory).write64 rsp0 retAddr
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } :
+           X86.Memory).write64 rsp0 retAddr
        let core0 : X86.Core :=
-         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg .rsp rsp0
-           |>.setReg .rax 10 |>.setReg .rdi 7)
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg
+           .rsp rsp0 |>.setReg .rax 10 |>.setReg .rdi 7)
        let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
        let bytes := X86.ByteEval.run text base 3 ⟨core0, base, {}⟩
        match typed.status, bytes with
@@ -699,23 +708,33 @@ private def jmpFallUnalignedOk : Bool :=
        | _, _ => false)
     | _, _ => false
 
+private def jmpFallOneNopProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[addRaxRdi, addRaxRdi, addRaxRdi], terminator := .jump 1 },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
 private def jmpFallAlignedOk : Bool :=
   let opts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true, alignBytes := 16 }
   let aligned : Nat → Bool := fun i => i == 1
+  -- Block 0 is 3B, so falling through to 16B-aligned block 1 would cross 13B (2 NOPs);
+  -- `skipFallForAlign` emits a 2-byte `jmp rel8` over the 11B pad.
   let plan := X86.Layout.planCompact jmpFallProg aligned opts
   let planK := X86.Layout.planCompactK jmpFallProg aligned opts
   let pad1 := (plan.at 1).padBefore
   plan == planK &&
-  (plan.at 0).jmpFall && !(plan.at 0).jmpShort &&
-  pad1 > 0 && pad1 != 1 &&
+  !(plan.at 0).jmpFall && (plan.at 0).jmpShort &&
+  pad1 == 11 &&
   X86.Compact.blockStartWith jmpFallProg plan 1 % 16 == 0 &&
   match jmpFallProg.checkK with
   | .error _ => false
   | .ok checked =>
-    match X86.StreamCompact.encodeWith checked plan, X86.StreamCompact.encodeKWith checked planK with
+    match X86.StreamCompact.encodeWith checked plan,
+          X86.StreamCompact.encodeKWith checked planK with
     | .ok c1, .ok c2 =>
       let text := c1.output.text
-      let padSteps := (X86.Compact.nopLengths pad1).length
       c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
       c1.output.relocations == c2.output.relocations &&
       X86.StreamCompact.checkWithStreamK jmpFallProg plan c1.output &&
@@ -723,12 +742,13 @@ private def jmpFallAlignedOk : Bool :=
        let base : X86.Word := 0x1000
        let rsp0 : X86.Word := 0x4000
        let mem0 : X86.Memory :=
-         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } : X86.Memory).write64 rsp0 retAddr
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } :
+           X86.Memory).write64 rsp0 retAddr
        let core0 : X86.Core :=
-         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg .rsp rsp0
-           |>.setReg .rax 10 |>.setReg .rdi 7)
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg
+           .rsp rsp0 |>.setReg .rax 10 |>.setReg .rdi 7)
        let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
-       let bytes := X86.ByteEval.run text base (3 + padSteps) ⟨core0, base, {}⟩
+       let bytes := X86.ByteEval.run text base 4 ⟨core0, base, {}⟩
        match typed.status, bytes with
        | .halted v, .ok st =>
          v == 24 && st.rip == retAddr && st.core.readReg .rax == 24 &&
@@ -736,9 +756,49 @@ private def jmpFallAlignedOk : Bool :=
        | _, _ => false)
     | _, _ => false
 
+private def jmpFallAlignedOneNopOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true, alignBytes := 16 }
+  let aligned : Nat → Bool := fun i => i == 1
+  -- Block 0 is 9B, so 16B alignment of block 1 needs a single 7B NOP; keep zero-byte fallthrough.
+  let plan := X86.Layout.planCompact jmpFallOneNopProg aligned opts
+  let planK := X86.Layout.planCompactK jmpFallOneNopProg aligned opts
+  let pad1 := (plan.at 1).padBefore
+  plan == planK &&
+  (plan.at 0).jmpFall && !(plan.at 0).jmpShort &&
+  pad1 == 7 && (X86.Compact.nopLengths pad1).length == 1 &&
+  X86.Compact.blockStartWith jmpFallOneNopProg plan 1 % 16 == 0 &&
+  match jmpFallOneNopProg.checkK with
+  | .error _ => false
+  | .ok checked =>
+    match X86.StreamCompact.encodeWith checked plan,
+          X86.StreamCompact.encodeKWith checked planK with
+    | .ok c1, .ok c2 =>
+      let text := c1.output.text
+      c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
+      c1.output.relocations == c2.output.relocations &&
+      X86.StreamCompact.checkWithStreamK jmpFallOneNopProg plan c1.output &&
+      (let retAddr : X86.Word := 0x9000
+       let base : X86.Word := 0x1000
+       let rsp0 : X86.Word := 0x4000
+       let mem0 : X86.Memory :=
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } :
+           X86.Memory).write64 rsp0 retAddr
+       let core0 : X86.Core :=
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg
+           .rsp rsp0 |>.setReg .rax 10 |>.setReg .rdi 7)
+       let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
+       let bytes := X86.ByteEval.run text base 6 ⟨core0, base, {}⟩
+       match typed.status, bytes with
+       | .halted v, .ok st =>
+         v == 38 && st.rip == retAddr && st.core.readReg .rax == 38 &&
+         st.core.readReg .rsp == rsp0 + 8
+       | _, _ => false)
+    | _, _ => false
+
 private def jmpFallNegativeControlsOk : Bool :=
   let opts : X86.Layout.LayoutOpts := { relaxShort := true }
-  -- 1. Empty block ending in `.jump 1`: planner must NOT set `jmpFall`, and all validators reject forged `jmpFall := true`.
+  -- 1. Empty block ending in `.jump 1`: planner must not set `jmpFall`;
+  -- validators reject forged `jmpFall := true`.
   let emptyPlan := X86.Layout.planCompact jmpFallEmptyProg (fun _ => false) opts
   let emptyPlanK := X86.Layout.planCompactK jmpFallEmptyProg (fun _ => false) opts
   let emptyPlannerSafe := !(emptyPlan.at 0).jmpFall && !(emptyPlanK.at 0).jmpFall
@@ -754,7 +814,8 @@ private def jmpFallNegativeControlsOk : Bool :=
         !X86.StreamCompact.checkWithIndexed jmpFallEmptyProg forgedEmptyPlan out &&
         !X86.StreamCompact.checkWithK jmpFallEmptyProg forgedEmptyPlan out &&
         !X86.StreamCompact.checkWithStreamK jmpFallEmptyProg forgedEmptyPlan out
-  -- 2. Non-adjacent target (`.jump 2` from block 0): planner must NOT set `jmpFall`, and all validators reject forged `jmpFall := true`.
+  -- 2. Non-adjacent target (`.jump 2` from block 0): planner must not set `jmpFall`;
+  -- validators reject forged `jmpFall := true`.
   let nonAdjPlan := X86.Layout.planCompact jmpFallNonAdjProg (fun _ => false) opts
   let nonAdjPlanK := X86.Layout.planCompactK jmpFallNonAdjProg (fun _ => false) opts
   let nonAdjPlannerSafe := !(nonAdjPlan.at 0).jmpFall && !(nonAdjPlanK.at 0).jmpFall
@@ -774,6 +835,7 @@ private def jmpFallNegativeControlsOk : Bool :=
 
 #guard jmpFallUnalignedOk = true
 #guard jmpFallAlignedOk = true
+#guard jmpFallAlignedOneNopOk = true
 #guard jmpFallNegativeControlsOk = true
 
 def runAll : IO Unit := do
