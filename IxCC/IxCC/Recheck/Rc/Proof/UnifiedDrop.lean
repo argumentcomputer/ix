@@ -17,9 +17,9 @@ theorem unified_public_drop {config : Rt.Config} {F : Fir.Program}
     (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered) :
     lowered.runtime.program.funcs[lowered.drop]? =
       some (Cfg.Rc.Public.dropWrapper (Cfg.Rc.Native.Spec.layoutOf P).decProc) := by
-  unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  obtain ⟨original, _, rfl, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts accepted
-  exact Cfg.Rc.Public.Spec.assemble_drop original _
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  obtain ⟨native, _, rfl, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts horig
+  exact Cfg.Rc.Public.Lowered.stub_get_sysvExport (Cfg.Rc.Public.Spec.assemble_drop native _) rfl
 
 /-- The validated program of an accepted unified run has the one-argument `cx_drop` export at
 `a.front.drop`, whose single argument is a raw machine word. -/

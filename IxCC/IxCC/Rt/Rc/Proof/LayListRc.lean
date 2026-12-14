@@ -1409,10 +1409,8 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
         (fun clock => Fir.run f.fir clock rootFn [firByteArr bs])
         (fun clock => Lir.eval { prog' with main := entryFn } clock [w] mem1 D.ctx) := by
   intro mem1 entry
-  obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
-  have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
-      f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-    simpa [Cfg.Rc.Public.lowerUnifiedAuto] using hlow
+  obtain ⟨_, _, _, _, _, generated, checked, _, _⟩ := runFrontUnified_spec accepted
+  obtain ⟨original, harrPub, _⟩ := runFrontUnified_original accepted
   obtain ⟨_, pairs, funcs, admission, _⟩ := ArrCodeAdmission.of_public harrPub
   have hlen : funcs.length = (layoutOf f.cfg).sourceCount := by
     simpa [layoutOf] using (functionsRaw_spec admission.lowering).1
@@ -1444,7 +1442,19 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
   have hRawMain : raw.main = wrapFn := rfl
   have hRawOfList : raw.funcs[(Cfg.Rc.ArrayNative.staticFns (layoutOf f.cfg)).boxed.ofList]? =
       some (Ops.ofList (Cfg.Rc.ArrayNative.staticFns (layoutOf f.cfg)).boxed.ops .boxed) := hWrapOk.ofList
-  have hRawSim := raw_to_arrLowered_eval_sim harrPub admission.consuming admission.lowering wrapFn [w] mem1 D.ctx
+  have hRawSim₀ :=
+    raw_to_arrLowered_eval_sim harrPub admission.consuming admission.lowering wrapFn [w] mem1 D.ctx
+  have hWrapEq :
+      (fun clock => Lir.eval { f.lowered.program with main := wrapFn } clock [w] mem1 D.ctx) =
+      fun clock => Lir.eval { original.runtime.program with main := wrapFn } clock [w] mem1 D.ctx := by
+    funext k
+    rw [runFrontUnified_stub accepted harrPub]
+    exact Cfg.Rc.Public.Lowered.stub_eval_ofList harr k [w] mem1 D.ctx
+  have hRawSim : Sem.Sim Eq (Cfg.Rc.ArrayInline.arrLoweredClock original.runtime.program)
+      (fun clock => Lir.eval raw clock [w] mem1 D.ctx)
+      (fun clock => Lir.eval { f.lowered.program with main := wrapFn } clock [w] mem1 D.ctx) := by
+    rw [hWrapEq]
+    exact hRawSim₀
   have hWrapXfer : ∀ k, Lir.eval { f.lowered.program with main := wrapFn } k [w] mem1 D.ctx ≠ .stuck →
       Lir.eval { prog' with main := wrapFn } k [w] mem1 D.ctx =
         Lir.eval { f.lowered.program with main := wrapFn } k [w] mem1 D.ctx :=
@@ -1568,7 +1578,8 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
           have hRepEmpty : ListRel (fun v w => valueWord (fun _ => none) v = some w)
               [Own.RVal.ctor0 (Fir.arrInfo 0)] [1] :=
             .cons (by simp [valueWord, Rt.ctor0Word, Fir.arrInfo, Fir.CtorInfo.arity]) .nil
-          have hEntrySim := arr_public_entry_eval_sim admission harrPub hExported sourceLookup
+          have hEntrySim := runFrontUnified_sim_export accepted harrPub hExported <|
+            arr_public_entry_eval_sim admission harrPub hExported sourceLookup
             (.cons (Own.Proof.den_ctor0 {} (Fir.arrInfo 0)) .nil) hBal hBrw hUniq
             hRepEmpty
             (fun v hv => by simp only [List.mem_singleton] at hv; subst hv; exact .inr rfl)
@@ -1792,7 +1803,8 @@ theorem bytesArrEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : C
             simp only [arrRepModel, hHcell 0, List.length_map, beq_self_eq_true, ↓reduceIte, hKind]
           have hRepArr : ListRel (fun v w => valueWord addresses v = some w) [.loc 0] [b] :=
             .cons (by simp [valueWord, addresses]) .nil
-          have hEntrySim := arr_public_entry_eval_sim admission harrPub hExported sourceLookup
+          have hEntrySim := runFrontUnified_sim_export accepted harrPub hExported <|
+            arr_public_entry_eval_sim admission harrPub hExported sourceLookup
             hDen hBal hBrw hUniq hRepArr
             (fun v hv => by simp only [List.mem_singleton] at hv; subst hv; trivial)
             hAllBox (by simp [hparam1]) hArrHeap
@@ -2158,7 +2170,7 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
         (fun clock => Fir.run f.fir clock rootFn [firByteList nilInfo consInfo bs])
         (fun clock => Lir.eval { prog' with main := entryFn } clock [w] mem1 D.ctx) := by
   intro mem1 entry
-  obtain ⟨_, _, _, _, _, generated, checked, _, hlow⟩ := runFrontUnified_spec accepted
+  obtain ⟨_, _, _, _, _, generated, checked, _, _⟩ := runFrontUnified_spec accepted
   obtain ⟨rootFn', sym', rf, hr0', _, _, hrf, hrfParams, _, _, _, hEntryFunc, _, hRoot', _⟩ :=
     wrapBytesProgram_spec hwrap
   rw [hr0] at hr0'; simp only [Option.some.injEq, Prod.mk.injEq] at hr0'
@@ -2546,9 +2558,7 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
   have hExportedFir : rootFn ∈ f.fir.exports := Cfg.Rc.generate_exports generated ▸ hExported
   have hNilNe : nilInfo ≠ Fir.arrInfo 0 := fun h => hNilNotArr (by rw [h]; rfl)
   have hConsNe : consInfo ≠ Fir.arrInfo 2 := fun h => hConsNotArr (by rw [h]; rfl)
-  have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
-      f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-    simpa [Cfg.Rc.Public.lowerUnifiedAuto] using hlow
+  obtain ⟨original, harrPub, _⟩ := runFrontUnified_original accepted
   obtain ⟨_, pairs, _, admission, _⟩ := ArrCodeAdmission.of_public harrPub
   have hNilCtorOk : Rt.Proof.CtorOk (arrTablesOf f.cfg pairs) nilInfo :=
     ⟨hNilKey, hNilNotNat, by rw [hNilTag]; decide⟩
@@ -2633,7 +2643,8 @@ theorem bytesListEntry_sim_fir {cfg : Recheck.Config} {P : Src.Program} {cert : 
     rw [hvForm']; split
     · exact .inl ⟨hNilCtorOk, hNilFl⟩
     · trivial
-  have hEntrySim := arr_public_entry_eval_sim admission harrPub hExportedFir sourceLookup
+  have hEntrySim := runFrontUnified_sim_export accepted harrPub hExportedFir <|
+    arr_public_entry_eval_sim admission harrPub hExportedFir sourceLookup
     (.cons hDenV .nil) hBal hBrw hUniq (.cons hRepV .nil) hArrValOk hAllBox
     (by simp [hparam1]) hArrHeap
   have hProgSim := eval_transfer_sim (wrapBytesProgram_eval_transfer hwrap rootFn · [w] mem2 D.ctx) hEntrySim

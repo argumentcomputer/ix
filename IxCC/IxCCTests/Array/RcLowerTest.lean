@@ -999,6 +999,30 @@ def run (logs : System.FilePath) : IO Nat := do
   total := total + n6 + 1
   IO.println s!"PASS RcLowerTest 6/8: 12/12 ofList/toList (roundtrip, COW, nested, 16KB reclaim, OOM, bad layout) [{n6 + 1} assertions]"
 
+  -- 6h. Stub pass (`Cfg.Rc.Public.Lowered.stub`): `progLifecycle` never calls `Array.ofList`, yet
+  -- its boxed `ofList` wrapper keeps its body, because the `--stdin` entry appended after lowering
+  -- (`RcReplay.bytesArrEntry`) calls it; procedures nothing reaches become one-block `trap` stubs.
+  let (_, _, _, lcJson) := Recheck.RcReplay.ArrLive.proposeArrOwn progLifecycle
+  let lcOwn ← IO.ofExcept <|
+    Own.Plain.Certificate.Proposal.ofJson lcJson >>= Own.Plain.Certificate.admit progLifecycle
+  let some lcCand := Cfg.Rc.generate progLifecycle lcOwn.bodies
+    | throw (IO.userError "FAIL RcLowerTest: Cfg.Rc.generate failed on progLifecycle")
+  let lcLow ← IO.ofExcept <| Cfg.Rc.Public.lowerUnifiedAuto { names := ["lifecycle", "pop_edge"] }
+    progLifecycle lcOwn.bodies lcCand lcOwn.borrows lcOwn.uniqs
+  let lcLayout : Cfg.Rc.Native.Layout :=
+    ⟨lcCand.base.size, lcCand.base.ctors.filter (fun c => c.arity > 0)⟩
+  let isStub (fn : Lir.FunId) : Bool :=
+    match lcLow.runtime.program.funcs[fn]? with
+    | some F => F.blocks.size == 1 && F.blocks[0]!.body.isEmpty && F.blocks[0]!.term == .trap
+    | none => false
+  let ofListWrapper := Cfg.Rc.ArrayNative.arrOpWrapperId lcLayout 10
+  unless progLifecycle.hasArrPrim && ofListWrapper < lcLow.runtime.program.funcs.size &&
+      !isStub ofListWrapper do
+    throw (IO.userError "FAIL RcLowerTest: the stdin entry's ofList wrapper was stubbed")
+  unless (List.range lcLow.runtime.program.funcs.size).any isStub do
+    throw (IO.userError "FAIL RcLowerTest: the stub pass stubbed no unreached procedure")
+  IO.println "PASS RcLowerTest 6h: stub pass keeps the stdin ofList wrapper, stubs unreached procedures"
+
   -- 7. 100% byte-identity control for array-free programs
   if progArrayFree.hasArrPrim then
     throw (IO.userError "FAIL RcLowerTest: progArrayFree unexpectedly flagged hasArrPrim")

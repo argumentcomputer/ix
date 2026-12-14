@@ -9,7 +9,10 @@ import IxCC.Rt.Rc.Proof.Readback.View
 Certifies `RcReplay.runUnified` and `RcReplay.runFrontUnified` over
 `Cfg.Rc.Public.lowerUnifiedAuto`, the array lowering (`Cfg.Rc.ArrayPublic.lower` +
 `layout.arrEnv`, verified static `ElemKind` and width-parametric raw scalar registers, all
-12/12 `Src.ArrOp`s including `ofList` and `toList`).
+12/12 `Src.ArrOp`s including `ofList` and `toList`) followed by `Public.Lowered.stub`. The array
+proofs are about the unstubbed program; `runFrontUnified_eval_export` and
+`runFrontUnified_eval_init` carry them to the stubbed one, which evaluates identically from
+every entry.
 
 Exports `RcReplay.object_refinesUnified`, `RcReplay.object_refinesUnified_at`,
 `RcReplay.soundUnified`, `RcReplay.soundUnified_at`, `RcReplay.driver_exists_unified`,
@@ -893,8 +896,10 @@ theorem unified_public_root {config : Rt.Config} {F : Fir.Program}
       lowered.runtime.program.funcs[fn]? = some function ∧
       function.conv = .sysvExport symbol ∧ function.params.length = fd.params.length ∧
       fn ≠ lowered.runtime.init ∧ fn ≠ lowered.drop := by
-  unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  exact arr_public_root accepted root range
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  obtain ⟨fd, function, hfd, hfun, hconv, hparams, hinit, hdrop⟩ := arr_public_root horig root range
+  exact ⟨fd, function, hfd, Cfg.Rc.Public.Lowered.stub_get_sysvExport hfun hconv, hconv, hparams,
+    hinit, hdrop⟩
 
 theorem unified_public_init {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
@@ -903,22 +908,115 @@ theorem unified_public_init {config : Rt.Config} {F : Fir.Program}
     ∃ function, lowered.runtime.program.funcs[lowered.runtime.init]? = some function ∧
       function.conv = .sysvExport Rt.Procs.initSymbol ∧ function.params.length = 2 ∧
       lowered.runtime.init ≠ lowered.drop := by
-  unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  exact arr_public_init accepted
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  obtain ⟨function, hfun, hconv, hparams, hne⟩ := arr_public_init horig
+  exact ⟨function, Cfg.Rc.Public.Lowered.stub_get_sysvExport hfun hconv, hconv, hparams, hne⟩
 
 theorem unified_public_roots {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered) :
     lowered.runtime.roots.map Prod.fst = P.base.exports := by
-  unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
-  exact arr_public_roots accepted
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  have roots := arr_public_roots horig
+  exact roots
 
 theorem loaded_root_shape_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) :
     f.lowered.roots.map Prod.fst = f.fir.exports := by
   obtain ⟨_, _, _, _, _, generated, _, _, hlow⟩ := runFrontUnified_spec accepted
   exact (unified_public_roots hlow).trans (Cfg.Rc.generate_exports generated)
+
+/-- The plain-RC lowering of an accepted front is `Public.Lowered.stub` of an accepted
+`ArrayPublic.lower`. -/
+theorem runFrontUnified_original {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) :
+    ∃ original, Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+        f.own.borrows f.own.uniqs ll = .ok original ∧
+      (⟨f.lowered, f.drop⟩ : Cfg.Rc.Public.Lowered) =
+        original.stub f.fir ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩ :=
+  Cfg.Rc.Public.lowerUnifiedAuto_ok (runFrontUnified_spec accepted).2.2.2.2.2.2.2.2
+
+theorem runFrontUnified_stub {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
+    {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original) :
+    f.lowered = (original.stub f.fir
+      ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩).runtime := by
+  obtain ⟨other, hother, heq⟩ := runFrontUnified_original accepted
+  have same : original = other := Except.ok.inj (horig.symm.trans hother)
+  subst same
+  exact congrArg Cfg.Rc.Public.Lowered.runtime heq
+
+/-- Every exported source function is a `.sysvExport` function of the unstubbed program. -/
+theorem runFrontUnified_export_sysv {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    {fn : Nat} (exported : fn ∈ f.fir.exports) :
+    ∃ G sym, original.runtime.program.funcs[fn]? = some G ∧ G.conv = .sysvExport sym := by
+  obtain ⟨_, _, _, _, _, generated, _, _, _⟩ := runFrontUnified_spec accepted
+  have hexp : fn ∈ original.runtime.roots.map Prod.fst := by
+    rw [arr_public_roots horig, Cfg.Rc.generate_exports generated]
+    exact exported
+  obtain ⟨⟨fn', sym⟩, hmem, rfl⟩ := List.mem_map.1 hexp
+  obtain ⟨r, hr⟩ := List.getElem?_of_mem hmem
+  have range : fn' < f.cfg.base.size :=
+    runFrontUnified_exports_lt accepted fn'
+      (by rw [Cfg.Rc.generate_exports generated]; exact exported)
+  obtain ⟨_, G, _, hG, hc, _⟩ := arr_public_root horig hr range
+  exact ⟨G, sym, hG, hc⟩
+
+/-- From an exported source function, the stubbed program evaluates exactly like the unstubbed
+one. -/
+theorem runFrontUnified_eval_export {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    {fn : Nat} (exported : fn ∈ f.fir.exports)
+    (k : Nat) (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word) :
+    Lir.eval { f.lowered.program with main := fn } k args mem ctx =
+      Lir.eval { original.runtime.program with main := fn } k args mem ctx := by
+  obtain ⟨G, sym, hG, hc⟩ := runFrontUnified_export_sysv accepted horig exported
+  rw [runFrontUnified_stub accepted horig]
+  exact Cfg.Rc.Public.Lowered.stub_eval_sysvExport hG hc k args mem ctx
+
+/-- From `cx_init`, the stubbed program evaluates exactly like the unstubbed one. -/
+theorem runFrontUnified_eval_init {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    (k : Nat) (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word) :
+    Lir.eval { f.lowered.program with main := f.lowered.init } k args mem ctx =
+      Lir.eval { original.runtime.program with main := original.runtime.init } k args mem ctx := by
+  obtain ⟨G, hG, hc, _, _⟩ := arr_public_init horig
+  rw [runFrontUnified_stub accepted horig]
+  exact Cfg.Rc.Public.Lowered.stub_eval_sysvExport hG hc k args mem ctx
+
+/-- A simulation into the unstubbed program from an exported source function is one into the
+stubbed program. -/
+theorem runFrontUnified_sim_export {α : Type}
+    {R : α → (List Lir.Word × X86.Memory) → Prop} {clockMap : Nat → Nat} {source : Nat → Result α}
+    {cfg : Config} {P : Src.Program} {cert : Cert}
+    {ll : ListLayout} {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f)
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
+    {fn : Nat} (exported : fn ∈ f.fir.exports)
+    {args : List Lir.Word} {mem : X86.Memory} {ctx : Lir.Word}
+    (h : Sim R clockMap source
+      (fun clock => Lir.eval { original.runtime.program with main := fn } clock args mem ctx)) :
+    Sim R clockMap source
+      (fun clock => Lir.eval { f.lowered.program with main := fn } clock args mem ctx) := by
+  have heq : (fun clock => Lir.eval { f.lowered.program with main := fn } clock args mem ctx) =
+      fun clock => Lir.eval { original.runtime.program with main := fn } clock args mem ctx :=
+    funext fun k => runFrontUnified_eval_export accepted horig exported k args mem ctx
+  rw [heq]
+  exact h
 
 end UnifiedExports
 
@@ -941,23 +1039,28 @@ private theorem arrHeapState_numeric_roots {P : Cfg.Rc.Program} {pairs : List (N
   exact ⟨heap.ready.congr_external hext, heap.ordered, heap.compatible, heap.extent⟩
 
 /-- Clock scaling function for unified loaded calls: `Cfg.Rc.ArrayInline.arrInlineEntryClock` of
-the array lowering. -/
-def unifiedEntryClock (f : Front) : Nat → Nat :=
-  Cfg.Rc.ArrayInline.arrInlineEntryClock f.lowered.program
+the program `ArrayPublic.lower` built (`original`), before `Public.Lowered.stub`. The stub pass
+evaluates exactly like it from every entry, so the bound carries over unchanged. -/
+def unifiedEntryClock (original : Cfg.Rc.Public.Lowered) : Nat → Nat :=
+  Cfg.Rc.ArrayInline.arrInlineEntryClock original.runtime.program
 
-theorem unifiedEntryClock_pos (f : Front) (k : Nat) : 0 < unifiedEntryClock f k := by
+theorem unifiedEntryClock_pos (original : Cfg.Rc.Public.Lowered) (k : Nat) :
+    0 < unifiedEntryClock original k := by
   unfold unifiedEntryClock
   simp [Cfg.Rc.ArrayInline.arrInlineEntryClock]
 
 theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
     (region : Rt.Proof.RegionOk model.ctx model.size)
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (root fn : Nat) {sourceFunction : Fir.Fun}
     (sourceLookup : f.fir.fun? fn = some sourceFunction)
     (exported : fn ∈ f.fir.exports)
     (numbers : List Nat) (arity : numbers.length = sourceFunction.params.length) :
-    Sim (ViewedArrFirRel f root) (unifiedEntryClock f)
+    Sim (ViewedArrFirRel f root) (unifiedEntryClock original)
       (fun clock => Fir.run f.fir clock fn (Fir.litArgs numbers))
       (fun clock => (f.loaded model).call
         { fn, params := sourceFunction.params.length, ty := f.tys root } numbers clock) := by
@@ -967,11 +1070,8 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
     refine Sim.ofEq (Sim.to_resource .natOverflow) (fun _ => rfl) ?_
     intro clock; simp only [Rt.Loaded.call, encoded]
   | some words =>
-    obtain ⟨_, _, _, _, _, _, _, _, hlow⟩ := runFrontUnified_spec accepted
     unfold unifiedEntryClock
-    have harrPub : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
-        f.own.borrows f.own.uniqs ll = .ok ⟨f.lowered, f.drop⟩ := by
-      simpa [Cfg.Rc.Public.lowerUnifiedAuto] using hlow
+    have harrPub := horig
     obtain ⟨_, pairs, functions, admission, _⟩ := ArrCodeAdmission.of_public harrPub
     obtain ⟨left, initialized, base, limit, init, _, emptyHeap⟩ :=
       arr_public_init_heap harrPub pairs (budget := model.budget) region readable
@@ -1019,18 +1119,22 @@ theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {
       obtain ⟨returned, rfl⟩ := retained
       exact arrReturned_view returned entry rfl
     · intro clock
-      simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded]
+      simp only [Front.loaded, Rt.Loaded.ofLowered, Rt.Loaded.call, encoded,
+        runFrontUnified_eval_init accepted horig, runFrontUnified_eval_export accepted horig exported]
       rw [init clock, Result.bind_ok]
 
 theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
+    {original : Cfg.Rc.Public.Lowered}
+    (horig : Cfg.Rc.ArrayPublic.lower { names := cfg.names } f.fir f.own.bodies f.cfg
+      f.own.borrows f.own.uniqs ll = .ok original)
     (region : Rt.Proof.RegionOk model.ctx model.size)
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (input : Nat × List Nat) :
-    Sim (ViewedArrFirRel f input.1) (unifiedEntryClock f)
+    Sim (ViewedArrFirRel f input.1) (unifiedEntryClock original)
       (Fir.firRun f.fir input) ((f.loaded model).run input) := by
   obtain ⟨root, numbers⟩ := input
-  change Sim (ViewedArrFirRel f root) (unifiedEntryClock f) (Fir.firRun f.fir (root, numbers))
+  change Sim (ViewedArrFirRel f root) (unifiedEntryClock original) (Fir.firRun f.fir (root, numbers))
     (fun clock => Rt.Loaded.run (f.loaded model) (root, numbers) clock)
   obtain ⟨_, _, _, _, _, hgen, checked, _, _⟩ := runFrontUnified_spec accepted
   unfold Fir.firRun
@@ -1060,7 +1164,7 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
       simp only [Rt.Loaded.run, entry]
       by_cases exactArity : numbers.length = source.params.length
       · simp only [Sem.entryRun, exactArity, ↓reduceIte]
-        exact loaded_call_sim_unified accepted region readable root fn sourceLookup
+        exact loaded_call_sim_unified accepted horig region readable root fn sourceLookup
           (List.mem_of_getElem? rootLookup) numbers exactArity
       · by_cases underapplied : numbers.length < source.params.length
         · simp only [Sem.entryRun, exactArity, underapplied, ↓reduceIte]
@@ -1068,11 +1172,11 @@ theorem loaded_run_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {l
           · simp only [empty, ↓reduceIte]
             exact Sim.okConst (erased_view_arr f root)
           · simp only [empty, ↓reduceIte]
-            exact Sim.laterConst (f := unifiedEntryClock f) (erased_view_arr f root)
-              (fun k h => absurd h (Nat.ne_of_gt (unifiedEntryClock_pos f k)))
+            exact Sim.laterConst (f := unifiedEntryClock original) (erased_view_arr f root)
+              (fun k h => absurd h (Nat.ne_of_gt (unifiedEntryClock_pos original k)))
         · simp only [Sem.entryRun, exactArity, underapplied, ↓reduceIte]
           exact Sim.bindStuck (g := fun _ _ => .stuck)
-            (loaded_call_sim_unified accepted region readable root fn sourceLookup
+            (loaded_call_sim_unified accepted horig region readable root fn sourceLookup
               (List.mem_of_getElem? rootLookup)
               (numbers.take source.params.length) (by simp only [List.length_take]; omega))
             (fun _ _ _ => rfl)
@@ -1083,9 +1187,10 @@ theorem loaded_run_refines_unified {cfg : Config} {P : Src.Program} {cert : Cert
     (readable : Rt.Proof.LirRegion model.mem model.ctx model.size)
     (input : Nat × List Nat) :
     Sem.Behaviour.Refines (ViewedArrFirRel f input.1)
-      (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input) :=
-  Sem.Sim.refines (Lang.mono f.fir input) (Lang.mono (f.loaded model) input)
-    (loaded_run_sim_unified accepted region readable input)
+      (Lang.behaviour f.fir input) (Lang.behaviour (f.loaded model) input) := by
+  obtain ⟨original, horig, _⟩ := runFrontUnified_original accepted
+  exact Sem.Sim.refines (Lang.mono f.fir input) (Lang.mono (f.loaded model) input)
+    (loaded_run_sim_unified accepted horig region readable input)
 
 theorem front_refines_lir_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
     {f : Front} (accepted : runFrontUnified cfg P cert ll = .ok f) {model : Rt.Model}
@@ -1238,10 +1343,12 @@ theorem unified_init_heap {config : Rt.Config} {F : Fir.Program}
       (∀ clock, Lir.eval { lowered.runtime.program with main := lowered.runtime.init }
         clock [size, budget] memory context = .ok ([left], initialized)) ∧
       Rt.Proof.InitPost context budget memory initialized := by
-  unfold Cfg.Rc.Public.lowerUnifiedAuto at accepted
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
   obtain ⟨left, initialized, _, _, hinit, hpost, _⟩ :=
-    arr_public_init_heap accepted [] (budget := budget) region readable
-  exact ⟨left, initialized, hinit, hpost⟩
+    arr_public_init_heap horig [] (budget := budget) region readable
+  obtain ⟨function, hfun, hconv, _, _⟩ := arr_public_init horig
+  exact ⟨left, initialized, fun clock =>
+    (Cfg.Rc.Public.Lowered.stub_eval_sysvExport hfun hconv clock _ _ _).trans (hinit clock), hpost⟩
 
 private theorem rootsOf_finalConfig_unified (cfg : Config) (f : Front)
     (rows : List (Nat × (Ixon.Address × Src.CId) × Fir.FunId × (Lir.FunId × String))) :

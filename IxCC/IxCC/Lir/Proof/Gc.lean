@@ -17,6 +17,9 @@ semantics of `P` with zero clock overhead (`Sem.Sim Eq id`):
 - **`compact_sim`**: `Sem.Sim Eq id` between `Lir.eval P` and
   `Lir.eval (Lir.Gc.compact roots P).1` (plus `compact_sim_root` for any
   exported root `r ∈ roots`, `compact_funcs_le`, and `compact_preserves_exports`).
+- **`eval_stubUnreachable`**: `Lir.Gc.stubUnreachable roots P` evaluates exactly like `P`
+  (equal `Lir.eval` at every clock) from every reached entry. The invariant is that every frame
+  runs a reached function, so no stub is ever stepped.
 -/
 
 set_option autoImplicit false
@@ -1081,5 +1084,263 @@ theorem compactExports_sim_sysvExport {P : Program} {g g' : FunId} {F : Func} {s
       (fun k => Lir.eval { P with main := g } k args mem ctx)
       (fun k => Lir.eval { (compactExports P).1 with main := g' } k args mem ctx) :=
   compact_sim_root (mem_exportRoots_of_sysvExport hF hconv) hmap args mem ctx
+
+/-! ## Index-preserving stubs (`stubUnreachable`) -/
+
+theorem stubUnreachable_get (roots : List FunId) (P : Program) (g : FunId) :
+    (stubUnreachable roots P).funcs[g]? =
+      (P.funcs[g]?).map fun F => if (reachable roots P).contains g then F else trapStub F := by
+  simp [stubUnreachable, Array.getElem?_mapIdx]
+
+/-- A reached function is unchanged by `stubUnreachable`. -/
+theorem stubUnreachable_get_of_reached {roots : List FunId} {P : Program} {g : FunId}
+    (h : (reachable roots P).contains g = true) :
+    (stubUnreachable roots P).funcs[g]? = P.funcs[g]? := by
+  rw [stubUnreachable_get]
+  cases P.funcs[g]? <;> simp [h]
+
+@[simp] theorem stubUnreachable_size (roots : List FunId) (P : Program) :
+    (stubUnreachable roots P).funcs.size = P.funcs.size := by
+  simp [stubUnreachable]
+
+@[simp] theorem stubUnreachable_main (roots : List FunId) (P : Program) :
+    (stubUnreachable roots P).main = P.main := rfl
+
+/-- Stubs keep every function's parameters, so activations are the same. -/
+theorem enter_stubUnreachable (roots : List FunId) (P : Program) :
+    enter (stubUnreachable roots P) = enter P := by
+  funext g vs
+  unfold enter
+  rw [stubUnreachable_get]
+  cases P.funcs[g]? with
+  | none => rfl
+  | some F =>
+      by_cases h : (reachable roots P).contains g = true
+      · simp [h]
+      · simp [h, trapStub]
+
+/-- Two programs step alike from a state whose running function they agree on and whose
+activations agree. -/
+theorem step_congr {p q : Program} {s : State}
+    (hget : ∀ fr rest, s.stack = fr :: rest → q.funcs[fr.fn]? = p.funcs[fr.fn]?)
+    (henter : enter q = enter p) : step q s = step p s := by
+  unfold step
+  cases hs : s.stack with
+  | nil => rfl
+  | cons fr rest =>
+      simp only []
+      rw [hget fr rest hs, henter]
+
+/-- Every frame of `s` runs a function of `seen`. -/
+def Reached (seen : NatSet) (s : State) : Prop :=
+  ∀ fr ∈ s.stack, seen.contains fr.fn = true
+
+private theorem enter_fn {p : Program} {g : FunId} {vs : List Word} {callee : Frame}
+    (h : enter p g vs = some callee) : callee.fn = g ∧ g < p.funcs.size := by
+  unfold enter at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+  obtain ⟨G, hG, ρ, _, rfl⟩ := h
+  exact ⟨rfl, (Array.getElem?_eq_some_iff.1 hG).1⟩
+
+/-- A step of `P` from a reached state reaches a reached state: the only new frames are
+activations of callees, which `reachable` is closed under. -/
+theorem step_reached {roots : List FunId} {P : Program} {s s' : State} {c : Bool}
+    (hR : Reached (reachable roots P) s) (h : step P s = .next s' c) :
+    Reached (reachable roots P) s' := by
+  have hcl := (reachable_spec roots P).2.2.2
+  unfold step at h
+  cases hst : s.stack with
+  | nil => simp [hst] at h
+  | cons fr rest =>
+  have hfr : (reachable roots P).contains fr.fn = true :=
+    hR fr (by rw [hst]; exact List.mem_cons_self)
+  have hrest : ∀ x ∈ rest, (reachable roots P).contains x.fn = true :=
+    fun x hx => hR x (by rw [hst]; exact List.mem_cons_of_mem _ hx)
+  simp only [hst] at h
+  cases hf : P.funcs[fr.fn]? with
+  | none => simp [hf] at h
+  | some f =>
+  simp only [hf] at h
+  cases hb : f.blocks[fr.label]? with
+  | none => simp [hb] at h
+  | some blk =>
+  simp only [hb] at h
+  by_cases hpos : fr.pos < blk.body.size
+  · simp only [hpos, ↓reduceDIte] at h
+    cases hs : blk.body[fr.pos]
+    case call rs g as =>
+      simp only [hs] at h
+      cases hva : evalArgs fr.env as with
+      | none => simp [hva] at h
+      | some vs =>
+          cases hen : enter P g vs with
+          | none => simp [hva, hen] at h
+          | some callee =>
+              simp only [hva, hen, Option.bind_eq_bind, Option.bind_some, Step.next.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨hcf, hglt⟩ := enter_fn hen
+              have hgCal : g ∈ calleesOf P fr.fn := by
+                simp only [calleesOf, hf]
+                exact callee_of_stmt_call hb hpos hs
+              intro x hx
+              rcases List.mem_cons.1 hx with rfl | hx
+              · rw [hcf]; exact hcl fr.fn hfr g hgCal hglt
+              · rcases List.mem_cons.1 hx with rfl | hx
+                · exact hfr
+                · exact hrest x hx
+    all_goals
+      simp only [hs] at h
+      split at h
+      · simp only [Step.next.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        intro x hx
+        rcases List.mem_cons.1 hx with rfl | hx
+        · exact hfr
+        · exact hrest x hx
+      · simp at h
+  · simp only [hpos, ↓reduceDIte] at h
+    have hedge : ∀ {ρ : Env} {e : Edge}, takeEdge f s fr rest ρ e = .next s' c →
+        Reached (reachable roots P) s' := by
+      intro ρ e he
+      obtain ⟨_, _, _, rfl, _⟩ := takeEdge_next he
+      intro x hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact hfr
+      · exact hrest x hx
+    cases hT : blk.term with
+    | jump e =>
+        simp only [hT] at h
+        exact hedge h
+    | br c' w a b' t e =>
+        simp only [hT] at h
+        split at h
+        · exact hedge h
+        · simp at h
+    | brOvf o x a b' ok ovf =>
+        simp only [hT] at h
+        split at h
+        · exact hedge h
+        · simp at h
+    | ret as =>
+        simp only [hT] at h
+        cases hva : evalArgs fr.env as with
+        | none => simp [hva] at h
+        | some vals =>
+            simp only [hva] at h
+            cases rest with
+            | nil => simp at h
+            | cons caller rest' =>
+                simp only [] at h
+                cases hbp : bindParams caller.env caller.dsts vals with
+                | none => simp [hbp] at h
+                | some ρ =>
+                    simp only [hbp, Step.next.injEq] at h
+                    obtain ⟨rfl, rfl⟩ := h
+                    intro x hx
+                    rcases List.mem_cons.1 hx with rfl | hx
+                    · exact hrest caller List.mem_cons_self
+                    · exact hrest x (List.mem_cons_of_mem _ hx)
+    | tail g as =>
+        simp only [hT] at h
+        cases hva : evalArgs fr.env as with
+        | none => simp [hva] at h
+        | some vs =>
+            cases hen : enter P g vs with
+            | none => simp [hva, hen] at h
+            | some callee =>
+                simp only [hva, hen, Option.bind_eq_bind, Option.bind_some, Step.next.injEq] at h
+                obtain ⟨rfl, rfl⟩ := h
+                obtain ⟨hcf, hglt⟩ := enter_fn hen
+                have hgCal : g ∈ calleesOf P fr.fn := by
+                  simp only [calleesOf, hf]
+                  exact callee_of_term_tail hb hT
+                intro x hx
+                rcases List.mem_cons.1 hx with rfl | hx
+                · rw [hcf]; exact hcl fr.fn hfr g hgCal hglt
+                · exact hrest x hx
+    | fail r => simp [hT] at h
+    | trap => simp [hT] at h
+
+/-- From a reached state, `stubUnreachable` takes exactly `P`'s step. -/
+theorem semStep_stubUnreachable {roots : List FunId} {P : Program} {s : State}
+    (hR : Reached (reachable roots P) s) :
+    semStep (stubUnreachable roots P) s = semStep P s := by
+  unfold semStep
+  rw [step_congr (fun fr rest hs => stubUnreachable_get_of_reached
+    (hR fr (by rw [hs]; exact List.mem_cons_self))) (enter_stubUnreachable roots P)]
+
+/-- Every clocked outcome of `P` from a reached state is an outcome of
+`stubUnreachable roots P`: no unreached function, and so no stub, is ever entered. -/
+theorem reaches_stubUnreachable {roots : List FunId} {P : Program} {s : State} {k : Nat}
+    {r : Sem.Result (List Word × X86.Memory)}
+    (h : Sem.Reaches (semStep P) s k r) (hR : Reached (reachable roots P) s) :
+    Sem.Reaches (semStep (stubUnreachable roots P)) s k r := by
+  induction h with
+  | final hf => exact .final (by rw [semStep_stubUnreachable hR]; exact hf)
+  | free hs _ ih =>
+      exact .free (by rw [semStep_stubUnreachable hR]; exact hs)
+        (ih (step_reached hR (semStep_next.1 hs)))
+  | charge hs _ ih =>
+      exact .charge (by rw [semStep_stubUnreachable hR]; exact hs)
+        (ih (step_reached hR (semStep_next.1 hs)))
+  | timeout hs => exact .timeout (by rw [semStep_stubUnreachable hR]; exact hs)
+
+/-- **`stubUnreachable` preserves evaluation exactly** from any entry `g` that
+`reachable roots P` contains whenever `g` names a function: the same outcome at every clock. -/
+theorem eval_stubUnreachable {roots : List FunId} {P : Program} {g : FunId}
+    (hg : g < P.funcs.size → (reachable roots P).contains g = true)
+    (k : Nat) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Lir.eval { stubUnreachable roots P with main := g } k args mem ctx =
+      Lir.eval { P with main := g } k args mem ctx := by
+  have hen : enter { stubUnreachable roots P with main := g } g args =
+      enter { P with main := g } g args :=
+    congrFun (congrFun (enter_stubUnreachable roots P) g) args
+  have hinit : State.initial { stubUnreachable roots P with main := g } args mem ctx =
+      State.initial { P with main := g } args mem ctx := by
+    unfold State.initial
+    simp only [hen]
+  cases hi : State.initial { P with main := g } args mem ctx with
+  | none =>
+      have hi' := hinit.trans hi
+      simp [Lir.eval, hi, hi']
+  | some s =>
+      have hi' := hinit.trans hi
+      have hR : Reached (reachable roots P) s := by
+        have hi₀ := hi
+        unfold State.initial at hi₀
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hi₀
+        obtain ⟨fr, hfr, rfl⟩ := hi₀
+        obtain ⟨hfn, hlt⟩ := enter_fn hfr
+        intro x hx
+        rcases List.mem_cons.1 hx with rfl | hx
+        · rw [hfn]; exact hg hlt
+        · cases hx
+      have hstepP : semStep { P with main := g } = semStep P := rfl
+      have hstepQ : semStep { stubUnreachable roots P with main := g } =
+          semStep (stubUnreachable roots P) := rfl
+      have hrunsP := Lir.runs_eval hi
+      have hrunsQ := Lir.runs_eval hi'
+      rw [hstepP] at hrunsP
+      rw [hstepQ] at hrunsQ
+      exact (hrunsQ k).det (reaches_stubUnreachable (hrunsP k) hR)
+
+/-- `eval_stubUnreachable` at `P.main`. -/
+theorem eval_stubUnreachable_main (roots : List FunId) (P : Program)
+    (k : Nat) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Lir.eval (stubUnreachable roots P) k args mem ctx = Lir.eval P k args mem ctx :=
+  eval_stubUnreachable (g := P.main) (reachable_spec roots P).1 k args mem ctx
+
+/-- A `.sysvExport` function is reached from `exportRoots P ++ extra`. -/
+theorem reached_of_sysvExport {P : Program} {extra : List FunId} {g : FunId} {F : Func}
+    {sym : String} (hF : P.funcs[g]? = some F) (hconv : F.conv = .sysvExport sym) :
+    (reachable (exportRoots P ++ extra) P).contains g = true :=
+  (reachable_spec _ P).2.1 g (List.mem_append_left _ (mem_exportRoots_of_sysvExport hF hconv))
+    (Array.getElem?_eq_some_iff.1 hF).1
+
+/-- An in-bounds extra root is reached. -/
+theorem reached_of_extra {P : Program} {extra : List FunId} {g : FunId} (hg : g ∈ extra)
+    (hlt : g < P.funcs.size) :
+    (reachable (exportRoots P ++ extra) P).contains g = true :=
+  (reachable_spec _ P).2.1 g (List.mem_append_right _ hg) hlt
 
 end IxCC.Lir.Gc

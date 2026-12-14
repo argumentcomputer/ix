@@ -12,6 +12,9 @@ or metadata.
 
 Unreachable or out-of-bounds `FunId`s map to `kept.size` (out of bounds of the
 compacted program), preserving stuck semantics without aliasing valid functions.
+
+`stubUnreachable` is the index-preserving variant: it keeps every `FunId` and replaces each
+unreached function's body with a single `trap` block (`trapStub`).
 -/
 
 set_option autoImplicit false
@@ -123,6 +126,17 @@ def compact (roots : List FunId) (P : Program) : Program × Array (Option FunId)
 /-- Convenience entry point retaining `P.main` and all `.sysvExport` functions. -/
 def compactExports (P : Program) : Program × Array (Option FunId) :=
   compact (exportRoots P) P
+
+/-- The one-block `trap` stub of `F`: same name, parameters, result count and calling
+convention, so arities, `enter` and per-id tables see the same interface. -/
+def trapStub (F : Func) : Func :=
+  { F with blocks := #[{ term := .trap }] }
+
+/-- Replace every function that `P.main :: roots` does not reach with its `trapStub`. No
+function moves, so every `FunId` keeps its meaning; the reached functions are unchanged. -/
+def stubUnreachable (roots : List FunId) (P : Program) : Program :=
+  let seen := reachable roots P
+  { P with funcs := P.funcs.mapIdx fun i F => if seen.contains i then F else trapStub F }
 
 /-- Recover the dense inverse mapping `newId ↦ oldId` from a compaction map
 `map : Array (Option FunId)` produced by `buildRemap`: retained functions appear

@@ -42,7 +42,8 @@ example (F : Fir.Program) (bodies : Src.NatMap Code) (P : Cfg.Rc.Program) (borro
 example (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Code) (P : Cfg.Rc.Program)
     (borrows : BorrowSigs) (uniqs : UniqSigs) (ll : Rt.Rc.Array.ListLayout) :
     Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll =
-      Cfg.Rc.ArrayPublic.lower config F bodies P borrows uniqs ll :=
+      (Cfg.Rc.ArrayPublic.lower config F bodies P borrows uniqs ll).map
+        (Cfg.Rc.Public.Lowered.stub F ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩) :=
   Cfg.Rc.Public.lowerUnifiedAuto_eq config F bodies P borrows uniqs ll
 
 /-! ## 3. The producer's signature triple -/
