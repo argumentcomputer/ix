@@ -40,6 +40,16 @@ execution only (no probability, no oracle), of the same kind as `RecursionMirror
 `Refine.Outer.EntryH2` closed it. Until it is proved for the shipped wide program, the theorems
 of this file are conditional on it for the shipped ladder.
 
+## The other fields of a wide hop are hypotheses too
+
+As for every hop package of `CompressWrapMultiHopE2E`, the remaining fields of
+`CompressWrapWidePinnedHop` (the link `LO`, `hdec`, `hsys`, `hkc`) are hypotheses on a key; this
+file does not discharge them for the pinned hop-1 key. `Scripts/CheckWideHopPins.lean` evaluates
+their Boolean form on the pinned compact key Lean derives for the wide `CompressWrap::verify_root`
+(`outerKeyOfCertOf`, the derivation `outerLink_formalKey_of_checks` has a link for) and compares
+that key with `hop_pins[0].vk_digest`: every Boolean holds and the digest differs, so the shipped
+hop-1 key is not yet the key of a Lean derivation with a link theorem.
+
 What this file does not do: the lifting from the per-hop mirror statements to the live claim
 chain (`ShippedLiveOuterClaimHolds`, which asks a tiling2 claim witness of every hop) is not
 restated for a wide first hop, and the four-stage and frontend variants are not restated.
