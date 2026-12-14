@@ -419,6 +419,8 @@ jobs:
               - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
               - 'Tests/Fixtures/fri-security/ixvm-c-2p23.json'
               - 'tools/ixvm-c.pin.json'
+              - 'tools/formal-aiur.keys'
+              - 'Tests/FormalKeys.lean'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
               - 'Ix/Benchmark/Results.lean'
@@ -1902,6 +1904,22 @@ jobs:
         uses: $/.github/actions/ensure-ixvm-c
         with:
           key: ${{ needs.changes.outputs.ixvmc_key }}
+      # IX-3: the fixed-child theorems take `WireBridge.FixedChild.keyChecks`
+      # (including `!keyHasUnsegmentedRom`, the AdmissionSpec single-shard rule)
+      # as a hypothesis, while aggregation-c bakes `HAS_UNSEG_ROM` from the
+      # generator's own predicate. The step above only elaborates the script;
+      # run its `main` on the key bytes of the pinned IxVM-C and aggregation-c
+      # programs (it checks both against `tools/formal-aiur.keys`).
+      - name: Evaluate the fixed-child key premise on the pinned IxVM-C and aggregation-c keys
+        run: |
+          set -euo pipefail
+          lake build --wfail formal-keys
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          lake env .lake/build/bin/formal-keys --export "$keys" \
+            --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c
+          lake -d IxCCAiur env lean -DwarningAsError=true --run Scripts/CheckIxvmChildKeys.lean \
+            --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
       - name: Check CI filter coverage, TCB disjointness, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
           lean --run Scripts/CheckCiFilters.lean
