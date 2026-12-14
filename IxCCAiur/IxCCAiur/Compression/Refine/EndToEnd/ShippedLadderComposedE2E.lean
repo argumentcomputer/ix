@@ -52,6 +52,7 @@ open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (callableIndexFast)
+open Ix.Cert.Aggr.Recursion (ByteNode)
 open Refine.EndToEnd.CompiledIxVMOuterE2E
 open Refine.EndToEnd.CompiledIxVMDlcOuterE2E (InnerPcd123Bound)
 open Refine.EndToEnd.CompressWrapMultiHopE2E
