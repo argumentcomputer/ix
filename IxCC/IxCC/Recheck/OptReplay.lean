@@ -2,7 +2,6 @@ import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.Proof.Object
 import IxCC.Recheck.Proof.Soundness
 import IxCC.Recheck.Rc.Proof.UnifiedSound
-import IxCC.Lir.Proof.Opt.Backend
 import IxCC.Lir.Proof.Opt.Trace
 import IxCC.Lir.Proof.Gc
 import IxCC.Backend.Proof.Exports
@@ -42,122 +41,6 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.X86 (Driver)
 open IxCC.X86.ObjectEval (Lifted call call_mono)
 open IxCC.Xv.Stacking.Proof (EntryInv mainReps)
-
-/-! ## Lir SSA optimization certificate validation lemmas -/
-
-/-- `checkProgramWithPlan` validates every function independently of `main`, so
-retargeting both programs to any entry function `g` preserves acceptance. -/
-theorem checkProgramWithPlan_withMain {p q : Lir.Program} {plan : Lir.Opt.ProgPlan}
-    (h : Lir.Opt.checkProgramWithPlan p q plan = true) (g : Lir.FunId) :
-    Lir.Opt.checkProgramWithPlan { p with main := g } { q with main := g } plan = true := by
-  unfold Lir.Opt.checkProgramWithPlan at h ⊢
-  simp only [Bool.and_eq_true, beq_iff_eq] at h ⊢
-  exact ⟨⟨⟨trivial, h.1.1.2⟩, h.1.2⟩, h.2⟩
-
-/-- `checkProgramWithPlan` preserves every function's calling convention,
-parameters, and result count. -/
-theorem checkProgramWithPlan_func_iface {p q : Lir.Program} {plan : Lir.Opt.ProgPlan}
-    (h : Lir.Opt.checkProgramWithPlan p q plan = true) {g : Lir.FunId} {F : Lir.Func}
-    (hF : p.funcs[g]? = some F) :
-    ∃ G, q.funcs[g]? = some G ∧ G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results := by
-  unfold Lir.Opt.checkProgramWithPlan at h
-  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨_, hszq⟩, hszp⟩, hall⟩ := h
-  have hlt : g < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
-  have hltq : g < q.funcs.size := by rw [hszq]; exact hlt
-  have hltp : g < plan.funcs.size := by rw [hszp]; exact hlt
-  have hg := hall g (List.mem_range.2 hlt)
-  rw [hF, Array.getElem?_eq_getElem hltq, Array.getElem?_eq_getElem hltp] at hg
-  cases hpf : plan.funcs[g] with
-  | none =>
-      rw [hpf] at hg
-      simp only [beq_iff_eq] at hg
-      refine ⟨q.funcs[g], Array.getElem?_eq_getElem hltq, ?_, ?_, ?_⟩ <;> rw [← hg]
-  | some fplan =>
-      rw [hpf] at hg
-      unfold Lir.Opt.checkFuncWithPlan at hg
-      simp only [Bool.and_eq_true, beq_iff_eq] at hg
-      exact ⟨q.funcs[g], Array.getElem?_eq_getElem hltq, hg.1.1.1.1.2, hg.1.1.1.1.1.1, hg.1.1.1.1.1.2⟩
-
-/-- Specification of `checkOptCert`: acceptance yields well-formedness and an
-accepted relational verification plan. -/
-theorem checkOptCert_spec {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
-    (h : checkOptCert p optLir optPlan = .ok q) :
-    q = optLir ∧ q.wellFormed = true ∧ ∃ plan, Lir.Opt.checkProgramWithPlan p q plan = true := by
-  unfold checkOptCert at h
-  cases optPlan with
-  | none =>
-      simp only [Except.mapError] at h
-      cases hv : Lir.Opt.validateCert p optLir with
-      | error e => simp [hv] at h
-      | ok q' =>
-          simp only [hv, Except.ok.injEq] at h
-          subst h
-          have ⟨hwf, hck⟩ := Lir.Opt.validateCert_wellFormed hv
-          have hq : q' = optLir := by
-            unfold Lir.Opt.validateCert at hv
-            cases hck0 : Lir.Opt.check p optLir with
-            | false => simp [hck0] at hv
-            | true =>
-                simp only [hck0, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hv
-                cases hc : optLir.check with
-                | error _ => simp [hc] at hv
-                | ok u => simp only [hc, Except.ok.injEq] at hv; exact hv.symm
-          exact ⟨hq, hwf, Lir.Opt.inferProgPlan p q', hck⟩
-  | some plan =>
-      cases hck : Lir.Opt.checkProgramWithPlan p optLir plan with
-      | false => simp [hck] at h
-      | true =>
-          simp only [hck, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-          cases hc : optLir.check with
-          | error _ => simp [hc] at h
-          | ok u =>
-              simp only [hc, Except.ok.injEq] at h
-              subst h
-              exact ⟨rfl, by simp [Lir.Program.wellFormed, hc, Except.toBool], plan, hck⟩
-
-/-- Clocked simulation of `checkOptCert` at any entry function `g` (`cx_init` or
-any exported root), with exact value/memory equality and identity clock map. -/
-theorem checkOptCert_sim_at {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
-    (h : checkOptCert p optLir optPlan = .ok q) (g : Lir.FunId)
-    (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word) :
-    Sim Eq id
-      (fun k => Lir.eval { p with main := g } k args mem ctx)
-      (fun k => Lir.eval { q with main := g } k args mem ctx) := by
-  obtain ⟨_, _, plan, hplan⟩ := checkOptCert_spec h
-  exact Lir.Opt.checkProgramWithPlan_sim (checkProgramWithPlan_withMain hplan g) args mem ctx
-
-/-- `checkOptCert` preserves every function's convention, parameters, and result count. -/
-theorem checkOptCert_func {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
-    (h : checkOptCert p optLir optPlan = .ok q) {g : Lir.FunId} {F : Lir.Func}
-    (hF : p.funcs[g]? = some F) :
-    ∃ G, q.funcs[g]? = some G ∧ G.conv = F.conv ∧ G.params = F.params ∧ G.results = F.results := by
-  obtain ⟨_, _, plan, hplan⟩ := checkOptCert_spec h
-  exact checkProgramWithPlan_func_iface hplan hF
-
-/-- Composing `checkOptCert` with selection, allocation validation, and
-`Backend.emit` simulates the *unoptimized* Lir program at any export `g`. -/
-theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt.ProgPlan}
-    {xv : Xv.VProgram} {outs : List Xv.Alloc.Output} {xl : Xv.LProgram}
-    {bcfg : Backend.Config} {art : Backend.Artifact} {g : Lir.FunId} {f : Xv.Func Xv.Loc}
-    {sym : String}
-    (ho : checkOptCert p optLir optPlan = .ok q)
-    {isa : Option Xv.Select.IsaTarget} (hs : Xv.Select.selectFor isa q = .ok xv)
-    (hv : Xv.Validate.run bcfg.env xv outs = .ok xl)
-    (he : Backend.emit xl bcfg = .ok art)
-    (hapart : Backend.SymbolsApart art)
-    (hf : xl.funcs[g]? = some f)
-    (hconv : f.conv = .sysvExport sym)
-    (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word)
-    (core₀ : X86.Core) (base retAddr : X86.Word) (flags : X86.ByteEval.Flags)
-    (inv : EntryInv { xl with main := g } bcfg.reps core₀ retAddr args mem ctx)
-    (hout : art.encoded.text.size ≤ (retAddr - base).toNat) :
-    Sim (Lifted Backend.StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
-      (fun k => Lir.eval { p with main := g } k args mem ctx)
-      (call art.object sym base core₀ flags) := by
-  have h1 := checkOptCert_sim_at ho g args mem ctx
-  have h2 := Backend.call_sim_exportFor hs hv he hapart hf hconv args mem ctx core₀ base retAddr flags inv hout
-  exact (h1.comp (call_mono art.object sym base core₀ flags) h2).mono fun _ _ ⟨_, heq, hr⟩ => heq ▸ hr
 
 theorem optStage_spec {deny : Lir.Opt.CopyDeny} {p q : Lir.Program} {t : Lir.Opt.Trace} (h : optStage deny p t = .ok q) :
     Lir.Opt.replayTrace deny p t = .ok q := by
@@ -682,8 +565,6 @@ theorem runOpt_sound_of_eval {cfg : Config} {P : Src.Program} {cert : OptReplayC
     rw [hview] at hview'
     exact (Option.some.inj hview').symm
   · exact absurd hgw hngw
-
-/-! ## Direct `Backend.compileWithOptCert` Composition -/
 
 /-! ## Plain-RC Certified `--opt` Replay Proofs -/
 

@@ -46,21 +46,6 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 
 /-! ## Certified `--opt` replay (`IxCC.Recheck.OptReplay`) -/
 
-/-- info: 'IxCC.Recheck.OptReplay.checkProgramWithPlan_withMain' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkProgramWithPlan_withMain
-
-/-- info: 'IxCC.Recheck.OptReplay.checkProgramWithPlan_func_iface' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkProgramWithPlan_func_iface
-
-/-- info: 'IxCC.Recheck.OptReplay.checkOptCert_spec' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkOptCert_spec
-
-/-- info: 'IxCC.Recheck.OptReplay.checkOptCert_sim_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.checkOptCert_sim_at
-
-/-- info: 'IxCC.Recheck.OptReplay.call_sim_export_opt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.OptReplay.call_sim_export_opt
-
 /-- info: 'IxCC.Lir.Opt.run_sameIface' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.run_sameIface
 
