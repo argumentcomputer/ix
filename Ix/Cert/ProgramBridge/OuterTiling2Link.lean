@@ -915,7 +915,7 @@ theorem outerTiling2Mixed_evalFn_of_tables
 /-- **Option B (`MixedCompact`) observed/claimed consumer**: from a one-shard base-field statement
 whose preprocessed circuits are active (`Admissible.fixedActiveOk`), derives `ObsFn`, `CallsInROM`,
 `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Mixed_obsFn_of_fieldPlainBase
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
@@ -951,7 +951,7 @@ theorem outerTiling2Mixed_obsFn_of_fieldPlainBase
 hiding one-shard statement `OneShardStatementHoldsFieldPlainFixedBaseZk` (with
 `Admissible.fixedActiveOk`), derives `ObsFn`, `CallsInROM`, `ClaimTable`, `CallsClaimed`, and
 `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Mixed_obsFn_of_fieldPlainFixedBaseZk
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
@@ -1324,7 +1324,7 @@ theorem outerTiling2Single_evalFn_of_tables
 /-- **Option C (`SingleCircuit`) observed/claimed consumer**: unconditionally (no
 `Admissible.fixedActiveOk` / `rejectInactivePreprocessed` guard needed!), derives `ObsFn`,
 `CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Single_obsFn_of_fieldPlainBase
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
@@ -1360,7 +1360,7 @@ theorem outerTiling2Single_obsFn_of_fieldPlainBase
 /-- **Option C (`SingleCircuit`) hiding (`--stark-zk`) observed/claimed consumer**: unconditionally
 (no `Admissible.fixedActiveOk` / `rejectInactivePreprocessed` guard needed!), derives `ObsFn`,
 `CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Single_obsFn_of_fieldPlainFixedBaseZk
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
