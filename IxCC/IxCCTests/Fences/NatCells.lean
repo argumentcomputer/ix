@@ -18,6 +18,9 @@ import IxCC.Rt.Rc.Gen.Proof.ReserveFree
 import IxCC.Cfg.Rc.Proof.NatCells.PackedStores
 import IxCC.Cfg.Rc.Proof.NatCells.BoxGate
 import IxCC.Cfg.Rc.Proof.NatCells.BoxEval
+import IxCC.Cfg.Rc.Proof.NatCells.BoxRun
+import IxCC.Recheck.Rc.Proof.UnifiedSoundBig
+import IxCC.Cfg.Rc.Proof.Array.CellsEntry
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -615,3 +618,21 @@ end IxCCTests.Fences.NatCellsLibrary
  Classical.choice,
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.readbackNatWord
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.run_sim
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.Box.round_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.Box.round_sim
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.readbackBig_toFir_cells' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.readbackBig_toFir_cells
+
+/-- info: 'IxCC.Recheck.RcReplay.arrReturned_observeBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.arrReturned_observeBig
+
+/-- info: 'IxCC.Recheck.RcReplay.arrReturned_viewBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.arrReturned_viewBig
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.placeNatArgs_ready' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.placeNatArgs_ready
