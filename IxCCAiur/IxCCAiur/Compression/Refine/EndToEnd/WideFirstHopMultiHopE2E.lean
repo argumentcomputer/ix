@@ -28,17 +28,18 @@ the missing hop and the combinator over ladders that contain it:
 * `shipped_wideFirst_threeStage_multihop_heterogeneous_pcd_compose` and its four-hop instance:
   the ladder shape (wide, shipped pinned or terminal hops …).
 
-## The one hypothesis that is new, and is not discharged here
+## The provider field, and where it is proved
 
 `WideStatementRootMirrorProvider source entry retained` is the source refinement of the wide
 `CompressWrap::verify_root` to `CompressWrapMirrorLenient`: the wide counterpart of
 `StatementRootMirrorProvider`, which `ShippedOuterProgram.provider` discharges for the two NARROW
-shipped programs (`StarkShrinkNarrowCompressWrapRefines`, `StarkShrinkNarrowFixedHopRefines`). No
-refinement of the wide `MultiStark.compressWrapProgram` entry exists in the repository, so a
-`CompressWrapWidePinnedHop` carries it as the field `prov`. It is a statement about source
-execution only (no probability, no oracle), of the same kind as `RecursionMirrorH2` before
-`Refine.Outer.EntryH2` closed it. Until it is proved for the shipped wide program, the theorems
-of this file are conditional on it for the shipped ladder.
+shipped programs (`StarkShrinkNarrowCompressWrapRefines`, `StarkShrinkNarrowFixedHopRefines`). It
+is a statement about source execution only (no probability, no oracle). A
+`CompressWrapWidePinnedHop` carries it as the field `prov`, for any source and entry. For the
+shipped program it is proved in `Refine.EndToEnd.ShippedWideFirstHopE2E`
+(`wideStatementRootMirrorProvider_of_matches`, from
+`Refine.Outer.verify_root_compressWrap_wide_lenient`), and `ShippedWidePinnedHop` there is the hop
+package without the field: use that file's combinators for the shipped ladder.
 
 ## The other fields of a wide hop are hypotheses too
 
@@ -90,9 +91,10 @@ open Refine.EndToEnd.ShippedCompressWrapMultiHopE2E
 
 /-! ## The wide statement-root mirror and its provider -/
 
-/-- **The refinement of a wide statement-root entry to its mirror** (see the module docstring:
-the one hypothesis of this file that the repository does not discharge for the shipped wide
-program). Every observed derivation of `entry [reserved, stmtDig]` from the empty heap in the
+/-- **The refinement of a wide statement-root entry to its mirror** (see the module docstring;
+proved for the shipped wide program by
+`Refine.EndToEnd.ShippedWideFirstHopE2E.wideStatementRootMirrorProvider_of_matches`).
+Every observed derivation of `entry [reserved, stmtDig]` from the empty heap in the
 world of `source`, whose calls satisfy the field-argument bound on `retained`, satisfies
 `CompressWrapMirrorLenient reserved stmtDig`. -/
 structure WideStatementRootMirrorProvider (source : Aiur.Generic.Source Fp) (entry : String)
