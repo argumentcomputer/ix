@@ -1613,3 +1613,27 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.StaticNatCells.of_reservedFrame' depends on
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_bindAll_get_entryUniqueParams' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_bindAll_get_entryUniqueParams
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_packedStores' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_packedStores
+
+/-- info: 'IxCC.Cfg.Rc.NatCells.lowerFunctions_packedToList' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.NatCells.lowerFunctions_packedToList
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.packedStores' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.packedStores
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.packedOfList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.packedOfList
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.packedToList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.packedToList
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.varsInvNested' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.varsInvNested
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.lookupJ_own_mem' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.lookupJ_own_mem
+
+/-- info: 'IxCC.Own.Plain.scalar_prim_step_refs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.scalar_prim_step_refs

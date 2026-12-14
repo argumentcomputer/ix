@@ -2750,6 +2750,60 @@ theorem bind_natCell_owned {H : Heap true} {F : Fir.Program}
     cases hEq; omega
   exact ⟨pre₂.bindOwned hx hden hbal' hpvNew, hreach, hprivLoc.mono (fun _ h => Or.inl h)⟩
 
+/-- **A scalar primitive in the big-`Nat` mode, against the source's step, with its roots and
+heap**: under `lamSig … true` the result is an immediate in the same heap (`prim_step_pure`), or a
+fresh natural's leaf cell (`evalPrim_sound`) appended to the heap, bound as an owned, statically
+unique value. The operands are only read: the owned roots after the step hold the references of
+those before and of the result. -/
+theorem scalar_prim_step_refs {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun
+      jDuns)
+    {x : Var} (hx : x ∉ live) {op : Lam.Prim} {args : List Arg} (hpa : op.isArr = false)
+    {Γ' : Ctx} (hc : primStep Γ (lamSig op args.length true) x args = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf (.prim op args) = .ok w) :
+    ∃ v H' owned',
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0
+        duns retDun jDuns ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv ∧
+      SameRefs owned' (v :: owned) ∧
+      (H' = H ∨ ∃ n, H' = (H.alloc .rc (natBody n)).2 ∧ v = .loc H.size) := by
+  obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
+  obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
+  simp only [Fir.evalRhs, hws] at hw
+  have hev : ∀ p, evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok p →
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok p := by
+    intro p hp
+    rw [evalRhs_prim_true _ _ _ hpa, hvs]
+    exact hp
+  rcases evalPrim_sound pins hds hpa hw with ⟨v, hres, hden, himm⟩ | ⟨n, rfl, hge, hsi, hres⟩
+  · obtain ⟨owned', st', hsame⟩ := prim_step_pure st hx hc hvs hden (lamSig_pureSound_big himm)
+    refine ⟨v, H, owned', hev _ hres, st', ReachablePreserved.refl H external,
+      PrivPreserved.refl, fun l => ?_, .inl rfl⟩
+    have h0 : refsIn l [v] = 0 := by
+      cases v with
+      | loc k => exact absurd rfl (himm.1 k)
+      | _ => simp [refsIn]
+    rw [show v :: owned = [v] ++ owned from rfl, refsIn_append, h0, ← hsame l]
+    omega
+  · have hsig : lamSig op args.length true = PrimSig.bigNat args.length false := by
+      simp [lamSig, hsi]
+    rw [hsig] at htake hΓ'
+    rw [takeConsumed_noConsume Γ args (fun u hu => by
+      simp only [PrimSig.bigNat] at hu
+      rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
+    cases htake
+    have hΓ : Γ' = Γ.addUniqOwn x := by
+      rw [hΓ']
+      simp only [PrimSig.bigNat, Bool.false_eq_true, ↓reduceIte]
+      rw [markImm_noImm Γ args (by simp)]
+      rfl
+    subst hΓ
+    obtain ⟨st', hreach, hpriv⟩ := bind_natCell st hx hge
+    exact ⟨_, _, _, hev _ hres, st', hreach, hpriv, fun _ => rfl, .inr ⟨n, rfl, rfl⟩⟩
+
 /-- **A scalar primitive in the big-`Nat` mode, against the source's step**: under
 `lamSig … true` the result is an immediate in the same heap (`prim_step_pure`), or a fresh
 natural's leaf cell (`evalPrim_sound`), bound as an owned, statically unique value. The operands
@@ -2764,34 +2818,9 @@ theorem scalar_prim_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
         lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 duns retDun jDuns ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
-  obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
-  obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
-  simp only [Fir.evalRhs, hws] at hw
-  have hev : ∀ p, evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok p →
-      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok p := by
-    intro p hp
-    rw [evalRhs_prim_true _ _ _ hpa, hvs]
-    exact hp
-  rcases evalPrim_sound pins hds hpa hw with ⟨v, hres, hden, himm⟩ | ⟨n, rfl, hge, hsi, hres⟩
-  · obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden (lamSig_pureSound_big himm)
-    exact ⟨v, H, owned', hev _ hres, st', ReachablePreserved.refl H external,
-      PrivPreserved.refl⟩
-  · -- a fresh natural's leaf cell: nothing taken, nothing marked, no release
-    have hsig : lamSig op args.length true = PrimSig.bigNat args.length false := by
-      simp [lamSig, hsi]
-    rw [hsig] at htake hΓ'
-    rw [takeConsumed_noConsume Γ args (fun u hu => by
-      simp only [PrimSig.bigNat] at hu
-      rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
-    cases htake
-    have hΓ : Γ' = Γ.addUniqOwn x := by
-      rw [hΓ']
-      simp only [PrimSig.bigNat, Bool.false_eq_true, ↓reduceIte]
-      rw [markImm_noImm Γ args (by simp)]
-      rfl
-    subst hΓ
-    obtain ⟨st', hreach, hpriv⟩ := bind_natCell st hx hge
-    exact ⟨_, _, _, hev _ hres, st', hreach, hpriv⟩
+  obtain ⟨v, H', owned', hev, st', hreach, hpriv, -, -⟩ :=
+    scalar_prim_step_refs pins st hx hpa hc hw
+  exact ⟨v, H', owned', hev, st', hreach, hpriv⟩
 
 /-- The checker's step under `succSig`: the scrutinee available, the result owned with one token,
 every non-immediate deeply unique variable unmarked. -/

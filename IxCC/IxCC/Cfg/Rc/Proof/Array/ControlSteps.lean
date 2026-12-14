@@ -2061,7 +2061,7 @@ theorem arr_jump_entry
     simp [actualEmpty] at nonempty
   · exact .inr failure
 
-private theorem lookupJ_mem {j : Fir.JoinId} {js : List Fir.JEntry} {entry : Fir.JEntry}
+theorem lookupJ_mem {j : Fir.JoinId} {js : List Fir.JEntry} {entry : Fir.JEntry}
     {rest : List Fir.JEntry} (h : Fir.lookupJ j js = some (entry, rest)) :
     entry ∈ js ∧ ∀ je ∈ entry.after rest, je ∈ js ∨ je = { entry with charged := true } := by
   induction js with
@@ -2082,27 +2082,29 @@ private theorem lookupJ_mem {j : Fir.JoinId} {js : List Fir.JEntry} {entry : Fir
       exact ⟨List.mem_cons_of_mem _ h1, fun je hje =>
         (h2 je hje).imp (List.mem_cons_of_mem _) id⟩
 
-private theorem lookupJ_own_mem {j : Fir.JoinId} {js : List Own.Plain.JEntry}
+theorem lookupJ_own_mem {j : Fir.JoinId} {js : List Own.Plain.JEntry}
     {eo : Own.Plain.JEntry} {resto : List Own.Plain.JEntry}
     (h : Own.Plain.lookupJ j js = some (eo, resto)) :
-    eo ∈ js ∧ ∀ je ∈ eo.after resto, je ∈ js ∨ je = { eo with charged := true } := by
+    eo ∈ js ∧ eo.id = j ∧
+      ∀ je ∈ eo.after resto, je ∈ js ∨ je = { eo with charged := true } := by
   induction js with
   | nil => simp [Own.Plain.lookupJ] at h
   | cons hd tl ih =>
     simp only [Own.Plain.lookupJ] at h
     split at h
-    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    · rename_i hid
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨List.mem_cons_self, fun je hje => ?_⟩
+      refine ⟨List.mem_cons_self, hid, fun je hje => ?_⟩
       unfold Own.Plain.JEntry.after at hje
       split at hje
       · rcases List.mem_cons.mp hje with rfl | hmem
         · exact .inr rfl
         · exact .inl (List.mem_cons_of_mem _ hmem)
       · exact .inl (List.mem_cons_of_mem _ hje)
-    · obtain ⟨h1, h2⟩ := ih h
-      exact ⟨List.mem_cons_of_mem _ h1, fun je hje =>
-        (h2 je hje).imp (List.mem_cons_of_mem _) id⟩
+    · obtain ⟨h1, h2, h3⟩ := ih h
+      exact ⟨List.mem_cons_of_mem _ h1, h2, fun je hje =>
+        (h3 je hje).imp (List.mem_cons_of_mem _) id⟩
 
 section JumpStep
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
@@ -2229,7 +2231,7 @@ theorem arr_jump_result
               · exact before.shape.joinsOk je hmem
               · exact ⟨fsJ, hrefJ, hpsJ, hbodyJ, hflowsJ, harrJ, hnswJ, henvJ⟩
             joinsImmRepOk := fun je hje z u hz hu => by
-              rcases hmemO.2 je hje with hmem | rfl
+              rcases hmemO.2.2 je hje with hmem | rfl
               · exact before.shape.joinsImmRepOk je hmem z u hz hu
               · exact before.shape.joinsImmRepOk eo hmemO.1 z u hz hu }
         have heoid : eo.id = j := by
@@ -2254,7 +2256,7 @@ theorem arr_jump_result
               ((arrUniqSetsOf F bodies borrows uniqs).getD after.fn .leaf)
               (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body := by
           intro je hje; rw [sameFn]
-          rcases hmemO.2 je hje with hmem | rfl
+          rcases hmemO.2.2 je hje with hmem | rfl
           · exact before.joinsUniqOk je hmem
           · exact before.joinsUniqOk eo hmemO.1
         have hdecsJ : DropUniq.UniqDecsOkSome uniqs F.ctors jUniqs
@@ -2266,7 +2268,7 @@ theorem arr_jump_result
               ((arrUniqSetsOf F bodies borrows uniqs).decs.getD after.fn .leaf)
               (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body := by
           intro je hje; rw [sameFn]
-          rcases hmemO.2 je hje with hmem | rfl
+          rcases hmemO.2.2 je hje with hmem | rfl
           · exact before.joinsDecsOk je hmem
           · exact before.joinsDecsOk eo hmemO.1
         have activation : ArrActivation F P pairs
