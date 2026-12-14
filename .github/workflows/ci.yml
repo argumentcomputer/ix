@@ -145,6 +145,8 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/ep1-tiling2/**'
+              - 'FormalTiling2Keys.lean'
               - '.github/fixtures/**'
             kernel:
               - 'Scripts/CheckLiteralGuards.lean'
@@ -163,6 +165,8 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/ep1-tiling2/**'
+              - 'FormalTiling2Keys.lean'
               - 'Models/SetTheory/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
@@ -283,6 +287,8 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/ep1-tiling2/**'
+              - 'FormalTiling2Keys.lean'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Scripts/VerifyMultiStark.lean'
@@ -1960,8 +1966,14 @@ jobs:
           fi
           grep -Fx 'pkg_blake3_matches_pin: false' "$tmp/negative.log"
           grep -Fx 'verify_ixvm_pin_all_ok: false' "$tmp/negative.log"
-          bash Scripts/CheckIxvmFir.sh "$tmp/pureVerify.ixe" "$tmp/pureVerify.eq.json"
-          bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule
+          # The shipped-link gate: every Boolean hypothesis of the pinned theorem on the PGO link.
+          bash Scripts/CheckIxvmFir.sh --package "$IX_IXVM_COMPILED_ARTIFACT" \
+            "$tmp/pureVerify.ixe" "$tmp/pureVerify.eq.json"
+          bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule \
+            --workdir "$tmp/translate"
+          # The translator binding must be about the closure the gate checked against the pin.
+          cmp "$tmp/pureVerify.ixe" "$tmp/translate/pureVerify.ixe"
+          cmp "$tmp/pureVerify.eq.json" "$tmp/translate/pureVerify.eq.json"
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,
   # whose modules treat warnings as errors, its axiom-fence inventory, and

@@ -2,6 +2,7 @@
 # key/artifact pins, and CI trust gates (IX-39).
 /tools/formal-aiur.keys @argumentcomputer/ix-reviewers
 /tools/ixvm-c*.json @argumentcomputer/ix-reviewers
+/tools/ep1-tiling2/ @argumentcomputer/ix-reviewers
 /Ix/Cert/Security/ClosureManifest.lean @argumentcomputer/ix-reviewers
 /Ix/Cert/ProgramBridge/Audit.lean @argumentcomputer/ix-reviewers
 /Ix/Cert/Aggr/RecursionAudit.lean @argumentcomputer/ix-reviewers

@@ -2,9 +2,11 @@ name: Ensure certified IxVM-C artifact
 description: >-
   Restore the certified compiled IxVM (IxVM-C) artifact and its provenance pin
   from the content-addressed S3 cache, build them via `ix-compile` and
-  `IxCCAiur` on a cache miss, stage `ixvm-c-<package_blake3>.ixa` (and its
-  `.pin.json`) into the artifact cache directory, and export
-  `IX_IXVM_COMPILED_ARTIFACT`.
+  `IxCCAiur` on a cache miss, fail unless the package BLAKE3 and the pin bytes
+  equal the committed `tools/ixvm-c.pin.json` and the `ixvm-c` /
+  `ixvm-c-pin` lines of `tools/formal-aiur.keys`, stage
+  `ixvm-c-<package_blake3>.ixa` (and its `.pin.json`) into the artifact cache
+  directory, and export `IX_IXVM_COMPILED_ARTIFACT`.
 
 inputs:
   key:
@@ -95,6 +97,13 @@ runs:
           --out "$tmp/pureVerify.ixe" \
           --equations-out "$tmp/pureVerify.eq.json"
         mkdir -p "$OUT_DIR"
+        # The same digest pins the CLI's own build passes (`FormalAiur.buildCompiledIxvmArtifact`).
+        allowlist_blake3=$(jq -r .certified_bindings_allowlist_blake3 tools/ixvm-c.pin.json)
+        root_address=$(jq -r .root_address tools/ixvm-c.pin.json)
+        if [[ ! "$allowlist_blake3" =~ ^[0-9a-f]{64}$ || ! "$root_address" =~ ^[0-9a-f]{64}$ ]]; then
+          echo "::error::tools/ixvm-c.pin.json lacks a 64-hex certified_bindings_allowlist_blake3 or root_address" >&2
+          exit 1
+        fi
         pgo_args=()
         if [ -s "$PWD/tools/ixvm-c-pgo.json" ]; then
           pgo_args=(
@@ -108,11 +117,55 @@ runs:
           "$tmp/pureVerify.ixe" --equations "$tmp/pureVerify.eq.json" \
           --preset ixvm --certified-build --stream-elim \
           --certified-bindings-allowlist "$PWD/tools/ixvm-c.certified-bindings.json" \
+          --certified-bindings-allowlist-digest "$allowlist_blake3" \
+          --expected-root-address "$root_address" \
           "${pgo_args[@]}" \
           --root IxCCAiur.IxVM.verify \
           -o "$OUT_DIR/ixvm-c.ixa"
         test -s "$OUT_DIR/ixvm-c.ixa"
         test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+
+    # Runs on both the restored and the freshly built artifact, before anything is
+    # cached or staged: the package must hash to the committed pin, and the pin
+    # JSON must be byte-identical to the committed one, whose own BLAKE3 is the
+    # `ixvm-c-pin` line of `tools/formal-aiur.keys`.
+    - name: Compare IxVM-C artifact with the committed pin
+      shell: bash
+      env:
+        OUT_DIR: ${{ steps.resolve.outputs.out_dir }}
+      run: |
+        set -euo pipefail
+        pin=tools/ixvm-c.pin.json
+        keys=tools/formal-aiur.keys
+        test -s "$OUT_DIR/ixvm-c.ixa"
+        test -s "$OUT_DIR/ixvm-c.ixa.pin.json"
+        b3() {
+          local out
+          out=$(python3 .github/actions/ensure-ixvm-c/blake3sum.py "$1")
+          printf '%s\n' "${out%% *}"
+        }
+        fail() {
+          echo "::error::$1" >&2
+          exit 1
+        }
+        pin_pkg=$(jq -r .package_blake3 "$pin")
+        keys_pkg=$(awk '$1 == "ixvm-c" { print $2 }' "$keys")
+        keys_pin=$(awk '$1 == "ixvm-c-pin" { print $2 }' "$keys")
+        for v in "$pin_pkg" "$keys_pkg" "$keys_pin"; do
+          [[ "$v" =~ ^[0-9a-f]{64}$ ]] ||
+            fail "expected one 64-hex package_blake3 in $pin and one ixvm-c and ixvm-c-pin line in $keys"
+        done
+        [ "$pin_pkg" = "$keys_pkg" ] ||
+          fail "$pin package_blake3 $pin_pkg differs from the $keys ixvm-c identity $keys_pkg"
+        pin_file=$(b3 "$pin")
+        [ "$pin_file" = "$keys_pin" ] ||
+          fail "$pin hashes to $pin_file, not to the $keys ixvm-c-pin digest $keys_pin"
+        cmp -s "$OUT_DIR/ixvm-c.ixa.pin.json" "$pin" ||
+          fail "the IxVM-C pin $OUT_DIR/ixvm-c.ixa.pin.json differs from the committed $pin"
+        built_pkg=$(b3 "$OUT_DIR/ixvm-c.ixa")
+        [ "$built_pkg" = "$pin_pkg" ] ||
+          fail "the IxVM-C package hashes to $built_pkg, not to the pinned $pin_pkg"
+        echo "IxVM-C package $built_pkg and its pin match $pin and $keys"
 
     - name: Save certified IxVM-C artifact to S3 cache
       if: inputs.save-cache == 'true' && steps.restore.outputs.cache-hit != 'true'
@@ -138,7 +191,8 @@ runs:
         stage_dir="${INPUT_STAGE_DIR:-${IX_AIUR_CACHE:-$PWD/.lake/aiur}}"
         mkdir -p "$stage_dir"
         stage_dir=$(cd "$stage_dir" && pwd)
-        pkg_blake3=$(sed -n 's/.*"package_blake3"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]\{64\}\)".*/\1/p' "$OUT_DIR/ixvm-c.ixa.pin.json" | head -n 1 | tr '[:upper:]' '[:lower:]')
+        # `ixcc-aiur` pretty-prints the pin, which puts this value on the line after its key.
+        pkg_blake3=$(jq -r .package_blake3 "$OUT_DIR/ixvm-c.ixa.pin.json")
         if [[ ! "$pkg_blake3" =~ ^[0-9a-f]{64}$ ]]; then
           echo "::error::failed to parse 64-hex package_blake3 from $OUT_DIR/ixvm-c.ixa.pin.json" >&2
           exit 1
