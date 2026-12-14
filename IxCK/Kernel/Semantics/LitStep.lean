@@ -7,7 +7,7 @@ public import IxCK.Kernel.Semantics.Canon
 /-!
 # `CheckStep2`, the literal clauses — Tier B (the transposition batch)
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161:
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2:
 `natLit_factsAV` is the module's only theorem, it mentions no `EnvS`,
 no fuel and no mode — a pure `interp`/`WellDenoted` statement about a
 `natLitAV` spine, as the note below already observes — and both lanes'

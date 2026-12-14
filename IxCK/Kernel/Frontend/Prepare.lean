@@ -5,7 +5,7 @@ public import IxCK.Kernel.Frontend.NatOpGround
 @[expose] public section
 
 /-!
-# `preparePrelude` — what happens between the file and the fold (task #293)
+# `preparePrelude` — what happens between the file and the fold
 
 **The ruling** (maintainer, 2026-09-12): *"Why does the parser deal with
 basis things?  That's clearly a layering violation; it's the fold that
@@ -27,7 +27,7 @@ record of the stream is dropped, rewritten or retagged**:
 1. **the prelude's declarations first.**  The pin-certified `Nat`
    operations need `Eq`, `Nat`, `Bool` and the other prelude blocks
    installed before them, and `lean4export` walks a hash map: the
-   report task #191 answered was a stream that emits `Nat.shiftLeft`
+   report this answers was a stream that emits `Nat.shiftLeft`
    before the `Bool` block its certificate statements are spelled over.
    So the stream's OWN copy of each prelude declaration is moved to the
    front, in the prelude's (dependency-correct) order, and only the

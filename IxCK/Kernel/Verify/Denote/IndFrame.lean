@@ -9,8 +9,8 @@ public section
 /-!
 # The opened-statement frame: towers, spines, and the cross-frame walk
 
-Relocated verbatim from `IxCK/Kernel/TTVerify/IndBottom.lean` (task #148,
-T5): the pure denote/`Term` tier of the modeled-iota bottoms' frame
+Relocated verbatim from `IxCK/Kernel/TTVerify/IndBottom.lean`:
+the pure denote/`Term` tier of the modeled-iota bottoms' frame
 machinery — `PiTele` (a `.pi` tower's domains as a de Bruijn context),
 `ctxInstAt`, the opened-telescope walks (`openPisAtFvars_leaves`,
 `openPisAtFvars_denoteTele`), the `instSeq`/`instRevChain` algebra,
@@ -935,8 +935,8 @@ theorem instPisAt_fvar_denote_defined {cval : TConstVal md} {env : Env md}
         (Expr.looseBVarsBounded_instantiate1_gen hba hb'.2) hTI
 
 /-- Renaming constants preserves scoping: it touches `const` heads and
-`proj` structure names, never `fvar` indices or `bvar`s (task #148,
-T6, prospective relocation — the TT lane's renamed walks want this
+`proj` structure names, never `fvar` indices or `bvar`s (a
+prospective relocation — the TT lane's renamed walks want this
 too). -/
 theorem wscoped_renameConsts {f : Key md → Key md} :
     ∀ (e : Expr md) {d : Nat},
@@ -967,7 +967,7 @@ theorem leavesBounded_renameConsts {f : Key md → Key md} (e : Expr md)
 
 /-- **Every domain an `instPisAt` run collects denotes**, when the
 subject does — the list half of `instPisAt_fvar_denote_defined`, and
-what the `iota_j` statement walks need per element (task #148, T6:
+what the `iota_j` statement walks need per element (
 `DefEqAtW` asserts its two denotations exist, where `DefEqClaimsR`
 takes them as inputs). -/
 theorem instPisAt_denote_doms {cval : TConstVal md} {env : Env md}
@@ -1032,7 +1032,7 @@ theorem instPisAt_denote_doms {cval : TConstVal md} {env : Env md}
 spine do — `instPisAt_denote_doms`' other half.  `instPisAt_walk_pack`
 discards the residual component of every frame lemma it calls; the
 λ-row of `IotaWalksR` opens exactly that residual, so it needs the
-denotation too (task #148 T6). -/
+denotation too. -/
 theorem instPisAt_denote_res {cval : TConstVal md} {env : Env md}
     {ψ : LevelParam → Nat} (hcl : ∀ n ψ', Term.Closed (cval n ψ')) :
     ∀ (sp : List (Expr md)) {ty : Expr md} {ds : List (Expr md)} {rs : Expr md},
@@ -1135,7 +1135,7 @@ theorem instLamsAt_bounded :
 spine's first `i` entries substituted into it, so it is scoped at
 `d + i` and not merely at the telescope's full height; that grading is
 what lets each domain's denotation be *lifted* to a common walk depth
-(task #148 T6, `IotaWalksR`'s λ-row). -/
+(`IotaWalksR`'s λ-row). -/
 theorem instLamsAt_index_WScoped :
     ∀ (sp : List (Expr md)) {d : Nat} {ty : Expr md} {ds : List (Expr md)}
       {rs : Expr md},
@@ -1366,7 +1366,7 @@ theorem stripLams_denoteTele {cval : TConstVal md} {env : Env md}
 
 /-- **A tower's domains are bounded by their own depth**: the `i`-th
 domain of a `∀`-tower over a subject bounded by `d` mentions no de
-Bruijn index at or above `d + i`.  (Task #148, T5 c5: what lets a
+Bruijn index at or above `d + i`.  (what lets a
 context's interpretation be transported across two valuations that
 agree only *below* the context's depth — the unit law fires at a
 valuation extended by its two members.) -/
@@ -1584,8 +1584,8 @@ theorem projBodyValue {cval : TConstVal md} {env : Env md} {ψ : LevelParam → 
 /-- Two canonically-opened towers whose raw domains **denote equally**
 at their own depths have the same denoted context.  The denote-level
 form is what a *renamed* domain pin needs (the projection statement's
-telescope is the constructor's renamed, not equal to it — task #148,
-T5 c4); `towerCtxEq` is the syntactic corollary. -/
+telescope is the constructor's renamed, not equal to it);
+`towerCtxEq` is the syntactic corollary. -/
 theorem towerCtxEqD {cval : TConstVal md} {env : Env md} {ψ : LevelParam → Nat}
     {k : Nat} {Γβ Γc : List Term}
     {rbinders cbinders : List (Expr md × BinderMeta)}
@@ -1665,8 +1665,8 @@ statement's major applies `f ctor` at `lvls`, the statement denotes
 guarded on the stored arity.  Sealed per the house rule: the walk
 rewrites under `denote` terms.
 
-Relocated verbatim from `IxCK/Kernel/TTVerify/DeclIndRecs.lean` (task #148,
-T5 stage 3b): the statement is about `denote` and a `TConstVal`, so
+Relocated verbatim from `IxCK/Kernel/TTVerify/DeclIndRecs.lean`:
+the statement is about `denote` and a `TConstVal`, so
 both verified lanes' nested bottoms read it. -/
 theorem nestedLvlsLength {cval : TConstVal md} {env₀ : Env md} {ψ : LevelParam → Nat}
     {stmtTy : Expr md} {K : Nat} {fvs : List (Expr md)} {tbody : Expr md}

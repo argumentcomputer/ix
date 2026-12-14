@@ -12,7 +12,7 @@ import all IxCK.Kernel.PropWhen
 public section
 
 /-!
-# The zero-ness datum against `Level` (task #161)
+# The zero-ness datum against `Level`
 
 `IxCK/Kernel/PropWhen.lean` owns the datum: its representation, its
 API, and every law about the datum *alone* (the readout algebra,
@@ -28,7 +28,7 @@ proves what the datum alone cannot say, namely how it relates to
   *equality* of data (`bindZ` distributes over `inter`).
 * **The instantiation laws** — `substPW_self` (identity at a
   declaration's own parameters, unconditional: the datum is canonical
-  by construction since task #194, so `bindZ` at the unit is the
+  by construction, so `bindZ` at the unit is the
   identity as an equality, `PropWhen.bindZ_unit`) and `substPW_comp`
   (composition, under the same parameter-definedness hypothesis the
   level side has — `PropWhen.paramsDefined`, folded into
@@ -132,9 +132,9 @@ theorem subst_go_self (ks : List LevelParam) (n : LevelParam) :
     · simp [h, ih]
 
 /-- Instantiating a datum at the declaration's own parameters is the
-identity — unconditionally.  Amendment 2 (task #161 P1) found this
+identity — unconditionally.  Amendment 2 found this
 law false for a *normalizing* `substPW` on a *non-canonical* datum;
-since task #194 every datum is canonical by construction, so there is
+now every datum is canonical by construction, so there is
 no such datum and the law is an equality again (`PropWhen.bindZ_unit`
 is its datum half). -/
 theorem substPW_self (ks : List LevelParam) (pw : PropWhen) :
@@ -266,7 +266,7 @@ theorem substPW_paramsDefined {ks : List LevelParam} {us : List Level}
           (by simpa [List.contains_iff_mem] using h n (by simp)) hl)))
         (ih fun m hm => h m (by simp [hm]))
 
-/-- **The pushforward's semantic reading** (task #161 P3): the
+/-- **The pushforward's semantic reading**: the
 instantiated datum's bit at `φ` is the datum's bit at the composed
 valuation `Level.substFn φ ks vs` — the same composed valuation
 `denoteAnnot`'s constant clause uses.  The `denoteMeta` level crossing rides

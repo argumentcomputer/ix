@@ -5,14 +5,14 @@ public import IxCK.Kernel.SetTheory.Basic
 @[expose] public section
 
 /-!
-# The two-regime product and abstraction (task #151, tier B)
+# The two-regime product and abstraction
 
 `piR`/`lamR` are the **annotation-driven** dependent product and
 abstraction: they read a numeral — the codomain sort of the binder,
 supplied by the annotation pass — and dispatch on it, rather than
 inspecting the semantic value the way the domain-relative collapse
-(`pcol`/`piC`/`lamC`, `IxCK/Kernel/SetTheory/Derive/Pi.lean` — deleted at
-task #221, unread since these operators replaced it) does.
+(`pcol`/`piC`/`lamC`, `IxCK/Kernel/SetTheory/Derive/Pi.lean` — deleted,
+unread since these operators replaced it) does.
 
 * **`v = 0` — the truth-value (squash) regime.**  `piR 0 A B` is the
   truth value `[∀ x ∈ A, B x inhabited]`, `lamR 0 A F` is the canonical
@@ -218,7 +218,7 @@ complement.  The rigidity a *type former*'s application is inverted
 with: off its domain a graph-regime abstraction applies to the
 canonical junk `∅`, which has no members, so an inhabited application
 forces its argument into the domain.  Added for the caps tier's
-pinned-pair η row (task #161). -/
+pinned-pair η row. -/
 theorem app_lamR_of_not_mem {v : Nat} {A a : V} {F : V → V} (hv : v ≠ 0)
     (ha : ¬ a ∈ˢ A) : app (lamR v A F) a = (empty : V) := by
   rw [lamR_pos hv]; exact app_graph_of_not_mem ha

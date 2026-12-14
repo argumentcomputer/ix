@@ -6,7 +6,7 @@ public import IxCK.Kernel.Verify.Denote.VClosed
 @[expose] public section
 
 /-!
-# The `Eq` block's canonical value towers (task #161, S1)
+# The `Eq` block's canonical value towers
 
 THE SEPARATION's shared base: the three canonical `Term` towers of the
 `Eq` basis block, lifted out of `SetR/Install/BasisS.lean` (design
@@ -49,7 +49,7 @@ def eqRecValT (ψ : LevelParam → Nat) : Term :=
 
 
 
-/-! ## The tower's closedness (task #161 S7, Wall C: relocated
+/-! ## The tower's closedness (Wall C: relocated
 from `SetR/Install/BasisS.lean`, statements verbatim — both lanes
 read them and neither reading is semantic). -/
 

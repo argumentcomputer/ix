@@ -8,7 +8,7 @@ import IxCK.Kernel.Verify.InferLemmas
 public section
 
 /-!
-# The certificate bridges (task #305, lane B1)
+# The certificate bridges
 
 The helpers of `Core.lean` that several bodies call — the telescope
 certificate, the list walk, the two proof-irrelevance tests, the three

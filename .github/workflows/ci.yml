@@ -13,8 +13,13 @@ on:
   # failure here removes the entry from the queue.
   merge_group:
   # Integration and release pushes use the ready-PR verification plan.
+  # zizmor reads a push filter naming `release` as a publishing workflow and
+  # flags every sccache step in the file. Nothing built with those caches is
+  # published: a release-branch push only runs the verification jobs, and
+  # the one upload (IxCC's Cachix push) comes from sandboxed Nix builds on a
+  # runner without sccache or a sticky disk.
   push:
-    branches: [main, 'release/**', 'ap/ixcc', 'jcb/ixcc']
+    branches: [main, 'release/**', 'jcb/ixcc'] # zizmor: ignore[cache-poisoning]
   workflow_dispatch:
 
 permissions:
@@ -813,7 +818,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_host_build == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    # On an IxVM-C cache miss the ensure step exports the artifact first: 31 min
+    # on a 64-core box, 20 of them building IxCCAiur, so more on 32 vCPU.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1107,7 +1114,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_kernel == 'true'
     runs-on: runs-on=${{ github.run_id }}-certified-kernel-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    # Its ensure step, near the end, may export IxVM-C on a cache miss (see
+    # host-build).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1535,6 +1544,11 @@ jobs:
           pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
           test -n "$pinnedr05"
           printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
+          # leanchecker replays every module it is given in a task of its own,
+          # all at once, each holding the module's whole import closure. One
+          # call over these 39 modules peaked at 280 GB, more than this
+          # runner's 256 GiB; four calls over the same modules peak at
+          # 31/57/73/72 GB.
           lake env leanchecker \
             IxVM_A.CompiledCert \
             IxVM_A_Refinement.Endpoint.ComposedResidual \
@@ -1544,7 +1558,8 @@ jobs:
             IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
             Ix.IxVM_A.ConsistencyAudit \
             Ix.IxVM.ConsistencyModelAudit \
-            Ix.IxVM_A.Refinement.Audit \
+            Ix.IxVM_A.Refinement.Audit
+          lake env leanchecker \
             Ix.Cert.Compile \
             Ix.Cert.MultiStark.Audit \
             Ix.Cert.MultiStarkRefinement.Audit \
@@ -1553,7 +1568,8 @@ jobs:
             Ix.Cert.Aggr.RecursionAudit \
             Ix.Cert.Aggr.RecursionChainAudit \
             Ix.Cert.Aggr.FixedIxvmKey \
-            Ix.Cert.Aggr.CompiledLeaf \
+            Ix.Cert.Aggr.CompiledLeaf
+          lake env leanchecker \
             Ix.Cert.Compression.Audit \
             Ix.Cert.Compression.Bls12381.Audit \
             Ix.Cert.Compression.StarkShrinkerAudit \
@@ -1563,7 +1579,8 @@ jobs:
             Ix.Cert.Compression.Security128Audit \
             Ix.Cert.Security128ClosureManifest \
             Ix.Cert.StatementClosureManifest \
-            Ix.Cert.AiurCompressionClosureManifest \
+            Ix.Cert.AiurCompressionClosureManifest
+          lake env leanchecker \
             Ix.Cert.Security.SecurityAudit \
             Ix.Cert.Security.ParamBridge \
             Ix.Cert.Security.ClosureManifest \
@@ -1777,7 +1794,8 @@ jobs:
     if: needs.changes.outputs.run_ixcc == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/ixcc.yml
+    # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
+    uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
     secrets:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 

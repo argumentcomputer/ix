@@ -8,7 +8,7 @@ public import IxCK.Kernel.Verify.Extend.Proj
 @[expose] public section
 
 /-!
-# The **run-only** `indDecl` bridge (task #161 S11b, THE SEPARATION)
+# The **run-only** `indDecl` bridge (THE SEPARATION)
 
 S11a cut the guard/derivation weld at the five non-`ind` declaration
 kinds; this module cuts it at the sixth, and it is the last one.

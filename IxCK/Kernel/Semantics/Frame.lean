@@ -8,7 +8,7 @@ public import IxCK.Kernel.Verify.InferLeaves
 # `SetBase/Frame` — the opened binder's frame conditions
 
 One theorem, `frame_open2`, re-based out of
-`SetR/Interp/Steps/InferQ.lean` at THE SEPARATION's S2 (task #161).
+`SetR/Interp/Steps/InferQ.lean` at THE SEPARATION's S2.
 
 It is the **two-edit sever**'s first edit.  `InferQ` is 2U-lane content
 and the design review ruled the 2U lane goes to R whole; the graded

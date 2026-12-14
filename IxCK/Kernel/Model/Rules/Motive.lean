@@ -7,7 +7,7 @@ public import IxCK.Kernel.Model.Annot.BitLemmas
 public section
 
 /-!
-# The soundness motives: derivation ⇒ P currency (task #305)
+# The soundness motives: derivation ⇒ P currency
 
 One motive per relation of the rules tier, in the currency of
 `Model/Claims.lean` (`interp` equality, `WellDenotedV` grading,

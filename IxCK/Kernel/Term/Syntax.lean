@@ -5,7 +5,7 @@ public import IxCK.Kernel.Term.UnpackSpec
 @[expose] public section
 
 /-!
-# Syntax of the erased term language (task #74; relocated at #209)
+# Syntax of the erased term language
 
 `Term` is the semantics tier's *own* term datatype — deliberately not
 `Ix.Kernel.Expr`.  It is what the denotation function from a real
@@ -13,7 +13,7 @@ public import IxCK.Kernel.Term.UnpackSpec
 proof convenience, not for fidelity to the checker's representation.
 
 The declarative typing judgment this datatype was cut for is **gone**
-(`HasType`, deleted at task #209 — see DESIGN.md's task #209 section);
+(`HasType`, deleted — see DESIGN.md);
 the sentences below that motivate a design choice by a typing rule are
 kept as the *reason the datatype has the shape it has*, not as a
 claim that such a rule still exists anywhere in the tree.
@@ -55,7 +55,7 @@ Differences from `Ix.Kernel.Expr`, each deliberate:
   inferred type.
 
   So the layer has **two unary formers**, `fst e` and `snd e`, taking
-  only the subject (task #225; they were one `proj i e` node with a
+  only the subject (they were one `proj i e` node with a
   side condition `i < 2` until then).  The checker's node index is
   decoded once, at the denotation (`Term.projPair?`, below), and every
   reader downstream matches on a constructor instead of carrying the
@@ -89,7 +89,7 @@ Differences from `Ix.Kernel.Expr`, each deliberate:
   arguments) is what keeps every equational rule *premise-free in the
   type* — the interpretation of `eqE a b` reads only `a` and `b`, and
   since **nothing** reads the type, the former does not carry it
-  (task #237; it did until then).
+  (it did until then).
 * **`prf`, the canonical proof.**  Equality proofs are irrelevant
   (`eqE _ _ _` is always a `Prop`), so the layer needs no proof terms
   with structure: every rule that concludes an equation concludes it
@@ -197,7 +197,7 @@ inductive Term where
   | pi (ty body : Term)
   /-- `@Eq _ lhs rhs`, **without the type**: the interpretation is
   `⟦eqE a b⟧ = eqv ⟦a⟧ ⟦b⟧`, so soundness never constrains the type,
-  and a census (task #237) found no definition and no theorem in any
+  and a census found no definition and no theorem in any
   tier reading the slot the former used to carry.  It is gone; a
   producer that knows the type simply drops it. -/
   | eqE (lhs rhs : Term)
@@ -232,7 +232,7 @@ def mkAppN (f : Term) : List Term → Term
 /-- Decode the checker's projection index for the **pinned pair**: the
 two fields are the two formers `fst`/`snd`, and no other index denotes.
 This is where the side condition `i < 2` of the old single `proj i e`
-former lives now (task #225).  The denotation stays total, and a
+former lives now.  The denotation stays total, and a
 `.proj T i` node with `2 ≤ i` and no projection-table entry still has
 no image, exactly as when the bound was a conjunct of `WellDenoted`. -/
 def projPair? : Nat → Term → Option Term

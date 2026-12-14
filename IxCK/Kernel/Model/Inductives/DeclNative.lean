@@ -13,7 +13,7 @@ import IxCK.Kernel.Verify.Inductives.FixParts
 public section
 
 /-!
-# The direct recursive install, assembled (task #188)
+# The direct recursive install, assembled
 
 `declNativeJ`: the P carrier survives the direct recursive install over a
 judgement package (`DeclNativeRunJ`), and the new model extends the old one
@@ -139,16 +139,16 @@ theorem declNativeCoreJ {J : Judgements md}
   obtain ⟨hshape, -⟩ := Ix.Kernel.nativeParts?_inv hdp
   obtain ⟨-, hClps₀, hresT₀, -⟩ := Ix.Kernel.nativeShape?_inv hshape
   -- the former: its run completed the record with the sort it read
-  -- (task #195; task #210 Part B: on this route too) — every later
+  -- (on this route too) — every later
   -- stage runs on the completed record `p`, and the recogniser's
   -- invariants transport to it by the completion's projections
   obtain ⟨cvT, s, hTname₀₀, hTlps₀₀, hccvT, rfl, ⟨cvS, rfl, hSt⟩, bsT, hstripT₀⟩ :=
     hInd.shape
   try dsimp only at hCtors hK htail hFOk hsorts hopT2 hcaps hFR
-  -- the record the former carries is the classified one (task #268)
+  -- the record the former carries is the classified one
   rw [← hcaps] at hCtors hsorts htail
   -- the kinds: classified on the stored constructors, one list per
-  -- constructor (task #210 Part D; task #268: the stored ones)
+  -- constructor (the stored ones)
   have hlenK₀ : kinds.length = p₀.ctors.length := by
     obtain ⟨-, -, -, hlK⟩ := Ix.Kernel.classifyFixKinds_inv hK
     obtain ⟨hlP, -, -⟩ := id hCtors
@@ -322,7 +322,7 @@ theorem declNativeCoreJ {J : Judgements md}
   have hppsR : ∀ ψ, ppsAll (restrictΨ p.cvT.levelParams ψ) = ppsAll ψ := by
     intro ψ
     exact (hFD.params _ _ fun q hq => restrictΨ_agree _ _ q (by rw [← hlpsT]; exact hq)).1
-  -- THE BLOCK'S CAPABILITY LAWS (task #210 Parts A and B): η is
+  -- THE BLOCK'S CAPABILITY LAWS: η is
   -- claimed only at a constructor with a field, and its premise — the
   -- projection-function family stored — fails below and at the table's
   -- environment (the table keeps the family free); unit-likeness is
@@ -799,8 +799,8 @@ theorem declNativeCoreJ {J : Judgements md}
     obtain ⟨hiff, hfields, -⟩ := ctorFramesGenJ (hJ mpI) (hS mpI) hCtor hProp' hFD_I
       (hcf j cA hj).toCtorDataI hleafT_I'
     exact ⟨hiff, fun ψ ρ h => ⟨(hfields ψ ρ h).1, (hfields ψ ρ h).2.1, (hfields ψ ρ h).2.2.2⟩⟩
-  -- the fields' bounds and sorts at a non-`Prop` family (task #210 Part
-  -- A: the projection table's guards at a structure-like block)
+  -- the fields' bounds and sorts at a non-`Prop` family (
+  -- the projection table's guards at a structure-like block)
   have hsortsOf : ∀ (j : Nat) (cA : ConstantVal md × Nat), ctorsA[j]? = some cA →
       ∃ sorts : List Level, sortss[j]? = some sorts ∧ sorts.length = cA.2 ∧
       (∀ k, k < cA.2 → p.isProp = false → ∀ φ : LevelParam → Nat,
@@ -854,7 +854,7 @@ theorem declNativeCoreJ {J : Judgements md}
         exact (hident j cA hjA).2.2.2.2 ψ i hi
           (fun hk => hnr ⟨Nat.le_add_right _ _, Or.inl (by rwa [Nat.add_sub_cancel_left])⟩)
           (fun hk => hnr ⟨Nat.le_add_right _ _, Or.inr (by rwa [Nat.add_sub_cancel_left])⟩)
-      · -- the slot's fit at the real spine (task #202)
+      · -- the slot's fit at the real spine
         have hnbT : ∀ k d, ((tssF₀ j ψ).getD i [])[k]? = some d →
             NoBVar (exclP (fun q => recAt p.nP (ksF j) q ∧ q < p.nP + as.length)
               (p.nP + as.length + k)) d.2.2 := by
@@ -967,7 +967,7 @@ theorem declNativeCoreJ {J : Judgements md}
       (essOfR (fixCtorDataList dsF esF ksF eissF tssF ψ ctorsA 0)))) = _
     rw [fssOfR_fixCtorDataList, essOfR_fixCtorDataList]
     rfl
-  -- the laws at a carrier storing the constructor (task #210 Part B):
+  -- the laws at a carrier storing the constructor:
   -- η at a fieldless block is the constructor at the parameters, from
   -- its leaf; η with a field stays vacuous while the family is free
   have hcapsLaws : ∀ {env' : Env md} (m' : EnvModel V env'),
@@ -1264,7 +1264,7 @@ theorem declNativeCoreJ {J : Judgements md}
   rcases htail with ⟨cvRa, rhss, hwl, hRec, hTbl⟩ | hTbl
   · -- the recursor's stage
     -- the recursor's LEVEL PARAMETERS are the RECURSOR STAGE's pins
-    -- since task #220 (the recogniser no longer refuses a block over its
+    -- now (the recogniser no longer refuses a block over its
     -- recursor record; the stage REJECTS it, as official's replay does)
     obtain ⟨helimR, hRlps⟩ := hRec.pins
     -- the stage's generated recursor and rules (`hRecG`), and the stored ones (`hst`)
@@ -1343,7 +1343,7 @@ theorem declNativeCoreJ {J : Judgements md}
       rcases hst with ⟨rfl, rfl⟩ | hdecl
       · exact ⟨mp₃g, hac₃g⟩
       · exact recStoredStep mpC (hfr _) (hJ mpC) hRecG hdecl hplG hplAll hctorC mp₃g hac₃g
-    -- the projection table at a structure-like block (task #210 Parts A, B)
+    -- the projection table at a structure-like block
     obtain ⟨mp₂, hext₂⟩ := declNativeTableJ hI rfl rfl hTbl mpC mp₃ hac₃ hProp hClps hresT
       (by rw [← hTname₀]; exact hpshapeT)
       mp.base2.wf hlenA hnFc hrunOf hfT_C hSalt hlpsT hTfresh'

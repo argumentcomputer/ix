@@ -138,7 +138,7 @@ theorem denote_substFvarAt (hcl : ∀ n ψ, Term.Closed (cval n ψ))
       | none => rfl
       | some B => simp only [Option.map_some, Term.inst_lam]
   | .letE ty val body _, D, hpD, hfb => by
-    -- task #241: `denote` is `none` at a `letE`, on both sides
+    -- `denote` is `none` at a `letE`, on both sides
     simp only [Expr.substFvarAt, denote_letE, Option.map_none]
   | .proj s i e, D, hpD, hfb => by
     simp only [Expr.substFvarAt, denote_proj]
@@ -273,7 +273,7 @@ decreasing_by
   | (rw [Expr.sizeB_instantiate1 _ rfl]; simp [Expr.sizeB]; omega)
   | (simp [Expr.sizeB])
 
-/-! ### `pw` transparency (task #161 P5)
+/-! ### `pw` transparency
 
 `ConstantVal.matchesPin` now compares stored types to pinned ones up to
 the binder *prop-ness datum* as well as up to binder names

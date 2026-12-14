@@ -3,7 +3,7 @@ module
 public import IxCK.Kernel.PropRead
 public import IxCK.Kernel.Verify.Shift
 /- `Ix.Kernel.PropWhen` seals its representation on purpose (the
-`Std.HashMap` pattern, task #194): the datum's module is `public` but not
+`Std.HashMap` pattern): the datum's module is `public` but not
 `@[expose]`d, so a `cases`-then-`rfl` proof cannot see the reduct.
 `import all` restores that view HERE only. -/
 import IxCK.Kernel.PropWhen
@@ -13,7 +13,7 @@ public section
 
 /-!
 # The head-symbol prop-ness readers under the verification walks
-(task #168)
+
 
 The readers (`IxCK/Kernel/PropRead.lean`) look only at head symbols,
 arities and binder data, none of which a free-variable shift touches —

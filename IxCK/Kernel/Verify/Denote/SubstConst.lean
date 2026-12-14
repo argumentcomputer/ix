@@ -19,7 +19,7 @@ under `cvalAt cval env c v`".  The two sides denote to the *same*
 term, because `cvalAt` sends `c` to `v`'s denotation, which is what
 `substConst0` writes in its place.
 
-Relocated from `IxCK/Kernel/TTVerify/SubstConst.lean` (task #148, T5), with
+Relocated from `IxCK/Kernel/TTVerify/SubstConst.lean`, with
 the one generalization its own docstring predicted: the `EnvTT`
 argument becomes a bare valuation plus its closedness — the only two
 fields the proof read — so both verification lanes can consume it.

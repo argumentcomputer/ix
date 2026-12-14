@@ -8,7 +8,7 @@ public import IxCK.Kernel.Verify.Denote.Shift
 /-!
 # `denote_closed`'s `denoteAnnot` twin
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161: the
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2: the
 module already imported nothing but base — `SetBase/Canon` and
 `Verify/Denote/Shift` — and three of the graded lane's carriers
 (`Annot/{BitClosed,BitInst}`, `Interp/WellDenotedTransport`) crossed to it.

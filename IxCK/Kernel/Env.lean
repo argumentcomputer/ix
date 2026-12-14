@@ -26,8 +26,8 @@ discipline).
   surface the **graded** set-theoretic
   model proves — `no_proof_of_Empty_cached`
   (`IxCK/Kernel/Verify/Cached/MainC.lean`) is its letter over the driver
-  this binary runs.  The seven TT-lane checks (tasks #126, #129, #130,
-  #135, #136, #137, #146) are off; the β-certificate gate is on — at a
+  this binary runs.  The seven TT-lane checks are off;
+  the β-certificate gate is on — at a
   λ-binder whose **validated** annotation is `.never` the per-redex
   argument certificate is skipped (`betaTest`,
   `IxCK/Kernel/Core.lean`) — and the io-graded knot slot skips the
@@ -45,9 +45,9 @@ discipline).
   exactly what those two functions gate in `IxCK/Kernel/Cached/CoreC.lean`
   (DESIGN.md, "CORET RETIRED").
 
-**The mode is the cores' only parameter** (task #185, 2026-09-06).
+**The mode is the cores' only parameter** (2026-09-06).
 The configuration record that stood between the mode and the
-shipped cores from task #172 B2 to task #185 is gone: every field it
+shipped cores is gone: every field it
 carried is a function on `CheckMode` below (`ttChecks`,
 `verifiedChecks`, `betaGate`, `ioGate`, `certs`), each a `match` on
 the two constructors, so each read reduces by `rfl` at either mode —
@@ -62,7 +62,7 @@ inductive CheckMode where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Are the seven TT-lane checks enabled?  The one accessor the kernel
-branches on — **constantly `false` since task #148 T7b**, when the
+branches on — **constantly `false`**, since the
 declarative verification lane and its `.ttModel` mode were retired
 together.  The gated call sites are kept, statically unreachable, so
 that the checks themselves survive as reviewed code and the accessor
@@ -74,7 +74,7 @@ def CheckMode.ttChecks : CheckMode → Bool
 model lane wants and the trusted lane must not run, because they are
 needed for the soundness *proof* rather than for soundness?  The
 second accessor the kernel branches on
-(task #152: the λ-rule's codomain-sort check, `inferBody`'s `.lam`
+(the λ-rule's codomain-sort check, `inferBody`'s `.lam`
 clause).  This is deliberately **not** `ttChecks`: the λ codomain sort
 is a premise of the set lane's annotation pass (`IxCK/Kernel/Model`), so it
 must run at `.verified`; and it is a check the reference kernel's
@@ -83,7 +83,7 @@ def CheckMode.verifiedChecks : CheckMode → Bool
   | .trusted => false
   | _ => true
 
-/-- Is the **β-certificate gate** on (task #161)?  The third accessor
+/-- Is the **β-certificate gate** on?  The third accessor
 the kernel branches on: at a λ-binder whose validated annotation datum
 is `.never` the per-redex argument certificate is skipped (`betaTest`,
 `IxCK/Kernel/Core.lean`).
@@ -110,7 +110,7 @@ def CheckMode.betaGate : CheckMode → Bool
   | .verified => true
   | _ => false
 
-/-- Is the **io-grade knot slot** the io body (task #170 / #172 B4)?
+/-- Is the **io-grade knot slot** the io body?
 Read once per knot level by the cached knot (`coreKnotI`,
 `IxCK/Kernel/Cached/CoreC.lean`) to select what the internal inference call
 sites run: the io body, whose application clause skips the
@@ -131,7 +131,7 @@ mode too. -/
 def CheckMode.ioGate : CheckMode → Bool
   | _ => true
 
-/-- **The certificate families** (task #76's skip list; the twin's
+/-- **The certificate families** (the skip list; the twin's
 retirement, 2026-09-06): the work the checker does *only* so the
 soundness proof can consume it, and that the reference kernel does not
 do — the β-redex argument certificate (`whnfAppI`/`betaPeelI`, through
@@ -421,7 +421,7 @@ structure ProjTable (md : Mode) where
   infer branch checks it at every use of a `Prop`-declared
   structure. -/
   guards : List Level
-  /-- **The projection offset** (task #210 Part A): the position of
+  /-- **The projection offset**: the position of
   field `0` in the carrier's pair chain — `0` at a bare tuple tower
   (the direct structure route's carrier, `mkTower fs`), `1` at the
   TAGGED tower of the fixpoint route (`inj 0 (mkTower (fs ++ [pt]))`,
@@ -486,8 +486,8 @@ inductive ConstantInfo (md : Mode) where
   | projInfo (tbl : ProjTable md)
   deriving DecidableEq, Repr, Inhabited
 
-/-- **Which of the four quotient constants a `#QUOT` record declares**
-(task #293): the `kind` field of the export record, decoded.  The
+/-- **Which of the four quotient constants a `#QUOT` record declares**:
+the `kind` field of the export record, decoded.  The
 order is the pinned block's (`quotBasis`): `Quot`, `Quot.mk`,
 `Quot.lift`, `Quot.ind`. -/
 inductive QuotKind where
@@ -518,8 +518,8 @@ inductive Declaration (md : Mode) where
   official still unfolds theorems until
   https://github.com/leanprover/lean4/pull/14896.) -/
   | opaqueDecl (val : ConstantVal md) (value : Expr md)
-  /-- **The fold's own record for "install the pinned basis block"**
-  (task #293).  No frontend function produces one: the decoder emits
+  /-- **The fold's own record for "install the pinned basis block"**.
+  No frontend function produces one: the decoder emits
   the file's records, `preparePrelude` reorders them, and it is
   `checkDecl`'s `.indDecl` arm that RECOGNISES a block as one of the
   five pinned ones (`basisPinHit`, up to `ConstantInfo.canon`) and its
@@ -529,7 +529,7 @@ inductive Declaration (md : Mode) where
   kind. -/
   | basisDecl (kind : BasisKind)
   /-- An inductive block: type formers, constructors and recursors,
-  with **the parameter count the stream DECLARES** (task #228).
+  with **the parameter count the stream DECLARES**.
   Installed by a direct route, or — the modeled route — opaquely
   after checking each member against its `_model` counterpart.
 
@@ -539,7 +539,7 @@ inductive Declaration (md : Mode) where
   record's `numParams` field, `Lean4Checker/Replay.lean`), checks
   every former and every constructor against it and generates the
   recursor with it.  It is checked here by `indParamsOk` and used as
-  the block's parameter count by both routes — before task #228 the
+  the block's parameter count by both routes — formerly the
   count was read OFF the constructors, which agrees on every valid
   stream and cannot see a declaration that lies. -/
   | indDecl (block : List (ConstantInfo md)) (numParams : Nat)
@@ -574,7 +574,7 @@ end Declaration
 /-- **The length of a syntactic Π-telescope ending in a SORT**:
 `some n` when the expression is `n` Π binders with a `.sort`
 residual, `none` when the residual is anything else — a constant that
-only *unfolds* to a telescope, say (task #195).  A spine walk: one
+only *unfolds* to a telescope, say.  A spine walk: one
 child per step, never a tree.
 
 The distinction is what makes `indParamsOk` one-sided.  Official's
@@ -588,7 +588,7 @@ def Expr.piSortTeleLen? : Expr md → Option Nat
   | _ => none
 
 /-- **The stream's declared parameter count, checked as official
-checks it** (task #228).  Official trusts the count the declaration
+checks it**.  Official trusts the count the declaration
 carries and checks the block AGAINST it, in two places:
 
 * `check_inductive_types` peels `nparams` Π binders off every type

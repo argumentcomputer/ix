@@ -6,7 +6,7 @@ public import IxCK.Kernel.Semantics.EqTower
 public section
 
 /-!
-# The annotated hand-built basis towers, `Eq` family (task #161, ENDGAME E)
+# The annotated hand-built basis towers, `Eq` family (ENDGAME E)
 
 The ENDGAME D seal's §4 named the basis tier's one wall: `pinnedStructT`
 has no entry for `Eq`, `Eq.refl`, `Eq.rec` or `PSigma'.rec`, and `BConst`

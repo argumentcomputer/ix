@@ -11,7 +11,7 @@ public import IxCK.Kernel.SetTheory.Derive.LfpFam
 @[expose] public section
 
 /-!
-# The built-in constants, two-regime (task #151, tier B — B2)
+# The built-in constants, two-regime (B2)
 
 `IxCK/Kernel/Term/Semantics/Value.lean`'s `bval` restated over `piR`/`lamR`.
 The old towers are `lamC`-built, so they inherit the domain-relative
@@ -194,8 +194,8 @@ theorem psigmaV_app {u v : Nat} {A B : V} (hA : A ∈ˢ (univ u : V))
 `interp`): an inhabited `PSigma'` application forces both arguments
 into their places and exhibits the inhabitant in the sigma set.  Off
 either domain the application is canonical junk, which has no members
-(`app_lamR_of_not_mem`).  Added for the caps tier's pinned-pair η row
-(task #161). -/
+(`app_lamR_of_not_mem`).  Added for the caps tier's pinned-pair η row.
+-/
 theorem mem_psigmaV2_app {u v : Nat} {A B x : V}
     (hx : x ∈ˢ app (app (psigmaV V u v) A) B) :
     A ∈ˢ (univ u : V) ∧ B ∈ˢ psigmaFibreSpace V v A ∧
@@ -498,7 +498,7 @@ theorem emptyRecV_ne_pt {v : Nat} (hv : v ≠ 0) : emptyRecV V v ≠ pt :=
 /-- …and it is still the canonical proof in the squash regime. -/
 theorem emptyRecV_zero : emptyRecV V 0 = pt := lamR_zero
 
-/-! ## `lfpFam` (task #188, indexed)
+/-! ## `lfpFam` (indexed)
 
 The least pre-fixed point of a functor on FAMILIES over an index set `I`
 (`lfpFamSet`, `IxCK/Kernel/SetTheory/Derive/LfpFam.lean`).  The family space

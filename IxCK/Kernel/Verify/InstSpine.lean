@@ -215,7 +215,7 @@ The four `V`-free facts about `recRulePlain` and `recFireComparands`
 that task #148's T1 relocation pass did not cover; both verified lanes'
 recursor-group installs read them, so they sit here rather than in
 either lane (relocated verbatim from
-`IxCK/Kernel/TTVerify/DeclIndRecs.lean`, task #148 T5 stage 3). -/
+`IxCK/Kernel/TTVerify/DeclIndRecs.lean`). -/
 
 /-- A canonical rule's constructor parameters are among the recursor's
 prefix. -/

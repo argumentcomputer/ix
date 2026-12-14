@@ -51,7 +51,10 @@
 name: Benchmark pull requests
 
 on:
-  issue_comment:
+  # Only the `dispatch` relay job runs on this event: it checks out nothing,
+  # requires an org MEMBER/OWNER commenter and passes the comment to
+  # `gh workflow run` through the environment (see the header above).
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_dispatch:
     inputs:

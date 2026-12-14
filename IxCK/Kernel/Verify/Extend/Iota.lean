@@ -46,7 +46,7 @@ rule-less recursors (the definitional-equality checks ran there). -/
     (ldoms : List (Expr md)) (lrest : Expr md),
     env.find? thmName = some ci ∧
     ci.toConstantVal = cvt ∧
-    -- task #148 T6: the name the checker looked the statement up at,
+    -- the name the checker looked the statement up at,
     -- recorded (the proof always knew it; the statement now says so)
     thmName = auxKey (auxKey cvA.name .model) (.iota j) ∧
     cvt.levelParams = cvA.levelParams ∧
@@ -87,8 +87,8 @@ rule-less recursors (the definitional-equality checks ran there). -/
       isDefEqCore mode env₀ F (rP + cnF) tl αS = .ok true) ∧
     (∃ tr, inferTypeCore mode env₀ F (rP + cnF) rhsS = .ok tr ∧
       isDefEqCore mode env₀ F (rP + cnF) tr αS = .ok true) ∧
-    -- task #146's slot-sort certification is a TT-lane check
-    -- (task #147): delivered only at `mode.ttChecks`
+    -- the slot-sort certification is a TT-lane check:
+    -- delivered only at `mode.ttChecks`
     (mode.ttChecks = true →
       ∃ tα, inferTypeCore mode env₀ F (rP + cnF) αS = .ok tα ∧
         isDefEqCore mode env₀ F (rP + cnF) tα (Expr.sort ℓA) = .ok true)
@@ -113,7 +113,7 @@ the constructor residual's canonical tuple). -/
     (ldoms : List (Expr md)) (lrest : Expr md),
     env.find? thmName = some ci ∧
     ci.toConstantVal = cvt ∧
-    -- task #148 T6: the name the checker looked the statement up at,
+    -- the name the checker looked the statement up at,
     -- recorded (the proof always knew it; the statement now says so)
     thmName = auxKey (auxKey cvA.name .model) (.iota j) ∧
     cvt.levelParams = cvA.levelParams ∧
@@ -167,8 +167,8 @@ the constructor residual's canonical tuple). -/
       isDefEqCore mode env₀ F (rP + cnF) tl αS = .ok true) ∧
     (∃ tr, inferTypeCore mode env₀ F (rP + cnF) rhsS = .ok tr ∧
       isDefEqCore mode env₀ F (rP + cnF) tr αS = .ok true) ∧
-    -- task #146's slot-sort certification is a TT-lane check
-    -- (task #147): delivered only at `mode.ttChecks`
+    -- the slot-sort certification is a TT-lane check:
+    -- delivered only at `mode.ttChecks`
     (mode.ttChecks = true →
       ∃ tα, inferTypeCore mode env₀ F (rP + cnF) αS = .ok tα ∧
         isDefEqCore mode env₀ F (rP + cnF) tα (Expr.sort ℓA) = .ok true)
@@ -371,7 +371,7 @@ theorem checkIotaThm_inv {env' env₀ : Env md} {f : Key md → Key md}
   intro h
   try simp only [Except.bind, pure, Except.pure] at h
   try dsimp only at h
-  -- task #147: the slot-sort certification (task #146) is gated on the
+  -- the slot-sort certification is gated on the
   -- mode; split on the gate first
   cases htt : mode.ttChecks with
   | false =>
@@ -746,7 +746,7 @@ theorem checkIotaThmN_inv {env' env₀ : Env md} {f : Key md → Key md}
   intro h
   try simp only [Except.bind, pure, Except.pure] at h
   try dsimp only at h
-  -- task #147: the slot-sort certification (task #146) is gated on the
+  -- the slot-sort certification is gated on the
   -- mode; split on the gate first
   cases htt : mode.ttChecks with
   | false =>
@@ -851,7 +851,7 @@ theorem checkIotaRule_inv {env' env₀ : Env md} {f : Key md → Key md}
     (h : checkIotaRule mode (fueledOps mode F) env' env₀ f cvA.name cvA.levelParams
       cvA.type mI rP j r = .ok r') :
     RuleChecked mode F env' env₀ f cvA mI rP j r' ∧
-      -- task #148 T6: the input-to-output link, which `RuleChecked`
+      -- the input-to-output link, which `RuleChecked`
       -- (stated over the *returned* rule alone) cannot carry: the
       -- returned rule is the input with its install-computed fields
       -- replaced, and
@@ -1030,7 +1030,7 @@ set_option maxHeartbeats 1600000 in
 /-- The kernel-checked eta pins of a block's capability record,
 carried through the member fold: `find?`-facts (preserved by fresh
 installs) and plain syntax about the model-side statement.  The last
-conjunct of each half is task #135's: the model former's telescope
+conjunct of each half says the model former's telescope
 residual is `Sort ℓA` at the statement's own `Eq` level, which is what
 lets a consumer type the equation's type slot at the level the
 statement names (see `checkEtaThm`). -/
@@ -1074,7 +1074,7 @@ statement names (see `checkEtaThm`). -/
     tySlot = Expr.mkAppN (.const (auxKey T .model) (lps.map .param))
       ((List.range caps.etaParams).map fun k =>
         Expr.bvar (caps.etaParams - k)) ∧
-    -- TT-lane conjunct (task #147): delivered only at `mode.ttChecks`
+    -- TT-lane conjunct: delivered only at `mode.ttChecks`
     (mode.ttChecks = true → tbodyM = Expr.sort ℓA)) ∧
   (caps.unitlike = true →
   ∃ (tcv : ConstantVal md) (tval : Expr md) (cvmT : ConstantVal md) (mvalT : Expr md)
@@ -1105,7 +1105,7 @@ statement names (see `checkEtaThm`). -/
     tySlot = Expr.mkAppN (.const (auxKey T .model) (lps.map .param))
       ((List.range caps.unitParams).map fun k =>
         Expr.bvar (caps.unitParams + 1 - k)) ∧
-    -- TT-lane conjunct (task #147): delivered only at `mode.ttChecks`
+    -- TT-lane conjunct: delivered only at `mode.ttChecks`
     (mode.ttChecks = true → tbodyM = Expr.sort ℓA))
 
 set_option maxHeartbeats 3200000 in

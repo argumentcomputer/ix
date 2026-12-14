@@ -25,7 +25,7 @@ the tower entry's readers (`ProjEntry.fireOk`, `ProjEntry.typeAt`), the
 β gate (`betaGateFires`) and the annotation datum's writer
 (`annotBinderMeta`).
 
-Split out of `IxCK/Kernel/Core.lean` at task #305 (prep): a
+Split out of `IxCK/Kernel/Core.lean`: a
 relational description of the core's moves — a relation over `Expr`
 and `Env` — must name these without importing the executable bodies,
 and every one of them is exactly what such a relation needs.  The
@@ -99,7 +99,7 @@ convention) has no indices and a single zero-field rule?  All of its
 inhabitants are then equal (in the model: the proof point; the
 environment invariant supplies the fact for the stored constant).
 
-Task #161 de-gating round A+B+C, item C1 (harvest site 35, list entry
+De-gating round A+B+C, item C1 (harvest site 35, list entry
 P8).  The test used to be a *scan*: two `Env.find?`s on the head's own
 name, a `Name.str "rec"` allocation, and a 20-element
 `reservedBasisNames.contains` walk — run on **every** proof-irrelevance
@@ -282,7 +282,7 @@ def Expr.constsResolveBy (has : Key md → Bool) : Expr md → Bool
 /-! ### `constsResolveBy`, memoized
 
 The shape guard asks it of every declared former and constructor type; a
-tree walk does not finish on a DAG-shared field type (task #215's
+tree walk does not finish on a DAG-shared field type (e.g.
 `tower_struct`).  Swapped in by `@[csimp]`, as `constsResolveF` is
 (`IxCK/Kernel/DeclCheck.lean`): kernel-checked, no trust point, the pure
 walk stays the spec.  Keyed by the node, dropped after each call. -/
@@ -1261,7 +1261,7 @@ def ProjEntry.typeAt (entry : ProjEntry md) (us : List Level) (targs : List (Exp
   (entry.body.instantiateLevelParams entry.levelParams us).instantiateList
     (pe :: targs.reverse)
 
-/-- **THE β SITE'S GATE** (task #161): does the mode's β gate fire at
+/-- **THE β SITE'S GATE**: does the mode's β gate fire at
 this binder?
 
 At `mode.betaGate` (i.e. at `.verified`, and nowhere else) a λ-binder
@@ -1273,7 +1273,7 @@ redex's own `WellDenoted` slot and consumes no certificate at all.
 
 At a possibly-zero datum, and at every non-gated mode, the certificate
 runs unconditionally — the establishment/consumption asymmetry fence,
-and task #100's de-gating ruling, both untouched: *that* gate read a
+and the de-gating ruling, both untouched: *that* gate read a
 **computed** nonzero sort (unsound-to-model under the domain-relative
 collapse); this one reads a **validated annotation**.
 
