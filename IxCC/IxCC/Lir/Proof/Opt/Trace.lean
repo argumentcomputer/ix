@@ -18,7 +18,7 @@ By induction on the trace, one case per step kind, each reusing the step's simul
 | `mergeJump` | `mergeJumpSite_sim` |
 | `splitEdges` | `splitCriticalEdgesAt_sim` |
 | `sinkLoad` | `sinkLoadSite_sim` |
-| `check` | `checkProgramWithPlan_setFuncSums`, `checkProgramWithPlan_sim` |
+| `check` | `checkProgramWithPlan_setFuncSelf`, `checkProgramWithPlan_sim` |
 
 None of them assumes anything of the program the step is applied to beyond the step applying.
 The copy gate only refuses steps, so it adds no case to the simulation; `replaySteps_cons` states
@@ -71,7 +71,7 @@ theorem checkStep_spec {p q : Program} {fi : FunId} {pt : FuncPatch} {pc : PlanC
     (h : checkStep p fi pt pc = some q) :
     ∃ F pl, p.funcs[fi]? = some F ∧ pc.expand (planListBound F (pt.apply F)) = some pl ∧
       checkSummaries p (progSums p) = true ∧
-      checkFuncWithPlan F (pt.apply F) pl (progSums p) = true ∧
+      checkFuncWithPlan F (pt.apply F) pl (progSums p) (some fi) = true ∧
       q = { p with funcs := p.funcs.set! fi (pt.apply F) } := by
   unfold checkStep at h
   cases hF : p.funcs[fi]? with
@@ -120,7 +120,7 @@ theorem applyStep_sim {p q : Program} {s : Step} (h : applyStep p s = some q)
   | sinkLoad fi b pos x w ext addr t1 in1 t2 in2 => exact sinkLoadSite_sim h args mem ctx
   | check fi pt pl =>
       obtain ⟨F, _, hF, _, hs, hc, rfl⟩ := checkStep_spec h
-      exact checkProgramWithPlan_sim (checkProgramWithPlan_setFuncSums hF hs hc) args mem ctx
+      exact checkProgramWithPlan_sim (checkProgramWithPlan_setFuncSelf hF hs hc) args mem ctx
 
 /-- One step preserves `main`, the function count and every function's interface. -/
 theorem applyStep_sameIface {p q : Program} {s : Step} (h : applyStep p s = some q) :

@@ -330,6 +330,51 @@ def cleanupAtT (p : Program) (fi : FunId) : Program × Steps :=
   let (q2, s2) := mergeJumpAtT q1 fi
   (q2, s1 ++ s2)
 
+/-- `slowExitStep` with its steps. -/
+def slowExitStepT (p : Program) (fi : FunId) : Program × Steps :=
+  match p.funcs[fi]? with
+  | none => (p, #[])
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (p, #[])
+      else match slowExitFunc F with
+        | none => (p, #[])
+        | some G =>
+            if G.blocks.size > maxLocalOptBlocks then (p, #[])
+            else
+              let (q, s) := inferredAtT p fi F G
+              if s.isEmpty then (p, #[])
+              else
+                let (r, sc) := cleanupAtT q fi
+                if hotSizeAt r fi < hotSizeAt p fi then (r, s ++ sc) else (p, #[])
+
+/-- `slowExitPass` with its steps. -/
+def slowExitPassT (fis : List FunId) (p : Program) : Program × Steps :=
+  fis.foldl (init := (p, #[])) fun (q, acc) fi =>
+    let (r, s) := slowExitStepT q fi
+    (r, acc ++ s)
+
+/-- `tailLoopAt` with its step. -/
+def tailLoopAtT (p : Program) (fi : FunId) : Program × Steps :=
+  match p.funcs[fi]? with
+  | none => (p, #[])
+  | some F =>
+      if isTrivialStub F || 2 * F.blocks.size > maxLocalOptBlocks then (p, #[])
+      else match tailLoopFunc F fi with
+        | none => (p, #[])
+        | some G =>
+            let pl := inferFuncPlan F G
+            if checkFuncWithPlan F G pl #[] (some fi) then
+              match keepChecked p fi F G pl with
+              | some (cand, s) => (cand, #[.step s])
+              | none => (p, #[])
+            else (p, #[])
+
+/-- `tailLoopPass` with its steps. -/
+def tailLoopPassT (fis : List FunId) (p : Program) : Program × Steps :=
+  fis.foldl (init := (p, #[])) fun (q, acc) fi =>
+    let (r, s) := tailLoopAtT q fi
+    (r, acc ++ s)
+
 /-- `mergeJumpPassLoop` with its steps. -/
 def mergeJumpPassLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
   | 0, _, p, acc => (p, acc)
@@ -608,7 +653,7 @@ def mergeChain (p : Program) (fi : FunId) (chain : List (Func × Func × Step))
             let pl1 ← pl1?
             let pl2 ← planOf F G s
             let pl ← composePlans F0 G0 G pl1 pl2
-            if checkFuncWithPlan F0 G pl sums then
+            if checkFuncWithPlan F0 G pl sums (some fi) then
               let (_, s') ← setChecked p fi F0 G pl
               pure (F0, G, some pl, s')
             else none
@@ -664,18 +709,20 @@ function merged by `mergeChecks`), and a `TierEntry` for every run of the local 
 not rolled back, in order. -/
 def runTracedReport (p : Program) (deny : CopyDeny) : Program × Trace × List TierEntry :=
   let (p1, s1) := runLocalT p
-  let (p1m, s1m) := mergeJumpPassLoopT mergeJumpPassFuel .leaf p1 #[]
+  let (p1s, s1s) := slowExitPassT (List.range p1.funcs.size) p1
+  let (p1m, s1m) := mergeJumpPassLoopT mergeJumpPassFuel .leaf p1s #[]
   let (p1v, s1v) := versionOddFuncLoopT versionOddFuncFuel .leaf p1m #[]
   let (p2, s2) := inlineTailLoopT deny tailInlineFuel p1v #[]
   let (p3, s3) := inlineHelpersLoopT deny helperInlineFuel p2 #[]
-  let (p4, s4) := versionOddLoopT versionOddFuel .leaf p3 #[]
+  let (p3t, s3t) := tailLoopPassT (List.range p.funcs.size) p3
+  let (p4, s4) := versionOddLoopT versionOddFuel .leaf p3t #[]
   let (p5, s5) := ifConvLoopT ifConvFuel .leaf p4 #[]
   let (p6, s6) := inlineSelfLoopT selfInlineFuel .leaf p5 #[]
   let (p7, s7) := unrollLoopT unrollFuel .leaf p6 #[]
   let (p8, s8) := sinkLoadPassLoopT sinkLoadPassFuel .leaf p7 #[]
   let (p9, s9) := loopStagesT p8
   let (p10, s10) := postLoopStagesT (sameFuncs p8 p9) p9
-  let all := s1 ++ s1m ++ s1v ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10
+  let all := s1 ++ s1s ++ s1m ++ s1v ++ s2 ++ s3 ++ s3t ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10
   (p10, mergeChecks p (all.filterMap PStep.step?).toList, (all.filterMap PStep.tier?).toList)
 
 /-- **The traced optimiser**: `runTracedReport` without the report. -/

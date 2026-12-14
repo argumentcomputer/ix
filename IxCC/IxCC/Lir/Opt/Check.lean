@@ -1448,13 +1448,33 @@ def checkBrSplitArm (F G : Func) (plan : FuncPlan) (L L' : Label)
   | none =>
       checkBrSplitRelay F G plan L L' st fsArm c1 w1 ea1 eb1 t1 f1 e2
 
-/-- Verify terminator correspondence at the end of block `(L, L')`. -/
+/-- A source self tail call `tail fn as1` against a target jump `e2` into an image of the entry
+block: `e2` is charged like the call, and the entry invariant of `e2`'s plan for source block `0`
+follows from a source environment that holds only `F.params`, bound to `as1` (the environment a
+tail call enters with). -/
+def checkTailSelf (F G : Func) (plan : FuncPlan) (L' : Label) (st : SegState)
+    (as1 : List Arg) (e2 : Edge) : Bool :=
+  match plan.findPlan 0 e2.target with
+  | some bp =>
+      match G.blocks[bp.target]?, evalTgtArgs st.tgtEnv e2.args with
+      | some gTgt, some tArgs =>
+          decide (e2.target ≤ L') &&
+          e2.args.length == gTgt.params.length &&
+          let sArgs := as1.map (fun a => (argToSym (srcLookup st.srcEnv) a).norm)
+          checkEntails (bindNatMap .leaf F.params sArgs) (insertDefs .leaf F.params)
+            (bindNatMap st.tgtEnv gTgt.params tArgs) st.facts st.smem1 st.memEq0 bp.entryInv
+      | _, _ => false
+  | none => false
+
+/-- Verify terminator correspondence at the end of block `(L, L')`; `self` is the index of the
+function being checked, which admits a self tail call against a jump (`checkTailSelf`). -/
 def checkTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState)
-    (t1 t2 : Term) : Bool :=
+    (t1 t2 : Term) (self : Option FunId := none) : Bool :=
   let smem := st.smem1
   match t1, t2 with
   | .ret as1, .ret as2 => checkArgsEquiv st as1 as2
   | .tail g1 as1, .tail g2 as2 => g1 == g2 && checkArgsEquiv st as1 as2
+  | .tail g as1, .jump e2 => self == some g && checkTailSelf F G plan L' st as1 e2
   | .fail r1, .fail r2 => r1 == r2
   | .trap, .trap => true
   | .jump e1, .jump e2 =>
@@ -1543,9 +1563,9 @@ def checkTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState)
 
 /-- Verify a block's call chain and final terminator starting from segment 0's `st`. -/
 def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary))
-    (L L' : Label) (t1 t2 : Term)
+    (self : Option FunId) (L L' : Label) (t1 t2 : Term)
     (st : SegState) : List CallSplit → List CallSplit → List BlockInv → Bool
-  | [], [], [] => checkTerm F G plan L L' st t1 t2
+  | [], [], [] => checkTerm F G plan L L' st t1 t2 self
   | c1 :: rest1, c2 :: rest2, inv :: invs =>
       c1.fn == c2.fn &&
       c1.rs.length == c2.rs.length &&
@@ -1553,13 +1573,13 @@ def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (sums : Array (Option CallS
       checkAfterCall sums st c1.fn c1.args c1.rs c2.rs inv &&
       match checkSeg (funcRegBound F) inv c1.after c2.after with
       | none => false
-      | some st' => checkCallsAndTerm F G plan sums L L' t1 t2 st' rest1 rest2 invs
+      | some st' => checkCallsAndTerm F G plan sums self L L' t1 t2 st' rest1 rest2 invs
   | _, _, _ => false
 
 /-- Verify one planned block `L` of `F` against `bp.target` of `G`, with the call summaries
 `sums` of the source program. -/
 def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan)
-    (sums : Array (Option CallSummary) := #[]) : Bool :=
+    (sums : Array (Option CallSummary) := #[]) (self : Option FunId := none) : Bool :=
   match F.blocks[L]?, G.blocks[bp.target]? with
   | some b1, some b2 =>
       bp.entryInv.isMemFree &&
@@ -1568,7 +1588,7 @@ def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan)
       match checkSeg (funcRegBound F) bp.entryInv seg1 seg2 with
       | none => false
       | some st =>
-          checkCallsAndTerm F G plan sums L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
+          checkCallsAndTerm F G plan sums self L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
   | _, _ => false
 
 /-- Check that `entryInv` is valid for any function entry state `bindParams {} F.params vals`. -/
@@ -1582,8 +1602,8 @@ def checkEntryInv (params : List VReg) (inv : BlockInv) : Bool :=
 
 /-- Trusted validator for a single function pair `(F, G)` given `plan`, with the call summaries
 `sums` of the source program (sound for summaries that `checkSummaries` accepts). -/
-def checkFuncWithPlan (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary) := #[]) :
-    Bool :=
+def checkFuncWithPlan (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary) := #[])
+    (self : Option FunId := none) : Bool :=
   G.params == F.params &&
   G.results == F.results &&
   G.conv == F.conv &&
@@ -1595,10 +1615,10 @@ def checkFuncWithPlan (F G : Func) (plan : FuncPlan) (sums : Array (Option CallS
    | _, _, _ => false) &&
   ((List.range F.blocks.size).all fun L =>
     match plan.blocks[L]? with
-    | some (some bp) => checkBlock F G plan L bp sums
+    | some (some bp) => checkBlock F G plan L bp sums self
     | some none => true
     | none => false) &&
-  plan.extra.all fun (L, bp) => checkBlock F G plan L bp sums
+  plan.extra.all fun (L, bp) => checkBlock F G plan L bp sums self
 
 /-! ## Call summaries (a unary check over the source program) -/
 
@@ -1725,7 +1745,7 @@ def checkProgramWithPlan (p q : Program) (plan : ProgPlan) : Bool :=
   (List.range p.funcs.size).all fun fi =>
     match p.funcs[fi]?, q.funcs[fi]?, plan.funcs[fi]? with
     | some F, some G, some none => F == G
-    | some F, some G, some (some fplan) => checkFuncWithPlan F G fplan plan.sums
+    | some F, some G, some (some fplan) => checkFuncWithPlan F G fplan plan.sums (some fi)
     | _, _, _ => false
 
 /-! ## Untrusted plan inference (outside the TCB) -/
@@ -1891,7 +1911,7 @@ private def entryDomDefs (F : Func) : Array (Option Src.NatSet) :=
 
 /-- Backward liveness dataflow on `F`: returns `liveIn[b]` (registers live on entry to `b`,
 excluding `b.params` which are defined at entry). 100% untrusted, total, structural fuel. -/
-private def computeLiveIn (F : Func) : Array Src.NatSet :=
+def computeLiveIn (F : Func) : Array Src.NatSet :=
   let n := F.blocks.size
   if n == 0 then #[]
   else
@@ -3096,6 +3116,10 @@ private def inferTermEdges (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (domD
       | some false => go srcEnv' srcDef' st.tgtEnv st.facts ok1 e2
       | some true => go srcEnv' srcDef' st.tgtEnv st.facts ovf1 e2
       | none => if ok1 == ovf1 then go srcEnv' srcDef' st.tgtEnv st.facts ok1 e2 else []
+  | .tail _ as1, .jump e2 =>
+      let sArgs := as1.map (fun a => (argToSym (srcLookup st.srcEnv) a).norm)
+      go (bindNatMap .leaf F.params sArgs) (insertDefs .leaf F.params) st.tgtEnv st.facts
+        { target := 0, args := [] } e2
   | _, _ => []
 
 /-- Run one block's segments and calls to infer `afterCalls` and the final `SegState`. -/

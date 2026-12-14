@@ -7,6 +7,8 @@ import IxCC.Lir.Opt.IfConv
 import IxCC.Lir.Opt.MergeJump
 import IxCC.Lir.Opt.SinkLoad
 import IxCC.Lir.Opt.GuardPeel
+import IxCC.Lir.Opt.SlowExit
+import IxCC.Lir.Opt.TailLoop
 import IxCC.Lir.Opt.Trace
 import IxCC.Lir.WellFormed
 
@@ -445,6 +447,60 @@ def mergeJumpPassLoop : Nat → Src.NatSet → Program → Program
       | none => p
       | some fi => mergeJumpPassLoop fuel (doneFns.insert fi) (mergeJumpAt p fi)
 
+/-- The size of the blocks of function `fi` not marked cold (`0` when there is no such function). -/
+def hotSizeAt (p : Program) (fi : FunId) : Nat :=
+  match p.funcs[fi]? with
+  | none => 0
+  | some F => F.blocks.toList.foldl (fun n b => if b.cold then n else n + b.size) 0
+
+/-- `slowExitFunc` at `fi`, when the validator accepts it under its inferred plan and `fi` stays
+well formed; `none` otherwise. -/
+def slowExitAt (p : Program) (fi : FunId) : Option Program :=
+  match p.funcs[fi]? with
+  | none => none
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then none
+      else match slowExitFunc F with
+        | none => none
+        | some G =>
+            if G.blocks.size > maxLocalOptBlocks then none
+            else
+              let cand : Program := { p with funcs := p.funcs.set! fi G }
+              let plan : ProgPlan :=
+                { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+              if checkProgramWithPlan p cand plan && checkFuncWf cand fi then some cand else none
+
+/-- `slowExitAt` followed by `runLocalAt` and `mergeJumpAt`, kept only when it leaves less hot code
+in `fi` than before. -/
+def slowExitStep (p : Program) (fi : FunId) : Program :=
+  match slowExitAt p fi with
+  | none => p
+  | some q =>
+      let r := mergeJumpAt (runLocalAt q fi) fi
+      if hotSizeAt r fi < hotSizeAt p fi then r else p
+
+/-- `slowExitStep` on each function of `fis` in turn. -/
+def slowExitPass (fis : List FunId) (p : Program) : Program :=
+  fis.foldl slowExitStep p
+/-- `tailLoopFunc` at `fi`, kept when the validator accepts it as function `fi` under its inferred
+plan and `fi` stays well formed. -/
+def tailLoopAt (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if isTrivialStub F || 2 * F.blocks.size > maxLocalOptBlocks then p
+      else match tailLoopFunc F fi with
+        | none => p
+        | some G =>
+            let cand : Program := { p with funcs := p.funcs.set! fi G }
+            let plan : ProgPlan :=
+              { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+            if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+
+/-- `tailLoopAt` on each function of `fis` in turn. -/
+def tailLoopPass (fis : List FunId) (p : Program) : Program :=
+  fis.foldl tailLoopAt p
+
 /-- Iterated dead-load sinking on a single function `fi`, pushing loads that are dead on one
 branch (or cascading through a branch relay) into the target block(s) that actually use them. -/
 def sinkLoadFuncLoop : Nat → Program → FunId → Program
@@ -649,28 +705,34 @@ def postLoopStages (unchanged : Src.NatSet) (p : Program) : Program :=
 
 /-- Full verified Lir SSA + structural optimizer (`--opt`):
 1. Local validated SSA opt (`runLocal`: GVN/CSE, algebraic/parity/rotate/LEA simp, LICM, DSE, DCE)
-2. Forward jump-block coalescing (`mergeJumpPassLoop`)
-3. Odd-fixnum entry function versioning (`versionOddFuncLoop`)
-4. Entry/tail helper inlining (`inlineTailLoop`)
-5. Non-recursive helper call inlining (`inlineHelpersLoop`)
-6. Multi-operand odd-fixnum loop versioning (`versionOddLoop`)
-7. Branchless diamond if-conversion (`ifConvLoop`)
-8. Bounded self-recursive peeling (`inlineSelfLoop`)
-9. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`), then dead-load sinking (`sinkLoadPassLoop`)
-10. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`), then
+2. Slow exits: each slow block of a tagged primitive gets its own copy of the code after its join
+   (`slowExitPass`)
+3. Forward jump-block coalescing (`mergeJumpPassLoop`)
+4. Odd-fixnum entry function versioning (`versionOddFuncLoop`)
+5. Entry/tail helper inlining (`inlineTailLoop`)
+6. Non-recursive helper call inlining (`inlineHelpersLoop`)
+7. Self tail calls as loops over a copy of the function body (`tailLoopPass`)
+8. Multi-operand odd-fixnum loop versioning (`versionOddLoop`)
+9. Branchless diamond if-conversion (`ifConvLoop`)
+10. Bounded self-recursive peeling (`inlineSelfLoop`)
+11. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`), then dead-load sinking (`sinkLoadPassLoop`)
+12. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`), then
     forward jump-block coalescing on the functions it changed (`loopStages`)
-11. Post-versioning 4× loop unrolling, guarded 4× strip-mining (`runStripMine`), and straight-line
+13. Post-versioning 4× loop unrolling, guarded 4× strip-mining (`runStripMine`), and straight-line
     block coalescing (`postLoopStages`)
 
-The cross-function inlining steps (4, 5) copy a callee's code into a caller only where `deny`
-allows (`CopyDeny`); self-recursive peeling (8) copies a function into itself. -/
+The cross-function inlining steps (5, 6) copy a callee's code into a caller only where `deny`
+allows (`CopyDeny`); the tail-loop step (7) and self-recursive peeling (10) copy a function into
+itself. -/
 def run (p : Program) (deny : CopyDeny := .leaf) : Program :=
   let p1 := runLocal p
-  let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
+  let p1s := slowExitPass (List.range p.funcs.size) p1
+  let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1s
   let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
   let p2 := inlineTailLoop deny tailInlineFuel p1v
   let p3 := inlineHelpersLoop deny helperInlineFuel p2
-  let p4 := versionOddLoop versionOddFuel .leaf p3
+  let p3t := tailLoopPass (List.range p.funcs.size) p3
+  let p4 := versionOddLoop versionOddFuel .leaf p3t
   let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
