@@ -1,7 +1,7 @@
 import Ix.Cert.MultiStarkSource.Source
-import IxCCAiur.Compression.Refine.Outer.ExtraFunctionsTransfer
+import Aiur.Generic.LookupFacts
 
-/-! # The prepared wide statement-root wrapper (`Refine.Outer.WideCW`)
+/-! # The prepared wide statement-root wrapper (`MultiStarkSource.WideCW`)
 
 `MultiStark.compressWrapProgram` is the recursive verifier's program with the module
 `CompressWrap` appended (`MultiStark/MultiStark/Program.lean`); its entry point
@@ -9,24 +9,28 @@ import IxCCAiur.Compression.Refine.Outer.ExtraFunctionsTransfer
 
 `#wide_cw_program` prepares it as `Aiur.Modules.prepare` does
 (`MultiStarkSource.Elab.prepareProgram`), **checks** that the prepared program is the prepared
-recursive verifier (`MultiStarkSource.Recursion.program`) with exactly two functions appended,
+recursive verifier (`MultiStarkSource.Elab.recursion`, which `#multistark_program recursion`
+emits as `MultiStarkSource.Recursion.program`) with exactly two functions appended,
 `CompressWrap::statement_bytes` and `CompressWrap::verify_root`, and no other declaration
 changed, and emits those two functions as the constants
-`Refine.Outer.WideCW.CompressWrap.{statement_bytes, verify_root}`. The command fails if the
-prepared program has another shape, so `WideCW.program` below is the prepared program by
-construction and not a transcription of it.
+`MultiStarkSource.WideCW.CompressWrap.{statement_bytes, verify_root}`. The command fails if the
+prepared program has another shape.
 
-* `WideCW.program`, `WideCW.source`, `WideCW.W`, `WideCW.Matches`: the prepared program, its
-  checked source and world, and the deployed preparation (as `MultiStarkSource.Recursion.Matches`).
+* `WideCW.program`, `WideCW.source`, `WideCW.W`: the prepared program
+  (`MultiStarkSource.Recursion.program` with the two functions appended), its checked source and
+  its world.
+* `WideCW.Matches`: the deployed preparation, as `MultiStarkSource.Recursion.Matches`. It is a
+  hypothesis of the theorems that use it; `Scripts/CheckWideHopPins.lean` evaluates it (`matches`)
+  on `Aiur.Modules.prepare MultiStark.compressWrapProgram`.
 * `WideCW.CompressWrap.{statement_bytes, verify_root}.lookup`: the two functions resolve.
-* `wcw_to_rec_agree`, `wcw_to_rec_obs`: every derivation in `WideCW.W` of a symbol other than the
-  two added functions is a derivation in `MultiStarkSource.Recursion.W` with the same call
-  trace (`ExtraFns.agree_of_extraFunctions`, one evaluated check over the verifier's bodies). -/
+
+The refinement of the entry is in `IxCCAiur.Compression.Refine.Outer.WideCompressWrapTransfer`
+and `…WideCompressWrapRefines`. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
 
-namespace Refine.Outer.WideCWElab
+namespace MultiStarkSource.WideCWElab
 open Lean Elab Command
 open Aiur
 
@@ -84,18 +88,18 @@ private def emitAdded [ToExpr MultiStark.F] (ns : Name)
   emit (MultiStarkSource.Elab.functionName ns stmt.name) functionType (toExpr stmt)
   emit (MultiStarkSource.Elab.functionName ns root.name) functionType (toExpr root)
 
-/-- `#wide_cw_program` emits the two functions of `addedFunctions` under `Refine.Outer.WideCW`. -/
+/-- `#wide_cw_program` emits the two functions of `addedFunctions` under `MultiStarkSource.WideCW`. -/
 elab "#wide_cw_program" : command => Modules.Frontend.uncounted do
   let (stmt, root) ← ofExcept addedFunctions
   let quoteField ← liftTermElabM
     (Modules.numeralQuoter (mkConst ``MultiStark.F) (fun x : MultiStark.F => x.val))
-  @emitAdded quoteField `Refine.Outer.WideCW stmt root
+  @emitAdded quoteField `MultiStarkSource.WideCW stmt root
 
-end Refine.Outer.WideCWElab
+end MultiStarkSource.WideCWElab
 
 #wide_cw_program
 
-namespace Refine.Outer.WideCW
+namespace MultiStarkSource.WideCW
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 
@@ -113,8 +117,8 @@ theorem added_names :
 /-- **The prepared `MultiStark.compressWrapProgram`**: the prepared recursive verifier with the
 two functions of the module `CompressWrap` appended (checked by `#wide_cw_program`). -/
 def program : Generic.Program F :=
-  ConstIndep.withFunctions MultiStarkSource.Recursion.program
-    (MultiStarkSource.Recursion.program.functions ++ added)
+  { MultiStarkSource.Recursion.program with
+    functions := MultiStarkSource.Recursion.program.functions ++ added }
 
 /-- The prepared wrapper's source. -/
 def source : Generic.Source F := ⟨program, IxVM_A.coreTables, IxVM_A.tablesChecked⟩
@@ -206,53 +210,4 @@ theorem CompressWrap.verify_root.lookup :
              body := CompressWrap.verify_root.body } :=
   sourceFunction?_of_find (findFunction?_added rec_no_root find_root) (by decide +kernel) rfl
 
-end Refine.Outer.WideCW
-
-namespace Refine.Outer
-
-open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open MultiStark (F)
-open MultiStarkSource.Transfer (Agree)
-
-/-- The callee symbols other than the wrapper's two functions. -/
-def IsNotWideCW (name : String) : Prop :=
-  ExtraFns.NotAmong (WideCW.added.map (·.name)) name
-
-/-- A plain symbol other than `CompressWrap::{statement_bytes, verify_root}`. -/
-theorem isNotWideCW_plain {name : String}
-    (h1 : name ≠ "CompressWrap::statement_bytes") (h2 : name ≠ "CompressWrap::verify_root")
-    (hd : name.toByteArray.data.toList.head? ≠ some 36) : IsNotWideCW name := by
-  refine ExtraFns.notAmong_plain ?_ hd
-  rw [WideCW.added_names]
-  simp [h1, h2]
-
-private theorem rec_byteConsts_ok :
-    ExtraFns.byteConstsLiteral MultiStarkSource.Recursion.source.program.consts = true := by
-  decide +kernel
-
-set_option maxHeartbeats 2000000 in
-private theorem rec_bodies_ok :
-    MultiStarkSource.Recursion.source.program.functions.all
-      (fun f => ExtraFns.exprOk MultiStarkSource.Recursion.source.world
-        (WideCW.added.map (·.name)) f.body) = true := by
-  decide +kernel
-
-/-- **The wide wrapper's world agrees with the recursive verifier's** on every symbol other
-than the wrapper's two functions. -/
-theorem wcw_to_rec_agree : Agree WideCW.W MultiStarkSource.Recursion.W IsNotWideCW :=
-  ExtraFns.agree_of_extraFunctions (s₁ := WideCW.source) (s₂ := MultiStarkSource.Recursion.source)
-    (extra := WideCW.added) rfl rfl rec_byteConsts_ok rec_bodies_ok
-
-/-- A derivation in `WideCW.W` of a symbol other than the wrapper's two functions is one in
-`MultiStarkSource.Recursion.W`, with the same call trace. -/
-theorem wcw_to_rec_obs {name : String} {args : List (SourceValue F)}
-    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
-    (ob : ObsFn WideCW.W name args h r h' cs) (hnc : IsNotWideCW name) :
-    ObsFn MultiStarkSource.Recursion.W name args h r h' cs :=
-  MultiStarkSource.Transfer.ObsFn.transfer wcw_to_rec_agree ob hnc
-
-/-- info: 'Refine.Outer.wcw_to_rec_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms wcw_to_rec_obs
-
-end Refine.Outer
+end MultiStarkSource.WideCW
