@@ -219,6 +219,37 @@ theorem not_childKnowledge_leafChild {κ : ℕ → ℕ → ℝ} (hκ : κ 0 0 < 
       exact hm ▸ (hgood [] true hAcc hg).1
     · simp [nodeAt, (hgood [] true hAcc hg).2, leafChild]
 
+/-- **The assumption proper is refutable.** The same system refutes `ChildExtractionAfter` at
+every error with `κ 0 0 < 1`: the child `false` of the accepted root has no valid extracted
+witness (`Good [] false` is `false = true`), so the restricted leaf clause still applies to it,
+and its statement is false. Restricting the leaf and inner-node clauses to nodes the acceptance
+clause does not reach removes the claims about accepted nodes and keeps the claim about
+children. -/
+theorem not_childExtraction_leafChild {κ : ℕ → ℕ → ℝ} (hκ : κ 0 0 < 1) :
+    ¬ ChildExtractionAfter (.pure () : OracleComp BitAns Unit) leafChild
+      (allAdversaries Unit Bool) (fun b => b = false) (fun _ => False) (fun _ _ => True) κ := by
+  intro h
+  obtain ⟨Valid, ch, hleaf, -, hgood, hlev⟩ :=
+    h Unit (fun _ => .pure ()) 0 (fun _ => trivial) (fun _ => true) trivial
+  have hb := hlev 0
+  rw [prob_eq_one_of_outcome] at hb
+  · linarith
+  · intro r l hr
+    obtain ⟨rfl, rfl⟩ := hr
+    have hAcc : Accepts leafChild.verifier [] true :=
+      ⟨fun _ => false, fun _ _ hl => by simp at hl, rfl⟩
+    have hg : leafChild.Good [] true := rfl
+    have hbad : ¬ (Accepts leafChild.verifier [] false ∧ leafChild.Good [] false) := fun hAG => by
+      have h2 : false = true := hAG.2
+      cases h2
+    refine ⟨rfl, hg, ?_, [0], rfl, false, ?_, fun hv => hleaf [] false hv hbad rfl⟩
+    · intro p hp m hm
+      have hp0 : p = [] := List.eq_nil_of_length_eq_zero (by omega)
+      subst hp0
+      simp only [nodeAt, Option.some.injEq] at hm
+      exact hm ▸ (hgood [] true hAcc hg).1
+    · simp [nodeAt, (hgood [] true hAcc hg).2, leafChild]
+
 /-! ## The Ix instance -/
 
 /-- **The relation of an inner node of the tree.** The node is an aggregation node with an
@@ -336,6 +367,137 @@ theorem ixChildKnowledge_of_accepted_policy {PA : Profile} {vkV : ByteArray} {kA
     twoKeyVerifiers, Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate,
     decide_eq_true_eq] at hv
   exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2.1 hp hcl (leafHolds_of_good hV hG)
+
+/-- **The closed-tree instance with the batch policy proved (IX-2).**
+`ixChildKnowledge_of_accepted_policy` without its hypothesis `hpol`: the tree's verifier checks
+Ix's batch policy in its gate (`batchPolicyOk_of_twoKey_accepts`), so an accepted IxVM node
+passes it. -/
+theorem ixChildKnowledge_of_accepted {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
+    {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
+    {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
+      List ByteNode}
+    {K : Type} (setup : OracleComp ByteAns K) (Class : AdversaryClass ByteAns K ByteNode)
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hAgg : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ¬ IsVmNode kA kV n →
+        AggrWitnessed preparedA argsOf childrenOf kA kV n (children l n))
+    (hclosed : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ∀ c ∈ children l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l c) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
+      (AggrWitnessed preparedA argsOf childrenOf kA kV) fun _ _ => 0 :=
+  ixChildKnowledge_of_accepted_policy setup Class hdecV hchkV hsV hAgg
+    (fun _ _ hAcc _ hV => (batchPolicyOk_of_twoKey_accepts hAcc).2 hV) hclosed
+
+/-! ## The deterministic part of the Ix instance
+
+`Recursion.AcceptedSound` for the tree: what the knowledge form says of the nodes its acceptance
+clause reaches. Its leaf half is a theorem on a deployed IxVM key; its inner-node half is the
+hypothesis `hwit`, a statement about the aggregation circuit and the map `children` in which no
+probability and no extractor occur. -/
+
+/-- **The deterministic part of the Ix instance, from its inner-node half (IX-2).** On a deployed
+IxVM key (`hdecV`, `hchkV`, `hsV`), every IxVM node the tree's verifier accepts with a valid
+extracted witness has `VmChildStatement` (`vmChildStatement_of_accepted_good`: nothing assumed).
+So `AcceptedSound` of the tree, for any inner-node relation `Witnessed`, follows from its
+inner-node half alone: every accepted node outside the IxVM family with a valid extracted witness
+is `Witnessed` with the system's children. -/
+theorem ix_acceptedSound {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {Witnessed : ByteNode → List ByteNode → Prop}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hwit : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ¬ IsVmNode kA kV n → Witnessed n (children l n)) :
+    AcceptedSound
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx) Witnessed :=
+  ⟨fun _ _ hAcc hG _ => vmChildStatement_of_accepted_good hdecV hchkV hsV hAcc hG, hwit⟩
+
+/-- **The Ix instance of the knowledge form from the assumption proper (IX-2).** On a deployed
+IxVM key, the hypothesis `ChildKnowledgeAfter` of the depth theorems follows from
+`ChildExtractionAfter` (which says nothing of accepted nodes and is satisfiable at error `1`
+with no premise) and the inner-node half `hwit` of the deterministic part, at the same errors.
+The leaf half is proved. -/
+theorem ixChildKnowledge_of_extraction {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {Witnessed : ByteNode → List ByteNode → Prop}
+    {K : Type} {setup : OracleComp ByteAns K} {Class : AdversaryClass ByteAns K ByteNode}
+    {κ : ℕ → ℕ → ℝ}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hwit : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ¬ IsVmNode kA kV n → Witnessed n (children l n))
+    (hE : ChildExtractionAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx) Witnessed κ) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx) Witnessed κ :=
+  childKnowledge_of_extraction hE (ix_acceptedSound hdecV hchkV hsV hwit)
+
+/-- **The Ix instance is consistent without a closed tree (IX-2).** On a deployed IxVM key, the
+hypothesis `ChildKnowledgeAfter` of the depth theorems holds at error `1`, for every class of
+adversaries and every `children`, as soon as the inner-node half `hwit` of the deterministic part
+holds. Unlike `ixChildKnowledge_of_closed` and `ixChildKnowledge_of_accepted`, nothing is asked of
+the children of a valid witness (no `hclosed`) and nothing of the batch policy (no `hpol`). -/
+theorem ixChildKnowledge_one {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {Witnessed : ByteNode → List ByteNode → Prop}
+    {K : Type} (setup : OracleComp ByteAns K) (Class : AdversaryClass ByteAns K ByteNode)
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hwit : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ¬ IsVmNode kA kV n → Witnessed n (children l n)) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx) Witnessed fun _ _ => 1 :=
+  childKnowledge_one_of_acceptedSound setup _ Class (ix_acceptedSound hdecV hchkV hsV hwit)
 
 /-! ## The consumer statement over the extractor's tree -/
 
