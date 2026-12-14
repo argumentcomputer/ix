@@ -49,6 +49,11 @@ import IxCC.Cfg.Rc.Proof.Array.CellsLibraryLayout
 import IxCC.Cfg.Rc.Proof.Array.CellsEnvInsert
 import IxCC.Cfg.Rc.Proof.Array.CellsCtlSwitch
 import IxCC.Cfg.Rc.Proof.Array.CellsStaticKeep
+import IxCC.Cfg.Rc.Proof.Array.CellsHeapSteps
+import IxCC.Cfg.Rc.Proof.Array.CellsLitAlloc
+import IxCC.Cfg.Rc.Proof.Array.CellsCtlCoerce
+import IxCC.Cfg.Rc.Proof.Array.CellsEnvEnter
+import IxCC.Cfg.Rc.Proof.Array.CellsLibraryTransfer
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1073,3 +1078,51 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.switchCells_nil_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.switchCells_nil_eq
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_heap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_heap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_entryHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_entryHeap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_placeNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsHeapState.of_placeNat
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.of_newBodies' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.of_newBodies
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.of_evalArr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.of_evalArr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.coerceCtl_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.coerceCtl_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.coerceAtCtl_star' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.coerceAtCtl_star
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.coerceCtl_some' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.coerceCtl_some
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.asArr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.PackedLitsAt.asArr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.bindParams' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsEnvRel.bindParams
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.Star.libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.Star.libStopped
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.Reaches.libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.Reaches.libStopped
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.of_libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.FailsHeap.of_libStopped
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.step_libStopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.step_libStopped
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.ready_install_reserved' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.ready_install_reserved
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.funBlocks_func' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.funBlocks_func
