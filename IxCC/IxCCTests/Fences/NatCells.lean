@@ -573,3 +573,13 @@ end IxCCTests.Fences.NatCellsLibrary
 
 /-- info: 'IxCC.Rt.Rc.Array.ReservedKept.set' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.ReservedKept.set
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.copySlice_boxed_unified_kept' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.copySlice_boxed_unified_kept
+
+/-- info: 'IxCC.Rt.Rc.Array.UnifiedAllocatorReady.copySlice_packed_unified_kept' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.UnifiedAllocatorReady.copySlice_packed_unified_kept

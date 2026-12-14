@@ -59,7 +59,8 @@ theorem natRep_of_placeNat {H H' : Own.Heap true} {addresses : AddressMap} {mem 
 /-- **`natOfLimbs` places its natural** (`wrapOfLimbsK_spec` read through `NatRep`): the model's
 result is `placeNat H n` for the natural `n` of the array's limbs, and the returned word is `n`'s
 word, owned by the caller: the immediate below `2^63`, a leaf cell of one reference from `2^63`
-on. Or the run stops for a resource. -/
+on. Every static cell homed in the entry's slots stays homed in the final ones. Or the run stops
+for a resource. -/
 theorem wrapOfLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : Nat}
@@ -77,6 +78,7 @@ theorem wrapOfLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
         Returns1 P fn (env1 w0) mem ctx c resW mem' ∧
         UnifiedAllocatorReady H' addresses' mem' (fun k => ext k + Own.Rc.refsIn k [res]) ctx base
           bump' limit slots' lists' ∧
+        (∀ S : StaticSet, StaticHome slots S → StaticHome slots' S) ∧
         valueWord addresses' res = some resW ∧
         (∀ l, l < H.size → addresses' l = addresses l) ∧
         NatRep mem' n resW ∧
@@ -88,12 +90,12 @@ theorem wrapOfLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
   obtain ⟨w0, hws, hout⟩ := wrapOfLimbsK_spec hok hfn h hHok hc0 hargs hkIn heval
   obtain ⟨fs, -, ls, -, hpl⟩ := evalArr_ofLimbs heval
   refine ⟨w0, _, hws, hpl, ?_⟩
-  rcases hout with ⟨resW, mem', bump', addresses', slots', lists', c, hret, hready, hres, haddr,
-    -⟩ | hstop
+  rcases hout with ⟨resW, mem', bump', addresses', slots', lists', c, hret, hready, hkept, hres,
+    haddr, -⟩ | hstop
   · have hres' : valueWord addresses' res = some resW := hres
     obtain ⟨-, hrep, hshape⟩ := natRep_of_placeNat hready hres' hpl
-    exact .inl ⟨resW, mem', bump', addresses', slots', lists', c, hret, hready, hres', haddr, hrep,
-      hshape⟩
+    exact .inl ⟨resW, mem', bump', addresses', slots', lists', c, hret, hready,
+      fun _ home => home.mono hkept, hres', haddr, hrep, hshape⟩
   · exact .inr hstop
 
 /-- **`natToLimbs` reads its argument's natural** (`wrapToLimbsK_spec` with the argument read
@@ -115,7 +117,7 @@ theorem wrapToLimbs_natRep {P : Lir.Program} {t : ArrStaticFns}
           H' = (H.alloc .rc
             (Own.Plain.arrBody ((IxCC.NatRep.limbsOf n).map fun m => .lit (.nat m)))).2)) ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .toLimbs H H' res addresses mem
-        (arrNextExternal ext .toLimbs [v] res) ctx base bump limit := by
+        (arrNextExternal ext .toLimbs [v] res) ctx base bump limit slots := by
   obtain ⟨w0, hws, hout⟩ := wrapToLimbsK_spec hok hfn h hHok hargs heval
   subst hws
   obtain ⟨n, hn, hcase⟩ := evalArr_toLimbs heval

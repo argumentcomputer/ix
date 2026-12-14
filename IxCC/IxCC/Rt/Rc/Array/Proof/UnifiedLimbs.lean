@@ -255,7 +255,7 @@ theorem wrapToLimbsK_spec
     (heval : Own.Plain.evalArr H .toLimbs vs = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .toLimbs H H' res addresses mem
-        (arrNextExternal external .toLimbs vs res) context base bump limit := by
+        (arrNextExternal external .toLimbs vs res) context base bump limit slots := by
   have hf : FnsOk P (t.forKind (.packed .w64)).ops (.packed .w64) := hok.packedFns .w64
   have hx : P.funcs[(t.forKind (.packed .w64)).extract]? =
       some (extract (t.forKind (.packed .w64)).ops (.packed .w64)) := hok.packedExtract .w64
@@ -276,7 +276,7 @@ theorem wrapToLimbsK_spec
         · have := hleaf.ge; unfold Own.natCellMin at this; omega
       subst hw0
       refine Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, wrapToLimbs_zero hfn mem context,
-        h.congr_external ?_, valueWord_emptyArr addresses, fun _ _ => rfl,
+        h.congr_external ?_, ReservedKept.refl slots, valueWord_emptyArr addresses, fun _ _ => rfl,
         ArrKindsPreserved.refl _ _ _, trivial, rfl, rfl⟩
       rw [hext]; funext k; simp [refsIn]
     · have hlimbs : ∀ m ∈ NatRep.limbsOf n, m < 2 ^ 64 := fun m hm => (NatRep.canonical_limbsOf n).1 m hm
@@ -295,10 +295,10 @@ theorem wrapToLimbsK_spec
       · by_cases hroom : 1 ≤ (ElemKind.packed .w64).maxCap ∧ AllocRoom bump limit lists (.packed .w64) 1
         · obtain ⟨b, mem', bump', lists', hret, hcell, halloc', _, _, hfr, hstep⟩ :=
             wrapToLimbs_small hfn hf h.toArrayAllocator hpos h63 hroom.2
-          obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial hne hstep halloc' hcell
+          obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_kept hHok trivial hne hstep halloc' hcell
             hrelUs hvb hfr hfl hbal2
           exact Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', 3, hret,
-            hready'.congr_external (hext _).symm, placeAddr_new addresses H.size b,
+            hready'.congr_external (hext _).symm, hkept', placeAddr_new addresses H.size b,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
             h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _),
             LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcell, hfr.readable,
@@ -311,10 +311,10 @@ theorem wrapToLimbsK_spec
             AllocRoom bump limit lists (.packed .w64) limbs.length
         · obtain ⟨b, mem', bump', lists', hret, hcell, _, halloc', _, _, _, hfr, hstep⟩ :=
             wrapToLimbs_big hfn hf hx h.toArrayAllocator hleaf hallocA hroom.2
-          obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial hne hstep halloc' hcell
+          obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_kept hHok trivial hne hstep halloc' hcell
             hrelUs hvb hfr hfl hbal2
           exact Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', _, hret,
-            hready'.congr_external (hext _).symm, placeAddr_new addresses H.size b,
+            hready'.congr_external (hext _).symm, hkept', placeAddr_new addresses H.size b,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
             h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _),
             LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcell, hfr.readable,
@@ -341,7 +341,7 @@ theorem wrapOfLimbsK_spec
     (heval : Own.Plain.evalArr H .ofLimbs vs none = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed .w64) .ofLimbs H H' res addresses mem
-        (fun k => external k + refsIn k [res]) context base bump limit := by
+        (fun k => external k + refsIn k [res]) context base bump limit slots := by
   have hf : FnsOk P (t.forKind (.packed .w64)).ops (.packed .w64) := hok.packedFns .w64
   have hx : P.funcs[(t.forKind (.packed .w64)).extract]? =
       some (extract (t.forKind (.packed .w64)).ops (.packed .w64)) := hok.packedExtract .w64
@@ -363,7 +363,7 @@ theorem wrapOfLimbsK_spec
       rw [hp] at hres
       cases hres
       exact Or.inl ⟨UInt64.ofNat (2 * 0 + 1), mem, bump, addresses, slots, lists, 0,
-        wrapOfLimbs_empty hfn mem context, h.congr_external (by funext k; simp [refsIn]),
+        wrapOfLimbs_empty hfn mem context, h.congr_external (by funext k; simp [refsIn]), ReservedKept.refl slots,
         natWord_of_lt (by decide), fun _ _ => rfl, ArrKindsPreserved.refl _ _ _,
         trivial, rfl, rfl⟩
     · have hk := LiveArrKind.eq_of_arrCell haA hacA (hkIn l List.mem_cons_self)
@@ -377,7 +377,7 @@ theorem wrapOfLimbsK_spec
         rw [hp] at hres
         cases hres
         exact Or.inl ⟨_, mem, bump, addresses, slots, lists, _, wrapOfLimbs_small hfn hacA hsmall,
-          h.congr_external (by funext k; simp [refsIn]), natWord_of_lt hsmall, fun _ _ => rfl,
+          h.congr_external (by funext k; simp [refsIn]), ReservedKept.refl slots, natWord_of_lt hsmall, fun _ _ => rfl,
           ArrKindsPreserved.refl _ _ _, trivial, rfl, rfl⟩
       · have hp : Own.Plain.placeNat H (NatRep.natOfLimbs (xs.map UInt64.toNat)) =
             H.alloc .rc (Own.natBody (NatRep.natOfLimbs (xs.map UInt64.toNat))) := by
@@ -395,13 +395,13 @@ theorem wrapOfLimbsK_spec
           have hbal1 := Own.Rc.balance_alloc hbal0
           have hlo := hleaf.cell.shell.cls_lo
           unfold minArrayClass at hlo
-          obtain ⟨slots', hready'⟩ := h.install_fresh_cell
+          obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_cell_kept
             (external' := fun k => external k + refsIn k
               [(H.alloc .rc (Own.natBody (NatRep.natOfLimbs (xs.map UInt64.toNat)))).1])
             hHok hstep (by omega) hleaf.cell.shell.cls_hi hal (.nat _ rfl _ _ hleaf rfl) hfr
             (fun child hmem => by simp [Own.natBody] at hmem) (fun k => hbal1 k)
           exact Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', _, hret,
-            hready', placeAddr_new addresses H.size b,
+            hready', hkept', placeAddr_new addresses H.size b,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
             h.allocStep_arrKindsPreserved hstep hfr (alloc_keeps_live _), trivial, hfr.readable,
             hfr.writable⟩

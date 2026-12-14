@@ -354,7 +354,7 @@ theorem wrapGetRawK_spec_ok
     (heval : Own.Plain.evalArr H .get vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) (.packed pw) .get H H' res addresses mem
-        (arrNextExternal external .get vs res) context base bump limit := by
+        (arrNextExternal external .get vs res) context base bump limit slots := by
   match vs, heval with
   | [a, idx], heval =>
     cases hargs with
@@ -391,7 +391,7 @@ theorem wrapGetRawK_spec_ok
             have hext : arrNextExternal external .get [.loc l, .lit (.nat j)] v = external := by
               funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
             refine ⟨slotA.address, UInt64.ofNat j, rfl, Or.inl ⟨xs[j], mem, bump, addresses, slots, lists, 1,
-              ?_, h.congr_external hext.symm, hrelJ, fun _ _ => rfl,
+              ?_, h.congr_external hext.symm, ReservedKept.refl slots, hrelJ, fun _ _ => rfl,
               ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
             refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address (UInt64.ofNat j)).insert 2 xs[j])
               hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -555,7 +555,7 @@ theorem wrapSetRawK_spec_ok
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) (.packed pw) .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit := by
+        (arrNextExternal external .set vs res) context base bump limit slots := by
   match vs, heval with
   | [a, idx, v], heval =>
     cases hargs with
@@ -656,7 +656,7 @@ theorem wrapSetRawK_spec_ok
                 arrNextExternal external .set [.loc l, .lit (.nat j), v] (.loc H.size) := by
               funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
             refine ⟨slotA.address, UInt64.ofNat j, wV, rfl, Or.inl ⟨slotA.address, mem', bump,
-              placeAddr addresses H.size slotA.address, _, lists, 1, ?_, hready'.congr_external hext,
+              placeAddr addresses H.size slotA.address, _, lists, 1, ?_, hready'.congr_external hext, (ReservedKept.set (slots := slots) (idx := sIdx) (s := slotA) (hsEq ▸ List.getElem?_eq_getElem hsIdx) (fun hk => by rw [hskA] at hk; cases hk) _),
               placeAddr_new addresses H.size slotA.address,
               fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hfr.readable, hfr.writable⟩⟩
             refine returns1_of_star (lbl := 2)
@@ -733,7 +733,7 @@ theorem wrapSetRawK_spec_ok
                   · have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
                     have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
                     simp only [hks, hkl, ↓reduceIte, hneS, hneL, Nat.add_zero] at hb0 ⊢; omega
-              obtain ⟨slots', hready'⟩ := h.install_fresh_arr_dec hHok trivial hcA hsh haA hacA'
+              obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_dec_kept hHok trivial hcA hsh haA hacA'
                 ⟨hctorA, hneA, hrelA⟩ trivial hneSet hstep halloc' hcb hrelSet hvbSet hpost hflSet hbal'
               have hak' := h.allocStep_dec_arrKindsPreserved hsmA hstep hpost (fun l' r' m' b' hl' hc' => by
                 have hlLt : l < H.size := Own.Proof.cell?_some hcA
@@ -750,7 +750,7 @@ theorem wrapSetRawK_spec_ok
                   arrNextExternal external .set [.loc l, .lit (.nat j), v] (.loc H.size) := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
               refine ⟨slotA.address, UInt64.ofNat j, wV, rfl, Or.inl ⟨b, mem', bump',
-                placeAddr addresses H.size b, slots', lists', copyCharges (.packed pw) xs.length + 6, ?_, hready'.congr_external hext,
+                placeAddr addresses H.size b, slots', lists', copyCharges (.packed pw) xs.length + 6, ?_, hready'.congr_external hext, hkept',
                 placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                 hak', hnewKind, hpost.readable, hpost.writable⟩⟩
               refine returns1_of_star (lbl := 2)
@@ -789,7 +789,7 @@ theorem wrapPushRawK_spec
     (heval : Own.Plain.evalArr H .push vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) (.packed pw) .push H H' res addresses mem
-        (arrNextExternal external .push vs res) context base bump limit := by
+        (arrNextExternal external .push vs res) context base bump limit slots := by
   match vs, heval with
   | [a, v], heval =>
     cases hargs with
@@ -891,7 +891,7 @@ theorem wrapPushRawK_spec
               · subst hk; rw [Own.Rc.dynCount_fresh H] at hb0; simp [Own.Plain.arrBody, hrefsV]; omega
               · have hne' : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
                 simp [hk, hne', Own.Plain.arrBody, hrefsV]; omega
-            obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial (by simp) hD.step hal3 hcb hrel1
+            obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_kept hHok trivial (by simp) hD.step hal3 hcb hrel1
               (fun u hu => by rw [List.mem_singleton] at hu; subst hu; cases hu_eq : u with | loc ch => exact absurd hu_eq (hnlV ch) | _ => trivial)
               hpost (fun ch hm => by simp at hm; exact absurd hm.symm (hnlV ch)) hbal'
             have hak' := h.allocStep_arrKindsPreserved (H' := (H.alloc .rc (Own.Plain.arrBody [v])).2) hD.step hpost
@@ -903,7 +903,7 @@ theorem wrapPushRawK_spec
                 arrNextExternal external .push [.ctor0 (Fir.arrInfo 0), v] (.loc H.size) := by
               funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
             refine ⟨1, wV, rfl, Or.inl ⟨b, m3, bump', placeAddr addresses H.size b, slots', lists', 3, ?_,
-              hready'.congr_external hext, placeAddr_new addresses H.size b,
+              hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
               fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hpost.readable, hpost.writable⟩⟩
             refine returns1_of_star (lbl := 1) (env' := (env2 1 wV).insert 2 b) hfn' rfl rfl (by arg_eval) (fun rest => ?_)
             refine star_cast ((hto1 rest).trans (c' := 3) ?_) (by omega)
@@ -997,7 +997,7 @@ theorem wrapPushRawK_spec
               have hnewKind : LiveArrKind (placeAddr addresses H.size slotA.address) mem' H.size (.packed pw) :=
                 LiveArrKind.of_arrCell (placeAddr_new addresses H.size slotA.address) hac'
               refine ⟨slotA.address, wV, rfl, Or.inl ⟨slotA.address, mem', bump,
-                placeAddr addresses H.size slotA.address, _, lists, 1, ?_, hready'.congr_external hext,
+                placeAddr addresses H.size slotA.address, _, lists, 1, ?_, hready'.congr_external hext, (ReservedKept.set (slots := slots) (idx := sIdx) (s := slotA) (hsEq ▸ List.getElem?_eq_getElem hsIdx) (fun hk => by rw [hskA] at hk; cases hk) _),
                 placeAddr_new addresses H.size slotA.address,
                 fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hfr.readable, hfr.writable⟩⟩
               refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 slotA.address)
@@ -1016,7 +1016,7 @@ theorem wrapPushRawK_spec
                 obtain ⟨b, mem', bump', lists', hpushRet, hcb, hal', _, hkeep, hpost, hstep⟩ :=
                   push_grow_step (hok.packedPush pw) (hok.packedFns pw) h.toArrayAllocator
                     hacA hallocA hltMax hfitsV hroomG
-                obtain ⟨slots', hready'⟩ := h.grow_unique_arr hHok hcA hsmA hskA haA trivial hnePush
+                obtain ⟨slots', hkept', hready'⟩ := h.grow_unique_arr_kept hHok hcA hsmA hskA haA trivial hnePush
                   hreEq hstep hal' hcb hrelPush hvbPush hpost
                   (fun ch hm => absurd rfl (hnlPush (.loc ch) hm ch)) hbal'
                 have hak' := h.grow_unique_arrKindsPreserved (newBody := Own.Plain.arrBody (bodyA.fields ++ [v]))
@@ -1025,7 +1025,7 @@ theorem wrapPushRawK_spec
                   LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcb
                 refine ⟨slotA.address, wV, rfl, Or.inl ⟨b, mem', bump',
                   placeAddr addresses H.size b, slots', pushFree lists' slotA.cls slotA.address,
-                  copyCharges (.packed pw) xs.length + 5, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
+                  copyCharges (.packed pw) xs.length + 5, ?_, hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
                   fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind,
                   hpost.readable, hpost.writable⟩⟩
                 refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 b)
@@ -1118,7 +1118,7 @@ theorem wrapPushRawK_spec
                   · have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
                     have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
                     simp only [hks, hkl, ↓reduceIte, hneS, hneL, Nat.add_zero] at hb0 ⊢; omega
-              obtain ⟨slots', hready'⟩ := h.install_fresh_arr_dec hHok trivial hcA hsh haA hacA'
+              obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_dec_kept hHok trivial hcA hsh haA hacA'
                 ⟨hctorA, hneA, hrelA⟩ trivial hnePush hstep halloc' hcb hrelPush hvbPush hpost hflPush hbal'
               have hak' := h.allocStep_dec_arrKindsPreserved hsmA hstep hpost (fun l' r' m' b' hl' hc' => by
                 have hlLt : l < H.size := Own.Proof.cell?_some hcA
@@ -1135,7 +1135,7 @@ theorem wrapPushRawK_spec
                   arrNextExternal external .push [.loc l, v] (.loc H.size) := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
               refine ⟨slotA.address, wV, rfl, Or.inl ⟨b, mem', bump',
-                placeAddr addresses H.size b, slots', lists', copyCharges (.packed pw) xs.length + 6, ?_, hready'.congr_external hext,
+                placeAddr addresses H.size b, slots', lists', copyCharges (.packed pw) xs.length + 6, ?_, hready'.congr_external hext, hkept',
                 placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                 hak', hnewKind, hpost.readable, hpost.writable⟩⟩
               refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 b)
@@ -1173,7 +1173,7 @@ theorem wrapPopK_packed_spec
     (heval : Own.Plain.evalArr H .pop vs = .ok (res, H')) :
     ∃ w0, ws = [w0] ∧
       ArrCallOutcomeK P fn (env1 w0) (.packed pw) .pop H H' res addresses mem
-        (arrNextExternal external .pop vs res) context base bump limit := by
+        (arrNextExternal external .pop vs res) context base bump limit slots := by
   match vs, heval with
   | [a], heval =>
     cases hargs with
@@ -1213,7 +1213,7 @@ theorem wrapPopK_packed_spec
           obtain ⟨rfl, rfl⟩ := hplace
           have hext : arrNextExternal external .pop [.ctor0 (Fir.arrInfo 0)] (.ctor0 (Fir.arrInfo 0)) = external := by
             funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
-          refine ⟨1, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm,
+          refine ⟨1, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm, ReservedKept.refl slots,
             valueWord_emptyArr addresses, fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
           refine returns1_of_star (lbl := 1) (env' := env1 1) hfn' rfl rfl (by arg_eval) (fun rest => ?_)
           exact star_br_true_fwd hfn' rfl rfl rfl rfl
@@ -1248,8 +1248,8 @@ theorem wrapPopK_packed_spec
                 simp [refsIn, hne])
             have hdecP : P.funcs[(t.forKind (.packed pw)).ops.dec]? = some Gen.decArr := by
               change P.funcs[(t.packed pw).ops.dec]? = _; rw [hok.packedDec pw]; exact hok.dec
-            obtain ⟨H₁, mem', slots', lists', cd, hd1, hready1, hprot1, htag1, hdecRet⟩ :=
-              decArr_release_unified_tags hdecP hready' haA
+            obtain ⟨H₁, mem', slots', lists', cd, hkept1, hd1, hready1, hprot1, htag1, hdecRet⟩ :=
+              decArr_release_unified_tags_kept hdecP hready' haA
             simp only [hd1, Sem.Result.ofOption, Option.map_some, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
             obtain ⟨rfl, rfl⟩ := hplace
             have heq1 : Cond.holds .eq .w64 (UInt64.ofNat xs.length) (UInt64.ofNat 1) = true := by
@@ -1258,7 +1258,7 @@ theorem wrapPopK_packed_spec
                 arrNextExternal external .pop [.loc l] (.ctor0 (Fir.arrInfo 0)) := by
               funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
             refine ⟨slotA.address, rfl, Or.inl ⟨1, mem', bump, addresses, slots', lists', 1 + (cd + 1), ?_,
-              hready1.congr_external hext, valueWord_emptyArr addresses, fun _ _ => rfl,
+              hready1.congr_external hext, hkept1, valueWord_emptyArr addresses, fun _ _ => rfl,
               TagPreserved.to_arrKindsPreserved (fun _ _ => rfl) htag1, trivial,
               hprot1.readable, hprot1.writable⟩⟩
             refine returns1_of_star (lbl := 3)
@@ -1348,7 +1348,7 @@ theorem wrapPopK_packed_spec
               have hnewKind : LiveArrKind (placeAddr addresses H.size slotA.address) mem' H.size (.packed pw) :=
                 LiveArrKind.of_arrCell (placeAddr_new addresses H.size slotA.address) hac'
               refine ⟨slotA.address, rfl, Or.inl ⟨slotA.address, mem', bump,
-                placeAddr addresses H.size slotA.address, _, lists, 2, ?_, hready'.congr_external hext,
+                placeAddr addresses H.size slotA.address, _, lists, 2, ?_, hready'.congr_external hext, (ReservedKept.set (slots := slots) (idx := sIdx) (s := slotA) (hsEq ▸ List.getElem?_eq_getElem hsIdx) (fun hk => by rw [hskA] at hk; cases hk) _),
                 placeAddr_new addresses H.size slotA.address,
                 fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hfr.readable, hfr.writable⟩⟩
               refine returns1_of_star (lbl := 4)
@@ -1423,7 +1423,7 @@ theorem wrapPopK_packed_spec
                     · have hneS : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hks rfl
                       have hneL : ¬ RVal.loc l = RVal.loc k := fun e => by cases e; exact hkl rfl
                       simp only [hks, hkl, ↓reduceIte, hneS, hneL, Nat.add_zero] at hb0 ⊢; omega
-                obtain ⟨slots', hready'⟩ := h.install_fresh_arr_dec hHok trivial hcA hsh haA hacA'
+                obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_dec_kept hHok trivial hcA hsh haA hacA'
                   ⟨hctorA, hneA, hrelA⟩ trivial hneDrop hstep halloc' hcb hrelDrop hvbDrop hpost hflDrop hbal'
                 have hak' := h.allocStep_dec_arrKindsPreserved hsmA hstep hpost (fun l' r' m' b' hl' hc' => by
                   have hlLt : l < H.size := Own.Proof.cell?_some hcA
@@ -1437,7 +1437,7 @@ theorem wrapPopK_packed_spec
                 have hnewKind : LiveArrKind (placeAddr addresses H.size b) mem' H.size (.packed pw) :=
                   LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcb
                 refine ⟨slotA.address, rfl, Or.inl ⟨b, mem', bump', placeAddr addresses H.size b,
-                  slots', lists', copyCharges (.packed pw) (xs.length - 1) + 7, ?_, hready'.congr_external hext,
+                  slots', lists', copyCharges (.packed pw) (xs.length - 1) + 7, ?_, hready'.congr_external hext, hkept',
                   placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                   hak', hnewKind, hpost.readable, hpost.writable⟩⟩
                 refine returns1_of_star (lbl := 4)
@@ -1578,7 +1578,7 @@ theorem wrapReplicateRawK_spec
     (heval : Own.Plain.evalArr H .replicate vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) (.packed pw) .replicate H H' res addresses mem
-        (arrNextExternal external .replicate vs res) context base bump limit := by
+        (arrNextExternal external .replicate vs res) context base bump limit slots := by
   match vs, heval with
   | [vn, v], heval =>
     cases hargs with
@@ -1603,7 +1603,7 @@ theorem wrapReplicateRawK_spec
         obtain ⟨rfl, rfl⟩ := hplace
         have hext : arrNextExternal external .replicate [.lit (.nat 0), v] (.ctor0 (Fir.arrInfo 0)) = external := by
           funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hrefsV]
-        refine ⟨0, wV, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm,
+        refine ⟨0, wV, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm, ReservedKept.refl slots,
           valueWord_emptyArr addresses, fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
         refine returns1_of_star (lbl := 1) (env' := env2 0 wV) hfn rfl rfl (by arg_eval) (fun rest => ?_)
         exact star_br_true_fwd hfn rfl rfl rfl rfl (by unfold env2; arg_eval) (by arg_eval)
@@ -1667,7 +1667,7 @@ theorem wrapReplicateRawK_spec
             · subst hk; rw [Own.Rc.dynCount_fresh H] at hb0; simp [Own.Plain.arrBody, hru]; omega
             · have hne' : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
               simp [hk, hne', Own.Plain.arrBody, hru]; omega
-          obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial (by simp [hnPos]) hD.step hal3 hcb hrelRep
+          obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_kept hHok trivial (by simp [hnPos]) hD.step hal3 hcb hrelRep
             (fun u hu => by cases hu_eq : u with | loc ch => exact absurd hu_eq (hnlRep u hu ch) | _ => trivial)
             hpost (fun ch hm => absurd rfl (hnlRep (.loc ch) hm ch)) hbal'
           have hak' := h.allocStep_arrKindsPreserved (H' := (H.alloc .rc (Own.Plain.arrBody (List.replicate n v))).2)
@@ -1679,7 +1679,7 @@ theorem wrapReplicateRawK_spec
               arrNextExternal external .replicate [.lit (.nat n), v] (.loc H.size) := by
             funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
           refine ⟨UInt64.ofNat n, wV, rfl, Or.inl ⟨b, m3, bump', placeAddr addresses H.size b,
-            slots', lists', n + 3, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
+            slots', lists', n + 3, ?_, hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hpost.readable, hpost.writable⟩⟩
           refine returns1_of_star (lbl := 5) (env' := e5) hfn rfl rfl (by arg_eval) (fun rest => ?_)
           refine star_cast ((hto2 rest).trans (c' := n + 3) ?_) (by omega)
@@ -1716,7 +1716,7 @@ theorem wrapExtractRawK_spec
     (heval : Own.Plain.evalArr H .extract vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) (.packed pw) .extract H H' res addresses mem
-        (arrNextExternal external .extract vs res) context base bump limit := by
+        (arrNextExternal external .extract vs res) context base bump limit slots := by
   match vs, heval with
   | [a, vs0, vt0], heval =>
     cases hargs with
@@ -1747,7 +1747,7 @@ theorem wrapExtractRawK_spec
               (.ctor0 (Fir.arrInfo 0)) = external := by
             funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
           refine ⟨1, UInt64.ofNat s, UInt64.ofNat e, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0,
-            ?_, h.congr_external hext.symm, valueWord_emptyArr addresses, fun _ _ => rfl,
+            ?_, h.congr_external hext.symm, ReservedKept.refl slots, valueWord_emptyArr addresses, fun _ _ => rfl,
             ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
           refine returns1_of_star (lbl := 1) (env' := env3 1 (UInt64.ofNat s) (UInt64.ofNat e))
             hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -1785,8 +1785,8 @@ theorem wrapExtractRawK_spec
             have hultT : Cond.holds .ult .w64 (UInt64.ofNat s) (UInt64.ofNat (min e xs.length)) = true := by
               rw [cond_ult_w64, u64_toNat_ofNat_lt hs64, u64_toNat_ofNat_lt (by omega)]
               exact decide_eq_true hlt
-            rcases h.extract_packed_unified hok hHok hcA hsmA hskA hacA hrelA hs64 he64 hneUs with
-              ⟨b, mem', bump', slots', lists', charges, hinc0, hexRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
+            rcases h.extract_packed_unified_kept hok hHok hcA hsmA hskA hacA hrelA hs64 he64 hneUs with
+              ⟨b, mem', bump', slots', lists', charges, hkept', hinc0, hexRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
             · simp only [hinc0, Own.Plain.consumedVals, Own.Plain.arrSig, dropAll, Option.map_some,
                 Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
               obtain ⟨rfl, rfl⟩ := hplace
@@ -1794,7 +1794,7 @@ theorem wrapExtractRawK_spec
                   arrNextExternal external .extract [.loc l, .lit (.nat s), .lit (.nat e)] (.loc H.size) := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
               refine ⟨slotA.address, UInt64.ofNat s, UInt64.ofNat e, rfl, Or.inl ⟨b, mem', bump',
-                placeAddr addresses H.size b, slots', lists', 1 + (charges + 1), ?_, hready'.congr_external hext,
+                placeAddr addresses H.size b, slots', lists', 1 + (charges + 1), ?_, hready'.congr_external hext, hkept',
                 placeAddr_new addresses H.size b, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                 hak', hnewKind, hrd', hwr'⟩⟩
               refine returns1_of_star (lbl := 3) (env' := e2.insert 5 b) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -1834,7 +1834,7 @@ theorem wrapExtractRawK_spec
                 (.ctor0 (Fir.arrInfo 0)) = external := by
               funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
             refine ⟨slotA.address, UInt64.ofNat s, UInt64.ofNat e, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 1,
-              ?_, h.congr_external hext.symm, valueWord_emptyArr addresses, fun _ _ => rfl,
+              ?_, h.congr_external hext.symm, ReservedKept.refl slots, valueWord_emptyArr addresses, fun _ _ => rfl,
               ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
             refine returns1_of_star (lbl := 4) (env' := e2) hfn rfl rfl (by arg_eval) (fun rest => ?_)
             exact (hto2 rest).trans (c' := 0)
@@ -1858,7 +1858,7 @@ theorem wrapCopySliceRawK_spec
     (heval : Own.Plain.evalArr H .copySlice vs = .ok (res, H')) :
     ∃ w0 w1 w2 w3 w4, ws = [w0, w1, w2, w3, w4] ∧
       ArrCallOutcomeK P fn (env5 w0 w1 w2 w3 w4) (.packed pw) .copySlice H H' res addresses mem
-        (arrNextExternal external .copySlice vs res) context base bump limit := by
+        (arrNextExternal external .copySlice vs res) context base bump limit slots := by
   match vs, heval with
   | [src, vsOff, dst, vdOff, vlen], heval =>
     cases hargs with
@@ -1906,7 +1906,7 @@ theorem wrapCopySliceRawK_spec
                   (.ctor0 (Fir.arrInfo 0)) = external := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
               refine ⟨1, UInt64.ofNat sOff, 1, UInt64.ofNat dOff, UInt64.ofNat len, rfl,
-                Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm,
+                Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm, ReservedKept.refl slots,
                   valueWord_emptyArr addresses, fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem,
                   trivial, rfl, rfl⟩⟩
               refine returns1_of_star (lbl := 2)
@@ -1987,8 +1987,8 @@ theorem wrapCopySliceRawK_spec
                 have hultT : Cond.holds .ult .w64 0 (UInt64.ofNat n) = true := by
                   rw [cond_ult_w64, u64_toNat_ofNat_lt (by omega), show (0 : Word).toNat = 0 from rfl]
                   exact decide_eq_true hnPos
-                rcases h.extract_packed_unified hok hHok hcS hsmS hskS hacS hrelS hs64 hstop64 hneUs with
-                  ⟨b, mem', bump', slots', lists', charges, hinc0, hexRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
+                rcases h.extract_packed_unified_kept hok hHok hcS hsmS hskS hacS hrelS hs64 hstop64 hneUs with
+                  ⟨b, mem', bump', slots', lists', charges, hkept', hinc0, hexRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
                 · simp only [hinc0, Own.Plain.consumedVals, Own.Plain.arrSig,
                     dropAll_nonloc (v := .ctor0 (Fir.arrInfo 0)) (fun _ hc => by cases hc), Option.map_some,
                     Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
@@ -2000,7 +2000,7 @@ theorem wrapCopySliceRawK_spec
                     funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                   refine ⟨slotS.address, UInt64.ofNat sOff, 1, UInt64.ofNat dOff, UInt64.ofNat len, rfl,
                     Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', 1 + (charges + 1), ?_,
-                      hready'.congr_external hext, placeAddr_new addresses H.size b,
+                      hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
                       fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hrd', hwr'⟩⟩
                   refine returns1_of_star (lbl := 4) (env' := e3.insert 10 b) hfn rfl rfl (by arg_eval) (fun rest => ?_)
                   refine star_cast ((hto3 rest).trans (c' := charges + 1) ?_) (by omega)
@@ -2042,7 +2042,7 @@ theorem wrapCopySliceRawK_spec
                     (.ctor0 (Fir.arrInfo 0)) = external := by
                   funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                 refine ⟨slotS.address, UInt64.ofNat sOff, 1, UInt64.ofNat dOff, UInt64.ofNat len, rfl,
-                  Or.inl ⟨1, mem, bump, addresses, slots, lists, 1, ?_, h.congr_external hext.symm,
+                  Or.inl ⟨1, mem, bump, addresses, slots, lists, 1, ?_, h.congr_external hext.symm, ReservedKept.refl slots,
                     valueWord_emptyArr addresses, fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem,
                     trivial, rfl, rfl⟩⟩
                 refine returns1_of_star (lbl := 8) (env' := e3) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -2090,8 +2090,8 @@ theorem wrapCopySliceRawK_spec
                   hoddS (evalArgs_nil _) rfl rfl ?_
                 exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by unfold env5; arg_eval))
                   hok.size rfl hszRet (.refl _) rfl
-              rcases h.extract_packed_unified hok hHok hcD hsmD hskD hacD hrelD (by decide) hlenD64 hneUs with
-                ⟨b, mem1, bump', slots1, lists1, cEx, hinc0, hexRet, hready1, hak1, hnewKind1, _, hrd1, hwr1⟩ | hfail
+              rcases h.extract_packed_unified_kept hok hHok hcD hsmD hskD hacD hrelD (by decide) hlenD64 hneUs with
+                ⟨b, mem1, bump', slots1, lists1, cEx, hkept1, hinc0, hexRet, hready1, hak1, hnewKind1, _, hrd1, hwr1⟩ | hfail
               · have hlDLt : lD < H.size := Own.Proof.cell?_some hcD
                 have hvalD : valueWord (placeAddr addresses H.size b) (.loc lD) = some slotD.address := by
                   rw [placeAddr_old (show Own.Plain.Bounded H.size (.loc lD) from hlDLt)]; exact haD
@@ -2103,8 +2103,8 @@ theorem wrapCopySliceRawK_spec
                       simp [refsIn, hne])
                 have hdecP : P.funcs[(t.forKind (.packed pw)).ops.dec]? = some Gen.decArr := by
                   change P.funcs[(t.packed pw).ops.dec]? = _; rw [hok.packedDec pw]; exact hok.dec
-                obtain ⟨H₃, mem2, slots2, lists2, cd, hd3, hready2, hprot2, htag2, hdecRet⟩ :=
-                  decArr_release_unified_tags hdecP hready1' hvalD
+                obtain ⟨H₃, mem2, slots2, lists2, cd, hkept2, hd3, hready2, hprot2, htag2, hdecRet⟩ :=
+                  decArr_release_unified_tags_kept hdecP hready1' hvalD
                 simp only [hinc0, Own.Plain.consumedVals, Own.Plain.arrSig, hd3, Option.map_some,
                   Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
                 obtain ⟨rfl, rfl⟩ := hplace
@@ -2133,7 +2133,7 @@ theorem wrapCopySliceRawK_spec
                   funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                 refine ⟨1, UInt64.ofNat sOff, slotD.address, UInt64.ofNat dOff, UInt64.ofNat len, rfl,
                   Or.inl ⟨b, mem2, bump', placeAddr addresses H.size b, slots2, lists2, 1 + (cEx + 1 + (cd + 1)), ?_,
-                    hready2.congr_external hext, placeAddr_new addresses H.size b,
+                    hready2.congr_external hext, hkept1.trans hkept2, placeAddr_new addresses H.size b,
                     fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hakAll, hnewKind2,
                     hprot2.readable.trans hrd1, hprot2.writable.trans hwr1⟩⟩
                 refine returns1_of_star (lbl := 6) (env' := e6.insert 12 b) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -2165,9 +2165,9 @@ theorem wrapCopySliceRawK_spec
                   hevenD (evalArgs_nil _) rfl rfl ?_
                 exact star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env5; arg_eval) (by arg_eval)
                   hevenS (evalArgs_nil _) rfl rfl (.refl _)
-              rcases h.copySlice_packed_unified hok hHok hcS hsmS hskS hacS hrelS
+              rcases h.copySlice_packed_unified_kept hok hHok hcS hsmS hskS hacS hrelS
                   hcD hsmD hskD haD hacD hrelD hneD hextD hs64 hd64 hl64 with
-                ⟨H₃, b, mem', bump', slots', lists', charges, hinc0, hd3, hcsRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
+                ⟨H₃, b, mem', bump', slots', lists', charges, hkept', hinc0, hd3, hcsRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
               · have hneUs : 0 < (Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len).length := by
                   unfold Src.ArraySpec.copySliceList Src.ArraySpec.extractList
                   simp only [List.length_append, List.length_take, List.length_drop]
@@ -2187,7 +2187,7 @@ theorem wrapCopySliceRawK_spec
                   funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                 refine ⟨slotS.address, UInt64.ofNat sOff, slotD.address, UInt64.ofNat dOff, UInt64.ofNat len, rfl,
                   Or.inl ⟨b, mem', bump', placeAddr addresses H.size b, slots', lists', charges + 1, ?_,
-                    hready'.congr_external hext, placeAddr_new addresses H.size b,
+                    hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
                     fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hrd', hwr'⟩⟩
                 refine returns1_of_star (lbl := 7)
                   (env' := (env5 slotS.address (UInt64.ofNat sOff) slotD.address (UInt64.ofNat dOff) (UInt64.ofNat len)).insert 13 b)
@@ -2230,7 +2230,7 @@ theorem wrapAppend_packed_spec
     (heval : Own.Plain.evalArr H .append vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) (.packed pw) .append H H' res addresses mem
-        (arrNextExternal external .append vs res) context base bump limit := by
+        (arrNextExternal external .append vs res) context base bump limit slots := by
   match vs, heval with
   | [a, b], heval =>
     cases hargs with
@@ -2265,7 +2265,7 @@ theorem wrapAppend_packed_spec
               have hext : arrNextExternal external .append [.ctor0 (Fir.arrInfo 0), .ctor0 (Fir.arrInfo 0)]
                   (.ctor0 (Fir.arrInfo 0)) = external := by
                 funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
-              refine ⟨1, 1, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm,
+              refine ⟨1, 1, rfl, Or.inl ⟨1, mem, bump, addresses, slots, lists, 0, ?_, h.congr_external hext.symm, ReservedKept.refl slots,
                 valueWord_emptyArr addresses, fun _ _ => rfl, ArrKindsPreserved.refl H addresses mem, trivial, rfl, rfl⟩⟩
               refine returns1_of_star (lbl := 2) (env' := env2 1 1) hfn rfl rfl (by arg_eval) (fun rest => ?_)
               refine star_br_true_fwd hfn rfl rfl rfl rfl (by unfold env2; arg_eval) (by arg_eval)
@@ -2296,8 +2296,8 @@ theorem wrapAppend_packed_spec
                   hevenB (evalArgs_nil _) rfl rfl ?_
                 exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by unfold env2; arg_eval))
                   hok.size rfl hszRet (.refl _) rfl
-              rcases h.extract_packed_unified hok hHok hcB hsmB hskB hacB hrelB (by decide) hlenB64 hneUs with
-                ⟨c, mem', bump', slots', lists', cEx, hinc0, hexRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
+              rcases h.extract_packed_unified_kept hok hHok hcB hsmB hskB hacB hrelB (by decide) hlenB64 hneUs with
+                ⟨c, mem', bump', slots', lists', cEx, hkept', hinc0, hexRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
               · simp only [hinc0, Own.Plain.consumedVals, Own.Plain.arrSig,
                   dropAll_nonloc (v := .ctor0 (Fir.arrInfo 0)) (fun _ hc => by cases hc), Option.map_some,
                   Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
@@ -2306,7 +2306,7 @@ theorem wrapAppend_packed_spec
                     arrNextExternal external .append [.ctor0 (Fir.arrInfo 0), .loc lB] (.loc H.size) := by
                   funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                 refine ⟨1, slotB.address, rfl, Or.inl ⟨c, mem', bump', placeAddr addresses H.size c,
-                  slots', lists', 1 + (cEx + 1), ?_, hready'.congr_external hext,
+                  slots', lists', 1 + (cEx + 1), ?_, hready'.congr_external hext, hkept',
                   placeAddr_new addresses H.size c, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                   hak', hnewKind, hrd', hwr'⟩⟩
                 refine returns1_of_star (lbl := 3) (env' := e3.insert 3 c) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -2355,8 +2355,8 @@ theorem wrapAppend_packed_spec
                   hoddB (evalArgs_nil _) rfl rfl ?_
                 exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by unfold env2; arg_eval))
                   hok.size rfl hszRet (.refl _) rfl
-              rcases h.extract_packed_unified hok hHok hcA hsmA hskA hacA hrelA (by decide) hlenA64 hneUs with
-                ⟨c, mem1, bump', slots1, lists1, cEx, hinc0, hexRet, hready1, hak1, hnewKind1, _, hrd1, hwr1⟩ | hfail
+              rcases h.extract_packed_unified_kept hok hHok hcA hsmA hskA hacA hrelA (by decide) hlenA64 hneUs with
+                ⟨c, mem1, bump', slots1, lists1, cEx, hkept1, hinc0, hexRet, hready1, hak1, hnewKind1, _, hrd1, hwr1⟩ | hfail
               · have hlALt : lA < H.size := Own.Proof.cell?_some hcA
                 have hvalA : valueWord (placeAddr addresses H.size c) (.loc lA) = some slotA.address := by
                   rw [placeAddr_old (show Own.Plain.Bounded H.size (.loc lA) from hlALt)]; exact haA
@@ -2368,8 +2368,8 @@ theorem wrapAppend_packed_spec
                       simp [refsIn, hne])
                 have hdecP : P.funcs[(t.forKind (.packed pw)).ops.dec]? = some Gen.decArr := by
                   change P.funcs[(t.packed pw).ops.dec]? = _; rw [hok.packedDec pw]; exact hok.dec
-                obtain ⟨H₃, mem2, slots2, lists2, cd, hd3, hready2, hprot2, htag2, hdecRet⟩ :=
-                  decArr_release_unified_tags hdecP hready1' hvalA
+                obtain ⟨H₃, mem2, slots2, lists2, cd, hkept2, hd3, hready2, hprot2, htag2, hdecRet⟩ :=
+                  decArr_release_unified_tags_kept hdecP hready1' hvalA
                 simp only [hinc0, Own.Plain.consumedVals, Own.Plain.arrSig, hd3, Option.map_some,
                   Sem.Result.ofOption, Sem.Result.ok.injEq, Prod.mk.injEq] at hplace
                 obtain ⟨rfl, rfl⟩ := hplace
@@ -2395,7 +2395,7 @@ theorem wrapAppend_packed_spec
                     arrNextExternal external .append [.loc lA, .ctor0 (Fir.arrInfo 0)] (.loc H.size) := by
                   funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                 refine ⟨slotA.address, 1, rfl, Or.inl ⟨c, mem2, bump', placeAddr addresses H.size c,
-                  slots2, lists2, 1 + (cEx + 1 + (cd + 1)), ?_, hready2.congr_external hext,
+                  slots2, lists2, 1 + (cEx + 1 + (cd + 1)), ?_, hready2.congr_external hext, hkept1.trans hkept2,
                   placeAddr_new addresses H.size c, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                   hakAll, hnewKind2, hprot2.readable.trans hrd1, hprot2.writable.trans hwr1⟩⟩
                 refine returns1_of_star (lbl := 5) (env' := e5.insert 5 c) hfn rfl rfl (by arg_eval) (fun rest => ?_)
@@ -2442,9 +2442,9 @@ theorem wrapAppend_packed_spec
                   hok.size rfl hszRetA ?_ (by omega)
                 exact star_call1_wrap (c' := 0) hfn rfl (by body_pos) rfl (evalArgs1 (by unfold env2; arg_eval))
                   hok.size rfl hszRetB (.refl _) rfl
-              rcases h.copySlice_packed_unified hok hHok hcB hsmB hskB hacB hrelB
+              rcases h.copySlice_packed_unified_kept hok hHok hcB hsmB hskB hacB hrelB
                   hcA hsmA hskA haA hacA hrelA hneA hextA (show (0 : Nat) < 2 ^ 64 by decide) hlenA64 hlenB64 with
-                ⟨H₃, c, mem', bump', slots', lists', charges, hinc0, hd3, hcsRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
+                ⟨H₃, c, mem', bump', slots', lists', charges, hkept', hinc0, hd3, hcsRet, hready', hak', hnewKind, _, hrd', hwr'⟩ | hfail
               · have hneUs : 0 < (Src.ArraySpec.copySliceList bodyB.fields 0 bodyA.fields ys.length zs.length).length := by
                   rw [← happEq]; simp; omega
                 obtain ⟨u0, us', husEq⟩ := List.exists_cons_of_ne_nil
@@ -2459,7 +2459,7 @@ theorem wrapAppend_packed_spec
                     arrNextExternal external .append [.loc lA, .loc lB] (.loc H.size) := by
                   funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn]
                 refine ⟨slotA.address, slotB.address, rfl, Or.inl ⟨c, mem', bump',
-                  placeAddr addresses H.size c, slots', lists', 2 + (charges + 1), ?_, hready'.congr_external hext,
+                  placeAddr addresses H.size c, slots', lists', 2 + (charges + 1), ?_, hready'.congr_external hext, hkept',
                   placeAddr_new addresses H.size c, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                   hak', hnewKind, hrd', hwr'⟩⟩
                 refine returns1_of_star (lbl := 6) (env' := e6.insert 8 c) hfn rfl rfl (by arg_eval) (fun rest => ?_)

@@ -458,7 +458,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit := by
+        (arrNextExternal external .set vs res) context base bump limit slots := by
   match vs, heval with
   | [a, iv, v], heval =>
     obtain ⟨w0, w1, w2, rfl, hw0, hw1, hw2⟩ := listRel_3 hrel
@@ -696,7 +696,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                     simp [ext1, hzero]
                   refine ⟨slotA.address, w1, w2, rfl, Or.inl ⟨slotA.address, mem1, bump,
                     placeAddr addresses H.size slotA.address, _, lists, 0, ?_,
-                    hready1.congr_external hextEq, placeAddr_new _ _ _,
+                    hready1.congr_external hextEq, (ReservedKept.set hsIdx (fun hk => by rw [hskA] at hk; cases hk) _), placeAddr_new _ _ _,
                     fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                     hak1, hnew1, hprot1.readable, hprot1.writable⟩⟩
                   refine returns1_of_star (lbl := 5) (env' := e2) hfn rfl rfl
@@ -704,8 +704,8 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                   exact star_br_true_fwd hfn rfl rfl rfl rfl (by unfold e2; arg_eval) (by arg_eval)
                     hoddOld rfl rfl rfl (.refl _)
                 · -- Overwritten element is heap pointer (even): branch to block 3, call `decFn`, return!
-                  obtain ⟨H₂', mem2, slots2, lists2, cd, hdrop', hready2, hprot2, htag2, hdecRet⟩ :=
-                    decArr_release_unified_tags hok.dec hready1 holdW
+                  obtain ⟨H₂', mem2, slots2, lists2, cd, hkept2, hdrop', hready2, hprot2, htag2, hdecRet⟩ :=
+                    decArr_release_unified_tags_kept hok.dec hready1 holdW
                   have hHeq : H₂' = H₂ := Option.some.inj (hdrop'.symm.trans hdrop)
                   subst hHeq
                   have hak2 := uniq_decArr_compose_arrKinds hak1 hdrop' htag2
@@ -715,7 +715,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                         ↓reduceIte]
                       omega) hnew1 htag2
                   refine ⟨slotA.address, w1, w2, rfl, Or.inl ⟨slotA.address, mem2, bump,
-                    placeAddr addresses H.size slotA.address, slots2, lists2, cd + 1, ?_, hready2,
+                    placeAddr addresses H.size slotA.address, slots2, lists2, cd + 1, ?_, hready2, (ReservedKept.set hsIdx (fun hk => by rw [hskA] at hk; cases hk) _).trans hkept2,
                     placeAddr_new _ _ _, fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'],
                     hak2, hnew2, hprot2.readable.trans hprot1.readable, hprot2.writable.trans hprot1.writable⟩⟩
                   refine returns1_of_star (lbl := 3) (env' := e2) hfn rfl rfl
@@ -821,7 +821,7 @@ theorem wrapSetUniqRawK_spec_ok {P : Lir.Program} {pw : X86.Width}
     (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
     ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
       ArrCallOutcomeK P fn (env3 w0 w1 w2) (.packed pw) .set H H' res addresses mem
-        (arrNextExternal external .set vs res) context base bump limit := by
+        (arrNextExternal external .set vs res) context base bump limit slots := by
   match vs, heval with
   | [a, idx, v], heval =>
     cases hargs with
@@ -918,7 +918,7 @@ theorem wrapSetUniqRawK_spec_ok {P : Lir.Program} {pw : X86.Width}
               arrNextExternal external .set [.loc l, .lit (.nat j), v] (.loc H.size) := by
             funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
           refine ⟨slotA.address, UInt64.ofNat j, wV, rfl, Or.inl ⟨slotA.address, mem', bump,
-            placeAddr addresses H.size slotA.address, _, lists, 0, ?_, hready'.congr_external hext,
+            placeAddr addresses H.size slotA.address, _, lists, 0, ?_, hready'.congr_external hext, (ReservedKept.set (slots := slots) (idx := sIdx) (s := slotA) (hsEq ▸ List.getElem?_eq_getElem hsIdx) (fun hk => by rw [hskA] at hk; cases hk) _),
             placeAddr_new addresses H.size slotA.address,
             fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hfr.readable, hfr.writable⟩⟩
           let e1 := (env3 slotA.address (UInt64.ofNat j) wV).insert 3 (UInt64.ofNat xs.length)
@@ -961,7 +961,7 @@ theorem arr_wrapSetUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       (∀ {res H'}, Own.Plain.evalArr H .set vs lc = .ok (res, H') →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv k .set H H' res addresses mem
-            (arrNextExternal external .set vs res) context base bump limit) ∧
+            (arrNextExternal external .set vs res) context base bump limit slots) ∧
       (Own.Plain.evalArr H .set vs lc = .trap →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by
@@ -1363,7 +1363,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
     (heval : Own.Plain.evalArr H .push vs = .ok (res, H')) :
     ∃ w0 w1, ws = [w0, w1] ∧
       ArrCallOutcomeK P fn (env2 w0 w1) (.packed pw) .push H H' res addresses mem
-        (arrNextExternal external .push vs res) context base bump limit := by
+        (arrNextExternal external .push vs res) context base bump limit slots := by
   match vs, heval with
   | [a, v], heval =>
     cases hargs with
@@ -1451,7 +1451,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
               · subst hk; rw [Own.Rc.dynCount_fresh H] at hb0; simp [Own.Plain.arrBody, hrefsV]; omega
               · have hne' : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
                 simp [hk, hne', Own.Plain.arrBody, hrefsV]; omega
-            obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial (by simp) hD.step hal3 hcb hrel1
+            obtain ⟨slots', hkept', hready'⟩ := h.install_fresh_arr_kept hHok trivial (by simp) hD.step hal3 hcb hrel1
               (fun u hu => by rw [List.mem_singleton] at hu; subst hu; cases hu_eq : u with | loc ch => exact absurd hu_eq (hnlV ch) | _ => trivial)
               hpost (fun ch hm => by simp at hm; exact absurd hm.symm (hnlV ch)) hbal'
             have hak' := h.allocStep_arrKindsPreserved (H' := (H.alloc .rc (Own.Plain.arrBody [v])).2) hD.step hpost
@@ -1463,7 +1463,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                 arrNextExternal external .push [.ctor0 (Fir.arrInfo 0), v] (.loc H.size) := by
               funext k; simp [arrNextExternal, Own.Plain.consumedVals, Own.Plain.arrSig, arrResTokens, refsIn, hnlV k]
             refine ⟨1, wV, rfl, Or.inl ⟨b, m3, bump', placeAddr addresses H.size b, slots', lists', 3, ?_,
-              hready'.congr_external hext, placeAddr_new addresses H.size b,
+              hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
               fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hpost.readable, hpost.writable⟩⟩
             refine returns1_of_star (lbl := 1) (env' := (env2 1 wV).insert 2 b) hfn rfl rfl (by arg_eval) (fun rest => ?_)
             refine star_cast ((hto1 rest).trans (c' := 3) ?_) (by omega)
@@ -1554,7 +1554,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
             have hnewKind : LiveArrKind (placeAddr addresses H.size slotA.address) mem' H.size (.packed pw) :=
               LiveArrKind.of_arrCell (placeAddr_new addresses H.size slotA.address) hac'
             refine ⟨slotA.address, wV, rfl, Or.inl ⟨slotA.address, mem', bump,
-              placeAddr addresses H.size slotA.address, _, lists, 1, ?_, hready'.congr_external hext,
+              placeAddr addresses H.size slotA.address, _, lists, 1, ?_, hready'.congr_external hext, (ReservedKept.set (slots := slots) (idx := sIdx) (s := slotA) (hsEq ▸ List.getElem?_eq_getElem hsIdx) (fun hk => by rw [hskA] at hk; cases hk) _),
               placeAddr_new addresses H.size slotA.address,
               fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind, hfr.readable, hfr.writable⟩⟩
             refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 slotA.address)
@@ -1573,7 +1573,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
               obtain ⟨b, mem', bump', lists', hpushRet, hcb, hal', _, hkeep, hpost, hstep⟩ :=
                 pushUniq_grow_step hpu (hok.packedFns pw) h.toArrayAllocator
                   hacA hallocA hltMax hfitsV hroomG
-              obtain ⟨slots', hready'⟩ := h.grow_unique_arr hHok hcA hsmA hskA haA trivial hnePush
+              obtain ⟨slots', hkept', hready'⟩ := h.grow_unique_arr_kept hHok hcA hsmA hskA haA trivial hnePush
                 hreEq hstep hal' hcb hrelPush hvbPush hpost
                 (fun ch hm => absurd rfl (hnlPush (.loc ch) hm ch)) hbal'
               have hak' := h.grow_unique_arrKindsPreserved (newBody := Own.Plain.arrBody (bodyA.fields ++ [v]))
@@ -1582,7 +1582,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
                 LiveArrKind.of_arrCell (placeAddr_new addresses H.size b) hcb
               refine ⟨slotA.address, wV, rfl, Or.inl ⟨b, mem', bump',
                 placeAddr addresses H.size b, slots', IxCC.Rt.Rc.Array.pushFree lists' slotA.cls slotA.address,
-                copyCharges (.packed pw) xs.length + 5, ?_, hready'.congr_external hext, placeAddr_new addresses H.size b,
+                copyCharges (.packed pw) xs.length + 5, ?_, hready'.congr_external hext, hkept', placeAddr_new addresses H.size b,
                 fun l' hl' => by simp [placeAddr, Nat.ne_of_lt hl'], hak', hnewKind,
                 hpost.readable, hpost.writable⟩⟩
               refine returns1_of_star (lbl := 2) (env' := (env2 slotA.address wV).insert 3 b)
@@ -1633,7 +1633,7 @@ theorem arr_wrapPushUniq_spec {P : Lir.Program} {t : ArrStaticFns}
       (∀ {res} {H' : Own.Heap nc}, Own.Plain.evalArr H .push vs lc = .ok (res, H') →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv (.packed pw) .push H H' res addresses mem
-            (arrNextExternal external .push vs res) context base bump limit) ∧
+            (arrNextExternal external .push vs res) context base bump limit slots) ∧
       (Own.Plain.evalArr H .push vs lc = .trap →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrTrapOutcome P fn entryEnv mem context) := by

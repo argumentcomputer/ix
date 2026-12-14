@@ -7545,7 +7545,7 @@ theorem arr_prim_result
           ∃ entryEnv, Lir.bindParams {} wObj.params argWords = some entryEnv ∧
             ArrCallOutcomeK lp callee entryEnv kKind op H H' res addresses memory
               (arrNextExternal (holdRoots external (roots ++ slotVals)) op vs res)
-              context base bump limit) ∧
+              context base bump limit slots) ∧
         (Own.Plain.evalArr H op vs lc = .trap →
           ∃ entryEnv, Lir.bindParams {} wObj.params argWords = some entryEnv ∧
             ArrTrapOutcome lp callee entryEnv memory context) := by
@@ -7756,7 +7756,7 @@ theorem arr_prim_result
         Lir.step_call (mem := memory) (ctx := context) (rest := callers)
           hfnObj hblk hppos hstmt hevalArgs henter
       rcases hout with ⟨resW, mem', bump', addrs', slots', lists', charges,
-          hret1, hready', hresRel, holdAddr, hak, hresKindOk, _, _⟩ | ⟨_, hresFail⟩
+          hret1, hready', -, hresRel, holdAddr, hak, hresKindOk, _, _⟩ | ⟨_, hresFail⟩
       · have hretStar := hret1 { fn := target.fn, label := lbl, pos := ppos + 1, env := ρl₁, dsts := [dst] }
           callers dst rfl
         have hbalOwned : Balance H' (holdRoots external (owned' ++ slotVals)) [] := by
