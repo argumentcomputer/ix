@@ -353,6 +353,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         env: ${{ fromJSON(needs.build.outputs.envs) }}
     steps:
@@ -507,6 +508,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         params: ${{ fromJSON(needs.build.outputs.matrix) }}
     env:

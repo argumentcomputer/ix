@@ -34,8 +34,11 @@ run-name: Benchmark main (r8i.8xlarge)
 permissions:
   contents: read
 
-# No concurrency group on purpose: every merged commit gets benchmarked,
-# and a later merge must never cancel or queue behind an in-flight run.
+# Serialize main benchmark runs so back-to-back merges do not stack multiple
+# 32-vCPU on-demand fleets or race on the shared bench sticky disks.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 env:
   IX_BENCH_MACHINE: r8i.8xlarge
@@ -224,6 +227,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # Cap on-demand 32-vCPU runners (3 * 32 = 96 vCPUs) to stay well within
+      # the account's on-demand vCPU quota alongside CI fallback and dedicated machines.
+      max-parallel: 3
       matrix:
         # The env name (e.g. InitStd) is the one identifier used
         # everywhere: `ix bench run --env`, the `<env>.ixe` filename, the
@@ -361,6 +367,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         params: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:

@@ -723,7 +723,7 @@ jobs:
     name: Rust lint & tests
     needs: changes
     if: needs.changes.outputs.run_rust == 'true'
-    runs-on: runs-on=${{ github.run_id }}-rust-test-${{ github.run_attempt }}/cpu=8/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-rust-test-x86-64-v4:50gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-rust-test-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-rust-test-x86-64-v4:50gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -785,7 +785,7 @@ jobs:
     name: CUDA compile & link
     needs: changes
     if: needs.changes.outputs.run_cuda == 'true'
-    runs-on: runs-on=${{ github.run_id }}-cuda-compile-${{ github.run_attempt }}/cpu=8/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-cuda-compile-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
     timeout-minutes: 60
     container:
       image: nvidia/cuda:13.3.1-devel-ubuntu26.04
@@ -952,7 +952,7 @@ jobs:
     name: Host tests (CLI)
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-cli-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-host-cli-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1004,7 +1004,7 @@ jobs:
     name: Host lint, module coverage & hygiene
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-lint-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-host-lint-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1045,7 +1045,7 @@ jobs:
     name: Init+Std landing & reader coverage
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-landing-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-host-landing-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1082,7 +1082,7 @@ jobs:
     name: Compiler closures & acceleration pins
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-closures-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-host-closures-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1119,7 +1119,7 @@ jobs:
     name: Tutorial, catalog, commit I/O & ZKVoting
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
-    runs-on: runs-on=${{ github.run_id }}-host-misc-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-host-misc-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1264,7 +1264,7 @@ jobs:
     name: Valgrind FFI
     needs: changes
     if: needs.changes.outputs.run_valgrind == 'true'
-    runs-on: runs-on=${{ github.run_id }}-valgrind-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-valgrind-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1720,7 +1720,7 @@ jobs:
     name: IxVM circuit-verdict & FFT pin suites
     needs: [changes, host-build, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
-    runs-on: runs-on=${{ github.run_id }}-ixvm-tier-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-ixvm-tier-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1785,7 +1785,7 @@ jobs:
     name: Binding proof & shard reuse CLI
     needs: [changes, host-build, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
-    runs-on: runs-on=${{ github.run_id }}-binding-proof-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-binding-proof-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1864,7 +1864,7 @@ jobs:
     if: needs.changes.outputs.run_ixcc == 'true'
     permissions:
       contents: read
-    runs-on: runs-on=${{ github.run_id }}-ixcc-replay-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-replay-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-ixcc-replay-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-replay-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2046,7 +2046,7 @@ jobs:
     if: needs.changes.outputs.run_kernel_bridge == 'true'
     permissions:
       contents: read
-    runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-bridge-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=8/family=m7i+m8i+m7a+m8a+r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-bridge-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
