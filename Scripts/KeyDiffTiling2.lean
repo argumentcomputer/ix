@@ -58,7 +58,7 @@ Three modes.
   `--pred-key` the predecessor key is 64 dummy bytes: it enters fixed tables only.
 
 * `key-diff-tiling2 caps <outer-optb.input.json> <pred-key> <key> --profile P [--zk] [--pinned]
-  [--lookup-group-size N] [--layout FILE] [--out FILE]` starts one step earlier, from what the
+  [--lookup-group-size N] [--layout FILE] [--ixa FILE] [--out FILE]` starts one step earlier, from what the
   bundle build feeds the Lean exporter: the predecessor key and the capacities file
   (`build_hop_input`'s `outer-optb.input.json`). It compiles the hop package as
   `stark-export export-trace … --fixed-hop <pred-key>` does (`FixedHopKey.compilePackage`) and
@@ -615,7 +615,7 @@ def capsLayoutFields (j : Json) (pkg : Aiur.Tiling.Ixa.Package Fp) :
       ("cap", Json.num u.rows), ("circuit", cj (u.circuit pkg.idOf buses W))]))]
 
 def runCaps (capsFile predFile vkFile : String) (profile : OuterProfile) (isZk pinned : Bool)
-    (desired : Nat) (layoutFile out : Option String) : IO UInt32 := do
+    (desired : Nat) (layoutFile out ixaFile : Option String) : IO UInt32 := do
   let bytes ← IO.FS.readBinFile vkFile
   let some d := decode bytes
     | IO.eprintln s!"{vkFile}: not a layout-7 nor a hiding layout-6 key"; return 2
@@ -627,13 +627,18 @@ def runCaps (capsFile predFile vkFile : String) (profile : OuterProfile) (isZk p
   IO.println s!"{capsFile}: profile {profile.name}, zk={isZk}, pinned={pinned}, desired group {desired}"
   (← IO.getStdout).flush
   -- The artifact, as `stark-export export-trace hopN-fixed.ixa --fixed-hop <pred>` writes it
-  -- (`MultiStark/MultiStark/Main.lean`: no `--groups`, so no groups).
+  -- (`MultiStark/MultiStark/Main.lean`: no `--groups`, so no groups). With `--ixa`, the bytes
+  -- of an artifact file instead (for a predecessor key whose interpreted compile is too slow:
+  -- the digest check below then ties the file to the capacities file, not to `pred`).
   let t0 ← IO.monoMsNow
-  let pkgBytes ← MultiStark.StarkShrinkNarrow.FixedHopKey.compilePackage pred true []
+  let pkgBytes ← match ixaFile with
+    | some f => IO.FS.readBinFile f
+    | none => MultiStark.StarkShrinkNarrow.FixedHopKey.compilePackage pred true []
   let t1 ← IO.monoMsNow
   let actual := hexBytes (blake3 pkgBytes)
   let artifactOk := actual == expected
-  IO.println s!"artifact compiled in {t1 - t0} ms: bytes={pkgBytes.size} blake3={actual}; \
+  IO.println s!"artifact {match ixaFile with | some f => s!"read from {f}" | none => "compiled"} \
+    in {t1 - t0} ms: bytes={pkgBytes.size} blake3={actual}; \
     artifact_blake3 of the capacities file {expected}: equal={artifactOk}"
   (← IO.getStdout).flush
   let pkg ← IO.ofExcept (Aiur.Tiling.Ixa.decodeChecked (F := Fp) gl ZMod.val pkgBytes)
@@ -687,6 +692,7 @@ structure Args where
   predKey : Option String := none
   outDir : Option String := none
   layout : Option String := none
+  ixa : Option String := none
 
 def parseArgs : List String → Args → Option Args
   | [], acc => some { acc with positional := acc.positional.reverse }
@@ -701,6 +707,7 @@ def parseArgs : List String → Args → Option Args
   | "--pred-key" :: f :: rest, acc => parseArgs rest { acc with predKey := some f }
   | "--out-dir" :: f :: rest, acc => parseArgs rest { acc with outDir := some f }
   | "--layout" :: f :: rest, acc => parseArgs rest { acc with layout := some f }
+  | "--ixa" :: f :: rest, acc => parseArgs rest { acc with ixa := some f }
   | f :: rest, acc =>
     if f.startsWith "--" then none else parseArgs rest { acc with positional := f :: acc.positional }
 
@@ -714,7 +721,7 @@ def main (args : List String) : IO UInt32 := do
       key-diff-tiling2 program <key>... [--profile P1,P2,...] [--pinned] [--chips A,B] \
       [--pred-key FILE] [--width W] [--lookup-group-size N] [--out-dir DIR]\n       \
       key-diff-tiling2 caps <outer-optb.input.json> <pred-key> <key> \
-      --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--layout FILE] \
+      --profile balanced|fast|compact [--zk] [--pinned] [--lookup-group-size N] [--layout FILE] [--ixa FILE] \
       [--out FILE]"
     return 2
   match KeyDiffTiling2.parseArgs args {} with
@@ -734,6 +741,6 @@ def main (args : List String) : IO UInt32 := do
       | none => usage
     | ["caps", caps, pred, vk] =>
       match a.profile.bind KeyDiffTiling2.profileOf with
-      | some p => KeyDiffTiling2.runCaps caps pred vk p a.zk a.pinned a.group a.layout a.out
+      | some p => KeyDiffTiling2.runCaps caps pred vk p a.zk a.pinned a.group a.layout a.out a.ixa
       | none => usage
     | _ => usage
