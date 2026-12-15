@@ -1501,3 +1501,36 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_of_trailer_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_of_trailer_kept
+
+/-- info: 'IxCC.Exe.Cells.verifyCellsTrailedExeBytes_trailer_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cells.verifyCellsTrailedExeBytes_trailer_sound
+
+/-- info: 'IxCC.Exe.Cells.verifyCellsOptTrailedExeBytes_trailer_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cells.verifyCellsOptTrailedExeBytes_trailer_sound
+
+/--
+info: 'IxCC.Correct.verifyCellsTrailedExeBytes_shipped_sound_of_shape' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsTrailedExeBytes_shipped_sound_of_shape
+
+/--
+info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shape' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shape
+
+/--
+info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shapeT' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shapeT
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_shapeT

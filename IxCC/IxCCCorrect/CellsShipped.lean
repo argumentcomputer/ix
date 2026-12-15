@@ -2,6 +2,7 @@ import IxCCCorrect.CellsEndToEnd
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
 import IxCC.Exe.Cert.Proof.CellsCheck
+import IxCC.Exe.Cells.Kept
 
 /-!
 # Verified-Bytes & Shipped `.ix.cert` Soundness for Counted Cells (`IxCCCorrect.CellsShipped`)
@@ -32,7 +33,13 @@ Composes the standalone counted-cells certified-ELF verifiers (`IxCC.Exe.Cert.Ce
    * `cells_shipped_tier1_of_trailer_transfer` and `cells_shipped_tier2_of_trailer_kept`:
      lift any `ExecAgree` + `HeaderEquiv` cells-shell transfer and `OutsideSegments` preservation
      proof directly to `CellsFileTier1` and full `Tier2 claim shipped` (`SysAllowed ∧
-     ¬ Unspecified ∧ Kept`). -/
+     ¬ Unspecified ∧ Kept`).
+5. **Unconditional shipped-file soundness & full `Tier2`**:
+   * `verifyCellsTrailedExeBytes_shipped_sound_of_{entriesOk,shape,shapeT}`
+   * `verifyCellsOptTrailedExeBytes_shipped_sound_of_{entriesOk,shape,shapeT}`
+   Discharges both trailer transfer and `OutsideSegments` preservation unconditionally via
+   `IxCC.Exe.Cells.Kept`, delivering `LayoutIs`, `CellsTrailedFacts`, `CellsCoreSafety`,
+   `CellsFileTier1`, and full `Tier2 claim shipped` directly on the shipped `.ix.cert` image. -/
 
 set_option autoImplicit false
 
@@ -746,5 +753,332 @@ theorem cells_shipped_tier2_of_trailer_kept {claim : Claim}
   · refine ⟨not_unspecified_of_outcomeBig hTr hr, fun addr hnw => ?_⟩
     exact hKept hag hargs hcoreLoad hargCore heq hr addr
       ((writable_trailer_iff ce.checked hchk addr).mp hnw)
+
+/-! ## Section 5: Unconditional Shipped-File Soundness & Full `Tier2` -/
+
+/-- Discharges both the escape-free `PlainExeOutcomeBig` transfer and `OutsideSegments`
+preservation on any `ExecAgree` image from a `runCells`/`runOptCells` trailer-kept theorem and
+source safety `hsafe`. -/
+theorem cells_shipped_transfer_kept_of_trailer {a : CellsArtifact} {r : Recheck.Root}
+    {inp : X86.Exe.Input} (ce : X86.Exe.Cells.Certified inp)
+    (hhead : a.roots.head? = some r)
+    (hsafe : ∀ ns : List Nat, ns.length = inp.arity →
+      ¬ SrcCellsGoesWrong a.src a.checked a.anf.ctors r.ty ns)
+    (hkept : ∀ {img : ByteArray}, ExecAgree ce.checked.bytes img →
+      ∃ r' : Recheck.Root, a.roots.head? = some r' ∧
+        ∀ {args : List (List Nat)}, ArgsOk args →
+          ∀ {s_core s_img : ByteEval.State},
+            Loaded ce.checked args s_core →
+            ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+              (fun addr => OutsideSegments (IxCC.Exe.Cells.cSegs inp) addr ∧
+                CanonicalUser addr ∧ ¬ HeaderAddr addr) →
+            HeaderEquiv s_core s_img →
+            (∀ {σ : List Sys}, Trace img s_img σ →
+              PlainShowsBig
+                (linkedOf inp.object [{ symbol := inp.root, params := inp.arity, ty := r'.ty }])
+                ce.checked.plan.placement.textSize inp.arity inp.result
+                (fileBase + ce.checked.plan.placement.dataOffset) args σ ∧
+              PlainExeOutcomeBig (SrcCellsEval a.src a.checked a.anf.ctors r'.ty)
+                (SrcCellsGoesWrong a.src a.checked a.anf.ctors r'.ty)
+                inp.arity inp.result (fileBase + ce.checked.plan.placement.dataOffset) args σ) ∧
+            (∀ {σ : List Sys} {t_img : ByteEval.State}, Run img s_img σ t_img →
+              ((∀ addr, OutsideSegments (IxCC.Exe.Cells.cSegs inp) addr →
+                  t_img.core.memory.bytes addr = s_img.core.memory.bytes addr) ∧
+                ¬ Unspecified img t_img) ∨
+              (args.length = inp.arity ∧
+                ∃ ns, parseArgsListBig args = .ok ns ∧
+                  SrcCellsGoesWrong a.src a.checked a.anf.ctors r'.ty ns ∧
+                  started (fileBase + ce.checked.plan.placement.dataOffset) <+: σ))) :
+    (∀ {img : ByteArray}, ExecAgree ce.checked.bytes img →
+      ∀ {args : List (List Nat)}, ArgsOk args →
+      ∀ {s_core s_img : ByteEval.State},
+        Loaded ce.checked args s_core →
+        ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+          (fun a => OutsideSegments (X86.Exe.Cells.frame inp).segments a ∧
+            CanonicalUser a ∧ ¬ HeaderAddr a) →
+        HeaderEquiv s_core s_img →
+        ∀ {σ : List Sys}, Trace img s_img σ →
+          PlainExeOutcomeBig (SrcCellsEval a.src a.checked a.anf.ctors r.ty) (fun _ => False)
+            inp.arity inp.result (fileBase + ce.checked.plan.placement.dataOffset) args σ) ∧
+    (∀ {img : ByteArray}, ExecAgree ce.checked.bytes img →
+      ∀ {args : List (List Nat)}, ArgsOk args →
+      ∀ {s_core s_img : ByteEval.State},
+        Loaded ce.checked args s_core →
+        ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+          (fun a => OutsideSegments (X86.Exe.Cells.frame inp).segments a ∧
+            CanonicalUser a ∧ ¬ HeaderAddr a) →
+        HeaderEquiv s_core s_img →
+        ∀ {σ : List Sys} {t_img : ByteEval.State}, Run img s_img σ t_img →
+          ∀ a : Word, OutsideSegments (X86.Exe.Cells.frame inp).segments a →
+            t_img.core.memory.bytes a = s_img.core.memory.bytes a) := by
+  refine ⟨fun {img} hag {args} hargs {s_core s_img} hload hab heq {σ} hσ => ?_,
+    fun {img} hag {args} hargs {s_core s_img} hload hab heq {σ t_img} hr addr hout => ?_⟩
+  · obtain ⟨r', hhead', hall⟩ := hkept hag
+    have hrEq : r' = r := Option.some.inj (hhead'.symm.trans hhead)
+    subst hrEq
+    exact plainExeOutcomeBig_noWrong ((hall hargs hload hab heq).1 hσ).2 hsafe
+  · obtain ⟨r', hhead', hall⟩ := hkept hag
+    have hrEq : r' = r := Option.some.inj (hhead'.symm.trans hhead)
+    subst hrEq
+    rcases (hall hargs hload hab heq).2 hr with ⟨hmem, -⟩ | ⟨hlen, ns, hpa, hwrong, -⟩
+    · exact hmem addr hout
+    · exact False.elim (hsafe ns ((parseArgsListBig_ok_length hpa).trans hlen) hwrong)
+
+/-- **Unconditional shipped-file soundness for `verifyCellsTrailedExeBytes`** (arbitrary
+`NatLibEntriesOk`): delivers `LayoutIs`, `CellsTrailedFacts`, `CellsCoreSafety`, `CellsFileTier1`,
+and full `Tier2 claim shipped` directly on the shipped `.ix.cert` image. -/
+theorem verifyCellsTrailedExeBytes_shipped_sound_of_entriesOk {V : Type u} [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {cfg : Recheck.Config} {P : Src.Program}
+    {E : List Recheck.NatLib.Entry} {nUser : Nat} {diags : List (Option Lam.Prim × String)}
+    {shipped : ByteArray} {ll : Rt.Rc.Array.ListLayout} {v : CellsVerified}
+    {ann : Src.Relevance.Ann} {claim : Claim}
+    (h : verifyCellsTrailedExeBytes cfg P E nUser diags claim.layout shipped ll = .ok v)
+    (M : Model V k.acc.env)
+    (hroots : ∀ j ent, E[j]? = some ent →
+      ∃ addr, v.art.src.roots[nUser + j]? = some (addr, ent.entry))
+    (hground : groundNatEntries k v.art.src ann (E.map fun e => (e.op, e.entry, e.thm)) = .ok ())
+    (hOk : NatLibEntriesOk v.art.src E)
+    (hnotLib0 : ∀ root, v.art.fir.exports[0]? = some root →
+      ∀ op ∈ Rt.NatCells.natPrims, v.art.slow.entry op ≠ some root)
+    (hcov : ∀ ns, ns.length = v.input.arity → v.art.front.Covered v.cert (0, ns))
+    (harity : claim.abi.arity = v.input.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = v.input.arity → ReturnsCanon v.art.src ns)
+    (hrootOk : ∀ r : Recheck.Root, v.art.roots.head? = some r →
+      GroundOk k.acc v.art.src (Lam.Erase.Input.ofProgram v.art.src v.art.checked)
+        (treeViewOf v.art.anf.ctors (fun _ => r.ty) 0) claim.target claim.abi ∧
+      ∀ ns : List Nat, ns.length = v.input.arity →
+        ¬ SrcCellsGoesWrong v.art.src v.art.checked v.art.anf.ctors r.ty ns) :
+    ∃ ce : X86.Exe.Cells.Certified v.input,
+      X86.Exe.Cells.writeChecked v.input = .ok ce ∧
+      coreOf shipped = some ce.checked.bytes ∧
+      LayoutIs claim shipped ∧
+      CellsTrailedFacts claim v.input shipped ∧
+      CellsCoreSafety claim shipped ∧
+      CellsFileTier1.{u} claim k.acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+      Tier2 claim shipped := by
+  obtain ⟨coreSz, certBytes, hext, -, -, hrun, hinp, ce, hce, hchk⟩ :=
+    verifyCellsTrailedExeBytes_parts h
+  obtain ⟨r, hhead, -, -, -, hlay, -, -⟩ := cellsArtifact_exeInput_parts hinp
+  obtain ⟨hok, hsafe⟩ := hrootOk r hhead
+  have heqLib : NatLibEqns v.art.fir v.art.slow :=
+    cellsFront_natLibEqns_of_front_ground (Recheck.RcReplay.runCells_parts hrun).frontOk M hroots
+      hground hOk
+  obtain ⟨hTransfer, hKept⟩ := cells_shipped_transfer_kept_of_trailer ce hhead hsafe (fun hag =>
+    IxCC.Exe.Cells.runCells_exeInput_trailer_kept hrun hinp ce
+      (cellsReplayEntriesCover_of_natLibEqns heqLib) hnotLib0 hcov hag)
+  obtain ⟨hTier1, hSafety⟩ :=
+    cells_shipped_tier1_of_trailer_transfer.{u} ce hchk hok harity hcanon hTransfer
+  have hTier2 : Tier2 claim shipped :=
+    cells_shipped_tier2_of_trailer_kept ce hchk hTransfer hKept
+  exact ⟨ce, hce, coreOf_of_checkTrailer ce.checked hchk, layoutIs_cells_trailer hlay ce hchk,
+    cellsTrailedFacts_of_parts ce hlay hext hce hchk, hSafety, hTier1, hTier2⟩
+
+/-- Unconditional shipped-file soundness for `verifyCellsTrailedExeBytes` under scalar
+`SrcShape.certOk`. -/
+theorem verifyCellsTrailedExeBytes_shipped_sound_of_shape {V : Type u} [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {cfg : Recheck.Config} {P : Src.Program}
+    {E : List Recheck.NatLib.Entry} {nUser : Nat} {diags : List (Option Lam.Prim × String)}
+    {shipped : ByteArray} {ll : Rt.Rc.Array.ListLayout} {v : CellsVerified}
+    {ann : Src.Relevance.Ann} {sc : SrcShape.Cert} {claim : Claim}
+    (h : verifyCellsTrailedExeBytes cfg P E nUser diags claim.layout shipped ll = .ok v)
+    (M : Model V k.acc.env)
+    (hroots : ∀ j ent, E[j]? = some ent →
+      ∃ addr, v.art.src.roots[nUser + j]? = some (addr, ent.entry))
+    (hground : groundNatEntries k v.art.src ann (E.map fun e => (e.op, e.entry, e.thm)) = .ok ())
+    (hc : SrcShape.certOk v.art.src sc = true) (hbool : boolEnumOkB v.art.src sc = true)
+    (harityE : entriesDeclaredArityB v.art.src E = true)
+    (hshape : ∀ ent ∈ E, ent.op ∈ Rt.NatCells.natPrims →
+      ∃ res, natEntryResTy v.art.src ent.op = some res ∧
+        shapeRootB v.art.src sc ent.entry ent.op.arity res = true)
+    (hnotLib0 : ∀ root, v.art.fir.exports[0]? = some root →
+      ∀ op ∈ Rt.NatCells.natPrims, v.art.slow.entry op ≠ some root)
+    (hcov : ∀ ns, ns.length = v.input.arity → v.art.front.Covered v.cert (0, ns))
+    (harity : claim.abi.arity = v.input.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = v.input.arity → ReturnsCanon v.art.src ns)
+    (hrootOk : ∀ r : Recheck.Root, v.art.roots.head? = some r →
+      GroundOk k.acc v.art.src (Lam.Erase.Input.ofProgram v.art.src v.art.checked)
+        (treeViewOf v.art.anf.ctors (fun _ => r.ty) 0) claim.target claim.abi ∧
+      ∀ ns : List Nat, ns.length = v.input.arity →
+        ¬ SrcCellsGoesWrong v.art.src v.art.checked v.art.anf.ctors r.ty ns) :
+    ∃ ce : X86.Exe.Cells.Certified v.input,
+      X86.Exe.Cells.writeChecked v.input = .ok ce ∧
+      coreOf shipped = some ce.checked.bytes ∧
+      LayoutIs claim shipped ∧
+      CellsTrailedFacts claim v.input shipped ∧
+      CellsCoreSafety claim shipped ∧
+      CellsFileTier1.{u} claim k.acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+      Tier2 claim shipped :=
+  verifyCellsTrailedExeBytes_shipped_sound_of_entriesOk h M hroots hground
+    (natLibEntriesOk_of_shape hc hbool harityE hshape) hnotLib0 hcov harity hcanon hrootOk
+
+/-- Unconditional shipped-file soundness for `verifyCellsTrailedExeBytes` under `SrcShape.certOkT`
++ per-entry `noTrap`. -/
+theorem verifyCellsTrailedExeBytes_shipped_sound_of_shapeT {V : Type u} [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {cfg : Recheck.Config} {P : Src.Program}
+    {E : List Recheck.NatLib.Entry} {nUser : Nat} {diags : List (Option Lam.Prim × String)}
+    {shipped : ByteArray} {ll : Rt.Rc.Array.ListLayout} {v : CellsVerified}
+    {ann : Src.Relevance.Ann} {sc : SrcShape.Cert} {claim : Claim}
+    (h : verifyCellsTrailedExeBytes cfg P E nUser diags claim.layout shipped ll = .ok v)
+    (M : Model V k.acc.env)
+    (hroots : ∀ j ent, E[j]? = some ent →
+      ∃ addr, v.art.src.roots[nUser + j]? = some (addr, ent.entry))
+    (hground : groundNatEntries k v.art.src ann (E.map fun e => (e.op, e.entry, e.thm)) = .ok ())
+    (hc : SrcShape.certOkT v.art.src sc = true) (hbool : boolEnumOkB v.art.src sc = true)
+    (harityE : entriesDeclaredArityB v.art.src E = true)
+    (hshape : ∀ ent ∈ E, ent.op ∈ Rt.NatCells.natPrims →
+      ∃ res, natEntryResTy v.art.src ent.op = some res ∧
+        shapeRootB v.art.src sc ent.entry ent.op.arity res = true)
+    (hnoTrap : ∀ ent ∈ E, ent.op ∈ Rt.NatCells.natPrims →
+      ∀ ns : List Nat, ns.length = ent.op.arity →
+        ∀ fuel, IxCC.Src.run v.art.src fuel ent.entry (ns.map Src.Value.lit) ≠ .trap)
+    (hnotLib0 : ∀ root, v.art.fir.exports[0]? = some root →
+      ∀ op ∈ Rt.NatCells.natPrims, v.art.slow.entry op ≠ some root)
+    (hcov : ∀ ns, ns.length = v.input.arity → v.art.front.Covered v.cert (0, ns))
+    (harity : claim.abi.arity = v.input.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = v.input.arity → ReturnsCanon v.art.src ns)
+    (hrootOk : ∀ r : Recheck.Root, v.art.roots.head? = some r →
+      GroundOk k.acc v.art.src (Lam.Erase.Input.ofProgram v.art.src v.art.checked)
+        (treeViewOf v.art.anf.ctors (fun _ => r.ty) 0) claim.target claim.abi ∧
+      ∀ ns : List Nat, ns.length = v.input.arity →
+        ¬ SrcCellsGoesWrong v.art.src v.art.checked v.art.anf.ctors r.ty ns) :
+    ∃ ce : X86.Exe.Cells.Certified v.input,
+      X86.Exe.Cells.writeChecked v.input = .ok ce ∧
+      coreOf shipped = some ce.checked.bytes ∧
+      LayoutIs claim shipped ∧
+      CellsTrailedFacts claim v.input shipped ∧
+      CellsCoreSafety claim shipped ∧
+      CellsFileTier1.{u} claim k.acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+      Tier2 claim shipped :=
+  verifyCellsTrailedExeBytes_shipped_sound_of_entriesOk h M hroots hground
+    (natLibEntriesOk_of_shapeT hc hbool harityE hshape hnoTrap) hnotLib0 hcov harity hcanon hrootOk
+
+/-- **Unconditional shipped-file soundness for `verifyCellsOptTrailedExeBytes`** (arbitrary
+`NatLibEntriesOk`): delivers `LayoutIs`, `CellsTrailedFacts`, `CellsCoreSafety`, `CellsFileTier1`,
+and full `Tier2 claim shipped` directly on the shipped `.ix.cert` image. -/
+theorem verifyCellsOptTrailedExeBytes_shipped_sound_of_entriesOk {V : Type u}
+    [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {cfg : Recheck.Config} {P : Src.Program}
+    {E : List Recheck.NatLib.Entry} {nUser : Nat} {diags : List (Option Lam.Prim × String)}
+    {shipped : ByteArray} {ll : Rt.Rc.Array.ListLayout} {v : CellsOptVerified}
+    {ann : Src.Relevance.Ann} {claim : Claim}
+    (h : verifyCellsOptTrailedExeBytes cfg P E nUser diags claim.layout shipped ll = .ok v)
+    (M : Model V k.acc.env)
+    (hroots : ∀ j ent, E[j]? = some ent →
+      ∃ addr, v.art.src.roots[nUser + j]? = some (addr, ent.entry))
+    (hground : groundNatEntries k v.art.src ann (E.map fun e => (e.op, e.entry, e.thm)) = .ok ())
+    (hOk : NatLibEntriesOk v.art.src E)
+    (hnotLib0 : ∀ root, v.art.fir.exports[0]? = some root →
+      ∀ op ∈ Rt.NatCells.natPrims, v.art.slow.entry op ≠ some root)
+    (hcov : ∀ ns, ns.length = v.input.arity → v.art.front.Covered v.cert.cells (0, ns))
+    (harity : claim.abi.arity = v.input.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = v.input.arity → ReturnsCanon v.art.src ns)
+    (hrootOk : ∀ r : Recheck.Root, v.art.roots.head? = some r →
+      GroundOk k.acc v.art.src (Lam.Erase.Input.ofProgram v.art.src v.art.checked)
+        (treeViewOf v.art.anf.ctors (fun _ => r.ty) 0) claim.target claim.abi ∧
+      ∀ ns : List Nat, ns.length = v.input.arity →
+        ¬ SrcCellsGoesWrong v.art.src v.art.checked v.art.anf.ctors r.ty ns) :
+    ∃ ce : X86.Exe.Cells.Certified v.input,
+      X86.Exe.Cells.writeChecked v.input = .ok ce ∧
+      coreOf shipped = some ce.checked.bytes ∧
+      LayoutIs claim shipped ∧
+      CellsTrailedFacts claim v.input shipped ∧
+      CellsCoreSafety claim shipped ∧
+      CellsFileTier1.{u} claim k.acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+      Tier2 claim shipped := by
+  obtain ⟨coreSz, certBytes, hext, -, -, hrun, hinp, ce, hce, hchk⟩ :=
+    verifyCellsOptTrailedExeBytes_parts h
+  obtain ⟨r, hhead, -, -, -, hlay, -, -⟩ := cellsArtifact_exeInput_parts hinp
+  obtain ⟨hok, hsafe⟩ := hrootOk r hhead
+  have heqLib : NatLibEqns v.art.fir v.art.slow :=
+    cellsFront_natLibEqns_of_front_ground (Recheck.RcReplay.runOptCells_parts hrun).frontOk M hroots
+      hground hOk
+  obtain ⟨hTransfer, hKept⟩ := cells_shipped_transfer_kept_of_trailer ce hhead hsafe (fun hag =>
+    IxCC.Exe.Cells.runOptCells_exeInput_trailer_kept hrun hinp ce
+      (cellsReplayEntriesCover_of_natLibEqns heqLib) hnotLib0 hcov hag)
+  obtain ⟨hTier1, hSafety⟩ :=
+    cells_shipped_tier1_of_trailer_transfer.{u} ce hchk hok harity hcanon hTransfer
+  have hTier2 : Tier2 claim shipped :=
+    cells_shipped_tier2_of_trailer_kept ce hchk hTransfer hKept
+  exact ⟨ce, hce, coreOf_of_checkTrailer ce.checked hchk, layoutIs_cells_trailer hlay ce hchk,
+    cellsTrailedFacts_of_parts ce hlay hext hce hchk, hSafety, hTier1, hTier2⟩
+
+/-- Unconditional shipped-file soundness for `verifyCellsOptTrailedExeBytes` under scalar
+`SrcShape.certOk`. -/
+theorem verifyCellsOptTrailedExeBytes_shipped_sound_of_shape {V : Type u} [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {cfg : Recheck.Config} {P : Src.Program}
+    {E : List Recheck.NatLib.Entry} {nUser : Nat} {diags : List (Option Lam.Prim × String)}
+    {shipped : ByteArray} {ll : Rt.Rc.Array.ListLayout} {v : CellsOptVerified}
+    {ann : Src.Relevance.Ann} {sc : SrcShape.Cert} {claim : Claim}
+    (h : verifyCellsOptTrailedExeBytes cfg P E nUser diags claim.layout shipped ll = .ok v)
+    (M : Model V k.acc.env)
+    (hroots : ∀ j ent, E[j]? = some ent →
+      ∃ addr, v.art.src.roots[nUser + j]? = some (addr, ent.entry))
+    (hground : groundNatEntries k v.art.src ann (E.map fun e => (e.op, e.entry, e.thm)) = .ok ())
+    (hc : SrcShape.certOk v.art.src sc = true) (hbool : boolEnumOkB v.art.src sc = true)
+    (harityE : entriesDeclaredArityB v.art.src E = true)
+    (hshape : ∀ ent ∈ E, ent.op ∈ Rt.NatCells.natPrims →
+      ∃ res, natEntryResTy v.art.src ent.op = some res ∧
+        shapeRootB v.art.src sc ent.entry ent.op.arity res = true)
+    (hnotLib0 : ∀ root, v.art.fir.exports[0]? = some root →
+      ∀ op ∈ Rt.NatCells.natPrims, v.art.slow.entry op ≠ some root)
+    (hcov : ∀ ns, ns.length = v.input.arity → v.art.front.Covered v.cert.cells (0, ns))
+    (harity : claim.abi.arity = v.input.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = v.input.arity → ReturnsCanon v.art.src ns)
+    (hrootOk : ∀ r : Recheck.Root, v.art.roots.head? = some r →
+      GroundOk k.acc v.art.src (Lam.Erase.Input.ofProgram v.art.src v.art.checked)
+        (treeViewOf v.art.anf.ctors (fun _ => r.ty) 0) claim.target claim.abi ∧
+      ∀ ns : List Nat, ns.length = v.input.arity →
+        ¬ SrcCellsGoesWrong v.art.src v.art.checked v.art.anf.ctors r.ty ns) :
+    ∃ ce : X86.Exe.Cells.Certified v.input,
+      X86.Exe.Cells.writeChecked v.input = .ok ce ∧
+      coreOf shipped = some ce.checked.bytes ∧
+      LayoutIs claim shipped ∧
+      CellsTrailedFacts claim v.input shipped ∧
+      CellsCoreSafety claim shipped ∧
+      CellsFileTier1.{u} claim k.acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+      Tier2 claim shipped :=
+  verifyCellsOptTrailedExeBytes_shipped_sound_of_entriesOk h M hroots hground
+    (natLibEntriesOk_of_shape hc hbool harityE hshape) hnotLib0 hcov harity hcanon hrootOk
+
+/-- Unconditional shipped-file soundness for `verifyCellsOptTrailedExeBytes` under
+`SrcShape.certOkT` + per-entry `noTrap`. -/
+theorem verifyCellsOptTrailedExeBytes_shipped_sound_of_shapeT {V : Type u} [Ix.Kernel.SetTheory V]
+    {k : Src.KernelFront.Kernel} {cfg : Recheck.Config} {P : Src.Program}
+    {E : List Recheck.NatLib.Entry} {nUser : Nat} {diags : List (Option Lam.Prim × String)}
+    {shipped : ByteArray} {ll : Rt.Rc.Array.ListLayout} {v : CellsOptVerified}
+    {ann : Src.Relevance.Ann} {sc : SrcShape.Cert} {claim : Claim}
+    (h : verifyCellsOptTrailedExeBytes cfg P E nUser diags claim.layout shipped ll = .ok v)
+    (M : Model V k.acc.env)
+    (hroots : ∀ j ent, E[j]? = some ent →
+      ∃ addr, v.art.src.roots[nUser + j]? = some (addr, ent.entry))
+    (hground : groundNatEntries k v.art.src ann (E.map fun e => (e.op, e.entry, e.thm)) = .ok ())
+    (hc : SrcShape.certOkT v.art.src sc = true) (hbool : boolEnumOkB v.art.src sc = true)
+    (harityE : entriesDeclaredArityB v.art.src E = true)
+    (hshape : ∀ ent ∈ E, ent.op ∈ Rt.NatCells.natPrims →
+      ∃ res, natEntryResTy v.art.src ent.op = some res ∧
+        shapeRootB v.art.src sc ent.entry ent.op.arity res = true)
+    (hnoTrap : ∀ ent ∈ E, ent.op ∈ Rt.NatCells.natPrims →
+      ∀ ns : List Nat, ns.length = ent.op.arity →
+        ∀ fuel, IxCC.Src.run v.art.src fuel ent.entry (ns.map Src.Value.lit) ≠ .trap)
+    (hnotLib0 : ∀ root, v.art.fir.exports[0]? = some root →
+      ∀ op ∈ Rt.NatCells.natPrims, v.art.slow.entry op ≠ some root)
+    (hcov : ∀ ns, ns.length = v.input.arity → v.art.front.Covered v.cert.cells (0, ns))
+    (harity : claim.abi.arity = v.input.arity)
+    (hcanon : ∀ ns : List Nat, ns.length = v.input.arity → ReturnsCanon v.art.src ns)
+    (hrootOk : ∀ r : Recheck.Root, v.art.roots.head? = some r →
+      GroundOk k.acc v.art.src (Lam.Erase.Input.ofProgram v.art.src v.art.checked)
+        (treeViewOf v.art.anf.ctors (fun _ => r.ty) 0) claim.target claim.abi ∧
+      ∀ ns : List Nat, ns.length = v.input.arity →
+        ¬ SrcCellsGoesWrong v.art.src v.art.checked v.art.anf.ctors r.ty ns) :
+    ∃ ce : X86.Exe.Cells.Certified v.input,
+      X86.Exe.Cells.writeChecked v.input = .ok ce ∧
+      coreOf shipped = some ce.checked.bytes ∧
+      LayoutIs claim shipped ∧
+      CellsTrailedFacts claim v.input shipped ∧
+      CellsCoreSafety claim shipped ∧
+      CellsFileTier1.{u} claim k.acc (fileBase + ce.checked.plan.placement.dataOffset) shipped ∧
+      Tier2 claim shipped :=
+  verifyCellsOptTrailedExeBytes_shipped_sound_of_entriesOk h M hroots hground
+    (natLibEntriesOk_of_shapeT hc hbool harityE hshape hnoTrap) hnotLib0 hcov harity hcanon hrootOk
 
 end IxCC.Correct
