@@ -206,9 +206,25 @@ private def fp128Vecs : List Fp128 :=
 
 #guard fp128Vecs.all fun a =>
   let negR := Fp128.neg a
+  let sqrR := Fp128.sqr a
+  let m7R := Fp128.mul7 a
   negR.rawNat < fp128Q &&
   Fp128.add a negR == Fp128.zero &&
-  Fp128.sqr a == Fp128.mul a a
+  sqrR.rawNat < fp128Q &&
+  sqrR.rawNat == (a.toNat * a.toNat) % fp128Q &&
+  sqrR == Fp128.mul a a &&
+  m7R.rawNat < fp128Q &&
+  m7R.rawNat == (7 * a.toNat) % fp128Q &&
+  m7R == Fp128.mul ⟨7, 0⟩ a
+
+#guard
+  let m : Fp128 := ⟨u64Max, u64Max⟩
+  let a2 := Fp128.add m m
+  let m7 := Fp128.mul7 m
+  let sq := Fp128.sqr m
+  a2.rawNat < fp128Q && a2.rawNat == (m.toNat + m.toNat) % fp128Q &&
+  m7.rawNat < fp128Q && m7.rawNat == (7 * m.toNat) % fp128Q &&
+  sq.rawNat < fp128Q && sq.rawNat == (m.toNat * m.toNat) % fp128Q
 
 #guard Fp128.inv Fp128.zero == Fp128.zero
 
@@ -256,11 +272,21 @@ private def ext2Vecs : List Fp128Ext2 :=
 #guard Fp128Ext2.inv Fp128Ext2.zero == Fp128Ext2.zero
 
 #guard ext2Vecs.all fun a =>
-  Fp128Ext2.sqr a == Fp128Ext2.mul a a &&
+  let sq := Fp128Ext2.sqr a
+  sq.c0.rawNat < fp128Q &&
+  sq.c1.rawNat < fp128Q &&
+  sq.c0.rawNat == (a.c0.toNat * a.c0.toNat + 7 * (a.c1.toNat * a.c1.toNat)) % fp128Q &&
+  sq.c1.rawNat == (2 * (a.c0.toNat * a.c1.toNat)) % fp128Q &&
+  sq == Fp128Ext2.mul a a &&
   Fp128Ext2.add a (Fp128Ext2.neg a) == Fp128Ext2.zero &&
   Fp128Ext2.conj (Fp128Ext2.conj a) == Fp128Ext2.canonicalize a &&
   Fp128Ext2.mul a (Fp128Ext2.conj a) == Fp128Ext2.ofBase (Fp128Ext2.norm a) &&
-  Fp128Ext2.pow a 3 == Fp128Ext2.mul a (Fp128Ext2.sqr a)
+  Fp128Ext2.pow a 3 == Fp128Ext2.mul a sq
+
+#guard
+  let m : Fp128Ext2 := ⟨⟨u64Max, u64Max⟩, ⟨u64Max, u64Max⟩⟩
+  let sq := Fp128Ext2.sqr m
+  sq.c0.rawNat < fp128Q && sq.c1.rawNat < fp128Q && sq == Fp128Ext2.mul m m
 
 #guard ext2Vecs.all fun a =>
   if a.c0.toNat == 0 && a.c1.toNat == 0 then

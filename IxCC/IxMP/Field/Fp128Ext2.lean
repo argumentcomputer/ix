@@ -10,7 +10,8 @@ Since `q ≡ 1 (mod 4)` and `7` is the smallest quadratic non-residue modulo `q`
 `Fp128.no_sqrt_seven`), `u^2 - 7` is irreducible over `𝔽_q` and `norm(a) = a0^2 - 7 a1^2 ≠ 0`
 for every nonzero `a ∈ 𝔽_{q^2}`.
 
-- `mul` uses 3-multiplication Karatsuba over `Fp128` plus 4-addition `mul7`.
+- `mul` uses 3-multiplication Karatsuba and `sqr` uses 2-multiplication quadratic squaring over
+  `Fp128`, both paired with direct wide-product `Fp128.mul7`.
 - `inv` computes `a⁻¹ = norm(a)⁻¹ · conj(a)` using a single `Fp128.inv`.
 - Proves canonical invariants, full commutative ring laws, conjugation/norm homomorphisms,
   `sqr_eq_mul`, `norm_ne_zero`, and unconditional `mul_inv_cancel` / `inv_mul_cancel`.
@@ -44,12 +45,9 @@ def IsNonZero (a : Fp128Ext2) : Prop :=
 @[inline] def one : Fp128Ext2 := ⟨Fp128.one, Fp128.zero⟩
 @[inline] def ofBase (x : Fp128) : Fp128Ext2 := ⟨x.canonicalize, Fp128.zero⟩
 
-/-- Multiply an `Fp128` element by `7` via 4 additions (no 128-bit multiply). -/
+/-- Multiply an `Fp128` element by `7` via direct Crandall-folded `Fp128.mul7`. -/
 @[inline] def mul7 (x : Fp128) : Fp128 :=
-  let x2 := Fp128.add x x
-  let x4 := Fp128.add x2 x2
-  let x6 := Fp128.add x4 x2
-  Fp128.add x6 x
+  Fp128.mul7 x
 
 @[inline] def add (a b : Fp128Ext2) : Fp128Ext2 :=
   ⟨Fp128.add a.c0 b.c0, Fp128.add a.c1 b.c1⟩
@@ -81,12 +79,15 @@ def IsNonZero (a : Fp128Ext2) : Prop :=
   let cross := Fp128.sub (Fp128.mul sA sB) (Fp128.add t0 t1)
   ⟨Fp128.add t0 (mul7 t1), cross⟩
 
-/-- Dedicated squaring in `𝔽_q[u] / (u^2 - 7)`. -/
+/-- Dedicated 2-multiplication quadratic squaring in `𝔽_q[u] / (u^2 - 7)`:
+`(c0 + c1·u)² = ((c0 + c1)(c0 + 7·c1) - 8·c0·c1) + (2·c0·c1)·u`. -/
 @[inline] def sqr (a : Fp128Ext2) : Fp128Ext2 :=
-  let t0 := Fp128.sqr a.c0
-  let t1 := Fp128.sqr a.c1
   let p := Fp128.mul a.c0 a.c1
-  ⟨Fp128.add t0 (mul7 t1), Fp128.add p p⟩
+  let s := Fp128.mul (Fp128.add a.c0 a.c1) (Fp128.add a.c0 (mul7 a.c1))
+  let p2 := Fp128.add p p
+  let p4 := Fp128.add p2 p2
+  let p8 := Fp128.add p4 p4
+  ⟨Fp128.sub s p8, p2⟩
 
 /-- Binary exponentiation loop. -/
 def powLoop (acc base : Fp128Ext2) : Nat → Fp128Ext2
@@ -209,8 +210,8 @@ theorem canonical_canonicalize (a : Fp128Ext2) : (canonicalize a).Canonical := b
   unfold canonicalize Canonical
   exact ⟨Fp128.canonical_canonicalize a.c0, Fp128.canonical_canonicalize a.c1⟩
 
-theorem canonical_mul7 (x : Fp128) : (mul7 x).Canonical := by
-  unfold mul7; dsimp only; exact Fp128.canonical_add _ _
+theorem canonical_mul7 (x : Fp128) : (mul7 x).Canonical :=
+  Fp128.canonical_mul7 x
 
 theorem canonical_add (a b : Fp128Ext2) : (add a b).Canonical := by
   unfold add Canonical; exact ⟨Fp128.canonical_add a.c0 b.c0, Fp128.canonical_add a.c1 b.c1⟩
@@ -239,8 +240,7 @@ theorem canonical_mul (a b : Fp128Ext2) : (mul a b).Canonical := by
 
 theorem canonical_sqr (a : Fp128Ext2) : (sqr a).Canonical := by
   unfold sqr Canonical; dsimp only
-  exact ⟨Fp128.canonical_add (Fp128.sqr a.c0) (mul7 (Fp128.sqr a.c1)),
-         Fp128.canonical_add (Fp128.mul a.c0 a.c1) (Fp128.mul a.c0 a.c1)⟩
+  exact ⟨Fp128.canonical_sub _ _, Fp128.canonical_add _ _⟩
 
 theorem canonical_inv (a : Fp128Ext2) : (inv a).Canonical := by
   unfold inv; exact canonical_mulBase (Fp128.inv (norm a)) (conj a)
@@ -264,11 +264,8 @@ private theorem canonical_powLoop : ∀ (n : Nat) (acc base : Fp128Ext2),
 theorem canonical_pow (a : Fp128Ext2) (n : Nat) : (pow a n).Canonical :=
   canonical_powLoop n one a canonical_one
 
-theorem toNat_mul7 (x : Fp128) : (mul7 x).toNat = (7 * x.toNat) % Fp128.modulus := by
-  unfold mul7
-  dsimp only
-  simp only [Fp128.toNat_add, Nat.add_mod_mod, Nat.mod_add_mod]
-  congr 1; omega
+theorem toNat_mul7 (x : Fp128) : (mul7 x).toNat = (7 * x.toNat) % Fp128.modulus :=
+  Fp128.toNat_mul7 x
 
 theorem toNat_mul_c0 (a b : Fp128Ext2) :
     (mul a b).c0.toNat =
@@ -300,17 +297,40 @@ theorem toNat_mul_c1 (a b : Fp128Ext2) :
   rw [hlhs, hrhs]
   exact mod_add_cancel_right _ _ Fp128.modulus q_pos
 
+private theorem add_self_toNat (x : Fp128) :
+    (Fp128.add x x).toNat = (2 * x.toNat) % Fp128.modulus := by
+  rw [Fp128.toNat_add, ← Nat.two_mul]
+
 theorem sqr_eq_mul (a : Fp128Ext2) : sqr a = mul a a := by
   apply eq_of_toNat_eq (canonical_sqr a) (canonical_mul a a)
   · rw [toNat_mul_c0]
     unfold sqr; dsimp only
-    simp only [Fp128.toNat_add, toNat_mul7, Fp128.toNat_sqr,
-      Nat.add_mod_mod, Nat.mod_add_mod, Nat.mul_mod_mod]
+    rw [Fp128.toNat_sub, add_self_toNat, add_self_toNat, add_self_toNat,
+      Fp128.toNat_mul a.c0 a.c1, Fp128.toNat_mul, Fp128.toNat_add, Fp128.toNat_add, toNat_mul7]
+    have hp8 :
+        (2 * ((2 * ((2 * ((a.c0.toNat * a.c1.toNat) % Fp128.modulus)) % Fp128.modulus)) %
+          Fp128.modulus)) % Fp128.modulus =
+        (8 * (a.c0.toNat * a.c1.toNat)) % Fp128.modulus := by
+      simp only [Nat.mul_mod_mod, ← Nat.mul_assoc]
+    have hs : ((a.c0.toNat + a.c1.toNat) % Fp128.modulus *
+        ((a.c0.toNat + 7 * a.c1.toNat % Fp128.modulus) % Fp128.modulus)) % Fp128.modulus =
+        (8 * (a.c0.toNat * a.c1.toNat) +
+         (a.c0.toNat * a.c0.toNat + 7 * (a.c1.toNat * a.c1.toNat))) % Fp128.modulus := by
+      rw [Nat.add_mod_mod, ← Nat.mul_mod]
+      congr 1
+      rw [Nat.add_mul, Nat.mul_add, Nat.mul_add,
+        show a.c0.toNat * (7 * a.c1.toNat) = 7 * (a.c0.toNat * a.c1.toNat) from
+          Nat.mul_left_comm _ _ _,
+        show a.c1.toNat * (7 * a.c1.toNat) = 7 * (a.c1.toNat * a.c1.toNat) from
+          Nat.mul_left_comm _ _ _,
+        Nat.mul_comm a.c1.toNat a.c0.toNat]
+      omega
+    rw [hs, hp8]
+    exact mod_add_cancel_right _ _ Fp128.modulus q_pos
   · rw [toNat_mul_c1]
     unfold sqr; dsimp only
-    simp only [Fp128.toNat_add, Fp128.toNat_mul, Nat.add_mod_mod, Nat.mod_add_mod]
-    congr 1
-    rw [Nat.mul_comm a.c1.toNat a.c0.toNat]
+    rw [add_self_toNat, Fp128.toNat_mul, Nat.mul_mod_mod, Nat.two_mul,
+      Nat.mul_comm a.c1.toNat a.c0.toNat]
 
 theorem toNat_norm (a : Fp128Ext2) :
     (norm a).toNat =

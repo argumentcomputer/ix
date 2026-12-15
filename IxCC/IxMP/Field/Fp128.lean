@@ -73,20 +73,20 @@ def ofNat (n : Nat) : Fp128 :=
   let r := n % modulus
   ⟨UInt64.ofNat (r % 2 ^ 64), UInt64.ofNat (r / 2 ^ 64)⟩
 
-/-- Addition modulo `q`, returning a canonical representative. -/
+/-- Addition modulo `q`, returning a canonical representative (no input canonicalization). -/
 @[inline] def add (a b : Fp128) : Fp128 :=
-  let x := canonicalize a
-  let y := canonicalize b
-  let s0 := addCarryLo x.lo y.lo 0
-  let c0 := addCarryOut x.lo y.lo 0
-  let s1 := addCarryLo x.hi y.hi c0
-  let c1 := addCarryOut x.hi y.hi c0
+  let s0 := addCarryLo a.lo b.lo 0
+  let c0 := addCarryOut a.lo b.lo 0
+  let s1 := addCarryLo a.hi b.hi c0
+  let c1 := addCarryOut a.hi b.hi c0
   if c1 < 1 then canonicalizePair s0 s1
   else
     let r0 := addCarryLo s0 C_U64 0
     let rc := addCarryOut s0 C_U64 0
     let r1 := addCarryLo s1 0 rc
-    canonicalizePair r0 r1
+    let rc2 := addCarryOut s1 0 rc
+    if rc2 < 1 then canonicalizePair r0 r1
+    else ⟨r0 + C_U64, 0⟩
 
 /-- Subtraction modulo `q`, returning a canonical representative. -/
 @[inline] def sub (a b : Fp128) : Fp128 :=
@@ -162,8 +162,43 @@ def mul (a b : Fp128) : Fp128 :=
   let r3 := p11hi + mc3 + mc4
   reduce256 p00lo r1 r2 r3
 
-/-- Squaring modulo `q`. -/
-@[inline] def sqr (a : Fp128) : Fp128 := mul a a
+/-- Dedicated squaring modulo `q` via 3 wide products (`lo²`, `lo·hi`, `hi²`), 1-bit doubling,
+and Crandall reduction. -/
+def sqr (a : Fp128) : Fp128 :=
+  let p00hi := mulWideHi a.lo a.lo
+  let p00lo := mulWideLo a.lo a.lo
+  let p01hi := mulWideHi a.lo a.hi
+  let p01lo := mulWideLo a.lo a.hi
+  let p11hi := mulWideHi a.hi a.hi
+  let p11lo := mulWideLo a.hi a.hi
+  let d1 := addCarryLo p01lo p01lo 0
+  let dc1 := addCarryOut p01lo p01lo 0
+  let d2 := addCarryLo p01hi p01hi dc1
+  let d3 := addCarryOut p01hi p01hi dc1
+  let r1 := addCarryLo p00hi d1 0
+  let c1 := addCarryOut p00hi d1 0
+  let r2 := addCarryLo p11lo d2 c1
+  let c2 := addCarryOut p11lo d2 c1
+  let r3 := addCarryLo p11hi d3 c2
+  reduce256 p00lo r1 r2 r3
+
+/-- Multiply by `7` modulo `q` via two 64×64 wide products and a single Crandall fold
+(`hiCarry * C < 7 * C < 2^34`). Works unconditionally for non-canonical inputs. -/
+@[inline] def mul7 (a : Fp128) : Fp128 :=
+  let p0hi := mulWideHi a.lo 7
+  let p0lo := mulWideLo a.lo 7
+  let p1hi := mulWideHi a.hi 7
+  let p1lo := mulWideLo a.hi 7
+  let s1 := addCarryLo p0hi p1lo 0
+  let c1 := addCarryOut p0hi p1lo 0
+  let s2 := p1hi + c1
+  let f := s2 * C_U64
+  let u0 := addCarryLo p0lo f 0
+  let uc0 := addCarryOut p0lo f 0
+  let u1 := addCarryLo s1 0 uc0
+  let uc1 := addCarryOut s1 0 uc0
+  if uc1 < 1 then canonicalizePair u0 u1
+  else ⟨u0 + C_U64, 0⟩
 
 /-- Repeated squaring `a ^ (2 ^ k)`. -/
 def sqrN : Nat → Fp128 → Fp128
@@ -308,69 +343,90 @@ theorem toNat_ofNat (n : Nat) : (ofNat n).toNat = n % modulus := by
   rw [Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2]
   omega
 
-theorem canonical_add (a b : Fp128) : (add a b).Canonical := by
-  unfold add; dsimp only
-  split
-  · exact (canonicalizePair_spec _ _).1
-  · exact (canonicalizePair_spec _ _).1
-
-theorem toNat_add (a b : Fp128) : (add a b).toNat = (a.toNat + b.toNat) % modulus := by
+theorem add_spec (a b : Fp128) :
+    (add a b).Canonical ∧ (add a b).toNat = (a.toNat + b.toNat) % modulus := by
   unfold add
   dsimp only
-  let x := canonicalize a
-  let y := canonicalize b
-  have hx := canonicalizePair_spec a.lo a.hi
-  have hy := canonicalizePair_spec b.lo b.hi
-  have hxC : x.rawNat < modulus := hx.1
-  have hyC : y.rawNat < modulus := hy.1
-  have hxE : x.rawNat = a.toNat := hx.2
-  have hyE : y.rawNat = b.toNat := hy.2
-  have h0 := addCarry_spec x.lo y.lo 0
-  rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at h0
-  have h1 := addCarry_spec x.hi y.hi (addCarryOut x.lo y.lo 0)
-  have hc0Le := addCarryOut_le_one x.lo y.lo 0
-  have hc0Car : carryOf (addCarryOut x.lo y.lo 0).toNat = (addCarryOut x.lo y.lo 0).toNat := by
-    unfold carryOf; split <;> omega
-  rw [hc0Car] at h1
-  have hsum : (addCarryLo x.lo y.lo 0).toNat + (addCarryLo x.hi y.hi (addCarryOut x.lo y.lo 0)).toNat * 2 ^ 64 +
-      (addCarryOut x.hi y.hi (addCarryOut x.lo y.lo 0)).toNat * 2 ^ 128 = x.rawNat + y.rawNat := by
+  let s0 := addCarryLo a.lo b.lo 0
+  let c0 := addCarryOut a.lo b.lo 0
+  let s1 := addCarryLo a.hi b.hi c0
+  let c1 := addCarryOut a.hi b.hi c0
+  have h0 : s0.toNat + c0.toNat * 2 ^ 64 = a.lo.toNat + b.lo.toNat := by
+    have h := addCarry_spec a.lo b.lo 0
+    rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at h
+    exact h
+  have h1 : s1.toNat + c1.toNat * 2 ^ 64 = a.hi.toNat + b.hi.toNat + c0.toNat := by
+    have h := addCarry_spec a.hi b.hi c0
+    rw [carryOf_of_le_one (addCarryOut_le_one a.lo b.lo 0)] at h
+    exact h
+  have hsum : s0.toNat + s1.toNat * 2 ^ 64 + c1.toNat * 2 ^ 128 = a.rawNat + b.rawNat := by
     unfold rawNat; omega
-  have hc1Le := addCarryOut_le_one x.hi y.hi (addCarryOut x.lo y.lo 0)
-  by_cases hc1 : addCarryOut x.hi y.hi (addCarryOut x.lo y.lo 0) < 1
+  have hc1Le : c1.toNat ≤ 1 := addCarryOut_le_one a.hi b.hi c0
+  by_cases hc1 : c1 < 1
   · rw [ite_eq_left hc1]
     have hc1z := (carry_zero_lt_one _).mp hc1
     rw [hc1z, Nat.zero_mul, Nat.add_zero] at hsum
-    have hcp := canonicalizePair_spec (addCarryLo x.lo y.lo 0) (addCarryLo x.hi y.hi (addCarryOut x.lo y.lo 0))
-    rw [toNat_eq_rawNat_of_canonical hcp.1, hcp.2, hsum, hxE, hyE]
+    have hcp := canonicalizePair_spec s0 s1
+    refine ⟨hcp.1, ?_⟩
+    rw [toNat_eq_rawNat_of_canonical hcp.1, hcp.2, hsum, toNat, toNat, ← Nat.add_mod]
   · rw [ite_eq_right hc1]
     have hc1ne := mt (carry_zero_lt_one _).mpr hc1
-    have hc1eq : (addCarryOut x.hi y.hi (addCarryOut x.lo y.lo 0)).toNat = 1 := by omega
+    have hc1eq : c1.toNat = 1 := by omega
     rw [hc1eq, Nat.one_mul] at hsum
-    let s0 := addCarryLo x.lo y.lo 0
-    let s1 := addCarryLo x.hi y.hi (addCarryOut x.lo y.lo 0)
-    have hsum' : s0.toNat + s1.toNat * 2 ^ 64 + 2 ^ 128 = x.rawNat + y.rawNat := hsum
-    have hr0 := addCarry_spec s0 C_U64 0
-    rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero, c_toNat] at hr0
-    have hr1 := addCarry_spec s1 0 (addCarryOut s0 C_U64 0)
-    have hrcLe := addCarryOut_le_one s0 C_U64 0
-    have hrcCar : carryOf (addCarryOut s0 C_U64 0).toNat = (addCarryOut s0 C_U64 0).toNat := by
-      unfold carryOf; split <;> omega
-    rw [hrcCar, UInt64.toNat_zero, Nat.add_zero] at hr1
-    have hnoOv : (addCarryOut s1 0 (addCarryOut s0 C_U64 0)).toNat = 0 := by
-      dsimp only [modulus, fp128Mod] at hxC hyC
+    let r0 := addCarryLo s0 C_U64 0
+    let rc := addCarryOut s0 C_U64 0
+    let r1 := addCarryLo s1 0 rc
+    let rc2 := addCarryOut s1 0 rc
+    have hr0 : r0.toNat + rc.toNat * 2 ^ 64 = s0.toNat + 1780711455 := by
+      have h := addCarry_spec s0 C_U64 0
+      rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero, c_toNat] at h
+      exact h
+    have hr1 : r1.toNat + rc2.toNat * 2 ^ 64 = s1.toNat + rc.toNat := by
+      have h := addCarry_spec s1 0 rc
+      rw [carryOf_of_le_one (addCarryOut_le_one s0 C_U64 0), UInt64.toNat_zero, Nat.add_zero] at h
+      exact h
+    have hrc2Le : rc2.toNat ≤ 1 := addCarryOut_le_one s1 0 rc
+    have hrsum : r0.toNat + r1.toNat * 2 ^ 64 + rc2.toNat * 2 ^ 128 =
+        s0.toNat + s1.toNat * 2 ^ 64 + 1780711455 := by
+      omega
+    have hmodEq : (r0.toNat + r1.toNat * 2 ^ 64 + rc2.toNat * 2 ^ 128) % modulus =
+        (a.toNat + b.toNat) % modulus := by
+      have hrel : a.rawNat + b.rawNat =
+          (s0.toNat + s1.toNat * 2 ^ 64 + 1780711455) + modulus := by
+        dsimp only [modulus, fp128Mod]; omega
+      rw [hrsum, toNat, toNat, ← Nat.add_mod, hrel, Nat.add_mod_right]
+    by_cases hrc2 : rc2 < 1
+    · rw [ite_eq_left hrc2]
+      have hrc2z := (carry_zero_lt_one _).mp hrc2
+      rw [hrc2z, Nat.zero_mul, Nat.add_zero] at hmodEq
+      have hcp := canonicalizePair_spec r0 r1
+      exact ⟨hcp.1, by rw [toNat_eq_rawNat_of_canonical hcp.1, hcp.2, hmodEq]⟩
+    · rw [ite_eq_right hrc2]
+      have hrc2ne := mt (carry_zero_lt_one _).mpr hrc2
+      have hrc2eq : rc2.toNat = 1 := by omega
+      rw [hrc2eq, Nat.one_mul] at hmodEq
       have hs0Lt := UInt64.toNat_lt s0
       have hs1Lt := UInt64.toNat_lt s1
+      have hr0Lt := UInt64.toNat_lt r0
+      have hr1Lt := UInt64.toNat_lt r1
+      have hr10 : r1.toNat = 0 := by omega
+      have hr0Small : r0.toNat < 1780711455 := by omega
+      have haddN : (r0 + C_U64).toNat = r0.toNat + 1780711455 := by
+        rw [UInt64.toNat_add, c_toNat]; exact Nat.mod_eq_of_lt (by omega)
+      have hcan : (⟨r0 + C_U64, 0⟩ : Fp128).Canonical := by
+        unfold Canonical rawNat; dsimp only; rw [haddN, UInt64.toNat_zero]
+        dsimp only [modulus, fp128Mod]; omega
+      refine ⟨hcan, ?_⟩
+      rw [toNat_eq_rawNat_of_canonical hcan]
+      unfold rawNat; dsimp only
+      rw [haddN, UInt64.toNat_zero, Nat.zero_mul, Nat.add_zero, ← hmodEq, hr10]
+      dsimp only [modulus, fp128Mod]
       omega
-    rw [hnoOv, Nat.zero_mul, Nat.add_zero] at hr1
-    have hcp := canonicalizePair_spec (addCarryLo s0 C_U64 0) (addCarryLo s1 0 (addCarryOut s0 C_U64 0))
-    rw [toNat_eq_rawNat_of_canonical hcp.1, hcp.2]
-    have htot : (addCarryLo s0 C_U64 0).toNat + (addCarryLo s1 0 (addCarryOut s0 C_U64 0)).toNat * 2 ^ 64 =
-        s0.toNat + s1.toNat * 2 ^ 64 + 1780711455 := by
-      rw [hr1, Nat.add_mul, Nat.add_comm (s1.toNat * 2 ^ 64), ← Nat.add_assoc, hr0, Nat.add_right_comm]
-    have hrel : x.rawNat + y.rawNat =
-        (s0.toNat + s1.toNat * 2 ^ 64 + 1780711455) + modulus := by
-      dsimp only [modulus, fp128Mod]; omega
-    rw [htot, ← hxE, ← hyE, hrel, Nat.add_mod_right]
+
+theorem canonical_add (a b : Fp128) : (add a b).Canonical := (add_spec a b).1
+
+theorem toNat_add (a b : Fp128) : (add a b).toNat = (a.toNat + b.toNat) % modulus :=
+  (add_spec a b).2
 
 theorem canonical_sub (a b : Fp128) : (sub a b).Canonical := by
   unfold sub Canonical rawNat
@@ -787,8 +843,219 @@ theorem toNat_mul (a b : Fp128) : (mul a b).toNat = (a.toNat * b.toNat) % modulu
     rw [hr3N, hprod]; omega
   rw [h256, toNat, toNat, ← Nat.mul_mod]
 
-theorem canonical_sqr (a : Fp128) : (sqr a).Canonical := canonical_mul a a
-theorem toNat_sqr (a : Fp128) : (sqr a).toNat = (a.toNat * a.toNat) % modulus := toNat_mul a a
+theorem canonical_sqr (a : Fp128) : (sqr a).Canonical := by
+  unfold sqr; exact (reduce256_spec _ _ _ _).1
+
+private theorem sqr_combine {B p00l p00h p01l p01h p11l p11h d1 dc1 d2 d3 r1 c1 r2 c2 r3 c3
+    alo ahi : Nat}
+    (h00 : p00l + p00h * B = alo * alo)
+    (h01 : p01l + p01h * B = alo * ahi)
+    (h11 : p11l + p11h * B = ahi * ahi)
+    (hd1 : d1 + dc1 * B = p01l + p01l)
+    (hd2 : d2 + d3 * B = p01h + p01h + dc1)
+    (hr1 : r1 + c1 * B = p00h + d1)
+    (hr2 : r2 + c2 * B = p11l + d2 + c1)
+    (hr3 : r3 + c3 * B = p11h + d3 + c2) :
+    p00l + r1 * B + r2 * (B * B) + r3 * (B * B * B) + c3 * (B * B * B * B) =
+      (alo + ahi * B) * (alo + ahi * B) := by
+  have hd : d1 + d2 * B + d3 * (B * B) = 2 * (alo * ahi) := by
+    calc d1 + d2 * B + d3 * (B * B)
+      _ = d1 + (d2 + d3 * B) * B := by
+        rw [← Nat.mul_assoc d3 B B, Nat.add_assoc d1, ← Nat.add_mul]
+      _ = (d1 + dc1 * B) + (p01h + p01h) * B := by
+        rw [hd2, Nat.add_mul, Nat.add_comm ((p01h + p01h) * B), ← Nat.add_assoc]
+      _ = (p01l + p01h * B) + (p01l + p01h * B) := by
+        rw [hd1, Nat.add_mul, Nat.add_add_add_comm]
+      _ = 2 * (alo * ahi) := by rw [h01, ← Nat.two_mul]
+  have hr : r1 + r2 * B + r3 * (B * B) + c3 * (B * B * B) =
+      (p00h + d1) + (p11l + d2) * B + (p11h + d3) * (B * B) := by
+    have hc3B : c3 * (B * B * B) = c3 * B * (B * B) := by
+      rw [Nat.mul_assoc B B B, ← Nat.mul_assoc c3 B (B * B)]
+    calc r1 + r2 * B + r3 * (B * B) + c3 * (B * B * B)
+      _ = r1 + r2 * B + (r3 + c3 * B) * (B * B) := by
+        rw [hc3B, Nat.add_assoc (r1 + r2 * B), ← Nat.add_mul]
+      _ = (r1 + (r2 + c2 * B) * B) + (p11h + d3) * (B * B) := by
+        rw [hr3, Nat.add_mul, Nat.add_comm ((p11h + d3) * (B * B)), ← Nat.add_assoc,
+          ← Nat.mul_assoc c2 B B, Nat.add_assoc r1, ← Nat.add_mul]
+      _ = (r1 + c1 * B) + (p11l + d2) * B + (p11h + d3) * (B * B) := by
+        rw [hr2, Nat.add_mul, Nat.add_comm ((p11l + d2) * B), ← Nat.add_assoc r1]
+      _ = (p00h + d1) + (p11l + d2) * B + (p11h + d3) * (B * B) := by rw [hr1]
+  have h1 : p00l + r1 * B + r2 * (B * B) + r3 * (B * B * B) + c3 * (B * B * B * B) =
+      p00l + (r1 + r2 * B + r3 * (B * B) + c3 * (B * B * B)) * B := by
+    simp only [Nat.add_mul, Nat.mul_assoc, Nat.add_assoc]
+  have h2 : p00l + ((p00h + d1) + (p11l + d2) * B + (p11h + d3) * (B * B)) * B =
+      (p00l + p00h * B) + (d1 + d2 * B + d3 * (B * B)) * B + (p11l + p11h * B) * (B * B) := by
+    simp only [Nat.add_mul, Nat.mul_assoc]
+    ac_rfl
+  have h3 : alo * alo + 2 * (alo * ahi) * B + ahi * ahi * (B * B) =
+      (alo + ahi * B) * (alo + ahi * B) := by
+    rw [Nat.add_mul, Nat.mul_add, Nat.mul_add, Nat.two_mul, Nat.add_mul]
+    have ha : alo * (ahi * B) = alo * ahi * B := (Nat.mul_assoc _ _ _).symm
+    have hb : ahi * B * alo = alo * ahi * B := by
+      rw [Nat.mul_right_comm, Nat.mul_comm ahi alo]
+    have hc : ahi * B * (ahi * B) = ahi * ahi * (B * B) := by
+      rw [Nat.mul_assoc ahi B (ahi * B), Nat.mul_left_comm B ahi B, ← Nat.mul_assoc]
+    rw [ha, hb, hc]
+    ac_rfl
+  rw [h1, hr, h2, h00, hd, h11, h3]
+
+theorem toNat_sqr (a : Fp128) : (sqr a).toNat = (a.toNat * a.toNat) % modulus := by
+  unfold sqr
+  dsimp only
+  rw [(reduce256_spec _ _ _ _).2]
+  have h00 := mulWide_spec a.lo a.lo
+  have h01 := mulWide_spec a.lo a.hi
+  have h11 := mulWide_spec a.hi a.hi
+  have hd1 := addCarry_spec (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0
+  rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at hd1
+  have hd2 := addCarry_spec (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+    (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0)
+  rw [carryOf_of_le_one (addCarryOut_le_one _ _ _)] at hd2
+  have hr1 := addCarry_spec (mulWideHi a.lo a.lo)
+    (addCarryLo (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0) 0
+  rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at hr1
+  have hr2 := addCarry_spec (mulWideLo a.hi a.hi)
+    (addCarryLo (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+      (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+    (addCarryOut (mulWideHi a.lo a.lo)
+      (addCarryLo (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0) 0)
+  rw [carryOf_of_le_one (addCarryOut_le_one _ _ _)] at hr2
+  have hr3 := addCarry_spec (mulWideHi a.hi a.hi)
+    (addCarryOut (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+      (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+    (addCarryOut (mulWideLo a.hi a.hi)
+      (addCarryLo (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+        (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+      (addCarryOut (mulWideHi a.lo a.lo)
+        (addCarryLo (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0) 0))
+  rw [carryOf_of_le_one (addCarryOut_le_one _ _ _)] at hr3
+  have hfull := sqr_combine h00 h01 h11 hd1 hd2 hr1 hr2 hr3
+  have h128 : (2 : Nat) ^ 64 * 2 ^ 64 = 2 ^ 128 := by rw [← Nat.pow_add]
+  have h192 : (2 : Nat) ^ 64 * 2 ^ 64 * 2 ^ 64 = 2 ^ 192 := by
+    rw [← Nat.pow_add, ← Nat.pow_add]
+  have h256 : (2 : Nat) ^ 64 * 2 ^ 64 * 2 ^ 64 * 2 ^ 64 = 2 ^ 256 := by
+    rw [← Nat.pow_add, ← Nat.pow_add, ← Nat.pow_add]
+  rw [h256, h192, h128] at hfull
+  have hprodLt : a.rawNat * a.rawNat < 2 ^ 256 := by
+    have h := Nat.mul_lt_mul_of_lt_of_lt (rawNat_lt a) (rawNat_lt a)
+    rwa [← Nat.pow_add] at h
+  change _ + _ * 2 ^ 256 = a.rawNat * a.rawNat at hfull
+  have hc3z : (addCarryOut (mulWideHi a.hi a.hi)
+      (addCarryOut (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+        (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+      (addCarryOut (mulWideLo a.hi a.hi)
+        (addCarryLo (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+          (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+        (addCarryOut (mulWideHi a.lo a.lo)
+          (addCarryLo (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0) 0))).toNat = 0 := by
+    cases hq : (addCarryOut (mulWideHi a.hi a.hi)
+      (addCarryOut (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+        (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+      (addCarryOut (mulWideLo a.hi a.hi)
+        (addCarryLo (mulWideHi a.lo a.hi) (mulWideHi a.lo a.hi)
+          (addCarryOut (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0))
+        (addCarryOut (mulWideHi a.lo a.lo)
+          (addCarryLo (mulWideLo a.lo a.hi) (mulWideLo a.lo a.hi) 0) 0))).toNat with
+    | zero => rfl
+    | succ k =>
+      exfalso
+      rw [hq, Nat.succ_mul] at hfull
+      exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt
+        (Nat.le_trans (Nat.le_add_left (2 ^ 256) (k * 2 ^ 256))
+          (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_of_eq hfull))) hprodLt)
+  rw [hc3z, Nat.zero_mul, Nat.add_zero] at hfull
+  rw [hfull, toNat, ← Nat.mul_mod]
+
+theorem mul7_spec (a : Fp128) :
+    (mul7 a).Canonical ∧ (mul7 a).toNat = (7 * a.toNat) % modulus := by
+  unfold mul7
+  dsimp only
+  have ha0 := UInt64.toNat_lt a.lo
+  have ha1 := UInt64.toNat_lt a.hi
+  have hp0 := mulWide_spec a.lo 7
+  have hp1 := mulWide_spec a.hi 7
+  have h7 : (7 : UInt64).toNat = 7 := rfl
+  rw [h7] at hp0 hp1
+  have hp0hiLt : (mulWideHi a.lo 7).toNat < 7 := by omega
+  have hp1hiLt : (mulWideHi a.hi 7).toNat < 7 := by omega
+  let s1 := addCarryLo (mulWideHi a.lo 7) (mulWideLo a.hi 7) 0
+  let c1 := addCarryOut (mulWideHi a.lo 7) (mulWideLo a.hi 7) 0
+  let s2 := mulWideHi a.hi 7 + c1
+  have hs1 : s1.toNat + c1.toNat * 2 ^ 64 =
+      (mulWideHi a.lo 7).toNat + (mulWideLo a.hi 7).toNat := by
+    have h := addCarry_spec (mulWideHi a.lo 7) (mulWideLo a.hi 7) 0
+    rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at h
+    exact h
+  have hc1Le : c1.toNat ≤ 1 := addCarryOut_le_one (mulWideHi a.lo 7) (mulWideLo a.hi 7) 0
+  have hs2N : s2.toNat = (mulWideHi a.hi 7).toNat + c1.toNat := by
+    dsimp only [s2]; rw [UInt64.toNat_add]; omega
+  have hs2Lt : s2.toNat ≤ 7 := by omega
+  have hstage1 : (mulWideLo a.lo 7).toNat + s1.toNat * 2 ^ 64 + s2.toNat * 2 ^ 128 =
+      7 * a.rawNat := by
+    unfold rawNat; omega
+  let f := s2 * C_U64
+  have hfN : f.toNat = s2.toNat * 1780711455 := by
+    dsimp only [f]; rw [UInt64.toNat_mul, c_toNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hfLt : f.toNat ≤ 7 * 1780711455 := by omega
+  let u0 := addCarryLo (mulWideLo a.lo 7) f 0
+  let uc0 := addCarryOut (mulWideLo a.lo 7) f 0
+  let u1 := addCarryLo s1 0 uc0
+  let uc1 := addCarryOut s1 0 uc0
+  have hu0 : u0.toNat + uc0.toNat * 2 ^ 64 = (mulWideLo a.lo 7).toNat + f.toNat := by
+    have h := addCarry_spec (mulWideLo a.lo 7) f 0
+    rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at h
+    exact h
+  have huc0Le : uc0.toNat ≤ 1 := addCarryOut_le_one (mulWideLo a.lo 7) f 0
+  have hu1 : u1.toNat + uc1.toNat * 2 ^ 64 = s1.toNat + uc0.toNat := by
+    have h := addCarry_spec s1 0 uc0
+    rw [carryOf_of_le_one huc0Le, UInt64.toNat_zero, Nat.add_zero] at h
+    exact h
+  have huc1Le : uc1.toNat ≤ 1 := addCarryOut_le_one s1 0 uc0
+  have hstage2 : u0.toNat + u1.toNat * 2 ^ 64 + uc1.toNat * 2 ^ 128 =
+      (mulWideLo a.lo 7).toNat + s1.toNat * 2 ^ 64 + s2.toNat * 1780711455 := by
+    omega
+  have hmodEq : (u0.toNat + u1.toNat * 2 ^ 64 + uc1.toNat * 2 ^ 128) % modulus =
+      (7 * a.toNat) % modulus := by
+    have hC : 2 ^ 128 = 1780711455 + modulus := by decide
+    have hstep : ((mulWideLo a.lo 7).toNat + s1.toNat * 2 ^ 64 + s2.toNat * 2 ^ 128) % modulus =
+        ((mulWideLo a.lo 7).toNat + s1.toNat * 2 ^ 64 + s2.toNat * 1780711455) % modulus := by
+      have heq : (mulWideLo a.lo 7).toNat + s1.toNat * 2 ^ 64 + s2.toNat * 2 ^ 128 =
+          ((mulWideLo a.lo 7).toNat + s1.toNat * 2 ^ 64 + s2.toNat * 1780711455) +
+          s2.toNat * modulus := by
+        rw [hC, Nat.mul_add, ← Nat.add_assoc]
+      rw [heq, Nat.add_mul_mod_self_right]
+    rw [hstage2, ← hstep, hstage1, toNat, Nat.mul_mod_mod]
+  by_cases huc : uc1 < 1
+  · rw [ite_eq_left huc]
+    have huc0 := (carry_zero_lt_one _).mp huc
+    rw [huc0, Nat.zero_mul, Nat.add_zero] at hmodEq
+    have hcp := canonicalizePair_spec u0 u1
+    exact ⟨hcp.1, by rw [toNat_eq_rawNat_of_canonical hcp.1, hcp.2, hmodEq]⟩
+  · rw [ite_eq_right huc]
+    have hucNe := mt (carry_zero_lt_one _).mpr huc
+    have huc1 : uc1.toNat = 1 := by omega
+    rw [huc1, Nat.one_mul] at hmodEq
+    have hp0loLt := UInt64.toNat_lt (mulWideLo a.lo 7)
+    have hs1Lt := UInt64.toNat_lt s1
+    have hu0Lt := UInt64.toNat_lt u0
+    have hu1Lt := UInt64.toNat_lt u1
+    have hu10 : u1.toNat = 0 := by omega
+    have hu0Small : u0.toNat < 7 * 1780711455 := by omega
+    have haddN : (u0 + C_U64).toNat = u0.toNat + 1780711455 := by
+      rw [UInt64.toNat_add, c_toNat]; exact Nat.mod_eq_of_lt (by omega)
+    have hcan : (⟨u0 + C_U64, 0⟩ : Fp128).Canonical := by
+      unfold Canonical rawNat; dsimp only; rw [haddN, UInt64.toNat_zero]
+      dsimp only [modulus, fp128Mod]; omega
+    refine ⟨hcan, ?_⟩
+    rw [toNat_eq_rawNat_of_canonical hcan]
+    unfold rawNat; dsimp only
+    rw [haddN, UInt64.toNat_zero, Nat.zero_mul, Nat.add_zero, ← hmodEq, hu10]
+    dsimp only [modulus, fp128Mod]
+    omega
+
+theorem canonical_mul7 (a : Fp128) : (mul7 a).Canonical := (mul7_spec a).1
+
+theorem toNat_mul7 (a : Fp128) : (mul7 a).toNat = (7 * a.toNat) % modulus := (mul7_spec a).2
 
 theorem toNat_sqrN : ∀ (k : Nat) (a : Fp128), (sqrN k a).toNat = a.toNat ^ (2 ^ k) % modulus
   | 0, a => by unfold sqrN; rw [Nat.pow_zero, Nat.pow_one, Nat.mod_eq_of_lt (toNat_lt a)]
