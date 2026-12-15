@@ -776,6 +776,8 @@ pub struct LaneConfig {
   /// Planner options of every proof; the device and RAM budget are the
   /// lane's.
   pub options: Options,
+  /// Optional override for the content-addressed store directory.
+  pub store_dir: Option<PathBuf>,
 }
 
 /// What a lane run proved: the verified root and the trace shards of the claim
@@ -3283,6 +3285,8 @@ pub struct AggregateConfig {
   /// the supplied claims assume their binding and the root discharges it.
   pub binding_proof: Option<Address>,
   pub options: Options,
+  /// Optional override for the content-addressed store directory.
+  pub store_dir: Option<PathBuf>,
 }
 
 fn store_address(hex: &str) -> Result<Address, String> {
@@ -3331,7 +3335,7 @@ pub fn aggregate(
       (None, Some(bytes)) => Some(BindingSource::Bytes(bytes)),
       (None, None) => None,
     },
-    store_dir: None,
+    store_dir: config.store_dir.clone(),
     cache_dir: None,
   };
   aggregate_controller::aggregate::run(
@@ -3380,6 +3384,7 @@ pub fn prove_lanes(
   controller.select = config.select.clone();
   controller.assume_binding = config.assume_binding;
   controller.binding_proof = config.binding_proof.clone();
+  controller.store_dir = config.store_dir.clone();
   let text = lanes::run(&controller, &backend, env, &config.manifest)?;
   if !config.claims_only {
     return Ok(LaneResult::Root(
@@ -3412,6 +3417,8 @@ pub struct CatalogConfig {
   pub use_cache: bool,
   pub write_outputs: bool,
   pub options: Options,
+  /// Optional override for the content-addressed store directory.
+  pub store_dir: Option<PathBuf>,
 }
 
 /// `ix aggregate --ixc` for the formal provers: every join of the catalog's
@@ -3427,7 +3434,7 @@ pub fn aggregate_catalog(
   let controller = catalog::Config {
     use_cache: config.use_cache,
     write_outputs: config.write_outputs,
-    store_dir: None,
+    store_dir: config.store_dir.clone(),
     cache_dir: None,
   };
   let proofs: Vec<String> = config.proofs.iter().map(Address::hex).collect();

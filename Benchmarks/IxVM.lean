@@ -106,11 +106,12 @@ def prove (p : Cli.Parsed) (ctx : FormalAggregate.Context) (ixe name out : Strin
   let (_, handle) ← Ix.Check.loadBoundIxe one
   let options ← hostOptions p
   let lanes := Ix.Cli.BenchCmd.proveShards
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.LaneConfig := {
     manifest, lanes, device := options.device
     maxRamBytes := ((p.flag? "max-ram").map (·.as! Nat)).map (· * 1024^3) |>.getD 0
     execJobs := 0, structuralAbove := defaultStructuralAbove, outManifest := some proven
-    select := none, bindingProof := none, options := options.job
+    select := none, bindingProof := none, options := options.job, storeDir
     useCache := false, useIndex := false, claimsOnly := false, assumeBinding := false }
   let (result, proveSeconds, provePeak) ← measured
     (FormalProver.proveLanes ctx.ixvmSystem ctx.aggrSystem handle config)

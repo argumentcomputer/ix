@@ -2411,11 +2411,12 @@ private def proveManifest (p : Cli.Parsed) (ixvm : Selected) (options : HostOpti
   let lanes := if options.device.isSome then 1 else max 1 jobs
   let maxRam := ((p.flag? "max-ram").map (·.as! Nat)).map (· * 1024^3) |>.getD 0
   let aggr ← (← aggregationArtifact p ixvm.registry).system
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.LaneConfig := {
     manifest, lanes, device := options.device, maxRamBytes := maxRam
     execJobs := ((p.flag? "exec-jobs").map (·.as! Nat)).getD 0
     structuralAbove := 0, outManifest := (p.flag? "out-ixes").map (·.as! String)
-    select := ids, bindingProof := none, options := options.job
+    select := ids, bindingProof := none, options := options.job, storeDir
     useCache := true, useIndex := !(p.hasFlag "no-index"), claimsOnly := true
     fresh := p.hasFlag "fresh"
     assumeBinding := p.hasFlag "assume-binding" }

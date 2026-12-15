@@ -69,7 +69,8 @@ use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
   decode_wrapper, index_claim, load_cached, persist_cached,
-  persist_cached_claim, persist_wrapper, read_store, write_store,
+  persist_cached_claim, persist_wrapper, read_store, resolve_cache_root,
+  resolve_store_dir, write_store,
 };
 use crate::{format_gib, panic_text};
 
@@ -94,10 +95,11 @@ pub struct Config {
   /// refinement of it (a refinement this run makes is still checkpointed).
   pub fresh: bool,
   pub out_manifest: Option<PathBuf>,
-  /// The content-addressed store; `None` is `~/.ix/store`.
+  /// The content-addressed store; `None` is `IX_STORE_DIR` or `~/.ix/store`.
   pub store_dir: Option<PathBuf>,
   /// The aggregate cache, shard-proof index and refined manifests; `None`
-  /// is `AIUR_LANES_CACHE_DIR`, or `~/.ix/cache`.
+  /// is `AIUR_LANES_CACHE_DIR`, `IX_CACHE_DIR`, `<store>/.cache` when a
+  /// custom store is active, or `~/.ix/cache`.
   pub cache_root: Option<PathBuf>,
   /// Prove claims only: no joins and no root; the run ends when every
   /// selected claim is proven, and returns one `id address` line per claim.
@@ -142,26 +144,11 @@ impl Config {
   }
 
   fn store_dir(&self) -> Result<PathBuf, String> {
-    match &self.store_dir {
-      Some(dir) => Ok(dir.clone()),
-      None => {
-        let home =
-          std::env::var_os("HOME").ok_or("no HOME environment variable")?;
-        Ok(PathBuf::from(home).join(".ix").join("store"))
-      },
-    }
+    resolve_store_dir(self.store_dir.as_deref())
   }
 
   fn cache_root(&self) -> Result<PathBuf, String> {
-    if let Some(dir) = &self.cache_root {
-      return Ok(dir.clone());
-    }
-    if let Some(dir) = std::env::var_os("AIUR_LANES_CACHE_DIR") {
-      return Ok(PathBuf::from(dir));
-    }
-    let home =
-      std::env::var_os("HOME").ok_or("no HOME environment variable")?;
-    Ok(PathBuf::from(home).join(".ix").join("cache"))
+    resolve_cache_root(self.cache_root.as_deref(), self.store_dir.as_deref())
   }
 }
 

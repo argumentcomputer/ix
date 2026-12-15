@@ -439,13 +439,15 @@ def aggregateCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     let some address := Address.fromString hex
       | throw (IO.userError s!"expected a 64-character hex address, got {hex}")
     pure address.hash
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.CatalogConfig := {
     members := members.map fun (m, _, _) => {
       label := m.label, claim := Ix.Claim.ser m.claim, bindingSection := m.bindingSection
       literalClass := m.literalClass.map (·.hash)
       axiomLeaves := (m.axiomTree.map (·.leaves.map (·.hash))).getD #[] }
     proofs, expectedRoot := Ix.Claim.ser expected, device := options.device
-    options := options.job, useCache := !(p.hasFlag "no-cache"), writeOutputs := true }
+    options := options.job, storeDir
+    useCache := !(p.hasFlag "no-cache"), writeOutputs := true }
   let address ← match ← (FormalProver.aggregateCatalog ctx.ixvmSystem ctx.aggrSystem
       config).toBaseIO with
     | .ok bytes => pure (⟨bytes⟩ : Address)

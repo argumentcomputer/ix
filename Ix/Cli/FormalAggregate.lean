@@ -971,11 +971,12 @@ def runController (p : Cli.Parsed)
           noBindingProof p ctx ixe manifestView.shards.size
     IO.FS.withTempDir fun scratch => do
       let out := ((p.flag? "out-ixes").map (·.as! String)).getD (scratch / "proven.ixes").toString
+      let storeDir := (← Store.customStoreDir?).map (·.toString)
       let config : FormalProver.LaneConfig := {
         manifest := ixes.toString, lanes, device := options.device, maxRamBytes := maxRam
         execJobs := ((p.flag? "exec-jobs").map (·.as! Nat)).getD 0
         structuralAbove := above, outManifest := some out, select := none
-        bindingProof := binding.map (·.1.hash), options := options.job
+        bindingProof := binding.map (·.1.hash), options := options.job, storeDir
         useCache := !(p.hasFlag "no-cache"), useIndex := !(p.hasFlag "no-index")
         fresh := p.hasFlag "fresh"
         claimsOnly := false, assumeBinding := false }
@@ -1026,12 +1027,13 @@ def run (p : Cli.Parsed) : IO UInt32 := do
     let some address := Address.fromString hex
       | throw (IO.userError s!"expected a 64-character hex address, got {hex}")
     pure address.hash
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.AggregateConfig := {
     manifest := ixes, proofs, lanes, device := options.device
     execAhead := ((p.flag? "exec-ahead").map (·.as! Nat)).getD 1
     structuralAbove := above, reproveSlot, subtree
     bindingProof := if readOnly then none else binding.map (·.1.hash)
-    options := options.job, planOnly := p.hasFlag "plan-only"
+    options := options.job, storeDir, planOnly := p.hasFlag "plan-only"
     useCache := !(p.hasFlag "no-cache"), writeOutputs := !(p.hasFlag "no-write")
     wrapRoot := p.hasFlag "wrap-root", assumeBinding := false }
   let bindingBytes := if readOnly then binding.map (·.2) else none
