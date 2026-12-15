@@ -46,6 +46,7 @@ import IxCCCorrect.TrapFreeB
 import IxCCCorrect.Ep1Bridge.Shipped
 import IxCCCorrect.CellsNatLibEqns
 import IxCCCorrect.CellsEndToEnd
+import IxCCCorrect.CellsShipped
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1475,3 +1476,21 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.cells_opt_endToEnd_agrees_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.cells_opt_endToEnd_agrees_of_shapeT
+
+/-- info: 'IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shape
+
+/-- info: 'IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shapeT
+
+/-- info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shape
+
+/-- info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shapeT
+
+/-- info: 'IxCC.Correct.cells_shipped_tier1_of_trailer_transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_shipped_tier1_of_trailer_transfer
+
+/-- info: 'IxCC.Correct.cells_shipped_tier2_of_trailer_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_shipped_tier2_of_trailer_kept
