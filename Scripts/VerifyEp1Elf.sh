@@ -5,18 +5,27 @@
 # (for a tiling2-* profile: Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound)
 #
 # Usage:
-#   Scripts/VerifyEp1Elf.sh [--profile PROFILE] [--out ELF] [--check-digest] [existing-ELF]
+#   Scripts/VerifyEp1Elf.sh [--profile PROFILE] [--region BYTES|default] [--stack BYTES] [--out ELF]
+#                           [--check-digest] [existing-ELF]
 #   Scripts/VerifyEp1Elf.sh [--profile PROFILE] --closures-only
 #   Scripts/VerifyEp1Elf.sh [--profile PROFILE] --derive-pins
 #
 # PROFILE is compact or balanced (1-hop compiled-trace-v1 outer keys) or tiling2-compact or
 # tiling2-balanced (the terminal outer keys of the 4-hop lean-tiling2-v1 ladder, tools/ep1-tiling2).
 #
+# --region and --stack set the executable's memory region and stack (`ixcc compile --region`,
+# `--stack`). The ELF reads standard input into the last region/32 bytes of the region and refuses
+# larger input (exit 76), so the default region of ixcc, 64 MiB, admits frames under 2 MiB. A 1-hop
+# frame is about 8 MB (a 559 KB key and a 7.4 MB proof), so the 1-hop profiles default to
+# --region 1073741824 (32 MiB of input, 992 MiB of heap); the tiling2 profiles keep ixcc's default.
+# --region default selects ixcc's default. The layout changes the ELF's bytes but not the Route D pins.
+#
 # Without an ELF argument the script compiles the ELF to --out (default
 # .lake/ep1/ep1-<profile>.elf) and keeps it; with one it checks that file. A successful check
-# prints the ELF's BLAKE3 digest. --check-digest also requires that digest to equal the profile's
-# line `<profile> <blake3> <bytes>` in Scripts/Ep1/elf-digests.txt, recorded once two builds of the ELF
-# gave the same bytes. --closures-only checks the two closures against the pins
+# prints the ELF's BLAKE3 digest. --check-digest also requires that digest to equal the line
+# `<key> <blake3> <bytes>` in Scripts/Ep1/elf-digests.txt, recorded once two builds of the ELF gave
+# the same bytes; the key is the profile, followed by `:region=BYTES` and `:stack=BYTES` when
+# those are passed to ixcc. --closures-only checks the two closures against the pins
 # without an executable. --derive-pins prints the four Route D pins of the current sources (needed
 # after a key rotation; see `lake exe ep1-pinned-keys`) and checks nothing; it needs `ix`, `jq` and
 # `b3sum` but no IxCC build (about 3 minutes and 12 GB). IX and B3SUM override the `ix` executable
@@ -25,12 +34,27 @@
 # Exit status: 0 on success, 2 on a usage error, 3 when Route D rejects, 4 when --check-digest fails.
 set -euo pipefail
 
-usage="usage: $0 [--profile compact|balanced|tiling2-compact|tiling2-balanced] [--out ELF] [--check-digest] [existing-ELF|--closures-only|--derive-pins]"
+usage="usage: $0 [--profile compact|balanced|tiling2-compact|tiling2-balanced] [--region BYTES|default] [--stack BYTES] [--out ELF] [--check-digest] [existing-ELF|--closures-only|--derive-pins]"
 profile=compact
 out=
 check_digest=0
+region=
+stack=
 while (( $# > 0 )); do
   case "$1" in
+    --region|--stack)
+      if (( $# < 2 )); then echo "$usage" >&2; exit 2; fi
+      if [[ $1 == --region ]]; then region=$2; else stack=$2; fi
+      shift 2
+      ;;
+    --region=*)
+      region=${1#--region=}
+      shift
+      ;;
+    --stack=*)
+      stack=${1#--stack=}
+      shift
+      ;;
     --profile)
       if (( $# < 2 )); then echo "$usage" >&2; exit 2; fi
       profile=$2
@@ -145,6 +169,25 @@ esac
 theorem=${verifier}_sound_bits_124_ep1
 helpers=${helpers:-Scripts/Ep1/Ep1Helpers.lean}
 theorem_src=${theorem_src:-Scripts/Ep1/Ep1Theorem.lean}
+# The executable's layout (see the header) and the digest-file key it selects.
+if [[ -z $region ]]; then
+  case $profile in
+    compact|balanced) region=1073741824 ;;
+    *) region=default ;;
+  esac
+fi
+layout=()
+digest_key=$profile
+for opt in region stack; do
+  val=${!opt}
+  if [[ -z $val || ( $opt == region && $val == default ) ]]; then continue; fi
+  if [[ ! $val =~ ^[1-9][0-9]*$ ]]; then
+    echo "--$opt takes a number of bytes, not '$val'" >&2
+    exit 2
+  fi
+  layout+=("--$opt" "$val")
+  digest_key+=":$opt=$val"
+done
 if [[ $mode != derive && -z $target ]]; then
   echo "profile $profile has no Route D pins yet: run --derive-pins, review the theorem, commit the pins" >&2
   exit 2
@@ -213,7 +256,7 @@ ulimit -s 262144
 if [[ $mode == build ]]; then
   .lake/build/bin/ixcc compile "$work/bin.ixe" --equations "$work/bin.ixe.equations.json" \
     --root "$verifier" -o "$work/ep1.o" \
-    --exe "$elf" --stdin --rc on --opt --embed-cert
+    --exe "$elf" --stdin --rc on --opt --embed-cert "${layout[@]}"
 fi
 set +e
 "$work/route" "$elf" "$work/bin.ixe" "$work/thm.ixe" "$target" "$env_root" "$thm_digest" "$spec" \
@@ -238,9 +281,9 @@ case "$profile" in
 esac
 echo "Bind the intended public claims independently."
 if (( check_digest )); then
-  want=$(awk -v p="$profile" '$1 == p { print $2 }' "$root/Scripts/Ep1/elf-digests.txt")
+  want=$(awk -v p="$digest_key" '$1 == p { print $2 }' "$root/Scripts/Ep1/elf-digests.txt")
   if [[ -z $digest || $digest != "$want" ]]; then
-    echo "ELF BLAKE3 ${digest:-(none)} differs from Scripts/Ep1/elf-digests.txt ($profile: ${want:-no line})" >&2
+    echo "ELF BLAKE3 ${digest:-(none)} differs from Scripts/Ep1/elf-digests.txt ($digest_key: ${want:-no line})" >&2
     exit 4
   fi
   echo "ELF BLAKE3 matches Scripts/Ep1/elf-digests.txt."
