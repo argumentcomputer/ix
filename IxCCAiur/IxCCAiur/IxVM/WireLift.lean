@@ -4953,7 +4953,11 @@ private theorem getPayload_variant_of_claim {v : UInt64} {val : UInt8} {s s' : I
                 · rename_i hv; obtain ⟨_, _, _, hp⟩ := Ixon.Verify.TagN.bind_ok_inv h
                   obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hp
                   exact eq_of_beq hv
-                · exact (Ixon.Verify.TagN.throw_ok_false h).elim
+                · split at h
+                  · rename_i hv; obtain ⟨_, _, _, hp⟩ := Ixon.Verify.TagN.bind_ok_inv h
+                    obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hp
+                    exact eq_of_beq hv
+                  · exact (Ixon.Verify.TagN.throw_ok_false h).elim
 
 private theorem claimKind_of_variant_3 {k : ClaimKind} (h : claimVariantOfKind k = 3) :
     k = .eval := by

@@ -78,38 +78,41 @@ def encodeTrimmedLEAcc (x : Nat) : Nat → Wire.ByteList → Wire.ByteList
 /-- End of `TagN` rung 5 (4 trailing bytes). -/
 @[inline] def tagNEnd5 (f : Nat) : Nat := tagNEnd4 f + 4294967296
 
+/-- Inner `TagN` wire encoder for 2/3/4/8-byte rungs (`v ≥ r2`). -/
+def encodeTagNBodyLarge (hdrBase r2 r3 r4 r5 v : Nat) (tail : Wire.ByteList) :
+    Option Wire.ByteList :=
+  if Nat.blt v r3 then
+    some (.cons (Nat.mod hdrBase 256) (encodeTrimmedLEAcc (Nat.sub v r2) 2 tail))
+  else if Nat.blt v r4 then
+    some (.cons (Nat.mod (Nat.add hdrBase 1) 256) (encodeTrimmedLEAcc (Nat.sub v r3) 3 tail))
+  else if Nat.blt v r5 then
+    some (.cons (Nat.mod (Nat.add hdrBase 2) 256) (encodeTrimmedLEAcc (Nat.sub v r4) 4 tail))
+  else
+    some (.cons (Nat.mod (Nat.add hdrBase 3) 256) (encodeTrimmedLEAcc (Nat.sub v r5) 8 tail))
+
+/-- Inner `TagN` wire encoder taking pre-selected `(lead, mbit, r1..r5, base)` parameters
+    so `IxCC.Translate` sees flat `Nat.blt` dispatch with zero nested `f`-branches or `Decidable` terms. -/
+def encodeTagNBody (lead mbit r1 r2 r3 r4 r5 base v : Nat) (tail : Wire.ByteList) :
+    Option Wire.ByteList :=
+  if !(Nat.blt v tagNMaxU64) then none
+  else if Nat.blt v r1 then
+    some (.cons (Nat.mod (Nat.add base v) 256) tail)
+  else if Nat.blt v r2 then
+    let d := Nat.sub v r1
+    some (.cons (Nat.mod (Nat.add base (Nat.add lead (Nat.div d 256))) 256)
+                (.cons (Nat.mod d 256) tail))
+  else
+    encodeTagNBodyLarge (Nat.add base (Nat.add lead mbit)) r2 r3 r4 r5 v tail
+
 /-- Fail-closed canonical `Ixon` v5 `TagN(f, flag, value)` encoder matching `Ixon.putTagN`.
     Returns `none` whenever `v ≥ 2^64` so values never silently truncate to `UInt64`. -/
 def encodeTagNAcc? (f flag v : Nat) (tail : Wire.ByteList) : Option Wire.ByteList :=
-  if !(Nat.blt v tagNMaxU64) then none
+  if Nat.beq f 0 then
+    encodeTagNBody 128 64 128 16512 82048 16859264 4311826560 (Nat.mul flag 256) v tail
+  else if Nat.beq f 2 then
+    encodeTagNBody 32 16 32 4128 69664 16846880 4311814176 (Nat.mul flag 64) v tail
   else
-    let shift := if Nat.beq f 0 then 256 else if Nat.beq f 2 then 64 else 16
-    let lead  := if Nat.beq f 0 then 128 else if Nat.beq f 2 then 32 else 8
-    let mbit  := if Nat.beq f 0 then 64  else if Nat.beq f 2 then 16 else 4
-    let r1 := tagNEnd1 f
-    let r2 := tagNEnd2 f
-    let r3 := tagNEnd3 f
-    let r4 := tagNEnd4 f
-    let r5 := tagNEnd5 f
-    let base := Nat.mul flag shift
-    if v < r1 then
-      some (.cons (Nat.mod (Nat.add base v) 256) tail)
-    else if v < r2 then
-      let d := v - r1
-      some (.cons (Nat.mod (Nat.add base (Nat.add lead (Nat.div d 256))) 256)
-                  (.cons (Nat.mod d 256) tail))
-    else if v < r3 then
-      some (.cons (Nat.mod (Nat.add base (Nat.add lead mbit)) 256)
-                  (encodeTrimmedLEAcc (v - r2) 2 tail))
-    else if v < r4 then
-      some (.cons (Nat.mod (Nat.add base (Nat.add (Nat.add lead mbit) 1)) 256)
-                  (encodeTrimmedLEAcc (v - r3) 3 tail))
-    else if v < r5 then
-      some (.cons (Nat.mod (Nat.add base (Nat.add (Nat.add lead mbit) 2)) 256)
-                  (encodeTrimmedLEAcc (v - r4) 4 tail))
-    else
-      some (.cons (Nat.mod (Nat.add base (Nat.add (Nat.add lead mbit) 3)) 256)
-                  (encodeTrimmedLEAcc (v - r5) 8 tail))
+    encodeTagNBody 8 4 8 1032 66568 16843784 4311811080 (Nat.mul flag 16) v tail
 
 @[inline] def encodeTagN0Acc? (v : Nat) (tail : Wire.ByteList) : Option Wire.ByteList :=
   encodeTagNAcc? 0 0 v tail
@@ -582,9 +585,11 @@ def readContractFieldsLoop :
     Except String (Nat × Nat)
   | [], ver?, kind?, code? =>
     match ver?, kind?, code? with
-    | some 4, some k, some c =>
-      if Nat.blt c 256 then .ok (k, c)
-      else .error (str% "IxonLite: reserved semantic contract bits")
+    | some v, some k, some c =>
+      if Nat.beq v 4 then
+        if Nat.blt c 256 then .ok (k, c)
+        else .error (str% "IxonLite: reserved semantic contract bits")
+      else .error (str% "IxonLite: unsupported semantic contract version")
     | some _, _, _ => .error (str% "IxonLite: unsupported semantic contract version")
     | _, _, _ => .error (str% "IxonLite: missing semantic contract field")
   | (nm, val) :: rest, ver?, kind?, code? =>
@@ -619,7 +624,7 @@ def collectExprTablesLite (hashWords : Wire.ByteList → DigestWords)
       | none =>
         match lookupNameAddr nm addrEnv with
         | some a => .ok { tbl1 with refs := insertSortedDigest a tbl1.refs }
-        | none   => .error "IxonLite: unresolved constant reference"
+        | none   => .error (str% "IxonLite: unresolved constant reference")
   | .app fn arg _, tbl =>
     match collectExprTablesLite hashWords addrEnv mutCtx lvlParams fn tbl with
     | .error e => .error e
@@ -649,7 +654,7 @@ def collectExprTablesLite (hashWords : Wire.ByteList → DigestWords)
     .ok { tbl with refs := insertSortedDigest a tbl.refs, blobs := insertBlobUnique a bs tbl.blobs }
   | .proj typeName _ struct _, tbl =>
     match lookupNameAddr typeName addrEnv with
-    | none => .error "IxonLite: unresolved projection type"
+    | none => .error (str% "IxonLite: unresolved projection type")
     | some a =>
       let tbl1 := { tbl with refs := insertSortedDigest a tbl.refs }
       collectExprTablesLite hashWords addrEnv mutCtx lvlParams struct tbl1
@@ -658,8 +663,8 @@ def collectExprTablesLite (hashWords : Wire.ByteList → DigestWords)
       collectExprTablesLite hashWords addrEnv mutCtx lvlParams inner tbl
     else
       .error (str% "IxonLite: non-contract metadata is outside E12-lite")
-  | .fvar _ _, _ => .error "IxonLite: free variable in constant"
-  | .mvar _ _, _ => .error "IxonLite: metavariable in constant"
+  | .fvar _ _, _ => .error (str% "IxonLite: free variable in constant")
+  | .mvar _ _, _ => .error (str% "IxonLite: metavariable in constant")
 
 /-- Lower a list of `Ix.Level`s into `univs` table indices. -/
 def lowerLevelsLite (lvlParams : List Ix.Name) (univs : List (Wire.ByteList × LiteUniv)) :
@@ -667,10 +672,10 @@ def lowerLevelsLite (lvlParams : List Ix.Name) (univs : List (Wire.ByteList × L
   | [] => .ok []
   | l :: ls =>
     match levelToLiteUniv lvlParams l with
-    | none => .error "IxonLite: unsupported or unresolved universe level"
+    | none => .error (str% "IxonLite: unsupported or unresolved universe level")
     | some cu =>
       match lookupUnivIdx cu 0 univs with
-      | none => .error "IxonLite: missing universe table entry"
+      | none => .error (str% "IxonLite: missing universe table entry")
       | some i =>
         match lowerLevelsLite lvlParams univs ls with
         | .error e => .error e
@@ -717,7 +722,7 @@ def lowerExprLite (hashWords : Wire.ByteList → DigestWords)
     match lowerLevelsLite lvlParams tbl.univs [lvl] with
     | .ok [uIdx] => .ok (.sort uIdx)
     | .error e   => .error e
-    | _          => .error "IxonLite: unexpected sort level list"
+    | _          => .error (str% "IxonLite: unexpected sort level list")
   | .const nm lvls _ =>
     match lowerLevelsLite lvlParams tbl.univs lvls.toList with
     | .error e => .error e
@@ -726,10 +731,10 @@ def lowerExprLite (hashWords : Wire.ByteList → DigestWords)
       | some recIdx => .ok (.recur recIdx uIdxs)
       | none =>
         match lookupNameAddr nm addrEnv with
-        | none => .error "IxonLite: unresolved constant reference"
+        | none => .error (str% "IxonLite: unresolved constant reference")
         | some a =>
           match lookupDigestIdx a 0 tbl.refs with
-          | none => .error "IxonLite: missing ref table entry"
+          | none => .error (str% "IxonLite: missing ref table entry")
           | some rIdx => .ok (.ref rIdx uIdxs)
   | .app fn arg _ =>
     match lowerExprLite hashWords addrEnv mutCtx lvlParams tbl fn with
@@ -765,19 +770,19 @@ def lowerExprLite (hashWords : Wire.ByteList → DigestWords)
   | .lit (.natVal n) _ =>
     let a := hashWords (natToBytesLE n)
     match lookupDigestIdx a 0 tbl.refs with
-    | none => .error "IxonLite: missing nat literal ref"
+    | none => .error (str% "IxonLite: missing nat literal ref")
     | some rIdx => .ok (.nat rIdx)
   | .lit (.strVal s) _ =>
     let a := hashWords (symToWire (Sym.ofString s))
     match lookupDigestIdx a 0 tbl.refs with
-    | none => .error "IxonLite: missing string literal ref"
+    | none => .error (str% "IxonLite: missing string literal ref")
     | some rIdx => .ok (.str rIdx)
   | .proj typeName fieldIdx struct _ =>
     match lookupNameAddr typeName addrEnv with
-    | none => .error "IxonLite: unresolved projection type"
+    | none => .error (str% "IxonLite: unresolved projection type")
     | some a =>
       match lookupDigestIdx a 0 tbl.refs with
-      | none => .error "IxonLite: missing projection type ref"
+      | none => .error (str% "IxonLite: missing projection type ref")
       | some rIdx =>
         match lowerExprLite hashWords addrEnv mutCtx lvlParams tbl struct with
         | .error e => .error e
@@ -792,8 +797,8 @@ def lowerExprLite (hashWords : Wire.ByteList → DigestWords)
         | .ok lowered => applyContractLiteToExpr cKind cCode lowered
     else
       .error (str% "IxonLite: non-contract metadata is outside E12-lite")
-  | .fvar _ _ => .error "IxonLite: free variable in constant"
-  | .mvar _ _ => .error "IxonLite: metavariable in constant"
+  | .fvar _ _ => .error (str% "IxonLite: free variable in constant")
+  | .mvar _ _ => .error (str% "IxonLite: metavariable in constant")
 
 /-! ## Section 5: Canonical `Ixon.Constant` Wire Assembly -/
 
@@ -1041,7 +1046,7 @@ def collectIndCtors (env : IxElabEnv) : List Ix.Name → Except String (List Ix.
       match collectIndCtors env rest with
       | .error e => .error e
       | .ok cs   => .ok (cval :: cs)
-    | _ => .error "IxonLite: missing constructor for inductive"
+    | _ => .error (str% "IxonLite: missing constructor for inductive")
 
 def buildIndMutCtx (indName : Ix.Name) (ctors : List Ix.ConstructorVal) : List (Ix.Name × Nat) :=
   let rec go (idx : Nat) : List Ix.ConstructorVal → List (Ix.Name × Nat)
@@ -1325,7 +1330,7 @@ def compileConstOrderLiteLoop (hashWords : Wire.ByteList → DigestWords)
   | [], acc => .ok acc
   | nm :: rest, acc =>
     match env.find? nm with
-    | none => .error "IxonLite: missing constant in constOrder"
+    | none => .error (str% "IxonLite: missing constant in constOrder")
     | some ci =>
       match compileOneConstLiteWith hashWords env acc ci with
       | .error e => .error e

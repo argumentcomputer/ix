@@ -208,20 +208,24 @@ def hexDigitVal? (c : Char) : Option Nat :=
   else if Nat.ble 65 n && Nat.ble n 70 then some (Nat.add 10 (Nat.sub n 65))
   else none
 
-/-- Parse a 64-character hex string into a 32-byte `Address`. -/
-def parseHexBytesAux : List Char → List UInt8 → Nat → Option ByteArray
-  | [], revAcc, cnt =>
+/-- Parse a 64-character hex string into a 32-byte `Address` via 1-step structural list recursion. -/
+def parseHexBytesAux : List Char → Option Nat → List UInt8 → Nat → Option ByteArray
+  | [], none, revAcc, cnt =>
     if Nat.beq cnt 32 then some ⟨Array.mk revAcc.reverse⟩ else none
-  | c1 :: c2 :: rest, revAcc, cnt =>
-    match hexDigitVal? c1, hexDigitVal? c2 with
-    | some hi, some lo =>
+  | [], some _, _, _ => none
+  | c :: rest, none, revAcc, cnt =>
+    match hexDigitVal? c with
+    | some hi => parseHexBytesAux rest (some hi) revAcc cnt
+    | none => none
+  | c :: rest, some hi, revAcc, cnt =>
+    match hexDigitVal? c with
+    | some lo =>
       let byte : UInt8 := UInt8.ofNat (Nat.add (Nat.mul hi 16) lo)
-      parseHexBytesAux rest (byte :: revAcc) (Nat.add cnt 1)
-    | _, _ => none
-  | _, _, _ => none
+      parseHexBytesAux rest none (byte :: revAcc) (Nat.add cnt 1)
+    | none => none
 
 def parseHexAddress (hex : String) : Option Address :=
-  match parseHexBytesAux hex.toList [] 0 with
+  match parseHexBytesAux hex.toList none [] 0 with
   | some ba => some ⟨ba⟩
   | none => none
 
@@ -452,8 +456,13 @@ def extractFieldNames (fullStructName : Ix.Name) (fieldsStx : Stx) : List Ix.Nam
       if Syntax.isOfKind fieldStx SyntaxKind.fieldDecl then
         let args := Syntax.getArgs fieldStx
         let idsNode := match args[0]? with
-          | some (.atom _ (s% "(")) | some (.atom _ (s% "{")) => Syntax.getArg fieldStx 2
-          | _ => Syntax.getArg fieldStx 1
+          | some a0 =>
+            match a0 with
+            | .atom _ s =>
+              if Sym.beq s (s% "(") || Sym.beq s (s% "{") then Syntax.getArg fieldStx 2
+              else Syntax.getArg fieldStx 1
+            | _ => Syntax.getArg fieldStx 1
+          | none => Syntax.getArg fieldStx 1
         goIds (Syntax.getArgs idsNode).toList tail
       else tail
   goFields (Syntax.getArgs fieldsStx).toList

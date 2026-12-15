@@ -67,6 +67,21 @@ pub const U32_SPEC_DEPTH: u64 = 16;
 /// `tools/ixvm-c.certified-bindings.json` (Wave 18 Finding 47).
 pub const CANONICAL_IXVM_ALLOWLIST_COUNT: u64 = 31;
 
+/// Canonical count of audited certified bindings pinned in
+/// `tools/frontend.certified-bindings.json` (`blake3.hash_words` +
+/// `ixvm.bytes.digest_words_eq`).
+pub const CANONICAL_FRONTEND_ALLOWLIST_COUNT: u64 = 2;
+
+/// Committed `tools/frontend.certified-bindings.json` embedded at compile time
+/// so certified frontend pin checks always match the checked-in allowlist.
+pub const EMBEDDED_FRONTEND_ALLOWLIST_BYTES: &[u8] =
+  include_bytes!("../../../tools/frontend.certified-bindings.json");
+
+/// Canonical BLAKE3 digest of `tools/frontend.certified-bindings.json`.
+pub fn canonical_frontend_allowlist_blake3() -> Digest {
+  Digest::of(EMBEDDED_FRONTEND_ALLOWLIST_BYTES)
+}
+
 /// Fallback canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`
 /// (Wave 18 Finding 47).
 pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
@@ -250,10 +265,39 @@ pub enum PinPolicy {
   /// `--params-entry` provenance and bytecode ABI invariants.
   #[default]
   CertifiedIxvm,
+  /// Production fail-closed policy for a certified compiled frontend circuit
+  /// (`verifyParsePure`, `verifyElabStxPure`, `verifyElabPure`,
+  /// `verifyElabIxonLitePure`): enforces every `--params-entry`, `S8-04`
+  /// clock/row-cap, and bytecode ABI invariant while pinning the frontend
+  /// circuit's `root_address` and certified-bindings allowlist (unfused:
+  /// `inline_fuse == false`, `const_fold == false`,
+  /// `params_stream_entry != true`).
+  CertifiedFrontend {
+    expected_root_address: Digest,
+    expected_allowlist_blake3: Digest,
+    expected_allowlist_count: u64,
+  },
   /// Explicit opt-in for uncertified/benchmark artifacts: still checks format,
   /// digests, byte lengths, embedding, and entry match, while permitting
   /// uncertified build flags.
   AllowUncertified,
+}
+
+impl PinPolicy {
+  /// Convenience constructor for [`PinPolicy::CertifiedFrontend`] using the
+  /// canonical committed `tools/frontend.certified-bindings.json` allowlist.
+  pub fn certified_frontend(expected_root_address: Digest) -> Self {
+    Self::CertifiedFrontend {
+      expected_root_address,
+      expected_allowlist_blake3: canonical_frontend_allowlist_blake3(),
+      expected_allowlist_count: CANONICAL_FRONTEND_ALLOWLIST_COUNT,
+    }
+  }
+
+  /// Whether this policy enforces the full certified `--params-entry` contract.
+  pub fn is_certified(self) -> bool {
+    matches!(self, Self::CertifiedIxvm | Self::CertifiedFrontend { .. })
+  }
 }
 
 /// Verified metadata recorded in execution and proof reports.
@@ -585,7 +629,7 @@ pub fn check_pin_bytes_with_policy(
   {
     mismatches.push(format!("entry: expected {want:?}, pin {got:?}"));
   }
-  if policy == PinPolicy::CertifiedIxvm {
+  if policy.is_certified() {
     match entry.as_deref() {
       None => mismatches.push("entry: missing required IxVM entrypoint".into()),
       Some(got) if got != crate::IXVM_ENTRY => mismatches
@@ -737,23 +781,67 @@ pub fn check_pin_bytes_with_policy(
          rom_depth={rd}, u32_d={ud}",
       ));
     }
-    let expected_root = canonical_ixvm_root_address();
+    let (
+      expected_root,
+      expected_allowlist_count,
+      expected_allowlist,
+      root_label,
+      require_unfused,
+    ) = match policy {
+      PinPolicy::CertifiedIxvm => (
+        canonical_ixvm_root_address(),
+        CANONICAL_IXVM_ALLOWLIST_COUNT,
+        canonical_ixvm_allowlist_blake3(),
+        "canonical IxVM verify root",
+        false,
+      ),
+      PinPolicy::CertifiedFrontend {
+        expected_root_address,
+        expected_allowlist_blake3,
+        expected_allowlist_count,
+      } => (
+        expected_root_address,
+        expected_allowlist_count,
+        expected_allowlist_blake3,
+        "pinned certified frontend root",
+        true,
+      ),
+      PinPolicy::AllowUncertified => {
+        unreachable!("checked policy.is_certified()")
+      },
+    };
+    if require_unfused {
+      if inline_fuse != Some(false) {
+        mismatches.push(format!(
+          "inline_fuse: certified frontend policy requires unfused inline_fuse=false, pin {inline_fuse:?}"
+        ));
+      }
+      if const_fold != Some(false) {
+        mismatches.push(format!(
+          "const_fold: certified frontend policy requires const_fold=false, pin {const_fold:?}"
+        ));
+      }
+      if params_stream_entry == Some(true) || byte_list_elim == Some(true) {
+        mismatches.push(
+          "params_stream_entry/byte_list_elim: refused under certified frontend policy".into(),
+        );
+      }
+    }
     match root_address {
       Some(addr) if addr == expected_root => {},
       Some(addr) => mismatches.push(format!(
-        "root_address: expected canonical IxVM verify root {expected_root}, pin {addr}"
+        "root_address: expected {root_label} {expected_root}, pin {addr}"
       )),
       None => mismatches.push(format!(
-        "root_address: missing required canonical IxVM verify root {expected_root}"
+        "root_address: missing required {root_label} {expected_root}"
       )),
     }
     match certified_bindings_allowlist_count {
-      Some(CANONICAL_IXVM_ALLOWLIST_COUNT) => {},
+      Some(c) if c == expected_allowlist_count => {},
       other => mismatches.push(format!(
-        "certified_bindings_allowlist_count: expected {CANONICAL_IXVM_ALLOWLIST_COUNT}, pin {other:?}"
+        "certified_bindings_allowlist_count: expected {expected_allowlist_count}, pin {other:?}"
       )),
     }
-    let expected_allowlist = canonical_ixvm_allowlist_blake3();
     match certified_bindings_allowlist_blake3 {
       Some(al_digest) if al_digest == expected_allowlist => {},
       Some(al_digest) => mismatches.push(format!(
@@ -857,7 +945,7 @@ pub fn check_pin_bytes_with_policy(
             .into(),
         );
       }
-      if policy == PinPolicy::CertifiedIxvm {
+      if policy.is_certified() {
         check_certified_program_abi(&prog, entry.as_deref(), &mut mismatches);
       }
     },
@@ -888,7 +976,7 @@ pub fn check_pin_bytes_with_policy(
     row_cap,
     static_hfuel_ok,
     vectorized,
-    certified_policy_enforced: policy == PinPolicy::CertifiedIxvm,
+    certified_policy_enforced: policy.is_certified(),
     checked: true,
   })
 }
@@ -2666,6 +2754,93 @@ mod tests {
     assert_eq!(
       circuit_row_weight(&prep_neg_calls),
       aiur::trace::stark::batch::circuit_row_weight(&prep_neg_calls)
+    );
+  }
+
+  #[test]
+  fn certified_frontend_pin_policy_accepts_valid_and_refuses_tampered() {
+    let prog = sample_certified_program();
+    let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+    let root = Digest::of(b"IxCCAiur.Frontend.verifyElabIxonLitePure");
+    let mut pin = make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
+    pin["root_address"] = json!(root.to_string());
+    pin["certified_bindings_allowlist_count"] =
+      json!(CANONICAL_FRONTEND_ALLOWLIST_COUNT);
+    pin["certified_bindings_allowlist_blake3"] =
+      json!(canonical_frontend_allowlist_blake3().to_string());
+
+    let policy = PinPolicy::certified_frontend(root);
+    let pin_bytes = serde_json::to_vec(&pin).unwrap();
+    let report = check_pin_bytes_with_policy(
+      "frontend.pin.json",
+      &pin_bytes,
+      &pkg_bytes,
+      Digest::of(&pkg_bytes),
+      Some("IxVM::verify_claim"),
+      policy,
+    )
+    .unwrap();
+    assert!(report.checked);
+    assert!(report.certified_policy_enforced);
+
+    // Must be refused under PinPolicy::CertifiedIxvm (different root & allowlist).
+    assert!(
+      check_pin_bytes(
+        "frontend.pin.json",
+        &pin_bytes,
+        &pkg_bytes,
+        Digest::of(&pkg_bytes),
+        Some("IxVM::verify_claim"),
+      )
+      .is_err()
+    );
+
+    // Wrong root address refused.
+    let wrong_root = PinPolicy::certified_frontend(Digest::of(b"wrong-root"));
+    assert!(
+      check_pin_bytes_with_policy(
+        "frontend.pin.json",
+        &pin_bytes,
+        &pkg_bytes,
+        Digest::of(&pkg_bytes),
+        Some("IxVM::verify_claim"),
+        wrong_root,
+      )
+      .is_err()
+    );
+
+    // Tampered allowlist count (e.g. 31-binding IxVM-C allowlist) refused.
+    let mut bad_allow = pin.clone();
+    bad_allow["certified_bindings_allowlist_count"] =
+      json!(CANONICAL_IXVM_ALLOWLIST_COUNT);
+    let bad_bytes = serde_json::to_vec(&bad_allow).unwrap();
+    assert!(
+      check_pin_bytes_with_policy(
+        "frontend.pin.json",
+        &bad_bytes,
+        &pkg_bytes,
+        Digest::of(&pkg_bytes),
+        Some("IxVM::verify_claim"),
+        policy,
+      )
+      .is_err()
+    );
+
+    // Fused build refused under CertifiedFrontend.
+    let mut fused = pin.clone();
+    fused["inline_fuse"] = json!(true);
+    fused["u32_d"] = json!(16u64);
+    let fused_bytes = serde_json::to_vec(&fused).unwrap();
+    assert!(
+      check_pin_bytes_with_policy(
+        "frontend.pin.json",
+        &fused_bytes,
+        &pkg_bytes,
+        Digest::of(&pkg_bytes),
+        Some("IxVM::verify_claim"),
+        policy,
+      )
+      .is_err()
     );
   }
 }

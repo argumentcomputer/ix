@@ -146,3 +146,13 @@ srcDir = ".."
 root = "Scripts.CheckTiling2Links"
 moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
+
+# `Scripts/CheckFrontendFir.lean` compiled: evaluates the run-evaluable bridge
+# and R6 2-binding gate hypotheses (`certifiedFrontendLinkedBelow_of_driverCertified`)
+# on a linked frontend circuit closure.
+[[lean_exe]]
+name = "check-frontend-fir"
+srcDir = ".."
+root = "Scripts.CheckFrontendFir"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }

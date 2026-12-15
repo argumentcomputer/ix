@@ -40,7 +40,6 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.VerifyParams.index
   IxCCAiur.IxVM.Store.readClaim
   IxCCAiur.IxVM.Store.readBlob
-  IxCCAiur.IxVM.Store.readAuth
   IxCCAiur.IxVM.Wire.quadVal
   IxCCAiur.IxVM.Wire.quadVal4
   IxCCAiur.IxVM.Wire.quadVal16
@@ -60,6 +59,29 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Wire.bitOfNatMod2
   IxCCAiur.Frontend.ofFeDigest
   IxCCAiur.Frontend.toFeDigest
+
+/-! ## Keep `blake3.hash_words` & Blob-Trie Boundaries Outlined (Matches `IxVM/Schedule.lean`) -/
+
+attribute [circuit_noinline]
+  IxCCAiur.IxVM.blake3PureWords
+  IxCCAiur.IxVM.Blake3Linear.takeWord4
+  IxCCAiur.IxVM.Blake3Linear.mergeLoop
+  IxCCAiur.IxVM.Blake3Linear.finalizeStack
+  IxCCAiur.IxVM.Blake3Linear.hashBlockFast
+  IxCCAiur.IxVM.Blake3Linear.hashByteLoop
+  IxCCAiur.IxVM.Blake3Linear.compressNat
+  IxCCAiur.IxVM.Blake3Linear.roundNat
+  IxCCAiur.IxVM.Store.readAuth
+  IxCCAiur.IxVM.blobTrieOfList
+  IxCCAiur.IxVM.IxonWire.blobTriePick
+  IxCCAiur.IxVM.IxonWire.blobTrieLookupAux
+  IxCCAiur.IxVM.IxonWire.blobTrieLookupLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieLookup
+  IxCCAiur.IxVM.IxonWire.blobBucketLookup
+  IxCCAiur.IxVM.IxonWire.blobTrieSplitLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieInsertLeaf
+  IxCCAiur.IxVM.IxonWire.blobTrieInsertAux
+  IxCCAiur.Frontend.toIxvmByteList
   IxCCAiur.Frontend.blake3FeWords
   IxCCAiur.Frontend.blake3FeDigest
 

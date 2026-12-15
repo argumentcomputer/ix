@@ -1372,8 +1372,10 @@ def run : IO UInt32 := do
       [none, some other].flatMap fun asm =>
         [.check ctx other asm, .checkEnv ctx other asm, .eval ctx other other asm]
     let claims : List Ix.Claim := typingClaims ++
-      [.binding spec defaultTable, .contains other other, .catalog other]
+      [.binding spec defaultTable, .contains other other, .catalog other,
+       .elab { kind := .ixonEnv, sourceAddr := other, outputAddr := other }]
     let routes : List ClaimPolicy.Route := [.direct, .compiledDirect true, .compiledDirect false,
+      .compiledFrontend true "frontend-ixon-lite", .compiledFrontend false "frontend-ixon-lite",
       .aggregate, .compressed, .compressed true false, .compressed false true,
       .compiledAggregated, .compiledAggregated true, .compiledAggregated false true,
       .compiledCompressed, .compiledCompressed true, .compiledCompressed false true,
@@ -1393,7 +1395,73 @@ def run : IO UInt32 := do
                 throw (IO.userError s!"formal-entry-pin: theoremApplies = {applies} disagrees with \
                   the line printed on route {repr route}:\n{line}")
 
-    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, and shrunkRoute? controls verified)"
+    -- 9. Certified frontend pin policy parity (`CompiledPinTarget.requireUnfused` + `expectedRootName?`):
+    --    must accept a valid unfused frontend pin and fail closed on `inline_fuse=true`,
+    --    `const_fold=true`, `params_stream_entry=true`, `byte_list_elim=true`, mismatched `roots`,
+    --    and missing `roots`.
+    let feTarget := frontendPinTarget "frontend-ixon-lite"
+      (some "IxCCAiur.Frontend.verifyElabIxonLitePure")
+    let feAllowHex := compiledFrontendPinnedAllowlistBlake3Hex
+    let feZeroHex := String.ofList (List.replicate 64 '0')
+    let fePinJson (inlineFuse constFold streamEntry byteListElim : Bool)
+        (rootsField : String) : String :=
+      "{" ++
+      "\"format\":\"ixcc-aiur-pin/1\"," ++
+      rootsField ++
+      s!"\"root_address\":\"{feZeroHex}\"," ++
+      s!"\"program_blake3\":\"{feZeroHex}\"," ++
+      s!"\"package_blake3\":\"{feZeroHex}\"," ++
+      s!"\"vk_blake3\":\"{feZeroHex}\"," ++
+      "\"entry\":\"IxVM::verify_claim\"," ++
+      "\"entry_index\":0," ++
+      "\"certified_build\":true," ++
+      "\"certified_artifact\":true," ++
+      "\"params_entry\":true," ++
+      s!"\"const_fold\":{constFold}," ++
+      s!"\"inline_fuse\":{inlineFuse}," ++
+      "\"join_point_inline\":false," ++
+      s!"\"params_stream_entry\":{streamEntry}," ++
+      s!"\"byte_list_elim\":{byteListElim}," ++
+      "\"fuel_erase_min\":36028797018963968," ++
+      "\"row_cap\":1073741824," ++
+      "\"inlined_fn_count\":4418," ++
+      "\"max_expand_depth\":5," ++
+      "\"bind_slope\":63," ++
+      "\"bind_slack\":256," ++
+      "\"ptr_slope\":1," ++
+      "\"ptr_slack\":1," ++
+      "\"rom_depth\":1073741824," ++
+      "\"rom_depth_per_row\":1," ++
+      "\"u32_d\":16," ++
+      "\"static_hfuel_ok\":true," ++
+      "\"certified_bindings_allowlist_count\":2," ++
+      s!"\"certified_bindings_allowlist_blake3\":\"{feAllowHex}\"," ++
+      "\"vectorized\":false," ++
+      "\"vectorized_count\":0" ++
+      "}"
+    let goodRoots := "\"roots\":[\"IxCCAiur.Frontend.verifyElabIxonLitePure\"],"
+    match parseCompiledIxvmPinJson "fe-ok.pin.json" (fePinJson false false false false goodRoots) false feTarget with
+    | .ok p =>
+      unless p.certifiedOk do
+        throw (IO.userError "formal-entry-pin: valid unfused frontend pin did not get certifiedOk=true")
+    | .error err =>
+      throw (IO.userError s!"formal-entry-pin: valid unfused frontend pin rejected: {err}")
+    for (lbl, txt, wantErr) in #[
+        ("inline_fuse=true", fePinJson true false false false goodRoots, "inline_fuse=true"),
+        ("const_fold=true", fePinJson false true false false goodRoots, "const_fold=true"),
+        ("params_stream_entry=true", fePinJson false false true false goodRoots, "params_stream_entry=true"),
+        ("byte_list_elim=true", fePinJson false false false true goodRoots, "byte_list_elim=true"),
+        ("wrong roots", fePinJson false false false false "\"roots\":[\"IxCCAiur.Frontend.verifyParsePure\"],", "roots=[IxCCAiur.Frontend.verifyParsePure]"),
+        ("missing roots", fePinJson false false false false "", "roots=none")
+      ] do
+      match parseCompiledIxvmPinJson s!"fe-{lbl}.pin.json" txt false feTarget with
+      | .ok _ =>
+        throw (IO.userError s!"formal-entry-pin: frontend pin ({lbl}) unexpectedly succeeded")
+      | .error err =>
+        unless mentions err wantErr do
+          throw (IO.userError s!"formal-entry-pin: frontend pin ({lbl}): expected `{wantErr}`, got `{err}`")
+
+    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, frontend pin policy, and shrunkRoute? controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"

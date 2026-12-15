@@ -436,6 +436,7 @@ fun V x =>
   | Ix.Claim.catalog members => False
   | Ix.Claim.binding spec b => IxVM.Refinement.BindingIn V spec b
   | Ix.Claim.compile c => False
+  | Ix.Claim.elab e => False
 -/
 #guard_msgs in
 #print Ix.Claim.HoldsIn
@@ -460,6 +461,7 @@ fun V x =>
   | Ix.Claim.binding spec b => V.Closed ∧ (V.binding? b).isSome = true
   | Ix.Claim.catalog members => True
   | Ix.Claim.compile c => True
+  | Ix.Claim.elab e => True
 -/
 #guard_msgs in
 #print Ix.Claim.Covers

@@ -1735,7 +1735,10 @@ private theorem getPayload_variant_of_claim_b {v : UInt64} {val : UInt8} {s s' :
               · split at h
                 · rename_i hv
                   exact bind_pure_variant_1 h fun _ => eq_of_beq hv
-                · exact (Ixon.Verify.TagN.throw_ok_false h).elim
+                · split at h
+                  · rename_i hv
+                    exact bind_pure_variant_1 h fun _ => eq_of_beq hv
+                  · exact (Ixon.Verify.TagN.throw_ok_false h).elim
 
 private theorem claimDe_head_wire_inv {bytes : ByteArray} {c : Ix.Claim}
     (h : Ix.Claim.de bytes = .ok c) :

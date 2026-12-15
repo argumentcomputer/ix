@@ -153,6 +153,57 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"verify: {error}"
     return exitError
 
+/-- Verify standalone frontend `ElabClaim` proofs (`Ix.Claim.elab`, `0xF8 0x02`) under
+fail-closed `ClaimPolicy` (`--allow-elab-claim`, rejecting `fullCompiler = true`). -/
+private def verifyStandaloneElabInputs (p : Cli.Parsed) : IO UInt32 := do
+  try
+    let inputs := p.variableArgsAs! String
+    if inputs.isEmpty then
+      throw <| IO.userError "expected an ElabClaim proof file or 64-hex store address"
+    for input in inputs do
+      let (addr, wrapper) ← Compression.readProofInput input
+      let .elab _ := wrapper.claim
+        | throw <| IO.userError s!"proof {addr} states {wrapper.claim}, not an ElabClaim"
+      let (program, certified) ← FormalAiur.verifyElabProofWrapper p wrapper
+      let route := ClaimPolicy.Route.compiledFrontend certified program
+      let statement ← ClaimPolicy.admit p wrapper.claim (route := route)
+      let claimDigest := Address.blake3 (Ix.Claim.ser wrapper.claim)
+      IO.println s!"ok: frontend proof {addr} ({program}) verifies elab claim {claimDigest}"
+      IO.println statement
+    return exitOk
+  catch error =>
+    IO.eprintln s!"verify: {error}"
+    return exitError
+
+/-- Verify a paired `--elab-proof <proof>` alongside target typing proof(s) and check
+end-to-end linkage (`elabClaim.outputAddr == checkEnv.root` or `check.const`). -/
+private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ixon.ElabClaim × String × Bool) := do
+  let (elabAddr, elabWrapper) ← Compression.readProofInput elabInput
+  let .elab ec := elabWrapper.claim
+    | throw <| IO.userError s!"--elab-proof {elabInput} states {elabWrapper.claim}, not an ElabClaim"
+  if ec.fullCompiler then
+    throw <| IO.userError s!"--elab-proof {elabInput} carries host-only FLAG_FULL_COMPILER (0x10)"
+  let inputs := p.variableArgsAs! String
+  if inputs.isEmpty then
+    throw <| IO.userError "--elab-proof requires at least one typing proof (`checkEnv` or `check`) to link against"
+  for input in inputs do
+    let (targetAddr, targetWrapper) ← Compression.readProofInput input
+    match targetWrapper.claim with
+    | .checkEnv _ root _ =>
+      unless ec.kind == .ixonEnv do
+        throw <| IO.userError s!"--elab-proof {elabAddr} has kind {repr ec.kind}, expected ixonEnv to link with checkEnv proof {targetAddr}"
+      unless ec.outputAddr == root do
+        throw <| IO.userError s!"--elab-proof {elabAddr} outputAddr {ec.outputAddr} does not match checkEnv root {root} in proof {targetAddr}"
+    | .check _ constAddr _ =>
+      unless ec.kind == .singleConst do
+        throw <| IO.userError s!"--elab-proof {elabAddr} has kind {repr ec.kind}, expected singleConst to link with check proof {targetAddr}"
+      unless ec.outputAddr == constAddr do
+        throw <| IO.userError s!"--elab-proof {elabAddr} outputAddr {ec.outputAddr} does not match check const {constAddr} in proof {targetAddr}"
+    | other =>
+      throw <| IO.userError s!"--elab-proof cannot link against non-typing claim {other} in proof {targetAddr}"
+  let (program, certified) ← FormalAiur.verifyElabProofWrapper p elabWrapper
+  return (ec, program, certified)
+
 private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
   try
     FormalAiur.rejectIxvmACompiledConflict p
@@ -217,6 +268,42 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
         are not enforced against tools/formal-aiur.keys; not production-secure"
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
+  -- Detect standalone ElabClaim proofs (when `--elab-proof` is absent) and dispatch directly to
+  -- the certified frontend verifier path before loading any IxVM artifact or key.
+  let elabProofFlag? := (p.flag? "elab-proof").map (·.as! String)
+  if elabProofFlag?.isNone && !p.hasFlag "aggregate" && !p.hasFlag "partition-only" then
+    let inputs := p.variableArgsAs! String
+    if !inputs.isEmpty then
+      let mut anyElab := false
+      let mut allElab := true
+      for input in inputs do
+        if let .ok (_, wrapper) ← (Compression.readProofInput input).toBaseIO then
+          match wrapper.claim with
+          | .elab _ => anyElab := true
+          | _ => allElab := false
+        else
+          allElab := false
+      if anyElab then
+        if !allElab then
+          IO.eprintln "verify: cannot mix ElabClaim proofs and non-ElabClaim proofs in one command (use --elab-proof <elab.proof> <typing.proof> to pair them)"
+          return exitUsage
+        return ← verifyStandaloneElabInputs p
+  let pairedElab? : Option (Ixon.ElabClaim × String × Bool) ← match elabProofFlag? with
+    | none => pure none
+    | some ep =>
+      try
+        pure (some (← verifyPairedElabProof p ep))
+      catch error =>
+        IO.eprintln s!"verify: {error}"
+        return exitError
+  let reportPairedElab (code : UInt32) : IO UInt32 := do
+    if code == exitOk then
+      if let some (ec, program, certified) := pairedElab? then
+        let route := ClaimPolicy.Route.compiledFrontend certified program
+        let stmt ← IO.ofExcept (ClaimPolicy.statement (.elab ec) (route := route))
+        IO.println s!"ok: paired elab proof ({program}) links source {ec.sourceAddr} -> output {ec.outputAddr}"
+        IO.println stmt
+    return code
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-digest" then
     unless legacyMode do
       IO.eprintln "verify: legacy pairing proofs require `ix legacy verify`"
@@ -233,8 +320,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
     let _ ← AiurCompression.options p
   if p.hasFlag "aggregate" then
     if let some ixc := (p.flag? "ixc").map (·.as! String) then
-      return ← CatalogAggregate.verifyCatalog p ixc
-    return ← FormalAggregate.verify p legacyMode
+      return ← reportPairedElab (← CatalogAggregate.verifyCatalog p ixc)
+    return ← reportPairedElab (← FormalAggregate.verify p legacyMode)
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
       if FormalAggregate.isL3Proof wrapper.proof then
@@ -256,7 +343,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) : IO UInt32 := do
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
     FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
-  FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute)
+  reportPairedElab (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute))
 
 def runVerifyCmd (p : Cli.Parsed) : IO UInt32 :=
   runVerifyCore p false
@@ -274,6 +361,7 @@ private def verifySpecificFlags : Array Cli.Flag := #[
   strFlag "ixe" "Path to a serialized `.ixe` environment.",
   strFlag "ixes" "Shard partition manifest for `--ixe`.",
   strFlag "binding-proof" "Proof of the `binding` claim (`ix prove binding`) verified alongside typing proofs.",
+  strFlag "elab-proof" "Proof of the `ElabClaim` (`ix prove elab`) verified alongside a `checkEnv`/`check` proof to bind source text to the verified output root.",
   natFlag "shard" "0-based shard index K (with `--ixe` and `--ixes`).",
   boolFlag "aggregate" "Interpret proofs as aggregate roots (or catalog roots with `--ixc`).",
   strFlag "ixc" "With `--aggregate`: `.ixc` catalog directory whose root claim to verify.",
@@ -309,7 +397,7 @@ def verifyCmd : Cli.Cmd :=
 
     ARGS:
       ...proofs : String; "64-hex store addresses (or files) of proofs to verify. Omit only with --partition-only --ixe --ixes."
-  ] (verifySpecificFlags ++ ixvmBackendFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
+  ] (verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++ verifierArtifactFlags ++
      outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
 
 open Ix.Cli.VerifyCmd Ix.Cli.Options in
@@ -320,7 +408,7 @@ def legacyVerifyCmd : Cli.Cmd :=
 
     ARGS:
       ...proofs : String; "64-hex store addresses or proof-wrapper file paths to verify."
-  ] (legacyVerifyExtraFlags ++ verifySpecificFlags ++ ixvmBackendFlags ++ aggrBackendFlags ++
+  ] (legacyVerifyExtraFlags ++ verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++
      verifierArtifactFlags ++ outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
 
 end

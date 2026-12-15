@@ -1138,7 +1138,15 @@ def inferPolyWithDiag (P : Program) (cfg : Config := {})
     t0Raw with
     enums := t0Raw.enums.map fun (ind, ks) =>
       let isBool := ks.any fun k => P.known.boolTrue == some k || P.known.boolFalse == some k
-      if isBool then (ind, ks)
+      if isBool then
+        -- Canonicalize 2-constructor `Bool` enum order to `[boolFalse, boolTrue]` so
+        -- `TypedLower.enumDecls` always emits `[falseCtor, trueCtor]`, matching the
+        -- `findBoolEnumDesc` invariant assumed by `BytesPrimLink`, `CodecPrimLink`,
+        -- `KernelPrimLink`, and `ContainerPrimLink`.
+        match P.known.boolFalse, P.known.boolTrue with
+        | some kf, some kt =>
+          if ks.length == 2 && ks.contains kf && ks.contains kt then (ind, [kf, kt]) else (ind, ks)
+        | _, _ => (ind, ks)
       else
         let live := ks.filter fun k =>
           match k with

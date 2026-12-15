@@ -60,7 +60,7 @@ private theorem feDigestWordsEq_eq_true {a b : Ix.Frontend.Circuit.Wire.DigestWo
   cases a; cases b
   unfold Ix.Frontend.Circuit.Wire.digestWordsEq at h
   simp only [Bool.and_eq_true, Nat.beq_eq] at h
-  rcases h with ⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
+  rcases h with ⟨⟨⟨⟨⟨⟨⟨h7, h6⟩, h5⟩, h4⟩, h3⟩, h2⟩, h1⟩, h0⟩
   subst h0; subst h1; subst h2; subst h3; subst h4; subst h5; subst h6; subst h7
   rfl
 
