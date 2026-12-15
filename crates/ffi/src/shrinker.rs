@@ -10,9 +10,10 @@ use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
 };
 use stark_shrinker::{
-  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurEntrypoint,
-  AiurKeys, AiurPackages, AiurPins, AiurProveConfig, AiurShrinkVerifyReport,
-  AiurShrinkerOptions, COMPRESS_WRAP_ENTRYPOINT,
+  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS,
+  AIUR_LB5_COMPACT_PARAMS, AIUR_LB5_DEFAULT_PARAMS, AIUR_LB5_FAST_PARAMS,
+  AiurEntrypoint, AiurKeys, AiurPackages, AiurPins, AiurProveConfig,
+  AiurShrinkVerifyReport, AiurShrinkerOptions, COMPRESS_WRAP_ENTRYPOINT,
   DEFAULT_TILING2_LOOKUP_GROUP_SIZE, FIXED_HOP_PINNED_ENTRYPOINT,
   FIXED_HOP_ROOT_ENTRYPOINT, Hop1Layout, HopPin, InnerProof,
   LazyIntermediateHopSpec, OuterFriParams, OuterProofInputs, Tiling2ClaimShape,
@@ -101,6 +102,19 @@ const fn aiur_outer_params(compact: bool, fast_pow: bool) -> OuterFriParams {
     AIUR_FAST_PARAMS
   } else {
     AIUR_DEFAULT_PARAMS
+  }
+}
+
+const fn aiur_tiling2_outer_params(
+  compact: bool,
+  fast_pow: bool,
+) -> OuterFriParams {
+  if compact {
+    AIUR_LB5_COMPACT_PARAMS
+  } else if fast_pow {
+    AIUR_LB5_FAST_PARAMS
+  } else {
+    AIUR_LB5_DEFAULT_PARAMS
   }
 }
 
@@ -682,7 +696,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
     }
     let config = AiurProveConfig {
       mode: if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 },
-      params: aiur_outer_params(compact, fast_pow_requested()),
+      params: aiur_tiling2_outer_params(compact, fast_pow_requested()),
       options,
       device: device_index(has_device, device)?,
       exporter: None,
@@ -721,8 +735,8 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
 }
 
 /// Derive the 6 `shrinker ... lean-tiling2-v1` pin lines plus compact
-/// `outer-{stark|stark-zk}-{balanced|fast|compact}.vk`, `outer-meta.json`, and
-/// `manifest.json` into `out_dir` from a `tiling2` bundle directory.
+/// `outer-{stark|stark-zk}-{balanced|fast|compact}-lb5.vk`, `outer-meta.json`,
+/// and `manifest.json` into `out_dir` from a `tiling2` bundle directory.
 #[unsafe(no_mangle)]
 extern "C" fn rs_stark_shrinker_export_tiling2_pins(
   bundle_dir: LeanString<LeanBorrowed<'_>>,
@@ -752,6 +766,7 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
     std::fs::write(out_path.join("outer-meta.json"), &meta_json)
       .map_err(|e| format!("write outer-meta.json: {e}"))?;
     let mut entries = serde_json::Map::new();
+    let mut written_vk_files = std::collections::HashSet::new();
     for (mode, params, vk_bytes) in &artifacts.outer_vks {
       let mode_name = if mode.is_zk() { "stark-zk" } else { "stark" };
       let prof_name = aiur_profile_name(*params)
@@ -761,6 +776,7 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
       let vk_digest = blake3::hash(vk_bytes).to_hex().to_string();
       std::fs::write(out_path.join(&vk_file), vk_bytes)
         .map_err(|e| format!("write {vk_file}: {e}"))?;
+      written_vk_files.insert(vk_file.clone());
       entries.insert(
         key,
         serde_json::json!({
@@ -768,6 +784,20 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
           "vk_blake3": vk_digest,
         }),
       );
+    }
+    if let Ok(dir_entries) = std::fs::read_dir(&out_path) {
+      for entry in dir_entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+          continue;
+        };
+        if name_str.starts_with("outer-")
+          && name_str.ends_with(".vk")
+          && !written_vk_files.contains(name_str)
+        {
+          let _ = std::fs::remove_file(entry.path());
+        }
+      }
     }
     let manifest = serde_json::json!({
       "version": 1,
@@ -1151,13 +1181,15 @@ mod tests {
     assert!(matches!(keys_of(Some(&pins)), AiurKeys::Pinned(_)));
     assert!(matches!(keys_of(None), AiurKeys::Development));
 
-    // P0 #4: load_pins cleanly parses 4-hop lean-tiling2-v1 alongside 1-hop compiled-trace-v1.
+    // P0 #4: load_pins cleanly parses 4-hop lean-tiling2-v1 (lb=4 and lb=5) alongside 1-hop compiled-trace-v1.
     let d1 = "11".repeat(32);
     let d4 = "44".repeat(32);
+    let d5 = "55".repeat(32);
     let mixed_pins = format!(
       "parameters log_blowup 2 num_queries 128\n\
        shrinker stark balanced 1 compiled-trace-v1 {d1}\n\
-       shrinker stark fast 4 lean-tiling2-v1 {d4}\n"
+       shrinker stark fast 4 lean-tiling2-v1 {d4}\n\
+       shrinker stark-zk compact-lb5 4 lean-tiling2-v1 {d5}\n"
     );
     let parsed = load_pins(&mixed_pins, false).unwrap().unwrap();
     assert!(parsed.get(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS).is_some());
@@ -1166,6 +1198,16 @@ mod tests {
         .get_for(
           ShrinkMode::Stark128,
           AIUR_FAST_PARAMS,
+          stark_shrinker::PINNED_TILING2_HOPS,
+          stark_shrinker::PINNED_TILING2_LOWERING,
+        )
+        .is_some()
+    );
+    assert!(
+      parsed
+        .get_for(
+          ShrinkMode::Stark128Zk,
+          AIUR_LB5_COMPACT_PARAMS,
           stark_shrinker::PINNED_TILING2_HOPS,
           stark_shrinker::PINNED_TILING2_LOWERING,
         )

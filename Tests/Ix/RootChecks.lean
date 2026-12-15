@@ -174,7 +174,8 @@ private def parseShrinkerPins (text : String) :
     | ["shrinker", mode, profile, hopsStr, lowering, digest] =>
       unless mode == "stark" || mode == "stark-zk" do
         throw s!"malformed shrinker pin mode in `{line}`"
-      unless profile == "balanced" || profile == "fast" || profile == "compact" do
+      unless profile == "balanced" || profile == "fast" || profile == "compact" ||
+          profile == "balanced-lb5" || profile == "fast-lb5" || profile == "compact-lb5" do
         throw s!"malformed shrinker pin profile in `{line}`"
       let some hops := hopsStr.toNat?
         | throw s!"malformed shrinker pin hop count in `{line}`"

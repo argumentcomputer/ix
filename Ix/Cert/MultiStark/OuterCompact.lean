@@ -62,6 +62,15 @@ def outerProfile (zk : Bool) : String → Option Profile
   | "compact" => some
     { fri := FriParams.ultraCompact400KBZk, bounds := outerBounds,
       listSize := Preset.ultraZk.listBound, zk }
+  | "balanced-lb5" => some
+    { fri := FriParams.compact400KBBalancedLb5, bounds := outerBounds,
+      listSize := Preset.balancedLb5.listBound, zk }
+  | "fast-lb5" => some
+    { fri := FriParams.compact400KBFastLb5, bounds := outerBounds,
+      listSize := Preset.fastLb5.listBound, zk }
+  | "compact-lb5" => some
+    { fri := FriParams.ultraCompact400KBZkLb5, bounds := outerBounds,
+      listSize := Preset.ultraZkLb5.listBound, zk }
   | _ => none
 
 /-- **The Lean acceptance of an outer proof**: under the profile of the named preset,
@@ -1050,6 +1059,9 @@ def outerPreset : String → Option Preset
   | "balanced" => some .balanced
   | "fast" => some .fast
   | "compact" => some .ultraZk
+  | "balanced-lb5" => some .balancedLb5
+  | "fast-lb5" => some .fastLb5
+  | "compact-lb5" => some .ultraZkLb5
   | _ => none
 
 /-- The `u32` at byte `pos`, little-endian. -/
@@ -1196,6 +1208,9 @@ def outerZkKeyCheckPinnedVk (profile : String) (key : ByteArray) : Bool :=
     | "balanced" => some .balanced
     | "fast" => some .fast
     | "compact" => some .ultra
+    | "balanced-lb5" => some .balancedLb5
+    | "fast-lb5" => some .fastLb5
+    | "compact-lb5" => some .ultraLb5
     | _ => none
   match outerProfile true profile, pre?, decodeZkKey key with
   | some P, some pre, some k =>
@@ -1261,6 +1276,9 @@ theorem outerZkKeyCheckPinnedVk_spec {profile : String} {key : ByteArray}
       | "balanced" => some HidingPreset.balanced
       | "fast" => some HidingPreset.fast
       | "compact" => some HidingPreset.ultra
+      | "balanced-lb5" => some HidingPreset.balancedLb5
+      | "fast-lb5" => some HidingPreset.fastLb5
+      | "compact-lb5" => some HidingPreset.ultraLb5
       | _ => none) with
     | none => simp [hP, hpre] at hk
     | some pre =>

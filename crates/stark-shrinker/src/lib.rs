@@ -31,10 +31,12 @@ pub mod v7;
 use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
 
 pub use aiur_shrinker::{
-  AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS,
-  AIUR_FAST_PARAMS, AIUR_PROFILE_NAMES, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN,
-  AiurEntrypoint, AiurKeyPolicy, AiurKeys, AiurPackages, AiurPin, AiurPins,
-  AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
+  AIUR_ALL_PROFILES, AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS,
+  AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AIUR_LB5_COMPACT_PARAMS,
+  AIUR_LB5_DEFAULT_PARAMS, AIUR_LB5_FAST_PARAMS, AIUR_PROFILE_NAMES,
+  AIUR_PROFILES, AIUR_TILING2_PROFILES, AIUR_WIDE_HEADER_LEN, AiurEntrypoint,
+  AiurKeyPolicy, AiurKeys, AiurPackages, AiurPin, AiurPins, AiurProveConfig,
+  AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
   AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
   AiurStarkShrinkerVerifier, AiurTiling2Shrinker, AiurTiling2Verifier,
   AiurVkPreimage, FIXED_HOP_PINNED_ENTRYPOINT, FIXED_HOP_ROOT_ENTRYPOINT,

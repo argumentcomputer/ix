@@ -101,6 +101,18 @@ pub const EP1_ULTRA_ZK_LIST_SIZE: u128 = 10;
 /// (`CertiFri.Stark.Preset.fast.listBound`; unpinned terminal hops only).
 pub const EP1_FAST_LIST_SIZE: u128 = 8;
 
+/// The Endpoint 1 unpinned `balanced-lb5` (`5, 8, 3, 45, 0, 28`) Johnson list
+/// size (`CertiFri.Stark.Preset.balancedLb5.listBound`; unpinned terminal hops only).
+pub const EP1_BALANCED_LB5_LIST_SIZE: u128 = 12;
+
+/// The Endpoint 1 unpinned `compact-lb5` (`5, 8, 3, 44, 0, 30`) Johnson list
+/// size (`CertiFri.Stark.Preset.ultraZkLb5.listBound`; unpinned terminal hops only).
+pub const EP1_ULTRA_ZK_LB5_LIST_SIZE: u128 = 13;
+
+/// The Endpoint 1 unpinned `fast-lb5` (`5, 8, 3, 47, 0, 24`) Johnson list size
+/// (`CertiFri.Stark.Preset.fastLb5.listBound`; unpinned terminal hops only).
+pub const EP1_FAST_LB5_LIST_SIZE: u128 = 12;
+
 /// `C(L, 2) = L · (L - 1) / 2`, the pairs of a Johnson list of size `L >= 2`.
 pub const fn list_pairs(list_size: u128) -> Option<u128> {
   if list_size < 2 {
@@ -152,7 +164,9 @@ pub const fn list_size_for_params(
       }
     },
     None => {
-      if commitment.log_blowup == 4 {
+      if commitment.log_blowup == 5 {
+        if pinned { None } else { Some(EP1_ULTRA_ZK_LB5_LIST_SIZE) }
+      } else if commitment.log_blowup == 4 {
         if pinned { None } else { Some(EP1_ULTRA_ZK_LIST_SIZE) }
       } else {
         Some(BINARY_LIST_SIZE)

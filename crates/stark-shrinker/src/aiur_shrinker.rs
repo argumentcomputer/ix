@@ -124,8 +124,23 @@ pub const AIUR_FAST_PARAMS: OuterFriParams = OuterFriParams::COMPACT_400KB_FAST;
 pub const AIUR_COMPACT_PARAMS: OuterFriParams =
   OuterFriParams::ULTRA_COMPACT_400KB_ZK;
 
-/// `(mode, params)` pairs a v3 verifier admits. The verifier is built from
-/// the matching constant, never from parameters read out of the envelope.
+/// Blowup-32 (`lb=5`) balanced terminal outer FRI parameters for `lean-tiling2-v1`
+/// (`lb=5, q=45, qpow=28, mla=3, lfp=8`: 138.48b Johnson, 70.98b UD, 253b conj).
+pub const AIUR_LB5_DEFAULT_PARAMS: OuterFriParams =
+  OuterFriParams::COMPACT_400KB_BALANCED_LB5;
+
+/// Blowup-32 (`lb=5`) fast-PoW terminal outer FRI parameters for `lean-tiling2-v1`
+/// (`lb=5, q=47, qpow=24, mla=3, lfp=8`: 139.39b Johnson, 68.89b UD, 259b conj).
+pub const AIUR_LB5_FAST_PARAMS: OuterFriParams =
+  OuterFriParams::COMPACT_400KB_FAST_LB5;
+
+/// Blowup-32 (`lb=5`) compact terminal outer FRI parameters for `lean-tiling2-v1`
+/// (`lb=5, q=44, qpow=30, mla=3, lfp=8`: 138.02b Johnson, 72.02b UD, 250b conj).
+pub const AIUR_LB5_COMPACT_PARAMS: OuterFriParams =
+  OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5;
+
+/// `(mode, params)` pairs admitted for 1-hop `compiled-trace-v1` outer proofs
+/// (`lb = 4`).
 pub const AIUR_PROFILES: [(ShrinkMode, OuterFriParams); 6] = [
   (ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS),
   (ShrinkMode::Stark128, AIUR_FAST_PARAMS),
@@ -133,6 +148,33 @@ pub const AIUR_PROFILES: [(ShrinkMode, OuterFriParams); 6] = [
   (ShrinkMode::Stark128Zk, AIUR_DEFAULT_PARAMS),
   (ShrinkMode::Stark128Zk, AIUR_FAST_PARAMS),
   (ShrinkMode::Stark128Zk, AIUR_COMPACT_PARAMS),
+];
+
+/// `(mode, params)` pairs derived and pinned for multi-hop `lean-tiling2-v1`
+/// terminal outer proofs (`lb = 5`, `< 500 KiB` for both `--stark` and `--stark-zk`).
+pub const AIUR_TILING2_PROFILES: [(ShrinkMode, OuterFriParams); 6] = [
+  (ShrinkMode::Stark128, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_COMPACT_PARAMS),
+];
+
+/// All `(mode, params)` pairs a v3 verifier admits (`lb = 4` and `lb = 5`).
+pub const AIUR_ALL_PROFILES: [(ShrinkMode, OuterFriParams); 12] = [
+  (ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_FAST_PARAMS),
+  (ShrinkMode::Stark128, AIUR_COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_FAST_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_COMPACT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_COMPACT_PARAMS),
 ];
 
 /// The admitted profile in `admitted` equal to the header's `(mode, params)`.
@@ -155,10 +197,13 @@ pub fn admitted_aiur_profile(
 
 /// Short name of each admitted outer FRI profile, as `tools/formal-aiur.keys`
 /// spells it.
-pub const AIUR_PROFILE_NAMES: [(&str, OuterFriParams); 3] = [
+pub const AIUR_PROFILE_NAMES: [(&str, OuterFriParams); 6] = [
   ("balanced", AIUR_DEFAULT_PARAMS),
   ("fast", AIUR_FAST_PARAMS),
   ("compact", AIUR_COMPACT_PARAMS),
+  ("balanced-lb5", AIUR_LB5_DEFAULT_PARAMS),
+  ("fast-lb5", AIUR_LB5_FAST_PARAMS),
+  ("compact-lb5", AIUR_LB5_COMPACT_PARAMS),
 ];
 
 /// The short name of an admitted outer FRI profile.
@@ -451,11 +496,11 @@ impl AiurPins {
   }
 
   /// The `shrinker` lines stating these pins, in [`PINNED_CONFIGS`] then
-  /// [`AIUR_PROFILES`] order.
+  /// [`AIUR_ALL_PROFILES`] order.
   pub fn render(&self) -> String {
     let mut out = String::new();
     for (hops, lowering) in PINNED_CONFIGS {
-      for (mode, params) in AIUR_PROFILES {
+      for (mode, params) in AIUR_ALL_PROFILES {
         if let (Some(digest), Some(profile)) = (
           self.get_for(mode, params, hops, lowering),
           aiur_profile_name(params),
@@ -1065,16 +1110,18 @@ fn is_disabled_cache_token(s: &str) -> bool {
 
 /// Whether automatic disk spilling and the default full prover-key disk cache
 /// should be enabled when the caller did not specify overrides:
-/// - CPU (`device.is_none()`) and hiding `v6-zk` (`mode.is_zk()`) keep the
-///   existing disk defaults (`true`).
-/// - CUDA transparent `v6` (`!mode.is_zk() && device.is_some()`) disables
-///   automatic disk defaults (`false`) so GPU `LdeStorage::Recompute` runs
-///   directly from 1x traces without writing hundreds of GiB of spilled LDEs or
-///   cached prover keys, while still honoring explicit `--spill-dir` /
+/// - CPU (`device.is_none()`) keeps the existing disk defaults (`true`).
+/// - CUDA (`device.is_some()`, both transparent `v6` and hiding `v6-zk`)
+///   disables automatic disk defaults (`false`) so GPU `LdeStorage::Recompute`
+///   runs directly from 1x traces without writing hundreds of GiB of spilled
+///   LDEs or cached prover keys, while still honoring explicit `--spill-dir` /
 ///   `IX_SHRINK_SPILL_DIR` and `--prover-cache-dir` / `IX_SHRINK_PROVER_CACHE`
 ///   / `IX_PROVER_KEY_CACHE`.
-const fn auto_disk_defaults_for(mode: ShrinkMode, device: Option<i32>) -> bool {
-  mode.is_zk() || device.is_none()
+const fn auto_disk_defaults_for(
+  _mode: ShrinkMode,
+  device: Option<i32>,
+) -> bool {
+  device.is_none()
 }
 
 fn shrink_phase_timers_enabled() -> bool {
@@ -4135,12 +4182,12 @@ pub fn derive_tiling2_chain_artifacts(
   }
   drop(outer_program);
 
-  let mut pin_entries = Vec::with_capacity(AIUR_PROFILES.len());
-  let mut outer_vks = Vec::with_capacity(AIUR_PROFILES.len());
+  let mut pin_entries = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
+  let mut outer_vks = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
   let mut outer_claim_shape: Option<Tiling2ClaimShape> = None;
   let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
   let mut cached_outer: Option<Tiling2OuterBackend> = None;
-  for (mode, params) in AIUR_PROFILES {
+  for (mode, params) in AIUR_TILING2_PROFILES {
     if !cached_outer
       .as_ref()
       .is_some_and(|b| b.setup_compatible_with(mode, params))
@@ -4166,7 +4213,7 @@ pub fn derive_tiling2_chain_artifacts(
         mode,
         params,
         lookup_group_size: options.lookup_group_size,
-        device: if mode.is_zk() { None } else { device },
+        device,
         spill_dir,
         prover_cache_dir,
         keep_prover_key: true,
@@ -4643,12 +4690,12 @@ pub fn derive_tiling2_chain_artifacts_lazy(
   drop(outer_program);
   drop(outer_layout);
 
-  let mut pin_entries = Vec::with_capacity(AIUR_PROFILES.len());
-  let mut outer_vks = Vec::with_capacity(AIUR_PROFILES.len());
+  let mut pin_entries = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
+  let mut outer_vks = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
   let mut outer_claim_shape: Option<Tiling2ClaimShape> = None;
   let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
   let mut cached_outer: Option<Tiling2OuterBackend> = None;
-  for (mode, params) in AIUR_PROFILES {
+  for (mode, params) in AIUR_TILING2_PROFILES {
     if !cached_outer
       .as_ref()
       .is_some_and(|b| b.setup_compatible_with(mode, params))
@@ -4689,12 +4736,12 @@ pub fn derive_tiling2_chain_artifacts_lazy(
       // Key derivation drops `backend` once all setup-compatible profiles
       // have been serialized; `keep_prover_key: true` avoids cloning
       // verifier-only `fixed_retained` (~13 GiB) alongside the LDE while
-      // keeping transparent CUDA active.
+      // keeping both transparent and hiding `v6-zk` CUDA `RecomputeLde` active.
       let backend_cfg = Tiling2OuterConfig {
         mode,
         params,
         lookup_group_size: options.lookup_group_size,
-        device: if mode.is_zk() { None } else { device },
+        device,
         spill_dir,
         prover_cache_dir,
         keep_prover_key: true,
@@ -5733,7 +5780,7 @@ pub fn verify_aiur_tiling2_pinned_inputs(
       header.lowering.as_str()
     ));
   }
-  let (mode, params) = admitted_aiur_profile(&header, &AIUR_PROFILES)?;
+  let (mode, params) = admitted_aiur_profile(&header, &AIUR_ALL_PROFILES)?;
   keys.admit_header(&header)?;
   let verifier_policy = match keys {
     AiurKeys::Pinned(_) => AiurKeyPolicy::Pinned,
@@ -8711,10 +8758,11 @@ mod tests {
   }
 
   #[test]
-  fn cuda_transparent_disables_auto_disk_defaults_while_honoring_overrides() {
+  fn cuda_disables_auto_disk_defaults_for_v6_and_v6_zk_while_honoring_overrides()
+   {
     assert!(!auto_disk_defaults_for(ShrinkMode::Stark128, Some(0)));
     assert!(auto_disk_defaults_for(ShrinkMode::Stark128, None));
-    assert!(auto_disk_defaults_for(ShrinkMode::Stark128Zk, Some(0)));
+    assert!(!auto_disk_defaults_for(ShrinkMode::Stark128Zk, Some(0)));
     assert!(auto_disk_defaults_for(ShrinkMode::Stark128Zk, None));
 
     assert_eq!(

@@ -236,6 +236,34 @@ pub(super) fn apply_default_cuda_lde_storage(
   config
 }
 
+pub(super) fn apply_default_cuda_lde_storage_zk(
+  config: multi_stark::types::GoldilocksBlake3V6ZkConfig,
+  device: Option<i32>,
+) -> multi_stark::types::GoldilocksBlake3V6ZkConfig {
+  #[cfg(feature = "cuda")]
+  if device.is_some()
+    && config.spill_dir().is_none()
+    && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
+  {
+    if config.log_blowup() >= 4 {
+      return config.with_lde_storage(multi_stark::cuda::LdeStorage::Recompute);
+    }
+    let total_vram = if planning::gpu_count() > 0 {
+      gpu::device_total_bytes(device.unwrap_or(0))
+    } else {
+      None
+    };
+    let total_ram =
+      record_pool::host::total_memory().and_then(|n| u64::try_from(n).ok());
+    if planning::should_default_stored_lde_storage(total_vram, total_ram) {
+      return config.with_lde_storage(multi_stark::cuda::LdeStorage::Stored);
+    }
+  }
+  #[cfg(not(feature = "cuda"))]
+  let _ = device;
+  config
+}
+
 /// `system` with its row budgets ([`stark_key::admission::row_budget_for_params`])
 /// in its configuration when it is pinned, so that its own batch verifier
 /// rejects a batch over them, as a verifier of its decoded key does.
