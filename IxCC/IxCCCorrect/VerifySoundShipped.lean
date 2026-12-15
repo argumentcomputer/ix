@@ -200,7 +200,7 @@ private theorem shipped_rc_toRecheck_fields {rc : Recheck.RcReplay.Artifact}
     a'.src = rc.front.src ∧ a'.roots = rc.roots := by
   unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at hto
-  cases hsel : Xv.Select.select rc.front.lowered.program with
+  cases hsel : Xv.Select.selectFor rc.isa rc.front.lowered.program with
   | error e => simp [hsel] at hto
   | ok xv' =>
     simp only [hsel] at hto
@@ -1138,7 +1138,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
       rw [hlen]; exact hsr0
     have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong optArt.front.source (0, ns) :=
       fun ns hns => rc_neverWrong_of_groundShapeR (r := inp.kernel.acc)
-        (rc := ⟨optArt.front, optArt.backend, optArt.roots⟩)
+        (rc := ⟨optArt.front, optArt.backend, optArt.roots, some vg.verified.replayIsa⟩)
         (GroundOkR.of_groundOk hok) hc hroot hres (hsr ns hns)
     have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon optArt.front.src ns :=
       fun ns hns => returnsCanon_of_shape hc hroot hres (hsr ns hns)
@@ -1806,7 +1806,7 @@ private theorem toRecheckArtifactBytes_allFields {c : Recheck.RcReplay.Cert}
   | none => simp [hw] at h
   | some p =>
     simp only [hw, bind, Except.bind, Except.mapError] at h
-    cases hs : Xv.Select.select p.1 with
+    cases hs : Xv.Select.selectFor rcArt.isa p.1 with
     | error _ => simp [hs] at h
     | ok xv =>
       simp only [hs] at h

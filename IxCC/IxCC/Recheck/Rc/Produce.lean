@@ -330,7 +330,7 @@ def finishPlainRcWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Prog
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv := layout.arrEnv cfg.env
-  let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa lowered.runtime.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -531,7 +531,7 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv := layout.arrEnv cfg.env
-  let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa lowered.runtime.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -648,7 +648,7 @@ def finishZeroRcCert (cfg : Config) (front : ProducedFir) : Except Err Recheck.P
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the Phase 1 Rt.lower path requires DR3/DR4 Rt.lowerRep" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let (xv, _) ← (Xv.Select.run lowered.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa lowered.program).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
@@ -770,7 +770,7 @@ def compileAuto (cfg : Config) (bytes : ByteArray) (equations : Lean.Json)
 /-- Project an `RcReplay.Artifact` to `Recheck.Artifact` for CLI reporting (`--dump-ir`,
 `--signatures`, `--stats`). -/
 def Artifact.toRecheckArtifact (c : Cert) (a : Artifact) : Except Err Recheck.Artifact := do
-  let xv ← (Xv.Select.select a.front.lowered.program).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor a.isa a.front.lowered.program).mapError Err.ofSelect
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
   return {
@@ -803,7 +803,7 @@ def produceArrFir (cfg : Config) (fir : Fir.Program)
   checkProposalFits ownP
   let front ← runArrFirFront cfg fir ownP ll
   let rcEnv := front.env cfg.env
-  let (xv, _) ← (Xv.Select.run front.lowered.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa front.lowered.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program

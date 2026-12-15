@@ -263,7 +263,7 @@ theorem runUnifiedBytes_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
     runFrontUnified cfg P c ll = .ok a.front ∧
     ∃ (prog' : Lir.Program) (entryFn : Lir.FunId) (xv : Xv.VProgram) (xl : Xv.LProgram),
       wrapBytesProgram a.front = some (prog', entryFn) ∧
-      Xv.Select.select prog' = .ok xv ∧
+      Xv.Select.selectFor cfg.isa prog' = .ok xv ∧
       Xv.Validate.run (a.front.envUnified (Recheck.replayEnv (finalConfig cfg a.front) c.base))
         xv c.base.alloc = .ok xl ∧
       Backend.emit xl { emittedConfigUnified cfg a.front c.base with reps := a.front.repsBytes entryFn } =
@@ -280,7 +280,7 @@ theorem runUnifiedBytes_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
     | some pair =>
       obtain ⟨prog', entryFn⟩ := pair
       simp only [hw] at h
-      cases hsel : Xv.Select.select prog' with
+      cases hsel : Xv.Select.selectFor cfg.isa prog' with
       | error e => simp [hsel] at h
       | ok xv =>
         simp only [hsel] at h
@@ -353,7 +353,7 @@ theorem runUnifiedBytes_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
     | none => simp [hw] at h
     | some pair =>
       simp only [hw] at h
-      cases hsel : Xv.Select.select pair.1 with
+      cases hsel : Xv.Select.selectFor cfg.isa pair.1 with
       | error e => simp [hsel] at h
       | ok xv =>
         simp only [hsel] at h
@@ -855,8 +855,8 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
       (by rw [hinit0 k]; simp)).trans (hinit0 k)
   obtain ⟨⟨initF, hinitF, hinitC, hinitP⟩, ⟨entryF, hEntryF, hEntryC, hEntryP⟩,
     -, -, hneI, hneD, hneID⟩ := wrapBytes_init_entry_funcs hf hw hr0
-  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_func hsel hval hinitF
-  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_func hsel hval hEntryF
+  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_funcFor hsel hval hinitF
+  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_funcFor hsel hval hEntryF
   let bcfg := { emittedConfigUnified cfg a.front c.base with reps := a.front.repsBytes entryFn }
   have hv' : Xv.Validate.run bcfg.env xv c.base.alloc = .ok xl := hval
   have hrepsInit : mainReps { xl with main := a.front.lowered.init } bcfg.reps = [.word, .word] := by
@@ -871,7 +871,7 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
     { toEntryBase := X86.Driver.entryBase_init hD _
       args := by rw [hrepsInit]; rfl
       fit := by rw [hrepsInit]; exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hsel hv' hemit hapart hxi (hxic.trans hinitC)
+  have hsim₀ := Backend.call_sim_exportFor hsel hv' hemit hapart hxi (hxic.trans hinitC)
     [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret D.flags hinv₀ hD.retOut
   cases hlay : layList D mem'.bytes bs with
   | none =>
@@ -963,7 +963,7 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
           { toEntryBase := hbase
             args := by rw [hrepsEntry, wrapperArgs_one_word]
             fit := by rw [hrepsEntry]; exact argsFit_one_word _ }
-        have hsim₁ := (Backend.call_sim_export hsel hv' hemit hapart hxf (hxfc.trans hEntryC)
+        have hsim₁ := (Backend.call_sim_exportFor hsel hv' hemit hapart hxf (hxfc.trans hEntryC)
             [w_m] mem'' D.ctx _ (D.withSite s).base (D.withSite s).ret (D.withSite s).flags
             hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
@@ -1125,7 +1125,7 @@ theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert
     Recheck.runLir cfg P cert.base = .ok a.front ∧
     optStage (OptReplay.optDeny cfg a.front.cfg a.front.lowered.program) a.front.lowered.program
       cert.trace = .ok a.optLir ∧
-    Xv.Select.select a.optLir = .ok a.xv ∧
+    Xv.Select.selectFor cfg.isa a.optLir = .ok a.xv ∧
     Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optBackendConfigBytes cfg a.front cert.base) = .ok a.backend ∧
     Backend.SymbolsApart a.backend ∧
@@ -1142,7 +1142,7 @@ theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select optLir with
+      cases hs : Xv.Select.selectFor cfg.isa optLir with
       | error e => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
@@ -1289,9 +1289,9 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
   have hfnLt : fn < a.front.lowered.program.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   have hfnNeInit : fn ≠ a.front.lowered.init := by rw [hshape.1]; exact Nat.ne_of_lt hfnLtCfg
   obtain ⟨Gi, hGi, hGiconv, _, -⟩ := optStage_func ho hinitF
-  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_func hs hv hGi
+  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_funcFor hs hv hGi
   obtain ⟨Gf, hGf, hGfconv, _, -⟩ := optStage_func ho hF
-  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_func hs hv hGf
+  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_funcFor hs hv hGf
   obtain ⟨left, mem', hinit, hpost, -⟩ :=
     Rt.init_correct_checked_lir hlow hsw (budget := D.budget) (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)
   let bcfg := optBackendConfigBytes cfg a.front cert.base
@@ -1310,7 +1310,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.front.lowered.init } a.front.lowered.repsBytes) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.repsBytes, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_optStage (isa := none) ho hinitLt hs hv' he hapart hxi (hxic.trans hGiconv)
+  have hsim₀ := call_sim_export_optStage (isa := cfg.isa) ho hinitLt hs hv' he hapart hxi (hxic.trans hGiconv)
     [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret D.flags hinv₀ hD.retOut
   have hreps : mainReps { a.xl with main := fn } bcfg.reps = [.word] := by
     show mainReps { a.xl with main := fn } a.front.lowered.repsBytes = [.word]
@@ -1418,7 +1418,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
           { toEntryBase := hbase
             args := by rw [hreps, wrapperArgs_one_word]
             fit := by rw [hreps]; exact argsFit_one_word _ }
-        have hsim₁ := (call_sim_export_optStage (isa := none) ho hfnLt hs hv' he hapart hxf
+        have hsim₁ := (call_sim_export_optStage (isa := cfg.isa) ho hfnLt hs hv' he hapart hxf
             (hxfc.trans (hGfconv.trans hFconv)) [w_m] mem'' D.ctx _ (D.withSite s).base
             (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
@@ -1653,7 +1653,7 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     ∃ prog' entryFn,
       wrapBytesProgram a.front = some (prog', entryFn) ∧
       optStage (OptReplay.optDeny cfg a.front.cfg.base prog') prog' cert.trace = .ok a.optLir ∧
-      Xv.Select.select a.optLir = .ok a.xv ∧
+      Xv.Select.selectFor cfg.isa a.optLir = .ok a.xv ∧
       Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
       Backend.emit a.xl (rcOptBackendConfigBytes cfg a.front entryFn cert.rc.base) = .ok a.backend ∧
       Backend.SymbolsApart a.backend ∧
@@ -1675,7 +1675,7 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
       | error e => simp [ho] at h
       | ok optLir =>
         simp only [ho] at h
-        cases hs : Xv.Select.select optLir with
+        cases hs : Xv.Select.selectFor cfg.isa optLir with
         | error e => simp [hs] at h
         | ok xv =>
           simp only [hs] at h
@@ -1811,9 +1811,9 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
   obtain ⟨⟨initF, hinitF, hinitC, _⟩, ⟨entryF, hEntryF, hEntryC, _⟩,
     hinitLt, hEntryLt, hneI, hneD, hneID⟩ := RcReplay.wrapBytes_init_entry_funcs hf hw hr0
   obtain ⟨Gi, hGi, hGiconv, _, -⟩ := optStage_func ho hinitF
-  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_func hsel hval hGi
+  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_funcFor hsel hval hGi
   obtain ⟨Gf, hGf, hGfconv, _, -⟩ := optStage_func ho hEntryF
-  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_func hsel hval hGf
+  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_funcFor hsel hval hGf
   let bcfg := rcOptBackendConfigBytes cfg a.front entryFn cert.rc.base
   have hv' : Xv.Validate.run bcfg.env a.xv cert.rc.base.alloc = .ok a.xl := hval
   have hrepsInit : mainReps { a.xl with main := a.front.lowered.init } bcfg.reps = [.word, .word] := by
@@ -1828,7 +1828,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
     { toEntryBase := X86.Driver.entryBase_init hD _
       args := by rw [hrepsInit]; rfl
       fit := by rw [hrepsInit]; exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_optStage (isa := none) ho hinitLt hsel hv' hemit hapart hxi
+  have hsim₀ := call_sim_export_optStage (isa := cfg.isa) ho hinitLt hsel hv' hemit hapart hxi
     (hxic.trans (hGiconv.trans hinitC)) [D.size, D.budget] D.lirMem D.ctx
     core₀ D.base D.ret D.flags hinv₀ hD.retOut
   cases hlay : layList D mem'.bytes bs with
@@ -1921,7 +1921,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
           { toEntryBase := hbase
             args := by rw [hrepsEntry, wrapperArgs_one_word]
             fit := by rw [hrepsEntry]; exact argsFit_one_word _ }
-        have hsim₁ := (call_sim_export_optStage (isa := none) ho hEntryLt hsel hv' hemit hapart hxf
+        have hsim₁ := (call_sim_export_optStage (isa := cfg.isa) ho hEntryLt hsel hv' hemit hapart hxf
             (hxfc.trans (hGfconv.trans hEntryC)) [w_m] mem'' D.ctx _ (D.withSite s).base
             (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk

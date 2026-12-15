@@ -258,6 +258,7 @@ structure Artifact where
   front : Front
   backend : Backend.Artifact
   roots : List Root
+  isa : Option Xv.Select.IsaTarget := some .base
 
 /-! ## Certified RC Array & Unified Replay
 
@@ -323,7 +324,7 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   let f ← runArrFirFront cfg fir c.own ll
   let provenance := cfg.provenance.getD (.ixir1Policy default 3 1)
   let rcEnv := f.env cfg.env
-  let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa f.lowered.program).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv c.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
@@ -373,7 +374,7 @@ def runUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
   let cfg := { cfg with provenance := some provenance }
   let rcEnv := f.envUnified (Recheck.replayEnv cfg c.base)
-  let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa f.lowered.program).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv c.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
@@ -383,7 +384,7 @@ def runUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   let rows := (List.range f.src.roots.length).zip
     (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows }
+  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows, isa := cfg.isa }
 
 /-- Source-level unified plain-RC replay enforcing all written `@borrowed`/`@unique`
 mode contracts (`Own.Plain.writtenHonouredE`, O1 / DO-25): refuses fail-closed with

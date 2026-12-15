@@ -654,7 +654,7 @@ private theorem toRecheckArtifactBytes_fields {c : Recheck.RcReplay.Cert}
   | none => simp [hw] at h
   | some p =>
     simp only [hw, bind, Except.bind, Except.mapError] at h
-    cases hs : Xv.Select.select p.1 with
+    cases hs : Xv.Select.selectFor rcArt.isa p.1 with
     | error _ => simp [hs] at h
     | ok xv =>
       simp only [hs] at h

@@ -36,7 +36,7 @@ theorem rcToRecheck_src_roots {rc : Recheck.RcReplay.Artifact} {c : Recheck.RcRe
     a'.src = rc.front.src ∧ a'.roots = rc.roots := by
   unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at hto
-  cases hsel : Xv.Select.select rc.front.lowered.program with
+  cases hsel : Xv.Select.selectFor rc.isa rc.front.lowered.program with
   | error e => simp [hsel] at hto
   | ok xv' =>
     simp only [hsel] at hto

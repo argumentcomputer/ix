@@ -19,7 +19,7 @@ private def backTypedRawBytes (cfg : Config) (f : Front) (root : Ixon.Address) (
       X86.Program × List (String × X86.BlockId)) := do
   let some (prog', entryFn) := wrapBytesProgram f | throw .rcLower
   let rcEnv := f.envUnified (Recheck.replayEnv cfg c)
-  let xv ← (Xv.Select.select prog').mapError fun _ => .select
+  let xv ← (Xv.Select.selectFor cfg.isa prog').mapError fun _ => .select
   let () ← (Xv.Validate.program rcEnv xv c.alloc).mapError fun _ => .validate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun _ => .allocApply
   let backendCfg :=
@@ -44,7 +44,7 @@ def runRawFullBytes (cfg : Config) (P : Src.Program) (c : RcRawCert) :
   let rows := (List.range f.src.roots.length).zip
     (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
   let artifact : Artifact :=
-    { front := f, backend, roots := Recheck.rootsOf cfg' f.src f.cfg.base f.lowered rows }
+    { front := f, backend, roots := Recheck.rootsOf cfg' f.src f.cfg.base f.lowered rows, isa := cfg'.isa }
   pure { artifact, xv, xl }
 
 /-- **Bridge**: any `RawFull` accepted by `runRawFullBytes` is also accepted by
@@ -71,7 +71,7 @@ theorem runRawFullBytes_to_runUnifiedBytes {cfg : Config} {P : Src.Program} {c :
       rcases pair with ⟨prog', entryFn⟩
       rw [hw] at h
       dsimp only [bind, Except.bind, Except.mapError] at h
-      cases hsel : Xv.Select.select prog' with
+      cases hsel : Xv.Select.selectFor cfg.isa prog' with
       | error e => rw [hsel] at h; cases h
       | ok xv =>
         rw [hsel] at h

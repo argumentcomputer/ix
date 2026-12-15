@@ -57,11 +57,11 @@ structure Config where
   /-- Maximum back-end work budget for `checkBackWork` / `Defun.checkSources`
   (defaults to `Anf.maxBackWork = 1 <<< 28` for the native x86 back end). -/
   maxBackWork : Nat := Anf.maxBackWork
-  /-- The target ISA the replay selects for (`Xv.Select.selectFor`): the portable x86-64 base
-  by default, `some .v3` for x86-64-v3, `none` for `Xv.Select.select` itself (BMI2 `mulx` for
-  every widening multiply). Routes that do not thread a target (plain RC without `--opt`, the
-  standard-input routes) replay `select` whatever this says; the tier their programs
-  need is read off the replayed program (`Exe.Cert.requiredIsaOf`). -/
+  /-- The target ISA the replay selects for (`Xv.Select.selectFor`): `x86_64-base` by default,
+  `some .modern` for `x86_64-modern` (BMI2, ADX, SSSE3 `pshufb`), `some .avx512` for
+  `x86_64-avx512`, or `none` for raw `Xv.Select.select`. Every certified route threads `cfg.isa`
+  into `selectFor`, and the tier a replayed program actually needs is read directly off the
+  replayed program (`Exe.Cert.requiredIsaOf`). -/
   isa : Option Xv.Select.IsaTarget := some .base
   /-- The tier every replayed program must stay within (`Xv.Select.programAllowsIsa`, the
   verifiers' admission gate); `none` admits every program. -/

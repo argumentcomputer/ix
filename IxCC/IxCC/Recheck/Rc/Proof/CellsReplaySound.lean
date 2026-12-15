@@ -183,7 +183,7 @@ theorem runCells_roots_eq {cfg : Config} {P : Src.Program} {c : CellsCert}
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases hs : Xv.Select.select f.lowered.runtime.program with
+    cases hs : Xv.Select.selectFor cfg.isa f.lowered.runtime.program with
     | error e => simp [hs] at h
     | ok xv =>
       simp only [hs] at h
@@ -444,7 +444,7 @@ theorem runCells_linkedAt_callBig_refines {cfg : Config} {P : Src.Program} {c : 
   obtain ⟨main, pairs, functions, adm⟩ := runCells_admission h
   obtain ⟨hexp, -, huser⟩ := cellsUserRoots_export_and_user hp.frontParts.generate hi
   exact cells_linkedAt_callBig_refines adm hp.frontParts.lowerPublic hi (entries adm)
-    hexp huser sourceLookup hle5 (isa := none) hp.select hp.validate hp.emit hp.apart rfl
+    hexp huser sourceLookup hle5 (isa := cfg.isa) hp.select hp.validate hp.emit hp.apart rfl
     hobj hinitSym hrSym hD hsite arity
 
 /-- **Optimized + GC replay `LinkedAt.callBig` behavioural refinement** (parametric in
@@ -620,7 +620,7 @@ theorem runCells_exe_showsBig {cfg : Config} {P : Src.Program} {c : CellsCert}
     rfl
   exact cells_src_exe_showsBig herase hp.frontParts.anf hp.frontParts.fir hF
     adm hp.frontParts.lowerPublic hexp0 h0 (entries adm) huser sourceLookup
-    (isa := none) hp.select hp.validate hp.emit hp.apart rfl
+    (isa := cfg.isa) hp.select hp.validate hp.emit hp.apart rfl
     ce hobj harity hrootSym hroot0 hrm hcov hargs hload hσ
 
 /-- **Optimized + GC replay `Src` → ELF-bytes soundness** (parametric in `EntriesCover`): every

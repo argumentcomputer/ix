@@ -26,14 +26,14 @@ theorem unified_public_drop {config : Rt.Config} {F : Fir.Program}
 theorem runUnified_drop {cfg : Config} {P : Src.Program} {c : Cert} {ll : Rt.Rc.Array.ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
-    (selected : Xv.Select.select a.front.lowered.program = .ok xv)
+    (selected : Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv)
     (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv
       c.base.alloc = .ok xl) :
     ∃ xf, xl.funcs[a.front.drop]? = some xf ∧ xf.conv = .sysvExport "cx_drop" ∧
       xf.params.length = 1 ∧ (emittedConfigUnified cfg a.front c.base).reps a.front.drop = some [.word] := by
   have hlow := (runFrontUnified_spec (runUnified_parts accepted).1).2.2.2.2.2.2.2.2
   obtain ⟨xf, xfLookup, xfConv, xfParams⟩ :=
-    Backend.xl_func selected validated (unified_public_drop hlow)
+    Backend.xl_funcFor selected validated (unified_public_drop hlow)
   refine ⟨xf, xfLookup, xfConv, ?_, ?_⟩
   · rw [xfParams]; rfl
   · simp [emittedConfigUnified, Front.reps, Cfg.Rc.Public.Lowered.reps]
@@ -66,7 +66,7 @@ theorem drop_sim_linked_unified {cfg : Config} {P : Src.Program} {c : Cert}
       fit := by
         rw [representation]
         simp [ArgsFit, Xv.Stacking.sysvArgs] }
-  exact Backend.call_sim_export selected validated' emitted apart lookup convention
+  exact Backend.call_sim_exportFor selected validated' emitted apart lookup convention
     [word] memory driver.ctx (driver.core [word] bytes) driver.base driver.ret
     driver.flags inv driverOk.retOut
 
