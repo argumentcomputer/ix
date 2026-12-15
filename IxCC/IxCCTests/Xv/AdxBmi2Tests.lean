@@ -263,6 +263,171 @@ private def dualSetbNegProg : VProgram :=
 
 #guard countOp (CarryChain.optAdxProgram dualSetbNegProg) (fun o => o.mn == .adcx || o.mn == .adox) == 0
 
+/-- Windowed ADX dual-carry fusion: two independent 2-limb chains separated by
+an independent `mulx`, an independent load (both hoisted), and a pure store of
+chain 1's result (sunk), fusing into interleaved `adcx`/`adox`. -/
+private def windowedAdxProg : VProgram :=
+  let addMR := CarryChain.addMR64
+  let adcMR := CarryChain.adcMR64
+  let setb := X86.Op.setccM .unsignedLt
+  let mulx64 := X86.Op.mulxVRM .w64
+  let am64 (d : Int32) : Amode VReg := { base := some (.r 0), index := none, disp := d }
+  let ld (dst : VReg) (d : Int32) : Inst VReg :=
+    .op { mn := .mov, w := .w64, form := .RM } [dst] [.m (am64 d)]
+  let st (d : Int32) (src : VReg) : Inst VReg :=
+    .op { mn := .mov, w := .w64, form := .MR } [] [.m (am64 d), .r src]
+  let p1 := [
+    (addMR, [50], [.r 10, .r 20]),
+    (adcMR, [51], [.r 11, .r 21]),
+    (setb, [61], [])
+  ]
+  let p2 := [
+    (addMR, [70], [.r 30, .r 40]),
+    (adcMR, [71], [.r 31, .r 41])
+  ]
+  let xorMR : X86.Op := { mn := .xor, w := .w64, form := .MR }
+  let b0 : Block VReg := {
+    params := []
+    body := #[
+      ld 10 0, ld 11 8,
+      ld 20 16, ld 21 24,
+      ld 30 32, ld 31 40,
+      ld 40 48,
+      .chain p1,
+      .op mulx64 [80, 81] [.r 10, .r 30],
+      ld 41 56,
+      st 64 50,
+      .chain p2,
+      .op xorMR [90] [.r 50, .r 51],
+      .op xorMR [91] [.r 70, .r 71],
+      .op xorMR [92] [.r 80, .r 81],
+      .op xorMR [93] [.r 90, .r 91],
+      .op xorMR [94] [.r 93, .r 92],
+      .op addMR [95] [.r 94, .r 61]
+    ]
+    term := .ret [95]
+  }
+  { funcs := #[{ name := "windowed_adx", conv := .sysvExport "windowed_adx",
+                 params := [0], results := 1, blocks := #[b0] }], main := 0 }
+
+private def windowedAdxV3 : VProgram := CarryChain.optProgramWith .v3 windowedAdxProg
+private def windowedAdxBase : VProgram := CarryChain.optProgramWith .base windowedAdxProg
+
+private def checkWindowedAdx : Bool :=
+  let evOrig := Xv.eval windowedAdxProg 300 [Region.heap] dualCarryMem Region.ctx
+  let evV3 := Xv.eval windowedAdxV3 300 [Region.heap] dualCarryMem Region.ctx
+  let memOk := match evOrig, evV3 with
+    | .ok (v0, m0), .ok (v1, m1) =>
+        v0 == v1 && m0.read .w64 (Region.heap + 64) == m1.read .w64 (Region.heap + 64)
+    | _, _ => false
+  progAllowsIsa .v3 windowedAdxV3 &&
+  countOp windowedAdxBase (fun o => o.mn == .adcx || o.mn == .adox) == 0 &&
+  countOp windowedAdxV3 (fun o => o.mn == .adcx) == 2 &&
+  countOp windowedAdxV3 (fun o => o.mn == .adox) == 2 &&
+  lowerAndCheck windowedAdxV3 1 &&
+  memOk
+
+#guard checkWindowedAdx == true
+
+/-- Windowed `.zero`-seeded ADX dual-carry fusion with intervening `mulx`, load,
+and pure store, plus negative controls for hoist/sink/zero dependencies. -/
+private def windowedZeroAdxProg : VProgram :=
+  let addMR := CarryChain.addMR64
+  let adc0 := CarryChain.adcMI8_64
+  let setb := X86.Op.setccM .unsignedLt
+  let mulx64 := X86.Op.mulxVRM .w64
+  let am64 (d : Int32) : Amode VReg := { base := some (.r 0), index := none, disp := d }
+  let ld (dst : VReg) (d : Int32) : Inst VReg :=
+    .op { mn := .mov, w := .w64, form := .RM } [dst] [.m (am64 d)]
+  let st (d : Int32) (src : VReg) : Inst VReg :=
+    .op { mn := .mov, w := .w64, form := .MR } [] [.m (am64 d), .r src]
+  let p1 := [(addMR, [10], [.r 1, .r 2]), (adc0, [11], [.r 3, .i 0])]
+  let p2 := [(addMR, [20], [.r 4, .r 5]), (adc0, [21], [.r 6, .i 0]), (setb, [22], [])]
+  let b0 : Block VReg := {
+    params := []
+    body := #[
+      ld 1 0, ld 2 8, ld 3 16, ld 4 24, ld 5 32,
+      .zero 99,
+      .chain p1,
+      .op mulx64 [40, 41] [.r 1, .r 4],
+      ld 6 40,
+      st 48 10,
+      .chain p2,
+      .op addMR [30] [.r 10, .r 11],
+      .op addMR [31] [.r 20, .r 21],
+      .op addMR [32] [.r 30, .r 31],
+      .op addMR [33] [.r 32, .r 40],
+      .op addMR [34] [.r 33, .r 41],
+      .op addMR [35] [.r 34, .r 22]
+    ]
+    term := .ret [35]
+  }
+  { funcs := #[{ name := "windowed_zero_adx", conv := .sysvExport "windowed_zero_adx",
+                 params := [0], results := 1, blocks := #[b0] }], main := 0 }
+
+private def windowedZeroV3 : VProgram := CarryChain.optAdxProgram windowedZeroAdxProg
+
+private def checkWindowedZeroAdx : Bool :=
+  let evOrig := Xv.eval windowedZeroAdxProg 300 [Region.heap] zeroSeededMem Region.ctx
+  let evV3 := Xv.eval windowedZeroV3 300 [Region.heap] zeroSeededMem Region.ctx
+  let memOk := match evOrig, evV3 with
+    | .ok (v0, m0), .ok (v1, m1) =>
+        v0 == v1 && m0.read .w64 (Region.heap + 48) == m1.read .w64 (Region.heap + 48)
+    | _, _ => false
+  progAllowsIsa .v3 windowedZeroV3 &&
+  countOp windowedZeroV3 (fun o => o.mn == .adcx) == 2 &&
+  countOp windowedZeroV3 (fun o => o.mn == .adox) == 2 &&
+  lowerAndCheck windowedZeroV3 1 &&
+  memOk
+
+#guard checkWindowedZeroAdx == true
+
+-- Negative control: intervening op reading a def of chain 1 blocks hoisting/fusion
+private def windowedDepNegProg : VProgram :=
+  let addMR := CarryChain.addMR64
+  let adcMR := CarryChain.adcMR64
+  let p1 := [(addMR, [10], [.r 0, .r 1]), (adcMR, [11], [.r 2, .r 3])]
+  let p2 := [(addMR, [20], [.r 0, .r 2]), (adcMR, [21], [.r 1, .r 3])]
+  let b0 : Block VReg := {
+    params := []
+    body := #[
+      .chain p1,
+      .op addMR [15] [.r 10, .r 11],
+      .chain p2,
+      .op addMR [30] [.r 15, .r 20],
+      .op addMR [31] [.r 30, .r 21]
+    ]
+    term := .ret [31]
+  }
+  { funcs := #[{ name := "win_dep_neg", conv := .sysvExport "win_dep_neg",
+                 params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
+
+-- Negative control: intervening op overwriting `.zero z` blocks zero-seeded fusion
+private def windowedZeroClobberNegProg : VProgram :=
+  let addMR := CarryChain.addMR64
+  let adc0 := CarryChain.adcMI8_64
+  let p1 := [(addMR, [10], [.r 0, .r 1]), (adc0, [11], [.r 2, .i 0])]
+  let p2 := [(addMR, [20], [.r 1, .r 2]), (adc0, [21], [.r 3, .i 0])]
+  let b0 : Block VReg := {
+    params := []
+    body := #[
+      .zero 99,
+      .chain p1,
+      .op addMR [99] [.r 0, .r 3],
+      .chain p2,
+      .op addMR [30] [.r 10, .r 20],
+      .op addMR [31] [.r 30, .r 99]
+    ]
+    term := .ret [31]
+  }
+  { funcs := #[{ name := "win_zclob_neg", conv := .sysvExport "win_zclob_neg",
+                 params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
+
+#guard countOp (CarryChain.optAdxProgram windowedDepNegProg)
+  (fun o => o.mn == .adcx || o.mn == .adox) == 0
+#guard countOp (CarryChain.optAdxProgram windowedZeroClobberNegProg)
+  (fun o => o.mn == .adcx || o.mn == .adox) == 0
+
 /-! ## 3. SSSE3 `pshufb` Byte-Aligned 32-Bit Lane Rotates + `.base` SSE2 fallback -/
 
 private def am (base : VReg) (disp : Int32) : Amode VReg :=

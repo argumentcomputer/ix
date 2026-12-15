@@ -147,7 +147,7 @@ private theorem execXmmSeq_append_inv {ρ ρ' : Env} {xmms xmms' : X86.Xmms}
       obtain ⟨ρ2, xm2, m2, his, hjs⟩ := execXmmSeq_append_inv hrest
       exact ⟨ρ2, xm2, m2, by simp [execXmmSeq, bind, h1, his], hjs⟩
 
-private theorem execXmm_nonvec {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {i : Inst VReg}
+theorem execXmm_nonvec {ρ : Env} {xmms : X86.Xmms} {mem : Memory} {ctx : Word} {i : Inst VReg}
     (hnv : ∀ v, i ≠ .vec v) (hn16 : ∀ vop d s1 s2, i ≠ .vec16 vop d s1 s2) :
     Inst.execXmm ρ xmms mem ctx i =
       (Inst.exec ρ mem ctx i).map fun (ρ', mem') => (ρ', xmms, mem') := by
@@ -880,7 +880,7 @@ private theorem execRows_noMem :
 
 /-- A `chainSpliceOk` `.chain` instruction never modifies memory and executes
 identically under any memory `mem₂`. -/
-private theorem chain_exec_mem_indep {parts : List (X86.Op × List VReg × List (XArg VReg))}
+theorem chain_exec_mem_indep {parts : List (X86.Op × List VReg × List (XArg VReg))}
     (hok : chainSpliceOk parts = true) {ρ ρ' : Env} {mem₁ mem₁' : Memory} {ctx : Word}
     (h : Inst.exec ρ mem₁ ctx (.chain parts) = some (ρ', mem₁')) :
     mem₁' = mem₁ ∧ ∀ mem₂, Inst.exec ρ mem₂ ctx (.chain parts) = some (ρ', mem₂) := by
@@ -934,7 +934,7 @@ private theorem chain_exec_mem_indep {parts : List (X86.Op × List VReg × List 
 given two environments agreeing on `i.uses`, `i` succeeds on both with the same
 XMMs and memory, leaving every `u ∉ i.defs` unchanged and writing identical
 values wherever it writes. -/
-private theorem inst_exec_agree_frame {i : Inst VReg}
+theorem inst_exec_agree_frame {i : Inst VReg}
     {ρ₁ ρ₂ ρ₁' : Env} {xmms xmms' : X86.Xmms} {mem mem' : Memory} {ctx : Word}
     (hag : ∀ u ∈ i.uses, ρ₁[u]? = ρ₂[u]?)
     (h : Inst.execXmm ρ₁ xmms mem ctx i = some (ρ₁', xmms', mem')) :

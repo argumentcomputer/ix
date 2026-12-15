@@ -354,22 +354,85 @@ def tryDualAdx (zeroReg? : Option VReg)
         some fused
       else none
 
-/-- Rewrite adjacent independent carry chains inside a block body into
-interleaved ADX `adcx`/`adox` dual-carry chains. -/
-def optAdxBody : List (Inst VReg) → List (Inst VReg)
-  | [] => []
-  | .zero z :: .chain p1 :: .chain p2 :: rest =>
-      match tryDualAdx (some z) p1 p2 with
-      | some fused => .zero z :: .chain fused :: optAdxBody rest
+/-- Result of matching one ADX dual-carry fusion window starting at `.chain parts1`. -/
+structure AdxMatch where
+  hoist : List (Inst VReg)
+  fused : List (X86.Op × List VReg × List (XArg VReg))
+  sink : List (Inst VReg)
+  after : List (Inst VReg)
+  parts2 : List (X86.Op × List VReg × List (XArg VReg))
+
+/-- Scan a bounded window after `.chain parts1` collecting:
+- `hoist`: non-store simple instructions independent of `c1` (loads, `mulx`, moves, ALU ops),
+- `sink`: pure stores (`defs = []`),
+terminated by `.chain parts2 :: after` where `tryDualAdx zeroReg? parts1 parts2` succeeds,
+`hoist` does not overwrite `zeroReg?`, and `sink` does not read any definition of `parts2`. -/
+def scanAdxWindow (zeroReg? : Option VReg)
+    (parts1 : List (X86.Op × List VReg × List (XArg VReg)))
+    (c1Uses c1Defs : List VReg) :
+    Nat → Bool → List (Inst VReg) → List (Inst VReg) → List (Inst VReg) →
+    Option AdxMatch
+  | 0, _, _, _, _ => none
+  | _ + 1, _, hoistRev, sinkRev, .chain parts2 :: after =>
+      match tryDualAdx zeroReg? parts1 parts2 with
+      | some fused =>
+          let hoist := hoistRev.reverse
+          let sink := sinkRev.reverse
+          let p2Defs := parts2.flatMap (·.2.1)
+          let sinkUses := sink.flatMap Inst.uses
+          let hoistZeroOk := match zeroReg? with
+            | none => true
+            | some z => !(hoist.flatMap Inst.defs).contains z
+          if hoistZeroOk && regsDisjoint sinkUses p2Defs then
+            some { hoist, fused, sink, after, parts2 }
+          else none
+      | none => none
+  | limit + 1, inSink, hoistRev, sinkRev, i :: rest =>
+      if !inSink && canHoistBefore c1Uses c1Defs i then
+        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit false (i :: hoistRev) sinkRev rest
+      else if isPureStore i then
+        scanAdxWindow zeroReg? parts1 c1Uses c1Defs limit true hoistRev (i :: sinkRev) rest
+      else none
+  | _ + 1, _, _, _, [] => none
+
+/-- Perform one bounded-window ADX dual-carry fusion step at the head of `xs`,
+returning `(consumedSrc, emittedTgt, remaining)` or `none` when `xs = []`. -/
+def optAdxStep : List (Inst VReg) →
+    Option (List (Inst VReg) × List (Inst VReg) × List (Inst VReg))
+  | [] => none
+  | .zero z :: .chain p1 :: rest =>
+      let c1 : Inst VReg := .chain p1
+      match scanAdxWindow (some z) p1 c1.uses c1.defs 12 false [] [] rest with
+      | some m =>
+          some (.zero z :: .chain p1 :: m.hoist ++ m.sink ++ [.chain m.parts2],
+                .zero z :: m.hoist ++ (.chain m.fused :: m.sink),
+                m.after)
       | none =>
-          match tryDualAdx none p1 p2 with
-          | some fused => .zero z :: .chain fused :: optAdxBody rest
-          | none => .zero z :: optAdxBody (.chain p1 :: .chain p2 :: rest)
-  | .chain p1 :: .chain p2 :: rest =>
-      match tryDualAdx none p1 p2 with
-      | some fused => .chain fused :: optAdxBody rest
-      | none => .chain p1 :: optAdxBody (.chain p2 :: rest)
-  | i :: rest => i :: optAdxBody rest
+          some ([.zero z], [.zero z], .chain p1 :: rest)
+  | .chain p1 :: rest =>
+      let c1 : Inst VReg := .chain p1
+      match scanAdxWindow none p1 c1.uses c1.defs 12 false [] [] rest with
+      | some m =>
+          some (.chain p1 :: m.hoist ++ m.sink ++ [.chain m.parts2],
+                m.hoist ++ (.chain m.fused :: m.sink),
+                m.after)
+      | none =>
+          some ([.chain p1], [.chain p1], rest)
+  | i :: rest => some ([i], [i], rest)
+
+/-- Fuel-bounded driver for `optAdxBody` consuming one `optAdxStep` chunk at a time. -/
+def optAdxBodyGo : Nat → List (Inst VReg) → List (Inst VReg)
+  | 0, xs => xs
+  | n + 1, xs =>
+      match optAdxStep xs with
+      | none => []
+      | some (_, tgt, rest) => tgt ++ optAdxBodyGo n rest
+
+/-- Rewrite carry chains inside a block body into interleaved ADX `adcx`/`adox`
+dual-carry chains, hoisting independent simple instructions and sinking pure
+stores across bounded windows (up to 12 instructions). -/
+def optAdxBody (xs : List (Inst VReg)) : List (Inst VReg) :=
+  optAdxBodyGo xs.length xs
 
 /-- Apply ADX dual-carry fusion to every block of a function. -/
 def optAdxFunc (f : Func VReg) : Func VReg :=
