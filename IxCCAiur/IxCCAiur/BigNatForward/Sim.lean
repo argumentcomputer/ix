@@ -16190,6 +16190,8 @@ private theorem tAltsBigE_find_fwd {P : Program} {cert : ShapeCert} {sched : Cir
           DemandLe stB.base.demand st'.base.demand ∧
           BFlagsLe stB st' ∧
           (AltsOk P cert (cert.fn fid) alts → CodeOk P cert (cert.fn fid) b) ∧
+          (TypedBackward.altsNarrowFree P cert (cert.fn fid) alts = true →
+            TypedBackward.codeNarrowFree P cert (cert.fn fid) b = true) ∧
           (TypedBackward.altsParamsNodup alts = true → TypedBackward.codeParamsNodup b = true) ∧
           codeBigOk P cert (scanFeatures P) (bigFast P cert) (cert.fn fid) b = true ∧
           (altsNoRawNatSucc P alts = true → codeNoRawNatSucc P b = true) ∧
@@ -16226,6 +16228,7 @@ private theorem tAltsBigE_find_fwd {P : Program} {cert : ShapeCert} {sched : Cir
         refine ⟨rfl, b0, st, s1, List.mem_cons_self, by simp [Code.altsSize], hb0,
           Nat.le_refl _, hleRest.base.lifted, hleRest.base.demand, hleRest.flags,
           fun ha => by cases ha; assumption,
+          fun hnf => by simp only [TypedBackward.altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1,
           fun hnd => by simp only [TypedBackward.altsParamsNodup, Bool.and_eq_true] at hnd; exact hnd.1,
           hok.1.2,
           fun hnr => by simp only [altsNoRawNatSucc, Bool.and_eq_true] at hnr; exact hnr.1,
@@ -16235,10 +16238,11 @@ private theorem tAltsBigE_find_fwd {P : Program} {cert : ShapeCert} {sched : Cir
           fun d hu => by simp only [altsUsesObjToData, Bool.or_eq_true]; exact Or.inl hu,
           fun k ρ J dOpt => by rw [Fir.evalAlts]; simp⟩
       · simp only [beq_false_of_ne hkeq] at hf
-        obtain ⟨hp1, b, stA, stB, hmem, hsz, hcodeB, hnlA, hlifB, hdemB, hflB, hbOk, hbNd, hbBig, hbNR, hbNS, hbOf, hbNn, hbU, hev⟩ := ihSome p hf
+        obtain ⟨hp1, b, stA, stB, hmem, hsz, hcodeB, hnlA, hlifB, hdemB, hflB, hbOk, hbNf, hbNd, hbBig, hbNR, hbNS, hbOf, hbNn, hbU, hev⟩ := ihSome p hf
         refine ⟨hp1, b, stA, stB, List.mem_cons_of_mem _ hmem, by simp [Code.altsSize]; omega, hcodeB,
           Nat.le_trans hleB0.base.nextLocal hnlA, hlifB, hdemB, hflB,
           fun ha => hbOk (by cases ha; assumption),
+          fun hnf => hbNf (by simp only [TypedBackward.altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2),
           fun hnd => hbNd (by simp only [TypedBackward.altsParamsNodup, Bool.and_eq_true] at hnd; exact hnd.2),
           hbBig,
           fun hnr => hbNR (by simp only [altsNoRawNatSucc, Bool.and_eq_true] at hnr; exact hnr.2),
@@ -16431,7 +16435,9 @@ private theorem bStateLe_withFinalMeta {P : Program} {cert : ShapeCert}
 
 /-! #### Clock-Indexed Code Forward Simulation (`BCodeFwdAt` & `eval_tCodeBigE_complete`) -/
 
-/-- Clock-indexed forward-simulation invariant for `BigNatLower.tCodeBigE` at FIR clock `k`. -/
+/-- Clock-indexed forward-simulation invariant for `BigNatLower.tCodeBigE` at FIR clock `k`, for
+code that is narrow-free (`codeNarrowFree`: no branch narrowing after a `Nat` bound test), as the
+gate `noNatBoundNarrowing` guarantees for every function body. -/
 def BCodeFwdAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (plan : BigNatPlan)
     (enums : String → Option Aiur.EnumDecl) (world : World F)
@@ -16446,6 +16452,7 @@ def BCodeFwdAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     isBigCoreRep retR = true →
     (bps.stFinal.needBigNat = false → retR ≠ .bigNat) →
     CodeOk P cert (cert.fn fid) c →
+    TypedBackward.codeNarrowFree P cert (cert.fn fid) c = true →
     TypedBackward.codeParamsNodup c = true →
     codeBigOk P cert (scanFeatures P) (bigFast P cert) (cert.fn fid) c = true →
     codeNoRawNatSucc P c = true →
@@ -16523,6 +16530,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
         isBigCoreRep retR = true →
         (bps.stFinal.needBigNat = false → retR ≠ .bigNat) →
         CodeOk P cert (cert.fn fid) c →
+        TypedBackward.codeNarrowFree P cert (cert.fn fid) c = true →
         TypedBackward.codeParamsNodup c = true →
         codeBigOk P cert feat fast (cert.fn fid) c = true →
         codeNoRawNatSucc P c = true →
@@ -16569,14 +16577,14 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
     induction m using Nat.strongRecOn with
     | _ m ihM =>
       intro c J hmeas fid retR vm jenv jps nz offs loaded st st' e ρ locals h v
-        hretEq hretRep hretCore hretNB hCodeOk hcpNd hbigCode hnoSuccC hnoShJp hof hnn huses
+        hretEq hretRep hretCore hretNB hCodeOk hnf hcpNd hbigCode hnoSuccC hnoShJp hof hnn huses
         hvmCore hvmDom hvmMatch hvmNotBig hvmValidData hjm hcode hDemLe hFlLe
         hlocVm hlocJ hlocOffs hlocLoaded hlocLocals hLifted hEnvOk hnoSuccEnv
         henv hSVals hSCov hjenv hnz hoffs hloaded hnoBN heval
       cases c with
       | bind x r kCont =>
-        cases hCodeOk with
-        | bind hrhsOk hkOk =>
+        cases TypedBackward.codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+        | intro hrhsOk hkOk =>
           simp only [TypedBackward.codeParamsNodup, codeBigOk, codeNoRawNatSucc, codeNoShadowJp,
             Bool.and_eq_true, beq_iff_eq] at hcpNd hbigCode hnoSuccC hnoShJp
           obtain ⟨⟨⟨hrAllow, hxRepEq⟩, hxCoreBase⟩, hkBig⟩ := hbigCode
@@ -16789,7 +16797,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
               ihM _ hkm kCont J rfl fid retR ((x, nx, cx.varRep fid x) :: vm) jenv jps
                 (nz.filter (· != x)) _ (ld0.filter (·.1 != x)) _ sK ke
                 (ρ.insert x vx) ((nx, wx) :: loc0) h1 v
-                hretEq hretRep hretCore hretNB hkOk hcpNd hkBig hnoSuccC.2 hnoShJp
+                hretEq hretRep hretCore hretNB hkOk (TypedBackward.codeNarrowFree_bind hnf) hcpNd hkBig hnoSuccC.2 hnoShJp
                 hofParts.2 hnnParts.2 husesK hvmCore1 hvmDom1 hvmMatch1 hvmNotBig1 hvmVD1 hjm hk hDemLe hFlLe
                 hlocVm1 (hlocJ0.mono (Nat.le_trans hleR.base.nextLocal (Nat.le_succ _))) hlocOffs1
                 (allLocalLt_loaded_filter_big hlocLd0 (Nat.le_trans hleR.base.nextLocal (Nat.le_succ _)))
@@ -17329,7 +17337,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
                   by_cases hkLt : k1 < k
                   · exact ihK k1 hkLt fid retR bodyVm bodyJenv ((j, ps) :: jps) bodyNz bodyOffs [] body _ s6 bodyExpr
                       (Fir.bindAll ρ ps vs) (je.after J) ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 v1
-                      hretEq hretRep hretCore hretNB hbodyOk hcpNd.1.2 hbigCode.1.2 hnoSuccC.1 hnoShBody
+                      hretEq hretRep hretCore hretNB hbodyOk (TypedBackward.codeNarrowFree_jp hnf).1 hcpNd.1.2 hbigCode.1.2 hnoSuccC.1 hnoShBody
                       hof.1 hnn.1 husesBody hbodyVmCore hbodyVmDom hbodyVmMatch hbodyVmNB hbodyVmVD hjmBody
                       hbody' hs6Dem hs6Fl hlocVmBody hlocJBody hlocOffsBody (fun _ hm => by simp at hm)
                       hlocLocBody hwfLiftedBody hEnvOkBody hnoSuccBody henvBody hSValsBody hSCovBody
@@ -17341,7 +17349,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
                     exact ihM _ hbodyMeas body (je.after J) rfl fid retR bodyVm bodyJenv ((j, ps) :: jps)
                       bodyNz bodyOffs [] _ s6 bodyExpr (Fir.bindAll ρ ps vs)
                       ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 v1
-                      hretEq hretRep hretCore hretNB hbodyOk hcpNd.1.2 hbigCode.1.2 hnoSuccC.1 hnoShBody
+                      hretEq hretRep hretCore hretNB hbodyOk (TypedBackward.codeNarrowFree_jp hnf).1 hcpNd.1.2 hbigCode.1.2 hnoSuccC.1 hnoShBody
                       hof.1 hnn.1 husesBody hbodyVmCore hbodyVmDom hbodyVmMatch hbodyVmNB hbodyVmVD hjmBody
                       hbody' hs6Dem hs6Fl hlocVmBody hlocJBody hlocOffsBody (fun _ hm => by simp at hm)
                       hlocLocBody hwfLiftedBody hEnvOkBody hnoSuccBody henvBody hSValsBody hSCovBody
@@ -17403,7 +17411,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
             rw [Fir.eval] at heval
             exact ihM _ hkContMeas kCont (je :: J) rfl fid retR vm (ji :: jenv) ((j, ps) :: jps)
               nz offs loaded _ st' e ρ locals h v
-              hretEq hretRep hretCore hretNB hkOk hcpNd.2 hbigCode.2 hnoSuccC.2 hnoShK
+              hretEq hretRep hretCore hretNB hkOk (TypedBackward.codeNarrowFree_jp hnf).2 hcpNd.2 hbigCode.2 hnoSuccC.2 hnoShK
               hof.2 hnn.2 husesK hvmCore hvmDom hvmMatch hvmNotBig hvmValidData hjmK hk' hDemLe hFlLe
               (hlocVm.mono hst6Ge) hlocJK (hlocOffs.mono hst6Ge) (hlocLoaded.mono hst6Ge)
               (hlocLocals.mono hst6Ge) hLifted hEnvOk hnoSuccEnv henv hSValsK hSCovK hjenvK
@@ -17678,7 +17686,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
                   have hp1 : p.1 = ck := beq_iff_eq.mp (by simpa using List.find?_some hfind)
                   have hfind' : altEs.find? (·.1 == ck) = some (ck, p.2) := by
                     cases p; simp only at hp1; subst hp1; exact hfind
-                  obtain ⟨_, b, stA, stB, hbMem, hbSz, hbCode, hnlA, hlifB, hdemB, hflB, hbOk, hbNd, hbBig, hbNR, hbNS, hbOf, hbNn, hbU, hevAlts⟩ :=
+                  obtain ⟨_, b, stA, stB, hbMem, hbSz, hbCode, hnlA, hlifB, hdemB, hflB, hbOk, hbNf, hbNd, hbBig, hbNR, hbNS, hbOf, hbNn, hbU, hevAlts⟩ :=
                     hSome (ck, p.2) hfind'
                   rw [hevAlts] at heval
                   have hnzB : NzRel ρ (if (rx == .bigNat || rx.isFieldNat) && P.known.natSucc == some ck then
@@ -17730,7 +17738,7 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
                   have hbMeas : b.size + Fir.jweight J < m := by rw [← hmeas]; simp [Code.size]; omega
                   refine hRunCase p.2 (Or.inl hfind') (fun h1 ext1 h1Eq => ?_)
                   exact ihM _ hbMeas b J rfl fid retR vm jenv jps _ offs ld0 stA stB p.2 ρ loc0 h1 v
-                    hretEq hretRep hretCore hretNB (hbOk hAltsOk) (hbNd hcpNd.1) hbBig (hbNR hnoSuccC.1)
+                    hretEq hretRep hretCore hretNB (hbOk hAltsOk) (hbNf (TypedBackward.codeNarrowFree_case hnf).1) (hbNd hcpNd.1) hbBig (hbNR hnoSuccC.1)
                     (hbNS _ hnoShJp.1) (hbOf hof.1) (hbNn hnn.1)
                     (fun d hd => huses d (by simp only [codeUsesObjToData, Bool.or_eq_true]; exact Or.inl (hbU d hd)))
                     hvmCore hvmDom hvmMatch hvmNotBig hvmValidData hjm hbCode (hdemB.trans hs1Dem) (hflB.trans hs1Fl)
@@ -17751,7 +17759,8 @@ theorem eval_tCodeBigE_complete (fc : FieldCompatible64 F)
                       have hdcMeas : dc.size + Fir.jweight J < m := by rw [← hmeas]; simp [Code.size, Code.optSize]; omega
                       refine hRunCase de (Or.inr ⟨hfind, hdSome⟩) (fun h1 ext1 h1Eq => ?_)
                       exact ihM _ hdcMeas dc J rfl fid retR vm jenv jps nz offs ld0 s1 s2 de ρ loc0 h1 v
-                        hretEq hretRep hretCore hretNB hdcOk hcpNd.2 hbigCode.2 hnoSuccC.2 hnoShJp.2
+                        hretEq hretRep hretCore hretNB hdcOk
+                        (by simpa only [TypedBackward.optNarrowFree] using (TypedBackward.codeNarrowFree_case hnf).2) hcpNd.2 hbigCode.2 hnoSuccC.2 hnoShJp.2
                         hof.2 hnn.2 (fun d hd => huses d (by simp [codeUsesObjToData, optUsesObjToData, hd]))
                         hvmCore hvmDom hvmMatch hvmNotBig hvmValidData hjm hcodeD hs2Dem hs2Fl
                         (hlocVm0.mono hleAlts.base.nextLocal) (hlocJ0.mono hleAlts.base.nextLocal)
@@ -18969,7 +18978,8 @@ theorem tFunFwd_of_tCodeFwd_big (fc : FieldCompatible64 F)
     obtain ⟨dBody, wBody, h', ext', evBody, hbtvrOut, hnbOut, hvSuccOut⟩ :=
       ihCode kPrev (by omega) f retR initVm [] [] [] initOffs [] fd.body stIn stOut body
         (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h v
-        rfl hrepRet hretCore hretNB hbodyOk hcodeNd hcodeBigOk hnoSuccC hnoShC
+        rfl hrepRet hretCore hretNB hbodyOk
+        (BigNatWholeProof.bigCoreProgram_codeNarrowFree dom.core hfun hsz) hcodeNd hcodeBigOk hnoSuccC hnoShC
         hofC hnnC husesC hvmCore hvmDom hvmMatch hvmNB hvmVD (fun _ _ h0 => by cases h0)
         hcode hdemFinal hflFinal hlocVm (fun _ h0 => by simp at h0) hlocOffs (fun _ h0 => by simp at h0)
         hlocLocals hwfLifted hEnvOk hnoSuccEnv henv hSVals hSCov .nil (fun _ h0 => by cases h0)

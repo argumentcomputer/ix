@@ -139,7 +139,7 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       ReadableData holes_f (ret.returnSlot - UInt64.ofNat gl.size + UInt64.ofNat o) 8)
     (hlow : W.limit.toNat ≤ (ret.returnSlot - UInt64.ofNat gl.size).toNat)
     (hroom : gf.facts.calls = true → W.limit.toNat + slack ≤ (ret.returnSlot - UInt64.ofNat gl.size).toNat) :
-    Match S W { s with regs := regs', stack := callee :: below.map (·.1) }
+    Match S W { s with regs := regs', xmms := X86.Xmms.empty, stack := callee :: below.map (·.1) }
       (inFrame core_f (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0)) (offsetOf gl 0 0 codes0) m.returns)
       holes_f callee (tailAct a ret.returnSlot gl) ret below := by
   -- The callee
@@ -199,7 +199,8 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   refine ⟨rfl, rfl, hm.returns, hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
   · -- The callee's running activation
     refine ⟨hfg, ⟨b0, codes0, post0, t0, hpos0, rfl⟩, ⟨entryRegs_size vals, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp,
-      fun r hr hsp => .inr (hf_kept r hr hsp), ?_, ?_, hroom, ?_⟩
+      fun r hr hsp => .inr (hf_kept r hr hsp), ?_, ?_, hroom, ?_,
+      X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩
     · intro r hr v hv
       obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
       have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri

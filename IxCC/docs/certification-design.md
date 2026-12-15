@@ -22,7 +22,7 @@ cover.
 ## What is proved today
 
 `Recheck.sound` ([`Recheck/Proof/Soundness.lean`](../IxCC/Recheck/Proof/Soundness.lean))
-and its relatives (`Recheck.RcReplay.sound`, `Recheck.compiled_sound`, the
+and its relatives (`Recheck.RcReplay.sound`, `Recheck.compileHints_sound`, the
 `CompileClaim.verify*_sound` family, `verifyRing0Sip_sound`) say: if the linked
 object returns `w` on a root and `Nat` arguments, then either the checked
 source program `a.src` evaluates under SrcEval to a value whose view is `w`,

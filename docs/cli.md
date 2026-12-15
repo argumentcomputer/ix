@@ -146,6 +146,6 @@ Developer, diagnostic, benchmarking, and P2P commands live exclusively under `ix
 
 | Command | Summary |
 |---|---|
-| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`, `--bignat`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). The default certification level is grounded (`--certified`); it refuses `--opt` on plain executables, `--machine` and `--bignat`. `--shape-only` accepts `--opt` and `--machine` at a weaker level (grounding not run); `--bignat` needs `--uncertified`. The command prints the level it reached. |
+| `ixcc compile <closure.ixe> [--equations eq.json] --root <target> [flags]` | Compile with fail-closed certificate replay (`--rc auto\|on\|off`, `--opt`/`--no-opt`, `--isa base\|modern\|avx512`, `--nat-cells`, `--exe <out> [--embed-cert] [--machine\|--stdin]`, `--emit-cert <file>`). The default certification level is grounded (`--grounded`); `--opt`, `--stdin`, `--nat-cells`, and `--isa base\|modern` are grounded end-to-end; `--machine` needs `--shape-only`. The command prints the level it reached. |
 | `ixcc check-cert <closure.ixe> [--equations eq.json] --root <target> --cert <file> [--stdin]` | Independently recheck an emitted compilation certificate (including `--stdin` `ByteArray` executable targets). |
 | `ixcc verify-exe <elf-bin> [--expect-target <addr>] [--expect-env <addr>]` | Verify an embedded certificate inside a standalone `--exe --embed-cert` ELF binary. |

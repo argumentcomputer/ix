@@ -35,8 +35,13 @@ persistent maps, like the check, so the kernel can evaluate it too.
 
 namespace IxCC.X86.Layout
 
-/-- Per group, the blocks in layout order. -/
+/-- Per group, the blocks in layout order, optionally followed by one global
+trailing `.text.cold` list holding non-entry cold blocks from any group. -/
 abbrev Order := List (List Nat)
+
+/-- Whether `b` is a non-entry cold block of some group in `s`. -/
+def isColdInShape (s : Shape) (b : Nat) : Bool :=
+  s.groups.any fun g => g.contains b && g.cold.contains b && g.entry != some b
 
 /-- Every target of a placed block is placed: so a run that starts at a
 placed block never leaves the laid-out blocks (the linearisation proof
@@ -45,12 +50,20 @@ def placedClosed (p : Program) (placed : NatSet) : Bool :=
   p.blocks.toList.zipIdx.all fun (blk, b) =>
     !placed.contains b || blk.targets.all fun t => placed.contains t.toNat
 
-/-- The recheck-path validator of a proposed order. -/
+/-- The recheck-path validator of a proposed order. Accepts either one list
+per group (`o.length == s.groups.length`) or one hot list per group followed
+by a single global trailing `.text.cold` list (`o.length == s.groups.length + 1`)
+containing only non-entry cold blocks of groups in `s`. -/
 def Order.check (p : Program) (s : Shape) (o : Order) : Bool :=
   let seen := reachable p s.roots
   let flat := o.flatten
   let placed : NatSet := flat.foldl (fun acc b => acc.insert b) {}
-  o.length == s.groups.length &&
+  let tailOk : Bool :=
+    match o.drop s.groups.length with
+    | [] => o.length == s.groups.length
+    | [coldTail] => coldTail.all (isColdInShape s)
+    | _ => false
+  tailOk &&
   placed.size == flat.length &&
   flat.all (· < p.blocks.size) &&
   (s.groups.zip o).all (fun (g, bs) =>
@@ -201,9 +214,9 @@ def chains (m : NatMap Block) (ok : Nat → Bool) (shared : Nat → Nat → Nat)
           chains m ok shared byBlock bound fuel (extendChain m ok shared bound (done, order) start)
             (first :: rest) cursors
 
-/-- One group's order: the entry, chains through hot blocks, then the cold
-blocks in index order. -/
-def groupOrder (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat :=
+/-- One group split into `(hot, cold)`: the entry and loop-aware chains through
+hot blocks, and the non-entry cold blocks in index order. -/
+def groupHotCold (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat × List Nat :=
   let coldSet : NatSet := g.cold.foldl (fun s b => s.insert b) {}
   let members := ((List.range g.count).map (g.start + ·)).filter seen.contains
   let isCold (b : Nat) : Bool := coldSet.contains b && g.entry != some b
@@ -225,11 +238,22 @@ def groupOrder (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat :=
   let loopMap : NatMap NatSet := loops.foldl (init := {}) fun acc (h, body) => acc.insert h body
   let byBlock := loopsOf loops
   let cursors : NatMap (List Nat) := loops.foldl (init := {}) fun acc (h, body) => acc.insert h body.toList
-  (chains m ok (sharedLoop byBlock loopMap fuel) byBlock fuel fuel ({}, []) pending cursors).2.reverse ++ cold
+  ((chains m ok (sharedLoop byBlock loopMap fuel) byBlock fuel fuel ({}, []) pending cursors).2.reverse, cold)
 
+/-- One group's combined order: hot blocks followed by its cold blocks. -/
+def groupOrder (m : NatMap Block) (seen : NatSet) (g : Group) : List Nat :=
+  let (hot, cold) := groupHotCold m seen g
+  hot ++ cold
+
+/-- Produce a global hot/cold-split block order: every group's hot blocks come
+first (contiguous `.text.hot`), and all non-entry cold blocks across all groups
+are placed into one trailing `.text.cold` suffix list. -/
 def Order.produce (p : Program) (s : Shape) : Order :=
   let m := blockMap p
   let seen := reachable p s.roots
-  s.groups.map (groupOrder m seen)
+  let split := s.groups.map (groupHotCold m seen)
+  let hots := split.map (·.1)
+  let colds := (split.map (·.2)).flatten
+  if colds.isEmpty then hots else hots ++ [colds]
 
 end IxCC.X86.Layout

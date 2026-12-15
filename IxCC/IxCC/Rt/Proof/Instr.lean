@@ -282,9 +282,9 @@ theorem instr_sim {T : Tables} (hT : BoolsOk T) (hR : NoRaw T) {f : Fir.FunId} {
     · cases h
   | .fir (.call g as), hnc, _, _ => exact absurd rfl (hnc g as)
   | .fir (.ctor ..), _, hrun, _ =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run] at hrun
+    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run] at hrun
   | .fir (.proj ..), _, hrun, _ =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run] at hrun
+    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run] at hrun
   | .alloc c as κ, _, hrun, hlive =>
     rcases withOperands_run hrun with ⟨las, hops, -, hk⟩ | ⟨-, h, -⟩
     · exact alloc_sim hF hH hk hC hl ho hsup hx hops (liveArgs_of hlive)
@@ -343,10 +343,10 @@ theorem instr_false {T : Tables} {f : Fir.FunId} {st st' : St} {i : Cfg.Instr}
     · cases h
     · exact h
   | .bind x (.fir (.ctor ..)), hrun =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run]
+    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run]
       at hrun
   | .bind x (.fir (.proj ..)), hrun =>
-    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.bind, StateT.run]
+    simp [instr, throw, throwThe, MonadExceptOf.throw, StateT.lift, Except.bind, bind, StateT.run]
       at hrun
   | .bind x (.proj y c i), hrun =>
     exfalso
@@ -359,7 +359,7 @@ theorem instr_false {T : Tables} {f : Fir.FunId} {st st' : St} {i : Cfg.Instr}
 theorem instr_fails {T : Tables} {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {fn : Nat} {F : Lir.Func}
     {off : Nat} {starts : NatMap Nat} {C : List PBlock} (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
     {st st' : St} {i : Cfg.Instr} (hrun : (instr f T i).run st = .ok (false, st')) (hC : Ext C st')
-    (ho : Open st) (mem : X86.Memory) (ρl : Lir.Env) (rest : List Lir.Frame) :
+    (_ : Open st) (mem : X86.Memory) (ρl : Lir.Env) (rest : List Lir.Frame) :
     Sem.Fails (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) := by
   have hst := instr_false hrun
   subst hst

@@ -1,4 +1,5 @@
 import IxCC.Xv.Select.Proof.XvSteps
+import IxCC.Xv.Select.Proof.Vec16
 import IxCC.Lir.Proof.Relabel
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.Fuel
@@ -145,8 +146,8 @@ theorem EnvRel.above {N n : Nat} {D : List VReg} {ρ σ σ' : Env} (h : EnvRel N
     (hab : ∀ u, u < n → σ'[u]? = σ[u]?) (hN : N ≤ n) : EnvRel N D ρ σ' :=
   fun u hu hD v hv => by rw [hab u (Nat.lt_of_lt_of_le hu hN)]; exact h u hu hD v hv
 
-theorem takeEdge_inv {F : Lir.Func} {s : State} {fr : Frame} {rest : List Frame} {ρ : Env} {e : Lir.Edge}
-    {s₁ : State} {b : Bool} (h : Lir.takeEdge F s fr rest ρ e = .next s₁ b) :
+theorem takeEdge_inv {F : Lir.Func} {s : Lir.State} {fr : Frame} {rest : List Frame} {ρ : Env} {e : Lir.Edge}
+    {s₁ : Lir.State} {b : Bool} (h : Lir.takeEdge F s fr rest ρ e = .next s₁ b) :
     ∃ vals tb ρ', Lir.evalArgs ρ e.args = some vals ∧ F.blocks[e.target]? = some tb ∧
       Lir.bindParams ρ tb.params vals = some ρ' ∧
       s₁ = { s with stack := { fr with label := e.target, pos := 0, env := ρ' } :: rest } ∧
@@ -161,7 +162,7 @@ theorem takeEdge_inv {F : Lir.Func} {s : State} {fr : Frame} {rest : List Frame}
     · cases h
   · cases h
 
-theorem xv_takeEdge {xf : Func VReg} {s : State} {fr : Frame} {rest : List Frame} {σ σ' : Env} {e : Edge VReg}
+theorem xv_takeEdge {xf : Func VReg} {s : Xv.State} {fr : Frame} {rest : List Frame} {σ σ' : Env} {e : Edge VReg}
     {vals : List Word} {xtb : Block VReg} (hr : readAll σ e.args = some vals) (ht : xf.blocks[e.target]? = some xtb)
     (hp : Lir.bindParams σ xtb.params vals = some σ') :
     Xv.takeEdge xf s fr rest σ e =
@@ -211,7 +212,7 @@ def StackRel (p : Lir.Program) (q : VProgram) (mem : X86.Memory) (ctx : Word) : 
   | _, _ => False
 
 /-- Related Lir and Xv states. -/
-def StateRel (p : Lir.Program) (q : VProgram) (s s' : State) : Prop :=
+def StateRel (p : Lir.Program) (q : VProgram) (s : Lir.State) (s' : Xv.State) : Prop :=
   s'.mem = s.mem ∧ s'.ctx = s.ctx ∧ StackRel p q s.mem s.ctx s.stack s'.stack
 
 theorem FrameRel.susp {p : Lir.Program} {q : VProgram} {mem mem' : X86.Memory} {ctx : Word} {fr fr' : Frame}
@@ -269,12 +270,12 @@ theorem consumed_dead {body : List Lir.Stmt} {C : List Nat} {D : List VReg}
 
 /-! ## A statement other than a call -/
 
-theorem stmt_next {p : Lir.Program} {q : VProgram} {mem mem' : X86.Memory} {ctx : Word} {fr fr' : Frame}
-    {rest rest' : List Frame} {F : Lir.Func} {B : Lir.Block} {ρ' : Env}
+theorem stmt_next {p : Lir.Program} {q : VProgram} {mem mem' : X86.Memory} {ctx : Word} {xmms : X86.Xmms}
+    {fr fr' : Frame} {rest rest' : List Frame} {F : Lir.Func} {B : Lir.Block} {ρ' : Env}
     (hfr : FrameRel p q mem ctx true fr fr') (hrest : Forall2 (FrameRel p q mem ctx false) rest rest')
     (hF : p.funcs[fr.fn]? = some F) (hB : F.blocks[fr.label]? = some B) (hp : fr.pos < B.body.size)
     (hnc : B.body[fr.pos].isCall = false) (hx : B.body[fr.pos].exec fr.env mem ctx = some (ρ', mem')) :
-    ∃ s₂', Sem.Star (Xv.step q) { mem, ctx, stack := fr' :: rest' } 0 s₂' ∧
+    ∃ s₂', Sem.Star (Xv.step q) { mem, ctx, xmms, stack := fr' :: rest' } 0 s₂' ∧
       StateRel p q { mem := mem', ctx, stack := { fr with pos := fr.pos + 1, env := ρ' } :: rest } s₂' := by
   obtain ⟨hfn, hl, hd, f, xf, D, hf, hxf, hfs, henv, hblk⟩ := hfr
   rw [hF] at hf
@@ -318,9 +319,11 @@ theorem stmt_next {p : Lir.Program} {q : VProgram} {mem mem' : X86.Memory} {ctx 
       (ctxLow_block hB fr.fn (useCounts F) fr.label) hle hsu hsd hx
       (PendInv.pend (c' := { blockCtx fr.fn (useCounts F) fr.label B.body.toList with site := some fr.pos })
         (blockCtx_ok _ _ _ _) rfl rfl rfl hok.1 hpend)
+      (PendInv.known (c' := { blockCtx fr.fn (useCounts F) fr.label B.body.toList with site := some fr.pos })
+        rfl rfl rfl hpend)
       (henv.agree (readsOf_avoid hav hsub))
-    have hstar := xv_star_seq (rest := rest') hxf' hxb' seg (segs.take fr.pos).flatten
-      ((segs.drop (fr.pos + 1)).flatten ++ pre) fr' mem mem' σ' rfl rfl (by rw [hbody, hsplit])
+    obtain ⟨xmms', hstar⟩ := xv_star_seq (rest := rest') hxf' hxb' seg (segs.take fr.pos).flatten
+      ((segs.drop (fr.pos + 1)).flatten ++ pre) fr' xmms mem mem' σ' rfl rfl (by rw [hbody, hsplit])
       (by rw [hxpos]; rfl) hex
     refine ⟨_, hstar, rfl, rfl, ⟨by simp [hfn], by simp [hl], by simp [hd], F, xf, D, hF, hxf, hfs, ?_, ?_⟩,
       forall₂_susp hrest⟩
@@ -346,13 +349,13 @@ theorem stmt_next {p : Lir.Program} {q : VProgram} {mem mem' : X86.Memory} {ctx 
 /-! ## A call -/
 
 theorem call_next {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) {mem : X86.Memory} {ctx : Word}
-    {fr fr' : Frame} {rest rest' : List Frame} {F : Lir.Func} {B : Lir.Block} {rs : List VReg} {g : Lir.FunId}
-    {as : List Lir.Arg} {vs : List Word} {callee : Frame}
+    {xmms : X86.Xmms} {fr fr' : Frame} {rest rest' : List Frame} {F : Lir.Func} {B : Lir.Block} {rs : List VReg}
+    {g : Lir.FunId} {as : List Lir.Arg} {vs : List Word} {callee : Frame}
     (hfr : FrameRel p q mem ctx true fr fr') (hrest : Forall2 (FrameRel p q mem ctx false) rest rest')
     (hF : p.funcs[fr.fn]? = some F) (hB : F.blocks[fr.label]? = some B) (hp : fr.pos < B.body.size)
     (hcall : B.body[fr.pos] = .call rs g as) (hvs : Lir.evalArgs fr.env as = some vs)
     (he : Lir.enter p g vs = some callee) :
-    ∃ s₂', Sem.Star (Xv.step q) { mem, ctx, stack := fr' :: rest' } 1 s₂' ∧
+    ∃ s₂', Sem.Star (Xv.step q) { mem, ctx, xmms, stack := fr' :: rest' } 1 s₂' ∧
       StateRel p q { mem, ctx, stack := callee :: { fr with pos := fr.pos + 1, dsts := rs } :: rest } s₂' := by
   obtain ⟨hfn, hl, hd, f, xf, D, hf, hxf, hfs, henv, hblk⟩ := hfr
   rw [hF] at hf
@@ -381,13 +384,13 @@ theorem call_next {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) {mem : X8
       hvs
   obtain ⟨σ₁, he₁, hr₁, hab₁⟩ := hv fr'.env mem ctx vs
     (fun u hu' => Nat.lt_of_lt_of_le (hsu u (by simpa [Lir.Stmt.uses] using hu')) hle) hvs'
-  have hstar := xv_star_seq (rest := rest') hxf' hxb' prec (segs.take fr.pos).flatten
-    (.call g xvs rs :: ((segs.drop (fr.pos + 1)).flatten ++ pre)) fr' mem mem σ₁ rfl rfl
+  obtain ⟨xmms', hstar⟩ := xv_star_seq (rest := rest') hxf' hxb' prec (segs.take fr.pos).flatten
+    (.call g xvs rs :: ((segs.drop (fr.pos + 1)).flatten ++ pre)) fr' xmms mem mem σ₁ rfl rfl
     (by rw [hbody, hsplit]; simp) (by rw [hxpos]; rfl) he₁
-  have hcallx := xv_step_call (rest := rest') (mem := mem) (ctx := ctx) (g := g) (vs := xvs) (rs := rs)
+  have hcallx := xv_step_call (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms') (g := g) (vs := xvs) (rs := rs)
     (fr := { fr' with pos := (segs.take fr.pos).flatten.length + prec.length, env := σ₁ }) hxf' hxb'
     (by rw [hbody, hsplit]; simp) hr₁ (enter_rel hps he)
-  refine ⟨{ mem, ctx, stack := callee ::
+  refine ⟨{ mem, ctx, xmms := X86.Xmms.empty, stack := callee ::
       { fr' with pos := (segs.take fr.pos).flatten.length + prec.length + 1, env := σ₁, dsts := rs } :: rest' },
     by simpa using hstar.trans (Sem.Star.single hcallx), rfl, rfl, entry_rel hps he mem ctx, .cons ?_ hrest⟩
   refine ⟨by simp [hfn], by simp [hl], rfl, F, xf, D, hF, hxf, hfs, henv.above hab₁ (Nat.le_trans (Nat.le_refl _) hle),
@@ -434,22 +437,23 @@ theorem term_setup {p : Lir.Program} {q : VProgram} {mem : X86.Memory} {ctx : Wo
     · exact avoids_term hav u (List.mem_append_right _ hu)
 
 /-- The Xv run of a terminator's prefix. -/
-theorem pre_star {q : VProgram} {mem : X86.Memory} {ctx : Word} {fr' : Frame} {rest' : List Frame} {xf : Func VReg}
-    {xb : Block VReg} {segs : List (List (Inst VReg))} {pre : List (Inst VReg)} {σ' : Env}
+theorem pre_star {q : VProgram} {mem : X86.Memory} {ctx : Word} {xmms : X86.Xmms} {fr' : Frame} {rest' : List Frame}
+    {xf : Func VReg} {xb : Block VReg} {segs : List (List (Inst VReg))} {pre : List (Inst VReg)} {σ' : Env}
     (hxf : q.funcs[fr'.fn]? = some xf) (hxb : xf.blocks[fr'.label]? = some xb)
     (hbody : xb.body.toList = segs.flatten ++ pre) (hpos : fr'.pos = segs.flatten.length)
     (hex : execSeq fr'.env mem ctx pre = some (σ', mem)) :
-    Sem.Star (Xv.step q) { mem, ctx, stack := fr' :: rest' } 0
-      { mem, ctx, stack := { fr' with pos := xb.body.size, env := σ' } :: rest' } := by
-  have := xv_star_seq (rest := rest') hxf hxb pre segs.flatten [] fr' mem mem σ' rfl rfl (by simp [hbody]) hpos hex
+    ∃ xmms', Sem.Star (Xv.step q) { mem, ctx, xmms, stack := fr' :: rest' } 0
+      { mem, ctx, xmms := xmms', stack := { fr' with pos := xb.body.size, env := σ' } :: rest' } := by
+  obtain ⟨xmms', h⟩ := xv_star_seq (rest := rest') hxf hxb pre segs.flatten [] fr' xmms mem mem σ' rfl rfl
+    (by simp [hbody]) hpos hex
   have hsz : segs.flatten.length + pre.length = xb.body.size := by
     rw [← Array.length_toList, hbody]; simp
-  rwa [hsz] at this
+  exact ⟨xmms', by rwa [hsz] at h⟩
 
 /-- A related frame entering a block of its function. -/
 theorem enter_block {p : Lir.Program} {q : VProgram} {mem : X86.Memory} {ctx : Word} {fr : Frame}
     {F : Lir.Func} {xf : Func VReg} {D : List VReg} (hF : p.funcs[fr.fn]? = some F) (hxf : q.funcs[fr.fn]? = some xf)
-    (hfs : FuncSel fr.fn F xf D) {l : Lir.Label} {tb : Lir.Block} (htb : F.blocks[l]? = some tb) {ρ σ : Env}
+    (hfs : FuncSel fr.fn F xf D) {l : Lir.Label} {tb : Lir.Block} (_htb : F.blocks[l]? = some tb) {ρ σ : Env}
     (henv : EnvRel (maxVReg F + 1) D ρ σ) {fr₁ fr₁' : Frame} (h₁ : fr₁ = { fr with label := l, pos := 0, env := ρ })
     (h₁' : fr₁'.fn = fr.fn ∧ fr₁'.label = l ∧ fr₁'.pos = 0 ∧ fr₁'.env = σ ∧ fr₁'.dsts = fr.dsts) :
     FrameRel p q mem ctx true fr₁ fr₁' := by
@@ -461,35 +465,35 @@ theorem enter_block {p : Lir.Program} {q : VProgram} {mem : X86.Memory} {ctx : W
     PendInv.zero _ _ _ _⟩
 
 /-- An edge taken from related frames to related frames. -/
-theorem edge_next {p : Lir.Program} {q : VProgram} {mem : X86.Memory} {ctx : Word} {fr fr' : Frame}
-    {rest rest' : List Frame} {F : Lir.Func} {xf : Func VReg} {D : List VReg} {s₁ : State} {b : Bool}
+theorem edge_next {p : Lir.Program} {q : VProgram} {mem : X86.Memory} {ctx : Word} {xmms : X86.Xmms} {fr fr' : Frame}
+    {rest rest' : List Frame} {F : Lir.Func} {xf : Func VReg} {D : List VReg} {s₁ : Lir.State} {b : Bool}
     {ρ σ : Env} {e : Lir.Edge} {e' : Edge VReg} (hF : p.funcs[fr.fn]? = some F) (hxf : q.funcs[fr.fn]? = some xf)
     (hfs : FuncSel fr.fn F xf D) (hfn : fr'.fn = fr.fn) (hl : fr'.label = fr.label) (hd : fr'.dsts = fr.dsts)
     (henv : EnvRel (maxVReg F + 1) D ρ σ) (hedge : EdgeRel e e' ρ σ)
     (hrest : Forall2 (FrameRel p q mem ctx false) rest rest')
     (h : Lir.takeEdge F { mem, ctx, stack := fr :: rest } fr rest ρ e = .next s₁ b) :
-    ∃ s₂', Xv.takeEdge xf { mem, ctx, stack := fr' :: rest' } fr' rest' σ e' = .next s₂' b ∧ StateRel p q s₁ s₂' := by
+    ∃ s₂', Xv.takeEdge xf { mem, ctx, xmms, stack := fr' :: rest' } fr' rest' σ e' = .next s₂' b ∧ StateRel p q s₁ s₂' := by
   obtain ⟨vals, tb, ρ₁, hv, htb, hbp, rfl, rfl⟩ := takeEdge_inv h
   obtain ⟨σ₁, hbp', henv₁⟩ := henv.bind hbp
   obtain ⟨xtb, segs, pre, C, hxtb, hpar, -⟩ := hfs.block e.target tb htb
   have hr : readAll σ e'.args = some vals := hedge.2 vals hv
   have he' : e'.target = e.target := hedge.1
-  refine ⟨{ mem, ctx, stack := { fr' with label := e'.target, pos := 0, env := σ₁ } :: rest' }, ?_, rfl, rfl,
+  refine ⟨{ mem, ctx, xmms, stack := { fr' with label := e'.target, pos := 0, env := σ₁ } :: rest' }, ?_, rfl, rfl,
     ?_, hrest⟩
   · rw [xv_takeEdge hr (by rw [he']; exact hxtb) (by rw [hpar]; exact hbp'), he', hl]
   · exact enter_block hF hxf hfs htb henv₁ rfl ⟨by simp [hfn], by simp [he'], rfl, rfl, by simp [hd]⟩
 
 
 /-- The Xv step at a terminator, the terminator given. -/
-theorem xv_term_eq {q : VProgram} {mem : X86.Memory} {ctx : Word} {fr : Frame} {rest : List Frame}
+theorem xv_term_eq {q : VProgram} {mem : X86.Memory} {ctx : Word} {xmms : X86.Xmms} {fr : Frame} {rest : List Frame}
     {xf : Func VReg} {xb : Block VReg} {t : Term VReg} (hf : q.funcs[fr.fn]? = some xf)
     (hb : xf.blocks[fr.label]? = some xb) (hpos : fr.pos = xb.body.size) (ht : xb.term = t) :
-    Xv.step q { mem, ctx, stack := fr :: rest } =
+    Xv.step q { mem, ctx, xmms, stack := fr :: rest } =
       match (generalizing := false) t with
-      | .jmp e => takeEdge xf { mem, ctx, stack := fr :: rest } fr rest fr.env e
+      | .jmp e => takeEdge xf { mem, ctx, xmms, stack := fr :: rest } fr rest fr.env e
       | .jcc p' pargs defs c tt ff =>
           match execJcc p' pargs defs c fr.env mem ctx with
-          | some (ρ, mem', taken) => takeEdge xf { mem := mem', ctx, stack := fr :: rest } fr rest ρ (if taken then tt else ff)
+          | some (ρ, mem', taken) => takeEdge xf { mem := mem', ctx, xmms, stack := fr :: rest } fr rest ρ (if taken then tt else ff)
           | none => .stuck
       | .ret vs =>
           match readAll fr.env vs with
@@ -499,15 +503,15 @@ theorem xv_term_eq {q : VProgram} {mem : X86.Memory} {ctx : Word} {fr : Frame} {
               | [] => .done (vals, mem)
               | caller :: rest' =>
                   match Lir.bindParams caller.env caller.dsts vals with
-                  | some ρ => .next { mem, ctx, stack := { caller with env := ρ, dsts := [] } :: rest' } false
+                  | some ρ => .next { mem, ctx, xmms := X86.Xmms.empty, stack := { caller with env := ρ, dsts := [] } :: rest' } false
                   | none => .stuck
       | .tail g args =>
           match readAll fr.env args >>= Xv.enter q g with
-          | some callee => .next { mem, ctx, stack := callee :: rest } true
+          | some callee => .next { mem, ctx, xmms := X86.Xmms.empty, stack := callee :: rest } true
           | none => .stuck
       | .fail r => .fail r
       | .trap => .trap := by
-  have h := xv_step_term (rest := rest) (mem := mem) (ctx := ctx) hf hb hpos
+  have h := xv_step_term (rest := rest) (mem := mem) (ctx := ctx) (xmms := xmms) hf hb hpos
   rw [ht] at h
   exact h
 
@@ -517,7 +521,7 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
   next := by
     intro s₁ s₁' s₂ b hm hs
     obtain ⟨mem, ctx, stack⟩ := s₁
-    obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
+    obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
     obtain ⟨hmem, hctx, hstk⟩ := hm
     simp only at hmem hctx hstk
     subst mem₂ ctx₂
@@ -542,11 +546,11 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
           · -- jump
             rw [ht] at hrun
             obtain ⟨e', hxt, σ', hex, hab, hedge⟩ := hrun
-            have hpre := pre_star (rest' := rest') hxf hxb hbody hpos hex
-            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx)
+            obtain ⟨xmms', hpre⟩ := pre_star (rest' := rest') (xmms := xmms₂) hxf hxb hbody hpos hex
+            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms')
               (fr := { fr' with pos := xb.body.size, env := σ' }) hxf hxb rfl hxt
             simp only at hstep
-            obtain ⟨s₂', hte', hrel⟩ := edge_next (fr' := { fr' with pos := xb.body.size, env := σ' }) hF hxf₀ hfs
+            obtain ⟨s₂', hte', hrel⟩ := edge_next (fr' := { fr' with pos := xb.body.size, env := σ' }) (xmms := xmms') hF hxf₀ hfs
               hfn hl hd (henv.above hab hn) hedge hrest hte
             rw [hte'] at hstep
             exact ⟨s₂', by simpa using hpre.trans (Sem.Star.single hstep), hrel⟩
@@ -554,11 +558,11 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
             rw [ht] at hrun
             obtain ⟨p', pargs, cond, tt', ff', hxt, hrun⟩ := hrun
             obtain ⟨σ', hex, hab, hj, htt, hff⟩ := hrun va vb ha hb
-            have hpre := pre_star (rest' := rest') hxf hxb hbody hpos hex
-            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx)
+            obtain ⟨xmms', hpre⟩ := pre_star (rest' := rest') (xmms := xmms₂) hxf hxb hbody hpos hex
+            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms')
               (fr := { fr' with pos := xb.body.size, env := σ' }) hxf hxb rfl hxt
             simp only [hj] at hstep
-            obtain ⟨s₂', hte', hrel⟩ := edge_next (fr' := { fr' with pos := xb.body.size, env := σ' })
+            obtain ⟨s₂', hte', hrel⟩ := edge_next (fr' := { fr' with pos := xb.body.size, env := σ' }) (xmms := xmms')
               (e' := if c.holds w va vb then tt' else ff') hF hxf₀ hfs hfn hl hd (henv.above hab hn)
               (by split <;> assumption) hrest hte
             rw [hte'] at hstep
@@ -567,11 +571,11 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
             rw [ht] at hrun
             obtain ⟨p', pargs, defs, ok', ovf', hxt, hrun⟩ := hrun
             obtain ⟨σ', σ'', hex, hab, hj, hσ'', hok, hovf⟩ := hrun va vb ha hb
-            have hpre := pre_star (rest' := rest') hxf hxb hbody hpos hex
-            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx)
+            obtain ⟨xmms', hpre⟩ := pre_star (rest' := rest') (xmms := xmms₂) hxf hxb hbody hpos hex
+            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms')
               (fr := { fr' with pos := xb.body.size, env := σ' }) hxf hxb rfl hxt
             simp only [hj] at hstep
-            obtain ⟨s₂', hte', hrel⟩ := edge_next (fr' := { fr' with pos := xb.body.size, env := σ' })
+            obtain ⟨s₂', hte', hrel⟩ := edge_next (fr' := { fr' with pos := xb.body.size, env := σ' }) (xmms := xmms')
               (e' := if (o.eval va vb).2 then ovf' else ok') hF hxf₀ hfs hfn hl hd
               (((henv.above hab hn).insert x _).above hσ'' hn)
               (by split <;> assumption) hrest hte
@@ -585,11 +589,11 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
               rename_i caller' rest₂'
               obtain ⟨hcfn, hcl, hcd, cF, cxf, cD, hcF, hcxf, hcfs, hcenv, hcblk⟩ := hc
               obtain ⟨σc, hbp', hcenv'⟩ := hcenv.bind hbp
-              have hpre := pre_star (rest' := caller' :: rest₂') hxf hxb hbody hpos hex
-              have hstep := xv_term_eq (rest := caller' :: rest₂') (mem := mem) (ctx := ctx)
+              obtain ⟨xmms', hpre⟩ := pre_star (rest' := caller' :: rest₂') (xmms := xmms₂) hxf hxb hbody hpos hex
+              have hstep := xv_term_eq (rest := caller' :: rest₂') (mem := mem) (ctx := ctx) (xmms := xmms')
                 (fr := { fr' with pos := xb.body.size, env := σ' }) hxf hxb rfl hxt
               simp only [hvals vals hv, hcd, hbp'] at hstep
-              refine ⟨{ mem, ctx, stack := { caller' with env := σc, dsts := [] } :: rest₂' },
+              refine ⟨{ mem, ctx, xmms := X86.Xmms.empty, stack := { caller' with env := σc, dsts := [] } :: rest₂' },
                 by simpa using hpre.trans (Sem.Star.single hstep), rfl, rfl,
                 ⟨hcfn, hcl, rfl, cF, cxf, cD, hcF, hcxf, hcfs, hcenv', fun cb hcb => ?_⟩, hrest₂⟩
               obtain ⟨xb', segs', pre', C', hxb', hpar', hbs', hbody', hD', hav', hpos', hxpos', hpend'⟩ := hcblk cb hcb
@@ -598,16 +602,16 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
           · -- tail
             rw [ht] at hrun
             obtain ⟨xvs, hxt, σ', hex, hab, hvals⟩ := hrun
-            have hpre := pre_star (rest' := rest') hxf hxb hbody hpos hex
-            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx)
+            obtain ⟨xmms', hpre⟩ := pre_star (rest' := rest') (xmms := xmms₂) hxf hxb hbody hpos hex
+            have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms')
               (fr := { fr' with pos := xb.body.size, env := σ' }) hxf hxb rfl hxt
             simp [hvals vs hv, enter_rel hps he] at hstep
-            exact ⟨{ mem, ctx, stack := callee :: rest' }, by simpa using hpre.trans (Sem.Star.single hstep), rfl, rfl,
+            exact ⟨{ mem, ctx, xmms := X86.Xmms.empty, stack := callee :: rest' }, by simpa using hpre.trans (Sem.Star.single hstep), rfl, rfl,
               entry_rel hps he mem ctx, hrest⟩
   final := by
     intro s₁ s₂ r hm hf hr
     obtain ⟨mem, ctx, stack⟩ := s₁
-    obtain ⟨mem₂, ctx₂, stack₂⟩ := s₂
+    obtain ⟨mem₂, ctx₂, xmms₂, stack₂⟩ := s₂
     obtain ⟨hmem, hctx, hstk⟩ := hm
     simp only at hmem hctx hstk
     subst mem₂ ctx₂
@@ -627,32 +631,33 @@ theorem select_lockstep {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) :
         · rw [ht] at hrun
           obtain ⟨vs, hxt, σ', hex, hab, hvals⟩ := hrun
           cases hrest
-          have hpre := pre_star (rest' := []) hxf hxb hbody hpos hex
-          have hstep := xv_term_eq (rest := []) (mem := mem) (ctx := ctx)
+          obtain ⟨xmms', hpre⟩ := pre_star (rest' := []) (xmms := xmms₂) hxf hxb hbody hpos hex
+          have hstep := xv_term_eq (rest := []) (mem := mem) (ctx := ctx) (xmms := xmms')
             (fr := { fr' with pos := xb.body.size, env := σ' }) hxf hxb rfl hxt
           simp only [hvals vals hv] at hstep
           exact ⟨_, hpre, by rw [hstep]; exact .done⟩
         · rw [ht] at hrun
           obtain ⟨hxt, rfl⟩ := hrun
-          have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (fr := fr') hxf hxb
+          have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms₂) (fr := fr') hxf hxb
             (by rw [hpos, ← Array.length_toList, hbody]; simp) hxt
           exact ⟨_, .refl _, by rw [hstep]; exact .fail⟩
         · rw [ht] at hrun
           obtain ⟨hxt, rfl⟩ := hrun
-          have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (fr := fr') hxf hxb
+          have hstep := xv_term_eq (rest := rest') (mem := mem) (ctx := ctx) (xmms := xmms₂) (fr := fr') hxf hxb
             (by rw [hpos, ← Array.length_toList, hbody]; simp) hxt
           exact ⟨_, .refl _, by rw [hstep]; exact .trap⟩
 
 
 /-! ## Whole programs -/
 
-/-- The initial states are the same state, related to itself. -/
+/-- The initial states are related. -/
 theorem initial_rel {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) {args : List Word} {mem : X86.Memory}
-    {ctx : Word} {s : State} (h : Lir.State.initial p args mem ctx = some s) :
-    Xv.State.initial q args mem ctx = some s ∧ StateRel p q s s := by
+    {ctx : Word} {s : Lir.State} (h : Lir.State.initial p args mem ctx = some s) :
+    ∃ s', Xv.State.initial q args mem ctx = some s' ∧ StateRel p q s s' := by
   simp only [Lir.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   obtain ⟨fr, he, rfl⟩ := h
-  refine ⟨by simp [Xv.State.initial, hps.main, enter_rel hps he], rfl, rfl, entry_rel hps he mem ctx, .nil⟩
+  exact ⟨{ mem, ctx, xmms := X86.Xmms.empty, stack := [fr] }, by simp [Xv.State.initial, hps.main, enter_rel hps he],
+    rfl, rfl, entry_rel hps he mem ctx, .nil⟩
 
 /-- Per clock: the selected program has the Lir program's outcome unless
 that is stuck, timeouts included. -/
@@ -662,7 +667,7 @@ theorem prog_eval_eq {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) {k : N
   cases hi : Lir.State.initial p args mem ctx with
   | none => exact absurd (by simp [Lir.eval, hi]) hk
   | some s =>
-    obtain ⟨hi', hm⟩ := initial_rel hps hi
+    obtain ⟨s', hi', hm⟩ := initial_rel hps hi
     exact (select_lockstep hps).eq hm (Lir.runs_eval hi) (Xv.runs_eval hi') hk
 
 theorem prog_sim {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) (args : List Word) (mem : X86.Memory)
@@ -673,7 +678,7 @@ theorem prog_sim {p : Lir.Program} {q : VProgram} (hps : ProgSel p q) (args : Li
     exact { forward := fun k _ => ⟨0, (hs k) ▸ .stuck⟩,
             timeout := fun k hk => absurd ((hs k).symm.trans hk) (by simp) }
   | some s =>
-    obtain ⟨hi', hm⟩ := initial_rel hps hi
+    obtain ⟨s', hi', hm⟩ := initial_rel hps hi
     exact (select_lockstep hps).sim hm (Lir.runs_eval hi) (Xv.runs_eval hi')
 
 end IxCC.Xv.Select.Proof
@@ -688,13 +693,17 @@ on every input and at every clock, the selected program's outcome is the
 Lir program's unless that is stuck, timeouts included. -/
 theorem eval_eq {p : Lir.Program} {q : VProgram} (h : select p = .ok q) {k : Nat} {args : List Word}
     {mem : X86.Memory} {ctx : Word} (hk : Lir.eval p k args mem ctx ≠ .stuck) :
-    Xv.eval q k args mem ctx = Lir.eval p k args mem ctx :=
-  prog_eval_eq (select_spec h) hk
+    Xv.eval q k args mem ctx = Lir.eval p k args mem ctx := by
+  obtain ⟨q₀, rfl, hps⟩ := select_spec h
+  have h1 := prog_eval_eq hps hk
+  exact (Proof.Vec16.optProgram_eval_eq q₀ (h1 ▸ hk)).trans h1
 
 /-- A clocked simulation with the identity clock map and equal values. -/
 theorem sim {p : Lir.Program} {q : VProgram} (h : select p = .ok q) (args : List Word) (mem : X86.Memory)
-    (ctx : Word) : Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) :=
-  prog_sim (select_spec h) args mem ctx
+    (ctx : Word) : Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
+  obtain ⟨q₀, rfl, hps⟩ := select_spec h
+  exact (Sem.Sim.comp (Xv.eval_mono (Vec16.optProgram q₀) args mem ctx) (prog_sim hps args mem ctx)
+    (Proof.Vec16.optProgram_sim q₀ args mem ctx)).mono (fun _ _ ⟨_, h1, h2⟩ => h1.trans h2)
 
 /-- **`Select.correct`**: a selected program refines its Lir program. On
 every input, each behaviour of the Lir program other than a stuck one (a
@@ -715,13 +724,17 @@ theorem tsim {Env E : Type} {p : Lir.Program} {q : VProgram} (h : select p = .ok
 /-- `Select.run` (with the firing statistics) is correct per clock. -/
 theorem run_eval_eq {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}
     (h : run p = .ok (q, fired)) {k : Nat} {args : List Word} {mem : X86.Memory} {ctx : Word}
-    (hk : Lir.eval p k args mem ctx ≠ .stuck) : Xv.eval q k args mem ctx = Lir.eval p k args mem ctx :=
-  prog_eval_eq (run_spec h) hk
+    (hk : Lir.eval p k args mem ctx ≠ .stuck) : Xv.eval q k args mem ctx = Lir.eval p k args mem ctx := by
+  obtain ⟨q₀, rfl, hps⟩ := run_spec h
+  have h1 := prog_eval_eq hps hk
+  exact (Proof.Vec16.optProgram_eval_eq q₀ (h1 ▸ hk)).trans h1
 
 theorem run_sim {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}
     (h : run p = .ok (q, fired)) (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) :=
-  prog_sim (run_spec h) args mem ctx
+    Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
+  obtain ⟨q₀, rfl, hps⟩ := run_spec h
+  exact (Sem.Sim.comp (Xv.eval_mono (Vec16.optProgram q₀) args mem ctx) (prog_sim hps args mem ctx)
+    (Proof.Vec16.optProgram_sim q₀ args mem ctx)).mono (fun _ _ ⟨_, h1, h2⟩ => h1.trans h2)
 
 /-- `Select.run` refines its Lir program. -/
 theorem run_correct {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}

@@ -378,7 +378,7 @@ theorem asWord?_some {p : Program} {w : Width} {v : Value} {n : Nat}
 
 section Prog
 
-variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {M : Model V env} {p : Program}
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv} {strict : Bool} {M : Model V env} {p : Program}
   {κ : CId → KKey} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok : CId → Levels → Prop}
 
 /-- **A value read as a word is related only to the bridge's tower of its number** (`tower_canon`),
@@ -388,7 +388,7 @@ theorem tower_canon (hL : LawsCore M) (hPL : ProjLaw M.cval env) (hgr : GradedLa
     (hN : NatBasis env) {w : Width} {tk : TowKeys} {ta : TowAux} {W Sz : Nat} {kThm kR kS : KKey}
     (hB : BridgeStored env tk W Sz kThm kR kS) (hT : TowerStored env tk ta)
     (hP : TowPins p κ w tk) (hSz : Sz = w.size) {v : Value} {X : V} {n : Nat}
-    (hv : RelV M p κ lpsOf S Ok v X) (hw : p.asWord? w v = some n) (φ : LevelParam → Nat) :
+    (hv : RelVS strict M p κ lpsOf S Ok v X) (hw : p.asWord? w v = some n) (φ : LevelParam → Nat) :
     X = towV M tk W Sz φ n := by
   have hcv := hL.cval_params
   obtain ⟨c, c', c'', l1, l2, l3, sP, sQ, z, rfl, hc, hc', hc'', hn⟩ := asWord?_some hw
@@ -463,7 +463,7 @@ theorem relV_mkWord (hacc : NatAccel M) (hN : NatBasis env) (hgr : GradedLaw M.c
     (hS : ∀ c, (p.wordCtor? w = some c ∨ p.known.bitVecOfFin = some c ∨ p.known.finMk = some c) →
       S c ∧ lpsOf c = [])
     {n : Nat} (hn : n < w.size) {v : Value} (hv : p.mkWord? w n = some v) (φ : LevelParam → Nat) :
-    RelV M p κ lpsOf S Ok v (towV M tk w.bits w.size φ n) := by
+    RelVS strict M p κ lpsOf S Ok v (towV M tk w.bits w.size φ n) := by
   obtain ⟨cU, hcU, hkU⟩ := hP.u
   obtain ⟨cB, hcB, hkB⟩ := hP.b
   obtain ⟨cF, hcF, hkF⟩ := hP.f
@@ -480,9 +480,9 @@ theorem relV_mkWord (hacc : NatAccel M) (hN : NatBasis env) (hgr : GradedLaw M.c
     rw [h]; intro i q hq; simp at hq
   obtain ⟨cvU, cvB, cvF, hfU, hfB, hfF, ⟨σ3, R3, t3⟩, ⟨σ2, R2, t2⟩, ⟨σ1, R1, t1⟩⟩ :=
     tow_fits M hacc hN hgr hB hT φ hn
-  have hF : RelV M p κ lpsOf S Ok (.con cF [] [.val (.lit w.size)] [.lit n, .irr none [] []])
+  have hF : RelVS strict M p κ lpsOf S Ok (.con cF [] [.val (.lit w.size)] [.lit n, .irr none [] []])
       (towF M tk w.size φ n) := by
-    have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+    have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
       (c := cF) (ls := []) (ps := [.val (.lit w.size)]) (fs := [.lit n, .irr none [] []])
       (φ := φ) (cvC := cvF) (np := 1) (nf := 2) (Ps := [litSet M φ w.size])
       (Fs := [litSet M φ n, pt]) hSF (hlv cF hlF) (by rw [hkF]; exact hfF) rfl rfl
@@ -490,17 +490,17 @@ theorem relV_mkWord (hacc : NatAccel M) (hN : NatBasis env) (hgr : GradedLaw M.c
       (.cons (relV_lit_intro hN φ _) (.cons .irrNone .nil)) t3 (.inl hlF)
     rw [hkF] at h
     exact h
-  have hBv : RelV M p κ lpsOf S Ok
+  have hBv : RelVS strict M p κ lpsOf S Ok
       (.con cB [] [.val (.lit w.bits)] [.con cF [] [.val (.lit w.size)] [.lit n, .irr none [] []]])
       (towB M tk w.bits w.size φ n) := by
-    have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+    have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
       (c := cB) (ls := []) (φ := φ) (cvC := cvB) (np := 1) (nf := 1)
       (Ps := [litSet M φ w.bits]) (Fs := [towF M tk w.size φ n])
       hSB (hlv cB hlB) (by rw [hkB]; exact hfB) rfl rfl
       (.cons (.val (relV_lit_intro hN φ _)) .nil) (.cons hF .nil) t2 (.inl hlB)
     rw [hkB] at h
     exact h
-  have h := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
+  have h := RelVS.con (strict := strict) (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := S) (Ok := Ok)
     (c := cU) (ls := []) (φ := φ) (cvC := cvU) (np := 0) (nf := 1) (Ps := [])
     (Fs := [towB M tk w.bits w.size φ n])
     hSU (hlv cU hlU) (by rw [hkU]; exact hfU) rfl rfl .nil (.cons hBv .nil) t1 (.inl hlU)

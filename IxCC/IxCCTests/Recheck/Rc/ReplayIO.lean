@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Recheck.Rc.Fixtures
 import IxCCTests.Rt.Native
 import IxCCTests.Rt.Rc.ReuseSupport
@@ -12,14 +13,14 @@ def config (root : String) : Recheck.Config := { names := [root] }
 
 def files (bundle : FilePath) : Array String :=
   #[(fixtureRoot / "anonymous.ixe").toString, (fixtureRoot / "consumer.equations.json").toString] ++
-    (roots.flatMap fun root => [(bundle / s!"{root}.rc.json").toString,
+    (roots.flatMap fun root => [(bundle / s!"{root}.rc").toString,
       (bundle / s!"{root}.producer.o").toString]).toArray
 
 def write (bundle : FilePath) : IO Unit := do
   for root in roots do
     let input ← source root
     let (cert, artifact) ← IO.ofExcept ((Recheck.RcReplay.produce (config root) input).mapError (·.message))
-    IO.FS.writeFile (bundle / s!"{root}.rc.json") (cert.toText ++ "\n")
+    IO.FS.writeBinFile (bundle / s!"{root}.rc") cert.toBytes
     IO.FS.writeBinFile (bundle / s!"{root}.producer.o") artifact.backend.object
     IO.println s!"WROTE {root}: ownership plus{cert.base.alloc.length} allocation/{cert.base.frames.length} frame decisions; complete checked ELF"
   let hashes ← IO.Process.output { cmd := "sha256sum", args := files bundle }
@@ -28,7 +29,7 @@ def write (bundle : FilePath) : IO Unit := do
 
 def refused (cfg : Recheck.Config) (P : Src.Program) (c : Recheck.RcReplay.Cert)
     (label : String) (stage : Recheck.Stage) : IO Unit := do
-  match Recheck.RcReplay.run cfg P c with
+  match Recheck.RcReplay.runUnified cfg P c with
   | .ok _ => throw (IO.userError s!"corrupt RC certificate accepted: {label}")
   | .error err =>
     unless err.stage == stage do
@@ -52,8 +53,8 @@ def read (bundle logs : FilePath) : IO Unit := do
   for root in roots do
     let input ← source root
     let cfg := config root
-    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofText (← IO.FS.readFile (bundle / s!"{root}.rc.json")))
-    let artifact ← IO.ofExcept ((Recheck.RcReplay.run cfg input.program cert).mapError (·.message))
+    let cert ← IO.ofExcept (Recheck.RcReplay.Cert.ofBytes (← IO.FS.readBinFile (bundle / s!"{root}.rc")))
+    let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg input.program cert).mapError (·.message))
     let some drop := artifact.front.lowered.program.funcs[artifact.front.drop]? |
       throw (IO.userError "public release entry is absent")
     unless drop.name == "cx_drop" && drop.conv == .sysvExport "cx_drop" &&
@@ -68,7 +69,7 @@ def read (bundle logs : FilePath) : IO Unit := do
       "extra-allocation" .alloc
     refused cfg input.program { cert with base := { cert.base with frames := [] } } "missing-frames" .stacking
     refused cfg input.program { cert with base := { cert.base with order := [] } } "missing-order" .layout
-    refused cfg input.program { cert with own := .null } "missing-ownership" .cert
+    refused cfg input.program { cert with own := { format := .v1, bodies := .leaf } } "missing-ownership" .cert
     let some entry := artifact.roots.head? | throw (IO.userError "missing actual RC root")
     let some (sig, ty) := entry.ty | throw (IO.userError "missing complete result signature")
     let exe ← IxCCTests.Rt.Native.link { work := logs }

@@ -68,7 +68,7 @@ theorem HeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap nc}
   rw [setCell_cell H l _ bound k] at cell
   by_cases equal : l = k
   · simp [equal] at cell
-  · rw [if_neg equal] at cell
+  · rw [ite_eq_right equal] at cell
     exact before k refs mode body cell
 
 theorem HeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap nc} {body : Body}

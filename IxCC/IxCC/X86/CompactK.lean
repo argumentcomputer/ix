@@ -48,7 +48,11 @@ def rel8K (o : Op) (target : FixupTarget) : ChunkK :=
     fixups := [{ offset := encoded.length - 1, width := .rel8, target }] }
 
 def encodeTerminatorKWith (enc : BlockEnc) : Terminator → ChunkK
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      if enc.jmpFall then ⟨[], []⟩
+      else if enc.jmpShort then rel8K Op.jmpRel8 (.block target)
+      else rel32K Op.jmpRel32 (.block target)
+  | .tailCall target =>
       if enc.jmpShort then rel8K Op.jmpRel8 (.block target)
       else rel32K Op.jmpRel32 (.block target)
   | .branch producer args condition ifTrue ifFalse .rel32 =>
@@ -294,7 +298,11 @@ def instrStreamK (w : CompactWalkK) (rest : List UInt8) (offset size : Nat) (ins
   | _ => decodesK rest (Encode.instructionOperation instruction) size
 
 def termStreamK (w : CompactWalkK) (enc : BlockEnc) (rest : List UInt8) (offset : Nat) : Terminator → Bool
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      if enc.jmpFall then fallsStreamK w offset target
+      else if enc.jmpShort then targets8StreamK w rest offset .jump8 target
+      else targets32StreamK w rest offset .jump 5 target
+  | .tailCall target =>
       if enc.jmpShort then targets8StreamK w rest offset .jump8 target
       else targets32StreamK w rest offset .jump 5 target
   | .ret => decodesK rest .ret 1
@@ -327,6 +335,7 @@ def blocksStreamK (w : CompactWalkK) : List CompactBlockScanK → List UInt8 →
   | scan :: scans, rest, slot =>
       let pad := scan.enc.padBefore
       nopPadStreamK rest pad &&
+        (!scan.enc.jmpFall || !scan.block.instructions.isEmpty) &&
         bodyStreamK w scan.enc scan.block.terminator scan.block.instructions.toList scan.instrSizes
           (rest.drop pad) (slot + pad) &&
         blocksStreamK w scans (rest.drop scan.slotSize) (slot + scan.slotSize)
@@ -570,7 +579,16 @@ private theorem termStreamK_eq {w : CompactWalkK} {program : Program} {plan : En
     termStreamK w enc (text.data.toList.drop offset) offset terminator =
       terminatorMatchesWith program plan enc text offset terminator := by
   cases terminator with
-  | jump target | tailCall target =>
+  | jump target =>
+    cases hf : enc.jmpFall
+    · cases h : enc.jmpShort
+      · simp only [termStreamK, terminatorMatchesWith, hf, h, Bool.false_eq_true, ↓reduceIte]
+        exact targets32StreamK_eq fits text offset .jump 5 target
+      · simp only [termStreamK, terminatorMatchesWith, hf, h, Bool.false_eq_true, ↓reduceIte]
+        exact targets8StreamK_eq fits text offset .jump8 target
+    · simp only [termStreamK, terminatorMatchesWith, hf, ↓reduceIte]
+      exact fallsStreamK_eq fits offset target
+  | tailCall target =>
     cases h : enc.jmpShort
     · simp only [termStreamK, terminatorMatchesWith, h, Bool.false_eq_true, ↓reduceIte]
       exact targets32StreamK_eq fits text offset .jump 5 target

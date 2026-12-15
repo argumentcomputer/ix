@@ -1,3 +1,10 @@
+import IxCCCorrect.GroundExtRes
+import IxCCCorrect.GroundArrayExt
+import IxCCCorrect.ExtRead
+import IxCCCorrect.ExtShape
+import IxCCCorrect.GroundExtDirect
+import IxCCCorrect.GroundObject
+import IxCCCorrect.GroundObjectT
 import IxCCCorrect.Claim
 import IxCCCorrect.Tiers
 import IxCCCorrect.AdmitsKernel
@@ -26,10 +33,21 @@ import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.CliCompile
+import IxCCCorrect.ShapedT
 import IxCCCorrect.VerifySoundStdin
 import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
+import IxCCCorrect.GroundExtDirectW
+import IxCCCorrect.GroundExtDirectArtW
+import IxCCCorrect.GroundArrayLT
+import IxCCCorrect.ScalarNoTrap
+import IxCCCorrect.TrapFreeB
 import IxCCCorrect.Ep1Bridge.Shipped
+import IxCCCorrect.CellsNatLibEqns
+import IxCCCorrect.CellsEndToEnd
+import IxCCCorrect.CellsShipped
+import IxCCCorrect.CellsGroundedSound
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -89,8 +107,8 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.LoadedFile.toLoaded' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.LoadedFile.toLoaded
 
-/-- info: 'IxCC.Correct.verifyProgram_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.verifyProgram_target
+/-- info: 'IxCC.Correct.verifyProgramRc_target' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyProgramRc_target
 
 /-- info: 'IxCC.Correct.correctToday_of_verifyExeBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctToday_of_verifyExeBytes
@@ -437,6 +455,17 @@ routes and the progress targets are definitions and have no fence. -/
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded
 
+/-- info: 'IxCC.Correct.correctGroundedShippedA_of_verifyExeBytesGroundedT' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctGroundedShippedA_of_verifyExeBytesGroundedT
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcA_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcA_sound
+
+/-- info: 'IxCC.Correct.GroundOkRAL.toS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundOkRAL.toS
+
 /-! ## `IxCCCorrect.CompileAdmitted` -/
 
 /-- info: 'IxCC.Correct.seedClosure_of_obligation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -471,6 +500,24 @@ routes and the progress targets are definitions and have no fence. -/
 /-- info: 'IxCC.Correct.Grounded.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Grounded.same
 
+/-- info: 'IxCC.Correct.rootCanon_faithWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.rootCanon_faithWK
+
+/-- info: 'IxCC.Grounding.allPK_of_checkWPL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkWPL
+
+/-- info: 'IxCC.Grounding.rootSound_faithWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSound_faithWK
+
+/-- info: 'IxCC.Grounding.rootSound_678AGpWPL_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSound_678AGpWPL_of_check
+
+/-- info: 'IxCC.Grounding.rootSoundExtR_678AGWPL_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExtR_678AGWPL_of_check
+
+/-- info: 'IxCC.Correct.rootCanon_faithWK_byte' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.rootCanon_faithWK_byte
+
 /-! ## `IxCCCorrect.GroundCheck` -/
 
 /-- info: 'IxCC.Correct.viewTag_some' depends on axioms: [propext] -/
@@ -496,8 +543,8 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-! ## `IxCCCorrect.Compose` -/
 
-/-- info: 'IxCC.Correct.admits_of_ingress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Correct.admits_of_ingress
+/-- info: 'IxCC.Correct.admits_of_ingressHints' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.admits_of_ingressHints
 
 /-- info: 'IxCC.Correct.obsOf_lit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Correct.obsOf_lit
@@ -759,7 +806,6 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.agrees_unique' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.agrees_unique
-
 
 /-! ### The install pass's closure (`IxCCCorrect.ReadClosure`) -/
 
@@ -1121,6 +1167,281 @@ routes and the progress targets are definitions and have no fence. -/
  Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGroundedBytes
 
+/-! ## `IxCC.Check` -/
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_run
+
+/-- info: 'IxCC.Exe.Cert.exeKind_beq_eq_decide' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.exeKind_beq_eq_decide
+
+/-- info: 'IxCC.Check.run_params' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_params
+
+/-- info: 'IxCC.Check.run_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_grounded
+
+/-- info: 'IxCC.Check.run_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_shaped
+
+/-- info: 'IxCC.Check.run_replayOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_replayOnly
+
+/-- info: 'IxCC.Check.run_enforced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Check.run_enforced
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_enforced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_enforced
+
+/-! ## `IxCCCorrect.CliCompile` -/
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_grounded
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_grounded_route' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_grounded_route
+
+/-- info: 'IxCC.Shape.Codec.decode_encode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Shape.Codec.decode_encode
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_enforced_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_enforced_grounded
+
+/-- info: 'IxCC.Correct.Embedded.shipped_of_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Embedded.shipped_of_grounded
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified
+
+/-- info: 'IxCC.Correct.CorrectTodayShippedNoWrongAt.neverUnspecified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.CorrectTodayShippedNoWrongAt.neverUnspecified
+
+/-- info: 'IxCC.Correct.CorrectTodayShippedNoStuckAt.neverUnspecified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.CorrectTodayShippedNoStuckAt.neverUnspecified
+
+/-- info: 'IxCC.Correct.compileCore_embedded_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCore_embedded_grounded
+
+/-- info: 'IxCC.Correct.compileCore_default_grounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCore_default_grounded
+
+/-- info: 'IxCC.Correct.buildExecutable_plain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.buildExecutable_plain
+
+/-! ## `IxCCCorrect.ShapedT` -/
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_shaped
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesCertified_shaped_route' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesCertified_shaped_route
+
+/-- info: 'IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctTodayShippedNoStuckAt_of_verifyExeBytesShapedT
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trapFree' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trapFree
+
+/-- info: 'IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.shipped_of_verifyExeBytesCertified_shaped_trap
+
+
+/-- info: 'IxCC.Correct.extResCanon_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.extResCanon_of_check
+
+/-- info: 'IxCC.Correct.groundCheckExtRes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtRes_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_object_sound_rc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_object_sound_rc
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_ground
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rc_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rcOpt_object_sound
+
+/-! ## `IxCCCorrect.GroundArrayExt` -/
+
+/-- info: 'IxCC.Correct.checkGroundReplayAExt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rc_object_sound
+
+/-! ## `IxCCCorrect.GroundObject` -/
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_rc_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_opt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_opt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGrounded_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGrounded_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplay_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplay_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplay_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplay_rc_object_sound
+
+/-! ## `IxCCCorrect.GroundObjectT` -/
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_rcOpt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_rcOpt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_rc_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_opt_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_opt_object_sound
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedT_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedT_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayT_zero_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayT_zero_object_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayT_rc_object_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayT_rc_object_sound
+
+/-! ## `IxCCCorrect.ExtRead` -/
+
+/-- info: 'IxCC.Correct.groundCheckExtResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtResR_ok
+
+/-- info: 'IxCC.Correct.groundCheckAExtResR_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtResR_ok
+
+/-- info: 'IxCC.Correct.ExtRead.kreadExt_of_view' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtRead.kreadExt_of_view
+
+/-! ## `IxCCCorrect.ExtShape` -/
+
+/-- info: 'IxCC.Correct.ExtShape.foValExtRPB_exists' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtShape.foValExtRPB_exists
+
+/-- info: 'IxCC.Correct.ExtShape.dataRes_reads' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.ExtShape.dataRes_reads
+
+/-! ## `IxCCCorrect.GroundExtDirect` -/
+
+/-- info: 'IxCC.Correct.checkGroundReplayExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExt_rcOpt_direct
+
+/-- info: 'IxCC.Correct.checkGroundReplayAExt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayAExt_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_rcOpt_direct
+
+/-! ## `IxCCCorrect.GroundExtResW`, `IxCCCorrect.GroundExtDirectW` (word parameters) -/
+
+/-- info: 'IxCC.Correct.groundCheckExtResW_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckExtResW_sound
+
+/-- info: 'IxCC.Correct.checkGroundReplayExtW_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkGroundReplayExtW_direct
+
+/-! ## `IxCCCorrect.GroundExtDirectArtW` (word parameters, artifact routes) -/
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExtW_rc_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExtW_rc_direct
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedExtW_rcOpt_direct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedExtW_rcOpt_direct
+/-- info: 'IxCC.Correct.GroundedNatAL.noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatAL.noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcAT_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcAT_sound
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcAT_noTrap
+
+/-- info: 'IxCC.Correct.checkShapeZero_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkShapeZero_noTrap
+
+/-- info: 'IxCC.Correct.checkShapeRc_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkShapeRc_noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckSrcATB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckSrcATB_sound
+
+/-- info: 'IxCC.Correct.verifyExeBytesGroundedAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyExeBytesGroundedAT_noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckStdinAT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckStdinAT_noTrap
+
+/-- info: 'IxCC.Correct.groundShapeCheckStdinATB_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundShapeCheckStdinATB_sound
+
+/-- info: 'IxCC.Correct.trapFreeStdin_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.trapFreeStdin_noTrap
+
+/-- info: 'IxCC.Correct.GroundedNatALExt.noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.GroundedNatALExt.noTrap
+
+/-- info: 'IxCC.Correct.groundCheckAExtRes_soundW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtRes_soundW
+
+/-- info: 'IxCC.Correct.groundCheckAExtResT_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.groundCheckAExtResT_noTrap
+
+/-- info: 'IxCC.Correct.trapFreeAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.trapFreeAExt_noTrap
+
+/-- info: 'IxCC.Correct.checkArtifactGroundedAExt_noTrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.checkArtifactGroundedAExt_noTrap
+
+/-- info: 'IxCC.Correct.srcRun_trap_of_run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.srcRun_trap_of_run
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesGroundedAT_T' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesGroundedAT_T
+
+/-- info: 'IxCC.Correct.neverTraps_of_verifyExeBytesGrounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.neverTraps_of_verifyExeBytesGrounded
+
+/-- info: 'IxCC.Correct.neverTraps_of_verifyExeBytesGroundedAT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.neverTraps_of_verifyExeBytesGroundedAT
+
+/-- info: 'IxCC.Correct.neverTraps_of_verifyExeBytesGroundedBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.neverTraps_of_verifyExeBytesGroundedBytes
+
 /-- info: 'IxCC.Correct.Ep1Bridge.verify_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verify_sound
 
@@ -1129,3 +1450,87 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.Ep1Bridge.verifyClosures_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifyClosures_sound
+
+/-- info: 'IxCC.Correct.natLibEqns_of_front_ground' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.natLibEqns_of_front_ground
+
+/-- info: 'IxCC.Correct.natLibEqns_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.natLibEqns_of_shapeT
+
+/-- info: 'IxCC.Correct.natLibEqns_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.natLibEqns_of_shape
+
+/-- info: 'IxCC.Correct.cells_endToEnd_showsBig_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_endToEnd_showsBig_of_shape
+
+/-- info: 'IxCC.Correct.cells_opt_endToEnd_showsBig_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_opt_endToEnd_showsBig_of_shape
+
+/-- info: 'IxCC.Correct.cells_endToEnd_showsBig_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_endToEnd_showsBig_of_shapeT
+
+/-- info: 'IxCC.Correct.cells_opt_endToEnd_showsBig_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_opt_endToEnd_showsBig_of_shapeT
+
+/-- info: 'IxCC.Correct.cells_opt_endToEnd_agrees_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_opt_endToEnd_agrees_of_shape
+
+/-- info: 'IxCC.Correct.cells_opt_endToEnd_agrees_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_opt_endToEnd_agrees_of_shapeT
+
+/-- info: 'IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shape
+
+/-- info: 'IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptExeBytes_core_sound_of_shapeT
+
+/-- info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shape' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shape
+
+/-- info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_sound_of_shapeT
+
+/-- info: 'IxCC.Correct.cells_shipped_tier1_of_trailer_transfer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_shipped_tier1_of_trailer_transfer
+
+/-- info: 'IxCC.Correct.cells_shipped_tier2_of_trailer_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cells_shipped_tier2_of_trailer_kept
+
+/-- info: 'IxCC.Correct.cellsGrounded_core_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_core_sound
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_of_trailer_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_of_trailer_kept
+
+/-- info: 'IxCC.Exe.Cells.verifyCellsTrailedExeBytes_trailer_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cells.verifyCellsTrailedExeBytes_trailer_sound
+
+/-- info: 'IxCC.Exe.Cells.verifyCellsOptTrailedExeBytes_trailer_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cells.verifyCellsOptTrailedExeBytes_trailer_sound
+
+/--
+info: 'IxCC.Correct.verifyCellsTrailedExeBytes_shipped_sound_of_shape' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsTrailedExeBytes_shipped_sound_of_shape
+
+/--
+info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shape' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shape
+
+/--
+info: 'IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shapeT' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxCC.Correct.verifyCellsOptTrailedExeBytes_shipped_sound_of_shapeT
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_shapeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_shapeT

@@ -10,7 +10,7 @@ callees where `t` says (`FnsOk`), and whose allocation request is met (`AllocRoo
 
 | procedure | path | theorem | charges |
 | --- | --- | --- | --- |
-| `set (.packed w)` | shared | `set_shared_packed` | `n + 5` |
+| `set (.packed w)` | shared | `set_shared_packed` | `copyCharges (.packed w) n + 5` |
 
 Each concludes: the fresh cell with its elements, the old array with one reference fewer and its
 elements, the allocator kept, both cells allocated, every other allocated cell still allocated,
@@ -49,7 +49,7 @@ theorem set_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Wid
     (ha : Allocated base bump lists a (classBytes cls)) {j : Nat} (hj : j < xs.length)
     (hx : (ElemKind.packed w).Fits x) (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (setEnv a j x) mem ctx (xs.length + 5) b mem' ∧
+      Returns1 P fn (setEnv a j x) mem ctx (copyCharges (.packed w) xs.length + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) xs.length)
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w) (xs.set j x) ∧
       ArrCell mem' a (refs - 1) cls cap (.packed w) xs ∧
@@ -131,7 +131,7 @@ theorem set_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Wid
       refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) hne
         (evalArgs_nil _) rfl rfl ?_
       refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-      refine star_call1_eq (c' := xs.length + 2) hfn rfl (by body_pos) rfl
+      refine star_call1_eq (c' := copyCharges (.packed w) xs.length + 2) hfn rfl (by body_pos) rfl
         (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
       refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
         (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -160,7 +160,7 @@ theorem set_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (ha : Allocated base bump lists a (classBytes cls)) {j : Nat} (hj : j < xs.length)
     (hx : (ElemKind.packed w).Fits x) (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (setEnv a j x) mem ctx (xs.length + 5) b mem' ∧
+      Returns1 P fn (setEnv a j x) mem ctx (copyCharges (.packed w) xs.length + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) xs.length)
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w) (xs.set j x) ∧
       ArrCell mem' a (refs - 1) cls cap (.packed w) xs ∧

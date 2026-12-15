@@ -2,7 +2,7 @@ import IxCC.Rt.Layout
 import IxCC.Rt.Rc.Array.Invariant
 import IxCC.Rt.Readback.Array
 import IxCC.X86.ELFRodata
-import IxCC.BigNat.Proof.Entry
+import IxCC.BigNat.Proof
 import IxCC.Rt.Proof.Words
 
 /-! # Phase 4 Arbitrary-Precision `Nat` Runtime Representation (`IxCC.Rt.BigNat.Cell`)
@@ -17,7 +17,7 @@ Unifies the two runtime encodings of `Nat` (`IxCC/docs/bignum-design.md`, §Repr
   or in read-only ELF `.rodata` (`StaticArrayCell`, for `≥ 2^63` literals via
   `X86.ELFRodata`).
 
-Proves the key properties consumed by `IxCC.Rt.BigNat.Dispatch` and `IxCC.Rt.BigNat.Proof`:
+Proves:
 * Exact 1-instruction low-bit tag test (`test (a & b), 1`) iff both operands are small;
 * Exact `Rt.Readback.readbackBigNat` agreement and value injectivity (`NatVal.unique_val`);
 * Exact zero test `w = 1 ↔ n = 0` across ALL arbitrary-precision `Nat` values;
@@ -322,36 +322,6 @@ theorem NatVal.ofRodataLiteral {mem : Memory} {base : Word} {rodata : ByteArray}
     rw [← hto]
     exact .big hcell
   exact ⟨hnv, hnv.readback⟩
-
-/-! ## Bridge to `IxCC.BigNat.Entry.SlowNat` -/
-
-/-- A `NatVal mem a.val w` agrees with a canonical `SlowNat`:
-small iff `.small`, big iff `.big` with identical canonical limbs. -/
-theorem NatVal.matches_slowNat {mem : Memory} {a : IxCC.BigNat.Entry.SlowNat} {w : Word}
-    (hcan : a.Canonical) (hnv : NatVal mem a.val w) :
-    match a with
-    | .small v => w = UInt64.ofNat (2 * v.toNat + 1)
-    | .big ls => readbackLimbArray mem w = some ls ∧ w &&& 1 = 0 := by
-  cases a with
-  | small v =>
-    have hv : v.toNat < Rt.natLimit := hcan
-    rcases hnv.low_bit_cases with ⟨_, hw, _⟩ | ⟨_, hge, _⟩
-    · simp only [IxCC.BigNat.Entry.val_small] at hw
-      have h1 := natWord_of_lt hv
-      rw [h1] at hw
-      exact (Option.some.inj hw).symm
-    · simp only [IxCC.BigNat.Entry.val_small] at hge
-      unfold Rt.natLimit at hv hge
-      omega
-  | big ls =>
-    rcases hcan with ⟨hwf_ls, hge_ls⟩
-    rcases hnv.low_bit_cases with ⟨_, _, hlt⟩ | ⟨hev, _, limbs, hc, hval⟩
-    · simp only [IxCC.BigNat.Entry.val_big] at hlt
-      unfold Rt.natLimit at hlt
-      omega
-    · simp only [IxCC.BigNat.Entry.val_big] at hval
-      have heq : limbs.toArray = ls := IxCC.BigNat.toNat_inj hc.wf hwf_ls hval
-      exact ⟨by rw [hc.readbackLimbs, heq], hev⟩
 
 /-! ## Kernel-Evaluable `.rodata` BigNat Encoders (`*K`) -/
 

@@ -27,13 +27,36 @@ namespace IxCC.X86
 
 inductive Mnemonic where
   | add | adc | or | and | sub | sbb | xor | cmp | test
-  | not | neg
+  | not | neg | dec
   | shl | shr | sar | rol | ror
-  | bswap | bsr
-  | mov | movzx | movsx | movsxd | lea | imul | mul | div
+  | bswap | bsr | lzcnt | tzcnt
+  | mov | movzx | movsx | movsxd | lea | imul | mul | div | idiv | cdq | cqo
   | setcc (condition : Condition) | cmovcc (condition : Condition)
   | push | pop
   | call | jmp | jcc (condition : Condition) | ret
+  | movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
+  | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
+  | movd | movq | pshufb | popcnt
+  | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist | pclmulqdq
+  | rorx | shlx | shrx | sarx | mulx
+  | adcx | adox
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Hardware ISA tier required to execute a table row:
+- `base`: portable x86-64-v1 + SSE2 (guaranteed on every 64-bit x86 CPU);
+- `ssse3`: Supplemental SSE3 (`pshufb`);
+- `sse42`: SSE4.2 / POPCNT (`popcnt`);
+- `aesni`: AES-NI 128-bit cryptographic instructions (`aesenc`, `aesdec`, `aesimc`, `aeskeygenassist`);
+- `pclmulqdq`: Carry-Less Multiplication (`pclmulqdq`, CPUID.01H:ECX.PCLMULQDQ[bit 1]);
+- `abm`: Advanced Bit Manipulation / LZCNT (`lzcnt`, CPUID.80000001H:ECX.LZCNT[bit 5]; distinct from
+  `bmi2` because CPUs lacking ABM/LZCNT silently execute `F3 0F BD` as variable-time `bsr`);
+- `bmi1`: Bit Manipulation 1 (`tzcnt`, CPUID.(EAX=07H,ECX=0H):EBX.BMI1[bit 3]; distinct from `bmi2`
+  because CPUs lacking BMI1 silently execute `F3 0F BC` as variable-time `bsf`);
+- `bmi2`: Bit Manipulation 2 (`rorx`, `shlx`, `shrx`, `sarx`, `mulx`);
+- `adx`: Multi-Precision Add-Carry Extensions (`adcx`, `adox`);
+- `avx2`: 256-bit AVX2 (`ymm` vector operations). -/
+inductive IsaTier where
+  | base | ssse3 | sse42 | aesni | pclmulqdq | abm | bmi1 | bmi2 | adx | avx2
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,
@@ -59,6 +82,10 @@ inductive OpEn where
   | RMI
   /-- `op r, r/m, imm8` (sign-extended) -/
   | RMI8
+  /-- `op r, r/m, vvvv` (VEX 3-operand: ModRM.reg, ModRM.rm, VEX.vvvv) -/
+  | RMV
+  /-- `op vvvv, r, r/m` (VEX 3-operand: VEX.vvvv, ModRM.reg, ModRM.rm) -/
+  | VRM
   /-- `op rel32` -/
   | D32
   /-- no operands -/
@@ -84,13 +111,13 @@ def Op.control (o : Op) : Bool :=
 machine has no flags, so they run only as the consumer of a fused pair. -/
 def Op.consumer (o : Op) : Bool :=
   match o.mn with
-  | .setcc _ | .cmovcc _ | .adc | .sbb => true
+  | .setcc _ | .cmovcc _ | .adc | .sbb | .adcx | .adox => true
   | _ => false
 
 /-- Rows the typed machine runs alone: neither control nor flag consumers. -/
 def Op.linear (o : Op) : Bool :=
   match o.mn with
-  | .call | .jmp | .jcc _ | .ret | .setcc _ | .cmovcc _ | .adc | .sbb => false
+  | .call | .jmp | .jcc _ | .ret | .setcc _ | .cmovcc _ | .adc | .sbb | .adcx | .adox => false
   | _ => true
 
 /-! ## Operands -/
@@ -99,6 +126,7 @@ def Op.linear (o : Op) : Bool :=
 the sign extension of the bits the encoding carries. -/
 inductive Arg where
   | reg (register : GPR)
+  | xmm (register : XMM)
   | mem (address : MemAddr)
   | imm (value : Word)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
@@ -165,7 +193,7 @@ def Width.bswap (width : Width) (value : Word) : Word :=
         (b4 <<< 24) ||| (b5 <<< 16) ||| (b6 <<< 8) ||| b7
 
 inductive ArgKind where
-  | reg | mem | imm8 | imm16 | imm32 | imm64 | rel32
+  | reg | xmm | mem | imm8 | imm16 | imm32 | imm64 | rel32
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Scale bits have no effect without an index; the canonical address
@@ -175,6 +203,7 @@ def MemAddr.canonical (address : MemAddr) : Bool :=
 
 def ArgKind.accepts : ArgKind → Arg → Bool
   | .reg, .reg _ => true
+  | .xmm, .xmm _ => true
   | .mem, .mem address => address.canonical
   | .imm8, .imm value => ImmKind.imm8.norm value == value
   | .imm16, .imm value => ImmKind.imm16.norm value == value
@@ -192,7 +221,16 @@ structure Slot where
   kinds : List ArgKind
   width : Width
   role : Role
+  vec : Bool := false
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Memory footprint size of a slot in bytes (`16` for 128-bit vector slots). -/
+def Slot.bytes (s : Slot) : Nat :=
+  if s.vec then 16 else s.width.bytes
+
+/-- Whether a slot exclusively names an XMM register. -/
+def Slot.isXmm (s : Slot) : Bool :=
+  s.kinds == [.xmm]
 
 /-- Implicit stack traffic through `rsp`. -/
 inductive StackEffect where
@@ -488,9 +526,84 @@ structure SemOut where
   /-- For conditional control rows: whether the branch is taken. -/
   taken : Option Bool := none
 
-inductive OpMap where
-  | legacy | x0F
+inductive LegacyPrefix where
+  | none | p66 | pF2 | pF3
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def LegacyPrefix.code : LegacyPrefix → Nat
+  | .none => 0
+  | .p66 => 1
+  | .pF2 => 2
+  | .pF3 => 3
+
+def LegacyPrefix.bytes : LegacyPrefix → List UInt8
+  | .none => []
+  | .p66 => [0x66]
+  | .pF2 => [0xf2]
+  | .pF3 => [0xf3]
+
+/-- VEX `pp` field encoding (`00`=none, `01`=66, `10`=F3, `11`=F2). -/
+@[simp] def LegacyPrefix.vexPP : LegacyPrefix → Nat
+  | .none => 0
+  | .p66 => 1
+  | .pF3 => 2
+  | .pF2 => 3
+
+/-- Value carried by a vector-row semantic input or output slot. -/
+inductive RegVal where
+  | word (w : Word)
+  | vec (v : Vec128)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def RegVal.asVec : RegVal → Vec128
+  | .vec v => v
+  | .word _ => 0
+
+def RegVal.asWord : RegVal → Word
+  | .word w => w
+  | .vec _ => 0
+
+/-- Register operand in either the GPR or XMM bank (both share x86-64's 4-bit
+ModRM/REX encoding). -/
+inductive RegOp where
+  | gpr (register : GPR)
+  | xmm (register : XMM)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def RegOp.toArg : RegOp → Arg
+  | .gpr r => .reg r
+  | .xmm r => .xmm r
+
+def RegOp.highByteCode : RegOp → Bool
+  | .gpr r => r.highByteCode
+  | .xmm _ => false
+
+def Arg.regOp? : Arg → Option RegOp
+  | .reg r => some (.gpr r)
+  | .xmm r => some (.xmm r)
+  | _ => none
+
+inductive OpMap where
+  | legacy | x0F | x0F38 | x0F3A | vex0F | vex0F38 | vex0F3A
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+@[simp] def OpMap.isVex : OpMap → Bool
+  | .vex0F | .vex0F38 | .vex0F3A => true
+  | .legacy | .x0F | .x0F38 | .x0F3A => false
+
+/-- VEX `mmmmm` 5-bit map selector (`1`=`0F`, `2`=`0F38`, `3`=`0F3A`). -/
+@[simp] def OpMap.vexMapCode : OpMap → Nat
+  | .vex0F => 1
+  | .vex0F38 => 2
+  | .vex0F3A => 3
+  | _ => 0
+
+@[simp] def OpMap.bytes : OpMap → List UInt8
+  | .legacy => []
+  | .x0F => [0x0f]
+  | .x0F38 => [0x0f, 0x38]
+  | .x0F3A => [0x0f, 0x3a]
+  | .vex0F | .vex0F38 | .vex0F3A => []
 
 inductive ModRMUse where
   | none
@@ -507,7 +620,7 @@ inductive Emb where
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 structure EncDesc where
-  p66 : Bool := false
+  lprefix : LegacyPrefix := .none
   rexW : Bool := false
   map : OpMap := .legacy
   opcode : UInt8
@@ -529,6 +642,9 @@ structure OpDesc where
   stack : StackEffect := .none
   /-- The one semantic function, shared by the typed and byte machines. -/
   sem : SemIn → Except SemFault SemOut
+  /-- Optional total 128-bit vector semantic function (zero flags read/written,
+  zero semantic faults). Scalar rows leave this `none`. -/
+  vecSem : Option (List RegVal → List RegVal) := none
   flagsOut : Flag → FlagEffect := fun _ => .unchanged
   flagsIn : List Flag := []
   /-- A decidable precondition under which `sem` cannot fault. -/

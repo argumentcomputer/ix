@@ -45,6 +45,20 @@ def Bound.map (f : α → β) : Bound α → Bound β
 def partMap (f : α → β) (p : X86.Op × List α × List (XArg α)) : X86.Op × List β × List (XArg β) :=
   (p.1, p.2.1.map f, p.2.2.map (XArg.map f))
 
+def VecInst.map (f : α → β) : VecInst α → VecInst β
+  | .vload128 d src => .vload128 d (src.map f)
+  | .vstore128 dst s => .vstore128 (dst.map f) s
+  | .vmov d s => .vmov d s
+  | .vzero d => .vzero d
+  | .vbin op d s => .vbin op d s
+  | .vshift op d imm => .vshift op d imm
+  | .vpshufd d s imm => .vpshufd d s imm
+  | .vmovdFromGpr d src => .vmovdFromGpr d (f src)
+  | .vmovdToGpr dst s => .vmovdToGpr (f dst) s
+  | .vmovqFromGpr d src => .vmovqFromGpr d (f src)
+  | .vmovqToGpr dst s => .vmovqToGpr (f dst) s
+  | .vpmovmskb dst s => .vpmovmskb (f dst) s
+
 def Inst.map (f : α → β) : Inst α → Inst β
   | .op o defs args => .op o (defs.map f) (args.map (XArg.map f))
   | .fused p pargs c defs cargs =>
@@ -52,6 +66,8 @@ def Inst.map (f : α → β) : Inst α → Inst β
   | .chain parts => .chain (parts.map (partMap f))
   | .move dst src => .move (f dst) (f src)
   | .zero x => .zero (f x)
+  | .vec16 vop dst s1 s2 => .vec16 vop (dst.map f) (s1.map (Amode.map f)) (s2.map (Amode.map f))
+  | .vec vi => .vec (vi.map f)
   | .call g args rets => .call g (args.map f) (rets.map f)
 
 /-- An operand with its register renamed. -/
@@ -77,8 +93,16 @@ theorem XArg.map_map (f : α → β) (g : β → γ) (a : XArg α) : (a.map f).m
 theorem Bound.map_map (f : α → β) (g : β → γ) (b : Bound α) : (b.map f).map g = b.map (g ∘ f) := by
   cases b <;> simp [Bound.map, XArg.map_map, Amode.map_map]
 
+theorem VecInst.map_map (f : α → β) (g : β → γ) (vi : VecInst α) :
+    (vi.map f).map g = vi.map (g ∘ f) := by
+  cases vi <;> simp [VecInst.map, Amode.map_map]
+
 theorem Inst.map_map (f : α → β) (g : β → γ) (i : Inst α) : (i.map f).map g = i.map (g ∘ f) := by
-  cases i <;> simp [Inst.map, List.map_map, XArg.map_map, Function.comp_def, partMap]
+  cases i with
+  | vec16 op dst s1 s2 =>
+    cases s1 <;> cases s2 <;> simp [Inst.map, Amode.map_map]
+  | vec vi => simp [Inst.map, VecInst.map_map]
+  | _ => simp [Inst.map, List.map_map, XArg.map_map, Function.comp_def, partMap]
 
 /-! ## Registers -/
 
@@ -103,7 +127,7 @@ theorem bindSlots_map (f : α → β) :
         (bindSlots slots defs args).map
           (fun r => (r.1.map (Bound.map f), r.2.1.map f, r.2.2.map (XArg.map f)))
   | [], defs, args => by simp [bindSlots]
-  | ⟨kinds, width, role⟩ :: ss, defs, args => by
+  | ⟨kinds, width, role, _⟩ :: ss, defs, args => by
       have ih := bindSlots_map f ss
       cases role with
       | read | address =>
@@ -317,6 +341,13 @@ theorem Inst.operands_map (f : α → β) (i : Inst α) :
 
   | move dst src => simp [Inst.map, Inst.operands, useAt, defAt, opMap]
   | zero x => simp [Inst.map, Inst.operands, defAt, opMap]
+  | vec16 op dst s1 s2 =>
+    cases s1 <;> cases s2 <;>
+      simp [Inst.map, Inst.operands, Amode.regs_map, useAt, opMap, List.map_map, Function.comp_def]
+  | vec vi =>
+    cases vi <;>
+      simp [Inst.map, Inst.operands, VecInst.map, VecInst.operands, Amode.regs_map,
+        useAt, defAt, opMap, List.map_map, Function.comp_def]
   | call g args rets => simp [Inst.map, Inst.operands, conUses_map, conDefs_map]
 
 /-! ## Substitution commutes with renaming -/
@@ -380,6 +411,15 @@ theorem partsWithDefs_map (g : σ → γ) :
         cases partsWithDefs parts argss (ls.drop part.2.1.length) <;> simp [partMap]
       · simp [h]
 
+theorem optAmodeSubstitute_map (g : σ → γ) (m : Option (Amode α)) (ls : List σ) :
+    optAmodeSubstitute m (ls.map g) =
+      (optAmodeSubstitute m ls).map fun r => (r.1.map (Amode.map g), r.2.map g) := by
+  cases m with
+  | none => simp [optAmodeSubstitute]
+  | some a =>
+    simp only [optAmodeSubstitute, Amode.substitute_map]
+    cases a.substitute ls <;> simp
+
 theorem Inst.substitute_map (g : σ → γ) (i : Inst α) (ls : List σ) :
     i.substitute (ls.map g) = (i.substitute ls).map (Inst.map g) := by
   cases i with
@@ -414,11 +454,55 @@ theorem Inst.substitute_map (g : σ → γ) (i : Inst α) (ls : List σ) :
     rcases ls with _ | ⟨a, _ | ⟨b, _ | ⟨c, ls⟩⟩⟩ <;> simp [Inst.substitute, Inst.map]
   | zero x =>
     rcases ls with _ | ⟨a, _ | ⟨b, ls⟩⟩ <;> simp [Inst.substitute, Inst.map]
+  | vec16 op dst s1 s2 =>
+    simp only [Inst.substitute, Amode.substitute_map]
+    cases dst.substitute ls with
+    | none => rfl
+    | some r =>
+      obtain ⟨dst', ls1⟩ := r
+      simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, optAmodeSubstitute_map]
+      cases optAmodeSubstitute s1 ls1 with
+      | none => rfl
+      | some r1 =>
+        obtain ⟨s1', ls2⟩ := r1
+        simp only [Option.map_some, Option.bind_some, optAmodeSubstitute_map]
+        cases optAmodeSubstitute s2 ls2 with
+        | none => rfl
+        | some r2 =>
+          obtain ⟨s2', rest⟩ := r2
+          cases rest <;> simp [Inst.map, guard, failure]
+  | vec vi =>
+    cases vi with
+    | vload128 d src =>
+      simp only [Inst.substitute, VecInst.substitute, Amode.substitute_map]
+      cases src.substitute ls with
+      | none => rfl
+      | some r =>
+        obtain ⟨a', rest⟩ := r
+        cases rest <;> simp [Inst.map, VecInst.map, guard, failure]
+    | vstore128 dst s =>
+      simp only [Inst.substitute, VecInst.substitute, Amode.substitute_map]
+      cases dst.substitute ls with
+      | none => rfl
+      | some r =>
+        obtain ⟨a', rest⟩ := r
+        cases rest <;> simp [Inst.map, VecInst.map, guard, failure]
+    | vmov d s | vzero d | vbin op d s | vshift op d imm | vpshufd d s imm =>
+      cases ls <;> simp [Inst.substitute, VecInst.substitute, Inst.map, VecInst.map, guard, failure]
+    | vmovdFromGpr d src | vmovdToGpr dst s | vmovqFromGpr d src | vmovqToGpr dst s | vpmovmskb dst s =>
+      rcases ls with _ | ⟨a, _ | ⟨b, ls⟩⟩ <;> simp [Inst.substitute, VecInst.substitute, Inst.map, VecInst.map]
   | call f args rets =>
     by_cases h : ls.length = args.length + rets.length <;>
       simp [Inst.substitute, Inst.map, h, List.map_take, List.map_drop]
 
 /-! ## What substitution consumes -/
+
+def VecInst.consumed : VecInst α → List α
+  | .vload128 _ src => src.regs
+  | .vstore128 dst _ => dst.regs
+  | .vmovdFromGpr _ src | .vmovqFromGpr _ src => [src]
+  | .vmovdToGpr dst _ | .vmovqToGpr dst _ | .vpmovmskb dst _ => [dst]
+  | _ => []
 
 /-- The operands `substitute` replaces, in the order it consumes them. -/
 def Inst.consumed : Inst α → List α
@@ -427,6 +511,8 @@ def Inst.consumed : Inst α → List α
   | .chain parts => (parts.flatMap fun p => xargsRegs p.2.2) ++ parts.flatMap fun p => p.2.1
   | .move dst src => [src, dst]
   | .zero x => [x]
+  | .vec16 _ dst s1 s2 => dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []
+  | .vec vi => vi.consumed
   | .call _ args rets => args ++ rets
 
 theorem Amode.substitute_eq {a : Amode α} {ls : List σ} {a' : Amode σ} {rest : List σ}
@@ -522,6 +608,26 @@ theorem partsWithDefs_eq :
         omega
       · simp at h
 
+theorem optAmodeSubstitute_eq {m : Option (Amode α)} {ls : List σ} {m' : Option (Amode σ)} {rest : List σ}
+    (h : optAmodeSubstitute m ls = some (m', rest)) :
+    (m'.map Amode.regs).getD [] ++ rest = ls ∧
+      ((m'.map Amode.regs).getD []).length = ((m.map Amode.regs).getD []).length := by
+  cases m with
+  | none =>
+    simp [optAmodeSubstitute] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  | some a =>
+    simp only [optAmodeSubstitute] at h
+    cases hs : a.substitute ls with
+    | none => simp [hs] at h
+    | some r =>
+      obtain ⟨a', rest'⟩ := r
+      simp [hs] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have := Amode.substitute_eq hs
+      exact ⟨this.1, this.2.1⟩
+
 /-- A substituted instruction's operands are the list substituted in. -/
 theorem Inst.substitute_consumed {i : Inst α} {ls : List σ} {i' : Inst σ}
     (h : i.substitute ls = some i') : i'.consumed = ls ∧ ls.length = i.consumed.length := by
@@ -585,6 +691,56 @@ theorem Inst.substitute_consumed {i : Inst α} {ls : List σ} {i' : Inst σ}
     rcases ls with _ | ⟨a, _ | ⟨b, ls⟩⟩ <;> simp [Inst.substitute] at h
     subst h
     simp [Inst.consumed]
+  | vec16 op dst s1 s2 =>
+    simp only [Inst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨dst', ls1⟩, hd, ⟨s1', ls2⟩, hs1, ⟨s2', rest⟩, hs2, hg⟩ := h
+    cases rest with
+    | nil =>
+      simp [guard, pure] at hg
+      subst hg
+      have h0 := Amode.substitute_eq hd
+      have h1 := optAmodeSubstitute_eq hs1
+      have h2 := optAmodeSubstitute_eq hs2
+      simp only [List.append_nil] at h2
+      have hcons : dst'.regs ++ (s1'.map Amode.regs).getD [] ++ (s2'.map Amode.regs).getD [] = ls := by
+        rw [List.append_assoc, h2.1, h1.1, h0.1]
+      refine ⟨hcons, ?_⟩
+      rw [← hcons]
+      simp [Inst.consumed, h0.2.1, h1.2, h2.2]
+    | cons _ _ => simp [guard, failure] at hg
+  | vec vi =>
+    simp only [Inst.substitute, Option.map_eq_map, Option.map_eq_some_iff] at h
+    obtain ⟨vi', hvi, rfl⟩ := h
+    cases vi with
+    | vload128 d src =>
+      simp only [VecInst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at hvi
+      obtain ⟨⟨src', rest⟩, hs, hg⟩ := hvi
+      cases rest with
+      | nil =>
+        simp [guard, pure] at hg; subst hg
+        have h0 := Amode.substitute_eq hs
+        simp only [List.append_nil] at h0
+        exact ⟨h0.1, by simp [Inst.consumed, VecInst.consumed, ← h0.1, h0.2.1]⟩
+      | cons _ _ => simp [guard, failure] at hg
+    | vstore128 dst s =>
+      simp only [VecInst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at hvi
+      obtain ⟨⟨dst', rest⟩, hs, hg⟩ := hvi
+      cases rest with
+      | nil =>
+        simp [guard, pure] at hg; subst hg
+        have h0 := Amode.substitute_eq hs
+        simp only [List.append_nil] at h0
+        exact ⟨h0.1, by simp [Inst.consumed, VecInst.consumed, ← h0.1, h0.2.1]⟩
+      | cons _ _ => simp [guard, failure] at hg
+    | vmov d s | vzero d | vbin op d s | vshift op d imm | vpshufd d s imm =>
+      cases ls with
+      | nil =>
+        simp [VecInst.substitute, guard] at hvi
+        subst hvi; simp [Inst.consumed, VecInst.consumed]
+      | cons _ _ => simp [VecInst.substitute, guard, failure] at hvi
+    | vmovdFromGpr d src | vmovdToGpr dst s | vmovqFromGpr d src | vmovqToGpr dst s | vpmovmskb dst s =>
+      rcases ls with _ | ⟨a, _ | ⟨b, ls⟩⟩ <;> simp [VecInst.substitute] at hvi
+      subst hvi; simp [Inst.consumed, VecInst.consumed]
   | call f args rets =>
     simp only [Inst.substitute] at h
     split at h
@@ -635,7 +791,13 @@ theorem partsWithDefs_self :
   | [] => rfl
   | part :: parts => by
       have := partsWithDefs_self parts
-      simp [partsWithDefs, List.take_left, List.drop_left, this]
+      simp [partsWithDefs, this]
+
+theorem optAmodeSubstitute_self (m : Option (Amode α)) (rest : List α) :
+    optAmodeSubstitute m ((m.map Amode.regs).getD [] ++ rest) = some (m, rest) := by
+  cases m with
+  | none => simp [optAmodeSubstitute]
+  | some a => simp [optAmodeSubstitute, Amode.substitute_self]
 
 /-- Substituting an instruction's own operands gives it back. -/
 theorem Inst.substitute_self (i : Inst α) : i.substitute i.consumed = some i := by
@@ -647,6 +809,22 @@ theorem Inst.substitute_self (i : Inst α) : i.substitute i.consumed = some i :=
     simp [Inst.substitute, Inst.consumed, List.append_assoc, substituteArgs_self, guard]
   | move dst src => rfl
   | zero x => rfl
+  | vec16 op dst s1 s2 =>
+    have h2 := optAmodeSubstitute_self s2 []
+    simp only [List.append_nil] at h2
+    simp [Inst.substitute, Inst.consumed, List.append_assoc, Amode.substitute_self,
+      optAmodeSubstitute_self, h2, guard]
+  | vec vi =>
+    cases vi with
+    | vload128 d src =>
+      have h0 := Amode.substitute_self src []
+      simp only [List.append_nil] at h0
+      simp [Inst.substitute, Inst.consumed, VecInst.substitute, VecInst.consumed, h0, guard]
+    | vstore128 dst s =>
+      have h0 := Amode.substitute_self dst []
+      simp only [List.append_nil] at h0
+      simp [Inst.substitute, Inst.consumed, VecInst.substitute, VecInst.consumed, h0, guard]
+    | _ => simp [Inst.substitute, Inst.consumed, VecInst.substitute, VecInst.consumed, guard]
   | call f args rets => simp [Inst.substitute, Inst.consumed]
 
 /-- An instruction and its substitution are the two projections of one
@@ -704,7 +882,7 @@ theorem bindSlots_regs :
       simp [bindSlots] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
       simp
-  | ⟨kinds, width, role⟩ :: ss, defs, args, bs, defs', args', h => by
+  | ⟨kinds, width, role, _⟩ :: ss, defs, args, bs, defs', args', h => by
       have cons_eq : ∀ (b : Bound α) (defs₁ : List α) (args₁ : List (XArg α)),
           ((fun r => (b :: r.1, r.2)) <$> bindSlots ss defs₁ args₁) = some (bs, defs', args') →
           ∃ bs₁, bs = b :: bs₁ ∧ bindSlots ss defs₁ args₁ = some (bs₁, defs', args') := by

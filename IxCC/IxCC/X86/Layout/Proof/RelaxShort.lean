@@ -59,9 +59,10 @@ theorem runWith_default_plan {p q : Program} {s : Shape} {o : Order}
 
 theorem terminatorSizeWith_le (enc : BlockEnc) (terminator : Terminator) :
     terminatorSizeWith enc terminator ≤ Stream.terminatorSize terminator := by
-  rcases enc with ⟨jccShort, jmpShort, padBefore⟩
+  rcases enc with ⟨jccShort, jmpShort, jmpFall, padBefore⟩
   cases terminator with
-  | jump _ | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
+  | jump _ => cases jmpFall <;> cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
+  | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
   | ret => simp [terminatorSizeWith, Stream.terminatorSize]
   | branch _ _ _ _ _ reach =>
     cases reach <;> cases jccShort <;> cases jmpShort <;>
@@ -96,7 +97,8 @@ theorem noPad_textSizeWith_le (program : Program) (plan : EncodingPlan)
   · intro i h1 h2
     have hlt : i < program.blocks.size := by simpa [slotSizesWith_length] using h1
     have hfound : program.blocks[i]? = some program.blocks[i] := Array.getElem?_eq_getElem hlt
-    have h1eq : (slotSizesWith program plan)[i] = blockSlotSizeWith (plan.at i) program.blocks[i] := by
+    have h1eq : (slotSizesWith program plan)[i] =
+        blockSlotSizeWith (plan.at i) program.blocks[i] := by
       have hg := slotSizesWith_getElem? (plan := plan) hfound
       rw [List.getElem?_eq_getElem h1, Option.some.injEq] at hg
       exact hg
@@ -212,7 +214,8 @@ private theorem alignLoop_prefix (program : Program) (aligned : Nat → Bool) (a
     have hlt : i < program.blocks.size := by omega
     unfold alignLoop
     simp only [hlt, ↓reduceDIte]
-    let enc' : BlockEnc := { plan.at i with padBefore := if aligned i then padForAlign cursor alignBytes else 0 }
+    let enc' : BlockEnc :=
+      { plan.at i with padBefore := if aligned i then padForAlign cursor alignBytes else 0 }
     have hnext := ih (i + 1) (by omega)
       (cursor + blockSlotSizeWith enc' program.blocks[i])
       (acc.push enc')
@@ -227,10 +230,12 @@ private theorem alignLoop_spec (program : Program) (aligned : Nat → Bool) (ali
     ∀ (i cursor : Nat) (acc : Array BlockEnc),
       acc.size = i →
       i ≤ program.blocks.size →
-      (let res : EncodingPlan := { blocks := alignLoop program aligned alignBytes plan i cursor acc }
+      (let res : EncodingPlan :=
+         { blocks := alignLoop program aligned alignBytes plan i cursor acc }
        cursor = slotOffsetWith program res i →
        ∀ k, i ≤ k → k < program.blocks.size →
-         (res.at k).padBefore = if aligned k then padForAlign (slotOffsetWith program res k) alignBytes else 0) := by
+         (res.at k).padBefore =
+           if aligned k then padForAlign (slotOffsetWith program res k) alignBytes else 0) := by
   intro i
   induction hrem : program.blocks.size - i generalizing i with
   | zero =>
@@ -241,7 +246,8 @@ private theorem alignLoop_spec (program : Program) (aligned : Nat → Bool) (ali
     have hlt : i < program.blocks.size := by omega
     dsimp only
     intro hcursor k hge hklt
-    let enc' : BlockEnc := { plan.at i with padBefore := if aligned i then padForAlign cursor alignBytes else 0 }
+    let enc' : BlockEnc :=
+      { plan.at i with padBefore := if aligned i then padForAlign cursor alignBytes else 0 }
     let nextCursor := cursor + blockSlotSizeWith enc' program.blocks[i]
     have hloopEq : alignLoop program aligned alignBytes plan i cursor acc =
         alignLoop program aligned alignBytes plan (i + 1) nextCursor (acc.push enc') := by
@@ -249,8 +255,8 @@ private theorem alignLoop_spec (program : Program) (aligned : Nat → Bool) (ali
       simp only [hlt, ↓reduceDIte, enc', nextCursor]
     let res : EncodingPlan := { blocks := alignLoop program aligned alignBytes plan i cursor acc }
     have hati : res.at i = enc' := by
-      have hpre := (alignLoop_prefix program aligned alignBytes plan (i + 1) nextCursor (acc.push enc')
-        (by simp [hsize]) (by omega)).2 i (by simp [hsize])
+      have hpre := (alignLoop_prefix program aligned alignBytes plan (i + 1) nextCursor
+        (acc.push enc') (by simp [hsize]) (by omega)).2 i (by simp [hsize])
       unfold EncodingPlan.at
       change (alignLoop program aligned alignBytes plan i cursor acc)[i]?.getD {} = enc'
       rw [hloopEq, hpre, ← hsize, Array.getElem?_push_size]
@@ -263,7 +269,9 @@ private theorem alignLoop_spec (program : Program) (aligned : Nat → Bool) (ali
         rw [slotOffsetWith_next hfound, ← hcursor, hati]
       have hrec := ih (i + 1) (by omega) nextCursor (acc.push enc') (by simp [hsize]) (by omega)
       dsimp only at hrec
-      have hresEq : ({ blocks := alignLoop program aligned alignBytes plan (i + 1) nextCursor (acc.push enc') } : EncodingPlan) = res := by
+      have hresEq :
+          ({ blocks := alignLoop program aligned alignBytes plan (i + 1) nextCursor
+              (acc.push enc') } : EncodingPlan) = res := by
         simp only [res, hloopEq]
       rw [hresEq] at hrec
       exact hrec hnextSlot k (by omega) hklt
@@ -273,7 +281,9 @@ when `aligned k = true`, and `0` otherwise. -/
 theorem computeAlignment_pad (program : Program) (aligned : Nat → Bool) (alignBytes : Nat)
     (plan : EncodingPlan) {k : Nat} (hk : k < program.blocks.size) :
     ((computeAlignment program aligned alignBytes plan).at k).padBefore =
-      if aligned k then padForAlign (slotOffsetWith program (computeAlignment program aligned alignBytes plan) k) alignBytes
+      if aligned k then
+        padForAlign (slotOffsetWith program (computeAlignment program aligned alignBytes plan) k)
+          alignBytes
       else 0 := by
   exact alignLoop_spec program aligned alignBytes plan 0 0 (Array.mkEmpty program.blocks.size)
     (by simp) (Nat.zero_le _) (slotOffsetWith_zero program _).symm k (Nat.zero_le k) hk
@@ -291,7 +301,8 @@ theorem computeAlignment_pad_valid (program : Program) (aligned : Nat → Bool) 
 theorem computeAlignment_mod (program : Program) (aligned : Nat → Bool) (alignBytes : Nat)
     (plan : EncodingPlan) (hpos : 0 < alignBytes) {k : Nat} (hk : k < program.blocks.size)
     (halign : aligned k = true) :
-    blockStartWith program (computeAlignment program aligned alignBytes plan) k % alignBytes = 0 := by
+    blockStartWith program (computeAlignment program aligned alignBytes plan) k %
+      alignBytes = 0 := by
   unfold blockStartWith
   rw [computeAlignment_pad program aligned alignBytes plan hk, halign]
   simp only [↓reduceIte]
@@ -316,6 +327,94 @@ theorem planCompact_aligned (program : Program) (aligned : Nat → Bool) (opts :
     simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     exact computeAlignment_mod program aligned opts.alignBytes _ hpos hk halign
 
+/-- A valid canonical NOP pad (`k ≠ 1`) decomposes into two or more NOP instructions
+if and only if `10 ≤ k`. -/
+theorem nopLengths_length_ge_two_iff {k : Nat} (hne : k ≠ 1) :
+    2 ≤ (nopLengths k).length ↔ 10 ≤ k := by
+  unfold nopLengths
+  by_cases h1 : k < 2
+  · have hk0 : k = 0 := by omega
+    subst hk0
+    simp
+  · by_cases h2 : k ≤ 9
+    · simp only [h1, h2, ↓reduceIte, List.length_singleton]
+      omega
+    · cases h3 : (k == 10) with
+      | true =>
+        have hk10 : k = 10 := beq_iff_eq.mp h3
+        subst hk10
+        simp
+      | false =>
+        simp only [h1, h2, Bool.false_eq_true, ↓reduceIte, List.length_cons]
+        have hne10 : k ≠ 10 := fun heq => by rw [heq] at h3; cases h3
+        have hsub : 2 ≤ k - 9 := by omega
+        have hlenPos : 1 ≤ (nopLengths (k - 9)).length := by
+          unfold nopLengths
+          split
+          · omega
+          · split
+            · simp
+            · split <;> (simp only [List.length_cons, List.length_nil]; omega)
+        omega
+
+/-- When aligning `cursor` requires `≥ 10` bytes (`≥ 2` NOP instructions), emitting a
+2-byte `jmp rel8` over the remaining padding preserves the exact aligned slot end. -/
+theorem padForAlign_add_two_of_ge_ten {cursor align : Nat}
+    (h : 10 ≤ padForAlign cursor align) :
+    2 + padForAlign (cursor + 2) align = padForAlign cursor align := by
+  unfold padForAlign at h ⊢
+  by_cases hle : align ≤ 1
+  · simp [hle] at h
+  · simp only [hle, ↓reduceIte] at h ⊢
+    have hpos : 0 < align := by omega
+    have hlt : cursor % align < align := Nat.mod_lt cursor hpos
+    cases hrem : ((align - cursor % align) % align == 1) with
+    | true =>
+      rw [hrem] at h
+      simp only [↓reduceIte] at h ⊢
+      have hr : (align - cursor % align) % align = 1 := beq_iff_eq.mp hrem
+      have hne0 : cursor % align ≠ 0 := by
+        intro h0
+        simp [h0] at hr
+      have hsmall : align - cursor % align < align := by omega
+      rw [Nat.mod_eq_of_lt hsmall] at hr
+      have hc : cursor % align = align - 1 := by omega
+      have h2lt : 2 < align := by omega
+      have hmod2 : (cursor + 2) % align = 1 := by
+        rw [Nat.add_mod, hc, Nat.mod_eq_of_lt h2lt]
+        have heq : align - 1 + 2 = 1 + align := by omega
+        rw [heq, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+      have hrem2 : (align - (cursor + 2) % align) % align = align - 1 := by
+        rw [hmod2]
+        exact Nat.mod_eq_of_lt (by omega)
+      rw [hrem2]
+      have hne1 : (align - 1 == 1) = false := beq_false_of_ne (by omega)
+      rw [hne1]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      omega
+    | false =>
+      rw [hrem] at h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢
+      have hne0 : cursor % align ≠ 0 := by
+        intro h0
+        simp [h0] at h
+      have hsmall : align - cursor % align < align := by omega
+      rw [Nat.mod_eq_of_lt hsmall] at h
+      have h2lt : 2 < align := by omega
+      have hmod2 : (cursor + 2) % align = cursor % align + 2 := by
+        rw [Nat.add_mod, Nat.mod_eq_of_lt h2lt]
+        exact Nat.mod_eq_of_lt (by omega)
+      have hrem2 : (align - (cursor + 2) % align) % align = align - cursor % align - 2 := by
+        rw [hmod2]
+        have heq : align - (cursor % align + 2) = align - cursor % align - 2 := by omega
+        rw [heq]
+        exact Nat.mod_eq_of_lt (by omega)
+      rw [hrem2, Nat.mod_eq_of_lt hsmall]
+      have hne1 : (align - cursor % align - 2 == 1) = false := beq_false_of_ne (by omega)
+      rw [hne1]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      omega
+
 /-! ## End-to-end certified composition (`relaxShort_certified`) -/
 
 /-- End-to-end soundness for laid-out programs encoded with `Layout.runWith`,
@@ -337,7 +436,7 @@ theorem relaxShort_certified {cs cq : Checked} {s : Shape} {o : Order} {opts : L
     (halted : after.status = .halted result)
     (slot : after.core.memory.read64? (after.core.readReg .rsp) = .ok returnAddress) :
     Layout.run (tunnel cs.program) s o = .ok (cq.program, pos) ∧
-    ∃ count holes finalState, 0 < count ∧ count ≤ (3 + maxPadSteps plan) * fuel ∧
+    ∃ count holes finalState, 0 < count ∧ count ≤ (maxChain + maxPadSteps plan) * fuel ∧
       ObjectEval.run bytes input.exportName base count core flags = .ok finalState ∧
       finalState.rip = returnAddress ∧
       StreamCompact.CoreRelatedWith cq.program plan base holes []

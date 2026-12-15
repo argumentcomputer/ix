@@ -1,6 +1,7 @@
 import IxCCTests.Pipeline.Rc.Support
 import IxCCTests.Rt.Native
 import IxCC.Recheck.Rc.Proof.KeyIndex
+import IxCC.Recheck.Codec.Own
 
 set_option autoImplicit false
 namespace IxCCTests.Pipeline.Rc.Levels
@@ -44,7 +45,7 @@ def one (c : Compiled) (n seed : Nat) : IO (List (String × Sem.Obs)) := do
   for (label, evaluate) in [
       ("lir", fun (_ : Unit) => Lir.eval { f.lowered.program with main := root.fn } clock words memory IxCCTests.Rt.ctx),
       ("xv", fun (_ : Unit) => Xv.eval { c.machine.xv with main := root.fn } clock words memory IxCCTests.Rt.ctx),
-      ("xl", fun (_ : Unit) => Xv.Xl.eval { c.machine.xl with main := root.fn } (f.env {}) clock words memory IxCCTests.Rt.ctx)] do
+      ("xl", fun (_ : Unit) => Xv.Xl.eval { c.machine.xl with main := root.fn } (f.envUnified {}) clock words memory IxCCTests.Rt.ctx)] do
     let result ← IO.lazyPure evaluate
     let value ← match result with
       | .ok ([word], mem) =>
@@ -311,10 +312,10 @@ def verifyMixedScalarRealSource : IO Unit := do
     let Src.Decl.defn .defn .safe n tf vf := fEntry.decl
       | throw (IO.userError s!"OS16: unexpected decl for {f}")
     let some thmEntry := consts.get? thm | throw (IO.userError s!"OS16: missing eq const {thm}")
-    let Src.Decl.defn .thm .safe n' tθ vθ := thmEntry.decl
+    let Src.Decl.thm .safe n' tθ vθ := thmEntry.decl
       | throw (IO.userError s!"OS16: unexpected eq decl for {thm}")
     consts := consts.insert f { fEntry with decl := .defn .defn .safe n (setPiContracts cs tf) (setLamContracts cs vf) }
-    consts := consts.insert thm { thmEntry with decl := .defn .thm .safe n' (setPiContracts cs tθ) vθ }
+    consts := consts.insert thm { thmEntry with decl := .thm .safe n' (setPiContracts cs tθ) vθ }
   let annotated : Src.Program := { p0 with consts }
   let annotatedInp : Recheck.Input := { baseInp with program := annotated }
   let cfg := (Recheck.Config.forInput { names := ["entry"] } annotatedInp)
@@ -360,10 +361,9 @@ def run (logs : System.FilePath) : IO Unit := do
   check "400-let affine alias chain selects .zeroRc" (polZero == .zeroRc)
   check "400-let duplicating alias chain selects .plainRc" (polPlain == .plainRc)
   check s!"400-let alias chain selectRcPolicy took {t1 - t0} ms (expected < 50 ms)" (t1 - t0 < 50)
-  check "Certificate.ofText rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.ofText default "[1e100000000000]").isOk)
-  check "Certificate.ofTextContract rejects scientific notation before Json.parse"
-    (!(Own.Plain.Certificate.ofTextContract default "[1e100000000000]").isOk)
+  check "Certificate.Proposal.decode refuses a natural at the codec bound"
+    (Own.Plain.Certificate.Proposal.decode (Own.Plain.Certificate.Proposal.encode
+      { format := .v1, bodies := .node (some (.act (.dec Recheck.Codec.natBound) .ret)) .leaf .leaf })).isNone
   verifyMixedScalarRealSource
   let mut report : List String := []
   for name in IxCCTests.Recheck.Rc.Fixtures.roots do

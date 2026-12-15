@@ -59,7 +59,7 @@ theorem Opd.val_append {ρ : List Val} (ext : List Val) {o : Opd} {w : Val} (h :
     split at h
     · next hl =>
       have hl' : l < (ext ++ ρ).length := by simp; omega
-      rw [if_pos hl']
+      rw [ite_eq_left hl']
       rw [List.getElem?_append_right (by simp; omega)]
       have : (ext ++ ρ).length - 1 - l - ext.length = ρ.length - 1 - l := by simp; omega
       rw [this]; exact h

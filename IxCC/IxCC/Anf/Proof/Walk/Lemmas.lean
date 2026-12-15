@@ -73,7 +73,7 @@ theorem mapM_take {α β : Type} {f : α → Option β} {xs : List α} {ys : Lis
   have hl := mapM_length h
   refine mapM_of_get (by simp [hl]) fun i hi => ?_
   simp only [List.length_take] at hi
-  rw [List.getElem_take, mapM_get h _ (by omega), List.getElem?_take, if_pos (by omega)]
+  rw [List.getElem_take, mapM_get h _ (by omega), List.getElem?_take, ite_eq_left (by omega)]
 
 theorem mapM_drop {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
     (h : xs.mapM f = some ys) (n : Nat) : (xs.drop n).mapM f = some (ys.drop n) := by
@@ -85,7 +85,7 @@ theorem mapM_drop {α β : Type} {f : α → Option β} {xs : List α} {ys : Lis
 theorem lvl_val_ext (ρ' ext : List Val) {i : Nat} (hi : i < ext.length) :
     (Opd.lvl (ρ'.length + i)).val (ext ++ ρ') = ext[ext.length - 1 - i]? := by
   simp only [Opd.val, List.length_append]
-  rw [if_pos (by omega), List.getElem?_append_left (by omega)]
+  rw [ite_eq_left (by omega), List.getElem?_append_left (by omega)]
   congr 1; omega
 
 theorem fieldOpds_val (ρ' ws : List Val) :

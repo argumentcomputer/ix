@@ -77,8 +77,19 @@ def xorImm (w : Width) (k : Word) : Lir.Program := expr #[bin 9 .xor w (v 0) (i 
 #guard lastRow (xorImm .w32 0xffffffff) == some (Select.row .xor .w32 .MI8)
 #guard lastRow (xorImm .w32 0x80000000) == some (Select.row .xor .w32 .MI)
 #guard lastRow (xorImm .w32 0x1ffffffff) == some (Select.row .xor .w32 .MI8)
+/- Identity immediates (`wo.truncate k == 0`) fold to untied copy/truncation or `.zero`. -/
+#guard lastInst (expr #[bin 9 .add .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .sub .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .or .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .xor .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .and .w64 (v 0) (i 0)]) == some (.zero 9)
+#guard lastInst (expr #[bin 9 .add .w32 (v 0) (i 0)]) == some (.op (Select.row .mov .w32 .RM) [9] [.r 0])
+#guard lastInst (expr #[bin 9 .xor .w32 (v 0) (i 0x100000000)]) == some (.op (Select.row .mov .w32 .RM) [9] [.r 0])
+#guard lastInst (expr #[bin 9 .and .w32 (v 0) (i 0x100000000)]) == some (.zero 9)
+#guard lastInst (expr #[bin 9 .and .w8 (v 0) (i 0x100)]) ==
+  some (.op (Select.row .movzx .w32 .RM .w8) [9] [.r 10])
 def sweepAluImm (_ : Unit) : Bool :=
-  [127, 128, 0xffffffffffffff80, 0xffffffffffffff7f, 0x7fffffff, 0x80000000, 0xffffffff80000000,
+  [0, 0x100, 0x10000, 0x100000000, 127, 128, 0xffffffffffffff80, 0xffffffffffffff7f, 0x7fffffff, 0x80000000, 0xffffffff80000000,
     0xffffffff7fffffff, 0x1ffffffff].all fun k =>
   [X86.Width.w8, .w16, .w32, .w64].all fun w =>
     [BinOp.add, .sub, .and, .or, .xor].all fun o =>
@@ -482,6 +493,35 @@ defined, so a fused `sete` after it is not. -/
   | .stuck => true
   | _ => false
 
+/-! ## 16-byte SSE2 zero-coalescing (`Vec16`) -/
+
+private def hasVec16Op (p : Lir.Program) (vop : X86.Vec16Op) : Bool :=
+  match select p with
+  | .ok (q, _) =>
+      match q.funcs[0]? with
+      | some f => f.blocks.any fun b => b.body.any fun
+          | .vec16 o .. => o == vop
+          | _ => false
+      | none => false
+  | .error _ => false
+
+private def vec16ZeroProg (w : Width) (disp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := disp + (k * w.bytes : Nat) } (i 0)
+  expr (#[heapBase] ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+#guard hasVec16Op (vec16ZeroProg .w64 0) .zero16
+#guard hasVec16Op (vec16ZeroProg .w32 0) .zero16
+#guard hasVec16Op (vec16ZeroProg .w16 0) .zero16
+#guard hasVec16Op (vec16ZeroProg .w8 0) .zero16
+
+def sweepVec16 (_ : Unit) : Bool :=
+  let seeds : List UInt64 := [1, 42, 0xdeadbeef]
+  [X86.Width.w64, .w32, .w16, .w8].all fun w =>
+    let p := vec16ZeroProg w 16
+    hasVec16Op p .zero16 && seeds.all fun s => agrees p [0, 0] 100 s
+
 /-- The edge-value sweeps: Lir against Xv at every width, operand shape and
 boundary value above. `check-xv-select` runs them compiled. -/
 def sweeps : List (String × (Unit → Bool)) :=
@@ -498,6 +538,7 @@ def sweeps : List (String × (Unit → Bool)) :=
    ("rule 12: division and remainder at every width", sweepDiv),
    ("narrow arithmetic at w8/w16", sweepNarrow),
    ("imul by imm8/imm32/register at each width", sweepImul),
-   ("loads at each width and extension", sweepLoads)]
+   ("loads at each width and extension", sweepLoads),
+   ("16-byte SSE2 zero-coalescing", sweepVec16)]
 
 end IxCCTests.Xv.Cases

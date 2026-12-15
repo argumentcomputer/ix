@@ -75,7 +75,7 @@ private def mixedNearFarProgram : Program :=
       -- Block 1: short branch to block 2 (within 127 bytes), false edge jumps short to block 2
       { instructions := #[.alu .add .w64 .rax (.imm 2)]
         terminator := .branch { mn := .cmp, w := .w64, form := .MI8 } [.reg .rax, .imm 2] .eq 2 2 .rel32 },
-      -- Block 2: big filler (> 160 bytes) then short jump to block 3
+      -- Block 2: big filler (> 160 bytes) then a jump to the next block, encoded as zero bytes
       { instructions := filler
         terminator := .jump 3 },
       -- Block 3: ret (result = 42)
@@ -399,7 +399,8 @@ def runTests : IO Unit := do
   let mfPlan := planForProgram mixedNearFarProgram { relaxShort := true }
   need (!(mfPlan.at 0).jccShort) "mixedNearFar block 0 far jcc must stay rel32"
   need ((mfPlan.at 1).jccShort && (mfPlan.at 1).jmpShort) "mixedNearFar block 1 near branch must relax to rel8"
-  need ((mfPlan.at 2).jmpShort) "mixedNearFar block 2 near jump must relax to rel8"
+  need ((mfPlan.at 2).jmpFall && !(mfPlan.at 2).jmpShort)
+    "mixedNearFar block 2 jump to the next block must be a zero-byte fallthrough"
 
   -- 5b. DFS natural loop headers: cold-path return edge (`5 -> 3`) must NOT falsely align join block 3
   let crLoops := loopHeaderFlags coldReturnProgram

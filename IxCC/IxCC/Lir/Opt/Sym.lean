@@ -445,6 +445,20 @@ def stripLowMask (k : Word) : SymExpr → SymExpr
       if SymExpr.cmp b' a' == .lt then .bin .and .w64 b' a' else .bin .and .w64 a' b'
   | e => e
 
+/-- Whether `a` is a zero-extending narrow load or narrow-width binary op whose output bits are
+unconditionally contained in 64-bit mask `k` (so `a &&& k = a`). -/
+def isNarrowMaskedBy (a : SymExpr) (k : Word) : Bool :=
+  match a with
+  | .load _ bw .zero _ | .bin _ bw _ _ => bw != .w64 && (bw.mask &&& k) == bw.mask
+  | _ => false
+
+/-- Fold `(x ||| m) &&& k` to `k` when every bit of `k` is set in `m` (as left behind when an
+outer low-bit mask meets an inner tag `||| 1`). -/
+def foldOrCover : SymExpr → SymExpr
+  | .bin .and .w64 (.bin .or .w64 x (.imm m)) (.imm k) =>
+      if (m &&& k) == k then .imm k else .bin .and .w64 (.bin .or .w64 x (.imm m)) (.imm k)
+  | e => e
+
 /-- Single-step normalizer for `.bin o w a b` on already ordered, normalized operands `a, b`. -/
 def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
   -- Constant folding
@@ -481,7 +495,8 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
         match a, b with
         | _, .imm 0 => .imm 0
         | a, .imm k =>
-            if w == .w64 && k == w.mask then a
+            foldOrCover <|
+            if w == .w64 && (k == w.mask || isNarrowMaskedBy a k) then a
             else if w == .w64 && k == 0xffffffff then
               match matchRotateMasked32 a with
               | some (x, r) => .bin .ror .w32 x (.imm r)
@@ -528,8 +543,13 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
         match a, b with
         | .imm 0, _ => .imm 0
         | a, .imm k =>
-            if w == .w64 && (k &&& shiftMask .w64) == 0 then a
-            else .bin .shl w a (.imm (k &&& shiftMask w))
+            let s := k &&& shiftMask w
+            if w == .w64 && s == 0 then a
+            else match w, a with
+            | .w64, .bin .add .w64 x (.imm c) =>
+                if s.toNat ≤ 3 then mkAdd64 (.bin .shl .w64 x (.imm s)) (.imm (c <<< s))
+                else .bin .shl .w64 a (.imm s)
+            | _, _ => .bin .shl w a (.imm s)
         | _, _ => .bin .shl w a b
     | .shr =>
         match a, b with
@@ -936,7 +956,7 @@ def andContains (e0 : SymExpr) : SymExpr → Bool
   | .bin .and .w64 x y => x == e0 || y == e0 || andContains e0 x || andContains e0 y
   | _ => false
 
-/-- Parity of `e0` implied by a single dominating `PFact` (including `--bignat`
+/-- Parity of `e0` implied by a single dominating `PFact` (including
 combined fixnum checks `tnz (a &&& b &&& ...) 1 = true` and `(x &&& m) == k` with odd `m`). -/
 def parityFromFact (e0 : SymExpr) (f : PFact) : Parity :=
   let fromSide (side : SymExpr) (c : Cond) (k : Word) : Parity :=
@@ -1107,10 +1127,14 @@ def refineRangeOnce (facts : List PFact) (e : SymExpr) (p : Parity) (r0 : URange
       (refineRangeFact e acc f).refineParity p
     else acc
 
-/-- Iterate `refineRangeOnce` `n` times to reach a fixpoint across chained `!=` / parity facts. -/
+/-- Iterate `refineRangeOnce` up to `n` times to reach a fixpoint across chained `!=` / parity
+facts. A pass that leaves the range unchanged ends the iteration: every later pass would see the
+same input and return it again. -/
 def refineRangeN : Nat → List PFact → SymExpr → Parity → URange → URange
   | 0, _, _, _, r => r
-  | n + 1, facts, e, p, r => refineRangeN n facts e p (refineRangeOnce facts e p r)
+  | n + 1, facts, e, p, r =>
+      let r' := refineRangeOnce facts e p r
+      if r' = r then r else refineRangeN n facts e p r'
 
 /-- Non-recursive 1-level range lookup for `e` directly from `facts` and parity
 (used by `refineSumFact` without mutual recursion with `rangeOf`). -/
@@ -1226,79 +1250,6 @@ def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
 
 /-! ## Fact-aware algebraic normalization (`normFacts`, `exprEquivFacts`) -/
 
-/-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
-rewrites (`even ||| 1 → even + 1`, range-proven redundant bitmask
-narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, and `(even+1)>>>s → even>>>s`) up to
-depth `fuel` (preventing exponential blowup on DAG-shared expressions). -/
-def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
-  | 0, _, e => e
-  | fuel + 1, facts, e =>
-      match e with
-      | .reg x => .reg x
-      | .imm w => .imm w
-      | .ctx => .ctx
-      | .bin o w a b =>
-          let a' := a.normFactsFuel fuel facts
-          let b' := b.normFactsFuel fuel facts
-          let res := mkBin o w a' b'
-          match res with
-          | .bin .or .w64 x (.imm 1) =>
-              if parityOf facts x == .even then mkAdd64 x (.imm 1) else res
-          | .bin .and .w64 x (.imm k) =>
-              if k == 1 then
-                match parityOf facts x with
-                | .odd => .imm 1
-                | .even => .imm 0
-                | .unknown => res
-              else
-                let rx := rangeOfCore 3 facts x
-                let k' := if rx.lo ≤ rx.hi then k &&& hiBitsMask rx.hi else k
-                if k' == 0 then .imm 0
-                else if k' == 1 then
-                  match parityOf facts x with
-                  | .odd => .imm 1
-                  | .even => .imm 0
-                  | .unknown => mkBin .and .w64 x (.imm 1)
-                else if rx.lo ≤ rx.hi && k' == hiBitsMask rx.hi then x
-                else if k' != k then mkBin .and .w64 x (.imm k')
-                else res
-          | .bin .shr .w64 x (.imm c) =>
-              let s := (c &&& 63).toNat
-              if s == 0 then res
-              else match x with
-              | .bin .add .w64 (.bin .shl .w64 u (.imm 1)) (.imm 1) =>
-                  if s == 1 then
-                    let ru := rangeOfCore 3 facts u
-                    if ru.lo ≤ ru.hi && ru.hi < 2 ^ 63 then u else res
-                  else mkBin .shr .w64 (.bin .shl .w64 u (.imm 1)) (.imm c)
-              | .bin .add .w64 y (.imm 1) =>
-                  if parityOf facts y == .even then mkBin .shr .w64 y (.imm c) else res
-              | _ => res
-          | _ => res
-      | .select c w a b t f =>
-          SymExpr.norm (.select c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts)
-            (t.normFactsFuel fuel facts) (f.normFactsFuel fuel facts))
-      | .test c w a b =>
-          SymExpr.norm (.test c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts))
-      | .bsr64 a => SymExpr.norm (.bsr64 (a.normFactsFuel fuel facts))
-      | .mulHi a b => SymExpr.norm (.mulHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts))
-      | .divQ hi lo d => SymExpr.norm (.divQ (hi.normFactsFuel fuel facts) (lo.normFactsFuel fuel facts) (d.normFactsFuel fuel facts))
-      | .divR hi lo d => SymExpr.norm (.divR (hi.normFactsFuel fuel facts) (lo.normFactsFuel fuel facts) (d.normFactsFuel fuel facts))
-      | .addCLo a b c => SymExpr.norm (.addCLo (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .addCHi a b c => SymExpr.norm (.addCHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .subBLo a b c => SymExpr.norm (.subBLo (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .subBHi a b c => SymExpr.norm (.subBHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
-      | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
-
-/-- Fact-aware normalizer bounded to depth 3. -/
-def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  e.normFactsFuel 3 facts
-
-/-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
-def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
-  if exprEquiv e1 e2 then true
-  else exprEquiv (e1.normFacts facts) (e2.normFacts facts)
-
 /-- Check whether `c.holds w a b` is directly implied by a single fact `f`. -/
 def factMatches (f : PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
   if f.width != w then none
@@ -1330,11 +1281,193 @@ def condFromRanges (c : Cond) (ra rb : URange) : Option Bool :=
       else none
   | _ => none
 
-/-- Whether `ult.64 lo hi` is implied by an odd-tagged bounds check `ult.64 x (2*hi + 1)` in `facts`
-(either `lo = x >>> 1` with `parityOf facts x == .odd`, or `lo = .imm k` with `k < 2^63` and `x = 2*k+1`).
-Holds unconditionally modulo 2^64 with zero overflow assumption on `hi`! -/
+/-- Refine an upper bound `hi0` for `e` using 1-step `e < m` / `e ≤ m` facts where
+`directRangeOf facts m` provides an upper bound. -/
+def transHiOfCore (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
+  facts.foldl (init := hi0) fun acc f =>
+    if f.width != .w64 then acc
+    else
+      let chk (strict : Bool) (m : SymExpr) : Nat :=
+        let rm := directRangeOf facts m
+        if rm.lo ≤ rm.hi then
+          if strict then
+            if rm.hi > 0 then min acc (rm.hi - 1) else acc
+          else min acc rm.hi
+        else acc
+      match f.cond, f.result with
+      | .ult, true => if f.lhs == e then chk true f.rhs else acc
+      | .ule, true => if f.lhs == e then chk false f.rhs else acc
+      | .ugt, true => if f.rhs == e then chk true f.lhs else acc
+      | .uge, true => if f.rhs == e then chk false f.lhs else acc
+      | .uge, false => if f.lhs == e then chk true f.rhs else acc
+      | .ugt, false => if f.lhs == e then chk false f.rhs else acc
+      | .ule, false => if f.rhs == e then chk true f.lhs else acc
+      | .ult, false => if f.rhs == e then chk false f.lhs else acc
+      | _, _ => acc
+
+/-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
+rewrites (`even ||| 1 → even + 1`, range-proven redundant bitmask
+narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, `(even+1)>>>s → even>>>s`,
+and fact/range-decided `.select` and `.test` folding) up to depth `fuel`
+(preventing exponential blowup on DAG-shared expressions). -/
+def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
+  | 0, _, e => e
+  | fuel + 1, facts, e =>
+      match e with
+      | .reg x => .reg x
+      | .imm w => .imm w
+      | .ctx => .ctx
+      | .bin o w a b =>
+          let a' := a.normFactsFuel fuel facts
+          let b' := b.normFactsFuel fuel facts
+          let res := mkBin o w a' b'
+          match res with
+          | .bin .add .w64 (.bin .shl .w64 (.bin .shr .w64 x (.imm 1)) (.imm 1)) (.imm 1) =>
+              if parityOf facts x == .odd then x else res
+          | .bin .shl .w64 (.bin .shr .w64 x (.imm 1)) (.imm 1) =>
+              if parityOf facts x == .even then x else res
+          | .bin .or .w64 x (.imm 1) =>
+              if parityOf facts x == .even then mkAdd64 x (.imm 1) else res
+          | .bin .and .w64 x (.imm k) =>
+              if k == 1 then
+                match parityOf facts x with
+                | .odd => .imm 1
+                | .even => .imm 0
+                | .unknown => res
+              else
+                let rx := rangeOfCore 3 facts x
+                let k' := if rx.lo ≤ rx.hi then k &&& hiBitsMask rx.hi else k
+                if k' == 0 then .imm 0
+                else if k' == 1 then
+                  match parityOf facts x with
+                  | .odd => .imm 1
+                  | .even => .imm 0
+                  | .unknown => mkBin .and .w64 x (.imm 1)
+                else if rx.lo ≤ rx.hi && k' == hiBitsMask rx.hi then x
+                else if k' != k then mkBin .and .w64 x (.imm k')
+                else res
+          | .bin .shr .w64 x (.imm c) =>
+              let s := (c &&& 63).toNat
+              if s == 0 then res
+              else match x with
+              | .bin .add .w64 (.bin .shl .w64 u (.imm 1)) (.imm 1) =>
+                  if s == 1 then
+                    let ru := rangeOfCore 3 facts u
+                    if ru.lo ≤ ru.hi && ru.hi < 2 ^ 63 then u else res
+                  else mkBin .shr .w64 (.bin .shl .w64 u (.imm 1)) (.imm c)
+              | .bin .add .w64 y (.imm k) =>
+                  if k == 1 && parityOf facts y == .even then mkBin .shr .w64 y (.imm c)
+                  else if s == 1 && k.toNat ≤ 16 && k.toNat % 2 == 0 then
+                    let ry := rangeOfCore 3 facts y
+                    let hy := transHiOfCore facts y ry.hi
+                    if hy + k.toNat < 2 ^ 64 then
+                      mkAdd64 (mkBin .shr .w64 y (.imm 1)) (.imm (k >>> 1))
+                    else res
+                  else if s == 1 && k == UInt64.ofNat (2 ^ 64 - 2) then
+                    let ry := rangeOfCore 3 facts y
+                    if ry.lo ≤ ry.hi && 2 ≤ ry.lo then
+                      mkAdd64 (mkBin .shr .w64 y (.imm 1)) (.imm (UInt64.ofNat (2 ^ 64 - 1)))
+                    else res
+                  else res
+              | _ => res
+          | _ => res
+      | .select c w a b t f =>
+          let a' := a.normFactsFuel fuel facts
+          let b' := b.normFactsFuel fuel facts
+          let decided : Option Bool :=
+            match facts.findSome? (fun pf => factMatches pf c w a' b') with
+            | some r => some r
+            | none =>
+                if w == .w64 then
+                  condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
+                else none
+          match decided with
+          | some true => t.normFactsFuel fuel facts
+          | some false => f.normFactsFuel fuel facts
+          | none => SymExpr.norm (.select c w a' b' (t.normFactsFuel fuel facts) (f.normFactsFuel fuel facts))
+      | .test c w a b =>
+          let a' := a.normFactsFuel fuel facts
+          let b' := b.normFactsFuel fuel facts
+          let decided : Option Bool :=
+            match facts.findSome? (fun pf => factMatches pf c w a' b') with
+            | some r => some r
+            | none =>
+                if w == .w64 then
+                  condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
+                else none
+          match decided with
+          | some true => .imm 1
+          | some false => .imm 0
+          | none => SymExpr.norm (.test c w a' b')
+      | .bsr64 a => SymExpr.norm (.bsr64 (a.normFactsFuel fuel facts))
+      | .mulHi .. | .divQ .. | .divR .. | .addCLo .. | .addCHi .. | .subBLo .. | .subBHi .. => e
+      | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
+
+/-- Fact-aware normalizer bounded to depth 6 (O(1) when `facts` is empty). -/
+def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
+  if facts.isEmpty then e else e.normFactsFuel 6 facts
+
+/-- The right-hand side `e` of `f` when `f` is a register definition `x = e`: a 64-bit `eq`
+fact with result `true`, left-hand side `.reg x`, and a right-hand side that is neither a
+register nor a constant. Such a fact lets a register keep its name in the symbolic state (it is
+not substituted by its definition) while equivalence checks can still see through it. -/
+def PFact.defOf? (x : VReg) (f : PFact) : Option SymExpr :=
+  if f.cond == .eq && f.width == .w64 && f.result && f.lhs == .reg x then
+    match f.rhs with
+    | .reg _ | .imm _ | .ctx => none
+    | e => some e
+  else none
+
+/-- Whether `f` is a register definition (`PFact.defOf?`). -/
+def PFact.isDef (f : PFact) : Bool :=
+  match f.lhs with
+  | .reg x => (f.defOf? x).isSome
+  | _ => false
+
+/-- Replace registers defined by a register-definition fact (`PFact.defOf?`) with their
+right-hand sides, through `.bin`, `.select`, `.test` nodes and load addresses, up to depth `fuel`. -/
+def SymExpr.expandDefsFuel : Nat → List PFact → SymExpr → SymExpr
+  | 0, _, e => e
+  | fuel + 1, facts, e =>
+      match e with
+      | .reg x =>
+          match facts.findSome? (PFact.defOf? x) with
+          | some d => d.expandDefsFuel fuel facts
+          | none => .reg x
+      | .bin o w a b => .bin o w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+      | .select c w a b t f =>
+          .select c w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+            (t.expandDefsFuel fuel facts) (f.expandDefsFuel fuel facts)
+      | .test c w a b => .test c w (a.expandDefsFuel fuel facts) (b.expandDefsFuel fuel facts)
+      | .load s w x a => .load s w x (a.expandDefsFuel fuel facts)
+      | _ => e
+
+/-- `expandDefsFuel` at depth 8. -/
+def SymExpr.expandDefs (facts : List PFact) (e : SymExpr) : SymExpr :=
+  e.expandDefsFuel 8 facts
+
+/-- Fact-aware semantic equivalence check between two `SymExpr`s. The last resort expands
+registers defined by register-definition facts (`PFact.defOf?`) on both sides. -/
+def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
+  if exprEquiv e1 e2 then true
+  else if facts.isEmpty then false
+  else exprEquiv (e1.normFacts facts) (e2.normFacts facts) ||
+    (facts.any PFact.isDef &&
+      exprEquiv ((e1.expandDefs facts).normFacts facts) ((e2.expandDefs facts).normFacts facts))
+
+/-- Whether `ult.64 lo hi` is implied by a tagged/untagged bounds check in `facts`:
+- untagged `lo < ((hi <<< 1) + 1) >>> 1` or `lo < (hi <<< 1) >>> 1`,
+- tagged `x < (hi <<< 1) + 1` with `lo = x >>> 1` and `odd x`,
+- constant `2*k + 1 < (hi <<< 1) + 1` with `lo = .imm k` and `k < 2^63`.
+All cases hold unconditionally modulo 2^64 with zero overflow assumption on `hi`! -/
 def taggedUltFromFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
-  let tagHi := mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)
+  let shlHi := mkBin .shl .w64 hi (.imm 1)
+  let tagHi := mkAdd64 shlHi (.imm 1)
+  let untagTagHi := mkBin .shr .w64 tagHi (.imm 1)
+  let untagShlHi := mkBin .shr .w64 shlHi (.imm 1)
+  facts.any (fun f =>
+    factMatches f .ult .w64 lo untagTagHi == some true ||
+    factMatches f .ult .w64 lo untagShlHi == some true) ||
   match lo with
   | .bin .shr .w64 x (.imm 1) =>
       parityOf facts x == .odd &&
@@ -1342,7 +1475,10 @@ def taggedUltFromFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
   | .imm k =>
       decide (k.toNat < 2 ^ 63) &&
       let tagK : SymExpr := .imm (UInt64.ofNat (2 * k.toNat + 1))
-      facts.any (fun f => factMatches f .ult .w64 tagK tagHi == some true)
+      let tagHiOr := mkBin .or .w64 shlHi (.imm 1)
+      (decide (2 * k.toNat + 1 < (rangeOf facts tagHi).lo) ||
+       decide (2 * k.toNat + 1 < (rangeOf facts tagHiOr).lo) ||
+       facts.any (fun f => factMatches f .ult .w64 tagK tagHi == some true))
   | _ => false
 
 /-- Core decision procedure for `c.holds w a' b'` (on already-normalized `a', b'`). -/
@@ -1387,13 +1523,29 @@ def condFromFacts (facts : List PFact) (c : Cond) (w : Width) (a b : SymExpr) : 
   match condFromFactsCore facts c w a' b' with
   | some r => some r
   | none =>
-      let af := a.normFacts facts; let bf := b.normFacts facts
-      match condFromFactsCore facts c w af bf with
+      let res2 :=
+        if facts.isEmpty then none
+        else
+          let af := a'.normFacts facts; let bf := b'.normFacts facts
+          if af == a' && bf == b' then none else condFromFactsCore facts c w af bf
+      match res2 with
       | some r => some r
       | none =>
           match unwrapSelectCond c w a' b' with
           | some (c1, w1, a1, b1) => condFromFactsCore facts c1 w1 a1.norm b1.norm
           | none => none
+
+def transHiOf (facts : List PFact) (e : SymExpr) (hi0 : Nat) : Nat :=
+  let base := match e with
+    | .bin .add .w64 x (.imm k) =>
+        let hx := transHiOfCore facts x (rangeOf facts x).hi
+        if k == UInt64.ofNat (2 ^ 64 - 1) && parityOf facts x == .odd then
+          min hi0 (hx - 1)
+        else if hx + k.toNat < 2 ^ 64 then
+          min hi0 (hx + k.toNat)
+        else hi0
+    | _ => hi0
+  transHiOfCore facts e base
 
 /-- Decide whether `o.eval a b` is guaranteed not to overflow (`some false`) from `facts`. -/
 def ovfFromFacts (facts : List PFact) (o : Ovf) (a b : SymExpr) : Option Bool :=
@@ -1405,9 +1557,15 @@ def ovfFromFacts (facts : List PFact) (o : Ovf) (a b : SymExpr) : Option Bool :=
     let rb := rangeOf facts b'
     if ra.hi < ra.lo || rb.hi < rb.lo then none
     else match o with
-    | .addC => if ra.hi + rb.hi < 2 ^ 64 then some false else none
+    | .addC =>
+        let ha := transHiOf facts a' ra.hi
+        let hb := transHiOf facts b' rb.hi
+        if ha + hb < 2 ^ 64 then some false else none
     | .subB => if rb.hi ≤ ra.lo then some false else none
-    | .mulOvf => if ra.hi * rb.hi < 2 ^ 64 then some false else none
+    | .mulOvf =>
+        let ha := transHiOf facts a' ra.hi
+        let hb := transHiOf facts b' rb.hi
+        if ha * hb < 2 ^ 64 then some false else none
 
 /-! ## Intra-segment symbolic memory (store-to-load forwarding, load CSE, DSE) -/
 
@@ -1505,15 +1663,79 @@ def SymMem.readAux (w : Width) (e : Ext) (ca : Option ConstAddr) :
       else
         .inr (wr :: rest)
 
+/-- Check whether byte store value `vByte` writes byte lane `k` (`0 ≤ k < 8`) of wide value
+`vWide` (matching `vByte.toUInt8 = (vWide >>> (8 * k)).toUInt8`). -/
+def byteValMatches (vByte vWide : SymExpr) (k : Nat) : Bool :=
+  let b := match vByte.norm with
+    | .bin .and .w64 x (.imm 0xff) => x
+    | .bin .and .w32 x (.imm 0xff) => x
+    | e => e
+  let vw := vWide.norm
+  match b, vw with
+  | .imm bc, .imm wc => bc.toUInt8 == (wc >>> UInt64.ofNat (8 * k)).toUInt8
+  | _, _ =>
+      if k == 0 then
+        exprEquiv b vw ||
+        match b with
+        | .bin .and .w64 x (.imm 0xffffffff) => exprEquiv x vw
+        | .bin .and .w64 x (.imm 0xffff) => exprEquiv x vw
+        | _ => false
+      else
+        match b with
+        | .bin .shr .w64 x (.imm sh) =>
+            (sh &&& 63).toNat == 8 * k && exprEquiv x vw
+        | .bin .shr .w32 x (.imm sh) =>
+            k < 4 && (sh &&& 31).toNat == 8 * k && exprEquiv x vw
+        | _ => false
+
+/-- Find an unclaimed byte lane `k < n` whose address and value match byte write `wr`. -/
+def findWideStoreLane (addrWide valWide : SymExpr) (n mask : Nat) (wr : MemWrite) :
+    Nat → Option Nat
+  | 0 => none
+  | j + 1 =>
+      let k := n - (j + 1)
+      if (mask &&& (1 <<< k)) == 0 &&
+         exprEquiv wr.addr (mkAdd64 addrWide (.imm (UInt64.ofNat k))) &&
+         byteValMatches wr.val valWide k then
+        some k
+      else findWideStoreLane addrWide valWide n mask wr j
+
+/-- Collect the bitmask of distinct LE byte lanes written by `pfx` for `(addrWide, valWide)`. -/
+def matchWideStoreGo (addrWide valWide : SymExpr) (n : Nat) (mask : Nat) :
+    List MemWrite → Option Nat
+  | [] => some mask
+  | wr :: rest =>
+      if wr.width != .w8 then none
+      else match findWideStoreLane addrWide valWide n mask wr n with
+      | some k => matchWideStoreGo addrWide valWide n (mask ||| (1 <<< k)) rest
+      | none => none
+
+/-- Match `w.bytes` consecutive newest `.w8` writes in `ws` (in any byte-lane permutation)
+covering every offset `0 .. w.bytes - 1` of a single wide store `(w, addrWide, valWide)`,
+returning the remaining write tail. -/
+def matchWideStoreBytes (w : Width) (addrWide valWide : SymExpr) (ws : List MemWrite) :
+    Option (List MemWrite) :=
+  if w == .w8 then none
+  else
+    let n := w.bytes
+    let pfx := ws.take n
+    if pfx.length != n then none
+    else match matchWideStoreGo addrWide valWide n 0 pfx with
+      | some m => if m == (1 <<< n) - 1 then some (ws.drop n) else none
+      | none => none
+
 /-- Check that two normalized write lists `ws1` and `ws2` produce identical byte memory
-(matching entry-by-entry with equivalent width, address, and value). -/
+(matching entry-by-entry with equivalent width, address, and value, or coalescing `w.bytes`
+consecutive LE byte writes in `ws1` against a single wide write in `ws2`). -/
 def writesEquiv : List MemWrite → List MemWrite → Bool
   | [], [] => true
   | w1 :: r1, w2 :: r2 =>
-      w1.width == w2.width &&
-      exprEquiv w1.addr w2.addr &&
-      exprEquiv w1.val w2.val &&
-      writesEquiv r1 r2
+      if w1.width == w2.width && exprEquiv w1.addr w2.addr && exprEquiv w1.val w2.val then
+        writesEquiv r1 r2
+      else
+        match matchWideStoreBytes w2.width w2.addr w2.val (w1 :: r1) with
+        | some r1' => writesEquiv r1' r2
+        | none => false
   | _, _ => false
 
 /-- Append-only snapshot table for a single straight-line segment. Entry `0` is always `[]`
@@ -1536,15 +1758,46 @@ def SnapTable.intern (st : SnapTable) (ws : List MemWrite) : Nat × SnapTable :=
   | some id => (id, st)
   | none => (st.size, st.push ws)
 
+/-- Extract a candidate wide value `vWide` from a normalized byte-store expression `(v >>> 8*k)`
+(with optional `& 0xff` mask). -/
+def extractWideVal? (wr : MemWrite) : Option SymExpr :=
+  let b := match wr.val with
+    | .bin .and .w64 x (.imm 0xff) => x
+    | .bin .and .w32 x (.imm 0xff) => x
+    | e => e
+  match b with
+  | .bin .shr .w64 x (.imm _) => some x
+  | .bin .shr .w32 x (.imm _) => some x
+  | _ => none
+
+/-- If `ws` starts with `w.bytes` consecutive LE `.w8` writes at `addr + 0 .. addr + (w.bytes - 1)`
+of a single wide value `vWide`, forward `forwardVal w .zero vWide` directly for a `.zero`-extended
+wide load. -/
+def forwardWideBytes (w : Width) (e : Ext) (addr : SymExpr) (ws : List MemWrite) : Option SymExpr :=
+  if w == .w8 || e != .zero then none
+  else
+    let pfx := ws.take w.bytes
+    if pfx.length != w.bytes then none
+    else match pfx.findSome? extractWideVal? with
+    | none => none
+    | some vWide =>
+        match matchWideStoreBytes w addr vWide ws with
+        | some _ => forwardVal w .zero vWide
+        | none => none
+
 /-- Evaluate a load `(w, e, addr, ca)` in segment memory `sm` against snapshot table `st`,
-performing store-to-load forwarding and load-CSE snapshot canonicalization. -/
+performing store-to-load forwarding (including coalesced byte-store forwarding) and load-CSE
+snapshot canonicalization. -/
 def SymMem.read (sm : SymMem) (st : SnapTable) (w : Width) (e : Ext) (addr : SymExpr)
     (ca : Option ConstAddr) : SymExpr × SnapTable :=
   match SymMem.readAux w e ca sm with
   | .inl v => (v, st)
   | .inr ws =>
-      let (id, st') := st.intern ws
-      (.load id w e addr.norm, st')
+      match forwardWideBytes w e addr.norm ws with
+      | some v => (v, st)
+      | none =>
+          let (id, st') := st.intern ws
+          (.load id w e addr.norm, st')
 
 /-- Check that two segment memory states produce identical final memory. -/
 def symMemEquiv (sm1 sm2 : SymMem) : Bool :=
@@ -1607,5 +1860,52 @@ def isSelfStore (facts : List PFact) (memEq0 : List MemFact) (sm : SymMem)
     | _ => false) ||
    memEq0.any (fun mf =>
      mf.width == w && exprEquivFacts facts mf.addr addr && exprEquivFacts facts mf.val val))
+
+/-- Strip an optional redundant `& 0xff` mask around a zero-extending byte load. -/
+def stripByteMask : SymExpr → SymExpr
+  | .bin .and .w64 x (.imm 0xff) => x
+  | .bin .and .w32 x (.imm 0xff) => x
+  | e => e
+
+/-- Match a single shifted LE byte load at lane `k < maxBytes` relative to `(snap, base)`. -/
+def matchWideLoadLane (snap : Nat) (base : SymExpr) (maxBytes : Nat) (e : SymExpr) : Option Nat :=
+  match e with
+  | .bin .shl w inner (.imm sh) =>
+      if !(w == .w64 || (w == .w32 && maxBytes ≤ 4)) then none
+      else
+        let shN := (sh &&& shiftMask w).toNat
+        if shN % 8 != 0 then none
+        else
+          let k := shN / 8
+          if !(k < maxBytes && k < w.bytes) then none
+          else match stripByteMask inner with
+          | .load s .w8 .zero a =>
+              if s == snap && exprEquiv a (mkAdd64 base (.imm (UInt64.ofNat k))) then some k
+              else none
+          | _ => none
+  | _ =>
+      match stripByteMask e with
+      | .load s .w8 .zero a =>
+          if s == snap && 0 < maxBytes && exprEquiv a base then some 0 else none
+      | _ => none
+
+/-- Recursively collect the bitmask of disjoint byte lanes (`0 .. maxBytes - 1`) combined by
+any tree of `.or`/`.add` over LE shifted byte loads from `(snap, base)`. -/
+def collectWideLoadMask (snap : Nat) (base : SymExpr) (maxBytes : Nat) : SymExpr → Option Nat
+  | .bin o w a b =>
+      if (o == .or || o == .add) && (w == .w64 || (w == .w32 && maxBytes ≤ 4)) then
+        match collectWideLoadMask snap base maxBytes a, collectWideLoadMask snap base maxBytes b with
+        | some m1, some m2 =>
+            if (m1 &&& m2) == 0 then some (m1 ||| m2) else none
+        | _, _ => none
+      else
+        (matchWideLoadLane snap base maxBytes (.bin o w a b)).map (1 <<< ·)
+  | e =>
+      (matchWideLoadLane snap base maxBytes e).map (1 <<< ·)
+
+/-- Check whether `e` is a byte-load-shift-or/add tree reconstructing the exact `w.bytes`
+little-endian bytes of `.load snap w .zero base` (`w ∈ {.w16, .w32, .w64}`). -/
+def isWideLoadMatch (snap : Nat) (w : Width) (base e : SymExpr) : Bool :=
+  w != .w8 && collectWideLoadMask snap base w.bytes e.norm == some ((1 <<< w.bytes) - 1)
 
 end IxCC.Lir.Opt

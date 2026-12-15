@@ -91,7 +91,7 @@ theorem conv_step (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
       obtain ⟨q, s, w, hq, hs, hw, hsr, hth⟩ := henv.get hvi
       rw [hi] at hq; cases hq
       rw [hvi] at h
-      simp only [hth, Kind.isName, Bool.false_eq_true, if_false] at h
+      simp only [hth, Kind.isName, Bool.false_eq_true, ite_false] at h
       cases hsr with
       | val hv =>
       exact (pass_sim h hd hdj hk hw hv).congr
@@ -101,7 +101,7 @@ theorem conv_step (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S.
       obtain ⟨q, s, w, hq, hs, hw, hsr, hth⟩ := henv.get hvi
       rw [hi] at hq; cases hq
       rw [hvi] at h
-      simp only [hth, Kind.isName, if_true] at h
+      simp only [hth, Kind.isName, ite_true] at h
       cases hsr with
       | name hthk =>
       rename_i ρs ts

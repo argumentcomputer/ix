@@ -140,31 +140,55 @@ theorem ctxExt_of_wits {φ : LevelParam → Nat} :
 
 /-! ## The construction of `Runs` -/
 
+/-- What strict mode asks of a run term's `let`s (`IxCC.Ground.StrictLets`); nothing when lax. -/
+def StrictLetsOk (env : KEnv) (strict : Bool) (t : Term) (e : KExpr) : Prop :=
+  strict = true → (∀ v ∈ strictDeads t e, deadInertB v = true) ∧
+    ∀ A ∈ strictCloDoms t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A
+
+theorem StrictLetsOk.sub {strict : Bool} {t t' : Term} {e e' : KExpr}
+    (h : StrictLetsOk env strict t e) (hd : ∀ v ∈ strictDeads t' e', v ∈ strictDeads t e)
+    (hc : ∀ A ∈ strictCloDoms t' e', A ∈ strictCloDoms t e) : StrictLetsOk env strict t' e' :=
+  fun hs => ⟨fun v hv => (h hs).1 v (hd v hv), fun A hA => (h hs).2 A (hc A hA)⟩
+
+theorem strictLetsOk_lax {t : Term} {e : KExpr} : StrictLetsOk env false t e := fun h => nomatch h
+
+theorem alwaysIrr_false {r : IxCC.Src.Rel} {ls : Levels} (hr : r.irrAt ls = false) :
+    r.alwaysIrr = false := by
+  cases h : r.alwaysIrr with
+  | false => rfl
+  | true => rw [irrAt_of_alwaysIrr h] at hr; cases hr
+
 /-- **A corresponding term that denotes runs**, at every site `SiteOk`, every constant node `Ok'`,
 every domain on a witness path inhabited by a stored constant: no closedness premise (the
 substitution gives every variable its kernel term); at a live `let` the copy denotes because it
 occurs with no binder between (`denotesIn_of_subAt0`); at a witness-shape `let` every environment
 extends past the path's λs (`ctxExt_of_wits`), where the lifted copy denotes (`denotesIn_under`);
-the value's sites and constants are among the walks' (`evalSites`, `evalConsts`). -/
-theorem runs_of_corr {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : LevelParam → Nat}
-    {Ok' : CId → Levels → Prop} {σ : Sig} {t : Term} {e : KExpr} (hc : TermCorrS κ lps σ t e) :
+the value's sites and constants are among the walks' (`evalSites`, `evalConsts`). Strict where the
+`let`s meet `StrictLetsOk`: a relevant dead `let`'s value is inert, and a relevant closure-capture
+`let`'s λ domain is the stored type of a stored constant (a member of its denotation: `Model.mem`). -/
+theorem runs_of_corrS {strict : Bool} {κ : CId → KKey} {lps : List Nat} {ls : Levels}
+    {φ : LevelParam → Nat} {Ok' : CId → Levels → Prop} {σ : Sig} {t : Term} {e : KExpr}
+    (hc : TermCorrS κ lps σ t e) :
     ∀ {Γ : List KExpr}, DenotesIn M φ Γ e →
       (∀ s ∈ evalSites ls Γ t e, SiteOk M φ s.1 s.2.1 s.2.2) →
       (∀ d us, (d, us) ∈ evalConsts ls t → Ok' d (us.map (IxCC.Src.evalUniv ls))) →
       (∀ A ∈ witDoms t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A) →
-      Runs M κ Ok' lps ls φ σ Γ t e := by
+      StrictLetsOk env strict t e →
+      RunsS strict M κ Ok' lps ls φ σ Γ t e := by
   induction hc with
-  | var h => intro Γ _ _ _ _; exact .var h
-  | sort hu => intro Γ _ _ _ _; exact .sort hu
+  | var h => intro Γ _ _ _ _ _; exact .var h
+  | sort hu => intro Γ _ _ _ _ _; exact .sort hu
   | const hlen hu =>
-    intro Γ hd _ hok _
+    intro Γ hd _ hok _ _
     exact .const (.const hlen hu) (hok _ _ (by simp [evalConsts])) hd
   | @app σ f a m r f' a' hf ha ihf iha =>
-    intro Γ hd hs hok hw
+    intro Γ hd hs hok hw hst
     refine .app (ihf (denotesIn_app_left hd) (fun s h => hs s ?_) (fun d us h => hok d us ?_)
-        (fun A h => hw A ?_))
+        (fun A h => hw A ?_) (hst.sub (fun v h => by simp [strictDeads, h])
+          (fun A h => by simp [strictCloDoms, h])))
       (fun hr => iha (denotesIn_app_right hd) (fun s h => hs s ?_) (fun d us h => hok d us ?_)
-        (fun A h => hw A ?_))
+        (fun A h => hw A ?_) (hst.sub (fun v h => by simp [strictDeads, h])
+          (fun A h => by simp [strictCloDoms, h])))
       (fun _ => ⟨ha, denotesIn_app_right hd⟩) (hs (Γ, f', a') ?_)
     · simp [evalSites, h]
     · simp [evalConsts, h]
@@ -174,41 +198,49 @@ theorem runs_of_corr {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : Le
     · simp [witDoms, h]
     · simp [evalSites]
   | @lam σ b d body d' body' mb hd' _ _ ihb =>
-    intro Γ hd hs hok hw
+    intro Γ hd hs hok hw hst
     exact .lam hd' (ihb (denotesIn_lam_body hd)
       (fun s h => hs s (by simpa [evalSites] using h))
       (fun d us h => hok d us (by simpa [evalConsts] using h))
-      (fun A h => hw A (by simpa [witDoms] using h))) hd
-  | pi hd' hc' => intro Γ hd _ _ _; exact .pi (.pi hd' hc') hd
+      (fun A h => hw A (by simpa [witDoms] using h))
+      (hst.sub (fun v h => by simpa [strictDeads] using h)
+        (fun A h => by simpa [strictCloDoms] using h))) hd
+  | pi hd' hc' => intro Γ hd _ _ _ _; exact .pi (.pi hd' hc') hd
   | @proj σ s i e e' _ ih =>
-    intro Γ hd hs hok hw
+    intro Γ hd hs hok hw hst
     exact .proj (ih (denotesIn_proj hd)
       (fun s h => hs s (by simpa [evalSites] using h))
       (fun d us h => hok d us (by simpa [evalConsts] using h))
-      (fun A h => hw A (by simpa [witDoms] using h))) hd
-  | natLit => intro Γ hd _ _ _; exact .natLit hd
-  | strLit => intro Γ hd _ _ _; exact .strLit hd
+      (fun A h => hw A (by simpa [witDoms] using h))
+      (hst.sub (fun v h => by simpa [strictDeads] using h)
+        (fun A h => by simpa [strictCloDoms] using h))) hd
+  | natLit => intro Γ hd _ _ _ _; exact .natLit hd
+  | strLit => intro Γ hd _ _ _ _; exact .strLit hd
   | @letLive σ nonDep m r ty v b e v' hz hsub hv _ ihv ihb =>
-    intro Γ hd hs hok hw
+    intro Γ hd hs hok hw hst
     have hdv : DenotesIn M φ Γ v' := denotesIn_of_subAt0 (subAt0_of_check hsub) hd
     have hrb := ihb hd (fun s h => hs s (by simp [evalSites, h]))
       (fun d us h => hok d us (by simp [evalConsts, h])) (fun A h => hw A (by simp [witDoms, h]))
+      (hst.sub (fun v h => by simp [strictDeads, h]) (fun A h => by simp [strictCloDoms, h]))
     cases hr : r.irrAt ls with
     | false =>
       refine .letRel hr hz (ihv hdv (fun s h => hs s ?_) (fun d us h => hok d us ?_)
-        (fun A h => hw A ?_)) hrb
+        (fun A h => hw A ?_) (hst.sub (fun v h => by simp [strictDeads, hz, hsub, h])
+          (fun A h => by simp [strictCloDoms, hz, hsub, h]))) hrb
       · simp [evalSites, hz, hr, hsub, h]
       · simp [evalConsts, hr, h]
       · simp [witDoms, hz, hsub, h]
     | true => exact .letIrr hr hz hv hdv hrb
-  | letDead hz _ ihb =>
-    intro Γ hd hs hok hw
+  | @letDead σ nonDep m r ty v b e hz _ ihb =>
+    intro Γ hd hs hok hw hst
     exact .letDead hz (ihb hd (fun s h => hs s (by simp [evalSites, hz, h]))
-      (fun d us h => hok d us (by simp [evalConsts, h])) (fun A h => hw A (by simp [witDoms, h])))
+      (fun d us h => hok d us (by simp [evalConsts, h])) (fun A h => hw A (by simp [witDoms, h]))
+      (hst.sub (fun v h => by simp [strictDeads, h]) (fun A h => by simp [strictCloDoms, h])))
+      (fun hS hr => (hst hS).1 v (by simp [strictDeads, hz, alwaysIrr_false hr]))
   | @letClo σ nonDep m r ty v bz d body A b' v' mb hz hsub0 hcl hv _ ihv ihlam =>
     -- step C, the closure-capture shape: the lifted copy denotes in the λ's context (it occurs in
     -- the λ's body with no binder between), and the value's sites there are `evalSites`'
-    intro Γ hd hs hok hw
+    intro Γ hd hs hok hw hst
     have hsite : cloSite? (.lam bz d body) (.lam A b' mb) = some (A, v'.liftLooseBVars 1 0) := by
       simp [cloSite?, hz, hsub0, cloShapeB, hcl]
     have hsub := subAt0_of_check hcl
@@ -220,15 +252,24 @@ theorem runs_of_corr {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : Le
       (fun d us h => hok d us (List.mem_append_right _ h))
       (fun A h => hw A (List.mem_append_right _ (List.mem_append_right _
         (List.mem_append_right _ h))))
+      (hst.sub (fun v h => List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ h)))
+        (fun A h => List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ h))))
     refine .letClo hsub (fun hr => ihv hdv (fun s h => hs s ?_) (fun d us h => hok d us ?_)
-      (fun A h => hw A ?_)) (fun _ => hv) hlam
+      (fun A h => hw A ?_) (hst.sub (fun v h => by simp [strictDeads, hsite, h])
+        (fun A h => by simp [strictCloDoms, hsite, h]))) (fun _ => hv) hlam
+      (fun hS hr => fun ρ _ => ?_)
     · simp [evalSites, hsite, hr, h]
     · simp [evalConsts, hr, h]
     · simp [witDoms, hsite, h]
+    · obtain ⟨ci, hci, hty⟩ :=
+        (hst hS).2 A (by simp [strictCloDoms, hsite, alwaysIrr_false hr])
+      obtain ⟨T, hT, hmem⟩ := M.mem ci hci φ ρ
+      rw [hty] at hT
+      exact ⟨T, _, hT, hmem⟩
   | @letWit σ nonDep m r ty v b e v' Δ hz hws hv _ ihv ihb =>
     -- the witness shape: every environment extends past the path's λs (their domains inhabited),
     -- where the lifted copy denotes and the value's sites are `evalSites`'
-    intro Γ hd hs hok hw
+    intro Γ hd hs hok hw hst
     obtain ⟨_, _, _, _, _, hu, _⟩ := witSite?_spec hws
     have hdv : DenotesIn M φ (Δ.reverse ++ Γ) (v'.liftLooseBVars Δ.length 0) := denotesIn_under hu hd
     have hext := ctxExt_of_wits (M := M) (φ := φ) (Δ := Δ) (Γ := Γ)
@@ -239,11 +280,23 @@ theorem runs_of_corr {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : Le
       (fun d us h => hok d us (List.mem_append_right _ h))
       (fun A h => hw A (List.mem_append_right _ (List.mem_append_right _
         (List.mem_append_right _ h))))
+      (hst.sub (fun v h => by simp [strictDeads, h]) (fun A h => by simp [strictCloDoms, h]))
     refine .letWit hz hext (fun hr => ihv hdv (fun s h => hs s ?_) (fun d us h => hok d us ?_)
-      (fun A h => hw A ?_)) (fun _ => ⟨hv, hdv⟩) hrb
+      (fun A h => hw A ?_) (hst.sub (fun v h => by simp [strictDeads, hws, h])
+        (fun A h => by simp [strictCloDoms, hws, h]))) (fun _ => ⟨hv, hdv⟩) hrb
     · simp [evalSites, hws, hr, h]
     · simp [evalConsts, hr, h]
     · simp [witDoms, hws, h]
+
+/-- `runs_of_corrS` lax: nothing asked of the `let`s. -/
+theorem runs_of_corr {κ : CId → KKey} {lps : List Nat} {ls : Levels} {φ : LevelParam → Nat}
+    {Ok' : CId → Levels → Prop} {σ : Sig} {t : Term} {e : KExpr} (hc : TermCorrS κ lps σ t e) :
+    ∀ {Γ : List KExpr}, DenotesIn M φ Γ e →
+      (∀ s ∈ evalSites ls Γ t e, SiteOk M φ s.1 s.2.1 s.2.2) →
+      (∀ d us, (d, us) ∈ evalConsts ls t → Ok' d (us.map (IxCC.Src.evalUniv ls))) →
+      (∀ A ∈ witDoms t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A) →
+      Runs M κ Ok' lps ls φ σ Γ t e :=
+  fun hd hs hok hw => runs_of_corrS hc hd hs hok hw strictLetsOk_lax
 
 /-- **The run terms run**: every constant of `S` SrcEval unfolds, at every `Ok` instance, runs
 its value (or its equation body), from the laws, the checked facts and `SitesOk`. -/
@@ -278,7 +331,8 @@ theorem fundHyps_of_core (hL : LawsCore M) {p : Program} {κ : CId → KKey}
         recClassB p env κ r = some .ordinary) → RecNoLevels env (κ r))
     (hG : GroundFacts p env κ lpsOf ann S) (hT : SitesOk M p κ lpsOf ann S)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c) :
+      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c)
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (Ok p ann) s) :
     FundHyps M p κ lpsOf S (Ok p ann) where
   laws := hL
   canon := hcanon.imp_right fun h r hr hk => h r hr (hk.elim .inl fun h => .inr (.inl h))
@@ -290,6 +344,7 @@ theorem fundHyps_of_core (hL : LawsCore M) {p : Program} {κ : CId → KKey}
   words := wordFires_of_noWord hG.faith.words
   arrays := arrayFires_of_noArray hG.faith.words.2.1
   limbs := limbFires_of_noLimb hG.faith.words.2.2
+  strs := hStr
   cases := hcases
   eqn := fun c thm body hS hr => by
     obtain ⟨⟨d, hsh⟩, _⟩ := hG.eqns c thm body hS hr
@@ -304,9 +359,10 @@ theorem fundHyps_of (hL : Laws M) {p : Program} {κ : CId → KKey} {lpsOf : CId
     {ann : IxCC.Src.Relevance.Ann} {S : CId → Prop} (hG : GroundFacts p env κ lpsOf ann S)
     (hT : SitesOk M p κ lpsOf ann S)
     (hcases : ∀ c r, S c → p.table.resolveOf c = some (.case r) →
-      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c) :
+      p.table.recKindOf r = some .ordinary → CaseFires M p κ lpsOf S (Ok p ann) c)
+    (hStr : ∀ s, ClosureLit p S s → StrFact M p κ lpsOf S (Ok p ann) s) :
     FundHyps M p κ lpsOf S (Ok p ann) :=
-  fundHyps_of_core (lawsCore_of_laws hL) (.inl hL.ctor_canon) hG hT hcases
+  fundHyps_of_core (lawsCore_of_laws hL) (.inl hL.ctor_canon) hG hT hcases hStr
 
 end Sem
 

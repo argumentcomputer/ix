@@ -1,5 +1,5 @@
-import IxCC.Cfg.Rc.Proof.Native.Allocation
-import IxCC.Cfg.Rc.Proof.Native.Indices
+import IxCC.Cfg.Rc.Proof.Markers
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
 
 /-! The runtime constructor index refers to the same first matching table row
 used by Fir.CtorInfo.ofKey. Filtering fieldless constructors cannot change a
@@ -73,26 +73,5 @@ theorem ctorIndex_binding {P : Program} {c : Fir.CtorInfo} {index : Nat}
   rw [filtered] at hactual
   cases hactual
   exact ⟨expected, hget, htag, harity, hshared⟩
-
-theorem consume_allocation_runtime {P : Program} {x main : Nat}
-    {c : Fir.CtorInfo} {args : List Fir.Arg} {kind : Own.Kind} {result : Instr}
-    {funcs : List Lir.Func} (hlen : funcs.length = P.base.size)
-    (positive : 0 < c.arity)
-    (accepted : consume P (layoutOf P) (.bind x (.alloc c args kind)) = .ok result) :
-    ∃ index, result = .bind x (.fir (.call ((layoutOf P).allocWrapper index) args)) ∧
-      (rawProgram (layoutOf P) funcs main).funcs[(layoutOf P).allocWrapper index]? =
-        some (allocationWrapper ((layoutOf P).allocProc index) c.arity) ∧
-      (rawProgram (layoutOf P) funcs main).funcs[(layoutOf P).allocProc index]? =
-        some (Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag)) := by
-  obtain ⟨_, _, _, _, _, table, _, _, _, _, _, index, hi, resultEq⟩ :=
-    consume_allocation positive accepted
-  obtain ⟨row, hrow, htag, harity, _⟩ := ctorIndex_binding table positive hi
-  refine ⟨index, resultEq, ?_, ?_⟩
-  · simpa only [harity] using raw_alloc_wrapper hlen main index hrow
-  · simpa only [harity, htag] using raw_alloc_proc hlen main index hrow
-
-
-
-
 
 end IxCC.Cfg.Rc.Native.Spec

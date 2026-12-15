@@ -12,10 +12,10 @@ or above the arena's limit, so neither an allocation nor a store into a fresh ce
 
 | procedure | path | theorem | charges |
 | --- | --- | --- | --- |
-| `set (.packed w)` | static source | `set_static_packed` | `n + 5` |
+| `set (.packed w)` | static source | `set_static_packed` | `copyCharges (.packed w) n + 5` |
 | `set .boxed` | static source | `set_static_boxed` | `3n + 6` |
-| `push (.packed w)` | static source | `push_static_packed` | `n + 5` |
-| `pop (.packed w)` | static source, non-empty | `pop_static_packed` | `n + 4` |
+| `push (.packed w)` | static source | `push_static_packed` | `copyCharges (.packed w) n + 5` |
+| `pop (.packed w)` | static source, non-empty | `pop_static_packed` | `copyCharges (.packed w) (n - 1) + 5` |
 | `set` (packed / boxed) | static source, refused | `set_static_packed_refuses`, `set_static_boxed_refuses` | clock `3` / `2n + 4` |
 
 A static array may be longer than the largest capacity of a cell; the statements assume the copy
@@ -232,7 +232,7 @@ theorem set_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hx : (ElemKind.packed w).Fits x) (hn : xs.length ≤ (ElemKind.packed w).maxCap)
     (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (setEnv a j x) mem ctx (xs.length + 5) b mem' ∧
+      Returns1 P fn (setEnv a j x) mem ctx (copyCharges (.packed w) xs.length + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) xs.length)
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w)
         (xs.set j x) ∧
@@ -299,7 +299,7 @@ theorem set_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) (by decide)
         (evalArgs_nil _) rfl rfl ?_
       refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-      refine star_call1_eq (c' := xs.length + 2) hfn rfl (by body_pos) rfl
+      refine star_call1_eq (c' := copyCharges (.packed w) xs.length + 2) hfn rfl (by body_pos) rfl
         (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
       refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
         (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy
@@ -375,6 +375,7 @@ theorem set_static_boxed {P : Program} {fn : FunId} {t : Fns}
   obtain ⟨hdrop, hsb, hdb, hsrc, hfit, hacc, hapart, hafter⟩ :=
     fresh_copy_static hd halloc0 h0 hap (off := 0) (n := xs.length) (by omega) hcap
   obtain ⟨m2, hcopy, hel2, hfr2⟩ := copy_returns hf.copy hfit hdrop hsb hdb hsrc hacc hapart
+  simp only [copyCharges_boxed] at hcopy
   obtain ⟨hw3, hb3, ha3, hal3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   simp only [List.drop_zero, List.take_length] at hb3
   let m3 := m2.write .w64 (b + 8) (UInt64.ofNat xs.length)
@@ -531,7 +532,7 @@ theorem push_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hx : (ElemKind.packed w).Fits x)
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length + 1)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 5) b mem' ∧
+      Returns1 P fn (pushEnv a x) mem ctx (copyCharges (.packed w) xs.length + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (xs.length + 1))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length + 1))) (.packed w)
         (xs ++ [x]) ∧
@@ -599,7 +600,7 @@ theorem push_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
     refine star_assign hfn rfl (by body_pos) rfl (rhs_bin_eval (by arg_eval) (by arg_eval)
       (binOp_add64 xs.length 1 (by omega))) ?_
-    refine star_call1_eq (c' := xs.length + 2) hfn rfl (by body_pos) rfl
+    refine star_call1_eq (c' := copyCharges (.packed w) xs.length + 2) hfn rfl (by body_pos) rfl
       (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
     refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
       (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -626,7 +627,7 @@ theorem pop_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hn : xs.length - 1 ≤ (ElemKind.packed w).maxCap)
     (hroom : AllocRoom bump limit lists (.packed w) (xs.length - 1)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (({} : Env).insert 0 a) mem ctx (xs.length + 4) b mem' ∧
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx (copyCharges (.packed w) (xs.length - 1) + 5) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (xs.length - 1))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length - 1))) (.packed w)
         xs.dropLast ∧
@@ -667,7 +668,7 @@ theorem pop_static_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     refine star_br_false_fwd hfn rfl rfl rfl rfl (by arg_eval) (by arg_eval) (by decide)
       (evalArgs_nil _) rfl rfl ?_
     refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-    refine star_call1_eq (c' := xs.length - 1 + 2) hfn rfl (by body_pos) rfl
+    refine star_call1_eq (c' := copyCharges (.packed w) (xs.length - 1) + 2) hfn rfl (by body_pos) rfl
       (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
     refine star_call0_eq (c' := 1) hfn rfl (by body_pos) rfl
       (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl

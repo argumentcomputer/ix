@@ -211,10 +211,10 @@ def run : IO Bool := do
     let esS := subEntries js
     expect a (esS == [(1900, 145)] && clausesFalse js 1900 145 == ["np", "ni", "class"] &&
         js.src.table.recKindOf 145 == some (.subsingleton (.allZero []) []) &&
-        -- `recShape` added by S1-10 (`Table.Check.checkAxiomClosure` tightening `allStandard` for `byStatement`),
-        -- leaving `Nat.rec` reachable in `strings`
-        failWP js == ["recShape", "caseRecP", "valueCorr", "caseShapeP", "caseProg"] &&
-        failW js == ["recShape", "caseRec", "valueCorr", "caseShape", "caseProg"])
+        -- `recShape` holds: the `ByteArray.utf8Decode?.go` eqn entries are in the table, so
+        -- `Nat.rec` is not reached; `strs`: its string literals (E9), which both families refuse
+        failWP js == ["caseRecP", "valueCorr", "caseShapeP", "caseProg", "strs"] &&
+        failW js == ["caseRec", "valueCorr", "caseShape", "caseProg", "strs"])
       s!"pc: strings: subsingleton-kind entries {esS}, c1900's PUnit clauses false \
         {clausesFalse js 1900 145}; false {failWP js} under the Pc family, {failW js} under the \
         word family"

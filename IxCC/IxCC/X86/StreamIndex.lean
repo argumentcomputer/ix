@@ -63,7 +63,7 @@ theorem buildIndex_start (program : Program) {index : Nat} (bound : index < prog
   have small : index ≤ (blockSizes program).length := by simpa [blockSizes] using Nat.le_of_lt bound
   simp only [buildIndex, indexed_sizes, Array.getElem?_pop, positions_size]
   simp only [blockSizes, List.length_map, Array.length_toList, Nat.add_sub_cancel] at *
-  rw [if_pos bound]
+  rw [ite_eq_left bound]
   exact positions_at _ (by simpa using small)
 
 theorem buildIndex_starts (program : Program) :

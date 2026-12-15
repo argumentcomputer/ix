@@ -135,12 +135,12 @@ theorem evalAlts_identity {P : Program} {ρ : List Val} {J : List JClo} {c : Key
     · obtain ⟨rfl, hl⟩ := hsel
       have hfs : fs = [] := List.eq_nil_of_length_eq_zero hl.symm
       subst hfs
-      exact .inr ⟨rfl, hz, c0, fun k => by rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩]; rfl⟩
+      exact .inr ⟨rfl, hz, c0, fun k => by rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩]; rfl⟩
     · have ih := evalAlts_identity (P := P) (ρ := ρ) (J := J) (c := c) (fs := fs)
         fun b hb => h b (List.mem_cons_of_mem _ hb)
       rcases ih with ih | ⟨h1, h2, c1, h3⟩
-      · exact .inl fun k => by rw [evalAlts_cons, if_neg hsel, ih]
-      · exact .inr ⟨h1, h2, c1, fun k => by rw [evalAlts_cons, if_neg hsel, h3]⟩
+      · exact .inl fun k => by rw [evalAlts_cons, ite_eq_right hsel, ih]
+      · exact .inr ⟨h1, h2, c1, fun k => by rw [evalAlts_cons, ite_eq_right hsel, h3]⟩
 
 /-! ## Equal arms -/
 
@@ -183,11 +183,11 @@ theorem evalAlts_same {P : Program} {ρ : List Val} {J : List JClo} {c : Key.Cto
     by_cases hsel : key = c ∧ 0 = fs.length
     · have hfs : fs = [] := List.eq_nil_of_length_eq_zero hsel.2.symm
       subst hfs
-      exact .inl fun k => by rw [evalAlts_cons, if_pos hsel]; rfl
+      exact .inl fun k => by rw [evalAlts_cons, ite_eq_left hsel]; rfl
     · rcases evalAlts_same (P := P) (ρ := ρ) (J := J) (c := c) (fs := fs) hd
           (fun a ha => h a (List.mem_cons_of_mem _ ha)) with ih | ih
-      · exact .inl fun k => by rw [evalAlts_cons, if_neg hsel, ih]
-      · exact .inr fun k => by rw [evalAlts_cons, if_neg hsel, ih]
+      · exact .inl fun k => by rw [evalAlts_cons, ite_eq_right hsel, ih]
+      · exact .inr fun k => by rw [evalAlts_cons, ite_eq_right hsel, ih]
 
 /-! ## Alternatives -/
 
@@ -240,11 +240,11 @@ theorem walkAlts_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
         exact (hW.walk hb (fs.reverse ++ ρ) J (fs'.reverse ++ ρ') J' _ jlive SK
           (hctx.vsuffix hV (List.suffix_append _ _) hsuf) henvb (hJ.suffixK hsuf (List.suffix_refl _))
           (by simp [hd, hsel'.2]; omega) hdj (hfacts hsel) hndb (hk.suffix hsuf (List.suffix_refl _))).congr
-          (fun k => by rw [evalAlts_cons, if_pos hsel]) (fun k => by rw [evalAlts_cons, if_pos hsel'])
+          (fun k => by rw [evalAlts_cons, ite_eq_left hsel]) (fun k => by rw [evalAlts_cons, ite_eq_left hsel'])
       · have hsel' : ¬ (key = c ∧ m = fs'.length) := by rw [hfl]; exact hsel
         exact (hW.walkAlts hrest ρ J ρ' J' live jlive SK hV henv hJ hd hdj hf
           (fun a ha => hnd a (List.mem_cons_of_mem _ ha)) hk c fs fs' w dflt dflt' hfs hw hc hdflt).congr
-          (fun k => by rw [evalAlts_cons, if_neg hsel]) (fun k => by rw [evalAlts_cons, if_neg hsel'])
+          (fun k => by rw [evalAlts_cons, ite_eq_right hsel]) (fun k => by rw [evalAlts_cons, ite_eq_right hsel'])
     cases xo with
     | lvl l =>
       rw [Walk.walkAlts.eq_3] at h

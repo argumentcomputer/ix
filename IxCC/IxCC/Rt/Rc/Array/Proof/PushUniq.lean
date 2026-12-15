@@ -12,7 +12,7 @@ removed: the same stores, the same allocation and copy, the same recycle, the sa
 | path | theorem | charges |
 | --- | --- | --- |
 | room: in place | `pushUniq_room` | `0` |
-| full: grown, old cell recycled | `pushUniq_grow_step` | `n + 4` |
+| full: grown, old cell recycled | `pushUniq_grow_step` | `copyCharges k n + 4` |
 | full, the arena refuses | `pushUniq_grow_refuses` | `3` | -/
 
 set_option autoImplicit false
@@ -89,7 +89,7 @@ theorem pushUniq_grow_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
     (ha : Allocated base bump lists a (classBytes cls)) (hlt : xs.length < k.maxCap)
     (hx : k.Fits x) (hroom : AllocRoom bump limit lists k (growCap k xs.length)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 4) b mem' ∧
+      Returns1 P fn (pushEnv a x) mem ctx (copyCharges k xs.length + 4) b mem' ∧
       ArrCell mem' b 1 (allocClass k (growCap k xs.length))
         (k.capOfClass (allocClass k (growCap k xs.length))) k (xs ++ [x]) ∧
       ArrayAllocator mem' ctx base bump' limit (pushFree lists' cls a) ∧
@@ -215,7 +215,7 @@ theorem pushUniq_grow_step {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
         (by arg_eval) (by arg_eval)) ?_
       refine star_assign hfn rfl (by body_pos) rfl (rhs_select_eval (by arg_eval) (by arg_eval)
         (by arg_eval) (by arg_eval)) ?_
-      refine star_call1_eq (c' := xs.length + 1) hfn rfl (by body_pos) rfl
+      refine star_call1_eq (c' := copyCharges k xs.length + 1) hfn rfl (by body_pos) rfl
         (evalArgs1 (by rw [← hgc]; arg_eval)) hf.alloc rfl hret ?_ (by omega)
       refine star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
         (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl

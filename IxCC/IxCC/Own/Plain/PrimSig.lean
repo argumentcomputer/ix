@@ -49,12 +49,28 @@ inductive ResUse where
   | borrowed (ofArg : Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- When a primitive's fresh, statically unique result is also deeply unique (`Ctx.freshDun`):
+`always` (an array of no elements), `consumed` (every consumed argument is deeply unique: the
+result holds those values, or reuses a consumed array's cell), `immFill` (the second of two
+arguments is a deeply unique immediate, and every element is that immediate). -/
+inductive FreshDun where
+  | never
+  | always
+  | consumed
+  | immFill
+  deriving DecidableEq, Repr, Inhabited
+
 /-- **A primitive's ownership signature.** `release`: the primitive may free a cell (it drops an
-overwritten element, or the last reference of a consumed array), which ends every epoch borrow. -/
+overwritten element, or the last reference of a consumed array), which ends every epoch borrow.
+`shareRead`: the result may share cells reachable from a read argument (it retains the elements
+of a read array or list), so a cell of a deeply unique value may gain a reference. `freshDun`:
+when a `.fresh true` result is also deeply unique. -/
 structure PrimSig where
   args : List ArgUse
   result : ResUse
   release : Bool
+  shareRead : Bool := false
+  freshDun : FreshDun := .never
   deriving Repr, Inhabited
 
 /-- The signature of every primitive today: literals in, an immediate out. -/
@@ -71,13 +87,49 @@ def PrimSig.bigNat (arity : Nat) (immResult : Bool) : PrimSig :=
     result := if immResult then .imm else .fresh true
     release := false }
 
-/-- Whether a scalar primitive's result is never a natural's leaf cell: a `Bool` (`natBeq`,
-`natBle`, `natBlt`) or a word (a literal below `2^64`). Every other scalar primitive is
-`Nat`-valued. -/
+/-- Whether a word operation's result is a `Nat`, read off the result kind of its meaning
+`Src.WordOp.eval` (a word of a width, a `Nat`, or a decision). The kind depends on the operation
+only (`wordNatValued_eval`), and the ternary operations return words (`wordNatValued_eval3`). -/
+def wordNatValued (op : Src.WordOp) : Bool :=
+  match op.eval .w64 0 0 with
+  | .nat _ => true
+  | _ => false
+
+/-- **Whether a scalar primitive's result is an immediate in the big-`Nat` mode**, by its result
+type: a `Bool` (`natBeq`, `natBle`, `natBlt`) or a word (a word operation whose result is not a
+`Nat`, `wordNatValued`) is never a natural's leaf cell. Every other scalar primitive, `toNat` of a
+word included, is `Nat`-valued: `lamSig … true` gives it an owned result and `evalPrim` places it
+with `placeNat`. -/
 def scalarImmResult : Lam.Prim → Bool
   | .natBeq | .natBle | .natBlt => true
-  | .word .. => true
+  | .word _ op => !wordNatValued op
   | _ => false
+
+/-- The result kind of a word operation's meaning is the operation's, at every width and
+argument. -/
+theorem wordNatValued_eval (op : Src.WordOp) (w : Src.Width) (a b : Nat) :
+    (match op.eval w a b with
+     | .nat _ => true
+     | _ => false) = wordNatValued op := by
+  cases op <;> simp only [Src.WordOp.eval, wordNatValued]
+  case convert t =>
+    by_cases h1 : w.bits ≤ t.bits <;> by_cases h2 : Src.Width.w64.bits ≤ t.bits <;> simp [h1, h2]
+
+/-- A ternary word operation's meaning is a word. -/
+theorem wordNatValued_eval3 {op : Src.WordOp} {w : Src.Width} {a b c : Nat}
+    {r : Src.WordResult} (h : op.eval3 w a b c = some r) : ∃ w' n, r = .word w' n := by
+  cases op <;> (try simp only [Src.WordOp.eval3] at h)
+  all_goals
+    first
+    | (cases h; exact ⟨_, _, rfl⟩)
+    | (split at h
+       · cases h; exact ⟨_, _, rfl⟩
+       · cases h)
+    | cases h
+
+/-- Of the word operations, exactly `toNat` is `Nat`-valued. -/
+theorem wordNatValued_iff (op : Src.WordOp) : wordNatValued op = true ↔ op = .toNat := by
+  cases op <;> simp [wordNatValued, Src.WordOp.eval]
 
 /-- **The signature of a scalar primitive.** In the default mode (`natCells = false`: `Nat` below
 `2^63` at run time, words tagged) every primitive has `PrimSig.scalar`: operands are literals and
@@ -112,7 +164,7 @@ one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
 | `ofList` | read | fresh, unique | no |
 | `toList` | read | fresh | no |
 | `toLimbs` | read | fresh, unique (of word immediates) | no |
-| `ofLimbs` | read | immediate (a `Nat`, while `Nat` is one) | no |
+| `ofLimbs` | read | fresh, unique (a `Nat`: an immediate or a leaf cell) | no |
 
 A primitive that consumes may release (its last token of an array or of a stored value goes), so
 every consuming signature releases; the design's table gives `replicate` no release, which is
@@ -120,21 +172,28 @@ wrong when the count is `0`. The meaning these signatures are checked against is
 `Own.Plain.evalArr` (`Semantics.lean`): `set`, `push` and `pop` of an array with one reference
 update it in place, every other array result is a copy whose elements are retained. -/
 def arrSig : Src.ArrOp → PrimSig
-  | .empty => { args := [.read], result := .fresh true, release := false }
-  | .replicate => { args := [.read, .consume], result := .fresh true, release := true }
+  | .empty => { args := [.read], result := .fresh true, release := false, freshDun := .always }
+  | .replicate =>
+    { args := [.read, .consume], result := .fresh true, release := true, freshDun := .immFill }
   | .size => { args := [.read], result := .imm, release := false }
   | .get => { args := [.read, .read], result := .borrowed 0, release := false }
-  | .set => { args := [.consume, .read, .consume], result := .fresh true, release := true }
-  | .push => { args := [.consume, .consume], result := .fresh true, release := true }
-  | .pop => { args := [.consume], result := .fresh true, release := true }
-  | .append => { args := [.consume, .read], result := .fresh true, release := true }
-  | .extract => { args := [.read, .read, .read], result := .fresh true, release := false }
+  | .set =>
+    { args := [.consume, .read, .consume], result := .fresh true, release := true,
+      freshDun := .consumed }
+  | .push =>
+    { args := [.consume, .consume], result := .fresh true, release := true, freshDun := .consumed }
+  | .pop => { args := [.consume], result := .fresh true, release := true, freshDun := .consumed }
+  | .append =>
+    { args := [.consume, .read], result := .fresh true, release := true, shareRead := true }
+  | .extract =>
+    { args := [.read, .read, .read], result := .fresh true, release := false, shareRead := true }
   | .copySlice =>
-    { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true }
-  | .ofList => { args := [.read], result := .fresh true, release := false }
-  | .toList => { args := [.read], result := .fresh false, release := false }
+    { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true,
+      shareRead := true }
+  | .ofList => { args := [.read], result := .fresh true, release := false, shareRead := true }
+  | .toList => { args := [.read], result := .fresh false, release := false, shareRead := true }
   | .toLimbs => { args := [.read], result := .fresh true, release := false }
-  | .ofLimbs => { args := [.read], result := .imm, release := false }
+  | .ofLimbs => { args := [.read], result := .fresh true, release := false }
 
 /-- A signature lists one use per argument of the operation. -/
 theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by
@@ -150,9 +209,16 @@ theorem arrSig_consume_release (op : Src.ArrOp) (h : ArgUse.consume ∈ (arrSig 
     (arrSig op).release = true := by
   cases op <;> simp_all [arrSig]
 
+/-- Whether array primitive `a` returns an array. Only such a result can be the empty array, the
+immediate `ctor0 (Fir.arrInfo 0)`; `ofLimbs`'s natural never is. -/
+def arrValued : Src.ArrOp → Bool
+  | .size | .get | .toList | .ofLimbs => false
+  | _ => true
+
 /-- The signature with its unique-result claim kept only when `ok`: the empty array is the
 immediate `ctor0 (Fir.arrInfo 0)`, statically unique only when no constructor-table row gives the
-reserved key fields (`Own.Plain.primSig`). -/
+reserved key fields. `Own.Plain.primSig` passes `ok = true` for a result that is not an array
+(`arrValued`), so only array results are weakened. -/
 def PrimSig.uniqueIf (ok : Bool) (s : PrimSig) : PrimSig :=
   { s with result := match s.result with
                      | .fresh u => .fresh (u && ok)

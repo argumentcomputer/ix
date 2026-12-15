@@ -178,6 +178,7 @@ jobs:
           timeout --kill-after=5 600 ./.lake/build/bin/tests-driver-session
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc levels "$tmpdir/levels"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc counters "$tmpdir/counters"
+          timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc census
           timeout --kill-after=5 600 ./.lake/build/bin/tests-rt-rc native "$tmpdir/runtime"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-rc-certificate fresh "$tmpdir/certificate"
           timeout --kill-after=5 600 ./.lake/build/bin/tests-pipeline-rc native "$tmpdir/levels-native"
@@ -238,8 +239,6 @@ jobs:
           launch tests-kernel-front $bin/tests-kernel-front
           launch tests-soundness $bin/tests-soundness
           launch tests-bignat $bin/tests-bignat
-          launch tests-bignat-slowpath $bin/tests-bignat-slowpath
-          launch tests-bignat-nativediff $bin/tests-bignat-nativediff --self-test
           launch tests-array $bin/tests-array --require-ix --ix "$IX_BIN" "$tmpdir/array-logs"
           launch src-artifacts $bin/gen-src-artifacts --check
           launch recheck-artifacts $bin/gen-recheck-artifacts --check

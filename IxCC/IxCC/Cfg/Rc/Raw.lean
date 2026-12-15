@@ -12,12 +12,11 @@ Design note `plans/ONE-PIPELINE.md`, sections 2.4 and 2.5 (lane `rc-raw-words`).
 A register of a function is *raw* when it holds the untagged 64-bit word `n` of a `UInt64`
 (`n < 2^64`) instead of the tagged immediate `2n + 1`, which exists only below `2^63`. Raw
 registers have no tag operation and no `natOverflow` test, so a `UInt64` computation runs over
-its whole range. The layout (`RawLayout`, on `Program.raw`) is a function of the checked shape
-certificate: `infer` proposes the registers whose shape's native slot is the 64-bit raw word
-(`Shape.slot σ = .raw .w64`) and demotes, until `rawOk` holds, every one that meets a position
-that reads a tagged word. Nothing in it is trusted.
+its whole range. The 64-bit layout (`RawLayout`, on `Program.raw`) is untrusted; the
+plain-RC lowering reads the width-parametric `ArrLayout` below (`inferArr`, checked by
+`arrLayoutOk`).
 
-**What the native lowering relies on is `rawOk`**, which `Cfg.Rc.Native.lower` checks: a raw
+**What a lowering that reads this layout relies on is `rawOk`**, which it must check: a raw
 register is read only by a 64-bit word operation, by a copy into a raw register, as the
 argument of a raw parameter (of a block, a callee or a tail callee) and by the return of a
 function whose result is raw; it is written only by those, by a call of a function whose result
@@ -162,10 +161,7 @@ def rawOk (L : RawLayout) (C : Cfg.Program) : Bool :=
   C.exports.all (exportOk L C) && L.rets.isEmpty
 
 
-/-! ## The untrusted producer -/
-
-/-- A shape held natively as a 64-bit raw word. -/
-def raw64 (σ : Shape.Shape) : Bool := σ.slot == .raw .w64
+/-! ## Join points -/
 
 mutual
 /-- The join points of a body with their parameters. -/
@@ -181,130 +177,6 @@ def joinParamsOpt : Option Fir.Code → List (Fir.JoinId × List Fir.Var)
   | none => []
   | some c => joinParams c
 end
-
-/-- The registers of one function whose shape is a 64-bit word: its variables, its parameters
-and its join points' parameters by position. -/
-def seedFun (fd : Fir.Fun) (fs : Fir.Shape.FunShapes) : List Nat :=
-  let ps := (fd.params.zip fs.params).filterMap fun (p, σ) => if raw64 σ then some p.1 else none
-  let vs := fs.vars.toList.filterMap fun (x, σ) => if raw64 σ then some x else none
-  let js := (joinParams fd.body).flatMap fun (j, xs) =>
-    (xs.zip (fs.join j)).filterMap fun (x, σ) => if raw64 σ then some x else none
-  ps ++ vs ++ js
-
-/-- The proposal before demotion. -/
-def seed (F : Fir.Program) (sc : Fir.Shape.ShapeCert) : RawLayout :=
-  { vars := Src.NatMap.ofList (F.funList.map fun (f, fd) => (f, seedFun fd (sc.fn f)))
-    rets := [] }
-
-/-- What one violated flow demotes: registers of a function, and functions whose result goes
-tagged. -/
-structure Demote where
-  vars : List (Nat × Nat) := []
-  rets : List Nat := []
-
-def Demote.append (a b : Demote) : Demote := ⟨a.vars ++ b.vars, a.rets ++ b.rets⟩
-
-/-- At a position with flag `r` an argument that does not fit: demote the raw side (the register
-if it is raw, else the position, which is the parameter `p` when the position names one). -/
-def demoteArg (P : Program) (f : Nat) (r : Bool) (param : Option (Nat × Nat)) (a : Arg) : Demote :=
-  if argFits (P.raw.isRaw f) r a then {} else
-    match a with
-    | .var y => if P.raw.isRaw f y then { vars := [(f, y)] } else
-      match param with
-      | some fp => { vars := [fp] }
-      | none => {}
-    | _ => {}
-
-def demoteArgs (P : Program) (f : Nat) (g : Nat) (ps : List Nat) (rs : List Bool) : List Arg → Demote
-  | [] => {}
-  | a :: as => (demoteArg P f (rs.headD false) ((ps.head?).map (g, ·)) a).append
-      (demoteArgs P f g ps.tail rs.tail as)
-
-/-- The parameters of block `b` of function `g`. -/
-def paramNames (P : Program) (g b : Nat) : List Nat :=
-  match P.base.fun? g with
-  | some fd => match fd.blocks[b]? with
-    | some blk => blk.params.map (·.1)
-    | none => []
-  | none => []
-
-def demoteInstr (P : Program) (f : Nat) : Cfg.Instr → Demote
-  | .bind _ (.fir (.prim (.word .w64 _) _)) => {}
-  | .bind x (.fir (.arg a)) =>
-    let r := P.raw.isRaw f x
-    if argFits (P.raw.isRaw f) r a then {} else
-      match a with
-      | .var y => if r then { vars := [(f, x)] } else { vars := [(f, y)] }
-      | _ => {}
-  | .bind x (.fir (.call g as)) =>
-    let d := demoteArgs P f g (paramNames P g 0) (paramsOf P.raw P.base g 0) as
-    if P.raw.isRaw f x == P.raw.retRaw g then d
-    else d.append (if P.raw.isRaw f x then { vars := [(f, x)] } else { rets := [g] })
-  | .bind x rhs =>
-    { vars := (if P.raw.isRaw f x then [(f, x)] else []) ++
-        ((Cfg.Check.rhsVars rhs).filter (P.raw.isRaw f)).map (f, ·) }
-
-def demoteTerm (P : Program) (f : Nat) : Cfg.Term → Demote
-  | .jump e => demoteArgs P f f (paramNames P f e.target) (paramsOf P.raw P.base f e.target) e.args
-  | .switch x alts d =>
-    let es := (alts.map (·.2) ++ d.toList).foldl (fun acc e =>
-      acc.append (demoteArgs P f f (paramNames P f e.target) (paramsOf P.raw P.base f e.target) e.args)) {}
-    if P.raw.isRaw f x then es.append { vars := [(f, x)] } else es
-  | .ret a =>
-    if argFits (P.raw.isRaw f) (P.raw.retRaw f) a then {} else
-      if P.raw.retRaw f then { rets := [f] } else
-        match a with
-        | .var y => { vars := [(f, y)] }
-        | _ => {}
-  | .tcall g as =>
-    let d := demoteArgs P f g (paramNames P g 0) (paramsOf P.raw P.base g 0) as
-    if P.raw.retRaw g == P.raw.retRaw f then d
-    else d.append { rets := [if P.raw.retRaw g then g else f] }
-  | .trap => {}
-
-def demoteExport (P : Program) (f : Nat) : Demote :=
-  { vars := (paramNames P f 0).filter (P.raw.isRaw f) |>.map (f, ·)
-    rets := if P.raw.retRaw f then [f] else [] }
-
-/-- A function with an instruction `rawFnInstr` excludes loses every raw register and its raw
-result. -/
-def demoteHeap (P : Program) (f : Nat) (fd : Cfg.Fun) : Demote :=
-  if rawFree P.raw P.base f fd then {} else
-    { vars := (P.raw.vars.getD f []).map (f, ·), rets := if P.raw.retRaw f then [f] else [] }
-
-def demotions (P : Program) : Demote :=
-  let funs := (List.range P.base.size).foldl (fun acc f =>
-    match P.base.fun? f with
-    | some fd => (fd.blocks.foldl (fun acc b =>
-        (b.body.foldl (fun acc i => acc.append (demoteInstr P f i)) acc).append (demoteTerm P f b.term))
-          acc).append (demoteHeap P f fd)
-    | none => acc) {}
-  P.base.exports.foldl (fun acc f => acc.append (demoteExport P f)) funs
-
-def removeDemoted (L : RawLayout) (d : Demote) : RawLayout :=
-  { vars := d.vars.foldl (fun m (f, x) => m.insert f ((m.getD f []).filter (· != x))) L.vars
-    rets := L.rets.filter fun f => !d.rets.contains f }
-
-/-- Demote until no flow is violated (each round with a violation removes at least one entry). -/
-def settle : Nat → Program → Program
-  | 0, P => P
-  | fuel + 1, P =>
-    let d := demotions P
-    if d.vars.isEmpty && d.rets.isEmpty then P else settle fuel { P with raw := removeDemoted P.raw d }
-
-/-- **The producer**: the shape certificate's 64-bit word positions, demoted until the native
-flow check holds; the empty layout if it does not settle. -/
-def infer (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (P : Program) : RawLayout :=
-  let start := seed F sc
-  let fuel := start.rets.length + (start.vars.toList.map (·.2.length)).foldl (· + ·) 0 + 1
-  let settled := settle fuel { P with raw := start }
-  if rawOk settled.raw settled.base then settled.raw else {}
-
-/-- **The candidate with its raw layout**: `infer` over the shape certificate the producer infers
-and checks (`Fir.ShapeInfer.run`). The replay recomputes it; nothing in it is trusted, since the
-native lowering checks `rawOk`. -/
-def withLayout (F : Fir.Program) (P : Program) : Program :=
-  { P with raw := infer F (Fir.ShapeInfer.run F).1 P }
 
 /-! ## Width-Parametric Raw Scalars & Static Array `ElemKind` Layout (`ArrLayout`)
 
@@ -339,6 +211,13 @@ def varWidth (L : ArrLayout) (f x : Nat) : Option Src.Width :=
 def retWidth (L : ArrLayout) (f : Nat) : Option Src.Width :=
   L.rets.get? f
 
+/-- Whether raw register `x` of `f` holds a natural its shape does not bound below its width
+(an unbounded natural at width 64): its `natAdd`/`natMul` are overflow-checked. -/
+def checkedVar (L : ArrLayout) (f x : Nat) : Bool :=
+  match L.varWidth f x with
+  | some w => !((L.cert.fn f).var x).le (.natLt w.size)
+  | none => false
+
 def shapeArrKind : Shape.Shape → Rt.Rc.Array.ElemKind
   | .arr e _ => shapeElemKindToRt e.elemKind
   | _ => .boxed
@@ -354,25 +233,30 @@ def arrRetKind (L : ArrLayout) (f : Nat) : Rt.Rc.Array.ElemKind :=
 
 end ArrLayout
 
+/-- Whether `alts` is a non-empty list of pure `Nat` (`natZero` / `natSucc`) case alternatives
+with distinct `natZero` and `natSucc` keys. -/
+def isNatCaseAlts (K : Lam.Known) (alts : List Fir.Alt) : Bool :=
+  K.natZero != K.natSucc && !alts.isEmpty &&
+    alts.all fun a => K.natZero == some a.key || K.natSucc == some a.key
+
 mutual
-/-- Collect variables used as a `.case` scrutinee or `.proj _ natSucc _` target in `c`. -/
-def switchOrSuccVars (K : Lam.Known) : Fir.Code → Src.NatSet → Src.NatSet
-  | .bind _ r k, s =>
-    let s1 := match r with
-      | .proj y c _ => if K.natSucc == some c then s.insert y else s
-      | _ => s
-    switchOrSuccVars K k s1
-  | .jp _ _ _ b k, s => switchOrSuccVars K k (switchOrSuccVars K b s)
-  | .case x alts d, s => switchOrSuccOpt K d (switchOrSuccAlts K alts (s.insert x))
+/-- Collect variables used as a non-`Nat` `.case` scrutinee in `c`. Pure `Nat` `.case`
+scrutinees (`isNatCaseAlts`) and `.proj _ natSucc 0` targets lower directly on raw words. -/
+def nonNatSwitchVars (K : Lam.Known) : Fir.Code → Src.NatSet → Src.NatSet
+  | .bind _ _ k, s => nonNatSwitchVars K k s
+  | .jp _ _ _ b k, s => nonNatSwitchVars K k (nonNatSwitchVars K b s)
+  | .case x alts d, s =>
+    let s1 := if isNatCaseAlts K alts then s else s.insert x
+    nonNatSwitchOpt K d (nonNatSwitchAlts K alts s1)
   | .jmp .., s | .ret _, s | .tcall .., s | .trap, s => s
 
-def switchOrSuccAlts (K : Lam.Known) : List Fir.Alt → Src.NatSet → Src.NatSet
+def nonNatSwitchAlts (K : Lam.Known) : List Fir.Alt → Src.NatSet → Src.NatSet
   | [], s => s
-  | .mk _ b :: rest, s => switchOrSuccAlts K rest (switchOrSuccVars K b s)
+  | .mk _ b :: rest, s => nonNatSwitchAlts K rest (nonNatSwitchVars K b s)
 
-def switchOrSuccOpt (K : Lam.Known) : Option Fir.Code → Src.NatSet → Src.NatSet
+def nonNatSwitchOpt (K : Lam.Known) : Option Fir.Code → Src.NatSet → Src.NatSet
   | none, s => s
-  | some c, s => switchOrSuccVars K c s
+  | some c, s => nonNatSwitchVars K c s
 end
 
 /-- Check that an array primitive binding's static `ElemKind` matches its operand/element shapes. -/
@@ -424,6 +308,8 @@ def arrPrimConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Sha
         | none => false
       | _ => false
   | .toList, [_] => true
+  | .toLimbs, [_] => kx == .packed .w64
+  | .ofLimbs, [a] => ArrLayout.shapeArrKind (Fir.Shape.argShape fs a) == .packed .w64
   | _, _ => false
 
 mutual
@@ -447,6 +333,62 @@ def arrOptConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shap
   | some c => arrCodeConsistent F sc fs c
 end
 
+mutual
+/-- The first binding of a body to `toLimbs` or `ofLimbs` whose limb array the certificate does
+not give packed 64-bit words (`arrPrimConsistent` refuses it), as `(x, op)`. -/
+def natRepRefusedCode (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    Fir.Code → Option (Fir.Var × Src.ArrOp)
+  | .bind x (.prim (.arr op) as) k =>
+    match op with
+    | .toLimbs | .ofLimbs =>
+      if arrPrimConsistent F sc fs x op as then natRepRefusedCode F sc fs k else some (x, op)
+    | _ => natRepRefusedCode F sc fs k
+  | .bind _ _ k => natRepRefusedCode F sc fs k
+  | .jp _ _ _ b k => (natRepRefusedCode F sc fs b).orElse fun _ => natRepRefusedCode F sc fs k
+  | .case _ alts d =>
+    (natRepRefusedAlts F sc fs alts).orElse fun _ => natRepRefusedOpt F sc fs d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+
+def natRepRefusedAlts (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    List Fir.Alt → Option (Fir.Var × Src.ArrOp)
+  | [] => none
+  | .mk _ b :: rest =>
+    (natRepRefusedCode F sc fs b).orElse fun _ => natRepRefusedAlts F sc fs rest
+
+def natRepRefusedOpt (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    Option Fir.Code → Option (Fir.Var × Src.ArrOp)
+  | none => none
+  | some c => natRepRefusedCode F sc fs c
+end
+
+/-- Why `arrLayoutOk F L` fails, when the cause is a `Nat` representation binding: the trivial
+layout boxes every array, so it never passes on a program that uses `toLimbs` or `ofLimbs`. -/
+def natRepRefusal (F : Fir.Program) (L : ArrLayout) : Option String :=
+  F.funs.toList.findSome? fun (f, fd) =>
+    (natRepRefusedCode F L.cert (L.cert.fn f) fd.body).map fun (x, op) =>
+      s!"the natRep binding x{x} := {op.name} of f{f} is not a packed 64-bit limb array"
+
+/-- The refusal of a layout that `arrLayoutOk` declines, naming the `Nat` representation binding
+when there is one. -/
+def arrLayoutRefusal (F : Fir.Program) (L : ArrLayout) : String :=
+  match natRepRefusal F L with
+  | some why => s!"verified array layout check declined: {why}"
+  | none => "verified array layout check declined"
+
+/-- Whether a value of shape `σ` may live in a raw register of width `w`: a natural below
+`w.size`, or (at width 64 only) any natural. A 64-bit register's natural is below `2^64` by
+construction instead: every `natAdd`/`natMul` into it is overflow-checked and fails with
+`natOverflow` at `2^64`, and every other way of writing it yields a 64-bit word. -/
+def natFitOk (σ : Shape.Shape) (w : Src.Width) : Bool :=
+  σ.le (.natLt w.size) || (w == .w64 && σ.le .nat)
+
+/-- The raw width a register or result of shape `σ` is proposed at: the bound's width, or 64
+bits for an unbounded natural. -/
+def rawWidthOf (σ : Shape.Shape) : Option Src.Width :=
+  match σ.slot with
+  | .raw w => if σ.le (.natLt w.size) then some w else none
+  | _ => if σ.le .nat then some .w64 else none
+
 /-- Whether a parameter shape of an exported function makes no representation or shape assumption. -/
 def exportParamShapeOk (_tbl : Array Bool) (σ : Shape.Shape) : Bool :=
   σ == .any
@@ -454,8 +396,9 @@ def exportParamShapeOk (_tbl : Array Bool) (σ : Shape.Shape) : Bool :=
 /-- Kernel-reducible soundness check for an `ArrLayout` over `F`:
 1. `Fir.Shape.check F L.cert = true` (every variable/param/join/ret obeys `ValOk`);
 2. `Fir.ShapeInfer.flowsOkArr F L.cert = true` (packed arrays never cross into mismatched kinds);
-3. Every raw scalar register/return width `w` is justified by `σ.le (.natLt w.size) = true` and
-   never collides with a `.case` scrutinee or `.proj _ natSucc _` target;
+3. Every raw scalar register/return width `w` is justified by its shape (`natFitOk`: a bound
+   below `w.size`, or any `Nat` at width 64, whose arithmetic the lowering overflow-checks) and
+   never collides with a non-`Nat` `.case` scrutinee;
 4. Exported functions have tagged SysV scalar ABI and no packed-array parameter assumptions;
 5. Every array primitive has consistent static `ElemKind` and fitting element shapes. -/
 def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
@@ -464,13 +407,13 @@ def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
   Fir.ShapeInfer.flowsOkArr F L.cert &&
   F.funs.toList.all (fun (f, fd) =>
     let fs := L.cert.fn f
-    let bad := switchOrSuccVars F.known fd.body .leaf
+    let bad := nonNatSwitchVars F.known fd.body .leaf
     let vm := L.vars.getD f .leaf
     let varsOk := vm.toList.all fun (x, w) =>
-      !bad.contains x && (fs.var x).le (.natLt w.size)
+      !bad.contains x && natFitOk (fs.var x) w
     let retOk := match L.retWidth f with
       | none => true
-      | some w => !F.exports.contains f && fs.ret.le (.natLt w.size)
+      | some w => !F.exports.contains f && natFitOk fs.ret w
     varsOk && retOk && arrCodeConsistent F L.cert fs fd.body) &&
   F.exports.all fun f =>
     match F.fun? f with
@@ -480,43 +423,399 @@ def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
       (L.retWidth f).isNone &&
         fd.params.all fun p => (L.varWidth f p.1).isNone && exportParamShapeOk tbl (fs.var p.1)
 
-/-- Empty/boxed fallback `ArrLayout` (every register tagged, every array `.boxed`). Always passes
-`arrLayoutOk` on any program `F`. -/
+/-- Empty/boxed fallback `ArrLayout` (every register tagged, every array `.boxed`). It passes
+`arrLayoutOk` on a program without `toLimbs`/`ofLimbs`; on one with them it never does, since
+their limb arrays must be packed 64-bit words (`arrPrimConsistent`), and the lowering then
+refuses with the binding named (`arrLayoutRefusal`). -/
 def trivialArrLayout (F : Fir.Program) : ArrLayout :=
   { cert := Fir.ShapeInfer.trivial F }
 
-/-- Untrusted producer of `ArrLayout` from `F`, verified by `arrLayoutOk F`. -/
+/-! ### Per-function repair of a certificate (untrusted)
+
+When the inferred certificate fails `arrLayoutOk`'s certificate checks, only the functions that
+fail lose their shapes, instead of the whole program. Nothing here is trusted: the result is
+re-validated by `arrLayoutOk` (`ArrayNative.verifiedArrLayout`, `ArrayInline.lowerNative`). -/
+
+mutual
+/-- The functions a body calls or tail-calls. -/
+def calleesCode : Fir.Code → List Fir.FunId
+  | .bind _ (.call g _) k => g :: calleesCode k
+  | .bind _ _ k => calleesCode k
+  | .jp _ _ _ b k => calleesCode b ++ calleesCode k
+  | .case _ alts d => calleesAlts alts ++ calleesOpt d
+  | .tcall g _ => [g]
+  | .jmp .. | .ret _ | .trap => []
+def calleesAlts : List Fir.Alt → List Fir.FunId
+  | [] => []
+  | .mk _ b :: rest => calleesCode b ++ calleesAlts rest
+def calleesOpt : Option Fir.Code → List Fir.FunId
+  | none => []
+  | some c => calleesCode c
+end
+
+mutual
+/-- The bindings `x := call g _` of a body, as `(x, g)`. -/
+def callBinds : Fir.Code → List (Fir.Var × Fir.FunId)
+  | .bind x (.call g _) k => (x, g) :: callBinds k
+  | .bind _ _ k => callBinds k
+  | .jp _ _ _ b k => callBinds b ++ callBinds k
+  | .case _ alts d => callBindsAlts alts ++ callBindsOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => []
+def callBindsAlts : List Fir.Alt → List (Fir.Var × Fir.FunId)
+  | [] => []
+  | .mk _ b :: rest => callBinds b ++ callBindsAlts rest
+def callBindsOpt : Option Fir.Code → List (Fir.Var × Fir.FunId)
+  | none => []
+  | some c => callBinds c
+end
+
+mutual
+/-- The functions a body tail-calls. -/
+def tcallees : Fir.Code → List Fir.FunId
+  | .bind _ _ k => tcallees k
+  | .jp _ _ _ b k => tcallees b ++ tcallees k
+  | .case _ alts d => tcalleesAlts alts ++ tcalleesOpt d
+  | .tcall g _ => [g]
+  | .jmp .. | .ret _ | .trap => []
+def tcalleesAlts : List Fir.Alt → List Fir.FunId
+  | [] => []
+  | .mk _ b :: rest => tcallees b ++ tcalleesAlts rest
+def tcalleesOpt : Option Fir.Code → List Fir.FunId
+  | none => []
+  | some c => tcallees c
+end
+
+/-- The shapes of a function that state nothing: every parameter, variable, join parameter and
+the result `any`. Every rule of the checker has an `any` conclusion, so such a function checks
+as soon as each function it calls takes `any` parameters. -/
+def genericFunShapes (fd : Fir.Fun) : Fir.Shape.FunShapes :=
+  { params := fd.params.map fun _ => .any
+    joins := (joinParams fd.body).foldl (init := .leaf) fun m (j, xs) =>
+      m.insert j (xs.map fun _ => .any) }
+
+/-- `fs` with its parameters (declared and as variables) at `any`. -/
+def anyParams (fd : Fir.Fun) (fs : Fir.Shape.FunShapes) : Fir.Shape.FunShapes :=
+  { fs with
+    params := fd.params.map fun _ => .any
+    vars := fd.params.foldl (init := fs.vars) fun m p => m.insert p.1 .any }
+
+/-- Function `f`'s part of `arrLayoutOk`'s certificate checks (the raw registers aside): its
+shapes check, its flows keep packed element kinds, its array primitives agree with their static
+element kinds, and an export's parameters are `any`. -/
+def funCertOk (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (tbl : Array Bool) (f : Nat)
+    (fd : Fir.Fun) : Bool :=
+  let fs := sc.fn f
+  Fir.Shape.funOk F sc f fd &&
+    Fir.ShapeInfer.codeFlowsData F sc tbl fs fd.body &&
+    arrCodeConsistent F sc fs fd.body &&
+    (!F.exports.contains f || fd.params.all fun p => exportParamShapeOk tbl (fs.var p.1))
+
+/-- The narrowest widening of a failing function: the results of its calls into functions
+whose result does not fit, and its own result where a tail call's does not fit, become `any`.
+`none` when nothing widens, so the function must become generic instead. -/
+def widenCalls (sc : Fir.Shape.ShapeCert) (fd : Fir.Fun) (fs : Fir.Shape.FunShapes) :
+    Option Fir.Shape.FunShapes :=
+  let xs := (callBinds fd.body).filter fun (x, g) =>
+    fs.var x != .any && !((sc.fn g).ret.le (fs.var x))
+  let retBad := fs.ret != .any && (tcallees fd.body).any fun g => !((sc.fn g).ret.le fs.ret)
+  if xs.isEmpty && !retBad then none
+  else some
+    { fs with
+      vars := xs.foldl (init := fs.vars) fun m (x, _) => m.insert x .any
+      ret := if retBad then .any else fs.ret }
+
+/-- One round over the failing functions `bad`: each is widened at its calls if that changes
+it, else made generic, and then every callee of a generic function takes `any` parameters.
+The flag is whether anything changed. -/
+def repairRound (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (bad : List (Nat × Fir.Fun)) :
+    Fir.Shape.ShapeCert × Bool :=
+  let (sc1, generic, changed) := bad.foldl (init := (sc, ([] : List Fir.Fun), false))
+    fun (c, gs, ch) (f, fd) =>
+      match widenCalls c fd (c.fn f) with
+      | some fs => ({ c with funs := c.funs.insert f fs }, gs, true)
+      | none =>
+        let g := genericFunShapes fd
+        let cur := c.fn f
+        let already := cur.params.all (· == .any) && cur.ret == .any &&
+          cur.vars.toList.all (·.2 == .any) && cur.joins.toList.all (·.2.all (· == .any))
+        let ch' := ch || !already
+        ({ c with funs := c.funs.insert f g }, fd :: gs, ch')
+  let sc2 := (generic.flatMap fun fd => calleesCode fd.body).foldl (init := sc1) fun c g =>
+    match F.fun? g with
+    | some gd => { c with funs := c.funs.insert g (anyParams gd (c.fn g)) }
+    | none => c
+  (sc2, changed)
+
+/-- Repair rounds until every function passes `funCertOk`; `none` when the data table fails,
+when a round changes nothing, or when the fuel runs out. -/
+def repairLoop (F : Fir.Program) : Nat → Fir.Shape.ShapeCert → Option Fir.Shape.ShapeCert
+  | 0, _ => none
+  | fuel + 1, sc =>
+    let tbl := Fir.ShapeInfer.allBoxedTable sc
+    if !(Fir.Shape.wfOk sc && Fir.ShapeInfer.allBoxedTableOk sc tbl) then none
+    else
+      let bad := F.funs.toList.filter fun (f, fd) => !funCertOk F sc tbl f fd
+      if bad.isEmpty then some sc
+      else
+        let (sc', changed) := repairRound F sc bad
+        if changed then repairLoop F fuel sc' else none
+
+/-- **The certificate with only its failing functions demoted.** Each round that does not stop
+widens a variable or a result to `any` or makes a function generic, so the number of positions
+bounds the rounds. -/
+def repairCert (F : Fir.Program) (sc : Fir.Shape.ShapeCert) : Option Fir.Shape.ShapeCert :=
+  let positions := F.funs.toList.foldl (init := 1) fun n (_, fd) =>
+    n + fd.params.length + fd.vars + 2
+  repairLoop F positions sc
+
+/-- The raw layout a checked certificate allows: each register and result proposed on its own
+(`varsOk`, `retOk`), with nothing raw at an export. -/
+def layoutOfCert (F : Fir.Program) (sc : Fir.Shape.ShapeCert) : ArrLayout :=
+  let (vars, rets) := F.funs.toList.foldl
+    (init := ((.leaf : Src.NatMap (Src.NatMap Src.Width)), (.leaf : Src.NatMap Src.Width)))
+    fun (vmAll, rmAll) (f, fd) =>
+      let fs := sc.fn f
+      let isExp := F.exports.contains f
+      let expPs : Src.NatSet :=
+        if isExp then Src.NatSet.ofList (fd.params.map (·.1)) else .leaf
+      let bad := nonNatSwitchVars F.known fd.body expPs
+      let addIfRaw (m : Src.NatMap Src.Width) (x : Fir.Var) (σ : Shape.Shape) :=
+        if bad.contains x then m
+        else match rawWidthOf σ with
+          | some w => m.insert x w
+          | none => m
+      let vm0 := (fd.params.zip fs.params).foldl (init := (.leaf : Src.NatMap Src.Width))
+        fun m (p, σ) => addIfRaw m p.1 σ
+      let vm1 := fs.vars.toList.foldl (init := vm0) fun m (x, σ) => addIfRaw m x σ
+      let vm2 := (joinParams fd.body).foldl (init := vm1) fun m (j, xs) =>
+        (xs.zip (fs.join j)).foldl (init := m) fun m (x, σ) => addIfRaw m x σ
+      let vmAll' := if vm2.toList.isEmpty then vmAll else vmAll.insert f vm2
+      let rmAll' :=
+        if isExp then rmAll
+        else match rawWidthOf fs.ret with
+          | some w => rmAll.insert f w
+          | none => rmAll
+      (vmAll', rmAll')
+  { cert := sc, vars, rets }
+
+/-! ### Demotion of raw registers that only feed tagged positions (untrusted)
+
+`layoutOfCert` proposes every register on its own. A raw 64-bit register that flows into a
+tagged position (a tagged parameter of a callee or join point, a tagged result, an operand the
+lowering reads tagged) is converted there by `Rt.LowerRaw.toTagged`: a test against `2^63` and
+a retag. When the register is computed from tagged operands anyway, computing it tagged avoids
+the conversion, which otherwise runs on every pass of a loop or recursion. Likewise a raw result
+whose every call site wants it tagged costs a conversion at every call, and a tail call from a
+function with a tagged result becomes a call.
+
+`demote` drops a register only when every use of it is a tagged position and the first of them
+follows its binding with no branch in between, and a result only when every call site of the
+function takes it tagged. So the test against `2^63` moves at most from the use to the
+definition on the same straight-line path, or from the caller after the return to the callee
+before it: an execution that passed the old test passes the new one with the same values, and
+the range of values a program computes in is unchanged (stated precisely at `demote`). Like any
+proposal, its result is checked by `arrLayoutOk` in `inferArr`. Only 64-bit entries whose shape is an unbounded
+natural or one below `2^63` are dropped: a `UInt64` keeps its raw register. -/
+
+/-- Whether a raw 64-bit register or result of shape `σ` may be held tagged instead: an unbounded
+natural, or a natural below `2^63`. -/
+def demotableShape (σ : Shape.Shape) : Bool :=
+  !σ.le (.natLt (2 ^ 64)) || σ.le (.natLt (2 ^ 63))
+
+namespace Demote
+
+/-- Register `x` of `f` is raw at 64 bits with a demotable shape. -/
+def rawVar (L : ArrLayout) (f x : Nat) : Bool :=
+  L.varWidth f x == some .w64 && demotableShape ((L.cert.fn f).var x)
+
+/-- The result of `g` is raw at 64 bits with a demotable shape. -/
+def rawRet (L : ArrLayout) (g : Nat) : Bool :=
+  L.retWidth g == some .w64 && demotableShape (L.cert.fn g).ret
+
+def taggedArg (L : ArrLayout) (f : Nat) : Fir.Arg → Bool
+  | .var y => (L.varWidth f y).isNone
+  | _ => true
+
+/-- A right-hand side whose value is as cheap to compute tagged as raw: a `Nat` primitive or
+projection over tagged operands, a copy of a tagged register or literal, or a call (whose result
+representation is the callee's). -/
+def taggedDef (L : ArrLayout) (f : Nat) : Fir.Rhs → Bool
+  | .prim (.word _ _) _ => false
+  | .prim _ as => as.all (taggedArg L f)
+  | .proj y _ _ => (L.varWidth f y).isNone
+  | .arg a => taggedArg L f a
+  | .call _ _ => true
+  | .ctor .. => false
+
+/-- The uses of registers in one walk: `(x, tagged)` per use. -/
+abbrev Uses := List (Fir.Var × Bool)
+
+def addUses (us : Uses) (tagged : Bool) (as : List Fir.Arg) : Uses :=
+  as.foldl (init := us) fun us a =>
+    match a with
+    | .var y => (y, tagged) :: us
+    | _ => us
+
+/-- Arguments flowing into the parameters `ps` of function `g`. -/
+def addFlows (L : ArrLayout) (us : Uses) (g : Nat) (ps : List Fir.Var) (as : List Fir.Arg) :
+    Uses :=
+  let us := (as.zip ps).foldl (init := us) fun us (a, p) =>
+    addUses us (L.varWidth g p).isNone [a]
+  addUses us false (as.drop ps.length)
+
+def calleeParams (F : Fir.Program) (g : Nat) : List Fir.Var :=
+  match F.fun? g with
+  | some gd => gd.params.map (·.1)
+  | none => []
+
+/-- The context of one function's walk. -/
+structure Cx where
+  L : ArrLayout
+  F : Fir.Program
+  f : Nat
+  jps : List (Fir.JoinId × List Fir.Var)
+
+/-- The uses in one right-hand side bound to `x`. -/
+def rhsUses (cx : Cx) (us : Uses) (x : Fir.Var) : Fir.Rhs → Uses
+  | .call g as => addFlows cx.L us g (calleeParams cx.F g) as
+  | .prim op as =>
+    match op, Rt.Lower.compareOf op with
+    | .word _ _, _ => addUses us false as
+    | _, some _ => addUses us false as
+    | _, none =>
+      addUses us ((cx.L.varWidth cx.f x).isNone || !Rt.LowerRaw.isNatRaw64 op as) as
+  | .arg a => addUses us (cx.L.varWidth cx.f x).isNone [a]
+  | .ctor _ as => addUses us true as
+  | .proj y _ _ => (y, false) :: us
+
+mutual
+def usesCode (cx : Cx) : Fir.Code → Uses → Uses
+  | .bind x r k, us => usesCode cx k (rhsUses cx us x r)
+  | .jp _ _ _ b k, us => usesCode cx k (usesCode cx b us)
+  | .case x alts dflt, us => usesOpt cx dflt (usesAlts cx alts ((x, false) :: us))
+  | .jmp j as, us => addFlows cx.L us cx.f ((cx.jps.lookup j).getD []) as
+  | .ret a, us => addUses us (cx.L.retWidth cx.f).isNone [a]
+  | .tcall g as, us => addFlows cx.L us g (calleeParams cx.F g) as
+  | .trap, us => us
+def usesAlts (cx : Cx) : List Fir.Alt → Uses → Uses
+  | [], us => us
+  | .mk _ b :: rest, us => usesAlts cx rest (usesCode cx b us)
+def usesOpt (cx : Cx) : Option Fir.Code → Uses → Uses
+  | none, us => us
+  | some c, us => usesCode cx c us
+end
+
+def argsMention (x : Fir.Var) (as : List Fir.Arg) : Bool := as.contains (.var x)
+
+def rhsMentions (x : Fir.Var) : Fir.Rhs → Bool
+  | .call _ as | .prim _ as | .ctor _ as => argsMention x as
+  | .arg a => a == .var x
+  | .proj y _ _ => y == x
+
+/-- Whether the straight-line continuation `k` of `x`'s binding uses `x` before any branch,
+join point or `trap`. -/
+def usedOnSpine (x : Fir.Var) : Fir.Code → Bool
+  | .bind _ r k => rhsMentions x r || usedOnSpine x k
+  | .jmp _ as | .tcall _ as => argsMention x as
+  | .ret a => a == .var x
+  | .jp .. | .case .. | .trap => false
+
+mutual
+/-- The registers of a body that `demote` may drop at their binding: raw, demotable, cheaply
+computed tagged, every use tagged (`tagged`), and used on the binding's spine. -/
+def dropCode (cx : Cx) (tagged : Fir.Var → Bool) : Fir.Code → List Fir.Var → List Fir.Var
+  | .bind x r k, d =>
+    let d := if rawVar cx.L cx.f x && taggedDef cx.L cx.f r && tagged x && usedOnSpine x k
+      then x :: d else d
+    dropCode cx tagged k d
+  | .jp _ _ _ b k, d => dropCode cx tagged k (dropCode cx tagged b d)
+  | .case _ alts dflt, d => dropOpt cx tagged dflt (dropAlts cx tagged alts d)
+  | .jmp .., d | .ret _, d | .tcall .., d | .trap, d => d
+def dropAlts (cx : Cx) (tagged : Fir.Var → Bool) : List Fir.Alt → List Fir.Var → List Fir.Var
+  | [], d => d
+  | .mk _ b :: rest, d => dropAlts cx tagged rest (dropCode cx tagged b d)
+def dropOpt (cx : Cx) (tagged : Fir.Var → Bool) : Option Fir.Code → List Fir.Var → List Fir.Var
+  | none, d => d
+  | some c, d => dropCode cx tagged c d
+end
+
+/-- What one round drops: registers as `(f, x)`, and results. -/
+structure Drop where
+  vars : List (Nat × Fir.Var) := []
+  rets : List Nat := []
+
+/-- The functions some call site of which takes the result raw: a call into a raw register, or
+a tail call from another function with a raw result (a self tail call returns the result as
+it is). -/
+def rawCallers (F : Fir.Program) (L : ArrLayout) : Src.NatSet :=
+  F.funs.toList.foldl (init := .leaf) fun s (f, fd) =>
+    let s := (callBinds fd.body).foldl (init := s) fun s (x, g) =>
+      if (L.varWidth f x).isSome then s.insert g else s
+    (tcallees fd.body).foldl (init := s) fun s g =>
+      if g != f && (L.retWidth f).isSome then s.insert g else s
+
+/-- One round over every function. -/
+def round (F : Fir.Program) (L : ArrLayout) : Drop :=
+  let raw := rawCallers F L
+  let rets := L.rets.toList.filterMap fun (g, _) =>
+    if rawRet L g && !raw.contains g then some g else none
+  F.funs.toList.foldl (init := { rets }) fun d (f, fd) =>
+    let cx : Cx := { L, F, f, jps := joinParams fd.body }
+    let us := usesCode cx fd.body []
+    let tagged := fun x => us.any (·.1 == x) && us.all fun (y, t) => y != x || t
+    let xs := dropCode cx tagged fd.body []
+    { d with vars := xs.map (f, ·) ++ d.vars }
+
+/-- `L` without the entries of `d`. -/
+def apply (L : ArrLayout) (d : Drop) : ArrLayout :=
+  { L with
+    vars := d.vars.foldl (init := L.vars) fun m (f, x) => m.modify f (·.erase x)
+    rets := d.rets.foldl (init := L.rets) fun m g => m.erase g }
+
+def loop (F : Fir.Program) : Nat → ArrLayout → ArrLayout
+  | 0, L => L
+  | fuel + 1, L =>
+    let d := round F L
+    if d.vars.isEmpty && d.rets.isEmpty then L else loop F fuel (apply L d)
+
+end Demote
+
+/-- **`L` with its raw registers and results that only feed tagged positions demoted.**
+
+A 64-bit register `x` of shape `demotableShape` is dropped when (`Demote.dropCode`): it is bound
+to a `Nat` primitive or projection over tagged operands, a copy, or a call (`taggedDef`); every
+use of it is a tagged position, so the lowering converts it with `checked64` at each use; and
+its binding's straight-line continuation reaches a use before any `case`, join point or `trap`
+(`usedOnSpine`). A 64-bit result of such a shape is dropped when no call site takes it raw: no
+call binds it to a raw register and no other function with a raw result tail-calls it
+(`rawCallers`).
+
+Guarantee: no execution of the lowered program that finishes under `L` stops under `demote F L`,
+and both compute the same values. The only test a demotion adds is the `2^63` bound of a tagged
+word, on the value that `checked64` tests under `L` at the first use (for a register) or right
+after the return (for a result), and on every path that use or return follows the new test
+with no branch in between. An execution that already stops may stop at the new test instead.
+
+Each round that does not stop drops at least one entry, so the number of entries bounds the
+rounds. -/
+def demote (F : Fir.Program) (L : ArrLayout) : ArrLayout :=
+  let entries := L.rets.size + L.vars.toList.foldl (init := 1) fun n (_, m) => n + m.size
+  Demote.loop F entries L
+
+/-- Untrusted producer of `ArrLayout` from `F`, verified by `arrLayoutOk F`: the inferred
+certificate with its raw registers, demoted where they only feed tagged positions (`demote`);
+where that fails, the certificate repaired per function (`repairCert`); the trivial layout only
+when the repair fails. -/
 def inferArr (F : Fir.Program) : ArrLayout :=
   let (sc, ok) := Fir.ShapeInfer.run F
-  if !ok then trivialArrLayout F
+  let cand := demote F (layoutOfCert F sc)
+  if ok && arrLayoutOk F cand then cand
   else
-    let (vars, rets) := F.funs.toList.foldl
-      (init := ((.leaf : Src.NatMap (Src.NatMap Src.Width)), (.leaf : Src.NatMap Src.Width)))
-      fun (vmAll, rmAll) (f, fd) =>
-        let fs := sc.fn f
-        let isExp := F.exports.contains f
-        let expPs : Src.NatSet :=
-          if isExp then Src.NatSet.ofList (fd.params.map (·.1)) else .leaf
-        let bad := switchOrSuccVars F.known fd.body expPs
-        let addIfRaw (m : Src.NatMap Src.Width) (x : Fir.Var) (σ : Shape.Shape) :=
-          if bad.contains x then m
-          else match σ.slot with
-            | .raw w => if σ.le (.natLt w.size) then m.insert x w else m
-            | _ => m
-        let vm0 := (fd.params.zip fs.params).foldl (init := (.leaf : Src.NatMap Src.Width))
-          fun m (p, σ) => addIfRaw m p.1 σ
-        let vm1 := fs.vars.toList.foldl (init := vm0) fun m (x, σ) => addIfRaw m x σ
-        let vm2 := (joinParams fd.body).foldl (init := vm1) fun m (j, xs) =>
-          (xs.zip (fs.join j)).foldl (init := m) fun m (x, σ) => addIfRaw m x σ
-        let vmAll' := if vm2.toList.isEmpty then vmAll else vmAll.insert f vm2
-        let rmAll' :=
-          if isExp then rmAll
-          else match fs.ret.slot with
-            | .raw w => if fs.ret.le (.natLt w.size) then rmAll.insert f w else rmAll
-            | _ => rmAll
-        (vmAll', rmAll')
-    let cand : ArrLayout := { cert := sc, vars, rets }
-    if arrLayoutOk F cand then cand else trivialArrLayout F
+    match repairCert F (if ok then sc else Fir.ShapeInfer.infer F) with
+    | none => trivialArrLayout F
+    | some sc' =>
+      let cand' := demote F (layoutOfCert F sc')
+      if arrLayoutOk F cand' then cand' else trivialArrLayout F
 
 end Raw
 

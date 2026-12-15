@@ -192,6 +192,16 @@ private theorem arrayForceSlots_mem {op : ArrayOp} {args : List Slot} {sα : Slo
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨-, rfl⟩ := h
       intro s hs; exact List.mem_cons_of_mem _ hs
+    | toLimbs | ofLimbs =>
+      cases rest with
+      | nil =>
+        simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        intro s hs
+        simp only [List.mem_singleton] at hs
+        subst hs
+        exact List.mem_cons_self ..
+      | cons _ _ => simp [Program.arrayForceSlots] at h
 
 private theorem limbForceSlots_mem {op : LimbOp} {args toForce : List Slot}
     (h : Program.limbForceSlots op args = some toForce) : ∀ s ∈ toForce, s ∈ args := by
@@ -298,6 +308,49 @@ private theorem safeVal_mkArray {p : Program} {ann : Relevance.Ann} {ch : Releva
       simp only [List.mem_singleton] at hy; subst hy
       exact safeVal_mkList hxs h2
 
+/-- A string literal's constructor form (E9) is safe: its fields are a byte array of word towers
+and the marker. -/
+private theorem safeVal_strExpand {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {s : String} {e : Value} (h : p.strExpand? s = some e) : SafeVal p ann ch e := by
+  unfold Program.strExpand? at h
+  cases hcs : p.known.stringOfByteArray with
+  | none => simp [hcs] at h
+  | some cs =>
+    cases hb : p.strBytes? s with
+    | none => simp [hcs, hb] at h
+    | some b =>
+      simp only [hcs, hb, Option.some.injEq] at h
+      subst h
+      unfold Program.strBytes? at hb
+      split at hb
+      · rename_i cb u8 bytes _ _ hbytes
+        cases harr : p.mkArray? (.val (.irr (some (.const u8 [])) [] [])) bytes with
+        | none => simp [harr] at hb
+        | some arr =>
+          simp only [harr, Option.map_some, Option.some.injEq] at hb
+          subst hb
+          have hsa : SafeVal p ann ch arr := safeVal_mkArray (fun x hx => by
+            obtain ⟨_, _, hx'⟩ := mem_of_mapM_some hbytes x hx
+            exact safeVal_mkWord hx') harr
+          refine .con fun y hy => ?_
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+          rcases hy with rfl | rfl
+          · refine .con fun z hz => ?_
+            simp only [List.mem_singleton] at hz
+            subst hz
+            exact hsa
+          · exact .irr ..
+      · cases hb
+
+private theorem safe_ctorForm {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {v : Value} (h : SafeVal p ann ch v) : SafeVal p ann ch (p.ctorForm v) := by
+  cases v with
+  | str t =>
+    cases he : p.strExpand? t with
+    | none => simp only [Program.ctorForm, he, Option.getD_none]; exact h
+    | some e => simp only [Program.ctorForm, he, Option.getD_some]; exact safeVal_strExpand he
+  | _ => exact h
+
 private theorem safeVal_mkProd {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
     {cA cB : CId} {va vb v : Value} (ha : SafeVal p ann ch va) (hb : SafeVal p ann ch vb)
     (h : p.mkProd? cA cB va vb = some v) : SafeVal p ann ch v := by
@@ -330,7 +383,10 @@ private theorem safe_selectRule {p : Program} {ann : Relevance.Ann} {ch : Releva
     {ind np j : Nat} {major : Value} {fields : List Slot}
     (hm : SafeVal p ann ch major) (hsel : p.selectRule ind np major = some (j, fields)) :
     ∀ s ∈ fields, SafeSlot p ann ch s := by
-  cases major with
+  obtain ⟨major', hcf⟩ : ∃ m, p.ctorForm major = m := ⟨_, rfl⟩
+  rw [← Program.selectRule_ctorForm, hcf] at hsel
+  have hm' : SafeVal p ann ch major' := by rw [← hcf]; exact safe_ctorForm hm
+  cases major' with
   | lit m =>
     simp only [Program.selectRule] at hsel
     split at hsel
@@ -343,7 +399,7 @@ private theorem safe_selectRule {p : Program} {ann : Relevance.Ann} {ch : Releva
         exact .val (.lit _)
     · cases hsel
   | con c lsv ps fs =>
-    cases hm with
+    cases hm' with
     | con hfs =>
       simp only [Program.selectRule] at hsel
       cases hd : p.decl? c with
@@ -361,6 +417,7 @@ private theorem safe_selectRule {p : Program} {ann : Relevance.Ann} {ch : Releva
             exact .val (hfs v hv)
           · cases hsel
         | _ => simp at hsel
+  | str t => simp [Program.selectRule, Program.ctorForm_str hcf] at hsel
   | _ => simp [Program.selectRule] at hsel
 
 private theorem safe_subsingleton_fields {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
@@ -459,8 +516,11 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           refine ⟨fun v hv => ?_, fun c' hstep => by cases hstep; exact hpe⟩
           rw [eval_proj] at hv
           obtain ⟨v0, hv0, hpf⟩ := bind_ok_inv hv
-          have hsv0 := ihStep Step.proj hpe v0 hv0
-          cases v0 with
+          have hsv0' := ihStep Step.proj hpe v0 hv0
+          obtain ⟨v0', hcf⟩ : ∃ w, p.ctorForm v0 = w := ⟨_, rfl⟩
+          rw [← Program.projectField_ctorForm, hcf] at hpf
+          have hsv0 : SafeVal p ann ch v0' := by rw [← hcf]; exact safe_ctorForm hsv0'
+          cases v0' with
           | con c0 lsv ps fs =>
             cases hsv0 with
             | con hfs =>
@@ -475,6 +535,7 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
                     exact hfs w (List.mem_iff_getElem?.2 ⟨i, hfi⟩)
                 · cases hpf
               · cases hpf
+          | str t => simp [Program.projectField, Program.ctorForm_str hcf] at hpf
           | _ => simp [Program.projectField] at hpf
         | app f a m r =>
           have hpf : SafeState p ann ch (.eval k ls ρ f) :=
@@ -968,7 +1029,8 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
             have hvs : ∀ x ∈ vs, SafeVal p ann ch x :=
               ihStep (Step.arrayArgs hfs) (hStep _ (Step.arrayArgs hfs)) vs hfa
-            rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+            rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩ |
+              ⟨_, cU, ws, hm, hws⟩
             · exact .lit n
             · exact safeVal_asArray (hvs a ha) has v hx
             · exact hvs v hvmem
@@ -977,6 +1039,9 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
               · exact hvs y h1
               · exact safeVal_asArray (hvs a ha) has y hy'
               · exact safeVal_asList (hvs lv hlv) has y hy'
+            · exact safeVal_mkArray (fun y hy => by
+                obtain ⟨n, hn⟩ := hws y hy
+                exact safeVal_mkWord hn) hm
         | limb op =>
           have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → SafeState p ann ch c' := by
             intro c' hstep
@@ -2146,9 +2211,8 @@ private theorem goodFrame_arg {p : Program} {ann : Relevance.Ann} {ch : Relevanc
     · exact h'
 
 private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
-    (hf : Facts p ann ch) {c : CId} (hc : c ∈ ch.reached)
-    (hwl : (∃ w op thm, p.table.resolveOf c = some (.word w op thm)) ∨
-           (∃ op thm, p.table.resolveOf c = some (.limb op thm)))
+    (hfin : ∀ fin, p.known.finMk = some fin →
+      ∃ sf lv ind cidx np ty, p.decl? fin = some (.ctor sf lv ind cidx np 2 ty))
     {w' : Width} {n : Nat} {v : Value}
     (hm : p.mkWord? w' n = some v) :
     GoodVal p ann ch v ∧ SortWhole p ann v := by
@@ -2163,8 +2227,7 @@ private theorem good_mkWord {p : Program} {ann : Relevance.Ann} {ch : Relevance.
       | some fin =>
         simp [Program.mkWord?, h1, h2, h3] at hm
         subst hm
-        obtain ⟨⟨sf, lv, ind, cidx, np, ty, hdfin⟩, -⟩ :=
-          hf.canon.finProof c hc hwl fin h3
+        obtain ⟨sf, lv, ind, cidx, np, ty, hdfin⟩ := hfin fin h3
         refine ⟨.con ⟨fun i v hi hirr => ?_, fun i v hi hirr => ?_⟩ (fun v1 hv1 => ?_) (fun v1 hv1 => ?_), sortWhole_con⟩
         · cases i with
           | zero => cases hi; simp [Value.isIrr] at hirr
@@ -2342,6 +2405,127 @@ private theorem mkWord_isIrr_false {p : Program} {w : Width} {n : Nat} {v : Valu
   cases h3 : p.known.finMk <;> simp [h3] at h
   subst h; rfl
 
+/-- A constructor value none of whose fields is a marker. -/
+private theorem good_con_of_relevant {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {c : CId} {ls : Levels} {ps : List Slot} {fs : List Value}
+    (hfs : ∀ v ∈ fs, (GoodVal p ann ch v ∧ SortWhole p ann v) ∧ v.isIrr = false) :
+    GoodVal p ann ch (.con c ls ps fs) ∧ SortWhole p ann (.con c ls ps fs) := by
+  have hnirr : ∀ i (v : Value), fs[i]? = some v → v.isIrr = true → False := fun i v hi hirr => by
+    rw [(hfs v (List.mem_iff_getElem?.2 ⟨i, hi⟩)).2] at hirr
+    cases hirr
+  exact ⟨.con ⟨fun i v hi hirr => (hnirr i v hi hirr).elim, fun i v hi hirr => (hnirr i v hi hirr).elim⟩
+    (fun v hv => (hfs v hv).1.1) (fun v hv => (hfs v hv).1.2), sortWhole_con⟩
+
+private theorem good_mkList_relevant {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    {sα : Slot} :
+    ∀ {xs : List Value} {v : Value},
+      (∀ x ∈ xs, (GoodVal p ann ch x ∧ SortWhole p ann x) ∧ x.isIrr = false) →
+      p.mkList? sα xs = some v →
+      GoodVal p ann ch v ∧ SortWhole p ann v ∧ v.isIrr = false
+  | [], _, _, h => by
+    unfold Program.mkList? at h
+    cases h1 : p.known.listNil with
+    | none => simp [h1] at h
+    | some cn =>
+      simp only [h1, Bind.bind, Option.bind, Option.pure_def, Option.some.injEq] at h; subst h
+      have hg := good_con_of_relevant (p := p) (ann := ann) (ch := ch) (c := cn) (ls := [0])
+        (ps := [sα]) (fs := []) (fun _ hm => by cases hm)
+      exact ⟨hg.1, hg.2, rfl⟩
+  | x :: xs, _, hxs, h => by
+    unfold Program.mkList? at h
+    cases h1 : p.known.listCons with
+    | none => simp [h1] at h
+    | some lc =>
+      simp only [h1, Bind.bind, Option.bind] at h
+      cases h2 : p.mkList? sα xs with
+      | none => simp [h2] at h
+      | some tl =>
+        simp only [h2, Option.pure_def, Option.some.injEq] at h; subst h
+        obtain ⟨htlg, htlw, htln⟩ :=
+          good_mkList_relevant (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) h2
+        have hg := good_con_of_relevant (p := p) (ann := ann) (ch := ch) (c := lc) (ls := [0])
+          (ps := [sα]) (fs := [x, tl]) fun y hy => by
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+            rcases hy with rfl | rfl
+            · exact hxs _ (List.mem_cons_self ..)
+            · exact ⟨⟨htlg, htlw⟩, htln⟩
+        exact ⟨hg.1, hg.2, rfl⟩
+
+/-- A string literal's constructor form (E9) is good: its markers sit at field 1 of
+`String.ofByteArray` and of `Fin.mk`, constructors of two fields (`Canonical.strProof`). -/
+private theorem good_strExpand {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    (hf : Facts p ann ch) {s : String} {e : Value} (h : p.strExpand? s = some e) :
+    GoodVal p ann ch e ∧ SortWhole p ann e := by
+  unfold Program.strExpand? at h
+  cases hcs : p.known.stringOfByteArray with
+  | none => simp [hcs] at h
+  | some cs =>
+    obtain ⟨⟨⟨sf, lv, ind, cidx, np, ty, hdcs⟩, -⟩, hfin⟩ := hf.canon.strProof cs hcs
+    cases hb : p.strBytes? s with
+    | none => simp [hcs, hb] at h
+    | some b =>
+      simp only [hcs, hb, Option.some.injEq] at h
+      subst h
+      unfold Program.strBytes? at hb
+      split at hb
+      · rename_i cb u8 bytes _ _ hbytes
+        cases harr : p.mkArray? (.val (.irr (some (.const u8 [])) [] [])) bytes with
+        | none => simp [harr] at hb
+        | some arr =>
+          simp only [harr, Option.map_some, Option.some.injEq] at hb
+          subst hb
+          have hga : (GoodVal p ann ch arr ∧ SortWhole p ann arr) ∧ arr.isIrr = false := by
+            unfold Program.mkArray? at harr
+            cases h1 : p.known.arrayMk with
+            | none => simp [h1] at harr
+            | some cm =>
+              simp only [h1, Bind.bind, Option.bind] at harr
+              cases h2 : p.mkList? (.val (.irr (some (.const u8 [])) [] [])) bytes with
+              | none => simp [h2] at harr
+              | some l =>
+                simp only [h2, Option.pure_def, Option.some.injEq] at harr
+                subst harr
+                obtain ⟨hlg, hlw, hln⟩ := good_mkList_relevant (ann := ann) (ch := ch) (fun x hx => by
+                  obtain ⟨_, _, hx'⟩ := mem_of_mapM_some hbytes x hx
+                  exact ⟨good_mkWord (fun fin h3 => (hfin fin h3).1) hx', mkWord_isIrr_false hx'⟩) h2
+                refine ⟨good_con_of_relevant fun y hy => ?_, rfl⟩
+                simp only [List.mem_singleton] at hy
+                subst hy
+                exact ⟨⟨hlg, hlw⟩, hln⟩
+          have hgb := good_con_of_relevant (p := p) (ann := ann) (ch := ch) (c := cb) (ls := [])
+            (ps := []) (fs := [arr]) fun y hy => by
+              simp only [List.mem_singleton] at hy
+              subst hy
+              exact hga
+          refine ⟨.con ⟨fun i v hi hirr sf' lv' ind' cidx' np' nf' ty' hd' => ?_,
+              fun i v hi hirr hiq => ?_⟩ (fun y hy => ?_) (fun y hy => ?_), sortWhole_con⟩
+          · rw [hdcs] at hd'
+            simp only [Option.some.injEq, Decl.ctor.injEq] at hd'
+            obtain ⟨-, -, -, -, -, rfl, -⟩ := hd'
+            have hlt := (List.getElem?_eq_some_iff.1 hi).1
+            simpa using hlt
+          · obtain ⟨lv', ty', hdq⟩ := decl_of_isQuotCtor hiq
+            rw [hdcs] at hdq
+            cases hdq
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+            rcases hy with rfl | rfl
+            · exact hgb.1
+            · exact .irr ..
+          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+            rcases hy with rfl | rfl
+            · exact hgb.2
+            · exact sortWhole_irr
+      · cases hb
+
+private theorem good_ctorForm {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
+    (hf : Facts p ann ch) {v : Value} (h : GoodVal p ann ch v) : GoodVal p ann ch (p.ctorForm v) := by
+  cases v with
+  | str t =>
+    cases he : p.strExpand? t with
+    | none => simp only [Program.ctorForm, he, Option.getD_none]; exact h
+    | some e => simp only [Program.ctorForm, he, Option.getD_some]; exact (good_strExpand hf he).1
+  | _ => exact h
+
 private theorem good_getD {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
     {args : List Slot} (hargs : ∀ s ∈ args, GoodSlot p ann ch s) (i : Nat) :
     GoodSlot p ann ch (args.getD i default) := by
@@ -2360,9 +2544,12 @@ private theorem good_getD_irr {p : Program} {ann : Relevance.Ann} {ch : Relevanc
 
 private theorem good_selectRule {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
     {ind np j : Nat} {major : Value} {fields : List Slot}
-    (hm : GoodVal p ann ch major) (hsel : p.selectRule ind np major = some (j, fields)) :
+    (hf : Facts p ann ch) (hm : GoodVal p ann ch major) (hsel : p.selectRule ind np major = some (j, fields)) :
     ∀ s ∈ fields, GoodSlot p ann ch s := by
-  cases major with
+  obtain ⟨major', hcf⟩ : ∃ m, p.ctorForm major = m := ⟨_, rfl⟩
+  rw [← Program.selectRule_ctorForm, hcf] at hsel
+  have hm' : GoodVal p ann ch major' := by rw [← hcf]; exact good_ctorForm hf hm
+  cases major' with
   | lit m =>
     simp only [Program.selectRule] at hsel
     split at hsel
@@ -2375,7 +2562,7 @@ private theorem good_selectRule {p : Program} {ann : Relevance.Ann} {ch : Releva
         exact .val (.lit _) sortWhole_lit
     · cases hsel
   | con c lsv ps fs =>
-    cases hm with
+    cases hm' with
     | con _ hfs hws =>
       simp only [Program.selectRule] at hsel
       cases hd : p.decl? c with
@@ -2393,6 +2580,7 @@ private theorem good_selectRule {p : Program} {ann : Relevance.Ann} {ch : Releva
             exact .val (hfs v hv) (hws v hv)
           · cases hsel
         | _ => simp at hsel
+  | str t => simp [Program.selectRule, Program.ctorForm_str hcf] at hsel
   | _ => simp [Program.selectRule] at hsel
 
 private theorem good_subsingleton_fields {p : Program} {ann : Relevance.Ann} {ch : Relevance.Checked}
@@ -2614,8 +2802,11 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
         refine ⟨fun v hv => ?_, fun c' hstep => by cases hstep; exact hpe⟩
         rw [eval_proj] at hv
         obtain ⟨v0, hv0, hpf⟩ := bind_ok_inv hv
-        have hgv0 := (ihStep Step.proj hpe v0 hv0).1
-        cases v0 with
+        have hgv0' := (ihStep Step.proj hpe v0 hv0).1
+        obtain ⟨v0', hcf⟩ : ∃ w, p.ctorForm v0 = w := ⟨_, rfl⟩
+        rw [← Program.projectField_ctorForm, hcf] at hpf
+        have hgv0 : GoodVal p ann ch v0' := by rw [← hcf]; exact good_ctorForm hf hgv0'
+        cases v0' with
         | con c0 lsv ps fs =>
           cases hgv0 with
           | con _ hfs hws =>
@@ -2630,6 +2821,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
                   exact ⟨hfs w (List.mem_iff_getElem?.2 ⟨i, hfi⟩), fun _ => hws w (List.mem_iff_getElem?.2 ⟨i, hfi⟩)⟩
               · cases hpf
             · cases hpf
+        | str t => simp [Program.projectField, Program.ctorForm_str hcf] at hpf
         | _ => simp [Program.projectField] at hpf
       | app f a m r =>
         have hgf : GoodCall p ann ch (.eval k ls ρ f) := goodFrame_fun hgood
@@ -3170,7 +3362,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
                     simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hch
                     have hgm := (ihStep (Step.recMajor hd hk) (good_getD hargs _) major hfm).1
                     rw [hch] at hsel
-                    exact good_selectRule hgm hsel
+                    exact good_selectRule hf hgm hsel
                 | _ => rw [hfm] at hch; cases hch
             refine ⟨q, hag, .mk fun s hs' => ?_, hrefs_body, hu_body, Or.inl hst_body⟩
             rw [List.mem_reverse, List.mem_append] at hs'
@@ -3256,7 +3448,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
                     simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hch
                     have hgmaj := (ihStep (Step.caseMajor hres hd hk) (good_getD hargs _) major hfmaj).1
                     rw [hch] at hsel
-                    exact good_selectRule hgmaj hsel
+                    exact good_selectRule hf hgmaj hsel
                 | _ => rw [hfmaj] at hch; cases hch
             exact ⟨hpmv.1, hgoodAllFit_whole _ _ _ hfields hpmv.2 ih
               (fun _ _ _ => by simp only [CallLt, Call.measure]; exact Prod.Lex.left _ _ (Nat.lt_succ_self _)) hpmv.1⟩
@@ -3315,7 +3507,7 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             rw [hm] at hr0
             simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hr0
             subst hr0
-            exact good_mkWord hf hc0 (Or.inl ⟨w, op, thm, hres⟩) hm
+            exact good_mkWord (fun fin h3 => (hf.canon.finProof _ hc0 (Or.inl ⟨w, op, thm, hres⟩) fin h3).1) hm
         | nat n => simp only [Program.wordResult, Sem.Result.ok.injEq] at hr0; subst hr0; exact ⟨.lit n, sortWhole_lit⟩
         | dec b => simp [Program.wordResult] at hr0
       | array op =>
@@ -3334,7 +3526,8 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           obtain ⟨vs, hfa, hv⟩ := bind_ok_inv hv
           have hvs : ∀ x ∈ vs, GoodVal p ann ch x ∧ SortWhole p ann x :=
             ihStep (Step.arrayArgs hfs) (hStep _ (Step.arrayArgs hfs)) vs hfa
-          rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩
+          rcases arrayValue_ok hv with ⟨n, rfl⟩ | ⟨a, xs, ha, has, hx⟩ | hvmem | ⟨xs, hm, hxs⟩ |
+            ⟨rfl, cU, ws, hm, hws⟩
           · exact ⟨.lit n, sortWhole_lit⟩
           · exact good_asArray (hvs a ha).1 has v hx
           · exact hvs v hvmem
@@ -3343,6 +3536,10 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             · exact hvs y h1
             · exact good_asArray (hvs a ha).1 has y hy'
             · exact good_asList (hvs lv hlv).1 has y hy'
+          · exact good_mkArray hf hc0 hres (fun y hy => by
+              obtain ⟨n, hn⟩ := hws y hy
+              exact good_mkWord
+                (fun fin h3 => (hf.canon.finProof _ hc0 (Or.inr (Or.inr ⟨thm, hres⟩)) fin h3).1) hn) hm
       | limb op =>
         obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.2.2 op rfl
         have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → GoodCall p ann ch c' := by
@@ -3350,7 +3547,8 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           cases hstep with
           | limbArgs hfs => exact fun s hs => hargs s (limbForceSlots_mem hfs s hs)
         have hword : ∀ n t, p.mkWord? .w64 n = some t → GoodVal p ann ch t ∧ SortWhole p ann t :=
-          fun n t hm => good_mkWord hf hc0 (Or.inr ⟨op, thm, hres⟩) hm
+          fun n t hm => good_mkWord
+            (fun fin h3 => (hf.canon.finProof _ hc0 (Or.inr (Or.inl ⟨op, thm, hres⟩)) fin h3).1) hm
         refine ⟨fun v hv => ?_, hStep⟩
         rw [fire_limb] at hv
         cases hfs : Program.limbForceSlots op args with
@@ -3643,9 +3841,15 @@ private theorem localSortCoherent_of_good {p : Program} {ann : Relevance.Ann} {c
                 rw [hsel] at hch
                 simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hch
                 rw [hch] at hsel
-                have hpm := hpost _ (Step.recMajor hd hk) (pre_force_getD hfire k' _) major hfm
-                have hgm := ((hgoodAll _ (.step hrc (Step.recMajor hd hk))).2 major hfm).1
-                cases major with
+                have hpm0 := hpost _ (Step.recMajor hd hk) (pre_force_getD hfire k' _) major hfm
+                have hgm0 := ((hgoodAll _ (.step hrc (Step.recMajor hd hk))).2 major hfm).1
+                -- the major as `selectRule` reads it: a literal as its constructor form (E9)
+                obtain ⟨major', hcf⟩ : ∃ m, p.ctorForm major = m := ⟨_, rfl⟩
+                rw [← Program.selectRule_ctorForm, hcf] at hsel
+                have hpm : (major'.isIrr = false → Live p ann ch major') ∧ Whole p major' := by
+                  rw [← hcf]; exact ctorForm_live hf hpm0
+                have hgm : GoodVal p ann ch major' := by rw [← hcf]; exact good_ctorForm hf hgm0
+                cases major' with
                 | lit m =>
                   simp only [Program.selectRule] at hsel
                   split at hsel
@@ -3742,6 +3946,7 @@ private theorem localSortCoherent_of_good {p : Program} {ann : Relevance.Ann} {c
                           | some b =>
                             simp only [hb] at hfok
                             exact ⟨b, rfl, by rw [← hag.irr]; exact hfok⟩
+                | str t => simp [Program.selectRule, Program.ctorForm_str hcf] at hsel
                 | _ => simp [Program.selectRule] at hsel
             | _ => rw [hfm] at hch; cases hch
           | subsingleton w srcs =>
@@ -3831,9 +4036,15 @@ private theorem localSortCoherent_of_good {p : Program} {ann : Relevance.Ann} {c
                   rw [hsel] at hch
                   simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at hch
                   rw [hch] at hsel
-                  have hpmaj := hpost _ (Step.caseMajor hres hd hk) (pre_force_getD hfire k' _) major hfmaj
-                  have hgmaj := ((hgoodAll _ (.step hrc (Step.caseMajor hres hd hk))).2 major hfmaj).1
-                  cases major with
+                  have hpmaj0 := hpost _ (Step.caseMajor hres hd hk) (pre_force_getD hfire k' _) major hfmaj
+                  have hgmaj0 := ((hgoodAll _ (.step hrc (Step.caseMajor hres hd hk))).2 major hfmaj).1
+                  -- the major as `selectRule` reads it: a literal as its constructor form (E9)
+                  obtain ⟨major', hcf⟩ : ∃ m, p.ctorForm major = m := ⟨_, rfl⟩
+                  rw [← Program.selectRule_ctorForm, hcf] at hsel
+                  have hpmaj : (major'.isIrr = false → Live p ann ch major') ∧ Whole p major' := by
+                    rw [← hcf]; exact ctorForm_live hf hpmaj0
+                  have hgmaj : GoodVal p ann ch major' := by rw [← hcf]; exact good_ctorForm hf hgmaj0
+                  cases major' with
                   | lit mm =>
                     simp only [Program.selectRule] at hsel
                     split at hsel
@@ -3914,6 +4125,7 @@ private theorem localSortCoherent_of_good {p : Program} {ann : Relevance.Ann} {c
                                 · rfl
                                 · exfalso; apply hnotEx; left; simp [hrule, hwe]
                               simp [hkrAnn, hcls_get, hcan, hnwe]
+                  | str t => simp [Program.selectRule, Program.ctorForm_str hcf] at hsel
                   | _ => simp [Program.selectRule] at hsel
               | _ => rw [hfmaj] at hch; cases hch
             | subsingleton w srcs =>

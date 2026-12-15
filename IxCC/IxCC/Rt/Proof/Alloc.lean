@@ -154,7 +154,7 @@ theorem allocStores_bump {m : Memory} {ctx a e lo hi : Word} {ws : List Word}
 /-- The new cell's header. -/
 theorem allocStores_header {m : Memory} {ctx a e : Word} {ws : List Word} {n tag : Nat}
     (hr : ∀ k : Nat, a.toNat ≤ k → k < a.toNat + 8 → m.readable (UInt64.ofNat k) = true)
-    (hctx : 64 ≤ ctx.toNat) (ha : a.toNat + 8 + 8 * ws.length < 2 ^ 63) (hlo : ctx.toNat + 576 ≤ a.toNat)
+    (hctx : 64 ≤ ctx.toNat) (ha : a.toNat + 8 + 8 * ws.length < 2 ^ 63) (_ : ctx.toNat + 576 ≤ a.toNat)
     (hn : n ≤ maxFields) (ht : tag ≤ maxTag) :
     WordAt (allocStores m ctx a e (UInt64.ofNat (headerLow n 0 tag)) (UInt64.ofNat immortalRc) ws) a
       (immortalHeader n tag) := by

@@ -322,8 +322,10 @@ theorem csound_registerBool_rows (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I
     CSound.bind (csound_registerCtor I hp.bt 1 0 hrowT) fun _ =>
       CSound.pure fun _ hT hF => ⟨hF, hT⟩
 
-theorem csound_registerArrayPins (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I) :
-    CSound I (registerArrayPins I) fun _ T => T (.src hp.bf) 0 ∧ T (.src hp.bt) 0 := by
+/-- The rows `registerArrayPins` leaves: both `Bool` constructors and the `List` spine's. -/
+theorem csound_registerArrayPins_rows (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I) :
+    CSound I (registerArrayPins I) fun _ T => T (.src hp.bf) 0 ∧ T (.src hp.bt) 0 ∧
+      T (.src hp.cNil) 0 ∧ T (.src hp.cCons) 2 := by
   unfold registerArrayPins
   obtain ⟨sfN, lvN, tyN, hdN⟩ := hp.dNil
   obtain ⟨sfC, lvC, tyC, hdC⟩ := hp.dCons
@@ -338,7 +340,11 @@ theorem csound_registerArrayPins (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I
   rw [hdN, hdC]
   exact CSound.bind (csound_registerBool_rows I wf hp) fun _ =>
     CSound.bind (csound_registerCtor I hp.cNil 0 0 hrowN) fun _ =>
-      (csound_registerCtor I hp.cCons 1 2 hrowC).imp fun _ _ _ _ hb => hb
+      (csound_registerCtor I hp.cCons 1 2 hrowC).imp fun _ _ hc hn hb => ⟨hb.1, hb.2, hn, hc⟩
+
+theorem csound_registerArrayPins (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I) :
+    CSound I (registerArrayPins I) fun _ T => T (.src hp.bf) 0 ∧ T (.src hp.bt) 0 :=
+  (csound_registerArrayPins_rows I wf hp).imp fun _ _ h => ⟨h.1, h.2.1⟩
 
 /-- Constructor `k`, if it is one, has a row in `T` (under its aliased key). -/
 def HasRow (I : Input) (k : CId) (T : CTab) : Prop :=

@@ -67,7 +67,7 @@ def countArmUses (x : Var) (alts : List Alt) (dflt : Option Code) : Nat :=
 def numArms (alts : List Alt) (dflt : Option Code) : Nat :=
   alts.length + if dflt.isSome then 1 else 0
 
-/-- Whether `r` is a pure non-call, non-array RHS that a constructor binding can sink past. -/
+/-- Whether `r` is a pure non-call, non-array RHS that a sunk binding can move past. -/
 def isPureSinkable : Rhs → Bool
   | .arg _ => true
   | .proj _ _ _ => true
@@ -75,45 +75,75 @@ def isPureSinkable : Rhs → Bool
   | .prim op _ => !op.isArr
   | .call _ _ => false
 
-/-- Whether sinking `x := ctor c args` through zero or more pure bindings reaches a multi-arm
-`case` where `x` is free in exactly one arm. -/
-def canSinkToCase (x : Var) (args : List Arg) : Code → Bool
+/-- Whether `r` is a pure non-trapping binding eligible for dead-arm sinking (`.ctor` or `.proj`). -/
+def isSinkableRhs : Rhs → Bool
+  | .ctor _ _ => true
+  | .proj _ _ _ => true
+  | _ => false
+
+/-- Whether sinking `x := r0` through zero or more pure bindings and non-capturing join
+declarations reaches a multi-arm `case` where `x` is free in exactly one arm. -/
+def canSinkToCase (x : Var) (r0 : Rhs) : Code → Bool
   | .case s alts dflt =>
     s != x && numArms alts dflt ≥ 2 && countArmUses x alts dflt == 1
   | .bind y r k =>
-    isPureSinkable r && y != x && !rhsHas x r && !argsHas y args && canSinkToCase x args k
+    isPureSinkable r && y != x && !rhsHas x r && !rhsHas y r0 && canSinkToCase x r0 k
+  | .jp _ ps _ b k =>
+    (ps.contains x || !freeInCode x b) && canSinkToCase x r0 k
   | _ => false
 
 mutual
-/-- Sink `.bind x (.ctor c args)` through pure non-dependent bindings and into the unique arm
-of a multi-arm `case` where `x` occurs free, recursing into nested `case`s inside that arm. -/
-def sinkBind (x : Var) (c : CtorInfo) (args : List Arg) : Code → Code
+/-- Sink `.bind x r0` through pure non-dependent bindings and non-capturing join declarations
+into the unique arm of a multi-arm `case` where `x` occurs free, recursing into nested `case`s
+inside that arm. -/
+def sinkBind (x : Var) (r0 : Rhs) : Code → Code
   | .case s alts dflt =>
     if s != x && numArms alts dflt ≥ 2 && countArmUses x alts dflt == 1 then
-      .case s (sinkBindAlts x c args alts) (sinkBindOpt x c args dflt)
+      .case s (sinkBindAlts x r0 alts) (sinkBindOpt x r0 dflt)
     else
-      .bind x (.ctor c args) (.case s alts dflt)
+      .bind x r0 (.case s alts dflt)
   | .bind y r k =>
-    if isPureSinkable r && y != x && !rhsHas x r && !argsHas y args && canSinkToCase x args k then
-      .bind y r (sinkBind x c args k)
+    if isPureSinkable r && y != x && !rhsHas x r && !rhsHas y r0 && canSinkToCase x r0 k then
+      .bind y r (sinkBind x r0 k)
     else
-      .bind x (.ctor c args) (.bind y r k)
-  | k => .bind x (.ctor c args) k
+      .bind x r0 (.bind y r k)
+  | .jp j ps rec b k =>
+    if (ps.contains x || !freeInCode x b) && canSinkToCase x r0 k then
+      .jp j ps rec b (sinkBind x r0 k)
+    else
+      .bind x r0 (.jp j ps rec b k)
+  | k => .bind x r0 k
 
-def sinkBindAlts (x : Var) (c : CtorInfo) (args : List Arg) : List Alt → List Alt
+def sinkBindAlts (x : Var) (r0 : Rhs) : List Alt → List Alt
   | [] => []
   | .mk k b :: rest =>
-    .mk k (if freeInCode x b then sinkBind x c args b else b) :: sinkBindAlts x c args rest
+    .mk k (if freeInCode x b then sinkBind x r0 b else b) :: sinkBindAlts x r0 rest
 
-def sinkBindOpt (x : Var) (c : CtorInfo) (args : List Arg) : Option Code → Option Code
+def sinkBindOpt (x : Var) (r0 : Rhs) : Option Code → Option Code
   | none => none
-  | some d => some (if freeInCode x d then sinkBind x c args d else d)
+  | some d => some (if freeInCode x d then sinkBind x r0 d else d)
 end
 
+/-- Reorder an immediately adjacent `y := arrSet a i val; z := arrGet a i` on the same array and
+index into `z := arrGet a i; y := arrSet a i val` so `a` is last-used at `arrSet` (preserving
+uniqueness for in-place mutation). -/
+def reorderArrSetGet (y : Var) (op : Lam.Prim) (as : List Arg) (k : Code) : Code :=
+  match op, as, k with
+  | .arr .set, [a, i, val], .bind z (.prim (.arr .get) [a', i']) k' =>
+    if a == a' && i == i' && y != z && !argHas y a && !argHas y i &&
+        !argHas z a && !argHas z i && !argHas z val then
+      .bind z (.prim (.arr .get) [a, i]) (.bind y (.prim (.arr .set) [a, i, val]) k')
+    else
+      .bind y (.prim op as) k
+  | _, _, _ => .bind y (.prim op as) k
+
 mutual
-/-- Bottom-up dead-arm constructor allocation sinking over `Fir.Code`. -/
+/-- Bottom-up dead-arm constructor and projection sinking and same-index `arrSet`/`arrGet`
+reordering over `Fir.Code`. -/
 def sinkCode : Code → Code
-  | .bind x (.ctor c args) k => sinkBind x c args (sinkCode k)
+  | .bind x (.ctor c args) k => sinkBind x (.ctor c args) (sinkCode k)
+  | .bind x (.proj y ck i) k => sinkBind x (.proj y ck i) (sinkCode k)
+  | .bind x (.prim op args) k => reorderArrSetGet x op args (sinkCode k)
   | .bind x r k => .bind x r (sinkCode k)
   | .jp j ps rec body k => .jp j ps rec (sinkCode body) (sinkCode k)
   | .case s alts dflt => .case s (sinkAlts alts) (sinkOpt dflt)

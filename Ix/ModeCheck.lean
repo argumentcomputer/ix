@@ -71,10 +71,32 @@ entire closure (never skipping `readProg` on all-default closures or non-asserte
 def readingSeeds (s : IxCK.Resource.Subject) : Except String (List Address) :=
   pure s.seeds
 
+/-- **The run table of an artifact**: the unfolding theorem (`f.eq_def`) of every recursive
+definition among `equations` (definition name, theorem name) whose record carries non-default
+modes. Such a definition's value runs through a recursor (`brecOn`, `WellFounded.fix`), whose
+interface has default modes, so its modes are read against its equation's right side
+(`IxCK.Resource.Reading.runTable`), and the verdict is about the program as read with this
+table. Nothing here relates that right side to the body a backend lowers for the definition: a
+backend that binds a different body, or none, must check its compiled code itself (IxCC does so
+with `Replayed.checkDefAsserts` and `Own.Plain.writtenHonouredE`). A definition with default
+modes keeps its value: binding it would only move the closure off the all-default fast path. -/
+def runTableOf (ixe : Ixon.Env) (s : IxCK.Resource.Subject)
+    (equations : List (Lean.Name × Lean.Name)) : List Address :=
+  let addrOf (n : Lean.Name) : Option Address :=
+    (ixe.named.get? (Ix.Name.fromLeanName n)).map (·.addr)
+  equations.filterMap fun (d, e) => do
+    let da ← addrOf d
+    let ea ← addrOf e
+    let r ← Ix.Kernel.Reader.resolve s.store da
+    let c ← s.store r.block
+    match IxCK.Resource.recordDefault c with
+    | .ok false => some ea
+    | _ => none
+
 /-- **Mode checking of an artifact** (uncertified): the message of an accept,
 or the refusal or decline as the error. -/
-def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits) :
-    Except String String := do
+def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
+    (equations : List (Lean.Name × Lean.Name) := []) : Except String String := do
   let input ← Ix.Typing.typingInput ixe limits
   let records : Std.HashMap Address Ixon.Constant :=
     input.ordered.foldl (fun m (a, c, _) => m.insert a c) {}
@@ -85,6 +107,7 @@ def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Ty
   let s : IxCK.Resource.Subject :=
     { table := input.table, store := fun a => records[a]? <|> prelude[a]?, blob := fun a => blobs[a]?,
       seeds := input.ordered.toList.map (·.1) }
+  let s := { s with runTable := runTableOf ixe s equations }
   -- Verify closure completeness, canonical modes, and `DefAsserts` placement first,
   -- then ALWAYS run typing + `IxCK.Resource.check` so the fast path never skips `readProg`
   -- (matching `IxCK/Resource/Check.lean` Finding 6 repair).

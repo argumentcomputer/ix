@@ -1,7 +1,11 @@
 import IxCCTests.Exe.Run
 import IxCC.Exe.Cert
-import IxCC.Exe.CertShaped
+import IxCC.Check
 import IxCC.CompileClaim
+import IxCC.VerifySound
+import IxCC.Compile
+import IxCC.Exe.CertTrapFree
+import IxCC.Ground.ArrayLtRecord
 
 /-! # Hardened `.ix.cert` v1, `ixcc verify-exe`, and `KF-4`/`FE-4` Controls
 
@@ -42,6 +46,14 @@ namespace IxCCTests.Exe.Cert
 open IxCC IxCC.Recheck IxCCTests.Src IxCCTests.Exe.Suite
 open IxCC.X86.Exe.Cert IxCC.Exe.Cert
 open System
+
+/-- `bytes` with its mode `0x01` trailer's payload replaced by `f` of it (the core kept, its section
+header table zeroed for `attachTrailer`). -/
+private def restampPayload (bytes : ByteArray) (f : Payload → Payload) : IO ByteArray := do
+  let (coreSz, payBytes) ← IO.ofExcept ((extractTrailer bytes).mapError (·.render))
+  let pay ← IO.ofExcept ((Payload.decode payBytes).mapError (·.render))
+  IO.ofExcept ((attachTrailer (zeroShdr (bytes.extract 0 coreSz)) (f pay).encode).mapError (·.render))
+
 
 private def setU16LE (bs : ByteArray) (off v : Nat) : ByteArray :=
   (bs.set! off (UInt8.ofNat (v % 256))).set! (off + 1) (UInt8.ofNat ((v / 256) % 256))
@@ -143,20 +155,43 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
   let badMode03 := bytes.set! (pageEnd + 8) 0x03
   expectRefused a s!"{label}: unsupported .ix.cert mode 0x03" badMode03
   n := n + 1
-  let badLevel := bytes.set! (pageEnd + 9) ((bytes.get! (pageEnd + 9)) ^^^ 0x40)
+  let badLevel := bytes.set! (pageEnd + 9) ((bytes.get! (pageEnd + 9)) ||| 0x30)
   expectRefused a s!"{label}: invalid .ix.cert certLevel nibble" badLevel
   n := n + 1
+  let badRoute := bytes.set! (pageEnd + 10) 0x04
+  expectRefused a s!"{label}: invalid .ix.cert route byte" badRoute
+  n := n + 1
+  -- the verifier parses the certificate as the route the payload records, so every other valid
+  -- route is refused (a different format, or a route the claim's policy does not admit)
+  let routeByte := bytes.get! (pageEnd + 10)
+  for r in [(0 : UInt8), 1, 2, 3] do
+    if r != routeByte then
+      expectRefused a s!"{label}: .ix.cert route byte {routeByte} flipped to {r}"
+        (bytes.set! (pageEnd + 10) r)
+      n := n + 1
   -- 5. Tampered `.ix.cert` payload internals (claim, cert text, embedded .ixe)
   let payloadEnd := pageEnd + v.payloadSize
+  -- the shipped shape certificate closes the payload; the replay-only verifier does not read it,
+  -- so the tail-byte control tampers the field before it, and the certificate is tampered below
+  let shapeLen := match extractTrailer bytes with
+    | .ok (_, pb) => match Payload.decode pb with | .ok p => p.shapeBytes.size | .error _ => 0
+    | .error _ => 0
+  let tailOff := if shapeLen > 0 then payloadEnd - 5 - shapeLen else payloadEnd - 1
   for (tag, off) in [
       ("tampered .ix.cert header/claim", pageEnd + 36),
-      ("tampered .ix.cert mid-payload", pageEnd + v.payloadSize / 2),
-      ("tampered .ix.cert tail byte", payloadEnd - 1)] do
+      ("tampered .ix.cert mid-payload", pageEnd + (v.payloadSize - shapeLen) / 2),
+      ("tampered .ix.cert tail byte", tailOff)] do
     if off < payloadEnd then
       let b := bytes.get! off
       let mutImg := bytes.set! off (b ^^^ 0x42)
       expectRefused a s!"{label}: {tag}" mutImg
       n := n + 1
+  if shapeLen > 0 then
+    let off := payloadEnd - 1
+    let mutShape := bytes.set! off (bytes.get! off ^^^ 0x42)
+    expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly mutShape).isOk)
+      s!"{label}: a tampered shipped shape certificate is refused at the recorded level"
+    n := n + 1
   -- 6. Tampered ELF64 section headers (SHF_ALLOC, e_shnum = 4, unaligned sh_offset, .shstrtab)
   let sh1 := shoff + shdrEntrySize
   let allocFlag := setU64LE bytes (sh1 + 8) 0x2 -- SHF_ALLOC!
@@ -188,20 +223,26 @@ private def tamperControls (a : Assert) (label : String) (bytes : ByteArray)
 private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let mut out : Array String := #[]
   -- Certified `--exe --stdin --embed-cert` (`fixtures/stdin/xor.ixe`, `XorZero.lean`):
-  -- 1. Default grounded (zero-RC / immortal, Mode 0x01)
+  -- 1. Grounded immortal (`--rc off`, Mode 0x01); `--rc auto` takes the plain-RC route of 2.
   let stdinDir := "fixtures/stdin"
   let xorExe := work / "xor_stdin_cert"
-  let xorCertFile := work / "xor_stdin.cert.json"
+  let xorCertFile := work / "xor_stdin.cert"
   let xorTarget := "40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f"
   let (cXorOut, cXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", s!"{stdinDir}/xor.ixe",
-     "--root", s!"entry={xorTarget}", "--exe", xorExe.toString, "--stdin", "--embed-cert",
-     "--emit-cert", xorCertFile.toString])
+     "--root", s!"entry={xorTarget}", "--rc", "off", "--exe", xorExe.toString, "--stdin",
+     "--embed-cert", "--emit-cert", xorCertFile.toString])
   expectEq a cXor 0 s!"default grounded ixcc compile --exe --stdin --embed-cert (XorZero): {cXorOut}"
   let (ccXorOut, ccXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["check-cert", s!"{stdinDir}/xor.ixe",
      "--root", s!"entry={xorTarget}", "--stdin", "--cert", xorCertFile.toString])
   expectEq a ccXor 0 s!"ixcc check-cert --stdin on emitted zero-RC stdin cert (XorZero): {ccXorOut}"
+  let (ccXorIsaOut, ccXorIsa) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["check-cert", s!"{stdinDir}/xor.ixe",
+     "--root", s!"entry={xorTarget}", "--stdin", "--isa", "base", "--cert", xorCertFile.toString])
+  expectEq a ccXorIsa 0 s!"ixcc check-cert --stdin --isa base on a base-clean stdin cert (XorZero): {ccXorIsaOut}"
+  expect a ((ccXorIsaOut.splitOn "requires: x86_64-base").length > 1)
+    s!"check-cert --stdin reports the tier it checked: {ccXorIsaOut}"
   expect a (ccXorOut.contains "certification: replay-only" && ccXorOut.contains "No executable was checked")
     "check-cert reports its scope without --stats"
   let xorBytes ← IO.FS.readBinFile xorExe
@@ -220,17 +261,21 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
     s!"XorZero verified policy is immortal/zeroRc (got {repr vXor.claim.policy})"
   expect a (vgXor.abi.convention matches .stdinBytes _)
     "XorZero grounded ABI convention is stdinBytes"
-  match verifyExeBytesCertified .replayOnly xorBytes with
+  match Exe.Cert.verifyExeBytesCertified .replayOnly xorBytes with
   | .ok vc =>
     expect a (vc.enforcedLevel == .grounded && vc.abi?.isSome)
-      s!"anti-downgrade: verifyExeBytesCertified .replayOnly on grounded stdin must enforce .grounded (got {vc.enforcedLevel.render})"
+      s!"anti-downgrade: Exe.Cert.verifyExeBytesCertified .replayOnly on grounded stdin must enforce .grounded (got {vc.enforcedLevel.render})"
   | .error e =>
-    expect a false s!"verifyExeBytesCertified .replayOnly on grounded stdin failed: {e.render}"
+    expect a false s!"Exe.Cert.verifyExeBytesCertified .replayOnly on grounded stdin failed: {e.render}"
   let vXorAny ← match verifyExeBytesAny xorBytes with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytesAny (XorZero): {e.render}")
   expect a (vXorAny.claim == vXor.claim && vXorAny.exeKind == .bytes)
     "verifyExeBytesAny agrees with verifyExeBytesGroundedBytes on XorZero"
+  let xorTrapFree ← restampPayload xorBytes fun p => { p with trapAllowed := false }
+  match Exe.Cert.verifyExeBytesCertified .grounded xorTrapFree with
+  | .error e => expect a (e.code == "exe.cert.trap") s!"format 2: a standard-input trailer re-stamped on the scalar shape route is refused (got {e.render})"
+  | .ok _ => expect a false "format 2: a standard-input trailer re-stamped on the scalar shape route was accepted"
   checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
   let (vcXorOut, vcXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", xorExe.toString])
   expectEq a vcXor 0 s!"default grounded ixcc verify-exe (XorZero --stdin): {vcXorOut}"
@@ -256,7 +301,7 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
 
   -- 2. Default grounded plain-RC + `--opt` + Mode `0x02` stdin (`fixtures/stdin/xor.ixe`)
   let xorRcOptExe := work / "xor_stdin_rc_opt_cert"
-  let xorRcOptCertFile := work / "xor_stdin_rc_opt.cert.json"
+  let xorRcOptCertFile := work / "xor_stdin_rc_opt.cert"
   let (cXorRcOut, cXorRc) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
     ["compile", s!"{stdinDir}/xor.ixe",
      "--root", s!"entry={xorTarget}", "--rc", "on", "--opt",
@@ -280,9 +325,9 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   expectEq a cStdinNoExe 2
     "negative control: ixcc compile --stdin without --exe rejected as usage error (exit 2)"
   let xorRcOptBytes ← IO.FS.readBinFile xorRcOptExe
-  let vcXorRc ← match verifyExeBytesCertified .grounded xorRcOptBytes with
+  let vcXorRc ← match Exe.Cert.verifyExeBytesCertified .grounded xorRcOptBytes with
     | .ok vc => pure vc
-    | .error e => throw (IO.userError s!"verifyExeBytesCertified .grounded (XorZero rc+opt mode 02): {e.render}")
+    | .error e => throw (IO.userError s!"Exe.Cert.verifyExeBytesCertified .grounded (XorZero rc+opt mode 02): {e.render}")
   expect a (vcXorRc.enforcedLevel == .grounded && vcXorRc.abi?.isSome)
     "XorZero rc+opt mode 02 enforcedLevel == grounded with stdinBytes ABI"
   expect a (vcXorRc.verified.exeKind == .bytes && vcXorRc.verified.claim.policy == .plainRc &&
@@ -293,13 +338,341 @@ private def stdinPart (a : Assert) (o : Options) (work : FilePath) : IO (Array S
   expectEq a vcXorRcCli 0 s!"default grounded ixcc verify-exe (XorZero --rc on --opt --stdin mode 02): {vcXorRcCliOut}"
   -- Tamper a single core byte and verify grounded stdin verifier refuses it
   let badXorRcBytes := xorRcOptBytes.set! 16 (xorRcOptBytes.get! 16 ^^^ 0xff)
-  expect a (!(verifyExeBytesCertified .grounded badXorRcBytes).isOk)
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded badXorRcBytes).isOk)
     "tamper control: flipping a core byte in XorZero rc+opt mode 02 refused by verifyExeBytesCertified .grounded"
   if o.run then
     runCheckedStdin a "xor_stdin_rc_opt_cert empty" xorRcOptExe [] ByteArray.empty 0 "#1\n" ""
     runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AA" xorRcOptExe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
     runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AB" xorRcOptExe [] (ByteArray.mk #[0x41, 0x42]) 0 "#0\n" ""
   out := out.push s!"xor_stdin_rc_opt_cert (stdin rc+opt mode 02 grounded): core {vcXorRc.verified.coreSize} B, total {xorRcOptBytes.size} B"
+  return out
+
+/-- `bytes` with the format byte of its trailer's payload magic set to `v`. -/
+private def reformatPayload (bytes : ByteArray) (v : UInt8) : IO ByteArray := do
+  let (coreSz, payBytes) ← IO.ofExcept ((extractTrailer bytes).mapError (·.render))
+  IO.ofExcept ((attachTrailer (zeroShdr (bytes.extract 0 coreSz)) (payBytes.set! 7 v)).mapError
+    (·.render))
+
+/-- `CertLevel` defaults, anti-downgrade and shape/grounding refusal controls (S7-5), over
+executables built earlier in `part`. -/
+private def s75Part (a : Assert) (o : Options) (work : FilePath) (fx : String)
+    (fibRcBytes : ByteArray) (fibM2Exe machExe : FilePath) : IO (Array String) := do
+  let mut out : Array String := #[]
+  -- 9. S7-5: Default grounded `--certified`, `CertLevel` anti-downgrade, & shape/grounding negative controls (R4H1-8)
+  let fibTargetHex := "bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
+  let fibCertExe := work / "fib_certified_default"
+  let (cCertOut, cCertDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt", "--exe", fibCertExe.toString, "--embed-cert"])
+  expectEq a cCertDef 0 s!"S7-5: default-level ixcc compile --no-opt --exe --embed-cert (fib default path): {cCertOut}"
+  expect a ((cCertOut.splitOn "certification: grounded").length > 1)
+    s!"S7-5: default compile stdout must report grounded certification: {cCertOut}"
+  let fibCertBytes ← IO.FS.readBinFile fibCertExe
+  let vgFib ← match Exe.Cert.verifyExeBytesGrounded fibCertBytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib): {e.render}")
+  expect a (vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
+    "S7-5: verifyExeBytesGrounded verified fib (plain, grounded)"
+  let rcOk : Bool := match Exe.Cert.verifyExeBytesGrounded fibRcBytes with
+    | .ok vg => vg.verified.claim.policy == .plainRc && vg.verified.certLevel == .grounded
+    | .error _ => false
+  expect a rcOk "S7-5: verifyExeBytesGrounded verifies default fib --rc on (plain-RC --opt, grounded)"
+  -- the trailer records the shape route: fib is on the scalar shape route
+  expect a ((trailerTrapAllowed fibCertBytes).toOption == some false) "format 2: fib's trailer records the scalar shape route"
+  -- format 1 is refused by name, never read as format 2
+  let fibV1 ← reformatPayload fibCertBytes 1
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibV1 with
+  | .error e => expect a ((e.message.splitOn "format 1").length > 1) s!"format 2: a format-1 trailer is refused by name (got {e.render})"
+  | .ok _ => expect a false "format 2: a format-1 trailer was accepted"
+  -- format 2 did not record the replay route: refused by name, never read as format 3
+  let fibV2 ← reformatPayload fibCertBytes 2
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibV2 with
+  | .error e => expect a ((e.message.splitOn "format 2").length > 1) s!"format 3: a format-2 trailer is refused by name (got {e.render})"
+  | .ok _ => expect a false "format 3: a format-2 trailer was accepted"
+  -- the shipped shape certificate is what the verifier checks: dropping or emptying it is refused
+  let fibNoShape ← restampPayload fibCertBytes fun p => { p with shapeBytes := ByteArray.empty }
+  match Exe.Cert.verifyExeBytesCertified .grounded fibNoShape with
+  | .error e => expect a (e.code == "shape.decode") s!"format 2: a trailer without its shape certificate is refused (got {e.render})"
+  | .ok _ => expect a false "format 2: a trailer without its shape certificate was accepted"
+  let fibEmptyShape ← restampPayload fibCertBytes fun p =>
+    { p with shapeBytes := Shape.Codec.encode { insts := [], enums := [], datas := [] } }
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibEmptyShape).isOk)
+    "format 2: a tampered (empty) shape certificate is refused"
+  expect a (!(Exe.Cert.verifyExeBytesCertified .shaped fibEmptyShape).isOk)
+    "format 2: a tampered (empty) shape certificate is refused at the shaped level"
+  -- Grounded `--opt` on the zero-RC route (fib, gcd), the plain-RC route (fib --rc on), and an
+  -- allocating list program (`Resource.heapList`, plain-RC under --rc auto), by default and
+  -- with an explicit --grounded
+  let resDir0 := "fixtures/corpus/phase1-resource"
+  for (name, ixe, eqs, extra, run?) in [
+      ("fib", s!"{fx}/fib.ixe", s!"{fx}/fib.equations.json", ["--opt", "--grounded"], (none : Option (String × String))),
+      ("gcd", s!"{fx}/gcd.ixe", s!"{fx}/gcd.equations.json", ["--opt", "--grounded"], none),
+      ("fib_rc", s!"{fx}/fib.ixe", s!"{fx}/fib.equations.json", ["--opt", "--grounded", "--rc", "on"], none),
+      ("heaplist", s!"{resDir0}/resource.ixe", s!"{resDir0}/resource.equations.json",
+        ["--root", "Resource.heapList", "--opt", "--grounded"], some ("1000", "1000\n")),
+      ("heaplist_default", s!"{resDir0}/resource.ixe", s!"{resDir0}/resource.equations.json",
+        ["--root", "Resource.heapList"], some ("37", "37\n"))] do
+    let gExe := work / s!"{name}_opt_grounded"
+    let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile", ixe, "--equations", eqs] ++ extra ++ ["--exe", gExe.toString, "--embed-cert"]))
+    expectEq a gCode 0 s!"S7-5: ixcc compile {extra} ({name}): {gOut}"
+    expect a ((gOut.splitOn "certification: grounded").length > 1)
+      s!"S7-5: compile --opt --grounded ({name}) must report grounded certification: {gOut}"
+    let gBytes ← IO.FS.readBinFile gExe
+    let vgOk : Bool := match Exe.Cert.verifyExeBytesGrounded gBytes with
+      | .ok vg => vg.verified.certLevel == .grounded
+      | .error _ => false
+    expect a vgOk s!"S7-5: verifyExeBytesGrounded verifies {name} --opt (grounded)"
+    let vcOk : Bool := match Exe.Cert.verifyExeBytesCertified .grounded gBytes with
+      | .ok c => c.enforcedLevel == .grounded
+      | .error _ => false
+    expect a vcOk s!"S7-5: verifyExeBytesCertified .grounded accepts {name} --opt"
+    let (gvOut, gvCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", gExe.toString, "--grounded"])
+    expectEq a gvCode 0 s!"S7-5: ixcc verify-exe --grounded ({name} --opt): {gvOut}"
+    let (gdOut, gdCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", gExe.toString])
+    expect a (gdCode == 0 && (gdOut.splitOn "certification: grounded").length > 1)
+      s!"S7-5: default verify-exe reports grounded ({name}): {gdOut}"
+    if o.run then
+      if let some (arg, expected) := run? then
+        runChecked a s!"{name} {arg}" gExe [arg] 0 expected ""
+  let fibRef := [s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json"]
+  for (label, flags, code) in [
+      ("--bignat (unknown option)", ["--bignat"], (2 : UInt32)),
+      ("--opt --grounded --machine", ["--opt", "--grounded", "--machine"], 2)] do
+    let rExe := work / "fib_opt_grounded_refused"
+    let (rOut, rCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ fibRef ++ flags ++ ["--exe", rExe.toString, "--embed-cert"]))
+    expectEq a rCode code s!"S7-5: compile {label} refused: {rOut}"
+    expect a (!(← rExe.pathExists)) s!"S7-5: compile {label} left an executable behind"
+  let (mrOut, mrCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+     "--root", "K1.fib", "--root", "K1.gcd", "--opt", "--grounded",
+     "-o", (work / "k1_multiroot_grounded.o").toString])
+  expect a (mrCode != 0 && (mrOut.splitOn "ground.multiroot").length > 1)
+    s!"S7-5: compile --opt --grounded with several roots refused with ground.multiroot (exit {mrCode}): {mrOut}"
+  -- Routes grounding does not cover are refused at the default level, naming --shape-only, and
+  -- accepted at --shape-only
+  let mdObj := work / "k1_multiroot_default.o"
+  let (mdOut, mdCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+     "--root", "K1.fib", "--root", "K1.gcd", "-o", mdObj.toString])
+  expect a (mdCode == 1 && (mdOut.splitOn "ground.multiroot").length > 1 &&
+      (mdOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 &&
+      (mdOut.splitOn "certification:").length == 1 && !(← mdObj.pathExists))
+    s!"S7-5: default compile with several roots refused naming --shape-only, nothing written (exit {mdCode}): {mdOut}"
+  let (msOut, msCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+     "--root", "K1.fib", "--root", "K1.gcd", "--shape-only", "-o", (work / "k1_multiroot_shaped.o").toString])
+  expect a (msCode == 0 && (msOut.splitOn "certification: shaped").length > 1 &&
+      (msOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: compile --shape-only with several roots accepted at shaped (exit {msCode}): {msOut}"
+  let mchExe := work / "mach_default_refused"
+  let (mcOut, mcCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/corpus/phase1-machines/machines.ixe", "--equations",
+     "fixtures/corpus/phase1-machines/machines.equations.json", "--root", "Machines.fibMain",
+     "--exe", mchExe.toString, "--machine"])
+  expect a (mcCode == 2 && (mcOut.splitOn "refuses --machine").length > 1 &&
+      (mcOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 && !(← mchExe.pathExists))
+    s!"S7-5: default compile --machine refused naming --shape-only, nothing written (exit {mcCode}): {mcOut}"
+  -- A pair root: HOOK (a) types it (a first-order data root of `Nat`s on plain RC); the scalar
+  -- grounding refuses its result type and the data-result gate grounds it, so the default and
+  -- --grounded levels are both grounded, without a note
+  let pairRef := ["fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--equations",
+    "fixtures/ixon-v4/bench-pairs/const_fold.equations.json", "--root", "entry", "--rc", "on", "--opt"]
+  let (prOut, prCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["-o", (work / "const_fold_default.o").toString]))
+  expect a (prCode == 0 && (prOut.splitOn "certification: grounded, data result (").length > 1 &&
+      (prOut.splitOn "Tier1/Tier2 grounding verified").length == 1 &&
+      (prOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: default compile of a pair root is grounded by the data-result gate (exit {prCode}): {prOut}"
+  let (pgOut, pgCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--grounded", "-o", (work / "const_fold_grounded.o").toString]))
+  expect a (pgCode == 0 && (pgOut.splitOn "certification: grounded, data result (").length > 1)
+    s!"S7-5: compile --grounded of a pair root accepted by the data-result gate (exit {pgCode}): {pgOut}"
+  -- the data-result gate covers object output only: at the default level an executable of a pair
+  -- root is refused by grounding, naming --shape-only; under --shape-only the executable writer
+  -- declines it
+  let pairExe := work / "const_fold_exe"
+  let (pdOut, pdCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--exe", pairExe.toString, "--embed-cert"]))
+  expect a (pdCode == 1 && (pdOut.splitOn "ground.").length > 1 &&
+      (pdOut.splitOn IxCC.Cli.shapeOnlyHint).length > 1 &&
+      (pdOut.splitOn "certification:").length == 1 && !(← pairExe.pathExists))
+    s!"S7-5: default compile --exe of a pair root refused by grounding naming --shape-only (exit {pdCode}): {pdOut}"
+  let (peOut, peCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--exe", pairExe.toString, "--embed-cert", "--shape-only"]))
+  expect a (peCode != 0 && (peOut.splitOn "exe.result").length > 1 &&
+      (peOut.splitOn "data result").length == 1 && !(← pairExe.pathExists))
+    s!"S7-5: compile --shape-only --exe of a pair root declined with exe.result (exit {peCode}): {peOut}"
+  let (psOut, psCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (["compile"] ++ pairRef ++ ["--shape-only", "-o", (work / "const_fold_shaped.o").toString]))
+  expect a (psCode == 0 && (psOut.splitOn "certification: shaped (").length > 1 &&
+      (psOut.splitOn "note").length == 1)
+    s!"S7-5: compile --shape-only of a pair root accepted without a note (exit {psCode}): {psOut}"
+  -- the same on the sidecar-free `--no-opt` path (`defaultPlan?`)
+  let (pnOut, pnCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
+     "-o", (work / "const_fold_noopt.o").toString])
+  expect a (pnCode == 0 && (pnOut.splitOn "certification: grounded, data result (").length > 1)
+    s!"S7-5: default --no-opt compile of a pair root is grounded (exit {pnCode}): {pnOut}"
+  let (pnGOut, pnGCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", "fixtures/ixon-v4/bench-pairs/const_fold.ixe", "--root", "entry", "--no-opt",
+     "--grounded", "-o", (work / "const_fold_noopt_grounded.o").toString])
+  expect a (pnGCode == 0 && (pnGOut.splitOn "certification: grounded, data result (").length > 1)
+    s!"S7-5: --no-opt --grounded compile of a pair root accepted (exit {pnGCode}): {pnGOut}"
+  -- An executable renders a Nat or a constructor without fields; a `Bool` root on plain RC is an
+  -- enumeration root, which HOOK (a) types and Tier1 grounds, so the default level records
+  -- grounded in the trailer, without a fallback note, and every verify-exe level accepts it
+  let bdir := "fixtures/corpus/phase1-boundary"
+  let beqArgs := ["compile", s!"{bdir}/boundary.ixe", "--equations", s!"{bdir}/boundary.equations.json",
+    "--root", "Boundary.beq", "--rc", "on", "--opt"]
+  let beqExe := work / "beq_rc_default"
+  let (beOut, beCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    (beqArgs ++ ["--exe", beqExe.toString, "--embed-cert"]))
+  expect a (beCode == 0 && (beOut.splitOn "certification: grounded").length > 1 &&
+      (beOut.splitOn "ixcc: note").length == 1)
+    s!"S7-5: default compile --exe of a Bool plain-RC root is grounded without a note (exit {beCode}): {beOut}"
+  let beqBytes ← IO.FS.readBinFile beqExe
+  let beqLevelOk : Bool := match Exe.Cert.verifyExeBytesCertified .grounded beqBytes with
+    | .ok c => c.enforcedLevel == .grounded
+    | .error _ => false
+  expect a beqLevelOk "S7-5: the Bool plain-RC root's trailer records grounded"
+  for flags in [[], ["--grounded"], ["--shape-only"], ["--replay-only"]] do
+    let (bvOut, bvCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["verify-exe", beqExe.toString] ++ flags))
+    expect a (bvCode == 0 && (bvOut.splitOn "certification: grounded").length > 1)
+      s!"S7-5: verify-exe {flags} on a grounded Bool plain-RC executable reports grounded (exit {bvCode}): {bvOut}"
+  -- Mode 0x02 default grounded roundtrip
+  let fibCertM2Exe := work / "fib_certified_m02"
+  let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--no-opt",
+    "--exe", fibCertM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
+  expectEq a cCertM2 0 "S7-5: default ixcc compile --exe --embed-cert --cert-mode 02 (fib)"
+  let fibCertM2Bytes ← IO.FS.readBinFile fibCertM2Exe
+  let vgFibM2 ← match Exe.Cert.verifyExeBytesGrounded fibCertM2Bytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded Mode 0x02 (fib): {e.render}")
+  expect a (vgFibM2.verified.certMode == modeSuccinct && vgFibM2.verified.certLevel == .grounded)
+    "S7-5: Mode 0x02 grounded fib verified"
+  let (vcOut, vcCert) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", fibCertM2Exe.toString])
+  expectEq a vcCert 0 s!"S7-5: default ixcc verify-exe Mode 0x02 (fib): {vcOut}"
+  expect a ((vcOut.splitOn "certification: grounded").length > 1)
+    s!"S7-5: default verify-exe stdout must report grounded certification: {vcOut}"
+  -- Anti-downgrade controls: verify-exe --grounded rejects .shaped, default verify-exe rejects .replayOnly;
+  -- --uncertified cannot downgrade .grounded
+  let vcDownOpt ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString, "--grounded"]
+  expectEq a vcDownOpt 3 "S7-5 anti-downgrade: verify-exe --grounded refuses .shaped (--opt) exe (exit 3)"
+  let vcDownMach ← IxCC.Cli.main ["verify-exe", machExe.toString, "--grounded"]
+  expectEq a vcDownMach 3 "S7-5 anti-downgrade: verify-exe --grounded refuses .shaped (--machine) exe (exit 3)"
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibCertBytes with
+  | .ok vc =>
+    expect a (vc.enforcedLevel == .grounded)
+      s!"S7-5 anti-downgrade: Exe.Cert.verifyExeBytesCertified .replayOnly on .grounded must enforce .grounded (got {vc.enforcedLevel.render})"
+  | .error e =>
+    expect a false s!"S7-5 anti-downgrade: Exe.Cert.verifyExeBytesCertified .replayOnly on .grounded failed: {e.render}"
+  -- Forged Mode 0x01 byte [9] downgrade (.grounded 0x20 -> .shaped 0x10) refused by default verify-exe!
+  let certPageEnd := X86.Exe.alignUp vgFib.verified.coreSize certPageSize
+  let forgedDownBytes := fibCertBytes.set! (certPageEnd + 9) ((fibCertBytes.get! (certPageEnd + 9)) ^^^ 0x30)
+  let forgedDownExe := work / "fib_forged_downgrade"
+  IO.FS.writeBinFile forgedDownExe forgedDownBytes
+  let vcForgedDown ← IxCC.Cli.main ["verify-exe", forgedDownExe.toString, "--grounded"]
+  expectEq a vcForgedDown 3 "S7-5 anti-downgrade: forged Mode 0x01 certLevel byte downgrade refused by verify-exe --grounded (exit 3)"
+  -- R4H1-8 Shape-refusal negative control (`Resource.trapEmpty`: parameter is `Empty`, not `Nat`)
+  let resDir := "fixtures/corpus/phase1-resource"
+  let trapDefaultObj := work / "trap_default.o"
+  let cTrapDef ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "-o", trapDefaultObj.toString]
+  expectEq a cTrapDef 1 "S7-5 shape refusal: default compile declines Resource.trapEmpty (exit 1)"
+  expect a (!(← trapDefaultObj.pathExists)) "S7-5 shape refusal: default compile wrote nothing on Resource.trapEmpty"
+  let trapShapeObj := work / "trap_shape.o"
+  let cTrapShape ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "--shape-only", "-o", trapShapeObj.toString]
+  expectEq a cTrapShape 1 "S7-5 shape refusal: --shape-only declines Resource.trapEmpty (exit 1)"
+  expect a (!(← trapShapeObj.pathExists)) "S7-5 shape refusal: --shape-only wrote nothing on Resource.trapEmpty"
+  let trapUncertObj := work / "trap_uncert.o"
+  let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
+  expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
+  -- the word-parameter route never weakens a verdict: a parameter that is neither `Nat` nor a
+  -- word (`Empty`) is declined at the default level on the replay route too, as before the route
+  let trapNoOptObj := work / "trap_noopt.o"
+  let cTrapNoOpt ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
+    "--root", "Resource.trapEmpty", "--rc", "on", "--no-opt", "-o", trapNoOptObj.toString]
+  expectEq a cTrapNoOpt 1 "word route: default --no-opt compile declines Resource.trapEmpty (exit 1)"
+  expect a (!(← trapNoOptObj.pathExists)) "word route: default --no-opt compile wrote nothing on Resource.trapEmpty"
+  -- `wordRouteDecision`: a word-route refusal leaves the `Nat` routes' refusal as it is; only a
+  -- word-route acceptance at `.grounded` upgrades a refusal, and an accepted result stands
+  let wErr : IxCC.Recheck.Err := { stage := .cert, code := "ground.args", message := "w" }
+  let nErr : IxCC.Recheck.Err := { stage := .cert, code := "shape.root", message := "n" }
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (some (.error wErr)) (.error nErr) with
+      | .error e => e.code == "shape.root" | .ok _ => false)
+    "word route: a refusal stays a refusal under a word-route refusal"
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (some (.ok ())) (.error nErr) with
+      | .ok (true, false, true, true, none) => true | _ => false)
+    "word route: an acceptance upgrades a refusal at the grounded level"
+  for lvl in ([.shaped, .replayOnly] : List CertLevel) do
+    expect a (match IxCC.Cli.wordRouteDecision lvl (some (.ok ())) (.error nErr) with
+        | .error e => e.code == "shape.root" | .ok _ => false)
+      "word route: no upgrade below the grounded level"
+  expect a (match IxCC.Cli.wordRouteDecision .grounded (some (.error wErr))
+        (.ok (true, false, false, none)) with
+      | .ok (false, true, false, false, none) => true | _ => false)
+    "word route: an accepted result stands"
+  -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
+  let diagDir := "fixtures/ixon-v4/src-diag"
+  let opqDefExe := work / "opaque_id_default"
+  let cOpqDef ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--no-opt", "--exe", opqDefExe.toString, "--embed-cert"]
+  expectEq a cOpqDef 1 "S7-5 grounding refusal: default-level --no-opt compile declines SrcDiag.rootOpaqueId (exit 1)"
+  expect a (!(← opqDefExe.pathExists)) "S7-5 grounding refusal: default-level --no-opt compile wrote nothing on SrcDiag.rootOpaqueId"
+  let opqShapeExe := work / "opaque_id_shaped"
+  let cOpqShape ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"]
+  expectEq a cOpqShape 0 "S7-5 grounding refusal control: --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
+  let vcOpqDef ← IxCC.Cli.main ["verify-exe", opqShapeExe.toString, "--grounded"]
+  expectEq a vcOpqDef 3 "S7-5 grounding refusal: verify-exe --grounded refuses .shaped SrcDiag.rootOpaqueId exe (exit 3)"
+  let (vcOpqShapeOut, vcOpqShape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", opqShapeExe.toString, "--shape-only"])
+  expectEq a vcOpqShape 0 s!"S7-5 grounding refusal control: verify-exe --shape-only accepts SrcDiag.rootOpaqueId: {vcOpqShapeOut}"
+  expect a ((vcOpqShapeOut.splitOn "grounding not run").length > 1)
+    s!"S7-5 honest reporting: verify-exe --shape-only must state grounding not run: {vcOpqShapeOut}"
+  if o.run then
+    runChecked a "opaque_id_shaped 41" opqShapeExe ["41"] 0 "42\n" ""
+  -- Re-stamp controls: `--opt` executables (zero-RC and plain-RC) whose grounding refuses
+  -- (`notOpaque`), re-stamped `.grounded`, are refused by every `.grounded` verifier
+  let opqRcExe := work / "opaque_id_rc_shaped"
+  let cOpqRc ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--rc", "on", "--shape-only", "--exe", opqRcExe.toString, "--embed-cert"]
+  expectEq a cOpqRc 0 "S7-5 grounding refusal control: --rc on --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
+  let cOpqRcG ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--rc", "on", "--exe", (work / "opaque_id_rc_default").toString, "--embed-cert"]
+  expectEq a cOpqRcG 1 "S7-5 grounding refusal: default (grounded) --rc on compile declines SrcDiag.rootOpaqueId (exit 1)"
+  for (label, exe) in [("zero-RC --opt", opqShapeExe), ("plain-RC --opt", opqRcExe)] do
+    let bytes ← IO.FS.readBinFile exe
+    let (coreSz, payBytes) ← IO.ofExcept ((extractTrailer bytes).mapError (·.render))
+    let pay ← IO.ofExcept ((Payload.decode payBytes).mapError (·.render))
+    let img ← IO.ofExcept ((attachTrailer (zeroShdr (bytes.extract 0 coreSz))
+      { pay with certLevel := .grounded }.encode).mapError (·.render))
+    expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly img).isOk)
+      s!"S7-5 re-stamp: {label} SrcDiag.rootOpaqueId re-stamped .grounded refused by Exe.Cert.verifyExeBytesCertified"
+    expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly img).isOk)
+      s!"S7-5 re-stamp: {label} SrcDiag.rootOpaqueId re-stamped .grounded refused by Exe.Cert.verifyExeBytesCertified"
+    let stamped := work / "opaque_id_restamped"
+    IO.FS.writeBinFile stamped img
+    let vcR ← IxCC.Cli.main ["verify-exe", stamped.toString]
+    expectEq a vcR 3 s!"S7-5 re-stamp: {label} re-stamped .grounded refused by default verify-exe (exit 3)"
+  -- Fail-closed usage controls (exit 2)
+  let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--bignat",
+    "--exe", (work / "fib_cert_bn_refused").toString]
+  expectEq a cCertBn 2 "S7-5: ixcc compile --bignat rejected as usage error (exit 2)"
+  let vcCertBnDig ← IxCC.Cli.main ["verify-exe", fibCertExe.toString, "--expect-bignat-digest",
+    (Ixon.Address.replicate 0).toHex]
+  expectEq a vcCertBnDig 2 "S7-5: ixcc verify-exe --expect-bignat-digest rejected (exit 2)"
+  let cConflict ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--certified", "--uncertified",
+    "-o", (work / "conflict.o").toString]
+  expectEq a cConflict 2 "S7-5: conflicting --certified --uncertified rejected (exit 2)"
+  if o.run then
+    runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
+  out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
+    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 10 anti-downgrade/usage controls refused"
   return out
 
 def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
@@ -328,7 +701,370 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_cert bad arg" fibExe ["nope"] 3 "" "ixcc: an argument is not a decimal natural number\n"
   out := out.push s!"fib_cert (plain, grounded): core {vFib.coreSize} B, total {fibBytes.size} B, {nTamper} tamper/smuggling controls refused"
 
-  -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy, default grounded)
+  -- 1b. An array program (array-qsort) at `--shape-only`: the scalar shape check refuses it and
+  --     the trap-allowing one (`certOkT`) accepts it, so the executable verifies at `.shaped`,
+  --     trap-allowing.
+  let arrFx := "fixtures/ixon-v4/bench-arrays"
+  let aqExe := work / "array_qsort_shaped"
+  let cAq ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
+    s!"{arrFx}/array-qsort.equations.json", "--shape-only", "--exe", aqExe.toString, "--embed-cert"]
+  expectEq a cAq 0 "ixcc compile --shape-only --exe --embed-cert (array-qsort)"
+  if cAq == 0 then
+    let aqBytes ← IO.FS.readBinFile aqExe
+    match verifyExeBytesShaped aqBytes with
+    | .ok _ => expect a false "array-qsort: the scalar shape verifier accepted an array program"
+    | .error e =>
+      expect a (e.code.startsWith "shape.")
+        s!"array-qsort: the scalar shape verifier refuses at the shape check (got {e.code})"
+    match verifyExeBytesShapedT aqBytes with
+    | .ok _ => pure ()
+    | .error e => expect a false s!"array-qsort: verifyExeBytesShapedT refused: {e.render}"
+    match IxCC.Exe.Cert.verifyExeBytesCertified .shaped aqBytes with
+    | .ok c =>
+      expect a (c.enforcedLevel == .shaped && c.trapAllowed && c.verified.certLevel == .shaped)
+        "array-qsort: verified at .shaped, trap-allowing"
+    | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .shaped refused: {e.render}"
+    match Exe.Cert.verifyExeBytesCertified .shaped aqBytes with
+    | .ok c =>
+      expect a (c.trapAllowed && c.shapeCert?.isSome)
+        "array-qsort: Exe.Cert.verifyExeBytesCertified .shaped reports the array shape mode"
+    | .error e => expect a false s!"array-qsort: Exe.Cert.verifyExeBytesCertified .shaped refused: {e.render}"
+    let (vcAqDefOut, vcAqDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", aqExe.toString])
+    expect a (vcAqDef == 3 && (vcAqDefOut.splitOn "carries certification level shaped").length > 1)
+      s!"default ixcc verify-exe refuses a shaped executable (array-qsort, exit {vcAqDef}): {vcAqDefOut}"
+    let vcAq ← IxCC.Cli.main ["verify-exe", aqExe.toString, "--shape-only"]
+    expectEq a vcAq 0 "ixcc verify-exe --shape-only (array-qsort, shaped)"
+    if o.run then
+      runChecked a "array_qsort_shaped 1000" aqExe ["1000"] 0 "1000413603308\n" ""
+  out := out.push "array_qsort_shaped (plain, shaped, trap-allowing): compiled and verified"
+
+  -- 1c. The same program at the default level: grounded on the array route
+  --     with the trap-free decisions (`trapFreeRcF` / `trapFreeZ`, `verifyExeBytesGroundedAT`).
+  let aqgExe := work / "array_qsort_grounded"
+  let cAqg ← IxCC.Cli.main ["compile", s!"{arrFx}/array-qsort.ixe", "--equations",
+    s!"{arrFx}/array-qsort.equations.json", "--exe", aqgExe.toString, "--embed-cert"]
+  expectEq a cAqg 0 "ixcc compile --exe --embed-cert (array-qsort, default grounded)"
+  if cAqg == 0 then
+    let aqgBytes ← IO.FS.readBinFile aqgExe
+    match verifyExeBytesGrounded aqgBytes with
+    | .ok _ => expect a false "array-qsort: the scalar grounded verifier accepted an array program"
+    | .error e =>
+      expect a (e.code.startsWith "shape.")
+        s!"array-qsort: the scalar grounded verifier refuses at the shape check (got {e.code})"
+    match verifyExeBytesGroundedAT IxCC.Correct.arrayLtRecord IxCC.Correct.arrayLtThm aqgBytes with
+    | .ok _ => pure ()
+    | .error e => expect a false s!"array-qsort: verifyExeBytesGroundedAT refused: {e.render}"
+    match IxCC.Exe.Cert.verifyExeBytesCertified .grounded aqgBytes with
+    | .ok c =>
+      expect a (c.enforcedLevel == .grounded && c.trapAllowed && c.verified.certLevel == .grounded)
+        "array-qsort: verified at .grounded on the array shape route"
+    | .error e => expect a false s!"array-qsort: verifyExeBytesCertified .grounded refused: {e.render}"
+    match Exe.Cert.verifyExeBytesCertified .grounded aqgBytes with
+    | .ok c =>
+      expect a (c.enforcedLevel == .grounded && c.trapAllowed && c.shapeCert?.isSome)
+        "array-qsort: Exe.Cert.verifyExeBytesCertified .grounded reports the array shape mode"
+    | .error e => expect a false s!"array-qsort: Exe.Cert.verifyExeBytesCertified .grounded refused: {e.render}"
+    let vcAqg ← IxCC.Cli.main ["verify-exe", aqgExe.toString, "--grounded"]
+    expectEq a vcAqg 0 "ixcc verify-exe --grounded (array-qsort)"
+    if o.run then
+      runChecked a "array_qsort_grounded 1000" aqgExe ["1000"] 0 "1000413603308\n" ""
+  out := out.push "array_qsort_grounded (plain, grounded, array shape route): compiled and verified"
+
+  -- 1d. Array-valued roots at `--rc on --shape-only` (readback type `.arr .nat`): an array of
+  --     words (`ArrayQsortBench.mkArray : Nat → Array UInt32`), a `ByteArray`
+  --     (`Blake3Bench.mkInput : Nat → ByteArray`), and an `Array Nat` that calls no array
+  --     primitive (`Blake3Bench.sched0 : Array Nat`), read as an array all the same. The
+  --     object's certificate is re-checked by `check-cert`; the executable shell renders no
+  --     array, so `--exe` declines the root.
+  let arrRoots : List (String × String × String) :=
+    [("array-qsort", "ArrayQsortBench.mkArray", "mk_array_shaped"),
+     ("blake3", "Blake3Bench.mkInput", "blake3_mk_input_shaped"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0_shaped")]
+  for (closure, root, name) in arrRoots do
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations", s!"{arrFx}/{closure}.equations.json",
+      "--root", root]
+    let certFile := work / s!"{name}.cert"
+    let (cOut, cCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "-o", (work / s!"{name}.o").toString,
+        "--emit-cert", certFile.toString]))
+    expect a (cCode == 0 && (cOut.splitOn "certification: shaped, trap-allowing (").length > 1)
+      s!"{root}: compile --rc on --shape-only accepted at shaped, trap-allowing (exit {cCode}): {cOut}"
+    if cCode == 0 then
+      let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
+      expectEq a vCode 0 s!"ixcc check-cert ({root}): {vOut}"
+    let exe := work / name
+    let (eOut, eCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "--shape-only", "--exe", exe.toString, "--embed-cert"]))
+    expect a (eCode != 0 && (eOut.splitOn "exe.result").length > 1 && !(← exe.pathExists))
+      s!"{root}: compile --exe declines an array root with exe.result (exit {eCode}): {eOut}"
+    out := out.push s!"{name} (plain RC, array root, shaped, trap-allowing): compiled, certificate re-checked"
+
+  -- 1d'. `ByteArray` roots at the default level (`--rc on`, no level flag): the array grounding
+  --      refuses the result type and the array data-result gate (`groundCheckAExtRes`) grounds
+  --      it; `check-cert` re-accepts the certificate.
+  --      `Array T` roots (`ArrayQsortBench.mkArray : Nat → Array UInt32`,
+  --      `Blake3Bench.sched0 : Array Nat`) go through the same gate at result type `.array t`.
+  let baRoots : List (String × String × String) :=
+    [("blake3", "Blake3Bench.mkInput", "blake3_mk_input_grounded"),
+     ("blake3", "entry", "blake3_entry_grounded"),
+     ("array-qsort", "ArrayQsortBench.mkArray", "mk_array_grounded"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0_grounded")]
+  for (closure, root, name) in baRoots do
+    let closureArgs := [s!"{arrFx}/{closure}.ixe", "--equations",
+      s!"{arrFx}/{closure}.equations.json", "--root", root]
+    let certFile := work / s!"{name}.cert"
+    let (gOut, gCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      (["compile"] ++ closureArgs ++ ["--rc", "on", "-o", (work / s!"{name}.o").toString,
+        "--emit-cert", certFile.toString]))
+    expect a (gCode == 0 &&
+        (gOut.splitOn "certification: grounded, data result (HOOK (a) array shape").length > 1)
+      s!"{root}: default-level compile --rc on grounded, array data result (exit {gCode}): {gOut}"
+    if gCode == 0 then
+      let (vOut, vCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["check-cert"] ++ closureArgs ++ ["--cert", certFile.toString]))
+      expectEq a vCode 0 s!"ixcc check-cert ({root}, grounded): {vOut}"
+    out := out.push s!"{name} (plain RC, array data root, grounded): compiled, certificate re-checked"
+
+  -- 1d''. The same array data roots with no `--equations` sidecar, with and without `--opt`: the
+  --       array entries come from the closure's own theorems (`Src.AutoHints.discover`'s array
+  --       rule, each checked by `Table.checkArrayOp` against the stored statement), so they ground
+  --       at the default level.
+  let nsRoots : List (String × String × String) :=
+    [("blake3", "Blake3Bench.mkInput", "blake3_mk_input"),
+     ("array-qsort", "ArrayQsortBench.mkArray", "mk_array"),
+     ("blake3", "Blake3Bench.sched0", "blake3_sched0")]
+  for (closure, root, name) in nsRoots do
+    for optFlag in ["--opt", "--no-opt"] do
+      let (nsOut, nsCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        ["compile", s!"{arrFx}/{closure}.ixe", "--root", root, "--rc", "on", optFlag,
+          "-o", (work / s!"{name}_nosidecar.o").toString])
+      expect a (nsCode == 0 &&
+          (nsOut.splitOn "certification: grounded, data result (HOOK (a) array shape").length > 1)
+        s!"{root} {optFlag} without --equations: grounded, array data result (exit {nsCode}): {nsOut}"
+    out := out.push s!"{name}_nosidecar (plain RC, array data root, no sidecar, --opt/--no-opt): grounded"
+
+  -- 1d'''-rc. The array and pair data roots at the default `--rc` (`auto`) and the default level:
+  --        auto selects plain RC and finishes it from `RcReplay.plainFront`, the front `--rc on`
+  --        builds, so the verdict is the `--rc on` one, grounded with a data result.
+  let autoRoots : List (String × String × String × List String) :=
+    [(s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.mkInput", []),
+     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "entry", []),
+     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.sched0", []),
+     (s!"{arrFx}/blake3.ixe", s!"{arrFx}/blake3.equations.json", "Blake3Bench.iv", []),
+     (s!"{arrFx}/array-qsort.ixe", s!"{arrFx}/array-qsort.equations.json", "ArrayQsortBench.mkArray", []),
+     ("fixtures/ixon-v4/bench-pairs/const_fold.ixe", "fixtures/ixon-v4/bench-pairs/const_fold.equations.json",
+       "entry", ["--opt"])]
+  for (closure, eqs, root, extra) in autoRoots do
+    for sidecar in [true, false] do
+      let args := [closure] ++ (if sidecar then ["--equations", eqs] else []) ++ ["--root", root] ++ extra
+      let (dOut, dCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+        (["compile"] ++ args ++ ["-o", (work / "auto_data_root.o").toString]))
+      expect a (dCode == 0 && (dOut.splitOn "certification: grounded, ").length > 1 &&
+          (dOut.splitOn "data result (").length > 1 && (dOut.splitOn "rc policy: plain-rc").length > 1)
+        s!"{root} (sidecar {sidecar}) at the default --rc: grounded, data result, plain-rc (exit {dCode}): {dOut}"
+  out := out.push "array and pair data roots at the default --rc: grounded, data result, plain-rc"
+
+  -- 1d'''. A `Nat` root of an array program (array-qsort `entry`), object output, no level flag
+  --        and no sidecar: the trap-allowing shape route with the trap-free decisions, whose
+  --        object theorems
+  --        (`IxCCCorrect.GroundObjectT`) back the grounded line.
+  let (aqOut, aqCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{arrFx}/array-qsort.ixe", "--root", "entry",
+      "-o", (work / "array_qsort_entry_object.o").toString])
+  expect a (aqCode == 0 && (aqOut.splitOn "certification: grounded (HOOK (a) array shape + \
+      HOOK (b) kernel-meaning grounding with the trap-free decisions verified; object-level").length > 1)
+    s!"array-qsort entry object: grounded on the array shape route, object-level (exit {aqCode}): {aqOut}"
+  out := out.push "array_qsort_entry_object (Nat root, array shape route, no flag): grounded"
+
+  -- Negative control, on `Compile.check`'s replay: the result's canonical facts hold on the
+  -- program as compiled; with its pinned `Array.mk` withdrawn they fail (`byteArrayResFactsB`),
+  -- and the gate refuses at `resultCanon`.
+  let bBytes ← IO.FS.readBinFile s!"{arrFx}/blake3.ixe"
+  let chosen := do
+    let env ← Ixon.V3.decodeAnonymousEnv bBytes
+    Src.AutoHints.resolveRoots env ["Blake3Bench.mkInput"]
+  match chosen with
+  | .ok #[(target, name)] =>
+    match Compile.check bBytes target { rc := .on, name } with
+    | .ok c =>
+      match Compile.checkGroundReplayAExt c.inp c.replay 1 target with
+      | .ok r => expect a (r == .byteArray) "blake3 mkInput: array data-result gate accepts at .byteArray"
+      | .error e =>
+        expect a (!e.message.startsWith "resultCanon:")
+          s!"blake3 mkInput: the result's canonical facts hold on the untampered program: {e.message}"
+      match c.replay with
+      | .plain cert rc art =>
+        let src := rc.front.src
+        let src' := { src with known := { src.known with arrayMk := none } }
+        let rc' := { rc with front := { rc.front with src := src' } }
+        match Compile.checkGroundReplayAExt c.inp (.plain cert rc' art) 1 target with
+        | .ok _ => expect a false "blake3 mkInput: the gate accepted a result whose canonical facts fail"
+        | .error e =>
+          expect a (e.code == "ground.ext" && e.message.startsWith "resultCanon:")
+            s!"blake3 mkInput (Array.mk pin withdrawn): refused at resultCanon: {e.message}"
+      | _ => expect a false "blake3 mkInput: --rc on did not take the plain-RC route"
+    | .error e => expect a false s!"blake3 mkInput: Compile.check refused: {e.code}: {e.message}"
+  | _ => expect a false "blake3 mkInput: root not resolved to one address"
+  out := out.push "blake3 mkInput: array data-result gate refuses a result whose canonical facts fail"
+
+  -- 1e. Nested wrappers and arrays (`fixtures/ixon-v4/bench-nested`) at `--rc on --shape-only`:
+  --     accepted roots, then the refused nestings (a wrapper of a wrapper, a wrapper as an
+  --     array element, a wrapper of an array of pairs), refused at the root shape check.
+  let nestFx := "fixtures/ixon-v4/bench-nested"
+  let nestRoots : List (String × Bool) :=
+    [("bytes", true), ("nats", true), ("nested", true), ("withArr", true),
+     ("wrapped", false), ("arrBytes", false), ("pairs", false)]
+  for (r, accepted) in nestRoots do
+    let (nOut, nCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+      ["compile", s!"{nestFx}/nested-roots.ixe", "--equations", s!"{nestFx}/nested-roots.equations.json",
+       "--root", s!"NestedRoots.{r}", "--rc", "on", "--shape-only",
+       "-o", (work / s!"nested_{r}.o").toString])
+    if accepted then
+      expect a (nCode == 0 && (nOut.splitOn "certification: shaped, trap-allowing (").length > 1)
+        s!"NestedRoots.{r}: accepted at shaped, trap-allowing (exit {nCode}): {nOut}"
+    else
+      expect a (nCode != 0 && (nOut.splitOn "shape.root").length > 1)
+        s!"NestedRoots.{r}: refused at shape.root (exit {nCode}): {nOut}"
+  out := out.push "nested-roots: 4 array roots shaped, 3 nestings refused at shape.root"
+  -- 1f. The grounded level runs the trap-free decisions: array-qsort's array route is accepted
+  --     with the in-range record admitted on the second kernel; that record is refused by name
+  --     when truncated or extended (`trapFree.blob`), and a root whose index reads the in-range
+  --     theorem does not cover (the record of another statement in its place) is refused by name
+  --     (`trapFree.arrayLt`), at the default grounding and with the hint of the shaped level.
+  let aqBytes ← IO.FS.readBinFile s!"{arrFx}/array-qsort.ixe"
+  let aqJs0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/array-qsort.equations.json"))
+  let aqEnv ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv aqBytes)
+  let (aqJs, _) ← IO.ofExcept (IxCC.Src.AutoHints.normalizeEquationsJson aqEnv aqJs0 [])
+  match Recheck.ingress aqBytes aqJs with
+  | .error e => expect a false s!"array-qsort ingress: {e.message}"
+  | .ok inp =>
+    let cfg := Recheck.Config.forInput ({} : Recheck.Config) inp
+    match Compile.withRetry cfg fun cfg => Compile.certify .auto cfg inp,
+        inp.program.roots.head? with
+    | .ok c, some (target, _) =>
+      let src := c.replay.artifact.src
+      let n := match src.roots.head? with
+        | some (_, r) => IxCC.Correct.arityOf src r
+        | none => 0
+      match Compile.checkShapeT c.replay n with
+      | .error e => expect a false s!"array-qsort checkShapeT: {e.message}"
+      | .ok sc =>
+        let rec' := IxCC.Correct.arrayLtRecord
+        match IxCC.Correct.trapFreeKernel inp.env inp.program (rec'.extract 0 (rec'.size / 2)) with
+        | .ok _ => expect a false "trap-free: a truncated in-range record was accepted"
+        | .error e =>
+          expect a (e.startsWith "trapFree.blob")
+            s!"trap-free: a truncated record is refused as trapFree.blob (got {e})"
+        match IxCC.Correct.trapFreeKernel inp.env inp.program (rec' ++ ByteArray.mk #[0]) with
+        | .ok _ => expect a false "trap-free: an in-range record with a trailing byte was accepted"
+        | .error e =>
+          expect a (e.startsWith "trapFree.blob")
+            s!"trap-free: a record with a trailing byte is refused as trapFree.blob (got {e})"
+        match Compile.checkGroundReplayT inp c.replay .plain target sc with
+        | .ok _ => pure ()
+        | .error e => expect a false s!"trap-free: array-qsort refused at the default grounding: {e.message}"
+        let wrongThm : Except String IxCC.Correct.Abi := match c.replay with
+          | .zero cert art => IxCC.Correct.trapFreeZ rec' target inp cert art sc target
+          | .plain cert rc _ => IxCC.Correct.trapFreeRcF rec' target inp cert rc.front sc target
+        match wrongThm with
+        | .ok _ => expect a false "trap-free: the root's own record was taken as in-range theorem"
+        | .error e =>
+          expect a ((e.splitOn "trapFree.arrayLt").length == 2)
+            s!"trap-free: an index the in-range theorem does not cover is refused as trapFree.arrayLt (got {e})"
+    | .error e, _ => expect a false s!"array-qsort certify: {e.message}"
+    | _, none => expect a false "array-qsort: no root"
+  out := out.push "trap-free: array-qsort accepted at the default grounding; corrupted records and \
+    uncovered indices refused by name"
+  -- 1f'. The array data-result hook (`trapFreeAExt`) on the four data roots of the array route:
+  --      the in-range record is accepted with the result type `groundCheckAExtRes` gives, and
+  --      refused by name when truncated (`trapFree.blob`). With another address as the in-range
+  --      theorem the hook refuses by name (`trapFree.arrayLt`) when the root's closure holds an
+  --      `Array.getInternal` entry, and otherwise accepts with the same result type: the record
+  --      is consulted only at those entries.
+  let mut aextArrayLt := 0
+  for (fx, root) in [("blake3", "Blake3Bench.sched0"), ("blake3", "Blake3Bench.iv"),
+      ("blake3", "Blake3Bench.mkInput"), ("array-qsort", "ArrayQsortBench.mkArray")] do
+    let bytes ← IO.FS.readBinFile s!"{arrFx}/{fx}.ixe"
+    let js0 ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{arrFx}/{fx}.equations.json"))
+    let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+    let (js, _) ← IO.ofExcept (IxCC.Src.AutoHints.normalizeEquationsJson env js0 [root])
+    match Recheck.ingress bytes js [root] with
+    | .error e => expect a false s!"trap-free AExt {root}: ingress: {e.message}"
+    | .ok inp =>
+      let cfg := Recheck.Config.forInput ({} : Recheck.Config) inp
+      match Compile.withRetry cfg (fun cfg => Compile.certify .on cfg inp),
+          inp.program.roots.head? with
+      | .ok { replay := .plain cert rc _, .. }, some (target, _) =>
+        let src := rc.front.src
+        let ann := cert.base.relevance
+        let n := match src.roots.head? with
+          | some (_, r) => IxCC.Correct.arityOf src r
+          | none => 0
+        let hook := fun (record : ByteArray) (thm : Ixon.Address) =>
+          IxCC.Correct.trapFreeAExt record thm inp src ann n target
+            (IxCC.Lam.Erase.Input.ofProgram src rc.front.checked) rc.front.anf.ctors
+            (rc.front.tys 0)
+        let rec' := IxCC.Correct.arrayLtRecord
+        match IxCC.Correct.groundCheckAExtRes inp.kernel src ann n target,
+            hook rec' IxCC.Correct.arrayLtThm with
+        | .ok res0, .ok res =>
+          expect a (res == res0)
+            s!"trap-free AExt {root}: the in-range record is accepted with the result type of \
+              groundCheckAExtRes"
+          match hook (rec'.extract 0 (rec'.size / 2)) IxCC.Correct.arrayLtThm with
+          | .ok _ => expect a false s!"trap-free AExt {root}: a truncated in-range record was accepted"
+          | .error e =>
+            expect a (e.startsWith "trapFree.blob")
+              s!"trap-free AExt {root}: a truncated record is refused as trapFree.blob (got {e})"
+          match hook rec' target with
+          | .ok resW =>
+            expect a (resW == res0)
+              s!"trap-free AExt {root}: with another in-range address, accepted with the same \
+                result type"
+          | .error e =>
+            expect a ((e.splitOn "trapFree.arrayLt").length == 2)
+              s!"trap-free AExt {root}: with another in-range address, refused as trapFree.arrayLt \
+                (got {e})"
+            aextArrayLt := aextArrayLt + 1
+        | .error e, _ => expect a false s!"trap-free AExt {root}: groundCheckAExtRes refused: {e}"
+        | _, .error e => expect a false s!"trap-free AExt {root}: the in-range record was refused: {e}"
+      | .ok _, some _ => expect a false s!"trap-free AExt {root}: certify --rc on gave no plain-RC replay"
+      | .error e, _ => expect a false s!"trap-free AExt {root}: certify: {e.message}"
+      | _, none => expect a false s!"trap-free AExt {root}: no root"
+  out := out.push s!"trap-free AExt: 4 array data roots accepted with the in-range record, \
+    truncated records refused as trapFree.blob; {aextArrayLt} refused as trapFree.arrayLt with \
+    another in-range address, the rest accepted with the same result type"
+
+  -- 1g. No trap-free mode in the `.ix.cert` payload: grounded executables verify with the
+  --     trap-free status line at the default level, and a payload with a bit of byte [9]'s low
+  --     nibble set beyond `exeKind` (the bits a trap-free claim once used) is refused.
+  if cAqg == 0 then
+    let (vAqOut, vAqCode) ← IO.FS.withIsolatedStreams
+      (IxCC.Cli.main ["verify-exe", aqgExe.toString])
+    expectEq a vAqCode 0 s!"trap-free: verify-exe accepts array-qsort at the default level: {vAqOut}"
+    expect a ((vAqOut.splitOn "trap-free decisions verified; the source never traps").length == 2)
+      s!"trap-free: verify-exe states that array-qsort never traps: {vAqOut}"
+    expect a ((vAqOut.splitOn "trap-allowing").length == 1)
+      s!"trap-free: verify-exe does not call a grounded executable trap-allowing: {vAqOut}"
+    let aqgB ← IO.FS.readBinFile aqgExe
+    let (aqgCore, _) ← IO.ofExcept ((extractTrailer aqgB).mapError (·.render))
+    let pe := X86.Exe.alignUp aqgCore certPageSize
+    for bit in [(0x04 : UInt8), 0x08] do
+      let bad := aqgB.set! (pe + 9) ((aqgB.get! (pe + 9)) ^^^ bit)
+      match Exe.Cert.verifyExeBytesCertified .replayOnly bad with
+      | .ok _ => expect a false s!"trap-free: a payload with bit {bit} of byte [9] set was accepted"
+      | .error e =>
+        expect a ((e.render.splitOn "invalid exeKind byte").length == 2)
+          s!"trap-free: bit {bit} of byte [9] is refused as an invalid exeKind byte (got {e.render})"
+    for bad in ["--trap-free", "--no-trap"] do
+      let (fOut, fCode) ← IO.FS.withIsolatedStreams
+        (IxCC.Cli.main ["verify-exe", aqgExe.toString, bad])
+      expect a (fCode != 0) s!"trap-free: verify-exe refuses the removed flag {bad}: {fOut}"
+  out := out.push "trap-free: verify-exe states the grounded level never traps; reserved exeKind \
+    bits and the removed flags refused"
+
+  -- 2. Plain `--exe --rc on --embed-cert` (fib, plainRc policy; optimized and grounded by default)
   let fibRcExe := work / "fib_rc_cert"
   let c2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--rc", "on", "--exe", fibRcExe.toString, "--embed-cert"]
@@ -346,7 +1082,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_rc_cert 15" fibRcExe ["15"] 0 "610\n" ""
   out := out.push s!"fib_rc_cert (plainRc, grounded): core {vFibRc.coreSize} B, verified"
 
-  -- 3. Multi-arg `gcd` + enum `Abi.bool1` (default grounded)
+  -- 3. Multi-arg `gcd` + enum `Abi.bool1` (optimized and grounded by default)
   let gcdExe := work / "gcd_cert"
   let c3 ← IxCC.Cli.main ["compile", s!"{fx}/gcd.ixe", "--equations", s!"{fx}/gcd.equations.json",
     "--exe", gcdExe.toString, "--embed-cert"]
@@ -371,7 +1107,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     | .error e => throw (IO.userError s!"verifyExeBytes (Abi.bool1): {e.render}")
   expect a (vAbi.certLevel == .grounded) s!"Abi.bool1 certLevel == grounded (got {vAbi.certLevel.render})"
   checkHardenedLayout a "abi_bool1_cert" abiBytes vAbi.coreSize
-  out := out.push s!"gcd (2-arg) & Abi.bool1 (enum) grounded certified executables verified"
+  out := out.push s!"gcd (2-arg) & Abi.bool1 (enum) grounded executables verified"
 
   -- 4. `--exe --machine --shape-only --embed-cert` (`Machines.fibMain`)
   let machExe := work / "mach_fib_cert"
@@ -395,7 +1131,9 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
 
   -- 5. Detached `.ix.cert` mode (omitted closure/equations, supplied externally) + mismatch refusal
   let envBytes ← IO.FS.readBinFile s!"{fx}/fib.ixe"
-  let eqBytes ← IO.FS.readBinFile s!"{fx}/fib.equations.json"
+  let eqText ← IO.FS.readFile s!"{fx}/fib.equations.json"
+  let eqJson ← IO.ofExcept (Lean.Json.parse eqText)
+  let eqBytes := (← IO.ofExcept ((Recheck.hintsOfJson eqJson).mapError (·.render))).encode
   let (_, payloadBytes) ← IO.ofExcept ((extractTrailer fibBytes).mapError (·.render))
   let payload ← IO.ofExcept ((Payload.decode payloadBytes).mapError (·.render))
   let coreBytes := zeroShdr (fibBytes.extract 0 vFib.coreSize)
@@ -405,28 +1143,81 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expectRefused a "detached .ix.cert without --closure/--equations" detachedImg none none
   expectRefused a "detached .ix.cert with wrong --closure (gcd.ixe)" detachedImg (some gcdEnvBytes) (some eqBytes)
   expectRefused a "detached .ix.cert with corrupted --closure" detachedImg (some (envBytes.set! 10 (envBytes.get! 10 ^^^ 0xFF))) (some eqBytes)
+  expectRefused a "detached .ix.cert with a trailing byte after the external sidecar" detachedImg
+    (some envBytes) (some (eqBytes.push 0))
+  expectRefused a "detached .ix.cert with the external sidecar as JSON text" detachedImg
+    (some envBytes) (some eqText.toUTF8)
   match verifyExeBytes detachedImg (some envBytes) (some eqBytes) with
   | .ok vDet => expect a (vDet.claim == vFib.claim) "detached .ix.cert accepted with matching --closure/--equations"
   | .error e => expect a false s!"detached .ix.cert with matching external files refused: {e.render}"
   -- Embedded + mismatched external --closure must be refused!
   expectRefused a "embedded .ix.cert with mismatched external --closure" fibBytes (some (envBytes.push 0)) none
+  expectRefused a "embedded .ix.cert with mismatched external --equations" fibBytes none
+    (some (eqBytes.push 0))
   out := out.push "detached .ix.cert mode + external mismatch refusal passed"
 
-  -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls
-  let eqJson ← IO.ofExcept (Lean.Json.parse (String.fromUTF8! eqBytes))
-  let certText := String.fromUTF8! payload.certBytes
+  -- 6. `KF-4` / `SP-0` / `FE-4` Claim Verification Controls (default `--opt` + `--rc on` + `--no-opt`)
   let inp ← IO.ofExcept ((Recheck.ingress envBytes eqJson []).mapError (·.render))
-  let cfg : Recheck.Config := ({ names := vFib.rootNames } : Recheck.Config).forInput inp
-  expect a (CompileClaim.verifyBytes cfg envBytes eqJson vFib.claim certText)
-    "CompileClaim.verifyBytes accepts honest fib claim with KF-4 + SP-0 + N5"
-  let hk := CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFib.claim certText
-  expect a hk.isOk "kernelAcceptedOfBytes produces KernelAccepted witness on honest fib"
-  -- FE-4 negative control: tampered certText with bogus theorem / corrupted proof cannot pass verifyBytes!
-  let bogusCert := certText ++ " bogus"
-  expect a (!CompileClaim.verifyBytes cfg envBytes eqJson vFib.claim bogusCert)
-    "FE-4: tampered certText refused by verifyBytes"
-  expect a (!(CompileClaim.kernelAcceptedOfBytes cfg envBytes eqJson vFib.claim bogusCert).isOk)
-    "FE-4: tampered certText yields no KernelAccepted witness"
+  let kernelAcceptedFile := fun (cfg : Recheck.Config) (claim : CompileClaim) (route : Route)
+      (certBytes : ByteArray) =>
+    match Recheck.hintsOfJson eqJson, Recheck.RouteCert.ofBytesAt route certBytes with
+    | .ok hints, .ok rc => (CompileClaim.kernelAcceptedOfBytes cfg envBytes hints claim rc).isOk
+    | _, _ => false
+  -- 6a. Default `--opt` executable (`fibBytes`, the opt route)
+  let optCertBytes := payload.certBytes
+  expect a (Recheck.Codec.routeOf? optCertBytes == some .opt)
+    "default --opt fib executable carries an opt route certificate"
+  let cfgOpt : Recheck.Config := ({ names := vFib.rootNames } : Recheck.Config).forInput inp
+  expect a (CompileClaim.verifyBytesFile cfgOpt envBytes eqJson vFib.claim payload.route optCertBytes)
+    "CompileClaim.verifyBytesFile accepts default --opt fib claim with KF-4 + SP-0 + N5"
+  let hkOpt := kernelAcceptedFile cfgOpt vFib.claim payload.route optCertBytes
+  expect a hkOpt "kernelAcceptedOfBytes produces KernelAccepted witness on default --opt fib"
+  let bogusOptCert := optCertBytes.push 0
+  expect a (!CompileClaim.verifyBytesFile cfgOpt envBytes eqJson vFib.claim payload.route bogusOptCert)
+    "FE-4: --opt certificate file with a trailing byte refused by verifyBytes"
+  expect a (!kernelAcceptedFile cfgOpt vFib.claim payload.route bogusOptCert)
+    "FE-4: --opt certificate file with a trailing byte yields no KernelAccepted witness"
+  -- 6b. Default `--opt` + `--rc on` executable (`fibRcBytes`, the rc-opt route)
+  let (_, rcOptPayloadBytes) ← IO.ofExcept ((extractTrailer fibRcBytes).mapError (·.render))
+  let rcOptPayload ← IO.ofExcept ((Payload.decode rcOptPayloadBytes).mapError (·.render))
+  let rcOptCertBytes := rcOptPayload.certBytes
+  expect a (Recheck.Codec.routeOf? rcOptCertBytes == some .rcOpt)
+    "default --opt --rc on fib executable carries an rc-opt route certificate"
+  let cfgRcOpt : Recheck.Config := ({ names := vFibRc.rootNames } : Recheck.Config).forInput inp
+  expect a (CompileClaim.verifyBytesFile cfgRcOpt envBytes eqJson vFibRc.claim rcOptPayload.route rcOptCertBytes)
+    "CompileClaim.verifyBytesFile accepts default --opt --rc on fib claim with KF-4 + SP-0 + N5"
+  let hkRcOpt := kernelAcceptedFile cfgRcOpt vFibRc.claim rcOptPayload.route rcOptCertBytes
+  expect a hkRcOpt "kernelAcceptedOfBytes produces KernelAccepted witness on --opt --rc on fib"
+  let bogusRcOptCert := rcOptCertBytes.push 0
+  expect a (!CompileClaim.verifyBytesFile cfgRcOpt envBytes eqJson vFibRc.claim rcOptPayload.route bogusRcOptCert)
+    "FE-4: --rc on --opt certificate file with a trailing byte refused by verifyBytes"
+  expect a (!kernelAcceptedFile cfgRcOpt vFibRc.claim rcOptPayload.route bogusRcOptCert)
+    "FE-4: --rc on --opt certificate file with a trailing byte yields no KernelAccepted witness"
+  -- 6c. Unoptimized `--no-opt` executable (`fibNoOptBytes`, the plain route)
+  let fibNoOptExe := work / "fib_noopt_cert"
+  let cNoOpt ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--no-opt", "--exe", fibNoOptExe.toString, "--embed-cert"]
+  expectEq a cNoOpt 0 "ixcc compile --no-opt --exe --embed-cert (fib)"
+  let fibNoOptBytes ← IO.FS.readBinFile fibNoOptExe
+  let vFibNoOpt ← match verifyExeBytes fibNoOptBytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes (fib --no-opt): {e.render}")
+  let (_, noOptPayloadBytes) ← IO.ofExcept ((extractTrailer fibNoOptBytes).mapError (·.render))
+  let noOptPayload ← IO.ofExcept ((Payload.decode noOptPayloadBytes).mapError (·.render))
+  let certBytes := noOptPayload.certBytes
+  expect a (Recheck.Codec.routeOf? certBytes == some .plain)
+    "--no-opt fib executable carries a plain route certificate"
+  let cfg : Recheck.Config := ({ names := vFibNoOpt.rootNames } : Recheck.Config).forInput inp
+  expect a (CompileClaim.verifyBytesFile cfg envBytes eqJson vFibNoOpt.claim noOptPayload.route certBytes)
+    "CompileClaim.verifyBytesFile accepts --no-opt fib claim with KF-4 + SP-0 + N5"
+  let hk := kernelAcceptedFile cfg vFibNoOpt.claim noOptPayload.route certBytes
+  expect a hk "kernelAcceptedOfBytes produces KernelAccepted witness on --no-opt fib"
+  -- FE-4 negative control: a certificate file with a trailing byte cannot pass verifyBytes!
+  let bogusCert := certBytes.push 0
+  expect a (!CompileClaim.verifyBytesFile cfg envBytes eqJson vFibNoOpt.claim noOptPayload.route bogusCert)
+    "FE-4: --no-opt certificate file with a trailing byte refused by verifyBytes"
+  expect a (!kernelAcceptedFile cfg vFibNoOpt.claim noOptPayload.route bogusCert)
+    "FE-4: --no-opt certificate file with a trailing byte yields no KernelAccepted witness"
   -- KF-4 negative control: tampered role table binding a role to a non-default address is refused!
   let defBinding ← IO.ofExcept (Ix.Kernel.Admission.defaultBinding.mapError fun _ => "defaultBinding")
   let defTable ← IO.ofExcept ((Ix.Kernel.Admission.admitBinding Src.KernelFront.hash defBinding).mapError fun _ => "admit")
@@ -438,7 +1229,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       bound := inp.kernel.acc.table.bound.push (Ix.Kernel.Role.nat, bogusAddr) }
   expect a (!CompileClaim.tableRestrictsDefault tamperedTable defTable)
     "KF-4: tampered roleTable binding Role.nat to non-default address is REFUSED"
-  out := out.push "KF-4 / SP-0 / FE-4 positive & negative controls passed"
+  out := out.push "KF-4 / SP-0 / FE-4 positive & negative controls passed (--opt, --opt --rc on, --no-opt)"
 
   -- 7. Hardened `.ix.cert` Mode `0x02` (`--embed-cert --cert-mode 02`, `--opt --shape-only`)
   let fibM2Exe := work / "fib_opt_m02_cert"
@@ -454,6 +1245,8 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   expect a (vFibM2.coreHash?.isSome && vFibM2.metrics?.isSome && vFibM2.mode02?.isSome)
     "fib mode 0x02 exposes coreHash, metrics, and decoded CertMode02Payload"
   checkHardenedLayout a "fib_opt_m02_cert" fibM2Bytes vFibM2.coreSize
+  let vcm2 ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString]
+  expectEq a vcm2 3 "default ixcc verify-exe refuses a shaped mode 0x02 executable (fib --opt --shape-only)"
   let vcm2 ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString, "--shape-only"]
   expectEq a vcm2 0 "ixcc verify-exe --shape-only mode 0x02 (fib --opt)"
   -- Mode 0x02 field-specific byte-tamper negative controls (magic, mode, certKind, proto, certLevel,
@@ -509,283 +1302,62 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_rc_opt_m02_cert 20" fibRcM2Exe ["20"] 0 "6765\n" ""
   out := out.push s!"mode 0x02 (--opt & --rc on --opt): core {vFibM2.coreSize} B, {m2Probes.length} tamper controls refused"
 
-  -- 8. Certified `--bignat` & `--bignat --opt` `--exe --embed-cert` (Mode `0x01` & `0x02`) +
-  --    `verify-exe` + native execution + BigNat-specific byte-tamper negative controls
-  let bnCoreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
-    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
-    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
-    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
-  let bnTestLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
-    { funcs := bnCoreOps.map fun (op, arity) =>
-        { name := s!"exe_test_bn_{op.key}", params := List.range arity, results := 1
-        , blocks := #[{ term := .ret [.imm 1] }], conv := .internal }
-      entries := bnCoreOps.zipIdx.map fun ((op, _), i) => (op, i)
-      smallTag := 0, bigTag := 1, smallFieldRep := .obj
-      optNoneTag := 0, optSomeTag := 1, boolFalseTag := 0, boolTrueTag := 1
-      rawNatOverflowCount := 0 }
-  let bnLibPath := work / "exe-test-bignat-lib.json"
-  IO.FS.writeFile bnLibPath (BigNatReplay.Codec.compiledLibFileJson bnTestLib).compress
-  let bnDig := BigNatReplay.bigNatLibDigest bnTestLib
-  let bnTrustDig : BigNatTrust := { expectedDigest? := some bnDig }
-  let bnTrustLib : BigNatTrust := { trustedLib? := some bnTestLib }
-  -- 8a. Mode `0x01` `--bignat --uncertified`: fails closed without trust anchor, succeeds with pinned digest / lib
-  let fibBnExe := work / "fib_bignat_cert"
-  let bnCert := work / "fib_bignat.cert.json"
-  let (bnOut, cBn1) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["compile", "--emit-cert", bnCert.toString, s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString, "--exe", fibBnExe.toString, "--embed-cert"])
-  expect a (bnOut.contains "No source-to-object theorem" && !bnOut.contains "stuck-source")
-    "BigNat compile reports partial replay"
-  let (bnCheck, bnCode) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-     "--cert", bnCert.toString, "--uncertified", "--bignat-lib", bnLibPath.toString])
-  expectEq a bnCode 0 "BigNat check-cert with explicit library pin"
-  expect a (bnCheck.contains "No source-to-object theorem" && !bnCheck.contains "stuck-source")
-    "BigNat check-cert reports partial replay"
-  expectEq a cBn1 0 "ixcc compile --bignat --uncertified --exe --embed-cert (fib)"
-  let fibBnBytes ← IO.FS.readBinFile fibBnExe
-  -- C-1 fail-closed default: without verifier-supplied trust anchor, verifyExeBytes & verify-exe MUST reject!
-  expectRefused a "C-1: fib_bignat_cert refused by verifyExeBytes with default empty BigNatTrust" fibBnBytes
-  let vcBn1NoTrust ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--uncertified"]
-  expectEq a vcBn1NoTrust 3 "C-1: ixcc verify-exe --uncertified without --bignat-lib/--expect-bignat-digest exits 3"
-  -- Verifier-pinned acceptance via --expect-bignat-digest and via --bignat-lib:
-  let vFibBn ← match verifyExeBytes fibBnBytes none none Src.KernelFront.defaultLimits bnTrustDig with
-    | .ok v => pure v
-    | .error e => throw (IO.userError s!"verifyExeBytes pinned-digest (fib --bignat): {e.render}")
-  expect a (vFibBn.isBigNat && vFibBn.claim.policy == .immortal && vFibBn.certMode == modeRecheck &&
-      vFibBn.certLevel == .replayOnly && vFibBn.bigNatLibDigest? == some bnDig)
-    s!"fib --bignat verified flags (isBigNat={vFibBn.isBigNat}, policy={repr vFibBn.claim.policy})"
-  let _ ← match verifyExeBytes fibBnBytes none none Src.KernelFront.defaultLimits bnTrustLib with
-    | .ok v => pure v
-    | .error e => throw (IO.userError s!"verifyExeBytes pinned-lib (fib --bignat): {e.render}")
-  checkHardenedLayout a "fib_bignat_cert" fibBnBytes vFibBn.coreSize
-  let (bnVerified, vcBn1Dig) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex])
-  expect a (bnVerified.contains "No source-to-object theorem" && !bnVerified.contains "stuck-source")
-    "BigNat verify-exe reports partial replay"
-  expectEq a vcBn1Dig 0 "ixcc verify-exe --uncertified --expect-bignat-digest (fib --bignat)"
-  let vcBn1Lib ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a vcBn1Lib 0 "ixcc verify-exe --uncertified --bignat-lib (fib --bignat)"
-  let nBnTamper ← tamperControls a "fib_bignat_cert" fibBnBytes vFibBn
-  -- Targeted BigNat certificate tamper controls inside `.ix.cert` (tested WITH valid trust anchor!)
-  let (_, bnPayBytes) ← IO.ofExcept ((extractTrailer fibBnBytes).mapError (·.render))
-  let bnPay ← IO.ofExcept ((Payload.decode bnPayBytes).mapError (·.render))
-  let bnCoreBytes := zeroShdr (fibBnBytes.extract 0 vFibBn.coreSize)
-  let bnCertStr := String.fromUTF8! bnPay.certBytes
-  let bnCertParsed ← IO.ofExcept (BigNatReplay.BigNatReplayCert.ofText bnCertStr)
-  -- Tamper A: strip embedded `lib` from certified BigNat payload -> rejected under digest-only trust!
-  let noLibCert := { bnCertParsed with lib := none }
-  let noLibPay := { bnPay with certBytes := noLibCert.toFile.toUTF8 }
-  let noLibImg ← IO.ofExcept ((attachTrailer bnCoreBytes noLibPay.encode).mapError (·.render))
-  expect a (!(verifyExeBytes noLibImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
-    "fib_bignat_cert: stripped embedded lib refused under digest-only trust"
-  -- Tamper B: mutate embedded `lib.smallTag` while keeping `bigNatLibDigest` -> rejected under BOTH trust modes!
-  let mutLibCert := { bnCertParsed with
-    lib := bnCertParsed.lib.map fun (l : IxCC.Rt.BigNat.CompiledBigNatLib) => { l with smallTag := l.smallTag + 1 } }
-  let mutLibPay := { bnPay with certBytes := mutLibCert.toFile.toUTF8 }
-  let mutLibImg ← IO.ofExcept ((attachTrailer bnCoreBytes mutLibPay.encode).mapError (·.render))
-  expect a (!(verifyExeBytes mutLibImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
-    "fib_bignat_cert: mutated embedded lib smallTag refused under digest trust"
-  expect a (!(verifyExeBytes mutLibImg none none Src.KernelFront.defaultLimits bnTrustLib).isOk)
-    "fib_bignat_cert: mutated embedded lib smallTag refused under lib trust"
-  -- Tamper C: mutate `bigNatLibDigest` -> rejected under BOTH trust modes!
-  let badDig : Ixon.Address := Ixon.Address.ofFn fun i =>
-    if i.val == 0 then bnCertParsed.bigNatLibDigest.get i ^^^ 1 else bnCertParsed.bigNatLibDigest.get i
-  let badDigCert := { bnCertParsed with bigNatLibDigest := badDig }
-  let badDigPay := { bnPay with certBytes := badDigCert.toFile.toUTF8 }
-  let badDigImg ← IO.ofExcept ((attachTrailer bnCoreBytes badDigPay.encode).mapError (·.render))
-  expect a (!(verifyExeBytes badDigImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
-    "fib_bignat_cert: mutated bigNatLibDigest refused under digest trust"
-  expect a (!(verifyExeBytes badDigImg none none Src.KernelFront.defaultLimits bnTrustLib).isOk)
-    "fib_bignat_cert: mutated bigNatLibDigest refused under lib trust"
-  -- C-1 FORGERY REGRESSION TEST: attacker crafts malicious `evilLib` with matching self-referential
-  -- `evilDig := bigNatLibDigest evilLib` and builds a completely valid trailered executable!
-  let evilLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
-    { bnTestLib with
-      funcs := bnCoreOps.map fun (op, arity) =>
-        { name := s!"evil_bn_{op.key}", params := List.range arity, results := 1
-        , blocks := #[{ term := .ret [.imm 0xBAD] }], conv := .internal } }
-  let evilLibPath := work / "evil-bignat-lib.json"
-  IO.FS.writeFile evilLibPath (BigNatReplay.Codec.compiledLibFileJson evilLib).compress
-  let forgedExe := work / "fib_forged_bignat_cert"
-  let forgedCertPath := work / "fib_forged_bignat.cert.json"
-  let cEvil ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--bignat", "--uncertified", "--bignat-lib", evilLibPath.toString,
-    "--exe", forgedExe.toString, "--embed-cert", "--emit-cert", forgedCertPath.toString]
-  expectEq a cEvil 0 "C-1 setup: attacker builds self-consistent forged BigNat exe with evilLib"
-  let forgedBytes ← IO.FS.readBinFile forgedExe
-  -- 1. Unpinned `verifyExeBytes` and `verify-exe` MUST REJECT forged exe!
-  expectRefused a "C-1 forgery: evilLib exe rejected by default verifyExeBytes" forgedBytes
-  let vcEvilDefault ← IxCC.Cli.main ["verify-exe", forgedExe.toString, "--uncertified"]
-  expectEq a vcEvilDefault 3 "C-1 forgery: evilLib exe rejected by unpinned ixcc verify-exe (exit 3)"
-  -- 2. Verifier pinning the REAL digest/lib MUST REJECT forged exe!
-  expect a (!(verifyExeBytes forgedBytes none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
-    "C-1 forgery: evilLib exe rejected by verifyExeBytes with real pinned digest"
-  expect a (!(verifyExeBytes forgedBytes none none Src.KernelFront.defaultLimits bnTrustLib).isOk)
-    "C-1 forgery: evilLib exe rejected by verifyExeBytes with real trusted lib"
-  let vcEvilPinDig ← IxCC.Cli.main ["verify-exe", forgedExe.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex]
-  expectEq a vcEvilPinDig 3 "C-1 forgery: evilLib exe rejected by ixcc verify-exe --uncertified --expect-bignat-digest REAL"
-  let vcEvilPinLib ← IxCC.Cli.main ["verify-exe", forgedExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a vcEvilPinLib 3 "C-1 forgery: evilLib exe rejected by ixcc verify-exe --uncertified --bignat-lib REAL"
-  -- 3. `check-cert` MUST REJECT forged cert without flags (exit 3), refuse `--bignat-lib`/`--expect-bignat-digest`
-  --    without explicit `--uncertified` (exit 2), and reject forged cert with `--uncertified` + real lib/digest (exit 3)!
-  let ccEvilDefault ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString]
-  expectEq a ccEvilDefault 3 "C-1 forgery: evilLib cert rejected by unpinned ixcc check-cert (exit 3)"
-  let ccPinLibNoUncert ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString, "--bignat-lib", bnLibPath.toString]
-  expectEq a ccPinLibNoUncert 2 "IX-29: ixcc check-cert --bignat-lib without --uncertified refused (exit 2)"
-  let ccPinDigNoUncert ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString, "--expect-bignat-digest", bnDig.toHex]
-  expectEq a ccPinDigNoUncert 2 "IX-29: ixcc check-cert --expect-bignat-digest without --uncertified refused (exit 2)"
-  let ccEvilPinLib ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
-  expectEq a ccEvilPinLib 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --uncertified --bignat-lib REAL"
-  let ccEvilPinDig ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--cert", forgedCertPath.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex]
-  expectEq a ccEvilPinDig 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --uncertified --expect-bignat-digest REAL"
-  -- 8b. Mode `0x02` `--bignat --opt --uncertified`
-  let fibBnOptM2Exe := work / "fib_bignat_opt_m02_cert"
-  let cBn2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--bignat", "--opt", "--uncertified", "--bignat-lib", bnLibPath.toString,
-    "--exe", fibBnOptM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
-  expectEq a cBn2 0 "ixcc compile --bignat --opt --uncertified --exe --embed-cert --cert-mode 02 (fib)"
-  let fibBnOptM2Bytes ← IO.FS.readBinFile fibBnOptM2Exe
-  expectRefused a "C-1: fib_bignat_opt_m02_cert refused by default verifyExeBytes" fibBnOptM2Bytes
-  let vFibBnOptM2 ← match verifyExeBytes fibBnOptM2Bytes none none Src.KernelFront.defaultLimits bnTrustDig with
-    | .ok v => pure v
-    | .error e => throw (IO.userError s!"verifyExeBytes mode 0x02 (fib --bignat --opt): {e.render}")
-  expect a (vFibBnOptM2.isBigNat && vFibBnOptM2.certMode == modeSuccinct &&
-      vFibBnOptM2.certLevel == .replayOnly &&
-      vFibBnOptM2.coreHash?.isSome && vFibBnOptM2.metrics?.isSome &&
-      vFibBnOptM2.bigNatLibDigest? == some bnDig)
-    "fib --bignat --opt mode 0x02 verified with isBigNat, replayOnly, coreHash, metrics, and pinned digest"
-  checkHardenedLayout a "fib_bignat_opt_m02_cert" fibBnOptM2Bytes vFibBnOptM2.coreSize
-  let vcBn2NoTrust ← IxCC.Cli.main ["verify-exe", fibBnOptM2Exe.toString, "--uncertified"]
-  expectEq a vcBn2NoTrust 3 "C-1: ixcc verify-exe --uncertified mode 0x02 without trust anchor exits 3"
-  let vcBn2 ← IxCC.Cli.main ["verify-exe", fibBnOptM2Exe.toString, "--uncertified", "--expect-bignat-digest", bnDig.toHex]
-  expectEq a vcBn2 0 "ixcc verify-exe --uncertified mode 0x02 --expect-bignat-digest (fib --bignat --opt)"
-  let bnM2PageEnd := X86.Exe.alignUp vFibBnOptM2.coreSize certPageSize
-  for (tag, off) in [
-      ("bn-m02 tampered coreHash", bnM2PageEnd + 12),
-      ("bn-m02 tampered metrics.codeBytes", bnM2PageEnd + 156),
-      ("bn-m02 tampered bundle byte", bnM2PageEnd + 210),
-      ("bn-m02 tampered core byte", vFibBnOptM2.coreSize / 2)] do
-    let b := fibBnOptM2Bytes.get! off
-    expect a (!(verifyExeBytes (fibBnOptM2Bytes.set! off (b ^^^ 0x01)) none none
-        Src.KernelFront.defaultLimits bnTrustDig).isOk)
-      s!"fib_bignat_opt_m02_cert: {tag}"
-  if o.run then
-    runChecked a "fib_bignat_cert 25" fibBnExe ["25"] 0 "75025\n" ""
-    runChecked a "fib_bignat_opt_m02_cert 25" fibBnOptM2Exe ["25"] 0 "75025\n" ""
-  out := out.push s!"lib-pinned --bignat (Mode 01 & --opt Mode 02) + C-1 forgery & M-6 controls: \
-    core {vFibBn.coreSize}/{vFibBnOptM2.coreSize} B, {nBnTamper + 18} negative controls refused"
-
-  -- 9. S7-5: Default grounded `--certified`, `CertLevel` anti-downgrade, & shape/grounding negative controls (R4H1-8)
-  let fibTargetHex := "bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
-  let fibCertExe := work / "fib_certified_default"
-  let (cCertOut, cCertDef) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex, "--exe", fibCertExe.toString, "--embed-cert"])
-  expectEq a cCertDef 0 s!"S7-5: default ixcc compile --exe --embed-cert (fib default path): {cCertOut}"
-  expect a ((cCertOut.splitOn "certification: grounded").length > 1)
-    s!"S7-5: default compile stdout must report grounded certification: {cCertOut}"
-  let fibCertBytes ← IO.FS.readBinFile fibCertExe
-  let vgFib ← match verifyExeBytesGrounded fibCertBytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib): {e.render}")
-  expect a (!vgFib.verified.isBigNat && vgFib.verified.exeKind == .plain && vgFib.verified.certLevel == .grounded)
-    "S7-5: verifyExeBytesGrounded verified fib (non-BigNat, plain, grounded)"
-  let vgFibRc ← match verifyExeBytesGrounded fibRcBytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded (fib plainRc): {e.render}")
-  expect a (vgFibRc.verified.claim.policy == .plainRc && vgFibRc.verified.certLevel == .grounded)
-    "S7-5: verifyExeBytesGrounded verified fib --rc on (plainRc, grounded)"
-  -- Mode 0x02 default grounded roundtrip
-  let fibCertM2Exe := work / "fib_certified_m02"
-  let cCertM2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex,
-    "--exe", fibCertM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
-  expectEq a cCertM2 0 "S7-5: default ixcc compile --exe --embed-cert --cert-mode 02 (fib)"
-  let fibCertM2Bytes ← IO.FS.readBinFile fibCertM2Exe
-  let vgFibM2 ← match verifyExeBytesGrounded fibCertM2Bytes with
-    | .ok vg => pure vg
-    | .error e => throw (IO.userError s!"S7-5: verifyExeBytesGrounded Mode 0x02 (fib): {e.render}")
-  expect a (vgFibM2.verified.certMode == modeSuccinct && vgFibM2.verified.certLevel == .grounded)
-    "S7-5: Mode 0x02 grounded fib verified"
-  let (vcOut, vcCert) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", fibCertM2Exe.toString])
-  expectEq a vcCert 0 s!"S7-5: default ixcc verify-exe Mode 0x02 (fib): {vcOut}"
-  expect a ((vcOut.splitOn "certification: grounded").length > 1)
-    s!"S7-5: default verify-exe stdout must report grounded certification: {vcOut}"
-  -- Anti-downgrade controls: default verify-exe rejects .shaped and .replayOnly; --uncertified cannot downgrade .grounded
-  let vcDownOpt ← IxCC.Cli.main ["verify-exe", fibM2Exe.toString]
-  expectEq a vcDownOpt 3 "S7-5 anti-downgrade: default verify-exe refuses .shaped (--opt) exe (exit 3)"
-  let vcDownMach ← IxCC.Cli.main ["verify-exe", machExe.toString]
-  expectEq a vcDownMach 3 "S7-5 anti-downgrade: default verify-exe refuses .shaped (--machine) exe (exit 3)"
-  let vcDownBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString]
-  expectEq a vcDownBn 3 "S7-5 anti-downgrade: default verify-exe refuses .replayOnly (--bignat) exe (exit 3)"
-  let vcShapeBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--shape-only"]
-  expectEq a vcShapeBn 3 "S7-5 anti-downgrade: verify-exe --shape-only refuses .replayOnly exe (exit 3)"
-  match verifyExeBytesCertified .replayOnly fibCertBytes with
-  | .ok vc =>
-    expect a (vc.enforcedLevel == .grounded)
-      s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded must enforce .grounded (got {vc.enforcedLevel.render})"
-  | .error e =>
-    expect a false s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded failed: {e.render}"
-  -- Forged Mode 0x01 byte [9] downgrade (.grounded 0x20 -> .shaped 0x10) refused by default verify-exe!
-  let certPageEnd := X86.Exe.alignUp vgFib.verified.coreSize certPageSize
-  let forgedDownBytes := fibCertBytes.set! (certPageEnd + 9) ((fibCertBytes.get! (certPageEnd + 9)) ^^^ 0x30)
-  let forgedDownExe := work / "fib_forged_downgrade"
-  IO.FS.writeBinFile forgedDownExe forgedDownBytes
-  let vcForgedDown ← IxCC.Cli.main ["verify-exe", forgedDownExe.toString]
-  expectEq a vcForgedDown 3 "S7-5 anti-downgrade: forged Mode 0x01 certLevel byte downgrade refused by default verify-exe (exit 3)"
-  -- R4H1-8 Shape-refusal negative control (`Resource.trapEmpty`: parameter is `Empty`, not `Nat`)
-  let resDir := "fixtures/corpus/phase1-resource"
-  let trapDefaultObj := work / "trap_default.o"
-  let cTrapDef ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "-o", trapDefaultObj.toString]
-  expectEq a cTrapDef 1 "S7-5 shape refusal: default compile declines Resource.trapEmpty (exit 1)"
-  expect a (!(← trapDefaultObj.pathExists)) "S7-5 shape refusal: default compile wrote nothing on Resource.trapEmpty"
-  let trapShapeObj := work / "trap_shape.o"
-  let cTrapShape ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--shape-only", "-o", trapShapeObj.toString]
-  expectEq a cTrapShape 1 "S7-5 shape refusal: --shape-only declines Resource.trapEmpty (exit 1)"
-  expect a (!(← trapShapeObj.pathExists)) "S7-5 shape refusal: --shape-only wrote nothing on Resource.trapEmpty"
-  let trapUncertObj := work / "trap_uncert.o"
-  let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
-    "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
-  expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
-  -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
-  let diagDir := "fixtures/ixon-v4/src-diag"
-  let opqDefExe := work / "opaque_id_default"
-  let cOpqDef ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--exe", opqDefExe.toString, "--embed-cert"]
-  expectEq a cOpqDef 1 "S7-5 grounding refusal: default compile declines SrcDiag.rootOpaqueId (exit 1)"
-  expect a (!(← opqDefExe.pathExists)) "S7-5 grounding refusal: default compile wrote nothing on SrcDiag.rootOpaqueId"
-  let opqShapeExe := work / "opaque_id_shaped"
-  let cOpqShape ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
-    "--root", "SrcDiag.rootOpaqueId", "--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"]
-  expectEq a cOpqShape 0 "S7-5 grounding refusal control: --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
-  let vcOpqDef ← IxCC.Cli.main ["verify-exe", opqShapeExe.toString]
-  expectEq a vcOpqDef 3 "S7-5 grounding refusal: default verify-exe refuses .shaped SrcDiag.rootOpaqueId exe (exit 3)"
-  let (vcOpqShapeOut, vcOpqShape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["verify-exe", opqShapeExe.toString, "--shape-only"])
-  expectEq a vcOpqShape 0 s!"S7-5 grounding refusal control: verify-exe --shape-only accepts SrcDiag.rootOpaqueId: {vcOpqShapeOut}"
-  expect a ((vcOpqShapeOut.splitOn "grounding not run").length > 1)
-    s!"S7-5 honest reporting: verify-exe --shape-only must state grounding not run: {vcOpqShapeOut}"
-  if o.run then
-    runChecked a "opaque_id_shaped 41" opqShapeExe ["41"] 0 "42\n" ""
-  -- Fail-closed usage controls (exit 2)
-  let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--bignat",
-    "--exe", (work / "fib_cert_bn_refused").toString]
-  expectEq a cCertBn 2 "S7-5: default ixcc compile --bignat rejected as usage error (exit 2)"
-  expect a (!(verifyExeBytesShaped fibBnBytes).isOk && !(verifyExeBytesGrounded fibBnBytes).isOk)
-    "S7-5: verifyExeBytesShaped & verifyExeBytesGrounded refuse BigNat exe"
-  let vcCertBnDig ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--expect-bignat-digest", bnDig.toHex]
-  expectEq a vcCertBnDig 2 "S7-5: default ixcc verify-exe --expect-bignat-digest rejected (exit 2)"
-  let cConflict ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--certified", "--uncertified",
-    "-o", (work / "conflict.o").toString]
-  expectEq a cConflict 2 "S7-5: conflicting --certified --uncertified rejected (exit 2)"
-  if o.run then
-    runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
-  out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
-    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
+  -- 8. CertLevel wire encoding (Mode 0x01 byte [9] high nibble + Mode 0x02 byte [11]) &
+  --    `verifyExeBytesCertified` `max minLevel embeddedLevel` anti-downgrade controls
+  let (fibCoreSz, fibPayBytes) ← IO.ofExcept ((extractTrailer fibBytes).mapError (·.render))
+  let fibCore := zeroShdr (fibBytes.extract 0 fibCoreSz)
+  let fibPay ← IO.ofExcept ((Payload.decode fibPayBytes).mapError (·.render))
+  let fibGroundedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .grounded }.encode).mapError (·.render))
+  let fibShapedImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .shaped }.encode).mapError (·.render))
+  let fibReplayImg ← IO.ofExcept ((attachTrailer fibCore { fibPay with certLevel := .replayOnly }.encode).mapError (·.render))
+  match Exe.Cert.verifyExeBytesCertified .grounded fibGroundedImg with
+  | .ok c =>
+    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shapeCert?.isSome)
+      "CertLevel Mode 01: grounded exe accepted by verifyExeBytesCertified .grounded"
+  | .error e => expect a false s!"CertLevel Mode 01: grounded exe refused: {e.render}"
+  match Exe.Cert.verifyExeBytesCertified .replayOnly fibGroundedImg with
+  | .ok c =>
+    expect a (c.verified.certLevel == .grounded && c.enforcedLevel == .grounded && c.shapeCert?.isSome)
+      "CertLevel Mode 01 anti-downgrade: minLevel=.replayOnly still enforces .grounded + shape"
+  | .error e => expect a false s!"CertLevel Mode 01 anti-downgrade: {e.render}"
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibShapedImg).isOk)
+    "CertLevel Mode 01 anti-downgrade: .shaped exe refused when minLevel=.grounded"
+  expect a (!(Exe.Cert.verifyExeBytesCertified .grounded fibReplayImg).isOk)
+    "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.grounded"
+  expect a (!(Exe.Cert.verifyExeBytesCertified .shaped fibReplayImg).isOk)
+    "CertLevel Mode 01 anti-downgrade: .replayOnly exe refused when minLevel=.shaped"
+  match Exe.Cert.verifyExeBytesCertified .shaped fibShapedImg with
+  | .ok c =>
+    expect a (c.verified.certLevel == .shaped && c.enforcedLevel == .shaped && c.shapeCert?.isSome)
+      "CertLevel Mode 01: .shaped exe accepted by verifyExeBytesCertified .shaped"
+  | .error e => expect a false s!"CertLevel Mode 01: .shaped exe refused: {e.render}"
+  -- Mode 0x02 (`--opt`) with `.grounded` header + inner bundle
+  let fibM2Inner ← IO.ofExcept ((Payload.decode fibM2Payload.bundleBytes).mapError (·.render))
+  let fibM2GroundedPayload : CertMode02Payload :=
+    { fibM2Payload with
+      certLevel := .grounded
+      bundleBytes := { fibM2Inner with certLevel := .grounded }.encode }
+  let fibM2GroundedImg ← IO.ofExcept ((attachTrailer fibM2Core (encodeMode02Payload fibM2GroundedPayload)).mapError (·.render))
+  match Exe.Cert.verifyExeBytesCertified .grounded fibM2GroundedImg with
+  | .ok c =>
+    expect a (c.verified.certMode == modeSuccinct && c.verified.certLevel == .grounded &&
+        c.enforcedLevel == .grounded && c.shapeCert?.isSome)
+      "CertLevel Mode 02 (--opt): grounded exe accepted by verifyExeBytesCertified .grounded"
+  | .error e => expect a false s!"CertLevel Mode 02 (--opt): grounded exe refused: {e.render}"
+  -- A plain-RC `--opt` executable passes the real grounding check at `.grounded`; a `--machine`
+  -- executable re-stamped `.grounded` (a route without a grounding check) is refused.
+  let rcGroundedOk : Bool := match Exe.Cert.verifyExeBytesCertified .grounded fibRcBytes with
+    | .ok c => c.enforcedLevel == .grounded && c.verified.claim.policy == .plainRc
+    | .error _ => false
+  expect a rcGroundedOk "CertLevel: plain-RC --opt exe accepted by verifyExeBytesCertified .grounded"
+  let (machCoreSz, machPayBytes) ← IO.ofExcept ((extractTrailer machBytes).mapError (·.render))
+  let machPay ← IO.ofExcept ((Payload.decode machPayBytes).mapError (·.render))
+  let machGroundedImg ← IO.ofExcept ((attachTrailer (zeroShdr (machBytes.extract 0 machCoreSz))
+    { machPay with certLevel := .grounded }.encode).mapError (·.render))
+  expect a (!(Exe.Cert.verifyExeBytesCertified .replayOnly machGroundedImg).isOk)
+    "CertLevel: --machine exe re-stamped .grounded refused"
+  out := out.push "CertLevel anti-downgrade (Mode 01/02, --opt): positive & negative controls passed"
+  out := out ++ (← s75Part a o work fx fibRcBytes fibM2Exe machExe)
 
   out := out ++ (← stdinPart a o work)
   return out

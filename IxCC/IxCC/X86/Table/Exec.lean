@@ -23,6 +23,7 @@ namespace IxCC.X86
 bytes of memory, or the canonical immediate. -/
 def Arg.load (core : Core) (width : Width) : Arg → Except MemoryFault Word
   | .reg register => .ok (core.readReg register)
+  | .xmm _ => .ok 0
   | .mem address => core.memory.read? width (address.eval core)
   | .imm value => .ok value
 
@@ -30,6 +31,7 @@ def Arg.load (core : Core) (width : Width) : Arg → Except MemoryFault Word
 def Arg.address (core : Core) : Arg → Word
   | .mem address => address.eval core
   | .reg register => core.readReg register
+  | .xmm _ => 0
   | .imm value => value
 
 /-- Write a slot operand. Effective addresses use the state before the
@@ -37,10 +39,62 @@ instruction; register writes follow the width's partial-write rule. -/
 def Arg.store (before : Core) (width : Width) (value : Word) (core : Core) :
     Arg → Except MemoryFault Core
   | .reg register => .ok (core.writeReg width register value)
+  | .xmm _ => .ok core
   | .mem address => do
       let memory ← core.memory.write? width (address.eval before) value
       pure { core with memory }
   | .imm _ => .ok core
+
+/-- Load a vector-row operand (`xmm`, 128-bit memory, scalar register, or immediate). -/
+def Arg.loadVec (core : Core) (slot : Slot) : Arg → Except MemoryFault RegVal
+  | .xmm register => .ok (.vec (core.readXmm register))
+  | .reg register => .ok (.word (core.readReg register))
+  | .mem address =>
+      if slot.vec then do
+        let value ← core.memory.read128? (address.eval core)
+        pure (.vec value)
+      else do
+        let value ← core.memory.read? slot.width (address.eval core)
+        pure (.word value)
+  | .imm value => .ok (.word value)
+
+/-- Store a vector-row result (`xmm` or 128-bit memory; effective addresses use `before`). -/
+def Arg.storeVec (before : Core) (slot : Slot) (value : RegVal) (core : Core) :
+    Arg → Except MemoryFault Core
+  | .xmm register => .ok (core.setXmm register value.asVec)
+  | .reg register => .ok (core.writeReg slot.width register value.asWord)
+  | .mem address =>
+      if slot.vec then do
+        let memory ← core.memory.write128? (address.eval before) value.asVec
+        pure { core with memory }
+      else do
+        let memory ← core.memory.write? slot.width (address.eval before) value.asWord
+        pure { core with memory }
+  | .imm _ => .ok core
+
+/-- Values of the input slots of a vector row, in slot order. -/
+def readVecSlots (core : Core) : List Slot → List Arg → Except MemoryFault (List RegVal)
+  | slot :: slots, arg :: args =>
+      match slot.role with
+      | .read | .readWrite => do
+          let value ← arg.loadVec core slot
+          let values ← readVecSlots core slots args
+          pure (value :: values)
+      | .address => do
+          let values ← readVecSlots core slots args
+          pure (.word (arg.address core) :: values)
+      | .write => readVecSlots core slots args
+  | _, _ => pure []
+
+/-- Store results into the output slots of a vector row, in slot order. -/
+def writeVecSlots (before : Core) : Core → List Slot → List Arg → List RegVal → Except MemoryFault Core
+  | core, slot :: slots, arg :: args, results =>
+      match slot.role with
+      | .write | .readWrite => do
+          let core ← arg.storeVec before slot (results.headD (.vec 0)) core
+          writeVecSlots before core slots args results.tail
+      | .read | .address => writeVecSlots before core slots args results
+  | core, _, _, _ => pure core
 
 /-- Values of the input slots, in slot order. -/
 def readSlots (core : Core) : List Slot → List Arg → Except MemoryFault (List Word)
@@ -112,12 +166,19 @@ def Op.stage (o : Op) (core : Core) (out : SemOut) : Except MemoryFault Core :=
 
 /-- Execute a row whose semantics observes the flags `observed`. -/
 def Op.run (o : Op) (args : List Arg) (core : Core) (observed : ByteEval.Flags) :
-    Except ExecFault (Core × SemOut) := do
-  let inputs ← (o.inputs args core).mapError ExecFault.memory
-  let out ← ((desc o).sem ⟨inputs, observed⟩).mapError ExecFault.semantic
-  let staged ← (o.stage core out).mapError ExecFault.memory
-  let final ← (writeSlots core staged (desc o).slots args out.results).mapError ExecFault.memory
-  pure (writeImplicits final (desc o).implicit out.implicit, out)
+    Except ExecFault (Core × SemOut) :=
+  match (desc o).vecSem with
+  | some f => do
+      let inputs ← (readVecSlots core (desc o).slots args).mapError ExecFault.memory
+      let results := f inputs
+      let final ← (writeVecSlots core core (desc o).slots args results).mapError ExecFault.memory
+      pure (final, { results := [] })
+  | none => do
+      let inputs ← (o.inputs args core).mapError ExecFault.memory
+      let out ← ((desc o).sem ⟨inputs, observed⟩).mapError ExecFault.semantic
+      let staged ← (o.stage core out).mapError ExecFault.memory
+      let final ← (writeSlots core staged (desc o).slots args out.results).mapError ExecFault.memory
+      pure (writeImplicits final (desc o).implicit out.implicit, out)
 
 /-- Execute a row over flags: the semantics observes only the flags the row
 declares, and the result merges its flag effects. -/
@@ -134,21 +195,24 @@ structure Access where
   bytes : Nat
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
-def Arg.access (core : Core) (width : Width) : Arg → List Access
-  | .mem address => [⟨address.eval core, width.bytes⟩]
+def Arg.accessBytes (core : Core) (bytes : Nat) : Arg → List Access
+  | .mem address => [⟨address.eval core, bytes⟩]
   | _ => []
+
+def Arg.access (core : Core) (width : Width) : Arg → List Access :=
+  Arg.accessBytes core width.bytes
 
 def slotReads (core : Core) : List Slot → List Arg → List Access
   | slot :: slots, arg :: args =>
       (match slot.role with
-        | .read | .readWrite => arg.access core slot.width
+        | .read | .readWrite => arg.accessBytes core slot.bytes
         | .write | .address => []) ++ slotReads core slots args
   | _, _ => []
 
 def slotWrites (core : Core) : List Slot → List Arg → List Access
   | slot :: slots, arg :: args =>
       (match slot.role with
-        | .write | .readWrite => arg.access core slot.width
+        | .write | .readWrite => arg.accessBytes core slot.bytes
         | .read | .address => []) ++ slotWrites core slots args
   | _, _ => []
 

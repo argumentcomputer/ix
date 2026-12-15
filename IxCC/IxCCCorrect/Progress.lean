@@ -35,15 +35,15 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 
 /-- **What a checker has established when it accepts.** Ingress: the bytes decode, and
 the certified kernel accepts the whole environment at `limits`
-(`Recheck.ingress`, through `Src.KernelFront.accept`), giving the program keyed to
+(`Recheck.ingressHints`, through `Src.KernelFront.accept`), giving the program keyed to
 the kernel's reading. The front half: under some certificate, the table, the
 annotation, lazification, erasure and the passes down to Lir accept the program
 (`Recheck.runLir`). Both are decisions of functions the checker runs; the
 certificate and the sidecar are bound existentially, as in `CorrectToday`. -/
 structure Accepted (limits : Ix.Kernel.Admission.Limits) (inp : Recheck.Input)
     (f : Recheck.Front) : Prop where
-  ingress : ∃ (envBytes : ByteArray) (equations : Lean.Json) (roots : List String),
-    Recheck.ingress envBytes equations roots limits = .ok inp
+  ingress : ∃ (envBytes : ByteArray) (hints : Src.Hints) (roots : List String),
+    Recheck.ingressHints envBytes hints roots limits = .ok inp
   front : ∃ (cfg : Recheck.Config) (c : Recheck.Cert),
     Recheck.runLir (cfg.forInput inp) inp.program c = .ok f
 

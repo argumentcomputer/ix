@@ -118,8 +118,10 @@ def modelModule (name : String) : Bool :=
     fun p => name == p || name.startsWith (p ++ ".")
 
 /-- The executables built by the grounding build rather than by the shared program build: the
-grounding suite and the suite that imports the target statements (`tests-compile-certified`).
-`tests-shape` imports production only since the shape discipline moved there. -/
+grounding suite and the programs that import the target statements (`tests-compile-certified`,
+and the IxMP harness's `ixmp-ground` and `ixmp-shape`, which run the grounded verifier and the
+Tier2 shape decision of `IxCCCorrect`). `tests-shape` imports production only since the shape
+discipline moved there. -/
 def groundingTargets : List String :=
   ["tests-grounding", "tests-compile-certified", "ixmp-ground", "ixmp-shape"]
 

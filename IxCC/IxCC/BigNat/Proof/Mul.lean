@@ -428,40 +428,46 @@ private theorem toNat_sqrOffOuter (a : Array UInt64) (i : Nat) (acc : Array UInt
     simp only [rowCrossSum, getLimb_lt hlt] at hih
     omega
 
-private theorem size_doubleInPlaceLoop (acc : Array UInt64) (i : Nat) (carry : Bool) :
-    (doubleInPlaceLoop acc i carry).size = acc.size := by
-  induction hd : acc.size - i generalizing acc i carry with
-  | zero =>
-    unfold doubleInPlaceLoop
-    have hge : ¬ i < acc.size := by omega
-    simp [hge]
+private theorem size_doubleInPlaceLoop (acc : Array UInt64) (i rem : Nat) (carry : Bool) :
+    (doubleInPlaceLoop acc i rem carry).size = acc.size := by
+  induction rem generalizing acc i carry with
+  | zero => simp only [doubleInPlaceLoop]
   | succ d ih =>
-    unfold doubleInPlaceLoop
-    have hlt : i < acc.size := by omega
-    simp only [hlt, ↓reduceDIte]
-    rw [ih (acc.set i _) (i + 1) _ (by rw [Array.size_set]; omega), Array.size_set]
+    by_cases hlt : i < acc.size
+    · simp only [doubleInPlaceLoop, hlt, ↓reduceDIte]
+      rw [ih (acc.set i _) (i + 1) _, Array.size_set]
+    · simp only [doubleInPlaceLoop, hlt, ↓reduceDIte]
 
-private theorem toNat_doubleInPlaceLoop (acc : Array UInt64) (i : Nat) (carry : Bool)
-    (hi : i ≤ acc.size)
+private theorem toNat_doubleInPlaceLoop_done (acc : Array UInt64) (carry : Bool)
+    (hbound : 2 * toNat acc + carry.toNat * (2 ^ 64) ^ acc.size <
+      (2 ^ 64) ^ acc.size + toNatPrefix acc acc.size) :
+    toNat acc + toNatPrefix acc acc.size = 2 * toNat acc + carry.toNat * (2 ^ 64) ^ acc.size := by
+  have hpref : toNatPrefix acc acc.size = toNat acc := rfl
+  rw [hpref] at hbound ⊢
+  cases carry
+  · simp; omega
+  · simp only [Bool.toNat_true, Nat.one_mul] at hbound
+    omega
+
+private theorem toNat_doubleInPlaceLoop (acc : Array UInt64) (i rem : Nat) (carry : Bool)
+    (hi : i ≤ acc.size) (hrem : acc.size ≤ i + rem)
     (hbound : 2 * toNat acc + carry.toNat * (2 ^ 64) ^ i < (2 ^ 64) ^ acc.size + toNatPrefix acc i) :
-    toNat (doubleInPlaceLoop acc i carry) + toNatPrefix acc i =
+    toNat (doubleInPlaceLoop acc i rem carry) + toNatPrefix acc i =
       2 * toNat acc + carry.toNat * (2 ^ 64) ^ i := by
-  induction hd : acc.size - i generalizing acc i carry with
+  induction rem generalizing acc i carry with
   | zero =>
     have hia : i = acc.size := by omega
     subst hia
-    unfold doubleInPlaceLoop
-    simp only [Nat.lt_irrefl, ↓reduceDIte]
-    have hpref : toNatPrefix acc acc.size = toNat acc := rfl
-    rw [hpref] at hbound ⊢
-    cases carry
-    · simp; omega
-    · simp only [Bool.toNat_true, Nat.one_mul] at hbound
-      omega
+    simp only [doubleInPlaceLoop]
+    exact toNat_doubleInPlaceLoop_done acc carry hbound
   | succ d ih =>
+    by_cases hge : acc.size ≤ i
+    · have hia : i = acc.size := by omega
+      subst hia
+      simp only [doubleInPlaceLoop, Nat.lt_irrefl, ↓reduceDIte]
+      exact toNat_doubleInPlaceLoop_done acc carry hbound
     have hlt : i < acc.size := by omega
-    unfold doubleInPlaceLoop
-    simp only [hlt, ↓reduceDIte]
+    simp only [doubleInPlaceLoop, hlt, ↓reduceDIte]
     have hspec := addCarry64_spec acc[i] acc[i] carry
     rcases hac : addCarry64 acc[i] acc[i] carry with ⟨lo, c'⟩
     rw [hac] at hspec
@@ -487,8 +493,8 @@ private theorem toNat_doubleInPlaceLoop (acc : Array UInt64) (i : Nat) (carry : 
         (2 ^ 64) ^ (acc.set i lo).size + toNatPrefix (acc.set i lo) (i + 1) := by
       rw [Array.size_set, hpref, hpow, hsetEq]
       omega
-    have hih := ih (acc.set i lo) (i + 1) c' (by rw [Array.size_set]; omega) hbound'
-      (by rw [Array.size_set]; omega)
+    have hih := ih (acc.set i lo) (i + 1) c' (by rw [Array.size_set]; omega)
+      (by rw [Array.size_set]; omega) hbound'
     rw [hpref, hpow, hsetEq] at hih
     rw [hsetEq]
     omega
@@ -608,7 +614,7 @@ theorem toNat_sqrSchoolbook (a : Array UInt64) :
   · rw [toNat_normalize]
     let acc0 := mkZeros (2 * a.size)
     let acc1 := sqrOffOuter a 0 acc0
-    let acc2 := doubleInPlaceLoop acc1 0 false
+    let acc2 := doubleInPlaceLoop acc1 0 acc1.size false
     have hsz1 : acc1.size = 2 * a.size := by
       rw [size_sqrOffOuter, size_mkZeros]
     have hsz2 : acc2.size = 2 * a.size := by
@@ -627,7 +633,7 @@ theorem toNat_sqrSchoolbook (a : Array UInt64) :
       rw [← hpow]
       exact Nat.mul_lt_mul_of_lt_of_lt hlt hlt
     have h2 : toNat acc2 = 2 * sqCross a a.size := by
-      have h := toNat_doubleInPlaceLoop acc1 0 false (Nat.zero_le _) (by
+      have h := toNat_doubleInPlaceLoop acc1 0 acc1.size false (Nat.zero_le _) (by omega) (by
         rw [hsz1, h1, toNatPrefix_zero]
         simp only [Bool.toNat_false, Nat.zero_mul, Nat.add_zero]
         unfold toNat at hsq_lt
@@ -1120,33 +1126,46 @@ theorem toNat_sqr (a : Array UInt64) : toNat (sqr a) = toNat a * toNat a :=
 
 /-! ### Left-to-Right Binary Exponentiation (`pow`) -/
 
-private theorem natBitLenLoop_eq (n acc : Nat) :
-    natBitLenLoop n acc = acc + natBitLenLoop n 0 := by
-  induction n using Nat.strongRecOn generalizing acc with
+private theorem natBitLenLoop_succ (n : Nat) (hn : n ≠ 0) (acc k : Nat) :
+    natBitLenLoop n acc (k + 1) = natBitLenLoop (n >>> 1) (acc + 1) k := by
+  simp only [natBitLenLoop, hn, ↓reduceIte]
+
+/-- Any fuel `≥ n` is enough: the loop returns `acc` plus the bit length of `n`. -/
+private theorem natBitLenLoop_eq (n acc fuel : Nat) (hf : n ≤ fuel) :
+    natBitLenLoop n acc fuel = acc + natBitLen n := by
+  induction n using Nat.strongRecOn generalizing acc fuel with
   | ind n ih =>
-    unfold natBitLenLoop
-    split
-    · simp
-    · rename_i hne
-      have hlt : n >>> 1 < n := by
+    by_cases hn : n = 0
+    · subst hn
+      cases fuel <;> simp [natBitLen, natBitLenLoop]
+    · have hlt : n >>> 1 < n := by
         rw [Nat.shiftRight_eq_div_pow]
-        exact Nat.div_lt_self (Nat.pos_of_ne_zero hne) (by decide)
-      rw [ih (n >>> 1) hlt (acc + 1), ih (n >>> 1) hlt 1]
+        exact Nat.div_lt_self (Nat.pos_of_ne_zero hn) (by decide)
+      obtain ⟨j, hj⟩ : ∃ j, n = j + 1 := ⟨n - 1, by omega⟩
+      have hself : natBitLen n = 1 + natBitLen (n >>> 1) := by
+        have e : natBitLen n = natBitLenLoop n 0 (j + 1) := by rw [natBitLen, ← hj]
+        rw [e, natBitLenLoop_succ n hn, ih (n >>> 1) hlt 1 j (by omega)]
+      obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+      rw [natBitLenLoop_succ n hn, ih (n >>> 1) hlt (acc + 1) k (by omega), hself]
       omega
+
+private theorem natBitLen_succ (n : Nat) (hn : n ≠ 0) :
+    natBitLen n = 1 + natBitLen (n >>> 1) := by
+  obtain ⟨j, hj⟩ : ∃ j, n = j + 1 := ⟨n - 1, by omega⟩
+  have hlt : n >>> 1 < n := by
+    rw [Nat.shiftRight_eq_div_pow]
+    exact Nat.div_lt_self (Nat.pos_of_ne_zero hn) (by decide)
+  have e : natBitLen n = natBitLenLoop n 0 (j + 1) := by rw [natBitLen, ← hj]
+  rw [e, natBitLenLoop_succ n hn, natBitLenLoop_eq (n >>> 1) 1 j (by omega)]
 
 private theorem natBitLen_spec (n : Nat) (hn : n ≠ 0) :
     1 ≤ natBitLen n ∧ 2 ^ (natBitLen n - 1) ≤ n ∧ n < 2 ^ (natBitLen n) := by
   induction n using Nat.strongRecOn with
   | ind n ih =>
-    unfold natBitLen
-    unfold natBitLenLoop
-    simp only [hn, ↓reduceDIte]
-    rw [natBitLenLoop_eq (n >>> 1) 1, Nat.shiftRight_eq_div_pow, Nat.pow_one]
-    change 1 ≤ 1 + natBitLen (n / 2) ∧
-      2 ^ (1 + natBitLen (n / 2) - 1) ≤ n ∧ n < 2 ^ (1 + natBitLen (n / 2))
+    rw [natBitLen_succ n hn, Nat.shiftRight_eq_div_pow, Nat.pow_one]
     by_cases h2 : n / 2 = 0
     · have hbl0 : natBitLen (n / 2) = 0 := by
-        rw [h2]; unfold natBitLen natBitLenLoop; simp
+        rw [h2]; simp [natBitLen, natBitLenLoop]
       rw [hbl0]
       omega
     · have hlt : n / 2 < n := Nat.div_lt_self (Nat.pos_of_ne_zero hn) (by decide)

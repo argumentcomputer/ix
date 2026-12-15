@@ -208,7 +208,7 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
     (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes (inFrame C blk pre.length []) holes' after ∧
       Exit core₀ retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
     (∃ n holes' m fr₀ a, SafeSteps Runtime.rejecting S.cs n holes (inFrame C blk pre.length []) holes' m ∧
-      s₀.stack = [fr₀] ∧ Match S (entryWrap core₀ retAddr ctx C blk pre.length) s₀ m holes' fr₀ a
+      s₀.stack = [fr₀] ∧ SimMatch S (entryWrap core₀ retAddr ctx C blk pre.length) s₀ m holes' fr₀ a
         (callFrame C blk pre.length) [] ∧ WrapCont S (entryWrap core₀ retAddr ctx C blk pre.length)) := by
   have gs := hfm.checks.1
   have hgbd := gs.bounded
@@ -245,16 +245,7 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
     exact ⟨_, by rw [← hs], rfl⟩
   have hfound0 := (hpos0 fr₀ hfr₀).found
   rw [hcl] at hfound0
-  have hvalid : S.cs.program.hasBlock (UInt32.ofNat mpl.start) = true := by
-    by_cases hc : FrameLayout.checked mf.facts ml = true
-    · obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfm.func hfm.layout hc
-      have e : pl' = mpl := Option.some.inj (hpl'.symm.trans hfm.placed)
-      subst e
-      exact hasBlock_of hblk
-    · have hsh : (ctxOf S.placed mpl).labelBase + 0 = mpl.start := by
-        simp [ctxOf, shiftOf, hfm.play, hfm.pfacts, hc]
-      rw [hsh] at hfound0
-      exact hasBlock_of hfound0
+  have hvalid : S.cs.program.hasBlock (UInt32.ofNat mpl.start) = true := entry_hasBlock hfm
   have haligned : SysV.callSiteAligned (C.readReg .rsp) = true := by
     have hRmod : (entrySpOf core₀).toNat % 16 = 0 := by rw [hE]; omega
     simp only [SysV.callSiteAligned, hC.rsp, beq_iff_eq]
@@ -292,9 +283,123 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
       (callCore C blk pre.length).memory.bytes x = C.memory.bytes x := fun x hx => by
     rw [h1mem]; exact write64_bytes_off (by rw [hR8]; omega) fun ⟨h₁, h₂⟩ => hx ⟨h₁, by rw [hR8] at h₂; omega⟩
   have hr15 : (callCore C blk pre.length).readReg .r15 = ctx := by rw [h1regs _ (by decide), hC.r15]
+  have hctx8 : ∀ j < 8, ctx - 56 + UInt64.ofNat j = ctx - 64 + UInt64.ofNat (8 + j) := by
+    intro j _; rw [ctx_56, UInt64.add_assoc, ← UInt64.ofNat_add]
+  have hctxOut : ∀ i < 16, ¬((entrySpOf core₀ - 8).toNat ≤ (ctx - 64 + UInt64.ofNat i).toNat ∧
+      (ctx - 64 + UInt64.ofNat i).toNat < (entrySpOf core₀).toNat) := fun i hi ⟨h₁, h₂⟩ =>
+    (base.ctxCells i hi).2.2.2.2 (hInS _ h₁ h₂)
+  cases hsw : shrinkWrap? mf ml mf.facts with
+  | some sw =>
+    -- `main` is shrink-wrapped: 1 step into unframed entry block `mpl.start`.
+    right
+    have hswf := shrinkWrap_facts hsw
+    have hs₀' := hs₀
+    simp only [Xl.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Xl.enter, Option.some.injEq] at hs₀'
+    obtain ⟨⟨fr, regs⟩, ⟨mf', hmf', u, -, he⟩, hs⟩ := hs₀'
+    have emf : mf' = mf := Option.some.inj (hmf'.symm.trans hfm.func)
+    subst mf'
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    subst hs
+    have hdrop : args.drop Xl.nArgRegs = [] := List.drop_eq_nil_of_le hlenA
+    have hnoCells : ∀ x, x.isCell = true → Xl.read (Xl.entryRegs args)
+        { fn := S.p.main, label := 0, pos := 0, inArgs := (args.drop Xl.nArgRegs).toArray } x = none :=
+      fun x hx => read_cell_none rfl rfl (by simp [hdrop]) hx
+    obtain ⟨b0', codes0', post0', t0', hupos⟩ := unframedPos_entry
+      (fr := { fn := S.p.main, label := 0, pos := 0, inArgs := (args.drop Xl.nArgRegs).toArray })
+      hfm hsw rfl rfl
+    have hagree : Agree (swCtxOf S.placed mpl) (Xl.entryRegs args)
+        { fn := S.p.main, label := 0, pos := 0, inArgs := (args.drop Xl.nArgRegs).toArray } mem ctx
+        (callCore C blk pre.length) := by
+      refine ⟨entryRegs_size args, ?_, hr15, ?_,
+        (fun x hx v hv => by rw [hnoCells x hx] at hv; cases hv),
+        swCtx_frameCells _ _ _ _⟩
+      · intro r hr v hv
+        obtain ⟨i, hri, -⟩ := entryRegs_get hv
+        have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri
+        have hne1 : r ≠ .rsp := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
+        rw [h1regs r hne1]
+        exact hC.args r hr v hv
+      · have hin := base.inside
+        refine ⟨fun x hx => by show (C.memory.write64 _ _).readable x = true; rw [Memory.write64_readable, hC.readable]; exact hin.readable x hx,
+          fun x hx => by show (C.memory.write64 _ _).writable x = true; rw [Memory.write64_writable, hC.writable]; exact hin.writable x hx,
+          fun x hx => ?_⟩
+        have hns : ¬InEntryStack core₀ ctx x := fun h => by
+          obtain ⟨-, -, c, d⟩ := base.stack x h
+          rcases hx with hx | hx
+          · rw [c] at hx; cases hx
+          · rw [d] at hx; cases hx
+        have hnc : ∀ i < 16, x ≠ ctx - 64 + UInt64.ofNat i := fun i hi e => by
+          obtain ⟨-, -, c, d, -⟩ := base.ctxCells i hi
+          rw [e] at hx
+          rcases hx with hx | hx
+          · rw [c] at hx; cases hx
+          · rw [d] at hx; cases hx
+        rw [hb1 x (fun ⟨h₁, h₂⟩ => hns (hInS x h₁ h₂)), hC.bytes x hns hnc]
+        exact hin.bytes x hx
+    have hef := entryFrame_of base hC
+      (m := inFrame (callCore C blk pre.length) (UInt32.ofNat mpl.start) 0 [callFrame C blk pre.length])
+      (holes := addRange holes (C.readReg .rsp - 8) 8)
+      (by show (C.memory.write64 _ _).readable = _; simp) (fun x hx => hb1 x hx) hh₁ hr15
+      (.inr ⟨_, rfl, by simp [callFrame, hC.rsp]⟩)
+    have hglob : Global (entryWrap core₀ retAddr ctx C blk pre.length) mem
+        (inFrame (callCore C blk pre.length) (UInt32.ofNat mpl.start) 0 [callFrame C blk pre.length])
+        (addRange holes (C.readReg .rsp - 8) 8) := by
+      refine ⟨fun x hx => ?_, fun i hi => ?_, fun i hi => ?_, fun x hx => ?_, hef, ?_, ?_, ?_, ?_, ?_⟩
+      · have hst := base.stack x (by simp only [Wrap.InStack, entryWrap] at hx; simp only [InEntryStack]; omega)
+        refine ⟨hst.2.2.1, hst.2.2.2, ?_, ?_⟩
+        · show (C.memory.write64 _ _).readable x = true; rw [Memory.write64_readable, hC.readable]; exact hst.1
+        · show (C.memory.write64 _ _).writable x = true; rw [Memory.write64_writable, hC.writable]; exact hst.2.1
+      · have hcc := base.ctxCells i hi
+        refine ⟨hcc.2.2.1, hcc.2.2.2.1, ?_, ?_⟩
+        · show (C.memory.write64 _ _).readable _ = true; rw [Memory.write64_readable, hC.readable]; exact hcc.1
+        · show (C.memory.write64 _ _).writable _ = true; rw [Memory.write64_writable, hC.writable]; exact hcc.2.1
+      · intro hx
+        exact (base.ctxCells i hi).2.2.2.2 (by simp only [Wrap.InStack, entryWrap] at hx; simp only [InEntryStack]; omega)
+      · obtain ⟨h₁, h₂⟩ := hh₁ x hx
+        have hst := base.stack x (hInS x h₁ h₂)
+        exact ⟨hst.2.2.1, hst.2.2.2⟩
+      · show (callCore C blk pre.length).memory.read64 (ctx - 56) = limitOf core₀ ctx
+        rw [← hC.limit]
+        exact read64_congr fun j hj => by rw [hctx8 j hj]; exact hb1 _ (hctxOut (8 + j) (by omega))
+      · show ReadableData (addRange holes (C.readReg .rsp - 8) 8) (ctx - 56) 8
+        intro j hj hx
+        rw [hctx8 j hj] at hx
+        exact hctxOut (8 + j) (by omega) (hh₁ _ hx)
+      · simp only [entryWrap]; omega
+      · simp only [entryWrap]; rw [hL]; simp only [maxFrame, slack] at hlo hbud ⊢; omega
+      · simp only [entryWrap]; rw [hL, hE]; simp only [slack] at hbud ⊢; omega
+    have hchain : Chain S (entryWrap core₀ retAddr ctx C blk pre.length)
+        (callCore C blk pre.length).memory (addRange holes (C.readReg .rsp - 8) 8)
+        { fn := S.p.main, label := 0, pos := 0, inArgs := (args.drop Xl.nArgRegs).toArray }
+        (calleeAct S S.p.main mf ml (entrySpOf core₀) C) (callFrame C blk pre.length) [] := by
+      intro f' l' pl' hf'
+      obtain ⟨e₁, e₂, -⟩ := hfm.unique hf'
+      subst e₁ e₂
+      refine ⟨rfl, ?_, fun _ _ => rfl, ⟨f', hfm.func, rfl⟩, hswf.inArgs_zero, hres⟩
+      simp only [calleeAct, entryWrap]
+      rw [hRc]; simp only [maxFrame, slack] at hlo hgbd; omega
+    refine ⟨1, addRange holes (C.readReg .rsp - 8) 8, _, _, calleeAct S S.p.main mf ml (entrySpOf core₀) C,
+      hcall, rfl, .unframed ⟨rfl, rfl, rfl, rfl, ⟨mf, ml, mpl, sw, hfm, hsw,
+        ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', mpl.start, hupos, rfl⟩,
+        hagree, rfl,
+        (by show (callCore C blk pre.length).readReg .rsp = _; rw [h1rsp]; simp [callFrame, hC.rsp]),
+        fun r _ hrsp => h1regs r hrsp,
+        hnoCells, by simp [hdrop], fun r hr => hr,
+        by simp [callFrame, calleeAct, hC.rsp],
+        by simp [callFrame, calleeAct, hC.rsp],
+        by simp only [callFrame, hC.rsp, hR8]; simp only [maxFrame, slack] at hlo hgbd; omega,
+        (by show (callCore C blk pre.length).memory.read64 _ = _; rw [h1mem]; simp [callFrame, hC.rsp, Memory.read64_write64]),
+        rfl,
+        by simp only [calleeAct, hRc, hE]; simp only [maxFrame, slack] at hlo hgbd; omega,
+        by simp only [calleeAct, entryWrap, hRc]; simp only [maxFrame, slack] at hlo hgbd; omega,
+        by simp only [callFrame, hC.rsp, hR8, entryWrap]; rw [hL, hE]; simp only [slack] at hbud ⊢; omega,
+        fun _ _ => entryRegs_r11_none args⟩,
+      hchain, hglob⟩, hwc⟩
+  | none =>
   by_cases hc : FrameLayout.checked mf.facts ml = true
   · -- `main`'s stack check
-    obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfm.func hfm.layout hc
+    obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfm.func hfm.layout hc hsw
     have e : pl' = mpl := Option.some.inj (hpl'.symm.trans hfm.placed)
     subst e
     obtain ⟨hk, -⟩ := block_fits (cs := S.cs) hblk
@@ -304,14 +409,9 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
     have hexit : ExitGroupAt S.cs := fun j hj => exit_at S.ok hj
     have h2 : S.cs.program.hasBlock 1 = true := (hexit.fail (k := 2) (by decide) (by decide)).hasBlock
     have hsh : (ctxOf S.placed pl').labelBase + 0 = pl'.start + 1 := by
-      simp [ctxOf, shiftOf, hfm.play, hfm.pfacts, hc]
+      simp [ctxOf, shiftOf, headerBlocks, hfm.pfunc, hfm.play, hfm.pfacts, hc, hsw]
     have hn : S.cs.program.hasBlock (UInt32.ofNat (pl'.start + 1)) = true := by
       have := hfound0; rw [hsh] at this; exact hasBlock_of this
-    have hctx8 : ∀ j < 8, ctx - 56 + UInt64.ofNat j = ctx - 64 + UInt64.ofNat (8 + j) := by
-      intro j _; rw [ctx_56, UInt64.add_assoc, ← UInt64.ofNat_add]
-    have hctxOut : ∀ i < 16, ¬((entrySpOf core₀ - 8).toNat ≤ (ctx - 64 + UInt64.ofNat i).toNat ∧
-        (ctx - 64 + UInt64.ofNat i).toNat < (entrySpOf core₀).toNat) := fun i hi ⟨h₁, h₂⟩ =>
-      (base.ctxCells i hi).2.2.2.2 (hInS _ h₁ h₂)
     have hlimOk : (callCore C blk pre.length).memory.read64? ((callCore C blk pre.length).readReg .r15 - 56) =
         .ok (limitOf core₀ ctx) := by
       rw [hr15, Memory.read64?, read?_ok fun j hj => by
@@ -360,17 +460,17 @@ theorem wrapper_call {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memo
         (fun _ => r11_allowed hfm hc) (by show (callCore _ _ _).memory = _; exact h1mem) hh₁
         (by rw [hRc]; rw [hXn] at hX; omega) (fun _ => by rw [hRc]; rw [hXn] at hX; omega)
       rw [hsh] at hpro
-      exact ⟨1 + 2 + (prologue ml).length, holes', m', fr₀', _, (hcall.append hchk).append hpro, hfr', hmatch, hwc⟩
+      exact ⟨1 + 2 + (prologue ml).length, holes', m', fr₀', _, (hcall.append hchk).append hpro, hfr', .framed hmatch, hwc⟩
   · -- No stack check: the prologue
     right
     have hsh : (ctxOf S.placed mpl).labelBase + 0 = mpl.start := by
-      simp [ctxOf, shiftOf, hfm.play, hfm.pfacts, hc]
+      simp [ctxOf, shiftOf, headerBlocks, hfm.pfunc, hfm.play, hfm.pfacts, hc, hsw]
     obtain ⟨hsl, hnc⟩ := unchecked_slack gs hc
     obtain ⟨holes', m', fr₀', hpro, hfr', hmatch⟩ := entry_prologue base hlenA hs₀ hC (blk := blk) (off := pre.length)
       hfm hres (core' := callCore C blk pre.length) (holes₁ := addRange holes (C.readReg .rsp - 8) 8) h1rsp
       (fun r h1 _ => h1regs r h1) (fun h => absurd (h1regs .r11 (by decide)) h) h1mem hh₁
       (by rw [hRc, hL, hE]; simp only [slack] at hsl hbud ⊢; omega) (fun h => by rw [hnc] at h; cases h)
     rw [hsh] at hpro
-    exact ⟨1 + (prologue ml).length, holes', m', fr₀', _, hcall.append hpro, hfr', hmatch, hwc⟩
+    exact ⟨1 + (prologue ml).length, holes', m', fr₀', _, hcall.append hpro, hfr', .framed hmatch, hwc⟩
 
 end IxCC.Xv.Stacking.Proof

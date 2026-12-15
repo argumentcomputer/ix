@@ -34,12 +34,13 @@ Everything that belongs purely to `Ix.Kernel.Model` is proved without axioms acr
 - All 5 `IxCC.BigNat.LimbOps` word equations (`clz64`, `mulWide64`, `divWide64`, `addCarry64`,
   `subBorrow64`) and `Prod` projections (`LimbWord.lean`);
 - `PUnit.casesOn` at both ordinary and `Prop` instances (`PcProp.lean`);
-- `Lit.str` denotation, membership, UTF-8 readback, and root soundness (`StrLit.lean`);
+- `Lit.str` denotation and the literal-admitting correspondence check (`StrLit.lean`);
 - `Array` structure η/extensionality (`M.proj_law`), `ArraySpec` model adequacy, `litSet_inj`,
   `toNat` adequacy, and Layer-1 × Layer-3 composition (`BigNatBridge.lean`).
 
 What remains for Wave 3b / Wave 4 (outside `IxCCGrounding/**`, after `arrays-wire` merges
-`Resolve.array` into `IxCC/Src/` and `IxCC.BigNat.Entry` is frozen in `Ixon`) is strictly:
+`Resolve.array` into `IxCC/Src/` and the `Nat` entries `IxCC.BigNat.NatEntry` are frozen in
+`Ixon`) is strictly:
 1. Wiring `Resolve.array` head firing in `SrcEval` (`ArrayFires` in `Hyps.lean` / `Fundamental.lean`,
    mirroring `WordFires` / `WordFire.lean`) to call `BigNatBridge`'s already-proved `ArraySpec`
    acceleration theorems (`arrayEmpty_accel`, `arraySize_accel`, `arrayPush_accel`,
@@ -47,8 +48,8 @@ What remains for Wave 3b / Wave 4 (outside `IxCCGrounding/**`, after `arrays-wir
 2. Wiring `IxCC.BigNat.LimbOps` 3-arg / `Prod`-returning limb entries into `WordFire` using
    `LimbWord`'s already-proved adequacy theorems (`clz64_accel`, `mulWide64_accel`,
    `divWide64_accel`, `addCarry64_accel`, `subBorrow64_accel`).
-3. Freezing `IxCC.BigNat.Entry` in `Ixon` together with its Layer-1 theorem proofs and
-   `ArraySpec` / `LimbOps` equation seeds, and running `groundCheckStrWPP` + `BigNatBridge`'s
+3. Freezing `IxCC.BigNat.NatEntry` in `Ixon` together with its Layer-1 theorem proofs and
+   `ArraySpec` / `LimbOps` equation seeds, and running `groundCheckBigNatL` + `BigNatBridge`'s
    decidable basis/equation checks on the frozen closure.
 
 Until (1)–(3) are wired on the frozen `BigNat` closure, the minimal remaining Layer-3 entry in

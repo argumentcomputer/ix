@@ -114,7 +114,8 @@ def explain (src : Src.Program) (names : Std.HashMap String Ixon.Address) (cert 
   | 0, _, _, _ => "(fuel)"
   | fuel + 1, Γ, t, σ =>
     let syn := fun (Γ : List Shape) (t : Src.Term) (e : SrcShape.Exp) =>
-      SrcShape.synthT cert.insts cert.datas cert.lets cert.words ls Γ t e
+      SrcShape.synthT cert.insts cert.datas cert.lets cert.words cert.str cert.arrLists ls Γ t
+        e
     if SrcShape.chkWith (syn Γ t) (SrcShape.isLam t) σ then "ok"
     else
       match t, σ with

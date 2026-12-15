@@ -28,8 +28,8 @@ theorem ReleaseInvariant.reserve_chains
     · subst cls
       have hold := h.free_chains target.cls
       rw [hhead] at hold
-      simpa only [popFree, if_pos rfl, hhead, List.tail_cons, ite_true] using hold.2
-    · simpa only [popFree, if_neg he] using h.free_chains cls
+      simpa only [popFree, ite_eq_left rfl, hhead, List.tail_cons, ite_true] using hold.2
+    · simpa only [popFree, ite_eq_right he] using h.free_chains cls
   apply hchain.frame_words
   intro address hm value hw
   obtain ⟨hold, hne⟩ := (h.pop_free_mem ht hhead cls address).mp hm

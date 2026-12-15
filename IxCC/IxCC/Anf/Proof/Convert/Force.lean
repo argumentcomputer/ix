@@ -89,18 +89,18 @@ theorem compat_minor {sig : List Mode} {ps : List (Mode × V3.BinderMode)} {kind
     rcases Nat.lt_or_ge p sig.length with hs | hs
     · have hsp : sig.getD p .strict = ps[p].1 := by
         rw [List.getD_eq_getElem?_getD, ← htake]
-        simp [List.getElem?_take, hs, hpp]
+        simp [hs, hpp]
       rw [hsp]
       cases hm : ps[p].1 with
       | strict =>
         rw [hm] at hagree
-        simp only [if_neg (by decide : ¬ (Mode.strict = Mode.name))]
+        simp only [ite_eq_right (by decide : ¬ (Mode.strict = Mode.name))]
         cases hq : kinds[p] with
         | strict => exact .inl rfl
         | name s => rw [hq] at hagree; cases hagree
       | name =>
         rw [hm] at hagree
-        simp only [if_pos rfl, List.getD_nil]
+        simp only [List.getD_nil]
         cases hq : kinds[p] with
         | strict => rw [hq] at hagree; cases hagree
         | name s =>
@@ -109,7 +109,7 @@ theorem compat_minor {sig : List Mode} {ps : List (Mode × V3.BinderMode)} {kind
     · have hsp : sig.getD p .strict = .strict := by
         rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none hs]; rfl
       rw [hsp]
-      simp only [if_neg (by decide : ¬ (Mode.strict = Mode.name))]
+      simp only [ite_eq_right (by decide : ¬ (Mode.strict = Mode.name))]
       have hnot : ps[p].1 ≠ .name := by
         intro e
         apply hdrop
@@ -171,7 +171,7 @@ theorem minor_sim (n : Nat) : ∀ {sig : List Mode} {ρs : Lam.Env} {ts : Lam.Te
     rw [hi] at hq
     cases hq
     rw [conv] at hconv
-    simp only [hvi, hth, Kind.isName, if_true] at hconv
+    simp only [hvi, hth, Kind.isName, ite_true] at hconv
     cases hconv
     cases hsr with
     | name hth' =>
@@ -208,7 +208,7 @@ theorem minor_sim (n : Nat) : ∀ {sig : List Mode} {ρs : Lam.Env} {ts : Lam.Te
     have hma := modesAgree_of_kindsSpec hks
     have hclo : S.MinorR sig (.clos ρs b) (.clos (.box :: ρt) (p :: ps').length b' []) :=
       ⟨kinds, .mk (ss := []) (got := []) hnl hma (by simp) (henv.cons' .box) .nil hb' htm rfl
-        (by simp [hb, lamsWith]) rfl, compat_minor htake hdrop hma hkn⟩
+        (by simp [hb]) rfl, compat_minor htake hdrop hma hkn⟩
     refine SimUpTo.later fun _ _ => (SimUpTo.ok hclo).congr (fun k => ?_) (fun k => ?_)
     · exact Lam.eval_lam S.L k ρs m c b
     · rw [eval_bind, evalBind_fn S.Q k _ _ _ (by simp)]

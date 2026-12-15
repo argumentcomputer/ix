@@ -7,19 +7,21 @@ Tier2`, relative to the kernel's meaning) on an executable file as `ixcc compile
 --cert-mode 01` writes it, with its `--opt` certificate when it was built with `--opt`:
 
 1. the file's trailer and payload (`extractTrailer`, `Payload.decode`), the embedded claim, closure,
-   equations and certificate text, and ingress exactly as `ixcc verify-exe` does
+   equations and certificate file, and ingress exactly as `ixcc verify-exe` does
    (`Exe.Cert.verifyExeBytes`);
-2. the certificate in the verifier's form (`ZeroOrRcRawCert`): an `ixcc/rc-opt-cert/1` certificate
+2. the certificate in the verifier's form (`ZeroOrRcRawCert`): a certificate of the rc-opt route
    becomes `.rcOpt` with its ownership part in the algebraic form, built from the replayed
-   ownership program (untrusted: the verifier replays it); `ixcc/opt-cert/1` becomes `.opt`; the
-   plain-RC and zero-RC certificates `.plainRc` and `.zero`;
+   ownership program (untrusted: the verifier replays it); one of the opt route `.opt`; the
+   plain-RC (rc route) and zero-RC (plain route) certificates `.plainRc` and `.zero`;
 3. the witnesses its producers compute (the core rebuilt from the replay, the key map, the
    closure, the instance walk, the shape certificates of `produceAllT` and `shapeCertOf`), then
    `verifySoundShipped` on the file's bytes: the verdict is the verifier's answer about the file,
    since it checks the file's assembly (`checkTrailer core payload file`) against the core it
-   rebuilds itself;
-4. three negative controls, which must be refused: the certificate with one immediate operand of the
-   optimised program changed (`tamperProgram`), the file with one byte of its core changed, and the
+   rebuilds itself; when it refuses, the array route's verifier `Exe.Cert.verifyExeBytesGroundedT`
+   (`correctGroundedShippedA_of_verifyExeBytesGroundedT`) on the same file, closure and
+   equations;
+4. three negative controls, which must be refused: the certificate with one immediate operand of a
+   validated replacement in its optimisation trace changed (`tamperTrace`), the file with one byte of its core changed, and
    certificate with one array entry made theorem-free (`theoremFreeCert`, the array-entry review's
    hostile certificate; absent when the table has no array entry but `Array.mk`).
 
@@ -47,21 +49,30 @@ def tamperBody (body : Array Lir.Stmt) : Option (Array Lir.Stmt) := Id.run do
         return some (body.modify i fun _ => .assign x r')
   return none
 
-/-- The program with the first immediate assignment operand of any block changed. -/
-def tamperProgram (p : Lir.Program) : Option Lir.Program := Id.run do
-  for fi in [0:p.funcs.size] do
-    if let some f := p.funcs[fi]? then
-      for bi in [0:f.blocks.size] do
-        if let some b := f.blocks[bi]? then
-          if let some body' := tamperBody b.body then
-            let f' := { f with blocks := f.blocks.modify bi fun _ => { b with body := body' } }
-            return some { p with funcs := p.funcs.modify fi fun _ => f' }
-  return none
+/-- Patch blocks with the first immediate assignment operand of any of them changed. -/
+def tamperBlocks : List (Nat × Lir.Block) → Option (List (Nat × Lir.Block))
+  | [] => none
+  | (l, b) :: rest =>
+      match tamperBody b.body with
+      | some body' => some ((l, { b with body := body' }) :: rest)
+      | none => (tamperBlocks rest).map ((l, b) :: ·)
 
-/-- The certificate with its optimised program tampered (the `--opt` kinds only). -/
+/-- The trace with the patch of its first tamperable validated replacement changed, so that the
+replacement is no longer the candidate its plan validates. -/
+def tamperTrace : Lir.Opt.Trace → Option Lir.Opt.Trace
+  | [] => none
+  | s :: t =>
+      match s with
+      | .check fi pt pl =>
+          match tamperBlocks pt.blocks with
+          | some bs => some (.check fi { pt with blocks := bs } pl :: t)
+          | none => (tamperTrace t).map (s :: ·)
+      | _ => (tamperTrace t).map (s :: ·)
+
+/-- The certificate with its optimisation trace tampered (the `--opt` kinds only). -/
 def tamperCert : ZeroOrRcRawCert → Option ZeroOrRcRawCert
-  | .rcOpt c => (tamperProgram c.optLir).map fun p => .rcOpt { c with optLir := p }
-  | .opt c => (tamperProgram c.optLir).map fun p => .opt { c with optLir := p }
+  | .rcOpt c => (tamperTrace c.trace).map fun t => .rcOpt { c with trace := t }
+  | .opt c => (tamperTrace c.trace).map fun t => .opt { c with trace := t }
   | _ => none
 
 /-! ## The negative control: a theorem-free array entry (array-entry review)
@@ -95,32 +106,26 @@ def theoremFreeCert : ZeroOrRcRawCert → Option (ZeroOrRcRawCert × Src.CId)
       (.zero { c with table := { c.table with resolve := rs } }, f)
   | .opt _ => none
 
-/-! ## The verifier's certificate for the embedded text -/
+/-! ## The verifier's certificate for the embedded file -/
 
-/-- The grounded verifier's certificate for an embedded certificate text, with its kind. The
-algebraic ownership certificates are built from the replayed ownership program (untrusted; the
-verifier replays them). -/
-def rawCertOf (cfg : Recheck.Config) (P : Src.Program) (certText : String) :
-    Except String (String × ZeroOrRcRawCert) :=
-  if Recheck.OptReplay.isRcOptCertText certText then do
-    let c ← Recheck.OptReplay.RcOptReplayCert.ofText certText
+/-- The grounded verifier's certificate for an embedded certificate file, read along the route its
+header names, with its kind. The algebraic ownership certificates are built from the replayed
+ownership program (untrusted; the verifier replays them). -/
+def rawCertOf (cfg : Recheck.Config) (P : Src.Program) (certBytes : ByteArray) :
+    Except String (String × ZeroOrRcRawCert) := do
+  match ← (Recheck.RouteCert.ofBytes certBytes).mapError (·.render) with
+  | .rcOpt c =>
     let a ← (Recheck.OptReplay.runOptRc cfg P c).mapError (·.render)
     pure ("plain-RC --opt", .rcOpt
       { rc := Recheck.RcReplay.RcRawCert.ofOwned c.rc.base a.front.fir a.front.own.bodies
           a.front.own.borrows a.front.own.uniqs
-        optLir := c.optLir, optPlan := c.optPlan })
-  else if Recheck.OptReplay.isOptCertText certText then do
-    let c ← Recheck.OptReplay.OptReplayCert.ofText certText
-    pure ("immortal/zero-RC --opt", .opt c)
-  else
-    match Recheck.RcReplay.Cert.ofText certText with
-    | .ok c => do
-      let a ← (Recheck.RcReplay.runUnified cfg P c).mapError (·.render)
-      pure ("plain-RC", .plainRc (Recheck.RcReplay.RcRawCert.ofOwned c.base a.front.fir
-        a.front.own.bodies a.front.own.borrows a.front.own.uniqs))
-    | .error _ => do
-      let c ← (Recheck.Cert.ofText certText).mapError (·.render)
-      pure ("immortal/zero-RC", .zero c)
+        trace := c.trace })
+  | .opt c => pure ("immortal/zero-RC --opt", .opt c)
+  | .rc c =>
+    let a ← (Recheck.RcReplay.runUnified cfg P c).mapError (·.render)
+    pure ("plain-RC", .plainRc (Recheck.RcReplay.RcRawCert.ofOwned c.base a.front.fir
+      a.front.own.bodies a.front.own.borrows a.front.own.uniqs))
+  | .plain c => pure ("immortal/zero-RC", .zero c)
 
 /-! ## The run -/
 
@@ -145,21 +150,22 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     | .error e => IO.println s!"payload: {e.render}"; return none
   let some cclaim := CompileClaim.ofClaimBytes payload.claimBytes
     | IO.println "claim: malformed CompileClaim bytes"; return none
-  let envBytes ← if payload.envBytes.isEmpty then IO.FS.readBinFile ixe else pure payload.envBytes
-  let eqRaw ← if payload.eqBytes.isEmpty then IO.FS.readBinFile eqs else pure payload.eqBytes
-  let some certText := String.fromUTF8? payload.certBytes
-    | IO.println "certificate: not UTF-8"; return none
-  let equations ← match Exe.Cert.parseEquationsJson eqRaw with
-    | .ok j => pure j
-    | .error e => IO.println s!"equations: {e.render}"; return none
+  let extEnv? ← if payload.envBytes.isEmpty then some <$> IO.FS.readBinFile ixe else pure none
+  let envBytes := extEnv?.getD payload.envBytes
+  let hints? ← if payload.eqBytes.isEmpty then Src.Hints.ofK1String <$> IO.FS.readFile eqs
+    else pure ((Src.Hints.ofBytes payload.eqBytes).mapError (·.render))
+  let hints ← match hints? with
+    | .ok h => pure h
+    | .error e => IO.println s!"equations: {e}"; return none
   -- ingress as `verify-exe` does it
   let selCfg : Recheck.Config := { names := payload.rootNames }
-  let roots := CompileClaim.selectTargetRoots selCfg equations cclaim.target
-  let inp ← match Recheck.ingress envBytes equations roots Src.KernelFront.defaultLimits with
+  let roots := CompileClaim.selectTargetRootsH selCfg hints cclaim.target
+  let inp ← match Recheck.ingressHints envBytes hints roots Src.KernelFront.defaultLimits with
     | .ok i => pure i
     | .error e => IO.println s!"ingress: {e.render}"; return none
+  let extEq? := if payload.eqBytes.isEmpty then some hints.encode else none
   let cfg := Recheck.Config.forInput selCfg inp
-  let (kind, cert) ← match rawCertOf cfg inp.program certText with
+  let (kind, cert) ← match rawCertOf cfg inp.program payload.certBytes with
     | .ok p => pure p
     | .error m => IO.println s!"certificate: {m}"; return none
   let some rep := replayOne cfg inp.program cert
@@ -198,13 +204,19 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let verify (c : ZeroOrRcRawCert) (shipped : ByteArray) : Bool :=
     (verifySoundShipped claim r core payloadBytes shipped cfg inp.program c scT κ Sl Inst).isSome ||
     (verifySoundShipped claim r core payloadBytes shipped cfg inp.program c sc κ Sl Inst).isSome
-  let accepted := verify cert exeBytes
-  let viaA := (verifySoundShippedA claim r core payloadBytes exeBytes cfg inp.program cert scT κ Sl
-    Inst).isSome
+  let verifyA (file : ByteArray) : Bool :=
+    match Exe.Cert.verifyExeBytesGroundedT file extEnv? extEq? with
+    | .ok _ => true
+    | .error _ => false
+  let viaScalar := verify cert exeBytes
+  let viaA := !viaScalar && verifyA exeBytes
+  let accepted := viaScalar || viaA
   -- the conjuncts, for the account
   let trailer := X86.Exe.Cert.checkTrailer core payloadBytes exeBytes
   let shapeT := SrcShape.certOkT src scT
-  let predA := groundShapePredA claim r scT κ Sl Inst src rep.checked rep.ann rep.view0
+  let predA := match groundShapeCheckSrcA inp.kernel src rep.checked rep.ann rep.view0 scT target with
+    | .ok _ => true
+    | .error _ => false
   let shape := SrcShape.certOk src sc
   let pred := groundShapePred claim r sc κ Sl Inst src rep.checked rep.ann rep.view0
   let κFn := keyFnOfMap κ
@@ -212,19 +224,18 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let env' := IxCC.Grounding.selEnv src r.kenv κFn Sl
   let badProj := Sl.filter fun c => !IxCC.Grounding.projGB src env' κFn Sl c
   let names := (Src.AutoHints.extractNamedMap env).toOption.getD {}
-  let route := if viaA then "array (certOkT, NeverStuck; groundPredA)"
+  let route := if viaA then "array (certOkT, NeverStuck; verifyExeBytesGroundedT)"
     else if accepted then "existing (certOk, NeverWrong; groundOkB)" else "none"
-  -- whether the certificate's optimised program is the certified pipeline's own output or a
-  -- producer's (`Lir.Opt.TagUnswitch` ships no explicit plan where it changed a function)
+  -- the trace length, and whether the checked trace's output differs from `Lir.Opt.run`'s
   let optNote := match rep with
-    | .rcOpt c a => s!"optimised program: explicit plan {c.optPlan.isSome}; differs from \
+    | .rcOpt c a => s!"optimisation trace: {c.trace.length} steps; differs from \
         Lir.Opt.run's output {!(a.optLir == Lir.Opt.run a.front.lowered.program)}"
-    | .opt c a => s!"optimised program: explicit plan {c.optPlan.isSome}; differs from \
+    | .opt c a => s!"optimisation trace: {c.trace.length} steps; differs from \
         Lir.Opt.run's output {!(a.optLir == Lir.Opt.run a.front.lowered.program)}"
     | _ => "not an --opt certificate"
   let notes := [s!"certificate: {kind}; claim policy {repr cclaim.policy}; target matches the claim \
       {target == cclaim.target}", optNote,
-    s!"checkTrailer {trailer}; array route: certOkT {shapeT}, groundShapePredA {predA}; \
+    s!"checkTrailer {trailer}; array route: certOkT {shapeT}, groundShapeCheckSrcA {predA}; \
       existing route: certOk {shape}, groundShapePred {pred}; budget {budgetBK src tab κFn Sl}",
     s!"route: {route}"] ++
     (badProj.take 8).map fun c =>
@@ -246,7 +257,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
           {if rep' then "accepted it" else "refused it"})", verify c' exeBytes)]
     | none => []
   let controls := tampered ++ [(s!"one byte of the file's core changed (offset {flipAt})",
-    verify cert flipped)] ++ theoremFree
+    verify cert flipped || verifyA flipped)] ++ theoremFree
   let verdict : Verdict :=
     if accepted then { accepted := true, stage := "none", detail := "", notes }
     else

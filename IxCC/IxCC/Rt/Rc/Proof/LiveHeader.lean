@@ -12,7 +12,7 @@ theorem read32_byte0 (mem : X86.Memory) (address : Word) :
   simp only [X86.Memory.read, X86.Width.bytes, X86.Memory.readLittle]
   simp only [UInt64.toBitVec_toUInt8, UInt64.toBitVec_or, UInt64.toBitVec_shiftLeft,
     UInt8.toBitVec_toUInt64, UInt64.toBitVec_ofNat, BitVec.shiftLeft_eq',
-    BitVec.toNat_ofNat, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_setWidth]
+    BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_setWidth]
   have h16 : j < 16 := by omega
   have h24 : j < 24 := by omega
   have h64 : j < 64 := by omega
@@ -26,7 +26,7 @@ theorem read32_byte1 (mem : X86.Memory) (address : Word) :
   simp only [X86.Memory.read, X86.Width.bytes, X86.Memory.readLittle]
   simp only [UInt64.toBitVec_toUInt8, UInt64.toBitVec_or, UInt64.toBitVec_shiftLeft,
     UInt64.toBitVec_shiftRight, UInt8.toBitVec_toUInt64, UInt64.toBitVec_ofNat,
-    BitVec.shiftLeft_eq', BitVec.ushiftRight_eq', BitVec.toNat_ofNat,
+    BitVec.shiftLeft_eq', BitVec.ushiftRight_eq',
     BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_ushiftRight, BitVec.getLsbD_setWidth]
   have h8 : ¬8+j < 8 := by omega
   have h16 : 8+j < 16 := by omega

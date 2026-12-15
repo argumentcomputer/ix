@@ -319,7 +319,7 @@ theorem resultTag_of_check {res : FoTy} {o : IxCC.Sem.Obs}
     simp only [htag, bne_self_eq_false, Bool.false_or, hf, decide_eq_true_eq] at this
     exact this
   | .enum _, .ctor _ (_ :: _), _ => trivial
-  | .enum _, .nat _, _ | .enum _, .word _, _ | .enum _, .bytes _, _ => trivial
+  | .enum _, .nat _, _ | .enum _, .word _, _ | .enum _, .bytes _, _ | .enum _, .arr _, _ => trivial
 
 theorem boolListed_of_check {boolD : CId} (h : boolListedB p boolD = true) :
     BoolListed p boolD := by

@@ -32,6 +32,8 @@ structure BlockEnc where
   jccShort : Bool := false
   /-- Encode `jmp` (or the false-edge jump of a non-fall-through branch) as 2-byte `jmp rel8` (`EB ib`). -/
   jmpShort : Bool := false
+  /-- Elide `.jump target` (0 bytes) when `block` is non-empty and falls straight into `target`. -/
+  jmpFall : Bool := false
   /-- Number of canonical multi-byte NOP bytes emitted before the block's entry (`0` or `≥ 2`). -/
   padBefore : Nat := 0
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
@@ -221,7 +223,8 @@ theorem padForAlign_mod (cursor align : Nat) (hpos : 0 < align) :
 /-! ## Canonical byte positions under an `EncodingPlan` -/
 
 def terminatorSizeWith (enc : BlockEnc) : Terminator → Nat
-  | .jump _ | .tailCall _ => if enc.jmpShort then 2 else 5
+  | .jump _ => if enc.jmpFall then 0 else if enc.jmpShort then 2 else 5
+  | .tailCall _ => if enc.jmpShort then 2 else 5
   | .branch producer args _ _ _ .rel32 =>
       (Encode.encodeOp producer args).size + (if enc.jccShort then 2 else 6) + (if enc.jmpShort then 2 else 5)
   | .branch producer args _ _ _ .fall =>
@@ -255,14 +258,37 @@ def pcOffsetWith? (program : Program) (plan : EncodingPlan) (pc : PC) : Option N
     some (blockStartWith program plan pc.block.toNat + Stream.instructionOffset block pc.offset.toNat)
   else none
 
-theorem terminatorSizeWith_pos (enc : BlockEnc) (terminator : Terminator) :
+theorem terminatorSizeWith_pos_of_ne_fall (enc : BlockEnc) (terminator : Terminator)
+    (h : enc.jmpFall = false ∨ ∀ t, terminator ≠ .jump t) :
     0 < terminatorSizeWith enc terminator := by
-  rcases enc with ⟨jccShort, jmpShort, padBefore⟩
+  rcases enc with ⟨jccShort, jmpShort, jmpFall, padBefore⟩
   cases terminator with
-  | jump _ | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith]
+  | jump t =>
+    rcases h with rfl | hne
+    · cases jmpShort <;> simp [terminatorSizeWith]
+    · exact absurd rfl (hne t)
+  | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith]
   | ret => simp [terminatorSizeWith]
   | branch _ _ _ _ _ reach =>
     cases reach <;> cases jccShort <;> cases jmpShort <;> simp [terminatorSizeWith] <;> omega
+
+theorem blockBodySizeWith_pos (enc : BlockEnc) (block : Block)
+    (h : enc.jmpFall = true → 0 < block.instructions.size) :
+    0 < blockBodySizeWith enc block := by
+  unfold blockBodySizeWith
+  cases hf : enc.jmpFall with
+  | false =>
+    have := terminatorSizeWith_pos_of_ne_fall enc block.terminator (.inl hf)
+    omega
+  | true =>
+    have hsz := h hf
+    have h0 : block.instructions.toList.length = block.instructions.size := Array.length_toList
+    cases hlist : block.instructions.toList with
+    | nil => rw [hlist] at h0; simp at h0; omega
+    | cons first rest =>
+      have hpos := Stream.instructionSize_pos first
+      simp only [Stream.instructionSizes, hlist, List.map_cons, List.sum_cons]
+      omega
 
 @[simp] theorem terminatorSizeWith_default (terminator : Terminator) :
     terminatorSizeWith {} terminator = Stream.terminatorSize terminator := by
@@ -348,30 +374,13 @@ theorem terminator_bound_with {program : Program} {plan : EncodingPlan} {index :
   omega
 
 theorem blockStartWith_lt {program : Program} {plan : EncodingPlan} {index : Nat} {block : Block}
-    (found : program.blocks[index]? = some block) :
+    (found : program.blocks[index]? = some block)
+    (hnonEmpty : (plan.at index).jmpFall = true → 0 < block.instructions.size) :
     blockStartWith program plan index < textSizeWith program plan := by
-  have h := terminator_bound_with (plan := plan) found
-  have hpos := terminatorSizeWith_pos (plan.at index) block.terminator
+  have h := slot_end_le (plan := plan) found
+  have hpos := blockBodySizeWith_pos (plan.at index) block hnonEmpty
+  simp only [blockStartWith, blockSlotSizeWith] at h ⊢
   omega
-
-theorem pcOffsetWith_small {program : Program} {plan : EncodingPlan} {pc : PC} {offset : Nat}
-    (found : pcOffsetWith? program plan pc = some offset) : offset < textSizeWith program plan := by
-  unfold pcOffsetWith? at found
-  cases blockFound : program.blocks[pc.block.toNat]? with
-  | none => simp [blockFound] at found
-  | some block =>
-    simp only [blockFound, bind, Option.bind] at found
-    split at found
-    · have heq := Option.some.inj found
-      have hterm := terminator_bound_with (plan := plan) blockFound
-      have hpos := terminatorSizeWith_pos (plan.at pc.block.toNat) block.terminator
-      have hpre := Stream.prefix_le_sum (Stream.instructionSizes block) pc.offset.toNat
-      have hend := Stream.instructionOffset_end block
-      unfold Stream.instructionOffset at hterm hend
-      change Stream.prefixSize (Stream.instructionSizes block) pc.offset.toNat ≤ _ at hpre
-      simp only [Stream.instructionOffset] at heq
-      omega
-    · contradiction
 
 theorem pcOffsetWith_info {program : Program} {plan : EncodingPlan} {pc : PC} {offset : Nat}
     (found : pcOffsetWith? program plan pc = some offset) :
@@ -453,7 +462,8 @@ def rel8Chunk (o : Op) (target : Encode.FixupTarget) : Chunk :=
 
 def encodeTerminatorWith (enc : BlockEnc) : Terminator → Chunk
   | .jump target =>
-      if enc.jmpShort then rel8Chunk Op.jmpRel8 (.block target)
+      if enc.jmpFall then Chunk.raw ByteArray.empty
+      else if enc.jmpShort then rel8Chunk Op.jmpRel8 (.block target)
       else rel32Chunk Op.jmpRel32 (.block target)
   | .tailCall target =>
       if enc.jmpShort then rel8Chunk Op.jmpRel8 (.block target)
@@ -588,7 +598,11 @@ def instructionMatchesWith (program : Program) (plan : EncodingPlan) (text : Byt
 
 def terminatorMatchesWith (program : Program) (plan : EncodingPlan) (enc : BlockEnc)
     (text : ByteArray) (offset : Nat) : Terminator → Bool
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      if enc.jmpFall then fallsWith program plan offset target
+      else if enc.jmpShort then targets8 program plan text offset .jump8 target
+      else targets32 program plan text offset .jump 5 target
+  | .tailCall target =>
       if enc.jmpShort then targets8 program plan text offset .jump8 target
       else targets32 program plan text offset .jump 5 target
   | .ret => decodes text offset .ret 1
@@ -625,6 +639,7 @@ def blockMatchesWith (program : Program) (plan : EncodingPlan) (output : Encode.
       let slot := slotOffsetWith program plan blockIndex
       let start := blockStartWith program plan blockIndex
       nopPadMatches output.text slot enc.padBefore &&
+        (!enc.jmpFall || !block.instructions.isEmpty) &&
         (List.range block.instructions.size).all (fun index =>
           match block.instructions[index]? with
           | none => false
@@ -650,6 +665,8 @@ structure Valid (program : Program) (plan : EncodingPlan) (output : Encode.Outpu
   relocations : output.relocations = expectedRelocationsWith program plan
   pad : ∀ blockIndex < program.blocks.size,
     nopPadMatches output.text (slotOffsetWith program plan blockIndex) (plan.at blockIndex).padBefore = true
+  jmpFallNonEmpty : ∀ blockIndex block, program.blocks[blockIndex]? = some block →
+    (plan.at blockIndex).jmpFall = true → 0 < block.instructions.size
   instruction : ∀ blockIndex block, program.blocks[blockIndex]? = some block →
     ∀ index instruction, block.instructions[index]? = some instruction →
       instructionMatchesWith program plan output.text externals
@@ -658,18 +675,74 @@ structure Valid (program : Program) (plan : EncodingPlan) (output : Encode.Outpu
     terminatorMatchesWith program plan (plan.at blockIndex) output.text
       (blockStartWith program plan blockIndex + instructionOffset block block.instructions.size) block.terminator = true
 
+theorem Valid.blockStartWith_lt {program : Program} {plan : EncodingPlan} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid program plan output externals)
+    {index : Nat} {block : Block} (found : program.blocks[index]? = some block) :
+    Compact.blockStartWith program plan index < Compact.textSizeWith program plan :=
+  Compact.blockStartWith_lt found (valid.jmpFallNonEmpty index block found)
+
+theorem Valid.pcOffsetWith_small {program : Program} {plan : EncodingPlan} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid program plan output externals)
+    {pc : PC} {offset : Nat} (found : Compact.pcOffsetWith? program plan pc = some offset) :
+    offset < Compact.textSizeWith program plan := by
+  obtain ⟨block, blockFound, bound, heq⟩ := Compact.pcOffsetWith_info found
+  subst heq
+  by_cases hlt : pc.offset.toNat < block.instructions.size
+  · have hpos : ∀ s ∈ instructionSizes block, 0 < s := fun s hs => by
+      simp only [instructionSizes, List.mem_map] at hs
+      obtain ⟨instr, _, rfl⟩ := hs
+      exact instructionSize_pos instr
+    have hstrict := prefix_strict (instructionSizes block) hpos hlt (by simp [instructionSizes])
+    have hterm := Compact.terminator_bound_with (plan := plan) blockFound
+    unfold instructionOffset at hterm ⊢
+    omega
+  · have heqPos : pc.offset.toNat = block.instructions.size := by omega
+    rw [heqPos]
+    cases hterm : block.terminator with
+    | jump target =>
+      cases hfall : (plan.at pc.block.toNat).jmpFall with
+      | true =>
+        have hacc := valid.terminator pc.block.toNat block blockFound
+        simp only [hterm, terminatorMatchesWith, hfall, ↓reduceIte, fallsWith,
+          Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hacc
+        obtain ⟨htLt, hslot⟩ := hacc
+        have htFound : program.blocks[target.toNat]? = some program.blocks[target.toNat] :=
+          Array.getElem?_eq_getElem htLt
+        have hltT := valid.blockStartWith_lt htFound
+        unfold Compact.blockStartWith at hltT
+        omega
+      | false =>
+        have hb := Compact.terminator_bound_with (plan := plan) blockFound
+        have hp := Compact.terminatorSizeWith_pos_of_ne_fall (plan.at pc.block.toNat) block.terminator (.inl hfall)
+        omega
+    | tailCall _ | ret | branch _ _ _ _ _ _ =>
+      have hb := Compact.terminator_bound_with (plan := plan) blockFound
+      have hp := Compact.terminatorSizeWith_pos_of_ne_fall (plan.at pc.block.toNat) block.terminator (.inr (by rw [hterm]; intro _; simp))
+      omega
+
 theorem checkWith_sound {program : Program} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (accepted : checkWith program plan output externals = true) :
     Valid program plan output externals := by
   simp only [checkWith, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, and_assoc] at accepted
   obtain ⟨bound, length, offsets, relocations, blocks⟩ := accepted
-  refine ⟨bound, length, offsets, relocations, ?_, ?_, ?_⟩
+  refine ⟨bound, length, offsets, relocations, ?_, ?_, ?_, ?_⟩
   · intro blockIndex blockBound
     have row := List.all_eq_true.mp blocks blockIndex (List.mem_range.mpr blockBound)
     have found : program.blocks[blockIndex]? = some program.blocks[blockIndex] :=
       Array.getElem?_eq_getElem blockBound
     simp only [blockMatchesWith, found, Bool.and_eq_true] at row
-    exact row.1.1
+    exact row.1.1.1
+  · intro blockIndex block found hfall
+    have blockBound : blockIndex < program.blocks.size := (Array.getElem?_eq_some_iff.mp found).1
+    have row := List.all_eq_true.mp blocks blockIndex (List.mem_range.mpr blockBound)
+    simp only [blockMatchesWith, found, hfall, Bool.and_eq_true, Bool.or_eq_true, Bool.not_true] at row
+    have hne : (!block.instructions.isEmpty) = true := by
+      rcases row.1.1.2 with h | h
+      · cases h
+      · exact h
+    cases hsz : block.instructions.size with
+    | zero => simp [Array.isEmpty, hsz] at hne
+    | succ _ => exact Nat.succ_pos _
   · intro blockIndex block found index instruction foundInstruction
     have blockBound : blockIndex < program.blocks.size := (Array.getElem?_eq_some_iff.mp found).1
     have row := List.all_eq_true.mp blocks blockIndex (List.mem_range.mpr blockBound)
@@ -833,7 +906,11 @@ private def instructionIndexedWith (program : Program) (idx : CompactIndex) (tex
 
 private def terminatorIndexedWith (program : Program) (idx : CompactIndex) (enc : BlockEnc)
     (text : ByteArray) (offset : Nat) : Terminator → Bool
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      if enc.jmpFall then fallsIndexed program idx offset target
+      else if enc.jmpShort then targets8Indexed program idx text offset .jump8 target
+      else targets32Indexed program idx text offset .jump 5 target
+  | .tailCall target =>
       if enc.jmpShort then targets8Indexed program idx text offset .jump8 target
       else targets32Indexed program idx text offset .jump 5 target
   | .ret => decodesFast text offset .ret 1
@@ -873,6 +950,7 @@ private def blockIndexedWith (program : Program) (plan : EncodingPlan) (idx : Co
       let start := idx.starts[blockIndex]?.getD 0
       let indexedBlock := idx.blocks[blockIndex]?.getD default
       nopPadMatchesFast output.text slot enc.padBefore &&
+        (!enc.jmpFall || !block.instructions.isEmpty) &&
         (List.range block.instructions.size).all (fun index =>
           match block.instructions[index]? with
           | none => false
@@ -945,7 +1023,10 @@ private theorem terminatorIndexedWith_eq :
     terminatorIndexedWith program (buildCompactIndex program plan) enc text offset terminator =
       terminatorMatchesWith program plan enc text offset terminator := by
   cases terminator with
-  | jump _ | tailCall _ =>
+  | jump _ =>
+      cases enc.jmpFall <;> cases enc.jmpShort <;>
+        simp [terminatorIndexedWith, terminatorMatchesWith, fallsIndexed_eq, targets8Indexed_eq, targets32Indexed_eq]
+  | tailCall _ =>
       cases enc.jmpShort <;> simp [terminatorIndexedWith, terminatorMatchesWith, targets8Indexed_eq, targets32Indexed_eq]
   | ret => simp [terminatorIndexedWith, terminatorMatchesWith, decodesFast_eq]
   | branch _ _ _ _ _ reach =>
@@ -1073,7 +1154,11 @@ def checkWithK (program : Program) (plan : EncodingPlan) (output : Encode.Output
     | .chain first rest => rowsMatch dec output.text offset (first :: rest)
     | _ => dec output.text offset (Encode.instructionOperation instruction) (instructionSize instruction)
   let termK (enc : BlockEnc) (offset : Nat) : Terminator → Bool
-    | .jump target | .tailCall target =>
+    | .jump target =>
+        if enc.jmpFall then fallK offset target
+        else if enc.jmpShort then t8 offset .jump8 target
+        else t32 offset .jump 5 target
+    | .tailCall target =>
         if enc.jmpShort then t8 offset .jump8 target else t32 offset .jump 5 target
     | .ret => dec output.text offset .ret 1
     | .branch producer args condition yes no .rel32 =>
@@ -1099,6 +1184,7 @@ def checkWithK (program : Program) (plan : EncodingPlan) (output : Encode.Output
         let start := (startTree.get? blockIndex).getD 0
         let indexedBlock := idx.blocks[blockIndex]?.getD default
         nopPadMatchesFast output.text slot enc.padBefore &&
+          (!enc.jmpFall || !block.instructions.isEmpty) &&
           (List.range block.instructions.size).all (fun index =>
             match block.instructions[index]? with
             | none => false

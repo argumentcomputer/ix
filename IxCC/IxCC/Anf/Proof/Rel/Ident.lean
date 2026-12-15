@@ -63,7 +63,7 @@ theorem obs : ∀ {v w : Val}, IdV v w → obsV v = obsV w
     cases c with
     | src c => simp only [obsV, obsList_eq h]
     | clo f j => rfl
-    | arr => rfl
+    | arr => simp only [obsV, obsList_eq h]
   | _, _, .clos _ _ => rfl
 
 theorem obsList_eq : ∀ {vs ws : List Val}, IdVs vs ws → obsList vs = obsList ws
@@ -118,8 +118,8 @@ theorem call_at {n : Nat} (hlow : ∀ m < n, FundAt P P IdV m) : CallSim P P IdV
     have hl := hvs.length
     by_cases hm : vs.length = gd.ps.length
     · refine (SimUpTo.later fun i hi => hlow i (by omega) hvs.reverse .nil gd.body).congr
-        (fun k => if_pos hm) (fun k => if_pos (by rw [hl]; exact hm))
-    · exact (SimUpTo.stuck _).congr (fun k => if_neg hm) (fun k => if_neg (by rw [hl]; exact hm))
+        (fun k => ite_eq_left hm) (fun k => ite_eq_left (by rw [hl]; exact hm))
+    · exact (SimUpTo.stuck _).congr (fun k => ite_eq_right hm) (fun k => ite_eq_right (by rw [hl]; exact hm))
 
 theorem glob_at {n : Nat} (hlow : ∀ m < n, FundAt P P IdV m) : GlobSim P P IdV n := by
   intro g

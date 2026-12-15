@@ -39,7 +39,7 @@ def chainFlagsOk : List Flag → List Op → Bool
   | defined, o :: os => (desc o).flagsIn.all defined.contains && chainFlagsOk (flagsAfter defined o) os
 
 /-- The most rows one chain may have. -/
-def maxChain : Nat := 3
+def maxChain : Nat := 16
 
 /-- A memory operand. -/
 def Arg.isMem : Arg → Bool

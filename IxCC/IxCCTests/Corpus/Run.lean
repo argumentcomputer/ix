@@ -482,7 +482,7 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
     | .error e => expect a false s!"{label}: no claim under --rc auto: {e.render}"
     | .ok (claim, cert, _) =>
       expect a (claim.policy matches .zeroRc) s!"{label}: the claim's policy is not zero RC"
-      expect a (CompileClaim.verifyProgram cfg inp.program claim cert) s!"{label}: verifyProgram refuses the claim"
+      expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert) s!"{label}: verifyProgram refuses the claim"
     match compileInputRetry {} inp with
     | .error e => expect a false s!"{label}: declined: {e.render}"
     | .ok (cert, art) =>
@@ -563,13 +563,13 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
       s!"{label}: the checker's replay of its middle end and of its closures step give its program"
     match CompileClaim.produce cfg inp, produceWith (dev r.name) inp with
     | .ok (claim, cert, _), .ok p =>
-      expect a (CompileClaim.verifyProgram cfg inp.program claim cert) s!"{label}: the honest claim is refused"
+      expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert) s!"{label}: the honest claim is refused"
       match IxCC.Recheck.run cfg inp.program p.cert with
       | .ok _ => expect a false s!"{label}: the checker accepts its certificate"
       | .error e =>
         expect a (e.stage.name == "alloc" && e.code == "alloc.shape")
           s!"{label}: refused at {e.stage.name}: {e.code}, expected alloc: alloc.shape"
-      expect a (!CompileClaim.verifyProgram cfg inp.program { claim with policy := .immortal } p.cert.toText)
+      expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program { claim with policy := .immortal } claim.policy.stdRoute p.cert.toBytes)
         s!"{label}: verifyProgram accepts a claim carrying its certificate"
       out := out.push s!"{label}: its middle end or its closures step, replayed by the checker, is another \
         program; refused (alloc: alloc.shape), and the claim carrying it too; the honest claim verified"
@@ -582,7 +582,7 @@ def natural (a : Assert) (native : Option Rt.Native.Tools) : IO (Array String) :
       s!"{label}: the checker's replay of its middle end is not its program"
     match CompileClaim.produce (dev r.name) inp, RcReplay.produceFir (dev r.name) inp with
     | .ok (claim, cert, _), .ok front =>
-      expect a (claim.policy matches .zeroRc && CompileClaim.verifyProgram cfg inp.program claim cert)
+      expect a (claim.policy matches .zeroRc && IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute cert)
         s!"{label}: its claim is not a verified zero-RC claim"
       let keys := front.anf.ctors.length -
         ((Anf.Pipeline.run front.mid front.lam).toOption.map (·.ctors.length)).getD front.anf.ctors.length

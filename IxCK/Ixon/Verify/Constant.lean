@@ -23,8 +23,13 @@ namespace Ixon.Verify.Codec.Constant
 
 open Ix
 
+/-- The assertion extension byte, present exactly when nonzero. -/
+def defAssertsExtBytes (asserts : Ixon.DefAsserts) : ByteArray :=
+  if asserts.extCode != 0 then [asserts.extCode].toByteArray else ByteArray.empty
+
 def definitionBytes (definition : Ixon.Definition) : ByteArray :=
   [Ixon.packDefinitionFlags definition].toByteArray ++
+    defAssertsExtBytes definition.asserts ++
     tag0Bytes definition.lvls ++
       Expr.spineWireEncode definition.typ ++ Expr.spineWireEncode definition.value
 
@@ -42,7 +47,6 @@ theorem packDefKindSafety_valid (kind : DefKind) (safety : DefinitionSafety) :
     ((Ixon.packDefKindSafety kind safety >>> 2 > 2) ||
       (Ixon.packDefKindSafety kind safety &&& 3 > 2)) = false := by
   cases kind <;> cases safety <;> decide
-
 /-- A definition's first byte decodes back to its kind, safety and assertions:
 the kind/safety check passes, the high nibble is its assertions' code, and the
 low nibble unpacks to its kind and safety. -/
@@ -50,19 +54,17 @@ theorem definitionFlags_decode' (kind : DefKind) (safety : DefinitionSafety)
     (asserts : Ixon.DefAsserts) :
     ((((Ixon.packDefKindSafety kind safety ||| (asserts.toCode <<< 4)) >>> 2) &&& 3 > 2) ||
         ((Ixon.packDefKindSafety kind safety ||| (asserts.toCode <<< 4)) &&& 3 > 2)) = false ∧
-      Ixon.DefAsserts.ofCode? ((Ixon.packDefKindSafety kind safety ||| (asserts.toCode <<< 4)) >>> 4) =
-        some asserts ∧
+      (Ixon.packDefKindSafety kind safety ||| (asserts.toCode <<< 4)) >>> 4 = asserts.toCode ∧
       Ixon.unpackDefKindSafety ((Ixon.packDefKindSafety kind safety ||| (asserts.toCode <<< 4)) &&& 15) =
         (kind, safety) := by
-  rcases asserts with ⟨alloc, boundedStack⟩
-  cases kind <;> cases safety <;> cases alloc <;> cases boundedStack <;>
-    exact ⟨by decide, rfl, rfl⟩
+  rcases asserts with ⟨alloc, boundedStack, inPlace, unboxed⟩
+  cases kind <;> cases safety <;> cases alloc <;> cases boundedStack <;> cases inPlace <;>
+    cases unboxed <;> exact ⟨by decide, by decide, rfl⟩
 
 theorem definitionFlags_decode (definition : Ixon.Definition) :
     (((Ixon.packDefinitionFlags definition >>> 2) &&& 3 > 2) ||
         (Ixon.packDefinitionFlags definition &&& 3 > 2)) = false ∧
-      Ixon.DefAsserts.ofCode? (Ixon.packDefinitionFlags definition >>> 4) =
-        some definition.asserts ∧
+      Ixon.packDefinitionFlags definition >>> 4 = definition.asserts.toCode ∧
       Ixon.unpackDefKindSafety (Ixon.packDefinitionFlags definition &&& 15) =
         (definition.kind, definition.safety) :=
   definitionFlags_decode' definition.kind definition.safety definition.asserts
@@ -75,15 +77,37 @@ theorem getBool_reads (value : Bool) :
   all_goals rw [EStateM.bind, getU8_reads _ before after]
   all_goals rfl
 
+theorem putDefAssertsExt_writes (asserts : Ixon.DefAsserts) :
+    Writes (Ixon.putDefAssertsExt asserts) (defAssertsExtBytes asserts) := by
+  unfold Ixon.putDefAssertsExt defAssertsExtBytes
+  split
+  · exact putU8_writes _
+  · exact Writes.pure
+
+theorem getDefAssertsExt_reads (asserts : Ixon.DefAsserts) :
+    Reads (Ixon.getDefAssertsExt asserts.toCode) (defAssertsExtBytes asserts)
+      asserts.extCode := by
+  have hext := asserts.toCode_ext
+  unfold Ixon.getDefAssertsExt defAssertsExtBytes
+  by_cases hz : asserts.extCode = 0
+  · have hbit : (asserts.toCode &&& 8 == 8) = false := by rw [hext, hz]; rfl
+    rw [hbit, hz]
+    exact Reads.pure 0
+  · have hbit : (asserts.toCode &&& 8 == 8) = true := by rw [hext]; simpa using hz
+    have hne : (asserts.extCode != 0) = true := by simpa using hz
+    rw [hbit, hne]
+    exact getU8_reads _
+
 theorem putDefinition_writes (definition : Ixon.Definition)
     (htyp : Ixon.Expr.wireWF definition.typ)
     (hvalue : Ixon.Expr.wireWF definition.value) :
     Writes (Ixon.putDefinition definition) (definitionBytes definition) := by
   have hwrite :=
     (putU8_writes (Ixon.packDefinitionFlags definition)).bind
-      ((putTag0_writes definition.lvls).bind
-        ((Expr.putExpr_writes_spine definition.typ htyp).bind
-          (Expr.putExpr_writes_spine definition.value hvalue)))
+      ((putDefAssertsExt_writes definition.asserts).bind
+        ((putTag0_writes definition.lvls).bind
+          ((Expr.putExpr_writes_spine definition.typ htyp).bind
+            (Expr.putExpr_writes_spine definition.value hvalue))))
   simpa [Ixon.putDefinition, definitionBytes, ByteArray.append_assoc] using
     hwrite
 
@@ -100,8 +124,9 @@ theorem getDefinition_reads (definition : Ixon.Definition)
     (htyp : Ixon.Expr.wireWF definition.typ)
     (hvalue : Ixon.Expr.wireWF definition.value) :
     Reads Ixon.getDefinition (definitionBytes definition) definition := by
-  obtain ⟨hvalid, hasserts, hunpack⟩ := definitionFlags_decode definition
+  obtain ⟨hvalid, hcode, hunpack⟩ := definitionFlags_decode definition
   have hkind := getU8_reads (Ixon.packDefinitionFlags definition)
+  have hextRead := getDefAssertsExt_reads definition.asserts
   have hlvls := getTag0_reads definition.lvls
   have htypRead := Expr.getExpr_reads_spine definition.typ htyp
   have hvalueRead := Expr.getExpr_reads_spine definition.value hvalue
@@ -135,28 +160,54 @@ theorem getDefinition_reads (definition : Ixon.Definition)
       definition := by
     rw [hunpack]
     simpa [ByteArray.append_assoc] using hafterLvls
-  have hchecked : Reads
+  have hdecoded : Reads
       (do
-        let packed := Ixon.packDefinitionFlags definition
-        if (packed >>> 2) &&& 3 > 2 || (packed &&& 3) > 2 then
-          throw "invalid definition kind/safety"
-        let some asserts := Ixon.DefAsserts.ofCode? (packed >>> 4)
-          | throw s!"invalid definition assertions {packed >>> 4}"
-        let (kind, safety) := Ixon.unpackDefKindSafety (packed &&& 15)
+        let some asserts := Ixon.DefAsserts.ofCodes? (Ixon.packDefinitionFlags definition >>> 4)
+            definition.asserts.extCode
+          | throw s!"invalid definition assertions {Ixon.packDefinitionFlags definition >>> 4} {definition.asserts.extCode}"
+        let (kind, safety) := Ixon.unpackDefKindSafety (Ixon.packDefinitionFlags definition &&& 15)
         let lvls := (← Ixon.getTagN 0).value
         let typ ← Ixon.getExpr
         let value ← Ixon.getExpr
         return (⟨kind, safety, asserts, lvls, typ, value⟩ : Ixon.Definition))
       (tag0Bytes definition.lvls ++ Expr.spineWireEncode definition.typ ++
         Expr.spineWireEncode definition.value) definition := by
-    simpa only [hvalid, hasserts, Bool.false_eq_true, ite_false]
-      using hafterLvls'
+    rw [hcode, Ixon.DefAsserts.ofCodes?_toCode]
+    exact hafterLvls'
+  have hafterExt := Reads.bind
+    (next := fun ext : UInt8 => do
+      let some asserts := Ixon.DefAsserts.ofCodes? (Ixon.packDefinitionFlags definition >>> 4) ext
+        | throw s!"invalid definition assertions {Ixon.packDefinitionFlags definition >>> 4} {ext}"
+      let (kind, safety) := Ixon.unpackDefKindSafety (Ixon.packDefinitionFlags definition &&& 15)
+      let lvls := (← Ixon.getTagN 0).value
+      let typ ← Ixon.getExpr
+      let value ← Ixon.getExpr
+      return (⟨kind, safety, asserts, lvls, typ, value⟩ : Ixon.Definition))
+    (hcode ▸ hextRead) hdecoded
+  have hchecked : Reads
+      (do
+        let packed := Ixon.packDefinitionFlags definition
+        if (packed >>> 2) &&& 3 > 2 || (packed &&& 3) > 2 then
+          throw "invalid definition kind/safety"
+        let ext ← Ixon.getDefAssertsExt (packed >>> 4)
+        let some asserts := Ixon.DefAsserts.ofCodes? (packed >>> 4) ext
+          | throw s!"invalid definition assertions {packed >>> 4} {ext}"
+        let (kind, safety) := Ixon.unpackDefKindSafety (packed &&& 15)
+        let lvls := (← Ixon.getTagN 0).value
+        let typ ← Ixon.getExpr
+        let value ← Ixon.getExpr
+        return (⟨kind, safety, asserts, lvls, typ, value⟩ : Ixon.Definition))
+      (defAssertsExtBytes definition.asserts ++ (tag0Bytes definition.lvls ++
+        Expr.spineWireEncode definition.typ ++ Expr.spineWireEncode definition.value))
+      definition := by
+    simpa only [hvalid, Bool.false_eq_true, ite_false] using hafterExt
   have hall := Reads.bind
     (next := fun packed : UInt8 => do
       if (packed >>> 2) &&& 3 > 2 || (packed &&& 3) > 2 then
         throw "invalid definition kind/safety"
-      let some asserts := Ixon.DefAsserts.ofCode? (packed >>> 4)
-        | throw s!"invalid definition assertions {packed >>> 4}"
+      let ext ← Ixon.getDefAssertsExt (packed >>> 4)
+      let some asserts := Ixon.DefAsserts.ofCodes? (packed >>> 4) ext
+        | throw s!"invalid definition assertions {packed >>> 4} {ext}"
       let (kind, safety) := Ixon.unpackDefKindSafety (packed &&& 15)
       let lvls := (← Ixon.getTagN 0).value
       let typ ← Ixon.getExpr
@@ -165,8 +216,8 @@ theorem getDefinition_reads (definition : Ixon.Definition)
     hkind hchecked
   have hbytes : definitionBytes definition =
       [Ixon.packDefinitionFlags definition].toByteArray ++
-        (tag0Bytes definition.lvls ++ Expr.spineWireEncode definition.typ ++
-          Expr.spineWireEncode definition.value) := by
+        (defAssertsExtBytes definition.asserts ++ (tag0Bytes definition.lvls ++
+          Expr.spineWireEncode definition.typ ++ Expr.spineWireEncode definition.value)) := by
     simp only [definitionBytes, ByteArray.append_assoc]
   rw [hbytes]
   exact hall

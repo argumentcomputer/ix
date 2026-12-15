@@ -19,7 +19,7 @@ theorem treeView_of_vr {A : Anf.Program} {sig : Sig} :
     subst source
     cases ty with
     | nat => simp only [treeView, Option.some.injEq] at ht; subst target; exact .nat n
-    | ind _ => simp [treeView] at ht
+    | ind _ | arr _ => simp [treeView] at ht
   | _, _, .lit (.str s), ty, source, target, hs, ht => by
     simp only [Fir.obsV, Option.some.injEq] at hs
     subst source
@@ -29,23 +29,36 @@ theorem treeView_of_vr {A : Anf.Program} {sig : Sig} :
     have keyEq := Fir.Proof.ofKey_key row
     cases key with
     | clo _ _ => simp [Fir.obsV, keyEq] at hs
-    | arr => simp [Fir.obsV, keyEq] at hs
+    | arr =>
+      simp only [Fir.obsV, keyEq] at hs
+      obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
+      subst source
+      cases ty with
+      | nat | ind _ => simp [treeView] at ht
+      | arr t =>
+        simp only [treeView, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at ht
+        obtain ⟨targetFields, fields, rfl⟩ := ht
+        have forest := fieldsView_of_vrs related sourceRead fields
+        have len : sourceFields.length = values.length := by
+          simpa using forest.length
+        rw [len] at forest
+        exact .arr keyEq forest
     | src cid =>
       simp only [Fir.obsV, keyEq] at hs
       obtain ⟨sourceFields, sourceRead, sourceEq⟩ := Option.map_eq_some_iff.mp hs
       subst source
       cases ty with
-      | nat => simp [treeView] at ht
+      | nat | arr _ => simp [treeView] at ht
       | ind i =>
         simp only [treeView, row, bind, Option.bind_some] at ht
         cases signature : sig.ctor? i c.tag with
         | none => simp [signature] at ht
         | some types =>
-          simp only [signature, bind, Option.bind_some] at ht
+          simp only [signature, Option.bind_some] at ht
           cases fields : fieldsView A.ctors sig types sourceFields with
           | none => simp [fields] at ht
           | some targetFields =>
-            simp only [fields, bind, Option.bind_some, pure, Option.some.injEq] at ht
+            simp only [fields, Option.bind_some, pure, Option.some.injEq] at ht
             subst target
             exact .ctor keyEq (by rw [keyEq]; exact row) signature arity.symm
               (fieldsView_of_vrs related sourceRead fields)

@@ -948,6 +948,15 @@ def natSwitch (x : VReg) (es : List (KeyKind × PEdge)) (dd : Option PEdge) : M 
   | some e, none, none | none, some e, none | none, none, some e => close (.jump e)
   | none, none, none => close .trap
 
+/-- A switch on `Nat` keys for a raw word (`zero = 0`). -/
+def natSwitchRaw (x : VReg) (es : List (KeyKind × PEdge)) (dd : Option PEdge) : M Unit :=
+  match zeroEdge es, succEdge es, dd with
+  | some ez, some es, _ => close (.br .eq (.v x) (.imm 0) ez es)
+  | some ez, none, some ed => close (.br .eq (.v x) (.imm 0) ez ed)
+  | none, some es, some ed => close (.br .eq (.v x) (.imm 0) ed es)
+  | some e, none, none | none, some e, none | none, none, some e => close (.jump e)
+  | none, none, none => close .trap
+
 /-- The test on a field-less constructor's word. -/
 def immTest : KeyKind × PEdge → Option (Lir.Arg × PEdge)
   | (.imm w, e) => some (Lir.Arg.imm w, e)
@@ -2268,9 +2277,8 @@ suffices, because every round only adds elements of a finite universe the progra
 
 Sets are compared by their elements (`setElems`), not as tries (`erase` leaves empty nodes). If a
 bound were ever reached without convergence, `checkArrayAnalyses` refuses the program
-(`rt.internal`); `ixcc compile --bignat` and `Rt.BigNat.compileLibrary` run it before lowering, so
-no lowering runs on a partial result. The totals the lowerings call (`computeLiveIn`,
-`computeTainted`, `computeParamMutates`) return the same fixpoints, and on that unreachable
+(`rt.internal`). The totals the lowerings call (`computeLiveIn`, `computeTainted`,
+`computeParamMutates`) return the same fixpoints, and on that unreachable
 non-convergence the most conservative answer instead (every variable read live everywhere, every
 variable read tainted, every parameter mutated), never a partial one. -/
 
@@ -2489,10 +2497,10 @@ def computeParamMutates (P : Cfg.Program) (cert : Fir.Rep.Cert) : Src.NatMap (Li
         else m.insert f (List.replicate fd.params.length true)
       | none => m
 
-/-- Refuse (`rt.internal`) an array program (`cert.hasArrays`) on which an analysis `lowerRep` or
-`Rt.BigNat.lowerRepBig` runs would not reach its fixpoint within its bound: the parameter flags,
+/-- Refuse (`rt.internal`) an array program (`cert.hasArrays`) on which an analysis `lowerRep`
+runs would not reach its fixpoint within its bound: the parameter flags,
 then each function's taint and liveness (every function but the native array primitives, which
-the lowerings generate instead). Run before lowering, so that no lowering uses a partial result.
+the lowering generates instead). Run before lowering, so that no lowering uses a partial result.
 A program without arrays runs none of the analyses. -/
 def checkArrayAnalyses (cert : Fir.Rep.Cert) (P : Cfg.Program) : Except Error Unit := do
   if !cert.hasArrays then return
@@ -2856,6 +2864,13 @@ structure RawTables where
   varWidth : FunId → VReg → Option Src.Width := fun _ _ => none
   paramWidths : FunId → Nat → List (Option Src.Width) := fun _ _ => []
   retWidth : FunId → Option Src.Width := fun _ => none
+  /-- The raw registers whose natural is not bounded by their width's layout: `natAdd` and
+  `natMul` into them are overflow-checked (`natRaw64`'s `checked`). -/
+  checkedVar : FunId → VReg → Bool := fun _ _ => false
+  /-- An upper bound on the operand of a checked product by an immediate into `x`, below the one
+  the product alone needs (`mulImmBound`): the product is compared with it instead
+  (`natRaw64At`). -/
+  mulCap : FunId → VReg → Option Word := fun _ _ => none
 
 def lirWidth : Src.Width → Lir.Width
   | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
@@ -2924,10 +2939,41 @@ def deliverRaw (x : VReg) (want : Option Src.Width) (srcW : Src.Width) (r : Lir.
   | some _ => assign x (.arg r)
   | none => if srcW == .w64 then checked64 x r else assign x (retag r)
 
+/-- 64-bit unsigned division / remainder (`n / 0 = 0`, `n % 0 = n`): a cold zero-divisor block,
+a 32-bit `div` when both operands are below `2^32` (the 64-bit `div` has a longer latency), and a
+cold 64-bit `div` otherwise. Every edge goes forward, to the join block last. -/
+def divModRaw64 (x : VReg) (o : Lir.BinOp) (isMod : Bool) (a b : Lir.Arg) : M Unit := do
+  let bv ← temp (.arg b)
+  let nz ← newLabel
+  let zBlk ← newLabel
+  let fast ← newLabel
+  let slow ← newLabel
+  let join ← newLabel
+  close (.br .eq bv (.imm 0) (loc zBlk) (loc nz))
+  let ab ← freshReg
+  let hi ← freshReg
+  put nz {
+    body := [.assign ab (.bin .or .w64 a bv), .assign hi (.bin .shr .w64 (.v ab) (.imm 32))]
+    term := .br .ne (.v hi) (.imm 0) (loc slow) (loc fast)
+  }
+  let q ← freshReg
+  put fast {
+    body := [.assign q (.bin o .w32 a bv)]
+    term := .jump ⟨.loc join, [.v q]⟩
+  }
+  let q' ← freshReg
+  put slow {
+    body := [.assign q' (.bin o .w64 a bv)]
+    term := .jump ⟨.loc join, [.v q']⟩
+    cold := true
+  }
+  put zBlk { term := .jump ⟨.loc join, [if isMod then a else .imm 0]⟩, cold := true }
+  openAt join [x]
+
 /-- Width-parametric unsigned division / remainder (`n / 0 = 0`, `n % 0 = n % 2^w`), unconditionally
 sound for all `[0, 2^64)` operands at any width `w ∈ {.w8, .w16, .w32, .w64}`. -/
 def divModRawW (w : Src.Width) (x : VReg) (o : Lir.BinOp) (isMod : Bool)
-    (a b : Lir.Arg) : M Unit := do
+    (a b : Lir.Arg) : M Unit := if w == .w64 then divModRaw64 x o isMod a b else do
   let lw := lirWidth w
   let bt ← if w == .w64 then pure b
     else temp (.bin .and .w64 b (.imm (UInt64.ofNat (w.size - 1))))
@@ -3053,6 +3099,142 @@ def edgeRaw (f : FunId) (R : RawTables) (src : Nat) (e : Cfg.Edge) : M PEdge := 
     modify fun st => { st with cur := savedCur.cur, params := savedCur.params, acc := savedCur.acc }
     pure (loc tramp)
 
+/-- Whether `op` with arguments `as` supports direct raw 64-bit lowering (`natRaw64`) when the
+destination variable is certified raw (`(R.varWidth f x).isSome`). -/
+def isNatRaw64 : Lam.Prim → List Fir.Arg → Bool
+  | .natAdd, [_, _] | .natSub, [_, _] | .natMul, [_, _]
+  | .natDiv, [_, _] | .natMod, [_, _] | .natPred, [_]
+  | .natLand, [_, _] | .natLor, [_, _] | .natXor, [_, _]
+  | .natShr, [_, _] => true
+  | _, _ => false
+
+/-- A product with an immediate factor `k ≥ 2`, as `(other operand, k)`. -/
+def mulImm? : Lir.Arg → Lir.Arg → Option (Lir.Arg × Word)
+  | a, .imm k => if 2 ≤ k.toNat then some (a, k) else none
+  | .imm k, b => if 2 ≤ k.toNat then some (b, k) else none
+  | _, _ => none
+
+/-- The largest word whose product with `k` stays below `2^64`. -/
+def mulImmBound (k : Word) : Word := 0xffffffffffffffff / k
+
+/-- The index scale `s` with `s.word + 1 = k`, for the factors an address computes as
+`y + y * s` (`lea`). -/
+def scaleOf? (k : Word) : Option X86.Scale :=
+  if k = 2 then some .one
+  else if k = 3 then some .two
+  else if k = 5 then some .four
+  else if k = 9 then some .eight
+  else none
+
+/-- `y * k`, as an address `y + y * s` where `k` has a scale (`scaleOf?`), else a 64-bit
+multiplication by the immediate. -/
+def mulImmRhs (y : Lir.Arg) (k : Word) : Lir.Rhs :=
+  match y, scaleOf? k with
+  | .v r, some s => .addr { base := some (.v r), index := some (r, s) }
+  | _, _ => .bin .mul .w64 y (.imm k)
+
+/-- Direct raw 64-bit lowering of `Nat` primitives into a raw destination `x`, with no tag or
+untag shift. With `checked = false` (a destination whose layout bounds the result below its
+width) `natAdd` and `natMul` are plain `.w64` operations. With `checked = true` (a 64-bit
+destination of unbounded shape) they fail with `natOverflow` when the result reaches `2^64`:
+`natAdd` by `brOvf addC`; `natMul` with an immediate factor `k ≥ 2` by comparing the other
+operand with `mulImmBound k` and then multiplying (an address for `k ∈ {2, 3, 5, 9}`), any
+other `natMul` by `brOvf mulOvf`. The other primitives never exceed their first operand or
+`2^64`. -/
+def natRaw64 (f : FunId) (x : VReg) (checked : Bool) : Lam.Prim → List Lir.Arg → M Unit
+  | .natAdd, [a, b] =>
+    if checked then check .natOverflow fun ok bad => .brOvf .addC x a b ok bad
+    else assign x (.bin .add .w64 a b)
+  | .natMul, [a, b] =>
+    if checked then
+      match mulImm? a b with
+      | some (y, k) => do
+        check .natOverflow fun ok bad => .br .ugt y (.imm (mulImmBound k)) bad ok
+        assign x (mulImmRhs y k)
+      | none => check .natOverflow fun ok bad => .brOvf .mulOvf x a b ok bad
+    else assign x (.bin .mul .w64 a b)
+  | .natSub, [a, b] => do
+    let d ← temp (.bin .sub .w64 a b)
+    assign x (.select .ult .w64 a b (.imm 0) d)
+  | .natDiv, [a, .imm k] =>
+    if k == 0 then assign x (.arg (.imm 0))
+    else assign x (.bin .udiv .w64 a (.imm k))
+  | .natDiv, [a, b] => divModRawW .w64 x .udiv false a b
+  | .natMod, [a, .imm k] =>
+    if k == 0 then assign x (.arg a)
+    else assign x (.bin .urem .w64 a (.imm k))
+  | .natMod, [a, b] => divModRawW .w64 x .urem true a b
+  | .natPred, [a] => do
+    let d ← temp (.bin .sub .w64 a (.imm 1))
+    assign x (.select .eq .w64 a (.imm 0) (.imm 0) d)
+  | .natLand, [a, b] => assign x (.bin .and .w64 a b)
+  | .natLor, [a, b] => assign x (.bin .or .w64 a b)
+  | .natXor, [a, b] => assign x (.bin .xor .w64 a b)
+  | .natShr, [a, .imm k] =>
+    if k.toNat < 64 then assign x (.bin .shr .w64 a (.imm k))
+    else assign x (.arg (.imm 0))
+  | .natShr, [a, b] => do
+    let s ← temp (.bin .shr .w64 a b)
+    assign x (.select .uge .w64 b (.imm 64) (.imm 0) s)
+  | op, _ => throw (.prim f op)
+
+/-- The operand bound of a checked product by `k` under the cap `c`: the smaller of `c` and
+`mulImmBound k`. -/
+def capBound (c k : Word) : Word := if c < mulImmBound k then c else mulImmBound k
+
+/-- `natRaw64`, except that a checked product by an immediate factor `k` into `x` compares its
+other operand with `capBound c k` when `cap = some c`. -/
+def natRaw64At (f : FunId) (x : VReg) (checked : Bool) (cap : Option Word) (op : Lam.Prim)
+    (las : List Lir.Arg) : M Unit :=
+  match cap, op, las with
+  | some c, .natMul, [a, b] =>
+    match checked, mulImm? a b with
+    | true, some (y, k) => do
+      check .natOverflow fun ok bad => .br .ugt y (.imm (capBound c k)) bad ok
+      assign x (mulImmRhs y k)
+    | _, _ => natRaw64 f x checked .natMul [a, b]
+  | _, _, _ => natRaw64 f x checked op las
+
+/-- The immediate factor `k` (`2 ≤ k < 2^64`) of a product of a variable and a literal. -/
+def mulLitFactor? : List Fir.Arg → Option Nat
+  | [.var _, .lit (.nat k)] | [.lit (.nat k), .var _] =>
+    if 2 ≤ k && k < 2 ^ 64 then some k else none
+  | _ => none
+
+/-- The literal `c < 2^64` added to `x` in a sum of `x` and a literal. -/
+def addLitTo? (x : VReg) : List Fir.Arg → Option Nat
+  | [.var y, .lit (.nat c)] | [.lit (.nat c), .var y] =>
+    if y == x && c < 2 ^ 64 then some c else none
+  | _ => none
+
+/-- `(2^64 − 1 − c) / k`: the largest operand whose product by `k` plus `c` stays below `2^64`. -/
+def sumCap (k c : Nat) : Word := UInt64.ofNat ((2 ^ 64 - 1 - c) / k)
+
+/-- The cap of the product `x` when `i` binds `x` to a product by a literal `k` and `j`, the
+instruction right after it, adds a literal `c` to `x`: `sumCap k c`. -/
+def pairMulCap (x : VReg) : Cfg.Instr → Cfg.Instr → Option Word
+  | .bind y (.fir (.prim .natMul as)), .bind _ (.fir (.prim .natAdd bs)) =>
+    if y == x then
+      match mulLitFactor? as, addLitTo? x bs with
+      | some k, some c => some (sumCap k c)
+      | _, _ => none
+    else none
+  | _, _ => none
+
+/-- The cap of `x` from the first adjacent pair of `is` that `pairMulCap` accepts. -/
+def bodyMulCap (x : VReg) : List Cfg.Instr → Option Word
+  | i :: j :: rest => (pairMulCap x i j).orElse fun _ => bodyMulCap x (j :: rest)
+  | _ => none
+
+/-- `RawTables.mulCap` for function `f` of `P`: a product by a literal whose very next
+instruction adds a literal to it is checked against `sumCap`. When the operand is above that
+bound but the product alone fits, the sum overflows at the next instruction, which nothing
+separates from the product (`sumCap_stop`). -/
+def mulCaps (P : Cfg.Program) (f : FunId) (x : VReg) : Option Word :=
+  match P.fun? f with
+  | none => none
+  | some fd => fd.blocks.findSome? fun b => bodyMulCap x b.body
+
 /-- One instruction under `LowerRaw`. -/
 def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
   | .bind x (.fir (.arg a)) =>
@@ -3078,12 +3260,16 @@ def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
       else
         withCoercedArgs f R [none, none] [a, b] (primitive f R.base x op)
     | _, _ =>
-      withCoercedArgs f R (List.replicate as.length none) as fun las => do
-        if (R.varWidth f x).isSome then do
-          let t ← freshReg
-          primitive f R.base t op las
-          assign x (.bin .shr .w64 (.v t) (.imm 1))
-        else primitive f R.base x op las
+      if (R.varWidth f x).isSome && isNatRaw64 op as then
+        withCoercedArgs f R (List.replicate as.length (some .w64)) as
+          (natRaw64At f x (R.checkedVar f x) (R.mulCap f x) op)
+      else
+        withCoercedArgs f R (List.replicate as.length none) as fun las => do
+          if (R.varWidth f x).isSome then do
+            let t ← freshReg
+            primitive f R.base t op las
+            assign x (.bin .shr .w64 (.v t) (.imm 1))
+          else primitive f R.base x op las
   | .bind x (.fir (.call g as)) =>
     withCoercedArgs f R (R.paramWidths g 0) as fun las => do
       match R.varWidth f x, R.retWidth g with
@@ -3101,7 +3287,16 @@ def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
   | .bind x (.alloc c as _) =>
     withCoercedArgs f R (List.replicate as.length none) as (alloc f R.base x c)
   | .bind x (.proj y c i) => do
-    if (R.varWidth f x).isSome then do
+    if R.base.known.natSucc == some c && (R.varWidth f y).isSome then
+      if i == 0 then
+        match R.varWidth f x with
+        | some _ => assign x (.bin .sub .w64 (.v y) (.imm 1))
+        | none =>
+          let t ← freshReg
+          assign t (.bin .sub .w64 (.v y) (.imm 1))
+          deliverRaw x none ((R.varWidth f y).getD .w64) (.v t)
+      else throw (.form f "a projection past the Nat successor's field")
+    else if (R.varWidth f x).isSome then do
       let t ← freshReg
       proj f R.base t y c i
       assign x (.bin .shr .w64 (.v t) (.imm 1))
@@ -3147,7 +3342,7 @@ def switchRaw (f : FunId) (R : RawTables) (src : Nat) (x : VReg)
     unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")
     let es' ← es.mapM fun (k, e) => do pure (k, ← edgeRaw f R src e)
     let dd ← d.mapM (edgeRaw f R src)
-    natSwitch x es' dd
+    if (R.varWidth f x).isSome then natSwitchRaw x es' dd else natSwitch x es' dd
   else
     let cells := es.filterMap fun (k, e) => match k with | .cell t => some (Lir.Arg.imm (UInt64.ofNat t), e) | _ => none
     let imms := es.filterMap fun (k, e) => match k with | .imm w => some (Lir.Arg.imm w, e) | _ => none

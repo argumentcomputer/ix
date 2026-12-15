@@ -69,6 +69,28 @@ def gprCode : GPR → UInt8
   | .r14 => 14
   | .r15 => 15
 
+def xmmCode : XMM → UInt8
+  | .xmm0 => 0
+  | .xmm1 => 1
+  | .xmm2 => 2
+  | .xmm3 => 3
+  | .xmm4 => 4
+  | .xmm5 => 5
+  | .xmm6 => 6
+  | .xmm7 => 7
+  | .xmm8 => 8
+  | .xmm9 => 9
+  | .xmm10 => 10
+  | .xmm11 => 11
+  | .xmm12 => 12
+  | .xmm13 => 13
+  | .xmm14 => 14
+  | .xmm15 => 15
+
+def regOpCode : RegOp → UInt8
+  | .gpr r => gprCode r
+  | .xmm r => xmmCode r
+
 def indexRegCode (register : IndexReg) : UInt8 :=
   gprCode register.gpr
 
@@ -91,25 +113,53 @@ def rexByte (w r x b : Bool) : UInt8 :=
   UInt8.ofNat (0x40 + (if w then 8 else 0) + (if r then 4 else 0) +
     (if x then 2 else 0) + (if b then 1 else 0))
 
+def vexVvvvCode : Option RegOp → Nat
+  | some r => (regOpCode r).toNat
+  | none => 0
+
+/-- Second byte of a 3-byte VEX (`0xC4`) prefix: `[~R | ~X | ~B | mmmmm]`. -/
+def vexByte1 (r x b : Bool) (map : OpMap) : UInt8 :=
+  UInt8.ofNat ((if r then 0 else 128) + (if x then 0 else 64) +
+    (if b then 0 else 32) + map.vexMapCode)
+
+/-- Third byte of a 3-byte VEX (`0xC4`) prefix: `[W | ~vvvv | L=0 | pp]`. -/
+def vexByte2 (w : Bool) (vvvv : Option RegOp) (lp : LegacyPrefix) : UInt8 :=
+  UInt8.ofNat ((if w then 128 else 0) + (15 - vexVvvvCode vvvv % 16) * 8 + lp.vexPP)
+
 /-! ## Operand fields -/
 
 /-- Where a row's operands go: the ModRM.reg or opcode register, the
-ModRM.rm operand and the immediate. -/
+ModRM.rm operand, the optional VEX.vvvv register, and the immediate. -/
 structure Fields where
-  reg : Option GPR := none
+  reg : Option RegOp := none
   rm : Option Arg := none
+  vvvv : Option RegOp := none
   imm : Option Word := none
 
 def fields (form : OpEn) (args : List Arg) : Fields :=
   match form, args with
-  | .MR, [rm, .reg reg] => { reg := some reg, rm := some rm }
-  | .RM, [.reg reg, rm] => { reg := some reg, rm := some rm }
+  | .MR, [rm, .reg reg] => { reg := some (.gpr reg), rm := some rm }
+  | .MR, [rm, .xmm reg] => { reg := some (.xmm reg), rm := some rm }
+  | .RM, [.reg reg, rm] => { reg := some (.gpr reg), rm := some rm }
+  | .RM, [.xmm reg, rm] => { reg := some (.xmm reg), rm := some rm }
   | .MI, [rm, .imm value] | .MI8, [rm, .imm value] => { rm := some rm, imm := some value }
   | .M, [rm] | .MC, [rm] => { rm := some rm }
-  | .OI, [.reg reg, .imm value] => { reg := some reg, imm := some value }
-  | .O, [.reg reg] => { reg := some reg }
+  | .OI, [.reg reg, .imm value] => { reg := some (.gpr reg), imm := some value }
+  | .OI, [.xmm reg, .imm value] => { reg := some (.xmm reg), imm := some value }
+  | .O, [.reg reg] => { reg := some (.gpr reg) }
+  | .O, [.xmm reg] => { reg := some (.xmm reg) }
   | .RMI, [.reg reg, rm, .imm value] | .RMI8, [.reg reg, rm, .imm value] =>
-      { reg := some reg, rm := some rm, imm := some value }
+      { reg := some (.gpr reg), rm := some rm, imm := some value }
+  | .RMI, [.xmm reg, rm, .imm value] | .RMI8, [.xmm reg, rm, .imm value] =>
+      { reg := some (.xmm reg), rm := some rm, imm := some value }
+  | .RMV, [.reg reg, rm, .reg vvvv] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .RMV, [.xmm reg, rm, .xmm vvvv] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.xmm vvvv) }
+  | .RMV, [.reg reg, rm, .xmm vvvv] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.xmm vvvv) }
+  | .RMV, [.xmm reg, rm, .reg vvvv] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .VRM, [.reg vvvv, .reg reg, rm] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .VRM, [.xmm vvvv, .xmm reg, rm] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.xmm vvvv) }
+  | .VRM, [.reg vvvv, .xmm reg, rm] => { reg := some (.xmm reg), rm := some rm, vvvv := some (.gpr vvvv) }
+  | .VRM, [.xmm vvvv, .reg reg, rm] => { reg := some (.gpr reg), rm := some rm, vvvv := some (.xmm vvvv) }
   | .D32, [.imm value] => { imm := some value }
   | .D32, [rm] => { rm := some rm }
   | _, _ => {}
@@ -168,6 +218,9 @@ def rmTail (regField : Nat) : Arg → Tail
   | .reg register =>
       { rexB := registerExtended (gprCode register)
         bytes := [modRM 3 regField (registerLow (gprCode register))] }
+  | .xmm register =>
+      { rexB := registerExtended (xmmCode register)
+        bytes := [modRM 3 regField (registerLow (xmmCode register))] }
   | .mem address => memoryTail regField address
   | .imm _ => {}
 
@@ -176,25 +229,25 @@ def regField (enc : EncDesc) (fields : Fields) : Nat :=
   match enc.modrm with
   | .digit value => value
   | .none | .reg => match fields.reg with
-    | some register => registerLow (gprCode register)
+    | some register => registerLow (regOpCode register)
     | none => 0
 
 def tail (enc : EncDesc) (fields : Fields) : Tail :=
   match enc.modrm with
   | .none =>
-      { rexB := enc.emb == .regLow3 && fields.reg.any fun register => registerExtended (gprCode register) }
+      { rexB := enc.emb == .regLow3 && fields.reg.any fun register => registerExtended (regOpCode register) }
   | .reg | .digit _ =>
       match fields.rm with
       | some rm => rmTail (regField enc fields) rm
       | none => {}
 
 def rexR (enc : EncDesc) (fields : Fields) : Bool :=
-  enc.modrm == .reg && fields.reg.any fun register => registerExtended (gprCode register)
+  enc.modrm == .reg && fields.reg.any fun register => registerExtended (regOpCode register)
 
 /-- A byte-register operand with code 4–7 needs a REX prefix to mean
 SPL–DIL rather than AH–BH. -/
 def byteForce (enc : EncDesc) (fields : Fields) : Bool :=
-  (enc.byteReg && fields.reg.any GPR.highByteCode) ||
+  (enc.byteReg && fields.reg.any RegOp.highByteCode) ||
     (enc.byteRM && match fields.rm with
       | some (.reg register) => register.highByteCode
       | _ => false)
@@ -208,10 +261,10 @@ def rexPrefix (enc : EncDesc) (fields : Fields) : List UInt8 :=
 def opcodeBytes (enc : EncDesc) (fields : Fields) : List UInt8 :=
   let opcode := match enc.emb with
     | .regLow3 => enc.opcode + UInt8.ofNat (match fields.reg with
-        | some register => registerLow (gprCode register)
+        | some register => registerLow (regOpCode register)
         | none => 0)
     | .none => enc.opcode
-  (if enc.map == .x0F then [0x0f] else []) ++ [opcode]
+  enc.map.bytes ++ [opcode]
 
 def immBytes (kind : ImmKind) : Option Word → List UInt8
   | some value => le kind.bytes value
@@ -221,8 +274,14 @@ def immBytes (kind : ImmKind) : Option Word → List UInt8
 def encodeList (o : Op) (args : List Arg) : List UInt8 :=
   let enc := (desc o).enc
   let f := fields o.form args
-  (if enc.p66 then [0x66] else []) ++ rexPrefix enc f ++ opcodeBytes enc f ++
-    (tail enc f).bytes ++ immBytes enc.imm f.imm
+  if enc.map.isVex then
+    let t := tail enc f
+    [0xc4, vexByte1 (rexR enc f) t.rexX t.rexB enc.map,
+      vexByte2 enc.rexW f.vvvv enc.lprefix, enc.opcode] ++
+      t.bytes ++ immBytes enc.imm f.imm
+  else
+    enc.lprefix.bytes ++ rexPrefix enc f ++ opcodeBytes enc f ++
+      (tail enc f).bytes ++ immBytes enc.imm f.imm
 
 def encodeOp (o : Op) (args : List Arg) : ByteArray := bytes (encodeList o args)
 

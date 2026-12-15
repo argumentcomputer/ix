@@ -35,6 +35,7 @@ theorem tail_length (enc : EncDesc) (f : Fields) :
       · rename_i rm _
         cases rm with
         | reg register => simp [rmTail]
+        | xmm register => simp [rmTail]
         | mem address => exact memoryTail_length _ address
         | imm value => simp [rmTail]
       · simp
@@ -52,13 +53,14 @@ theorem encodeList_length_le (o : Op) (args : List Arg) : (encodeList o args).le
   have immBound := immBytes_length (desc o).enc.imm (fields o.form args).imm
   have rexBound := rexPrefix_length (desc o).enc (fields o.form args)
   unfold encodeList Table.maxLength
-  simp only [List.length_append, opcodeBytes, List.length_cons, List.length_nil]
-  split <;> split <;> simp_all <;> omega
+  cases hvex : (desc o).enc.map.isVex <;>
+    simp only [hvex, Bool.false_eq_true, ↓reduceIte, List.length_append, opcodeBytes, List.length_cons,
+      List.length_nil] at * <;> omega
 
 theorem encodeList_length_pos (o : Op) (args : List Arg) : 0 < (encodeList o args).length := by
   unfold encodeList
-  simp [opcodeBytes]
-  omega
+  dsimp only
+  split <;> simp [opcodeBytes] <;> omega
 
 theorem encodeList_bounded {o : Op} (row : o ∈ Op.rows) (args : List Arg) : (encodeList o args).length ≤ 15 := by
   have bound := List.all_eq_true.mp table_bounded o row

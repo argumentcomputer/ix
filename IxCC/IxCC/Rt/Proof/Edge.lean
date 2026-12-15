@@ -53,11 +53,11 @@ theorem edge_run {f : Fir.FunId} {T : Tables} {src : Nat} {e : Cfg.Edge} {st st'
   by_cases hb : (e.back == decide (e.target ≤ src)) = true
   · have hb' : e.back = decide (e.target ≤ src) := by simpa using hb
     refine ⟨hb', ?_⟩
-    simp only [hb, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    simp only [hb, ↓reduceIte] at h
     cases hop : operandsAt f (T.rawParams f e.target) e.args with
     | error err =>
-      simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind,
-        pure, StateT.pure, Except.pure] at h
+      simp [hop, bind, StateT.bind, StateT.run, MonadLift.monadLift, liftM, monadLift, StateT.lift, Except.bind
+        ] at h
     | ok o =>
       cases o with
       | none =>
@@ -83,11 +83,11 @@ theorem grows_cold {st : St} (hl : Labels st) (t : PTerm) : Grows st (coldSt st 
   done {j b} h := by
     have := hl.done h
     simp only [coldSt, NatMap.get?_insert]
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
     exact h
   cur ho := .inl ⟨rfl, by
     simp only [Open, coldSt, NatMap.get?_insert]
-    rw [if_neg (by have := hl.cur; omega)]
+    rw [ite_eq_right (by have := hl.cur; omega)]
     exact ho, rfl, List.prefix_refl _⟩
 
 theorem labels_cold {st : St} (hl : Labels st) (t : PTerm) : Labels (coldSt st t) where
@@ -112,7 +112,7 @@ theorem edge_facts {f : Fir.FunId} {T : Tables} {src : Nat} {e : Cfg.Edge} {st s
     · rcases hg.cur ho with ⟨-, ho', -⟩ | ⟨b, hb', -⟩
       · exact ho'
       · simp only [coldSt, NatMap.get?_insert] at hb'
-        rw [if_neg (by have := hl.cur; omega)] at hb'
+        rw [ite_eq_right (by have := hl.cur; omega)] at hb'
         rw [ho] at hb'; cases hb'
     · exact .inr ⟨st.next, hop, rfl, hC.done (hg'.done (by simp [coldSt, NatMap.get?_insert]))⟩
 

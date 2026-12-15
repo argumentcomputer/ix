@@ -87,7 +87,7 @@ theorem obs : ∀ {v w : Val}, RV X v w → obsV v = obsV w
     cases c with
     | src c => simp only [obsV, obsList_eq h]
     | clo f j => rfl
-    | arr => rfl
+    | arr => simp only [obsV, obsList_eq h]
   | _, _, .clos _ _ _ => rfl
 
 theorem obsList_eq : ∀ {vs ws : List Val}, RVs X vs ws → obsList vs = obsList ws
@@ -159,11 +159,10 @@ variable {X}
 
 section
 
-variable {n : Nat} (hlow : ∀ m < n, FundRen X m) (ha : Rel.AppSim X.P X.Q (RV X) n) (hc : CallRen X n)
-  (hg : GlobRen X n)
-include hlow ha hc hg
+variable {n : Nat}
 
-theorem fund_bind {ρ ρ' : List Val} (hρ : Pw (RV X) ρ ρ') :
+theorem fund_bind (ha : Rel.AppSim X.P X.Q (RV X) n) (hc : CallRen X n) (hg : GlobRen X n)
+    {ρ ρ' : List Val} (hρ : Pw (RV X) ρ ρ') :
     ∀ b : Bind, (∀ x ∈ b.refs, X.S.contains x = true) →
       SimUpTo (RV X) n (fun k => evalBind X.P k ρ b) (fun k => evalBind X.Q k ρ' (Bind.rename X.m b))
   | .atom a, _ => Rel.compat_atom base hρ a
@@ -192,12 +191,14 @@ theorem fund_bind {ρ ρ' : List Val} (hρ : Pw (RV X) ρ ρ') :
 
 mutual
 
-theorem fund_exp {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ') (hJ : JRV X J J') :
+theorem fund_exp (hlow : ∀ m < n, FundRen X m) (ha : Rel.AppSim X.P X.Q (RV X) n)
+    (hc : CallRen X n) (hg : GlobRen X n)
+    {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ') (hJ : JRV X J J') :
     ∀ e : Exp, RefsIn X.S e →
       SimUpTo (RV X) n (fun k => eval X.P k ρ J e) (fun k => eval X.Q k ρ' J' (Exp.rename X.m e))
   | .bind c b e, hr =>
-    Rel.compat_bind (fund_bind hlow ha hc hg hρ b hr.bind.1) fun _ _ hvw => fund_exp (.cons hvw hρ) hJ e hr.bind.2
-  | .join m r b e, hr => Rel.compat_join (fund_exp hρ (.cons hρ hJ hr.join.1 hJ) e hr.join.2)
+    Rel.compat_bind (fund_bind ha hc hg hρ b hr.bind.1) fun _ _ hvw => fund_exp hlow ha hc hg (.cons hvw hρ) hJ e hr.bind.2
+  | .join m r b e, hr => Rel.compat_join (fund_exp hlow ha hc hg hρ (.cons hρ hJ hr.join.1 hJ) e hr.join.2)
   | .jump j as, _ => by
     show SimUpTo (RV X) n _ fun k => eval X.Q k ρ' J' (.jump j as)
     refine SimUpTo.congr ?_ (fun k => eval_jump X.P k ρ J j as) (fun k => eval_jump X.Q k ρ' J' j as)
@@ -227,19 +228,23 @@ theorem fund_exp {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ')
       rcases Rel.asCtor_rel base X.P.known hvw with h3 | ⟨c, fs, fs', h3, h4, hfs⟩
       · rw [h3]; exact SimUpTo.stuck _
       · rw [h3, h4]
-        exact fund_alts hρ hJ c hfs d (fund_opt hρ hJ d hr) alts fun a ha => hr.case_alt ha
+        exact fund_alts hlow ha hc hg hρ hJ c hfs d (fund_opt hlow ha hc hg hρ hJ d hr) alts fun a ha => hr.case_alt ha
   | .ret a, _ => Rel.compat_ret base hρ a
   | .tick e, hr => Rel.compat_tick fun m hm => hlow m (by omega) hρ hJ e hr.tick
   | .trap, _ => Rel.compat_trap
 
-theorem fund_opt {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ') (hJ : JRV X J J') :
+theorem fund_opt (hlow : ∀ m < n, FundRen X m) (ha : Rel.AppSim X.P X.Q (RV X) n)
+    (hc : CallRen X n) (hg : GlobRen X n)
+    {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ') (hJ : JRV X J J') :
     ∀ (d : Option Exp) {x : Atom} {alts : List Alt}, RefsIn X.S (.case x alts d) →
       ((d = none ∧ Exp.renameOpt X.m d = none) ∨ ∃ e, d = some e ∧ Exp.renameOpt X.m d = some (Exp.rename X.m e) ∧
         SimUpTo (RV X) n (fun k => eval X.P k ρ J e) (fun k => eval X.Q k ρ' J' (Exp.rename X.m e)))
   | none, _, _, _ => .inl ⟨rfl, rfl⟩
-  | some e, _, _, hr => .inr ⟨e, rfl, rfl, fund_exp hρ hJ e hr.case_dflt⟩
+  | some e, _, _, hr => .inr ⟨e, rfl, rfl, fund_exp hlow ha hc hg hρ hJ e hr.case_dflt⟩
 
-theorem fund_alts {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ') (hJ : JRV X J J')
+theorem fund_alts (hlow : ∀ m < n, FundRen X m) (ha : Rel.AppSim X.P X.Q (RV X) n)
+    (hc : CallRen X n) (hg : GlobRen X n)
+    {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ') (hJ : JRV X J J')
     (c : Key.CtorKey) {fs fs' : List Val} (hfs : Pw (RV X) fs fs') (d : Option Exp)
     (hd : (d = none ∧ Exp.renameOpt X.m d = none) ∨ ∃ e, d = some e ∧ Exp.renameOpt X.m d = some (Exp.rename X.m e) ∧
         SimUpTo (RV X) n (fun k => eval X.P k ρ J e) (fun k => eval X.Q k ρ' J' (Exp.rename X.m e))) :
@@ -261,15 +266,17 @@ theorem fund_alts {ρ ρ' : List Val} {J J' : List JClo} (hρ : Pw (RV X) ρ ρ'
     have hl := hfs.length
     by_cases hsel : key = c ∧ m = fs.length
     · have hsel' : key = c ∧ m = fs'.length := ⟨hsel.1, by rw [hl]; exact hsel.2⟩
-      exact (fund_exp (hfs.reverse.append hρ) hJ body (hr _ List.mem_cons_self)).congr
-        (fun _ => if_pos hsel) (fun _ => if_pos hsel')
+      exact (fund_exp hlow ha hc hg (hfs.reverse.append hρ) hJ body (hr _ List.mem_cons_self)).congr
+        (fun _ => ite_eq_left hsel) (fun _ => ite_eq_left hsel')
     · have hsel' : ¬ (key = c ∧ m = fs'.length) := by rw [hl]; exact hsel
-      exact (fund_alts hρ hJ c hfs d hd rest fun a ha => hr a (List.mem_cons_of_mem _ ha)).congr
-        (fun _ => if_neg hsel) (fun _ => if_neg hsel')
+      exact (fund_alts hlow ha hc hg hρ hJ c hfs d hd rest fun a ha => hr a (List.mem_cons_of_mem _ ha)).congr
+        (fun _ => ite_eq_right hsel) (fun _ => ite_eq_right hsel')
 
 end
 
-theorem fund_step : FundRen X n := fun _ _ _ _ hρ hJ e hr => fund_exp hlow ha hc hg hρ hJ e hr
+theorem fund_step (hlow : ∀ m < n, FundRen X m) (ha : Rel.AppSim X.P X.Q (RV X) n)
+    (hc : CallRen X n) (hg : GlobRen X n) : FundRen X n :=
+  fun _ _ _ _ hρ hJ e hr => fund_exp hlow ha hc hg hρ hJ e hr
 
 end
 

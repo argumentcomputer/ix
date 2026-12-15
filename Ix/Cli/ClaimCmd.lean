@@ -222,10 +222,12 @@ private def jsonAllocAssert (j : Lean.Json) : Except String Ixon.AllocAssert := 
   | s => throw s!"asserts.alloc: expected 'unrestricted', 'noRc', or 'noAlloc', got '{s}'"
 
 private def jsonDefAsserts (j : Lean.Json) : Except String Ixon.DefAsserts := do
-  rejectUnknownKeys "asserts" #["alloc", "boundedStack"] j
+  rejectUnknownKeys "asserts" #["alloc", "boundedStack", "inPlace", "unboxed"] j
   let alloc := (← optField j "alloc" jsonAllocAssert).getD .unrestricted
   let boundedStack := (← optField j "boundedStack" (·.getBool?)).getD false
-  return { alloc, boundedStack }
+  let inPlace := (← optField j "inPlace" (·.getBool?)).getD false
+  let unboxed := (← optField j "unboxed" (·.getBool?)).getD false
+  return { alloc, boundedStack, inPlace, unboxed }
 
 private def jsonRevealCtor (j : Lean.Json) : Except String Ix.RevealConstructorInfo := do
   rejectUnknownKeys "RevealConstructorInfo"

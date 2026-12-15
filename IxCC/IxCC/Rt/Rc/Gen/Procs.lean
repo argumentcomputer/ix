@@ -122,9 +122,9 @@ def dec : Func where
 not the scan byte. -/
 def arrayScan : Nat := 0xFF
 
-/-- The release for a program that has boxed array cells: `dec` with the boxed-array case. A program
-has exactly one release, `dec` when it allocates no boxed array and `decArr` when it does, so the
-code of a program without arrays is `dec`'s, unchanged.
+/-- The release for a program that has boxed array cells: `dec` with the boxed-array case. The array
+lowering (`Cfg.Rc.ArrayNative`) places `decArr` at `l.decProc` and then replaces it with
+`Cfg.Rc.FastDecArr.fastDecArr`, which executes `decArr`'s memory accesses in `decArr`'s order.
 
 A boxed array cell is `header | size | capacity | elements`, its scan byte `arrayScan`. Releasing its
 last reference visits its `size` elements from the last to the first:

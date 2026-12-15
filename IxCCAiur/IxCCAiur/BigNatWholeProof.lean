@@ -1963,7 +1963,12 @@ def isBigCoreRep : BigRep → Bool
 theorem bigCoreProgram_checked {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     (h : bigCoreProgram P cert plan = true) : Checked P cert := by
   simp only [bigCoreProgram, Bool.and_eq_true] at h
-  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1.1
+  exact Fir.Proof.Shape.check_checked h.1.1.1.1.1.1.1
+
+theorem bigCoreProgram_noNatBoundNarrowing {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    (h : bigCoreProgram P cert plan = true) : TypedBackward.noNatBoundNarrowing P cert = true := by
+  simp only [bigCoreProgram, Bool.and_eq_true] at h
+  exact h.1.1.1.1.1.1.2
 
 theorem bigCoreProgram_paramsNodup {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     (h : bigCoreProgram P cert plan = true) : paramsNodup P = true := by
@@ -2011,6 +2016,12 @@ theorem bigCoreProgram_funInfo {P : Program} {cert : ShapeCert} {plan : BigNatPl
   have h1 := List.all_eq_true.mp hfok.1.1.1 (p', σ) hm
   simp only [Bool.and_eq_true, beq_iff_eq] at h1
   exact h1
+
+theorem bigCoreProgram_codeNarrowFree {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    (h : bigCoreProgram P cert plan = true) {f : FunId} {fd : Fun}
+    (hfun : P.fun? f = some fd) (hsz : f < P.size) :
+    TypedBackward.codeNarrowFree P cert (cert.fn f) fd.body = true :=
+  List.all_eq_true.mp (bigCoreProgram_noNatBoundNarrowing h) (f, fd) (funList_mem_of_fun? hfun hsz)
 
 theorem fastRepEnvOk_dataCtorsNodup {P : Program} {cert : ShapeCert} {feat : Features}
     {fast : FastRepEnv} (h : fastRepEnvOk P cert feat fast = true) :
@@ -19289,6 +19300,8 @@ private theorem tAltsBigE_find_sound {cx : BigCx} {fid : FunId} {retR : BigRep}
           BFlagsLe stB st1 ∧
           (Fir.Shape.AltsOk cx.base.P cx.base.cert (cx.base.cert.fn fid) alts →
             Fir.Shape.CodeOk cx.base.P cx.base.cert (cx.base.cert.fn fid) b) ∧
+          (TypedBackward.altsNarrowFree cx.base.P cx.base.cert (cx.base.cert.fn fid) alts = true →
+            TypedBackward.codeNarrowFree cx.base.P cx.base.cert (cx.base.cert.fn fid) b = true) ∧
           (TypedBackward.altsParamsNodup alts = true → TypedBackward.codeParamsNodup b = true) ∧
           codeBigOk cx.base.P cx.base.cert cx.base.feat cx.fast (cx.base.cert.fn fid) b = true ∧
           ∀ kc ρ J d, Fir.evalAlts cx.base.P kc ρ J k alts d = Fir.eval cx.base.P kc ρ J b) ∧
@@ -19320,16 +19333,18 @@ private theorem tAltsBigE_find_sound {cx : BigCx} {fid : FunId} {retR : BigRep}
         refine ⟨b, st, sMid, List.mem_cons_self, by simp [Code.altsSize], hb, Nat.le_refl _,
           fun g hg => hle2.base.lifted g hg, hle2.base.demand, hle2.flags,
           fun hok => by cases hok with | cons hbOk _ => exact hbOk,
+          fun hnf => by simp only [TypedBackward.altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1,
           fun hpn => by simp only [TypedBackward.altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.1,
           hbBigOk,
           fun kc ρ J d => by rw [Fir.evalAlts_cons]; simp⟩
       · have hbeq : (k' == k) = false := beq_false_of_ne hk
         simp only [hbeq] at hp
-        obtain ⟨b', stA, stB, hmem, hsz, hcode, hleA, hlifB, hdemB, hflB, hokB, hpnB, hbigB, hev⟩ :=
+        obtain ⟨b', stA, stB, hmem, hsz, hcode, hleA, hlifB, hdemB, hflB, hokB, hnfB, hpnB, hbigB, hev⟩ :=
           ihSome p hp
         refine ⟨b', stA, stB, List.mem_cons_of_mem _ hmem, by simp only [Code.altsSize]; omega, hcode,
           Nat.le_trans hle1.base.nextLocal hleA, hlifB, hdemB, hflB,
           fun hok => hokB (by cases hok with | cons _ hrOk => exact hrOk),
+          fun hnf => hnfB (by simp only [TypedBackward.altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2),
           fun hpn => hpnB (by simp only [TypedBackward.altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.2),
           hbigB,
           fun kc ρ J d => by rw [Fir.evalAlts_cons]; simp only [hk, ↓reduceIte]; exact hev kc ρ J d⟩
@@ -19643,7 +19658,9 @@ def BFunSoundN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : Fast
         BTVR P cert plan fast h' (retBigRep cert plan fast f) v r
 
 /-- Depth-indexed inductive invariant for BigNat-lowered `Fir.Code` backward simulation with
-optional ambient heap `oH` and relative Fir clock bound `oB`. -/
+optional ambient heap `oH` and relative Fir clock bound `oB`, for code that is narrow-free
+(`codeNarrowFree`: no branch narrowing after a `Nat` bound test), as the gate
+`noNatBoundNarrowing` guarantees for every function body. -/
 def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
     (ps : BigProgramState P cert sched lp plan) (oH : Option (Heap F))
@@ -19659,6 +19676,7 @@ def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     fast.repOf (cert.fn fid).ret = repOf P cert feat (cert.fn fid).ret →
     isBigCoreRep retR = true →
     Fir.Shape.CodeOk P cert (cert.fn fid) c →
+    TypedBackward.codeNarrowFree P cert (cert.fn fid) c = true →
     TypedBackward.codeParamsNodup c = true →
     codeBigOk P cert feat fast (cert.fn fid) c = true →
     (∀ p ∈ vm, isBigCoreRep p.2.2 = true) →
@@ -19766,7 +19784,8 @@ def GuardedBFunSoundN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast
         BTVR P cert plan fast h' (retBigRep cert plan fast f) v r
 
 /-- Depth-indexed inductive invariant for BigNat-lowered `Fir.Code` backward simulation with
-optional ambient heap `oH` and relative Fir clock bound `oB`. -/
+optional ambient heap `oH` and relative Fir clock bound `oB`, for narrow-free code
+(`codeNarrowFree`) that is safe for `guard`. -/
 def GuardedBCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
     (ps : BigProgramState P cert sched lp plan) (oH : Option (Heap F))
@@ -19783,6 +19802,7 @@ def GuardedBCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedul
     fast.repOf (cert.fn fid).ret = repOf P cert feat (cert.fn fid).ret →
     isBigCoreRep retR = true →
     Fir.Shape.CodeOk P cert (cert.fn fid) c →
+    TypedBackward.codeNarrowFree P cert (cert.fn fid) c = true →
     TypedBackward.codeParamsNodup c = true →
     codeBigOk P cert feat fast (cert.fn fid) c = true →
     (∀ p ∈ vm, isBigCoreRep p.2.2 = true) →
@@ -20382,7 +20402,7 @@ theorem bFunSoundN_of_bCodeSound_guarded {P : Program} {cert : ShapeCert} {sched
       obtain ⟨k, v, hk, heval, hbtvr⟩ := hCode dBody hdBody f (retBigRep cert plan fast f)
         (bBindVmPub [] psNames (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
         (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h' (guard.start hfun hsz _)
-        rfl hrepRet hretCore hbodyOk hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
+        rfl hrepRet hretCore hbodyOk (bigCoreProgram_codeNarrowFree hbc hfun hsz) hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
         hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody hBelowBody
       refine ⟨k + 1, v, hk.succ, ?_, hbtvr⟩
       rw [Fir.evalCall_of P (k + 1) hfun]
@@ -20521,6 +20541,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
           fast.repOf (cert.fn fid).ret = repOf P cert feat (cert.fn fid).ret →
           isBigCoreRep retR = true →
           Fir.Shape.CodeOk P cert (cert.fn fid) c →
+          TypedBackward.codeNarrowFree P cert (cert.fn fid) c = true →
           TypedBackward.codeParamsNodup c = true →
           codeBigOk P cert feat fast (cert.fn fid) c = true →
           (∀ p ∈ vm, isBigCoreRep p.2.2 = true) →
@@ -20554,12 +20575,12 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
       induction n using Nat.strongRecOn with
       | _ n ihS =>
         intro c hcsz fid retR vm jenv nz offs loaded st st' e ρ J locals h r h'
-          hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
+          hretEq hrepRet hretCore hCodeOk hnf hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
           hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow hSafe
         cases c with
         | bind x rhs k =>
-          cases hCodeOk with
-          | bind hrhsOk hkOk =>
+          cases TypedBackward.codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+          | intro hrhsOk hkOk =>
             simp only [TypedBackward.codeParamsNodup, codeBigOk, Bool.and_eq_true, beq_iff_eq] at hcpNd hbigOk
             obtain ⟨⟨⟨hrAllow, hrepBind⟩, hrxCoreBase⟩, hkBigOk⟩ := hbigOk
             have hrxCore : isBigCoreRep (varBigRep cert plan fast fid x) = true :=
@@ -20728,7 +20749,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                       obtain ⟨k2, v2, hk2, heval2, hbtvr2⟩ :=
                         ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                           (ρ.insert x v1) J ((localName s2b.base.nextLocal, w1) :: loc0) hm r h'
-                          hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
+                          hretEq hrepRet hretCore hkOk (TypedBackward.codeNarrowFree_bind hnf) hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
                           hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow
                           (guard.afterCall hSafe v1)
                       refine ⟨max k1 k2, v2, hk1.max hk2, ?_, hbtvr2⟩
@@ -20769,7 +20790,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                   (obtain ⟨k2, v2, hk2, heval2, hbtvr2⟩ :=
                     ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2.base.nextLocal, w1) :: loc0) hm r h'
-                      hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
+                      hretEq hrepRet hretCore hkOk (TypedBackward.codeNarrowFree_bind hnf) hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
                       hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow
                       (guard.bind hSafe hEvalRhs);
                    refine ⟨k2, v2, hk2, ?_, hbtvr2⟩;
@@ -21086,7 +21107,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                   obtain ⟨k', v', hk', hevB, hbtvrB⟩ := ihD m hmLt fid retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ psVars vs) (je.after J)
                     ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) h1 r1 h2 ((guard.join hSafe).1 vs)
-                    hretEq hrepRet hretCore hbodyOk hcpNd.1.2 hbodyBigOk hbodyVmCore hbodyVmRep hjCoreBody
+                    hretEq hrepRet hretCore hbodyOk (TypedBackward.codeNarrowFree_jp hnf).1 hcpNd.1.2 hbodyBigOk hbodyVmCore hbodyVmRep hjCoreBody
                     hbody' hdem6 hfl6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
                     hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody hBelow2
                   exact ⟨k', v', hk', hevB, hretEq ▸ hbtvrB⟩
@@ -21107,7 +21128,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
               obtain ⟨kOut, vOut, hkOut, hevalK, hbtvrOut⟩ := ihS k.size hkSize k rfl fid retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
-                hretEq hrepRet hretCore hkOk hcpNd.2 hkBigOk hvmCore hvmRep hjCoreCons
+                hretEq hrepRet hretCore hkOk (TypedBackward.codeNarrowFree_jp hnf).2 hcpNd.2 hkBigOk hvmCore hvmRep hjCoreCons
                 hk' hdemLp hflLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev hBelow (guard.join hSafe).2
               exact ⟨kOut, vOut, hkOut, by rw [Fir.eval_jp]; exact hevalK, hbtvrOut⟩
             exact hCapSpec hbody hemit hk
@@ -21249,7 +21270,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                 obtain ⟨henv', hjenv', hoffs', hloaded'⟩ := hLocPres
                 obtain ⟨hSome, hNone⟩ := tAltsBigE_find_sound (k := ck) hAltsBigOk halts
                 rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
-                · obtain ⟨b, stA, stB, hbMem, hbSz, hbCode, hleA, hlifB, hdemB, hflB, hbOk, hbNd, hbBig, hevAlts⟩ :=
+                · obtain ⟨b, stA, stB, hbMem, hbSz, hbCode, hleA, hlifB, hdemB, hflB, hbOk, hbNf, hbNd, hbBig, hevAlts⟩ :=
                     hSome (ck, be) hfindSome
                   have hnzB : NzRel ρ (if (rx == .bigNat || rx.isFieldNat) && P.known.natSucc == some ck then
                       if nz.contains x then nz else x :: nz else nz) := by
@@ -21291,7 +21312,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                   have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
                   obtain ⟨k1, v1, hk1, hevalB, hbtvr1⟩ := ihS b.size hbLt b rfl fid retR vm jenv _ offs ld0
                     stA stB be ρ J loc' h r h'
-                    hretEq hrepRet hretCore (hbOk hAltsOk) (hbNd hcpNd.1) hbBig hvmCore hvmRep hjCore
+                    hretEq hrepRet hretCore (hbOk hAltsOk) (hbNf (TypedBackward.codeNarrowFree_case hnf).1) (hbNd hcpNd.1) hbBig hvmCore hvmRep hjCore
                     hbCode (hdemB.trans hdemS1) (hflB.trans hflS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
                     hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe hBelow
@@ -21314,7 +21335,7 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
                       have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
                       obtain ⟨k1, v1, hk1, hevalD, hbtvr1⟩ := ihS dc.size hdcLt dc rfl fid retR vm jenv
                         nz offs ld0 s1 s2 de ρ J loc' h r h'
-                        hretEq hrepRet hretCore hdcOk hcpNd.2 hOptBigOk hvmCore hvmRep hjCore
+                        hretEq hrepRet hretCore hdcOk (TypedBackward.codeNarrowFree_case hnf).2 hcpNd.2 hOptBigOk hvmCore hvmRep hjCore
                         hcodeD hdemS2 hflS2
                         (hlocVm0.mono hleAlts.base.nextLocal) (hlocJ0.mono hleAlts.base.nextLocal)
                         (hlocOffs0.mono hleAlts.base.nextLocal) (hlocLoaded0.mono hleAlts.base.nextLocal) hlifS2
@@ -21485,10 +21506,10 @@ theorem eval_tCodeBigE_sound_N_guarded {P : Program} {cert : ShapeCert} {sched :
             (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)).1
           exact False.elim (evalExprN_of_isTrapExpr htrp ev)
     intro fid retR vm jenv nz offs loaded c st st' e ρ J locals h r h' hSafe
-      _ _ hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
+      _ _ hretEq hrepRet hretCore hCodeOk hnf hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
       hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow
     exact bySize c.size c rfl fid retR vm jenv nz offs loaded st st' e ρ J locals h r h'
-      hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
+      hretEq hrepRet hretCore hCodeOk hnf hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
       hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow hSafe
 
 theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
@@ -21575,10 +21596,10 @@ theorem coreProgram_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
     coreProgram P cert = true := by
   have hfok := bigCoreProgram_fastOk hbc
   simp only [bigCoreProgram, hEmpty, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hbc
-  obtain ⟨⟨⟨⟨⟨⟨hchk, hpnd⟩, hnpd⟩, hnw32⟩, _⟩, hfuns⟩, ⟨hnw, _⟩⟩ := hbc
+  obtain ⟨⟨⟨⟨⟨⟨⟨hchk, hnnb⟩, hpnd⟩, hnpd⟩, hnw32⟩, _⟩, hfuns⟩, ⟨hnw, _⟩⟩ := hbc
   simp only [coreProgram, natCoreRepsOk, Bool.and_eq_true]
-  refine ⟨⟨⟨⟨⟨hchk, hpnd⟩, hnpd⟩, hnw⟩, hnw32⟩,
-    fastRepEnvOk_datasNatCoreReps hfok, List.all_eq_true.mpr fun p hp => ?_⟩
+  refine ⟨⟨⟨⟨⟨⟨hchk, hpnd⟩, hnpd⟩, hnw⟩, hnw32⟩,
+    fastRepEnvOk_datasNatCoreReps hfok, List.all_eq_true.mpr fun p hp => ?_⟩, hnnb⟩
   rcases p with ⟨f, fd⟩
   have hf := List.all_eq_true.mp hfuns (f, fd) hp
   simp only [Bool.and_eq_true] at hf ⊢

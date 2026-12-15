@@ -36,7 +36,7 @@ theorem rows_corr {val : α → Word} {g : α → GPR} :
     ∀ {aps : List (APart α)} {margs₁ margs₂ : List (X86.Op × List X86.Arg)} {c₁ c₂ c₁' : X86.Core}
       {fl fl' : X86.ByteEval.Flags},
       aps.mapM APart.args = some margs₁ → (aps.map (APart.reassign g)).mapM APart.args = some margs₂ →
-      (∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧
+      (∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧ (X86.desc ap.1).vecSem = none ∧
         ∀ i ∈ (X86.desc ap.1).implicit, i.role.reads = true ∨ Wide i.width) →
       (∀ ap ∈ aps, ∀ b ∈ ap.2, b.Assigned ∧ (b.reassign g).Assigned) →
       (∀ ap ∈ aps.dropLast, ap.2.flatMap Bound.defs = []) →
@@ -70,7 +70,7 @@ theorem rows_corr {val : α → Word} {g : α → GPR} :
       obtain ⟨args₂, hargs₂, rfl⟩ := ha₂
       simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at hrun
       obtain ⟨⟨d₁, fl₁⟩, hstep, hrest⟩ := hrun
-      obtain ⟨hshape, hstack, hwide⟩ := hsh ap List.mem_cons_self
+      obtain ⟨hshape, hstack, hvec, hwide⟩ := hsh ap List.mem_cons_self
       have hmemb : ∀ b ∈ ap.2, b ∈ (ap :: rest).flatMap (·.2) := fun b hb =>
         List.mem_flatMap.2 ⟨ap, List.mem_cons_self, hb⟩
       have hmemr : ∀ b ∈ rest.flatMap (·.2), b ∈ (ap :: rest).flatMap (·.2) := fun b hb => by
@@ -84,7 +84,7 @@ theorem rows_corr {val : α → Word} {g : α → GPR} :
       rw [hfl] at hn₁ hn₂
       rw [hfu] at hv₁ hv₂
       simp only [List.map_append] at hn₁ hn₂
-      obtain ⟨d₂, hstep₂, hmem', hdefs, hfr₁, hfr₂⟩ := part_corr (val := val) hshape hstack hwide
+      obtain ⟨d₂, hstep₂, hmem', hdefs, hfr₁, hfr₂⟩ := part_corr (val := val) hshape hstack hvec hwide
         (fun b hb => (hass ap List.mem_cons_self b hb).1) (fun b hb => (hass ap List.mem_cons_self b hb).2)
         hargs₁ hargs₂ hmem hctx (fun q hq => hv₁ q (List.mem_append_left _ hq))
         (fun q hq => hv₂ q (List.mem_append_left _ hq)) (fun b hb => hz₁ b (hmemb b hb))

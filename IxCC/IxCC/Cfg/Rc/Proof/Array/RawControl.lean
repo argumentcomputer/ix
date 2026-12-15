@@ -1,12 +1,11 @@
 import IxCC.Cfg.Rc.Proof.Array.Activation
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarSwitch
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedSwitch
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.DynamicTag
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.SwitchAdmission
 import IxCC.Rt.Proof.SwitchSim
 import IxCC.Rt.Proof.StepTerm
 import IxCC.Own.Plain.Proof.RhsShape
 import IxCC.Sem.Bind
+import IxCC.Cfg.Rc.Proof.Native.Pipeline
 
 /-! # `LowerRaw` Control-Flow & Arbitrary-Nat Coercion Helpers (`RawControl.lean`)
 
@@ -178,7 +177,7 @@ theorem coerceArgs_some_wantsFit64 {f : Fir.FunId} {R : LowerRaw.RawTables}
                 dsimp only [WantsNat] at hwn
                 rw [hw0] at h1 hwn
                 obtain ⟨n, rfl⟩ := hwn.1
-                exact ⟨n, rfl, toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
+                exact ⟨n, rfl, fun _ => toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
             · rw [ht]
               exact coerceArgs_some_wantsFit64 words raws h3
                 (fun b hb => hlive b (by simp [hb])) hvas hwn.2
@@ -274,13 +273,13 @@ theorem coerceArgs_none_fails {f : Fir.FunId} {R : LowerRaw.RawTables}
                 dsimp only [WantsNat] at hwn
                 rw [hw0] at h1 hwn
                 obtain ⟨n, rfl⟩ := hwn.1
-                exact ⟨n, rfl, toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
+                exact ⟨n, rfl, fun _ => toRaw_some_lt64 words raws h1 (hlive a (by simp)) ha⟩
             have h1' : (LowerRaw.coerceAt f R (toW64Opt (ws.headD none)) a).run st =
                 .ok (some la, stA) := by
               rw [coerceAt_toW64Opt]; exact h1
             have hco1 : (LowerRaw.coerceArgs f R [toW64Opt (ws.headD none)] [a]).run st =
                 .ok (some [la], stA) := by
-              simp only [LowerRaw.coerceArgs, List.headD_cons, List.tail_cons]
+              simp only [LowerRaw.coerceArgs, List.headD_cons]
               rw [run_bind_eq h1']
               rfl
             rcases coerceArgs_run (mem := mem) (ctx := ctx) (rest := rest)
@@ -439,7 +438,7 @@ theorem CursorRaw.step_word_any {R : LowerRaw.RawTables} {P : Cfg.Program} {lp :
                     (Nat.le_refl _) (Nat.lt_of_lt_of_le real hsup1)
                     ρl₁ mem callers ns ws' resNat hlas hrelNs hreads hsem
                 have hrawRes : RawValW sw (.lit (.nat resNat)) resW :=
-                  RawValW.of_toNat hresToNat hltSw
+                  RawValW.of_toNat hresToNat (WantFit.lt_size_of_toNat hltSw hresToNat)
                 have hkeepAll : ∀ y < bound, y ≠ x → ∀ w0, target.env[y]? = some w0 →
                     ρl'[y]? = some w0 := by
                   intro y hy hne w0 hw0
@@ -530,8 +529,8 @@ private theorem wantsFit_of_w64_and_narrow :
           rw [hw0] at h1
           by_cases h64 : sw = .w64
           · subst h64; exact h1
-          · have h0 : ws.getD 0 none = some sw := by cases ws <;> simpa using hw0
-            exact hn 0 sw v h0 rfl h64
+          · have h0 : ws.getD 0 none = some sw := by cases ws <;> simp at hw0 <;> exact hw0
+            exact let ⟨n, h, hlt⟩ := hn 0 sw v h0 rfl h64; ⟨n, h, fun _ => hlt⟩
       · have hi : ws.getD (i + 1) none = some sw := by
           cases ws with
           | nil => simp at hsw
@@ -548,7 +547,7 @@ private theorem wantsNat_of_narrow :
     · cases hw0 : ws.headD none with
       | none => trivial
       | some sw =>
-        have h0 : ws.getD 0 none = some sw := by cases ws <;> simpa using hw0
+        have h0 : ws.getD 0 none = some sw := by cases ws <;> simp at hw0 <;> exact hw0
         exact hn 0 sw v h0 rfl
     · have hi : ws.getD (i + 1) none = some sw := by
         cases ws with
@@ -707,13 +706,13 @@ theorem CursorRaw.ret {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Progr
   · obtain ⟨hg1, hl1, ho1⟩ := mono_coerceArgs source.fn R [R.retWidth source.fn] [a] hco labeled opened
     have hlenLas : ∃ la, las = [la] := by
       -- `coerceArgs` preserves list length
-      simp only [LowerRaw.coerceArgs, List.headD_cons, List.tail_cons] at hco
+      simp only [LowerRaw.coerceArgs, List.headD_cons] at hco
       obtain ⟨oa, stA, _, h2⟩ := run_bind hco
       cases oa with
       | none => simp [StateT.run, pure, StateT.pure, Except.pure] at h2
       | some la =>
         obtain ⟨oas, _, h3, h4⟩ := run_bind h2
-        simp only [LowerRaw.coerceArgs, StateT.run, pure, StateT.pure, Except.pure,
+        simp only [StateT.run, pure, StateT.pure, Except.pure,
           Except.ok.injEq, Prod.mk.injEq] at h3
         obtain ⟨rfl, _⟩ := h3
         simp only [StateT.run, pure, StateT.pure, Except.pure, Except.ok.injEq,
@@ -1212,7 +1211,7 @@ theorem CursorRaw.tail_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir
           refine .inl ⟨finalFrame, retW >>> 1, ?_,
             ⟨rfl, function, lb, .v (st₁.fresh + 1), targetLookup, hlb, hsize.symm, htermL,
               by simp [finalFrame, ρlFin]⟩,
-            RawValW.of_toNat hshrToNat hltWf⟩
+            RawValW.of_toNat hshrToNat (WantFit.lt_size_of_toNat hltWf hshrToNat)⟩
           have h1 := Lir.star_of_step hretStep
           rw [← hstPost] at h1
           exact h1.trans hstarShr
@@ -1252,7 +1251,7 @@ theorem chainRaw_nil_eq {f : Fir.FunId} {R : LowerRaw.RawTables} {src : Nat} (x 
     obtain ⟨he, heb⟩ := ht (w, e) (by simp)
     simp only [LowerRaw.chainRaw, List.map_cons, Lower.chain]
     rw [run_bind_eq (edgeRaw_nil_eq he heb st).1]
-    simp only [newLabel, close, openAt, StateT.run, bind, StateT.bind, pure, StateT.pure,
+    simp only [newLabel, close, openAt, StateT.run, bind, StateT.bind, pure,
       modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, MonadState.modifyGet,
       Except.bind, Except.pure]
     exact chainRaw_nil_eq x (p :: rest) els _
@@ -1372,10 +1371,12 @@ private theorem switchKindRaw_mem {f : Fir.FunId} {R : LowerRaw.RawTables} {src 
       · obtain ⟨k', hk'⟩ := hmem q hq
         exact ⟨k', List.mem_cons_of_mem _ hk'⟩
 
-/-- **`switchRaw_nil_eq`**: when every switch edge has `args = []` and valid `back` flag,
-`LowerRaw.switchRaw` produces the EXACT same monadic result as `Lower.switch`! -/
+/-- **`switchRaw_nil_eq`**: when every switch edge has `args = []`, valid `back` flag, and the
+scrutinee `x` is tagged (`R.varWidth f x = none`), `LowerRaw.switchRaw` produces the EXACT same
+monadic result as `Lower.switch`! -/
 theorem switchRaw_nil_eq {f : Fir.FunId} {R : LowerRaw.RawTables} {src x : Nat}
     {alts : List (Key.CtorKey × Cfg.Edge)} {d : Option Cfg.Edge} {st : St}
+    (hxTagged : R.varWidth f x = none)
     (halts : ∀ ke ∈ alts, ke.2.args = [] ∧ ke.2.back = decide (ke.2.target ≤ src))
     (hd : ∀ e, d = some e → e.args = [] ∧ e.back = decide (e.target ≤ src)) :
     (LowerRaw.switchRaw f R src x alts d).run st =
@@ -1432,6 +1433,7 @@ theorem switchRaw_nil_eq {f : Fir.FunId} {R : LowerRaw.RawTables} {src x : Nat}
       simp only [Bool.not_false, ↓reduceIte, hfilt, List.length_map]
       split
       · rw [run_bind_eq (mapM_edgeRaw_nat_nil_eq es st hesOk), run_bind_eq hdR]
+        simp [hxTagged]
       · rfl
     | true =>
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
@@ -1539,7 +1541,7 @@ theorem switchRaw_nil_eq {f : Fir.FunId} {R : LowerRaw.RawTables} {src x : Nat}
         | error _ => rfl
         | ok q =>
           simp only [openAt, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
-            MonadState.modifyGet, Except.bind]
+            MonadState.modifyGet]
           exact chainOrRaw_nil_eq (f := f) (R := R) (src := src) (.v x) ims' d' _ hims' hd'
       unfold Lower.tagSwitch
       rw [hcellsEq es, himmsEq es]
@@ -1715,10 +1717,148 @@ private theorem useCounts_ge_two_rc {fd : Cfg.Fun} {i j : Nat} {bi bj : Cfg.Bloc
   change _ ≤ (fd.blocks.map fun b => (blockUses b).count x).sum
   omega
 
-/-- **`CursorRaw.switch_step`**: simulates `.switch x alts d` under `LowerRaw` (BOTH unfused
-`switchRaw` and fused `fusedEndRaw` over empty-arg switch edges!), reusing `scalar_switch`,
-`arr_dynamic_switch`-style tag loading, and `fused_sim` via `switchRaw_nil_eq` /
-`fusedSwitchRaw_nil_eq`! -/
+private def natPickRaw (wx : Word) (z s dd : Option PEdge) : Option PEdge :=
+  if wx = 0 then pick3 z dd s else pick3 s dd z
+
+private theorem natSwitchRaw_reaches {f : Fir.FunId} {lp : Lir.Program} {fn : Nat} {F : Lir.Func}
+    {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {mem : X86.Memory} {ctx : Word} {rest : List Lir.Frame} {x : Nat}
+    {es : List (KeyKind × PEdge)} {dd : Option PEdge} {st st' stF : St}
+    (h : (Lower.natSwitchRaw x es dd).run st = .ok ((), st'))
+    (hg : Grows st' stF) (hC : Ext C stF) {ρl : Lir.Env} {wx : Word}
+    (hx : ρl[x]? = some wx) {pe : PEdge}
+    (hpick : natPickRaw wx (zeroEdge es) (succEdge es) dd = some pe) :
+    ∃ le, resolveEdge f off starts pe = .ok le ∧
+      ReachesEdge lp fn F mem ctx rest (off + st.cur)
+        (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) le ρl := by
+  have hxv : (Lir.Arg.v x).eval ρl = some wx := hx
+  have h0 : (Lir.Arg.imm 0).eval ρl = some 0 := rfl
+  cases hz : zeroEdge es <;> cases hs : succEdge es <;> cases dd <;>
+    simp only [Lower.natSwitchRaw, hz, hs] at h <;> rw [close_run] at h <;>
+    simp only [Except.ok.injEq, Prod.mk.injEq, true_and] at h <;> subst h <;>
+    simp only [natPickRaw, pick3, hz, hs] at hpick
+  all_goals first
+    | (obtain ⟨lt, le, hlt, hle, hr⟩ := closed_br hF hH hg hC (mem := mem) (ctx := ctx) (rest := rest) hxv h0
+       by_cases hw : wx = 0
+       · simp only [hw, ↓reduceIte, Option.some.injEq] at hpick
+         subst hpick
+         exact ⟨lt, hlt, by simpa [hw, Lir.holds_eq] using hr⟩
+       · simp only [hw, ↓reduceIte, Option.some.injEq] at hpick
+         subst hpick
+         exact ⟨le, hle, by simpa [hw, Lir.holds_eq] using hr⟩)
+    | (split at hpick <;> simp only [Option.some.injEq] at hpick <;> subst hpick <;>
+        exact closed_jump hF hH hg hC ρl)
+    | (split at hpick <;> simp at hpick)
+
+private theorem mapM_switchKindRaw_nat {f : Fir.FunId} {R : LowerRaw.RawTables} {src : Nat}
+    (hdisj : R.base.known.natZero ≠ R.base.known.natSucc) :
+    ∀ (alts : List (Key.CtorKey × Cfg.Edge)) (st : St),
+      (∀ ke ∈ alts, R.base.known.natZero = some ke.1 ∨ R.base.known.natSucc = some ke.1) →
+      (alts.mapM (LowerRaw.switchKindRaw f R src)).run st =
+        .ok (alts.map fun (k, e) =>
+          (if R.base.known.natZero == some k then KeyKind.zero else KeyKind.succ, e), st)
+  | [], _, _ => rfl
+  | (k, e) :: rest, st, hall => by
+    simp only [List.mapM_cons]
+    have hk : keyKind R.base k =
+        some (if R.base.known.natZero == some k then KeyKind.zero else KeyKind.succ) := by
+      unfold keyKind
+      rcases hall (k, e) (by simp) with hnz | hns
+      · simp [hnz]
+      · have hne : (R.base.known.natZero == some k) = false := by
+          rw [beq_eq_false_iff_ne]
+          intro he
+          exact hdisj (he.trans hns.symm)
+        simp [hne, hns]
+    have h1 : (LowerRaw.switchKindRaw f R src (k, e)).run st =
+        .ok ((if R.base.known.natZero == some k then KeyKind.zero else KeyKind.succ, e), st) := by
+      simp [LowerRaw.switchKindRaw, hk, StateT.run, pure, StateT.pure, Except.pure]
+    rw [run_bind_eq h1,
+      run_bind_eq (mapM_switchKindRaw_nat hdisj rest st fun q hq => hall q (List.mem_cons_of_mem _ hq))]
+    rfl
+
+private theorem natPickRaw_of_selectEdge {K : Lam.Known}
+    (hdisj : K.natZero ≠ K.natSucc) {alts : List (Key.CtorKey × Cfg.Edge)} {d : Option Cfg.Edge}
+    (hall : ∀ ke ∈ alts, K.natZero = some ke.1 ∨ K.natSucc = some ke.1)
+    {n : Nat} (hlt64 : n < 2 ^ 64) {key : Key.CtorKey} {e : Cfg.Edge}
+    (hkey : (n = 0 ∧ K.natZero = some key) ∨ (n ≠ 0 ∧ K.natSucc = some key))
+    (hsel : Cfg.selectEdge key alts d = some e) :
+    natPickRaw (UInt64.ofNat n)
+      (zeroEdge (alts.map fun (k, e') => (if K.natZero == some k then KeyKind.zero else KeyKind.succ, (⟨.blk e'.target, []⟩ : PEdge))))
+      (succEdge (alts.map fun (k, e') => (if K.natZero == some k then KeyKind.zero else KeyKind.succ, (⟨.blk e'.target, []⟩ : PEdge))))
+      (d.map fun e' => (⟨.blk e'.target, []⟩ : PEdge)) = some ⟨.blk e.target, []⟩ := by
+  have hzeroAux : ∀ (l : List (Key.CtorKey × Cfg.Edge)),
+      (∀ ke ∈ l, K.natZero = some ke.1 ∨ K.natSucc = some ke.1) →
+      K.natZero = some key →
+      match zeroEdge (l.map fun (k, e') => (if K.natZero == some k then KeyKind.zero else KeyKind.succ, (⟨.blk e'.target, []⟩ : PEdge))) with
+      | some pe => Cfg.selectEdge key l d = some e → pe = ⟨.blk e.target, []⟩
+      | none => Cfg.selectEdge key l d = d := by
+    intro l
+    induction l with
+    | nil => intro _ _; simp [zeroEdge, Cfg.selectEdge]
+    | cons hd tl ih =>
+      intro hl hnz
+      obtain ⟨k, e'⟩ := hd
+      have htl := ih (fun q hq => hl q (List.mem_cons_of_mem _ hq)) hnz
+      rcases hl (k, e') (by simp) with hkz | hks
+      · have hkeq : k = key := Option.some.inj (hkz.symm.trans hnz)
+        subst hkeq
+        have hkzB : (K.natZero == some k) = true := by simp [hkz]
+        simp only [List.map_cons, hkzB, ↓reduceIte, zeroEdge, List.find?_cons,
+          isZero, Option.map_some, Cfg.selectEdge, Option.some.injEq]
+        intro he; subst he; rfl
+      · have hneZ : (K.natZero == some k) = false := by
+          rw [beq_eq_false_iff_ne]; intro he; exact hdisj (he.trans hks.symm)
+        have hneK : k ≠ key := fun he => hdisj (hnz.trans (he ▸ hks.symm))
+        simp only [List.map_cons, hneZ, Bool.false_eq_true, ↓reduceIte, zeroEdge, List.find?_cons,
+          isZero, Cfg.selectEdge, hneK]
+        exact htl
+  have hsuccAux : ∀ (l : List (Key.CtorKey × Cfg.Edge)),
+      (∀ ke ∈ l, K.natZero = some ke.1 ∨ K.natSucc = some ke.1) →
+      K.natSucc = some key →
+      match succEdge (l.map fun (k, e') => (if K.natZero == some k then KeyKind.zero else KeyKind.succ, (⟨.blk e'.target, []⟩ : PEdge))) with
+      | some pe => Cfg.selectEdge key l d = some e → pe = ⟨.blk e.target, []⟩
+      | none => Cfg.selectEdge key l d = d := by
+    intro l
+    induction l with
+    | nil => intro _ _; simp [succEdge, Cfg.selectEdge]
+    | cons hd tl ih =>
+      intro hl hns
+      obtain ⟨k, e'⟩ := hd
+      have htl := ih (fun q hq => hl q (List.mem_cons_of_mem _ hq)) hns
+      rcases hl (k, e') (by simp) with hkz | hks
+      · have hkzB : (K.natZero == some k) = true := by simp [hkz]
+        have hneK : k ≠ key := fun he => hdisj (hkz.trans (he ▸ hns.symm))
+        simp only [List.map_cons, hkzB, ↓reduceIte, succEdge, List.find?_cons,
+          isSucc, Cfg.selectEdge, hneK]
+        exact htl
+      · have hkeq : k = key := Option.some.inj (hks.symm.trans hns)
+        subst hkeq
+        have hneZ : (K.natZero == some k) = false := by
+          rw [beq_eq_false_iff_ne]; intro he; exact hdisj (he.trans hks.symm)
+        simp only [List.map_cons, hneZ, Bool.false_eq_true, ↓reduceIte, succEdge, List.find?_cons,
+          isSucc, Option.map_some, Cfg.selectEdge, Option.some.injEq]
+        intro he; subst he; rfl
+  rcases hkey with ⟨rfl, hnz⟩ | ⟨hne0, hns⟩
+  · have haux := hzeroAux alts hall hnz
+    simp only [natPickRaw, show UInt64.ofNat 0 = 0 from rfl, ↓reduceIte, pick3]
+    cases hz : zeroEdge _ with
+    | some pe => rw [hz] at haux; exact congrArg some (haux hsel)
+    | none => rw [hz] at haux; rw [haux] at hsel; simp [hsel]
+  · have hneW : UInt64.ofNat n ≠ 0 := by
+      intro h0
+      have hto := congrArg UInt64.toNat h0
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt64] at hto
+      exact hne0 hto
+    have haux := hsuccAux alts hall hns
+    simp only [natPickRaw, hneW, ↓reduceIte, pick3]
+    cases hs : succEdge _ with
+    | some pe => rw [hs] at haux; exact congrArg some (haux hsel)
+    | none => rw [hs] at haux; rw [haux] at hsel; simp [hsel]
+
+/-- **`CursorRaw.switch_step`**: simulates `.switch x alts d` under `LowerRaw` (unfused tagged
+`switchRaw`, unfused raw `Nat` `natSwitchRaw`, and fused `fusedEndRaw` over empty-arg switch edges). -/
 theorem CursorRaw.switch_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : Lir.Program}
     {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun} {block targetBlock : Cfg.Block}
     (lookup : P.fun? source.fn = some fd) (blockLookup : fd.blocks[source.blk]? = some block)
@@ -1726,7 +1866,9 @@ theorem CursorRaw.switch_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : L
     (empty : source.rest = [])
     {x : Nat} {alts : List (Key.CtorKey × Cfg.Edge)} {d : Option Cfg.Edge}
     (hterm : block.term = .switch x alts d)
-    (hxTagged : R.varWidth source.fn x = none)
+    (hxOk : R.varWidth source.fn x = none ∨
+      (R.base.known.natZero ≠ R.base.known.natSucc ∧ alts ≠ [] ∧
+        ∀ ke ∈ alts, R.base.known.natZero = some ke.1 ∨ R.base.known.natSucc = some ke.1))
     (haltsNil : ∀ ke ∈ alts, ke.2.args = []) (hdNil : ∀ e, d = some e → e.args = [])
     {addresses : AddressMap} {bound : Nat}
     (words : FusedWords addresses (OmitW (R.varWidth source.fn) (Fused R.base fd)) bound
@@ -1746,7 +1888,7 @@ theorem CursorRaw.switch_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : L
       Holds source.fn function off starts chunk →
       (Lower.switch source.fn R.base source.blk x alts d).run state = .ok ((), final) →
       Labels state → Open state → Ext chunk final → bound ≤ state.fresh →
-      ¬ Fused R.base fd x →
+      ¬ Fused R.base fd x → R.varWidth source.fn x = none →
       ∃ pe le ρl', EdgeOk chunk source.fn R.base e pe ∧ e.back = decide (e.target ≤ source.blk) ∧
         resolveEdge source.fn off starts pe = .ok le ∧
         ReachesEdge lp source.fn function mem context callers (off + state.cur)
@@ -1805,34 +1947,121 @@ theorem CursorRaw.switch_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : L
     rw [hterm] at lowering
     simp only [LowerRaw.termRaw] at lowering
     change (LowerRaw.switchRaw source.fn R source.blk x alts d).run state = .ok ((), final) at lowering
-    rw [switchRaw_nil_eq haltsOk hdOk] at lowering
-    have hnotFused : ¬ Fused R.base fd x := by
-      intro hfx
-      obtain ⟨blk', b', pre', c', a', b'', alts', d', hbl', hfus', htm'⟩ := hfx
-      have huniq : blk' = source.blk := by
-        obtain ⟨y', op', alts'', d'', hbody', _, htm'', hcnt, _⟩ := fusable_some hfus'
-        have hyx : y' = x := by rw [htm'] at htm''; cases htm''; rfl
-        subst y'
-        by_cases hne : blk' = source.blk
-        · exact hne
-        · exfalso
-          have huse1 : x ∈ blockUses b' := by
-            simp only [blockUses, List.mem_append, htm']; right; simp [Cfg.Check.termVars]
-          have huse2 : x ∈ blockUses block := by
-            simp only [blockUses, List.mem_append, hterm]; right; simp [Cfg.Check.termVars]
-          have hge2 : 2 ≤ (useCounts fd).getD x 0 :=
-            useCounts_ge_two_rc hbl' blockLookup hne huse1 huse2
-          omega
-      subst huniq; rw [blockLookup] at hbl'; cases hbl'; rw [hf] at hfus'; cases hfus'
-    obtain ⟨pe, le, ρl', hok, hback, hres, hreach, hkeep⟩ :=
-      hunfused targetLookup held lowering labeled opened extension hsup hnotFused
-    have hreach0 : ReachesEdge lp source.fn function mem context callers off
-        (Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers)
-        le ρl' := by
-      obtain ⟨c0, L, posL, hL, hst, hstep⟩ := hreach
-      exact ⟨c0, L, posL, by omega, hst, hstep⟩
-    exact .inl (complete_nil_switch_edge lookup targetLookup layout start targetBlockLookup
-      heNil htpNil hok hback hres hreach0 hkeep words raws)
+    cases hwx : R.varWidth source.fn x with
+    | none =>
+      rw [switchRaw_nil_eq hwx haltsOk hdOk] at lowering
+      have hnotFused : ¬ Fused R.base fd x := by
+        intro hfx
+        obtain ⟨blk', b', pre', c', a', b'', alts', d', hbl', hfus', htm'⟩ := hfx
+        have huniq : blk' = source.blk := by
+          obtain ⟨y', op', alts'', d'', hbody', _, htm'', hcnt, _⟩ := fusable_some hfus'
+          have hyx : y' = x := by rw [htm'] at htm''; cases htm''; rfl
+          subst y'
+          by_cases hne : blk' = source.blk
+          · exact hne
+          · exfalso
+            have huse1 : x ∈ blockUses b' := by
+              simp only [blockUses, List.mem_append, htm']; right; simp [Cfg.Check.termVars]
+            have huse2 : x ∈ blockUses block := by
+              simp only [blockUses, List.mem_append, hterm]; right; simp [Cfg.Check.termVars]
+            have hge2 : 2 ≤ (useCounts fd).getD x 0 :=
+              useCounts_ge_two_rc hbl' blockLookup hne huse1 huse2
+            omega
+        subst huniq; rw [blockLookup] at hbl'; cases hbl'; rw [hf] at hfus'; cases hfus'
+      obtain ⟨pe, le, ρl', hok, hback, hres, hreach, hkeep⟩ :=
+        hunfused targetLookup held lowering labeled opened extension hsup hnotFused hwx
+      have hreach0 : ReachesEdge lp source.fn function mem context callers off
+          (Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers)
+          le ρl' := by
+        obtain ⟨c0, L, posL, hL, hst, hstep⟩ := hreach
+        exact ⟨c0, L, posL, by omega, hst, hstep⟩
+      exact .inl (complete_nil_switch_edge lookup targetLookup layout start targetBlockLookup
+        heNil htpNil hok hback hres hreach0 hkeep words raws)
+    | some wx =>
+      rcases hxOk with hnone | ⟨hdisj, hneNil, hnatAlts⟩
+      · rw [hwx] at hnone; cases hnone
+      · obtain ⟨u, hρx, hrawX⟩ := raws.word hval hwx
+        obtain ⟨n, rfl, hltWx, rfl⟩ := hrawX.lit
+        have hlt64 : n < 2 ^ 64 := Nat.lt_of_lt_of_le hltWx (by cases wx <;> decide)
+        have hkeyNat : (n = 0 ∧ R.base.known.natZero = some key) ∨
+            (n ≠ 0 ∧ R.base.known.natSucc = some key) := by
+          cases n with
+          | zero =>
+            cases hnz : R.base.known.natZero <;> simp [Own.RVal.asCtor, hnz] at hctor
+            exact .inl ⟨rfl, by rw [hctor.1]⟩
+          | succ m =>
+            cases hns : R.base.known.natSucc <;> simp [Own.RVal.asCtor, hns] at hctor
+            exact .inr ⟨Nat.succ_ne_zero m, by rw [hctor.1]⟩
+        unfold LowerRaw.switchRaw at lowering
+        have hsk := mapM_switchKindRaw_nat (f := source.fn) (R := R) (src := source.blk) hdisj alts state hnatAlts
+        rw [run_bind_eq hsk] at lowering
+        let es := alts.map fun (k, e') => (if R.base.known.natZero == some k then KeyKind.zero else KeyKind.succ, e')
+        have hfiltEq : es.filter (·.1.isNat) = es := by
+          apply List.filter_eq_self.mpr
+          intro q hq
+          obtain ⟨⟨k, e'⟩, _, rfl⟩ := List.mem_map.1 hq
+          dsimp only
+          split <;> rfl
+        have hnotEmpty : (!es.isEmpty) = true := by
+          cases alts with
+          | nil => exact absurd rfl hneNil
+          | cons _ _ => rfl
+        have hesOk : ∀ q ∈ es, q.2.args = [] ∧ q.2.back = decide (q.2.target ≤ source.blk) := by
+          intro q hq
+          obtain ⟨⟨k, e'⟩, hke, rfl⟩ := List.mem_map.1 hq
+          exact haltsOk (k, e') hke
+        have hdR : (d.mapM (LowerRaw.edgeRaw source.fn R source.blk)).run state =
+            .ok (d.map fun e' => (⟨.blk e'.target, []⟩ : PEdge), state) := by
+          cases d with
+          | none => rfl
+          | some e' =>
+            obtain ⟨hnil, hback⟩ := hdOk e' rfl
+            have h1 := (edgeRaw_nil_eq (f := source.fn) (R := R) (src := source.blk) hnil hback state).1
+            simp only [StateT.run] at h1
+            simp [Option.mapM_some, StateT.run, Functor.map, StateT.map, bind, Except.bind, pure,
+              Except.pure, h1]
+        dsimp only at lowering
+        have hlowNat : (do
+            let es' ← es.mapM fun (p : KeyKind × Cfg.Edge) => do
+              pure (p.1, ← LowerRaw.edgeRaw source.fn R source.blk p.2)
+            let dd ← d.mapM (LowerRaw.edgeRaw source.fn R source.blk)
+            if (R.varWidth source.fn x).isSome then Lower.natSwitchRaw x es' dd
+            else Lower.natSwitch x es' dd).run state = .ok ((), final) := by
+          simpa only [es, hfiltEq, hnotEmpty, beq_self_eq_true, ↓reduceIte] using lowering
+        rw [run_bind_eq (mapM_edgeRaw_nat_nil_eq es state hesOk), run_bind_eq hdR] at hlowNat
+        simp only [hwx, Option.isSome_some, ↓reduceIte] at hlowNat
+        have hesMap : (es.map fun p => (p.1, (⟨.blk p.2.target, []⟩ : PEdge))) =
+            alts.map fun (k, e') =>
+              (if R.base.known.natZero == some k then KeyKind.zero else KeyKind.succ, (⟨.blk e'.target, []⟩ : PEdge)) := by
+          simp [es, List.map_map]
+        rw [hesMap] at hlowNat
+        have hpick := natPickRaw_of_selectEdge hdisj hnatAlts hlt64 hkeyNat hsel
+        obtain ⟨le, hres, hreach⟩ := natSwitchRaw_reaches targetLookup held hlowNat (Grows.refl _) extension hρx hpick
+        have hbackE : e.back = decide (e.target ≤ source.blk) := by
+          have hmem : ∀ (l : List (Key.CtorKey × Cfg.Edge)), Cfg.selectEdge key l d = some e →
+              (∃ k, (k, e) ∈ l) ∨ d = some e := by
+            intro l
+            induction l with
+            | nil => intro h; exact .inr h
+            | cons hd tl ih =>
+              intro h; obtain ⟨k, e'⟩ := hd; simp only [Cfg.selectEdge] at h
+              split at h
+              · cases h; exact .inl ⟨k, by simp⟩
+              · rcases ih h with ⟨k', hk'⟩ | hde
+                · exact .inl ⟨k', List.mem_cons_of_mem _ hk'⟩
+                · exact .inr hde
+          rcases hmem alts hsel with ⟨k, hk⟩ | hde
+          · exact (haltsOk (k, e) hk).2
+          · exact (hdOk e hde).2
+        have hokE : EdgeOk chunk source.fn R.base e ⟨.blk e.target, []⟩ :=
+          .inl ⟨[], by simp [Lower.operandsAt, heNil, pure, Except.pure], rfl⟩
+        have hreach0 : ReachesEdge lp source.fn function mem context callers off
+            (Lir.atState mem context source.fn (off + state.cur) state.acc.length target.env callers)
+            le target.env := by
+          obtain ⟨c0, L, posL, hL, hst, hstep⟩ := hreach
+          exact ⟨c0, L, posL, by omega, hst, hstep⟩
+        exact .inl (complete_nil_switch_edge lookup targetLookup layout start targetBlockLookup
+          heNil htpNil hokE hbackE hres hreach0 (fun _ _ => rfl) words raws)
   | some p =>
     obtain ⟨init, cond, a, a'⟩ := p
     simp only [hf, List.dropLast_nil, LowerRaw.instrsRaw, StateT.run, bind, StateT.bind, pure,

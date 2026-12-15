@@ -51,8 +51,8 @@ theorem checkCode_bind_of {Δ : JCtx} {Γ Γ' : Ctx} {x : Var} {r : Fir.Rhs} {k 
     (hc : checkCode Δ Γ' k .leaf .leaf false ctors known = .ok ())
     (hr : r.isArrPrim = false := by rfl) :
     checkCode Δ Γ (.bind x r k) .leaf .leaf false ctors known = .ok () := by
-  simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte]
-  rw [bindStep_eq_bindCtx _ _ _ _ _ _ hr, hb]
+  simp only [checkCode, hk, Bool.false_eq_true, ↓reduceIte, Ctx.callDunOk_leaf]
+  rw [bindStepN_false, bindStep_eq_bindCtx _ _ _ _ _ _ hr, hb]
   exact hc
 
 theorem checkCode_jp_of {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured : List Var}
@@ -63,7 +63,7 @@ theorem checkCode_jp_of {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured : L
       .leaf .leaf false ctors known = .ok ())
     (hk : checkCode (Δ.insert j captured) Γ k .leaf .leaf false ctors known = .ok ()) :
     checkCode Δ Γ (.jp j ps captured rec body k) .leaf .leaf false ctors known = .ok () := by
-  simp only [checkCode, hn, ↓reduceIte, pure_bind]
+  simp only [checkCode, hn, ↓reduceIte]
   exact except_bind_of_ok hc (except_bind_of_ok hb hk)
 
 theorem checkCode_jmp_of {Δ : JCtx} {Γ Γ₁ Γ₂ : Ctx} {j : Fir.JoinId} {args : List Arg}
@@ -87,15 +87,16 @@ theorem checkCode_ret_of {Δ : JCtx} {Γ Γ' : Ctx} {a : Arg}
     {ctors : List Lam.CtorInfo} {known : Lam.Known} (h1 : Γ.takeArg a = .ok Γ')
     (h2 : Γ'.closed "return" = .ok ()) :
     checkCode Δ Γ (.ret a) .leaf .leaf false ctors known = .ok () := by
-  simp only [checkCode, Bool.false_eq_true, ↓reduceIte]
-  exact except_bind_of_ok h1 h2
+  cases a <;>
+    simp only [checkCode, Bool.false_and, Bool.false_eq_true, ↓reduceIte] <;>
+    exact except_bind_of_ok h1 h2
 
 theorem checkCode_tcall_of {Δ : JCtx} {Γ Γ' : Ctx} {f : Fir.FunId} {args : List Arg}
     {ctors : List Lam.CtorInfo} {known : Lam.Known}
     (h1 : Γ.takeArgs args = .ok Γ') (h2 : Γ'.closed s!"tail call of f{f}" = .ok ()) :
     checkCode Δ Γ (.tcall f args) .leaf .leaf false ctors known = .ok () := by
   simp only [checkCode, Src.NatMap.getD, Src.NatMap.get?, Option.getD_none, Bool.false_and,
-    Bool.false_eq_true, ↓reduceIte, Ctx.takeOwnedUniqueArgs_nil_us, Ctx.takeOwnedArgs_nil]
+    Bool.false_eq_true, ↓reduceIte, Ctx.dunArgs, Ctx.takeOwnedUniqueArgs_nil_us, Ctx.takeOwnedArgs_nil]
   refine except_bind_of_ok h1 ?_
   have htb : Γ'.checkTailBorrowed [] args = .ok () := by
     cases args with
@@ -180,8 +181,8 @@ theorem Canon.avail (h : Canon Γ Δ live joins imm arities) {y : Var} (hy : y �
     Γ.avail y = true := by
   apply shape_avail h.shape
   cases hi : Γ.isImm y
-  · right; simp [hy, hi]
-  · left; simp [hi]
+  · right; simp [hy]
+  · left; simp
 
 /-- The producer's next immediates, for a binding that is not a primitive. -/
 theorem Canon.immNext (h : Canon Γ Δ live joins imm arities) (x : Var) (b : Bool) :
@@ -253,9 +254,9 @@ theorem Canon.enter (h : Canon Γ Δ live joins imm arities) (j : Fir.JoinId) (p
       fun j' C hC => ?_, fun j' m hm => ?_, hn⟩
   · rw [htok, himm]
     by_cases hx : x ∈ Γ.entered live ps
-    · rw [ite_cond_eq_true _ _ (eq_true hx), ite_cond_eq_true _ _ (eq_true ((hmem x).mp hx))]
-    · rw [ite_cond_eq_false _ _ (eq_false hx),
-        ite_cond_eq_false _ _ (eq_false (fun h' => hx ((hmem x).mpr h')))]
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true hx), ite_eq_left_of_eq_true _ _ (eq_true ((hmem x).mp hx))]
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false hx),
+        ite_eq_right_of_eq_false _ _ (eq_false (fun h' => hx ((hmem x).mpr h')))]
   · have hx' : (Γ.enter live ps).isImm x = true := hx
     simp [hx']
   · by_cases hx' : x ∈ Γ.entered live ps
@@ -303,8 +304,8 @@ theorem Canon.copiesTake (h : Canon Γ Δ live joins imm arities) (args : List A
   · have hl : y ∈ live := hargs y (heapArgs_sub imm args y hy)
     refine ⟨?_, hl⟩
     cases hi : Γ.isImm y
-    · right; simp [hl, hi]
-    · left; simp [hi]
+    · right; simp [hl]
+    · left; simp
   · refine hk Γ₁ ⟨_, h₁⟩ ?_
     have hc : ∀ y, Γ.isImm y = false → (argVars args).count y ≤
         (if y ∈ live ∧ Γ.isImm y = false then 1 else 0) +
@@ -316,8 +317,8 @@ theorem Canon.copiesTake (h : Canon Γ Δ live joins imm arities) (args : List A
     obtain ⟨Γ₂, ht, _, h₂⟩ := check_takeArgs args h₁ hc (fun y hy => hargs y hy)
     refine ⟨Γ₂, ht, h₂.congr (fun y => ?_)⟩
     cases hi : Γ.isImm y
-    · simp [hi, heapArgs_count imm args y (h.notImmOfImm hi)]
-    · simp [hi]
+    · simp [heapArgs_count imm args y (h.notImmOfImm hi)]
+    · simp
 
 end
 
@@ -379,23 +380,27 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
         cases hiy : Γ.isImm y
         · cases hwu : (Γ₁.isUniq y && Γ₁.tokens y == 1) with
           | true =>
-            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors = .ok (Γ₂.addUniqOwn x) := by
+            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors =
+                .ok ((Γ₂.addUniqOwn x).markDun x (Γ₁.isDun y && Γ₁.tokens y == 1)) := by
               simp only [bindCtx, hy, hiy₁, hiy, h₁.pbrw y, hwu, Bool.and_false,
                 Bool.false_eq_true, ↓reduceIte] <;> rfl
             refine checkCode_bind_of hknown hb ?_
             have hyi : imm.contains y = false := by simpa using h.notImmOfImm hiy
             rw [show nextImm imm x (.arg (.var y)) = imm by
               simp only [nextImm, isImmRhs, isImmArg, hyi, Bool.false_eq_true, ↓reduceIte]]
-            exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
+            exact lowerCode_checks functions k
+              ((canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub).markDun x _) hk hfk
           | false =>
-            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors = .ok (Γ₂.addOwn x 1) := by
+            have hb : bindCtx Γ₁ x (.arg (.var y)) .leaf .leaf ctors =
+                .ok ((Γ₂.addOwn x 1).markDun x (Γ₁.isDun y && Γ₁.tokens y == 1)) := by
               simp only [bindCtx, hy, hiy₁, hiy, h₁.pbrw y, hwu, Bool.and_false,
                 Bool.false_eq_true, ↓reduceIte] <;> rfl
             refine checkCode_bind_of hknown hb ?_
             have hyi : imm.contains y = false := by simpa using h.notImmOfImm hiy
             rw [show nextImm imm x (.arg (.var y)) = imm by
               simp only [nextImm, isImmRhs, isImmArg, hyi, Bool.false_eq_true, ↓reduceIte]]
-            exact lowerCode_checks functions k (canon_bindOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
+            exact lowerCode_checks functions k
+              ((canon_bindOwn h hx' h₂ h.immIn imm h.immSub).markDun x _) hk hfk
         · have hΓ : Γ₁ = Γ₂ := by simp [Ctx.take, hiy₁, hiy] at hy; exact hy
           subst hΓ
           cases huy : Γ₁.isUniq y with
@@ -433,11 +438,13 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
       rintro Γ₁ ⟨t₁, h₁⟩ ⟨Γ₂, ht, h₂⟩
       have hknown := shape_unknown h₁ hx' hxi
       cases hc : c.arity == 0
-      · have hb : bindCtx Γ₁ x (.ctor c args) .leaf .leaf ctors = .ok (Γ₂.addUniqOwn x) := by
+      · have hb : bindCtx Γ₁ x (.ctor c args) .leaf .leaf ctors =
+            .ok ((Γ₂.addUniqOwn x).markDun x (Γ₁.allDun args)) := by
           simp only [bindCtx, hc, Bool.false_eq_true, ↓reduceIte, ht] <;> rfl
         refine checkCode_bind_of hknown hb ?_
         rw [show nextImm imm x (.ctor c args) = imm by simp [nextImm, isImmRhs, hc]]
-        exact lowerCode_checks functions k (canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub) hk hfk
+        exact lowerCode_checks functions k
+          ((canon_bindUniqOwn h hx' h₂ h.immIn imm h.immSub).markDun x _) hk hfk
       · have hnil : args = [] := by
           rw [beq_iff_eq] at hc
           rw [hc] at hlen
@@ -495,7 +502,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
             simp only [bindCtx, hneed, hiy, h.shape.pbrw y, Bool.false_eq_true, ↓reduceIte] <;> rfl
           refine checkCode_bind_of hknown hb ?_
           let Γb := (Γ.setBorrow x).setProj x y c i
-          have hs₂ : Shape ({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x } : Ctx)
+          have hs₂ : Shape ({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x, dun := interSet Γb.imm (Γb.dun.erase x) } : Ctx)
               (fun z => Γ.isImm z) (fun z => if z ∈ live ∧ Γ.isImm z = false then 1 else 0)
               (· ∈ live) := by
             refine h.shape.same rfl rfl rfl (fun z => ?_) rfl rfl
@@ -509,7 +516,7 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
           have hbx : Γb.borrowed x = true := by
             simp [Γb, Ctx.borrowed_eq, Ctx.brw_setBorrow]
           have hinc : Γb.inc x 1 =
-              .ok (({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x } : Ctx).addOwn x 1) := by
+              .ok (({ Γb with brw := Γb.brw.erase x, uniq := Γb.uniq.erase x, dun := interSet Γb.imm (Γb.dun.erase x) } : Ctx).addOwn x 1) := by
             have hix : Γb.isImm x = false := by simpa [Γb] using hxi
             have htx' : Γb.tokens x = 0 := by simpa [Γb] using htx
             have hpx : Γb.isPbrw x = false := h.shape.pbrw x
@@ -601,11 +608,11 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
     obtain ⟨Γ₂, h2, h₂⟩ := check_takeVars C hCn h₁ hpre
     refine checkCode_jmp_of (by rw [h.jctx j, hC]) h1 h2 (shape_closed h₂ (fun y => ?_) _)
     cases hi : Γ.isImm y
-    · simp only [hi, Bool.false_eq_true, ↓reduceIte]
+    · simp only [Bool.false_eq_true, ↓reduceIte]
       rw [ht y hi]
       omega
     · have h0 : t' y = 0 := hs.immZero y hi
-      simp only [hi, ↓reduceIte, Nat.sub_zero, h0]
+      simp only [↓reduceIte, Nat.sub_zero, h0]
   | .case x alts d, Γ, Δ, live, joins, imm, arities, h, hs, hfree => by
     simp only [scopeOk, Bool.and_eq_true] at hs
     obtain ⟨⟨hx, ha⟩, hd⟩ := hs
@@ -624,11 +631,11 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
     rw [takeArgs_single] at h1
     refine checkCode_ret_of h1 (shape_closed h₁ (fun y => ?_) _)
     cases hi : Γ.isImm y
-    · simp only [hi, Bool.false_eq_true, ↓reduceIte]
+    · simp only [Bool.false_eq_true, ↓reduceIte]
       rw [ht y hi]
       simp
     · have h0 : t' y = 0 := hs'.immZero y hi
-      simp only [hi, ↓reduceIte, Nat.sub_zero, h0]
+      simp only [↓reduceIte, Nat.sub_zero, h0]
   | .tcall f args, Γ, Δ, live, joins, imm, arities, h, hs, _ => by
     simp only [scopeOk, Bool.and_eq_true, decide_eq_true_eq] at hs
     obtain ⟨_, hall⟩ := hs
@@ -640,11 +647,11 @@ theorem lowerCode_checks (functions : Signatures) {ctors : List Lam.CtorInfo} {k
     obtain ⟨Γ₁, h1, _, h₁⟩ := check_takeArgs args hs' hc hargs
     refine checkCode_tcall_of h1 (shape_closed h₁ (fun y => ?_) _)
     cases hi : Γ.isImm y
-    · simp only [hi, Bool.false_eq_true, ↓reduceIte]
+    · simp only [Bool.false_eq_true, ↓reduceIte]
       rw [ht y hi]
       simp
     · have h0 : t' y = 0 := hs'.immZero y hi
-      simp only [hi, ↓reduceIte, Nat.sub_zero, h0]
+      simp only [↓reduceIte, Nat.sub_zero, h0]
   | .trap, Γ, Δ, live, joins, imm, arities, h, _, _ => by
     simp only [lowerCode]
     exact canonical_transfer h [] (List.nil_sublist _) [] (fun _ hy => by simp [argVars] at hy) _
@@ -729,7 +736,7 @@ theorem checkBodyE_of {fd : Fir.Fun} {body : Code} {ctors : List Lam.CtorInfo} {
     (hc : checkCode .leaf (Ctx.entry (fd.params.map (·.1))) body .leaf .leaf false ctors known = .ok ()) :
     checkBodyE fd body .leaf [] .leaf ([], false) ctors known = .ok () := by
   unfold checkBodyE
-  simp only [he, ↓reduceIte, pure_bind]
+  simp only [he, ↓reduceIte]
   rw [Ctx.entryWith_all_false _ [] rfl]
   cases checkCode .leaf (Ctx.entry (fd.params.map (·.1))) body .leaf .leaf false ctors known
       (inferJUniq (Ctx.entry (fd.params.map (·.1))) body .leaf .leaf ctors known) with

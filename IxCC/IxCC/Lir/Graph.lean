@@ -12,7 +12,7 @@ Dominator sets are bitsets (`Nat`) computed by the iterative data-flow
 equations in reverse postorder. Each pass that changes something removes at
 least one bit, so `n² + 2` passes always reach the fixpoint.
 
-Kernel-evaluable style (`IxCCTests/Recheck/Audit.lean`, on the path of `RcReplay.run`):
+Kernel-evaluable style (`IxCCTests/Recheck/Audit.lean`, on the path of `RcReplay.runUnified`):
 the blocks are folded as a list, arrays are built from lists, and no library `Array`
 loop (`Array.foldl`, `Array.map`, `for … in` over an array) or hash map is used.
 -/

@@ -205,7 +205,7 @@ theorem fuel_enough {φ size k : Nat} (h : φ ≤ size) : φ + k * (size + 1) < 
 /-- A frame's position: function, label, instruction. -/
 def lirPos (fr : Lir.Frame) : Nat × Nat × Nat := (fr.fn, fr.label, fr.pos)
 
-theorem xv_edge_move {p : VProgram} {f : Func VReg} {s s' : Lir.State} {fr : Lir.Frame}
+theorem xv_edge_move {p : VProgram} {f : Func VReg} {s s' : Xv.State} {fr : Lir.Frame}
     {rest : List Lir.Frame} {ρ : Lir.Env} {e : Edge VReg} {c : Bool} {blk : Block VReg}
     (hf : p.funcs[fr.fn]? = some f) (hb : f.blocks[fr.label]? = some blk)
     (h : Xv.takeEdge f s fr rest ρ e = .next s' c) :
@@ -214,7 +214,7 @@ theorem xv_edge_move {p : VProgram} {f : Func VReg} {s s' : Lir.State} {fr : Lir
   exact Move.edge hf hb hb'
 
 /-- Every Xv `next` step is a move. -/
-theorem xv_move {p : VProgram} {s s' : Lir.State} {c : Bool} (h : Xv.step p s = .next s' c) :
+theorem xv_move {p : VProgram} {s s' : Xv.State} {c : Bool} (h : Xv.step p s = .next s' c) :
     Move p (s.stack.map lirPos) (s'.stack.map lirPos) c := by
   unfold Xv.step at h
   cases hst : s.stack with
@@ -274,7 +274,7 @@ theorem xv_move {p : VProgram} {s s' : Lir.State} {c : Bool} (h : Xv.step p s = 
     | trap => simp [hT] at h
 
 /-- The potential of an Xv state: the positions left to its frames. -/
-def potential (p : VProgram) (s : Lir.State) : Nat := p.potential (s.stack.map lirPos)
+def potential (p : VProgram) (s : Xv.State) : Nat := p.potential (s.stack.map lirPos)
 
 theorem potential_step (p : VProgram) :
     Sem.Potential (Xv.step p) (fun _ => True) (potential p) p.size where
@@ -282,7 +282,7 @@ theorem potential_step (p : VProgram) :
   charge _ h := ⟨trivial, (xv_move h).potential.2⟩
 
 /-- `Xv.eval` from an initial state is its clocked outcome. -/
-theorem runs_eval {p : VProgram} {args : List Word} {mem : X86.Memory} {ctx : Word} {s : Lir.State}
+theorem runs_eval {p : VProgram} {args : List Word} {mem : X86.Memory} {ctx : Word} {s : Xv.State}
     (h : Xv.State.initial p args mem ctx = some s) :
     Sem.Runs (Xv.step p) s (fun k => Xv.eval p k args mem ctx) := by
   have hφ : potential p s ≤ p.size := by
@@ -375,33 +375,34 @@ theorem execBound_ctl {parts : List (X86.Op × List (Bound Loc))} {regs : Regs} 
   obtain ⟨-, rfl, -, -⟩ := h
   exact writeBacks_ctl hrf
 
-theorem execInst_ctl {regs : Regs} {fr : Frame} {mem : X86.Memory} {ctx : Word} {x : Inst Loc}
-    {regs' : Regs} {fr' : Frame} {mem' : X86.Memory} (h : execInst regs fr mem ctx x = some (regs', fr', mem')) :
+theorem execInst_ctl {regs : Regs} {fr : Frame} {xmms : X86.Xmms} {mem : X86.Memory} {ctx : Word} {x : Inst Loc}
+    {regs' : Regs} {fr' : Frame} {xmms' : X86.Xmms} {mem' : X86.Memory}
+    (h : execInst regs fr xmms mem ctx x = some (regs', fr', xmms', mem')) :
     fr'.fn = fr.fn ∧ fr'.label = fr.label := by
   cases x with
   | op o defs args =>
     simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨_, -, ⟨r₁, f₁, m₁, fl₁⟩, hx, h⟩ := h
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl, -⟩ := h
+    obtain ⟨-, rfl, -, -⟩ := h
     exact execBound_ctl hx
   | chain parts =>
     simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨_, -, ⟨r₁, f₁, m₁, fl₁⟩, hx, h⟩ := h
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl, -⟩ := h
+    obtain ⟨-, rfl, -, -⟩ := h
     exact execBound_ctl hx
   | fused p pargs c defs cargs =>
     simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨_, -, _, -, ⟨r₁, f₁, m₁, fl₁⟩, hx, h⟩ := h
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl, -⟩ := h
+    obtain ⟨-, rfl, -, -⟩ := h
     exact execBound_ctl hx
   | move dst src =>
     simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨_, -, ⟨r₁, f₁⟩, hw, h⟩ := h
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl, -⟩ := h
+    obtain ⟨-, rfl, -, -⟩ := h
     exact write_ctl hw
   | zero y =>
     simp only [execInst] at h
@@ -409,9 +410,51 @@ theorem execInst_ctl {regs : Regs} {fr : Frame} {mem : X86.Memory} {ctx : Word} 
     · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
       obtain ⟨_, -, _, -, h⟩ := h
       simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨-, rfl, -⟩ := h
+      obtain ⟨-, rfl, -, -⟩ := h
       exact ⟨rfl, rfl⟩
     · simp at h
+  | vec16 op dst s1 s2 =>
+    simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, _, -, -, rfl, -, -⟩ := h
+    exact ⟨rfl, rfl⟩
+  | vec vi =>
+    have hfr : fr' = fr := by
+      cases vi <;> simp only [execInst, execVecInst] at h
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+        obtain ⟨_, -, h⟩ := h; split at h <;> simp_all
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+        obtain ⟨_, -, _, -, h⟩ := h; split at h <;> simp_all
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, -, -, rfl, -, -⟩ := h; rfl
+      · simp only [pure, Option.some.injEq, Prod.mk.injEq] at h; exact h.2.1.symm
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, -, _, -, -, rfl, -, -⟩ := h; rfl
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, -, -, rfl, -, -⟩ := h; rfl
+      · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨_, -, -, rfl, -, -⟩ := h; rfl
+      · split at h
+        · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, -, _, -, -, rfl, -, -⟩ := h; rfl
+        · cases h
+      · split at h
+        · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, -, _, -, -, rfl, -, -⟩ := h; rfl
+        · cases h
+      · split at h
+        · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, -, _, -, -, rfl, -, -⟩ := h; rfl
+        · cases h
+      · split at h
+        · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, -, _, -, -, rfl, -, -⟩ := h; rfl
+        · cases h
+      · split at h
+        · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨_, -, _, -, -, rfl, -, -⟩ := h; rfl
+        · cases h
+    rw [hfr]; exact ⟨rfl, rfl⟩
   | call g args rets => simp [execInst] at h
 
 /-- A frame's position: function, label, instruction. -/

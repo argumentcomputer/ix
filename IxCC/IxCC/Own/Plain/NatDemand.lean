@@ -96,11 +96,13 @@ def rhsPureNoTrap : Rhs → Bool
   | .prim op _ => !op.isArr || op == .arr .size
   | .call _ _ => false
 
-/-- Whether `r` produces an array-borrowed value (`arrGet`) eligible for immediate `Nat`-demand
-narrowing. Constructor projections (`proj`) are intentionally excluded so contiguous `proj` chains
-in FBIP `reset`/`reuse` matchers (`Own.Plain.Live`) are never split. -/
-def rhsIsBorrow : Rhs → Bool
+/-- Whether `r` followed by `body` is eligible for immediate `Nat`-demand narrowing:
+`arrGet` anywhere, or a constructor projection `.proj` immediately feeding `.jmp` (which
+never splits a contiguous `.proj` chain used by FBIP `reset`/`reuse`). -/
+def rhsIsBorrowFor (r : Rhs) (body : Code) : Bool :=
+  match r with
   | .prim (.arr .get) _ => true
+  | .proj _ _ _ => match body with | .jmp _ _ => true | _ => false
   | _ => false
 
 /-- Whether a primitive reading a value demands it as a tagged `Nat`: a `Nat` arithmetic or bitwise
@@ -181,7 +183,7 @@ demanded as `Nat`s. Every inserted binder receives a distinct fresh variable `�
 def insertGuards (J : Src.NatMap (List Bool)) (nextV : Nat) : Code → Code × Nat
   | .bind x r body =>
     let (body', nv1) := insertGuards J nextV body
-    if rhsIsBorrow r && !alreadyScalarUse x body && demandsNat J x body then
+    if rhsIsBorrowFor r body && !alreadyScalarUse x body && demandsNat J x body then
       (.bind x r (.bind nv1 (.prim .natLor [.var x, .lit (.nat 0)]) body'), nv1 + 1)
     else
       (.bind x r body', nv1)

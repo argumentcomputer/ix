@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Live
 import IxCC.Own.Plain.Certificate
+import IxCC.Own.Plain.Semantics
 
 /-! # Tests for the production liveness-based ownership producer (`IxCC.Own.Plain.Live`)
 
@@ -151,6 +152,20 @@ private partial def hasStaticReuse : Code → Bool
   | .case _ alts d => alts.any (fun | .mk _ b => hasStaticReuse b) || (d.map hasStaticReuse |>.getD false)
   | .jmp .. | .ret _ | .tcall .. | .trap => false
 
+/-- Source and owned outcomes agree: equal complete values on success, the same failure kind
+otherwise. -/
+private def sameOutcome : Sem.Result Fir.Val → Sem.Result (Own.RVal × Own.Heap) → Bool
+  | .ok expected, .ok (v, heap) => heap.value? v == some expected
+  | .timeout, .timeout | .trap, .trap | .stuck, .stuck => true
+  | .resource x, .resource y => decide (x = y)
+  | _, _ => false
+
+/-- The checker refused `candidate` with an error naming `reason`. -/
+private def refusedFor (F : Fir.Program) (candidate : Src.NatMap Code) (reason : String) : Bool :=
+  match checkMapE F candidate with
+  | .ok _ => false
+  | .error e => (e.splitOn reason).length > 1
+
 /-- Runtime checks for `IxCC.Own.Plain.Live` (called from `tests-own-owned`). Returns failure messages. -/
 def runChecks : Array String := Id.run do
   let mut errs : Array String := #[]
@@ -164,7 +179,7 @@ def runChecks : Array String := Id.run do
     let m := liveMap P
     if !checkOwned P m then
       errs := errs.push s!"live-unit/{label}: checkOwned refused"
-    match Certificate.decode P (Certificate.encode m) with
+    match Certificate.decode P (Certificate.proposal m) with
     | .ok back =>
       if !bodyMapEq back m then errs := errs.push s!"live-unit/{label}: certificate round trip differs"
     | .error e => errs := errs.push s!"live-unit/{label}: certificate decode failed: {e}"
@@ -207,7 +222,7 @@ def runChecks : Array String := Id.run do
     errs := errs.push s!"borrow-unit/infer: expected f1 borrows [true, true], got {repr (bSigs.getD 1 [])}"
   if !checkOwned borrowProg bBodies bSigs then
     errs := errs.push "borrow-unit/infer: checkOwned refused liveMapWith output"
-  match Certificate.decodeWith borrowProg (Certificate.encodeWith bBodies bSigs) with
+  match Certificate.decodeWith borrowProg (Certificate.proposalWith bBodies bSigs) with
   | .ok (backM, backB) =>
     if !bodyMapEq backM bBodies || backB.getD 1 [] != [true, true] then
       errs := errs.push "borrow-unit/v2-cert: round trip differs"
@@ -260,7 +275,7 @@ def runChecks : Array String := Id.run do
   if checkOwned badConsumeProg badConsume aliasBorrows then
     errs := errs.push "borrow-unit/neg-consume: returning borrowed param without inc was accepted"
   -- Track A4: dynamic `reset`/`reuse`, static `@[unique]` unconditional reuse, certificate v3
-  -- (`encodeFull`/`decodeFull`), and negative safety controls.
+  -- (`proposalFull`/`decodeFull`), and negative safety controls.
   -- Positive 1: dynamic `reset`/`reuse` on tail-recursive list reverse (`revAux`).
   let revAux : Fir.Fun :=
     { (default : Fir.Fun) with
@@ -288,7 +303,7 @@ def runChecks : Array String := Id.run do
     errs := errs.push "reuse-unit/rev: checkOwned refused liveMapFull output"
   if !(revBodies.get? 1 |>.map hasReuse |>.getD false) then
     errs := errs.push "reuse-unit/rev: expected reset/reuse in revAux"
-  match Certificate.decodeFull revProg (Certificate.encodeFull revProg revBodies revBorrows revUniqs) with
+  match Certificate.decodeFull revProg (Certificate.proposalFull revProg revBodies revBorrows revUniqs) with
   | .ok (backM, backB, backU) =>
     let sameBorrow := (List.range 2).all fun idx =>
       (backB.getD 1 []).getD idx false == (revBorrows.getD 1 []).getD idx false
@@ -325,7 +340,7 @@ def runChecks : Array String := Id.run do
     errs := errs.push s!"reuse-unit/static-uniq: expected swapUniq uniqs ([true], true), got {repr (uUniqs.getD 1 ([], false))}"
   if !(uBodies.get? 1 |>.map hasStaticReuse |>.getD false) then
     errs := errs.push "reuse-unit/static-uniq: expected static uniq=true reset/reuse in swapUniq"
-  match Certificate.decodeFull uniqProg (Certificate.encodeFull uniqProg uBodies uBorrows uUniqs) with
+  match Certificate.decodeFull uniqProg (Certificate.proposalFull uniqProg uBodies uBorrows uUniqs) with
   | .ok (backM, _, backU) =>
     if !bodyMapEq backM uBodies || backU.getD 1 ([], false) != ([true], true) then
       errs := errs.push "reuse-unit/static-uniq-v3-cert: round trip differs"
@@ -424,24 +439,84 @@ def runChecks : Array String := Id.run do
       none
   if checkOwned natResetProg (Src.NatMap.ofList [(0, dynSwapBody)]) then
     errs := errs.push "reuse-unit/neg-nat-reset: resetting known.natSucc ctor was accepted"
-  -- Neg 6: reset without `case` proving constructor identity (`ctorOf` missing).
-  let noCaseProg : Fir.Program :=
-    let fd : Fir.Fun :=
-      { (default : Fir.Fun) with
-        params := [(0, .tobj)]
-        body := .bind 1 (.proj 0 consKey 0)
-          (.bind 2 (.proj 0 consKey 1)
-            (.bind 3 (.ctor consInfo [.var 2, .var 1]) (.ret (.var 3))))
-        vars := 4 }
-    { funs := Src.NatMap.ofList [(0, fd)], size := 1, exports := [0]
-      ctors := [{ key := consKey, tag := 1, arity := 2 }], known := {} }
-  let noCaseBody : Code :=
+  -- Neg 6: reset of a parameter whose constructor nothing establishes: no enclosing `case` arm and
+  -- no projection of it. The source never inspects `v0`, so it succeeds on every input, and the
+  -- reset would recycle a cell of unknown layout as a `cons` cell. The twin under `case 0 [cons]`
+  -- is accepted, so the refusal is due to the missing constructor identity alone.
+  let noCtorFir : Fir.Code :=
+    .bind 1 (.ctor consInfo [.lit (.nat 0), .lit (.nat 0)]) (.ret (.var 1))
+  let noCtorOwn : Code :=
+    .reset 0 0 consInfo [none, none] false
+      (.reuse 1 0 consInfo [.lit (.nat 0), .lit (.nat 0)] false (.ret (.var 1)))
+  let consOnly : List Lam.CtorInfo := [{ key := consKey, tag := 1, arity := 2 }]
+  let oneFun (body : Fir.Code) (vars : Nat) (ctors : List Lam.CtorInfo) : Fir.Program :=
+    let fd : Fir.Fun := { (default : Fir.Fun) with params := [(0, .tobj)], body, vars }
+    { funs := Src.NatMap.ofList [(0, fd)], size := 1, exports := [0], ctors, known := {} }
+  let noCtorProg := oneFun noCtorFir 2 consOnly
+  let noCtorMap := Src.NatMap.ofList [(0, noCtorOwn)]
+  if checkOwned noCtorProg noCtorMap then
+    errs := errs.push "reuse-unit/neg-no-ctorof: reset with no case arm or projection establishing the constructor was accepted"
+  else if !refusedFor noCtorProg noCtorMap "is not known to have constructor tag" then
+    errs := errs.push "reuse-unit/neg-no-ctorof: refused, but not for the missing constructor identity"
+  let caseTwinProg := oneFun (.case 0 [.mk consKey noCtorFir] none) 2 consOnly
+  if !checkOwned caseTwinProg (Src.NatMap.ofList [(0, .case 0 [.mk consKey noCtorOwn] none)]) then
+    errs := errs.push "reuse-unit/neg-no-ctorof: the case-refined twin was refused"
+  -- Neg 6b: a projection under a different constructor (`box1`) establishes `box1`, not `cons`; a
+  -- `cons` reset of the projected cell is refused.
+  let wrongKeyFir : Fir.Code :=
+    .bind 1 (.proj 0 box1Key 0) (.bind 2 (.ctor consInfo [.var 1, .lit (.nat 0)]) (.ret (.var 2)))
+  let wrongKeyOwn : Code :=
+    .bind 1 (.proj 0 box1Key 0)
+      (.reset 0 0 consInfo [none, none] false
+        (.reuse 2 0 consInfo [.var 1, .lit (.nat 0)] false (.ret (.var 2))))
+  let wrongKeyProg := oneFun wrongKeyFir 3
+    [{ key := box1Key, tag := 2, arity := 1 }, { key := consKey, tag := 1, arity := 2 }]
+  let wrongKeyMap := Src.NatMap.ofList [(0, wrongKeyOwn)]
+  if checkOwned wrongKeyProg wrongKeyMap then
+    errs := errs.push "reuse-unit/neg-proj-wrong-ctor: reset under a projection of another constructor was accepted"
+  else if !refusedFor wrongKeyProg wrongKeyMap "is not known to have constructor tag" then
+    errs := errs.push "reuse-unit/neg-proj-wrong-ctor: refused, but not for the constructor mismatch"
+  -- Pos: a successful `.proj x consKey i` establishes that `x` holds `cons` (Fir's `proj` is stuck
+  -- on any other constructor), so a reset after projections with no enclosing `case` is accepted.
+  -- Differential: on a `cons` argument both sides return the same value; on a same-arity `pair`
+  -- argument both are stuck at the projection.
+  let pairKey : Key.CtorKey := .src 12
+  let pairInfo : Fir.CtorInfo := { key := pairKey, tag := 0, nobj := 2, fieldKinds := [.shared, .shared] }
+  let projFd : Fir.Fun :=
+    { (default : Fir.Fun) with
+      params := [(0, .tobj)]
+      body := .bind 1 (.proj 0 consKey 0)
+        (.bind 2 (.proj 0 consKey 1)
+          (.bind 3 (.ctor consInfo [.var 2, .var 1]) (.ret (.var 3))))
+      vars := 4 }
+  let wrapFd (c : Fir.CtorInfo) : Fir.Fun :=
+    { (default : Fir.Fun) with
+      params := [(0, .tobj)]
+      body := .bind 1 (.ctor c [.var 0, .lit (.nat 7)]) (.bind 2 (.call 0 [.var 1]) (.ret (.var 2)))
+      vars := 3 }
+  let projProg : Fir.Program :=
+    { funs := Src.NatMap.ofList [(0, projFd), (1, wrapFd consInfo), (2, wrapFd pairInfo)]
+      size := 3, exports := [0, 1, 2]
+      ctors := [{ key := consKey, tag := 1, arity := 2 }, { key := pairKey, tag := 0, arity := 2 }]
+      known := {} }
+  let projBody : Code :=
     .bind 1 (.proj 0 consKey 0)
       (.bind 2 (.proj 0 consKey 1)
         (.reset 0 0 consInfo [some 1, some 2] false
           (.reuse 3 0 consInfo [.var 2, .var 1] false (.ret (.var 3)))))
-  if checkOwned noCaseProg (Src.NatMap.ofList [(0, noCaseBody)]) then
-    errs := errs.push "reuse-unit/neg-no-ctorof: reset without case-refined ctor identity was accepted"
+  let projMap := (liveMap projProg).insert 0 projBody
+  if !checkOwned projProg projMap then
+    errs := errs.push "reuse-unit/pos-proj-ctorof: reset after projections establishing the constructor was refused"
+  let projP : Program := { source := projProg, bodies := projMap }
+  for (f, label) in [(1, "cons"), (2, "pair")] do
+    if !sameOutcome (Fir.evalCall projProg 50 f [.lit (.nat 3)])
+        (evalCall projP 50 f [.lit (.nat 3)] ({} : Own.Heap)) then
+      errs := errs.push s!"reuse-unit/pos-proj-ctorof: source and owned outcomes differ on a {label} argument"
+  match Fir.evalCall projProg 50 1 [.lit (.nat 3)], Fir.evalCall projProg 50 2 [.lit (.nat 3)] with
+  | .ok (.ctor c [.lit (.nat 7), .lit (.nat 3)]), .stuck =>
+    if c.key != consKey then
+      errs := errs.push "reuse-unit/pos-proj-ctorof: unexpected source result constructor"
+  | _, _ => errs := errs.push "reuse-unit/pos-proj-ctorof: unexpected source outcomes (want ok cons 7 3, stuck)"
   -- Neg 7: exported function with `@[unique]` parameter in `UniqSigs` must be refused.
   let expUniq : UniqSigs := Src.NatMap.ofList [(0, ([true], false))]
   if checkOwned badStaticProg (Src.NatMap.ofList [(0, dynSwapBody)]) .leaf expUniq then

@@ -42,6 +42,112 @@ theorem WFEnv.ctor_arity {c : CId} {sf : Bool} {lv : Nat} {ind : CId} {cidx np n
     exact hk.symm
   rw [E.arity _ _ hT, hn, keptCount_alias_eq E.wf hd₀ hd ha, Input.keptCount_prof I c q nf]
 
+/-- A registered byte list spine over the pinned `List` constructors is well formed. -/
+theorem WFEnv.wf_byteList (hp : ArrayPinsOk I) (d : Nat) :
+    ∀ bs, RegT T (byteList hp.cNil hp.cCons bs) → Term.WF S d (byteList hp.cNil hp.cCons bs)
+  | [], h => by
+    simp only [byteList] at h ⊢
+    cases h with
+    | con hk _ =>
+      obtain ⟨n, hT⟩ := hk
+      obtain ⟨sf, lv, ty, hd⟩ := hp.dNil
+      have hT' : T (I.ctorKey hp.cNil) n := by unfold Input.ctorKey; rw [hp.aliasNil]; exact hT
+      have ha := E.ctor_arity hd hT' []
+      unfold Input.ctorKey at ha
+      rw [hp.aliasNil] at ha
+      exact ⟨by simpa [Input.keptCount, Input.rank] using ha, trivial⟩
+  | b :: bs, h => by
+    simp only [byteList] at h ⊢
+    cases h with
+    | con hk hf =>
+      obtain ⟨n, hT⟩ := hk
+      obtain ⟨sf, lv, ty, hd⟩ := hp.dCons
+      have hT' : T (I.ctorKey hp.cCons) n := by unfold Input.ctorKey; rw [hp.aliasCons]; exact hT
+      have ha := E.ctor_arity hd hT' []
+      unfold Input.ctorKey at ha
+      rw [hp.aliasCons] at ha
+      exact ⟨by simpa [Input.keptCount, Input.rank, List.range_succ, hp.keptCons0, hp.keptCons1] using ha,
+        trivial, WFEnv.wf_byteList hp d bs (hf _ (by simp)), trivial⟩
+
+/-- A registered `List` spine over the pinned constructors, of well-formed elements, is well
+formed. -/
+theorem WFEnv.wf_listTerm (hp : ArrayPinsOk I) (d : Nat) :
+    ∀ {ts : List Term}, (∀ t ∈ ts, Term.WF S d t) → RegT T (listTerm hp.cNil hp.cCons ts) →
+      Term.WF S d (listTerm hp.cNil hp.cCons ts)
+  | [], _, h => by
+    simp only [listTerm] at h ⊢
+    cases h with
+    | con hk _ =>
+      obtain ⟨n, hT⟩ := hk
+      obtain ⟨sf, lv, ty, hd⟩ := hp.dNil
+      have hT' : T (I.ctorKey hp.cNil) n := by unfold Input.ctorKey; rw [hp.aliasNil]; exact hT
+      have ha := E.ctor_arity hd hT' []
+      unfold Input.ctorKey at ha
+      rw [hp.aliasNil] at ha
+      exact ⟨by simpa [Input.keptCount, Input.rank] using ha, trivial⟩
+  | t :: ts, ht, h => by
+    simp only [listTerm] at h ⊢
+    cases h with
+    | con hk hf =>
+      obtain ⟨n, hT⟩ := hk
+      obtain ⟨sf, lv, ty, hd⟩ := hp.dCons
+      have hT' : T (I.ctorKey hp.cCons) n := by unfold Input.ctorKey; rw [hp.aliasCons]; exact hT
+      have ha := E.ctor_arity hd hT' []
+      unfold Input.ctorKey at ha
+      rw [hp.aliasCons] at ha
+      exact ⟨by simpa [Input.keptCount, Input.rank, List.range_succ, hp.keptCons0, hp.keptCons1] using ha,
+        ht t List.mem_cons_self,
+        WFEnv.wf_listTerm hp d (fun x hx => ht x (List.mem_cons_of_mem _ hx)) (hf _ (by simp)),
+        trivial⟩
+
+omit E in
+theorem regT_listTerm_inv {cNil cCons : CId} :
+    ∀ {ts : List Term}, RegT T (listTerm cNil cCons ts) → ∀ t ∈ ts, RegT T t
+  | [], _, _, ht => by cases ht
+  | t :: ts, h, x, hx => by
+    simp only [listTerm] at h
+    cases h with
+    | con _ hf =>
+      rcases List.mem_cons.1 hx with he | hx
+      · exact he ▸ hf t List.mem_cons_self
+      · exact regT_listTerm_inv (cNil := cNil) (cCons := cCons) (hf _ (by simp)) x hx
+
+omit E in
+theorem wfList_of {d : Nat} : ∀ {ts : List Term}, (∀ t ∈ ts, Term.WF S d t) → Term.WFList S d ts
+  | [], _ => trivial
+  | t :: _, h => ⟨h t List.mem_cons_self, wfList_of fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
+
+omit E in
+theorem valTerms_length : ∀ ws : List Val, (valTerms I ws).length = ws.length
+  | [] => rfl
+  | _ :: ws => by simp [valTerms, valTerms_length ws]
+
+/-- **The term of an erased first-order value whose keys are registered is well formed.** -/
+theorem WFEnv.wf_valTerm (d : Nat) : ∀ {w : Val}, FormV I w → RegT T (valTerm I w) →
+    Term.WF S d (valTerm I w)
+  | _, .lit, _ => trivial
+  | _, .box, _ => trivial
+  | _, .con (c := c) (fs := fs) hd hlen hf, hr => by
+    have hk : I.ctorKey c = .src (I.alias c) := rfl
+    rw [hk, valTerm_src] at hr ⊢
+    cases hr with
+    | con hkr hfs =>
+      obtain ⟨n, hT⟩ := hkr
+      have ha := E.ctor_arity hd (by rw [hk]; exact hT) []
+      rw [hk] at ha
+      refine ⟨by rw [ha, valTerms_length, hlen], wfList_of fun t ht => ?_⟩
+      obtain ⟨f, hfm, rfl⟩ := mem_valTerms ht
+      exact WFEnv.wf_valTerm d (hf f hfm) (hfs _ ht)
+  | _, .arr (xs := xs) _ hp hf, hr => by
+    show Term.WF S d (.prim (.arr .ofList) [listTerm hp.cNil hp.cCons (valTerms I xs)])
+    change RegT T (.prim (.arr .ofList) [listTerm hp.cNil hp.cCons (valTerms I xs)]) at hr
+    cases hr with
+    | prim hargs =>
+      have hl := hargs _ List.mem_cons_self
+      refine ⟨by simp [Prim.arity, Src.ArrOp.arity], E.wf_listTerm hp d (fun t ht => ?_) hl, trivial⟩
+      obtain ⟨x, hx, rfl⟩ := mem_valTerms ht
+      exact WFEnv.wf_valTerm d (hf x hx) (regT_listTerm_inv hl _ ht)
+
 end
 
 theorem prim_arity (op : Src.PrimOp) : (Prim.ofSrc op).arity = op.arity := by
@@ -141,7 +247,7 @@ theorem arrayPrimTerm_wf {depth : Nat} {op : Src.ArrayOp} {bt bf : CId} {v1 v2 v
     rw [← hal] at hn ⊢
     simpa [Input.keptCount, Input.rank] using E.ctor_arity hd hn []
   cases op with
-  | mk | emptyWithCapacity | size | pop =>
+  | mk | emptyWithCapacity | size | pop | toLimbs | ofLimbs =>
     simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
     exact ⟨by simp [Prim.arity, Src.ArrOp.arity], ⟨h1, trivial⟩⟩
   | push | getInternal =>
@@ -178,7 +284,16 @@ theorem tr_wf : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR I G cx t t' → CxO
   | _, _, _, .sort, _, _ => trivial
   | _, _, _, .pi, _, _ => trivial
   | _, _, _, .natLit, _, _ => trivial
-  | _, _, _, .strLit, _, _ => trivial
+  | _, _, _, .strLit _, _, _ => trivial
+  | _, _, _, .strE9 _ hs, _, hr => by
+    simp only [Input.strArrB, Bool.and_eq_true] at hs
+    have hp := arrayPinsOk_of_B hs.1.1.1.2
+    unfold strTerm at hr ⊢
+    cases hr with
+    | prim ha =>
+      exact ⟨by simp [Prim.arity, Src.ArrOp.arity], E.wf_byteList hp _ _ (ha _ (by simp)), trivial⟩
+  | _, _, _, .strForm h hs hf hw, _, hr =>
+    E.wf_valTerm _ (formV_of_vr (G := G) (vr_of_formOkB hf ((strImage_of_form I h hs) ▸ hw)) hf) hr
   | _, _, _, .lam _ hb, hcx, hr => by
     cases hr with
     | lam hr => exact (tr_wf hb hcx.bind hr :)
@@ -320,7 +435,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha'
       exact h₁ b hb
   | _, _, _, _, _, .array (op := op) (bt := bt) (bf := bf) (v1 := v1) (v2 := v2) (v3 := v3)
-      (body := body) _ hp hbf hbt hb hr1 hr2 hr3 hbody, hcx, _, hr => by
+      (body := body) _ hp hbf hbt hb _ hr1 hr2 hr3 hbody, hcx, _, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     have hneName : ∀ {xs : List (Src.Term.Arg × Bool)} {cx₀ cx₁ : Cx} {ls : List Term}
@@ -351,7 +466,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       | lvl => exact .var _
       | name _ => exact absurd rfl (hni _)
     exact hB.wrap (arrayPrimTerm_wf E hp hbf hbt hbody
-      (refR_wf hr1 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr1 (hnn 1)))
+      (refR_wf hr1 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr1 (hnn op.firstArg)))
       (refR_wf hr2 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr2 (hnn 2)))
       (refR_wf hr3 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr3 (hnn 3)))
       hrb)

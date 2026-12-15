@@ -18,13 +18,17 @@
   program reaches finds it there. Under the same switch it adds the stored equations of the
   pinned `Array` operations the roots reach outside theorems, with the `List` helpers a
   consumer's grounding reads (`Ix.Compile.ArrayEquations`); a closure that reaches no `Array`
-  operation is unchanged by them.
+  operation is unchanged by them. Under the same switch it adds the equations of `String.length`
+  and `String.decEq` the roots reach outside theorems (`Ix.Compile.StringEquations`), which the
+  output names among its `equations` with their operations; a closure that reaches neither is
+  unchanged by them.
 -/
 module
 public import Lean.Meta.Eqns
 public import Ix.EnvScope
 public import Ix.Compile.WordEquations
 public import Ix.Compile.ArrayEquations
+public import Ix.Compile.StringEquations
 -- The structural, well-founded and `partial_fixpoint` equation generators
 -- register themselves with `Lean.Meta.getUnfoldEqnFor?` when this module's
 -- initializers run; without them it finds no unfolding theorem.
@@ -77,8 +81,11 @@ operation, so an operation reached only through a proof, as an `omega` terminati
 some, or only through a type, adds none)
 adds its stored equation and the bridges it mentions (`WordEquations.neededFor`) as seeds.
 `roots` are what the compile selected (`seeds` by default).
-Returns the environment with the realized theorems, the closed constant list,
-the associations and the failures, each definition visited once. -/
+With `words`, it likewise adds the equations of `String.length`, `String.decEq`, and
+`ByteArray.validateUTF8` reached from `roots` (`StringEquations.neededFor`). Returns the
+environment with the realized theorems, the
+closed constant list, the associations (with each `String` equation the closure holds and its
+operation, `StringEquations.associations`) and the failures, each definition visited once. -/
 partial def close (env : Lean.Environment) (seeds : List Lean.Name) (words : Bool := false)
     (roots : List Lean.Name := seeds) :
     IO (Lean.Environment × List (Lean.Name × Lean.ConstantInfo) × Array Association ×
@@ -90,23 +97,38 @@ where
       IO (Lean.Environment × List (Lean.Name × Lean.ConstantInfo) × Array Association ×
         Array (Lean.Name × String)) := do
     let closed := Ix.EnvScope.collectSelectedDeps env seeds
-    -- With `words`, the stored equations of the fixed-width word operations reached from `roots`
-    -- outside theorems (`Ix.Compile.WordEquations`), added once each, as seeds.
-    let reached := if words then Ix.Compile.WordEquations.reachedOutsideTheorems env roots else {}
+    -- With `words`, the stored equations of the fixed-width word operations reached outside
+    -- theorems from `roots` and from the right-hand sides of the `String` equations already added
+    -- (`Ix.Compile.WordEquations`), added once each, as seeds.
+    let reached := if words then
+        Ix.Compile.WordEquations.reachedOutsideTheorems env
+          (roots ++ Ix.Compile.StringEquations.rightHandSides env)
+      else {}
     let wordEqns := if words then Ix.Compile.WordEquations.neededFor env reached else []
     if !wordEqns.isEmpty then
       let env ← Ix.Compile.WordEquations.add env wordEqns
       return ← loop env (seeds ++ wordEqns.map (·.theoremName)) visited found failed
-    -- With `words`, the stored equations of the pinned `Array` operations reached from `roots`
-    -- outside theorems, with the `List` helpers (`Ix.Compile.ArrayEquations`), added once each, as
-    -- seeds. None when no `Array` operation is reached.
+    -- With `words`, the stored equations of the pinned `Array` operations reached outside theorems
+    -- from `roots` and from the right-hand sides of the `String` equations already added, with the
+    -- `List` helpers (`Ix.Compile.ArrayEquations`), added once each, as seeds. None when no `Array`
+    -- operation is reached.
     let arrayEqns := if words then
         Ix.Compile.ArrayEquations.neededFor env
-          (Ix.Compile.ArrayEquations.reachedOutsideTheorems env roots)
+          (Ix.Compile.ArrayEquations.reachedOutsideTheorems env
+            (roots ++ Ix.Compile.StringEquations.rightHandSides env))
       else []
     if !arrayEqns.isEmpty then
       let env ← Ix.Compile.WordEquations.add env arrayEqns
       return ← loop env (seeds ++ arrayEqns.map (·.theoremName)) visited found failed
+    -- With `words`, the equations of `String.length` and `String.decEq` reached from `roots`
+    -- outside theorems (`Ix.Compile.StringEquations`), added once each, as seeds.
+    let stringEqns := if words then
+        Ix.Compile.StringEquations.neededFor env
+          (Ix.Compile.StringEquations.reachedOutsideTheorems env roots)
+      else []
+    if !stringEqns.isEmpty then
+      let env ← Ix.Compile.WordEquations.add env stringEqns
+      return ← loop env (seeds ++ stringEqns.map (·.theoremName)) visited found failed
     -- the theorems, proved where the functions are, of the limb components named by statement
     let statementThms := (Ix.Compile.WordEquations.statementTheoremsFor env reached).filter
       (!seeds.contains ·)
@@ -115,7 +137,9 @@ where
     let pending := closed.filterMap fun (name, _) =>
       if visited.contains name then none else some name
     if pending.isEmpty then
-      return (env, closed, found, failed)
+      let strings := (Ix.Compile.StringEquations.associations (closed.map (·.1))).toArray.map
+        fun (definition, equation) => ({ definition, equation } : Association)
+      return (env, closed, found ++ strings, failed)
     let (env, newFound, newFailed) ← realize env pending
     let visited := pending.foldl (·.insert ·) visited
     let equations := newFound.toList.map (·.equation)

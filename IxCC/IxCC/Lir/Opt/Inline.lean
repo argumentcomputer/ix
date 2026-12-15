@@ -143,7 +143,8 @@ def inlineTailFreshRs (callee : Func) (rs : List VReg) (off : VReg) (j : Nat) : 
 
 /-- Rewrite callee block `j` for splicing at `callBlk + 1 + j` with continuation `callBlk + M + 1`.
 If the block ends in `.tail g tas`, the tail call becomes a normal `.call freshRs g (shift tas)`
-followed by `.jump contLbl (freshRs)` so tail-recursive callees (`ackermann`, `tak`) inline cleanly. -/
+followed by `.jump contLbl (freshRs)` so tail-recursive callees (`ackermann`, `tak`) inline
+cleanly. -/
 def inlineCalleeBlock (callee : Func) (callBlk : Label) (blk : Block)
     (rs : List VReg) (off : VReg) (j : Nat) (b : Block) : Block :=
   let baseLbl := callBlk + 1
@@ -188,7 +189,8 @@ def buildInlinedFunc (caller callee : Func) (callBlk callPos : Label)
   let suffixBlks : List Block :=
     (caller.blocks.toList.drop (callBlk + 1)).map fun b =>
       { b with term := remapCallerTerm callBlk delta b.term }
-  { caller with blocks := (prefixBlks ++ [callBlk'] ++ inlinedBlks ++ [contBlk] ++ suffixBlks).toArray }
+  let allBlks := prefixBlks ++ [callBlk'] ++ inlinedBlks ++ [contBlk] ++ suffixBlks
+  { caller with blocks := allBlks.toArray }
 
 /-- Inline the `.call rs gi as` at `(fi, callBlk, callPos)` in `p` if all soundness
 preconditions hold, returning `none` otherwise. -/
@@ -283,6 +285,15 @@ private def funcStmtCount (F : Func) : Nat :=
 private def funcHotBlockCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => if b.cold then acc else acc + 1) 0
 
+/-- Weighted block count: hot blocks at full weight, cold blocks (laid out away from the hot
+path) at a quarter weight. -/
+def weightedBlockCount (totalBlks hotBlks : Nat) : Nat :=
+  hotBlks + (totalBlks - hotBlks) / 4
+
+/-- Weighted block count of `F`: hot blocks plus a quarter of its cold blocks. -/
+def funcWeightedBlockCount (F : Func) : Nat :=
+  weightedBlockCount F.blocks.size (funcHotBlockCount F)
+
 private def funcHotStmtCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => if b.cold then acc else acc + b.body.size) 0
 
@@ -300,6 +311,10 @@ private def funcCallsFun (F : Func) (g : FunId) : Bool :=
     b.body.any (fun | .call _ g' _ => g' == g | _ => false) ||
     match b.term with | .tail g' _ => g' == g | _ => false
 
+/-- Whether `F` calls `g` other than by a tail call. -/
+private def funcCallsFunNonTail (F : Func) (g : FunId) : Bool :=
+  F.blocks.any fun b => b.body.any fun | .call _ g' _ => g' == g | _ => false
+
 /-- Set of blocks belonging to any natural loop in `F`. -/
 private def loopBlockSet (F : Func) : Src.NatSet :=
   let n := F.blocks.size
@@ -314,6 +329,23 @@ private def loopBlockSet (F : Func) : Src.NatSet :=
         let nodes := naturalLoopNodes n preds h backSrcs
         nodes.toList.foldl (fun s (b, _) => s.insert b) acc
 
+private def funcHasCall (F : Func) : Bool :=
+  F.blocks.any fun b =>
+    b.body.any (fun | .call .. => true | _ => false) ||
+    match b.term with | .tail .. => true | _ => false
+
+/-- The block count up to which a caller takes a read-only leaf loop (`isReadOnlyLoopLeaf`) at
+a hot site: `findUnrollLoopSite`'s window, so the caller's own tight loops still unroll. -/
+def maxLoopLeafCallerBlocks : Nat := 400
+
+/-- A read-only leaf loop: a function with a natural loop and no store or call anywhere (a
+search over an array or a list) whose hot path is short. At a call site inside a loop its frame,
+argument moves and entry tag tests are paid on every iteration of the caller's loop, and the
+caller's facts about its arguments (parity, the array's tag) fold those tests once inlined. -/
+private def isReadOnlyLoopLeaf (F : Func) : Bool :=
+  !funcHasStore F && !funcHasCall F && F.blocks.size ≤ 128 && funcHotStmtCount F ≤ 48 &&
+  !(loopBlockSet F).toList.isEmpty
+
 private def isRcHeaderStore : Stmt → Bool
   | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
   | _ => false
@@ -325,12 +357,24 @@ private def funcHasHotNonRcStore (F : Func) : Bool :=
       | .store .. => !isRcHeaderStore s
       | _ => false
 
-/-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p`. -/
-def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
+/-- Per callee, the functions its code may not be copied into: a function whose source
+definition carries assertions (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) is checked where it
+is compiled, so its code goes only into callers whose assertions subsume its own. Empty (`.leaf`):
+every copy is allowed. -/
+abbrev CopyDeny := Src.NatMap Src.NatSet
+
+/-- Whether `deny` forbids copying code of `callee` into `caller`. -/
+def copyDenied (deny : CopyDeny) (callee caller : FunId) : Bool :=
+  ((deny.get? callee).map (·.contains caller)).getD false
+
+/-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p` whose callee
+`deny` lets into `fi`. -/
+def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : Option (Nat × Nat) :=
   match p.funcs[fi]? with
   | none => none
   | some caller =>
       let inLoop := loopBlockSet caller
+      let callerWeighted := funcWeightedBlockCount caller
       (List.range caller.blocks.size).findSome? fun b =>
         match caller.blocks[b]? with
         | none => none
@@ -340,36 +384,50 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
               blk.body.toList.zipIdx.findSome? fun (s, pos) =>
                 match s with
                 | .call rs gi as =>
-                    if gi == fi then none
+                    if gi == fi || copyDenied deny gi fi then none
                     else match p.funcs[gi]? with
                     | none => none
                     | some callee =>
                         let hot := inLoop.contains b
                         let hotBlks := funcHotBlockCount callee
                         let hotStmts := funcHotStmtCount callee
-                        let hasRcStore := funcHasHotStore callee
+                        let weightedBlks := weightedBlockCount callee.blocks.size hotBlks
+                        let hasHotStore := funcHasHotStore callee
+                        let hasNonRcStore := funcHasHotNonRcStore callee
                         let smallEnough :=
                           if hot then
-                            if hasRcStore then hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
-                            else hotBlks ≤ 20 && hotStmts ≤ 60
-                          else !hasRcStore && hotBlks ≤ 4 && hotStmts ≤ 12
-                        if smallEnough &&
-                           caller.blocks.size + callee.blocks.size + 1 ≤ 200 &&
+                            if hasNonRcStore then
+                              hotBlks ≤ 8 && hotStmts ≤ 48 && weightedBlks ≤ 16
+                            else if hasHotStore then
+                              hotBlks ≤ 14 && hotStmts ≤ 36 && weightedBlks ≤ 48
+                            else
+                              hotBlks ≤ 20 && hotStmts ≤ 60
+                          else
+                            !hasHotStore && hotBlks ≤ 4 && hotStmts ≤ 12
+                        let leafLoop := hot && isReadOnlyLoopLeaf callee
+                        let maxCaller := if leafLoop then maxLoopLeafCallerBlocks else 200
+                        if (smallEnough || leafLoop) &&
+                           callerWeighted + weightedBlks + 1 ≤ maxCaller &&
                            !funcCallsFun callee gi &&
-                           !funcHasHotNonRcStore callee &&
                            funcHasRet callee &&
                            calleeInlineOk callee as.length rs.length then
                           some (b, pos)
                         else none
                 | _ => none
 
-/-- Find a non-recursive `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`)
-to expose constant odd initial arguments directly to the loop body. -/
-def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
+/-- Find a `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`) to
+expose constant initial arguments and small helper bodies directly to the caller, whose callee
+`deny` lets into `fi`. The callee may reach `fi` again only by tail calls, so a pair of mutually
+tail-recursive functions becomes one function with a self tail call; and that self tail call is
+itself a site (`gi = fi`, no other self call), so the merged body is copied into itself while it
+stays within the size caps. Each copy lets the caller's facts (a parity tested at entry) fold the
+copied entry tests. -/
+def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : Option Label :=
   match p.funcs[fi]? with
   | none => none
   | some caller =>
       let isWrapper := caller.blocks.size ≤ 2
+      let callerWeighted := funcWeightedBlockCount caller
       (List.range caller.blocks.size).findSome? fun b =>
         match caller.blocks[b]? with
         | none => none
@@ -377,20 +435,27 @@ def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
             if blk.cold then none
             else match blk.term with
             | .tail gi as =>
-                if gi == fi then none
+                if copyDenied deny gi fi then none
                 else match p.funcs[gi]? with
                 | none => none
                 | some callee =>
                     let hotBlks := funcHotBlockCount callee
                     let hotStmts := funcHotStmtCount callee
+                    let weightedBlks := weightedBlockCount callee.blocks.size hotBlks
+                    let hasNonRcStore := funcHasHotNonRcStore callee
+                    let recOk :=
+                      if gi == fi then !funcCallsFunNonTail callee fi
+                      else !funcCallsFun callee gi && !funcCallsFunNonTail callee fi
                     let smallEnough :=
-                      if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
-                      else hotBlks ≤ 8 && hotStmts ≤ 24
+                      if hasNonRcStore then
+                        if isWrapper then hotBlks ≤ 16 && hotStmts ≤ 64 && callee.blocks.size ≤ 32
+                        else hotBlks ≤ 4 && hotStmts ≤ 24 && callee.blocks.size ≤ 8
+                      else
+                        if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
+                        else hotBlks ≤ 8 && hotStmts ≤ 24
                     if smallEnough &&
-                       caller.blocks.size + callee.blocks.size ≤ 200 &&
-                       !funcCallsFun callee gi &&
-                       !funcCallsFun callee fi &&
-                       !funcHasHotNonRcStore callee &&
+                       callerWeighted + weightedBlks ≤ 200 &&
+                       recOk &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then
                       some b
@@ -434,25 +499,28 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
         else if nCalls ≤ 1 then 96
         else 64
       let totalCap := if hasHeapStore then 260 else 200
+      let size := weightedBlockCount F.blocks.size hotBlks
       if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
-         hotBlks > 48 || hotStmts > 140 || F.blocks.size > totalCap || !funcHasRet F then
+         hotBlks > 48 || hotStmts > 140 || size > totalCap || !funcHasRet F then
         none
       else if nCalls > 4 then
         none
       else if hotBlks + hotBlks + 1 > cap then
         none
-      else if F.blocks.size + F.blocks.size + 1 > totalCap + 120 then
+      else if size + size + 1 > totalCap + 120 then
         none
       else
         let pickLast := peelCount % 2 == 1
-        let blkOrder := if pickLast then (List.range F.blocks.size).reverse else List.range F.blocks.size
+        let blkOrder :=
+          if pickLast then (List.range F.blocks.size).reverse else List.range F.blocks.size
         blkOrder.findSome? fun b =>
           match F.blocks[b]? with
           | none => none
           | some blk =>
               if blk.cold then none
               else
-                let stmtOrder := if pickLast then blk.body.toList.zipIdx.reverse else blk.body.toList.zipIdx
+                let stmtOrder :=
+                  if pickLast then blk.body.toList.zipIdx.reverse else blk.body.toList.zipIdx
                 stmtOrder.findSome? fun (s, pos) =>
                   match s with
                   | .call rs gi as =>

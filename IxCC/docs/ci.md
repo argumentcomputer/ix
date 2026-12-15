@@ -175,6 +175,7 @@ input and binary hashes. Build time is separate from these execution times:
 | --- | ---: | --- |
 | `tests-pipeline-rc levels LOGDIR` | 1,412 ms | 192 complete values over nine real-source cases at Src, Lam, every actual certificate Anf stage, Fir, plain Own, RC Cfg, Lir, Xv, Xl, typed x86 and actual emitted-byte execution |
 | `tests-pipeline-rc counters LOGDIR` | 482 ms | 12 actual RC-step counter cases, 48 exact bounded-clock result/heap differentials, five literal event-classification controls |
+| `tests-pipeline-rc census` | 17,660 ms | Memory-policy census: `--rc auto`'s policy on every in-tree benchmark and RC fixture closure (26 rows); exact against the `expectedNonRc` list (today 18 zero RC, `deep240` immortal fallback), which must empty before `--rc auto` means plain RC |
 | `tests-pipeline-rc native LOGDIR` | 966 ms | Nine complete native results, each checked by independent C decoding and Lean dump readback |
 | `tests-pipeline-rc negative LOGDIR` | 38,109 ms | Fresh positive writer/reader; stale-hash and separately rehashed object corruption refused before link; three actual-root heap exhaustions, three initializer refusals and six complete-value successful neighbors |
 

@@ -209,7 +209,10 @@ theorem cases_unbox_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {i
       | none => exact SimUpTo.stuck _
       | some jf =>
         obtain ⟨jr, flds⟩ := jf
-        cases mj with
+        rw [← Src.Program.selectRule_ctorForm] at hsel
+        replace hvm := S.vr_ctorForm hvm
+        generalize hw : S.p.ctorForm mj = w at hvm hsel
+        cases w with
         | lit n =>
           simp only [Src.Program.selectRule] at hsel
           split at hsel
@@ -278,6 +281,7 @@ theorem cases_unbox_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {i
                 rw [hnu] at hu0; cases hu0
             · cases hsel
           · cases hsel
+        | str t => simp [Src.Program.selectRule, Src.Program.ctorForm_str hw] at hsel
         | _ => simp [Src.Program.selectRule] at hsel
     · rw [S.fire_cases_of hres hd hk hag' ss j]
       cases j with
@@ -334,7 +338,10 @@ theorem cases_arr_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind
       | none => exact SimUpTo.stuck _
       | some jf =>
         obtain ⟨jr, flds⟩ := jf
-        cases mj with
+        rw [← Src.Program.selectRule_ctorForm] at hsel
+        replace hvm := S.vr_ctorForm hvm
+        generalize hw : S.p.ctorForm mj = w at hvm hsel
+        cases w with
         | lit n =>
           simp only [Src.Program.selectRule] at hsel
           split at hsel
@@ -388,6 +395,7 @@ theorem cases_arr_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind
                     rw [hlist, Sem.Result.bind_ok, htoList, Sem.Result.bind_ok]
             · cases hsel
           · cases hsel
+        | str t => simp [Src.Program.selectRule, Src.Program.ctorForm_str hw] at hsel
         | _ => simp [Src.Program.selectRule] at hsel
     · rw [S.fire_cases_of hres hd hk hag' ss j]
       cases j with

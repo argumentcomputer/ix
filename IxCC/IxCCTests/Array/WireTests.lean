@@ -44,7 +44,10 @@ Verifies the full `Src → Lam → Anf → Fir → Fir.Rep → Own → Cfg → R
      `LimbArray` (`tag = 0x7F03`) with `≥ 2^63` 64-bit limbs and fused `LimbOps` pins.
    * **Aliasing / COW / op coverage**: shared `Array`/`ByteArray` COW, local alias,
      `idArr` escape, nested `Array (Array Nat)`, `pop`, `extract`, `uget`/`uset`,
-     `copySlice`, and multi-byte UTF-8 `String` literals. -/
+     `copySlice`, and multi-byte UTF-8 `String` literals.
+   * **Boxed string literal**: `String.length` of a multi-byte literal plus the argument on the
+     standard and DR3/DR4 routes (where the literal erases as its constructor form), against
+     Lean's value. -/
 
 set_option autoImplicit false
 
@@ -473,7 +476,9 @@ private def testCommittedDeclines (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit
   let strJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (declineDir / "strings.equations.json")))
   let strInp ← IO.ofExcept ((Recheck.ingress strBytes strJson).mapError (·.render))
   let strCw ← IO.ofExcept (compileWireFromInput strInp (useRep := true))
-  require cnt strCw.lowered.rodata.isSome "strings.ixe lowered with .rodata strings"
+  -- The program pins `String.ofByteArray`, so the literal erases as its constructor form (E9):
+  -- its bytes are built by constructors and no string literal is left to hoist into `.rodata`.
+  require cnt strCw.lowered.rodata.isNone "strings.ixe: no string literal survives to lowering"
   let strExe ← writeWireExe logs "decline-strings" strCw mem
   Session.withSession strExe (seconds := some 30) fun s => do
     for (x, expected) in [(0, 3), (10, 13), (100, 103)] do
@@ -819,7 +824,7 @@ private def testAliasingCow (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat
   IO.FS.writeFile leanFile aliasingCowSource
   let (_, inp) ← freezeToRecheckInput ixBin leanFile logs "alias_cow" "entry"
   let cw ← IO.ofExcept (compileWireFromInput inp (useRep := true))
-  require cnt cw.lowered.rodata.isSome "alias-cow lowered with .rodata UTF-8 string"
+  require cnt cw.lowered.rodata.isNone "alias-cow: no string literal survives to lowering"
   let mem : TestShell.Mem := { stack := 262144, region := 16 * 1024 * 1024 }
   let exe ← writeWireExe logs "alias-cow-wire" cw mem
   -- Expected:
@@ -836,6 +841,36 @@ private def testAliasingCow (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat
       require cnt (w.toNat % 2 == 1 && w.toNat / 2 == expected)
         s!"alias-cow({mode}) == {expected} (got {w.toNat / 2})"
   IO.println "PASS WireTests: Aliasing/COW, nested Array, ByteArray ops & UTF-8 String natively on Xeon"
+
+/-! ## 7. A Boxed String Literal Destructured on the Standard and DR3/DR4 Routes
+
+Where `Lam.Erase.Input.strArrB` fails (the standard route has no native-array table entries; the
+DR3/DR4 route keeps `ByteArray` boxed), a string literal erases as the erasure of its constructor
+form (E9). `String.length` reads the literal through its equation, so the native result depends on
+that form's bytes; a multi-byte literal makes its length differ from its byte count. -/
+
+private def boxedLit : String := "héllo, wörld"
+
+private def boxedLitSource : String :=
+  s!"def lit : String := {boxedLit.quote}\n\ndef entry (n : Nat) : Nat := lit.length + n\n"
+
+private def testBoxedStrLiteral (ixBin : String) (logs : FilePath) (cnt : IO.Ref Nat) : IO Unit := do
+  let leanFile := logs / "BoxedStrLit.lean"
+  IO.FS.writeFile leanFile boxedLitSource
+  let (_, inp) ← freezeToRecheckInput ixBin leanFile logs "boxed_str_lit" "entry"
+  let mem : TestShell.Mem := { stack := 262144, region := 16 * 1024 * 1024 }
+  for (route, useRep) in [("standard", false), ("DR3/DR4", true)] do
+    let cw ← IO.ofExcept (compileWireFromInput inp (useRep := useRep))
+    require cnt cw.lowered.rodata.isNone s!"boxed-str-lit {route}: no string literal survives to lowering"
+    let exe ← writeWireExe logs s!"boxed-str-lit-{useRep}" cw mem
+    Session.withSession exe (seconds := some 30) fun s => do
+      for n in [0, 5, 100] do
+        let expected := boxedLit.length + n
+        let _ ← initSession s mem cnt s!"boxed-str-lit {route} ({n})"
+        let w ← callRoot s mem [n] cnt s!"boxed-str-lit {route} ({n})"
+        require cnt (w.toNat % 2 == 1 && w.toNat / 2 == expected)
+          s!"{route}: {boxedLit.quote}.length + {n} == {expected} (got {w.toNat / 2})"
+  IO.println s!"PASS WireTests: {boxedLit.quote}.length + n on the standard and DR3/DR4 routes natively on Xeon"
 
 /-! ## The array analyses run to their fixpoints (`Rt.LowerRep`)
 
@@ -1106,6 +1141,7 @@ def run (logs : FilePath) (cliIx : Option String := none) (requireIx : Bool := f
     testK4Blake3 ixBin logs cnt
     testBigNatLimbArray ixBin logs cnt
     testAliasingCow ixBin logs cnt
+    testBoxedStrLiteral ixBin logs cnt
   | none =>
     if requireIx then
       throw (IO.userError "FAIL WireTests: --require-ix set but no `ix` binary found")

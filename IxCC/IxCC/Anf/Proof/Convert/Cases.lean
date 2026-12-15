@@ -60,12 +60,12 @@ theorem convAlts_step (ih : S.ConvAt n fuel) {cx : Cx} {alts : List Lam.Alt} {k 
       refine (ih.conv hb henv' (by simp [hd, hlen]; omega) hdj
         (hk.suffix (List.suffix_append _ _) (List.suffix_refl _) hdj hdj)
         (halts _ List.mem_cons_self)).congr (fun k => ?_) (fun k => ?_)
-      · rw [Lam.evalAlts_cons, if_pos ⟨rfl, rfl⟩]
-      · rw [evalAlts_cons, if_pos ⟨rfl, hlen.symm⟩]
+      · rw [Lam.evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, hlen.symm⟩]
     · refine (ih.convAlts (c := c) hrest henv hd hdj hk (fun a ha => halts a (List.mem_cons_of_mem _ ha))
         hfs hdf).congr (fun k => ?_) (fun k => ?_)
-      · rw [Lam.evalAlts_cons, if_neg hsel]
-      · rw [evalAlts_cons, if_neg (by rw [hlen]; exact hsel)]
+      · rw [Lam.evalAlts_cons, ite_eq_right hsel]
+      · rw [evalAlts_cons, ite_eq_right (by rw [hlen]; exact hsel)]
 
 theorem caseBody_step (ih : S.ConvAt n fuel) {cx : Cx} {o : Opd} {alts : List Lam.Alt}
     {dflt : Option Lam.Term} {k : Kont} {e : Exp} {ρ : Lam.Env} {ρ' : List Val} {J' : List JClo}
@@ -117,9 +117,9 @@ theorem caseOn_step (ih : S.ConvAt n fuel) {cx : Cx} {o : Opd} {alts : List Lam.
   | bind c f =>
     rw [caseOn.eq_2] at h
     by_cases hb : (alts.length + if dflt.isSome = true then 1 else 0) ≤ 1
-    · rw [if_pos hb] at h
+    · rw [ite_eq_left hb] at h
       exact ih.caseBody h henv hd hdj hk ho hv halts hdflt
-    · rw [if_neg hb] at h
+    · rw [ite_eq_right hb] at h
       obtain ⟨jb, hjb, h⟩ := Lam.ModesOk.bind_ok h
       obtain ⟨body, hbody, h⟩ := Lam.ModesOk.bind_ok h
       cases h

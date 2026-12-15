@@ -232,7 +232,7 @@ theorem count_blockUses (b : Cfg.Block) (y : Nat) :
     (otherUses b).count y + (match b.term with | .switch z _ _ => if z = y then 1 else 0 | _ => 0) =
       (blockUses b).count y := by
   unfold otherUses blockUses
-  cases ht : b.term <;> simp [ht, Cfg.Check.termVars, List.count_cons] <;> split <;> simp_all <;> omega
+  cases ht : b.term <;> simp [Cfg.Check.termVars, List.count_cons] <;> split <;> simp_all <;> omega
 
 /-- **A fused comparison has no other use.** -/
 theorem fused_once {T : Tables} {fd : Cfg.Fun} {y : Nat} (hD : Fused T fd y) {j : Nat} {bj : Cfg.Block}

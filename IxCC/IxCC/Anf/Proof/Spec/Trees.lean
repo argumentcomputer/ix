@@ -278,12 +278,12 @@ theorem holesOf_ok {E : List Nat} : ∀ {os : List Opd} {t : Trees}, (∀ o ∈ 
 
 section
 
-variable {P : Program} {ρ : List Val} (hD : DefsOk P defs ρ) (fkey : Key.GKey) (inv : Nat)
-include hD
+section
+variable {P : Program} {ρ : List Val} (fkey : Key.GKey) (inv : Nat)
 
 mutual
 
-theorem tree_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange ρ.length o →
+theorem tree_ok (hD : DefsOk P defs ρ) : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange ρ.length o →
     TreesOk defs ρ.length np E t → ∀ {t' : Trees} {k : Key.ArgKey}, tree P defs fkey inv fuel t o = (t', k) →
     TreesOk defs ρ.length np E t' ∧ Ext t t' ∧ Covered defs t' o
   | 0, _, _, _, ho, ht, _, _, heq => by
@@ -325,7 +325,7 @@ theorem tree_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange
             | lvl j => exact Nat.lt_trans (hlt j hof) hl
             | lit _ => trivial
             | box => trivial
-          obtain ⟨ht2, he2, hc2⟩ := trees_ok fuel hr ht1 h2
+          obtain ⟨ht2, he2, hc2⟩ := trees_ok hD fuel hr ht1 h2
           have hneed : NeedOk defs t2 l := by unfold NeedOk; rw [hdl]; exact hc2
           refine ⟨⟨ht2.lh, ht2.lvl, ht2.needLt, fun l' hl' hn => ?_, ht2.param, ht2.atom⟩, he1.trans he2,
             .inr (.inl (he2.need l hm1))⟩
@@ -369,7 +369,7 @@ theorem tree_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange
               obtain ⟨j, -, rfl⟩ := List.mem_map.1 hof
               show df - 1 - j < ρ.length
               omega
-          obtain ⟨ht2, he2, hc2⟩ := trees_ok fuel hr ht1 h2
+          obtain ⟨ht2, he2, hc2⟩ := trees_ok hD fuel hr ht1 h2
           have hneed : NeedOk defs t2 l := by
             unfold NeedOk; rw [hdl]
             exact fun j hj _ => hc2 _ (List.mem_map.2 ⟨j, mem_dedup.2 hj, rfl⟩)
@@ -398,7 +398,7 @@ theorem tree_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange
               | lvl j => exact Nat.lt_trans (hlt j hof) hl
               | lit _ => trivial
               | box => trivial
-          obtain ⟨ht2, he2, hc2⟩ := trees_ok fuel hr ht1 h2
+          obtain ⟨ht2, he2, hc2⟩ := trees_ok hD fuel hr ht1 h2
           have hneed : NeedOk defs t2 l := by unfold NeedOk; rw [hdl]; exact hc2
           refine ⟨⟨ht2.lh, ht2.lvl, ht2.needLt, fun l' hl' hn => ?_, ht2.param, ht2.atom⟩, he1.trans he2,
             .inr (.inl (he2.need l hm1))⟩
@@ -410,7 +410,7 @@ theorem tree_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {o : Opd}, InRange
               · exact hn h
       · exact holeOf_ok ho ht heq
 
-theorem trees_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {os : List Opd}, (∀ o ∈ os, InRange ρ.length o) →
+theorem trees_ok (hD : DefsOk P defs ρ) : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {os : List Opd}, (∀ o ∈ os, InRange ρ.length o) →
     TreesOk defs ρ.length np E t → ∀ {t' : Trees} {ks : List Key.ArgKey},
     trees P defs fkey inv fuel t os = (t', ks) →
     TreesOk defs ρ.length np E t' ∧ Ext t t' ∧ ∀ o ∈ os, Covered defs t' o
@@ -434,14 +434,18 @@ theorem trees_ok : ∀ (fuel : Nat) {E : List Nat} {t : Trees} {os : List Opd}, 
         dsimp only at heq
         simp only [Prod.mk.injEq] at heq
         obtain ⟨rfl, -⟩ := heq
-        obtain ⟨ht1, he1, hc1⟩ := tree_ok fuel (hr o List.mem_cons_self) ht h1
-        obtain ⟨ht2, he2, hc2⟩ := trees_ok fuel (fun o' h => hr o' (List.mem_cons_of_mem _ h)) ht1 h2
+        obtain ⟨ht1, he1, hc1⟩ := tree_ok hD fuel (hr o List.mem_cons_self) ht h1
+        obtain ⟨ht2, he2, hc2⟩ := trees_ok hD fuel (fun o' h => hr o' (List.mem_cons_of_mem _ h)) ht1 h2
         refine ⟨ht2, he1.trans he2, fun o' h => ?_⟩
         rcases List.mem_cons.1 h with rfl | h
         · exact hc1.mono he2
         · exact hc2 o' h
 
 end
+end
+
+variable {P : Program} {ρ : List Val} (hD : DefsOk P defs ρ) (fkey : Key.GKey) (inv : Nat)
+include hD
 
 /-! ## A site's trees -/
 
@@ -472,12 +476,12 @@ theorem siteStep_fold : ∀ (xs : List ((Opd × Nat) × Bool)) {t : Trees} {ks :
     dsimp only at h
     cases m with
     | true =>
-      simp only [if_true] at h
+      simp only [ite_true] at h
       cases ht : tree P defs fkey inv (4 * P.size + 1024) t o with
       | mk t1 k =>
         rw [ht] at h
         dsimp only at h
-        obtain ⟨ht1, he1, hc1⟩ := tree_ok hD fkey inv _ hx.1 hi.trees ht
+        obtain ⟨ht1, he1, hc1⟩ := tree_ok fkey inv hD _ hx.1 hi.trees ht
         refine siteStep_fold xs hrest ⟨ht1, fun p hp => ?_, ?_, fun x hx' hf => ?_⟩ h
         · rcases List.mem_append.1 hp with hp | hp
           · exact (hi.cov p hp).mono he1
@@ -488,7 +492,7 @@ theorem siteStep_fold : ∀ (xs : List ((Opd × Nat) × Bool)) {t : Trees} {ks :
             exact ⟨h, holes_get_of_prefix he1.holes hh⟩
           · rw [List.mem_singleton.1 hx'] at hf; cases hf
     | false =>
-      simp only [Bool.false_eq_true, if_false] at h
+      simp only [Bool.false_eq_true, ite_false] at h
       cases hh : t.hole (.param i) with
       | mk t1 h1 =>
         rw [hh] at h

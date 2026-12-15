@@ -153,10 +153,28 @@ theorem lshiftLoop_post (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
       rw [e1]
       omega
 
+theorem lshiftFast_eq_loop (a : Array UInt64) (s : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      lshiftFast dst a a.size s ha i c = lshiftLoop dst a s i c
+  | 0, dst, i, c, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [lshiftFast, dite_eq_right hni, lshiftLoop, dite_eq_right hni]
+  | k + 1, dst, i, c, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    rw [lshiftFast, dite_eq_left hin, lshiftLoop, dite_eq_left hin]
+    exact lshiftFast_eq_loop a s k _ (i + 1) _ ha (by omega) hin
+
+theorem lshiftPush_eq_loop (a : Array UInt64) (s : UInt64) :
+    lshiftPush a s = lshiftLoop (Array.emptyWithCapacity (a.size + 1)) a s 0 0 :=
+  lshiftFast_eq_loop a s a.size (Array.emptyWithCapacity (a.size + 1)) 0 0 (Nat.le_refl _)
+    (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`lshiftPush` multiplies by `2^s`**: for `s < 64`, `a.size + 1` limbs with the value `a * 2^s`. -/
 theorem lshiftPush_spec (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
     (lshiftPush a s).size = a.size + 1 ∧
     natOfWindow (lshiftPush a s) 0 (a.size + 1) = natOfWindow a 0 a.size * 2 ^ s.toNat := by
+  rw [lshiftPush_eq_loop]
   obtain ⟨hsz, -, hv⟩ := lshiftLoop_post a s hs a.size (Array.emptyWithCapacity (a.size + 1)) 0 0
     (Nat.sub_zero _) (Nat.zero_le _) (size_emptyWithCapacity _)
     (by rw [UInt64.toNat_zero]; exact Nat.pow_pos (by decide))
@@ -216,18 +234,36 @@ theorem rshiftLoop_post (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
         IxMP.Word.toNat_shr _ _ hs, toNat_shrIn _ _ hs, hA1]
       exact rshift_limb x.toNat _ s.toNat (u64_toNat_lt x) hs
 
+theorem rshiftFast_eq_loop (a : Array UInt64) (s : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (x : UInt64) (ha : a.size ≤ a.size),
+      a.size - i = k + 1 →
+      rshiftFast dst a a.size s ha i x = rshiftLoop dst a s i x
+  | 0, dst, i, x, ha, hk => by
+    have hni : ¬ i + 1 < a.size := by omega
+    rw [rshiftFast, dite_eq_right hni, rshiftLoop, dite_eq_right hni]
+  | k + 1, dst, i, x, ha, hk => by
+    have hin : i + 1 < a.size := by omega
+    rw [rshiftFast, dite_eq_left hin, rshiftLoop, dite_eq_left hin]
+    exact rshiftFast_eq_loop a s k _ (i + 1) _ ha (by omega)
+
+theorem rshiftPush_eq_loop (a : Array UInt64) (s : UInt64) (h : 0 < a.size) :
+    rshiftPush a s = rshiftLoop (Array.emptyWithCapacity a.size) a s 0 (a[0]'h) := by
+  rw [rshiftPush, dite_eq_left h]
+  exact rshiftFast_eq_loop a s (a.size - 1) (Array.emptyWithCapacity a.size) 0 (a[0]'h)
+    (Nat.le_refl _) (by omega)
+
 /-- **`rshiftPush` divides by `2^s`**: for `s < 64`, `a.size` limbs with the value `a / 2^s`. -/
 theorem rshiftPush_spec (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
     (rshiftPush a s).size = a.size ∧
     natOfWindow (rshiftPush a s) 0 a.size = natOfWindow a 0 a.size / 2 ^ s.toNat := by
-  unfold rshiftPush
   by_cases h : 0 < a.size
-  · rw [dite_eq_left h]
+  · rw [rshiftPush_eq_loop a s h]
     obtain ⟨hsz, -, hv⟩ := rshiftLoop_post a s hs (a.size - 1) (Array.emptyWithCapacity a.size) 0
       (a[0]'h) (by omega) (size_emptyWithCapacity _) (limbAt_of_lt h)
     rw [Nat.sub_zero] at hv
     exact ⟨hsz, hv⟩
-  · rw [dite_eq_right h]
+  · unfold rshiftPush
+    rw [dite_eq_right h]
     have h0 : a.size = 0 := by omega
     refine ⟨rfl, ?_⟩
     rw [h0, natOfWindow_zero, Nat.zero_div]

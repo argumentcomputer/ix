@@ -172,7 +172,7 @@ theorem carry_comm (a b : Word) : (Lir.Ovf.eval .addC b a) = (Lir.Ovf.eval .addC
   omega
 
 theorem mulOvf_comm (a b : Word) : (Lir.Ovf.eval .mulOvf b a) = (Lir.Ovf.eval .mulOvf a b) := by
-  simp only [Lir.Ovf.eval, Prod.mk.injEq, UInt64.mul_comm b a, Nat.mul_comm b.toNat a.toNat, and_self]
+  simp only [Lir.Ovf.eval, UInt64.mul_comm b a, Nat.mul_comm b.toNat a.toNat]
 
 /-- A branch on the carry/overflow of widening `mul r/m64`, defining `[x, hi]`. -/
 theorem execJcc_umul {ρ : Env} {mem : X86.Memory} {ctx : Word} {x hi a : VReg}

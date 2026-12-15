@@ -1,5 +1,6 @@
 import IxCC.Src.Relevance.Check
 import IxCC.Lam.Syntax
+import IxCC.Src.Semantics
 
 /-! # Erasure input
 
@@ -277,6 +278,18 @@ def arrayPinsOkB : Bool :=
       (match I.resolve.get? cMk with | some (.array .mk _) => true | _ => false)
     | _, _, _, _, _ => false
   | _, _, _, _, _ => false
+
+/-- **What erasure checks before it erases a string literal read as its constructor form (E9)**:
+native arrays are active with their pinned layout, a `UInt8` tower erases to its number, and
+`String.ofByteArray` (2 fields) and `ByteArray.mk` (1 field) unbox at field 0. The literal then
+erases to the native array of its UTF-8 bytes. -/
+def strArrB : Bool :=
+  I.hasArray && I.arrayPinsOkB && I.wordUnboxAtB .w8 &&
+  I.known.stringOfByteArray.any (I.unboxesAt0B · 2) && I.known.byteArrayMk.any (I.unboxesAt0B · 1)
+
+/-- The source program of the pins alone: E9's constructor form (`Src.Program.strExpand?`) reads
+nothing else. -/
+def pinProg : Src.Program := { known := I.known }
 
 end Input
 

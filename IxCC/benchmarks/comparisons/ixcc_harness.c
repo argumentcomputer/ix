@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
 #elif defined(RET_BLAKE3)
   /*
    * Two valid ByteArray layouts exist across IxCC modes:
-   *  1. DR3 packed ByteArray (--rc off / --bignat): header tag 0x7F02,
+   *  1. DR3 packed ByteArray (--rc off): header tag 0x7F02,
    *     scan byte 0x00, size at p[1] == 32, raw 32 bytes at p + 3.
    *  2. Certified RC boxed array (--rc on via Cfg/Rc/ArrayNative): header tag
    *     0x7F01, scan byte 0xFF, size at p[1] == 32, payload p[3..34] holding

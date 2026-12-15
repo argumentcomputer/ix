@@ -53,7 +53,7 @@ theorem grows_close {st : St} (ho : Open st) (t : PTerm) : Grows st (closeSt st 
   fresh := Nat.le_refl _
   done {j b} h := by
     simp only [closeSt, NatMap.get?_insert]
-    rw [if_neg (by intro e; subst e; rw [ho] at h; cases h)]
+    rw [ite_eq_right (by intro e; subst e; rw [ho] at h; cases h)]
     exact h
   cur _ := .inr ⟨{ params := st.params, body := st.acc.reverse, term := t }, by simp [closeSt, NatMap.get?_insert],
     rfl, List.prefix_refl _⟩
@@ -69,13 +69,13 @@ theorem labels_close {st : St} (hl : Labels st) (t : PTerm) : Labels (closeSt st
 theorem not_open_close (st : St) (t : PTerm) : ¬ Open (closeSt st t) := by
   simp [Open, closeSt, NatMap.get?_insert]
 
-theorem grows_chainSt {st : St} (hl : Labels st) (ho : Open st) (x w : Lir.Arg) (e : PEdge) :
+theorem grows_chainSt {st : St} (_ : Labels st) (ho : Open st) (x w : Lir.Arg) (e : PEdge) :
     Grows st (chainSt st x w e) where
   next := by simp [chainSt, closeSt]
   fresh := Nat.le_refl _
   done {j b} h := by
     simp only [chainSt, closeSt, NatMap.get?_insert]
-    rw [if_neg (by intro e; subst e; rw [ho] at h; cases h)]
+    rw [ite_eq_right (by intro e; subst e; rw [ho] at h; cases h)]
     exact h
   cur _ := .inr ⟨{ params := st.params, body := st.acc.reverse, term := .br .eq x w e (loc st.next) },
     by simp [chainSt, closeSt, NatMap.get?_insert], rfl, List.prefix_refl _⟩
@@ -91,7 +91,7 @@ theorem labels_chainSt {st : St} (hl : Labels st) (x w : Lir.Arg) (e : PEdge) : 
 
 theorem open_chainSt {st : St} (hl : Labels st) (x w : Lir.Arg) (e : PEdge) : Open (chainSt st x w e) := by
   simp only [Open, chainSt, closeSt, NatMap.get?_insert]
-  rw [if_neg (by have := hl.cur; omega)]
+  rw [ite_eq_right (by have := hl.cur; omega)]
   cases h : st.done.get? st.next with
   | none => rfl
   | some b => have := hl.done h; omega

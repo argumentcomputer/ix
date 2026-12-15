@@ -124,7 +124,7 @@ theorem EnvRoots.filter_imm {ρ : Own.Env} {x : Var} {v : RVal} (hx : ρ.get? x 
       exact (SameRefs.imm_cons hv us).trans hs
     · refine ⟨u :: vs', ?_, SameRefs.cons u hs⟩
       have hf : (y :: ys).filter (fun z => z != x) = y :: ys.filter (fun z => z != x) := by
-        simp [List.filter_cons, he]
+        simp [he]
       rw [hf]
       exact EnvRoots.cons hy hr
 

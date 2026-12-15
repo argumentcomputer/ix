@@ -45,10 +45,39 @@ def addPushLoop (dst a b : Array UInt64) (i : Nat) (c : UInt64) : Array UInt64 :
   else carryPushLoop dst a i c
 termination_by b.size - i
 
+/-- Proof-indexed fast loop of `carryPushLoop` for `m ≤ a.size`:
+hoists invariant loop bound `m`, eliminating per-limb `[a+8]` header reloads. -/
+def carryPushFast (dst a : Array UInt64) (m : Nat) (ha : m ≤ a.size) (i : Nat) (c : UInt64) :
+    Array UInt64 :=
+  if hi : i < m then
+    let x := a[i]'(by omega)
+    let r := IxMP.Word.addCarryLo x 0 c
+    let c' := IxMP.Word.addCarryOut x 0 c
+    carryPushFast (dst.push r) a m ha (i + 1) c'
+  else dst.push c
+termination_by m - i
+
+/-- Proof-indexed fast loop of `addPushLoop` for `n ≤ m`, `m ≤ a.size`, `n ≤ b.size`:
+single invariant loop bound `n`, eliminating per-limb `[b+8]`/`[a+8]` reloads and nested
+`i < a.size` exit branch. -/
+def addPushFast (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤ a.size)
+    (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := a[i]'(by omega)
+    let y := b[i]'(by omega)
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
+    addPushFast (dst.push r) a b n m hnm ha hb (i + 1) c'
+  else carryPushFast dst a m ha i c
+termination_by n - i
+
 /-- **`addPush a b`**: the limbs of `a + b` in a fresh array of `a.size + 1` limbs, for
 `b.size ≤ a.size`. -/
 def addPush (a b : Array UInt64) : Array UInt64 :=
-  addPushLoop (Array.emptyWithCapacity (a.size + 1)) a b 0 0
+  if h : b.size ≤ a.size then
+    addPushFast (Array.emptyWithCapacity (a.size + 1)) a b b.size a.size h (Nat.le_refl _)
+      (Nat.le_refl _) 0 0
+  else addPushLoop (Array.emptyWithCapacity (a.size + 1)) a b 0 0
 
 /-- Push `a[i ..] - c` (borrow `c` of 0 or 1) onto `dst`, modulo `(2^64)^(a.size - i)`. -/
 def borrowPushLoop (dst a : Array UInt64) (i : Nat) (c : UInt64) : Array UInt64 :=
@@ -73,9 +102,38 @@ def subPushLoop (dst a b : Array UInt64) (i : Nat) (c : UInt64) : Array UInt64 :
   else borrowPushLoop dst a i c
 termination_by b.size - i
 
+/-- Proof-indexed fast loop of `borrowPushLoop` for `m ≤ a.size`:
+hoists invariant loop bound `m`, eliminating per-limb `[a+8]` header reloads. -/
+def borrowPushFast (dst a : Array UInt64) (m : Nat) (ha : m ≤ a.size) (i : Nat) (c : UInt64) :
+    Array UInt64 :=
+  if hi : i < m then
+    let x := a[i]'(by omega)
+    let r := IxMP.Word.subBorrowLo x 0 c
+    let c' := IxMP.Word.subBorrowOut x 0 c
+    borrowPushFast (dst.push r) a m ha (i + 1) c'
+  else dst
+termination_by m - i
+
+/-- Proof-indexed fast loop of `subPushLoop` for `n ≤ m`, `m ≤ a.size`, `n ≤ b.size`:
+single invariant loop bound `n`, eliminating per-limb `[b+8]`/`[a+8]` reloads and nested
+`i < a.size` exit branch. -/
+def subPushFast (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤ a.size)
+    (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := a[i]'(by omega)
+    let y := b[i]'(by omega)
+    let r := IxMP.Word.subBorrowLo x y c
+    let c' := IxMP.Word.subBorrowOut x y c
+    subPushFast (dst.push r) a b n m hnm ha hb (i + 1) c'
+  else borrowPushFast dst a m ha i c
+termination_by n - i
+
 /-- **`subPush a b`**: the limbs of `a - b` modulo `(2^64)^a.size` in a fresh array of `a.size` limbs,
 for `b.size ≤ a.size`. -/
 def subPush (a b : Array UInt64) : Array UInt64 :=
-  subPushLoop (Array.emptyWithCapacity a.size) a b 0 0
+  if h : b.size ≤ a.size then
+    subPushFast (Array.emptyWithCapacity a.size) a b b.size a.size h (Nat.le_refl _)
+      (Nat.le_refl _) 0 0
+  else subPushLoop (Array.emptyWithCapacity a.size) a b 0 0
 
 end IxMP.Mpn

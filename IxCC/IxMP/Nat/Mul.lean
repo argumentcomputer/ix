@@ -6,16 +6,13 @@ import IxMP.Mpn.Row
 # Schoolbook multiplication of naturals (`IxMP.Nat.Mul`)
 
 `mulLimbs a b`: one accumulator of `a.size + b.size` limbs; row 0 is `IxMP.Mpn.mulRow`
-(`acc[0, a.size + 1) := a * b[0]`), row `j` is `IxMP.Mpn.addMulRow` at offset `j`
-(`acc[j, j + a.size + 1) := acc[j, j + a.size) + a * b[j]`). No allocation per row: each row updates
-the accumulator in place. The accumulator starts as `a ++ b` in a fresh array (`initAcc`: limbs pushed
-from the operands, never an array of literals, lane S's R5; the operands are only read, R8); the rows
-overwrite every limb. Any arrays (canonical or not).
+(`acc[0, a.size + 1) := a * b[0]`), subsequent rows advance two at a time via `IxMP.Mpn.addMul2Row`
+with a one-row `IxMP.Mpn.addMulRow` tail when `b.size` is even. No allocation per row: each row
+updates the accumulator in place. The accumulator starts as `a ++ b` in a fresh array (`initAcc`:
+limbs pushed from the operands, never an array of literals, lane S's R5; the operands are only read,
+R8); the rows overwrite every limb. Any arrays (canonical or not).
 `Natural.mul` (in `IxMP.Nat.MulFast`) runs these rows over the shorter operand below the Karatsuba
 threshold. Proved in `IxMP.Nat.Proof.Mul`.
-
-The rows are six-parameter loops (lane M finding 9); the window kernels `IxMP.Mpn.mul1`/`addMul1`
-compute the same rows, but at a run-time offset they are not if-converted.
 -/
 
 set_option autoImplicit false
@@ -32,9 +29,15 @@ rows; built from the operands, which are only read: lane S's R5 and R8). -/
 def initAcc (a b : Array UInt64) : Array UInt64 :=
   appendFrom (appendFrom (Array.emptyWithCapacity (a.size + b.size)) a 0) b 0
 
-/-- Rows `j ..< b.size` of the schoolbook product into `acc`. -/
+/-- Rows `j ..< b.size` of the schoolbook product into `acc`, two rows per pass (`addMul2Row`)
+with a one-row tail (`addMulRow`). -/
 def mulRows (a b acc : Array UInt64) (j : Nat) : Array UInt64 :=
-  if hj : j < b.size then mulRows a b (Mpn.addMulRow acc j a b[j]) (j + 1) else acc
+  if hj1 : j + 1 < b.size then
+    let m0 := b[j]'(by omega)
+    let m1 := b[j + 1]
+    mulRows a b (Mpn.addMul2Row acc j a m0 m1) (j + 2)
+  else if hj : j < b.size then Mpn.addMulRow acc j a b[j]
+  else acc
 termination_by b.size - j
 
 /-- **The limbs of `a * b`** (`a.size + b.size` of them when `b` is not empty), for any limb arrays

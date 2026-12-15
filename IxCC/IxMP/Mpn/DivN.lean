@@ -10,7 +10,8 @@ quotient digit `q_j` replaces the limb `u[j + b.size]` once the remainder of ste
 quotient (the layout of `IxMP.Mpn.divRem1N`, one array, no pair). Values in `IxMP.Mpn.Proof.DivN`.
 
 * `subMulRow dst j a m`: `dst[j, j + a.size) -= a * m` modulo `(2^64)^a.size`, the borrow limb into
-  `dst[j + a.size]`;
+  `dst[j + a.size]`, dispatched to proof-indexed `subMulRowFast` when `j + a.size < dst.size` (hoisting
+  `n := a.size` and eliminating per-limb `[a+8]` / `[dst+8]` reloads and `j + i < dst.size` exit branches);
 * `addRow dst j b`: `dst[j, j + b.size) += b` modulo `(2^64)^b.size`, the carry (0 or 1) into
   `dst[j + b.size]`;
 * `qhat v1 v0 vinv u2 u1 u0`: the estimated quotient digit of the window whose top three limbs are
@@ -23,10 +24,9 @@ quotient (the layout of `IxMP.Mpn.divRem1N`, one array, no pair). Values in `IxM
   `q` decreases (and with Knuth's bound after at most two rounds).
 * `divLoop u b vinv k`: the quotient digits `k - 1` down to `0`.
 
-**Code shape.** The rows are five- and six-parameter loops at a run-time offset, like
-`IxMP.Mpn.addMulRow` (lane M finding 9), with run-time bounds tests, the destination limb loaded
-before the operand limb (finding 8), carries through `IxMP.Word`. The digit loop loads the divisor's
-two top limbs and the window's three top limbs one after another, the last one read by the next
+**Code shape.** The rows use proof-indexed (`subMulRowFast`) or run-time bounds tests, the destination
+limb loaded before the operand limb (finding 8), carries through `IxMP.Word`. The digit loop loads the
+divisor's two top limbs and the window's three top limbs one after another, the last one read by the next
 binding; every value of an `if` that is a full limb is read by the binding right after it (lane S's
 R1); the choice of `2^64 - 1` is arithmetic (`qb + (lt - 1) (qb + 1)`), not a join. The limb after
 a row (`IxMP.Spec.limbAt`, a read with a default) is read by the binding right after it.
@@ -55,10 +55,30 @@ def subMulRowLoop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
   else if h : j + a.size < dst.size then dst.set (j + a.size) c h else dst
 termination_by a.size - i
 
+/-- Proof-indexed fast loop of `subMulRow` for `j + n < dst.size` and `n ≤ a.size`:
+single invariant loop bound `n`, zero per-limb `[a+8]` header reload or `j + i < dst.size` exit branch. -/
+def subMulRowFast (dst : Array UInt64) (j : Nat) (a : Array UInt64) (n : Nat) (m : UInt64)
+    (hd : j + n < dst.size) (ha : n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let d := dst[j + i]'(by omega)
+    let x := a[i]'(by omega)
+    let hw := IxMP.Word.mulWideHi x m
+    let lw := IxMP.Word.mulWideLo x m
+    let t := IxMP.Word.addCarryLo lw c 0
+    let k1 := IxMP.Word.addCarryOut lw c 0
+    let r := IxMP.Word.subBorrowLo d t 0
+    let k2 := IxMP.Word.subBorrowOut d t 0
+    let c' := hw + k1 + k2
+    subMulRowFast (dst.set (j + i) r (by omega)) j a n m
+      (by rw [Array.size_set]; exact hd) ha (i + 1) c'
+  else dst.set (j + n) c hd
+termination_by n - i
+
 /-- **`subMulRow`**: `dst[j, j + a.size) := dst[j, j + a.size) - a * m` modulo `(2^64)^a.size`, and the
 borrow limb into `dst[j + a.size]` (when `j + a.size < dst.size`). -/
 def subMulRow (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64) : Array UInt64 :=
-  subMulRowLoop dst j a m 0 0
+  if h : j + a.size < dst.size then subMulRowFast dst j a a.size m h (Nat.le_refl _) 0 0
+  else subMulRowLoop dst j a m 0 0
 
 /-- The loop of `addRow` from limb `i`, with carry `c` (0 or 1). -/
 def addRowLoop (dst : Array UInt64) (j : Nat) (b : Array UInt64) (i : Nat) (c : UInt64) :
@@ -74,10 +94,25 @@ def addRowLoop (dst : Array UInt64) (j : Nat) (b : Array UInt64) (i : Nat) (c : 
   else if h : j + b.size < dst.size then dst.set (j + b.size) c h else dst
 termination_by b.size - i
 
+/-- Proof-indexed fast loop of `addRow` for `j + n < dst.size` and `n ≤ b.size`:
+single invariant loop bound `n`, zero per-limb `[b+8]` reload or `j + i < dst.size` exit branch. -/
+def addRowFast (dst : Array UInt64) (j : Nat) (b : Array UInt64) (n : Nat)
+    (hd : j + n < dst.size) (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := dst[j + i]'(by omega)
+    let y := b[i]'(by omega)
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
+    addRowFast (dst.set (j + i) r (by omega)) j b n
+      (by rw [Array.size_set]; exact hd) hb (i + 1) c'
+  else dst.set (j + n) c hd
+termination_by n - i
+
 /-- **`addRow`**: `dst[j, j + b.size) := dst[j, j + b.size) + b` modulo `(2^64)^b.size`, and the carry
 (0 or 1) into `dst[j + b.size]` (when `j + b.size < dst.size`). -/
 def addRow (dst : Array UInt64) (j : Nat) (b : Array UInt64) : Array UInt64 :=
-  addRowLoop dst j b 0 0
+  if h : j + b.size < dst.size then addRowFast dst j b b.size h (Nat.le_refl _) 0 0
+  else addRowLoop dst j b 0 0
 
 /-- **The estimated quotient digit** (module docstring): `u2 u1 u0` are the window's top limbs, `v1 v0`
 the divisor's (`2^63 ≤ v1`), `vinv = recip v1`. -/
@@ -86,16 +121,16 @@ def qhat (v1 v0 vinv u2 u1 u0 : UInt64) : UInt64 :=
   let p0 := IxMP.Word.mulWideLo vinv u2
   let q0 := IxMP.Word.addCarryLo p0 u1 0
   let c := IxMP.Word.addCarryOut p0 u1 0
-  let q1 := IxMP.Word.addCarryLo p1 u2 c + 1
+  let q1 := p1 + (u2 + 1) + c
   let t := u1 - q1 * v1
-  let b1 : UInt64 := if q0 < t then 1 else 0
-  let t2 := if q0 < t then t + v1 else t
-  let b2 : UInt64 := if v1 ≤ t2 then 1 else 0
+  let b1 := IxMP.Word.subBorrowOut q0 t 0
+  let t2 := t + b1 * v1
+  let b2 := 1 - IxMP.Word.subBorrowOut t2 v1 0
   let qa := q1 - b1 + b2
   let ph := IxMP.Word.mulWideHi qa v0
   let pl := IxMP.Word.mulWideLo qa v0
   let bl := IxMP.Word.subBorrowOut u0 pl 0
-  let ra := if v1 ≤ t2 then t2 - v1 else t2
+  let ra := t2 - b2 * v1
   let bh := IxMP.Word.subBorrowOut ra ph bl
   let qb := qa - bh
   let lt := IxMP.Word.subBorrowOut u2 v1 0

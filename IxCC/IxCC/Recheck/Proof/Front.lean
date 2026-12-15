@@ -127,7 +127,7 @@ theorem runLir_spec {cfg : Config} {P : Src.Program} {c : Cert} {f : Front} (h :
                 cases hf : Fir.lower a with
                 | error e => rw [hf] at hm; cases hm
                 | ok F =>
-                  simp only [hf, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hm
+                  simp only [hf, pure, Except.pure] at hm
                   obtain ⟨rfl, rfl, rfl, rfl⟩ := hm
                   exact ⟨rfl, ⟨st, her⟩, rfl, hf, rfl, rfl, Rt.checkSwitches_ok hs, hl⟩
 
@@ -200,8 +200,8 @@ theorem view_bool {f : Front} {r : Nat} (h : f.tys r = some (boolSig f.cfg, .ind
     · rw [hcT] at hc; cases hc; omega
   have hsig : (boolSig f.cfg).ctor? 0 c.tag = some [] := by
     simp only [boolSig, hF, hT, Option.bind_some, hcF, hcT, Option.map_some, Rt.Sig.ctor?,
-      List.getElem?_cons_zero, List.getElem?_replicate, hlt, if_true]
-  simp only [Front.view, Rt.viewOf, h, Option.bind_some, Rt.tagify, hc, hsig, if_true, Option.map_some]
+      List.getElem?_cons_zero, List.getElem?_replicate, hlt, ite_true]
+  simp only [Front.view, Rt.viewOf, h, Option.bind_some, Rt.tagify, hc, hsig, ite_true, Option.map_some]
 
 /-- At an inductive root whose constructor has no fields in the signature,
 the view reports that constructor by its table tag. -/

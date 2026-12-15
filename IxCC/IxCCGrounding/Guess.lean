@@ -780,11 +780,11 @@ structure GuessEnvCorr (p : Program) (env : KEnv) (κ : CId → KKey) (lps : Lis
     ∃ ciC : ConstantInfo .anon, env.find? (κ c) = some ciC ∧
       ciC.toConstantVal.levelParams = lps ∧
       TermCorr κ lps tc ciC.toConstantVal.type
-  thmStored : ∀ n tθ vθ, p.decl? thm = some (.defn .thm .safe n tθ vθ) →
+  thmStored : ∀ n tθ vθ, p.decl? thm = some (.thm .safe n tθ vθ) →
     ∃ (cvT : ConstantVal .anon) (pf : KExpr), env.find? (κ thm) = some (.thmInfo cvT pf) ∧
       cvT.levelParams = lps ∧ TermCorr κ lps tθ cvT.type
   compStored : ∀ comp, comp? = some comp →
-    ∀ n tComp vComp, p.decl? comp = some (.defn .thm .safe n tComp vComp) →
+    ∀ n tComp vComp, p.decl? comp = some (.thm .safe n tComp vComp) →
       ∃ (cvComp : ConstantVal .anon) (pf : KExpr),
         env.find? (κ comp) = some (.thmInfo cvComp pf) ∧
         cvComp.levelParams = lps ∧ TermCorr κ lps tComp cvComp.type
@@ -1546,7 +1546,7 @@ theorem checkComp_ground (M : Model V env) {p : Program} {κ : CId → KKey} {lp
     (hcorrF : TermCorr κ lps tf ciF.toConstantVal.type)
     (hfC : env.find? (κ c) = some ciC)
     (hlC : ciC.toConstantVal.levelParams = lps)
-    (hcompStored : ∀ tComp vComp, p.decl? comp = some (.defn .thm .safe n tComp vComp) →
+    (hcompStored : ∀ tComp vComp, p.decl? comp = some (.thm .safe n tComp vComp) →
       ∃ (cvComp : ConstantVal .anon) (pf : KExpr),
         env.find? (κ comp) = some (.thmInfo cvComp pf) ∧
         cvComp.levelParams = lps ∧ TermCorr κ lps tComp cvComp.type)

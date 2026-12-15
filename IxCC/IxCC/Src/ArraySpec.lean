@@ -40,13 +40,30 @@ inductive ArrayOp where
   | extract
   | copySlice
   | swap
+  /-- `IxCC.NatRep.toLimbs : Nat → Array UInt64`, the canonical 64-bit limbs of a natural (no type
+  parameter, no universe). -/
+  | toLimbs
+  /-- `IxCC.NatRep.ofLimbs : Array UInt64 → Nat`, the natural 64-bit limbs denote. -/
+  | ofLimbs
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 namespace ArrayOp
 
 def all : List ArrayOp :=
   [.mk, .emptyWithCapacity, .size, .getInternal, .getD, .set, .setIfInBounds,
-   .push, .pop, .extract, .copySlice, .swap]
+   .push, .pop, .extract, .copySlice, .swap, .toLimbs, .ofLimbs]
+
+/-- The two representation primitives of `IxCC.NatRep`: monomorphic (no type argument at slot 0,
+no universe level), unlike every `Array` operation. -/
+@[simp] def isNatRep : ArrayOp → Bool
+  | .toLimbs | .ofLimbs => true
+  | _ => false
+
+/-- The argument slot of the first value an operation reads: `0` for the representation
+primitives (no type parameter), `1` after the type parameter otherwise. -/
+@[simp] def firstArg : ArrayOp → Nat
+  | .toLimbs | .ofLimbs => 0
+  | _ => 1
 
 /-- Number of runtime-relevant value arguments (excluding erased type/proof args). -/
 def runtimeArity : ArrayOp → Nat
@@ -62,6 +79,8 @@ def runtimeArity : ArrayOp → Nat
   | .extract => 3
   | .copySlice => 5
   | .swap => 3
+  | .toLimbs => 1
+  | .ofLimbs => 1
 
 /-- Full source-level arity (including type parameter `α` and any proof arguments). -/
 def srcArity : ArrayOp → Nat
@@ -77,6 +96,8 @@ def srcArity : ArrayOp → Nat
   | .extract => 4
   | .copySlice => 6
   | .swap => 6
+  | .toLimbs => 1
+  | .ofLimbs => 1
 
 def leanName : ArrayOp → String
   | .mk => "Array.mk"
@@ -91,6 +112,8 @@ def leanName : ArrayOp → String
   | .extract => "Array.extract"
   | .copySlice => "Array.copySlice"
   | .swap => "Array.swap"
+  | .toLimbs => "IxCC.NatRep.toLimbs"
+  | .ofLimbs => "IxCC.NatRep.ofLimbs"
 
 end ArrayOp
 

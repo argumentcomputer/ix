@@ -59,6 +59,19 @@ def natRootOk (src : Src.Program) (sc : Cert) (r n : Nat) : Bool :=
       decide (Recheck.resultTy src c = some .nat)
   | none => false
 
+/-- Diagnostic text for a refused `natRootOk src sc r n`: which conjunct failed. Not read by
+any check. -/
+def natRootMiss (src : Src.Program) (sc : Cert) (r n : Nat) : String :=
+  match src.roots[r]? with
+  | none => s!"there is no root {r}"
+  | some (_, c) =>
+    if Recheck.resultTy src c != some .nat then
+      "its declared result type is not Nat"
+    else
+      match (sc.insts.filter (·.1 == c)).length with
+      | 0 => "the shape producer proposed no instance for it"
+      | k => s!"the shape producer proposed {k} instance(s) for it, none at {n} Nat parameters"
+
 /-- Each root from `r` on is a `Nat` root at its stated parameter count. -/
 def rootsOk (src : Src.Program) (sc : Cert) : Nat → List Nat → Bool
   | _, [] => true
@@ -323,7 +336,7 @@ theorem rc_view_nat_ok {f : Recheck.RcReplay.Front} {sig : Sig} {r : Nat}
       ((IxCC.Lam.Erase.Input.ofProgram f.src f.checked, Value.lit n) : Lang.Val CheckedProgram) =
       some (.nat n) := by
     show (IxCC.Lam.Erase.eraseVal _ (Value.lit n)).bind IxCC.Lam.Erase.Proof.obsV = some (.nat n)
-    simp [IxCC.Lam.Erase.eraseVal, IxCC.Lam.Erase.Proof.obsV]
+    simp [IxCC.Lam.Erase.eraseVal_eq_lit, IxCC.Lam.Erase.Proof.obsV]
   rw [ho]
   simp [Recheck.RcReplay.Front.view, Recheck.RcReplay.treeViewOf, hty,
     IxCC.Rt.Rc.Procs.Readback.treeView]
@@ -341,7 +354,7 @@ theorem rc_neverWrong_of_check {f : Recheck.RcReplay.Front} {sc : Cert}
     exact neverWrong_of_shape_view (sig := sc.sig) (view := f.view) (sigOk_of_cert h) hroot ns
       hn.1 (rc_view_nat_ok (rc_tys_nat_of_resultTy hroot hn.2))
 
-/-- **`RcReplay.sound` for a shaped root of any result shape, given that the tree view
+/-- **`RcReplay.soundUnified` for a shaped root of any result shape, given that the tree view
 reads the shape.** The reference-counted path reads first-order constructor trees
 back, so a root may return a list or a tree. What is left as a hypothesis is `hview`:
 the root's view accepts every value of the result shape. For `nat` it is

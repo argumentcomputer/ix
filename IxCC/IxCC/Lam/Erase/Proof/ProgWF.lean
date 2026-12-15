@@ -225,6 +225,7 @@ theorem declWF_of (wf : ProgWF I) {c : CId} {d : Src.Decl} (hd : I.decl? c = som
   | defn => rfl
   | quot => rfl
   | axio => rfl
+  | thm => rfl
 
 /-- **The check is complete**: `ProgWF` passes it. -/
 theorem progWF_complete (wf : ProgWF I) : I.progWF = true := by

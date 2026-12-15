@@ -1037,6 +1037,7 @@ def headReadsWith (decl? : CId → Option Decl) (resolve? : CId → Option Resol
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
   | .array .getInternal, i => i != 0 && i != 3
+  | .array .toLimbs, _ | .array .ofLimbs, _ => true
   | .array _, i => i != 0
   | .limb .divWide64, i => i != 3
   | .limb _, _ => true
@@ -1318,6 +1319,20 @@ def ctorFieldsIs (p : Program) (c : CId) (n : Nat) : Bool :=
   | some (.ctor _ _ _ _ _ nf _) => nf == n
   | _ => false
 
+/-- `c` is a constructor of two fields whose record drops field 1 at every instance. E9 reads a
+string literal as `String.ofByteArray (ByteArray.mk (Array.mk [b₀, …])) irr` with each byte a
+`UInt8.ofBitVec (BitVec.ofFin (Fin.mk n irr))` tower (`Program.strExpand?`): its only markers are
+field 1 of `String.ofByteArray` and of `Fin.mk`, and a projection or recursor may meet them at any
+levels. -/
+def dropsProofB (p : Program) (ch : Checked) (c : CId) : Bool :=
+  ctorFieldsIs p c 2 &&
+    match ch.ctorRel? c with
+    | some kr =>
+      match kr.fields[1]? with
+      | some cls => decide (cls.dropWhen = .always)
+      | none => false
+    | none => false
+
 end Check.Canonical
 
 open Check Check.Canonical in
@@ -1339,8 +1354,9 @@ only where it erased or ingress ensured: no constant or table entry at or above
 the program's size; rule `j` of a reached eliminator's recursor is for
 constructor `j` (`rulesShape?`); universe-argument counts (`univsOk`); a record
 for every reached constructor; F3's field sources as many as the rule's
-constructor's fields (`subsingletonSrcs?`); and, at a reached word entry, the
-pinned `Fin.mk` drops its proof field. -/
+constructor's fields (`subsingletonSrcs?`); at a reached word entry, the
+pinned `Fin.mk` drops its proof field; and, where `String.ofByteArray` is pinned, it and a pinned
+`Fin.mk` drop their proof field (`dropsProofB`: E9 reads any string literal through them). -/
 def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
   let okConsts := ann.consts.toList.all fun (c, cr) =>
     match p.decl? c with
@@ -1433,12 +1449,12 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
     | some shape =>
       (subsingletonSrcs? p shape.recr).map fun msg => RelError.of "S1" msg (some shape.recr)
     | none => none
-  -- F6w builds a word's tower with `irr` as `Fin.mk`'s proof field and with two fields: the
-  -- pinned `Fin.mk` is a constructor of two fields and drops the proof field at the empty profile
-  -- wherever a word entry is reached.
+  -- F6w, F6l and `toLimbs` build a word's tower with `irr` as `Fin.mk`'s proof field and with two
+  -- fields: the pinned `Fin.mk` is a constructor of two fields and drops the proof field at the
+  -- empty profile wherever a word, limb or `toLimbs` entry is reached.
   let finErrs : List RelError := ch.reached.filterMap fun c =>
     match p.table.resolveOf c, p.known.finMk with
-    | some (.word ..), some fin | some (.limb ..), some fin =>
+    | some (.word ..), some fin | some (.limb ..), some fin | some (.array .toLimbs _), some fin =>
       if !Check.Canonical.ctorFieldsIs p fin 2 then
         some (RelError.of "S1" "a word operation builds Fin.mk's value with two fields, but the \
           pinned Fin.mk is not a constructor of two fields" (some fin))
@@ -1461,6 +1477,18 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
           pinned List.cons does not keep field 0 at every profile" (some lc))
       else none
     | _, _ => none
+  -- E9 reads a string literal as its constructor form, with `irr` at field 1 of
+  -- `String.ofByteArray` and of each byte's `Fin.mk`: where `String.ofByteArray` is pinned, it and
+  -- a pinned `Fin.mk` are constructors of two fields that drop field 1 at every instance. A
+  -- literal is a value wherever it occurs, so this holds whatever is reached.
+  let strErrs : List RelError :=
+    match p.known.stringOfByteArray with
+    | some cs =>
+      if dropsProofB p ch cs && (p.known.finMk.all fun fin => dropsProofB p ch fin) then []
+      else [RelError.of "S1" "a string literal's constructor form holds `irr` at field 1 of \
+        String.ofByteArray and of Fin.mk, but a pinned one is not a constructor of two fields \
+        dropping that field at the empty profile" (some cs)]
+    | none => []
   -- F5 applies a `case` key's minor and F8 `Quot.lift`'s function: at every reached instance of
   -- such a head, those positions are relevant (a marker there is irrelevant by its sort, never
   -- written erased, since the head reads them).
@@ -1490,7 +1518,7 @@ def checkCanonical (p : Program) (ann : Ann) (ch : Checked) : List RelError :=
       | _, _ => none
     | none => none
   readErrs ++ forwardErrs ++ redirectErrs ++ headerErrs ++ denseErrs ++ ruleErrs ++ univErrs ++
-    recordErrs ++ srcsErrs ++ finErrs ++ arrErrs ++ appliedErrs ++ subRecordErrs ++
+    recordErrs ++ srcsErrs ++ finErrs ++ arrErrs ++ strErrs ++ appliedErrs ++ subRecordErrs ++
     if okConsts && okCtors && okReached then []
     else [RelError.of "S1" "non-canonical relevance annotation"]
 

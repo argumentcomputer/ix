@@ -12148,6 +12148,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
     ∀ {c : Code} {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
       {loaded : LoadedMap} {st st' : TState} {e : Lower.Expr},
       CodeOk cx.P cx.cert fsh c →
+      codeNarrowFree cx.P cx.cert fsh c = true →
       (noW32 = true → codeUsesW32 cx.P cx.cert cx.feat fsh c = false) →
       (noW32 = true → ∀ p ∈ vm, p.2.2 ≠ .w32) →
       (∀ v nm rp, vm.lookup v = some (nm, rp) → rp = cx.rep (fsh.var v)) →
@@ -12164,9 +12165,9 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
       PeepInv noW32 st.nextLocal st'.nextLocal e ∧
       (∀ g ∈ st'.lifted, FnPeepInv noW32 (g.params.map Prod.fst) g.body)
   | .bind x r k, vm, jenv, nz, offs, loaded, st, st', e,
-      hOk, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, hcode => by
-    cases hOk with
-    | bind hrOk hkOk =>
+      hOk, hnf, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, hcode => by
+    cases codeOk_bind_inv_of_narrowFree hOk hnf with
+    | intro hrOk hkOk =>
       unfold tCodeE at hcode
       obtain ⟨s1, hle1, hnl1, _, hcode⟩ := markRep_step_inv_ws hcode
         (fun _ => rfl) (fun _ => rfl)
@@ -12237,7 +12238,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
             FnPeepInv noW32 (g.params.map Prod.fst) g.body := by
           intro g hg; dsimp only at hg; rw [hleR.lifted, hlePre.lifted] at hg; exact hLif g hg
         obtain ⟨hleK, hpiK, hLifK⟩ := peepInv_tCodeE_ws hRetEq hDatas hFunReps hnwRet
-          hkOk (fun ht => (hNo32B ht).2.2) hvm' hvmRep' hj32 hjNm hlocVm' hlocJ' hoffs' hLifPre hk
+          hkOk (codeNarrowFree_bind hnf) (fun ht => (hNo32B ht).2.2) hvm' hvmRep' hj32 hjNm hlocVm' hlocJ' hoffs' hLifPre hk
         have hle3 : TStateLe s2 { s2 with nextLocal := s2.nextLocal + 1 } :=
           ⟨Nat.le_succ _, le_refl _, rfl, DemandLe.refl _⟩
         have hleAll : TCodeStateLe st s4 :=
@@ -12274,7 +12275,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
         exact PeepInv.letLocal (k := s1.nextLocal) (by omega) (by omega)
           (PeepLeaf.load (PeepLeaf.var _)).toPeepInv hpiLet
   | .jp j ps isRec body k, vm, jenv, nz, offs, loaded, st, st', e,
-      hOk, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, hcode => by
+      hOk, hnf, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, hcode => by
     cases hOk with
     | jp hpsOk hbodyOk hkOk =>
       have hNo32J : noW32 = true →
@@ -12440,7 +12441,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
             FnPeepInv noW32 (g.params.map Prod.fst) g.body := by
           intro g hg; dsimp only at hg; rw [hlePre.lifted] at hg; exact hLif g hg
         obtain ⟨hleBody, hpiBody, hLifBodyOut⟩ := peepInv_tCodeE_ws hRetEq hDatas hFunReps hnwRet
-          hbodyOk (fun ht => (hNo32J ht).2.1) hbodyVm32 hbodyVmRep hj32Body hjNmBody
+          hbodyOk (codeNarrowFree_jp hnf).1 (fun ht => (hNo32J ht).2.1) hbodyVm32 hbodyVmRep hj32Body hjNmBody
           hlocVmBody hlocJBody hoffsBody hLifBodyIn hbody'
         have hliftedParams : liftedFn.params.map Prod.fst = capVars.map Prod.fst ++ pns := by
           simp only [liftedFn, List.map_append, List.map_map]; congr 1
@@ -12467,7 +12468,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
           · exact hlocCap.mono hst6Ge s h1
           · exact hlocJ.mono hst6Ge s h2
         obtain ⟨hleK, hpiK, hLifOut⟩ := peepInv_tCodeE_ws hRetEq hDatas hFunReps hnwRet
-          hkOk (fun ht => (hNo32J ht).2.2) hvm hvmRep hj32Cons hjNmCons
+          hkOk (codeNarrowFree_jp hnf).2 (fun ht => (hNo32J ht).2.2) hvm hvmRep hj32Cons hjNmCons
           (show AllLocalLt ({ s6 with lifted := s6.lifted ++ [liftedFn] } : TState).nextLocal _ from hlocVm.mono hst6Ge)
           (show AllLocalLt ({ s6 with lifted := s6.lifted ++ [liftedFn] } : TState).nextLocal _ from hlocJK)
           hoffs hLifKIn hk'
@@ -12480,7 +12481,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
         _ (bindTVm_poly_ws _ (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl))
         hbody hk
   | .jmp j as, vm, jenv, _, _, _, st, st', e,
-      _, _, hvm, _, hj32, hjNm, _, _, _, hLif, hcode => by
+      _, _, _, hvm, _, hj32, hjNm, _, _, _, hLif, hcode => by
     unfold tCodeE at hcode
     cases hf : jenv.find? (·.id == j) with
     | none => simp only [hf] at hcode; exact False.elim (tLift_throw_elim hcode (fun _ _ => rfl))
@@ -12504,7 +12505,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
         obtain ⟨_, _, h1, _⟩ := tBind_step_inv hcode
         exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
   | .case x alts dOpt, vm, jenv, nz, offs, loaded, st, st', e,
-      hOk, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, hcode => by
+      hOk, hnf, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, hcode => by
     cases hOk with
     | case hAltsOk hOptOk =>
       have hNo32C : noW32 = true →
@@ -12530,10 +12531,10 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
             (∀ g ∈ s3.lifted, FnPeepInv noW32 (g.params.map Prod.fst) g.body) := by
           intro scrutNm ld0 s0 s1 s2 s3 altEs dE ce hs0Ge hLif0 halts hdopt hcase
           obtain ⟨hleA, hpiA, hLif1⟩ := peepInv_tAltsE_ws hRetEq hDatas hFunReps hnwRet
-            hAltsOk (fun ht => (hNo32C ht).1) hvm hvmRep hj32 hjNm
+            hAltsOk (codeNarrowFree_case hnf).1 (fun ht => (hNo32C ht).1) hvm hvmRep hj32 hjNm
             (hlocVm.mono hs0Ge) (hlocJ.mono hs0Ge) hoffs hLif0 halts
           obtain ⟨hleO, hpiO, hLif2⟩ := peepInv_tOptE_ws hRetEq hDatas hFunReps hnwRet
-            hOptOk (fun ht => (hNo32C ht).2) hvm hvmRep hj32 hjNm
+            hOptOk (codeNarrowFree_case hnf).2 (fun ht => (hNo32C ht).2) hvm hvmRep hj32 hjNm
             (hlocVm.mono (le_trans hs0Ge hleA.nextLocal))
             (hlocJ.mono (le_trans hs0Ge hleA.nextLocal)) hoffs hLif1 hdopt
           obtain ⟨hleC, hpiC⟩ := peepInv_tCaseE_ws (lo := s0.nextLocal) (le_trans hleA.nextLocal hleO.nextLocal)
@@ -12573,11 +12574,11 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
           obtain ⟨altEs, s1, halts, hcode⟩ := tBind_step_inv hcode
           obtain ⟨dE, s2, hdopt, hcase⟩ := tBind_step_inv hcode
           exact hCaseRun (le_refl _) hLif halts hdopt hcase
-  | .ret a, vm, _, _, _, _, st, st', e, _, _, hvm, _, _, _, _, _, _, hLif, hcode => by
+  | .ret a, vm, _, _, _, _, st, st', e, _, _, _, hvm, _, _, _, _, _, _, hLif, hcode => by
     unfold tCodeE at hcode
     obtain ⟨hle, hpl⟩ := peepLeaf_tArgE_ws hvm hnwRet hcode
     exact ⟨hle.toCode_ws, hpl.toPeepInv, fun g hg => hLif g (hle.lifted ▸ hg)⟩
-  | .tcall g as, vm, _, _, _, _, st, st', e, _, _, hvm, _, _, _, _, _, _, hLif, hcode => by
+  | .tcall g as, vm, _, _, _, _, st, st', e, _, _, _, hvm, _, _, _, _, _, _, hLif, hcode => by
     unfold tCodeE at hcode
     cases hfun : cx.P.fun? g with
     | none => simp only [hfun] at hcode; exact False.elim (tLift_throw_elim hcode (fun _ _ => rfl))
@@ -12609,7 +12610,7 @@ private theorem peepInv_tCodeE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
       · simp only [hsz, ↓reduceIte] at hcode
         obtain ⟨_, _, h1, _⟩ := tBind_step_inv hcode
         exact False.elim (tLift_throw_elim h1 (fun _ _ => rfl))
-  | .trap, _, _, _, _, _, st, st', e, _, _, _, _, _, _, _, _, _, hLif, hcode => by
+  | .trap, _, _, _, _, _, st, st', e, _, _, _, _, _, _, _, _, _, _, hLif, hcode => by
     unfold tCodeE at hcode
     obtain ⟨hle, _, hpl⟩ := peepLeaf_tTrapE_any_ws hDatas hnwRet
       (fun d hd => repOf_eq_data_valid_ws (hRetEq.symm.trans hd)) hcode
@@ -12629,6 +12630,7 @@ private theorem peepInv_tAltsE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
     ∀ {alts : List Alt} {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
       {loaded : LoadedMap} {scrut : Var} {scrutR : Rep} {st st' : TState} {es : List (CtorKey × Lower.Expr)},
       AltsOk cx.P cx.cert fsh alts →
+      altsNarrowFree cx.P cx.cert fsh alts = true →
       (noW32 = true → altsUsesW32 cx.P cx.cert cx.feat fsh alts = false) →
       (noW32 = true → ∀ p ∈ vm, p.2.2 ≠ .w32) →
       (∀ v nm rp, vm.lookup v = some (nm, rp) → rp = cx.rep (fsh.var v)) →
@@ -12644,13 +12646,13 @@ private theorem peepInv_tAltsE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
       TCodeStateLe st st' ∧
       (∀ p ∈ es, PeepInv noW32 st.nextLocal st'.nextLocal p.2) ∧
       (∀ g ∈ st'.lifted, FnPeepInv noW32 (g.params.map Prod.fst) g.body)
-  | [], _, _, _, _, _, _, _, st, st', es, _, _, _, _, _, _, _, _, _, hLif, h => by
+  | [], _, _, _, _, _, _, _, st, st', es, _, _, _, _, _, _, _, _, _, _, hLif, h => by
     unfold tAltsE at h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨TCodeStateLe.refl _, (fun _ h0 => by cases h0), hLif⟩
   | .mk k b :: rest, vm, jenv, nz, offs, loaded, scrut, scrutR, st, st', es,
-      hOk, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, h => by
+      hOk, hnf, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, h => by
     cases hOk with
     | cons hbOk hrestOk =>
       have hNo32A : noW32 = true →
@@ -12664,9 +12666,11 @@ private theorem peepInv_tAltsE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh :
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨hle1, hpi1, hLif1⟩ := peepInv_tCodeE_ws hRetEq hDatas hFunReps hnwRet
-        hbOk (fun ht => (hNo32A ht).1) hvm hvmRep hj32 hjNm hlocVm hlocJ hoffs hLif hb
+        hbOk (by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1)
+        (fun ht => (hNo32A ht).1) hvm hvmRep hj32 hjNm hlocVm hlocJ hoffs hLif hb
       obtain ⟨hle2, hpi2, hLif2⟩ := peepInv_tAltsE_ws hRetEq hDatas hFunReps hnwRet
-        hrestOk (fun ht => (hNo32A ht).2) hvm hvmRep hj32 hjNm
+        hrestOk (by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2)
+        (fun ht => (hNo32A ht).2) hvm hvmRep hj32 hjNm
         (hlocVm.mono hle1.nextLocal) (hlocJ.mono hle1.nextLocal) hoffs hLif1 hre
       refine ⟨hle1.trans hle2, fun p hp => ?_, hLif2⟩
       rcases List.mem_cons.mp hp with rfl | htl
@@ -12684,6 +12688,7 @@ private theorem peepInv_tOptE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh : 
     ∀ {dOpt : Option Code} {vm : TVarMap} {jenv : List TJEntry} {nz : List Var} {offs : OffMap}
       {loaded : LoadedMap} {st st' : TState} {dE : Option Lower.Expr},
       OptOk cx.P cx.cert fsh dOpt →
+      optNarrowFree cx.P cx.cert fsh dOpt = true →
       (noW32 = true → optUsesW32 cx.P cx.cert cx.feat fsh dOpt = false) →
       (noW32 = true → ∀ p ∈ vm, p.2.2 ≠ .w32) →
       (∀ v nm rp, vm.lookup v = some (nm, rp) → rp = cx.rep (fsh.var v)) →
@@ -12699,13 +12704,13 @@ private theorem peepInv_tOptE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh : 
       TCodeStateLe st st' ∧
       (∀ de, dE = some de → PeepInv noW32 st.nextLocal st'.nextLocal de) ∧
       (∀ g ∈ st'.lifted, FnPeepInv noW32 (g.params.map Prod.fst) g.body)
-  | none, _, _, _, _, _, st, st', dE, _, _, _, _, _, _, _, _, _, hLif, h => by
+  | none, _, _, _, _, _, st, st', dE, _, _, _, _, _, _, _, _, _, _, hLif, h => by
     unfold tOptE at h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨TCodeStateLe.refl _, (fun _ h0 => by cases h0), hLif⟩
   | some c, vm, jenv, nz, offs, loaded, st, st', dE,
-      hOk, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, h => by
+      hOk, hnf, hNo32, hvm, hvmRep, hj32, hjNm, hlocVm, hlocJ, hoffs, hLif, h => by
     cases hOk with
     | present hcOk =>
       unfold tOptE at h
@@ -12713,7 +12718,7 @@ private theorem peepInv_tOptE_ws {cx : TCx} {noW32 : Bool} {fid : FunId} {fsh : 
       simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨hle, hpi, hLif1⟩ := peepInv_tCodeE_ws hRetEq hDatas hFunReps hnwRet
-        hcOk hNo32 hvm hvmRep hj32 hjNm hlocVm hlocJ hoffs hLif hc
+        hcOk (by simp only [optNarrowFree] at hnf; exact hnf) hNo32 hvm hvmRep hj32 hjNm hlocVm hlocJ hoffs hLif hc
       exact ⟨hle, fun de hde => by simp only [Option.some.injEq] at hde; subst hde; exact hpi, hLif1⟩
 
 end
@@ -12721,6 +12726,7 @@ end
 private theorem fnPeepInv_tFunE_ws {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {f : FunId} {fd : Fun} {baseIdx : Nat} {stIn stOut : TState} {body : Lower.Expr}
     (hchk : Checked P cert) (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    (hnf : codeNarrowFree P cert (cert.fn f) fd.body = true)
     (hnl : stIn.nextLocal = baseIdx + fd.params.length) (hlf : stIn.lifted = [])
     (hcode :
       let feat := scanFeatures P
@@ -12825,7 +12831,7 @@ private theorem fnPeepInv_tFunE_ws {P : Program} {cert : ShapeCert} {sched : Cir
     intro p hp; obtain ⟨⟨q, nm, r⟩, _, hfm⟩ := List.mem_filterMap.mp hp
     cases r <;> simp at hfm; subst hfm; exact Nat.zero_le _
   obtain ⟨_, hpiBody, hLifOut⟩ := peepInv_tCodeE_ws (noW32 := noW32) rfl hDatas hFunReps hnwRet
-    (hchk.funs f fd hfun).2 hCodeNo32 hvm32 hvmRep (fun _ _ h0 => by cases h0)
+    (hchk.funs f fd hfun).2 hnf hCodeNo32 hvm32 hvmRep (fun _ _ h0 => by cases h0)
     (fun _ h0 => by cases h0) hlocVm (fun _ h0 => by cases h0) hoffs
     (fun _ h0 => by rw [hlf] at h0; cases h0) hcode
   exact ⟨hpiBody.toFnPeepInv hpnsLt, hLifOut⟩
@@ -14106,6 +14112,7 @@ private theorem tAltsE_find_sound_ws {cx : TCx} {fid : FunId} {fsh : FunShapes} 
           (∀ g ∈ stB.lifted, g ∈ st1.lifted) ∧
           DemandLe stB.demand st1.demand ∧
           (AltsOk cx.P cx.cert fsh alts → CodeOk cx.P cx.cert fsh b) ∧
+          (altsNarrowFree cx.P cx.cert fsh alts = true → codeNarrowFree cx.P cx.cert fsh b = true) ∧
           (altsParamsNodup alts = true → codeParamsNodup b = true) ∧
           (altsWordOk fsh alts = true → codeWordOk fsh b = true) ∧
           (altsUsesW32 cx.P cx.cert cx.feat fsh alts = false →
@@ -14130,6 +14137,7 @@ private theorem tAltsE_find_sound_ws {cx : TCx} {fid : FunId} {fsh : FunShapes} 
           (∀ g ∈ stB.lifted, g ∈ st1.lifted) ∧
           DemandLe stB.demand st1.demand ∧
           (AltsOk cx.P cx.cert fsh alts → CodeOk cx.P cx.cert fsh b) ∧
+          (altsNarrowFree cx.P cx.cert fsh alts = true → codeNarrowFree cx.P cx.cert fsh b = true) ∧
           (altsParamsNodup alts = true → codeParamsNodup b = true) ∧
           (altsWordOk fsh alts = true → codeWordOk fsh b = true))
   | [], st, st1, altEs, k, h => by
@@ -14157,6 +14165,7 @@ private theorem tAltsE_find_sound_ws {cx : TCx} {fid : FunId} {fsh : FunShapes} 
         refine ⟨b, st, sMid, by simp [Code.altsSize], hb, Nat.le_refl _,
           fun g hg => hle2.lifted g hg, hle2.demand,
           fun hok => by cases hok with | cons hbOk _ => exact hbOk,
+          fun hnf => by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1,
           fun hpn => by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.1,
           fun hwo => by simp only [altsWordOk, Bool.and_eq_true] at hwo; exact hwo.1,
           fun hu32 => by simp only [altsUsesW32, Bool.or_eq_false_iff] at hu32; exact hu32.1,
@@ -14165,11 +14174,12 @@ private theorem tAltsE_find_sound_ws {cx : TCx} {fid : FunId} {fsh : FunShapes} 
           fun kc ρ J d => by rw [Fir.evalAlts_cons]; simp⟩
       · have hbeq : (k' == k) = false := beq_false_of_ne hk
         simp only [hbeq] at hp
-        obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hokB, hpnB, hwoB, hu32B, hbcB, hcrB, hev⟩ :=
+        obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hokB, hnfB, hpnB, hwoB, hu32B, hbcB, hcrB, hev⟩ :=
           ihSome p hp
         refine ⟨b', stA, stB, by simp only [Code.altsSize]; omega, hcode,
           Nat.le_trans hle1.nextLocal hleA, hlifB, hdemB,
           fun hok => hokB (by cases hok with | cons _ hrOk => exact hrOk),
+          fun hnf => hnfB (by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2),
           fun hpn => hpnB (by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.2),
           fun hwo => hwoB (by simp only [altsWordOk, Bool.and_eq_true] at hwo; exact hwo.2),
           fun hu32 => hu32B (by simp only [altsUsesW32, Bool.or_eq_false_iff] at hu32; exact hu32.2),
@@ -14191,12 +14201,14 @@ private theorem tAltsE_find_sound_ws {cx : TCx} {fid : FunId} {fsh : FunShapes} 
       · exact ⟨b, st, sMid, by simp [Code.altsSize], hb, Nat.le_refl _,
           fun g hg => hle2.lifted g hg, hle2.demand,
           fun hok => by cases hok with | cons hbOk _ => exact hbOk,
+          fun hnf => by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.1,
           fun hpn => by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.1,
           fun hwo => by simp only [altsWordOk, Bool.and_eq_true] at hwo; exact hwo.1⟩
-      · obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hokB, hpnB, hwoB⟩ := ihMem ck be0 htl
+      · obtain ⟨b', stA, stB, hsz, hcode, hleA, hlifB, hdemB, hokB, hnfB, hpnB, hwoB⟩ := ihMem ck be0 htl
         exact ⟨b', stA, stB, by simp only [Code.altsSize]; omega, hcode,
           Nat.le_trans hle1.nextLocal hleA, hlifB, hdemB,
           fun hok => hokB (by cases hok with | cons _ hrOk => exact hrOk),
+          fun hnf => hnfB (by simp only [altsNarrowFree, Bool.and_eq_true] at hnf; exact hnf.2),
           fun hpn => hpnB (by simp only [altsParamsNodup, Bool.and_eq_true] at hpn; exact hpn.2),
           fun hwo => hwoB (by simp only [altsWordOk, Bool.and_eq_true] at hwo; exact hwo.2)⟩
 
@@ -14306,7 +14318,8 @@ private theorem TypedLoweredWorld.hasFun_any_ws
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
     {world : World F} (lw : TypedLoweredWorld P cert sched lp world)
     (hchk : Checked P cert)
-    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size) :
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    (hnf : codeNarrowFree P cert (cert.fn f) fd.body = true) :
     let feat := scanFeatures P
     let ptrEqPlan := discoverPtrEqPlan P cert feat sched
     let cx : TCx := { P, cert, feat, sched }
@@ -14350,7 +14363,7 @@ private theorem TypedLoweredWorld.hasFun_any_ws
     (fun (p : Nat × FunId) _ _ _ _ he => (tEntryE_spec he).1) hen
   obtain ⟨fns, st1, st2, hfnsMem, hfunE, _, hle2Funs⟩ := hallFuns (f, fd) hmemFL
   obtain ⟨_, stIn, stOut, body, hnl, hlf, _, hcode, hdOut2, hfnsEq, _⟩ := tFunE_spec hfunE
-  obtain ⟨hBodyPeep, hLiftPeep⟩ := fnPeepInv_tFunE_ws hchk hfun hsz hnl hlf hcode
+  obtain ⟨hBodyPeep, hLiftPeep⟩ := fnPeepInv_tFunE_ws hchk hfun hsz hnf hnl hlf hcode
   have hdemLp : DemandLe stOut.demand lp.demand := by
     rw [hdem]
     exact (hdOut2.trans hle2Funs.demand).trans hleEnt.demand
@@ -14408,6 +14421,7 @@ def U32CodeSafeAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     let feat := scanFeatures P
     retR = repOf P cert feat fsh.ret →
     CodeOk P cert fsh c →
+    codeNarrowFree P cert fsh c = true →
     codeParamsNodup c = true →
     codeWordOk fsh c = true →
     tCodeE { P, cert, feat, sched } fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
@@ -14438,6 +14452,7 @@ def TCodeSoundWordAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     Heap.Extends h' H →
     retR = repOf P cert feat fsh.ret →
     CodeOk P cert fsh c →
+    codeNarrowFree P cert fsh c = true →
     codeParamsNodup c = true →
     codeWordOk fsh c = true →
     (programUsesW32Any P cert = false →
@@ -14483,7 +14498,7 @@ private theorem tFunSoundN_word_of_tCodeSound {P : Program} {cert : ShapeCert}
   obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs f fd hfun
   obtain ⟨hpsNodup, hcodeNd, hcodeWord⟩ := wordCoreProgram_funInfo hword hfun hsz
   obtain ⟨baseIdx, stIn, stOut, body, hnl, _, hcode, hdemLp, hBodyPeep, hwfMain, hwfLifted⟩ :=
-    ww.lw.hasFun_any_ws hchk hfun hsz
+    ww.lw.hasFun_any_ws hchk hfun hsz (wordCoreProgram_codeNarrowFree hword hfun hsz)
   set feat := scanFeatures P
   set fsh := cert.fn f
   set ps := fd.params.map Prod.fst
@@ -14567,7 +14582,7 @@ private theorem tFunSoundN_word_of_tCodeSound {P : Program} {cert : ShapeCert}
         hBodyPeep.noShadow hBodyPeep.noPoly hBodyPeep.argsClean
         (fun _ => hSafe dM hdM hUses f fsh (repOf P cert feat fsh.ret)
           (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
-          (Fir.bindAll .leaf ps vs) (pns.zip ws) h rfl hbodyOk hcodeNd hcodeWord
+          (Fir.bindAll .leaf ps vs) (pns.zip ws) h rfl hbodyOk (wordCoreProgram_codeNarrowFree hword hfun hsz) hcodeNd hcodeWord
           hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hoffs256 (fun _ hm => by cases hm) hEnvOk henv hnz hoffs .nil) evM).2
     · have hno : programUsesW32Any P cert = false := Bool.eq_false_iff.mpr hUses
       have hClean : isCleanNoU32 body = true := hBodyPeep.clean (by simp [hno])
@@ -14584,7 +14599,7 @@ private theorem tFunSoundN_word_of_tCodeSound {P : Program} {cert : ShapeCert}
     obtain ⟨k, v, hkBnd, heval, htvr⟩ := hCode dBody hdBody f fsh (repOf P cert feat fsh.ret)
       (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
       (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h r h'
-      extH' rfl hbodyOk hcodeNd hcodeWord hNo32Body
+      extH' rfl hbodyOk (wordCoreProgram_codeNarrowFree hword hfun hsz) hcodeNd hcodeWord hNo32Body
       hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hoffs256 (fun _ hm => by cases hm) hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
     refine ⟨k + 1, v, (hkBnd.mono_bound hdBodyLe).succ, ?_, htvr⟩
     rw [Fir.evalCall_of P (k + 1) hfun]
@@ -14707,6 +14722,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
       ∀ fid fsh retR vm jenv nz offs loaded st st' e ρ locals h,
         retR = repOf P cert feat fsh.ret →
         CodeOk P cert fsh c →
+        codeNarrowFree P cert fsh c = true →
         codeParamsNodup c = true →
         codeWordOk fsh c = true →
         tCodeE cx fid fsh retR vm jenv nz offs loaded c st = .ok (e, st') →
@@ -14727,7 +14743,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
     induction n using Nat.strongRecOn with
     | _ n ihS =>
       intro c hcsz fid fsh retR vm jenv nz offs loaded st st' e ρ locals h
-        hretEq hCodeOk hcpNd hwordC hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hoffs256 hjNm
+        hretEq hCodeOk hnf hcpNd hwordC hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hoffs256 hjNm
         hEnvOk henv hnz hoffs hloaded
       cases c with
       | ret a =>
@@ -14875,13 +14891,13 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
             have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
             exact ihS k.size hkSize k rfl fid fsh retR vm (ji :: jenv) nz offs loaded
               { s6 with lifted := s6.lifted ++ [liftedFn] } st' e ρ locals h
-              hretEq hkOk hcpNd.2 hwordC.2 hk' hdemLp
+              hretEq hkOk (codeNarrowFree_jp hnf).2 hcpNd.2 hwordC.2 hk' hdemLp
               (hlocVm.mono hst6Ge) hlocJK (hlocOffs.mono hst6Ge) (hlocLoaded.mono hst6Ge)
               hoffs256 hjNmK hEnvOk henv hnz hoffs hloaded
           exact hCapStep _ (collectJpCaptures_poly_ws _ _ fun _ _ _ _ _ _ _ => rfl) hk
       | bind x rhs k =>
-        cases hCodeOk with
-        | bind hrhsOk hkOk =>
+        cases codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+        | intro hrhsOk hkOk =>
           simp only [codeParamsNodup, codeWordOk, Bool.and_eq_true] at hcpNd hwordC
           have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
           unfold tCodeE at hcode
@@ -15027,7 +15043,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
                     have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
                     exact ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) ((localName s2b.nextLocal, w1) :: loc0) hm
-                      hretEq hkOk hcpNd hwordC.2 hk hdemLp
+                      hretEq hkOk (codeNarrowFree_bind hnf) hcpNd hwordC.2 hk hdemLp
                       hlocVm' hlocJ' hlocOffs' hlocLoaded' hoffs256' hjNm hEnvOk' henv' hnz' hoffs' hloaded'
                   · simp only [har, Bool.false_eq_true, ↓reduceIte] at hrhs
                     obtain ⟨_, _, h1, _⟩ := tBind_step_inv hrhs
@@ -15058,7 +15074,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
               cases xOff? <;>
                 exact ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                   (ρ.insert x v1) ((localName s2.nextLocal, w1) :: loc0) hm
-                  hretEq hkOk hcpNd hwordC.2 hk hdemLp
+                  hretEq hkOk (codeNarrowFree_bind hnf) hcpNd hwordC.2 hk hdemLp
                   hlocVm' hlocJ' hlocOffs' hlocLoaded' hoffs256' hjNm hEnvOk' henv' hnz' hoffs' hloaded'
           cases hpre : preloadProj? cx vm loaded x rhs k with
           | some znd =>
@@ -15157,7 +15173,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
                 hcase hdemLp hlocx htvrX ?_ ?_
               · intro ck be hmem hpos loc' hloc'
                 obtain ⟨_, _, hAltMem⟩ := tAltsE_find_sound_ws (k := ck) halts
-                obtain ⟨b, stA, stB, hbSz, hbCode, hleA, _, hdemB, hbOk, hbNd, hbWord⟩ := hAltMem ck be hmem
+                obtain ⟨b, stA, stB, hbSz, hbCode, hleA, _, hdemB, hbOk, hbNf, hbNd, hbWord⟩ := hAltMem ck be hmem
                 obtain ⟨henv', hoffs', hloaded'⟩ := hLocPres loc' hloc'
                 have hnzB : NzRel ρ (if rx.isFieldNat && P.known.natSucc == some ck then
                     if nz.contains x then nz else x :: nz else nz) := by
@@ -15171,7 +15187,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
                   · simp only [hcond, Bool.false_eq_true, ↓reduceIte]; exact hnz
                 have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
                 exact ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0 stA stB be ρ loc' h
-                  hretEq (hbOk hAltsOk) (hbNd hcpNd.1) (hbWord hwordC.1) hbCode (hdemB.trans hdemS1)
+                  hretEq (hbOk hAltsOk) (hbNf (codeNarrowFree_case hnf).1) (hbNd hcpNd.1) (hbWord hwordC.1) hbCode (hdemB.trans hdemS1)
                   (hlocVm0.mono hleA) (hlocJ0.mono hleA) (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA)
                   hoffs256 hjNm hEnvOk henv' hnzB hoffs' hloaded'
               · intro de hdEq loc' hloc'
@@ -15187,7 +15203,7 @@ private theorem u32CodeSafeAt_step {P : Program} {cert : ShapeCert} {sched : Cir
                     obtain ⟨henv', hoffs', hloaded'⟩ := hLocPres loc' hloc'
                     have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
                     exact ihS dc.size hdcLt dc rfl fid fsh retR vm jenv nz offs ld0 s1 s2 de' ρ loc' h
-                      hretEq hdcOk hcpNd.2 hwordC.2 hcodeD hdemS2
+                      hretEq hdcOk (codeNarrowFree_case hnf).2 hcpNd.2 hwordC.2 hcodeD hdemS2
                       (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
                       (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal)
                       hoffs256 hjNm hEnvOk henv' hnz hoffs' hloaded'
@@ -15308,6 +15324,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
             Heap.Extends h' H0 →
             retR = repOf P cert feat fsh.ret →
             CodeOk P cert fsh c →
+            codeNarrowFree P cert fsh c = true →
             codeParamsNodup c = true →
             codeWordOk fsh c = true →
             (programUsesW32Any P cert = false →
@@ -15340,7 +15357,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
         induction n using Nat.strongRecOn with
         | _ n ihS =>
           intro c hcsz fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h'
-            extH hretEq hCodeOk hcpNd hwordC hNo32 hcode hdemLp
+            extH hretEq hCodeOk hnf hcpNd hwordC hNo32 hcode hdemLp
             hlocVm hlocJ hlocOffs hlocLoaded hoffs256 hjNm hLifted hEnvOk henv hjenv hnz hoffs hloaded ev
           have hTierOfUses : programUsesW32Any P cert = true → lp.tier = .u32 ∨ lp.tier = .u64 :=
             tier_u32_or_u64_of_w32TierOk ww.lw.lowered (wordCoreProgram_w32TierOk hword)
@@ -15358,8 +15375,8 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
             | false => exact False.elim ((hNo32 hU).1 h32)
           cases c with
           | bind x rhs k =>
-            cases hCodeOk with
-            | bind hrhsOk hkOk =>
+            cases codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+            | intro hrhsOk hkOk =>
               unfold tCodeE at hcode
               obtain ⟨s1, hle1, _, _, hcode⟩ := markRep_step_inv_ws hcode
                 (fun _ => rfl) (fun _ => rfl)
@@ -15565,7 +15582,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                         obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                           ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                             (ρ.insert x v1) J ((localName s2b.nextLocal, w1) :: loc0) hm r h'
-                            extH hretEq hkOk hcpNd hwordC.2 hNo32K hk hdemLp
+                            extH hretEq hkOk (codeNarrowFree_bind hnf) hcpNd hwordC.2 hNo32K hk hdemLp
                             hlocVm' hlocJ' hlocOffs' hlocLoaded' hoffs256' hjNm hLifted hEnvOk'
                             henv' hjenv' hnz' hoffs' hloaded' evK
                         refine ⟨max k1 k2, v2, hk1Bnd.max hk2Bnd, ?_, htvr2⟩
@@ -15605,7 +15622,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                     (obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                       ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                         (ρ.insert x v1) J ((localName s2.nextLocal, w1) :: loc0) hm r h'
-                        extH hretEq hkOk hcpNd hwordC.2 hNo32K hk hdemLp
+                        extH hretEq hkOk (codeNarrowFree_bind hnf) hcpNd hwordC.2 hNo32K hk hdemLp
                         hlocVm' hlocJ' hlocOffs' hlocLoaded' hoffs256' hjNm hLifted hEnvOk'
                         henv' hjenv' hnz' hoffs' hloaded' evK;
                      refine ⟨k2, v2, hk2Bnd, ?_, htvr2⟩;
@@ -15907,7 +15924,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                             exact (ihD m hmLt).1 hUses fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
                               body _ s6 bodyExpr (Fir.bindAll ρ ps vs)
                               ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1
-                              hretEq hbodyOk hcpNd.1.2 hwordC.1 hbody' hdem6
+                              hretEq hbodyOk (codeNarrowFree_jp hnf).1 hcpNd.1.2 hwordC.1 hbody' hdem6
                               hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hoffs256Body hjNmBody
                               hEnvOkBody henvBody hnzBody hoffsBody .nil) evJp).2
                       · have hno : programUsesW32Any P cert = false := Bool.eq_false_iff.mpr hUses
@@ -15920,7 +15937,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                     obtain ⟨k', v', hkBnd, hevB, htvrB⟩ := (ihD m hmLt).2 oB0 H0 hbud0 fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
                       body _ s6 bodyExpr (Fir.bindAll ρ ps vs) (je.after J)
                       ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 r1 h2
-                      ext2H hretEq hbodyOk hcpNd.1.2 hwordC.1 hNo32Body
+                      ext2H hretEq hbodyOk (codeNarrowFree_jp hnf).1 hcpNd.1.2 hwordC.1 hNo32Body
                       hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hoffs256Body hjNmBody hwfLiftedBody
                       hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
                     exact ⟨k', v', hkBnd, hevB, hretEq ▸ htvrB⟩
@@ -15940,7 +15957,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                 have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
                 obtain ⟨kOut, vOut, hkOutBnd, hevalK, htvrOut⟩ := ihS k.size hkSize k rfl fid fsh retR vm
                   (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
-                  extH hretEq hkOk hcpNd.2 hwordC.2 hNo32K
+                  extH hretEq hkOk (codeNarrowFree_jp hnf).2 hcpNd.2 hwordC.2 hNo32K
                   hk' hdemLp hlocVmK hlocJK hlocOffsK hlocLoadedK hoffs256 hjNmCons hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
                 exact ⟨kOut, vOut, hkOutBnd, by rw [Fir.eval_jp]; exact hevalK, htvrOut⟩
               exact hCapSpec _ (collectJpCaptures_poly_ws _ _ fun _ _ _ _ _ _ _ => rfl)
@@ -16089,7 +16106,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                   obtain ⟨henv', hjenv', hoffs', hloaded'⟩ := hLocPres
                   obtain ⟨hSome, hNone, _⟩ := tAltsE_find_sound_ws (k := ck) halts
                   rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
-                  · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNd, hbWord, hbU32, _, _, hevAlts⟩ :=
+                  · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNf, hbNd, hbWord, hbU32, _, _, hevAlts⟩ :=
                       hSome (ck, be) hfindSome
                     have hnzB : NzRel ρ (if rx.isFieldNat && P.known.natSucc == some ck then
                         if nz.contains x then nz else x :: nz else nz) := by
@@ -16122,7 +16139,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                     have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
                     obtain ⟨k1, v1, hk1Bnd, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0
                       stA stB be ρ J loc' h r h'
-                      extH hretEq (hbOk hAltsOk) (hbNd hcpNd.1) (hbWord hwordC.1) hNo32B
+                      extH hretEq (hbOk hAltsOk) (hbNf (codeNarrowFree_case hnf).1) (hbNd hcpNd.1) (hbWord hwordC.1) hNo32B
                       hbCode (hdemB.trans hdemS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                       (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) hoffs256 hjNm (fun g hg => hlifS1 g (hlifB g hg))
                       hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
@@ -16146,7 +16163,7 @@ theorem eval_tCodeE_sound_word_N {P : Program} {cert : ShapeCert} {sched : Circu
                         have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
                         obtain ⟨k1, v1, hk1Bnd, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
                           nz offs ld0 s1 s2 de ρ J loc' h r h'
-                          extH hretEq hdcOk hcpNd.2 hwordC.2 hNo32D hcodeD hdemS2
+                          extH hretEq hdcOk (codeNarrowFree_case hnf).2 hcpNd.2 hwordC.2 hNo32D hcodeD hdemS2
                           (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
                           (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal) hoffs256 hjNm hlifS2
                           hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe
@@ -16487,7 +16504,7 @@ theorem bigCompatCoreProgram_not_programUsesW32Any {P : Program} {cert : ShapeCe
   simp only [natCoreRepsOk, Bool.and_eq_true, List.all_eq_true] at hnr
   have hbcAll : ∀ p ∈ P.funList, codeBigCompatOk P cert (scanFeatures P) (cert.fn p.1) p.2.body = true := by
     simp only [bigCompatCoreProgram, Bool.and_eq_true, List.all_eq_true] at hbc
-    exact hbc.2
+    exact hbc.1.2
   unfold programUsesW32Any
   simp only [hfeat, Bool.false_or, Bool.or_eq_false_iff, List.any_eq_false]
   constructor
@@ -16997,6 +17014,7 @@ def TCodeSoundBigCompatAt (P : Program) (cert : ShapeCert) (sched : CircuitSched
     retR = repOf P cert feat fsh.ret →
     isNatCoreRep retR = true →
     CodeOk P cert fsh c →
+    codeNarrowFree P cert fsh c = true →
     codeParamsNodup c = true →
     codeBigCompatOk P cert feat fsh c = true →
     codeNatCoreReps P cert feat fsh c = true →
@@ -17036,7 +17054,7 @@ private theorem tFunSoundN_bigCompat_of_tCodeSound {P : Program} {cert : ShapeCe
   obtain ⟨hpsNodup, hcodeNd, hcodeBc, hretCore, hparamCore, hcodeCore⟩ :=
     bigCompatCoreProgram_funInfo hbc hfun hsz
   obtain ⟨baseIdx, stIn, stOut, body, hnl, _, hcode, hdemLp, hBodyPeep, hwfMain, hwfLifted0⟩ :=
-    lw.hasFun_any_ws hchk hfun hsz
+    lw.hasFun_any_ws hchk hfun hsz (bigCompatCoreProgram_codeNarrowFree hbc hfun hsz)
   have hbodyClean : isCleanNoU32 body = true := hBodyPeep.clean (by simp [hnoU32])
   have hwfLifted : ∀ g ∈ stOut.lifted,
       isCleanNoU32 g.body = true ∧
@@ -17099,7 +17117,7 @@ private theorem tFunSoundN_bigCompat_of_tCodeSound {P : Program} {cert : ShapeCe
     obtain ⟨k, v, hkBnd, heval, htvr⟩ := hCode dBody hdBody f fsh (repOf P cert feat fsh.ret)
       (bindTVm [] ps (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
       (Fir.bindAll .leaf ps vs) [] (pns.zip ws) h r h'
-      extH' rfl hretCore hbodyOk hcodeNd hcodeBc hcodeCore hvmCore (fun _ hm => by cases hm)
+      extH' rfl hretCore hbodyOk (bigCompatCoreProgram_codeNarrowFree hbc hfun hsz) hcodeNd hcodeBc hcodeCore hvmCore (fun _ hm => by cases hm)
       hcode hdemLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
     refine ⟨k + 1, v, (hkBnd.mono_bound hdBodyLe).succ, ?_, htvr⟩
     rw [Fir.evalCall_of P (k + 1) hfun]
@@ -17229,6 +17247,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
           retR = repOf P cert feat fsh.ret →
           isNatCoreRep retR = true →
           CodeOk P cert fsh c →
+          codeNarrowFree P cert fsh c = true →
           codeParamsNodup c = true →
           codeBigCompatOk P cert feat fsh c = true →
           codeNatCoreReps P cert feat fsh c = true →
@@ -17257,12 +17276,12 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
       induction n using Nat.strongRecOn with
       | _ n ihS =>
         intro c hcsz fid fsh retR vm jenv nz offs loaded st st' e ρ J locals h r h'
-          extH hretEq hretCore hCodeOk hcpNd hbcC hcoreCode hvmCore hjCore hcode hdemLp
+          extH hretEq hretCore hCodeOk hnf hcpNd hbcC hcoreCode hvmCore hjCore hcode hdemLp
           hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev
         cases c with
         | bind x rhs k =>
-          cases hCodeOk with
-          | bind hrhsOk hkOk =>
+          cases codeOk_bind_inv_of_narrowFree hCodeOk hnf with
+          | intro hrhsOk hkOk =>
             unfold tCodeE at hcode
             obtain ⟨s1, hle1, _, _, hcode⟩ := markRep_step_inv_ws hcode
               (fun _ => rfl) (fun _ => rfl)
@@ -17399,7 +17418,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                       obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                         ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                           (ρ.insert x v1) J ((localName s2b.nextLocal, w1) :: loc0) hm r h'
-                          extH hretEq hretCore hkOk hcpNd hbcC.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
+                          extH hretEq hretCore hkOk (codeNarrowFree_bind hnf) hcpNd hbcC.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
                           hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
                       refine ⟨max k1 k2, v2, hk1Bnd.max hk2Bnd, ?_, htvr2⟩
                       rw [Fir.eval_bindCall, hvs]
@@ -17437,7 +17456,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                   obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                     ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2a.nextLocal, w1) :: loc0) hm r h'
-                      extH hretEq hretCore hkOk hcpNd hbcC.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
+                      extH hretEq hretCore hkOk (codeNarrowFree_bind hnf) hcpNd hbcC.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
                       hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
                   refine ⟨k2, v2, hk2Bnd, ?_, htvr2⟩
                   rw [Fir.eval_bindRhs P k2 ρ J x _ k hnotCall, hEvalRhs]
@@ -17479,7 +17498,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                     (obtain ⟨k2, v2, hk2Bnd, heval2, htvr2⟩ :=
                       ihS k.size hkSize k rfl fid fsh retR _ jenv _ _ _ _ s4 ke
                         (ρ.insert x v1) J ((localName s2.nextLocal, w1) :: loc0) hm r h'
-                        extH hretEq hretCore hkOk hcpNd hbcC.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
+                        extH hretEq hretCore hkOk (codeNarrowFree_bind hnf) hcpNd hbcC.2 hcoreCode.2 hvmCore' hjCore hk hdemLp
                         hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK;
                      refine ⟨k2, v2, hk2Bnd, ?_, htvr2⟩;
                      rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
@@ -17724,7 +17743,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                   obtain ⟨k', v', hkBnd, hevB, htvrB⟩ := ihD m hmLt fid fsh retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ ps vs) (je.after J)
                     ((capVars.map Prod.fst).zip capWs ++ pns.zip ws) h1 r1 h2
-                    ext2H hretEq hretCore hbodyOk hcpNd.1.2 hbcC.1 hcoreCode.1.2 hbodyVmCore hjCoreBody
+                    ext2H hretEq hretCore hbodyOk (codeNarrowFree_jp hnf).1 hcpNd.1.2 hbcC.1 hcoreCode.1.2 hbodyVmCore hjCoreBody
                     hbody' hdem6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
                     hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
                   exact ⟨k', v', hkBnd, hevB, hretEq ▸ htvrB⟩
@@ -17744,7 +17763,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
               obtain ⟨kOut, vOut, hkOutBnd, hevalK, htvrOut⟩ := ihS k.size hkSize k rfl fid fsh retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
-                extH hretEq hretCore hkOk hcpNd.2 hbcC.2 hcoreCode.2 hvmCore hjCoreCons
+                extH hretEq hretCore hkOk (codeNarrowFree_jp hnf).2 hcpNd.2 hbcC.2 hcoreCode.2 hvmCore hjCoreCons
                 hk' hdemLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
               exact ⟨kOut, vOut, hkOutBnd, by rw [Fir.eval_jp]; exact hevalK, htvrOut⟩
             exact hCapSpec _ (collectJpCaptures_poly_ws _ _ fun _ _ _ _ _ _ _ => rfl)
@@ -17871,7 +17890,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                 obtain ⟨henv', hjenv', hoffs', hloaded'⟩ := hLocPres
                 obtain ⟨hSome, hNone, _⟩ := tAltsE_find_sound_ws (k := ck) halts
                 rcases hbranch with hfindSome | ⟨hfindNone, hdEq⟩
-                · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNd, _, _, hbBc, hbCore, hevAlts⟩ :=
+                · obtain ⟨b, stA, stB, hbSz, hbCode, hleA, hlifB, hdemB, hbOk, hbNf, hbNd, _, _, hbBc, hbCore, hevAlts⟩ :=
                     hSome (ck, be) hfindSome
                   have hnzB : NzRel ρ (if rx.isFieldNat && P.known.natSucc == some ck then
                       if nz.contains x then nz else x :: nz else nz) := by
@@ -17900,7 +17919,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                   have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
                   obtain ⟨k1, v1, hk1Bnd, hevalB, htvr1⟩ := ihS b.size hbLt b rfl fid fsh retR vm jenv _ offs ld0
                     stA stB be ρ J loc' h r h'
-                    extH hretEq hretCore (hbOk hAltsOk) (hbNd hcpNd.1) (hbBc hbcC.1) (hbCore hcoreCode.1)
+                    extH hretEq hretCore (hbOk hAltsOk) (hbNf (codeNarrowFree_case hnf).1) (hbNd hcpNd.1) (hbBc hbcC.1) (hbCore hcoreCode.1)
                     hvmCore hjCore hbCode (hdemB.trans hdemS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
                     hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
@@ -17920,7 +17939,7 @@ theorem eval_tCodeE_sound_bigCompat_N {P : Program} {cert : ShapeCert} {sched : 
                       have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
                       obtain ⟨k1, v1, hk1Bnd, hevalD, htvr1⟩ := ihS dc.size hdcLt dc rfl fid fsh retR vm jenv
                         nz offs ld0 s1 s2 de ρ J loc' h r h'
-                        extH hretEq hretCore hdcOk hcpNd.2 hbcC.2 hcoreCode.2 hvmCore hjCore hcodeD hdemS2
+                        extH hretEq hretCore hdcOk (codeNarrowFree_case hnf).2 hcpNd.2 hbcC.2 hcoreCode.2 hvmCore hjCore hcodeD hdemS2
                         (hlocVm0.mono hleAlts.nextLocal) (hlocJ0.mono hleAlts.nextLocal)
                         (hlocOffs0.mono hleAlts.nextLocal) (hlocLoaded0.mono hleAlts.nextLocal) hlifS2
                         hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe

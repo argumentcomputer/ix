@@ -39,7 +39,7 @@ theorem ArenaPartition.reserve_free {heap : Own.Heap nc} {addresses base bump li
     obtain ⟨old, hold, rfl⟩ := List.mem_map.mp hm
     by_cases he : old.address = target.address
     · simp [f, he] at hkind
-    · simpa only [f, if_neg he] using h.live old hold loc (by simpa [f, he] using hkind)
+    · simpa only [f, ite_eq_right he] using h.live old hold loc (by simpa [f, he] using hkind)
   · intro loc refs body hcell
     obtain ⟨slot, hm, hkind⟩ := h.placed loc refs body hcell
     have he : slot.address ≠ target.address := by

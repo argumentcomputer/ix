@@ -66,36 +66,37 @@ theorem ExternalPreserved.of_values {H H' : Heap nc} {external : Nat → Nat}
   exact hd
 
 theorem ResultRelFull.ofOption {α : Type} {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
-    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool}
+    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 retDun : Bool}
     {o : Option α} {f : α → Result Fir.Val} {target : Result (RVal × Heap nc)}
-    (h : ∀ a, o = some a → ResultRelFull H external priv ctors retUniq strictCtor0 (f a) target) :
-    ResultRelFull H external priv ctors retUniq strictCtor0 ((Result.ofOption o).bind f) target := by
+    (h : ∀ a, o = some a → ResultRelFull H external priv ctors retUniq strictCtor0 retDun (f a) target) :
+    ResultRelFull H external priv ctors retUniq strictCtor0 retDun ((Result.ofOption o).bind f) target := by
   cases ho : o with
   | none => exact .stuck
   | some a => exact h a ho
 
 theorem ResultRelFull.later {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
-    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool} {k : Nat}
+    {ctors : List Lam.CtorInfo} {retUniq strictCtor0 retDun : Bool} {k : Nat}
     {f : Nat → Result Fir.Val} {g : Nat → Result (RVal × Heap nc)}
-    (h : ∀ k', k' < k → ResultRelFull H external priv ctors retUniq strictCtor0 (f k') (g k')) :
-    ResultRelFull H external priv ctors retUniq strictCtor0 (later k f) (later k g) := by
+    (h : ∀ k', k' < k → ResultRelFull H external priv ctors retUniq strictCtor0 retDun (f k') (g k')) :
+    ResultRelFull H external priv ctors retUniq strictCtor0 retDun (later k f) (later k g) := by
   cases k with
   | zero => exact .timeout
   | succ k => exact h k (by omega)
 
 theorem ResultRelFull.bind_frame_full {H H₀ : Heap nc} {external external₀ : Nat → Nat}
-    {priv priv₀ : Nat → Prop} {ctors : List Lam.CtorInfo} {retUniq retUniq₀ strictCtor0 : Bool}
+    {priv priv₀ : Nat → Prop} {ctors : List Lam.CtorInfo} {retUniq retUniq₀ strictCtor0 retDun retDun₀ : Bool}
     {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
-    (h : ResultRelFull H external priv ctors retUniq strictCtor0 source target)
+    (h : ResultRelFull H external priv ctors retUniq strictCtor0 retDun source target)
     {f : Fir.Val → Result Fir.Val} {g : RVal × Heap nc → Result (RVal × Heap nc)}
     (step : ∀ w v H', Proof.Den H' v w → Balance H' external [v] →
       ExternalPreserved H H' external → ReachablePreserved H H' external →
       PrivPreserved H H' priv → (∀ l, priv l → v ≠ .loc l) →
       (retUniq = true → UniqVal ctors H' external [v] v strictCtor0) →
-      ResultRelFull H₀ external₀ priv₀ ctors retUniq₀ strictCtor0 (f w) (g (v, H'))) :
-    ResultRelFull H₀ external₀ priv₀ ctors retUniq₀ strictCtor0 (source.bind f) (target.bind g) := by
+      (retDun = true → DeepUniqVal ctors H' external [v] v strictCtor0) →
+      ResultRelFull H₀ external₀ priv₀ ctors retUniq₀ strictCtor0 retDun₀ (f w) (g (v, H'))) :
+    ResultRelFull H₀ external₀ priv₀ ctors retUniq₀ strictCtor0 retDun₀ (source.bind f) (target.bind g) := by
   cases h with
-  | ok hd hb hp hreach hpriv hret hru => exact step _ _ _ hd hb hp hreach hpriv hret hru
+  | ok hd hb hp hreach hpriv hret hru hrd => exact step _ _ _ hd hb hp hreach hpriv hret hru hrd
   | timeout => exact .timeout
   | trap => exact .trap
   | resource r => exact .resource r

@@ -1,5 +1,6 @@
 import IxCC.Src.Relevance.Proof.P1.Cases
 import IxCC.Src.Relevance.Proof.P1.Basic
+import IxCC.Src.Relevance.Proof.P1.Str
 
 /-! # P1, relevance preservation: constructor values (E6, F1, F7, F8)
 
@@ -301,6 +302,39 @@ theorem case_proj : CaseProj p ann ch := by
                         cases this
                 · simp [Program.projectField, hds, hc] at hpf
           | _ => simp [Program.projectField, hds] at hpf
+      | str t =>
+        -- E9: the literal's constructor form, whose field 1 (the marker) is dropped at every
+        -- instance, so the projection's `hdrop` excludes it
+        cases hx : p.strExpand? t with
+        | none => simp [Program.projectField, hx] at hpf
+        | some ex =>
+          obtain ⟨cs, b, hcs, rfl, hlb, hwb⟩ := strExpand_parts hf hx
+          obtain ⟨-, kr, cls, hkr, hcls, hdw⟩ := (hf.canon.strProof cs hcs).1
+          cases hds : p.decl? s with
+          | none => simp [Program.projectField, hx, hds] at hpf
+          | some d =>
+            cases d with
+            | induct a1 a2 a3 a4 a5 ctors =>
+              cases ctors with
+              | nil => simp [Program.projectField, hx, hds] at hpf
+              | cons c0 rest =>
+                cases rest with
+                | cons _ _ => simp [Program.projectField, hx, hds] at hpf
+                | nil =>
+                  by_cases hcc : c0 = cs
+                  · rcases i with _ | _ | i
+                    · simp [Program.projectField, hx, hds, hcc, Sem.Result.ofOption] at hpf
+                      subst hpf
+                      exact ⟨hlb, fun _ => hwb⟩
+                    · exfalso
+                      have hoc : onlyCtor? p s = some cs := by simp [onlyCtor?, hds, hcc]
+                      have hd := hdrop cs kr cls hoc (by rw [← ch_ctorRel hf]; exact hkr) hcls
+                      have ht : (PropWhen.always == PropWhen.always) = true := by decide
+                      rw [FieldClass.alwaysDropped, hdw, ht] at hd
+                      cases hd
+                    · simp [Program.projectField, hx, hds, hcc, Sem.Result.ofOption] at hpf
+                  · simp [Program.projectField, hx, hds, hcc] at hpf
+            | _ => simp [Program.projectField, hx, hds] at hpf
       | _ => simp [Program.projectField] at hpf
     | _ => simp [eval, he] at hv
   · cases hst with

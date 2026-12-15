@@ -99,7 +99,7 @@ theorem balance_inc_cell {H : Heap nc} {external : Nat → Nat} {pending : List 
   · have hn : dynCount (setCell H l (.live (rc + 1) .dyn b)) k = dynCount H k := by
       simp [dynCount, setCell_cell H l _ hl k, hk]
     have hv : RVal.loc l ≠ RVal.loc k := by intro he; cases he; exact hk rfl
-    simp only [refsIn, if_neg hv]
+    simp only [refsIn, ite_eq_right hv]
     rw [hn]
     omega
 

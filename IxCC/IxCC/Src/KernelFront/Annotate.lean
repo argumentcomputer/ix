@@ -569,7 +569,16 @@ def annotateRun (p : Program) (rd : Reading) (core : Ix.Kernel.Cached.CoreFnsI .
       queue := queue ++ acc.refs
       for s in acc.projs do ctorQueue := ctorQueue ++ ctorsOf p s
     queue := queue ++ (p.runtimeRefs c).toArray.map (·.1)
-  for c in ctorQueue do
+  -- E9 reads every string literal through `String.ofByteArray`, `ByteArray.mk` and the `UInt8`
+  -- tower `UInt8.ofBitVec`, `BitVec.ofFin`, `Fin.mk` (`Program.strExpand?`), reached or not:
+  -- `checkCanonical` asks for the records of `String.ofByteArray` and `Fin.mk` (`dropsProofB`), and
+  -- erasure unboxes all five (`Input.strArrB`), which reads their records.
+  let e9 : Array CId := match p.known.stringOfByteArray with
+    | some cs =>
+      #[cs] ++ p.known.byteArrayMk.toArray ++ (p.known.wordCtors.lookup .w8).toArray ++
+        p.known.bitVecOfFin.toArray ++ p.known.finMk.toArray
+    | none => #[]
+  for c in ctorQueue ++ e9 do
     if (ctors[c]?).join.isNone then
       let some (.ctor cv np nf) := rd.info? c
         | throw s!"relevance annotator: constant {c} is not a constructor in the kernel's reading"

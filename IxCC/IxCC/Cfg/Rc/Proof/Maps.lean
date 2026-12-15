@@ -17,18 +17,18 @@ theorem entries_keys {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
       cases hb : bodies.get? f with
       | none => simp [hb] at h
       | some body =>
-        simp only [hb, bind, Option.bind] at h
+        simp only [hb] at h
         split at h
         · cases h
         · cases ht : collect F.size (fd.vars + Own.Plain.slotBound body)
             (instructions (lowerFunction F.size f fd body F.ctors)) with
           | none => simp [ht] at h
           | some table =>
-            simp only [ht, bind, Option.bind] at h
+            simp only [ht] at h
             cases he : entries F bodies ids with
             | none => simp [he] at h
             | some tail =>
-              simp only [he, bind, Option.bind, Option.some.injEq] at h
+              simp only [he, Option.some.injEq] at h
               subst es
               simp only [List.map_cons, ih he]
 

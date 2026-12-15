@@ -64,11 +64,11 @@ theorem bindSlots_shape :
       simp [bindSlots] at h
       obtain ⟨rfl, -, -⟩ := h
       simp
-  | ⟨kinds, width, role⟩ :: ss, defs, args, bs, defs', args', h => by
+  | ⟨kinds, width, role, vec⟩ :: ss, defs, args, bs, defs', args', h => by
       have cons_eq : ∀ (b : Bound α) (defs₁ : List α) (args₁ : List (XArg α)),
           ((fun r => (b :: r.1, r.2)) <$> bindSlots ss defs₁ args₁) = some (bs, defs', args') →
-          b.slot? = some ⟨kinds, width, role⟩ → b.RoleOk →
-          bs.map Bound.slot? = (⟨kinds, width, role⟩ :: ss).map some ∧ ∀ b ∈ bs, b.RoleOk := by
+          b.slot? = some ⟨kinds, width, role, vec⟩ → b.RoleOk →
+          bs.map Bound.slot? = (⟨kinds, width, role, vec⟩ :: ss).map some ∧ ∀ b ∈ bs, b.RoleOk := by
         intro b defs₁ args₁ h hs hr
         cases hb : bindSlots ss defs₁ args₁ with
         | none => simp [hb] at h

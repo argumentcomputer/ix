@@ -63,7 +63,7 @@ theorem evalArg_insert_irrel {ρ : Own.Env} {x : Nat} {v : Own.RVal} {a : Fir.Ar
   cases a with
   | var y =>
     simp only [Own.evalArg, NatMap.get?_insert]
-    rw [if_neg (h y (by simp [Cfg.Check.argVars]))]
+    rw [ite_eq_right (h y (by simp [Cfg.Check.argVars]))]
   | lit l => rfl
   | erased => rfl
 

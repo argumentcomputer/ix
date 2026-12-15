@@ -12,8 +12,9 @@ import IxCC.Lir.SplitEdges
 Provides the self-contained CFG/LIR building blocks for Pillar 3 loop-hoisted array uniqueness:
 
 1. **Deterministic `@unique` `arrSet` replay (`collectCode` / `collectFun` / `collectProgram`):**
-   Replays `Own.Plain.checkCode`'s `Ctx` (including inferred join-point `@unique` masks via
-   `Own.Plain.inferJUniq`) to classify every `bind x (.prim (.arr .set) (.var arr :: _))` site
+   Replays `Own.Plain.checkCode`'s `Ctx` (at the join-point `@unique` masks of the
+   signature triple the checker validated, `Own.Plain.OwnSigs.jUniqs`) to classify every
+   `bind x (.prim (.arr .set) (.var arr :: _))` site
    whose target `arr` is statically guaranteed unique (`Γ.isUniq arr = true`, hence physical
    `rc == 0` at runtime). Uses monotonic intersection (`recordBind`) so soundness (`collectFun_sound`)
    holds unconditionally even if two branches reuse a variable name.
@@ -34,7 +35,7 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.ArrayUniq
 
-open IxCC.Own.Plain (Ctx JUniq BorrowSigs UniqSigs bindStep effectiveJUniq)
+open IxCC.Own.Plain (Ctx JUniq BorrowSigs UniqSigs OwnSigs bindStep effectiveJUniq)
 open IxCC.Cfg.Rc.Native (Layout)
 open IxCC.Cfg.Rc.Inline (cellAddr)
 open IxCC.Rt.Rc.Array
@@ -199,26 +200,24 @@ def collectOpt (U : Src.NatSet) (d : Option Own.Plain.Code)
   | some c => collectCode U c uniqs ctors jUniqs m
 end
 
-/-- Infer join-point `@unique` masks (via `effectiveJUniq`, matching `checkBodyE`) and collect
-all statically unique `arrSet` sites for one function body. -/
+/-- Collect all statically unique `arrSet` sites for one function body, replaying the checker at
+the join-point `@unique` masks `jUniqs` it validated. -/
 def collectFun (fd : Fir.Fun) (body : Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (selfBorrows : List Bool := [])
+    (selfBorrows : List Bool := [])
     (uniqs : UniqSigs := .leaf) (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) : UniqSetMap :=
+    (ctors : List Lam.CtorInfo := []) (jUniqs : JUniq := .leaf) : UniqSetMap :=
   let U0 := funEntryUniq (fd.params.map (·.1)) selfBorrows selfUniq.1
-  let jUniqs := effectiveJUniq fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset
   collectCode U0 body uniqs ctors jUniqs .leaf
 
-/-- Collect statically unique `arrSet` sites for every function in `F`. -/
+/-- Collect statically unique `arrSet` sites for every function in `F`, at the join masks of the
+signature triple `sigs` the ownership checker validated. -/
 def collectProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : ProgramUniqSets :=
-  let allowUniqReset := !Own.Plain.mapHasEnsureUnique bodies
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs) : ProgramUniqSets :=
   (List.range F.size).foldl (init := .leaf) fun acc f =>
     match F.fun? f, bodies.get? f with
     | some fd, some body =>
-      let umap := collectFun fd body borrows (borrows.getD f [])
-        uniqs (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset
+      let umap := collectFun fd body (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors (sigs.jUniqs.getD f .leaf)
       acc.insert f umap
     | _, _ => acc
 
@@ -385,25 +384,23 @@ end
 
 /-- Entry-point soundness for `collectFun`. -/
 theorem collectFun_sound (fd : Fir.Fun) (body : Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (selfBorrows : List Bool := [])
+    (selfBorrows : List Bool := [])
     (uniqs : UniqSigs := .leaf) (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) :
+    (ctors : List Lam.CtorInfo := []) (jUniqs : JUniq := .leaf) :
     let U0 := funEntryUniq (fd.params.map (·.1)) selfBorrows selfUniq.1
-    let jUniqs := effectiveJUniq fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset
     UniqSetsOk uniqs ctors jUniqs
-      (collectFun fd body borrows selfBorrows uniqs selfUniq ctors known allowUniqReset) U0 body := by
+      (collectFun fd body selfBorrows uniqs selfUniq ctors jUniqs) U0 body := by
   dsimp only [collectFun]
   exact collectCode_sound _ body uniqs ctors _ .leaf _ (fun _ h => h)
 
 private theorem foldl_collectProgram_get?_not_mem (F : Fir.Program)
     (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (allowUniqReset : Bool) (fs : List Nat) (acc : ProgramUniqSets) {f : Nat} (hnot : f ∉ fs) :
+    (sigs : OwnSigs) (fs : List Nat) (acc : ProgramUniqSets) {f : Nat} (hnot : f ∉ fs) :
     (fs.foldl (init := acc) fun m g =>
       match F.fun? g, bodies.get? g with
       | some fd, some body =>
-        m.insert g (collectFun fd body borrows (borrows.getD g [])
-          uniqs (uniqs.getD g ([], false)) F.ctors F.known allowUniqReset)
+        m.insert g (collectFun fd body (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) F.ctors (sigs.jUniqs.getD g .leaf))
       | _, _ => m).get? f = acc.get? f := by
   induction fs generalizing acc with
   | nil => rfl
@@ -417,54 +414,51 @@ private theorem foldl_collectProgram_get?_not_mem (F : Fir.Program)
 
 private theorem foldl_collectProgram_get? (F : Fir.Program)
     (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
-    (allowUniqReset : Bool) (fs : List Nat) (hnodup : fs.Nodup) (acc : ProgramUniqSets)
+    (sigs : OwnSigs) (fs : List Nat) (hnodup : fs.Nodup) (acc : ProgramUniqSets)
     {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
     (hmem : f ∈ fs) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
     (fs.foldl (init := acc) fun m g =>
       match F.fun? g, bodies.get? g with
       | some fd', some body' =>
-        m.insert g (collectFun fd' body' borrows (borrows.getD g [])
-          uniqs (uniqs.getD g ([], false)) F.ctors F.known allowUniqReset)
+        m.insert g (collectFun fd' body' (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) F.ctors (sigs.jUniqs.getD g .leaf))
       | _, _ => m).get? f =
-      some (collectFun fd body borrows (borrows.getD f [])
-        uniqs (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset) := by
+      some (collectFun fd body (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors (sigs.jUniqs.getD f .leaf)) := by
   induction fs generalizing acc with
   | nil => cases hmem
   | cons g rest ih =>
     obtain ⟨hgNot, hrestNd⟩ := List.nodup_cons.mp hnodup
     simp only [List.foldl_cons]
     rcases List.mem_cons.mp hmem with rfl | hmem'
-    · rw [foldl_collectProgram_get?_not_mem F bodies borrows uniqs allowUniqReset rest _ hgNot]
+    · rw [foldl_collectProgram_get?_not_mem F bodies borrows uniqs sigs rest _ hgNot]
       simp only [hfd, hbody, ProgramUniqSets.get?_insert_self]
     · exact ih hrestNd _ hmem'
 
 /-- Exact per-function lookup in `collectProgram`. -/
 theorem collectProgram_get? (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs)
     {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
     (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
-    (collectProgram F bodies borrows uniqs).get? f =
-      some (collectFun fd body borrows (borrows.getD f [])
-        uniqs (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)) :=
-  foldl_collectProgram_get? F bodies borrows uniqs (!Own.Plain.mapHasEnsureUnique bodies)
+    (collectProgram F bodies borrows uniqs sigs).get? f =
+      some (collectFun fd body (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors (sigs.jUniqs.getD f .leaf)) :=
+  foldl_collectProgram_get? F bodies borrows uniqs sigs
     (List.range F.size) List.nodup_range .leaf (List.mem_range.mpr hf) hfd hbody
 
-/-- Program-level soundness for `collectProgram`. -/
+/-- Program-level soundness for `collectProgram`, at the join masks of `sigs`. -/
 theorem collectProgram_sound (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (borrows : BorrowSigs) (uniqs : UniqSigs) (sigs : OwnSigs)
     {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
     (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
-    let allowUniqReset := !Own.Plain.mapHasEnsureUnique bodies
     let U0 := funEntryUniq (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
-    let jUniqs := effectiveJUniq fd body borrows (borrows.getD f []) uniqs
-      (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset
-    UniqSetsOk uniqs F.ctors jUniqs
-      ((collectProgram F bodies borrows uniqs).getD f .leaf) U0 body := by
-  have hget := collectProgram_get? F bodies borrows uniqs hf hfd hbody
-  have hget' : (collectProgram F bodies borrows uniqs).sets.get? f = some _ := hget
+    UniqSetsOk uniqs F.ctors (sigs.jUniqs.getD f .leaf)
+      ((collectProgram F bodies borrows uniqs sigs).getD f .leaf) U0 body := by
+  have hget := collectProgram_get? F bodies borrows uniqs sigs hf hfd hbody
+  have hget' : (collectProgram F bodies borrows uniqs sigs).sets.get? f = some _ := hget
   simp only [ProgramUniqSets.getD, Src.NatMap.getD, hget', Option.getD_some]
-  exact collectFun_sound fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-    F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
+  exact collectFun_sound fd body (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+    F.ctors (sigs.jUniqs.getD f .leaf)
 
 /-! ### Linking `U` to `Own.Plain.Ctx` (`UOk`) -/
 
@@ -1189,9 +1183,10 @@ def wrapSetUniqBoxed (decFn : Lir.FunId) : Lir.Func where
   blocks := #[
     -- 0: empty check
     { term := .br .tnz .w64 (v 0) (i 1) (to 4) (to 1) },
-    -- 1: untag idx + bounds check
+    -- 1: decode idx by `ror (w - 1), 1` (a leaf-cell natural decodes `≥ 2^63`) + bounds check
     { body := #[
-        .assign 3 (.bin .shr .w64 (v 1) (i 1)),
+        .assign 6 (.bin .sub .w64 (v 1) (i 1)),
+        .assign 3 (.bin .ror .w64 (v 6) (i 1)),
         .assign 4 (.load .w64 .zero (cellAddr 0 8))]
       term := .br .uge .w64 (v 3) (v 4) (to 4) (to 2) },
     -- 2: load old, store new, skip dec if odd immediate
@@ -1301,9 +1296,9 @@ def elemAddrK (k : ElemKind) (arr idx : Lir.VReg) : Lir.Addr :=
 def setUniqExtra (k : ElemKind) : Nat :=
   if k.isBoxed then 5 else 3
 
-/-- Number of fresh temporary VRegs consumed by `expandArrSetUniq` (3 for packed, 4 for boxed). -/
+/-- Number of fresh temporary VRegs consumed by `expandArrSetUniq` (3 for packed, 5 for boxed). -/
 def setUniqTemps (k : ElemKind) : Nat :=
-  if k.isBoxed then 4 else 3
+  if k.isBoxed then 5 else 3
 
 /-- Number of closed blocks emitted by `expandEnsureUniq` (always 3). -/
 def ensureUniqExtra : Nat := 3
@@ -1324,15 +1319,14 @@ def expandArrSetUniq (decProc : Lir.FunId) (cold : Bool)
   let t0 := nextTmp
   let tVal := nextTmp + 1
   let tSz := nextTmp + 2
-  let idxStmt : Lir.Stmt :=
-    if k.isBoxed then .assign t0 (.bin .shr .w64 idx (.imm 1))
-    else .assign t0 (.arg idx)
   if k.isBoxed then
     let tOld := nextTmp + 3
+    let tX := nextTmp + 4
     let trapLbl := cur + 4
     let joinLbl := cur + 5
     let b0 : Lir.Block :=
-      { params, body := (Lir.Stmt.assign tVal (.arg val) :: idxStmt :: acc).reverse.toArray
+      { params, body := (Lir.Stmt.assign tVal (.arg val) :: Lir.Stmt.assign t0 (.bin .ror .w64 (.v tX) (.imm 1)) ::
+          Lir.Stmt.assign tX (.bin .sub .w64 idx (.imm 1)) :: acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
         cold }
     let b1 : Lir.Block :=
@@ -1353,12 +1347,12 @@ def expandArrSetUniq (decProc : Lir.FunId) (cold : Bool)
       { body := #[]
         term := .trap
         cold := true }
-    ([b0, b1, bStore, bDec, bTrap], joinLbl, nextTmp + 4, [dst], [])
+    ([b0, b1, bStore, bDec, bTrap], joinLbl, nextTmp + 5, [dst], [])
   else
     let trapLbl := cur + 2
     let contLbl := cur + 3
     let b0 : Lir.Block :=
-      { params, body := (Lir.Stmt.assign tVal (.arg val) :: idxStmt :: acc).reverse.toArray
+      { params, body := (Lir.Stmt.assign tVal (.arg val) :: Lir.Stmt.assign t0 (.arg idx) :: acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
         cold }
     let b1 : Lir.Block :=
@@ -1513,7 +1507,7 @@ private def codeSharedParam : Own.Plain.Code :=
 #guard (collectFun (mkDummyFun [0]) codeSharedParam).get? 1 == some false
 
 -- 4c. `@unique` parameter `0` -> `arrSet` => true
-#guard (collectFun (mkDummyFun [0]) codeSharedParam .leaf [] .leaf ([true], false)).get? 1 == some true
+#guard (collectFun (mkDummyFun [0]) codeSharedParam [] .leaf ([true], false)).get? 1 == some true
 
 -- 4d. Recursive `jp` loop seeded with fresh `arrEmpty` -> `effectiveJUniq` propagates `@unique` -> `arrSet` unique!
 private def codeLoopUniq : Own.Plain.Code :=
@@ -1523,7 +1517,8 @@ private def codeLoopUniq : Own.Plain.Code :=
         (.jmp 0 [.var 3]))
       (.jmp 0 [.var 1]))
 
-#guard (collectFun (mkDummyFun []) codeLoopUniq).get? 3 == some true
+#guard (collectFun (mkDummyFun []) codeLoopUniq
+  (jUniqs := effectiveJUniq (mkDummyFun []) codeLoopUniq)).get? 3 == some true
 
 -- 4e. `ensureUnique` on non-unique param `0` -> `arrSet` on `dst` => true!
 private def codeEnsureUniq : Own.Plain.Code :=

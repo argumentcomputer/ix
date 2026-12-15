@@ -294,7 +294,7 @@ theorem structuredVal_con_of_matches {front : IxCC.Recheck.FrontFir} {P4 : IxCC.
             (keptR_of_allKeptFrom (hlamVs G) hkept hlen)
         · exact IxCC.Fir.Proof.VR.con hkey hfirVs hfvsLen
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
-    | quot _ _ _ | axio _ _ _ => cases hm
+    | quot _ _ _ | axio _ _ _ | thm _ _ _ _ => cases hm
 
 /-- Soundness of `pureVerifyRootArityOk`: root `idx` has exact declared arity `9`. -/
 theorem exactDeclaredFO_of_rootArityOk {src : IxCC.Src.Program} {idx : Nat}
@@ -580,7 +580,7 @@ theorem ctorMatchesStructured_of_front {front : IxCC.Recheck.FrontFir} {P4 : IxC
           have hFP4 : infoF = ParamsEntry.ctorInfoAt P4 idx := of_decide_eq_true hP4
           exact decide_eq_true ⟨hAF.trans hFP4, hAr⟩
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
-    | quot _ _ _ | axio _ _ _ => cases hFront
+    | quot _ _ _ | axio _ _ _ | thm _ _ _ _ => cases hFront
 
 /-- Single-constructor bridge transferring `ctorFirToP4Ok` across `P4.ctors = front.fir.ctors`. -/
 theorem ctorFirToP4Ok_of_ctors_eq {front : IxCC.Recheck.FrontFir} {P4 : IxCC.Fir.Program}
@@ -778,7 +778,7 @@ theorem checkFrontCtorOk_eq (front : IxCC.Recheck.FrontFir) (c : IxCC.Src.CId) (
     cases d with
     | ctor _ _ _ _ _ _ _ => rw [frontAllKeptFrom_eq_allKeptFrom]; rfl
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
-    | quot _ _ _ | axio _ _ _ => rfl
+    | quot _ _ _ | axio _ _ _ | thm _ _ _ _ => rfl
 
 theorem checkFrontCtorMatchesP4_eq (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir.Program)
     (c : IxCC.Src.CId) (idx nf : Nat) :
@@ -792,7 +792,7 @@ theorem checkFrontCtorMatchesP4_eq (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fi
     cases d with
     | ctor _ _ _ _ _ _ _ => rw [frontAllKeptFrom_eq_allKeptFrom]; rfl
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
-    | quot _ _ _ | axio _ _ _ => rfl
+    | quot _ _ _ | axio _ _ _ | thm _ _ _ _ => rfl
 
 theorem checkFrontPureVerifyArity_eq (front : IxCC.Recheck.FrontFir)
     (rootIdx : Nat) (srcRoot : IxCC.Src.CId) :

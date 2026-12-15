@@ -35,8 +35,8 @@ theorem applyN_enter {P : Program} {k n : Nat} {ρ : List Val} {b : Exp} {vs : L
   | cons v rest =>
     rw [applyN_clos]
     have h1 : ¬ (0 + (v :: rest).length < n) := by simp at hl ⊢; omega
-    simp only [List.length_nil, hn, if_true, List.nil_append, enter]
-    simp only [h1, if_false]
+    simp only [List.length_nil, hn, ite_true, List.nil_append, enter]
+    simp only [h1, ite_false]
 
 variable {P Q : Program} {Valid : Cfg → List Val → List Val → List (Val × Val) → Prop} {Xc : Nat → List Val → Exp → Exp → Prop} {C : Cfg} {n fuel : Nat}
 

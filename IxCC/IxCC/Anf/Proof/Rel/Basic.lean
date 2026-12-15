@@ -360,7 +360,8 @@ theorem compat_prim (hK : Q.known = P.known) {ρ ρ' : List Val} (hρ : Pw R ρ 
   · rw [h1, h2]; exact SimUpTo.stuck _
   · rw [h1, h2, hK]; exact prim_rel hS P.known p hvs
 
-theorem compat_glob (hg : GlobSim P Q R n) (ρ ρ' : List Val) (g : GlobalId) :
+omit hS in
+theorem compat_glob (_ : Base R) (hg : GlobSim P Q R n) (ρ ρ' : List Val) (g : GlobalId) :
     SimUpTo R n (fun k => evalBind P k ρ (.glob g)) (fun k => evalBind Q k ρ' (.glob g)) :=
   (hg g).congr (fun k => evalBind_glob P k ρ g) (fun k => evalBind_glob Q k ρ' g)
 
@@ -449,9 +450,9 @@ theorem compat_jumpTo {jc jc' : JClo} {vs ws : List Val} (hvs : Pw R vs ws)
   have hl := hvs.length
   by_cases hm : vs.length = m
   · have hm' : ws.length = m := by rw [hl, hm]
-    exact (SimUpTo.later fun i hi => hb i hi hm).congr (fun k => by simp only [jumpTo, if_pos hm])
-      (fun k => by simp only [jumpTo, if_pos hm'])
-  · exact (SimUpTo.stuck _).congr (fun k => by simp only [jumpTo, if_neg hm]) (fun _ => rfl)
+    exact (SimUpTo.later fun i hi => hb i hi hm).congr (fun k => by simp only [jumpTo, ite_eq_left hm])
+      (fun k => by simp only [jumpTo, ite_eq_left hm'])
+  · exact (SimUpTo.stuck _).congr (fun k => by simp only [jumpTo, ite_eq_right hm]) (fun _ => rfl)
 
 end
 

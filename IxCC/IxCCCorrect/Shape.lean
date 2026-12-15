@@ -483,7 +483,7 @@ theorem view_lit_ne_none {f : Recheck.Front} {r : Nat}
   have ho : Lang.obs (S := CheckedProgram) ((I, Value.lit m) : Lang.Val CheckedProgram) =
       some (.nat m) := by
     show (IxCC.Lam.Erase.eraseVal I (Value.lit m)).bind IxCC.Lam.Erase.Proof.obsV = some (.nat m)
-    simp [IxCC.Lam.Erase.eraseVal, IxCC.Lam.Erase.Proof.obsV]
+    simp [IxCC.Lam.Erase.eraseVal_eq_lit, IxCC.Lam.Erase.Proof.obsV]
   rw [ho]
   rcases hty with h | h
   · simp [Recheck.Front.view, Rt.viewOf, h]

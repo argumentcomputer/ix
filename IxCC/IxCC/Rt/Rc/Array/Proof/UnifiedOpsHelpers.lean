@@ -60,7 +60,9 @@ structure ArrWrapperOk (P : Program) (t : ArrStaticFns)
     match op with
     | .empty => wrapId (.packed pw) .empty = wrapId .boxed .empty
     | .size => wrapId (.packed pw) .size = wrapId .boxed .size
-    | .toLimbs | .ofLimbs => True
+    | .toLimbs => pw = .w64 → ∃ fn, wrapId (.packed .w64) .toLimbs = some fn ∧
+        P.funcs[fn]? = some (wrapToLimbs (t.forKind (.packed .w64)))
+    | .ofLimbs => True
     | _ => ∃ fn wf, wrapId (.packed pw) op = some fn ∧
         packedOpWrapperFunc (t.forKind (.packed pw)) (.packed pw) ll op = some wf ∧
         P.funcs[fn]? = some wf
@@ -117,43 +119,68 @@ def ArrResKindOk (op : Src.ArrOp) (k : ElemKind) (addresses' : AddressMap) (mem'
     (res : RVal) : Prop :=
   match op, res with
   | .replicate, .loc l | .set, .loc l | .push, .loc l | .pop, .loc l
-  | .append, .loc l | .extract, .loc l | .copySlice, .loc l | .ofList, .loc l =>
+  | .append, .loc l | .extract, .loc l | .copySlice, .loc l | .ofList, .loc l
+  | .toLimbs, .loc l =>
     LiveArrKind addresses' mem' l k
   | _, _ => True
 
-/-- Generalized outcome of calling a static-kind wrapper procedure when
+/-- The resources a static-kind wrapper for `op` at kind `k` on the operands `vs` may stop with:
+`.heap` always, and `.natOverflow` only for `toList` of a `.packed .w64` array holding a natural
+from `2^63` on, which the packed procedure cannot tag as an immediate. -/
+def ArrStopOk (op : Src.ArrOp) (k : ElemKind) (H : Heap nc) (vs : List RVal)
+    (r : Sem.Resource) : Prop :=
+  r = .heap ∨ (r = .natOverflow ∧ op = .toList ∧ k = .packed .w64 ∧
+    ∃ a qs n, vs = [a] ∧ a.asArr H = some qs ∧ RVal.lit (.nat n) ∈ qs ∧ 2 ^ 63 ≤ n)
+
+/-- With every element of a `toList` operand of kind `.packed .w64` a natural below `2^63`, the
+only resource a wrapper may stop with is `.heap`. -/
+theorem ArrStopOk.eq_heap {op : Src.ArrOp} {k : ElemKind} {H : Heap nc} {vs : List RVal}
+    {r : Sem.Resource} (hr : ArrStopOk op k H vs r)
+    (hbelow : op = .toList → k = .packed .w64 → ∀ a qs, vs = [a] → a.asArr H = some qs →
+      ∀ q ∈ qs, ∃ n, n < 2 ^ 63 ∧ q = .lit (.nat n)) :
+    r = .heap := by
+  rcases hr with hr | ⟨_, hop, hk, a, qs, n, hvs, has, hmem, hn⟩
+  · exact hr
+  · obtain ⟨m, hm, hq⟩ := hbelow hop hk a qs hvs has _ hmem
+    cases hq
+    omega
+
+/-- Generalized outcome of calling a static-kind wrapper procedure on the operands `vs` when
 `Own.Plain.evalArr H op vs lc = .ok (res, H')`:
 either returns `resW` matching `ArrResRel` in an updated `UnifiedAllocatorReady` heap preserving
-all prior `addresses`/`LiveArrKind` and giving the result array kind `k`, OR halts with a valid
-runtime resource stop (`.heap` or `.natOverflow`). -/
+all prior `addresses`/`LiveArrKind`, keeping every reserved slot of the entry slot list `slots`,
+and giving the result array kind `k`, OR halts with a resource stop allowed by `ArrStopOk`. -/
 def ArrCallOutcomeK (P : Program) (fn : FunId) (entryEnv : Env) (k : ElemKind) (op : Src.ArrOp)
     (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
-    (external' : Nat → Nat) (context base bump limit : Word) : Prop :=
+    (external' : Nat → Nat) (context base _bump limit : Word) (slots : List Slot)
+    (vs : List RVal) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
     Returns1 P fn entryEnv mem context charges resW mem' ∧
     UnifiedAllocatorReady H' addresses' mem' external' context base bump' limit slots' lists' ∧
+    ReservedKept slots slots' ∧
     ArrResRel addresses' (arrOpRetWidth k op) res resW ∧
     (∀ l, l < H.size → addresses' l = addresses l) ∧
     ArrKindsPreserved H H' addresses addresses' mem mem' ∧
     ArrResKindOk op k addresses' mem' res ∧
     mem'.readable = mem.readable ∧
     mem'.writable = mem.writable) ∨
-  (∃ r : Sem.Resource, ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+  (∃ r : Sem.Resource, ArrStopOk op k H vs r ∧ ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
     Sem.Reaches (semStep P)
       (State.mk mem context ({ fn, label := 0, pos := 0, env := entryEnv } :: rest))
       (clock + c) (.resource r))
 
-theorem ArrCallOutcomeK.of_resource {P : Program} {fn : FunId} {entryEnv : Env}
+theorem ArrCallOutcomeK.of_heap {P : Program} {fn : FunId} {entryEnv : Env}
     {k : ElemKind} {op : Src.ArrOp} {H H' : Heap nc} {res : RVal}
     {addresses : AddressMap} {mem : Memory} {external' : Nat → Nat}
-    {context base bump limit : Word} {r : Sem.Resource}
+    {context base bump limit : Word} {slots : List Slot} {vs : List RVal}
     (h : ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
       Sem.Reaches (semStep P)
         (State.mk mem context ({ fn, label := 0, pos := 0, env := entryEnv } :: rest))
-        (clock + c) (.resource r)) :
-    ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem external' context base bump limit :=
-  Or.inr ⟨r, h⟩
+        (clock + c) (.resource .heap)) :
+    ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem external' context base bump limit
+      slots vs :=
+  Or.inr ⟨.heap, .inl rfl, h⟩
 
 theorem TagPreserved.to_arrKindsPreserved {H H' : Heap nc} {addresses addresses' : AddressMap}
     {mem mem' : Memory}
@@ -237,15 +264,17 @@ def arrNextExternal (external : Nat → Nat) (op : Src.ArrOp) (vs : List RVal) (
 
 /-- Outcome of calling a wrapper procedure when `Own.Plain.evalArr H op vs = .ok (res, H')`:
 either it returns a word representing `res` in an updated `UnifiedAllocatorReady` heap
-(extending `addresses` only at locations `≥ H.size`), OR it halts with `.resource .heap`
+(extending `addresses` only at locations `≥ H.size` and keeping every reserved slot of the entry
+slot list `slots`), OR it halts with `.resource .heap`
 (capacity overflow, arena OOM, or refcount saturation). -/
 def ArrCallOutcome (P : Program) (fn : FunId) (entryEnv : Env)
     (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
-    (external' : Nat → Nat) (context base bump limit : Word) : Prop :=
+    (external' : Nat → Nat) (context base _bump limit : Word) (slots : List Slot) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
     Returns1 P fn entryEnv mem context charges resW mem' ∧
     UnifiedAllocatorReady H' addresses' mem' external' context base bump' limit slots' lists' ∧
+    ReservedKept slots slots' ∧
     valueWord addresses' res = some resW ∧
     (∀ l, l < H.size → addresses' l = addresses l) ∧
     mem'.readable = mem.readable ∧
@@ -266,12 +295,12 @@ def ArrTrapOutcome (P : Program) (fn : FunId) (entryEnv : Env)
 /-- Helper: build an `ArrCallOutcome` from a `.resource .heap` trace at `clock + c`. -/
 theorem ArrCallOutcome.of_resource {P : Program} {fn : FunId} {entryEnv : Env}
     {H H' : Heap nc} {res : RVal} {addresses : AddressMap} {mem : Memory}
-    {external' : Nat → Nat} {context base bump limit : Word}
+    {external' : Nat → Nat} {context base bump limit : Word} {slots : List Slot}
     (h : ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
       Sem.Reaches (semStep P)
         (State.mk mem context ({ fn, label := 0, pos := 0, env := entryEnv } :: rest))
         (clock + c) (.resource .heap)) :
-    ArrCallOutcome P fn entryEnv H H' res addresses mem external' context base bump limit :=
+    ArrCallOutcome P fn entryEnv H H' res addresses mem external' context base bump limit slots :=
   Or.inr h
 
 /-- Helper: `reaches_trap_blk` at block `lbl`, `pos = 0`. -/
@@ -380,6 +409,10 @@ theorem arrCell_of_asArr
         have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
         cases hcell with
         | ctor hne _ _ => exact absurd hctor.1 hne
+        | nat n hb _ _ hlc hnc =>
+          subst hb hnc
+          have hge := hlc.ge
+          simp [Own.natCellAt, Own.natCell?, Own.natBody, hge] at hctor
         | arr hctorEq hne k hk cap xs hac hrel =>
           have heven : Cond.holds .tnz .w64 slot.address 1 = false := by
             have h0 : slot.address &&& 1 = 0 := by
@@ -564,7 +597,7 @@ theorem inc1_cell_exact {H H' : Heap nc} {v : RVal} (h : Own.Rc.inc H v 1 = some
     · next rc b hc =>
       split at h
       · cases h
-      · simp only [bind, Option.bind, Option.some.injEq] at h
+      · simp only [bind, Option.bind] at h
         have hlt : l < H.size := Own.Proof.cell?_some hc
         split at h
         · cases h
@@ -1138,7 +1171,7 @@ theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap nc} {l refs j : Nat} {bodyA 
                           | live r0 m0 b0 =>
                             cases m0 with
                             | static => simp [h0] at hdupm
-                            | dyn => simp [h0]; exact (hok lk r0 .dyn b0 h0).2.1
+                            | dyn => simp; exact (hok lk r0 .dyn b0 h0).2.1
               exact haux bodyA.fields H H₁ hi1 hHok (.loc lo) hmem
             cases hclo : H.cell? lo with
             | none => simp [CanDup, dynCount, hclo] at hcd
@@ -1301,7 +1334,7 @@ theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap nc} {l refs j : Nat} {bodyA 
                         | live r0 m0 b0 =>
                           cases m0 with
                           | static => simp [h0] at hdupm
-                          | dyn => simp [h0]; exact (hok lk r0 .dyn b0 h0).2.1
+                          | dyn => simp; exact (hok lk r0 .dyn b0 h0).2.1
             have hcd := haux _ H HP hiP hHok (.loc lv) hmemV
             cases hclv : H.cell? lv with
             | none => simp [CanDup, dynCount, hclv] at hcd
@@ -1818,8 +1851,8 @@ theorem UnifiedAllocatorReady.incAll_liveTagPreserved
 
 /-- Unified specification of `Ops.extract .boxed` on a non-empty slice (`0 < extractLen`):
 either returns a fresh array cell matching `(H₁.alloc .rc (arrBody us)).2` (where `H₁ = incList H us`),
-or halts with `.resource .heap` (saturation or OOM). -/
-theorem UnifiedAllocatorReady.extract_boxed_unified
+or halts with `.resource .heap` (saturation or OOM). Every reserved slot is kept. -/
+theorem UnifiedAllocatorReady.extract_boxed_unified_kept
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll)
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -1828,13 +1861,14 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
     (hHok : HeapOk H)
     {l refs cap : Nat} {bodyA : Body} {slotA : Slot} {xs : List Word}
     (hcA : H.cell? l = some (.live refs .dyn bodyA))
-    (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l) (haA : addresses l = some slotA.address)
+    (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l) (_haA : addresses l = some slotA.address)
     (hacA : ArrCell mem slotA.address refs slotA.cls cap .boxed xs)
     (hrelA : ListRel (fun v u => valueWord addresses v = some u) bodyA.fields xs)
     {start stop : Nat} (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
     (hne : 0 < (Src.ArraySpec.extractList bodyA.fields start stop).length) :
     let us := Src.ArraySpec.extractList bodyA.fields start stop
     (∃ (H₁ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      ReservedKept slots slots' ∧
       Own.Plain.incList H us = some H₁ ∧
       Returns1 P t.boxed.extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
       UnifiedAllocatorReady (H₁.alloc .rc (Own.Plain.arrBody us)).2
@@ -1920,7 +1954,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
           simp [Own.Plain.arrBody, hru]; omega
         · have hne' : ¬ RVal.loc H₁.size = RVal.loc k := fun e => by cases e; exact hk rfl
           simp [hk, hne', Own.Plain.arrBody]; omega
-      obtain ⟨slots', hready'⟩ := h1.install_fresh_arr hHok1 trivial hne hstep halloc' hcb hrelUs
+      obtain ⟨slots', hkept, hready'⟩ := h1.install_fresh_arr_kept hHok1 trivial hne hstep halloc' hcb hrelUs
         hvbUs hpost hflUs hbal2
       have htag0 := h.incAll_liveTagPreserved hrelUs hdupUs hall hHok hinc
       have hak1 : ArrKindsPreserved H₁ (H₁.alloc .rc (Own.Plain.arrBody us)).2 addresses
@@ -1945,7 +1979,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
         Own.Rc.heapOk_alloc hHok1 ⟨by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity],
           by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity]; exact hne,
           fun k hk => hvbUs (.loc k) hk⟩
-      exact Or.inl ⟨H₁, b, mem', bump', slots', lists', _, hinc, hret, hready', hakAll, hnewKind,
+      exact Or.inl ⟨H₁, b, mem', bump', slots', lists', _, hkept, hinc, hret, hready', hakAll, hnewKind,
         hsz1, hHok2, hpost.readable.trans hprot0.readable, hpost.writable.trans hprot0.writable⟩
     · -- Refused by arena!
       have href : Refused bump limit lists .boxed (extractLen xs.length start stop) := by
@@ -1967,10 +2001,51 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
       extract_boxed_inc_fails hok.extract hok.fns hacA hs64 ht64 hsplit hpre hptrPre
         (hcbPre slotA l hsmA hskA hnoSelfUs) hfail rest clock⟩)
 
-/-- Unified specification of `Ops.copySlice .boxed` on two non-empty arrays `src` and `dst`:
-matches `placeCopy` (increments `us`, allocates `us`, and releases `dst` via `Gen.decArr`),
-handling BOTH unique AND shared `dst`, including nested self-references! -/
-theorem UnifiedAllocatorReady.copySlice_boxed_unified
+/-- Unified specification of `Ops.extract .boxed` on a non-empty slice (`0 < extractLen`):
+either returns a fresh array cell matching `(H₁.alloc .rc (arrBody us)).2` (where `H₁ = incList H us`),
+or halts with `.resource .heap` (saturation or OOM). -/
+theorem UnifiedAllocatorReady.extract_boxed_unified
+    {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll)
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H)
+    {l refs cap : Nat} {bodyA : Body} {slotA : Slot} {xs : List Word}
+    (hcA : H.cell? l = some (.live refs .dyn bodyA))
+    (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l) (_haA : addresses l = some slotA.address)
+    (hacA : ArrCell mem slotA.address refs slotA.cls cap .boxed xs)
+    (hrelA : ListRel (fun v u => valueWord addresses v = some u) bodyA.fields xs)
+    {start stop : Nat} (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
+    (hne : 0 < (Src.ArraySpec.extractList bodyA.fields start stop).length) :
+    let us := Src.ArraySpec.extractList bodyA.fields start stop
+    (∃ (H₁ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      Own.Plain.incList H us = some H₁ ∧
+      Returns1 P t.boxed.extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
+      UnifiedAllocatorReady (H₁.alloc .rc (Own.Plain.arrBody us)).2
+        (placeAddr addresses H.size b) mem'
+        (fun k => external k + refsIn k [.loc H.size])
+        context base bump' limit slots' lists' ∧
+      ArrKindsPreserved H (H₁.alloc .rc (Own.Plain.arrBody us)).2 addresses
+        (placeAddr addresses H.size b) mem mem' ∧
+      LiveArrKind (placeAddr addresses H.size b) mem' H.size .boxed ∧
+      H₁.size = H.size ∧
+      HeapOk (H₁.alloc .rc (Own.Plain.arrBody us)).2 ∧
+      mem'.readable = mem.readable ∧
+      mem'.writable = mem.writable) ∨
+    (∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+      Sem.Reaches (semStep P)
+        (State.mk mem context (Frame.mk t.boxed.extract 0 0
+          (extractEnv slotA.address start stop) [] :: rest))
+        (clock + c) (.resource .heap)) := by
+  intro us
+  rcases h.extract_boxed_unified_kept hok hHok hcA hsmA hskA _haA hacA hrelA hs64 ht64 hne with
+    ⟨H₁, b, mem', bump', slots', lists', charges, -, hrest⟩ | hfail
+  · exact Or.inl ⟨H₁, b, mem', bump', slots', lists', charges, hrest⟩
+  · exact Or.inr hfail
+
+/-- `copySlice_boxed_unified`, also keeping every reserved slot of `slots`. -/
+theorem UnifiedAllocatorReady.copySlice_boxed_unified_kept
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll)
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -1979,7 +2054,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
     (hHok : HeapOk H)
     {lS refsS capS : Nat} {bodyS : Body} {slotS : Slot} {ys : List Word}
     (hcS : H.cell? lS = some (.live refsS .dyn bodyS))
-    (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS) (haS : addresses lS = some slotS.address)
+    (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS) (_haS : addresses lS = some slotS.address)
     (hacS : ArrCell mem slotS.address refsS slotS.cls capS .boxed ys)
     (hrelS : ListRel (fun v u => valueWord addresses v = some u) bodyS.fields ys)
     {lD refsD capD : Nat} {bodyD : Body} {slotD : Slot} {zs : List Word}
@@ -1992,6 +2067,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
     {sOff dOff len : Nat} (ho1 : sOff < 2 ^ 64) (ho3 : dOff < 2 ^ 64) (ho4 : len < 2 ^ 64) :
     let us := Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len
     (∃ (H₁ H₃ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      ReservedKept slots slots' ∧
       Own.Plain.incList H us = some H₁ ∧
       dropAll (H₁.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
       Returns1 P t.boxed.copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
@@ -2095,7 +2171,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
           simp [Own.Plain.arrBody, hru]; omega
         · have hne' : ¬ RVal.loc H₁.size = RVal.loc k := fun e => by cases e; exact hk rfl
           simp [hk, hne', Own.Plain.arrBody]; omega
-      obtain ⟨slots2, hready2⟩ := h1.install_fresh_arr hHok1 trivial hneUs hstep halloc' hcb hrelUs
+      obtain ⟨slots2, hkept2, hready2⟩ := h1.install_fresh_arr_kept hHok1 trivial hneUs hstep halloc' hcb hrelUs
         hvbUs hpost hflUs hbal2
       -- Now run `decArr_release_unified_tags` on `dst` (`slotD.address = placeAddr addresses H.size b lD`)!
       have hlDLt : lD < H.size := Own.Proof.cell?_some hcD
@@ -2108,8 +2184,8 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
           · subst hk; simp [refsIn]; omega
           · have hne' : ¬ RVal.loc lD = RVal.loc k := fun e => by cases e; exact hk rfl
             simp [refsIn, hne'])
-      obtain ⟨H₃, mem4, slots3, lists3, cd, hd3, hready3, hprot3, htag3, hdecRet⟩ :=
-        decArr_release_unified_tags hok.dec hready2' hvalD
+      obtain ⟨H₃, mem4, slots3, lists3, cd, hkept3, hd3, hready3, hprot3, htag3, hdecRet⟩ :=
+        decArr_release_unified_tags_kept hok.dec hready2' hvalD
       have htagI := h.incAll_liveTagPreserved hrelUs hdupUs hall hHok hinc
       have hak1 : ArrKindsPreserved H₁ (H₁.alloc .rc (Own.Plain.arrBody us)).2 addresses
           (placeAddr addresses H₁.size b) memI mem3 :=
@@ -2148,7 +2224,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
           fun k hk => hvbUs (.loc k) hk⟩
       have hHok3 : HeapOk H₃ := (Own.Rc.dropAll_shape _ _ hHok2 hd3).1
       rw [hsz1] at hready3
-      exact Or.inl ⟨H₁, H₃, b, mem4, bump', slots3, lists3, _, hinc, hd3,
+      exact Or.inl ⟨H₁, H₃, b, mem4, bump', slots3, lists3, _, hkept2.trans hkept3, hinc, hd3,
         htail cd mem4 hdecRet, hready3, hakAll, hnewKind, hsz1, hHok3,
         hprot3.readable.trans (hpost.readable.trans hprotI.readable),
         hprot3.writable.trans (hpost.writable.trans hprotI.writable)⟩
@@ -2179,13 +2255,62 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
       copySlice_boxed_inc_fails hok.copySlice hok.fns hacS.runSrc hacD.runSrc
         ho1 ho3 ho4 hsplit hpre hptrPre hcwPre rest hfail)
 
+/-- Unified specification of `Ops.copySlice .boxed` on two non-empty arrays `src` and `dst`:
+matches `placeCopy` (increments `us`, allocates `us`, and releases `dst` via `Gen.decArr`),
+handling BOTH unique AND shared `dst`, including nested self-references! -/
+theorem UnifiedAllocatorReady.copySlice_boxed_unified
+    {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll)
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H)
+    {lS refsS capS : Nat} {bodyS : Body} {slotS : Slot} {ys : List Word}
+    (hcS : H.cell? lS = some (.live refsS .dyn bodyS))
+    (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS) (_haS : addresses lS = some slotS.address)
+    (hacS : ArrCell mem slotS.address refsS slotS.cls capS .boxed ys)
+    (hrelS : ListRel (fun v u => valueWord addresses v = some u) bodyS.fields ys)
+    {lD refsD capD : Nat} {bodyD : Body} {slotD : Slot} {zs : List Word}
+    (hcD : H.cell? lD = some (.live refsD .dyn bodyD))
+    (hsmD : slotD ∈ slots) (hskD : slotD.kind = .live lD) (haD : addresses lD = some slotD.address)
+    (hacD : ArrCell mem slotD.address refsD slotD.cls capD .boxed zs)
+    (hrelD : ListRel (fun v u => valueWord addresses v = some u) bodyD.fields zs)
+    (h0D : 0 < bodyD.fields.length)
+    (hextD : 1 ≤ external lD)
+    {sOff dOff len : Nat} (ho1 : sOff < 2 ^ 64) (ho3 : dOff < 2 ^ 64) (ho4 : len < 2 ^ 64) :
+    let us := Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len
+    (∃ (H₁ H₃ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      Own.Plain.incList H us = some H₁ ∧
+      dropAll (H₁.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
+      Returns1 P t.boxed.copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
+      UnifiedAllocatorReady H₃ (placeAddr addresses H.size b) mem'
+        (fun k => external k - refsIn k [.loc lD] + refsIn k [.loc H.size])
+        context base bump' limit slots' lists' ∧
+      ArrKindsPreserved H H₃ addresses (placeAddr addresses H.size b) mem mem' ∧
+      LiveArrKind (placeAddr addresses H.size b) mem' H.size .boxed ∧
+      H₁.size = H.size ∧
+      HeapOk H₃ ∧
+      mem'.readable = mem.readable ∧
+      mem'.writable = mem.writable) ∨
+    (∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+      Sem.Reaches (semStep P)
+        (State.mk mem context (Frame.mk t.boxed.copySlice 0 0
+          (copySliceEnv slotS.address sOff slotD.address dOff len) [] :: rest))
+        (clock + c) (.resource .heap)) := by
+  intro us
+  rcases h.copySlice_boxed_unified_kept hok hHok hcS hsmS hskS
+      _haS hacS hrelS hcD hsmD hskD haD hacD hrelD h0D hextD ho1 ho3 ho4 with
+    ⟨H₁, H₃, b, mem', bump', slots', lists', charges, -, hrest⟩ | hfail
+  · exact Or.inl ⟨H₁, H₃, b, mem', bump', slots', lists', charges, hrest⟩
+  · exact Or.inr hfail
+
 /-! ## Section 6: Packed Unified Call Specs (`Ops.extract (.packed pw)` & `Ops.copySlice (.packed pw)`) -/
 
 /-- Unified specification of `Ops.extract (.packed pw)` on a non-empty packed slice (`0 < extractLen`):
 zero `Ops.incs` calls, handles all 4 packed widths `.w8`/`.w16`/`.w32`/`.w64`, returns a fresh
 packed array matching `(H.alloc .rc (arrBody us)).2` with `ArrKindsPreserved` + `LiveArrKind`,
-or halts with `.resource .heap` (arena OOM). -/
-theorem UnifiedAllocatorReady.extract_packed_unified
+or halts with `.resource .heap` (arena OOM). Every reserved slot is kept. -/
+theorem UnifiedAllocatorReady.extract_packed_unified_kept
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width}
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -2193,7 +2318,7 @@ theorem UnifiedAllocatorReady.extract_packed_unified
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
     {l refs cap : Nat} {bodyA : Body} {slotA : Slot} {xs : List Word}
-    (hcA : H.cell? l = some (.live refs .dyn bodyA))
+    (_hcA : H.cell? l = some (.live refs .dyn bodyA))
     (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l)
     (hacA : ArrCell mem slotA.address refs slotA.cls cap (.packed pw) xs)
     (hrelA : ListRel (arrElemRel addresses (.packed pw)) bodyA.fields xs)
@@ -2201,6 +2326,7 @@ theorem UnifiedAllocatorReady.extract_packed_unified
     (hne : 0 < (Src.ArraySpec.extractList bodyA.fields start stop).length) :
     let us := Src.ArraySpec.extractList bodyA.fields start stop
     (∃ (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      ReservedKept slots slots' ∧
       Own.Plain.incList H us = some H ∧
       Returns1 P (t.packed pw).extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
       UnifiedAllocatorReady (H.alloc .rc (Own.Plain.arrBody us)).2
@@ -2250,7 +2376,7 @@ theorem UnifiedAllocatorReady.extract_packed_unified
       · subst hk; rw [Own.Rc.dynCount_fresh H] at hb0; simp [Own.Plain.arrBody, hru]; omega
       · have hne' : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
         simp [hk, hne', Own.Plain.arrBody, hru]; omega
-    obtain ⟨slots', hready'⟩ := h.install_fresh_arr hHok trivial hne hstep halloc' hcb hrelUs
+    obtain ⟨slots', hkept, hready'⟩ := h.install_fresh_arr_kept hHok trivial hne hstep halloc' hcb hrelUs
       hvbUs hpost hflUs hbal2
     have hakAll : ArrKindsPreserved H (H.alloc .rc (Own.Plain.arrBody us)).2 addresses
         (placeAddr addresses H.size b) mem mem' :=
@@ -2262,7 +2388,7 @@ theorem UnifiedAllocatorReady.extract_packed_unified
       Own.Rc.heapOk_alloc hHok ⟨by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity],
         by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity]; exact hne,
         fun k hk => hvbUs (.loc k) hk⟩
-    exact Or.inl ⟨b, mem', bump', slots', lists', _, hinc0, hret, hready', hakAll, hnewKind,
+    exact Or.inl ⟨b, mem', bump', slots', lists', _, hkept, hinc0, hret, hready', hakAll, hnewKind,
       hHok2, hpost.readable, hpost.writable⟩
   · have href : Refused bump limit lists (.packed pw) (extractLen xs.length start stop) := by
       unfold Refused
@@ -2276,10 +2402,51 @@ theorem UnifiedAllocatorReady.extract_packed_unified
       exact extract_packed_refuses (hok.packedExtract pw) (hok.packedFns pw)
         h.toArrayAllocator hacA.arrRead hs64 ht64 href rest clock⟩)
 
-/-- Unified specification of `Ops.copySlice (.packed pw)` on two non-empty packed arrays `src`
-and `dst`: zero `Ops.incs` calls, allocates the result cell at kind `.packed pw`, releases `dst`
-via `Gen.decArr` (`decArr_release_unified_tags`), and preserves `ArrKindsPreserved` + `LiveArrKind`. -/
-theorem UnifiedAllocatorReady.copySlice_packed_unified
+/-- Unified specification of `Ops.extract (.packed pw)` on a non-empty packed slice (`0 < extractLen`):
+zero `Ops.incs` calls, handles all 4 packed widths `.w8`/`.w16`/`.w32`/`.w64`, returns a fresh
+packed array matching `(H.alloc .rc (arrBody us)).2` with `ArrKindsPreserved` + `LiveArrKind`,
+or halts with `.resource .heap` (arena OOM). -/
+theorem UnifiedAllocatorReady.extract_packed_unified
+    {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H)
+    {l refs cap : Nat} {bodyA : Body} {slotA : Slot} {xs : List Word}
+    (_hcA : H.cell? l = some (.live refs .dyn bodyA))
+    (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l)
+    (hacA : ArrCell mem slotA.address refs slotA.cls cap (.packed pw) xs)
+    (hrelA : ListRel (arrElemRel addresses (.packed pw)) bodyA.fields xs)
+    {start stop : Nat} (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
+    (hne : 0 < (Src.ArraySpec.extractList bodyA.fields start stop).length) :
+    let us := Src.ArraySpec.extractList bodyA.fields start stop
+    (∃ (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      Own.Plain.incList H us = some H ∧
+      Returns1 P (t.packed pw).extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
+      UnifiedAllocatorReady (H.alloc .rc (Own.Plain.arrBody us)).2
+        (placeAddr addresses H.size b) mem'
+        (fun k => external k + refsIn k [.loc H.size])
+        context base bump' limit slots' lists' ∧
+      ArrKindsPreserved H (H.alloc .rc (Own.Plain.arrBody us)).2 addresses
+        (placeAddr addresses H.size b) mem mem' ∧
+      LiveArrKind (placeAddr addresses H.size b) mem' H.size (.packed pw) ∧
+      HeapOk (H.alloc .rc (Own.Plain.arrBody us)).2 ∧
+      mem'.readable = mem.readable ∧
+      mem'.writable = mem.writable) ∨
+    (∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+      Sem.Reaches (semStep P)
+        (State.mk mem context (Frame.mk (t.packed pw).extract 0 0
+          (extractEnv slotA.address start stop) [] :: rest))
+        (clock + c) (.resource .heap)) := by
+  intro us
+  rcases h.extract_packed_unified_kept hok hHok _hcA hsmA hskA hacA hrelA hs64 ht64 hne with
+    ⟨b, mem', bump', slots', lists', charges, -, hrest⟩ | hfail
+  · exact Or.inl ⟨b, mem', bump', slots', lists', charges, hrest⟩
+  · exact Or.inr hfail
+
+/-- `copySlice_packed_unified`, also keeping every reserved slot of `slots`. -/
+theorem UnifiedAllocatorReady.copySlice_packed_unified_kept
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width}
     {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
@@ -2287,7 +2454,7 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
     {lS refsS capS : Nat} {bodyS : Body} {slotS : Slot} {ys : List Word}
-    (hcS : H.cell? lS = some (.live refsS .dyn bodyS))
+    (_hcS : H.cell? lS = some (.live refsS .dyn bodyS))
     (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS)
     (hacS : ArrCell mem slotS.address refsS slotS.cls capS (.packed pw) ys)
     (hrelS : ListRel (arrElemRel addresses (.packed pw)) bodyS.fields ys)
@@ -2301,6 +2468,7 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
     {sOff dOff len : Nat} (ho1 : sOff < 2 ^ 64) (ho3 : dOff < 2 ^ 64) (ho4 : len < 2 ^ 64) :
     let us := Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len
     (∃ (H₃ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      ReservedKept slots slots' ∧
       Own.Plain.incList H us = some H ∧
       dropAll (H.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
       Returns1 P (t.packed pw).copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
@@ -2360,7 +2528,7 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
       · subst hk; rw [Own.Rc.dynCount_fresh H] at hb0; simp [Own.Plain.arrBody, hru]; omega
       · have hne' : ¬ RVal.loc H.size = RVal.loc k := fun e => by cases e; exact hk rfl
         simp [hk, hne', Own.Plain.arrBody, hru]; omega
-    obtain ⟨slots2, hready2⟩ := h.install_fresh_arr hHok trivial hneUs hstep halloc' hcb hrelUs
+    obtain ⟨slots2, hkept2, hready2⟩ := h.install_fresh_arr_kept hHok trivial hneUs hstep halloc' hcb hrelUs
       hvbUs hpost hflUs hbal2
     have hlDLt : lD < H.size := Own.Proof.cell?_some hcD
     have hvalD : valueWord (placeAddr addresses H.size b) (.loc lD) = some slotD.address := by
@@ -2374,8 +2542,8 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
           simp [refsIn, hne'])
     have hdecP : P.funcs[(t.packed pw).ops.dec]? = some Gen.decArr := by
       rw [hok.packedDec pw]; exact hok.dec
-    obtain ⟨H₃, mem4, slots3, lists3, cd, hd3, hready3, hprot3, htag3, hdecRet⟩ :=
-      decArr_release_unified_tags hdecP hready2' hvalD
+    obtain ⟨H₃, mem4, slots3, lists3, cd, hkept3, hd3, hready3, hprot3, htag3, hdecRet⟩ :=
+      decArr_release_unified_tags_kept hdecP hready2' hvalD
     have hak1 : ArrKindsPreserved H (H.alloc .rc (Own.Plain.arrBody us)).2 addresses
         (placeAddr addresses H.size b) mem mem3 :=
       h.allocStep_arrKindsPreserved hstep hpost (fun l' r' m' b' hl' hc' => by
@@ -2404,7 +2572,7 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
         by simp [Own.Plain.arrBody, Own.Plain.arrInfo_arity]; exact hneUs,
         fun k hk => hvbUs (.loc k) hk⟩
     have hHok3 : HeapOk H₃ := (Own.Rc.dropAll_shape _ _ hHok2 hd3).1
-    exact Or.inl ⟨H₃, b, mem4, bump', slots3, lists3, _, hinc0, hd3,
+    exact Or.inl ⟨H₃, b, mem4, bump', slots3, lists3, _, hkept2.trans hkept3, hinc0, hd3,
       htail cd mem4 hdecRet, hready3, hakAll, hnewKind, hHok3,
       hprot3.readable.trans hpost.readable, hprot3.writable.trans hpost.writable⟩
   · have href : Refused bump limit lists (.packed pw) N := by
@@ -2421,5 +2589,53 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
       rw [show clock + 3 = clock + 2 + 1 by omega]
       exact copySlice_packed_refuses (hok.packedCopySlice pw) (hok.packedFns pw)
         h.toArrayAllocator hacS.runSrc hacD.runSrc ho1 ho3 ho4 href rest clock⟩)
+
+/-- Unified specification of `Ops.copySlice (.packed pw)` on two non-empty packed arrays `src`
+and `dst`: zero `Ops.incs` calls, allocates the result cell at kind `.packed pw`, releases `dst`
+via `Gen.decArr` (`decArr_release_unified_tags`), and preserves `ArrKindsPreserved` + `LiveArrKind`. -/
+theorem UnifiedAllocatorReady.copySlice_packed_unified
+    {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H)
+    {lS refsS capS : Nat} {bodyS : Body} {slotS : Slot} {ys : List Word}
+    (_hcS : H.cell? lS = some (.live refsS .dyn bodyS))
+    (hsmS : slotS ∈ slots) (hskS : slotS.kind = .live lS)
+    (hacS : ArrCell mem slotS.address refsS slotS.cls capS (.packed pw) ys)
+    (hrelS : ListRel (arrElemRel addresses (.packed pw)) bodyS.fields ys)
+    {lD refsD capD : Nat} {bodyD : Body} {slotD : Slot} {zs : List Word}
+    (hcD : H.cell? lD = some (.live refsD .dyn bodyD))
+    (hsmD : slotD ∈ slots) (hskD : slotD.kind = .live lD) (haD : addresses lD = some slotD.address)
+    (hacD : ArrCell mem slotD.address refsD slotD.cls capD (.packed pw) zs)
+    (hrelD : ListRel (arrElemRel addresses (.packed pw)) bodyD.fields zs)
+    (h0D : 0 < bodyD.fields.length)
+    (hextD : 1 ≤ external lD)
+    {sOff dOff len : Nat} (ho1 : sOff < 2 ^ 64) (ho3 : dOff < 2 ^ 64) (ho4 : len < 2 ^ 64) :
+    let us := Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len
+    (∃ (H₃ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+      Own.Plain.incList H us = some H ∧
+      dropAll (H.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
+      Returns1 P (t.packed pw).copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
+      UnifiedAllocatorReady H₃ (placeAddr addresses H.size b) mem'
+        (fun k => external k - refsIn k [.loc lD] + refsIn k [.loc H.size])
+        context base bump' limit slots' lists' ∧
+      ArrKindsPreserved H H₃ addresses (placeAddr addresses H.size b) mem mem' ∧
+      LiveArrKind (placeAddr addresses H.size b) mem' H.size (.packed pw) ∧
+      HeapOk H₃ ∧
+      mem'.readable = mem.readable ∧
+      mem'.writable = mem.writable) ∨
+    (∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
+      Sem.Reaches (semStep P)
+        (State.mk mem context (Frame.mk (t.packed pw).copySlice 0 0
+          (copySliceEnv slotS.address sOff slotD.address dOff len) [] :: rest))
+        (clock + c) (.resource .heap)) := by
+  intro us
+  rcases h.copySlice_packed_unified_kept hok hHok _hcS hsmS hskS
+      hacS hrelS hcD hsmD hskD haD hacD hrelD h0D hextD ho1 ho3 ho4 with
+    ⟨H₃, b, mem', bump', slots', lists', charges, -, hrest⟩ | hfail
+  · exact Or.inl ⟨H₃, b, mem', bump', slots', lists', charges, hrest⟩
+  · exact Or.inr hfail
 
 end IxCC.Rt.Rc.Array

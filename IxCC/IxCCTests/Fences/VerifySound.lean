@@ -9,16 +9,10 @@ The `IxCCCorrect.VerifySound` theorems (`verifySound_sound`, `verifySound_tier1C
 `IxCCCorrect/VerifySound.lean` so that `IxCCTests.Proofs` preserves the production
 import boundary (`IxCC.Tools.BuildGraph`). -/
 
-/-- info: 'IxCC.Recheck.RcReplay.decodeRawBodyMap_to_bodyMap?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.decodeRawBodyMap_to_bodyMap?' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.decodeRawBodyMap_to_bodyMap?
 
-/-- info: 'IxCC.Recheck.RcReplay.decodeRawBorrows_to_borrowMap?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.decodeRawBorrows_to_borrowMap?
-
-/-- info: 'IxCC.Recheck.RcReplay.decodeRawUniqs_to_uniqMap?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Recheck.RcReplay.decodeRawUniqs_to_uniqMap?
-
-/-- info: 'IxCC.Recheck.RcReplay.admitRaw_to_admit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Recheck.RcReplay.admitRaw_to_admit' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.admitRaw_to_admit
 
 /-- info: 'IxCC.Recheck.RcReplay.runFrontRaw_to_runFront' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -74,3 +68,34 @@ import boundary (`IxCC.Tools.BuildGraph`). -/
 
 /-- info: 'IxCC.verifySoundObjExtCore_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.verifySoundObjExtCore_ok
+
+/-- info: 'IxCC.Replayed.checkDefAsserts_plainRc_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Replayed.checkDefAsserts_plainRc_eq
+
+/-- info: 'IxCC.Replayed.checkDefAsserts_rcOpt_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Replayed.checkDefAsserts_rcOpt_eq
+
+/-- info: 'IxCC.verifySoundCoreWithAsserts_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.verifySoundCoreWithAsserts_ok
+
+/-- info: 'IxCC.verifySoundObjExtCoreWithAsserts_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.verifySoundObjExtCoreWithAsserts_ok
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTyped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTyped_sound
+
+/-- info: 'IxCC.opt_sound_of_neverWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.opt_sound_of_neverWrong
+
+/-- info: 'IxCC.rcOpt_sound_of_neverWrong' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.rcOpt_sound_of_neverWrong
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytesTyped_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytesTyped_sound_at
+
+/-- info: 'IxCC.Exe.Cert.verifyExeBytes_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Cert.verifyExeBytes_sound_at
+
+/-- info: 'IxCC.verifyExeBytesCertified_sound_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.verifyExeBytesCertified_sound_at
+

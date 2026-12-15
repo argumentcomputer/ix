@@ -1739,6 +1739,7 @@ def diagnoseBigCoreProgram (P : Program) (cert : ShapeCert) (plan : BigNatPlan) 
     let fast := bigFast P cert
     let mut out : List String := []
     if !IxCC.Fir.Shape.check P cert then out := out ++ ["Fir.Shape.check=false"]
+    if !TypedBackward.noNatBoundNarrowing P cert then out := out ++ ["noNatBoundNarrowing=false"]
     if !TypedBackward.paramsNodup P then out := out ++ ["paramsNodup=false"]
     if !TypedBackward.natPinsDistinct P then out := out ++ ["natPinsDistinct=false"]
     if feat.usesW32 then out := out ++ ["feat.usesW32=true (w32 not in bigCoreProgram)"]

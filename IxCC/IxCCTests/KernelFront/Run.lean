@@ -36,7 +36,9 @@ for its `sorry`; on `phase1-boundary`'s `fields255` and `tags126`, whose roots
 reach a record over IxCC's consumer budget, ingress refuses at `decode`, naming
 the record; and on the others under 512 KiB ingress reads every root and every
 root that compiles has its certificate accepted by Stage A; on `sorry.ixe`
-ingress declines.
+ingress declines. A sidecar is read as `ixcc compile --equations` reads it: an
+`ix/compile-equations/2` one (the annotation fixtures) resolved against the closure's names
+(`LamRuns.ingressSidecar`) at the roots `tests-annot` compiles it at (`LamRuns.sidecarRoots`).
 
 Then the role-bound test builder (`IxCCTests.Support.Bound`), with the hostile
 family's enumeration case ported to it (`Bound`).
@@ -528,7 +530,9 @@ def run : IO Bool := do
               s!"{label}: ingress did not refuse the reached over-budget record at decode"
         else if bytes.size < reportBytes then
           if let some sidecar ← sidecarOf path then
-            let bj ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
+            -- the sidecar as `ixcc compile --equations` reads it, by its format
+            let bj ← LamRuns.ingressSidecar bytes
+              (← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))) (← LamRuns.sidecarRoots path)
             let rep ← report label bytes bj
             if kernelDeclined.any (label.endsWith ·) then
               -- the diagnostics fixture: ingress declines it (the kernel, `sorry`)

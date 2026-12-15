@@ -44,7 +44,7 @@ def mulAdd1 (a : Array UInt64) (m c : UInt64) : Array UInt64 :=
   if m == 0 then ofUInt64 c
   else if m == 1 && c == 0 then normalize a
   else if m == 2 && c == 0 then shiftLeft1 a
-  else normalize (mulAdd1Loop a m 0 c (Array.mkEmpty (a.size + 1)) a.size)
+  else normalize (mulAdd1Loop a m 0 c (Array.emptyWithCapacity (a.size + 1)) a.size)
 
 /-! ### Base-`10^19` Chunked Decimal Conversion -/
 

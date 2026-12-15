@@ -14,11 +14,15 @@ def bool : M Bool := do
   | 1 => pure true
   | e => fail s!"expected Bool (0 or 1), got {e}"
 
+def defAssertsExt (hi : UInt8) : M UInt8 :=
+  if hi &&& 8 == 8 then u8 else pure 0
+
 def defn : M Definition := do
   let flags ← u8
   reject ((flags >>> 2) &&& 3 > 2 || (flags &&& 3) > 2) "invalid definition kind/safety"
-  let some asserts := DefAsserts.ofCode? (flags >>> 4)
-    | fail s!"invalid definition assertions {flags >>> 4}"
+  let ext ← defAssertsExt (flags >>> 4)
+  let some asserts := DefAsserts.ofCodes? (flags >>> 4) ext
+    | fail s!"invalid definition assertions {flags >>> 4} {ext}"
   let (kind, safety) := unpackDefKindSafety (flags &&& 15)
   let lvls ← tagN 0
   let typ ← expr
@@ -207,12 +211,20 @@ theorem bool_erases : Erases bool (Serialize.get (α := Bool)) := by
   split <;> simp_all only
   all_goals first | exact pure_erases _ | exact fail_erases _
 
+theorem defAssertsExt_erases {hi : UInt8} : Erases (defAssertsExt hi) (getDefAssertsExt hi) := by
+  unfold defAssertsExt getDefAssertsExt
+  split
+  · exact u8_erases
+  · exact pure_erases _
+
 theorem defn_erases : Erases defn getDefinition := by
   unfold defn getDefinition
   apply u8_erases.bind
   intro flags
   apply reject_erases
-  cases DefAsserts.ofCode? (flags >>> 4) with
+  apply defAssertsExt_erases.bind
+  intro ext
+  cases DefAsserts.ofCodes? (flags >>> 4) ext with
   | none => exact fail_erases _
   | some asserts =>
     exact (tagN_erases 0).bind fun _ =>
@@ -429,13 +441,21 @@ theorem bool_bound : Bound bool 16 0 (fun _ => 15) := by
   | exact pure_bound _ _ _ _ (Nat.le_refl _)
   | exact fail_bound _ _ _ _
 
+theorem defAssertsExt_bound (hi : UInt8) : Bound (defAssertsExt hi) 16 0 (fun _ => 0) := by
+  unfold defAssertsExt
+  split
+  · exact (u8_bound 16 (by decide)).weaken (Nat.le_refl _) (fun _ => Nat.zero_le _)
+  · exact pure_bound _ _ _ _ (Nat.le_refl _)
+
 theorem defn_bound : Bound defn 16 0 (fun _ => 2) := by
   unfold defn
   apply (u8_bound 16 (by decide)).bind_zero
   intro flags
   apply (reject_bound 16 0 _ _).bind
   intro checked
-  cases DefAsserts.ofCode? (flags >>> 4) with
+  apply (defAssertsExt_bound (flags >>> 4)).bind_zero
+  intro ext
+  cases DefAsserts.ofCodes? (flags >>> 4) ext with
   | none => exact fail_bound _ _ _ _
   | some asserts =>
     apply (tagN_bound 0 16 (by decide)).bind_zero

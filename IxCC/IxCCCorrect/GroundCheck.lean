@@ -36,7 +36,7 @@ consumer's theorem is about is therefore assembled here, above production: `comp
 
 | Part | Decision |
 | --- | --- |
-| `check`, `noCanon`, `litDefs`, `instCheck`, `headRegime` | the decided hypotheses of the grounding root theorem (`IxCC.Grounding.rootSound_678AGpWPP_of_check`), on `selEnv` of the kernel's environment and the root's closure |
+| `check`, `noCanon`, `litDefs`, `instCheck`, `headRegime` | the decided hypotheses of the grounding root theorem (`Grounded.canon_sound`, through `IxCC.Grounding.allPK_of_checkWPL`: the Pc family's check with the typed-`let` correspondence, `groundCheckWPL` and `headRegimeSBL`), on `selEnv` of the kernel's environment and the root's closure |
 | `root` | the root's facts (`rootCheck`): stored without level parameters at `Nat → … → Nat → res` |
 | `target` | root 0's address is the claimed one, and the kernel reader's key for that address (`keyOf`) is the key the grounding check read the root under (links G2 and G3: decided, not proved from `Reading.build`) |
 | `result` | at an enumeration result: every constructor the program declares for it without parameter or field is one of its listed ones; each is level-monomorphic, the root's view gives it a tag, and the address at that tag in the claim's list is its own, keyed by the reader as the check read it (link G5) |

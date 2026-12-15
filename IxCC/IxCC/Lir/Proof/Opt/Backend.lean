@@ -36,7 +36,7 @@ same value relation (`Lifted StackFinal`) and composed clock map
 theorem compileOpt_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compileOpt p cfg = .ok art) :
     ∃ q fired r,
-      Select.run (Lir.Opt.run p) = .ok (q, fired) ∧
+      Select.runFor cfg.isa (Lir.Opt.run p) = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -44,7 +44,7 @@ theorem compileOpt_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact}
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
         art.encoded.text.size ≤ (retAddr - base).toNat →
         Sem.Sim (Lifted StackFinal)
-          (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (k + 1)))
+          (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
           (fun k => Lir.eval p k args mem ctx)
           (exec art.object art.exportName base core₀ flags) := by
   obtain ⟨q, fired, r, hs, ha, he, hsim⟩ := compile_sim_main h
@@ -57,7 +57,7 @@ theorem compileOpt_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact}
 theorem compileOpt_refines_main {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compileOpt p cfg = .ok art) :
     ∃ q fired r,
-      Select.run (Lir.Opt.run p) = .ok (q, fired) ∧
+      Select.runFor cfg.isa (Lir.Opt.run p) = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -77,7 +77,7 @@ theorem compileOpt_refines_main {p : Lir.Program} {cfg : Config} {art : Artifact
 theorem compileOpt_tsim_main {Env E : Type} {p : Lir.Program} {cfg : Config} {art : Artifact}
     (h : compileOpt p cfg = .ok art) :
     ∃ q fired r,
-      Select.run (Lir.Opt.run p) = .ok (q, fired) ∧
+      Select.runFor cfg.isa (Lir.Opt.run p) = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -85,7 +85,7 @@ theorem compileOpt_tsim_main {Env E : Type} {p : Lir.Program} {cfg : Config} {ar
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
         art.encoded.text.size ≤ (retAddr - base).toNat →
         Sem.TSim (Env := Env) (E := E) (Lifted StackFinal)
-          (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (k + 1)))
+          (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
           (fun _ k => Sem.Traced.lift (Lir.eval p k args mem ctx))
           (fun _ k => Sem.Traced.lift (exec art.object art.exportName base core₀ flags k)) := by
   obtain ⟨q, fired, r, hs, ha, he, hsim⟩ := compileOpt_sim_main h
@@ -97,14 +97,14 @@ theorem compileWithOptCert_sim_main {cert p : Lir.Program} {cfg : Config} {art :
     (h : compileWithOptCert cert p cfg = .ok art) :
     ∃ pOpt q fired r,
       Lir.Opt.validateCert p cert = .ok pOpt ∧
-      Select.run pOpt = .ok (q, fired) ∧
+      Select.runFor cfg.isa pOpt = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
         (base retAddr : Word) (flags : X86.ByteEval.Flags),
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
         art.encoded.text.size ≤ (retAddr - base).toNat →
-        Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
+        Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
           (fun k => Lir.eval p k args mem ctx)
           (exec art.object art.exportName base core₀ flags) := by
   unfold compileWithOptCert at h
@@ -123,7 +123,7 @@ theorem compileWithOptCert_refines_main {cert p : Lir.Program} {cfg : Config} {a
     (h : compileWithOptCert cert p cfg = .ok art) :
     ∃ pOpt q fired r,
       Lir.Opt.validateCert p cert = .ok pOpt ∧
-      Select.run pOpt = .ok (q, fired) ∧
+      Select.runFor cfg.isa pOpt = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -144,7 +144,7 @@ theorem compileWithOptCert_tsim_main {Env E : Type} {cert p : Lir.Program} {cfg 
     {art : Artifact} (h : compileWithOptCert cert p cfg = .ok art) :
     ∃ pOpt q fired r,
       Lir.Opt.validateCert p cert = .ok pOpt ∧
-      Select.run pOpt = .ok (q, fired) ∧
+      Select.runFor cfg.isa pOpt = .ok (q, fired) ∧
       Alloc.run cfg.env q = .ok r ∧
       emit r.program cfg = .ok art ∧
       ∀ (args : List Word) (mem : X86.Memory) (ctx : Word) (core₀ : X86.Core)
@@ -152,7 +152,7 @@ theorem compileWithOptCert_tsim_main {Env E : Type} {cert p : Lir.Program} {cfg 
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
         art.encoded.text.size ≤ (retAddr - base).toNat →
         Sem.TSim (Env := Env) (E := E) (Lifted StackFinal)
-          (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
+          (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
           (fun _ k => Sem.Traced.lift (Lir.eval p k args mem ctx))
           (fun _ k => Sem.Traced.lift (exec art.object art.exportName base core₀ flags k)) := by
   obtain ⟨pOpt, q, fired, r, hv, hs, ha, he, hsim⟩ := compileWithOptCert_sim_main h

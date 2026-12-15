@@ -19,7 +19,7 @@ below is the verifier's own, at the stage and code the test names.
 * **A relevance retagging**. A certificate retagging a relevant parameter of
   `idc (c : E) : E := c` and its call site in `main := idc c₁` as irrelevant
   compiles, without the canonical check, to an object returning the wrong
-  constructor; `Recheck.run`, `CompileClaim.verifyProgram`,
+  constructor; `Recheck.run`, `CompileClaim.verifyProgramRc`,
   `checkClaimProgram`, `verifyBytes` and both `Ring0Sip` verifiers refuse it.
   (The regression was first found on a closure with no pinned identity, on
   which `checkCanonical` was once skipped; a role-bound closure binds `Nat`,
@@ -31,8 +31,8 @@ below is the verifier's own, at the stage and code the test names.
   point: an ill-typed record the program never reaches declines the artifact.
 * **The root signature checks, the specialisation bound and the
   frontier dedupe of the layout's reachability walk**.
-* **The `--rc auto` immortal fallback** on the hostile annotated
-  program, and `check-cert` refusing `--rc`.
+* **`--rc auto` on a written `@unique` contract**: the hostile annotated
+  program compiles under plain RC, and `check-cert` refuses `--rc`.
 * **A certificate's `lazy` rows** (on the committed fixture
   `phase2-closures/sparse`, not the builder): a row for an ordinary
   definition, a sparse casesOn's row at another arity, or its row beside a
@@ -60,6 +60,54 @@ open IxCCTests.Support.Bound (loadBase addEnum addSimple Field)
 
 abbrev Addr := IxCC.Ixon.Address
 abbrev X := IxCC.Ixon.V3.Expr
+
+/-- `CompileClaim.checkClaimProgram` on the certificate file read with `route`'s reader;
+an unreadable file is refused. -/
+def checkClaimProgramFile (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
+    (route : X86.Exe.Cert.Route) (bytes : ByteArray) : Except String Unit :=
+  match Recheck.RouteCert.ofBytesAt route bytes with
+  | .ok rc => CompileClaim.checkClaimProgram cfg P c rc
+  | .error _ => .error "certificate file unreadable"
+
+/-- `CompileClaim.checkClaim` on the sidecar's JSON and the certificate file read with
+`route`'s reader, each read once; unreadable input is refused. -/
+def checkClaimFile (cfg : Recheck.Config) (bs : ByteArray) (json : Lean.Json)
+    (c : CompileClaim) (route : X86.Exe.Cert.Route) (bytes : ByteArray) : Except String Unit :=
+  match Recheck.hintsOfJson json, Recheck.RouteCert.ofBytesAt route bytes with
+  | .ok hints, .ok rc => CompileClaim.checkClaim cfg bs hints c rc
+  | _, _ => .error "sidecar or certificate file unreadable"
+
+/-- `CompileClaim.verifyProgramRc` on the certificate file read with `route`'s reader;
+an unreadable file is refused. -/
+def verifyProgramFile (cfg : Recheck.Config) (P : Src.Program) (c : CompileClaim)
+    (route : X86.Exe.Cert.Route) (bytes : ByteArray) : Bool :=
+  match Recheck.RouteCert.ofBytesAt route bytes with
+  | .ok rc => CompileClaim.verifyProgramRc cfg P c rc
+  | .error _ => false
+
+/-- A Ring-0 SIP whose certificate is a file not yet read. Its verifiers read the file along the
+claim's standard route (and the sidecar's JSON) once, then run `Ring0Sip`'s; an unreadable
+file is refused. -/
+structure SipFile where
+  cfg : Recheck.Config
+  claim : CompileClaim
+  bytes : ByteArray
+  driver : X86.Driver
+
+def SipFile.sip? (s : SipFile) : Option Ring0.Ring0Sip :=
+  match Recheck.RouteCert.ofBytesAt s.claim.policy.stdRoute s.bytes with
+  | .ok rc => some { cfg := s.cfg, claim := s.claim, rc, driver := s.driver }
+  | .error _ => none
+
+def SipFile.verifyProgram (s : SipFile) (P : Src.Program) : Bool :=
+  match s.sip? with
+  | some sip => sip.verifyProgram P
+  | none => false
+
+def SipFile.verifyBytes (s : SipFile) (bs : ByteArray) (json : Lean.Json) : Bool :=
+  match s.sip?, Recheck.hintsOfJson json with
+  | some sip, .ok hints => sip.verifyBytes bs hints
+  | _, _ => false
 
 def defn (ty val : X) : ConstantInfo := .defn ⟨.defn, .safe, {}, 0, ty, val⟩
 
@@ -263,12 +311,12 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
     { env := c.inp.env.root, roleTable := c.inp.env.bindingAddress, target := c.main
       policy := .immortal, abiArity := 0
       elfHash := Address.blake3Pure art.object }
-  let text := c.honest.toText
-  let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
-  expect a (CompileClaim.verifyProgram cfg P claim text) s!"enum-{n}: verifyProgram refused the honest claim"
-  expect a (CompileClaim.checkClaimProgram cfg P claim text).isOk
+  let certBytes := c.honest.toBytes
+  let sip : SipFile := { cfg, claim, bytes := certBytes, driver }
+  expect a (verifyProgramFile cfg P claim claim.policy.stdRoute certBytes) s!"enum-{n}: verifyProgram refused the honest claim"
+  expect a (checkClaimProgramFile cfg P claim claim.policy.stdRoute certBytes).isOk
     s!"enum-{n}: checkClaimProgram refused the honest claim"
-  expect a (CompileClaim.verifyBytes cfg c.bytes c.json claim text) s!"enum-{n}: verifyBytes refused the honest claim"
+  expect a (CompileClaim.verifyBytesFile cfg c.bytes c.json claim claim.policy.stdRoute certBytes) s!"enum-{n}: verifyBytes refused the honest claim"
   expect a (sip.verifyProgram P) s!"enum-{n}: Ring0Sip.verifyProgram refused the honest SIP"
   expect a (sip.verifyBytes c.bytes c.json) s!"enum-{n}: Ring0Sip.verifyBytes refused the honest SIP"
   expect a ((art.linked driver).run (0, []) 1000000 matches .ok (some (.ctor 1 [])))
@@ -283,12 +331,14 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
     expect a (e.stage == .relevance && e.code == "relevance-S1")
       s!"enum-{n}: Recheck.run refused the hostile certificate, but not by checkCanonical: {e.render}"
   let hclaim := { claim with elfHash := Address.blake3Pure hostileObj }
-  let htext := c.hostile.toText
-  let hsip := { sip with claim := hclaim, certText := htext }
-  expect a (!CompileClaim.verifyProgram cfg P hclaim htext) s!"enum-{n}: verifyProgram accepted the hostile claim"
-  expect a (!(CompileClaim.checkClaimProgram cfg P hclaim htext).isOk)
+  let hbytes := c.hostile.toBytes
+  let hsip := { sip with claim := hclaim, bytes := hbytes }
+  expect a hsip.sip?.isSome
+    s!"enum-{n}: the hostile certificate does not decode, so no typed checker below sees it"
+  expect a (!verifyProgramFile cfg P hclaim hclaim.policy.stdRoute hbytes) s!"enum-{n}: verifyProgram accepted the hostile claim"
+  expect a (!(checkClaimProgramFile cfg P hclaim hclaim.policy.stdRoute hbytes).isOk)
     s!"enum-{n}: checkClaimProgram accepted the hostile claim"
-  expect a (!CompileClaim.verifyBytes cfg c.bytes c.json hclaim htext)
+  expect a (!CompileClaim.verifyBytesFile cfg c.bytes c.json hclaim hclaim.policy.stdRoute hbytes)
     s!"enum-{n}: verifyBytes accepted the hostile claim"
   expect a (!hsip.verifyProgram P) s!"enum-{n}: Ring0Sip.verifyProgram accepted the hostile SIP"
   expect a (!hsip.verifyBytes c.bytes c.json) s!"enum-{n}: Ring0Sip.verifyBytes accepted the hostile SIP"
@@ -302,9 +352,9 @@ def pinFree (a : Assert) (n : Nat) : IO String := do
 /-- `ixcc check-cert` on files in `dir`, in process, returning the error. -/
 def checkCert (dir : System.FilePath) (cert : Recheck.Cert) (extra : List String) :
     IO (Except Recheck.Err Unit) := do
-  IO.FS.writeFile (dir / "cert.json") cert.toText
+  IO.FS.writeBinFile (dir / "c.cert") cert.toBytes
   let o ← IO.ofExcept (IxCC.Cli.parse (["check-cert", (dir / "c.ixe").toString, "--equations",
-    (dir / "c.json").toString, "--cert", (dir / "cert.json").toString] ++ extra))
+    (dir / "c.json").toString, "--cert", (dir / "c.cert").toString] ++ extra))
   (IxCC.Cli.execute o).run
 
 def cliStageA (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
@@ -356,11 +406,11 @@ def kernelWhole (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let claim : CompileClaim :=
     { env := illRoot, roleTable := c.inp.env.bindingAddress, target := c.main
       policy := .immortal, abiArity := 0, elfHash := Address.blake3Pure art.object }
-  let text := c.honest.toText
+  let certBytes := c.honest.toBytes
   expect a (CompileClaim.makeClaim c.cfg bs c.json matches .error _) "ill-typed: makeClaim accepted"
-  expect a (!CompileClaim.verifyBytes c.cfg bs c.json claim text) "ill-typed: verifyBytes accepted"
-  expect a (!(CompileClaim.checkClaim c.cfg bs c.json claim text).isOk) "ill-typed: checkClaim accepted"
-  let sip : Ring0.Ring0Sip := { cfg := c.cfg, claim, certText := text, driver }
+  expect a (!CompileClaim.verifyBytesFile c.cfg bs c.json claim claim.policy.stdRoute certBytes) "ill-typed: verifyBytes accepted"
+  expect a (!(checkClaimFile c.cfg bs c.json claim claim.policy.stdRoute certBytes).isOk) "ill-typed: checkClaim accepted"
+  let sip : SipFile := { cfg := c.cfg, claim, bytes := certBytes, driver }
   expect a (!sip.verifyBytes bs c.json) "ill-typed: Ring0Sip.verifyBytes accepted"
   IO.FS.writeBinFile (dir / "c.ixe") bs
   IO.FS.writeFile (dir / "c.json") c.json.pretty
@@ -434,7 +484,7 @@ def reachDedupe (a : Assert) : IO String := do
   expect a ((X86.Layout.reach m (2 * n + 1) {} [0, 1]).size == 2 * n) "S10: reach misses blocks"
   return s!"S10: {n} balanced joins, widest frontier {widest} entries, every block reached"
 
-/-! ## `--rc auto` and `makeClaim` fall back to the immortal policy -/
+/-! ## `--rc auto` and `makeClaim` on a written `@unique` contract -/
 
 /-- A one-constructor, two-field structure over the type at `field`, with its
 recursor (`Support.Bound.addSimple`). -/
@@ -444,7 +494,8 @@ def addPair (env : Env) (field : Addr) : Env × IxCCTests.Support.Bound.Ind :=
 /-- The hostile `auto` program with a claim-eligible first root, `main : E := idc c₁`;
 `Box := mk E E`, `Two := mk Box Box`, `dupf (b : Box) : Two := Two.mk b b`
 (duplicates a heap parameter) and `lin (1 c : E) : E := c` (a linear binder
-contract, which puts the program outside `Own.Plain.programDomain`). -/
+contract: outside `Own.Plain.programDomain`, inside the contract-aware
+`Own.Plain.contractProgramDomain`, and honoured by the plain-RC replay). -/
 def autoEnv (env0 : Env) : Env × List (String × Addr) := Id.run do
   let b := base env0 3
   let (e, box) := addPair b.env b.enumI
@@ -476,33 +527,35 @@ def cli (args : List String) : IO (Except Recheck.Err Unit) := do
   let o ← IO.ofExcept (IxCC.Cli.parse args)
   (IxCC.Cli.execute o).run
 
-def autoFallback (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
+def autoWritten (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   let (env, roots) := autoEnv (← loadBase)
   let bs := bytes env
   let json := sidecar roots
   let inp ← ofErr "auto: ingress" (Recheck.ingress bs json [])
   let cfg := Recheck.Config.forInput {} inp
-  -- plain RC is selected, and refused
+  -- plain RC is selected; the written contract leaves the plain domain but not the
+  -- contract-aware one, and the replay honours it
   let front ← ofErr "auto: produceFir" (Recheck.RcReplay.produceFir cfg inp)
   expect a (Own.Plain.selectRcPolicyForSrc front.src front.fir == .plainRc) "auto: plain RC not selected"
-  expect a (!Own.Plain.programDomain front.fir) "auto: the program is in the plain-RC domain"
-  expect a (Recheck.RcReplay.produce cfg inp matches .error _) "auto: plain RC accepted the program"
-  -- `produceAuto` falls back to the immortal policy, and says why
+  expect a (Recheck.RcReplay.autoPolicy front == .plainRc) "auto: --rc auto does not route to plain RC"
+  expect a (!Own.Plain.programDomain front.firRawOpt) "auto: the written contract is in the plain domain"
+  expect a (Own.Plain.contractProgramDomain front.enrichedFir)
+    "auto: the written contract is outside the contract-aware domain"
+  expect a (Own.Plain.writtenHonoured front.enrichedFir .leaf .leaf)
+    "auto: the written contract is not honoured"
+  expect a (Recheck.RcReplay.produce cfg inp matches .ok _) "auto: plain RC refused the program"
   match Recheck.RcReplay.produceAuto cfg inp with
-  | .ok (.immortal cert art _ reason) =>
-    expect a (reason.code == "own.plain") s!"auto: the plain-RC refusal is {reason.render}"
-    let again ← ofErr "auto: Recheck.run" (Recheck.run cfg inp.program cert)
-    expect a (again.object == art.object) "auto: the fallback's object is not Recheck.run's"
-  | .ok _ => expect a false "auto: produceAuto did not fall back to the immortal policy"
+  | .ok (.plainRc ..) => expect a true ""
+  | .ok _ => expect a false "auto: produceAuto did not compile under plain RC"
   | .error e => expect a false s!"auto: produceAuto refused the program: {e.render}"
-  -- the claim binds the policy compiled under, and verifies
-  let (claim, text, elf) ← IO.ofExcept (CompileClaim.makeClaim cfg bs json)
-  expect a (claim.policy == .immortal) "auto: makeClaim's claim does not bind the immortal policy"
+  -- the claim binds the policy compiled under, and verifies under that policy only
+  let (claim, certBytes, elf) ← IO.ofExcept (CompileClaim.makeClaim cfg bs json)
+  expect a (claim.policy == .plainRc) "auto: makeClaim's claim does not bind the plain-RC policy"
   expect a (claim.elfHash == Address.blake3Pure elf) "auto: the claim's hash is not the object's"
-  expect a (CompileClaim.verifyBytes cfg bs json claim text) "auto: verifyBytes refused makeClaim's claim"
-  expect a (!CompileClaim.verifyBytes cfg bs json { claim with policy := .plainRc } text)
-    "auto: verifyBytes accepted the claim under the plain-RC policy"
-  -- the command line: `--rc auto` compiles under the immortal policy, `--rc on` refuses
+  expect a (CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute certBytes) "auto: verifyBytes refused makeClaim's claim"
+  expect a (!CompileClaim.verifyBytesFile cfg bs json { claim with policy := .immortal } claim.policy.stdRoute certBytes)
+    "auto: verifyBytes accepted the claim under the immortal policy"
+  -- the command line: `--rc auto` and `--rc on` both compile under plain RC
   IO.FS.writeBinFile (dir / "c.ixe") bs
   IO.FS.writeFile (dir / "c.json") json.pretty
   let common := [(dir / "c.ixe").toString, "--equations", (dir / "c.json").toString]
@@ -510,20 +563,36 @@ def autoFallback (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
       "--emit-cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: compile --rc auto refused: {e.render}"
-  let certText := (← IO.FS.readFile (dir / "auto.cert")).trimAscii.toString
-  expect a (!certText.startsWith "[\"ixcc/rc-cert/2\"") "auto: compile --rc auto emitted a plain-RC certificate"
+  let file ← IO.FS.readBinFile (dir / "auto.cert")
+  let route := Recheck.Codec.routeOf? file
+  expect a (route == some .rc || route == some .rcOpt)
+    s!"auto: compile --rc auto did not emit a plain-RC certificate: route {route.map (·.render)}"
   match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: check-cert refused --rc auto's certificate: {e.render}"
+  -- the same file cut short, with a trailing byte, with a foreign magic or version, or
+  -- relabelled to the zero-RC route, is refused by the reader
+  let setByte := fun (i : Nat) (b : UInt8) => ByteArray.mk (file.data.set! i b)
+  for (what, bad) in [("a truncated body", file.extract 0 (file.size - 2)),
+      ("a trailing byte", file.push 0),
+      ("a foreign magic", setByte 0 0),
+      ("another format version", setByte 4 (Recheck.Codec.certVersion + 1)),
+      ("its route relabelled", setByte 5 X86.Exe.Cert.Route.plain.toUInt8)] do
+    IO.FS.writeBinFile (dir / "bad.cert") bad
+    match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "bad.cert").toString]) with
+    | .ok () => expect a false s!"auto: check-cert accepted the certificate with {what}"
+    | .error e =>
+      expect a (e.stage == .cert && e.code == "cert.parse")
+        s!"auto: check-cert refused the certificate with {what}, but not as unreadable: {e.render}"
   match ← cli (["compile"] ++ common ++ ["--rc", "on", "--uncertified", "-o", (dir / "on.o").toString]) with
-  | .ok () => expect a false "auto: compile --rc on accepted the program"
-  | .error e => expect a (e.code == "own.plain") s!"auto: compile --rc on refused it with {e.render}"
+  | .ok () => expect a true ""
+  | .error e => expect a false s!"auto: compile --rc on refused it with {e.render}"
   -- `check-cert` takes its policy from the certificate: `--rc` is a usage error
   expect a (!(IxCC.Cli.parse (["check-cert"] ++ common ++ ["--cert", "c.cert", "--rc", "auto"])).toBool)
     "check-cert accepted --rc"
-  return "R1's auto program: plain RC selected and refused (own.plain); produceAuto, makeClaim and \
-    compile --rc auto fall back to the immortal policy (claim verified); --rc on still refuses; \
-    check-cert --rc is a usage error"
+  return "R1's auto program: its written unique contract is honoured, so plain RC is selected and \
+    accepted; produceAuto, makeClaim and compile --rc auto compile under plain RC (claim verified, \
+    refused under the immortal policy); check-cert --rc is a usage error"
 
 /-! ## Middle-end budgets -/
 
@@ -574,12 +643,12 @@ def amplifier (a : Assert) (dF dG : Nat) (budget : String) : IO String := IO.FS.
     { env := inp.env.root, roleTable := inp.env.bindingAddress, target := main
       policy := .immortal, abiArity := 0
       elfHash := Address.blake3Pure (ByteArray.mk #[0]) }
-  let text := hostile.toText
-  let sip : Ring0.Ring0Sip := { cfg, claim, certText := text, driver }
-  expect a (!CompileClaim.verifyBytes cfg bs json claim text) "amp: verifyBytes accepted"
-  expect a (!(CompileClaim.checkClaim cfg bs json claim text).isOk) "amp: checkClaim accepted"
-  expect a (!CompileClaim.verifyProgram cfg P claim text) "amp: verifyProgram accepted"
-  expect a (!(CompileClaim.checkClaimProgram cfg P claim text).isOk) "amp: checkClaimProgram accepted"
+  let certBytes := hostile.toBytes
+  let sip : SipFile := { cfg, claim, bytes := certBytes, driver }
+  expect a (!CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute certBytes) "amp: verifyBytes accepted"
+  expect a (!(checkClaimFile cfg bs json claim claim.policy.stdRoute certBytes).isOk) "amp: checkClaim accepted"
+  expect a (!verifyProgramFile cfg P claim claim.policy.stdRoute certBytes) "amp: verifyProgram accepted"
+  expect a (!(checkClaimProgramFile cfg P claim claim.policy.stdRoute certBytes).isOk) "amp: checkClaimProgram accepted"
   expect a (!sip.verifyBytes bs json) "amp: Ring0Sip.verifyBytes accepted"
   expect a (!sip.verifyProgram P) "amp: Ring0Sip.verifyProgram accepted"
   IO.FS.writeBinFile (dir / "c.ixe") bs
@@ -587,7 +656,7 @@ def amplifier (a : Assert) (dF dG : Nat) (budget : String) : IO String := IO.FS.
   match ← checkCert dir hostile [] with
   | .ok () => expect a false "amp: check-cert accepted"
   | .error e => expect a (e.stage == .anf && e.code == "anf.replay") s!"amp: check-cert: {e.render}"
-  return s!"amp-{dF}-{dG} (.ixe {bs.size} bytes, certificate {text.utf8ByteSize} bytes): Recheck.run refused \
+  return s!"amp-{dF}-{dG} (.ixe {bs.size} bytes, certificate {certBytes.size} bytes): Recheck.run refused \
     ({budget}) in {ms} ms; verifyBytes, checkClaim, verifyProgram, checkClaimProgram, both Ring0Sip \
     verifiers and check-cert refuse it"
 
@@ -851,8 +920,12 @@ def retryLaterEnv (env0 : Env) : Env × Addr := Id.run do
 The first inline round lists `main` (callees `k`, `pi` and every `bᵢ`, each over
 2,100 nodes, which `main`'s walk copies past the walk's copy budget) and each
 `bᵢ` (callee `h`, 53 nodes). The re-run refuses the round, so without the retry
-that phase ends without inlining. Specialization in the next phase enables
-a different round. Dropping `main` (`r'`) passes `Step.run`
+the first phase takes no round, and since that round was refused the first
+specialisation also takes the non-recursive closure callee it otherwise leaves
+to the inline rounds: it specialises each `bᵢ`'s calls of `h` on its closure
+argument, after which an inline round is taken. With the retry an inline round
+is taken before any specialisation. No run records a specialisation that adds
+no global. Dropping `main` (`r'`) passes `Step.run`
 within `Anf.maxBackWork`, while shrinking `r'` β-reduces each `bᵢ`'s 61-node
 local function at the 32 applications the four inlined calls to `h` brought in,
 taking the whole program past `Anf.maxBackWork`, which `checkGlobalNodes`
@@ -884,9 +957,9 @@ def retryLater (a : Assert) : IO String := do
   if let some t0 := t0 then
     let initial := t0.cert.steps.takeWhile fun | .specialize _ => false | _ => true
     expect a (initial.all fun | .inline _ => false | _ => true)
-      "retryLater: without the retry an inline round was taken before specialization"
-    expect a (t0.cert.steps.any fun | .inline _ => true | _ => false)
-      "retryLater: specialization did not enable later inlining"
+      "retryLater: without the retry an inline round was taken before specialisation"
+    expect a ((t0.cert.steps.drop initial.length).any fun | .inline _ => true | _ => false)
+      "retryLater: without the retry no specialisation was followed by an inline round"
     let P0 ← IO.ofExcept (Anf.Pipeline.run { t0.cert with steps := t0.cert.steps.take 2 } lam)
     let r := Anf.Inline.produce cfg.budgets.inline P0
     expect a (!(Anf.Pipeline.Step.run p (.inline r) P0).isOk) "retryLater: the re-run accepts the first round"
@@ -904,6 +977,18 @@ def retryLater (a : Assert) : IO String := do
       match Anf.Pipeline.checkGlobalNodes P2 with
       | .ok _ => expect a false "retryLater: checkGlobalNodes accepted the over-budget shrunk program"
       | .error m => expect a ((m.splitOn "back end's work budget").length > 1) s!"retryLater: checkGlobalNodes: {m}"
+  if let some t1 := t1 then
+    expect a ((t1.cert.steps.takeWhile fun | .specialize _ => false | _ => true).any
+        fun | .inline _ => true | _ => false)
+      "retryLater: with the retry no inline round was taken before specialisation"
+  -- every specialisation step either run records adds a global
+  for t in [t0, t1].filterMap id do
+    let mut P ← IO.ofExcept (Anf.Pipeline.run { t.cert with steps := [] } lam)
+    for s in t.cert.steps do
+      if let .specialize c := s then
+        let S ← IO.ofExcept (Anf.Specialize.run c P)
+        expect a (S.size > P.size) "retryLater: a specialisation step that adds no global"
+      P ← IO.ofExcept (Anf.Pipeline.Step.run t.cert.shrink s P)
   -- `withRetryFallback` falls back to `retry := false` when a retry attempt errors
   match Anf.Pipeline.withRetryFallback true (fun retry => if retry then .error "back end's work budget" else .ok 42) with
   | .ok v => expect a (v == 42) s!"retryLater: withRetryFallback returned {v}, expected 42"
@@ -1250,7 +1335,7 @@ used in `Anf/Shrink.lean` only, `Shrink.produce` in `Anf/Pipeline.lean` only
 (the middle end's producer), and that producer (`Pipeline.produce`,
 `produceOnce`) only there and in the producers (`Recheck/Produce.lean`,
 `Recheck/Rc/Produce.lean`): none in the checker
-(`Recheck.run`, `RcReplay.run`, `verifyProgram` and what they call), whose
+(`Recheck.run`, `RcReplay.runUnified`, `verifyProgram` and what they call), whose
 shrink walks are `Shrink.cfg`'s (the first `example` above), and none in the
 command line, whose configuration is the default (the other two). That the
 checker re-derives the choice, refusing a deviating producer's certificate

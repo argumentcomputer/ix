@@ -76,16 +76,16 @@ def checkDefAssertsTarget (source : Lean.ConstantInfo) (asserts : Ixon.DefAssert
   | .defnInfo info =>
     unless info.safety == .safe do
       throw (.invalid source.name
-        "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions")
+        "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial or unsafe definitions")
   | .opaqueInfo _ =>
     throw (.invalid source.name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions")
+      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on partial, unsafe, or opaque definitions")
   | .thmInfo _ =>
     throw (.invalid source.name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on theorems")
+      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are not allowed on theorems")
   | _ =>
     throw (.invalid source.name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are only allowed on safe definitions")
+      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack], @[in_place], @[unboxed]) are only allowed on safe definitions")
 
 /-- Combine two `DefAsserts` records on one declaration, rejecting duplicate or
 conflicting allocation / stack assertions. -/
@@ -101,7 +101,12 @@ def combineDefAsserts (name : Lean.Name) (a b : Ixon.DefAsserts) :
         "conflicting allocation assertions: @[no_alloc] and @[no_rc] cannot both be specified")
   if a.boundedStack && b.boundedStack then
     throw (.conflicting name "duplicate @[bounded_stack] assertion")
-  return { alloc, boundedStack := a.boundedStack || b.boundedStack }
+  if a.inPlace && b.inPlace then
+    throw (.conflicting name "duplicate @[in_place] assertion")
+  if a.unboxed && b.unboxed then
+    throw (.conflicting name "duplicate @[unboxed] assertion")
+  return { alloc, boundedStack := a.boundedStack || b.boundedStack,
+           inPlace := a.inPlace || b.inPlace, unboxed := a.unboxed || b.unboxed }
 
 /-- Combine every registration on `actual` and check the target. Whether each registration's
 source is still `actual` (staleness) is the export's check (`Ix.Compile.compileInputFromEnv`, in the

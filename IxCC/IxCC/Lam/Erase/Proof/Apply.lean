@@ -434,12 +434,12 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
     refine (word_value_sim S hu hu' hF).congr (fun k => ?_) (fun k => ?_)
     · rw [Src.fire_word, forceAll_vals, Sem.Result.bind_ok]
     · rw [Lam.eval_prim, hevF k, Sem.Result.bind_ok]
-  | @array _ _ op _ _ _ _ _ _ _ _ _ body' ha hp hbf hbt hbind hr1 hr2 hr3 hbody =>
+  | @array _ _ op _ _ _ _ _ _ _ _ _ body' ha hp hbf hbt hbind hw hr1 hr2 hr3 hbody =>
     subst hargs hcx
     obtain ⟨ys, hev, he', _, hfa, hnn, _, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
       hbind (by rw [map_fst_pair, List.take_of_length_le (by simp)]) ls body'
     rw [List.take_of_length_le (by simp)] at hfa
-    exact (S.array_form ha hp hbf hbt he'.depth hfa (by simpa [headArity] using hlen) hnn
+    exact (S.array_form ha hp hw hbf hbt he'.depth hfa (by simpa [headArity] using hlen) hnn
       hr1 hr2 hr3 hbody).congr (fun _ => rfl) (fun k => hev k)
   | @natZero _ c' _ _ _ _ _ _ _ _ _ hd hz =>
     obtain ⟨_, _, _, _, _, hdz⟩ := wf.zeroPin hz
@@ -625,7 +625,7 @@ theorem wrap_fire {h : Head} {q : Profile} {inner : Term}
     refine (word_value_sim S hu hu' hxv).congr (fun k => ?_) (fun k => ?_)
     · rw [Src.fire_word, forceAll_vals, Sem.Result.bind_ok]
     · rw [Lam.eval_prim, ← hvl, evalList_lvls, Sem.Result.bind_ok]
-  | @array op bt bf body hop ha hp hbf hbt hbody =>
+  | @array op bt bf body hop ha hp hbf hbt hw hbody =>
     subst hop
     have hi : inner = body := lams_inj _ e
     subst hi
@@ -660,8 +660,8 @@ theorem wrap_fire {h : Head} {q : Profile} {inner : Term}
       intro i a
       rw [List.getD_eq_getElem?_getD, List.getElem?_map]
       cases (List.range xs.length)[i]? <;> simp
-    exact S.array_form ha hp hbf hbt (by simp [wrapCx, hvl]) hForm (by simpa [headArity] using hlen)
-      hnn (hRef 1) (hRef 2) (hRef 3) hbody
+    exact S.array_form ha hp hw hbf hbt (by simp [wrapCx, hvl]) hForm (by simpa [headArity] using hlen)
+      hnn (hRef op.firstArg) (hRef 2) (hRef 3) hbody
   | @other c body hcls hhead hsat =>
     have hi : inner = body := lams_inj _ e
     subst hi
@@ -682,7 +682,7 @@ theorem apply_sim : S.ApplySim m := by
     fun hc hp => (SimUpTo.stuck _).congr (fun k => Src.apply_other S.p k f s hc hp) (fun _ => rfl)
   cases hf with
   | lit => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
-  | str => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+  | str | strE9 | strForm => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | irr => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | quot => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | unboxed => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)

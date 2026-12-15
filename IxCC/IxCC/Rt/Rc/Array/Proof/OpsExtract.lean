@@ -5,8 +5,8 @@ import IxCC.Src.ArraySpec
 
 `extract_packed`: in any program holding `Ops.extract t (.packed w)` at `fn` and its callees
 (`FnsOk`), extracting `start ..< stop` of a live packed array returns a fresh array holding
-`ArraySpec.extractList xs start stop`, in `n + 4` charges for `n` elements copied; the source is
-read, not released, and keeps everything. -/
+`ArraySpec.extractList xs start stop`, in `copyCharges (.packed w) n + 4` charges for `n` elements
+copied; the source is read, not released, and keeps everything. -/
 
 set_option autoImplicit false
 
@@ -48,7 +48,7 @@ theorem extract_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
     (hroom : AllocRoom bump limit lists (.packed w) (extractLen xs.length start stop)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (extractEnv a start stop) mem ctx (extractLen xs.length start stop + 4) b mem' ∧
+      Returns1 P fn (extractEnv a start stop) mem ctx (copyCharges (.packed w) (extractLen xs.length start stop) + 4) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (extractLen xs.length start stop))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (extractLen xs.length start stop)))
         (.packed w) (IxCC.Src.ArraySpec.extractList xs start stop) ∧
@@ -124,7 +124,7 @@ theorem extract_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
         (by omega))) ?_
     refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
     refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-    refine star_call1_eq (c' := extractLen xs.length start stop + 1) hfn rfl (by body_pos) rfl
+    refine star_call1_eq (c' := copyCharges (.packed w) (extractLen xs.length start stop) + 1) hfn rfl (by body_pos) rfl
       (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
     refine star_call0_eq (c' := 0) hfn rfl (by body_pos) rfl
       (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy rfl
@@ -144,7 +144,7 @@ theorem extract_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
     (hroom : AllocRoom bump limit lists (.packed w) (extractLen xs.length start stop)) :
     ∃ b mem' bump' lists',
-      Returns1 P fn (extractEnv a start stop) mem ctx (extractLen xs.length start stop + 4) b mem' ∧
+      Returns1 P fn (extractEnv a start stop) mem ctx (copyCharges (.packed w) (extractLen xs.length start stop) + 4) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (extractLen xs.length start stop))
         ((ElemKind.packed w).capOfClass (allocClass (.packed w) (extractLen xs.length start stop)))
         (.packed w) (IxCC.Src.ArraySpec.extractList xs start stop) ∧

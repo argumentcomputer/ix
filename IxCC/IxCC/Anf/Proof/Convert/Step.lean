@@ -168,7 +168,7 @@ theorem ArgsE.argsR {tele : List Mode} {sigs : List (List Mode)} {tk : List Kind
 
 theorem expKind_strict {tele : List Mode} {sigs : List (List Mode)} {p : Nat}
     (h : tele.getD p .strict = .strict) : expKind tele sigs p = .strict := by
-  unfold expKind; rw [if_neg (by rw [h]; decide)]
+  unfold expKind; rw [ite_eq_right (by rw [h]; decide)]
 
 /-- Strict expected positions: slots for a plain head. -/
 theorem ArgsE.strict {tele : List Mode} {sigs : List (List Mode)} :

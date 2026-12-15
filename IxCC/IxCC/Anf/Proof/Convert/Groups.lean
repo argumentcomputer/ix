@@ -104,7 +104,7 @@ theorem groups_step (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A 
         (happ.weaken fun x y hxy => hxy.vr fun p hp => by
           have := hcov p hp; simp at this hlen ⊢; omega).congr (fun _ => rfl) hbeval
       exact (emit_sim hf hd' hdj' (hk.suffix hρ hJ hdj hdj') hv).congr
-        (fun k => by simp only [Lam.applyArgs_nil, Result.bind_assoc, Result.bind_ok]) (fun _ => rfl)
+        (fun k => by simp only [Lam.applyArgs_nil, Result.bind_ok]) (fun _ => rfl)
     | cons x xs =>
       rw [emit] at hf
       obtain ⟨e3, he3, hf⟩ := Lam.ModesOk.bind_ok hf

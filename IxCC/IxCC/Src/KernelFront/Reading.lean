@@ -501,6 +501,8 @@ def headerCheck (rd : Reading) (d : Decl) (info : RInfo) : Except String Unit :=
   match d, info with
   | .defn k _ _ _ _, .defn _ _ k' =>
     unless k == k' do throw s!"a {d.kindName}, the kernel reads another kind of definition"
+  | .thm .., .defn _ _ k' =>
+    unless k' == .thm do throw "a theorem, the kernel reads another kind of definition"
   | .induct _ _ params _ _ _, .induct _ nP =>
     unless params == nP do throw s!"{params} parameters; the kernel's block has {nP}"
   | .ctor _ _ _ _ params fields _, .ctor _ nP nF =>
@@ -523,6 +525,8 @@ def headerCheck (rd : Reading) (d : Decl) (info : RInfo) : Except String Unit :=
   -- a `partial` or `unsafe` definition, an unsafe opaque or an unsafe axiom: the typing tier
   | .defn _ s _ _ _, .tier _ =>
     unless s != .safe do throw "a safe definition; the kernel reads a constant of the typing tier"
+  | .thm s .., .tier _ =>
+    unless s != .safe do throw "a safe theorem; the kernel reads a constant of the typing tier"
   | .axio safe .., .tier _ =>
     unless !safe do throw "a safe axiom; the kernel reads a constant of the typing tier"
   -- `Quot.sound` is an axiom record; the prelude installs it in the quotient block
@@ -603,7 +607,7 @@ the kernel's logical environment (`.defn _ _ .thm`, never the typing tier), and
 has its statement verified against both the kernel and accepted v5 record via
 `Reading.typeCheck` (`corrRec`). -/
 def Reading.thmCheck (rd : Reading) (p : Program) (thm : CId) : Except String Unit := do
-  let some (.defn .thm .safe _ _ _) := p.decl? thm
+  let some (.thm .safe _ _ _) := p.decl? thm
     | throw s!"table theorem {thm} is not a safe theorem"
   if p.byStatement.contains thm then
     throw s!"table theorem {thm} ({p.addr thm}) was read by its statement"
@@ -663,7 +667,8 @@ def pinsOfTable (t : Ix.Kernel.RoleTable) : Pins :=
     bitVecOfFin := Pins.fixed.bitVecOfFin, finMk := Pins.fixed.finMk
     wordOps := Pins.fixed.wordOps
     arrayMk := Pins.fixed.arrayMk, listNil := Pins.fixed.listNil
-    listCons := Pins.fixed.listCons, prodMk := Pins.fixed.prodMk }
+    listCons := Pins.fixed.listCons, prodMk := Pins.fixed.prodMk
+    stringOfByteArray := Pins.fixed.stringOfByteArray, byteArrayMk := Pins.fixed.byteArrayMk }
 
 /-! ## Strict & structurally verified auxiliary pins (`S1-12`)
 
@@ -763,7 +768,9 @@ to be empty (`S1-12`):
 - `arrayMk` (if present) is a 1-level, 1-param, 1-field constructor;
 - `listNil` (if present) is a 1-level, 1-param, 0-field constructor;
 - `listCons` (if present) is a 1-level, 1-param, 2-field constructor;
-- `prodMk` (if present) is a 2-level, 2-param, 2-field constructor. -/
+- `prodMk` (if present) is a 2-level, 2-param, 2-field constructor;
+- `stringOfByteArray` (if present) is a 0-level, 0-param, 2-field constructor;
+- `byteArrayMk` (if present) is a 0-level, 0-param, 1-field constructor. -/
 def verifyAuxPinsInEnv (env : Ix.Kernel.Env .anon) (pins : Pins) : Bool :=
   pins.opaqueByValue.isEmpty &&
   pins.wordTypes.all (fun (_, n) => auxPinIfPresentOk env none wordTypeInfoOk n) &&
@@ -774,7 +781,9 @@ def verifyAuxPinsInEnv (env : Ix.Kernel.Env .anon) (pins : Pins) : Bool :=
   optAuxPinOk env none (ctorInfoOk 1 1 1) pins.arrayMk &&
   optAuxPinOk env (some .listNil) (ctorInfoOk 1 0 1) pins.listNil &&
   optAuxPinOk env (some .listCons) (ctorInfoOk 1 2 1) pins.listCons &&
-  optAuxPinOk env none (ctorInfoOk 2 2 2) pins.prodMk
+  optAuxPinOk env none (ctorInfoOk 2 2 2) pins.prodMk &&
+  optAuxPinOk env none (ctorInfoOk 0 2 0) pins.stringOfByteArray &&
+  optAuxPinOk env none (ctorInfoOk 0 1 0) pins.byteArrayMk
 
 /-- Discover and structurally filter non-`RoleTable` auxiliary pins from the
 admitted kernel environment `env` and role table `t` (`S1-12`): starts from
@@ -793,7 +802,9 @@ def discoverAuxPinsFromEnv (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable)
     arrayMk := filterOptAuxPin env t none (ctorInfoOk 1 1 1) base.arrayMk
     listNil := filterOptAuxPin env t (some .listNil) (ctorInfoOk 1 0 1) base.listNil
     listCons := filterOptAuxPin env t (some .listCons) (ctorInfoOk 1 2 1) base.listCons
-    prodMk := filterOptAuxPin env t none (ctorInfoOk 2 2 2) base.prodMk }
+    prodMk := filterOptAuxPin env t none (ctorInfoOk 2 2 2) base.prodMk
+    stringOfByteArray := filterOptAuxPin env t none (ctorInfoOk 0 2 0) base.stringOfByteArray
+    byteArrayMk := filterOptAuxPin env t none (ctorInfoOk 0 1 0) base.byteArrayMk }
 
 private theorem auxPinIfPresentOk_of_presentAndOk {env : Ix.Kernel.Env .anon}
     {role? : Option Ix.Kernel.Role} {pred : Ix.Kernel.ConstantInfo .anon → Bool} {n : Nat}
@@ -844,7 +855,7 @@ theorem verifyAuxPinsInEnv_opaque_empty {env : Ix.Kernel.Env .anon} {pins : Pins
     (h : verifyAuxPinsInEnv env pins = true) : pins.opaqueByValue = [] := by
   unfold verifyAuxPinsInEnv at h
   simp only [Bool.and_eq_true] at h
-  exact List.isEmpty_iff.mp h.1.1.1.1.1.1.1.1.1
+  exact List.isEmpty_iff.mp h.1.1.1.1.1.1.1.1.1.1.1
 
 /-- Every `wordTypes` pin retained by `discoverAuxPinsFromEnv` is present in `env`
 as a 0-level, 0-param, 1-ctor, 1-field inductive. -/

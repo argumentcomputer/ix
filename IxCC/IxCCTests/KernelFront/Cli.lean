@@ -272,8 +272,10 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
      ("--opt --shape-only certified", #["--opt", "--shape-only", "--stats"], 0, "lir.opt: enabled"),
-     ("--opt under default grounded refused", #["--opt"], 2, "refuses --opt"),
-     ("--bignat under default grounded refused", #["--bignat"], 2, "refuses --bignat"),
+     ("--opt --grounded --rc on (plain-RC) grounded", #["--opt", "--grounded", "--rc", "on"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("default compile grounded", #[], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("--opt --grounded zero-RC grounded", #["--opt", "--grounded"], 0, "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning grounding verified; object-level"),
+     ("--bignat an unknown option", #["--bignat"], 2, "unknown option --bignat"),
      ("--certified --uncertified conflict refused", #["--certified", "--uncertified"], 2, "conflicting")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain

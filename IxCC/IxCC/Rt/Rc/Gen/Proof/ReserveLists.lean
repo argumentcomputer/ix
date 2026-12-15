@@ -33,7 +33,7 @@ theorem ReleaseInvariant.pop_free_mem
       have hd := h.free_distinct target.cls
       rw [hhead] at hd
       exact (List.nodup_cons.mp hd).1
-    simp only [popFree, if_pos rfl, hhead, List.tail_cons, ite_true]
+    simp only [popFree, hhead, List.tail_cons, ite_true]
     constructor
     · intro hm
       exact ⟨by simp [hm], by intro eq; subst word; exact hn hm⟩
@@ -41,7 +41,7 @@ theorem ReleaseInvariant.pop_free_mem
       rcases List.mem_cons.mp hm with he | hm
       · exact False.elim (hne he)
       · exact hm
-  · simp only [popFree, if_neg he]
+  · simp only [popFree, ite_eq_right he]
     constructor
     · intro hm
       refine ⟨hm, ?_⟩
@@ -62,10 +62,10 @@ theorem ReleaseInvariant.reserve_free_exact
   by_cases he : old.address = target.address
   · have eq := h.partition.address_unique hold ht he
     subst old
-    simp only [if_pos rfl]
+    simp only [ite_true]
     rw [h.pop_free_mem ht hhead]
     simp
-  · simp only [if_neg he]
+  · simp only [ite_eq_right he]
     rw [h.pop_free_mem ht hhead]
     exact ⟨fun hk => ⟨(h.free_exact old hold).mp hk, he⟩,
       fun hm => (h.free_exact old hold).mpr hm.1⟩

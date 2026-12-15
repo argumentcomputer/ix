@@ -65,14 +65,16 @@ private def getQuotKind : GetM QuotKind := do
   | 0 => return .type | 1 => return .ctor | 2 => return .lift | 3 => return .ind
   | v => throw s!"getQuotKind: invalid {v}"
 
-private def putDefAsserts (a : DefAsserts) : PutM Unit :=
+private def putDefAsserts (a : DefAsserts) : PutM Unit := do
   putU8 a.toCode
+  putDefAssertsExt a
 
 private def getDefAsserts : GetM DefAsserts := do
   let v ← getU8
-  match DefAsserts.ofCode? v with
+  let ext ← getDefAssertsExt v
+  match DefAsserts.ofCodes? v ext with
   | some a => return a
-  | none => throw s!"getDefAsserts: invalid {v}"
+  | none => throw s!"getDefAsserts: invalid {v} {ext}"
 
 private def getTagN0Value : GetM UInt64 := return (← getTagN 0).value
 
@@ -1421,9 +1423,20 @@ private theorem RoundTrips.quotKind (k : QuotKind) :
 private theorem RoundTrips.defAsserts (a : DefAsserts) :
     RoundTrips (putDefAsserts a) getDefAsserts a := by
   unfold putDefAsserts getDefAsserts
-  refine (RoundTrips.u8 a.toCode).seq_pure ?_
-  simp only [DefAsserts.ofCode?_toCode]
-  exact Reads.pure a
+  refine (RoundTrips.u8 a.toCode).seq ?_
+  simp only [putDefAssertsExt, getDefAssertsExt, DefAsserts.toCode_ext]
+  by_cases hx : (a.extCode != 0) = true
+  · rw [if_pos hx, if_pos hx]
+    refine (RoundTrips.u8 a.extCode).seq_pure ?_
+    simp only [DefAsserts.ofCodes?_toCode]
+    exact Reads.pure a
+  · rw [if_neg hx, if_neg hx]
+    have he : a.extCode = 0 := by simpa [bne] using hx
+    have hdec : DefAsserts.ofCodes? a.toCode 0 = some a := by
+      rw [← he]; exact DefAsserts.ofCodes?_toCode a
+    refine RoundTrips.seq_right (Reads.pure 0) ?_
+    simp only [hdec]
+    exact RoundTrips.pure a
 
 private theorem RoundTrips.compilePolicy (p : CompilePolicy) :
     RoundTrips (CompilePolicy.put p) CompilePolicy.get p := by

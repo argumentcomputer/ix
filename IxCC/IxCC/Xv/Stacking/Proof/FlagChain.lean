@@ -149,7 +149,8 @@ theorem chain_rows_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB
         (∀ r, Loc.reg r ∈ (bss.flatMap Prod.snd).flatMap Bound.defs → e₂.readReg r = e₁.readReg r) ∧
         (∀ r, Loc.reg r ∉ (bss.flatMap Prod.snd).flatMap Bound.defs → e₂.readReg r = d₂.readReg r) ∧
         (∀ r, Loc.reg r ∉ (bss.flatMap Prod.snd).flatMap Bound.defs → e₁.readReg r = d₁.readReg r) ∧
-        (∀ x, d₁.memory.writable x = false → e₂.memory.bytes x = d₂.memory.bytes x)
+        (∀ x, d₁.memory.writable x = false → e₂.memory.bytes x = d₂.memory.bytes x) ∧
+        e₂.xmms = d₂.xmms
   | [], rows, margs, d₁, d₂, e₁, fl, fl', hrows, hm, _, _, _, _, _, _, _, _, hin, hrun => by
       simp only [FnCtx.chainRows, pure, Except.pure, Except.ok.injEq] at hrows
       subst hrows
@@ -158,7 +159,7 @@ theorem chain_rows_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB
       simp only [List.foldlM_nil, pure, Option.some.injEq, Prod.mk.injEq] at hrun
       obtain ⟨rfl, rfl⟩ := hrun
       exact ⟨d₂, execChain_nil d₂ fl, hin, rfl, rfl, rfl, rfl, by simp, fun _ _ => rfl, fun _ _ => rfl,
-        fun _ _ => rfl⟩
+        fun _ _ => rfl, rfl⟩
   | (o, bs) :: rest, rows, margs, d₁, d₂, e₁, fl, fl', hrows, hm, hshape, hsub, hplace, hnc, hres, huse,
       hnar, h15, hin, hrun => by
       obtain ⟨xs₂, rows', hx₂, hf, hrows', rfl⟩ := chainRows_cons hrows
@@ -219,14 +220,18 @@ theorem chain_rows_rel {c : FnCtx} {LB : List (Bound Loc)} (hcells : (xlCells LB
         cases u with
         | reg r => exact hkeep r (huse _ hu')
         | _ => exact absurd (hnc b (hmemr b hb) _ (List.mem_append_left _ hub)) (by simp [Loc.isCell])
-      obtain ⟨e₂, hrun₂, hin₂, hr₁, hw₁, hr₂, hw₂, hwr, hk₂, hk₁, hby⟩ := chain_rows_rel hcells hrows' hm'
+      obtain ⟨e₂, hrun₂, hin₂, hr₁, hw₁, hr₂, hw₂, hwr, hk₂, hk₁, hby, hxm⟩ := chain_rows_rel hcells hrows' hm'
         (fun q hq => hshape q (List.mem_cons_of_mem _ hq)) (fun b hb => hsub b (hmemr b hb))
         (fun b hb => hplace b (hmemr b hb)) (fun b hb l hl => hnc b (hmemr b hb) l hl)
         (fun u hu r e => hres u (by rw [hfu]; exact List.mem_append_right _ hu) r e)
         huse' (fun b hb hn d hd r e => hkeep r (hnar b (hmemr b hb) hn d hd r e)) (hkeep _ h15)
         out.inside hrest
+      have hvecNone : (desc o).vecSem = none := by
+        simp only [rowShape, Bool.and_eq_true] at hshp
+        exact Option.isNone_iff_eq_none.1 hshp.1.1.1.1.2
+      have hxm₁ : d₂'.xmms = d₂.xmms := Op.exec_xmms_of_vecSem_none hvecNone hexec₂
       refine ⟨e₂, ?_, hin₂, hr₁.trans out.readable₁, hw₁.trans out.writable₁, hr₂.trans out.readable₂,
-        hw₂.trans out.writable₂, ?_, ?_, ?_, ?_⟩
+        hw₂.trans out.writable₂, ?_, ?_, ?_, ?_, hxm.trans hxm₁⟩
       · rw [execChain_cons]
         simp only [hexec₂]
         exact hrun₂
@@ -271,7 +276,8 @@ theorem chain_sim {c : FnCtx} {bss : List (Op × List (Bound Loc))} {rows : List
     {regs' : Xl.Regs} {fr' : Xl.Frame} {mem' : Memory} {flags : ByteEval.Flags}
     (h : Xl.execBound bss regs fr mem ctx true = some (regs', fr', mem', flags)) :
     ∃ core', execChain rows core_z {} = .ok (core', flags) ∧
-      After c ((bss.flatMap Prod.snd).flatMap Bound.defs) regs fr mem core regs' fr' mem' ctx core' := by
+      After c ((bss.flatMap Prod.snd).flatMap Bound.defs) regs fr mem core regs' fr' mem' ctx core' ∧
+      core'.xmms = core_z.xmms := by
   rw [Xl.execBound_eq] at h
   simp only [Option.bind_eq_some_iff] at h
   obtain ⟨_, hg₁, _, hg₂, _, hg₃, vs, hread, _, hg₅, margs, hmargs, cf, hrows₁, rf, hrf, hfin⟩ := h
@@ -322,20 +328,20 @@ theorem chain_sim {c : FnCtx} {bss : List (Op × List (Bound Loc))} {rows : List
   -- The row core Xl builds, against the machine's after the zeroing
   have hagree₀ : ∀ u ∈ (bss.flatMap Prod.snd).flatMap Bound.uses,
       LocAgree c (bss.flatMap Prod.snd)
-        ⟨Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, mem⟩ core_z u := by
+        { registers := Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, memory := mem } core_z u := by
     intro u hu
     obtain ⟨v, hv⟩ := readAll_some hread u hu
     have hzu' : ∀ r, u = .reg r → r ∉ zs := fun r e hr => hzu r hr (e ▸ hu)
     refine (uses_agree hcells ha hzNamed hnamed (hlocU u hu) hzu' hv).keep
       (fun r e => ⟨rfl, hz₂ r (hzu' r e)⟩) (fun _ => rfl) (hz₂ _ hzsp) rfl rfl (by rw [hz₃]) (by rw [hz₃])
       (fun m _ i _ => by rw [hz₃])
-  have h15₀ : (⟨Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, mem⟩ : Core).readReg .r15 =
+  have h15₀ : ({ registers := Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, memory := mem } : Core).readReg .r15 =
       core_z.readReg .r15 := by
     rw [hz₂ _ hz15, ha.ctxReg]; exact Xl.rowRegisters_r15 regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs
   -- The narrow destinations are the last row's, zeroed on both sides
   have hnl := chainRows_narrow hrows
   have hnarrow₀ : ∀ b ∈ bss.flatMap Prod.snd, b.narrowOutput = true → ∀ d ∈ b.defs, ∀ r, d = .reg r →
-      (⟨Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, mem⟩ : Core).readReg r =
+      ({ registers := Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, memory := mem } : Core).readReg r =
         core_z.readReg r := by
     intro b hb hn d hd r e
     subst e
@@ -355,7 +361,7 @@ theorem chain_sim {c : FnCtx} {bss : List (Op × List (Bound Loc))} {rows : List
   -- The rows
   rw [execRows_eq] at hrows₁
   have hnc := chainRows_nocell hrows
-  obtain ⟨e₂, hrun₂, hin₂, hr₁, hw₁, hr₂, hw₂, hwr, hk₂, -, hby⟩ := chain_rows_rel (c := c) hcells hrows hmargs
+  obtain ⟨e₂, hrun₂, hin₂, hr₁, hw₁, hr₂, hw₂, hwr, hk₂, -, hby, hxm⟩ := chain_rows_rel (c := c) hcells hrows hmargs
     hshape (fun b hb => hb) (fun b hb => hall b hb) hnc (fun u hu r e => huseRes u hu r e) hagree₀ hnarrow₀
     h15₀ (by rw [hz₃]; exact ha.inside) hrows₁
   -- Writing back
@@ -364,7 +370,7 @@ theorem chain_sim {c : FnCtx} {bss : List (Op × List (Bound Loc))} {rows : List
       fun p => (p.1, some p.2)).foldlM (Xl.writeBack e₁) (regs, fr) = some rf := by
     rw [List.map_map]; exact hrf
   have hnd : ((bss.flatMap Prod.snd).flatMap Bound.defs).Nodup := distinctLocs_nodup hdist
-  refine ⟨e₂, hrun₂, ?_⟩
+  refine ⟨e₂, hrun₂, ?_, hxm⟩
   refine finish hnd hdefsRes ha hrf' (fun r hr => hwr r hr) (fun r hr => ?_) (fun l hl hc => ?_)
     (fun x hx _ => ?_) hin₂ hr₁ hw₁ (hr₂.trans (by rw [hz₃])) (hw₂.trans (by rw [hz₃]))
   · have hz : r ∉ zs := fun hz => hr (hzdefs r hz)
@@ -381,15 +387,15 @@ theorem step_chain {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     {parts : List (Op × List Loc × List (XArg Loc))}
     (hx : b.body[fr.pos]? = some (.chain parts))
-    {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hexec : Xl.execInst s.regs fr s.mem s.ctx (.chain parts) = some (regs', fr'', mem')) :
+    {regs' : Xl.Regs} {fr'' : Xl.Frame} {xmms' : X86.Xmms} {mem' : Memory}
+    (hexec : Xl.execInst s.regs fr s.xmms s.mem s.ctx (.chain parts) = some (regs', fr'', xmms', mem')) :
     ∃ n holes' m', SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
+      Match S W { s with mem := mem', regs := regs', xmms := xmms', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
   simp only [Xl.execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hexec
   obtain ⟨bss, hbss, ⟨regs₁, fr₁, mem₁, fl⟩, hrun, he⟩ := hexec
   simp only [Prod.mk.injEq] at he
-  obtain ⟨rfl, rfl, rfl⟩ := he
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := he
   rw [hm.ctx] at hrun
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
   simp only [FnCtx.inst, hbss] at hinst
@@ -397,7 +403,7 @@ theorem step_chain {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   have hz₁ : ∀ r ∈ zs, (zeroAll m.core zs).readReg r = 0 := fun r hr => by simp [zeroAll_readReg, hr]
   have hz₂ : ∀ r, r ∉ zs → (zeroAll m.core zs).readReg r = m.core.readReg r := fun r hr => by
     simp [zeroAll_readReg, hr]
-  obtain ⟨core', hrunM, hafter⟩ := chain_sim hrows (bindParts_shape hbss) hdist hzs htop.agree hz₁ hz₂
+  obtain ⟨core', hrunM, hafter, hxm⟩ := chain_sim hrows (bindParts_shape hbss) hdist hzs htop.agree hz₁ hz₂
     (zeroAll_memory _ _) hrun
   obtain ⟨hseg, hfits⟩ := hpos.segment hcode
   have hzero := zero_steps (returns := m.returns) (holes := holes) zs (core := m.core) hseg.left
@@ -410,7 +416,9 @@ theorem step_chain {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   refine ⟨_, _, _, hsteps, ?_⟩
   have hdefs : (Inst.chain parts).defs = (bss.flatMap Prod.snd).flatMap Bound.defs := by
     simp only [Inst.defs]; exact ((bindParts_regs hbss).2).symm
-  have hb := Match.body hm htop hpos hx (x := .chain parts) (by rw [hdefs]; exact hafter) (fun y hy => hy)
+  have hb := Match.body hm htop hpos hx (x := .chain parts) (by rw [hdefs]; exact hafter)
+    htop.xmmsSize (fun x v hv => by show core'.xmms x = v; rw [hxm, zeroAll_xmms]; exact htop.xmms x v hv)
+    (fun y hy => hy)
     (fun y hy hc mm hmm => by
       rw [hdefs] at hy
       obtain ⟨bb, hbb, hyb⟩ := List.mem_flatMap.1 hy

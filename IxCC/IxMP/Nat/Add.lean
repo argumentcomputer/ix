@@ -36,11 +36,39 @@ def addCore (a b : Array UInt64) (h : b.size ≤ a.size) : Array UInt64 :=
 def addLimbsIn (a b : Array UInt64) : Array UInt64 :=
   if h : b.size ≤ a.size then addCore a b h else addCore b a (by omega)
 
-/-- **The limbs of `a + b`**, the live form: the fastest measured at the integrated head (see the
-module docstring); the switch is this one line (`addLimbsPush a b` or `addLimbsIn a b`). The
-straight-line `add11` (`IxMP.Nat.Small`) measured no faster than `addLimbsIn` at one limb (98 against
-89 cycles, `ixmp-nsmall`), so it is not dispatched. -/
-def addLimbs (a b : Array UInt64) : Array UInt64 := addLimbsIn a b
+/-- Proof-indexed carry propagation pushing `a[i ..< m) + c` onto `dst` with hoisted `ha : m ≤ a.size`. -/
+def carryPushFast (dst a : Array UInt64) (m : Nat) (ha : m ≤ a.size) (i : Nat) (c : UInt64) :
+    Array UInt64 :=
+  if hi : i < m then
+    let x := a[i]'(by omega)
+    let r := IxMP.Word.addCarryLo x 0 c
+    let c' := IxMP.Word.addCarryOut x 0 c
+    carryPushFast (dst.push r) a m ha (i + 1) c'
+  else dst.push c
+termination_by m - i
+
+/-- Proof-indexed single-pass addition pushing `a[i ..< n) + b[i ..< n) + c` onto `dst`, then
+propagating the carry through `a[n ..< m)`, with hoisted bounds (`n ≤ m`, `m ≤ a.size`,
+`n ≤ b.size`). Reads both operands once without copying a shared operand. -/
+def addPushFast (dst a b : Array UInt64) (n m : Nat)
+    (hnm : n ≤ m) (ha : m ≤ a.size) (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := a[i]'(by omega)
+    let y := b[i]'(by omega)
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
+    addPushFast (dst.push r) a b n m hnm ha hb (i + 1) c'
+  else carryPushFast dst a m ha i c
+termination_by n - i
+
+/-- Single-pass addition of `a` and `b` (`b.size ≤ a.size`) into a pre-sized fresh array. -/
+def addCorePush (a b : Array UInt64) (h : b.size ≤ a.size) : Array UInt64 :=
+  addPushFast (Array.emptyWithCapacity (a.size + 1)) a b b.size a.size h (Nat.le_refl _) (Nat.le_refl _) 0 0
+
+/-- **The limbs of `a + b`**, single-pass out-of-place addition over shared operands (no `a.push 0`
+pre-copy of a shared operand). -/
+def addLimbs (a b : Array UInt64) : Array UInt64 :=
+  if h : b.size ≤ a.size then addCorePush a b h else addCorePush b a (by omega)
 
 /-- **Addition** (the operands are only read). -/
 def add (x y : Natural) : Natural := ofLimbs (addLimbs x.limbs y.limbs)

@@ -39,8 +39,8 @@
 #define PAGE 4096UL
 
 /* Fixed trampoline layout (offsets from TRAMPOLINE). */
-#define OFF_STATE 0x000   /* in regs[16], in flags, out regs[16], out flags, host rsp, exit */
-#define OFF_ENTRY 0x200
+#define OFF_STATE 0x000   /* in/out GPRs + XMMs, flags, host rsp, exit (~0x340 bytes) */
+#define OFF_ENTRY 0x400
 #define OFF_TEST 0x800    /* CODE_TEST; up to MAX_CODE bytes (a short instruction sequence) */
 #define MAX_CODE 64
 #define OFF_TAKEN 0xc00   /* EXIT_TAKEN */
@@ -52,6 +52,8 @@ struct state {
   uint64_t out_flags;
   uint64_t host_rsp;
   uint64_t exit;
+  uint64_t in_xmm[16][2];
+  uint64_t out_xmm[16][2];
 };
 
 static sigjmp_buf recover;
@@ -79,6 +81,18 @@ static void fill(uint64_t seed) {
   }
 }
 
+static uint64_t xmm_word(uint64_t seed, int r, int half) {
+  if (seed % 3 == 0) {
+    if (r == 0) return half == 0 ? 0x00017f80feff00ffULL : 0xffffffff80000000ULL;
+    if (r == 1) return half == 0 ? 0x0101010101010101ULL : 0x0000000180000000ULL;
+  }
+  uint64_t x = seed ^ ((uint64_t)(r * 2 + half + 1) * 0x9e3779b97f4a7c15ULL);
+  x ^= x >> 29;
+  x *= 0xbf58476d1ce4e5b9ULL;
+  x ^= x >> 32;
+  return x;
+}
+
 /* Emit helpers for the trampoline. */
 static uint8_t *emit(uint8_t *at, const uint8_t *bytes, size_t n) {
   memcpy(at, bytes, n);
@@ -96,10 +110,28 @@ static uint8_t *mov_rip(uint8_t *at, int store, int reg, uint8_t *target) {
   return emit(at, bytes, 7);
 }
 
+/* movups xmm, [rip+disp32] / movups [rip+disp32], xmm with register number reg. */
+static uint8_t *movups_rip(uint8_t *at, int store, int reg, uint8_t *target) {
+  uint8_t op = store ? 0x11 : 0x10;
+  uint8_t modrm = (uint8_t)(0x05 | ((reg & 7) << 3));
+  if (reg & 8) {
+    int32_t disp = (int32_t)(target - (at + 8));
+    uint8_t bytes[8] = {0x44, 0x0f, op, modrm};
+    memcpy(bytes + 4, &disp, 4);
+    return emit(at, bytes, 8);
+  } else {
+    int32_t disp = (int32_t)(target - (at + 7));
+    uint8_t bytes[7] = {0x0f, op, modrm};
+    memcpy(bytes + 3, &disp, 4);
+    return emit(at, bytes, 7);
+  }
+}
+
 /* Save all registers and arithmetic flags without touching the test stack,
  * record the exit, restore the host stack and callee-saved registers, ret. */
 static uint8_t *epilogue(uint8_t *at, struct state *s, uint64_t exit_code) {
   for (int r = 0; r < 16; r++) at = mov_rip(at, 1, r, (uint8_t *)&s->out_regs[r]);
+  for (int r = 0; r < 16; r++) at = movups_rip(at, 1, r, (uint8_t *)&s->out_xmm[r][0]);
   /* lahf (AH = SF ZF 0 AF 0 PF 1 CF); seto al; store ax */
   static const uint8_t flags[] = {0x9f, 0x0f, 0x90, 0xc0};
   at = emit(at, flags, sizeof flags);
@@ -139,7 +171,8 @@ static void build_entry(struct state *s) {
     static const uint8_t popf[] = {0x9d};
     at = emit(at, popf, 1);
   }
-  /* Load every register except rsp, then rsp last; mov does not change flags. */
+  /* Load all XMM registers and every GPR except rsp, then rsp last; none change flags. */
+  for (int r = 0; r < 16; r++) at = movups_rip(at, 0, r, (uint8_t *)&s->in_xmm[r][0]);
   for (int r = 0; r < 16; r++)
     if (r != 4) at = mov_rip(at, 0, r, (uint8_t *)&s->in_regs[r]);
   at = mov_rip(at, 0, 4, (uint8_t *)&s->in_regs[4]);
@@ -221,6 +254,10 @@ int main(void) {
     __builtin___clear_cache((char *)TRAMPOLINE, (char *)(TRAMPOLINE + PAGE));
     fill(seed);
     for (int r = 0; r < 16; r++) s->in_regs[r] = regs[r];
+    for (int r = 0; r < 16; r++) {
+      s->in_xmm[r][0] = xmm_word(seed, r, 0);
+      s->in_xmm[r][1] = xmm_word(seed, r, 1);
+    }
     /* Only CF ZF SF OF are inputs; keep reserved bit 1 and IF (bit 9) set. */
     s->in_flags = (flags & 0x8c1ULL) | 0x202ULL;
     s->exit = 99;
@@ -237,6 +274,8 @@ int main(void) {
     printf("%s ok %llu", id, (unsigned long long)s->exit);
     for (int r = 0; r < 16; r++) printf(" %llx", (unsigned long long)s->out_regs[r]);
     printf(" %llx", (unsigned long long)out_flags);
+    for (int r = 0; r < 16; r++)
+      printf(" %llx %llx", (unsigned long long)s->out_xmm[r][0], (unsigned long long)s->out_xmm[r][1]);
     unsigned changed = 0;
     for (uint64_t i = 0; i < PAGE; i++) {
       if (DATA_PAGE[i] != pattern(seed, (uint64_t)(uintptr_t)DATA_PAGE + i)) changed++;

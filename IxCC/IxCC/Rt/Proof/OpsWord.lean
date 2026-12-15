@@ -279,7 +279,7 @@ theorem checked_core {f : Fir.FunId} {lp : Lir.Program} {ctx : Word} {sup : Nat}
     have hw := (wide_word hu).1 hle
     have hx2 : Lir.execList ρl₁ mem ctx [Lir.Stmt.assign x (retag (.v r))] =
         some (ρl₁.insert x (u + u + 1), mem) := by
-      simp only [lir_eval, retag, hr1, retag_val, UInt64.mul_one]
+      simp only [lir_eval, retag, hr1, UInt64.mul_one]
     have h2 := Lir.br_at (p := lp) (mem := mem) (ctx := ctx) (rest := rest) (ρ := ρl₁) (ρ' := ρl₁)
       (e := ⟨off + (st.next + 1), []⟩) (vals := []) (va := u) (vb := 0x7fffffffffffffff) hF hlb hpos hterm.symm hca
       hcbv (by simp [hz]) rfl hcb (by simp [hcp, Lir.bindParams])
@@ -521,7 +521,7 @@ theorem core_wordShr {w : Width} {la lb : Lir.Arg}
   intro ρl mem p q wa wb ha hb hwa hwb _ _ hra _
   refine ⟨_, _, by
       simp (disch := omega) only [lir_eval, ha, hb, arg_eval_temp hra (t := st.fresh) hsup,
-        arg_eval_temp hra (t := st.fresh + 1) (by omega), ↓reduceIte, ite_eq_right]; try rfl,
+        arg_eval_temp hra (t := st.fresh + 1) (by omega), ↓reduceIte]; try rfl,
     wordShr_word w hwa hwb, by simp, fun y hy hyx => by regs_ne⟩
 
 include hF hH hC ho in
@@ -569,7 +569,7 @@ theorem core_wordAddN {w : Width} (hw : w ≠ .w64) {la lb : Lir.Arg}
       .assign x (.bin .and .w64 (.v (st.fresh + 1)) (.imm (tagMask w)))])
     hF hH hC ho (by simp [Lir.Stmt.isCall]) ?_
   intro ρl mem p q wa wb ha hb hwa hwb hp hq _ _
-  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, hb, ↓reduceIte, ite_eq_right]; try rfl,
+  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, hb, ↓reduceIte]; try rfl,
     narrowAdd_word hw hwa hwb hp hq, by simp, fun y hy hyx => by regs_ne⟩
 
 include hF hH hC ho hsup in
@@ -584,7 +584,7 @@ theorem core_wordSubN {w : Width} (hw : w ≠ .w64) {la lb : Lir.Arg}
       .assign x (.bin .and .w64 (.v (st.fresh + 1)) (.imm (tagMask w)))])
     hF hH hC ho (by simp [Lir.Stmt.isCall]) ?_
   intro ρl mem p q wa wb ha hb hwa hwb hp hq _ _
-  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, hb, ↓reduceIte, ite_eq_right]; try rfl,
+  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, hb, ↓reduceIte]; try rfl,
     narrowSub_word hw hwa hwb hp hq, by simp, fun y hy hyx => by regs_ne⟩
 
 include hF hH hC ho hsup in
@@ -638,7 +638,7 @@ theorem core_wordComplementN {w : Width} (hw : w ≠ .w64) {la : Lir.Arg}
     hF hH hC ho (by simp [Lir.Stmt.isCall]) ?_
   intro ρl mem p wa ha hwa hp _
   have hp' : p < w.size := hp.resolve_left (by simp)
-  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte, ite_eq_right]; try rfl,
+  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte]; try rfl,
     narrowComplement_word hw hwa hp', by simp, fun y hy hyx => by regs_ne⟩
 
 include hF hH hC ho hsup in
@@ -653,7 +653,7 @@ theorem core_wordNegN {w : Width} (hw : w ≠ .w64) {la : Lir.Arg}
     hF hH hC ho (by simp [Lir.Stmt.isCall]) ?_
   intro ρl mem p wa ha hwa hp _
   have hp' : p < w.size := hp.resolve_left (by simp)
-  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte, ite_eq_right]; try rfl,
+  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte]; try rfl,
     narrowNeg_word hw hwa hp', by simp, fun y hy hyx => by regs_ne⟩
 
 include hF hH hC ho in
@@ -763,7 +763,7 @@ theorem core_wordComplement64 (hl : Labels st) {la : Lir.Arg}
       .assign (st.fresh + 1) (.bin .xor .w64 (.v st.fresh) (.imm 0xFFFFFFFFFFFFFFFF))])
     (r := st.fresh + 1) hF hH hC hl ho (by simp [Lir.Stmt.isCall]) ?_
   intro ρl mem p wa ha hwa _
-  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte, ite_eq_right]; try rfl,
+  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte]; try rfl,
     by simp, wideComplement_toNat hwa, fun y hy => by regs_ne⟩
 
 include hF hH hC ho hsup in
@@ -777,7 +777,7 @@ theorem core_wordNeg64 (hl : Labels st) {la : Lir.Arg}
       .assign (st.fresh + 1) (.bin .sub .w64 (.imm 0) (.v st.fresh))])
     (r := st.fresh + 1) hF hH hC hl ho (by simp [Lir.Stmt.isCall]) ?_
   intro ρl mem p wa ha hwa _
-  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte, ite_eq_right]; try rfl,
+  exact ⟨_, _, by simp (disch := omega) only [lir_eval, ha, ↓reduceIte]; try rfl,
     by simp, wideNeg_toNat hwa, fun y hy => by regs_ne⟩
 
 /-! ### The 9 scalar 64-bit hardware limb primitives (`PrimCore`) -/

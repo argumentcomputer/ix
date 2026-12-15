@@ -319,7 +319,7 @@ theorem find?_alterAux' (f : Option α → Option α) (fuel : Nat) (m : NatMap �
         simp only [h0', hk1', ↓reduceIte]
         by_cases e : k' / 2 = k / 2
         · have : k' = k := by omega
-          simp only [e, this, ↓reduceIte]
+          simp only [this, ↓reduceIte]
         · have : k' ≠ k := by omega
           simp only [e, this, ↓reduceIte]
       · have hne : k' ≠ k := by omega
@@ -339,7 +339,7 @@ theorem find?_alterAux' (f : Option α → Option α) (fuel : Nat) (m : NatMap �
         simp only [hk0', h2', ↓reduceIte]
         by_cases e : k' / 2 - 1 = k / 2 - 1
         · have : k' = k := by omega
-          simp only [e, this, ↓reduceIte]
+          simp only [this, ↓reduceIte]
         · have : k' ≠ k := by omega
           simp only [e, this, ↓reduceIte]
 

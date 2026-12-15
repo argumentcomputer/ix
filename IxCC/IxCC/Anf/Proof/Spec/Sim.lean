@@ -153,7 +153,7 @@ theorem spec_sim (hglob : GlobRel P Q) {n : Nat}
   simp only [Result.ofOption, Result.bind_ok]
   have hvl' : vs.length = D.gd.ps.length := hvl
   have hHl' : Hv.length = gdS.ps.length := by rw [hHl, hHps]
-  simp only [callVal, hvl', hHl', if_true]
+  simp only [callVal, hvl', hHl', ite_true]
   refine SimUpTo.later fun i hi => ?_
   -- the prologue's frame
   have hF0 : FrameOk P Q D.ρs Hv.reverse D.m0 := by

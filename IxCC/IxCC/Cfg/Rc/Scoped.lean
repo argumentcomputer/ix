@@ -24,4 +24,10 @@ def checkScopedProgram (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P
     (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
   checkProgram F bodies P borrows uniqs && programNames F bodies && sourceDense F
 
+/-- `checkScopedProgram` with the ownership checker in mode `natCells`. -/
+def checkScopedProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) :
+    Bool :=
+  checkProgramN natCells F bodies P borrows uniqs && programNames F bodies && sourceDense F
+
 end IxCC.Cfg.Rc

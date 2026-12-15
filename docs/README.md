@@ -18,6 +18,8 @@ and declaration docstrings (`.lean` `/-! ... -/` and `.rs` `//! ...`).
 - [legacy-pairing.md](legacy-pairing.md) — Legacy BN254 / BLS12-381 pairing demonstration endpoints
 - [ci.md](ci.md) — CI workflows, runners, and merge-queue gates
 - [benchmarking.md](benchmarking.md) — Benchmarking methodology and runner setup
+- [ixcc-x86.md](ixcc-x86.md) — IxCC x86-64 features, formal soundness, architecture profiles, and performance
+- [ixcc-bench-results.md](ixcc-bench-results.md) — Per-fixture IxCC x86-64 benchmark tables
 
 ## Subsystem Entry Modules (In-Source Docstrings)
 

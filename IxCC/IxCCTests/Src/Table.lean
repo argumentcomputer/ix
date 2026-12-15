@@ -102,8 +102,8 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
   -- eqn: Nat.add.eq_def is `∀ x y, Nat.add x y = …`.
   let (add, addThm) ← eqnNamed l "Nat.add"
   expect a (isOk (Table.checkEqn p add addThm)) "eqn: Nat.add.eq_def accepted"
-  let some (.defn kind safety lvls thmTy thmVal) := p.decl? addThm | throw (IO.userError "thm")
-  let mutateThm := fun (ty : Term) => withDecl p addThm (.defn kind safety lvls ty thmVal)
+  let some (.thm safety lvls thmTy thmVal) := p.decl? addThm | throw (IO.userError "thm")
+  let mutateThm := fun (ty : Term) => withDecl p addThm (.thm safety lvls ty thmVal)
   let (binders, body) := thmTy.pis
   let rebuild := fun (bs : List (Binder × Term)) (b : Term) =>
     bs.foldr (fun (bnd, d) acc => Term.pi bnd d acc) b
@@ -126,7 +126,7 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
   -- Wrong levels, on a universe-polymorphic definition (List.map, 2 levels).
   let (map, mapThm) ← eqnNamed l "List.map"
   expect a (isOk (Table.checkEqn p map mapThm)) "eqn: List.map.eq_def accepted"
-  let some (.defn mk ms ml mty mval) := p.decl? mapThm | throw (IO.userError "thm")
+  let some (.thm ms ml mty mval) := p.decl? mapThm | throw (IO.userError "thm")
   let (mbs, mbody) := mty.pis
   match mbody.spine with
   | (eqHead, [(ty, m1), (lhs, m2), (rhs, m3)]) =>
@@ -135,7 +135,7 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
       | _ => lhs
     let ty' := mbs.foldr (fun (bnd, d) acc => Term.pi bnd d acc)
       (Term.mkApps eqHead [(ty, m1), (lhs', m2), (rhs, m3)])
-    let p4 := withDecl p mapThm (.defn mk ms ml ty' mval)
+    let p4 := withDecl p mapThm (.thm ms ml ty' mval)
     expect a (!isOk (Table.checkEqn p4 map mapThm)) "eqn mutation: wrong levels"
   | _ => expect a false "eqn: List.map.eq_def is not an equation"
   -- A body outside the Lean fragment (a written erased binder).
@@ -152,8 +152,8 @@ def mutations (a : Assert) (l : Loaded) : IO Unit := do
   let (pg, g) := withConst p (.defn .defn .safe 0 addTy addVal)
   let csimpTy := fun (x y : CId) => Term.mkApps (.const eq [.succ .zero])
     [(addTy, .strict, .rel), (.const x [], .strict, .rel), (.const y [], .strict, .rel)]
-  let (pc, fwd) := withConst pg (.defn .thm .safe 0 (csimpTy add g) (.natLit 0))
-  let (pc, rev) := withConst pc (.defn .thm .safe 0 (csimpTy g add) (.natLit 0))
+  let (pc, fwd) := withConst pg (Decl.thmOfTerm .safe 0 (csimpTy add g) (.natLit 0))
+  let (pc, rev) := withConst pc (Decl.thmOfTerm .safe 0 (csimpTy g add) (.natLit 0))
   expect a (isOk (Table.checkCsimp pc add g fwd)) "csimp: @f = @g accepted"
   expect a (!isOk (Table.checkCsimp pc add g rev)) "csimp mutation: reversed equation"
   -- case: Nat.casesOn accepted; a minor wrapper with a wrong IH count refused.
@@ -201,12 +201,12 @@ def regressions (a : Assert) (l : Loaded) : IO Unit := do
   expect a (isOk (Table.checkAxiomClosure p addThm)) "N7: Nat.add.eq_def axiom closure accepted"
   let (pAx, badAx) := withConst p (.axio false 0 (.sort .zero))
   let (pInd, indId) := withConst pAx (.induct true 0 0 0 (.sort (.succ .zero)) [badAx])
-  let (pIndThm, indThm) := withConst pInd (.defn .thm .safe 0 (.const indId []) (.natLit 0))
+  let (pIndThm, indThm) := withConst pInd (Decl.thmOfTerm .safe 0 (.const indId []) (.natLit 0))
   expect a (!isOk (Table.checkAxiomClosure pIndThm indThm))
     "N7: non-standard axiom behind .induct ctors rejected by checkAxiomClosure"
   let badRule : Rule := { ctor := badAx, fields := 0, rhs := .natLit 0 }
   let (pRec, recId) := withConst pAx (.recr true false 1 0 1 1 0 0 [badRule] (.sort .zero))
-  let (pRecThm, recThm) := withConst pRec (.defn .thm .safe 0 (.sort .zero) (.const recId [.zero]))
+  let (pRecThm, recThm) := withConst pRec (Decl.thmOfTerm .safe 0 (.sort .zero) (.const recId [.zero]))
   expect a (!isOk (Table.checkAxiomClosure pRecThm recThm))
     "N7: non-standard axiom behind .recr rules rejected by checkAxiomClosure"
   -- N10: `Hints.checkJsonText` rejects nesting > 512 and accepts nesting ≤ 512.

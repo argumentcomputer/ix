@@ -15,11 +15,13 @@ three paths of the release then close it:
 
 | destination | theorem | charges |
 | --- | --- | --- |
-| shared live cell | `copySlice_packed_shared` | `N + 7` |
-| static cell | `copySlice_packed_static` | `N + 7` |
-| unique live cell (recycled) | `copySlice_packed_unique` | `N + 8` |
+| shared live cell | `copySlice_packed_shared` | `C + 7` |
+| static cell | `copySlice_packed_static` | `C + 7` |
+| unique live cell (recycled) | `copySlice_packed_unique` | `C + 8` |
 
-where `N = csNew …` is the result's size. A result the arena cannot hold is the heap failure
+where `N = csNew …` is the result's size and `C = csCopyCharges …` the charges of its three copies
+(`copyCharges` of each run; `N` when every word holds one element). A result the arena cannot hold
+is the heap failure
 (`copySlice_packed_refuses`). -/
 
 set_option autoImplicit false
@@ -52,6 +54,12 @@ def csS3 (srcLen destLen srcOff destOff len : Nat) : Nat :=
 /-- The result's size: `max |dest| (d₀ + n)`. -/
 def csNew (srcLen destLen srcOff destOff len : Nat) : Nat :=
   max destLen (csD0 destLen destOff + csN srcLen srcOff len)
+
+/-- The charges of the three copies of a `copySlice` of kind `k`: the destination's prefix, the
+source's run and the destination's suffix. -/
+def csCopyCharges (k : ElemKind) (srcLen destLen srcOff destOff len : Nat) : Nat :=
+  copyCharges k (csD0 destLen destOff) + copyCharges k (csN srcLen srcOff len) +
+    copyCharges k (destLen - csS3 srcLen destLen srcOff destOff len)
 
 /-- `copySliceList` as the three runs the copies make. -/
 theorem copySliceList_pieces (src dest : List Word) (srcOff destOff len : Nat) :
@@ -430,7 +438,8 @@ theorem copySlice_packed_run_step {P : Program} {fn : FunId} {t : Fns} {w : X86.
         (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len)) b bump' lists' ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
-          (csNew ys.length zs.length srcOff destOff len + 7 + cd) b mem4 := by
+          (csCopyCharges (.packed w) ys.length zs.length srcOff destOff len + 7 + cd) b mem4 := by
+  unfold csCopyCharges
   rw [copySliceList_pieces]
   have hSlt := hs.len_lt
   have hLlt := hd.len_lt
@@ -618,12 +627,12 @@ theorem copySlice_packed_run_step {P : Program} {fn : FunId} {t : Fns} {w : X86.
   case run =>
     refine star_trans0 (hhead rest) ?_
     refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs_nil _) rfl rfl ?_
-    refine star_call1_eq (c' := d0 + n + (zs.length - s3) + 4 + cd) hfn rfl (by body_pos) rfl
+    refine star_call1_eq (c' := copyCharges (.packed w) d0 + copyCharges (.packed w) n + copyCharges (.packed w) (zs.length - s3) + 4 + cd) hfn rfl (by body_pos) rfl
       (evalArgs1 (by arg_eval)) hf.alloc rfl hret ?_ (by omega)
-    refine star_call0_eq (c' := n + (zs.length - s3) + 3 + cd) hfn rfl (by body_pos) rfl
+    refine star_call0_eq (c' := copyCharges (.packed w) n + copyCharges (.packed w) (zs.length - s3) + 3 + cd) hfn rfl (by body_pos) rfl
       (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy
       rfl hcopy1 ?_ (by omega)
-    refine star_call0_eq (c' := (zs.length - s3) + 2 + cd) hfn rfl (by body_pos) rfl
+    refine star_call0_eq (c' := copyCharges (.packed w) (zs.length - s3) + 2 + cd) hfn rfl (by body_pos) rfl
       (evalArgs5 (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval) (by arg_eval)) hf.copy
       rfl hcopy2 ?_ (by omega)
     refine star_call0_eq (c' := cd + 1) hfn rfl (by body_pos) rfl
@@ -666,7 +675,7 @@ theorem copySlice_packed_run {P : Program} {fn : FunId} {t : Fns} {w : X86.Width
         (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len)) x) ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
-          (csNew ys.length zs.length srcOff destOff len + 7 + cd) b mem4 := by
+          (csCopyCharges (.packed w) ys.length zs.length srcOff destOff len + 7 + cd) b mem4 := by
   obtain ⟨b, mem3, bump', lists', h1, h2, h3, h4, h5, h6, h7, _, h8⟩ :=
     copySlice_packed_run_step hfn hf halloc hs hsA hd hdA ho1 ho3 ho4 hN hroom
   exact ⟨b, mem3, bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
@@ -694,7 +703,7 @@ theorem copySlice_packed_shared {P : Program} {fn : FunId} {t : Fns} {w : X86.Wi
     (hroom : AllocRoom bump limit lists (.packed w) (csNew ys.length zs.length srcOff destOff len)) :
     ∃ b mem' bump' lists',
       Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
-        (csNew ys.length zs.length srcOff destOff len + 7) b mem' ∧
+        (csCopyCharges (.packed w) ys.length zs.length srcOff destOff len + 7) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))
         ((ElemKind.packed w).capOfClass
           (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))) (.packed w)
@@ -749,7 +758,7 @@ theorem copySlice_packed_static {P : Program} {fn : FunId} {t : Fns} {w : X86.Wi
     (hroom : AllocRoom bump limit lists (.packed w) (csNew ys.length zs.length srcOff destOff len)) :
     ∃ b mem' bump' lists',
       Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
-        (csNew ys.length zs.length srcOff destOff len + 7) b mem' ∧
+        (csCopyCharges (.packed w) ys.length zs.length srcOff destOff len + 7) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))
         ((ElemKind.packed w).capOfClass
           (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))) (.packed w)
@@ -786,7 +795,7 @@ theorem copySlice_packed_unique {P : Program} {fn : FunId} {t : Fns} {w : X86.Wi
     (hroom : AllocRoom bump limit lists (.packed w) (csNew ys.length zs.length srcOff destOff len)) :
     ∃ b mem' bump' lists',
       Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
-        (csNew ys.length zs.length srcOff destOff len + 8) b mem' ∧
+        (csCopyCharges (.packed w) ys.length zs.length srcOff destOff len + 8) b mem' ∧
       ArrCell mem' b 1 (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))
         ((ElemKind.packed w).capOfClass
           (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))) (.packed w)

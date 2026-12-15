@@ -30,7 +30,7 @@ def CheckSt (st : St) (r : Sem.Resource) (ss1 ss2 : List Lir.Stmt) (t : PTerm) (
 
 theorem check_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
     (hH : Holds f F off starts C) {st : St} {r : Sem.Resource} {ss1 ss2 : List Lir.Stmt} {t : PTerm} {f' : Nat}
-    (hC : Ext C (CheckSt st r ss1 ss2 t f')) (hl : Labels st) (ho : Open st) :
+    (hC : Ext C (CheckSt st r ss1 ss2 t f')) (hl : Labels st) (_ : Open st) :
     (∃ lb, F.blocks[off + st.cur]? = some lb ∧ lb.body.toList = st.acc.reverse ++ ss1 ∧
       resolveTerm f off starts t = .ok lb.term) ∧
     F.blocks[off + st.next]? = some { term := .fail r, cold := true } ∧
@@ -44,14 +44,14 @@ theorem check_code {f : Fir.FunId} {F : Lir.Func} {off : Nat} {starts : NatMap N
     exact ⟨lb, hlb, by rw [hbody]; simp, hterm⟩
   · obtain ⟨lb, hres, hlb⟩ := hH (hC.done (j := st.next) (b := { term := .fail r, cold := true }) (by
       simp only [CheckSt, NatMap.get?_insert]
-      rw [if_neg (by omega)]
+      rw [ite_eq_right (by omega)]
       simp))
     simp only [resolveBlock, resolveTerm, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hres
     rw [← hres] at hlb
     exact hlb
   · have hopen : Open (CheckSt st r ss1 ss2 t f') := by
       simp only [Open, CheckSt, NatMap.get?_insert]
-      rw [if_neg (by omega), if_neg (by omega)]
+      rw [ite_eq_right (by omega), ite_eq_right (by omega)]
       cases h : st.done.get? (st.next + 1) with
       | none => rfl
       | some b => have := hl.done h; omega

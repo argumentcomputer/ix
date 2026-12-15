@@ -369,7 +369,7 @@ theorem lookup_cons {β : Type} (l l' : Nat) (o : β) (m : List (Nat × β)) :
   by_cases h : l' = l
   · subst h; simp
   · have : (l' == l) = false := by simp [h]
-    rw [this, if_neg h]
+    rw [this, ite_eq_right h]
 
 theorem prologue_m : ∀ {ls : List Nat} {m m' : List (Nat × Opd)} {t : Nat} {pro : List Bind},
     prologue P defs m t ls = .ok (pro, m') → MLvl m →
@@ -386,8 +386,8 @@ theorem prologue_m : ∀ {ls : List Nat} {m m' : List (Nat × Opd)} {t : Nat} {p
     refine ⟨hm', fun j hj => hms j ?_⟩
     rw [lookup_cons]
     by_cases he : j = l
-    · rw [if_pos he]; exact .inl rfl
-    · rw [if_neg he]
+    · rw [ite_eq_left he]; exact .inl rfl
+    · rw [ite_eq_right he]
       rcases hj with hj | hj
       · exact .inl hj
       · rcases List.mem_cons.1 hj with hj | hj
@@ -473,7 +473,7 @@ theorem prologue_frame (hglob : GlobRel P Q) (hD : DefsOk P defs ρs) {t : Trees
       (fun l' h => hls l' (List.mem_cons_of_mem _ h)) hF2 hm2 (fun l' h hm => hsome l' (hlh l' h hm))
       (fun j hj hjn => by
         by_cases he : j = l
-        · rw [lookup_cons, if_pos he]; rfl
+        · rw [lookup_cons, ite_eq_left he]; rfl
         · exact hsome j (hn j hj fun hm => by
             rcases List.mem_cons.1 hm with e | hm
             · exact he e

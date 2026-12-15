@@ -109,7 +109,7 @@ theorem structuredVal_con_of_matches {front : IxCC.Recheck.FrontFir} {P4 : IxCC.
             (keptR_of_allKeptFrom (hlamVs G) hkept hlen)
         · exact IxCC.Fir.Proof.VR.con hkey hfirVs hfvsLen
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
-    | quot _ _ _ | axio _ _ _ => cases hm
+    | quot _ _ _ | axio _ _ _ | thm _ _ _ _ => cases hm
 
 
 /-- Source-level constructors of the monomorphic byte list and digest exported by the verifier. -/

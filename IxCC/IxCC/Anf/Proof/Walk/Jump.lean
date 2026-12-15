@@ -28,13 +28,13 @@ theorem evalAlts_find {P : Program} {k : Nat} {ρ : List Val} {J : List JClo} {c
   | .mk key m body :: rest, a, h => by
     rw [evalAlts_cons]
     by_cases hc : key = c ∧ m = fs.length
-    · rw [if_pos hc]
+    · rw [ite_eq_left hc]
       have hp : (decide ((Alt.mk key m body).key = c) && (Alt.mk key m body).arity == fs.length) = true := by
         simp [Alt.key, Alt.arity, hc.1, hc.2]
       rw [List.find?_cons_of_pos (p := fun (a : Alt) => decide (a.key = c) && a.arity == fs.length) hp, Option.some.injEq] at h
       subst h
       exact ⟨rfl, List.mem_cons_self, hc.2⟩
-    · rw [if_neg hc]
+    · rw [ite_eq_right hc]
       have hp : ¬ (decide ((Alt.mk key m body).key = c) && (Alt.mk key m body).arity == fs.length) = true :=
         fun hp' => hc (by simp only [Alt.key, Alt.arity, Bool.and_eq_true, beq_iff_eq] at hp'; exact ⟨of_decide_eq_true hp'.1, hp'.2⟩)
       rw [List.find?_cons_of_neg (p := fun (a : Alt) => decide (a.key = c) && a.arity == fs.length) hp] at h
@@ -53,7 +53,7 @@ theorem evalAlts_find_none {P : Program} {k : Nat} {ρ : List Val} {J : List JCl
         simp [Alt.key, Alt.arity, hc.1, hc.2]
       rw [List.find?_cons_of_pos (p := fun (a : Alt) => decide (a.key = c) && a.arity == fs.length) hp] at h
       cases h
-    · rw [if_neg hc]
+    · rw [ite_eq_right hc]
       have hp : ¬ (decide ((Alt.mk key m body).key = c) && (Alt.mk key m body).arity == fs.length) = true :=
         fun hp' => hc (by simp only [Alt.key, Alt.arity, Bool.and_eq_true, beq_iff_eq] at hp'; exact ⟨of_decide_eq_true hp'.1, hp'.2⟩)
       rw [List.find?_cons_of_neg (p := fun (a : Alt) => decide (a.key = c) && a.arity == fs.length) hp] at h
@@ -132,8 +132,8 @@ theorem caseOfCase_sim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n f
         (fun k => eval P k (v :: ρj) Jj (.case (.var 0) alts dflt)) k).bind (SK · k) := by
     intro k
     rw [eval_jump, hJj]
-    simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, List.length_singleton, if_true,
-      Bool.false_eq_true, if_false, List.reverse_singleton, List.singleton_append, eval_ticks]
+    simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, List.length_singleton, ite_true,
+      Bool.false_eq_true, ite_false, List.reverse_singleton, List.singleton_append, eval_ticks]
     rfl
   refine (sim_ticks (eval_mono P _ Jj _) (eval_mono Q ρ' J' o') (m + 1) ?_).congr hsrc
     (fun k => eval_ticks k ρ' J' (m + 1) o')
@@ -204,8 +204,8 @@ theorem walkJump_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
       refine (SimUpTo.tick (eval_mono P _ Jj b) (eval_mono Q ρ' J' o) this).congr (fun k => ?_)
         (fun k => by rw [eval_tick])
       rw [eval_jump, hJj]
-      simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, show vs.length = ar by omega, if_true,
-        Bool.false_eq_true, if_false]
+      simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, show vs.length = ar by omega, ite_true,
+        Bool.false_eq_true, ite_false]
     · exact absurd h (fun h => Walk.run_throw_ok h)
   · -- an emitted join point
     next _ l σj jσj ar r0 b id hj =>
@@ -215,7 +215,7 @@ theorem walkJump_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
     split at h
     · -- a small join point, inlined
       next hc =>
-      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
+      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hc
       obtain ⟨⟨⟨_, hr0⟩, har⟩, _⟩ := hc
       subst hr0
       have h' := run_fire_then h
@@ -223,13 +223,13 @@ theorem walkJump_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
       obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h3
       have henvb := WEnv.pushOpds (mapM_reverse hws) hvws.reverse henvj
       rw [List.length_reverse, har] at henvb
-      simp only [Bool.false_eq_true, if_false] at hndj
+      simp only [Bool.false_eq_true, ite_false] at hndj
       have := hW.walk h2 (vs.reverse ++ ρj) Jj ρ' J' _ jlj SK (hctx.pre hVj vs.reverse) henvb hJjj hd hdj hf hndj hk
       refine (SimUpTo.tick (eval_mono P _ Jj b) (eval_mono Q ρ' J' o) this).congr (fun k => ?_)
         (fun k => by rw [eval_tick])
       rw [eval_jump, hJj]
-      simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, show vs.length = ar by omega, if_true,
-        Bool.false_eq_true, if_false]
+      simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, show vs.length = ar by omega, ite_true,
+        Bool.false_eq_true, ite_false]
     · next hsmall =>
       split at h
       · -- case-of-case
@@ -269,7 +269,7 @@ theorem walkJump_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
                       Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hws
                     obtain ⟨w', hw', _, rfl, h''⟩ := hws
                     cases h''; exact hw'
-                  simp only [Bool.false_eq_true, if_false, List.replicate_one, List.singleton_append]
+                  simp only [Bool.false_eq_true, ite_false, List.replicate_one, List.singleton_append]
                     at hndj
                   exact caseOfCase_sim hctx hW hV hd hdj hf hk hJj henvj hJjj hVj hndj hvs how hvw hkn hsel h2
                 · cases hhit
@@ -337,8 +337,8 @@ theorem walkJump_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
         refine (SimUpTo.tick (eval_mono P _ Jj b) (eval_mono Q ρ' J' o) this).congr (fun k => ?_)
           (fun k => by rw [eval_tick])
         rw [eval_jump, hJj]
-        simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, show vs.length = 1 by omega, if_true,
-          Bool.false_eq_true, if_false]
+        simp only [Result.ofOption, Result.bind_ok, hvs, jumpTo, show vs.length = 1 by omega, ite_true,
+          Bool.false_eq_true, ite_false]
     · exact absurd h (fun h => Walk.run_throw_ok h)
   · exact absurd h (fun h => Walk.run_throw_ok h)
 

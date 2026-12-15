@@ -20,7 +20,80 @@ namespace IxCC.Lam.Erase.Proof
 open IxCC.Src (CId Head Profile Levels)
 open IxCC.Sem (Result ClockMono SimUpTo later later_succ)
 
+/-- A byte list spine evaluates to the pinned `List` value of its byte literals. -/
+theorem eval_byteList (P : Program) (k : Nat) (ρ : Env) (cNil cCons : CId) :
+    ∀ bs : List Nat, Lam.eval P k ρ (byteList cNil cCons bs) =
+      .ok (Val.ofList (.src cNil) (.src cCons) (bs.map fun b => .lit (.nat b)))
+  | [] => by simp [byteList, Lam.eval_con, Lam.evalList_nil, Val.ofList]
+  | b :: bs => by
+    rw [byteList, Lam.eval_con, Lam.evalList_cons, Lam.eval_lit, Lam.evalList_cons,
+      eval_byteList P k ρ cNil cCons bs, Lam.evalList_nil]
+    simp [Val.ofList]
+
+/-- A `List` spine of terms evaluates to the pinned `List` value of their values. -/
+theorem eval_listTerm (P : Program) (k : Nat) (ρ : Env) (cNil cCons : CId) :
+    ∀ {ts : List Term} {vs : List Val}, Forall2 (fun t v => Lam.eval P k ρ t = .ok v) ts vs →
+      Lam.eval P k ρ (listTerm cNil cCons ts) = .ok (Val.ofList (.src cNil) (.src cCons) vs)
+  | [], [], .nil => by simp [listTerm, Lam.eval_con, Lam.evalList_nil, Val.ofList]
+  | _ :: _, _ :: _, .cons h hs => by
+    rw [listTerm, Lam.eval_con, Lam.evalList_cons, h, Lam.evalList_cons,
+      eval_listTerm P k ρ cNil cCons hs, Lam.evalList_nil]
+    simp [Val.ofList]
+
+theorem evalList_valTerms (I : Input) (P : Program) (k : Nat) (ρ : Env) :
+    ∀ {ws : List Val}, (∀ w ∈ ws, Lam.eval P k ρ (valTerm I w) = .ok w) →
+      Lam.evalList P k ρ (valTerms I ws) = .ok ws
+  | [], _ => by simp [valTerms, Lam.evalList_nil]
+  | w :: ws, h => by
+    rw [valTerms, Lam.evalList_cons, h w List.mem_cons_self,
+      evalList_valTerms I P k ρ fun x hx => h x (List.mem_cons_of_mem _ hx)]
+    rfl
+
+theorem forall2_valTerms (I : Input) (P : Program) (k : Nat) (ρ : Env) :
+    ∀ {ws : List Val}, (∀ w ∈ ws, Lam.eval P k ρ (valTerm I w) = .ok w) →
+      Forall2 (fun t v => Lam.eval P k ρ t = .ok v) (valTerms I ws) ws
+  | [], _ => .nil
+  | w :: _, h => .cons (h w List.mem_cons_self)
+      (forall2_valTerms I P k ρ fun x hx => h x (List.mem_cons_of_mem _ hx))
+
 namespace Setting
+
+/-- **An erased first-order value's term evaluates to it.** -/
+theorem eval_valTerm (S : Setting) (k : Nat) (ρ : Env) : ∀ {w : Val}, FormV S.I w →
+    Lam.eval S.L k ρ (valTerm S.I w) = .ok w
+  | _, .lit => Lam.eval_lit S.L k ρ _
+  | _, .box => Lam.eval_box' S.L k ρ
+  | _, .con (c := c) (fs := fs) _ _ hf => by
+    show Lam.eval S.L k ρ (.con (.src (S.I.alias c)) (valTerms S.I fs)) = _
+    rw [Lam.eval_con, evalList_valTerms S.I S.L k ρ fun f hm => S.eval_valTerm k ρ (hf f hm)]
+    rfl
+  | _, .arr (xs := xs) ha hp hf => by
+    show Lam.eval S.L k ρ
+      (.prim (.arr .ofList) [listTerm (S.I.known.listNil.getD 0) (S.I.known.listCons.getD 0)
+        (valTerms S.I xs)]) = _
+    rw [Lam.eval_prim, Lam.evalList_cons,
+      eval_listTerm _ _ _ _ _ (forall2_valTerms S.I S.L k ρ fun f hm => S.eval_valTerm k ρ (hf f hm)),
+      Lam.evalList_nil]
+    simp only [Sem.Result.bind_ok]
+    rw [Lam.primResult_arr, S.known]
+    obtain ⟨cn, hN⟩ : ∃ c, S.p.known.listNil = some c := ⟨_, hp.hNil⟩
+    obtain ⟨cc, hC⟩ : ∃ c, S.p.known.listCons = some c := ⟨_, hp.hCons⟩
+    simp [Lam.modelOf, Input.lamKnown, ha, hN, hC, Src.ArrOp.eval, Val.asList_ofList]
+
+/-- A string literal's term (E9) evaluates to the native array of its UTF-8 bytes. -/
+theorem eval_strTerm (S : Setting) (hs : S.I.strArrB = true) (k : Nat) (ρ : Env) (s : String) :
+    Lam.eval S.L k ρ (strTerm S.I s) =
+      .ok (.con .arr (s.toUTF8.toList.map fun b => .lit (.nat b.toNat))) := by
+  simp only [Input.strArrB, Bool.and_eq_true] at hs
+  have ha := hs.1.1.1.1
+  have hp := arrayPinsOk_of_B hs.1.1.1.2
+  unfold strTerm
+  rw [Lam.eval_prim, Lam.evalList_cons, eval_byteList, Lam.evalList_nil]
+  simp only [Sem.Result.bind_ok]
+  rw [Lam.primResult_arr, S.known]
+  obtain ⟨cn, hN⟩ : ∃ c, S.p.known.listNil = some c := ⟨_, hp.hNil⟩
+  obtain ⟨cc, hC⟩ : ∃ c, S.p.known.listCons = some c := ⟨_, hp.hCons⟩
+  simp [Lam.modelOf, Input.lamKnown, ha, hN, hC, Src.ArrOp.eval, Val.asList_ofList]
 
 section
 
@@ -51,9 +124,17 @@ theorem tr_sim : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR S.I S.G cx t t' �
   | _, _, _, .natLit, ρ, ρ', ls, _, _ =>
     (SimUpTo.ok VR.lit).congr (fun k => Src.eval_natLit S.p k ls ρ _)
       (fun k => Lam.eval_lit S.L k ρ' _)
-  | _, _, _, .strLit, ρ, ρ', ls, _, _ =>
-    (SimUpTo.ok VR.str).congr (fun k => Src.eval_strLit S.p k ls ρ _)
+  | _, _, _, .strLit h, ρ, ρ', ls, _, _ =>
+    (SimUpTo.ok (VR.str h)).congr (fun k => Src.eval_strLit S.p k ls ρ _)
       (fun k => Lam.eval_lit S.L k ρ' _)
+  | _, _, _, .strE9 h hs, ρ, ρ', ls, _, _ =>
+    (SimUpTo.ok (VR.strE9 h hs)).congr (fun k => Src.eval_strLit S.p k ls ρ _)
+      (fun k => S.eval_strTerm hs k ρ' _)
+  | _, _, _, .strForm h hs hf hw, ρ, ρ', ls, _, _ => by
+    have he := (strImage_of_form S.I h hs) ▸ hw
+    have hv := vr_of_formOkB (G := S.G) hf he
+    exact (SimUpTo.ok (VR.strForm h hs hw hv)).congr (fun k => Src.eval_strLit S.p k ls ρ _)
+      (fun k => S.eval_valTerm k ρ' (formV_of_vr hv hf))
   | _, _, _, .lam _ hb, ρ, ρ', ls, he, hag =>
     (SimUpTo.ok (VR.clo he.er he.depth he.minors he.minorsLt hag hb)).congr
       (fun k => Src.eval_lam S.p k ls ρ _ _ _) (fun k => Lam.eval_lam S.L k ρ' _ _ _)
@@ -372,13 +453,13 @@ theorem sat_sim : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
         rw [Sem.Result.bind_assoc]
         exact Sem.Result.bind_congr _ fun ss => Src.fire_word S.p k ls' w op ss)
       (fun k => Lam.eval_prim S.L k ρ' _ _)
-  | _, _, _, _, _, .array (op := op) (body := body) ha hp hbf hbt hbind hr1 hr2 hr3 hbody,
+  | _, _, _, _, _, .array (op := op) (body := body) ha hp hbf hbt hbind hw hr1 hr2 hr3 hbody,
       _, _, hlen, ρ, ρ', ls, ls', he, hag, _ => by
     refine (bind_sim hbind he hag (K := fun ss k => Src.fire S.p k (.array op) ls' ss) (X := body)
       fun ss ys hrs he' => ?_).congr (fun k => by rw [map_fst_pair]) (fun k => rfl)
     have hl : ss.length = op.srcArity := by
       rw [← hrs.length, hbind.refs_length]; simpa [headArity] using hlen
-    exact S.array_form ha hp hbf hbt he'.depth (FormArgs.of_forall2 hrs) hl hbind.getD_ne_name
+    exact S.array_form ha hp hw hbf hbt he'.depth (FormArgs.of_forall2 hrs) hl hbind.getD_ne_name
       hr1 hr2 hr3 hbody
   | _, _, _, _, _, .natZero (c := c) (args := args) hd hz, _, _, hlen, ρ, ρ', ls, ls', _, _,
       _ => by

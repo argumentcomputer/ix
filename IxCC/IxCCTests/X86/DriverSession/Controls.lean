@@ -57,8 +57,9 @@ def tests : IO Unit := do
     sp := 2 ^ 40 + 8, ret := 2 ^ 46, init := fun _ => 0, flags := {}, other := fun _ => 0 }
   check "canonical driver text byte is inText and not mapped"
     (canonDriver.inText 4096 1024 && !canonDriver.mapped 1024)
-  -- Expanded x86-64 ISA subset reference vectors (288 total rows, including short rel8 jumps/branches and multi-byte NOPs)
-  check "Op.rows total count is 288" (Op.rows.length == 288)
+  -- The x86-64 ISA subset table: 345 rows (base integer, SSE2/SSSE3/SSE4.2, AES-NI, BMI1/BMI2,
+  -- ADX, POPCNT/LZCNT/TZCNT, PCLMULQDQ), short rel8 jumps/branches and multi-byte NOPs included
+  check "Op.rows total count is 345" (Op.rows.length == 345)
   let baseCore : Core := (driver.core [0] bytes).setReg .rax 0x0123456789abcdef
     |>.setReg .rbx 0x0000000080000080
     |>.setReg .rcx 8

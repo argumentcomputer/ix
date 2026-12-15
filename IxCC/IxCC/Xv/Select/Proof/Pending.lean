@@ -311,4 +311,13 @@ theorem PendInv.pend {c c' : Ctx} (hc : BlockCtx c) (hdefs : c'.defs = c.defs) (
     exact hP y j r hd hlt hst hl
   · exact absurd hj hn
 
+/-- The site's stable values (`Known`), from the invariant. -/
+theorem PendInv.known {c c' : Ctx} (hdefs : c'.defs = c.defs) (hbody : c'.body = c.body)
+    (heff : c'.effects = c.effects) {ρ : Env} {mem : X86.Memory} {ctx : Word}
+    (hP : PendInv c c'.pos ρ mem ctx) : Known c' ρ mem ctx := by
+  intro y j r hd hj hst hl
+  rw [hdefs] at hd
+  rw [hbody] at hst
+  exact hP y j r hd hj hst (by simpa only [heff] using hl)
+
 end IxCC.Xv.Select.Proof

@@ -89,8 +89,9 @@ def eqAppUniv? (p : Program) (t : Term) : Option (Univ × Term × Term × Term) 
 /-! ## Non-circularity guard (`FE-3`) -/
 
 /-- Bounded DFS checking that `target` is NOT transitively reachable from `todo` in `p.decl?`
-(within `maxBodyNodes` per declaration and `fuel` steps). Fails closed on missing declarations,
-node-budget overflow, or fuel exhaustion (`D17` kernel-evaluable). -/
+along the references `declRefs` lists (a theorem's proof from its shared form), within `fuel`
+steps. Fails closed on missing declarations, a reference list `declRefs` refuses, or fuel
+exhaustion (`D17` kernel-evaluable). -/
 def checkDoesNotReachWalk (p : Program) (target : CId) : Nat → List CId → List CId → Bool
   | 0, _ :: _, _ => false
   | _, [], _ => true
@@ -103,9 +104,9 @@ def checkDoesNotReachWalk (p : Program) (target : CId) : Nat → List CId → Li
       match p.decl? cur with
       | none => false
       | some d =>
-        match collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d) with
+        match declRefs d with
         | none => false
-        | some (_, refs) =>
+        | some refs =>
           let newRefs := refs.filter (fun r => !seen.contains r && !todo.contains r)
           checkDoesNotReachWalk p target fuel (newRefs ++ todo) (cur :: seen)
 
@@ -175,13 +176,11 @@ theorem checkDoesNotReachWalk_closed {p : Program} {target : CId} :
           | some d =>
             rw [hd] at h
             dsimp only at h
-            cases hcol : collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d) with
+            cases hcol : declRefs d with
             | none => rw [hcol] at h; cases h
-            | some pair =>
-              rcases pair with ⟨bud, refs⟩
+            | some refs =>
               rw [hcol] at h
               dsimp only at h
-              obtain ⟨hcol1, hcol2⟩ := collectTermsConsts_sound _ _ _ bud refs hcol
               let newRefs := refs.filter (fun r => !seen.contains r && !rest.contains r)
               have hinv' : NotReachClosed p target (newRefs ++ rest) (cur :: seen) := by
                 intro s hs
@@ -189,10 +188,7 @@ theorem checkDoesNotReachWalk_closed {p : Program} {target : CId} :
                 · refine ⟨hne, fun d' r hd' hedge => ?_⟩
                   rw [hd] at hd'
                   cases hd'
-                  have hr : r ∈ refs := by
-                    rcases hedge with ⟨t, ht, hm⟩ | hm
-                    · exact hcol2 t ht r hm
-                    · exact hcol1 r hm
+                  have hr : r ∈ refs := declRefs_sound hcol hedge
                   cases hrs : seen.contains r with
                   | true => exact Or.inl (List.mem_cons_of_mem _ (List.contains_iff_mem.1 hrs))
                   | false =>
@@ -258,7 +254,7 @@ structure GuessDecls where
   tc : Term
   vc : Term
   tθ : Term
-  vθ : Term
+  vθ : Shared
 
 /-- Steps 1–2: verify `f` and `c` are safe definitions with matching universe counts
 (`< UInt64.size`), `thm` is a safe theorem with the same universe count, not `byStatement`,
@@ -276,7 +272,7 @@ def checkGuessDecls (p : Program) (f c thm : CId) : Except String GuessDecls :=
         .error "guess: universe parameter count exceeds UInt64"
       else
         match p.decl? thm with
-        | some (.defn .thm .safe n'' tθ vθ) =>
+        | some (.thm .safe n'' tθ vθ) =>
           if n'' != n then
             .error "guess: soundness theorem universe parameter count differs from subject"
           else if p.byStatement.contains thm then
@@ -354,7 +350,7 @@ def checkGuessBody (p : Program) (f c : CId) (n k : Nat) (fBody hDom θBody : Te
 def checkComp (p : Program) (f c comp : CId) (n k : Nat) (fBinders : List (Binder × Term))
     (eqC boolC boolTrueC : CId) : Except String Unit :=
   match p.decl? comp with
-  | some (.defn .thm .safe nComp tComp _vComp) =>
+  | some (.thm .safe nComp tComp _vComp) =>
     if nComp != n then
       .error "guess: completeness theorem universe parameter count differs from subject"
     else if p.byStatement.contains comp then
@@ -449,8 +445,8 @@ private theorem eq_false_of_not_true {b : Bool} (h : ¬ b = true) : b = false :=
 /-- Structural properties established by `checkComp p f c comp n k fBinders eqC boolC boolTrueC = .ok ()`. -/
 def CompOkProps (p : Program) (f c comp : CId) (n k : Nat)
     (fBinders : List (Binder × Term)) (eqC boolC boolTrueC : CId) : Prop :=
-  ∃ (tComp vComp : Term) (compBinders : List (Binder × Term)) (compBody : Term),
-    p.decl? comp = some (.defn .thm .safe n tComp vComp) ∧
+  ∃ (tComp : Term) (vComp : Shared) (compBinders : List (Binder × Term)) (compBody : Term),
+    p.decl? comp = some (.thm .safe n tComp vComp) ∧
     p.byStatement.contains comp = false ∧
     tComp.nodesLe maxTermNodes = true ∧
     checkAxiomClosure p comp = .ok () ∧
@@ -491,7 +487,7 @@ private theorem checkGuessDecls_ok {p : Program} {f c thm : CId} {d : GuessDecls
     d.lvls < UInt64.size ∧
     safeDefn? p f = some (d.lvls, d.tf, d.vf) ∧
     safeDefn? p c = some (d.lvls, d.tc, d.vc) ∧
-    p.decl? thm = some (.defn .thm .safe d.lvls d.tθ d.vθ) ∧
+    p.decl? thm = some (.thm .safe d.lvls d.tθ d.vθ) ∧
     p.byStatement.contains thm = false ∧
     d.tf.nodesLe maxTermNodes = true ∧
     d.tc.nodesLe maxTermNodes = true ∧
@@ -595,7 +591,7 @@ private theorem checkGuessBody_ok {p : Program} {f c : CId} {n k : Nat} {fBody h
 /-- Structural properties established by `checkGuess p f c thm comp? = .ok g`. -/
 def GuessOkProps (p : Program) (f c thm : CId) (comp? : Option CId) (g : GuessEntry) : Prop :=
   g.checker = c ∧ g.thm = thm ∧ g.comp? = comp? ∧
-  ∃ (n : Nat) (tf vf tc vc tθ vθ : Term) (eqC boolC boolTrueC : CId)
+  ∃ (n : Nat) (tf vf tc vc tθ : Term) (vθ : Shared) (eqC boolC boolTrueC : CId)
     (fBinders : List (Binder × Term)) (fBody : Term)
     (cArgs : List (Binder × Term)) (bCY : Binder) (cYDom cBody : Term)
     (θArgs : List (Binder × Term)) (bY : Binder) (yDom : Term) (bH : Binder) (hDom θBody : Term)
@@ -603,7 +599,7 @@ def GuessOkProps (p : Program) (f c thm : CId) (comp? : Option CId) (g : GuessEn
     n < UInt64.size ∧
     safeDefn? p f = some (n, tf, vf) ∧
     safeDefn? p c = some (n, tc, vc) ∧
-    p.decl? thm = some (.defn .thm .safe n tθ vθ) ∧
+    p.decl? thm = some (.thm .safe n tθ vθ) ∧
     p.byStatement.contains thm = false ∧
     tf.nodesLe maxTermNodes = true ∧
     tc.nodesLe maxTermNodes = true ∧
@@ -736,48 +732,6 @@ private theorem domainEqv_with_table (p : Program) (t0 : Table) (a b : Term) :
     domainEqv { p with table := t0 } a b = domainEqv p a b := by
   simp only [domainEqv, stripWrappers_with_table]
 
-private theorem checkAxiomWalk_with_table (p : Program) (t0 : Table) :
-    ∀ (fuel : Nat) (todo seen : List CId),
-      checkAxiomWalk { p with table := t0 } fuel todo seen = checkAxiomWalk p fuel todo seen
-  | 0, [], _ => rfl
-  | 0, _ :: _, _ => rfl
-  | _ + 1, [], _ => rfl
-  | fuel + 1, c :: todo, seen => by
-    unfold checkAxiomWalk
-    by_cases hs : seen.contains c
-    · simp only [hs, ↓reduceIte]
-      exact checkAxiomWalk_with_table p t0 fuel todo seen
-    · simp only [hs, Bool.false_eq_true, ↓reduceIte]
-      change (match p.decl? c with
-        | none => false
-        | some d =>
-          if !declAxiomOk { p with table := t0 } c d then false
-          else
-            match collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d) with
-            | none => false
-            | some (_, refs) =>
-              let newRefs := refs.filter (fun r => !seen.contains r && !todo.contains r)
-              checkAxiomWalk { p with table := t0 } fuel (newRefs ++ todo) (c :: seen)) = _
-      cases hd : p.decl? c with
-      | none => rfl
-      | some d =>
-        have hok : declAxiomOk { p with table := t0 } c d = declAxiomOk p c d := by
-          cases d <;> rfl
-        simp only [hok]
-        by_cases hdo : (!declAxiomOk p c d) = true
-        · simp [hdo]
-        · simp only [hdo, Bool.false_eq_true, ↓reduceIte]
-          cases hcol : collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d) with
-          | none => rfl
-          | some pair =>
-            exact checkAxiomWalk_with_table p t0 fuel _ (c :: seen)
-
-private theorem checkAxiomClosure_with_table (p : Program) (t0 : Table) (thm : CId) :
-    checkAxiomClosure { p with table := t0 } thm = checkAxiomClosure p thm := by
-  unfold checkAxiomClosure
-  rw [checkAxiomWalk_with_table]
-  rfl
-
 private theorem checkDoesNotReachWalk_with_table (p : Program) (t0 : Table) (target : CId) :
     ∀ (fuel : Nat) (todo seen : List CId),
       checkDoesNotReachWalk { p with table := t0 } target fuel todo seen =
@@ -797,18 +751,18 @@ private theorem checkDoesNotReachWalk_with_table (p : Program) (t0 : Table) (tar
         change (match p.decl? cur with
           | none => false
           | some d =>
-            match collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d) with
+            match declRefs d with
             | none => false
-            | some (_, refs) =>
+            | some refs =>
               let newRefs := refs.filter (fun r => !seen.contains r && !todo.contains r)
               checkDoesNotReachWalk { p with table := t0 } target fuel (newRefs ++ todo) (cur :: seen)) = _
         cases hd : p.decl? cur with
         | none => rfl
         | some d =>
           dsimp only
-          cases hcol : collectTermsConsts (declTerms d) maxBodyNodes (declExtraConsts d) with
+          cases hcol : declRefs d with
           | none => rfl
-          | some pair =>
+          | some refs =>
             dsimp only
             exact checkDoesNotReachWalk_with_table p t0 target fuel _ (cur :: seen)
 
@@ -823,7 +777,7 @@ private theorem checkDoesNotReach_with_table (p : Program) (t0 : Table) (src tar
 private theorem checkGuessDecls_with_table (p : Program) (t0 : Table) (f c thm : CId) :
     checkGuessDecls { p with table := t0 } f c thm = checkGuessDecls p f c thm := by
   unfold checkGuessDecls
-  simp only [checkAxiomClosure_with_table]
+  simp only [checkAxiomClosure_withTable]
   rfl
 
 private theorem checkGuessBinders_with_table (p : Program) (t0 : Table) (tf tc tθ : Term)
@@ -846,7 +800,7 @@ private theorem checkComp_with_table (p : Program) (t0 : Table) (f c comp : CId)
     checkComp { p with table := t0 } f c comp n k fBinders eqC boolC boolTrueC =
       checkComp p f c comp n k fBinders eqC boolC boolTrueC := by
   unfold checkComp
-  simp only [checkAxiomClosure_with_table, domainEqv_with_table]
+  simp only [checkAxiomClosure_withTable, domainEqv_with_table]
   rfl
 
 /-- `checkGuess` depends only on declarations, pins, and `byStatement` — never on `p.table`. -/
@@ -896,8 +850,8 @@ and proof presence (`(!p.byStatement.contains comp) = true`). -/
 theorem checkComp_sound_shape {p : Program} {f c comp : CId} {n k : Nat}
     {fBinders : List (Binder × Term)} {eqC boolC boolTrueC : CId}
     (h : checkComp p f c comp n k fBinders eqC boolC boolTrueC = .ok ()) :
-    ∃ (tComp vComp : Term) (compBinders : List (Binder × Term)) (compBody : Term),
-      p.decl? comp = some (.defn .thm .safe n tComp vComp) ∧
+    ∃ (tComp : Term) (vComp : Shared) (compBinders : List (Binder × Term)) (compBody : Term),
+      p.decl? comp = some (.thm .safe n tComp vComp) ∧
       (!p.byStatement.contains comp) = true ∧
       tComp.nodesLe maxTermNodes = true ∧
       checkAxiomClosure p comp = .ok () ∧

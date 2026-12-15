@@ -18,6 +18,10 @@ private def registers : List GPR :=
   [.rax, .rcx, .rdx, .rbx, .rsp, .rbp, .rsi, .rdi,
    .r8, .r9, .r10, .r11, .r12, .r13, .r14, .r15]
 
+private def xmms : List XMM :=
+  [.xmm0, .xmm1, .xmm2, .xmm3, .xmm4, .xmm5, .xmm6, .xmm7,
+   .xmm8, .xmm9, .xmm10, .xmm11, .xmm12, .xmm13, .xmm14, .xmm15]
+
 private def indices : List (Option IndexReg) :=
   [none, some .rax, some .rcx, some .rdx, some .rbx, some .rbp, some .rsi, some .rdi,
    some .r8, some .r9, some .r10, some .r11, some .r12, some .r13, some .r14, some .r15]
@@ -32,11 +36,16 @@ private def immediates : List Word :=
    0xffffffff, 0xffffffff80000000, 0xffffffffffffff80, 0x100000000,
    0x8000000000000000, 0xffffffffffffffff]
 
-/-- The rows added for the Phase 1 backend: `test`, shifts, `div`, `setcc`, `cmovcc` and
-`op r, r/m`. -/
+/-- The rows added for the Phase 1 backend plus SSE2/SSSE3/SSE4.2/AES-NI/BMI2 rows:
+`test`, shifts, `div`, `setcc`, `cmovcc`, `op r, r/m`, vector/XMM rows, `popcnt`,
+AES-NI rows, and `rorx` (`shlx`/`shrx`/`sarx` are tested in `instructionMatrix`). -/
 private def phaseOneRow (o : Op) : Bool :=
   match o.mn with
-  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ => true
+  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ | .popcnt | .rorx | .adcx | .adox => true
+  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq
+  | .psubb | .psubd | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd
+  | .pcmpeqb | .pcmpeqd | .pmovmskb | .movd | .movq | .pshufb
+  | .aesenc | .aesenclast | .aesdec | .aesdeclast | .aesimc | .aeskeygenassist => true
   | .add | .or | .and | .sub | .xor | .cmp => o.form == .RM
   | _ => false
 
@@ -50,6 +59,7 @@ above, and the immediate edges in their canonical form. -/
 private def slotArguments (slot : Slot) : List Arg :=
   slot.kinds.flatMap fun
     | .reg => registers.map .reg
+    | .xmm => xmms.map .xmm
     | .mem => rowAddresses.map .mem
     | .imm8 => (immediates.map fun value => .imm (ImmKind.imm8.norm value)).eraseDups
     | .imm16 => (immediates.map fun value => .imm (ImmKind.imm16.norm value)).eraseDups
@@ -64,10 +74,16 @@ private def initial : Core :=
   { registers := fun register =>
       if register == .rsp then 0x8008 else if register == .rbp then 0x9000
       else 0xfedcba9876543210 + (Encode.gprCode register).toUInt64 * 0x102030405
+    xmms := fun register =>
+      let c := (Encode.xmmCode register).toUInt64
+      Vec128.ofWords
+        (0x00017f80feff00ff + c * 0x0102030405060708)
+        (0xffffffff80000000 + c * 0x1122334455667788)
     memory := { Memory.flat with bytes := fun address => (address ^^^ (address >>> 8)).toUInt8 } }
 
 private def sameRegisters (left right : Core) : Bool :=
-  registers.all fun register => left.readReg register == right.readReg register
+  (registers.all fun register => left.readReg register == right.readReg register) &&
+  (xmms.all fun register => left.readXmm register == right.readXmm register)
 
 private def sameBytes (left right : Memory) (addresses : List Word) : Bool :=
   addresses.all fun address => left.bytes address == right.bytes address &&
@@ -151,6 +167,36 @@ private def instructionMatrix (target : Checked) : Except String Nat := do
   for o in Op.rows.filter phaseOneRow do
     for args in rowArguments (desc o).slots do
       if o.argsOk args then cases := cases.push (.op o args)
+  -- BMI2 VEX `.RMV` rows (`shlx`/`shrx`/`sarx`): cover all 16 `dst` × all 21 `rm` with
+  -- low/extended `vvvv` plus all 16 `vvvv` registers with low/extended `dst` and `rm`.
+  for o in Op.rows.filter (·.form == .RMV) do
+    for dst in registers do
+      for rm in registers.map .reg ++ rowAddresses.map .mem do
+        for cnt in ([.rax, .rcx, .r8, .r15] : List GPR) do
+          let args := [.reg dst, rm, .reg cnt]
+          if o.argsOk args then cases := cases.push (.op o args)
+    for cnt in registers do
+      for dst in ([.rax, .r9] : List GPR) do
+        for rm in ([.reg .rbx, .reg .r14, .mem { base := some .rbx, displacement := 8 }] : List Arg) do
+          let args := [.reg dst, rm, .reg cnt]
+          if o.argsOk args then cases := cases.push (.op o args)
+  -- BMI2 VEX `.VRM` rows (`mulx`): cover all 16 `hi` × all 21 `rm` with
+  -- low/extended `lo` (`vvvv`), plus all 16 `lo` registers including `lo == hi` and `rdx` aliasing.
+  for o in Op.rows.filter (·.form == .VRM) do
+    for hi in registers do
+      for rm in registers.map .reg ++ rowAddresses.map .mem do
+        for lo in ([.rax, .rdx, .r8, .r15] : List GPR) do
+          let args := [.reg lo, .reg hi, rm]
+          if o.argsOk args then cases := cases.push (.op o args)
+    for lo in registers do
+      for hi in ([.rax, lo, .rdx, .r9] : List GPR) do
+        for rm in ([.reg .rbx, .reg .rdx, .reg .r14, .mem { base := some .rbx, displacement := 8 }] : List Arg) do
+          let args := [.reg lo, .reg hi, rm]
+          if o.argsOk args then cases := cases.push (.op o args)
+  -- Negative decoder checks for malformed VEX 3-byte prefixes (`L=1`, non-zero `vvvv` on `rorx`, invalid map).
+  need (Decode.one [0xc4, 0xe2, 0x7d, 0xf7, 0xc3] == none) "decoder accepted VEX L=1 shlx"
+  need (Decode.one [0xc4, 0xe3, 0x73, 0xf0, 0xc3, 0x07] == none) "decoder accepted non-zero VEX.vvvv on rorx"
+  need (Decode.one [0xc4, 0xe0, 0x79, 0xf7, 0xc3] == none) "decoder accepted invalid VEX map 0"
   for instruction in cases do instructionCase target instruction initial
   -- `div` with a zero high half: in-range quotients and zero divisors.
   let mut divisions := 0

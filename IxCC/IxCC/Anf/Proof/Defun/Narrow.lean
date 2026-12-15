@@ -365,7 +365,7 @@ theorem dedupKeysAux_mem : ∀ (seen ks : List Key.CtorKey) (k : Key.CtorKey),
   | seen, x :: ks, k => by
     unfold dedupKeysAux
     by_cases hs : seen.any (fun s => decide (s = x)) = true
-    · rw [if_pos hs]
+    · rw [ite_eq_left hs]
       have hx : x ∈ seen := by
         simp only [List.any_eq_true, decide_eq_true_eq] at hs
         obtain ⟨s, hm, rfl⟩ := hs; exact hm
@@ -422,7 +422,7 @@ theorem evalAlts_allClo_src {P : Program} {k : Nat} {ρ : List Val} {J : List JC
   | .mk (.clo f j) n body :: rest, h => by
     rw [evalAlts_cons]
     have hne : ¬ (Key.CtorKey.clo f j = .src s ∧ n = fs.length) := fun hc => nomatch hc.1
-    rw [if_neg hne]
+    rw [ite_eq_right hne]
     exact evalAlts_allClo_src h
   | .mk (.src _) _ _ :: _, h => by simp [allCloAlts] at h
   | .mk .arr _ _ :: _, h => by simp [allCloAlts] at h
@@ -450,7 +450,7 @@ theorem evalAlts_filter_nil {P : Program} {k : Nat} {ρ : List Val} {J : List JC
     by_cases hk : key = c
     · subst hk; simp [Alt.key] at h
     · have hne : ¬ (key = c ∧ n = fs.length) := fun hc => hk hc.1
-      rw [if_neg hne]
+      rw [ite_eq_right hne]
       have h' : rest.filter (fun a => decide (a.key = c)) = [] := by
         simpa [Alt.key, hk] using h
       exact evalAlts_filter_nil h'
@@ -469,11 +469,11 @@ theorem evalAlts_filter_singleton {P : Program} {k : Nat} {ρ : List Val} {J : L
         Alt.mk.injEq] at h
       obtain ⟨⟨-, rfl, rfl⟩, hrest⟩ := h
       by_cases hn : n = fs.length
-      · rw [if_pos ⟨rfl, hn⟩, if_pos hn]
-      · rw [if_neg (fun hc => hn hc.2), if_neg hn]
+      · rw [ite_eq_left ⟨rfl, hn⟩, ite_eq_left hn]
+      · rw [ite_eq_right (fun hc => hn hc.2), ite_eq_right hn]
         exact evalAlts_filter_nil hrest
     · have hne : ¬ (key = c ∧ n = fs.length) := fun hc => hk hc.1
-      rw [if_neg hne]
+      rw [ite_eq_right hne]
       have h' : rest.filter (fun a => decide (a.key = c)) = [.mk c nf body] := by
         simpa [Alt.key, hk] using h
       exact evalAlts_filter_singleton h'
@@ -1132,7 +1132,7 @@ theorem rewriteGlobals_spec {P : Program} {dc : DecCert} :
           by_cases hdk0 : Walk.isDispatchKey gd0.key = true
           · simp only [hdk0, ↓reduceIte] at h0 ⊢
             exact List.mem_cons_of_mem _ h0
-          · simp only [hdk0, ↓reduceIte] at h0 ⊢
+          · simp only [hdk0] at h0 ⊢
             obtain ⟨b', st', hg', hck, hu⟩ := h0
             exact ⟨b', st', List.mem_cons_of_mem _ hg', hck, hu⟩
       · intro g0 gd0 hm
@@ -1165,7 +1165,7 @@ theorem rewriteGlobals_spec {P : Program} {dc : DecCert} :
             by_cases hdk0 : Walk.isDispatchKey gd0.key = true
             · simp only [hdk0, ↓reduceIte] at h0 ⊢
               exact List.mem_cons_of_mem _ h0
-            · simp only [hdk0, ↓reduceIte] at h0 ⊢
+            · simp only [hdk0] at h0 ⊢
               obtain ⟨b', st2, hg', hck2, hu2⟩ := h0
               exact ⟨b', st2, List.mem_cons_of_mem _ hg', hck2, hu2⟩
         · intro g0 gd0 hm
@@ -1750,7 +1750,7 @@ theorem checkOptPlain_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop}
       (fun k => match dflt with | some e => eval P k ρ J₁ e | none => .stuck)
       (fun k => match dflt with | some e => eval Q k ρ J₂ e | none => .stuck)
   | _, _, _, _, _, _, _, _, none, _, _, _, _, _ => SimUpTo.stuck _
-  | m, hm, _, _, _, _, _, _, some e, _, henv, hJ, hd, hu =>
+  | _, hm, _, _, _, _, _, _, some _, _, henv, hJ, hd, hu =>
     checkExpPlain_sim hcl hcall hm henv hJ hd hu
 
 theorem checkAltsPlain_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop} {n : Nat}
@@ -1781,12 +1781,12 @@ theorem checkAltsPlain_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop
         EnvOk.append (by simp [fieldFlows_length]) (hfsOk.reverse (fieldFlows_length dc key fs.length)) henv
       refine (checkExpPlain_sim hcl hcall hm henvb hJ hba
         (fun h hh => hu1 h (List.mem_append_left _ hh))).congr (fun k => ?_) (fun k => ?_)
-      · rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩]
-      · rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩]
     · refine (checkAltsPlain_sim hcl hcall hm henv hJ hfsOk hrest
         (fun h hh => hu1 h (List.mem_append_right _ hh)) hdSim).congr (fun k => ?_) (fun k => ?_)
-      · rw [evalAlts_cons, if_neg hmatch]
-      · rw [evalAlts_cons, if_neg hmatch]
+      · rw [evalAlts_cons, ite_eq_right hmatch]
+      · rw [evalAlts_cons, ite_eq_right hmatch]
 
 end
 
@@ -2149,13 +2149,13 @@ theorem instAlts_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop} {n :
           (hfsOk.reverse (fieldFlows_length dc key fs.length)) henv
       refine (instExp_sim hcl hcall hargs body hm hpreb henvb hJ hSK hba
         (fun h hh => hu1 h (List.mem_append_left _ hh)) hb').congr (fun k => ?_) (fun k => ?_)
-      · rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩, List.append_assoc]
-      · rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩, List.append_assoc]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩, List.append_assoc]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩, List.append_assoc]
     · refine (instAlts_sim hcl hcall hargs rest hm hpre henv hJ hSK hfsOk hrest
         (fun h hh => hu1 h (List.mem_append_right _ hh)) hrest' hdSim).congr
         (fun k => ?_) (fun k => ?_)
-      · rw [evalAlts_cons, if_neg hmatch]
-      · rw [evalAlts_cons, if_neg hmatch]
+      · rw [evalAlts_cons, ite_eq_right hmatch]
+      · rw [evalAlts_cons, ite_eq_right hmatch]
 
 end
 
@@ -2363,7 +2363,7 @@ theorem narrowSite_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Prop} {n
           rw [hat] at hcfv
           have hvar : (Atom.var as.length).eval (fv :: vs).reverse = some fv := by
             have hrl : vs.reverse.length = as.length := by simp [hvslen]
-            simp [Atom.eval, List.reverse_cons, List.getElem?_append_right (Nat.le_of_eq hrl), hrl]
+            simp [Atom.eval, List.reverse_cons, hrl]
           -- Helper for matching the scrutinee inside the case after the call/tick charge
           have hcase : ∀ (m' : Nat) (hm' : m' + 1 ≤ m) (contJump : Bool) (jc_cont : JClo)
               (J_case : List JClo) (SK : Val → Nat → Result Val),
@@ -2767,12 +2767,12 @@ theorem checkRewriteAlts_sim {P Q : Program} {dc : DecCert} {S : GlobalId → Pr
       have henvb : EnvOk dc ((fieldFlows dc key fs.length).reverse ++ env) (fs.reverse ++ ρ) :=
         EnvOk.append (by simp [fieldFlows_length]) (hfsOk.reverse (fieldFlows_length dc key fs.length)) henv
       refine (checkRewriteExp_sim hcl hcall body hm henvb hJ hb huB).congr (fun k => ?_) (fun k => ?_)
-      · rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩]
-      · rw [evalAlts_cons, if_pos ⟨rfl, rfl⟩]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩]
+      · rw [evalAlts_cons, ite_eq_left ⟨rfl, rfl⟩]
     · refine (checkRewriteAlts_sim hcl hcall rest hm henv hJ hfsOk hrest hu1 hdSim).congr
         (fun k => ?_) (fun k => ?_)
-      · rw [evalAlts_cons, if_neg hmatch]
-      · rw [evalAlts_cons, if_neg hmatch]
+      · rw [evalAlts_cons, ite_eq_right hmatch]
+      · rw [evalAlts_cons, ite_eq_right hmatch]
 
 end
 

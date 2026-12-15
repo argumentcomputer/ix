@@ -1,0 +1,45 @@
+{
+  "format": "ixcc/benchmark-extra-fixtures/1",
+  "description": "Annotated variants: each `<plain>-annot` fixture is the `<plain>` fixture with ix definition assertions (`@[no_rc]`) and parameter/result modes (`@[unique]`) written in its Lean source (see its VARIANT.md). Same entry, arguments, expected output and twin as the plain fixture. Loaded by `--suite annotated`, which also selects each plain fixture so the two rows sit side by side. Paths are relative to benchmarks/fixtures (same schema as fixtures/manifest.json).",
+  "fixtures": [
+    {
+      "name": "msg-loop-annot",
+      "plain": "msg-loop",
+      "rung": "K3",
+      "variant": "annotated",
+      "lean": {"path": "msg-loop-annot/MsgLoopAnnot.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["10000"],
+      "bench_args": ["5000000"],
+      "bench_expected": "333652612\n",
+      "expected": "msg-loop/expected.txt",
+      "twin": {"path": "msg-loop/msg_loop.c", "language": "c", "compile": ["clang", "-O2", "-o", "{out}", "{src}"]}
+    },
+    {
+      "name": "rbmap_fbip-annot",
+      "plain": "rbmap_fbip",
+      "rung": "K3",
+      "variant": "annotated",
+      "lean": {"path": "rbmap_fbip-annot/RbmapFbipAnnot.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["2000"],
+      "bench_args": ["2000000"],
+      "bench_expected": "200000\n",
+      "expected": "rbmap_fbip/expected.txt",
+      "twin": {"path": "rbmap/upstream/rbtree.cpp", "language": "c++", "compile": ["clang++", "-O2", "-std=c++17", "-o", "{out}", "{src}"]}
+    },
+    {
+      "name": "reverse-annot",
+      "plain": "reverse",
+      "rung": "K2",
+      "variant": "annotated",
+      "lean": {"path": "reverse-annot/ReverseAnnot.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat × Nat"},
+      "test_args": ["1000"],
+      "bench_args": ["50000"],
+      "bench_expected": "50000 417490897\n",
+      "expected": "reverse/expected.txt",
+      "twin": {"path": "reverse/reverse.c", "language": "c", "compile": ["clang", "-O2", "-o", "{out}", "{src}"]}
+    }
+  ]
+}

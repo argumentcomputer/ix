@@ -1,4 +1,4 @@
-import IxMP.Mpn.Karatsuba
+import IxMP.Mpn.Toom3
 
 /-!
 # Squaring in one work buffer (`IxMP.Mpn.Sqr`)
@@ -36,10 +36,33 @@ def sqrRowsW (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
   else w
 termination_by e - a
 
-/-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
-the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
-written. -/
-def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+
+/-- Two rows `a, a + 1` of a schoolbook squaring at a time via `addMul2RowW`, with a 1-row tail
+when `e - a` is odd. Leaves `sqrRowsW` unchanged for existing callers and specs. -/
+def sqrRows2W (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
+  if a + 1 < e then
+    if ha1 : a + 1 < w.size then
+      if hd : d < w.size then
+        let m0 := w[a]'(by omega)
+        let m1 := w[a + 1]
+        let t0 := w[d]
+        let lo := IxMP.Word.mulWideLo m0 m1
+        let hi := IxMP.Word.mulWideHi m0 m1
+        let r0 := IxMP.Word.addCarryLo t0 lo 0
+        let k0 := IxMP.Word.addCarryOut t0 lo 0
+        let c0 := hi + k0
+        sqrRows2W (addMul2RowW (w.set d r0 hd) (d + 1) (a + 2) e m0 m1 c0 0) (d + 4) (a + 2) e
+      else w
+    else w
+  else if a < e then
+    if ha : a < w.size then
+      let m := w[a]
+      addMulRowW w d (a + 1) e m 0
+    else w
+  else w
+termination_by e - a
+/-- Loop fallback of `addDiagW`. -/
+def addDiagWLoop (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
   if a < e then
     if hd : d + 1 < w.size then
       if ha : a < w.size then
@@ -52,19 +75,50 @@ def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
         let k0 := IxMP.Word.addCarryOut t0 lo c
         let r1 := IxMP.Word.addCarryLo t1 hi k0
         let k1 := IxMP.Word.addCarryOut t1 hi k0
-        addDiagW ((w.set d r0 (by omega)).set (d + 1) r1 (by rw [Array.size_set]; exact hd))
+        addDiagWLoop ((w.set d r0 (by omega)).set (d + 1) r1 (by rw [Array.size_set]; exact hd))
           (d + 2) (a + 1) e k1
       else w
     else w
   else w
 termination_by e - a
 
+/-- Proof-indexed fast loop of `addDiagW` with hoisted bounds (`d + 2 * n ≤ w.size`,
+`a + n ≤ w.size`) and single invariant loop index `i`. -/
+def addDiagWFast (w : Array UInt64) (d a n : Nat)
+    (hd : d + 2 * n ≤ w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let t0 := w[d + 2 * i]'(by omega)
+    let t1 := w[d + 2 * i + 1]'(by omega)
+    let x := w[a + i]'(by omega)
+    let hiW := IxMP.Word.mulWideHi x x
+    let loW := IxMP.Word.mulWideLo x x
+    let r0 := IxMP.Word.addCarryLo t0 loW c
+    let k0 := IxMP.Word.addCarryOut t0 loW c
+    let r1 := IxMP.Word.addCarryLo t1 hiW k0
+    let k1 := IxMP.Word.addCarryOut t1 hiW k0
+    addDiagWFast ((w.set (d + 2 * i) r0 (by omega)).set (d + 2 * i + 1) r1
+        (by rw [Array.size_set]; omega))
+      d a n (by rw [Array.size_set, Array.size_set]; exact hd)
+      (by rw [Array.size_set, Array.size_set]; exact ha) (i + 1) k1
+  else w
+termination_by n - i
+
+/-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
+the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
+written. Dispatches to proof-indexed `addDiagWFast` when window bounds hold. -/
+def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+  let n := e - a
+  if hd : d + 2 * n ≤ w.size then
+    if ha : a + n ≤ w.size then addDiagWFast w d a n hd ha 0 c
+    else addDiagWLoop w d a e c
+  else addDiagWLoop w d a e c
+
 /-- **`sqrBaseW w d a n`**: `w[d, 2n) := w[a, n)²` (schoolbook squaring). -/
 def sqrBaseW (w : Array UInt64) (d a n : Nat) : Array UInt64 :=
   if 0 < n then
     if ha : a < w.size then
       let m := w[a]
-      let w := sqrRowsW (mulRowW w (d + 1) (a + 1) (a + n) m 0) (d + 3) (a + 1) (a + n)
+      let w := sqrRows2W (mulRowW w (d + 1) (a + 1) (a + n) m 0) (d + 3) (a + 1) (a + n)
       if hd : d < w.size then
         let w := w.set d 0 hd
         let w := addInW w d d (d + 2 * n) (d + 2 * n) 0
@@ -88,6 +142,41 @@ termination_by n
 decreasing_by
   all_goals
     try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+  all_goals omega
+
+/-- **Toom-3 (with Karatsuba) squaring in a work buffer**: `w[d, 2n) := w[a, n)²`, scratch
+`w[s, …)`. Above `t3` limbs (when `2 * ((n + 2) / 3) < n` and `12 * ((n + 2) / 3) + 12` scratch
+limbs are available), evaluates `a` once (`toomEval`), runs five recursive squarings
+(`c₀, c₄, r₁, r₂, rₕ`), and reuses `toomInterp` and `toomCombine`. Below `t3` (or with less
+scratch), runs Karatsuba squaring, and `sqrBaseW` below `max t2 2`. -/
+def sqrTW (t2 t3 : Nat) (w : Array UInt64) (d a n s : Nat) : Array UInt64 :=
+  if n < 2 || n < t2 then sqrBaseW w d a n
+  else if t3 ≤ n && 2 * ((n + 2) / 3) < n && s + 12 * ((n + 2) / 3) + 12 ≤ w.size then
+    let k := (n + 2) / 3
+    let K := k + 1
+    let p := 2 * k + 2
+    let r := s + 6 * K
+    let w := sqrTW t2 t3 w d a k s
+    let w := sqrTW t2 t3 w (d + 4 * k) (a + 2 * k) (n - 2 * k) s
+    let w := toomEval w a k (n - 2 * k) s (s + 2 * K) (s + 4 * K) (s + 5 * K)
+    let w := sqrTW t2 t3 w r s K (r + 3 * p)
+    let w := sqrTW t2 t3 w (r + p) (s + 2 * K) K (r + 3 * p)
+    let w := sqrTW t2 t3 w (r + 2 * p) (s + 4 * K) K (r + 3 * p)
+    let w := toomInterp w d k (2 * (n - 2 * k)) r s (s + p + 1)
+    toomCombine w d n n k r (s + p + 1)
+  else if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
+    let h := (n + 1) / 2
+    let w := sqrTW t2 t3 w d a h s
+    let w := sqrTW t2 t3 w (d + 2 * h) (a + h) (n - h) s
+    let w := absDiffW w s a h (a + h) (n - h) (ltUnW w a h (a + h) (n - h))
+    let w := sqrTW t2 t3 w (s + 2 * h + 1) s h (s + 4 * h + 1)
+    karaCombine w d a a n n s
+  else sqrBaseW w d a n
+termination_by n
+decreasing_by
+  all_goals
+    try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+    try (have hT := ‹(_ && _) = true›; simp only [Bool.and_eq_true, decide_eq_true_eq] at hT)
   all_goals omega
 
 end IxMP.Mpn

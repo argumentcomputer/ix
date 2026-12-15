@@ -65,7 +65,7 @@ structure RunInv (P Q : Program) (st : St) : Prop where
       (Pre P Q stb → RwE P Q defs gd.ps.length gd.body gd'.body))
 
 theorem runInv_init (hw : P.WF) : RunInv P Q { prog := P } :=
-  ⟨⟨hw, Nat.le_refl _⟩, rfl, rfl, rfl, fun g gd h => ⟨gd, h, rfl, .inl rfl⟩⟩
+  ⟨⟨hw, Nat.le_refl _⟩, rfl, rfl, rfl, fun _ gd h => ⟨gd, h, rfl, .inl rfl⟩⟩
 
 /-- One caller's step keeps the invariant. -/
 theorem runInv_step (hw : P.WF) {inv : Nat} {key : Key.GKey} {D : List (GlobalId × List Bool)} {fuel : Nat}
@@ -141,9 +141,10 @@ section
 variable {st : St} (hw : P.WF) (hi : RunInv P Q st) (hQ : Q = st.prog)
 include hw hi hQ
 
+omit hw hi hQ in
 /-- An input global in the output: its parameters, and its body or a
 rewrite of it. -/
-theorem run_glob {g : GlobalId} {gd : GDef} (hg : P.global? g = some gd) :
+theorem run_glob (_ : P.WF) (hi : RunInv P Q st) (hQ : Q = st.prog) {g : GlobalId} {gd : GDef} (hg : P.global? g = some gd) :
     ∃ gd', Q.global? g = some gd' ∧ gd'.ps = gd.ps ∧
       (gd'.body = gd.body ∨ RwClo P Q gd.ps.length [] gd.body gd'.body) := by
   obtain ⟨gd', hgd', hps, hbody⟩ := hi.glob g gd hg
@@ -162,10 +163,12 @@ theorem run_globRel : GlobRel P Q := fun g gd hg hps => by
   · rw [hb]; exact .idc .nil .nil
   · exact .xc .nil .nil hc
 
-theorem run_known : Q.known = P.known := by rw [hQ]; exact hi.known
+omit hw hi hQ in
+theorem run_known (_ : P.WF) (hi : RunInv P Q st) (hQ : Q = st.prog) : Q.known = P.known := by rw [hQ]; exact hi.known
 
+omit hw hi hQ in
 /-- P4 keeps the constructor table. -/
-theorem run_ctors : Q.ctors = P.ctors := by rw [hQ]; exact hi.ctors
+theorem run_ctors (_ : P.WF) (hi : RunInv P Q st) (hQ : Q = st.prog) : Q.ctors = P.ctors := by rw [hQ]; exact hi.ctors
 
 /-- **P4's output satisfies the walk's hypotheses**: valid configurations
 read the input, calls and global values of the input's ids simulate one
@@ -203,11 +206,11 @@ theorem hyp : WalkProof.Hyp P Q (V P Q) (RwClo P Q) where
           · rw [hb]; exact (hlow m (by omega)).2.1 hvs.reverse .nil gd.body
           · exact ((hlow m (by omega)).2.2 .nil hc (WalkProof.of_pw hvs) hl).congr (fun k => by simp)
               (fun k => by simp)
-        · simp only [Result.ofOption, Result.bind_ok, callVal, hl, if_true]
-        · simp only [Result.ofOption, Result.bind_ok, callVal, hl', if_true]
+        · simp only [Result.ofOption, Result.bind_ok, callVal, hl, ite_true]
+        · simp only [Result.ofOption, Result.bind_ok, callVal, hl', ite_true]
       · have hl' : ¬ ws.length = gd'.ps.length := by rw [hps, hvl]; exact hl
         refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
-        simp only [Result.ofOption, Result.bind_ok, callVal, hl, if_false]
+        simp only [Result.ofOption, Result.bind_ok, callVal, hl, ite_false]
   glob n hlow g := by
     cases hP : P.global? g with
     | none => exact (SimUpTo.stuck _).congr (fun k => rfl) (fun _ => rfl)

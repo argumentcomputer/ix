@@ -28,7 +28,7 @@ theorem ReleasePoint.resume_move {p : ReleasePoint nc} {addresses external conte
   have hdispatch := hi'.advance_dispatch p.env hr'
   have hdispatch' : Sem.Star (semStep releaseProgram) (releaseState p.mem context p.env 6 0) 0
       (releaseState p.mem context env 8 0) := by
-    simpa only [if_neg (by omega : top.visited ≠ top.original.fields.length), env, cls, remaining] using hdispatch
+    simpa only [ite_eq_right (by omega : top.visited ≠ top.original.fields.length), env, cls, remaining] using hdispatch
   obtain ⟨word, hw, hstep, hcursor, hbalance⟩ := hi'.resume_step hv env h8 h10 h9
   obtain ⟨parent, hm, ha, hc, hiNext⟩ := hi'.advance_complete_details hv
   let next : ReleasePoint nc := {p with

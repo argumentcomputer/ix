@@ -22,12 +22,12 @@ newly added certified `--stdin` replay paths:
    * Headline theorem: **`RcReplay.soundUnified_bytes_at`**.
 
 2. **Zero-RC / immortal `--opt --stdin`** (`OptReplay.runOptBytes`, `OptReplay.runOptWithContractsBytes`):
-   * Composes `Recheck.ByteFront` + `OptReplay.call_sim_export_opt_run` at `cx_init` and root 0.
+   * Composes `Recheck.ByteFront` + `OptReplay.call_sim_export_optStage` at `cx_init` and root 0.
    * Headline theorems: **`OptReplay.soundOpt_bytes_at`**, **`OptReplay.soundOptWithContracts_bytes_at`**.
 
 3. **Plain-RC `--opt --stdin`** (`OptReplay.runOptRcBytes`, `OptReplay.runOptRcRawBytes`):
    * Composes `src_fir_bytes_unified` + `bytesArrEntry_sim_fir` / `bytesListEntry_sim_fir` +
-     `OptReplay.call_sim_export_opt_run` at `cx_init` and `entryFn`.
+     `OptReplay.call_sim_export_optStage` at `cx_init` and `entryFn`.
    * Headline theorem: **`OptReplay.soundOptRc_bytes_at`**.
 -/
 
@@ -249,7 +249,6 @@ private theorem ctorInfo_ofKey_fields {table : List Lam.CtorInfo} {c : Key.CtorK
 namespace RcReplay
 
 open IxCC.Cfg.Rc.Proof.Array (arr_accepted_init)
-open IxCC.Cfg.Rc.Public.Spec (accepted_init)
 open IxCC.Rt.Rc.Array (ListLayout)
 open IxCC.Rt.Rc (maxClass)
 
@@ -264,7 +263,7 @@ theorem runUnifiedBytes_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
     runFrontUnified cfg P c ll = .ok a.front ∧
     ∃ (prog' : Lir.Program) (entryFn : Lir.FunId) (xv : Xv.VProgram) (xl : Xv.LProgram),
       wrapBytesProgram a.front = some (prog', entryFn) ∧
-      Xv.Select.select prog' = .ok xv ∧
+      Xv.Select.selectFor cfg.isa prog' = .ok xv ∧
       Xv.Validate.run (a.front.envUnified (Recheck.replayEnv (finalConfig cfg a.front) c.base))
         xv c.base.alloc = .ok xl ∧
       Backend.emit xl { emittedConfigUnified cfg a.front c.base with reps := a.front.repsBytes entryFn } =
@@ -281,7 +280,7 @@ theorem runUnifiedBytes_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
     | some pair =>
       obtain ⟨prog', entryFn⟩ := pair
       simp only [hw] at h
-      cases hsel : Xv.Select.select prog' with
+      cases hsel : Xv.Select.selectFor cfg.isa prog' with
       | error e => simp [hsel] at h
       | ok xv =>
         simp only [hsel] at h
@@ -354,7 +353,7 @@ theorem runUnifiedBytes_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
     | none => simp [hw] at h
     | some pair =>
       simp only [hw] at h
-      cases hsel : Xv.Select.select pair.1 with
+      cases hsel : Xv.Select.selectFor cfg.isa pair.1 with
       | error e => simp [hsel] at h
       | ok xv =>
         simp only [hsel] at h
@@ -451,7 +450,7 @@ theorem runUnifiedBytes_head_root {cfg : Config} {P : Src.Program} {c : Cert} {l
 private theorem unified_init_ready_extent {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered)
+    (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered)
     {size budget context : Lir.Word} {memory : X86.Memory}
     (region : Rt.Proof.RegionOk context size) (readable : Rt.Proof.LirRegion memory context size) :
     ∃ left initialized base limit,
@@ -461,25 +460,20 @@ private theorem unified_init_ready_extent {config : Rt.Config} {F : Fir.Program}
       Rt.Rc.Gen.AllocatorReady maxClass ({} : Own.Heap) (fun _ => none) initialized (fun _ => 0)
         context base base limit [] (fun _ => []) ∧
       limit.toNat - base.toNat ≤ size.toNat := by
-  unfold Cfg.Rc.Public.lowerUnified at accepted
-  split at accepted
-  · exact IxCC.Rt.Rc.Procs.Init.cxInit_ready_extent
-      (q := { lowered.runtime.program with main := lowered.runtime.init })
-      (arr_accepted_init accepted) rfl region readable
-  · exact IxCC.Rt.Rc.Procs.Init.cxInit_ready_extent
-      (q := { lowered.runtime.program with main := lowered.runtime.init })
-      (accepted_init accepted) rfl region readable
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  exact IxCC.Rt.Rc.Procs.Init.cxInit_ready_extent
+    (q := { (original.stub F ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩).runtime.program
+      with main := original.runtime.init }) (g := original.runtime.init)
+    (Cfg.Rc.Public.Lowered.stub_get_sysvExport (arr_accepted_init horig) rfl) rfl region readable
 
 private theorem unified_init_func {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Cfg.Rc.Program} {lowered : Cfg.Rc.Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    (accepted : Cfg.Rc.Public.lowerUnified config F bodies P borrows uniqs ll = .ok lowered) :
+    (accepted : Cfg.Rc.Public.lowerUnifiedAuto config F bodies P borrows uniqs ll = .ok lowered) :
     ∃ initF, lowered.runtime.program.funcs[lowered.runtime.init]? = some initF ∧
       initF.conv = .sysvExport Rt.Procs.initSymbol ∧ initF.params.length = 2 := by
-  unfold Cfg.Rc.Public.lowerUnified at accepted
-  split at accepted
-  · exact ⟨_, arr_accepted_init accepted, rfl, rfl⟩
-  · exact ⟨_, accepted_init accepted, rfl, rfl⟩
+  obtain ⟨original, horig, rfl⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok accepted
+  exact ⟨_, Cfg.Rc.Public.Lowered.stub_get_sysvExport (arr_accepted_init horig) rfl, rfl, rfl⟩
 
 /-- Unpack `cx_init` and `entryFn` in `xl` for a `wrapBytesProgram` program (used by both
 plain-RC and plain-RC `--opt`). -/
@@ -512,17 +506,15 @@ private theorem wrapBytes_init_entry_funcs {cfg : Config} {P : Src.Program} {c :
     else bytesListEntry sym rootFn).params.length = 1 := by
     split <;> rfl
   have hDropLt : f.drop < f.lowered.program.funcs.size := by
-    unfold Cfg.Rc.Public.lowerUnified at hlow
-    split at hlow
-    · obtain ⟨original, _, hEq, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts hlow
-      have hdrop := Cfg.Rc.Public.Spec.assemble_drop original (Cfg.Rc.Native.Spec.layoutOf f.cfg)
-      have hEq1 : f.lowered = (Cfg.Rc.Public.Spec.assemble original (Cfg.Rc.Native.Spec.layoutOf f.cfg)).runtime :=
-        congrArg Cfg.Rc.Public.Lowered.runtime hEq
-      have hEq2 : f.drop = (Cfg.Rc.Public.Spec.assemble original (Cfg.Rc.Native.Spec.layoutOf f.cfg)).drop :=
-        congrArg Cfg.Rc.Public.Lowered.drop hEq
-      rw [hEq1, hEq2]
-      exact (Array.getElem?_eq_some_iff.mp hdrop).1
-    · exact (Array.getElem?_eq_some_iff.mp (Cfg.Rc.Public.Spec.accepted_drop hlow)).1
+    obtain ⟨original, horig, hEq⟩ := Cfg.Rc.Public.lowerUnifiedAuto_ok hlow
+    obtain ⟨native, _, hNative, _⟩ := Cfg.Rc.Proof.Array.arrayPublic_lower_parts horig
+    have hdrop := Cfg.Rc.Public.Spec.assemble_drop native (Cfg.Rc.Native.Spec.layoutOf f.cfg)
+    rw [← hNative] at hdrop
+    have hEq1 := congrArg (fun L : Cfg.Rc.Public.Lowered => L.runtime.program.funcs.size) hEq
+    have hEq2 := congrArg Cfg.Rc.Public.Lowered.drop hEq
+    simp only [Cfg.Rc.Public.Lowered.stub_size, Cfg.Rc.Public.Lowered.stub_drop] at hEq1 hEq2
+    rw [hEq1, hEq2]
+    exact (Array.getElem?_eq_some_iff.mp hdrop).1
   obtain ⟨_, _, _, _, hInitNeDrop⟩ := unified_public_init hlow
   exact ⟨⟨initF, hInitP', hinitC, hinitP⟩,
     ⟨_, hEntryF, hEntryConv, hEntryParams⟩,
@@ -563,6 +555,32 @@ private theorem cfg_rc_generate_fun_params {F : Fir.Program} {bodies : Src.NatMa
   simp only [Option.map_some, Option.getD_some, Cfg.Fun.params]
   rw [hhead0]
   simp [Own.immFun]
+
+mutual
+
+/-- `ArrVR`-related FIR values are canonical for any FIR program sharing the ANF
+constructor table. -/
+private theorem arrVR_valCanonical {A : Anf.Program} {F : Fir.Program} (hc : F.ctors = A.ctors) :
+    ∀ {a : Anf.Val} {v : Fir.Val}, Fir.Proof.ArrVR A a v → Own.Plain.ProjHoist.ValCanonical F v
+  | _, _, .lit l => .lit l
+  | _, _, .box => .erased
+  | _, _, .con (info := info) _ hi hvs hlen =>
+    .ctor hlen (.inr (by
+      show Fir.CtorInfo.ofKey F.ctors info.key = some info
+      rw [hc, Fir.Proof.ofKey_key hi]; exact hi)) (arrVRs_valCanonical hc hvs)
+  | _, _, .arr hvs =>
+    .ctor (by simp [Fir.arrInfo, Fir.CtorInfo.arity]) (.inl rfl) (arrVRs_valCanonical hc hvs)
+
+private theorem arrVRs_valCanonical {A : Anf.Program} {F : Fir.Program} (hc : F.ctors = A.ctors) :
+    ∀ {as : List Anf.Val} {vs : List Fir.Val}, Fir.Proof.ArrVRs A as vs →
+      ∀ v ∈ vs, Own.Plain.ProjHoist.ValCanonical F v
+  | _, _, .nil => fun _ h => nomatch h
+  | _, _, .cons h hs => fun v hv => by
+    cases hv with
+    | head => exact arrVR_valCanonical hc h
+    | tail _ hm => exact arrVRs_valCanonical hc hs v hm
+
+end
 
 /-- **Unified `Src` → `f.fir` refinement on `srcByteArray?`** for any accepted `RcReplay.Front`,
 covering BOTH `f.fir.hasArrPrim = true` (`firByteArr bs`) and `f.fir.hasArrPrim = false`
@@ -636,7 +654,7 @@ theorem src_fir_bytes_unified {cfg : Config} {P : Src.Program} {c : Cert}
   have hrawExp : rootFn ∈ rawFir.exports := by
     rw [(Fir.Proof.lowerArr_fields hfir).2.1]
     exact List.mem_of_getElem? hanf0
-  obtain ⟨sf, hsfOpt, hsfLen⟩ := Own.Plain.FirOpt.run_export_fun_params rawFir hrawExp hfdRaw
+  obtain ⟨sf, hsfOpt, hsfLen⟩ := Own.Plain.FirOpt.run_export_fun_params (A := cfg.copyGate) rawFir hrawExp hfdRaw
   rw [hopt] at hsfOpt
   have hltFir : rootFn < f.fir.size := by
     have h1 : rootFn < rawFir.size := by rw [(Fir.Proof.lowerArr_fields hfir).1]; exact hfnLt
@@ -650,11 +668,16 @@ theorem src_fir_bytes_unified {cfg : Config} {P : Src.Program} {c : Cert}
       (fun k => Anf.run f.anf k rootFn [anfArg])
       (fun k => Fir.run rawFir k rootFn [firArg]) :=
     Fir.Proof.arrRun_sim hfir hfnLt hgd (.cons harrVR .nil) (by simp [hgd1])
-  have hRawOpt : Sim Eq (Own.Plain.FirOpt.clockMap rawFir)
+  have hcanArg : ∀ v ∈ [firArg], Own.Plain.ProjHoist.ValCanonical rawFir v := by
+    intro v hv
+    rw [List.mem_singleton] at hv
+    subst hv
+    exact arrVR_valCanonical (Fir.Proof.lowerArr_fields hfir).2.2.1 harrVR
+  have hRawOpt : Sim Eq (Own.Plain.FirOpt.callClockMap rawFir rootFn [firArg])
       (fun k => Fir.run rawFir k rootFn [firArg])
       (fun k => Fir.run f.fir k rootFn [firArg]) := by
     rw [← hopt]
-    exact Own.Plain.FirOpt.run_export_call_sim rawFir rootFn hrawExp [firArg]
+    exact Own.Plain.FirOpt.run_export_call_sim rawFir rootFn hrawExp [firArg] hcanArg
   have hAnfFirSim : Sim (Fir.Proof.ArrVR f.anf) _
       (fun k => Anf.run f.anf k rootFn [anfArg])
       (fun k => Fir.run f.fir k rootFn [firArg]) :=
@@ -832,8 +855,8 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
       (by rw [hinit0 k]; simp)).trans (hinit0 k)
   obtain ⟨⟨initF, hinitF, hinitC, hinitP⟩, ⟨entryF, hEntryF, hEntryC, hEntryP⟩,
     -, -, hneI, hneD, hneID⟩ := wrapBytes_init_entry_funcs hf hw hr0
-  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_func hsel hval hinitF
-  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_func hsel hval hEntryF
+  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_funcFor hsel hval hinitF
+  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_funcFor hsel hval hEntryF
   let bcfg := { emittedConfigUnified cfg a.front c.base with reps := a.front.repsBytes entryFn }
   have hv' : Xv.Validate.run bcfg.env xv c.base.alloc = .ok xl := hval
   have hrepsInit : mainReps { xl with main := a.front.lowered.init } bcfg.reps = [.word, .word] := by
@@ -848,7 +871,7 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
     { toEntryBase := X86.Driver.entryBase_init hD _
       args := by rw [hrepsInit]; rfl
       fit := by rw [hrepsInit]; exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hsel hv' hemit hapart hxi (hxic.trans hinitC)
+  have hsim₀ := Backend.call_sim_exportFor hsel hv' hemit hapart hxi (hxic.trans hinitC)
     [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret D.flags hinv₀ hD.retOut
   cases hlay : layList D mem'.bytes bs with
   | none =>
@@ -890,7 +913,7 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
       cases layList D v₀.2.bytes bs with
       | none => exact ClockMono.const _
       | some _ => exact ClockMono.bind (call_mono _ _ _ _ _) fun _ => ClockMono.const _
-    have hSimBack : Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    have hSimBack : Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
         (fun k => (Lir.eval { prog' with main := a.front.lowered.init } k [D.size, D.budget]
           D.lirMem D.ctx).bind fun _ =>
             (Lir.eval { prog' with main := entryFn } k [w] mem'' D.ctx).map fun r' =>
@@ -940,7 +963,7 @@ private theorem callBytes_of_entry_sim {cfg : Config} {P : Src.Program} {c : Cer
           { toEntryBase := hbase
             args := by rw [hrepsEntry, wrapperArgs_one_word]
             fit := by rw [hrepsEntry]; exact argsFit_one_word _ }
-        have hsim₁ := (Backend.call_sim_export hsel hv' hemit hapart hxf (hxfc.trans hEntryC)
+        have hsim₁ := (Backend.call_sim_exportFor hsel hv' hemit hapart hxf (hxfc.trans hEntryC)
             [w_m] mem'' D.ctx _ (D.withSite s).base (D.withSite s).ret (D.withSite s).flags
             hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
@@ -1046,6 +1069,8 @@ theorem soundUnified_bytes_at {cfg : Config} {P : Src.Program} {c : Cert} {ll : 
       bytesListEntry_sim_fir hf harr hw hlow0 hsf hsf1
         (hNilKey.symm ▸ hNilK) hNilNN hNilTag hNilAr hNilFl
         (hConsKey.symm ▸ hConsK) hConsNN hConsTag hConsAr hConsFl hConsNobj hConsNsc hConsFk
+        (by rw [hNilKey]; exact fun h => Key.CtorKey.noConfusion h)
+        (by rw [hConsKey]; exact fun h => Key.CtorKey.noConfusion h)
         rfl hctxLo hready0 hextent hlayBs
     have hFirX86 : Behaviour.Refines (ViewedArrFirRel a.front 0)
         (behaviour fun k => Fir.run a.front.fir k fn [firByteList nilInfo consInfo bs])
@@ -1098,8 +1123,9 @@ private def optBytesEntryOf (a : OptArtifact) (r fn : Nat) : Rt.Entry :=
 theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert} {a : OptArtifact}
     (h : runOptBytes cfg P cert = .ok a) :
     Recheck.runLir cfg P cert.base = .ok a.front ∧
-    checkOptCert (Lir.Opt.run a.front.lowered.program) cert.optLir cert.optPlan = .ok a.optLir ∧
-    Xv.Select.select a.optLir = .ok a.xv ∧
+    optStage (OptReplay.optDeny cfg a.front.cfg a.front.lowered.program) a.front.lowered.program
+      cert.trace = .ok a.optLir ∧
+    Xv.Select.selectFor cfg.isa a.optLir = .ok a.xv ∧
     Xv.Validate.run (Recheck.replayEnv cfg cert.base) a.xv cert.base.alloc = .ok a.xl ∧
     Backend.emit a.xl (optBackendConfigBytes cfg a.front cert.base) = .ok a.backend ∧
     Backend.SymbolsApart a.backend ∧
@@ -1112,11 +1138,11 @@ theorem runOptBytes_parts {cfg : Config} {P : Src.Program} {cert : OptReplayCert
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : checkOptCert (Lir.Opt.run f.lowered.program) cert.optLir cert.optPlan with
+    cases ho : optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
-      cases hs : Xv.Select.select optLir with
+      cases hs : Xv.Select.selectFor cfg.isa optLir with
       | error e => simp [hs] at h
       | ok xv =>
         simp only [hs] at h
@@ -1245,7 +1271,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
     (hConsOk : CtorOk (Rt.Lower.tables a.front.cfg) consInfo) (hConsTag : consInfo.tag = 1)
     (hConsAr : consInfo.arity = 2) (hConsFl : consInfo.fieldless = false)
     (bs : List UInt8) :
-    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)) + 1)
+    Sim Eq (fun k => Lir.Opt.traceClock cert.trace ((a.blocks + 1) * (2 * k + 1)) + 1)
       (fun k => (Fir.run a.front.fir k fn [firByteList nilInfo consInfo bs]).bind fun fv =>
         Sem.viewResult a.front.view 0 (Fir.obsV fv))
       (fun k => callBytes (a.linkedAt D s) (optBytesRootOf a 0 fn sym) bs k) := by
@@ -1262,10 +1288,10 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
   obtain ⟨fd, F, hfd, hF, hFconv, hFpar⟩ := Rt.Proof.lower_root_func hlow hr hfnLtCfg
   have hfnLt : fn < a.front.lowered.program.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
   have hfnNeInit : fn ≠ a.front.lowered.init := by rw [hshape.1]; exact Nat.ne_of_lt hfnLtCfg
-  obtain ⟨Gi, hGi, hGiconv, _, -⟩ := checkOptCert_run_func ho hinitF
-  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_func hs hv hGi
-  obtain ⟨Gf, hGf, hGfconv, _, -⟩ := checkOptCert_run_func ho hF
-  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_func hs hv hGf
+  obtain ⟨Gi, hGi, hGiconv, _, -⟩ := optStage_func ho hinitF
+  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_funcFor hs hv hGi
+  obtain ⟨Gf, hGf, hGfconv, _, -⟩ := optStage_func ho hF
+  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_funcFor hs hv hGf
   obtain ⟨left, mem', hinit, hpost, -⟩ :=
     Rt.init_correct_checked_lir hlow hsw (budget := D.budget) (X86.Driver.regionOk hD) (X86.Driver.lirRegion hD)
   let bcfg := optBackendConfigBytes cfg a.front cert.base
@@ -1284,7 +1310,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
         show Xv.Stacking.Proof.ArgsFit (mainReps { a.xl with main := a.front.lowered.init } a.front.lowered.repsBytes) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, Rt.Lowered.repsBytes, beq_self_eq_true, ite_true, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_opt_run ho hinitLt hs hv' he hapart hxi (hxic.trans hGiconv)
+  have hsim₀ := call_sim_export_optStage (isa := cfg.isa) ho hinitLt hs hv' he hapart hxi (hxic.trans hGiconv)
     [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret D.flags hinv₀ hD.retOut
   have hreps : mainReps { a.xl with main := fn } bcfg.reps = [.word] := by
     show mainReps { a.xl with main := fn } a.front.lowered.repsBytes = [.word]
@@ -1356,7 +1382,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
       cases layList D v₀.2.bytes bs with
       | none => exact ClockMono.const _
       | some _ => exact ClockMono.bind (call_mono _ _ _ _ _) fun _ => ClockMono.const _
-    have hSimBack : Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)))
+    have hSimBack : Sim Eq (fun k => Lir.Opt.traceClock cert.trace ((a.blocks + 1) * (2 * k + 1)))
         (fun k => (Lir.eval { a.front.lowered.program with main := a.front.lowered.init } k
           [D.size, D.budget] D.lirMem D.ctx).bind fun _ =>
             (Lir.eval { a.front.lowered.program with main := fn } k [w] mem'' D.ctx).map fun r' =>
@@ -1392,7 +1418,7 @@ theorem callBytes_sim_fir_opt {cfg : Config} {P : Src.Program} {cert : OptReplay
           { toEntryBase := hbase
             args := by rw [hreps, wrapperArgs_one_word]
             fit := by rw [hreps]; exact argsFit_one_word _ }
-        have hsim₁ := (call_sim_export_opt_run ho hfnLt hs hv' he hapart hxf
+        have hsim₁ := (call_sim_export_optStage (isa := cfg.isa) ho hfnLt hs hv' he hapart hxf
             (hxfc.trans (hGfconv.trans hFconv)) [w_m] mem'' D.ctx _ (D.withSite s).base
             (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
@@ -1626,8 +1652,8 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     RcReplay.runFrontUnified cfg P cert.rc = .ok a.front ∧
     ∃ prog' entryFn,
       wrapBytesProgram a.front = some (prog', entryFn) ∧
-      checkOptCert (Lir.Opt.run prog') cert.optLir cert.optPlan = .ok a.optLir ∧
-      Xv.Select.select a.optLir = .ok a.xv ∧
+      optStage (OptReplay.optDeny cfg a.front.cfg.base prog') prog' cert.trace = .ok a.optLir ∧
+      Xv.Select.selectFor cfg.isa a.optLir = .ok a.xv ∧
       Xv.Validate.run (rcOptEnv cfg a.front cert.rc.base) a.xv cert.rc.base.alloc = .ok a.xl ∧
       Backend.emit a.xl (rcOptBackendConfigBytes cfg a.front entryFn cert.rc.base) = .ok a.backend ∧
       Backend.SymbolsApart a.backend ∧
@@ -1645,11 +1671,11 @@ theorem runOptRcBytes_parts {cfg : Config} {P : Src.Program} {cert : RcOptReplay
     | some pair =>
       obtain ⟨prog', entryFn⟩ := pair
       simp only [hw] at h
-      cases ho : checkOptCert (Lir.Opt.run prog') cert.optLir cert.optPlan with
+      cases ho : optStage (OptReplay.optDeny cfg f.cfg.base prog') prog' cert.trace with
       | error e => simp [ho] at h
       | ok optLir =>
         simp only [ho] at h
-        cases hs : Xv.Select.select optLir with
+        cases hs : Xv.Select.selectFor cfg.isa optLir with
         | error e => simp [hs] at h
         | ok xv =>
           simp only [hs] at h
@@ -1741,7 +1767,7 @@ theorem runOptRcBytes_head_root {cfg : Config} {P : Src.Program} {cert : RcOptRe
         exact ⟨fn, sym, rfl, rfl, rfl, hfirExp, hanfR, rfl, rfl, hlinked⟩
 
 /-- Lift a `Lir.eval { prog' with main := entryFn }` simulation (over `ViewedArrFirRel`)
-through `cx_init`, `layList`, and `OptReplay.call_sim_export_opt_run` into `callBytes`
+through `cx_init`, `layList`, and `OptReplay.call_sim_export_optStage` into `callBytes`
 for `OptReplay.runOptRcBytes`. -/
 private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
     {cert : RcOptReplayCert} {a : RcOptArtifact} (h : runOptRcBytes cfg P cert = .ok a)
@@ -1784,10 +1810,10 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
       (by rw [hinit0 k]; simp)).trans (hinit0 k)
   obtain ⟨⟨initF, hinitF, hinitC, _⟩, ⟨entryF, hEntryF, hEntryC, _⟩,
     hinitLt, hEntryLt, hneI, hneD, hneID⟩ := RcReplay.wrapBytes_init_entry_funcs hf hw hr0
-  obtain ⟨Gi, hGi, hGiconv, _, -⟩ := checkOptCert_run_func ho hinitF
-  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_func hsel hval hGi
-  obtain ⟨Gf, hGf, hGfconv, _, -⟩ := checkOptCert_run_func ho hEntryF
-  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_func hsel hval hGf
+  obtain ⟨Gi, hGi, hGiconv, _, -⟩ := optStage_func ho hinitF
+  obtain ⟨xi, hxi, hxic, _⟩ := Backend.xl_funcFor hsel hval hGi
+  obtain ⟨Gf, hGf, hGfconv, _, -⟩ := optStage_func ho hEntryF
+  obtain ⟨xf, hxf, hxfc, _⟩ := Backend.xl_funcFor hsel hval hGf
   let bcfg := rcOptBackendConfigBytes cfg a.front entryFn cert.rc.base
   have hv' : Xv.Validate.run bcfg.env a.xv cert.rc.base.alloc = .ok a.xl := hval
   have hrepsInit : mainReps { a.xl with main := a.front.lowered.init } bcfg.reps = [.word, .word] := by
@@ -1802,7 +1828,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
     { toEntryBase := X86.Driver.entryBase_init hD _
       args := by rw [hrepsInit]; rfl
       fit := by rw [hrepsInit]; exact X86.Driver.argsFit_words _ }
-  have hsim₀ := call_sim_export_opt_run ho hinitLt hsel hv' hemit hapart hxi
+  have hsim₀ := call_sim_export_optStage (isa := cfg.isa) ho hinitLt hsel hv' hemit hapart hxi
     (hxic.trans (hGiconv.trans hinitC)) [D.size, D.budget] D.lirMem D.ctx
     core₀ D.base D.ret D.flags hinv₀ hD.retOut
   cases hlay : layList D mem'.bytes bs with
@@ -1845,7 +1871,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
       cases layList D v₀.2.bytes bs with
       | none => exact ClockMono.const _
       | some _ => exact ClockMono.bind (call_mono _ _ _ _ _) fun _ => ClockMono.const _
-    have hSimBack : Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)))
+    have hSimBack : Sim Eq (fun k => Lir.Opt.traceClock cert.trace ((a.blocks + 1) * (2 * k + 1)))
         (fun k => (Lir.eval { prog' with main := a.front.lowered.init } k [D.size, D.budget]
           D.lirMem D.ctx).bind fun _ =>
             (Lir.eval { prog' with main := entryFn } k [w] mem'' D.ctx).map fun r' =>
@@ -1895,7 +1921,7 @@ private theorem optRc_callBytes_of_entry_sim {cfg : Config} {P : Src.Program}
           { toEntryBase := hbase
             args := by rw [hrepsEntry, wrapperArgs_one_word]
             fit := by rw [hrepsEntry]; exact argsFit_one_word _ }
-        have hsim₁ := (call_sim_export_opt_run ho hEntryLt hsel hv' hemit hapart hxf
+        have hsim₁ := (call_sim_export_optStage (isa := cfg.isa) ho hEntryLt hsel hv' hemit hapart hxf
             (hxfc.trans (hGfconv.trans hEntryC)) [w_m] mem'' D.ctx _ (D.withSite s).base
             (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
           (P := fun v => Lir.SamePerms mem'' v.2) fun k v hk => Lir.eval_perms hk
@@ -2006,6 +2032,8 @@ theorem soundOptRc_bytes_at {cfg : Config} {P : Src.Program} {cert : RcOptReplay
       bytesListEntry_sim_fir hf harr hw hlow0 hsf hsf1
         (hNilKey.symm ▸ hNilK) hNilNN hNilTag hNilAr hNilFl
         (hConsKey.symm ▸ hConsK) hConsNN hConsTag hConsAr hConsFl hConsNobj hConsNsc hConsFk
+        (by rw [hNilKey]; exact fun h => Key.CtorKey.noConfusion h)
+        (by rw [hConsKey]; exact fun h => Key.CtorKey.noConfusion h)
         rfl hctxLo hready0 hextent hlayBs
     have hFirX86 : Behaviour.Refines (RcReplay.ViewedArrFirRel a.front 0)
         (behaviour fun k => Fir.run a.front.fir k fn [firByteList nilInfo consInfo bs])

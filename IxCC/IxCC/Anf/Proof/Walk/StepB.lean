@@ -104,7 +104,7 @@ theorem after_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fuel)
         subst e; have := hnd.2 j' hj'; simp [Exp.jocc] at this
       obtain ⟨ρj, Jj, livej, jlj, jc', Tk, hJj, hl, hjc', hT, hR, -, -, -⟩ := hJ.get_emitted hj hjl
       have hKT : KT Q (.jump l) J' = some fun w k => jumpTo Q k jc' [w] := by
-        simp only [KT, hl, if_true, hjc', Option.map_some]
+        simp only [KT, hl, ite_true, hjc', Option.map_some]
       have hSK := hk.meaning hT
       refine KontW.of_KT hKT fun x w hxw => ?_
       refine (hR n (Nat.le_refl n) SK hSK [x] [w] (.cons hxw .nil)).congr (fun k => ?_) (fun _ => rfl)
@@ -167,7 +167,7 @@ theorem joinR_emit (hctx : Ctx P Q Valid Xc n) (hlow : ∀ m < n, WalkAt P Q Val
         cases r with
         | false => exact hJm
         | true =>
-          simp only [if_true] at hJm hTb ⊢
+          simp only [ite_true] at hJm hTb ⊢
           refine .emitted (by simp [hdj]) (by simp [hdj]) hTb
             (fun i hi => ih i (by omega) (by omega)) (henv.suffix hsuf) hJm (by simpa using hnd)
             (fun ρ'' h'' => hctx.ext hV ρ'' (hsuf.trans h'')) hJm
@@ -178,11 +178,11 @@ theorem joinR_emit (hctx : Ctx P Q Valid Xc n) (hlow : ∀ m < n, WalkAt P Q Val
       exact (hlow m' (by omega)).walk hb (vs.reverse ++ ρ) _ (ws.reverse ++ ρ') _ _ _
         (fun x j => SK x (j + 1)) (hctx.vsuffix hV (List.suffix_append _ _) hsuf) henvb hJb
         (by simp [hd, har']; omega) (by cases r <;> simp [hdj]) (hf.suffix hsuf) hnd hkb
-    · simp only [jumpTo, har, if_true]
+    · simp only [jumpTo, har, ite_true]
       exact later_bind_shift k _ _
-    · simp only [jumpTo, har', if_true]
+    · simp only [jumpTo, har', ite_true]
   · refine (SimUpTo.stuck (fun k => jumpTo Q k (.mk ρ' J'0 ar b' r) ws)).congr (fun k => ?_) (fun _ => rfl)
-    simp only [jumpTo, har, if_false]; rfl
+    simp only [jumpTo, har, ite_false]; rfl
 
 /-- An emitted join point: its body walked under the entry at target level
 `here0.dj` (and itself when recursive), then its scope. -/
@@ -234,7 +234,7 @@ theorem walkJoin_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
       obtain ⟨⟨-, rfl⟩, -⟩ := hc
       obtain ⟨_, _, -, h⟩ := Walk.run_bind_ok h
       have hb := hnd.join_body
-      simp only [Bool.false_eq_true, if_false] at hb
+      simp only [Bool.false_eq_true, ite_false] at hb
       exact (hW.walk h ρ (.mk ρ J ar b false :: J) ρ' J' live (true :: jlive) SK hV henv
         (.once henv hJ hb (hctx.ext hV) hJ) hd hdj hf (hnd.join_rest true fun e => nomatch e) hk).congr
         (fun k => by rw [eval_join']) (fun _ => rfl)
@@ -277,7 +277,7 @@ theorem walkJoin_step (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
           have hsuf : J'0 <:+ JClo.mk ρ' J'0 1 .trap false :: J'0 := List.suffix_cons _ _
           have hJe := hJ0.suffixK (List.suffix_refl _) hsuf
           have hb := hnd.join_body
-          simp only [Bool.false_eq_true, if_false] at hb
+          simp only [Bool.false_eq_true, ite_false] at hb
           exact (hW.walk h2 ρ (.mk ρ J 1 b false :: J) ρ' (.mk ρ' J'0 1 .trap false :: J'0) live (true :: jlive)
             SK hV henv (.pend henv hJe hb (hctx.ext hV) hJe) hd0' (by simp [hdj0]) hf0'
             (hnd.join_rest true fun e => nomatch e) (hk0.suffix (List.suffix_refl _) hsuf)).congr

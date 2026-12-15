@@ -115,7 +115,7 @@ theorem write_twice_bytes (m : Memory) (p q : Word → Bool) (A v : Word) :
       write_bytes_apart (w := .w64) (fun j hj e => h ⟨j, hj, e⟩)]
 
 /-- Some state (the layout lemmas below use a driver of it, whose numbers do not depend on it). -/
-def anyState : ByteEval.State := ⟨⟨fun _ => 0, Memory.flat⟩, 0, {}⟩
+def anyState : ByteEval.State := ⟨{ registers := fun _ => 0, memory := Memory.flat }, 0, {}⟩
 
 /-- The call top `C`, where the shell keeps its own bytes. -/
 abbrev cTop (L : Machine.Layout) : Word := UInt64.ofNat L.callTop
@@ -377,7 +377,7 @@ theorem head {s : ByteEval.State} (hrip : s.rip = addr ce 6 0) :
         (run_comp (run_one e5) (run_comp (run_one e6) (run_comp (run_one e7) (run_comp (run_one e8)
           (run_comp (run_one e9) (run_comp (run_one e10) (run_one e11))))))))))
     have hmem : s₀.core.memory = s.core.memory.write .w64 (R + UInt64.ofNat 16) B := hm
-    refine ⟨s₀, hrun, hmem, ?_, ?_, ?_, ?_, ?_, rfl⟩
+    refine ⟨s₀, hrun, hmem, ?_, ?_, ?_, ?_, ?_, rfl, rfl⟩
     · obtain ⟨offset, hsym, hc⟩ := mcallsTo ce (b := 6) (j := 11) (by decide) (name := initSymbol)
         (by rw [block_loop]; rfl) (s := s₀) rfl
       exact ⟨offset, hsym, hc⟩

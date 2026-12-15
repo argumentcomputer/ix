@@ -62,8 +62,8 @@ theorem app_at (hlow : ∀ m < n, FundRen X m) : Rel.AppSim X.P X.Q (RV X) n := 
         · have hu' : got'.length + (w :: ws').length < m := by simp at hvl hu ⊢; omega
           refine (SimUpTo.later fun _ _ => SimUpTo.ok (RV.clos (n := m) hρ (of_pw (hgot'.append hvs)) hb)).congr
             (fun k => ?_) (fun k => ?_)
-          · rw [applyN_clos]; simp only [hg, hu, if_true]
-          · rw [applyN_clos]; simp only [show got'.length < m by omega, hu', if_true]
+          · rw [applyN_clos]; simp only [hg, hu, ite_true]
+          · rw [applyN_clos]; simp only [show got'.length < m by omega, hu', ite_true]
         · have hall := hgot'.append hvs
           refine (SimUpTo.bind (d := fun r k => applyN X.P k r ((got ++ v :: vs').drop m))
             (d' := fun r k => applyN X.Q k r ((got' ++ w :: ws').drop m))
@@ -77,20 +77,20 @@ theorem app_at (hlow : ∀ m < n, FundRen X m) : Rel.AppSim X.P X.Q (RV X) n := 
               exact (SimUpTo.ok hr).congr (fun k => applyN_nil' X.P k r) (fun k => applyN_nil' X.Q k r')
             · exact ih _ (by simp at hnil hlen ⊢; omega) (Nat.le_refl _) hr (hall.drop m)
           · rw [applyN_clos]
-            simp only [hg, hu, if_true, if_false]
+            simp only [hg, hu, ite_true, ite_false]
             cases k with
             | zero => rfl
             | succ k => simp only [later_succ, enter]
           · rw [applyN_clos]
-            simp only [show got'.length < m by omega, if_true,
-              show ¬ (got'.length + (w :: ws').length < m) by simp at hvl hu ⊢; omega, if_false]
+            simp only [show got'.length < m by omega, ite_true,
+              show ¬ (got'.length + (w :: ws').length < m) by simp at hvl hu ⊢; omega, ite_false]
             cases k with
             | zero => rfl
             | succ k => simp only [later_succ, enter]
       · refine (SimUpTo.later (c₁ := fun _ => (.stuck : Result Val)) (c₂ := fun _ => .stuck)
           fun _ _ => SimUpTo.stuck _).congr (fun k => ?_) (fun k => ?_)
-        · rw [applyN_clos]; simp only [hg, if_false]
-        · rw [applyN_clos]; simp only [show ¬ got'.length < m by omega, if_false]
+        · rw [applyN_clos]; simp only [hg, ite_false]
+        · rw [applyN_clos]; simp only [show ¬ got'.length < m by omega, ite_false]
 
 theorem call_at (hlow : ∀ m < n, FundRen X m) : CallRen X n := by
   intro g hgS vs ws hvs
@@ -104,11 +104,11 @@ theorem call_at (hlow : ∀ m < n, FundRen X m) : CallRen X n := by
     · have hl' : ws.length = gd.ps.length := by rw [hvl, hl]
       refine (SimUpTo.later fun i hi => hlow i (by omega) hvs.reverse .nil gd.body
         (X.closed g gd hgS hP)).congr (fun k => ?_) (fun k => ?_)
-      · simp only [callVal, hl, if_true]
-      · simp only [callVal, hl', if_true]
+      · simp only [callVal, hl, ite_true]
+      · simp only [callVal, hl', ite_true]
     · have hl' : ¬ ws.length = gd.ps.length := by rw [hvl]; exact hl
       refine (SimUpTo.stuck _).congr (fun k => ?_) (fun _ => rfl)
-      simp only [callVal, hl, if_false]
+      simp only [callVal, hl, ite_false]
 
 theorem glob_at (hlow : ∀ m < n, FundRen X m) : GlobRen X n := by
   intro g hgS

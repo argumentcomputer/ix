@@ -346,7 +346,7 @@ theorem unwind_progress {checked : Checked} {output : Encode.Output} {externals 
       refine ⟨⟨state.core.setReg .rsp sp, state.rip + UInt64.ofNat (instructionSize (.unwind source)), state.flags⟩,
         ?_, ?_, nextRunning, ?_⟩
       · rw [step_decoded address small accepted, Encode.execute_linear linear, unwindRow_exec, physicalRead]
-      · refine ⟨(related.core.setReg .rsp sp).registers, related.core.memory, ?_⟩
+      · refine ⟨(related.core.setReg .rsp sp).registers, related.core.xmms, related.core.memory, ?_⟩
         exact related.core.frames.suffix (cutAt_suffix hcut)
       · refine ⟨_, pcOffset_next found located, ?_⟩
         simp [address, UInt64.ofNat_add, UInt64.add_assoc]
@@ -400,7 +400,7 @@ theorem call_progress {checked : Checked} {output : Encode.Output} {externals : 
   refine ⟨physicalAfter, physicalStep, ?_⟩
   rw [sourceStep]
   refine ⟨?_, related.running, _, target_entry targetBound, rfl⟩
-  refine ⟨(related.core.setReg .rsp _).registers, ?_, ?_⟩
+  refine ⟨(related.core.setReg .rsp _).registers, related.core.xmms, ?_, ?_⟩
   · exact related.core.memory.write_different _ _ _ 8
   · intro frame member
     change frame ∈ _ :: machine.returns at member
@@ -451,7 +451,7 @@ theorem ret_progress {checked : Checked} {output : Encode.Output} {externals : E
   rw [sourceStep]
   refine ⟨?_, related.running, offset, continuation, rfl⟩
   have core := related.core.setReg .rsp (frame.returnSlot + 8)
-  refine ⟨core.registers, core.memory, ?_⟩
+  refine ⟨core.registers, core.xmms, core.memory, ?_⟩
   intro remaining member
   exact core.frames remaining (by simp [returns, member])
 
@@ -469,11 +469,12 @@ theorem chainSlotWrites_nil (core : Core) : ∀ (slots : List Slot) (args : List
   | slot :: slots, arg :: args, noMem => by
       have here := noMem arg List.mem_cons_self
       have tail := chainSlotWrites_nil core slots args (fun a member => noMem a (List.mem_cons_of_mem _ member))
-      obtain ⟨kinds, width, role⟩ := slot
+      obtain ⟨kinds, width, role, vec⟩ := slot
       cases arg with
       | mem address => simp [Arg.isMem] at here
-      | reg register => cases role <;> simp [slotWrites, tail, Arg.access]
-      | imm value => cases role <;> simp [slotWrites, tail, Arg.access]
+      | reg register => cases role <;> simp [slotWrites, tail, Arg.accessBytes]
+      | imm value => cases role <;> simp [slotWrites, tail, Arg.accessBytes]
+      | xmm register => cases role <;> simp [slotWrites, tail, Arg.accessBytes]
 
 theorem chainSlotReads_nil (core : Core) : ∀ (slots : List Slot) (args : List Arg),
     (∀ arg ∈ args, arg.isMem = false) → slotReads core slots args = []
@@ -482,11 +483,12 @@ theorem chainSlotReads_nil (core : Core) : ∀ (slots : List Slot) (args : List 
   | slot :: slots, arg :: args, noMem => by
       have here := noMem arg List.mem_cons_self
       have tail := chainSlotReads_nil core slots args (fun a member => noMem a (List.mem_cons_of_mem _ member))
-      obtain ⟨kinds, width, role⟩ := slot
+      obtain ⟨kinds, width, role, vec⟩ := slot
       cases arg with
       | mem address => simp [Arg.isMem] at here
-      | reg register => cases role <;> simp [slotReads, tail, Arg.access]
-      | imm value => cases role <;> simp [slotReads, tail, Arg.access]
+      | reg register => cases role <;> simp [slotReads, tail, Arg.accessBytes]
+      | imm value => cases role <;> simp [slotReads, tail, Arg.accessBytes]
+      | xmm register => cases role <;> simp [slotReads, tail, Arg.accessBytes]
 
 theorem chainRow_writes {o : Op} {args : List Arg} (noMem : ∀ arg ∈ args, arg.isMem = false)
     (stack : (desc o).stack = .none) (core : Core) : o.writes args core = [] := by

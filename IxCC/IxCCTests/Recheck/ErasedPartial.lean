@@ -104,7 +104,7 @@ def csimpCase (a : Assert) (hk : IxCCTests.Recheck.Erased.Hooks) : IO (Array Str
     let ta := IxCCTests.Src.Builder.fakeAddr (thm + 4000000)
     let stmt := Src.Term.mkApps (.const eq [.succ .zero])
       [(cTy, .strict, .rel), (.const f us, .strict, .rel), (.const cId us, .strict, .rel)]
-    let Pf := Pf.push { ref := .member ta 0, addr := ta, decl := .defn .thm .safe cl stmt (.natLit 0) }
+    let Pf := Pf.push { ref := .member ta 0, addr := ta, decl := Src.Decl.thmOfTerm .safe cl stmt (.natLit 0) }
     let (hd, args) := vb.spine
     let hd' := match hd with
       | .const _ vs => Src.Term.const f vs

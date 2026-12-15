@@ -4,17 +4,16 @@ import IxCC.Ground.ExtraCheck
 /-!
 # Route M (`LetTyped`): Decidable `Denotes`-free grounding for `let`-under-binder (`IxCC.Ground.LetTyped`)
 
-Widens `corrStrSPB` / `evalSites` / `spinesPs` / `headRegimeSB` without modifying any landed
-decider (`corrSB`, `corrStrSPB`, `evalSites`, `groundCheck*` remain untouched so every existing
-`tests-grounding` assertion is preserved).
+The typed-let counterparts of `corrSB` / `evalSites` / `spinesPs` / `headRegimeSB`, and the
+default family's check over them (`groundCheckWPL`).
 
 When a Src `let x := v; b` has a kernel copy `zcopy b e = some v'` that occurs neither at depth 0
 (`subAt0B`), nor in the closure-capture shape (`cloShapeB`), nor under closed inhabited λ-domains
 (`witSite?`) — e.g. `v'` only appears under a dependent `dite` branch `λ (h : c = true) => … v' …`
 or a dependent `match` arm over a non-closed domain — `letTypedSite? b e = some v'` fires:
 
-* **`TermCorrL` & `corrLetSB`**: extends `corrStrSPB` with the `letTyped` fallback (`corrLetSB`
-  matches `v` against `v'` in the `let`'s own context `σ`).
+* **`TermCorrL` & `corrLetSB`**: extends `corrSB` with string literals and the `letTyped` fallback
+  (`corrLetSB` matches `v` against `v'` in the `let`'s own context `σ`).
 * **`letInfer` / `letSort` / `letCheck` / `letFits`**: extends `DirectCheck`'s `dInfer` with
   structure projections (`.proj T i e0`, sound by `Model.proj_type` in `IxCCGrounding.LetTyped`),
   reusing `DirectCheck`'s `whnfD` and `convD` directly.
@@ -129,7 +128,7 @@ inductive TermCorrL (κ : CId → KKey) (lps : List Nat) : Sig → Term → KExp
       TermCorrL κ lps σ v v' →
       TermCorrL κ lps (some v' :: σ) b e → TermCorrL κ lps σ (.letE nonDep m r ty v b) e
 
-/-- **`TermCorrL`, decided**: `corrStrSPB` widened with the `letTyped` fallback. -/
+/-- **`TermCorrL`, decided**: `corrSB` widened with string literals and the `letTyped` fallback. -/
 def corrLetSB (κ : CId → KKey) (lps : List Nat) : Sig → Term → KExpr → Bool
   | σ, .var i, e => match σ[i]? with | some (some e') => decide (e' = e) | _ => false
   | _, .sort u, .sort l => univCorrB lps u l
@@ -236,53 +235,6 @@ theorem termCorrL_of_check {κ : CId → KKey} {lps : List Nat} :
     | lit l => cases l <;> simp [corrLetSB] at h; subst h; exact .strLit
     | _ => simp [corrLetSB] at h
 
-/-- Every term accepted by `corrStrSPB` is also accepted by `corrLetSB`. -/
-theorem corrLetSB_of_corrStrSPB {κ : CId → KKey} {lps : List Nat} :
-    ∀ (σ : Sig) (t : Term) (e : KExpr),
-      corrStrSPB κ lps σ t e = true → corrLetSB κ lps σ t e = true := by
-  intro σ t
-  induction t generalizing σ with
-  | var i => intro e h; exact h
-  | sort u => intro e h; cases e <;> exact h
-  | const c us => intro e h; cases e <;> exact h
-  | app f a _ _ ihf iha =>
-    intro e h
-    cases e <;> simp only [corrStrSPB, corrLetSB, Bool.and_eq_true, Bool.false_eq_true] at h ⊢
-    exact ⟨ihf _ _ h.1, iha _ _ h.2⟩
-  | lam _ d b ihd ihb =>
-    intro e h
-    cases e <;> simp only [corrStrSPB, corrLetSB, Bool.and_eq_true, Bool.false_eq_true] at h ⊢
-    exact ⟨ihd _ _ h.1, ihb _ _ h.2⟩
-  | pi _ d c ihd ihc =>
-    intro e h
-    cases e <;> simp only [corrStrSPB, corrLetSB, Bool.and_eq_true, Bool.false_eq_true] at h ⊢
-    exact ⟨ihd _ _ h.1, ihc _ _ h.2⟩
-  | proj s i x ih =>
-    intro e h
-    cases e <;> simp only [corrStrSPB, corrLetSB, Bool.and_eq_true, Bool.false_eq_true] at h ⊢
-    exact ⟨h.1, ih _ _ h.2⟩
-  | natLit n => intro e h; cases e with | lit l => cases l <;> exact h | _ => exact h
-  | strLit s => intro e h; cases e with | lit l => cases l <;> exact h | _ => exact h
-  | letE _ _ _ _ v b _ ihv ihb =>
-    intro e h
-    simp only [corrStrSPB, corrLetSB] at h ⊢
-    cases hz : zcopy b e with
-    | none => simp only [hz] at h ⊢; exact ihb _ _ h
-    | some v' =>
-      simp only [hz, Bool.and_eq_true] at h ⊢
-      refine ⟨?_, ihb _ _ h.2⟩
-      have hv := h.1
-      cases h1 : subAt0B v' e with
-      | true => simp only [h1, ↓reduceIte] at hv ⊢; exact ihv _ _ hv
-      | false =>
-        simp only [h1, Bool.false_eq_true, ↓reduceIte] at hv ⊢
-        cases h2 : cloShapeB b e v' with
-        | true => simp only [h2, ↓reduceIte] at hv ⊢; exact ihv _ _ hv
-        | false =>
-          simp only [h2, Bool.false_eq_true, ↓reduceIte] at hv ⊢
-          cases h3 : witSite? b e with
-          | none => simp [h3] at hv
-          | some p => simp only [h3] at hv ⊢; exact ihv _ _ hv
 
 /-! ## Parallel walks with `letTypedSite?` -/
 
@@ -650,5 +602,51 @@ def letWitLB (p : Program) (env : KEnv) (κ : CId → KKey) (c : CId) : Bool :=
       (witDomsL v val).all (witnessB env)
     | _, _ => true
   | _ => true
+
+
+/-! ## The Pc family with the typed-let correspondence (`groundCheckWPL`)
+
+The default family's check with the `let` correspondence read by `corrLetSB`: a `let` whose copy
+is at none of the three syntactic placements (depth 0, closure capture, witnessed λ path) is
+related in the `let`'s own context, and `letTypedCheckB` decides that each such copy denotes there
+(and, where the `let` is relevant, has a graded reading). -/
+
+/-- **The conjuncts of the Pc family with the typed-let correspondence**: `checkPartsWP` with
+`"eqnCorr"`, `"valueCorr"` and `"letWit"` read through `corrLetSB` and `witDomsL`, plus
+`"letTyped"` (`letTypedCheckB`). -/
+def checkPartsWPL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "eqnCorr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
+    else if nb.1 = "valueCorr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
+    else if nb.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
+    else nb) ++
+  [("letTyped", letTypedCheckB p env κ lpsOf ann Sl)]
+
+/-- **The Pc family's check with the typed-let correspondence**: `checkPartsWPL` and
+`punitSortB` on `Sl`. -/
+def groundCheckWPL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsWPL p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
+
+/-! ## `.csimp` + `Quot` widened typed-let check -/
+
+/-- **The typed-let conjuncts widened for `.csimp` and `Quot`**: `checkPartsWPL` with
+`"noCsimp"` replaced by `"csimpOk"` (`csimpOkAllB`), `"declOk"` replaced by `"declOkQuot"`
+(`declOkWithQuotB`), plus `"quotOk"` (`quotOkAllB`) and `"csimpOkClosed"` (`csimpOkClosedB`). -/
+def checkPartsWPLCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsWPL p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "noCsimp" then ("csimpOk", csimpOkAllB p env κ lpsOf Sl)
+    else if nb.1 = "declOk" then ("declOkQuot", Sl.all (declOkWithQuotB p env κ admittedClasses))
+    else nb) ++
+  [("quotOk", quotOkAllB p env κ lpsOf Sl),
+   ("csimpOkClosed", csimpOkClosedB p ann Sl)]
+
+/-- **The typed-let check widened for `.csimp` and `Quot`**: `checkPartsWPLCsimpQuot` and
+`punitSortB` on `Sl`. -/
+def groundCheckWPLCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsWPLCsimpQuot p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
 
 end IxCC.Grounding

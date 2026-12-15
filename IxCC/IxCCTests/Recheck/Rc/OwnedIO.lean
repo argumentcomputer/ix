@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.Produce
+import IxCC.Recheck.Codec.RcCertFile
 import IxCCTests.Recheck.Rc.ReplayIO
 import IxCCTests.Own.Owned.Live
 import IxCCTests.Own.Owned.Mutate
@@ -7,7 +8,7 @@ import IxCCTests.Own.Owned.Mutate
 
 Since heap stage 2's second milestone, certificate admission (`Own.Plain.Certificate.admit`) runs the
 ownership checker (`Own.Plain.checkOwned`), which judges any placement of `inc`/`dec`, behind the
-captured-work budget (`Anf.maxCapturedWork`). Against the complete verifier (`RcReplay.run`) and
+captured-work budget (`Own.Plain.Certificate.capturedBudget`). Against the complete verifier (`RcReplay.runUnified`) and
 native runs of the objects it validates:
 
 * **a correct placement other than the canonical one** (the liveness producer's, `Live`, untrusted)
@@ -19,10 +20,11 @@ native runs of the objects it validates:
 * **the two cases the canonical producer never emits**, each in an admitted certificate whose
   object runs correctly: an `inc`/`dec` pair on an immediate, and the `inc` of a projected
   (borrowed) variable moved past the next binding;
-* **the budget** (`fixtures/rc/budget`): past the limit, the plain-RC producer refuses with
-  `own.cert.budget` (the measured work and the limit in the message), a certificate made by hand
-  is refused by the verifier with it, and the automatic policy compiles under the immortal policy
-  carrying that reason; within the limit, plain RC compiles, verifies and runs; acceptance at two
+* **the budget** (`fixtures/rc/budget`): `fanOver`'s canonical certificate is past the base
+  (`Anf.maxCapturedWork`), refused there with `own.cert.budget` (the measured work and the limit in
+  the message), and within the program's budget (`Own.Plain.Certificate.capturedBudget`, linear in
+  its nodes), where it compiles, verifies and runs; `fanUnder`, within the base, compiles, verifies
+  and runs under plain RC; acceptance at two
   budgets around the measured work (`admit_mono`, `checkBudget_ok`). -/
 
 set_option autoImplicit false
@@ -33,21 +35,24 @@ open IxCCTests.Recheck.Rc.Fixtures
 
 def fail {α : Type} (msg : String) : IO α := throw (IO.userError msg)
 
-/-- The plain-RC certificate for any ownership map: `finishPlainRcCert` with `bodies` in place of
-the canonical map and without its admission (test-only and untrusted: the verifier decides). -/
+/-- The plain-RC certificate for any ownership map: `finishPlainRcWith` with `bodies` in place of
+the canonical map and without its admission (test-only and untrusted: the verifier decides). It
+lowers as the replay (`RcReplay.runFrontUnified`) does, through
+`Cfg.Rc.Public.lowerUnifiedAuto`: the certificate's allocation outcomes are checked against that
+lowering's program, so any other lowering is refused at `alloc.shape`. -/
 def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
     (bodies : Src.NatMap Code) (borrows : Own.Plain.BorrowSigs := .leaf)
     (uniqs : Own.Plain.UniqSigs := .leaf) (useFull : Bool := false) :
     Except Recheck.Err Recheck.RcReplay.Cert := do
   let some candidate := Cfg.Rc.generate front.fir bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let lowered ← (Cfg.Rc.Public.lower { names := cfg.names } front.fir bodies candidate borrows uniqs).mapError
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir bodies candidate borrows uniqs).mapError
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
-  let rcEnv := layout.env cfg.env
+  let rcEnv := layout.arrEnv cfg.env
   let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Recheck.Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
@@ -55,8 +60,8 @@ def finishWith (cfg : Recheck.Config) (front : Recheck.RcReplay.ProducedFir)
   let stacked ← (Xv.Stacking.run allocated.program frames reps rcEnv).mapError
     (Recheck.Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
-  let own := if useFull then Own.Plain.Certificate.encodeFull front.fir bodies borrows uniqs
-    else Own.Plain.Certificate.encodeWith bodies borrows
+  let own := if useFull then Own.Plain.Certificate.proposalFull front.fir bodies borrows uniqs
+    else Own.Plain.Certificate.proposalWith bodies borrows
   pure { base := { table := front.tableCert, relevance := front.relevance, mid := front.mid
                    alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
          own }
@@ -168,16 +173,18 @@ def front (root : String) : IO Front := do
 def admitAndRun (logs : FilePath) (label root : String) (fr : Front) (m : Src.NatMap Code) :
     IO Recheck.RcReplay.Artifact := do
   let cert ← IO.ofExcept ((finishWith fr.cfg fr.front m).mapError (·.render))
-  let artifact ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program cert).mapError
+  let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program cert).mapError
     fun e => s!"{label}: the verifier refused: {e.render}")
   let _ ← runNative logs label artifact (listCases root) (listWant root)
   return artifact
 
 /-! ## The tests -/
 
-/-- A correct placement other than the canonical one: refused by the old check, admitted, emitted
-by production `RcReplay.produce`, and its object (another than the canonical certificate's) returns
-every value; each case's heap high water is printed beside the canonical object's. -/
+/-- A correct placement other than the canonical one: refused by the old check, admitted, and its
+object (another than the canonical certificate's) returns every value; each case's heap high water
+is printed beside the canonical object's. Production `RcReplay.produce` emits the FBIP liveness
+object: the deep-unique placement is proposed only for `@[no_rc]` code and written contracts
+FBIP does not honour, and these roots carry neither. -/
 def liveness (logs : FilePath) : IO Unit := do
   for root in roots do
     let fr ← front root
@@ -186,15 +193,15 @@ def liveness (logs : FilePath) : IO Unit := do
     if Own.Plain.checkPlainMap fr.front.fir live then
       fail s!"{root}: the canonical check accepts the liveness map"
     let cert ← IO.ofExcept ((finishWith fr.cfg fr.front live).mapError (·.render))
-    let artifact ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program cert).mapError
+    let artifact ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program cert).mapError
       fun e => s!"{root}: the verifier refused the liveness placement: {e.render}")
     let (liveB, liveSigs) := Own.Plain.Live.liveMapWith fr.front.fir
     let liveCertB ← IO.ofExcept ((finishWith fr.cfg fr.front liveB liveSigs).mapError (·.render))
-    let liveArtB ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program liveCertB).mapError
+    let liveArtB ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program liveCertB).mapError
       fun e => s!"{root}: the verifier refused the borrowed liveness placement: {e.render}")
     let (liveF, liveFB, liveFU) := Own.Plain.Live.liveMapFull fr.front.fir
     let liveCertF ← IO.ofExcept ((finishWith fr.cfg fr.front liveF liveFB liveFU true).mapError (·.render))
-    let liveArtF ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program liveCertF).mapError
+    let liveArtF ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program liveCertF).mapError
       fun e => s!"{root}: the verifier refused the FBIP liveness placement: {e.render}")
     let (_, prodArt) ← IO.ofExcept ((Recheck.RcReplay.produce (ReplayIO.config root) fr.input).mapError
       (·.render))
@@ -203,7 +210,7 @@ def liveness (logs : FilePath) : IO Unit := do
     let _ ← runNative logs s!"live-borrow-{root}" liveArtB (listCases root) (listWant root)
     let fbipHigh ← runNative logs s!"live-fbip-{root}" liveArtF (listCases root) (listWant root)
     let canonicalCert ← IO.ofExcept ((finishWith fr.cfg fr.front fr.canonical).mapError (·.render))
-    let canonicalArt ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program canonicalCert).mapError
+    let canonicalArt ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program canonicalCert).mapError
       fun e => s!"{root}: the verifier refused the canonical placement: {e.render}")
     if canonicalArt.backend.object == artifact.backend.object then
       fail s!"{root}: the liveness certificate's object is the canonical certificate's"
@@ -233,8 +240,8 @@ def wrongPlacements : IO Unit := do
             unless kind.expected reason do continue
             let canonicalCert ← IO.ofExcept ((Recheck.RcReplay.produce (ReplayIO.config root) fr.input).mapError
               (·.render))
-            let cert := { canonicalCert.1 with own := Own.Plain.Certificate.encode m' }
-            match Recheck.RcReplay.run fr.cfg fr.input.program cert with
+            let cert := { canonicalCert.1 with own := Own.Plain.Certificate.proposal m' }
+            match Recheck.RcReplay.runUnified fr.cfg fr.input.program cert with
             | .ok _ => fail s!"{kind.name} ({root}, {mname}, f{f}, site {target}): the verifier accepted a wrong placement"
             | .error e =>
               let want := s!"own.cert.check: ownership proposal refused: {reason}"
@@ -260,7 +267,7 @@ def neverEmitted (logs : FilePath) : IO Unit := do
         unless Own.Plain.checkOwned fr.front.fir m' do continue
         let artifact ← admitAndRun logs s!"{label}-{root}" root fr m'
         let base ← IO.ofExcept ((finishWith fr.cfg fr.front m).mapError (·.render))
-        let baseArt ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program base).mapError (·.render))
+        let baseArt ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program base).mapError (·.render))
         let same := baseArt.backend.object == artifact.backend.object
         IO.println s!"PASS {label} ({root}, {mname} map edited): admitted, {(listCases root).length} values; object {if same then "identical to" else "differs from"} the unedited map's"
         done := true
@@ -293,33 +300,31 @@ def budget (logs : FilePath) : IO Unit := do
   let guard ← IO.Process.output {
     cmd := "sha256sum", args := #["--status", "--check", (budgetDir / "manifest.sha256").toString] }
   unless guard.exitCode == 0 do fail "RC budget input fixture identity changed"
-  let limit := Anf.maxCapturedWork
-  -- `fanOver`: canonical placement exceeds the captured-work budget; liveness shrinks join captures
-  -- below the budget, while both the explicit canonical certificate and a liveness-exceeding
-  -- synthetic FIR program are refused with `own.cert.budget`.
+  let base := Anf.maxCapturedWork
+  -- `fanOver`: canonical placement is past the program-independent part of the budget
+  -- (`Anf.maxCapturedWork`) and within the program's budget (`capturedBudget`, linear in its
+  -- nodes): refused at the base, admitted, compiled and run at the default.
   let input ← budgetSource "fanOver"
   let cfg0 : Recheck.Config := { names := ["fanOver"] }
   let cfg := cfg0.forInput input
   let fr ← IO.ofExcept ((Recheck.RcReplay.produceFir cfg input).mapError (·.render))
+  let limit := Own.Plain.Certificate.capturedBudget fr.fir
   let canonicalOwn := Own.Plain.Program.canonicalForSrc fr.src fr.fir
   let canonical := canonicalOwn.bodies
   let work := Own.Plain.Certificate.capturedWork canonical
-  unless work > limit do fail s!"fanOver: canonical captured work {work} is within the limit {limit}"
-  let .error want := Own.Plain.Certificate.checkBudget limit canonical | fail "fanOver: within budget"
+  unless base < work && work ≤ limit do
+    fail s!"fanOver: canonical captured work {work} is not between the base {base} and the budget {limit}"
+  let .error want := Own.Plain.Certificate.checkBudget base canonical | fail "fanOver: within the base"
   unless (want.splitOn s!"take {work} captured tokens").length > 1 &&
-      (want.splitOn s!"past the limit {limit}").length > 1 do
+      (want.splitOn s!"past the limit {base}").length > 1 do
     fail s!"fanOver: the budget refusal does not name the work and the limit: {want}"
-  let refusedWith (label : String) (r : Except Recheck.Err Unit) : IO Unit := do
-    match r with
-    | .ok () => fail s!"{label}: accepted past the budget"
-    | .error e =>
-      unless e.stage == .cert && e.code == "own.plain" && e.message == want do
-        fail s!"{label}: expected cert/own.plain: {want}, got {e.render}"
-  refusedWith "fanOver canonical finishPlainRcWith"
-    ((Recheck.RcReplay.finishPlainRcWith cfg fr canonicalOwn).map fun _ => ())
   let handMade ← IO.ofExcept ((finishWith cfg fr canonical).mapError (·.render))
-  refusedWith "fanOver hand-made canonical certificate"
-    ((Recheck.RcReplay.run cfg input.program handMade).map fun _ => ())
+  match Own.Plain.Certificate.admit fr.fir handMade.own base with
+  | .ok _ => fail "fanOver canonical: admitted at the base budget"
+  | .error e => unless e == want do fail s!"fanOver canonical at the base: expected {want}, got {e}"
+  let canonArt ← IO.ofExcept
+    ((Recheck.RcReplay.runUnified cfg input.program handMade).mapError (·.render))
+  let _ ← runNative logs "budget-fanOver-canonical" canonArt fanCases (fanWant "fanOver")
   -- Under liveness, `fanOver` drops the 2 dead captures per fan function and fits within `limit`.
   let (overCert, overArt) ← IO.ofExcept ((Recheck.RcReplay.produce cfg0 input).mapError (·.render))
   let (overBodies, _, _) ← IO.ofExcept (Own.Plain.Certificate.decodeFull fr.fir overCert.own)
@@ -329,7 +334,7 @@ def budget (logs : FilePath) : IO Unit := do
   let _ ← runNative logs "budget-fanOver-live" overArt fanCases (fanWant "fanOver")
   match ← IO.ofExcept ((Recheck.RcReplay.produceAuto cfg0 input).mapError (·.render)) with
   | .plainRc autoCert autoArt _ =>
-    unless autoCert.toText == overCert.toText && autoArt.backend.object == overArt.backend.object do
+    unless autoCert.toBytes == overCert.toBytes && autoArt.backend.object == overArt.backend.object do
       fail "fanOver --rc auto: .plainRc result differs from RcReplay.produce"
   | .immortal _ _ _ reason =>
     fail s!"fanOver --rc auto: unexpectedly fell back to immortal: {reason.render}"
@@ -343,11 +348,11 @@ def budget (logs : FilePath) : IO Unit := do
     let liveV1 := Own.Plain.Live.liveMap fr.fir
     let v1Work := Own.Plain.Certificate.capturedWork liveV1
     unless v1Work > 0 do fail "fanOver (v1 liveness): expected positive captured work"
-    match Own.Plain.Certificate.admit fr.fir (Own.Plain.Certificate.encode liveV1) (v1Work - 1) with
+    match Own.Plain.Certificate.admit fr.fir (Own.Plain.Certificate.proposal liveV1) (v1Work - 1) with
     | .ok _ => fail "fanOver (v1 liveness): admitted under a budget below its work"
     | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver (v1 liveness): budget {v1Work - 1}: {e}"
   -- Synthetic budget-exceeding program even under liveness + borrows: duplicate one fan function
-  -- and mark all fan functions exported so their 198 parameters stay owned and captured work > limit.
+  -- and mark all fan functions exported so their 198 parameters stay owned and captured work > the base.
   let some fanFn := (List.range fr.fir.size).findSome? fun f => do
     let fd ← fr.fir.fun? f
     if fd.params.length ≥ 198 then some fd else none
@@ -359,18 +364,20 @@ def budget (logs : FilePath) : IO Unit := do
       exports := List.range (fr.fir.size + 1) }
   let (overLiveBodies, overLiveBorrows) := Own.Plain.Live.liveMapWith overLiveFir
   let overLiveWork := Own.Plain.Certificate.capturedWork overLiveBodies
-  unless overLiveWork > limit do
-    fail s!"fanOver+1: liveness captured work {overLiveWork} is still within limit {limit}"
-  match Own.Plain.Certificate.admit overLiveFir (Own.Plain.Certificate.encodeWith overLiveBodies overLiveBorrows) with
-  | .ok _ => fail "fanOver+1: liveness certificate admitted past the budget"
-  | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit: {e}"
-  match Recheck.RcReplay.finishPlainRcCert cfg { fr with fir := overLiveFir } with
-  | .ok _ => fail "fanOver+1: finishPlainRcCert accepted past the budget"
-  | .error e =>
-    unless e.stage == .cert && e.code == "own.plain" && e.message.startsWith "own.cert.budget: " do
-      fail s!"fanOver+1 finishPlainRcCert: expected cert/own.plain own.cert.budget, got {e.render}"
-  IO.println s!"PASS budget past the limit (fanOver canonical {work} > {limit}, fanOver+1 liveness {overLiveWork} > {limit}): refused by producer and verifier; liveness shrinks fanOver to {overWork} ≤ {limit} and runs cleanly"
-  -- within the limit
+  let overLiveLimit := Own.Plain.Certificate.capturedBudget overLiveFir
+  unless base < overLiveWork && overLiveWork ≤ overLiveLimit && limit < overLiveLimit do
+    fail s!"fanOver+1: liveness captured work {overLiveWork} is not between the base {base} and its budget {overLiveLimit} (fanOver's {limit})"
+  let overLiveP := Own.Plain.Certificate.proposalWith overLiveBodies overLiveBorrows
+  match Own.Plain.Certificate.admit overLiveFir overLiveP base with
+  | .ok _ => fail "fanOver+1: liveness certificate admitted past the base budget"
+  | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit at the base: {e}"
+  match Own.Plain.Certificate.admit overLiveFir overLiveP (overLiveWork - 1) with
+  | .ok _ => fail "fanOver+1: liveness certificate admitted below its work"
+  | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanOver+1 admit below its work: {e}"
+  unless (Own.Plain.Certificate.admit overLiveFir overLiveP).isOk do
+    fail "fanOver+1: liveness certificate refused at its budget"
+  IO.println s!"PASS budget past the base (fanOver canonical {work}, fanOver+1 liveness {overLiveWork} > {base}): refused at the base, canonical fanOver within its budget {limit} compiles and runs; liveness shrinks fanOver to {overWork}"
+  -- within the base
   let input ← budgetSource "fanUnder"
   let cfg0 : Recheck.Config := { names := ["fanUnder"] }
   let cfg := cfg0.forInput input
@@ -378,12 +385,12 @@ def budget (logs : FilePath) : IO Unit := do
   let fr ← IO.ofExcept ((Recheck.RcReplay.produceFir cfg input).mapError (·.render))
   let canonUnder := (Own.Plain.Program.canonicalForSrc fr.src fr.fir).bodies
   let canonWork := Own.Plain.Certificate.capturedWork canonUnder
-  unless canonWork ≤ limit && canonWork + fanFunctions * (fanLeaves + 1) > limit do
-    fail s!"fanUnder: canonical captured work {canonWork} is not just within the limit {limit}"
+  unless canonWork ≤ base && canonWork + fanFunctions * (fanLeaves + 1) > base do
+    fail s!"fanUnder: canonical captured work {canonWork} is not just within the base {base}"
   let (bodies, _, _) ← IO.ofExcept (Own.Plain.Certificate.decodeFull fr.fir cert.own)
   let work := Own.Plain.Certificate.capturedWork bodies
-  unless work ≤ canonWork && work ≤ limit do
-    fail s!"fanUnder: liveness captured work {work} exceeds canonical {canonWork} or limit {limit}"
+  unless work ≤ canonWork && work ≤ base do
+    fail s!"fanUnder: liveness captured work {work} exceeds canonical {canonWork} or base {base}"
   let _ ← runNative logs "budget-fanUnder" artifact fanCases (fanWant "fanUnder")
   if work > 0 then
     match Own.Plain.Certificate.admit fr.fir cert.own (work - 1) with
@@ -391,11 +398,11 @@ def budget (logs : FilePath) : IO Unit := do
     | .error e => unless e.startsWith "own.cert.budget: " do fail s!"fanUnder: budget {work - 1}: {e}"
   let some p := (Own.Plain.Certificate.admit fr.fir cert.own work).toOption |
     fail "fanUnder: refused at a budget equal to its work"
-  let some p' := (Own.Plain.Certificate.admit fr.fir cert.own limit).toOption |
+  let some p' := (Own.Plain.Certificate.admit fr.fir cert.own).toOption |
     fail "fanUnder: refused at the default budget"
   unless Own.Plain.bodyMapEq p.bodies p'.bodies && Own.Plain.bodyMapEq p.bodies bodies do
     fail "fanUnder: admitted as different programs at two budgets"
-  IO.println s!"PASS budget within the limit (fanUnder, liveness {work} ≤ canonical {canonWork} ≤ {limit}): compiles, verifies, {fanCases.length} values; admitted at {work} and {limit}"
+  IO.println s!"PASS budget within the base (fanUnder, liveness {work} ≤ canonical {canonWork} ≤ {base}): compiles, verifies, {fanCases.length} values; admitted at {work} and at its budget"
 
 /-! ## A join's captured list reordered -/
 
@@ -435,14 +442,14 @@ def capturedOrder (logs : FilePath) : IO Unit := do
     let cfg0 : Recheck.Config := { names := fr.cfg.names }
     let (prodCert, prodArt) ← IO.ofExcept ((Recheck.RcReplay.produce cfg0 fr.input).mapError
       (·.render))
-    let swapped := { prodCert with own := Own.Plain.Certificate.encode m' }
-    let withProdDecisions ← match Recheck.RcReplay.run fr.cfg fr.input.program swapped with
+    let swapped := { prodCert with own := Own.Plain.Certificate.proposal m' }
+    let withProdDecisions ← match Recheck.RcReplay.runUnified fr.cfg fr.input.program swapped with
       | .ok art => do
         let _ ← runNative logs s!"order-prod-decisions-{root}" art cases want
         pure s!"validated, object {if art.backend.object == prodArt.backend.object then "identical to" else "different from"} the liveness one, values right"
       | .error e => pure s!"refused at {e.stage.name}/{e.code}"
     let fresh ← IO.ofExcept ((finishWith fr.cfg fr.front m').mapError (·.render))
-    let art ← IO.ofExcept ((Recheck.RcReplay.run fr.cfg fr.input.program fresh).mapError
+    let art ← IO.ofExcept ((Recheck.RcReplay.runUnified fr.cfg fr.input.program fresh).mapError
       fun e => s!"{root}: the reordered map with its own decisions was refused: {e.render}")
     let _ ← runNative logs s!"order-fresh-decisions-{root}" art cases want
     IO.println s!"PASS reordered captured list ({root}): admitted; with the liveness backend decisions {withProdDecisions}; with its own decisions validated, object {if art.backend.object == prodArt.backend.object then "identical to" else "different from"} the liveness one, {cases.length} values right"

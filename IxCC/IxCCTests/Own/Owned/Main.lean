@@ -195,7 +195,7 @@ def root (t : Totals) (label : String) (F : Fir.Program) (canonical : Src.NatMap
   match checkMapE F live with
   | .error e => return t.fail s!"{label}: the liveness map is refused: {e}"
   | .ok () => t := { t with liveAccepted := t.liveAccepted + 1 }
-  match Certificate.decode F (Certificate.encode live) with
+  match Certificate.decode F (Certificate.proposal live) with
   | .ok back => unless bodyMapEq back live do t := t.fail s!"{label}: liveness certificate round trip differs"
   | .error e => t := t.fail s!"{label}: liveness certificate does not decode: {e}"
   if (Cfg.Rc.generate F live).isNone then t := t.fail s!"{label}: Cfg declines the liveness map"

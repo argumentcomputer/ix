@@ -199,7 +199,7 @@ def knuthLoopInv (rem vn q : Array UInt64) (vn1 vn2 inv : UInt64) :
 Uses Möller–Granlund `invert21` + `knuthLoopInv` exclusively (zero duplicate Knuth loop). -/
 def divModKnuthRaw (u v : Array UInt64) : Array UInt64 × Array UInt64 × Nat :=
   let n := v.size
-  let s := (clz64 (getLimb v (n - 1))).toNat
+  let s := (clz64 (getLimb v (n - 1))).toUInt8.toNat
   let vn := shiftLeftSmall v s
   let vn1 := getLimb vn (n - 1)
   if hvn : (vn1 >>> (63 : UInt64)) ≠ 0 then
@@ -221,19 +221,22 @@ def divModKnuth (u v : Array UInt64) : Array UInt64 × Array UInt64 :=
 
 /-- O(1) exact single-limb quotient fast path for `BigNat.div` when `2 ≤ v.size` and
 `v.size ≤ u.size ≤ v.size + 1`. Extracts top normalized words `(u2, u1)` and `vn1`,
-computes `(qh, rh) = divWide64 u2 u1 vn1`, and returns `some (ofUInt64 qh)` whenever
-`qh ≤ rh` (which guarantees `qh * v ≤ u < (qh + 1) * v` without reading lower limbs!). -/
-def divQuick1 (u v : Array UInt64) : Option (Array UInt64) :=
+computes `(qh, rh) = divWide64 u2 u1 vn1`, and returns `ofUInt64 qh` whenever
+`qh ≤ rh` (which guarantees `qh * v ≤ u < (qh + 1) * v` without reading lower limbs!), and
+`#[]` when the fast path does not apply. A non-empty result is the quotient; `#[]` stands for
+"no quick quotient" (the caller `div` has `u ≥ v`, so the quotient is positive; a zero `qh` also
+falls back), which keeps the result a plain limb array instead of an `Option`. -/
+def divQuick1 (u v : Array UInt64) : Array UInt64 :=
   let n := v.size
-  if n < 2 || u.size < n || n + 1 < u.size then none
+  if n < 2 || u.size < n || n + 1 < u.size then #[]
   else
     let vTop := getLimb v (n - 1)
-    if vTop == 0 then none
+    if vTop == 0 then #[]
     else
       let s := clz64 vTop
       let uTop := getLimb u n
       let invS := (64 : UInt64) - s
-      if s != 0 && (uTop >>> invS) != 0 then none
+      if s != 0 && (uTop >>> invS) != 0 then #[]
       else
         let (vn1, u2, u1) :=
           if s == 0 then (vTop, uTop, getLimb u (n - 1))
@@ -243,8 +246,8 @@ def divQuick1 (u v : Array UInt64) : Option (Array UInt64) :=
              (getLimb u (n - 1) <<< s) ||| (getLimb u (n - 2) >>> invS))
         if h : u2 < vn1 then
           let (qh, rh) := divWide64 u2 u1 vn1 h
-          if qh ≤ rh then some (ofUInt64 qh) else none
-        else none
+          if qh ≤ rh then ofUInt64 qh else #[]
+        else #[]
 
 /-- Total multi-precision Euclidean division returning `(u / v, u % v)`.
 Matches Lean's `Nat.div` / `Nat.mod` on zero divisor: `divMod u 0 = (0, normalize u)`.
@@ -271,9 +274,8 @@ def div (u v : Array UInt64) : Array UInt64 :=
   else if cmp u' v' == .lt then #[]
   else if v'.size == 1 then (divMod1 u' (getLimb v' 0)).1
   else
-    match divQuick1 u' v' with
-    | some q => q
-    | none => normalize (divModKnuthRaw u' v').1
+    let q := divQuick1 u' v'
+    if q.size == 0 then normalize (divModKnuthRaw u' v').1 else q
 
 /-- Multi-precision remainder matching `Nat.mod` (`@[borrowed] u`, `@[borrowed] v`). -/
 @[inline] def mod (u v : Array UInt64) : Array UInt64 :=

@@ -17,7 +17,7 @@ on committed closures:
   is refused there too, the record named;
 * an unread proof is refused wherever a value could be taken as the theorem's
   proof (planted uses: the `eqn` and `csimp` checks, the unfolding table from a
-  certificate, the axiom-closure check on both its branches, an annotation
+  certificate, the axiom-closure walk and check, an annotation
   naming the value), and what only that proof names is not read;
 * a theorem reached by its statement and then by an equation's proof is read
   with its proof; an equation on a member of a reached mutual block fires;
@@ -119,7 +119,7 @@ def proofs (a : Assert) : IO (Array String) := do
   let some u := P.lookup use | throw (IO.userError "proof by statement: no useProof")
   expect a (P.byStatement.contains t) "proof by statement: the theorem is not recorded as read by its statement"
   expect a (match P.decl? t with
-      | some (.defn .thm .safe _ _ v) => v == Src.Term.unreadProof
+      | some (.thm .safe _ _ s) => s.expand == Src.Term.unreadProof
       | _ => false)
     "proof by statement: the theorem's stored value is not the unread proof"
   expect a (P.byStatement.toList.length == 1) s!"proof by statement: {P.byStatement.toList.length} theorems by statement"
@@ -138,15 +138,14 @@ def proofs (a : Assert) : IO (Array String) := do
   expect a (read (Src.Table.checkCsimp P m u t)) "a csimp entry on a theorem read by its statement"
   expect a (!Src.Table.checkAxiomWalk P (P.size * 2 + 16) [t] [])
     "the axiom-closure walk through a theorem read by its statement"
-  -- every axiom of `P` is standard, so this is the check's shortcut, which must not apply
-  expect a ((List.range P.size).all fun c => match P.decl? c with
-      | some (.axio ..) => Src.Table.isStandardAxiom P c
-      | _ => true)
-    "proof by statement: an axiom that is not standard (the next check would not reach its shortcut)"
+  expect a (match Src.Table.axiomWalk P (P.size * 2 + 16) [t] [] with
+      | .error (c, _) => c == t
+      | .ok () => false)
+    "the axiom-closure walk's refusal does not name the theorem read by its statement"
   expect a (match Src.Table.checkAxiomClosure P t with
       | .error _ => true
       | .ok () => false)
-    "the axiom-closure check (its all-standard shortcut) on a theorem read by its statement"
+    "the axiom-closure check on a theorem read by its statement"
   expect a (!Src.Table.checkAxiomClosureRoots { P with roots := P.roots ++ [(thm, t)] })
     "the axiom-closure check of the roots, a theorem read by its statement among them"
   expect a (match Src.Table.ofCert {} P { resolve := [(m, .eqn t)] } with
@@ -197,7 +196,7 @@ def reread (a : Assert) : IO (Array String) := do
       (Q.lookup idp).isSome)
     "re-read: a theorem reached by its statement, then by an equation's proof, is not read with its proof"
   expect a (match (Q.lookup thm).bind Q.decl? with
-      | some (.defn .thm .safe _ _ v) => v != Src.Term.unreadProof
+      | some (.thm .safe _ _ s) => s.expand != Src.Term.unreadProof
       | _ => false)
     "re-read: the theorem's stored value is the unread proof"
   -- a mutual block of two definitions; the root its member 0, a proposal on member 1
@@ -242,9 +241,11 @@ def verifierSidecar (a : Assert) : IO (Array String) := do
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile s!"{stem}.equations.json"))
   let inp ← IO.ofExcept ((Recheck.ingress bs json []).mapError (·.render))
   let (claim, cert, _) ← IO.ofExcept ((CompileClaim.produce {} inp).mapError (·.render))
-  expect a (contains cert "\"eqn\"") "verifier's sidecar: the certificate has no eqn entry (the test would show nothing)"
-  expect a (CompileClaim.verifyBytes {} bs json claim cert) "verifier's sidecar: refused under its own sidecar"
-  expect a (!CompileClaim.verifyBytes {} bs (json.setObjVal! "equations" (.arr #[])) claim cert)
+  let rc ← IO.ofExcept ((Recheck.RouteCert.ofBytesAt claim.policy.stdRoute cert).mapError (·.render))
+  expect a (rc.table.resolve.any fun | (_, .eqn _) => true | _ => false)
+    "verifier's sidecar: the certificate has no eqn entry (the test would show nothing)"
+  expect a (CompileClaim.verifyBytesFile {} bs json claim claim.policy.stdRoute cert) "verifier's sidecar: refused under its own sidecar"
+  expect a (!CompileClaim.verifyBytesFile {} bs (json.setObjVal! "equations" (.arr #[])) claim claim.policy.stdRoute cert)
     "verifier's sidecar: accepted under a sidecar without the proposals its eqn entries need"
   return #["verifier's sidecar: a claim with eqn entries refused under a sidecar without their proposals"]
 
@@ -337,8 +338,8 @@ def tamperedSidecar (a : Assert) : IO (Array String) := do
   let some c2 := inpO.program.lookup main | throw (IO.userError "tampered sidecar: no main")
   expect a (c1 != c2) "tampered sidecar: the numbering did not move (the test would show nothing)"
   let (claim, cert, _) ← IO.ofExcept ((CompileClaim.produce {} inp).mapError (·.render))
-  expect a (CompileClaim.verifyBytes {} bs mine claim cert) "tampered sidecar: the claim is refused under its own sidecar"
-  expect a (!CompileClaim.verifyBytes {} bs other claim cert)
+  expect a (CompileClaim.verifyBytesFile {} bs mine claim claim.policy.stdRoute cert) "tampered sidecar: the claim is refused under its own sidecar"
+  expect a (!CompileClaim.verifyBytesFile {} bs other claim claim.policy.stdRoute cert)
     "tampered sidecar: the claim is accepted under a sidecar that reaches other records"
   return #[s!"tampered sidecar: main is constant {c1} under its sidecar, {c2} under the other"]
 

@@ -96,7 +96,7 @@ theorem KT_suffix {k : Kont} {J' J₂ : List JClo} (hJ : J' <:+ J₂) {T : Val �
     simp only [KT] at h ⊢
     split at h
     · next hl =>
-      rw [if_pos (Nat.lt_of_lt_of_le hl hJ.length_le), getElem?_level hJ hl]
+      rw [ite_eq_left (Nat.lt_of_lt_of_le hl hJ.length_le), getElem?_level hJ hl]
       exact h
     · cases h
   | cont f => cases h

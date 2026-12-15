@@ -152,8 +152,9 @@ theorem toNat_mulAdd1 (a : Array UInt64) (m c : UInt64) :
         subst hm; subst hc
         rw [toNat_shiftLeft1]; simp
       · rw [toNat_normalize]
-        have h := toNat_mulAdd1Loop a m 0 a.size c (Array.mkEmpty (a.size + 1)) (by simp)
-        simp only [toNatPrefix_zero, toNat_mkEmpty, Nat.zero_mul, Nat.add_zero, Nat.zero_add,
+        have h := toNat_mulAdd1Loop a m 0 a.size c (Array.emptyWithCapacity (a.size + 1)) (by simp)
+        have h0 : toNat (Array.emptyWithCapacity (α := UInt64) (a.size + 1)) = 0 := rfl
+        simp only [toNatPrefix_zero, h0, Nat.zero_mul, Nat.add_zero, Nat.zero_add,
           Nat.pow_zero, Nat.mul_one] at h
         rw [h, Nat.add_comm]
         rfl

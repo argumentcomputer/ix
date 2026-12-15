@@ -254,7 +254,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       pure (closed, checkers.toList)
     else pure (constList, [])
 
-  let (leanEnv, constList, equationsSidecar?) ← if equations then do
+  let (leanEnv, constList, unfoldings, equationsSidecar?) ← if equations then do
       let (env, closed, found, failed) ←
         Ix.Compile.Equations.close leanEnv (constList.map (·.1))
           (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
@@ -267,8 +267,8 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
         |>.getD (outPath ++ ".equations.json")
       let theorems := Ix.Compile.Equations.theorems (closed.map (·.1))
       let payload := (Ix.Compile.Equations.toJson found theorems failed).pretty ++ "\n"
-      pure (env, closed, some (sidecar, payload))
-    else pure (leanEnv, constList, none)
+      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)), some (sidecar, payload))
+    else pure (leanEnv, constList, [], none)
 
   let totalConsts := constList.length
   println! "Total constants: {totalConsts}"
@@ -298,7 +298,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     named := {}, names := {}, comms := {}, addrToName := {} } else artifact
   let (out, finalization) ← match ← Ix.CompileM.compileAndFinalize leanEnv constList workers
       allowPartial log (strip := strip) (prefetch := wholeEnv)
-      (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits)
+      (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits unfoldings)
       (limits := settings.limits) with
     | .ok r => pure r
     | .error e =>

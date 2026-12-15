@@ -2,7 +2,6 @@ import IxCC.Recheck.Run
 import IxCC.Recheck.Bytes
 import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
-import IxCC.Recheck.BigNatReplayCore
 import IxCC.CompileClaim
 import IxCC.Exe.Cert
 import IxCC.Exe.CertShaped
@@ -21,7 +20,7 @@ import Lean.Compiler.IR.EmitUtil
 
 Two complementary build-time audits over the certified verification stack:
 
-1. **Kernel-evaluable style audit (`violations`)** over `Recheck.run` and `RcReplay.run`, covering
+1. **Kernel-evaluable style audit (`violations`)** over `Recheck.run` and `RcReplay.runUnified`, covering
    **all** project and dependency namespaces (`IxCC.*`, `IxCK.*`, `Blake3.*`,
    NOT just `IxCC.*`): no constant on the path may use well-founded recursion,
    hash maps, `implemented_by`/`extern`, library `Array` loops, or `ByteArray`
@@ -124,12 +123,12 @@ run_cmd do
   unless found.isEmpty do
     throwError "Recheck.run's path is not in kernel-evaluable style: {found.toList}"
 
-/-! The plain-RC replay too: `RcReplay.run`'s path (its own lowering, the Lir graph and
+/-! The plain-RC replay too: `RcReplay.runUnified`'s path (its own lowering, the Lir graph and
 well-formedness checks, critical-edge splitting) is in kernel-evaluable style. -/
 
 run_cmd do
   let env ← getEnv
-  let found := violations env ``IxCC.Recheck.RcReplay.run
+  let found := violations env ``IxCC.Recheck.RcReplay.runUnified
   unless found.isEmpty do
     throwError "RcReplay.run's path is not in kernel-evaluable style: {found.toList}"
 
@@ -542,8 +541,8 @@ def kernelRulings : RuntimeRulings where
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
   elaborationModules := #[`IxCK.Kernel.BasisGen]
   partialModules := #[`IxCC.Key]
-  -- The compiler's recursive JSON parser handles untrusted certificate text.
-  -- countDigits and compress are used when replaying canonical JSON.
+  -- The compiler's recursive JSON parser handles the untrusted equations sidecar.
+  -- countDigits and compress are used when re-encoding the sidecar's canonical JSON.
   -- Admit these partial definitions only, never externs or a module prefix.
   -- render prints signatures. The generated Lam.Term printers are only
   -- reached for --dump-ir and diagnostics.
@@ -554,32 +553,31 @@ def kernelRulings : RuntimeRulings where
     Lean.mkPrivateNameCore `Lean.Data.Json.Basic `Lean.JsonNumber.countDigits.loop,
     Lean.mkPrivateNameCore `Lean.Data.Json.Printer `Lean.Json.compress.go]
 
-/- Pure-Lean replay closures (`Recheck`, `RcReplay`, `BytesReplay`, `OptReplay`,
-`BigNatReplay`): strictly `Init` and `Std`, only the 6 proved `@[csimp]`s and
-`IxCC.Key`'s `deriving Repr` (no `unsafe`, `extern`, or `implemented_by`
+/- Pure-Lean replay closures (`Recheck`, `RcReplay`, `BytesReplay`, `OptReplay`): strictly
+`Init` and `Std`, only the 6 proved `@[csimp]`s and `IxCC.Key`'s `deriving Repr` (no
+`unsafe`, `extern`, or `implemented_by`
 anywhere in `IxCC.*`, `IxCK.*`, or `Blake3.*`). -/
 run_cmd do
   checkRuntimeWith
     #[``IxCC.Recheck.run, ``IxCC.Recheck.runBytes,
-      ``IxCC.Recheck.RcReplay.run, ``IxCC.Recheck.RcReplay.runUnified,
+      ``IxCC.Recheck.RcReplay.runUnified,
       ``IxCC.Recheck.RcReplay.runUnifiedBytes,
       ``IxCC.Recheck.OptReplay.runOpt, ``IxCC.Recheck.OptReplay.runOptRc,
-      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes,
-      ``IxCC.Recheck.BigNatReplay.run]
+      ``IxCC.Recheck.OptReplay.runOptBytes, ``IxCC.Recheck.OptReplay.runOptRcBytes]
     #[`Init, `Std]
     recheckRulings
 
 /- Full certified verifier & pure compiler transitive closures across `IxCC.*`,
 `IxCK.*`, and `Blake3.*`: every public verification & compilation entrypoint
-(`CompileClaim.verifyBytes`, `Exe.Cert.verifyExeBytes*`, and `Compile.*`) must
+(`CompileClaim.verifyBytesRc`/`verifyBytesFile`, `Exe.Cert.verifyExeBytes*`, and `Compile.*`) must
 stay within the audited `IxCK` + `IxCC` rulings (strictly pure `Blake3.Pure`,
 zero `Blake3` `extern`/`implemented_by`/`unsafe`, zero `Blake3.Rust.*`/`Blake3.C.*`).
 `Lean.Data.Json` and `Lean.Data.Parsec` enter only for parsing the untrusted
-equations/certificate JSON. -/
+equations JSON. -/
 run_cmd do
   checkRuntimeWith
-    #[``IxCC.Cli.main, ``IxCC.Cli.checkText, ``IxCC.Cli.checkTextBytes,
-      ``IxCC.CompileClaim.verifyBytes,
+    #[``IxCC.Cli.main, ``IxCC.Cli.checkCert, ``IxCC.Cli.checkCertBytes,
+      ``IxCC.CompileClaim.verifyBytesRc, ``IxCC.CompileClaim.verifyBytesFile,
       ``IxCC.Exe.Cert.verifyExeBytes,
       ``IxCC.Exe.Cert.verifyExeBytesShaped,
       ``IxCC.Exe.Cert.verifyExeBytesGrounded,

@@ -84,7 +84,7 @@ that closures (P8), arrays and bignums need.
   from which `checked_program_refines`, `checked_contract_program_refines`
   and `checked_program_reclaims` are re-derived with their statements
   unchanged. The plain-RC verifier admits ownership certificates with it,
-  behind a work budget (`Anf.maxCapturedWork`) and a parameter total
+  behind a work budget (`Own.Plain.Certificate.capturedBudget`) and a parameter total
   (`Anf.maxParamTotal`), and `Recheck.RcReplay.sound`
   keeps its statement; the producer still writes the canonical placement, so
   every compiled object is unchanged ([below](#the-ownership-checker)).
@@ -322,9 +322,13 @@ join captures, and a join may capture its whole lexical scope and be jumped
 to from every branch, so the checker's work is quadratic in the body. Before
 the checker runs, admission sums that work over the decoded map
 (`capturedWork`: at each jump the target's captured list, at each join
-declaration its own; a linear walk) and refuses past `Anf.maxCapturedWork` =
-2²⁰ = 1,048,576 with `own.cert.budget`, naming the measured work and the
-limit. Acceptance is monotone in the limit (`admit_mono`): a refusal is
+declaration its own; a linear walk) and refuses past `capturedBudget F` =
+`Anf.maxCapturedWork` (2²⁰ = 1,048,576) plus `Anf.capturedWorkPerNode` (256) per
+node of the source program `F` with `own.cert.budget`, naming the measured work and the
+limit. The budget is linear in the program, not a constant: a deliberate change
+from the constant 2²⁰ (which refused `fixtures/rc/budget`'s `fanOver` canonically), so the
+checker's time on an admitted map grows with the program; the "Now" column below is at the
+base. Acceptance is monotone in the limit (`admit_mono`): a refusal is
 policy, not soundness. The worst cases under the limits that already hold
 before the check (the middle end's node budgets, 64 MiB of certificate text,
 JSON depth 512), measured on the build box, one function unless stated:
@@ -967,10 +971,9 @@ the MirageOS-style split the IxOS design already uses. (b) is needed only
 for programs that must interleave effects within one computation.
 
 **Proof obligation.** (a): a session theorem in which each call's state
-argument is the previous call's owned result. Today's operations exist for
-numeric roots: `Returned.release_public`
-([`Recheck/Rc/Proof/PublicRelease.lean:46`](../IxCC/Recheck/Rc/Proof/PublicRelease.lean))
-and `recycled_entry` ([`Recheck/Rc/Proof/Reentry.lean:33`](../IxCC/Recheck/Rc/Proof/Reentry.lean)).
+argument is the previous call's owned result. The per-call release and re-entry operations
+are proved over `Cfg.Rc.ArrayPublic.lower` (`ArrReturned.release_public`, `arr_recycled_entry`,
+`arr_recycled_session` in `Cfg.Rc.Proof.Array.Reentry`); a session passing results back as arguments is not.
 They need a heap argument (DR6) and an induction over the session. (b): the
 traced simulation through every level, an oracle-indexed source semantics,
 and an event-preserving x86 call into the host.

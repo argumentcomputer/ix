@@ -1,5 +1,5 @@
 import IxCC.Lam.Erase.Proof.Bind
-import IxCC.Lam.Erase.Proof.Array
+import IxCC.Lam.Erase.Proof.Str
 
 /-! # Globals, projections and by-name variants
 
@@ -71,7 +71,7 @@ theorem kept_of_cls {I : Input} {k : CId} {fields : List Src.Relevance.FieldClas
 
 theorem projectField_of {s k : CId} (hk : S.I.ctorsOf s = [k]) (i : Nat) (v : Src.Value) :
     S.p.projectField s i v =
-      match v with
+      match S.p.ctorForm v with
       | .con c _ _ fs => if c = k then Result.ofOption fs[i]? else .stuck
       | _ => .stuck := by
   obtain ⟨sf, lv, np, ni, ty, hd⟩ : ∃ sf lv np ni ty,
@@ -80,12 +80,14 @@ theorem projectField_of {s k : CId} (hk : S.I.ctorsOf s = [k]) (i : Nat) (v : Sr
     split at hk
     · next sf lv np ni ty ctors hd => rw [hk] at hd; exact ⟨_, _, _, _, _, hd⟩
     · cases hk
-  cases v with
+  rw [← Src.Program.projectField_ctorForm]
+  cases hv : S.p.ctorForm v with
   | con c _ _ fs =>
     simp only [Src.Program.projectField, hd, List.length_singleton, List.head?_cons]
     by_cases h : c = k
     · subst h; simp
     · simp [h, Ne.symm h]
+  | str t => simp [Src.Program.projectField, Src.Program.ctorForm_str hv]
   | _ => rfl
 
 /-- Lam's keyed projection of a value. -/
@@ -114,12 +116,14 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
   rw [show (fun _ : Nat => S.p.projectField s i v) = fun _ => _ from
     funext fun _ => S.projectField_of hk i v]
   obtain ⟨sf, lv, np, nf, ty, hdk⟩ := S.ctor_of_single wf hk
-  cases v with
+  replace hv := S.vr_ctorForm hv
+  generalize S.p.ctorForm v = w at hv ⊢
+  cases w with
   | con c ls ps fs =>
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       cases hfi : fs[i]? with
       | none => exact SimUpTo.stuck _
       | some f =>
@@ -142,7 +146,7 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
         cases f with
         | irr t ρ₀ ls₀ => exact SimUpTo.ok VR.irr
         | _ => simp [Src.Value.isIrr] at hirr
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
@@ -153,6 +157,8 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
   rw [show (fun _ : Nat => S.p.projectField s i v) = fun _ => _ from
     funext fun _ => S.projectField_of hk i v]
   obtain ⟨sf, lv, np, nf, ty, hdk⟩ := S.ctor_of_single wf hk
+  replace hv := S.vr_ctorForm hv
+  generalize S.p.ctorForm v = w at hv ⊢
   obtain ⟨j, hj⟩ := Option.isSome_iff_exists.1 hu
   obtain ⟨k', hk', _, honly⟩ := unbox?_spec hj
   rw [hk] at hk'
@@ -162,12 +168,12 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
     rw [honly i hne] at hkept
     cases hkept
   subst hij
-  cases v with
+  cases w with
   | con c ls ps fs =>
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
       rcases hvr with ⟨j', a, hu', hj', ha, _⟩ | ⟨hu', _⟩ | ⟨_, hp, hmk, _⟩
       · rw [hj] at hu'
@@ -181,7 +187,7 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
         have hnu := hp.noUnboxArr
         rw [hdk] at hnu
         rw [hnu] at hj; cases hj
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
@@ -193,12 +199,14 @@ theorem proj_arr_cont {m : Nat} {s k : CId} (hk : S.I.ctorsOf s = [k])
   rw [show (fun _ : Nat => S.p.projectField s 0 v) = fun _ => _ from
     funext fun _ => S.projectField_of hk 0 v]
   obtain ⟨sf, lv, np, nf, ty, hdk⟩ := S.ctor_of_single wf hk
-  cases v with
+  replace hv := S.vr_ctorForm hv
+  generalize S.p.ctorForm v = w at hv ⊢
+  cases w with
   | con c ls ps fs =>
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
       rcases hvr with ⟨_, _, hu', _⟩ | ⟨_, hna, _⟩ | ⟨_, _, _, _, _, l, _, _, rfl, _⟩
       · rw [hp.hMk] at hmk; cases hmk
@@ -210,7 +218,7 @@ theorem proj_arr_cont {m : Nat} {s k : CId} (hk : S.I.ctorsOf s = [k])
       · exact absurd hmk (hna ha)
       · obtain ⟨l', hres, hvl⟩ := S.arrToList_eval ha hp hmk hv
         exact (SimUpTo.ok hvl).congr (fun _ => rfl) (fun _ => hres)
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
@@ -223,16 +231,18 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
   rw [show (fun _ : Nat => S.p.projectField s i v) = fun _ => _ from
     funext fun _ => S.projectField_of hk i v]
   obtain ⟨sf, lv, np, nf, ty, hdk⟩ := S.ctor_of_single wf hk
-  cases v with
+  replace hv := S.vr_ctorForm hv
+  generalize S.p.ctorForm v = w at hv ⊢
+  cases w with
   | con c ls ps fs =>
     dsimp only
     by_cases hc : c = k
     · subst hc
-      simp only [if_pos rfl]
+      simp only [↓reduceIte]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
       rcases hvr with ⟨j', a, hu', _⟩ | ⟨_, _, fs', rfl, hkr⟩ | ⟨ha, _, hmk, _, _, l, _, _, rfl, _⟩
       · rw [hu] at hu'; cases hu'
-      · simp only [projKey, if_pos rfl]
+      · simp only [projKey, ↓reduceIte]
         cases hfi : fs[i]? with
         | none => exact SimUpTo.stuck _
         | some f =>
@@ -242,7 +252,7 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
       · cases i with
         | zero => exact absurd rfl (hna ha hmk)
         | succ _ => exact SimUpTo.stuck _
-    · simp only [if_neg hc]
+    · simp only [hc, ↓reduceIte]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 

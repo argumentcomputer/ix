@@ -1,4 +1,5 @@
 import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Producer
 import IxCC.Lir.Print
 import IxCC.Backend
 import IxCCTests.Lir.Gen
@@ -437,6 +438,136 @@ def unitRotateLeaParity : IO Unit := do
       let brCount := q.funcs[0]!.blocks.foldl (fun n b => match b.term with | .br .. => n + 1 | _ => n) 0
       unless brCount == 1 do throw s!"expected redundant tag branch to fold (1 .br left), got {brCount}"
 
+/-- Build `2 * nSteps + 1` cold blocks with unique predecessors (no critical edges). -/
+private def mkColdLadder (base nSteps tagBase : Nat) : List Block :=
+  let steps := (List.range nSteps).foldr (init := []) fun k acc =>
+    let lbl := base + 2 * k
+    let tag := UInt64.ofNat (tagBase + k)
+    { params := [], body := #[], cold := true
+      term := .br .eq .w64 (.v 0) (.imm tag) ⟨lbl + 2, []⟩ ⟨lbl + 1, []⟩ } ::
+    { params := [], body := #[], cold := true, term := .ret [.imm tag] } :: acc
+  steps ++ [{ params := [], body := #[], cold := true, term := .ret [.v 0] }]
+
+/-- Hot loop caller `f0(n, flag)` with `2 * nSteps + 1` reachable cold blocks. -/
+private def mkColdLoopCaller (nSteps : Nat) : Func :=
+  let hot : List Block := [
+    { params := [], body := #[], term := .br .ne .w64 (.v 1) (.imm 0) ⟨5, []⟩ ⟨1, []⟩ },
+    { params := [], body := #[], term := .jump ⟨2, [.imm 0, .imm 0]⟩ },
+    { params := [2, 3], body := #[], term := .br .ult .w64 (.v 2) (.v 0) ⟨3, []⟩ ⟨4, []⟩ },
+    { params := []
+      body := #[
+        .call [4] 1 [.v 2, .v 1],
+        .assign 5 (.bin .add .w64 (.v 3) (.v 4)),
+        .assign 6 (.bin .add .w64 (.v 2) (.imm 1))
+      ]
+      term := .jump ⟨2, [.v 6, .v 5]⟩ },
+    { params := [], body := #[], term := .ret [.v 3] }
+  ]
+  mkFunc [0, 1] 1 (hot ++ mkColdLadder 5 nSteps 1000).toArray "cold_caller"
+
+/-- Two-hot-block helper `f1(a, flag)` with `2 * mSteps + 1` reachable cold blocks. -/
+private def mkColdHelperCallee (mSteps : Nat) : Func :=
+  let hot : List Block := [
+    { params := [], body := #[], term := .br .ne .w64 (.v 1) (.imm 0) ⟨2, []⟩ ⟨1, []⟩ },
+    { params := []
+      body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 1))]
+      term := .ret [.v 2] }
+  ]
+  mkFunc [0, 1] 1 (hot ++ mkColdLadder 2 mSteps 2000).toArray "cold_helper"
+
+private def coldWeightedHelperProg : Program :=
+  { main := 0, funcs := #[mkColdLoopCaller 60, mkColdHelperCallee 45] }
+
+private def coldWeightedTailProg : Program :=
+  let wrap := mkFunc [0, 1] 1 #[
+    { params := [], body := #[], term := .tail 1 [.v 0, .v 1] }
+  ] "cold_tail_wrap"
+  { main := 0, funcs := #[wrap, mkColdHelperCallee 100] }
+
+private def hotOverCapHelperProg : Program :=
+  let pad := 196
+  let chain : List Block := (List.range pad).map fun k =>
+    { params := [], body := #[], term := .jump ⟨k + 1, []⟩ }
+  let loop : List Block := [
+    { params := [], body := #[], term := .jump ⟨pad + 1, [.imm 0, .imm 0]⟩ },
+    { params := [2, 3], body := #[]
+      term := .br .ult .w64 (.v 2) (.v 0) ⟨pad + 2, []⟩ ⟨pad + 3, []⟩ },
+    { params := []
+      body := #[
+        .call [4] 1 [.v 2, .v 1],
+        .assign 5 (.bin .add .w64 (.v 3) (.v 4)),
+        .assign 6 (.bin .add .w64 (.v 2) (.imm 1))
+      ]
+      term := .jump ⟨pad + 1, [.v 6, .v 5]⟩ },
+    { params := [], body := #[], term := .ret [.v 3] }
+  ]
+  let callee := mkFunc [0, 1] 1 #[
+    { params := [], body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 1))], term := .ret [.v 2] }
+  ] "hot_helper"
+  { main := 0, funcs := #[mkFunc [0, 1] 1 (chain ++ loop).toArray "hot_caller", callee] }
+
+private def coldOverWeightedCapProg : Program :=
+  { main := 0, funcs := #[mkColdLoopCaller 300, mkColdHelperCallee 100] }
+
+private def countFunCalls (F : Func) : Nat :=
+  F.blocks.foldl (init := 0) fun acc b =>
+    acc + b.body.foldl (init := 0) fun n s =>
+      match s with | .call .. => n + 1 | _ => n
+
+private def countFunTails (F : Func) : Nat :=
+  F.blocks.foldl (init := 0) fun acc b =>
+    match b.term with | .tail .. => acc + 1 | _ => acc
+
+-- Cold-heavy helper whose raw caller+callee block count exceeds 200 is admitted by the
+-- weighted block cap, inlined cleanly, and replayed through `Lir.Opt.replayTrace`.
+#guard
+  let p := coldWeightedHelperProg
+  let f0 := p.funcs[0]!
+  let f1 := p.funcs[1]!
+  let inlOk := match inlineCallSite p 0 3 0 with
+    | none => false
+    | some q => q.wellFormed && Lir.Opt.check q (Lir.Opt.runLocal q)
+  let (qOpt, tr) := Lir.Opt.runTraced p .leaf
+  let replayOk := match Lir.Opt.replayTrace .leaf p tr with
+    | .ok q' => q' == qOpt
+    | .error _ => false
+  p.wellFormed &&
+  f0.blocks.size + f1.blocks.size + 1 > 200 &&
+  funcWeightedBlockCount f0 + funcWeightedBlockCount f1 + 1 ≤ 200 &&
+  findHelperCallSite p 0 == some (3, 0) &&
+  inlOk &&
+  replayOk &&
+  qOpt.wellFormed &&
+  countFunCalls qOpt.funcs[0]! == 0
+
+-- Cold-heavy tail helper whose raw block count exceeds 200 is admitted by the weighted cap.
+#guard
+  let p := coldWeightedTailProg
+  let f0 := p.funcs[0]!
+  let f1 := p.funcs[1]!
+  let inlOk := match inlineTailSite p 0 0 with
+    | none => false
+    | some q => q.wellFormed && Lir.Opt.check q (Lir.Opt.runLocal q)
+  let (qOpt, tr) := Lir.Opt.runTraced p .leaf
+  let replayOk := match Lir.Opt.replayTrace .leaf p tr with
+    | .ok q' => q' == qOpt
+    | .error _ => false
+  p.wellFormed &&
+  f0.blocks.size + f1.blocks.size > 200 &&
+  funcWeightedBlockCount f0 + funcWeightedBlockCount f1 ≤ 200 &&
+  findTailHelperSite p 0 == some 0 &&
+  inlOk &&
+  replayOk &&
+  qOpt.wellFormed &&
+  countFunTails qOpt.funcs[0]! == 0
+
+-- Zero-cold callers past 200 hot blocks and cold-heavy callers past the weighted cap are rejected.
+#guard
+  hotOverCapHelperProg.wellFormed &&
+  (findHelperCallSite hotOverCapHelperProg 0).isNone &&
+  coldOverWeightedCapProg.wellFormed &&
+  (findHelperCallSite coldOverWeightedCapProg 0).isNone
+
 /-- Structural passes: helper/self inlining (with `.tail` in callee), odd versioning, unrolling, if-conversion. -/
 def unitStructural : IO Unit := do
   -- 5a. Helper inlining where callee ends in `.tail`!
@@ -471,6 +602,14 @@ def unitStructural : IO Unit := do
       | .error e => throw (IO.userError s!"[inline-tail-callee] {e}")
       | .ok () => pure ()
   expectOk "inline-tail-callee-full" pInlineTail [[0], [1], [5], [42]]
+  expectOk "inline-cold-weighted-helper" coldWeightedHelperProg [[0, 0], [5, 0], [10, 0], [1005, 1]]
+    fun q => do
+      unless countFunCalls q.funcs[0]! == 0 do
+        throw s!"expected cold-weighted helper to inline, got {countFunCalls q.funcs[0]!} calls"
+  expectOk "inline-cold-weighted-tail" coldWeightedTailProg [[0, 0], [5, 0], [2003, 1]]
+    fun q => do
+      unless countFunTails q.funcs[0]! == 0 do
+        throw s!"expected cold-weighted tail to inline, got {countFunTails q.funcs[0]!} tails"
 
   -- 5b. Self-recursive peeling (`fib`-shaped function)
   let pSelfFib := mkProg <| mkFunc [0] 1 #[
@@ -515,10 +654,73 @@ def unitStructural : IO Unit := do
   | none => throw (IO.userError "[version-odd-loop] versionOddLoopSite returned none!")
   | some q =>
       unless q.wellFormed do throw (IO.userError s!"[version-odd-loop] ill-formed: {q.check}")
+      -- Fast back-edge from `b3` (`n' = n - 2`, odd) bypasses `dispLbl` (4) and targets
+      -- `fastNodeBase` (7) directly, leaving zero per-iteration tag dispatch.
+      let qF := q.funcs[0]!
+      let fastLatchTargets := (qF.blocks[9]!.term.edges).map (·.target)
+      unless fastLatchTargets == [7] do
+        throw (IO.userError
+          s!"[version-odd-loop] expected fast latch -> [7], got {fastLatchTargets}")
       match evalEqual pOddLoop q [[1], [3], [11], [21], [2], [8]] with
       | .error e => throw (IO.userError s!"[version-odd-loop] {e}")
       | .ok () => pure ()
   expectOk "version-odd-loop-full" pOddLoop [[1], [3], [11], [21], [2], [8]]
+
+  -- 5c1. Mixed odd/unknown back-edges: odd fast latch jumps directly to `fastNodeBase`,
+  -- while unknown-parity call latch still re-dispatches via `dispLbl` to reach slow loop.
+  let pMixedOddLoop : Program :=
+    { funcs := #[
+        mkFunc [0] 1 #[
+          { params := [], body := #[], term := .jump ⟨1, [.v 0, .imm 1]⟩ },
+          -- b1: loop(n, acc); if n == 1 then exit else tag check
+          { params := [1, 2], body := #[], term := .br .eq .w64 (.v 1) (.imm 1) ⟨7, []⟩ ⟨2, []⟩ },
+          -- b2: if (n & 1) != 0 then branch on n == 5 else slow fallback
+          { params := [], body := #[], term := .br .tnz .w64 (.v 1) (.imm 1) ⟨3, []⟩ ⟨6, []⟩ },
+          -- b3: if n == 5 then call helper (may return even) else fast n' = n - 2
+          { params := [], body := #[], term := .br .eq .w64 (.v 1) (.imm 5) ⟨5, []⟩ ⟨4, []⟩ },
+          -- b4 (hot odd back-edge): n' = n - 2; acc' = acc + 2; jump b1(n', acc')
+          { params := []
+            body := #[
+              .assign 3 (.bin .sub .w64 (.v 1) (.imm 2)),
+              .assign 4 (.bin .add .w64 (.v 2) (.imm 2))
+            ]
+            term := .jump ⟨1, [.v 3, .v 4]⟩ },
+          -- b5 (unknown-parity call back-edge): n2 = call f1(n); jump b1(n2, acc)
+          { params := []
+            body := #[.call [5] 1 [.v 1]]
+            term := .jump ⟨1, [.v 5, .v 2]⟩ },
+          -- b6 (even fallback): ret acc + 1000
+          { params := []
+            body := #[.assign 6 (.bin .add .w64 (.v 2) (.imm 1000))]
+            term := .ret [.v 6] },
+          -- b7: ret acc
+          { params := [], body := #[], term := .ret [.v 2] }
+        ],
+        -- f1(x): returns x - 1 (even when x is odd, forcing slow fallback!)
+        mkFunc [0] 1 #[
+          { params := []
+            body := #[.assign 1 (.bin .sub .w64 (.v 0) (.imm 1))]
+            term := .ret [.v 1] }
+        ]
+      ]
+      main := 0 }
+  match versionOddLoopSite pMixedOddLoop 0 1 [0] [] with
+  | none => throw (IO.userError "[version-odd-loop-mixed] versionOddLoopSite returned none!")
+  | some q =>
+      unless q.wellFormed do
+        throw (IO.userError s!"[version-odd-loop-mixed] ill-formed: {q.check}")
+      let qF := q.funcs[0]!
+      -- nodes = [1,2,3,4,5], cut = dispLbl = 6, fastNodeBase = 9;
+      -- fast b4 (blk 12) stays fast (-> 9); fast b5 (blk 13) re-dispatches (-> 6).
+      let fastOddTargets := (qF.blocks[12]!.term.edges).map (·.target)
+      let fastUnkTargets := (qF.blocks[13]!.term.edges).map (·.target)
+      unless fastOddTargets == [9] && fastUnkTargets == [6] do
+        throw (IO.userError
+          s!"[version-odd-loop-mixed] bad targets odd={fastOddTargets} unk={fastUnkTargets}")
+      match evalEqual pMixedOddLoop q [[1], [3], [5], [9], [2], [8]] with
+      | .error e => throw (IO.userError s!"[version-odd-loop-mixed] {e}")
+      | .ok () => pure ()
+  expectOk "version-odd-loop-mixed-full" pMixedOddLoop [[1], [3], [5], [9], [2], [8]]
 
   -- 5c2. Entry tail-call inlining (`inlineTailSite`) exposing odd constants to a loop
   let pTailWrap : Program :=
@@ -646,6 +848,29 @@ def unitStructural : IO Unit := do
           match s with | .assign _ (.load .w32 _ _) => c + 1 | _ => c
       unless hotLoads == 0 do
         throw s!"expected 0 hot RC loads after versionOddFunc + GVN, got {hotLoads}"
+  unless findVersionOddFuncSite pOddFn.funcs[0]! == some [0] do
+    throw (IO.userError "[version-odd-func] the tagged recursion is no longer a versioning site")
+  -- A raw counter (`sub _, 1`, compared against `0`) and a raw value halved by `shr _, 1` with its
+  -- parity read by `and _, 1` are not tagged scalars: no odd-entry version.
+  let rawStep : Func := mkFunc [0, 1, 2] 1 #[
+    { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .ret [.v 2] },
+    { params := [], body := #[.assign 3 (.bin .sub .w64 (.v 0) (.imm 1)),
+        .assign 4 (.bin .and .w64 (.v 1) (.imm 1))],
+      term := .br .eq .w64 (.v 4) (.imm 0) ⟨3, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[.assign 5 (.bin .shr .w64 (.v 1) (.imm 1)),
+        .assign 6 (.bin .add .w64 (.v 2) (.imm 1))], term := .tail 0 [.v 3, .v 5, .v 6] },
+    { params := [], body := #[.assign 7 (.bin .mul .w64 (.v 1) (.imm 3)),
+        .assign 8 (.bin .add .w64 (.v 7) (.imm 1)), .assign 9 (.bin .add .w64 (.v 2) (.imm 1))],
+      term := .tail 0 [.v 3, .v 8, .v 9] }
+  ]
+  unless findVersionOddFuncSite rawStep == none do
+    throw (IO.userError s!"[version-odd-func] raw counters versioned: {findVersionOddFuncSite rawStep}")
+  -- A call site passing an even immediate drops that parameter from the version.
+  let pEvenCall : Program := { funcs := #[pOddFn.funcs[0]!,
+    mkFunc [0] 1 #[{ params := [], body := #[.call [1] 0 [.imm 4]], term := .ret [.v 1] }]], main := 1 }
+  unless findVersionOddFuncSiteIn pEvenCall 0 pOddFn.funcs[0]! == none do
+    throw (IO.userError "[version-odd-func] versioned on a parameter passed an even constant")
 
   -- 5g. Forward parameterless jump-block coalescing (`mergeJumpSite` + `mergeJumpAt`)
   let pMergeJmp := mkProg <| mkFunc [0] 1 #[

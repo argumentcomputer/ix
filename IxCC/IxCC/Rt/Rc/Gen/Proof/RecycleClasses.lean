@@ -22,9 +22,9 @@ theorem ReleaseInvariant.recycle_distinct
     {parent : Slot} (hp : parent ∈ slots) (hk : parent.kind ≠ .free) (cls : Nat) :
     (pushFree lists parent.cls parent.address cls).Nodup := by
   by_cases hc : cls = parent.cls
-  · simp only [pushFree, if_pos hc, List.nodup_cons]
+  · simp only [pushFree, ite_eq_left hc, List.nodup_cons]
     exact ⟨h.pending_not_free hp hk cls, h.free_distinct cls⟩
-  · simpa only [pushFree, if_neg hc] using h.free_distinct cls
+  · simpa only [pushFree, ite_eq_right hc] using h.free_distinct cls
 
 theorem ReleaseInvariant.recycle_free_exact
     {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}

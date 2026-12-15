@@ -84,6 +84,8 @@ inductive Obs where
   | word (value : UInt64)
   | ctor (tag : Nat) (fields : List Obs)
   | bytes (data : List UInt8)
+  /-- An array value, as the list of its elements' observations. -/
+  | arr (elems : List Obs)
   deriving BEq, Repr, Inhabited
 
 end IxCC.Sem

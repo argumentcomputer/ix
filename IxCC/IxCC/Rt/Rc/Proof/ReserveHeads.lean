@@ -28,11 +28,11 @@ theorem ReleaseInvariant.reserve_heads
       (freeHeadAddress context (UInt64.ofNat cls)) ((popFree lists target.cls cls).headD 0) := by
     by_cases he : cls = target.cls
     · subst cls
-      simpa only [headAddress_eq, ← hc, popFree, if_pos rfl, hhead, List.tail_cons, ite_true] using
+      simpa only [headAddress_eq, ← hc, popFree, ite_eq_left rfl, hhead, List.tail_cons, ite_true] using
         wordAt_write64 (m := mem) (b := freeHeadAddress context (UInt64.ofNat target.cls)) (v := tail.headD 0)
           (h.free_heads target.cls hl hu).readable
     · have hd := freeHead_disjoint h.context_fit hu vt.2.1 he
-      simpa only [headAddress_eq, ← hc, popFree, if_neg he] using
+      simpa only [headAddress_eq, ← hc, popFree, ite_eq_right he] using
         (h.free_heads cls hl hu).write_disjoint
           (w := .w64) (a := freeHeadAddress context (UInt64.ofNat target.cls))
           (u := tail.headD 0) (h.head_fit target.cls vt.1 vt.2.1) (h.head_fit cls hl hu) hd

@@ -21,7 +21,7 @@ P ─Table.ofCert (V)→ ─install + Relevance.check + checkCanonical (V)→ �
   ─Anf.Pipeline.run c.mid (P: P1, then P2/P3/P4/prune on the certificate's decisions)→
   ─Anf.Pipeline.closures (P: unchanged, or the roots' entries and P8)→ Anf
   ─Fir.lower (P)→ ─Own.immortal (P)→ ─Cfg.lower (P)→ Cfg ─roots (≤ 5 parameters)→
-  ─switches (check)→ ─Rt.lower (P, with edge splitting)→ Lir ─Select.select (P)→ Xv
+  ─switches (check)→ ─Rt.lower (P, with edge splitting)→ Lir ─Select.selectFor cfg.isa (P)→ Xv
   ─Validate.program c.alloc (V)→ ─Alloc.applyProgram→ Xl
   ─Backend.emit: FrameLayout.check c.frames (V), stacking emission, tunnelling (P),
     Order.check c.order (V), linearisation (P), Program.check, E1, E2, ELF→ object
@@ -49,7 +49,7 @@ evaluates both functions on the K1 artifacts (`IxCCTests.Recheck.Kernel`): `run`
 object bytes equal the native run's. Decoded Ixon v5 `Definition.asserts`
 (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) are enforced over the checked
 artifacts and frame layouts via `Recheck.DefAsserts.{checkWithReading,
-checkRcWithReading, runWithReading, runRcWithReading}` across `Cli.checkText`,
+checkRcWithReading, runWithReading, runRcWithReading}` across `Cli.checkCert`,
 `Recheck.compileInput`, `Recheck.compileInputWithContracts`,
 `RcReplay.{produce, produceImmortal, producePlain}`, and `CompileClaim`. -/
 
@@ -296,8 +296,16 @@ before it refuses an empty certificate, and `checkSrc` refuses one of about
 5·10⁸ in 4.3 s. -/
 def maxSrcVisits : Nat := 1 <<< 28
 
+/-- The terms `checkSrc` bounds for one declaration: a theorem's statement, and
+its proof as stored (each entry of its table and its root, a `ref` counted as a
+leaf: `STerm.expand .leaf`), which nothing walks expanded; every other
+declaration's terms (`Table.declTerms`). -/
+def srcTerms : Src.Decl → List Src.Term
+  | .thm _ _ t s => t :: (s.root :: s.entries).map (·.expand .leaf)
+  | d => Src.Table.declTerms d
+
 /-- Refuse a program whose terms nest deeper than `Src.maxTermDepth` or hold
-more than `maxSrcVisits` nodes counted as trees. Ingress bounds every term's
+more than `maxSrcVisits` nodes counted as trees (`srcTerms`). Ingress bounds every term's
 depth (reused shares included, `Src.Ingress.convH`); the recheck path
 (`run` and the program-level verifiers built on it) assumes its program came
 from ingress, and a host that builds a `Src.Program` some other way runs this
@@ -305,7 +313,7 @@ first. It is not run on the recheck path itself: evaluated in the kernel
 (`IxCCTests.Recheck.Kernel*`) it costs about 0.2 ms per tree node. -/
 def checkSrc (P : Src.Program) : Except Err Unit :=
   let terms := (List.range P.size).flatMap fun c => match P.decl? c with
-    | some d => (Src.Table.declTerms d).map (·, 1)
+    | some d => (srcTerms d).map (·, 1)
     | none => []
   if srcWithin Src.maxTermDepth maxSrcVisits terms then .ok ()
   else .error { stage := .ingress, code := "ingress.size",
@@ -431,7 +439,7 @@ certificate, stacking and layout with the certificate's layouts and order. -/
 def backTyped (cfg : Config) (l : Rt.Lowered) (root : Ixon.Address) (c : Cert) :
     Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
-  let xv ← (Xv.Select.select l.program).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa l.program).mapError Err.ofSelect
   (Xv.Validate.program (replayEnv cfg c) xv c.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }

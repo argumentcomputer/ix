@@ -152,22 +152,22 @@ theorem chunkStarts_foldl : ∀ (cs : List (List PBlock)) (k : Nat) (m : NatMap 
       if k ≤ n ∧ n < k + cs.length then some (l + ((cs.take (n - k)).map List.length).sum) else m.get? n
   | [], k, m, l, n => by
     simp only [List.zipIdx_nil, List.foldl_nil, List.length_nil, Nat.add_zero]
-    rw [if_neg (by omega)]
+    rw [ite_eq_right (by omega)]
   | c :: cs, k, m, l, n => by
     simp only [List.zipIdx_cons, List.foldl_cons]
     rw [chunkStarts_foldl cs (k + 1) _ _ n]
     simp only [NatMap.get?_insert, List.length_cons]
     by_cases hn : n = k
     · subst hn
-      rw [if_neg (by omega), if_pos rfl, if_pos (by omega)]
+      rw [ite_eq_right (by omega), ite_eq_left rfl, ite_eq_left (by omega)]
       simp
     · by_cases hlo : k + 1 ≤ n ∧ n < k + 1 + cs.length
-      · rw [if_pos hlo, if_pos ⟨by omega, by omega⟩]
+      · rw [ite_eq_left hlo, ite_eq_left ⟨by omega, by omega⟩]
         obtain ⟨j, rfl⟩ : ∃ j, n = k + 1 + j := ⟨n - (k + 1), by omega⟩
         simp only [show k + 1 + j - k = j + 1 by omega, show k + 1 + j - (k + 1) = j by omega, List.take_succ_cons,
           List.map_cons, List.sum_cons]
         rw [Nat.add_assoc]
-      · rw [if_neg hlo, if_neg hn, if_neg (by omega)]
+      · rw [ite_eq_right hlo, ite_eq_right hn, ite_eq_right (by omega)]
 
 theorem chunkStarts_get (first : Nat) (cs : List (List PBlock)) (i : Nat) :
     (chunkStarts first cs).1.get? i = if i < cs.length then some (chunkOff first cs i) else none := by

@@ -166,8 +166,10 @@ def wrapperBody (h : Head) (q : Profile) : M Term := do
       decline "erase-array" s!"{op.leanName}: array/list/bool pins are incomplete"
     let some bf := I.known.boolFalse | decline "erase-array" "missing Bool.false pin"
     let some bt := I.known.boolTrue | decline "erase-array" "missing Bool.true pin"
+    unless !op.isNatRep || I.wordUnboxAtB .w64 do
+      decline "erase-array" s!"{op.leanName}: the UInt64 constructors do not unbox to their number"
     registerArrayPins I
-    let v1 := if 1 < a then cx.lvl 1 else .box
+    let v1 := if op.firstArg < a then cx.lvl op.firstArg else .box
     let v2 := if 2 < a then cx.lvl 2 else .box
     let v3 := if 3 < a then cx.lvl 3 else .box
     let some body := arrayPrimTerm bt bf op v1 v2 v3
@@ -340,7 +342,7 @@ def erase (p : Src.Program) (c : Src.Relevance.Checked) : Except EraseError (Pro
     .error { code := "erase-progwf",
              message := "the declarations are not structurally well formed (ProgWF)" }
   else
-  match (run I).run {} with
+  match (Erase.run I).run {} with
   | .error e => .error e
   | .ok (roots, s) =>
     let ctors := s.ctorOrder.reverse.filterMap s.ctors.get?
@@ -365,7 +367,7 @@ def eraseWithNoUnbox (noUnbox : List Src.CId) (p : Src.Program) (c : Src.Relevan
     .error { code := "erase-progwf",
              message := "the declarations are not structurally well formed (ProgWF)" }
   else
-  match (run I).run {} with
+  match (Erase.run I).run {} with
   | .error e => .error e
   | .ok (roots, s) =>
     let ctors := s.ctorOrder.reverse.filterMap s.ctors.get?

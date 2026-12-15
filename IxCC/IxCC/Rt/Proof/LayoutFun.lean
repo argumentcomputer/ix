@@ -78,7 +78,7 @@ theorem lowered_of {T : Tables} {f : Nat} {fd : Cfg.Fun} {F : Lir.Func} {cs : Li
   obtain ⟨hlen, hcs⟩ := chunks_spec (k := 0) hc
   have hst : ∀ i < cs.length, (chunkStarts first cs).1.get? i = some (chunkOff first cs i) := by
     intro i hi
-    rw [chunkStarts_get, if_pos hi]
+    rw [chunkStarts_get, ite_eq_left hi]
   have hchunk : ∀ {i : Nat} {b : Cfg.Block}, fd.blocks[i]? = some b → ∃ off C fr stF,
       (chunkStarts first cs).1.get? i = some off ∧ Holds f F off (chunkStarts first cs).1 C ∧ supOf fd ≤ fr ∧
       (blockCode f T (useCounts fd) i b).run (openSt fr (headParams fd i b)) = .ok ((), stF) ∧ Ext C stF ∧
@@ -122,7 +122,7 @@ theorem functionRaw_lowered {T : Tables} {f : Nat} {fd : Cfg.Fun} {params : List
     ∃ starts, Lowered T f fd { name, params, results := 1, blocks := raw.toArray, conv } starts := by
   unfold functionRaw at h
   cases hb : fd.blocks.head? with
-  | none => simp [hb, throw, throwThe, MonadExceptOf.throw, Except.bind] at h
+  | none => simp [hb, throw, throwThe, MonadExceptOf.throw] at h
   | some b0 =>
     have hb0 : fd.blocks[0]? = some b0 := by
       cases hbl : fd.blocks with
@@ -130,7 +130,7 @@ theorem functionRaw_lowered {T : Tables} {f : Nat} {fd : Cfg.Fun} {params : List
       | cons c l => simp only [hbl, List.head?_cons, Option.some.injEq] at hb; simp [hb]
     simp only [hb, bind, Except.bind] at h
     cases hm : misordered fd with
-    | some b => simp [hm, throw, throwThe, MonadExceptOf.throw, Except.bind] at h
+    | some b => simp [hm, throw, throwThe, MonadExceptOf.throw] at h
     | none =>
       simp only [hm] at h
       generalize hmg : (!fd.blocks.any fun b => b.term.edges.any fun x => x.target == 0) = mg at h

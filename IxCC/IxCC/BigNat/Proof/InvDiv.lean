@@ -22,7 +22,7 @@ theorem invert21_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
     rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_sub_of_le]
     · rw [maxWord64_toNat]; omega
     · rw [UInt64.le_iff_toNat_le, maxWord64_toNat]; omega
-  have ⟨heq, hrem⟩ := divWide64_spec (maxWord64 - d) maxWord64 d hlt
+  obtain ⟨heq, hrem⟩ := divWide64_spec (maxWord64 - d) maxWord64 d hlt
   have hsub : (maxWord64 - d).toNat = 2 ^ 64 - 1 - d.toNat := by
     rw [UInt64.toNat_sub_of_le]
     · rw [maxWord64_toNat]
@@ -69,7 +69,7 @@ theorem invert21_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
 
 theorem invert21_eq_div (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
     (invert21 d hd).toNat = (2 ^ 128 - 1) / d.toNat - 2 ^ 64 := by
-  have ⟨hlo, hhi⟩ := invert21_spec d hd
+  obtain ⟨hlo, hhi⟩ := invert21_spec d hd
   have hdpos : 0 < d.toNat := Nat.lt_of_lt_of_le (Nat.two_pow_pos 63) hd
   have hpos128 : 1 ≤ 2 ^ 128 := Nat.two_pow_pos 128
   have hdiv_ge : 2 ^ 64 + (invert21 d hd).toNat ≤ (2 ^ 128 - 1) / d.toNat :=
@@ -329,7 +329,7 @@ private theorem divRem21_spec_aux (u1 u0 d v : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
       rw [← Nat.add_mul, hU_eq]
     rw [hfund] at h1
     exact Nat.add_left_cancel h1
-  have ⟨_, hrem0_ge_bounds⟩ :=
+  obtain ⟨_, hrem0_ge_bounds⟩ :=
     divRem21_rem_bounds hBH (Nat.two_pow_pos 63) hd hDlt hu1_lt hu0_lt he_le hq0_lt hrem0_B
   generalize hq1_def : q1_init + 1 = q1
   generalize hr_def : u0 - q1 * d = r
@@ -383,7 +383,7 @@ private theorem divRem21_spec_aux (u1 u0 d v : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
     exact finish q1_init (r + d) (by rw [hr_back]; exact hU_eq) (by rw [hr_back]; exact hcase)
   · -- Case 2: d ≤ rem0 => rem1 = rem0 - d < min(2^64, 2*d)
     have hge_d : d.toNat ≤ rem0 := Nat.le_of_not_lt hcase
-    have ⟨hrem1_lt_B, hrem1_lt_2d⟩ := hrem0_ge_bounds hge_d
+    obtain ⟨hrem1_lt_B, hrem1_lt_2d⟩ := hrem0_ge_bounds hge_d
     let rem1 : Nat := rem0 - d.toNat
     have hU_eq1 : (q1_init.toNat + 1) * d.toNat + rem1 = U := by
       calc (q1_init.toNat + 1) * d.toNat + rem1
@@ -481,12 +481,12 @@ theorem divRem21_spec (u1 u0 d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) (hu1 : u1 < d
     res.1.toNat = (u1.toNat * 2 ^ 64 + u0.toNat) / d.toNat ∧
     res.2.toNat = (u1.toNat * 2 ^ 64 + u0.toNat) % d.toNat ∧
     res.2 < d := by
-  have ⟨hlo, hhi⟩ := invert21_spec d hd
+  obtain ⟨hlo, hhi⟩ := invert21_spec d hd
   exact divRem21_spec_aux u1 u0 d (invert21 d hd) hd hu1 hlo hhi
 
 theorem divRem21_eq_divWide64 (u1 u0 d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) (hu1 : u1 < d) :
     divRem21 u1 u0 d (invert21 d hd) = divWide64 u1 u0 d hu1 := by
-  have ⟨hq, hr, _⟩ := divRem21_spec u1 u0 d hd hu1
+  obtain ⟨hq, hr, _⟩ := divRem21_spec u1 u0 d hd hu1
   apply Prod.ext
   · apply UInt64.toNat_inj.mp
     rw [hq, divWide64_fst]
@@ -498,7 +498,7 @@ theorem divRem21_eq_divWide64 (u1 u0 d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) (hu1 
 private theorem divRem21_mul_add_spec (u1 u0 d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) (hu1 : u1 < d) :
     let res := divRem21 u1 u0 d (invert21 d hd)
     res.1.toNat * d.toNat + res.2.toNat = u1.toNat * 2 ^ 64 + u0.toNat ∧ res.2 < d := by
-  have ⟨hq, hr, hlt⟩ := divRem21_spec u1 u0 d hd hu1
+  obtain ⟨hq, hr, hlt⟩ := divRem21_spec u1 u0 d hd hu1
   refine ⟨?_, hlt⟩
   rw [hq, hr, Nat.mul_comm]
   exact Nat.div_add_mod _ _
@@ -530,7 +530,7 @@ private theorem divMod1NormLoop_spec (a : Array UInt64) (d v : UInt64)
       intro j hj
       rw [getLimb_setLimb q k resW.1 hklt j]
       simp [Nat.ne_of_lt hj, hlo j (by omega)]
-    have ⟨hwf, hlt, heq⟩ := ih resW.2 hspec.2 (setLimb q k resW.1) (by omega)
+    obtain ⟨hwf, hlt, heq⟩ := ih resW.2 hspec.2 (setLimb q k resW.1) (by omega)
       (by rw [size_setLimb]; omega) hlo'
     refine ⟨hwf, hlt, ?_⟩
     rw [heq, toNat_setLimb_of_zero q k resW.1 hklt hq0, toNatPrefix_succ a k, Nat.pow_succ (2 ^ 64) k]
@@ -639,7 +639,7 @@ private theorem divMod1ShiftLoop_raw (a : Array UInt64) (d s v : UInt64)
       intro j hj
       rw [getLimb_setLimb q k resW.1 hklt j]
       simp [Nat.ne_of_lt hj, hlo j (by omega)]
-    have ⟨hwf, rRaw, hrRaw_lt, hrRaw_eq, heq⟩ :=
+    obtain ⟨hwf, rRaw, hrRaw_lt, hrRaw_eq, heq⟩ :=
       ih resW.2 hspec.2 (setLimb q k resW.1) (by omega) (by rw [size_setLimb]; omega) hlo'
     refine ⟨hwf, rRaw, hrRaw_lt, hrRaw_eq, ?_⟩
     rw [toNat_setLimb_of_zero q k resW.1 hklt hq0, Nat.add_mul] at heq
@@ -742,7 +742,7 @@ theorem divMod1Inv_spec (a : Array UInt64) (d : UInt64) (hd : d ≠ 0) :
         have hdn_toNat : (d <<< clz64 d).toNat = d.toNat := congrArg UInt64.toNat hdn_eq
         have hge := shiftLeft_clz64_ge d hd
         have h0_lt_dn : (0 : UInt64) < d <<< clz64 d := by rw [hdn_eq]; exact h0_lt_d
-        have ⟨hwf, hlt0, heq⟩ := divMod1NormLoop_spec a (d <<< clz64 d) (invert21 (d <<< clz64 d) hge)
+        obtain ⟨hwf, hlt0, heq⟩ := divMod1NormLoop_spec a (d <<< clz64 d) (invert21 (d <<< clz64 d) hge)
           (fun u1 u0 hu1 => divRem21_mul_add_spec u1 u0 (d <<< clz64 d) hge hu1) a.size 0 h0_lt_dn (mkZeros a.size)
           (Nat.le_refl _) (by simp) (fun j _ => getLimb_mkZeros _ j)
         have hlt : (divMod1NormLoop a (d <<< clz64 d) (invert21 (d <<< clz64 d) hge) a.size 0 (mkZeros a.size)).2 < d := by
@@ -784,7 +784,7 @@ theorem divMod1Inv_spec (a : Array UInt64) (d : UInt64) (hd : d ≠ 0) :
           have hle_d : 2 ^ s.toNat ≤ d.toNat * 2 ^ s.toNat := Nat.le_mul_of_pos_left _ hd_pos
           omega
         have hge := shiftLeft_clz64_ge d hd
-        have ⟨hwf, rRaw, hrRaw_lt, hrRaw_eq, heq⟩ :=
+        obtain ⟨hwf, rRaw, hrRaw_lt, hrRaw_eq, heq⟩ :=
           divMod1ShiftLoop_raw a d s (invert21 (d <<< s) hge) hd rfl hsne
             (fun u1 u0 hu1 => divRem21_mul_add_spec u1 u0 (d <<< s) hge hu1) a.size
             (getLimb a (a.size - 1) >>> ((64 : UInt64) - s)) hrem0_lt (mkZeros a.size)

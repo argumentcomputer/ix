@@ -48,7 +48,7 @@ theorem spine_name (ih : S.ConvAt n fuel) (hb : ∀ m < n, BodySim S.L S.Q S.A S
   rw [hi] at hq
   cases hq
   rw [hvi] at h
-  simp only [hth, Kind.isName, if_true] at h
+  simp only [hth, Kind.isName, ite_true] at h
   rw [emit] at h
   obtain ⟨e3, he3, h⟩ := Lam.ModesOk.bind_ok h
   cases h
@@ -86,7 +86,7 @@ theorem spine_strict (ih : S.ConvAt n fuel)
   rw [hi] at hq
   cases hq
   rw [hvi] at h
-  simp only [hth, Kind.isName, Bool.false_eq_true, if_false] at h
+  simp only [hth, Kind.isName, Bool.false_eq_true, ite_false] at h
   cases hsr with
   | val hv =>
   exact (ih.groups h henv hd hdj hk hw (.inl ⟨hv, fun p _ => by simp⟩) hargs

@@ -105,7 +105,7 @@ theorem wordAt_write64 {m : Memory} {b v : Word} (hr : ∀ i < 8, m.readable (b 
 
 /-- Bytes outside a store are untouched (no wrap: `b` lies outside
 `[a, a + n)` as numbers). -/
-theorem writeLittle_bytes_out {m : Memory} {a b v : Word} {n : Nat} (hn : n ≤ 8)
+theorem writeLittle_bytes_out {m : Memory} {a b v : Word} {n : Nat} (_ : n ≤ 8)
     (ha : a.toNat + n ≤ 2 ^ 64) (hb : b.toNat < a.toNat ∨ a.toNat + n ≤ b.toNat) :
     (m.writeLittle a v n).bytes b = m.bytes b := by
   apply X86.Memory.writeLittle_bytes_outside

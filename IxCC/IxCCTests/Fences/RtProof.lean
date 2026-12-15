@@ -1713,10 +1713,10 @@ preserved verbatim. -/
 /-- info: 'IxCC.Src.LimbOp.mulWide64_hi_conservative' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Src.LimbOp.mulWide64_hi_conservative
 
-/-- info: 'IxCC.Src.LimbOp.divWide64_q_conservative' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.LimbOp.divWide64_q_conservative' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.LimbOp.divWide64_q_conservative
 
-/-- info: 'IxCC.Src.LimbOp.divWide64_r_conservative' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Src.LimbOp.divWide64_r_conservative' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.LimbOp.divWide64_r_conservative
 
 /-- info: 'IxCC.Src.LimbOp.addCarry64_lo_conservative' depends on axioms: [propext, Classical.choice, Quot.sound] -/

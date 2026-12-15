@@ -105,6 +105,7 @@ structure State where
   mem : X86.Memory
   ctx : Word
   regs : Regs
+  xmms : X86.Xmms := X86.Xmms.empty
   /-- The running frame first. -/
   stack : List Frame
 
@@ -216,30 +217,107 @@ def execBound (parts : List (X86.Op × List (Bound Loc))) (regs : Regs) (fr : Fr
   let (regs', fr') ← (bs.flatMap (Bound.readback place)).foldlM (init := (regs, fr)) (writeBack core)
   return (regs', fr', core.memory, flags)
 
-def execInst (regs : Regs) (fr : Frame) (mem : X86.Memory) (ctx : Word) :
-    Inst Loc → Option (Regs × Frame × X86.Memory)
+/-- Evaluate an Xl addressing mode: address registers must be non-reserved GPRs. -/
+def evalAmode (regs : Regs) (ctx : Word) (a : Amode Loc) : Option Word := do
+  let base ← match a.base with
+    | none => some 0
+    | some .ctx => some ctx
+    | some (.r (.reg r)) => if reserved r then none else regs.get r
+    | some (.r _) => none
+  let index ← match a.index with
+    | none => some 0
+    | some (.reg r, s) => if reserved r then none else (· * s.word) <$> regs.get r
+    | some (_, _) => none
+  some (base + index + X86.signExtend32 a.disp.toUInt32)
+
+/-- Execute one register-resident 128-bit XMM instruction at Xl.
+Scalar GPR operands must be non-reserved registers (`Con.reg`). -/
+def execVecInst (regs : Regs) (fr : Frame) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
+    VecInst Loc → Option (Regs × Frame × X86.Xmms × X86.Memory)
+  | .vload128 d src => do
+      let a ← evalAmode regs ctx src
+      match mem.read128? a with
+      | .ok v => pure (regs, fr, xmms.set d (some v), mem)
+      | .error _ => none
+  | .vstore128 dst s => do
+      let a ← evalAmode regs ctx dst
+      let v ← xmms.get s
+      match mem.write128? a v with
+      | .ok mem' => pure (regs, fr, xmms, mem')
+      | .error _ => none
+  | .vmov d s => do
+      let v ← xmms.get s
+      pure (regs, fr, xmms.set d (some v), mem)
+  | .vzero d => pure (regs, fr, xmms.set d (some 0), mem)
+  | .vbin op d s => do
+      let v1 ← xmms.get d
+      let v2 ← xmms.get s
+      pure (regs, fr, xmms.set d (some (op.apply v1 v2)), mem)
+  | .vshift op d imm => do
+      let v ← xmms.get d
+      pure (regs, fr, xmms.set d (some (op.apply v imm)), mem)
+  | .vpshufd d s imm => do
+      let v ← xmms.get s
+      pure (regs, fr, xmms.set d (some (X86.Table.vecShuf32 v (X86.signExtend8 imm))), mem)
+  | .vmovdFromGpr d src => do
+      let .reg r := src | none
+      guard (!reserved r)
+      let w ← regs.get r
+      pure (regs, fr, xmms.set d (some (BitVec.ofNat 128 (w &&& 0xffffffff).toNat)), mem)
+  | .vmovdToGpr dst s => do
+      let .reg r := dst | none
+      guard (!reserved r)
+      let v ← xmms.get s
+      let w := X86.Width.w32.truncate (UInt64.ofNat (X86.Table.vecLane32 v 0).toNat)
+      pure (regs.set r (some w), fr, xmms, mem)
+  | .vmovqFromGpr d src => do
+      let .reg r := src | none
+      guard (!reserved r)
+      let w ← regs.get r
+      pure (regs, fr, xmms.set d (some (X86.Vec128.ofWords w 0)), mem)
+  | .vmovqToGpr dst s => do
+      let .reg r := dst | none
+      guard (!reserved r)
+      let v ← xmms.get s
+      pure (regs.set r (some v.lo), fr, xmms, mem)
+  | .vpmovmskb dst s => do
+      let .reg r := dst | none
+      guard (!reserved r)
+      let v ← xmms.get s
+      let w := X86.Width.w32.truncate (X86.Table.vecMovMask8 v)
+      pure (regs.set r (some w), fr, xmms, mem)
+
+def execInst (regs : Regs) (fr : Frame) (xmms : X86.Xmms) (mem : X86.Memory) (ctx : Word) :
+    Inst Loc → Option (Regs × Frame × X86.Xmms × X86.Memory)
   | .op o defs args => do
       let bs ← bindRow o defs args
       let (regs, fr, mem, _) ← execBound [(o, bs)] regs fr mem ctx
-      pure (regs, fr, mem)
+      pure (regs, fr, xmms, mem)
   | .fused p pargs c defs cargs => do
       let pb ← bindRow p [] pargs
       let cb ← bindRow c defs cargs
       let (regs, fr, mem, _) ← execBound [(p, pb), (c, cb)] regs fr mem ctx (zeroFirst := true)
-      pure (regs, fr, mem)
+      pure (regs, fr, xmms, mem)
   | .chain parts => do
       let bss ← bindParts parts
       let (regs, fr, mem, _) ← execBound bss regs fr mem ctx (zeroFirst := true)
-      pure (regs, fr, mem)
+      pure (regs, fr, xmms, mem)
   | .move dst src => do
       let (regs, fr) ← write regs fr dst (← read regs fr src)
-      pure (regs, fr, mem)
+      pure (regs, fr, xmms, mem)
   | .zero x => do
       let .reg r := x | none
       guard (!reserved r)
       let (core, _) ← execRows [(zeroRow, [.reg r, .reg r])]
         { registers := fun q => (regs.get q).getD 0, memory := mem }
-      pure (regs.set r (some (core.readReg r)), fr, core.memory)
+      pure (regs.set r (some (core.readReg r)), fr, xmms, core.memory)
+  | .vec16 op dst src1 src2 => do
+      let d ← evalAmode regs ctx dst
+      let s1 ← src1.mapM (evalAmode regs ctx)
+      let s2 ← src2.mapM (evalAmode regs ctx)
+      let mem' ← op.eval mem d s1 s2
+      pure (regs, fr, (xmms.clear .xmm0).clear .xmm1, mem')
+  | .vec vi => execVecInst regs fr xmms mem ctx vi
   | .call .. => none
 
 /-! ## Steps -/
@@ -300,11 +378,12 @@ def step (p : LProgram) (env : Env) (s : State) : LStep :=
           match readAll s.regs fr args >>= enter p g with
           | some (callee, regs) =>
               let caller := suspend fr s.regs (env.clobbers g) rets.length
-              .next { s with regs, stack := callee :: caller :: rest } true
+              .next { s with regs, xmms := X86.Xmms.empty, stack := callee :: caller :: rest } true
           | none => .stuck
       | inst =>
-          match execInst s.regs fr s.mem s.ctx inst with
-          | some (regs, fr', mem) => .next { s with mem, regs, stack := { fr' with pos := fr.pos + 1 } :: rest } false
+          match execInst s.regs fr s.xmms s.mem s.ctx inst with
+          | some (regs, fr', xmms, mem) =>
+              .next { s with mem, regs, xmms, stack := { fr' with pos := fr.pos + 1 } :: rest } false
           | none => .stuck
     else
       match b.term with
@@ -327,12 +406,13 @@ def step (p : LProgram) (env : Env) (s : State) : LStep :=
               | caller :: rest' =>
                   if caller.results != vals.length then .stuck else
                   .next { s with regs := returnRegs caller.saved caller.clobber vals,
+                                 xmms := X86.Xmms.empty,
                                  stack := { caller with saved := Regs.empty, clobber := [], results := 0 } :: rest' }
                     false
       | .tail g args =>
           if args.length > nArgRegs || !conventionArgs args then .stuck else
           match readAll s.regs fr args >>= enter p g with
-          | some (callee, regs) => .next { s with regs, stack := callee :: rest } true
+          | some (callee, regs) => .next { s with regs, xmms := X86.Xmms.empty, stack := callee :: rest } true
           | none => .stuck
       | .fail r => .fail r
       | .trap => .trap

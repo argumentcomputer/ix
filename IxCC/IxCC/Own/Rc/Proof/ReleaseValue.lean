@@ -67,7 +67,7 @@ theorem toFir_free {H : Heap nc} {l : Nat} (hl : l < H.size)
     | erased => simp [toFir]
     | loc k =>
       have hk : l ≠ k := by intro h; subst k; exact hv rfl
-      rw [toFir_succ_loc, toFir_succ_loc, setCell_cell H l .dead hl k, if_neg hk]
+      rw [toFir_succ_loc, toFir_succ_loc, setCell_cell H l .dead hl k, ite_eq_right hk]
       cases hc : H.cell? k with
       | none => simp
       | some c =>
@@ -153,7 +153,7 @@ theorem dropAll_value (H : Heap nc) (pending : List RVal) {external : Nat → Na
       ∀ root, ExternalRoot external root → H.value? root = H'.value? root := by
   match hPending : pending with
   | [] =>
-    exact ⟨H, by simp [hPending, dropAll], by simpa [hPending] using hb, fun _ _ => rfl⟩
+    exact ⟨H, by simp [dropAll], by simpa [hPending] using hb, fun _ _ => rfl⟩
   | v :: ps =>
     have hb0 : Balance H external (v :: ps) := by simpa [hPending] using hb
     obtain ⟨H', ps', hstep, hb'⟩ := releaseOne_balance hb0

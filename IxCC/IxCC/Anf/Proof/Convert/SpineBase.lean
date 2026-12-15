@@ -49,7 +49,7 @@ theorem covered_spec {ms : List Mode} {n : Nat} (h : covered ms n = true) :
       rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hl] at hp; exact hp
     have := h (ms[p], p) (by
       rw [List.mem_iff_getElem?]
-      exact ⟨p, by simp [List.getElem?_zipIdx, hl]⟩)
+      exact ⟨p, by simp [hl]⟩)
     simp [hm] at this
     exact this
   · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none hl] at hp; cases hp
@@ -74,7 +74,7 @@ theorem compat_glob {ps : List (Mode × V3.BinderMode)} {kinds : List Kind}
       | name s => rw [hq] at hagree; cases hagree
     | name =>
       rw [hm] at hagree
-      simp only [if_true]
+      simp only [ite_true]
       cases hq : kinds[p] with
       | strict => rw [hq] at hagree; cases hagree
       | name s =>

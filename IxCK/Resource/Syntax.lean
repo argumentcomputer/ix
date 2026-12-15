@@ -154,16 +154,31 @@ structure CaseAlt where
   args : Array FieldArg
   deriving BEq, Repr, Inhabited
 
+/-- The second level of a matcher tree (`match a, b with`): in one alternative
+of the outer case, a case on the parameter at `major` whose alternatives
+(`alts`, per constructor of `ind`) are matcher parameters applied first to the
+outer alternative's binders, in order, and then to `args`. -/
+structure InnerCase where
+  ind : Ref
+  major : Nat
+  alts : Array CaseAlt
+  deriving BEq, Repr, Inhabited
+
 /-- **A case shape**: a recursor whose minor premises do not read their
 induction hypotheses, or a definition recognised as one (a matcher,
 `casesOn`, `ite`). `arity` arguments make a full application; `major` is the
 major premise's position; `alts` gives, per constructor of `ind` in order, the
-alternative's position and arguments. -/
+alternative's position and arguments. A matcher tree (`matchTree`) also gives
+`inner`: per constructor, `some` when the alternative is a second case
+(`alts[j].args` are then its binders), `none` when it is forwarded. A case
+shape with a non-empty `inner` is read only at full applications
+(`caseApp`), never as a `caseDef`. -/
 structure CaseInfo where
   ind : Ref
   arity : Nat
   major : Nat
   alts : Array CaseAlt
+  inner : Array (Option InnerCase) := #[]
   deriving BEq, Repr, Inhabited
 
 /-- **Run terms.** De Bruijn indices; every relevant node carries its class. -/

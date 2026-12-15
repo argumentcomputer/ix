@@ -3,6 +3,7 @@ import IxCC.Src.Pinned
 import IxCC.Ixon.V3.Env
 import IxCC.Ixon.V3.Keys
 import IxCC.Src.Sort
+import IxCC.Src.Table.Array
 import Std.Data.HashMap
 
 /-! # Fast `.ixe` equation & word auto-discovery (`IxCC.Src.AutoHints`)
@@ -353,6 +354,13 @@ private structure PinIndex where
   /-- The `ofNat` operation of each width (the last pin of a width wins, as the hash map it
   replaces did). -/
   wordOfNat : List (Width × Ixon.Address)
+  /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
+  the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
+  arrayOps : List Ixon.Address
+  arrayToList? : Option Ixon.Address
+  /-- The pinned representation primitives `toLimbs` and `ofLimbs`. -/
+  natRepTo? : Option Ixon.Address
+  natRepOf? : Option Ixon.Address
 
 private def PinIndex.of (pins : Pins) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
@@ -360,7 +368,82 @@ private def PinIndex.of (pins : Pins) : PinIndex :=
     fun m ((w, op), n) => m.insert (Pinned.addrOfNat n) (w, op)
   let wordOfNat := pins.wordOps.foldl (init := ([] : List (Width × Ixon.Address)))
     fun m ((w, op), n) => if op == .ofNat then (w, Pinned.addrOfNat n) :: m else m
-  { eqAddr?, wordOps, wordOfNat }
+  let arrayOps := Table.ArrayPins.fixed.arrayOps.filterMap fun (op, n) =>
+    if op == .mk then none else some (Pinned.addrOfNat n)
+  let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
+  let natRepTo? := (Table.ArrayPins.fixed.arrayOp? .toLimbs).map Pinned.addrOfNat
+  let natRepOf? := (Table.ArrayPins.fixed.arrayOp? .ofLimbs).map Pinned.addrOfNat
+  { eqAddr?, wordOps, wordOfNat, arrayOps, arrayToList?, natRepTo?, natRepOf? }
+
+/-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
+left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
+`Array.toList` of one (`Array.toList (Array.push a v) = …`). The proposal names the operation
+and the theorem; the table accepts it only when the theorem's stored statement is the
+operation's equation (`Table.checkArrayOp`), so a theorem merely mentioning an operation is
+proposed and then refused. -/
+private def classifyArrayTheorem (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address)
+    (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
+  guard (lvls == 1 && !pidx.arrayOps.isEmpty)
+  let eqAddr ← pidx.eqAddr?
+  let (_, body) := stripAlls resolve 2048 0 typ
+  let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
+  let .ref eqIdx eqUs := eqHead | none
+  guard (eqUs.size == 1 && eqArgs.size == 3 && refAt eqIdx == some eqAddr)
+  let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
+  let .ref fIdx _ := lhsHead | none
+  let fAddr ← refAt fIdx
+  if pidx.arrayOps.contains fAddr then
+    return { kind := .array, subject := fAddr, theorem? := some thmAddr }
+  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
+  let .ref gIdx _ := inner | none
+  let gAddr ← refAt gIdx
+  guard (pidx.arrayOps.contains gAddr)
+  return { kind := .array, subject := gAddr, theorem? := some thmAddr }
+
+/-- The representation primitive a safe level-monomorphic equation is about, with its number of
+leading `∀`s: `Array.toList (toLimbs …) = …` for `toLimbs`, `ofLimbs … = …` for `ofLimbs`. A
+coarse filter: the table (`Table.checkNatRepOp`) and the grounding (`natRepStoredB`) decide the
+statements. -/
+private def natRepEqnOf? (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address)
+    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option (ArrayOp × Nat) := do
+  guard (lvls == 0)
+  let eqAddr ← pidx.eqAddr?
+  let (k, body) := stripAlls resolve 2048 0 typ
+  let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
+  let .ref eqIdx eqUs := eqHead | none
+  guard (eqUs.size == 1 && eqArgs.size == 3 && refAt eqIdx == some eqAddr)
+  let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
+  let .ref fIdx _ := lhsHead | none
+  let fAddr ← refAt fIdx
+  if pidx.natRepOf? == some fAddr && lhsArgs.size == 1 then
+    return (.ofLimbs, k)
+  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
+  let .ref gIdx _ := inner | none
+  guard (pidx.natRepTo?.isSome && pidx.natRepTo? == refAt gIdx)
+  return (.toLimbs, k)
+
+/-- Classify one safe level-monomorphic theorem as an `.array` proposal for a representation
+primitive: the successor equation of `toLimbs` (one `∀`) or the `cons` equation of `ofLimbs`
+(two `∀`s). The unquantified equations (`toLimbs 0`, `ofLimbs (Array.mk [])`) are not proposed:
+the grounding reads them from the environment, and each primitive has at most one table theorem.
+The table accepts the proposal only when the theorem's stored statement is the primitive's
+equation (`Table.natRepEqnType`, `Table.checkNatRepOp`). -/
+private def classifyNatRepTheorem (pidx : PinIndex)
+    (resolve : UInt64 → Option _root_.Ixon.Expr)
+    (refAt : UInt64 → Option Ixon.Address)
+    (thmAddr : Ixon.Address) (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Proposal := do
+  let (op, k) ← natRepEqnOf? pidx resolve refAt lvls typ
+  let subject ← match op, k with
+    | .toLimbs, 1 => pidx.natRepTo?
+    | .ofLimbs, 2 => pidx.natRepOf?
+    | _, _ => none
+  return { kind := .array, subject, theorem? := some thmAddr }
 
 /-- Classify one safe theorem `(thmAddr, lvls, typ)` into an optional `.word` or `.eqn`
 `Proposal` without touching its proof term. -/
@@ -449,23 +532,25 @@ private def refSliceAt (bytes : ByteArray) (refsOffset numRefs : Nat) (i : UInt6
 /-- Inspect one standalone safe theorem record (`bytes[0] == 0xD0`, low nibble of
 `bytes[1]` == `0x09`), without decoding its proof term. -/
 private def inspectStandaloneThm (env : V3.Env) (pidx : PinIndex)
-    (thmAddr : Ixon.Address) (bytes : ByteArray) : Option Proposal :=
-  let m : _root_.Ixon.GetM (Option Proposal) := do
+    (thmAddr : Ixon.Address) (bytes : ByteArray) : Array Proposal :=
+  let m : _root_.Ixon.GetM (Array Proposal) := do
     -- Byte 0 is 0xD0, byte 1 is flags; start at byte 2 (`lvls`).
     let lvls := (← _root_.Ixon.getTagN 0).value
     let typ ← _root_.Ixon.getExpr
     if quickRejectStandaloneTyp typ then
-      return none
+      return #[]
     -- Skip `d.value` (the proof term) without allocating any AST nodes.
     skipExpr
     let needShare := exprHasShare typ
     let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
     let resolve := if needShare then shareAt bytes offsets else fun _ => none
     let refAt := refSliceAt bytes refsOffset numRefs
-    return classifyTheorem env pidx resolve refAt none thmAddr lvls typ
+    return (classifyArrayTheorem pidx resolve refAt thmAddr lvls typ).toArray ++
+      (classifyNatRepTheorem pidx resolve refAt thmAddr lvls typ).toArray ++
+      (classifyTheorem env pidx resolve refAt none thmAddr lvls typ).toArray
   match m.run { bytes, idx := 2 } with
   | .ok p _ => p
-  | .error _ _ => none
+  | .error _ _ => #[]
 
 /-- Inspect a `.muts` block for any safe theorem members, skipping all non-theorem
 expressions and all proof terms. -/
@@ -500,6 +585,8 @@ private def inspectMutsBlock (env : V3.Env) (pidx : PinIndex)
     let mut out : Array Proposal := #[]
     for (mIdx, lvls, typ) in thms do
       let thmAddr := V3.defnProjAddr blockAddr mIdx
+      out := out ++ (classifyArrayTheorem pidx resolve refAt thmAddr lvls typ).toArray
+      out := out ++ (classifyNatRepTheorem pidx resolve refAt thmAddr lvls typ).toArray
       if let some prop := classifyTheorem env pidx resolve refAt (some blockAddr) thmAddr lvls typ then
         out := out.push prop
     return out
@@ -533,7 +620,7 @@ private def cmpProposal (a b : Proposal) : Ordering :=
 
 /-- **Fast `O(#theorems)` auto-discovery** over a decoded `Ixon.V3.Env`: scans theorem
 records inspecting ONLY their statement types (`d.typ`, never loading proof terms),
-emitting `.word` and `.eqn` proposals in canonical deterministic order. The records are
+emitting `.array`, `.word` and `.eqn` proposals in canonical deterministic order. The records are
 scanned in address order (`env.consts` lists them so: `Src.AddrMap`, "Order"), and the
 proposals are then sorted by kind, subject and theorem (`Src.msort`, structural: `Array.qsort`
 recursed well-foundedly, which no kernel evaluates; on proposals no two of which tie, the
@@ -546,13 +633,90 @@ def discover (env : V3.Env) (pins : Pins) : Array Proposal := Id.run do
     if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 then
       -- Standalone definition: only inspect safe theorems (`low nibble == 0x09`).
       if (bytes.get! 1 &&& 0x0F) == 0x09 then
-        if let some prop := inspectStandaloneThm env pidx addr bytes then
-          found := found.push prop
+        found := found ++ inspectStandaloneThm env pidx addr bytes
     else if bytes.size ≥ 1 && (bytes.get! 0 >>> 4) == V3.Constant.FLAG_MUTS then
       let ps := inspectMutsBlock env pidx addr bytes
       if !ps.isEmpty then
         found := found ++ ps
   return (msort (fun a b => cmpProposal a b == .lt) found.toList).toArray
+
+/-! ## The `Nat` library's candidate entries -/
+
+/-- The entry a standalone theorem's statement `typ` (`lvls` level parameters) proposes: with no
+level parameter, one or two `∀`s over `@Eq.{1} T lhs rhs` whose left side is a constant applied
+to the bound variables in order and whose right side's head is a pinned primitive (`prims`), that
+constant. A coarse filter only: `Src.Table.checkNatEntry` decides the statement term for term. -/
+private def natLibEntryOf (pidx : PinIndex) (prims : List Ixon.Address)
+    (resolve : UInt64 → Option _root_.Ixon.Expr) (refAt : UInt64 → Option Ixon.Address)
+    (lvls : UInt64) (typ : _root_.Ixon.Expr) : Option Ixon.Address := do
+  guard (lvls == 0)
+  let eqAddr ← pidx.eqAddr?
+  let (k, body) := stripAlls resolve 2048 0 typ
+  guard (k == 1 || k == 2)
+  let (eqHead, eqArgs) := spineUnshared resolve 2048 body []
+  let .ref eqIdx eqUs := eqHead | none
+  guard (eqUs.size == 1 && eqArgs.size == 3 && refAt eqIdx == some eqAddr)
+  let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
+  let .ref cIdx cUs := lhsHead | none
+  guard (cUs.isEmpty && lhsArgs.size == k)
+  guard ((List.range k).all fun i => isVar resolve (lhsArgs[i]!) (k - 1 - i))
+  let (rhsHead, _) := spineUnshared resolve 2048 (eqArgs[2]!) []
+  let .ref pIdx _ := rhsHead | none
+  guard ((refAt pIdx).any prims.contains)
+  refAt cIdx
+
+/-- Inspect one standalone safe theorem record for a `Nat` library candidate, without decoding
+its proof term. -/
+private def inspectNatLibThm (pidx : PinIndex) (prims : List Ixon.Address)
+    (thmAddr : Ixon.Address) (bytes : ByteArray) : Option (Ixon.Address × Ixon.Address) :=
+  let m : _root_.Ixon.GetM (Option (Ixon.Address × Ixon.Address)) := do
+    let lvls := (← _root_.Ixon.getTagN 0).value
+    let typ ← _root_.Ixon.getExpr
+    skipExpr
+    let needShare := exprHasShare typ
+    let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
+    let resolve := if needShare then shareAt bytes offsets else fun _ => none
+    let refAt := refSliceAt bytes refsOffset numRefs
+    return (natLibEntryOf pidx prims resolve refAt lvls typ).map (·, thmAddr)
+  match m.run { bytes, idx := 2 } with
+  | .ok r _ => r
+  | .error _ _ => none
+
+/-- **The `Nat` library's candidate entries** of a decoded environment under `pins`, as
+`(entry, theorem)` address pairs: every standalone safe theorem whose statement has the coarse
+shape of a canonical entry equation (`natLibEntryOf`), scanning statements only. Untrusted: each
+candidate is decided by `Recheck.NatLib.check` on the program read, which neither depends on the
+order nor trusts any candidate. -/
+def discoverNatLib (env : V3.Env) (pins : Pins) : Array (Ixon.Address × Ixon.Address) := Id.run do
+  let pidx := PinIndex.of pins
+  if pidx.eqAddr?.isNone then return #[]
+  let prims := pins.prims.map fun (_, n) => Pinned.addrOfNat n
+  let mut found : Array (Ixon.Address × Ixon.Address) := #[]
+  for (addr, bytes) in env.consts do
+    if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
+      if let some c := inspectNatLibThm pidx prims addr bytes then
+        found := found.push c
+  return found
+
+/-- The representation-primitive equations among the closure's standalone safe theorems
+(`natRepEqnOf?`): each as its primitive and its number of leading `∀`s. -/
+def discoverNatRepEqns (env : V3.Env) (pins : Pins) : List (ArrayOp × Nat) := Id.run do
+  let pidx := PinIndex.of pins
+  if pidx.eqAddr?.isNone then return []
+  let mut found : List (ArrayOp × Nat) := []
+  for (_, bytes) in env.consts do
+    if bytes.size ≥ 2 && bytes.get! 0 == 0xD0 && (bytes.get! 1 &&& 0x0F) == 0x09 then
+      let m : _root_.Ixon.GetM (Option (ArrayOp × Nat)) := do
+        let lvls := (← _root_.Ixon.getTagN 0).value
+        let typ ← _root_.Ixon.getExpr
+        skipExpr
+        let needShare := exprHasShare typ
+        let (offsets, refsOffset, numRefs) ← scanSharingAndRefs needShare
+        let resolve := if needShare then shareAt bytes offsets else fun _ => none
+        return natRepEqnOf? pidx resolve (refSliceAt bytes refsOffset numRefs) lvls typ
+      if let .ok (some e) _ := m.run { bytes, idx := 2 } then
+        found := e :: found
+  return found
 
 /-! ## Named `.ixe` metadata table (§4 names + §5 named → §2 constant rank) -/
 

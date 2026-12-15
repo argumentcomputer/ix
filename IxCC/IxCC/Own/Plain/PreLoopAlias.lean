@@ -236,14 +236,6 @@ transitively) to its mutated parameter mask. -/
 def programAllMutMasks (P : Program) : Src.NatMap (List Bool) :=
   allMutFix P 16 .leaf
 
-/-- For a function `fd` (with ID `g`), its mask of parameters mutated by `arrSet` if `g` is
-self-recursive; empty if `g` is not self-recursive or mutates no parameter. -/
-def selfMutMask (g : FunId) (fd : Fun) : List Bool :=
-  if callsFun g fd.body then
-    let mask := fd.params.map fun (p, _) => mutatesAny (Src.NatSet.insert .leaf p) fd.body
-    if mask.any id then mask else []
-  else []
-
 /-- Program-wide map from mutating `FunId`s worthy of call-site alias wrapping (self-recursive
 mutators, multi-`arrSet` helpers, or functions transitively calling mutators) to their mutated
 parameter masks. -/

@@ -78,6 +78,23 @@ def Entry.observe (e : Entry) (fuel : Nat) (vals : List Word) (m : X86.Memory) :
   | some (sig, ty), [w] => readback sig fuel m ty w
   | _, _ => none
 
+/-- A result read back at an entry's type with `Nat`s of any size: a `Nat`
+word may also point to a `BigNat` limb cell. -/
+def Entry.observeBig (e : Entry) (fuel : Nat) (vals : List Word) (m : X86.Memory) : Option Obs :=
+  match e.ty, vals with
+  | some (sig, ty), [w] => readbackBig sig fuel m ty w
+  | _, _ => none
+
+/-- The arbitrary-precision observation extends the small one. -/
+theorem Entry.observeBig_of_observe {e : Entry} {fuel : Nat} {vals : List Word}
+    {m : X86.Memory} {o : Obs} (h : e.observe fuel vals m = some o) :
+    e.observeBig fuel vals m = some o := by
+  unfold observe at h
+  unfold observeBig
+  split at h
+  · exact readbackBig_of_readback _ _ _ _ _ _ h
+  · contradiction
+
 /-- `Nat` inputs as tagged words, if each is below `2^63`. -/
 def natWords (ns : List Nat) : Option (List Word) := ns.mapM natWord
 
@@ -181,6 +198,7 @@ theorem treeTagify_nat (T : List Lam.CtorInfo) (sig : Sig) (o : Obs) :
 theorem treeTagify_ctor0 (T : List Lam.CtorInfo) (sig : Sig) (ty : FoTy) (cid : Nat) :
     treeTagify T sig ty (.ctor cid []) = tagify T sig ty (.ctor cid []) := by
   cases ty with
+  | arr _ => rfl
   | nat => rfl
   | ind i =>
     simp only [treeTagify, tagify]
@@ -197,10 +215,11 @@ theorem treeTagify_ctor0 (T : List Lam.CtorInfo) (sig : Sig) (ty : FoTy) (cid : 
 theorem treeTagify_of_tagify {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {o o' : Obs}
     (h : tagify T sig ty o = some o') : treeTagify T sig ty o = some o' := by
   cases ty with
+  | arr _ => simp [tagify] at h
   | nat => rw [treeTagify_nat]; exact h
   | ind i =>
     cases o with
-    | nat _ | word _ | bytes _ => simp [tagify] at h
+    | nat _ | word _ | bytes _ | arr _ => simp [tagify] at h
     | ctor cid fs =>
       cases fs with
       | nil => rw [treeTagify_ctor0]; exact h
@@ -344,6 +363,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
       simp only [Fir.obsV, Option.some.injEq] at ho
       subst ho
       cases ty with
+      | arr _ => simp [tagify] at ht
       | nat =>
         simp only [tagify, Option.some.injEq] at ht
         subst ht
@@ -359,6 +379,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
       simp only [Fir.obsList, Option.map_some, Option.some.injEq] at ho
       subst ho
       cases ty with
+      | arr _ => simp [tagify] at ht
       | nat => simp [tagify] at ht
       | ind i =>
         simp only [tagify] at ht
@@ -370,12 +391,17 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
           subst ht
           have htag : c.tag < natLimit := Nat.lt_of_le_of_lt hc.tag (by decide)
           have har : (c.arity == 0) = true := hf
-          refine ⟨.ctor0 hsig, fun _ => readback_ctor0 htag hsig, ?_⟩
+          refine ⟨.ctor0 hsig (by simp [hkey]), fun _ => readback_ctor0 htag hsig, ?_⟩
           simp only [Own.Heap.readback, Own.Heap.value?, Own.toFir, Option.bind_some, Fir.readback,
             List.length_nil]
-          rw [if_pos (by simpa using har)]
+          rw [ite_eq_right (show c.key ≠ .arr by simp [hkey])]
+          rw [ite_eq_left (by simpa using har)]
           rfl
         · cases ht
+    · first
+        | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+        | (simp only [Option.some.injEq] at ho; subst ho)
+      cases ty <;> simp [tagify] at ht
     · cases ho
   | erased =>
     simp only [Own.toFir, Option.some.injEq] at hfv
@@ -394,6 +420,7 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
       split at ho
       · obtain ⟨os, hos, rfl⟩ := Option.map_eq_some_iff.1 ho
         cases ty with
+        | arr _ => simp [tagify] at ht
         | nat => simp [tagify] at ht
         | ind i =>
           cases os with
@@ -406,6 +433,10 @@ theorem tagify_value {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Word} {
             simp at hlen
             exact hfl (by rw [← har, ← hlen])
           | cons _ _ => simp [tagify] at ht
+      · first
+          | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+          | (simp only [Option.some.injEq] at ho; subst ho)
+        cases ty <;> simp [tagify] at ht
       · cases ho
     · cases hfv
 
@@ -423,6 +454,7 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
       simp only [Fir.obsV, Option.some.injEq] at ho
       subst ho
       cases ty with
+      | arr _ => simp [tagify] at ht
       | nat => simp only [tagify, Option.some.injEq] at ht; subst ht; rfl
       | ind i => simp [tagify] at ht
     | str s =>
@@ -436,6 +468,7 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
     · rename_i cid hcid
       obtain ⟨os, hos, rfl⟩ := Option.map_eq_some_iff.1 ho
       cases ty with
+      | arr _ => simp [tagify] at ht
       | nat => simp [tagify] at ht
       | ind i =>
         cases os with
@@ -450,9 +483,14 @@ theorem tagify_fir {T : List Lam.CtorInfo} {sig : Sig} {ty : FoTy} {fv : Fir.Val
           · simp only [Option.some.injEq] at ht
             subst ht
             simp only [Fir.readback, List.length_nil]
-            rw [if_pos (by simpa using har)]
+            rw [ite_eq_right (show c.key ≠ .arr by simp [hcid])]
+            rw [ite_eq_left (by simpa using har)]
             rfl
           · cases ht
+    · first
+        | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+        | (simp only [Option.some.injEq] at ho; subst ho)
+      cases ty <;> simp [tagify] at ht
     · cases ho
   | erased => simp [Fir.obsV] at ho
 
@@ -591,6 +629,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           simp only [Fir.obsV, Option.some.injEq] at ho
           subst ho
           cases ty with
+          | arr _ => simp [treeTagify] at ht
           | nat =>
             simp only [treeTagify, Option.some.injEq] at ht
             subst ht
@@ -607,6 +646,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           subst ho
           rw [treeTagify_ctor0] at ht
           cases ty with
+          | arr _ => simp [tagify] at ht
           | nat => simp [tagify] at ht
           | ind i =>
             simp only [tagify] at ht
@@ -617,11 +657,16 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
               simp only [Option.some.injEq] at ht
               subst ht
               have har : (c.arity == 0) = true := hf
-              refine ⟨.ctor0 hsig, ?_⟩
+              refine ⟨.ctor0 hsig (by simp [hkey]), ?_⟩
               simp only [Fir.readback, List.length_nil]
-              rw [if_pos (by simpa using har)]
+              rw [ite_eq_right (show c.key ≠ .arr by simp [hkey])]
+              rw [ite_eq_left (by simpa using har)]
               rfl
             · cases ht
+        · first
+            | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+            | (simp only [Option.some.injEq] at ho; subst ho)
+          cases ty <;> simp [treeTagify] at ht
         · cases ho
       | erased =>
         simp only [Own.toFir, Option.some.injEq] at hfv
@@ -645,6 +690,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           simp only [Fir.obsV, Option.some.injEq] at ho
           subst ho
           cases ty with
+          | arr _ => simp [treeTagify] at ht
           | nat =>
             simp only [treeTagify, Option.some.injEq] at ht
             subst ht
@@ -661,6 +707,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           subst ho
           rw [treeTagify_ctor0] at ht
           cases ty with
+          | arr _ => simp [tagify] at ht
           | nat => simp [tagify] at ht
           | ind i =>
             simp only [tagify] at ht
@@ -671,11 +718,16 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
               simp only [Option.some.injEq] at ht
               subst ht
               have har : (c.arity == 0) = true := hf
-              refine ⟨.ctor0 hsig, ?_⟩
+              refine ⟨.ctor0 hsig (by simp [hkey]), ?_⟩
               simp only [Fir.readback, List.length_nil]
-              rw [if_pos (by simpa using har)]
+              rw [ite_eq_right (show c.key ≠ .arr by simp [hkey])]
+              rw [ite_eq_left (by simpa using har)]
               rfl
             · cases ht
+        · first
+            | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+            | (simp only [Option.some.injEq] at ho; subst ho)
+          cases ty <;> simp [treeTagify] at ht
         · cases ho
       | erased =>
         simp only [Own.toFir, Option.some.injEq] at hfv
@@ -694,6 +746,7 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
           · rename_i cid hkey
             obtain ⟨os, hos, rfl⟩ := Option.map_eq_some_iff.1 ho
             cases ty with
+            | arr _ => simp [treeTagify] at ht
             | nat => simp [treeTagify] at ht
             | ind i =>
               simp only [treeTagify] at ht
@@ -709,11 +762,16 @@ theorem treeTagify_toFir {T : Tables} {Pw : List Word} {H : Own.Heap} {ctx : Wor
                   obtain ⟨w', -, hvw'⟩ := hca.fields j v' hj
                   exact ⟨w', hvw'⟩
                 obtain ⟨hlen_tys, htyped, hrb_list⟩ := treeTagifyList_fields ih hfields hfvs hos htos
-                refine ⟨.cell hcell hsig hlen_tys htyped, ?_⟩
+                refine ⟨.cell hcell hsig hlen_tys htyped (by simp [hkey]), ?_⟩
                 simp only [Fir.readback, hrb_list, Option.map_some]
+                rw [ite_eq_right (show b.ctor.key ≠ .arr by simp [hkey])]
                 have har : (b.ctor.arity == fvs.length) = true := by
                   rw [beq_iff_eq, hlen_fvs, hca.arity]
-                rw [if_pos har]
+                rw [ite_eq_left har]
+          · first
+              | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 ho
+              | (simp only [Option.some.injEq] at ho; subst ho)
+            cases ty <;> simp [treeTagify] at ht
           · cases ho
         · cases hfv
   intro k v w fv ty o o' hv hfv ho ht

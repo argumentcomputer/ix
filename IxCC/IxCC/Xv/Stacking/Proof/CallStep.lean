@@ -1,4 +1,5 @@
 import IxCC.Xv.Stacking.Proof.CallRun
+import IxCC.Xv.Stacking.Proof.Unframed
 
 /-!
 # An Xl call as machine steps
@@ -54,15 +55,15 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     (∃ n holes' after, SafeSteps Runtime.rejecting S.cs n holes m holes' after ∧
       Exit W.core₀ W.retAddr 2 0 after ∧ ReadableData holes' (after.core.readReg .rsp) 8) ∨
     (∃ n holes' m' a' ret', 1 ≤ n ∧ SafeSteps Runtime.rejecting S.cs n holes m holes' m' ∧
-      Match S W { s with regs := regs', stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
+      SimMatch S W { s with regs := regs', xmms := X86.Xmms.empty, stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
           below.map (·.1)) } m' holes' callee a' ret'
         ((Xl.suspend fr s.regs (S.env.clobbers g) rets.length, { a with regs := m.core.readReg }, ret) :: below)) := by
   -- The callee
   have henter' := henter
   simp only [Xl.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at henter'
-  obtain ⟨gf, hgf, u, -, he⟩ := henter'
+  obtain ⟨gf, hgf, u, hguard, he⟩ := henter'
   simp only [Option.some.injEq, Prod.mk.injEq] at he
-  obtain ⟨hcallee, -⟩ := he
+  obtain ⟨hcallee, hregsC⟩ := he
   obtain ⟨gl, gpl, hfg⟩ := fnAt_of S hgf
   have hfn : callee.fn = g := by rw [← hcallee]
   have hcl : callee.label = 0 := by rw [← hcallee]
@@ -110,16 +111,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
   -- The callee's first label
   have hfound0 := hpos0.found
   rw [hcl] at hfound0
-  have hvalid : S.cs.program.hasBlock (UInt32.ofNat gpl.start) = true := by
-    by_cases hc : FrameLayout.checked gf.facts gl = true
-    · obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfg.func hfg.layout hc
-      have e : pl' = gpl := Option.some.inj (hpl'.symm.trans hfg.placed)
-      subst e
-      exact hasBlock_of hblk
-    · have hsh : (ctxOf S.placed gpl).labelBase + 0 = gpl.start := by
-        simp [ctxOf, shiftOf, hfg.play, hfg.pfacts, hc]
-      rw [hsh] at hfound0
-      exact hasBlock_of hfound0
+  have hvalid : S.cs.program.hasBlock (UInt32.ofNat gpl.start) = true := entry_hasBlock hfg
   -- The call
   have hInStack : ∀ x, a.sp.toNat - 8 ≤ x.toNat → x.toNat < a.sp.toNat → W.InStack x :=
     fun x h₁ h₂ => ⟨by simp only [maxFrame, slack] at hlo hgbd hroomC ⊢; omega, by omega⟩
@@ -163,9 +155,169 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     rcases hx with h | ⟨i, hi, rfl⟩
     · exact .inl h
     · right; rw [hRsp, hbyte8 i hi, hR8]; omega
+  cases hsw : shrinkWrap? gf gl gf.facts with
+  | some sw =>
+    -- Callee is shrink-wrapped: entry at `gpl.start` is unframed `b0` (zero stack check, zero prologue).
+    right
+    have hswf := shrinkWrap_facts hsw
+    have hpos_callee : callee.pos = 0 := by rw [← hcallee]
+    obtain ⟨b0', codes0', post0', t0', hupos⟩ := unframedPos_entry hfg' hsw hcl hpos_callee
+    have hplen : gf.params.length = vals.length := by
+      by_cases hl : gf.params.length = vals.length
+      · exact hl
+      · simp [guard, hl] at hguard
+    have hkin : (vals.drop Xl.nArgRegs).length = gf.facts.inArgs := by
+      rw [facts_inArgs, hplen, List.length_drop]
+    have hdrop0 : vals.drop Xl.nArgRegs = [] := by
+      have := hkin.trans hswf.inArgs_zero
+      exact List.eq_nil_of_length_eq_zero this
+    obtain ⟨hlenA, hgetA⟩ := readAll_get hread
+    have hkeepUp : ∀ x, a.sp.toNat ≤ x.toNat →
+        (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+          (offsetOf l fr.label fr.pos codes)).memory.bytes x = m.core.memory.bytes x := fun x hx => by
+      rw [h1mem]
+      exact write64_bytes_off (by rw [hR8]; omega) fun ⟨_, h₂⟩ => by rw [hR8] at h₂; omega
+    have hupData : ∀ {x k}, ReadableData holes x k →
+        (∀ j < k, a.sp.toNat ≤ (x + UInt64.ofNat j).toNat) →
+        ReadableData (addRange holes (m.core.readReg .rsp - 8) 8) x k := fun hd hge j hj hx => by
+      rcases hh₁ _ hx with h | ⟨_, h₂⟩
+      · exact hd j hj h
+      · have := hge j hj; omega
+    have hr15 : (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+        (offsetOf l fr.label fr.pos codes)).readReg .r15 = W.ctx := by
+      rw [h1regs _ (by decide)]; exact htop.agree.ctxReg
+    have hG₁ : Global W s.mem
+        (inFrame (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+          (offsetOf l fr.label fr.pos codes)) (UInt32.ofNat gpl.start) 0
+          (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+            (offsetOf l fr.label fr.pos codes) :: m.returns))
+        (addRange holes (m.core.readReg .rsp - 8) 8) := by
+      refine Global.mono hg (by show (m.core.memory.write64 _ _).readable = _; simp)
+        (by show (m.core.memory.write64 _ _).writable = _; simp) (fun x hx => ?_) (fun x hx => ?_) hr15 ?_
+      · show (m.core.memory.write64 (m.core.readReg .rsp - 8) _).bytes x = _
+        rw [hRsp]
+        refine write64_bytes_off (by rw [hR8]; omega) fun ⟨h₁, h₂⟩ => ?_
+        rcases hx with hx | hx
+        · exact hx (hInStack x (by rw [hR8] at h₁; omega) (by rw [hR8] at h₂; omega))
+        · rw [hR8] at h₂; omega
+      · rcases hh₁ x hx with h | ⟨h₁, h₂⟩
+        · exact .inl h
+        · exact .inr ⟨hInStack x (by rw [hR8] at h₁; omega) h₂, by omega⟩
+      · rcases hg.entry.outer with h | ⟨inner, f₁, h, h₁, h₂⟩
+        · rw [hm.returns] at h; cases h
+        · refine .inr ⟨callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+            (offsetOf l fr.label fr.pos codes) :: inner, f₁, by simp only [inFrame, h, List.cons_append], h₁,
+            fun g' hg' => ?_⟩
+          rcases List.mem_cons.1 hg' with rfl | hg'
+          · intro e
+            have := congrArg UInt64.toNat e
+            simp only [callFrame, hRsp] at this
+            rw [show a.sp - 8 + 8 = a.sp by simp] at this
+            omega
+          · exact h₂ g' hg'
+    have hnoCells : ∀ x, x.isCell = true → Xl.read regs' callee x = none := fun x hx => by
+      rw [← hcallee]
+      exact read_cell_none rfl rfl (by simp [hdrop0]) hx
+    have hagree : Agree (swCtxOf S.placed gpl) regs' callee s.mem W.ctx
+        (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+          (offsetOf l fr.label fr.pos codes)) := by
+      refine ⟨(by rw [← hregsC]; exact entryRegs_size vals), ?_, hr15, ?_,
+        (fun x hx v hv => by rw [hnoCells x hx] at hv; cases hv),
+        swCtx_frameCells _ _ _ _⟩
+      · intro r hr v hv
+        rw [← hregsC] at hv
+        obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
+        have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri
+        have hi : i < args.length := by rw [← hlenA]; exact (List.getElem?_eq_some_iff.1 hvi).1
+        have hargi := conventionArgs_get hconvA hi
+        rw [argLoc_reg hri] at hargi
+        obtain ⟨v', hv', hrd⟩ := hgetA i _ hargi
+        have e : v' = v := Option.some.inj (hv'.symm.trans hvi)
+        subst e
+        rw [Xl.read_reg hr] at hrd
+        have hne1 : r ≠ .rsp := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
+        rw [h1regs r hne1]
+        exact htop.agree.regsRel r hr v' hrd
+      · have hin := htop.agree.inside
+        refine ⟨fun x hx => by show (m.core.memory.write64 _ _).readable x = true; simp [hin.readable x hx],
+          fun x hx => by show (m.core.memory.write64 _ _).writable x = true; simp [hin.writable x hx],
+          fun x hx => ?_⟩
+        rw [h1mem, write64_bytes_off (by rw [hR8]; omega) fun ⟨h₁, h₂⟩ => by
+          have hst := hg.stack x (hInStack x (by rw [hR8] at h₁; omega) (by rw [hR8] at h₂; omega))
+          rcases hx with hx | hx
+          · rw [hst.1] at hx; cases hx
+          · rw [hst.2.1] at hx; cases hx]
+        exact hin.bytes x hx
+    have hchain₁ : Chain S W
+        (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+          (offsetOf l fr.label fr.pos codes)).memory
+        (addRange holes (m.core.readReg .rsp - 8) 8) callee (calleeAct S g gf gl a.sp m.core)
+        (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+          (offsetOf l fr.label fr.pos codes))
+        ((Xl.suspend fr s.regs (S.env.clobbers g) rets.length, { a with regs := m.core.readReg }, ret) :: below) := by
+      refine ⟨⟨f, l, pl, hf⟩, fun f₀ l₀ pl₀ hf₀ f₁ l₁ pl₁ hf₁ => ?_, ?_⟩
+      · obtain ⟨e₁, e₂, e₃⟩ := hfg'.unique hf₀
+        obtain ⟨e₄, e₅, e₆⟩ := hf.unique hf₁
+        subst e₁ e₂ e₃ e₄ e₅ e₆
+        have hpos1 : fr.pos < b.body.size := (List.getElem?_eq_some_iff.1 (by simpa using hx)).1
+        refine ⟨⟨⟨b, codes, post, t, ⟨hpos.block, hpos.found, hpos.len, hpos.insts, hpos.term,
+            by show fr.pos + 1 ≤ b.body.size; omega⟩, ?_⟩, ?_, fun r _ => rfl,
+            ⟨b, g, args, rets, f₀, hpos.block, by simpa [Xl.suspend] using hx, hfg.func, rfl⟩, ?_⟩, ?_, ?_⟩
+        · simp only [callFrame, pcOf, Xl.suspend, offsetOf_succ hcode, List.length_singleton]
+        · simp only [calleeAct]; rw [hRc]; simp only [maxFrame, slack] at hlo hgbd; omega
+        · simp only [calleeAct]; rw [hRc, hswf.inArgs_zero]; simp only [maxFrame, slack] at hlo hgbd; omega
+        · have h := ActFacts.mono (fr' := Xl.suspend fr s.regs (S.env.clobbers g) rets.length) hact hf rfl htopE
+            (B := a.sp.toNat) (by omega) (fun x h₁ _ => hkeepUp x h₁)
+            (fun x hx => by rcases hh₁ x hx with h | ⟨-, h⟩; exact .inl h; exact .inr h)
+          exact ⟨h.saves, h.savesData, h.allowed, h.slot, h.retAddr, h.snapshot, h.align, h.low, h.high, h.inBound⟩
+        · refine ⟨⟨b, g, args, rets, hpos.block, by simp [Xl.suspend], by simpa [Xl.suspend] using hx, rfl, rfl⟩,
+            fun i => by simp [Xl.suspend], htop.agree.size, htop.agree.regsRel, htop.agree.ctxReg, hRsp,
+            fun r hr hsp => htop.kept r hr hsp, fun x hx v hv => ?_, htop.inArgs, hroomC⟩
+          have hv' : Xl.read s.regs fr x = some v := by
+            cases x with
+            | reg r => simp [Loc.isCell] at hx
+            | outArg i => simp [Xl.read, Xl.suspend] at hv
+            | _ => simpa [Xl.read, Xl.suspend] using hv
+          obtain ⟨mm, hmm, hmv⟩ := htop.agree.cells x hx v hv'
+          have he : mm.eval (atSp a.sp) = mm.eval m.core := cell_rsp hmm (by rw [hRsp]; rfl)
+          obtain ⟨o', -, -, -, hb'⟩ := span.cell hs hf.play hf.pfacts hmm hRsp
+          refine ⟨mm, hmm, ?_, ?_⟩
+          · rw [he, ← hmv]
+            exact read64_keep fun j hj => hkeepUp _ (by rw [(hb' j hj).1]; omega)
+          · rw [he]
+            exact hupData (htop.cellsData x hx v hv' mm hmm) (fun j hj => by rw [(hb' j hj).1]; omega)
+      · have hc := Chain.react (a := a) (a' := { a with regs := m.core.readReg }) rfl rfl rfl
+          (Chain.retop (fr := fr) (fr' := Xl.suspend fr s.regs (S.env.clobbers g) rets.length) rfl hm.chain)
+        refine Chain.mono (B := a.sp.toNat + l.size + 8 + 8 * f.facts.inArgs) htopE
+          (fun x h₁ _ => hkeepUp x (by omega))
+          (fun x hx => by rcases hh₁ x hx with h | ⟨-, h⟩; exact .inl h; exact .inr (by omega)) hc ?_
+        intro fr₁ a₁ ret₁ rest e f₁ l₁ pl₁ hf₁
+        have hc0 := hm.chain
+        rw [e] at hc0
+        obtain ⟨-, hlink, -⟩ := hc0
+        exact (hlink f l pl hf f₁ l₁ pl₁ hf₁).1.room
+    refine ⟨1, addRange holes (m.core.readReg .rsp - 8) 8, _, calleeAct S g gf gl a.sp m.core,
+      callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+        (offsetOf l fr.label fr.pos codes), by omega, hcall, .unframed ⟨rfl, rfl, by show _ :: m.returns = _; rw [hm.returns]; rfl, hm.ctx,
+        ⟨gf, gl, gpl, sw, hfg', hsw, ⟨b0', swEntryBlock b0' sw, codes0', post0', t0', gpl.start, hupos, by
+          show (inFrame _ (UInt32.ofNat gpl.start) 0 _).pc = _
+          simp [inFrame, hpos_callee]⟩, hagree, rfl,
+          by show (callCore _ _ _).readReg .rsp = _; rw [h1rsp]; simp [callFrame, hRsp],
+          fun r _ hrsp => h1regs r hrsp, hnoCells, by rw [← hcallee]; simp [hdrop0],
+          fun r hr => by rw [hfn] at hr; exact hr,
+          by simp [callFrame, calleeAct, hRsp],
+          by simp [callFrame, calleeAct, hRsp],
+          by simp only [callFrame, hRsp, hR8]; simp only [maxFrame, slack] at hlo hgbd; omega,
+          by show (callCore _ _ _).memory.read64 _ = _; rw [h1mem]; simp [callFrame, hRsp, Memory.read64_write64],
+          rfl,
+          by simp only [calleeAct, hRc]; simp only [maxFrame, slack] at hlo hgbd; omega,
+          by simp only [calleeAct, hRc]; simp only [maxFrame, slack] at hlo hgbd; omega,
+          by simp only [callFrame, hRsp, hR8]; omega,
+          fun _ _ => by show regs'.get .r11 = none; rw [← hregsC]; exact entryRegs_r11_none vals⟩, hchain₁, hG₁⟩⟩
+  | none =>
   by_cases hc : FrameLayout.checked gf.facts gl = true
   · -- The stack check
-    obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfg.func hfg.layout hc
+    obtain ⟨pl', hpl', -, -, -, hblk⟩ := check_at S hfg.func hfg.layout hc hsw
     have e : pl' = gpl := Option.some.inj (hpl'.symm.trans hfg.placed)
     subst e
     obtain ⟨hk, -⟩ := block_fits (cs := S.cs) hblk
@@ -174,7 +326,7 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       ⟨by rw [UInt32.toNat_ofNat_of_lt' (by simpa [UInt32.size] using hk)]; exact hblk, by simp [UInt32.size]⟩
     have h2 : S.cs.program.hasBlock 1 = true := (hexit.fail (k := 2) (by decide) (by decide)).hasBlock
     have hsh : (ctxOf S.placed pl').labelBase + 0 = pl'.start + 1 := by
-      simp [ctxOf, shiftOf, hfg.play, hfg.pfacts, hc]
+      simp [ctxOf, shiftOf, headerBlocks, hfg.pfunc, hfg.play, hfg.pfacts, hc, hsw]
     have hn : S.cs.program.hasBlock (UInt32.ofNat (pl'.start + 1)) = true := by
       have := hfound0; rw [hsh] at this; exact hasBlock_of this
     have hr15 : (callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
@@ -266,11 +418,11 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
         (fun _ => r11_allowed hfg hc) (by show (callCore _ _ _).memory = _; exact h1mem) hh₁
         (by rw [hRc]; omega) (fun _ => by rw [hRc]; omega)
       rw [hsh] at hpro
-      exact ⟨1 + 2 + (prologue gl).length, holes', m', _, _, by omega, (hcall.append hchk).append hpro, hmatch⟩
+      exact ⟨1 + 2 + (prologue gl).length, holes', m', _, _, by omega, (hcall.append hchk).append hpro, .framed hmatch⟩
   · -- No stack check: the prologue
     right
     have hsh : (ctxOf S.placed gpl).labelBase + 0 = gpl.start := by
-      simp [ctxOf, shiftOf, hfg.play, hfg.pfacts, hc]
+      simp [ctxOf, shiftOf, headerBlocks, hfg.pfunc, hfg.play, hfg.pfacts, hc, hsw]
     obtain ⟨hsl, hnc⟩ := unchecked_slack gs hc
     obtain ⟨holes', m', hpro, hmatch⟩ := prologue_match hm htop hpos hx hconvA hcode hread henter hfg hpos0 hcl
       (core' := callCore m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
@@ -279,6 +431,6 @@ theorem step_call {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       (fun h => absurd (h1regs .r11 (by decide)) h) h1mem hh₁
       (by rw [hRc]; simp only [slack] at hsl hroomC ⊢; omega) (fun h => by rw [hnc] at h; cases h)
     rw [hsh] at hpro
-    exact ⟨1 + (prologue gl).length, holes', m', _, _, by omega, hcall.append hpro, hmatch⟩
+    exact ⟨1 + (prologue gl).length, holes', m', _, _, by omega, hcall.append hpro, .framed hmatch⟩
 
 end IxCC.Xv.Stacking.Proof

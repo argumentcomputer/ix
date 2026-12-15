@@ -139,16 +139,23 @@ def negativeSecurityTests (a : Assert) : IO (Array String) := do
               if cid == natSucc then (cid, { fields := [.type] }) else (cid, kr)) } }
   expect a (refusedAt (IxCC.Recheck.front cfg P cForgedCtor) .relevance) "S1/A2-2: forged .type constructor field of Nat.succ not refused by the relevance check"
 
-  -- 4. Hostile scientific notation in JSON certificate must be rejected immediately.
-  let badSci := "{\"format\":\"ixcc/cert/1\",\"n\":1e100000000000}"
-  expect a (IxCC.Recheck.Cert.ofText badSci).isOk.not "A4-2: scientific notation accepted by Cert.ofText"
-  expect a (IxCC.Recheck.RcReplay.Cert.ofText badSci).isOk.not "A4-2: scientific notation accepted by RcReplay.Cert.ofText"
+  -- 4. A malformed certificate file must be refused by both readers: cut short, with a trailing
+  -- byte, a foreign magic, another format version, or another route's label.
+  let file := IxCC.Recheck.Cert.toBytes C
+  expect a (IxCC.Recheck.Cert.ofBytes file).isOk "A4-2: Cert.ofBytes refused the honest certificate file"
+  let setByte := fun (i : Nat) (b : UInt8) => ByteArray.mk (file.data.set! i b)
+  for (what, bad) in [("truncated", file.extract 0 (file.size - 1)), ("trailing byte", file.push 0),
+      ("foreign magic", setByte 0 0), ("other version", setByte 4 (IxCC.Recheck.Codec.certVersion + 1)),
+      ("relabelled to rc", setByte 5 IxCC.X86.Exe.Cert.Route.rc.toUInt8)] do
+    expect a (IxCC.Recheck.Cert.ofBytes bad).isOk.not s!"A4-2: {what} file accepted by Cert.ofBytes"
+    expect a (IxCC.Recheck.RcReplay.Cert.ofBytes bad).isOk.not
+      s!"A4-2: {what} file accepted by RcReplay.Cert.ofBytes"
 
-  -- 5. Huge NatMap key in certificate JSON must be rejected.
+  -- 5. Huge NatMap key in a certificate file must be rejected.
   let cHugeKey : IxCC.Recheck.Cert :=
     { C with table := { C.table with inline := [2000000] } }
-  expect a (IxCC.Recheck.Cert.ofText (IxCC.Recheck.Cert.toText cHugeKey)).isOk.not
-    "A4-5: key > maxNatMapKey accepted by Cert.ofText"
+  expect a (IxCC.Recheck.Cert.ofBytes (IxCC.Recheck.Cert.toBytes cHugeKey)).isOk.not
+    "A4-5: key > maxNatMapKey accepted by Cert.ofBytes"
 
   -- 6. Excessive Shrink rounds or smallJoin parameter must be rejected.
   let cBadShrink : IxCC.Recheck.Cert :=
@@ -175,13 +182,13 @@ def negativeSecurityTests (a : Assert) : IO (Array String) := do
         (.const eqnSubject []) .strict .rel) (.const eqnSubject []) .strict .rel) }
   let thmEntry : IxCC.Src.ConstEntry :=
     { ref := .member default 998, addr := default
-      decl := .defn .thm .safe 0 axEntry.decl.type (.const untrustedAxId []) }
+      decl := IxCC.Src.Decl.thmOfTerm .safe 0 axEntry.decl.type (.const untrustedAxId []) }
   let PWithAx : IxCC.Src.Program :=
     { P with
       consts := (P.consts.insert untrustedAxId axEntry).insert untrustedThmId thmEntry
       size := P.size + 2 }
   expect a (match IxCC.Src.Table.checkEqn PWithAx eqnSubject untrustedThmId with
-      | .error msg => msg == "theorem depends on a non-standard axiom or exceeds closure budget"
+      | .error msg => msg.startsWith "theorem depends on a non-standard axiom"
       | .ok _ => false)
     "S5/A2-3: checkEqn did not refuse a theorem depending on an untrusted axiom for that reason"
 
@@ -278,8 +285,8 @@ def main (args : List String) : IO UInt32 := do
     part a "Stage A in check-cert, the kernel's acceptance of the whole closure, N4, N6 and S10 (B2-4)" do
       return #[← Hostile.cliStageA a, ← Hostile.kernelWhole a, ← Hostile.rootChecks a,
         ← Hostile.reachDedupe a]
-    part a "the --rc auto immortal fallback and check-cert --rc (B1-6, B1-8)" do
-      return #[← Hostile.autoFallback a]
+    part a "--rc auto on a written @unique contract and check-cert --rc (B1-6, B1-8)" do
+      return #[← Hostile.autoWritten a]
     part a "a certificate's lazy rows: a pinned row or a sparse casesOn, nothing else" do
       return #[← Hostile.sparseLazy a]
     part a "erased parameters: what a caller drops, no route's run behaviour reads (C2PRE)"

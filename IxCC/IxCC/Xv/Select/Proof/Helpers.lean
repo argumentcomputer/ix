@@ -445,40 +445,69 @@ theorem argTrunc_spec {w : Width} {a : Lir.Arg} {c : Ctx} {st st' : St} {y : VRe
 
 /-! ## ALU and multiply rows with an immediate -/
 
+private theorem alu_eval_zero (op : X86.AluOp) (wo : Width) (va k : Word) (hk : wo.truncate k = 0) :
+    wo.truncate (op.eval va k) = if op == .and then 0 else wo.truncate va := by
+  rw [alu_trunc, hk]
+  cases op <;> simp [X86.AluOp.eval, truncate_truncate_le (Nat.le_refl wo.bits)]
+  case «and» => exact truncate_zero wo
+
 theorem aluImm_spec (op : X86.AluOp) {wo : Width} (hw : wo = .w32 ∨ wo = .w64) {dst a : VReg} {k : Word}
     {c : Ctx} {st st' : St} {is : List (Inst VReg)} (h : aluImm op.mnemonic wo dst a k c st = .ok (is, st')) :
-    st.next ≤ st'.next ∧ st'.consumed = st.consumed ∧ a ∈ readsOf is ∧
-      ∀ σ mem ctx va, σ[a]? = some va → a < st.next →
+    st.next ≤ st'.next ∧ st'.consumed = st.consumed ∧ (op ≠ .and → a ∈ readsOf is) ∧
+      ∀ σ mem ctx va, (a ∈ readsOf is → σ[a]? = some va) → a < st.next →
         Computes is σ mem ctx st.next dst (wo.truncate (op.eval va k)) := by
   unfold aluImm at h
-  cases h8 : imm8? wo k with
-  | some c' =>
-    sel_simp [h8] at h
-    obtain ⟨rfl, rfl⟩ := h
-    refine ⟨by simp, by simp, by simp [Inst.uses, xargsRegs, XArg.regs], fun σ mem ctx va ha _ => ?_⟩
-    refine Computes.single ((exec_aluI op hw (.inl rfl) c' ha).trans ?_)
-    rw [alu_congr op rfl (imm8?_low h8)]
-  | none =>
-    sel_simp [h8] at h
-    cases hf : immFull? wo k with
+  by_cases hz : (wo.truncate k == 0) = true
+  · have hk : wo.truncate k = 0 := beq_iff_eq.mp hz
+    sel_simp [hz] at h
+    by_cases hand : (op.mnemonic == .and) = true
+    · have hop : op = .and := by cases op <;> simp [X86.AluOp.mnemonic] at hand ⊢
+      subst hop
+      sel_simp [hand] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨by simp, by simp, fun hne => absurd rfl hne, fun σ mem ctx va _ _ => ?_⟩
+      rw [alu_eval_zero .and wo va k hk]
+      exact Computes.single (exec_zero (ρ := σ) (mem := mem) (ctx := ctx) dst)
+    · have hop : op ≠ .and := by intro he; subst he; simp [X86.AluOp.mnemonic] at hand
+      sel_simp [hand] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine ⟨by simp, by simp, fun _ => by simp [readsOf_truncTo], fun σ mem ctx va ha _ => ?_⟩
+      have ha' : σ[a]? = some va := ha (by simp [readsOf_truncTo])
+      rw [alu_eval_zero op wo va k hk, show (op == .and) = false by cases op <;> simp_all]
+      exact ⟨σ.insert dst (wo.truncate va), exec_truncTo wo ha', by simp,
+        fun u _ hu => insert_ne (Ne.symm hu)⟩
+  · sel_simp [hz] at h
+    cases h8 : imm8? wo k with
     | some c' =>
-      sel_simp [hf] at h
+      sel_simp [h8] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨by simp, by simp, by simp [Inst.uses, xargsRegs, XArg.regs], fun σ mem ctx va ha _ => ?_⟩
-      refine Computes.single ((exec_aluI op hw (.inr rfl) c' ha).trans ?_)
-      rw [alu_congr op rfl (immFull?_low hf)]
+      refine ⟨by simp, by simp, fun _ => by simp [Inst.uses, xargsRegs, XArg.regs], fun σ mem ctx va ha _ => ?_⟩
+      have ha' := ha (by simp [Inst.uses, xargsRegs, XArg.regs])
+      refine Computes.single ((exec_aluI op hw (.inl rfl) c' ha').trans ?_)
+      rw [alu_congr op rfl (imm8?_low h8)]
     | none =>
-      sel_simp [hf] at h
-      rw [bind_ok] at h
-      obtain ⟨⟨t, pre⟩, st₁, h₁, h⟩ := h
-      sel_simp [Option.some.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨rfl, hn, hc, hr, hv⟩ := materialize_spec h₁
-      refine ⟨by simp [hn], by simp [hc], by simp [hr, Inst.uses, xargsRegs, XArg.regs], ?_⟩
-      intro σ mem ctx va ha hal
-      refine Computes.append (hv σ mem ctx) (insert_below (Nat.le_refl _)) (Computes.single ?_)
-      have ha' : (σ.insert st.next k)[a]? = some va := by rw [insert_ne (by vomega)]; exact ha
-      exact exec_aluR op hw ha' (by simp)
+      sel_simp [h8] at h
+      cases hf : immFull? wo k with
+      | some c' =>
+        sel_simp [hf] at h
+        obtain ⟨rfl, rfl⟩ := h
+        refine ⟨by simp, by simp, fun _ => by simp [Inst.uses, xargsRegs, XArg.regs], fun σ mem ctx va ha _ => ?_⟩
+        have ha' := ha (by simp [Inst.uses, xargsRegs, XArg.regs])
+        refine Computes.single ((exec_aluI op hw (.inr rfl) c' ha').trans ?_)
+        rw [alu_congr op rfl (immFull?_low hf)]
+      | none =>
+        sel_simp [hf] at h
+        rw [bind_ok] at h
+        obtain ⟨⟨t, pre⟩, st₁, h₁, h⟩ := h
+        sel_simp [Option.some.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨rfl, hn, hc, hr, hv⟩ := materialize_spec h₁
+        refine ⟨by simp [hn], by simp [hc], fun _ => by simp [hr, Inst.uses, xargsRegs, XArg.regs], ?_⟩
+        intro σ mem ctx va ha hal
+        have ha0 := ha (by simp [hr, Inst.uses, xargsRegs, XArg.regs])
+        refine Computes.append (hv σ mem ctx) (insert_below (Nat.le_refl _)) (Computes.single ?_)
+        have ha' : (σ.insert st.next k)[a]? = some va := by rw [insert_ne (by vomega)]; exact ha0
+        exact exec_aluR op hw ha' (by simp)
 
 theorem mulImm_spec {wo : Width} (hw : wo = .w32 ∨ wo = .w64) {dst a : VReg} {k : Word}
     {c : Ctx} {st st' : St} {is : List (Inst VReg)} (h : mulImm wo dst a k c st = .ok (is, st')) :

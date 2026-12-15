@@ -182,7 +182,7 @@ private def mkEqnThm (natId eqId fId : CId) (rhs : Term) (tag : UInt8 := 200) : 
       (Term.app (Term.app (.const eqId [.succ .zero]) natTy .strict .type) lhs .strict .rel)
       rhs .strict .rel
   let thmTy := Term.pi (b) natTy eqApp
-  { ref := .member (Ixon.Address.replicate tag) 0, addr := Ixon.Address.replicate tag, decl := .defn .thm .safe 0 thmTy (.natLit 0) }
+  { ref := .member (Ixon.Address.replicate tag) 0, addr := Ixon.Address.replicate tag, decl := Decl.thmOfTerm .safe 0 thmTy (.natLit 0) }
 
 private def addEntry (p : Program) (e : ConstEntry) : Program × CId :=
   let cid := p.size
@@ -256,9 +256,9 @@ def partKernelFront (a : Assert) : IO Unit := do
   | some (subj, thm) =>
     -- Negative 1: tamper the `.eqn` theorem's type in `pWithTbl`
     let some entry := pWithTbl.entry? thm | expect a false "FE-2: thm entry missing"
-    let badDecl := match entry.decl with
-      | .defn k s lv _ v => .defn k s lv (.sort .zero) v
-      | d => d
+    let .thm ts tlv tty tv := entry.decl
+      | expect a false "FE-2: the .eqn justification is not stored as a theorem"
+    let badDecl : Decl := .thm ts tlv (.sort .zero) tv
     let pBadThm : Program :=
       { pWithTbl with consts := pWithTbl.consts.insert thm { entry with decl := badDecl } }
     expect a (!(Src.KernelFront.checkReachedTypes rd pBadThm cert.relevance).isOk)
@@ -269,9 +269,7 @@ def partKernelFront (a : Assert) : IO Unit := do
     expect a (!(Src.KernelFront.checkReachedTypes rd pByStmt cert.relevance).isOk)
       "FE-2: byStatement .eqn theorem rejected by checkReachedTypes"
     -- Negative 3: tamper the `.eqn` theorem into a non-theorem definition
-    let badKindDecl := match entry.decl with
-      | .defn _ s lv ty v => .defn .defn s lv ty v
-      | d => d
+    let badKindDecl : Decl := .defn .defn ts tlv tty tv.expand
     let pNotThm : Program :=
       { pWithTbl with consts := pWithTbl.consts.insert thm { entry with decl := badKindDecl } }
     expect a (!(Src.KernelFront.checkReachedTypes rd pNotThm cert.relevance).isOk)
@@ -285,8 +283,8 @@ def partKernelFront (a : Assert) : IO Unit := do
           { pWithTbl with consts := pWithTbl.consts.insert subj { se with decl := .defn k s lv ty (.natLit 999) } }
         expect a (!(Src.KernelFront.checkReachedTypes rd pBadSubj cert.relevance).isOk)
           "FE-2: tampered .eqn subject value rejected by checkReachedTypes"
-      | _ => pure ()
-    | none => pure ()
+      | _ => expect a false "FE-2: the .eqn subject is not stored as a definition"
+    | none => expect a false "FE-2: the .eqn subject has no entry"
   -- W18-F45a: All-default closure with `rolesDisjointOk = false` (primitive role `.natAdd`
   -- bound to an inductive block) MUST be rejected by BOTH `resourceModeCheck` and
   -- `CompileClaim.checkClosureModes` (Finding 45 Fix 1: never skip `rolesDisjointOk`/`readProg`
@@ -297,9 +295,9 @@ def partKernelFront (a : Assert) : IO Unit := do
   let badBound := acc.table.bound.map fun (r, addr) =>
     if r == .natAdd then (r, indAddr) else (r, addr)
   let badTable : Ix.Kernel.RoleTable := { acc.table with bound := badBound }
-  expect a (!(Src.KernelFront.resourceModeCheckCore badTable acc.env acc.constants acc.blobs).isOk)
+  expect a (!(Src.KernelFront.resourceModeCheckCore badTable acc.env acc.constants acc.blobs []).isOk)
     "W18-F45a: all-default closure with primitive role bound to inductive rejected by resourceModeCheck"
-  expect a (!(CompileClaim.checkClosureModes badTable acc.pre acc.env acc.constants acc.blobs).isOk)
+  expect a (!(CompileClaim.checkClosureModes badTable acc.pre acc.env acc.constants acc.blobs []).isOk)
     "W18-F45a: all-default closure with primitive role bound to inductive rejected by checkClosureModes"
   -- W18-F45b: Tier-2 (`partial`/`unsafe`) record carrying non-default modes or `DefAsserts`
   -- MUST be rejected by `resourceModeCheck` (Finding 45 Fix 2).
@@ -309,7 +307,7 @@ def partKernelFront (a : Assert) : IO Unit := do
                       typ := .sort 0, value := .sort 0 }
       sharing := #[], refs := #[], univs := #[.zero] }
   expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env
-      (acc.constants ++ [(tierAddr, partWithAsserts)]) acc.blobs).isOk)
+      (acc.constants ++ [(tierAddr, partWithAsserts)]) acc.blobs []).isOk)
     "W18-F45b: Tier-2 partial def with DefAsserts rejected by resourceModeCheck"
   let unsafWithMode : Src.KernelFront.KConstant :=
     { info := .defn { kind := .defn, safety := .unsaf, asserts := {}, lvls := 0,
@@ -319,7 +317,7 @@ def partKernelFront (a : Assert) : IO Unit := do
         { shared := false, index := 0, variant := 0, nodes := #[.never { input := .once }] },
         { shared := false, index := 1, variant := 0, nodes := #[.never { input := .once }] }] }
   expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env
-      (acc.constants ++ [(tierAddr, unsafWithMode)]) acc.blobs).isOk)
+      (acc.constants ++ [(tierAddr, unsafWithMode)]) acc.blobs []).isOk)
     "W18-F45b: Tier-2 unsafe def with non-default binder mode rejected by resourceModeCheck"
   -- W18-F45c: Safe `.opaq` carrying `DefAsserts` MUST be rejected by `IxCK.Resource.Reading.readDef`,
   -- `IxCK.Resource.checkDefAssertsPlacement`, `resourceModeCheck`, and `checkClosureModes` (Finding 45 Fix 3).
@@ -339,9 +337,9 @@ def partKernelFront (a : Assert) : IO Unit := do
     "W18-F45c: safe .opaq with DefAsserts rejected by IxCK.Resource.Reading.readDef"
   expect a (!(IxCK.Resource.checkDefAssertsPlacement opaqSubj).isOk)
     "W18-F45c: safe .opaq with DefAsserts rejected by IxCK.Resource.checkDefAssertsPlacement"
-  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env opaqConstants acc.blobs).isOk)
+  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env opaqConstants acc.blobs []).isOk)
     "W18-F45c: safe .opaq with DefAsserts rejected by resourceModeCheck"
-  expect a (!(CompileClaim.checkClosureModes acc.table acc.pre acc.env opaqConstants acc.blobs).isOk)
+  expect a (!(CompileClaim.checkClosureModes acc.table acc.pre acc.env opaqConstants acc.blobs []).isOk)
     "W18-F45c: safe .opaq with DefAsserts rejected by checkClosureModes"
   -- W18-F45d: All-default closure with a `def`-aliased recursor (`AliasNat := Nat`,
   -- recursor major premise type `AliasNat`, called by a safe `defn`) has `allDefault = .ok true`,
@@ -377,9 +375,9 @@ def partKernelFront (a : Assert) : IO Unit := do
   let aliasedAllDef := match IxCK.Resource.allDefault aliasedSubj with | .ok true => true | _ => false
   expect a aliasedAllDef
     "W18-F45d: control — def-aliased recursor closure is allDefault = .ok true"
-  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env aliasedConstants acc.blobs).isOk)
+  expect a (!(Src.KernelFront.resourceModeCheckCore acc.table acc.env aliasedConstants acc.blobs []).isOk)
     "W18-F45d: all-default closure with def-aliased recursor rejected by resourceModeCheck"
-  expect a (!(CompileClaim.checkClosureModes acc.table acc.pre acc.env aliasedConstants acc.blobs).isOk)
+  expect a (!(CompileClaim.checkClosureModes acc.table acc.pre acc.env aliasedConstants acc.blobs []).isOk)
     "W18-F45d: all-default closure with def-aliased recursor rejected by checkClosureModes"
 
 /-! ## 5. BE-1 / BE-2 / BE-4 / BE-7: Executable shell & loaded-state hardening -/
@@ -510,7 +508,7 @@ def partEM0 (a : Assert) : IO Unit := do
       ctors := []
       known := default }
   let ctxTail : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [], allocProcs := []
+    { cfg := cfgPair
       lir := lirTailCycle, frames := [leafFrame, leafFrame] }
   expect a ((DefAsserts.check ctxTail (NatMap.empty.insert 10 boundedOnly) none).isOk)
     "EM-0: pure tail-call cycle f <-> g passes @[bounded_stack]"
@@ -521,22 +519,10 @@ def partEM0 (a : Assert) : IO Unit := do
         { conv := .internal, params := [], results := 0, blocks := #[{ body := #[.call [] 0 []], term := .ret [] }] } ]
       main := 0 }
   let ctxMixed : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [], allocProcs := []
+    { cfg := cfgPair
       lir := lirMixedCycle, frames := [leafFrame, callFrame] }
   expect a (!(DefAsserts.check ctxMixed (NatMap.empty.insert 10 boundedOnly) none).isOk)
     "EM-0: mixed tail/non-tail cycle f -> g -> f rejected for @[bounded_stack]"
-  -- Transitive RC call in callee g(1) -> rcProc(2): @[no_rc] on f(0) REJECTED
-  let lirRcCall : Lir.Program :=
-    { funcs := #[
-        { conv := .internal, params := [], results := 0, blocks := #[{ body := #[.call [] 1 []], term := .ret [] }] },
-        { conv := .internal, params := [], results := 0, blocks := #[{ body := #[.call [] 2 []], term := .ret [] }] },
-        { conv := .internal, params := [], results := 0, blocks := #[{ term := .ret [] }] } ]
-      main := 0 }
-  let ctxRc : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [2], allocProcs := []
-      lir := lirRcCall, frames := [callFrame, callFrame, leafFrame] }
-  expect a (!(DefAsserts.check ctxRc (NatMap.empty.insert 10 noRcOnly) none).isOk)
-    "EM-0: transitive RC call in callee rejected for @[no_rc]"
   -- Transitive `.fail .heap` in callee g(1): @[no_alloc] on f(0) REJECTED
   let lirHeapFail : Lir.Program :=
     { funcs := #[
@@ -544,7 +530,7 @@ def partEM0 (a : Assert) : IO Unit := do
         { conv := .internal, params := [], results := 0, blocks := #[{ term := .fail .heap }] } ]
       main := 0 }
   let ctxHeap : DefAsserts.CheckCtx :=
-    { cfg := cfgPair, rcActions := none, rcProcs := [], allocProcs := []
+    { cfg := cfgPair
       lir := lirHeapFail, frames := [callFrame, leafFrame] }
   expect a (!(DefAsserts.check ctxHeap (NatMap.empty.insert 10 noRcNoAlloc) none).isOk)
     "EM-0: transitive .fail .heap in callee rejected for @[no_alloc]"
@@ -561,20 +547,17 @@ def partEM0 (a : Assert) : IO Unit := do
     expect a (!(DefAsserts.checkRcArtifact (NatMap.empty.insert rcOrigin noRcNoAlloc)
         rcArt rcCert.base.frames none).isOk)
       "EM-0: plain-RC Resource.heapList rejected for @[no_alloc]"
-    -- L-10: ctxOfRcArtifact explicitly includes Track A4 isUnique + reset/reuse wrappers
-    let rcCtx := DefAsserts.ctxOfRcArtifact rcArt rcCert.base.frames
+    -- L-10: `@[no_rc]` admits no uniqueness test and no reset/reuse wrapper of the raw layout.
     let lay := rcArt.front.layout
-    expect a (rcCtx.rcProcs.contains lay.isUniqueProc)
-      "L-10: ctxOfRcArtifact rcProcs includes isUniqueProc"
+    let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
+    expect a (!noRcIds.contains (Cfg.Rc.ArrayNative.arrIsUniqueProc lay))
+      "L-10: RawGate.allow .noRc excludes isUnique"
     for i in List.range lay.ctors.length do
-      expect a (rcCtx.rcProcs.contains (lay.resetWrapper i) &&
-          rcCtx.rcProcs.contains (lay.resetUWrapper i) &&
-          rcCtx.rcProcs.contains (lay.reuseWrapper i) &&
-          rcCtx.rcProcs.contains (lay.reuseUWrapper i))
-        s!"L-10: ctxOfRcArtifact rcProcs includes reset/reuse wrappers for ctor {i}"
-      expect a (rcCtx.allocProcs.contains (lay.reuseWrapper i) &&
-          rcCtx.allocProcs.contains (lay.reuseUWrapper i))
-        s!"L-10: ctxOfRcArtifact allocProcs includes reuse wrappers for ctor {i}"
+      expect a (!noRcIds.contains (Cfg.Rc.ArrayNative.arrResetWrapper lay i) &&
+          !noRcIds.contains (Cfg.Rc.ArrayNative.arrResetUWrapper lay i) &&
+          !noRcIds.contains (Cfg.Rc.ArrayNative.arrReuseWrapper lay i) &&
+          !noRcIds.contains (Cfg.Rc.ArrayNative.arrReuseUWrapper lay i))
+        s!"L-10: RawGate.allow .noRc excludes the reset/reuse wrappers of ctor {i}"
     -- H-8: `@[no_rc]` under `--rc auto` MUST fail closed (`assert.no_rc`), NEVER fall back to immortal!
     let patchReading (inp : Recheck.Input) (cid : CId) (da : _root_.Ixon.DefAsserts) : Recheck.Input :=
       let rd := inp.kernel.rd
@@ -606,42 +589,19 @@ def partEM0 (a : Assert) : IO Unit := do
         expect a (e.code == "assert.no_rc")
           s!"H-8: Compile.certifyAuto fails closed with assert.no_rc (got {e.code}: {e.message})"
       | .ok _ => expect a false "H-8: Compile.certifyAuto bypassed @[no_rc] via immortal fallback!"
-    match Cli.produceText .auto rcCfgFor rcInpNoRc with
+    match Cli.produceCert .auto rcCfgFor rcInpNoRc with
     | .error e =>
       expect a (e.code == "assert.no_rc")
-        s!"H-8: Cli.produceText .auto fails closed with assert.no_rc (got {e.code}: {e.message})"
-      | .ok _ => expect a false "H-8: Cli.produceText .auto bypassed @[no_rc] via immortal fallback!"
-    -- W16-F9a: Inline RC header store `.store .w32 [v + 4] (.v t1)` (0 `rcProcs` calls,
-    -- simulating an inlined `inc` helper) MUST be rejected by `checkNoRc` and `DefAsserts.check`.
+        s!"H-8: Cli.produceCert .auto fails closed with assert.no_rc (got {e.code}: {e.message})"
+      | .ok _ => expect a false "H-8: Cli.produceCert .auto bypassed @[no_rc] via immortal fallback!"
     let cfgSingle : Cfg.Program :=
       { funs := NatMap.ofDense [mkCfgFun 10]
         size := 1
         exports := [0]
         ctors := []
         known := default }
-    let lirInlineRc : Lir.Program :=
-      { funcs := #[
-          { conv := .internal, params := [0], results := 1,
-            blocks := #[{
-              body := #[
-                .assign 1 (.load .w32 .zero { base := some (.v 0), index := none, disp := 4 }),
-                .assign 2 (.bin .add .w32 (.v 1) (.imm 1)),
-                .store .w32 { base := some (.v 0), index := none, disp := 4 } (.v 2)
-              ],
-              term := .ret [.v 0] }] } ]
-        main := 0 }
-    expect a (!DefAsserts.checkNoRc cfgSingle none [] lirInlineRc 0 [0])
-      "W16-F9a: inline RC header store .store .w32 [v+4] (.v t1) rejected by checkNoRc"
-    let ctxInlineRc : DefAsserts.CheckCtx :=
-      { cfg := cfgSingle, rcActions := none, rcProcs := [], allocProcs := []
-        lir := lirInlineRc, frames := [leafFrame] }
-    match DefAsserts.check ctxInlineRc (NatMap.empty.insert 10 noRcOnly) none with
-    | .error e =>
-      expect a (e.code == "assert.no_rc")
-        s!"W16-F9a: DefAsserts.check rejects inline RC header store with assert.no_rc (got {e.code})"
-    | .ok () => expect a false "W16-F9a: inline RC header store bypassed @[no_rc]!"
     -- W16-F9b: Zero-RC / BigNat constructor header initialization `.store .w32 [v + 4] (.imm immortalRc)`
-    -- MUST be accepted by `checkNoRc` and `DefAsserts.check` (zero false positives).
+    -- is accepted by `checkNoRc` and `DefAsserts.check` on the routes without reference counts.
     let lirImmortalHdr : Lir.Program :=
       { funcs := #[
           { conv := .internal, params := [0], results := 1,
@@ -652,16 +612,15 @@ def partEM0 (a : Assert) : IO Unit := do
               ],
               term := .ret [.v 0] }] } ]
         main := 0 }
-    expect a (DefAsserts.checkNoRc cfgSingle none [] lirImmortalHdr 0 [0])
+    expect a (DefAsserts.checkNoRc cfgSingle lirImmortalHdr 0 [0])
       "W16-F9b: zero-RC immortalRc header store .store .w32 [v+4] (.imm immortalRc) accepted by checkNoRc"
     let ctxImmortalHdr : DefAsserts.CheckCtx :=
-      { cfg := cfgSingle, rcActions := none, rcProcs := [], allocProcs := []
+      { cfg := cfgSingle
         lir := lirImmortalHdr, frames := [leafFrame] }
     expect a ((DefAsserts.check ctxImmortalHdr (NatMap.empty.insert 10 noRcOnly) none).isOk)
       "W16-F9b: DefAsserts.check accepts zero-RC immortalRc header store for @[no_rc]"
-    -- W16-F9c/d/e: Certified `--opt --rc on` (`OptReplay.checkRcOptWithReading`) enforces `@[no_rc]`
-    -- on BOTH pre-opt `art.front.lowered.program` (catching RC helpers even when inlined away in
-    -- `optLir`) AND post-opt `art.optLir` (catching inline RC header stores directly).
+    -- W16-F9c: Certified `--opt --rc on` (`OptReplay.checkRcOptWithReading`) enforces `@[no_rc]` on
+    -- the raw program of the front: the counting root is refused whatever `Lir.Opt` makes of it.
     match OptReplay.compileOptRc rcCfg rcInp with
     | .error e => expect a false s!"W16-F9: OptReplay.compileOptRc Resource.heapList failed: {e.render}"
     | .ok (rcOptCert, rcOptArt) =>
@@ -670,84 +629,6 @@ def partEM0 (a : Assert) : IO Unit := do
         expect a (e.code == "assert.no_rc")
           s!"W16-F9c: checkRcOptWithReading rejects plain-RC opt Resource.heapList with assert.no_rc (got {e.code})"
       | .ok () => expect a false "W16-F9c: checkRcOptWithReading accepted RC-performing @[no_rc] root!"
-      -- W16-F9d: Simulate `Lir.Opt.run` inlining an RC-performing helper `h` into `@[no_rc]` caller `f`
-      -- (erasing the `f -> h` call edge in `optLir` and leaving `f` itself with 0 Cfg RC actions and
-      -- 0 post-opt RC ops). Pre-opt reachability `f -> h` in `front.lowered.program` MUST still reject!
-      let optLay := rcOptArt.front.layout
-      let isRootOrigin (fd : Cfg.Fun) : Bool := DefAsserts.gkeyOrigin? fd.key == some rcOrigin
-      let rootFids : List Lir.FunId :=
-        rcOptArt.front.cfg.base.funList.filterMap fun (fid, fd) =>
-          if isRootOrigin fd then some fid else none
-      expect a (!rootFids.isEmpty) "W16-F9d: expected at least one FunId for rcOrigin"
-      let helperFid : Lir.FunId := rcOptArt.front.lowered.program.funcs.size
-      let pureRetFn (orig : Lir.Func) : Lir.Func :=
-        { orig with blocks := #[{ term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-      let preCallHelperFn (orig : Lir.Func) : Lir.Func :=
-        { orig with blocks := #[{ body := #[.call [] helperFid []]
-                                  term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-      let inlineRcFn (orig : Lir.Func) : Lir.Func :=
-        { orig with
-          params := if orig.params.isEmpty then [0] else orig.params
-          blocks := #[{
-            body := #[
-              .assign 100 (.load .w32 .zero { base := some (.v (orig.params.headD 0)), index := none, disp := 4 }),
-              .assign 101 (.bin .add .w32 (.v 100) (.imm 1)),
-              .store .w32 { base := some (.v (orig.params.headD 0)), index := none, disp := 4 } (.v 101)
-            ]
-            term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-      let helperRcFn : Lir.Func :=
-        { name := "inlined_rc_helper", conv := .internal, params := [], results := 0,
-          blocks := #[{ body := #[.call [] optLay.incProc [.imm 0]], term := .ret [] }] }
-      let cleanBaseFuns :=
-        Src.NatMap.ofList (rcOptArt.front.cfg.base.funList.map fun (fid, fd) =>
-          if isRootOrigin fd then
-            (fid, { fd with blocks := [{ params := [], body := [], term := .ret (.lit (.nat 0)) }] })
-          else (fid, fd))
-      let cleanActions :=
-        Src.NatMap.ofList (rcOptArt.front.cfg.actions.toList.map fun (fid, tbl) =>
-          if rootFids.contains fid then (fid, Src.NatMap.leaf) else (fid, tbl))
-      let preFuncsWithHelper : Array Lir.Func :=
-        (rcOptArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then preCallHelperFn fn else fn).push helperRcFn
-      let postFuncsPure : Array Lir.Func :=
-        rcOptArt.optLir.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then pureRetFn fn else fn
-      let artPreOptOnly : OptReplay.RcOptArtifact :=
-        { rcOptArt with
-          front := { rcOptArt.front with
-            cfg := { rcOptArt.front.cfg with
-              base := { rcOptArt.front.cfg.base with funs := cleanBaseFuns }
-              actions := cleanActions }
-            lowered := { rcOptArt.front.lowered with
-              program := { rcOptArt.front.lowered.program with funcs := preFuncsWithHelper } } }
-          optLir := { rcOptArt.optLir with funcs := postFuncsPure } }
-      -- Sanity check: post-opt `optLir` alone has ZERO RC and ZERO edges to `helperFid`.
-      let postOnlyCtx := DefAsserts.ctxOfRcFront artPreOptOnly.front artPreOptOnly.optLir rcOptCert.rc.base.frames
-      expect a ((DefAsserts.check postOnlyCtx (rcInpNoRc.kernel.rd.assertsMap artPreOptOnly.front.src) none).isOk)
-        "W16-F9d: control — post-opt optLir alone has no RC or edge to inlined helper"
-      match OptReplay.checkRcOptWithReading rcInpNoRc.kernel.rd artPreOptOnly rcOptCert with
-      | .error e =>
-        expect a (e.code == "assert.no_rc")
-          s!"W16-F9d: pre-opt reachability to inlined RC helper rejected by checkRcOptWithReading (got {e.code})"
-      | .ok () => expect a false "W16-F9d: pre-opt RC helper inlined away in optLir bypassed checkRcOptWithReading!"
-      -- W16-F9e: Post-opt inline RC header store (0 `rcProcs` calls, pure pre-opt) ALSO rejected.
-      let preFuncsPure : Array Lir.Func :=
-        rcOptArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then pureRetFn fn else fn
-      let postFuncsInlineRc : Array Lir.Func :=
-        rcOptArt.optLir.funcs.mapIdx fun idx fn =>
-          if rootFids.contains idx then inlineRcFn fn else fn
-      let artPostInlineRc : OptReplay.RcOptArtifact :=
-        { artPreOptOnly with
-          front := { artPreOptOnly.front with
-            lowered := { artPreOptOnly.front.lowered with
-              program := { artPreOptOnly.front.lowered.program with funcs := preFuncsPure } } }
-          optLir := { rcOptArt.optLir with funcs := postFuncsInlineRc } }
-      match OptReplay.checkRcOptWithReading rcInpNoRc.kernel.rd artPostInlineRc rcOptCert with
-      | .error e =>
-        expect a (e.code == "assert.no_rc")
-          s!"W16-F9e: post-opt inline RC store rejected by checkRcOptWithReading (got {e.code})"
-      | .ok () => expect a false "W16-F9e: post-opt inline RC store bypassed checkRcOptWithReading!"
   -- H-7: Small `@[no_alloc]` allocating helper called from unannotated `main`
   -- must NOT be silently bypassed by ANF inlining + pruning (both producer & trusted recheck)!
   let pairCtorKey : Key.CtorKey := .src 99
@@ -799,7 +680,7 @@ def partEM0 (a : Assert) : IO Unit := do
       -- H-7d: Plain-RC `Own.Plain.FirOpt.run` (`SmallInline.pruneUnreachable`) inlines `bad` into
       -- unannotated `main` and replaces `bad.body` with `.trap` while keeping its `fd.key`;
       -- `DefAsserts.check` must NOT accept the `.trap` stub as a surviving definition!
-      let firOpt := Own.Plain.FirOpt.run firGood
+      let firOpt := Own.Plain.FirOpt.run .leaf firGood
       let cfgOpt := Cfg.lower (Own.immortal firOpt)
       let helperStubbed := cfgOpt.funList.any fun (_, fd) =>
         DefAsserts.gkeyOrigin? fd.key == some 11 && DefAsserts.cfgFunIsTrapStub cfgOpt.size fd
@@ -856,7 +737,7 @@ def partEM0 (a : Assert) : IO Unit := do
           blocks := [{ params := [(0, default)],
                        body := [Cfg.Rc.ensureUniqMarker 2 1 0],
                        term := .ret (.var 1) }] }
-      expect a (DefAsserts.cfgHasRc 2 ensureFun none)
+      expect a (DefAsserts.cfgHasRc 2 ensureFun)
         "H-7f: cfgHasRc detects Cfg.Rc.ensureUniqMarker"
   -- H-7b: Adversarial cert that DOES inline + prune `bad` into unannotated `main` is rejected
   -- by BOTH Defense 1 (`check`: `assert.erased`) AND Defense 2 (`checkMidNoUnsafeInline`: `assert.inline`)!
@@ -934,204 +815,31 @@ def partEM0 (a : Assert) : IO Unit := do
     { info := .defn v5Def, sharing := #[], refs := #[], univs := #[] }
   expect a (Src.KernelFront.defAssertsOf v5Const (.member (Ixon.Address.replicate 0) 0) == allThree)
     "EM-0: defAssertsOf propagates v5 Definition.asserts"
-  -- W18-F50: `--bignat` `BigNatReplay.checkBigNatWithReading` `@[no_rc]` / `stmtWritesBump` hardening
-  let (_, bnCfg, bnInp) ← loadFixtureInput benchK1 "gcd" "entry"
-  let coreOps : List (IxCC.BigNat.Bootstrap.SlowPathOp × Nat) :=
-    [ (.add, 2), (.sub, 2), (.pred, 1), (.mul, 2), (.div, 2), (.mod, 2)
-    , (.pow, 2), (.gcd, 2), (.beq, 2), (.ble, 2), (.blt, 2)
-    , (.land, 2), (.lor, 2), (.xor, 2), (.shiftLeft, 2), (.shiftRight, 2) ]
-  let libFuncs : List Lir.Func :=
-    (coreOps.map fun (op, arity) =>
-      { name := s!"test_bn_{op.key}", params := List.range arity, results := 1,
-        blocks := #[{ term := .ret [.imm 1] }], conv := .internal }) ++
-    [IxCC.Rt.BigNat.compactLimbsFunc]
-  let libEntries : List (IxCC.BigNat.Bootstrap.SlowPathOp × Lir.FunId) :=
-    coreOps.zipIdx.map fun ((op, _), i) => (op, i)
-  let bnLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
-    { funcs := libFuncs, entries := libEntries, smallTag := 0, bigTag := 1,
-      smallFieldRep := .obj, optNoneTag := 0, optSomeTag := 1,
-      boolFalseTag := 0, boolTrueTag := 1, rawNatOverflowCount := 0 }
-  let (bnCert, bnArt) ← IO.ofExcept ((BigNatReplay.compile bnCfg bnLib bnInp false false false).mapError (·.render))
-  let some bnRootCid := bnArt.front.cfg.funList.findSome? (fun (_, fd) => DefAsserts.gkeyOrigin? fd.key)
-    | expect a false "W18-F50: expected a root CId in BigNat gcd"
-  let bnRootFids : List Lir.FunId :=
-    bnArt.front.cfg.funList.filterMap fun (fid, fd) =>
-      if DefAsserts.gkeyOrigin? fd.key == some bnRootCid then some fid else none
-  let some bnOrigSrc := bnInp.kernel.rd.recSource? bnRootCid
-    | expect a false "W18-F50: missing recSource for BigNat gcd root"
-  let mkBnRd (asrt : _root_.Ixon.DefAsserts) : Src.KernelFront.Reading :=
-    let patchedC : Src.KernelFront.KConstant :=
-      match bnOrigSrc.constant.info with
-      | .defn d => { bnOrigSrc.constant with info := .defn { d with asserts := asrt } }
-      | .muts ms => { bnOrigSrc.constant with info := .muts (ms.map fun
-          | .defn d => .defn { d with asserts := asrt }
-          | m => m) }
-      | _ => bnOrigSrc.constant
-    { bnInp.kernel.rd with sources := bnInp.kernel.rd.sources.set! bnRootCid { bnOrigSrc with constant := patchedC } }
-  let bnRdNoRc := mkBnRd noRcOnly
-  let bnRdNoAlloc := mkBnRd noRcNoAlloc
-  -- W18-F50a: `optLir` address-folding `[p + 4] := r` -> `t = addr [p + 4]; [t + 0] := r`
-  -- defeats `stmtWritesRcHeader` on post-opt `finalLir`, yet `checkBigNatWithReading` MUST reject
-  -- via pre-opt `art.front.lowered.program`!
-  let preRcStoreFn (orig : Lir.Func) : Lir.Func :=
-    let p0 := orig.params.headD 0
-    { orig with
-      params := if orig.params.isEmpty then [0] else orig.params
-      blocks := #[{
-        body := #[
-          .assign 100 (.load .w32 .zero { base := some (.v p0), index := none, disp := 4 }),
-          .assign 101 (.bin .add .w32 (.v 100) (.imm 1)),
-          .store .w32 { base := some (.v p0), index := none, disp := 4 } (.v 101) ]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  let foldedRcStoreFn (orig : Lir.Func) : Lir.Func :=
-    let p0 := orig.params.headD 0
-    { orig with
-      params := if orig.params.isEmpty then [0] else orig.params
-      blocks := #[{
-        body := #[
-          .assign 100 (.load .w32 .zero { base := some (.v p0), index := none, disp := 4 }),
-          .assign 101 (.bin .add .w32 (.v 100) (.imm 1)),
-          .assign 200 (.addr { base := some (.v p0), index := none, disp := 4 }),
-          .store .w32 { base := some (.v 200), index := none, disp := 0 } (.v 101) ]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  let preFuncsRc := bnArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-    if bnRootFids.contains idx then preRcStoreFn fn else fn
-  let postFuncsFoldedRc := bnArt.finalLir.funcs.mapIdx fun idx fn =>
-    if bnRootFids.contains idx then foldedRcStoreFn fn else fn
-  expect a (!DefAsserts.lirHasInlineRcStore (foldedRcStoreFn (bnArt.finalLir.funcs[0]!)))
-    "W18-F50a: control — address-folded [p+4] store evades post-opt stmtWritesRcHeader alone"
-  let bnArtFoldedRc : BigNatReplay.BigNatArtifact :=
-    { bnArt with
-      front := { bnArt.front with
-        lowered := { bnArt.front.lowered with
-          program := { bnArt.front.lowered.program with funcs := preFuncsRc } } }
-      finalLir := { bnArt.finalLir with funcs := postFuncsFoldedRc } }
-  match BigNatReplay.checkBigNatWithReading bnRdNoRc bnArtFoldedRc bnCert with
-  | .error e =>
-    expect a (e.code == "assert.no_rc")
-      s!"W18-F50a: --bignat optLir address-folded [p+4] RC store rejected with assert.no_rc (got {e.code})"
-  | .ok () =>
-    expect a false "W18-F50a: --bignat optLir address-folded [p+4] RC store bypassed @[no_rc]!"
-  -- W18-F50b: `optLir` address-folding `[ctx + bumpOff]` -> `t = addr [ctx + bumpOff]; [t + 0]`
-  -- defeats `stmtWritesBump` on post-opt `finalLir`, yet `checkBigNatWithReading` MUST reject
-  -- via pre-opt `art.front.lowered.program`!
-  let preBumpFn (orig : Lir.Func) : Lir.Func :=
-    { orig with
-      blocks := #[{
-        body := #[
-          .assign 100 (.load .w64 .zero { base := some .ctx, index := none, disp := Rt.bumpOff }),
-          .store .w64 { base := some .ctx, index := none, disp := Rt.bumpOff } (.v 100) ]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  let foldedBumpFn (orig : Lir.Func) : Lir.Func :=
-    { orig with
-      blocks := #[{
-        body := #[
-          .assign 100 (.load .w64 .zero { base := some .ctx, index := none, disp := Rt.bumpOff }),
-          .assign 200 (.addr { base := some .ctx, index := none, disp := Rt.bumpOff }),
-          .store .w64 { base := some (.v 200), index := none, disp := 0 } (.v 100) ]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  expect a (!DefAsserts.lirHasAlloc [] (foldedBumpFn (bnArt.finalLir.funcs[0]!)))
-    "W18-F50b: control — address-folded bump store evades post-opt stmtWritesBump alone"
-  let bnArtFoldedBump : BigNatReplay.BigNatArtifact :=
-    { bnArt with
-      front := { bnArt.front with
-        lowered := { bnArt.front.lowered with
-          program := { bnArt.front.lowered.program with
-            funcs := bnArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-              if bnRootFids.contains idx then preBumpFn fn else fn } } }
-      finalLir := { bnArt.finalLir with
-        funcs := bnArt.finalLir.funcs.mapIdx fun idx fn =>
-          if bnRootFids.contains idx then foldedBumpFn fn else fn } }
-  match BigNatReplay.checkBigNatWithReading bnRdNoAlloc bnArtFoldedBump bnCert with
-  | .error e =>
-    expect a (e.code == "assert.no_alloc")
-      s!"W18-F50b: --bignat optLir address-folded bump store rejected with assert.no_alloc (got {e.code})"
-  | .ok () =>
-    expect a false "W18-F50b: --bignat optLir address-folded bump store bypassed @[no_alloc]!"
-  -- W18-F50c: BigNat RC helpers (`compactLimbsFunc`, `fnIncVal`, and dynamic `.imm 1` RC promotion)
-  -- MUST all be rejected under `@[no_rc]`!
-  let some compactFid := bnArt.front.lowered.program.funcs.findIdx? (·.name == "rt_bignat_compact_limbs")
-    | expect a false "W18-F50c: missing rt_bignat_compact_limbs in lowered program"
-  let (bnRcProcs, _) := BigNatReplay.bigNatProcIds bnArt.front bnCert
-  expect a (bnRcProcs.contains compactFid)
-    "W18-F50c: bigNatProcIds includes rt_bignat_compact_limbs in rcProcs"
-  let callCompactFn (orig : Lir.Func) : Lir.Func :=
-    { orig with
-      blocks := #[{
-        body := #[.call [100] compactFid [.imm 0, .imm 0, .imm 1]]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  let bnArtCompact : BigNatReplay.BigNatArtifact :=
-    { bnArt with
-      front := { bnArt.front with
-        lowered := { bnArt.front.lowered with
-          program := { bnArt.front.lowered.program with
-            funcs := bnArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-              if bnRootFids.contains idx then callCompactFn fn else fn } } }
-      finalLir := { bnArt.finalLir with
-        funcs := bnArt.finalLir.funcs.mapIdx fun idx fn =>
-          if bnRootFids.contains idx then callCompactFn fn else fn } }
-  match BigNatReplay.checkBigNatWithReading bnRdNoRc bnArtCompact bnCert with
-  | .error e =>
-    expect a (e.code == "assert.no_rc")
-      s!"W18-F50c: call to rt_bignat_compact_limbs rejected with assert.no_rc (got {e.code})"
-  | .ok () =>
-    expect a false "W18-F50c: call to rt_bignat_compact_limbs bypassed @[no_rc]!"
-  -- Dynamic `0 → 1` RC promotion (`.store .w32 [p + 4] (.imm 1)` as in `emitSlowNatToNatVal*`)
-  let promoteRcFn (orig : Lir.Func) : Lir.Func :=
-    let p0 := orig.params.headD 0
-    { orig with
-      params := if orig.params.isEmpty then [0] else orig.params
-      blocks := #[{
-        body := #[.store .w32 { base := some (.v p0), index := none, disp := 4 } (.imm 1)]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  let bnArtPromote : BigNatReplay.BigNatArtifact :=
-    { bnArt with
-      front := { bnArt.front with
-        lowered := { bnArt.front.lowered with
-          program := { bnArt.front.lowered.program with
-            funcs := bnArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-              if bnRootFids.contains idx then promoteRcFn fn else fn } } }
-      finalLir := { bnArt.finalLir with
-        funcs := bnArt.finalLir.funcs.mapIdx fun idx fn =>
-          if bnRootFids.contains idx then promoteRcFn fn else fn } }
-  match BigNatReplay.checkBigNatWithReading bnRdNoRc bnArtPromote bnCert with
-  | .error e =>
-    expect a (e.code == "assert.no_rc")
-      s!"W18-F50c: dynamic 0->1 RC promotion store rejected with assert.no_rc (got {e.code})"
-  | .ok () =>
-    expect a false "W18-F50c: dynamic 0->1 RC promotion store bypassed @[no_rc]!"
-  -- Array-enabled `--bignat` `fnIncVal` call rejected under `@[no_rc]`
-  let bnCertArr : BigNatReplay.BigNatReplayCert :=
-    { bnCert with rep := { bnCert.rep with arrayMkKey := some (.src 0) } }
-  let fnIncValId : Lir.FunId := bnArt.front.cfg.size + 3 + Rt.Rc.Array.fnIncVal
-  let (bnArrRcProcs, _) := BigNatReplay.bigNatProcIds bnArt.front bnCertArr
-  expect a (bnArrRcProcs.contains fnIncValId)
-    "W18-F50c: bigNatProcIds includes arrBase + fnIncVal in rcProcs when hasArrays = true"
-  let callIncValFn (orig : Lir.Func) : Lir.Func :=
-    { orig with
-      blocks := #[{
-        body := #[.call [] fnIncValId [.imm 0]]
-        term := .ret ((List.range orig.results).map fun _ => .imm 0) }] }
-  let bnArtIncVal : BigNatReplay.BigNatArtifact :=
-    { bnArt with
-      front := { bnArt.front with
-        lowered := { bnArt.front.lowered with
-          program := { bnArt.front.lowered.program with
-            funcs := bnArt.front.lowered.program.funcs.mapIdx fun idx fn =>
-              if bnRootFids.contains idx then callIncValFn fn else fn } } }
-      finalLir := { bnArt.finalLir with
-        funcs := bnArt.finalLir.funcs.mapIdx fun idx fn =>
-          if bnRootFids.contains idx then callIncValFn fn else fn } }
-  match BigNatReplay.checkBigNatWithReading bnRdNoRc bnArtIncVal bnCertArr with
-  | .error e =>
-    expect a (e.code == "assert.no_rc")
-      s!"W18-F50c: BigNat fnIncVal call rejected with assert.no_rc (got {e.code})"
-  | .ok () =>
-    expect a false "W18-F50c: BigNat fnIncVal call bypassed @[no_rc]!"
-  -- W18-F50d: Positive control — immortal header init `[p + 4] := immortalRc` is NOT RC!
-  expect a (!DefAsserts.stmtWritesRcHeader
-      (.store .w32 { base := some (.v 0), index := none, disp := 4 } (.imm (UInt64.ofNat Rt.immortalRc))))
-    "W18-F50d: positive control — immortalRc header init is not flagged as RC"
+  -- W18-F50: reference-count header writes under `@[no_rc]` / `@[no_alloc]` on the plain-RC route.
+  -- The raw program is rebuilt by `rawLower` from the replayed front, so a header write can reach
+  -- a source function only through a runtime procedure; the raw gate refuses each one by id.
+  let (_, f50Cfg, f50Inp) ← loadFixtureInput resource "resource" "Resource.heapList"
+  match Recheck.RcReplay.produce f50Cfg f50Inp with
+  | .error e => expect a false s!"W18-F50: RcReplay.produce Resource.heapList failed: {e.render}"
+  | .ok (_, f50Art) =>
+    let lay := f50Art.front.layout
+    let noRcIds := Cfg.Rc.RawGate.allow lay {} .noRc
+    let noAllocIds := Cfg.Rc.RawGate.allow lay {} .noAlloc
+    let countIds : List Lir.FunId :=
+      [lay.incWrapper, lay.decWrapper, lay.incProc, lay.decProc, Cfg.Rc.ArrayNative.arrBase lay + 4]
+    for g in countIds do
+      expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noRcIds [0, g] == some g)
+        s!"W18-F50a/c: @[no_rc] refuses a call to {Cfg.Rc.RawGate.procRole lay g}"
+      expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noAllocIds [0, g] == some g)
+        s!"W18-F50a/c: @[no_alloc] refuses a call to {Cfg.Rc.RawGate.procRole lay g}"
+    for i in List.range lay.ctors.length do
+      for g in [lay.allocWrapper i, lay.allocProc i] do
+        expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noAllocIds [0, g] == some g)
+          s!"W18-F50b: @[no_alloc] refuses a call to {Cfg.Rc.RawGate.procRole lay g}"
+        expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noRcIds [0, g] == none)
+          s!"W18-F50d: control — @[no_rc] admits {Cfg.Rc.RawGate.procRole lay g}"
+    expect a (Cfg.Rc.RawGate.firstRefused lay.sourceCount noAllocIds [0, lay.init + 2] == none)
+      "W18-F50d: control — @[no_alloc] admits Nat gcd"
 
 /-! ## 7. FE-1: `LiveClosed.SortDischarge.SortClosed` non-vacuity & negative control -/
 

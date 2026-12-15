@@ -1,5 +1,6 @@
-import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedCtorEnv
 import IxCC.Rt.Proof.Env
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.CtorAdmission
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedOperands
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar
@@ -186,36 +187,5 @@ theorem operands_rel {T : Tables} {P : AddressMap} {D : Nat → Prop} {sup : Nat
                   rcases h with rfl | h
                   · exact hr
                   · exact hrs la' h
-
-
-theorem EnvRel.of_fused {T : Tables} {P : AddressMap} {D : Nat → Prop} {sup : Nat}
-    {source : Own.Env} {target : Lir.Env}
-    (words : FusedWords P D sup source target) (ctors : FusedCtorOk T D source) :
-    EnvRel T P D sup source target := by
-  refine ⟨words.dom, ?_⟩
-  intro x value lookup live
-  obtain ⟨word, represented, register⟩ := words.word lookup live
-  exact ⟨word, register, ValRel.of_words represented (ctors x value lookup live)⟩
-
-theorem EnvRel.to_fused {T : Tables} {P : AddressMap} {D : Nat → Prop} {sup : Nat}
-    {source : Own.Env} {target : Lir.Env} (related : EnvRel T P D sup source target) :
-    FusedWords P D sup source target ∧ FusedCtorOk T D source := by
-  constructor
-  · refine ⟨related.dom, ?_⟩
-    intro x value lookup live
-    obtain ⟨word, register, represented⟩ := related.val lookup live
-    exact ⟨word, represented.words.1, register⟩
-  · intro x value lookup live
-    obtain ⟨word, _, represented⟩ := related.val lookup live
-    exact represented.words.2
-
-
-
-
-
-
-
-
-
 
 end IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar

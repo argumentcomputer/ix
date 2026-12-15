@@ -22,7 +22,7 @@ theorem atom_free_shift {d k x : Nat} : ∀ {a : Atom}, x + k ∈ a.free d → x
     simp only [Atom.free] at h ⊢
     split at h
     · simp only [List.mem_singleton] at h
-      rw [if_pos (by omega)]
+      rw [ite_eq_left (by omega)]
       simp only [List.mem_singleton]
       omega
     · simp at h
@@ -118,7 +118,7 @@ theorem atom_rename_ws {f : Nat → Nat} {d Γ Γ' : Nat} : ∀ {a : Atom}, a.WS
     split
     · simp only [Atom.WS]; omega
     · simp only [Atom.WS]
-      have := hf (i - d) (by simp only [Atom.free]; rw [if_pos (by omega)]; exact List.mem_singleton_self _)
+      have := hf (i - d) (by simp only [Atom.free]; rw [ite_eq_left (by omega)]; exact List.mem_singleton_self _)
       omega
   | .lit _, _, _ => by simp only [Atom.renameVars, Atom.WS]
   | .box, _, _ => by simp only [Atom.renameVars, Atom.WS]
@@ -263,7 +263,7 @@ theorem foldl_insert_isSome {α : Type} : ∀ (xs : List (Nat × α)) (m : Src.N
       simp [Src.NatMap.get?_insert]
     · rcases h with h | h
       · left
-        rw [Src.NatMap.get?_insert, if_neg hk]
+        rw [Src.NatMap.get?_insert, ite_eq_right hk]
         exact h
       · simp only [List.map_cons, List.mem_cons] at h
         rcases h with h | h

@@ -70,6 +70,7 @@ theorem xl_step_call {t : Xl.State} {fl : Xl.Frame} {rest : List Xl.Frame} (ht :
     Xl.step q env t = .next
       { t with
         regs
+        xmms := X86.Xmms.empty
         stack := callee :: Xl.suspend fl t.regs (env.clobbers g') rets.length :: rest } true := by
   obtain ⟨hj, hx'⟩ := drop_getElem hd
   unfold Xl.step
@@ -119,6 +120,7 @@ theorem xl_step_ret {caller : Xl.Frame} {rest : List Xl.Frame} (ht : t.stack = f
     Xl.step q env t = .next
       { t with
         regs := Xl.returnRegs caller.saved caller.clobber vals
+        xmms := X86.Xmms.empty
         stack := { caller with saved := Xl.Regs.empty, clobber := [], results := 0 } :: rest } false := by
   have hn := drop_nil_size hd
   unfold Xl.step
@@ -131,7 +133,7 @@ theorem xl_step_tail {rest : List Xl.Frame} (ht : t.stack = fl :: rest)
     (hlen : args.length ≤ Xl.nArgRegs) (hca : Xl.conventionArgs args = true)
     {vals : List Word} (hr : Xl.readAll t.regs fl args = some vals)
     {callee : Xl.Frame} {regs : Xl.Regs} (he : Xl.enter q g' vals = some (callee, regs)) :
-    Xl.step q env t = .next { t with regs, stack := callee :: rest } true := by
+    Xl.step q env t = .next { t with regs, xmms := X86.Xmms.empty, stack := callee :: rest } true := by
   have hn := drop_nil_size hd
   unfold Xl.step
   rw [ht]
@@ -167,7 +169,7 @@ theorem edge_sound {f : Func VReg} {o : Output} {g : Func Loc}
     {a : AState} {ρ : Env} {regs : Xl.Regs} {fl : Xl.Frame} (hag : a.Agree ρ (Xl.read regs fl))
     {edges : List (Edge VReg)} (hce : checkEdges (funcInfo f o) a edges = none)
     {e : Edge VReg} (he : e ∈ edges)
-    {s s' : Lir.State} {fr : Lir.Frame} {rest : List Lir.Frame} {c : Bool}
+    {s s' : Xv.State} {fr : Lir.Frame} {rest : List Lir.Frame} {c : Bool}
     (hx : Xv.takeEdge f s fr rest ρ e = .next s' c)
     (hf : p.funcs[fr.fn]? = some f) (ho : outs[fr.fn]? = some o) (hg : q.funcs[fr.fn]? = some g)
     (hv : func env fr.fn f o = .ok ()) (happ : Alloc.apply f o = .ok g)
@@ -203,7 +205,7 @@ theorem edge_sound {f : Func VReg} {o : Output} {g : Func Loc}
 
 /-- A final Xv step other than a stuck one: a return from the last frame, a
 resource failure or a trap, all at a terminator. -/
-theorem xv_step_final {s : Lir.State} {fr : Lir.Frame} {rest : List Lir.Frame} (hss : s.stack = fr :: rest)
+theorem xv_step_final {s : Xv.State} {fr : Lir.Frame} {rest : List Lir.Frame} (hss : s.stack = fr :: rest)
     {f : Func VReg} (hf : p.funcs[fr.fn]? = some f) {b : Block VReg} (hb : f.blocks[fr.label]? = some b)
     {r : Sem.Result (List Word × X86.Memory)} (h : Sem.Final (Xv.step p s) r) (hr : r ≠ .stuck) :
     ¬ fr.pos < b.body.size ∧

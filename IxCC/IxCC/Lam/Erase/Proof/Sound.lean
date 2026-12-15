@@ -87,8 +87,8 @@ theorem imp {x : M α} (h : Sound x Q) (hq : ∀ a G, Q a G → Q' a G) : Sound 
   fun s a s' e => ⟨(h s a s' e).1, fun G hG => hq a G ((h s a s' e).2 G hG)⟩
 
 theorem pure {a : α} (h : ∀ G, Q a G) : Sound (Pure.pure a : M α) Q := fun s b s' e => by
-  simp only [StateT.run_pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl⟩ := e
+  simp only [StateT.run_pure] at e
+  cases e
   exact ⟨Grows.refl _, fun G _ => h G⟩
 
 theorem bind_run {x : M α} {f : α → M β} {s : St} {b : β} {s'' : St}
@@ -112,24 +112,23 @@ theorem bind {Q₁ : α → (Key.GKey → GlobalId → Prop) → Prop}
   exact ⟨g₁.trans g₂, fun G hG => h₂ G hG (h₁ G (hG.of_grows g₂))⟩
 
 theorem throw {e : EraseError} : Sound (MonadExcept.throw e : M α) Q := fun s a s' h => by
-  simp [MonadExcept.throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift,
-    ExceptT.lift] at h
+  simp [MonadExcept.throw, throwThe, MonadExceptOf.throw, StateT.run, StateT.lift] at h
   cases h
 
 theorem decline {code message : String} {c : Option CId} :
     Sound (Erase.decline code message c : M α) Q := by
   unfold Erase.decline
   exact bind (Q₁ := fun _ _ => True) (fun s a s' e => by
-      simp only [StateT.run_get, Except.pure, Except.ok.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
+      simp only [StateT.run_get] at e
+      cases e
       exact ⟨Grows.refl _, fun _ _ => trivial⟩)
     fun _ => throw
 
 theorem ite {c : Prop} [Decidable c] {x y : M α} (h₁ : c → Sound x Q) (h₂ : ¬ c → Sound y Q) :
     Sound (if c then x else y) Q := by
   by_cases hc : c
-  · rw [if_pos hc]; exact h₁ hc
-  · rw [if_neg hc]; exact h₂ hc
+  · simp only [hc, ↓reduceIte]; exact h₁ hc
+  · simp only [hc, ↓reduceIte]; exact h₂ hc
 
 /-- `unless c do decline …`: afterwards `c` holds. -/
 theorem unless_decline {c : Bool} {code message : String} {k : Option CId} :

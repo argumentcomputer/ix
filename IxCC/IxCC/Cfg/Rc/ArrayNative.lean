@@ -27,7 +27,9 @@ Explicit, fail-closed admission gates:
 * `Rt.checkSwitches P.base = .ok ()`
 * `!P.base.ctors.any (·.key == .arr)`
 * `ll.ok = true`
-* No reset/reuse markers (`!isReuseOp`)
+* Non-array constructor `reset`/`reuse` markers lower through `arrReuseProcs` (`isUnique`,
+  `reset`/`resetU`/`reuse`/`reuseU` wrappers over `Gen.decArr`), rejecting `.arr` keys and
+  raw-width slot/cell/destination registers
 * All 12 `Src.ArrOp`s with exact arity checking. -/
 
 set_option autoImplicit false
@@ -146,6 +148,12 @@ def arrPackedWrapperBase (l : Layout) (pw : X86.Width) : Nat :=
 def arrPackedWrapperId (l : Layout) (pw : X86.Width) (idx : Nat) : Nat :=
   arrPackedWrapperBase l pw + idx
 
+/-- `FunId` of `wrapToLimbs` over the `.packed .w64` table (`arrBase l + 126`). -/
+def toLimbsId (l : Layout) : Lir.FunId := arrBase l + 126
+
+/-- `FunId` of `wrapOfLimbs` over the `.packed .w64` table (`arrBase l + 127`). -/
+def ofLimbsId (l : Layout) : Lir.FunId := arrBase l + 127
+
 /-- Construct the `Ops.Fns` table for packed width `pw`. -/
 def packedOpsFns (l : Layout) (pw : X86.Width) : Ops.Fns where
   inc := l.incProc
@@ -186,22 +194,36 @@ def staticFns (l : Layout) : ArrStaticFns where
   u16 := u16KindFns l
 
 /-- Resolve the `FunId` of the static-kind wrapper for `(k, op)`. `empty` and `size` always
-use the shared wrappers (`arrOpWrapperId l 0` and `arrOpWrapperId l 2`). -/
-def arrStaticOpId (l : Layout) (k : ElemKind) (op : Src.ArrOp) : Option Nat :=
+use the shared wrappers (`arrOpWrapperId l 0` and `arrOpWrapperId l 2`).
+
+`natCells` is the big-`Nat` staging switch: only with it on does `ofLimbs` resolve (to
+`ofLimbsId l`, over a `.packed .w64` argument). `wrapOfLimbs` returns a leaf cell for a natural
+`≥ 2^63`, which the route's theorems (stated at the default `natCells := false`) do not admit. -/
+def arrStaticOpId (l : Layout) (k : ElemKind) (op : Src.ArrOp) (natCells : Bool := false) :
+    Option Nat :=
   match k with
   | .boxed => (arrOpIndex op).map (arrOpWrapperId l)
   | .packed pw =>
     match op with
     | .empty => some (arrOpWrapperId l 0)
     | .size => some (arrOpWrapperId l 2)
+    | .toLimbs => match pw with
+      | .w64 => some (toLimbsId l)
+      | _ => none
+    | .ofLimbs => match pw, natCells with
+      | .w64, true => some (ofLimbsId l)
+      | _, _ => none
     | _ => (packedOpIndex op).map (arrPackedWrapperId l pw)
 
 /-- Determine the static `ElemKind` for an array primitive binding `x := op args` in function `f`
-from verified `ArrLayout` `L`. -/
-def arrOpKind (L : Raw.ArrLayout) (f x : Nat) (op : Src.ArrOp) (args : List Fir.Arg) : ElemKind :=
+from verified `ArrLayout` `L`. With the staging switch `natCells` (`arrStaticOpId`), `ofLimbs`
+takes its argument's kind: its result is a natural, not an array. -/
+def arrOpKind (L : Raw.ArrLayout) (f x : Nat) (op : Src.ArrOp) (args : List Fir.Arg)
+    (natCells : Bool := false) : ElemKind :=
   match op, args with
   | .empty, _ | .size, _ => .boxed
   | .get, a :: _ | .toList, a :: _ => L.argArrKind f a
+  | .ofLimbs, a :: _ => if natCells then L.argArrKind f a else L.arrKind f x
   | _, _ => L.arrKind f x
 
 /-- Convert `X86.Width` to `Src.Width`. -/
@@ -232,6 +254,23 @@ def runtimeParamWidths (l : Layout) (g : Lir.FunId) : List (Option Src.Width) :=
       | 0 => .w8 | 1 => .w32 | 2 => .w64 | _ => .w16)]
   else ArrayUniq.uniqRuntimeParamWidths l g
 
+/-- The saturating parameters (`Rt.NatCells.CellTables.satParams`) of any runtime procedure
+`g ≥ l.sourceCount`: the raw 64-bit index, size and bound positions of the packed array wrappers
+(`runtimeParamWidths`) and of the packed uniquely held `set` wrappers; never a stored element. -/
+def runtimeSatParams (l : Layout) (g : Lir.FunId) : List Bool :=
+  let base := arrBase l + 67
+  if base ≤ g && g < base + 40 then
+    match (g - base) % 10 with
+    | 0 => [true, false]                        -- replicate(n, v)
+    | 1 => [false, true]                        -- get(a, i)
+    | 2 => [false, true, false]                 -- set(a, i, v)
+    | 6 => [false, true, true]                  -- extract(a, s, e)
+    | 7 => [false, true, false, true, true]     -- copySlice(s, so, d, do, n)
+    | _ => []
+  else if ArrayUniq.setUniqBase l + 1 ≤ g && g < ArrayUniq.setUniqBase l + 5 then
+    [false, true, false]                        -- set(a, i, v)
+  else []
+
 /-- Return raw-ness ABI of any runtime procedure `g ≥ l.sourceCount`. -/
 def runtimeRetWidth (l : Layout) (g : Lir.FunId) : Option Src.Width :=
   let base := arrBase l + 67
@@ -247,6 +286,8 @@ def rawTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) :
     Rt.LowerRaw.RawTables where
   base := { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 }
   varWidth := fun f x => L.varWidth f x
+  checkedVar := fun f x => L.checkedVar f x
+  mulCap := fun f x => Rt.LowerRaw.mulCaps consumed f x
   paramWidths := fun g b =>
     if g < l.sourceCount then
       match consumed.fun? g with
@@ -311,18 +352,57 @@ theorem staticPush_packed {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqS
       | packed pw => exact ⟨arr, rest, pw, rfl, h1, by simp [arrOpKind, hk]⟩
     | _ => simp [staticPush] at h
 
+/-- A static drop releases a variable whose verified shape is an array. -/
+theorem staticDrop_isArrVar {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat}
+    (h : staticDrop L uniqSets f x = true) : ArrayUniq.isArrVar L f x = true := by
+  simp only [staticDrop, Bool.and_eq_true] at h
+  exact h.1.2
+
+/-- No literal, and so no natural, has an array shape. -/
+theorem not_valOk_arr_lit {cert : Fir.Shape.ShapeCert} {e : Shape.Shape} {n : Option Nat}
+    {lit : Lam.Lit} : ¬ Fir.Shape.ValOk cert Fir.Shape.arrEnc (.arr e n) (.lit lit) := by
+  intro h
+  cases h with
+  | arr hx _ _ => simp [Fir.Shape.arrEnc, Fir.Val.asArr] at hx
+
+/-- A static drop never releases a literal: the value of its variable, at the variable's verified
+shape, is not a natural. -/
+theorem staticDrop_not_lit {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat}
+    (h : staticDrop L uniqSets f x = true) {v : Fir.Val}
+    (hv : Fir.Shape.ValOk L.cert Fir.Shape.arrEnc ((L.cert.fn f).var x) v) (lit : Lam.Lit) :
+    v ≠ .lit lit := by
+  have hs := staticDrop_isArrVar h
+  simp only [ArrayUniq.isArrVar] at hs
+  revert hs hv
+  cases ((L.cert.fn f).var x) with
+  | arr e n => intro hv _ hl; subst hl; exact not_valOk_arr_lit hv
+  | _ => simp [ArrayUniq.isArrShape]
+
+/-- Base `FunId` where the constructor reuse runtime procedures (`isUnique`, `reset`/`resetU`,
+`reuse`/`reuseU` wrappers over `Gen.decArr`) start in `ArrayNative.rawProgram`, immediately after
+the 128 procedures of `arrayProcs l ll`. -/
+def arrReuseBase (l : Layout) : Nat := arrBase l + 128
+
+def arrIsUniqueProc (l : Layout) : Lir.FunId := arrReuseBase l
+def arrResetWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + i
+def arrResetUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + l.ctors.length + i
+def arrReuseWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 2 * l.ctors.length + i
+def arrReuseUWrapper (l : Layout) (i : Nat) : Lir.FunId := arrReuseBase l + 1 + 3 * l.ctors.length + i
+
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
 * `inc1`/`dec` on proven raw scalar registers (`L.varWidth f x |>.isSome`) are elided directly to
   `.bind dummy (.fir (.arg (.lit (.nat 0))))` (zero calls, zero branches);
 * a `dec` that is a static drop (`staticDrop`) becomes a call of `freeLeafId l` (lane D);
 * a `push` that is count-free (`staticPush`) becomes a call of `pushUniqId l k` (lane D, D3);
 * remaining `inc1`/`dec` markers remain as reserved calls for `Rt.LowerRaw`;
-* reset/reuse markers are explicitly rejected;
+* when `allowReuse = true`, well-formed non-array constructor `reset`/`reuse` markers rewrite to
+  `arrResetWrapper`/`arrResetUWrapper`/`arrReuseWrapper`/`arrReuseUWrapper` (rejecting `.arr`
+  keys and raw-width slot/cell/destination registers); when `allowReuse = false`, they are rejected;
 * non-fieldless constructor allocations rewrite to `l.allocWrapper index`;
 * supported array primitives rewrite to their static-kind wrapper `arrStaticOpId l k op`. -/
 def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
-    Except String Instr := do
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String Instr := do
   if reserved P.base.size i then
     match decode P.base.size i with
     | some (dummy, .inc x 1) =>
@@ -339,7 +419,34 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
         return i
     | _ => throw "certified RC array lowering accepts only well-formed inc1/dec markers"
   if isReuseOp P.base.size i then
-    throw "certified RC array lowering does not admit reset/reuse markers"
+    unless allowReuse do
+      throw "certified RC array lowering does not admit reset/reuse markers"
+    match decodeReset P.base.size i, decodeReuse P.base.size i with
+    | some (slotReg, x, ci, mask, uniq), none =>
+      let some c := l.ctors[ci]? | throw "reset references unknown constructor index"
+      if c.key == .arr then throw "reserved array constructor key cannot be reset"
+      if c.tag > Rt.maxTag then throw "reset constructor tag exceeds physical header"
+      if c.arity > Rt.maxFields then throw "reset constructor exceeds scanned fields"
+      if (L.varWidth f slotReg).isSome || (L.varWidth f x).isSome then
+        throw "reset requires tagged slot and cell registers"
+      if natCells then
+        if ((L.cert.fn f).var slotReg).le (.natLt (2 ^ 63)) then
+          throw "reset requires non-immediate slot register"
+      let callee := if uniq then arrResetUWrapper l ci else arrResetWrapper l ci
+      return .bind slotReg (.fir (.call callee [.var x, .lit (.nat mask)]))
+    | none, some (dst, slotReg, ci, uniq, args) =>
+      let some c := l.ctors[ci]? | throw "reuse references unknown constructor index"
+      if c.key == .arr then throw "reserved array constructor key cannot be reused"
+      if args.length != c.arity then throw "reuse argument count mismatch"
+      if c.tag > Rt.maxTag then throw "reuse constructor tag exceeds physical header"
+      if c.arity > Rt.maxFields then throw "reuse constructor exceeds scanned fields"
+      if args.contains (.var dst) || dst == slotReg then
+        throw "reuse overwrites an input register"
+      if (L.varWidth f dst).isSome || (L.varWidth f slotReg).isSome then
+        throw "reuse requires tagged destination and slot registers"
+      let callee := if uniq then arrReuseUWrapper l ci else arrReuseWrapper l ci
+      return .bind dst (.fir (.call callee (.var slotReg :: args)))
+    | _, _ => throw "certified RC array lowering accepts only well-formed reset/reuse markers"
   if isEnsureUniqOp P.base.size i then
     match decodeEnsureUniq P.base.size i with
     | some (dst, src) =>
@@ -364,31 +471,54 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
     let some index := ctorIndex l c.key | throw "missing allocation wrapper"
     return .bind x (.fir (.call (l.allocWrapper index) args))
   | .bind x (.fir (.prim (.arr op) args)) =>
-    let k := arrOpKind L f x op args
+    let k := arrOpKind L f x op args natCells
     let some callee :=
       if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
       else if op == .push && staticPush L uniqSets f x args then pushUniqId l k
-      else arrStaticOpId l k op |
+      else arrStaticOpId l k op natCells |
       throw s!"array primitive '{op.name}' is not supported on the certified RC array route"
     unless args.length == op.arity do
       throw s!"array primitive '{op.name}' arity mismatch"
     return .bind x (.fir (.call callee args))
   | _ => return i
 
+/-- `consume` turns a release marker into the counted release (the marker itself), the elided
+release of a raw register, or a static drop, which reads no count; the static drop only for a
+variable whose verified shape is an array. -/
+theorem consume_dec_countFree {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat} {i : Instr}
+    {uniqSets : ArrayUniq.ProgramUniqSets} {allowReuse natCells : Bool} {dummy x : Nat}
+    {out : Instr} (hr : reserved P.base.size i = true)
+    (hd : decode P.base.size i = some (dummy, .dec x))
+    (hc : consume P l L f i uniqSets allowReuse natCells = .ok out) :
+    out = i ∨ out = .bind dummy (.fir (.arg (.lit (.nat 0)))) ∨
+      (out = .bind dummy (.fir (.call (freeLeafId l) [.var x])) ∧
+        ArrayUniq.isArrVar L f x = true) := by
+  unfold consume at hc
+  simp only [hr, hd, ↓reduceIte] at hc
+  split at hc
+  · simp only [pure, Except.pure, Except.ok.injEq] at hc
+    exact Or.inr (Or.inl hc.symm)
+  · split at hc
+    · simp only [pure, Except.pure, Except.ok.injEq] at hc
+      exact Or.inr (Or.inr ⟨hc.symm, staticDrop_isArrVar ‹_›⟩)
+    · simp only [pure, Except.pure, Except.ok.injEq] at hc
+      exact Or.inl hc.symm
+
 def consumeFunction (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (fd : Cfg.Fun)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) :
-    Except String Cfg.Fun := do
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String Cfg.Fun := do
   let blocks ← fd.blocks.mapM fun b => do
-    let body ← b.body.mapM fun i => consume P l L f i uniqSets
+    let body ← b.body.mapM fun i => consume P l L f i uniqSets allowReuse natCells
     pure { b with body }
   return { fd with blocks }
 
 def consumeAll (P : Program) (L : Raw.ArrLayout)
-    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) : Except String (List (Nat × Cfg.Fun)) :=
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String (List (Nat × Cfg.Fun)) :=
   let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
   (List.range P.base.size).mapM fun f => do
     let some fd := P.base.fun? f | throw "missing admitted source function"
-    let lowered ← consumeFunction P l L f fd uniqSets
+    let lowered ← consumeFunction P l L f fd uniqSets allowReuse natCells
     pure (f, lowered)
 
 /-- Runtime wrapper list (`incWrapper`, `decWrapper`, `allocWrapper 0..k-1`). -/
@@ -418,18 +548,47 @@ def arrPushUniqProcs (l : Layout) : List Lir.Func :=
 15 boxed `Ops` (`+0..14`) + 12 boxed wrappers (`+15..26`) + 40 packed `Ops` (`+27..66`) +
 40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`)
 + the static drop `Rt.Rc.Gen.freeLeaf` (`+117`, `freeLeafId`)
-+ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`). -/
++ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`)
++ the `Nat` representation wrappers over the `.packed .w64` table: `wrapToLimbs` (`+126`,
+`toLimbsId`) and `wrapOfLimbs` (`+127`, `ofLimbsId`). -/
 def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   arrBaseProcs (opsFns l) (arrBase l + 13) ll ++
   arrWrapperFuncs (wrapperFns l) ll ++
   arrPackedProcs (staticFns l) ll ++
-  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l)
+  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l ++
+    [wrapToLimbs ((staticFns l).forKind (.packed .w64)),
+      wrapOfLimbs ((staticFns l).forKind (.packed .w64))])
+
+/-- Constructor `reset`/`reuse` runtime procedures appended after `arrayProcs l ll` inside
+`ArrayNative.rawProgram` (`[isUnique] ++ resetWrappers ++ resetUWrappers ++ reuseWrappers ++
+reuseUWrappers`), calling unified `l.decProc` (`Gen.decArr`), `l.incProc`, and `l.allocProc`. -/
+def arrReuseProcs (l : Layout) : List Lir.Func :=
+  let resetWrappers := l.ctors.map fun c =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkResetWrapper (arrIsUniqueProc l) l.incProc l.decProc lay (lay.cls?.getD 0)
+  let resetUWrappers := l.ctors.map fun c =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkResetUWrapper l.decProc lay (lay.cls?.getD 0)
+  let reuseWrappers := l.ctors.zipIdx.map fun (c, i) =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkReuseWrapper (l.allocProc i) lay (lay.cls?.getD 0)
+  let reuseUWrappers := l.ctors.map fun c =>
+    let lay := Rt.Rc.CellLayout.ofFields c.arity c.tag
+    mkReuseUWrapper lay (lay.cls?.getD 0)
+  [Rt.Rc.Gen.isUnique] ++ resetWrappers ++ resetUWrappers ++ reuseWrappers ++ reuseUWrappers
+
+theorem arrReuseProcs_length (l : Layout) :
+    (arrReuseProcs l).length = 1 + 4 * l.ctors.length := by
+  simp only [arrReuseProcs, List.length_append, List.length_cons, List.length_nil,
+    List.length_map, List.length_zipIdx]
+  omega
 
 /-- Unsplit lowered `Lir.Program` for the certified RC array route. -/
 def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayout := {}) :
     Lir.Program :=
   { funcs := (funcs ++ wrappers l ++ procedures l ++
-      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++ arrayProcs l ll).toArray
+      [Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] ++
+      arrayProcs l ll ++ arrReuseProcs l).toArray
     main }
 
 /-- Check that the pinned `List` constructors (`known.listNil` / `known.listCons`) resolve to
@@ -452,48 +611,63 @@ def verifiedArrLayout (F : Fir.Program) : Raw.ArrLayout :=
   let L := Raw.inferArr F
   if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
 
-/-- Lower a checked `Cfg.Rc.Program` (potentially containing any of the 12 `Src.ArrOp`s) to a
-checked `Rt.Lowered` program using unified `Gen.decArr`, static `ElemKind` specialization, and
-unboxed fixed-width scalars via `Rt.LowerRaw`. -/
-def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
-    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf)
-    (ll : ListLayout := {}) : Except String Rt.Lowered := do
-  unless checkScopedProgram F bodies P borrows uniqs do
-    throw "unchecked RC Cfg candidate"
-  unless !P.base.ctors.any (·.key == .arr) do
-    throw "constructor table must not contain the reserved array key"
-  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
-    throw "known Nat constructors must not use the reserved array key"
-  unless ll.ok do
-    throw "list layout tags exceed physical header"
-  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
-      listLayoutMatches P.base.ctors P.base.known ll do
-    throw "list constructor pins must match list layout when toList or pinned List is used"
-  (Rt.checkSwitches P.base).mapError (·.render)
-  let some main := P.base.exports.head? | throw "no exports"
-  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
-  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
-    throw "constructor table has a layout the counted heap does not allocate"
-  let arrL := verifiedArrLayout F
-  unless Raw.arrLayoutOk F arrL do
-    throw "verified array layout check declined"
-  let uniqSets := DropUniq.collectAll F bodies borrows uniqs
-  let pairs ← consumeAll P arrL uniqSets
-  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
-  let named := P.base.exports.zipIdx.map fun (f, i) =>
-    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
-  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
-  let rtables := rawTables l arrL consumed
-  let funcs ← (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
-    Rt.Error.render
-  let program : Lir.Program := (rawProgram l funcs main ll).splitCriticalEdges
-  program.check
-  return {
-    program
-    init := l.init
-    natPow := l.init + 1
-    natGcd := l.init + 2
-    roots }
+/-- `Raw.inferArr` for the big-`Nat` cells layout: the certificate of `Fir.ShapeInfer.runCells`,
+whose arrays built from lists of naturals that may be cells, and whose arrays listed by `toList`
+with 64-bit elements that may be `2^63` or more, are boxed; `Raw.inferArr F` when that layout
+fails `Raw.arrLayoutOk`. -/
+def inferArrCells (F : Fir.Program) : Raw.ArrLayout :=
+  let (sc, ok) := Fir.ShapeInfer.runCells F
+  let cand := Raw.demote F (Raw.layoutOfCert F sc)
+  if ok && Raw.arrLayoutOk F cand then cand else Raw.inferArr F
+
+/-- `verifiedArrLayout` for the big-`Nat` cells layout, from `inferArrCells`. -/
+def verifiedArrLayoutCells (F : Fir.Program) : Raw.ArrLayout :=
+  let L := inferArrCells F
+  if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
+
+/-! ## `toList` of packed 64-bit arrays under cells
+
+The packed `toList` procedure tags each element `w` as the immediate `2w + 1` and stops on an
+element from `2^63` on. Under the cells layout a `toList` may therefore read a `.packed .w64`
+array only when its certified element shape is below `2^63`; any other array it reads is boxed,
+whose elements are the naturals themselves, or of a narrower packed width, whose elements always
+fit an immediate. -/
+
+/-- Whether `toList` of the operand `a` of `f` under `L` reads no packed 64-bit element from
+`2^63` on: the operand's kind is not `.packed .w64`, or its certified element shape is below
+`2^63`. -/
+def toListOk (L : Raw.ArrLayout) (f : Fir.FunId) (a : Fir.Arg) : Bool :=
+  L.argArrKind f a != .packed .w64 ||
+    match Fir.Shape.argShape (L.cert.fn f) a with
+    | .arr e _ => e.le (.natLt (2 ^ 63))
+    | _ => false
+
+/-- Whether a right-hand side passes the packed-`toList` check: a `toList` passes `toListOk` on
+its operand; every other right-hand side passes. -/
+def toListRhsOk (L : Raw.ArrLayout) (f : Fir.FunId) : Fir.Rhs → Bool
+  | .prim (.arr .toList) (a :: _) => toListOk L f a
+  | _ => true
+
+mutual
+/-- The first `toList` binding of a body of `f` whose operand fails `toListOk`. -/
+def packedToListRefusedCode (L : Raw.ArrLayout) (f : Fir.FunId) : Fir.Code → Option Fir.Var
+  | .bind x rhs k => if toListRhsOk L f rhs then packedToListRefusedCode L f k else some x
+  | .jp _ _ _ b k => (packedToListRefusedCode L f b).orElse fun _ => packedToListRefusedCode L f k
+  | .case _ alts d =>
+    (packedToListRefusedAlts L f alts).orElse fun _ => packedToListRefusedOpt L f d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+def packedToListRefusedAlts (L : Raw.ArrLayout) (f : Fir.FunId) : List Fir.Alt → Option Fir.Var
+  | [] => none
+  | .mk _ b :: rest =>
+    (packedToListRefusedCode L f b).orElse fun _ => packedToListRefusedAlts L f rest
+def packedToListRefusedOpt (L : Raw.ArrLayout) (f : Fir.FunId) : Option Fir.Code → Option Fir.Var
+  | none => none
+  | some c => packedToListRefusedCode L f c
+end
+
+/-- **The packed-`toList` check**: the first function of `F` and `toList` binding in it whose
+operand fails `toListOk` under `L`. -/
+def packedToListRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option (Fir.FunId × Fir.Var) :=
+  F.funs.toList.findSome? fun (f, fd) => (packedToListRefusedCode L f fd.body).map (f, ·)
 
 end IxCC.Cfg.Rc.ArrayNative

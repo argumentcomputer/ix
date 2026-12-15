@@ -9,7 +9,7 @@ root of every corpus family (`IxCCTests.Corpus.families` and `phase2-arity`; the
 machines family as machines, the others as plain executables), under `rc off`:
 
 * **Twice in one process** (two separate evaluations), compared: the executable, the
-  certificate text and the claim, or the typed decline.
+  certificate file and the claim, or the typed decline.
 * **Again in another process, in another environment** (`--child`, the environment of
   `tests-pure-compile`'s other process), compared.
 * **Against `Compile.compile`**: where the certified route accepts, the same output;
@@ -39,7 +39,7 @@ open IxCCTests.Compile (fail expect modeOf kindName kindOf Case familyCases chil
 /-- An output or a decline, as what is compared. -/
 structure Res where
   exe : ByteArray := .empty
-  cert : String := ""
+  cert : ByteArray := .empty
   claim : String := ""
   error : String := ""
   deriving BEq
@@ -75,7 +75,7 @@ def child (closure target mode kind dir : String) : IO UInt32 := do
   match Correct.compileCertified bytes target { rc, kind } with
   | .ok out =>
     IO.FS.writeBinFile (dir / "exe") out.exe
-    IO.FS.writeFile (dir / "cert") out.cert
+    IO.FS.writeBinFile (dir / "cert") out.cert
     IO.FS.writeFile (dir / "claim") (reprStr out.claim)
   | .error e => IO.FS.writeFile (dir / "error") e.render
   return 0
@@ -95,7 +95,7 @@ def inChild (work : FilePath) (c : Case) (opts : Compile.Options) : IO Res := do
     return { error := s!"the other process exited {out.exitCode}: {out.stderr}" }
   if ← (dir / "error").pathExists then
     return { error := ← IO.FS.readFile (dir / "error") }
-  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readFile (dir / "cert")
+  return { exe := ← IO.FS.readBinFile (dir / "exe"), cert := ← IO.FS.readBinFile (dir / "cert")
            claim := ← IO.FS.readFile (dir / "claim") }
 
 /-- What one family counted. -/
@@ -150,7 +150,7 @@ def run (args : List String) : IO UInt32 := do
       IO.println s!"{family} ({path}): {cases.size} roots, {kindName kind}, rc off"
       let mut t : Tally := {}
       for c in cases do
-        let opts : Compile.Options := { kind }
+        let opts : Compile.Options := { kind, rc := .off }
         let bytes ← IO.FS.readBinFile c.closure
         let t0 ← IO.monoMsNow
         let (_, first) ← IO.lazyPure fun _ => certifiedRun 0 bytes c.target opts

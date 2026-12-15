@@ -510,7 +510,7 @@ private theorem rc_toRecheck_fields {rc : Recheck.RcReplay.Artifact} {c : Rechec
     a'.src = rc.front.src ∧ a'.roots = rc.roots := by
   unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at hto
-  cases hsel : Xv.Select.select rc.front.lowered.program with
+  cases hsel : Xv.Select.selectFor rc.isa rc.front.lowered.program with
   | error e => simp [hsel] at hto
   | ok xv' =>
     simp only [hsel] at hto
@@ -973,11 +973,11 @@ def GroundOkExtR (r : EnvReading) (src : Program) (sch : ExtSchema)
       (Inst : List (CId × Levels)) (root : CId),
     src.roots.head? = some (target, root) ∧
     r.keyAt target = some (κ root) ∧
-    groundCheckWPP src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
+    groundCheckWPL src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
     noCanonAB src (selEnv src r.kenv κ Sl) κ Sl = true ∧
     litDefsB (selEnv src r.kenv κ Sl) = true ∧
     instCheckB src (selEnv src r.kenv κ Sl) κ lpsOf [root] Inst = true ∧
-    headRegimeSB src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
+    headRegimeSBL src (selEnv src r.kenv κ Sl) κ lpsOf ann Sl = true ∧
     RootFactsExt src (selEnv src r.kenv κ Sl) sch κ ann (· ∈ Sl) root args res
 
 theorem GroundOkExtR.target_key {r : EnvReading} {src : Program} {sch : ExtSchema}
@@ -1036,11 +1036,11 @@ def groundOkExtB (src : Program) (sch : ExtSchema) (ann : Src.Relevance.Ann)
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) : Bool :=
   rootCheckExt src env' sch κ Sl ann root args res &&
-  groundCheckWPP src env' κ lpsOf ann Sl &&
+  groundCheckWPL src env' κ lpsOf ann Sl &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
-  headRegimeSB src env' κ lpsOf ann Sl &&
+  headRegimeSBL src env' κ lpsOf ann Sl &&
   decide (addr = target) &&
   decide (key target = some (κ root))
 
@@ -1051,11 +1051,11 @@ theorem groundOkExtB_sound {src : Program} {sch : ExtSchema} {ann : Src.Relevanc
     {Inst : List (CId × Levels)}
     (h : groundOkExtB src sch ann key target addr root args res κ lpsOf Sl env' Inst = true) :
     RootFactsExt src env' sch κ ann (· ∈ Sl) root args res ∧
-    groundCheckWPP src env' κ lpsOf ann Sl = true ∧
+    groundCheckWPL src env' κ lpsOf ann Sl = true ∧
     noCanonAB src env' κ Sl = true ∧
     litDefsB env' = true ∧
     instCheckB src env' κ lpsOf [root] Inst = true ∧
-    headRegimeSB src env' κ lpsOf ann Sl = true ∧
+    headRegimeSBL src env' κ lpsOf ann Sl = true ∧
     addr = target ∧
     key target = some (κ root) := by
   simp only [groundOkExtB, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1126,7 +1126,9 @@ theorem groundShapePredExt_sound {claim : Claim} {r : EnvReading} {sch : ExtSche
          hr, h8, h2, h3, h4, h5, h6, hRFExt⟩⟩
       rw [← habi]
       exact ⟨keyFnOfMap κ, lpsMapK (KTab.of r.kenv) (keyFnOfMap κ), ann, Sl, Inst, root, res,
-        hr, hres, h8, rfl, ⟨h2, h3, h4, h5, h6, hRF⟩, resultOk_sound hresOk⟩
+        hr, hres, h8, rfl,
+        ⟨h2, h3, h4, h5, h6, hRF⟩,
+        resultOk_sound hresOk⟩
 
 /-- **Upgraded pure soundness verifier (`verifySoundExt`)** backed by
 `RootCheckExt.FoTyExt` (`rootCheckExt`). -/
@@ -1411,6 +1413,47 @@ theorem groundShapeCheckRc_sound {inp : Recheck.Input} {c : Recheck.RcReplay.Cer
       obtain ⟨addr, root⟩ := ar
       rw [hr] at h; dsimp only at h
       cases hres : resTy rc.front.src root with
+      | none => rw [hres] at h; cases h
+      | some res =>
+        rw [hres] at h; dsimp only at h
+        split at h
+        · rename_i hc
+          split at h
+          · rename_i hs
+            simp only [Except.ok.injEq] at h
+            subst h
+            have hok0 := hok
+            obtain ⟨-, -, -, -, -, root', -, hroot', -⟩ := hok0
+            have haddr : addr = target := (Prod.mk.inj (Option.some.inj (hr.symm.trans hroot'))).1
+            subst haddr
+            exact ⟨hok, hc, root, res, rfl, hres, hs⟩
+          · cases h
+        · cases h
+
+/-- Soundness of production `groundShapeCheckRcFront` (plain-RC, on a replayed RC front):
+extracts `GroundOk`, `certOk`, and root-0 `shapeRootB` on `f.src`. -/
+theorem groundShapeCheckRcFront_sound {inp : Recheck.Input} {c : Recheck.RcReplay.Cert}
+    {f : Recheck.RcReplay.Front} {sc : SrcShape.Cert} {target : Ixon.Address} {abi : Abi}
+    (h : groundShapeCheckRcFront inp c f sc target = .ok abi) :
+    GroundOk inp.kernel.acc f.src
+      (Lam.Erase.Input.ofProgram f.src f.checked) (f.view 0) target abi ∧
+    SrcShape.certOk f.src sc = true ∧
+    ∃ (root : CId) (res : FoTy),
+      f.src.roots.head? = some (target, root) ∧
+      resTy f.src root = some res ∧
+      shapeRootB f.src sc root (arityOf f.src root) res = true := by
+  unfold groundShapeCheckRcFront at h
+  cases hg : groundCheck inp.kernel f.src f.checked c.base.relevance (f.view 0) target with
+  | error e => rw [hg] at h; cases h
+  | ok abi' =>
+    rw [hg] at h; dsimp only at h
+    have hok := groundCheck_sound hg
+    cases hr : f.src.roots.head? with
+    | none => rw [hr] at h; cases h
+    | some ar =>
+      obtain ⟨addr, root⟩ := ar
+      rw [hr] at h; dsimp only at h
+      cases hres : resTy f.src root with
       | none => rw [hres] at h; cases h
       | some res =>
         rw [hres] at h; dsimp only at h

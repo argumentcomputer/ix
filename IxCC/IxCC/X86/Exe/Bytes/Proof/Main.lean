@@ -149,9 +149,9 @@ private theorem withSite_sp (D : Driver) (s : Driver.Site) :
 private theorem withSite_other (D : Driver) (s : Driver.Site) :
     (D.withSite s).other = s.other := rfl
 
-private theorem byteRootSite_other_saved (s₀ : ByteEval.State) (fl : ByteEval.Flags)
+private theorem byteRootSite_other_saved (s₀ : ByteEval.State) (fl : ByteEval.Flags) (xmms : XMMRegisters)
     {g : GPR} (hg : g ∈ SysV.calleeSaved) :
-    (byteRootSite ce s₀ fl).other g = s₀.core.registers g := by
+    (byteRootSite ce s₀ fl xmms).other g = s₀.core.registers g := by
   simp [SysV.calleeSaved] at hg
   rcases hg with rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp [byteRootSite, Registers.set]
@@ -179,9 +179,9 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hr14 : s₀.core.readReg .r14 = UInt64.ofNat input.layout.regionStart)
     {w : Word} {bytes' : Word → UInt8}
-    (hcb : ∀ fl, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
-      (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r [w] bytes' k).map
-        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)).linked.observe r v'.1 v'.2)
+    (hcb : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
+      (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r [w] bytes' k).map
+        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)).linked.observe r v'.1 v'.2)
     (hfileB : ∀ i < ce.bytes.size, bytes' (UInt64.ofNat (fileBase + i)) = ce.bytes[i]!)
     {c : Core} {fl : ByteEval.Flags}
     (hmem : c.memory.bytes = bytes') (hrdx : c.readReg .rdx = w)
@@ -189,12 +189,12 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
     {n : Nat} (hn : n ≤ k) {σ : List Sys} (ht : TraceN ce.bytes n ⟨c, baddr ce 10 0, fl⟩ σ) :
     AfterInput (linkedOf input.object roots) ce.plan.placement.textSize input.result bs σ := by
   have hD1 := byteInitDriver_ok ce s₀
-  have hD2 := byteRootDriver_ok ce s₀ fl
-  have hnil := byte_nil ce hroot0 hrm bs (byteInitDriver ce s₀) (byteRootSite ce s₀ fl) hD1 hD2
+  have hD2 := byteRootDriver_ok ce s₀ fl c.xmms
+  have hnil := byte_nil ce hroot0 hrm bs (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms) hD1 hD2
   have hmk : ∀ out, CallMatches input.result
-      (callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k) out →
+      (callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)) r bs k) out →
       objByteCall (linkedOf input.object roots) ce.plan.placement.textSize input.result bs out :=
-    fun out hm => ⟨byteInitDriver ce s₀, byteRootSite ce s₀ fl, r, k, hroot0, hD1, hD2, hm⟩
+    fun out hm => ⟨byteInitDriver ce s₀, byteRootSite ce s₀ fl c.xmms, r, k, hroot0, hD1, hD2, hm⟩
   obtain ⟨text, htext, htw, hfit⟩ := byte_file_text ce
   have hc14 : c.readReg .r14 = UInt64.ofNat input.layout.regionStart :=
     (hsaved .r14 (by simp [SysV.calleeSaved])).trans hr14
@@ -238,9 +238,9 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
   -- the root's call, at its own site
   obtain ⟨off, hoff, hcalls⟩ := bcallsTo ce (b := 10) (j := 10) (by decide)
     (by rw [BBk.block_callRoot]; rfl) (s := ⟨k9, baddr ce 10 10, fl⟩) rfl
-  have hAt : AtCall ce.bytes input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl))
+  have hAt : AtCall ce.bytes input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms))
       [w] bytes' ⟨k9, baddr ce 10 10, fl⟩ := by
-    refine ⟨⟨off, by rw [hrm.1]; exact hoff, hcalls⟩, ?_, ?_, ?_, hmem, rfl⟩
+    refine ⟨⟨off, by rw [hrm.1]; exact hoff, hcalls⟩, ?_, ?_, ?_, hmem, rfl, rfl⟩
     · show UInt64.ofNat (byteAddr ce 10 11) = baddr ce 10 10 + 5
       exact (next_addr (p := byteShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 10)
         (j := 10) (i := .callExport input.root) (by rw [BBk.block_callRoot]; rfl)).symm
@@ -264,28 +264,28 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
       | r15 => exact (show k9.readReg .r15 = c.readReg .r15 from rfl).trans (hsaved .r15 (by simp [SysV.calleeSaved]))
     · exact ((show k9.readReg .rsp = c.readReg .r13 from rfl).trans hc13).trans (byte_sp_add8 ce s₀).symm
   have hli := hAt.lifts htext htw hfit hD2 rfl k
-  have hcall : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
-      (ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).base
-        (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).core [w] bytes')
-        ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).flags k).map
-        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)).linked.observe r v'.1 v'.2 :=
-    hcb fl
+  have hcall : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)) r bs k =
+      (ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base
+        (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes')
+        ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags k).map
+        fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)).linked.observe r v'.1 v'.2 :=
+    hcb fl c.xmms
   have hfileR : ∀ {m : Memory},
-      (∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).mapped a = false → m.bytes a = bytes' a) →
+      (∀ a, ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).mapped a = false → m.bytes a = bytes' a) →
       FileAt ce m :=
     fun hfr => byte_fileAt_frame ce s₀ hfileB (fun a ha => hfr a (by rw [withSite_mapped]; exact ha))
-  have hspR : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).sp + 8 =
+  have hspR : ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).sp + 8 =
       UInt64.ofNat input.layout.stackTop := by
     rw [withSite_sp]; exact byte_sp_add8 ce s₀
   have hsavedR : ∀ {s' : ByteEval.State} {g : GPR}, g ∈ SysV.calleeSaved →
-      s'.core.readReg g = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).other g →
+      s'.core.readReg g = ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).other g →
       s'.core.readReg g = s₀.core.readReg g := fun hg h =>
-    h.trans ((congrFun (withSite_other _ _) _).trans (byteRootSite_other_saved ce s₀ fl hg))
+    h.trans ((congrFun (withSite_other _ _) _).trans (byteRootSite_other_saved ce s₀ fl c.xmms hg))
   rcases TraceN.through hrun ht with rfl | ⟨-, ht1⟩
   · exact hnil
-  cases hres : ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).base
-      (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).core [w] bytes')
-      ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl)).flags k with
+  cases hres : ObjectEval.call input.object r.symbol ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).base
+      (((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).core [w] bytes')
+      ((byteInitDriver ce s₀).withSite (byteRootSite ce s₀ fl c.xmms)).flags k with
   | timeout =>
     rw [hres] at hli hcall
     rcases hli with ⟨s', hr'⟩ | hf
@@ -351,9 +351,9 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
   | ok v =>
     obtain ⟨w', mem'⟩ := v
     rw [hres] at hli hcall
-    rcases hli with ⟨m', s', -, hr', hret, hrdx', hbytes'⟩ | hf
-    · have hobsEq : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
-          .ok ((linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)).linked.observe r w' mem') :=
+    rcases hli with ⟨m', s', -, hr', hret, hrdx', hbytes', -⟩ | hf
+    · have hobsEq : callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)) r bs k =
+          .ok ((linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)).linked.observe r w' mem') :=
         hcall
       have hfile' := hfileR hret.frame
       have hrbp' : s'.core.readReg .rbp = UInt64.ofNat input.layout.stackTop :=
@@ -377,7 +377,7 @@ theorem byte_root_call {roots : List Linked.Root} {r : Linked.Root}
       obtain ⟨f12, e12⟩ := brun_ifNz ce (b := 11) (j := 1) (by decide) (by rw [BBk.block_rootBack]; rfl)
         (by rw [BBk.block_rootBack]) c11 f10 hax0
       have hto12 := run_comp hr' (run_comp e10' (run_comp (run_one e11) e12))
-      let obsOpt := (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)).linked.observe r w' mem'
+      let obsOpt := (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl c.xmms)).linked.observe r w' mem'
       have hvalidObs : (w'.toNat % 2 = 1 ∧ (match input.result with | .nat => True | .enum k => w'.toNat / 2 < k)) →
           PlainCallMatches input.result (.ok obsOpt) (.value (w'.toNat / 2)) := by
         intro hv
@@ -469,8 +469,8 @@ theorem byte_after_init {roots : List Linked.Root} {r : Linked.Root}
     (hinitBytesEq : (byteInitDriver ce s₀).initBytes = s₀.core.memory.bytes)
     (hbuf0 : BufferHolds input s₀.core.memory bs) (hfile0 : FileAt ce s₀.core.memory)
     {mem0 : Word → UInt8}
-    (hcb : ∀ fl, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
-      afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) (byteInitDriver ce s₀)
+    (hcb : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
+      afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) (byteInitDriver ce s₀)
         r bs k mem0)
     {s₁ : ByteEval.State}
     (hret : Returned (byteInitDriver ce s₀) (byteInitDriver ce s₀).initBytes 0 s₁)
@@ -547,10 +547,10 @@ theorem byte_after_init {roots : List Linked.Root} {r : Linked.Root}
       exact .inr (.inr (.inl ⟨.heap, hmk (.fail .heap) hcall, writeSeq_nil 2 _ _⟩))
   | some p =>
     obtain ⟨bytes', w⟩ := p
-    have hcb' : ∀ fl, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
-        (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r [w] bytes' k).map
-          fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)).linked.observe r v'.1 v'.2 :=
-      fun fl => by rw [hcb]; exact afterInit_some hlay
+    have hcb' : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
+        (rootCallWords (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r [w] bytes' k).map
+          fun v' => (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)).linked.observe r v'.1 v'.2 :=
+      fun fl xmms => by rw [hcb]; exact afterInit_some hlay
     have hfileB : ∀ i < ce.bytes.size, bytes' (UInt64.ofNat (fileBase + i)) = ce.bytes[i]! := by
       intro i hi
       have hreg : (byteInitDriver ce s₀).region.toNat = input.layout.regionStart := toNat_small (by omega)
@@ -597,13 +597,13 @@ theorem byte_from_initCall_at {roots : List Linked.Root} {r : Linked.Root}
       objByteCall (linkedOf input.object roots) ce.plan.placement.textSize input.result bs out :=
     fun out hm => ⟨byteInitDriver ce s₀, byteRootSite ce s₀ s₀.flags, r, k, hroot0, hD1,
       byteRootDriver_ok ce s₀ s₀.flags, hm⟩
-  have hcb : ∀ fl, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl)) r bs k =
+  have hcb : ∀ fl xmms, callBytes (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms)) r bs k =
       (ObjectEval.call input.object Rt.Procs.initSymbol (byteInitDriver ce s₀).base
         ((byteInitDriver ce s₀).core [(byteInitDriver ce s₀).size, (byteInitDriver ce s₀).budget]
           (byteInitDriver ce s₀).initBytes) (byteInitDriver ce s₀).flags k).bind
-        fun v => afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl))
+        fun v => afterInit (linkedOf input.object roots (byteInitDriver ce s₀) (byteRootSite ce s₀ fl xmms))
           (byteInitDriver ce s₀) r bs k v.2.bytes :=
-    fun _ => rfl
+    fun _ _ => rfl
   have hfileI : ∀ {m : Memory}, (∀ a, (byteInitDriver ce s₀).mapped a = false →
       m.bytes a = (byteInitDriver ce s₀).initBytes a) → FileAt ce m :=
     fun hfr => byte_fileAt_frame ce s₀ (by rw [hinitBytesEq]; exact hfile0) hfr
@@ -681,11 +681,11 @@ theorem byte_from_initCall_at {roots : List Linked.Root} {r : Linked.Root}
   | ok v =>
     obtain ⟨w0, mem0⟩ := v
     rw [hi] at hli
-    rcases hli with ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁⟩ | hf
+    rcases hli with ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁, -⟩ | hf
     · rcases TraceN.through hr₁ ht1 with rfl | ⟨hle, ht'⟩
       · exact hnil
       exact byte_after_init ce hroot0 hrm hlen hrbp hr12 hr13 hr14 hr15 hinitBytesEq hbuf0 hfile0
-        (mem0 := mem0.bytes) (fun fl => by rw [hcb fl, hi] <;> rfl) hret₁ hb₁ (Nat.sub_le _ _) ht'
+        (mem0 := mem0.bytes) (fun fl xmms => by rw [hcb fl xmms, hi] <;> rfl) hret₁ hb₁ (Nat.sub_le _ _) ht'
     · rw [TraceN.nil_of_faults hf ht1]
       exact hnil
 
@@ -784,7 +784,7 @@ theorem byte_from_callInit {roots : List Linked.Root} {r : Linked.Root}
       (by rw [BBk.block_callInit]; rfl) (s := s₀) rfl
     have hAtInit : AtCall ce.bytes input.object Rt.Procs.initSymbol (byteInitDriver ce s₀)
         [(byteInitDriver ce s₀).size, (byteInitDriver ce s₀).budget] (byteInitDriver ce s₀).initBytes s₀ := by
-      refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl⟩
+      refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl, rfl⟩
       · show UInt64.ofNat (byteAddr ce 8 10) = baddr ce 8 9 + 5
         exact (next_addr (p := byteShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 8)
           (j := 9) (i := .callExport initSymbol) (by rw [BBk.block_callInit]; rfl)).symm

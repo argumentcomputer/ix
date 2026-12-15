@@ -75,16 +75,6 @@ theorem checkContractPlainMap_pins {P : Fir.Program} {bodies : Src.NatMap Code}
     BoolPinsOk P :=
   checkBoolPins_sound (checkContractPlainMap_parts checked).2.1
 
-/-- Normalize a `Fir.Fun`'s surface contract metadata (`result`, `contracts`,
-`letContracts`) to the plain `.shared`/`.many` defaults while preserving its
-execution fields (`key`, `params`, `body`, `vars`, `joins`). -/
-def normalizeFunContracts (fd : Fir.Fun) : Fir.Fun :=
-  { fd with result := .shared, contracts := [], letContracts := [] }
-
-/-- Normalize every function's surface contract metadata in `P`. -/
-def normalizeProgramContracts (P : Fir.Program) : Fir.Program :=
-  { P with funs := P.funs.map normalizeFunContracts }
-
 theorem funDomain_normalizeFunContracts (fd : Fir.Fun) :
     funDomain (normalizeFunContracts fd) = contractFunDomain fd := by
   simp [funDomain, normalizeFunContracts, contractFunDomain]
@@ -350,5 +340,176 @@ theorem run_normalizeProgramContracts (F : Fir.Program) (bodies : Src.NatMap Cod
     run { source := normalizeProgramContracts F, bodies } k f args H =
       run { source := F, bodies } k f args H :=
   evalCall_normalizeProgramContracts F bodies k f args H
+
+theorem plainLowerFir_eq_self {P : Fir.Program} (h : programDomain P = true) :
+    plainLowerFir P = P := by
+  cases P; simp [plainLowerFir, h]
+
+theorem plainLowerFir_eq_norm {P : Fir.Program} (h : programDomain P = false) :
+    plainLowerFir P = normalizeProgramContracts P := by
+  cases P; simp [plainLowerFir, normalizeProgramContracts, h]
+
+theorem plainLowerFir_size (P : Fir.Program) : (plainLowerFir P).size = P.size := rfl
+
+theorem plainLowerFir_exports (P : Fir.Program) : (plainLowerFir P).exports = P.exports := rfl
+
+theorem plainLowerFir_ctors (P : Fir.Program) : (plainLowerFir P).ctors = P.ctors := rfl
+
+theorem plainLowerFir_known (P : Fir.Program) : (plainLowerFir P).known = P.known := rfl
+
+theorem programDomain_plainLowerFir (P : Fir.Program) :
+    programDomain (plainLowerFir P) = contractProgramDomain P := by
+  cases h : programDomain P with
+  | true =>
+    rw [plainLowerFir_eq_self h]
+    exact h.trans (programDomain_implies_contractProgramDomain h).symm
+  | false =>
+    rw [plainLowerFir_eq_norm h]
+    exact programDomain_normalizeProgramContracts P
+
+private theorem firEvalRhs_normalizeProgramContracts (F : Fir.Program) (ρ : Fir.Env) (r : Fir.Rhs) :
+    Fir.evalRhs (normalizeProgramContracts F) ρ r = Fir.evalRhs F ρ r := by
+  cases r <;> rfl
+
+private theorem firJump_measure_norm {j : Fir.JoinId} {J : List Fir.JEntry}
+    {e : Fir.JEntry} {rest : List Fir.JEntry}
+    (h : Fir.lookupJ j J = some (e, rest)) (hc : e.charged = false) :
+    e.body.size + Fir.jweight (e.after rest) < (Fir.Code.jmp j []).size + Fir.jweight J := by
+  have hw := Fir.lookupJ_weight j h
+  rw [Fir.JEntry.jweight_after]
+  simp only [Fir.JEntry.weight, hc, Bool.false_eq_true, ↓reduceIte] at hw
+  simp only [Fir.Code.size]
+  omega
+
+section
+set_option linter.unusedSectionVars false
+variable (F : Fir.Program) {k : Nat}
+  (ih : ∀ j < k, ∀ ρ J c,
+    Fir.eval (normalizeProgramContracts F) j ρ J c = Fir.eval F j ρ J c)
+include ih
+
+private theorem firEvalCall_normalizeProgramContracts_of (f : Fir.FunId) (vs : List Fir.Val) :
+    Fir.evalCall (normalizeProgramContracts F) k f vs = Fir.evalCall F k f vs := by
+  unfold Fir.evalCall
+  rw [normalizeProgramContracts_fun?]
+  cases F.fun? f with
+  | none => rfl
+  | some fd =>
+    simp only [Option.map_some, normalizeFunContracts]
+    split
+    · cases k with
+      | zero => rfl
+      | succ j => exact ih j (Nat.lt_succ_self j) _ [] fd.body
+    · rfl
+
+mutual
+private theorem firEval_normalizeProgramContracts_of (ρ : Fir.Env) (J : List Fir.JEntry)
+    (c : Fir.Code) :
+    Fir.eval (normalizeProgramContracts F) k ρ J c = Fir.eval F k ρ J c := by
+  match c with
+  | .bind x (.call f as) c' =>
+    unfold Fir.eval
+    cases Fir.evalArgs ρ as with
+    | none => rfl
+    | some vs =>
+      dsimp only
+      rw [firEvalCall_normalizeProgramContracts_of F ih f vs]
+      cases Fir.evalCall F k f vs with
+      | ok v => exact firEval_normalizeProgramContracts_of (ρ.insert x v) J c'
+      | timeout | resource _ | trap | stuck => rfl
+  | .bind x (.arg a) c' | .bind x (.ctor ci as) c' | .bind x (.proj y ck i) c'
+  | .bind x (.prim op as) c' =>
+    unfold Fir.eval
+    rw [firEvalRhs_normalizeProgramContracts]
+    cases Fir.evalRhs F ρ _ with
+    | ok v => exact firEval_normalizeProgramContracts_of (ρ.insert x v) J c'
+    | timeout | resource _ | trap | stuck => rfl
+  | .jp j ps r b c' =>
+    unfold Fir.eval
+    exact firEval_normalizeProgramContracts_of ρ _ c'
+  | .jmp j as =>
+    unfold Fir.eval
+    cases hp : Fir.lookupJ j J with
+    | none => rfl
+    | some p =>
+      obtain ⟨e, rest⟩ := p
+      cases Fir.evalArgs ρ as with
+      | none => rfl
+      | some vs =>
+        dsimp only
+        split
+        · split
+          · cases k with
+            | zero => rfl
+            | succ i => exact ih i (Nat.lt_succ_self i) _ _ e.body
+          · next hc =>
+            have := firJump_measure_norm hp (by simpa using hc)
+            exact firEval_normalizeProgramContracts_of _ (e.after rest) e.body
+        · rfl
+  | .case x alts d =>
+    unfold Fir.eval
+    cases ρ.get? x with
+    | none => rfl
+    | some v =>
+      have hknown : (normalizeProgramContracts F).known = F.known := rfl
+      dsimp only
+      rw [hknown]
+      cases v.asCtor F.known with
+      | some kf => exact firEvalAlts_normalizeProgramContracts_of ρ J kf.1 alts d
+      | none => rfl
+  | .ret a => unfold Fir.eval; rfl
+  | .tcall f as =>
+    unfold Fir.eval
+    cases Fir.evalArgs ρ as with
+    | none => rfl
+    | some vs => exact firEvalCall_normalizeProgramContracts_of F ih f vs
+  | .trap => unfold Fir.eval; rfl
+termination_by c.size + Fir.jweight J
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | (simp only [Fir.Code.size]; omega)
+    | (simp only [Fir.Code.size, Fir.jweight, Fir.JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
+    | (simp only [Fir.Code.size] at this ⊢; omega)
+
+private theorem firEvalAlts_normalizeProgramContracts_of (ρ : Fir.Env) (J : List Fir.JEntry)
+    (key : Key.CtorKey) (alts : List Fir.Alt) (d : Option Fir.Code) :
+    Fir.evalAlts (normalizeProgramContracts F) k ρ J key alts d =
+      Fir.evalAlts F k ρ J key alts d := by
+  match alts, d with
+  | [], some c =>
+    unfold Fir.evalAlts
+    exact firEval_normalizeProgramContracts_of ρ J c
+  | [], none => unfold Fir.evalAlts; rfl
+  | .mk key' body :: rest, d =>
+    unfold Fir.evalAlts
+    split
+    · exact firEval_normalizeProgramContracts_of ρ J body
+    · exact firEvalAlts_normalizeProgramContracts_of ρ J key rest d
+termination_by Fir.Code.altsSize alts + Fir.Code.optSize d + Fir.jweight J + 1
+decreasing_by
+  all_goals simp_wf
+  all_goals simp only [Fir.Code.altsSize, Fir.Code.optSize]
+  all_goals first
+    | omega
+    | (have := Fir.Code.size_pos body; omega)
+end
+end
+
+theorem firEval_normalizeProgramContracts (F : Fir.Program) :
+    ∀ k ρ J c, Fir.eval (normalizeProgramContracts F) k ρ J c = Fir.eval F k ρ J c := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih => intro ρ J c; exact firEval_normalizeProgramContracts_of F ih ρ J c
+
+theorem firEvalCall_normalizeProgramContracts (F : Fir.Program) (k : Nat) (f : Fir.FunId)
+    (vs : List Fir.Val) :
+    Fir.evalCall (normalizeProgramContracts F) k f vs = Fir.evalCall F k f vs :=
+  firEvalCall_normalizeProgramContracts_of F (fun j _ => firEval_normalizeProgramContracts F j) f vs
+
+theorem firRun_normalizeProgramContracts (F : Fir.Program) (k : Nat) (f : Fir.FunId)
+    (args : List Fir.Val) :
+    Fir.run (normalizeProgramContracts F) k f args = Fir.run F k f args :=
+  firEvalCall_normalizeProgramContracts F k f args
 
 end IxCC.Own.Plain

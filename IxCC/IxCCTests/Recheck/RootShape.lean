@@ -195,7 +195,7 @@ def aloneCases (a : Assert) : IO (Array String) := do
         { env := inp.env.root, roleTable := inp.env.bindingAddress, target, policy := .immortal
           abiArity := 0
           elfHash := Ixon.Address.blake3Pure art.object }
-      expect a (CompileClaim.verifyBytes cfg bs json claim cert.toText)
+      expect a (CompileClaim.verifyBytesFile cfg bs json claim claim.policy.stdRoute cert.toBytes)
         s!"{label}: verifyBytes refused the claim"
   return lines
 
@@ -252,7 +252,7 @@ def illTyped (a : Assert) : IO String := do
   let claim : CompileClaim :=
     { env := decoded.root, roleTable := decoded.bindingAddress, target := main
       policy := .immortal, abiArity := 0, elfHash := Ixon.Address.blake3Pure (ByteArray.mk #[0]) }
-  expect a (!CompileClaim.verifyBytes {} bs json claim "") "ill-typed: verifyBytes accepted a claim"
+  expect a (!CompileClaim.verifyBytesFile {} bs json claim claim.policy.stdRoute ByteArray.empty) "ill-typed: verifyBytes accepted a claim"
   return "ill-typed main : E := F.c₁: the kernel declines the closure at ingress, and verifyBytes \
     refuses a claim naming it"
 
@@ -263,7 +263,12 @@ def illTyped (a : Assert) : IO String := do
 def treeShape? (p : Src.Program) : Nat → Readback.Shape → Obs → Bool
   | 0, _, _ => false
   | _ + 1, .nat, .nat _ => true
+  | fuel + 1, s, .arr os =>
+    match Readback.arrElem? p s with
+    | some e => os.all fun o => treeShape? p fuel e o
+    | none => false
   | fuel + 1, s@(.ind ind _ _), .ctor k fs =>
+    (Readback.arrElem? p s).isNone &&
     match p.decl? ind with
     | some (.induct true _ _ 0 _ keys) =>
       match Readback.fieldShapes p s k with

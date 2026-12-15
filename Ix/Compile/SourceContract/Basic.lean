@@ -77,6 +77,10 @@ structure SourceContract where
   binders : Array BinderContract := #[]
   fieldModes : Array FieldModeContract := #[]
   defAsserts : Ixon.DefAsserts := {}
+  /-- The source annotations are copies of another declaration's, made by Lean when it
+  generated this constant from that declaration (`f._sunfold`, `f._unsafe_rec`, `f.eq_def`): they
+  are validated and then stripped, so the constant compiles with default modes. --/
+  copied : Bool := false
   deriving Repr, Inhabited
 
 /-- User-facing selectors are resolved once to elaborated telescope positions.
@@ -133,6 +137,7 @@ structure ResolvedSourceContract where
   binders : Array ResolvedBinderContract
   fieldModes : Array FieldModeContract := #[]
   defAsserts : Ixon.DefAsserts := {}
+  copied : Bool := false
   deriving Repr, Inhabited
 
 /-- The resolved assertion at one source occurrence, without diagnostic names.

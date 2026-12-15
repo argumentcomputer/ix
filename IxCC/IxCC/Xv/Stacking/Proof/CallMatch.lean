@@ -47,7 +47,7 @@ theorem call_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     (hsd : ∀ r o, (r, o) ∈ gl.saveOff → ReadableData holes_f (a.sp - 8 - UInt64.ofNat gl.size + UInt64.ofNat o) 8)
     (hlow : W.limit.toNat ≤ (a.sp - 8 - UInt64.ofNat gl.size).toNat)
     (hroom : gf.facts.calls = true → W.limit.toNat + slack ≤ (a.sp - 8 - UInt64.ofNat gl.size).toNat) :
-    Match S W { s with regs := regs', stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
+    Match S W { s with regs := regs', xmms := X86.Xmms.empty, stack := (callee :: Xl.suspend fr s.regs (S.env.clobbers g) rets.length ::
         below.map (·.1)) }
       (inFrame core_f (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0)) (offsetOf gl 0 0 codes0)
         (callFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
@@ -175,7 +175,7 @@ theorem call_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   refine ⟨rfl, rfl, by simp [inFrame, hm.returns], hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
   · -- The callee's running activation
     refine ⟨hfg, ⟨b0, codes0, post0, t0, hpos0, rfl⟩, ⟨entryRegs_size vals, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp, ?_, ?_,
-      ?_, hroom, ?_⟩
+      ?_, hroom, ?_, X86.Xmms.size_empty, fun _ _ hv => by simp [X86.Xmms.get_empty] at hv⟩
     · intro r hr v hv
       obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
       have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri

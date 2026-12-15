@@ -426,7 +426,7 @@ checker is needed; a wrong fact costs speed only.
   declared count (`Recheck.ExactDeclared`), or any input when the closures
   step left the certificate's program unchanged. Roots take and return
   first-order values, where the relation is equality, so `Recheck.sound`,
-  `Recheck.RcReplay.sound`, `Recheck.compiled_sound` and the compile-claim
+  `Recheck.RcReplay.sound`, `Recheck.compileHints_sound` and the compile-claim
   theorems stay relative to SrcEval, with the `GoesWrong` disjunct, on every
   covered input (`Front.Covered`). For a program the step leaves unchanged,
   which is every program that compiled before the step was added with its
@@ -448,7 +448,7 @@ checker is needed; a wrong fact costs speed only.
   whatever the shape of its body. The decision has four parts:
   1. *The statement (implemented).* P8's refinement, and the end-to-end
      theorems that compose it (`Recheck.sound`, `Recheck.RcReplay.sound`,
-     `Recheck.compiled_sound` and the theorems above them), hold for inputs
+     `Recheck.compileHints_sound` and the theorems above them), hold for inputs
      of exactly the source root's declared parameter count, and for every
      input of a program the closures step leaves unchanged. The premise is
      one predicate on inputs and nothing else: `ExactArity` at Anf

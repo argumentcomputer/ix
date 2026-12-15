@@ -231,8 +231,8 @@ def refusedLater : List (String × String) := []
 
 /-- The producer's budgets with specialisation disabled (the closures
 design's "P4 disabled"), and inlining with it: P4 makes no decision and P3 no
-round, so the certificate's middle end is P1, P2, pruning and empty P4 steps
-(the certified form of the `p1p2` schedule), and every closure the Phase 1
+round, so the certificate's middle end is P1, P2 and pruning steps (the
+certified form of the `p1p2` schedule), and every closure the Phase 1
 middle end would remove reaches the closures step. -/
 def noSpec : Config := { budgets := { spec := { maxSpecs := 0 }, inline := { rounds := 0 } } }
 
@@ -252,7 +252,7 @@ def certifiedBoth (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) (root
     (inp : Input) (bytes : ByteArray) (json : Lean.Json) (cases : List (List Nat × Nat)) : IO String := do
   let mut line := s!"{label}-certified:"
   for (sched, cfg0) in [("default", ({} : Config)), ("no-P3-P4", noSpec)] do
-    -- the root by name, as `verifyBytes` selects it from the sidecar (`selectTargetRoots`)
+    -- the root by name, as `verifyBytes` selects it from the sidecar (`selectTargetRootsH`)
     let cfg := { cfg0 with names := [root] }
     let l := s!"{label}-{sched}"
     let (cert, art) ← ofErr s!"{l}: compileInput" fun _ => compileInput cfg inp
@@ -263,9 +263,9 @@ def certifiedBoth (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) (root
           | .specialize c => c.decisions.isEmpty | .inline _ => false | _ => true)
         s!"{l}: a specialisation decision or an inline round with both disabled"
       expect a changed s!"{l}: the closures step left the program unchanged"
-    let (claim, certText, _) ← ofErr s!"{l}: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
-    expect a (CompileClaim.verifyProgram cfg inp.program claim certText) s!"{l}: verifyProgram refuses the claim"
-    expect a (CompileClaim.verifyBytes cfg bytes json claim certText) s!"{l}: verifyBytes refuses the claim"
+    let (claim, certBytes, _) ← ofErr s!"{l}: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
+    expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute certBytes) s!"{l}: verifyProgram refuses the claim"
+    expect a (CompileClaim.verifyBytesFile cfg bytes json claim claim.policy.stdRoute certBytes) s!"{l}: verifyBytes refuses the claim"
     line := line ++ s!" {sched}: certified, {if changed then "P8 ran" else "first order before P8"}, \
       claim ({policyName claim.policy}) verified;"
     if let some nt := native then
@@ -462,13 +462,13 @@ def certified (a : Assert) (native : Option IxCCTests.Rt.Native.Tools) : IO Stri
     line := line ++ s!"; natively, {composeCases.length} cases equal Lean's"
   -- no names: `verifyBytes` then selects the sidecar root by the claim's target
   let cfg : Config := {}
-  let (claim, certText, _) ← ofErr "composeClosure: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
+  let (claim, certBytes, _) ← ofErr "composeClosure: CompileClaim.produce" fun _ => CompileClaim.produce cfg inp
   expect a (claim.abiArity == 2) s!"composeClosure: the claim's arity is {claim.abiArity}"
-  expect a (CompileClaim.verifyProgram cfg inp.program claim certText)
+  expect a (IxCCTests.Recheck.Hostile.verifyProgramFile cfg inp.program claim claim.policy.stdRoute certBytes)
     "composeClosure: verifyProgram refuses the claim"
   let bytes ← IO.FS.readBinFile declineIxe
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile declineEqs))
-  expect a (CompileClaim.verifyBytes cfg bytes json claim certText)
+  expect a (CompileClaim.verifyBytesFile cfg bytes json claim claim.policy.stdRoute certBytes)
     "composeClosure: verifyBytes refuses the claim"
   return line ++ "; its compile claim (arity 2) verifies on the program and on the bytes"
 
@@ -488,14 +488,14 @@ def entryNotInCert (a : Assert) : IO String := do
     "main3: the compiled root is not an entry of two parameters"
   let t ← ofErr "main3: Anf.Pipeline.produce" fun _ =>
     (IxCC.Anf.Pipeline.produce cfg.budgets art.lam).mapError fun m => ({ stage := .anf, code := "anf.produce", message := m } : Err)
-  expect a ((CertJson.mid t.cert).compress == (CertJson.mid cert.mid).compress)
+  expect a (Recheck.Codec.putMid t.cert == Recheck.Codec.putMid cert.mid)
     "main3: the certificate's middle end is not the schedule's"
-  let text := cert.toText
-  let c' ← ofErr "main3: Cert.ofText" fun _ => Cert.ofText text
-  expect a (c'.toText == text) "main3: the certificate does not round-trip"
+  let bytes := cert.toBytes
+  let c' ← ofErr "main3: Cert.ofBytes" fun _ => Cert.ofBytes bytes
+  expect a (c'.toBytes == bytes) "main3: the certificate does not round-trip"
   let art' ← ofErr "main3: run" fun _ => run cfg inp.program c'
   expect a (art'.object == art.object) "main3: the parsed certificate makes a different object"
-  return s!"main3: compiled through an entry; the certificate ({text.utf8ByteSize} bytes) is the \
+  return s!"main3: compiled through an entry; the certificate ({bytes.size} bytes) is the \
     schedule's middle end, round-trips and makes the same object"
 
 /-- `Decline.applyArg` (a function parameter applied), built by this part's
@@ -610,9 +610,9 @@ def applyArgSurfaces (a : Assert) (t : Compiler.Tools) : IO String := do
   let claim : CompileClaim :=
     { env := inp.env.root, roleTable := inp.env.bindingAddress, target, policy := .immortal,
       abiArity := r.params, elfHash := Ixon.Address.blake3Pure art.object }
-  let text := cert.toText
-  expect a (!CompileClaim.verifyProgram {} inp.program claim text) "applyArg: verifyProgram accepts the claim"
-  expect a (!CompileClaim.verifyBytes {} bytes json claim text) "applyArg: verifyBytes accepts the claim"
+  let certBytes := cert.toBytes
+  expect a (!IxCCTests.Recheck.Hostile.verifyProgramFile {} inp.program claim claim.policy.stdRoute certBytes) "applyArg: verifyProgram accepts the claim"
+  expect a (!CompileClaim.verifyBytesFile {} bytes json claim claim.policy.stdRoute certBytes) "applyArg: verifyBytes accepts the claim"
   return s!"applyArg: refused with rt.fnparam by ixcc compile (with and without --exe), the producer and \
     CompileClaim.produce under each RC mode; with an unchecked producer's certificate the recheck path builds \
     the object, the executables refuse it (exe.params) and verifyProgram and verifyBytes refuse a claim naming it"

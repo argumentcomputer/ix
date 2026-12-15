@@ -193,6 +193,7 @@ private theorem arg_store_readOnlyFrame {before core after : Core} {w : Width} {
     (h : arg.store before w val core = .ok after) : ReadOnlyFrame core.memory after.memory := by
   cases arg with
   | reg r => cases h; cases w <;> exact ReadOnlyFrame.refl _
+  | xmm r => cases h; exact ReadOnlyFrame.refl _
   | imm _ => cases h; exact ReadOnlyFrame.refl _
   | mem addr =>
       simp only [Arg.store] at h
@@ -202,6 +203,76 @@ private theorem arg_store_readOnlyFrame {before core after : Core} {w : Width} {
           simp only [hw, Except.ok.injEq, bind, Except.bind, pure, Except.pure] at h
           cases h
           exact write?_readOnlyFrame hw
+
+private theorem write128?_readOnlyFrame {m m' : Memory} {a : Word} {v : Vec128}
+    (h : m.write128? a v = .ok m') : ReadOnlyFrame m m' := by
+  unfold Memory.write128? at h
+  split at h
+  · next hall =>
+      cases h
+      have hp1 := writeLittle_perms m a v.lo 8
+      have hp2 := writeLittle_perms (m.write64 a v.lo) (a + 8) v.hi 8
+      refine ⟨hp1.1.trans hp2.1, hp1.2.trans hp2.2, fun addr hnw => ?_⟩
+      have hb2 : (Memory.write128 m a v).bytes addr = (m.write64 a v.lo).bytes addr := by
+        apply Memory.writeLittle_bytes_outside
+        intro j hj heq
+        simp only [Width.bytes] at hj
+        have ht := rangeAllowed_mem hall (8 + j) (by omega)
+        rw [UInt64.ofNat_add, ← UInt64.add_assoc] at ht
+        change m.writable (a + 8 + UInt64.ofNat j) = true at ht
+        rw [heq] at hnw; rw [ht] at hnw; cases hnw
+      rw [hb2]
+      apply Memory.writeLittle_bytes_outside
+      intro j hj heq
+      simp only [Width.bytes] at hj
+      have ht := rangeAllowed_mem hall j (by omega)
+      rw [heq] at hnw; rw [ht] at hnw; cases hnw
+  · cases h
+
+private theorem arg_storeVec_readOnlyFrame {before core after : Core} {slot : Slot} {val : RegVal} {arg : Arg}
+    (h : arg.storeVec before slot val core = .ok after) : ReadOnlyFrame core.memory after.memory := by
+  cases arg with
+  | xmm r => cases h; exact ReadOnlyFrame.refl _
+  | reg r => cases h; cases slot.width <;> exact ReadOnlyFrame.refl _
+  | imm _ => cases h; exact ReadOnlyFrame.refl _
+  | mem addr =>
+      simp only [Arg.storeVec] at h
+      cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte] at h
+      · cases hw : core.memory.write? slot.width (addr.eval before) val.asWord with
+        | error e => simp [hw] at h
+        | ok m' =>
+            simp only [hw, Except.ok.injEq, bind, Except.bind, pure, Except.pure] at h
+            cases h
+            exact write?_readOnlyFrame hw
+      · cases hw : core.memory.write128? (addr.eval before) val.asVec with
+        | error e => simp [hw] at h
+        | ok m' =>
+            simp only [hw, Except.ok.injEq, bind, Except.bind, pure, Except.pure] at h
+            cases h
+            exact write128?_readOnlyFrame hw
+
+private theorem writeVecSlots_readOnlyFrame (before : Core) (slots : List Slot) (args : List Arg)
+    (results : List RegVal) :
+    ∀ {core after : Core}, writeVecSlots before core slots args results = .ok after →
+      ReadOnlyFrame core.memory after.memory := by
+  induction slots generalizing args results with
+  | nil =>
+      intro core after h
+      cases args <;> (cases h; exact ReadOnlyFrame.refl _)
+  | cons slot slots ih =>
+      intro core after h
+      cases args with
+      | nil => cases h; exact ReadOnlyFrame.refl _
+      | cons arg args =>
+          unfold writeVecSlots at h
+          cases hrole : slot.role <;> rw [hrole] at h
+          case read | address => exact ih args results h
+          all_goals
+            cases hs : arg.storeVec before slot (results.headD (.vec 0)) core with
+            | error e => rw [hs] at h; cases h
+            | ok mid =>
+                rw [hs] at h
+                exact (arg_storeVec_readOnlyFrame hs).trans (ih args results.tail h)
 
 private theorem writeSlots_readOnlyFrame (before : Core) (slots : List Slot) (args : List Arg)
     (results : List Word) :
@@ -252,24 +323,39 @@ private theorem op_exec_readOnlyFrame {o : Op} {args : List Arg} {core after : C
     {flags flags' : ByteEval.Flags} (h : o.exec args core flags = .ok (after, flags')) :
     ReadOnlyFrame core.memory after.memory := by
   unfold Op.exec Op.run at h
-  cases hi : o.inputs args core with
-  | error e => simp [hi, Except.mapError] at h
-  | ok inputs =>
-    cases hsem : (desc o).sem ⟨inputs, flags.restrict (desc o).flagsIn⟩ with
-    | error e => simp [hi, hsem, Except.mapError] at h
-    | ok out =>
-      cases hst : o.stage core out with
-      | error e => simp [hi, hsem, hst, Except.mapError] at h
-      | ok staged =>
-        cases hws : writeSlots core staged (desc o).slots args out.results with
-        | error e => simp [hi, hsem, hst, hws, Except.mapError] at h
-        | ok written =>
-          simp only [hi, hsem, hst, hws, Except.mapError, bind, Except.bind, pure, Except.pure,
-            Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, _⟩ := h
-          have h1 := (stage_readOnlyFrame hst).trans (writeSlots_readOnlyFrame core _ args _ hws)
-          rw [writeImplicits_memory]
-          exact h1
+  cases hvec : (desc o).vecSem with
+  | some f =>
+    simp only [hvec] at h
+    cases hi : readVecSlots core (desc o).slots args with
+    | error e => simp [hi, Except.mapError] at h
+    | ok inputs =>
+      cases hws : writeVecSlots core core (desc o).slots args (f inputs) with
+      | error e => simp [hi, hws, Except.mapError] at h
+      | ok written =>
+        simp only [hi, hws, Except.mapError, bind, Except.bind, pure, Except.pure,
+          Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, _⟩ := h
+        exact writeVecSlots_readOnlyFrame core _ args _ hws
+  | none =>
+    simp only [hvec] at h
+    cases hi : o.inputs args core with
+    | error e => simp [hi, Except.mapError] at h
+    | ok inputs =>
+      cases hsem : (desc o).sem ⟨inputs, flags.restrict (desc o).flagsIn⟩ with
+      | error e => simp [hi, hsem, Except.mapError] at h
+      | ok out =>
+        cases hst : o.stage core out with
+        | error e => simp [hi, hsem, hst, Except.mapError] at h
+        | ok staged =>
+          cases hws : writeSlots core staged (desc o).slots args out.results with
+          | error e => simp [hi, hsem, hst, hws, Except.mapError] at h
+          | ok written =>
+            simp only [hi, hsem, hst, hws, Except.mapError, bind, Except.bind, pure, Except.pure,
+              Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, _⟩ := h
+            have h1 := (stage_readOnlyFrame hst).trans (writeSlots_readOnlyFrame core _ args _ hws)
+            rw [writeImplicits_memory]
+            exact h1
 
 /-- Every single byte-machine step preserves all permissions and every
 non-writable byte (such as `.rodata`). -/

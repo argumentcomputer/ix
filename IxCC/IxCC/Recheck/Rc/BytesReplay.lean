@@ -23,8 +23,8 @@ production across all four certified replay paths:
 2. **`OptReplay.runOptBytes`** & **`OptReplay.runOptWithContractsBytes`** (immortal/zero-RC
    `--opt --stdin`): `OptReplay.runOpt` with `f.lowered.repsBytes`.
 3. **`OptReplay.runOptRcBytes`** & **`OptReplay.runOptRcRawBytes`** (plain-RC `--opt --stdin`):
-   runs `Lir.Opt.run` + `checkOptCert` on `wrapBytesProgram f`, preserving `entryFn` and its
-   exact Lir semantics through `checkOptCert_run_sim_at`.
+   checks the optimisation trace (`optStage`) on `wrapBytesProgram f`, preserving `entryFn` and its
+   exact Lir semantics through `optStage_sim_at`.
 4. **Algebraic-to-JSON bridges** (`runRawFullBytes_to_runUnifiedBytes`,
    `runOptRcRawBytes_to_runOptRcBytes`) and untrusted producers for CLI `--stdin --rc on` /
    `--stdin --opt`.
@@ -115,7 +115,7 @@ def runUnifiedBytes (cfg : Config) (P : Src.Program) (c : Cert)
   let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
   let cfg := { cfg with provenance := some provenance }
   let rcEnv := f.envUnified (Recheck.replayEnv cfg c.base)
-  let xv ← (Xv.Select.select prog').mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa prog').mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv c.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
@@ -127,7 +127,7 @@ def runUnifiedBytes (cfg : Config) (P : Src.Program) (c : Cert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   let rows := (List.range f.src.roots.length).zip
     (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows }
+  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows, isa := cfg.isa }
 
 /-- Project a plain-RC `--stdin` `Artifact` to `Recheck.Artifact` (selecting/applying on the
 wrapped `prog'`). -/
@@ -135,7 +135,7 @@ def Artifact.toRecheckArtifactBytes (c : Cert) (a : Artifact) : Except Err Reche
   let some (prog', _) := wrapBytesProgram a.front |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined" }
-  let xv ← (Xv.Select.select prog').mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor a.isa prog').mapError Err.ofSelect
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
   return {
@@ -155,20 +155,19 @@ def Artifact.toRecheckArtifactBytes (c : Cert) (a : Artifact) : Except Err Reche
 /-! ## Untrusted plain-RC `--stdin` producers -/
 
 private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : Own.Plain.Program)
-    (encoded? : Option Lean.Json := none) (ll : ListLayout := {}) : Except Err Produced := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+    (proposal? : Option Own.Plain.Certificate.Proposal := none) (ll : ListLayout := {}) : Except Err Produced := do
+  let ownP := proposal?.getD (Own.Plain.Certificate.proposalWith own.bodies own.borrows)
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+  let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
-  unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs candidate.base).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the plain-RC path" }
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir admittedOwn.bodies
       candidate admittedOwn.borrows admittedOwn.uniqs ll).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
   let f : Front := {
@@ -179,7 +178,7 @@ private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : O
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
   let rcEnv := f.envUnified cfg.env
-  let (xv, _) ← (Xv.Select.run prog').mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa prog').mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -189,8 +188,8 @@ private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : O
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
-  pure { cert, text, read, front, own, alloc := allocated.outcomes }
+  let ⟨bytes, cert, read⟩ ← Cert.readBack { base, own := ownP }
+  pure { cert, bytes, read, front, own, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate for `--stdin` from `front` (unified
 array-using / array-free dispatch). -/
@@ -206,70 +205,62 @@ def finishPlainRcCertBytes (cfg : Config) (front : ProducedFir)
     let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArr front.fir
     let fullOwn : Own.Plain.Program :=
       { source := enriched, bodies := arrBodies, borrows := arrBorrows, uniqs := arrUniqs }
-    let fullJson := Own.Plain.Certificate.encodeFull front.fir arrBodies arrBorrows arrUniqs
-    match finishPlainRcBytesWith cfg front fullOwn (some fullJson) ll with
+    let fullP := Own.Plain.Certificate.proposalFull front.fir arrBodies arrBorrows arrUniqs
+    match finishPlainRcBytesWith cfg front fullOwn (some fullP) ll with
     | .ok p => pure p
     | .error _ =>
       let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArr front.fir
       let borrowOwn : Own.Plain.Program := { source := enriched, bodies := bBodies, borrows := bBorrows }
-      let borrowJson := Own.Plain.Certificate.encodeWith bBodies bBorrows
-      match finishPlainRcBytesWith cfg front borrowOwn (some borrowJson) ll with
+      let borrowP := Own.Plain.Certificate.proposalWith bBodies bBorrows
+      match finishPlainRcBytesWith cfg front borrowOwn (some borrowP) ll with
       | .ok p => pure p
       | .error _ =>
         let bodies := ArrLive.placeArrMap front.fir
         let arrOwn : Own.Plain.Program := { source := enriched, bodies }
-        finishPlainRcBytesWith cfg front arrOwn (some (Own.Plain.Certificate.encode bodies)) ll
+        finishPlainRcBytesWith cfg front arrOwn (some (Own.Plain.Certificate.proposal bodies)) ll
   else
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
     let fbipOwn : Own.Plain.Program :=
       { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
     let fbipAttempt : Except Err Produced := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
+      (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-      unless ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "FBIP ownership exceeds certificate text/depth limits" }
-      finishPlainRcBytesWith cfg front fbipOwn (some ownJson) ll
+      let ownP := Own.Plain.Certificate.proposalFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
+      RcReplay.checkProposalFits ownP
+      finishPlainRcBytesWith cfg front fbipOwn (some ownP) ll
     match fbipAttempt with
     | .ok p => pure p
     | .error _ =>
       let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith front.fir
       let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
       let borrowAttempt : Except Err Produced := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
+        (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-        unless ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcBytesWith cfg front borrowOwn (some ownJson) ll
+        let ownP := Own.Plain.Certificate.proposalWith borrowOwn.bodies borrowOwn.borrows
+        RcReplay.checkProposalFits ownP
+        finishPlainRcBytesWith cfg front borrowOwn (some ownP) ll
       match borrowAttempt with
       | .ok p => pure p
       | .error _ =>
         let liveOwn : Own.Plain.Program :=
           { source := enriched, bodies := Own.Plain.Live.liveMap front.fir }
         let liveAttempt : Except Err Produced := do
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) liveOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-          unless ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "liveness ownership exceeds certificate text/depth limits" }
-          finishPlainRcBytesWith cfg front liveOwn (some ownJson) ll
+          let ownP := Own.Plain.Certificate.proposal liveOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcBytesWith cfg front liveOwn (some ownP) ll
         match liveAttempt with
         | .ok p => pure p
         | .error _ =>
           let canonicalOwn : Own.Plain.Program :=
             { source := enriched
               bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) canonicalOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
-          unless ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "canonical ownership exceeds certificate text/depth limits" }
-          finishPlainRcBytesWith cfg front canonicalOwn (some ownJson) ll
+          let ownP := Own.Plain.Certificate.proposal canonicalOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcBytesWith cfg front canonicalOwn (some ownP) ll
 
 /-- Single-pass plain-RC `--stdin` producer. -/
 def produceWithBytes (cfg : Config) (input : Recheck.Input) : Except Err Produced := do
@@ -294,9 +285,8 @@ def optBackendConfigBytes (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) 
 (`f.lowered.repsBytes`). -/
 def runOptBytes (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
-  let structLir := Lir.Opt.run f.lowered.program
-  let optLir ← checkOptCert structLir cert.optLir cert.optPlan
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
+  let optLir ← optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace
+  let xv ← (Xv.Select.selectFor cfg.isa optLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
@@ -330,14 +320,13 @@ def rcOptBackendConfigBytes (cfg : Config) (f : RcReplay.Front) (entryFn : Lir.F
 
 /-- Back half of plain-RC `--opt --stdin` replay from a checked `RcReplay.Front`. -/
 def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
-    (lir : Lir.Program) (plan : Option Lir.Opt.ProgPlan) : Except Err RcOptArtifact := do
+    (trace : Lir.Opt.Trace) : Except Err RcOptArtifact := do
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let structLir := Lir.Opt.run prog'
-  let optLir ← checkOptCert structLir lir plan
+  let optLir ← optStage (OptReplay.optDeny cfg f.cfg.base prog') prog' trace
   let rcEnv := rcOptEnv cfg f base
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa optLir).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
@@ -352,45 +341,26 @@ def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
   pure { front := f, optLir, xv, xl, backend, roots }
 
 /-- **Certified `--opt --stdin` replay (plain-RC, JSON envelope)**: replays
-`RcReplay.runFrontUnified`, wraps root 0 via `wrapBytesProgram`, applies `Lir.Opt.run`,
-validates `cert.optLir` via `checkOptCert`, and emits the ELF64 object. -/
+`RcReplay.runFrontUnified`, wraps root 0 via `wrapBytesProgram`, checks the optimisation trace
+with `optStage`, and emits the ELF64 object. -/
 def runOptRcBytes (cfg : Config) (P : Src.Program) (cert : RcOptReplayCert) :
     Except Err RcOptArtifact :=
   RcReplay.runFrontUnified cfg P cert.rc >>= fun f =>
-    runOptRcBytesFrom cfg f cert.rc.base cert.optLir cert.optPlan
+    runOptRcBytesFrom cfg f cert.rc.base cert.trace
 
 /-! ## Untrusted `--opt --stdin` producers -/
 
-private def readBackOptCertBytes (base : Recheck.Cert) (optLir : Lir.Program)
-    (optPlan : Option Lir.Opt.ProgPlan) : Except Err OptReplayCert.Read :=
-  match OptReplayCert.readBack { base, optLir, optPlan } with
-  | .ok r => .ok r
-  | .error e =>
-    if optPlan.isSome then OptReplayCert.readBack { base, optLir, optPlan := none }
-    else .error e
-
-private def readBackRcOptCertBytes (rc : RcReplay.Cert) (optLir : Lir.Program)
-    (optPlan : Option Lir.Opt.ProgPlan) : Except Err RcOptReplayCert.Read :=
-  match RcOptReplayCert.readBack { rc, optLir, optPlan } with
-  | .ok r => .ok r
-  | .error e =>
-    if optPlan.isSome then RcOptReplayCert.readBack { rc, optLir, optPlan := none }
-    else .error e
-
 /-- Finish a zero-RC / immortal certified `--opt --stdin` certificate from `front`. -/
-def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
-    (withPlan : Bool := true) : Except Err ProducedOpt := do
+def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
+    Except Err ProducedOpt := do
   let C := Cfg.lower (Own.immortal front.rawFir)
   Recheck.checkParams cfg C (C.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs C).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
-  let structLir := Lir.Opt.run lowered.program
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
-  let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
+  let (optLir, optTrace) := Lir.Opt.runTraced lowered.program (OptReplay.optDeny cfg C lowered.program)
+  let (xv, _) ← (Xv.Select.runFor cfg.isa optLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
@@ -400,32 +370,31 @@ def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
   let built : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := r.outs, frames := layouts, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackOptCertBytes built optLir optPlan
-  pure { cert, text, read, alloc := r.outcomes, wordHints := front.wordHints }
+  let cert : OptReplayCert := { base := built, trace := optTrace }
+  pure { cert, bytes := cert.toBytes, alloc := r.outcomes, wordHints := front.wordHints }
 
 /-- Untrusted producer for zero-RC / immortal `--opt --stdin`. -/
-def produceOptWithBytes (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOptWithBytes (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOpt := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp
-  finishZeroRcOptCertBytes cfg front withPlan
+  finishZeroRcOptCertBytes cfg front
 
 private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedFir)
-    (own : Own.Plain.Program) (encoded? : Option Lean.Json) (withPlan : Bool) :
+    (own : Own.Plain.Program) (proposal? : Option Own.Plain.Certificate.Proposal) :
     Except Err ProducedOptRc := do
-  let ownJson := encoded?.getD (Own.Plain.Certificate.encodeWith own.bodies own.borrows)
-  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
+  let ownP := proposal?.getD (Own.Plain.Certificate.proposalWith own.bodies own.borrows)
+  let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  let some candidate₀ := Cfg.Rc.generate front.fir admittedOwn.bodies |
+  let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-  let candidate := if front.fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout front.fir candidate₀
-  unless Cfg.Rc.checkScopedProgram front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
+  unless Cfg.Rc.checkScopedProgramAuto front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs do
     throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
   Recheck.checkParams cfg candidate.base (candidate.base.exports.zipIdx.map fun (f, i) => (i, f))
   if !(Rt.lowerStrs candidate.base).isEmpty then
     throw { stage := .rt, code := "rt.string",
             message := "surviving string literal on the plain-RC path" }
-  let lowered ← (Cfg.Rc.Public.lowerUnified { names := cfg.names } front.fir admittedOwn.bodies
+  let lowered ← (Cfg.Rc.Public.lowerUnifiedAuto { names := cfg.names } front.fir admittedOwn.bodies
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
   let f : RcReplay.Front := {
@@ -435,12 +404,9 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let some (prog', entryFn) := wrapBytesProgram f |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
-  let structLir := Lir.Opt.run prog'
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
-  let _ ← checkOptCert structLir optLir optPlan
+  let (optLir, optTrace) := Lir.Opt.runTraced prog' (OptReplay.optDeny cfg candidate.base prog')
   let rcEnv : Xv.Xl.Env := { f.envUnified cfg.env with allowRbp := cfg.env.allowRbp }
-  let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa optLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -450,12 +416,12 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
   let base : Recheck.Cert :=
     { table := front.tableCert, relevance := front.relevance, mid := front.mid,
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
-  let ⟨text, cert, read⟩ ← readBackRcOptCertBytes { base, own := ownJson } optLir optPlan
-  pure { cert, text, read, front, alloc := allocated.outcomes }
+  let cert : RcOptReplayCert := { rc := { base, own := ownP }, trace := optTrace }
+  pure { cert, bytes := cert.toBytes, front, alloc := allocated.outcomes }
 
 /-- Finish a plain-RC certified `--opt --stdin` certificate from `front`. -/
-def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
-    (withPlan : Bool := true) : Except Err ProducedOptRc := do
+def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
+    Except Err ProducedOptRc := do
   (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
@@ -463,71 +429,61 @@ def finishPlainRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir)
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
   if front.fir.hasArrPrim then
-    let (bodies, borrows, uniqs, ownJson) := RcReplay.ArrLive.proposeArrOwn front.fir
+    let (bodies, borrows, uniqs, ownP) := RcReplay.ArrLive.proposeArrOwn front.fir
     let arrOwn : Own.Plain.Program := { source := enriched, bodies, borrows, uniqs }
-    (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
+    (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
-    unless RcReplay.ownJsonFitsLimits ownJson do
-      throw { stage := .cert, code := "cert.parse",
-              message := "array ownership exceeds certificate text/depth limits" }
-    finishPlainRcOptBytesWith cfg front arrOwn (some ownJson) withPlan
+    RcReplay.checkProposalFits ownP
+    finishPlainRcOptBytesWith cfg front arrOwn (some ownP)
   else
     let (fbipBodies, fbipBorrows, fbipUniqs) := Own.Plain.Live.liveMapFull front.fir
     let fbipOwn : Own.Plain.Program :=
       { source := enriched, bodies := fbipBodies, borrows := fbipBorrows, uniqs := fbipUniqs }
     let fbipAttempt : Except Err ProducedOptRc := do
-      (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
+      (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) fbipOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
-      let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-      unless RcReplay.ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "FBIP ownership exceeds certificate text/depth limits" }
-      finishPlainRcOptBytesWith cfg front fbipOwn (some ownJson) withPlan
+      let ownP := Own.Plain.Certificate.proposalFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
+      RcReplay.checkProposalFits ownP
+      finishPlainRcOptBytesWith cfg front fbipOwn (some ownP)
     match fbipAttempt with
     | .ok p => pure p
     | .error _ =>
       let (borrowBodies, borrows) := Own.Plain.Live.liveMapWith front.fir
       let borrowOwn : Own.Plain.Program := { source := enriched, bodies := borrowBodies, borrows }
       let borrowAttempt : Except Err ProducedOptRc := do
-        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
+        (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) borrowOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
-        let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-        unless RcReplay.ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "borrowed liveness ownership exceeds certificate text/depth limits" }
-        finishPlainRcOptBytesWith cfg front borrowOwn (some ownJson) withPlan
+        let ownP := Own.Plain.Certificate.proposalWith borrowOwn.bodies borrowOwn.borrows
+        RcReplay.checkProposalFits ownP
+        finishPlainRcOptBytesWith cfg front borrowOwn (some ownP)
       match borrowAttempt with
       | .ok p => pure p
       | .error _ =>
         let liveOwn : Own.Plain.Program :=
           { source := enriched, bodies := Own.Plain.Live.liveMap front.fir }
         let liveAttempt : Except Err ProducedOptRc := do
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) liveOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-          unless RcReplay.ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "liveness ownership exceeds certificate text/depth limits" }
-          finishPlainRcOptBytesWith cfg front liveOwn (some ownJson) withPlan
+          let ownP := Own.Plain.Certificate.proposal liveOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcOptBytesWith cfg front liveOwn (some ownP)
         match liveAttempt with
         | .ok p => pure p
         | .error _ =>
           let canonicalOwn : Own.Plain.Program :=
             { source := enriched
               bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-          (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          (Own.Plain.Certificate.checkBudget (Own.Plain.Certificate.capturedBudget front.fir) canonicalOwn.bodies).mapError fun message =>
             { stage := .cert, code := "own.plain", message }
-          let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
-          unless RcReplay.ownJsonFitsLimits ownJson do
-            throw { stage := .cert, code := "cert.parse",
-                    message := "canonical ownership exceeds certificate text/depth limits" }
-          finishPlainRcOptBytesWith cfg front canonicalOwn (some ownJson) withPlan
+          let ownP := Own.Plain.Certificate.proposal canonicalOwn.bodies
+          RcReplay.checkProposalFits ownP
+          finishPlainRcOptBytesWith cfg front canonicalOwn (some ownP)
 
 /-- Untrusted producer for plain-RC certified `--opt --stdin`. -/
-def produceOptRcWithBytes (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) :
+def produceOptRcWithBytes (cfg : Config) (inp : Recheck.Input) :
     Except Err ProducedOptRc := do
   let cfg := cfg.forInput inp
   let front ← RcReplay.produceFir cfg inp
-  finishPlainRcOptCertBytes cfg front withPlan
+  finishPlainRcOptCertBytes cfg front
 
 end IxCC.Recheck.OptReplay

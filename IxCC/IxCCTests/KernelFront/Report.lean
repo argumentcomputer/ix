@@ -1,5 +1,5 @@
 import IxCC.Recheck.Produce
-import IxCC.Recheck.Json
+import IxCC.Recheck.Codec.CertFile
 
 /-! # The front end over the kernel on one closure
 
@@ -26,7 +26,7 @@ open Lean (Json)
 /-- What one root compiled to. -/
 structure RootRun where
   ann : Option Ann := none
-  cert : Option String := none
+  cert : Option ByteArray := none
   object : Option ByteArray := none
   error : Option String := none
   produceMs : Nat := 0
@@ -52,9 +52,9 @@ def runRoot (cfg : Recheck.Config) (inp : Recheck.Input) : IO RootRun := do
     let stageA ← IO.lazyPure fun _ => Recheck.checkCanonicalRelevance cfg inp pr.cert.table pr.cert.relevance
     let t1 ← IO.monoMsNow
     match ← IO.lazyPure fun _ => IxCC.Recheck.run cfg inp.program pr.cert with
-    | .error e => return { ann := some pr.cert.relevance, cert := some pr.cert.toText,
+    | .error e => return { ann := some pr.cert.relevance, cert := some pr.cert.toBytes,
                            error := some e.render, produceMs, runMs := ← ms t1, stageA }
-    | .ok a => return { ann := some pr.cert.relevance, cert := some pr.cert.toText,
+    | .ok a => return { ann := some pr.cert.relevance, cert := some pr.cert.toBytes,
                         object := some a.object, produceMs, runMs := ← ms t1, stageA }
 
 /-- The report for one closure. -/

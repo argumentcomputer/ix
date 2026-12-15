@@ -52,7 +52,7 @@ where
 theorem merged_target {fd : Cfg.Fun} (hm : mergedOf fd = true) {i : Nat} {b : Cfg.Block}
     (hb : fd.blocks[i]? = some b) {e : Cfg.Edge} (he : e ∈ b.term.edges) : e.target ≠ 0 := by
   unfold mergedOf at hm
-  simp only [Bool.not_eq_true', List.any_eq_false, Bool.not_eq_true, List.any_eq_true, beq_iff_eq,
+  simp only [Bool.not_eq_true', List.any_eq_false, List.any_eq_true, beq_iff_eq,
     not_exists, not_and] at hm
   intro h0
   exact hm b (List.mem_of_getElem? hb) e he h0

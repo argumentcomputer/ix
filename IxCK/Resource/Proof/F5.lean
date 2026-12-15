@@ -2592,7 +2592,7 @@ theorem branchOk_to_AAlts {P : Prog} {env : List ABnd} {k : CaseInfo} {mv : AVal
           posts[off + idx]? = some post ∧ results[off + idx]? = some res ∧
           BranchOk P env k mv consuming pre (off + idx) ca altT res post ∧
           StateJoinGe pre (AState.ofCSt post) σ_join ∧
-          ValJoinGe pre.st.size res r_join) →
+          ValJoinGe σ_join pre.st.size res r_join) →
       AAlts P env k mv consuming pre off cas altTs r_join σ_join := by
   intro off cas
   induction cas generalizing off with
@@ -2611,7 +2611,7 @@ theorem branchOk_to_AAlts {P : Prog} {env : List ABnd} {k : CaseInfo} {mv : AVal
       simp only [Nat.add_zero] at hbr
       obtain ⟨nextReg_j, r_j, post_j, σ_chk_j, σ_val_j, uniq_j,
         hnr, halt, hno, ho, hval, huniq, _, _, _, _, hresEq⟩ := hbr
-      have hvj' : ValJoinGe pre.st.size
+      have hvj' : ValJoinGe σ_join pre.st.size
           { r_j with own := if r_j.own == Own.uniq && uniq_j then Own.uniq else Own.shared } r_join := by
         obtain ⟨h1, h2, h3, h4, h5⟩ := hvj
         rw [hresEq] at h1 h2 h3 h4 h5
@@ -3126,7 +3126,26 @@ theorem CM_forIn_zipIdx_inv {α β : Type} (I : Nat → β → CSt → Prop)
         hf
       simpa only [List.length_cons, Nat.add_assoc, Nat.add_comm 1] using hres
 
-theorem anCase_major_elim {P : Prog} {n : Nat} {env : List ABnd} {mj : Term} {s s' : CSt} {v : AVal}
+/-- `anCase` drops a result's dependencies on bindings the join kills (`joinLive`); the
+unfiltered result is still over-approximated, each dropped dependency being dead in `σ_join`. -/
+theorem valJoinGe_of_joinLive {σ_join : AState} {preSize : Nat} {st : Array BSt} {x r : AVal}
+    (hst : σ_join.st = st)
+    (h : ValJoinGe σ_join preSize { x with deps := x.deps.filter (joinLive st) } r) :
+    ValJoinGe σ_join preSize x r := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨h1, h2, fun d hd hlt => ?_, h4, h5⟩
+  cases hj : joinLive st d with
+  | true => exact h3 d (List.mem_filter.mpr ⟨hd, hj⟩) hlt
+  | false =>
+    right
+    rw [hst]
+    unfold joinLive at hj
+    revert hj
+    cases st[d]? with
+    | none => intro hj; exact absurd hj (by decide)
+    | some b => cases b <;> intro hj <;> first | rfl | exact absurd hj (by decide)
+
+theorem anCase_major_elim{P : Prog} {n : Nat} {env : List ABnd} {mj : Term} {s s' : CSt} {v : AVal}
     (ihTerm : TermSoundAt P n)
     (hok : AStateOk (AState.ofCSt s)) (henv : EnvRegsOk s.nextRegion env)
     (cont : AVal × Bool → CM AVal)
@@ -3393,7 +3412,7 @@ theorem anCase_step {P : Prog} {n : Nat}
         r_join.cls = c → r_join.src = none → r_join.onceOnly = false →
         (∀ d ∈ r_join.deps, d < pre.st.size) →
         ValRegsOk nextRegOut r_join →
-        (∀ x ∈ results.toList, ValJoinGe pre.st.size x r_join) →
+        (∀ x ∈ results.toList, ValJoinGe σ_join pre.st.size x r_join) →
         ((forIn (m := CM) ex (#[] : Array AVal) fun e __s => do
             let __do_lift ← anTerm P n env e
             pure (ForInStep.yield (__s.push __do_lift))) >>= fun __s_2 =>
@@ -3448,48 +3467,62 @@ theorem anCase_step {P : Prog} {n : Nat}
       exact ⟨.caseTerm haltsEq hamaj hAAlts hZero hrjCls hrjSrc hrjOnce hrjDeps hrjRegs hevals happsAll,
         hokEnd, ((hlePre.trans hlePreJoin).trans hleEx).trans hleEnd,
         hregEnd.trans (hregEx.trans hregPre), hresEndOk⟩
-    -- Dispatch on `results[0]?`
-    cases hr0 : results[0]? with
+    -- Results with dependencies on bindings the join kills dropped (`joinLive`)
+    let g : AVal → AVal := fun x => { x with deps := x.deps.filter (joinLive stJoin) }
+    have hallRes : ∀ x ∈ results.toList,
+        (∀ d ∈ x.deps, d < pre.st.size) ∧ ValRegsOk nextRegOut x ∧ x.onceOnly = false := by
+      intro x hx
+      obtain ⟨idx, hgetI⟩ := List.mem_iff_getElem?.mp hx
+      have hltI : idx < results.size := by
+        have := (List.getElem?_eq_some_iff.mp hgetI).1; simpa using this
+      have hltK : idx < k.alts.size := by omega
+      have hca : k.alts[idx]? = some k.alts[idx] := Array.getElem?_eq_getElem hltK
+      have haltT : alts[idx]? = some alts[idx] := Array.getElem?_eq_getElem (by omega)
+      have hpost : posts[idx]? = some posts[idx] := Array.getElem?_eq_getElem (by omega)
+      have hres : results[idx]? = some x := by simpa using hgetI
+      obtain ⟨⟨_, r_j, _, _, _, _, _, _, _, hoj, _, _, _, _, _, hrjOk, hxEq⟩, hnrPost⟩ :=
+        hbranches idx hltK _ _ _ x hca haltT hpost hres
+      subst hxEq
+      exact ⟨fun d hd => of_decide_eq_true (List.mem_filter.mp hd).2, hrjOk.mono hnrPost, hoj⟩
+    have hallResG : ∀ y ∈ (results.map g).toList,
+        (∀ d ∈ y.deps, d < pre.st.size) ∧ ValRegsOk nextRegOut y ∧ y.onceOnly = false := by
+      intro y hy
+      rw [Array.toList_map] at hy
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
+      obtain ⟨h1, h2, h3⟩ := hallRes x hx
+      exact ⟨fun d hd => h1 d (List.mem_filter.mp hd).1, h2, h3⟩
+    have hjoinG : ∀ r_join : AVal,
+        (∀ y ∈ (results.map g).toList, ValJoinGe σ_join pre.st.size y r_join) →
+        ∀ x ∈ results.toList, ValJoinGe σ_join pre.st.size x r_join := by
+      intro r_join hG x hx
+      have hgx : g x ∈ (results.map g).toList := by
+        rw [Array.toList_map]; exact List.mem_map_of_mem hx
+      exact valJoinGe_of_joinLive rfl (hG (g x) hgx)
+    -- Dispatch on `(results.map g)[0]?`
+    cases hr0 : (results.map fun x => { x with deps := x.deps.filter (joinLive stJoin) })[0]? with
     | none =>
       simp only [hr0] at h
       apply hexTail { cls := c } rfl rfl rfl (fun _ hm => by cases hm) (fun _ hm => by cases hm)
-      · intro x hx
-        have hsz0 : results.size = 0 := by
-          by_cases hpos : 0 < results.size
-          · rw [Array.getElem?_eq_getElem hpos] at hr0; cases hr0
-          · omega
-        have hnil : results.toList = [] := List.eq_nil_of_length_eq_zero (by simpa using hsz0)
-        rw [hnil] at hx; cases hx
+      · refine hjoinG _ fun y hy => ?_
+        have hsz0 : (results.map g).size = 0 := Nat.le_zero.mp (Array.getElem?_eq_none_iff.mp hr0)
+        have hnil : (results.map g).toList = [] := List.eq_nil_of_length_eq_zero (by simpa using hsz0)
+        rw [hnil] at hy; cases hy
       · exact h
     | some r0 =>
       simp only [hr0] at h
       rw [← Array.forIn_toList] at h
       obtain ⟨r0Join, sAfterVJ, hvjLoop, h⟩ := CM_bind_elim h
-      have hallRes : ∀ x ∈ results.toList,
-          (∀ d ∈ x.deps, d < pre.st.size) ∧ ValRegsOk nextRegOut x ∧ x.onceOnly = false := by
-        intro x hx
-        obtain ⟨idx, hgetI⟩ := List.mem_iff_getElem?.mp hx
-        have hltI : idx < results.size := by
-          have := (List.getElem?_eq_some_iff.mp hgetI).1; simpa using this
-        have hltK : idx < k.alts.size := by omega
-        have hca : k.alts[idx]? = some k.alts[idx] := Array.getElem?_eq_getElem hltK
-        have haltT : alts[idx]? = some alts[idx] := Array.getElem?_eq_getElem (by omega)
-        have hpost : posts[idx]? = some posts[idx] := Array.getElem?_eq_getElem (by omega)
-        have hres : results[idx]? = some x := by simpa using hgetI
-        obtain ⟨⟨_, r_j, _, _, _, _, _, _, _, hoj, _, _, _, _, _, hrjOk, hxEq⟩, hnrPost⟩ :=
-          hbranches idx hltK _ _ _ x hca haltT hpost hres
-        subst hxEq
-        exact ⟨fun d hd => of_decide_eq_true (List.mem_filter.mp hd).2, hrjOk.mono hnrPost, hoj⟩
-      obtain ⟨hr0Deps, hr0Regs, hr0Once⟩ := hallRes r0 (array_mem_toList_of_getElem?' hr0)
+      obtain ⟨hr0Deps, hr0Regs, hr0Once⟩ := hallResG r0 (array_mem_toList_of_getElem?' hr0)
       obtain ⟨hsVJ, hsk, hown, _, hdR, hdLt, _, hrR, hrLt, ho1, hadR⟩ :=
-        forIn_valJoin_sound results.toList r0 r0Join sJoin sAfterVJ hr0Deps hr0Regs hr0Once hallRes hvjLoop
+        forIn_valJoin_sound (results.map g).toList r0 r0Join sJoin sAfterVJ hr0Deps hr0Regs hr0Once
+          hallResG hvjLoop
       subst sAfterVJ
       let rJoin : AVal := { r0Join with cls := c, src := none }
       apply hexTail rJoin rfl rfl ho1 hdLt hrLt
-      · intro x hx
-        have hxOnce := (hallRes x hx).2.2
+      · refine hjoinG rJoin fun x hx => ?_
+        have hxOnce := (hallResG x hx).2.2
         exact ⟨by rw [hsk]; exact hadR x hx, fun hu => (hown hu).2 x hx,
-          fun d hd _ => hdR x hx d hd, fun reg hreg => hrR x hx reg hreg,
+          fun d hd _ => Or.inl (hdR x hx d hd), fun reg hreg => hrR x hx reg hreg,
           fun h0 => by rw [hxOnce] at h0; cases h0⟩
       · exact h
   · obtain ⟨_, _, href, _⟩ := CM_bind_elim h; rw [CM_refuseM_run] at href; cases href

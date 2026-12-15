@@ -7,6 +7,8 @@ import IxCC.Xv.Stacking.Frame
 import IxCC.X86.Layout.Order
 import IxCC.X86.ELF
 import IxCC.Xv.XlSemantics
+import IxCC.Xv.Select.IsaTarget
+import IxCC.Own.Plain.CopyGate
 
 /-! # The compiler's certificate and configuration
 
@@ -29,7 +31,7 @@ certificate has no field for an Own program (the plain-RC route wraps it with
 the proposed ownership code in `Recheck.RcReplay.Cert`), for selection (its rules are deterministic)
 or for rel8 choices (every branch is `rel32` or falls through, and linearisation
 decides the fall-through). The certificate is plain data, lists in
-function and label order; `Recheck.Json` serialises it. -/
+function and label order; `Recheck.Codec.CertFile` serialises it. -/
 
 namespace IxCC.Recheck
 
@@ -55,6 +57,20 @@ structure Config where
   /-- Maximum back-end work budget for `checkBackWork` / `Defun.checkSources`
   (defaults to `Anf.maxBackWork = 1 <<< 28` for the native x86 back end). -/
   maxBackWork : Nat := Anf.maxBackWork
+  /-- The target ISA the replay selects for (`Xv.Select.selectFor`): `x86_64-base` by default,
+  `some .modern` for `x86_64-modern` (BMI2, ADX, SSSE3 `pshufb`), `some .avx512` for
+  `x86_64-avx512`, or `none` for raw `Xv.Select.select`. Every certified route threads `cfg.isa`
+  into `selectFor`, and the tier a replayed program actually needs is read directly off the
+  replayed program (`Exe.Cert.requiredIsaOf`). -/
+  isa : Option Xv.Select.IsaTarget := some .base
+  /-- The tier every replayed program must stay within (`Xv.Select.programAllowsIsa`, the
+  verifiers' admission gate); `none` admits every program. -/
+  requireIsa : Option Xv.Select.IsaTarget := none
+  /-- The source constants' assertions, by `Src.CId`, that the FIR optimiser's copy gate reads
+  (`Own.Plain.FirOpt.run`): code is never copied into a function whose assertions do not subsume
+  the copied function's. Set from the kernel reading (`Config.forInput`); the default gates
+  nothing. Completeness only: `DefAsserts.checkFirInline` refuses a copy the gate let through. -/
+  copyGate : Own.Plain.CopyGate.Gate := .leaf
   deriving Inhabited
 
 /-- The provenance of an object compiled from the root at `root`: the
@@ -68,25 +84,14 @@ An `ixir1Policy` provenance note ends in two little-endian 32-bit words, the low
 the pass-policy version (`X86.ELF.Provenance.bytes`). Every object the certified routes write has
 pass policy 1 (or 2 for certified `OptReplay` `--opt`) and lowering 1 (zero RC, `defaultProvenance`)
 or 3 (plain RC). `--uncertified` selects replay only. `uncertifiedPolicyBit` (the top bit of
-the pass-policy word) now marks objects whose lowering is not end-to-end covered by a soundness
-theorem — specifically lib-pinned partial-replay `--bignat` objects (lowering `4 = bigNatLowering`,
-pass policy `1` or `2` with `uncertifiedPolicyBit` set). A provenance note alone does not establish
-the certification level or the semantics of the pinned library. -/
+the pass-policy word) marks an object whose lowering no certificate replay covers; no route of
+this compiler sets it. A provenance note alone does not establish the certification level. -/
 
 /-- The bit of the pass-policy word that marks an object without end-to-end coverage. -/
 def uncertifiedPolicyBit : UInt32 := 0x80000000
 
 /-- The pass-policy version of an object built by `Backend.compileOpt` (`--opt`). -/
 def optPassPolicy : UInt32 := 2
-
-/-- The lowering version of an object built by `Rt.BigNat.lowerRepBig` (`--bignat`). -/
-def bigNatLowering : UInt32 := 4
-
-/-- The provenance of an uncertified object compiled from the root at `root`: lowering
-`lowering`, pass policy `passPolicy` with `uncertifiedPolicyBit` set. -/
-def uncertifiedProvenance (root : Ixon.Address) (lowering passPolicy : UInt32) :
-    X86.ELF.Provenance :=
-  .ixir1Policy root lowering (passPolicy ||| uncertifiedPolicyBit)
 
 /-- Whether a provenance says the object is covered by certificate replay (its pass-policy word
 without `uncertifiedPolicyBit`). -/

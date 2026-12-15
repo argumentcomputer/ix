@@ -49,8 +49,8 @@ theorem termVal_scale (ρ : Env) (ctx : Word) (c : Nat) (t : Base VReg × Nat) :
     termVal ρ ctx (t.1, c * t.2) = (UInt64.ofNat c * ·) <$> termVal ρ ctx t := by
   obtain ⟨b, m⟩ := t
   cases b <;> simp [termVal]
-  · cases ρ[‹VReg›]? <;> simp [UInt64.ofNat_mul, UInt64.mul_assoc]
-  · simp [UInt64.ofNat_mul, UInt64.mul_assoc]
+  · cases ρ[‹VReg›]? <;> simp [UInt64.mul_assoc]
+  · simp [UInt64.mul_assoc]
 
 theorem termsVal_scale (ρ : Env) (ctx : Word) (c : Nat) :
     ∀ (ts : List (Base VReg × Nat)), termsVal ρ ctx (ts.map fun (t, m) => (t, c * m)) =
@@ -211,8 +211,8 @@ theorem termsVal_split (ρ : Env) (ctx : Word) (t : Base VReg) (vt : Word)
       · have hbn : (b != t) = true := by simpa using hb
         have hbe : (b == t) = false := by simpa using hb
         refine ⟨v + s', ?_, ?_⟩
-        · simp [List.filter_cons, hbn, termsVal, hv, hs']
-        · simp [List.filter_cons, hbe, he, UInt64.add_assoc]
+        · simp [hbn, termsVal, hv, hs']
+        · simp [hbe, he, UInt64.add_assoc]
 
 /-- Folding a statement into a sum keeps its value: the folded register holds
 the value of the statement's sum. -/
@@ -248,8 +248,8 @@ theorem termsVal_filter_nonzero (ρ : Env) (ctx : Word) :
           cases b <;> simp [termVal, hz] at hv
           · obtain ⟨w, -, rfl⟩ := hv; rfl
           · exact hv.symm
-        simp [List.filter_cons, hm, ih, hv0]
-      · simp [List.filter_cons, hm, termsVal, hv, ih]
+        simp [hm, ih, hv0]
+      · simp [hm, termsVal, hv, ih]
 
 theorem dispWord_signed64 (d : Int) : Lir.dispWord (Select.signed64 d) = Lir.dispWord d := by
   apply UInt64.toNat_inj.mp
@@ -326,8 +326,8 @@ theorem encodeTerms_val {ρ : Env} {ctx : Word} {terms : List (Base VReg × Nat)
     obtain ⟨v, hv, _, rfl, he⟩ := hf
     simp only [UInt64.add_zero] at he; subst he
     have := baseVal_eq hv
-    cases b <;> simp_all [Amode.evalV, hd]
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+    cases b <;> simp_all [Amode.evalV]
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨x, sc⟩, hr, rfl⟩ := h
     rename_i t _
     simp only [termsVal, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hf
@@ -337,7 +337,7 @@ theorem encodeTerms_val {ρ : Env} {ctx : Word} {terms : List (Base VReg × Nat)
     simp only [Option.map_eq_map, Option.map_eq_some_iff] at hi
     obtain ⟨vi, hvi, rfl⟩ := hi
     simp [Amode.evalV, hvi, hd]
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨x, sc⟩, hr, rfl⟩ := h
     simp only [termsVal, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hf
     obtain ⟨v₁, hv₁, _, ⟨v₂, hv₂, _, rfl, rfl⟩, he⟩ := hf
@@ -346,7 +346,7 @@ theorem encodeTerms_val {ρ : Env} {ctx : Word} {terms : List (Base VReg × Nat)
     simp only [Option.map_eq_map, Option.map_eq_some_iff] at hi
     obtain ⟨vi, hvi, rfl⟩ := hi
     rw [evalV_base_index hv₁ hvi, hd]
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨x, sc⟩, hr, rfl⟩ := h
     simp only [termsVal, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hf
     obtain ⟨v₁, hv₁, _, ⟨v₂, hv₂, _, rfl, rfl⟩, he⟩ := hf
@@ -381,7 +381,7 @@ theorem termVal_add_mult {ρ : Env} {ctx : Word} {t : Base VReg} {n m : Nat} {v 
     simp [termVal, hw, UInt64.ofNat_add, UInt64.add_mul]
   | ctx =>
     simp [termVal] at hn hm ⊢; subst hn hm
-    simp [UInt64.ofNat_add, UInt64.add_mul]
+    simp [UInt64.add_mul]
 
 theorem termVal_mult {ρ : Env} {ctx : Word} {t : Base VReg} {n m : Nat} {v : Word}
     (hn : termVal ρ ctx (t, n) = some v) : ∃ u, termVal ρ ctx (t, m) = some u := by
@@ -410,7 +410,7 @@ theorem termsVal_map_add (ρ : Env) (ctx : Word) (t : Base VReg) (m : Nat) (u : 
           simp [this]
         rw [List.map_cons, hrest]
         dsimp only
-        rw [if_pos (by simp)]
+        simp only [beq_self_eq_true, ↓reduceIte]
         simp only [termsVal, termVal_add_mult hv hu, hs, Option.bind_eq_bind, Option.bind_some]
         simp; ac_rfl
       · have ht' : t ∈ acc.map (·.1) := by
@@ -421,7 +421,7 @@ theorem termsVal_map_add (ρ : Env) (ctx : Word) (t : Base VReg) (m : Nat) (u : 
         have hbt : (b == t) = false := by simpa using hb
         rw [List.map_cons]
         dsimp only
-        rw [if_neg (by simp [hbt])]
+        simp only [hbt, Bool.false_eq_true, ↓reduceIte]
         simp only [termsVal, hv, termsVal_map_add ρ ctx t m u hu acc s hnd.2 ht' hs, Option.bind_eq_bind,
           Option.bind_some]
         simp [UInt64.add_assoc]
@@ -586,12 +586,12 @@ theorem encodeTerms_regs {ts : List (Base VReg × Nat)} {d : Int} {am : Amode VR
     intro x hx
     cases b <;> simp [Amode.regs] at hx
     subst hx; exact ⟨1, hsub _ (by simp)⟩
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨y, sc⟩, hr, rfl⟩ := h
     intro x hx
     simp [Amode.regs] at hx; subst hx
     exact hidx (by simp) hr
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨y, sc⟩, hr, rfl⟩ := h
     intro x hx
     rcases base_mem_regs hx with hb | ⟨s, hs⟩
@@ -599,7 +599,7 @@ theorem encodeTerms_regs {ts : List (Base VReg × Nat)} {d : Int} {am : Amode VR
     · simp only [Option.some.injEq, Prod.mk.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact hidx (by simp) hr
-  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨⟨y, sc⟩, hr, rfl⟩ := h
     intro x hx
     rcases base_mem_regs hx with hb | ⟨s, hs⟩

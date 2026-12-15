@@ -731,6 +731,10 @@ impl Definition {
   pub fn put(&self, buf: &mut Vec<u8>) {
     // DefKind, DefinitionSafety and DefAsserts in a single byte
     put_u8(pack_definition_flags(self), buf);
+    let ext = self.asserts.ext_code();
+    if ext != 0 {
+      put_u8(ext, buf);
+    }
     put_u64(self.lvls, buf);
     put_expr(&self.typ, buf);
     put_expr(&self.value, buf);
@@ -738,13 +742,17 @@ impl Definition {
 
   /// Read a definition (`Ixon.getDefinition`): the first byte's low nibble
   /// is kind·4 + safety (kind and safety each at most 2), its high nibble a
-  /// `DefAsserts` code (refused from 8 on, or with allocation code 3).
+  /// `DefAsserts` code (an allocation code of 3 is refused); when the code has
+  /// bit 3 set an extension byte follows (`DefAsserts::of_codes`).
   pub fn get(buf: &mut &[u8]) -> Result<Self, String> {
     let flags = get_u8(buf)?;
     let (kind, safety) = unpack_def_kind_safety(flags)
       .map_err(|_| "invalid definition kind/safety".to_string())?;
-    let asserts = DefAsserts::of_code(flags >> 4)
-      .ok_or_else(|| format!("invalid definition assertions {}", flags >> 4))?;
+    let code = flags >> 4;
+    let ext = if code & 8 == 8 { get_u8(buf)? } else { 0 };
+    let asserts = DefAsserts::of_codes(code, ext).ok_or_else(|| {
+      format!("invalid definition assertions {code} {ext}")
+    })?;
     let lvls = get_u64(buf)?;
     let typ = get_expr(buf)?;
     let value = get_expr(buf)?;
@@ -3959,7 +3967,7 @@ mod tests {
         value: Expr::sort(0),
       })
     };
-    let no_rc = DefAsserts { alloc: AllocAssert::NoRc, bounded_stack: false };
+    let no_rc = DefAsserts { alloc: AllocAssert::NoRc, bounded_stack: false, ..Default::default() };
     for (kind, ok) in [(DefKind::Definition, true), (DefKind::Theorem, false)] {
       let block = Constant::with_tables(
         ConstantInfo::Muts(vec![member(kind, no_rc)]),

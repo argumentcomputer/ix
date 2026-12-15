@@ -1,4 +1,5 @@
 import IxCC.Recheck.Produce
+import IxCC.Src.AutoHints
 import IxCC.Recheck.Proof.Front
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.GroundShape
@@ -13,8 +14,8 @@ import IxCCCorrect.UniqueEnum
 certificate checker accepts: its acceptance is the hypothesis `GroundOk` of the composed theorems
 (`IxCCCorrect.Compose`, `IxCCCorrect.ComposeExe`). This report runs it root by root on the
 committed families `tests-shape` measures (same directories, same closures, same root labels, so
-the two reports can be joined by line), and on three more (`phase1-decline`, `src-words`,
-`src-diag`).
+the two reports can be joined by line), and on four more (`phase1-decline`, `src-words`,
+`src-diag`, `strings05`).
 
 For each closure: ingress with every sidecar root (the kernel's acceptance), then the compiler
 (`Recheck.compileInputRetry`). Where it compiles, the check reads what the certificate checker
@@ -26,7 +27,9 @@ stand-in view that tags a constructor by its declared index; such closures are m
 of the program with that root alone, at its own address as the claimed target.
 
 One line per root: `accept` with the calling convention the check returns, or `refuse` with the
-first refusal (`groundRefusal`). Then a table per family and a histogram of first refusals. It
+first refusal (`groundRefusal`). Then a table per family and a histogram of first refusals. Then the
+literal survey: `groundCheck` and `groundCheckA` against their baseline (`baselineOf`: the closure
+without the literal pins and the literal part dropped), with the roots each loses or gains. It
 reports; it asserts nothing. `GROUND_ONLY=<family>` runs one family. -/
 
 namespace IxCCTests.Grounding.Pipeline
@@ -53,7 +56,8 @@ def families : List (String × String) :=
    ("fold", "fixtures/fold"),
    ("phase1-decline", "fixtures/corpus/phase1-decline"),
    ("src-words", "fixtures/ixon-v4/src-words"),
-   ("src-diag", "fixtures/ixon-v4/src-diag")]
+   ("src-diag", "fixtures/ixon-v4/src-diag"),
+   ("strings05", "fixtures/corpus/strings05")]
 
 /-- The closures of a directory: each `.ixe` with its sidecar (`<stem>.equations.json`, else
 `consumer.equations.json`, else `equations.json`). -/
@@ -82,6 +86,19 @@ def standInView (p : Program) : View := fun o =>
   | some (.ctor cid []) => some (some (.ctor (IxCC.Grounding.readTag p cid) []))
   | _ => none
 
+/-- The roots of a family whose sidecar is an `ix/compile-equations/2` one (it names none). -/
+def sidecarRoots (family : String) : List String :=
+  if family == "strings05" then
+    ["Strings.lit", "Strings.app", "Strings.len", "Strings.size", "Strings.eq", "Strings.push",
+      "Strings.repr", "Strings.stringLength"]
+  else []
+
+/-- A closure's sidecar, an `ix/compile-equations/2` one converted against the closure's names. -/
+def readEquations (bytes : ByteArray) (eqs : String) (roots : List String := []) : IO Lean.Json := do
+  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
+  let env ← IO.ofExcept ((Ixon.V3.decodeAnonymousEnv bytes).mapError fun m => s!"decode: {m}")
+  return (← IO.ofExcept (Src.AutoHints.normalizeEquationsJson env json roots)).1
+
 /-- What the check reads of a closure. -/
 structure Loaded where
   kernel : Src.KernelFront.Kernel
@@ -92,9 +109,9 @@ structure Loaded where
   view : Nat → View
   mode : String
 
-def load (ixe eqs : String) : IO Loaded := do
+def load (ixe eqs : String) (roots : List String := []) : IO Loaded := do
   let bytes ← IO.FS.readBinFile ixe
-  let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
+  let json ← readEquations bytes eqs roots
   let k ← match Recheck.ingress bytes json [] with
     | .ok k => pure k
     | .error e => throw (IO.userError s!"ingress: {e.render}")
@@ -221,6 +238,57 @@ def neKeyRev? (env : IxCC.Grounding.KEnv) : Option IxCC.Grounding.KKey :=
     | .forallE d' (.const f []) _ => decide (d' = d) && f == Ix.Kernel.falseName
     | _ => false).map (·.name)
 
+/-- `closureOf` without the string-literal pins. -/
+def closureUnseeded (p : Program) (root : CId) : List CId :=
+  let pins := [p.known.boolTrue, p.known.boolFalse].filterMap id ++ resultCtors p root
+  let sl := reach p (root :: pins.filter (· != root))
+  let refs := (sl.flatMap fun c => match p.table.resolveOf c with
+    | some (.word ..) => (p.runtimeRefs c).map (·.1)
+    | _ => []).eraseDups
+  sl ++ refs.filter (!sl.contains ·)
+
+/-- The parts of a check, all but the string-literal part (`"strs"`/`"strLits"`). -/
+def allSansStrs (ps : List (String × Bool)) : Bool :=
+  ps.all fun nb => nb.1 == "strs" || nb.1 == "strLits" || nb.2
+
+/-- **The baseline**: `groundCheck` (`.1`) and `groundCheckA` (`.2`) on the unseeded closure with
+their string-literal part dropped, i.e. what they accepted before the literal check. -/
+def baselineOf (k : Src.KernelFront.Kernel) (src : Program) (checked : Relevance.Checked)
+    (ann : Relevance.Ann) (view : View) : Bool × Bool :=
+  match src.roots.head?, src.roots.head? >>= fun r => resTy src r.2 with
+  | some (addr, root), some res =>
+    let κ := keyMap k.rd
+    let lpsOf := lpsMap k.acc.env κ
+    let cx := k.acc.ctx
+    let key : Ixon.Address → Option IxCC.Grounding.KKey := fun a => (cx.keyAt (Src.KernelFront.kaddr a)).toOption
+    let I := Lam.Erase.Input.ofProgram src checked
+    let args := List.replicate (arityOf src root) IxCC.Grounding.FoTy.nat
+    let walk := (IxCC.Grounding.instWalk src [root] instFuel).getD []
+    let tail := fun (Sl : List CId) (env' : IxCC.Grounding.KEnv) =>
+      IxCC.Grounding.noCanonAB src env' κ Sl && IxCC.Grounding.litDefsB env' &&
+        decide (key addr = some (κ root)) && resultOkB src I view key κ res
+    let Sl := closureUnseeded src root
+    let d := budgetB src k.acc.env κ Sl &&
+      let env' := IxCC.Grounding.selEnv src k.acc.env κ Sl
+      IxCC.Grounding.rootCheck src env' κ Sl ann root args res &&
+        allSansStrs (IxCC.Grounding.checkPartsWP src env' κ lpsOf ann Sl) &&
+        Sl.all (IxCC.Grounding.punitSortB src env' κ) && tail Sl env' &&
+        IxCC.Grounding.instCheckB src env' κ lpsOf [root] walk &&
+        IxCC.Grounding.headRegimeSB src env' κ lpsOf ann Sl
+    let SlA := IxCC.Grounding.slWithArraysP src Sl
+    let InstA := IxCC.Grounding.instWithArraysP src walk
+    let aux := (IxCC.Grounding.arrayAuxOfEnv? k.acc.env key).getD IxCC.Grounding.arrayAuxDummy
+    let a := budgetB src k.acc.env κ SlA &&
+      let env' := IxCC.Grounding.selEnv src k.acc.env κ SlA
+      IxCC.Grounding.rootCheck src env' κ SlA ann root args res &&
+        allSansStrs (IxCC.Grounding.checkPartsArrL src env' κ lpsOf ann SlA aux) &&
+        SlA.all (IxCC.Grounding.punitSortB src env' κ) && tail SlA env' &&
+        IxCC.Grounding.instCheckB src env' κ lpsOf [root] InstA &&
+        IxCC.Grounding.headRegimeSBL src env' κ lpsOf ann SlA &&
+        IxCC.Grounding.arrOkCtorPB src ann InstA
+    (d, a)
+  | _, _ => (false, false)
+
 def run : IO Bool := do
   let only ← IO.getEnv "GROUND_ONLY"
   let out ← IO.getStdout
@@ -230,6 +298,9 @@ def run : IO Bool := do
   let mut shapeHist : List (String × Nat) := []
   let mut unloadable : List String := []
   let mut witnessed : List String := []
+  let mut lost : List String := []
+  let mut gained : List String := []
+  let mut survey := (0, 0, 0, 0, 0)
   for (family, dir) in families do
     if only.isSome && only != some family then continue
     let mut total := 0
@@ -239,7 +310,7 @@ def run : IO Bool := do
     for (stem, ixe, eqs) in ← closuresOf dir do
       let label := s!"{family} {stem}"
       let loaded ← try
-        let ld ← load ixe eqs
+        let ld ← load ixe eqs (sidecarRoots family)
         pure (some ld)
       catch e =>
         IO.println s!"{label}: not loaded: {(toString e).take 300}"
@@ -248,7 +319,7 @@ def run : IO Bool := do
       | none => unloadable := unloadable ++ [label]
       | some ld =>
         let bytes ← IO.FS.readBinFile ixe
-        let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
+        let json ← readEquations bytes eqs (sidecarRoots family)
         let env := ld.kernel.acc.env
         let ne := neKey? env
         let sepW := match ne with
@@ -266,6 +337,19 @@ def run : IO Bool := do
           total := total + 1
           let srcI := { ld.src with roots := [r] }
           let t0 ← IO.monoMsNow
+          let base := baselineOf ld.kernel srcI ld.checked ld.ann (ld.view i)
+          let afterD := (groundCheck ld.kernel srcI ld.checked ld.ann (ld.view i) r.1).isOk
+          let afterA := (groundCheckA ld.kernel srcI ld.checked ld.ann (ld.view i) r.1).isOk
+          let lits := !(IxCC.Grounding.closureStrs srcI (closureUnseeded srcI r.2)).isEmpty
+          survey := (survey.1 + (if base.1 then 1 else 0), survey.2.1 + (if afterD then 1 else 0),
+            survey.2.2.1 + (if base.2 then 1 else 0), survey.2.2.2.1 + (if afterA then 1 else 0),
+            survey.2.2.2.2 + (if lits then 1 else 0))
+          if base.1 && !afterD then lost := lost ++ [s!"{label} {name} (default)"]
+          if base.2 && !afterA then lost := lost ++ [s!"{label} {name} (trap)"]
+          if !base.1 && afterD then gained := gained ++ [s!"{label} {name} (default)"]
+          if !base.2 && afterA then gained := gained ++ [s!"{label} {name} (trap)"]
+          if lits then
+            IO.println s!"{label} {name}: string literals; default {base.1} -> {afterD}, trap {base.2} -> {afterA}"
           match groundCheck ld.kernel srcI ld.checked ld.ann (ld.view i) r.1 with
           | .ok abi =>
             accepted := accepted + 1
@@ -303,6 +387,9 @@ def run : IO Bool := do
     IO.println s!"  {n}  {k}"
   IO.println s!"closures storing a Bool.true/Bool.false separation: {witnessed}"
   if !unloadable.isEmpty then IO.println s!"not loaded: {unloadable}"
+  IO.println s!"literal survey (baseline computed in this binary: unseeded closure, literal part dropped): default {survey.1} -> {survey.2.1}, trap {survey.2.2.1} -> {survey.2.2.2.1}; roots with literals {survey.2.2.2.2}"
+  IO.println s!"lost: {lost}"
+  IO.println s!"gained: {gained}"
   IO.println s!"tests-grounding (pipeline): groundCheck accepted {tot.2.1} of {tot.1} roots, {tot.2.2.1} escape-free"
   return true
 

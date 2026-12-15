@@ -1,4 +1,4 @@
-import IxCC.Xv.Alloc.Interference
+import IxCC.Xv.Alloc.Split
 
 /-!
 # Chaitin-Briggs / Iterated Register Coalescing (IRC) graph-coloring allocator (untrusted)
@@ -233,12 +233,50 @@ private def ircChance (rng : UInt64) (p : Nat) : Bool × UInt64 :=
     let t := rng + 0x9e3779b97f4a7c15
     ((mix64 t).toNat % 100 < p, t)
 
-/-- Run George-Appel IRC and spill-slot coloring on `g`. -/
-def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.run do
+/-- Low legacy GPR color preference order (x86-64 encodings `0..7`, requiring no
+REX.R/REX.B prefix): caller-saved `rax, rcx, rdx, rsi, rdi` (`0..4`), then low
+callee-saved `rbx` (`9`) and `rbp` (`13`, when `allowRbp`), followed by extended
+caller-saved `r8..r11` (`5..8`) and extended callee-saved `r14, r13, r12`
+(`12, 11, 10`, placing `r12`/`r13` last to avoid extra SIB/disp8 base bytes). -/
+private def lowGprColorOrder (numColors : Nat) : List Nat :=
+  let order :=
+    if numColors ≥ 14 then
+      [0, 1, 2, 3, 4, 9, 13, 5, 6, 7, 8, 12, 11, 10]
+    else
+      [0, 1, 2, 3, 4, 9, 5, 6, 7, 8, 12, 11, 10]
+  order.filter (· < numColors)
+
+private def colorPrefRank (numColors c : Nat) : Nat :=
+  match (lowGprColorOrder numColors).idxOf? c with
+  | some r => r
+  | none => numColors + c
+
+/-- Low-GPR-biased materialization order matching `lowGprColorOrder`. -/
+private def lowGprBaseOrder (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then
+    [.rax, .rcx, .rdx, .rsi, .rdi, .rbx, .rbp, .r8, .r9, .r10, .r11, .r14, .r13, .r12]
+  else
+    [.rax, .rcx, .rdx, .rsi, .rdi, .rbx, .r8, .r9, .r10, .r11, .r14, .r13, .r12]
+
+/-- Low-GPR-biased cross-call preference order: low callee-saved (`rbx`, `rbp`) before
+extended callee-saved (`r14, r13, r12`), then RC-wrapper-saved (`r8, r9, r10`),
+then remaining low caller-saved (`rcx, rdx, rsi, rdi, rax`), then `r11`. -/
+private def lowGprCrossCallOrder (allowRbp : Bool) : List X86.GPR :=
+  if allowRbp then
+    [.rbx, .rbp, .r14, .r13, .r12, .r8, .r9, .r10, .rcx, .rdx, .rsi, .rdi, .rax, .r11]
+  else
+    [.rbx, .r14, .r13, .r12, .r8, .r9, .r10, .rcx, .rdx, .rsi, .rdi, .rax, .r11]
+
+/-- Run George-Appel IRC and spill-slot coloring on `g`.
+When `effWeightOpt` is provided, `SelectSpill` uses those refined spill weights
+(e.g. rematerialization-adjusted weights from `analyzeRemat`). -/
+def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64)
+    (effWeightOpt : Option (Array Nat) := none) : ColorResult := Id.run do
   let numColors := g.numColors
   let allMask := g.allMask
   let n := g.numNodes
   let moves := g.moves
+  let initWeight := effWeightOpt.getD g.weight
   let mut deg : Array Nat := Array.replicate n 0
   for c in [:numColors] do deg := deg.set! c 1000000
   for u in [numColors : n] do
@@ -276,7 +314,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
     adjList := g.adjList
     adjSet := g.adjSet
     deg
-    weight := g.weight
+    weight := initWeight
     alias
     status
     moveStatus := Array.replicate moves.size .worklist
@@ -406,7 +444,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
     if s.status[u]!.isActive then
       s := { s with status := s.status.set! u .stacked, selectStack := s.selectStack.push u }
 
-  -- Color preference order: caller-saved (including RC-saved) first, then callee-saved.
+  -- Color preference order: low legacy GPRs (no REX.R/REX.B prefix) before extended `r8..r14`.
   let prefOrder : List Nat :=
     if chaos.shuffle then
       ((List.range numColors).toArray.qsort fun a b =>
@@ -414,7 +452,7 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
         let hb := mix64 (rng0 + UInt64.ofNat b)
         ha < hb || (ha == hb && a < b)).toList
     else
-      List.range numColors
+      lowGprColorOrder numColors
 
   -- Under chaos with `regLimit < numColors`, restrict preferred colors to stress spilling.
   let effLimit := chaos.effectiveLimit numColors
@@ -446,18 +484,74 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
         let other := if a == u then b else a
         if let some c := color[other]! then
           if (used &&& colorBit c) == 0 && (!chaos.enabled || (limitMask &&& colorBit c) != 0) then
-            if biased.isNone || m.weight > bestBiasW then
+            if biased.isNone || m.weight > bestBiasW ||
+                (m.weight == bestBiasW && !chaos.shuffle &&
+                  colorPrefRank numColors c < colorPrefRank numColors (biased.getD c)) then
               biased := some c
               bestBiasW := m.weight
 
     let chosen : Option Nat := match biased with
       | some c => some c
       | none =>
-          match limitOrder.find? fun c => (used &&& colorBit c) == 0 with
+          let freeColor (c : Nat) : Bool := (used &&& colorBit c) == 0
+          let pick : Option Nat :=
+            if !ignoreBias && !chaos.enabled then
+              -- Uncolored move-partner compatibility + neighbor anti-biasing:
+              -- 1) prefer a color allowed by `u`'s highest-weight uncolored move partner `w`
+              --    (so `w` can coalesce into `u` when popped later), and
+              -- 2) avoid colors wanted by uncolored interfering neighbors' already-colored move partners.
+              let (compatMask, hasCompat) : UInt16 × Bool := Id.run do
+                let mut bestPartner : Option Nat := none
+                let mut bestPW : Nat := 0
+                for mi in s.nodeMoves[u]! do
+                  let m := moves[mi]!
+                  let a := getAlias s.alias s.status m.u
+                  let b := getAlias s.alias s.status m.v
+                  let other := if a == u then b else a
+                  if other != u && color[other]!.isNone && !ircInterferes s u other then
+                    if bestPartner.isNone || m.weight > bestPW then
+                      bestPartner := some other
+                      bestPW := m.weight
+                match bestPartner with
+                | none => return (0, false)
+                | some w =>
+                    let mut wUsed : UInt16 := s.preMask[w]!
+                    for wn in s.adjList[w]! do
+                      let wa := getAlias s.alias s.status wn
+                      if let some wc := color[wa]! then
+                        wUsed := wUsed ||| colorBit wc
+                    return (allMask &&& (allMask ^^^ wUsed), true)
+              let avoidMask : UInt16 := Id.run do
+                let mut avoid : UInt16 := 0
+                for wn in s.adjList[u]! do
+                  let w := getAlias s.alias s.status wn
+                  if w != u && color[w]!.isNone then
+                    for mi in s.nodeMoves[w]! do
+                      let m := moves[mi]!
+                      let a := getAlias s.alias s.status m.u
+                      let b := getAlias s.alias s.status m.v
+                      let p := if a == w then b else a
+                      if let some pc := color[p]! then
+                        avoid := avoid ||| colorBit pc
+                return avoid
+              (if hasCompat then
+                limitOrder.find? fun c =>
+                  freeColor c && (compatMask &&& colorBit c) != 0 && (avoidMask &&& colorBit c) == 0
+               else none)
+              |>.orElse (fun _ =>
+                if hasCompat then
+                  limitOrder.find? fun c => freeColor c && (compatMask &&& colorBit c) != 0
+                else none)
+              |>.orElse (fun _ =>
+                limitOrder.find? fun c => freeColor c && (avoidMask &&& colorBit c) == 0)
+              |>.orElse (fun _ => limitOrder.find? freeColor)
+            else
+              limitOrder.find? freeColor
+          match pick with
           | some c => some c
           | none =>
               if chaos.enabled && effLimit < numColors then none
-              else prefOrder.find? fun c => (used &&& colorBit c) == 0
+              else prefOrder.find? freeColor
     color := color.set! u chosen
 
   -- Propagate colors to coalesced nodes.
@@ -534,6 +628,10 @@ private structure MCfg where
   /-- Bitmask of callee-saved colors already used in hot blocks (so cold blocks
   avoid pulling fresh callee-saved registers into the function prologue). -/
   usedHotCS : UInt16 := 0
+  /-- Loop/call-boundary live-range splitting and rematerialization plan. -/
+  split : SplitPlan := {}
+  /-- Whether split/remat optimizations are enabled for this run. -/
+  enableSplit : Bool := true
 
 private structure MSt where
   homes : Std.HashMap VReg Loc := {}
@@ -567,6 +665,14 @@ private def targetRegOf (v : VReg) : M (Option X86.GPR) := do
   match cfg.g.vregToNode[v]? with
   | some u => return (cfg.col.color[u]!).map (colorRegs[·]!)
   | none => return none
+
+/-- Target register for `v` in block `b`: global IRC color if colored, else any
+region-local split promotion assigned to `(b, v)`. -/
+private def effectiveTargetReg (b : Label) (v : VReg) : M (Option X86.GPR) := do
+  if let some r ← targetRegOf v then return some r
+  let cfg ← read
+  if !cfg.enableSplit || cfg.chaos.enabled then return none
+  return (cfg.split.blockColor[b]?).bind (·[v]?)
 
 private def isCrossCall (v : VReg) : M Bool := do
   let cfg ← read
@@ -661,7 +767,7 @@ private def orderFor (acrossCall : Bool) (v : Option VReg := none) : M (List X86
         o.filter csRegs.contains ++
           o.filter rcSavedRegs.contains ++
           o.filter (fun r => !csRegs.contains r && !rcSavedRegs.contains r)
-      else crossCallOrderFor cfg.env.allowRbp
+      else lowGprCrossCallOrder cfg.env.allowRbp
     let cm ← match v with
       | some u => clobMaskOf u
       | none => pure 0
@@ -733,13 +839,25 @@ private def evict (ok : X86.GPR → Bool) : P (Option X86.GPR) := do
     let mut best := cands[0]!
     let mut bestKey := (0 : Nat)
     let mut first := true
+    let cfg ← read
     for (r, u) in cands do
       let d ← nextUse p.b p.i u
       let w ← weightOf u
       let homed := p.st.home.contains u || p.homeAfter.contains u
-      let spilled := (← targetRegOf u).isNone
+      let spilled := (← effectiveTargetReg p.b u).isNone
       let spillTier := if spilled then 0 else 1
-      let key := spillTier * 1000000000 + ((w * 1024) / (d + 1)) * 2 + (if homed then 0 else 1)
+      let baseScore := (w * 1024) / (d + 1)
+      let adjScore :=
+        if cfg.enableSplit && !chaos.enabled then
+          let rematCheap : Bool := match cfg.g.vregToNode[u]? with
+            | some nu =>
+                decide (nu < cfg.split.remat.kind.size) &&
+                  cfg.split.remat.kind[nu]! != .none && cfg.split.remat.allAnyUses[nu]!
+            | none => false
+          let s1 := if homed && d > 1 then baseScore / 2 else baseScore
+          if rematCheap then s1 / 2 else s1
+        else baseScore
+      let key := spillTier * 1000000000 + adjScore * 2 + (if homed then 0 else 1)
       if first || key < bestKey then
         best := (r, u)
         bestKey := key
@@ -784,7 +902,7 @@ private def vacateToHome (h : X86.GPR) (clearMid : Bool) : P Unit := do
   let some u := p.after[ix h]! | return
   unless p.st.get h == some u && !p.blocked[ix h]! && !p.fixedReg[ix h]! do return
   if clearMid && p.usedHere.contains u then return
-  let targetU ← targetRegOf u
+  let targetU ← effectiveTargetReg p.b u
   if targetU == some h then return
   match targetU with
   | some q =>
@@ -796,13 +914,32 @@ private def vacateToHome (h : X86.GPR) (clearMid : Bool) : P Unit := do
                        else p.needMid.set! (ix q) (some u)
             after := (p.after.set! (ix q) (some u)).set! (ix h) none }
   | none =>
-      if !(p.st.home.contains u || p.homeAfter.contains u) then
-        addMove (← homeOf u) (.reg h)
-      modify fun p =>
-        { p with
-          homeAfter := p.homeAfter.insert u
-          needMid := if clearMid then p.needMid.set! (ix h) none else p.needMid
-          after := p.after.set! (ix h) none }
+      let cfg ← read
+      let alreadyHomed := p.st.home.contains u || p.homeAfter.contains u
+      -- When an unhomed spilled value is used soon in this block, relocate it to a free
+      -- register rather than allocating a spill slot and emitting a store.
+      let mut movedToReg := false
+      if cfg.enableSplit && !cfg.chaos.enabled && !alreadyHomed then
+        if (← nextUse p.b p.i u) ≤ 8 then
+          let okFree (q : X86.GPR) : Bool :=
+            q != h && p.needMid[ix q]!.isNone && p.after[ix q]!.isNone &&
+              !p.blocked[ix q]! && !p.fixedReg[ix q]!
+          if let some q ← pickReg okFree none (← isCrossCall u) (some u) then
+            addMove (.reg q) (.reg h)
+            modify fun p =>
+              { p with
+                needMid := if clearMid then (p.needMid.set! (ix q) (some u)).set! (ix h) none
+                           else p.needMid.set! (ix q) (some u)
+                after := (p.after.set! (ix q) (some u)).set! (ix h) none }
+            movedToReg := true
+      if !movedToReg then
+        if !alreadyHomed then
+          addMove (← homeOf u) (.reg h)
+        modify fun p =>
+          { p with
+            homeAfter := p.homeAfter.insert u
+            needMid := if clearMid then p.needMid.set! (ix h) none else p.needMid
+            after := p.after.set! (ix h) none }
 
 private def resolveMoves (moves : Array (Loc × Loc)) (free : List X86.GPR) (victim : X86.GPR) :
     M (Array Edit) := do
@@ -900,11 +1037,11 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
         | .any, none, none =>
             if st.home.contains v then homeOf v
             else do
-              let r ← grab (← targetRegOf v) (← isCrossCall v) (some v)
+              let r ← grab (← effectiveTargetReg b v) (← isCrossCall v) (some v)
               addMove (.reg r) (← srcIn st v)
               pure (.reg r)
         | _, _, _ => do
-            let hint := (← targetRegOf v).orElse fun _ => st.reg[v]?
+            let hint := (← effectiveTargetReg b v).orElse fun _ => st.reg[v]?
             let r ← grab hint (← isCrossCall v) (some v)
             addMove (.reg r) (← srcIn st v)
             if (← liveAfter b i v) && !(← get).after.contains (some v) then
@@ -919,15 +1056,24 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
     for (u, r) in relocate do
       let p ← get
       if p.after.contains (some u) then continue
-      let targetU ← targetRegOf u
+      let globalTarget ← targetRegOf u
+      let targetU ← effectiveTargetReg b u
+      let localSplitAtCall :=
+        cfg.enableSplit && globalTarget.isNone && targetU.isSome && !clob.isEmpty && !cfg.chaos.enabled
+      let avoidFreshCS := coldCall || localSplitAtCall
       let ok (q : X86.GPR) : Bool :=
         p.needMid[ix q]!.isNone && p.after[ix q]!.isNone && !p.blocked[ix q]! && !p.fixedReg[ix q]! &&
-          (!coldCall || match gprToColorIn cfg.env.allowRbp q with
+          (!avoidFreshCS || match gprToColorIn cfg.env.allowRbp q with
             | some c => !isCalleeSavedColorK cfg.g.numColors c || (cfg.usedHotCS &&& colorBit c) != 0
             | none => false)
-      -- If IRC spilled `u`, only spill immediately when `!mustReg` or `u` is already homed or no free reg survives.
-      let wantSpill := targetU.isNone && !cfg.chaos.enabled &&
-        (!(← mustRegOf u) || st.home.contains u || p.homeAfter.contains u || !clob.isEmpty)
+      -- Globally spilled values spill across calls (free when already clean in `home`);
+      -- locally promoted values whose local color is clobbered at a call also drop to
+      -- their home slot rather than pulling fresh callee-saved saves.
+      let alreadyHomed := st.home.contains u || p.homeAfter.contains u
+      let wantSpill :=
+        (!cfg.chaos.enabled &&
+          ((targetU.isNone && (!(← mustRegOf u) || alreadyHomed || !clob.isEmpty)) ||
+           (localSplitAtCall && alreadyHomed)))
       let dest ←
         if wantSpill || (← chance cfg.chaos.extraSpill) then pure none
         else pickReg ok targetU (!clob.isEmpty || (← isCrossCall u)) (some u)
@@ -944,7 +1090,7 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
       if o.kind != .define then continue
       let x := o.v
       let across ← isCrossCall x
-      let hint ← targetRegOf x
+      let hint ← effectiveTargetReg b x
       match o.con with
       | .fixed r =>
           modify fun p => { p with after := p.after.set! (ix r) (some x) }
@@ -994,7 +1140,9 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
             modify fun p => { p with after := p.after.set! (ix r) (some x) }
             locs := locs.set! j (some (.reg r))
           else if o.con == .any && !srcCell &&
-              ((hint.isNone && !cfg.chaos.enabled && !(← mustRegOf x)) || (← chance cfg.chaos.homeDef)) then
+              ((hint.isNone && !cfg.chaos.enabled &&
+                (!(← mustRegOf x) || (cfg.enableSplit && hasCallBeforeNextUse cfg.split cfg.g b i x))) ||
+               (← chance cfg.chaos.homeDef)) then
             locs := locs.set! j (some (← homeOf x))
             modify fun p => { p with homeAfter := p.homeAfter.insert x }
           else if o.con == .any && !srcCell && hint.isNone && !cfg.chaos.enabled then
@@ -1125,11 +1273,13 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
                     keepAbiParam := keepAbiParam.insert p rIn
             | none =>
                 keepAbiParam := keepAbiParam.insert p rIn
-    -- Place non-ABI-kept live-ins in their IRC colors first, then ABI-kept params in `rIn` if free.
+    -- Place non-ABI-kept globally colored live-ins first, then ABI-kept params, then
+    -- loop/join split-promoted live-ins into their conflict-free region registers.
     let liveList := live.toList.toArray.qsort fun a b =>
       let wa := match cfg.g.vregToNode[a]? with | some u => cfg.g.weight[u]! | none => 0
       let wb := match cfg.g.vregToNode[b]? with | some u => cfg.g.weight[u]! | none => 0
       wa > wb || (wa == wb && a < b)
+    let mut splitPromoted : Array (VReg × X86.GPR) := #[]
     for v in liveList do
       if keepAbiParam.contains v then continue
       let forceHome ← chance cfg.chaos.entryHome
@@ -1144,7 +1294,13 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
           else
             E := { E with home := E.home.insert v }
       | none =>
-          E := { E with home := E.home.insert v }
+          let splitReg :=
+            if cfg.enableSplit && !cfg.chaos.enabled then
+              (cfg.split.blockColor[s]?).bind (·[v]?)
+            else none
+          match splitReg with
+          | some r => splitPromoted := splitPromoted.push (v, r)
+          | none => E := { E with home := E.home.insert v }
     for v in liveList do
       let some rIn := keepAbiParam[v]? | continue
       if E.isFree rIn then
@@ -1153,6 +1309,16 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
         match ← pickReg E.isFree (← targetRegOf v) (← isCrossCall v) (some v) with
         | some q => E := E.put v q
         | none => E := { E with home := E.home.insert v }
+    for (v, r) in splitPromoted do
+      if E.isFree r then
+        E := E.put v r
+        -- Preserve clean home backing for loop-invariant pass-throughs already homed
+        -- at loop entry so conditional/post-loop calls never re-store them.
+        if !block.params.contains v && X.home.contains v &&
+            ((cfg.split.loopInvariant[s]?).map (·.contains v)).getD false then
+          E := { E with home := E.home.insert v }
+      else
+        E := { E with home := E.home.insert v }
     return E
   else
     -- Single-predecessor block: inherit `X` lazily.
@@ -1170,7 +1336,7 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
     for (p, a) in block.params.zip args do
       if !live.contains p then continue
       let forceHome ← chance cfg.chaos.entryHome
-      let hint ← targetRegOf p
+      let hint ← effectiveTargetReg s p
       let cross ← isCrossCall p
       match X.reg[a]? with
       | some r =>
@@ -1284,13 +1450,21 @@ private def allocBlock (b : Label) : M Unit := do
   let edges := block.term.edges
   for e in edges do takeEdge b edges.length X e
 
-/-- Allocate function `f` using Chaitin-Briggs / Iterated Register Coalescing. -/
-def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Output := do
+/-- Allocate function `f` using Chaitin-Briggs / Iterated Register Coalescing,
+optionally enabling loop/call-boundary live-range splitting and rematerialization
+spill-cost refinement (`enableSplit`). -/
+def runWithOptions (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {})
+    (enableSplit : Bool := true) : Except String Output := do
   let g ← buildGraph env f
   let n := f.blocks.size
   let rng0 := mix64 (chaos.seed + 0x9c010a)
-  let col := colorGraph g chaos rng0
-  let baseOrder := defaultOrderFor env.allowRbp
+  let remat : RematInfo := if enableSplit && !chaos.enabled then analyzeRemat f g else {}
+  let effWeights : Option (Array Nat) :=
+    if enableSplit && !chaos.enabled then some remat.effWeight else none
+  let col := colorGraph g chaos rng0 effWeights
+  let split : SplitPlan :=
+    if enableSplit then buildSplitPlan env f g col.color remat chaos else {}
+  let baseOrder := lowGprBaseOrder env.allowRbp
   let order := if chaos.shuffle then
       (baseOrder.zipIdx.toArray.qsort fun (a, i) (b, j) =>
         let ha := mix64 (rng0 + UInt64.ofNat (gprIndex a))
@@ -1314,7 +1488,12 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
             if let some u := g.vregToNode[o.v]? then
               if let some c := col.color[u]! then
                 if isCalleeSavedColorK g.numColors c then usedHotCS := usedHotCS ||| colorBit c
-  let cfg : MCfg := { f, g, col, env, chaos, order, usedHotCS }
+      if enableSplit && !chaos.enabled then
+        if let some bMap := split.blockColor[b]? then
+          for (_, r) in bMap.toList do
+            if let some c := gprToColorIn env.allowRbp r then
+              if isCalleeSavedColorK g.numColors c then usedHotCS := usedHotCS ||| colorBit c
+  let cfg : MCfg := { f, g, col, env, chaos, order, usedHotCS, split, enableSplit }
 
   -- Incoming stack parameters start with their `.inArg` homes; spill slots are materialized lazily via `slotRemap`.
   let mut homes : Std.HashMap VReg Loc := {}
@@ -1344,5 +1523,15 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
     { locs := st.locs[b]!.toList, termLocs := st.termLocs[b]!, edits := st.edits[b]!.toList
       cert := mergeFacts ((st.certs[b]!).getD []) : BlockOut }
   return { blocks, numSlots := st.nextSlot }
+
+/-- Allocate function `f` using Chaitin-Briggs / Iterated Register Coalescing
+with live-range splitting and rematerialization-aware spill heuristics. -/
+def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Output :=
+  runWithOptions env f chaos true
+
+/-- Baseline IRC without live-range splitting or rematerialization spill-cost
+adjustments (for A/B regression and reduction measurements). -/
+def runBaseline (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Output :=
+  runWithOptions env f chaos false
 
 end IxCC.Xv.Alloc.GraphColor

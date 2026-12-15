@@ -146,6 +146,25 @@ def listHelpers : List Equation :=
 /-- The operations that have an equation. -/
 def operations : Lean.NameSet := equations.foldl (fun s e => s.insert e.operation) {}
 
+/-- Names Lean declares with an operation's own type and value. Such a declaration has the
+operation's content address, so a consumer that pins the operation by address meets the operation
+wherever a program names the alias. -/
+def aliases : List (Lean.Name × Lean.Name) := [(`Array.mkEmpty, `Array.emptyWithCapacity)]
+
+/-- The operation `n` stands for: `n` itself when it has an equation, or the operation of `aliases`
+when `env` declares the two as definitions with the same level parameters, type and value. A name
+of `aliases` that `env` declares otherwise stands for no operation, and the walk enters it. -/
+def operationOf? (env : Lean.Environment) (n : Lean.Name) : Option Lean.Name :=
+  if operations.contains n then some n
+  else match aliases.find? (·.1 == n) with
+    | none => none
+    | some (_, op) =>
+      match env.find? n, env.find? op with
+      | some (.defnInfo a), some (.defnInfo b) =>
+        if a.levelParams == b.levelParams && a.type == b.type && a.value == b.value then some op
+        else none
+      | _, _ => none
+
 /-- String operations excluded from array-equation discovery. IxCC evaluates `ByteArray`
 operations through their Lean definitions, so the walk enters those definitions to find the
 underlying `Array` operations. For example, `ByteArray.push` uses `Array.push`. -/
@@ -187,8 +206,9 @@ partial def runConsts (e : Lean.Expr) (acc : Array Lean.Name := #[]) : Array Lea
 /-- **The `Array` operations reached outside theorems and types**: a dependency walk from `roots`
 over the values of definitions and opaques and the rules of recursors (as
 `WordEquations.reachedOutsideTheorems`), entering no theorem, no declaration's type and, inside a
-value, no binder's type (`runConsts`), recording and not entering the operations of `operations`,
-and skipping the string operations in `otherPrimitives`.
+value, no binder's type (`runConsts`), recording and not entering the operations of `operations`
+(an alias records its operation, `operationOf?`), and skipping the string operations in
+`otherPrimitives`.
 It does not enter a definition of type `Lean.Syntax`: an `autoParam` names its tactic's syntax as
 such a constant (`_auto_1`, whose value builds the syntax with `Array.push`), and a `for` loop over
 a range carries one (`Std.Legacy.Range.forIn'.loop`), as a type argument; that syntax is data for
@@ -213,7 +233,8 @@ where
     | n :: rest => Id.run do
       if state.seen.contains n then return go mode rest state
       let state := { state with seen := state.seen.insert n }
-      if operations.contains n then return go mode rest { state with found := state.found.insert n }
+      if let some op := operationOf? env n then
+        return go mode rest { state with found := state.found.insert op }
       if otherPrimitives.contains n || (mode == .originalBoundaries && byteArrayBoundaries.contains n) then
         return go mode rest state
       let refs : Array Lean.Name := match env.find? n with

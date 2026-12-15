@@ -18,7 +18,9 @@ hand-written Fir: one function `fun n => …` per root, its bindings numbered fr
   `ctor0 (arrInfo 0)`).
 * The shape certificate (`Fir.Shape.check`) accepts a hand-written certificate with typed array
   shapes (`ArrOk`: element shapes kept, static lengths tracked, `size` of a known length bounded),
-  refuses two wrong ones, and accepts what the producer proposes for both programs; the typed
+  refuses two wrong ones, and accepts what the producer proposes for the typed function and for
+  the roots without `toLimbs`/`ofLimbs` (the producer proposes no accepted certificate for
+  those yet, so the one for all the roots is the trivial one); the typed
   function returns a value of its result shape at every argument, at Fir and at Own.
 * The ownership checker takes an array primitive under its signature; on the reference-counted
   route (`Own.Plain`), hand-placed candidates are accepted by `checkOwned`, agree with Fir (traps
@@ -108,6 +110,7 @@ def repRoots : List (String × Code × (Nat → Option FVal)) :=
 def roots : List (String × Code × (Nat → Option FVal)) :=
   nonRepRoots ++ repRoots
 
+/-- One function `fun n => body` per root, in order. -/
 def programOf (rs : List (String × Code × (Nat → Option FVal))) : FProgram :=
   let fs : List IxCC.Fir.Fun := rs.zipIdx.map fun ((_, body, _), i) =>
     { key := .const i [], params := [(0, .tobj)], body, vars := 16 }

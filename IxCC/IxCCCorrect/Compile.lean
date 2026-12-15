@@ -23,7 +23,7 @@ weaknesses W1 to W7 listed there:
 
 | | `CorrectToday` (the certifying route) | `CompiledToday` (this route) |
 | --- | --- | --- |
-| W1 | the source semantics is IxCC's evaluator on a program made from a certificate, which is quantified existentially | unchanged in the proposition (`SourceToday` still binds a certificate). On this route nobody supplies it: `Compile.check_sound` names it as the text `compile` returns, a function of the three arguments |
+| W1 | the source semantics is IxCC's evaluator on a program made from a certificate, which is quantified existentially | unchanged in the proposition (`SourceToday` still binds a certificate). On this route nobody supplies it: `Compile.check_sound` names it as the certificate file `compile` returns, a function of the three arguments |
 | W2 | the hint sidecar and the root selection are quantified existentially | gone: the hints are derived from the environment and the root is the target (`Compile.ingressAs` has no other argument than the root's name, an option) |
 | W3 | the `goesWrong` disjunct | unchanged (hook (a) of `Compile.compile`) |
 | W4 | the resource disjuncts | unchanged |
@@ -279,9 +279,9 @@ theorem machine_file_sound_rc {cfg : Recheck.Config} {P : Src.Program}
 
 /-- **What a checked compile's executable satisfies**: the last conjunct of
 `CompiledToday`, from what the checker accepted and the executable `build` wrote. -/
-theorem executable_today {cfg : Recheck.Config} {P : Src.Program} {text : String}
+theorem executable_today {cfg : Recheck.Config} {P : Src.Program} {certBytes : ByteArray}
     {policy : CompilePolicy} {replay : Compile.Replay}
-    (hacc : replay.Accepted cfg P text policy)
+    (hacc : replay.Accepted cfg P certBytes policy)
     {kind : X86.Exe.Cert.ExeKind} {layout : Layout} {x : Compile.Executable}
     (hx : Compile.executable kind layout replay.artifact = .ok x) :
     ExecutableToday kind cfg P x.bytes x.arity x.result := by
@@ -364,7 +364,7 @@ theorem compiledAs_of_stages {envBytes : ByteArray} {target : Ixon.Address}
 and `opts`, the claim's digest is that of the returned file, and `CompiledToday`
 holds of the claim, the environment's bytes and the file.
 
-Its proof uses the checker's soundness (`Recheck.sound`, `RcReplay.sound`, through
+Its proof uses the checker's soundness (`Recheck.sound`, `RcReplay.soundUnified`, through
 the executable theorems) and nothing about the producer: `compile` builds the file
 from the artifact the checker made for the producer's certificate. -/
 theorem compile_today {envBytes : ByteArray} {target : Ixon.Address} {opts : Compile.Options}

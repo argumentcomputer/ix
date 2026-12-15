@@ -3,7 +3,7 @@ import IxCC.Src.Table.Validate
 import IxCC.Src.Table.Cert
 import IxCC.Src.EvalG
 import IxCC.Src.Proof.Unfold
-import IxCC.Recheck.Json
+import IxCC.Recheck.Codec.Cert
 import IxCC.CompileClaim.Closure
 
 /-! # Phase 2.2b Tier-2 `guess f c θ [θc]` Wiring Tests (`IxCCTests.Src.GuessWiring`)
@@ -13,8 +13,8 @@ Positive and negative unit tests exercising the full `IxCC` wiring of `guess`:
    without `"completeness_address"`) and backwards compatibility when absent.
 2. `Table.build`, `Table.validate`, `TableCert.ofTable`, `TableCert.keysOk`, and `Table.ofCert`
    for valid `guess` entries (with `comp? = none` and `comp? = some comp`).
-3. `Recheck.CertJson.table` / `Recheck.CertJson.table?` round-trip for `TableCert` carrying
-   `guess` entries, legacy JSON without `"guess"`, and malformed `guess` JSON rejection.
+3. `Recheck.Codec.putTable` / `Recheck.Codec.getTable` round-trip for `TableCert` carrying
+   `guess` entries, and refusal of a truncated or over-long encoding.
 4. `CompileClaim.tableTheoremAddrs` extraction of both `g.thm` and optional `g.comp?` (plus
    fail-closed rejection when a theorem `CId` is absent).
 5. Negative controls:
@@ -85,8 +85,8 @@ private def mkValidProgram : Program :=
     mkE (mkAddr 15) (.axio true 0 (.sort .zero)),
     mkE (mkAddr 16) (.defn .defn .safe 0 fTy fVal),
     mkE (mkAddr 17) (.defn .defn .safe 0 cTy cVal),
-    mkE (mkAddr 18) (.defn .thm .safe 0 thmTy (.natLit 0)),
-    mkE (mkAddr 19) (.defn .thm .safe 0 compTy (.natLit 0))
+    mkE (mkAddr 18) (Decl.thmOfTerm .safe 0 thmTy (.natLit 0)),
+    mkE (mkAddr 19) (Decl.thmOfTerm .safe 0 compTy (.natLit 0))
   ]
   let p0 : Program := { Program.ofConsts entries with roots := [(mkAddr 16, fId)] }
   let p1 := { p0 with known := { pins := Pins.fixed } }
@@ -138,17 +138,23 @@ private def badAxId : CId := 5
     | .ok tbl' => tbl'.guessOf fId == some expected
     | .error _ => false
 
--- 1c. `Recheck.CertJson.table` / `table?` round-trip + `Table.ofCert` on decoded cert
+-- 1c. `Recheck.Codec.putTable` / `getTable` round-trip + `Table.ofCert` on the decoded cert;
+-- a truncated or over-long encoding is refused
 #guard
   let g1 : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := none }
   let g2 : GuessEntry := { checker := cId, arity := 1, thm := thmId, comp? := some compId }
   let tc1 : TableCert := { guess := [(fId, g1)] }
   let tc2 : TableCert := { guess := [(fId, g2)] }
-  let rt1 := CertJson.table? (CertJson.table tc1)
-  let rt2 := CertJson.table? (CertJson.table tc2)
-  (rt1.toOption == some tc1) && (rt2.toOption == some tc2) &&
-    (match rt1 with | .ok c => (Table.ofCert {} validProg c).isOk | .error _ => false) &&
-    (match rt2 with | .ok c => (Table.ofCert {} validProg c).isOk | .error _ => false)
+  let enc (tc : TableCert) : ByteArray := ⟨(IxCC.Recheck.Codec.putTable tc).toArray⟩
+  let dec (bs : ByteArray) : Option TableCert :=
+    IxCC.Recheck.Codec.decodeAll IxCC.Recheck.Codec.getTable bs
+  let rt1 := dec (enc tc1)
+  let rt2 := dec (enc tc2)
+  (rt1 == some tc1) && (rt2 == some tc2) &&
+    (match rt1 with | some c => (Table.ofCert {} validProg c).isOk | none => false) &&
+    (match rt2 with | some c => (Table.ofCert {} validProg c).isOk | none => false) &&
+    (dec ((enc tc2).extract 0 ((enc tc2).size - 1))).isNone &&
+    (dec ((enc tc2).push 0)).isNone
 
 -- 1d. `Hints.toK1Json` / `Hints.ofK1Json` round-trip with `"guesses"` and without `"guesses"`
 #guard
@@ -227,7 +233,7 @@ private def badAxId : CId := 5
   let fx2 := appS (.const fId []) (.var 2)
   let concl := mkEq eqId (.succ .zero) natT (.var 1) fx2
   let thmBadTy := Term.pi b natT (Term.pi b natT (Term.pi b hDom concl))
-  let (p3, thmBadId) := addConst p2 42 (.defn .thm .safe 0 thmBadTy (.natLit 0))
+  let (p3, thmBadId) := addConst p2 42 (Decl.thmOfTerm .safe 0 thmBadTy (.natLit 0))
   let gBad : GuessEntry := { checker := cBadId, arity := 1, thm := thmBadId, comp? := none }
   let tcBad : TableCert := { guess := [(fId, gBad)] }
   let prop : Proposal := {
@@ -250,7 +256,7 @@ private def badAxId : CId := 5
   let hDom := mkEq eqId (.succ .zero) boolT cxy boolTrueT
   let badConcl := mkEq eqId (.succ .zero) natT (.var 1) (.var 1)
   let badThmTy := Term.pi b natT (Term.pi b natT (Term.pi b hDom badConcl))
-  let (p1, badThmId) := addConst validProg 50 (.defn .thm .safe 0 badThmTy (.natLit 0))
+  let (p1, badThmId) := addConst validProg 50 (Decl.thmOfTerm .safe 0 badThmTy (.natLit 0))
   let tcBad : TableCert := { guess := [(fId, { checker := cId, arity := 1, thm := badThmId })] }
   !(Table.ofCert {} p1 tcBad).isOk &&
     !(Table.validate {} { p1 with table := { guess := NatMap.ofList tcBad.guess } }).isOk
@@ -274,7 +280,7 @@ private def badAxId : CId := 5
   let fx2 := appS (.const fId []) (.var 2)
   let concl := mkEq eqId (.succ .zero) natT (.var 1) fx2
   let thmTy := Term.pi b natT (Term.pi b natT (Term.pi b hDom concl))
-  let (p1, axThmId) := addConst validProg 51 (.defn .thm .safe 0 thmTy (.const badAxId []))
+  let (p1, axThmId) := addConst validProg 51 (Decl.thmOfTerm .safe 0 thmTy (.const badAxId []))
   let tc : TableCert := { guess := [(fId, { checker := cId, arity := 1, thm := axThmId })] }
   !(Table.ofCert {} p1 tc).isOk &&
     !(Table.validate {} { p1 with table := { guess := NatMap.ofList tc.guess } }).isOk

@@ -63,6 +63,8 @@ def fragment (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
+  | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array; an executable \
+      renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 
 /-- The writer's input for `a`'s first root with `layout`. -/
@@ -78,6 +80,13 @@ def build (a : Artifact) (layout : X86.Exe.Layout := {}) :
   match X86.Exe.writeCheckedK i with
   | .ok c => pure ⟨i, c⟩
   | .error e => throw (err "exe.write" e.render)
+
+/-- Build and check the executable of a plain-RC artifact's first root with `layout`: `build` on
+its projection (`RcReplay.Artifact.toRecheckArtifact`), which keeps the artifact's source, roots
+and object, the only fields `build` reads. -/
+def buildRc (c : RcReplay.Cert) (a : RcReplay.Artifact) (layout : X86.Exe.Layout := {}) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Certified i) := do
+  build (← a.toRecheckArtifact c) layout
 
 
 /-! ## Numeric state machines (`--machine`) -/
@@ -283,6 +292,8 @@ def fragmentBytes (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
       renders a Nat or a constructor without fields")
+  | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array; an executable \
+      renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 
 /-- Build and check the standard-input executable of `a`'s first root with
@@ -324,6 +335,8 @@ def fragmentBytesArr (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) :=
     if CompileClaim.isImmortalViewType sig (.ind i) then
       pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
     else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
+      renders a Nat or a constructor without fields")
+  | some (_, .arr _) => throw (err "exe.result" s!"root {root.name} returns an array; an executable \
       renders a Nat or a constructor without fields")
   | none => throw (err "exe.result" s!"root {root.name} has no readback type")
 

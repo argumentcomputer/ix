@@ -322,10 +322,10 @@ theorem xl_step_inst {t : Xl.State} {fl : Xl.Frame} {rest : List Xl.Frame} (ht :
     {g : Func Loc} (hg : q.funcs[fl.fn]? = some g) {bl : Block Loc} (hbl : g.blocks[fl.label]? = some bl)
     {x : Inst Loc} {more : List (Inst Loc)} (hd : bl.body.toList.drop fl.pos = x :: more)
     (hnc : ∀ g' a r, x ≠ .call g' a r)
-    {regs' : Xl.Regs} {fl' : Xl.Frame} {mem' : X86.Memory}
-    (hx : Xl.execInst t.regs fl t.mem t.ctx x = some (regs', fl', mem')) :
+    {regs' : Xl.Regs} {fl' : Xl.Frame} {xmms' : X86.Xmms} {mem' : X86.Memory}
+    (hx : Xl.execInst t.regs fl t.xmms t.mem t.ctx x = some (regs', fl', xmms', mem')) :
     Xl.step q env t =
-      .next { t with mem := mem', regs := regs', stack := { fl' with pos := fl.pos + 1 } :: rest } false := by
+      .next { t with mem := mem', regs := regs', xmms := xmms', stack := { fl' with pos := fl.pos + 1 } :: rest } false := by
   obtain ⟨hj, hx'⟩ := drop_getElem hd
   unfold Xl.step
   rw [ht]
@@ -351,7 +351,7 @@ theorem xl_edits {c : Ctx} {g : Func Loc} {bl : Block Loc} {ρ : Env} :
       simp only [stepEdits, pure, Except.pure, Except.ok.injEq] at hv
       subst hv
       refine ⟨t.regs, fl, ?_, by simp, rfl, rfl, rfl, hag, hs, by simpa using hd⟩
-      rcases t with ⟨mem, ctx, regs, stack⟩
+      rcases t with ⟨mem, ctx, regs, xmms, stack⟩
       simp only at ht
       subst ht
       exact .refl _
@@ -362,12 +362,12 @@ theorem xl_edits {c : Ctx} {g : Func Loc} {bl : Block Loc} {ρ : Env} :
       | ok a₁ =>
         simp only [he] at hv
         obtain ⟨dst, src⟩ := e
-        obtain ⟨regs₁, fl₁, hx, hs₁, hctl, hag₁⟩ := stepEdit_sound (mem := t.mem) (ctx := t.ctx) he hag hs hin
+        obtain ⟨regs₁, fl₁, hx, hs₁, hctl, hag₁⟩ := stepEdit_sound (xmms := t.xmms) (mem := t.mem) (ctx := t.ctx) he hag hs hin
         have hd' : bl.body.toList.drop fl.pos = Inst.move dst src :: (now.map Edit.toInst ++ more) := by
           simpa [Edit.toInst] using hd
         have hstep := xl_step_inst q env ht hg hbl hd' (fun _ _ _ => by simp) hx
         let fl₂ : Xl.Frame := { fl₁ with pos := fl.pos + 1 }
-        let t₁ : Xl.State := { t with mem := t.mem, regs := regs₁, stack := fl₂ :: rest }
+        let t₁ : Xl.State := { t with mem := t.mem, regs := regs₁, xmms := t.xmms, stack := fl₂ :: rest }
         obtain ⟨regs', fl', hstar, hpos, hfn, hlab, hin', hag', hs', hd''⟩ :=
           xl_edits (t := t₁) (fl := fl₂) rfl
             (by simp only [fl₂]; rw [hctl.fn]; exact hg) (by simp only [fl₂]; rw [hctl.label]; exact hbl)

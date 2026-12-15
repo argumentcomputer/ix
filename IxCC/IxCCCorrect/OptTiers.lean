@@ -9,9 +9,8 @@ shape check's progress facts and the replay's outcome theorems into `Tier1OnFile
 shipped file. The outcome theorems it used covered the zero-RC / immortal replay (`Recheck.run`)
 and the plain-RC replay (`Recheck.RcReplay.runUnified`), not the executables built with `--opt`.
 This module gives the same compositions for the `--opt` replays, `Recheck.OptReplay.runOpt`
-(immortal and zero-RC) and `Recheck.OptReplay.runOptRc` (plain RC), whose optimised program is
-checked against the certified `Lir.Opt.run` pipeline by the proved validator (`checkOptCert`,
-including certificates without an explicit plan, as `Lir.Opt.TagUnswitch` leaves them):
+(immortal and zero-RC) and `Recheck.OptReplay.runOptRc` (plain RC), whose optimisation trace is
+checked by `Lir.Opt.replayTrace`:
 
 * `Opt.abi_arity`, `RcOpt.abi_arity`: the claim's arity is the executable's.
 * `Opt.tier2_plain_shipped`, `RcOpt.tier2_plain_shipped`, `Opt.tier12_shipped`,

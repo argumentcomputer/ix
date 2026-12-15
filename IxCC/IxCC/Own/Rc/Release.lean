@@ -86,7 +86,7 @@ theorem balance_free {H : Heap nc} {external : Nat → Nat} {pending : List RVal
   · have hn : dynCount (setCell H l .dead) k = dynCount H k := by
       simp [dynCount, setCell_cell H l .dead hl, hk]
     have hv : RVal.loc l ≠ RVal.loc k := by intro e; cases e; exact hk rfl
-    simp only [if_neg hv] at h
+    simp only [ite_eq_right hv] at h
     rw [hn]
     omega
 
@@ -269,11 +269,11 @@ def dropAll (H : Heap nc) (pending : List RVal) : Option (Heap nc) :=
   match pending with
   | [] => some H
   | v :: ps =>
-    match h : releaseOne H v ps with
+    match _h : releaseOne H v ps with
     | none => none
     | some (H', ps') => dropAll H' ps'
 termination_by (mass H, pending.length)
-decreasing_by exact releaseOne_decreases h
+decreasing_by exact releaseOne_decreases _h
 
 /-- The complete release loop succeeds on a balanced worklist and consumes
 all pending references while retaining exactly the external/root reference
@@ -282,7 +282,7 @@ theorem dropAll_balance (H : Heap nc) (pending : List RVal) {external : Nat → 
     (hb : Balance H external pending) :
     ∃ H', dropAll H pending = some H' ∧ Balance H' external [] := by
   match hPending : pending with
-  | [] => exact ⟨H, by simp [hPending, dropAll], by simpa [hPending] using hb⟩
+  | [] => exact ⟨H, by simp [dropAll], by simpa [hPending] using hb⟩
   | v :: ps =>
     have hb0 : Balance H external (v :: ps) := by simpa [hPending] using hb
     obtain ⟨H', ps', hstep, hb'⟩ := releaseOne_balance hb0

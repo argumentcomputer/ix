@@ -306,6 +306,22 @@ theorem programDomain_implies_contractProgramDomain {P : Fir.Program} (h : progr
     simp only [hp, Bool.and_eq_true, and_assoc] at he ⊢
     exact ⟨funDomain_implies_contractFunDomain he.1, he.2.1, he.2.2⟩
 
+/-- Normalize a `Fir.Fun`'s surface contract metadata (`result`, `contracts`,
+`letContracts`) to the plain `.shared`/`.many` defaults while preserving its
+execution fields (`key`, `params`, `body`, `vars`, `joins`). -/
+def normalizeFunContracts (fd : Fir.Fun) : Fir.Fun :=
+  { fd with result := .shared, contracts := [], letContracts := [] }
+
+/-- Normalize every function's surface contract metadata in `P`. -/
+def normalizeProgramContracts (P : Fir.Program) : Fir.Program :=
+  { P with funs := P.funs.map normalizeFunContracts }
+
+/-- Normalize surface contract metadata to defaults when non-default contracts are
+present, preserving `P` identically when `programDomain P = true`. Execution semantics
+(`Fir.firRun`, `Own.Plain.eval`) are unchanged (`firFirRun_plainLowerFir`). -/
+def plainLowerFir (P : Fir.Program) : Fir.Program :=
+  { P with funs := if programDomain P then P.funs else P.funs.map normalizeFunContracts }
+
 def checkContractPlainMap (F : Fir.Program) (candidate : Src.NatMap Code) : Bool :=
   contractProgramDomain F && checkBoolPins F && programArrFree F &&
     bodyMapEq (Program.canonical F).bodies candidate

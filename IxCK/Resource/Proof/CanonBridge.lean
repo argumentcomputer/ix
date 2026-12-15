@@ -702,6 +702,78 @@ abbrev ImmTA (env : Env .anon) (sh : Key .anon → Option (List CtorShape)) :=
 abbrev LeafTA (env : Env .anon) (sh : Key .anon → Option (List CtorShape)) :=
   LeafTK env sh (fun _ _ => True)
 
+/-! ## The one-pass telescope walks equal their sequential specs -/
+
+/-- Instantiating with free variables never makes a `∀` head. -/
+private theorem instantiateList_fvars_ne_forallE {acc : List KExpr}
+    (hacc : ∀ v ∈ acc, ∃ i A, v = .fvar i A) :
+    ∀ (t : KExpr), (∀ A B bm, t ≠ .forallE A B bm) →
+      ∀ A B bm, t.instantiateList acc ≠ .forallE A B bm := by
+  intro t ht A B bm h
+  cases t with
+  | forallE A' B' bm' => exact ht A' B' bm' rfl
+  | bvar j =>
+    simp only [Ix.Kernel.Expr.instantiateList] at h
+    split at h
+    · cases h
+    · split at h
+      · rename_i hj
+        obtain ⟨i, A'', hv⟩ := hacc _ (List.getElem_mem hj)
+        rw [hv] at h
+        simp [Ix.Kernel.Expr.instantiateList] at h
+      · cases h
+  | _ => simp [Ix.Kernel.Expr.instantiateList] at h
+
+theorem keptFieldsGo_eq_seq (irr : Nat → KExpr → OracleM Bool) :
+    ∀ (n d : Nat) (t : KExpr) (er : List Bool) (acc : List KExpr),
+      (∀ v ∈ acc, ∃ i A, v = .fvar i A) →
+      keptFieldsGo irr acc n d t er = keptFieldsSeqM irr n d (t.instantiateList acc) er
+  | 0, _, _, _, _, _ => rfl
+  | _ + 1, _, _, [], _, _ => rfl
+  | n + 1, d, t, e :: er, acc, hacc => by
+    cases t with
+    | forallE A B bm =>
+      have ih := keptFieldsGo_eq_seq irr n (d + 1) B er (.fvar d (A.instantiateList acc) :: acc)
+        (by
+          intro v hv
+          rcases List.mem_cons.mp hv with rfl | hv
+          · exact ⟨_, _, rfl⟩
+          · exact hacc v hv)
+      rw [Ix.Kernel.Expr.instantiateList_cons] at ih
+      simp only [keptFieldsGo, keptFieldsSeqM, Ix.Kernel.Expr.instantiateList, ih] <;> rfl
+    | _ =>
+      simp only [keptFieldsGo]
+      simp only [keptFieldsSeqM]
+      split
+      · rename_i A B bm h
+        exact absurd h (instantiateList_fvars_ne_forallE hacc _ (fun _ _ _ h' => by cases h') A B bm)
+      · rfl
+
+theorem keptFieldsM_eq_seq (irr : Nat → KExpr → OracleM Bool) (n d : Nat) (t : KExpr)
+    (er : List Bool) : keptFieldsM irr n d t er = keptFieldsSeqM irr n d t er := by
+  unfold keptFieldsM
+  rw [keptFieldsGo_eq_seq irr n d t er [] (fun _ h => by cases h), Ix.Kernel.Expr.instantiateList_nil]
+
+theorem oIsIrrGo_eq_seq (k : Ix.Kernel.Cached.CoreFnsI .anon) :
+    ∀ (n d : Nat) (T : KExpr) (acc : List KExpr),
+      oIsIrrGo k acc n d T = oIsIrrSeqM k n d (T.instantiateList acc)
+  | 0, _, _, _ => rfl
+  | n + 1, d, T, acc => by
+    have hstep : ∀ (A B : KExpr), oIsIrrGo k [.fvar d A] n (d + 1) B
+        = oIsIrrSeqM k n (d + 1) (B.instantiate1 (.fvar d A)) := by
+      intro A B
+      rw [oIsIrrGo_eq_seq k n (d + 1) B, Ix.Kernel.Expr.instantiateList_cons, Ix.Kernel.Expr.instantiateList_nil]
+    cases T with
+    | forallE A B bm =>
+      rw [oIsIrrGo, oIsIrrGo_eq_seq k n (d + 1) B, Ix.Kernel.Expr.instantiateList_cons]
+      simp only [oIsIrrSeqM, Ix.Kernel.Expr.instantiateList, oWhnfM, pure_bind]
+    | _ => simp only [oIsIrrGo, oIsIrrSeqM, hstep] <;> rfl
+
+theorem oIsIrrM_eq_seq (k : Ix.Kernel.Cached.CoreFnsI .anon) (n d : Nat) (T : KExpr) :
+    oIsIrrM k n d T = oIsIrrSeqM k n d T := by
+  unfold oIsIrrM
+  rw [oIsIrrGo_eq_seq, Ix.Kernel.Expr.instantiateList_nil]
+
 private theorem keptFieldsM_sound {env : Env .anon} {K : Nat → KExpr → Prop}
     {irr : Nat → KExpr → OracleM Bool}
     (hirr : ∀ d A st st' b, CSOK .verified env st → Expr.WScoped d A →
@@ -716,15 +788,18 @@ private theorem keptFieldsM_sound {env : Env .anon} {K : Nat → KExpr → Prop}
         KeptFieldsK env K d t er out ∧
         ∀ p ∈ out, Expr.WScoped p.1 p.2)
   | 0, _, _, _, st, st', res, hs, _, h => by
+    rw [keptFieldsM_eq_seq] at h
     obtain ⟨rfl, rfl⟩ := OracleM_pure_elim h
     exact ⟨hs, fun _ ho => by cases ho⟩
   | _ + 1, d, t, [], st, st', res, hs, _, h => by
+    rw [keptFieldsM_eq_seq] at h
     obtain ⟨rfl, rfl⟩ := OracleM_pure_elim h
     exact ⟨hs, fun out ho => by
       injection ho with hEq; subst hEq
       exact ⟨.nil, fun _ hm => by cases hm⟩⟩
   | m + 1, d, t, e :: er, st, st', res, hs, hw, h => by
-    unfold keptFieldsM at h
+    rw [keptFieldsM_eq_seq] at h
+    unfold keptFieldsSeqM at h
     cases t with
     | forallE A B bm =>
       dsimp only at h
@@ -733,7 +808,8 @@ private theorem keptFieldsM_sound {env : Env .anon} {K : Nat → KExpr → Prop}
       have hwB : Expr.WScoped (d + 1) (B.instantiate1 (.fvar d A)) :=
         Expr.WScoped.instantiate1 hwA 0 hw.2
       obtain ⟨orest, st₁, hr, hrest⟩ := OracleM_bind_elim h
-      obtain ⟨hs₁, hrestSpec⟩ := keptFieldsM_sound hirr m (d + 1) (B.instantiate1 (.fvar d A)) er st st₁ orest hs hwB hr
+      obtain ⟨hs₁, hrestSpec⟩ := keptFieldsM_sound hirr m (d + 1) (B.instantiate1 (.fvar d A)) er st st₁
+        orest hs hwB (by rw [keptFieldsM_eq_seq]; exact hr)
       cases orest with
       | none =>
         obtain ⟨rfl, rfl⟩ := OracleM_pure_elim hrest
@@ -859,7 +935,8 @@ private theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) 
     intro d T st st' b hs hw h
     let k := coreKnotI .verified (Ix.Kernel.mkFEnv env) fuel
     change (oIsIrrM k (n + 1) d T).run st = .ok (b, st') at h
-    unfold oIsIrrM at h
+    rw [oIsIrrM_eq_seq] at h
+    unfold oIsIrrSeqM at h
     obtain ⟨oW, st1, hw1, h1⟩ := OracleM_bind_elim h
     obtain ⟨hs1, hWspec⟩ := oWhnfM_sound henv fuel d hs hw hw1
     cases oW with
@@ -927,7 +1004,8 @@ private theorem oIsIrrM_sound {env : Env .anon} (henv : EnvWF env) (fuel : Nat) 
         simp only [Expr.WScoped] at hwW
         have hwBody : Expr.WScoped (d + 1) (B.instantiate1 (.fvar d A)) :=
           Expr.WScoped.instantiate1 hwW.1 0 hwW.2
-        obtain ⟨hs2, hirrB⟩ := ih (d + 1) _ st1 st' b hs1 hwBody h1
+        obtain ⟨hs2, hirrB⟩ := ih (d + 1) (B.instantiate1 (.fvar d A)) st1 st' b hs1 hwBody
+          (by rw [oIsIrrM_eq_seq]; exact h1)
         exact ⟨hs2, fun hb => .former hredW (hirrB hb)⟩
       | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
         exact hPostSortPi st1 hs1 h1
@@ -1871,9 +1949,7 @@ private theorem readTerm_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
               | .const r _ =>
                 match caseOf r with
                 | some k =>
-                  if all.size ≥ k.arity then
-                    let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-                    return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) cls, cls)
+                  if all.size ≥ k.arity then return (caseApp n h' k all cls, cls)
                   else pure (foldApp h' all cls, cls)
                 | none => pure (foldApp h' all cls, cls)
               | _ => pure (foldApp h' all cls, cls)
@@ -1926,9 +2002,7 @@ private theorem readTerm_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
               | .const r _ =>
                 match caseOf r with
                 | some k =>
-                  if all.size ≥ k.arity then
-                    let alts := k.alts.map fun a => all[a.alt]?.getD .irr
-                    return (.case k (all[k.major]?.getD .irr) alts (all.extract k.arity all.size) cls, cls)
+                  if all.size ≥ k.arity then return (caseApp n h' k all cls, cls)
                   else pure (foldApp h' all cls, cls)
                 | none => pure (foldApp h' all cls, cls)
               | _ => pure (foldApp h' all cls, cls)
@@ -2295,7 +2369,7 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
           | _, some (.defn d) =>
             let runnable := d.kind == .defn && d.safety == .safe
             if isExtern rd.s r then externAt x d.typ (rootKey base)
-            else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
+            else if runnable then readBody x (caseOrTree rd.s rt 16) readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
             else stuckDefAt x d (rootKey base)
           | _, _ => throw "no constant at this reference" : Except String RunDef) = .ok d),
       (do
@@ -2331,7 +2405,7 @@ private theorem readDef_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom)
           | _, some (.defn d) =>
             let runnable := d.kind == .defn && d.safety == .safe
             if isExtern rd.s r then externAt x d.typ (rootKey base)
-            else if runnable then readBody x caseOf readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
+            else if runnable then readBody x (caseOrTree rd.s rt 16) readFuel bodies d.typ d.value (rootKey base) (rootKey (base + 1))
             else stuckDefAt x d (rootKey base)
           | _, _ => throw "no constant at this reference" : Except String RunDef) = .ok d := by
     intro h1
@@ -2562,7 +2636,7 @@ private theorem readEquation_withCl {Dom : KExpr → Prop} (hDom : ClosedDom Dom
               obtain ⟨_, c9, hsk, h9⟩ := cb_RM_bind_elim h8
               obtain ⟨⟨rhs, rc0⟩, c10, hrhs, h10⟩ := cb_RM_bind_elim h9
               have href' : ClassifierRefinesOn Dom x.cl cl₂ := hxcl ▸ href
-              have hrhs2 := readTerm_withCl hDom (caseShape rd.s targets 16) hmr href' n ctx lastArg c9 (rhs, rc0) c10 hctx hrhs
+              have hrhs2 := readTerm_withCl hDom (caseOrTree rd.s targets 16) hmr href' n ctx lastArg c9 (rhs, rc0) c10 hctx hrhs
               refine cb_RM_bind_ok hfor
                 (cb_RM_bind_ok (cb_RM_lift_ok htyKEq)
                   (cb_RM_bind_ok (cb_RM_lift_ok hrc2)

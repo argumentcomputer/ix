@@ -38,7 +38,7 @@ theorem primResult_immediate {F : Fir.Program} {H : Heap}
       | nat n =>
         simp only [hs, Result.ok.injEq] at hresult
         subst w
-        exact ⟨.lit (.nat n), by simp [hs], Proof.den_lit H _, by intro l; simp⟩
+        exact ⟨.lit (.nat n), by simp, Proof.den_lit H _, by intro l; simp⟩
       | bool b =>
         simp only [hs] at hresult ⊢
         cases hpin : (if b then F.known.boolTrue else F.known.boolFalse) with
@@ -53,7 +53,7 @@ theorem primResult_immediate {F : Fir.Program} {H : Heap}
               simp [Fir.CtorInfo.fieldless, ha]
             simp only [hi, Option.map_some, Result.ofOption, Result.ok.injEq] at hresult
             subst w
-            exact ⟨.ctor0 info, by simp [hpin, ctor0Of, hi, hfieldless, Result.ofOption],
+            exact ⟨.ctor0 info, by simp [ctor0Of, hi, hfieldless, Result.ofOption],
               Proof.den_ctor0 H _, by intro l; simp⟩
 
 theorem natArgs_immediate : ∀ {vs : List RVal} {ns : List Nat},

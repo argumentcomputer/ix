@@ -49,7 +49,7 @@ theorem cursor_field_address (address : Word) {fields visited : Nat}
       address + UInt64.ofNat (8+8*visited) := by
   unfold nextFieldAddress
   have hs : UInt64.ofNat (fields+1) - 1 = UInt64.ofNat fields := by
-    simpa using small_word_sub (a := fields+1) (b := 1) (by omega) (by omega)
+    exact small_word_sub (a := fields+1) (b := 1) (by omega) (by omega)
   rw [hs, small_word_sub (by omega) (by omega)]
   have hn : fields - (fields-visited) = visited := by omega
   rw [hn]

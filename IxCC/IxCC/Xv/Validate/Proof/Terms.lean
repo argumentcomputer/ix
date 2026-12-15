@@ -129,7 +129,7 @@ theorem read_goto (regs : Xl.Regs) (fr : Xl.Frame) (L j : Nat) :
   funext l; cases l <;> rfl
 
 /-- An Xv edge taken. -/
-theorem takeEdge_next {f : Func VReg} {s s' : Lir.State} {fr : Lir.Frame} {rest : List Lir.Frame}
+theorem takeEdge_next {f : Func VReg} {s s' : Xv.State} {fr : Lir.Frame} {rest : List Lir.Frame}
     {ρ : Env} {e : Edge VReg} {c : Bool} (h : Xv.takeEdge f s fr rest ρ e = .next s' c) :
     ∃ vals b' ρ', Xv.readAll ρ e.args = some vals ∧ f.blocks[e.target]? = some b' ∧
       Lir.bindParams ρ b'.params vals = some ρ' ∧
