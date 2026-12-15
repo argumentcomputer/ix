@@ -110,12 +110,15 @@ public def run : IO UInt32 := do
       s!"direct claim statement missing '{needle}':\n{directStmt}"
 
   let compDirectStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .compiledDirect true))
-  for needle in ["kind: check-env", "compiled_ixvm_certified_fields8_withCap_fused_fromExport_perChip",
+  -- Standalone `ix verify` does not replay the offline linked-program and translation
+  -- checks, so the compiled direct line names no theorem and cites the related
+  -- single-run result instead (`ClaimPolicy.theoremLine`, `compiledTypingScope`).
+  for needle in ["kind: check-env",
+      "theorem: none; standalone ix verify does not replay the offline linked program",
+      "IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
       "~124b classical byte-ROM"] do
     ensure (has compDirectStmt needle)
       s!"compiled direct claim statement missing '{needle}':\n{compDirectStmt}"
-  ensure (!has compDirectStmt "theorem: none")
-    s!"compiled direct claim statement unexpectedly printed theorem: none:\n{compDirectStmt}"
 
   let aggrStmt ← IO.ofExcept (Ix.Cli.ClaimPolicy.statement claim (route := .aggregate))
   for needle in ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
