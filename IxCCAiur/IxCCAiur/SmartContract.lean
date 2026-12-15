@@ -5,6 +5,9 @@ import IxCCAiur.SmartContract.Pipeline
 import IxCCAiur.SmartContract.ProbSoundness
 import IxCCAiur.SmartContract.Soundness
 import IxCCAiur.SmartContract.Smoke
+import IxCCAiur.SmartContract.Verify
+import IxCCAiur.SmartContract.Manifest
+import IxCCAiur.SmartContract.Store
 
 /-! # Certified Smart Contract Pipeline (`IxCCAiur.SmartContract`)
 
@@ -34,4 +37,9 @@ with machine-checked theorems binding contract source code to its verifying key:
    back to the compiled Ixon constant in `IxCK`'s model.
 6. `IxCCAiur.SmartContract.Smoke`: executable verification suite covering constant-product AMM,
    payment-channel escrow, rate-limited treasury, multi-function, table-free, and negative-control
-   contracts. -/
+   contracts.
+7. `IxCCAiur.SmartContract.Verify`, `Manifest`, `Store`, and the standalone executable root
+   `IxCCAiur.SmartContract.Cli` (`ix-contract`, listed in `lakefile.toml` because `Smoke`
+   already defines `_root_.main`): pure-Lean Multi-STARK call and state-transition verifier
+   with machine-checked soundness bridges, canonical JSON bundle manifests, trustless local
+   store and source re-verification, and the standalone `ix-contract` native CLI. -/
