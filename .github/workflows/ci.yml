@@ -861,7 +861,7 @@ jobs:
       - name: Build host libraries and test executables
         run: |
           lake build --wfail \
-            Ix ix ix-compile IxTests kernel-check-ixe EntryCaseFixtures \
+            Ix ix ixck ix-compile IxTests kernel-check-ixe kernel-depth-case EntryCaseFixtures \
             ixon-tests ixon-primitives \
             Apps.ZKVoting.Prover
       - name: Check verifier binary linkage & build hygiene
@@ -872,7 +872,7 @@ jobs:
         env:
           IX_REQUIRE_PINNED_IXVM_C: "1"
         run: |
-          cargo test --locked -p ix-prover --lib pinned_ixvm_c_artifact_locates_all_pure_verify_store_handles
+          cargo test --release --locked -p ix-prover --lib pinned_ixvm_c_artifact_locates_all_pure_verify_store_handles
       - name: Record built revision
         env:
           BUILT_SHA: ${{ github.sha }}
@@ -909,7 +909,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail IxTests ixon-primitives ixon-tests
+            lake build --wfail ix IxTests kernel-check-ixe kernel-depth-case ixon-primitives ixon-tests
           fi
       - name: Check CI path-filter coverage of closure manifests, docs, and TCB disjointness
         run: |
@@ -955,7 +955,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail IxTests ix-compile
+            lake build --wfail ix ixck ix-compile IxTests kernel-check-ixe
           fi
       - name: Compare Lean kernel acceptance with recorded IxCK verdicts
         run: lake env python3 Scripts/CheckIxckDifferential.py
@@ -1046,7 +1046,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail IxTests
+            lake build --wfail ix IxTests kernel-check-ixe
           fi
       - name: Run Init+Std reference, fidelity (reusing artifact) and reader coverage
         run: lake env .lake/build/bin/IxTests --tier ci:landing-initstd-cli
@@ -1082,7 +1082,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail IxTests
+            lake build --wfail ix IxTests kernel-check-ixe
           fi
       - name: Run compiler closures and acceleration pins
         run: lake env .lake/build/bin/IxTests --tier ci:compiler-closures
@@ -1118,7 +1118,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail IxTests Apps.ZKVoting.Prover
+            lake build --wfail ix IxTests Apps.ZKVoting.Prover
           fi
       - name: Run misc suites and ZK voting prover
         run: |
@@ -1291,7 +1291,9 @@ jobs:
     # Warm runs take up to about 40 minutes. Fail a stalled build well before
     # GitHub's 6-hour limit.
     timeout-minutes: 120
-    runs-on: runs-on=${{ github.run_id }}-formal-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    # Fresh 200 GB lineage: `.lake` + `target` + `IxCC/.lake` + `IxCCAiur/.lake`
+    # + subpackage caches filled the former 100 GB disk (97.9/97.9 GB ENOSPC).
+    runs-on: runs-on=${{ github.run_id }}-formal-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1396,7 +1398,7 @@ jobs:
     needs: [changes, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
     timeout-minutes: 120
-    runs-on: runs-on=${{ github.run_id }}-formal-unit-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-formal-unit-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1434,7 +1436,8 @@ jobs:
         run: |
           if [ "$(cat .lake/formal-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail \
-              fri-security verify-multistark aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
+              ix formal-keys fri-security verify-multistark formal-package-tests \
+              aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
               aiur/trace_tests aiur/u32_tests ixvm_a/ixvm-a
             cargo build --release --locked -p ixvm --features parallel --bin ixvm --bin ixvm-proof
           fi
@@ -1448,13 +1451,13 @@ jobs:
           lake env lean --run Scripts/CheckVerifierLinkage.lean --self-test
           lake env lean --run Scripts/CheckVerifierLinkage.lean --require-binaries
           lake env .lake/build/bin/verify-multistark --self-test
-          cargo test --locked -p stark-shrinker --test param_mirror
+          cargo test --release --locked -p stark-shrinker --test param_mirror
       - name: Check Aiur advice sites and exercise the word constraints inside BLAKE3
         run: |
           python3 Scripts/CheckAiurAdvice.py
           export IX_AIUR_HINT_FIXTURE="$RUNNER_TEMP/aiur-hash-hints.ixa"
           lake env lean --run Scripts/ExportHintFixture.lean "$IX_AIUR_HINT_FIXTURE"
-          cargo test --locked -p aiur --features native --lib hash_rejects_corrupt_word_hints -- --ignored
+          cargo test --release --locked -p aiur --features native --lib hash_rejects_corrupt_word_hints -- --ignored
       - name: Run Aiur axiom sweep, unit tests and formal-package-tests
         run: |
           lake env Aiur/.lake/build/bin/axiom_sweep Aiur
@@ -1623,7 +1626,7 @@ jobs:
     needs: [changes, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
     timeout-minutes: 120
-    runs-on: runs-on=${{ github.run_id }}-formal-check-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-formal-check-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1724,7 +1727,7 @@ jobs:
           key: formal-hosts-v1-x86-64-v4-${{ github.sha }}
           fail-on-cache-miss: true
       - name: Build IxVMTests
-        run: lake build --wfail IxVMTests
+        run: lake build --wfail IxVMTests EntryCaseFixtures
       - name: Run ci:ixvm tier (IxVM-A)
         env:
           IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
@@ -1792,7 +1795,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           if [ "$(cat .lake/host-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
-            lake build --wfail IxTests
+            lake build --wfail ix IxTests
           fi
       - name: Run ci:binding-proof tier
         env:
@@ -1865,9 +1868,10 @@ jobs:
     if: needs.changes.outputs.run_ixcc_aiur == 'true'
     permissions:
       contents: read
-    runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-100gb:100gb/extras=s3-cache
-    # Raised from 60: IxCCAiurRefine pulls IxVM_A_Refinement into this build.
-    timeout-minutes: 120
+    runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-100gb:100gb/extras=s3-cache
+    # Raised to 180 on 32 vCPU: IxCCAiur build + KernelReplay + Step 16 pin/translate
+    # closure checks exceeded 120 min on 16 vCPU.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1946,7 +1950,7 @@ jobs:
           pinned_e2e=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean)
           test -n "$pinned_e2e"
           printf '%s  Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt\n' "$pinned_e2e" | sha256sum -c -
-          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 8 \
+          lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean --jobs 16 \
             --tree IxCCAiur/IxCCAiur:IxCCAiur
           lean --run Scripts/CheckNonVacuityWitnesses.lean --check
       - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure (IX-38)

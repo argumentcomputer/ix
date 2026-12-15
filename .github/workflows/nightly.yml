@@ -18,7 +18,7 @@ concurrency:
 jobs:
   nightly-sweeps:
     name: Nightly full IxVM & BLAKE3 sweeps
-    runs-on: runs-on=${{ github.run_id }}-nightly-sweeps-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-nightly-sweeps-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,7 +200,7 @@ jobs:
   # unchecked declarations.
   nightly-kernel-replay:
     name: Nightly full-deps KernelReplay
-    runs-on: runs-on=${{ github.run_id }}-nightly-replay-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-nightly-replay-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -256,7 +256,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [compact, balanced]
-    runs-on: runs-on=${{ github.run_id }}-nightly-ep1-${{ matrix.profile }}-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-nightly-ep1-${{ matrix.profile }}-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-200gb:200gb/extras=s3-cache
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
