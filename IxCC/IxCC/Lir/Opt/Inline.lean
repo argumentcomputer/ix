@@ -374,6 +374,7 @@ def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
   | none => none
   | some caller =>
       let inLoop := loopBlockSet caller
+      let callerWeighted := funcWeightedBlockCount caller
       (List.range caller.blocks.size).findSome? fun b =>
         match caller.blocks[b]? with
         | none => none
@@ -406,7 +407,7 @@ def findHelperCallSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                         let leafLoop := hot && isReadOnlyLoopLeaf callee
                         let maxCaller := if leafLoop then maxLoopLeafCallerBlocks else 200
                         if (smallEnough || leafLoop) &&
-                           caller.blocks.size + callee.blocks.size + 1 ≤ maxCaller &&
+                           callerWeighted + weightedBlks + 1 ≤ maxCaller &&
                            !funcCallsFun callee gi &&
                            funcHasRet callee &&
                            calleeInlineOk callee as.length rs.length then
@@ -426,6 +427,7 @@ def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
   | none => none
   | some caller =>
       let isWrapper := caller.blocks.size ≤ 2
+      let callerWeighted := funcWeightedBlockCount caller
       (List.range caller.blocks.size).findSome? fun b =>
         match caller.blocks[b]? with
         | none => none
@@ -439,6 +441,7 @@ def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                 | some callee =>
                     let hotBlks := funcHotBlockCount callee
                     let hotStmts := funcHotStmtCount callee
+                    let weightedBlks := weightedBlockCount callee.blocks.size hotBlks
                     let hasNonRcStore := funcHasHotNonRcStore callee
                     let recOk :=
                       if gi == fi then !funcCallsFunNonTail callee fi
@@ -451,7 +454,7 @@ def findTailHelperSite (p : Program) (fi : FunId) (deny : CopyDeny := .leaf) : O
                         if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
                         else hotBlks ≤ 8 && hotStmts ≤ 24
                     if smallEnough &&
-                       caller.blocks.size + callee.blocks.size ≤ 200 &&
+                       callerWeighted + weightedBlks ≤ 200 &&
                        recOk &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then

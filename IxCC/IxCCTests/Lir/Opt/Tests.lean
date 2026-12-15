@@ -1,4 +1,5 @@
 import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Producer
 import IxCC.Lir.Print
 import IxCC.Backend
 import IxCCTests.Lir.Gen
@@ -437,6 +438,136 @@ def unitRotateLeaParity : IO Unit := do
       let brCount := q.funcs[0]!.blocks.foldl (fun n b => match b.term with | .br .. => n + 1 | _ => n) 0
       unless brCount == 1 do throw s!"expected redundant tag branch to fold (1 .br left), got {brCount}"
 
+/-- Build `2 * nSteps + 1` cold blocks with unique predecessors (no critical edges). -/
+private def mkColdLadder (base nSteps tagBase : Nat) : List Block :=
+  let steps := (List.range nSteps).foldr (init := []) fun k acc =>
+    let lbl := base + 2 * k
+    let tag := UInt64.ofNat (tagBase + k)
+    { params := [], body := #[], cold := true
+      term := .br .eq .w64 (.v 0) (.imm tag) ⟨lbl + 2, []⟩ ⟨lbl + 1, []⟩ } ::
+    { params := [], body := #[], cold := true, term := .ret [.imm tag] } :: acc
+  steps ++ [{ params := [], body := #[], cold := true, term := .ret [.v 0] }]
+
+/-- Hot loop caller `f0(n, flag)` with `2 * nSteps + 1` reachable cold blocks. -/
+private def mkColdLoopCaller (nSteps : Nat) : Func :=
+  let hot : List Block := [
+    { params := [], body := #[], term := .br .ne .w64 (.v 1) (.imm 0) ⟨5, []⟩ ⟨1, []⟩ },
+    { params := [], body := #[], term := .jump ⟨2, [.imm 0, .imm 0]⟩ },
+    { params := [2, 3], body := #[], term := .br .ult .w64 (.v 2) (.v 0) ⟨3, []⟩ ⟨4, []⟩ },
+    { params := []
+      body := #[
+        .call [4] 1 [.v 2, .v 1],
+        .assign 5 (.bin .add .w64 (.v 3) (.v 4)),
+        .assign 6 (.bin .add .w64 (.v 2) (.imm 1))
+      ]
+      term := .jump ⟨2, [.v 6, .v 5]⟩ },
+    { params := [], body := #[], term := .ret [.v 3] }
+  ]
+  mkFunc [0, 1] 1 (hot ++ mkColdLadder 5 nSteps 1000).toArray "cold_caller"
+
+/-- Two-hot-block helper `f1(a, flag)` with `2 * mSteps + 1` reachable cold blocks. -/
+private def mkColdHelperCallee (mSteps : Nat) : Func :=
+  let hot : List Block := [
+    { params := [], body := #[], term := .br .ne .w64 (.v 1) (.imm 0) ⟨2, []⟩ ⟨1, []⟩ },
+    { params := []
+      body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 1))]
+      term := .ret [.v 2] }
+  ]
+  mkFunc [0, 1] 1 (hot ++ mkColdLadder 2 mSteps 2000).toArray "cold_helper"
+
+private def coldWeightedHelperProg : Program :=
+  { main := 0, funcs := #[mkColdLoopCaller 60, mkColdHelperCallee 45] }
+
+private def coldWeightedTailProg : Program :=
+  let wrap := mkFunc [0, 1] 1 #[
+    { params := [], body := #[], term := .tail 1 [.v 0, .v 1] }
+  ] "cold_tail_wrap"
+  { main := 0, funcs := #[wrap, mkColdHelperCallee 100] }
+
+private def hotOverCapHelperProg : Program :=
+  let pad := 196
+  let chain : List Block := (List.range pad).map fun k =>
+    { params := [], body := #[], term := .jump ⟨k + 1, []⟩ }
+  let loop : List Block := [
+    { params := [], body := #[], term := .jump ⟨pad + 1, [.imm 0, .imm 0]⟩ },
+    { params := [2, 3], body := #[]
+      term := .br .ult .w64 (.v 2) (.v 0) ⟨pad + 2, []⟩ ⟨pad + 3, []⟩ },
+    { params := []
+      body := #[
+        .call [4] 1 [.v 2, .v 1],
+        .assign 5 (.bin .add .w64 (.v 3) (.v 4)),
+        .assign 6 (.bin .add .w64 (.v 2) (.imm 1))
+      ]
+      term := .jump ⟨pad + 1, [.v 6, .v 5]⟩ },
+    { params := [], body := #[], term := .ret [.v 3] }
+  ]
+  let callee := mkFunc [0, 1] 1 #[
+    { params := [], body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 1))], term := .ret [.v 2] }
+  ] "hot_helper"
+  { main := 0, funcs := #[mkFunc [0, 1] 1 (chain ++ loop).toArray "hot_caller", callee] }
+
+private def coldOverWeightedCapProg : Program :=
+  { main := 0, funcs := #[mkColdLoopCaller 300, mkColdHelperCallee 100] }
+
+private def countFunCalls (F : Func) : Nat :=
+  F.blocks.foldl (init := 0) fun acc b =>
+    acc + b.body.foldl (init := 0) fun n s =>
+      match s with | .call .. => n + 1 | _ => n
+
+private def countFunTails (F : Func) : Nat :=
+  F.blocks.foldl (init := 0) fun acc b =>
+    match b.term with | .tail .. => acc + 1 | _ => acc
+
+-- Cold-heavy helper whose raw caller+callee block count exceeds 200 is admitted by the
+-- weighted block cap, inlined cleanly, and replayed through `Lir.Opt.replayTrace`.
+#guard
+  let p := coldWeightedHelperProg
+  let f0 := p.funcs[0]!
+  let f1 := p.funcs[1]!
+  let inlOk := match inlineCallSite p 0 3 0 with
+    | none => false
+    | some q => q.wellFormed && Lir.Opt.check q (Lir.Opt.runLocal q)
+  let (qOpt, tr) := Lir.Opt.runTraced p .leaf
+  let replayOk := match Lir.Opt.replayTrace .leaf p tr with
+    | .ok q' => q' == qOpt
+    | .error _ => false
+  p.wellFormed &&
+  f0.blocks.size + f1.blocks.size + 1 > 200 &&
+  funcWeightedBlockCount f0 + funcWeightedBlockCount f1 + 1 ≤ 200 &&
+  findHelperCallSite p 0 == some (3, 0) &&
+  inlOk &&
+  replayOk &&
+  qOpt.wellFormed &&
+  countFunCalls qOpt.funcs[0]! == 0
+
+-- Cold-heavy tail helper whose raw block count exceeds 200 is admitted by the weighted cap.
+#guard
+  let p := coldWeightedTailProg
+  let f0 := p.funcs[0]!
+  let f1 := p.funcs[1]!
+  let inlOk := match inlineTailSite p 0 0 with
+    | none => false
+    | some q => q.wellFormed && Lir.Opt.check q (Lir.Opt.runLocal q)
+  let (qOpt, tr) := Lir.Opt.runTraced p .leaf
+  let replayOk := match Lir.Opt.replayTrace .leaf p tr with
+    | .ok q' => q' == qOpt
+    | .error _ => false
+  p.wellFormed &&
+  f0.blocks.size + f1.blocks.size > 200 &&
+  funcWeightedBlockCount f0 + funcWeightedBlockCount f1 ≤ 200 &&
+  findTailHelperSite p 0 == some 0 &&
+  inlOk &&
+  replayOk &&
+  qOpt.wellFormed &&
+  countFunTails qOpt.funcs[0]! == 0
+
+-- Zero-cold callers past 200 hot blocks and cold-heavy callers past the weighted cap are rejected.
+#guard
+  hotOverCapHelperProg.wellFormed &&
+  (findHelperCallSite hotOverCapHelperProg 0).isNone &&
+  coldOverWeightedCapProg.wellFormed &&
+  (findHelperCallSite coldOverWeightedCapProg 0).isNone
+
 /-- Structural passes: helper/self inlining (with `.tail` in callee), odd versioning, unrolling, if-conversion. -/
 def unitStructural : IO Unit := do
   -- 5a. Helper inlining where callee ends in `.tail`!
@@ -471,6 +602,14 @@ def unitStructural : IO Unit := do
       | .error e => throw (IO.userError s!"[inline-tail-callee] {e}")
       | .ok () => pure ()
   expectOk "inline-tail-callee-full" pInlineTail [[0], [1], [5], [42]]
+  expectOk "inline-cold-weighted-helper" coldWeightedHelperProg [[0, 0], [5, 0], [10, 0], [1005, 1]]
+    fun q => do
+      unless countFunCalls q.funcs[0]! == 0 do
+        throw s!"expected cold-weighted helper to inline, got {countFunCalls q.funcs[0]!} calls"
+  expectOk "inline-cold-weighted-tail" coldWeightedTailProg [[0, 0], [5, 0], [2003, 1]]
+    fun q => do
+      unless countFunTails q.funcs[0]! == 0 do
+        throw s!"expected cold-weighted tail to inline, got {countFunTails q.funcs[0]!} tails"
 
   -- 5b. Self-recursive peeling (`fib`-shaped function)
   let pSelfFib := mkProg <| mkFunc [0] 1 #[
