@@ -2,6 +2,7 @@ import IxCCTests.KernelFront.Reference
 import IxCCTests.Support.Bound
 import IxCCTests.Src.Support
 import IxCC.Recheck
+import IxCC.Src.AutoHints
 
 /-! # The annotator's λ-runs against the per-λ reference
 
@@ -112,29 +113,42 @@ def compareInput (label : String) (inp : Recheck.Input) (t : Tally) : IO Tally :
           | none => t'
     return t
 
-/-- Ingress with every root of the sidecar; where that is refused, each named root alone. -/
-def compareBytes (label : String) (bytes : ByteArray) (json : Lean.Json) (t : Tally) : IO Tally := do
-  match Recheck.ingress bytes json [] with
+/-- Ingress with `roots` (or every root of the sidecar when `roots` is empty); where that is
+refused, each named root alone. -/
+def compareBytes (label : String) (bytes : ByteArray) (json : Lean.Json) (t : Tally)
+    (roots : List String := []) : IO Tally := do
+  match Recheck.ingress bytes json roots with
   | .ok inp => compareInput label inp t
-  | .error _ =>
-    let names : List String := match Src.Hints.ofK1Json json with
-      | .ok h => h.roots.toList.filterMap fun (r : IxCC.Ixon.Address × Option String) => r.2
-      | .error _ => []
+  | .error e =>
+    let names : List String :=
+      if !roots.isEmpty then roots
+      else match Src.Hints.ofK1Json json with
+        | .ok h => h.roots.toList.filterMap fun (r : IxCC.Ixon.Address × Option String) => r.2
+        | .error _ => []
     let mut t := t
     for n in names do
       match Recheck.ingress bytes json [n] with
       | .ok inp => t ← compareInput s!"{label} ({n})" inp t
-      | .error _ => t := { t with ingressRefused := t.ingressRefused + 1 }
-    if names.isEmpty then t := { t with ingressRefused := t.ingressRefused + 1 }
+      | .error e' =>
+        IO.eprintln s!"  ingress refused {label} ({n}): {e'.render.take 200}"
+        t := { t with ingressRefused := t.ingressRefused + 1 }
+    if names.isEmpty then
+      IO.eprintln s!"  ingress refused {label}: {e.render.take 200}"
+      t := { t with ingressRefused := t.ingressRefused + 1 }
     return t
 
-/-- Every committed closure the caller gives (with its sidecar). -/
-def onClosures (closures : Array (System.FilePath × System.FilePath)) : IO Tally := do
+/-- Every committed closure the caller gives (with its sidecar and optional explicit roots). -/
+def onClosures (closures : Array (System.FilePath × System.FilePath × List String)) : IO Tally := do
   let mut t : Tally := {}
-  for (path, sidecar) in closures do
+  for (path, sidecar, roots) in closures do
     let bytes ← IO.FS.readBinFile path
     let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile sidecar))
-    t ← compareBytes path.toString bytes json t
+    let json ←
+      if roots.isEmpty then pure json
+      else
+        let env ← IO.ofExcept (IxCC.Ixon.V3.decodeAnonymousEnv bytes)
+        pure (← IO.ofExcept (Src.AutoHints.normalizeEquationsJson env json roots)).1
+    t ← compareBytes path.toString bytes json t roots
   return t
 
 /-! ## Adversarial programs -/
@@ -259,11 +273,11 @@ def Tally.render (t : Tally) : String :=
     {t.newMs} ms (per λ-run) against {t.oldMs} ms (per λ)"
 
 /-- The suite part: the committed closures, then the adversarial programs. -/
-def run (a : Assert) (closures : Array (System.FilePath × System.FilePath)) : IO (Array String) := do
+def run (a : Assert) (closures : Array (System.FilePath × System.FilePath × List String)) : IO (Array String) := do
   let c ← onClosures closures
   for d in c.differences do IO.eprintln s!"  {d}"
   expect a (c.differences.isEmpty && c.ingressRefused == 0 && c.programs ≥ closures.size)
-    s!"λ-runs: the committed closures: {c.differences.size} differences"
+    s!"λ-runs: the committed closures: {c.render}"
   let v ← adversarial
   for d in v.differences do IO.eprintln s!"  {d}"
   expect a (v.differences.isEmpty && v.ingressRefused == 0 && v.conditional > 0 && v.runInner > 100)

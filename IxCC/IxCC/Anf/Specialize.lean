@@ -462,13 +462,17 @@ def specialize (src : Program) (inv : Nat) (fkey : Key.GKey) (defs : Src.NatMap 
                   specs := st.specs + 1 }
     return some (s, args)
   -- a specialisation this run made with this key is shared when it is exactly
-  -- the one this site would build (same arity and body, calling itself); the
-  -- input's globals never are (a later caller's rewrite may change them)
-  match st.prog.globalList.find? (fun (s', gd') => decide (src.size ≤ s') && decide (gd'.key = key)) with
+  -- the one this site would build (same arity and body, calling itself); if any
+  -- existing global already carries `key` (either from the input program or from
+  -- this run with a different body), decline to specialise rather than minting a
+  -- duplicate `GKey` (violating `WellScoped.keys`)
+  match st.prog.globalList.find? (fun (_, gd') => decide (gd'.key = key)) with
   | some (s, gd') =>
-    let spec ← liftM (buildSpec src defs t roots g gd key s)
-    if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then return some (s, args)
-    else create
+    if src.size ≤ s then
+      let spec ← liftM (buildSpec src defs t roots g gd key s)
+      if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then return some (s, args)
+      else return none
+    else return none
   | none => create
 where
   liftM {α : Type} (x : Except String α) : M α := StateT.lift x

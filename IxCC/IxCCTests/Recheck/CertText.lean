@@ -64,13 +64,28 @@ def cases : IO (Array Case) := do
                         equations := dir / "consumer.equations.json", roots := [root] }
   return out
 
-/-- Ingress as `ixcc compile` runs it (`Cli.readInputs`, then `Recheck.ingress`). -/
-def ingressOf (c : Case) : IO (Except Err Input) := do
+/-- Ingress as `ixcc compile` runs it (`Cli.readInputs`, then `Recheck.ingress`), memoizing
+`defaultModeCheck` per closure path so multi-root `.ixe` files check modes once. -/
+def ingressOf (c : Case)
+    (mcCache : IO.Ref (Std.HashMap FilePath IxCC.Src.KernelFront.ModeCheckHook)) :
+    IO (Except Err Input) := do
   let bytes ← IO.FS.readBinFile c.closure
   let text ← IO.FS.readFile c.equations
+  let mcHook ← match (← mcCache.get)[c.closure]? with
+    | some h => pure h
+    | none =>
+      let h : IxCC.Src.KernelFront.ModeCheckHook :=
+        match (IxCC.Ixon.V3.decodeAnonymousEnv bytes).bind fun env =>
+            (IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "" with
+        | .ok acc =>
+          let res := IxCC.Src.KernelFront.defaultModeCheck acc
+          fun _ => res
+        | .error _ => IxCC.Src.KernelFront.defaultModeCheck
+      mcCache.modify (·.insert c.closure h)
+      pure h
   match Src.Hints.checkJsonText text >>= fun () => Json.parse text with
   | .error e => return .error { stage := .ingress, code := "hints", message := s!"{c.equations}: {e}" }
-  | .ok json => return ingress bytes json c.roots
+  | .ok json => return ingress bytes json c.roots (modeCheck := mcHook)
 
 def modes : List (String × Cli.RcMode) := [("off", .off), ("on", .on), ("auto", .auto)]
 
@@ -83,10 +98,11 @@ structure Counts where
 
 /-- **Every root**, under every mode: what `compile` writes, `check-cert` accepts. -/
 def everyRoot (r : IO.Ref Nat) : IO Counts := do
+  let mcCache ← IO.mkRef ({} : Std.HashMap FilePath IxCC.Src.KernelFront.ModeCheckHook)
   let mut n : Counts := {}
   for c in ← cases do
     n := { n with roots := n.roots + 1 }
-    match ← ingressOf c with
+    match ← ingressOf c mcCache with
     | .error _ => n := { n with ingressDeclined := n.ingressDeclined + 1 }
     | .ok inp =>
       let cfg := Config.forInput {} inp
@@ -124,7 +140,8 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   expect r (!(← obj.pathExists) && !(← cert.pathExists)) "deep240 --rc on: an object or a certificate was written"
   let case240 : Case := { label := "deep240", closure := dir / "anonymous.ixe"
                           equations := dir / "consumer.equations.json", roots := ["IxCCTests.Cert.Deep.deep240"] }
-  let .ok inp ← ingressOf case240 | do fail r "deep240: ingress refused"; return out
+  let mcCache ← IO.mkRef ({} : Std.HashMap FilePath IxCC.Src.KernelFront.ModeCheckHook)
+  let .ok inp ← ingressOf case240 mcCache | do fail r "deep240: ingress refused"; return out
   let cfg := Config.forInput {} inp
   match Cli.compileText .on cfg inp with
   | .ok _ => fail r "deep240 --rc on: compiled"

@@ -355,7 +355,7 @@
                 [ -x "$f" ] || continue
                 makeWrapper "$f" "$out/bin/$(basename "$f")" \
                   --set LEAN_SYSROOT "${lean}" \
-                  --set LEAN_PATH "${
+                  --suffix LEAN_PATH : "${
                     pkgs.lib.concatStringsSep ":" (
                       [
                         "${drv}/.lake/build/lib/lean"
