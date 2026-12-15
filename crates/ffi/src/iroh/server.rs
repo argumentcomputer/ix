@@ -70,10 +70,8 @@ pub async fn serve() -> n0_error::Result<()> {
   // Honor `RUST_LOG` if set, otherwise default to `info`.
   let filter = EnvFilter::try_from_default_env()
     .unwrap_or_else(|_| EnvFilter::new("info"));
-  let _ = tracing_subscriber::registry()
-    .with(fmt::layer())
-    .with(filter)
-    .try_init();
+  let _ =
+    tracing_subscriber::registry().with(fmt::layer()).with(filter).try_init();
   let secret_key = {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)
