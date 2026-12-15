@@ -69,6 +69,9 @@ structure CellTables extends RawTables where
   /-- The tagged registers whose certified bound is below `2^64`: each holds an immediate or a
   one-limb leaf cell, which `untagW .w64` reads as a raw word. -/
   below64 : FunId → VReg → Bool := fun _ _ => false
+  /-- The tagged registers whose certified variable shape is strictly below `2^63`: each always
+  holds a tagged immediate, never a heap-allocated leaf cell. -/
+  below63 : FunId → VReg → Bool := fun _ _ => false
   /-- The parameters of each callee that saturate (`coerceAtSat`): a raw 64-bit index, size or
   bound of an array procedure, where every natural from `2^64` on means the same as `2^64 - 1`
   because no array has `2^63` elements. A missing entry does not saturate. -/
@@ -131,11 +134,13 @@ def immVarsOf (raw : VReg → Option Src.Width) (fd : Cfg.Fun) : Src.NatSet :=
     | _ => s
 
 /-- Whether a call `g as` in function `f` is a reference-count marker (`inc`, `dec`, or `freeLeaf`)
-on a register statically known to hold an immediate (`R.immVar f y`), so the call is a no-op. -/
+on a register known to hold an immediate (`R.immVar f y` or `R.below63 f y`), so the call is a
+no-op. -/
 def isElidedRcCall (R : CellTables) (f : FunId) (g : FunId) (as : List Fir.Arg) : Bool :=
   match as with
-  | [.var y, _] => R.slow.inc == some g && R.immVar f y
-  | [.var y] => (R.slow.dec == some g || R.slow.freeLeaf == some g) && R.immVar f y
+  | [.var y, _] => R.slow.inc == some g && (R.immVar f y || R.below63 f y)
+  | [.var y] =>
+    (R.slow.dec == some g || R.slow.freeLeaf == some g) && (R.immVar f y || R.below63 f y)
   | _ => false
 
 def CellTables.known (R : CellTables) (f : FunId) (a : Fir.Arg) : Bool :=

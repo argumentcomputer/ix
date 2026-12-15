@@ -151,11 +151,11 @@ theorem lowerFunctions_defsNodup {F : Fir.Program} {l : Native.Layout} {arrL : R
 /-! ## Lookups in the cell tables -/
 
 theorem cellTables_immVar {l : Native.Layout} {L : Raw.ArrLayout} {consumed : Cfg.Program}
-    {slow : Rt.NatCells.NatSlow} {bounded : NatMap Src.NatSet} {f : Nat} {fd : Cfg.Fun}
+    {slow : Rt.NatCells.NatSlow} {bounded bounded63 : NatMap Src.NatSet} {f : Nat} {fd : Cfg.Fun}
     (hinv : Src.NatMap.Inv consumed.funs) (hf : consumed.fun? f = some fd) (y : Nat) :
-    (NatCells.cellTables l L consumed slow bounded).immVar f y =
-      (Rt.NatCells.immVarsOf ((NatCells.cellTables l L consumed slow bounded).varWidth f)
-        fd).contains y := by
+    (NatCells.cellTables l L consumed slow bounded bounded63).immVar f y =
+      (Rt.NatCells.immVarsOf
+        ((NatCells.cellTables l L consumed slow bounded bounded63).varWidth f) fd).contains y := by
   have hl := ofList_map_toList_get? hinv (G := fun (f, fd) =>
       (f, Rt.NatCells.immVarsOf ((ArrayNative.rawTables l L consumed).varWidth f) fd))
     (fun _ => rfl) hf
@@ -164,9 +164,10 @@ theorem cellTables_immVar {l : Native.Layout} {L : Raw.ArrLayout} {consumed : Cf
   rfl
 
 theorem cellTables_paramWidths_lt {l : Native.Layout} {L : Raw.ArrLayout}
-    {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {bounded : NatMap Src.NatSet}
+    {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow}
+    {bounded bounded63 : NatMap Src.NatSet}
     {g : Nat} {fd : Cfg.Fun} (hg : g < l.sourceCount) (hfd : consumed.fun? g = some fd) :
-    (NatCells.cellTables l L consumed slow bounded).paramWidths g 0 =
+    (NatCells.cellTables l L consumed slow bounded bounded63).paramWidths g 0 =
       fd.params.map (L.varWidth g) := by
   simp only [NatCells.cellTables, ArrayNative.rawTables, hg, ↓reduceIte, hfd]
   cases hb : fd.blocks with
@@ -174,9 +175,10 @@ theorem cellTables_paramWidths_lt {l : Native.Layout} {L : Raw.ArrLayout}
   | cons b bs => simp [Cfg.Fun.params, hb]
 
 theorem cellTables_retWidth_lt {l : Native.Layout} {L : Raw.ArrLayout}
-    {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {bounded : NatMap Src.NatSet}
+    {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow}
+    {bounded bounded63 : NatMap Src.NatSet}
     {g : Nat} (hg : g < l.sourceCount) :
-    (NatCells.cellTables l L consumed slow bounded).retWidth g = L.retWidth g := by
+    (NatCells.cellTables l L consumed slow bounded bounded63).retWidth g = L.retWidth g := by
   simp only [NatCells.cellTables, ArrayNative.rawTables, hg, ↓reduceIte]
 
 /-! ## The facts -/

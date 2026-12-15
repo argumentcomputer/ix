@@ -58,8 +58,8 @@ theorem uok_prim_true {Γ Γ' : Ctx} {U : Src.NatSet} {x : Fir.Var} {op : Lam.Pr
 
 /-- The base tables of a cell compile are the array route's tables. -/
 theorem cellTables_base (l : Native.Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
-    (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet) :
-    (NatCells.cellTables l L consumed slow bounded).base =
+    (slow : Rt.NatCells.NatSlow) (bounded bounded63 : Src.NatMap Src.NatSet) :
+    (NatCells.cellTables l L consumed slow bounded bounded63).base =
       { Rt.Lower.tables consumed with natPow := l.init + 1, natGcd := l.init + 2 } :=
   rfl
 

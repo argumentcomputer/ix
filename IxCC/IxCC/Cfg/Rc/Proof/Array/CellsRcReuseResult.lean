@@ -449,17 +449,6 @@ theorem cells_reuse_result (facts : CellsFunFacts F bodies P pairs slow) :
     intro htail
     exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
       (by rw [head, htail]) hout (fun _ _ h => by cases h)
-  have frame' : CellsFrameState F P pairs slow lp addresses' H'
-      (funcFirst bodies source.fn sourceFunction) function
-      { source with rest := tail, env := source.env.insert x (.loc H.size) } after
-      (arrUniqSetsOf F bodies borrows uniqs true) :=
-    { lookup := before.frame.lookup
-      cursor := ⟨rest', hrest', cur⟩
-      env := rel.withRest tail
-      bounded := hbound'
-      compatible := before.frame.compatible.bind x trivial
-      fused := fun blk hb0 init c a a' hf hr => by rw [nf hr blk hb0] at hf; cases hf
-      tested := fun blk hb0 init c a a' hf _ _ hr => by rw [nf hr blk hb0] at hf; cases hf }
   have hbalOwned : Balance H' (holdRoots external (owned' ++ slotVals')) [] := by
     intro l'; have := state.counts l'
     simp only [holdRoots, refsIn, Nat.add_zero] at this ⊢; omega
@@ -508,6 +497,18 @@ theorem cells_reuse_result (facts : CellsFunFacts F bodies P pairs slow) :
   obtain ⟨hnextCode, hvalOk, hresRep⟩ := cellsShape_ctor_bind hshapeAsBind hwf
     (by rw [cellsL_cert]; exact hparts.allBoxedOk) evaluation halen hpos ownArgs
     hnoArrNew hctorNew hargRep
+  have frame' : CellsFrameState F P pairs slow lp addresses' H'
+      (funcFirst bodies source.fn sourceFunction) function
+      { source with rest := tail, env := source.env.insert x (.loc H.size) } after
+      (arrUniqSetsOf F bodies borrows uniqs true) :=
+    { lookup := before.frame.lookup
+      cursor := ⟨rest', hrest', cur⟩
+      env := rel.withRest tail
+      below63 := before.frame.below63.insert (cells_below63_immVal hdenNew hvalOk)
+      bounded := hbound'
+      compatible := before.frame.compatible.bind x trivial
+      fused := fun blk hb0 init c a a' hf hr => by rw [nf hr blk hb0] at hf; cases hf
+      tested := fun blk hb0 init c a a' hf _ _ hr => by rw [nf hr blk hb0] at hf; cases hf }
   have havailSub : ∀ z, z ≠ x → Γ'.avail z = true → Γ.avail z = true := fun z hneZ hz => by
     rw [hΓ'eq] at hz
     exact hweaker₂.avail (arr_ctx_addUniqOwn_avail_ne hneZ hz)

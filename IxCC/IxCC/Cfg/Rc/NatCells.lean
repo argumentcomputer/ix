@@ -43,10 +43,11 @@ def cellsLayout (W : WordDefs.WordDefs) (L : Raw.ArrLayout) : Raw.ArrLayout :=
 
 /-- The cell tables of a consumed program: `ArrayNative.rawTables` over `cellsLayout`, the slow
 entries `slow`, the tagged registers each function knows to be immediates, the registers of each
-function certified below `2^64` (`bounded`), and the `.packed .w64` allocator leaf cells come
-from. -/
+function certified below `2^64` (`bounded`) and below `2^63` (`bounded63`), and the `.packed .w64`
+allocator leaf cells come from. -/
 def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
-    (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet) : Rt.NatCells.CellTables :=
+    (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet)
+    (bounded63 : Src.NatMap Src.NatSet := .leaf) : Rt.NatCells.CellTables :=
   let R := rawTables l L consumed
   let imm : Src.NatMap Src.NatSet := Src.NatMap.ofList (consumed.funs.toList.map fun (f, fd) =>
     (f, Rt.NatCells.immVarsOf (R.varWidth f) fd))
@@ -55,6 +56,7 @@ def cellTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
     immVar := (fun f x => (imm.getD f .leaf).contains x)
     leafAlloc := some (packedOpsFns l .w64).alloc
     below64 := fun f x => (bounded.getD f .leaf).contains x
+    below63 := fun f x => (bounded63.getD f .leaf).contains x
     satParams := fun g => if g < l.sourceCount then [] else runtimeSatParams l g }
 
 /-! ## The library's own `Nat` arithmetic
@@ -231,6 +233,14 @@ def boundedRegs (L : Raw.ArrLayout) (F : Fir.Program) : Src.NatMap Src.NatSet :=
   Src.NatMap.ofList (F.funs.toList.map fun (f, fd) =>
     let S := regShapes L f fd
     (f, Src.NatSet.ofList ((S.toList.filter fun (y, _) => below64 S y).map (·.1))))
+
+/-- The registers of each function of `F` whose certified variable shape in `L.cert` is strictly
+below `2^63` (hence always tagged immediates, never heap-allocated leaf cells). -/
+def boundedRegs63 (L : Raw.ArrLayout) (F : Fir.Program) : Src.NatMap Src.NatSet :=
+  Src.NatMap.ofList (F.funs.toList.map fun (f, _) =>
+    let fs := L.cert.fn f
+    (f, Src.NatSet.ofList ((fs.vars.toList.filter fun (y, _) =>
+      (fs.var y).le (.natLt (2 ^ 63))).map (·.1))))
 
 /-- Whether an operand, passed tagged, may be a limb cell: a register whose certified shape (in
 `shapes`) is a word's range, below `2^64` but not below `2^63` (tagged, its value is a cell from
@@ -666,6 +676,7 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
     freeLeaf := some (ArrayNative.freeLeafId l)
     unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
   let RG := cellTables l (cellsLayout W arrL) consumed slow (boundedRegs arrL F)
+    (boundedRegs63 arrL F)
   if let some why := (wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n).orElse
       fun _ => (bigLitRefusal F RG consumed n).orElse
       fun _ => (rawResultRefusal F RG.toRawTables arrL consumed).orElse

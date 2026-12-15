@@ -305,7 +305,8 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hproc : lp.funcs[p]? = some Rt.Rc.Procs.inc)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
-    (himm : R.slow.inc = some g → R.immVar source.fn x = true → ImmVal value)
+    (himm : R.slow.inc = some g →
+      (R.immVar source.fn x = true ∨ R.below63 source.fn x = true) → ImmVal value)
     (permission : Own.Rc.CanDup H value) (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
@@ -326,7 +327,7 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
   cases hel : Rt.NatCells.isElidedRcCall R source.fn g [.var x, .lit (.nat 1)] with
   | true =>
     have hel' := hel
-    simp only [Rt.NatCells.isElidedRcCall, Bool.and_eq_true, beq_iff_eq] at hel'
+    simp only [Rt.NatCells.isElidedRcCall, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hel'
     have hv : ImmVal value := himm hel'.1 hel'.2
     exact .inl ⟨H, mem, 0, target, running, hv.inc_eq,
       ready.congr_external (funext fun k => by rw [hv.refsIn_eq_zero, Nat.add_zero]),
@@ -423,7 +424,7 @@ theorem cells_dec_step {R : Rt.NatCells.CellTables}
     (hproc : lp.funcs[p]? = some Rt.Rc.Gen.decArr)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (himm : (R.slow.dec = some g ∨ R.slow.freeLeaf = some g) →
-      R.immVar source.fn x = true → ImmVal value)
+      (R.immVar source.fn x = true ∨ R.below63 source.fn x = true) → ImmVal value)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
@@ -510,7 +511,7 @@ theorem cells_free_step {R : Rt.NatCells.CellTables}
     (hproc : lp.funcs[g]? = some Rt.Rc.Gen.freeLeaf)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
     (himm : (R.slow.dec = some g ∨ R.slow.freeLeaf = some g) →
-      R.immVar source.fn x = true → ImmVal value)
+      (R.immVar source.fn x = true ∨ R.below63 source.fn x = true) → ImmVal value)
     (hleaf : ∀ l, value = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
       ∀ k, Own.Rc.refsIn k body.fields = 0)
     (absent : source.env.get? d = none)

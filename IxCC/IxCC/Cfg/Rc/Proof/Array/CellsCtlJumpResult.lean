@@ -27,10 +27,11 @@ open IxCC.Own.Plain (Ctx JCtx checkCode)
 /-! ## Tables and operands at a block's parameters -/
 
 theorem cellTables_paramWidths_block {l : Native.Layout} {L : Raw.ArrLayout}
-    {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow} {bounded : Src.NatMap Src.NatSet}
+    {consumed : Cfg.Program} {slow : Rt.NatCells.NatSlow}
+    {bounded bounded63 : Src.NatMap Src.NatSet}
     {g b : Nat} {fd : Cfg.Fun} {blk : Cfg.Block} (hg : g < l.sourceCount)
     (hfd : consumed.fun? g = some fd) (hblk : fd.blocks[b]? = some blk) :
-    (NatCells.cellTables l L consumed slow bounded).paramWidths g b =
+    (NatCells.cellTables l L consumed slow bounded bounded63).paramWidths g b =
       (blk.params.map Prod.fst).map (L.varWidth g) := by
   simp only [NatCells.cellTables, ArrayNative.rawTables, hg, ↓reduceIte, hfd, hblk,
     List.map_map]
@@ -245,6 +246,8 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
     (found : Own.Plain.lookupJ j ownedJoins = some (eo, resto))
     {vs : List Own.RVal} (arguments : Own.evalArgs ownedEnv args = some vs)
     (arity : vs.length = eo.params.length)
+    (hbelow63 : Below63Env (cellsTablesOf F P pairs slow) source.fn
+      (Own.bindAll source.env eo.params vs))
     (hfit : (∀ (i : Nat) p v, eo.params[i]? = some p → vs[i]? = some v →
         (cellsW F P).mem source.fn p = true → NatCells.WordLits.IsWord v) →
       NatCells.TaggedArgsOk (cellsW F P) source.fn
@@ -390,6 +393,7 @@ theorem cells_jump_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
         (funcFirst bodies source.fn sourceFunction) function after final
         (arrUniqSetsOf F bodies borrows uniqs true) :=
       CellsFrameState.at_block before.frame.lookup consumedTarget targetMapping nextCursor nextEnv
+        (by rw [← paramsEq]; exact hbelow63)
         (before.frame.bounded.bindAll _ bounded)
         (before.frame.compatible.bindAll _ _ compatible)
     exact .inl ⟨after, final, cost, mem', bump', slots', lists', restored, frame, trace,
@@ -575,6 +579,10 @@ theorem cells_jump_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
       have balance : Balance H external owned' :=
         refs.balance (by simpa using before.owned.counts)
       rcases cells_jump_entry admission facts sourceLookup before ownedLookup ownArgs arity
+          (by
+            rw [params]
+            exact below63Env_bindAll_of_envOk before.frame.below63 hds
+              (by rw [← params]; exact arity.symm) shapeJ.envOk)
           (by rw [params]; exact hfit) (heap'.slowHeap balance) callers with entered | failure
       · obtain ⟨⟨afn, ablk, arest, aenv⟩, final, cost, mem', bump', slots', lists',
           afterLayout, afterFrame, trace, costBound, running, sameFn, step⟩ := entered

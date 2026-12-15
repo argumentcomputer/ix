@@ -381,7 +381,8 @@ theorem cells_dropSlot_step {R : Rt.NatCells.CellTables}
     (hproc : lp.funcs[p]? = some Rt.Rc.Gen.decArr)
     {H : Own.Heap true} {sv : Own.RVal} (slotLookup : source.env.get? (slotBase + s) = some sv)
     (himm : (R.slow.dec = some g ∨ R.slow.freeLeaf = some g) →
-      R.immVar source.fn (slotBase + s) = true → ImmVal sv)
+      (R.immVar source.fn (slotBase + s) = true ∨ R.below63 source.fn (slotBase + s) = true) →
+      ImmVal sv)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}

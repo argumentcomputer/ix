@@ -332,8 +332,10 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         before.frame.lookup cursor rfl
         (cellsTablesOf_inc_abi F P pairs slow).1 (cellsTablesOf_inc_abi F P pairs slow).2 tagged
         hdummy prog.runtime.incWrap prog.runtime.incProc frameLookup
-        (fun _ hx => before.frame.env.imm x value
-          (by rw [← facts.immT source.fn function before.frame.lookup]; exact hx) frameLookup)
+        (fun _ h => h.elim
+          (fun hx => before.frame.env.imm x value
+            (by rw [← facts.immT source.fn function before.frame.lookup]; exact hx) frameLookup)
+          (fun hb => before.frame.below63 x value hb frameLookup))
         permission (absent first (Nat.le_refl _)) heap.arr.ready
         (before.frame.env.withRest _) before.running callers with
       ⟨H₂, mem', cost, afterF, hrun, hincH, ready', kinds, hlb, trace, cursor', env'⟩ |
@@ -363,6 +365,7 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         { lookup := before.frame.lookup
           cursor := ⟨rest', hrest', cursor'⟩
           env := env'.withRest tail
+          below63 := before.frame.below63
           bounded := by rw [hsize]; exact before.frame.bounded
           compatible := before.frame.compatible
           fused := fun block hb init c a a' hf hr => by
@@ -464,6 +467,7 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         { lookup := before.frame.lookup
           cursor := ⟨rest', hrest', cursor'.withEnvs source.env afterF.env afterF.dsts⟩
           env := env'
+          below63 := before.frame.below63
           bounded := before.frame.bounded
           compatible := before.frame.compatible
           fused := fun block hb init c a a' hf hr => by
@@ -593,6 +597,7 @@ theorem cells_release_step
         out = .bind d (.fir (.call (ArrayNative.freeLeafId (layoutOf P)) [.var x]))))
     (dummy : (cellsTablesOf F P pairs slow).varWidth source.fn d = none)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
+    (hbelow63 : (cellsTablesOf F P pairs slow).below63 source.fn x = true → ImmVal value)
     (hleaf : ArrayNative.staticDrop (cellsL F P) U source.fn x = true →
       ∀ l, value = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
         ∀ kk, Own.Rc.refsIn kk body.fields = 0)
@@ -618,15 +623,19 @@ theorem cells_release_step
         { source with rest := tail } afterF.env := by
   have tagged : (cellsTablesOf F P pairs slow).varWidth source.fn x = none := by
     rw [cellsTablesOf_varWidth]; rcases hform with ⟨hw, _⟩ | ⟨hw, _⟩ <;> exact hw
-  have himm : (cellsTablesOf F P pairs slow).immVar source.fn x = true → ImmVal value := fun hx =>
-    env.imm x value
-      (by
-        rw [cellsTablesOf_eq] at hx
-        have hc := cellTables_immVar (l := layoutOf P) (L := cellsL F P)
-          (slow := cellsSlow F P slow) (bounded := NatCells.boundedRegs (cellsArrL F) F)
-          (natMap_inv_ofList pairs) lookup x
-        rw [← cellsTablesOf_eq] at hc
-        rwa [← hc]) frameLookup
+  have himm : (cellsTablesOf F P pairs slow).immVar source.fn x = true ∨
+      (cellsTablesOf F P pairs slow).below63 source.fn x = true → ImmVal value := fun h =>
+    h.elim
+      (fun hx => env.imm x value
+        (by
+          rw [cellsTablesOf_eq] at hx
+          have hc := cellTables_immVar (l := layoutOf P) (L := cellsL F P)
+            (slow := cellsSlow F P slow) (bounded := NatCells.boundedRegs (cellsArrL F) F)
+            (bounded63 := NatCells.boundedRegs63 (cellsArrL F) F)
+            (natMap_inv_ofList pairs) lookup x
+          rw [← cellsTablesOf_eq] at hc
+          rwa [← hc]) frameLookup)
+      hbelow63
   rcases hform with ⟨_, _, rfl⟩ | ⟨_, hsd, rfl⟩
   · exact cells_dec_step (d := d) (x := x) (g := P.base.size + 1)
       (tail := tail) lookup cursor head (cellsTablesOf_dec_abi F P pairs slow).1
@@ -727,7 +736,8 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
     obtain ⟨H₂, mem', slots', lists', cost, afterF, hrun, hdrop, ready', kinds,
       hlb, trace, cursor', env'⟩ :=
       cells_release_step (source := { source with rest := out :: rest' }) prog
-        before.frame.lookup cursor rfl hcounted hdummy frameLookup hleaf
+        before.frame.lookup cursor rfl hcounted hdummy frameLookup
+        (fun hb => before.frame.below63 x value hb frameLookup) hleaf
         (absent first (Nat.le_refl _)) hreadySplit
         (before.frame.env.withRest _) before.running callers
     have heq : H' = H₂ := by
@@ -748,6 +758,7 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
       { lookup := before.frame.lookup
         cursor := ⟨rest', hrest', cursor'⟩
         env := env'.withRest tail
+        below63 := before.frame.below63
         bounded := by rw [hsize]; exact before.frame.bounded
         compatible := before.frame.compatible
         fused := fun block hb init c a a' hf hr => by
@@ -847,6 +858,7 @@ theorem cells_dec_result (facts : CellsFunFacts F bodies P pairs slow)
         { lookup := before.frame.lookup
           cursor := ⟨rest', hrest', cursor'.withEnvs source.env afterF.env afterF.dsts⟩
           env := env'
+          below63 := before.frame.below63
           bounded := before.frame.bounded
           compatible := before.frame.compatible
           fused := fun block hb init c a a' hf hr => by

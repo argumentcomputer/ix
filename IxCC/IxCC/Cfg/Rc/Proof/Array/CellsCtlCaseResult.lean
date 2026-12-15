@@ -553,7 +553,7 @@ theorem cells_case_entry {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} 
     exact ⟨edge.target, tb.body, { fn := source.fn, label := offset, pos := 0, env := targetEnv },
       cost, enteredLayout,
       CellsFrameState.at_block before.frame.lookup ctarget tmapping nextCursor nextEnv
-        before.frame.bounded before.frame.compatible,
+        before.frame.below63 before.frame.bounded before.frame.compatible,
       trace, rfl⟩
   cases hf : fusable (cellsTablesOf F P pairs slow).base (useCounts function)
       { block with body := cbody } with

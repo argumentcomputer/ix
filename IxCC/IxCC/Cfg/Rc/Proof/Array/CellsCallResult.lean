@@ -414,6 +414,7 @@ theorem cells_call_continue
     (hvalOkXFs : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc (fs.var x) value)
     (hvalOkX : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc
       (((cellsL F P).cert.fn source.fn).var x) value)
+    (hdenX : Own.Proof.Den heap' v' value)
     (hrepOkX : RawW.ValRepOk (cellsL F P).cert (arrRepModel heap' addresses' mem')
       (((cellsL F P).cert.fn source.fn).var x) v')
     (reach : Own.Plain.ReachablePreserved H heap' external)
@@ -452,6 +453,7 @@ theorem cells_call_continue
     { lookup := before.frame.lookup
       cursor := cursor'
       env := env'
+      below63 := before.frame.below63.insert (cells_below63_immVal hdenX hvalOkX)
       bounded := (before.frame.bounded.mono history.growth).insert x bounded'
       compatible := before.frame.compatible.bind x compatible'
       fused := fused'
@@ -668,7 +670,7 @@ theorem cells_call_returned
       returned.state.packed⟩
   exact cells_call_continue next sourceLookup before heap resume bodyScope href hkOk
     henvFs state typed' uok' projNotIn' slotsNonArr' havailSub heapState
-    returned.bounded returned.compatible hvalOkXFs hvalOkX hrepOkX
+    returned.bounded returned.compatible hvalOkXFs hvalOkX returned.den hrepOkX
     returned.reachable.of_holdRoots (returned.privPreserved.mono privSub)
     returned.history returned.liveBack
     (arrKindsPreserved_trans kinds₁ returned.arrKinds (LiveBack.refl H) returned.liveBack)

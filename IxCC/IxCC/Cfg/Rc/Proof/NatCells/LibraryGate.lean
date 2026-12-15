@@ -27,7 +27,7 @@ def lowerTables (F : Fir.Program) (l : Native.Layout) (arrL : Raw.ArrLayout)
       dec := some l.decWrapper
       freeLeaf := some (ArrayNative.freeLeafId l)
       unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
-    (boundedRegs arrL F)
+    (boundedRegs arrL F) (boundedRegs63 arrL F)
 
 theorem lowerTables_library (F : Fir.Program) (l : Native.Layout) (arrL : Raw.ArrLayout)
     (W : WordDefs.WordDefs) (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) :

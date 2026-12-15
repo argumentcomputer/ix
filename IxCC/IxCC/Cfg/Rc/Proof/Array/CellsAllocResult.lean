@@ -221,7 +221,8 @@ theorem cells_fieldless_result (facts : CellsFunFacts F bodies P pairs slow)
     .inl ⟨⟨hof, hnotNat, htag⟩, fieldless⟩
   have frame := cells_bind_frame (H := H)
     (bound := funcFirst bodies source.fn sourceFunction) lookup hrest' hcur henv blockLookup
-    hlast (fun _ _ h => by cases h) before.frame.bounded trivial before.frame.compatible hvalCtor
+    hlast (fun _ _ h => by cases h) before.frame.below63 (fun _ => .inr ⟨ctor, rfl⟩)
+    before.frame.bounded trivial before.frame.compatible hvalCtor
   have hresRep : RawW.ValRepOk (cellsL F P).cert (arrRepModel H addresses memory)
       (((cellsL F P).cert.fn source.fn).var x) (.ctor0 ctor) :=
     valRepOk_of_nonArr_ctor0_valOk hneArr hvalOk
@@ -831,7 +832,10 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
     rw [hfst]; show H.size < allocated.2.size; omega
   have frame := cells_bind_frame (H := allocated.2) (value := allocated.1)
     (bound := funcFirst bodies source.fn sourceFunction) lookup hrest' hcur henv blockLookup
-    hlast (fun _ _ h => by cases h) hbounded' hvalBnd before.frame.compatible trivial
+    hlast (fun _ _ h => by cases h) before.frame.below63
+    (cells_below63_immVal
+      (Own.Proof.den_allocN .rc H ctor den (Own.natCellAt_of_key_ne hneArr)) hvalOk)
+    hbounded' hvalBnd before.frame.compatible trivial
   -- the owned state
   have hreach := Own.Plain.ReachablePreserved.alloc H external { ctor, fields }
   have hle : ∀ l, Own.Rc.refsIn l owned₁ ≤ Own.Rc.refsIn l roots := fun l => by

@@ -202,7 +202,8 @@ theorem cells_dropSlot_result (dummyTagged : ∀ (f : Nat) (sfd : Fir.Fun) (d : 
     obtain ⟨H₂, mem', slots', lists', cost, afterF, hrun, hdrop2, ready', kinds,
       hlb, trace, cursor', env'⟩ :=
       cells_release_step (source := { source with rest := out :: rest' }) prog
-        before.frame.lookup cursor rfl hcounted hdummy frameLookup (fun _ => hleaf)
+        before.frame.lookup cursor rfl hcounted hdummy frameLookup
+        (fun hb => before.frame.below63 (slotBase + s) sv hb frameLookup) (fun _ => hleaf)
         (absent first (Nat.le_refl _)) hreadySplit
         (before.frame.env.withRest _) before.running callers
     rw [hdropH] at hdrop2; cases hdrop2
@@ -228,6 +229,7 @@ theorem cells_dropSlot_result (dummyTagged : ∀ (f : Nat) (sfd : Fir.Fun) (d : 
       { lookup := before.frame.lookup
         cursor := ⟨rest', hrest', cursor'⟩
         env := env'.withRest tail
+        below63 := before.frame.below63
         bounded := by rw [hsize]; exact before.frame.bounded
         compatible := before.frame.compatible
         fused := fun block hb init c a a' hf hr => by

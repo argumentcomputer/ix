@@ -124,6 +124,7 @@ theorem cells_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
       lookup := consumedLookup
       cursor := ⟨entryBody, entryRun, cursor⟩
       env := envRel
+      below63 := below63Env_bindAll_of_envOk (Below63Env.empty _ _) den hlenPV hshape.envOk
       bounded := (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den)
       compatible := (ArrFusedCtorOk.empty (arrTablesOf P pairs) _).bindAll _ _ compatible
       fused := fun b hb init c a a' hf hr => by

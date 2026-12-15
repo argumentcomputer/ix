@@ -126,9 +126,9 @@ theorem cells_trap_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
       context callers⟩
 
 private theorem ctlCellTables_varWidth (l : Native.Layout) (L : Raw.ArrLayout)
-    (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow) (bounded : Src.NatMap Src.NatSet)
-    (f x : Nat) :
-    (NatCells.cellTables l L consumed slow bounded).varWidth f x = L.varWidth f x :=
+    (consumed : Cfg.Program) (slow : Rt.NatCells.NatSlow)
+    (bounded bounded63 : Src.NatMap Src.NatSet) (f x : Nat) :
+    (NatCells.cellTables l L consumed slow bounded bounded63).varWidth f x = L.varWidth f x :=
   rfl
 
 private theorem ctlTables_varWidth {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}

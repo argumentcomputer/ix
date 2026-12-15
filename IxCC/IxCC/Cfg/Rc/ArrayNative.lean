@@ -429,6 +429,9 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
       if c.arity > Rt.maxFields then throw "reset constructor exceeds scanned fields"
       if (L.varWidth f slotReg).isSome || (L.varWidth f x).isSome then
         throw "reset requires tagged slot and cell registers"
+      if natCells then
+        if ((L.cert.fn f).var slotReg).le (.natLt (2 ^ 63)) then
+          throw "reset requires non-immediate slot register"
       let callee := if uniq then arrResetUWrapper l ci else arrResetWrapper l ci
       return .bind slotReg (.fir (.call callee [.var x, .lit (.nat mask)]))
     | none, some (dst, slotReg, ci, uniq, args) =>

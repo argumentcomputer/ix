@@ -136,6 +136,10 @@ private def produceCellsLowered (cfg : Config) (front : ProducedFir)
   RcReplay.checkProposalFits ownP
   let admittedOwn ← (Own.Plain.Certificate.admitNatCells fir ownP).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
+  (Own.Plain.writtenHonouredE
+    (Own.Plain.enrichWrittenContractsFrom front.src front.anf fir)
+    admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
+      { stage := .cert, code := "assert.contract.written", message }
   let some candidate := Cfg.Rc.generate fir admittedOwn.bodies |
     throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
   unless Cfg.Rc.checkScopedProgramN true fir admittedOwn.bodies candidate

@@ -59,6 +59,7 @@ theorem CellsFrameState.at_block {F : Fir.Program} {P : Program} {pairs : List (
       { fn, blk := t, rest := body, env } target)
     (envRel : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses bound
       { fn, blk := t, rest := body, env } target.env)
+    (below63 : Below63Env (cellsTablesOf F P pairs slow) fn env)
     (bounded : Own.Plain.EnvBounded H.size env)
     (compatible : ArrFusedCtorOk (arrTablesOf P pairs)
       (Rt.Proof.Fused (cellsTablesOf F P pairs slow).base function) env) :
@@ -75,6 +76,7 @@ theorem CellsFrameState.at_block {F : Fir.Program} {P : Program} {pairs : List (
     lookup := lookup
     cursor := ⟨body, mapping, cursor⟩
     env := ⟨envRel.words, envRel.raws, envRel.imm, envRel.wl⟩
+    below63 := below63
     bounded := bounded
     compatible := compatible
     fused := fun block found => FusedDoneCells.at_head (empty block found)

@@ -144,6 +144,8 @@ theorem cells_bind_frame {F : Fir.Program} {P : Program} {pairs : List (Nat × C
     (blockLookup : function.blocks[source.blk]? = some block)
     (hlast : tail = [] → pre ++ [Cfg.Instr.bind x r] = block.body)
     (hr : ∀ op as, r ≠ .fir (.prim op as))
+    (below63 : Below63Env (cellsTablesOf F P pairs slow) source.fn source.env)
+    (hval63 : (cellsTablesOf F P pairs slow).below63 source.fn x = true → ImmVal value)
     (bounded : Own.Plain.EnvBounded H.size source.env) (hvalBnd : Own.Plain.Bounded H.size value)
     (compatible : ArrFusedCtorOk (arrTablesOf P pairs)
       (Rt.Proof.Fused (cellsTablesOf F P pairs slow).base function) source.env)
@@ -169,6 +171,7 @@ theorem cells_bind_frame {F : Fir.Program} {P : Program} {pairs : List (Nat × C
     lookup := lookup
     cursor := ⟨rest', hrest', hcur⟩
     env := henv.withRest tail
+    below63 := below63.insert hval63
     bounded := hbound'
     compatible := compatible.bind x hvalCtor
     fused := fun block' hblock' => ?_
@@ -426,6 +429,7 @@ theorem cells_arg_result (facts : CellsFunFacts F bodies P pairs slow) :
       | lit _ | erased => cases fullArg; trivial
     have frame := cells_bind_frame (H := H) (bound := funcFirst bodies source.fn
       sourceFunction) lookup hrest' hcur henv blockLookup hlast (fun _ _ h => by cases h)
+      before.frame.below63 (cells_below63_immVal hdenRes hvalOk)
       before.frame.bounded hvalBnd before.frame.compatible hvalCtor
     have hEnvBnd : Own.Plain.EnvBounded H.size ownedEnv :=
       fun z v hz => before.frame.bounded z v (sub z v hz)

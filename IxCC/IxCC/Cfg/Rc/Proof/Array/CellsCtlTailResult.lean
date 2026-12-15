@@ -210,12 +210,6 @@ theorem cells_self_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
       env := Own.bindAll source.env (sourceFunction.params.map Prod.fst) fields }
     let final : Lir.Frame := { fn := source.fn, label := offset, pos := 0, env := env' }
     have compatible := before.frame.compatible.args (edge_live consumedBlock member) frameArgs
-    have frame : CellsFrameState F P pairs slow lp addresses H
-        (funcFirst bodies source.fn sourceFunction) function after final
-        (arrUniqSetsOf F bodies borrows uniqs true) :=
-      CellsFrameState.at_block before.frame.lookup consumedEntry entryMapping nextCursor nextEnv
-        (before.frame.bounded.bindAll _ (before.frame.bounded.args args frameArgs))
-        (before.frame.compatible.bindAll _ _ compatible)
     obtain ⟨-, entryAt⟩ := checked_entry_atN admission.scopedProgram range sourceLookup
       bodyLookup lookup entryBlockLookup fields arity [] H
     have hrepsOk' : Sem.Forall2 (RawW.ValRepOk (cellsL F P).cert (arrRepModel H addresses mem'))
@@ -231,6 +225,13 @@ theorem cells_self_entry {H : Own.Heap true} {addresses : AddressMap} {memory : 
         ([], false)).1)
       (arrLayoutOk_parts admission.arrLayoutOk) (fun x w h => admission.varWidth_sub h)
       sourceLookup erased hvalsOk hrepsOk'
+    have frame : CellsFrameState F P pairs slow lp addresses H
+        (funcFirst bodies source.fn sourceFunction) function after final
+        (arrUniqSetsOf F bodies borrows uniqs true) :=
+      CellsFrameState.at_block before.frame.lookup consumedEntry entryMapping nextCursor nextEnv
+        (below63Env_bindAll_of_envOk before.frame.below63 den (by simp [arity]) shape.envOk)
+        (before.frame.bounded.bindAll _ (before.frame.bounded.args args frameArgs))
+        (before.frame.compatible.bindAll _ _ compatible)
     refine .inl ⟨after, final, cost, body, mem', bump', slots', lists', erased, ?_, rfl,
       trace, by simpa [edge] using costBound, step⟩
     exact {

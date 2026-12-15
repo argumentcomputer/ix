@@ -737,7 +737,7 @@ theorem cells_proj_at (facts : CellsFunFacts F bodies P pairs slow)
           (before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
             rw [rset_primStep hc] at hs; exact hs))
           havailSub heap.arr.ready heap.arr.ordered
-          (CellsHeapState.of_slowHeap inv').1 hbnd' (fun _ => hcompat) hvalOk hrepOk reach hpriv
+          (CellsHeapState.of_slowHeap inv').1 hbnd' (fun _ => hcompat) hvalOk hden hrepOk reach hpriv
           (hss.history hlb.1) hlb hss.kinds
           (by rw [hinit, arr_state_eq (mem := mem') (context := context) (callers := callers) hdsts]
               exact trace)
@@ -812,7 +812,7 @@ theorem cells_proj_at (facts : CellsFunFacts F bodies P pairs slow)
           (before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
             rw [rset_bindStep (r := .proj y c i) (nc := true) hc] at hs; exact hs))
           havailSub heap.arr.ready heap.arr.ordered
-          (CellsHeapState.of_slowHeap inv').1 hbnd' (fun _ => hcompat) hvalOk hrepOk reach hpriv
+          (CellsHeapState.of_slowHeap inv').1 hbnd' (fun _ => hcompat) hvalOk hden hrepOk reach hpriv
           (hss.history hlb.1) hlb hss.kinds
           (by rw [hinit, arr_state_eq (mem := mem') (context := context) (callers := callers) hdsts]
               exact trace)

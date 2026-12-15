@@ -53,7 +53,7 @@ theorem cellsTablesOf_eq (F : Fir.Program) (P : Program) (pairs : List (Nat × C
     (slow : Rt.NatCells.NatSlow) :
     cellsTablesOf F P pairs slow =
       NatCells.cellTables (layoutOf P) (cellsL F P) (consumed P pairs) (cellsSlow F P slow)
-        (NatCells.boundedRegs (cellsArrL F) F) :=
+        (NatCells.boundedRegs (cellsArrL F) F) (NatCells.boundedRegs63 (cellsArrL F) F) :=
   rfl
 
 theorem cellsTablesOf_slow (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))

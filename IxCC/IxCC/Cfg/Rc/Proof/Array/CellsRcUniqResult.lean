@@ -845,19 +845,6 @@ theorem cells_ensureUnique_result (facts : CellsFunFacts F bodies P pairs slow) 
       intro ht
       exact CellsConsumedCursor.last_notFusable before.frame.lookup before.frame.cursor
         (by rw [head, ht]) hout (fun _ _ h => by cases h)
-    have frame' : CellsFrameState F P pairs slow lp addresses' H'
-        (funcFirst bodies source.fn sourceFunction) function
-        { source with rest := tail, env := source.env.insert dst res } after
-        (arrUniqSetsOf F bodies borrows uniqs true) :=
-      { lookup := before.frame.lookup
-        cursor := ⟨rest', hrest', cur⟩
-        env := rel.withRest tail
-        bounded := hbound'
-        compatible := before.frame.compatible.bind dst hresCtor
-        fused := fun block hb init c a a' hf hr => by
-          rw [nf hr block hb] at hf; cases hf
-        tested := fun block hb init c a a' hf _ _ hr => by
-          rw [nf hr block hb] at hf; cases hf }
     -- the shape state
     have hparts := arrLayoutOk_parts adm.arrLayoutOk
     have hwf : (cellsL F P).cert.WF :=
@@ -877,6 +864,20 @@ theorem cells_ensureUnique_result (facts : CellsFunFacts F bodies P pairs slow) 
       obtain ⟨v', w', hv', hw', hd⟩ := st'.den dst (rcCtx_ensureUnique_avail_self hEU)
       rw [Src.NatMap.get?_insert_self] at hv' hw'
       cases hv'; cases hw'; exact hd
+    have frame' : CellsFrameState F P pairs slow lp addresses' H'
+        (funcFirst bodies source.fn sourceFunction) function
+        { source with rest := tail, env := source.env.insert dst res } after
+        (arrUniqSetsOf F bodies borrows uniqs true) :=
+      { lookup := before.frame.lookup
+        cursor := ⟨rest', hrest', cur⟩
+        env := rel.withRest tail
+        below63 := before.frame.below63.insert (cells_below63_immVal hdenRes hvalOk)
+        bounded := hbound'
+        compatible := before.frame.compatible.bind dst hresCtor
+        fused := fun block hb init c a a' hf hr => by
+          rw [nf hr block hb] at hf; cases hf
+        tested := fun block hb init c a a' hf _ _ hr => by
+          rw [nf hr block hb] at hf; cases hf }
     have hresArrRep : RawW.ValRepOk (cellsL F P).cert (arrRepModel H' addresses' mem')
         (.arr e len) res :=
       ensureUnique_resRep heap.arr.ready heap.arr.ordered kinds hlb hrepSrc

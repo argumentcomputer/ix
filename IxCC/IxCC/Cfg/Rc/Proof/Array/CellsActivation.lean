@@ -44,6 +44,150 @@ def CellsConsumedCursor (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
         .ok rest ∧
     CellsCursor (cellsTablesOf F P pairs slow) (consumed P pairs) lp { source with rest } target
 
+/-- **The registers of `R.below63 f` hold immediates in `ρ`.** -/
+def Below63Env (R : Rt.NatCells.CellTables) (f : Nat) (ρ : Own.Env) : Prop :=
+  ∀ x v, R.below63 f x = true → ρ.get? x = some v → ImmVal v
+
+theorem Below63Env.empty (R : Rt.NatCells.CellTables) (f : Nat) : Below63Env R f .leaf :=
+  fun _ _ _ h => by simp [Src.NatMap.get?] at h
+
+theorem Below63Env.insert {R : Rt.NatCells.CellTables} {f : Nat} {ρ : Own.Env}
+    (h : Below63Env R f ρ) {x : Nat} {v : Own.RVal} (hx : R.below63 f x = true → ImmVal v) :
+    Below63Env R f (ρ.insert x v) := by
+  intro y u hb hy
+  by_cases hyx : y = x
+  · subst hyx
+    rw [Src.NatMap.get?_insert_self] at hy
+    cases hy
+    exact hx hb
+  · rw [Src.NatMap.get?_insert_ne _ _ hyx] at hy
+    exact h y u hb hy
+
+private theorem below63_foldl_mem {α : Type} {xs : List (Nat × α)} {m : Src.NatMap α} {k : Nat}
+    {x : α} (h : (xs.foldl (fun acc p => acc.insert p.1 p.2) m).get? k = some x) :
+    (k, x) ∈ xs ∨ m.get? k = some x := by
+  induction xs generalizing m with
+  | nil => exact .inr h
+  | cons p xs ih =>
+    rcases ih h with hm | hm
+    · exact .inl (List.mem_cons_of_mem _ hm)
+    · by_cases hkp : k = p.1
+      · subst hkp
+        rw [Src.NatMap.get?_insert_self] at hm
+        cases hm
+        exact .inl (List.mem_cons_self ..)
+      · rw [Src.NatMap.get?_insert_ne _ _ hkp] at hm
+        exact .inr hm
+
+private theorem below63_ofList_mem {α : Type} {xs : List (Nat × α)} {k : Nat} {x : α}
+    (h : (Src.NatMap.ofList xs).get? k = some x) : (k, x) ∈ xs := by
+  rcases below63_foldl_mem (m := .leaf) h with hm | hm
+  · exact hm
+  · simp [Src.NatMap.get?] at hm
+
+private theorem below63_natSet_mem {ks : List Nat} {k : Nat}
+    (h : (Src.NatSet.ofList ks).contains k = true) : k ∈ ks := by
+  simp only [Src.NatMap.contains, Option.isSome_iff_exists] at h
+  obtain ⟨_, hu⟩ := h
+  obtain ⟨k', hk', he⟩ := List.mem_map.mp (below63_ofList_mem hu)
+  cases he
+  exact hk'
+
+/-- A register marked `below63` for `f` has certified variable shape below `2^63`. -/
+theorem cells_below63_le {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {slow : Rt.NatCells.NatSlow} {f y : Nat}
+    (h : (cellsTablesOf F P pairs slow).below63 f y = true) :
+    (((cellsL F P).cert.fn f).var y).le (.natLt (2 ^ 63)) = true := by
+  rw [cellsTablesOf_eq] at h
+  simp only [NatCells.cellTables, NatCells.boundedRegs63, Src.NatMap.getD] at h
+  cases hf : (Src.NatMap.ofList (F.funs.toList.map fun (f, _) =>
+      let fs := (cellsArrL F).cert.fn f
+      (f, Src.NatSet.ofList ((fs.vars.toList.filter fun (y, _) =>
+        (fs.var y).le (.natLt (2 ^ 63))).map (·.1))))).get? f with
+  | none =>
+    rw [hf] at h
+    simp [Src.NatMap.contains, Src.NatMap.get?] at h
+  | some s =>
+    rw [hf] at h
+    simp only [Option.getD_some] at h
+    obtain ⟨⟨f0, fd⟩, -, he⟩ := List.mem_map.mp (below63_ofList_mem hf)
+    simp only [Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl⟩ := he
+    obtain ⟨⟨y', σ⟩, hp, rfl⟩ := List.mem_map.mp (below63_natSet_mem h)
+    obtain ⟨-, hb⟩ := List.mem_filter.mp hp
+    simp only [cellsL, NatCells.cellsLayout]
+    exact hb
+
+/-- A value denoting a logical value certified at `((cellsL F P).cert.fn f).var y` is an immediate
+whenever `below63` marks `y` for `f`. -/
+theorem cells_below63_immVal {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
+    {slow : Rt.NatCells.NatSlow} {H : Own.Heap true} {f y : Nat} {v : Own.RVal} {w : Fir.Val}
+    (hden : Own.Proof.Den H v w)
+    (hval : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc (((cellsL F P).cert.fn f).var y) w)
+    (hb : (cellsTablesOf F P pairs slow).below63 f y = true) : ImmVal v := by
+  obtain ⟨n, hn, -, hcase⟩ := ValOk_of_den_natLt_cells hden hval (cells_below63_le hb)
+  rcases hcase with rfl | ⟨hge, -⟩
+  · exact .inl ⟨n, hn, rfl⟩
+  · simp only [Own.natCellMin] at hge
+    omega
+
+private theorem firBindAll_get?_notin {ρ : Fir.Env} {ps : List Nat} {ws : List Fir.Val}
+    {x : Nat} (hx : x ∉ ps) : (Fir.bindAll ρ ps ws).get? x = ρ.get? x := by
+  induction ps generalizing ρ ws with
+  | nil => cases ws <;> rfl
+  | cons p ps ih =>
+    cases ws with
+    | nil => rfl
+    | cons w ws =>
+      have hne : x ≠ p := fun h => hx (h ▸ List.mem_cons_self ..)
+      have hx' : x ∉ ps := fun h => hx (List.mem_cons_of_mem p h)
+      rw [Fir.bindAll, ih hx', Src.NatMap.get?_insert_ne _ _ hne]
+
+private theorem bindAll_get?_pair {H : Own.Heap true} {ρ : Own.Env} {ρf : Fir.Env}
+    {ps : List Nat} {vs : List Own.RVal} {ws : List Fir.Val}
+    (hden : Sem.Forall2 (Own.Proof.Den H) vs ws) (hlen : ps.length = vs.length)
+    {x : Nat} {v : Own.RVal} (hx : (Own.bindAll ρ ps vs).get? x = some v) :
+    (x ∉ ps ∧ ρ.get? x = some v) ∨
+      ∃ w, (Fir.bindAll ρf ps ws).get? x = some w ∧ Own.Proof.Den H v w := by
+  induction ps generalizing ρ ρf vs ws with
+  | nil =>
+    cases hden with
+    | nil => exact .inl ⟨by simp, hx⟩
+    | cons _ _ => cases hlen
+  | cons p ps ih =>
+    cases hden with
+    | nil => cases hlen
+    | cons hd hrest =>
+      simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
+      rw [Own.bindAll] at hx
+      rcases ih (ρ := ρ.insert p _) (ρf := ρf.insert p _) hrest hlen hx with
+        ⟨hnot, h1⟩ | ⟨w, hw, hdv⟩
+      · by_cases hxp : x = p
+        · subst hxp
+          rw [Src.NatMap.get?_insert_self] at h1
+          cases h1
+          refine .inr ⟨_, ?_, hd⟩
+          rw [Fir.bindAll, firBindAll_get?_notin hnot, Src.NatMap.get?_insert_self]
+        · rw [Src.NatMap.get?_insert_ne _ _ hxp] at h1
+          exact .inl ⟨by simp [hxp, hnot], h1⟩
+      · exact .inr ⟨w, hw, hdv⟩
+
+/-- Binding `ps` to `vs` preserves `Below63Env` whenever the paired logical environment satisfies
+`Fir.Shape.EnvOk` at `(cellsL F P).cert.fn f`. -/
+theorem below63Env_bindAll_of_envOk {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {H : Own.Heap true}
+    {f : Nat} {ρ : Own.Env} {ρf : Fir.Env} {ps : List Nat} {vs : List Own.RVal}
+    {ws : List Fir.Val}
+    (hprev : Below63Env (cellsTablesOf F P pairs slow) f ρ)
+    (hden : Sem.Forall2 (Own.Proof.Den H) vs ws) (hlen : ps.length = vs.length)
+    (henv : Fir.Shape.EnvOk (cellsL F P).cert Fir.Shape.arrEnc ((cellsL F P).cert.fn f)
+      (Fir.bindAll ρf ps ws)) :
+    Below63Env (cellsTablesOf F P pairs slow) f (Own.bindAll ρ ps vs) := by
+  intro x v hb hx
+  rcases bindAll_get?_pair (ρf := ρf) hden hlen hx with ⟨-, h1⟩ | ⟨w, hw, hd⟩
+  · exact hprev x v hb h1
+  · exact cells_below63_immVal hd (henv x w hw) hb
+
 /-- **The frame of an activation of the cell lowering**: the consumed function, the lowering
 position, the register relation, the bounds and constructor facts of the source env, and for the
 block the frame is in, the fused compare's register (`FusedDoneCells`, read in the heap `H`) and,
@@ -57,6 +201,7 @@ structure CellsFrameState (F : Fir.Program) (P : Program) (pairs : List (Nat × 
   cursor : CellsConsumedCursor F P pairs slow lp source target uniqSets
   env : CellsEnvRel (cellsTablesOf F P pairs slow) (cellsW F P) function addresses bound source
     target.env
+  below63 : Below63Env (cellsTablesOf F P pairs slow) source.fn source.env
   bounded : Own.Plain.EnvBounded H.size source.env
   compatible : ArrFusedCtorOk (arrTablesOf P pairs)
     (Rt.Proof.Fused (cellsTablesOf F P pairs slow).base function) source.env

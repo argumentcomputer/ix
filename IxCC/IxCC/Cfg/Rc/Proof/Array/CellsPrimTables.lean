@@ -97,14 +97,20 @@ theorem cellsLayout_varWidth {W : WordDefs.WordDefs} {L : Raw.ArrLayout} {f y : 
     exact hy.2
 
 theorem cellTables_varWidth (l : Native.Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
-    (slow : Rt.NatCells.NatSlow) (bounded : NatMap Src.NatSet) (f x : Nat) :
-    (NatCells.cellTables l L consumed slow bounded).varWidth f x = L.varWidth f x :=
+    (slow : Rt.NatCells.NatSlow) (bounded bounded63 : NatMap Src.NatSet) (f x : Nat) :
+    (NatCells.cellTables l L consumed slow bounded bounded63).varWidth f x = L.varWidth f x :=
   rfl
 
 theorem cellTables_below64 (l : Native.Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
-    (slow : Rt.NatCells.NatSlow) (bounded : NatMap Src.NatSet) (f y : Nat) :
-    (NatCells.cellTables l L consumed slow bounded).below64 f y =
+    (slow : Rt.NatCells.NatSlow) (bounded bounded63 : NatMap Src.NatSet) (f y : Nat) :
+    (NatCells.cellTables l L consumed slow bounded bounded63).below64 f y =
       (bounded.getD f .leaf).contains y :=
+  rfl
+
+theorem cellTables_below63 (l : Native.Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program)
+    (slow : Rt.NatCells.NatSlow) (bounded bounded63 : NatMap Src.NatSet) (f y : Nat) :
+    (NatCells.cellTables l L consumed slow bounded bounded63).below63 f y =
+      (bounded63.getD f .leaf).contains y :=
   rfl
 
 /-- The varWidth of the cells tables is the cells layout's. -/

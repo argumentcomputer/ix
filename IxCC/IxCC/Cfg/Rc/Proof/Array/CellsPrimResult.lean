@@ -480,7 +480,7 @@ theorem cells_prim_at (facts : CellsFunFacts F bodies P pairs slow)
       (before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
         rw [rset_bindStep (r := .prim op args) (nc := true) hbindStep] at hs; exact hs))
       (primStep_lamSig_avail_sub hc) heap.arr.ready heap.arr.ordered
-      (CellsHeapState.of_slowHeap inv').1 hbnd' hcompat hvalOk hrepOk reach hpriv
+      (CellsHeapState.of_slowHeap inv').1 hbnd' hcompat hvalOk hden hrepOk reach hpriv
       (hss.history hlb.1) hlb hss.kinds
       (by rw [hinit, arr_state_eq (mem := mem') (context := context) (callers := callers) hdsts]
           exact trace)

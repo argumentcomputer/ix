@@ -97,6 +97,7 @@ theorem cells_bind_continue
       ArrValueCtorOk (arrTablesOf P pairs) v')
     (hvalOkX : Fir.Shape.ValOk (cellsL F P).cert Fir.Shape.arrEnc
       (((cellsL F P).cert.fn source.fn).var x) value)
+    (hdenX : Own.Proof.Den heap' v' value)
     (hrepOkX : RawW.ValRepOk (cellsL F P).cert (arrRepModel heap' addresses' mem')
       (((cellsL F P).cert.fn source.fn).var x) v')
     (reach : Own.Plain.ReachablePreserved H heap' external)
@@ -135,6 +136,7 @@ theorem cells_bind_continue
     { lookup := before.frame.lookup
       cursor := cursor'
       env := env'
+      below63 := before.frame.below63.insert (cells_below63_immVal hdenX hvalOkX)
       bounded := (before.frame.bounded.mono history.growth).insert x bounded'
       compatible := arrFusedCtorOk_bind_live before.frame.compatible x compatible'
       fused := fused'

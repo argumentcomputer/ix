@@ -108,27 +108,49 @@ theorem consume_out {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat} {i 
     ConsumeOut l.sourceCount i out := by
   unfold ArrayNative.consume at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
-  repeat' split at h
-  all_goals try (cases h; done)
-  all_goals try (simp only [Except.ok.injEq] at h; subst h)
-  all_goals try exact Or.inl rfl
-  all_goals try exact Or.inr (Or.inl ⟨_, _, rfl⟩)
-  all_goals try refine Or.inr (Or.inr ⟨_, _, _, rfl, ?_⟩)
-  all_goals try exact sourceCount_le_freeLeafId l
-  all_goals try exact sourceCount_le_ensureUniqId l _
-  all_goals try (simp only [Layout.allocWrapper]; omega)
-  all_goals try (simp only [ArrayNative.arrResetWrapper, ArrayNative.arrResetUWrapper,
-    ArrayNative.arrReuseWrapper, ArrayNative.arrReuseUWrapper, ArrayNative.arrReuseBase,
-    ArrayNative.arrBase, Layout.init, Layout.incProc]; omega)
-  all_goals
-    rename_i heq _
-    split at heq
-    · simp only [Option.some.injEq] at heq
-      subst heq
-      exact sourceCount_le_setUniqId l _
-    · split at heq
-      · exact sourceCount_le_pushUniqId l heq
-      · exact sourceCount_le_arrStaticOpId l heq
+  cases hres : reserved P.base.size i
+  · simp only [hres, Bool.false_eq_true, ↓reduceIte] at h
+    cases hreuse : isReuseOp P.base.size i
+    · simp only [hreuse, Bool.false_eq_true, ↓reduceIte] at h
+      cases hens : isEnsureUniqOp P.base.size i
+      · simp only [hens, Bool.false_eq_true, ↓reduceIte] at h
+        repeat' split at h
+        all_goals try (cases h; done)
+        all_goals try (simp only [Except.ok.injEq] at h; subst h)
+        all_goals try exact Or.inl rfl
+        all_goals refine Or.inr (Or.inr ⟨_, _, _, rfl, ?_⟩)
+        all_goals try (simp only [Layout.allocWrapper]; omega)
+        rename_i heq _
+        split at heq
+        · simp only [Option.some.injEq] at heq
+          subst heq
+          exact sourceCount_le_setUniqId l _
+        · split at heq
+          · exact sourceCount_le_pushUniqId l heq
+          · exact sourceCount_le_arrStaticOpId l heq
+      · simp only [hens, ↓reduceIte] at h
+        repeat' split at h
+        all_goals try (cases h; done)
+        all_goals (simp only [Except.ok.injEq] at h; subst h)
+        exact Or.inr (Or.inr ⟨_, _, _, rfl, sourceCount_le_ensureUniqId l _⟩)
+    · simp only [hreuse, ↓reduceIte] at h
+      repeat' split at h
+      all_goals try (cases h; done)
+      all_goals try (simp only [Except.ok.injEq] at h; subst h)
+      all_goals refine Or.inr (Or.inr ⟨_, _, _, rfl, ?_⟩)
+      all_goals try (split <;> simp only [ArrayNative.arrResetWrapper, ArrayNative.arrResetUWrapper,
+        ArrayNative.arrReuseWrapper, ArrayNative.arrReuseUWrapper, ArrayNative.arrReuseBase,
+        ArrayNative.arrBase, Layout.init, Layout.incProc] <;> omega)
+      all_goals (simp only [ArrayNative.arrResetWrapper, ArrayNative.arrResetUWrapper,
+        ArrayNative.arrReuseWrapper, ArrayNative.arrReuseUWrapper, ArrayNative.arrReuseBase,
+        ArrayNative.arrBase, Layout.init, Layout.incProc]; omega)
+  · simp only [hres, ↓reduceIte] at h
+    repeat' split at h
+    all_goals try (cases h; done)
+    all_goals try (simp only [Except.ok.injEq] at h; subst h)
+    all_goals try exact Or.inl rfl
+    all_goals try exact Or.inr (Or.inl ⟨_, _, rfl⟩)
+    all_goals exact Or.inr (Or.inr ⟨_, _, _, rfl, sourceCount_le_freeLeafId l⟩)
 
 /-! ## `consumeAll` -/
 

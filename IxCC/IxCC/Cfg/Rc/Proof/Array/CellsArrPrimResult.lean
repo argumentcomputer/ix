@@ -2086,7 +2086,7 @@ theorem cells_arrPrim_at
         (before.slotsNonArr.of_liveBack_owned before.owned hlb (fun s hs => by
           rw [rset_primStep hbind] at hs; exact hs))
         (arrPrim_avail_sub before.owned.pre.epochs hbind)
-        heap.arr.ready heap.arr.ordered heap' hresBnd (fun _ => hresOkCtor) hvalOk hresRep
+        heap.arr.ready heap.arr.ordered heap' hresBnd (fun _ => hresOkCtor) hvalOk hdenRes hresRep
         hreach hpriv hhist hlb hakAll
         (by rw [hinit, arr_state_eq (mem := mem') (context := context) (callers := callers) hdsts]
             exact htrace)

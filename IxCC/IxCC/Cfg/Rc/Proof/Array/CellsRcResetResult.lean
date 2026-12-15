@@ -32,6 +32,7 @@ theorem cellsConsume_reset {P : Program} {l : Layout} {L : Raw.ArrLayout}
       true natCells = .ok out) :
     ∃ c, l.ctors[ci]? = some c ∧ c.key ≠ .arr ∧ c.tag ≤ Rt.maxTag ∧ c.arity ≤ Rt.maxFields ∧
       L.varWidth f slotReg = none ∧ L.varWidth f x = none ∧
+      (natCells = true → ((L.cert.fn f).var slotReg).le (.natLt (2 ^ 63)) = false) ∧
       out = .bind slotReg (.fir (.call (if uniq then ArrayNative.arrResetUWrapper l ci
         else ArrayNative.arrResetWrapper l ci) [.var x, .lit (.nat mask)])) := by
   have hnotRes : reserved P.base.size (resetMarker P.base.size slotReg x ci mask uniq) = false :=
@@ -61,7 +62,7 @@ theorem cellsConsume_reset {P : Program} {l : Layout} {L : Raw.ArrLayout}
         · simp only [har, ↓reduceIte] at hc
           by_cases hraw : ((L.varWidth f slotReg).isSome || (L.varWidth f x).isSome) = true
           · simp [hraw, throw, throwThe, MonadExceptOf.throw] at hc
-          · simp only [hraw, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hc
+          · simp only [hraw, Bool.false_eq_true, ↓reduceIte] at hc
             simp only [Bool.or_eq_true, not_or] at hraw
             have hw1 : L.varWidth f slotReg = none := by
               cases hw : L.varWidth f slotReg with
@@ -71,7 +72,19 @@ theorem cellsConsume_reset {P : Program} {l : Layout} {L : Raw.ArrLayout}
               cases hw : L.varWidth f x with
               | none => rfl
               | some _ => exact absurd (by simp [hw]) hraw.2
-            exact ⟨c, rfl, by simpa using harr, by omega, by omega, hw1, hw2, hc.symm⟩
+            cases natCells with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hc
+              exact ⟨c, rfl, by simpa using harr, by omega, by omega, hw1, hw2,
+                (fun h => by cases h), hc.symm⟩
+            | true =>
+              simp only [↓reduceIte] at hc
+              cases h63 : ((L.cert.fn f).var slotReg).le (.natLt (2 ^ 63)) with
+              | true => simp [h63, throw, throwThe, MonadExceptOf.throw] at hc
+              | false =>
+                simp only [h63, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hc
+                exact ⟨c, rfl, by simpa using harr, by omega, by omega, hw1, hw2,
+                  (fun _ => rfl), hc.symm⟩
 
 /-- A constructor-reuse runtime wrapper's call takes and returns tagged words. -/
 theorem cellsTablesOf_reuse_abi (F : Fir.Program) (P : Program)
@@ -445,7 +458,7 @@ theorem cells_reset_result (facts : CellsFunFacts F bodies P pairs slow) :
   obtain ⟨rest, hmap, cursor⟩ := before.frame.cursor
   rw [head] at hmap
   obtain ⟨out, rest', hout, hrest', rfl⟩ := rcMapM_cons_ok hmap
-  obtain ⟨c, hci, -, -, -, hwSlot, hwX, rfl⟩ := cellsConsume_reset hout
+  obtain ⟨c, hci, -, -, -, hwSlot, hwX, hnot63, rfl⟩ := cellsConsume_reset hout
   rw [hrow] at hci
   cases hci
   have tagged : (cellsTablesOf F P pairs slow).varWidth source.fn x = none := by
@@ -552,6 +565,10 @@ theorem cells_reset_result (facts : CellsFunFacts F bodies P pairs slow) :
       { lookup := before.frame.lookup
         cursor := ⟨rest', hrest', cur⟩
         env := rel.withRest tail
+        below63 := before.frame.below63.insert (fun hb => by
+          have hle := cells_below63_le hb
+          rw [hnot63 rfl] at hle
+          cases hle)
         bounded := hbound'
         compatible := before.frame.compatible.bind (slotBase + s) hsvCtor
         fused := fun block hb init c a a' hf hr => by

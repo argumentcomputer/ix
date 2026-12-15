@@ -912,7 +912,7 @@ theorem lib_reset_result (facts : CellsFunFacts F bodies P pairs slow)
   obtain ⟨rest, hmap, cursor⟩ := before.frame.cursor
   rw [head] at hmap
   obtain ⟨out, rest', hout, hrest', rfl⟩ := rcMapM_cons_ok hmap
-  obtain ⟨c, hci, -, -, -, hwSlot, hwX, rfl⟩ := cellsConsume_reset hout
+  obtain ⟨c, hci, -, -, -, hwSlot, hwX, -, rfl⟩ := cellsConsume_reset hout
   rw [hrow] at hci
   cases hci
   have tagged : (libTablesOf F P pairs slow).varWidth source.fn x = none := by

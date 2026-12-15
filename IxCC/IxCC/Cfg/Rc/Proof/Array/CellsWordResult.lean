@@ -490,7 +490,7 @@ theorem cells_word_at (facts : CellsFunFacts F bodies P pairs slow)
         rw [rset_bindStep (r := .prim (.word w op) args) (nc := true) hbindStep] at hs; exact hs))
       (primStep_lamSig_avail_sub hc) heap.arr.ready heap.arr.ordered
       (CellsHeapState.of_slowHeap inv').1 hbnd'
-      (fun _ => arrValueCtorOk_of_evalRhs_word heval) hvalOk hrepOk reach hpriv
+      (fun _ => arrValueCtorOk_of_evalRhs_word heval) hvalOk hden hrepOk reach hpriv
       (hss.history hlb.1) hlb hss.kinds
       (by rw [hinit, arr_state_eq (mem := mem') (context := context) (callers := callers) hdsts]
           exact trace)
