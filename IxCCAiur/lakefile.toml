@@ -117,3 +117,13 @@ name = "check-ixvm-child-keys"
 srcDir = ".."
 root = "Scripts.CheckIxvmChildKeys"
 leanOptions = { warningAsError = true }
+
+# `Scripts/CheckTiling2Links.lean` compiled: the run hypotheses of a tiling2 hop of the
+# shipped ladder (`tiling2PinnedHop_of_run`, `tiling2TransparentHop_of_run`). Interpreted,
+# hops 2 and 3 take over five hours. It imports `IxCCAiur.Compression.Refine.*` and root
+# `Ix.*` modules, so it is built here, like `check-ixvm-child-keys`.
+[[lean_exe]]
+name = "check-tiling2-links"
+srcDir = ".."
+root = "Scripts.CheckTiling2Links"
+leanOptions = { warningAsError = true }
