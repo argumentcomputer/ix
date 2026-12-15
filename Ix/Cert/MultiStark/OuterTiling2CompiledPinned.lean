@@ -74,45 +74,45 @@ open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 
 /-! ## Section 1: Pinned 4-hop `lean-tiling2-v1` outer VK digests -/
 
-/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-compact.vk` (3,414 bytes), the
-terminal outer key of `shrinker stark compact 4 lean-tiling2-v1`.
-Hex: `cde5d905d8fb15367368ce831b12b03ef9b4c56205d6ca398afbce42d9352889`
-(`manifest.json` `entries.stark-compact.vk_blake3`).
+/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-compact-lb5.vk` (3,414 bytes), the
+terminal outer key of `shrinker stark compact-lb5 4 lean-tiling2-v1`.
+Hex: `2245346c41dcf7d72ce86edafa79f85e2990f27075f7362790e23a60505f9b73`
+(`manifest.json` `entries.stark-compact-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`9f3a4b48cf587d1fb31fe75a7c16e0554f679d4db466a389955a69a41e4a0698`. -/
+`b7c49e633cbf15a53277fc6fbdb4d4e42d9d33fe39150fe95ec4098cc918acb7`. -/
 def pinnedTiling2CompactVkDigest : Digest :=
-  ⟨0x05d9e5cd, 0x3615fbd8, 0x83ce6873, 0x3eb0121b,
-   0x62c5b4f9, 0x39cad605, 0x42cefb8a, 0x892835d9⟩
+  ⟨0x6c344522, 0xd7f7dc41, 0xda6ee82c, 0x5ef879fa,
+   0x70f29029, 0x2736f775, 0x603ae290, 0x739b5f50⟩
 
-/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-balanced.vk` (3,414 bytes), the
-terminal outer key of `shrinker stark balanced 4 lean-tiling2-v1`.
-Hex: `5337669562e0111f4e2844461e00de9d265556ad35b2e328a462050d472d2077`
-(`manifest.json` `entries.stark-balanced.vk_blake3`).
+/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-balanced-lb5.vk` (3,414 bytes), the
+terminal outer key of `shrinker stark balanced-lb5 4 lean-tiling2-v1`.
+Hex: `8bf3019fe9db372188ff8fab3ede04ef48e6c29ca535dc3961ef94acb62ebcd9`
+(`manifest.json` `entries.stark-balanced-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`c9ae3fe119493d797ddf11bbce88652d4ca6493b9b9fb2cc0a536df39d9402c8`. -/
+`443b9d6e72955cb2de6d4bcb2cdc891ac7816dc83cad7dcfe3700c02d639253d`. -/
 def pinnedTiling2BalancedVkDigest : Digest :=
-  ⟨0x95663753, 0x1f11e062, 0x4644284e, 0x9dde001e,
-   0xad565526, 0x28e3b235, 0x0d0562a4, 0x77202d47⟩
+  ⟨0x9f01f38b, 0x2137dbe9, 0xab8fff88, 0xef04de3e,
+   0x9cc2e648, 0x39dc35a5, 0xac94ef61, 0xd9bc2eb6⟩
 
-/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-zk-compact.vk` (3,416 bytes), the
-terminal outer key of `shrinker stark-zk compact 4 lean-tiling2-v1`.
-Hex: `fdab50dea977fcf8e91d8fa2eb51cdcab93c7d19132e2c5e2cbc9d26455d20b6`
-(`manifest.json` `entries.stark-zk-compact.vk_blake3`).
+/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk` (3,416 bytes), the
+terminal outer key of `shrinker stark-zk compact-lb5 4 lean-tiling2-v1`.
+Hex: `b65c0c1ea322c7cc38b16c543db0b12021e7dc8557b606c55396ee359e4c2dfa`
+(`manifest.json` `entries.stark-zk-compact-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`309b3e89e8bbd1e7c6b87bd4bce420e034e5fc0ef0f880ba5019173ee5570fa3`. -/
+`bbba507fc91011cc5410c3766f938ea1dbb8ca6fdae61eef00db0a37f9a7eab7`. -/
 def pinnedTiling2ZkCompactVkDigest : Digest :=
-  ⟨0xde50abfd, 0xf8fc77a9, 0xa28f1de9, 0xcacd51eb,
-   0x197d3cb9, 0x5e2c2e13, 0x269dbc2c, 0xb6205d45⟩
+  ⟨0x1e0c5cb6, 0xccc722a3, 0x546cb138, 0x20b1b03d,
+   0x85dce721, 0xc506b657, 0x35ee9653, 0xfa2d4c9e⟩
 
-/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-zk-balanced.vk` (3,416 bytes),
-the terminal outer key of `shrinker stark-zk balanced 4 lean-tiling2-v1`.
-Hex: `d83c0a1d3a912305ac58ace6df33821bf2c3f19deedec3a80c3261df061daeb3`
-(`manifest.json` `entries.stark-zk-balanced.vk_blake3`).
+/-- Pinned plain BLAKE3 digest of `tools/ep1-tiling2/outer-stark-zk-balanced-lb5.vk` (3,416 bytes),
+the terminal outer key of `shrinker stark-zk balanced-lb5 4 lean-tiling2-v1`.
+Hex: `ccac27312d30ca30aa2d034d160aa1a3771d6729c86192f6d56e20787e7c503e`
+(`manifest.json` `entries.stark-zk-balanced-lb5.vk_blake3`).
 Keys-file `shrinker_vk_digest`:
-`312c66f2c53b2d4ca3e0fbed2350924f8afd8cd2693f4cfa312f85442ea88b07`. -/
+`4697f6681956b6c9b6a3cfbdf043053053a6e559b38d523a2dc15bf2019d18c0`. -/
 def pinnedTiling2ZkBalancedVkDigest : Digest :=
-  ⟨0x1d0a3cd8, 0x0523913a, 0xe6ac58ac, 0x1b8233df,
-   0x9df1c3f2, 0xa8c3deee, 0xdf61320c, 0xb3ae1d06⟩
+  ⟨0x3127accc, 0x30ca302d, 0x4d032daa, 0xa3a10a16,
+   0x29671d77, 0xf69261c8, 0x78206ed5, 0x3e507c7e⟩
 
 /-! ## Section 2: Transparent key-pinning entry points (IxCC style) -/
 
@@ -125,7 +125,7 @@ def verifyEp1Tiling2CompactPinned (bs : ByteArray) : Bool :=
   | none => false
   | some (vkBytes, claimsBytes, compactBytes) =>
     if !digestBeq (blake3KeyDigest32 vkBytes) pinnedTiling2CompactVkDigest then false
-    else verifyCompactCompact32Strict vkBytes claimsBytes compactBytes
+    else verifyCompactCompactLb532Strict vkBytes claimsBytes compactBytes
 
 /-- **Key-pinning compiled Endpoint 1 transparent `"balanced"` verifier for 4-hop
 `lean-tiling2-v1` frames**: decodes the frame, requires
@@ -136,7 +136,7 @@ def verifyEp1Tiling2BalancedPinned (bs : ByteArray) : Bool :=
   | none => false
   | some (vkBytes, claimsBytes, compactBytes) =>
     if !digestBeq (blake3KeyDigest32 vkBytes) pinnedTiling2BalancedVkDigest then false
-    else verifyCompactBalanced32Strict vkBytes claimsBytes compactBytes
+    else verifyCompactBalancedLb532Strict vkBytes claimsBytes compactBytes
 
 /-- Reference specification for `verifyEp1Tiling2CompactPinned`. -/
 def verifyEp1Tiling2CompactPinnedSpec (bs : ByteArray) : Bool :=
@@ -144,7 +144,7 @@ def verifyEp1Tiling2CompactPinnedSpec (bs : ByteArray) : Bool :=
   | none => false
   | some (vkBytes, claimsBytes, compactBytes) =>
     (Blake3.hash vkBytes == pinnedTiling2CompactVkDigest) &&
-      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict false "compact" vkBytes claimsBytes compactBytes
+      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict false "compact-lb5" vkBytes claimsBytes compactBytes
 
 /-- Reference specification for `verifyEp1Tiling2BalancedPinned`. -/
 def verifyEp1Tiling2BalancedPinnedSpec (bs : ByteArray) : Bool :=
@@ -152,7 +152,7 @@ def verifyEp1Tiling2BalancedPinnedSpec (bs : ByteArray) : Bool :=
   | none => false
   | some (vkBytes, claimsBytes, compactBytes) =>
     (Blake3.hash vkBytes == pinnedTiling2BalancedVkDigest) &&
-      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes
+      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict false "balanced-lb5" vkBytes claimsBytes compactBytes
 
 /-! ## Section 3: Hiding key-pinning verifiers (reference specifications only) -/
 
@@ -166,7 +166,7 @@ def verifyEp1Tiling2ZkCompactPinnedSpec (bs : ByteArray) : Bool :=
   | none => false
   | some (vkBytes, claimsBytes, compactBytes) =>
     (Blake3.hash vkBytes == pinnedTiling2ZkCompactVkDigest) &&
-      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict true "compact" vkBytes claimsBytes compactBytes
+      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict true "compact-lb5" vkBytes claimsBytes compactBytes
 
 /-- **Reference key-pinning Endpoint 1 hiding (`--stark-zk`) `"balanced"` verifier for 4-hop
 `lean-tiling2-v1` frames**: decodes the frame, requires
@@ -177,7 +177,7 @@ def verifyEp1Tiling2ZkBalancedPinnedSpec (bs : ByteArray) : Bool :=
   | none => false
   | some (vkBytes, claimsBytes, compactBytes) =>
     (Blake3.hash vkBytes == pinnedTiling2ZkBalancedVkDigest) &&
-      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict true "balanced" vkBytes claimsBytes compactBytes
+      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict true "balanced-lb5" vkBytes claimsBytes compactBytes
 
 /-! ## Section 4: Exact semantic equality and negative controls -/
 
@@ -195,7 +195,7 @@ theorem verifyEp1Tiling2CompactPinned_eq :
   | some triple =>
     rcases triple with ⟨vkBytes, claimsBytes, compactBytes⟩
     dsimp only
-    rw [digestBeq_eq, blake3KeyDigest32_eq, verifyCompactCompact32Strict_eq]
+    rw [digestBeq_eq, blake3KeyDigest32_eq, verifyCompactCompactLb532Strict_eq]
     cases (Blake3.hash vkBytes == pinnedTiling2CompactVkDigest) <;> rfl
 
 /-- **Exact semantic equality (`balanced`, 4-hop key-pinned and strict)**:
@@ -212,7 +212,7 @@ theorem verifyEp1Tiling2BalancedPinned_eq :
   | some triple =>
     rcases triple with ⟨vkBytes, claimsBytes, compactBytes⟩
     dsimp only
-    rw [digestBeq_eq, blake3KeyDigest32_eq, verifyCompactBalanced32Strict_eq]
+    rw [digestBeq_eq, blake3KeyDigest32_eq, verifyCompactBalancedLb532Strict_eq]
     cases (Blake3.hash vkBytes == pinnedTiling2BalancedVkDigest) <;> rfl
 
 /-- **Negative control (`compact`, 4-hop)**: a frame whose `vkBytes` has a BLAKE3 digest other

@@ -86,6 +86,30 @@ def compactKeyParams : KeyParams where
   queryPowBits := 30
   stage1Pinning := false
 
+/-- Exact key parameters admitted by `OuterCompact.outerAccepts false "balanced-lb5"`
+(`OuterFriParams::COMPACT_400KB_BALANCED_LB5`: `lb=5, q=45, qpow=28, mla=3, lfp=8, stage1Pinning=false`). -/
+def balancedLb5KeyParams : KeyParams where
+  logBlowup := 5
+  capHeight := 0
+  logFinalPolyLen := 8
+  maxLogArity := 3
+  numQueries := 45
+  commitPowBits := 0
+  queryPowBits := 28
+  stage1Pinning := false
+
+/-- Exact key parameters admitted by `OuterCompact.outerAccepts false "compact-lb5"`
+(`OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5`: `lb=5, q=44, qpow=30, mla=3, lfp=8, stage1Pinning=false`). -/
+def compactLb5KeyParams : KeyParams where
+  logBlowup := 5
+  capHeight := 0
+  logFinalPolyLen := 8
+  maxLogArity := 3
+  numQueries := 44
+  commitPowBits := 0
+  queryPowBits := 30
+  stage1Pinning := false
+
 /-! ## Section 3: Strict (`rejectInactivePreprocessed := true`) & Key-Pinning Entry Points -/
 
 /-- Structural-recursion check of `Admissible.fixedActiveOk` for a single shard proof:
@@ -140,6 +164,16 @@ def verifyCompactBalanced32Strict (vkBytes claimsBytes compactBytes : ByteArray)
 enforcing `rejectInactivePreprocessed := true`. -/
 def verifyCompactCompact32Strict (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
   verifyCompactWithParams32Strict compactKeyParams vkBytes claimsBytes compactBytes
+
+/-- Strict transparent Endpoint 1 compact outer verifier for `"balanced-lb5"`
+(`COMPACT_400KB_BALANCED_LB5`), enforcing `rejectInactivePreprocessed := true`. -/
+def verifyCompactBalancedLb532Strict (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
+  verifyCompactWithParams32Strict balancedLb5KeyParams vkBytes claimsBytes compactBytes
+
+/-- Strict transparent Endpoint 1 compact outer verifier for `"compact-lb5"`
+(`ULTRA_COMPACT_400KB_ZK_LB5`), enforcing `rejectInactivePreprocessed := true`. -/
+def verifyCompactCompactLb532Strict (vkBytes claimsBytes compactBytes : ByteArray) : Bool :=
+  verifyCompactWithParams32Strict compactLb5KeyParams vkBytes claimsBytes compactBytes
 
 /-- **Key-pinning compiled Endpoint 1 transparent `"balanced"` strict outer verifier**:
 decodes the length-prefixed `(vkBytes, claimsBytes, compactBytes)` frame, verifies
@@ -475,6 +509,34 @@ theorem verifyCompactCompact32Strict_eq (vkBytes claimsBytes compactBytes : Byte
     Preset.ultraZk.listBound rfl rfl (by decide) (by decide) rfl (by decide) (by decide) rfl
     vkBytes claimsBytes compactBytes
 
+/-- Exact semantic equality of `verifyCompactBalancedLb532Strict` against
+`OuterCompact.outerAcceptsStrict false "balanced-lb5"`. -/
+theorem verifyCompactBalancedLb532Strict_eq (vkBytes claimsBytes compactBytes : ByteArray) :
+    verifyCompactBalancedLb532Strict vkBytes claimsBytes compactBytes =
+      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict false "balanced-lb5"
+        vkBytes claimsBytes compactBytes := by
+  unfold verifyCompactBalancedLb532Strict Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+    Ix.Cert.MultiStark.OuterCompact.outerProfileStrict
+    Ix.Cert.MultiStark.OuterCompact.outerProfile
+  simp only [Option.map_some, Bool.false_eq_true, ↓reduceIte]
+  exact verifyCompactWithParams32Strict_eq balancedLb5KeyParams FriParams.compact400KBBalancedLb5
+    Preset.balancedLb5.listBound rfl rfl (by decide) (by decide) rfl (by decide) (by decide) rfl
+    vkBytes claimsBytes compactBytes
+
+/-- Exact semantic equality of `verifyCompactCompactLb532Strict` against
+`OuterCompact.outerAcceptsStrict false "compact-lb5"`. -/
+theorem verifyCompactCompactLb532Strict_eq (vkBytes claimsBytes compactBytes : ByteArray) :
+    verifyCompactCompactLb532Strict vkBytes claimsBytes compactBytes =
+      Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict false "compact-lb5"
+        vkBytes claimsBytes compactBytes := by
+  unfold verifyCompactCompactLb532Strict Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+    Ix.Cert.MultiStark.OuterCompact.outerProfileStrict
+    Ix.Cert.MultiStark.OuterCompact.outerProfile
+  simp only [Option.map_some, Bool.false_eq_true, ↓reduceIte]
+  exact verifyCompactWithParams32Strict_eq compactLb5KeyParams FriParams.ultraCompact400KBZkLb5
+    Preset.ultraZkLb5.listBound rfl rfl (by decide) (by decide) rfl (by decide) (by decide) rfl
+    vkBytes claimsBytes compactBytes
+
 end PinnedProofs
 
 /-! ### 4.4 Top-Level Key-Pinning Semantic Equality & Negative Controls -/
@@ -572,6 +634,14 @@ theorem pinnedBalancedVkDigest_ne_pinnedCompactVkDigest :
 /-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyCompactCompact32Strict_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyCompactCompact32Strict_eq
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyCompactBalancedLb532Strict_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyCompactBalancedLb532Strict_eq
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyCompactCompactLb532Strict_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyCompactCompactLb532Strict_eq
 
 /-- info: 'Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedPinned_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

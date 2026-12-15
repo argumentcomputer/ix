@@ -270,23 +270,23 @@ open CertiFri CertiFri.P3 CertiFri.Stark
 open CertiFri.P3.Wire
 open Ix.Cert.MultiStark.OuterCompact
 
-/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-compact.vk`
-(`cde5d905d8fb15367368ce831b12b03ef9b4c56205d6ca398afbce42d9352889`). -/
+/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-compact-lb5.vk`
+(`2245346c41dcf7d72ce86edafa79f85e2990f27075f7362790e23a60505f9b73`). -/
 def pinnedTiling2CompactVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedTiling2CompactVkDigest
 
-/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-balanced.vk`
-(`5337669562e0111f4e2844461e00de9d265556ad35b2e328a462050d472d2077`). -/
+/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-balanced-lb5.vk`
+(`8bf3019fe9db372188ff8fab3ede04ef48e6c29ca535dc3961ef94acb62ebcd9`). -/
 def pinnedTiling2BalancedVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedTiling2BalancedVkDigest
 
-/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-zk-compact.vk`
-(`fdab50dea977fcf8e91d8fa2eb51cdcab93c7d19132e2c5e2cbc9d26455d20b6`). -/
+/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-zk-compact-lb5.vk`
+(`b65c0c1ea322c7cc38b16c543db0b12021e7dc8557b606c55396ee359e4c2dfa`). -/
 def pinnedTiling2ZkCompactVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedTiling2ZkCompactVkDigest
 
-/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-zk-balanced.vk`
-(`d83c0a1d3a912305ac58ace6df33821bf2c3f19deedec3a80c3261df061daeb3`). -/
+/-- Pinned `Blake3.Pure.hash` of `tools/ep1-tiling2/outer-stark-zk-balanced-lb5.vk`
+(`ccac27312d30ca30aa2d034d160aa1a3771d6729c86192f6d56e20787e7c503e`). -/
 def pinnedTiling2ZkBalancedVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedTiling2ZkBalancedVkDigest
 
@@ -301,7 +301,7 @@ theorem verifyEp1Tiling2CompactPinned_frame_accepts {bs : ByteArray}
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2CompactVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
-      outerAcceptsStrict false "compact" vkBytes claimsBytes compactBytes = true := by
+      outerAcceptsStrict false "compact-lb5" vkBytes claimsBytes compactBytes = true := by
   rw [verifyEp1Tiling2CompactPinned_eq] at h
   unfold verifyEp1Tiling2CompactPinnedSpec at h
   cases hdec : decodeEp1Frame bs with
@@ -330,8 +330,8 @@ theorem verifyEp1Tiling2CompactPinned_sound_bits_124_ep1
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2CompactVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
-      outerAcceptsStrict false "compact" vkBytes claimsBytes compactBytes = true ∧
-      TerminalOuterSoundBits124 "compact" vkBytes claimsBytes compactBytes := by
+      outerAcceptsStrict false "compact-lb5" vkBytes claimsBytes compactBytes = true ∧
+      TerminalOuterSoundBits124 "compact-lb5" vkBytes claimsBytes compactBytes := by
   obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc⟩ :=
     verifyEp1Tiling2CompactPinned_frame_accepts h
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc,
@@ -358,7 +358,7 @@ theorem verifyEp1Tiling2BalancedPinned_frame_accepts {bs : ByteArray}
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2BalancedVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
-      outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true := by
+      outerAcceptsStrict false "balanced-lb5" vkBytes claimsBytes compactBytes = true := by
   rw [verifyEp1Tiling2BalancedPinned_eq] at h
   unfold verifyEp1Tiling2BalancedPinnedSpec at h
   cases hdec : decodeEp1Frame bs with
@@ -386,8 +386,8 @@ theorem verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2BalancedVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
-      outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true ∧
-      TerminalOuterSoundBits124 "balanced" vkBytes claimsBytes compactBytes := by
+      outerAcceptsStrict false "balanced-lb5" vkBytes claimsBytes compactBytes = true ∧
+      TerminalOuterSoundBits124 "balanced-lb5" vkBytes claimsBytes compactBytes := by
   obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc⟩ :=
     verifyEp1Tiling2BalancedPinned_frame_accepts h
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc,
@@ -414,7 +414,7 @@ theorem verifyEp1Tiling2ZkCompactPinnedSpec_frame_accepts {bs : ByteArray}
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2ZkCompactVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2ZkCompactVkDigest ∧
-      outerAcceptsStrict true "compact" vkBytes claimsBytes compactBytes = true := by
+      outerAcceptsStrict true "compact-lb5" vkBytes claimsBytes compactBytes = true := by
   unfold verifyEp1Tiling2ZkCompactPinnedSpec at h
   cases hdec : decodeEp1Frame bs with
   | none => simp [hdec] at h
@@ -442,8 +442,8 @@ theorem verifyEp1Tiling2ZkCompactPinnedSpec_sound_bits_123_7_ep1
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2ZkCompactVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2ZkCompactVkDigest ∧
-      outerAcceptsStrict true "compact" vkBytes claimsBytes compactBytes = true ∧
-      TerminalOuterZkSoundBits123_7 "compact" vkBytes claimsBytes compactBytes := by
+      outerAcceptsStrict true "compact-lb5" vkBytes claimsBytes compactBytes = true ∧
+      TerminalOuterZkSoundBits123_7 "compact-lb5" vkBytes claimsBytes compactBytes := by
   obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc⟩ :=
     verifyEp1Tiling2ZkCompactPinnedSpec_frame_accepts h
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc,
@@ -460,7 +460,7 @@ theorem verifyEp1Tiling2ZkBalancedPinnedSpec_frame_accepts {bs : ByteArray}
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2ZkBalancedVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2ZkBalancedVkDigest ∧
-      outerAcceptsStrict true "balanced" vkBytes claimsBytes compactBytes = true := by
+      outerAcceptsStrict true "balanced-lb5" vkBytes claimsBytes compactBytes = true := by
   unfold verifyEp1Tiling2ZkBalancedPinnedSpec at h
   cases hdec : decodeEp1Frame bs with
   | none => simp [hdec] at h
@@ -489,8 +489,8 @@ theorem verifyEp1Tiling2ZkBalancedPinnedSpec_sound_bits_123_7_ep1
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2ZkBalancedVkHash ∧
       Blake3.hash vkBytes = pinnedTiling2ZkBalancedVkDigest ∧
-      outerAcceptsStrict true "balanced" vkBytes claimsBytes compactBytes = true ∧
-      TerminalOuterZkSoundBits123_7 "balanced" vkBytes claimsBytes compactBytes := by
+      outerAcceptsStrict true "balanced-lb5" vkBytes claimsBytes compactBytes = true ∧
+      TerminalOuterZkSoundBits123_7 "balanced-lb5" vkBytes claimsBytes compactBytes := by
   obtain ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc⟩ :=
     verifyEp1Tiling2ZkBalancedPinnedSpec_frame_accepts h
   exact ⟨vkBytes, claimsBytes, compactBytes, hdec, hpure, hdig, hacc,

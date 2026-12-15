@@ -1948,7 +1948,7 @@ jobs:
       - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure (IX-38)
         run: |
           set -euo pipefail
-          lake build --wfail ix-compile
+          lake build --wfail ix ix-compile
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           ixcc_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)

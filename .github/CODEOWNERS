@@ -21,3 +21,7 @@
 /Scripts/CheckSharedLakePins.py @argumentcomputer/ix-reviewers
 /Scripts/CheckIxvmFir* @argumentcomputer/ix-reviewers
 /Scripts/VerifyIxvmTranslateClosure.sh @argumentcomputer/ix-reviewers
+/Ix/Cert/MultiStark/OuterCompiledPinned.lean @argumentcomputer/ix-reviewers
+/Ix/Cert/MultiStark/OuterTiling2CompiledPinned.lean @argumentcomputer/ix-reviewers
+/Scripts/VerifyEp1Elf.sh @argumentcomputer/ix-reviewers
+/Scripts/Ep1/elf-digests.txt @argumentcomputer/ix-reviewers

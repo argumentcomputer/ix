@@ -90,9 +90,9 @@ It needs both the predecessor key and the key:
 
 ```sh
 C=tools/ep1-tiling2-caps; K=tools/ep1-tiling2; R="lake env lean --run Scripts/KeyDiffTiling2.lean caps"
-# hop 4: compact, balanced, fast; with --zk against outer-stark-zk-<profile>.vk
-$R $C/hop4/outer-optb.input.json hop3.vk $K/outer-stark-compact.vk --profile compact
-$R $C/hop4/outer-optb.input.json hop3.vk $K/outer-stark-zk-compact.vk --profile compact --zk
+# hop 4: compact-lb5, balanced-lb5, fast-lb5; with --zk against outer-stark-zk-<profile>.vk
+$R $C/hop4/outer-optb.input.json hop3.vk $K/outer-stark-compact-lb5.vk --profile compact-lb5
+$R $C/hop4/outer-optb.input.json hop3.vk $K/outer-stark-zk-compact-lb5.vk --profile compact-lb5 --zk
 # hop 3
 $R $C/hop3/outer-optb.input.json hop2.vk hop3.vk --profile compact --pinned --lookup-group-size 4
 # hop 2 (the program from stark-export, see below)

@@ -59,12 +59,15 @@ def t2FrameHeaderSize : Nat := 143
 /-- Outer FRI profile of the header parameters (bytes `20..34`). -/
 def t2FrameProfile (env : ByteArray) : Option String :=
   let p (i : Nat) := t2FrameLe env (20 + 2 * i) 2
-  if p 0 == 4 && p 1 == 0 && p 2 == 8 && p 3 == 3 && p 5 == 0 then
-    match p 4, p 6 with
-    | 58, 28 => some "balanced"
-    | 62, 24 => some "fast"
-    | 55, 30 => some "compact"
-    | _, _ => none
+  if p 1 == 0 && p 2 == 8 && p 3 == 3 && p 5 == 0 then
+    match p 0, p 4, p 6 with
+    | 4, 58, 28 => some "balanced"
+    | 4, 62, 24 => some "fast"
+    | 4, 55, 30 => some "compact"
+    | 5, 45, 28 => some "balanced-lb5"
+    | 5, 48, 24 => some "fast-lb5"
+    | 5, 44, 30 => some "compact-lb5"
+    | _, _, _ => none
   else none
 
 /-- The 32 bytes written by 64 hexadecimal digits. -/
@@ -139,10 +142,10 @@ def t2FrameMeta (text : String) :
 /-- The Lean pin of a mode and profile, for those with a pinned verifier. -/
 def t2FramePin (zk : Bool) (profile : String) : Option CertiFri.P3.Digest :=
   match zk, profile with
-  | false, "compact" => some OuterCompiled.pinnedTiling2CompactVkDigest
-  | false, "balanced" => some OuterCompiled.pinnedTiling2BalancedVkDigest
-  | true, "compact" => some OuterCompiled.pinnedTiling2ZkCompactVkDigest
-  | true, "balanced" => some OuterCompiled.pinnedTiling2ZkBalancedVkDigest
+  | false, "compact-lb5" => some OuterCompiled.pinnedTiling2CompactVkDigest
+  | false, "balanced-lb5" => some OuterCompiled.pinnedTiling2BalancedVkDigest
+  | true, "compact-lb5" => some OuterCompiled.pinnedTiling2ZkCompactVkDigest
+  | true, "balanced-lb5" => some OuterCompiled.pinnedTiling2ZkBalancedVkDigest
   | _, _ => none
 
 /-- Mode and profile of an envelope this tool admits, with the hop count it carries. -/

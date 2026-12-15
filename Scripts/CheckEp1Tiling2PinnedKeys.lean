@@ -88,18 +88,18 @@ def Target.mode (t : Target) : String := if t.zk then "stark-zk" else "stark"
 /-- `<mode>-<profile>`, the key's name in `manifest.json`. -/
 def Target.name (t : Target) : String := s!"{t.mode}-{t.profile}"
 
-/-- The six committed keys. Four have a pinned verifier; `fast` has none. -/
+/-- The six committed keys (`lb = 5`). Four have a pinned verifier; `fast-lb5` has none. -/
 def targets : List Target := [
-  ⟨false, "balanced", some ("pinnedTiling2BalancedVkDigest", pinnedTiling2BalancedVkDigest),
-    some balancedKeyParams⟩,
-  ⟨false, "compact", some ("pinnedTiling2CompactVkDigest", pinnedTiling2CompactVkDigest),
-    some compactKeyParams⟩,
-  ⟨false, "fast", none, none⟩,
-  ⟨true, "balanced", some ("pinnedTiling2ZkBalancedVkDigest", pinnedTiling2ZkBalancedVkDigest),
+  ⟨false, "balanced-lb5", some ("pinnedTiling2BalancedVkDigest", pinnedTiling2BalancedVkDigest),
+    some balancedLb5KeyParams⟩,
+  ⟨false, "compact-lb5", some ("pinnedTiling2CompactVkDigest", pinnedTiling2CompactVkDigest),
+    some compactLb5KeyParams⟩,
+  ⟨false, "fast-lb5", none, none⟩,
+  ⟨true, "balanced-lb5", some ("pinnedTiling2ZkBalancedVkDigest", pinnedTiling2ZkBalancedVkDigest),
     none⟩,
-  ⟨true, "compact", some ("pinnedTiling2ZkCompactVkDigest", pinnedTiling2ZkCompactVkDigest),
+  ⟨true, "compact-lb5", some ("pinnedTiling2ZkCompactVkDigest", pinnedTiling2ZkCompactVkDigest),
     none⟩,
-  ⟨true, "fast", none, none⟩]
+  ⟨true, "fast-lb5", none, none⟩]
 
 /-- A file name without a directory part. -/
 def isPlainFileName (s : String) : Bool :=

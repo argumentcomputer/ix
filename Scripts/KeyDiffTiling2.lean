@@ -320,10 +320,17 @@ def layoutInputs (L : Layout) (p : KeyParams) (isZk : Bool) (desired : Nat) :
     ++ ((L.compact.zip compactRaw).zipIdx.map fun ((t, raw), i) =>
       mk s!"tiling2_compact_{i}" t.2 (alignLog raw))
 
-def profileOf : String → Option OuterProfile
-  | "balanced" => some .balanced
-  | "fast" => some .fast
-  | "compact" => some .compact
+structure Tiling2Profile where
+  name : String
+  fri : FriParams
+
+def profileOf : String → Option Tiling2Profile
+  | "balanced" => some ⟨"balanced", FriParams.compact400KBBalanced⟩
+  | "fast" => some ⟨"fast", FriParams.compact400KBFast⟩
+  | "compact" => some ⟨"compact", FriParams.ultraCompact400KBZk⟩
+  | "balanced-lb5" => some ⟨"balanced-lb5", FriParams.compact400KBBalancedLb5⟩
+  | "fast-lb5" => some ⟨"fast-lb5", FriParams.compact400KBFastLb5⟩
+  | "compact-lb5" => some ⟨"compact-lb5", FriParams.ultraCompact400KBZkLb5⟩
   | _ => none
 
 /-- The key of the derived `records` with the parameters `params`, the commitment of the key
@@ -367,7 +374,7 @@ def assembleCompare (d : Decoded) (bytes : ByteArray) (params : KeyParams) (isZk
     IO.println s!"wrote the derived key to {f}"
   return same
 
-def runLayout (layoutFile vkFile : String) (profile : OuterProfile) (isZk pinned : Bool)
+def runLayout (layoutFile vkFile : String) (profile : Tiling2Profile) (isZk pinned : Bool)
     (desired : Nat) (out : Option String) : IO UInt32 := do
   let bytes ← IO.FS.readBinFile vkFile
   let some d := decode bytes
@@ -405,7 +412,7 @@ def wideCircuit (idOf : String → Nat) (W : Nat) (chip : Aiur.Circuit.Chip Fp) 
       if (acc.lookup k).isSome then acc else acc ++ [(k, ZMod.val k.1 + 4 * ZMod.val k.2, lane)]
   (u.circuit idOf buses W, buses, keys.length)
 
-def runProgram (vkFiles : List String) (profiles : List OuterProfile) (pinned : Bool)
+def runProgram (vkFiles : List String) (profiles : List Tiling2Profile) (pinned : Bool)
     (W desired : Nat) (chipNames : List String) (predKey outDir : Option String) :
     IO UInt32 := do
   let pred ← match predKey with
@@ -614,7 +621,7 @@ def capsLayoutFields (j : Json) (pkg : Aiur.Tiling.Ixa.Package Fp) :
       ("chip", Json.str u.chip.name), ("chip_index", Json.num i), ("key_base", Json.num u.keyBase),
       ("cap", Json.num u.rows), ("circuit", cj (u.circuit pkg.idOf buses W))]))]
 
-def runCaps (capsFile predFile vkFile : String) (profile : OuterProfile) (isZk pinned : Bool)
+def runCaps (capsFile predFile vkFile : String) (profile : Tiling2Profile) (isZk pinned : Bool)
     (desired : Nat) (layoutFile out ixaFile : Option String) : IO UInt32 := do
   let bytes ← IO.FS.readBinFile vkFile
   let some d := decode bytes

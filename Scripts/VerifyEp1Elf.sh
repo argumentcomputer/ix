@@ -227,11 +227,15 @@ if [[ $mode == derive ]]; then
     "$ix" compile --no-build --consts "$thm_consts" \
     --equations --out "$work/thm-named.ixe" "$theorem_src"
   b3=${B3SUM:-b3sum}
+  d_target=$(lake env "$ix" addr-of "$verifier" --ixe "$work/bin.ixe")
+  d_env_root=$(jq -er .root "$work/bin.report.json")
+  d_thm_digest=$("$b3" "$work/thm.ixe" | cut -d' ' -f1)
+  d_spec=$(lake env "$ix" addr-of "$theorem" --ixe "$work/thm-named.ixe")
   echo "Route D pins of the current sources ($profile):"
-  echo "    target=$(lake env "$ix" addr-of "$verifier" --ixe "$work/bin.ixe")"
-  echo "    env_root=$(jq -er .root "$work/bin.report.json")"
-  echo "    thm_digest=$("$b3" "$work/thm.ixe" | cut -d' ' -f1)"
-  echo "    spec=$(lake env "$ix" addr-of "$theorem" --ixe "$work/thm-named.ixe")"
+  echo "    target=$d_target"
+  echo "    env_root=$d_env_root"
+  echo "    thm_digest=$d_thm_digest"
+  echo "    spec=$d_spec"
   echo "Review the theorem at spec, commit these four values above, then run without --derive-pins."
   exit 0
 fi

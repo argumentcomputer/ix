@@ -91,13 +91,13 @@ theorem verifyEp1Tiling2CompactPinned_sound_of_committedKey (bs : ByteArray)
     (h : verifyEp1Tiling2CompactPinned bs = true)
     {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hpin : Blake3.hash key₀ = pinnedTiling2CompactVkDigest)
-    (hk : outerKeyCheckPinnedVk "compact" key₀ = true)
+    (hk : outerKeyCheckPinnedVk "compact-lb5" key₀ = true)
     (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk sys T = true)
     (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
     ∃ vkBytes claimsBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
-      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "compact" = some P ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "compact-lb5" = some P ∧
           P.verifyCompactSingleBytes key₀ claimsBytes compactBytes = true ∧
           OuterSoundImportedBits124 P key₀ k sys T) ∨
         (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) := by
@@ -107,18 +107,18 @@ theorem verifyEp1Tiling2CompactPinned_sound_of_committedKey (bs : ByteArray)
     terminalOuterSoundBits124_of_committedKey hsound (hdig.trans hpin.symm) hk hdec hsys hT hRoot⟩
 
 /-- **`verifyEp1Tiling2BalancedPinned`, with every key hypothesis on the committed key.** As
-`verifyEp1Tiling2CompactPinned_sound_of_committedKey`, at `"balanced"`. -/
+`verifyEp1Tiling2CompactPinned_sound_of_committedKey`, at `"balanced-lb5"`. -/
 theorem verifyEp1Tiling2BalancedPinned_sound_of_committedKey (bs : ByteArray)
     (h : verifyEp1Tiling2BalancedPinned bs = true)
     {key₀ : ByteArray} {k : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hpin : Blake3.hash key₀ = pinnedTiling2BalancedVkDigest)
-    (hk : outerKeyCheckPinnedVk "balanced" key₀ = true)
+    (hk : outerKeyCheckPinnedVk "balanced-lb5" key₀ = true)
     (hdec : decodeKey key₀ = some k) (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk sys T = true)
     (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
     ∃ vkBytes claimsBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
-      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "balanced" = some P ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict false "balanced-lb5" = some P ∧
           P.verifyCompactSingleBytes key₀ claimsBytes compactBytes = true ∧
           OuterSoundImportedBits124 P key₀ k sys T) ∨
         (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) := by
@@ -168,13 +168,13 @@ theorem verifyEp1Tiling2ZkCompactPinnedSpec_sound_of_committedKey (bs : ByteArra
     (h : verifyEp1Tiling2ZkCompactPinnedSpec bs = true)
     {key₀ : ByteArray} {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hpin : Blake3.hash key₀ = pinnedTiling2ZkCompactVkDigest)
-    (hk : outerZkKeyCheckPinnedVk "compact" key₀ = true)
+    (hk : outerZkKeyCheckPinnedVk "compact-lb5" key₀ = true)
     (hdec : decodeZkKey key₀ = some k) (hsys : k.toSystem = some sys)
     (hT : fixedTraceOkZk sys T = true)
     (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
     ∃ vkBytes claimsBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
-      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict true "compact" = some P ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict true "compact-lb5" = some P ∧
           P.verifyCompactZkBytes key₀ claimsBytes compactBytes = true ∧
           OuterZkSoundImportedBits (123.7 : ℝ) P key₀ k sys T) ∨
         (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) := by
@@ -186,18 +186,18 @@ theorem verifyEp1Tiling2ZkCompactPinnedSpec_sound_of_committedKey (bs : ByteArra
 
 /-- **`verifyEp1Tiling2ZkBalancedPinnedSpec` (reference hiding verifier), with every key hypothesis
 on the committed key.** As `verifyEp1Tiling2ZkCompactPinnedSpec_sound_of_committedKey`, at
-`"balanced"`. -/
+`"balanced-lb5"`. -/
 theorem verifyEp1Tiling2ZkBalancedPinnedSpec_sound_of_committedKey (bs : ByteArray)
     (h : verifyEp1Tiling2ZkBalancedPinnedSpec bs = true)
     {key₀ : ByteArray} {k : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hpin : Blake3.hash key₀ = pinnedTiling2ZkBalancedVkDigest)
-    (hk : outerZkKeyCheckPinnedVk "balanced" key₀ = true)
+    (hk : outerZkKeyCheckPinnedVk "balanced-lb5" key₀ = true)
     (hdec : decodeZkKey key₀ = some k) (hsys : k.toSystem = some sys)
     (hT : fixedTraceOkZk sys T = true)
     (hRoot : k.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T]) :
     ∃ vkBytes claimsBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes) ∧
-      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict true "balanced" = some P ∧
+      ((vkBytes = key₀ ∧ ∃ P, outerProfileStrict true "balanced-lb5" = some P ∧
           P.verifyCompactZkBytes key₀ claimsBytes compactBytes = true ∧
           OuterZkSoundImportedBits (123.7 : ℝ) P key₀ k sys T) ∨
         (vkBytes ≠ key₀ ∧ Blake3.hash vkBytes = Blake3.hash key₀)) := by
