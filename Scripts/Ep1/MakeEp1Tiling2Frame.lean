@@ -34,6 +34,14 @@ error. -/
 
 open Ix.Cert.MultiStark
 
+/-- The bytes of `OuterCompiled.encodeEp1Frame vk claims proof`, built with native appends.
+`encodeEp1Frame` copies byte by byte through `ByteArray.data`, quadratic in the interpreter
+(155 s for a 490 KB proof). -/
+def t2FrameBytes (vk claims proof : ByteArray) : ByteArray :=
+  let b := OuterCompiled.pushU32 ByteArray.empty vk.size ++ vk
+  let b := OuterCompiled.pushU32 b claims.size ++ claims
+  OuterCompiled.pushU32 b proof.size ++ proof
+
 /-- Lower-case hexadecimal of a byte string. -/
 def t2FrameHex (b : ByteArray) : String :=
   String.join (b.toList.map fun x =>
@@ -184,7 +192,7 @@ def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile 
     throw "internal: the claims do not pass outerClaimOkTiling2Checked"
   return (s!"{mode} {profile} {hops} hops: inner key digest {t2FrameHex innerVk}, claim digest \
     {t2FrameHex claimDigest}, {rows.size} claim row(s), proof {payload.size} bytes",
-    OuterCompiled.encodeEp1Frame key claims payload)
+    t2FrameBytes key claims payload)
 
 def main (args : List String) : IO UInt32 := do
   let (envPath, outPath, dir, keysPath) ← match args with

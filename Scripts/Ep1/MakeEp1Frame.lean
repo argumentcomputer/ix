@@ -32,6 +32,14 @@ is written, `1` when the inputs are refused, `2` on a usage error. -/
 
 open Ix.Cert.MultiStark
 
+/-- The bytes of `OuterCompiled.encodeEp1Frame vk claims proof`, built with native appends.
+`encodeEp1Frame` copies byte by byte through `ByteArray.data`, quadratic in the interpreter
+(155 s for a 490 KB proof, hours for a 7 MB one). -/
+def frameBytes (vk claims proof : ByteArray) : ByteArray :=
+  let b := OuterCompiled.pushU32 ByteArray.empty vk.size ++ vk
+  let b := OuterCompiled.pushU32 b claims.size ++ claims
+  OuterCompiled.pushU32 b proof.size ++ proof
+
 /-- Lower-case hexadecimal of a byte string. -/
 def frameHex (b : ByteArray) : String :=
   String.join (b.toList.map fun x =>
@@ -104,7 +112,7 @@ def makeFrame (keys : String) (input key : ByteArray) : Except String (String ×
   unless OuterCompact.outerClaimOkWideWithEntry 0 claims innerVk claimDigest do
     throw "internal: the claims do not have the recursive verifier's shape"
   return (s!"{profile}: inner key digest {frameHex innerVk}, claim digest {frameHex claimDigest}, \
-    proof {payload.size} bytes", OuterCompiled.encodeEp1Frame key claims payload)
+    proof {payload.size} bytes", frameBytes key claims payload)
 
 def main (args : List String) : IO UInt32 := do
   let (envPath, keyPath, outPath, keysPath) ← match args with
