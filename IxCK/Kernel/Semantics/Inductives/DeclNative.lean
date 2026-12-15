@@ -8,7 +8,7 @@ public import IxCK.Kernel.Verify.Inductives.FixWF
 
 /-!
 # `DeclNativeRun`: the direct recursive declaration relation
-(task #188)
+
 
 The direct recursive arm of `checkDecl`'s `.indDecl` clause
 (`checkNative`, `IxCK/Kernel/Inductives/NativeInstall.lean`), recorded as
@@ -33,7 +33,7 @@ open Ix.Kernel (Env Expr Key Level CheckMode ConstantVal ConstantInfo
 
 /-- **The direct recursive declaration, as checked**: the stage runs
 of `checkNative`.  `env` is the pre-block environment.  The pass the
-install settled on (task #268) is the one recorded: the former at the
+install settled on is the one recorded: the former at the
 record at some `is_rec` verdict, the constructors at its environment,
 the kinds classified on THOSE constructors, and the classified record
 equal to the one the former carries. -/
@@ -46,7 +46,7 @@ def DeclNativeRun (μ : CheckMode) (F : Nat) (env : Env md)
     (cvRa : ConstantVal md) (rhss : List (Expr md)) (tfvs : List (Expr md)) (trest : Expr md)
     (isorts : List Level),
     -- the former's run completes the record with the sort it read
-    -- (task #195; task #210 Part B: this route too); every later stage
+    -- (this route too); every later stage
     -- runs on the completed record `p` — the sort and the kinds
     checkSumInd (m := Ix.Kernel.CheckM md) (fueledOps μ F) env p₀.toInductiveShape
       (fun p₁ => nativeCapsAt p₁ isRec) = .ok (env₁, cvTa, p₁) ∧
@@ -60,7 +60,7 @@ def DeclNativeRun (μ : CheckMode) (F : Nat) (env : Env md)
     nativeCaps p = nativeCapsAt p₁ isRec ∧
     -- the elimination restriction: a large eliminator needs a provably
     -- nonzero sort unless the block has one constructor (the subsingleton
-    -- case, task #202 Stage A2)
+    -- case)
     (p.large = true → p.resSort.isNeverZero = true ∨ p.ctors.length < 2) ∧
     openPisAtFvars (p.nP + p.nIdx) cvTa.type 0 = some (tfvs, trest) ∧
     Ix.Kernel.checkStructFieldSortsI (m := Ix.Kernel.CheckM md) (fueledOps μ F) env₁ true false p.resSort
@@ -72,7 +72,7 @@ def DeclNativeRun (μ : CheckMode) (F : Nat) (env : Env md)
       p cvTa ctorsA = .ok (cvRa, rhss) ∧
     ctorsA.all (fun c => Expr.recRulePlain cvRa.type p.majorIdx p.rulePrefix p.nP
       c.1.levelParams) = true ∧
-    -- the projection table at a structure-like block (task #210 Part A)
+    -- the projection table at a structure-like block
     checkNativeTable (m := Ix.Kernel.CheckM md) p ctorsA sortss
       ⟨.recInfo cvRa p.majorIdx p.rulePrefix
         (sumRules (consSumCtors p.nP ctorsA env₁).find? cvRa.name p.nP p.majorIdx p.rulePrefix cvRa.type ctorsA rhss)
@@ -219,10 +219,10 @@ theorem declNativeRun_of {μ : CheckMode} {F : Nat} {env env₂ : Env md}
 
 `checkDeclRun_ofEnvFactsE`'s `Ind` slot: the direct (fixpoint) arm and
 the modeled arm — the kernel's own case split (`nativeParts?`; ONE
-ROUTE, task #210 Part B). -/
+ROUTE). -/
 
-/-- The `.indDecl` dispatch at the run level (the recogniser alone
-since task #219). -/
+/-- The `.indDecl` dispatch at the run level (the recogniser alone).
+-/
 def DeclIndRunDispatch (μ : CheckMode) (F : Nat) (env : Env md)
     (block : List (ConstantInfo md)) (nP : Nat) (env₂ : Env md) : Prop :=
   match Ix.Kernel.nativeParts? nP block with

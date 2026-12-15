@@ -54,7 +54,7 @@ universe w
 /-- **The main theorem at any `FoldConfig`.**  Every environment the checker
 accepts under any fold configuration (`workers`, `core.levelBudget`, …) has a
 model in every set theory. -/
-theorem model_exists_cfg {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+theorem model_exists_cfg {md : Mode} (V : Type w) [SetTheory V]
     (ev : Evidences md) (ds : Array (Declaration md)) (cfg : Cached.FoldConfig)
     (env : Env md) (accepted : checkDecls .verified ev ds cfg = .ok env) :
     Nonempty (Model V env) := by
@@ -62,20 +62,18 @@ theorem model_exists_cfg {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
   exact ⟨Model.Model.ofEnvModelM m⟩
 
 /-- **The main theorem.**  Every environment the checker accepts has a
-model in every set theory — at every role-table evidence `ev`, so
-consistency does not depend on the evidence the install gates are
-handed (none included: then every stream that declares a certified
-`Nat` operation declines). It is stated at the certified modes
-(`Mode.Certified`: `.anon`, the Ixon entry's, and `.source`, the Lean
-ingress's); `.meta`'s verdicts are never reported. -/
-theorem model_exists {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+model in every set theory — at every mode `md` and every role-table evidence
+`ev`, so consistency does not depend on display data or on the evidence the
+install gates are handed (none included: then every stream that declares a
+certified `Nat` operation declines). -/
+theorem model_exists {md : Mode} (V : Type w) [SetTheory V]
     (ev : Evidences md) (ds : Array (Declaration md)) (env : Env md)
     (accepted : checkDecls .verified ev ds = .ok env) :
     Nonempty (Model V env) :=
   model_exists_cfg V ev ds {} env accepted
 
 /-- **The main theorem for the fold that admits user axioms, without them, at any `FoldConfig`.** -/
-theorem model_exists_of_no_user_axioms_cfg {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+theorem model_exists_of_no_user_axioms_cfg {md : Mode} (V : Type w) [SetTheory V]
     (ev : Evidences md) (ds : Array (Declaration md)) (cfg : Cached.FoldConfig)
     (env : Env md)
     (accepted : Cached.checkDeclsWithUserAxioms .verified ev ds cfg = .ok env)
@@ -90,7 +88,7 @@ An accept of `checkDeclsWithUserAxioms` from records that declare no user axiom
 every set theory: over such records the fold is `checkDecls`
 (`Cached.checkDeclsWithUserAxioms_eq_checkDecls`). An accept that admitted user
 axioms is conditional on them, and no model is claimed for it here. -/
-theorem model_exists_of_no_user_axioms {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+theorem model_exists_of_no_user_axioms {md : Mode} (V : Type w) [SetTheory V]
     (ev : Evidences md) (ds : Array (Declaration md)) (env : Env md)
     (accepted : Cached.checkDeclsWithUserAxioms .verified ev ds = .ok env)
     (hnone : userAxiomsOfDecls ds.toList = []) :
@@ -101,7 +99,7 @@ theorem model_exists_of_no_user_axioms {md : Mode} [md.Certified] (V : Type w) [
 /-- **Consistency of accepted environments**: every environment accepted by
 `checkDecls` is semantically consistent (`Consistent env`, i.e., contains no
 constant of type `False`). -/
-theorem checkDecls_consistent {md : Mode} [md.Certified] (V : Type w) [SetTheory V]
+theorem checkDecls_consistent {md : Mode} (V : Type w) [SetTheory V]
     (ev : Evidences md) (ds : Array (Declaration md)) (env : Env md)
     (accepted : checkDecls .verified ev ds = .ok env) :
     Consistent env :=

@@ -1,6 +1,7 @@
 import Cli
 import Lean
 import Ix.Cli.CompressCmd
+import Ix.Cli.Options
 import MultiStark.Export.WideExport
 import MultiStark.Export.TilingExport2
 
@@ -150,7 +151,7 @@ def runCmd (p : Cli.Parsed) : IO UInt32 := do
       let some f := p.flag? name | throw (IO.userError s!"--{name} is required")
       return f.as! String
     let manifest ← flag "stages"
-    let pin ← flag "stages-blake3"
+    let pin ← flag "stages-digest"
     let summary ← runStages manifest pin (← flag "root-dir") (← flag "out")
       ((p.flag? "memory-gb").map (·.as! Nat))
       ((p.flag? "cache").map (·.as! String))
@@ -158,30 +159,35 @@ def runCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.println summary
     return 0
   catch e =>
-    IO.eprintln s!"compress run-stages: {e}"
+    IO.eprintln s!"legacy run-stages: {e}"
     return 1
 
 /-- Compress a stored or file-backed aggregate `Ixon.Proof` using the single-process
-Aiur compression stages manifest (`--aiur-stages` / `--aiur-stages-blake3`), validating
+Aiur compression stages manifest (`--aiur-stages` / `--aiur-stages-digest`), validating
 the manifest BLAKE3 pin and running full `ClaimPolicy.admit` kernel admission before
 writing the raw inputs to `<out>/aiur-root/` and proving. -/
 def runOnProof (p : Cli.Parsed) : IO UInt32 := do
+  IO.eprintln Ix.Cli.AiurCompression.legacyPairingNotice
+  let (manifest, pin) ←
+    try
+      Ix.Cli.FormalAiur.rejectIxvmACompiledConflict p
+      if Ix.Cli.FormalAiur.compiledIxvmSelected p then
+        throw (IO.userError "legacy pairing flag --aiur-stages cannot be combined with the default \
+          compiled IxVM (IxVM-C) backend; pass `--backend ixvm-a`")
+      let req (name : String) : IO String := do
+        let some f := p.flag? name | throw (IO.userError s!"--aiur-stages requires --{name}")
+        return f.as! String
+      let manifest ← req "aiur-stages"
+      let pin ← req "aiur-stages-digest"
+      if p.hasFlag "dev-srs" then
+        throw (IO.userError "--dev-srs cannot be combined with --aiur-stages")
+      if Ix.Cli.AiurCompression.selected p then
+        throw (IO.userError "--aiur-stages cannot be combined with --aiur-gl or --aiur-chain")
+      pure (manifest, pin)
+    catch e =>
+      IO.eprintln s!"legacy compress: {e}"
+      return Ix.Cli.Options.exitUsage
   try
-    Ix.Cli.FormalAiur.rejectIxvmACompiledConflict p
-    if Ix.Cli.FormalAiur.compiledIxvmSelected p then
-      throw (IO.userError "legacy pairing flag --aiur-stages cannot be combined with the default \
-        compiled IxVM (IxVM-C) backend; pass --ixvm-a for legacy pairing compression")
-    let req (name : String) : IO String := do
-      let some f := p.flag? name | throw (IO.userError s!"--aiur-stages requires --{name}")
-      return f.as! String
-    let manifest ← req "aiur-stages"
-    let pin ← req "aiur-stages-blake3"
-    for flag in #["stark", "stark-zk", "stark-128", "stark-128-zk", "compact", "aiur-shrinker",
-        "dev-kzg-srs"] do
-      if p.hasFlag flag then
-        throw (IO.userError s!"--{flag} cannot be combined with --aiur-stages")
-    if Ix.Cli.AiurCompression.selected p then
-      throw (IO.userError "--aiur-stages cannot be combined with --aiur-gl or --aiur-chain")
     let curve ← Stages.checkManifest manifest pin
     requireTerminalStage manifest
     if p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
@@ -203,7 +209,7 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
     let raw ← Ix.Cli.FormalAggregate.rawProof .aggr wrapper.proof
     Ix.Cli.Compression.checkClaim (Ix.Claim.ser wrapper.claim) statement
     let out ← Ix.Cli.CompressCmd.outputDirectory
-      { out := (p.flag? "out").map (·.as! String) } addr
+      { stark := none, out := (p.flag? "out").map (·.as! String) } addr
     if p.hasFlag "fresh" then
       Ix.Cli.AiurCompression.resetOutput out
     let rootDir : System.FilePath := System.FilePath.mk out / "aiur-root"
@@ -231,31 +237,31 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
     IO.println (toString proofAddr)
     return 0
   catch e =>
-    IO.eprintln s!"compress: {e}"
+    IO.eprintln s!"legacy compress: {e}"
     return 1
 
-def runStagesCmd : Cli.Cmd := `[Cli|
-  "run-stages" VIA runCmd;
-  "Legacy pairing endpoint (BN254 or BLS12-381, not supported in production): run the compression stages of a manifest (ix-aiur-stages-v1) on a raw root in this process: every stage proves and verifies here, the Lean exporters run here, intermediate proofs pass in memory, and the terminal PLONK stage emits a self-checked IXL3BN1/IXL3BL1 envelope and ix-l3-verifier-v1 bundle."
-  FLAGS:
-    "stages" : String; "Stages manifest (ix-aiur-stages-v1)."
-    "stages-blake3" : String; "Independent BLAKE3 pin for the exact manifest bytes."
-    "root-dir" : String; "Directory with root-vk.bin, root-claims.bin and root-proof.bin; the root key must match the manifest's pin."
-    "out" : String; "Run directory: stage outputs and reports, checks.json, stages.json."
-    "memory-gb" : Nat; "Memory budget the stages reserve from (default: the manifest's memory_gb)."
-    "cache" : String; "Export cache directory (default: the manifest's cache)."
-    "no-gpu-lock"; "Let stages use the GPU concurrently instead of serializing GPU sections."
-]
+def runStagesCmd : Cli.Cmd :=
+  Ix.Cli.Options.withFlags `[Cli|
+    "run-stages" VIA runCmd;
+    "Legacy pairing endpoint (BN254 or BLS12-381, not supported in production): run the compression stages of a manifest (ix-aiur-stages-v1) on a raw root in this process, emitting an L3 proof envelope (IXL3BN1/IXL3BL1) and verifier bundle (ix-l3-verifier-v1)."
+    FLAGS:
+      "stages" : String; "Stages manifest (ix-aiur-stages-v1)."
+      "stages-digest" : String; "Independent BLAKE3 digest pin for the exact manifest bytes."
+      "root-dir" : String; "Directory with root-vk.bin, root-claims.bin and root-proof.bin."
+      "memory-gb" : Nat; "Memory budget in GiB (default: manifest's memory_gb)."
+      "cache" : String; "Export cache directory (default: manifest's cache)."
+      "no-gpu-lock"; "Allow stages to use the GPU concurrently."
+  ] #[Ix.Cli.Options.outFlag "Run directory: stage outputs and reports, checks.json, stages.json."]
 
-private def runCompressOrStages (p : Cli.Parsed) : IO UInt32 :=
-  if p.hasFlag "aiur-stages" || p.hasFlag "aiur-stages-blake3" then
+private def runLegacyCompressOrStages (p : Cli.Parsed) : IO UInt32 :=
+  if p.hasFlag "aiur-stages" || p.hasFlag "aiur-stages-digest" then
     runOnProof p
   else
-    Ix.Cli.CompressCmd.runCompressCmd p
+    Ix.Cli.CompressCmd.runLegacyCompressCmd p
 
-/-- `compress` with `--aiur-stages` support and the `run-stages` subcommand. -/
-def compressCmd : Cli.Cmd :=
-  let c := _root_.compressCmd
-  .init c.meta runCompressOrStages (c.subCmds.push runStagesCmd) c.extension?
+/-- `ix legacy compress` with `--aiur-stages` support attached. -/
+def legacyCompressCmd : Cli.Cmd :=
+  let c := Ix.Cli.CompressCmd.legacyCompressBaseCmd
+  .init c.meta runLegacyCompressOrStages c.subCmds c.extension?
 
 end Ix.Cli.AiurStages

@@ -4,8 +4,8 @@ import Ix.Cert.Compression.Bls12381.Field
 
 /-! # Per-endpoint security statements for the pairing endpoints
 
-Each statement has the named assumptions as hypotheses and an explicit bound as conclusion.
-The levels are those of `docs/endpoint-security-review.md`:
+Each statement has the named assumptions as hypotheses and an explicit bound as conclusion
+(see `docs/legacy-pairing.md` and `docs/stark-parameters.md`):
 
 * BN254 (default; Aztec Ignition setup): about 100 bits, limited by the number field sieve in
   the pairing target group (exTNFS); Cheon's attack on the 100.8 M published powers gives about

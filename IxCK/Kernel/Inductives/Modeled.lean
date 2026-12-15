@@ -9,7 +9,7 @@ public import IxCK.Kernel.CheckerBase
 
 Everything the checker runs to install a **modeled** inductive block —
 one whose `_model` family the frontend generated in-process at parse
-time (`IxCK/Kernel/Frontend/InModel/*`; task #207 made that the only
+time (`IxCK/Kernel/Frontend/InModel/*`; that is now the only
 source, and the install never knew the provenance either way): the
 member checks against the `_model` artifacts under the **group-local**
 renaming (only the current block's member names are identified with
@@ -29,10 +29,10 @@ variable {m : Type -> Type} [Monad m] [MonadExcept (CheckError md) m]
 variable (mode : CheckMode)
 
 /-- Certify that both sides of a modeled iota equation inhabit the
-equation's type (task #100 stage-3 finding: the collapse removed
+equation's type (the collapse removed
 value-driven domain pinning, so the fold derivation reads these
 certificates), and that the equation's type slot itself inhabits the
-sort the statement's own `Eq.{ℓA}` names (task #146: the `IndBottom*`
+sort the statement's own `Eq.{ℓA}` names (the `IndBottom*`
 obligations fire the equality law, whose first β-step wants exactly
 that membership; the slot is a motive application, so no syntactic pin
 can serve it and inverting the theorem's derivation would need
@@ -45,8 +45,8 @@ def checkIotaSidesTy (ops : (CheckerOps md) m) (envSelf : Env md) (depth : Nat)
   let tr ← ops.inferType envSelf depth rhsS
   unless ← ops.isDefEq envSelf depth tr alphaS do
     throw (.notImplemented msg!"iota statement rhs type for {cvName}")
-  -- TT-lane check (task #147): the slot-sort certification (task
-  -- #146) is skipped unless `mode.ttChecks`.
+  -- TT-lane check: the slot-sort certification
+  -- is skipped unless `mode.ttChecks`.
   if mode.ttChecks then
     let tα ← ops.inferType envSelf depth alphaS
     unless ← ops.isDefEq envSelf depth tα (.sort ℓA) do
@@ -200,7 +200,7 @@ instantiations to the stored parameter instantiations (opened at the
 statement's prefix variables) and the field variables, and the
 constructor's telescope walks are taken at those instantiations.  The
 major is pinned structurally (`==`; binder names are not part of an
-`Expr` since task #205 — the `checkMemberVal` granularity): unlike the plain major, whose
+`Expr` — the `checkMemberVal` granularity): unlike the plain major, whose
 arguments are all opened variables, the stored pins can contain
 binders (dependent nested occurrences, `Impl α (fun _ => T ...)`), and
 export arenas intern name-insensitively, so the theorem's pin spelling
@@ -377,7 +377,7 @@ def checkIotaRules (ops : (CheckerOps md) m) (env' envSelf : Env md) (f : Key md
 /-- Check a block member's constant against its `_model` counterpart:
 `checkConstantVal`, the member may not itself be model-shaped, and its
 type is the model's under the block renaming — structurally (`==`;
-binder names are not part of an `Expr` since task #205, so a
+binder names are not part of an `Expr`, so a
 generator's re-spelling of a shared binder cannot make this miss).
 On failure the
 message dumps both sides, which identifies the offending subterm
@@ -518,10 +518,10 @@ statement's telescope domains are the constructor's (renamed to the
 model side) and its body equates the projected constructor spine with
 field `i`.  Both equation sides are certified against the equality's
 type slot definitionally at the opened telescope, and the slot itself
-against the sort the statement's `Eq.{ℓA}` names (task #100 stage-3:
+against the sort the statement's `Eq.{ℓA}` names (
 the collapse removed value-driven domain pinning, and dependent field
 types are emitted through the projections, so a syntactic pin on the
-type slot would reject real streams; task #146 for the slot's sort). -/
+type slot would reject real streams). -/
 def checkProjIota (ops : (CheckerOps md) m) (env' envSelf : Env md)
     (T ctorName : Key md) (lps : List LevelParam)
     (cvj : ConstantVal md) (nP nF i : Nat) : m Unit := do
@@ -557,7 +557,7 @@ def checkProjIota (ops : (CheckerOps md) m) (env' envSelf : Env md)
   -- certify both equation sides against the statement's type slot,
   -- definitionally at the opened telescope (the fold derivation
   -- reads these certificates), and the slot itself against the sort
-  -- the statement's `Eq.{ℓA}` names (task #146)
+  -- the statement's `Eq.{ℓA}` names
   let (_, sbodyO) ← unwrapOr (openPisAtFvars depth tcv.type 0)
     (.notImplemented "projection iota telescope")
   let targsO := sbodyO.getAppArgs
@@ -594,8 +594,8 @@ on the stored inductive.  (`Bool`-valued: an absent or differently
 shaped artifact just means no capability.)  The parameter telescope is
 pinned against the constructor *model*'s (both live on the model side
 and are annotated by the same pipeline); the equality's type slot is
-pinned to the family application (task #100) and its sort to the
-statement's own `Eq` level (task #135). -/
+pinned to the family application and its sort to the
+statement's own `Eq` level. -/
 def checkEtaThm (env' : Env md) (T ctorName : Key md) (lps : List LevelParam)
     (nP nF : Nat) : Bool :=
   match env'.find? (auxKey (auxKey T .model) .eta),
@@ -634,11 +634,11 @@ def checkEtaThm (env' : Env md) (T ctorName : Key md) (lps : List LevelParam)
                (((List.range nP).map fun k => Expr.bvar (nP - k)) ++
                 [Expr.bvar 0])) &&
           -- the model former's telescope residual is the equation's own
-          -- sort (task #135): the type slot above is `T._model p⃗`, so
+          -- sort: the type slot above is `T._model p⃗`, so
           -- this says the slot lives at `Sort ℓA` for the very `ℓA` the
           -- statement's `Eq` carries — the premise `eqValT`'s first
           -- β-step needs and Π-injectivity cannot recover.  TT-lane
-          -- check (task #147): skipped unless `mode.ttChecks`.
+          -- check: skipped unless `mode.ttChecks`.
           (!mode.ttChecks || tbodyM == Expr.sort ℓA)
         | _ => false)
      | _, _ => false)
@@ -671,11 +671,11 @@ def checkUnitThm (env' : Env md) (T : Key md) (lps : List LevelParam)
        (match sbody with
         | .app (.app (.app (.const c [ℓA]) tySlot) lhsC) rhsC =>
           c == eqName && lhsC == Expr.bvar 1 && rhsC == Expr.bvar 0 &&
-          -- type-slot pin, as in `checkEtaThm` (task #100 stage 3)
+          -- type-slot pin, as in `checkEtaThm`
           tySlot == Expr.mkAppN (.const (auxKey T .model) (lps.map .param))
             ((List.range nP).map fun k => Expr.bvar (nP + 1 - k)) &&
-          -- and the slot's sort is the equation's own level (task
-          -- #135; see `checkEtaThm`).  TT-lane check (task #147):
+          -- and the slot's sort is the equation's own level (see
+          -- `checkEtaThm`).  TT-lane check:
           -- skipped unless `mode.ttChecks`.
           (!mode.ttChecks || tbodyM == Expr.sort ℓA)
         | _ => false)
@@ -743,7 +743,7 @@ stored type (`capsNeverZero_eq`). -/
     (nP nF : Nat) :
     (indBlockCaps mode env cvT cvC nP nF).sortZ = piResultZ cvT.type := rfl
 
-/-- **Task #136: an eta-capable family's constructor returns the family
+/-- **An eta-capable family's constructor returns the family
 applied to its parameters.**  Literally the conjunct `checkStructCtor`
 (`IxCK/Kernel/Checker.lean`) already makes on the direct path,
 `cbody == structFam T lps nP nF`, here on the modeled path.
@@ -771,7 +771,7 @@ block with neither capability.  `unitlike` does not need it — its
 right-hand side is a law premise, not a fabricated spine. -/
 def ctorResidualOk (env' : Env md) (T ctorName : Key md) (lps : List LevelParam)
     (nP nF : Nat) (eta : Bool) : Bool :=
-  -- TT-lane check (task #147): trivially true unless `mode.ttChecks`.
+  -- TT-lane check: trivially true unless `mode.ttChecks`.
   !mode.ttChecks || !eta ||
   (match env'.find? ctorName with
    | some (.ctorInfo cvCA _ _) =>
@@ -816,7 +816,7 @@ def checkModeled (ops : (CheckerOps md) m) (env : Env md) (block : List (Constan
     let env₂ ← nonrecs.foldlM
       (checkIndMember ops blockNames caps) env
     let env₃ ← checkIndRecs mode ops blockNames env₂ recs
-    -- the eta capability's constructor returns the family (task #136)
+    -- the eta capability's constructor returns the family
     unless ctorResidualOk mode env₃ cvT.name cvC.name cvT.levelParams nP nF
         caps.eta do
       throw (.notImplemented "modeled structure: eta constructor residual")

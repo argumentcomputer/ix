@@ -6,7 +6,7 @@ public import IxCK.Kernel.ExprOps
 @[expose] public section
 
 /-!
-# Fast prop-ness off the head symbol (task #168)
+# Fast prop-ness off the head symbol
 
 Two pure readers that answer "is this type a proposition?" / "is this
 term a proof?" from the **head symbol, the arity and the validated
@@ -33,7 +33,7 @@ writes no data and the parser default stays.  The **"definitely not a
 proof" arm** (`notProofFast`) needs no model theorem: refusing the
 proof-irrelevance shortcut is always sound; its obligation is
 kernel-level agreement with the slow path, which the landing census
-records (DESIGN.md, task #168).  The **"definitely a proof" arm** is a
+records (DESIGN.md).  The **"definitely a proof" arm** is a
 squash-regime licence (`prf_of_isProofFast`, `IxCK/Kernel/Model/Rules/DefEqSoundKit.lean`).
 -/
 

@@ -1372,6 +1372,14 @@ fn partial_and_full_stage1_retention_and_unverified_produce_bit_exact_proofs() {
   assert_eq!(baseline.phases.shards_regenerated, shards - 1);
   let expected_bytes = baseline.proof.to_bytes().unwrap();
 
+  for pipelined in [false, true] {
+    let none = run_with(vec![false; shards], vec![], pipelined);
+    assert_eq!(none.phases.shards_total, shards);
+    assert_eq!(none.phases.shards_retained, 0);
+    assert_eq!(none.phases.shards_regenerated, shards);
+    assert_eq!(none.proof.to_bytes().unwrap(), expected_bytes);
+  }
+
   let mut partial = vec![false; shards];
   partial[0] = true;
   partial[shards - 1] = true;
@@ -1441,6 +1449,7 @@ fn plan_1x_retention_targets_prioritizes_host_then_earliest_full() {
     prove_extra_bytes: 28,
     host_1x_bytes: 3,
     full_1x_bytes: 10,
+    pin_record_bytes: 0,
   };
   // Shard 3 has a tighter proving peak (s1=40, extra=36 -> total 76), so only
   // shard 1 (consumed before shard 3 runs) can upgrade to full-1x, while
@@ -1658,6 +1667,106 @@ fn stage1_retention_subtracts_pinned_non_sharded_device_record_vram() {
 
   // Saturates cleanly to 0 if pinned record + fixed exceeds 74% of budget.
   assert_eq!(stage1_retention_vram_limit(budget, fixed_vram, 80 * gib), 0);
+}
+
+#[test]
+fn stage1_retention_drops_shard_zero_when_batch_pins_record_overflows() {
+  use super::super::streaming::{
+    select_retained_shards_with_pinning, stage1_pinning_vram_limits,
+    stage1_retention_vram_limit,
+  };
+  let gib = 1u128 << 30;
+  // 96 GiB GPU with 8 GiB reserve -> 88 GiB budget; fixed = 1 GiB.
+  let budget = (88u64) << 30;
+  let fixed_vram = gib;
+  let vram_limit = stage1_retention_vram_limit(budget, fixed_vram, 0);
+  let pin_limits = stage1_pinning_vram_limits(budget, fixed_vram);
+
+  // Large sharded claim: shard 0 Stage-1 LDEs ~44 GiB, tail shard record
+  // ~36 GiB. Co-residency during `batch_pins` is 44 + 36 + 2 = 82 GiB, above
+  // solo_pin_limit (~67.6 GiB), so shard 0 is dropped before `batch_pins`.
+  let s1 = [44 * gib, 44 * gib, 44 * gib];
+  let s1_commit = [52 * gib, 52 * gib, 52 * gib];
+  let extra = [36 * gib, 36 * gib, 36 * gib];
+  let big_pin_rec = [18 * gib, 22 * gib, 36 * gib];
+  let (mask, order) = select_retained_shards_with_pinning(
+    &s1,
+    &s1_commit,
+    &extra,
+    &big_pin_rec,
+    vram_limit,
+    Some(pin_limits),
+  );
+  assert_eq!(mask, vec![false, false, false]);
+  assert!(order.is_empty());
+
+  // Medium claim / aggregation join: shard 0 ~40 GiB + max unretained record
+  // 20 GiB + 2 GiB overhead = 62 GiB <= solo_pin_limit (~67.6 GiB), so shard 0
+  // remains retained.
+  let small_pin_rec = [18 * gib, 20 * gib, 20 * gib];
+  let (mask_keep, order_keep) = select_retained_shards_with_pinning(
+    &[40 * gib, 40 * gib, 40 * gib],
+    &s1_commit,
+    &extra,
+    &small_pin_rec,
+    vram_limit,
+    Some(pin_limits),
+  );
+  assert_eq!(mask_keep, vec![true, false, false]);
+  assert_eq!(order_keep, vec![0]);
+
+  // Tiny multi-shard proof where every shard fits in VRAM: retaining all shards
+  // eliminates unretained `witness_pins`, so all shards stay retained even if
+  // `pin_record_bytes` is large.
+  let tiny_s1 = [8 * gib, 8 * gib];
+  let tiny_commit = [12 * gib, 12 * gib];
+  let tiny_extra = [10 * gib, 10 * gib];
+  let (all_mask, all_order) = select_retained_shards_with_pinning(
+    &tiny_s1,
+    &tiny_commit,
+    &tiny_extra,
+    &[64 * gib, 64 * gib],
+    vram_limit,
+    Some(pin_limits),
+  );
+  assert_eq!(all_mask, vec![true, true]);
+  assert_eq!(all_order, vec![0, 1]);
+}
+
+#[test]
+fn plan_1x_retention_targets_respects_batch_pins_record_budget() {
+  use super::super::batch::{
+    Retain1xMode, ShardVramProfile, plan_1x_retention_targets,
+  };
+  let gib = 1u128 << 30;
+  let shard = ShardVramProfile {
+    s1_resident_bytes: 36 * gib,
+    s1_commit_bytes: 44 * gib,
+    prove_extra_bytes: 24 * gib,
+    host_1x_bytes: 4 * gib,
+    full_1x_bytes: 12 * gib,
+    pin_record_bytes: 34 * gib,
+  };
+  let vram = vec![shard; 3];
+  // idle_free = 90 GiB, reserve = 10 GiB:
+  // Without batch_pins accounting, r1/r2 avail would be >= 20 GiB and retain
+  // host-1x for shards 1 and 2. With batch_pins accounting:
+  // held_ret (36) + max_unret_pin_rec (34) + 2 + reserve (10) = 82 GiB -> only
+  // 8 GiB pin_avail, admitting host-1x (4 GiB each) for both but blocking
+  // full-1x upgrade (+8 GiB -> 16 GiB > 8 GiB).
+  let targets = plan_1x_retention_targets(
+    3,
+    &[true, false, false],
+    &[0],
+    &[1, 2],
+    Some(&vram),
+    Retain1xMode::Auto,
+    90 * gib,
+    10 * gib,
+  );
+  assert_eq!(targets[0], (false, false));
+  assert_eq!(targets[1], (false, true));
+  assert_eq!(targets[2], (false, true));
 }
 
 #[test]

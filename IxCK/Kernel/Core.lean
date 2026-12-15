@@ -21,7 +21,7 @@ bodies at `CheckM` and is the verification's subject; the cached knot
 representation with the memo caches and is what the checker executes.
 (A third, *memoized* knot over plain `Expr` — `Kernel/TypeCheckerC.lean`
 — was the executed one until the cached tier replaced it; it and its
-call discipline went at task #221.)  A refinement
+call discipline are gone.)  A refinement
 bridge relates the two (see DESIGN.md).
 
 The reduction loop follows the official kernel (`whnfCore` never
@@ -43,7 +43,7 @@ The core's **fuel-free helpers** — everything a body reads that
 mentions no monad, no record and no fuel (`unfoldDefinition`, the
 literal guards, the certified `Nat` operations' tables, the η
 fabrications, the install-time rule bits, `betaGateFires`, …) — live
-in `IxCK/Kernel/CoreDefs.lean` since task #305 (prep) and are
+in `IxCK/Kernel/CoreDefs.lean` and are
 re-exported here, so that a relational description of the core's
 moves can name them without importing the bodies.
 -/
@@ -170,7 +170,7 @@ def Msg.mapKeys (σ : Key md → Key md') (m : Msg md) : Msg md' :=
   m.map (MsgPart.mapKeys σ)
 
 /-- **The verdict of a failure, everywhere in the binary** — the one
-error type the whole accept path reports (task #295): the kernel's
+error type the whole accept path reports: the kernel's
 steps, the fold, and the frontend's parse and prelude alike.  The
 three cases are the three verdicts the driver exits with
 (`CheckError.exitCode`, `Main.lean`): 2 declined, 1 rejected, 3 an
@@ -292,14 +292,14 @@ structure CoreFns (md : Mode) (m : Type → Type u) where
   infer : Nat → Expr md → m (Expr md)
   defeq : Nat → Expr md → Expr md → m Bool
   annotate : Nat → Expr md → m (Expr md)
-  /-- Type inference at the **infer-only grade** (task #170): the
+  /-- Type inference at the **infer-only grade**: the
   official kernel's `infer_type_core(e, infer_only = true)`, the entry
   every *internal* inference call site uses — a subject that already
   carries a validated annotation invariant (`WellDenotedV` in the P
   claims) is re-inferred without re-establishing it.  The knot decides
   the grade's meaning per mode: at a gate-off mode (`μ.betaGate =
   false`) this is the full `infer`, verbatim (the flag is ignored,
-  task #170's R clause); at the gated mode (`.verified`, the P core)
+  the R clause); at the gated mode (`.verified`, the P core)
   it is the io body, whose application clause skips the per-argument
   certificate at a `.never` binder under the graph-regime license
   (`IxCK/Kernel/Model/IOLicense.lean`).  The **shipped** trusted core
@@ -330,7 +330,7 @@ section Bodies
 
 variable {m : Type → Type} [Monad m] [MonadExcept (CheckError md) m]
 
-/- The three-mode setting (task #147): definitions below that mention
+/- The three-mode setting: definitions below that mention
 `mode` take it as their first explicit argument (after the monad
 instances).  Only the seven TT-lane check sites branch on it, through
 `CheckMode.ttChecks`; at `.ttModel` the checker is exactly the pre-#147
@@ -417,7 +417,7 @@ def iotaCerts (r : (CoreFns md) m) (env : Env md) (depth : Nat) (lic : Bool) :
     if lic && mb.pw.isNever then
       iotaCerts r env depth lic (body.instantiate1 arg) rest
     else do
-      -- task #172 B4: the spine certificate's inference at the io grade
+      -- the spine certificate's inference at the io grade
       let ta ← r.inferIO depth arg
       if ← r.defeq depth ta ty then
         iotaCerts r env depth lic (body.instantiate1 arg) rest
@@ -462,7 +462,7 @@ heterogeneous comparison unreachable, so the official kernel's check is
 implied (see DESIGN.md, design-review triage). -/
 def proofIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) :
     m Bool := do
-  -- task #172 B4: every inference here is at the io grade (official's
+  -- every inference here is at the io grade (official's
   -- is_def_eq_proof_irrel runs infer_type — always infer_only)
   let ta ← r.inferIO depth a
   if isUnitLikeTy env (← r.whnf depth ta) then
@@ -483,7 +483,7 @@ def proofIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md)
       | _ => pure false
     | _ => pure false
 
-/-- **The hoisted proof-irrelevance test** (task #168, Option U): the
+/-- **The hoisted proof-irrelevance test** (Option U): the
 `Prop` branch of `proofIrrel` alone — official's
 `is_def_eq_proof_irrel` has no unit-like branch; that test lives in
 `stuckIrrel` (official's `is_def_eq_unit_like`, the last test of
@@ -498,7 +498,7 @@ a side whose annotation datum says "not a proposition" refuses the
 shortcut outright (`notProofFast`, `IxCK/Kernel/PropRead.lean`).
 Refusing is always sound — the P row is stated at `.ok true` — and the
 arm's obligation is *agreement* with the slow path, recorded by the
-landing census (DESIGN.md, task #168: 0 disagreements in 7.5 M calls).
+landing census (DESIGN.md: 0 disagreements in 7.5 M calls).
 The **"yes" arm** (`isProofFast` on both sides → `true`) is the
 squash-regime licence, stage 3 of the same design
 (`prf_of_isProofFast`, `IxCK/Kernel/Model/Rules/DefEqSoundKit.lean`), which the
@@ -509,12 +509,12 @@ def propIrrel (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) 
   if notProofFast env.find? a || notProofFast env.find? b then
     pure false
   else if isProofFast env.find? a && isProofFast env.find? b then
-    -- the yes arm (task #168 stage 3): both heads' validated data say
+    -- the yes arm: both heads' validated data say
     -- "a proposition at every valuation" — the squash-regime licence
     -- (`prf_of_isProofFast`, `IxCK/Kernel/Model/Rules/DefEqSoundKit.lean`)
     pure true
   else
-  -- task #172 B4: every inference here is at the io grade
+  -- every inference here is at the io grade
   let ta ← r.inferIO depth a
   match ← r.whnf depth (← r.inferIO depth ta) with
   | .sort uT =>
@@ -594,13 +594,13 @@ def structEtaCertWith (r : (CoreFns md) m) (env : Env md) (depth : Nat)
                         (List.range caps.etaFields)) then
                     if ← defEqList r env depth
                         (a.getAppArgs.take caps.etaParams) wtb.getAppArgs then
-                      -- synthetic-spine certification (task #137): the
+                      -- synthetic-spine certification: the
                       -- fabricated constructor application is certified
                       -- against the constructor's own telescope, here
                       -- rather than at the callers, so that both
                       -- consumers get it (`majorToCtor`'s eta rescue ran
-                      -- it already, task #71; `defeq`'s `structEtaCert`
-                      -- did not).  TT-lane check (task #147): skipped
+                      -- it already; `defeq`'s `structEtaCert`
+                      -- did not).  TT-lane check: skipped
                       -- unless `mode.ttChecks`.
                       if ← (if mode.ttChecks then
                           iotaCerts r env depth false
@@ -644,7 +644,7 @@ def structEtaCert (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr 
   -- `s`'s head and arity syntactically and infers nothing unless they
   -- fit, avoiding redundant type inference and whnf on stuck pairs.
   if etaCtorShape env a then
-    -- task #172 B4: io grade
+    -- io grade
     let tb ← r.inferIO depth b
     let wtb ← r.whnf depth tb
     structEtaCertWith mode r env depth a b wtb
@@ -656,7 +656,7 @@ application is certified against the family's telescope), so their
 values coincide by the stored unit law. -/
 def structUnitCert (r : (CoreFns md) m) (env : Env md) (depth : Nat) (a b : Expr md) :
     m Bool := do
-  -- task #172 B4: io grade
+  -- io grade
   let ta ← r.inferIO depth a
   let wta ← r.whnf depth ta
   match wta.getAppFn with
@@ -687,16 +687,16 @@ pointwise the application of
 def etaCert (mode : CheckMode) (r : (CoreFns md) m) (_env : Env md) (depth : Nat)
     (ty₁ body₁ : Expr md) (m₁ : BinderMeta) (b : Expr md) :
     m Bool := do
-  -- task #172 B4: io grade
+  -- io grade
   let tb ← r.inferIO depth b
   match ← r.whnf depth tb with
   | .forallE ty₂ _ m₂ =>
-    -- Task #161: the λ's prop-ness annotation must agree with the
+    -- The λ's prop-ness annotation must agree with the
     -- product it η-expands (`lamR_eta`'s regime agreement) — checked
     -- LAST, like the defeq binder arms, so a mismatch fires only on
     -- an otherwise-successful η certification.  (This is the
-    -- validated successor of the cod-agreement comparison task #100
-    -- stage 6 deleted.)
+    -- validated successor of the cod-agreement comparison that an
+    -- earlier change deleted.)
     if ← r.defeq depth ty₂ ty₁ then
       unless ← r.defeq (depth + 1)
           (body₁.instantiate1 (.fvar depth ty₁))
@@ -744,7 +744,7 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
         match env.find? T with
         | some (.indInfo cvT caps) =>
           if rl.k = true then
-            -- task #172 B4: io grade (lean4lean toCtorWhenK inferType)
+            -- io grade (lean4lean toCtorWhenK inferType)
             let tmaj ← r.whnf depth (← r.inferIO depth major)
             match tmaj.getAppFn with
             | .const T' ust =>
@@ -761,7 +761,7 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
                   if fab.wscopedB depth && fab.looseBVarsBounded 0 &&
                       fab.fvarLeaves.all
                         (fun l => major.fvarLeaves.contains l) then
-                    -- Synthetic-spine certification (task #71): a
+                    -- Synthetic-spine certification: a
                     -- fabricated constructor spine has no annotated
                     -- application chain for the gated fire-path
                     -- certificates to recover memberships from, so
@@ -779,7 +779,7 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
                       -- major's `Eq a b` forces `a ≡ b`).  A
                       -- reference-kernel check, kept independently of
                       -- the per-fire iota certificates (during the
-                      -- gated era of tasks #49/#71 it was load-bearing
+                      -- earlier gated era it was load-bearing
                       -- on its own — arena bad/098_ruleKbad fires at
                       -- `Eq.rec.{3,3}`).  `proofIrrel` stays as the
                       -- soundness certificate (in the model both
@@ -801,7 +801,7 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
               -- The official kernel does not eta-rescue propositional
               -- structures (`to_cnstr_when_structure` requires the
               -- structure's result sort to be provably nonzero).  The
-              -- test is the *instantiated* one (task #61): a static
+              -- test is the *instantiated* one: a static
               -- `piResultIsProp cvT.type = false` passes a parametric
               -- `Sort u` that a `Prop` instantiation collapses, which
               -- is exactly the case the guard exists for.
@@ -821,7 +821,7 @@ def majorToCtor (r : (CoreFns md) m) (env : Env md) (depth : Nat)
                     fab.fvarLeaves.all
                       (fun l => major.fvarLeaves.contains l) then
                   -- synthetic-spine certification, as in the K
-                  -- branch (task #71)
+                  -- branch
                   if ← iotaCerts r env depth false
                       (cvj.type.instantiateLevelParams
                         cvj.levelParams ust)
@@ -976,8 +976,8 @@ rule (a literal major converts to constructor form — see
 `litMajorToCtor` —, a
 stuck major may be rescued — see `majorToCtor`), and the spine is
 certified against the recursor's own (pinned, annotated) type with
-`iotaCerts` (per-slot infer+defeq; task #100 de-gating retired the
-possibly-Prop annotation gate of tasks #49/#71 — unsound-to-model
+`iotaCerts` (per-slot infer+defeq; the de-gating retired the
+possibly-Prop annotation gate — unsound-to-model
 under the domain-relative collapse, DESIGN.md).  The
 result is the rule's rhs applied to the non-index prefix and the
 constructor's fields; over-application is handled by the outer app
@@ -1138,7 +1138,7 @@ def whnfCoreBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
         -- Certify the argument against the domain before reducing
         -- (the soundness proof needs `⟦a⟧ ∈ ⟦ty⟧` at every level
         -- assignment).  An uncertified redex stays stuck — sound, and
-        -- unreachable for well-typed input.  Task #100 de-gating: the
+        -- unreachable for well-typed input.  De-gating: the
         -- former possibly-Prop annotation gate (skip the certificate
         -- at a provably nonzero codomain sort) is unsound-to-model
         -- under the domain-relative collapse (DESIGN.md), so the
@@ -1148,7 +1148,7 @@ def whnfCoreBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
         if betaGateFires mode mb.pw then
           r.whnfCore depth (body.instantiate1 a)
         else do
-          -- task #172 B4: the certificate's inference runs at the io
+          -- the certificate's inference runs at the io
           -- grade — the argument sits inside a subject whose WellDenotedV
           -- the P claims carry (the user's criterion: WellDenoted is
           -- around), and official's whnf never infers here at all
@@ -1199,7 +1199,7 @@ def whnfCoreBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
         | _ => pure (.proj sn i pe)
       | none => pure (.proj sn i pe)
     | .letE _ _ _ _ =>
-      -- **Unreachable by construction** (task #241).  The former ζ step
+      -- **Unreachable by construction**.  The former ζ step
       -- (official kernel `whnf_core`, `case expr_kind::Let`; nanoda
       -- `whnf_no_unfolding_aux` `Let`; lean4lean `whnfCore'` `.letE`)
       -- is gone: every expression reduction sees is annotate output or
@@ -1213,7 +1213,7 @@ def whnfCoreBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
     | .bvar _ =>
       throw (.notImplemented "whnf beyond the supported fragment")
 
-/-- Step budget of the `whnfCore` head-normalization loop (task #106).
+/-- Step budget of the `whnfCore` head-normalization loop.
 Beta, iota and projection steps are *iteration*: the interned
 `whnfCoreLoopI` runs them on this budget instead of charging each step
 to the shared recursion-depth budget (and to the native stack).  The
@@ -1226,7 +1226,7 @@ above it are unchanged. -/
 /-- Step budget of the `whnf` reduction loop (lean4lean's
 `FuelConfig.whnf`, same value).  Literal-acceleration and delta steps
 are *iteration*, not recursion: the official kernel's loop is a
-`while (true)` and lean4lean's is a fixed-fuel local loop.  Task #106:
+`while (true)` and lean4lean's is a fixed-fuel local loop.  Formerly,
 routing them through the knot instead charged every unfolding step to
 the shared *recursion depth* budget (and to the native stack), so a
 long-but-perfectly-ordinary unfolding chain exhausted `checkFuel`. -/
@@ -1308,7 +1308,7 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
       else throw (.notImplemented
         "string literals before the String support declarations")
     | .forallE ty body mb => do
-      -- The ∀-formation rule, official-kernel style (task #100 stage 6):
+      -- The ∀-formation rule, official-kernel style:
       -- the codomain sort is *inferred* from the opened body.  Task
       -- #161: at the verified modes the node's prop-ness annotation is
       -- VALIDATED against the inferred codomain sort — the datum is
@@ -1331,8 +1331,8 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
       | .sort _ => do
         let bt ← r.infer (depth + 1)
           (body.instantiate1 (.fvar depth ty))
-        -- The *codomain* sort, at the verified modes only (task #152,
-        -- restoring the I6/I7 symmetry task #100 stage 6 broke): the
+        -- The *codomain* sort, at the verified modes only (restoring
+        -- the I6/I7 symmetry an earlier ∀-rule change broke): the
         -- ∀ clause's own `ensureSort` move, on the body's inferred
         -- type.  It is what the set lane's annotation pass needs —
         -- `HasSort (A :: Δ) B v` — and what no metatheorem supplies:
@@ -1348,13 +1348,13 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
         -- the inner λ's own `∀`-type, whose sort is `imax` of the
         -- inner domain's (checked at that binder) and the chain's
         -- (checked here) — so no fact is lost, and this is the
-        -- granularity the interned telescope loop (task #72) can
+        -- granularity the interned telescope loop can
         -- reproduce: it opens a whole λ-chain in bulk and never
         -- materializes the intermediate opened types.
         if mode.verifiedChecks then
           match body.lamPw with
           | some pwI =>
-            -- Task #161, the chain rule: an outer λ's codomain is the
+            -- The chain rule: an outer λ's codomain is the
             -- inner λ's own ∀-type, whose sort's zero-ness is the
             -- inner codomain's — datum equality with the neighbour,
             -- no inference (this dissolves the #152 chain guard's
@@ -1366,7 +1366,7 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
           | none =>
             -- The innermost binder: the task-#152 codomain-sort
             -- computation, now also validating the node's annotation.
-            -- task #172 B4: the type-of-a-type leaf at the io grade
+            -- the type-of-a-type leaf at the io grade
             -- (the recursive call just established the body type)
             let btt ← r.inferIO (depth + 1) bt
             let vb ← ensureSort r env (depth + 1) btt
@@ -1379,8 +1379,8 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
       let tf ← r.infer depth f
       match ← r.whnf depth tf with
       | .forallE ty body _mt => do
-        -- Per-argument re-check (task #100 de-gating: the former
-        -- possibly-Prop annotation gate of task #49 is unsound-to-model
+        -- Per-argument re-check (de-gating: the former
+        -- possibly-Prop annotation gate is unsound-to-model
         -- under the domain-relative collapse, so the certificate runs
         -- unconditionally; the soundness proof needs `⟦a⟧ ∈ ⟦ty⟧`).
         let ta ← r.infer depth a
@@ -1433,7 +1433,7 @@ def inferBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr 
     | .bvar _ =>
       throw (.notImplemented "inferType beyond the supported fragment")
 
-/-- **The io inference body** (task #161 stage 2 / task #170): `inferBody`
+/-- **The io inference body**: `inferBody`
 with one clause changed — the application rule's per-argument
 certificate is skipped when the ∀'s validated annotation licenses it
 (`IxCK/Kernel/CoreIO.lean`'s module docstring holds the design
@@ -1446,7 +1446,7 @@ io slot, or `coreKnotIO`'s leaf lane), which is how the grade
 propagates — official's `infer_type_core(e, infer_only)` passing
 `infer_only` to every recursive call.
 
-Moved here from `IxCK/Kernel/CoreIO.lean` (task #172 B4) so the knot
+Moved here from `IxCK/Kernel/CoreIO.lean` so the knot
 can tie the io slot; the definition is byte-identical to the io-license
 batch's. -/
 def inferBodyIO (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Expr md) :=
@@ -1486,7 +1486,7 @@ def inferBodyIO (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Exp
         pure (.sort (.imax u v))
       | _ => throw (.invalid "expected a sort")
     | .lam ty body mb => do
-      -- Task #168 stage 2: no domain-sort run at the io grade —
+      -- No domain-sort run at the io grade —
       -- official's `infer_lambda` skips it at `infer_only`
       -- (`type_checker.cpp:131`), and the P row (`infer_lam_claimIO`)
       -- never consumed it: the domain's grading comes from the
@@ -1610,7 +1610,7 @@ literal-acceleration and unfolding step is one **iteration of this
 loop** (the reference kernels' `lazy_delta_reduction` loop; lean4lean
 runs it on `FuelConfig.lazyDelta`), and every re-entry re-runs the
 syntactic fast path and `whnfCore` (the official kernel's `whnf_core`
-after each unfold).  Task #106: these steps used to recurse through
+after each unfold).  These steps used to recurse through
 `r.defeq`, charging a delta chain to the shared *recursion depth*
 budget one unit per step.  Only when neither head unfolds does
 structural congruence with the stuck fallbacks decide.  The hints
@@ -1633,11 +1633,11 @@ def defeqStep (r : (CoreFns md) m) (env : Env md) (depth : Nat)
     -- Proof irrelevance, hoisted before lazy delta exactly as in the
     -- official kernel (`is_def_eq_proof_irrel` runs after `whnf_core`
     -- and before `lazy_delta_reduction`): with theorem values
-    -- delta-unfolding (task #66), leaving it in the stuck fallback
+    -- delta-unfolding, leaving it in the stuck fallback
     -- would grind through proof bodies first (init-prelude probe:
     -- 227 G → recovered by the hoist).  The fallback's copy stays
     -- (memoized; reachable when a reduction step rewrites a side).
-    -- Task #168 (Option U): the hoist is the `Prop` branch only, with
+    -- The hoist is the `Prop` branch only, with
     -- the head-symbol fast arms; the unit-like test is `stuckIrrel`'s
     -- (every structural-failure exit below reaches it).
     --
@@ -1689,7 +1689,7 @@ def defeqStep (r : (CoreFns md) m) (env : Env md) (depth : Nat)
     -- unfoldings in the match scrutinee before deciding which one it
     -- needed — pure waste on every one-sided step and on every
     -- short-circuited same-head step (measured at ~19 000 unfoldings
-    -- per side on `Std.Time…toDays._proof_1`, task #106).  The
+    -- per side on `Std.Time…toDays._proof_1`).  The
     -- `pure false` fallbacks are unreachable — `unfoldableHead env e`
     -- is `(unfoldDefinition env e).isSome` by construction — and
     -- sound (`false` is never a certificate).
@@ -1716,7 +1716,7 @@ def defeqStep (r : (CoreFns md) m) (env : Env md) (depth : Nat)
       else if ReducibilityHint.sameRegular ha hb && sameConstHeads a' b' then
         -- Same constant at equal *regular* hints: cheap congruence
         -- first — this short-circuit is where lazy delta wins on
-        -- large proof terms, and (task #106) it now runs *before* any
+        -- large proof terms, and it now runs *before* any
         -- unfolding is built, as `try_eq_const_app` does.  The
         -- `sameRegular` guard mirrors the reference kernels (nanoda
         -- `try_eq_const_app`, the official kernel) exactly and is
@@ -1784,7 +1784,7 @@ def defeqStep (r : (CoreFns md) m) (env : Env md) (depth : Nat)
         else stuckIrrel mode r env depth (.const n us) (.const n' us')
       else stuckIrrel mode r env depth (.const n us) (.const n' us')
     | .forallE ty₁ body₁ m₁, .forallE ty₂ body₂ m₂ => do
-      -- Binder congruence.  Task #161: at the verified modes the two
+      -- Binder congruence.  At the verified modes the two
       -- prop-ness annotations must agree (`==`; the datum is canonical) for the
       -- two-regime interpretations to coincide (`piR_zero_agree`'s
       -- premise).  The comparison runs LAST — only a pair that is
@@ -1812,7 +1812,7 @@ def defeqStep (r : (CoreFns md) m) (env : Env md) (depth : Nat)
       -- Stuck applications: **spine-wise** congruence (the official
       -- kernel's `is_def_eq_app`, lean4lean's `isDefEqApp`, nanoda's
       -- `def_eq_app`): equal spine lengths, one head comparison, then
-      -- the argument lists pairwise.  Task #106: the former spelling
+      -- the argument lists pairwise.  The former spelling
       -- recursed `defeq` on the *partial* applications `f₁ ≡ f₂`, so
       -- a length-`n` spine re-entered the whole body `n` times —
       -- `n` syntactic fast paths, `n` `whnfCore` pairs, `n` proof
@@ -1880,13 +1880,13 @@ its sort. -/
 def isPropType (r : (CoreFns md) m) (env : Env md) (depth : Nat) (ty : Expr md) :
     m Bool := do
   let ty' ← r.annotate depth ty
-  -- io grade (task #172 B4): `ty'` is the pass's own output, already
+  -- io grade: `ty'` is the pass's own output, already
   -- annotated — the bottom-up circularity guard: annotation of a node
   -- consults `inferIO` only on subterms whose annotation is complete
   let s ← ensureSort r env depth (← r.inferIO depth ty')
   liftFueled "level comparison" (Level.isEquiv s Level.zero)
 
-/-! ### The untrusted annotation writes (task #161 P5)
+/-! ### The untrusted annotation writes
 
 The pass is the existing normalizer: at the verified modes its ∀/λ
 clauses *write* the `pw` datum the front door then *validates*.  The
@@ -1904,7 +1904,7 @@ and the *only* input annotations preserved are the `ifAllZero` ones.
 already-annotated opened body — exactly the value `inferBody`'s ∀
 clause validates against (`(forall-cod)`).
 
-**The chain read (task #161 P5, proof-lane repair).**  A ∀ body that is
+**The chain read (proof-lane repair).**  A ∀ body that is
 itself a ∀ reuses its inner neighbour's datum instead of inferring:
 `zeronessOf (imax u v) = zeronessOf v`, so every node of a telescope
 carries the *leaf* codomain sort's zero-ness.  This is the same rule
@@ -1918,10 +1918,10 @@ Without it the spec inferred the whole inner telescope at every node,
 so it *failed* on terms the interned pass accepts — e.g.
 `∀ (x : Prop), ∀ (y : Foo), Prop` with `Foo` absent from the
 environment: `annotate` never looks a constant up, but inferring the
-inner ∀ node does.  See DESIGN.md, task #161 P5 proof-lane finding. -/
+inner ∀ node does.  See the proof-lane finding in DESIGN.md. -/
 def annotPwPi (r : (CoreFns md) m) (env : Env md) (depth : Nat) (body' : Expr md) :
     m PropWhen := do
-  -- Task #168 stage 2: the head-symbol reader first.  It subsumes the
+  -- The head-symbol reader first.  It subsumes the
   -- chain read (`typeSortPW` of a ∀ IS its `forallPw`) and answers
   -- most leaves without inference; the pass is untrusted — `infer`
   -- validates every datum it writes — so the reader owes no licence
@@ -1939,7 +1939,7 @@ neighbour's datum (the chain rule, no inference), any other body pays
 one leaf computation (`(lam-cod-leaf)`). -/
 def annotPwLam (r : (CoreFns md) m) (env : Env md) (depth : Nat) (body' : Expr md) :
     m PropWhen := do
-  -- task #168 stage 2: the reader first (it subsumes the `lamPw`
+  -- the reader first (it subsumes the `lamPw`
   -- chain read), as in `annotPwPi`
   match proofPW env.find? body' with
   | some pw => pure pw
@@ -1983,14 +1983,14 @@ def annotateBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
       else throw (.notImplemented
         "string literals before the String support declarations")
     | .app f a => do
-      -- structural (task #100 stage 6: the application rule's checks
+      -- structural (the application rule's checks
       -- moved to the driver's inference sweep — `inferBody`'s app
       -- clause re-checks every argument unconditionally)
       let f' ← r.annotate depth f
       let a' ← r.annotate depth a
       pure (.app f' a')
     | .forallE ty body mb => do
-      -- structural (task #100 stage 6: no annotation to compute and no
+      -- structural (no annotation to compute and no
       -- checks — the driver's inference sweep re-checks every binder
       -- body via the ∀/λ rules)
       let ty' ← r.annotate depth ty
@@ -2042,7 +2042,7 @@ def annotateBody (r : (CoreFns md) m) (env : Env md) : Nat → Expr md → m (Ex
       | .const T _ =>
         match env.findProj? T i with
         | some entry => do
-          -- TASK #271 (issue #7): the node's OWN structure name is
+          -- Issue #7: the node's OWN structure name is
           -- official's `infer_proj` premise `const_name(I) ==
           -- proj_sname(e)`, and it is checked HERE and not only on the
           -- annotated term: the normalization to the type's head below
@@ -2092,7 +2092,7 @@ def coreKnot {m : Type → Type} [Monad m] [MonadExcept (CheckError md) m]
           defeqBody mode (coreKnot mode env wrap fuel) env d a b
         annotate := fun d e =>
           annotateBody (coreKnot mode env wrap fuel) env d e
-        -- **The io slot** (task #170 / #172 B4).  The grade's meaning is
+        -- **The io slot**.  The grade's meaning is
         -- the mode's: at the gated mode the io body, tied to the io-grade
         -- view of the knot one level down (the grade propagates, as
         -- official's `infer_only` does); at every other mode the full

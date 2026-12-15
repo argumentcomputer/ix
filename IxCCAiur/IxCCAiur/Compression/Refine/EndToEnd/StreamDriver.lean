@@ -14,6 +14,10 @@ set_option autoImplicit false
 
 namespace IxCCAiur.IxVM.CompiledDriverBridge
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open CertiFri CertiFri.P3
 open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
@@ -76,7 +80,7 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementat
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -189,7 +193,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_i
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -313,7 +317,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -429,7 +433,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -545,7 +549,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -674,7 +678,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}

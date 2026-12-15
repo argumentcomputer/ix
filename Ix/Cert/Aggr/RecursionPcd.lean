@@ -244,6 +244,242 @@ theorem prob_leaves_not_holds_le {K : Type} {setup : OracleComp Y K} {R : RecSys
     exact hH (hleaf l m (hall p hp m hm) hL)
   · exact Or.inl ⟨hacc, hG⟩
 
+/-! ## What the knowledge form says of accepted nodes, and what it assumes
+
+The knowledge form is one hypothesis with two parts of different kinds.
+
+* **A deterministic part** (`AcceptedSound`): of every node the verifier accepts against an
+  oracle agreeing with the log, with a valid extracted witness, the leaf statement or the
+  inner-node relation holds. It follows from the leaf, inner-node and acceptance clauses alone
+  (`acceptedSound_of_childKnowledge`), with no probability and no extractor, so it is a statement
+  about the verifier, `Good` and `children` that is either true or false. If it is false the
+  knowledge form holds at no error and every theorem that assumes it is vacuous.
+* **The assumption proper** (`ChildExtractionAfter`): the same statement with the leaf and
+  inner-node clauses asked only of nodes the acceptance clause does not reach, the children that
+  are verified inside a circuit with a concrete hash. It makes no claim about accepted nodes, and
+  it is satisfiable for every system at error `1` (`childExtraction_one`).
+
+`childKnowledge_iff_extraction`: the knowledge form is exactly the conjunction of the two. A
+theorem that assumes `ChildKnowledgeAfter` therefore assumes `ChildExtractionAfter` and has
+`AcceptedSound` as a proof obligation; `childKnowledge_of_extraction` composes the two.
+`childKnowledge_satisfiable_iff`: the knowledge form holds at some error if and only if
+`AcceptedSound` holds. -/
+
+/-- **The deterministic part of the knowledge form.** Every leaf the verifier accepts against an
+oracle agreeing with the log, with a valid extracted witness, holds; and every such inner node is
+witnessed with the children of its extracted witness. -/
+structure AcceptedSound (R : RecSystem Y Node) (Leaf Holds : Node → Prop)
+    (Witnessed : Node → List Node → Prop) : Prop where
+  /-- An accepted leaf with a valid extracted witness has a true statement. -/
+  leaf : ∀ l n, Accepts R.verifier l n → R.Good l n → Leaf n → Holds n
+  /-- An accepted inner node with a valid extracted witness is witnessed with its children. -/
+  inner : ∀ l n, Accepts R.verifier l n → R.Good l n → ¬ Leaf n → Witnessed n (R.children l n)
+
+/-- **The recursive-composition assumption without its deterministic part.** As
+`ChildKnowledgeAfter`, except that the leaf clause and the inner-node clause are asked only of
+nodes that are *not* accepted by `R.verifier` against an oracle agreeing with the log with a valid
+extracted witness. Of accepted nodes it says only that the extractor returns their extracted
+witness (the acceptance clause), which the choice `Valid := Accepts ∧ Good`, `children :=
+R.children` always meets. What it assumes is the level clause: a child carried by a valid witness
+has, except with probability `κ k Q`, a valid witness of its own, although that child was
+verified inside a circuit with a concrete hash and not against the random oracle. -/
+def ChildExtractionAfter {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
+    (Class : AdversaryClass Y K Node) (Leaf : Node → Prop) (Holds : Node → Prop)
+    (Witnessed : Node → List Node → Prop)
+    (κ : ℕ → ℕ → ℝ) : Prop :=
+  ∀ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ), (∀ k, (adv k).QueryBound Q) →
+    ∀ root : K × A → Node, Class A adv root →
+      ∃ (Valid : Log Y → Node → Prop) (children : Log Y → Node → List Node),
+        (∀ l n, Valid l n → ¬ (Accepts R.verifier l n ∧ R.Good l n) → Leaf n → Holds n) ∧
+        (∀ l n, Valid l n → ¬ (Accepts R.verifier l n ∧ R.Good l n) → ¬ Leaf n →
+          Witnessed n (children l n)) ∧
+        (∀ l n, Accepts R.verifier l n → R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
+        ∀ k : ℕ,
+          prob (fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+              (∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt children l (root r.1) p = some m →
+                Valid l m) ∧
+              ∃ p : List ℕ, p.length = k + 1 ∧ ∃ m, nodeAt children l (root r.1) p = some m ∧
+                ¬ Valid l m)
+            (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ k Q
+
+omit [∀ x, Nonempty (Y x)] in
+/-- The knowledge form gives the assumption proper: it only drops clauses. -/
+theorem ChildKnowledgeAfter.extraction {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ}
+    (h : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ) :
+    ChildExtractionAfter setup R Class Leaf Holds Witnessed κ := by
+  intro A adv Q hQ root hcl
+  obtain ⟨V, ch, h1, h2, h3, h4⟩ := h A adv Q hQ root hcl
+  exact ⟨V, ch, fun l n hV _ hL => h1 l n hV hL, fun l n hV _ hL => h2 l n hV hL, h3, h4⟩
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The knowledge form gives its deterministic part**, for a class with at least one adversary
+and at no cost in probability: the acceptance clause makes an accepted node with a valid extracted
+witness a valid node of the extractor, with the children of the extracted witness, and the leaf
+and inner-node clauses then apply to it. -/
+theorem acceptedSound_of_childKnowledge {K : Type} {setup : OracleComp Y K}
+    {R : RecSystem Y Node} {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ}
+    (h : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ)
+    (hne : ∃ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ) (root : K × A → Node),
+      (∀ k, (adv k).QueryBound Q) ∧ Class A adv root) :
+    AcceptedSound R Leaf Holds Witnessed := by
+  obtain ⟨A, adv, Q, root, hQ, hcl⟩ := hne
+  obtain ⟨V, ch, h1, h2, h3, -⟩ := h A adv Q hQ root hcl
+  refine ⟨fun l n hA hG hL => h1 l n (h3 l n hA hG).1 hL, fun l n hA hG hL => ?_⟩
+  rw [← (h3 l n hA hG).2]
+  exact h2 l n (h3 l n hA hG).1 hL
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The assumption proper and the deterministic part give the knowledge form**, with the same
+extractor and the same errors. -/
+theorem childKnowledge_of_extraction {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ}
+    (h : ChildExtractionAfter setup R Class Leaf Holds Witnessed κ)
+    (hS : AcceptedSound R Leaf Holds Witnessed) :
+    ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ := by
+  intro A adv Q hQ root hcl
+  obtain ⟨V, ch, h1, h2, h3, h4⟩ := h A adv Q hQ root hcl
+  refine ⟨V, ch, fun l n hV hL => ?_, fun l n hV hL => ?_, h3, h4⟩
+  · by_cases hAG : Accepts R.verifier l n ∧ R.Good l n
+    · exact hS.leaf l n hAG.1 hAG.2 hL
+    · exact h1 l n hV hAG hL
+  · by_cases hAG : Accepts R.verifier l n ∧ R.Good l n
+    · rw [(h3 l n hAG.1 hAG.2).2]
+      exact hS.inner l n hAG.1 hAG.2 hL
+    · exact h2 l n hV hAG hL
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The knowledge form is the assumption proper together with the deterministic part**, for a
+class with at least one adversary. -/
+theorem childKnowledge_iff_extraction {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ}
+    (hne : ∃ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ) (root : K × A → Node),
+      (∀ k, (adv k).QueryBound Q) ∧ Class A adv root) :
+    ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ ↔
+      ChildExtractionAfter setup R Class Leaf Holds Witnessed κ ∧
+        AcceptedSound R Leaf Holds Witnessed :=
+  ⟨fun h => ⟨h.extraction, acceptedSound_of_childKnowledge h hne⟩,
+    fun h => childKnowledge_of_extraction h.1 h.2⟩
+
+/-- **The assumption proper is satisfiable for every system.** With no premise, it holds at
+error `1`: the extractor is acceptance combined with the log's validity (`Accepts ∧ R.Good`,
+`R.children`), of which the restricted leaf and inner-node clauses ask nothing. It is therefore
+never the reason a theorem is vacuous; what it costs is the size of the errors `κ k`. -/
+theorem childExtraction_one {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
+    (Class : AdversaryClass Y K Node) (Leaf Holds : Node → Prop)
+    (Witnessed : Node → List Node → Prop) :
+    ChildExtractionAfter setup R Class Leaf Holds Witnessed fun _ _ => 1 := by
+  intro A adv Q hQ root hcl
+  exact ⟨fun l n => Accepts R.verifier l n ∧ R.Good l n, R.children,
+    fun l n hV hn _ => absurd hV hn, fun l n hV hn _ => absurd hV hn,
+    fun l n hA hG => ⟨⟨hA, hG⟩, rfl⟩, fun k => prob_le_one _ _ _⟩
+
+/-- **Satisfiable exactly when the deterministic part holds (one direction).** If every accepted
+leaf with a valid extracted witness holds and every accepted inner node with a valid extracted
+witness is witnessed with its children, the knowledge form holds at error `1`, for every class
+and with no hypothesis on the children of a valid witness. -/
+theorem childKnowledge_one_of_acceptedSound {K : Type} (setup : OracleComp Y K)
+    (R : RecSystem Y Node) (Class : AdversaryClass Y K Node) {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} (hS : AcceptedSound R Leaf Holds Witnessed) :
+    ChildKnowledgeAfter setup R Class Leaf Holds Witnessed fun _ _ => 1 :=
+  childKnowledge_of_extraction (childExtraction_one setup R Class Leaf Holds Witnessed) hS
+
+/-- **The knowledge form holds at some error if and only if its deterministic part holds**, for a
+class with at least one adversary. A theorem that assumes the knowledge form at a free error is
+non-vacuous exactly when `AcceptedSound` is true of its system. -/
+theorem childKnowledge_satisfiable_iff {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop}
+    (hne : ∃ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ) (root : K × A → Node),
+      (∀ k, (adv k).QueryBound Q) ∧ Class A adv root) :
+    (∃ κ, ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ) ↔
+      AcceptedSound R Leaf Holds Witnessed :=
+  ⟨fun ⟨_, h⟩ => acceptedSound_of_childKnowledge h hne,
+    fun h => ⟨_, childKnowledge_one_of_acceptedSound setup R Class h⟩⟩
+
+/-! ## A system with one more check
+
+`R.gate g` is the system `R` whose verifier makes one more check `g` on the node, reading no
+oracle. It accepts fewer nodes, so the knowledge form of the gated system follows from that of `R`
+at the same errors (`ChildKnowledgeAfter.gate`): a theorem that assumes it for the gated system
+assumes less. Its deterministic part ranges only over the nodes that pass the check
+(`acceptedSound_gate_iff`), and the root's knowledge error is that of `R`
+(`RootKnowledgeAfter.gate`). The converse of `ChildKnowledgeAfter.gate` fails in general: the
+knowledge form of `R` also speaks of the accepted nodes that fail the check. -/
+
+/-- The system `R` whose verifier makes one more check `g` on the node. -/
+def RecSystem.gate (R : RecSystem Y Node) (g : Node → Bool) : RecSystem Y Node where
+  verifier := R.verifier.gate g
+  Good := R.Good
+  children := R.children
+  calls := R.calls
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- The gated system accepts exactly the nodes `R` accepts that pass the check. -/
+theorem accepts_recSystem_gate {R : RecSystem Y Node} {g : Node → Bool} {l : Log Y} {n : Node} :
+    Accepts (R.gate g).verifier l n ↔ Accepts R.verifier l n ∧ g n = true :=
+  accepts_gate (V := R.verifier)
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The root's knowledge error is unchanged by the check.** -/
+theorem RootKnowledgeAfter.gate {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {κ₀ : ℕ → ℝ} (g : Node → Bool) (h : RootKnowledgeAfter setup R κ₀) :
+    RootKnowledgeAfter setup (R.gate g) κ₀ :=
+  fun A adv Q hQ root =>
+    (prob_accepted_gate_le R.verifier g (afterSetup setup adv) root
+      (fun a l => ¬ R.Good l (root a)) []).trans (h A adv Q hQ root)
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **The knowledge form of a system gives that of the system with one more check**, with the
+same extractor and the same errors. A theorem that assumes the knowledge form of the gated system
+therefore assumes less. -/
+theorem ChildKnowledgeAfter.gate {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ : ℕ → ℕ → ℝ} (g : Node → Bool)
+    (h : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ) :
+    ChildKnowledgeAfter setup (R.gate g) Class Leaf Holds Witnessed κ := by
+  intro A adv Q hQ root hcl
+  obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := h A adv Q hQ root hcl
+  refine ⟨Valid, ch, hleaf, hwit,
+    fun l n hA hG => hgood l n (accepts_recSystem_gate.mp hA).1 hG, fun k => ?_⟩
+  exact (prob_accepted_gate_le R.verifier g (afterSetup setup adv) root
+    (fun a l => R.Good l (root a) ∧
+      (∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt ch l (root a) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = k + 1 ∧ ∃ m, nodeAt ch l (root a) p = some m ∧ ¬ Valid l m)
+    []).trans (hlev k)
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- **The deterministic part of the gated system** is the deterministic part of `R` asked only of
+the nodes that pass the check. -/
+theorem acceptedSound_gate_iff {R : RecSystem Y Node} {g : Node → Bool}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop} :
+    AcceptedSound (R.gate g) Leaf Holds Witnessed ↔
+      (∀ l n, Accepts R.verifier l n → g n = true → R.Good l n → Leaf n → Holds n) ∧
+      (∀ l n, Accepts R.verifier l n → g n = true → R.Good l n → ¬ Leaf n →
+        Witnessed n (R.children l n)) := by
+  constructor
+  · intro h
+    exact ⟨fun l n hA hg hG hL => h.leaf l n (accepts_recSystem_gate.mpr ⟨hA, hg⟩) hG hL,
+      fun l n hA hg hG hL => h.inner l n (accepts_recSystem_gate.mpr ⟨hA, hg⟩) hG hL⟩
+  · rintro ⟨h₁, h₂⟩
+    exact ⟨fun l n hA hG hL =>
+        h₁ l n (accepts_recSystem_gate.mp hA).1 (accepts_recSystem_gate.mp hA).2 hG hL,
+      fun l n hA hG hL =>
+        h₂ l n (accepts_recSystem_gate.mp hA).1 (accepts_recSystem_gate.mp hA).2 hG hL⟩
+
+omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- The deterministic part of `R` gives that of the gated system. -/
+theorem AcceptedSound.gate {R : RecSystem Y Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} (g : Node → Bool)
+    (h : AcceptedSound R Leaf Holds Witnessed) :
+    AcceptedSound (R.gate g) Leaf Holds Witnessed :=
+  acceptedSound_gate_iff.mpr ⟨fun l n hA _ hG hL => h.leaf l n hA hG hL,
+    fun l n hA _ hG hL => h.inner l n hA hG hL⟩
+
 /-! ## Controls -/
 
 /-- The recursive system whose verifier accepts everything, every witness is valid, and the one
@@ -348,6 +584,19 @@ theorem not_childKnowledge_acceptAll_badLeaf (κ : ℕ → ℕ → ℝ) :
     ⟨fun _ => false, fun _ _ hl => by simp at hl, rfl⟩
   have hV : Valid [] false := (hgood [] false hAcc trivial).1
   have hH : false = true := hleaf [] false hV trivial
+  cases hH
+
+/-- **The seam is in the deterministic part (IX-2 control).** For the empty-proof system, whose
+verifier accepts everything and which has a valid leaf with a false statement, the deterministic
+part of the knowledge form fails. The assumption proper holds of the same system
+(`childExtraction_one`), so what makes `not_childKnowledge_acceptAll_badLeaf` true is a false
+statement about accepted nodes and not the recursion heuristic. -/
+theorem not_acceptedSound_acceptAll_badLeaf :
+    ¬ AcceptedSound emptyProofBadLeaf (fun _ => True) (fun b => b = true) (fun _ _ => True) := by
+  intro h
+  have hAcc : Accepts emptyProofBadLeaf.verifier [] false :=
+    ⟨fun _ => false, fun _ _ hl => by simp at hl, rfl⟩
+  have hH : false = true := h.leaf [] false hAcc trivial trivial
   cases hH
 
 end Ix.Cert.Aggr.Recursion

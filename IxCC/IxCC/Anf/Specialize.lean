@@ -457,25 +457,25 @@ def specialize (src : Program) (inv : Nat) (fkey : Key.GKey) (defs : Src.NatMap 
   let key := Key.GKey.spec gd.key keys
   let st ← get
   let args := siteArgs t d as
-  -- a key some global already holds is never given to a second one (global
-  -- keys stay distinct, `WellScoped`): such a site keeps its call
-  let create :=
-    if st.prog.globalList.any (fun (_, gd') => decide (gd'.key = key)) then pure none
-    else do
-      let s := st.prog.size
-      let spec ← liftM (buildSpec src defs t roots g gd key s)
-      let gs := st.prog.globalList.map (fun (p : GlobalId × GDef) => p.2)
-      set { st with prog := st.prog.withGlobals (gs ++ [spec]),
-                    specs := st.specs + 1 }
-      return some (s, args)
-  -- a specialisation this run made with this key is shared when it is exactly
-  -- the one this site would build (same arity and body, calling itself); the
-  -- input's globals never are (a later caller's rewrite may change them)
-  match st.prog.globalList.find? (fun (s', gd') => decide (src.size ≤ s') && decide (gd'.key = key)) with
-  | some (s, gd') =>
+  let create := do
+    let s := st.prog.size
     let spec ← liftM (buildSpec src defs t roots g gd key s)
-    if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then return some (s, args)
-    else create
+    let gs := st.prog.globalList.map (fun (p : GlobalId × GDef) => p.2)
+    set { st with prog := st.prog.withGlobals (gs ++ [spec]),
+                  specs := st.specs + 1 }
+    return some (s, args)
+  -- a specialisation this run made with this key is shared when it is exactly
+  -- the one this site would build (same arity and body, calling itself); if any
+  -- existing global already carries `key` (either from the input program or from
+  -- this run with a different body), decline to specialise rather than minting a
+  -- duplicate `GKey` (violating `WellScoped.keys`)
+  match st.prog.globalList.find? (fun (_, gd') => decide (gd'.key = key)) with
+  | some (s, gd') =>
+    if src.size ≤ s then
+      let spec ← liftM (buildSpec src defs t roots g gd key s)
+      if spec.ps.length == gd'.ps.length && spec.body.beq gd'.body then return some (s, args)
+      else return none
+    else return none
   | none => create
 where
   liftM {α : Type} (x : Except String α) : M α := StateT.lift x

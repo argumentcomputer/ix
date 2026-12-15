@@ -52,6 +52,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.BigNatClaim
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.AiurBackend.Lower
@@ -359,7 +363,7 @@ end RomLemmas
 names on both the empty-plan fast path and the non-empty `BigNat` path. -/
 theorem bigLowerProgram_nodup {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan)) :
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan)) :
     (P.ctors.map (·.key)).Nodup ∧ (objCtorNames P).Nodup := by
   cases hemp : plan.isEmpty with
   | true =>
@@ -373,7 +377,7 @@ theorem bigLowerProgram_nodup {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
 theorem retBigRep_eq_bigNat_of_exportIsBigNat
     {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     {i : Nat} {f : Fir.FunId} (hexp : P.exports[i]? = some f)
     (hbig : lp.exportIsBigNat[i]? = some true) :
     BigNatWholeProof.retBigRep cert plan (bigFast P cert) f = .bigNat :=
@@ -390,7 +394,7 @@ then export `i`'s exact `BigRep` is `.base retR`. -/
 theorem retBigRep_eq_base_of_getD_false
     {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     {i : Nat} {f : Fir.FunId} (hexp : P.exports[i]? = some f)
     {retR : Rep}
     (hnotBig : lp.exportIsBigNat.getD i false = false)
@@ -776,7 +780,7 @@ theorem big_accepted_source_backward {cfg : Recheck.Config} {P : Src.Program} {c
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -819,7 +823,7 @@ theorem big_accepted_nat_backward {cfg : Recheck.Config} {P : Src.Program} {c : 
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -850,7 +854,7 @@ theorem big_accepted_nat_sound {cfg : Recheck.Config} {P : Src.Program} {c : Rec
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -876,7 +880,7 @@ theorem big_accepted_nat {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.C
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -901,7 +905,7 @@ theorem big_accepted_nat_exists {cfg : Recheck.Config} {P : Src.Program} {c : Re
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1004,7 +1008,8 @@ theorem big_accepted_nat_firChain_backward
     big_circuit_source_backward_firChain_goldilocks hf hc prepared lw hbc hexpOk hrefl compiled
       physical certified bits groupPlan activated selected hname hexp4 hplan hexp0 valid signed
       rooted outside hrows checked arguments decoded hBound hEmpty hfuel
-  rw [retBigRep_eq_bigNat_of_exportIsBigNat lw.lowered hexp4 hbig] at hbtvr
+  rw [lw.lowered.elim fun _ hlowE => retBigRep_eq_bigNat_of_exportIsBigNat hlowE hexp4 hbig]
+    at hbtvr
   have hvalid : (decodedTraceROM compiled rom).Valid := decodedTraceROM_valid compiled valid
   obtain ⟨rfl, hobsNat, _⟩ :=
     result_bigNat_rom fieldCompatible64_goldilocks.toFieldCompatible hvalid hbtvr hrep hrom
@@ -1175,7 +1180,7 @@ theorem big_accepted_nat_firChain_inlineFuse
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
@@ -1272,7 +1277,7 @@ theorem big_accepted_grounded_nat_sameDenotation {k : Src.KernelFront.Kernel}
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1338,7 +1343,7 @@ theorem big_accepted_grounded_nat {env : Ixon.V3.Env} {limits : Ix.Kernel.Admiss
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1377,7 +1382,7 @@ theorem big_accepted_grounded_nat_model (V : Type w) [Ix.Kernel.SetTheory V]
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1420,7 +1425,7 @@ theorem big_accepted_grounded_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1454,7 +1459,7 @@ theorem big_accepted_grounded_nat_defEq_eq (V : Type w) [Ix.Kernel.SetTheory V]
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1699,7 +1704,7 @@ theorem big_accepted_word_backward_general {cfg : Recheck.Config} {P : Src.Progr
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1738,7 +1743,7 @@ theorem big_accepted_word {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1769,7 +1774,7 @@ theorem big_accepted_word_u32 {cfg : Recheck.Config} {P : Src.Program} {c : Rech
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1807,7 +1812,7 @@ theorem big_accepted_word_u64 {cfg : Recheck.Config} {P : Src.Program} {c : Rech
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1848,7 +1853,7 @@ theorem big_accepted_enum_backward_general {cfg : Recheck.Config} {P : Src.Progr
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
@@ -1884,7 +1889,7 @@ theorem big_accepted_enum {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.
     {lp : LoweredProgram} {bigPlan : BigNatPlan}
     (hbc : bigCoreProgram f.fir cert bigPlan = true)
     (hexpOk : exportParamsOk f.fir cert = true)
-    (hlow : lowerProgramWithBigNat f.fir cert sched = .ok (lp, bigPlan))
+    (hlow : lowerProgramWithBigNat f.fir cert sched true profileRows = .ok (lp, bigPlan))
     {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
     (hTyped : checkTypedWorld prepared.environment.source lp = true)
     (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)

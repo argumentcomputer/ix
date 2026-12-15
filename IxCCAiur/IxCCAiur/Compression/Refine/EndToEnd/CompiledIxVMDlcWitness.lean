@@ -77,6 +77,10 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMDlcWitness
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 /-! ## Section 1: Concrete `FibCert` (`K1.fib`) Shape-17 `DynamicLink` `TraceRelation`, Soundness (`EvalSound` & `PropSound`), Kernel-Verified Inhabitation, & Non-Triviality -/
 
 section ConcreteFibDlcSpec
@@ -1203,7 +1207,7 @@ variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : N
 variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  constFold partialEvalTargeted true true = .ok l)
+  constFold partialEvalTargeted true true false profileRows = .ok l)
 variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
   none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -1897,7 +1901,7 @@ variable {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : N
 variable {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
 variable (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
   false false false compression fuelErase fuelEraseMin deadFieldErase
-  constFold partialEvalTargeted true true = .ok l)
+  constFold partialEvalTargeted true true false profileRows = .ok l)
 variable (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
   none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true).strictOk = true)
 variable {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}

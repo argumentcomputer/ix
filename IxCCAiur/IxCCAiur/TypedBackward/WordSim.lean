@@ -14353,8 +14353,9 @@ private theorem TypedLoweredWorld.hasFun_any_ws
         FnPeepInv noW32 (g.params.map Prod.fst) g.body ∧
         WorldHasFn world (qualified g.name) (g.params.map Prod.fst)
           (qualifyExprF F (Peephole.rewriteExpr g.body))) := by
+  obtain ⟨profileRows, hlowE⟩ := lw.lowered
   obtain ⟨_, _, stDatas, stFuns, stFinal, fnGroups, entries, _, hfg, hen, hdem, _, _, _, hfuncs⟩ :=
-    typedLowerProgram_inv lw.lowered
+    typedLowerProgram_inv hlowE
   have hmemFL := funList_mem_of_fun? hfun hsz
   obtain ⟨hleFuns, _, hallFuns⟩ := mem_mapM_stateT
     (fun (p : FunId × Fun) _ _ _ _ hf => (tFunE_spec hf).1) hfg
@@ -14367,7 +14368,7 @@ private theorem TypedLoweredWorld.hasFun_any_ws
     rw [hdem]
     exact (hdOut2.trans hle2Funs.demand).trans hleEnt.demand
   set feat := scanFeatures P
-  set ptrEqPlan := discoverPtrEqPlan P cert feat sched
+  set ptrEqPlan := discoverPtrEqPlan P cert feat sched profileRows
   set cx : TCx := { P, cert, feat, sched }
   set fsh := cx.funShapes f
   set paramReps := (fd.params.map Prod.fst).map fun p => cx.rep (fsh.var p)
@@ -14393,7 +14394,8 @@ private theorem TypedLoweredWorld.hasFun_any_ws
       have hIn := hInProg _ (by rw [hfnsEq]; exact hMain)
       simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn
     · right
-      have hwMem : w ∈ ptrEqPlan.wraps := List.mem_of_find?_eq_some hfind
+      have hwMem : w ∈ (discoverPtrEqPlan P cert feat sched).wraps :=
+        discoverPtrEqPlan_wraps_mem_of_profileRows (List.mem_of_find?_eq_some hfind)
       have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
       have hInW := hInProg _ (by rw [hfnsEq]; exact hWrap)
       have hInS := hInProg _ (by rw [hfnsEq]; exact hSlow)

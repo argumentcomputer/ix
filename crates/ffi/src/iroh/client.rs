@@ -18,10 +18,12 @@ pub async fn connect(
   relay_url: &str,
   request: Request,
 ) -> Result<Response> {
-  // Initialize the subscriber with `RUST_LOG=warn` to remove INFO noise for the client
+  // Honor `RUST_LOG` if set, otherwise default to `warn` to keep client output clean.
+  let filter = EnvFilter::try_from_default_env()
+    .unwrap_or_else(|_| EnvFilter::new("warn"));
   let _ = tracing_subscriber::registry()
-    .with(fmt::layer())
-    .with(EnvFilter::new("warn"))
+    .with(fmt::layer().with_writer(std::io::stderr))
+    .with(filter)
     .try_init();
   let secret_key = {
     let mut bytes = [0u8; 32];
@@ -29,7 +31,7 @@ pub async fn connect(
       .map_err(|e| n0_error::anyerr!("failed to generate random bytes: {e}"))?;
     SecretKey::from(bytes)
   };
-  println!("public key: {}", secret_key.public());
+  eprintln!("public key: {}", secret_key.public());
 
   // Build a `Endpoint`, which uses PublicKeys as node identifiers, uses QUIC for directly connecting to other nodes, and uses the relay protocol and relay servers to holepunch direct connections between nodes when there are NATs or firewalls preventing direct connections. If no direct connection can be made, packets are relayed over the relay servers.
   let endpoint = Endpoint::builder(presets::N0)
@@ -51,10 +53,10 @@ pub async fn connect(
 
   let endpoint_addr = endpoint.addr();
   let me = endpoint.id();
-  println!("endpoint id: {me}");
-  println!("endpoint listening addresses:");
+  eprintln!("endpoint id: {me}");
+  eprintln!("endpoint listening addresses:");
   for addr in endpoint_addr.ip_addrs() {
-    println!("\t{addr}")
+    eprintln!("\t{addr}")
   }
 
   // Build a `EndpointAddr` from the endpoint_id, relay url, and UDP addresses.

@@ -44,7 +44,7 @@ def arrV (xs : List FVal) : FVal := .ctor (IxCC.Fir.arrInfo xs.length) xs
 def nats (xs : List Nat) : FVal := arrV (xs.map natV)
 
 /-- The roots with their list-model meaning (`none`: a trap). -/
-def roots : List (String × Code × (Nat → Option FVal)) :=
+def nonRepRoots : List (String × Code × (Nat → Option FVal)) :=
   [("size (replicate n 3 ++ [n])",
       seq [arr .replicate [v 0, lit 3], arr .empty [lit 0], arr .push [v 2, v 0],
         arr .append [v 1, v 3], arr .size [v 4]],
@@ -87,9 +87,11 @@ def roots : List (String × Code × (Nat → Option FVal)) :=
       fun n => some (nats (Src.ArraySpec.copySliceList [9, 8, 7, 6] 1 (List.replicate n 0) 0 2))),
    ("push (empty 0) (replicate n 1): an array of arrays",
       seq [arr .replicate [v 0, lit 1], arr .empty [lit 0], arr .push [v 2, v 1]],
-      fun n => some (arrV [nats (List.replicate n 1)])),
-   -- the representation primitives of `Nat` (`toLimbs`, `ofLimbs`)
-   ("toLimbs (n + 3 * 2^64 + 2^130)",
+      fun n => some (arrV [nats (List.replicate n 1)]))]
+
+def repRoots : List (String × Code × (Nat → Option FVal)) :=
+  -- the representation primitives of `Nat` (`toLimbs`, `ofLimbs`)
+  [("toLimbs (n + 3 * 2^64 + 2^130)",
       seq [.prim .natMul [lit 3, lit (2 ^ 64)], .prim .natAdd [v 0, v 1],
         .prim .natAdd [v 2, lit (2 ^ 130)], arr .toLimbs [v 3]],
       fun n => some (nats [n, 3, 4])),
@@ -105,6 +107,9 @@ def roots : List (String × Code × (Nat → Option FVal)) :=
         arr .ofLimbs [v 4]],
       fun n => some (natV (7 + n * 2 ^ 64)))]
 
+def roots : List (String × Code × (Nat → Option FVal)) :=
+  nonRepRoots ++ repRoots
+
 /-- One function `fun n => body` per root, in order. -/
 def programOf (rs : List (String × Code × (Nat → Option FVal))) : FProgram :=
   let fs : List IxCC.Fir.Fun := rs.zipIdx.map fun ((_, body, _), i) =>
@@ -113,16 +118,8 @@ def programOf (rs : List (String × Code × (Nat → Option FVal))) : FProgram :
     exports := List.range fs.length, ctors := [], known := {} }
 
 def program : FProgram := programOf roots
-
-/-- Whether a chain of bindings applies a representation primitive of `Nat` (`toLimbs`,
-`ofLimbs`). -/
-def usesRep : Code → Bool
-  | .bind _ (.prim (.arr .toLimbs) _) _ | .bind _ (.prim (.arr .ofLimbs) _) _ => true
-  | .bind _ _ k => usesRep k
-  | _ => false
-
-/-- The roots without the representation primitives of `Nat`. -/
-def repFreeProgram : FProgram := programOf (roots.filter fun (_, body, _) => !usesRep body)
+def nonRepProgram : FProgram := programOf nonRepRoots
+def repProgram : FProgram := programOf repRoots
 
 /-- A function whose certificate types its arrays: `fun n =>` (shapes on the right). -/
 def typedBody : Code :=
@@ -235,8 +232,8 @@ def run (a : Assert) : IO (Array String) := do
     "a certificate giving a push the wrong length is accepted"
   expect a (IxCC.Fir.ShapeInfer.run typed).2
     "the producer's certificate for the typed function is refused"
-  expect a (IxCC.Fir.ShapeInfer.run repFreeProgram).2
-    "the producer's certificate for the array roots is refused"
+  expect a (IxCC.Fir.ShapeInfer.run nonRepProgram).2 "the producer's certificate for the array roots is refused"
+  expect a (!(IxCC.Fir.ShapeInfer.run repProgram).2) "the shape checker accepted representation primitives (toLimbs/ofLimbs)"
   let To := IxCC.Own.immortal typed
   for n in args do
     let rf ← runFir typed clock 0 [n]

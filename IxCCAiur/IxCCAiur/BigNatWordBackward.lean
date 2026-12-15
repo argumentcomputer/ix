@@ -116,8 +116,8 @@ structure BigWordWorld (P : Program) (cert : ShapeCert) (sched : CircuitSchedule
 /-- Discharge `BigWordWorld` directly from `checkTypedWorld` and `checkKernelPrimWorld`. -/
 theorem bigWordWorld_of_check (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    {lp : LoweredProgram} {plan : BigNatPlan} {profileRows : Std.HashMap String Nat}
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (s : Generic.Source F)
     (hTyped : checkTypedWorld s lp = true)
     (hKp : plan.isEmpty = false → checkKernelPrimWorld s = true) :
@@ -136,7 +136,8 @@ theorem bigWordWorld_of_linkedCheck (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan}
     {aliasSpec? : Option CompressionIntrinsics.AliasSpec}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    {profileRows : Std.HashMap String Nat}
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (s : Generic.Source F)
     (hTyped : checkTypedWorld s lp = true)
     (hLink : checkKernelPrimLinkedWorld s lp aliasSpec? = true)
@@ -1651,7 +1652,8 @@ private theorem tFunBigE_stateLe {cx : BigCx} {fid : FunId} {fd : Fun}
 `lowerProgramWithBigNat` marks `lp.demand.needU64Bitwise = true` (hence `lp.tier = .u64`). -/
 theorem needU64Bitwise_of_bigValidData_w64 {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lp : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hlow : ∃ profileRows : Std.HashMap String Nat,
+      lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (hne : plan.isEmpty = false)
     {d ci fi : Nat} {D : DataDecl CtorKey} {k : CtorKey} {fl : List Shape} {sh : Shape}
     (hD : cert.data? d = some D)
@@ -1659,6 +1661,7 @@ theorem needU64Bitwise_of_bigValidData_w64 {P : Program} {cert : ShapeCert}
     (hc : D.ctors[ci]? = some (k, fl)) (hsh : fl[fi]? = some sh)
     (hw64 : bigDataFieldRep plan (bigFast P cert) d ci fi sh = .base .w64) :
     lp.demand.needU64Bitwise = true := by
+  obtain ⟨profileRows, hlow⟩ := hlow
   have hStep :
       ∀ (fMark : BigRep → BLowerM Unit),
         (∀ r s, ∃ s', fMark r s = .ok ((), s') ∧
@@ -1669,7 +1672,7 @@ theorem needU64Bitwise_of_bigValidData_w64 {P : Program} {cert : ShapeCert}
           let fast := buildFastRepEnv P cert feat
           let bigPlan := inferBigNatPlanFast P cert sched fast
           if bigPlan.isEmpty then
-            return (← TypedLower.lowerProgram P cert sched, .empty)
+            return (← TypedLower.lowerProgram P cert sched profileRows, .empty)
           unless allDistinct (P.ctors.map (·.key)) do
             throw "duplicate constructor key in constructor table"
           unless allDistinct (objCtorNames P) do
@@ -1680,7 +1683,7 @@ theorem needU64Bitwise_of_bigValidData_w64 {P : Program} {cert : ShapeCert}
             match fast.repOf s with | .data d => some d | _ => none
           let repEnumId (s : Shape) : Option IxCC.Src.CId :=
             match fast.repOf s with | .enum ind => some ind | _ => none
-          let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+          let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands profileRows
           let ((fns, entriesWithReps), st) ← (do
             for entry in cx.base.cert.datas.zipIdx do
               let D0 : IxCC.Shape.DataDecl CtorKey := entry.1
@@ -1751,7 +1754,7 @@ theorem needU64Bitwise_of_bigValidData_w64 {P : Program} {cert : ShapeCert}
     cases hemp : (inferBigNatPlanFast P cert sched (buildFastRepEnv P cert (scanFeatures P))).isEmpty with
     | true =>
       simp only [hemp, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hrun
-      cases htp : TypedLower.lowerProgram P cert sched with
+      cases htp : TypedLower.lowerProgram P cert sched profileRows with
       | error _ => simp [htp] at hrun
       | ok lp0 =>
         simp only [htp, Except.ok.injEq, Prod.mk.injEq] at hrun
@@ -1880,7 +1883,7 @@ theorem needU64Bitwise_of_bigValidData_w64 {P : Program} {cert : ShapeCert}
               (fun x => tFunBigE cx x.1 x.2 (PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData
                 (fun s => match fast.repOf s with | .data d => some d | _ => none)
                 (fun s => match fast.repOf s with | .enum ind => some ind | _ => none)
-                (PtrEqReflect.discoverPtrEqCands P cert) |>.find? (·.fid == x.1))) stDatas with
+                (PtrEqReflect.discoverPtrEqCands P cert) profileRows |>.find? (·.fid == x.1))) stDatas with
           | error _ =>
             simp only [cx, bigPlan, fast, feat] at hfg
             rw [hfg] at hrun; cases hrun
@@ -22885,7 +22888,7 @@ theorem BigProgramState.hasFun_word {F : Type} [Field F] [DecidableEq F]
   set ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
   set repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
   set repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
-  set ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+  set ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands ps.profileRows
   set paramReps := (fd.params.map (·.1)).map fun p => cx.varRep f p
   set pns := (List.range fd.params.length).map (fun k => localName (st1.base.nextLocal + k))
   have hdemLp : DemandLe stOut.base.demand lp.demand := by
@@ -22903,7 +22906,9 @@ theorem BigProgramState.hasFun_word {F : Type} [Field F] [DecidableEq F]
       have hIn := hInProg _ hMain
       simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn (isUnboundFnName_funName_of_not_mem hfNotBound)
     · right
-      have hwMem : w ∈ ptrEqWraps := List.mem_of_find?_eq_some hfind
+      have hwMem : w ∈ PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId
+          ptrEqCands :=
+        PtrEqReflect.buildPtrEqWraps_mem_of_profileRows (List.mem_of_find?_eq_some hfind)
       have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
       have hInW := hInProg _ hWrap
       have hInS := hInProg _ hSlow

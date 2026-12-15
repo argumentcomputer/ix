@@ -201,7 +201,7 @@ clause (unstored maps to unstored) exists only to keep an unstored
 constant from acquiring a denotation; an expression every constant of
 which resolves never reaches it.  That is what lets a block's own
 renaming be used at a *member* environment, where the block's later
-members are not stored yet (task #148 T6). -/
+members are not stored yet. -/
 theorem denote_renameConsts_resolve {f : Key md → Key md}
     (hup : ∀ n ci, env.find? n = some ci →
       ∃ ci', env.find? (f n) = some ci' ∧

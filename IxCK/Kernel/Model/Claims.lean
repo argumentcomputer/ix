@@ -9,7 +9,7 @@ public import IxCK.Kernel.Model.Currency
 public section
 
 /-!
-# The P-generation claims: the ladder over `denoteMeta` (task #161, P3.3)
+# The P-generation claims: the ladder over `denoteMeta`
 
 The generation-six claims (`Claims2E.lean`) state the soundness ladder
 over `denoteAnnot` — the canonical reading, whose binder numerals are

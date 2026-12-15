@@ -187,7 +187,17 @@
               # The pinned verifying keys and compiled-IxVM provenance pin `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
               ./tools/ixvm-c.pin.json
+              # The multi-hop outer-key digest manifest `FormalTiling2Keys` embeds.
+              ./tools/ep1-tiling2/manifest.json
             ];
+          };
+          # The pinned `lean-tiling2-v1` outer verifying keys and metadata. The
+          # packaged `ix` reads them from here (`IX_TILING2_OUTER_DIR`, set by
+          # its wrapper) and checks each against the digest `FormalTiling2Keys`
+          # embeds, exactly as a checkout's `ix` does with `tools/ep1-tiling2`.
+          ep1Tiling2 = pkgs.lib.fileset.toSource {
+            root = ./tools/ep1-tiling2;
+            fileset = ./tools/ep1-tiling2;
           };
           # Blake3.lean's `rust` package builds only its `Blake3Rust` library
           # (`Blake3.Rust` and the `Blake3` root). Ix also imports `Blake3.Pure`
@@ -205,7 +215,8 @@
             src = leanSrc;
             # Formal Aiur's proofs require mathlib, which brings these packages
             # into the workspace. Nothing the flake builds (the Ix library and
-            # its executables) imports them, so Lake needs only their
+            # its executables) imports them (`Scripts/CheckNixExeClosure.lean`
+            # checks it in `preBuild`), so Lake needs only their
             # sources to resolve the workspace. Building them would compile all
             # of Mathlib and its shared library, and lean4-nix's library target
             # guess (`Proofwidgets`) does not exist.
@@ -271,13 +282,17 @@
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
               substituteInPlace Main.lean \
-                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
-                --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
-                --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
+                --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
               substituteInPlace Ix/Cli/LegacyCmd.lean \
                 --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
-                --replace-fail 'Ix.Cli.AiurStages.compressCmd' '_root_.compressCmd' \
-                --replace-fail '    Ix.Cli.AiurStages.runStagesCmd;' ""
+                --replace-fail 'Ix.Cli.AiurStages.legacyCompressCmd' 'Ix.Cli.CompressCmd.legacyCompressBaseCmd' \
+                --replace-fail 'Ix.Cli.AiurStages.runStagesCmd,' ""
+            '';
+            # The packaged targets must not import Mathlib or CertiFriProofs,
+            # whose builds `lakeDeps` stubs: Lake would compile them here, for
+            # hours. Fail in seconds with the import chain instead.
+            preBuild = ''
+              lean --run Scripts/CheckNixExeClosure.lean
             '';
             # Preserve workspace-relative paths instead of shadowing local packages.
             preConfigure = ''
@@ -334,14 +349,14 @@
             ++ map (d: "${d}/.lake/build/lib/lean") ([ ixLib ] ++ builtins.attrValues lakeDeps)
           );
           wrapBin =
-            drv:
+            drv: extraWrapperArgs:
             pkgs.runCommand drv.name { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
               mkdir -p $out/bin
               for f in ${drv}/bin/*; do
                 [ -x "$f" ] || continue
                 makeWrapper "$f" "$out/bin/$(basename "$f")" \
                   --set LEAN_SYSROOT "${lean}" \
-                  --set LEAN_PATH "${
+                  --suffix LEAN_PATH : "${
                     pkgs.lib.concatStringsSep ":" (
                       [
                         "${drv}/.lake/build/lib/lean"
@@ -349,7 +364,7 @@
                       ]
                       ++ localPkgLeanPaths drv
                     )
-                  }:${leanPath}"
+                  }:${leanPath}" ${pkgs.lib.escapeShellArgs extraWrapperArgs}
               done
             '';
           # The CLI reuses ixLib's oleans. It imports Ix modules at run time, so
@@ -362,7 +377,12 @@
               name = "ix";
             }
           );
-          ixCLI = wrapBin ixExecutable;
+          # Outside a checkout `ix verify` finds the multi-hop outer keys here.
+          ixCLI = wrapBin ixExecutable [
+            "--set-default"
+            "IX_TILING2_OUTER_DIR"
+            "${ep1Tiling2}"
+          ];
           ixckExecutable = lake2nix.mkPackage (
             lakeBuildArgs
             // {
@@ -371,7 +391,7 @@
               name = "ixck";
             }
           );
-          ixckCLI = wrapBin ixckExecutable;
+          ixckCLI = wrapBin ixckExecutable [ ];
 
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {

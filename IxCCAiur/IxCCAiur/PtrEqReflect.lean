@@ -5695,6 +5695,178 @@ theorem discoverPtrEqPlan_checked (P : Program) (cert : ShapeCert) (feat : Featu
     checkPtrEqPlan P cert feat (discoverPtrEqPlan P cert feat sched profileRows) = true :=
   guardPtrEqPlan_checked P cert feat _
 
+/-! ### The PGO profile is untrusted advice: pruning only removes wrappers
+
+`profileRows` reaches the lowering only through `isHighMissPtrEq` inside `buildPtrEqWraps`, where
+it can drop a wrapper candidate. The lemmas below show that the wrappers of any profile-pruned plan
+are wrappers of the unpruned plan, so every statement about the unpruned wrappers (reflexivity
+clock budgets, `checkWrapSpec`) covers a link under an arbitrary profile. -/
+
+/-- Structural inversion of `w ∈ buildPtrEqWraps … cands profileRows`, for any PGO `profileRows`. -/
+theorem mem_buildPtrEqWraps_inv {P : Program} {cert : ShapeCert}
+    {sched : Schedule.CircuitSchedule}
+    {isPtrData : Nat → Bool} {repDataId : Shape → Option Nat}
+    {repEnumId : Shape → Option IxCC.Src.CId}
+    {cands : List PtrEqCand} {profileRows : Std.HashMap String Nat} {w : PtrEqWrapSpec}
+    (hw : w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands profileRows) :
+    ∃ c fd pa pb ks entry,
+      c ∈ cands ∧
+      P.fun? c.fid = some fd ∧
+      fd.params.length = c.prefixLen + 2 ∧
+      (fd.params.map Prod.fst).drop c.prefixLen = [pa, pb] ∧
+      repDataId ((cert.fn c.fid).var pa) = some w.dataId ∧
+      repDataId ((cert.fn c.fid).var pb) = some w.dataId ∧
+      repEnumId (cert.fn c.fid).ret = some w.retEnumId ∧
+      isPtrData w.dataId = true ∧
+      cert.enum? w.retEnumId = some ks ∧
+      c.trueCtor ∈ ks ∧
+      ctorEntry? P c.trueCtor = some (w.trueIdx, entry) ∧
+      entry.arity = 0 ∧
+      w.fid = c.fid ∧
+      w.trueCtor = c.trueCtor ∧
+      w.trueNm = ctorNameOf w.trueIdx c.trueCtor ∧
+      w.prefixLen = c.prefixLen := by
+  unfold buildPtrEqWraps at hw
+  rw [List.mem_filterMap] at hw
+  obtain ⟨c, hcmem, hsome⟩ := hw
+  cases hfun : P.fun? c.fid with
+  | none => simp [hfun] at hsome
+  | some fd =>
+    simp only [hfun] at hsome
+    split at hsome
+    · cases hsome
+    · split at hsome
+      · cases hsome
+      · rename_i hNotSkip hNotNeLen
+        have hlen : fd.params.length = c.prefixLen + 2 := by simpa using hNotNeLen
+        cases hdrop : (fd.params.map Prod.fst).drop c.prefixLen with
+        | nil => simp [hdrop] at hsome
+        | cons pa r0 =>
+          cases r0 with
+          | nil => simp [hdrop] at hsome
+          | cons pb r1 =>
+            cases r1 with
+            | cons _ _ => simp [hdrop] at hsome
+            | nil =>
+              simp only [hdrop] at hsome
+              cases hda : repDataId ((cert.fn c.fid).var pa) with
+              | none => simp [hda] at hsome
+              | some da =>
+                cases hdb : repDataId ((cert.fn c.fid).var pb) with
+                | none => simp [hda, hdb] at hsome
+                | some db =>
+                  cases hind : repEnumId (cert.fn c.fid).ret with
+                  | none => simp [hda, hdb, hind] at hsome
+                  | some ind =>
+                    simp only [hda, hdb, hind] at hsome
+                    split at hsome
+                    · rename_i hdaPtr
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hdaPtr
+                      obtain ⟨rfl, hptr⟩ := hdaPtr
+                      cases henum : cert.enum? ind with
+                      | none => simp [henum] at hsome
+                      | some ks =>
+                        cases hce : ctorEntry? P c.trueCtor with
+                        | none => simp [henum, hce] at hsome
+                        | some ie =>
+                          rcases ie with ⟨idx, entry⟩
+                          simp only [henum, hce] at hsome
+                          split at hsome
+                          · rename_i hctAr
+                            simp only [Bool.and_eq_true, List.contains_iff_mem, beq_iff_eq] at hctAr
+                            simp only [Option.some.injEq] at hsome
+                            subst hsome
+                            exact ⟨c, fd, pa, pb, ks, entry, hcmem, hfun, hlen, hdrop, hda, hdb,
+                              hind, hptr, henum, hctAr.1, hce, hctAr.2, rfl, rfl, rfl, rfl⟩
+                          · cases hsome
+                    · cases hsome
+
+/-- Every spec that `buildPtrEqWraps` emits passes `checkWrapSpec`, for any PGO `profileRows`,
+whenever the builder's representation functions agree with `TypedRep` (`dataIsPtr`, `repOf`). -/
+theorem checkWrapSpec_of_mem_buildPtrEqWraps {P : Program} {cert : ShapeCert} {feat : Features}
+    {sched : Schedule.CircuitSchedule}
+    {isPtrData : Nat → Bool} {repDataId : Shape → Option Nat}
+    {repEnumId : Shape → Option IxCC.Src.CId}
+    {cands : List PtrEqCand} {profileRows : Std.HashMap String Nat} {w : PtrEqWrapSpec}
+    (hw : w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands profileRows)
+    (hIsPtr : ∀ d, isPtrData d = true → dataIsPtr P cert feat d = true)
+    (hData : ∀ s d, repDataId s = some d → repOf P cert feat s = .data d)
+    (hEnum : ∀ s ind, repEnumId s = some ind → repOf P cert feat s = .enum ind) :
+    checkWrapSpec P cert feat cands w = true := by
+  obtain ⟨c, fd, pa, pb, ks, entry, hcmem, hfun, hlen, hdrop, hda, hdb, hind, hptr, henum, hks,
+    hce, har, hfid, htc, hnm, hpfx⟩ := mem_buildPtrEqWraps_inv hw
+  obtain ⟨hget, hkey⟩ := Lower.ctorEntry?_sound hce
+  have hra := hData _ _ hda
+  have hrb := hData _ _ hdb
+  have hrr := hEnum _ _ hind
+  have hp := hIsPtr _ hptr
+  unfold checkWrapSpec
+  simp only [Bool.and_eq_true]
+  refine ⟨⟨⟨⟨?_, hp⟩, ?_⟩, ?_⟩, ?_⟩
+  · rw [List.any_eq_true]
+    refine ⟨c, hcmem, ?_⟩
+    simp only [Bool.and_eq_true, beq_iff_eq]
+    exact ⟨⟨hfid.symm, htc.symm⟩, hpfx.symm⟩
+  · simp only [hfid, hfun, hpfx, hlen, hdrop, hra, hrb, hrr, beq_self_eq_true, Bool.and_self]
+  · simp only [henum, htc, List.contains_iff_mem]
+    exact hks
+  · simp only [hget, hkey, htc, har, hnm, beq_self_eq_true, Bool.and_self]
+
+private theorem guardPtrEqPlan_wraps_mem_of_profileRows {P : Program} {cert : ShapeCert}
+    {feat : Features} {sched : Schedule.CircuitSchedule}
+    {isPtrData : Nat → Bool} {repDataId : Shape → Option Nat}
+    {repEnumId : Shape → Option IxCC.Src.CId}
+    {cands : List PtrEqCand} {profileRows : Std.HashMap String Nat} {w : PtrEqWrapSpec}
+    (hrefl : checkReflEqProgram P cert cands = true)
+    (hall : ∀ w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands {},
+      checkWrapSpec P cert feat cands w = true)
+    (hw : w ∈ (guardPtrEqPlan P cert feat
+      { cands, wraps := buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands
+          profileRows }).wraps) :
+    w ∈ (guardPtrEqPlan P cert feat
+      { cands, wraps := buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands {} }).wraps := by
+  have hchk0 : checkPtrEqPlan P cert feat
+      { cands, wraps := buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands {} } =
+        true := by
+    unfold checkPtrEqPlan
+    rw [Bool.and_eq_true, List.all_eq_true]
+    exact ⟨hrefl, hall⟩
+  unfold guardPtrEqPlan at hw ⊢
+  rw [ite_eq_left hchk0]
+  by_cases hc : checkPtrEqPlan P cert feat
+      { cands, wraps := buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands
+          profileRows } = true
+  · rw [ite_eq_left hc] at hw
+    exact buildPtrEqWraps_mem_of_profileRows hw
+  · rw [ite_eq_right hc] at hw
+    exact absurd hw List.not_mem_nil
+
+/-- PGO high-miss pruning only drops wrappers from the `TypedLower` plan: every wrapper of
+`discoverPtrEqPlan … profileRows` is a wrapper of the unpruned `discoverPtrEqPlan …`. The
+fail-closed guard cannot hide an unpruned wrapper, because every spec that `buildPtrEqWraps`
+emits passes `checkWrapSpec` and the candidates do not depend on the profile. -/
+theorem discoverPtrEqPlan_wraps_mem_of_profileRows {P : Program} {cert : ShapeCert}
+    {feat : Features} {sched : Schedule.CircuitSchedule}
+    {profileRows : Std.HashMap String Nat} {w : PtrEqWrapSpec}
+    (hw : w ∈ (discoverPtrEqPlan P cert feat sched profileRows).wraps) :
+    w ∈ (discoverPtrEqPlan P cert feat sched).wraps := by
+  unfold discoverPtrEqPlan at hw ⊢
+  refine guardPtrEqPlan_wraps_mem_of_profileRows (discoverPtrEqCands_sound P cert) ?_ hw
+  intro w' hw'
+  refine checkWrapSpec_of_mem_buildPtrEqWraps hw' (fun _ h => h) ?_ ?_
+  · intro s d h
+    cases hr : repOf P cert feat s with
+    | data d' =>
+      simp only [hr, Option.some.injEq] at h
+      rw [h]
+    | _ => simp [hr] at h
+  · intro s ind h
+    cases hr : repOf P cert feat s with
+    | «enum» ind' =>
+      simp only [hr, Option.some.injEq] at h
+      rw [h]
+    | _ => simp [hr] at h
+
 /-- Iteratively prune candidates failing `checkReflFunCtorBounded` until a fixpoint is reached. -/
 private def pruneCandsCtorBounded (P : Program) (cert : ShapeCert) :
     Nat → List PtrEqCand → List PtrEqCand
@@ -6367,5 +6539,13 @@ end RegressionChecks
 /-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_wrap_refl_of_buildPtrEqWraps_clocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalCall_wrap_refl_of_buildPtrEqWraps_clocked
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.checkWrapSpec_of_mem_buildPtrEqWraps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkWrapSpec_of_mem_buildPtrEqWraps
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.discoverPtrEqPlan_wraps_mem_of_profileRows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms discoverPtrEqPlan_wraps_mem_of_profileRows
 
 end IxCC.AiurBackend.PtrEqReflect

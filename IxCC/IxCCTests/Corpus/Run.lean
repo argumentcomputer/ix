@@ -289,22 +289,38 @@ def runRoot (a : Assert) (o : Options) (native : Option Rt.Native.Tools) (work :
     out := out ++ (← runExe a work label r c srcObs bytesOut driverOut t)
   return out
 
+/-- Run `defaultModeCheck` once for a fixture's `.ixe` bytes (its verdict is independent of the
+chosen root) so multi-root fixtures do not repeat `IxCK.Resource.check` per root. -/
+def cachedModeCheck (bytes : ByteArray) (nRoots : Nat) : IxCC.Src.KernelFront.ModeCheckHook :=
+  if nRoots ≤ 1 then IxCC.Src.KernelFront.defaultModeCheck
+  else
+    match (IxCC.Ixon.V3.decodeAnonymousEnv bytes).bind fun env =>
+        (IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "" with
+    | .ok acc =>
+      let res := IxCC.Src.KernelFront.defaultModeCheck acc
+      fun _ => res
+    | .error _ => IxCC.Src.KernelFront.defaultModeCheck
+
 /-- Ingress (without typing: the census covers it) and compile one root,
 with the roots it is compiled `together` with; an ingress failure is a
 decline at `ingress`. -/
-def compileRoot (m : Family) (f : Fixture) (r : Root) : IO (Except Err (Cert × Artifact)) := do
+def compileRoot (m : Family) (f : Fixture) (r : Root)
+    (modeCheck : IxCC.Src.KernelFront.ModeCheckHook := IxCC.Src.KernelFront.defaultModeCheck) :
+    IO (Except Err (Cert × Artifact)) := do
   let dir : FilePath := m.directory
   let bytes ← IO.FS.readBinFile (dir / f.closure.path)
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / f.equations.path)))
   IO.lazyPure fun _ => do
-    let inp ← ingress bytes json (r.name :: r.together)
+    let inp ← ingress bytes json (r.name :: r.together) (modeCheck := modeCheck)
     compileInputRetry {} inp
 
 /-- One root: declined as the manifest expects, or compiled and run. -/
 def root (a : Assert) (o : Options) (native : Option Rt.Native.Tools) (work : FilePath) (m : Family) (f : Fixture) (r : Root)
-    (t : IO.Ref Tally) : IO (Array String) := do
+    (t : IO.Ref Tally)
+    (modeCheck : IxCC.Src.KernelFront.ModeCheckHook := IxCC.Src.KernelFront.defaultModeCheck) :
+    IO (Array String) := do
   let label := s!"{f.name}/{r.name}"
-  let result ← compileRoot m f r
+  let result ← compileRoot m f r modeCheck
   match result, r.decline with
   | .error e, some d =>
     expect a (e.stage.name == d.stage && e.code == d.code)
@@ -600,10 +616,14 @@ def suite (a : Assert) (o : Options) (work : FilePath) : IO Unit := do
     let m ← Family.read path
     for f in m.fixtures do
       if !o.only.isEmpty && !o.only.contains f.name then continue
-      for r in f.roots do
-        if !o.roots.isEmpty && !o.roots.contains r.name then continue
+      let selected := f.roots.filter fun r => o.roots.isEmpty || o.roots.contains r.name
+      if selected.isEmpty then continue
+      let dir : FilePath := m.directory
+      let fBytes ← IO.FS.readBinFile (dir / f.closure.path)
+      let mcHook := cachedModeCheck fBytes selected.length
+      for r in selected do
         let before ← a.get
-        let (lines, ms) ← timed (root a o native work m f r t)
+        let (lines, ms) ← timed (root a o native work m f r t mcHook)
         IO.println s!"  {m.family}/{f.name}/{r.name}: {(← a.get) - before} assertions, {ms} ms"
         for l in lines do IO.println s!"    {l}"
         (← IO.getStdout).flush

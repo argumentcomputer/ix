@@ -7,7 +7,7 @@ bodies are the frontend's, and nothing here is unfolded elsewhere. -/
 public section
 
 /-!
-# What `preparePrelude` does to the file's records (task #293)
+# What `preparePrelude` does to the file's records
 
 The decoder emits the file's declaration records; `preparePrelude`
 turns that array into the one the fold runs over
@@ -160,7 +160,7 @@ theorem preparePrelude_front (pre : PreludeIx md) (ds : Array (Declaration md)) 
     preparePrelude pre ds = (frontOf #[] pre.decls.toList ds).1 ++
       (hoistNatOpGround (frontOf #[] pre.decls.toList ds).2).1 := rfl
 
-/-- **THE SPEC** (maintainer, task #293): *"it is a permutation of the
+/-- **THE SPEC** (maintainer): *"it is a permutation of the
 input plus additional declarations, but nothing missing"* — and the
 additional declarations are the built-in prelude's own records. -/
 theorem preparePrelude_perm (pre : PreludeIx md) (ds : Array (Declaration md)) :

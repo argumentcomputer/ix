@@ -194,7 +194,7 @@ jobs:
           use-mathlib-cache: false
       - id: matrix
         run: |
-          ix bench ci matrix > matrix.json
+          ix dev bench ci matrix > matrix.json
           cat matrix.json
           # Drop the compile entries: they run as their own job below,
           # because they produce the `.ixe` files everything else consumes
@@ -279,8 +279,8 @@ jobs:
       # row to bencher's upload format.
       - name: Run ix compile benchmark
         run: |
-          .github/scripts/memory-cap ix bench run --backend compile --env ${{ matrix.env }} --out bench.json
-          ix bench bmf --in bench.json --out benchmark.json
+          .github/scripts/memory-cap ix dev bench run --backend compile --env ${{ matrix.env }} --out bench.json
+          ix dev bench bmf --in bench.json --out benchmark.json
           cat benchmark.json
       # Ask the registry for this env's metadata (instead of keeping
       # hand-written env lists here):
@@ -290,7 +290,7 @@ jobs:
       - id: gates
         name: Read this env's registry metadata
         run: |
-          ix bench ci matrix > matrix.json
+          ix dev bench ci matrix > matrix.json
           gate() { jq --arg env "${{ matrix.env }}" "[.[] | select($1).env] | index(\$env) >= 0" matrix.json; }
           echo "consumed=$(gate '.backend == "compile" | not')" >> "$GITHUB_OUTPUT"
           meta() { jq -r --arg env "${{ matrix.env }}" "first(.[] | select(.backend == \"compile\" and .env == \$env)).$1" matrix.json; }
@@ -404,7 +404,7 @@ jobs:
       # swap off: an OOM kill lands on the measured tool, not `ix bench run`.
       - name: Run ${{ matrix.params.label }} benchmark
         run: >-
-          .github/scripts/memory-cap ix bench run --backend ${{ matrix.params.backend }}
+          .github/scripts/memory-cap ix dev bench run --backend ${{ matrix.params.backend }}
           --env ${{ matrix.params.env }}
           --ixe ${{ matrix.params.env }}.ixe --out bench.json
       # The measurement host, by (SHA, parameters), for bench-pr to label a
@@ -434,7 +434,7 @@ jobs:
         id: bmf
         if: ${{ !cancelled() }}
         run: |
-          if ix bench bmf --in bench.json --out bench-bmf.json; then
+          if ix dev bench bmf --in bench.json --out bench-bmf.json; then
             echo "nonempty=true" >> "$GITHUB_OUTPUT"
           else
             echo "nonempty=false" >> "$GITHUB_OUTPUT"

@@ -147,7 +147,7 @@ theorem familyGate_of_pinned {vk cb pb : ByteArray} {k : Key} {root : Digest}
     familyGate (aiurProfile k) k proofMessagesBytes (vk, cb, pb) = true := by
   simp only [verifyBatchBytesPinned, verifyBatchBytesPinnedWith, hd, Bool.and_eq_true] at hstrong
   simp only [familyGate, decide_eq_true_eq]
-  refine ⟨⟨root, ?_⟩, CertiFri.P3.Encoding.keyedDigest, ?_⟩
+  refine ⟨⟨root, ?_⟩, ⟨CertiFri.P3.Encoding.keyedDigest, ?_⟩, hstrong.1.2⟩
   · rw [VerifyBytesPinnedImported.keyWith_eq_self hr, encodeKey_of_decodeKey hd]
   · rw [Profile.verifyBytesPinnedOf_keyedDigest]
     exact hstrong.2
@@ -166,7 +166,7 @@ theorem familyGateWeak_of_weak {vk cb pb : ByteArray} {k : Key} {root : Digest}
   simp only [hd, Bool.and_eq_true] at hweak
   refine ⟨?_, hweak.1.2⟩
   simp only [familyGateWeak, decide_eq_true_eq]
-  exact ⟨⟨root, by rw [VerifyBytesPinnedImported.keyWith_eq_self hr, hk]⟩, _, hv⟩
+  exact ⟨⟨root, by rw [VerifyBytesPinnedImported.keyWith_eq_self hr, hk]⟩, ⟨_, hv⟩, hweak.1.2⟩
 
 /-- A weak-accepted aggregate proof whose claims satisfy `BoundClaim` passes
 `checkEntry` at the same entry index. -/

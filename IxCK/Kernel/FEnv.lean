@@ -18,7 +18,7 @@ guards ask only about the constants an environment holds.  Both
 executable cores read the environment through it, and the F-mirror
 agreement (`IxCK/Kernel/Verify/EnvBound.lean`) is stated about it.
 
-It lived in `IxCK/Kernel/CoreI.lean` until task #172's interned
+It lived in `IxCK/Kernel/CoreI.lean` until the interned
 removal, which is why the `F` suffix on the guards reads as "through
 the index" and not as "of the interned core".
 -/

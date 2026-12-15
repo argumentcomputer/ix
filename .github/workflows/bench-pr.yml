@@ -51,7 +51,10 @@
 name: Benchmark pull requests
 
 on:
-  issue_comment:
+  # Only the `dispatch` relay job runs on this event: it checks out nothing,
+  # requires an org MEMBER/OWNER commenter and passes the comment to
+  # `gh workflow run` through the environment (see the header above).
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
   workflow_dispatch:
     inputs:
@@ -227,7 +230,7 @@ jobs:
         id: parse
         env:
           COMMENT_BODY: ${{ inputs.comment-body }}
-        run: ix bench ci parse
+        run: ix dev bench ci parse
       - name: Log build CPU
         uses: $/.github/actions/log-cpu
         with:
@@ -447,7 +450,7 @@ jobs:
           COMPILE_ENV: ${{ matrix.env }}
         run: >-
           "$GITHUB_WORKSPACE/.github/scripts/memory-cap"
-          ix bench run --backend compile --env "$COMPILE_ENV" --out compile.json
+          ix dev bench run --backend compile --env "$COMPILE_ENV" --out compile.json
       # The compile row is measured here, not in the benchmark job that
       # renders it, so its host travels with the row: same cache entry and
       # run artifact below.
@@ -599,7 +602,7 @@ jobs:
           rows=(--constants "$CONSTANTS")
           [ "$ENV_ROW" = 1 ] || rows+=(--no-env-row)
           "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
-            ix bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${rows[@]}" \
+            ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${rows[@]}" \
             --ixe "$BENV.ixe" --out "$GITHUB_WORKSPACE/pr.json"
 
       # ---------- base side ----------
@@ -631,7 +634,7 @@ jobs:
           fi
           # A PR can carry a registry for different hardware or codegen.
           # Only the native r8i testbed has timings comparable to this host.
-          if ! ix bench ci matrix | jq -e \
+          if ! ix dev bench ci matrix | jq -e \
             --arg suffix "-runs-on-${IX_BENCH_MACHINE//./-}-native" \
             'length > 0 and all(.[]; .testbed | endswith($suffix))' >/dev/null; then
             echo "source=base run @ ${BASE_SHA::7} (no matching machine testbed)" >> "$GITHUB_OUTPUT"
@@ -643,7 +646,7 @@ jobs:
           # covers everything.
           NAMES=$(jq -r 'keys | join(",")' "$GITHUB_WORKSPACE/pr.json" 2>/dev/null || true)
           set +e
-          ix bench fetch-main \
+          ix dev bench fetch-main \
             --sha "$BASE_SHA" --backend "$BACKEND" \
             --rows "$NAMES" \
             --missing-out "$GITHUB_WORKSPACE/missing.txt" \
@@ -850,7 +853,7 @@ jobs:
           # compiles it fresh (no flag).
           [ -f "base/$BENV.ixe" ] && args+=(--ixe "base/$BENV.ixe")
           "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
-            ix bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${args[@]}" \
+            ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${args[@]}" \
             --repo base \
             --out "$GITHUB_WORKSPACE/base.json"
           echo "base-side ix bench run exit $?"
@@ -903,7 +906,7 @@ jobs:
             --arg source "$BASE_SOURCE" --arg base_hw "$base_hw" --arg pr_hw "$pr_hw" \
             '{backend: $backend, env: $env, "base-source": $source,
               "base-hardware": $base_hw, "pr-hardware": $pr_hw}' > "$cell/meta.json"
-          ix bench compare --backend "$BACKEND" --env "$BENV" \
+          ix dev bench compare --backend "$BACKEND" --env "$BENV" \
             --base "$cell/base.json" --pr "$cell/pr.json" \
             --base-source "$BASE_SOURCE" --base-label "${BASE_REF:-${BASE_SHA::7}}"
 
@@ -983,7 +986,7 @@ jobs:
           BASE_REF: ${{ inputs.base-ref }}
         run: |
           mkdir -p cells   # absent when no run uploaded results
-          ix bench report \
+          ix dev bench report \
             --cells cells --summary "$SUMMARY" \
             --head "$HEAD_SHA" --base-sha "$BASE_SHA" \
             --base-label "${BASE_REF:-${BASE_SHA::7}}" \

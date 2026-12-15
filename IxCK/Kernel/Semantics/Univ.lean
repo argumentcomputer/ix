@@ -5,9 +5,9 @@ public import IxCK.Kernel.Semantics.Kit
 @[expose] public section
 
 /-!
-# The universe question, in the `pt`-free world (task #151, tier B)
+# The universe question, in the `pt`-free world
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161: the
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2: the
 module already imported nothing but base, and the graded lane needs it.
 Path and module name changed; namespaces, statements and proofs
 verbatim.)*

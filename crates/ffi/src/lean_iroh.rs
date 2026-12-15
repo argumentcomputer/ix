@@ -41,21 +41,20 @@ impl LeanGetResponse<LeanOwned> {
   }
 }
 
-/// `Iroh.Connect.putBytes' : @& String → @& Array String → @& String → @& String → Except String PutResponse`
+/// `Iroh.Connect.putBytes' : @& String → @& Array String → @& String → @& ByteArray → Except String PutResponse`
 #[unsafe(no_mangle)]
 extern "C" fn rs_iroh_put(
   node_id: LeanString<LeanBorrowed<'_>>,
   addrs: LeanArray<LeanBorrowed<'_>>,
   relay_url: LeanString<LeanBorrowed<'_>>,
-  input: LeanString<LeanBorrowed<'_>>,
+  input: LeanByteArray<LeanBorrowed<'_>>,
 ) -> LeanExcept<LeanOwned> {
   let node_id = node_id.to_string();
   let addrs: Vec<String> = addrs.map(|x| x.as_string().to_string());
   let relay_url = relay_url.to_string();
-  let input_str = input.to_string();
+  let bytes = input.as_bytes().to_vec();
 
-  let request =
-    Request::Put(PutRequest { bytes: input_str.as_bytes().to_vec() });
+  let request = Request::Put(PutRequest { bytes });
   let rt = match tokio::runtime::Runtime::new() {
     Ok(rt) => rt,
     Err(err) => {

@@ -5,8 +5,8 @@ public import IxCK.Kernel.Verify.Shift
 public section
 
 /-!
-# The cached representation's field facts (task #163; rewritten at #172
-B3a)
+# The cached representation's field facts
+
 
 This module used to be the *seam floor*: an erasure `eraseC : Expr →
 Expr`, its injectivity on the field invariant `WFc`, field exactness
@@ -35,7 +35,7 @@ Deleted with the seam: `eraseC` and `eraseC_inj`, `hashSpec` and
 apparatus, `MemoErase`/`toExprGo_spec`/`toExpr_eq` (there is no
 readback).  847 lines to this.
 
-**Task #172 B3b**: `WFc` itself is gone — the six direct-parse capstone
+`WFc` itself is gone — the six direct-parse capstone
 letters it survived for are restated over `List Declaration` — so the
 lemmas below take no invariant argument, the six `WFc.*_inv`
 inversions are deleted (a node's children need no certificate), and
@@ -51,7 +51,7 @@ The same exactness the arena's `TWF.bvarBoundD_exact2` /
 `fvarRangeD_exact2` / `ehasParamD_exact2` provide for the parallel
 arrays — without the arrays, and without a hypothesis.
 
-Since task #167 the two range fields are *packed* and **saturate** at
+The two range fields are *packed* and **saturate** at
 `satRange` (`Kernel/Expr.lean`), so the exactness argument runs in two
 steps and lands on the same unconditional equations:
 

@@ -6,7 +6,7 @@ import IxCK.Kernel.Model.Rules.Inputs
 public section
 
 /-!
-# The literal tier's two semantic rows (task #161, task #305 R-nat)
+# The literal tier's two semantic rows
 
 `Rules.NatSuccRow` and `Rules.NatOpRow` (`Model/Rules/Inputs.lean`),
 discharged: `Bridge/ReduceNat.lean`'s branch analysis at the
@@ -92,8 +92,8 @@ readings: `Rules.NatSuccRow` and `Rules.NatOpRow`
 analysis and the whnf IH at the two arguments — is the bridge's
 `reduceNat_bridge` (`Verify/Rules/RedBridge.lean`), whose `Red.natSucc`/
 `Red.natOp` derivations `Red.natSucc_sound`/`Red.natOp_sound` read
-through these rows; the old run rows went with `Model/Steps/*` at the
-task #305 closing. -/
+through these rows; the old run rows went with `Model/Steps/*`.
+-/
 
 /-- **`NatSuccRow`, proved.**  At a literal reading of the argument
 the `Nat.succ` application *is* the packed numeral: the head reads to

@@ -15,7 +15,7 @@ import IxCK.Kernel.Rules.Derived
 public section
 
 /-!
-# The soundness of derivations (task #305)
+# The soundness of derivations
 
 **Derivation ⇒ P currency**, by one mutual structural recursion over
 the six relations.  Every case is one per-rule lemma applied to the

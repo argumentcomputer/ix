@@ -484,9 +484,13 @@ def main (args : List String) : IO UInt32 := do
   let checkClaimPolicy := args.contains "--check-claim-policy"
   selfTest
 
-  let docFiles ← collectFiles "docs" ".md" ["archive", "assets"]
+  let mut docFiles : Array System.FilePath := #["README.md", "AGENTS.md"]
+  let docDirs : List System.FilePath := ["docs"]
+  for dir in docDirs do
+    let found ← collectFiles dir ".md" ["archive", "assets"]
+    docFiles := docFiles ++ found
   if docFiles.isEmpty then
-    IO.eprintln "error: no non-archive docs/**/*.md files found (run from repo root)"
+    IO.eprintln "error: no docs files found (run from repo root)"
     return 1
 
   let mut linkErrors : Array String := #[]
@@ -526,5 +530,5 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln s!"CheckDocs FAILED: {linkErrors.size} broken link(s), {staleErrors.size} stale ref(s), {unresolved.size} unresolved theorem/module name(s)"
     return 1
 
-  IO.println s!"CheckDocs OK: {docFiles.size} non-archive docs checked (0 broken links, 0 stale refs), {toResolve.size} cited Lean declarations/modules resolved."
+  IO.println s!"CheckDocs OK: {docFiles.size} docs checked (0 broken links, 0 stale refs), {toResolve.size} cited Lean declarations/modules resolved."
   return 0

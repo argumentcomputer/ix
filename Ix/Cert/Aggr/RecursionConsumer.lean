@@ -181,7 +181,7 @@ theorem vm_accepted {PA PV : Profile} {kA kV : Key} {msgsOf : ByteArray → Byte
   unfold IsVmNode at hV
   simp only [twoKeyVerifier, RomVerifier.dispatch, hV, Option.elim, twoKeyVerifiers,
     Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
-  exact hv.2
+  exact ⟨hv.2.1, hv.2.2.1⟩
 
 /-- **The leaf-statement event.** The root is accepted, and some IxVM node below the root at
 depth at most `d` carries the claim of `verify_claim(dd)` with `ConsumerHolds dd` false, or some

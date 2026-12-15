@@ -19,6 +19,70 @@ pub fn store_path(root: &Path, address: &Address) -> PathBuf {
   root.join(&hex[0..2]).join(&hex[2..4]).join(&hex[4..6]).join(&hex[6..])
 }
 
+fn non_empty_env(name: &str) -> Option<PathBuf> {
+  std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+fn home_dir() -> Result<PathBuf, String> {
+  std::env::var_os("HOME")
+    .map(PathBuf::from)
+    .ok_or_else(|| "no HOME environment variable".into())
+}
+
+/// Resolve the content-addressed store directory:
+/// explicit `override_dir`, else non-empty `IX_STORE_DIR`, else
+/// `$HOME/.ix/store`.
+pub fn resolve_store_dir(
+  override_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+  if let Some(dir) = override_dir {
+    return Ok(dir.to_path_buf());
+  }
+  if let Some(dir) = non_empty_env("IX_STORE_DIR") {
+    return Ok(dir);
+  }
+  Ok(home_dir()?.join(".ix").join("store"))
+}
+
+/// Resolve the cache root directory:
+/// explicit `override_dir`, else non-empty `AIUR_LANES_CACHE_DIR`, else
+/// non-empty `IX_CACHE_DIR`, else `<store>/.cache` when a custom store
+/// (`store_override` or non-empty `IX_STORE_DIR`) is active, else
+/// `$HOME/.ix/cache`.
+pub fn resolve_cache_root(
+  override_dir: Option<&Path>,
+  store_override: Option<&Path>,
+) -> Result<PathBuf, String> {
+  if let Some(dir) = override_dir {
+    return Ok(dir.to_path_buf());
+  }
+  if let Some(dir) = non_empty_env("AIUR_LANES_CACHE_DIR") {
+    return Ok(dir);
+  }
+  if let Some(dir) = non_empty_env("IX_CACHE_DIR") {
+    return Ok(dir);
+  }
+  if let Some(dir) = store_override {
+    return Ok(dir.join(".cache"));
+  }
+  if let Some(dir) = non_empty_env("IX_STORE_DIR") {
+    return Ok(dir.join(".cache"));
+  }
+  Ok(home_dir()?.join(".ix").join("cache"))
+}
+
+/// Resolve the aggregate cache directory (`<cache_root>/aggregate` unless
+/// `override_dir` is set).
+pub fn resolve_aggregate_cache_dir(
+  override_dir: Option<&Path>,
+  store_override: Option<&Path>,
+) -> Result<PathBuf, String> {
+  match override_dir {
+    Some(dir) => Ok(dir.to_path_buf()),
+    None => Ok(resolve_cache_root(None, store_override)?.join("aggregate")),
+  }
+}
+
 pub fn read_store(root: &Path, address: &Address) -> Result<Vec<u8>, String> {
   let path = store_path(root, address);
   fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))

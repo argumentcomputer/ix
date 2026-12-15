@@ -72,6 +72,10 @@ set_option autoImplicit false
 
 namespace IxCCAiur.IxVM.ConsistencyCorollary
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Ix.Kernel (Env ConstantInfo Key PrimEnable PrimEnableValid PrimEnableValidND
   EnvExt EnvExtThmBlind VSet falseName emptyName reservedBasisNames)
 open Ix.Kernel.Model (EnvModelT)
@@ -1158,7 +1162,7 @@ theorem ixvmC_sound_inlineFuse_VSet (hΩ : VSet.OmegaUniverses.{u})
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1244,7 +1248,7 @@ theorem ixvmC_fused_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1354,7 +1358,7 @@ theorem ixvmC_sound_inlineFuse_except_VSet (hΩ : VSet.OmegaUniverses.{u})
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1667,7 +1671,7 @@ theorem ixvmC_sound_inlineFuse_except_alias_VSet (hΩ : VSet.OmegaUniverses.{u})
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1756,7 +1760,7 @@ theorem ixvmC_inlineFuse_except_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,
@@ -1867,7 +1871,7 @@ theorem ixvmC_inlineFuse_except_alias_check_no_False_VSet (hΩ : VSet.OmegaUnive
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
     (hRunSub : ∀ g ∈ lpOrig.program.functions,

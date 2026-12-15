@@ -24,9 +24,26 @@ public meta import Ix.ClaimContext
   transitive reference closure, not the whole environment, so cost
   tracks the term.
 
-  Proving the claim is out-of-band (`ix prove --claim <digest>`);
-  IxVM verifies the checked input body against the output definition's body.
-  This command reports a claim; it does not execute or prove it.
+  Proving the claim is out-of-band (`ix prove --claim <digest>`). An
+  `Eval(input, output, assumptions)` claim (validator `erased-lean-v2`, never
+  `erased-lean-v2-assumed`) names a safe body-bearing input constant and a safe
+  standalone output definition with matching universe parameter count and
+  structurally identical erased type. IxVM checks it by:
+  1. typechecking `input` and its transitive closure (assumptions cannot waive `input`);
+  2. authenticating `output` and checking exact universe-count and erased-type equality;
+  3. recursively normalizing `input`'s body with the WHNF reducer (preserving opaque/theorem
+     refs and compact symbolic arithmetic forms);
+  4. structurally comparing that normal form with `output`'s unreduced erased body;
+  5. typechecking `output` and its closure (and every non-assumed leaf of the context's
+     user-axioms tree) under the claim's role binding and assumptions.
+
+  **Verification policy & soundness status:** For handwritten `--ixvm-a`,
+  `IxVM.Refinement.Endpoint.circuitComposed_eval_sound` yields a model and definitional
+  equality (requiring an accepted binding run alongside the eval run), but does not prove
+  normality; the default compiled `IxVM-C` route has no evaluation soundness theorem.
+  Therefore `ix verify` refuses `eval` claims unless `--allow-eval-claim` is explicitly
+  passed (`Ix/Cli/ClaimPolicy.lean`), and `ix compress` rejects them. Resource annotations
+  are erased and termination is not asserted. Tested by `IxVMTests ixvm-eval` / `ixvm-eval-full`.
 
   Note on qualification: bare `Name`/`Expr` inside the `Ix` namespace
   resolve to ix's own mirror types, so Lean's are `Lean.`-qualified

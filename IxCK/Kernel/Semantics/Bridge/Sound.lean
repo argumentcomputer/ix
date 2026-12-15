@@ -7,7 +7,7 @@ import IxCK.Kernel.Semantics.Bridge.DeclIndRun
 @[expose] public section
 
 /-!
-# The assembly (task #148, T6): the RUN bridge
+# The assembly: the RUN bridge
 
 `checkDecl` → `DeclRun` by dispatch, off no invariant at all.
 
@@ -31,7 +31,7 @@ variable {ev : Evidences md}
 universe w
 
 
-/-- **The RUN bridge, whole, from an `EnvFacts`** (task #161 S11a): the
+/-- **The RUN bridge, whole, from an `EnvFacts`**: the
 run/guard record, from the checker, with **no derivation on the path
 except through the `ind` kind's premise**.
 
@@ -59,14 +59,14 @@ theorem checkDeclRun_ofEnvFactsE
     -- clause's own `nativeParts?` dispatch — `declNativeRun_of`
     -- on the direct arm, `declIndRun_of` on the modeled one.
     (fun {block nP} hpin hh => by
-      -- task #293: the pinned-block recognition came first, and this
+      -- the pinned-block recognition came first, and this
       -- block is not one of the five
       simp only [checkDecl] at hh
       -- the declared-shape guard came before it
       obtain ⟨-, hh⟩ := checkIndShape_bind_ok hh
       simp only [hpin] at hh
       rw [DeclIndRunDispatch]
-      -- the declared parameter count (task #228): a run that reached
+      -- the declared parameter count: a run that reached
       -- the dispatch passed the guard
       by_cases hok : indParamsOk nP block = true
       · rw [if_pos hok] at hh

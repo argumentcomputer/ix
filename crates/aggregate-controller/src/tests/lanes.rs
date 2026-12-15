@@ -762,6 +762,37 @@ fn an_oversized_claim_is_bisected_and_checkpointed() {
 }
 
 #[test]
+fn the_refined_checkpoint_is_per_binding_mode_and_fresh_does_not_resume_it() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 2, 1], &dir.0);
+  let mut backend = Fake::new();
+  backend.oversized = 2;
+  let refined = dir.0.join("cache").join("refined-manifests");
+  let count = || fs::read_dir(&refined).unwrap().count();
+  lanes::run(&config(&dir.0), &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim 2"), 1);
+  assert_eq!(count(), 1);
+  // A rerun resumes the refinement: the cut claim does not run again.
+  backend.clear();
+  let cold = Config { use_cache: false, use_index: false, ..config(&dir.0) };
+  lanes::run(&cold, &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim 2"), 0);
+  // A fresh run starts from the given partition and checkpoints its cut.
+  backend.clear();
+  let fresh = Config { fresh: true, ..config(&dir.0) };
+  lanes::run(&fresh, &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim 2"), 1);
+  assert_eq!(count(), 1);
+  // Claims that assume their binding have other records, so their own
+  // checkpoint.
+  backend.clear();
+  let assumed = Config { assume_binding: true, ..cold };
+  lanes::run(&assumed, &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim 2"), 1);
+  assert_eq!(count(), 2);
+}
+
+#[test]
 fn wrap_first_folds_are_rejected() {
   let dir = TempDir::new();
   let (env, manifest) = environment(&[1, 1], &dir.0);

@@ -410,7 +410,7 @@ theorem instantiate1_abstract1_self {d : Nat} {T : Expr md} :
 variable {mode : CheckMode}
 
 /-- Inversion for `annotate` on projections, keeping the node's own
-structure name: the accepting arm checks `T = sn` (task #271), which
+structure name: the accepting arm checks `T = sn`, which
 `annotateCore_proj_inv` discards. -/
 theorem annotateCore_proj_name {env : Env md} {fuel d : Nat} {sn : Key md}
     {i : Nat} {e e' : Expr md}

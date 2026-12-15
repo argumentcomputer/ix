@@ -170,37 +170,147 @@ theorem checkProgram_eq (s : Source MultiStark.F) (raw : ByteArray)
   unfold checkProgram Refine.Aggr.FixedVerifier.programChecks Refine.Aggr.FixedExecution.programChecks
   rw [keyBytes_eq]
 
+private theorem decodeKey_check_eq {bytes : ByteArray} {k : Key} (h : decodeKey bytes = some k) :
+    k.check = true := by
+  unfold decodeKey at h
+  cases hr : Decoder.run key bytes with
+  | none => simp [hr] at h
+  | some k' =>
+    simp only [hr] at h
+    split at h
+    · cases Option.some.inj h; assumption
+    · cases h
+
+private def parallelCheckDecoded (vk : ByteArray) (k : Key) (width : Nat) : Bool :=
+  keyOk k && !keyHasUnsegmentedRom k &&
+    parallelRows k && Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk vk &&
+    Ix.Cert.MultiStark.KeyBounds.claimLenOk k width
+
+private theorem parallelCheckDecoded_eq {vk : ByteArray} {k : Key} (hk : decodeKey vk = some k)
+    (width : Nat) : parallelCheckDecoded vk k width = checkChildKey vk width := by
+  rw [← parallelCheck_eq]
+  simp [parallelCheck, parallelCheckDecoded, hk]
+
 private def oneCommitFast (k : Key) : Bool :=
   match k.preprocessedCommit with
   | some ⟨[_]⟩ => true
   | _ => false
 
+private theorem oneCommitFast_spec {k : Key} (h : oneCommitFast k = true) :
+    ∃ r, k.preprocessedCommit = some #[r] := by
+  unfold oneCommitFast at h
+  split at h
+  · exact ⟨_, by assumption⟩
+  · contradiction
+
+/-- Fast key-distinctness check avoiding quadratic `encodeKey` serialization whenever the two
+keys already differ in circuit count or verifying-key digest. Provably equal to
+`CompiledIxVMAggrChecks.checkKeys` for all keys. -/
+private def checkKeysFast (kA kV : Key) : Bool :=
+  oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
+    (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+    (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+    (kA.circuits.size != kV.circuits.size || kA.vkDigest != kV.vkDigest ||
+      ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+       (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
+
+theorem checkKeysFast_eq (kA kV : Key) :
+    checkKeysFast kA kV = Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV := by
+  unfold checkKeysFast Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys
+  change
+    (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
+      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+      (kA.circuits.size != kV.circuits.size || kA.vkDigest != kV.vkDigest ||
+        ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+         (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))) =
+    (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
+      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+      (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+      ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+       (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
+  cases hca : oneCommitFast kA <;> cases hcv : oneCommitFast kV <;>
+    cases hwa : kA.wireOk <;> cases hwv : kV.wireOk <;>
+    cases hka : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check <;>
+    cases hkv : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check <;>
+    simp only [Bool.false_and, Bool.true_and]
+  apply Bool.eq_iff_iff.mpr
+  constructor
+  · intro h
+    simp only [Bool.or_eq_true, bne_iff_ne] at h ⊢
+    intro hEq
+    have hDec := congrArg decodeKey (ByteArray.ext hEq)
+    rw [CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwa) hka default,
+        CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwv) hkv default] at hDec
+    have hKey : CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default =
+        CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default := Option.some.inj hDec
+    rcases h with (hSz | hDig) | hNe
+    · exact hSz (congrArg (fun k => k.circuits.size) hKey)
+    · exact hDig (congrArg (fun k => k.vkDigest) hKey)
+    · exact hNe hEq
+  · intro h
+    simp [h]
+
+/-- info: 'checkKeysFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkKeysFast_eq
+
+/-- Decoded-key variant of `checkKeysFast` that skips re-running `Key.check` on keys
+already validated by `decodeKey`. -/
+private def checkKeysDecodedFast (kA kV : Key) : Bool :=
+  oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
+    (kA.circuits.size != kV.circuits.size || kA.vkDigest != kV.vkDigest ||
+      ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+       (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data))
+
+private theorem checkKeysDecodedFast_eq {kA kV : Key}
+    (hA : kA.check = true) (hV : kV.check = true) :
+    checkKeysDecodedFast kA kV = Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV := by
+  rw [← checkKeysFast_eq]
+  unfold checkKeysDecodedFast checkKeysFast
+  cases hca : oneCommitFast kA with
+  | false => simp
+  | true =>
+    cases hcv : oneCommitFast kV with
+    | false => simp
+    | true =>
+      obtain ⟨rA, hrA⟩ := oneCommitFast_spec hca
+      obtain ⟨rV, hrV⟩ := oneCommitFast_spec hcv
+      have hchkA : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check = true := by
+        rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check kA default rA,
+            CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hrA]
+        exact hA
+      have hchkV : (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check = true := by
+        rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check kV default rV,
+            CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hrV]
+        exact hV
+      simp [hchkA, hchkV]
+
 /-- Stack-safe, parallel executable twin of `FixedTraversal.checkStaticPolicy`,
 short-circuiting on the cheap allowed-blob, entry-index, size, and key-digest
-checks before running the full fixed program and system checks. Provably equal
-to `FixedTraversal.checkStaticPolicy` for every input. -/
+checks before decoding either key, avoiding duplicate `decodeKey`/`tableFor`/`Key.check`/
+`encodeKey`/`StarkWire.readSystem` passes. Provably equal to `FixedTraversal.checkStaticPolicy`
+for every input. -/
 private def checkStaticPolicyFast (s : Source MultiStark.F) (kb vkA : ByteArray)
     (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) (idxA idxV : Nat)
     (blob : List UInt8) : Bool :=
+  (blob.length == 80) &&
+  ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) &&
+  ((Refine.Aggr.FixedAllowed.params blob).verifyIdx == idxV) &&
+  decide (kb.size < 2 ^ 40) &&
+  decide (vkA.size < 2 ^ 40) &&
+  (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).selfVkDigest
+    (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) &&
+  (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
+    (Refine.Aggr.FixedTraversal.blake3Words kb) == 1) &&
   match decodeKey vkA, decodeKey kb with
   | some kA, some kV =>
-      (blob.length == 80) &&
-      ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) &&
-      ((Refine.Aggr.FixedAllowed.params blob).verifyIdx == idxV) &&
-      decide (kb.size < 2 ^ 40) &&
-      decide (vkA.size < 2 ^ 40) &&
-      (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).selfVkDigest
-        (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) &&
-      (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
-        (Refine.Aggr.FixedTraversal.blake3Words kb) == 1) &&
-      oneCommitFast kA &&
-      oneCommitFast kV &&
-      Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV &&
+      checkKeysDecodedFast kA kV &&
       Refine.Aggr.FixedRangeExecution.check s &&
-      WireBridge.FixedChild.checkKey kb &&
-      (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false) &&
-      parallelCheck vkA 18 &&
-      ((StarkWire.readSystem (keyBytes kb.data.toList)).ok == 1) &&
+      (match WireBridge.FixedChild.tableFor kb with
+       | some t => (t == tbl) && WireBridge.FixedChild.keyChecks t kb kV
+       | none => false) &&
+      parallelCheckDecoded vkA kA 18 &&
       checkProgram s kb tbl
   | _, _ => false
 
@@ -209,14 +319,51 @@ theorem checkStaticPolicyFast_eq (s : Source MultiStark.F) (kb vkA : ByteArray)
     checkStaticPolicyFast s kb vkA tbl idxA idxV blob =
       Refine.Aggr.FixedTraversal.checkStaticPolicy s kb vkA tbl idxA idxV blob := by
   unfold checkStaticPolicyFast Refine.Aggr.FixedTraversal.checkStaticPolicy
-  cases decodeKey vkA with
-  | none => rfl
+  cases hA : decodeKey vkA with
+  | none => simp
   | some kA =>
-    cases decodeKey kb with
-    | none => rfl
+    cases hV : decodeKey kb with
+    | none => simp
     | some kV =>
       dsimp only
-      rw [checkProgram_eq, keyBytes_eq, parallelCheck_eq]
+      rw [checkKeysDecodedFast_eq (decodeKey_check_eq hA) (decodeKey_check_eq hV),
+          parallelCheckDecoded_eq hA 18, checkProgram_eq]
+      have hRead :
+          Refine.Aggr.FixedVerifier.programChecks s kb tbl =
+            (((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) &&
+              Refine.Aggr.FixedVerifier.programChecks s kb tbl) := by
+        unfold Refine.Aggr.FixedVerifier.programChecks Refine.Aggr.FixedExecution.programChecks
+        cases hok : ((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) <;> simp [hok]
+      have hFixedKey :
+          (match WireBridge.FixedChild.tableFor kb with
+           | some t => (t == tbl) && WireBridge.FixedChild.keyChecks t kb kV
+           | none => false) =
+          (WireBridge.FixedChild.checkKey kb &&
+            (match WireBridge.FixedChild.tableFor kb with
+             | some t => t == tbl
+             | none => false)) := by
+        unfold WireBridge.FixedChild.checkKey
+        cases ht : WireBridge.FixedChild.tableFor kb <;> simp [hV, Bool.and_comm]
+      have hOne :
+          Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV =
+            (oneCommitFast kA && oneCommitFast kV &&
+              Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV) := by
+        unfold Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys
+        change
+          (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
+            (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+            (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+            ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+             (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data)) =
+          (oneCommitFast kA && oneCommitFast kV &&
+            (oneCommitFast kA && oneCommitFast kV && kA.wireOk && kV.wireOk &&
+              (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default).check &&
+              (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default).check &&
+              ((encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kA default)).data !=
+               (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV default)).data)))
+        cases oneCommitFast kA <;> cases oneCommitFast kV <;> simp
+      rw [hFixedKey]
+      conv_lhs => rw [hOne, hRead]
       change
         ((blob.length == 80) &&
           ((Refine.Aggr.FixedAllowed.params blob).aggrIdx == idxA) &&
@@ -227,15 +374,14 @@ theorem checkStaticPolicyFast_eq (s : Source MultiStark.F) (kb vkA : ByteArray)
             (Refine.Aggr.FixedTraversal.blake3Words vkA) == 1) &&
           (AggregatePure.digest32WordsEq (Refine.Aggr.FixedAllowed.params blob).ixvmVkDigest
             (Refine.Aggr.FixedTraversal.blake3Words kb) == 1) &&
-          oneCommitFast kA &&
-          oneCommitFast kV &&
-          Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV &&
-          Refine.Aggr.FixedRangeExecution.check s &&
-          WireBridge.FixedChild.checkKey kb &&
-          (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false) &&
-          checkChildKey vkA 18 &&
-          ((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) &&
-          Refine.Aggr.FixedVerifier.programChecks s kb tbl) =
+          ((oneCommitFast kA && oneCommitFast kV &&
+              Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV) &&
+            Refine.Aggr.FixedRangeExecution.check s &&
+            (WireBridge.FixedChild.checkKey kb &&
+              (match WireBridge.FixedChild.tableFor kb with | some t => t == tbl | none => false)) &&
+            checkChildKey vkA 18 &&
+            (((StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).ok == 1) &&
+              Refine.Aggr.FixedVerifier.programChecks s kb tbl))) =
         (oneCommitFast kA &&
           oneCommitFast kV &&
           Refine.EndToEnd.CompiledIxVMAggrChecks.checkKeys kA kV &&
@@ -287,11 +433,8 @@ private def buildAllowedBlob (vmRaw aggrRaw : ByteArray) (idxV idxA : Nat) : Lis
   (Address.blake3 vmRaw).hash.data.toList ++ u64LeBytes idxV ++
     (Address.blake3 aggrRaw).hash.data.toList ++ u64LeBytes idxA
 
-private def checkStaticPolicyOnKeys (vmRaw aggrRaw : ByteArray) : IO Unit := do
-  let some tbl := WireBridge.FixedChild.tableFor vmRaw | throw (IO.userError "table decoding failed")
-  let prog ← IO.ofExcept (MultiStark.FixedIxvmKey.aggregateProgramWithIxvmKeyPure vmRaw)
-  let prepared ← IO.ofExcept (Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"])
-  let src := prepared.environment.source
+private def checkStaticPolicyOnKeys (vmRaw aggrRaw : ByteArray)
+    (tbl : MultiStark.FixedIxvmKey.FlatIxvmTables) (src : Source MultiStark.F) : IO Unit := do
   let idxV := 0
   let idxA := 0
   let blob := buildAllowedBlob vmRaw aggrRaw idxV idxA
@@ -347,7 +490,8 @@ private def checkParent (s : Source MultiStark.F) : IO Unit := do
 
 /-- Check the table consumed by the fixed child model, including the ROM
 charge. Comparing lists also checks the circuit count and order. -/
-private def checkFixed (raw : ByteArray) : IO Unit := do
+private def checkFixed (raw : ByteArray) :
+    IO (MultiStark.FixedIxvmKey.FlatIxvmTables × Source MultiStark.F) := do
   let some k := decodeKey raw | throw (IO.userError "IxVM-C key decoding failed")
   let some tbl := WireBridge.FixedChild.tableFor raw | throw (IO.userError "table decoding failed")
   let some ws := WireBridge.fixedRowWeightsWithRom tbl | throw (IO.userError "invalid row charge")
@@ -447,6 +591,7 @@ private def checkFixed (raw : ByteArray) : IO Unit := do
       throw (IO.userError s!"controller check accepted a missing {helper}")
   IO.println "prepared fixed aggregator passed the controller, batch, digest, table, row budget, transcript and shard checks including out-of-domain evaluations"
   (← IO.getStdout).flush
+  return (tbl, src)
 
 def main (args : List String) : IO Unit := do
   let (fixed, vm, aggr) ← match args with
@@ -459,16 +604,18 @@ def main (args : List String) : IO Unit := do
       let raw ← IO.FS.readBinFile path
       unless p.key == keyDigest raw do throw (IO.userError s!"{name} key digest mismatch")
       return (name, raw, childWidth kind)
+  let mut fixedPrepared : Option (MultiStark.FixedIxvmKey.FlatIxvmTables × Source MultiStark.F) := none
   for (name, raw, width) in keys do
     if name == compiledIxvmProgram then
       if fixed then
-        checkFixed raw
+        fixedPrepared := some (← checkFixed raw)
         continue
       compareFixed raw
       checkKnownMismatch raw
     unless parallelCheck raw width do throw (IO.userError s!"{name} failed checkChildKey")
     IO.println s!"{name} child verifier key conditions passed at width {width}"
   if fixed then
-    match keys with
-    | [(_, vmRaw, _), (_, aggrRaw, _)] => checkStaticPolicyOnKeys vmRaw aggrRaw
-    | _ => pure ()
+    match keys, fixedPrepared with
+    | [(_, vmRaw, _), (_, aggrRaw, _)], some (tbl, src) =>
+      checkStaticPolicyOnKeys vmRaw aggrRaw tbl src
+    | _, _ => pure ()

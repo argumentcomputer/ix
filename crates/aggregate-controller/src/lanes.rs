@@ -55,7 +55,8 @@ use record_pool::{PoolStats, ProverBudget, RecordPool, RecordReservation};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::backend::{
-  Backend, BackendSlot, PrepareFailure, ProvenAggregate, ProvenClaim, Run,
+  Backend, BackendSlot, Identity, PrepareFailure, ProvenAggregate, ProvenClaim,
+  Run,
 };
 use crate::discharge::{
   BindingProof, BindingSource, DischargeOutcome, discharge_unverified,
@@ -68,7 +69,8 @@ use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
   decode_wrapper, index_claim, load_cached, persist_cached,
-  persist_cached_claim, persist_wrapper, read_store, write_store,
+  persist_cached_claim, persist_wrapper, read_store, resolve_cache_root,
+  resolve_store_dir, write_store,
 };
 use crate::{format_gib, panic_text};
 
@@ -88,13 +90,16 @@ pub struct Config {
   pub use_cache: bool,
   /// Reuse and publish claim proofs in the shard-proof index.
   pub use_index: bool,
-  /// Bypass persisted proofs while publishing newly verified replacements.
+  /// Bypass persisted proofs while publishing newly verified replacements,
+  /// and start from the given partition instead of a checkpointed
+  /// refinement of it (a refinement this run makes is still checkpointed).
   pub fresh: bool,
   pub out_manifest: Option<PathBuf>,
-  /// The content-addressed store; `None` is `~/.ix/store`.
+  /// The content-addressed store; `None` is `IX_STORE_DIR` or `~/.ix/store`.
   pub store_dir: Option<PathBuf>,
   /// The aggregate cache, shard-proof index and refined manifests; `None`
-  /// is `AIUR_LANES_CACHE_DIR`, or `~/.ix/cache`.
+  /// is `AIUR_LANES_CACHE_DIR`, `IX_CACHE_DIR`, `<store>/.cache` when a
+  /// custom store is active, or `~/.ix/cache`.
   pub cache_root: Option<PathBuf>,
   /// Prove claims only: no joins and no root; the run ends when every
   /// selected claim is proven, and returns one `id address` line per claim.
@@ -139,26 +144,11 @@ impl Config {
   }
 
   fn store_dir(&self) -> Result<PathBuf, String> {
-    match &self.store_dir {
-      Some(dir) => Ok(dir.clone()),
-      None => {
-        let home =
-          std::env::var_os("HOME").ok_or("no HOME environment variable")?;
-        Ok(PathBuf::from(home).join(".ix").join("store"))
-      },
-    }
+    resolve_store_dir(self.store_dir.as_deref())
   }
 
   fn cache_root(&self) -> Result<PathBuf, String> {
-    if let Some(dir) = &self.cache_root {
-      return Ok(dir.clone());
-    }
-    if let Some(dir) = std::env::var_os("AIUR_LANES_CACHE_DIR") {
-      return Ok(PathBuf::from(dir));
-    }
-    let home =
-      std::env::var_os("HOME").ok_or("no HOME environment variable")?;
-    Ok(PathBuf::from(home).join(".ix").join("cache"))
+    resolve_cache_root(self.cache_root.as_deref(), self.store_dir.as_deref())
   }
 }
 
@@ -1153,10 +1143,33 @@ pub fn run<B: Backend>(
   let source = ShardManifest::from_bytes(&manifest_bytes)
     .map_err(|error| format!("manifest parse failed: {error}"))?;
   let cache_root = cfg.cache_root()?;
-  let checkpoint_path = cache_root
-    .join("refined-manifests")
-    .join(format!("{}.ixes", Address::hash(&manifest_bytes).hex()));
-  let resumed = match fs::read(&checkpoint_path) {
+  let record_max_bytes = match std::env::var("AIUR_RECORD_MAX_BYTES") {
+    Ok(value) => value
+      .parse::<usize>()
+      .ok()
+      .filter(|&n| n > 0)
+      .ok_or("AIUR_RECORD_MAX_BYTES must be a positive integer")?,
+    Err(std::env::VarError::NotPresent) => DEFAULT_RECORD_MAX_BYTES,
+    Err(error) => return Err(format!("AIUR_RECORD_MAX_BYTES: {error}")),
+  };
+  let checkpoint_path = cache_root.join("refined-manifests").join(format!(
+    "{}.ixes",
+    refined_checkpoint_key(
+      backend,
+      &manifest_bytes,
+      record_max_bytes,
+      cfg.assume_binding || cfg.binding_proof.is_some(),
+    )
+    .hex()
+  ));
+  // `--fresh` starts from the given partition; a refinement it makes is
+  // still checkpointed for the next run.
+  let checkpoint = if cfg.fresh {
+    Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+  } else {
+    fs::read(&checkpoint_path)
+  };
+  let resumed = match checkpoint {
     Ok(bytes) => {
       let refined = ShardManifest::from_bytes(&bytes).map_err(|error| {
         format!("refined manifest {}: {error}", checkpoint_path.display())
@@ -1172,15 +1185,6 @@ pub fn run<B: Backend>(
     Err(error) => {
       return Err(format!("read {}: {error}", checkpoint_path.display()));
     },
-  };
-  let record_max_bytes = match std::env::var("AIUR_RECORD_MAX_BYTES") {
-    Ok(value) => value
-      .parse::<usize>()
-      .ok()
-      .filter(|&n| n > 0)
-      .ok_or("AIUR_RECORD_MAX_BYTES must be a positive integer")?,
-    Err(std::env::VarError::NotPresent) => DEFAULT_RECORD_MAX_BYTES,
-    Err(error) => return Err(format!("AIUR_RECORD_MAX_BYTES: {error}")),
   };
   if cfg.select.is_some() && !cfg.claims_only {
     return Err("a claim selection proves claims only".into());
@@ -1326,6 +1330,26 @@ pub fn run<B: Backend>(
       },
     }
   }
+}
+
+/// The key of the refined-partition checkpoint of `manifest_bytes`. Where a
+/// claim is cut depends on its record size and the ceiling it is cut at:
+/// the record depends on the route (the IxVM program, bound with the
+/// aggregation key and entry indices by the backend's aggregate cache key)
+/// and on whether claims validate their role binding. A checkpoint made on
+/// one route or under another ceiling is therefore not resumed on another.
+fn refined_checkpoint_key<B: Identity>(
+  backend: &B,
+  manifest_bytes: &[u8],
+  record_max_bytes: usize,
+  binding_assumed: bool,
+) -> Address {
+  let mut payload = Vec::with_capacity(64);
+  payload.extend_from_slice(b"ix-refined-partition/1");
+  payload.extend_from_slice(Address::hash(manifest_bytes).as_bytes());
+  payload.extend_from_slice(&(record_max_bytes as u64).to_le_bytes());
+  payload.push(u8::from(binding_assumed));
+  backend.cache_key(&backend.outer_claim(ChildKind::Aggr, &payload))
 }
 
 /// The claims of `refined` that descend from the `selected` claims of

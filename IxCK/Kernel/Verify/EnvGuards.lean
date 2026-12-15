@@ -470,7 +470,7 @@ every clause of both lanes' `reduceNat` bridges — the literal support,
 the operation's and its dependencies' storage with no level parameters,
 and the two `Bool` constructors for the comparison and div/mod
 branches.  All of them are statements about `Env.find?` alone;
-relocated here from `IxCK/Kernel/TTVerify/NatOpsStep.lean` (task #148, T3)
+relocated here from `IxCK/Kernel/TTVerify/NatOpsStep.lean`
 so that the `IxCK/Kernel/SetR/*` bridge consumes them rather than restating
 them. -/
 

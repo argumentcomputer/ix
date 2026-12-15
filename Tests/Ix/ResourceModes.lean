@@ -1746,7 +1746,8 @@ private def envOfSingleConst (c : Ixon.Constant) : Address × Ixon.Env :=
 
 def runAnnotatedCompileSuite : IO (Array String) := do
   let mut errs : Array String := #[]
-  -- 1. Surface-annotated Lean declarations from `SyntaxFixture`: positive, post-binder-data, and strip/apply.
+  -- 1. Surface-annotated Lean declarations from `SyntaxFixture`: positive, finalized with strip/apply,
+  -- and post-binder-data (refused by the pinned prelude).
   -- Under finalized L1 (`Nat` is never confined), `localShared`, `sharedLoan`, and `doBlockBorrowEscape`
   -- (all on `Nat`) are accepted; under Repair S (`notOnceSrc`), returning a `@[once]` parameter (`linear`)
   -- is refused, and `doBlockBorrowEscapeBox` (on heap cell `SyntaxBox`) is refused with `borrowEscape`.
@@ -1816,11 +1817,14 @@ def runAnnotatedCompileSuite : IO (Array String) := do
         unless actual? == some expected do
           errs := errs.push s!"surface contracts: {defName} asserts mismatch (expected {repr expected}, got {repr actual?})"
       | none => errs := errs.push s!"surface contracts: missing def record for {defName}"
+  -- The finalized artifact, binder data inline as the compile commands run it and mode-checked
+  -- again as a whole (`validateFinalized`, with the pinned prelude): `strip` keeps every surface
+  -- mode, and `apply` (IxCK's pass over the stripped artifact) gives back its bytes.
   match ← Ix.CompileM.compileAndFinalize senv posConsts 2 false
-      (binderData := .post) (modeCheck := Ix.ModeCheck.checkArtifact) with
-  | .error e => errs := errs.push s!"surface contracts (.post): compileAndFinalize failed: {e}"
-  | .ok (_, .done postEnv postBytes) =>
-    match Ix.Compile.BinderData.strip postEnv with
+      (modeCheck := Ix.ModeCheck.checkArtifact) with
+  | .error e => errs := errs.push s!"surface contracts (finalized): compileAndFinalize failed: {e}"
+  | .ok (_, .done finEnv finBytes) =>
+    match Ix.Compile.BinderData.strip finEnv with
     | .error e => errs := errs.push s!"surface contracts: BinderData.strip failed: {e}"
     | .ok stripped =>
       for n in posNames do
@@ -1835,9 +1839,27 @@ def runAnnotatedCompileSuite : IO (Array String) := do
         match Ixon.serEnv restored with
         | .error e => errs := errs.push s!"surface contracts: serEnv restored failed: {e}"
         | .ok restoredBytes =>
-          unless restoredBytes == postBytes do
+          unless restoredBytes == finBytes do
             errs := errs.push "surface contracts: strip/apply roundtrip changed serialized bytes"
-  | .ok _ => errs := errs.push "surface contracts (.post): finalization did not complete"
+  | .ok (out, .refused) =>
+    errs := errs.push s!"surface contracts (finalized): refused: {Ix.CompileM.recordedFailures out.failures.toMap}"
+  | .ok (_, .failed e) => errs := errs.push s!"surface contracts (finalized): finalization failed: {e}"
+  -- Post-binder-data (`.post`: finalized without binder data, then `BinderData.apply`, which
+  -- re-addresses the records in place) must be refused by the mode check of the finalized artifact:
+  -- the compile without binder data sorts each record's `refs` by the addresses it gave the records
+  -- (`Ix.CompileM.preseed`), `apply` renames them without re-sorting, so the prelude records
+  -- (`Nat.rec`, `And.rec`, `Quot.lift`, `Quot.sound`) are not the committed ones and the typed
+  -- reading refuses them (`Ix.RoleBinding.Artifact.checkPreludePinned`, IX-12).
+  match ← Ix.CompileM.compileAndFinalize senv posConsts 2 false
+      (binderData := .post) (modeCheck := Ix.ModeCheck.checkArtifact) with
+  | .ok (_, .failed e) =>
+    unless hasSubstr e "is not pinned to the committed default table" do
+      errs := errs.push s!"surface contracts (.post): expected the pinned-prelude refusal, got: {e}"
+  | .ok (_, .done ..) =>
+    errs := errs.push "surface contracts (.post): a re-addressed prelude was finalized and accepted"
+  | .ok (out, .refused) =>
+    errs := errs.push s!"surface contracts (.post): refused: {Ix.CompileM.recordedFailures out.failures.toMap}"
+  | .error e => errs := errs.push s!"surface contracts (.post): compileAndFinalize failed: {e}"
 
   -- 1b. `@[erased]` constructor fields: matching via `casesOn` in a minimal closure (without
   -- Lean's unannotated auto-generated `recOn`/`_sizeOf_1` auxiliaries) compiles cleanly, while

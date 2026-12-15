@@ -1,14 +1,14 @@
 # Benchmarking
 
-One orchestrator — `ix bench` — runs every benchmark cell, locally and in CI.
+One orchestrator — `ix dev bench` — runs every benchmark cell, locally and in CI.
 A **cell** is `(backend, env)`, e.g. `ixvm-ooc-InitStd`. Each backend measures
 either the shared constants (each in its env) or the envs themselves. For backends
-scheduled in CI, the same `ix bench run` you type in a terminal is what both
+scheduled in CI, the same `ix dev bench run` you type in a terminal is what both
 workflows execute, so every CI number is reproducible on your machine.
 
 - **`!benchmark` PR comment** (`.github/workflows/bench-pr.yml`) — on demand,
   posts a **base-vs-PR** comparison table on the pull request. The base is the
-  PR's actual target branch. Its numbers come from bencher.dev (`ix bench
+  PR's actual target branch. Its numbers come from bencher.dev (`ix dev bench
   fetch-main`) when that SHA was ingested on main; otherwise the workflow
   measures them on a checkout of the base SHA.
 - **Bencher.dev** (`.github/workflows/bench-main.yml`) — on every push to
@@ -26,28 +26,28 @@ and one exit-code convention (`Ix/Benchmark/Results.lean`):
 
 - Rows are flushed after every name, so a killed run keeps its completed rows.
 - `status` is `ok` or `rejected` (written by the tool) or `oom` (merged in by
-  `ix bench run` after an abnormal exit — a process never observes its own
+  `ix dev bench run` after an abnormal exit — a process never observes its own
   OOM kill). An `oom` row keeps whatever metrics landed before the kill.
-  `ix check-lean` also writes `partial` (exit 4: every declaration passed, but
+  `ixck check` / `ix check kernel` also writes `partial` (exit 4: every declaration passed, but
   the whole artifact carries no role binding) and `conditional` (exit 5: it
   passed only with user axioms admitted). The checker also reports
   `unsupported` (exit 8, declines without a rejection) and `tier-warning`
   (exit 9, successful admission with a tier axiom or tier main).
-  The `ix bench run` gate fails on missing rows (1), rejected rows (3)
+  The `ix dev bench run` gate fails on missing rows (1), rejected rows (3)
   or unsupported rows (8), in that order.
 - Exit codes: `0` all ok · `2` usage error · `3` the kernel **rejected** a
-  constant (its row is on disk) · `4`/`5` `ix check-lean`'s partial and
+  constant (its row is on disk) · `4`/`5` `ixck check`'s partial and
   conditional runs (their rows are on disk) · `6` `bench-ixvm`'s proving
   failed after the constant executed (the execution row is on disk) ·
   `8` unsupported input · `9` checker tier warning.
 
 There is no output scraping anywhere: no marker lines, no log grepping, no
 sentinel-key jq. State flows through rows and exit codes only. A rejected or
-OOM'd constant never reaches bencher (`ix bench bmf` drops non-`ok` rows),
-and `ix bench run` exits nonzero unless **every selected name produced a
+OOM'd constant never reaches bencher (`ix dev bench bmf` drops non-`ok` rows),
+and `ix dev bench run` exits nonzero unless **every selected name produced a
 row** — an empty or quietly-partial cell can't be green.
 
-## `ix bench` subcommands
+## `ix dev bench` subcommands
 
 | subcommand | job |
 |---|---|
@@ -64,18 +64,18 @@ row** — an empty or quietly-partial cell can't be green.
 
 ```shell
 # Run the ixvm-ooc cell over InitStd: its shared constants and its env row:
-ix bench run --backend ixvm-ooc --env InitStd
+ix dev bench run --backend ixvm-ooc --env InitStd
 
 # Only some rows: --constants takes all (default), none, or comma names;
 # --no-env-row skips the whole-env measurement:
-ix bench run --backend ixvm --env InitStd --constants Nat.add_comm --no-env-row
+ix dev bench run --backend ixvm --env InitStd --constants Nat.add_comm --no-env-row
 
 # Also prove and verify the constant rows:
-ix bench run --backend ixvm --mode prove --env InitStd --no-env-row
+ix dev bench run --backend ixvm --mode prove --env InitStd --no-env-row
 
 # Prove and compress a whole environment with Endpoint 1 STARK shrinking
 # (--env-compression defaults to `stark`; also accepts `stark-zk`, or legacy `aiur-gl`/`aiur-bn`):
-ix bench run --backend ixvm --env InitStd --constants none --env-mode compress --env-compression stark
+ix dev bench run --backend ixvm --env InitStd --constants none --env-mode compress --env-compression stark
 
 # One ixvm constant row directly, without the driver (needs the .ixe):
 lake exe bench-ixvm --ixe InitStd.ixe --const Nat.add_comm --mode prove --json rows.json
@@ -83,8 +83,8 @@ lake exe bench-ixvm --ixe InitStd.ixe --const Nat.add_comm --mode prove --json r
 # Change something, run again, and diff against your previous run
 # (runs save baselines under .lake/benches/<cell>{,.prev}.json — the same
 # BENCH_OUTPUT_DIR root the Ix.Benchmark framework writes to):
-ix bench run --backend ixvm-ooc --env InitStd --ixe InitStd.ixe
-ix bench compare --backend ixvm-ooc --env InitStd
+ix dev bench run --backend ixvm-ooc --env InitStd --ixe InitStd.ixe
+ix dev bench compare --backend ixvm-ooc --env InitStd
 ```
 
 `--repo <dir>` points the run at another checkout: the *measured* tools
@@ -177,13 +177,13 @@ and, if selected, its env row.
 | backend | rows | what it measures | tool |
 |---|---|---|---|
 | `ixvm` | constant | formal Aiur execution of the certified IxVM claim verifier, no proving, in one `bench-ixvm` process per constant that loads the env and programs once, outside every timed window: `execute-time` (the texray `aiur/execute` span around binding and executing the claim) and `peak-rss` (the process's peak, sampled over the execution) | `bench-ixvm --ixe <env>.ixe --const <name>` |
-| `ixvm` | env | the same execution over the whole env: `ix shard` partitions it for the runner's default budget, 80% of `min(MemTotal, static cgroup limit)` (outside the timed window), then one `ix check` executes every shard's claim, one job per core: `execute-time` (the wall clock of that concurrent execution, after the env load, which `ix check --batch-time` records), `peak-rss`, `shards` | `ix check --ixe <env>.ixe --ixes <manifest> --jobs 0` |
+| `ixvm` | env | the same execution over the whole env: `ix shard split` partitions it for the runner's default budget, 80% of `min(MemTotal, static cgroup limit)` (outside the timed window), then one `ix check vm` executes every shard's claim, one job per core: `execute-time` (the wall clock of that concurrent execution, after the env load, which `ix check vm --batch-time` records), `peak-rss`, `shards` | `ix check vm --ixe <env>.ixe --ixes <manifest> --jobs 0` |
 | `ixvm prove` | constant | the constant proven end to end, in the same `bench-ixvm` process after its execution: it extracts a one-constant env and splits it into two shards (setup, untimed; aggregation needs a join), proves both claims and joins them into a root on the in-process aggregate controller with no proof reused from the index or cache (`prove-time`, `prove-peak-rss`, `prove-proof-size`, and `prove-trace-shards`: the trace shards of the two claim proofs), checks the root proves the env's statement, and verifies it (`verify-time`) | `bench-ixvm --ixe <env>.ixe --const <name> --mode prove` |
-| `ixvm` (env prove/compress) | env | whole-environment proving (`--env-mode prove`) and compression (`--env-mode compress`, `--env-compression stark|stark-zk|aiur-gl|aiur-bn`, defaulting to transparent Endpoint 1 `stark`; legacy pairing modes verify with `--allow-legacy`): `prove-time`, `compress-time`, `compress-peak-rss`, `compress-proof-size`, `compress-verify-time`, `e2e-time` | `ix prove --aggregate` + `ix compress --stark` / `--stark-zk` |
-| `ixvm-ooc` | constant | out-of-circuit Lean kernel (`IxCK`) over each constant's full closure, user axioms admitted as the `ixvm` claim context admits them: `check-time` wraps only the check — the env loads once, outside every row's timed window, and the rows share that process, so they report no peak RSS of their own | `ixck check` (invoked via the `ix check-lean` alias) `--anon --allow-user-axioms --consts-file` |
-| `ixvm-ooc` | env | Whole-environment `check-time` spans command entry through verdict, including input authentication, preparation and the whole-artifact pass. `input-time`, `prepare-time` and `run-time` give phase timings. Preparation is part of run time. User axioms give a `conditional` verdict. | `ixck check` (invoked via `ix check-lean`) `--anon --allow-user-axioms --json` |
-| `compile` | env | `ix compile <env>.lean → <env>.ixe`, the default certified compiler: compile-time, file-size, constants, throughput | `ix compile --json` |
-| `decompile` | env | inverse of compile — `ix decompile <env>.ixe → Lean consts`: decompile-time, throughput, peak-rss, constants, file-size (input `.ixe`). Consumes the compile cell's `.ixe` rather than producing one; a malformed decompile reddens the cell. Deep roundtrip fidelity is gated by the canonical checks (`ix validate` / roundtrip tests), which need the original Lean env the `.ixe` can't supply | `ix decompile --json` |
+| `ixvm` (env prove/compress) | env | whole-environment proving (`--env-mode prove`) and compression (`--env-mode compress`, `--env-compression stark|stark-zk|aiur-gl|aiur-bn`, defaulting to transparent Endpoint 1 `stark`; legacy pairing modes use `ix legacy`): `prove-time`, `compress-time`, `compress-peak-rss`, `compress-proof-size`, `compress-verify-time`, `e2e-time` | `ix prove env --aggregate` + `ix compress` |
+| `ixvm-ooc` | constant | out-of-circuit Lean kernel (`IxCK`) over each constant's full closure, user axioms admitted as the `ixvm` claim context admits them: `check-time` wraps only the check — the env loads once, outside every row's timed window, and the rows share that process, so they report no peak RSS of their own | `ix check kernel --anon --allow-user-axioms --consts-file` |
+| `ixvm-ooc` | env | Whole-environment `check-time` spans command entry through verdict, including input authentication, preparation and the whole-artifact pass. `input-time`, `prepare-time` and `run-time` give phase timings. Preparation is part of run time. User axioms give a `conditional` verdict. | `ix check kernel --anon --allow-user-axioms --bench-out` |
+| `compile` | env | `ix compile <env>.lean → <env>.ixe`, the default certified compiler: compile-time, file-size, constants, throughput | `ix compile --bench-out` |
+| `decompile` | env | inverse of compile — `ix dev decompile <env>.ixe → Lean consts`: decompile-time, throughput, peak-rss, constants, file-size (input `.ixe`). Consumes the compile cell's `.ixe` rather than producing one; a malformed decompile reddens the cell. Deep roundtrip fidelity is gated by the canonical checks (`ix dev validate-lean` / roundtrip tests), which need the original Lean env the `.ixe` can't supply | `ix dev decompile --bench-out` |
 
 The PR comment shows each backend's env and constant rows in one table
 (see [The PR comment](#the-pr-comment)).
@@ -205,12 +205,12 @@ Compiler failures, missing rows and kernel rejections still fail their jobs.
 
 The certified checker's environment check (`kernel-check-ixe`, the verified checker behind the Ixon
 reader) is documented in [Benchmarks/Kernel/README.md](../Benchmarks/Kernel/README.md)
-and [kernel.md](kernel.md). It is separate from the compiler and `ixvm-ooc` benchmarks above;
+and [IxCK/Kernel.lean](../IxCK/Kernel.lean). It is separate from the compiler and `ixvm-ooc` benchmarks above;
 the former Lean4Lean replay backend has been retired.
 
 Whole-environment GPU proving runs are benchmarked by
-hand as described in
-[aiur-gpu-proving.md](aiur-gpu-proving.md#6-benchmarking-a-multi-gpu-run).
+hand. The GPU proving guide that described the procedure was removed in the
+documentation consolidation and has no replacement in this tree.
 `ix check` reads its compiled programs from `IX_AIUR_CACHE` (default
 `~/.ix/cache/aiur`), which `lake build ix` fills. A program missing from the
 cache is compiled inside the measured `ix check`, so warm the cache before
@@ -225,21 +225,21 @@ reads its claim's `aiur/execute` span from its own texray sink, records a
 failing claim that executed as a `rejected` row, and writes no row when the
 check failed before executing the claim. Each later stage merges its fields
 into the row as it completes. The env row reads the batch's wall clock from
-`ix check --batch-time`.
+`ix check vm --batch-time`.
 
 ## Memory: OOM rows
 
-The tools set no memory limit of their own. CI runs every `ix bench run`
+The tools set no memory limit of their own. CI runs every `ix dev bench run`
 through `.github/scripts/memory-cap`: a `systemd-run --user --scope` with
 cgroup-v2 `MemoryMax` at the runner's RAM minus 15 GiB and swap disabled.
 The default budget is 80% of the smaller of physical RAM and that static cap.
 The harness can override the process budget with `--max-ram`.
 At the cap the kernel OOM-kills the largest process in the scope, the
-measured tool, with SIGKILL (exit 137), and `ix bench run` survives it. The
+measured tool, with SIGKILL (exit 137), and `ix dev bench run` survives it. The
 `ixvm` constant rows run one `bench-ixvm` per constant, with execution and
 proving in that process, so a kill marks that constant's row `status: oom` and the loop
 continues: one constant's death costs one constant. An `ixvm` env-row kill
-marks the env row `oom`. The `ix check-lean` and `ix compile` backends run as
+marks the env row `oom`. The `ix check kernel` and `ix compile` backends run as
 single processes that write their own rows, so a kill there means missing
 rows and a red cell. Preparing a missing `.ixe` uses the default compiler,
 outside the consumer's timed window. Wrap a local run in the same script to
@@ -260,8 +260,8 @@ the only clock.
   the backends (disabled reason, bencher testbed, the constant-row and
   env-row compare columns).
   Typed Lean data with one owner: the
-  workflows never read it directly — `ix bench ci matrix` serves the job
-  matrices and `ix bench ci parse` the `!benchmark` cells, both post-build.
+  workflows never read it directly — `ix dev bench ci matrix` serves the job
+  matrices and `ix dev bench ci parse` the `!benchmark` cells, both post-build.
   Runner provisioning lives in the workflows; `IX_BENCH_MACHINE`
   selects the matching Bencher testbed. Certified compilation can use
   substantially more RAM than the historical Rust compile series; the
@@ -324,7 +324,7 @@ gets three columns, `<metric> (<base>)`,
 `ixvm prove` or `ixvm compress` names its stages in the header line
 (`stages execute+prove+compress`) and adds one table per stage under the
 constant table (`#### ixvm · prove`, `#### ixvm · compress`), with the
-constant rows that ran it. `ix bench compare` renders a single cell with the
+constant rows that ran it. `ix dev bench compare` renders a single cell with the
 same tables.
 
 ```
@@ -362,28 +362,28 @@ older base checkouts; it does not tune the certified compiler. The `.ixe` and
 compile-row caches are keyed by commit and env, so add `fresh` to remeasure
 a compile setting on an already benchmarked commit.
 
-Parsed by `ix bench ci parse` in the PR build job, right after the `ix`
+Parsed by `ix dev bench ci parse` in the PR build job, right after the `ix`
 binary exists — the registry lives in Lean, so nothing pre-build reads it. PR runs never upload to bencher, so the comparison
 prints in the comment and the canonical baseline is untouched.
 
 ## CI shape
 
 **bench-main.yml**: `build` (compile `ix` once, warm the compiled-program
-cache, and cache both by SHA) → `plan` (`ix bench ci matrix` → job matrices) + `compile` (per env:
-`ix bench run --backend compile`, cache the `.ixe`) →
+cache, and cache both by SHA) → `plan` (`ix dev bench ci matrix` → job matrices) + `compile` (per env:
+`ix dev bench run --backend compile`, cache the `.ixe`) →
 one `benchmark` job per remaining cell — ixvm / ixvm-ooc / decompile, each
 running all of the env's rows —
-(each: restore caches, one `ix bench run … --ixe` under `memory-cap`,
-`ix bench bmf`, upload via `.github/actions/bencher-track`). A kernel
+(each: restore caches, one `ix dev bench run … --ixe` under `memory-cap`,
+`ix dev bench bmf`, upload via `.github/actions/bencher-track`). A kernel
 rejection exits 3 and reddens the
 run step while the clean rows still upload.
 
 **Alerts**: none. Bencher uploads carry no regression thresholds, and
 `bencher-track` passes `--thresholds-reset` so thresholds left from earlier
 runs are removed. The PR comment still marks each Δ% past ±3% with ⚠️ or 🟢
-(`ix bench compare --threshold`); that is display only.
+(`ix dev bench compare --threshold`); that is display only.
 
-**Dashboard plots**: `ix bench plots` pins one plot per (workload, measure)
+**Dashboard plots**: `ix dev bench plots` pins one plot per (workload, measure)
 to <https://bencher.dev/console/projects/ix/plots> — main-branch trend
 lines on the current machine's native r8i testbed only, one line per
 benchmark row, labelled with the constant or env name, plus the IxCK
@@ -408,14 +408,14 @@ auto-creates measures with placeholder units on first upload).
 
 **bench-pr.yml**: `dispatch` (authorize the comment, resolve base/head SHAs,
 then start the cache-writing run) → `build` (select or build the PR binaries,
-publish a run-scoped artifact, then `ix bench ci parse`). `announce` posts the
+publish a run-scoped artifact, then `ix dev bench ci parse`). `announce` posts the
 initial running/error comment while `compile` runs one measured `ix compile`
 per env and publishes a run-scoped `.ixe` + row artifact. The `benchmark`
 matrix downloads only those run artifacts, runs the PR side, and fetches
 main's numbers, with a base-checkout run covering what bencher lacked
 (including every non-`main`
 base, whose `.ixe` can be restored from its earlier PR run), then publishes
-the cell's rows and their sources as an artifact. `assemble` runs `ix bench
+the cell's rows and their sources as an artifact. `assemble` runs `ix dev bench
 report` over every cell without write privileges, and `comment` replaces the initial comment. Only `announce`
 and `comment` hold write tokens, and neither checks out or runs PR code. Runs
 seed the run artifacts from persistent head/base-SHA caches when they hit.
@@ -423,17 +423,17 @@ seed the run artifacts from persistent head/base-SHA caches when they hit.
 products while retaining dependency caches.
 An ixvm cell requesting prove or compress reruns its base measurements:
 bench-main's execution-only results cannot supply those stages.
-Every `ix bench run`, the base side's included, goes through the PR head's
+Every `ix dev bench run`, the base side's included, goes through the PR head's
 `.github/scripts/memory-cap`.
 
-**Compiled programs**: `ix check` loads the certified Aiur programs from
+**Compiled programs**: `ix check vm` loads the certified Aiur programs from
 `IX_AIUR_CACHE`, which both workflows set to `<workspace>/.aiur-cache`. The
 jobs that build `ix` fill it (`lake build ix`, then
-`.github/scripts/warm-aiur-cache`, which runs `ix codegen --check --out` to
+`.github/scripts/warm-aiur-cache`, which runs `ix dev codegen --check --out <tmp>` to
 compile any program `lake build` skipped) and ship it beside the binaries:
 bench-main as the `bench-aiur-<sha>` cache entry, bench-pr in the run's
 `benchmark-binaries` artifact and the same cache entry for its head. The
-compile and benchmark jobs restore it before `ix bench run`, so no measured
+compile and benchmark jobs restore it before `ix dev bench run`, so no measured
 run compiles a program. The base side's programs join the same directory:
 restored from the base SHA's `bench-aiur-<sha>` entry, compiled by a
 from-source base build, or warmed with the base `ix`. Programs are keyed by
@@ -449,8 +449,8 @@ the `ubuntu26-full-x64` image with the default Spot policy. RunsOn can fall
 back to on-demand capacity and automatically retry interrupted jobs. There
 are no GPU benchmark jobs in CI; future GPU jobs should use `spot=false`.
 For manual measurements, follow the
-[Aiur proving guide](aiur-gpu-proving.md#6-benchmarking-a-multi-gpu-run) or the
-[Endpoint 1 STARK shrinker guide](aiur-stark-shrinker-migration.md#benchmarking),
+[Aiur proving guide](../crates/aiur/src/trace/stark/gpu.rs) and
+the [CLI reference](cli.md) for Endpoint 1 STARK shrinker flags,
 which define input boundaries, NVMe/cache placement, and cold/warm state.
 The CUDA compile job runs its toolchain in an Ubuntu 26.04
 container on a CPU runner. Jobs that use `ubuntu-latest` remain on GitHub-hosted runners. See
@@ -548,7 +548,7 @@ native full admission spec has 78 members; `--palomar-ixc` expands it to 97.
 | union | 906,738 unique constant addresses; `members_root 483bfe87…`, `content_root 5cae665f…` recomputed by verify |
 | mini tier (12 members: fixtures + spine + Mathlib + FLT) | ~7 min cold / seconds cached; `truthmines-mini.ixc/` 8.9 GB, 690,628-const union |
 | warm rerun | all members cache-hit (pin-closure keys); assemble + verify only |
-| `ix merge` of Aesop+Mathlib+FLT pieces | 687,757-const union `.ixe` in 28 s |
+| `ix env merge` of Aesop+Mathlib+FLT pieces | 687,757-const union `.ixe` in 28 s |
 
 For context, the retired union `ix catalog` peaked 35.3 GiB at spine
 scale (N=12) and OOM'd this box on its first full-corpus attempt; the

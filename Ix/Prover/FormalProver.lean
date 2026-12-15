@@ -197,6 +197,7 @@ structure LaneConfig where
   select : Option (Array Nat)
   bindingProof : Option ByteArray
   options : JobOptions
+  storeDir : Option String := none
   useCache : Bool
   useIndex : Bool
   claimsOnly : Bool
@@ -223,6 +224,7 @@ structure AggregateConfig where
   subtree : Option Nat
   bindingProof : Option ByteArray
   options : JobOptions
+  storeDir : Option String := none
   planOnly : Bool
   useCache : Bool
   writeOutputs : Bool
@@ -248,6 +250,7 @@ structure CatalogConfig where
   expectedRoot : ByteArray
   device : Option Nat
   options : JobOptions
+  storeDir : Option String := none
   useCache : Bool
   writeOutputs : Bool
 

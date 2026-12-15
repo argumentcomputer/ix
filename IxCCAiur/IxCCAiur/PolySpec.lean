@@ -32,6 +32,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.PolySpec
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.Fir.PolyShape
@@ -663,7 +667,7 @@ theorem poly_big_circuit_sound_firChain_inlineFuse_goldilocks
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
@@ -1025,7 +1029,7 @@ theorem poly_big_accepted_source_sound_inlineFuse
     {moduleProg : Aiur.Modules.Program G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
@@ -1182,7 +1186,7 @@ theorem poly_big_accepted_nat_sound
         Sem.Lang.obs (S := CheckedProgram) vSrc = some (.nat n) := by
   have hexp4 : P4.exports[i]? = some g' := (firChain_exports_getElem? hc i).trans hexp'
   have hretBig : BigNatWholeProof.retBigRep cert bigPlan (bigFast P4 cert) g' = .bigNat :=
-    (exportIsBigNat_getElem?_iff lw.lowered hexp4).mp hbig
+    lw.lowered.elim fun _ hlowE => (exportIsBigNat_getElem?_iff hlowE hexp4).mp hbig
   obtain ⟨value, heap, ns, _, v4, v', hns, hargs, _, _, hbtvr, hrep, hrel, _, hsrc⟩ :=
     poly_big_accepted_source_backward hf hspec hc prepared lw hbc hexpOk hrefl compiled physical
       certified bits groupPlan activated selected hname hexp hexp' hplan valid signed rooted

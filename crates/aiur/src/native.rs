@@ -14,6 +14,12 @@
 //! Memory-type indices are assigned from a hash map when a program is checked
 //! and may differ between processes. Plans therefore name ROM operations by
 //! function and PC, and the runtime resolves their type at execution time.
+//!
+//! Native executors for the four formal programs (`ixvm`, `verifier`,
+//! `aggregation`, `aggregation_fixed`) are generated into `crates/formal-generated`
+//! by `crates/ix-prover/src/codegen.rs` during `lake build ix` (selected by
+//! default when compiled with `--features native`; the bytecode interpreter
+//! in [`crate::execute`] serves as the differential reference oracle).
 use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
 use crate::execute::demand::{
   CallPolicy, DemandExecution, DemandPlan, DemandScratch, DemandStats,

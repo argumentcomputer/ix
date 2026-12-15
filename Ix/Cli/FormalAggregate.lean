@@ -256,8 +256,8 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         throw (IO.userError "--aggr-vk loads no .ixa and cannot be combined with --ixvm-compiled \
           (pass --ixvm-vk <VK> with --ixvm-compiled-pin and/or --ixvm-compiled-vk-digest instead)")
       if FormalAiur.productionSelected p .ixvm then
-        if p.hasFlag "fixed-ixvm-vk" then
-          throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: custom \
+        if (Ix.Cli.Options.parseAggrMode p).toOption == some (some .fixed) then
+          throw (IO.userError "--aggr-vk cannot be combined with --aggr-mode fixed: custom \
             fixed-IxVM-VK aggregation keys are not pinned in tools/formal-aiur.keys")
         let (ixvmKey, ixvmIndex, ixvmChannel, certified, pin?) ← FormalAiur.loadCompiledIxvmVkWithPin p
         unless ixvmChannel == Aiur.functionChannel.n do
@@ -283,7 +283,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       let some cp ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
         | throw (IO.userError "pure-Lean compiled IxVM aggregate verification (--aggr-vk) requires \
             a committed `ixvm-c` pin in tools/formal-aiur.keys, or --ixvm-vk <IXVM.vk> alongside \
-            compiled IxVM pin flags (or --ixvm-a for Aiur-authored IxVM-A)")
+            compiled IxVM pin flags (or --backend ixvm-a for Aiur-authored IxVM-A)")
       let embPin? ← FormalAiur.loadEmbeddedCompiledIxvmPin cp allowUncertified
       let aggrUncertified ← checkAggregatorRowCapHfuelOpt embPin? allowUncertified allowDevKeys
       let certifiedPin := match embPin? with
@@ -291,7 +291,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         | none => false
       if fixed then
         if (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isNone then
-          throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: \
+          throw (IO.userError "--aggr-vk cannot be combined with --aggr-mode fixed: \
             tools/formal-aiur.keys has no committed `aggregation-c` pin")
         let (aggrKey, aggrIndex, aggrChannel) ← FormalAiur.loadPinnedFixedCompiledAggrVk p
         unless aggrChannel == Aiur.functionChannel.n do
@@ -407,7 +407,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
              compiledIxvm := true, uncertified := c.uncertified }
   if FormalAiur.productionSelected p .aggregation then
     if fixed then
-      throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: fixed-IxVM-VK \
+      throw (IO.userError "--aggr-vk cannot be combined with --aggr-mode fixed: fixed-IxVM-VK \
         aggregation keys are not pinned in tools/formal-aiur.keys")
     let (key, index, channel) ← FormalAiur.loadPinnedVk p .aggregation
     unless channel == Aiur.functionChannel.n do
@@ -615,7 +615,7 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
         if extractAggrEmbeddedAllowedWords raw == some ixvmAWords then
           throw (IO.userError s!"{label}: aggregate proof commits to the IxVM-A \
             identity blob (pinned `ixvm` key), not the default compiled IxVM (IxVM-C) \
-            identity blob; pass --ixvm-a to verify proofs against the isolated \
+            identity blob; pass --backend ixvm-a to verify proofs against the isolated \
             Aiur-authored IxVM-A backend")
     if ctx.fixedIxvmVk then
       if let some dynAllowed ← FormalKeys.pinnedCompiledAllowedBlob? then
@@ -624,7 +624,7 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
           if extractAggrEmbeddedAllowedWords raw == some dynWords then
             throw (IO.userError s!"{label}: aggregate proof commits to dynamic IxVM-C \
               aggregation (`aggregation` key), not fixed IxVM-C aggregation \
-              (`aggregation-c`); pass --dynamic-aggr to verify proofs against dynamic aggregation")
+              (`aggregation-c`); pass --aggr-mode dynamic to verify proofs against dynamic aggregation")
     else
       if let some fixedAllowed ← FormalKeys.pinnedCompiledFixedAllowedBlob? then
         if fixedAllowed != ctx.allowed then
@@ -632,7 +632,7 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
           if extractAggrEmbeddedAllowedWords raw == some fixedWords then
             throw (IO.userError s!"{label}: aggregate proof commits to fixed IxVM-C \
               aggregation (`aggregation-c` key), not dynamic IxVM-C aggregation; \
-              pass --fixed-ixvm-vk (or omit --dynamic-aggr) to verify proofs against \
+              pass --aggr-mode fixed (or omit --aggr-mode dynamic) to verify proofs against \
               fixed IxVM-C aggregation")
   else
     let checkCompiledMismatch (blob? : Option ByteArray) : IO Unit := do
@@ -642,7 +642,7 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
           if extractAggrEmbeddedAllowedWords raw == some compWords then
             throw (IO.userError s!"{label}: aggregate proof commits to the default compiled \
               IxVM (IxVM-C) identity blob (pinned `ixvm-c` key), not the IxVM-A \
-              identity blob; omit --ixvm-a to verify compiled IxVM-C proofs")
+              identity blob; omit --backend ixvm-a to verify compiled IxVM-C proofs")
     checkCompiledMismatch (← FormalKeys.pinnedCompiledAllowedBlob?)
     checkCompiledMismatch (← FormalKeys.pinnedCompiledFixedAllowedBlob?)
   let pub := Aggr.pubInput ctx.allowed outClaimBytes
@@ -777,7 +777,7 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
     IO (Option (Address × ByteArray)) := do
   let path? := (p.flag? "binding-proof").map (·.as! String)
   if path?.isNone && p.hasFlag "assume-binding" then
-    throw (IO.userError "--assume-binding: the aggregate root discharges the binding, so pass the proof of its binding claim with --binding-proof (`ix prove-binding`)")
+    throw (IO.userError "--assume-binding: the aggregate root discharges the binding, so pass the proof of its binding claim with --binding-proof (`ix prove binding`)")
   let some path := path? | return none
   let wrapper ← FormalAiur.readProofFileOrStore path
   let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
@@ -793,19 +793,31 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   let address ← StoreIO.toIO (Store.write bytes)
   return some (address, bytes)
 
-/-- Minimum manifest shard count before multi-shard `ix prove --aggregate`
-automatically amortizes role-binding validation into one `Binding` proof plus a
-root discharge join (shapes 13–14). Smaller partitions (`< 8` shards, e.g.
-`Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step unless
-`--binding-proof` is passed explicitly. -/
+/-- Minimum manifest shard count before multi-shard `ix prove --aggregate` on
+IxVM-A automatically amortizes role-binding validation into one `Binding` proof
+plus a root discharge join (shapes 13–14). Smaller IxVM-A partitions (`< 8`
+shards, e.g. `Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step
+unless `--binding-proof` is passed explicitly: IxVM-A validates each role group
+lazily and keeps native reduction, so in-claim validation stays cheap there. -/
 def autoBindingMinShards : Nat := 8
+
+/-- The same threshold on the compiled IxVM-C route: every multi-shard
+partition. A claim with an assumption tree that validates its binding in-claim
+(validator 3) runs without native `Int`/`BitVec`/`String` reduction, and from
+its first assumed `Nat`-operation role on without native `Nat` reduction either
+(`ClaimVerify.validatorAllowsNativePrims`, `ClaimVerify.planInterleavedLoopCircuit`),
+so its cost grows with the literals it reduces. A single-shard manifest has no
+such claim. -/
+def autoBindingMinShardsCompiled : Nat := 2
 
 /-- Whether multi-shard `ix prove --aggregate`/`--lanes`/`--compress` should
 automatically prove (or reuse) a single `Binding` proof so leaf shards assume
-their role binding and the aggregate root discharges it once (shapes 13–14). -/
+their role binding and the aggregate root discharges it once (shapes 13–14).
+`compiledIxvm` selects the IxVM-C threshold (`autoBindingMinShardsCompiled`). -/
 def shouldAutoAmortizeBinding (shardCount : Nat)
-    (explicitBindingProof noAssumeBinding : Bool) : Bool :=
-  shardCount ≥ autoBindingMinShards && !explicitBindingProof && !noAssumeBinding
+    (explicitBindingProof noAssumeBinding : Bool) (compiledIxvm : Bool := false) : Bool :=
+  shardCount ≥ (if compiledIxvm then autoBindingMinShardsCompiled else autoBindingMinShards) &&
+    !explicitBindingProof && !noAssumeBinding
 
 private def lanesShardIndexDir : IO System.FilePath := do
   match ← IO.getEnv "AIUR_LANES_CACHE_DIR" with
@@ -884,6 +896,31 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
     IO.eprintln s!"[aiur aggregate] binding proof {addr} verified and cached"
     return some (addr, bytes)
 
+/-- No binding proof and none proved automatically: every claim validates the
+role binding itself (validator 3). On IxVM-C a multi-shard partition then has
+claims with an assumption tree, which run without native `Int`/`BitVec`/`String`
+reduction and, from their first assumed `Nat`-operation role on, without native
+`Nat` reduction (`ClaimVerify.validatorAllowsNativePrims`,
+`ClaimVerify.planInterleavedLoopCircuit`): their cost grows with the literals
+they reduce, and on real environments they exceed the record ceiling. Refuse
+before any claim runs, naming `ix prove-binding`; with `--no-assume-binding`
+the user asked for it, so only warn. IxVM-A validates role groups lazily with
+native reduction and is unaffected. -/
+private def noBindingProof (p : Cli.Parsed) (ctx : Context) (ixe : String) (shardCount : Nat) :
+    IO (Option (Address × ByteArray)) := do
+  if ctx.compiledIxvm && shardCount > 1 then
+    if p.hasFlag "no-assume-binding" then
+      IO.eprintln s!"[aiur aggregate] warning: --no-assume-binding on IxVM-C: each of the \
+        {shardCount} claims validates the role binding itself, without native Nat reduction \
+        once it assumes a Nat-operation role; such claims can exceed the record ceiling"
+    else
+      throw (IO.userError s!"IxVM-C: {shardCount} shards and no binding proof, so every claim \
+        would validate the role binding itself, without native Nat reduction once it assumes a \
+        Nat-operation role. Prove the binding once with `ix prove binding {ixe} --out \
+        binding.proof` and pass `--binding-proof binding.proof`, or pass --no-assume-binding \
+        to validate it in every claim anyway")
+  return none
+
 /-- `--lanes`/`--aggregate`: the aggregate controller legacy proves with,
 and its fold: claims join directly and only the root is wrapped. The root it
 returns is accepted only after `accept`, then printed and passed to
@@ -891,11 +928,13 @@ returns is accepted only after `accept`, then printed and passed to
 def runController (p : Cli.Parsed)
     (onRoot : Address → VerifyContext → IO Unit := fun _ _ => pure ()) :
     IO UInt32 := do
-  for flag in #["subtree", "reprove-slot", "plan-only", "wrap-root", "range"] do
+  for flag in #["subtree", "reprove-slot", "plan-only", "wrap-root"] do
     if p.hasFlag flag then throw (IO.userError s!"--{flag} applies to `ix aggregate`, not to proving")
   if p.hasFlag "no-assume-binding" && p.hasFlag "binding-proof" then
     throw (IO.userError "--no-assume-binding cannot be combined with --binding-proof")
-  let some ixe := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "missing --ixe")
+  let some ixe := (p.positionalArg? "ixe").map (·.as! String)
+      |>.orElse fun _ => (p.flag? "ixe").map (·.as! String)
+    | throw (IO.userError "missing <ixe> environment path")
   let some ixes := (p.flag? "ixes").map (·.as! String) | throw (IO.userError "missing --ixes")
   let manifestView ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile ixes))
   let (env, handle) ← Ix.Check.loadBoundIxe ixe
@@ -926,17 +965,18 @@ def runController (p : Cli.Parsed)
       | some b => pure (some b)
       | none =>
         if shouldAutoAmortizeBinding manifestView.shards.size false
-            (p.hasFlag "no-assume-binding") then
+            (p.hasFlag "no-assume-binding") ctx.compiledIxvm then
           autoBindingProof p ctx env options manifestView.shards.size
         else
-          pure none
+          noBindingProof p ctx ixe manifestView.shards.size
     IO.FS.withTempDir fun scratch => do
       let out := ((p.flag? "out-ixes").map (·.as! String)).getD (scratch / "proven.ixes").toString
+      let storeDir := (← Store.customStoreDir?).map (·.toString)
       let config : FormalProver.LaneConfig := {
         manifest := ixes.toString, lanes, device := options.device, maxRamBytes := maxRam
         execJobs := ((p.flag? "exec-jobs").map (·.as! Nat)).getD 0
         structuralAbove := above, outManifest := some out, select := none
-        bindingProof := binding.map (·.1.hash), options := options.job
+        bindingProof := binding.map (·.1.hash), options := options.job, storeDir
         useCache := !(p.hasFlag "no-cache"), useIndex := !(p.hasFlag "no-index")
         fresh := p.hasFlag "fresh"
         claimsOnly := false, assumeBinding := false }
@@ -972,8 +1012,6 @@ back the proof's wrapper bytes, which are accepted in the same way. With
 while a subtree or replayed slot is accepted, and printed, still assuming
 it. -/
 def run (p : Cli.Parsed) : IO UInt32 := do
-  if p.hasFlag "range" then
-    throw (IO.userError "--range wraps single claims, which the controller's fold never does: claims join directly")
   let some ixe := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some ixes := (p.flag? "ixes").map (·.as! String) | throw (IO.userError "aggregate requires --ixes")
   let (env, handle) ← Ix.Check.loadBoundIxe ixe
@@ -989,12 +1027,13 @@ def run (p : Cli.Parsed) : IO UInt32 := do
     let some address := Address.fromString hex
       | throw (IO.userError s!"expected a 64-character hex address, got {hex}")
     pure address.hash
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.AggregateConfig := {
     manifest := ixes, proofs, lanes, device := options.device
     execAhead := ((p.flag? "exec-ahead").map (·.as! Nat)).getD 1
     structuralAbove := above, reproveSlot, subtree
     bindingProof := if readOnly then none else binding.map (·.1.hash)
-    options := options.job, planOnly := p.hasFlag "plan-only"
+    options := options.job, storeDir, planOnly := p.hasFlag "plan-only"
     useCache := !(p.hasFlag "no-cache"), writeOutputs := !(p.hasFlag "no-write")
     wrapRoot := p.hasFlag "wrap-root", assumeBinding := false }
   let bindingBytes := if readOnly then binding.map (·.2) else none
@@ -1018,8 +1057,9 @@ def run (p : Cli.Parsed) : IO UInt32 := do
 
 def runPipeline (p : Cli.Parsed)
     (onRoot : Address → VerifyContext → IO Unit := fun _ _ => pure ()) : IO UInt32 := do
-  unless p.hasFlag "ixe" && p.hasFlag "ixes" do
-    throw (IO.userError "--lanes/--aggregate/--compress requires --ixe and --ixes")
+  let hasIxe := p.hasPositionalArg "ixe" || p.hasFlag "ixe"
+  unless hasIxe && p.hasFlag "ixes" do
+    throw (IO.userError "--lanes/--aggregate/--compress requires <ixe> and --ixes")
   for flag in #["shard", "shards", "exec-only"] do
     if p.hasFlag flag then throw (IO.userError s!"--lanes/--aggregate cannot be combined with --{flag}")
   if p.hasFlag "lanes" && p.hasFlag "jobs" then
@@ -1198,8 +1238,8 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     | some 3 => pure ()
     | some 2 =>
       throw (IO.userError s!"shrunk STARK proof {label} is an IXSTARK6 v2 (Plonkish) envelope, \
-        which is no longer supported; shrink the aggregate root again with --stark or \
-        --stark-zk")
+        which is no longer supported; shrink the aggregate root again with `ix compress --mode stark` \
+        or `--mode stark-zk`")
     | some 1 =>
       throw (IO.userError s!"shrunk STARK proof {label} is an IXSTARK6 v1 (standalone shrinker) \
         envelope, which is no longer supported; shrink the aggregate root again")
@@ -1388,9 +1428,9 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
         ({env.consts.size - covered} excluded: unsafe, partial, or using inert axioms/sorryAx)"
     pure (some root.claim, [env])
 
-def verify (p : Cli.Parsed) : IO UInt32 := do
+def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
   FormalAiur.rejectIxvmACompiledConflict p
-  rejectFlags p #["shard", "record", "distributed"]
+  rejectFlags p #["shard", "record"]
   -- Fail closed rather than silently ignoring `--binding-proof`.
   if p.hasFlag "binding-proof" then
     throw (IO.userError "--binding-proof is not used when verifying an aggregation root: the \
@@ -1398,7 +1438,7 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
   let compiledMode := FormalAiur.compiledIxvmSelected p
   if compiledMode && AiurCompression.selected p then
     throw (IO.userError "legacy Aiur pairing compression flags cannot be combined with the \
-      default compiled IxVM (IxVM-C) backend; pass --ixvm-a (alongside --allow-legacy) \
+      default compiled IxVM (IxVM-C) backend; use `ix legacy verify --backend ixvm-a` \
       for legacy pairing proofs")
   -- the expected claim, and the environment whose records the kernel's admission of
   -- the claim's table reads
@@ -1421,8 +1461,8 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
       wrapper.proof.extract 0 5 == "IXCMP".toUTF8 || wrapper.proof.extract 0 4 == "IXBN".toUTF8
     if compiledMode && (isL3Proof wrapper.proof || (Compression.isCompressed wrapper.proof && !isRetiredKzg)) then
       throw (IO.userError s!"default compiled IxVM (IxVM-C) aggregate verification does not \
-        support legacy pairing compressed proof {addr}; pass --ixvm-a (alongside \
-        --allow-legacy) for legacy pairing proofs")
+        support legacy pairing compressed proof {addr}; use `ix legacy verify --backend ixvm-a` \
+        for legacy pairing proofs")
     let isShrunk := StarkShrinker.isShrunk wrapper.proof
     let devKeysOuter := p.hasFlag "dev-keys" && isShrunk
     let devSrs := p.hasFlag "dev-srs" && (Compression.isCompressed wrapper.proof || isL3Proof wrapper.proof)
@@ -1441,8 +1481,8 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
     let prelimStatement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
       (route := prelimRoute)
     if isL3Proof wrapper.proof then
-      throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof and requires \
-        --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>")
+      throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof; verify via \
+        `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`")
     if AiurCompression.selected p && !AiurCompression.isCompressed wrapper.proof then
       throw (IO.userError "expected an Aiur compression envelope for the supplied verifier")
     if isShrunk then
@@ -1457,8 +1497,8 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"aggregate proof {addr} does not bundle a CheckEnv claim")
       if AiurCompression.isCompressed wrapper.proof then
-        unless p.hasFlag "allow-legacy" do
-          throw (IO.userError "refusing legacy pairing proof: pass --allow-legacy to verify")
+        unless allowLegacy || p.hasFlag "allow-legacy" do
+          throw (IO.userError "refusing legacy pairing proof: verify via `ix legacy verify`")
         let opts ← AiurCompression.options p
         let vctx ← getVerifyCtx
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") prelimStatement

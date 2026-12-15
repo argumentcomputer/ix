@@ -28,3 +28,9 @@ shrinker stark compact 1 compiled-trace-v1 62da05ac2f96fe9d98332222f2557c591cfc2
 shrinker stark-zk balanced 1 compiled-trace-v1 a4ec72f39a801848d14a654b978d3d57ac3b1180d94b023d1c5a4d27ca1298bb
 shrinker stark-zk fast 1 compiled-trace-v1 feacaf3f695bb9606b5e9b572fb4bc9066df1f6bde9e7793b84abd8ddfcde032
 shrinker stark-zk compact 1 compiled-trace-v1 c9fa983dcfa22246463ed42a8031174b1be1b61ee7f63791bd2e2d55d5baaa32
+shrinker stark balanced-lb5 4 lean-tiling2-v1 443b9d6e72955cb2de6d4bcb2cdc891ac7816dc83cad7dcfe3700c02d639253d
+shrinker stark fast-lb5 4 lean-tiling2-v1 ecb764e932dd9663c9d0e5fb800f9ca3e7854c80a920c7086b95deee75d7c733
+shrinker stark compact-lb5 4 lean-tiling2-v1 b7c49e633cbf15a53277fc6fbdb4d4e42d9d33fe39150fe95ec4098cc918acb7
+shrinker stark-zk balanced-lb5 4 lean-tiling2-v1 4697f6681956b6c9b6a3cfbdf043053053a6e559b38d523a2dc15bf2019d18c0
+shrinker stark-zk fast-lb5 4 lean-tiling2-v1 7182c5cd512b2be5811d4214000261d60d78effd00f103d52ca7d2c82514ab86
+shrinker stark-zk compact-lb5 4 lean-tiling2-v1 bbba507fc91011cc5410c3766f938ea1dbb8ca6fdae61eef00db0a37f9a7eab7

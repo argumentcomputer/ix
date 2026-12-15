@@ -32,6 +32,7 @@ use crate::{
   store::{
     claim_wrapper_bytes, decode_wrapper, load_cached_claim,
     persist_cached_claim, persist_claim_wrapper, read_store,
+    resolve_aggregate_cache_dir, resolve_store_dir,
   },
 };
 
@@ -325,10 +326,11 @@ impl Plan {
 pub struct Config {
   pub use_cache: bool,
   pub write_outputs: bool,
-  /// The content-addressed store; `None` is `~/.ix/store`.
+  /// The content-addressed store; `None` is `IX_STORE_DIR` or `~/.ix/store`.
   pub store_dir: Option<PathBuf>,
-  /// The aggregate cache; `None` is `AIUR_LANES_CACHE_DIR/aggregate`, or
-  /// `~/.ix/cache/aggregate`.
+  /// The aggregate cache; `None` is `AIUR_LANES_CACHE_DIR/aggregate`,
+  /// `IX_CACHE_DIR/aggregate`, `<store>/.cache/aggregate` when a custom
+  /// store is active, or `~/.ix/cache/aggregate`.
   pub cache_dir: Option<PathBuf>,
 }
 
@@ -443,22 +445,11 @@ pub fn run<B: Backend>(
         .into(),
     );
   }
-  let home = || {
-    std::env::var_os("HOME")
-      .map(PathBuf::from)
-      .ok_or_else(|| "no HOME environment variable".to_string())
-  };
-  let store_dir = match &cfg.store_dir {
-    Some(dir) => dir.clone(),
-    None => home()?.join(".ix").join("store"),
-  };
-  let cache_path = match &cfg.cache_dir {
-    Some(dir) => dir.clone(),
-    None => match std::env::var_os("AIUR_LANES_CACHE_DIR") {
-      Some(dir) => PathBuf::from(dir).join("aggregate"),
-      None => home()?.join(".ix").join("cache").join("aggregate"),
-    },
-  };
+  let store_dir = resolve_store_dir(cfg.store_dir.as_deref())?;
+  let cache_path = resolve_aggregate_cache_dir(
+    cfg.cache_dir.as_deref(),
+    cfg.store_dir.as_deref(),
+  )?;
   let cache_dir = cfg.use_cache.then_some(cache_path.as_path());
   let mut proven: Vec<Option<Proven<B::Proof>>> =
     plan.nodes.iter().map(|_| None).collect();

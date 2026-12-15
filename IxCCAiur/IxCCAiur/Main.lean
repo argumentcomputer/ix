@@ -1867,14 +1867,17 @@ def run (o : Options) : IO UInt32 := do
         IO.println s!"ground-check: ok (arity {abi.arity}, result {formatGroundResTy abi.result}, target {targetAddr.toHex}, {(← IO.monoMsNow) - gcStart} ms)"
         pure (some true)
     else if o.certifiedBuild && !o.paramsEntry then
+      -- The general driver theorems (`GeneralDriverSound`) need `groundCheckFront fr = .ok _`,
+      -- so a general certified build without grounding is refused rather than stamped
+      -- certified. `--params-entry` builds are covered by the translator binding instead.
       let gcStart ← IO.monoMsNow
       match CertifiedBuild.groundCheckFront front with
       | .ok (targetAddr, abi) =>
         IO.println s!"ground-check: ok (arity {abi.arity}, result {formatGroundResTy abi.result}, target {targetAddr.toHex}, {(← IO.monoMsNow) - gcStart} ms)"
         pure (some true)
       | .error reason =>
-        IO.println s!"ground-check: skipped ({reason}; pass --grounded-front to require grounding)"
-        pure (some false)
+        IO.eprintln s!"ixcc-aiur: ground-check failed closed (IxCC.Correct.groundCheck: {reason}; a certified general build requires grounding; pass --uncertified to build without it); no package written"
+        return 1
     else
       pure none
   if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||

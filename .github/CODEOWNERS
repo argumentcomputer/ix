@@ -2,6 +2,7 @@
 # key/artifact pins, and CI trust gates (IX-39).
 /tools/formal-aiur.keys @argumentcomputer/ix-reviewers
 /tools/ixvm-c*.json @argumentcomputer/ix-reviewers
+/tools/ep1-tiling2/ @argumentcomputer/ix-reviewers
 /Ix/Cert/Security/ClosureManifest.lean @argumentcomputer/ix-reviewers
 /Ix/Cert/ProgramBridge/Audit.lean @argumentcomputer/ix-reviewers
 /Ix/Cert/Aggr/RecursionAudit.lean @argumentcomputer/ix-reviewers
@@ -9,7 +10,7 @@
 /IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean @argumentcomputer/ix-reviewers
 /IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/NonVacuityWitnesses.lean @argumentcomputer/ix-reviewers
 /Scripts/CheckNonVacuityWitnesses.lean @argumentcomputer/ix-reviewers
-/IxCK/Kernel/Audit.lean @argumentcomputer/ix-reviewers
+/IxCK/Kernel/Audit/ @argumentcomputer/ix-reviewers
 /.github/workflows/ @argumentcomputer/ix-reviewers
 /.github/actions/ @argumentcomputer/ix-reviewers
 /Scripts/KernelReplay.lean @argumentcomputer/ix-reviewers
@@ -20,3 +21,7 @@
 /Scripts/CheckSharedLakePins.py @argumentcomputer/ix-reviewers
 /Scripts/CheckIxvmFir* @argumentcomputer/ix-reviewers
 /Scripts/VerifyIxvmTranslateClosure.sh @argumentcomputer/ix-reviewers
+/Ix/Cert/MultiStark/OuterCompiledPinned.lean @argumentcomputer/ix-reviewers
+/Ix/Cert/MultiStark/OuterTiling2CompiledPinned.lean @argumentcomputer/ix-reviewers
+/Scripts/VerifyEp1Elf.sh @argumentcomputer/ix-reviewers
+/Scripts/Ep1/elf-digests.txt @argumentcomputer/ix-reviewers

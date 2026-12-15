@@ -86,11 +86,11 @@ private def check : IO Nat := do
     let calls ← IO.mkRef 0
     let call := fun (args : Array String) (vars : Array (String × Option String)) => do
       calls.modify (· + 1)
-      IO.Process.output { cmd := ix.toString, args := #["check-lean", path.toString] ++ args, env := neutral ++ vars }
+      IO.Process.output { cmd := ix.toString, args := #["check", "kernel", path.toString] ++ args, env := neutral ++ vars }
     let expect := fun (out : IO.Process.Output) (code : UInt32) =>
       ensure (out.exitCode == code) s!"expected exit {code}, got {out.exitCode}\n{out.stdout}\n{out.stderr}"
     let row := fun (out : IO.Process.Output) =>
-      ((out.stdout.splitOn "\n").find? (·.startsWith "##check-lean## ")).map (·.splitOn " ")
+      ((out.stdout.splitOn "\n").find? (·.startsWith "##check## ")).map (·.splitOn " ")
     let checkRow := fun out passed failed covered => do
       let some fields := row out | throw (IO.userError s!"missing machine row: {out.stdout}")
       ensure (fields.length == 5 && fields[2]? == some (toString passed) &&
@@ -129,7 +129,7 @@ private def check : IO Nat := do
       ensure (out.stderr.contains name) s!"malformed setting {name} was silently ignored"
     for mode in [#[], #["--anon"]] do
       calls.modify (· + 1)
-      let args := #["check-lean", corrupt.toString] ++ mode
+      let args := #["check", "kernel", corrupt.toString] ++ mode
       let out ← IO.Process.output { cmd := ix.toString, args, env := neutral }
       expect out 1
       ensure (out.stderr.contains "hash mismatch") "CLI skipped byte authentication"
@@ -149,7 +149,7 @@ private def check : IO Nat := do
     let cleanPath := dir / "clean.ixe"
     IO.FS.writeBinFile cleanPath (← IO.ofExcept (Ixon.serEnv clean))
     calls.modify (· + 1)
-    let partialRun ← IO.Process.output { cmd := ix.toString, args := #["check-lean", cleanPath.toString], env := neutral }
+    let partialRun ← IO.Process.output { cmd := ix.toString, args := #["check", "kernel", cleanPath.toString], env := neutral }
     expect partialRun exitPartial
     ensure (partialRun.stdout.contains "partial check: the artifact carries no role binding")
       "partial whole run did not say so"
@@ -157,9 +157,9 @@ private def check : IO Nat := do
       runExit { wholeReport with targets := #[], rows := #[] } false == 0 &&
       (coverageNotice { wholeReport with targets := #[], rows := #[] } false).any (·.contains "selected checking only"))
       "partial-check exit or notice changed"
-    -- `--json`, `--json-name` and `--per-const`. A whole run writes one results row,
-    -- keyed by --json-name, and the per-record CSV, and exits as the same run
-    -- without --json does, the row's status naming the exit: 3 (`rejected`) with a
+    -- `--bench-out`, `--bench-name` and `--per-const`. A whole run writes one results row,
+    -- keyed by --bench-name, and the per-record CSV, and exits as the same run
+    -- without --bench-out does, the row's status naming the exit: 3 (`rejected`) with a
     -- failing subject, `exitPartial` (`partial`) for the clean unbound artifact.
     let results := dir / "results.json"
     let csv := dir / "perconst.csv"
@@ -179,11 +179,11 @@ private def check : IO Nat := do
         s!"per-const CSV header changed: {lines.head?}"
       return lines.length - 1
     reset ()
-    let jsonWhole ← call #["--json", results.toString, "--json-name", "fixture", "--per-const", csv.toString] #[]
+    let jsonWhole ← call #["--bench-out", results.toString, "--bench-name", "fixture", "--per-const", csv.toString] #[]
     expect jsonWhole 3
     ensure ((← status "fixture") == some "rejected" && (← row "env").isNone &&
       (← constants "fixture") == some wholeReport.records)
-      s!"whole --json row lost its key, status or record count: {← IO.FS.readFile results}"
+      s!"whole --bench-out row lost its key, status or record count: {← IO.FS.readFile results}"
     let some timings ← row "fixture" | throw (IO.userError "missing timing row")
     let seconds := fun k => IO.ofExcept (timings.getObjValAs? Float k)
     let wall ← seconds "check-time"
@@ -193,15 +193,15 @@ private def check : IO Nat := do
     reset ()
     calls.modify (· + 1)
     let partialJson ← IO.Process.output {
-      cmd := ix.toString, args := #["check-lean", cleanPath.toString, "--json", results.toString], env := neutral }
+      cmd := ix.toString, args := #["check", "kernel", cleanPath.toString, "--bench-out", results.toString], env := neutral }
     expect partialJson exitPartial
-    ensure ((← status "env") == some "partial") "unbound whole --json row missing or not partial"
-    -- One full-closure row per selected name, keyed after `<json-name>/`, and one
-    -- CSV over every per-name run; --json-name and --per-const are honoured.
+    ensure ((← status "env") == some "partial") "unbound whole --bench-out row missing or not partial"
+    -- One full-closure row per selected name, keyed after `<bench-name>/`, and one
+    -- CSV over every per-name run; --bench-name and --per-const are honoured.
     reset ()
     let names := dir / "names.txt"
     IO.FS.writeFile names "CliAlias0\nRejectedSubject\n"
-    let perName ← call #["--consts-file", names.toString, "--json", results.toString, "--json-name", "fx",
+    let perName ← call #["--consts-file", names.toString, "--bench-out", results.toString, "--bench-name", "fx",
       "--per-const", csv.toString] #[]
     expect perName 3
     ensure ((← status "fx/CliAlias0") == some "ok" && (← status "fx/RejectedSubject") == some "rejected" &&
@@ -213,23 +213,23 @@ private def check : IO Nat := do
     -- An anonymous run resolves Lean names too; a name that resolves to nothing is
     -- reported and the others still run, with the usage exit.
     reset ()
-    let anonRows ← call #["--anon", "--consts", "CliAlias0,missing", "--json", results.toString] #[]
+    let anonRows ← call #["--anon", "--consts", "CliAlias0,missing", "--bench-out", results.toString] #[]
     expect anonRows 2
     ensure ((← status "CliAlias0") == some "ok" && (← row "missing").isNone &&
       anonRows.stderr.contains "missing: unresolved")
       s!"unresolved name aborted the per-name rows\n{anonRows.stderr}"
-    expect (← call #["--consts", "CliAlias0", "--json", results.toString, "--fail-out", failures.toString] #[]) 2
+    expect (← call #["--consts", "CliAlias0", "--bench-out", results.toString, "--fail-out", failures.toString] #[]) 2
     -- `--allow-declined`: record-check mode reports `decline` and `blocked`
     -- (when no record was rejected), skips whole-artifact admission, still
     -- fails with exit 3 / `rejected` on `reject`, and rejects host-statement output.
     reset ()
     let declinedOk ← call #["--allow-declined", "--consts",
-      String.intercalate "," [label "fidelityAxiom", "BlockedSubject"], "--json", results.toString] #[]
+      String.intercalate "," [label "fidelityAxiom", "BlockedSubject"], "--bench-out", results.toString] #[]
     expect declinedOk exitUnsupported
     ensure ((← status (label "fidelityAxiom")) == some "unsupported" && (← status "BlockedSubject") == some "unsupported")
       s!"--allow-declined did not report unsupported rows: {← IO.FS.readFile results}"
     reset ()
-    let declinedReject ← call #["--allow-declined", "--json", results.toString, "--json-name", "fixture"] #[]
+    let declinedReject ← call #["--allow-declined", "--bench-out", results.toString, "--bench-name", "fixture"] #[]
     expect declinedReject 3
     ensure ((← status "fixture") == some "rejected")
       s!"--allow-declined hid a kernel reject: {← IO.FS.readFile results}"
@@ -237,7 +237,7 @@ private def check : IO Nat := do
     calls.modify (· + 1)
     let cleanDeclined ← IO.Process.output {
       cmd := ix.toString,
-      args := #["check-lean", cleanPath.toString, "--allow-declined", "--json", results.toString],
+      args := #["check", "kernel", cleanPath.toString, "--allow-declined", "--bench-out", results.toString],
       env := neutral }
     expect cleanDeclined exitPartial
     ensure ((← status "env") == some "partial" &&
@@ -245,7 +245,7 @@ private def check : IO Nat := do
       s!"--allow-declined whole run failed to mark partial coverage: {← IO.FS.readFile results}\n{cleanDeclined.stdout}"
     expect (← call #["--allow-declined", "--host-store"] #[]) 2
     let count ← calls.get
-    IO.println s!"check-lean CLI: {count} process controls; modes, exact aliases/cap, all five outcomes, fail-out, usage/infra exits, --json/--json-name/--per-const rows passed"
+    IO.println s!"check kernel CLI: {count} process controls; modes, exact aliases/cap, all five outcomes, fail-out, usage/infra exits, --bench-out/--bench-name/--per-const rows passed"
     return count
   finally
     IO.FS.removeDirAll dir

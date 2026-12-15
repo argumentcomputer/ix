@@ -1,11 +1,11 @@
 # Installing and Building Ix 0.5.0
 
-Ix 0.5.0 (Lean `4.34.1`, CertiFRI `d2ea2677`) ships three primary executables:
+Ix 0.5.0 (Lean `4.34.1`, CertiFRI `8a3e63d9`) ships three primary executables:
 
 | Binary | Role | Typical size | CUDA / Prover linked |
 |---|---|---:|---|
-| `ixck` | Standalone certified Lean kernel checker and host admission verifier (`check`, `verify-host`; `--version` reports `ixck [4.34.1\|0.5.0]`) | ~148 MB | Neither (CPU-only) |
-| `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI (`--version` reports `4.34.1\|0.5.0`) | ~653 MB | CPU default; CUDA opt-in via `IX_CUDA=1` |
+| `ixck` | Standalone certified Ixon kernel checker (IxCK) and host admission verifier (`check`, `verify-host`; `--version` reports `4.34.1\|0.5.0`) | ~149 MB | Neither (CPU-only) |
+| `ix` | Compiler, `.ix` frontend (`ix elab`), sharder, prover, aggregator, transparent STARK shrinker, verifier, and `ix margin` CLI (`--version` reports `4.34.1\|0.5.0`) | ~705 MB (CPU build) | CPU default; CUDA opt-in via `IX_CUDA=1` |
 | `ixcc` | Certified Lean-to-x86-64 compiler (`IxCC/`, `0` native externs, supports grounded standard-input executables) | — | CPU-only |
 
 ## 1. Prerequisites
@@ -38,6 +38,15 @@ nix build .#ixcc-cli
 # Or enter a dev shell with Lean, Rust, and system libraries on PATH
 nix develop
 ```
+
+Without `--outer-vk` and `--outer-meta`, `ix verify` checks a multi-hop (`lean-tiling2-v1`) shrunk
+proof against the pinned outer verifying keys and metadata in the directory `IX_TILING2_OUTER_DIR`
+(the six `outer-stark-*.vk` files and `outer-meta.json` of `tools/ep1-tiling2/`), or, when it is
+unset, in `tools/ep1-tiling2/` of the checkout `ix` finds (`IX_ROOT`, the checkout it was built in,
+or the working directory). The Nix package installs these files and its `ix` wrapper sets
+`IX_TILING2_OUTER_DIR` to them; for another installed `ix`, copy the directory and set the
+variable. Each file must match the BLAKE3 digest compiled into `ix` from
+`tools/ep1-tiling2/manifest.json`, so the directory itself is not trusted.
 
 ## 4. Building from Source with Lake and Cargo
 
@@ -86,7 +95,7 @@ IX_FORMAL_COMPILED_TRACE=1 lake build ix
 
 Lake auto-detects installed GPU SM architectures; set `MULTI_STARK_CUDA_ARCHS` explicitly for cross-builds (for example `120` for Blackwell or `80` for Ampere/CI).
 
-CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via `$ORIGIN/../lib`. If you copy `.lake/build/bin/ix` out of the build tree, copy `.lake/build/lib/` beside it. If building under a Nix toolchain on a non-NixOS Linux host, see the `LD_PRELOAD` note in [aiur-gpu-proving.md](aiur-gpu-proving.md#1-building-for-cuda).
+CUDA builds place `libmulti_stark_cuda.so` in `.lake/build/lib/` and load it via `$ORIGIN/../lib`. If you copy `.lake/build/bin/ix` out of the build tree, copy `.lake/build/lib/` beside it. A binary linked by the Nix Rust toolchain on a non-NixOS Linux host runs on Nix glibc, whose loader does not search `/usr/lib/x86_64-linux-gnu`; the CUDA runtime then fails to open `libcuda.so.1` and reports "CUDA driver version is insufficient" (error 35). Give it the driver library and the matching `libstdc++`, and nothing else: `export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libcuda.so.1` and `export LD_LIBRARY_PATH="$(dirname "$(gcc -print-file-name=libstdc++.so.6)"):$LD_LIBRARY_PATH"`. Binaries built with the host toolchain need neither. (This note is restored from the removed GPU guide and was not re-tested for this release.)
 
 ### Build `ixcc` (certified Lean-to-x86-64 compiler)
 
@@ -105,7 +114,7 @@ lake env lean --run Scripts/CheckFormalKeys.lean
 
 # Verify versions and standalone checker help
 .lake/build/bin/ix --version      # 4.34.1|0.5.0
-.lake/build/bin/ixck --version    # ixck [4.34.1|0.5.0]
+.lake/build/bin/ixck --version    # 4.34.1|0.5.0
 .lake/build/bin/ixck --help
 ```
 

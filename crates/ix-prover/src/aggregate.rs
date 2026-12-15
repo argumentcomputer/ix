@@ -776,6 +776,8 @@ pub struct LaneConfig {
   /// Planner options of every proof; the device and RAM budget are the
   /// lane's.
   pub options: Options,
+  /// Optional override for the content-addressed store directory.
+  pub store_dir: Option<PathBuf>,
 }
 
 /// What a lane run proved: the verified root and the trace shards of the claim
@@ -1234,6 +1236,9 @@ pub struct Formal {
     Mutex<Option<(Option<Address>, Arc<crate::lazy_assumed::RoleMaps>)>>,
   /// Trace shards of every claim proof this backend made.
   claim_trace_shards: AtomicUsize,
+  /// Refuse an `IxVM` proof of more than one trace shard (see
+  /// [`Self::with_single_trace_shard_ixvm`]).
+  single_trace_shard_ixvm: bool,
   /// Background dropper keeping 20–50 GiB record deallocation off the GPU
   /// proving worker thread.
   dropper: BackgroundDropper,
@@ -1364,8 +1369,43 @@ impl Formal {
       lazy_assumed_cache,
       role_maps_cache: Mutex::new(None),
       claim_trace_shards: AtomicUsize::new(0),
+      single_trace_shard_ixvm: false,
       dropper: BackgroundDropper::new(),
     })
+  }
+
+  /// Require every `IxVM` proof this backend proves, or loads to be joined,
+  /// to be one trace shard. On IxVM-A with dynamic-VK aggregation the
+  /// aggregator's in-circuit admission check
+  /// (`StarkVerifier::assert_unsegmented_rom_shards_ok`) flags the IxVM-A
+  /// key as carrying an unsegmented ROM, so a join of a multi-trace-shard
+  /// claim proof fails, although native verification accepts the proof.
+  /// Refusing at planning and load time stops the run before the claim is
+  /// proven, instead of at the first join.
+  pub fn with_single_trace_shard_ixvm(mut self, on: bool) -> Self {
+    self.single_trace_shard_ixvm = on;
+    self
+  }
+
+  /// With [`Self::with_single_trace_shard_ixvm`], an `IxVM` proof `what` of
+  /// `shards` trace shards cannot be joined.
+  fn check_ixvm_trace_shards(
+    &self,
+    what: &str,
+    shards: usize,
+  ) -> Result<(), String> {
+    if !self.single_trace_shard_ixvm || shards <= 1 {
+      return Ok(());
+    }
+    Err(format!(
+      "{what} needs {shards} trace shards, but IxVM-A aggregation joins \
+       only single-trace-shard IxVM proofs: its in-circuit admission check \
+       treats the IxVM-A key as carrying an unsegmented ROM. Re-shard into \
+       smaller claims (`ix shard --ixvm-a --shards N` with a larger N) so \
+       each fits one trace shard (a binding proof must fit one too, or pass \
+       --no-assume-binding), prove the claims without --aggregate, or use \
+       the default IxVM-C route"
+    ))
   }
 
   /// Apply an explicit process-wide `--max-ram` budget (bytes; `0` means
@@ -1781,6 +1821,13 @@ impl Formal {
       .map(|_| lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner));
     lane.prepare_for_prover(kind);
     let options = self.lane_options(lane, single_shard, workspace);
+    if matches!(kind, ChildKind::Ixvm) && self.single_trace_shard_ixvm {
+      let shards = match prepared.cached_plan(&options) {
+        Some(plan) => plan.shards,
+        None => prover.plan_record(prepared.record(), &options, 0)?.shards,
+      };
+      self.check_ixvm_trace_shards("the claim", shards)?;
+    }
     let proof = prove_prepared_with_verify(
       prover,
       &lane.pool,
@@ -2846,15 +2893,21 @@ impl Backend for Formal {
         }
       }
     };
+    let options = self.lane_options(lane, false, self.workspace);
     let prepared = self.prepare_host(
       lane,
       ChildKind::Ixvm,
       record,
       self.ixvm_entry,
       &args,
-      &self.lane_options(lane, false, self.workspace),
+      &options,
       Some(reservation),
     )?;
+    if let Some(plan) = prepared.cached_plan(&options) {
+      self
+        .check_ixvm_trace_shards("the claim", plan.shards)
+        .map_err(PrepareFailure::Other)?;
+    }
     Ok(ClaimRecord { claim: expected.clone(), claim_bytes, prepared })
   }
 
@@ -3143,6 +3196,7 @@ impl Backend for Formal {
         &batch,
         self.ixvm_row_cap,
       )?;
+      self.check_ixvm_trace_shards("an IxVM proof", batch.proofs.len())?;
     }
     let t_verify = Instant::now();
     verifier.verify_batch(entry, &args, &[], &batch)?;
@@ -3231,6 +3285,8 @@ pub struct AggregateConfig {
   /// the supplied claims assume their binding and the root discharges it.
   pub binding_proof: Option<Address>,
   pub options: Options,
+  /// Optional override for the content-addressed store directory.
+  pub store_dir: Option<PathBuf>,
 }
 
 fn store_address(hex: &str) -> Result<Address, String> {
@@ -3255,6 +3311,9 @@ pub fn aggregate(
     config.options.clone(),
   )?
   .with_eager_prover(ChildKind::Aggr);
+  // As in `prove_lanes`: the supplied IxVM-A claim proofs are joined.
+  let single = backend.is_ixvm_a && backend.ixvm_vk_mode == IxvmVkMode::Dynamic;
+  let backend = backend.with_single_trace_shard_ixvm(single);
   let controller = aggregate_controller::aggregate::Config {
     lanes: config.lanes,
     exec_ahead: config.exec_ahead,
@@ -3276,7 +3335,7 @@ pub fn aggregate(
       (None, Some(bytes)) => Some(BindingSource::Bytes(bytes)),
       (None, None) => None,
     },
-    store_dir: None,
+    store_dir: config.store_dir.clone(),
     cache_dir: None,
   };
   aggregate_controller::aggregate::run(
@@ -3305,6 +3364,12 @@ pub fn prove_lanes(
     config.options.clone(),
   )?
   .with_max_ram_bytes(config.max_ram_bytes)?;
+  // IxVM-A claims are joined by the dynamic-VK aggregator, which admits
+  // only one trace shard per IxVM-A proof; a claims-only run joins nothing.
+  let single = !config.claims_only
+    && backend.is_ixvm_a
+    && backend.ixvm_vk_mode == IxvmVkMode::Dynamic;
+  let backend = backend.with_single_trace_shard_ixvm(single);
   let mut controller = lanes::Config::new(
     config.lanes,
     config.max_ram_bytes,
@@ -3319,6 +3384,7 @@ pub fn prove_lanes(
   controller.select = config.select.clone();
   controller.assume_binding = config.assume_binding;
   controller.binding_proof = config.binding_proof.clone();
+  controller.store_dir = config.store_dir.clone();
   let text = lanes::run(&controller, &backend, env, &config.manifest)?;
   if !config.claims_only {
     return Ok(LaneResult::Root(
@@ -3351,6 +3417,8 @@ pub struct CatalogConfig {
   pub use_cache: bool,
   pub write_outputs: bool,
   pub options: Options,
+  /// Optional override for the content-addressed store directory.
+  pub store_dir: Option<PathBuf>,
 }
 
 /// `ix aggregate --ixc` for the formal provers: every join of the catalog's
@@ -3366,7 +3434,7 @@ pub fn aggregate_catalog(
   let controller = catalog::Config {
     use_cache: config.use_cache,
     write_outputs: config.write_outputs,
-    store_dir: None,
+    store_dir: config.store_dir.clone(),
     cache_dir: None,
   };
   let proofs: Vec<String> = config.proofs.iter().map(Address::hex).collect();
@@ -4196,6 +4264,21 @@ mod tests {
           .abs()
           < f64::EPSILON
       );
+      // Any trace-shard count passes unless one trace shard is required.
+      assert!(formal.check_ixvm_trace_shards("the claim", 3).is_ok());
+      let single = Formal::new(
+        &ixvm_sys,
+        &aggr_sys,
+        1,
+        None,
+        Options { max_ram_bytes: Some(2 << 30), ..Options::default() },
+      )
+      .unwrap()
+      .with_single_trace_shard_ixvm(true);
+      assert!(single.check_ixvm_trace_shards("the claim", 1).is_ok());
+      let error = single.check_ixvm_trace_shards("the claim", 2).unwrap_err();
+      assert!(error.contains("2 trace shards"), "{error}");
+      drop(single);
 
       let lanes = formal.lanes(1).unwrap();
       let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);

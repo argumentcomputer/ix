@@ -2514,7 +2514,8 @@ theorem outerCompact_outerKeyCheck_stdQro61_5
     ∃ P pre k,
       Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
-      (pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∧
+      ((pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∨
+        (pre = .balancedLb5 ∨ pre = .fastLb5 ∨ pre = .ultraZkLb5)) ∧
       CertiFri.P3.Wire.decodeKey key = some k ∧
       (P.keyChecksOneShardNoFixed pre k true = true ∨
         ∃ T, Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
@@ -2527,7 +2528,9 @@ theorem outerCompact_outerKeyCheck_stdQro61_5
     cases hpre : Ix.Cert.MultiStark.OuterCompact.outerPreset profile with
     | none => simp [hP, hpre] at hk
     | some pre =>
-      have hpre_mem : pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk := by
+      have hpre_mem :
+          (pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∨
+            (pre = .balancedLb5 ∨ pre = .fastLb5 ∨ pre = .ultraZkLb5) := by
         unfold Ix.Cert.MultiStark.OuterCompact.outerPreset at hpre
         split at hpre <;> cases hpre <;> simp
       cases hd : CertiFri.P3.Wire.decodeKey key with
@@ -2715,13 +2718,16 @@ private theorem keyChecksOneShardImported_of_outerKeyCheckPinnedVk_local
     ∃ P pre,
       Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
-      (pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∧
+      ((pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∨
+        (pre = .balancedLb5 ∨ pre = .fastLb5 ∨ pre = .ultraZkLb5)) ∧
       P.keyChecksOneShardImported pre key T false true = true := by
   obtain ⟨P, pre, k', sys', hP, hpre, hdec', hsys', hw, hck, -, hsysOk, hgate⟩ :=
     Ix.Cert.MultiStark.OuterCompact.outerKeyCheckPinnedVk_spec hk
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
-  have hpre_mem : pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk := by
+  have hpre_mem :
+      (pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∨
+        (pre = .balancedLb5 ∨ pre = .fastLb5 ∨ pre = .ultraZkLb5) := by
     unfold Ix.Cert.MultiStark.OuterCompact.outerPreset at hpre
     split at hpre <;> cases hpre <;> simp
   refine ⟨P, pre, hP, hpre, hpre_mem, ?_⟩
@@ -2818,11 +2824,17 @@ theorem outerCompact_outerKeyCheckPinnedVk_stdQroFull
             2 * ((Nv + NT : ℕ) : ℝ) / (Fintype.card (PinnedSpongeAns fslots slots width) : ℝ) := by
   obtain ⟨P, pre, hP, hpre, hpre_mem, hchk⟩ :=
     keyChecksOneShardImported_of_outerKeyCheckPinnedVk_local hk hdec hsys hT hRoot
-  obtain ⟨k', sys', hdec', hsys', hkw, hbound⟩ :=
-    stdQroFull_verifyCompactSingle_imported_checked pre hpre_mem hchk
-  rw [hdec] at hdec'; cases hdec'
-  rw [hsys] at hsys'; cases hsys'
-  exact ⟨P, pre, hP, hpre, hkw, hbound⟩
+  rcases hpre_mem with hlb4 | hlb5
+  · obtain ⟨k', sys', hdec', hsys', hkw, hbound⟩ :=
+      stdQroFull_verifyCompactSingle_imported_checked pre hlb4 hchk
+    rw [hdec] at hdec'; cases hdec'
+    rw [hsys] at hsys'; cases hsys'
+    exact ⟨P, pre, hP, hpre, hkw, hbound⟩
+  · obtain ⟨k', sys', hdec', hsys', hkw, hbound⟩ :=
+      stdQroFull_verifyCompactSingle_lb5_imported_checked pre hlb5 hchk
+    rw [hdec] at hdec'; cases hdec'
+    rw [hsys] at hsys'; cases hsys'
+    exact ⟨P, pre, hP, hpre, hkw, hbound⟩
 
 /-- **Decision #7 Pinned-VK transparent outer compact `61.5`-bit standard-QRO theorem**:
 discharged directly from `OuterCompact.outerKeyCheckPinnedVk` + offline-certified fixed traces
@@ -2883,11 +2895,17 @@ theorem outerCompact_outerKeyCheckPinnedVk_stdQro61_5
           (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   obtain ⟨P, pre, hP, hpre, hpre_mem, hchk⟩ :=
     keyChecksOneShardImported_of_outerKeyCheckPinnedVk_local hk hdec hsys hT hRoot
-  obtain ⟨k', sys', hdec', hsys', hkw, hbound⟩ :=
-    stdQro61_5_verifyCompactSingle_imported_checked pre hpre_mem hchk
-  rw [hdec] at hdec'; cases hdec'
-  rw [hsys] at hsys'; cases hsys'
-  exact ⟨P, pre, hP, hpre, hkw, hbound⟩
+  rcases hpre_mem with hlb4 | hlb5
+  · obtain ⟨k', sys', hdec', hsys', hkw, hbound⟩ :=
+      stdQro61_5_verifyCompactSingle_imported_checked pre hlb4 hchk
+    rw [hdec] at hdec'; cases hdec'
+    rw [hsys] at hsys'; cases hsys'
+    exact ⟨P, pre, hP, hpre, hkw, hbound⟩
+  · obtain ⟨k', sys', hdec', hsys', hkw, hbound⟩ :=
+      stdQro61_5_verifyCompactSingle_lb5_imported_checked pre hlb5 hchk
+    rw [hdec] at hdec'; cases hdec'
+    rw [hsys] at hsys'; cases hsys'
+    exact ⟨P, pre, hP, hpre, hkw, hbound⟩
 
 /-- **Decision #7 Pinned-VK hiding (`--stark-zk`) outer compact full-cap (`~61.7`-bit) standard-QRO
 theorem**: discharged directly from `OuterCompact.outerZkKeyCheckPinnedVk` + offline-certified

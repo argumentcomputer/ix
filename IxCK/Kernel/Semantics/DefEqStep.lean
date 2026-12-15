@@ -7,7 +7,7 @@ public import IxCK.Kernel.Semantics.Kit
 /-!
 # `CheckStep2`, the definitional-equality quarter — Tier A clauses
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161:
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2:
 every theorem here is pure `interp` algebra — no `EnvS`, no
 environment invariant, no claim carrier — and BOTH lanes' definitional
 -equality quarters consume it.  Path and module name changed; the Lean

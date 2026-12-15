@@ -126,11 +126,14 @@ def main (argv : List String) : IO UInt32 := do
       #[("IX_AIUR_ARTIFACT", some artifacts[0]!.toString), ("IX_IXVM_COMPILED_ARTIFACT", none)]
     else
       #[("IX_IXVM_COMPILED_ARTIFACT", some artifacts[0]!.toString), ("IX_AIUR_ARTIFACT", none)]
-  let backendFlags : Array String := if ixvmA then #["--ixvm-a"] else #[]
-  let oppositeBackendFlags : Array String := if ixvmA then #[] else #["--ixvm-a"]
+  let backendFlags : Array String := if ixvmA then #["--backend", "ixvm-a"] else #[]
+  let oppositeBackendFlags : Array String := if ixvmA then #[] else #["--backend", "ixvm-a"]
+  -- The two claims validate their binding in-claim, on both routes: on IxVM-C
+  -- a two-shard `--aggregate` would otherwise prove a binding first.
+  let bindingFlags : Array String := #["--no-assume-binding"]
   let aggrPathStr := artifacts[2]!.toString
   let isFixedAggr := mentions aggrPathStr "fixed-ixvm" || mentions aggrPathStr "aggregation-c"
-  let aggrFlags : Array String := if !ixvmA && !isFixedAggr && !pinned then #["--dynamic-aggr"] else #[]
+  let aggrFlags : Array String := if !ixvmA && !isFixedAggr && !pinned then #["--aggr-mode", "dynamic"] else #[]
   -- Keep the dynamic artifact for the independent key checks. Resolve
   -- the compiled release verifier by its committed identity through the
   -- production CLI, including on a cache miss.
@@ -161,13 +164,13 @@ def main (argv : List String) : IO UInt32 := do
     let tiny := tinyPath.toString
     let ix := ixBinary.toString
     let manifest := (out / "two.ixes").toString
-    let _ ← run c "partition" #[ix, "shard", tiny, "--shards", "2", "--out", manifest]
+    let _ ← run c "partition" #[ix, "shard", "split", tiny, "--shards", "2", "--out", manifest]
 
     -- Under a 1 KiB record ceiling every claim is bisected down to one
     -- atomic block that still does not fit, which must stop the run.
     let failedManifest := out / "failed.ixes"
-    let text ← run c "ceiling-failure" (#[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--no-cache", "--no-index",
-        "--ixe", tiny, "--ixes", manifest, "--trace-shards", "--jobs", "2", "--exec-jobs", "2",
+    let text ← run c "ceiling-failure" (#[ix, "prove", "env", tiny] ++ backendFlags ++ aggrFlags ++ bindingFlags ++ #["--aggregate", "--no-cache", "--no-index",
+        "--ixes", manifest, "--trace-shards", "--jobs", "2", "--exec-jobs", "2",
         "--max-ram", "16", "--out-ixes", failedManifest.toString])
       #[("AIUR_RECORD_MAX_BYTES", some "1024"),
         ("AIUR_HOST_WORKSPACE_BYTES", some (toString (4 * 2 ^ 30))),
@@ -180,7 +183,7 @@ def main (argv : List String) : IO UInt32 := do
     -- Every join structural: proves, passes the composed verdict, verifies
     -- independently, and resumes from the aggregate cache.
     let structuralManifest := (out / "structural.ixes").toString
-    let structural := #[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--structural-above", "0", "--ixe", tiny,
+    let structural := #[ix, "prove", "env", tiny] ++ backendFlags ++ aggrFlags ++ bindingFlags ++ #["--aggregate", "--structural-above", "0",
       "--ixes", manifest, "--trace-shards", "--jobs", "2", "--exec-jobs", "2", "--max-ram", "64",
       "--out-ixes", structuralManifest]
     -- Keep the fixed-key compiled controller inside the same 64 GiB
@@ -220,7 +223,7 @@ def main (argv : List String) : IO UInt32 := do
 
     -- The claims alone: one line per claim, each a verified proof.
     let claimsManifest := (out / "claims.ixes").toString
-    let text ← run c "claims-only" (#[ix, "prove"] ++ backendFlags ++ #["--ixe", tiny, "--ixes", manifest, "--jobs", "2",
+    let text ← run c "claims-only" (#[ix, "prove", "env", tiny] ++ backendFlags ++ #["--ixes", manifest, "--jobs", "2",
       "--exec-jobs", "2", "--max-ram", "64", "--no-index", "--out-ixes", claimsManifest]) cpuEnv
     let claims := claimLines text
     unless claims.size == 2 do
@@ -231,7 +234,7 @@ def main (argv : List String) : IO UInt32 := do
 
     if pipeline then
       let finalManifest := (out / "final.ixes").toString
-      let mut command := #[ix, "prove"] ++ backendFlags ++ aggrFlags ++ #["--aggregate", "--ixe", tiny, "--ixes", manifest,
+      let mut command := #[ix, "prove", "env", tiny] ++ backendFlags ++ aggrFlags ++ bindingFlags ++ #["--aggregate", "--ixes", manifest,
         "--trace-shards", "--shard-rows", "4194304", "--max-ram", toString pipelineRam,
         "--exec-jobs", "2", "--out-ixes", finalManifest]
       if gpu then

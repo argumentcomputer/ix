@@ -467,6 +467,18 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("tools/ixvm-c-pgo.json", "kernel"),
   ("tools/ixvm-c-pgo.json", "formal"),
   ("tools/ixvm-c-pgo.json", "ixcc-aiur"),
+  -- The `lean-tiling2-v1` outer keys behind the six `4 lean-tiling2-v1` pins: `ix` embeds
+  -- the manifest (`FormalTiling2Keys`), and `CheckFormalKeys --check` re-derives the pins.
+  ("tools/ep1-tiling2/manifest.json", "host"),
+  ("tools/ep1-tiling2/manifest.json", "kernel"),
+  ("tools/ep1-tiling2/manifest.json", "formal"),
+  ("tools/ep1-tiling2/outer-meta.json", "host"),
+  ("tools/ep1-tiling2/outer-meta.json", "formal"),
+  ("tools/ep1-tiling2/outer-stark-balanced-lb5.vk", "host"),
+  ("tools/ep1-tiling2/outer-stark-balanced-lb5.vk", "formal"),
+  ("FormalTiling2Keys.lean", "host"),
+  ("FormalTiling2Keys.lean", "kernel"),
+  ("FormalTiling2Keys.lean", "formal"),
   ("Scripts/CheckTcbDisjointness.lean", "host"),
   ("Scripts/CheckTcbDisjointness.lean", "formal"),
   ("Scripts/CheckTcbDisjointness.lean", "ixcc-aiur"),

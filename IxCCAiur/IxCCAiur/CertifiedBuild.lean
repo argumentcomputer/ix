@@ -60,6 +60,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.CertifiedBuild
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program FunId)
 open IxCC.Fir.Shape (ShapeCert)
@@ -2086,7 +2090,7 @@ theorem bigLoweredWorld_of_checkUnfused {F : Type} [Field F] [DecidableEq F]
     (fc : TypedGadgets.FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
-    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (s : Generic.Source F)
     (hchk : checkUnfusedBigLoweredWorld s lp plan boundFids = true) :
     BigNatWholeProof.BigLoweredWorld P cert sched lp plan s.world boundFids := by
@@ -2095,7 +2099,7 @@ theorem bigLoweredWorld_of_checkUnfused {F : Type} [Field F] [DecidableEq F]
   have hall : ∀ g ∈ lp.program.functions,
       (!LinkPasses.isUnboundFnNameB boundFids g.name || World.checkFunction s g) = true :=
     List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)

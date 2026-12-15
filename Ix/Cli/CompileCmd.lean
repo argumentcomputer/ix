@@ -9,7 +9,7 @@ public import Ix.Meta
 public import Ix.TracingTexray
 public import Ix.Benchmark.Results
 public import Ix.Cli.ConstsFile
-public import Ix.Cli.ValidateCmd
+public import Ix.Cli.Options
 public import Ix.Compile.Equations
 public import Ix.Compile.CircuitContract
 public import Ix.Compile.CircuitContract.IxonMeta
@@ -25,6 +25,7 @@ public section
 open System (FilePath)
 open Ix.EnvScope
 open Ix.Cli (rootCausesFirst rootOf statusOf)
+open Ix.Cli.Options
 
 private def defaultOutPathFor (pathStr : String) : String :=
   let path := FilePath.mk pathStr
@@ -93,7 +94,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
 
   let some path := p.positionalArg? "path"
     | p.printError "error: must specify <path> to a Lean source file"
-      return 1
+      return exitUsage
   let pathStr := path.as! String
   let outPath : String :=
     (p.flag? "out").map (·.as! String) |>.getD (defaultOutPathFor pathStr)
@@ -148,7 +149,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   let constsSeeds ← Ix.Cli.ConstsFile.gather p
   if !constsSeeds.isEmpty && (p.flag? "module").isSome then
     p.printError "error: --consts/--consts-file and --module are mutually exclusive"
-    return 1
+    return exitUsage
   -- With each list, whether it is the whole import environment (the default
   -- scope, as `compile-lean` without `--local`), whose compile publishes every
   -- role: that compile prefetches every role's certificates. With them, the
@@ -157,7 +158,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     if p.hasFlag "local" then do
       if !constsSeeds.isEmpty || (p.flag? "module").isSome || !excludeSet.isEmpty then
         p.printError "error: --local excludes --consts/--consts-file, --module and --exclude"
-        return 1
+        return exitUsage
       let closed := localConstList fe
       IO.println s!"[compile] local: {closed.length} constants (the file's own and their dependencies)"
       let own := leanEnv.constants.toList.filterMap fun (n, _) =>
@@ -229,15 +230,15 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   for (on, off) in [("equations", "no-equations"), ("word-equations", "no-word-equations")] do
     if p.hasFlag on && p.hasFlag off then
       p.printError s!"error: --{on} and --{off} contradict each other"
-      return 1
+      return exitUsage
   let selected := p.hasFlag "local" || !constsSeeds.isEmpty || ((p.flag? "module").isSome && !wholeEnv)
   let equations := p.hasFlag "equations" || (selected && !p.hasFlag "no-equations")
   if (p.flag? "equations-out").isSome && !equations then
     p.printError "error: --equations-out needs equations (the default for a selected closure, or --equations)"
-    return 1
+    return exitUsage
   if p.hasFlag "word-equations" && !equations then
     p.printError "error: --word-equations needs equations (the default for a selected closure, or --equations)"
-    return 1
+    return exitUsage
   let wantCircuitSchedule := (p.flag? "circuit-schedule-out").isSome
   let wantCircuitGuesses := (p.flag? "circuit-guesses-out").isSome
   let hasRegisteredCircuitAttrs :=
@@ -253,7 +254,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       pure (closed, checkers.toList)
     else pure (constList, [])
 
-  let (leanEnv, constList, unfoldings) ← if equations then do
+  let (leanEnv, constList, unfoldings, equationsSidecar?) ← if equations then do
       let (env, closed, found, failed) ←
         Ix.Compile.Equations.close leanEnv (constList.map (·.1))
           (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
@@ -265,10 +266,9 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       let sidecar := (p.flag? "equations-out").map (·.as! String)
         |>.getD (outPath ++ ".equations.json")
       let theorems := Ix.Compile.Equations.theorems (closed.map (·.1))
-      IO.FS.writeFile sidecar
-        ((Ix.Compile.Equations.toJson found theorems failed).pretty ++ "\n")
-      pure (env, closed, found.toList.map fun a => (a.definition, a.equation))
-    else pure (leanEnv, constList, [])
+      let payload := (Ix.Compile.Equations.toJson found theorems failed).pretty ++ "\n"
+      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)), some (sidecar, payload))
+    else pure (leanEnv, constList, [], none)
 
   let totalConsts := constList.length
   println! "Total constants: {totalConsts}"
@@ -276,7 +276,7 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- Window the tree-RSS sampler around the compile so the row's peak-rss
   -- is the compile step's own high-water (the loaded Lean env is still in
   -- the baseline — RSS is absolute).
-  let benched := (p.flag? "json").isSome
+  let benched := (p.flag? "bench-out").isSome
   if benched then
     TracingTexray.startSampler
     TracingTexray.resetPeakTreeRss
@@ -335,6 +335,8 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
             pure embedded
         else pure bytes
       Ix.RoleBinding.Compile.writeAtomic (FilePath.mk outPath) finalBytes
+      if let some (sidecar, payload) := equationsSidecar? then
+        writeAtomicString sidecar payload
       let nameToAddr : Std.HashMap Lean.Name String :=
         if wantCircuitSchedule || wantCircuitGuesses then
           nameToRawAddr.fold (init := {}) fun m k addr =>
@@ -428,10 +430,22 @@ serialized the grounded subset ({status.named} named, \
     if failClosed then
       return 1
 
-  println! "Compiled and wrote {fmtBytes size} env to {outPath} in {elapsed.formatMs}"
-  IO.println s!"##benchmark## {elapsed} {size} {totalConsts}"
-  if let some flag := p.flag? "json" then
-    let key := (p.flag? "json-name").map (·.as! String)
+  if p.hasFlag "json" then
+    IO.println (Lean.Json.mkObj [
+      ("ok", Lean.Json.bool true),
+      ("output", Lean.Json.str outPath),
+      ("root", Lean.Json.str status.root),
+      ("bytes", Lean.toJson size),
+      ("constants", Lean.toJson totalConsts),
+      ("named", Lean.toJson status.named.toNat),
+      ("uniqueAnon", Lean.toJson status.uniqueAnon.toNat),
+      ("elapsedMs", Lean.toJson elapsed)
+    ]).compress
+  else
+    println! "Compiled and wrote {fmtBytes size} env to {outPath} in {elapsed.formatMs}"
+    IO.println s!"##benchmark## {elapsed} {size} {totalConsts}"
+  if let some flag := p.flag? "bench-out" then
+    let key := (p.flag? "bench-name").map (·.as! String)
       |>.getD ((FilePath.mk pathStr).fileStem.getD "env")
     let secs := elapsed.toFloat / 1000.0
     let tput := if elapsed > 0
@@ -459,44 +473,37 @@ def runCompileCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"[compile] {why}"; return 2
   Ix.Cli.KernelLimits.onKernelThread (compileWith p settings)
 
-def compileCmd : Cli.Cmd := `[Cli|
-  compile VIA runCompileCmd;
-  "Compile a Lean file to Ixon with the certified compiler (`Ix.Cert.compileReport`, as `ix compile-lean`)"
+def compileCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    compile VIA runCompileCmd;
+    "Compile a Lean source file to canonical Ixon `.ixe` with the certified compiler (`Ix.Cert.compileReport`)"
 
-  FLAGS:
-    v, verbose;               "Print compiler phase timings, scheduler progress, and serialization progress. Equivalent to IX_VERBOSE=1."
-    workers        : String; "Worker count for the certified compiler's parallel phases (default 32); given, also the bound on the tasks of the typing entry's phase B (else IX_KERNEL_WORKERS, else unbounded). A positive whole number."
-    "max-records" : String; "Typing kernel limit: records (else IX_KERNEL_MAX_RECORDS; default 4194304)"
-    "max-blobs" : String; "Typing kernel limit: blobs (else IX_KERNEL_MAX_BLOBS; default 4194304)"
-    "max-total-bytes" : String; "Typing kernel limit: payload bytes of records and blobs (else IX_KERNEL_MAX_TOTAL_BYTES; default 17179869184)"
-    "max-record-bytes" : String; "Typing kernel limit: one record's payload bytes (else IX_KERNEL_MAX_RECORD_BYTES; default 268435456)"
-    "max-record-univ-nodes" : String; "Typing kernel limit: one record's universe nodes, expanded (else IX_KERNEL_MAX_RECORD_UNIV_NODES; default 67108864)"
-    "max-depth" : String; "Typing kernel limit: how deep a record nests (else IX_KERNEL_MAX_DEPTH; default 16384); the threads get 16 KiB of stack per level, at least 256 MiB. A decline by any of these exits 6"
-    "level-budget" : String; "Typing kernel limit: work budget per one-directional universe-level comparison (else IX_KERNEL_LEVEL_BUDGET; default 65536)"
-    "no-build";               "Skip the Lake build/cache step and reuse existing import artifacts. The input file is still elaborated. The caller must ensure all imports are built and up to date."
-    out            : String; "Output path for serialized Ixon.Env bytes; defaults to the lowercased input file stem with `.ixe` (e.g. CompileMathlib.lean -> compilemathlib.ixe)"
-    consts         : String; "Comma-separated EXACT constant names to compile (transitive deps pulled in automatically) instead of the whole import env — e.g. `Nat.add_comm`. Same flag/shape as `ix check --consts`. Mutually exclusive with --module; --exclude does not apply."
-    "consts-file"  : String; "Additionally read seed constant names from a file (one per line; `#` comments and blank lines ignored). Unions with --consts."
-    "local" ;               "Compile only the constants the input file itself declares, with their transitive dependencies, instead of the whole import env. Mutually exclusive with --consts, --consts-file, --module and --exclude."
-    module         : String; "Comma-separated module-name prefixes to filter on (e.g. 'Tests.Ix.Kernel.TutorialDefs,Tests.Ix.Kernel.NatReduction'). Match is against the SOURCE MODULE a constant came from (via `Lean.Environment.getModuleIdxFor?`), not the constant's own name — so macro-emitted decls that register under unqualified names still get caught when their host module's name matches. Transitive deps are pulled in automatically."
-    exclude        : String; "Comma-separated exact Lean.Name(s) to strip from the seed set. Excluded names that are still referenced by another seed will reappear via the transitive-dep closure."
-    "exclude-file" : String; "Path to a file with one Lean.Name per line to strip from the seed set. Same semantics as --exclude; same line format as `ix check --consts-file`."
-    json           : String; "Write the compile's benchmark results row (compile-time, file-size, constants, throughput) to this path, merging into any existing rows object."
-    "json-name"    : String; "Row key for the --json row (default: the input file's stem, e.g. `CompileInitStd`)"
-    "allow-partial" ;        "Allow writing the successfully compiled subset despite requested compilation failures. Without this flag, those failures cause a nonzero exit and leave the output path untouched."
-    anon           ;         "Strict-anonymous output: clear §4 names, §5 metadata, and §6 commitments (after hint finalization, so §3 anon hints survive). The env root is unchanged — it covers §2 only. Default keeps names: they are harmless to catalog semantics and valuable for fidelity/debugging."
-    report         : String; "Write a machine-readable JSON compile report (versions, seed spec, requested/named/unique-anon/ungrounded counts, full ungrounded list, canonical consts merkle root, bytes, elapsed ms) to this path — written on success, fail-closed abort, and partial publish alike."
-    equations      ;         "Realize the unfolding theorem (`f.eq_def`) of every recursive definition the closure reaches, library definitions included; compile each theorem with its dependencies, to a fixed point, and write the definition/theorem associations to --equations-out. The default for a selected closure (--consts, --consts-file, --local, --module); a whole-environment compile realizes none unless given this flag, since the cost on a whole environment is not measured."
-    "no-equations" ;         "Realize no unfolding theorem and add no word equation (the selected closure as it is; no --equations-out)."
-    "word-equations" ;       "Add the stored equation of every fixed-width word operation (`UInt8`…`UInt64`) the compile's roots reach (a dependency walk over the values of definitions and opaques and the rules of recursors that enters no declaration type, no theorem and no word operation; `Ix.Compile.WordEquations`), with the bridges it mentions, as seeds, and name each, with its operation, in the output's `theorems` list. On wherever the equations are; the flag says so explicitly."
-    "no-word-equations" ;    "Keep the unfolding theorems but add no word equation."
-    "equations-out" : String; "Path for the equations output (JSON, format `ix/compile-equations/2`: `equations` [{definition, equation}] sorted by definition, `theorems` [{kind, subject, theorem}] sorted by subject (kind `word`: a word operation and its stored equation), `failures` [{definition, message}]); defaults to <out>.equations.json."
-    "circuit-schedule-out" : String; "Path for the address-keyed CircuitSchedule sidecar JSON (`ixcc/circuit-schedule/1`) exported from `open scoped Ix.Circuit` annotations without mutating Ixon addresses."
-    "circuit-guesses-out"  : String; "Path for the address-keyed Tier-2 guess hints sidecar JSON (`ixcc/k1-equations/1`) exported from `open scoped Ix.Circuit` (`@[circuit_guess]` / `checked def`) annotations; compiles companion checkers and proofs into the `.ixe` without mutating Ixon addresses."
+    FLAGS:
+      "no-build";               "Skip the Lake build/cache step and reuse existing import artifacts. The input file is still elaborated."
+      consts         : String; "Comma-separated exact constant names to compile (with transitive deps). Mutually exclusive with --module."
+      "consts-file"  : String; "File of seed constant names (one per line; `#` comments ignored). Unions with --consts."
+      "local" ;               "Compile only the constants the input file itself declares, with their transitive dependencies."
+      module         : String; "Comma-separated source module-name prefixes to filter on (via `getModuleIdxFor?`). Transitive deps pulled in automatically."
+      exclude        : String; "Comma-separated exact Lean.Name(s) to strip from the seed set."
+      "exclude-file" : String; "File of Lean.Name(s) to strip from the seed set (one per line; `#` comments ignored)."
+      "allow-partial" ;        "Allow writing the grounded subset despite requested compilation failures."
+      anon           ;         "Strict-anonymous output: clear §4 names, §5 metadata, and §6 commitments after hint finalization."
+      report         : String; "Write a machine-readable JSON compile report (`schemaVersion: 2`) to this path."
+      equations      ;         "Realize `f.eq_def` unfolding theorems to fixpoint and write `--equations-out` (default ON for selected closures)."
+      "no-equations" ;         "Realize no unfolding theorem and add no word equation."
+      "word-equations" ;       "Include stored fixed-width word operation equations (default ON whenever equations are enabled)."
+      "no-word-equations" ;    "Keep unfolding theorems but add no word equation."
+      "equations-out" : String; "Path for the equations sidecar JSON (`ix/compile-equations/2`; default `<out>.equations.json`)."
+      "circuit-schedule-out" : String; "Path for the address-keyed CircuitSchedule sidecar JSON (`ixcc/circuit-schedule/1`)."
+      "circuit-guesses-out"  : String; "Path for the address-keyed Tier-2 guess hints sidecar JSON (`ixcc/k1-equations/1`)."
 
-  ARGS:
-    path : String; "Path to the Lean source file to compile."
-]
+    ARGS:
+      path : String; "Path to the Lean source file to compile."
+  ] (#[
+    verboseFlag "Print compiler phase timings, scheduler progress, and serialization progress (sets IX_VERBOSE=1).",
+    outFlag "Output path for serialized `.ixe` bytes (default: lowercased input stem + `.ixe`).",
+    jsonFlag
+  ] ++ benchOutFlags ++ kernelLimitFlags)
 
 end
 

@@ -353,13 +353,6 @@ projection record's), its name in Source mode. -/
   | .meta, α => α
   | .anon, _ | .source, _ => Unit
 
-/-- The modes the theorems are stated at: no display data. -/
-class Certified (md : Mode) : Prop where
-  noDisplay : ∀ α, md.D α = Unit
-
-instance : Certified .anon := ⟨fun _ => rfl⟩
-instance : Certified .source := ⟨fun _ => rfl⟩
-
 /-! ### Display fields
 
 A display field has type `md.D α`: a value in `.meta`, `()` elsewhere. The

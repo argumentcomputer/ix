@@ -31,6 +31,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.BigNatChainBridge
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program Fun FunId Var Arg Rhs Code Alt CtorInfo Env evalCall)
 open IxCC.Key (CtorKey)
@@ -716,7 +720,8 @@ theorem BigLoweredWorld.toBoundLoweredWorld {P : Program} {cert : ShapeCert}
       world.prepare nm args = .ok (ts, locs, body) →
       exprCallsSatisfy (fun c => isUserFunSymbol c = false) ts body) :
     BoundLoweredWorld P cert sched lp bindings world :=
-  ⟨BigNatProof.lowerProgramWithBigNat_lowered_of_planEmpty lw.lowered hEmpty,
+  ⟨lw.lowered.elim fun _ hlowE =>
+     ⟨_, BigNatProof.lowerProgramWithBigNat_lowered_of_planEmpty hlowE hEmpty⟩,
    lw.byteCheck, lw.u64, lw.u32Lib,
    fun g hg hnb => lw.hasFn g hg (isUnboundFnName_of_isBoundFunQName_false hnb),
    hHelpersClosed⟩
@@ -2009,7 +2014,7 @@ arbitrary `boundFids` whenever `fnsRun` retains all unbound functions of `lpOrig
 theorem bigLoweredWorld_unfusedWorld (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lpOrig : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lpOrig, plan))
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lpOrig, plan))
     {s : Generic.Source F} {fnsRun : List Lower.Fn}
     (htier : checkTypedTier s lpOrig.tier = true)
     (hKp : plan.isEmpty = false → checkKernelPrimWorld s = true)
@@ -2020,7 +2025,7 @@ theorem bigLoweredWorld_unfusedWorld (fc : FieldCompatible64 F)
   have htr : ∀ nm args h r h', isProgQName nm = false →
       EvalFn (unfusedWorld s.world fnsRun) nm args h r h' → EvalFn s.world nm args h r h' :=
     fun _ _ _ _ _ hnp ev => evalFn_unfusedWorld_to_source hlib fnsRun hnp ev
-  refine ⟨hlow, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro hne
     apply byteCheckSpec_transfer htr
     cases ht : lpOrig.tier with
@@ -2074,7 +2079,7 @@ theorem bigLoweredWorld_unfusedWorldExcept (fc : FieldCompatible64 F)
     {skip : List String}
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lpOrig : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lpOrig, plan))
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lpOrig, plan))
     {s : Generic.Source F} {fnsRun : List Lower.Fn}
     (htier : checkTypedTier s lpOrig.tier = true)
     (hKp : plan.isEmpty = false → checkKernelPrimWorld s = true)
@@ -2086,7 +2091,7 @@ theorem bigLoweredWorld_unfusedWorldExcept (fc : FieldCompatible64 F)
       EvalFn (unfusedWorldExcept skip s.world fnsRun) nm args h r h' →
       EvalFn s.world nm args h r h' :=
     fun _ _ _ _ _ hnp ev => evalFn_unfusedWorldExcept_to_source hlib fnsRun hnp ev
-  refine ⟨hlow, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro hne
     apply byteCheckSpec_transfer htr
     cases ht : lpOrig.tier with
@@ -2285,13 +2290,13 @@ omit [Field F] [DecidableEq F] in
 non-empty `BigNatPlan`s, together with `ef.name = entryName i` and `∀ p ∈ ef.params, isFieldOnlyTy p.2 = true`. -/
 theorem lowerProgramWithBigNat_mem_entryFn {P : Program} {cert : ShapeCert}
     {sched : CircuitSchedule} {lpOrig : LoweredProgram} {plan : BigNatPlan}
-    (hlow : lowerProgramWithBigNat P cert sched = .ok (lpOrig, plan))
+    (hlow : lowerProgramWithBigNat P cert sched true profileRows = .ok (lpOrig, plan))
     {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
     ∃ ef ∈ lpOrig.program.functions,
       ef.name = entryName i ∧ ∀ p ∈ ef.params, isFieldOnlyTy p.2 = true := by
   cases hemp : plan.isEmpty with
   | false =>
-    obtain ⟨ps⟩ := bigProgramState_of_lowered hlow hemp
+    obtain ⟨ps⟩ := bigProgramState_of_lowered ⟨_, hlow⟩ hemp
     obtain ⟨ef, hefMem, hefName, hefParams⟩ := ps.mem_entryFn hexp
     exact ⟨ef, hefMem, hefName, fun p hp => by rw [hefParams p hp]; rfl⟩
   | true =>
@@ -2327,7 +2332,7 @@ theorem inlineFuse_driver_big_entry_firChain (fc : FieldCompatible64 F)
     {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
     {bindings : List (FunId × String)}
     {sPruned : Generic.Source F} {roots : List String}
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -2449,7 +2454,7 @@ theorem inlineFuse_driver_big_entry_firChain_relative (fc : FieldCompatible64 F)
     {bindings : List (FunId × String)}
     {sPruned : Generic.Source F} {roots : List String}
     {u32D d bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -2520,7 +2525,7 @@ theorem inlineFuse_driver_big_entry_firChain_except_relative (fc : FieldCompatib
     {bindings : List (FunId × String)}
     {sPruned : Generic.Source F} {roots : List String}
     {u32D d bindSlope bindSlack ptrSlope ptrSlack valCap : Nat}
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -3687,7 +3692,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse {P0 P1 P2 P3 P4 : Program}
     {id : String → Except String Nat}
     (fc : FieldCompatible64 F)
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -3773,7 +3778,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_goldilocks {P0 P1 P2 P3 P4 :
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -4093,7 +4098,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_relative {P0 P1 P2 P3 P4 : P
     {id : String → Except String Nat}
     (fc : FieldCompatible64 F)
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -4183,7 +4188,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks {P0 P1 P
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -4268,7 +4273,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_except_relative {skip : List
     {id : String → Except String Nat}
     (fc : FieldCompatible64 F)
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -4359,7 +4364,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks {
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -4588,7 +4593,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks_of_check
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
@@ -4680,7 +4685,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks_o
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
@@ -4981,7 +4986,7 @@ theorem big_circuit_source_sound_firChain_inlineFuse_goldilocks
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert

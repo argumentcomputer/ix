@@ -75,7 +75,7 @@ private def dedupTest : AssertM Unit := do
     let ixc := (dir / "cat.ixc").toString
     let r ← IO.Process.output {
       cmd := exe.toString
-      args := #["catalog", "assemble", ixc, pieceA, pieceB,
+      args := #["catalog", "assemble", "--out", ixc, pieceA, pieceB,
         "--labels", "A,B"] }
     if r.exitCode != 0 then
       fail s!"assemble failed ({r.exitCode}): {r.stderr.take 300}"

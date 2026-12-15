@@ -1240,26 +1240,26 @@ def run : IO UInt32 := do
         unless admittedPinDev.pinAuthenticated && admittedPinDev.certifiedOk do
           throw (IO.userError "formal-entry-pin: authenticated admitCompiledIxvmArtifact with --dev-keys did not set pinAuthenticated=true")
 
-    -- 6. P1-1: `AiurStages.runOnProof` refuses default IxVM-C (`--aiur-stages` without `--ixvm-a`)
+    -- 6. P1-1: `AiurStages.runOnProof` refuses default IxVM-C (`--aiur-stages` without `--backend ixvm-a`)
     --    and refuses `--aiur-stages` + `--ixvm-compiled`.
     let zeroHex := String.ofList (List.replicate 64 '0')
-    match compressCmd.parse [
-        "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex, zeroHex] with
+    match Ix.Cli.AiurStages.legacyCompressCmd.parse [
+        "--aiur-stages", "m.json", "--aiur-stages-digest", zeroHex, zeroHex] with
     | .ok (_, parsed) =>
       let rcStagesDefault ← Ix.Cli.AiurStages.runOnProof parsed
       unless rcStagesDefault != 0 do
-        throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted default IxVM-C without --ixvm-a")
+        throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted default IxVM-C without --backend ixvm-a")
     | .error _ =>
-      throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages")
-    match compressCmd.parse [
-        "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex,
+      throw (IO.userError "formal-entry-pin: failed to parse legacy compress --aiur-stages")
+    match Ix.Cli.AiurStages.legacyCompressCmd.parse [
+        "--aiur-stages", "m.json", "--aiur-stages-digest", zeroHex,
         "--ixvm-compiled", "c.ixa", zeroHex] with
     | .ok (_, parsed) =>
       let rcStages ← Ix.Cli.AiurStages.runOnProof parsed
       unless rcStages != 0 do
         throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted --ixvm-compiled")
     | .error _ =>
-      throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages --ixvm-compiled")
+      throw (IO.userError "formal-entry-pin: failed to parse legacy compress --aiur-stages --ixvm-compiled")
 
     -- 7. `FormalAiur.verifyWith` evaluates `shrunkRoute?` on shrunk
     --    `IXSTARK6` proofs BEFORE `ClaimPolicy.admit`, so `FormalAggregate.verifyContext`
@@ -1314,7 +1314,9 @@ def run : IO UInt32 := do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? uncertified statement missing warning:\n{uncertStmt}")
 
       -- (c) Certified ZK `--fixed-ixvm-vk` route on `.checkEnv` propagates `MultiStarkAggrPcd` +
-      --     `FixedIxvmKey` + `outerVerify_zk_sound_bits_123_7` (and not `outerVerify_sound` or `theorem: none`).
+      --     `FixedIxvmKey` + `outerVerify_zk_sound_bits_123_7` (and not `outerVerify_sound`), as
+      --     conditional results under `theorem: none`: a root proof supplies no accepted witness
+      --     tree, so no aggregated or shrunk route names a theorem (`ClaimPolicy.theoremLine`).
       let capturedZkFixedStmt ← IO.mkRef ""
       let rcZkFixed ← verifyWith (Sys := Unit) shrunkParsed
         (fun _ _ stmt => do capturedZkFixedStmt.set stmt; pure 0)
@@ -1329,7 +1331,7 @@ def run : IO UInt32 := do
       unless mentions zkFixedStmt "Ix.Cert.Aggr.MultiStarkAggrPcd" &&
           mentions zkFixedStmt "Ix.Cert.Aggr.FixedIxvmKey" &&
           mentions zkFixedStmt "outerVerify_zk_sound_bits_123_7" &&
-          !mentions zkFixedStmt "theorem: none" &&
+          mentions zkFixedStmt "theorem: none; conditional aggregation results" &&
           !mentions zkFixedStmt "outerVerify_sound" do
         throw (IO.userError s!"formal-entry-pin: shrunkRoute? zk-fixed statement mismatch:\n{zkFixedStmt}")
 
@@ -1357,6 +1359,39 @@ def run : IO UInt32 := do
     finally
       if ← shrunkStorePath.pathExists then IO.FS.removeFile shrunkStorePath
       if ← shrunkCheckStorePath.pathExists then IO.FS.removeFile shrunkCheckStorePath
+
+    -- 8. `--require-theorem` decides by `ClaimPolicy.theoremApplies`, a function of the claim, the
+    --    route and the verifier. It must agree with the printed line on every route: the line
+    --    begins `theorem: none` exactly when `theoremApplies` is false.
+    let baseCtx : Ix.ClaimContext := { spec, binding := defaultTable, axioms := none }
+    let other := Address.blake3 "formal-entry-pin-theorem-applies".toUTF8
+    let ctxs : List Ix.ClaimContext := [baseCtx, { baseCtx with axioms := some other },
+      { baseCtx with literalClass := true }, { baseCtx with bindingAssumed := true },
+      { baseCtx with binding := other }]
+    let typingClaims : List Ix.Claim := ctxs.flatMap fun ctx =>
+      [none, some other].flatMap fun asm =>
+        [.check ctx other asm, .checkEnv ctx other asm, .eval ctx other other asm]
+    let claims : List Ix.Claim := typingClaims ++
+      [.binding spec defaultTable, .contains other other, .catalog other]
+    let routes : List ClaimPolicy.Route := [.direct, .compiledDirect true, .compiledDirect false,
+      .aggregate, .compressed, .compressed true false, .compressed false true,
+      .compiledAggregated, .compiledAggregated true, .compiledAggregated false true,
+      .compiledCompressed, .compiledCompressed true, .compiledCompressed false true,
+      .compiledCompressed false true true, .compiledCompressed false false false true]
+    for claim in claims do
+      for route in routes do
+        for bindingDischarged in [false, true] do
+          for tableAdmitted in [false, true] do
+            for mode in [BatchVerifier.Mode.lean, .rust, .internal] do
+              let some line := ClaimPolicy.theoremLine claim bindingDischarged tableAdmitted route
+                  mode (some defaultTable)
+                | throw (IO.userError "formal-entry-pin: theoremLine printed no line")
+              unless line.startsWith "theorem: " do
+                throw (IO.userError s!"formal-entry-pin: malformed theorem line:\n{line}")
+              let applies := ClaimPolicy.theoremApplies claim bindingDischarged route mode
+              unless applies == !line.startsWith "theorem: none" do
+                throw (IO.userError s!"formal-entry-pin: theoremApplies = {applies} disagrees with \
+                  the line printed on route {repr route}:\n{line}")
 
     IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, dual pinned default binding, compiled-IxVM pin/env, and shrunkRoute? controls verified)"
     return 0

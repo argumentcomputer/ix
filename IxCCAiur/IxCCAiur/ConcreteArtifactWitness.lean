@@ -68,6 +68,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.ConcreteArtifactWitness
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open IxCC.Fir (FunId)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Lower (natLimit)
@@ -542,7 +546,7 @@ theorem h10_ixvmC_sound_of_concretePin (V : Type w) [Ix.Kernel.SetTheory V]
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase pin.fuelEraseMin deadFieldErase
-      pin.constFold partialEvalTargeted true true = .ok l)
+      pin.constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName pin.constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -661,7 +665,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase pin.fuelEraseMin deadFieldErase
-      pin.constFold partialEvalTargeted true true = .ok l)
+      pin.constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName pin.constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -807,7 +811,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_concretePin_exportCore
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase pin.fuelEraseMin deadFieldErase
-      pin.constFold partialEvalTargeted true true = .ok l)
+      pin.constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l pin.fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName pin.constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1207,7 +1211,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Slope63
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase s6ConcretePin_blake3Slope63.fuelEraseMin deadFieldErase
-      true partialEvalTargeted true true = .ok l)
+      true partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l
       s6ConcretePin_blake3Slope63.fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName true true).mandatoryOk = true)
@@ -1324,7 +1328,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_s6Blake3Linear
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase s6ConcretePin_blake3Linear.fuelEraseMin deadFieldErase
-      true partialEvalTargeted true true = .ok l)
+      true partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l
       s6ConcretePin_blake3Linear.fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName true true).mandatoryOk = true)

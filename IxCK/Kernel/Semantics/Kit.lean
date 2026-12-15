@@ -6,7 +6,7 @@ public import IxCK.Kernel.Verify.Denote.VClosed
 @[expose] public section
 
 /-!
-# The `interp` lemma kit (task #151, tier B)
+# The `interp` lemma kit
 
 Two halves.
 

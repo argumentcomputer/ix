@@ -36,6 +36,13 @@ pub const MIN_CONJECTURED_BITS: usize = 220;
 /// unique-decoding soundness.
 pub const MIN_PROVABLE_UD_BITS: usize = 80;
 
+/// Minimum provable unique-decoding query-phase soundness in bits for CertiFRI's
+/// proved terminal unpinned `log_blowup = 5` (blowup 32) Endpoint 1 8-ary
+/// presets (`68.885b` UD for `fastLb5`, `70.975b` UD for `balancedLb5`,
+/// `72.020b` UD for `ultraZkLb5`, all with `>= 138b` finite-`m` Johnson and
+/// full `124b` transparent / `123.7b` hiding CertiFRI soundness theorems).
+pub const MIN_EP1_LB5_UD_BITS: usize = 68;
+
 /// Minimum Johnson (list-decoding) query-phase soundness in bits, evaluated
 /// with finite-`m` (`m = JOHNSON_M`) proximity slack (128-bit Protocol v6 Fp^3 floor).
 pub const MIN_JOHNSON_BITS: usize = 128;
@@ -135,6 +142,7 @@ pub const fn ud_millibits_per_query(log_blowup: usize) -> Option<usize> {
     2 => Some(678), // -log2(5/8)   ≈ 0.678072
     3 => Some(830), // -log2(9/16)  ≈ 0.830075
     4 => Some(912), // -log2(17/32) ≈ 0.912537
+    5 => Some(955), // -log2(33/64) ≈ 0.955606
     _ => None,
   }
 }
@@ -148,6 +156,7 @@ pub const fn johnson_millibits_per_query(log_blowup: usize) -> Option<usize> {
     2 => Some(955), // 1000 - 45 (-log2((33/32) * 2^{-1})   ≈ 0.955606)
     3 => Some(1455), // 1500 - 45 (-log2((33/32) * 2^{-3/2}) ≈ 1.455606)
     4 => Some(1955), // 2000 - 45 (-log2((33/32) * 2^{-2})   ≈ 1.955606)
+    5 => Some(2455), // 2500 - 45 (-log2((33/32) * 2^{-5/2}) ≈ 2.455606)
     _ => None,
   }
 }
@@ -302,23 +311,51 @@ pub const EP1_FAST_PRESET: (usize, usize, usize, usize, usize, usize) =
 pub const EP1_ULTRA_ZK_PRESET: (usize, usize, usize, usize, usize, usize) =
   (4, 8, 3, 55, 0, 30);
 
+/// Endpoint 1 `balanced-lb5` multi-arity FRI preset
+/// (`CertiFri.FriParams.compact400KBBalancedLb5`, `L = 12`, `Preset.pinned = false`):
+/// `(lb=5, lfp=8, mla=3, q=45, cpow=0, qpow=28)`. Terminal unpinned one-shard hops only.
+pub const EP1_BALANCED_LB5_PRESET: (usize, usize, usize, usize, usize, usize) =
+  (5, 8, 3, 45, 0, 28);
+
+/// Endpoint 1 `fast-lb5` multi-arity FRI preset
+/// (`CertiFri.FriParams.compact400KBFastLb5`, `L = 12`, `Preset.pinned = false`):
+/// `(lb=5, lfp=8, mla=3, q=47, cpow=0, qpow=24)`. Terminal unpinned one-shard hops only.
+pub const EP1_FAST_LB5_PRESET: (usize, usize, usize, usize, usize, usize) =
+  (5, 8, 3, 47, 0, 24);
+
+/// Endpoint 1 `compact-lb5` (`ultraZkLb5`) multi-arity FRI preset
+/// (`CertiFri.FriParams.ultraCompact400KBZkLb5`, `L = 13`, `Preset.pinned = false`):
+/// `(lb=5, lfp=8, mla=3, q=44, cpow=0, qpow=30)`. Terminal unpinned one-shard hops only.
+pub const EP1_ULTRA_ZK_LB5_PRESET: (usize, usize, usize, usize, usize, usize) =
+  (5, 8, 3, 44, 0, 30);
+
 /// Endpoint 1 presets covered by CertiFRI's **pinned** multi-arity soundness
 /// theorems (`CertiFriP3/KeyChecks.lean`, `Preset.pinned = true`), as
 /// `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
 /// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
 /// `compact400KBBalanced` (`L = 8`) and `ultraCompact400KBZk` (`L = 10`).
 ///
-/// Explicitly excludes `compact400KBFast` (`Preset.pinned .fast = false`).
+/// Explicitly excludes `compact400KBFast` and all `log_blowup = 5` presets
+/// (`Preset.pinned = false`).
 pub const EP1_PINNED_PRESETS: [(usize, usize, usize, usize, usize, usize); 2] =
   [EP1_BALANCED_PRESET, EP1_ULTRA_ZK_PRESET];
 
 /// Endpoint 1 presets covered by CertiFRI's **terminal unpinned** one-shard
-/// multi-arity soundness theorems (`Aiur.ep1{Balanced,Fast,Compact}FriParameters`),
+/// multi-arity soundness theorems (`Aiur.ep1{Balanced,Fast,Compact}{,Lb5}FriParameters`),
 /// as `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
 /// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
-/// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`.
+/// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk` (`lb = 4`),
+/// and `compact400KBBalancedLb5`, `compact400KBFastLb5`, `ultraCompact400KBZkLb5`
+/// (`lb = 5`).
 pub const EP1_UNPINNED_PRESETS: [(usize, usize, usize, usize, usize, usize);
-  3] = [EP1_BALANCED_PRESET, EP1_FAST_PRESET, EP1_ULTRA_ZK_PRESET];
+  6] = [
+  EP1_BALANCED_PRESET,
+  EP1_FAST_PRESET,
+  EP1_ULTRA_ZK_PRESET,
+  EP1_BALANCED_LB5_PRESET,
+  EP1_FAST_LB5_PRESET,
+  EP1_ULTRA_ZK_LB5_PRESET,
+];
 
 /// CertiFRI proved Protocol `v6` parameter preset (`CertiFri.Stark.Preset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -333,6 +370,15 @@ pub enum ProvedPreset {
   /// Endpoint 1 `fast` (`4, 8, 3, 62, 0, 24`), `L = 8`, `Preset.pinned = false`
   /// (terminal unpinned hops only).
   Ep1Fast,
+  /// Endpoint 1 `balanced-lb5` (`5, 8, 3, 45, 0, 28`), `L = 12`,
+  /// `Preset.pinned = false` (terminal unpinned hops only).
+  Ep1BalancedLb5,
+  /// Endpoint 1 `ultraZk-lb5` (`5, 8, 3, 44, 0, 30`), `L = 13`,
+  /// `Preset.pinned = false` (terminal unpinned hops only).
+  Ep1UltraZkLb5,
+  /// Endpoint 1 `fast-lb5` (`5, 8, 3, 47, 0, 24`), `L = 12`,
+  /// `Preset.pinned = false` (terminal unpinned hops only).
+  Ep1FastLb5,
 }
 
 impl ProvedPreset {
@@ -342,13 +388,15 @@ impl ProvedPreset {
       Self::Binary => 5,
       Self::Ep1Balanced | Self::Ep1Fast => 8,
       Self::Ep1UltraZk => 10,
+      Self::Ep1BalancedLb5 | Self::Ep1FastLb5 => 12,
+      Self::Ep1UltraZkLb5 => 13,
     }
   }
 
   /// Whether CertiFRI proves pinned soundness for this preset
   /// (`CertiFri.Stark.Preset.pinned`).
   pub const fn supports_pinning(self) -> bool {
-    !matches!(self, Self::Ep1Fast)
+    matches!(self, Self::Binary | Self::Ep1Balanced | Self::Ep1UltraZk)
   }
 }
 
@@ -382,6 +430,9 @@ pub const fn match_proved_preset(
     EP1_BALANCED_PRESET => Some(ProvedPreset::Ep1Balanced),
     EP1_ULTRA_ZK_PRESET => Some(ProvedPreset::Ep1UltraZk),
     EP1_FAST_PRESET => Some(ProvedPreset::Ep1Fast),
+    EP1_BALANCED_LB5_PRESET => Some(ProvedPreset::Ep1BalancedLb5),
+    EP1_ULTRA_ZK_LB5_PRESET => Some(ProvedPreset::Ep1UltraZkLb5),
+    EP1_FAST_LB5_PRESET => Some(ProvedPreset::Ep1FastLb5),
     _ => None,
   }
 }
@@ -482,6 +533,55 @@ pub fn check_with_shape_for_pinning(
   shape: ShapeLimits,
   stage_1_pinning: bool,
 ) -> Result<(), String> {
+  if !stage_1_pinning
+    && commitment.log_blowup == 5
+    && matches!(
+      match_proved_preset(commitment, fri),
+      Some(
+        ProvedPreset::Ep1BalancedLb5
+          | ProvedPreset::Ep1UltraZkLb5
+          | ProvedPreset::Ep1FastLb5
+      )
+    )
+  {
+    if fri.log_final_poly_len > shape.max_log_final_poly_len {
+      return Err(format!(
+        "unsupported log_final_poly_len {}: expected at most {}",
+        fri.log_final_poly_len, shape.max_log_final_poly_len
+      ));
+    }
+    if !(1..=shape.max_log_arity).contains(&fri.max_log_arity) {
+      return Err(format!(
+        "unsupported max_log_arity {}: expected 1..={}",
+        fri.max_log_arity, shape.max_log_arity
+      ));
+    }
+    let bits = conjectured_bits(commitment, fri);
+    if bits < MIN_CONJECTURED_BITS {
+      return Err(format!(
+        "FRI parameters below the security floor: {bits} conjectured bits < {MIN_CONJECTURED_BITS}"
+      ));
+    }
+    let ud_mb = provable_ud_millibits(commitment, fri).ok_or_else(|| {
+      format!("unsupported log_blowup {}", commitment.log_blowup)
+    })?;
+    if ud_mb < MIN_EP1_LB5_UD_BITS * 1000 {
+      return Err(format!(
+        "FRI parameters below the lb=5 UD floor: {}.{:03} < {MIN_EP1_LB5_UD_BITS}.000",
+        ud_mb / 1000,
+        ud_mb % 1000
+      ));
+    }
+    let johnson_mb = johnson_millibits(commitment, fri);
+    if johnson_mb < MIN_JOHNSON_BITS * 1000 {
+      return Err(format!(
+        "FRI parameters below the Johnson floor: {}.{:03} < {MIN_JOHNSON_BITS}.000",
+        johnson_mb / 1000,
+        johnson_mb % 1000
+      ));
+    }
+    return Ok(());
+  }
   check_floor_with_shape(commitment, fri, shape)?;
   check_proved_preset_for_pinning(commitment, fri, stage_1_pinning)
 }
@@ -1446,18 +1546,26 @@ mod tests {
         check_with_shape_pinned(&cp, &shaped, wide).unwrap();
       } else {
         let err = check_with_shape_pinned(&cp, &shaped, wide)
-          .expect_err("pinned preset check must reject compact400KBFast");
-        assert!(err.contains("pinned Endpoint 1 presets"), "{err}");
+          .expect_err("pinned preset check must reject unpinned-only presets");
+        assert!(
+          err.contains("pinned Endpoint 1 presets")
+            || err.contains("log_blowup 5"),
+          "{err}"
+        );
       }
       for (dq, dp) in [(1, 0), (0, 1)] {
         let (cp, fp) = parameters(b, q + dq, c, p + dp);
         let off =
           FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
         let err = check_with_shape(&cp, &off, wide).unwrap_err();
-        assert!(err.contains("Endpoint 1 presets"), "{err}");
+        assert!(
+          err.contains("Endpoint 1 presets") || err.contains("log_blowup 5"),
+          "{err}"
+        );
         let err_pinned = check_with_shape_pinned(&cp, &off, wide).unwrap_err();
         assert!(
-          err_pinned.contains("pinned Endpoint 1 presets"),
+          err_pinned.contains("pinned Endpoint 1 presets")
+            || err_pinned.contains("log_blowup 5"),
           "{err_pinned}"
         );
       }
@@ -1638,7 +1746,7 @@ mod tests {
       slack_const >= slack,
       "slack constant {JOHNSON_SLACK_MILLIBITS_PER_QUERY} must upper-bound {slack}"
     );
-    for b in 1..=4usize {
+    for b in 1..=5usize {
       let b_i32 = i32::try_from(b).unwrap();
       let exact_ud = -((1.0 + 2f64.powi(-b_i32)) / 2.0).log2() * 1000.0;
       let ud_rate =
@@ -1654,7 +1762,7 @@ mod tests {
       assert!(j_rate <= exact_j && j_rate + 1.0 >= exact_j);
     }
     assert_eq!(johnson_millibits_per_query(0), None);
-    assert_eq!(johnson_millibits_per_query(5), None);
+    assert_eq!(johnson_millibits_per_query(6), None);
 
     // (2, 114, 0, 20) clears 128b (128.870b); (2, 113, 0, 20) drops below 128b (127.915b).
     let (cp, fp) = parameters(2, 114, 0, 20);
@@ -1769,6 +1877,10 @@ mod tests {
     // 8-ary compact400KBBalanced (Q = 58) & fast (Q = 62):
     assert_eq!(min_zk_log_degree_for_arity(58, EXTENSION_DEGREE_V6, 3), 9);
     assert_eq!(min_zk_log_degree_for_arity(62, EXTENSION_DEGREE_V6, 3), 9);
+    // 8-ary lb=5 presets (Q = 44, 45, 47): 47 * 8 + 6 = 382 -> 512 = 2^9.
+    assert_eq!(min_zk_log_degree_for_arity(44, EXTENSION_DEGREE_V6, 3), 9);
+    assert_eq!(min_zk_log_degree_for_arity(45, EXTENSION_DEGREE_V6, 3), 9);
+    assert_eq!(min_zk_log_degree_for_arity(47, EXTENSION_DEGREE_V6, 3), 9);
     // 4-ary (max_log_arity = 2):
     assert_eq!(min_zk_log_degree_for_arity(55, EXTENSION_DEGREE_V6, 2), 8);
     assert_eq!(min_zk_log_degree_for_arity(78, EXTENSION_DEGREE_V6, 2), 9);

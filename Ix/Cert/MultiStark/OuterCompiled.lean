@@ -3823,7 +3823,7 @@ private theorem pushU64Nat_toList (buf : ByteArray) (n : Nat) :
   rw [uint8_ofNat_u32_0, uint8_ofNat_u32_8, uint8_ofNat_u32_16, uint8_ofNat_u32_24]
   simp only [Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul, List.cons_append, List.nil_append]
 
-private theorem digestBeq_eq (a b : Digest) : digestBeq a b = (a == b) := by
+theorem digestBeq_eq (a b : Digest) : digestBeq a b = (a == b) := by
   cases a; cases b
   unfold digestBeq
   apply Bool.eq_iff_iff.mpr
@@ -3851,7 +3851,7 @@ private theorem pushDigest_toList (buf : ByteArray) (d : Digest) :
   unfold pushDigest encDigest
   simp only [pushU32W_eq_pushU32, pushU32_toList, List.append_assoc]
 
-private theorem digestToBytes_eq (d : Digest) : digestToBytes d = d.toBytes := rfl
+theorem digestToBytes_eq (d : Digest) : digestToBytes d = d.toBytes := rfl
 
 private theorem repBoolLoop_toList : ∀ (n : Nat) (v : Bool) (acc : Array Bool),
     (repBoolLoop n v acc).toList = acc.toList ++ List.replicate n v
@@ -3867,10 +3867,10 @@ private theorem replicateBool_eq (n : Nat) (v : Bool) :
 
 /-! ### 10.2 `F32` ↔ `Goldilocks` and `E32` ↔ `GoldilocksExt3` -/
 
-private def ofG (a : Goldilocks) : F32 :=
+def ofG (a : Goldilocks) : F32 :=
   ⟨a.val.toUInt32, (a.val >>> 32).toUInt32⟩
 
-private def ofE (e : GoldilocksExt3) : E32 :=
+def ofE (e : GoldilocksExt3) : E32 :=
   ⟨ofG e.c0, ofG e.c1, ofG e.c2⟩
 
 private def packU64 (a : F32) : UInt64 :=
@@ -4453,7 +4453,7 @@ private theorem b3Finish_eq (key : Digest) (flags : UInt32) :
     rw [b3ChainingValue_eq, b3ParentNode_eq]
     exact b3Finish_eq key flags stack _
 
-private theorem b3HashWith_eq (key : Digest) (flags : UInt32) (len : Nat) (src : B3Src)
+theorem b3HashWith_eq (key : Digest) (flags : UInt32) (len : Nat) (src : B3Src)
     (blockFn : Nat → Blake3.Block) (hblk : ∀ i, b3BlockOf src i = blockFn i) :
     b3HashWith key flags len src = Blake3.hashBlocksWith key flags len blockFn := by
   unfold b3HashWith Blake3.hashBlocksWith Blake3.rootNodeWith
@@ -4462,7 +4462,7 @@ private theorem b3HashWith_eq (key : Digest) (flags : UInt32) (len : Nat) (src :
     b3ChunkNode_eq key flags len src blockFn hblk,
     b3Finish_eq, b3RootDigest_eq]
 
-private theorem b3BlockOf_bytes (bs : ByteArray) (i : Nat) :
+theorem b3BlockOf_bytes (bs : ByteArray) (i : Nat) :
     b3BlockOf (.bytes bs) i = Blake3.bytesBlock bs i := by
   unfold b3BlockOf Blake3.bytesBlock
   rfl
@@ -5764,7 +5764,7 @@ private theorem readClaimOne_decRel :
       (Wire.vec Wire.felt) :=
   fun bs pos => decAt_vecLen_many (k := 8) (by omega) felt_minBytes (fun m _ hp => readManyF32_decRel m bs hp)
 
-private theorem decodeClaims32_eq (bs : ByteArray) :
+theorem decodeClaims32_eq (bs : ByteArray) :
     decodeClaims32 bs = (Wire.decodeClaims bs).map (Array.map (Array.map ofG)) := by
   unfold decodeClaims32 Wire.decodeClaims Wire.claims
   have hmany : ∀ n p, p ≤ bs.size →
@@ -5813,7 +5813,7 @@ private theorem decodeClaims32_eq (bs : ByteArray) :
 
 /-! ### 10.6 Key Decoding, Validation & System Construction -/
 
-private def ofNode : Node Goldilocks → Node F32
+def ofNode : Node Goldilocks → Node F32
   | .const a => .const (ofG a)
   | .var c => .var c
   | .pub i => .pub i
@@ -5825,12 +5825,12 @@ private def ofNode : Node Goldilocks → Node F32
   | .mul a b => .mul a b
   | .neg a => .neg a
 
-private def ofGraph (g : Graph Goldilocks) : Graph F32 where
+def ofGraph (g : Graph Goldilocks) : Graph F32 where
   nodes := g.nodes.map ofNode
   zeros := g.zeros
   lookups := g.lookups
 
-private def ofKeyCircuit (c : KeyCircuit) : KeyCircuit32 where
+def ofKeyCircuit (c : KeyCircuit) : KeyCircuit32 where
   mainWidth := c.mainWidth
   preprocessedWidth := c.preprocessedWidth
   preprocessedHeight := c.preprocessedHeight
@@ -5839,14 +5839,14 @@ private def ofKeyCircuit (c : KeyCircuit) : KeyCircuit32 where
   lookupPrefixLen := c.lookupPrefixLen
   graph := ofGraph c.graph
 
-private def ofKey (k : Key) : Key32 where
+def ofKey (k : Key) : Key32 where
   vkDigest := k.vkDigest
   params := k.params
   circuits := k.circuits.map ofKeyCircuit
   preprocessedCommit := k.preprocessedCommit
   preprocessedIndices := k.preprocessedIndices
 
-private def ofCircuit (c : Circuit Goldilocks) : Circuit F32 where
+def ofCircuit (c : Circuit Goldilocks) : Circuit F32 where
   graph := ofGraph c.graph
   mainWidth := c.mainWidth
   preprocessedWidth := c.preprocessedWidth
@@ -5856,14 +5856,14 @@ private def ofCircuit (c : Circuit Goldilocks) : Circuit F32 where
   constraintCount := c.constraintCount
   maxConstraintDegree := c.maxConstraintDegree
 
-private def ofSystem (s : System Goldilocks Digest) : System F32 Digest where
+def ofSystem (s : System Goldilocks Digest) : System F32 Digest where
   circuits := s.circuits.map ofCircuit
   preprocessedCommit := s.preprocessedCommit
   preprocessedIndices := s.preprocessedIndices
   fri := s.fri
   maxLogDegree := s.maxLogDegree
 
-private def KeySmall (k : Key) : Prop :=
+def KeySmall (k : Key) : Prop :=
   ∀ c ∈ k.circuits.toList, c.maxConstraintDegree < 2 ^ 16 ∧ c.preprocessedHeight < 2 ^ 32
 
 private theorem decAt_step_short_many {α β α₂ β₂ : Type} {emb : β → α} {emb₂ : β₂ → α₂}
@@ -6432,7 +6432,7 @@ private theorem readKeyRaw32_decAt (bs : ByteArray) :
   simp only [hs, ↓reduceIte, h9]
   exact decAt_pure (emb := ofKey) hl9 ⟨vkd, params, circuits, pc, pi⟩
 
-private theorem readKeyRaw32_eq (bs : ByteArray) :
+theorem readKeyRaw32_eq (bs : ByteArray) :
     readKeyRaw32 bs = (Decoder.run Wire.key bs).map ofKey ∧
       ∀ k, Decoder.run Wire.key bs = some k → KeySmall k := by
   have hsmall : ∀ k, Decoder.run Wire.key bs = some k → KeySmall k := by
@@ -7745,7 +7745,7 @@ private theorem trailerOk32_eq (k : Key) (hsmall : KeySmall k) :
       | some cap =>
         cases res.2.1 == 0 <;> rfl
 
-private theorem keyCheck32_eq (k : Key) (hsmall : KeySmall k) :
+theorem keyCheck32_eq (k : Key) (hsmall : KeySmall k) :
     keyCheck32 (ofKey k) = k.check := by
   unfold keyCheck32 Key.check KeyParams.ok
   have h2a : decide (k.params.logBlowup ≤ 32) = decide (k.params.logBlowup ≤ twoAdicity) := rfl
@@ -7789,7 +7789,7 @@ private theorem keyCircuitsToCircuits_eq (cs : Array KeyCircuit) :
     rw [keyCircuitsToCircuits_eq cs rem (i + 1) _ (by omega), Array.toList_push, List.append_assoc]
     rfl
 
-private theorem keyToSystem32_eq (k : Key) :
+theorem keyToSystem32_eq (k : Key) :
     keyToSystem32 (ofKey k) = k.toSystem.map ofSystem := by
   unfold keyToSystem32 Key.toSystem Key.buildSystem unpinnedMaxLogLdeHeight
   dsimp only [ofKey]
@@ -7840,24 +7840,24 @@ private theorem keyToSystem32_eq (k : Key) :
 
 /-! ### 10.7 Compact Proof Decoder & Canonical Re-Encoder -/
 
-private def ofMatF (m : Array (Array Goldilocks)) : MatF32 :=
+def ofMatF (m : Array (Array Goldilocks)) : MatF32 :=
   ⟨m.map (Array.map ofG)⟩
 
-private def ofMatE (m : Array (Array GoldilocksExt3)) : MatE32 :=
+def ofMatE (m : Array (Array GoldilocksExt3)) : MatE32 :=
   ⟨m.map (Array.map ofE)⟩
 
-private def ofBatchOpening (b : BatchOpening Goldilocks (PrunedPaths Digest)) :
+def ofBatchOpening (b : BatchOpening Goldilocks (PrunedPaths Digest)) :
     BatchOpening32 where
   openedValues := b.openedValues.map ofMatF
   openingProof := b.openingProof
 
-private def ofCommitPhaseStep (s : CommitPhaseStep GoldilocksExt3 (PrunedPaths Digest)) :
+def ofCommitPhaseStep (s : CommitPhaseStep GoldilocksExt3 (PrunedPaths Digest)) :
     CommitPhaseStep E32 (PrunedPaths Digest) where
   logArity := s.logArity
   siblingValues := s.siblingValues.map (Array.map ofE)
   openingProof := s.openingProof
 
-private def ofFriProof (f : FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest)) :
+def ofFriProof (f : FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest)) :
     FriProof32 where
   commitPhaseCommits := f.commitPhaseCommits
   commitPowWitnesses := f.commitPowWitnesses.map ofG
@@ -7866,7 +7866,7 @@ private def ofFriProof (f : FriProof Goldilocks GoldilocksExt3 Digest (PrunedPat
   finalPoly := f.finalPoly.map ofE
   queryPowWitness := ofG f.queryPowWitness
 
-private def ofProof (p : ShardProof) : ShardProof32 where
+def ofProof (p : ShardProof) : ShardProof32 where
   active := p.active
   stage1Commit := p.stage1Commit
   stage2Commit := p.stage2Commit
@@ -9272,7 +9272,7 @@ private theorem encodeCompactV6_32_eq (p : ShardProof) :
   simp only [compactVersion, encActive, encRound, encMany, encU8, encLE, List.range_eq_range',
     List.append_assoc]
 
-private theorem decodeCompactV6_32_eq (k : Key) (hsmall : KeySmall k) (bs : ByteArray) :
+theorem decodeCompactV6_32_eq (k : Key) (hsmall : KeySmall k) (bs : ByteArray) :
     decodeCompactV6_32 (ofKey k) bs = (decodeCompactV6 k.compactShape bs).map ofProof := by
   unfold decodeCompactV6_32 decodeCompactV6 decodeCompactWith
   rw [readCompactProof32_eq k hsmall bs]
@@ -11857,7 +11857,7 @@ private theorem verifyClaimsFromTensorMultiArity32_eq (s : ChallengerState) (par
 
 /-! ### 10.10 Monomorphic Single-Proof STARK Verifier & Top-Level Equivalence -/
 
-private def CircuitSmall (c : Circuit Goldilocks) : Prop :=
+def CircuitSmall (c : Circuit Goldilocks) : Prop :=
   c.mainWidth < 2 ^ 16 ∧
   c.preprocessedWidth < 2 ^ 16 ∧
   c.preprocessedHeight < 2 ^ 32 ∧
@@ -11866,7 +11866,7 @@ private def CircuitSmall (c : Circuit Goldilocks) : Prop :=
   c.stage2Width < 2 ^ 32 ∧
   c.constraintCount < 2 ^ 32
 
-private def SystemSmall (sys : System Goldilocks Digest) : Prop :=
+def SystemSmall (sys : System Goldilocks Digest) : Prop :=
   sys.circuits.size < 2 ^ 16 ∧
   sys.maxLogDegree ≤ 31 ∧
   sys.fri.maxLogArity < 2 ^ 64 ∧
@@ -11915,7 +11915,7 @@ private theorem array_map_getD_rowE32 (xs : Array (Array GoldilocksExt3)) (i : N
   · have hM : ¬ (i < (xs.map (Array.map ofE)).size) := by simpa using h
     rw [array_getD_ge _ _ hM, array_getD_ge _ _ h, Array.map_empty]
 
-private theorem v6SingleInit32_eq (k : Key) :
+theorem v6SingleInit32_eq (k : Key) :
     v6SingleInit32 (ofKey k) = v6SingleInit k := by
   unfold v6SingleInit32 v6SingleInit
   dsimp only [ofKey, Challenger.observeAll, List.foldl_cons, List.foldl_nil, ChallengerState.new]
@@ -13842,7 +13842,7 @@ private theorem constraintsOkLoop32_eq (sys : System Goldilocks Digest) (p : Sha
       (p.stage1Opened.getD pos #[]) (p.stage2Opened.getD pos #[])
       ((p.quotientOpened.getD pos #[]).getD 0 #[]) <;> rfl
 
-private theorem verifyTensorMultiArity32_eq (init : ChallengerState)
+theorem verifyTensorMultiArity32_eq (init : ChallengerState)
     (sys : System Goldilocks Digest) (claims : Array (Array Goldilocks)) (p : ShardProof)
     (hsys : SystemSmall sys) (hcs : claims.size < 2 ^ 64)
     (hcl : ∀ cl ∈ claims.toList, cl.size < 2 ^ 64) :
@@ -14037,7 +14037,7 @@ private theorem keyCircuit_bounds (l : List UInt8) (c : KeyCircuit) (rest : List
   · change kc.lookupGroups * 3 < 2 ^ 32; omega
   · change zs.size + kc.lookupGroups * 3 < 2 ^ 32; rw [hzs]; omega
 
-private theorem key_toSystem_spec {k : Key} {sys : System Goldilocks Digest}
+theorem key_toSystem_spec {k : Key} {sys : System Goldilocks Digest}
     (h : k.toSystem = some sys) :
     k.params.stage1Pinning = false ∧
     k.params.capHeight = 0 ∧
@@ -14074,9 +14074,10 @@ private theorem key_toSystem_spec {k : Key} {sys : System Goldilocks Digest}
             exact ⟨hspF, hcap0, rfl, rfl, rfl⟩
           | cons _ _ => simp [htl] at h
 
-private theorem key_run_systemSmall (bs : ByteArray) (k : Key) (sys : System Goldilocks Digest)
+theorem key_run_systemSmall (bs : ByteArray) (k : Key) (sys : System Goldilocks Digest)
     (hk : Decoder.run Wire.key bs = some k)
-    (hpar : k.params = balancedKeyParams)
+    (hlb : 1 ≤ k.params.logBlowup)
+    (hmla : k.params.maxLogArity < 2 ^ 64)
     (hsys : k.toSystem = some sys) :
     SystemSmall sys := by
   have hkb : k.circuits.size < 2 ^ 16 ∧ ∀ c ∈ k.circuits.toList, CircuitSmall c.toCircuit := by
@@ -14118,16 +14119,15 @@ private theorem key_run_systemSmall (bs : ByteArray) (k : Key) (sys : System Gol
       · simp [e2] at hk
     · simp [e1] at hk
   have ⟨_, _, hcircs, hfri, hmld⟩ := key_toSystem_spec hsys
-  rw [hpar] at hfri hmld
   refine ⟨by rw [hcircs, Array.size_map]; exact hkb.1,
-    by rw [hmld]; decide,
-    by rw [hfri]; decide, ?_⟩
+    by rw [hmld]; unfold unpinnedMaxLogLdeHeight; omega,
+    by rw [hfri]; exact hmla, ?_⟩
   intro c hc
   rw [hcircs, Array.toList_map, List.mem_map] at hc
   rcases hc with ⟨kc, hkc, rfl⟩
   exact hkb.2 kc hkc
 
-private theorem keyParamsBeq_eq_true_iff (a b : KeyParams) :
+theorem keyParamsBeq_eq_true_iff (a b : KeyParams) :
     keyParamsBeq a b = true ↔ a = b := by
   cases a; cases b
   unfold keyParamsBeq
@@ -14136,7 +14136,7 @@ private theorem keyParamsBeq_eq_true_iff (a b : KeyParams) :
   · intro ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩; exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
   · intro ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩; exact ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩
 
-private theorem allClaimsLenLe_eq (claims : Array (Array Goldilocks)) (maxLen : Nat) :
+theorem allClaimsLenLe_eq (claims : Array (Array Goldilocks)) (maxLen : Nat) :
     allClaimsLenLe (claims.map (Array.map ofG)) maxLen 0 claims.size =
       claims.all (fun c => decide (c.size ≤ maxLen)) :=
   allArrayLoop_eq claims (fun c => decide (c.size ≤ maxLen))
@@ -14148,7 +14148,7 @@ private theorem allClaimsLenLe_eq (claims : Array (Array Goldilocks)) (maxLen : 
       · simp [hle]
       · simp [hle])
 
-private theorem allZeroF32Loop_eq (xs : Array Goldilocks) :
+theorem allZeroF32Loop_eq (xs : Array Goldilocks) :
     allZeroF32Loop (xs.map ofG) 0 xs.size = xs.all (· == 0) :=
   allArrayLoop_eq xs (· == 0) (allZeroF32Loop (xs.map ofG))
     (fun _ => rfl) (fun i rem hi => by
@@ -14157,7 +14157,7 @@ private theorem allZeroF32Loop_eq (xs : Array Goldilocks) :
       simp only [hiM, ↓reduceDIte, Array.getElem_map, ← ofG_zero, F32.beq_ofG]
       cases (xs[i] == 0) <;> rfl)
 
-private theorem verifyCompactBalanced32_eq (vkBytes claimsBytes compactBytes : ByteArray) :
+theorem verifyCompactBalanced32_eq (vkBytes claimsBytes compactBytes : ByteArray) :
     verifyCompactBalanced32 vkBytes claimsBytes compactBytes =
       Ix.Cert.MultiStark.OuterCompact.outerAccepts false "balanced" vkBytes claimsBytes compactBytes := by
   unfold verifyCompactBalanced32 Ix.Cert.MultiStark.OuterCompact.outerAccepts
@@ -14225,7 +14225,8 @@ private theorem verifyCompactBalanced32_eq (vkBytes claimsBytes compactBytes : B
                   | false => simp
                   | true =>
                     simp only [Bool.true_and]
-                    have hsysSmall := key_run_systemSmall vkBytes k sys hk hpar hs
+                    have hsysSmall := key_run_systemSmall vkBytes k sys hk
+                      (by rw [hpar]; decide) (by rw [hpar]; decide) hs
                     have hcsLt : claims.size < 2 ^ 64 := by
                       have := of_decide_eq_true hcs1; omega
                     have hclLt : ∀ cl ∈ claims.toList, cl.size < 2 ^ 64 := by

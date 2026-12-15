@@ -7,7 +7,7 @@ public import IxCK.Kernel.Verify.IotaWalkInv
 @[expose] public section
 
 /-!
-# The per-declaration RUN records (task #148 T2; the derivation half
+# The per-declaration RUN records (the derivation half
 removed 2026-09-05)
 
 The V-free records `checkDecl`'s per-kind checks produce: the `Nat`
@@ -37,8 +37,8 @@ namespace Ix.Kernel.Semantics
 
 open Ix.Kernel.Term Ix.Kernel.Verify
 
-/-- The structural-`Nat` recurrences' **checker runs** (task #161 P4
-H1, extended to the literal tier): `certifyNatEqs`'s verdict is the
+/-- The structural-`Nat` recurrences' **checker runs** (
+extended to the literal tier): `certifyNatEqs`'s verdict is the
 conjunction of one `isDefEqCore` run per equation
 (`IxCK/Kernel/Checker.lean:426-433` — `ops.isDefEq env 2 eq.1 eq.2`
 under `fueledOps μ F`, i.e. `isDefEqCore` at fuel `F`, depth `2`), so
@@ -73,7 +73,7 @@ option 3 — see the `IndMembersR` docstring). -/
 def cvalModeled (cval : TConstVal md) (n : Key md) : TConstVal md :=
   cvalWith cval n (fun ψ => cval (auxKey n .model) ψ)
 
-/-- **The walks' recorded runs** (task #161 ind tier, the H1 exposure
+/-- **The walks' recorded runs** (the H1 exposure
 at the last tier — the campaign's first move returned): the
 checker-verdict forms the producer holds at the walk conversion
 (`DefEqListOk` per comparison list, the raw `isDefEqCore` verdict at

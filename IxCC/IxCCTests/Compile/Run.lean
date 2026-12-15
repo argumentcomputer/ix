@@ -443,29 +443,42 @@ def vs0 (r : IO.Ref Nat) (n : IO.Ref Counts) (work : FilePath) : IO Unit := do
             s!"{tag}: {cs.args}: exit {ran.exitCode}, printed {printed}, expected {cs.value}"
         IO.println s!"    the executable gives the manifest's value on its {root.cases.length} cases"
 
+private def parseShard? (s : String) : Option (Nat × Nat) :=
+  match s.splitOn "/" with
+  | [a, b] => do
+    let k ← a.toNat?
+    let n ← b.toNat?
+    if n > 0 && k < n then some (k, n) else none
+  | _ => none
+
 def run (args : List String) : IO UInt32 := do
-  let (step, only) ← match args with
-    | [] => pure (4, none)
-    | ["--step", n] => pure (n.toNat?.getD 4, none)
-    | ["--only", p] => pure (1, some p)
-    | ["--step", n, "--only", p] => pure (n.toNat?.getD 4, some p)
-    | _ => throw (IO.userError "usage: tests-pure-compile [--step N] [--only LABEL-PREFIX]")
+  let rec parse : List String → Nat × Option String × Nat × Nat → Option (Nat × Option String × Nat × Nat)
+    | [], acc => some acc
+    | "--step" :: n :: rest, (_, o, sk, sn) => n.toNat?.bind fun k => parse rest (k, o, sk, sn)
+    | "--only" :: p :: rest, (s, _, sk, sn) => parse rest (s, some p, sk, sn)
+    | "--shard" :: sh :: rest, (s, o, _, _) => (parseShard? sh).bind fun (sk, sn) => parse rest (s, o, sk, sn)
+    | _, _ => none
+  let some (step, only, shardIdx, shardCount) := parse args (if args.contains "--only" then 1 else 4, none, 0, 1)
+    | throw (IO.userError "usage: tests-pure-compile [--step N] [--only LABEL-PREFIX] [--shard K/N]")
   let r ← IO.mkRef 0
   let n ← IO.mkRef ({} : Counts)
   let keep := fun (c : Case) => match only with
     | some p => c.label.startsWith p
     | none => true
-  IO.println "tests-pure-compile"
+  let inShard {α : Type} (xs : Array α) : Array α :=
+    if shardCount ≤ 1 then xs
+    else xs.zipIdx.filterMap fun (x, i) => if i % shardCount == shardIdx then some x else none
+  IO.println s!"tests-pure-compile{if shardCount > 1 then s!" (shard {shardIdx}/{shardCount})" else ""}"
   IO.FS.withTempDir fun work => do
     -- every K1 root, under every mode: twice, the other process, the command line, the trailer
     IO.println "K1 (fixtures/ixon-v4/bench-k1): every root, rc off, on and auto"
-    let k1 := (← familyCases k1Manifest 0 1).filter keep
-    for c in k1 do
+    let k1All := (← familyCases k1Manifest 0 1).filter keep
+    for c in inShard k1All do
       for rc in [Compile.Rc.off, .on, .auto] do
         let _ ← runCase r n work c { rc } true true true
     -- options, on the first K1 root
-    if only.isNone then
-      if let some c := k1[0]? then
+    if only.isNone && shardIdx == 0 then
+      if let some c := k1All[0]? then
         IO.println "options"
         optionControls r work c
     -- a sample of the corpus
@@ -473,11 +486,11 @@ def run (args : List String) : IO UInt32 := do
     for path in IxCCTests.Corpus.families do
       if path == k1Manifest then continue
       let kind : X86.Exe.Cert.ExeKind := if path == machinesManifest then .machine else .plain
-      for c in (← familyCases path 0 step kind).filter keep do
+      for c in inShard ((← familyCases path 0 step kind).filter keep) do
         for rc in [Compile.Rc.off, .auto] do
           let _ ← runCase r n work c { rc, kind } (rc == .off) (rc == .auto) true
     -- VS0 under on and auto, and its executable on the fixture's cases
-    if only.all ("phase1-boundary/vs0/".startsWith ·) || only.any (·.startsWith "phase1-boundary/vs0/") then
+    if shardIdx == 0 && (only.all ("phase1-boundary/vs0/".startsWith ·) || only.any (·.startsWith "phase1-boundary/vs0/")) then
       IO.println "VS0 (phase1-boundary/vs0): rc on and auto, and the executable on the fixture's cases"
       vs0 r n work
   let k ← n.get

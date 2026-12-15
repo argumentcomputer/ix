@@ -176,11 +176,11 @@ jobs:
           compile_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
 
           echo "=== Sharding ${IXE} ==="
-          lake env "$IX_BIN" shard "$IXE" --out "$IXES" 2>&1 | tee bench-results/shard.log
+          lake env "$IX_BIN" shard split "$IXE" --out "$IXES" 2>&1 | tee bench-results/shard.log
 
           echo "=== Proving ${BENCH_TARGET} aggregate root on GPU ==="
           t0=$(date +%s.%N)
-          if ! root_addr=$(lake env "$IX_BIN" prove --aggregate --fresh --ixe "$IXE" --ixes "$IXES" 2>bench-results/prove.log | tail -n 1 | tr -d '[:space:]'); then
+          if ! root_addr=$(lake env "$IX_BIN" prove env "$IXE" --aggregate --fresh --ixes "$IXES" 2>bench-results/prove.log | tail -n 1 | tr -d '[:space:]'); then
             tail -n 80 bench-results/prove.log >&2
             exit 1
           fi
@@ -208,11 +208,6 @@ jobs:
         env:
           ROOT_ADDR: ${{ steps.root.outputs.addr }}
           RUN_BALANCED: ${{ inputs.stark-balanced }}
-          IX_WIDE_EXPORT: ${{ github.workspace }}/MultiStark/.lake/build/bin/wide_export
-          IX_WIDE_EXPORT_CACHE: ${{ github.workspace }}/.lake/aiur/wide-export-cache
-          IX_COMPRESS_WRAP_ARTIFACT: ${{ github.workspace }}/.lake/aiur/compress-wrap.ixa
-          IX_COMPRESS_WRAP_LAYOUT: ${{ github.workspace }}/crates/stark-verifier/compress-wrap/m16384w64-v3.layout.json
-          IX_STARK_SHRINK_ARTIFACT: ${{ github.workspace }}/.lake/aiur/stark-shrink.ixa
         run: |
           set -euo pipefail
           IX_BIN="$PWD/.lake/build/bin/ix"
@@ -225,13 +220,13 @@ jobs:
           run_case() {
             local label="$1"
             local pow_label="$2"
-            local fast_pow="$3"
-            local mode_flag="$4"
+            local profile="$3"
+            local mode="$4"
             local log_base="bench-results/stark-${label}"
-            echo "=== ${label} (${mode_flag} --dev-keys, ${pow_label}) ==="
+            echo "=== ${label} (--mode ${mode} --profile ${profile}, pinned keys, ${pow_label}) ==="
             local t0 t1 prove_s verify_s shrunk_addr
             t0=$(date +%s.%N)
-            if ! shrunk_addr=$(IX_AIUR_SHRINK_FAST_POW="$fast_pow" lake env "$IX_BIN" compress "$mode_flag" --dev-keys --gpu-device 0 "$ROOT_ADDR" 2>"${log_base}.prove.log" | tail -n 1 | tr -d '[:space:]'); then
+            if ! shrunk_addr=$(lake env "$IX_BIN" compress --mode "$mode" --profile "$profile" --hops 1 --gpu-device 0 "$ROOT_ADDR" 2>"${log_base}.prove.log" | tail -n 1 | tr -d '[:space:]'); then
               cat "${log_base}.prove.log" >&2
               exit 1
             fi
@@ -240,19 +235,19 @@ jobs:
             cat "${log_base}.prove.log"
 
             t0=$(date +%s.%N)
-            lake env "$IX_BIN" verify --aggregate --dev-keys "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
+            lake env "$IX_BIN" verify --aggregate "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
             t1=$(date +%s.%N)
             verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
             echo "| \`${label}\` | ${pow_label} | ${prove_s} | ${verify_s} | \`${shrunk_addr}\` |" >> "$RESULTS"
           }
 
-          run_case "v6-fast" "qpow=24" "1" "--stark"
-          run_case "v6-zk-fast" "qpow=24" "1" "--stark-zk"
+          run_case "v6-fast" "qpow=24" "fast" "stark"
+          run_case "v6-zk-fast" "qpow=24" "fast" "stark-zk"
 
           if [ "$RUN_BALANCED" = "true" ]; then
-            run_case "v6-balanced" "qpow=28" "0" "--stark"
-            run_case "v6-zk-balanced" "qpow=28" "0" "--stark-zk"
+            run_case "v6-balanced" "qpow=28" "balanced" "stark"
+            run_case "v6-zk-balanced" "qpow=28" "balanced" "stark-zk"
           fi
 
           cat "$RESULTS"
@@ -281,7 +276,7 @@ jobs:
             fi
             echo ""
             if [ -f bench-results/stark-summary.md ]; then
-              echo "### Aiur STARK shrinker (\`--stark\` / \`--stark-zk\`)"
+              echo "### Aiur STARK shrinker (\`--mode stark\` / \`--mode stark-zk\`)"
               echo ""
               cat bench-results/stark-summary.md
             fi

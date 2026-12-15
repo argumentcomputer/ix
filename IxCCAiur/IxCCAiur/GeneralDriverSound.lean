@@ -41,6 +41,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.GeneralDriverSound
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.AiurBackend.Lower (qualified funName entryName natLimit)
@@ -151,7 +155,7 @@ theorem bigLoweredWorld_of_generalHyps {l : Driver.TypedLinked} {fr : Driver.Fro
     (hyps : GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled)
     {lpRaw : LoweredProgram}
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan)) :
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan)) :
     BigLoweredWorld l.firWork l.lowered.cert l.resolvedSched lpRaw l.bigNatPlan
       l.prepared.environment.source.world l.boundFunIds := by
   obtain ⟨lpRaw', hRaw', hUnf⟩ := hyps.unfusedBigLoweredWorld
@@ -190,7 +194,7 @@ theorem generalCertified_big_accepted_nat {l : Driver.TypedLinked} {fr : Driver.
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hNoFirPass : l.firWork = fr.levels.fir)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (l.lowered, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (l.lowered, l.bigNatPlan))
     (hbig : l.lowered.exportIsBigNat[0]? = some true)
     (acc : AcceptedInRom l.prepared 0 rom (as.map Value.field) result)
     (hrom : r.RepresentsRom rom result)
@@ -204,7 +208,7 @@ theorem generalCertified_big_accepted_nat {l : Driver.TypedLinked} {fr : Driver.
     rw [← hNoFirPass]; exact hyps.bigCore
   have hexpOk : exportParamsOk fr.levels.fir l.lowered.cert = true := by
     rw [← hNoFirPass]; exact hyps.exportParams
-  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched =
+  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched true profileRows =
       .ok (l.lowered, l.bigNatPlan) := by
     rw [← hNoFirPass]; exact hlow
   exact big_accepted_nat hf hbc hexpOk hlow' l.prepared hyps.typedWorld hyps.kernelPrimWorld
@@ -218,7 +222,7 @@ theorem generalCertified_big_accepted_nat_exists {l : Driver.TypedLinked} {fr : 
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hNoFirPass : l.firWork = fr.levels.fir)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (l.lowered, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (l.lowered, l.bigNatPlan))
     (hbig : l.lowered.exportIsBigNat[0]? = some true)
     (acc : Accepted l.prepared 0 (as.map Value.field) result)
     (hcov : fr.levels.Covered fr.cert (0, as.map ZMod.val)) :
@@ -234,7 +238,7 @@ theorem generalCertified_big_accepted_nat_exists {l : Driver.TypedLinked} {fr : 
     rw [← hNoFirPass]; exact hyps.bigCore
   have hexpOk : exportParamsOk fr.levels.fir l.lowered.cert = true := by
     rw [← hNoFirPass]; exact hyps.exportParams
-  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched =
+  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched true profileRows =
       .ok (l.lowered, l.bigNatPlan) := by
     rw [← hNoFirPass]; exact hlow
   exact big_accepted_nat_exists hf hbc hexpOk hlow' l.prepared hyps.typedWorld hyps.kernelPrimWorld
@@ -256,7 +260,7 @@ theorem generalCertified_big_accepted_nat_firChain {l : Driver.TypedLinked} {fr 
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hbig : lpRaw.exportIsBigNat[0]? = some true)
     (hBindIds : bindings.map Prod.fst = l.boundFunIds)
     (compiled : Aiur.Optimized.ModulesArtifact l.prepared)
@@ -344,7 +348,7 @@ theorem generalCertified_fieldNat_accepted_firChain {l : Driver.TypedLinked} {fr
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hnotBig : lpRaw.exportIsBigNat.getD 0 false = false)
     (hret : lpRaw.exportReps[0]? = some retR)
     (hfn : retR.isFieldNat = true)
@@ -437,7 +441,7 @@ theorem generalCertified_big_accepted_grounded_nat {limits : Ix.Kernel.Admission
     (hcanonRel : Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hNoFirPass : l.firWork = fr.levels.fir)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (l.lowered, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (l.lowered, l.bigNatPlan))
     (hbig : l.lowered.exportIsBigNat[0]? = some true)
     (hgc : groundCheckFront fr = .ok (target, abi))
     (hnat : abi.result = .nat)
@@ -462,7 +466,7 @@ theorem generalCertified_big_accepted_grounded_nat {limits : Ix.Kernel.Admission
     rw [← hNoFirPass]; exact hyps.bigCore
   have hexpOk : exportParamsOk fr.levels.fir l.lowered.cert = true := by
     rw [← hNoFirPass]; exact hyps.exportParams
-  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched =
+  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched true profileRows =
       .ok (l.lowered, l.bigNatPlan) := by
     rw [← hNoFirPass]; exact hlow
   obtain ⟨hwit, hkey, hsame⟩ :=
@@ -484,7 +488,7 @@ theorem generalCertified_big_accepted_grounded_nat_VSet (hΩ : Ix.Kernel.VSet.Om
     (hcanonRel : Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hNoFirPass : l.firWork = fr.levels.fir)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (l.lowered, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (l.lowered, l.bigNatPlan))
     (hbig : l.lowered.exportIsBigNat[0]? = some true)
     (hgc : groundCheckFront fr = .ok (target, abi))
     (hnat : abi.result = .nat)
@@ -508,7 +512,7 @@ theorem generalCertified_big_accepted_grounded_nat_VSet (hΩ : Ix.Kernel.VSet.Om
     rw [← hNoFirPass]; exact hyps.bigCore
   have hexpOk : exportParamsOk fr.levels.fir l.lowered.cert = true := by
     rw [← hNoFirPass]; exact hyps.exportParams
-  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched =
+  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched true profileRows =
       .ok (l.lowered, l.bigNatPlan) := by
     rw [← hNoFirPass]; exact hlow
   obtain ⟨hwit, hsm⟩ :=
@@ -526,7 +530,7 @@ theorem generalCertified_big_accepted_grounded_nat_defEq_eq (V : Type w) [Ix.Ker
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hNoFirPass : l.firWork = fr.levels.fir)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (l.lowered, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (l.lowered, l.bigNatPlan))
     (hbig : l.lowered.exportIsBigNat[0]? = some true)
     (hgc : groundCheckFront fr = .ok (target, abi))
     (hnat : abi.result = .nat)
@@ -555,7 +559,7 @@ theorem generalCertified_big_accepted_grounded_nat_defEq_eq (V : Type w) [Ix.Ker
     rw [← hNoFirPass]; exact hyps.bigCore
   have hexpOk : exportParamsOk fr.levels.fir l.lowered.cert = true := by
     rw [← hNoFirPass]; exact hyps.exportParams
-  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched =
+  have hlow' : lowerProgramWithBigNat fr.levels.fir l.lowered.cert l.resolvedSched true profileRows =
       .ok (l.lowered, l.bigNatPlan) := by
     rw [← hNoFirPass]; exact hlow
   exact big_accepted_grounded_nat_defEq_eq V hf hbc hexpOk hlow' l.prepared
@@ -579,7 +583,7 @@ theorem generalCertified_big_accepted_grounded_nat_firChain {limits : Ix.Kernel.
     (hcanonRel : Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hbig : lpRaw.exportIsBigNat[0]? = some true)
     (hBindIds : bindings.map Prod.fst = l.boundFunIds)
     (hgc : groundCheckFront fr = .ok (target, abi))
@@ -680,7 +684,7 @@ theorem generalCertified_big_accepted_grounded_nat_firChain_VSet
     (hcanonRel : Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hbig : lpRaw.exportIsBigNat[0]? = some true)
     (hBindIds : bindings.map Prod.fst = l.boundFunIds)
     (hgc : groundCheckFront fr = .ok (target, abi))
@@ -754,7 +758,7 @@ theorem generalCertified_fieldNat_accepted_grounded_nat_firChain
     (hcanonRel : Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hnotBig : lpRaw.exportIsBigNat.getD 0 false = false)
     (hret : lpRaw.exportReps[0]? = some retR)
     (hfn : retR.isFieldNat = true)
@@ -857,7 +861,7 @@ theorem generalCertified_fieldNat_accepted_grounded_nat_firChain_VSet
     (hcanonRel : Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true)
     (hf : Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hnotBig : lpRaw.exportIsBigNat.getD 0 false = false)
     (hret : lpRaw.exportReps[0]? = some retR)
     (hfn : retR.isFieldNat = true)
@@ -934,7 +938,7 @@ theorem generalCertified_frontGrounded_big_accepted_nat_firChain_VSet
     (hfr : Driver.frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr)
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hbig : lpRaw.exportIsBigNat[0]? = some true)
     (hBindIds : bindings.map Prod.fst = l.boundFunIds)
     (hgc : groundCheckFront fr = .ok (target, abi))
@@ -1006,7 +1010,7 @@ theorem generalCertified_frontAutoGrounded_big_accepted_nat_firChain_VSet
     (hfr : Driver.frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr)
     (hgate : (evaluateGeneralCertifiedChecks l fr as.length fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
     (hRaw : l.loweredRaw? = some lpRaw)
-    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpRaw, l.bigNatPlan))
+    (hlow : lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched true profileRows = .ok (lpRaw, l.bigNatPlan))
     (hbig : lpRaw.exportIsBigNat[0]? = some true)
     (hBindIds : bindings.map Prod.fst = l.boundFunIds)
     (hgc : groundCheckFront fr = .ok (target, abi))

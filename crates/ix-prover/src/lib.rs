@@ -7,7 +7,13 @@
 //! `VmRSS` guard in `aggregate-controller`); [`tools`] holds the stateless
 //! operations: single-claim proving, verification, key identity, execution
 //! checks and proof inspection, on the program and system handles of
-//! [`system`]. The `ix` CLI links it through FFI.
+//! [`system`]. The `ix` CLI links it through FFI (`Ix/Prover/FormalProver.lean`).
+//!
+//! Artifacts cache under `.lake/aiur` (resolved from the checkout or `IX_ROOT`);
+//! `lake build ix` precompiles them ahead of time. `--lanes` selects CUDA
+//! (`IX_PROVER_SHARED_DEVICES=1` permits multiple lanes on one GPU), while
+//! `--aggregate --jobs N` runs CPU lanes. `--texray` and `IX_TEXRAY_JSON=<file>`
+//! emit span timings and RSS telemetry.
 pub mod aggr_compare;
 pub mod aggregate;
 pub mod codegen;

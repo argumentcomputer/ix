@@ -8,7 +8,7 @@ import IxCK.Kernel.Verify.Rules.InferBridge
 public section
 
 /-!
-# The bridge, closed (task #305)
+# The bridge, closed
 
 The five bridges at every fuel: one mutual fuel induction, the shape
 of `checkSoundAtP5`'s (`Model/Rules/Recompose.lean`), with the zero cases

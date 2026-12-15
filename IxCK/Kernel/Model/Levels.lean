@@ -5,7 +5,7 @@ public import IxCK.Kernel.Model.BasisEmpty
 public section
 
 /-!
-# `denoteMeta` crosses level instantiation (task #161, ENDGAME G)
+# `denoteMeta` crosses level instantiation (ENDGAME G)
 
 The basis tier's remaining bill — twenty type readings and seven
 `RecRuleLaw` rows — is stated at *instantiated* subjects:

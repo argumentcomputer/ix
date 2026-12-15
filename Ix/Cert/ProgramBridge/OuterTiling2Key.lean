@@ -2,6 +2,7 @@ import Ix.Cert.ProgramBridge.OuterKey
 import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cert.MultiStark.OuterSound
 import CertiFriProofs.P3.VerifyBytesCompactSingleBaseTight
+import CertiFriProofs.P3.CompactSingleLb5
 import CertiFriProofs.P3.KeyChecks
 import MultiStark.StarkShrinkNarrow
 
@@ -240,10 +241,46 @@ def OuterSoundImportedInt (P : Profile) (vkBytes : ByteArray) (k : Key)
                 (output p.2).2)) [] ≤
             tightBound 1 NT N SQ Q W
 
+private theorem outerSoundImportedInt_lb5 (pr : Lb5OneShardPreset) {P : Profile}
+    {vkBytes : ByteArray} {k : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hdec : decodeKey vkBytes = some k) (hw : k.wireOk = true) (hck : k.check = true)
+    (hks : k.toSystem = some sys) (hT : fixedTraceOk sys T = true)
+    (hroot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
+    (hshards1 : P.bounds.shards = 1) (hfri : P.fri = pr.fri) (hadm : sys.admissible = true)
+    (hnum : Admissible.numericOk Goldilocks.order 3 pr.L P.bounds sys = true)
+    (hkey : oneShardBalanceKeyOk Goldilocks.order P.bounds sys = true)
+    (hstmt : P.statementChecks = true)
+    (hplainC : Admissible.constraintsPlainOk sys = true) :
+    OuterSoundImportedInt P vkBytes k sys T := by
+  have hkd : keyWith k (FixedKeygen.fixedRoot sys T) = k := keyWith_eq_self hroot
+  have hsys := toSystem_keyWith hks hroot
+  have hck' : (keyWith k default).check = true := by
+    rw [keyWith_check k default (FixedKeygen.fixedRoot sys T), hkd]
+    exact hck
+  have hdec' : decodeKey (encodeKey k) = some k := decodeKey_encodeKey k (Key.wireOk_spec hw) hck
+  have hdecKW := decodeKey_keyWith (Key.wireOk_spec hw) hck'
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    verifyCompactSingleBytes_soundness_lb5_keyed_field_base_tightWith
+      (qlog := Stark.quotientLog) pr
+      (sys := sys.withFixedCommit default) hw hck' (hsys default) hT hshards1 hfri hadm hnum default
+  simp only [← fixedSingleCheckOf_eq_with] at hcomp
+  simp only [← verifyCompactSingleBytesOf_eq_with] at hbound
+  refine ⟨hkd, ?_, fun verifyM' adv attempt out l hout hG => ?_, fun G c p =>
+    verifyCompactSingleBytesOf_congr_key (hdec.trans hdec'.symm) c p,
+    verifyM, hcomp, fun A adv Q W hadv hload output => ?_⟩
+  · rw [FixedKeygenEq.run_keygenBytes, hkd]
+  · rw [FixedKeygenEq.keyedExperiment_root_eq_fixedRoot k sys T hout hG, hkd]
+  · exact (prob_mono (fun _ _ hE => ⟨hE.1, fun hS => hE.2 (hE.1.elim fun _ hG =>
+      oneShardStatementHoldsPlainBase_of_verifyCompactSingleBytesOf hshards1
+        (pr.multiArity hfri) hdecKW (keyWith_toSystem (hsys default)) hT hkey hstmt hplainC hG.2 hS)⟩)
+      _ _).trans (hbound A adv Q W hadv hload output)
+
 /-- CertiFRI's checked integer-balance compact theorem for an imported key at every outer preset
-(`balanced`, `compact` = `.ultraZk`, `fast`), from `VerifyBytesCompactSingleBaseTight`. -/
+(`balanced`, `compact` = `.ultraZk`, `fast`, and their `lb = 5` counterparts). -/
 theorem outerSoundImportedInt_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray}
-    {T : FixedTrace Goldilocks} (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    {T : FixedTrace Goldilocks}
+    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5)
     (hchk : P.keyChecksOneShardImported pre vkBytes T true true = true) :
     ∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
       OuterSoundImportedInt P vkBytes k sys T := by
@@ -251,7 +288,7 @@ theorem outerSoundImportedInt_of_check {P : Profile} {pre : Preset} {vkBytes : B
     KeyChecked.keyChecksOneShardImported_spec hchk
   obtain ⟨hfri, hs1, hadm, hnum, hbal, hpl⟩ := KeyChecked.oneShardSysOk_spec hsys
   obtain ⟨hkey, hstmt⟩ := hbal rfl
-  rcases hpre with rfl | rfl | rfl
+  rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
   · exact ⟨k, sys, hdec, hks,
       verifyCompactSingleBytes_soundness_ep1Balanced_imported_plain_base_tight
         hdec hw hck hks hT hroot hs1 (Preset.friOk_balanced hfri) hadm hnum hkey hstmt (hpl rfl)
@@ -264,6 +301,15 @@ theorem outerSoundImportedInt_of_check {P : Profile} {pre : Preset} {vkBytes : B
       verifyCompactSingleBytes_soundness_ep1Fast_imported_plain_base_tight
         hdec hw hck hks hT hroot hs1 (Preset.friOk_fast hfri) hadm hnum hkey hstmt (hpl rfl)
         default⟩
+  · exact ⟨k, sys, hdec, hks,
+      outerSoundImportedInt_lb5 .balancedLb5 hdec hw hck hks hT hroot hs1
+        (Preset.friOk_balancedLb5 hfri) hadm hnum hkey hstmt (hpl rfl)⟩
+  · exact ⟨k, sys, hdec, hks,
+      outerSoundImportedInt_lb5 .ultraZkLb5 hdec hw hck hks hT hroot hs1
+        (Preset.friOk_ultraZkLb5 hfri) hadm hnum hkey hstmt (hpl rfl)⟩
+  · exact ⟨k, sys, hdec, hks,
+      outerSoundImportedInt_lb5 .fastLb5 hdec hw hck hks hT hroot hs1
+        (Preset.friOk_fastLb5 hfri) hadm hnum hkey hstmt (hpl rfl)⟩
 
 /-- Field-balance compact soundness directly from the pinned-VK check and static `hRoot`. -/
 theorem outerSoundImported_of_pinnedVk {rejectInactive : Bool}

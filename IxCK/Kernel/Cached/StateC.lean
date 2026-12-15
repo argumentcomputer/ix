@@ -16,7 +16,7 @@ before mutating it) each of them is written in.  Every step of the
 declaration fold starts from the empty state (`resetC`),
 so nothing in it crosses a declaration.
 
-Task #198 removed the last of the arena's shape from this module: the
+The last of the arena's shape is gone from this module: the
 unit `CStore` and its twenty forwarding "methods", and the `withStore`
 wrapper that ran a query against it.  The environment-index guards
 below (`isUnitLikeTyC`, `isCtorAppC`, `headHintC`, `unfoldableHeadC`,
@@ -51,7 +51,7 @@ open Ix.Kernel
 def isUnitLikeTyC (fe : FEnv md) (e : Expr md) : Bool :=
   match e with
   | .const cn _ .. =>
-    -- task #161 item C1: the pinned-name test (see `isUnitLikeTy`)
+    -- the pinned-name test (see `isUnitLikeTy`)
     cn == punitName &&
     (match fe.find? punitName with
       | some (.indInfo _ _) => true
@@ -125,7 +125,7 @@ structure CoreConfig where
 
 /-- Per-declaration state: the memo caches for the five entry points,
 the lazy caches for level-instantiated stored constants, the
-level-operation memos, the bulk-instantiation memo (task #145), the
+level-operation memos, the bulk-instantiation memo, the
 hash-consing table of the ∀ rule's levels, and the core configuration.
 Each step of the declaration fold starts from a reset state (`resetC`,
 which preserves `core`), and phase B starts every record from `{ core }`,
@@ -142,7 +142,7 @@ structure CState (md : Mode) where
   whnfCoreC : Std.HashMap (Expr md) (Expr md) := {}
   whnfC : Std.HashMap (Expr md) (Expr md) := {}
   inferC : Std.HashMap (Expr md) (Expr md) := {}
-  /-- **The io-grade inference memo** (task #170 / #172 B4): results of
+  /-- **The io-grade inference memo**: results of
   the knot's `inferIO` slot at `mode.ioGate` (both modes), kept apart
   from `inferC` per the task-#170 memo
   ruling — *"since caching has no access to semantic reasoning (yet)
@@ -245,7 +245,7 @@ when the target has no loose bvar at or above the cursor. -/
 @[inline] def inst1M (e v : Expr md) (d : Nat := 0) : (CheckCM md) (Expr md) :=
   pure (Expr.instantiate1C e v d)
 
-/-- Bulk instantiation with the persistent result memo (task #145),
+/-- Bulk instantiation with the persistent result memo,
 keyed by the whole argument tuple. -/
 def instListM (e : Expr md) (vs : List (Expr md)) (d : Nat := 0) : (CheckCM md) (Expr md) :=
   modifyGet fun s =>
@@ -497,7 +497,7 @@ descent `constsResolveFP`, a child step that reads `withExclusive`
 carrying its own proof against the plain descent, memoising only what
 the read reports shared, under the node's address as key.  There is no
 cutoff — no cached field decides whether a constant resolves — so the
-structural per-call `Std.HashMap` this replaced (task #319) recorded
+structural per-call `Std.HashMap` this replaced recorded
 EVERY node it met, leaves included; this walk decides `bvar`, `sort`,
 `lit` and `const` directly, never records them, and probes only a
 compound node (`fvar` included: its annotation is descended) that

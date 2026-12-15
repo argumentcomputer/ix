@@ -187,6 +187,140 @@ fn match_program<'a>(
   }
 }
 
+/// Environment variable overriding the per-thread CUDA local-memory stack cap
+/// (in bytes) for compiled trace writers. Set to `"0"`, `"off"`, `"none"`, or
+/// `"unlimited"` to disable stack filtering, or to a positive byte count to
+/// override the automatic device-derived cap.
+pub const MAX_STACK_BYTES_ENV: &str = "AIUR_GPU_COMPILED_MAX_STACK_BYTES";
+
+/// Fraction denominator of total GPU VRAM budgeted for CUDA's per-context
+/// local-memory backing store (`total_vram / 64`, ~1.56% of VRAM).
+///
+/// CUDA grows a context's per-thread local-memory backing store permanently to
+/// `max_stack_bytes_launched * multiProcessorCount * maxThreadsPerMultiProcessor`
+/// and never shrinks it until context teardown. Skipping compiled writers above
+/// this threshold prevents a single rare high-spill circuit from permanently
+/// consuming tens of gigabytes of VRAM on wide GPUs.
+const LOCAL_MEM_BUDGET_DIVISOR: u64 = 64;
+
+/// Parsed [`MAX_STACK_BYTES_ENV`] override.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StackCapSetting {
+  /// Derive the cap automatically from device VRAM and thread capacity.
+  Auto,
+  /// Explicitly disable stack-size filtering.
+  Unlimited,
+  /// Enforce an explicit per-thread byte ceiling.
+  Bytes(u64),
+}
+
+/// Parses `AIUR_GPU_COMPILED_MAX_STACK_BYTES`.
+fn parse_max_stack_env(raw: Option<&str>) -> Result<StackCapSetting, String> {
+  let Some(value) = raw.map(str::trim) else {
+    return Ok(StackCapSetting::Auto);
+  };
+  if value.is_empty()
+    || value == "0"
+    || value.eq_ignore_ascii_case("off")
+    || value.eq_ignore_ascii_case("none")
+    || value.eq_ignore_ascii_case("unlimited")
+  {
+    return Ok(StackCapSetting::Unlimited);
+  }
+  let bytes = value.parse::<u64>().map_err(|err| {
+    format!("{MAX_STACK_BYTES_ENV}: invalid byte cap {value:?}: {err}")
+  })?;
+  Ok(StackCapSetting::Bytes(bytes))
+}
+
+/// Computes the default per-thread stack ceiling in bytes for a GPU with
+/// `total_device_bytes` of VRAM and `max_resident_threads` hardware thread
+/// slots (`multiProcessorCount * maxThreadsPerMultiProcessor`).
+fn default_stack_cap_bytes(
+  total_device_bytes: u64,
+  max_resident_threads: u64,
+) -> Option<u64> {
+  if total_device_bytes == 0 || max_resident_threads == 0 {
+    return None;
+  }
+  let budget = total_device_bytes / LOCAL_MEM_BUDGET_DIVISOR;
+  Some((budget / max_resident_threads).max(1))
+}
+
+/// Extracts the leading decimal byte count before `marker` (e.g. `"416 bytes
+/// cumulative stack size"` or `"416 bytes stack frame"`).
+fn extract_bytes_before(line: &str, marker: &str) -> Option<u64> {
+  let idx = line.find(marker)?;
+  let prefix = line[..idx].trim_end();
+  let digits = prefix.rsplit(|c: char| !c.is_ascii_digit()).next()?;
+  if digits.is_empty() {
+    return None;
+  }
+  digits.parse::<u64>().ok()
+}
+
+/// Parses a bundle's `ptxas -v` report into a map from circuit index `ci`
+/// (from `== aiur_tracegen_<tag>_<ci>.cu` headers) to the maximum per-thread
+/// stack size (in bytes) reported for that unit.
+fn parse_ptxas_stack_bytes(
+  ptxas: &str,
+  tag: &str,
+) -> std::collections::HashMap<usize, u64> {
+  let prefix = format!("aiur_tracegen_{tag}_");
+  let mut out = std::collections::HashMap::new();
+  let mut current: Option<usize> = None;
+  for line in ptxas.lines() {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("==") {
+      let unit = rest.trim();
+      let stem = unit.strip_suffix(".cu").unwrap_or(unit);
+      current = stem
+        .strip_prefix(&prefix)
+        .and_then(|digits| digits.parse::<usize>().ok());
+      continue;
+    }
+    let Some(ci) = current else {
+      continue;
+    };
+    let stack = extract_bytes_before(trimmed, " bytes cumulative stack size")
+      .or_else(|| extract_bytes_before(trimmed, " bytes stack frame"));
+    if let Some(bytes) = stack {
+      let entry = out.entry(ci).or_insert(0);
+      *entry = (*entry).max(bytes);
+    }
+  }
+  out
+}
+
+/// Resolves `(max_stack_bytes, max_resident_threads)` for `device`.
+fn resolve_stack_cap(device: i32) -> Result<(Option<u64>, u64), String> {
+  let mut hw_threads = 0u64;
+  // SAFETY: plain CUDA device attribute query into a valid out-pointer.
+  let hw_ok =
+    unsafe { aiur_gpu_device_thread_capacity(device, &raw mut hw_threads) }
+      == 0;
+  let hw_threads = if hw_ok { hw_threads } else { 0 };
+  let env_raw = match std::env::var(MAX_STACK_BYTES_ENV) {
+    Ok(v) => Some(v),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(err) => return Err(format!("{MAX_STACK_BYTES_ENV}: {err}")),
+  };
+  match parse_max_stack_env(env_raw.as_deref())? {
+    StackCapSetting::Unlimited => return Ok((None, hw_threads)),
+    StackCapSetting::Bytes(bytes) => return Ok((Some(bytes), hw_threads)),
+    StackCapSetting::Auto => {},
+  }
+  let mut free = 0usize;
+  let mut total = 0usize;
+  // SAFETY: plain CUDA memory query into valid out-pointers.
+  let mem_ok =
+    unsafe { aiur_gpu_memory_info(device, &raw mut free, &raw mut total) } == 0;
+  if !mem_ok || hw_threads == 0 {
+    return Ok((None, hw_threads));
+  }
+  Ok((default_stack_cap_bytes(total as u64, hw_threads), hw_threads))
+}
+
 /// Binds the registered bundle matching `backend` and restricts the device
 /// circuits to those it covers, unless `fallback == Fallback::Interpreter`
 /// keeps the others. Returns `Ok(None)` under [`Fallback::Cpu`] when no
@@ -270,6 +404,14 @@ pub(super) fn select<B: WitnessField>(
       .position(|f| f.name == name)
       .ok_or_else(|| format!("compiled bundle names unknown function {name:?}"))
   };
+  let (stack_cap, hw_threads) = resolve_stack_cap(backend.device)?;
+  let stack_by_circuit = if stack_cap.is_some() && !bundle.ptxas.is_empty() {
+    parse_ptxas_stack_bytes(bundle.ptxas, bundle.tag)
+  } else {
+    std::collections::HashMap::new()
+  };
+  let mut skipped_stack = 0usize;
+  let mut max_skipped_stack = 0u64;
   let mut chosen: Vec<Option<&CompiledCircuit>> = vec![None; circuits.len()];
   for compiled in bundle.circuits {
     let ci = backend.names[..backend.members.len()]
@@ -289,9 +431,29 @@ pub(super) fn select<B: WitnessField>(
         compiled.name
       ));
     }
+    if let Some(cap) = stack_cap
+      && let Some(&stack) = stack_by_circuit.get(&ci)
+      && stack > cap
+    {
+      skipped_stack += 1;
+      max_skipped_stack = max_skipped_stack.max(stack);
+      continue;
+    }
     if circuits[ci] {
       chosen[ci] = Some(compiled);
     }
+  }
+  if skipped_stack > 0 && std::env::var_os("AIUR_POPULATION_REPORT").is_some() {
+    let cap = stack_cap.unwrap_or(0);
+    let est_mib = u128::from(max_skipped_stack)
+      .saturating_mul(u128::from(hw_threads))
+      >> 20;
+    eprintln!(
+      "[aiur/gpu] compiled bundle {}: skipped {skipped_stack} high-stack \
+       circuit(s) above {cap} B/thread cap (max {max_skipped_stack} B/thread, \
+       ~{est_mib} MiB local-memory backing store)",
+      bundle.tag,
+    );
   }
   if fallback != Fallback::Interpreter {
     // Keep existing `callees` slots intact: `aiur_gpu_count_ranges` still runs
@@ -334,6 +496,15 @@ pub(super) fn select<B: WitnessField>(
 }
 
 unsafe extern "C" {
+  fn aiur_gpu_memory_info(
+    device: i32,
+    free_bytes: *mut usize,
+    total_bytes: *mut usize,
+  ) -> i32;
+  fn aiur_gpu_device_thread_capacity(
+    device: i32,
+    max_resident_threads: *mut u64,
+  ) -> i32;
   fn aiur_gpu_malloc(
     device: i32,
     bytes: usize,
@@ -780,5 +951,71 @@ mod tests {
         .unwrap();
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].tag, "ixvm");
+  }
+
+  #[test]
+  fn parse_ptxas_stack_bytes_extracts_max_per_unit() {
+    let report = "\
+== aiur_tracegen_ixvm_0.cu
+ptxas info    : 0 bytes gmem
+0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 36 registers, used 0 barriers
+== aiur_tracegen_ixvm_450.cu
+ptxas info    : Function properties for circuit_kernel
+92960 bytes stack frame, 96 bytes spill stores, 96 bytes spill loads
+ptxas info    : Used 96 registers, used 0 barriers, 92960 bytes cumulative stack size
+ptxas info    : Function properties for fill_2
+0 bytes stack frame, 47640 bytes spill stores, 47872 bytes spill loads
+== aiur_tracegen_ixvm_12.cu
+512 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers, 1280 bytes cumulative stack size
+== aiur_tracegen_aggregation_99.cu
+ptxas info    : Used 120 registers, used 0 barriers, 65536 bytes cumulative stack size
+";
+    let parsed = parse_ptxas_stack_bytes(report, "ixvm");
+    assert_eq!(parsed.get(&0), Some(&0));
+    assert_eq!(parsed.get(&450), Some(&92_960));
+    assert_eq!(parsed.get(&12), Some(&1_280));
+    assert_eq!(parsed.get(&99), None);
+  }
+
+  #[test]
+  fn parse_max_stack_env_handles_defaults_disable_and_overrides() {
+    assert_eq!(parse_max_stack_env(None).unwrap(), StackCapSetting::Auto);
+    assert_eq!(
+      parse_max_stack_env(Some("")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("0")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("off")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("unlimited")).unwrap(),
+      StackCapSetting::Unlimited
+    );
+    assert_eq!(
+      parse_max_stack_env(Some("4096")).unwrap(),
+      StackCapSetting::Bytes(4096)
+    );
+    assert!(parse_max_stack_env(Some("not-a-number")).is_err());
+  }
+
+  #[test]
+  fn default_stack_cap_scales_with_vram_and_thread_capacity() {
+    assert_eq!(default_stack_cap_bytes(0, 288_768), None);
+    assert_eq!(default_stack_cap_bytes(100 << 30, 0), None);
+    // 96 GiB GPU with 188 SMs * 1536 threads/SM = 288,768 hardware threads:
+    // 96 GiB / 64 / 288,768 ~= 5,578 B/thread (<= 1.56% of VRAM).
+    let cap_96g = default_stack_cap_bytes(96u64 << 30, 188 * 1536).unwrap();
+    assert!((5_000..=6_000).contains(&cap_96g), "cap_96g={cap_96g}");
+    // 24 GiB GPU with 128 SMs * 1536 threads/SM = 196,608 hardware threads:
+    // 24 GiB / 64 / 196,608 = 2,048 B/thread.
+    let cap_24g = default_stack_cap_bytes(24u64 << 30, 128 * 1536).unwrap();
+    assert_eq!(cap_24g, 2_048);
   }
 }

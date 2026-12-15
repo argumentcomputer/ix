@@ -94,7 +94,8 @@ private def readU16Le (b : ByteArray) (pos : Nat) : Option Nat :=
   | some lo, some hi => some (lo.toNat + hi.toNat * 256)
   | _, _ => none
 
-/-- Outer FRI profile name (`balanced`, `fast`, or `compact`) carried in bytes
+/-- Outer FRI profile name (`balanced`, `fast`, `compact` for `lb=4`, or
+`balanced-lb5`, `fast-lb5`, `compact-lb5` for `lb=5`) carried in bytes
 `20..34` of a v3 `IXSTARK6\0` envelope header, or `none` if truncated or not an
 admitted profile. -/
 def aiurEnvelopeProfile (proof : ByteArray) : Option String :=
@@ -108,13 +109,15 @@ def aiurEnvelopeProfile (proof : ByteArray) : Option String :=
     let numQueries ← readU16Le proof (base + 8)
     let commitPow ← readU16Le proof (base + 10)
     let queryPow ← readU16Le proof (base + 12)
-    if logBlowup == 4 && capHeight == 0 && logFinalPoly == 8 &&
-        maxLogArity == 3 && commitPow == 0 then
-      match numQueries, queryPow with
-      | 58, 28 => some "balanced"
-      | 62, 24 => some "fast"
-      | 55, 30 => some "compact"
-      | _, _ => none
+    if capHeight == 0 && logFinalPoly == 8 && maxLogArity == 3 && commitPow == 0 then
+      match logBlowup, numQueries, queryPow with
+      | 4, 58, 28 => some "balanced"
+      | 4, 62, 24 => some "fast"
+      | 4, 55, 30 => some "compact"
+      | 5, 45, 28 => some "balanced-lb5"
+      | 5, 47, 24 => some "fast-lb5"
+      | 5, 44, 30 => some "compact-lb5"
+      | _, _, _ => none
     else
       none
 
@@ -318,7 +321,7 @@ opaque shrinkAiurRaw
   (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
   (hop1Artifact hop1LayoutPath : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32)
+  (isZk : Bool) (profile : UInt8) (hasDevice : Bool) (device : UInt32)
   (wideExportBin wideExportCache spillDir : @& String)
   (pins : @& String) (devKeys : Bool) : IO ByteArray
 
@@ -495,7 +498,7 @@ a compact (~400 KiB) self-verified `IXSTARK6\0` v3 envelope. -/
 opaque shrinkAiurTiling2Raw
   (bundleDir : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
-  (isZk compact hasDevice : Bool) (device : UInt32)
+  (isZk : Bool) (profile : UInt8) (hasDevice : Bool) (device : UInt32)
   (spillDir proverCacheDir pins : @& String) (devKeys : Bool) : IO ByteArray
 
 /-- Derive the 6 `shrinker ... lean-tiling2-v1` pin lines and write the compact

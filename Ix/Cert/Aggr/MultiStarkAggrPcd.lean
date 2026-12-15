@@ -1202,7 +1202,284 @@ theorem parametric_childKnowledge_of_closed {PA PV : Profile} {kA kV : Key}
     exact Or.inl ⟨hA, value, heap, cs, hobs, hch⟩
   · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
 
+/-! ### The deterministic part of the hypothesis `ChildKnowledgeAfter` (IX-2)
+
+The headlines of this file assume `ChildKnowledgeAfter` for the two-key tree. By
+`Recursion.childKnowledge_iff_extraction` that hypothesis is `ChildExtractionAfter` (the
+assumption proper, which says nothing of accepted nodes) together with `AcceptedSound` (a
+statement about the tree's verifier with no probability in it). The results below prove the leaf
+half of `AcceptedSound` at the shipped row cap `MAX_BATCH_ROWS` and reduce its inner-node half to
+`AggregateExecutionRelFor`, so each headline can be read with `ChildExtractionAfter` and
+`AggregateExecutionRelFor` in place of `ChildKnowledgeAfter`
+(`parametric_childKnowledge_of_extraction_max`). At a row cap below `MAX_BATCH_ROWS` the leaf half
+asks more than the verifier checks and is not proved. -/
+
+/-- The inner-node half of the deterministic part, from `AggregateExecutionRelFor`: an accepted
+node outside the IxVM family with a valid extracted witness is `AggrWitnessedRelFor` with the
+system's children. -/
+theorem aggrWitnessedRelFor_of_execution {PA PV : Profile} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier (fixedCheckOf PV kV sysV TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    (hAgg : AggregateExecutionRelFor preparedA (IsAggrNode kA kV)
+      (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls) argsOf execChildren)
+    (l : Log ByteAns) (n : ByteNode)
+    (hAcc : Accepts (twoKeyVerifier PA PV kA kV proofMessagesBytes hvA hvV) l n)
+    (hG : (twoKeyRecSystem PA PV kA kV proofMessagesBytes hvA hvV children calls).Good l n)
+    (_ : ¬ IsVmNode kA kV n) :
+    AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (children l n) := by
+  by_cases hA : IsAggrNode kA kV n
+  · obtain ⟨value, heap, cs, hobs, hch⟩ := hAgg.execution l n hA hAcc hG
+    exact Or.inl ⟨hA, value, heap, cs, hobs, hch⟩
+  · exact Or.inr ⟨hA, hAgg.leaf l n hA⟩
+
+/-- **The deterministic part of the hypothesis at the shipped row cap.** On a deployed IxVM key
+(`hdecV`, `hchkV`, `hsV`), under `AggregateExecutionRelFor`, `AcceptedSound` holds of the two-key
+tree for `VmChildStatementWithCap MAX_BATCH_ROWS` and `AggrWitnessedRelFor`. The leaf half is
+proved (`vmChildStatement_of_accepted_good`, through the batch policy the verifier's gate checks);
+the inner-node half is `AggregateExecutionRelFor`. -/
+theorem parametric_acceptedSound_max {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hAgg : AggregateExecutionRelFor preparedA (IsAggrNode kA kV)
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      argsOf execChildren) :
+    AcceptedSound
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      (IsVmNode kA kV) (VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idx)
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) :=
+  ⟨fun _ _ hAcc hG _ hV d hcl => leafFactsWithCap_max_iff.mpr
+      (vmChildStatement_of_accepted_good hdecV hchkV hsV hAcc hG hV d hcl),
+    aggrWitnessedRelFor_of_execution hAgg⟩
+
+/-- **The hypothesis of the headlines from the assumption proper, at the shipped row cap.** On a
+deployed IxVM key, `ChildKnowledgeAfter` for `VmChildStatementWithCap MAX_BATCH_ROWS` and
+`AggrWitnessedRelFor` follows, at the same errors, from `ChildExtractionAfter` and
+`AggregateExecutionRelFor`. Composing this with a headline that assumes `ChildKnowledgeAfter`
+gives the headline under the two narrower hypotheses. -/
+theorem parametric_childKnowledge_of_extraction_max {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {K : Type} {setup : OracleComp ByteAns K} {Class : AdversaryClass ByteAns K ByteNode}
+    {κ : ℕ → ℕ → ℝ}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hAgg : AggregateExecutionRelFor preparedA (IsAggrNode kA kV)
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      argsOf execChildren)
+    (hE : ChildExtractionAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      Class (IsVmNode kA kV) (VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idx)
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      Class (IsVmNode kA kV) (VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idx)
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ :=
+  childKnowledge_of_extraction hE (parametric_acceptedSound_max hdecV hchkV hsV hAgg)
+
+/-- **The hypothesis of the headlines is consistent at the shipped row cap (IX-2).** On a
+deployed IxVM key, under `AggregateExecutionRelFor`, `ChildKnowledgeAfter` for
+`VmChildStatementWithCap MAX_BATCH_ROWS` and `AggrWitnessedRelFor` holds at error `1` for every
+class of adversaries, with no hypothesis on the children of a valid witness and none on the batch
+policy. -/
+theorem parametric_childKnowledge_one_max {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {K : Type} (setup : OracleComp ByteAns K) (Class : AdversaryClass ByteAns K ByteNode)
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hAgg : AggregateExecutionRelFor preparedA (IsAggrNode kA kV)
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      argsOf execChildren) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      Class (IsVmNode kA kV) (VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idx)
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) fun _ _ => 1 :=
+  childKnowledge_one_of_acceptedSound setup _ Class
+    (parametric_acceptedSound_max hdecV hchkV hsV hAgg)
+
+/-! ### The entry-gated tree (`RecursionPcdDepth.twoKeyEntryRecSystem`)
+
+The engine of the headlines for any recursive system on byte nodes, and the deterministic part of
+the entry-gated tree for the program-parametric relation. With these, a headline for the
+entry-gated tree is the headline's own derivation run on `parametric_aggr_pcd_depth_tight_core_capped_of`
+with the root error transferred by `RootKnowledgeAfterLoad.gate`. -/
+
+/-- **The core engine for any recursive system on byte nodes.**
+`parametric_aggr_pcd_depth_tight_core_capped` with the system as a parameter: its proof reads the
+verifier only through acceptance of the root, so it holds of every system, in particular of the
+entry-gated tree. -/
+theorem parametric_aggr_pcd_depth_tight_core_capped_of {R : RecSystem ByteAns ByteNode}
+    {kA kV : Key}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    {K ι : Type} {setup : OracleComp ByteAns K} {Class : AdversaryClass ByteAns K ByteNode}
+    {wt : ι → DomainSep.KeyedInput → ℕ} {κ₀ : ℕ → (ι → ℕ) → ℝ} {κ : ℕ → ℕ → ℝ}
+    {Holds LeafValid : ByteNode → Prop}
+    (h₀ : RootKnowledgeAfterLoad setup R wt κ₀)
+    (hK : ChildKnowledgeAfter setup R
+      Class (IsVmNode kA kV) Holds
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) κ)
+    (hLeaf : ∀ n, IsVmNode kA kV n → Holds n → LeafValid n)
+    (TreeFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (Valid : Log ByteAns → ByteNode → Prop)
+        (ch : Log ByteAns → ByteNode → List ByteNode) (l : Log ByteAns) (n₀ : ByteNode),
+      (∀ p n, p.length ≤ d → nodeAt ch l n₀ p = some n → Valid l n) →
+      (∀ l' n, Valid l' n → IsVmNode kA kV n → LeafValid n) →
+      (∀ l' n, Valid l' n → ¬ IsVmNode kA kV n →
+        AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l' n)) →
+      (∀ l' n, IsVmNode kA kV n → ch l' n = []) →
+      ¬ TreeFails ch n₀ d l)
+    {A : Type} (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → ByteNode) (hcl : Class A adv root)
+    {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    ∃ (Valid : Log ByteAns → ByteNode → Prop) (ch : Log ByteAns → ByteNode → List ByteNode),
+      (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+        AggrWitnessedRelFor preparedA argsOf execChildren kA kV n (ch l n)) ∧
+      (∀ l n, Accepts R.verifier l n → R.Good l n → ¬ IsVmNode kA kV n →
+        ch l n = R.children l n) ∧
+      (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+      prob (fun r l => r.2 = true ∧ TreeFails ch (root r.1) d l)
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤
+        min 1 (κ₀ Q W) + ∑ k : Fin d, κ k Q := by
+  obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
+  refine ⟨Valid, pruneLeaves (IsVmNode kA kV) ch,
+    fun l n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l n hv hL,
+    fun l n hA hG hL => by rw [pruneLeaves_of_not_leaf hL]; exact (hgood l n hA hG).2,
+    fun l n hL => pruneLeaves_of_leaf hL, ?_⟩
+  have hRootCap :
+      prob (fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤ min 1 (κ₀ Q W) :=
+    le_min (prob_le_one _ _ _) (h₀ A adv Q W hQ root hW)
+  refine (prob_le_add_of_outcome
+    (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+    (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
+      (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
+        ¬ Valid l m)
+    fun r l hr ⟨hacc, hF⟩ => ?_).trans
+      (add_le_add hRootCap (prob_exists_key_le _ _ _ fun k => hlev k.1))
+  by_cases hG : R.Good l (root r.1)
+  · refine Or.inr ?_
+    have hAcc : Accepts R.verifier l (root r.1) := accepts_of_outcome (root_stays_after hr hacc)
+    by_contra hno
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hAcc hG).1
+      (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
+    exact hNotFails Valid (pruneLeaves (IsVmNode kA kV) ch) l (root r.1)
+      (fun p n hp hm => hall p hp n (nodeAt_pruneLeaves hm))
+      (fun l' n hv hV => hLeaf n hV (hleaf l' n hv hV))
+      (fun l' n hv hL => by rw [pruneLeaves_of_not_leaf hL]; exact hwit l' n hv hL)
+      (fun l' n hL => pruneLeaves_of_leaf hL)
+      hF
+  · exact Or.inl ⟨hacc, hG⟩
+
+/-- **The deterministic part of the entry-gated tree at the shipped row cap.** On a deployed IxVM
+key, `AcceptedSound` holds of `twoKeyEntryRecSystem` for `VmChildStatementWithCap MAX_BATCH_ROWS`
+and `AggrWitnessedRelFor`, given the execution of the accepted aggregation nodes *that carry the
+entry claim* (`hexec`). The leaf half is proved; an accepted node is in one of the two key
+families. Compare `parametric_acceptedSound_max`, whose premise `AggregateExecutionRelFor` asks an
+execution of every accepted aggregation node, with or without an entry claim. -/
+theorem parametric_entry_acceptedSound_max {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx idxA : ℕ}
+    {prog : Aiur.Modules.Program Fp}
+    {preparedA : Aiur.Modules.Prepared prog}
+    {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode → Prop}
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hexec : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → IsAggrNode kA kV n → entryClaimOk idxA n = true →
+      ∃ (value : Aiur.SourceValue Fp) (heap : Aiur.Heap Fp)
+        (cs : List (Aiur.Generic.SourceSemantics.Call Fp)),
+        preparedA.ObsFn ixAggrEntry (argsOf n.2.1) value heap cs ∧
+          execChildren cs (children l n)) :
+    AcceptedSound
+      (twoKeyEntryRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes idxA hvA hvV children
+        calls)
+      (IsVmNode kA kV) (VmChildStatementWithCap MAX_BATCH_ROWS kA kV sysV TV idx)
+      (AggrWitnessedRelFor preparedA argsOf execChildren kA kV) := by
+  unfold twoKeyEntryRecSystem
+  exact acceptedSound_gate_iff.mpr
+    ⟨fun _ _ hAcc _ hG _ hV d hcl => leafFactsWithCap_max_iff.mpr
+        (vmChildStatement_of_accepted_good hdecV hchkV hsV hAcc hG hV d hcl),
+      fun l n hAcc hg hG hL => by
+        have hA := isAggrNode_of_accepts_of_not_isVmNode hAcc hL
+        obtain ⟨value, heap, cs, hobs, hch⟩ :=
+          hexec l n hAcc hG hA (aggrEntryGate_eq_true_iff.mp hg hA)
+        exact Or.inl ⟨hA, value, heap, cs, hobs, hch⟩⟩
+
 /-! ## 6. Axiom Audit Fences -/
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_aggr_pcd_depth_tight_core_capped_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_aggr_pcd_depth_tight_core_capped_of
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_entry_acceptedSound_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_entry_acceptedSound_max
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_acceptedSound_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_acceptedSound_max
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_childKnowledge_of_extraction_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_childKnowledge_of_extraction_max
+
+/-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.parametric_childKnowledge_one_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parametric_childKnowledge_one_max
 
 /-- info: 'Ix.Cert.Aggr.MultiStarkAggrPcd.twoKeyTightErr_sum_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1269,15 +1546,37 @@ open CertiFri.P3.VerifyBytesPinnedWeak
 open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
 open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
 
-/-- Weak-verifier analogue of `Recursion.familyGate`: the node's key is in the family of `k₀` and
+/-- Weak-verifier analogue of `Recursion.familyGate`: the node's key is in the family of `k₀`,
 the weak pinned byte-level verifier (`Profile.verifyBytesPinnedWeakOf`) accepts the node against
-some oracle. -/
+some oracle, and the node passes Ix's batch policy (`Pinned.batchPolicyOk`, at the row bound
+`MAX_BATCH_ROWS`) for the template key, as the aggregation circuit's child check and
+`Pinned.verifyBatchBytesPinnedWeak` require. -/
 noncomputable def familyGateWeak (P : Profile) (k₀ : Key) (msgsOf : ByteArray → ByteArray)
     (n : ByteNode) : Bool :=
   @decide ((∃ d, n.1 = encodeKey (keyWith k₀ d)) ∧
-    ∃ G : DomainSep.KeyedInput → Digest,
-      P.verifyBytesPinnedWeakOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true)
+    (∃ G : DomainSep.KeyedInput → Digest,
+      P.verifyBytesPinnedWeakOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) ∧
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true)
     (Classical.propDecidable _)
+
+/-- What `familyGateWeak` checks. -/
+theorem familyGateWeak_eq_true_iff {P : Profile} {k₀ : Key} {msgsOf : ByteArray → ByteArray}
+    {n : ByteNode} :
+    familyGateWeak P k₀ msgsOf n = true ↔
+      (∃ d, n.1 = encodeKey (keyWith k₀ d)) ∧
+      (∃ G : DomainSep.KeyedInput → Digest,
+        P.verifyBytesPinnedWeakOf G n.1 n.2.1 (msgsOf n.2.2) n.2.2 = true) ∧
+      Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true := by
+  unfold familyGateWeak
+  exact ⟨@of_decide_eq_true _ (Classical.propDecidable _),
+    @decide_eq_true _ (Classical.propDecidable _)⟩
+
+/-- **A node that passes the weak gate passes Ix's batch policy.** -/
+theorem batchPolicyOk_of_familyGateWeak {P : Profile} {k₀ : Key}
+    {msgsOf : ByteArray → ByteArray} {n : ByteNode}
+    (h : familyGateWeak P k₀ msgsOf n = true) :
+    Ix.Cert.MultiStark.Pinned.batchPolicyOk k₀ (msgsOf n.2.2) n.2.2 = true :=
+  (familyGateWeak_eq_true_iff.mp h).2.2
 
 /-- Weak-verifier analogue of `Recursion.fixedNodeVerifier`: runs CertiFRI's computation `verifyM`
 of `fixedCheckWeakOf` (`qlog = fun _ => 0`) on the node's attempt and checks `familyGateWeak`. -/
@@ -1406,8 +1705,7 @@ theorem logInvalidAcceptedWeak_of_fixedNodeWeak {P : Profile} {k₀ : Key}
   obtain ⟨hbt, hl⟩ := hpure
   subst hl
   obtain ⟨rfl, hgate⟩ := Bool.and_eq_true_iff.mp hbt.symm
-  unfold familyGateWeak at hgate
-  obtain ⟨⟨d, hd⟩, G', hG'⟩ := @of_decide_eq_true _ (Classical.propDecidable _) hgate
+  obtain ⟨⟨d, hd⟩, ⟨G', hG'⟩, -⟩ := familyGateWeak_eq_true_iff.mp hgate
   have hvk := familyDigest_spec ⟨d, hd⟩
   let G₀ : DomainSep.KeyedInput → Digest := Log.toFun l fun _ => default
   have hG₀ : ∀ x y, l.dlookup x = some y → G₀ x = y := fun _ _ hxy => Log.toFun_of_dlookup _ hxy

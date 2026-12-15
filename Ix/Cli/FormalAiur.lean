@@ -1,5 +1,6 @@
 module
 public import Cli
+public import Ix.Cli.Options
 public import Ix.Check
 public import Ix.Shard.Check
 public import Ix.Store
@@ -853,12 +854,14 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
   return pin
 
 /-- Whether the isolated independent-TCB Aiur-authored IxVM-A backend was explicitly
-requested via `--ixvm-a`. Strictly flag-driven (no env override). -/
+requested via `--backend ixvm-a`. Strictly flag-driven (no env override). -/
 def ixvmASelected (p : Cli.Parsed) : Bool :=
-  p.hasFlag "ixvm-a"
+  match Ix.Cli.Options.parseBackend p with
+  | .ok .ixvmA => true
+  | _ => false
 
 /-- Whether the default compiled IxVM (`IxVM-C`) backend is active (`true` unless
-`--ixvm-a` was explicitly passed). -/
+`--backend ixvm-a` was explicitly passed). -/
 def compiledIxvmSelected (p : Cli.Parsed) : Bool :=
   !ixvmASelected p
 
@@ -870,15 +873,11 @@ def hasCompiledIxvmModifierFlags (p : Cli.Parsed) : Bool :=
     p.hasFlag "ixvm-compiled-vk-digest" || p.hasFlag "ixvm-compiled-entry" ||
     p.hasFlag "allow-uncertified-ixvm"
 
-/-- Fail closed when `--ixvm-a` is combined with any compiled-IxVM
-(`--ixvm-compiled*` or `--allow-uncertified-ixvm`) flag. -/
+/-- Fail closed on an invalid `--backend` value or when `--backend ixvm-a` is
+combined with any compiled-IxVM (`--ixvm-compiled*` or `--allow-uncertified-ixvm`) flag. -/
 def rejectIxvmACompiledConflict (p : Cli.Parsed) : IO Unit := do
-  if ixvmASelected p then
-    for flag in #["ixvm-compiled", "ixvm-compiled-pin", "ixvm-compiled-pin-digest",
-        "ixvm-compiled-digest", "ixvm-compiled-vk-digest", "ixvm-compiled-entry",
-        "allow-uncertified-ixvm"] do
-      if p.hasFlag flag then
-        throw (IO.userError s!"--ixvm-a cannot be combined with --{flag}")
+  let _ ← IO.ofExcept (Ix.Cli.Options.BackendOptions.parse p)
+  let _ ← IO.ofExcept (Ix.Cli.Options.parseAggrMode p)
 
 /-- Whether `path` exists on disk and its BLAKE3 content digest matches the
 committed `ixvm-c` artifact pin in `tools/formal-aiur.keys`. -/
@@ -957,7 +956,7 @@ STARK shrinker verification/compression). -/
 def checkDevKeysIxvmGuard (p : Cli.Parsed) (allowOuterDevKeys : Bool := false) : IO Unit := do
   if !p.hasFlag "dev-keys" then return
   if ixvmASelected p && !allowOuterDevKeys then
-    throw (IO.userError "--dev-keys is not supported with --ixvm-a \
+    throw (IO.userError "--dev-keys is not supported with --backend ixvm-a \
       (IxVM-A always enforces tools/formal-aiur.keys)")
   if allowOuterDevKeys then return
   unless ← hasExplicitCustomIxvm p do
@@ -1182,7 +1181,7 @@ def buildCompiledIxvmArtifact (root : System.FilePath) (outIxa : System.FilePath
     throw (IO.userError s!"cannot auto-build default compiled IxVM (IxVM-C): \
       {ixccAiurDir / "lakefile.toml"} is absent. Supply a prebuilt artifact via \
       --ixvm-compiled <ARTIFACT.ixa> or IX_IXVM_COMPILED_ARTIFACT (or pass \
-      --ixvm-a to use the isolated Aiur-authored IxVM-A backend).")
+      --backend ixvm-a to use the isolated Aiur-authored IxVM-A backend).")
   let allowlistPath := root / "tools" / "ixvm-c.certified-bindings.json"
   unless ← allowlistPath.pathExists do
     throw (IO.userError s!"cannot auto-build default compiled IxVM (IxVM-C): \
@@ -1300,7 +1299,7 @@ def resolveCompiledIxvmArtifact (p : Cli.Parsed) (allowAutoBuild : Bool := true)
   let some cp ← FormalKeys.pinned? FormalKeys.compiledIxvmProgram
     | throw (IO.userError "tools/formal-aiur.keys pins no `ixvm-c` program; supply a compiled \
         IxVM artifact via --ixvm-compiled <ARTIFACT.ixa> or IX_IXVM_COMPILED_ARTIFACT (or pass \
-        --ixvm-a to use the isolated Aiur-authored IxVM-A backend)")
+        --backend ixvm-a to use the isolated Aiur-authored IxVM-A backend)")
   let cacheDir ← artifactCacheDir
   let cachedPath := cacheDir / s!"ixvm-c-{cp.identity}.ixa"
   if ← cachedPath.pathExists then
@@ -1404,28 +1403,27 @@ def artifactPath (p : Cli.Parsed) : IO String := targetPath p .ixvm
 
 /-- Whether fixed-`kind = 0` `IxVM` verifying-key aggregation (`MultiStark.FixedIxvmKey`)
 is selected:
-- explicit `--fixed-ixvm-vk` and `--dynamic-aggr` cannot be combined (fail closed);
-- `--fixed-ixvm-vk` selects `true`, `--dynamic-aggr` selects `false`;
+- `--aggr-mode fixed` selects `true`, `--aggr-mode dynamic` selects `false`;
 - `IX_AGGR_FIXED_IXVM_VK` (`1`/`true`/`yes` vs `0`/`false`/`no`) overrides the default;
 - otherwise defaults to `true` when compiled `IxVM-C` is selected AND `tools/formal-aiur.keys`
-  commits an `aggregation-c` pin (`false` for `--ixvm-a` or when `aggregation-c` is unpinned). -/
+  commits an `aggregation-c` pin (`false` for `--backend ixvm-a` or when `aggregation-c` is unpinned). -/
 def fixedIxvmVkEnabled (p : Cli.Parsed) : IO Bool := do
-  if p.hasFlag "fixed-ixvm-vk" && p.hasFlag "dynamic-aggr" then
-    throw (IO.userError "--fixed-ixvm-vk cannot be combined with --dynamic-aggr")
-  if p.hasFlag "fixed-ixvm-vk" then return true
-  if p.hasFlag "dynamic-aggr" then return false
-  match ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" with
-  | some raw =>
-    let trimmed := raw.trimAscii.toString.toLower
-    if trimmed.isEmpty then
-      return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
-    match trimmed with
-    | "0" | "false" | "no" => return false
-    | "1" | "true" | "yes" => return true
-    | other =>
-      throw (IO.userError s!"invalid IX_AGGR_FIXED_IXVM_VK={other}: expected 0 or 1")
+  match ← IO.ofExcept (Ix.Cli.Options.parseAggrMode p) with
+  | some .fixed => return true
+  | some .dynamic => return false
   | none =>
-    return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
+    match ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" with
+    | some raw =>
+      let trimmed := raw.trimAscii.toString.toLower
+      if trimmed.isEmpty then
+        return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
+      match trimmed with
+      | "0" | "false" | "no" => return false
+      | "1" | "true" | "yes" => return true
+      | other =>
+        throw (IO.userError s!"invalid IX_AGGR_FIXED_IXVM_VK={other}: expected 0 or 1")
+    | none =>
+      return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
 
 /-- If an explicit `--aggr-artifact` or `IX_AGGR_ARTIFACT` override is supplied in
 `--fixed-ixvm-vk` mode, admit it against `--aggr-artifact-digest` /
@@ -1443,7 +1441,7 @@ def fixedIxvmExternalArtifactPath? (p : Cli.Parsed) : IO (Option String) := do
   let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
     "IX_AGGR_ARTIFACT"
   if expected.isNone then
-    throw (IO.userError "--fixed-ixvm-vk with --aggr-artifact (or IX_AGGR_ARTIFACT) requires \
+    throw (IO.userError "--aggr-mode fixed with --aggr-artifact (or IX_AGGR_ARTIFACT) requires \
       --aggr-artifact-digest (or IX_AGGR_ARTIFACT_DIGEST) because fixed-IxVM-VK aggregation \
       keys are not pinned in tools/formal-aiur.keys")
   let _ ← AiurArtifact.admit "stark-export-fixed-ixvm" path expected
@@ -1712,7 +1710,7 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
   checkCompiledProvingIdentity p ixvmSelected
   let ixvmKey ← (← ixvmSelected.system).key
   let fixedAggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
-    (allowExternalOverride := p.hasFlag "fixed-ixvm-vk")
+    (allowExternalOverride := (Ix.Cli.Options.parseAggrMode p).toOption == some (some .fixed))
   let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
     ("verifier", verifierPath, none, cuda),
@@ -2017,7 +2015,7 @@ def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
       if derived == compiledPin.key && derived != pin.key then
         throw (IO.userError s!"the supplied --ixvm-vk hashes to the default compiled IxVM \
           (IxVM-C) verifying key ({compiledPin.key}), not the IxVM-A verifying key \
-          ({pin.key}); omit --ixvm-a to verify compiled IxVM-C proofs")
+          ({pin.key}); omit --backend ixvm-a to verify compiled IxVM-C proofs")
   FormalKeys.check name vkBytes
   FormalKeys.checkEntry name pinnedEntry
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
@@ -2041,7 +2039,7 @@ def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat
     if derived == dynPin.key && derived != pin.key then
       throw (IO.userError s!"the supplied --aggr-vk hashes to the dynamic aggregation verifying \
         key ({dynPin.key}), not the pinned fixed IxVM-C aggregation key ({pin.key}); pass \
-        --dynamic-aggr (or --ixvm-a) to verify proofs against dynamic aggregation")
+        --aggr-mode dynamic (or --backend ixvm-a) to verify proofs against dynamic aggregation")
   FormalKeys.checkCompiledAggrPin pin vkBytes pinnedEntry
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
@@ -2081,7 +2079,7 @@ def JobResult.peak (r : JobResult) : Nat :=
 /-- Whether a job's JSON report is needed: the command writes reports, or
 prints a single claim's circuit statistics. The prover renders it only then. -/
 def wantsReport (p : Cli.Parsed) : Bool :=
-  p.hasFlag "stats-out" || p.hasFlag "report" || p.hasFlag "json" ||
+  p.hasFlag "stats-out" || p.hasFlag "report" || p.hasFlag "bench-out" ||
     (p.variableArgsAs! String).size == 1 || p.hasFlag "claim" || p.hasFlag "shard"
 
 def persistClaim (p : Cli.Parsed) (claim : Ix.Claim) (path : System.FilePath) : IO Address := do
@@ -2218,12 +2216,13 @@ def checkCompiledProofRowCap (vkBytes : ByteArray) (wrapper : Ixon.Proof) (rowCa
 
 def one (p : Cli.Parsed) (selected : Selected) (options : HostOptions)
     (mode : String) (claim : Ix.Claim) (request : Unit → IO FormalProver.Request) (label : String)
-    (resume : Bool := false) : IO JobResult := do
+    (resume : Bool := false) (skipProvenOverride? : Option Bool := none) : IO JobResult := do
   try
     let digest := Address.blake3 (Ix.Claim.ser claim)
     -- A verified proof of exactly this claim settles it: proving reuses it,
     -- and checking (`ix shard refine`) keeps its leaf rather than orphan it.
-    let lookup := (resume && mode == "prove" || p.hasFlag "skip-proven") &&
+    let skipProven := skipProvenOverride?.getD (p.hasFlag "skip-proven")
+    let lookup := (resume && mode == "prove" || skipProven) &&
       !p.hasFlag "no-index" && !p.hasFlag "fresh"
     if lookup then
       if let some addr ← ShardProofIndex.readAddress (← shardIndex) digest then
@@ -2285,8 +2284,11 @@ executed (and with `plan` planned) statelessly. Lean selects each claim; the
 prover rebuilds the advice from the environment Lean loaded
 (`Ix.Check.loadBoundIxe`) and rejects the request unless it recomputes the
 same claim. -/
-private def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : HostOptions)
-    (mode ixe manifest : String) (jobs : Nat) : IO UInt32 := do
+def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : HostOptions)
+    (mode ixe manifest : String) (jobs : Nat)
+    (outIxesOverride? : Option String := none)
+    (keepGoingOverride? : Option Bool := none)
+    (skipProvenOverride? : Option Bool := none) : IO UInt32 := do
   let (env, handle) ← phase "env load" fun _ => Ix.Check.loadBoundIxe ixe
   let assumeBinding := p.hasFlag "assume-binding"
   let view ← IO.ofExcept (Ix.Shard.parseIxesManifest (← IO.FS.readBinFile manifest))
@@ -2317,9 +2319,9 @@ private def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : Hos
   let formalEnv ← phase "formal env" fun _ => FormalProver.Env.ofHandle handle
   let requestedJobs := jobs
   let jobs := max 1 (min jobs selected.size)
-  -- `--json` writes one benchmark results row (`Ix.Benchmark.Results`) for
-  -- `ix bench run --backend aiur-sharded-env`; its peak covers the prover.
-  if p.hasFlag "json" then TracingTexray.startSampler
+  -- `--bench-out` writes one benchmark results row (`Ix.Benchmark.Results`) for
+  -- `ix dev bench run`; its peak covers the prover.
+  if p.hasFlag "bench-out" then TracingTexray.startSampler
   let start ← IO.monoMsNow
   let batchStart ← IO.monoNanosNow
   let results ← boundedMap jobs selected fun members k => do
@@ -2335,7 +2337,7 @@ private def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : Hos
       let (claim, _) ← phase s!"claim ({owned.size} constants)" fun _ =>
         IO.ofExcept (shardCheckEnvClaimTrees env owned assumeBinding inert)
       let result ← one p ixvm options mode claim (fun _ => shardRequest formalEnv blocks claim)
-        s!"shard {k} ({blocks.size} blocks)"
+        s!"shard {k} ({blocks.size} blocks)" (skipProvenOverride? := skipProvenOverride?)
       let canSplit := (result.plan.map (·.canSplit)).getD true
       if result.code == 75 && canSplit && blocks.size > 1 && !p.hasFlag "trace-shards" then
         let parts := (result.plan.map (·.suggestedParts)).getD 2
@@ -2346,7 +2348,8 @@ private def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : Hos
         if result.code == 75 then
           IO.eprintln s!"shard {k}: cannot fit budget; {if canSplit then "increase --max-ram or refine the environment" else "increase the RAM share (fewer --jobs or a larger budget)"}"
         settled := settled.push { blocks, result, constants := owned.size }
-        if result.code != 0 && !p.hasFlag "keep-going" then pending := #[]
+        let keepGoing := keepGoingOverride?.getD (p.hasFlag "keep-going")
+        if result.code != 0 && !keepGoing then pending := #[]
     return (k, settled)
   let elapsedMs := (← IO.monoMsNow) - start
   if let some flag := p.flag? "batch-time" then
@@ -2357,19 +2360,19 @@ private def runManifest (p : Cli.Parsed) (ixvm : Option Selected) (options : Hos
   let failures := results.foldl (fun n (_, parts) => n + parts.countP (·.result.code != 0)) 0
   let (refinements, measured) := Ix.Shard.Check.refinementsOfRuns view.shards.size
     (results.map fun (k, parts) => (k, parts.map fun r => (r.blocks, r.result.peak)))
-  if let some flag := p.flag? "out-ixes" then
-    let _ ← Ix.Shard.Check.emitRefinedManifest "aiur" handle manifest (flag.as! String) refinements measured failures
+  if let some outPath := outIxesOverride?.orElse (fun _ => (p.flag? "out-ixes").map (·.as! String)) then
+    let _ ← Ix.Shard.Check.emitRefinedManifest "aiur" handle manifest outPath refinements measured failures
   let leafReports := results.map fun (k, parts) =>
     let reports := parts.map fun (part : PartResult) => Json.mkObj [
       ("blocks", toJson (part.blocks.map toString)), ("status", toJson part.result.code.toNat),
       ("proof", toJson (part.result.address.map toString)), ("report", part.result.report)]
     Json.mkObj [("shard", toJson k), ("parts", toJson reports)]
-  let name := ((p.flag? "json-name").map (·.as! String)).getD "env"
+  let name := ((p.flag? "bench-name").map (·.as! String)).getD "env"
   let report := Json.mkObj [("schema", toJson "ix-formal-run/1"), ("failures", toJson failures),
     ("name", toJson name),
     ("jobs", toJson jobs), ("options", options.json), ("leaves", toJson leafReports)]
   if let some flag := p.flag? "report" then IO.FS.writeFile (flag.as! String) report.pretty
-  if let some flag := p.flag? "json" then
+  if let some flag := p.flag? "bench-out" then
     let constants := results.foldl (fun n (_, parts) => parts.foldl (· + ·.constants) n) 0
     let leaves := results.foldl (fun n (_, parts) => n + parts.size) 0
     let costs := results.flatMap fun (_, parts) => parts.map fun part =>
@@ -2408,11 +2411,12 @@ private def proveManifest (p : Cli.Parsed) (ixvm : Selected) (options : HostOpti
   let lanes := if options.device.isSome then 1 else max 1 jobs
   let maxRam := ((p.flag? "max-ram").map (·.as! Nat)).map (· * 1024^3) |>.getD 0
   let aggr ← (← aggregationArtifact p ixvm.registry).system
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.LaneConfig := {
     manifest, lanes, device := options.device, maxRamBytes := maxRam
     execJobs := ((p.flag? "exec-jobs").map (·.as! Nat)).getD 0
     structuralAbove := 0, outManifest := (p.flag? "out-ixes").map (·.as! String)
-    select := ids, bindingProof := none, options := options.job
+    select := ids, bindingProof := none, options := options.job, storeDir
     useCache := true, useIndex := !(p.hasFlag "no-index"), claimsOnly := true
     fresh := p.hasFlag "fresh"
     assumeBinding := p.hasFlag "assume-binding" }
@@ -2435,19 +2439,20 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
   rejectFlags p #["lanes"]
   -- Aggregation flags would otherwise be ignored here: `--binding-proof`
   -- only takes effect at an aggregate root, which this path never builds.
-  for flag in #["direct-joins", "structural-above", "range", "no-cache", "aggr-artifact",
-      "fixed-ixvm-vk", "dynamic-aggr", "binding-proof"] do
+  for flag in #["structural-above", "no-cache", "aggr-artifact", "aggr-artifact-digest",
+      "aggr-mode", "verifier-artifact", "verifier-artifact-digest", "binding-proof"] do
     if p.hasFlag flag then throw (IO.userError s!"--{flag} requires --aggregate or --lanes")
   checkDevKeysIxvmGuard p
   if p.hasFlag "texray" && (!prove || p.hasFlag "exec-only") then
     throw (IO.userError "--texray requires proving")
-  let ixe := (p.flag? "ixe").map (·.as! String)
+  let ixe := (p.positionalArg? "ixe").map (·.as! String)
+    |>.orElse fun _ => (p.flag? "ixe").map (·.as! String)
   let manifest := (p.flag? "ixes").map (·.as! String)
   -- Reject manifest-only flags before any artifact export.
   if manifest.isSome && ixe.isNone then throw (IO.userError "--ixes requires --ixe")
   if manifest.isNone then
     for flag in #["shard", "shards", "out-ixes", "report", "plan-only", "exec-jobs",
-        "trace-shards", "json", "json-name"] do
+        "trace-shards", "bench-out", "bench-name", "batch-time"] do
       if p.hasFlag flag then throw (IO.userError s!"--{flag} requires --ixe and --ixes")
   let requestedJobs ← jobCount p
   let jobs ← if p.hasFlag "exec-only" && p.hasFlag "exec-jobs" then
@@ -2663,7 +2668,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         match directRoute with
         | .compiledDirect _ =>
           throw (IO.userError "default compiled IxVM (IxVM-C) mode does not support legacy \
-            compressed pairing proofs; pass --ixvm-a for legacy pairing proofs, or \
+            compressed pairing proofs; use `ix legacy verify --backend ixvm-a` for legacy pairing proofs, or \
             verify direct IXAIUR2 proofs, IXAGGR2 aggregate roots (--aggregate), or IXSTARK6 \
             shrunk proofs")
         | _ => pure ()
@@ -2779,7 +2784,7 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
     if derived == ixvmAPin.key && committedPin?.map (·.key) != some derived then
       throw (IO.userError s!"the supplied --ixvm-vk hashes to the IxVM-A verifying key \
         ({ixvmAPin.key}), not the default compiled IxVM (IxVM-C) verifying key; pass \
-        --ixvm-a to verify proofs against the isolated Aiur-authored IxVM-A backend")
+        --backend ixvm-a to verify proofs against the isolated Aiur-authored IxVM-A backend")
   let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
   let allowDevKeys ← devKeysForIxvm p
   let explicitPinPath? ← resolveExplicitCompiledPinPath p

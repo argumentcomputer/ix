@@ -11,7 +11,8 @@ public import Ix.DecompileDriver
 public import Ix.KernelFidelity.Egress
 public import Ix.KernelFidelity.Reader
 public import Ix.Meta
-public import Ix.Cli.ValidateCmd
+public import Ix.EnvScope
+public import Ix.Cli.Options
 public import Ix.RoleBinding.Compile
 public import Ix.SemanticContract
 
@@ -54,6 +55,7 @@ public section
 
 open System (FilePath)
 open Ix.EnvScope
+open Ix.Cli.Options (parsePrefixes)
 
 namespace Ix.Cli.ValidateLeanCmd
 
@@ -142,7 +144,7 @@ def runValidateLeanCmd (p : Cli.Parsed) : IO UInt32 := do
   let path? : Option String := (p.variableArgsAs! String)[0]?
   if ixe?.isNone && path?.isNone then
     p.printError "error: must specify <path> to a Lean source file (or --ixe <file>)"
-    return 1
+    return Ix.Cli.Options.exitUsage
 
   -- Sources: either elaborate a Lean file (full pipeline, oracle
   -- available) or read a pre-compiled `.ixe` (phases 2–3 only).

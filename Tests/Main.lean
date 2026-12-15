@@ -89,6 +89,7 @@ import Tests.Ix.TruthMinesRecords
 import Tests.Registry
 import Tests.Ix.LeanBatchVerifier
 import Tests.Ix.KeyCheckCache
+import Tests.Ix.Frontend
 import Ix.Common
 import Ix.Meta
 
@@ -193,6 +194,11 @@ def registry : List Entry := [
   -- the fold and the role table's admission under each axiom policy (user axioms)
   .suite "kernel-user-axioms" .primary Tests.Ix.Kernel.UserAxioms.suite,
   .suite "kernel-check-lean-targets" .primary Tests.Ix.Kernel.CheckLeanTargets.suite,
+  -- the `.ix` frontend (`ix elab`): parser, elaborator, tactics, claims and the E12-lite path
+  .suite "frontend" .primary Tests.Ix.Frontend.suite,
+  -- the frontend's `--out` environments through IxCK's strict record check: a prelude-free
+  -- module is accepted; a user axiom, a seeded prelude axiom and the decision oracle are declined
+  .suite "frontend-ixck" .primary Tests.Ix.Frontend.ixckSuite,
   .suite "primitive-address-parity" .primary Tests.Ix.Kernel.BuildPrimitives.paritySuite,
   .suite "decompile-unit" .primary Tests.Decompile.unitSuite,
   -- getFileEnv body-inclusion regression guard (IO: loads a fixture file)
@@ -320,6 +326,8 @@ def required : List (String × String) := [
   ("kernel-record-check", "primary"),
   ("kernel-level-sharing", "primary"),
   ("kernel-depth", "primary"),
+  ("frontend", "primary"),
+  ("frontend-ixck", "primary"),
   ("compile-ind-flags", "primary"),
   ("admission-hash-diff", "primary"),
   ("spec-digest-rendering", "primary"),

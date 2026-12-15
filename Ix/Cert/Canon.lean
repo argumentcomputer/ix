@@ -41,6 +41,16 @@ sides of `CompileCorrect` read the same `Ix.Environment`.
    compiler. `compileUniv` computes it wherever the context fits the wire
    (`lower_eq_compileUnivS`, with
    `Ix.CompileCert.UniverseMeaning.compileUniv_exact`).
+
+### Content-Addressing & Canonicity Rules
+* **Address determinism:** A constant's Ixon `Address` is BLAKE3 of its anonymous serialized
+  `Constant` bytes (universe param count, `ConstantInfo`, `refs`/`univs` tables, canonical
+  sharing table, and v5 binder-data/mode bytes). Declaration names, source order, and display
+  metadata never affect addresses; `ix compile` / `ix check` / `ix prove` / `ix addr-of` all
+  compile through `Ix.CompileM.compileCertified` (`Ix.Cert.compileReport`) with canonical
+  `Ix.Sharing.Exact.canonicalSharingTiered .tagN` (`sharing-k16-greedy-v1`).
+* **Decompilation boundary:** Names and metadata live outside the certified address; metadata
+  supports roundtrip display/decompilation and is outside `CompileCorrect`.
 -/
 
 namespace Ix.Cert.Canon

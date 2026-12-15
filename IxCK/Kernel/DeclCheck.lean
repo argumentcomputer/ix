@@ -22,7 +22,7 @@ monad-polymorphic over `CheckerOps m`: no core, no state, no
 expression representation.  Both executable drivers instantiate these
 same functions.
 
-It lived in `IxCK/Kernel/CheckerS.lean` until task #172's interned
+It lived in `IxCK/Kernel/CheckerS.lean` until the interned
 removal took that file's shared-state drivers with the arena.
 -/
 
