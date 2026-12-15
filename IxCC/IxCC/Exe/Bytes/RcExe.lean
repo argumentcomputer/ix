@@ -684,7 +684,8 @@ theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : O
       (rc : Recheck.RouteCert) (a : Recheck.Artifact) (r : Recheck.Root) (ids : Exe.ByteArrayIds)
       (inpExe : X86.Exe.Input) (ce : X86.Exe.Bytes.Certified inpExe)
       (view : Nat → Option Obs → Option (Option Obs)),
-      let selCfg : Recheck.Config := { names := payload.rootNames }
+      let selCfg : Recheck.Config :=
+        { names := payload.rootNames, isa := some (if payload.isaV3 then .modern else .base) }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       v.exeKind = .bytes ∧
       Recheck.RouteCert.ofBytesAt payload.route payload.certBytes = .ok rc ∧

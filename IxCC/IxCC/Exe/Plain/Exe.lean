@@ -656,7 +656,7 @@ theorem verifyExeBytes_plain_sound {exeBytes : ByteArray} {extEnv? extEq? : Opti
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Exe.build a v.layout = .ok ⟨inpExe, ce⟩ ∧
-      ReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
+      ReplaySource (Recheck.Config.forInput { names := v.rootNames, isa := some v.replayIsa } inp) inp.program a
         srcEval goesWrong ∧
       X86.Exe.Cert.zeroShdr (exeBytes.extract 0 ce.bytes.size) = ce.bytes ∧
       (∀ i, ce.bytes.size ≤ i → i < alignUp ce.bytes.size X86.Exe.Cert.certPageSize →
@@ -719,7 +719,7 @@ theorem verifyExeBytes_machine_sound {exeBytes : ByteArray} {extEnv? extEq? : Op
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧
-      MachineReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
+      MachineReplaySource (Recheck.Config.forInput { names := v.rootNames, isa := some v.replayIsa } inp) inp.program a
         srcCall goesWrong ∧
       X86.Exe.Cert.zeroShdr (exeBytes.extract 0 ce.checked.bytes.size) = ce.checked.bytes ∧
       (∀ i, ce.checked.bytes.size ≤ i → i < alignUp ce.checked.bytes.size X86.Exe.Cert.certPageSize →

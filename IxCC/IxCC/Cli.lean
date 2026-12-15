@@ -611,10 +611,10 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
   if cmd == .compile && lvl == .grounded && o.machine then
     throw s!"the grounded level (the default) refuses --machine (HOOK (b) grounding covers plain \
       and standard-input executables only); {shapeOnlyHint}"
-  if (o.isa == some .modern || o.isa == some .avx512) && o.embedCert && !o.natCells then
-    throw "--isa modern|avx512 cannot embed a certificate in --exe (the .ix.cert trailer does not \
-      record a non-base profile, and verify-exe replays for the base profile); pass \
-      --no-embed-cert for an executable with no certificate and no end-to-end claim"
+  if o.isa == some .avx512 && o.embedCert && !o.natCells then
+    throw "--isa avx512 cannot embed a certificate in --exe (the .ix.cert trailer records only \
+      base or modern profiles); pass --no-embed-cert for an executable with no certificate and \
+      no end-to-end claim"
 
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
@@ -1262,7 +1262,7 @@ def claimLine (c : CompileClaim) : String :=
 `--equations` sidecar, no given certificate, no `--split-recheck`, and no `--check-ct`). -/
 def Options.defaultPath (o : Options) : Bool :=
   o.command == "compile" && o.equations.isNone && o.cert.isNone && !o.opt &&
-    !o.splitRecheck && !o.checkCt && !o.stdin && !o.natCells
+    !o.splitRecheck && !o.checkCt && !o.stdin && !o.natCells && o.isa.isNone
 
 /-- The pure compiler's policy request for `--rc`. -/
 def RcMode.toCompile : RcMode → Compile.Rc
@@ -2357,14 +2357,17 @@ def embedCertifiedWith (verify : ByteArray → Except Err Exe.Cert.VerifiedExeCe
   let policy ← stepE .rejected
     (if kind == .bytes then Exe.Cert.policyOfArtifactBytes cfg inp a cc.routeCert
      else Exe.Cert.policyOfArtifact cfg inp a cc.routeCert)
+  let isaModern := cfg.isa == some .modern
   let built ← stepE .declined
     (if certMode == X86.Exe.Cert.modeSuccinct then
       Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy route certBytes a kind layout envBytes
         eqBytes
         (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes)
+        (isaModern := isaModern)
     else
       Exe.Cert.buildCertifiedExe inp rootSelection policy route certBytes a kind layout envBytes eqBytes
-        (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes))
+        (certLevel := certLevel) (trapAllowed := trapAllowed) (shapeBytes := shapeBytes)
+        (isaModern := isaModern))
   match hv : verify built.bytes with
   | .error e => failE (classify .rejected e) e
   | .ok vc =>

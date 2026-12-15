@@ -644,16 +644,17 @@ about the shipped `.ix.cert` file `exe` (`LoadedFile exe`, `FileTrace exe`,
 `FileRun exe`, `Kept exe`). -/
 def CorrectTodayShipped (claim : CompileClaim) (exe : ByteArray) : Prop :=
   ∃ (envBytes : ByteArray) (hints : Src.Hints) (rootNames : List String)
-    (inp : Recheck.Input)
+    (isa : Xv.Select.IsaTarget) (inp : Recheck.Input)
     (srcEval : List Nat → Option Obs → Prop) (goesWrong : List Nat → Prop)
     (core : ByteArray) (arity : Nat) (result : ResultKind) (data : Nat),
     Recheck.ingressHints envBytes hints
-      (CompileClaim.selectTargetRootsH { names := rootNames } hints claim.target)
+      (CompileClaim.selectTargetRootsH { names := rootNames, isa := some isa } hints claim.target)
       Src.KernelFront.defaultLimits = .ok inp ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = claim.roleTable ∧
     (∃ rootId, inp.program.roots.head? = some (claim.target, rootId)) ∧
-    SourceToday (Recheck.Config.forInput { names := rootNames } inp) inp.program srcEval goesWrong ∧
+    SourceToday (Recheck.Config.forInput { names := rootNames, isa := some isa } inp) inp.program
+      srcEval goesWrong ∧
     coreOf exe = some core ∧
     (∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ →
       (∀ σ, FileTrace exe s₀ σ →
@@ -682,7 +683,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
   cases hpol : v.claim.policy with
   | immortal =>
     rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, hints, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, v.replayIsa, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
@@ -694,7 +695,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
-    · refine ⟨envBytes, hints, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, v.replayIsa, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -709,7 +710,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inr hgw
   | zeroRc =>
     rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, hints, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, v.replayIsa, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hco, fun args hargs s₀ hload => ?_⟩
@@ -721,7 +722,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         rcases plain_exe_kept hrun hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
-    · refine ⟨envBytes, hints, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, v.replayIsa, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -736,7 +737,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         · exact .inr hgw
   | plainRc =>
     rcases hRcRun hpol with ⟨cert, rcArt, -, hrun, hto⟩ | ⟨cert, rcOptArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, hints, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, v.replayIsa, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
         fun ns => rcArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -749,7 +750,7 @@ theorem correctToday_shipped_of_verifyExeBytes {exe : ByteArray}
         rcases Rc.plain_exe_kept hrun hto hb hag hargs hcoreLoad hargCore heq hr with hk | hgw
         · exact .inl fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact .inr hgw
-    · refine ⟨envBytes, hints, v.rootNames, inp,
+    · refine ⟨envBytes, hints, v.rootNames, v.replayIsa, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
         fun ns => rcOptArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -785,16 +786,17 @@ escape and `Kept` holds unconditionally on every finite run. -/
 def CorrectTodayShippedNoWrongAt (limits : Ix.Kernel.Admission.Limits)
     (claim : CompileClaim) (exe : ByteArray) : Prop :=
   ∃ (envBytes : ByteArray) (hints : Src.Hints) (rootNames : List String)
-    (inp : Recheck.Input)
+    (isa : Xv.Select.IsaTarget) (inp : Recheck.Input)
     (srcEval : List Nat → Option Obs → Prop) (goesWrong : List Nat → Prop)
     (core : ByteArray) (arity : Nat) (result : ResultKind) (data : Nat),
     Recheck.ingressHints envBytes hints
-      (CompileClaim.selectTargetRootsH { names := rootNames } hints claim.target)
+      (CompileClaim.selectTargetRootsH { names := rootNames, isa := some isa } hints claim.target)
       limits = .ok inp ∧
     inp.env.root = claim.env ∧
     inp.env.bindingAddress = claim.roleTable ∧
     (∃ rootId, inp.program.roots.head? = some (claim.target, rootId)) ∧
-    SourceToday (Recheck.Config.forInput { names := rootNames } inp) inp.program srcEval goesWrong ∧
+    SourceToday (Recheck.Config.forInput { names := rootNames, isa := some isa } inp) inp.program
+      srcEval goesWrong ∧
     (∀ ns : List Nat, ns.length = arity → ¬ goesWrong ns) ∧
     coreOf exe = some core ∧
     (∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ →
@@ -837,7 +839,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
       fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_immortal_notWrong (.inl hpol) hshape ns
         (hlen.trans harityEq)
     rcases hImmRun (.inl hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, vs.verified.replayIsa, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hnwA, hco, fun args hargs s₀ hload => ?_⟩
@@ -851,7 +853,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
           hk | ⟨hlen, ns, hparse, hgw, -⟩
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hnwA ns ((parseArgsList_ok_length hparse).trans hlen) hgw).elim
-    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, vs.verified.replayIsa, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -871,7 +873,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
       fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_immortal_notWrong (.inr hpol) hshape ns
         (hlen.trans harityEq)
     rcases hImmRun (.inr hpol) with ⟨cert, -, hrun⟩ | ⟨cert, optArt, -, hrun, rfl⟩
-    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, vs.verified.replayIsa, inp,
         srcPlainEval a.src a.checked a.front.view, fun ns => a.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
         hing, henv, hrole, htarget, .replay hrun, hnwA, hco, fun args hargs s₀ hload => ?_⟩
@@ -885,7 +887,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
           hk | ⟨hlen, ns, hparse, hgw, -⟩
         · exact fun addr hnw => hk addr ((writable_trailer_iff (Certified.checked ce) hchk addr).mp hnw)
         · exact (hnwA ns ((parseArgsList_ok_length hparse).trans hlen) hgw).elim
-    · refine ⟨envBytes, hints, vs.verified.rootNames, inp,
+    · refine ⟨envBytes, hints, vs.verified.rootNames, vs.verified.replayIsa, inp,
         srcPlainEval optArt.front.src optArt.front.checked optArt.front.view,
         fun ns => optArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -907,7 +909,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
       have hnwRc : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcArt.front.GoesWrong (0, ns) :=
         fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape hs hc ha hcfg ns
           (hlen.trans harityEq)
-      refine ⟨envBytes, hints, vs.verified.rootNames, inp,
+      refine ⟨envBytes, hints, vs.verified.rootNames, vs.verified.replayIsa, inp,
         srcPlainEval rcArt.front.src rcArt.front.checked rcArt.front.view,
         fun ns => rcArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,
@@ -925,7 +927,7 @@ theorem correctTodayShippedNoWrongAt_of_verifyExeBytesShaped {exe : ByteArray}
     · have hnwRc : ∀ ns : List Nat, ns.length = inpExe.arity → ¬ rcOptArt.front.GoesWrong (0, ns) :=
         fun ns hlen => IxCC.Exe.Cert.checkArtifactShape_plainRc_notWrong hshape rfl rfl rfl rfl ns
           (hlen.trans harityEq)
-      refine ⟨envBytes, hints, vs.verified.rootNames, inp,
+      refine ⟨envBytes, hints, vs.verified.rootNames, vs.verified.replayIsa, inp,
         srcPlainEval rcOptArt.front.src rcOptArt.front.checked rcOptArt.front.view,
         fun ns => rcOptArt.front.GoesWrong (0, ns),
         ce.bytes, inpExe.arity, inpExe.result, fileBase + ce.plan.placement.dataOffset,

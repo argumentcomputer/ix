@@ -504,11 +504,13 @@ theorem replayRouteCert_body_sound
     {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
     {rc : Recheck.RouteCert} {limits : Ix.Kernel.Admission.Limits}
     {rep : VerifiedReplay} {expectedCore : ByteArray}
-    (hrep : replayRouteCert (Recheck.Config.forInput { names := payload.rootNames } inp)
+    (hrep : replayRouteCert (Recheck.Config.forInput
+        { names := payload.rootNames, isa := some (if payload.isaV3 then .modern else .base) } inp)
       inp claim rc limits = .ok rep)
     (hcore : rebuildExpectedCore rep.toRecheckArtifact payload.exeKind
       { stack := payload.stack, region := payload.region } = .ok expectedCore) :
-    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let selCfg : Recheck.Config :=
+      { names := payload.rootNames, isa := some (if payload.isaV3 then .modern else .base) }
     let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
     let a := rep.toRecheckArtifact
     ∃ (tc : Src.Table.TableCert)
@@ -595,6 +597,7 @@ def _root_.IxCC.Check.Envelope.verified01 (ev : Check.Envelope) (a : Recheck.Art
     payloadSize := ev.payloadBytes.size
     objectSize := a.object.size
     requiredIsa := requiredIsaOf a.backend.program
+    replayIsa := if ev.payload.isaV3 then .modern else .base
     certMode := modeRecheck
     certLevel := ev.payload.certLevel }
 
@@ -608,7 +611,8 @@ theorem _root_.IxCC.Check.core_sound {exeBytes : ByteArray} {ev : Check.Envelope
     {envBytes : ByteArray} {hints : Src.Hints} {rc : RouteCert}
     {limits : Ix.Kernel.Admission.Limits} {o : Check.CoreOut}
     (h : Check.core exeBytes ev envBytes hints rc limits = .ok o) :
-    let selCfg : Recheck.Config := { names := ev.payload.rootNames }
+    let selCfg : Recheck.Config :=
+      { names := ev.payload.rootNames, isa := some (if ev.payload.isaV3 then .modern else .base) }
     let cfg : Recheck.Config := Recheck.Config.forInput selCfg o.inp
     let a := o.replay.toRecheckArtifact
     let layout : X86.Exe.Layout := { stack := ev.payload.stack, region := ev.payload.region }
@@ -683,7 +687,7 @@ theorem verifyExeBytesTyped_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Op
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
       (expectedCore : ByteArray),
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       RouteReplayValid cfg inp v.claim rc rep ∧
       (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
@@ -803,7 +807,7 @@ theorem verifyExeBytesTyped_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (expectedCore : ByteArray),
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       RouteReplayValid cfg inp v.claim rc rep ∧
       (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
@@ -880,7 +884,7 @@ theorem verifyExeBytesCore_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Opt
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
       (expectedCore : ByteArray),
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -962,7 +966,7 @@ theorem verifyExeBytesCore_sound {exeBytes : ByteArray} {extEnv? extEq? : Option
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (expectedCore : ByteArray),
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1046,7 +1050,7 @@ theorem verifyExeBytes_sound_at {exeBytes : ByteArray} {extEnv? extEq? : Option 
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1137,7 +1141,7 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       (tc : Src.Table.TableCert)
       (cl : CompileClaim.ClosureAccepted inp v.claim.target tc Src.KernelFront.defaultLimits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1460,7 +1464,8 @@ theorem _root_.IxCC.Check.coreBytes_sound {exeBytes : ByteArray} {ev : Check.Env
     {envBytes : ByteArray} {hints : Src.Hints} {rc : RouteCert}
     {limits : Ix.Kernel.Admission.Limits} {o : Check.CoreBytesOut}
     (h : Check.coreBytes exeBytes ev envBytes hints rc limits = .ok o) :
-    let selCfg : Recheck.Config := { names := ev.payload.rootNames }
+    let selCfg : Recheck.Config :=
+      { names := ev.payload.rootNames, isa := some (if ev.payload.isaV3 then .modern else .base) }
     let cfg : Recheck.Config := Recheck.Config.forInput selCfg o.inp
     let layout : X86.Exe.Layout := { stack := ev.payload.stack, region := ev.payload.region }
     let core := o.exe.2.checked.bytes
@@ -1530,7 +1535,8 @@ theorem verifyExeBytesStdin_sound {exeBytes : ByteArray} {extEnv? extEq? : Optio
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (a : Recheck.Artifact) (inpExe : X86.Exe.Input)
       (ce : X86.Exe.Bytes.Certified inpExe),
-      let selCfg : Recheck.Config := { names := payload.rootNames }
+      let selCfg : Recheck.Config :=
+        { names := payload.rootNames, isa := some (if payload.isaV3 then .modern else .base) }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       v.exeKind = .bytes ∧
       extractTrailer exeBytes = .ok (ce.checked.bytes.size, payloadBytes) ∧

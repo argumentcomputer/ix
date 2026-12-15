@@ -72,9 +72,13 @@ theorem v3_rejected_as_base {cfg : Recheck.Config} {P : Src.Program} {cert : Zer
 #guard (Cli.parse ["verify-exe", "a.out", "--isa", "avx512"]).toBool
 #guard (Cli.parse ["verify-exe", "a.out", "--isa", "v4"]).toBool == false
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "base"]).toBool
-#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "modern"]).toBool == false
+#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "modern"]).toBool
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--embed-cert", "--isa", "avx512"]).toBool == false
-#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--isa", "modern"]).toBool == false
+#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--isa", "modern"]).toBool
+#guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--isa", "avx512"]).toBool == false
+#guard match Cli.parse ["compile", "c.ixe", "-o", "c.o", "--no-opt", "--isa", "modern"] with
+  | .ok o => !o.defaultPath
+  | .error _ => false
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--no-embed-cert", "--isa", "modern"]).toBool
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--no-embed-cert", "--isa", "avx512"]).toBool
 #guard (Cli.parse ["compile", "c.ixe", "--exe", "a.out", "--stdin", "--isa", "base"]).toBool

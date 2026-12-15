@@ -427,9 +427,10 @@ replay route of its certificate (`plain`, `opt`, `rc`, `rcOpt`), the shape route
   whose certificate is missing, does not decode or does not check is refused. The shape
   theorems hold for any certificate that passes these checks, so the producer is not trusted.
   `Shape.Codec.decode_encode` shows that what the compiler encodes, the verifier reads back.
-- **Target profile.** A bit records a non-base (`x86_64-modern`) build. The compiler does not set
-  it yet: `--isa modern` / `--isa avx512` with `--embed-cert` is still refused (§4), and the
-  verifier replays for `x86_64-base`.
+- **Target profile.** A bit records whether the executable was compiled for `x86_64-modern`
+  (otherwise `x86_64-base`). Both `--isa base` and `--isa modern` carry full grounded
+  `--exe --embed-cert` trailers replayed by `verify-exe` (`Check.core`, `Check.coreBytes`);
+  `--isa avx512` with `--embed-cert` is refused (§4).
 - `Exe.Cert.verifyExeBytesCertified_grounded_route` and `…_shaped_route` state which verifier
   accepted, by the recorded route.
   - Shaped, trap-free: `shipped_of_verifyExeBytesCertified_shaped_trapFree` gives
@@ -514,7 +515,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | `verify-exe` on a file whose trailer records a level below the requested one | Refused. |
 | `thread-exe` / `threads` / `--threads` | Refused, exit 2. Thread executables link a worker object that no certificate replay checks, and `thread-exe verify` checks headers only. |
 | `--check-ct` or `--split-recheck` without `--experimental` | Refused, exit 2. |
-| `--isa modern` or `--isa avx512` with `--exe`, without `--no-embed-cert` | Refused, exit 2. The trailer does not record a non-base profile. |
+| `--isa avx512` with `--exe`, without `--no-embed-cert` | Refused, exit 2. The trailer records only `x86_64-base` or `x86_64-modern`. |
 | `--no-embed-cert` together with `--embed-cert` or `--cert-mode` | Refused, exit 2. |
 
 ## 5. Experimental and advisory
@@ -562,9 +563,10 @@ secret data.
   callee escapes it: an executable links no code from outside the program (the writer refuses
   relocations). The executable shells (startup, the standard-input reader, the machine driver) sit
   outside it, and are base-tier by theorem whatever they are built for: `X86.Exe.shell_allows_base`,
-  `X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. `verify-exe`
-  replays for `x86_64-base`, so `--isa modern|avx512 --exe` needs `--no-embed-cert`; a non-base
-  object is checked with `check-cert --isa modern` (or `--isa avx512`).
+  `X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. `verify-exe` replays
+  for the recorded `x86_64-base` or `x86_64-modern` profile, so `--isa modern --exe --embed-cert`
+  carries the full grounded shipped-file theorem; `--isa avx512 --exe` still needs `--no-embed-cert`
+  and `--isa avx512` objects are checked with `check-cert --isa avx512`.
 - **The processor model is IxCC's own.**
   - Its decoder and semantics define `Unspecified`, `ByteEval` and the traces the theorems
     quantify over.
@@ -648,7 +650,7 @@ The theorems hold under the following assumptions.
     accepted, the same image the default wraps in its trailer. No theorem states
     `Tier1`/`Tier2` of the trailer-less image on the optimised routes. `compile` notes on
     standard error that such an executable carries no certificate and no end-to-end claim.
-    `--isa modern|avx512 --exe` needs `--no-embed-cert`, because the trailer does not record a non-base profile.
+    `--isa avx512 --exe` needs `--no-embed-cert`, because the trailer records only `x86_64-base` or `x86_64-modern`.
   - **`-o`: not covered.** The object is `artifact.object` of the same accepted artifact. An
     object file carries no end-to-end claim: what it does depends on the program it is linked into, and
     linking is outside the model.

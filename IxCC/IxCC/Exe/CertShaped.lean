@@ -283,7 +283,8 @@ def verifyExeBytesGroundedWith
   let o ← Check.core exeBytes ev envBytes hints rc limits
   let a := o.replay.toRecheckArtifact
   let sc ← shape ev.claim.policy ev.payload.exeKind ev.claim.abiArity ev.payload.shapeBytes a
-  let cfg := Recheck.Config.forInput { names := ev.payload.rootNames } o.inp
+  let replayIsa : Xv.Select.IsaTarget := if ev.payload.isaV3 then .modern else .base
+  let cfg := Recheck.Config.forInput { names := ev.payload.rootNames, isa := some replayIsa } o.inp
   let abi ← checkArtifactGroundedRc gZ gRc gRcF cfg o.inp ev.claim.policy ev.claim.target
     ev.payload.exeKind rc a sc
   pure { verified := o.verified, shapeCert := sc, abi }
@@ -882,7 +883,7 @@ theorem verifyExeBytesShapedWith_sound_at {exeBytes : ByteArray}
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vs.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -995,7 +996,7 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vs.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1063,7 +1064,7 @@ theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc Src.KernelFront.defaultLimits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vs.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1134,7 +1135,7 @@ theorem verifyExeBytesShapedT_sound_at {exeBytes : ByteArray}
       (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vs.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
@@ -1296,7 +1297,7 @@ theorem verifyExeBytesGroundedWith_sound
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vg.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
@@ -1346,24 +1347,25 @@ theorem verifyExeBytesGroundedWith_sound
   have hvf : verified.claim = ev.claim ∧
       verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       verified.rootNames = ev.payload.rootNames ∧ verified.coreSize = expectedCore.size ∧
-      verified.exeKind = ev.payload.exeKind := by
+      verified.exeKind = ev.payload.exeKind ∧
+      verified.replayIsa = (if ev.payload.isaV3 then .modern else .base) := by
     rcases hmodes with ⟨hm, -⟩ | ⟨m02, rt, hm, -⟩
     · have hv := hv01 hm
       simp only at hv
       subst hv
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
     · obtain ⟨hv, -⟩ := hv02 m02 rt hm
       simp only at hv
       subst hv
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  obtain ⟨hvc, hvl, hvr, hvs, hvk⟩ := hvf
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨hvc, hvl, hvr, hvs, hvk, hvi⟩ := hvf
   obtain ⟨hkind, hGImm, hGRc⟩ := checkArtifactGroundedRc_spec hground
   obtain ⟨tc, cl, -, -, -, -, -, -, -, -, -, hPlain, -⟩ :=
     replayRouteCert_body_sound hrep hcore
   rw [hcoreEq] at hext
   rw [hkind] at hshape
   dsimp only
-  rw [hvc, hvl, hvr, hvs, hvk]
+  rw [hvc, hvl, hvr, hvs, hvk, hvi]
   refine ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, inp, tc, cl,
     rep.toRecheckArtifact, expectedCore, hext, hclm, hing, ⟨hdec, eqRaw, heqRaw, hhints⟩, henvRoot,
     hroleAddr, hchk, hshape,
@@ -1400,7 +1402,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vg.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
@@ -1452,7 +1454,7 @@ theorem verifyExeBytesGroundedT_sound {exeBytes : ByteArray}
       (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vg.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
@@ -1687,7 +1689,7 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
       (ann : Src.Relevance.Ann) (inpExe : X86.Exe.Input)
       (ce : X86.Exe.Bytes.Certified inpExe),
       let v := vg.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       v.coreSize = ce.checked.bytes.size ∧
@@ -1726,14 +1728,15 @@ theorem verifyExeBytesGroundedBytes_sound {exeBytes : ByteArray}
   have hvf : o.verified.claim = ev.claim ∧ o.verified.exeKind = ev.payload.exeKind ∧
       o.verified.layout = { stack := ev.payload.stack, region := ev.payload.region } ∧
       o.verified.rootNames = ev.payload.rootNames ∧
-      o.verified.coreSize = o.exe.2.checked.bytes.size := by
+      o.verified.coreSize = o.exe.2.checked.bytes.size ∧
+      o.verified.replayIsa = (if ev.payload.isaV3 then .modern else .base) := by
     rcases hmodes with ⟨hm, -⟩ | ⟨m02, rt, hm, -⟩
-    · rw [hv01 hm]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-    · rw [(hv02 m02 rt hm).1]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  obtain ⟨hvc, hvk, hvl, hvr, hvs⟩ := hvf
+    · rw [hv01 hm]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · rw [(hv02 m02 rt hm).1]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨hvc, hvk, hvl, hvr, hvs, hvi⟩ := hvf
   rw [hcoreEq] at hext
   dsimp only
-  rw [hvc, hvk, hvl, hvr, hvs]
+  rw [hvc, hvk, hvl, hvr, hvs, hvi]
   exact ⟨hkind, ev.payloadBytes, ev.payload, envBytes, hints, rc, o.inp, o.art,
     r0, ids, ann, o.exe.1, o.exe.2, hext, rfl, hclm, inputs_resolve htext, hing,
     ⟨hdec, eqRaw, heqRaw, hhints⟩, henvRoot, hroleAddr,
