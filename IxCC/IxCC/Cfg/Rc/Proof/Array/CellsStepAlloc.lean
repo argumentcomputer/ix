@@ -225,6 +225,7 @@ theorem cells_alloc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
     {x g p : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call g as)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (hxTagged : R.varWidth source.fn x = none)
     {ctor : Fir.CtorInfo} (hpos : 0 < ctor.arity) (hsmall : ctor.arity ≤ Rt.maxFields)
@@ -283,16 +284,16 @@ theorem cells_alloc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     cases equal.2
   obtain ⟨b₁, st₁, hi, hk⟩ := restCells_cons lowering unfused
   have hi' := hi
-  simp only [Rt.NatCells.instrRaw, withCoercedArgsSat_all_none _ _ _ _ _ _ hparams,
-    Rt.NatCells.withCoercedArgs] at hi'
+  simp only [Rt.NatCells.instrRaw, hnoElide, Bool.false_eq_true, ↓reduceIte,
+    withCoercedArgsSat_all_none _ _ _ _ _ _ hparams, Rt.NatCells.withCoercedArgs] at hi'
   obtain ⟨o, stA, hco, -⟩ := run_bind hi'
   cases o with
   | none => exact absurd (coerceCtl_some hco hargs fit) (by simp)
   | some las =>
   have lowered : (Rt.NatCells.instrRaw source.fn R (.bind x (.fir (.call g as)))).run state =
       .ok (true, { stA with acc := .call [x] g las :: stA.acc }) := by
-    simp only [Rt.NatCells.instrRaw, withCoercedArgsSat_all_none _ _ _ _ _ _ hparams,
-      Rt.NatCells.withCoercedArgs]
+    simp only [Rt.NatCells.instrRaw, hnoElide, Bool.false_eq_true, ↓reduceIte,
+      withCoercedArgsSat_all_none _ _ _ _ _ _ hparams, Rt.NatCells.withCoercedArgs]
     refine run_bind_of hco ?_
     simp only [hxTagged, hret]
     rfl

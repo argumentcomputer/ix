@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.CellsRcIncDec
+import IxCC.Cfg.Rc.Proof.Array.CellsAdmissionFacts
 import IxCC.Cfg.Rc.Proof.Array.CellsInstrSpecs
 import IxCC.Cfg.Rc.Proof.Array.CellsResultAt
 import IxCC.Cfg.Rc.Proof.Array.CellsRcReuse
@@ -330,8 +331,10 @@ theorem cells_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         (source := { source with rest := marker P.base.size first (.inc x 1) :: rest' })
         before.frame.lookup cursor rfl
         (cellsTablesOf_inc_abi F P pairs slow).1 (cellsTablesOf_inc_abi F P pairs slow).2 tagged
-        hdummy prog.runtime.incWrap prog.runtime.incProc frameLookup permission
-        (absent first (Nat.le_refl _)) heap.arr.ready
+        hdummy prog.runtime.incWrap prog.runtime.incProc frameLookup
+        (fun _ hx => before.frame.env.imm x value
+          (by rw [← facts.immT source.fn function before.frame.lookup]; exact hx) frameLookup)
+        permission (absent first (Nat.le_refl _)) heap.arr.ready
         (before.frame.env.withRest _) before.running callers with
       ⟨H₂, mem', cost, afterF, hrun, hincH, ready', kinds, hlb, trace, cursor', env'⟩ |
         failed
@@ -615,14 +618,23 @@ theorem cells_release_step
         { source with rest := tail } afterF.env := by
   have tagged : (cellsTablesOf F P pairs slow).varWidth source.fn x = none := by
     rw [cellsTablesOf_varWidth]; rcases hform with ⟨hw, _⟩ | ⟨hw, _⟩ <;> exact hw
+  have himm : (cellsTablesOf F P pairs slow).immVar source.fn x = true → ImmVal value := fun hx =>
+    env.imm x value
+      (by
+        rw [cellsTablesOf_eq] at hx
+        have hc := cellTables_immVar (l := layoutOf P) (L := cellsL F P)
+          (slow := cellsSlow F P slow) (bounded := NatCells.boundedRegs (cellsArrL F) F)
+          (natMap_inv_ofList pairs) lookup x
+        rw [← cellsTablesOf_eq] at hc
+        rwa [← hc]) frameLookup
   rcases hform with ⟨_, _, rfl⟩ | ⟨_, hsd, rfl⟩
   · exact cells_dec_step (d := d) (x := x) (g := P.base.size + 1)
       (tail := tail) lookup cursor head (cellsTablesOf_dec_abi F P pairs slow).1
       (cellsTablesOf_dec_abi F P pairs slow).2 tagged dummy prog.runtime.decWrap
-      prog.runtime.decProc frameLookup absent ready env running callers
+      prog.runtime.decProc frameLookup (fun _ => himm) absent ready env running callers
   · exact cells_free_step lookup cursor head
       (cellsTablesOf_freeLeaf_abi F P pairs slow).1 (cellsTablesOf_freeLeaf_abi F P pairs slow).2
-      tagged dummy prog.freeLeaf frameLookup (hleaf hsd) absent ready
+      tagged dummy prog.freeLeaf frameLookup (fun _ => himm) (hleaf hsd) absent ready
       env running callers
 
 /-- **`dec x; k`** at `Heap true` (the analogue of `arr_physical_dec`). The marker is the release

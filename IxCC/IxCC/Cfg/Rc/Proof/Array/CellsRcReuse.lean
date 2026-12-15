@@ -145,6 +145,7 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
     {slot x g mask : Nat} {tail : List Cfg.Instr}
     (head : source.rest = .bind slot (.fir (.call g [.var x, .lit (.nat mask)])) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g [.var x, .lit (.nat mask)] = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (tagged : R.varWidth source.fn x = none) (slotTagged : R.varWidth source.fn slot = none)
     {isU incProc decProc : Nat} {uniq : Bool} {ctor : Fir.CtorInfo} {cls : Nat}
@@ -192,7 +193,7 @@ theorem cells_reset_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     · show mask < 2 ^ 63
       omega
   obtain ⟨function, blk, hpos, hF, hb, hst, hlive, hcur⟩ :=
-    CellsCursor.step_tagCall lookup cursor head hparams has slotTagged hret
+    CellsCursor.step_tagCall lookup cursor head hnoElide hparams has slotTagged hret
   obtain ⟨bk, hbm, hi⟩ := CellsCursor.instr_mem lookup cursor head
   have hst' : blk.body[target.pos] =
       .call [slot] g [.v x, .imm (UInt64.ofNat (2 * mask + 1))] := by rw [hst]; rfl
@@ -481,6 +482,7 @@ theorem cells_reuse_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
     {dst slotReg g : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind dst (.fir (.call g (.var slotReg :: args))) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g (.var slotReg :: args) = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (dstTagged : R.varWidth source.fn dst = none)
     {allocProc : Nat} {uniq : Bool} {ctor : Fir.CtorInfo} {cls : Nat}
@@ -526,8 +528,8 @@ theorem cells_reuse_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Li
   subst running
   have hvsAll : Own.evalArgs source.env (.var slotReg :: args) = some (sv :: vs) := by
     simp [Own.evalArgs, Own.evalArg, slotLookup, hvs]
-  rcases CellsCursor.step_call coerceCallSpec_of lookup cursor env supply hdefs himmT head hdst
-      hvsAll fits inv callers with
+  rcases CellsCursor.step_call coerceCallSpec_of lookup cursor env supply hdefs himmT head
+      hnoElide hdst hvsAll fits inv callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c1, lbl, pos, dst', las, wsAll, ρl₁, function, blk, hpos,
       hstar1, hss1, hF, hb, hst, hevA, hslots, hkeep1, hretCont⟩ | hfail
   rotate_left

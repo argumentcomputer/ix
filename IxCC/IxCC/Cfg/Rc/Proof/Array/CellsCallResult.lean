@@ -942,13 +942,16 @@ theorem cells_call_result
     coerceCallSpec_of
   have hsame := arr_state_eq (mem := memory) (context := context) (callers := callers)
     before.running
+  have hnoElide : Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) source.fn f args =
+      false :=
+    isElidedRcCall_cellsTablesOf_of_lt range
   rcases CellsCursor.step_call
       (source := { source with rest := .bind x (.fir (.call f args)) :: rest' }) coerce
       before.frame.lookup ccursor
       (before.frame.env.withRest _)
       (facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup)
       (facts.defs source.fn function srcRange before.frame.lookup)
-      (facts.immT source.fn function before.frame.lookup) rfl destination frameArgs fits
+      (facts.immT source.fn function before.frame.lookup) rfl hnoElide destination frameArgs fits
       (heap.slowHeap before.owned.counts) callers with called | failure
   · obtain ⟨mem₁, bump₁, slots₁, lists₁, c₀, lbl, pos, dst, las, argumentWords, ρl₁,
       nativeFunction, output, hpos, traceCo, hstep, functionLookup, outputLookup, statement,

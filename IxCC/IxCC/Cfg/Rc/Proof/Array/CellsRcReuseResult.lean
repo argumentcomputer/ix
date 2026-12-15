@@ -211,6 +211,7 @@ theorem cells_reuse_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (lookup : P.fun? source.fn = some fd)
     (cursor : CellsCursor R P lp
       { source with rest := .bind dst (.fir (.call g (.var slotReg :: args))) :: rest' } target)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g (.var slotReg :: args) = false)
     (hnil : R.paramWidths g 0 = []) (hret : R.retWidth g = none)
     (slotTagged : R.varWidth source.fn slotReg = none)
     (dstTagged : R.varWidth source.fn dst = none)
@@ -269,7 +270,7 @@ theorem cells_reuse_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     rw [hnil]; intro w hw; cases hw
   exact cells_reuse_step
     (source := { source with rest := .bind dst (.fir (.call g (.var slotReg :: args))) :: rest' })
-    lookup cursor rfl hparams hret dstTagged hfn halloc hneArr hvc hdefs himmT notWord
+    lookup cursor rfl hnoElide hparams hret dstTagged hfn halloc hneArr hvc hdefs himmT notWord
     slotLookup hvs fits okNew hslot heval bounded inv supply (env.withRest _) hdst running callers
 
 /-! ## The result -/
@@ -423,13 +424,16 @@ theorem cells_reuse_result (facts : CellsFunFacts F bodies P pairs slow) :
       before.frame.compatible.args hliveOnlyArgs frameArgs⟩
   have hev' : Own.Plain.evalReuseVal source.env H sv0 ctor args uniq = .ok (v, H') := by
     rw [evalReuseVal_congr (frameArgs.trans ownArgs.symm)]; exact hev
+  have hnoElide : Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) source.fn callee
+      (.var (slotBase + s) :: args) = false :=
+    isElidedRcCall_cellsTablesOf_ge_reuse hge
   rcases cells_reuse_call_step (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
       (source := source) (dst := x) (slotReg := slotBase + s) (g := callee) (args := args)
       (rest' := rest') (cert := (cellsArrL F).cert) (certL := (cellsL F P).cert)
       (sourceEnv := sourceEnv) (H := H)
-      before.frame.lookup cursor habi.1 habi.2 slotTagged dstTagged hfn halloc hneArr hvc hdefs
-      himmT notWord slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs hden
-      hbodyOk hslot hev' before.frame.bounded inv supply before.frame.env xReal before.running
+      before.frame.lookup cursor hnoElide habi.1 habi.2 slotTagged dstTagged hfn halloc hneArr hvc
+      hdefs himmT notWord slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs
+      hden hbodyOk hslot hev' before.frame.bounded inv supply before.frame.env xReal before.running
       callers with
     ⟨addresses', mem', bump', slots', lists', cost, after, hd, hlb, hstep, star, cur, rel⟩ |
       failed

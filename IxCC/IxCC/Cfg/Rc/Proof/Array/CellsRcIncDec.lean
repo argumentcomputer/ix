@@ -110,16 +110,67 @@ theorem coerceArgs_tagArgs {f : Fir.FunId} {R : Rt.NatCells.CellTables} :
         ?_
       rfl
 
+/-- An immediate value contributes no heap references. -/
+theorem ImmVal.refsIn_eq_zero {v : Own.RVal} (hv : ImmVal v) (k : Nat) :
+    Own.Rc.refsIn k [v] = 0 := by
+  rcases hv with ⟨n, _, rfl⟩ | ⟨c, rfl⟩ <;> simp [Own.Rc.refsIn]
+
+/-- Incrementing an immediate value leaves the heap unchanged. -/
+theorem ImmVal.inc_eq {H : Own.Heap true} {v : Own.RVal} (hv : ImmVal v) :
+    Own.Rc.inc H v 1 = some H := by
+  rcases hv with ⟨n, _, rfl⟩ | ⟨c, rfl⟩ <;> simp [Own.Rc.inc, Own.Rc.changeCount]
+
+/-- Releasing an immediate value leaves the heap unchanged. -/
+theorem ImmVal.dropAll_eq {H : Own.Heap true} {v : Own.RVal} (hv : ImmVal v) :
+    Own.Rc.dropAll H [v] = some H := by
+  rcases hv with ⟨n, _, rfl⟩ | ⟨c, rfl⟩ <;>
+    (rw [Own.Rc.dropAll]; simp only [Own.Rc.releaseOne]; rw [Own.Rc.dropAll])
+
+/-- **An elided RC marker at a cell-lowering position**: `instrRaw` emits zero LIR statements, so
+the cursor advances past the source marker while the target frame stays unchanged. -/
+theorem CellsCursor.step_elidedRcCall {R : Rt.NatCells.CellTables} {P : Cfg.Program}
+    {lp : Lir.Program} {source : Cfg.Frame} {target : Lir.Frame} {fd : Cfg.Fun}
+    (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
+    {d g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
+    (head : source.rest = .bind d (.fir (.call g as)) :: tail)
+    (helide : Rt.NatCells.isElidedRcCall R source.fn g as = true) :
+    CellsCursor R P lp { source with rest := tail } target := by
+  obtain ⟨otherFd, block, function, starts, off, chunk, state, final, sourceLookup, blockLookup,
+    targetLookup, layout, start, held, lowering, extension, labeled, opened, fresh,
+    ⟨pre, body⟩, fn, label, pos⟩ := cursor
+  rw [lookup] at sourceLookup; cases sourceLookup
+  rw [head] at lowering body
+  have unfused : (fusable R.base (useCounts fd) block).isSome = true → tail ≠ [] := by
+    intro someFused empty; subst tail
+    obtain ⟨⟨init, cond, left, right⟩, fused⟩ := Option.isSome_iff_exists.1 someFused
+    obtain ⟨_, _, _, _, equal, _⟩ := fused_last fused body
+    simp only [Cfg.Instr.bind.injEq] at equal
+    cases equal.2
+  have lowered : (Rt.NatCells.instrRaw source.fn R (.bind d (.fir (.call g as)))).run state =
+      .ok (true, state) := by
+    simp only [Rt.NatCells.instrRaw, helide, ↓reduceIte]
+    rfl
+  obtain ⟨b₁, st₁, hi, hk⟩ := restCells_cons lowering unfused
+  rw [lowered] at hi
+  simp only [Except.ok.injEq, Prod.mk.injEq] at hi
+  obtain ⟨rfl, rfl⟩ := hi
+  obtain ⟨_, rest⟩ := hk.resolve_right fun ⟨h, _⟩ => Bool.noConfusion h
+  exact ⟨fd, block, function, starts, off, chunk, state, final,
+    lookup, blockLookup, targetLookup, layout, start, held, rest, extension,
+    labeled, opened, fresh,
+    ⟨pre ++ [.bind d (.fir (.call g as))], by simpa using body⟩, fn, label, pos⟩
+
 /-- **The cell lowering of a call on tagged operands** with a tagged destination and a tagged
 result: the one statement `.call [d] g las`. -/
 theorem instrCells_tagCall {f : Fir.FunId} {R : Rt.NatCells.CellTables} {d g : Nat}
     {as : List Fir.Arg} (st : St)
+    (hnoElide : Rt.NatCells.isElidedRcCall R f g as = false)
     (hws : ∀ w ∈ R.paramWidths g 0, w = none) (has : ∀ a ∈ as, TagArg R f a)
     (hd : R.varWidth f d = none) (hg : R.retWidth g = none) :
     (Rt.NatCells.instrRaw f R (.bind d (.fir (.call g as)))).run st =
       .ok (true, { st with acc := .call [d] g (as.map tagArg) :: st.acc }) := by
-  simp only [Rt.NatCells.instrRaw, withCoercedArgsSat_all_none _ _ _ _ _ _ hws,
-    Rt.NatCells.withCoercedArgs]
+  simp only [Rt.NatCells.instrRaw, hnoElide, Bool.false_eq_true, ↓reduceIte,
+    withCoercedArgsSat_all_none _ _ _ _ _ _ hws, Rt.NatCells.withCoercedArgs]
   refine run_bind_of (coerceArgs_tagArgs st hws has) ?_
   simp only [hd, hg]
   rfl
@@ -132,6 +183,7 @@ theorem CellsCursor.step_tagCall {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
     {d g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind d (.fir (.call g as)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
     (hws : ∀ w ∈ R.paramWidths g 0, w = none) (has : ∀ a ∈ as, TagArg R source.fn a)
     (hd : R.varWidth source.fn d = none) (hg : R.retWidth g = none) :
     ∃ (function : Lir.Func) (blk : Lir.Block) (hpos : target.pos < blk.body.size),
@@ -153,7 +205,7 @@ theorem CellsCursor.step_tagCall {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     obtain ⟨_, _, _, _, equal, _⟩ := fused_last fused body
     simp only [Cfg.Instr.bind.injEq] at equal
     cases equal.2
-  have lowered := instrCells_tagCall (f := source.fn) state hws has hd hg
+  have lowered := instrCells_tagCall (f := source.fn) state hnoElide hws has hd hg
   obtain ⟨b₁, st₁, hi, hk⟩ := restCells_cons lowering unfused
   rw [lowered] at hi
   simp only [Except.ok.injEq, Prod.mk.injEq] at hi
@@ -200,7 +252,8 @@ theorem CellsEnvRel.insert_absent {R : Rt.NatCells.CellTables} {W : WordDefs.Wor
 theorem cellsTablesOf_paramWidths_ge (F : Fir.Program) (P : Program)
     (pairs : List (Nat × Cfg.Fun)) (slow : Rt.NatCells.NatSlow) {g b : Nat}
     (hg : P.base.size ≤ g) :
-    (cellsTablesOf F P pairs slow).paramWidths g b = (arrRawTablesOf F P pairs).paramWidths g b := by
+    (cellsTablesOf F P pairs slow).paramWidths g b =
+      (arrRawTablesOf F P pairs).paramWidths g b := by
   rw [arrRawTablesOf_paramWidths_ge F P pairs hg]
   have hnot : ¬ g < (layoutOf P).sourceCount := by simp [layoutOf]; omega
   rw [cellsTablesOf_eq]
@@ -252,6 +305,7 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.Native.incrementWrapper p))
     (hproc : lp.funcs[p]? = some Rt.Rc.Procs.inc)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
+    (himm : R.slow.inc = some g → R.immVar source.fn x = true → ImmVal value)
     (permission : Own.Rc.CanDup H value) (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
@@ -269,6 +323,17 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
       CellsCursor R P lp { source with rest := tail } after ∧
       CellsEnvRel R W fd addresses bound { source with rest := tail } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
+  cases hel : Rt.NatCells.isElidedRcCall R source.fn g [.var x, .lit (.nat 1)] with
+  | true =>
+    have hel' := hel
+    simp only [Rt.NatCells.isElidedRcCall, Bool.and_eq_true, beq_iff_eq] at hel'
+    have hv : ImmVal value := himm hel'.1 hel'.2
+    exact .inl ⟨H, mem, 0, target, running, hv.inc_eq,
+      ready.congr_external (funext fun k => by rw [hv.refsIn_eq_zero, Nat.add_zero]),
+      ArrKindsPreserved.refl H addresses mem, LiveBack.refl H, .refl _,
+      CellsCursor.step_elidedRcCall lookup cursor head hel,
+      ⟨env.words, env.raws, env.imm, env.wl⟩⟩
+  | false =>
   have has : ∀ a ∈ [Fir.Arg.var x, .lit (.nat 1)], TagArg R source.fn a := by
     intro a ha
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -277,7 +342,7 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
     · show (1 : Nat) < 2 ^ 63
       decide
   obtain ⟨function, blk, hpos, hF, hb, hst, hlive, hcur⟩ :=
-    CellsCursor.step_tagCall lookup cursor head hparams has dummy hret
+    CellsCursor.step_tagCall lookup cursor head hel hparams has dummy hret
   have hst' : blk.body[target.pos] = .call [d] g [.v x, .imm 3] := by rw [hst]; rfl
   have hnotOm : ¬ RawW.OmitW (R.varWidth source.fn) (Fused R.base fd) x := by
     rintro (hf | hr)
@@ -298,7 +363,8 @@ theorem cells_inc_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp : Lir.
       UnifiedAllocatorReady H1 addresses mem1 (fun k => ext k + Own.Rc.refsIn k [value]) ctx base
         bump limit slots lists →
       ArrKindsPreserved H H1 addresses addresses mem mem1 →
-      ∃ (H' : Own.Heap true) (mem' : Memory) (cost : Nat) (after : Lir.Frame), after.dsts = [] ∧ Own.Rc.inc H value 1 = some H' ∧
+      ∃ (H' : Own.Heap true) (mem' : Memory) (cost : Nat) (after : Lir.Frame),
+        after.dsts = [] ∧ Own.Rc.inc H value 1 = some H' ∧
         UnifiedAllocatorReady H' addresses mem' (fun k => ext k + Own.Rc.refsIn k [value]) ctx
           base bump limit slots lists ∧
         ArrKindsPreserved H H' addresses addresses mem mem' ∧
@@ -334,7 +400,8 @@ theorem decWrapper_returns {lp : Lir.Program} {g p : Nat}
     eval_args
   have hbind : Lir.bindParams {} Rt.Rc.Gen.decArr.params [x] = some (decArrEnv x) := by
     first | rfl | simp [Rt.Rc.Gen.decArr, Lir.bindParams, decArrEnv]
-  refine Rt.Rc.Array.returns1_of_star (blk := { body := #[.call [] p [.v 0]], term := .ret [.imm 1] })
+  refine Rt.Rc.Array.returns1_of_star
+    (blk := { body := #[.call [] p [.v 0]], term := .ret [.imm 1] })
     (lbl := 0) (a := .imm 1) (env' := ({} : Lir.Env).insert 0 x) hg rfl rfl rfl (fun rest => ?_)
   exact Rt.Rc.Array.star_call0 (c' := 0) hg rfl (by simp [Cfg.Rc.Native.decrementWrapper]) rfl
     hargs hp hbind h (.refl _)
@@ -355,6 +422,8 @@ theorem cells_dec_step {R : Rt.NatCells.CellTables}
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.Native.decrementWrapper p))
     (hproc : lp.funcs[p]? = some Rt.Rc.Gen.decArr)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
+    (himm : (R.slow.dec = some g ∨ R.slow.freeLeaf = some g) →
+      R.immVar source.fn x = true → ImmVal value)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
@@ -370,13 +439,24 @@ theorem cells_dec_step {R : Rt.NatCells.CellTables}
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
       CellsEnvRel R W fd addresses bound { source with rest := tail } after.env := by
+  cases hel : Rt.NatCells.isElidedRcCall R source.fn g [.var x] with
+  | true =>
+    have hel' := hel
+    simp only [Rt.NatCells.isElidedRcCall, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hel'
+    have hv : ImmVal value := himm hel'.1 hel'.2
+    exact ⟨H, mem, slots, lists, 0, target, running, hv.dropAll_eq,
+      ready.congr_external (funext fun k => by rw [hv.refsIn_eq_zero, Nat.add_zero]),
+      ArrKindsPreserved.refl H addresses mem, LiveBack.refl H, .refl _,
+      CellsCursor.step_elidedRcCall lookup cursor head hel,
+      ⟨env.words, env.raws, env.imm, env.wl⟩⟩
+  | false =>
   have has : ∀ a ∈ [Fir.Arg.var x], TagArg R source.fn a := by
     intro a ha
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
     subst ha
     exact tagged
   obtain ⟨function, blk, hpos, hF, hb, hst, hlive, hcur⟩ :=
-    CellsCursor.step_tagCall lookup cursor head hparams has dummy hret
+    CellsCursor.step_tagCall lookup cursor head hel hparams has dummy hret
   have hst' : blk.body[target.pos] = .call [d] g [.v x] := by rw [hst]; rfl
   have hnotOm : ¬ RawW.OmitW (R.varWidth source.fn) (Fused R.base fd) x := by
     rintro (hf | hr)
@@ -429,6 +509,8 @@ theorem cells_free_step {R : Rt.NatCells.CellTables}
     (tagged : R.varWidth source.fn x = none) (dummy : R.varWidth source.fn d = none)
     (hproc : lp.funcs[g]? = some Rt.Rc.Gen.freeLeaf)
     {H : Own.Heap true} {value : Own.RVal} (frameLookup : source.env.get? x = some value)
+    (himm : (R.slow.dec = some g ∨ R.slow.freeLeaf = some g) →
+      R.immVar source.fn x = true → ImmVal value)
     (hleaf : ∀ l, value = .loc l → ∃ body, H.cell? l = some (.live 1 .dyn body) ∧
       ∀ k, Own.Rc.refsIn k body.fields = 0)
     (absent : source.env.get? d = none)
@@ -446,13 +528,24 @@ theorem cells_free_step {R : Rt.NatCells.CellTables}
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
       CellsEnvRel R W fd addresses bound { source with rest := tail } after.env := by
+  cases hel : Rt.NatCells.isElidedRcCall R source.fn g [.var x] with
+  | true =>
+    have hel' := hel
+    simp only [Rt.NatCells.isElidedRcCall, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hel'
+    have hv : ImmVal value := himm hel'.1 hel'.2
+    exact ⟨H, mem, slots, lists, 0, target, running, hv.dropAll_eq,
+      ready.congr_external (funext fun k => by rw [hv.refsIn_eq_zero, Nat.add_zero]),
+      ArrKindsPreserved.refl H addresses mem, LiveBack.refl H, .refl _,
+      CellsCursor.step_elidedRcCall lookup cursor head hel,
+      ⟨env.words, env.raws, env.imm, env.wl⟩⟩
+  | false =>
   have has : ∀ a ∈ [Fir.Arg.var x], TagArg R source.fn a := by
     intro a ha
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
     subst ha
     exact tagged
   obtain ⟨function, blk, hpos, hF, hb, hst, hlive, hcur⟩ :=
-    CellsCursor.step_tagCall lookup cursor head hparams has dummy hret
+    CellsCursor.step_tagCall lookup cursor head hel hparams has dummy hret
   have hst' : blk.body[target.pos] = .call [d] g [.v x] := by rw [hst]; rfl
   have hnotOm : ¬ RawW.OmitW (R.varWidth source.fn) (Fused R.base fd) x := by
     rintro (hf | hr)

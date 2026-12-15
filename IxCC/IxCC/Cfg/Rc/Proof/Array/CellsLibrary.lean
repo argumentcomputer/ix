@@ -43,6 +43,18 @@ theorem libraryTables_slow (R : Rt.NatCells.CellTables) (op : Lam.Prim) :
       (libraryTables R).slow.unique = none :=
   ⟨rfl, rfl, rfl⟩
 
+/-- No call inside a library function is elided as a user RC marker (`libraryTables` clears
+`slow.inc`, `slow.dec`, and `slow.freeLeaf`). -/
+theorem isElidedRcCall_libraryTables (R : Rt.NatCells.CellTables) (f g : Fir.FunId)
+    (as : List Fir.Arg) :
+    Rt.NatCells.isElidedRcCall (libraryTables R) f g as = false := by
+  unfold Rt.NatCells.isElidedRcCall libraryTables
+  rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · rfl
+  · cases a <;> rfl
+  · cases a <;> rfl
+  · cases a <;> rfl
+
 /-- Any premise on the entries of the library's tables holds: there are none. -/
 theorem libraryTables_entries (R : Rt.NatCells.CellTables) {Q : Nat → Lam.Prim → Prop} :
     ∀ op g, (libraryTables R).slow.entry op = some g → Q g op :=

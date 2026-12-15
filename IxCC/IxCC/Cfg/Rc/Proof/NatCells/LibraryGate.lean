@@ -24,6 +24,8 @@ def lowerTables (F : Fir.Program) (l : Native.Layout) (arrL : Raw.ArrLayout)
     { slow with
       library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
       inc := some l.incWrapper
+      dec := some l.decWrapper
+      freeLeaf := some (ArrayNative.freeLeafId l)
       unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
     (boundedRegs arrL F)
 

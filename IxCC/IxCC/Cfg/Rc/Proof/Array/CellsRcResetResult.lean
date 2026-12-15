@@ -499,12 +499,17 @@ theorem cells_reset_result (facts : CellsFunFacts F bodies P pairs slow) :
         refsIn j [vx']) context base bump limit slots lists :=
     heap.arr.ready.congr_external (funext fun j => by have := hconsX j; omega)
   have hev' := evalResetMask_sub sub hev
+  have hnoElide : Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) source.fn
+      (if uniq then ArrayNative.arrResetUWrapper (layoutOf P) (heapCtorIndex F.ctors ctor.key)
+       else ArrayNative.arrResetWrapper (layoutOf P) (heapCtorIndex F.ctors ctor.key))
+      [.var x, .lit (.nat (Own.Plain.fieldsMask fields))] = false :=
+    isElidedRcCall_cellsTablesOf_ge_reuse hge
   rcases cells_reset_step (R := cellsTablesOf F P pairs slow)
       (source := { source with rest := .bind (slotBase + s) (.fir (.call (if uniq
         then ArrayNative.arrResetUWrapper (layoutOf P) (heapCtorIndex F.ctors ctor.key)
         else ArrayNative.arrResetWrapper (layoutOf P) (heapCtorIndex F.ctors ctor.key))
           [.var x, .lit (.nat (Own.Plain.fieldsMask fields))])) :: rest' })
-      before.frame.lookup cursor rfl
+      before.frame.lookup cursor rfl hnoElide
       (cellsTablesOf_reuse_abi F P pairs slow hge).1 (cellsTablesOf_reuse_abi F P pairs slow hge).2
       tagged slotTagged hfn prog.reuse.isUniqueProc prog.reuse.incProc prog.reuse.decProc
       hneArr hvc hmask (facts.defs source.fn function hlt before.frame.lookup) notWord

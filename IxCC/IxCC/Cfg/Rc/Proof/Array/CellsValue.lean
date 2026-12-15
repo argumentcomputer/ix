@@ -272,6 +272,8 @@ theorem immResult_mono {op : Lam.Prim} {α : Type} {as : List α} {f g : α → 
     | exact h _ hk
     | (simp only [Bool.or_eq_true] at hk ⊢
        exact hk.elim (fun h1 => .inl (h _ h1)) (fun h2 => .inr (h _ h2)))
+    | (simp only [Bool.and_eq_true] at hk ⊢
+       exact ⟨h _ hk.1, h _ hk.2⟩)
 
 theorem natArgsIn_get {nc : Bool} {H : Own.Heap nc} :
     ∀ {vs : List Own.RVal} {ns : List Nat}, Own.Plain.natArgsIn H vs = some ns →
@@ -420,6 +422,48 @@ theorem immResult_lt {op : Lam.Prim} {ks : List Bool} {ns : List Nat} {n : Nat}
         subst hm
         exact Nat.lt_of_le_of_lt (sem_land_le_second hs) hlt
     · simp [Rt.NatCells.immResult] at hk
+  | natLor =>
+    rcases ks with _ | ⟨ka, _ | ⟨kb, _ | ⟨kc, rest⟩⟩⟩ <;>
+      simp only [Rt.NatCells.immResult] at hk
+    · cases hk
+    · cases hk
+    · simp only [Bool.and_eq_true] at hk
+      obtain ⟨a, ha, hal⟩ := known 0 (by simp [hk.1])
+      obtain ⟨b, hb, hbl⟩ := known 1 (by simp [hk.2])
+      rcases ns with _ | ⟨a', _ | ⟨b', _ | ⟨c', rest'⟩⟩⟩ <;>
+        simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at ha hb hs
+      subst ha hb hs
+      exact Nat.or_lt_two_pow hal hbl
+    · cases hk
+  | natXor =>
+    rcases ks with _ | ⟨ka, _ | ⟨kb, _ | ⟨kc, rest⟩⟩⟩ <;>
+      simp only [Rt.NatCells.immResult] at hk
+    · cases hk
+    · cases hk
+    · simp only [Bool.and_eq_true] at hk
+      obtain ⟨a, ha, hal⟩ := known 0 (by simp [hk.1])
+      obtain ⟨b, hb, hbl⟩ := known 1 (by simp [hk.2])
+      rcases ns with _ | ⟨a', _ | ⟨b', _ | ⟨c', rest'⟩⟩⟩ <;>
+        simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at ha hb hs
+      subst ha hb hs
+      exact Nat.xor_lt_two_pow hal hbl
+    · cases hk
+  | natGcd =>
+    rcases ks with _ | ⟨ka, _ | ⟨kb, _ | ⟨kc, rest⟩⟩⟩ <;>
+      simp only [Rt.NatCells.immResult] at hk
+    · cases hk
+    · cases hk
+    · simp only [Bool.and_eq_true] at hk
+      obtain ⟨a, ha, hal⟩ := known 0 (by simp [hk.1])
+      obtain ⟨b, hb, hbl⟩ := known 1 (by simp [hk.2])
+      rcases ns with _ | ⟨a', _ | ⟨b', _ | ⟨c', rest'⟩⟩⟩ <;>
+        simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at ha hb hs
+      subst ha hb hs
+      by_cases h0 : a' = 0
+      · subst h0; simpa using hbl
+      · exact Nat.lt_of_le_of_lt
+          (Nat.le_of_dvd (Nat.pos_of_ne_zero h0) (Nat.gcd_dvd_left a' b')) hal
+    · cases hk
   | natSub | natDiv | natMod | natShr | natPred =>
     rcases ks with _ | ⟨ka, kt⟩
     · simp [Rt.NatCells.immResult] at hk
@@ -458,6 +502,8 @@ def immStep (raw : VReg → Option Src.Width) (s : Src.NatSet) : Cfg.Instr → S
     else s
   | .bind x (.fir (.arg a)) =>
     if Rt.NatCells.argKnown raw s.contains a then Src.NatSet.insert s x else s
+  | .bind x (.alloc c [] _) =>
+    if c.arity == 0 then Src.NatSet.insert s x else s
   | _ => s
 
 theorem immVarsOf_eq (raw : VReg → Option Src.Width) (fd : Cfg.Fun) :
@@ -471,24 +517,33 @@ theorem immVarsOf_eq (raw : VReg → Option Src.Width) (fd : Cfg.Fun) :
   | cons b bs ih =>
     intro s; simp only [List.foldl_cons, List.flatMap_cons, List.foldl_append]; exact ih _
 
-/-- An instruction that puts `x` in a set of known registers `S`: a primitive `immResult` accepts,
-or a copy of an operand `argKnown` accepts. -/
-def RhsKnown (raw : VReg → Option Src.Width) (S : Src.NatSet) : Fir.Rhs → Prop
-  | .prim op as => Rt.NatCells.immResult op (as.map (Rt.NatCells.argKnown raw S.contains)) = true
-  | .arg a => Rt.NatCells.argKnown raw S.contains a = true
+/-- An instruction RHS that puts `x` in a set of known registers `S`: a primitive `immResult`
+accepts, a copy of an operand `argKnown` accepts, or a nullary constructor allocation. -/
+def RhsKnown (raw : VReg → Option Src.Width) (S : Src.NatSet) : Own.Rhs → Prop
+  | .fir (.prim op as) =>
+    Rt.NatCells.immResult op (as.map (Rt.NatCells.argKnown raw S.contains)) = true
+  | .fir (.arg a) => Rt.NatCells.argKnown raw S.contains a = true
+  | .alloc c [] _ => c.arity = 0
   | _ => False
 
 theorem RhsKnown.mono {raw : VReg → Option Src.Width} {S S' : Src.NatSet}
-    (hS : ∀ y, S.contains y = true → S'.contains y = true) {r : Fir.Rhs}
+    (hS : ∀ y, S.contains y = true → S'.contains y = true) {r : Own.Rhs}
     (h : RhsKnown raw S r) : RhsKnown raw S' r := by
-  cases r <;> simp only [RhsKnown] at h ⊢
-  · exact argKnown_mono hS h
-  · exact immResult_mono (fun _ => argKnown_mono hS) h
+  cases r with
+  | fir fr =>
+    cases fr <;> simp only [RhsKnown] at h ⊢
+    · exact argKnown_mono hS h
+    · exact immResult_mono (fun _ => argKnown_mono hS) h
+  | alloc c as m => cases as <;> exact h
+  | _ => exact h
 
 theorem immStep_mono {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.Instr} {y : Nat}
     (h : s.contains y = true) : (immStep raw s i).contains y = true := by
   unfold immStep
   split
+  · split
+    · rw [natSet_contains_insert, h, Bool.or_true]
+    · exact h
   · split
     · rw [natSet_contains_insert, h, Bool.or_true]
     · exact h
@@ -505,7 +560,7 @@ theorem foldl_immStep_mono {raw : VReg → Option Src.Width} :
 
 theorem immStep_mem {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.Instr} {x : Nat}
     (h : (immStep raw s i).contains x = true) :
-    s.contains x = true ∨ ∃ r, i = .bind x (.fir r) ∧ RhsKnown raw s r := by
+    s.contains x = true ∨ ∃ r, i = .bind x r ∧ RhsKnown raw s r := by
   unfold immStep at h
   split at h
   · next y op as =>
@@ -513,7 +568,7 @@ theorem immStep_mem {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.
     · next hk =>
       rw [natSet_contains_insert] at h
       by_cases hx : x = y
-      · subst hx; exact .inr ⟨.prim op as, rfl, hk⟩
+      · subst hx; exact .inr ⟨.fir (.prim op as), rfl, hk⟩
       · simp only [hx, decide_false, Bool.false_or] at h; exact .inl h
     · exact .inl h
   · next y a =>
@@ -521,7 +576,15 @@ theorem immStep_mem {raw : VReg → Option Src.Width} {s : Src.NatSet} {i : Cfg.
     · next hk =>
       rw [natSet_contains_insert] at h
       by_cases hx : x = y
-      · subst hx; exact .inr ⟨.arg a, rfl, hk⟩
+      · subst hx; exact .inr ⟨.fir (.arg a), rfl, hk⟩
+      · simp only [hx, decide_false, Bool.false_or] at h; exact .inl h
+    · exact .inl h
+  · next y c m =>
+    split at h
+    · next hk =>
+      rw [natSet_contains_insert] at h
+      by_cases hx : x = y
+      · subst hx; exact .inr ⟨.alloc c [] m, rfl, beq_iff_eq.mp hk⟩
       · simp only [hx, decide_false, Bool.false_or] at h; exact .inl h
     · exact .inl h
   · exact .inl h
@@ -530,7 +593,7 @@ theorem foldl_immStep_mem {raw : VReg → Option Src.Width} :
     ∀ (is : List Cfg.Instr) (s : Src.NatSet) (x : Nat),
       (is.foldl (immStep raw) s).contains x = true →
       s.contains x = true ∨
-        ∃ r, Cfg.Instr.bind x (.fir r) ∈ is ∧ RhsKnown raw (is.foldl (immStep raw) s) r
+        ∃ r, Cfg.Instr.bind x r ∈ is ∧ RhsKnown raw (is.foldl (immStep raw) s) r
   | [], _, _, h => .inl h
   | i :: is, s, x, h => by
     rcases foldl_immStep_mem is (immStep raw s i) x h with h1 | ⟨r, hr, hd⟩
@@ -543,7 +606,7 @@ theorem foldl_immStep_mem {raw : VReg → Option Src.Width} :
 /-- **Every register `immVarsOf` knows** is bound by an instruction that its own result accepts. -/
 theorem immVarsOf_mem {raw : VReg → Option Src.Width} {fd : Cfg.Fun} {x : Nat}
     (h : (Rt.NatCells.immVarsOf raw fd).contains x = true) :
-    ∃ b ∈ fd.blocks, ∃ r, Cfg.Instr.bind x (.fir r) ∈ b.body ∧
+    ∃ b ∈ fd.blocks, ∃ r, Cfg.Instr.bind x r ∈ b.body ∧
       RhsKnown raw (Rt.NatCells.immVarsOf raw fd) r := by
   rw [immVarsOf_eq] at h ⊢
   rcases foldl_immStep_mem _ _ x h with h0 | ⟨r, hr, hd⟩
@@ -584,11 +647,13 @@ theorem bind_unique : ∀ {bs : List Cfg.Block}, (bs.flatMap Cfg.Check.instrDefs
     · exact bind_unique hrest hb1 hb1' hi hi'
 
 /-- What binding `x := rhs` puts in `x` at `Heap true` (`Cfg.Rc.step`): an operand copy its
-value; a scalar primitive `Own.Plain.evalPrim`'s result. -/
+value; a scalar primitive `Own.Plain.evalPrim`'s result; a nullary constructor allocation a
+`.ctor0`. -/
 def BindsVal (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap true) : Own.Rhs → Own.RVal → Prop
   | .fir (.arg a), v => Own.evalArg ρ a = some v
   | .fir (.prim op as), v => op.isArr = false →
       ∃ vs H', Own.evalArgs ρ as = some vs ∧ Own.Plain.evalPrim T H op vs = .ok (v, H')
+  | .alloc c [] _, v => c.arity = 0 → ∃ c', v = .ctor0 c'
   | _, _ => True
 
 /-- **`immVarsOf` is an invariant of every binding** of a function whose bound registers are
@@ -609,28 +674,39 @@ theorem immVarsOf_bind {raw : VReg → Option Src.Width} {fd : Cfg.Fun} {T : Own
     obtain ⟨b', hb', r, hr, hd⟩ := immVarsOf_mem hy
     have heq := bind_unique hdefs hb hb' hi hr
     subst heq
-    cases r with
-    | arg a =>
-      simp only [BindsVal] at hval
-      simp only [RhsKnown] at hd
-      exact argKnown_sound hraw himm hd hval
-    | prim op as =>
-      have hnarr : op.isArr = false := by
-        cases op with
-        | arr _ => simp [RhsKnown, Rt.NatCells.immResult] at hd
-        | _ => rfl
-      simp only [BindsVal] at hval
-      simp only [RhsKnown] at hd
-      obtain ⟨vs, H', hvs, he⟩ := hval hnarr
-      refine (immResult_sound hd (fun i hi => ?_) he).1
-      rw [List.getElem?_map] at hi
-      cases ha : as[i]? with
-      | none => rw [ha] at hi; cases hi
-      | some a =>
-        rw [ha] at hi
-        simp only [Option.map_some, Option.some.injEq] at hi
-        obtain ⟨u, hu, hau⟩ := evalArgs_get hvs ha
-        exact ⟨u, hu, argKnown_sound hraw himm hi hau⟩
+    cases rhs with
+    | fir fr =>
+      cases fr with
+      | arg a =>
+        simp only [BindsVal] at hval
+        simp only [RhsKnown] at hd
+        exact argKnown_sound hraw himm hd hval
+      | prim op as =>
+        have hnarr : op.isArr = false := by
+          cases op with
+          | arr _ => simp [RhsKnown, Rt.NatCells.immResult] at hd
+          | _ => rfl
+        simp only [BindsVal] at hval
+        simp only [RhsKnown] at hd
+        obtain ⟨vs, H', hvs, he⟩ := hval hnarr
+        refine (immResult_sound hd (fun i hi => ?_) he).1
+        rw [List.getElem?_map] at hi
+        cases ha : as[i]? with
+        | none => rw [ha] at hi; cases hi
+        | some a =>
+          rw [ha] at hi
+          simp only [Option.map_some, Option.some.injEq] at hi
+          obtain ⟨u, hu, hau⟩ := evalArgs_get hvs ha
+          exact ⟨u, hu, argKnown_sound hraw himm hi hau⟩
+      | _ => exact hd.elim
+    | alloc c as m =>
+      cases as with
+      | nil =>
+        simp only [BindsVal] at hval
+        simp only [RhsKnown] at hd
+        obtain ⟨c', rfl⟩ := hval hd
+        exact .inr ⟨c', rfl⟩
+      | cons _ _ => exact hd.elim
     | _ => exact hd.elim
   · simp only [hyx, ite_false] at hget
     exact himm y w hy hget

@@ -583,6 +583,7 @@ theorem cells_alloc_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
     (lookup : P.fun? source.fn = some fd)
     (cursor : CellsCursor R P lp { source with rest := .bind x (.fir (.call g as)) :: rest' }
       target)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
     (hdefs : (fd.blocks.flatMap Cfg.Check.instrDefs).Nodup)
     (himmT : ∀ y, R.immVar source.fn y =
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
@@ -637,9 +638,10 @@ theorem cells_alloc_call_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp
       (source.env.insert x (H.alloc .rc { ctor, fields }).1) :=
     immVarsOf_bind (T := ownTables R.base) (H := H) hdefs env.raws env.imm hb hi trivial
   exact cells_alloc_step (source := { source with rest := .bind x (.fir (.call g as)) :: rest' })
-    lookup cursor rfl hparams hret hxTagged hpos hsmall htag hneArr hnobj hnsc hshared hwrap hproc
-    hargs hlen fit okNew (fun y u hy hu => env.imm y u (by rw [← himmT]; exact hy) hu) heap
-    bounded supply real (env.withRest _) himm (fun h => by rw [hwl] at h; cases h) running callers
+    lookup cursor rfl hnoElide hparams hret hxTagged hpos hsmall htag hneArr hnobj hnsc hshared
+    hwrap hproc hargs hlen fit okNew (fun y u hy hu => env.imm y u (by rw [← himmT]; exact hy) hu)
+    heap bounded supply real (env.withRest _) himm (fun h => by rw [hwl] at h; cases h) running
+    callers
 
 section
 variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
@@ -804,11 +806,14 @@ theorem cells_alloc_wrapper_result (facts : CellsFunFacts F bodies P pairs slow)
   have hwordFree : ∀ a ∈ args, ¬ NatCells.WordOperand (cellsW F P) source.fn a :=
     (facts.boxOk source.fn function sourceFunction hrange lookup sourceLookup
       block hb _ hi).1.wordFree_of_nil habi.1
+  have hnoElide : Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) source.fn
+      ((layoutOf P).allocWrapper idx) args = false :=
+    isElidedRcCall_cellsTablesOf_alloc hidx
   rcases cells_alloc_call_step (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
       (source := source) (x := x) (as := args) (rest' := rest') (cert := (cellsArrL F).cert)
       (certL := (cellsL F P).cert) (sourceEnv := sourceEnv) (H := H)
-      lookup cursor hdefs himmT hb hi habi.1 habi.2 hxTagged positive hsmall htag hneArr hnobj
-      hnsc hshared hwrap hproc frameArgs arity (cellsL_cert F P) hkeeps before.shape.envOk
+      lookup cursor hnoElide hdefs himmT hb hi habi.1 habi.2 hxTagged positive hsmall htag hneArr
+      hnobj hnsc hshared hwrap hproc frameArgs arity (cellsL_cert F P) hkeeps before.shape.envOk
       hwordFree hden hbodyOk inv
       before.frame.bounded supply real before.frame.env hwl before.running callers with
     ⟨cost, mem', addresses', bump', slots', lists', after, hdsts, trace, hstep, hcur, henv⟩ |

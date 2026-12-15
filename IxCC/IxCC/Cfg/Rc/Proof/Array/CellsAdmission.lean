@@ -40,6 +40,8 @@ def cellsSlow (F : Fir.Program) (P : Program) (slow : Rt.NatCells.NatSlow) :
   { slow with
     library := (NatCells.reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
     inc := some (layoutOf P).incWrapper
+    dec := some (layoutOf P).decWrapper
+    freeLeaf := some (ArrayNative.freeLeafId (layoutOf P))
     unique := some (ArrayUniq.ensureUniqId (layoutOf P) (.packed .w64)) }
 
 /-- The cell tables the source functions of a cells compile are lowered with. -/
@@ -58,6 +60,109 @@ theorem cellsTablesOf_slow (F : Fir.Program) (P : Program) (pairs : List (Nat ×
     (slow : Rt.NatCells.NatSlow) :
     (cellsTablesOf F P pairs slow).slow = cellsSlow F P slow :=
   rfl
+
+/-- A call whose callee is distinct from `slow.inc`, `slow.dec`, and `slow.freeLeaf` is never
+elided as an RC count marker. -/
+theorem isElidedRcCall_false_of_ne {R : Rt.NatCells.CellTables} {f g : Nat}
+    {as : List Fir.Arg} (hinc : R.slow.inc ≠ some g) (hdec : R.slow.dec ≠ some g)
+    (hfree : R.slow.freeLeaf ≠ some g) :
+    Rt.NatCells.isElidedRcCall R f g as = false := by
+  unfold Rt.NatCells.isElidedRcCall
+  rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+  · rfl
+  · cases a with
+    | var _ => simp [hdec, hfree]
+    | _ => rfl
+  · cases a with
+    | var _ => simp [hinc]
+    | _ => rfl
+  · cases a <;> rfl
+
+/-- A call under `cellsTablesOf` whose callee is distinct from `incWrapper`, `decWrapper`, and
+`freeLeafId` is never elided as an RC count marker. -/
+theorem isElidedRcCall_cellsTablesOf_of_ne {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f g : Nat}
+    {as : List Fir.Arg}
+    (hinc : (g : Nat) ≠ (layoutOf P).incWrapper) (hdec : (g : Nat) ≠ (layoutOf P).decWrapper)
+    (hfree : (g : Nat) ≠ ArrayNative.freeLeafId (layoutOf P)) :
+    Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) f g as = false :=
+  isElidedRcCall_false_of_ne
+    (fun h => hinc (Option.some.inj h).symm)
+    (fun h => hdec (Option.some.inj h).symm)
+    (fun h => hfree (Option.some.inj h).symm)
+
+/-- A source function call (`g < P.base.size`) is never elided as an RC marker. -/
+theorem isElidedRcCall_cellsTablesOf_of_lt {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f g : Nat}
+    {as : List Fir.Arg} (hg : g < P.base.size) :
+    Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) f g as = false := by
+  refine isElidedRcCall_cellsTablesOf_of_ne ?_ ?_ ?_
+  · exact Nat.ne_of_lt hg
+  · exact Nat.ne_of_lt (Nat.lt_succ_of_lt hg)
+  · intro h
+    have h' : g = (layoutOf P).init + 3 + 117 := h
+    simp only [Layout.init, Layout.incProc, layoutOf] at h'
+    omega
+
+/-- An `ensureUnique` wrapper call is never elided as an RC marker. -/
+theorem isElidedRcCall_cellsTablesOf_ensureUniq {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f : Nat}
+    {k : Rt.Rc.Array.ElemKind} {as : List Fir.Arg} :
+    Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) f
+      (ArrayUniq.ensureUniqId (layoutOf P) k) as = false := by
+  have hlt5 := ArrayUniq.elemKindIndex_lt k
+  refine isElidedRcCall_cellsTablesOf_of_ne ?_ ?_ ?_
+  · intro h
+    have h' : (layoutOf P).init + 115 + ArrayUniq.elemKindIndex k = (layoutOf P).sourceCount := h
+    simp only [Layout.init, Layout.incProc] at h'
+    omega
+  · intro h
+    have h' : (layoutOf P).init + 115 + ArrayUniq.elemKindIndex k =
+        (layoutOf P).sourceCount + 1 := h
+    simp only [Layout.init, Layout.incProc] at h'
+    omega
+  · intro h
+    have h' : (layoutOf P).init + 115 + ArrayUniq.elemKindIndex k = (layoutOf P).init + 3 + 117 := h
+    omega
+
+/-- An allocation wrapper call (`idx < (layoutOf P).ctors.length`) is never elided as an RC
+marker. -/
+theorem isElidedRcCall_cellsTablesOf_alloc {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f idx : Nat}
+    {as : List Fir.Arg} (hidx : idx < (layoutOf P).ctors.length) :
+    Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) f
+      ((layoutOf P).allocWrapper idx) as = false := by
+  refine isElidedRcCall_cellsTablesOf_of_ne ?_ ?_ ?_
+  · intro h
+    have h' : (layoutOf P).sourceCount + 2 + idx = (layoutOf P).sourceCount := h
+    omega
+  · intro h
+    have h' : (layoutOf P).sourceCount + 2 + idx = (layoutOf P).sourceCount + 1 := h
+    omega
+  · intro h
+    have h' : (layoutOf P).sourceCount + 2 + idx = (layoutOf P).init + 3 + 117 := h
+    simp only [Layout.init, Layout.incProc] at h'
+    omega
+
+/-- Any call at or above `arrReuseBase` (`reset`/`reuse` wrappers) is never elided as an RC
+marker. -/
+theorem isElidedRcCall_cellsTablesOf_ge_reuse {F : Fir.Program} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {slow : Rt.NatCells.NatSlow} {f g : Nat}
+    {as : List Fir.Arg} (hge : ArrayNative.arrReuseBase (layoutOf P) ≤ g) :
+    Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) f g as = false := by
+  have hge' : (layoutOf P).init + 3 + 128 ≤ g := hge
+  refine isElidedRcCall_cellsTablesOf_of_ne ?_ ?_ ?_
+  · intro h
+    have h' : g = (layoutOf P).sourceCount := h
+    simp only [Layout.init, Layout.incProc] at hge'
+    omega
+  · intro h
+    have h' : g = (layoutOf P).sourceCount + 1 := h
+    simp only [Layout.init, Layout.incProc] at hge'
+    omega
+  · intro h
+    have h' : g = (layoutOf P).init + 3 + 117 := h
+    omega
 
 /-! ## The admission -/
 

@@ -215,11 +215,12 @@ theorem lib_release_step
   · exact cells_dec_step (d := d) (x := x) (g := P.base.size + 1)
       (tail := tail) lookup cursor head (cellsTablesOf_dec_abi F P pairs slow).1
       (cellsTablesOf_dec_abi F P pairs slow).2 tagged dummy prog.runtime.decWrap
-      prog.runtime.decProc frameLookup absent ready env running callers
+      prog.runtime.decProc frameLookup (fun h => by rcases h with h | h <;> cases h)
+      absent ready env running callers
   · exact cells_free_step lookup cursor head
       (cellsTablesOf_freeLeaf_abi F P pairs slow).1 (cellsTablesOf_freeLeaf_abi F P pairs slow).2
-      tagged dummy prog.freeLeaf frameLookup (hleaf hsd) absent ready
-      env running callers
+      tagged dummy prog.freeLeaf frameLookup (fun h => by rcases h with h | h <;> cases h)
+      (hleaf hsd) absent ready env running callers
 
 /-- **`inc x n; k`** inside a library function. -/
 theorem lib_inc_result (facts : CellsFunFacts F bodies P pairs slow)
@@ -274,8 +275,8 @@ theorem lib_inc_result (facts : CellsFunFacts F bodies P pairs slow)
         (source := { source with rest := marker P.base.size first (.inc x 1) :: rest' })
         before.frame.lookup cursor rfl
         (cellsTablesOf_inc_abi F P pairs slow).1 (cellsTablesOf_inc_abi F P pairs slow).2 tagged
-        hdummy prog.runtime.incWrap prog.runtime.incProc frameLookup permission
-        (absent first (Nat.le_refl _)) heap.arr.ready
+        hdummy prog.runtime.incWrap prog.runtime.incProc frameLookup (fun h => nomatch h)
+        permission (absent first (Nat.le_refl _)) heap.arr.ready
         (before.frame.env.withRest _) before.running callers with
       ⟨H₂, mem', cost, afterF, hrun, hincH, ready', kinds, hlb, trace, cursor', env'⟩ |
         failed
@@ -969,7 +970,7 @@ theorem lib_reset_result (facts : CellsFunFacts F bodies P pairs slow)
         then ArrayNative.arrResetUWrapper (layoutOf P) (heapCtorIndex F.ctors ctor.key)
         else ArrayNative.arrResetWrapper (layoutOf P) (heapCtorIndex F.ctors ctor.key))
           [.var x, .lit (.nat (Own.Plain.fieldsMask fields))])) :: rest' })
-      before.frame.lookup cursor rfl
+      before.frame.lookup cursor rfl (isElidedRcCall_libraryTables _ _ _ _)
       (cellsTablesOf_reuse_abi F P pairs slow hge).1 (cellsTablesOf_reuse_abi F P pairs slow hge).2
       tagged slotTagged hfn prog.reuse.isUniqueProc prog.reuse.incProc prog.reuse.decProc
       hneArr hvc hmask (facts.defs source.fn function hlt before.frame.lookup) notWord
@@ -1236,7 +1237,8 @@ theorem lib_reuse_result (facts : CellsFunFacts F bodies P pairs slow)
       (source := source) (dst := x) (slotReg := slotBase + s) (g := callee) (args := args)
       (rest' := rest') (cert := (cellsArrL F).cert) (certL := (cellsL F P).cert)
       (sourceEnv := sourceEnv) (H := H)
-      before.frame.lookup cursor habi.1 habi.2 slotTagged dstTagged hfn halloc hneArr hvc hdefs
+      before.frame.lookup cursor (isElidedRcCall_libraryTables _ _ _ _) habi.1 habi.2 slotTagged
+      dstTagged hfn halloc hneArr hvc hdefs
       himmT notWord slotLookup frameArgs (cellsL_cert F P) hkeeps before.shape.envOk hwfArgs hden
       hbodyOk hslot hev' before.frame.bounded inv supply before.frame.env xReal before.running
       callers with
@@ -1488,7 +1490,7 @@ theorem lib_ensureUnique_result (facts : CellsFunFacts F bodies P pairs slow)
   rcases cells_ensureUniq_arrK_step (R := libTablesOf F P pairs slow)
       (source := { source with rest := .bind dst (.fir (.call (ArrayUniq.ensureUniqId
         (layoutOf P) ((cellsL F P).arrKind source.fn src)) [.var src])) :: rest' })
-      before.frame.lookup cursor rfl
+      before.frame.lookup cursor rfl (isElidedRcCall_libraryTables _ _ _ _)
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).1
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).2 tagged dstTagged hok
       (prog.runtime.wrapEnsureUniq _) (facts.defs source.fn function hlt before.frame.lookup)

@@ -94,6 +94,7 @@ theorem CellsCursor.step_arrPrim_ok {R : Rt.NatCells.CellTables} {W : WordDefs.W
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     (fits : ArgsFit R source.fn (R.paramWidths callee 0) args vs)
@@ -131,8 +132,8 @@ theorem CellsCursor.step_arrPrim_ok {R : Rt.NatCells.CellTables} {W : WordDefs.W
         { source with rest := tail, env := source.env.insert x res } after.env) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head real hvs fits inv
-      callers with
+  rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head hnoElide real hvs
+      fits inv callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
       hstar, hstep, hfn', hblk, hstmt, hlas, hslots, hkeep, hk⟩ | hfail
   · obtain ⟨wObj, entryEnv, hfn, hbind, hout⟩ := call hslots hstep
@@ -175,6 +176,7 @@ theorem CellsCursor.step_arrPrim {R : Rt.NatCells.CellTables} {W : WordDefs.Word
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     (fits : ArgsFit R source.fn (R.paramWidths callee 0) args vs)
@@ -215,8 +217,8 @@ theorem CellsCursor.step_arrPrim {R : Rt.NatCells.CellTables} {W : WordDefs.Word
       Lir.step lp final = .trap) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head real hvs fits inv
-      callers with
+  rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head hnoElide real hvs
+      fits inv callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
       hstar, hstep, hfn', hblk, hstmt, hlas, hslots, hkeep, hk⟩ | hfail
   · obtain ⟨wObj, entryEnv, hfn, hbind, hout⟩ := call hslots hstep
@@ -259,6 +261,7 @@ theorem CellsCursor.step_arrPrim_trap {R : Rt.NatCells.CellTables} {W : WordDefs
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     (fits : ArgsFit R source.fn (R.paramWidths callee 0) args vs)
@@ -279,8 +282,8 @@ theorem CellsCursor.step_arrPrim_trap {R : Rt.NatCells.CellTables} {W : WordDefs
       Lir.step lp final = .trap) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head real hvs fits inv
-      callers with
+  rcases CellsCursor.step_call coerce lookup cursor rel supply hdefs himmT head hnoElide real hvs
+      fits inv callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
       hstar, hstep, hfn', hblk, hstmt, hlas, hslots, -, -⟩ | hfail
   · obtain ⟨wObj, entryEnv, hfn, hbind, htrap⟩ := call hslots hstep
@@ -314,6 +317,7 @@ theorem CellsCursor.step_arrPrim_okSat {R : Rt.NatCells.CellTables} {W : WordDef
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
@@ -352,8 +356,8 @@ theorem CellsCursor.step_arrPrim_okSat {R : Rt.NatCells.CellTables} {W : WordDef
         { source with rest := tail, env := source.env.insert x res } after.env) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  rcases CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head real hvs fits inv
-      callers with
+  rcases CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head hnoElide real hvs fits
+      inv callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
       hstar, hstep, hfn', hblk, hstmt, hlas, hslots, hkeep, hk⟩ | hfail
   · obtain ⟨wObj, entryEnv, hfn, hbind, hout⟩ := call hslots hstep
@@ -393,6 +397,7 @@ theorem CellsCursor.step_arrPrim_trapSat {R : Rt.NatCells.CellTables} {W : WordD
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x callee : Nat} {args : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call callee args)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env args = some vs)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
@@ -414,8 +419,8 @@ theorem CellsCursor.step_arrPrim_trapSat {R : Rt.NatCells.CellTables} {W : WordD
       Lir.step lp final = .trap) ∨
     FailsHeap lp
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
-  rcases CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head real hvs fits inv
-      callers with
+  rcases CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head hnoElide real hvs fits
+      inv callers with
     ⟨mem₁, bump₁, slots₁, lists₁, c, lbl, pos, dst, las, words, ρl₁, function, blk, hpos,
       hstar, hstep, hfn', hblk, hstmt, hlas, hslots, -, -⟩ | hfail
   · obtain ⟨wObj, entryEnv, hfn, hbind, htrap⟩ := call hslots hstep

@@ -1189,15 +1189,20 @@ theorem bm_instrCells (f : Fir.FunId) (R : Rt.NatCells.CellTables) :
       · exact bm_instrPrim f R x op as hw' fun c a b h1 h2 => hc ⟨c, a, b, h1, h2⟩
   | .bind x (.fir (.call g as)) => by
     dsimp only [Rt.NatCells.instrRaw]
-    refine bm_withCoercedArgsSat _ _ _ _ _ fun _ => ?_
     split
-    · exact Mono.emit' _
-    · exact Mono.emit' _
-    · exact Mono.bind' Mono.freshReg' fun t =>
-        Mono.bind' (Mono.emit' _) fun _ =>
-          Mono.bind' (mono_untagWCells _ t) fun _ => by unfold assign; exact Mono.emit' _
-    · exact Mono.bind' Mono.freshReg' fun t =>
-        Mono.bind' (Mono.emit' _) fun _ => mono_deliverRaw x none _ (.v t)
+    · intro st b st' h hl ho
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨fun _ => ⟨Grows.refl st, hl, ho⟩, fun hf => by cases hf⟩
+    · refine bm_withCoercedArgsSat _ _ _ _ _ fun _ => ?_
+      split
+      · exact Mono.emit' _
+      · exact Mono.emit' _
+      · exact Mono.bind' Mono.freshReg' fun t =>
+          Mono.bind' (Mono.emit' _) fun _ =>
+            Mono.bind' (mono_untagWCells _ t) fun _ => by unfold assign; exact Mono.emit' _
+      · exact Mono.bind' Mono.freshReg' fun t =>
+          Mono.bind' (Mono.emit' _) fun _ => mono_deliverRaw x none _ (.v t)
   | .bind _ (.fir (.ctor ..)) => bm_throw _
   | .bind _ (.fir (.proj ..)) => bm_throw _
   | .bind x (.alloc c as _) => by

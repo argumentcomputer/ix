@@ -606,6 +606,7 @@ theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     {x callee : Nat} {args : List Fir.Arg} {rest' : List Cfg.Instr}
     (cursor : CellsCursor R P lp
       { source with rest := .bind x (.fir (.call callee args)) :: rest' } target)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     {addresses : AddressMap} {bound : Nat}
     (rel : CellsEnvRel R W fd addresses bound source target.env)
     (supply : bound ≤ supOf fd)
@@ -680,7 +681,8 @@ theorem cells_arrPrim_step {R : Rt.NatCells.CellTables} {W : WordDefs.WordDefs}
     arrPrim_retFit hdenRes hx vx wordRes hget
   exact CellsCursor.step_arrPrim_okSat
     (source := { source with rest := .bind x (.fir (.call callee args)) :: rest' })
-    lookup cursor (rel.withRest _) supply hdefs himmT rfl real hvs hfits inv hretFit wordRes Post
+    lookup cursor (rel.withRest _) supply hdefs himmT rfl hnoElide real hvs hfits inv hretFit
+    wordRes Post
     (fun hslots hstep => by
       rw [hpws, hsats] at hslots
       have hlen' : (satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs).length =
@@ -705,6 +707,7 @@ theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordD
     {x callee : Nat} {args : List Fir.Arg} {rest' : List Cfg.Instr}
     (cursor : CellsCursor R P lp
       { source with rest := .bind x (.fir (.call callee args)) :: rest' } target)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn callee args = false)
     {addresses : AddressMap} {bound : Nat}
     (rel : CellsEnvRel R W fd addresses bound source target.env)
     (supply : bound ≤ supOf fd)
@@ -752,7 +755,7 @@ theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordD
     exact arrPrim_argsFitSat hvs hden hfit helem hkeepF hvar htag
   exact CellsCursor.step_arrPrim_trapSat
     (source := { source with rest := .bind x (.fir (.call callee args)) :: rest' })
-    lookup cursor (rel.withRest _) supply hdefs himmT rfl real hvs hfits inv
+    lookup cursor (rel.withRest _) supply hdefs himmT rfl hnoElide real hvs hfits inv
     (fun hslots hstep => by
       rw [hpws, hsats] at hslots
       have hlen' : (satVals H (arrExpectedParamWidths k op) (arrSatParams k op) vs).length =
@@ -761,6 +764,83 @@ theorem cells_arrPrim_step_trap {R : Rt.NatCells.CellTables} {W : WordDefs.WordD
       exact call (arrArgsRel_of_expected hlen' (cellSlots_slotsRelW hslots)) hstep) callers
 
 /-! ## Cells-level helpers for the owned side, shapes, and word results -/
+
+/-- No consumed array primitive callee is `incWrapper`, `decWrapper`, or `freeLeafId`. -/
+private theorem cellsArrPrim_not_elided (F : Fir.Program) (P : Program)
+    (pairs : List (Nat × Cfg.Fun)) (slow : Rt.NatCells.NatSlow)
+    {f callee : Nat} {args : List Fir.Arg} {k : ElemKind} {op : Src.ArrOp}
+    {b1 b2 : Bool}
+    (hcid : (if b1 then some (ArrayUniq.setUniqId (layoutOf P) k)
+      else if b2 then ArrayNative.pushUniqId (layoutOf P) k
+      else ArrayNative.arrStaticOpId (layoutOf P) k op true) = some callee) :
+    Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) f callee args = false := by
+  have hrange : ((layoutOf P).init < callee ∧ callee < (layoutOf P).init + 120) ∨
+      (layoutOf P).init + 120 < callee := by
+    split at hcid
+    · cases hcid
+      have hlt5 := ArrayUniq.elemKindIndex_lt k
+      left
+      simp only [ArrayUniq.setUniqId, ArrayUniq.setUniqBase]
+      omega
+    · split at hcid
+      · cases k with
+        | boxed => simp [ArrayNative.pushUniqId] at hcid
+        | packed pw =>
+          simp only [ArrayNative.pushUniqId, Option.some.injEq] at hcid
+          subst hcid
+          right
+          simp only [ArrayNative.pushUniqWrapId, ArrayNative.arrBase]
+          omega
+      · cases k with
+        | boxed =>
+          simp only [ArrayNative.arrStaticOpId] at hcid
+          cases hidx : arrOpIndex op with
+          | none => simp [hidx] at hcid
+          | some idx =>
+            simp only [hidx, Option.map_some, Option.some.injEq] at hcid
+            subst hcid
+            have hlt : idx < 12 := by cases op <;> simp [arrOpIndex] at hidx <;> omega
+            left
+            simp only [ArrayNative.arrOpWrapperId, ArrayNative.arrBase]
+            omega
+        | packed pw =>
+          have hpk : ArrayNative.packedKindIndex pw < 4 := by cases pw <;> decide
+          cases op with
+          | empty =>
+            simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hcid
+            subst hcid; left; simp only [ArrayNative.arrOpWrapperId, ArrayNative.arrBase]; omega
+          | size =>
+            simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hcid
+            subst hcid; left; simp only [ArrayNative.arrOpWrapperId, ArrayNative.arrBase]; omega
+          | toLimbs =>
+            cases pw <;> simp [ArrayNative.arrStaticOpId] at hcid
+            subst hcid; right; simp only [ArrayNative.toLimbsId, ArrayNative.arrBase]; omega
+          | ofLimbs =>
+            cases pw <;> simp [ArrayNative.arrStaticOpId] at hcid
+            subst hcid; right; simp only [ArrayNative.ofLimbsId, ArrayNative.arrBase]; omega
+          | replicate | get | set | push | pop | append | extract | copySlice | ofList | toList =>
+            simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
+            subst hcid
+            left
+            simp only [ArrayNative.arrPackedWrapperId, ArrayNative.arrPackedWrapperBase,
+              ArrayNative.arrBase]
+            omega
+  refine isElidedRcCall_cellsTablesOf_of_ne ?_ ?_ ?_
+  · intro h
+    have h' : callee = (layoutOf P).sourceCount := h
+    have hinit : (layoutOf P).init =
+        (layoutOf P).sourceCount + 2 + (layoutOf P).ctors.length + 2 +
+          (layoutOf P).ctors.length := rfl
+    omega
+  · intro h
+    have h' : callee = (layoutOf P).sourceCount + 1 := h
+    have hinit : (layoutOf P).init =
+        (layoutOf P).sourceCount + 2 + (layoutOf P).ctors.length + 2 +
+          (layoutOf P).ctors.length := rfl
+    omega
+  · intro h
+    have h' : callee = (layoutOf P).init + 3 + 117 := h
+    omega
 
 /-- A binding position `At` puts the binding's unconsumed instruction in a block of `P.base`. -/
 theorem at_bind_base_mem {F : Fir.Program} {P : Program} {source : Cfg.Frame}
@@ -1824,7 +1904,8 @@ theorem cells_arrPrim_at
           hc0 harity hneStuck)
     rcases cells_arrPrim_step_trap (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
-        lookup cursor before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
+        lookup cursor (cellsArrPrim_not_elided F P pairs slow hcid)
+        before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
         hsatP hfitN helemN hkeepF hvar htag inv
         (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn
@@ -1888,7 +1969,8 @@ theorem cells_arrPrim_at
         context base limit mem₁ slots₁ resW mem' addresses'
     rcases cells_arrPrim_step (R := cellsTablesOf F P pairs slow) (W := cellsW F P)
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
-        lookup cursor before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
+        lookup cursor (cellsArrPrim_not_elided F P pairs slow hcid)
+        before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
         hsatP habi.2 hfitN helemN hkeepF hvar htag inv hdenRes hxKeeps hvalOkA hwordRes hget Post
         (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn

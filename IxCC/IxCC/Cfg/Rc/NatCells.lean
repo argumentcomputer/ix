@@ -662,6 +662,8 @@ def lowerFunctions (F : Fir.Program) (l : Layout) (arrL : Raw.ArrLayout) (W : Wo
   let slow := { slow with
     library := (reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
     inc := some l.incWrapper
+    dec := some l.decWrapper
+    freeLeaf := some (ArrayNative.freeLeafId l)
     unique := some (ArrayUniq.ensureUniqId l (.packed .w64)) }
   let RG := cellTables l (cellsLayout W arrL) consumed slow (boundedRegs arrL F)
   if let some why := (wordBoxingRefusal F RG.toRawTables (cellsLayout W arrL) W consumed n).orElse

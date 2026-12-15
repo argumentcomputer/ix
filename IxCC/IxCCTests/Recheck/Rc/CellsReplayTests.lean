@@ -179,6 +179,102 @@ def checkFailClosed : String :=
                 if e.code != "lir.opt" then s!"expected lir.opt, got {e.code}:{e.message}"
                 else ""
 
+/-- Direct unit check for `immResult` (`natLor`/`natXor`/`natGcd`, and non-immediate `natMod` on
+unknown first operand), `immVarsOf` (nullary `.alloc` and bitwise/gcd), and `instrRaw` elision of
+`inc`/`dec`/`freeLeaf` calls on known-immediate registers. -/
+def checkImmElideUnit : Bool :=
+  let immResOk :=
+    Rt.NatCells.immResult .natLor [true, true] &&
+    !Rt.NatCells.immResult .natLor [true, false] &&
+    !Rt.NatCells.immResult .natLor [false, true] &&
+    Rt.NatCells.immResult .natXor [true, true] &&
+    !Rt.NatCells.immResult .natXor [true, false] &&
+    Rt.NatCells.immResult .natGcd [true, true] &&
+    !Rt.NatCells.immResult .natGcd [false, true] &&
+    !Rt.NatCells.immResult .natMod [false, true]
+  let ctor0 : Fir.CtorInfo :=
+    { key := .src 0, tag := 1, nobj := 0, nscalar := 0, fieldKinds := [] }
+  let ctor1 : Fir.CtorInfo :=
+    { key := .src 1, tag := 0, nobj := 1, nscalar := 0, fieldKinds := [.shared] }
+  let fd : Cfg.Fun :=
+    { key := .const 0 default, sig := default, vars := 10
+      blocks := [{
+        params := [(0, default)]
+        body := [
+          .bind 1 (.alloc ctor0 [] .shared),
+          .bind 2 (.alloc ctor1 [.var 0] .shared),
+          .bind 3 (.fir (.prim .natLor [.lit (.nat 7), .lit (.nat 9)])),
+          .bind 4 (.fir (.prim .natXor [.var 3, .lit (.nat 3)])),
+          .bind 5 (.fir (.prim .natGcd [.var 4, .lit (.nat 6)]))
+        ]
+        term := .ret (.var 5)
+      }] }
+  let imms := Rt.NatCells.immVarsOf (fun _ => none) fd
+  let immSetOk :=
+    imms.contains 1 && !imms.contains 2 &&
+    imms.contains 3 && imms.contains 4 && imms.contains 5
+  let R : Rt.NatCells.CellTables :=
+    { base := { ctors := [], known := {}, bools := none, natPow := 0, natGcd := 0 }
+      slow := { inc := some 10, dec := some 11, freeLeaf := some 12 }
+      immVar := fun _ y => y == 1 }
+  let st0 : Rt.Lower.St := { fresh := 20 }
+  let elided (g : Fir.FunId) (as : List Fir.Arg) : Bool :=
+    match (Rt.NatCells.instrRaw 0 R (.bind 9 (.fir (.call g as)))).run st0 with
+    | .ok (true, st') => st'.acc.isEmpty
+    | _ => false
+  let emitted (g : Fir.FunId) (as : List Fir.Arg) : Bool :=
+    match (Rt.NatCells.instrRaw 0 R (.bind 9 (.fir (.call g as)))).run st0 with
+    | .ok (true, st') => st'.acc.length == 1
+    | _ => false
+  immResOk && immSetOk &&
+  elided 10 [.var 1, .lit (.nat 1)] &&
+  elided 11 [.var 1] &&
+  elided 12 [.var 1] &&
+  emitted 10 [.var 2, .lit (.nat 1)] &&
+  emitted 11 [.var 2] &&
+  emitted 12 [.var 2]
+
+private def useBoolC : CId := 7
+private def immDupC : CId := 8
+private def pImmDup : Src.Program :=
+  let useBoolT : Term := .pi {} boolT (.pi {} boolT (.pi {} natT natT))
+  let useBoolBody : Term := .lam {} boolT (.lam {} boolT (.lam {} natT (.var 0)))
+  let immDupBody : Term :=
+    .lam {} natT (.letE false (.value .many) .rel boolT (.const trueC [])
+      (ap (ap2 (.const useBoolC []) (.var 0) (.var 0)) (.var 1)))
+  mkProg
+    [ ent 2006 (.defn .defn .safe 0 useBoolT useBoolBody),
+      ent 2007 (.defn .defn .safe 0 (fn1 natT) immDupBody) ]
+    [immDupC]
+
+/-- End-to-end check: a nullary constructor duplicated across a call elides its `inc`/`dec`
+count-marker calls in the lowered user function and passes unopt + opt replay & ELF build. -/
+def checkImmDupElide : String :=
+  let cfg : Config := { names := ["immDup"] }
+  match produceCells cfg pImmDup [] 2 with
+  | .error e => s!"produce:{e.code}:{e.message}"
+  | .ok (cert, art) =>
+    let prog := art.front.lowered.runtime.program
+    let hasRcCall (fnIdx : Nat) : Bool :=
+      match prog.funcs[fnIdx]? with
+      | none => true
+      | some f =>
+        f.blocks.any fun blk => blk.body.any fun
+          | .call _ g _ =>
+            match prog.funcs[g]? with
+            | some gf => gf.name == "rc_marker_inc1" || gf.name == "rc_marker_dec"
+            | none => false
+          | _ => false
+    if hasRcCall 0 then "expected 0 inc/dec marker calls in immDup"
+    else
+      match runCells cfg pImmDup cert [] 2 with
+      | .error e => s!"replay:{e.code}:{e.message}"
+      | .ok art2 =>
+        if art.backend.object != art2.backend.object then "obj mismatch"
+        else
+          let optRes := checkOpt cfg pImmDup [] 2
+          if optRes != "" then s!"opt:{optRes}" else ""
+
 #guard checkUnopt { names := ["idNat"] } pIdNat [] 1 == ""
 #guard checkOpt { names := ["idNat"] } pIdNat [] 1 == ""
 #guard checkUnopt { names := ["const42"] } pConst42 [] 1 == ""
@@ -189,5 +285,7 @@ def checkFailClosed : String :=
 #guard checkUnopt { names := ["addPair"] } pAddWithLib addLibEntries 1 == ""
 #guard checkOpt { names := ["addPair"] } pAddWithLib addLibEntries 1 == ""
 #guard checkFailClosed == ""
+#guard checkImmElideUnit
+#guard checkImmDupElide == ""
 
 end IxCCTests.Recheck.Rc.CellsReplayTests

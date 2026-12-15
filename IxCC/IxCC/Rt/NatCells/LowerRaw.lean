@@ -54,6 +54,8 @@ structure NatSlow where
   entry : Lam.Prim → Option FunId := fun _ => none
   library : FunId → Bool := fun _ => false
   inc : Option FunId := none
+  dec : Option FunId := none
+  freeLeaf : Option FunId := none
   unique : Option FunId := none
 
 /-- `LowerRaw`'s tables with the slow-path entries and the tagged registers statically known to
@@ -105,11 +107,13 @@ def argKnown (raw : VReg → Option Src.Width) (imm : VReg → Bool) : Fir.Arg �
   | _ => false
 
 /-- Whether the result of `op` is an immediate whenever the operands flagged `true` are: a
-`Bool`; a natural at most a known first operand (`sub`, `div`, `mod`, `shr`, `pred`, `land`) or a
-known second operand (`land`); a word narrower than 64 bits. -/
+`Bool`; a natural at most a known first operand (`sub`, `div`, `mod`, `shr`, `pred`, `land`), a
+known second operand (`land`), or bounded by both known operands (`lor`, `xor`, `gcd`); a word
+narrower than 64 bits. -/
 def immResult : Lam.Prim → List Bool → Bool
   | .natBeq, _ | .natBle, _ | .natBlt, _ => true
   | .natLand, [ka, kb] => ka || kb
+  | .natLor, [ka, kb] | .natXor, [ka, kb] | .natGcd, [ka, kb] => ka && kb
   | .natSub, ka :: _ | .natDiv, ka :: _ | .natMod, ka :: _ | .natShr, ka :: _
   | .natPred, ka :: _ => ka
   | .word w op, _ => op.resultWidth w != .w64
@@ -123,7 +127,16 @@ def immVarsOf (raw : VReg → Option Src.Width) (fd : Cfg.Fun) : Src.NatSet :=
     | .bind x (.fir (.prim op as)) =>
       if immResult op (as.map (argKnown raw s.contains)) then Src.NatSet.insert s x else s
     | .bind x (.fir (.arg a)) => if argKnown raw s.contains a then Src.NatSet.insert s x else s
+    | .bind x (.alloc c [] _) => if c.arity == 0 then Src.NatSet.insert s x else s
     | _ => s
+
+/-- Whether a call `g as` in function `f` is a reference-count marker (`inc`, `dec`, or `freeLeaf`)
+on a register statically known to hold an immediate (`R.immVar f y`), so the call is a no-op. -/
+def isElidedRcCall (R : CellTables) (f : FunId) (g : FunId) (as : List Fir.Arg) : Bool :=
+  match as with
+  | [.var y, _] => R.slow.inc == some g && R.immVar f y
+  | [.var y] => (R.slow.dec == some g || R.slow.freeLeaf == some g) && R.immVar f y
+  | _ => false
 
 def CellTables.known (R : CellTables) (f : FunId) (a : Fir.Arg) : Bool :=
   argKnown (R.varWidth f) (R.immVar f) a
@@ -679,17 +692,19 @@ def instrRaw (f : FunId) (R : CellTables) : Cfg.Instr → M Bool
           withCoercedArgs f R (List.replicate as.length none) as fun las =>
             primCells f R.base R.slow failHere x op las (as.map (R.known f))
   | .bind x (.fir (.call g as)) =>
-    withCoercedArgsSat f R (R.paramWidths g 0) (R.satParams g) as fun las => do
-      match R.varWidth f x, R.retWidth g with
-      | some _, some _ | none, none => emit (.call [x] g las)
-      | some w, none => do
-        let t ← freshReg
-        emit (.call [t] g las)
-        assign x (.arg (← untagW w t failHere))
-      | none, some w => do
-        let t ← freshReg
-        emit (.call [t] g las)
-        LowerRaw.deliverRaw x none w (.v t)
+    if isElidedRcCall R f g as then pure true
+    else
+      withCoercedArgsSat f R (R.paramWidths g 0) (R.satParams g) as fun las => do
+        match R.varWidth f x, R.retWidth g with
+        | some _, some _ | none, none => emit (.call [x] g las)
+        | some w, none => do
+          let t ← freshReg
+          emit (.call [t] g las)
+          assign x (.arg (← untagW w t failHere))
+        | none, some w => do
+          let t ← freshReg
+          emit (.call [t] g las)
+          LowerRaw.deliverRaw x none w (.v t)
   | .bind _ (.fir (.ctor ..)) => throw (.form f "a Fir constructor in Cfg")
   | .bind _ (.fir (.proj ..)) => throw (.form f "a Fir projection in Cfg")
   | .bind x (.alloc c as _) =>

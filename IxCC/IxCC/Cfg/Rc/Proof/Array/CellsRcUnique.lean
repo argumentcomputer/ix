@@ -129,6 +129,7 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
     (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
     {dst x g : Nat} {tail : List Cfg.Instr}
     (head : source.rest = .bind dst (.fir (.call g [.var x])) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g [.var x] = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (tagged : R.varWidth source.fn x = none) (dstTagged : R.varWidth source.fn dst = none)
     {gF : Lir.Func} (hg : lp.funcs[g]? = some gF) (hgp : gF.params = [0])
@@ -174,7 +175,7 @@ theorem cells_uniqCall_step {R : Rt.NatCells.CellTables} {P : Cfg.Program} {lp :
     subst ha
     exact tagged
   obtain ⟨function, blk, hpos, hF, hb, hst, hlive, hcur⟩ :=
-    CellsCursor.step_tagCall lookup cursor head hparams has dstTagged hret
+    CellsCursor.step_tagCall lookup cursor head hnoElide hparams has dstTagged hret
   obtain ⟨b, hbm, hi⟩ := CellsCursor.instr_mem lookup cursor head
   have hst' : blk.body[target.pos] = .call [dst] g [.v x] := by rw [hst]; rfl
   have hnotOm : ¬ RawW.OmitW (R.varWidth source.fn) (Fused R.base fd) x := by
@@ -222,6 +223,7 @@ theorem cells_ensureUniq_nat_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
     {fd : Cfg.Fun} (lookup : P.fun? source.fn = some fd) (cursor : CellsCursor R P lp source target)
     {dst x g : Nat} {tail : List Cfg.Instr}
     (head : source.rest = .bind dst (.fir (.call g [.var x])) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g [.var x] = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (tagged : R.varWidth source.fn x = none) (dstTagged : R.varWidth source.fn dst = none)
     {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
@@ -255,7 +257,8 @@ theorem cells_ensureUniq_nat_step {R : Rt.NatCells.CellTables} {P : Cfg.Program}
       CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert dst r } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
-  rcases cells_uniqCall_step lookup cursor head hparams hret tagged dstTagged hwrap rfl hdefs
+  rcases cells_uniqCall_step lookup cursor head hnoElide hparams hret tagged dstTagged hwrap rfl
+      hdefs
       notWord frameLookup bounded env hdst running callers
       (fun r H' _ _ =>
         Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 value) H 0 = .ok (r, H'))
@@ -291,6 +294,7 @@ theorem cells_ensureUniq_arr_step {R : Rt.NatCells.CellTables}
     {target : Lir.Frame} {fd : Cfg.Fun} (lookup : P.fun? source.fn = some fd)
     (cursor : CellsCursor R P lp source target) {dst x g : Nat} {tail : List Cfg.Instr}
     (head : source.rest = .bind dst (.fir (.call g [.var x])) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g [.var x] = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (tagged : R.varWidth source.fn x = none) (dstTagged : R.varWidth source.fn dst = none)
     {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
@@ -326,7 +330,8 @@ theorem cells_ensureUniq_arr_step {R : Rt.NatCells.CellTables}
       CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert dst res } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
-  rcases cells_uniqCall_step lookup cursor head hparams hret tagged dstTagged hwrap rfl hdefs
+  rcases cells_uniqCall_step lookup cursor head hnoElide hparams hret tagged dstTagged hwrap rfl
+      hdefs
       notWord frameLookup bounded env hdst running callers
       (fun r H'' a' m' => r = res ∧ H'' = H' ∧
         ∀ l, r = .loc l → Rt.Rc.Array.LiveArrKind a' m' l (.packed .w64))
@@ -375,6 +380,8 @@ theorem cells_dropSlot_step {R : Rt.NatCells.CellTables}
     (hwrap : lp.funcs[g]? = some (Cfg.Rc.Native.decrementWrapper p))
     (hproc : lp.funcs[p]? = some Rt.Rc.Gen.decArr)
     {H : Own.Heap true} {sv : Own.RVal} (slotLookup : source.env.get? (slotBase + s) = some sv)
+    (himm : (R.slow.dec = some g ∨ R.slow.freeLeaf = some g) →
+      R.immVar source.fn (slotBase + s) = true → ImmVal sv)
     (absent : source.env.get? d = none)
     {addresses : AddressMap} {mem : Memory} {ext : Nat → Nat} {ctx base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
@@ -390,7 +397,7 @@ theorem cells_dropSlot_step {R : Rt.NatCells.CellTables}
         { mem := mem', ctx, stack := after :: callers } ∧
       CellsCursor R P lp { source with rest := tail } after ∧
       CellsEnvRel R W fd addresses bound { source with rest := tail } after.env :=
-  cells_dec_step lookup cursor head hparams hret tagged dummy hwrap hproc slotLookup absent
+  cells_dec_step lookup cursor head hparams hret tagged dummy hwrap hproc slotLookup himm absent
     ready env running callers
 
 end IxCC.Cfg.Rc.Proof.Array.Cells

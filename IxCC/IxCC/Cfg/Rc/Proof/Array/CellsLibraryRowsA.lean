@@ -908,7 +908,8 @@ theorem lib_alloc_wrapper_result {F : Fir.Program} {bodies : Src.NatMap Own.Plai
   rcases cells_alloc_call_step (R := libTablesOf F P pairs slow) (W := cellsW F P)
       (source := source) (x := x) (as := args) (rest' := rest') (cert := (cellsArrL F).cert)
       (certL := (cellsL F P).cert) (sourceEnv := sourceEnv) (H := H)
-      lookup cursor hdefs himmT hb hi habi.1 habi.2 hxTagged positive hsmall htag hneArr hnobj
+      lookup cursor (isElidedRcCall_libraryTables _ _ _ _) hdefs himmT hb hi habi.1 habi.2
+      hxTagged positive hsmall htag hneArr hnobj
       hnsc hshared hwrap hproc frameArgs arity (cellsL_cert F P) hkeeps before.shape.envOk
       hwordFree hden hbodyOk inv before.frame.bounded supply real before.frame.env hwl
       before.running callers with
@@ -2155,7 +2156,8 @@ theorem lib_arrPrim_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
           hc0 harity hneStuck)
     rcases cells_arrPrim_step_trap (R := libTablesOf F P pairs slow) (W := cellsW F P)
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
-        lookup cursor before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
+        lookup cursor (isElidedRcCall_libraryTables _ _ _ _) before.frame.env supply hdefs himmT
+        real hframeArgs hds hlenVs habi.1
         hsatP hfitN helemN hkeepF hvar htag inv
         (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn
@@ -2218,7 +2220,8 @@ theorem lib_arrPrim_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
         context base limit mem₁ slots₁ resW mem' addresses'
     rcases cells_arrPrim_step (R := libTablesOf F P pairs slow) (W := cellsW F P)
         (cert := (cellsArrL F).cert) (σf := ((cellsArrL F).cert.fn source.fn).var)
-        lookup cursor before.frame.env supply hdefs himmT real hframeArgs hds hlenVs habi.1
+        lookup cursor (isElidedRcCall_libraryTables _ _ _ _) before.frame.env supply hdefs himmT
+        real hframeArgs hds hlenVs habi.1
         hsatP habi.2 hfitN helemN hkeepF hvar htag inv hdenRes hxKeeps hvalOkA hwordRes hget Post
         (fun {mem₁ bump₁ slots₁ lists₁ words} hargsRel hstep => by
           have hkIn₁ := arrInputsKindOk_preserve hds hstep.kinds hkIn
@@ -2470,7 +2473,8 @@ theorem lib_call_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {
       before.frame.lookup ccursor (before.frame.env.withRest _)
       (facts.supply source.fn sourceFunction function sourceLookup before.frame.lookup)
       (facts.defs source.fn function srcRange before.frame.lookup)
-      (facts.immT source.fn function before.frame.lookup) rfl destination frameArgs fits
+      (facts.immT source.fn function before.frame.lookup) rfl
+      (isElidedRcCall_libraryTables _ _ _ _) destination frameArgs fits
       (heap.slowHeap before.owned.counts) callers with called | failure
   · obtain ⟨mem₁, bump₁, slots₁, lists₁, c₀, lbl, pos, dst, las, argumentWords, ρl₁,
       nativeFunction, output, hpos, traceCo, hstep, functionLookup, outputLookup, statement,

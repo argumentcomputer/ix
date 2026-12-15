@@ -279,6 +279,7 @@ theorem cells_ensureUniq_arrK_step {R : Rt.NatCells.CellTables}
     {target : Lir.Frame} {fd : Cfg.Fun} (lookup : P.fun? source.fn = some fd)
     (cursor : CellsCursor R P lp source target) {dst x g : Nat} {tail : List Cfg.Instr}
     (head : source.rest = .bind dst (.fir (.call g [.var x])) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g [.var x] = false)
     (hparams : ∀ w ∈ R.paramWidths g 0, w = none) (hret : R.retWidth g = none)
     (tagged : R.varWidth source.fn x = none) (dstTagged : R.varWidth source.fn dst = none)
     {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option Lir.FunId} {ll : ListLayout}
@@ -314,7 +315,8 @@ theorem cells_ensureUniq_arrK_step {R : Rt.NatCells.CellTables}
       CellsEnvRel R W fd addresses' bound
         { source with rest := tail, env := source.env.insert dst res } after.env) ∨
     FailsHeap lp { mem, ctx, stack := target :: callers } := by
-  rcases cells_uniqCall_step lookup cursor head hparams hret tagged dstTagged hwrap rfl hdefs
+  rcases cells_uniqCall_step lookup cursor head hnoElide hparams hret tagged dstTagged hwrap rfl
+      hdefs
       notWord frameLookup bounded env hdst running callers
       (fun r H'' a' m' => r = res ∧ H'' = H' ∧
         ∀ l, r = .loc l → Rt.Rc.Array.LiveArrKind a' m' l k)
@@ -802,10 +804,14 @@ theorem cells_ensureUnique_result (facts : CellsFunFacts F bodies P pairs slow) 
   have heval0 : Own.Plain.evalEnsureUnique (Src.NatMap.insert .leaf 0 aVal) H 0 =
       .ok (res, H') := by
     simpa [Own.Plain.evalEnsureUnique, haOwn, Src.NatMap.get?_insert_self] using hevalEU
+  have hnoElide : Rt.NatCells.isElidedRcCall (cellsTablesOf F P pairs slow) source.fn
+      (ArrayUniq.ensureUniqId (layoutOf P) ((cellsL F P).arrKind source.fn src))
+      [.var src] = false :=
+    isElidedRcCall_cellsTablesOf_ensureUniq
   rcases cells_ensureUniq_arrK_step (R := cellsTablesOf F P pairs slow)
       (source := { source with rest := .bind dst (.fir (.call (ArrayUniq.ensureUniqId
         (layoutOf P) ((cellsL F P).arrKind source.fn src)) [.var src])) :: rest' })
-      before.frame.lookup cursor rfl
+      before.frame.lookup cursor rfl hnoElide
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).1
       (cellsTablesOf_ensureUniq_abi F P pairs slow _).2 tagged dstTagged hok
       (prog.runtime.wrapEnsureUniq _) (facts.defs source.fn function hlt before.frame.lookup)

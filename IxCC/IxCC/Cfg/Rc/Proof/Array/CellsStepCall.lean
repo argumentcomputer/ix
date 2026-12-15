@@ -171,6 +171,7 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call g as)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env as = some vs)
     {H : Own.Heap true} {mem : Memory} {ext : Nat → Nat} {context base bump limit : Word}
@@ -228,7 +229,9 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
   obtain ⟨b₁, next, lowered, ⟨rfl, rest⟩ | ⟨rfl, rfl⟩⟩ := restCells_cons lowering unfused
   · obtain ⟨grows, labeled', opened'⟩ := mono_instrCells lowered labeled opened
     have nextExt : Ext chunk next := (restCells_grows rest labeled' opened').ext extension
-    rcases withCoercedArgsSat_runCells lowered with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
+    have lowered' := lowered
+    simp only [Rt.NatCells.instrRaw, hnoElide, Bool.false_eq_true, ↓reduceIte] at lowered'
+    rcases withCoercedArgsSat_runCells lowered' with ⟨las, st₁, hco, _, hk⟩ | ⟨_, _, hf, _⟩
     · obtain ⟨hg1, hl1, ho1⟩ :=
         mono_coerceArgsSatCells source.fn R (R.paramWidths g 0) (R.satParams g) as hco
           labeled opened
@@ -417,7 +420,8 @@ theorem CellsCursor.step_callSat {R : Rt.NatCells.CellTables} {W : WordDefs.Word
             show ρl'[y]? = ρl₁[y]?
             rw [hkeepT y (by show y < st₁.fresh + 1; omega) hne, Lir.env_insert_ne _ _ (by omega)]
     · cases hf
-  · rcases withCoercedArgsSat_runCells lowered with ⟨_, _, _, hf, _⟩ | ⟨_, hco, _, _⟩
+  · simp only [Rt.NatCells.instrRaw, hnoElide, Bool.false_eq_true, ↓reduceIte] at lowered
+    rcases withCoercedArgsSat_runCells lowered with ⟨_, _, _, hf, _⟩ | ⟨_, hco, _, _⟩
     · cases hf
     · exact absurd (coerceCtlSat_some (ρ := source.env) hco hvs fits) (by simp)
 
@@ -440,6 +444,7 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
       (Rt.NatCells.immVarsOf (R.varWidth source.fn) fd).contains y)
     {x g : Nat} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.call g as)) :: tail)
+    (hnoElide : Rt.NatCells.isElidedRcCall R source.fn g as = false)
     (real : x < bound)
     {vs : List Own.RVal} (hvs : Own.evalArgs source.env as = some vs)
     (fits : ArgsFit R source.fn (R.paramWidths g 0) as vs)
@@ -476,7 +481,7 @@ theorem CellsCursor.step_call {R : Rt.NatCells.CellTables} {W : WordDefs.WordDef
       (Lir.atState mem context target.fn target.label target.pos target.env callers) := by
   have _ : CoerceCallSpec lp ok R := coerce
   have hsat := satVals_of_argsFit (H := H) fits (R.satParams g)
-  have hres := CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head real hvs
+  have hres := CellsCursor.step_callSat lookup cursor rel supply hdefs himmT head hnoElide real hvs
     (argsFitSat_of_argsFit fits (R.satParams g)) inv callers
   rw [hsat] at hres
   exact hres
