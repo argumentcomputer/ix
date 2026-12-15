@@ -28,6 +28,8 @@ import IxCC.Recheck.NatCells
 import IxCC.Recheck.Rc.CellsProduce
 import IxCC.Recheck.Codec.CellsCertFile
 import IxCC.Exe.Cert.CellsCheck
+import IxCC.Exe.Cert.CellsGrounded
+import IxCC.Recheck.Rc.CellsAsserts
 import IxCK.Host.Limits
 
 /-! # The `ixcc` command line
@@ -590,13 +592,16 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
 
   if o.natCells && cmd != .compile && cmd != .checkCert then
     throw "--nat-cells applies only to compile, check-cert, and verify-exe"
-  if o.natCells && cmd == .compile && lvl != .replayOnly then
-    throw s!"{lvl.render} mode refuses --nat-cells (counted-cells certificates currently verify \
-      at --replay-only; pass --replay-only)"
+  if o.natCells && cmd == .compile then
+    if lvl == .shaped then
+      throw "shape-only mode refuses --nat-cells (pass --grounded with --exe, or --replay-only)"
+    if lvl == .grounded && !o.embedCert then
+      throw "grounded mode for --nat-cells requires --exe FILE with --embed-cert \
+        (or pass --replay-only)"
   if o.natCells && (o.signatures.isSome || o.dumps.any (· != "natcells") || o.stdin ||
       o.machine || o.stats || (o.rcExplicit && o.rc == .off) || o.certModeExplicit) then
-    throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... [--replay-only] \
-      [-o OUT.o] [--cert FILE] [--emit-cert FILE] [--no-opt] \
+    throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... \
+      [--grounded|--replay-only] [-o OUT.o] [--cert FILE] [--emit-cert FILE] [--no-opt] \
       [--exe FILE [--embed-cert|--no-embed-cert] [--stack BYTES] [--region BYTES]] \
       [--rc auto|on] [--isa base|v3] [--dump-ir natcells]"
   if !o.natCells && o.dumps.contains "natcells" then
@@ -621,16 +626,21 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
 def validateVerifyExeOptions (o : Options) : Except String Options := do
   if o.verifyExe.isNone then throw "no executable given"
   if o.natCells then
-    if o.closure.isNone then
-      throw "verify-exe --nat-cells requires --closure FILE"
+    if o.certLevelExplicit && o.effectiveCertLevel == .shaped then
+      throw "shape-only mode refuses verify-exe --nat-cells (use --grounded or --replay-only)"
+    if o.cert.isSome && o.closure.isNone then
+      throw "verify-exe --nat-cells --cert requires --closure FILE"
+    if o.cert.isSome && (o.expectTarget.isSome || o.expectEnv.isSome) then
+      throw "--expect-target and --expect-env apply only to grounded Mode 0x03 .ix.cert \
+        executables (omit --cert)"
     if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
         !o.dumps.isEmpty || o.rcExplicit || o.optExplicit || o.splitRecheck ||
         o.checkCt || o.experimental || o.machine || o.stdin || o.embedCert ||
-        o.noEmbedCert || o.certModeExplicit || o.expectTarget.isSome ||
-        o.expectEnv.isSome then
-      throw "verify-exe --nat-cells accepts only FILE --closure FILE [--equations FILE] \
+        o.noEmbedCert || o.certModeExplicit then
+      throw "verify-exe --nat-cells accepts only FILE [--closure FILE] [--equations FILE] \
         [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|v3] \
-        [--replay-only] [--stats] and kernel limits"
+        [--grounded|--replay-only] [--expect-target ADDR] [--expect-env ADDR] [--stats] \
+        and kernel limits"
     pure o
   else
     if o.out.isSome || o.exe.isSome || o.cert.isSome || o.emitCert.isSome ||
@@ -1974,60 +1984,91 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   pure (some { outputs, stdout })
 
 /-- Pure certified counted-cells compiler/replayer: produces (or decodes) a `CellsCert` /
-`CellsOptCert`, replays it via `runCellsPrepared` / `runOptCellsPrepared`, and when `o.exe` is
-requested builds the cells ELF and self-verifies the exact output bytes via
-`Exe.Cert.verifyCells{Opt,}{Trailed,}ExeBytes`. -/
+`CellsOptCert`, enforces `DefAsserts` and written `@borrowed`/`@unique` contracts via
+`Recheck.DefAsserts.{runCellsWithReading,runOptCellsWithReading,checkCellsWithReading,
+checkOptCellsWithReading}`, and when `o.exe` is requested builds the cells ELF and self-verifies
+either as a self-contained grounded Mode `0x03` `.ix.cert` image (`verifyCellsExeBytesGrounded`)
+or as a replay-only trailed/core executable (`verifyCells{Opt,}{Trailed,}ExeBytes`). -/
 def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
-    (certBytes? : Option ByteArray) :
-    Except Err (ByteArray × RcReplay.CellsArtifact × Option ByteArray × Bool) := do
+    (certBytes? : Option ByteArray)
+    (envBytes : ByteArray := ByteArray.empty)
+    (eqBytes : ByteArray := ByteArray.empty)
+    (certRoots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err (ByteArray × RcReplay.CellsArtifact × Option ByteArray × Bool ×
+      Option CompileClaim × Option IxCC.Correct.Abi) := do
+  let groundedExe :=
+    o.command == "compile" && o.effectiveCertLevel == .grounded && o.embedCert && o.exe.isSome
+  let cfgStart :=
+    if groundedExe then
+      { Config.forInput { names := certRoots } inp with
+        isa := some (o.isa.getD .base), requireIsa := o.isa }
+    else cfg
   let (cfgUsed, lib, certBytes, art, isOpt) ← match certBytes? with
     | some certBytes => do
       let lib ← Recheck.NatLib.prepare inp
-      let cfg' := cfg.forInput lib.input
+      let cfg' := cfgStart.forInput lib.input
       match Recheck.Codec.cellsRouteOf? certBytes with
       | some .cells =>
         let cert ← RcReplay.decodeCells certBytes
-        let art ← RcReplay.runCellsPrepared cfg' lib cert
+        let art ← Recheck.DefAsserts.runCellsWithReading cfg' lib.input.program
+          lib.input.kernel.rd cert lib.entries lib.nUser lib.diags
         pure (cfg', lib, certBytes, art, false)
       | some .cellsOpt =>
         let cert ← RcReplay.decodeCellsOpt certBytes
-        let art ← RcReplay.runOptCellsPrepared cfg' lib cert
+        let art ← Recheck.DefAsserts.runOptCellsWithReading cfg' lib.input.program
+          lib.input.kernel.rd cert lib.entries lib.nUser lib.diags
         pure (cfg', lib, certBytes, art, true)
       | none =>
         throw { stage := .cert, code := "cert.parse",
                 message := "not a counted-cells certificate file" }
     | none =>
       if o.opt then
-        withRetry cfg fun cfgAttempt => do
+        withRetry cfgStart fun cfgAttempt => do
           let (lib, cert, art) ← RcReplay.produceOptCellsPrepared cfgAttempt inp
+          Recheck.DefAsserts.checkOptCellsWithReading lib.input.kernel.rd art cert
           pure (cfgAttempt.forInput lib.input, lib, RcReplay.encodeCellsOpt cert, art, true)
       else
-        withRetry cfg fun cfgAttempt => do
+        withRetry cfgStart fun cfgAttempt => do
           let (lib, cert, art) ← RcReplay.produceCellsPrepared cfgAttempt inp
+          Recheck.DefAsserts.checkCellsWithReading lib.input.kernel.rd art cert
           pure (cfgAttempt.forInput lib.input, lib, RcReplay.encodeCells cert, art, false)
   if o.exe.isSome then
-    let ⟨_, ce⟩ ← RcReplay.buildCellsExe art o.layout
-    if o.embedCert then
-      let shipped ← Exe.Cert.attachCellsTrailer ce.checked.bytes certBytes
-      if isOpt then
-        let _ ← Exe.Cert.verifyCellsOptTrailedExeBytes cfgUsed lib.input.program lib.entries
-          lib.nUser lib.diags o.layout shipped
-        pure (certBytes, art, some shipped, isOpt)
-      else
-        let _ ← Exe.Cert.verifyCellsTrailedExeBytes cfgUsed lib.input.program lib.entries
-          lib.nUser lib.diags o.layout shipped
-        pure (certBytes, art, some shipped, isOpt)
+    if groundedExe then
+      if lib.nUser != 1 then
+        throw { stage := .cert, code := "ground.multiroot",
+                message := s!"the grounded level covers single-root builds only, \
+                  got {lib.nUser} roots" }
+      let sc := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
+      let shapeBytes := Shape.Codec.encode sc
+      let isaV3 := o.isa == some .v3
+      let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaV3
+        certBytes art o.layout envBytes eqBytes shapeBytes
+      let vg ← Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits
+      pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi)
     else
-      if isOpt then
-        let _ ← Exe.Cert.verifyCellsOptExeBytes cfgUsed lib.input.program lib.entries
-          lib.nUser lib.diags o.layout certBytes ce.checked.bytes
-        pure (certBytes, art, some ce.checked.bytes, isOpt)
+      let ⟨_, ce⟩ ← RcReplay.buildCellsExe art o.layout
+      if o.embedCert then
+        let shipped ← Exe.Cert.attachCellsTrailer ce.checked.bytes certBytes
+        if isOpt then
+          let _ ← Exe.Cert.verifyCellsOptTrailedExeBytes cfgUsed lib.input.program lib.entries
+            lib.nUser lib.diags o.layout shipped
+          pure (certBytes, art, some shipped, isOpt, none, none)
+        else
+          let _ ← Exe.Cert.verifyCellsTrailedExeBytes cfgUsed lib.input.program lib.entries
+            lib.nUser lib.diags o.layout shipped
+          pure (certBytes, art, some shipped, isOpt, none, none)
       else
-        let _ ← Exe.Cert.verifyCellsExeBytes cfgUsed lib.input.program lib.entries
-          lib.nUser lib.diags o.layout certBytes ce.checked.bytes
-        pure (certBytes, art, some ce.checked.bytes, isOpt)
+        if isOpt then
+          let _ ← Exe.Cert.verifyCellsOptExeBytes cfgUsed lib.input.program lib.entries
+            lib.nUser lib.diags o.layout certBytes ce.checked.bytes
+          pure (certBytes, art, some ce.checked.bytes, isOpt, none, none)
+        else
+          let _ ← Exe.Cert.verifyCellsExeBytes cfgUsed lib.input.program lib.entries
+            lib.nUser lib.diags o.layout certBytes ce.checked.bytes
+          pure (certBytes, art, some ce.checked.bytes, isOpt, none, none)
   else
-    pure (certBytes, art, none, isOpt)
+    pure (certBytes, art, none, isOpt, none, none)
 
 /-- Pure certified counted-cells executable verifier: checks either a `.ix.cert`-trailed cells
 ELF (when `certBytes? = none`) or a bare core cells ELF paired with an external counted-cells
@@ -2072,6 +2113,72 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let some f := o.verifyExe | failure .usage (cliErr "cli.args" "no executable given")
   let (exeBytes, tRead) ← phase .usage (timed (readBin f))
   if o.natCells then
+    let isMode03 :=
+      o.cert.isNone &&
+      match X86.Exe.Cert.extractTrailer exeBytes with
+      | .ok (_, payloadBytes) =>
+        (Exe.Cert.CellsGroundedPayload.stripHeader? payloadBytes).isSome
+      | .error _ => false
+    if isMode03 then
+      let extEnv? ← phase .usage (match o.closure with
+        | some cf => some <$> readBin cf
+        | none => pure none)
+      let extEq? ← match o.equations with
+        | some ef => do
+          let text ← phase .usage (readText ef)
+          let hints ← phase .rejected (lift fun _ => equationsOfText ef text >>= hintsOfJson)
+          pure (some hints.encode)
+        | none => pure none
+      let (vg, tVerify) ← phase .rejected (timed (lift fun _ =>
+        Exe.Cert.verifyCellsExeBytesGrounded exeBytes extEnv? extEq? limits))
+      let req := Exe.Cert.requiredIsaOf vg.art.backend.program
+      if let some t := o.isa then
+        unless req.within t do
+          failure .rejected (Exe.err "exe.isa"
+            s!"the executable requires {req.render}, beyond the --isa {isaName t} requirement")
+      if let some t := o.expectTarget then
+        unless vg.claim.target == t do
+          failure .rejected (Exe.err "exe.cert.expect"
+            s!"the executable's claim names target {vg.claim.target}, not {t} (--expect-target)")
+      if let some e := o.expectEnv then
+        unless vg.claim.env == e do
+          failure .rejected (Exe.err "exe.cert.expect"
+            s!"the executable's claim names environment root {vg.claim.env}, \
+              not {e} (--expect-env)")
+      let routeName := if vg.isOpt then "cells-opt" else "cells"
+      let roleTable := match vg.claim.roleTable with
+        | some r => toString r
+        | none => "none (an unbound environment)"
+      let mut out := #[
+        s!"executable verified (counted-cells {routeName}, mode 0x03): target {vg.claim.target}, \
+          policy {repr vg.claim.policy}, arity {vg.claim.abiArity}, core {vg.coreSize} bytes, \
+          .ix.cert {vg.payloadSize} bytes, object {vg.objectSize} bytes \
+          (blake3 {vg.claim.elfHash})",
+        s!"environment: root {vg.claim.env}, role table {roleTable}"]
+      if o.expectTarget.isNone then
+        out := out.push "warning: no expected target supplied. Check --expect-target \
+          against an independent pin."
+      if o.expectEnv.isNone then
+        out := out.push "warning: no expected environment supplied. Check --expect-env \
+          against an independent pin."
+      out := out ++ abiLines vg.abi
+      out := out.push s!"certification: grounded (counted-cells {routeName}; mode 0x03 .ix.cert \
+        self-contained executable verified)"
+      out := out.push s!"requires: {req.render}"
+      if o.stats then
+        out := out.push s!"layout: stack {vg.layout.stack} bytes, region {vg.layout.region} \
+          bytes, unauthenticated root names {repr vg.rootNames}"
+        out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
+      return { stdout := out }
+    if o.certLevelExplicit && o.effectiveCertLevel == .grounded then
+      failure .rejected (Exe.err "exe.cert.level"
+        "verify-exe --nat-cells --grounded requires a Mode 0x03 grounded .ix.cert executable")
+    if o.closure.isNone then
+      failure .usage (cliErr "cli.args"
+        "verify-exe --nat-cells requires --closure FILE for non-Mode-0x03 executables")
+    if o.expectTarget.isSome || o.expectEnv.isSome then
+      failure .usage (cliErr "cli.args"
+        "--expect-target and --expect-env apply only to grounded Mode 0x03 .ix.cert executables")
     let (inp, tIngress) ← phase .declined do
       match o.equations with
       | some _ =>
@@ -2459,17 +2566,19 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       pure (bytes, eqBytes, inp, tRead, tIngress, some (nProps, tAutoMs), inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
   if o.natCells then
-    -- This route runs no assertion checker, so a closure that asserts anything is refused
-    -- rather than compiled with its assertions unchecked.
-    unless (inp.kernel.rd.assertsMap inp.program).toList.isEmpty do
-      failure .declined { stage := .rt, code := "assert.route",
-                          message := "--nat-cells checks no definition assertions (@[no_rc], @[no_alloc], \
-          @[in_place], @[unboxed]); a closure that carries one is refused on this route" }
     if o.dumps.contains "natcells" then
       IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp))
-    -- Fast uncertified benchmark path when no certificate or trailer is requested.
-    if o.command == "compile" && o.opt && o.cert.isNone && o.emitCert.isNone &&
-        (o.exe.isNone || !o.embedCert) then
+    -- Fast uncertified benchmark path when replay-only and no certificate or trailer is requested.
+    let isFastUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
+      o.opt && o.cert.isNone && o.emitCert.isNone && (o.exe.isNone || !o.embedCert)
+    if isFastUncert then
+      -- The uncertified staging route runs no assertion checker, so a closure that asserts
+      -- anything is refused rather than compiled with its assertions unchecked.
+      unless (inp.kernel.rd.assertsMap inp.program).toList.isEmpty do
+        failure .declined { stage := .rt, code := "assert.route",
+                            message := "--nat-cells uncertified staging route checks no definition \
+            assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
+            or pass --emit-cert / --grounded to check assertions" }
       let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
         Recheck.NatCells.produceObject cfg inp)
       let mut outputs : Array Output := #[]
@@ -2483,22 +2592,29 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits)
       | some f => some <$> phase .usage (readBin f)
       | none => pure none
     let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
-    let (certBytes, art, exeBytes?, isOpt) ← phase failKind (lift fun _ =>
-      compileCellsCertifiedCore o cfg inp certBytes?)
+    let (certBytes, art, exeBytes?, isOpt, claim?, abi?) ← phase failKind (lift fun _ =>
+      compileCellsCertifiedCore o cfg inp certBytes? bytes eqBytes certRoots limits)
     let mut outputs : Array Output := #[]
     if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
     if let some f := o.out then outputs := outputs.push { path := f, bytes := art.object }
     if let (some f, some eb) := (o.exe, exeBytes?) then
       outputs := outputs.push { path := f, bytes := eb, executable := true }
     let routeName := if isOpt then "cells-opt" else "cells"
+    let mut stdout : Array String := #[]
+    if let some cl := claim? then stdout := stdout.push (claimLine cl)
+    if let some abi := abi? then stdout := stdout ++ abiLines abi
     let certLine :=
       if o.command == "check-cert" then
         s!"certification: replay-only (counted-cells {routeName} certificate verified)"
+      else if o.exe.isSome && o.embedCert && o.effectiveCertLevel == .grounded then
+        s!"certification: grounded (counted-cells {routeName}; mode 0x03 .ix.cert self-verified)"
       else if o.exe.isSome && o.embedCert then
         s!"certification: replay-only (counted-cells {routeName}; .ix.cert trailer self-verified)"
       else
         s!"certification: replay-only (counted-cells {routeName} replay verified)"
-    return { outputs, stdout := #[certLine, requiresLine art.backend.program] }
+    stdout := stdout.push certLine
+    stdout := stdout.push (requiresLine art.backend.program)
+    return { outputs, stdout }
   let certBytes? ← match o.cert with
     | some f => some <$> phase .usage (readBin f)
     | none => pure none
