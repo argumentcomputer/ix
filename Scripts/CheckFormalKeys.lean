@@ -1067,7 +1067,10 @@ these constants, never from the key, so a key filed under the wrong profile is r
 def profileParams : List (String × List Nat) := [
   ("balanced", [4, 0, 8, 3, 58, 0, 28]),
   ("fast", [4, 0, 8, 3, 62, 0, 24]),
-  ("compact", [4, 0, 8, 3, 55, 0, 30])]
+  ("compact", [4, 0, 8, 3, 55, 0, 30]),
+  ("balanced-lb5", [5, 0, 8, 3, 45, 0, 28]),
+  ("fast-lb5", [5, 0, 8, 3, 47, 0, 24]),
+  ("compact-lb5", [5, 0, 8, 3, 44, 0, 30])]
 
 /-- Byte for byte `Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage` (transparent) and
 `outerZkTiling2ShrinkerVkPreimage` (hiding). -/

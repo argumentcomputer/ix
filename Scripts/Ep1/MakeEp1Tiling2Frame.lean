@@ -65,7 +65,7 @@ def t2FrameProfile (env : ByteArray) : Option String :=
     | 4, 62, 24 => some "fast"
     | 4, 55, 30 => some "compact"
     | 5, 45, 28 => some "balanced-lb5"
-    | 5, 48, 24 => some "fast-lb5"
+    | 5, 47, 24 => some "fast-lb5"
     | 5, 44, 30 => some "compact-lb5"
     | _, _, _ => none
   else none

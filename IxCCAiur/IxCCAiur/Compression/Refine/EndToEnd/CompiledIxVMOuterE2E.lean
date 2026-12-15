@@ -3550,17 +3550,8 @@ private theorem outerTiling2_pinnedVk_wire_fixedTraceOk
   cases hs'
   have hS1 : Pf.bounds.shards = 1 := by
     unfold outerTiling2Profile outerProfile at hP
-    split at hP
-    · simp at hP
-      subst hP
-      rfl
-    · simp at hP
-      subst hP
-      rfl
-    · simp at hP
-      subst hP
-      rfl
-    · simp at hP
+    split at hP <;> simp at hP
+    all_goals subst hP; rfl
   have hFT : fixedTraceOk sysO TO = true := by
     simpa [CertiFri.P3.KeyChecked.fixedTraceOk_eq] using hTO
   exact ⟨hS1, hwO, hFT⟩

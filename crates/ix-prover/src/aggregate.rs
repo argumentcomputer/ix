@@ -3308,8 +3308,7 @@ pub fn aggregate(
   )?
   .with_eager_prover(ChildKind::Aggr);
   // As in `prove_lanes`: the supplied IxVM-A claim proofs are joined.
-  let single =
-    backend.is_ixvm_a && backend.ixvm_vk_mode == IxvmVkMode::Dynamic;
+  let single = backend.is_ixvm_a && backend.ixvm_vk_mode == IxvmVkMode::Dynamic;
   let backend = backend.with_single_trace_shard_ixvm(single);
   let controller = aggregate_controller::aggregate::Config {
     lanes: config.lanes,

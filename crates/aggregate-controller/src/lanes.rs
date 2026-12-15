@@ -55,8 +55,8 @@ use record_pool::{PoolStats, ProverBudget, RecordPool, RecordReservation};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::backend::{
-  Backend, BackendSlot, Identity, PrepareFailure, ProvenAggregate,
-  ProvenClaim, Run,
+  Backend, BackendSlot, Identity, PrepareFailure, ProvenAggregate, ProvenClaim,
+  Run,
 };
 use crate::discharge::{
   BindingProof, BindingSource, DischargeOutcome, discharge_unverified,

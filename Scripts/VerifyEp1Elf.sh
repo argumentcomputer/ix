@@ -137,26 +137,25 @@ case "$profile" in
     verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1BalancedPinned
     ;;
   tiling2-compact)
-    # `stark compact 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-compact.vk
-    # Pinned `blake3(vkBytes)` = cde5d905d8fb15367368ce831b12b03ef9b4c56205d6ca398afbce42d9352889
-    # The four pins are the output of --derive-pins (for a tiling2-* profile, empty until that has
-    # been run and reviewed); spec is verifyEp1Tiling2CompactPinned_sound_bits_124_ep1.
-    target=97c2d3d2968e89c15fb11f014e402a70b1f3799a72ec73d819ffd6bb16d8e593
-    env_root=0cf3b65bef754318d9f1347007168851ea641fbf93a265e5938c6d9a1474540b
-    thm_digest=c2c2fa6d6bc697a8399ec37a95f674c7a52e8d9588f73953dc89df823fb834f6
-    spec=8612be0e2616c54b6ef4638c3ff59729c9834a256b855d430f8c8989473cbc01
+    # `stark compact-lb5 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-compact-lb5.vk
+    # Pinned `blake3(vkBytes)` = 2245346c41dcf7d72ce86edafa79f85e2990f27075f7362790e23a60505f9b73
+    # The four pins are the output of --derive-pins; spec is verifyEp1Tiling2CompactPinned_sound_bits_124_ep1.
+    target=83e6bc0ae599397b81a3128ee378e94e06383295055416d36f6fa1dedbd10e8f
+    env_root=6fcc63e6260cb3f684fa75696ab2a698d82448ef198b3dcdada4a5b783ab5264
+    thm_digest=d75843ec3dd3de1c537a778979b43b59982ae9529e567306ac9e72706248e775
+    spec=ebca91ba2f379d6b003f668db0adc2815a7c249409eaff76ce08d5ffdae6fb9d
     verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2CompactPinned
     helpers=Scripts/Ep1/Ep1Tiling2Helpers.lean
     theorem_src=Scripts/Ep1/Ep1Tiling2Theorem.lean
     ;;
   tiling2-balanced)
-    # `stark balanced 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-balanced.vk
-    # Pinned `blake3(vkBytes)` = 5337669562e0111f4e2844461e00de9d265556ad35b2e328a462050d472d2077
+    # `stark balanced-lb5 4 lean-tiling2-v1`: tools/ep1-tiling2/outer-stark-balanced-lb5.vk
+    # Pinned `blake3(vkBytes)` = 8bf3019fe9db372188ff8fab3ede04ef48e6c29ca535dc3961ef94acb62ebcd9
     # spec is verifyEp1Tiling2BalancedPinned_sound_bits_124_ep1.
-    target=f032ca3411372e245ebee9933a17e91411e3ad127b1a5dc0da2dfc203530346f
-    env_root=92eb1c6bd96125ee555a5293d9be75eb24dce8c3508849c9e875c6815a81f14e
-    thm_digest=3ed05a6548484a98c53656a17eed58b6b92441ce8028fb4a91f1d5e4263cddb9
-    spec=b3c35201ff75fd3cf2f08eeb50c2b1f7a0102041a09a24dda534eb71f655af6f
+    target=bf8f3dd7f081cab95b72b3331e9d55de394bcd660d3bf29f7c948c3ce5041233
+    env_root=b309ad7003b0483519d22580b4e750ca8fc8dc90d3f979cebd573d63c9772baa
+    thm_digest=8f7d9dde68071720949cab9e1de3eb6ddc4b3597677bfaa14d470693d6e6d09e
+    spec=dd3cc49ba172e9fe073761279e8d6acfade9b4c860e21dad7ed58305d7bbcddd
     verifier=Ix.Cert.MultiStark.OuterCompiled.verifyEp1Tiling2BalancedPinned
     helpers=Scripts/Ep1/Ep1Tiling2Helpers.lean
     theorem_src=Scripts/Ep1/Ep1Tiling2Theorem.lean
