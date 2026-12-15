@@ -47,6 +47,7 @@ import IxCCCorrect.Ep1Bridge.Shipped
 import IxCCCorrect.CellsNatLibEqns
 import IxCCCorrect.CellsEndToEnd
 import IxCCCorrect.CellsShipped
+import IxCCCorrect.CellsGroundedSound
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -1494,3 +1495,9 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.cells_shipped_tier2_of_trailer_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.cells_shipped_tier2_of_trailer_kept
+
+/-- info: 'IxCC.Correct.cellsGrounded_core_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_core_sound
+
+/-- info: 'IxCC.Correct.cellsGrounded_shipped_sound_of_trailer_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.cellsGrounded_shipped_sound_of_trailer_kept
