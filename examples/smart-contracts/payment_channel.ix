@@ -1,0 +1,138 @@
+/-!
+# Multi-Party Payment Channel & Dispute Escrow
+
+Certified state-transition validator for a two-party state channel with
+cooperative off-chain updates, unilateral dispute initiation, higher-nonce
+dispute challenges, and terminal settlement.
+
+## State Layout (5 slots, `predicate(slots=5, accept_tag=1)`)
+- slot 0: `totalDeposit` — immutable total locked collateral
+- slot 1: `balA`         — party A balance (`balA + balB == totalDeposit`)
+- slot 2: `balB`         — party B balance (`balA + balB == totalDeposit`)
+- slot 3: `nonce`        — monotonically increasing state sequence number
+- slot 4: `status`       — lifecycle phase (`0 = Open`, `1 = Disputed`, `2 = Settled`)
+
+## Security Invariants
+- Conservation of funds (`newTot == oldTot`, `oldA + oldB == oldTot`,
+  `newA + newB == newTot`) holds on every transition.
+- `Settled` (`status = 2`) is strictly absorbing: embedded `IxCK`-checked
+  theorems prove that none of `updateState`, `openDispute`,
+  `challengeDispute`, or `settle` can ever accept a transition out of status 2.
+- All intermediate sums stay well below `2^56` for deposits up to `2^55 - 1`.
+-/
+
+inductive Verdict : Type
+| reject : Verdict
+| accept : Verdict
+
+def verdictOf (ok : Bool) : Verdict :=
+  match ok with
+  | Bool.false => Verdict.reject
+  | Bool.true => Verdict.accept
+
+/-- Cooperative off-chain state update while the channel is `Open` (`0 -> 0`).
+Enforces collateral conservation and strictly increasing nonce (`oldN + 1 <= newN`). -/
+def updateState (oldTot oldA oldB oldN oldSt newTot newA newB newN newSt : Nat) : Verdict :=
+  let statusOk := Bool.and (Nat.beq oldSt 0) (Nat.beq newSt 0)
+  let totEq := Nat.beq newTot oldTot
+  let oldSumOk := Nat.beq (Nat.add oldA oldB) oldTot
+  let newSumOk := Nat.beq (Nat.add newA newB) newTot
+  let balOk := Bool.and totEq (Bool.and oldSumOk newSumOk)
+  let nonceOk := Nat.ble (Nat.add oldN 1) newN
+  let valid := Bool.and statusOk (Bool.and balOk nonceOk)
+  verdictOf valid
+
+/-- Initiate a dispute from `Open` to `Disputed` (`0 -> 1`).
+Enforces collateral conservation and non-decreasing nonce (`oldN <= newN`). -/
+def openDispute (oldTot oldA oldB oldN oldSt newTot newA newB newN newSt : Nat) : Verdict :=
+  let statusOk := Bool.and (Nat.beq oldSt 0) (Nat.beq newSt 1)
+  let totEq := Nat.beq newTot oldTot
+  let oldSumOk := Nat.beq (Nat.add oldA oldB) oldTot
+  let newSumOk := Nat.beq (Nat.add newA newB) newTot
+  let balOk := Bool.and totEq (Bool.and oldSumOk newSumOk)
+  let nonceOk := Nat.ble oldN newN
+  let valid := Bool.and statusOk (Bool.and balOk nonceOk)
+  verdictOf valid
+
+/-- Supersede a pending dispute with a fresher signed state (`1 -> 1`).
+Enforces collateral conservation and strictly increasing nonce (`oldN + 1 <= newN`). -/
+def challengeDispute (oldTot oldA oldB oldN oldSt newTot newA newB newN newSt : Nat) : Verdict :=
+  let statusOk := Bool.and (Nat.beq oldSt 1) (Nat.beq newSt 1)
+  let totEq := Nat.beq newTot oldTot
+  let oldSumOk := Nat.beq (Nat.add oldA oldB) oldTot
+  let newSumOk := Nat.beq (Nat.add newA newB) newTot
+  let balOk := Bool.and totEq (Bool.and oldSumOk newSumOk)
+  let nonceOk := Nat.ble (Nat.add oldN 1) newN
+  let valid := Bool.and statusOk (Bool.and balOk nonceOk)
+  verdictOf valid
+
+/-- Finalize the channel from either `Open` (`0`) or `Disputed` (`1`) into
+terminal `Settled` (`2`), freezing balances and nonce identically. -/
+def settle (oldTot oldA oldB oldN oldSt newTot newA newB newN newSt : Nat) : Verdict :=
+  let oldCanSettle := Bool.or (Nat.beq oldSt 0) (Nat.beq oldSt 1)
+  let statusOk := Bool.and oldCanSettle (Nat.beq newSt 2)
+  let balOk := Bool.and (Nat.beq newTot oldTot) (Nat.beq (Nat.add oldA oldB) oldTot)
+  let freezeOk := Bool.and (Nat.beq newA oldA) (Bool.and (Nat.beq newB oldB) (Nat.beq newN oldN))
+  let valid := Bool.and statusOk (Bool.and balOk freezeOk)
+  verdictOf valid
+
+-- Embedded IxCK-checked formal safety theorems
+
+theorem and_eq_false_right {a b : Bool} (hb : b = Bool.false) : Bool.and a b = Bool.false := by
+  cases a with
+  | false => rfl
+  | true => exact hb
+
+theorem reject_of_and_right {a b : Bool} (hb : b = Bool.false) : verdictOf (Bool.and a b) = Verdict.reject := by
+  cases a with
+  | false => rfl
+  | true => rw [hb]
+
+theorem ble_add_succ (k n : Nat) : Nat.ble (Nat.add (Nat.succ k) n) n = Bool.false := by
+  induction n with
+  | zero => rfl
+  | succ m ih => exact ih
+
+theorem ble_add_right_succ (k n : Nat) : Nat.ble (Nat.add (Nat.add k n) 1) n = Bool.false := by
+  induction n with
+  | zero => rfl
+  | succ m ih => exact ih
+
+theorem settled_cannot_update (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : updateState oldTot oldA oldB oldN 2 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem settled_cannot_dispute (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : openDispute oldTot oldA oldB oldN 2 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem settled_cannot_challenge (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : challengeDispute oldTot oldA oldB oldN 2 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem settled_cannot_settle_again (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : settle oldTot oldA oldB oldN 2 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem open_cannot_challenge (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : challengeDispute oldTot oldA oldB oldN 0 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem disputed_cannot_update (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : updateState oldTot oldA oldB oldN 1 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem disputed_cannot_reopen_dispute (oldTot oldA oldB oldN newTot newA newB newN newSt : Nat) : openDispute oldTot oldA oldB oldN 1 newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem terminal_status_ge_two_cannot_settle (oldTot oldA oldB oldN k newTot newA newB newN newSt : Nat) : settle oldTot oldA oldB oldN (Nat.succ (Nat.succ k)) newTot newA newB newN newSt = Verdict.reject := by
+  rfl
+
+theorem update_rejects_nonincreasing_nonce (oldTot oldA oldB delta oldSt newTot newA newB newN newSt : Nat) : updateState oldTot oldA oldB (Nat.add delta newN) oldSt newTot newA newB newN newSt = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (ble_add_right_succ delta newN))
+
+theorem openDispute_rejects_regressing_nonce (oldTot oldA oldB delta oldSt newTot newA newB newN newSt : Nat) : openDispute oldTot oldA oldB (Nat.add (Nat.succ delta) newN) oldSt newTot newA newB newN newSt = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (ble_add_succ delta newN))
+
+theorem challenge_rejects_nonincreasing_nonce (oldTot oldA oldB delta oldSt newTot newA newB newN newSt : Nat) : challengeDispute oldTot oldA oldB (Nat.add delta newN) oldSt newTot newA newB newN newSt = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (ble_add_right_succ delta newN))
+
+theorem update_rejects_zero_new_nonce (oldTot oldA oldB oldN oldSt newTot newA newB newSt : Nat) : updateState oldTot oldA oldB oldN oldSt newTot newA newB 0 newSt = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (Eq.refl Bool.false))
+
+theorem challenge_rejects_zero_new_nonce (oldTot oldA oldB oldN oldSt newTot newA newB newSt : Nat) : challengeDispute oldTot oldA oldB oldN oldSt newTot newA newB 0 newSt = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (Eq.refl Bool.false))

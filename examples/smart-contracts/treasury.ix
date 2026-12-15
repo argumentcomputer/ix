@@ -1,0 +1,136 @@
+/-!
+# Rate-Limited DAO Treasury & Epoch Vesting Vault
+
+Certified state-transition validator for a rate-limited DAO treasury with
+per-epoch spending caps, deposits, strict replay-resistant nonces, and
+epoch rollover with cap reconfiguration and spent-budget reset.
+
+## State Layout (5 slots, `predicate(slots=5, accept_tag=1)`)
+- slot 0: `balance`      — total assets held in the treasury
+- slot 1: `epochId`      — monotonically increasing epoch counter
+- slot 2: `epochCap`     — maximum spend permitted within the current epoch
+- slot 3: `spentInEpoch` — cumulative spend executed so far in the current epoch
+- slot 4: `nonce`        — strictly incrementing replay-protection counter
+
+## Security Invariants
+- Zero-amount spends and deposits are provably impossible.
+- Every spend enforces conservation (`newBal + amount == oldBal`), cap
+  compliance (`newSp == oldSp + amount`, `newSp <= oldCap`), and nonce advance.
+- Epoch rollovers strictly advance `epochId`, reset `spentInEpoch` to `0`,
+  preserve `balance`, and require `1 <= newCap <= newBal`.
+- All intermediate sums stay well below `2^56` for treasury balances up to `2^55 - 1`.
+-/
+
+inductive Verdict : Type
+| reject : Verdict
+| accept : Verdict
+
+def verdictOf (ok : Bool) : Verdict :=
+  match ok with
+  | Bool.false => Verdict.reject
+  | Bool.true => Verdict.accept
+
+/-- Execute a treasury disbursement of `amount >= 1` within the current epoch's
+remaining rate-limit cap (`oldSp + amount <= oldCap`). -/
+def executeSpend (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN amount : Nat) : Verdict :=
+  let posAmt := Nat.ble 1 amount
+  let balOk := Nat.beq (Nat.add newBal amount) oldBal
+  let epOk := Nat.beq newEp oldEp
+  let capEq := Nat.beq newCap oldCap
+  let spEq := Nat.beq newSp (Nat.add oldSp amount)
+  let withinCap := Nat.ble newSp oldCap
+  let nonceOk := Nat.beq newN (Nat.add oldN 1)
+  let metaOk := Bool.and balOk (Bool.and epOk capEq)
+  let capOk := Bool.and spEq (Bool.and withinCap nonceOk)
+  let valid := Bool.and posAmt (Bool.and metaOk capOk)
+  verdictOf valid
+
+/-- Deposit `amount >= 1` into the treasury without altering the current epoch,
+epoch cap, or epoch spend ledger, advancing `nonce` by `1`. -/
+def deposit (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN amount : Nat) : Verdict :=
+  let posAmt := Nat.ble 1 amount
+  let balOk := Nat.beq newBal (Nat.add oldBal amount)
+  let epOk := Nat.beq newEp oldEp
+  let capOk := Nat.beq newCap oldCap
+  let spOk := Nat.beq newSp oldSp
+  let nonceOk := Nat.beq newN (Nat.add oldN 1)
+  let keepEpoch := Bool.and epOk (Bool.and capOk spOk)
+  let stateOk := Bool.and balOk (Bool.and keepEpoch nonceOk)
+  let valid := Bool.and posAmt stateOk
+  verdictOf valid
+
+/-- Roll over to a strictly newer epoch (`oldEp + 1 <= newEp`), preserving
+treasury `balance`, resetting `spentInEpoch` to `0`, setting a valid positive
+cap (`1 <= newCap <= newBal`), and advancing `nonce` by `1`. -/
+def advanceEpoch (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN : Nat) : Verdict :=
+  let balOk := Nat.beq newBal oldBal
+  let epAdv := Nat.ble (Nat.add oldEp 1) newEp
+  let posCap := Nat.ble 1 newCap
+  let capBounded := Nat.ble newCap newBal
+  let spReset := Nat.beq newSp 0
+  let nonceOk := Nat.beq newN (Nat.add oldN 1)
+  let capOk := Bool.and posCap capBounded
+  let epochOk := Bool.and epAdv (Bool.and spReset nonceOk)
+  let valid := Bool.and capOk (Bool.and balOk epochOk)
+  verdictOf valid
+
+-- Embedded IxCK-checked formal safety theorems
+
+theorem and_eq_false_left {a b : Bool} (ha : a = Bool.false) : Bool.and a b = Bool.false := by
+  rw [ha]
+
+theorem and_eq_false_right {a b : Bool} (hb : b = Bool.false) : Bool.and a b = Bool.false := by
+  cases a with
+  | false => rfl
+  | true => exact hb
+
+theorem reject_of_and_left {a b : Bool} (ha : a = Bool.false) : verdictOf (Bool.and a b) = Verdict.reject := by
+  rw [ha]
+
+theorem reject_of_and_right {a b : Bool} (hb : b = Bool.false) : verdictOf (Bool.and a b) = Verdict.reject := by
+  cases a with
+  | false => rfl
+  | true => rw [hb]
+
+theorem ble_add_succ (k n : Nat) : Nat.ble (Nat.add (Nat.succ k) n) n = Bool.false := by
+  induction n with
+  | zero => rfl
+  | succ m ih => exact ih
+
+theorem ble_add_right_succ (k n : Nat) : Nat.ble (Nat.add (Nat.add k n) 1) n = Bool.false := by
+  induction n with
+  | zero => rfl
+  | succ m ih => exact ih
+
+theorem spend_rejects_zero_amount (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN : Nat) : executeSpend oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN 0 = Verdict.reject := by
+  rfl
+
+theorem spend_rejects_over_cap (oldBal oldEp oldCap oldSp oldN newBal newEp newCap over newN amount : Nat) : executeSpend oldBal oldEp oldCap oldSp oldN newBal newEp newCap (Nat.add (Nat.succ over) oldCap) newN amount = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_right (and_eq_false_left (ble_add_succ over oldCap))))
+
+theorem spend_rejects_zero_new_nonce (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp amount : Nat) : executeSpend oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp 0 amount = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false))))
+
+theorem deposit_rejects_zero_amount (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN : Nat) : deposit oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp newN 0 = Verdict.reject := by
+  rfl
+
+theorem deposit_rejects_zero_new_nonce (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp amount : Nat) : deposit oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp 0 amount = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false)))
+
+theorem advanceEpoch_rejects_zero_cap (oldBal oldEp oldCap oldSp oldN newBal newEp newSp newN : Nat) : advanceEpoch oldBal oldEp oldCap oldSp oldN newBal newEp 0 newSp newN = Verdict.reject := by
+  rfl
+
+theorem advanceEpoch_rejects_cap_exceeding_balance (oldBal oldEp oldCap oldSp oldN newBal newEp over newSp newN : Nat) : advanceEpoch oldBal oldEp oldCap oldSp oldN newBal newEp (Nat.add (Nat.succ over) newBal) newSp newN = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (ble_add_succ over newBal))
+
+theorem advanceEpoch_rejects_nonincreasing_epoch (oldBal delta oldCap oldSp oldN newBal newEp newCap newSp newN : Nat) : advanceEpoch oldBal (Nat.add delta newEp) oldCap oldSp oldN newBal newEp newCap newSp newN = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_left (ble_add_right_succ delta newEp)))
+
+theorem advanceEpoch_rejects_nonzero_spent (oldBal oldEp oldCap oldSp oldN newBal newEp newCap k newN : Nat) : advanceEpoch oldBal oldEp oldCap oldSp oldN newBal newEp newCap (Nat.succ k) newN = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false)))
+
+theorem advanceEpoch_rejects_zero_new_epoch (oldBal oldEp oldCap oldSp oldN newBal newCap newSp newN : Nat) : advanceEpoch oldBal oldEp oldCap oldSp oldN newBal 0 newCap newSp newN = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (Eq.refl Bool.false))
+
+theorem advanceEpoch_rejects_zero_new_nonce (oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp : Nat) : advanceEpoch oldBal oldEp oldCap oldSp oldN newBal newEp newCap newSp 0 = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false))))
