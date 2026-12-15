@@ -494,6 +494,16 @@ def checkFixture (t : Tools) (interpretToo : Bool) (m : Family) (f : Fixture) (s
   need (census == (← IO.FS.readFile (dir / f.census.path))) s!"{label}: the census does not reproduce"
   let eqsJson ← IO.FS.readFile (dir / f.equations.path)
   let eqsParsed ← checked (Json.parse eqsJson)
+  -- Run `defaultModeCheck` once per multi-root fixture (its verdict depends only on `ixe`).
+  let mcHook : IxCC.Src.KernelFront.ModeCheckHook :=
+    if f.roots.length ≤ 1 then IxCC.Src.KernelFront.defaultModeCheck
+    else
+      match (IxCC.Ixon.V3.decodeAnonymousEnv ixe).bind fun env =>
+          (IxCC.Src.KernelFront.accept env IxCC.Src.KernelFront.defaultLimits).mapError fun _ => "" with
+      | .ok acc =>
+        let res := IxCC.Src.KernelFront.defaultModeCheck acc
+        fun _ => res
+      | .error _ => IxCC.Src.KernelFront.defaultModeCheck
   let mut st := { st with fixtures := st.fixtures + 1, files := st.files + 3 }
   for r in f.roots do
     need ((sideRoots.find? (·.1 == r.name)).map (·.2) == some r.address)
@@ -506,7 +516,7 @@ def checkFixture (t : Tools) (interpretToo : Bool) (m : Family) (f : Fixture) (s
       s!"{label} {r.name}: `together` names other roots of the fixture"
     -- ingress finds the roots (no typing: the census covers it), or declines
     -- them as the manifest expects
-    match IxCC.Recheck.ingress ixe eqsParsed (r.name :: r.together) with
+    match IxCC.Recheck.ingress ixe eqsParsed (r.name :: r.together) (modeCheck := mcHook) with
     | .ok _ => pure ()
     | .error e =>
       -- a root the manifest expects declined at ingress

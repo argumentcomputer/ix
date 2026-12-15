@@ -848,7 +848,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (code, msg) ← cliCapture t (["compile"] ++ fib ++ ["--bignat", "--uncertified", "--bignat-lib", bnLibPath.toString,
     "-o", bnObj.toString, "--exe", bnExe.toString, "--embed-cert", "--emit-cert", bnCert.toString])
   expectEq a code 0 s!"fib --bignat --uncertified --embed-cert: exit code ({msg})"
-  expect a (has msg "replay-only") s!"fib --bignat --uncertified: status line must state replay-only: {msg}"
+  expect a (has msg "partial replay only (BigNat)") s!"fib --bignat --uncertified: status line must state partial replay only (BigNat): {msg}"
   let bnNote := notePolicy (← IO.FS.readBinFile bnObj)
   let bnPol : Nat := ((1 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
   expect a (bnNote.map (·.2) == some (4, bnPol))
@@ -871,7 +871,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a verBnUnpin 3 s!"fib --bignat verify-exe --uncertified (without --bignat-lib fails closed): exit code ({verBnUnpinMsg})"
   let (verBn, verBnMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--uncertified", "--bignat-lib", bnLibPath.toString]
   expectEq a verBn 0 s!"fib --bignat verify-exe --uncertified: exit code ({verBnMsg})"
-  expect a (has verBnMsg "bignat: lib-pinned partial replay (ixcc/bignat-cert/1" && has verBnMsg "replay-only")
+  expect a (has verBnMsg "bignat: lib-pinned partial replay (ixcc/bignat-cert/1" && has verBnMsg "partial replay only (BigNat)")
     s!"fib --bignat verify-exe line: {verBnMsg}"
   let bnOptObj := w / "fib.bnopt.o"
   let bnOptExe := w / "fib.bnopt.exe"

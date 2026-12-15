@@ -82,11 +82,12 @@ structure Totals where
 def Totals.fail (t : Totals) (msg : String) : Totals :=
   { t with failures := t.failures.push msg }
 
-def front (closure eqs : System.FilePath) (root : String) :
+def front (closure eqs : System.FilePath) (root : String)
+    (modeCheck : Src.KernelFront.ModeCheckHook := Src.KernelFront.defaultModeCheck) :
     IO (Fir.Program × Src.NatMap Code × Src.Program × Recheck.Config) := do
   let bytes ← IO.FS.readBinFile closure
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile eqs))
-  let inp ← IO.ofExcept ((Recheck.ingress bytes json [root]).mapError (·.render))
+  let inp ← IO.ofExcept ((Recheck.ingress bytes json [root] (modeCheck := modeCheck)).mapError (·.render))
   let cfg := Recheck.Config.forInput {} inp
   let fr ← IO.ofExcept ((Recheck.RcReplay.produceFir cfg inp).mapError (·.render))
   return (fr.fir, (Program.canonicalForSrc fr.src fr.fir).bodies, fr.src, cfg)
@@ -253,11 +254,22 @@ def run (count cap : Nat) : IO UInt32 := do
     let fam ← IxCCTests.Corpus.Family.read path
     let dir : System.FilePath := fam.directory
     for fx in fam.fixtures do
-      for r in fx.roots do
-        if r.decline.isSome then continue
+      let activeRoots := fx.roots.filter (·.decline.isNone)
+      if activeRoots.isEmpty then continue
+      let fxBytes ← IO.FS.readBinFile (dir / fx.closure.path)
+      let mcHook : Src.KernelFront.ModeCheckHook :=
+        if activeRoots.length ≤ 1 then Src.KernelFront.defaultModeCheck
+        else
+          match (Ixon.V3.decodeAnonymousEnv fxBytes).bind fun env =>
+              (Src.KernelFront.accept env Src.KernelFront.defaultLimits).mapError fun _ => "" with
+          | .ok acc =>
+            let res := Src.KernelFront.defaultModeCheck acc
+            fun _ => res
+          | .error _ => Src.KernelFront.defaultModeCheck
+      for r in activeRoots do
         let label := s!"{fam.family}/{fx.name}/{r.name}"
         try
-          let (F, canonical, src, cfg) ← front (dir / fx.closure.path) (dir / fx.equations.path) r.name
+          let (F, canonical, src, cfg) ← front (dir / fx.closure.path) (dir / fx.equations.path) r.name mcHook
           t := { t with policy := KeyIndex.checkProgram t.policy label src F }
           t := { t with stacking := IxCCTests.Xv.StackingLinear.checkRoot t.stacking label cfg.names cfg.env F canonical }
           t := { t with validator := IxCCTests.Xv.ValidateTracked.checkRoot t.validator label cfg.names cfg.env F canonical (4 * cap) }

@@ -132,7 +132,8 @@ compiles), the compiler, and `groundShapeCheckP` on what it produced, at root 0'
 function `recheck_agrees_shaped`, `plain_exe_tier1Stdout_shaped` and `tier1Check_sound` are about
 (with the producer's certificate). -/
 def exactOf (bytes : ByteArray) (json : Lean.Json) (name : String) : Except String Abi :=
-  match Recheck.ingress bytes json [name] with
+  -- `load` already ran `Recheck.ingress bytes json []` (including `defaultModeCheck`) on these exact bytes.
+  match Recheck.ingress bytes json [name] (modeCheck := fun _ => pure ()) with
   | .error e => .error s!"ingress: {e.render}"
   | .ok k =>
     match Recheck.compileInputRetry {} k with

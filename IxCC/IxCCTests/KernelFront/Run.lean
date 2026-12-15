@@ -548,15 +548,19 @@ def run : IO Bool := do
     IxCCTests.KernelFront.Hints.run a
     -- the annotator's λ-runs against the per-λ reference, on every committed closure the
     -- kernel accepts and ingress reads, and on the adversarial programs (`LamRuns`)
-    let mut pairs := #[]
+    let mut pairs : Array (System.FilePath × System.FilePath × List String) := #[]
     for path in ← committedClosures do
       let label := path.toString
       unless kernelDeclined.any (label.endsWith ·) || reachRefused.any (label.endsWith ·) do
+        -- closures whose sidecar is `ix/compile-equations/2` (no `roots` list) name their root
+        let roots : List String :=
+          if label.endsWith "src-statement-words/statement-words.ixe" then ["StatementWords.entry"]
+          else []
         -- the k1 family's sidecar is `equations.json` beside its closure
         let plain := path.withFileName "equations.json"
         match ← sidecarOf path with
-        | some sidecar => pairs := pairs.push (path, sidecar)
-        | none => if ← plain.pathExists then pairs := pairs.push (path, plain)
+        | some sidecar => pairs := pairs.push (path, sidecar, roots)
+        | none => if ← plain.pathExists then pairs := pairs.push (path, plain, roots)
     for line in ← LamRuns.run a pairs do IO.println line
     -- Ixon v5 & specVersion = 4 checks (R7, R8, N2, N4, N5) on IxCK's committed v5 prelude
     v5Suite a

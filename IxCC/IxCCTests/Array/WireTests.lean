@@ -616,6 +616,9 @@ private def freezeToRecheckInput (ixBin : String) (leanFile : FilePath) (logs : 
   let mut thmRows : Array Lean.Json := #[]
   for t in thmArr do
     let k ← getStr t "kind"
+    -- DR3 `Rt.lowerRep` resolves `Array.*` by address via `ArrayEraseInfo` rather than
+    -- `.prim (.arr op)`; skip `kind: "array"` proposals emitted by `ix compile --word-equations`.
+    if k == "array" then continue
     let s ← getStr t "subject"
     let n ← getStr t "theorem"
     let sa ← resolve s
