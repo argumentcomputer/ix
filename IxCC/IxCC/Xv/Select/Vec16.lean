@@ -132,4 +132,21 @@ def optFunc (f : Func VReg) : Func VReg :=
 def optProgram (p : VProgram) : VProgram :=
   { p with funcs := (p.funcs.toList.map optFunc).toArray }
 
+/-- ISA-aware variant of `optFunc`: threads `isa` into `RegSimd.optFuncWith` so
+`modern`/`avx512` lower byte-aligned 4×32-bit lane rotates to SSSE3 `pshufb`. -/
+def optFuncWith (isa : IsaTarget) (f : Func VReg) : Func VReg :=
+  Schedule.optFunc
+    (CarryChain.optFunc
+      (LoopXmm.optFunc
+        (RegSimdU64.optFunc
+          (RegSimdU8.optFunc
+            (RegSimdMulti.optFunc
+              (RegSimd.optFuncWith isa
+                (SinkJump.optFunc
+                  (optFuncLinear f))))))))
+
+/-- ISA-aware variant of `optProgram`. -/
+def optProgramWith (isa : IsaTarget) (p : VProgram) : VProgram :=
+  { p with funcs := (p.funcs.toList.map (optFuncWith isa)).toArray }
+
 end IxCC.Xv.Select.Vec16

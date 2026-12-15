@@ -175,15 +175,23 @@ def retargetFunc : IsaTarget → Func VReg → Func VReg
 def retarget (t : IsaTarget) (p : VProgram) : VProgram :=
   { p with funcs := (p.funcs.toList.map (retargetFunc t)).toArray }
 
-/-- Selection for an optional target: `select` itself when none is named. -/
+/-- Selection for an optional target: `select` itself when none is named.
+For `.modern` and `.avx512`, threads the target into `Vec16.optProgramWith`
+(enabling SSSE3 `pshufb` byte-aligned 4×32-bit lane rotates) before `retarget`. -/
 def selectFor : Option IsaTarget → Lir.Program → Except Error VProgram
   | none, p => select p
-  | some t, p => (select p).map (retarget t)
+  | some .base, p => (select p).map (retarget .base)
+  | some t, p => do
+      let (funcs, _) ← (selectFuncs false p.funcs.toList.zipIdx).run {}
+      return retarget t (Vec16.optProgramWith t { funcs := funcs.toArray, main := p.main })
 
 /-- `run` for an optional target, with `run`'s firing statistics. -/
 def runFor : Option IsaTarget → Lir.Program → Except Error (VProgram × Std.TreeMap String Nat compare)
   | none, p => run p
-  | some t, p => (run p).map fun (q, fired) => (retarget t q, fired)
+  | some .base, p => (run p).map fun (q, fired) => (retarget .base q, fired)
+  | some t, p => do
+      let (funcs, fired) ← (selectFuncs true p.funcs.toList.zipIdx).run {}
+      return (retarget t (Vec16.optProgramWith t { funcs := funcs.toArray, main := p.main }), fired)
 
 /-- The rule names `run` reports, in table order. -/
 def ruleNames : List String :=

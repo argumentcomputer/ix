@@ -172,12 +172,18 @@ def programAllowsIsa : Option IsaTarget → X86.Program → Bool
   | none, _ => true
   | some t, p => t.programAllows p
 
+/-- Whether a 128-bit register vector instruction is admitted by `t`. -/
+def vecInstAllowsIsa (t : IsaTarget) : VecInst VReg → Bool
+  | .vbin .pshufb _ _ => t.allowsTier .ssse3
+  | _ => true
+
 /-- Whether every `X86.Op` inside an Xv instruction is admitted by `t`. -/
 def instAllowsIsa (t : IsaTarget) : Inst VReg → Bool
   | .op o _ _ => t.allowsOp o
   | .fused p _ c _ _ => t.allowsOp p && t.allowsOp c
   | .chain parts => parts.all fun part => t.allowsOp part.1
-  | .move _ _ | .zero _ | .vec16 .. | .vec _ | .call .. => true
+  | .vec v => vecInstAllowsIsa t v
+  | .move _ _ | .zero _ | .vec16 .. | .call .. => true
 
 /-- Whether every `X86.Op` inside an Xv terminator is admitted by `t`. -/
 def termAllowsIsa (t : IsaTarget) : Term VReg → Bool

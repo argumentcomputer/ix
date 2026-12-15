@@ -42,10 +42,26 @@ theorem selectFor_withMain {isa : Option Select.IsaTarget} {p : Lir.Program} {q 
   cases isa with
   | none => exact select_withMain h g
   | some t =>
-    obtain ⟨q₀, hs, rfl⟩ := Select.Proof.selectFor_spec h
-    show (Select.select { p with main := g }).map (Select.retarget t) = _
-    rw [select_withMain hs g]
-    rfl
+    cases t with
+    | base =>
+      simp only [Select.selectFor, Except.map] at h ⊢
+      cases hs : Select.select p with
+      | error e => simp [hs] at h
+      | ok q₀ =>
+        simp only [hs, Except.ok.injEq] at h
+        subst h
+        rw [select_withMain hs g]
+        rfl
+    | modern | avx512 =>
+      simp only [Select.selectFor] at h ⊢
+      cases hr : (Select.selectFuncs false p.funcs.toList.zipIdx).run ∅ with
+      | error e => rw [hr] at h; cases h
+      | ok r =>
+        obtain ⟨fs, _⟩ := r
+        rw [hr] at h
+        simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+        subst h
+        rfl
 
 /-- The allocation's application does not read the entry function. -/
 theorem applyProgram_withMain {q : VProgram} {outs : List Alloc.Output} {l : LProgram}
