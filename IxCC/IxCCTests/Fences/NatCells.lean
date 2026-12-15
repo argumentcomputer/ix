@@ -117,6 +117,8 @@ import IxCC.Cfg.Rc.Proof.Array.CellsWholeCode
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryEntry
 import IxCC.Cfg.Rc.Proof.Array.CellsSound
 import IxCC.Recheck.Rc.Proof.CellsReplayParts
+import IxCC.Recheck.Rc.Proof.CellsObjectSound
+import IxCC.Recheck.Rc.Proof.CellsExeSound
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1841,3 +1843,29 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Recheck.RcReplay.runOptCells_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_parts
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_linkedAt_callBig_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_linkedAt_callBig_refines
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_opt_linkedAt_callBig_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_opt_linkedAt_callBig_refines
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_opt_linkedAt_callBig_refines_of_none' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_opt_linkedAt_callBig_refines_of_none
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_exe_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_exe_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_opt_exe_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_opt_exe_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_src_exe_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_src_exe_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_src_opt_exe_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_src_opt_exe_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.cells_src_opt_exe_showsBig_of_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_src_opt_exe_showsBig_of_none
