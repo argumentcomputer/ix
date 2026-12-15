@@ -6,7 +6,8 @@ import IxMP.Field.Goldilocks
 Unboxed 5-limb extension field `𝔽_{p^5} = 𝔽_p[X] / (X^5 - 3)` over the Goldilocks prime
 `p = 2^64 - 2^32 + 1`.
 
-- `mul` and `sqr` reduce modulo `X^5 = 3` (`mul3` uses two additions with zero extra multiplies).
+- `mul`, `sqr`, `norm`, and `inv` accumulate 160-bit `(lo, hi, ov)` sums across products and reduce
+  once per limb via `Goldilocks.reduce160`, with `X^5 = 3` handled in the 160-bit accumulator.
 - `frobenius` applies the Frobenius endomorphism `φ(x) = x^p` via the precomputed 5th root of
   unity `w = 3^((p - 1) / 5) mod p = 1041288259238279555` (certified via `checkPow16`).
 - `inv` computes `a⁻¹ = N(a)⁻¹ · φ(a)φ²(a)φ³(a)φ⁴(a)` where `N(a) ∈ 𝔽_p`.
@@ -82,32 +83,94 @@ def IsNonZero (a : Fp5) : Prop :=
 @[inline] def mulX (a : Fp5) : Fp5 :=
   ⟨mul3 a.c4, a.c0.canonicalize, a.c1.canonicalize, a.c2.canonicalize, a.c3.canonicalize⟩
 
-/-- Multiplication in `𝔽_p[X] / (X^5 - 3)`. -/
+/-- Unboxed 160-bit unsigned accumulator `lo + hi * 2^64 + ov * 2^128` for lazy Goldilocks
+reduction across multi-product sums. -/
+private structure Acc160 where
+  lo : UInt64
+  hi : UInt64
+  ov : UInt64
+
+/-- Exact 64×64→128 product lifted into a 160-bit accumulator (`ov = 0`). -/
+@[inline] private def mul160 (a b : UInt64) : Acc160 :=
+  let hiP := IxMP.Word.mulWideHi a b
+  let loP := IxMP.Word.mulWideLo a b
+  ⟨loP, hiP, 0⟩
+
+/-- Add two 160-bit accumulators with hardware carry propagation (`add` + `adc` + `adc`). -/
+@[inline] private def add160 (a b : Acc160) : Acc160 :=
+  let lo := IxMP.Word.addCarryLo a.lo b.lo 0
+  let c0 := IxMP.Word.addCarryOut a.lo b.lo 0
+  let hi := IxMP.Word.addCarryLo a.hi b.hi c0
+  let c1 := IxMP.Word.addCarryOut a.hi b.hi c0
+  let ov := IxMP.Word.addCarryLo a.ov b.ov c1
+  ⟨lo, hi, ov⟩
+
+/-- Multiply-accumulate `acc + a * b` into a 160-bit accumulator. -/
+@[inline] private def mulAdd160 (acc : Acc160) (a b : UInt64) : Acc160 :=
+  let hiP := IxMP.Word.mulWideHi a b
+  let loP := IxMP.Word.mulWideLo a b
+  let lo := IxMP.Word.addCarryLo acc.lo loP 0
+  let c0 := IxMP.Word.addCarryOut acc.lo loP 0
+  let hi := IxMP.Word.addCarryLo acc.hi hiP c0
+  let c1 := IxMP.Word.addCarryOut acc.hi hiP c0
+  let ov := IxMP.Word.addCarryLo acc.ov 0 c1
+  ⟨lo, hi, ov⟩
+
+/-- Double a 160-bit accumulator (`2 * a`). -/
+@[inline] private def dbl160 (a : Acc160) : Acc160 :=
+  add160 a a
+
+/-- Multiply a 160-bit accumulator by `3` via two 160-bit additions. -/
+@[inline] private def mul3_160 (a : Acc160) : Acc160 :=
+  add160 a (add160 a a)
+
+/-- Reduce a 160-bit accumulator modulo the Goldilocks prime. -/
+@[inline] private def reduceAcc160 (x : Acc160) : Goldilocks :=
+  Goldilocks.reduce160 x.lo x.hi x.ov
+
+/-- `c0` limb of `a * b` in `Fp5`, shared by `mul`, `norm`, and `inv`. -/
+@[inline] private def mulC0 (a b : Fp5) : Goldilocks :=
+  let w0 := mul160 a.c1.val b.c4.val
+  let w1 := mulAdd160 w0 a.c2.val b.c3.val
+  let w2 := mulAdd160 w1 a.c3.val b.c2.val
+  let w3 := mulAdd160 w2 a.c4.val b.c1.val
+  reduceAcc160 (add160 (mul160 a.c0.val b.c0.val) (mul3_160 w3))
+
+/-- Multiplication in `𝔽_p[X] / (X^5 - 3)` using lazy 160-bit accumulators (5 reductions). -/
 def mul (a b : Fp5) : Fp5 :=
-  let gA := Goldilocks.add
-  let gM := Goldilocks.mul
-  let d0 := gA (gM a.c0 b.c0)
-    (mul3 (gA (gA (gM a.c1 b.c4) (gM a.c2 b.c3)) (gA (gM a.c3 b.c2) (gM a.c4 b.c1))))
-  let d1 := gA (gA (gM a.c0 b.c1) (gM a.c1 b.c0))
-    (mul3 (gA (gA (gM a.c2 b.c4) (gM a.c3 b.c3)) (gM a.c4 b.c2)))
-  let d2 := gA (gA (gA (gM a.c0 b.c2) (gM a.c1 b.c1)) (gM a.c2 b.c0))
-    (mul3 (gA (gM a.c3 b.c4) (gM a.c4 b.c3)))
-  let d3 := gA (gA (gA (gM a.c0 b.c3) (gM a.c1 b.c2)) (gA (gM a.c2 b.c1) (gM a.c3 b.c0)))
-    (mul3 (gM a.c4 b.c4))
-  let d4 := gA (gA (gA (gM a.c0 b.c4) (gM a.c1 b.c3)) (gA (gM a.c2 b.c2) (gM a.c3 b.c1)))
-    (gM a.c4 b.c0)
+  let d0 := mulC0 a b
+  let u1 := mulAdd160 (mul160 a.c0.val b.c1.val) a.c1.val b.c0.val
+  let w1 := mulAdd160 (mulAdd160 (mul160 a.c2.val b.c4.val) a.c3.val b.c3.val) a.c4.val b.c2.val
+  let d1 := reduceAcc160 (add160 u1 (mul3_160 w1))
+  let u2 := mulAdd160 (mulAdd160 (mul160 a.c0.val b.c2.val) a.c1.val b.c1.val) a.c2.val b.c0.val
+  let w2 := mulAdd160 (mul160 a.c3.val b.c4.val) a.c4.val b.c3.val
+  let d2 := reduceAcc160 (add160 u2 (mul3_160 w2))
+  let u3 := mulAdd160
+    (mulAdd160 (mulAdd160 (mul160 a.c0.val b.c3.val) a.c1.val b.c2.val) a.c2.val b.c1.val)
+    a.c3.val b.c0.val
+  let d3 := reduceAcc160 (add160 u3 (mul3_160 (mul160 a.c4.val b.c4.val)))
+  let u4 := mulAdd160
+    (mulAdd160
+      (mulAdd160 (mulAdd160 (mul160 a.c0.val b.c4.val) a.c1.val b.c3.val) a.c2.val b.c2.val)
+      a.c3.val b.c1.val)
+    a.c4.val b.c0.val
+  let d4 := reduceAcc160 u4
   ⟨d0, d1, d2, d3, d4⟩
 
-/-- Dedicated squaring in `Fp5` (15 base multiplies instead of 25). -/
+/-- Dedicated squaring in `Fp5` (15 base multiplies, 5 lazy 160-bit reductions). -/
 def sqr (a : Fp5) : Fp5 :=
-  let gA := Goldilocks.add
-  let gM := Goldilocks.mul
-  let dbl (x : Goldilocks) : Goldilocks := gA x x
-  let d0 := gA (gM a.c0 a.c0) (mul3 (dbl (gA (gM a.c1 a.c4) (gM a.c2 a.c3))))
-  let d1 := gA (dbl (gM a.c0 a.c1)) (mul3 (gA (dbl (gM a.c2 a.c4)) (gM a.c3 a.c3)))
-  let d2 := gA (gA (dbl (gM a.c0 a.c2)) (gM a.c1 a.c1)) (mul3 (dbl (gM a.c3 a.c4)))
-  let d3 := gA (dbl (gA (gM a.c0 a.c3) (gM a.c1 a.c2))) (mul3 (gM a.c4 a.c4))
-  let d4 := gA (dbl (gA (gM a.c0 a.c4) (gM a.c1 a.c3))) (gM a.c2 a.c2)
+  let d0 := reduceAcc160 (add160 (mul160 a.c0.val a.c0.val)
+    (mul3_160 (dbl160 (mulAdd160 (mul160 a.c1.val a.c4.val) a.c2.val a.c3.val))))
+  let d1 := reduceAcc160 (add160 (dbl160 (mul160 a.c0.val a.c1.val))
+    (mul3_160 (mulAdd160 (dbl160 (mul160 a.c2.val a.c4.val)) a.c3.val a.c3.val)))
+  let d2 := reduceAcc160 (add160 (mulAdd160 (dbl160 (mul160 a.c0.val a.c2.val)) a.c1.val a.c1.val)
+    (mul3_160 (dbl160 (mul160 a.c3.val a.c4.val))))
+  let d3 := reduceAcc160 (add160
+    (dbl160 (mulAdd160 (mul160 a.c0.val a.c3.val) a.c1.val a.c2.val))
+    (mul3_160 (mul160 a.c4.val a.c4.val)))
+  let d4 := reduceAcc160 (mulAdd160
+    (dbl160 (mulAdd160 (mul160 a.c0.val a.c4.val) a.c1.val a.c3.val))
+    a.c2.val a.c2.val)
   ⟨d0, d1, d2, d3, d4⟩
 
 /-- Primitive 5th root of unity `w = 3^((p - 1) / 5) mod p = 1041288259238279555`,
@@ -136,20 +199,12 @@ def frobeniusChain (a : Fp5) : Fp5 :=
 
 /-- Norm `N(a) ∈ 𝔽_p` (`c0` coefficient of `a · frobeniusChain a`, whose other 4 limbs vanish). -/
 def norm (a : Fp5) : Goldilocks :=
-  let t := frobeniusChain a
-  let gA := Goldilocks.add
-  let gM := Goldilocks.mul
-  gA (gM a.c0 t.c0)
-    (mul3 (gA (gA (gM a.c1 t.c4) (gM a.c2 t.c3)) (gA (gM a.c3 t.c2) (gM a.c4 t.c1))))
+  mulC0 a (frobeniusChain a)
 
 /-- Frobenius-based multiplicative inverse in `Fp5`. Returns `0` for `0`. -/
 def inv (a : Fp5) : Fp5 :=
   let t := frobeniusChain a
-  let gA := Goldilocks.add
-  let gM := Goldilocks.mul
-  let n0 := gA (gM a.c0 t.c0)
-    (mul3 (gA (gA (gM a.c1 t.c4) (gM a.c2 t.c3)) (gA (gM a.c3 t.c2) (gM a.c4 t.c1))))
-  mulBase (Goldilocks.inv n0) t
+  mulBase (Goldilocks.inv (mulC0 a t)) t
 
 /-- Binary exponentiation `a ^ e` in `Fp5`. -/
 def powLoop (acc base : Fp5) : Nat → Fp5
@@ -229,12 +284,16 @@ theorem canonical_mulX (a : Fp5) : (mulX a).Canonical := by
   apply Goldilocks.canonical_add
 
 theorem canonical_mul (a b : Fp5) : (mul a b).Canonical := by
-  unfold mul Canonical; dsimp only
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> apply Goldilocks.canonical_add
+  unfold mul mulC0 reduceAcc160 Canonical; dsimp only
+  exact ⟨Goldilocks.reduce160_canonical _ _ _, Goldilocks.reduce160_canonical _ _ _,
+    Goldilocks.reduce160_canonical _ _ _, Goldilocks.reduce160_canonical _ _ _,
+    Goldilocks.reduce160_canonical _ _ _⟩
 
 theorem canonical_sqr (a : Fp5) : (sqr a).Canonical := by
-  unfold sqr Canonical; dsimp only
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> apply Goldilocks.canonical_add
+  unfold sqr reduceAcc160 Canonical; dsimp only
+  exact ⟨Goldilocks.reduce160_canonical _ _ _, Goldilocks.reduce160_canonical _ _ _,
+    Goldilocks.reduce160_canonical _ _ _, Goldilocks.reduce160_canonical _ _ _,
+    Goldilocks.reduce160_canonical _ _ _⟩
 
 theorem canonical_frobenius (a : Fp5) : (frobenius a).Canonical := by
   unfold frobenius Canonical; dsimp only
@@ -249,7 +308,8 @@ theorem canonical_frobenius2 (a : Fp5) : (frobenius2 a).Canonical := by
    Goldilocks.canonical_mul a.c4 W3⟩
 
 theorem canonical_norm (a : Fp5) : (norm a).Canonical := by
-  unfold norm; dsimp only; apply Goldilocks.canonical_add
+  unfold norm mulC0 reduceAcc160; dsimp only
+  exact Goldilocks.reduce160_canonical _ _ _
 
 theorem canonical_inv (a : Fp5) : (inv a).Canonical := by
   unfold inv; dsimp only; apply canonical_mulBase
@@ -302,15 +362,140 @@ private theorem modEq_add2 (a b : Nat) :
     (a % modulus + b % modulus) % modulus = (a + b) % modulus :=
   (Nat.add_mod a b modulus).symm
 
-private theorem modEq_add3 (a b c : Nat) :
-    ((a % modulus + b % modulus) % modulus + c % modulus) % modulus =
-      ((a + b) + c) % modulus :=
-  modEq_add (by rw [Nat.mod_mod, modEq_add2]) (Nat.mod_mod c modulus)
+private theorem modEq_val_mul (x y : Goldilocks) :
+    (x.val.toNat * y.val.toNat) % modulus = (x.toNat * y.toNat) % modulus :=
+  Nat.mul_mod x.val.toNat y.val.toNat modulus
 
-private theorem modEq_add4 (a b c d : Nat) :
-    ((a % modulus + b % modulus) % modulus + (c % modulus + d % modulus) % modulus) % modulus =
-      ((a + b) + (c + d)) % modulus :=
-  modEq_add (by rw [Nat.mod_mod, modEq_add2]) (by rw [Nat.mod_mod, modEq_add2])
+private def Acc160.val (x : Acc160) : Nat :=
+  x.lo.toNat + x.hi.toNat * 2 ^ 64 + x.ov.toNat * 2 ^ 128
+
+private theorem Acc160.ov_lt_of_val_lt {x : Acc160} {k : Nat} (h : x.val < k * 2 ^ 128) :
+    x.ov.toNat < k :=
+  Nat.not_le.mp fun hge =>
+    Nat.lt_irrefl _ (Nat.lt_of_le_of_lt
+      (Nat.le_trans (Nat.mul_le_mul_right (2 ^ 128) hge) (Nat.le_add_left _ _)) h)
+
+private theorem combine160 {r0 r1 c0 c1 a0 a1 a2 b0 b1 b2 B B2 : Nat}
+    (h0 : r0 + c0 * B = a0 + b0)
+    (h1 : r1 * B + c1 * B2 = a1 * B + b1 * B + c0 * B) :
+    r0 + r1 * B + (a2 * B2 + b2 * B2 + c1 * B2) =
+      a0 + a1 * B + a2 * B2 + (b0 + b1 * B + b2 * B2) := by
+  calc r0 + r1 * B + (a2 * B2 + b2 * B2 + c1 * B2)
+    _ = r0 + (r1 * B + c1 * B2) + (a2 * B2 + b2 * B2) := by
+        rw [Nat.add_comm (a2 * B2 + b2 * B2) (c1 * B2), ← Nat.add_assoc (r0 + r1 * B),
+          Nat.add_assoc r0 (r1 * B) (c1 * B2)]
+    _ = (r0 + c0 * B) + (a1 * B + b1 * B) + (a2 * B2 + b2 * B2) := by
+        rw [h1, Nat.add_comm (a1 * B + b1 * B) (c0 * B), ← Nat.add_assoc r0]
+    _ = (a0 + b0) + (a1 * B + b1 * B) + (a2 * B2 + b2 * B2) := by rw [h0]
+    _ = a0 + a1 * B + a2 * B2 + (b0 + b1 * B + b2 * B2) := by
+        rw [Nat.add_add_add_comm a0 b0 (a1 * B) (b1 * B),
+          Nat.add_add_add_comm (a0 + a1 * B) (b0 + b1 * B) (a2 * B2) (b2 * B2)]
+
+private theorem mul160_spec (a b : UInt64) :
+    (mul160 a b).val = a.toNat * b.toNat ∧ (mul160 a b).val < 1 * 2 ^ 128 := by
+  have hv : (mul160 a b).val = a.toNat * b.toNat := by
+    unfold mul160 Acc160.val; dsimp only
+    rw [UInt64.toNat_zero, Nat.zero_mul, Nat.add_zero]
+    exact IxMP.Word.mulWide_spec a b
+  refine ⟨hv, ?_⟩
+  rw [hv, Nat.one_mul, show (2 : Nat) ^ 128 = 2 ^ 64 * 2 ^ 64 from rfl]
+  exact Nat.mul_lt_mul_of_lt_of_lt (UInt64.toNat_lt a) (UInt64.toNat_lt b)
+
+private theorem add160_val (a b : Acc160) (hov : a.ov.toNat + b.ov.toNat + 1 < 2 ^ 64) :
+    (add160 a b).val = a.val + b.val := by
+  unfold add160 Acc160.val
+  dsimp only
+  have h0 := IxMP.Word.addCarry_spec a.lo b.lo 0
+  rw [show IxMP.Spec.carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at h0
+  have hc0 := IxMP.Word.addCarryOut_le_one a.lo b.lo 0
+  have h1 := IxMP.Word.addCarry_spec a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0)
+  rw [IxMP.Spec.carryOf_of_le_one hc0] at h1
+  have hc1 := IxMP.Word.addCarryOut_le_one a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0)
+  have h2spec := IxMP.Word.addCarry_spec a.ov b.ov
+    (IxMP.Word.addCarryOut a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0))
+  rw [IxMP.Spec.carryOf_of_le_one hc1] at h2spec
+  have h2c0 : (IxMP.Word.addCarryOut a.ov b.ov
+      (IxMP.Word.addCarryOut a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0))).toNat = 0 := by
+    have hlt : a.ov.toNat + b.ov.toNat +
+        (IxMP.Word.addCarryOut a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0)).toNat < 2 ^ 64 :=
+      Nat.lt_of_le_of_lt (Nat.add_le_add_left hc1 _) hov
+    cases hq : (IxMP.Word.addCarryOut a.ov b.ov
+        (IxMP.Word.addCarryOut a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0))).toNat with
+    | zero => rfl
+    | succ k =>
+      exfalso
+      rw [hq, Nat.succ_mul] at h2spec
+      exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt
+        (Nat.le_trans (Nat.le_add_left (2 ^ 64) (k * 2 ^ 64))
+          (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_of_eq h2spec))) hlt)
+  rw [h2c0, Nat.zero_mul, Nat.add_zero] at h2spec
+  rw [h2spec]
+  have h128 : (2 : Nat) ^ 128 = 2 ^ 64 * 2 ^ 64 := rfl
+  have hmul1 :
+      (IxMP.Word.addCarryLo a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0)).toNat * 2 ^ 64 +
+      (IxMP.Word.addCarryOut a.hi b.hi (IxMP.Word.addCarryOut a.lo b.lo 0)).toNat * 2 ^ 128 =
+      a.hi.toNat * 2 ^ 64 + b.hi.toNat * 2 ^ 64 +
+      (IxMP.Word.addCarryOut a.lo b.lo 0).toNat * 2 ^ 64 := by
+    have h1' := congrArg (· * 2 ^ 64) h1
+    simp only [Nat.add_mul] at h1'
+    rw [Nat.mul_assoc, ← h128] at h1'
+    exact h1'
+  simp only [Nat.add_mul]
+  exact combine160 h0 hmul1
+
+private theorem add160_spec {a b : Acc160} {ka kb : Nat}
+    (ha : a.val < ka * 2 ^ 128) (hb : b.val < kb * 2 ^ 128) (hkB : ka + kb < 2 ^ 64) :
+    (add160 a b).val = a.val + b.val ∧ (add160 a b).val < (ka + kb) * 2 ^ 128 := by
+  have hoa := Acc160.ov_lt_of_val_lt ha
+  have hob := Acc160.ov_lt_of_val_lt hb
+  have hov : a.ov.toNat + b.ov.toNat + 1 < 2 ^ 64 := by
+    rw [Nat.add_right_comm]
+    exact Nat.lt_trans (Nat.add_lt_add_of_le_of_lt (Nat.succ_le_of_lt hoa) hob) hkB
+  have hv := add160_val a b hov
+  refine ⟨hv, ?_⟩
+  rw [hv, Nat.add_mul]
+  exact Nat.add_lt_add ha hb
+
+private theorem mulAdd160_spec {acc : Acc160} {k : Nat}
+    (hk : acc.val < k * 2 ^ 128) (hkB : k + 1 < 2 ^ 64) (a b : UInt64) :
+    (mulAdd160 acc a b).val = acc.val + a.toNat * b.toNat ∧
+    (mulAdd160 acc a b).val < (k + 1) * 2 ^ 128 := by
+  have hdef : mulAdd160 acc a b = add160 acc (mul160 a b) := rfl
+  have ⟨hmv, hmlt⟩ := mul160_spec a b
+  have ⟨hv, hlt⟩ := add160_spec hk hmlt hkB
+  rw [hdef, hv, hmv]
+  exact ⟨rfl, by rw [← hmv, ← hv]; exact hlt⟩
+
+private theorem dbl160_spec {a : Acc160} {k : Nat}
+    (ha : a.val < k * 2 ^ 128) (hkB : k + k < 2 ^ 64) :
+    (dbl160 a).val = 2 * a.val ∧ (dbl160 a).val < (2 * k) * 2 ^ 128 := by
+  have ⟨hv, hlt⟩ := add160_spec ha ha hkB
+  unfold dbl160
+  rw [hv, ← Nat.two_mul] at hlt ⊢
+  rw [← Nat.two_mul] at hlt
+  exact ⟨rfl, hlt⟩
+
+private theorem mul3_160_spec {a : Acc160} {k : Nat}
+    (ha : a.val < k * 2 ^ 128) (hkB : k + (k + k) < 2 ^ 64) :
+    (mul3_160 a).val = 3 * a.val ∧ (mul3_160 a).val < (3 * k) * 2 ^ 128 := by
+  have hk2 : k + k < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.le_add_left _ k) hkB
+  have ⟨hv2, hlt2⟩ := add160_spec ha ha hk2
+  have ⟨hv3, hlt3⟩ := add160_spec ha hlt2 hkB
+  unfold mul3_160
+  rw [hv3, hv2] at hlt3 ⊢
+  have h3a : a.val + (a.val + a.val) = 3 * a.val := by
+    rw [show (3 : Nat) = 1 + 2 from rfl, Nat.add_mul, Nat.one_mul, Nat.two_mul]
+  have h3k : k + (k + k) = 3 * k := by
+    rw [show (3 : Nat) = 1 + 2 from rfl, Nat.add_mul, Nat.one_mul, Nat.two_mul]
+  rw [h3a] at hlt3 ⊢
+  rw [h3k] at hlt3
+  exact ⟨rfl, hlt3⟩
+
+private theorem reduceAcc160_toNat {x : Acc160} {k : Nat}
+    (hx : x.val < k * 2 ^ 128) (hk : k ≤ 2 ^ 32 - 1) :
+    (reduceAcc160 x).toNat = x.val % modulus :=
+  Goldilocks.reduce160_toNat x.lo x.hi x.ov
+    (Nat.lt_of_lt_of_le (Acc160.ov_lt_of_val_lt hx) hk)
 
 private theorem modEq_c0 {x0 x1 x2 x3 x4 y0 y1 y2 y3 y4 : Nat}
     (h0 : x0 % modulus = y0 % modulus) (h1 : x1 % modulus = y1 % modulus)
@@ -357,13 +542,18 @@ private theorem toNat_mul_c0 (a b : Fp5) :
       (a.c0.toNat * b.c0.toNat +
         3 * ((a.c1.toNat * b.c4.toNat + a.c2.toNat * b.c3.toNat) +
              (a.c3.toNat * b.c2.toNat + a.c4.toNat * b.c1.toNat))) % modulus := by
-  unfold mul; dsimp only
-  rw [Goldilocks.toNat_add, toNat_mul3, Goldilocks.toNat_add, Goldilocks.toNat_add,
-    Goldilocks.toNat_add, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul,
-    Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-  apply modEq_add (Nat.mod_mod _ _)
-  rw [Nat.mod_mod]
-  exact modEq_mul rfl (by rw [Nat.mod_mod]; exact modEq_add4 _ _ _ _)
+  unfold mul mulC0; dsimp only
+  have ⟨hw0, hlt0⟩ := mul160_spec a.c1.val b.c4.val
+  have ⟨hw1, hlt1⟩ := mulAdd160_spec hlt0 (by decide) a.c2.val b.c3.val
+  have ⟨hw2, hlt2⟩ := mulAdd160_spec hlt1 (by decide) a.c3.val b.c2.val
+  have ⟨hw3, hlt3⟩ := mulAdd160_spec hlt2 (by decide) a.c4.val b.c1.val
+  have ⟨hm3, hltm3⟩ := mul3_160_spec hlt3 (by decide)
+  have ⟨hp0, hltp0⟩ := mul160_spec a.c0.val b.c0.val
+  have ⟨hsum, hltS⟩ := add160_spec hltp0 hltm3 (by decide)
+  rw [reduceAcc160_toNat hltS (by decide), hsum, hp0, hm3, hw3, hw2, hw1, hw0,
+    Nat.add_assoc (a.c1.val.toNat * b.c4.val.toNat + a.c2.val.toNat * b.c3.val.toNat)]
+  exact modEq_c0 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+    (modEq_val_mul _ _) (modEq_val_mul _ _)
 
 private theorem toNat_mul_c1 (a b : Fp5) :
     (mul a b).c1.toNat =
@@ -371,24 +561,32 @@ private theorem toNat_mul_c1 (a b : Fp5) :
         3 * ((a.c2.toNat * b.c4.toNat + a.c3.toNat * b.c3.toNat) +
              a.c4.toNat * b.c2.toNat)) % modulus := by
   unfold mul; dsimp only
-  rw [Goldilocks.toNat_add, Goldilocks.toNat_add, toNat_mul3, Goldilocks.toNat_add,
-    Goldilocks.toNat_add, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul,
-    Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-  apply modEq_add
-  · rw [Nat.mod_mod]; exact modEq_add2 _ _
-  · rw [Nat.mod_mod]; exact modEq_mul rfl (by rw [Nat.mod_mod]; exact modEq_add3 _ _ _)
+  have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val b.c1.val
+  have ⟨hu1, hltu1⟩ := mulAdd160_spec hltu0 (by decide) a.c1.val b.c0.val
+  have ⟨hw0, hltw0⟩ := mul160_spec a.c2.val b.c4.val
+  have ⟨hw1, hltw1⟩ := mulAdd160_spec hltw0 (by decide) a.c3.val b.c3.val
+  have ⟨hw2, hltw2⟩ := mulAdd160_spec hltw1 (by decide) a.c4.val b.c2.val
+  have ⟨hm3, hltm3⟩ := mul3_160_spec hltw2 (by decide)
+  have ⟨hsum, hltS⟩ := add160_spec hltu1 hltm3 (by decide)
+  rw [reduceAcc160_toNat hltS (by decide), hsum, hu1, hu0, hm3, hw2, hw1, hw0]
+  exact modEq_c1 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+    (modEq_val_mul _ _) (modEq_val_mul _ _)
 
 private theorem toNat_mul_c2 (a b : Fp5) :
     (mul a b).c2.toNat =
       (((a.c0.toNat * b.c2.toNat + a.c1.toNat * b.c1.toNat) + a.c2.toNat * b.c0.toNat) +
         3 * (a.c3.toNat * b.c4.toNat + a.c4.toNat * b.c3.toNat)) % modulus := by
   unfold mul; dsimp only
-  rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add, toNat_mul3,
-    Goldilocks.toNat_add, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul,
-    Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-  apply modEq_add
-  · rw [Nat.mod_mod]; exact modEq_add3 _ _ _
-  · rw [Nat.mod_mod]; exact modEq_mul rfl (by rw [Nat.mod_mod]; exact modEq_add2 _ _)
+  have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val b.c2.val
+  have ⟨hu1, hltu1⟩ := mulAdd160_spec hltu0 (by decide) a.c1.val b.c1.val
+  have ⟨hu2, hltu2⟩ := mulAdd160_spec hltu1 (by decide) a.c2.val b.c0.val
+  have ⟨hw0, hltw0⟩ := mul160_spec a.c3.val b.c4.val
+  have ⟨hw1, hltw1⟩ := mulAdd160_spec hltw0 (by decide) a.c4.val b.c3.val
+  have ⟨hm3, hltm3⟩ := mul3_160_spec hltw1 (by decide)
+  have ⟨hsum, hltS⟩ := add160_spec hltu2 hltm3 (by decide)
+  rw [reduceAcc160_toNat hltS (by decide), hsum, hu2, hu1, hu0, hm3, hw1, hw0]
+  exact modEq_c2 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+    (modEq_val_mul _ _) (modEq_val_mul _ _)
 
 private theorem toNat_mul_c3 (a b : Fp5) :
     (mul a b).c3.toNat =
@@ -396,12 +594,17 @@ private theorem toNat_mul_c3 (a b : Fp5) :
         (a.c2.toNat * b.c1.toNat + a.c3.toNat * b.c0.toNat)) +
         3 * (a.c4.toNat * b.c4.toNat)) % modulus := by
   unfold mul; dsimp only
-  rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add,
-    toNat_mul3, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul,
-    Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-  apply modEq_add
-  · rw [Nat.mod_mod]; exact modEq_add4 _ _ _ _
-  · rw [Nat.mod_mod]; exact modEq_mul rfl (Nat.mod_mod _ _)
+  have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val b.c3.val
+  have ⟨hu1, hltu1⟩ := mulAdd160_spec hltu0 (by decide) a.c1.val b.c2.val
+  have ⟨hu2, hltu2⟩ := mulAdd160_spec hltu1 (by decide) a.c2.val b.c1.val
+  have ⟨hu3, hltu3⟩ := mulAdd160_spec hltu2 (by decide) a.c3.val b.c0.val
+  have ⟨hw0, hltw0⟩ := mul160_spec a.c4.val b.c4.val
+  have ⟨hm3, hltm3⟩ := mul3_160_spec hltw0 (by decide)
+  have ⟨hsum, hltS⟩ := add160_spec hltu3 hltm3 (by decide)
+  rw [reduceAcc160_toNat hltS (by decide), hsum, hu3, hu2, hu1, hu0, hm3, hw0,
+    Nat.add_assoc (a.c0.val.toNat * b.c3.val.toNat + a.c1.val.toNat * b.c2.val.toNat)]
+  exact modEq_c3 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+    (modEq_val_mul _ _) (modEq_val_mul _ _)
 
 private theorem toNat_mul_c4 (a b : Fp5) :
     (mul a b).c4.toNat =
@@ -409,12 +612,15 @@ private theorem toNat_mul_c4 (a b : Fp5) :
         (a.c2.toNat * b.c2.toNat + a.c3.toNat * b.c1.toNat)) +
         a.c4.toNat * b.c0.toNat) % modulus := by
   unfold mul; dsimp only
-  rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add,
-    Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul,
-    Goldilocks.toNat_mul]
-  apply modEq_add
-  · rw [Nat.mod_mod]; exact modEq_add4 _ _ _ _
-  · exact Nat.mod_mod _ _
+  have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val b.c4.val
+  have ⟨hu1, hltu1⟩ := mulAdd160_spec hltu0 (by decide) a.c1.val b.c3.val
+  have ⟨hu2, hltu2⟩ := mulAdd160_spec hltu1 (by decide) a.c2.val b.c2.val
+  have ⟨hu3, hltu3⟩ := mulAdd160_spec hltu2 (by decide) a.c3.val b.c1.val
+  have ⟨hu4, hltu4⟩ := mulAdd160_spec hltu3 (by decide) a.c4.val b.c0.val
+  rw [reduceAcc160_toNat hltu4 (by decide), hu4, hu3, hu2, hu1, hu0,
+    Nat.add_assoc (a.c0.val.toNat * b.c4.val.toNat + a.c1.val.toNat * b.c3.val.toNat)]
+  exact modEq_c4 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+    (modEq_val_mul _ _) (modEq_val_mul _ _)
 
 /-! ## Ring Laws via `Goldilocks` Component Algebra -/
 
@@ -507,41 +713,95 @@ theorem sqr_eq_mul (a : Fp5) : sqr a = mul a a := by
   have hm : ∀ u v : Nat, u * v = v * u := Nat.mul_comm
   apply ext_of_toNat (canonical_sqr a) (canonical_mul a a)
   · rw [toNat_mul_c0]; unfold sqr; dsimp only
-    rw [Goldilocks.toNat_add, toNat_mul3, Goldilocks.toNat_add, Goldilocks.toNat_add,
-      Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-    apply modEq_add (Nat.mod_mod _ _)
-    rw [Nat.mod_mod]
-    apply modEq_mul rfl
-    rw [Nat.mod_mod, modEq_add4]
-    congr 1; rw [hm a.c4.toNat a.c1.toNat, hm a.c3.toNat a.c2.toNat]; omega
+    have ⟨hp0, hltp0⟩ := mul160_spec a.c0.val a.c0.val
+    have ⟨hw0, hltw0⟩ := mul160_spec a.c1.val a.c4.val
+    have ⟨hw1, hltw1⟩ := mulAdd160_spec hltw0 (by decide) a.c2.val a.c3.val
+    have ⟨hd, hltd⟩ := dbl160_spec hltw1 (by decide)
+    have ⟨hm3, hltm3⟩ := mul3_160_spec hltd (by decide)
+    have ⟨hsum, hltS⟩ := add160_spec hltp0 hltm3 (by decide)
+    rw [reduceAcc160_toNat hltS (by decide), hsum, hp0, hm3, hd, hw1, hw0]
+    have hrearr :
+        a.c0.val.toNat * a.c0.val.toNat +
+          3 * (2 * (a.c1.val.toNat * a.c4.val.toNat + a.c2.val.toNat * a.c3.val.toNat)) =
+        a.c0.val.toNat * a.c0.val.toNat +
+          3 * ((a.c1.val.toNat * a.c4.val.toNat + a.c2.val.toNat * a.c3.val.toNat) +
+               (a.c3.val.toNat * a.c2.val.toNat + a.c4.val.toNat * a.c1.val.toNat)) := by
+      rw [hm a.c3.val.toNat a.c2.val.toNat, hm a.c4.val.toNat a.c1.val.toNat]; omega
+    rw [hrearr]
+    exact modEq_c0 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+      (modEq_val_mul _ _) (modEq_val_mul _ _)
   · rw [toNat_mul_c1]; unfold sqr; dsimp only
-    rw [Goldilocks.toNat_add, Goldilocks.toNat_add, toNat_mul3, Goldilocks.toNat_add,
-      Goldilocks.toNat_add, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-    apply modEq_add
-    · rw [Nat.mod_mod, modEq_add2]; congr 1; rw [hm a.c1.toNat a.c0.toNat]
-    · rw [Nat.mod_mod]; apply modEq_mul rfl; rw [Nat.mod_mod, modEq_add3]
-      congr 1; rw [hm a.c4.toNat a.c2.toNat]; omega
+    have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val a.c1.val
+    have ⟨hdu, hltdu⟩ := dbl160_spec hltu0 (by decide)
+    have ⟨hw0, hltw0⟩ := mul160_spec a.c2.val a.c4.val
+    have ⟨hdw, hltdw⟩ := dbl160_spec hltw0 (by decide)
+    have ⟨hw1, hltw1⟩ := mulAdd160_spec hltdw (by decide) a.c3.val a.c3.val
+    have ⟨hm3, hltm3⟩ := mul3_160_spec hltw1 (by decide)
+    have ⟨hsum, hltS⟩ := add160_spec hltdu hltm3 (by decide)
+    rw [reduceAcc160_toNat hltS (by decide), hsum, hdu, hu0, hm3, hw1, hdw, hw0]
+    have hrearr :
+        2 * (a.c0.val.toNat * a.c1.val.toNat) +
+          3 * (2 * (a.c2.val.toNat * a.c4.val.toNat) + a.c3.val.toNat * a.c3.val.toNat) =
+        (a.c0.val.toNat * a.c1.val.toNat + a.c1.val.toNat * a.c0.val.toNat) +
+          3 * ((a.c2.val.toNat * a.c4.val.toNat + a.c3.val.toNat * a.c3.val.toNat) +
+               a.c4.val.toNat * a.c2.val.toNat) := by
+      rw [hm a.c1.val.toNat a.c0.val.toNat, hm a.c4.val.toNat a.c2.val.toNat]; omega
+    rw [hrearr]
+    exact modEq_c1 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+      (modEq_val_mul _ _) (modEq_val_mul _ _)
   · rw [toNat_mul_c2]; unfold sqr; dsimp only
-    rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add, toNat_mul3,
-      Goldilocks.toNat_add, Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-    apply modEq_add
-    · rw [Nat.mod_mod, modEq_add3]; congr 1; rw [hm a.c2.toNat a.c0.toNat]; omega
-    · rw [Nat.mod_mod]; apply modEq_mul rfl; rw [Nat.mod_mod, modEq_add2]
-      congr 1; rw [hm a.c4.toNat a.c3.toNat]
+    have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val a.c2.val
+    have ⟨hdu, hltdu⟩ := dbl160_spec hltu0 (by decide)
+    have ⟨hu1, hltu1⟩ := mulAdd160_spec hltdu (by decide) a.c1.val a.c1.val
+    have ⟨hw0, hltw0⟩ := mul160_spec a.c3.val a.c4.val
+    have ⟨hdw, hltdw⟩ := dbl160_spec hltw0 (by decide)
+    have ⟨hm3, hltm3⟩ := mul3_160_spec hltdw (by decide)
+    have ⟨hsum, hltS⟩ := add160_spec hltu1 hltm3 (by decide)
+    rw [reduceAcc160_toNat hltS (by decide), hsum, hu1, hdu, hu0, hm3, hdw, hw0]
+    have hrearr :
+        2 * (a.c0.val.toNat * a.c2.val.toNat) + a.c1.val.toNat * a.c1.val.toNat +
+          3 * (2 * (a.c3.val.toNat * a.c4.val.toNat)) =
+        ((a.c0.val.toNat * a.c2.val.toNat + a.c1.val.toNat * a.c1.val.toNat) +
+          a.c2.val.toNat * a.c0.val.toNat) +
+          3 * (a.c3.val.toNat * a.c4.val.toNat + a.c4.val.toNat * a.c3.val.toNat) := by
+      rw [hm a.c2.val.toNat a.c0.val.toNat, hm a.c4.val.toNat a.c3.val.toNat]; omega
+    rw [hrearr]
+    exact modEq_c2 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+      (modEq_val_mul _ _) (modEq_val_mul _ _)
   · rw [toNat_mul_c3]; unfold sqr; dsimp only
-    rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add, toNat_mul3,
-      Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-    apply modEq_add
-    · rw [Nat.mod_mod, modEq_add4]
-      congr 1; rw [hm a.c3.toNat a.c0.toNat, hm a.c2.toNat a.c1.toNat]; omega
-    · rw [Nat.mod_mod]; exact modEq_mul rfl (Nat.mod_mod _ _)
+    have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val a.c3.val
+    have ⟨hu1, hltu1⟩ := mulAdd160_spec hltu0 (by decide) a.c1.val a.c2.val
+    have ⟨hdu, hltdu⟩ := dbl160_spec hltu1 (by decide)
+    have ⟨hw0, hltw0⟩ := mul160_spec a.c4.val a.c4.val
+    have ⟨hm3, hltm3⟩ := mul3_160_spec hltw0 (by decide)
+    have ⟨hsum, hltS⟩ := add160_spec hltdu hltm3 (by decide)
+    rw [reduceAcc160_toNat hltS (by decide), hsum, hdu, hu1, hu0, hm3, hw0]
+    have hrearr :
+        2 * (a.c0.val.toNat * a.c3.val.toNat + a.c1.val.toNat * a.c2.val.toNat) +
+          3 * (a.c4.val.toNat * a.c4.val.toNat) =
+        ((a.c0.val.toNat * a.c3.val.toNat + a.c1.val.toNat * a.c2.val.toNat) +
+          (a.c2.val.toNat * a.c1.val.toNat + a.c3.val.toNat * a.c0.val.toNat)) +
+          3 * (a.c4.val.toNat * a.c4.val.toNat) := by
+      rw [hm a.c2.val.toNat a.c1.val.toNat, hm a.c3.val.toNat a.c0.val.toNat]; omega
+    rw [hrearr]
+    exact modEq_c3 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+      (modEq_val_mul _ _) (modEq_val_mul _ _)
   · rw [toNat_mul_c4]; unfold sqr; dsimp only
-    rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Goldilocks.toNat_add,
-      Goldilocks.toNat_mul, Goldilocks.toNat_mul, Goldilocks.toNat_mul]
-    have h4 := modEq_add4 (a.c0.toNat * a.c4.toNat) (a.c1.toNat * a.c3.toNat)
-      (a.c0.toNat * a.c4.toNat) (a.c1.toNat * a.c3.toNat)
-    rw [Nat.add_mod_mod, Nat.add_mod _ (a.c2.toNat * a.c2.toNat), Nat.mod_mod, h4, ← Nat.add_mod]
-    congr 1; rw [hm a.c4.toNat a.c0.toNat, hm a.c3.toNat a.c1.toNat]; omega
+    have ⟨hu0, hltu0⟩ := mul160_spec a.c0.val a.c4.val
+    have ⟨hu1, hltu1⟩ := mulAdd160_spec hltu0 (by decide) a.c1.val a.c3.val
+    have ⟨hdu, hltdu⟩ := dbl160_spec hltu1 (by decide)
+    have ⟨hu2, hltu2⟩ := mulAdd160_spec hltdu (by decide) a.c2.val a.c2.val
+    rw [reduceAcc160_toNat hltu2 (by decide), hu2, hdu, hu1, hu0]
+    have hrearr :
+        2 * (a.c0.val.toNat * a.c4.val.toNat + a.c1.val.toNat * a.c3.val.toNat) +
+          a.c2.val.toNat * a.c2.val.toNat =
+        ((a.c0.val.toNat * a.c4.val.toNat + a.c1.val.toNat * a.c3.val.toNat) +
+          (a.c2.val.toNat * a.c2.val.toNat + a.c3.val.toNat * a.c1.val.toNat)) +
+          a.c4.val.toNat * a.c0.val.toNat := by
+      rw [hm a.c3.val.toNat a.c1.val.toNat, hm a.c4.val.toNat a.c0.val.toNat]; omega
+    rw [hrearr]
+    exact modEq_c4 (modEq_val_mul _ _) (modEq_val_mul _ _) (modEq_val_mul _ _)
+      (modEq_val_mul _ _) (modEq_val_mul _ _)
 
 theorem zero_mul (a : Fp5) : mul zero a = zero := by
   apply ext_of_toNat (canonical_mul zero a) canonical_zero

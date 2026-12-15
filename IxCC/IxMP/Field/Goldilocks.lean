@@ -96,6 +96,21 @@ def ofNat (n : Nat) : Goldilocks := ⟨UInt64.ofNat (n % modulus)⟩
   let r := if c < 1 then s else s + EPSILON
   ⟨canonicalizeU64 r⟩
 
+/-- Reduce a 160-bit integer `lo + hi * 2^64 + ov * 2^128` (`ov < 2^32 - 1`) modulo `p` via
+`ε`-folding: `2^64 ≡ ε`, `2^96 ≡ -1`, `2^128 ≡ -2^32 (mod p)`, so
+`lo + hi_lo * 2^64 + hi_hi * 2^96 + ov * 2^128 ≡ lo - (hi_hi + ov * 2^32) + hi_lo * ε`. -/
+@[inline] def reduce160 (lo hi ov : UInt64) : Goldilocks :=
+  let hiLo := lo32 hi
+  let hiHi := hi32 hi
+  let subTerm := hiHi ||| (ov <<< 32)
+  let d := lo - subTerm
+  let d' := if lo < subTerm then d - EPSILON else d
+  let t := hiLo * EPSILON
+  let s := d' + t
+  let c := addCarryOut d' t 0
+  let r := if c < 1 then s else s + EPSILON
+  ⟨canonicalizeU64 r⟩
+
 /-- Multiplication modulo `p` using 64×64→128 wide product + `ε`-folding. -/
 @[inline] def mul (a b : Goldilocks) : Goldilocks :=
   reduce128 (mulWideLo a.val b.val) (mulWideHi a.val b.val)
@@ -403,6 +418,149 @@ theorem toNat_reduce128 (lo hi : UInt64) :
   rw [Nat.add_mod (d'.toNat + (lo32 hi * EPSILON).toNat),
     Nat.add_mod (lo.toNat + hi.toNat * 2 ^ 64)] at heq
   have hC := Nat.mod_lt (hi32 hi).toNat (by decide : 0 < modulus)
+  dsimp only [modulus, goldilocksMod] at hA hB hC heq ⊢
+  omega
+
+private theorem lor_shift32_eq_add {x y : Nat} (hx : x < 2 ^ 32) :
+    x ||| (y * 2 ^ 32) = x + y * 2 ^ 32 := by
+  apply Nat.eq_of_testBit_eq
+  intro j
+  rw [Nat.mul_comm y (2 ^ 32), Nat.add_comm x, Nat.testBit_or]
+  have hx' : x = 2 ^ 32 * 0 + x := by rw [Nat.mul_zero, Nat.zero_add]
+  have hy' : 2 ^ 32 * y = 2 ^ 32 * y + 0 := (Nat.add_zero _).symm
+  conv => lhs; rw [hx', hy']
+  rw [Nat.testBit_two_pow_mul_add 0 hx, Nat.testBit_two_pow_mul_add y (by decide : 0 < 2 ^ 32),
+    Nat.testBit_two_pow_mul_add y hx]
+  by_cases hj : j < 32
+  · rw [ite_eq_left hj, ite_eq_left hj, ite_eq_left hj, Nat.zero_testBit, Bool.or_false]
+  · rw [ite_eq_right hj, ite_eq_right hj, ite_eq_right hj, Nat.zero_testBit, Bool.false_or]
+
+theorem reduce160_canonical (lo hi ov : UInt64) : (reduce160 lo hi ov).Canonical :=
+  canonicalizeU64_lt _
+
+theorem reduce160_toNat (lo hi ov : UInt64) (hov : ov.toNat < 2 ^ 32 - 1) :
+    (reduce160 lo hi ov).toNat =
+      (lo.toNat + hi.toNat * 2 ^ 64 + ov.toNat * 2 ^ 128) % modulus := by
+  unfold reduce160 toNat
+  dsimp only
+  rw [canonicalizeU64_toNat, Nat.mod_mod]
+  have hloLt := UInt64.toNat_lt lo
+  have hhiLt := UInt64.toNat_lt hi
+  have hhiLo := lo32_toNat hi
+  have hhiHi := hi32_toNat hi
+  have hhiLoLt : (lo32 hi).toNat < 2 ^ 32 := by omega
+  have hhiHiLt : (hi32 hi).toNat < 2 ^ 32 := by omega
+  let subTerm : UInt64 := hi32 hi ||| (ov <<< 32)
+  have hovShl : (ov <<< 32).toNat = ov.toNat * 2 ^ 32 := by
+    rw [toNat_shl ov 32 (by decide), show (32 : UInt64).toNat = 32 from rfl]
+    exact Nat.mod_eq_of_lt (by omega)
+  have hsubN : subTerm.toNat = (hi32 hi).toNat + ov.toNat * 2 ^ 32 := by
+    dsimp only [subTerm]
+    rw [UInt64.toNat_or, hovShl]
+    exact lor_shift32_eq_add hhiHiLt
+  have hsubLt : subTerm.toNat ≤ 2 ^ 64 - 2 ^ 32 - 1 := by omega
+  have htN : (lo32 hi * EPSILON).toNat = (lo32 hi).toNat * (2 ^ 32 - 1) := by
+    rw [UInt64.toNat_mul, epsilon_toNat]
+    have hmul : (lo32 hi).toNat * (2 ^ 32 - 1) < 2 ^ 64 := by
+      have := Nat.mul_le_mul (Nat.le_of_lt_succ (by omega : (lo32 hi).toNat < 2 ^ 32))
+        (Nat.le_refl (2 ^ 32 - 1))
+      omega
+    exact Nat.mod_eq_of_lt hmul
+  have htLt : (lo32 hi * EPSILON).toNat ≤ 2 ^ 64 - 2 ^ 33 + 1 := by
+    rw [htN]
+    have h1 : (lo32 hi).toNat ≤ 2 ^ 32 - 1 := by omega
+    have := Nat.mul_le_mul_right (2 ^ 32 - 1) h1
+    omega
+  -- `d'` satisfies `d' + subTerm ≡ lo (mod p)` and `d' < 2^64`.
+  let d' : UInt64 := if lo < subTerm then lo - subTerm - EPSILON else lo - subTerm
+  have hd'Lt := UInt64.toNat_lt d'
+  have hd'Eq : (d'.toNat + subTerm.toNat) % modulus = lo.toNat % modulus := by
+    dsimp only [d']
+    by_cases hlt : lo < subTerm
+    · have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
+      rw [ite_eq_left hlt, UInt64.toNat_sub, UInt64.toNat_sub, epsilon_toNat]
+      dsimp only [modulus, goldilocksMod]
+      omega
+    · have hge' := mt UInt64.lt_iff_toNat_lt.mpr hlt
+      rw [ite_eq_right hlt, UInt64.toNat_sub]
+      dsimp only [modulus, goldilocksMod]
+      omega
+  -- `r` satisfies `r ≡ d' + t (mod p)`.
+  have hc := addCarryOut_toNat d' (lo32 hi * EPSILON) 0
+  rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at hc
+  have hrEq : (if addCarryOut d' (lo32 hi * EPSILON) 0 < 1 then d' + lo32 hi * EPSILON
+      else d' + lo32 hi * EPSILON + EPSILON).toNat % modulus =
+      (d'.toNat + (lo32 hi * EPSILON).toNat) % modulus := by
+    by_cases hc0 : addCarryOut d' (lo32 hi * EPSILON) 0 < 1
+    · rw [ite_eq_left hc0, UInt64.toNat_add]
+      have hcz := (carry_zero_lt_one _).mp hc0
+      rw [hcz] at hc
+      have hsum : d'.toNat + (lo32 hi * EPSILON).toNat < 2 ^ 64 := by omega
+      rw [Nat.mod_eq_of_lt hsum]
+    · rw [ite_eq_right hc0, UInt64.toNat_add, UInt64.toNat_add, epsilon_toNat]
+      have hcNe := mt (carry_zero_lt_one _).mpr hc0
+      have hsum : 2 ^ 64 ≤ d'.toNat + (lo32 hi * EPSILON).toNat := by omega
+      have hsumHi : d'.toNat + (lo32 hi * EPSILON).toNat ≤ 2 * 2 ^ 64 - 2 ^ 33 := by omega
+      have hmod1 : (d'.toNat + (lo32 hi * EPSILON).toNat) % 2 ^ 64 =
+          d'.toNat + (lo32 hi * EPSILON).toNat - 2 ^ 64 := by omega
+      rw [hmod1]
+      dsimp only [modulus, goldilocksMod]
+      omega
+  change (if addCarryOut d' (lo32 hi * EPSILON) 0 < 1 then d' + lo32 hi * EPSILON
+      else d' + lo32 hi * EPSILON + EPSILON).toNat % modulus = _
+  rw [hrEq]
+  -- Combine `d' + subTerm ≡ lo (mod p)` with `2^64 ≡ ε`, `2^96 + 1 ≡ 0`, `2^128 + 2^32 ≡ 0`.
+  have hhiSplit : hi.toNat = (lo32 hi).toNat + (hi32 hi).toNat * 2 ^ 32 := by omega
+  have h1 : (d'.toNat + (lo32 hi * EPSILON).toNat + subTerm.toNat) % modulus =
+      (lo.toNat + (lo32 hi).toNat * (2 ^ 32 - 1)) % modulus := by
+    rw [htN, show d'.toNat + (lo32 hi).toNat * (2 ^ 32 - 1) + subTerm.toNat =
+      (d'.toNat + subTerm.toNat) + (lo32 hi).toNat * (2 ^ 32 - 1) by omega,
+      Nat.add_mod, hd'Eq, ← Nat.add_mod]
+  have h2 : (lo.toNat + hi.toNat * 2 ^ 64 + ov.toNat * 2 ^ 128 + subTerm.toNat) % modulus =
+      (lo.toNat + (lo32 hi).toNat * (2 ^ 32 - 1)) % modulus := by
+    rw [hhiSplit, hsubN, Nat.add_mul, Nat.mul_assoc]
+    have h64 : 2 ^ 64 = modulus + (2 ^ 32 - 1) := by decide
+    have h96 : 2 ^ 32 * 2 ^ 64 + 1 = modulus * (2 ^ 32 + 1) := by decide
+    have h128 : 2 ^ 128 + 2 ^ 32 = modulus * (2 ^ 64 + 2 ^ 32) := by decide
+    have hrew : lo.toNat +
+        ((lo32 hi).toNat * 2 ^ 64 + (hi32 hi).toNat * (2 ^ 32 * 2 ^ 64)) +
+        ov.toNat * 2 ^ 128 + ((hi32 hi).toNat + ov.toNat * 2 ^ 32) =
+        (lo.toNat + (lo32 hi).toNat * (2 ^ 32 - 1)) +
+        ((lo32 hi).toNat + (hi32 hi).toNat * (2 ^ 32 + 1) +
+          ov.toNat * (2 ^ 64 + 2 ^ 32)) * modulus := by
+      have hm1 : (lo32 hi).toNat * 2 ^ 64 =
+          (lo32 hi).toNat * modulus + (lo32 hi).toNat * (2 ^ 32 - 1) := by
+        rw [h64, Nat.mul_add]
+      have hm2 : (hi32 hi).toNat * (2 ^ 32 * 2 ^ 64) + (hi32 hi).toNat =
+          (hi32 hi).toNat * (2 ^ 32 + 1) * modulus := by
+        calc (hi32 hi).toNat * (2 ^ 32 * 2 ^ 64) + (hi32 hi).toNat
+          _ = (hi32 hi).toNat * (2 ^ 32 * 2 ^ 64 + 1) := by rw [Nat.mul_add, Nat.mul_one]
+          _ = (hi32 hi).toNat * (modulus * (2 ^ 32 + 1)) := by rw [h96]
+          _ = (hi32 hi).toNat * (2 ^ 32 + 1) * modulus := by
+            rw [Nat.mul_comm modulus (2 ^ 32 + 1), Nat.mul_assoc]
+      have hm3 : ov.toNat * 2 ^ 128 + ov.toNat * 2 ^ 32 =
+          ov.toNat * (2 ^ 64 + 2 ^ 32) * modulus := by
+        calc ov.toNat * 2 ^ 128 + ov.toNat * 2 ^ 32
+          _ = ov.toNat * (2 ^ 128 + 2 ^ 32) := (Nat.mul_add _ _ _).symm
+          _ = ov.toNat * (modulus * (2 ^ 64 + 2 ^ 32)) := by rw [h128]
+          _ = ov.toNat * (2 ^ 64 + 2 ^ 32) * modulus := by
+            rw [Nat.mul_comm modulus (2 ^ 64 + 2 ^ 32), Nat.mul_assoc]
+      have hgroup : ∀ a b1 b2 c d e : Nat,
+          a + (b1 + b2) + c + (d + e) = a + b1 + (b2 + d) + (c + e) := fun _ _ _ _ _ _ => by
+        omega
+      rw [hgroup, hm1, hm2, hm3, Nat.add_mul, Nat.add_mul]
+      omega
+    rw [hrew, Nat.add_mul_mod_self_right]
+  have heq : (d'.toNat + (lo32 hi * EPSILON).toNat + subTerm.toNat) % modulus =
+      (lo.toNat + hi.toNat * 2 ^ 64 + ov.toNat * 2 ^ 128 + subTerm.toNat) % modulus :=
+    h1.trans h2.symm
+  -- Cancel `subTerm.toNat` modulo `modulus`.
+  have hA := Nat.mod_lt (d'.toNat + (lo32 hi * EPSILON).toNat) (by decide : 0 < modulus)
+  have hB := Nat.mod_lt (lo.toNat + hi.toNat * 2 ^ 64 + ov.toNat * 2 ^ 128)
+    (by decide : 0 < modulus)
+  rw [Nat.add_mod (d'.toNat + (lo32 hi * EPSILON).toNat),
+    Nat.add_mod (lo.toNat + hi.toNat * 2 ^ 64 + ov.toNat * 2 ^ 128)] at heq
+  have hC := Nat.mod_lt subTerm.toNat (by decide : 0 < modulus)
   dsimp only [modulus, goldilocksMod] at hA hB hC heq ⊢
   omega
 

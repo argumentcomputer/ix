@@ -92,6 +92,29 @@ private def red128Pairs : List (UInt64 × UInt64) :=
   r.val.toNat < glP &&
   r.val.toNat == (lo.toNat + hi.toNat * 2 ^ 64) % glP
 
+private def maxOv160 : UInt64 := 0xFFFFFFFE
+
+private def red160Triples : List (UInt64 × UInt64 × UInt64) :=
+  [ (0, 0, 0)
+  , (u64Max, u64Max, 0)
+  , (0, 0, 1)
+  , (0, u64Max, 1)
+  , (0, 0, 12)
+  , (u64Max, u64Max, 12)
+  , (0, 0, maxOv160)
+  , (0, u64Max, maxOv160)
+  , (u64Max, u64Max, maxOv160)
+  , (1, 0xFFFFFFFF00000000, maxOv160)
+  , (Goldilocks.MOD_U64 - 1, 0x00000000FFFFFFFF, maxOv160)
+  , (Goldilocks.MOD_U64, Goldilocks.MOD_U64, 0x80000000)
+  , (0xDEADBEEFCAFEBABE, 0x0123456789ABCDEF, 0x76543210)
+  ]
+
+#guard red160Triples.all fun (lo, hi, ov) =>
+  let r := Goldilocks.reduce160 lo hi ov
+  r.val.toNat < glP &&
+  r.val.toNat == (lo.toNat + hi.toNat * 2 ^ 64 + ov.toNat * 2 ^ 128) % glP
+
 /-! ## `Fp5` (`𝔽_p[X] / (X^5 - 3)`) -/
 
 private def fp5X : Fp5 := ⟨⟨0⟩, ⟨1⟩, ⟨0⟩, ⟨0⟩, ⟨0⟩⟩
