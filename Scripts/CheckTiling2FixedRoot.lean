@@ -15,7 +15,8 @@ Evaluates, on the bytes of a committed tiling2 key, the two Booleans of which
 
 The terms are the ones the Mixed-link assembly names (`t2-interface.md` section 16):
 `E` the result of `buildTiling2Mixed` on the hop's own source (`FixedHopKey.program` of the
-predecessor key, at `FixedHopKey.rootEntry`) and the hop's tiling input file,
+predecessor key, at `FixedHopKey.rootEntry`) and the hop's tiling input file with the wide units'
+rows read off the key (`Tiling2Input.withKeyRows`),
 `S := E.base.S`, `wideUnits := E.wideUnits`, `tables := E.base.tables`, the heights read off the
 key (`H := keyHeight sys`, which is `tiling2KeyHeight sys`; `HT t := keyHeight sys (shards + wide units + t)`),
 `sys` from `decodeKey` and `Key.toSystem` (hop 4; `ShippedMixedStrictTransparentHop` and the EP1
@@ -118,7 +119,11 @@ def run (predPath keyPath inputPath : String) (o : Opts) : IO UInt32 := do
   IO.println s!"key: {sys.circuits.size} circuits, log blowup {sys.fri.logBlowup}, committed root {commitHex}"
   out.flush
   let inputJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile inputPath))
-  let input ← IO.ofExcept (Tiling2Input.ofJson inputJson)
+  -- The wide units' row counts are the key's heights of their circuits (the key generator pads a
+  -- wide circuit to a power of two): the input of lane `ladder`'s `hE`, `input.withKeyRows
+  -- (tiling2KeyHeight sys)`; `keyHeight` is `tiling2KeyHeight` (the same body).
+  let input := (← IO.ofExcept (Tiling2Input.ofJson inputJson)).withKeyRows (keyHeight sys)
+  IO.println s!"wide units: caps {input.wide.map (·.cap)}, rows from the key {input.wide.map (·.rows)}"
   let program := MultiStark.StarkShrinkNarrow.FixedHopKey.program pred
   let entry := MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
   -- `prepareWithKey` returns the `Prepared` that `prepare` returns, with the keyed (linear) uniqueness
