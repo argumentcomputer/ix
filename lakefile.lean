@@ -476,6 +476,15 @@ lean_exe «verify-multistark» where
 lean_exe «gen-paper-fixtures» where
   root := `Scripts.GenPaperFixtures
 
+/-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.sh`). A separate executable
+because `ix`'s link closure does not contain `Ix.Cert.MultiStark.BatchLogDeg23`
+(the CLI imports `BatchLogDeg23Core`), and so that the shipped verifier gets no
+diagnostic dependency. Links the same Rust archive as `ix`. -/
+lean_exe «check-pinned-profile» where
+  root := `Scripts.CheckPinnedProfile
+  supportInterpreter := true
+  moreLinkObjs := #[ix_rs_net]
+
 section Tests
 
 lean_lib Tests where
