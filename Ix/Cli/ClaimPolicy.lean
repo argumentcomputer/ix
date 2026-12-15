@@ -623,6 +623,25 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     | _ => some "theorem: none; a standalone binding claim does not establish typing"
   | _ => some "theorem: none; no end-to-end theorem for this verification route"
 
+/-- Whether `theoremLine` names a theorem for `claim` on `route`: its line then begins
+`theorem: <name>`, and otherwise `theorem: none`. `--require-theorem` decides by this function
+of the claim, the route and the verifier, not by searching the printed statement.
+
+It holds only for a `check` or `check-env` claim with no user axioms, no typing assumptions
+and no literal class, accepted by the Lean verifier on the handwritten direct route together
+with a binding proof for its role table (`IxVM.Refinement.Endpoint.circuitComposed`). No other
+route names a theorem. `Tests/Ix/FormalEntryPin.lean` checks that this function and
+`theoremLine` agree on every route. -/
+def theoremApplies (claim : Ix.Claim) (bindingDischarged : Bool) (route : Route)
+    (verifierMode : BatchVerifier.Mode := .lean) : Bool :=
+  verifierMode != .rust &&
+  match claim with
+  | .check ctx _ asm | .checkEnv ctx _ asm =>
+    match route with
+    | .direct => !(ctx.axioms.isSome || asm.isSome || ctx.literalClass) && bindingDischarged
+    | _ => false
+  | _ => false
+
 /-- What `claim` states, for the verifier's report: its kind, its subject, the
 theorem that covers it (`theoremLine`) and its conditions, as indented lines.
 The arguments are `refusal`'s, and `route` how the proof reaches the claim. -/
@@ -775,7 +794,7 @@ def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := 
       checkPinnedLiteralRoles pol default ctx es
   let mode ← BatchVerifier.modeRef.get
   let stmt ← IO.ofExcept (statement claim bindingDischarged assumptionsDischarged tableAdmitted route unestablished mode)
-  if p.hasFlag "require-theorem" && (stmt.splitOn "theorem: none").length > 1 then
+  if p.hasFlag "require-theorem" && !theoremApplies claim bindingDischarged route mode then
     throw (IO.userError "refused: --require-theorem requires a proved soundness theorem covering this verification route")
   return stmt
 
@@ -1190,7 +1209,11 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
   let stmt := if mode == .rust then
       s!"  theorem: none; a Rust verifier alone accepted this proof; no Lean soundness theorem covers it\n{stmt}"
     else stmt
-  if p.hasFlag "require-theorem" && (stmt.splitOn "theorem: none").length > 1 then
+  -- Every dynamic-link form reports `theorem: none` (`statementDynamicBytes`).
+  let covered := match Ix.Claim.de bytes with
+    | .ok c => theoremApplies c bindingDischarged route mode
+    | .error _ => false
+  if p.hasFlag "require-theorem" && !covered then
     throw (IO.userError "refused: --require-theorem requires a proved soundness theorem covering this verification route")
   return stmt
 
