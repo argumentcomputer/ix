@@ -24,7 +24,7 @@ private def readPinned (name pkgPath vkPath : String) : IO ByteArray := do
   IO.println s!"{name} package {identity}, key {digest}"
   return vk
 
-private def checkProfile (name : String) (vk : ByteArray) (cut : Nat) : IO Unit := do
+private def checkProfile (name : String) (vk : ByteArray) (cut expectedWide : Nat) : IO Unit := do
   let some k := decodeKey vk | throw (IO.userError s!"{name} decoding failed")
   let some sys := k.toPinnedSystem | throw (IO.userError s!"{name} has no pinned system")
   let some fam := (templateKey k).toPinnedSystem
@@ -50,7 +50,7 @@ private def checkProfile (name : String) (vk : ByteArray) (cut : Nat) : IO Unit 
     ("keyIxVmC2p23ShapeOkB", keyIxVmC2p23ShapeOkB k, true),
     (s!"lookupWidthsOk({cut},140)", lookupWidthsOk fam cut 140, true),
     (s!"lookupWidthsOk({cut - 1},140)", lookupWidthsOk fam (cut - 1) 140, false),
-    ("nine width-140 lookup sites", wide == 9, true),
+    (s!"{expectedWide} width-140 lookup sites", wide == expectedWide, true),
     ("systemArityOk", systemArityOk (keyChans sys) sys, false),
     ("keyedBalanceOk", keyedBalanceOk k, false),
     ("balanceKeyOk(aiurProfile)", balanceKeyOk Goldilocks.order profile sys, false),
@@ -69,6 +69,6 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "rebuild ix and formal-keys after changing tools/formal-aiur.keys")
   let x ← readPinned compiledIxvmProgram vm vmKey
   let y ← readPinned compiledAggrProgram aggr aggrKey
-  checkProfile compiledIxvmProgram x 70
-  checkProfile compiledAggrProgram y 79
+  checkProfile compiledIxvmProgram x 70 9
+  checkProfile compiledAggrProgram y 79 8
   IO.println "Pinned profile reproduced. Both keys fail the integer channel check."

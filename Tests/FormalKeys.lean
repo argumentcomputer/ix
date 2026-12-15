@@ -83,8 +83,12 @@ def main (args : List String) : IO UInt32 := do
     checkFile "meta_file" metaFile metaHex
     let entries ← IO.ofExcept ((j.getObjVal? "entries").mapError fun e =>
       s!"{manifestPath}: entries: {e}")
+    let expectedProfiles : Array String :=
+      match entries.getObjVal? "stark-balanced-lb5" with
+      | .ok _ => #["balanced-lb5", "fast-lb5", "compact-lb5"]
+      | .error _ => #["balanced", "fast", "compact"]
     for mode in #["stark", "stark-zk"] do
-      for prof in #["balanced", "fast", "compact"] do
+      for prof in expectedProfiles do
         let key := s!"{mode}-{prof}"
         let entry ← IO.ofExcept ((entries.getObjVal? key).mapError fun _ =>
           s!"{manifestPath}: missing entries.{key}")

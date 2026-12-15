@@ -748,9 +748,9 @@ impl GpuTraceSummary {
         },
       }
     }
-    out.cpu_fallback_circuits.sort_by(|a, b| {
-      b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0))
-    });
+    out
+      .cpu_fallback_circuits
+      .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out
   }
 
@@ -2049,12 +2049,8 @@ fn prove_side(
   };
   let run = if texray_enabled() {
     crate::init_tracing(true);
-    tracing_texray::examine(tracing::info_span!(
-      "aiur/prove",
-      label,
-      shard_id
-    ))
-    .in_scope(prove)?
+    tracing_texray::examine(tracing::info_span!("aiur/prove", label, shard_id))
+      .in_scope(prove)?
   } else {
     prove()?
   };

@@ -69,3 +69,25 @@ import IxCCAiur.EvalAbi
 import IxCCAiur.Driver
 import IxCCAiur.GroundCompose
 import IxCCAiur.Audit
+
+/-! # IxCCAiur: Certified Lean-to-Formal-Aiur Compiler
+
+Standalone Lake package (`ix-cc-aiur`) bridging `IxCC.Fir` to Formal Aiur (`Aiur.Modules.Program`)
+so `IxCC` and `IxCK` stay strictly Mathlib-free while `IxCCAiur` composes `IxCC` with `Aiur`
+(Mathlib algebraic field hierarchy). Nothing in `Ix`, `IxCK`, or `IxCC` imports `IxCCAiur`.
+
+### Pipeline & Certified Passes
+1. **Frontend contract (`open scoped Ix.Circuit`):** pure Lean 4 annotations emit sidecar
+   schedules and Tier-2 guesses (`ix compile --circuit-schedule-out --circuit-guesses-out`)
+   without changing Ixon addresses or expanding the TCB.
+2. **Front-half recheck:** `IxCC.Recheck.ingress` / `produceFir` / `runFir` produces a
+   certified `IxCC.Fir.Program`.
+3. **Certified lowering & optimization:** `GuessLower` → `TypedLower` + `Peephole` →
+   `InlineFuse` → `PartialEval` → `FieldLower` / `CompressionIntrinsics` / `WitnessIO`
+   (existential NP advice checked in-circuit), targeting Goldilocks (`IxVM-C` and Endpoint 1
+   STARK shrinker), BN254 `Fr`, or BLS12-381 `Fr` (legacy pairing demonstrations).
+4. **Single-source compiled `IxVM-C` (default in 0.5):** compiles `IxCK` directly into the
+   shipped `IxVM-C` circuit pinned in `tools/formal-aiur.keys` (`ixvm-c`, `ixvm-c-pin`,
+   `aggregation-c`), with `CompiledIxVMClosureManifest` (202 roots, standard Lean axioms only)
+   and all 4 `IxCCAiur.Frontend.*` circuits certified separately. See `IxCCAiur/README.md` for
+   CLI commands and `docs/claims.md` for the exact open adapter/composition assumptions. -/

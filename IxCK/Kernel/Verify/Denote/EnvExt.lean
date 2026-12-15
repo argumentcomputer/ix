@@ -7,7 +7,7 @@ public section
 /-!
 # Denotation across level-preserving environment correspondences
 
-Relocated verbatim from `IxCK/Kernel/TTVerify/EnvSwap.lean` (task #148, T5):
+Relocated verbatim from `IxCK/Kernel/TTVerify/EnvSwap.lean`:
 the denotation reads the environment only through the stored level
 parameters and the two literal guards, so it is invariant across any
 correspondence preserving those — the workhorse of the recursor-group

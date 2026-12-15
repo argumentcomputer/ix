@@ -2651,8 +2651,8 @@ private def chipGroupMetricsOf {FieldTy : Type} [Field FieldTy] [DecidableEq Fie
   let act := Aiur.Optimized.Activation.compile c
   let selector := c.numVars
   -- `maxDeg = 4` fits `constraintCap = 5` (threshold 4), avoiding private/lifted cols for
-  -- `p.degree ≤ 4`; `allowDeg2Enables = false` keeps send/memory enables degree-1 affine so
-  -- non-constant enables are isolated as private columns matching `Grouping/Compile.lean`.
+  -- `p.degree ≤ 4`. Match `Grouping/Compile.lean` with `allowDeg2Enables = false` so send/memory
+  -- enables stay unconditionally private for in-circuit `StarkVerifier::circuit_row_weights`.
   let constraintCap := if maxDeg > 3 then 5 else 3
   let args : List (Aiur.Circuit.ArithExpr FieldTy) :=
     match Aiur.Optimized.Grouping.messages (fun _ => .ok 0) act with
@@ -7267,7 +7267,24 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
     (c.name, c.numVars, c.sends.length, c.memory.length)
   if l.entry == "IxVM::verify_claim" then
     if let some rows := autoGroupProfile.rows? then
-      IO.ofExcept (checkIxvmProfile (artifact.unmerged.chips.map (·.name)) rows)
+      let chipNames := artifact.unmerged.chips.map (·.name)
+      -- Include pre-fusion function names (eliminated by PGO-guided `InlineFuse`) and
+      -- high-miss `Prog::f<fid>_slow` wrappers (eliminated by PGO-guided `PtrEqReflect`),
+      -- so a fresh Pass-1 PGO profile that triggers both passes is accepted while stale or
+      -- shifted profiles remain rejected.
+      let preFuseNames :=
+        match l.loweredPreFuse? with
+        | some lp => lp.program.functions.map fun f => "Prog::" ++ f.name
+        | none => []
+      let prunedSlowNames :=
+        chipNames.filterMap fun nm =>
+          if nm.startsWith "Prog::f" then
+            match ((nm.drop 7).toString).toNat? with
+            | some fid =>
+              if PtrEqReflect.isHighMissPtrEq rows fid then some (nm ++ "_slow") else none
+            | none => none
+          else none
+      IO.ofExcept (checkIxvmProfile (chipNames ++ preFuseNames ++ prunedSlowNames) rows)
   let maxPlanDeg := if artifact.config.maxDegree ≥ 4 then 5 else 3
   let physChipList := physical.system.chips
   let physChips := physChipList.map fun c =>
@@ -7353,11 +7370,12 @@ def resolveCertifiedGroupsIO (l : TypedLinked) (sched : Schedule.CircuitSchedule
 * With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
   via `Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
   `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`).
-* For all certified builds (`S8-06`), invokes the pure, formally specified
-  **`Aiur.Trace.exportPreparedPlanWithVectorize`** (when `vectorize.isActive`, `lanes ≤ 16`)
-  or **`Aiur.Trace.exportPreparedPlanWithEncoding`** + **`Aiur.Artifact.package`** (when
-  non-vectorized, matching `Ix.Cert.ProgramBridge.encodeCompiledIxVMPackagePerChip` bit-for-bit
-  so `checkCompiledIxVMPackageBytesPerChip pc execution bytes = true` holds on the emitted `.ixa`)
+* For all certified builds (`S8-06`, `maxDegree? = none`, `kind = .program`), invokes the
+  pure, formally specified **`Aiur.Trace.exportPreparedPlanWithVectorize`** (when
+  `vectorize.isActive`, `lanes ≤ 16`) or **`Aiur.Trace.exportPreparedPlanWithEncoding`** +
+  **`Aiur.Artifact.package`** (when non-vectorized, matching
+  `Ix.Cert.ProgramBridge.encodeCompiledIxVMPackagePerChip` bit-for-bit so
+  `checkCompiledIxVMPackageBytesPerChip pc execution bytes = true` holds on the emitted `.ixa`)
   directly via `IO.ofExcept` rather than an unverified timed `IO` mirror. -/
 def compileTypedPackageCertifiedIO (l : TypedLinked)
     (sched : Schedule.CircuitSchedule := {})
@@ -9502,6 +9520,11 @@ theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Sh
       | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
          exact congrArg TypedLower.LoweredProgram.cert h.1.symm)
 
+/- The row profile of a link (`--profile-rows`). It is untrusted advice: every lemma below about
+`applyTypedOptsCheckedWithTrace`, `lowerTypedWithEnv` and `linkTypedWithEnv` holds for an arbitrary
+profile, so it applies to the profile-guided link that ships as well as to the profile-free one. -/
+variable {profileRows : Std.HashMap String Nat}
+
 private theorem applyTypedOptsCheckedWithTrace_certified_cert
     {src : Src.Program} {P : Fir.Program} {i : Nat}
     {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
@@ -9511,7 +9534,7 @@ private theorem applyTypedOptsCheckedWithTrace_certified_cert
     {tr : TypedOptsTrace}
     (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
       inlineFuse false false fieldTarget false compression diagTail partialEvalTargeted
-      true paramsAppend? = .ok tr) :
+      true paramsAppend? none false profileRows = .ok tr) :
     tr.lowered.cert = lowered0.cert := by
   unfold applyTypedOptsCheckedWithTrace at h
   simp only [↓reduceIte] at h
@@ -9538,7 +9561,7 @@ private theorem applyTypedOptsCheckedWithTrace_certified_cert_stream
     {tr : TypedOptsTrace}
     (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
       inlineFuse false false fieldTarget false compression diagTail partialEvalTargeted
-      true paramsAppend? none true = .ok tr) :
+      true paramsAppend? none true profileRows = .ok tr) :
     tr.lowered.cert = lowered0.cert ∧ tr.byteListElimFired = true := by
   unfold applyTypedOptsCheckedWithTrace at h
   simp only [↓reduceIte] at h
@@ -9580,7 +9603,7 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
     {tr : TypedOptsTrace}
     (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
       inlineFuse partialEval fieldLower fieldTarget forcePrune compression diagTail
-      partialEvalTargeted true paramsAppend? = .ok tr) :
+      partialEvalTargeted true paramsAppend? none false profileRows = .ok tr) :
     tr.loweredPreFuse.tier = lowered0.tier ∧
     ∀ g ∈ lowered0.program.functions,
       (∀ x ∈ tr.linkedBindings, x.1 ≠ g.name) →
@@ -9696,12 +9719,12 @@ private theorem lowerTypedWithEnvTail_certified_low_opt
     {constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
       PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
-      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true = .ok res) :
+      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true false profileRows = .ok res) :
     res.firInput = P ∧
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+        res.lowered.cert res.resolvedSched true profileRows = .ok (lpOrig, res.bigNatPlan) := by
   unfold lowerTypedWithEnvTail at h
   obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
   have hlow0 := except_mapError_eq_ok hlowErr
@@ -9727,12 +9750,12 @@ theorem lowerTypedWithEnv_certified_low_opt
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
     {deadFieldErase constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnv env? src P i sched inlineFuse false false fieldTarget compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true = .ok res) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true false profileRows = .ok res) :
     res.firInput = P ∧
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+        res.lowered.cert res.resolvedSched true profileRows = .ok (lpOrig, res.bigNatPlan) := by
   unfold lowerTypedWithEnv at h
   exact lowerTypedWithEnvTail_certified_low_opt h
 
@@ -9744,12 +9767,12 @@ theorem lowerTypedWithEnv_certified_low
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
     {deadFieldErase : Bool} {partialEvalTargeted : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnv env? src P i sched false false false fieldTarget compression
-      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true = .ok res) :
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true false profileRows = .ok res) :
     res.firInput = P ∧
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) :=
+        res.lowered.cert res.resolvedSched true profileRows = .ok (lpOrig, res.bigNatPlan) :=
   lowerTypedWithEnv_certified_low_opt h
 
 private theorem lowerTypedWithEnvTail_certified_preserves_unbound
@@ -9765,7 +9788,7 @@ private theorem lowerTypedWithEnvTail_certified_preserves_unbound
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
       PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
       inlineFuse partialEval fieldLower fieldTarget compression constFold partialEvalTargeted
-      true paramsEntry = .ok res) :
+      true paramsEntry false profileRows = .ok res) :
     ∃ lpOrig lpPre,
       res.loweredRaw? = some lpOrig ∧
       res.loweredPreFuse? = some lpPre ∧
@@ -9796,7 +9819,7 @@ theorem lowerTypedWithEnv_certified_preserves_unbound
     {deadFieldErase constFold partialEvalTargeted paramsEntry : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower fieldTarget
       compression fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
-      true paramsEntry = .ok res) :
+      true paramsEntry false profileRows = .ok res) :
     ∃ lpOrig lpPre,
       res.loweredRaw? = some lpOrig ∧
       res.loweredPreFuse? = some lpPre ∧
@@ -9817,7 +9840,7 @@ theorem linkTypedWithEnv_certified_preserves_unbound
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
     {deadFieldErase constFold partialEvalTargeted paramsEntry : Bool} {l : TypedLinked}
     (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry = .ok l) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry false profileRows = .ok l) :
     ∃ lpOrig lpPre,
       l.loweredRaw? = some lpOrig ∧
       l.loweredPreFuse? = some lpPre ∧
@@ -9841,12 +9864,12 @@ theorem linkTypedWithEnv_certified_low_opt
     {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold : Bool}
     {partialEvalTargeted : Bool} {l : TypedLinked}
     (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true = .ok l) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true false profileRows = .ok l) :
     l.firInput = P ∧
     ∃ lpOrig,
       l.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
-        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+        l.lowered.cert l.resolvedSched true profileRows = .ok (lpOrig, l.bigNatPlan) := by
   unfold linkTypedWithEnv at h
   obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
@@ -9862,12 +9885,12 @@ theorem linkTypedWithEnv_certified_low
     {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase : Bool}
     {partialEvalTargeted : Bool} {l : TypedLinked}
     (h : linkTypedWithEnv env? src P i sched false false false compression
-      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true = .ok l) :
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true false profileRows = .ok l) :
     l.firInput = P ∧
     ∃ lpOrig,
       l.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
-        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) :=
+        l.lowered.cert l.resolvedSched true profileRows = .ok (lpOrig, l.bigNatPlan) :=
   linkTypedWithEnv_certified_low_opt h
 
 private theorem lowerTypedWithEnvTail_certified_low_stream
@@ -9881,13 +9904,13 @@ private theorem lowerTypedWithEnvTail_certified_low_stream
     {constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
       PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
-      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true true = .ok res) :
+      inlineFuse false false fieldTarget compression constFold partialEvalTargeted true true true profileRows = .ok res) :
     res.firInput = P ∧
     res.byteListElimFired = true ∧
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+        res.lowered.cert res.resolvedSched true profileRows = .ok (lpOrig, res.bigNatPlan) := by
   unfold lowerTypedWithEnvTail at h
   obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
   have hlow0 := except_mapError_eq_ok hlowErr
@@ -9913,13 +9936,13 @@ theorem lowerTypedWithEnv_certified_low_stream
     {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
     {deadFieldErase constFold partialEvalTargeted : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnv env? src P i sched inlineFuse false false fieldTarget compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true true = .ok res) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true true profileRows = .ok res) :
     res.firInput = P ∧
     res.byteListElimFired = true ∧
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+        res.lowered.cert res.resolvedSched true profileRows = .ok (lpOrig, res.bigNatPlan) := by
   unfold lowerTypedWithEnv at h
   exact lowerTypedWithEnvTail_certified_low_stream h
 
@@ -9932,13 +9955,13 @@ theorem linkTypedWithEnv_certified_low_stream
     {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold : Bool}
     {partialEvalTargeted : Bool} {l : TypedLinked}
     (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true true = .ok l) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true true true profileRows = .ok l) :
     l.firInput = P ∧
     l.byteListElimFired = true ∧
     ∃ lpOrig,
       l.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
-        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+        l.lowered.cert l.resolvedSched true profileRows = .ok (lpOrig, l.bigNatPlan) := by
   unfold linkTypedWithEnv at h
   obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
@@ -9973,7 +9996,7 @@ private theorem lowerTypedWithEnvTail_firFields
     (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
       PPoly origOf polyClones PSplit PBase deadJpsErased splitFastpathArms cert shapeAccepted0 shapeDiag
       inlineFuse partialEval fieldLower fieldTarget compression
-      constFold partialEvalTargeted certifiedLink paramsEntry = .ok res) :
+      constFold partialEvalTargeted certifiedLink paramsEntry false profileRows = .ok res) :
     res.firInput = P ∧
     res.fuelErase = feRes ∧
     res.firDead = PDead ∧
@@ -10027,7 +10050,7 @@ theorem lowerTypedWithEnv_firChain
     {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold partialEvalTargeted : Bool}
     {certifiedLink paramsEntry : Bool} {res : TypedLoweredResult}
     (h : lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower fieldTarget compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry = .ok res) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry false profileRows = .ok res) :
     res.firInput = P ∧
     FirPassCompose.FirChain res.firInput res.fuelErase.program res.firDead res.firPoly res.firSplit
       res.fuelErase.plan (effectiveFuelEraseMin certifiedLink fuelEraseMin) res.deadIsDead res.polyOrigOf ∧
@@ -10085,7 +10108,7 @@ theorem linkTypedWithEnv_firChain
     {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase constFold partialEvalTargeted : Bool}
     {certifiedLink paramsEntry : Bool} {l : TypedLinked}
     (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry = .ok l) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry false profileRows = .ok l) :
     l.firInput = P ∧
     FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
       l.fuelErase.plan (effectiveFuelEraseMin certifiedLink fuelEraseMin) l.deadIsDead l.polyOrigOf ∧
@@ -10112,7 +10135,7 @@ theorem linkTypedWithEnv_certified_firChain
     {paramsEntry : Bool} {l : TypedLinked}
     (hfloor : FuelErase.minFuel55Bound ≤ fuelEraseMin)
     (h : linkTypedWithEnv env? src P i sched inlineFuse false false compression
-      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry = .ok l) :
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry false profileRows = .ok l) :
     l.firInput = P ∧
     FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firSplit
       l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf ∧

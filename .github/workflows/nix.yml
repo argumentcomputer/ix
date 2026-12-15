@@ -71,14 +71,18 @@ jobs:
               - 'Apps.lean'
               - 'Apps/**'
               - 'Benchmarks/**'
+              # The derivations' preBuild import-closure guard.
+              - 'Scripts/CheckNixExeClosure.lean'
               # The packaged `ix` compiles Aiur, IxVM and MultiStark modules and
               # embeds the pinned verifying keys.
               - 'Aiur/**'
               - 'IxVM_A/**'
               - 'MultiStark/**'
               - 'FormalAiurKeys.lean'
+              - 'FormalTiling2Keys.lean'
               - 'tools/formal-aiur.keys'
               - 'tools/ixvm-c.pin.json'
+              - 'tools/ep1-tiling2/**'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
               - 'c/**'
@@ -129,7 +133,14 @@ jobs:
     env:
       RUSTFLAGS: -Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni
     runs-on: runs-on=${{ github.run_id }}-nix-test-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=150gb/sticky=nix-x86-64-v4:100gb/extras=s3-cache
-    timeout-minutes: 60
+    # Measured 2026-12-14 at 16 cores of a 64-core box, Cachix unused:
+    # `.#default .#ix .#ixck` take 18.5 min with the Rust and Lake dependency
+    # derivations cached and about 24 min fully cold, 12 min of it in the
+    # I/O-bound fixup phases of `Ix`, `ix` and `ixck`. A 16-vCPU runner is
+    # slower, and the flake-check and dev-shell steps follow, so 60 minutes
+    # left no margin on a cache miss. A Mathlib import now fails in `preBuild`
+    # within seconds instead of running into this limit.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

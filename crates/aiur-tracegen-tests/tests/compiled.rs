@@ -238,9 +238,7 @@ fn compiled_vectorized_depth_circuits_match_host_and_interpreter() {
   let (_, tiles, _) = compiled.check_device_tiles(&record).unwrap();
   for circuit in ["Depth::fib", "Depth::even", "Depth::odd", "Depth::run"] {
     assert!(
-      tiles
-        .iter()
-        .any(|t| t.circuit == circuit && t.provider == "gpu_codegen"),
+      tiles.iter().any(|t| t.circuit == circuit && t.provider == "gpu_codegen"),
       "{circuit} has no compiled writer"
     );
     assert!(

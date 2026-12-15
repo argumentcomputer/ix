@@ -785,7 +785,7 @@ The recogniser's positivity walk asks `mentionsConst` of every field
 domain and index argument; on a DAG-shared field type (task #215's
 `tower_struct`: a depth-60 doubling tower in a structure field) the
 tree walk does not finish.  As with `instantiate1` and `renameConsts`
-(`IxCK/Kernel/ExprOps.lean`, task #215) the memoized walk is
+(`IxCK/Kernel/ExprOps.lean`) the memoized walk is
 swapped in by `@[csimp]`: kernel-checked, no trust point, the pure
 definition stays what every proof consumes.  The memo is keyed by the
 node and dropped after each call (the answer depends on `T`). -/

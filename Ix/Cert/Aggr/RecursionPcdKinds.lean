@@ -589,6 +589,42 @@ theorem ixChildKnowledge_of_accepted_policy_by_kind {PA : Profile} {vkV : ByteAr
         (fun hV' => leafHolds_of_good hV' hG))
     hclosed
 
+/-- **The closed-tree relational instance with the batch policy proved (IX-2).**
+`ixChildKnowledge_of_accepted_policy_by_kind` without its hypothesis `hpol`: the tree's verifier
+checks Ix's batch policy in its gate (`batchPolicyOk_of_twoKey_accepts`). -/
+theorem ixChildKnowledge_of_accepted_by_kind {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {children : Log ByteAns → ByteNode → List ByteNode}
+    {calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns} {idx : ℕ}
+    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
+    {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
+    {execChildren : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
+      List ByteNode → Prop}
+    {K : Type} (setup : OracleComp ByteAns K) (Class : AdversaryClass ByteAns K ByteNode)
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hAgg : AggregateExecutionRel preparedA (IsAggrNode kA kV)
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls)
+      argsOf execChildren)
+    (hclosed : ∀ l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l n →
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l n → ∀ c ∈ children l n,
+      Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c ∧
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls).Good
+        l c) :
+    ChildKnowledgeAfter setup
+      (twoKeyRecSystem PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV children calls) Class
+      (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idx)
+      (AggrWitnessedRel preparedA argsOf execChildren kA kV) fun _ _ => 0 :=
+  ixChildKnowledge_of_accepted_policy_by_kind setup Class hdecV hchkV hsV hAgg
+    (fun _ _ hAcc _ hV => (batchPolicyOk_of_twoKey_accepts hAcc).2 hV) hclosed
+
 /-- **Any depth, root error a parameter.** Let `R` be the tree's recursive system (any children
 and hash tables), `κ₀` the root's knowledge error (`RootKnowledgeAfter`), and assume the
 recursive-composition assumption in its knowledge form for the IxVM leaves, `VmChildStatement`

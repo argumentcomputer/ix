@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce the IX-20 key diagnostics from the two pinned compiled programs.
-# Prerequisites: lake build ix formal-keys +Ix.Cert.Security.LookupWidths:o.export
-# and the corresponding .ixa files.
+# Prerequisites: lake build formal-keys and the corresponding .ixa files; the
+# script builds its own executable (check-pinned-profile).
 # Pass both paths explicitly to use a cache outside .lake/aiur.
 set -euo pipefail
 if (( $# != 0 && $# != 2 )); then
@@ -20,24 +20,22 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Reuse ix's link inputs, replacing its entry point with the diagnostics.
-# This avoids adding a diagnostic dependency to the shipped verifier.
-rsp=.lake/build/bin/ix.rsp
-grep -q '/Main.c.o.export"$' < <(head -1 "$rsp")
-tail -n +2 "$rsp" >"$work/link.rsp"
-lake env lean -c "$work/check.c" Scripts/CheckPinnedProfile.lean
-lake env leanc -O2 -o "$work/check" "$work/check.c" .lake/build/ir/Ix/Cert/Security/LookupWidths.c.o.export "@$work/link.rsp"
+# The diagnostics are their own executable: ix's link closure does not contain
+# Ix.Cert.MultiStark.BatchLogDeg23, and the shipped verifier gets no diagnostic
+# dependency.
+lake build check-pinned-profile
+check=.lake/build/bin/check-pinned-profile
 lake env .lake/build/bin/formal-keys --export "$work" --ixvm-c "$vm" --aggr-c "$aggr"
 x=$work/ixvm-c.rust.key.bin
 y=$work/aggregation-c.rust.key.bin
-"$work/check" "$vm" "$x" "$aggr" "$y"
+"$check" "$vm" "$x" "$aggr" "$y"
 
 # Use the other valid input in exactly one slot. A decode or file error must
 # not count as a successful test of a digest check.
 reject_swapped() {
   local expected=$1
   shift
-  if "$work/check" "$@" >"$work/rejection.log" 2>&1; then
+  if "$check" "$@" >"$work/rejection.log" 2>&1; then
     echo "accepted a substitution, expected $expected" >&2
     exit 1
   fi

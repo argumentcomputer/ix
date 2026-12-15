@@ -497,7 +497,6 @@ theorem programLink_formalKey_perChip {source : Aiur.Generic.Source Fp} {entry :
   obtain ⟨hroot, link, _, _⟩ := programLink_formalKey_exact_perChip hb hex hk hsys R
   exact ⟨hroot, ⟨link⟩⟩
 
-
 /-! ## Vectorized Program Links (`VectorizedProgramLink`) -/
 
 /-- The lowered vectorized system of a vectorized compilation at the production lowering parameters. -/
@@ -681,6 +680,5 @@ theorem vectorizedProgramLink_formalKey {source : Aiur.Generic.Source Fp} {entry
       Nonempty (VectorizedProgramLink source entry key sys T entryIdx argsOf wordsOf) := by
   obtain ⟨hroot, link, _⟩ := vectorizedProgramLink_formalKey_result hb hex hk hsys R
   exact ⟨hroot, ⟨link⟩⟩
-
 
 end Ix.Cert.ProgramBridge

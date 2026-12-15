@@ -44,7 +44,6 @@ structure Context extends Keys where
   ixvmSystem : FormalProver.System
   aggrSystem : FormalProver.System
   compiledIxvm : Bool := false
-  compiledEnvelope : Bool := false
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
   rowCap? : Option Nat := none
@@ -52,16 +51,6 @@ structure Context extends Keys where
 def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
     IO (Selected × FormalProver.System × Identity) := do
   let selected ← artifact p registry
-  let aggrSystem ← selected.system
-  let aggr ← identity aggrSystem true
-  return (selected, aggrSystem, aggr)
-
-/-- Load a compiled `AggrEnvelope.verify` aggregation package from `path`, verifying its
-`native-aggregation-compiled` executor match when native executors are linked. -/
-def compiledAggrIdentity (registry : FormalProver.Registry) (path : String) :
-    IO (Selected × FormalProver.System × Identity) := do
-  let selected ← Selected.load registry path
-  FormalAiur.checkExecutorByName "aggregation-compiled" selected
   let aggrSystem ← selected.system
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
@@ -77,22 +66,19 @@ structure VerifyContext where
   allowed : ByteArray
   aggrSystem? : Option FormalProver.System := none
   compiledIxvm : Bool := false
-  compiledEnvelope : Bool := false
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
   devKeysOuter : Bool := false
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
   { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem,
-    compiledIxvm := ctx.compiledIxvm, compiledEnvelope := ctx.compiledEnvelope,
-    uncertified := ctx.uncertified,
+    compiledIxvm := ctx.compiledIxvm, uncertified := ctx.uncertified,
     fixedIxvmVk := ctx.fixedIxvmVk }
 
 /-- The `ClaimPolicy.Route` for `ctx` and whether the proof is compressed / shrunk. -/
 def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := false)
     (devKeysOuter : Bool := ctx.devKeysOuter) : ClaimPolicy.Route :=
-  if ctx.compiledEnvelope then .compiledEnvelope
-  else if ctx.compiledIxvm then
+  if ctx.compiledIxvm then
     if packed then
       .compiledCompressed (uncertified := ctx.uncertified) (zk := zk)
         (fixedIxvmVk := ctx.fixedIxvmVk) (devKeysOuter := devKeysOuter)
@@ -387,15 +373,6 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
                        compiledIxvm := true, uncertified, fixedIxvmVk := true }
           else
             let registry ← FormalProver.Registry.new
-            if let some compiledAggrPath ← FormalAiur.compiledAggrArtifactPath? then
-              let (_, aggrSystem, aggr) ← compiledAggrIdentity registry compiledAggrPath
-              let some ixvmDigest := Address.fromString cp.key
-                | throw (IO.userError s!"malformed committed ixvm-c key digest {cp.key}")
-              let ixvmIdx := cp.entry.getD 0
-              let allowed := Aggr.allowedOfDigests ixvmDigest.hash ixvmIdx
-                (Address.blake3 aggr.key).hash aggr.index
-              return { aggr, allowed, aggrSystem? := some aggrSystem,
-                       compiledIxvm := true, compiledEnvelope := true, uncertified }
             let (_, aggrSystem, aggr) ← aggrIdentity p registry
             let allowed ← FormalKeys.pinnedAllowedForCommittedCompiledIxvmAggr aggr.key aggr.index
             return { aggr, allowed, aggrSystem? := some aggrSystem,
@@ -420,11 +397,6 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
         (allowDevKeys := c.allowDevKeys) (pinEntry? := c.pin.entryIndex?)
       return { aggr, allowed, aggrSystem? := some aggrSystem,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true }
-    if let some compiledAggrPath ← FormalAiur.compiledAggrArtifactPath? then
-      let (_, aggrSystem, aggr) ← compiledAggrIdentity registry compiledAggrPath
-      let allowed := Aggr.allowedBlob c.identity.key c.identity.index aggr.key aggr.index
-      return { aggr, allowed, aggrSystem? := some aggrSystem,
-               compiledIxvm := true, compiledEnvelope := true, uncertified := c.uncertified }
     let (_, aggrSystem, aggr) ← aggrIdentity p registry
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
       c.identity.key c.identity.index aggr.key aggr.index
@@ -499,13 +471,6 @@ def context (p : Cli.Parsed) : IO Context := do
       return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
                ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
                compiledIxvm := true, uncertified := c.uncertified, fixedIxvmVk := true,
-               rowCap? := c.pin.rowCap? }
-    if let some compiledAggrPath ← FormalAiur.compiledAggrArtifactPath? then
-      let (aggrSelected, aggrSystem, aggr) ← compiledAggrIdentity registry compiledAggrPath
-      let allowed := Aggr.allowedBlob c.identity.key c.identity.index aggr.key aggr.index
-      return { ixvmArtifact := c.selected.path, aggrArtifact := aggrSelected.path,
-               ixvmSystem := c.system, aggrSystem, ixvm := c.identity, aggr, allowed,
-               compiledIxvm := true, compiledEnvelope := true, uncertified := c.uncertified,
                rowCap? := c.pin.rowCap? }
     let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
     let allowed ← FormalKeys.pinnedAllowedCompiledIxvm c.pin.packageBlake3
@@ -828,19 +793,31 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   let address ← StoreIO.toIO (Store.write bytes)
   return some (address, bytes)
 
-/-- Minimum manifest shard count before multi-shard `ix prove --aggregate`
-automatically amortizes role-binding validation into one `Binding` proof plus a
-root discharge join (shapes 13–14). Smaller partitions (`< 8` shards, e.g.
-`Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step unless
-`--binding-proof` is passed explicitly. -/
-def autoBindingMinShards : Nat := 2
+/-- Minimum manifest shard count before multi-shard `ix prove --aggregate` on
+IxVM-A automatically amortizes role-binding validation into one `Binding` proof
+plus a root discharge join (shapes 13–14). Smaller IxVM-A partitions (`< 8`
+shards, e.g. `Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step
+unless `--binding-proof` is passed explicitly: IxVM-A validates each role group
+lazily and keeps native reduction, so in-claim validation stays cheap there. -/
+def autoBindingMinShards : Nat := 8
+
+/-- The same threshold on the compiled IxVM-C route: every multi-shard
+partition. A claim with an assumption tree that validates its binding in-claim
+(validator 3) runs without native `Int`/`BitVec`/`String` reduction, and from
+its first assumed `Nat`-operation role on without native `Nat` reduction either
+(`ClaimVerify.validatorAllowsNativePrims`, `ClaimVerify.planInterleavedLoopCircuit`),
+so its cost grows with the literals it reduces. A single-shard manifest has no
+such claim. -/
+def autoBindingMinShardsCompiled : Nat := 2
 
 /-- Whether multi-shard `ix prove --aggregate`/`--lanes`/`--compress` should
 automatically prove (or reuse) a single `Binding` proof so leaf shards assume
-their role binding and the aggregate root discharges it once (shapes 13–14). -/
+their role binding and the aggregate root discharges it once (shapes 13–14).
+`compiledIxvm` selects the IxVM-C threshold (`autoBindingMinShardsCompiled`). -/
 def shouldAutoAmortizeBinding (shardCount : Nat)
-    (explicitBindingProof noAssumeBinding : Bool) : Bool :=
-  shardCount ≥ autoBindingMinShards && !explicitBindingProof && !noAssumeBinding
+    (explicitBindingProof noAssumeBinding : Bool) (compiledIxvm : Bool := false) : Bool :=
+  shardCount ≥ (if compiledIxvm then autoBindingMinShardsCompiled else autoBindingMinShards) &&
+    !explicitBindingProof && !noAssumeBinding
 
 private def lanesShardIndexDir : IO System.FilePath := do
   match ← IO.getEnv "AIUR_LANES_CACHE_DIR" with
@@ -919,6 +896,31 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
     IO.eprintln s!"[aiur aggregate] binding proof {addr} verified and cached"
     return some (addr, bytes)
 
+/-- No binding proof and none proved automatically: every claim validates the
+role binding itself (validator 3). On IxVM-C a multi-shard partition then has
+claims with an assumption tree, which run without native `Int`/`BitVec`/`String`
+reduction and, from their first assumed `Nat`-operation role on, without native
+`Nat` reduction (`ClaimVerify.validatorAllowsNativePrims`,
+`ClaimVerify.planInterleavedLoopCircuit`): their cost grows with the literals
+they reduce, and on real environments they exceed the record ceiling. Refuse
+before any claim runs, naming `ix prove-binding`; with `--no-assume-binding`
+the user asked for it, so only warn. IxVM-A validates role groups lazily with
+native reduction and is unaffected. -/
+private def noBindingProof (p : Cli.Parsed) (ctx : Context) (ixe : String) (shardCount : Nat) :
+    IO (Option (Address × ByteArray)) := do
+  if ctx.compiledIxvm && shardCount > 1 then
+    if p.hasFlag "no-assume-binding" then
+      IO.eprintln s!"[aiur aggregate] warning: --no-assume-binding on IxVM-C: each of the \
+        {shardCount} claims validates the role binding itself, without native Nat reduction \
+        once it assumes a Nat-operation role; such claims can exceed the record ceiling"
+    else
+      throw (IO.userError s!"IxVM-C: {shardCount} shards and no binding proof, so every claim \
+        would validate the role binding itself, without native Nat reduction once it assumes a \
+        Nat-operation role. Prove the binding once with `ix prove-binding {ixe} --out \
+        binding.proof` and pass `--binding-proof binding.proof`, or pass --no-assume-binding \
+        to validate it in every claim anyway")
+  return none
+
 /-- `--lanes`/`--aggregate`: the aggregate controller legacy proves with,
 and its fold: claims join directly and only the root is wrapped. The root it
 returns is accepted only after `accept`, then printed and passed to
@@ -961,10 +963,10 @@ def runController (p : Cli.Parsed)
       | some b => pure (some b)
       | none =>
         if shouldAutoAmortizeBinding manifestView.shards.size false
-            (p.hasFlag "no-assume-binding") then
+            (p.hasFlag "no-assume-binding") ctx.compiledIxvm then
           autoBindingProof p ctx env options manifestView.shards.size
         else
-          pure none
+          noBindingProof p ctx ixe manifestView.shards.size
     IO.FS.withTempDir fun scratch => do
       let out := ((p.flag? "out-ixes").map (·.as! String)).getD (scratch / "proven.ixes").toString
       let config : FormalProver.LaneConfig := {

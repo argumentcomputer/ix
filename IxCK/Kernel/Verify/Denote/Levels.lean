@@ -8,7 +8,7 @@ public section
 /-!
 # The denotation and level parameters
 
-Relocated out of `IxCK/Kernel/TTVerify/Extend.lean` (task #148, T3): this
+Relocated out of `IxCK/Kernel/TTVerify/Extend.lean`: this
 block is **V-free and lane-independent** — it says that `denote` reads
 an expression's *own* level parameters and nothing else
 (`denote_params_ext`), and that level instantiation composes the

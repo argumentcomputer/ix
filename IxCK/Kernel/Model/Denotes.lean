@@ -38,7 +38,7 @@ this module builds one from the graded invariant `EnvModelM`
   application the statement asks about.  `eq_law` is premised on the
   *pinned* `Eq` being stored, and the `Denotes` hypothesis supplies
   only that *something* is stored at `eqName`; the two are joined by
-  `basis_pinnedL`'s declaration clause, which since task #283 holds of
+  `basis_pinnedL`'s declaration clause, which holds of
   a stored reserved name whatever its kind.  `defn_value` from the
   invariant's `defn_reads`: a stored definition's value reads to the
   constant's own leaf, and a stored value is closed, so the bridge at

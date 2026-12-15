@@ -39,6 +39,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.Translate
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 /-! ## Section 1: Constructor CId Table & Canonical `IxCC.Src.Value` Encoders -/
 
 /-- Source constructor CIds for the 7 data constructors forming `IxCCAiur.IxVM.VerifyParams`. -/
@@ -1106,21 +1110,21 @@ def PinnedArtifactManifest.checkRawPinJson (m : PinnedArtifactManifest) (j : Lea
 /-- Live rotated Stage 2 reference manifest matching every field of `tools/ixvm-c.pin.json`
 (`--preset ixvm --params-entry --certified-build --const-fold`, fused `inline_fuse = true`,
 `byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 31 certified bindings,
-`inlined_fn_count = 2624`, `max_expand_depth = 5`, `row_cap = 2^39`,
+`inlined_fn_count = 2438`, `max_expand_depth = 5`, `row_cap = 2^39`,
 `fuel_erase_min = 2^62 - 1 = 4611686018427387903`, `bind_slope = 63`, `bind_slack = 256`,
-`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 91955`,
-`rom_depth = 50552795866071040 = 2^39 * 91955`, `vk_blake3 = null` bound via
+`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 85725`,
+`rom_depth = 47127817145548800 = 2^39 * 85725`, `vk_blake3 = null` bound via
 `tools/formal-aiur.keys`). -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
-  rootAddrHex := some "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8"
-  closureDigestHex := "fe54059e727bd363692b4b1c5bf07480cf60e884552f678d7c7509b3d5502969"
+  rootAddrHex := some "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"
+  closureDigestHex := "c544b42c3621d077d783ab9780c1d149934a2b9de1569a6248435dd7bd926985"
   equationsDigestHex := some "f967abf6b85fa657dffb0a0becdd7e141fa2e815eedc13ff74e326d2c94ca3d8"
-  programDigestHex := "f882618f7bae3593a70d7a62a4dade262f3b039c0a02ecf6352a5041e7813e7e"
-  packageDigestHex := "62fb1b40d1eb9e2faa54b63d409b6d7be6b3f670281de4d0646600a222687b88"
-  chosenMaxDegree := 5
-  inlinedFnCount := 2624
+  programDigestHex := "c0a52990a4f2a253b45c2eef050ebbf5d74b4d0edcbc4f2edec8ea8abe1ba48e"
+  packageDigestHex := "8892cde1cd22f4591988d68371621dfd81541b3877f2b013f343597efd44e066"
+  chosenMaxDegree := 4
+  inlinedFnCount := 2438
   maxExpandDepth := 5
   fuelEraseMin := 4611686018427387903
   certifiedBuild := true
@@ -1134,14 +1138,14 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   staticHfuelOk? := some true
   ptrSlope? := some 1
   ptrSlack? := some 54
-  romDepth? := some 50552795866071040
-  romDepthPerRow? := some 91955
+  romDepth? := some 47127817145548800
+  romDepthPerRow? := some 85725
   u32D? := some 16
   certifiedBindingsAllowlistCount? := some 31
   certifiedBindingsAllowlistDigestHex? :=
     some "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
-  programBytes? := some 9862545
-  packageBytes? := some 23490801
+  programBytes? := some 9525769
+  packageBytes? := some 20904610
   vectorized? := some false
   vkDigestHex? := none
 }
@@ -1153,8 +1157,8 @@ theorem s6PureVerifyCertManifest_fuelCap_ok :
   decide
 
 /-- The live reference manifest's pinned parameters (`inlineFuse = true`, `rowCap = 2^39`,
-`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2624`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 50552795866071040`, `u32D = 16`,
+`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2438`, `maxExpandDepth = 5`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 47127817145548800`, `u32D = 16`,
 `constFold = true`) satisfy `CertifiedBuild.checkStaticHfuelParametric` (accounting for
 `constFoldFuelSlack true = 1024`). -/
 theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
@@ -1163,14 +1167,14 @@ theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
       s6PureVerifyCertManifest.maxExpandDepth
-      63 256 1 54 50552795866071040 16
+      63 256 1 54 47127817145548800 16
       s6PureVerifyCertManifest.constFold = true := by
   decide
 
-/-- The live reference manifest's `rom_depth = 50552795866071040` equals
-`row_cap * rom_depth_per_row = 2^39 * 91955`. -/
+/-- The live reference manifest's `rom_depth = 47127817145548800` equals
+`row_cap * rom_depth_per_row = 2^39 * 85725`. -/
 theorem s6PureVerifyCertManifest_romDepthPerRow_ok :
-    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 50552795866071040 (some 91955) = true := by
+    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 47127817145548800 (some 85725) = true := by
   decide
 
 private def s6LiveRawPinJsonSample : Lean.Json :=
@@ -1184,19 +1188,19 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("shape_canon_ok", .bool false),
     ("row_cap", .num 549755813888),
     ("roots", Lean.Json.arr #[.str "IxCCAiur.IxVM.verify"]),
-    ("root_address", .str "f03b38245cd784ff72e73909642c76ead990da8d5700b536b5ae8d40c26259b8"),
-    ("rom_depth_per_row", .num 91955),
-    ("rom_depth", .num 50552795866071040),
+    ("root_address", .str "449cce25f84ac74679452cdecac4b323314c87c23047f6bd251cc59978523a6c"),
+    ("rom_depth_per_row", .num 85725),
+    ("rom_depth", .num 47127817145548800),
     ("ptr_slope", .num 1),
     ("ptr_slack", .num 54),
-    ("program_bytes", .num 9862545),
-    ("program_blake3", .str "f882618f7bae3593a70d7a62a4dade262f3b039c0a02ecf6352a5041e7813e7e"),
+    ("program_bytes", .num 9525769),
+    ("program_blake3", .str "c0a52990a4f2a253b45c2eef050ebbf5d74b4d0edcbc4f2edec8ea8abe1ba48e"),
     ("params_stream_entry", .bool true),
     ("params_entry", .bool true),
-    ("package_bytes", .num 23490801),
-    ("package_blake3", .str "62fb1b40d1eb9e2faa54b63d409b6d7be6b3f670281de4d0646600a222687b88"),
+    ("package_bytes", .num 20904610),
+    ("package_blake3", .str "8892cde1cd22f4591988d68371621dfd81541b3877f2b013f343597efd44e066"),
     ("max_expand_depth", .num 5),
-    ("inlined_fn_count", .num 2624),
+    ("inlined_fn_count", .num 2438),
     ("inline_fuse", .bool true),
     ("fuel_erase_min", .num 4611686018427387903),
     ("format", .str "ixcc-aiur-pin/1"),
@@ -1205,8 +1209,8 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("entry_index", .num 0),
     ("entry", .str "IxVM::verify_claim"),
     ("const_fold", .bool true),
-    ("closure_blake3", .str "fe54059e727bd363692b4b1c5bf07480cf60e884552f678d7c7509b3d5502969"),
-    ("chosen_max_degree", .num 5),
+    ("closure_blake3", .str "c544b42c3621d077d783ab9780c1d149934a2b9de1569a6248435dd7bd926985"),
+    ("chosen_max_degree", .num 4),
     ("certified_build", .bool true),
     ("certified_bindings_allowlist_count", .num 31),
     ("certified_bindings_allowlist_blake3",
@@ -1791,7 +1795,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
+    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched true profileRows =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -1926,7 +1930,7 @@ theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -2021,7 +2025,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2121,7 +2125,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator_parametric (V : Type w) [I
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2217,7 +2221,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
+    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched true profileRows =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -2347,7 +2351,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2479,7 +2483,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2614,7 +2618,7 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2751,7 +2755,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
@@ -2966,7 +2970,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      false partialEvalTargeted true true = .ok l)
+      false partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
     (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)

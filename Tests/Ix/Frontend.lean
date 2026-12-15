@@ -25,12 +25,20 @@
   21. E2: Fail-closed circuit entrypoints (`verifyParseWith`, `verifyElabWith`, `verifyElabStxWith`) & `verifyElabClaimPure`
   22. CorePure-vs-monadic agreement on `hashAlphaEnvHost` & `hashExportsHost`
   23. E12-lite first-order `Ix.ConstantInfo -> Ixon.Constant` v5 serializer, `AssumptionTree` root, & `ElabCmd`
+  23b. `ix elab` kernel notes: the axioms of the emitted environment and the missing role binding
+  24. Red-team soundness, >64-command fuel, and E12-lite fail-closed hardening
+  24b. A universe level that nothing fixes is refused by both elaborators (never defaulted to 0)
+  25. Frontend output checked by IxCK in strict mode, with must-reject cases (`ixckSuite`)
+
+  Registered in `Tests/Main.lean`: `frontend` (suites 1-24, which the `run_meta` block below also
+  runs when this file is elaborated) and `frontend-ixck` (suite 25, compiled kernel only).
 -/
 import Lean
 import LSpec
 import Ix.Frontend
 import Ix.Frontend.Circuit.IxonLite
 import Ix.Cli.ElabCmd
+import Ix.Cli.CheckLeanCmd
 import Ix.Frontend.Circuit.Entry
 import Ix.Frontend.Circuit.Wire
 import Ix.Store
@@ -1191,57 +1199,116 @@ def depIfExample (p : Prop) [Decidable p] : Nat :=
       throw s!"missing expected Wave 2 declaration '{nm}'"
   return true
 
+/-- Elaborate `src` with the decision oracle on: the environment is seeded with
+    `axiom _Ix.decideCert : ∀ (p : Prop), p` first (the `ix elab --decide-oracle` opt-in). -/
+def elabSourceWithOracle (src : String) : Except String IxElabEnv :=
+  elabSource src "<oracle>" (enableDecisionOracle IxElabEnv.empty)
+
+/-- `r` is an error whose message contains every element of `parts`. -/
+def isErrorMentioning {α : Type} (r : Except String α) (parts : List String) : Bool :=
+  match r with
+  | .ok _    => false
+  | .error e => parts.all fun p => (e.splitOn p).length > 1
+
+/-- Sources whose goal a decision procedure accepts but has no proof term for, with the tactic
+    name and a piece of the goal that the default error must show. -/
+def decisionOracleOnlyCases : List (String × String × String) := [
+  ("norm_num", "LT.lt", "theorem norm_num_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num"),
+  ("norm_num", "Ne", "theorem norm_num_ne : 7 * 8 ≠ 55 := by\n  norm_num"),
+  ("norm_num", "Not", "theorem norm_num_logic : (3 ≤ 3 ∧ 4 < 9) ∧ ¬ (5 < 2) := by\n  norm_num"),
+  ("norm_num at h", "evaluates to False", "theorem norm_num_at (h : 2 + 2 = 5) : 1 = 2 := by\n  norm_num at h"),
+  ("ring", "Nat.mul", "theorem ring_binomial_sq (x y : Nat) :\n    (x + y) * (x + y) = x * x + 2 * x * y + y * y := by\n  ring"),
+  ("ring", "Nat.add", "theorem ring_comm (x y : Nat) : x + y = y + x := by\n  ring"),
+  ("omega", "LT.lt", "theorem omega_trans_strict (x y z : Nat) (h1 : x < y) (h2 : y ≤ z) : x < z + 1 := by\n  omega"),
+  ("omega", "Eq Nat a b", "theorem omega_antisymm_eq (a b : Nat) (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by\n  omega")
+]
+
 def testWave3DecisionAndHintsResult : Except String Bool := do
-  let src := "
+  -- (a) Default mode, goals with a proof term: `rfl` / `assumption` / `contradiction` under
+  -- `And` / `Or` close what the procedure accepted. No oracle axiom anywhere.
+  let realSrc := "
 theorem norm_num_eq : 12 * 12 + 5 = 149 := by
   norm_num
 
-theorem norm_num_lt : 2 ^ 5 + 3 < 40 := by
+theorem norm_num_and_or : (2 + 2 = 4 ∧ 3 * 3 = 9) ∧ (1 = 2 ∨ 6 = 2 * 3) := by
   norm_num
 
-theorem norm_num_ne : 7 * 8 ≠ 55 := by
-  norm_num
-
-theorem norm_num_logic : (3 ≤ 3 ∧ 4 < 9) ∧ ¬ (5 < 2) := by
-  norm_num
-
-theorem ring_binomial_sq (x y : Nat) :
-    (x + y) * (x + y) = x * x + 2 * x * y + y * y := by
+theorem ring_refl (x y : Nat) : x + y = x + y := by
   ring
 
-theorem ring_cube_identity (a b : Nat) :
-    (a + b) * (a * a + b * b) = a ^ 3 + a * b * b + b * a * a + b ^ 3 := by
-  ring
-
-theorem ring_comm_assoc (x y z : Nat) :
-    (x + y) + z * (x + 1) = z * x + (y + x) + z := by
-  ring
-
-theorem omega_trans_strict (x y z : Nat) (h1 : x < y) (h2 : y ≤ z) : x < z + 1 := by
-  omega
-
-theorem omega_antisymm_eq (a b : Nat) (h1 : a ≤ b) (h2 : b ≤ a) : a = b := by
-  omega
-
-theorem omega_linear_combo (x y : Nat) (h1 : x + y ≤ 10) (h2 : y ≥ 6) : x ≤ 4 := by
+theorem omega_hyp (x y : Nat) (h : x ≤ y) : x ≤ y := by
   omega
 "
-  let env ← elabSource src
+  let realEnv ← elabSource realSrc
+  if realEnv.contains decisionCertName then
+    throw "default elaboration put '_Ix.decideCert' into the environment"
+  let (realIxon, _) ← compileElabEnvToIxon realEnv
+  if (realIxon.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isSome then
+    throw "default elaboration emitted '_Ix.decideCert' into the compiled environment"
+  let realHints ← generateElabHints realSrc
+  let realHinted ← elabSourceWithHints realSrc realHints
+  if realHinted.contains decisionCertName then
+    throw "default hinted elaboration put '_Ix.decideCert' into the environment"
+  let (realHintedIxon, _) ← compileElabEnvToIxon realHinted
+  for (addr, _) in realIxon.consts do
+    if !realHintedIxon.consts.contains addr then
+      throw s!"Hinted Ixon.Env missing content-addressed constant {addr} on the proof-term module"
+  -- (b) Default mode, goals without a proof term: an error naming the tactic and the goal.
+  for (tacName, goalPart, src) in decisionOracleOnlyCases do
+    let r := elabSource src
+    unless isErrorMentioning r [s!"'{tacName}' has no proof term for goal", goalPart, "_Ix.decideCert"] do
+      match r with
+      | .ok _    => throw s!"default elaboration accepted an oracle-only '{tacName}' goal: {src}"
+      | .error e => throw s!"default '{tacName}' error does not name the tactic and the goal: {e}"
+  -- (c) Oracle on (explicit opt-in): the same goals elaborate, and the environment is marked by
+  -- the axiom itself, before and after compilation.
+  let src := String.intercalate "\n\n" (decisionOracleOnlyCases.map fun (_, _, s) => s)
+  let env ← elabSourceWithOracle src
+  unless decisionOracleEnabled env do
+    throw "oracle elaboration lost the '_Ix.decideCert' marker"
   let (ixonEnv, cenv) ← compileElabEnvToIxon env
   if !cenv.ungrounded.isEmpty || ixonEnv.consts.isEmpty then
-    throw s!"Wave 1 Ixon compilation left {cenv.ungrounded.size} ungrounded constants"
-  let hints ← generateElabHints src
-  let hintedEnv ← elabSourceWithHints src hints
+    throw s!"Wave 3 Ixon compilation left {cenv.ungrounded.size} ungrounded constants"
+  if (ixonEnv.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isNone then
+    throw "oracle elaboration compiled to an environment without the '_Ix.decideCert' marker"
+  -- The opt-in marks the environment even when no tactic needs the oracle.
+  let unusedEnv ← elabSourceWithOracle realSrc
+  unless decisionOracleEnabled unusedEnv do
+    throw "oracle opt-in is not visible in an environment that did not need it"
+  -- (d) Hints made with the oracle replay with the oracle and are refused without it.
+  let oracleInit := enableDecisionOracle IxElabEnv.empty
+  let hints ← generateElabHints src "<oracle>" oracleInit
+  let hintedEnv ← elabSourceWithHints src hints "<oracle>" oracleInit
   let (hintedIxon, _) ← compileElabEnvToIxon hintedEnv
   for (addr, _) in ixonEnv.consts do
     if !hintedIxon.consts.contains addr then
       throw s!"Hinted Ixon.Env missing content-addressed constant {addr} on tactic module"
-  if (elabSource "theorem bad_norm : 2 + 2 = 5 := by norm_num").isOk then
-    throw "norm_num accepted a false equality 2 + 2 = 5"
-  if (elabSource "theorem bad_ring (x y : Nat) : x + y = x + 2 * y := by ring").isOk then
-    throw "ring accepted a non-identity x + y = x + 2 * y"
-  if (elabSource "theorem bad_omega (x y : Nat) (h : x ≤ y) : y < x := by omega").isOk then
-    throw "omega accepted a satisfiable counterexample x ≤ y ⊢ y < x"
+  unless isErrorMentioning (elabSourceWithHints src hints) ["_Ix.decideCert", "off by default"] do
+    throw "default hinted elaboration accepted a hint that uses the decision oracle"
+  -- (e) A constant of that name with another type does not switch the oracle on.
+  let wrongType := "axiom _Ix.decideCert : Nat\n\ntheorem norm_num_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num"
+  unless isErrorMentioning (elabSource wrongType) ["'norm_num' has no proof term for goal"] do
+    throw "a constant named '_Ix.decideCert' of another type enabled the decision oracle"
+  -- (f) What the procedures refuse stays refused, oracle or not.
+  for (label, bad) in [
+      ("norm_num accepted a false equality 2 + 2 = 5",
+        "theorem bad_norm : 2 + 2 = 5 := by norm_num"),
+      ("ring accepted a non-identity x + y = x + 2 * y",
+        "theorem bad_ring (x y : Nat) : x + y = x + 2 * y := by ring"),
+      ("omega accepted a satisfiable counterexample x ≤ y ⊢ y < x",
+        "theorem bad_omega (x y : Nat) (h : x ≤ y) : y < x := by omega")] do
+    if (elabSource bad).isOk then throw label
+    if (elabSourceWithOracle bad).isOk then throw s!"with the oracle on, {label}"
+  -- (g) The `ix elab` builders: the default one refuses an oracle-only goal, and the opt-in one
+  -- (`--decide-oracle`) returns an environment that carries the marker.
+  let cliSrc := "theorem norm_num_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num"
+  for kind in [Ixon.ElabOutputKind.ixonEnv, Ixon.ElabOutputKind.singleConst] do
+    unless isErrorMentioning (Ix.Cli.ElabCmd.buildElabArtifacts cliSrc "<cli>" kind true false false false)
+        ["'norm_num' has no proof term for goal"] do
+      throw s!"ElabCmd: default buildElabArtifacts accepted an oracle-only goal for kind={repr kind}"
+  let (_, oracleIxon) ← Ix.Cli.ElabCmd.buildOracleEnv cliSrc "<cli-oracle>" true
+  if (oracleIxon.getAddr? (Ix.Frontend.Name.rehash decisionCertName)).isNone then
+    throw "ElabCmd: buildOracleEnv returned an environment without the '_Ix.decideCert' marker"
   return true
 
 def testWave1MathlibTactics : Bool :=
@@ -1897,6 +1964,47 @@ def testE12LiteAndElabCmd : Bool :=
   | .ok b => b
   | .error _ => false
 
+/-! ## 23b. `ix elab` Kernel Notes (the axioms of the emitted environment, no role binding) -/
+
+def testElabKernelNotesResult : Except String Bool := do
+  let mentions (lines : List String) (part : String) : Bool :=
+    lines.any fun l => (l.splitOn part).length > 1
+  let envOf (src : String) (seedPrelude : Bool) : Except String Ixon.Env := do
+    let (_, _, env?, _) ← Ix.Cli.ElabCmd.buildElabArtifacts src "<notes>" .ixonEnv seedPrelude false false false
+    match env? with
+    | some env => pure env
+    | none     => throw "ElabCmd: no Ixon environment for --kind ixon"
+  -- The quickstart source over the default prelude: the prelude's 19 primitive axioms and `Char`.
+  let quick ← envOf "def idNat (n : Nat) : Nat := n\n" true
+  let preludeAxioms := #["Char", "Char.ofNat", "Char.toNat", "Char.utf8Size",
+    "Nat.add", "Nat.beq", "Nat.ble", "Nat.div", "Nat.mod", "Nat.mul", "Nat.pow", "Nat.pred", "Nat.sub",
+    "String.append", "String.back", "String.isEmpty", "String.length", "String.push",
+    "String.singleton", "String.utf8ByteSize"]
+  let quickAxioms := Ix.Cli.ElabCmd.envAxiomNames quick
+  if quickAxioms != preludeAxioms then
+    throw s!"the quickstart environment's axioms are not the 20 the notes and docs name: {quickAxioms}"
+  let quickNotes := Ix.Cli.ElabCmd.kernelNotes quick true
+  unless mentions quickNotes "20 axiom(s)" && mentions quickNotes "Nat.add" &&
+      mentions quickNotes "not Lean's Init" && mentions quickNotes "no role binding" do
+    throw s!"ix elab notes for the quickstart environment do not name its axioms, the prelude and the missing role binding: {quickNotes}"
+  -- A module that declares what it uses, without the prelude: no axiom, one note.
+  let clean ← envOf "inductive U : Type\n  | mk : U\n\ndef idU (u : U) : U := u\n" false
+  unless (Ix.Cli.ElabCmd.envAxiomNames clean).isEmpty do
+    throw s!"a prelude-free module without axioms lists axioms: {Ix.Cli.ElabCmd.envAxiomNames clean}"
+  let cleanNotes := Ix.Cli.ElabCmd.kernelNotes clean false
+  unless cleanNotes.length == 1 && mentions cleanNotes "no role binding" do
+    throw s!"ix elab notes for a clean prelude-free module should be the role-binding note alone: {cleanNotes}"
+  -- A user axiom is listed.
+  let withAxiom ← envOf "inductive U : Type\n  | mk : U\n\naxiom extra : U\n" false
+  unless Ix.Cli.ElabCmd.envAxiomNames withAxiom == #["extra"] do
+    throw s!"a user axiom is not listed: {Ix.Cli.ElabCmd.envAxiomNames withAxiom}"
+  return true
+
+def testElabKernelNotes : Bool :=
+  match testElabKernelNotesResult with
+  | .ok b => b
+  | .error _ => false
+
 /-! ## 24. Red-Team Soundness, >64-Command Fuel, and E12-Lite Fail-Closed Hardening -/
 
 def testRedTeamHardeningResult : Except String Bool := do
@@ -2061,8 +2169,8 @@ def testRedTeamHardeningResult : Except String Bool := do
       | mk (n : Nat) : BoxedIdx (Nat.succ n)
 
     inductive PolyTwo.{u} : Sort u
-      | a : PolyTwo
-      | b : PolyTwo
+      | a : PolyTwo.{u}
+      | b : PolyTwo.{u}
   "
   let (stxPE, _) ← parseModuleWithEnv polyElimSrc "<poly-elim>"
   let envPE ← elabModuleSyntaxCorePure stxPE IxElabEnv.empty true
@@ -2186,6 +2294,242 @@ def testRedTeamHardening : Bool :=
   | .ok b => b
   | .error _ => false
 
+/-! ## 24b. Leftover Universe Level Metavariables Are Refused (never defaulted to 0) -/
+
+/-- Both elaborators on `src` with the prelude: `(monadic, in-circuit)`. -/
+def elabBothForLevels (src : String) : Except String IxElabEnv × Except String IxElabEnv :=
+  let run (core : Bool) : Except String IxElabEnv := do
+    let (stx, _) ← parseModuleWithEnv src "<levels>"
+    if core then elabModuleSyntaxCorePure stx IxElabEnv.empty true
+    else elabModuleSyntax stx IxElabEnv.empty true
+  (run false, run true)
+
+/-- Sources in which a universe level is fixed by nothing. Each was accepted before with the level
+    set to `0` (`pu : PUnit.{0}`, `pe : ∀ (a : PUnit.{0}), a = a`, a constructor `Q.a : Q.{0}` of
+    `Q.{u}`); the first five are well typed at `0`, so the kernel accepted them too. With the
+    place the error must name. -/
+def leftoverLevelCases : List (String × String × String) := [
+  ("def without a type", "def pu := PUnit.unit", "type of the declaration"),
+  ("theorem binder", "theorem pe (a : PUnit) : a = a := Eq.refl a", "type of the declaration"),
+  ("axiom", "axiom pa : PUnit → PUnit", "type of the axiom"),
+  ("value only", "def k : Nat := (fun (_ : PUnit) => 0) PUnit.unit", "value of the declaration"),
+  ("structure field", "structure SP where\n  x : PUnit", "structure constructor type"),
+  ("constructor field", "inductive W : Type\n  | mk : PUnit → W", "constructor type"),
+  ("inductive index", "inductive V : PUnit → Type\n  | mk : V PUnit.unit", "type of the inductive declaration"),
+  ("constructor result of a universe-polymorphic inductive",
+    "inductive Q.{u} : Type u\n  | a : Q", "constructor type")
+]
+
+/-- Sources whose universe levels are all fixed (by a declared universe, by the expected type, or
+    by unification), with a declaration to look at and the levels its type must carry. -/
+def determinedLevelCases : List (String × String × Ix.Name × List Ix.Level) := [
+  ("expected type fixes the level", "universe v\ndef pv : PUnit.{v} := PUnit.unit", Name.simple "pv",
+    [Ix.Frontend.Level.mkParam (Name.simple "v")]),
+  ("explicit constructor result", "inductive Q.{u} : Type u\n  | a : Q.{u}", Name.mkStr2 "Q" "a",
+    [Ix.Frontend.Level.mkParam (Name.simple "u")]),
+  ("the body fixes a level of the header", "universe v\ndef hb (x : PUnit) : PUnit.{v} := x", Name.simple "hb",
+    [Ix.Frontend.Level.mkParam (Name.simple "v"), Ix.Frontend.Level.mkParam (Name.simple "v")]),
+  ("Unit", "def un : Unit := ()", Name.simple "un", [])
+]
+
+/-- The level arguments of the constants in `e`, in order. -/
+partial def constLevelArgs : Ix.Expr → List Ix.Level
+  | .const _ us _ => us.toList
+  | .app f a _ => constLevelArgs f ++ constLevelArgs a
+  | .lam _ t b _ _ => constLevelArgs t ++ constLevelArgs b
+  | .forallE _ t b _ _ => constLevelArgs t ++ constLevelArgs b
+  | .letE _ t v b _ _ => constLevelArgs t ++ constLevelArgs v ++ constLevelArgs b
+  | .proj _ _ s _ => constLevelArgs s
+  | .mdata _ x _ => constLevelArgs x
+  | _ => []
+
+def testLeftoverLevelMVarsResult : Except String Bool := do
+  for (label, src, place) in leftoverLevelCases do
+    let (m, c) := elabBothForLevels src
+    unless isErrorMentioning m ["could not determine a universe level", place] do
+      throw s!"monadic elaborator did not refuse '{label}' at the {place}: {match m with | .ok _ => "accepted" | .error e => e}"
+    unless isErrorMentioning c ["could not determine a universe level"] do
+      throw s!"in-circuit elaborator did not refuse '{label}': {match c with | .ok _ => "accepted" | .error e => e}"
+  for (label, src, nm, expected) in determinedLevelCases do
+    let (m, c) := elabBothForLevels src
+    for (who, r) in [("monadic", m), ("in-circuit", c)] do
+      match r with
+      | .error e => throw s!"{who} elaborator refused '{label}': {e}"
+      | .ok env =>
+        match env.find? nm with
+        | none => throw s!"{who} elaborator: the declaration is missing for {label}"
+        | some ci =>
+          unless constLevelArgs ci.getCnst.type == expected do
+            throw s!"{who} elaborator: the declaration of {label} carries other levels than expected"
+  return true
+
+def testLeftoverLevelMVars : Bool :=
+  match testLeftoverLevelMVarsResult with
+  | .ok b => b
+  | .error _ => false
+
+/-! ## 25. Frontend Output Checked by IxCK (strict record check, with must-reject cases)
+
+These cases need the compiled kernel, so they run in `IxTests` (`frontend-ixck`) and not in the
+`run_meta` block below. Each one takes the environment bytes exactly as `ix elab --out` writes
+them (`Ix.Cli.ElabCmd.buildElabArtifacts` / `buildOracleEnv`, then `Ixon.serEnv`) and runs
+`ixck check` in its default, strict configuration: named mode, no `--allow-user-axioms`, no
+`--allow-declined`.
+
+A prelude-free environment is checked whole (every declaration a subject). An environment over
+the seeded prelude is checked with an explicit selection (`ixck check --consts`): a whole run of
+any prelude-seeded environment is refused at the run level before it yields per-subject
+verdicts. The prelude's `Bool.rec` and `PUnit.rec`, as the frontend generates them, are not
+among the keys IxCK's reading of their inductives emits, and the driver refuses a run in which a
+selected key was not emitted (`CheckLeanTargets.results`, fail closed, exit 3); `ixck check`
+does the same. In a selected run they are at most support records, so the subjects' own
+verdicts are what the cases assert. -/
+
+namespace Tests.Ix.Frontend.Ixck
+
+open _root_.Ix.Cli.CheckLeanCmd
+
+private def ensure (ok : Bool) (message : String) : IO Unit :=
+  unless ok do throw (IO.userError message)
+
+/-- A module that needs nothing from the seeded prelude. -/
+def cleanSrc : String :=
+  "inductive U : Type\n  | mk : U\n\ndef idU (u : U) : U := u\n"
+
+/-- `cleanSrc` with one change: an axiom, and a definition that uses it. -/
+def userAxiomSrc : String :=
+  cleanSrc ++ "\naxiom extra : U\n\ndef useExtra : U := idU extra\n"
+
+/-- A definition over the seeded prelude that calls `Nat.add`, which the prelude seeds as an axiom. -/
+def preludeAxiomSrc : String :=
+  "def addOne (n : Nat) : Nat := Nat.add n 1\n"
+
+/-- A true statement that `norm_num` accepts and has no proof term for. -/
+def oracleSrc : String :=
+  "theorem two_pow_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num\n"
+
+/-- `cleanSrc` plus a true theorem closed with the oracle axiom directly. Its statement names no
+    constant, so the oracle axiom is its only dependency that IxCK can fail. -/
+def oracleTermSrc : String :=
+  cleanSrc ++ "\ntheorem byOracle : ∀ (p : Prop), p → p := _Ix.decideCert (∀ (p : Prop), p → p)\n"
+
+/-- The subjects of `cleanSrc`, every one accepted. -/
+def cleanLabels : List String := ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"]
+
+/-- The `.ixe` bytes `ix elab <src> --out` writes: `--no-prelude` when `!seedPrelude`,
+    `--decide-oracle` when `oracle`. -/
+def elabOutBytes (src : String) (seedPrelude : Bool) (oracle : Bool := false) : IO ByteArray := do
+  let ixonEnv ←
+    if oracle then do
+      let (_, env) ← IO.ofExcept (Ix.Cli.ElabCmd.buildOracleEnv src "<frontend-ixck>" seedPrelude)
+      pure env
+    else do
+      let (_, _, env?, _) ← IO.ofExcept
+        (Ix.Cli.ElabCmd.buildElabArtifacts src "<frontend-ixck>" .ixonEnv seedPrelude false false false)
+      match env? with
+      | some env => pure env
+      | none     => throw (IO.userError "ix elab built no environment")
+  IO.ofExcept (Ixon.serEnv ixonEnv)
+
+/-- `ixck check` on `bytes`, strict: every declaration, or with `.only labels` the declarations
+    `ixck check --consts labels` selects. A run-level refusal is an error, never a verdict. -/
+def checkBytes (bytes : ByteArray) (selection : _root_.Ix.Cli.CheckLeanTargets.Selection := .all) :
+    IO CheckReport := do
+  let cfg : CheckCfg := { workers := 2, silent := true, progressMs := 0, slowMs := 0 }
+  let prepared ← IO.ofExcept ((← prepareInput bytes).mapError DriverError.message)
+  IO.ofExcept ((← runPrepared prepared cfg selection).mapError DriverError.message)
+
+/-- IxCK's result for the declaration `label`, which must be a subject exactly once. -/
+def subject (r : CheckReport) (label : String) : IO _root_.Ix.Cli.CheckLeanTargets.TargetResult :=
+  match r.targets.filter (·.target.label == label) with
+  | #[t] => pure t
+  | hits => throw (IO.userError
+      s!"{label}: {hits.size} IxCK subjects, expected 1 (subjects: {r.targets.map (·.target.label)})")
+
+/-- `label` has `outcome`, with `reasonPart` in the reason. -/
+def expectOutcome (r : CheckReport) (label outcome : String) (reasonPart : String := "") : IO Unit := do
+  let t ← subject r label
+  ensure (t.outcome == outcome && (reasonPart.isEmpty || (t.reason.splitOn reasonPart).length > 1))
+    s!"{label}: expected {outcome} {reasonPart}, IxCK said {t.outcome}: {t.reason}"
+
+/-- `axiomLabel` is declined as a non-standard axiom and `dependent` is blocked on its record. -/
+def expectDeclinedAxiom (r : CheckReport) (axiomLabel dependent : String) : IO Unit := do
+  expectOutcome r axiomLabel "decline" "non-standard axiom"
+  let ax ← subject r axiomLabel
+  expectOutcome r dependent "blocked" (toString ax.target.address)
+
+/-- The elaborator's output for a prelude-free module passes every per-declaration check. The
+    artifact carries no role binding (`ix elab` attaches none), so the run is a partial check:
+    the whole-artifact admission does not run and the exit status says so. -/
+def acceptsCleanModule : IO Unit := do
+  let r ← checkBytes (← elabOutBytes cleanSrc false)
+  for l in cleanLabels do expectOutcome r l "accept"
+  ensure (r.targets.size == cleanLabels.length && r.failures.isEmpty && !r.hasReject)
+    s!"clean module: unexpected subjects or failures {r.failures}"
+  ensure (!r.bound && r.artifactAdmission.isNone && runExit r true == exitPartial)
+    s!"clean module: expected the partial-check exit {exitPartial}, got {runExit r true}"
+
+/-- Must-reject: one user axiom added to the clean module. -/
+def declinesUserAxiom : IO Unit := do
+  let r ← checkBytes (← elabOutBytes userAxiomSrc false)
+  expectDeclinedAxiom r "extra" "useExtra"
+  for l in cleanLabels do expectOutcome r l "accept"
+  ensure (r.failures.size == 2 && !r.hasReject && runExit r true == exitUnsupported)
+    s!"user axiom: expected exit {exitUnsupported} with two failing subjects, got {runExit r true}: {r.failures}"
+
+/-- Must-reject: a definition that uses an axiom the prelude seeds (`Nat.add`). Prelude-seeded,
+    so checked with `--consts Nat.add,addOne` (see the section note): `Nat.add` is declined as a
+    non-standard axiom and `addOne` is blocked on `Nat.add`'s record. -/
+def declinesPreludeAxiom : IO Unit := do
+  let r ← checkBytes (← elabOutBytes preludeAxiomSrc true) (.only #["Nat.add", "addOne"])
+  expectDeclinedAxiom r "Nat.add" "addOne"
+  ensure (r.targets.size == 2 && r.failures.size == 2)
+    s!"prelude axiom: expected exactly the two selected subjects, both failing: {r.failures}"
+
+/-- Must-reject: the decision oracle.
+    * Unused (no prelude, oracle on): its axiom is the only declined subject of the clean module.
+    * Used in a term (no prelude): `byOracle`, whose statement names no constant, is blocked on
+      the oracle axiom's record, and nothing else fails.
+    * Used by `norm_num` over the prelude (`--consts two_pow_lt`, see the section note): the
+      theorem is not accepted and the declined oracle axiom is in its checked closure. Its
+      blocked reason is the prelude's `LE | LT` axiom record, so this part does not by itself
+      show that the oracle blocks a theorem; the term case does.
+    * By default the `norm_num` theorem does not elaborate at all, so no environment exists. -/
+def declinesDecisionOracle : IO Unit := do
+  let unused ← checkBytes (← elabOutBytes cleanSrc false (oracle := true))
+  expectOutcome unused "_Ix.decideCert" "decline" "non-standard axiom"
+  for l in cleanLabels do expectOutcome unused l "accept"
+  ensure (unused.failures.size == 1 && runExit unused true == exitUnsupported)
+    s!"oracle, unused: expected exit {exitUnsupported} with one failing subject, got {runExit unused true}: {unused.failures}"
+  let oracleAddr := (← subject unused "_Ix.decideCert").target.address
+  let inTerm ← checkBytes (← elabOutBytes oracleTermSrc false (oracle := true))
+  expectDeclinedAxiom inTerm "_Ix.decideCert" "byOracle"
+  for l in cleanLabels do expectOutcome inTerm l "accept"
+  ensure (inTerm.failures.size == 2 && !inTerm.hasReject && runExit inTerm true == exitUnsupported)
+    s!"oracle, used in a term: expected exit {exitUnsupported} with two failing subjects, got {runExit inTerm true}: {inTerm.failures}"
+  let byNormNum ← checkBytes (← elabOutBytes oracleSrc true (oracle := true)) (.only #["two_pow_lt"])
+  let thm ← subject byNormNum "two_pow_lt"
+  ensure (byNormNum.targets.size == 1 && !success thm.outcome)
+    s!"oracle, used by norm_num: IxCK said {thm.outcome} for a theorem closed with _Ix.decideCert"
+  ensure (byNormNum.rows.any fun row => row.address == oracleAddr && row.outcome == "decline")
+    "oracle, used by norm_num: the declined oracle axiom is not in the theorem's checked closure"
+  match Ix.Cli.ElabCmd.buildElabArtifacts oracleSrc "<frontend-ixck>" .ixonEnv true false false false with
+  | .ok _    => throw (IO.userError "default ix elab built an environment for an oracle-only goal")
+  | .error _ => pure ()
+
+end Tests.Ix.Frontend.Ixck
+
+/-- Frontend output through IxCK (`IxTests frontend-ixck`). -/
+def Tests.Ix.Frontend.ixckSuite : LSpec.Spec := do
+  it "ix elab output for a prelude-free module: every declaration accepted, partial check (no role binding)" do
+    let _ ← Tests.Ix.Frontend.Ixck.acceptsCleanModule
+  it "must-reject: a user axiom is declined and its dependent blocked" do
+    let _ ← Tests.Ix.Frontend.Ixck.declinesUserAxiom
+  it "must-reject: a seeded prelude axiom (Nat.add) is declined and its dependent blocked" do
+    let _ ← Tests.Ix.Frontend.Ixck.declinesPreludeAxiom
+  it "must-reject: the decision oracle axiom _Ix.decideCert is declined, used or not, and blocks a theorem closed with it" do
+    let _ ← Tests.Ix.Frontend.Ixck.declinesDecisionOracle
+
 /-! ## LSpec v3 Test Suite & Compile-Time Verification -/
 
 def Tests.Ix.Frontend.suite : LSpec.Spec := do
@@ -2229,8 +2573,12 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
     testCorePureMonadicParity
   itBool "23. E12-lite Ixon v5 serializer, AssumptionTree root parity, & ElabCmd round-trip"
     testE12LiteAndElabCmd
+  itBool "23b. ix elab kernel notes: the emitted environment's axioms (the prelude's 20) and the missing role binding"
+    testElabKernelNotes
   itBool "24. Red-team soundness, >64-command fuel, & E12-lite fail-closed hardening"
     testRedTeamHardening
+  itBool "24b. leftover universe level metavariables are refused by both elaborators, never defaulted to 0"
+    testLeftoverLevelMVars
 
 run_meta do
   unless testParserBasic do
@@ -2309,10 +2657,18 @@ run_meta do
   | .ok true => pure ()
   | .ok false => throwError "testE12LiteAndElabCmd returned false"
   | .error msg => throwError s!"testE12LiteAndElabCmd failed: {msg}"
+  match testElabKernelNotesResult with
+  | .ok true => pure ()
+  | .ok false => throwError "testElabKernelNotes returned false"
+  | .error msg => throwError s!"testElabKernelNotes failed: {msg}"
   match testRedTeamHardeningResult with
   | .ok true => pure ()
   | .ok false => throwError "testRedTeamHardening returned false"
   | .error msg => throwError s!"testRedTeamHardening failed: {msg}"
+  match testLeftoverLevelMVarsResult with
+  | .ok true => pure ()
+  | .ok false => throwError "testLeftoverLevelMVars returned false"
+  | .error msg => throwError s!"testLeftoverLevelMVars failed: {msg}"
   let env ← Lean.getEnv
   let (gateOk, gateSummary) := checkClosureCertification env
   IO.println gateSummary

@@ -8,7 +8,7 @@ public import IxCK.Kernel.Term.Const
 /-!
 # `BConst.typeAV` — the annotated basis-constant types (#151, step 2)
 
-*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2, task #161: the
+*(Re-based to `IxCK/Kernel/SetBase/*` at THE SEPARATION's S2: the
 module already imported nothing but `SetBase/Syntax` and `TT/Const` —
 it is the basis constants' *annotated types*, pure syntax — and the
 graded lane's `Interp/BasisTypeOk` was reaching it through the 2U

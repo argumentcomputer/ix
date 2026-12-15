@@ -1878,3 +1878,97 @@ info: @Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_formal
  Classical.choice,
  Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinnedTight.twoKey_rootKnowledge_tight
+
+/-! ## The batch policy in the gate, and the two parts of the knowledge form (IX-2) -/
+
+/-- info: 'Ix.Cert.Aggr.Recursion.familyGate_eq_true_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.familyGate_eq_true_iff
+/-- info: 'Ix.Cert.Aggr.Recursion.batchPolicyOk_of_familyGate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.batchPolicyOk_of_familyGate
+/-- info: 'Ix.Cert.Aggr.Recursion.familyGate_eq_false_of_policy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.familyGate_eq_false_of_policy
+/-- info: 'Ix.Cert.Aggr.Recursion.batchPolicyOk_of_fixedNode_verdict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.batchPolicyOk_of_fixedNode_verdict
+/-- info: 'Ix.Cert.Aggr.Recursion.fixedNode_verdict_eq_false_of_policy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.fixedNode_verdict_eq_false_of_policy
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.batchPolicyOk_of_twoKey_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.batchPolicyOk_of_twoKey_accepts
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.not_accepts_twoKey_of_policy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.not_accepts_twoKey_of_policy
+/-- info: 'Ix.Cert.Aggr.RecursionIx.familyGate_of_verifyBatchBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.familyGate_of_verifyBatchBytes
+/-- info: 'Ix.Cert.Aggr.RecursionPcdIx.vmChildStatement_of_accepted_good' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdIx.vmChildStatement_of_accepted_good
+/-- info: 'Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter.extraction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter.extraction
+/-- info: 'Ix.Cert.Aggr.Recursion.acceptedSound_of_childKnowledge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.acceptedSound_of_childKnowledge
+/-- info: 'Ix.Cert.Aggr.Recursion.childKnowledge_of_extraction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.childKnowledge_of_extraction
+/-- info: 'Ix.Cert.Aggr.Recursion.childKnowledge_iff_extraction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.childKnowledge_iff_extraction
+/-- info: 'Ix.Cert.Aggr.Recursion.childExtraction_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.childExtraction_one
+/-- info: 'Ix.Cert.Aggr.Recursion.childKnowledge_one_of_acceptedSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.childKnowledge_one_of_acceptedSound
+/-- info: 'Ix.Cert.Aggr.Recursion.childKnowledge_satisfiable_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.childKnowledge_satisfiable_iff
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.not_childExtraction_leafChild' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.not_childExtraction_leafChild
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_accepted
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ix_acceptedSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ix_acceptedSound
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_extraction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_of_extraction
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ixChildKnowledge_one
+/-- info: 'Ix.Cert.Aggr.Recursion.not_acceptedSound_acceptAll_badLeaf' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.not_acceptedSound_acceptAll_badLeaf
+
+/-! ## The entry-claim check and gated systems (IX-2, inner-node half) -/
+
+/-- info: 'Ix.Cert.Aggr.Recursion.accepts_gate' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.accepts_gate
+/-- info: 'Ix.Cert.Aggr.Recursion.experiment_gate' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.experiment_gate
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_experiment_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_experiment_gate
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_accepted_gate_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_accepted_gate_le
+/-- info: 'Ix.Cert.Aggr.Recursion.knowledgeSoundAfter_gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.knowledgeSoundAfter_gate
+/-- info: 'Ix.Cert.Aggr.Recursion.accepts_recSystem_gate' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.accepts_recSystem_gate
+/-- info: 'Ix.Cert.Aggr.Recursion.RootKnowledgeAfter.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.RootKnowledgeAfter.gate
+/-- info: 'Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.ChildKnowledgeAfter.gate
+/-- info: 'Ix.Cert.Aggr.Recursion.acceptedSound_gate_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.acceptedSound_gate_iff
+/-- info: 'Ix.Cert.Aggr.Recursion.AcceptedSound.gate' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.AcceptedSound.gate
+/-- info: 'Ix.Cert.Aggr.Recursion.RootKnowledgeAfterLoad.gate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.RootKnowledgeAfterLoad.gate
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk_of_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk_of_accepted
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk_eq_false_of_no_claim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk_eq_false_of_no_claim
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.aggrEntryGate_eq_true_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.aggrEntryGate_eq_true_iff
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.accepts_twoKeyEntry_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.accepts_twoKeyEntry_iff
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.not_accepts_twoKeyEntry_of_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.not_accepts_twoKeyEntry_of_entry
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.isAggrNode_of_accepts_of_not_isVmNode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.isAggrNode_of_accepts_of_not_isVmNode
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.twoKeyEntry_childKnowledge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.twoKeyEntry_childKnowledge
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ix_entry_acceptedSound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ix_entry_acceptedSound
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ixEntryChildKnowledge_of_extraction' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ixEntryChildKnowledge_of_extraction
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_le_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ix_consumer_depth_le_of
+/-- info: 'Ix.Cert.Aggr.RecursionPcdDepth.ix_entry_aggregation_consumer_sound_pcd_depth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPcdDepth.ix_entry_aggregation_consumer_sound_pcd_depth

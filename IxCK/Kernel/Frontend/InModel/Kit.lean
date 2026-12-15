@@ -5,7 +5,7 @@ public import IxCK.Kernel.Inductives.NativeParts
 @[expose] public section
 
 /-!
-# The in-process modeller's kit (task #200)
+# The in-process modeller's kit
 
 Shared pieces of the in-process construction of `_model` families for
 nested and mutual inductive blocks (`IxCK/Kernel/Frontend/InModel/*`):
@@ -81,7 +81,7 @@ def freshLevelParam (lps : List LevelParam) : LevelParam :=
 /-! ## Binders and frames -/
 
 /-- The default binder datum of a generated binder: `.never` — what the
-frontend gives every parsed binder (task #161; the annotate pass
+frontend gives every parsed binder (the annotate pass
 recomputes the datum before it is validated). -/
 def bm : BinderMeta := { pw := .never }
 
@@ -107,7 +107,7 @@ def piBinders (bs : List (Expr md × BinderMeta)) : List (Expr md) :=
 /-- A member's or constructor's telescope `ty` re-spelled over the
 FIRST member's parameter binders: the first `nP` binders of `former`
 (the first member's type) with `ty`'s residual after its own `nP`
-parameter binders under them.  Task #218: official compares the
+parameter binders under them.  Official compares the
 members' (and constructors') parameter domains with `is_def_eq`, so a
 member may spell a domain differently from the first (`id Type` for
 `Type`); the auxiliary family is built over the first's telescope, and
@@ -527,7 +527,7 @@ def sortOf (tbl : ConstTable md) (ctx : List (Expr md)) (e : Expr md) :
     Except String (Option Level) :=
   sortOfF tbl inferFuel ctx e
 
-/-! ### The sort ceiling (task #227)
+/-! ### The sort ceiling
 
 A mutual or nested member's index telescope becomes the FIELDS of a tag
 constructor (`tag.m : ∀ p⃗ ı⃗_m, tag p⃗`), so the tag family's own
@@ -536,7 +536,7 @@ modeller must emit, with no environment and no `whnf` to compute it.
 `sortOf` reads that sort only where the domain's type is SYNTACTICALLY
 a sort, and an index `(x : α)` at a member binding `α : id Type`, or one
 at a constant whose declared type is that same stuck application, has no
-such reading: task #200 declined the block there (the #218 finding).
+such reading: the kit declines the block there.
 
 The tag does not need the LEAST universe, only one above every index
 domain's sort: the install checks `field level ≤ result level`

@@ -10,18 +10,18 @@ use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
 };
 use stark_shrinker::{
-  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurEntrypoint,
-  AiurKeys, AiurPackages, AiurPins, AiurProveConfig, AiurShrinkVerifyReport,
-  AiurShrinkerOptions, COMPRESS_WRAP_ENTRYPOINT,
+  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS,
+  AIUR_LB5_COMPACT_PARAMS, AIUR_LB5_DEFAULT_PARAMS, AIUR_LB5_FAST_PARAMS,
+  AiurEntrypoint, AiurKeys, AiurPackages, AiurPins, AiurProveConfig,
+  AiurShrinkVerifyReport, AiurShrinkerOptions, COMPRESS_WRAP_ENTRYPOINT,
   DEFAULT_TILING2_LOOKUP_GROUP_SIZE, FIXED_HOP_PINNED_ENTRYPOINT,
   FIXED_HOP_ROOT_ENTRYPOINT, Hop1Layout, HopPin, InnerProof,
-  IntermediateHopSpec, IntermediateTiling2Spec, OuterFriParams,
-  OuterProofInputs, Tiling2ArtifactSet, Tiling2ClaimShape,
-  Tiling2PinnedVkArtifact, WideExportTool, aiur_profile_name, derive_aiur_pins,
-  derive_tiling2_chain_artifacts,
+  LazyIntermediateHopSpec, OuterFriParams, OuterProofInputs, Tiling2ClaimShape,
+  Tiling2HopFiles, Tiling2PinnedVkArtifact, WideExportTool, aiur_profile_name,
+  derive_aiur_pins, derive_tiling2_chain_artifacts_lazy,
   envelope::{ENTRYPOINT, ShrinkMode},
   read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  shrink_aiur_nhop_tiling2, tiling2_intermediate_hop_key,
+  shrink_aiur_nhop_tiling2_lazy, tiling2_intermediate_hop_key,
   verify_aiur_tiling2_pinned_inputs, verify_aiur_with_package_inputs,
 };
 use stark_verifier::compress_wrap::{
@@ -104,6 +104,19 @@ const fn aiur_outer_params(compact: bool, fast_pow: bool) -> OuterFriParams {
     AIUR_FAST_PARAMS
   } else {
     AIUR_DEFAULT_PARAMS
+  }
+}
+
+const fn aiur_tiling2_outer_params(
+  compact: bool,
+  fast_pow: bool,
+) -> OuterFriParams {
+  if compact {
+    AIUR_LB5_COMPACT_PARAMS
+  } else if fast_pow {
+    AIUR_LB5_FAST_PARAMS
+  } else {
+    AIUR_LB5_DEFAULT_PARAMS
   }
 }
 
@@ -514,43 +527,14 @@ struct Tiling2BundleJson {
   outer: Tiling2BundleOuterJson,
 }
 
-struct LoadedIntermediateTiling2 {
-  layout_json: Vec<u8>,
-  fixed_bin: Vec<u8>,
-  tables_bin: Option<Vec<u8>>,
-  params: OuterFriParams,
-  lookup_group_size: usize,
-}
-
-struct LoadedIntermediateHop {
-  package: Vec<u8>,
-  outer_fri: Option<OuterFriParams>,
-  layout: Option<Hop1Layout>,
-  tiling2: Option<LoadedIntermediateTiling2>,
-}
-
-struct LoadedTiling2Bundle {
-  intermediate: Vec<LoadedIntermediateHop>,
-  outer_package: Vec<u8>,
-  outer_layout_json: Vec<u8>,
-  outer_fixed_bin: Vec<u8>,
-  outer_tables_bin: Option<Vec<u8>>,
+struct LazyTiling2Bundle {
+  intermediate: Vec<LazyIntermediateHopSpec>,
+  outer: Tiling2HopFiles,
 }
 
 fn resolve_bundle_file(dir: &Path, rel: &str) -> PathBuf {
   let p = Path::new(rel);
   if p.is_absolute() { p.to_path_buf() } else { dir.join(p) }
-}
-
-fn read_bundle_bytes(
-  dir: &Path,
-  label: &str,
-  rel: &str,
-) -> Result<Vec<u8>, String> {
-  let path = resolve_bundle_file(dir, rel);
-  std::fs::read(&path).map_err(|e| {
-    format!("reading tiling2 bundle {label} {}: {e}", path.display())
-  })
 }
 
 /// The certified fixed-hop source checks CertiFRI's one-claim Aiur profile.
@@ -583,19 +567,14 @@ extern "C" fn rs_stark_shrinker_check_fixed_predecessor_layout(
   }
 }
 
-fn read_bundle_package(
-  dir: &Path,
+fn parse_optional_digest32(
   label: &str,
-  rel: &str,
   expected_hex: Option<&str>,
-) -> Result<Vec<u8>, String> {
-  let path = resolve_bundle_file(dir, rel);
-  let expected = match expected_hex {
-    Some(hex) => Some(parse_hex32_str(label, hex)?),
-    None => None,
-  };
-  read_package(&path, expected.as_ref())
-    .map_err(|e| format!("tiling2 bundle {label}: {e}"))
+) -> Result<Option<[u8; 32]>, String> {
+  match expected_hex {
+    Some(hex) => Ok(Some(parse_hex32_str(label, hex)?)),
+    None => Ok(None),
+  }
 }
 
 fn parse_bundle_fri(
@@ -612,7 +591,7 @@ fn parse_bundle_fri(
   }
 }
 
-impl LoadedTiling2Bundle {
+impl LazyTiling2Bundle {
   fn load(bundle_dir: &Path) -> Result<Self, String> {
     let manifest_path = bundle_dir.join("bundle.json");
     let manifest_text = std::fs::read_to_string(&manifest_path)
@@ -637,12 +616,9 @@ impl LoadedTiling2Bundle {
     let mut intermediate = Vec::with_capacity(doc.intermediate.len());
     for (idx, h) in doc.intermediate.iter().enumerate() {
       let label = format!("intermediate[{idx}]");
-      let package = read_bundle_package(
-        bundle_dir,
-        &label,
-        &h.package,
-        h.package_blake3.as_deref(),
-      )?;
+      let package_path = resolve_bundle_file(bundle_dir, &h.package);
+      let expected_package_blake3 =
+        parse_optional_digest32(&label, h.package_blake3.as_deref())?;
       let outer_fri = parse_bundle_fri(h.fri.as_deref())?;
       match h.kind.as_str() {
         "wide" => {
@@ -653,11 +629,12 @@ impl LoadedTiling2Bundle {
             },
             _ => None,
           };
-          intermediate.push(LoadedIntermediateHop {
-            package,
+          intermediate.push(LazyIntermediateHopSpec::Wide {
+            package_path,
+            expected_package_blake3,
+            params: aiur::trace::stark::Parameters::DEFAULT,
             outer_fri,
             layout,
-            tiling2: None,
           });
         },
         "tiling2" => {
@@ -667,37 +644,25 @@ impl LoadedTiling2Bundle {
           let fixed_rel = h.fixed_bin.as_deref().ok_or_else(|| {
             format!("{label}: tiling2 hop requires fixed_bin")
           })?;
-          let layout_json = read_bundle_bytes(
-            bundle_dir,
-            &format!("{label}.layout_json"),
-            layout_rel,
-          )?;
-          let fixed_bin = read_bundle_bytes(
-            bundle_dir,
-            &format!("{label}.fixed_bin"),
-            fixed_rel,
-          )?;
-          let tables_bin = match h.tables_bin.as_deref() {
-            Some(rel) if !rel.is_empty() => Some(read_bundle_bytes(
-              bundle_dir,
-              &format!("{label}.tables_bin"),
-              rel,
-            )?),
-            _ => None,
-          };
-          intermediate.push(LoadedIntermediateHop {
-            package,
-            outer_fri: None,
-            layout: None,
-            tiling2: Some(LoadedIntermediateTiling2 {
-              layout_json,
-              fixed_bin,
-              tables_bin,
-              params: outer_fri.unwrap_or(OuterFriParams::BINARY_DEFAULT),
-              lookup_group_size: h
-                .lookup_group_size
-                .unwrap_or(DEFAULT_TILING2_LOOKUP_GROUP_SIZE),
-            }),
+          let layout_json_path = resolve_bundle_file(bundle_dir, layout_rel);
+          let fixed_bin_path = resolve_bundle_file(bundle_dir, fixed_rel);
+          let tables_bin_path = h
+            .tables_bin
+            .as_deref()
+            .filter(|rel| !rel.is_empty())
+            .map(|rel| resolve_bundle_file(bundle_dir, rel));
+          intermediate.push(LazyIntermediateHopSpec::Tiling2 {
+            files: Tiling2HopFiles {
+              package_path,
+              expected_package_blake3,
+              layout_json_path,
+              fixed_bin_path,
+              tables_bin_path,
+            },
+            params: outer_fri.unwrap_or(OuterFriParams::BINARY_DEFAULT),
+            lookup_group_size: h
+              .lookup_group_size
+              .unwrap_or(DEFAULT_TILING2_LOOKUP_GROUP_SIZE),
           });
         },
         other => {
@@ -707,60 +672,22 @@ impl LoadedTiling2Bundle {
         },
       }
     }
-    let outer_package = read_bundle_package(
-      bundle_dir,
-      "outer",
-      &doc.outer.package,
-      doc.outer.package_blake3.as_deref(),
-    )?;
-    let outer_layout_json = read_bundle_bytes(
-      bundle_dir,
-      "outer.layout_json",
-      &doc.outer.layout_json,
-    )?;
-    let outer_fixed_bin =
-      read_bundle_bytes(bundle_dir, "outer.fixed_bin", &doc.outer.fixed_bin)?;
-    let outer_tables_bin = match doc.outer.tables_bin.as_deref() {
-      Some(rel) if !rel.is_empty() => {
-        Some(read_bundle_bytes(bundle_dir, "outer.tables_bin", rel)?)
-      },
-      _ => None,
+    let outer = Tiling2HopFiles {
+      package_path: resolve_bundle_file(bundle_dir, &doc.outer.package),
+      expected_package_blake3: parse_optional_digest32(
+        "outer",
+        doc.outer.package_blake3.as_deref(),
+      )?,
+      layout_json_path: resolve_bundle_file(bundle_dir, &doc.outer.layout_json),
+      fixed_bin_path: resolve_bundle_file(bundle_dir, &doc.outer.fixed_bin),
+      tables_bin_path: doc
+        .outer
+        .tables_bin
+        .as_deref()
+        .filter(|rel| !rel.is_empty())
+        .map(|rel| resolve_bundle_file(bundle_dir, rel)),
     };
-    Ok(Self {
-      intermediate,
-      outer_package,
-      outer_layout_json,
-      outer_fixed_bin,
-      outer_tables_bin,
-    })
-  }
-
-  fn specs(&self) -> (Vec<IntermediateHopSpec<'_>>, Tiling2ArtifactSet<'_>) {
-    let intermediate = self
-      .intermediate
-      .iter()
-      .map(|h| IntermediateHopSpec {
-        package: &h.package,
-        params: aiur::trace::stark::Parameters::DEFAULT,
-        outer_fri: h.outer_fri,
-        layout: h.layout.as_ref(),
-        exporter: None,
-        tiling2: h.tiling2.as_ref().map(|t| IntermediateTiling2Spec {
-          layout_json: &t.layout_json,
-          fixed_bin: &t.fixed_bin,
-          tables_bin: t.tables_bin.as_deref(),
-          params: t.params,
-          lookup_group_size: t.lookup_group_size,
-        }),
-      })
-      .collect();
-    let outer = Tiling2ArtifactSet {
-      outer_package: &self.outer_package,
-      layout_json: &self.outer_layout_json,
-      fixed_bin: &self.outer_fixed_bin,
-      tables_bin: self.outer_tables_bin.as_deref(),
-    };
-    (intermediate, outer)
+    Ok(Self { intermediate, outer })
   }
 }
 
@@ -786,7 +713,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
     let bundle_str = bundle_dir.to_string();
     let spill_str = spill_dir.to_string();
     let cache_str = prover_cache_dir.to_string();
-    let bundle = LoadedTiling2Bundle::load(Path::new(&bundle_str))?;
+    let bundle = LazyTiling2Bundle::load(Path::new(&bundle_str))?;
     let pins = load_pins(&pins.to_string(), dev_keys)?;
     let mut options = AiurShrinkerOptions {
       native_execute: Some(stark_shrinker::NativeExecuteHook(
@@ -803,7 +730,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
     }
     let config = AiurProveConfig {
       mode: if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 },
-      params: aiur_outer_params(compact, fast_pow_requested()),
+      params: aiur_tiling2_outer_params(compact, fast_pow_requested()),
       options,
       device: device_index(has_device, device)?,
       exporter: None,
@@ -814,9 +741,14 @@ extern "C" fn rs_stark_shrinker_shrink_aiur_tiling2(
       claims: inner_claims.as_bytes(),
       proof: inner_proof.as_bytes(),
     };
-    let (inter_specs, outer_art) = bundle.specs();
-    let run_shrink =
-      || shrink_aiur_nhop_tiling2(&inter_specs, outer_art, inner, &config);
+    let run_shrink = || {
+      shrink_aiur_nhop_tiling2_lazy(
+        &bundle.intermediate,
+        &bundle.outer,
+        inner,
+        &config,
+      )
+    };
     // Return freed allocator pages to OS MemAvailable before multi-stark sizes
     // host LDE spill headroom for the multi-hop chain.
     ix_common::release_host_memory();
@@ -846,24 +778,56 @@ extern "C" fn rs_stark_shrinker_tiling2_hop_keys(
   out_dir: LeanString<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<String, String> {
-    let bundle = LoadedTiling2Bundle::load(Path::new(&bundle_dir.to_string()))?;
+    let bundle = LazyTiling2Bundle::load(Path::new(&bundle_dir.to_string()))?;
     let out_path = PathBuf::from(out_dir.to_string());
     std::fs::create_dir_all(&out_path)
       .map_err(|e| format!("create {}: {e}", out_path.display()))?;
-    let (inter_specs, _) = bundle.specs();
     let options = AiurShrinkerOptions::default();
     let mut lines = String::new();
-    for (i, spec) in inter_specs.iter().enumerate() {
+    for (i, lazy) in bundle.intermediate.iter().enumerate() {
       let hop = i + 1;
+      let LazyIntermediateHopSpec::Tiling2 { files, params, lookup_group_size } = lazy else {
+        return Err(format!("hop {hop}: expected a tiling2 intermediate hop"));
+      };
+      let package = std::fs::read(&files.package_path)
+        .map_err(|e| format!("reading {}: {e}", files.package_path.display()))?;
+      if let Some(expected) = files.expected_package_blake3 {
+        let actual = *blake3::hash(&package).as_bytes();
+        if actual != expected {
+          return Err(format!("hop {hop}: package digest mismatch"));
+        }
+      }
+      let layout_json = std::fs::read_to_string(&files.layout_json_path)
+        .map_err(|e| format!("reading {}: {e}", files.layout_json_path.display()))?;
+      let fixed_bin = std::fs::read(&files.fixed_bin_path)
+        .map_err(|e| format!("reading {}: {e}", files.fixed_bin_path.display()))?;
+      let tables_bin = match &files.tables_bin_path {
+        Some(p) => Some(std::fs::read(p).map_err(|e| format!("reading {}: {e}", p.display()))?),
+        None => None,
+      };
+      let spec = stark_shrinker::IntermediateHopSpec {
+        package: &package,
+        params: aiur::trace::stark::Parameters::DEFAULT,
+        outer_fri: None,
+        layout: None,
+        exporter: None,
+        tiling2: Some(stark_shrinker::IntermediateTiling2Spec {
+          layout_json: layout_json.as_bytes(),
+          fixed_bin: &fixed_bin,
+          tables_bin: tables_bin.as_deref(),
+          params: *params,
+          lookup_group_size: *lookup_group_size,
+        }),
+      };
       let fixed = std::fs::File::create(out_path.join(format!("hop{hop}.fixed.bin")))
         .map_err(|e| format!("create hop{hop}.fixed.bin: {e}"))?;
-      let key = tiling2_intermediate_hop_key(spec, &options, std::io::BufWriter::new(fixed))
+      let key = tiling2_intermediate_hop_key(&spec, &options, std::io::BufWriter::new(fixed))
         .map_err(|e| format!("hop {hop}: {e}"))?;
       std::fs::write(out_path.join(format!("hop{hop}.vk")), &key)
         .map_err(|e| format!("write hop{hop}.vk: {e}"))?;
       lines.push_str(&format!(
         "{hop} {} {}\n",
-        blake3::hash(spec.package).to_hex(),
+        blake3::hash(&package).to_hex(),
         blake3::hash(&key).to_hex()
       ));
     }
@@ -876,8 +840,8 @@ extern "C" fn rs_stark_shrinker_tiling2_hop_keys(
 }
 
 /// Derive the 6 `shrinker ... lean-tiling2-v1` pin lines plus compact
-/// `outer-{stark|stark-zk}-{balanced|fast|compact}.vk`, `outer-meta.json`, and
-/// `manifest.json` into `out_dir` from a `tiling2` bundle directory.
+/// `outer-{stark|stark-zk}-{balanced|fast|compact}-lb5.vk`, `outer-meta.json`,
+/// and `manifest.json` into `out_dir` from a `tiling2` bundle directory.
 #[unsafe(no_mangle)]
 extern "C" fn rs_stark_shrinker_export_tiling2_pins(
   bundle_dir: LeanString<LeanBorrowed<'_>>,
@@ -887,17 +851,16 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
   prover_cache_dir: LeanString<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<String, String> {
-    let bundle = LoadedTiling2Bundle::load(Path::new(&bundle_dir.to_string()))?;
+    let bundle = LazyTiling2Bundle::load(Path::new(&bundle_dir.to_string()))?;
     let out_path = PathBuf::from(out_dir.to_string());
     let cache_str = prover_cache_dir.to_string();
     let mut options = AiurShrinkerOptions::default();
     if !cache_str.is_empty() {
       options.prover_cache_dir = Some(PathBuf::from(cache_str));
     }
-    let (inter_specs, outer_art) = bundle.specs();
-    let artifacts = derive_tiling2_chain_artifacts(
-      &inter_specs,
-      outer_art,
+    let artifacts = derive_tiling2_chain_artifacts_lazy(
+      &bundle.intermediate,
+      &bundle.outer,
       &options,
       device_index(has_device, device)?,
     )?;
@@ -908,6 +871,7 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
     std::fs::write(out_path.join("outer-meta.json"), &meta_json)
       .map_err(|e| format!("write outer-meta.json: {e}"))?;
     let mut entries = serde_json::Map::new();
+    let mut written_vk_files = std::collections::HashSet::new();
     for (mode, params, vk_bytes) in &artifacts.outer_vks {
       let mode_name = if mode.is_zk() { "stark-zk" } else { "stark" };
       let prof_name = aiur_profile_name(*params)
@@ -917,6 +881,7 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
       let vk_digest = blake3::hash(vk_bytes).to_hex().to_string();
       std::fs::write(out_path.join(&vk_file), vk_bytes)
         .map_err(|e| format!("write {vk_file}: {e}"))?;
+      written_vk_files.insert(vk_file.clone());
       entries.insert(
         key,
         serde_json::json!({
@@ -924,6 +889,20 @@ extern "C" fn rs_stark_shrinker_export_tiling2_pins(
           "vk_blake3": vk_digest,
         }),
       );
+    }
+    if let Ok(dir_entries) = std::fs::read_dir(&out_path) {
+      for entry in dir_entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+          continue;
+        };
+        if name_str.starts_with("outer-")
+          && name_str.ends_with(".vk")
+          && !written_vk_files.contains(name_str)
+        {
+          let _ = std::fs::remove_file(entry.path());
+        }
+      }
     }
     let manifest = serde_json::json!({
       "version": 1,
@@ -1307,13 +1286,15 @@ mod tests {
     assert!(matches!(keys_of(Some(&pins)), AiurKeys::Pinned(_)));
     assert!(matches!(keys_of(None), AiurKeys::Development));
 
-    // P0 #4: load_pins cleanly parses 4-hop lean-tiling2-v1 alongside 1-hop compiled-trace-v1.
+    // P0 #4: load_pins cleanly parses 4-hop lean-tiling2-v1 (lb=4 and lb=5) alongside 1-hop compiled-trace-v1.
     let d1 = "11".repeat(32);
     let d4 = "44".repeat(32);
+    let d5 = "55".repeat(32);
     let mixed_pins = format!(
       "parameters log_blowup 2 num_queries 128\n\
        shrinker stark balanced 1 compiled-trace-v1 {d1}\n\
-       shrinker stark fast 4 lean-tiling2-v1 {d4}\n"
+       shrinker stark fast 4 lean-tiling2-v1 {d4}\n\
+       shrinker stark-zk compact-lb5 4 lean-tiling2-v1 {d5}\n"
     );
     let parsed = load_pins(&mixed_pins, false).unwrap().unwrap();
     assert!(parsed.get(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS).is_some());
@@ -1322,6 +1303,16 @@ mod tests {
         .get_for(
           ShrinkMode::Stark128,
           AIUR_FAST_PARAMS,
+          stark_shrinker::PINNED_TILING2_HOPS,
+          stark_shrinker::PINNED_TILING2_LOWERING,
+        )
+        .is_some()
+    );
+    assert!(
+      parsed
+        .get_for(
+          ShrinkMode::Stark128Zk,
+          AIUR_LB5_COMPACT_PARAMS,
           stark_shrinker::PINNED_TILING2_HOPS,
           stark_shrinker::PINNED_TILING2_LOWERING,
         )

@@ -12,11 +12,11 @@ public section
 /-!
 # Denotations survive environment extension — the install transport core
 
-Relocated verbatim from `IxCK/Kernel/TTVerify/Extend.lean` (task #148, T5;
-the same move T3 made for `IxCK/Kernel/Verify/Denote/Levels.lean`): the
+Relocated verbatim from `IxCK/Kernel/TTVerify/Extend.lean` (
+the same move made for `IxCK/Kernel/Verify/Denote/Levels.lean`): the
 environment-extension transport machinery for `denote` is `V`-free and
 lane-independent — both the TT lane (`EnvTT`'s field transports) and
-the [set] lane (`EnvS`'s, task #148 T5) consume it — so it lives where
+the [set] lane (`EnvS`'s) consume it — so it lives where
 both can import it.  Statements unchanged; the namespace stays
 `Ix.Kernel.Verify` so no call site moves.
 

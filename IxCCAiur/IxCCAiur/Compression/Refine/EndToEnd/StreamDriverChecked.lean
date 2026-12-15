@@ -13,6 +13,10 @@ set_option autoImplicit false
 
 namespace IxCCAiur.IxVM.CompiledDriverBridge
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open CertiFri CertiFri.P3
 open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
@@ -75,7 +79,7 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -108,14 +112,14 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2624)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2438)
     (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 50552795866071040)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -157,7 +161,7 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -190,14 +194,14 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2624)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2438)
     (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 50552795866071040)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -244,7 +248,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -277,14 +281,14 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2624)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2438)
     (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 50552795866071040)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -329,7 +333,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -362,14 +366,14 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2624)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2438)
     (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 50552795866071040)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -414,7 +418,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -447,14 +451,14 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2624)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2438)
     (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 50552795866071040)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -508,7 +512,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : TypedLinked}
     (hLinkDrv : linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       true false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true true = .ok l)
+      constFold partialEvalTargeted true true true profileRows = .ok l)
     (hStrict : (evaluateCertifiedCutoverChecks l fuelEraseMin true rootIdx (some fr)
       none IxCC.AiurBackend.CertifiedBuild.expectedCertifiedRootName constFold true true true).strictOk = true)
     {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
@@ -541,14 +545,14 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2624)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2438)
     (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 50552795866071040)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 47127817145548800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧

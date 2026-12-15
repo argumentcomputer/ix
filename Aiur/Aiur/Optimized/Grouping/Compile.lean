@@ -548,6 +548,11 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let chip := Activation.compile origin
     let (provided, actRequired) ← messages id chip
     let args := if optimizeLookups && !singleton then provided ++ actRequired.flatMap (·.args) else []
+    -- Keep `allowDeg2Enables := false`: the in-circuit recursive verifier
+    -- (`StarkVerifier::circuit_row_weights`) does not implement conditional
+    -- `assumed_one` booleanity analysis, so selector-gated degree-2 lookup
+    -- enables (`s * e` on shared `e`) inflate row weights and can exceed the
+    -- 16-lane vectorization cap.
     let privCols ← privateColumns chip origin.numVars args constraintCap false
     return (origin, chip, provided, actRequired, privCols)
   let shared := selected.foldl (fun n (origin, _, _, _, privateCols) =>

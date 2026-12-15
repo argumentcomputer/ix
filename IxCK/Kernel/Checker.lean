@@ -88,7 +88,7 @@ constant: exactly the theorem check without the is-a-proposition
 requirement.  The result is stored as an `axiomInfo` — the checked
 value is a *realizability witness*, consumed by the model extension
 and then discarded: the official kernel's `is_delta` never unfolds an
-opaque (unlike theorems, task #66), so storing the value in an
+opaque (unlike theorems), so storing the value in an
 unfoldable kind would be a reduction-strategy superset (it would
 e.g. compute `Lean.reduceBool b` where the reference kernels are
 stuck; the task-#95 honest limit relies on that stuckness). -/
@@ -346,8 +346,8 @@ def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
     -- `IxCK/Kernel/CheckerBase.lean`).  Any other axiom is a positive
     -- decline at its own record; a *pinned name* with a non-pinned
     -- shape likewise (the pin would otherwise shadow).
-    -- **`Quot.sound` is the pinned quotient BLOCK's own record**
-    -- (task #293): the export writes it as an ordinary axiom record
+    -- **`Quot.sound` is the pinned quotient BLOCK's own record**:
+    -- the export writes it as an ordinary axiom record
     -- beside the four `#QUOT` ones, so it arrives here — compared with
     -- the pin and installing NOTHING of its own (the pinned block
     -- installs the axiom together with its three other constants, at
@@ -403,7 +403,7 @@ def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
     -- refuses).  So no constructor of an accepted block occurs in a
     -- declared type of the block, whichever route installs it.
     checkIndShape env.find? block
-    -- **THE PINNED BASIS BLOCKS** (task #293).  A stream's `Nat` block
+    -- **THE PINNED BASIS BLOCKS**.  A stream's `Nat` block
     -- arrives as an ordinary `indDecl` — the decoder emits the file's
     -- records and nothing else — and it is recognised HERE: a block
     -- whose members are named as one of the five pins' and which
@@ -412,11 +412,11 @@ def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
     -- environment verbatim).  A block under a pinned name that does not
     -- match falls through to the ordinary route, where
     -- `checkConstantVal`'s reserved-name check REJECTS it: a basis
-    -- redefinition is invalid input (task #181's ruling).
+    -- redefinition is invalid input.
     match basisPinHit block with
     | some kind => checkBasisDecl env kind
     | none =>
-    -- TASK #228 — THE DECLARED PARAMETER COUNT, first and for both
+    -- THE DECLARED PARAMETER COUNT, first and for both
     -- routes.  Official reads `nparams` off the declaration and checks
     -- the block against it (`check_inductive_types`' telescope loop,
     -- and the replay's structural comparison of every constructor
@@ -428,15 +428,15 @@ def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
     -- shape neither route recognises — is rejected rather than
     -- declined (arena 047).
     if indParamsOk nP block then
-      -- ONE ROUTE (task #210): the fixpoint route takes every block it
+      -- ONE ROUTE: the fixpoint route takes every block it
       -- RECOGNISES — one type former, one recursor, ordinary,
       -- finitary-recursive or reflexive fields (the structure and sum
       -- routes it replaced were deleted at Part C).  Everything else is
       -- the modeled path's, and its model is the in-process modeller's
       -- (`IxCK/Kernel/Frontend/InModel.lean`), whose records precede the
       -- block in the very same parse; `checkModeled` DECLINES, naming the
-      -- block, when there is none.  The dispatch is the RECOGNISER alone
-      -- (task #219): a mutual or nested block carries several type
+      -- block, when there is none.  The dispatch is the RECOGNISER alone:
+      -- a mutual or nested block carries several type
       -- formers, resp. several recursors, so `sumSplit` refuses it
       -- outright and no model lookup is needed to route it — which is why
       -- a stream record that happens to be named `T._model` has no effect
@@ -448,7 +448,7 @@ def checkDecl (ops : (CheckerOps md) m) (ev : Evidences md) (env : Env md)
       | none => checkModeled mode ops env block
     else throw (.invalid "number of parameters mismatch")
   | .quotDecl k cv =>
-    -- **THE QUOTIENT PACKAGE** (task #293).  The export writes it as
+    -- **THE QUOTIENT PACKAGE**.  The export writes it as
     -- four records; each one is compared with the pinned block's
     -- constant at its own kind, and the FIRST that matches installs the
     -- pinned block whole (the other three then find it installed and

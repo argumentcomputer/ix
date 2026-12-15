@@ -1,3 +1,17 @@
+import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
+import IxCCAiur.Compression.Refine.Aggr.FixedDynamicBridge
+import IxCCAiur.Compression.Refine.Aggr.FixedTraversalControls
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveBounds
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveChoice
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrWitness
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrLocal
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverChecked
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterAggrExtract
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMRecursiveDecode
 import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVM128
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
@@ -31,10 +45,20 @@ import Ix.Cert.MultiStark.BatchLogDeg23
 import Ix.Cert.ProgramBridge.OuterTiling2Sound
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 
-/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (214 roots)
+/-! # Definitional closure of the compiled IxVM end-to-end statements, pinned (466 roots)
 
 Pins the full definitional closure (every definition, inductive, constructor, recursor, and
-statement type — excluding theorem proofs) of the 214 compiled-IxVM end-to-end headline roots across:
+statement type — excluding theorem proofs) of the 466 compiled-IxVM end-to-end headline roots across:
+* `StreamBindings` and `StreamDriver` (per-chip driver bounds from linked FIR evidence),
+* `CompiledIxVMAggrExtract`, `CompiledIxVMOuterAggrExtract`, `CompiledIxVMAggrChecks`, `CompiledIxVMAggrLocal`, `CompiledIxVMAggrWitness` and `CompiledIxVMAggrExecution` (whole-batch witness trees),
+* `CompiledIxVMGuarded` (guarded field soundness through the compiled driver),
+* `FixedChild`, `CompiledIxVMFixedGate`, `FixedSource`, `FixedRecursive`, `FixedClaims`, `FixedDispatch`, `FixedKeyDigest`, `FixedBatch`, `FixedPolicy` and `FixedBudget` (fixed leaf model,
+  source call transfer and recursive child recovery from observed calls),
+* `FixedLimbs`, `FixedPrep`, `FixedPinRows`, `FixedPinLoop`, `FixedChallenge`, `FixedShardLoop` and
+  `FixedExecution` (the fixed transcript and traversal of the observed shards),
+* `FixedShard`, `FixedVerifier` and their circuit, pin and out-of-domain refinements
+  (a fixed child dispatch to the decoded public output and pinned family gates),
+* `CompiledIxVMRecursiveQrom` and `CompiledIxVMRecursiveChoice` (single-output shared-QRO composition and measured-output decoding),
 * `Refine.EndToEnd.CompiledIxVM128` (124-bit single-run and 123-bit two-run compiled IxVM `VSet`
   soundness & `no-False` headlines, default `2^39` and parametric `rowCap ≤ 2^39`),
 * `Refine.EndToEnd.CompiledIxVMAggrE2E` (123-bit depth-`d` compiled-IxVM-in-aggregation PCD
@@ -67,7 +91,7 @@ statement type — excluding theorem proofs) of the 214 compiled-IxVM end-to-end
 * `Refine.EndToEnd.CompiledIxVMOuterExtract` (single-final-proof outer-to-inner recursive knowledge
   extraction for single-hop transparent & `--stark-zk` and shipped 8-hop / all-shapes),
 * `Refine.EndToEnd.NonVacuityWitnesses` (live rotated Stage 2 pin parity & kernel-checked `Nonempty`
-  inhabitation / anti-vacuity witnesses covering all 28 manifest families),
+  inhabitation / anti-vacuity witnesses covering all 35 manifest families),
 * `IxCC.AiurBackend.{PartitionCoherence,BidirectionalClaim,IxVMCert,ConcreteArtifactWitness}`
   (including concrete `by decide` `s6PureVerifyCertManifest` pin witnesses for `s6Slope63` and
   `s6Blake3Linear`),
@@ -89,15 +113,237 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMClosureManifest
 
-/-- All 214 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
+/-- All 362 compiled-IxVM E2E headline roots (124/123-bit leaf, aggregation PCD & sharded gluing,
 3-stage outer STARK/EP1/constructive `LeanTiling2V1`, narrow `CompressWrap`/`FixedHop` refinements
 with kernel-checked table typing, multi-hop up to 8-hop including concrete `NarrowCW`/`NarrowFixedHop`
 wired shipped capstones, single-final-proof outer-to-inner recursive extraction, 4-stage Frontend
 E2E, concrete `FibCert` DLC & `s6PureVerifyCertManifest` pin capstones, Row-11 challenger-buffer
-bounds, `PinnedWeak` 123-bit PCD, unconditional `BatchLogDegLE 23` 64.0b QROM, and post-quantum
+bounds, `PinnedWeak` 123-bit PCD, degree-guarded `BatchLogDegLE 23` 64.0b QROM, and post-quantum
 standard-QRO stack with shipped 1-shard transparent `OuterCompact`, hiding `--stark-zk`
 `OuterZkCompact`, and `Ep1V6Tiling2{Single,Mixed}` / `Ep1V6OuterRec` shapes). -/
 def roots : Array Lean.Name := #[
+  -- Clocked FIR implementations, whole-batch trees, and single-output QRO composition
+  ``IxCC.AiurBackend.StreamBindings.Implementations.sound,
+  ``IxCC.AiurBackend.StreamBindings.Linked.sound,
+  ``IxCC.AiurBackend.StreamBindings.Linked.guarded,
+  ``IxCC.AiurBackend.StreamBindings.ScalarEncoder.sound,
+  ``IxCC.AiurBackend.StreamBindings.GuardedImplementations.sound,
+  ``IxCC.AiurBackend.StreamBindings.GuardedLinked.sound,
+  ``IxCC.AiurBackend.StreamBindings.guardedLinked_of_check,
+  ``Refine.EndToEnd.CompiledIxVM128.verifiedFields8_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_checkLinked,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fused_stream_perChip_of_implementations,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.extract,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.extract_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.aggregateStepAccepted_iff,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.localExecution_iff,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.witnessedRel_obstruction,
+  ``Refine.EndToEnd.CompiledIxVMAggrExtract.witnessedRel_good_obstruction,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.localExecution_of_checkedBatch,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.layout_of_accepted,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.Result.known_target,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.transparent_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterAggrExtract.zk_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.extract_of_checks,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.outer_of_frontier,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.graph_of_visits,
+  ``Refine.EndToEnd.CompiledIxVMAggrChecks.extract_of_observations,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.ChildResult.family,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.checkEntry_spec,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.checkedBatch_of_verified,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.children_of_execution,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.execution_of_verified,
+  ``Refine.EndToEnd.CompiledIxVMAggrExecution.observations_of_deployed,
+  ``Refine.EndToEnd.CompiledIxVMGuarded.compiledIxVM_guarded_withCap_133,
+  ``WireBridge.FixedChild.pinnedWeak_of_accepts,
+  ``WireBridge.FixedChild.pinned_of_domain,
+  ``WireBridge.FixedChild.pinned_of_log23,
+  ``WireBridge.FixedChild.reject_claim_change,
+  ``Refine.EndToEnd.CompiledIxVMFixedGate.gates_of_imported,
+  ``Refine.StarkVerifier.FixedSource.transfer,
+  ``Refine.StarkVerifier.FixedSource.rows,
+  ``Refine.StarkVerifier.FixedSource.count,
+  ``Refine.StarkVerifier.FixedSource.pairs,
+  ``Refine.Aggr.FixedLoader.load_sys_one,
+  ``Refine.Aggr.ChildObserved.single,
+  ``Refine.Aggr.FixedRecursive.extract_lenient,
+  ``Refine.Aggr.FixedRecursive.extract_pinned,
+  ``Refine.Aggr.FixedRecursive.result,
+  ``Refine.Aggr.FixedClaims.leaf,
+  ``Refine.Aggr.FixedClaims.recursive,
+  ``Refine.Aggr.FixedDispatch.leaf,
+  ``Refine.Aggr.FixedDispatch.recursive,
+  ``Refine.Aggr.FixedKeyDigest.eq_of_obs,
+  ``Refine.Aggr.FixedBatch.entry,
+  ``Refine.Aggr.FixedBatch.body,
+  ``Refine.Aggr.FixedBatch.canonical_size,
+  ``Refine.Aggr.FixedBatch.canonical,
+  ``Refine.Aggr.FixedBatch.pinned,
+  ``Refine.Aggr.FixedBatch.tableDigest_eq,
+  ``Refine.Aggr.FixedBatch.extract,
+  ``Refine.Aggr.FixedBatch.calculations,
+  ``Refine.Aggr.FixedMaps.circuit,
+  ``Refine.Aggr.FixedLookup.lookup,
+  ``Refine.Aggr.FixedRomPull.result,
+  ``Refine.Aggr.FixedInputs.pull,
+  ``Refine.Aggr.FixedWeights.weights,
+  ``Refine.Aggr.FixedPolicy.widths,
+  ``Refine.Aggr.FixedPolicy.tableFacts,
+  ``Refine.Aggr.FixedPolicy.extract,
+  ``Refine.Aggr.FixedBudget.result,
+  ``Refine.Aggr.FixedBudget.extract,
+  ``Refine.Aggr.FixedLimbs.result,
+  ``Refine.Aggr.FixedPrep.result,
+  ``Refine.Aggr.FixedPinRows.result,
+  ``Refine.Aggr.FixedPinLoop.result,
+  ``Refine.Aggr.FixedChallenge.transcript,
+  ``Refine.Aggr.FixedShardLoop.shards,
+  ``Refine.Aggr.FixedExecution.calls,
+  ``Refine.Aggr.FixedExecution.extract,
+  ``Refine.Aggr.FixedPrep.merkle,
+  ``Refine.Aggr.FixedActive.result,
+  ``Refine.Aggr.FixedSplit.result,
+  ``Refine.Aggr.FixedNode.reads,
+  ``Refine.Aggr.FixedNode.circuit,
+  ``Refine.Aggr.FixedMeta.read,
+  ``Refine.Aggr.FixedEval.result,
+  ``Refine.Aggr.FixedRoots.facts,
+  ``Refine.Aggr.FixedRoots.result,
+  ``Refine.Aggr.FixedFingerprint.result,
+  ``Refine.Aggr.FixedLogup.result,
+  ``Refine.Aggr.FixedComp.result,
+  ``Refine.Aggr.FixedOodLoop.result,
+  ``Refine.Aggr.FixedShard.result,
+  ``Refine.Aggr.FixedVerifier.shards,
+  ``Refine.Aggr.FixedVerifier.acceptance,
+  ``Refine.Aggr.FixedVerifier.output,
+  ``Refine.Aggr.FixedVerifier.ood,
+  ``Refine.Aggr.FixedVerifier.extract,
+  ``Refine.Aggr.FixedVerifier.gates,
+  ``Refine.Aggr.FixedAllowed.entry_blob,
+  ``Refine.Aggr.FixedEntry.result,
+  ``Refine.Aggr.FixedSamples.bound,
+  ``Refine.Aggr.FixedSamples.failure,
+  ``Refine.Aggr.FixedSamples.twoRejected,
+  ``Refine.Aggr.FixedSamples.covered_failure_le,
+  ``Refine.Aggr.FixedParent.child,
+  ``Refine.Aggr.FixedPair.wrap,
+  ``Refine.Aggr.FixedPair.pair,
+  ``Refine.Aggr.FixedPair.structural,
+  ``Refine.Aggr.FixedBinding.discharge,
+  ``Refine.Aggr.FixedBinding.cross,
+  ``Refine.Aggr.FixedBinding.catalog,
+  ``Refine.Aggr.FixedBinding.bridge,
+  ``Refine.Aggr.FixedBinding.dynamic,
+  ``Refine.Aggr.FixedBinding.eval,
+  ``Refine.Aggr.FixedRangeEntry.output,
+  ``Refine.Aggr.FixedRangeEntry.child,
+  ``Refine.Aggr.FixedRangeEntry.leaf,
+  ``Refine.Aggr.FixedRangeEntry.join,
+  ``Refine.Aggr.FixedRangeEntry.root,
+  ``Refine.Aggr.FixedParent.extract,
+  ``Refine.Aggr.FixedParent.of_replay,
+  ``Refine.Aggr.FixedParent.covered_miss_le,
+  ``Refine.Aggr.FixedRangeLeaf.verify,
+  ``Refine.Aggr.FixedRangeExecution.extract,
+  ``Refine.Aggr.FixedRangeExecution.of_replay,
+  ``Refine.Aggr.FixedRangeExecution.covered_miss_le,
+  ``Refine.Aggr.FixedRangeTree.leaf,
+  ``Refine.Aggr.FixedRangeTree.join,
+  ``Refine.Aggr.FixedRangeTree.reconstruct,
+  ``Refine.Aggr.FixedRangeTree.result,
+  ``Refine.Aggr.FixedVerifiedNode.extract,
+  ``Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_domain,
+  ``Refine.Aggr.FixedChildBridge.verifyBatchBytesPinned_of_weak_log23,
+  ``Refine.Aggr.FixedChildBridge.of_recursive,
+  ``Refine.Aggr.FixedChildBridge.of_leaf,
+  ``Refine.Aggr.FixedChildBridge.verifiedNode_of_recursive_and_rom,
+  ``Refine.Aggr.FixedChildBridge.not_accepts_of_oracle_root_mismatch,
+  ``Refine.Aggr.FixedTraversal.checkStaticPolicy_spec,
+  ``Refine.Aggr.FixedTraversal.extract_range,
+  ``Refine.Aggr.FixedTraversal.rangeRoot_collapse,
+  ``Refine.Aggr.FixedTraversal.extract_tree,
+  ``Refine.Aggr.FixedTraversal.rangeClosed_of_obs,
+  ``Refine.Aggr.FixedTraversal.treeClosed_of_obs,
+  ``Refine.Aggr.FixedTraversal.not_treeClosed_zero,
+  ``Refine.Aggr.FixedTraversal.not_treeClosed_missing,
+  ``Refine.Aggr.FixedTraversal.not_treeClosed_digest_mismatch,
+  ``Refine.Aggr.FixedDynamicBridge.dynamicLink_isolate_of_policy,
+  ``Refine.Aggr.FixedDynamicBridge.dynamicLink_someBridge_upgrade,
+  ``Refine.Aggr.FixedDynamicBridge.externalLink_does_not_establish_statement,
+  ``Refine.Aggr.FixedDynamicBridge.whole_pair_extract_gates,
+  ``Refine.Aggr.FixedDynamicBridge.pairContextBase_does_not_determine_body,
+  ``Refine.Aggr.FixedTraversalControls.not_treeClosed_of_rangeInterior_shape,
+  ``Refine.Aggr.FixedTraversalControls.not_rangeClosed_of_nonRange_shape,
+  ``Refine.Aggr.FixedTraversalControls.not_rangeClosed_of_nonAdjacent_join,
+  ``Refine.Aggr.FixedTraversalControls.not_rangeClosed_of_inverted_interval_noCollision,
+  ``Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_isVmNode,
+  ``Refine.Aggr.FixedTraversalControls.not_leafChildGates_of_isAggrNode,
+  ``Refine.Aggr.FixedTraversalControls.not_recursiveChildGates_of_vmClaimsFor,
+  ``Refine.Aggr.FixedTraversalControls.slotClosed_recursive_missing_child_implies_key_collision,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.digestCollision_of_hashCovered_collision,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_tree_collision_le,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_tree_sampling_miss_le,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_fixed_extraction_risk_le,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.adaptive_experiment_fixed_risk_le,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.observations_of_deployed_fixed,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.leaf_vset_of_fixed_leaf,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed,
+  ``Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_outer_aggr_of_known_target,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.verifiedFields8_of_checkLinked_pinned,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_leaf_vset_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_aggr_vset_of_deployed_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.fixed_outer_aggr_of_known_target_pinned_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_single_run_vset_full_bits_124_pinned_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_driver_two_run_vset_full_bits_123_pinned_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiledIxVM_guarded_vset_withCap_133_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiledIxVM_guarded_vset_pinned_133_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_tiling2_single_narrow_fixed_ixvm_aggr_full_vset_e2e_bits_123_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_tiling2_mixed_strict_narrow_fixed_ixvm_aggr_full_vset_e2e_bits_123_of_checkLinked,
+  ``Refine.EndToEnd.StreamDriverFixedE2E.compiled_ixvm_ep1_balanced_fixed_ixvm_aggr_full_vset_e2e_bits_123_of_checkLinked,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_concrete,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_concrete_sub_one,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_fullCap,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_compiledTrace_qrom_fullCap_sub_one,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_tiling2_one_hop_qrom_concrete,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight_concrete_sub_one,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight_cover,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight_fullCap,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight_fullCap_sub_one,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.decodeMiss_eq_noChild_of_menuSize_one,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.decodeMiss_ge_of_recovered_le,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.classical_blake3_mirror_not_sufficient_for_childKnowledge,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_m_bucket_tight_barrier,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.conflict_two_bucket_half_barrier,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.single_outer_ixvm_qrom_eight,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.noChild_le,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.public_decoder,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_public,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_public,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.of_noChild,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.exact_decoder,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.minimum_cover,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.menuSize_one_iff,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ambiguityFactor_bounds,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.ChildKnowledge.iff_of_feasible_choice,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.UniformChain.step_of_minimum_cover,
+  ``Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one,
   -- Compiled IxVM 124b/123b leaf & two-run headlines
   ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124,
   ``Refine.EndToEnd.CompiledIxVM128.compiled_ixvm_driver_certified_single_run_bits_124_withCap,
@@ -323,7 +569,33 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.BatchLogDeg23.ixVm2p23_4096sh_logDeg23_fixedKeygenBase_stdQro64_uncond,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound_of_outerVerify,
   ``Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict,
-  -- Live Rotated Stage 2 Pin Parity & Kernel-Checked Non-Vacuity Witnesses (All 28 Families)
+  -- Shipped Per-Chip IxVM-C End-to-End Capstones (`IX-1` / `IX-6` / `IX-2` / `IX-4` / `IX-5`)
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMAggrE2E.compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterE2E.compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_sharded_topoOrdered_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_linkedCheckEnv_vset_e2e_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMQrom.compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMOuterQrom.compiled_ixvm_aggr_ep1_tiling2_single_catalog_vset_qrom64_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMFullQrom.compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_withCap_fused_stream_fromExport_perChip,
+  ``Refine.EndToEnd.CompiledIxVMShippedOuterQrom.compiled_ixvm_8hop_shippedOuter_heterogeneous_qrom64_ixvm2p23_withCap_fused_stream_fromExport_perChip,
+  -- Live Rotated Stage 2 Pin Parity & Kernel-Checked Non-Vacuity Witnesses (All 35 Families)
   ``Refine.EndToEnd.NonVacuityWitnesses.liveIxvmCPinConstants_parity_ok,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_livePinParity_and_sq8ConcreteArtifactWitness,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_certifiedBindings22_subset_and_compiledIxVM128,
@@ -335,6 +607,12 @@ def roots : Array Lean.Name := #[
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_dlcOuterE2E_and_fibDlcWitness,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_outerExtract_finding49_keyAndPinBinding,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_qrom_stack_and_batchLogDeg23,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_stream_and_extraction_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_child_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_shard_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_parent_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_fixed_range_controls,
+  ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_wave4_fixed_traversal_and_stream_controls,
   ``Refine.EndToEnd.NonVacuityWitnesses.nonempty_sq8Coherence_bidirectionalClaim_and_row11
 ]
 
@@ -342,7 +620,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "34846f4c0070f706ee01ec3e5463dd9e598225568d33c0dbe70dc8b241ec959b"
+def pinnedDigest : String := "9a55226bbd5c5e85704c05f6040f9f32530d0b868297bf623433b7d6d62286d6"
 
 open Lean Elab Command in
 elab "#check_roots_axioms" : command => do

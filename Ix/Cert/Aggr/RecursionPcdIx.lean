@@ -103,7 +103,29 @@ theorem vmChildStatement_of_accepted {PA : Profile} {vkV : ByteArray} {kA kV : K
   have hV' : familyIdx kA kV c = some false := hV
   simp only [twoKeyVerifier, RomVerifier.dispatch, hV', Option.elim, twoKeyVerifiers,
     Bool.cond_false, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
-  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2 hpol hcl (hH hV)
+  exact leafFacts_of_accepted hsV hrootV hdecK hfixed hv.2.1 hv.2.2.1 hpol hcl (hH hV)
+
+/-- **An accepted IxVM node with a valid extracted witness has `VmChildStatement` (IX-2).** On a
+deployed IxVM key (`hdecV`, `hchkV`, `hsV`), if the tree's verifier accepts the IxVM node `c`
+against an oracle agreeing with the log and its witness extracted from the log is valid
+(`twoKeyGood`), all seven conjuncts of `LeafFacts` hold of it. Nothing is assumed: the verifier's
+gate checks Ix's batch policy (`batchPolicyOk_of_twoKey_accepts`), validity gives the base-field
+statement (`leafHolds_of_good`), and acceptance gives the rest (`leafFacts_of_accepted`). This is
+the leaf clause of the knowledge form at every node its acceptance clause reaches. -/
+theorem vmChildStatement_of_accepted_good {PA : Profile} {vkV : ByteArray} {kA kV : Key}
+    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
+    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
+    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
+    {hvV : ComputesByteVerifier
+      (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV) NV vV}
+    {idx : ℕ} (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV) {l : Log ByteAns} {c : ByteNode}
+    (hacc : Accepts (twoKeyVerifier PA (aiurProfile kV) kA kV proofMessagesBytes hvA hvV) l c)
+    (hG : twoKeyGood PA (aiurProfile kV) kA kV sysA (sysV.withFixedCommit default) TA TV l c) :
+    VmChildStatement kA kV sysV TV idx c := fun hV =>
+  vmChildStatement_of_accepted hdecV hchkV hsV hacc ((batchPolicyOk_of_twoKey_accepts hacc).2 hV)
+    (fun hV' => leafHolds_of_good hV' hG) hV
 
 /-- **Deriving `ChildSoundAfter` for `VmChildStatement` from `ChildSoundAfter` for
 `VmChildHolds` plus child acceptance and batch policy (IX-79).** When every IxVM child of an

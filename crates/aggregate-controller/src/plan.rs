@@ -1,4 +1,20 @@
-//! Aggregation plan.
+//! Aggregation plan and machine-derived resource sizing defaults.
+//!
+//! ### Resource-Sizing Principles
+//! - **Detect, then derive:** effective host RAM `H` is `min(MemTotal, cgroup limit)`
+//!   (`crates/record-pool/src/host.rs`, ignoring fluctuating `MemAvailable`); usable
+//!   cores `C` come from `sched_getaffinity`; visible GPUs `G` and free VRAM `D`
+//!   come from CUDA (`G = 0` on CPU-only hosts).
+//! - **Joint host/device budget:** host budget is `B = 0.8 * H - R` (one 20% OS/allocator
+//!   reserve after resident program/key bytes `R`); GPU cell ceiling is
+//!   `c_dev = max{c : Dev(c) <= 0.85 * D}` (`∞` on CPU). Record memory is enforced at
+//!   runtime via `RecordPool` reservations plus the live OS `VmRSS` guard in `lanes.rs`;
+//!   prover workspaces and device peaks follow calibrated monotone models.
+//! - **Lanes & executor cap:** `L = G` (or `1` on CPU), defaulting to
+//!   `min(max(C / L, 1), EXECUTIONS_PER_GPU)` (`EXECUTIONS_PER_GPU = 3`) concurrent
+//!   CPU executors per GPU lane so many-core hosts do not thrash `RecordPool`.
+//! - Explicit CLI flags (`--max-ram`, `--exec-jobs`, `--lanes`, `--jobs`,
+//!   `--shard-rows`) always override derived defaults.
 
 use crate::{
   GIB,

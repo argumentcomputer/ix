@@ -205,12 +205,12 @@ Compiler failures, missing rows and kernel rejections still fail their jobs.
 
 The certified checker's environment check (`kernel-check-ixe`, the verified checker behind the Ixon
 reader) is documented in [Benchmarks/Kernel/README.md](../Benchmarks/Kernel/README.md)
-and [kernel.md](kernel.md). It is separate from the compiler and `ixvm-ooc` benchmarks above;
+and [IxCK/Kernel.lean](../IxCK/Kernel.lean). It is separate from the compiler and `ixvm-ooc` benchmarks above;
 the former Lean4Lean replay backend has been retired.
 
 Whole-environment GPU proving runs are benchmarked by
-hand as described in
-[aiur-gpu-proving.md](aiur-gpu-proving.md#6-benchmarking-a-multi-gpu-run).
+hand. The GPU proving guide that described the procedure was removed in the
+documentation consolidation and has no replacement in this tree.
 `ix check` reads its compiled programs from `IX_AIUR_CACHE` (default
 `~/.ix/cache/aiur`), which `lake build ix` fills. A program missing from the
 cache is compiled inside the measured `ix check`, so warm the cache before
@@ -449,8 +449,8 @@ the `ubuntu26-full-x64` image with the default Spot policy. RunsOn can fall
 back to on-demand capacity and automatically retry interrupted jobs. There
 are no GPU benchmark jobs in CI; future GPU jobs should use `spot=false`.
 For manual measurements, follow the
-[Aiur proving guide](aiur-gpu-proving.md#6-benchmarking-a-multi-gpu-run) or the
-[Endpoint 1 STARK shrinker guide](aiur-stark-shrinker-migration.md#benchmarking),
+[Aiur proving guide](../crates/aiur/src/trace/stark/gpu.rs) and
+the [CLI reference](cli.md) for Endpoint 1 STARK shrinker flags,
 which define input boundaries, NVMe/cache placement, and cold/warm state.
 The CUDA compile job runs its toolchain in an Ubuntu 26.04
 container on a CPU runner. Jobs that use `ubuntu-latest` remain on GitHub-hosted runners. See

@@ -62,11 +62,12 @@ use crate::{
   },
 };
 use aiur::{
+  Execution,
   artifact::Package,
   bytecode::CheckedProgram,
   field::NativeField,
   trace::{
-    TracePlan,
+    Trace, TracePlan,
     stark::{
       Backend, CircuitStatistics, Parameters, RomLayout, VerifyingKey,
       wide::{Export, WideOuterBackend, WideOuterConfig, WideOuterProof},
@@ -123,8 +124,23 @@ pub const AIUR_FAST_PARAMS: OuterFriParams = OuterFriParams::COMPACT_400KB_FAST;
 pub const AIUR_COMPACT_PARAMS: OuterFriParams =
   OuterFriParams::ULTRA_COMPACT_400KB_ZK;
 
-/// `(mode, params)` pairs a v3 verifier admits. The verifier is built from
-/// the matching constant, never from parameters read out of the envelope.
+/// Blowup-32 (`lb=5`) balanced terminal outer FRI parameters for `lean-tiling2-v1`
+/// (`lb=5, q=45, qpow=28, mla=3, lfp=8`: 138.48b Johnson, 70.98b UD, 253b conj).
+pub const AIUR_LB5_DEFAULT_PARAMS: OuterFriParams =
+  OuterFriParams::COMPACT_400KB_BALANCED_LB5;
+
+/// Blowup-32 (`lb=5`) fast-PoW terminal outer FRI parameters for `lean-tiling2-v1`
+/// (`lb=5, q=47, qpow=24, mla=3, lfp=8`: 139.39b Johnson, 68.89b UD, 259b conj).
+pub const AIUR_LB5_FAST_PARAMS: OuterFriParams =
+  OuterFriParams::COMPACT_400KB_FAST_LB5;
+
+/// Blowup-32 (`lb=5`) compact terminal outer FRI parameters for `lean-tiling2-v1`
+/// (`lb=5, q=44, qpow=30, mla=3, lfp=8`: 138.02b Johnson, 72.02b UD, 250b conj).
+pub const AIUR_LB5_COMPACT_PARAMS: OuterFriParams =
+  OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5;
+
+/// `(mode, params)` pairs admitted for 1-hop `compiled-trace-v1` outer proofs
+/// (`lb = 4`).
 pub const AIUR_PROFILES: [(ShrinkMode, OuterFriParams); 6] = [
   (ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS),
   (ShrinkMode::Stark128, AIUR_FAST_PARAMS),
@@ -132,6 +148,33 @@ pub const AIUR_PROFILES: [(ShrinkMode, OuterFriParams); 6] = [
   (ShrinkMode::Stark128Zk, AIUR_DEFAULT_PARAMS),
   (ShrinkMode::Stark128Zk, AIUR_FAST_PARAMS),
   (ShrinkMode::Stark128Zk, AIUR_COMPACT_PARAMS),
+];
+
+/// `(mode, params)` pairs derived and pinned for multi-hop `lean-tiling2-v1`
+/// terminal outer proofs (`lb = 5`, `< 500 KiB` for both `--stark` and `--stark-zk`).
+pub const AIUR_TILING2_PROFILES: [(ShrinkMode, OuterFriParams); 6] = [
+  (ShrinkMode::Stark128, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_COMPACT_PARAMS),
+];
+
+/// All `(mode, params)` pairs a v3 verifier admits (`lb = 4` and `lb = 5`).
+pub const AIUR_ALL_PROFILES: [(ShrinkMode, OuterFriParams); 12] = [
+  (ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_FAST_PARAMS),
+  (ShrinkMode::Stark128, AIUR_COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_FAST_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_COMPACT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128, AIUR_LB5_COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_FAST_PARAMS),
+  (ShrinkMode::Stark128Zk, AIUR_LB5_COMPACT_PARAMS),
 ];
 
 /// The admitted profile in `admitted` equal to the header's `(mode, params)`.
@@ -154,10 +197,13 @@ pub fn admitted_aiur_profile(
 
 /// Short name of each admitted outer FRI profile, as `tools/formal-aiur.keys`
 /// spells it.
-pub const AIUR_PROFILE_NAMES: [(&str, OuterFriParams); 3] = [
+pub const AIUR_PROFILE_NAMES: [(&str, OuterFriParams); 6] = [
   ("balanced", AIUR_DEFAULT_PARAMS),
   ("fast", AIUR_FAST_PARAMS),
   ("compact", AIUR_COMPACT_PARAMS),
+  ("balanced-lb5", AIUR_LB5_DEFAULT_PARAMS),
+  ("fast-lb5", AIUR_LB5_FAST_PARAMS),
+  ("compact-lb5", AIUR_LB5_COMPACT_PARAMS),
 ];
 
 /// The short name of an admitted outer FRI profile.
@@ -450,11 +496,11 @@ impl AiurPins {
   }
 
   /// The `shrinker` lines stating these pins, in [`PINNED_CONFIGS`] then
-  /// [`AIUR_PROFILES`] order.
+  /// [`AIUR_ALL_PROFILES`] order.
   pub fn render(&self) -> String {
     let mut out = String::new();
     for (hops, lowering) in PINNED_CONFIGS {
-      for (mode, params) in AIUR_PROFILES {
+      for (mode, params) in AIUR_ALL_PROFILES {
         if let (Some(digest), Some(profile)) = (
           self.get_for(mode, params, hops, lowering),
           aiur_profile_name(params),
@@ -1067,10 +1113,32 @@ fn is_disabled_cache_token(s: &str) -> bool {
   )
 }
 
-fn resolve_prover_cache_from(
+/// Whether automatic disk spilling and the default full prover-key disk cache
+/// should be enabled when the caller did not specify overrides:
+/// - CPU (`device.is_none()`) keeps the existing disk defaults (`true`).
+/// - CUDA (`device.is_some()`, both transparent `v6` and hiding `v6-zk`)
+///   disables automatic disk defaults (`false`) so GPU `LdeStorage::Recompute`
+///   runs directly from 1x traces without writing hundreds of GiB of spilled
+///   LDEs or cached prover keys, while still honoring explicit `--spill-dir` /
+///   `IX_SHRINK_SPILL_DIR` and `--prover-cache-dir` / `IX_SHRINK_PROVER_CACHE`
+///   / `IX_PROVER_KEY_CACHE`.
+const fn auto_disk_defaults_for(
+  _mode: ShrinkMode,
+  device: Option<i32>,
+) -> bool {
+  device.is_none()
+}
+
+fn shrink_phase_timers_enabled() -> bool {
+  std::env::var_os("MULTI_STARK_PHASE_TIMERS").is_some()
+    || std::env::var_os("IX_PHASE_TIMES").is_some()
+}
+
+fn resolve_prover_cache_from_with_default(
   explicit: Option<&Path>,
   primary_env: Option<&str>,
   alias_env: Option<&str>,
+  allow_default: bool,
 ) -> Option<PathBuf> {
   if let Some(dir) = explicit {
     if let Some(s) = dir.to_str() {
@@ -1090,18 +1158,35 @@ fn resolve_prover_cache_from(
       return Some(PathBuf::from(trimmed));
     }
   }
-  Some(default_scratch_subdir("stark-prover-keys"))
+  allow_default.then(|| default_scratch_subdir("stark-prover-keys"))
+}
+
+#[cfg(test)]
+fn resolve_prover_cache_from(
+  explicit: Option<&Path>,
+  primary_env: Option<&str>,
+  alias_env: Option<&str>,
+) -> Option<PathBuf> {
+  resolve_prover_cache_from_with_default(explicit, primary_env, alias_env, true)
 }
 
 /// Resolve the effective `ProverKeyCache` directory for outer STARK proving.
 /// Honors explicit overrides (treating `0`/`off`/`none`/`false` as disabled),
-/// then `IX_SHRINK_PROVER_CACHE`, then the legacy alias `IX_PROVER_KEY_CACHE`.
+/// then `IX_SHRINK_PROVER_CACHE`, then the legacy alias `IX_PROVER_KEY_CACHE`,
+/// falling back to `~/.ix/cache/stark-prover-keys` only when `allow_default` is
+/// `true`.
 fn resolve_effective_prover_cache_dir(
   explicit: Option<&Path>,
+  allow_default: bool,
 ) -> Option<PathBuf> {
   let primary = std::env::var("IX_SHRINK_PROVER_CACHE").ok();
   let alias = std::env::var("IX_PROVER_KEY_CACHE").ok();
-  resolve_prover_cache_from(explicit, primary.as_deref(), alias.as_deref())
+  resolve_prover_cache_from_with_default(
+    explicit,
+    primary.as_deref(),
+    alias.as_deref(),
+    allow_default,
+  )
 }
 
 /// Resolve the effective disk-spill directory for STARK proving:
@@ -2009,16 +2094,22 @@ impl OuterCircuit {
       OuterRole::Prover { device } => (device, true),
       OuterRole::Verifier => (None, false),
     };
+    let allow_disk_defaults = auto_disk_defaults_for(mode, device);
     let spill_dir = if keep_prover_key {
       resolve_effective_spill_dir(
         options.spill_dir.as_deref(),
-        options.enforce_security_floor && params.log_blowup >= 4,
+        allow_disk_defaults
+          && options.enforce_security_floor
+          && params.log_blowup >= 4,
       )?
     } else {
       None
     };
     let prover_cache_dir = if keep_prover_key {
-      resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+      resolve_effective_prover_cache_dir(
+        options.prover_cache_dir.as_deref(),
+        allow_disk_defaults,
+      )
     } else {
       None
     };
@@ -3011,7 +3102,8 @@ pub fn shrink_aiur_2hop_with_packages(
   let t_hop1 = Instant::now();
   let hop1_spill = resolve_effective_spill_dir(
     config.options.spill_dir.as_deref(),
-    config.options.enforce_security_floor
+    auto_disk_defaults_for(ShrinkMode::Stark128, config.device)
+      && config.options.enforce_security_floor
       && config.options.hop1_params.log_blowup >= 4,
   )?;
   let wrapper = build_hop1_wrapper(
@@ -3325,6 +3417,161 @@ pub struct IntermediateHopSpec<'a> {
   pub tiling2: Option<IntermediateTiling2Spec<'a>>,
 }
 
+fn thread_panic_msg(
+  label: &str,
+  payload: &(dyn std::any::Any + Send),
+) -> String {
+  if let Some(s) = payload.downcast_ref::<&str>() {
+    format!("{label}: {s}")
+  } else if let Some(s) = payload.downcast_ref::<String>() {
+    format!("{label}: {s}")
+  } else {
+    label.to_string()
+  }
+}
+
+/// On-disk artifact paths for a `LeanTiling2V1` hop, enabling lazy per-hop
+/// disk reading and 1-hop-ahead background prefetch during GPU proving.
+#[derive(Clone, Debug)]
+pub struct Tiling2HopFiles {
+  pub package_path: PathBuf,
+  pub expected_package_blake3: Option<[u8; 32]>,
+  pub layout_json_path: PathBuf,
+  pub fixed_bin_path: PathBuf,
+  pub tables_bin_path: Option<PathBuf>,
+}
+
+/// Lazy on-disk specification for one intermediate hop (`Hop 1..hops-1`) in a
+/// multi-hop `LeanTiling2V1` bundle.
+#[derive(Clone, Debug)]
+pub enum LazyIntermediateHopSpec {
+  Wide {
+    package_path: PathBuf,
+    expected_package_blake3: Option<[u8; 32]>,
+    params: Parameters,
+    outer_fri: Option<OuterFriParams>,
+    layout: Option<Layout>,
+  },
+  Tiling2 {
+    files: Tiling2HopFiles,
+    params: OuterFriParams,
+    lookup_group_size: usize,
+  },
+}
+
+struct PreparedTiling2Hop {
+  layout: Tiling2Layout,
+  fixed: Tiling2FixedMatrices,
+  program: Arc<Program>,
+  plan: Arc<TracePlan<'static, Field>>,
+  entrypoint: AiurEntrypoint,
+}
+
+impl PreparedTiling2Hop {
+  fn load_from_files(
+    files: &Tiling2HopFiles,
+    hop_num: usize,
+    require_statement_root: bool,
+  ) -> Result<Self, String> {
+    let package_bytes =
+      read_package(&files.package_path, files.expected_package_blake3.as_ref())
+        .map_err(|e| format!("hop {hop_num}: {e}"))?;
+    let layout_json = std::fs::read(&files.layout_json_path).map_err(|e| {
+      format!(
+        "hop {hop_num}: reading {}: {e}",
+        files.layout_json_path.display()
+      )
+    })?;
+    let layout = Tiling2Layout::parse(&layout_json)?;
+    drop(layout_json);
+    verify_tiling2_artifact_pin(&layout, &package_bytes)?;
+    let fixed_bin = std::fs::read(&files.fixed_bin_path).map_err(|e| {
+      format!("hop {hop_num}: reading {}: {e}", files.fixed_bin_path.display())
+    })?;
+    let tables_bin = match &files.tables_bin_path {
+      Some(path) => Some(std::fs::read(path).map_err(|e| {
+        format!("hop {hop_num}: reading {}: {e}", path.display())
+      })?),
+      None => None,
+    };
+    let fixed =
+      Tiling2FixedMatrices::load(&layout, &fixed_bin, tables_bin.as_deref())?;
+    drop(fixed_bin);
+    drop(tables_bin);
+    let pkg = Package::decode(&package_bytes)?;
+    drop(package_bytes);
+    let (_, _, program, plan) = load_program_and_plan(pkg)?;
+    let entrypoint = AiurEntrypoint::detect(&program)?;
+    if require_statement_root && !entrypoint.is_statement_root() {
+      return Err(format!(
+        "hop {hop_num}: tiling2 hop requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
+        entrypoint.name()
+      ));
+    }
+    Ok(Self { layout, fixed, program, plan, entrypoint })
+  }
+}
+
+struct Tiling2WitnessExecution {
+  record: Execution<Field>,
+  args: Vec<Val>,
+  wide_claim: Vec<Val>,
+  trace: Trace<Val>,
+  exec_secs: f64,
+  tracegen_secs: f64,
+}
+
+fn execute_and_generate_tiling2_witness(
+  program: &Program,
+  plan: &TracePlan<'static, Field>,
+  entrypoint: AiurEntrypoint,
+  native_execute: Option<NativeExecuteHook>,
+  hop_num: usize,
+  label: &str,
+  prev_key_digest: &[u8; 32],
+  prev_claims_digest: &[u8; 32],
+  prev_key: &[u8],
+  prev_claims: &[u8],
+  prev_proof: &[u8],
+) -> Result<Tiling2WitnessExecution, String> {
+  let t_exec = Instant::now();
+  let exec_span = tracing::info_span!("shrink/exec", hop = hop_num).entered();
+  let args = entrypoint.args(prev_key_digest, prev_claims_digest);
+  let advice =
+    stark_verifier::advice(program.field(), prev_key, prev_claims, prev_proof)?;
+  let prepared = stark_verifier::prepare_advice(program, &advice)?;
+  let record = native_execute
+    .and_then(|hook| {
+      (hook.0)(program, &prepared, entrypoint.name(), args.clone())
+    })
+    .unwrap_or_else(|| prepared.execute(entrypoint.name(), args.clone()))
+    .map_err(|e| format!("{label} (`{}`) failed: {e}", entrypoint.name()))?;
+  if !record.output.is_empty() {
+    return Err(format!("{label} returned a non-unit value"));
+  }
+  let public_args = plan.public_args(&record, entrypoint.name(), &args)?;
+  let wide_claim =
+    plan.public_claim(entrypoint.name(), &public_args, &record.output)?;
+  drop(exec_span);
+  let exec_secs = t_exec.elapsed().as_secs_f64();
+
+  let t_tracegen = Instant::now();
+  let tracegen_span =
+    tracing::info_span!("shrink/tracegen", hop = hop_num).entered();
+  let trace = plan.generate(&record, entrypoint.name(), &args, false)?;
+  drop(tracegen_span);
+  let tracegen_secs = t_tracegen.elapsed().as_secs_f64();
+
+  Ok(Tiling2WitnessExecution {
+    record,
+    args,
+    wide_claim,
+    trace,
+    exec_secs,
+    tracegen_secs,
+  })
+}
+
 fn verify_tiling2_artifact_pin(
   layout: &Tiling2Layout,
   outer_package_bytes: &[u8],
@@ -3359,6 +3606,7 @@ pub struct AiurTiling2Shrinker {
   vk_digest: [u8; 32],
   native_execute: Option<NativeExecuteHook>,
   allow_interpreter: bool,
+  setup_secs: f64,
 }
 
 impl AiurTiling2Shrinker {
@@ -3372,6 +3620,7 @@ impl AiurTiling2Shrinker {
     device: Option<i32>,
     keys: AiurKeys<'_>,
   ) -> Result<Self, String> {
+    let t_setup = Instant::now();
     let hops = u8::try_from(hop_pins.len() + 1)
       .ok()
       .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
@@ -3381,6 +3630,7 @@ impl AiurTiling2Shrinker {
           hop_pins.len() + 1
         )
       })?;
+    let _setup_span = tracing::info_span!("shrink/setup", hop = hops).entered();
     for (i, pin) in hop_pins.iter().enumerate() {
       pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
     }
@@ -3405,9 +3655,12 @@ impl AiurTiling2Shrinker {
       ));
     }
 
+    let allow_disk_defaults = auto_disk_defaults_for(mode, device);
     let spill_dir = resolve_effective_spill_dir(
       options.spill_dir.as_deref(),
-      options.enforce_security_floor && params.log_blowup >= 4,
+      allow_disk_defaults
+        && options.enforce_security_floor
+        && params.log_blowup >= 4,
     )?;
     let backend_cfg = Tiling2OuterConfig {
       mode,
@@ -3417,6 +3670,7 @@ impl AiurTiling2Shrinker {
       spill_dir,
       prover_cache_dir: resolve_effective_prover_cache_dir(
         options.prover_cache_dir.as_deref(),
+        allow_disk_defaults,
       ),
       keep_prover_key: true,
       enforce_security_floor: options.enforce_security_floor,
@@ -3469,6 +3723,7 @@ impl AiurTiling2Shrinker {
       vk_digest,
       native_execute: options.native_execute,
       allow_interpreter: options.allow_interpreter,
+      setup_secs: t_setup.elapsed().as_secs_f64(),
     })
   }
 
@@ -3581,6 +3836,9 @@ impl AiurTiling2Shrinker {
     drop_key_after_prove: bool,
   ) -> Result<AiurShrinkOutput, String> {
     let t_outer = Instant::now();
+    let t_exec = Instant::now();
+    let exec_span =
+      tracing::info_span!("shrink/exec", hop = self.hops).entered();
     let args = self
       .entrypoint
       .args(&verified_statement.key_digest, &verified_statement.claims_digest);
@@ -3617,18 +3875,51 @@ impl AiurTiling2Shrinker {
       &public_args,
       &record.output,
     )?;
+    drop(exec_span);
+    let exec_secs = t_exec.elapsed().as_secs_f64();
+
+    let t_tracegen = Instant::now();
+    let tracegen_span =
+      tracing::info_span!("shrink/tracegen", hop = self.hops).entered();
     let trace =
       self.plan.generate(&record, self.entrypoint.name(), &args, false)?;
+    drop(tracegen_span);
+    let tracegen_secs = t_tracegen.elapsed().as_secs_f64();
+
+    let t_pack = Instant::now();
+    let pack_span =
+      tracing::info_span!("shrink/pack", hop = self.hops).entered();
     let (packed_traces, packed_claims) =
       self.backend.pack_witness(&self.plan, &record, &trace, &wide_claim)?;
     drop(trace);
     drop(record);
+    drop(pack_span);
+    let pack_secs = t_pack.elapsed().as_secs_f64();
+
+    let t_prove = Instant::now();
+    let prove_span =
+      tracing::info_span!("shrink/prove", hop = self.hops).entered();
     let (narrow_claims, proof, dims) = self.backend.prove_packed(
       packed_traces,
       packed_claims,
       drop_key_after_prove,
     )?;
+    drop(prove_span);
+    let prove_secs = t_prove.elapsed().as_secs_f64();
     let outer_prove_ms = t_outer.elapsed().as_secs_f64() * 1000.0;
+    if shrink_phase_timers_enabled() {
+      eprintln!(
+        "[shrink] hop {}/{} (tiling2_outer): total={:.3}s (setup={:.3}s exec={:.3}s tracegen={:.3}s pack={:.3}s prove={:.3}s)",
+        self.hops,
+        self.hops,
+        self.setup_secs + outer_prove_ms / 1000.0,
+        self.setup_secs,
+        exec_secs,
+        tracegen_secs,
+        pack_secs,
+        prove_secs,
+      );
+    }
 
     let (proof_bytes, breakdown) = self.backend.encode_proof(&proof)?;
     let proof_len = u64::try_from(proof_bytes.len()).map_err(|err| {
@@ -3734,7 +4025,7 @@ fn build_wide_intermediate_wrapper(
 ) -> Result<Wrapper, String> {
   let pkg = Package::decode(spec.package)?;
   let entry = detect_wide_intermediate_entry(&pkg)?;
-  if let Some(outer_fri) = spec.outer_fri {
+  let mut w = if let Some(outer_fri) = spec.outer_fri {
     if spec.exporter.is_some() {
       return Err(format!(
         "hop {}: multi-arity outer_fri intermediate hop does not support WideExporter",
@@ -3748,12 +4039,11 @@ fn build_wide_intermediate_wrapper(
       crate::params::OUTER_SHAPE_LIMITS,
       device,
       entry,
-    )?
-    .with_spill_dir(hop_spill)?;
+    )?;
     if let Some(layout) = spec.layout {
       w.validate_layout(layout)?;
     }
-    Ok(w)
+    w
   } else if entry != COMPRESS_WRAP_ENTRYPOINT {
     if spec.exporter.is_some() {
       return Err(format!(
@@ -3761,16 +4051,18 @@ fn build_wide_intermediate_wrapper(
         hop_idx + 1
       ));
     }
-    let w = Wrapper::new_with_entry(pkg, spec.params, device, entry)?
-      .with_spill_dir(hop_spill)?;
+    let w = Wrapper::new_with_entry(pkg, spec.params, device, entry)?;
     if let Some(layout) = spec.layout {
       w.validate_layout(layout)?;
     }
-    Ok(w)
+    w
   } else {
     build_hop1_wrapper(pkg, spec.params, spec.layout, device, spec.exporter)?
-      .with_spill_dir(hop_spill)
+  };
+  if hop_spill.is_some() {
+    w = w.with_spill_dir(hop_spill)?;
   }
+  Ok(w)
 }
 
 /// Derive one pinned intermediate key and stream the fixed traces for checking
@@ -3897,12 +4189,19 @@ pub fn derive_tiling2_chain_artifacts(
           entrypoint.name()
         ));
       }
+      let allow_disk_defaults =
+        auto_disk_defaults_for(ShrinkMode::Stark128, device);
       let hop_spill = resolve_effective_spill_dir(
         options.spill_dir.as_deref(),
-        options.enforce_security_floor && t2.params.log_blowup >= 4,
+        allow_disk_defaults
+          && options.enforce_security_floor
+          && t2.params.log_blowup >= 4,
       )?;
       let prover_cache_dir = if device.is_some() {
-        resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
+        resolve_effective_prover_cache_dir(
+          options.prover_cache_dir.as_deref(),
+          allow_disk_defaults,
+        )
       } else {
         None
       };
@@ -3948,35 +4247,48 @@ pub fn derive_tiling2_chain_artifacts(
   }
   drop(outer_program);
 
-  let mut pin_entries = Vec::with_capacity(AIUR_PROFILES.len());
-  let mut outer_vks = Vec::with_capacity(AIUR_PROFILES.len());
+  let mut pin_entries = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
+  let mut outer_vks = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
   let mut outer_claim_shape: Option<Tiling2ClaimShape> = None;
   let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
-  for (mode, params) in AIUR_PROFILES {
-    let layout = Tiling2Layout::parse(outer.layout_json)?;
-    let fixed =
-      Tiling2FixedMatrices::load(&layout, outer.fixed_bin, outer.tables_bin)?;
-    let spill_dir = resolve_effective_spill_dir(
-      options.spill_dir.as_deref(),
-      options.enforce_security_floor && params.log_blowup >= 4,
-    )?;
-    let prover_cache_dir = if device.is_some() {
-      resolve_effective_prover_cache_dir(options.prover_cache_dir.as_deref())
-    } else {
-      None
-    };
-    let backend_cfg = Tiling2OuterConfig {
-      mode,
-      params,
-      lookup_group_size: options.lookup_group_size,
-      device,
-      spill_dir,
-      prover_cache_dir,
-      keep_prover_key: device.is_some(),
-      enforce_security_floor: options.enforce_security_floor,
-      stage_1_pinning: false,
-    };
-    let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+  let mut cached_outer: Option<Tiling2OuterBackend> = None;
+  for (mode, params) in AIUR_TILING2_PROFILES {
+    if !cached_outer
+      .as_ref()
+      .is_some_and(|b| b.setup_compatible_with(mode, params))
+    {
+      drop(cached_outer.take());
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+      let layout = Tiling2Layout::parse(outer.layout_json)?;
+      let fixed =
+        Tiling2FixedMatrices::load(&layout, outer.fixed_bin, outer.tables_bin)?;
+      let allow_disk_defaults = auto_disk_defaults_for(mode, device);
+      let spill_dir = resolve_effective_spill_dir(
+        options.spill_dir.as_deref(),
+        allow_disk_defaults
+          && options.enforce_security_floor
+          && params.log_blowup >= 4,
+      )?;
+      let prover_cache_dir = resolve_effective_prover_cache_dir(
+        options.prover_cache_dir.as_deref(),
+        false,
+      );
+      let backend_cfg = Tiling2OuterConfig {
+        mode,
+        params,
+        lookup_group_size: options.lookup_group_size,
+        device,
+        spill_dir,
+        prover_cache_dir,
+        keep_prover_key: true,
+        enforce_security_floor: options.enforce_security_floor,
+        stage_1_pinning: false,
+      };
+      cached_outer =
+        Some(Tiling2OuterBackend::new(layout, fixed, backend_cfg)?);
+    }
+    let backend = cached_outer.as_ref().expect("cached_outer initialized");
     let claim_shape = backend.layout().claim_shape()?;
     let (entry_call_channel, entry_function_index) =
       claim_shape.entry_header_words();
@@ -3989,7 +4301,7 @@ pub fn derive_tiling2_chain_artifacts(
         lowering: AiurLowering::LeanTiling2V1,
         key_policy: AiurKeyPolicy::Pinned,
         zk_randomizer_width: backend.zk_randomizer_width(),
-        min_log_degree: backend.min_log_degree(),
+        min_log_degree: backend.min_log_degree_for(params),
         entry_call_channel,
         entry_function_index,
         hop1_pin: hop1_pin.as_ref(),
@@ -4003,11 +4315,11 @@ pub fn derive_tiling2_chain_artifacts(
       outer_claim_shape = Some(claim_shape);
     }
     pin_entries.push(AiurPin::tiling2(mode, params, hops, vk_digest));
-    outer_vks.push((mode, params, backend.verifying_key_bytes()?));
-    drop(backend);
-    #[cfg(feature = "cuda")]
-    multi_stark::cuda::release_device_memory();
+    outer_vks.push((mode, params, backend.verifying_key_bytes_for(params)?));
   }
+  drop(cached_outer);
+  #[cfg(feature = "cuda")]
+  multi_stark::cuda::release_device_memory();
   let claim_shape =
     outer_claim_shape.ok_or("AIUR_PROFILES must be non-empty")?;
   Ok(Tiling2ChainArtifacts {
@@ -4048,6 +4360,8 @@ pub fn shrink_aiur_nhop_tiling2(
   config.keys.require_configuration(hops, AiurLowering::LeanTiling2V1)?;
   let root_statement = validate_inner_v6_proof(root)?;
 
+  let t_total = Instant::now();
+  let phase_timers = shrink_phase_timers_enabled();
   let mut hop_pins = Vec::with_capacity(intermediate_hops.len());
   let mut prev_hops_ms = 0.0f64;
   let mut cur_key = root.key.to_vec();
@@ -4057,17 +4371,31 @@ pub fn shrink_aiur_nhop_tiling2(
   let mut cur_shape = stark_key::security::ShapeLimits::BINARY;
 
   for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
+    let hop_num = hop_idx + 1;
     let t_hop = Instant::now();
     if let Some(t2) = &spec.tiling2 {
+      let _hop_span = tracing::info_span!(
+        "shrink/hop",
+        hop = hop_num,
+        total_hops = hops,
+        kind = "tiling2"
+      )
+      .entered();
       if spec.exporter.is_some() || spec.layout.is_some() {
         return Err(format!(
-          "hop {}: tiling2 intermediate hop does not accept wide layout or WideExporter",
-          hop_idx + 1
+          "hop {hop_num}: tiling2 intermediate hop does not accept wide layout or WideExporter",
         ));
       }
+      let t_setup = Instant::now();
+      let setup_span =
+        tracing::info_span!("shrink/setup", hop = hop_num).entered();
+      let allow_disk_defaults =
+        auto_disk_defaults_for(ShrinkMode::Stark128, config.device);
       let hop_spill = resolve_effective_spill_dir(
         config.options.spill_dir.as_deref(),
-        config.options.enforce_security_floor && t2.params.log_blowup >= 4,
+        allow_disk_defaults
+          && config.options.enforce_security_floor
+          && t2.params.log_blowup >= 4,
       )?;
       let layout = Tiling2Layout::parse(t2.layout_json)?;
       verify_tiling2_artifact_pin(&layout, spec.package)?;
@@ -4078,8 +4406,7 @@ pub fn shrink_aiur_nhop_tiling2(
       let entrypoint = AiurEntrypoint::detect(&program)?;
       if !entrypoint.is_statement_root() {
         return Err(format!(
-          "hop {}: tiling2 intermediate hop requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
-          hop_idx + 1,
+          "hop {hop_num}: tiling2 intermediate hop requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
           entrypoint.name()
         ));
       }
@@ -4091,6 +4418,7 @@ pub fn shrink_aiur_nhop_tiling2(
         spill_dir: hop_spill,
         prover_cache_dir: resolve_effective_prover_cache_dir(
           config.options.prover_cache_dir.as_deref(),
+          allow_disk_defaults,
         ),
         keep_prover_key: true,
         enforce_security_floor: config.options.enforce_security_floor,
@@ -4101,6 +4429,12 @@ pub fn shrink_aiur_nhop_tiling2(
       let vk_bytes = backend.verifying_key_bytes()?;
       let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
       let pin = HopPin::tiling2(vk_digest, claim_shape.clone());
+      drop(setup_span);
+      let setup_secs = t_setup.elapsed().as_secs_f64();
+
+      let t_exec = Instant::now();
+      let exec_span =
+        tracing::info_span!("shrink/exec", hop = hop_num).entered();
       let prev_claims_digest = *blake3::hash(&cur_claims).as_bytes();
       let args = entrypoint.args(&cur_key_digest, &prev_claims_digest);
       let advice = stark_verifier::advice(
@@ -4120,21 +4454,31 @@ pub fn shrink_aiur_nhop_tiling2(
       )
       .map_err(|e| {
         format!(
-          "hop {} tiling2 execution (`{}`) failed: {e}",
-          hop_idx + 1,
+          "hop {hop_num} tiling2 execution (`{}`) failed: {e}",
           entrypoint.name()
         )
       })?;
       if !record.output.is_empty() {
         return Err(format!(
-          "hop {} tiling2 execution returned a non-unit value",
-          hop_idx + 1
+          "hop {hop_num} tiling2 execution returned a non-unit value",
         ));
       }
       let public_args = plan.public_args(&record, entrypoint.name(), &args)?;
       let wide_claim =
         plan.public_claim(entrypoint.name(), &public_args, &record.output)?;
+      drop(exec_span);
+      let exec_secs = t_exec.elapsed().as_secs_f64();
+
+      let t_tracegen = Instant::now();
+      let tracegen_span =
+        tracing::info_span!("shrink/tracegen", hop = hop_num).entered();
       let trace = plan.generate(&record, entrypoint.name(), &args, false)?;
+      drop(tracegen_span);
+      let tracegen_secs = t_tracegen.elapsed().as_secs_f64();
+
+      let t_pack = Instant::now();
+      let pack_span =
+        tracing::info_span!("shrink/pack", hop = hop_num).entered();
       let (packed_traces, packed_claims) =
         backend.pack_witness(&plan, &record, &trace, &wide_claim)?;
       drop(trace);
@@ -4142,19 +4486,32 @@ pub fn shrink_aiur_nhop_tiling2(
       let expected_narrow_claims = claim_shape.encode_claims(&args)?;
       if packed_claims != expected_narrow_claims {
         return Err(format!(
-          "hop {} tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape",
-          hop_idx + 1
+          "hop {hop_num} tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape",
         ));
       }
+      drop(pack_span);
+      let pack_secs = t_pack.elapsed().as_secs_f64();
+
+      let t_prove = Instant::now();
+      let prove_span =
+        tracing::info_span!("shrink/prove", hop = hop_num).entered();
       let (narrow_claims, batch, _) =
         backend.prove_batch_packed(packed_traces, packed_claims, true)?;
-      prev_hops_ms += t_hop.elapsed().as_secs_f64() * 1000.0;
+      drop(prove_span);
+      let prove_secs = t_prove.elapsed().as_secs_f64();
+      let hop_secs = t_hop.elapsed().as_secs_f64();
+      prev_hops_ms += hop_secs * 1000.0;
+      if phase_timers {
+        eprintln!(
+          "[shrink] hop {hop_num}/{hops} (tiling2): total={hop_secs:.3}s (setup={setup_secs:.3}s exec={exec_secs:.3}s tracegen={tracegen_secs:.3}s pack={pack_secs:.3}s prove={prove_secs:.3}s)",
+        );
+      }
 
       cur_key_digest = vk_digest;
       cur_key = vk_bytes;
       cur_claims = stark_verifier::claims_bytes(&narrow_claims);
       cur_proof = batch.to_bytes().map_err(|e| {
-        format!("hop {} tiling2 proof serialization failed: {e}", hop_idx + 1)
+        format!("hop {hop_num} tiling2 proof serialization failed: {e}")
       })?;
       cur_shape = crate::params::OUTER_SHAPE_LIMITS;
       hop_pins.push(pin);
@@ -4167,11 +4524,25 @@ pub fn shrink_aiur_nhop_tiling2(
       continue;
     }
 
+    let _hop_span = tracing::info_span!(
+      "shrink/hop",
+      hop = hop_num,
+      total_hops = hops,
+      kind = "wide"
+    )
+    .entered();
+    let t_setup = Instant::now();
+    let setup_span =
+      tracing::info_span!("shrink/setup", hop = hop_num).entered();
     let hop_log_blowup =
       spec.outer_fri.map_or(spec.params.log_blowup, |f| f.log_blowup);
+    let allow_disk_defaults =
+      auto_disk_defaults_for(ShrinkMode::Stark128, config.device);
     let hop_spill = resolve_effective_spill_dir(
       config.options.spill_dir.as_deref(),
-      config.options.enforce_security_floor && hop_log_blowup >= 4,
+      allow_disk_defaults
+        && config.options.enforce_security_floor
+        && hop_log_blowup >= 4,
     )?;
     let wrapper =
       build_wide_intermediate_wrapper(spec, hop_idx, config.device, hop_spill)?;
@@ -4183,22 +4554,41 @@ pub fn shrink_aiur_nhop_tiling2(
       &cur_proof,
       cur_shape,
     )
-    .map_err(|e| format!("hop {} input decode failed: {e}", hop_idx + 1))?;
+    .map_err(|e| format!("hop {hop_num} input decode failed: {e}"))?;
+    drop(setup_span);
+    let setup_secs = t_setup.elapsed().as_secs_f64();
+
+    let t_exec = Instant::now();
+    let exec_span = tracing::info_span!("shrink/exec", hop = hop_num).entered();
     let executed = wrapper
       .execute_allowing(
         &input,
         config.options.native_execute.map(|hook| hook.0),
         config.options.allow_interpreter,
       )
-      .map_err(|e| format!("hop {} execution failed: {e}", hop_idx + 1))?;
+      .map_err(|e| format!("hop {hop_num} execution failed: {e}"))?;
     let chosen_layout = match spec.layout {
       Some(l) => l.clone(),
       None => wrapper.plan_layout(&executed, 0)?,
     };
+    drop(exec_span);
+    let exec_secs = t_exec.elapsed().as_secs_f64();
+
+    let t_prove = Instant::now();
+    let prove_span =
+      tracing::info_span!("shrink/prove", hop = hop_num).entered();
     let proven = wrapper
       .prove_normalized(executed, &chosen_layout)
-      .map_err(|e| format!("hop {} proving failed: {e}", hop_idx + 1))?;
-    prev_hops_ms += t_hop.elapsed().as_secs_f64() * 1000.0;
+      .map_err(|e| format!("hop {hop_num} proving failed: {e}"))?;
+    drop(prove_span);
+    let prove_secs = t_prove.elapsed().as_secs_f64();
+    let hop_secs = t_hop.elapsed().as_secs_f64();
+    prev_hops_ms += hop_secs * 1000.0;
+    if phase_timers {
+      eprintln!(
+        "[shrink] hop {hop_num}/{hops} (wide): total={hop_secs:.3}s (setup={setup_secs:.3}s exec={exec_secs:.3}s prove={prove_secs:.3}s)",
+      );
+    }
 
     cur_key_digest = *blake3::hash(&proven.key).as_bytes();
     cur_key = proven.key;
@@ -4217,6 +4607,13 @@ pub fn shrink_aiur_nhop_tiling2(
     multi_stark::cuda::release_device_memory();
   }
 
+  let _outer_span = tracing::info_span!(
+    "shrink/hop",
+    hop = hops,
+    total_hops = hops,
+    kind = "tiling2_outer"
+  )
+  .entered();
   let mut shrinker = AiurTiling2Shrinker::new(
     outer,
     (config.mode, config.params),
@@ -4225,19 +4622,862 @@ pub fn shrink_aiur_nhop_tiling2(
     config.device,
     config.keys,
   )?;
-  if intermediate_hops.is_empty() {
+  let output = if intermediate_hops.is_empty() {
     shrinker.shrink_1hop(
       InnerProof { key: &cur_key, claims: &cur_claims, proof: &cur_proof },
       true,
-    )
+    )?
   } else {
     shrinker.shrink_final_hop(
       &root_statement,
       InnerProof { key: &cur_key, claims: &cur_claims, proof: &cur_proof },
       prev_hops_ms,
       true,
-    )
+    )?
+  };
+  if phase_timers {
+    eprintln!(
+      "[shrink] total ({hops} hops): {:.3}s",
+      t_total.elapsed().as_secs_f64(),
+    );
   }
+  Ok(output)
+}
+
+/// Derive `LeanTiling2V1` pinned chain artifacts lazily from on-disk hop files
+/// without holding every hop's raw `fixed.bin` bytes in RAM simultaneously.
+pub fn derive_tiling2_chain_artifacts_lazy(
+  intermediate_hops: &[LazyIntermediateHopSpec],
+  outer: &Tiling2HopFiles,
+  options: &AiurShrinkerOptions,
+  device: Option<i32>,
+) -> Result<Tiling2ChainArtifacts, String> {
+  let hops = u8::try_from(intermediate_hops.len() + 1)
+    .ok()
+    .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+    .ok_or_else(|| {
+      format!(
+        "unsupported tiling2 hop count {} (expected 1..={MAX_AIUR_HOPS})",
+        intermediate_hops.len() + 1
+      )
+    })?;
+  let mut hop_pins = Vec::with_capacity(intermediate_hops.len());
+  for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
+    let hop_num = hop_idx + 1;
+    match spec {
+      LazyIntermediateHopSpec::Tiling2 { files, params, lookup_group_size } => {
+        let prepared =
+          PreparedTiling2Hop::load_from_files(files, hop_num, true)?;
+        let allow_disk_defaults =
+          auto_disk_defaults_for(ShrinkMode::Stark128, device);
+        let hop_spill = resolve_effective_spill_dir(
+          options.spill_dir.as_deref(),
+          allow_disk_defaults
+            && options.enforce_security_floor
+            && params.log_blowup >= 4,
+        )?;
+        let prover_cache_dir = resolve_effective_prover_cache_dir(
+          options.prover_cache_dir.as_deref(),
+          false,
+        );
+        let backend_cfg = Tiling2OuterConfig {
+          mode: ShrinkMode::Stark128,
+          params: *params,
+          lookup_group_size: *lookup_group_size,
+          device,
+          spill_dir: hop_spill,
+          prover_cache_dir,
+          // Key derivation drops `backend` right after extracting the VK;
+          // setting `keep_prover_key: true` skips cloning `fixed_retained`
+          // (which is only needed for `--dev-keys` verifier-only backends)
+          // and keeps `device` active on CUDA.
+          keep_prover_key: true,
+          enforce_security_floor: options.enforce_security_floor,
+          stage_1_pinning: true,
+        };
+        let backend = Tiling2OuterBackend::new(
+          prepared.layout,
+          prepared.fixed,
+          backend_cfg,
+        )?;
+        let claim_shape = backend.layout().claim_shape()?;
+        let vk_bytes = backend.verifying_key_bytes()?;
+        let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
+        hop_pins.push(HopPin::tiling2(vk_digest, claim_shape));
+        drop(backend);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+      },
+      LazyIntermediateHopSpec::Wide {
+        package_path,
+        expected_package_blake3,
+        params,
+        outer_fri,
+        layout,
+      } => {
+        let pkg_bytes =
+          read_package(package_path, expected_package_blake3.as_ref())
+            .map_err(|e| format!("hop {hop_num}: {e}"))?;
+        let wide_spec = IntermediateHopSpec {
+          package: &pkg_bytes,
+          params: *params,
+          outer_fri: *outer_fri,
+          layout: layout.as_ref(),
+          exporter: None,
+          tiling2: None,
+        };
+        let wrapper =
+          build_wide_intermediate_wrapper(&wide_spec, hop_idx, device, None)?;
+        hop_pins.push(HopPin::from_wrapper(&wrapper)?);
+        drop(wrapper);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+      },
+    }
+  }
+
+  let outer_pkg_bytes =
+    read_package(&outer.package_path, outer.expected_package_blake3.as_ref())?;
+  let outer_layout_bytes =
+    std::fs::read(&outer.layout_json_path).map_err(|e| {
+      format!("reading {}: {e}", outer.layout_json_path.display())
+    })?;
+  let outer_layout = Tiling2Layout::parse(&outer_layout_bytes)?;
+  verify_tiling2_artifact_pin(&outer_layout, &outer_pkg_bytes)?;
+  let outer_pkg = Package::decode(&outer_pkg_bytes)?;
+  drop(outer_pkg_bytes);
+  let (_, _, outer_program, _) = load_program_and_plan(outer_pkg)?;
+  let entrypoint = AiurEntrypoint::detect(&outer_program)?;
+  if hops >= 2 && !entrypoint.is_statement_root() {
+    return Err(format!(
+      "{hops}-hop tiling2 shrinker requires `{COMPRESS_WRAP_ENTRYPOINT}` or `{FIXED_HOP_ROOT_ENTRYPOINT}` entrypoint (got `{}`)",
+      entrypoint.name()
+    ));
+  }
+  drop(outer_program);
+  drop(outer_layout);
+
+  let mut pin_entries = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
+  let mut outer_vks = Vec::with_capacity(AIUR_TILING2_PROFILES.len());
+  let mut outer_claim_shape: Option<Tiling2ClaimShape> = None;
+  let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+  let mut cached_outer: Option<Tiling2OuterBackend> = None;
+  for (mode, params) in AIUR_TILING2_PROFILES {
+    if !cached_outer
+      .as_ref()
+      .is_some_and(|b| b.setup_compatible_with(mode, params))
+    {
+      drop(cached_outer.take());
+      #[cfg(feature = "cuda")]
+      multi_stark::cuda::release_device_memory();
+      let layout = Tiling2Layout::parse(&outer_layout_bytes)?;
+      let outer_fixed_bytes =
+        std::fs::read(&outer.fixed_bin_path).map_err(|e| {
+          format!("reading {}: {e}", outer.fixed_bin_path.display())
+        })?;
+      let outer_tables_bytes = match &outer.tables_bin_path {
+        Some(p) => Some(
+          std::fs::read(p)
+            .map_err(|e| format!("reading {}: {e}", p.display()))?,
+        ),
+        None => None,
+      };
+      let fixed = Tiling2FixedMatrices::load(
+        &layout,
+        &outer_fixed_bytes,
+        outer_tables_bytes.as_deref(),
+      )?;
+      drop(outer_fixed_bytes);
+      drop(outer_tables_bytes);
+      let allow_disk_defaults = auto_disk_defaults_for(mode, device);
+      let spill_dir = resolve_effective_spill_dir(
+        options.spill_dir.as_deref(),
+        allow_disk_defaults
+          && options.enforce_security_floor
+          && params.log_blowup >= 4,
+      )?;
+      let prover_cache_dir = resolve_effective_prover_cache_dir(
+        options.prover_cache_dir.as_deref(),
+        false,
+      );
+      // Key derivation drops `backend` once all setup-compatible profiles
+      // have been serialized; `keep_prover_key: true` avoids cloning
+      // verifier-only `fixed_retained` (~13 GiB) alongside the LDE while
+      // keeping both transparent and hiding `v6-zk` CUDA `RecomputeLde` active.
+      let backend_cfg = Tiling2OuterConfig {
+        mode,
+        params,
+        lookup_group_size: options.lookup_group_size,
+        device,
+        spill_dir,
+        prover_cache_dir,
+        keep_prover_key: true,
+        enforce_security_floor: options.enforce_security_floor,
+        stage_1_pinning: false,
+      };
+      cached_outer =
+        Some(Tiling2OuterBackend::new(layout, fixed, backend_cfg)?);
+    }
+    let backend = cached_outer.as_ref().expect("cached_outer initialized");
+    let claim_shape = backend.layout().claim_shape()?;
+    let (entry_call_channel, entry_function_index) =
+      claim_shape.entry_header_words();
+    let prep_roots = backend.preprocessed_roots();
+    let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
+      &AiurVkPreimage {
+        mode,
+        params,
+        hops,
+        lowering: AiurLowering::LeanTiling2V1,
+        key_policy: AiurKeyPolicy::Pinned,
+        zk_randomizer_width: backend.zk_randomizer_width(),
+        min_log_degree: backend.min_log_degree_for(params),
+        entry_call_channel,
+        entry_function_index,
+        hop1_pin: hop1_pin.as_ref(),
+        system_vk_digest: &backend.vk_digest(),
+        preprocessed_roots: prep_roots.as_deref(),
+      },
+      &hop_pins,
+      Some((entrypoint, &claim_shape)),
+    )?;
+    if outer_claim_shape.is_none() {
+      outer_claim_shape = Some(claim_shape);
+    }
+    pin_entries.push(AiurPin::tiling2(mode, params, hops, vk_digest));
+    outer_vks.push((mode, params, backend.verifying_key_bytes_for(params)?));
+  }
+  drop(cached_outer);
+  #[cfg(feature = "cuda")]
+  multi_stark::cuda::release_device_memory();
+  let claim_shape =
+    outer_claim_shape.ok_or("AIUR_PROFILES must be non-empty")?;
+  Ok(Tiling2ChainArtifacts {
+    hops,
+    pins: AiurPins::new(pin_entries)?,
+    entrypoint,
+    claim_shape,
+    hop_pins,
+    outer_vks,
+  })
+}
+
+/// End-to-end `1..=MAX_AIUR_HOPS`-hop `LeanTiling2V1` shrink reading each hop
+/// lazily from disk. When a CUDA device is configured (`config.device.is_some()`),
+/// overlaps Hop `k+1`'s file read, JSON parse, and `IXTLFX01` fixed-matrix decode
+/// on a background thread while Hop `k` proves on the GPU, and overlaps each
+/// tiling2 hop's GPU `system_preprocessed_commit` with CPU execution & tracegen.
+pub fn shrink_aiur_nhop_tiling2_lazy(
+  intermediate_hops: &[LazyIntermediateHopSpec],
+  outer: &Tiling2HopFiles,
+  root: InnerProof<'_>,
+  config: &AiurProveConfig<'_>,
+) -> Result<AiurShrinkOutput, String> {
+  let hops = u8::try_from(intermediate_hops.len() + 1)
+    .ok()
+    .filter(|&h| (1..=MAX_AIUR_HOPS).contains(&h))
+    .ok_or_else(|| {
+      format!(
+        "unsupported tiling2 hop count {} (expected 1..={MAX_AIUR_HOPS})",
+        intermediate_hops.len() + 1
+      )
+    })?;
+  config.keys.require_configuration(hops, AiurLowering::LeanTiling2V1)?;
+  config.keys.pinned_digest_for(
+    config.mode,
+    config.params,
+    hops,
+    AiurLowering::LeanTiling2V1,
+  )?;
+  let root_statement = validate_inner_v6_proof(root)?;
+
+  let t_total = Instant::now();
+  let phase_timers = shrink_phase_timers_enabled();
+  let overlap_gpu = config.device.is_some();
+
+  let spawn_tiling2_prefetch = |target_idx: usize| -> Option<
+    std::thread::JoinHandle<Result<PreparedTiling2Hop, String>>,
+  > {
+    if !overlap_gpu {
+      return None;
+    }
+    let hop_num = target_idx + 1;
+    if target_idx < intermediate_hops.len() {
+      match &intermediate_hops[target_idx] {
+        LazyIntermediateHopSpec::Tiling2 { files, .. } => {
+          let files = files.clone();
+          Some(std::thread::spawn(move || {
+            PreparedTiling2Hop::load_from_files(&files, hop_num, true)
+          }))
+        },
+        LazyIntermediateHopSpec::Wide { .. } => None,
+      }
+    } else if target_idx == intermediate_hops.len() {
+      let files = outer.clone();
+      let require_sr = hops >= 2;
+      Some(std::thread::spawn(move || {
+        PreparedTiling2Hop::load_from_files(&files, hop_num, require_sr)
+      }))
+    } else {
+      None
+    }
+  };
+
+  let mut prefetched_idx: Option<usize> = None;
+  let mut prefetched_handle: Option<
+    std::thread::JoinHandle<Result<PreparedTiling2Hop, String>>,
+  > = None;
+
+  // If Hop 1 is wide and Hop 2 is tiling2/outer, begin decoding Hop 2 in the
+  // background immediately so it finishes while Hop 1 executes and proves.
+  if intermediate_hops
+    .first()
+    .is_some_and(|h| matches!(h, LazyIntermediateHopSpec::Wide { .. }))
+    && let Some(h) = spawn_tiling2_prefetch(1)
+  {
+    prefetched_idx = Some(1);
+    prefetched_handle = Some(h);
+  }
+
+  let mut hop_pins = Vec::with_capacity(intermediate_hops.len());
+  let mut prev_hops_ms = 0.0f64;
+  let mut cur_key = root.key.to_vec();
+  let mut cur_claims = root.claims.to_vec();
+  let mut cur_proof = root.proof.to_vec();
+  let mut cur_key_digest = root_statement.key_digest;
+  let mut cur_shape = stark_key::security::ShapeLimits::BINARY;
+
+  for (hop_idx, spec) in intermediate_hops.iter().enumerate() {
+    let hop_num = hop_idx + 1;
+    let t_hop = Instant::now();
+    match spec {
+      LazyIntermediateHopSpec::Tiling2 { files, params, lookup_group_size } => {
+        let _hop_span = tracing::info_span!(
+          "shrink/hop",
+          hop = hop_num,
+          total_hops = hops,
+          kind = "tiling2"
+        )
+        .entered();
+        let t_setup = Instant::now();
+        let setup_span =
+          tracing::info_span!("shrink/setup", hop = hop_num).entered();
+        let prepared = if prefetched_idx == Some(hop_idx) {
+          prefetched_idx = None;
+          prefetched_handle
+            .take()
+            .expect("prefetched handle present")
+            .join()
+            .map_err(|p| {
+            thread_panic_msg(
+              &format!("hop {hop_num}: prefetch thread panicked"),
+              p.as_ref(),
+            )
+          })??
+        } else {
+          PreparedTiling2Hop::load_from_files(files, hop_num, true)?
+        };
+        // Kick off Hop `k+1` background load/decode while this hop runs.
+        if prefetched_handle.is_none()
+          && let Some(h) = spawn_tiling2_prefetch(hop_idx + 1)
+        {
+          prefetched_idx = Some(hop_idx + 1);
+          prefetched_handle = Some(h);
+        }
+
+        let allow_disk_defaults =
+          auto_disk_defaults_for(ShrinkMode::Stark128, config.device);
+        let hop_spill = resolve_effective_spill_dir(
+          config.options.spill_dir.as_deref(),
+          allow_disk_defaults
+            && config.options.enforce_security_floor
+            && params.log_blowup >= 4,
+        )?;
+        let backend_cfg = Tiling2OuterConfig {
+          mode: ShrinkMode::Stark128,
+          params: *params,
+          lookup_group_size: *lookup_group_size,
+          device: config.device,
+          spill_dir: hop_spill,
+          prover_cache_dir: resolve_effective_prover_cache_dir(
+            config.options.prover_cache_dir.as_deref(),
+            allow_disk_defaults,
+          ),
+          keep_prover_key: true,
+          enforce_security_floor: config.options.enforce_security_floor,
+          stage_1_pinning: true,
+        };
+        let PreparedTiling2Hop { layout, fixed, program, plan, entrypoint } =
+          prepared;
+        let prev_claims_digest = *blake3::hash(&cur_claims).as_bytes();
+        let exec_label = format!("hop {hop_num} tiling2 execution");
+
+        // Overlap GPU `system_preprocessed_commit` (main thread) with CPU
+        // execution + tracegen (scoped worker thread) when CUDA is enabled.
+        let (mut backend, witness) = if overlap_gpu {
+          let (backend_res, witness_res) = std::thread::scope(|scope| {
+            let exec_handle = scope.spawn(|| {
+              execute_and_generate_tiling2_witness(
+                &program,
+                &plan,
+                entrypoint,
+                config.options.native_execute,
+                hop_num,
+                &exec_label,
+                &cur_key_digest,
+                &prev_claims_digest,
+                &cur_key,
+                &cur_claims,
+                &cur_proof,
+              )
+            });
+            let backend_res =
+              Tiling2OuterBackend::new(layout, fixed, backend_cfg);
+            let witness_res = exec_handle.join().map_err(|p| {
+              thread_panic_msg(
+                &format!("hop {hop_num}: exec thread panicked"),
+                p.as_ref(),
+              )
+            });
+            (backend_res, witness_res)
+          });
+          (backend_res?, witness_res??)
+        } else {
+          let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+          let witness = execute_and_generate_tiling2_witness(
+            &program,
+            &plan,
+            entrypoint,
+            config.options.native_execute,
+            hop_num,
+            &exec_label,
+            &cur_key_digest,
+            &prev_claims_digest,
+            &cur_key,
+            &cur_claims,
+            &cur_proof,
+          )?;
+          (backend, witness)
+        };
+        let claim_shape = backend.layout().claim_shape()?;
+        let vk_bytes = backend.verifying_key_bytes()?;
+        let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
+        let pin = HopPin::tiling2(vk_digest, claim_shape.clone());
+        drop(setup_span);
+        let setup_exec_secs = t_setup.elapsed().as_secs_f64();
+
+        let t_pack = Instant::now();
+        let pack_span =
+          tracing::info_span!("shrink/pack", hop = hop_num).entered();
+        let (packed_traces, packed_claims) = backend.pack_witness(
+          &plan,
+          &witness.record,
+          &witness.trace,
+          &witness.wide_claim,
+        )?;
+        let expected_narrow_claims =
+          claim_shape.encode_claims(&witness.args)?;
+        drop(witness.trace);
+        drop(witness.record);
+        if packed_claims != expected_narrow_claims {
+          return Err(format!(
+            "hop {hop_num} tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape",
+          ));
+        }
+        drop(pack_span);
+        let pack_secs = t_pack.elapsed().as_secs_f64();
+
+        let t_prove = Instant::now();
+        let prove_span =
+          tracing::info_span!("shrink/prove", hop = hop_num).entered();
+        let (narrow_claims, batch, _) =
+          backend.prove_batch_packed(packed_traces, packed_claims, true)?;
+        drop(prove_span);
+        let prove_secs = t_prove.elapsed().as_secs_f64();
+        let hop_secs = t_hop.elapsed().as_secs_f64();
+        prev_hops_ms += hop_secs * 1000.0;
+        if phase_timers {
+          eprintln!(
+            "[shrink] hop {hop_num}/{hops} (tiling2): total={hop_secs:.3}s (setup+exec+tg={setup_exec_secs:.3}s [exec={:.3}s tg={:.3}s] pack={pack_secs:.3}s prove={prove_secs:.3}s)",
+            witness.exec_secs, witness.tracegen_secs,
+          );
+        }
+
+        cur_key_digest = vk_digest;
+        cur_key = vk_bytes;
+        cur_claims = stark_verifier::claims_bytes(&narrow_claims);
+        cur_proof = batch.to_bytes().map_err(|e| {
+          format!("hop {hop_num} tiling2 proof serialization failed: {e}")
+        })?;
+        cur_shape = crate::params::OUTER_SHAPE_LIMITS;
+        hop_pins.push(pin);
+
+        drop(backend);
+        drop(plan);
+        drop(program);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+      },
+      LazyIntermediateHopSpec::Wide {
+        package_path,
+        expected_package_blake3,
+        params,
+        outer_fri,
+        layout,
+      } => {
+        let _hop_span = tracing::info_span!(
+          "shrink/hop",
+          hop = hop_num,
+          total_hops = hops,
+          kind = "wide"
+        )
+        .entered();
+        let t_setup = Instant::now();
+        let setup_span =
+          tracing::info_span!("shrink/setup", hop = hop_num).entered();
+        if prefetched_handle.is_none()
+          && let Some(h) = spawn_tiling2_prefetch(hop_idx + 1)
+        {
+          prefetched_idx = Some(hop_idx + 1);
+          prefetched_handle = Some(h);
+        }
+        let pkg_bytes =
+          read_package(package_path, expected_package_blake3.as_ref())
+            .map_err(|e| format!("hop {hop_num}: {e}"))?;
+        let wide_spec = IntermediateHopSpec {
+          package: &pkg_bytes,
+          params: *params,
+          outer_fri: *outer_fri,
+          layout: layout.as_ref(),
+          exporter: None,
+          tiling2: None,
+        };
+        let hop_log_blowup =
+          outer_fri.map_or(params.log_blowup, |f| f.log_blowup);
+        let allow_disk_defaults =
+          auto_disk_defaults_for(ShrinkMode::Stark128, config.device);
+        let hop_spill = resolve_effective_spill_dir(
+          config.options.spill_dir.as_deref(),
+          allow_disk_defaults
+            && config.options.enforce_security_floor
+            && hop_log_blowup >= 4,
+        )?;
+        let wrapper = build_wide_intermediate_wrapper(
+          &wide_spec,
+          hop_idx,
+          config.device,
+          hop_spill,
+        )?;
+        drop(pkg_bytes);
+        let pin = HopPin::from_wrapper(&wrapper)?;
+        let input = compress_wrap::Input::from_bytes_with_shape(
+          &cur_key,
+          cur_key_digest,
+          &cur_claims,
+          &cur_proof,
+          cur_shape,
+        )
+        .map_err(|e| format!("hop {hop_num} input decode failed: {e}"))?;
+        drop(setup_span);
+        let setup_secs = t_setup.elapsed().as_secs_f64();
+
+        let t_exec = Instant::now();
+        let exec_span =
+          tracing::info_span!("shrink/exec", hop = hop_num).entered();
+        let executed = wrapper
+          .execute_with_hook(
+            &input,
+            config.options.native_execute.map(|hook| hook.0),
+          )
+          .map_err(|e| format!("hop {hop_num} execution failed: {e}"))?;
+        let chosen_layout = match layout {
+          Some(l) => l.clone(),
+          None => wrapper.plan_layout(&executed, 0)?,
+        };
+        drop(exec_span);
+        let exec_secs = t_exec.elapsed().as_secs_f64();
+
+        let t_prove = Instant::now();
+        let prove_span =
+          tracing::info_span!("shrink/prove", hop = hop_num).entered();
+        let proven = wrapper
+          .prove_normalized(executed, &chosen_layout)
+          .map_err(|e| format!("hop {hop_num} proving failed: {e}"))?;
+        drop(prove_span);
+        let prove_secs = t_prove.elapsed().as_secs_f64();
+        let hop_secs = t_hop.elapsed().as_secs_f64();
+        prev_hops_ms += hop_secs * 1000.0;
+        if phase_timers {
+          eprintln!(
+            "[shrink] hop {hop_num}/{hops} (wide): total={hop_secs:.3}s (setup={setup_secs:.3}s exec={exec_secs:.3}s prove={prove_secs:.3}s)",
+          );
+        }
+
+        cur_key_digest = *blake3::hash(&proven.key).as_bytes();
+        cur_key = proven.key;
+        cur_claims = proven.claims;
+        cur_proof = proven.proof;
+        cur_shape = if outer_fri.is_some() {
+          crate::params::OUTER_SHAPE_LIMITS
+        } else {
+          stark_key::security::ShapeLimits::BINARY
+        };
+        hop_pins.push(pin);
+
+        drop(wrapper);
+        #[cfg(feature = "cuda")]
+        multi_stark::cuda::release_device_memory();
+      },
+    }
+  }
+
+  let outer_idx = intermediate_hops.len();
+  let _outer_span = tracing::info_span!(
+    "shrink/hop",
+    hop = hops,
+    total_hops = hops,
+    kind = "tiling2_outer"
+  )
+  .entered();
+  let t_outer = Instant::now();
+  let prepared = if prefetched_idx == Some(outer_idx) {
+    prefetched_handle
+      .take()
+      .expect("prefetched outer handle present")
+      .join()
+      .map_err(|p| {
+      thread_panic_msg("outer tiling2: prefetch thread panicked", p.as_ref())
+    })??
+  } else {
+    PreparedTiling2Hop::load_from_files(outer, usize::from(hops), hops >= 2)?
+  };
+
+  for (i, pin) in hop_pins.iter().enumerate() {
+    pin.validate().map_err(|e| format!("hop_pins[{i}]: {e}"))?;
+  }
+  let prev_hop =
+    InnerProof { key: &cur_key, claims: &cur_claims, proof: &cur_proof };
+  let verified_statement = validate_inner_v6_proof_with_shape(
+    prev_hop,
+    crate::params::OUTER_SHAPE_LIMITS,
+  )?;
+  let header_statement = if intermediate_hops.is_empty() {
+    verified_statement.clone()
+  } else {
+    let expected = chain_hop_statements_checked(
+      &hop_pins,
+      root_statement.key_digest,
+      root_statement.claims_digest,
+    )?;
+    if verified_statement.key_digest != expected.key_digest {
+      return Err(
+        "predecessor hop verifying key digest does not match final HopPin"
+          .into(),
+      );
+    }
+    if verified_statement.claims_digest != expected.claims_digest {
+      return Err(
+        "predecessor hop claims digest does not match deterministic multi-hop root binding"
+          .into(),
+      );
+    }
+    root_statement
+  };
+
+  let allow_disk_defaults = auto_disk_defaults_for(config.mode, config.device);
+  let spill_dir = resolve_effective_spill_dir(
+    config.options.spill_dir.as_deref(),
+    allow_disk_defaults
+      && config.options.enforce_security_floor
+      && config.params.log_blowup >= 4,
+  )?;
+  let backend_cfg = Tiling2OuterConfig {
+    mode: config.mode,
+    params: config.params,
+    lookup_group_size: config.options.lookup_group_size,
+    device: config.device,
+    spill_dir,
+    prover_cache_dir: resolve_effective_prover_cache_dir(
+      config.options.prover_cache_dir.as_deref(),
+      allow_disk_defaults,
+    ),
+    keep_prover_key: true,
+    enforce_security_floor: config.options.enforce_security_floor,
+    stage_1_pinning: false,
+  };
+  let PreparedTiling2Hop { layout, fixed, program, plan, entrypoint } =
+    prepared;
+
+  let (mut backend, witness) = if overlap_gpu {
+    let (backend_res, witness_res) = std::thread::scope(|scope| {
+      let exec_handle = scope.spawn(|| {
+        execute_and_generate_tiling2_witness(
+          &program,
+          &plan,
+          entrypoint,
+          config.options.native_execute,
+          usize::from(hops),
+          "outer tiling2 Aiur verifier execution",
+          &verified_statement.key_digest,
+          &verified_statement.claims_digest,
+          prev_hop.key,
+          prev_hop.claims,
+          prev_hop.proof,
+        )
+      });
+      let backend_res = Tiling2OuterBackend::new(layout, fixed, backend_cfg);
+      let witness_res = exec_handle.join().map_err(|p| {
+        thread_panic_msg("outer tiling2: exec thread panicked", p.as_ref())
+      });
+      (backend_res, witness_res)
+    });
+    (backend_res?, witness_res??)
+  } else {
+    let backend = Tiling2OuterBackend::new(layout, fixed, backend_cfg)?;
+    let witness = execute_and_generate_tiling2_witness(
+      &program,
+      &plan,
+      entrypoint,
+      config.options.native_execute,
+      usize::from(hops),
+      "outer tiling2 Aiur verifier execution",
+      &verified_statement.key_digest,
+      &verified_statement.claims_digest,
+      prev_hop.key,
+      prev_hop.claims,
+      prev_hop.proof,
+    )?;
+    (backend, witness)
+  };
+  let setup_exec_secs = t_outer.elapsed().as_secs_f64();
+
+  let claim_shape = backend.layout().claim_shape()?;
+  let (entry_call_channel, entry_function_index) =
+    claim_shape.entry_header_words();
+  let prep_roots = backend.preprocessed_roots();
+  let key_policy = config.keys.policy();
+  let hop1_pin = hop_pins.first().and_then(HopPin::as_hop1_pin);
+  let vk_digest = compute_aiur_shrinker_vk_digest_with_hops(
+    &AiurVkPreimage {
+      mode: config.mode,
+      params: config.params,
+      hops,
+      lowering: AiurLowering::LeanTiling2V1,
+      key_policy,
+      zk_randomizer_width: backend.zk_randomizer_width(),
+      min_log_degree: backend.min_log_degree(),
+      entry_call_channel,
+      entry_function_index,
+      hop1_pin: hop1_pin.as_ref(),
+      system_vk_digest: &backend.vk_digest(),
+      preprocessed_roots: prep_roots.as_deref(),
+    },
+    &hop_pins,
+    Some((entrypoint, &claim_shape)),
+  )?;
+  config.keys.check_derived_for(
+    config.mode,
+    config.params,
+    hops,
+    AiurLowering::LeanTiling2V1,
+    &vk_digest,
+  )?;
+
+  let t_pack = Instant::now();
+  let pack_span = tracing::info_span!("shrink/pack", hop = hops).entered();
+  let (packed_traces, packed_claims) = backend.pack_witness(
+    &plan,
+    &witness.record,
+    &witness.trace,
+    &witness.wide_claim,
+  )?;
+  drop(witness.trace);
+  drop(witness.record);
+  drop(pack_span);
+  let pack_secs = t_pack.elapsed().as_secs_f64();
+
+  let t_prove = Instant::now();
+  let prove_span = tracing::info_span!("shrink/prove", hop = hops).entered();
+  let (narrow_claims, proof, dims) =
+    backend.prove_packed(packed_traces, packed_claims, true)?;
+  drop(prove_span);
+  let prove_secs = t_prove.elapsed().as_secs_f64();
+  let outer_prove_ms = t_outer.elapsed().as_secs_f64() * 1000.0;
+  if phase_timers {
+    eprintln!(
+      "[shrink] hop {hops}/{hops} (tiling2_outer): total={:.3}s (setup+exec+tg={setup_exec_secs:.3}s [exec={:.3}s tg={:.3}s] pack={pack_secs:.3}s prove={prove_secs:.3}s)",
+      outer_prove_ms / 1000.0,
+      witness.exec_secs,
+      witness.tracegen_secs,
+    );
+  }
+
+  let (proof_bytes, breakdown) = backend.encode_proof(&proof)?;
+  let proof_len = u64::try_from(proof_bytes.len())
+    .map_err(|err| format!("outer tiling2 proof length exceeds u64: {err}"))?;
+  let zk_randomizer_width = u16::try_from(backend.zk_randomizer_width())
+    .map_err(|err| format!("zk_randomizer_width exceeds u16: {err}"))?;
+  let min_log_degree = u16::try_from(backend.min_log_degree())
+    .map_err(|err| format!("min_log_degree exceeds u16: {err}"))?;
+
+  let header = AiurShrinkHeader {
+    mode: config.mode,
+    params: config.params,
+    hops,
+    lowering: AiurLowering::LeanTiling2V1,
+    zk_randomizer_width,
+    min_log_degree,
+    shrinker_vk_digest: vk_digest,
+    inner_vk_digest: header_statement.key_digest,
+    claim_digest: header_statement.claims_digest,
+    key_policy,
+    proof_len,
+  };
+  let envelope_bytes = AiurShrinkEnvelope { header, proof_bytes }.to_bytes()?;
+
+  let t_verify = Instant::now();
+  let expected_narrow_claims = claim_shape.encode_claims(&witness.args)?;
+  if narrow_claims != expected_narrow_claims {
+    return Err(
+      "tiling2 packed narrow claims disagree with deterministic Tiling2ClaimShape"
+        .into(),
+    );
+  }
+  let (decoded_proof, active_circuits) =
+    backend.decode_proof(&envelope_bytes[AIUR_WIDE_HEADER_LEN..])?;
+  backend.verify_claims(&expected_narrow_claims, &decoded_proof)?;
+  let verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
+
+  let circuit_dims = backend
+    .circuit_names()
+    .iter()
+    .cloned()
+    .zip(dims)
+    .map(|(name, (h, w))| (name, h, w))
+    .collect();
+  let report = AiurShrinkVerifyReport::build(
+    &header,
+    envelope_bytes.len(),
+    verify_ms,
+    active_circuits,
+    backend.num_circuits(),
+    key_policy == AiurKeyPolicy::Pinned,
+  );
+  if phase_timers {
+    eprintln!(
+      "[shrink] total ({hops} hops): {:.3}s",
+      t_total.elapsed().as_secs_f64(),
+    );
+  }
+  Ok(AiurShrinkOutput {
+    envelope_bytes,
+    report,
+    breakdown,
+    circuit_dims,
+    hop1_ms: prev_hops_ms,
+    outer_prove_ms,
+    total_prove_ms: prev_hops_ms + outer_prove_ms,
+  })
 }
 
 enum Tiling2VerifierCore {
@@ -4607,7 +5847,7 @@ pub fn verify_aiur_tiling2_pinned_inputs(
       header.lowering.as_str()
     ));
   }
-  let (mode, params) = admitted_aiur_profile(&header, &AIUR_PROFILES)?;
+  let (mode, params) = admitted_aiur_profile(&header, &AIUR_ALL_PROFILES)?;
   keys.admit_header(&header)?;
   let verifier_policy = match keys {
     AiurKeys::Pinned(_) => AiurKeyPolicy::Pinned,
@@ -7624,5 +8864,49 @@ mod tests {
       Some(PathBuf::from("/tmp/alias"))
     );
     assert_eq!(resolve_prover_cache_from(None, None, Some("off")), None);
+  }
+
+  #[test]
+  fn cuda_disables_auto_disk_defaults_for_v6_and_v6_zk_while_honoring_overrides()
+   {
+    assert!(!auto_disk_defaults_for(ShrinkMode::Stark128, Some(0)));
+    assert!(auto_disk_defaults_for(ShrinkMode::Stark128, None));
+    assert!(!auto_disk_defaults_for(ShrinkMode::Stark128Zk, Some(0)));
+    assert!(auto_disk_defaults_for(ShrinkMode::Stark128Zk, None));
+
+    assert_eq!(
+      resolve_prover_cache_from_with_default(None, None, None, false),
+      None
+    );
+    assert!(
+      resolve_prover_cache_from_with_default(None, None, None, true).is_some()
+    );
+    assert_eq!(
+      resolve_prover_cache_from_with_default(
+        Some(Path::new("/tmp/explicit")),
+        None,
+        None,
+        false
+      ),
+      Some(PathBuf::from("/tmp/explicit"))
+    );
+    assert_eq!(
+      resolve_prover_cache_from_with_default(
+        None,
+        Some("/tmp/primary"),
+        None,
+        false
+      ),
+      Some(PathBuf::from("/tmp/primary"))
+    );
+    assert_eq!(
+      resolve_prover_cache_from_with_default(
+        None,
+        None,
+        Some("/tmp/alias"),
+        false
+      ),
+      Some(PathBuf::from("/tmp/alias"))
+    );
   }
 }

@@ -7,7 +7,7 @@ import IxCK.Kernel.Verify.DivModInv
 @[expose] public section
 
 /-!
-# The **run-only** declaration bridges (task #161 S11a, THE SEPARATION)
+# The **run-only** declaration bridges (THE SEPARATION)
 
 `Bridge/Decl.lean` bridges `checkDecl`'s six branches into `DeclR`,
 whose per-kind records carry *two* kinds of conjunct: guards/runs and
@@ -28,7 +28,7 @@ lane's own fold inherited `Red.beta` through a record it never reads.
 This module **cuts the weld at the five non-`ind` kinds**: each bridge
 below is the same inversion feeding `SetBase/DeclRun.lean`'s run record
 directly, with no derivation on the path.  The records are re-used, not
-duplicated — `DeclRun`'s payload is zero (task #161 S10 ruling 1: the
+duplicated — `DeclRun`'s payload is zero (the
 family is valuation-free outright, since `acceptedReads_of` supplies
 every reading the P lane wants from the runs).
 
@@ -75,7 +75,7 @@ theorem constantValRun_of {env : Env md} {μ : CheckMode} {F : Nat}
 
 /-- **The value front door, run half.**  `valueFrontR_of`'s premises
 *are* `ValueFrontRun`'s conjuncts — the run record was read off this
-very destructuring (task #161 P4 H1) — so the run bridge is the
+very destructuring — so the run bridge is the
 packing, and the `m`/`checkBridge` half of `valueFrontR_of` is what
 does not happen here. -/
 theorem valueFrontRun_of {env : Env md} {μ : CheckMode} {F : Nat}
@@ -199,7 +199,7 @@ theorem declAxiomRun_of {env env₂ : Env md} {μ : CheckMode} {F : Nat}
     (h : checkDecl μ (fueledOps μ F) ev env (.axiomDecl cv) = .ok env₂) :
     DeclAxiomRun μ F env cv env₂ := by
   simp only [checkDecl, Bind.bind, Except.bind] at h
-  -- **`Quot.sound`** (task #293): compared with the pin before the
+  -- **`Quot.sound`**: compared with the pin before the
   -- common checks, installing nothing.
   by_cases hqs : cv.name = quotSoundName
   · rw [if_pos hqs] at h
@@ -594,7 +594,7 @@ theorem checkDecl_noCtor {μ : CheckMode} {F : Nat} {env env₂ : Env md}
     cv.type.mentionsConst c = false :=
   indShapeOk_noCtor (checkDecl_indShape h) hc hm
 
-/-- **The run dispatch — task #161 S11a's deliverable.**
+/-- **The run dispatch.**
 
 `checkDeclR_of`'s twin at `DeclRun`, with a decisive difference: five
 of the six per-kind obligations are **discharged here**, not taken as
@@ -624,7 +624,7 @@ theorem checkDeclRun_of {μ : CheckMode} {F : Nat}
   | axiomDecl cv => exact declAxiomRun_of h
   | basisDecl kind => exact declBasisRun h
   | quotDecl k cv =>
-    -- task #293: the `type` record installs the pinned block, the other
+    -- the `type` record installs the pinned block, the other
     -- members install nothing
     simp only [checkDecl] at h
     cases k <;> simp only [DeclRun] <;> split at h
@@ -634,7 +634,7 @@ theorem checkDeclRun_of {μ : CheckMode} {F : Nat}
       | (simp only [pure, Except.pure, Except.ok.injEq] at h; exact h.symm)
       | exact nomatch h
   | indDecl block nP =>
-    -- task #293: a block the fold recognises as a pinned one installs
+    -- a block the fold recognises as a pinned one installs
     -- the pin; everything else is the caller's `Ind`
     show (match basisPinHit block with
       | some kind => DeclBasisRun env kind env₂

@@ -792,6 +792,25 @@ int aiur_gpu_memory_info(int device, size_t* free_bytes, size_t* total_bytes) {
     return status;
 }
 
+int aiur_gpu_device_thread_capacity(int device, uint64_t* max_resident_threads) {
+    if (max_resident_threads == nullptr) {
+        return cudaErrorInvalidValue;
+    }
+    int sm_count = 0;
+    int threads_per_sm = 0;
+    cudaError_t status =
+        cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device);
+    if (status != cudaSuccess) return status;
+    status = cudaDeviceGetAttribute(
+        &threads_per_sm, cudaDevAttrMaxThreadsPerMultiProcessor, device);
+    if (status != cudaSuccess) return status;
+    if (sm_count <= 0 || threads_per_sm <= 0) {
+        return cudaErrorInvalidDevice;
+    }
+    *max_resident_threads = uint64_t(sm_count) * uint64_t(threads_per_sm);
+    return cudaSuccess;
+}
+
 // Threads a population launch uses at most; the caller sizes the scratch
 // buffer as `aiur_gpu_population_threads() * circuit.scratch` words.
 uint64_t aiur_gpu_population_threads() { return uint64_t(BLOCK) * 512; }
@@ -800,7 +819,14 @@ int aiur_gpu_malloc(int device, size_t bytes, void** output) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess) return status;
     retain_default_pool(device);
-    return cudaMallocAsync(output, bytes == 0 ? 8 : bytes, cudaStreamPerThread);
+    status = cudaMallocAsync(output, bytes == 0 ? 8 : bytes, cudaStreamPerThread);
+    if (status != cudaSuccess) {
+        // Clear the per-thread sticky CUDA error so callers that recover from
+        // transient OOM (e.g. shedding prefetched shard images or halving
+        // download tiles) do not poison subsequent `cudaGetLastError()` checks.
+        (void)cudaGetLastError();
+    }
+    return status;
 }
 
 int aiur_gpu_free(int device, void* pointer) {
@@ -874,6 +900,7 @@ int aiur_gpu_download(int device, void* destination, const void* source, size_t 
 int aiur_gpu_canonicalize(int device, uint64_t* words, uint64_t count) {
     cudaError_t status = cudaSetDevice(device);
     if (status != cudaSuccess || count == 0) return status;
+    (void)cudaGetLastError();
     canonicalize_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(words, count);
     return cudaGetLastError();
 }
@@ -887,13 +914,18 @@ int aiur_gpu_build_index(int device, const uint64_t* rows, uint64_t count, uint3
     status = cudaMemsetAsync(index, 0, (uint64_t(mask) + 1) * sizeof(uint32_t),
                              cudaStreamPerThread);
     if (status != cudaSuccess || count == 0) return status;
+    (void)cudaGetLastError();
     index_kernel<<<blocks_for(count, 4096), BLOCK, 0, cudaStreamPerThread>>>(
         rows, count, inputs, row_stride, index, mask);
     return cudaGetLastError();
 }
 
 int aiur_gpu_host_alloc(size_t bytes, void** output) {
-    return cudaMallocHost(output, bytes == 0 ? 8 : bytes);
+    cudaError_t status = cudaMallocHost(output, bytes == 0 ? 8 : bytes);
+    if (status != cudaSuccess) {
+        (void)cudaGetLastError();
+    }
+    return status;
 }
 
 int aiur_gpu_host_free(void* pointer) { return cudaFreeHost(pointer); }
@@ -920,6 +952,7 @@ int aiur_gpu_populate(int device, const AiurCircuit* circuit, const AiurArena* a
     if (result != cudaSuccess) return result;
     const unsigned blocks = blocks_for(rows, unsigned(aiur_gpu_population_threads() / BLOCK));
     // Scratch is laid out for the full thread count the kernel strides by.
+    (void)cudaGetLastError();
     populate_kernel<<<blocks, BLOCK, 0, stream>>>(*circuit, AiurArenas{arenas, arena_count},
                                                   output, base, first, rows, height, scratch,
                                                   error);
@@ -947,6 +980,7 @@ int aiur_gpu_count_ranges(int device, const AiurCircuit* circuit, const AiurAren
     const cudaStream_t stream = cudaStreamPerThread;
     result = cudaMemsetAsync(error, 0, sizeof(AiurPopulationError), stream);
     if (result != cudaSuccess) return result;
+    (void)cudaGetLastError();
     count_kernel<<<unsigned(threads / BLOCK), BLOCK, 0, stream>>>(
         *circuit, AiurArenas{arenas, arena_count}, begin, end, rows, scratch, ranges, error);
     result = cudaGetLastError();

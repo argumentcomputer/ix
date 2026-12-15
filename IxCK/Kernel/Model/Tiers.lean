@@ -13,7 +13,7 @@ import IxCK.Kernel.Semantics.Frame
 public section
 
 /-!
-# The tiers surface (task #305 closing)
+# The tiers surface
 
 The tiers surface: what the declaration fold and the install rows read
 about the checker beyond the four claims — the run-stated readability
@@ -25,7 +25,7 @@ motive), `SortSemAt`, and `acceptedReads_of` (whatever `inferTypeCore`
 accepts, `denoteMeta` reads — a fuel induction over the checker's own
 clause structure, the subject side, which no derivation supplies
 because the motives take the subject's reading as a premise).
-Successor of `Model/Steps/Tiers.lean` (task #305 closing).
+Successor of `Model/Steps/Tiers.lean`.
 -/
 
 namespace Ix.Kernel.Model
@@ -61,7 +61,7 @@ the leaf's stored annotation, which the subject's reading never
 mentions).  In the rules tier readability is the motive's existence
 form, whose premise IS the context, and every consumer held one
 (`LeafReads.of_ctxOk hC` at each call site, now just `hC`);
-`LeafReads` retires with the Steps tier (task #305 closing). -/
+`LeafReads` retires with the Steps tier. -/
 @[expose] def InferReads {env : Env md} (m : EnvModel V env) (μ : CheckMode)
     (φ : LevelParam → Nat) (fuel : Nat) : Prop :=
   ∀ {d : Nat} {e t : Expr md} {Δa : List AnnotTerm} {ea : AnnotTerm},
@@ -72,8 +72,8 @@ form, whose premise IS the context, and every consumer held one
     denoteMeta m.acval env φ d e = some ea →
     ∃ ta, denoteMeta m.acval env φ d t = some ta
 
-/-- **`InferReads`, discharged from the rules tier** (task #305
-closing): the bridge turns the run into a derivation and the infer
+/-- **`InferReads`, discharged from the rules tier**:
+the bridge turns the run into a derivation and the infer
 motive CONCLUDES the type's reading — the shape `Recompose.lean`'s
 fourth case destructures. -/
 theorem inferReads_of (hμ : μ.verifiedChecks = true)
@@ -164,7 +164,7 @@ at the leaf's stored annotation; that asymmetry is what made
 `InferReads` refutable without its context premise and what makes
 *this* statement free of a leaf premise.
 
-`inferBody`'s `letE` arm is a positive `.internal` error (task #241) —
+`inferBody`'s `letE` arm is a positive `.internal` error —
 the official `infer_let` triple lives in `annotateBody`, which returns
 the ζ *reduct*, so inference only ever sees let-free
 expressions; `inferTypeCore_letE_inv` turns the run hypothesis into

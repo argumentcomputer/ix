@@ -6,7 +6,7 @@ and RE-0 is done. Only the lines that say *implemented* describe code
 that exists.
 
 Ixon binders carry usage, ownership and locality *contracts* written in Lean
-source ([source contracts](../../docs/source-contracts.md)). This document
+source ([source contracts](../../Ix/Compile/SourceContract.lean)). This document
 states what each contract is meant to guarantee as a property to be proved,
 records what checks them today and what is proved, and plans the two layers
 the owner decided on (2026-11-14): IxCC's own ownership checker as the
@@ -29,7 +29,7 @@ Each property is stated relative to an evaluator that never evaluates a
 position graded erased, and is what an accepted program must satisfy on every
 run:
 
-| Contract | Meaning ([Ixon v4](../../docs/Ixon-v4.md)) | Property to prove |
+| Contract | Meaning ([Ixon](../../crates/ixon/src/lib.rs)) | Property to prove |
 | --- | --- | --- |
 | `0` erased | zero computational consumptions | the argument is never inspected at run time: the result is unchanged when every erased argument is replaced by □ |
 | `1` linear | exactly one consumption | on every terminating path, the binding is consumed exactly once (passing it to a linear or affine binder, returning it, moving it into a constructor, or capturing it in a closure that is invoked, each count once) |
@@ -41,7 +41,7 @@ run:
 ## Current state
 
 **What checks them.** ix's resource checker (`Ix/Resource/`, the
-`resource-v1` claim; [resource checking](../../docs/resource-checking.md)) is an
+`resource-v1` claim; [resource checking](../../IxCK/Resource.lean)) is an
 executable analysis of each annotated definition's kernel body against its
 declared type. It has no stated semantics and no soundness theorem. What is
 proved about resources: the usage algebra's operations are sound for their
@@ -89,7 +89,7 @@ have updated shared data in place and the first would have returned a dead
 stack value. *Implemented* (RE-0): the checker types a marked theorem's proof,
 and every term in an erased position, against its type with every contract
 compared, so these programs are refused
-([resource checking](../../docs/resource-checking.md)). It leaves one kind of
+([resource checking](../../IxCK/Resource.lean)). It leaves one kind of
 proof uninspected: a proof of an equation between values of a literal type,
 which holds with contracts exactly when it holds without. It is the same kind
 of hole that Idris 2 closed by making multiplicities part of a function type's

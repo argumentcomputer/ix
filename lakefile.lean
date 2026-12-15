@@ -16,10 +16,10 @@ require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "d2ea2677e0fbeb3a2954b6945539c57264c8f726"
+  "https://github.com/argumentcomputer/CertiFRI" @ "8a3e63d91c41ba1ba2b8ba52474298badd43705d"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "d2ea2677e0fbeb3a2954b6945539c57264c8f726" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "8a3e63d91c41ba1ba2b8ba52474298badd43705d" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
@@ -73,6 +73,20 @@ compiling the programs into the artifact cache (`.lake/aiur`) first when they
 are missing (once per compiler and program revision; several minutes). An
 executor only ever runs for the program with exactly its fingerprint, so a
 stale one is never used.
+
+Link order with Blake3. Blake3's Rust archive (`libblake3_rs.a`, linked for
+`Blake3.Rust`) is a second Rust static library, and both carry the Rust
+allocator shim (`__rust_alloc` and the rest): `ix-ffi`'s calls its mimalloc
+`#[global_allocator]`, Blake3's the system allocator. The `ix-ffi` archive must
+come first; then the linker takes the shim from it and never pulls Blake3's.
+Lake links an executable's own `moreLinkObjs` first and then the archives of the
+libraries it imports, in import order. So an executable that imports modules
+of `Ix` and `Blake3.Rust` lists an `ix-ffi` archive in its own `moreLinkObjs`
+(`ix_rs` if it needs no other selection). Left to import order, it fails to
+link on duplicate `__rustc::__rust_alloc` whenever `Blake3.Rust` is imported
+before any module of `Ix`. Do not add `--allow-multiple-definition` for that: it
+would keep Blake3's system shim under `ix-ffi` code that also calls mimalloc
+directly.
 -/
 section FFI
 
@@ -491,6 +505,15 @@ lean_exe «verify-multistark» where
 lean_exe «gen-paper-fixtures» where
   root := `Scripts.GenPaperFixtures
 
+/-- IX-20 key diagnostics (`Scripts/CheckPinnedProfile.sh`). A separate executable
+because `ix`'s link closure does not contain `Ix.Cert.MultiStark.BatchLogDeg23`
+(the CLI imports `BatchLogDeg23Core`), and so that the shipped verifier gets no
+diagnostic dependency. Links the same Rust archive as `ix`. -/
+lean_exe «check-pinned-profile» where
+  root := `Scripts.CheckPinnedProfile
+  supportInterpreter := true
+  moreLinkObjs := #[ix_rs_net]
+
 section Tests
 
 lean_lib Tests where
@@ -559,6 +582,32 @@ hypothesis of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`. -/
 lean_exe «root-checks» where
   root := `Tests.Ix.RootChecks
   supportInterpreter := true
+
+/-- The runnable hypotheses of the wide first hop of the shipped `lean-tiling2-v1` ladder
+(`Scripts/CheckWideHopPins.lean`): the Lean-derived pinned compact key of the wide
+`CompressWrap::verify_root` against `hop_pins[0]` of `tools/ep1-tiling2/outer-meta.json`. -/
+lean_exe «wide-hop-pins» where
+  root := `Scripts.CheckWideHopPins
+  supportInterpreter := true
+
+/-- The pins of the key-pinning EP1 verifiers (`Scripts/CheckEp1PinnedKeys.lean`): BLAKE3 of the
+1-hop outer keys `tools/formal-aiur.keys` pins, and `outerKeyCheck` evaluated on them. -/
+lean_exe «ep1-pinned-keys» where
+  root := `Scripts.CheckEp1PinnedKeys
+  supportInterpreter := true
+
+/-- `tilingCircuitSemB` per circuit and `mixedSemClosedB` per key of a `lean-tiling2-v1` outer key
+(`Ix/Cert/ProgramBridge/Tiling2Check/Run.lean`; soundness `mixedSem_of_closedB`). -/
+lean_exe «check-tiling2-sem» where
+  root := `Ix.Cert.ProgramBridge.Tiling2Check.Run
+  moreLinkObjs := #[ix_rs]
+
+/-- The root Boolean of a tiling2 hop on its committed key (`Scripts/CheckTiling2FixedRoot.lean`).
+Its imports reach `Blake3.Rust` (through `MultiStark.Program`) before any module of `Ix`, so it
+names `ix_rs` itself to link that archive before Blake3's (see the FFI section). -/
+lean_exe «tiling2-fixed-root-check» where
+  root := `Scripts.CheckTiling2FixedRoot
+  moreLinkObjs := #[ix_rs]
 
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages

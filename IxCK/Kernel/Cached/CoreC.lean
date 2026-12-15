@@ -1007,7 +1007,7 @@ call goes through a closure (`lean_apply` and a boxed wrapper), which the
 C compiler does not turn into a jump, so every reduction step kept two to
 three native frames: a chain of 52,000 unfoldings of one-line definitions
 overflowed an 8 MiB stack, 13,000 a 2 MiB one, although the steps are
-iteration (task #106) and charge no recursion-depth budget.
+iteration and charge no recursion-depth budget.
 
 Each loop's executed form (`…LoopFast`) runs a twin of the step
 (`…StepR`) that *returns* what the step would hand to `k` at a tail call
@@ -2114,7 +2114,7 @@ def defeqStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (pi : Bool) (a b :
         else stuckIrrelI mode r fe depth a' b'
       | .forallE ty₁ body₁ m₁, .forallE ty₂ body₂ m₂ => do
         -- prop-ness agreement
-        -- checked LAST (task #161); see `defeqBody`
+        -- checked LAST; see `defeqBody`
         unless ← r.defeq depth ty₁ ty₂ do return false
         let fv ← pure (Expr.fvar depth ty₂)
         let b₁ ← inst1M body₁ fv

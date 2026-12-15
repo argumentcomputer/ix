@@ -335,8 +335,7 @@ fn vectorized_circuits_emit_lane_loops_and_validate_shapes() {
     .unwrap();
   let fib_lane_width = fib_desc.width / 4 - 1;
   let fib_mult_base = 4 * fib_lane_width;
-  let fib =
-    emitted.circuits.iter().find(|c| c.name == "Depth::fib").unwrap();
+  let fib = emitted.circuits.iter().find(|c| c.name == "Depth::fib").unwrap();
   assert!(fib.source.contains("uint32_t lanes;"), "{}", fib.source);
   assert!(
     fib.source.contains("const uint64_t logical_base = phys_index * 4ull;"),
@@ -389,32 +388,23 @@ fn vectorized_circuits_emit_lane_loops_and_validate_shapes() {
 
   let mut zero_lanes = clone_described();
   zero_lanes.description.circuits[fib_idx].lanes = 0;
-  let err = emit(
-    &zero_lanes,
-    &Selection::Named(vec!["Depth::fib".into()]),
-    "bad",
-  )
-  .unwrap_err();
+  let err =
+    emit(&zero_lanes, &Selection::Named(vec!["Depth::fib".into()]), "bad")
+      .unwrap_err();
   assert!(err.contains("invalid lane count"), "{err}");
 
   let mut indivisible = clone_described();
   indivisible.description.circuits[fib_idx].width += 1;
-  let err = emit(
-    &indivisible,
-    &Selection::Named(vec!["Depth::fib".into()]),
-    "bad",
-  )
-  .unwrap_err();
+  let err =
+    emit(&indivisible, &Selection::Named(vec!["Depth::fib".into()]), "bad")
+      .unwrap_err();
   assert!(err.contains("incompatible with lane count"), "{err}");
 
   let mut out_of_lane = clone_described();
   out_of_lane.description.circuits[fib_idx].members[0].selector =
     fib_lane_width;
-  let err = emit(
-    &out_of_lane,
-    &Selection::Named(vec!["Depth::fib".into()]),
-    "bad",
-  )
-  .unwrap_err();
+  let err =
+    emit(&out_of_lane, &Selection::Named(vec!["Depth::fib".into()]), "bad")
+      .unwrap_err();
   assert!(err.contains("placement outside the circuit"), "{err}");
 }

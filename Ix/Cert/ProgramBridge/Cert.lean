@@ -412,7 +412,6 @@ theorem buildExportedOfPerChip_id {source : Generic.Source Fp} {entry : String}
   rename_i ex hex
   exact ⟨ex, hex, buildFromExportPerChip_id h⟩
 
-
 /-! ## Certified Vectorized Compilations (`CompiledVectorizedCertOf`) -/
 
 /-- **A certified horizontally vectorized compilation of `source` at `[entry]`**:
@@ -503,6 +502,5 @@ def vectorizedCertInputsOf {source : Generic.Source Fp} {entry : String}
     (ex : Execution.Export Fp) : Except String (List (CircuitInput Fp)) :=
   let bc := certBytecodeOf vcert.base ex
   vectorizedPlanInputs bc (callableIndexOf bc) vcert.vplan
-
 
 end Ix.Cert.ProgramBridge

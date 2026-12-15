@@ -1466,22 +1466,22 @@ fn prefetch_preserves_unconsumed_next_and_release_sheds_next_first() {
     .into_iter()
     .find(|&ci| layout.shards[0].circuits[ci].height > 0)
     .expect("shard 0 has an active device circuit");
-  let probe_trace_0 = DeviceTrace {
-    record: std::sync::Arc::clone(&device),
-    circuit: probe_ci,
-    base: layout.shards[0].circuits[probe_ci].first,
-    height: layout.shards[0].circuits[probe_ci].height,
-    real_rows: layout.shards[0].circuits[probe_ci].rows,
-    rows: Some(std::sync::Arc::clone(&rows0)),
-  };
-  let probe_trace_1 = DeviceTrace {
-    record: std::sync::Arc::clone(&device),
-    circuit: probe_ci,
-    base: layout.shards[0].circuits[probe_ci].first,
-    height: layout.shards[0].circuits[probe_ci].height,
-    real_rows: layout.shards[0].circuits[probe_ci].rows,
-    rows: Some(std::sync::Arc::clone(&rows1)),
-  };
+  let probe_trace_0 = DeviceTrace::new(
+    std::sync::Arc::clone(&device),
+    probe_ci,
+    layout.shards[0].circuits[probe_ci].first,
+    layout.shards[0].circuits[probe_ci].height,
+    layout.shards[0].circuits[probe_ci].rows,
+    Some(std::sync::Arc::clone(&rows0)),
+  );
+  let probe_trace_1 = DeviceTrace::new(
+    std::sync::Arc::clone(&device),
+    probe_ci,
+    layout.shards[0].circuits[probe_ci].first,
+    layout.shards[0].circuits[probe_ci].height,
+    layout.shards[0].circuits[probe_ci].rows,
+    Some(std::sync::Arc::clone(&rows1)),
+  );
   assert!(
     probe_trace_0.device_state_resident(),
     "matching prefetched shard in state.next must report device_state_resident() == true"

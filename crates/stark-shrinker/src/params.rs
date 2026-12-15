@@ -91,6 +91,48 @@ impl OuterFriParams {
     log_final_poly_len: 8,
   };
 
+  /// Blowup-32 (`lb=5`) fast-PoW 8-ary FRI profile for terminal unpinned outer
+  /// hops (`lb=5, q=47, qpow=24, max_log_arity=3, log_final_poly_len=8`):
+  /// 139.39b Johnson, 68.89b UD, 259b conjectured, `< 500 KiB` for both
+  /// transparent `v6` and hiding `v6-zk` (`CertiFri.FriParams.compact400KBFastLb5`).
+  pub const COMPACT_400KB_FAST_LB5: Self = Self {
+    log_blowup: 5,
+    num_queries: 47,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 24,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
+  /// Blowup-32 (`lb=5`) balanced 8-ary FRI profile for terminal unpinned outer
+  /// hops (`lb=5, q=45, qpow=28, max_log_arity=3, log_final_poly_len=8`):
+  /// 138.48b Johnson, 70.98b UD, 253b conjectured, `< 500 KiB` for both
+  /// transparent `v6` and hiding `v6-zk` (`CertiFri.FriParams.compact400KBBalancedLb5`).
+  pub const COMPACT_400KB_BALANCED_LB5: Self = Self {
+    log_blowup: 5,
+    num_queries: 45,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 28,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
+  /// Blowup-32 (`lb=5`) compact 8-ary FRI profile for terminal unpinned outer
+  /// hops (`lb=5, q=44, qpow=30, max_log_arity=3, log_final_poly_len=8`):
+  /// 138.02b Johnson, 72.02b UD, 250b conjectured, `< 500 KiB` for both
+  /// transparent `v6` and hiding `v6-zk` (`CertiFri.FriParams.ultraCompact400KBZkLb5`).
+  pub const ULTRA_COMPACT_400KB_ZK_LB5: Self = Self {
+    log_blowup: 5,
+    num_queries: 44,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 30,
+    cap_height: 0,
+    max_log_arity: 3,
+    log_final_poly_len: 8,
+  };
+
   pub const fn commitment(self) -> CommitmentParameters {
     CommitmentParameters {
       log_blowup: self.log_blowup,
@@ -206,6 +248,15 @@ mod tests {
       ("COMPACT_400KB_FAST", OuterFriParams::COMPACT_400KB_FAST),
       ("COMPACT_400KB_BALANCED", OuterFriParams::COMPACT_400KB_BALANCED),
       ("ULTRA_COMPACT_400KB_ZK", OuterFriParams::ULTRA_COMPACT_400KB_ZK),
+      ("COMPACT_400KB_FAST_LB5", OuterFriParams::COMPACT_400KB_FAST_LB5),
+      (
+        "COMPACT_400KB_BALANCED_LB5",
+        OuterFriParams::COMPACT_400KB_BALANCED_LB5,
+      ),
+      (
+        "ULTRA_COMPACT_400KB_ZK_LB5",
+        OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5,
+      ),
     ] {
       let admitted = p != OuterFriParams::CUDA_COMPACT_128;
       assert_eq!(p.check().is_ok(), admitted, "{name} production floor");
@@ -230,7 +281,16 @@ mod tests {
         "{name} pinned floor (explicit)"
       );
       assert!(p.johnson_millibits() >= 128_000, "{name} < 128b Johnson");
-      assert!(p.provable_ud_millibits().unwrap() >= 80_000, "{name} < 80b UD");
+      let min_ud = if p.log_blowup == 5 {
+        stark_key::security::MIN_EP1_LB5_UD_BITS * 1000
+      } else {
+        80_000
+      };
+      assert!(
+        p.provable_ud_millibits().unwrap() >= min_ud,
+        "{name} < {}b UD",
+        min_ud / 1000
+      );
       assert!(p.conjectured_bits() >= 220, "{name} < 220b conjectured");
       assert!(p.is_cuda_compatible(), "{name} must be CUDA compatible");
       let zk_min = ShrinkMode::Stark128Zk

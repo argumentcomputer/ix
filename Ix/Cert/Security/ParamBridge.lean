@@ -127,6 +127,27 @@ theorem ep1Fast_toCertiFriParams_eq :
 theorem ep1Fast_capHeight_eq :
     Aiur.ep1FastCommitmentParameters.capHeight = 0 := rfl
 
+/-- Definitional equality (`rfl`): shipped Endpoint 1 `balanced-lb5` profile
+(`OuterFriParams::COMPACT_400KB_BALANCED_LB5` / `AIUR_LB5_DEFAULT_PARAMS`) equals
+`CertiFri.FriParams.compact400KBBalancedLb5`. -/
+theorem ep1BalancedLb5_toCertiFriParams_eq :
+    toCertiFriParams Aiur.ep1BalancedLb5CommitmentParameters Aiur.ep1BalancedLb5FriParameters =
+      CertiFri.FriParams.compact400KBBalancedLb5 := rfl
+
+/-- Definitional equality (`rfl`): shipped Endpoint 1 `compact-lb5` profile
+(`OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5` / `AIUR_LB5_COMPACT_PARAMS`) equals
+`CertiFri.FriParams.ultraCompact400KBZkLb5`. -/
+theorem ep1CompactLb5_toCertiFriParams_eq :
+    toCertiFriParams Aiur.ep1CompactLb5CommitmentParameters Aiur.ep1CompactLb5FriParameters =
+      CertiFri.FriParams.ultraCompact400KBZkLb5 := rfl
+
+/-- Definitional equality (`rfl`): shipped Endpoint 1 `fast-lb5` profile
+(`OuterFriParams::COMPACT_400KB_FAST_LB5` / `AIUR_LB5_FAST_PARAMS`) equals
+`CertiFri.FriParams.compact400KBFastLb5`. -/
+theorem ep1FastLb5_toCertiFriParams_eq :
+    toCertiFriParams Aiur.ep1FastLb5CommitmentParameters Aiur.ep1FastLb5FriParameters =
+      CertiFri.FriParams.compact400KBFastLb5 := rfl
+
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `balanced` parameters and
 `ep1Stage1PinningV6` satisfy `Release05Ep1BalancedProfile` directly. -/
 theorem release05_ep1_balanced_shipped_ok :
@@ -247,7 +268,7 @@ def ixVmC2p23_64ShCeiling : InnerV6ShapeCeiling where
   maxCircs := 910
   maxWidth := 4096
   maxC := 32768
-  maxZ := 42949672960
+  maxZ := 68719476736
   maxCoset := 31267361914880
   maxRows := 488552529920
   maxItems := 8796093022208
@@ -485,6 +506,18 @@ section AxiomAudit
 /-- info: 'Ix.Cert.Security.ParamBridge.ep1Fast_toCertiFriParams_eq' does not depend on any axioms -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ParamBridge.ep1Fast_toCertiFriParams_eq
+
+/-- info: 'Ix.Cert.Security.ParamBridge.ep1BalancedLb5_toCertiFriParams_eq' does not depend on any axioms -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.ParamBridge.ep1BalancedLb5_toCertiFriParams_eq
+
+/-- info: 'Ix.Cert.Security.ParamBridge.ep1CompactLb5_toCertiFriParams_eq' does not depend on any axioms -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.ParamBridge.ep1CompactLb5_toCertiFriParams_eq
+
+/-- info: 'Ix.Cert.Security.ParamBridge.ep1FastLb5_toCertiFriParams_eq' does not depend on any axioms -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Security.ParamBridge.ep1FastLb5_toCertiFriParams_eq
 
 /-- info: 'Ix.Cert.Security.ParamBridge.release05_ep1_balanced_shipped_ok' does not depend on any axioms -/
 #guard_msgs(whitespace := lax) in

@@ -11,7 +11,7 @@ public section
 
 The relation and combinators for proving that the cached clone core
 (`IxCK/Kernel/Cached/CoreC.lean`) simulates the pure fueled families — the
-port of `IxCK/Kernel/Verify/SimI.lean` minus the arena, and (task #172 B3a)
+port of `IxCK/Kernel/Verify/SimI.lean` minus the arena, and
 minus the erasure: the cached and pure sides are *the same terms*, so
 the value relation is equality.
 

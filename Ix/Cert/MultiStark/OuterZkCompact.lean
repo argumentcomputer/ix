@@ -23,6 +23,9 @@ def outerHidingPreset : String → Option HidingPreset
   | "balanced" => some .balanced
   | "fast" => some .fast
   | "compact" => some .ultra
+  | "balanced-lb5" => some .balancedLb5
+  | "fast-lb5" => some .fastLb5
+  | "compact-lb5" => some .ultraLb5
   | _ => none
 
 /-- **The key check of a hiding outer key**: `Profile.zkKeyChecksSingleImported` under the hiding

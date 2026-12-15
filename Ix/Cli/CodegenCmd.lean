@@ -11,11 +11,12 @@ specification data (`Tests/Fixtures/role-binding-v2/spec-shape.tsv`), and IxVM's
 `KernelRoleSpec.lean`, which is rebuilt from the specification digest's bytes alone
 (`IxVM.RoleSpecGen.renderFromBytes`). `--check` fails when a file on disk differs so the
 rendered circuit specification and digest cannot drift apart (`Scripts/CheckFormal.lean`
-runs it). With `--out DIR`, also writes the native executors (and with `--cuda` the CUDA
-trace writers) of the certified IxVM (default compiled `IxVM-C`, or `--ixvm-a`), recursive
-verifier, and aggregation programs under `DIR` for inspection — the same sources `lake build ix`
-generates and compiles into `ix` (see `docs/formal-aiur-codegen.md`). Programs come from the
-artifact cache or are compiled on a miss. -/
+runs it). With `--out DIR`, also writes the native executors (`native/<name>.rs`) and (with `--cuda`)
+the CUDA trace writers (`cuda/<name>/`) of the certified IxVM (default compiled `IxVM-C`, or
+`--ixvm-a`), recursive verifier, and aggregation programs under `DIR` for inspection — the
+same sources `lake build ix` generates into `crates/formal-generated` via
+`crates/ix-prover/src/codegen.rs`. Programs come from the artifact cache or are compiled on a
+miss. -/
 
 public section
 

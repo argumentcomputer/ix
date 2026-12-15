@@ -1,8 +1,25 @@
-//! Witness population plans for the final circuit layout of the verified compiler.
+//! Witness population plans and incremental trace-shard packing for Formal Aiur.
 //!
 //! This is an untrusted witness generator. Plans are exported by Lean alongside
 //! the compiled circuits. Population never executes a callee or obtains fresh
-//! hints. Constraints and exact integer message balance can be checked separately.
+//! hints; constraints and exact integer message balance are checked separately.
+//!
+//! ### Incremental Trace Generation & Packing (`stark/{streaming,planning,batch}.rs`)
+//! - Every formal proving path plans with `Backend::plan_record` (`plan_incremental`)
+//!   and populates one trace shard at a time from the immutable [`Execution`] record
+//!   without materializing a full-trace matrix on the host (`Backend::generate` in
+//!   `stark/witness.rs` remains only for FFI trace export and differential tests).
+//! - An **environment shard** selects constants for one claim; a **trace shard**
+//!   slices circuit rows within one claim's execution (`BatchLayout = { version,
+//!   shards: [ShardLayout], memory_intervals }`, where each `CircuitSlice` holds
+//!   `{ first, rows, height }`). `Backend::validate_layout` checks exact non-overlapping
+//!   coverage of every non-fixed circuit, power-of-two heights, `1..=65536` shards
+//!   with `fixed_counts` on shard 0 only, per-shard `check_shape`, and batch-wide
+//!   `Σ height · max(num_lookups, 1) < p`.
+//! - `prepare_incremental` borrows the `Execution` and precomputes row spans and
+//!   auxiliary multiplicities once; `incremental_witness` populates each shard's
+//!   function, ROM (preserving width-local addresses), and fixed-table slices in
+//!   parallel. Under CUDA, `stark/gpu.rs` populates eligible circuits directly on GPU.
 use crate::bytecode::{CheckedProgram, Instruction, Type};
 use crate::execute::Execution;
 use crate::field::{FieldBackend, PrimeField, Word};
@@ -785,9 +802,10 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
       for send in &group.sends {
         if send.enable != Polynomial::Const(zero_word) {
           if let Some(Polynomial::Const(tag)) = send.args.first() {
-            let tag = field
-              .try_to_u64(field.from_word(*tag))
-              .map_err(|err| format!("invalid group send channel tag: {err}"))?;
+            let tag =
+              field.try_to_u64(field.from_word(*tag)).map_err(|err| {
+                format!("invalid group send channel tag: {err}")
+              })?;
             if tag != CALL_CHANNEL_TAG && tag != ROM_CHANNEL_TAG {
               return Err("group send has invalid channel tag".into());
             }

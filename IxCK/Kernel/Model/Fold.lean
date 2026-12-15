@@ -61,7 +61,7 @@ variable {ev : Ix.Kernel.Evidences md}
 the pin tier's branches are stated against it and the census is
 read off these signatures. -/
 def AxiomStepPB (V : Type w) [SetTheory V] (μ : CheckMode) : Prop :=
-  -- task #161 S4: the relation premise is now the run projection
+  -- the relation premise is now the run projection
   -- (`DeclAxiomRun`), which names no valuation — so the carrier `_mp`
   -- no longer appears in the premise's *type*.  It stays as the
   -- invariant the branches consume.
@@ -76,7 +76,7 @@ and the tolerated skip (`axiomSkip`, which stores nothing); there is no
 compiler-trust branch. -/
 theorem axiomStepPB_of (hμ : μ.verifiedChecks = true) : (AxiomStepPB (md := md)) V μ := by
   intro _F _env mp _cv _env₂ hR
-  -- the `Quot.sound` arm (task #293) installs nothing
+  -- the `Quot.sound` arm installs nothing
   rcases hR with ⟨-, rfl⟩ | hR
   · exact ⟨mp⟩
   obtain ⟨type', hcv, hbranch⟩ := hR
@@ -91,8 +91,8 @@ def BasisStepPB (V : Type w) [SetTheory V] (μ : CheckMode) : Prop :=
       DeclBasisRun env kind env₂ →
       Nonempty (EnvModelM V μ env₂)
 
-/-- **`BasisStepPB`, discharged** (task #161, ENDGAME H; the `False` block
-at task #181): all pinned basis blocks install at the P tier.  Exactly `declBasisS`'s
+/-- **`BasisStepPB`, discharged** (ENDGAME H; the `False` block
+too): all pinned basis blocks install at the P tier.  Exactly `declBasisS`'s
 dispatch shape, and — as there — `quotK` is the one branch whose
 `DeclBasisRun` guard is not vacuous: it needs `Eq` in the prefix, which
 is what the block's `Eq` bridge consumes. -/
@@ -107,7 +107,7 @@ theorem basisStepPB_of : (BasisStepPB (md := md)) V μ := by
   | falseK => exact (declBasisPB_falseK mp hchain).elim fun mp₂ _ => ⟨mp₂⟩
   | quotK => exact (declBasisPB_quotK mp (hEq rfl) hchain).elim fun mp₂ _ => ⟨mp₂⟩
 
-/-- The inductive kind's whole step — **no longer routed** (task #161,
+/-- The inductive kind's whole step — **no longer routed** (
 IND TIER part 10): `indStepPB_of` below discharges it.  The definition
 is kept because the census is read off these signatures.
 
@@ -144,7 +144,7 @@ theorem indStepPB_of (hμ : μ.verifiedChecks = true) : (IndStepPB (md := md)) V
 
 /-- **The per-declaration P step, by dispatch.**
 
-**Task #161 S11a — the premise is the RUN record, not `DeclR`.**  Since
+**The premise is the RUN record, not `DeclR`.**  Since
 S4 this theorem took `DeclR` and projected (`DeclR.toRun`) on its first
 line, which made every P step's *statement* valuation-free while its
 *proof path* still ran through the derivation bridge: the S10 seal's
@@ -159,7 +159,7 @@ theorem declStep_preserves (hμ : μ.verifiedChecks = true) {F : Nat} {env env�
     (hrun : DeclRun μ F (Ix.Kernel.Semantics.DeclIndRunDispatch μ F env)
       env d env₂) :
     EnvModelOk V μ env₂ := by
-  -- the η half: `declEtaStepRun` (task #161 S3, the census's C4), now
+  -- the η half: `declEtaStepRun` (the census's C4), now
   -- MODEL-FREE at every kind.  S3's stop-and-name left `indDecl`'s
   -- η-closure premised on `declIndS memberKeyS mp.base`; S5's ind unit
   -- (`SetBase/IndBlockR.lean`) proves it from `DeclIndRun` alone, so the
@@ -177,7 +177,7 @@ theorem declStep_preserves (hμ : μ.verifiedChecks = true) {F : Nat} {env env�
   | thmDecl cv value =>
     have hsh := hrun
     -- one dash fewer than the `DeclR` pattern: the run record has no
-    -- is-a-proposition derivation row (task #161 S11a)
+    -- is-a-proposition derivation row
     obtain ⟨type', value', hcv, -, -, henv2⟩ := hsh
     subst henv2
     exact harvestThm hμ mp hrun
@@ -185,17 +185,17 @@ theorem declStep_preserves (hμ : μ.verifiedChecks = true) {F : Nat} {env env�
   | axiomDecl cv => exact axiomStepPB_of hμ mp hrun
   | basisDecl kind => exact basisStepPB_of mp hrun
   | quotDecl k cv =>
-    -- task #293: the quotient package's `type` record installs the
+    -- the quotient package's `type` record installs the
     -- pinned block; its other records install nothing
     cases k with
     | type => exact basisStepPB_of mp hrun
     | _ => exact (show env₂ = env from hrun) ▸ ⟨mp⟩
   | indDecl block nP =>
-    -- task #293: a block the fold recognises as one of the five pinned
+    -- a block the fold recognises as one of the five pinned
     -- ones installs the PIN; everything else takes the `.indDecl`
-    -- dispatch — a RECOGNISED block directly (ONE ROUTE, task #210),
+    -- dispatch — a RECOGNISED block directly (ONE ROUTE),
     -- the rest through the modeled path, the kernel's own two-way case
-    -- split (task #219)
+    -- split
     simp only [Ix.Kernel.Semantics.DeclRun] at hrun
     split at hrun
     · exact basisStepPB_of mp hrun
@@ -227,8 +227,8 @@ theorem foldPM (hμ : μ.verifiedChecks = true) {F : Nat} :
       obtain ⟨⟨mp⟩, hE⟩ := hm
       exact foldPM hμ ds env1
         (declStep_preserves hμ mp hE
-          -- **the RUN bridge, from the P carrier's own `EnvFacts`**
-          -- (task #161 S11a).  S7 (Wall C step (e)) made the bridge
+          -- **the RUN bridge, from the P carrier's own `EnvFacts`**.
+          -- S7 (Wall C step (e)) made the bridge
           -- model-free, so the fold's last v1 round trip became the
           -- projection `EnvModelM.toEnvFacts`; S11a makes it
           -- *derivation*-free at the five non-`ind` kinds, so the only
@@ -276,7 +276,7 @@ theorem no_proof_of_Empty_pure (V : Type w) [SetTheory V]
       c.toConstantVal.type = .const emptyName [] → False :=
   fun c hc hty => no_proof_of_Empty_pure_of V hμ h c hc hty
 
-/-- **THE CAPSTONE ABOUT `False`** (task #181): *the checker, running
+/-- **THE CAPSTONE ABOUT `False`**: *the checker, running
 in a validating mode, never accepts a declaration stream in which some
 stored constant has type `False`.*  The same letter as
 `no_proof_of_Empty_pure`, at the pinned `False` block

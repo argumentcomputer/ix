@@ -348,6 +348,11 @@ pub(super) fn select_retained_shards(
   (mask, selected)
 }
 
+/// Working VRAM headroom reserved for `multi-stark`'s `batch_pins` workspaces
+/// (`CudaFriWorkspace` coset/barycentric caches plus the 64 MiB evaluation chunk
+/// buffer) when checking Stage-1 retention co-residency across `batch_pins`.
+pub(super) const STAGE1_PINNING_WORKSPACE_OVERHEAD_BYTES: u128 = 2u128 << 30;
+
 /// Computes the VRAM budget available for co-resident Stage-1 shards in
 /// [`select_retained_shards_with_r1`]: 74% of the plannable `device_budget`,
 /// minus preprocessed `fixed_vram` tables and any pinned non-sharded
@@ -363,21 +368,88 @@ pub(super) fn stage1_retention_vram_limit(
     .saturating_sub(pinned_device_record_bytes)
 }
 
+/// Computes `(extra_pin_limit, solo_pin_limit)` for co-residency between
+/// retained Stage-1 commitments and unretained shards' `DeviceRecord` images
+/// during `batch_pins` (stage-1 pinning):
+/// - `extra_pin_limit`: 74% of `device_budget` minus `fixed_vram`, governing
+///   multi-shard Stage-1 retention alongside `batch_pins`.
+/// - `solo_pin_limit`: 78% of `device_budget` minus `fixed_vram`, governing
+///   whether even shard 0's solo `Stage1` can stay resident across `batch_pins`.
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+pub(super) fn stage1_pinning_vram_limits(
+  device_budget: u64,
+  fixed_vram: u128,
+) -> (u128, u128) {
+  let extra = (u128::from(device_budget) * 74 / 100).saturating_sub(fixed_vram);
+  let solo = (u128::from(device_budget) * 78 / 100).saturating_sub(fixed_vram);
+  (extra, solo)
+}
+
 /// Greedily selects shards to retain across the challenge barrier while
 /// checking both Round-1 commit peaks (shards `shards-1..=0` while higher
 /// retained shards stay resident) and Round-2 co-resident peaks, without
 /// falsely rejecting small tail shards when the final solo shard runs alone.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn select_retained_shards_with_r1(
   s1_vram: &[u128],
   s1_commit: &[u128],
   extra_peak: &[u128],
   vram_limit: u128,
 ) -> (Vec<bool>, Vec<usize>) {
+  select_retained_shards_with_pinning(
+    s1_vram,
+    s1_commit,
+    extra_peak,
+    &[],
+    vram_limit,
+    None,
+  )
+}
+
+/// Like [`select_retained_shards_with_r1`], additionally checking `batch_pins`
+/// co-residency when `pin_limits = Some((extra_limit, solo_limit))` and
+/// unretained shards load a GPU `DeviceRecord` (`pin_record_bytes`).
+///
+/// Under stage-1 pinning, all retained shards stay resident on the GPU while
+/// `batch_pins` evaluates unretained shards' traces from the `DeviceRecord`.
+/// If keeping even shard 0 alone resident would exceed `solo_limit` alongside
+/// the largest unretained shard's `DeviceRecord` (and retaining every shard
+/// does not fit), shard 0 is not retained across the barrier so `batch_pins`
+/// runs with zero Stage-1 LDEs pinned in VRAM and shard 0 recommits in Round 2
+/// reusing its host-cached Merkle tree.
+pub(super) fn select_retained_shards_with_pinning(
+  s1_vram: &[u128],
+  s1_commit: &[u128],
+  extra_peak: &[u128],
+  pin_record_bytes: &[u128],
+  vram_limit: u128,
+  pin_limits: Option<(u128, u128)>,
+) -> (Vec<bool>, Vec<usize>) {
   let shards = s1_vram.len();
   if shards == 0 {
     return (Vec::new(), Vec::new());
   }
-  let mut selected = vec![0usize];
+  if shards == 1 {
+    return (vec![true], vec![0]);
+  }
+  let pin_peak = |is_ret: &[bool]| -> u128 {
+    let max_unret_rec = (0..shards)
+      .filter(|&u| !is_ret[u])
+      .map(|u| pin_record_bytes.get(u).copied().unwrap_or(0))
+      .max()
+      .unwrap_or(0);
+    if max_unret_rec == 0 {
+      return 0;
+    }
+    let held: u128 =
+      (0..shards).filter(|&r| is_ret[r]).map(|r| s1_vram[r]).sum();
+    if held == 0 {
+      return 0;
+    }
+    held
+      .saturating_add(max_unret_rec)
+      .saturating_add(STAGE1_PINNING_WORKSPACE_OVERHEAD_BYTES)
+  };
   let fits = |candidate: &[usize]| -> bool {
     let mut is_ret = vec![false; shards];
     for &s in candidate {
@@ -392,6 +464,17 @@ pub(super) fn select_retained_shards_with_r1(
       }
       if is_ret[k] {
         r1_held = r1_held.saturating_add(s1_vram[k]);
+      }
+    }
+    // Stage-1 pinning runs between Round 1 and Round 2 while all retained
+    // Stage-1 LDEs remain resident and unretained shards upload `DeviceRecord`.
+    if let Some((extra_pin_limit, solo_pin_limit)) = pin_limits
+      && candidate.len() < shards
+    {
+      let limit =
+        if candidate.len() <= 1 { solo_pin_limit } else { extra_pin_limit };
+      if pin_peak(&is_ret) > limit {
+        return false;
       }
     }
     // Round 2 proves retained shards in ascending `extra_peak` order: check
@@ -409,6 +492,18 @@ pub(super) fn select_retained_shards_with_r1(
     }
     true
   };
+  // If even keeping shard 0 alone resident overflows `solo_pin_limit` during
+  // `batch_pins` (and retaining every shard does not fit), retain zero shards.
+  if !fits(&[0]) {
+    let all_shards: Vec<usize> = (0..shards).collect();
+    if fits(&all_shards) {
+      let mut order = all_shards;
+      order.sort_by_key(|&s| (extra_peak[s], s));
+      return (vec![true; shards], order);
+    }
+    return (vec![false; shards], Vec::new());
+  }
+  let mut selected = vec![0usize];
   let mut candidates: Vec<usize> = (1..shards).collect();
   candidates.sort_by_key(|&s| (s1_vram[s], extra_peak[s], s));
   for s in candidates {
@@ -2434,6 +2529,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           prove_extra_bytes,
           host_1x_bytes,
           full_1x_bytes,
+          pin_record_bytes: u128::from(rec),
         }
       })
       .collect();
@@ -2462,18 +2558,26 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           * (8 * (1 + blowup) * c.preprocessed_width as u128 + 64 * blowup)
       })
       .sum();
+    #[cfg(feature = "cuda")]
+    let device_budget = gpu::memory_budget(self.device)?;
+    #[cfg(feature = "cuda")]
+    let pin_limits = self
+      .system
+      .config
+      .stage_1_pinning()
+      .then(|| stage1_pinning_vram_limits(device_budget, fixed_vram));
+    #[cfg(not(feature = "cuda"))]
+    let pin_limits: Option<(u128, u128)> = None;
     let vram_limit = match env_budget {
-      Some(0) => return Ok((base, vec![0], shard_vram)),
       Some(bytes) => u128::from(bytes),
       None => {
         #[cfg(feature = "cuda")]
         {
-          let budget = gpu::memory_budget(self.device)?;
           // Keep full 4× Stage-1 co-residency strictly conservative (74% of
           // device budget minus fixed tables and any pinned whole-record
           // `DeviceRecord`) so extra retained full shards never over-commit
           // VRAM on top of a pinned record or inflate peak VRAM on 2.0B proofs.
-          stage1_retention_vram_limit(budget, fixed_vram, pinned_rec)
+          stage1_retention_vram_limit(device_budget, fixed_vram, pinned_rec)
         }
         #[cfg(not(feature = "cuda"))]
         {
@@ -2488,11 +2592,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       shard_vram.iter().map(|v| v.s1_commit_bytes).collect();
     let extra_peak: Vec<u128> =
       shard_vram.iter().map(|v| v.prove_extra_bytes).collect();
-    let (mask, order) = select_retained_shards_with_r1(
+    let pin_record: Vec<u128> =
+      shard_vram.iter().map(|v| v.pin_record_bytes).collect();
+    let (mask, order) = select_retained_shards_with_pinning(
       &s1_vram,
       &s1_commit,
       &extra_peak,
+      &pin_record,
       vram_limit,
+      pin_limits,
     );
     Ok((mask, order, shard_vram))
   }

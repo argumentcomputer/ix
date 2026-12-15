@@ -6,7 +6,7 @@ public import IxCK.Kernel.SetModel.Value
 @[expose] public section
 
 /-!
-# `interp` — the collapse-free two-regime interpretation (task #151, tier B)
+# `interp` — the collapse-free two-regime interpretation
 
 `interp V ρ e` maps an annotated term to an element of the
 set-theoretic universe `V` under a variable environment `ρ : Nat → V`.
@@ -22,7 +22,7 @@ Three properties, each a design constraint rather than an observation:
   binder cases dispatch on the binder's codomain-sort *numeral*
   (`SetModel/Ops.lean`), never on the semantic value.  That inspection —
   "is this value everywhere the proof point over its domain?" — *is*
-  the domain-relative collapse (task #100), and it is what this layer
+  the domain-relative collapse, and it is what this layer
   removes.  Its cost was a countermodel: under the collapse
   empty-domain abstractions collapse at every
   level, so `⟦fun (x : ∀ p : Prop, p) => Prop⟧ = pt` and guarded beta

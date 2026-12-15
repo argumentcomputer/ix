@@ -40,8 +40,12 @@ lake env lean --run Scripts/CheckFormalKeys.lean --update
 `--update` writes the pin file only after the keys Lean computes match the new pins
 (`key-parity pins` on a temporary copy); otherwise the committed file is left unchanged.
 
+`--check` also re-derives the six `shrinker … lean-tiling2-v1` digests from the committed outer
+keys and metadata in `tools/ep1-tiling2/` (see `Tiling2Derive`); `--check-tiling2` runs only that
+step, on the CPU in seconds, without building anything.
+
 Usage:
-  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>] [--binding-c <64-hex>]`
+  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --check-tiling2 | --self-test | --help] [--binding-proof <64-hex>] [--binding-c <64-hex>]`
 -/
 
 namespace CheckFormalKeys
@@ -57,14 +61,16 @@ def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 
 def usage : String :=
-  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --self-test | --help] [--with-aggr-c] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
+  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
   "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`.\n" ++
-  "Supports optional pinned `aggregation-c`, `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines."
+  "Supports optional pinned `aggregation-c`, `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines.\n" ++
+  "`--check-tiling2` only re-derives the `lean-tiling2-v1` lines from `tools/ep1-tiling2/` (no build; `--check` does it too)."
 
 inductive Mode where
   | check
   | update
   | updateTiling2 (bundleDir : String)
+  | checkTiling2
   | selfTest
   | help
   deriving BEq, Repr
@@ -101,6 +107,8 @@ where
       else go rest (some (.updateTiling2 dir)) binding? bindingC? withAggrC
     | "--update-tiling2" :: [], _, _, _, _ =>
       .error "--update-tiling2 requires a bundle directory"
+    | "--check-tiling2" :: rest, none, binding?, bindingC?, withAggrC =>
+      go rest (some .checkTiling2) binding? bindingC? withAggrC
     | "--self-test" :: rest, none, binding?, bindingC?, withAggrC =>
       go rest (some .selfTest) binding? bindingC? withAggrC
     | "--help" :: rest, none, binding?, bindingC?, withAggrC
@@ -636,12 +644,13 @@ def checkIxvmProofIdentityJson (jsonText : String) (expected : CompiledIxvmKeyPi
   return ()
 
 /-- Validate the shape of a `lean-tiling2-v1` shrinker pin line:
-`shrinker <stark|stark-zk> <balanced|fast|compact> <1..8> lean-tiling2-v1 <64-lower-hex>`. -/
+`shrinker <stark|stark-zk> <balanced|fast|compact|balanced-lb5|fast-lb5|compact-lb5> <1..8> lean-tiling2-v1 <64-lower-hex>`. -/
 def isValidTiling2ShrinkerPinLine (line : String) : Bool :=
   match line.trimAscii.toString.splitOn " " with
   | ["shrinker", mode, prof, hopsStr, "lean-tiling2-v1", digest] =>
     (mode == "stark" || mode == "stark-zk") &&
-    (prof == "balanced" || prof == "fast" || prof == "compact") &&
+    (prof == "balanced" || prof == "fast" || prof == "compact" ||
+      prof == "balanced-lb5" || prof == "fast-lb5" || prof == "compact-lb5") &&
     (match hopsStr.toNat? with | some h => 1 ≤ h && h ≤ 8 | none => false) &&
     isLowerHex64 digest
   | _ => false
@@ -718,8 +727,19 @@ def checkTiling2ManifestConsistency (manifestJson : String)
         throw s!"duplicate lean-tiling2-v1 pin for '{key}' in tools/formal-aiur.keys"
       pinKeys := pinKeys.push key
     | _ => throw s!"malformed lean-tiling2-v1 pin line `{line}`"
+  let expectedProfiles : Array String :=
+    if pinKeys.any (·.endsWith "-lb5") then
+      #["balanced-lb5", "fast-lb5", "compact-lb5"]
+    else
+      #["balanced", "fast", "compact"]
+  let expectedKeys : Array String :=
+    #["stark", "stark-zk"].flatMap fun mode =>
+      expectedProfiles.map fun prof => s!"{mode}-{prof}"
+  for k in pinKeys do
+    unless expectedKeys.contains k do
+      throw s!"tools/formal-aiur.keys mixes lb4 and lb5 lean-tiling2-v1 pins (unexpected '{k}')"
   for mode in #["stark", "stark-zk"] do
-    for prof in #["balanced", "fast", "compact"] do
+    for prof in expectedProfiles do
       let key := s!"{mode}-{prof}"
       unless pinKeys.contains key do
         throw s!"tools/formal-aiur.keys is missing lean-tiling2-v1 pin for '{key}'"
@@ -734,6 +754,463 @@ def checkTiling2ManifestConsistency (manifestJson : String)
       unless isLowerHex64 vkHex do
         throw s!"tools/ep1-tiling2/manifest.json: malformed entries.{key}.vk_blake3 '{vkHex}'"
   return hops
+
+/-! ## Re-deriving the `lean-tiling2-v1` shrinker pins
+
+The six `shrinker … lean-tiling2-v1` digests are functions of the committed outer verifying keys
+and metadata in `tools/ep1-tiling2/`: the verifier recomputes them at verify time
+(`AiurTiling2Verifier::from_pinned_vk` → `compute_aiur_shrinker_vk_digest_with_hops`; Lean mirror
+`Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkDigest` / `outerZkTiling2ShrinkerVkDigest`) and
+rejects a proof whose pin differs. `--check` (and `--check-tiling2`) recompute them here, so a pin
+line that disagrees with the committed files fails CI rather than every later verification.
+This script imports only `Lean`, so BLAKE3, the key header reader and the preimage are written
+out below; `--self-test` checks them against `b3sum` outputs and the Rust parity vectors of
+`Tests/Ix/PureVerifyCli.lean`. The key's header digest is read, not recomputed from its circuits
+(`decodeKey` does that at verify time). -/
+
+namespace Tiling2Derive
+
+/-! ### BLAKE3 (hash and `derive_key`) -/
+
+def iv : Array UInt32 :=
+  #[0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB,
+    0x5BE0CD19]
+
+def msgSchedule : Array Nat := #[2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+
+def flagChunkStart : UInt32 := 1
+def flagChunkEnd : UInt32 := 2
+def flagParent : UInt32 := 4
+def flagRoot : UInt32 := 8
+def flagDeriveKeyContext : UInt32 := 32
+def flagDeriveKeyMaterial : UInt32 := 64
+
+def rotr (x n : UInt32) : UInt32 := (x >>> n) ||| (x <<< (32 - n))
+
+def g (s : Array UInt32) (a b c d : Nat) (mx my : UInt32) : Array UInt32 := Id.run do
+  let mut s := s
+  s := s.set! a (s[a]! + s[b]! + mx)
+  s := s.set! d (rotr (s[d]! ^^^ s[a]!) 16)
+  s := s.set! c (s[c]! + s[d]!)
+  s := s.set! b (rotr (s[b]! ^^^ s[c]!) 12)
+  s := s.set! a (s[a]! + s[b]! + my)
+  s := s.set! d (rotr (s[d]! ^^^ s[a]!) 8)
+  s := s.set! c (s[c]! + s[d]!)
+  s := s.set! b (rotr (s[b]! ^^^ s[c]!) 7)
+  return s
+
+def roundFn (s m : Array UInt32) : Array UInt32 :=
+  let s := g s 0 4 8 12 m[0]! m[1]!
+  let s := g s 1 5 9 13 m[2]! m[3]!
+  let s := g s 2 6 10 14 m[4]! m[5]!
+  let s := g s 3 7 11 15 m[6]! m[7]!
+  let s := g s 0 5 10 15 m[8]! m[9]!
+  let s := g s 1 6 11 12 m[10]! m[11]!
+  let s := g s 2 7 8 13 m[12]! m[13]!
+  g s 3 4 9 14 m[14]! m[15]!
+
+/-- The first eight words of the compression function's output (a chaining value). -/
+def compress (cv block : Array UInt32) (counter blockLen : Nat) (flags : UInt32) :
+    Array UInt32 := Id.run do
+  let mut s := cv ++ #[iv[0]!, iv[1]!, iv[2]!, iv[3]!, (counter % 2 ^ 32).toUInt32,
+    (counter / 2 ^ 32).toUInt32, blockLen.toUInt32, flags]
+  let mut m := block
+  for r in [0:7] do
+    s := roundFn s m
+    if r < 6 then
+      m := msgSchedule.map (m[·]!)
+  return (Array.range 8).map fun i => s[i]! ^^^ s[i + 8]!
+
+/-- Sixteen little-endian words of the `len ≤ 64` bytes at `off`, zero-padded. -/
+def blockWords (bytes : ByteArray) (off len : Nat) : Array UInt32 :=
+  (Array.range 16).map fun w => Id.run do
+    let mut v : UInt32 := 0
+    for i in [0:4] do
+      let p := w * 4 + i
+      if p < len then
+        v := v ||| ((bytes.get! (off + p)).toUInt32 <<< (8 * i).toUInt32)
+    return v
+
+/-- The chaining value of the chunk of `len ≤ 1024` bytes at `off` with counter `idx`, with
+the root flag on its last block when `root`. -/
+def chunkCv (key : Array UInt32) (bytes : ByteArray) (off len idx : Nat) (flags : UInt32)
+    (root : Bool) : Array UInt32 := Id.run do
+  let nBlocks := if len == 0 then 1 else (len + 63) / 64
+  let mut cv := key
+  for b in [0:nBlocks] do
+    let bl := min 64 (len - 64 * b)
+    let mut f := flags
+    if b == 0 then f := f ||| flagChunkStart
+    if b + 1 == nBlocks then
+      f := f ||| flagChunkEnd
+      if root then f := f ||| flagRoot
+    cv := compress cv (blockWords bytes (off + 64 * b) bl) idx bl f
+  return cv
+
+/-- The chaining value of the subtree over `len` bytes at `off`, starting at chunk `idx`. The
+left subtree takes the largest power of two of whole chunks that leaves the right non-empty. -/
+partial def subtreeCv (key : Array UInt32) (bytes : ByteArray) (off len idx : Nat)
+    (flags : UInt32) (root : Bool) : Array UInt32 :=
+  if len ≤ 1024 then
+    chunkCv key bytes off len idx flags root
+  else
+    let fullChunks := (len - 1) / 1024
+    let leftChunks := Id.run do
+      let mut p := 1
+      while 2 * p ≤ fullChunks do p := 2 * p
+      return p
+    let leftLen := leftChunks * 1024
+    let l := subtreeCv key bytes off leftLen idx flags false
+    let r := subtreeCv key bytes (off + leftLen) (len - leftLen) (idx + leftChunks) flags false
+    compress key (l ++ r) 0 64 (flags ||| flagParent ||| (if root then flagRoot else 0))
+
+def wordsToBytes (ws : Array UInt32) : ByteArray :=
+  ByteArray.mk <| ws.flatMap fun (w : UInt32) =>
+    (#[w.toUInt8, (w >>> 8).toUInt8, (w >>> 16).toUInt8, (w >>> 24).toUInt8] : Array UInt8)
+
+def blake3 (bytes : ByteArray) : ByteArray :=
+  wordsToBytes (subtreeCv iv bytes 0 bytes.size 0 0 true)
+
+def deriveKey (context : String) (material : ByteArray) : ByteArray :=
+  let contextKey := subtreeCv iv context.toUTF8 0 context.toUTF8.size 0 flagDeriveKeyContext true
+  wordsToBytes (subtreeCv contextKey material 0 material.size 0 flagDeriveKeyMaterial true)
+
+def hexOf (b : ByteArray) : String :=
+  let digits := "0123456789abcdef".toList.toArray
+  String.ofList (b.toList.flatMap fun x => [digits[(x / 16).toNat]!, digits[(x % 16).toNat]!])
+
+/-! ### Outer verifying key header -/
+
+/-- What the shrinker digest reads from an outer key (CertiFRI layout `7`, or `6` for a hiding
+key, `CertiFriP3/Wire.lean` `key` / `WireZk.lean` `zkKey`). -/
+structure OuterKey where
+  zk : Bool
+  /-- The seven FRI parameters, then `zk_randomizer_width` and `min_log_degree` (`0, 0` for a
+  transparent key). -/
+  params : List Nat
+  vkDigest : List UInt8
+  preprocessedRoots : Option (Array (List UInt8))
+
+abbrev Reader := StateT Nat (Except String)
+
+def readBytes (b : ByteArray) (n : Nat) : Reader (List UInt8) := do
+  let pos ← get
+  unless pos + n ≤ b.size do
+    throw s!"key ends at byte {b.size}, reading {n} byte(s) at {pos}"
+  set (pos + n)
+  return (b.extract pos (pos + n)).toList
+
+def readLE (b : ByteArray) (n : Nat) : Reader Nat := do
+  return (← readBytes b n).foldr (fun x acc => acc * 256 + x.toNat) 0
+
+/-- Read a key exactly (no trailing bytes), keeping what the shrinker digest needs. -/
+def readOuterKey (b : ByteArray) : Except String OuterKey := do
+  let (k, pos) ← (go b).run 0
+  unless pos == b.size do
+    throw s!"key has {b.size - pos} trailing byte(s)"
+  return k
+where
+  go (b : ByteArray) : Reader OuterKey := do
+    let version ← readLE b 2
+    let zk ← match version with
+      | 7 => pure false
+      | 6 => pure true
+      | v => throw s!"unsupported key layout version {v} (expected 7, or 6 for a hiding key)"
+    unless (← readLE b 2) == 3 do throw "extension degree is not 3"
+    unless (← readLE b 2) == 1 do throw "batching is not 1"
+    let vkDigest ← readBytes b 32
+    let mut fri : List Nat := []
+    for _ in [0:7] do
+      fri := fri ++ [← readLE b 2]
+    let extra ← if zk then do
+        let rw ← readLE b 2
+        let mld ← readLE b 2
+        pure [rw, mld]
+      else do
+        let pin ← readLE b 2
+        unless pin == 0 || pin == 1 do throw s!"stage-1 pinning flag {pin} is not 0 or 1"
+        pure [0, 0]
+    let n ← readLE b 2
+    for _ in [0:n] do
+      -- mainWidth, preprocessedWidth, preprocessedHeight (u32), maxConstraintDegree, lookupGroupSize (u8)
+      let _ ← readBytes b 11
+      let nodes ← readLE b 2
+      let _ ← readLE b 2
+      for _ in [0:nodes] do
+        let tag ← readLE b 1
+        if tag == 0 then let _ ← readBytes b 2
+        else if tag == 1 then let _ ← readBytes b 8
+        else if tag == 2 then let _ ← readBytes b 1
+        else if tag ≤ 5 then pure ()
+        else if tag ≤ 8 then let _ ← readBytes b 4
+        else if tag ≤ 15 then let _ ← readBytes b 2
+        else throw s!"unknown constraint node tag {tag}"
+      let zeros ← readLE b 2
+      let _ ← readBytes b (2 * zeros)
+      let lookups ← readLE b 2
+      for _ in [0:lookups] do
+        let _ ← readLE b 2
+        let args ← readLE b 2
+        let _ ← readBytes b (2 * args)
+    let tag ← readLE b 1
+    let roots ← if tag == 0 then pure none
+      else if tag == 1 then do
+        let c ← readLE b 2
+        let mut rs : Array (List UInt8) := #[]
+        for _ in [0:c] do
+          rs := rs.push (← readBytes b 32)
+        pure (some rs)
+      else throw s!"preprocessed commitment tag {tag} is not 0 or 1"
+    let _ ← readBytes b (2 * n)
+    return { zk, params := fri ++ extra, vkDigest, preprocessedRoots := roots }
+
+/-! ### Outer metadata (`outer-meta.json`, `parse_tiling2_pinned_meta`) -/
+
+structure ClaimSpec where
+  shardWidth : Nat
+  requestTemplate : Array (Array Nat)
+
+/-- `Tiling2ClaimShape::entry_header_words`. -/
+def ClaimSpec.entryWords (s : ClaimSpec) : Nat × Nat :=
+  match s.requestTemplate[0]? with
+  | some row => (row[0]?.getD 0, row[1]?.getD 0)
+  | none => (0, 0)
+
+structure HopPin where
+  vkDigest : List UInt8
+  entryCallChannel : Nat
+  entryFnIndex : Nat
+  spec? : Option ClaimSpec := none
+
+structure OuterMeta where
+  entrypoint : String
+  spec : ClaimSpec
+  hopPins : List HopPin
+
+def goldilocksOrder : Nat := 2 ^ 64 - 2 ^ 32 + 1
+
+def statementRootEntrypoints : List String := ["CompressWrap::verify_root", "FixedHop::verify_root"]
+
+def knownEntrypoints : List String :=
+  statementRootEntrypoints ++ ["MultiStark::verify_multi_stark_proof", "FixedHop::verify_pinned"]
+
+def parseSpec (label : String) (j : Lean.Json) : Except String ClaimSpec := do
+  let shardWidth ← (j.getObjValAs? Nat "shard_width").mapError fun e => s!"{label}.shard_width: {e}"
+  let rowsJ ← (j.getObjVal? "request_template" >>= (·.getArr?)).mapError fun e =>
+    s!"{label}.request_template: {e}"
+  let rows ← rowsJ.mapM fun r => do
+    let ws ← r.getArr? |>.mapError fun e => s!"{label}.request_template: {e}"
+    ws.mapM fun w => w.getNat? |>.mapError fun e => s!"{label}.request_template: {e}"
+  if rows.isEmpty then
+    throw s!"{label}.request_template is empty"
+  unless rows.all (·.all (· < goldilocksOrder)) do
+    throw s!"{label}.request_template has a word that is not a canonical Goldilocks element"
+  return { shardWidth, requestTemplate := rows }
+
+def hexToBytes (label s : String) : Except String (List UInt8) := do
+  unless isLowerHex64 s do
+    throw s!"{label}: expected 64 lowercase hex digits, got '{s}'"
+  let digit (c : Char) : Nat := if c ≤ '9' then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10
+  let cs := s.toList.toArray
+  return (List.range 32).map fun i => (digit cs[2 * i]! * 16 + digit cs[2 * i + 1]!).toUInt8
+
+def parseMeta (text : String) : Except String OuterMeta := do
+  let j ← Lean.Json.parse text |>.mapError fun e => s!"outer metadata is not JSON: {e}"
+  let entrypoint ← (j.getObjValAs? String "entrypoint").mapError fun e => s!"entrypoint: {e}"
+  unless knownEntrypoints.contains entrypoint do
+    throw s!"unknown lean-tiling2-v1 entrypoint `{entrypoint}`"
+  let spec ← parseSpec "outer metadata" j
+  let pinsJ ← match j.getObjVal? "hop_pins" with
+    | .ok Lean.Json.null | .error _ => pure #[]
+    | .ok a => a.getArr? |>.mapError fun e => s!"hop_pins: {e}"
+  let mut hopPins : List HopPin := []
+  for i in [0:pinsJ.size] do
+    let p := pinsJ[i]!
+    let vkHex ← (p.getObjValAs? String "vk_digest").mapError fun e => s!"hop_pins[{i}].vk_digest: {e}"
+    let vkDigest ← hexToBytes s!"hop_pins[{i}].vk_digest" vkHex
+    let entryCallChannel ← (p.getObjValAs? Nat "entry_call_channel").mapError fun e =>
+      s!"hop_pins[{i}].entry_call_channel: {e}"
+    let entryFnIndex ← (p.getObjValAs? Nat "entry_fn_index").mapError fun e =>
+      s!"hop_pins[{i}].entry_fn_index: {e}"
+    let spec? ← match p.getObjVal? "tiling2_claim_shape" with
+      | .ok Lean.Json.null | .error _ => pure none
+      | .ok s => some <$> parseSpec s!"hop_pins[{i}].tiling2_claim_shape" s
+    if let some s := spec? then
+      unless s.entryWords == (entryCallChannel, entryFnIndex) do
+        throw s!"hop_pins[{i}] entry words ({entryCallChannel}, {entryFnIndex}) disagree with \
+          its tiling2_claim_shape {s.entryWords}"
+    let pin : HopPin :=
+      { vkDigest := vkDigest, entryCallChannel := entryCallChannel, entryFnIndex := entryFnIndex,
+        spec? := spec? }
+    hopPins := hopPins ++ [pin]
+  let hops := hopPins.length + 1
+  unless hops ≤ 8 do
+    throw s!"outer metadata has {hops} hops (at most 8)"
+  if hops ≥ 2 && !statementRootEntrypoints.contains entrypoint then
+    throw s!"{hops}-hop metadata needs a statement-root entrypoint, got `{entrypoint}`"
+  return { entrypoint, spec, hopPins }
+
+/-! ### `shrinker_vk_digest` (`compute_aiur_shrinker_vk_digest_with_hops`, `lean-tiling2-v1`) -/
+
+def le (width n : Nat) : List UInt8 := (List.range width).map fun i => ((n / 256 ^ i) % 256).toUInt8
+
+def encSpec (s : ClaimSpec) : List UInt8 :=
+  le 8 s.shardWidth ++ le 8 s.requestTemplate.size ++
+    s.requestTemplate.toList.flatMap fun row => le 8 row.size ++ row.toList.flatMap (le 8)
+
+def shrinkerVkContext : String := "ix/stark-shrinker/aiur-wide/v3/vk"
+
+/-- The outer FRI parameters of each admitted profile, in key-header order (`logBlowup`,
+`capHeight`, `logFinalPolyLen`, `maxLogArity`, `numQueries`, `commitPowBits`, `queryPowBits`):
+`AIUR_PROFILE_NAMES` in `crates/stark-shrinker/src/aiur_shrinker.rs`. The verifier builds from
+these constants, never from the key, so a key filed under the wrong profile is refused here. -/
+def profileParams : List (String × List Nat) := [
+  ("balanced", [4, 0, 8, 3, 58, 0, 28]),
+  ("fast", [4, 0, 8, 3, 62, 0, 24]),
+  ("compact", [4, 0, 8, 3, 55, 0, 30]),
+  ("balanced-lb5", [5, 0, 8, 3, 45, 0, 28]),
+  ("fast-lb5", [5, 0, 8, 3, 47, 0, 24]),
+  ("compact-lb5", [5, 0, 8, 3, 44, 0, 30])]
+
+/-- Byte for byte `Ix.Cert.ProgramBridge.outerTiling2ShrinkerVkPreimage` (transparent) and
+`outerZkTiling2ShrinkerVkPreimage` (hiding). -/
+def preimage (k : OuterKey) (entryWord0 entryWord1 hops : Nat) (pins : List HopPin)
+    (binding? : Option (String × ClaimSpec)) : List UInt8 :=
+  let base :=
+    le 2 3 ++ le 1 (if k.zk then 2 else 1) ++ le 2 6 ++ le 2 3 ++ le 1 1 ++ le 1 1 ++ le 1 hops ++
+      le 1 3 ++ le 1 0 ++ k.params.flatMap (le 2) ++ le 8 entryWord0 ++ le 8 entryWord1 ++
+      le 1 pins.length ++
+      pins.flatMap (fun p => p.vkDigest ++ le 8 p.entryCallChannel ++ le 8 p.entryFnIndex) ++
+      k.vkDigest ++
+      (match k.preprocessedRoots with
+        | none => le 1 0
+        | some rs => le 1 1 ++ le 2 rs.size ++ rs.toList.flatten)
+  let withHops :=
+    if pins.any (·.spec?.isSome) then
+      base ++ "ix.shrinker.hop_tiling2_shapes.v1".toUTF8.toList ++
+        pins.flatMap fun p => match p.spec? with
+          | none => le 1 0
+          | some s => le 1 1 ++ encSpec s
+    else base
+  match binding? with
+  | none => withHops
+  | some (ep, s) =>
+    withHops ++ "ix.shrinker.outer_tiling2_binding.v1".toUTF8.toList ++ le 4 ep.toUTF8.size ++
+      ep.toUTF8.toList ++ encSpec s
+
+def shrinkerVkDigestHex (k : OuterKey) (entryWord0 entryWord1 hops : Nat) (pins : List HopPin)
+    (binding? : Option (String × ClaimSpec)) : String :=
+  hexOf (deriveKey shrinkerVkContext ⟨(preimage k entryWord0 entryWord1 hops pins binding?).toArray⟩)
+
+/-- Re-derive the `lean-tiling2-v1` pins from `outerDir` (`manifest.json`, its meta file and its
+six outer keys, each checked against its BLAKE3 in the manifest) and compare them with
+`tiling2Pins`; returns the number of lines that matched. -/
+def checkPins (outerDir : System.FilePath) (tiling2Pins : Array String) : IO (Except String Nat) := do
+  try
+    let manifestPath := outerDir / "manifest.json"
+    let j ← IO.ofExcept ((Lean.Json.parse (← IO.FS.readFile manifestPath)).mapError fun e =>
+      s!"{manifestPath}: {e}")
+    let hops ← IO.ofExcept (j.getObjValAs? Nat "hops")
+    let readPinned (label nameKey hashKey : String) (o : Lean.Json) : IO ByteArray := do
+      let name ← IO.ofExcept (o.getObjValAs? String nameKey)
+      let want ← IO.ofExcept (o.getObjValAs? String hashKey)
+      unless isSafeSingleFileName name do
+        throw (IO.userError s!"{label}: unsafe file name '{name}'")
+      let bytes ← IO.FS.readBinFile (outerDir / name)
+      let got := hexOf (blake3 bytes)
+      unless got == want do
+        throw (IO.userError s!"{outerDir / name}: BLAKE3 {got}, manifest pins {want}")
+      return bytes
+    let metaBytes ← readPinned "meta_file" "meta_file" "meta_blake3" j
+    let some metaText := String.fromUTF8? metaBytes
+      | throw (IO.userError "outer metadata is not UTF-8")
+    let m ← IO.ofExcept (parseMeta metaText)
+    unless m.hopPins.length + 1 == hops do
+      throw (IO.userError s!"outer metadata has {m.hopPins.length + 1} hops, manifest {hops}")
+    let (e0, e1) := m.spec.entryWords
+    let entries ← IO.ofExcept (j.getObjVal? "entries")
+    let mut matched := 0
+    for line in tiling2Pins do
+      let fields := line.trimAscii.toString.splitOn " "
+      let (mode, prof, lineHops, pinned) ← match fields with
+        | ["shrinker", mode, prof, h, "lean-tiling2-v1", d] => pure (mode, prof, h.toNat?, d)
+        | _ => throw (IO.userError s!"malformed pin line `{line}`")
+      unless lineHops == some hops do
+        throw (IO.userError s!"`{line}`: hop count differs from the manifest's {hops}")
+      let entry ← IO.ofExcept ((entries.getObjVal? s!"{mode}-{prof}").mapError fun _ =>
+        s!"manifest has no entries.{mode}-{prof}")
+      let vk ← readPinned s!"entries.{mode}-{prof}" "vk_file" "vk_blake3" entry
+      let k ← IO.ofExcept ((readOuterKey vk).mapError fun e => s!"{mode}-{prof} outer key: {e}")
+      unless k.zk == (mode == "stark-zk") do
+        throw (IO.userError s!"{mode}-{prof} outer key is {if k.zk then "" else "not "}a hiding key")
+      unless profileParams.lookup prof == some (k.params.take 7) do
+        throw (IO.userError s!"{mode}-{prof} outer key has FRI parameters {k.params.take 7}, \
+          profile {prof} is {profileParams.lookup prof}")
+      let derived := shrinkerVkDigestHex k e0 e1 hops m.hopPins (some (m.entrypoint, m.spec))
+      IO.println s!"  shrinker {mode} {prof} {hops} lean-tiling2-v1: params {k.params} \
+        derived {derived} pinned {pinned}"
+      unless derived == pinned do
+        throw (IO.userError s!"`{line}`: the committed outer key and metadata give {derived}")
+      matched := matched + 1
+    return .ok matched
+  catch e =>
+    return .error (toString e)
+
+/-- `b3sum` outputs (inputs `i % 251`, and `--derive-key` with the shrinker context) and the Rust
+`compute_aiur_shrinker_vk_digest_with_hops` vectors of `Tests/Ix/PureVerifyCli.lean`. -/
+def selfTest : Except String Unit := do
+  let pat (n : Nat) : ByteArray := ⟨(Array.range n).map fun i => (i % 251).toUInt8⟩
+  let hashVectors : List (Nat × String × String) := [
+    (0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+      "d9673196763e4bd8ced0b5285e6421aac9e814867bcf3fe9e06625871cf5f012"),
+    (1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+      "dcccdeabcb126a0951a5a5e9449269cd436f09a718b12fef62bc2fe258a7493e"),
+    (2049, "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030",
+      "018aa9441a81b61ef45a085f67250bd07bd5cfdf23fa9532d7651b816d434191"),
+    (5121, "628bd2cb2004694adaab7bbd778a25df25c47b9d4155a55f8fbd79f2fe154cff",
+      "89fade9fe18277e7e668549a5a85f21817e02bd167c4c3a6ee81f6f6304bb577")]
+  for (n, plain, derived) in hashVectors do
+    unless hexOf (blake3 (pat n)) == plain do
+      throw s!"BLAKE3 of {n} bytes: {hexOf (blake3 (pat n))}, expected {plain}"
+    unless hexOf (deriveKey shrinkerVkContext (pat n)) == derived do
+      throw s!"BLAKE3 derive_key of {n} bytes: {hexOf (deriveKey shrinkerVkContext (pat n))}, \
+        expected {derived}"
+  let rep (b : UInt8) : List UInt8 := List.replicate 32 b
+  let key : OuterKey :=
+    { zk := false, params := [4, 0, 8, 3, 58, 0, 28, 0, 0], vkDigest := rep 0x55,
+      preprocessedRoots := some #[rep 0x66] }
+  let zkKey : OuterKey := { key with zk := true, params := [4, 0, 8, 3, 58, 0, 28, 1, 9] }
+  let row (w : Nat) (a b : Nat) : Array Nat := #[a, b] ++ Array.replicate (w - 2) 0
+  let specW12 : ClaimSpec := { shardWidth := 12, requestTemplate := #[row 12 100 1, row 12 101 1] }
+  let specW20 : ClaimSpec := { shardWidth := 20, requestTemplate := #[row 20 200 0] }
+  let pinsWide : List HopPin := [
+    { vkDigest := rep 0x11, entryCallChannel := 1, entryFnIndex := 10 },
+    { vkDigest := rep 0x22, entryCallChannel := 1, entryFnIndex := 20 },
+    { vkDigest := rep 0x33, entryCallChannel := 1, entryFnIndex := 30 }]
+  let pinsT2 : List HopPin := [
+    { vkDigest := rep 0x11, entryCallChannel := 100, entryFnIndex := 1, spec? := some specW12 },
+    { vkDigest := rep 0x22, entryCallChannel := 200, entryFnIndex := 0, spec? := some specW20 },
+    { vkDigest := rep 0x33, entryCallChannel := 1, entryFnIndex := 30 }]
+  let cw := some ("CompressWrap::verify_root", specW12)
+  let ms := some ("MultiStark::verify_multi_stark_proof", specW12)
+  let vectors : List (String × String × String) := [
+    ("wide", shrinkerVkDigestHex key 100 1 4 pinsWide none,
+      "e2e821b90e7eb7da18a675b2664189e11bb9bf6ab1ef7387e7977be7b035af23"),
+    ("tiling2", shrinkerVkDigestHex key 100 1 4 pinsT2 none,
+      "eff4e6a4c884ca609416314e9b3d6b12a49be422d25f704794bc02ff2e14d4d7"),
+    ("bound-wide", shrinkerVkDigestHex key 100 1 4 pinsWide cw,
+      "0177e0a4aaf5b5783600d3a84aa01c1b38c0219a9afc97471261b7acf33ab41f"),
+    ("bound-t2", shrinkerVkDigestHex key 100 1 4 pinsT2 cw,
+      "389f66db994aa1f83c75d2be39edadbf86c0934b430a37c4cd6460f80031ae27"),
+    ("bound-zk", shrinkerVkDigestHex zkKey 100 1 4 pinsT2 cw,
+      "4886b5a7e8a930eb2799abe166b677abc8ea523afec39e2d13249c37d1e4804d"),
+    ("bound-1hop-ms", shrinkerVkDigestHex key 100 1 1 [] ms,
+      "c20b241f69f7c4561426535d33bdbb48132fc471238a7d8037a88a7e3f6f0200")]
+  for (label, got, want) in vectors do
+    unless got == want do
+      throw s!"shrinker digest vector {label}: {got}, Rust gives {want}"
+
+end Tiling2Derive
 
 /-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
 equal to the toolchain sysroot, which differs from an outer shell where
@@ -1021,7 +1498,11 @@ def selfTest : IO Unit := do
   ensure ((checkIxvmProofIdentityJson goodIdentity { expectedPin with key := hexC }).toOption.isNone)
     "checkIxvmProofIdentityJson rejects mismatched key_digest"
   let t2Line := s!"shrinker stark balanced 4 lean-tiling2-v1 {hexA}"
+  let t2Lb5Line := s!"shrinker stark-zk compact-lb5 4 lean-tiling2-v1 {hexA}"
   ensure (isValidTiling2ShrinkerPinLine t2Line) "valid lean-tiling2-v1 shrinker line accepted"
+  ensure (isValidTiling2ShrinkerPinLine t2Lb5Line) "valid lb5 lean-tiling2-v1 shrinker line accepted"
+  ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced-lb6 4 lean-tiling2-v1 {hexA}")
+    "unknown lb6 lean-tiling2-v1 profile rejected"
   ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced 9 lean-tiling2-v1 {hexA}")
     "hops > 8 lean-tiling2-v1 line rejected"
   ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced 4 lean-tiling2-v1 {hexBad}")
@@ -1040,6 +1521,11 @@ def selfTest : IO Unit := do
     "unpopulated manifest matches empty tiling2 pins"
   ensure ((checkTiling2ManifestConsistency emptyManifest #[t2Line]).toOption.isNone)
     "unpopulated manifest rejects non-empty tiling2 pins"
+  ensure ((parseArgs ["--check-tiling2"]).toOption == some .checkTiling2) "--check-tiling2 mode"
+  ensure ((parseArgs ["--check-tiling2", "--check"]).toOption.isNone)
+    "reject --check-tiling2 with --check"
+  if let .error e := Tiling2Derive.selfTest then
+    throw <| IO.userError s!"lean-tiling2-v1 re-derivation: {e}"
   IO.println "[check-formal-keys] self-tests passed."
 
 /-- Build `key-parity` once per invocation, surfacing diagnostics on failure. -/
@@ -1419,6 +1905,30 @@ def run (opts : Options) : IO UInt32 := do
   let pinPath := repoRoot / pinRelPath
   let compiledPinPath := repoRoot / compiledPinRelPath
 
+  if mode == .checkTiling2 then
+    let (_, tiling2Pins) ← match splitOptionalTiling2Pins (← IO.FS.readFile pinPath) with
+      | .ok pair => pure pair
+      | .error e =>
+        IO.eprintln s!"INVALID TILING2 PIN in {pinRelPath}: {e}"
+        return 1
+    let outerDir := repoRoot / "tools" / "ep1-tiling2"
+    let hops ← match checkTiling2ManifestConsistency
+        (← IO.FS.readFile (outerDir / "manifest.json")) tiling2Pins with
+      | .ok h => pure h
+      | .error e =>
+        IO.eprintln s!"TILING2 MANIFEST INCONSISTENT: {e}"
+        return 1
+    if hops == 0 then
+      IO.println s!"no lean-tiling2-v1 pins in {pinRelPath}"
+      return 0
+    match ← Tiling2Derive.checkPins outerDir tiling2Pins with
+    | .ok n =>
+      IO.println s!"{n} lean-tiling2-v1 pin(s) in {pinRelPath} re-derived from {outerDir}"
+      return 0
+    | .error e =>
+      IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
+      return 1
+
   if let .updateTiling2 bundleDir := mode then
     let buildOut ← IO.Process.output {
       cmd := "lake"
@@ -1791,6 +2301,12 @@ def run (opts : Options) : IO UInt32 := do
       if !checkOut.stderr.isEmpty then IO.eprint checkOut.stderr
       IO.eprintln s!"TILING2 BUNDLED ASSETS FAILED BLAKE3 CHECK under {outerDir}"
       return checkOut.exitCode
+    match ← Tiling2Derive.checkPins outerDir tiling2Pins with
+    | .ok n =>
+      IO.println s!"{n} lean-tiling2-v1 pin(s) in {pinRelPath} re-derived from {outerDir}"
+    | .error e =>
+      IO.eprintln s!"TILING2 PINS DO NOT MATCH THE COMMITTED OUTER KEYS: {e}"
+      return 1
 
   if tiling2Pins.isEmpty then
     IO.println s!"verifying keys match {pinRelPath} (including required ixvm-c pin)"

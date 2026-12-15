@@ -513,7 +513,7 @@ inductive Red (env : Env md) : Nat → Expr md → Expr md → Prop where
 with three closed IxVM rules (`eqProof`, `instClosed`, `transClosed`).
 
 **There is no unrestricted `trans` rule, deliberately, and none can be added**
-(task #309, the experiment recorded in DESIGN.md).  The relation is
+(the experiment recorded in DESIGN.md).  The relation is
 not an equivalence on terms: it is the checker's verdict, and the
 checker only ever compares terms that are well-formed *together* — a
 fact the rules never state, because well-formedness (scoping, the

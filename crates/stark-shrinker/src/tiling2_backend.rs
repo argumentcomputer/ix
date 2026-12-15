@@ -37,7 +37,7 @@ use aiur::{
   Execution,
   field::NativeField,
   trace::{
-    Trace, TraceArtifact, TracePlan,
+    Matrix as TraceMatrix, Trace, TraceArtifact, TracePlan,
     stark::wide::{WideOuterProof, min_outer_log_height},
   },
 };
@@ -68,9 +68,14 @@ use multi_stark::{
   witness::{PreparedWitness, TraceGenerator, TraceSource},
 };
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::Value;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+  borrow::Borrow,
+  hash::{Hash, Hasher},
+  path::PathBuf,
+  sync::Arc,
+};
 
 /// Format tag emitted by `tiling_export2 --goldilocks`.
 pub const TILING_V2_LAYOUT_FORMAT: &str = "ix-tiling-v2-layout-1";
@@ -973,26 +978,56 @@ fn read_fixed_block_prefix(
   if cells > bytes.len() - 24 {
     return Err("truncated IXTLFX01 fixed matrix block".into());
   }
-  let mut values = Vec::with_capacity(cells);
-  let mut p = 24usize;
-  for cell_idx in 0..cells {
-    let len = usize::from(*bytes.get(p).ok_or("truncated IXTLFX01 entry")?);
-    if len > 8 || p + 1 + len > bytes.len() {
+  let mut values = Val::zero_vec(cells);
+  let mut rest = &bytes[24..];
+  for (cell_idx, dst) in values.iter_mut().enumerate() {
+    let (&len_byte, tail) =
+      rest.split_first().ok_or("truncated IXTLFX01 entry")?;
+    if len_byte == 0 {
+      rest = tail;
+      continue;
+    }
+    let len = usize::from(len_byte);
+    if len > 8 {
       return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
     }
-    let mut x = 0u64;
-    for (i, &b) in bytes[p + 1..p + 1 + len].iter().enumerate() {
-      x |= u64::from(b) << (8 * i);
-    }
+    let Some((entry, next)) = tail.split_at_checked(len) else {
+      return Err(format!("malformed IXTLFX01 entry at cell {cell_idx}"));
+    };
+    let x = match *entry {
+      [b0] => u64::from(b0),
+      [b0, b1] => u64::from(u16::from_le_bytes([b0, b1])),
+      [b0, b1, b2] => {
+        u64::from(u16::from_le_bytes([b0, b1])) | (u64::from(b2) << 16)
+      },
+      [b0, b1, b2, b3] => u64::from(u32::from_le_bytes([b0, b1, b2, b3])),
+      [b0, b1, b2, b3, b4] => {
+        u64::from(u32::from_le_bytes([b0, b1, b2, b3])) | (u64::from(b4) << 32)
+      },
+      [b0, b1, b2, b3, b4, b5] => {
+        u64::from(u32::from_le_bytes([b0, b1, b2, b3]))
+          | (u64::from(u16::from_le_bytes([b4, b5])) << 32)
+      },
+      [b0, b1, b2, b3, b4, b5, b6] => {
+        u64::from(u32::from_le_bytes([b0, b1, b2, b3]))
+          | (u64::from(u16::from_le_bytes([b4, b5])) << 32)
+          | (u64::from(b6) << 48)
+      },
+      [b0, b1, b2, b3, b4, b5, b6, b7] => {
+        u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])
+      },
+      _ => unreachable!("len checked in 1..=8"),
+    };
     if x >= Val::ORDER_U64 {
       return Err(format!(
         "IXTLFX01 entry {x} at cell {cell_idx} is not below Goldilocks modulus"
       ));
     }
-    values.push(Val::from_u64(x));
-    p += 1 + len;
+    *dst = Val::from_u64(x);
+    rest = next;
   }
-  Ok((RowMajorMatrix::new(values, width), p))
+  let used = bytes.len() - rest.len();
+  Ok((RowMajorMatrix::new(values, width), used))
 }
 
 /// Read exactly one `IXTLFX01` fixed-matrix block enforcing exact EOF and
@@ -1538,34 +1573,88 @@ fn v2_lane_value(lane: &V2Lane, v: &[Val]) -> Val {
   }
 }
 
-fn v2_eval_slots(
+/// Zero-copy view of a chip's wide trace rows (`matrix.width` base columns
+/// borrowed directly from `trace.matrices[mi]` plus a compact mutable
+/// `Vec<Val>` of per-row multiplicities at column `matrix.width`).
+struct WideRowsView<'a> {
+  matrix: &'a TraceMatrix<Val>,
+  mults: Vec<Val>,
+}
+
+impl<'a> WideRowsView<'a> {
+  fn new(
+    matrix: &'a TraceMatrix<Val>,
+    kind: &str,
+    name: &str,
+  ) -> Result<Self, String> {
+    let mut mults = Vec::with_capacity(matrix.unpadded_height);
+    for (r, &mult) in
+      matrix.multiplicities[..matrix.unpadded_height].iter().enumerate()
+    {
+      if mult >= Val::ORDER_U64 {
+        return Err(format!(
+          "{kind} {name} row {r}: multiplicity reaches field characteristic"
+        ));
+      }
+      mults.push(Val::from_u64(mult));
+    }
+    Ok(Self { matrix, mults })
+  }
+
+  #[inline]
+  fn len(&self) -> usize {
+    self.mults.len()
+  }
+
+  #[inline]
+  fn cell(&self, row: usize, col: usize) -> Option<Val> {
+    let base_w = self.matrix.width;
+    if col < base_w {
+      (row < self.mults.len()).then(|| self.matrix.row(row)[col])
+    } else if col == base_w {
+      self.mults.get(row).copied()
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  fn copy_row_into(&self, row: usize, dst: &mut [Val]) {
+    let base_w = self.matrix.width;
+    dst[..base_w].copy_from_slice(self.matrix.row(row));
+    dst[base_w] = self.mults[row];
+  }
+}
+
+fn v2_eval_slots_into(
   t: &V2Template,
-  rows: &[&[Val]],
+  wide_rows: Option<&WideRowsView<'_>>,
+  row_idxs: &[usize],
   wide_width: usize,
-  zero: bool,
-) -> Result<Vec<Val>, String> {
-  let mut v = vec![Val::ZERO; t.slots.len()];
+  out: &mut Vec<Val>,
+) -> Result<(), String> {
+  out.clear();
+  out.resize(t.slots.len(), Val::ZERO);
   for (s, def) in t.slots.iter().enumerate() {
-    v[s] = match def {
-      V2Slot::Column(c) => {
-        if zero {
-          Val::ZERO
-        } else {
+    out[s] = match def {
+      V2Slot::Column(c) => match wide_rows {
+        None => Val::ZERO,
+        Some(rows) => {
           let body = *c / wide_width;
           let col = *c % wide_width;
-          let row = rows.get(body).ok_or_else(|| {
+          let &r = row_idxs.get(body).ok_or_else(|| {
             format!("slot {s} column {c} references missing body {body}")
           })?;
-          *row.get(col).ok_or_else(|| {
+          rows.cell(r, col).ok_or_else(|| {
             format!("slot {s} column {c} out of range for width {wide_width}")
           })?
-        }
+        },
       },
-      V2Slot::Sum { k, terms } => eval_v2_sum(*k, terms, &v),
+      V2Slot::Sum { k, terms } => eval_v2_sum(*k, terms, out),
       V2Slot::Key | V2Slot::Invocation => Val::ZERO,
     };
   }
-  Ok(v)
+  Ok(())
 }
 
 fn v2_msg_mult(mk: Val, mc: Val, mult_slot: Option<usize>, v: &[Val]) -> Val {
@@ -1576,7 +1665,8 @@ fn v2_zero_instance_ok(
   t: &V2Template,
   wide_width: usize,
 ) -> Result<bool, String> {
-  let v = v2_eval_slots(t, &[], wide_width, true)?;
+  let mut v = Vec::with_capacity(t.slots.len());
+  v2_eval_slots_into(t, None, &[], wide_width, &mut v)?;
   for row in &t.rows {
     match row {
       V2Row::Gate { lanes, spans } => {
@@ -1628,15 +1718,20 @@ fn extract_contiguous_payload(
 
 fn eval_v2_wide_nodes(
   g: &V2WideGraph,
-  row: &[Val],
+  wide_rows: &WideRowsView<'_>,
+  row: usize,
   targets: &[usize],
+  vals: &mut Vec<Val>,
 ) -> Vec<Val> {
   let last = targets.iter().copied().max().unwrap_or(0);
-  let mut vals: Vec<Val> = Vec::with_capacity(last + 1);
+  vals.clear();
+  vals.reserve(last + 1);
   for node in &g.nodes[..=last] {
     let x = match *node {
       V2WideNode::Const(k) => k,
-      V2WideNode::Var(c) => row[c],
+      V2WideNode::Var(c) => {
+        wide_rows.cell(row, c).expect("wide node column in bounds")
+      },
       V2WideNode::Add(a, b) => vals[a] + vals[b],
       V2WideNode::Sub(a, b) => vals[a] - vals[b],
       V2WideNode::Mul(a, b) => vals[a] * vals[b],
@@ -1647,8 +1742,9 @@ fn eval_v2_wide_nodes(
   targets.iter().map(|&idx| vals[idx]).collect()
 }
 
-fn eval_v2_wide_all(g: &V2WideGraph, full_row: &[Val]) -> Vec<Val> {
-  let mut vals: Vec<Val> = Vec::with_capacity(g.nodes.len());
+fn eval_v2_wide_into(g: &V2WideGraph, full_row: &[Val], vals: &mut Vec<Val>) {
+  vals.clear();
+  vals.reserve(g.nodes.len());
   for node in &g.nodes {
     let x = match *node {
       V2WideNode::Const(k) => k,
@@ -1660,7 +1756,6 @@ fn eval_v2_wide_all(g: &V2WideGraph, full_row: &[Val]) -> Vec<Val> {
     };
     vals.push(x);
   }
-  vals
 }
 
 fn trim_trailing_zeros(v: &mut Vec<Val>) {
@@ -1672,7 +1767,7 @@ fn trim_trailing_zeros(v: &mut Vec<Val>) {
 fn v2_unroll_instances(
   meta: &V2CircuitMeta,
   callable_id: usize,
-  wide_rows: &[Vec<Val>],
+  wide_rows: &WideRowsView<'_>,
 ) -> Result<Vec<Vec<usize>>, String> {
   let Some(stages) = meta.unroll_stages else {
     return Ok((0..wide_rows.len()).map(|r| vec![r]).collect());
@@ -1730,20 +1825,26 @@ fn v2_unroll_instances(
   let recv_nodes = &g.lookups[0].1[2..];
   let call_nodes = &g.lookups[selfcall].1[2..];
   let mut by_payload: FxHashMap<Vec<Val>, usize> = FxHashMap::default();
-  for (r, row) in wide_rows.iter().enumerate() {
-    by_payload.insert(eval_v2_wide_nodes(g, row, recv_nodes), r);
+  let mut eval_scratch = Vec::new();
+  for r in 0..wide_rows.len() {
+    by_payload.insert(
+      eval_v2_wide_nodes(g, wide_rows, r, recv_nodes, &mut eval_scratch),
+      r,
+    );
   }
   let mut chains = Vec::new();
-  for (r0, row) in wide_rows.iter().enumerate() {
-    if row[stage_col] == Val::ZERO && row[act_col] == Val::ONE {
+  for r0 in 0..wide_rows.len() {
+    if wide_rows.cell(r0, stage_col) == Some(Val::ZERO)
+      && wide_rows.cell(r0, act_col) == Some(Val::ONE)
+    {
       let mut chain = Vec::with_capacity(stages);
       chain.push(r0);
       for s in 0..stages {
         let r = *chain.last().expect("non-empty chain");
         let want_sel = if s + 1 < stages { Val::ONE } else { Val::ZERO };
-        if wide_rows[r][sel_col] != want_sel
-          || wide_rows[r][act_col] != Val::ONE
-          || (s > 0 && wide_rows[r][recv_mult_col] != Val::ONE)
+        if wide_rows.cell(r, sel_col) != Some(want_sel)
+          || wide_rows.cell(r, act_col) != Some(Val::ONE)
+          || (s > 0 && wide_rows.cell(r, recv_mult_col) != Some(Val::ONE))
         {
           return Err(format!(
             "{}: unrolled stage {s} row {r} does not match expected body flags",
@@ -1751,7 +1852,8 @@ fn v2_unroll_instances(
           ));
         }
         if s + 1 < stages {
-          let next_payload = eval_v2_wide_nodes(g, &wide_rows[r], call_nodes);
+          let next_payload =
+            eval_v2_wide_nodes(g, wide_rows, r, call_nodes, &mut eval_scratch);
           let &next_r = by_payload.get(&next_payload).ok_or_else(|| {
             format!(
               "{}: unrolled stage {s} self-call has no callee row",
@@ -2117,16 +2219,170 @@ fn encode_v2_claims(
 // Rayon-parallelized witness packing (Option C SingleCircuit + Option B Mixed)
 // ════════════════════════════════════════════════════════════════════════════
 
+const KEY_MAP_SHARDS: usize = 64;
+
+/// Inline-first field-element key avoiding per-entry heap allocations for
+/// map tuples (`N = 8`) and chunked call payloads (`N = 16`).
+#[derive(Clone, Debug)]
+enum InlineVals<const N: usize> {
+  Inline { len: u8, data: [Val; N] },
+  Heap(Box<[Val]>),
+}
+
+impl<const N: usize> InlineVals<N> {
+  #[inline]
+  fn from_slice(src: &[Val]) -> Self {
+    if src.len() <= N
+      && let Ok(len) = u8::try_from(src.len())
+    {
+      let mut data = [Val::ZERO; N];
+      data[..src.len()].copy_from_slice(src);
+      Self::Inline { len, data }
+    } else {
+      Self::Heap(src.into())
+    }
+  }
+
+  #[inline]
+  fn as_slice(&self) -> &[Val] {
+    match self {
+      Self::Inline { len, data } => &data[..usize::from(*len)],
+      Self::Heap(b) => b,
+    }
+  }
+}
+
+impl<const N: usize> Borrow<[Val]> for InlineVals<N> {
+  #[inline]
+  fn borrow(&self) -> &[Val] {
+    self.as_slice()
+  }
+}
+
+impl<const N: usize> PartialEq for InlineVals<N> {
+  #[inline]
+  fn eq(&self, other: &Self) -> bool {
+    self.as_slice() == other.as_slice()
+  }
+}
+
+impl<const N: usize> Eq for InlineVals<N> {}
+
+impl<const N: usize> Hash for InlineVals<N> {
+  #[inline]
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.as_slice().hash(state);
+  }
+}
+
+#[inline]
+fn fx_hash_vals(vals: &[Val]) -> usize {
+  let mut h = FxHasher::default();
+  vals.hash(&mut h);
+  #[allow(clippy::cast_possible_truncation)]
+  {
+    h.finish() as usize
+  }
+}
+
+/// 64-shard parallel hash map from chunked call payload to `(global_id, first_row)`.
+struct ShardedPayloadKeyMap {
+  buckets: Vec<FxHashMap<InlineVals<16>, (Val, usize)>>,
+}
+
+impl ShardedPayloadKeyMap {
+  /// Build a sharded key map in parallel across `KEY_MAP_SHARDS` buckets from
+  /// chunk-ordered local bucket vectors, returning `(map, duplicate_row_pairs)`
+  /// where every duplicate pair `(first_row, dup_row)` matches sequential
+  /// ascending-index insertion order.
+  fn build_from_chunks(
+    chunks: Vec<Vec<Vec<(InlineVals<16>, Val, usize, usize)>>>,
+    label: &str,
+  ) -> Result<(Self, Vec<(usize, usize)>), String> {
+    let mut by_bucket: Vec<Vec<Vec<(InlineVals<16>, Val, usize, usize)>>> =
+      (0..KEY_MAP_SHARDS).map(|_| Vec::with_capacity(chunks.len())).collect();
+    for chunk in chunks {
+      for (b, vec) in chunk.into_iter().enumerate() {
+        if !vec.is_empty() {
+          by_bucket[b].push(vec);
+        }
+      }
+    }
+    let built: Result<
+      Vec<(FxHashMap<InlineVals<16>, (Val, usize)>, Vec<(usize, usize)>)>,
+      String,
+    > = by_bucket
+      .into_par_iter()
+      .map(|bucket_chunks| {
+        let cap: usize = bucket_chunks.iter().map(Vec::len).sum();
+        let mut map: FxHashMap<InlineVals<16>, (Val, usize)> =
+          FxHashMap::with_capacity_and_hasher(cap, Default::default());
+        let mut dups = Vec::new();
+        for vec in bucket_chunks {
+          for (key, id, row0, row_count) in vec {
+            if let Some(&(_, first_row)) = map.get(key.as_slice()) {
+              if row_count != 1 {
+                return Err(format!(
+                  "{label}: duplicate receive payload on multi-row unrolled instance ({row_count} rows)"
+                ));
+              }
+              dups.push((first_row, row0));
+            } else {
+              map.insert(key, (id, row0));
+            }
+          }
+        }
+        Ok((map, dups))
+      })
+      .collect();
+    let built = built?;
+    let mut buckets = Vec::with_capacity(KEY_MAP_SHARDS);
+    let mut all_dups = Vec::new();
+    for (map, dups) in built {
+      buckets.push(map);
+      all_dups.extend(dups);
+    }
+    Ok((Self { buckets }, all_dups))
+  }
+
+  #[inline]
+  fn get(&self, key: &[Val]) -> Option<&Val> {
+    let b = fx_hash_vals(key) & (KEY_MAP_SHARDS - 1);
+    self.buckets[b].get(key).map(|(id, _)| id)
+  }
+}
+
 #[derive(Default)]
 struct DemandMaps {
-  maps: FxHashMap<Vec<Val>, Val>,
+  maps: FxHashMap<InlineVals<8>, Val>,
   roms: FxHashMap<(u64, u64), Val>,
 }
 
+struct ShardPackState {
+  demand: DemandMaps,
+  vals: Vec<Val>,
+  payload: Vec<Val>,
+  tuple: Vec<Val>,
+}
+
+struct WideUnitPackState {
+  demand: DemandMaps,
+  full: Vec<Val>,
+  vals: Vec<Val>,
+  payload: Vec<Val>,
+  tuple: Vec<Val>,
+}
+
 impl DemandMaps {
-  fn merge(mut self, other: Self) -> Self {
+  fn merge(mut self, mut other: Self) -> Self {
+    if self.maps.len() < other.maps.len() {
+      std::mem::swap(&mut self.maps, &mut other.maps);
+    }
     for (k, v) in other.maps {
       *self.maps.entry(k).or_insert(Val::ZERO) += v;
+    }
+    if self.roms.len() < other.roms.len() {
+      std::mem::swap(&mut self.roms, &mut other.roms);
     }
     for (k, v) in other.roms {
       *self.roms.entry(k).or_insert(Val::ZERO) += v;
@@ -2135,7 +2391,7 @@ impl DemandMaps {
   }
 }
 
-/// Extract chunked map keys `(base_sub, full_payload) -> key` from a compact
+/// Extract chunked map keys `base_sub -> (full_payload -> key)` from a compact
 /// map fixed matrix slice (`rows` rows, `fixed_offset` inside stride `fixed_w`).
 fn extract_chunked_map_keys(
   layout: &Tiling2Layout,
@@ -2145,7 +2401,7 @@ fn extract_chunked_map_keys(
   fixed_w: usize,
   c_rows: usize,
   fixed_offset: usize,
-  out: &mut FxHashMap<(usize, Vec<Val>), Val>,
+  out: &mut FxHashMap<usize, FxHashMap<Vec<Val>, Val>>,
 ) -> Result<(), String> {
   let w = layout.shard_width;
   let mut grouped: FxHashMap<(usize, u64), Vec<(usize, Vec<Val>)>> =
@@ -2187,7 +2443,7 @@ fn extract_chunked_map_keys(
       payload.extend(chunk);
     }
     payload.truncate(plen);
-    out.insert((base_sub, payload), Val::from_u64(key_u64));
+    out.entry(base_sub).or_default().insert(payload, Val::from_u64(key_u64));
   }
   Ok(())
 }
@@ -2200,13 +2456,13 @@ fn pack_shard_circuit_parallel(
   k: usize,
   shard_index: usize,
   n_funcs: usize,
-  wide_rows: &[Vec<Val>],
+  wide_rows: &WideRowsView<'_>,
   instances: &[Vec<usize>],
   info: &V2TemplateInfo,
   copy_pad: bool,
   rbase: usize,
-  call_keys_by_callable: &FxHashMap<usize, FxHashMap<Vec<Val>, Val>>,
-  chunked_map_keys: &FxHashMap<(usize, Vec<Val>), Val>,
+  call_keys_by_callable: &FxHashMap<usize, ShardedPayloadKeyMap>,
+  chunked_map_keys: &FxHashMap<usize, FxHashMap<Vec<Val>, Val>>,
   shard_buf: &mut [Val],
   buf_stride: usize,
   col_offset: usize,
@@ -2228,9 +2484,8 @@ fn pack_shard_circuit_parallel(
       let first_inst = instances.first().ok_or_else(|| {
         format!("{chip_name}: copy padding requires at least one real instance")
       })?;
-      let refs: Vec<&[Val]> =
-        first_inst.iter().map(|&r| wide_rows[r].as_slice()).collect();
-      let mut vals = v2_eval_slots(t, &refs, wide_w, false)?;
+      let mut vals = Vec::with_capacity(t.slots.len());
+      v2_eval_slots_into(t, Some(wide_rows), first_inst, wide_w, &mut vals)?;
       if let Some(m_slot) = info.receive.mult_slot {
         vals[m_slot] = Val::ZERO;
         for (s, def) in t.slots.iter().enumerate() {
@@ -2253,7 +2508,8 @@ fn pack_shard_circuit_parallel(
       None
     };
 
-  let zero_vals = v2_eval_slots(t, &[], wide_w, true)?;
+  let mut zero_vals = Vec::with_capacity(t.slots.len());
+  v2_eval_slots_into(t, None, &[], wide_w, &mut zero_vals)?;
   let inst_stride = tr
     .checked_mul(buf_stride)
     .ok_or("shard instance buffer stride overflow")?;
@@ -2263,97 +2519,149 @@ fn pack_shard_circuit_parallel(
     .checked_add(per.checked_mul(inst_stride).ok_or("shard span overflow")?)
     .ok_or("shard end offset overflow")?;
   let region = &mut shard_buf[start..end];
+  // When padding instances use `zero_vals` (not copy-padding) and `zero_vals`
+  // writes only zeros with zero send/emit multiplicities, the pre-zeroed tail
+  // slice already holds the exact padded trace and can be skipped entirely.
+  let skip_zero_tail = pad_vals.is_none()
+    && zero_vals.iter().all(|&v| v == Val::ZERO)
+    && info
+      .chunked_sends
+      .iter()
+      .all(|s| v2_msg_mult(s.mk, s.mc, s.mult_slot, &zero_vals) == Val::ZERO)
+    && info
+      .emits
+      .iter()
+      .all(|e| v2_msg_mult(e.mk, e.mc, e.mult_slot, &zero_vals) == Val::ZERO);
+  let active_count = if skip_zero_tail {
+    instances.len().saturating_sub(shard_index * per).min(per)
+  } else {
+    per
+  };
+  if active_count == 0 {
+    return Ok(DemandMaps::default());
+  }
+  let active_region = &mut region[..active_count * inst_stride];
 
-  region
+  active_region
     .par_chunks_exact_mut(inst_stride)
     .enumerate()
-    .try_fold(DemandMaps::default, |mut demand, (i, inst_slice)| {
-      let n = shard_index * per + i;
-      let mut v = if n < instances.len() {
-        let refs: Vec<&[Val]> =
-          instances[n].iter().map(|&r| wide_rows[r].as_slice()).collect();
-        v2_eval_slots(t, &refs, wide_w, false)?
-      } else if let Some(pv) = &pad_vals {
-        pv.clone()
-      } else {
-        zero_vals.clone()
-      };
-
-      for send in &info.chunked_sends {
-        if v2_msg_mult(send.mk, send.mc, send.mult_slot, &v) == Val::ZERO {
-          v[send.key_slot] = Val::ZERO;
-          continue;
-        }
-        let payload: Vec<Val> =
-          send.payload_slots.iter().map(|&s| v[s]).collect();
-        v[send.key_slot] = if send.base_sub < n_funcs {
-          *call_keys_by_callable
-            .get(&send.base_sub)
-            .and_then(|m| m.get(&payload))
-            .ok_or_else(|| {
-              format!(
-                "{chip_name}: chunked call to callable {} has no matching callee instance",
-                send.base_sub
-              )
-            })?
+    .try_fold(
+      || ShardPackState {
+        demand: DemandMaps::default(),
+        vals: Vec::with_capacity(t.slots.len()),
+        payload: Vec::new(),
+        tuple: Vec::with_capacity(w),
+      },
+      |mut state, (i, inst_slice)| {
+        let n = shard_index * per + i;
+        if n < instances.len() {
+          v2_eval_slots_into(
+            t,
+            Some(wide_rows),
+            &instances[n],
+            wide_w,
+            &mut state.vals,
+          )?;
+        } else if let Some(pv) = &pad_vals {
+          state.vals.clear();
+          state.vals.extend_from_slice(pv);
         } else {
-          *chunked_map_keys
-            .get(&(send.base_sub, payload))
-            .ok_or_else(|| {
-              format!(
-                "{chip_name}: chunked map call to callable {} missing from compact map table",
-                send.base_sub
-              )
-            })?
-        };
-      }
+          state.vals.clear();
+          state.vals.extend_from_slice(&zero_vals);
+        }
 
-      for (r, row) in t.rows.iter().enumerate() {
-        let dst = &mut inst_slice[r * buf_stride + col_offset
-          ..r * buf_stride + col_offset + w];
-        for (j, cell_out) in dst.iter_mut().enumerate() {
-          if let Some(slot) = row.cell(j) {
-            *cell_out = v[slot];
+        for send in &info.chunked_sends {
+          if v2_msg_mult(send.mk, send.mc, send.mult_slot, &state.vals)
+            == Val::ZERO
+          {
+            state.vals[send.key_slot] = Val::ZERO;
+            continue;
+          }
+          state.payload.clear();
+          state
+            .payload
+            .extend(send.payload_slots.iter().map(|&s| state.vals[s]));
+          state.vals[send.key_slot] = if send.base_sub < n_funcs {
+            *call_keys_by_callable
+              .get(&send.base_sub)
+              .and_then(|m| m.get(state.payload.as_slice()))
+              .ok_or_else(|| {
+                format!(
+                  "{chip_name}: chunked call to callable {} has no matching callee instance",
+                  send.base_sub
+                )
+              })?
+          } else {
+            *chunked_map_keys
+              .get(&send.base_sub)
+              .and_then(|m| m.get(state.payload.as_slice()))
+              .ok_or_else(|| {
+                format!(
+                  "{chip_name}: chunked map call to callable {} missing from compact map table",
+                  send.base_sub
+                )
+              })?
+          };
+        }
+
+        for (r, row) in t.rows.iter().enumerate() {
+          let dst = &mut inst_slice[r * buf_stride + col_offset
+            ..r * buf_stride + col_offset + w];
+          for (j, cell_out) in dst.iter_mut().enumerate() {
+            if let Some(slot) = row.cell(j) {
+              *cell_out = state.vals[slot];
+            }
           }
         }
-      }
 
-      for emit in &info.emits {
-        let mult = v2_msg_mult(emit.mk, emit.mc, emit.mult_slot, &v);
-        if mult == Val::ZERO {
-          continue;
-        }
-        match emit.kind {
-          V2EmitKind::Map => {
-            let arity = if emit.is_lane { 3 } else { w - 1 };
-            let mut tuple = Vec::with_capacity(1 + arity);
-            tuple.push(Val::from_u64(emit.ts));
-            for j in 0..arity {
-              let val = emit
+        for emit in &info.emits {
+          let mult = v2_msg_mult(emit.mk, emit.mc, emit.mult_slot, &state.vals);
+          if mult == Val::ZERO {
+            continue;
+          }
+          match emit.kind {
+            V2EmitKind::Map => {
+              let arity = if emit.is_lane { 3 } else { w - 1 };
+              state.tuple.clear();
+              state.tuple.push(Val::from_u64(emit.ts));
+              for j in 0..arity {
+                let val = emit
+                  .cells
+                  .get(1 + j)
+                  .copied()
+                  .flatten()
+                  .map_or(Val::ZERO, |s| state.vals[s]);
+                state.tuple.push(val);
+              }
+              trim_trailing_zeros(&mut state.tuple);
+              if let Some(entry) =
+                state.demand.maps.get_mut(state.tuple.as_slice())
+              {
+                *entry += mult;
+              } else {
+                state
+                  .demand
+                  .maps
+                  .insert(InlineVals::<8>::from_slice(&state.tuple), mult);
+              }
+            },
+            V2EmitKind::Rom => {
+              let addr = emit
                 .cells
-                .get(1 + j)
+                .get(1)
                 .copied()
                 .flatten()
-                .map_or(Val::ZERO, |s| v[s]);
-              tuple.push(val);
-            }
-            trim_trailing_zeros(&mut tuple);
-            *demand.maps.entry(tuple).or_insert(Val::ZERO) += mult;
-          },
-          V2EmitKind::Rom => {
-            let addr = emit
-              .cells
-              .get(1)
-              .copied()
-              .flatten()
-              .map_or(Val::ZERO, |s| v[s])
-              .as_canonical_u64();
-            *demand.roms.entry((emit.ts, addr)).or_insert(Val::ZERO) += mult;
-          },
+                .map_or(Val::ZERO, |s| state.vals[s])
+                .as_canonical_u64();
+              *state.demand.roms.entry((emit.ts, addr)).or_insert(Val::ZERO) +=
+                mult;
+            },
+          }
         }
-      }
-      Ok::<DemandMaps, String>(demand)
-    })
+        Ok::<ShardPackState, String>(state)
+      },
+    )
+    .map(|res| res.map(|state| state.demand))
     .try_reduce(DemandMaps::default, |a, b| Ok(a.merge(b)))
 }
 
@@ -2368,36 +2676,43 @@ fn fill_compact_map_parallel(
   main_values: &mut [Val],
   main_stride: usize,
   main_offset: usize,
-  map_demand: &FxHashMap<Vec<Val>, Val>,
-) -> FxHashSet<Vec<Val>> {
+  map_demand: &FxHashMap<InlineVals<8>, Val>,
+) -> FxHashSet<InlineVals<8>> {
   main_values[..c_rows * main_stride]
     .par_chunks_exact_mut(main_stride)
     .enumerate()
-    .fold(FxHashSet::default, |mut matched, (r, row_out)| {
-      let f_base = r * fixed_w + fixed_offset;
-      let sel_l = fixed_values[f_base];
-      let sel_w = fixed_values[f_base + 1];
-      let code = fixed_values[f_base + 2];
-      let arity = if sel_l == Val::ONE {
-        3
-      } else if sel_w == Val::ONE {
-        w - 1
-      } else {
-        return matched;
-      };
-      let mut tuple = Vec::with_capacity(1 + arity);
-      tuple.push(code);
-      tuple.extend_from_slice(&fixed_values[f_base + 3..f_base + 3 + arity]);
-      trim_trailing_zeros(&mut tuple);
-      if let Some(&count) = map_demand.get(&tuple) {
-        row_out[main_offset] = count;
-        if count != Val::ZERO {
-          matched.insert(tuple);
+    .fold(
+      || (FxHashSet::default(), Vec::with_capacity(w)),
+      |(mut matched, mut tuple), (r, row_out)| {
+        let f_base = r * fixed_w + fixed_offset;
+        let sel_l = fixed_values[f_base];
+        let sel_w = fixed_values[f_base + 1];
+        let code = fixed_values[f_base + 2];
+        let arity = if sel_l == Val::ONE {
+          3
+        } else if sel_w == Val::ONE {
+          w - 1
+        } else {
+          return (matched, tuple);
+        };
+        tuple.clear();
+        tuple.push(code);
+        tuple.extend_from_slice(&fixed_values[f_base + 3..f_base + 3 + arity]);
+        trim_trailing_zeros(&mut tuple);
+        if let Some(&count) = map_demand.get(tuple.as_slice()) {
+          row_out[main_offset] = count;
+          if count != Val::ZERO {
+            matched.insert(InlineVals::<8>::from_slice(&tuple));
+          }
         }
+        (matched, tuple)
+      },
+    )
+    .map(|(matched, _)| matched)
+    .reduce(FxHashSet::default, |mut a, mut b| {
+      if a.len() < b.len() {
+        std::mem::swap(&mut a, &mut b);
       }
-      matched
-    })
-    .reduce(FxHashSet::default, |mut a, b| {
       a.extend(b);
       a
     })
@@ -2699,7 +3014,7 @@ pub fn pack_tiling2_witness_parallel(
   let mut circuit_callables = Vec::with_capacity(num_circuits);
   let mut callable_to_circuit: FxHashMap<usize, usize> = FxHashMap::default();
   let mut packed_chips: FxHashSet<usize> = FxHashSet::default();
-  let mut wide_rows_by_circuit: Vec<Vec<Vec<Val>>> =
+  let mut wide_rows_by_circuit: Vec<WideRowsView<'_>> =
     Vec::with_capacity(num_circuits);
   let wide_unit_specs: &[WideUnitSpec] = match &layout.kind {
     Tiling2LayoutKind::MixedCompact(mc) => &mc.wide_units,
@@ -2734,31 +3049,20 @@ pub fn pack_tiling2_witness_parallel(
     })?;
     circuit_callables.push(cid);
     if self_carrier[k] {
-      wide_rows_by_circuit.push(Vec::new());
+      wide_rows_by_circuit.push(WideRowsView { matrix, mults: Vec::new() });
       continue;
     }
     callable_to_circuit.insert(cid, k);
     packed_chips.insert(mi);
-
-    let mut rows_vec = Vec::with_capacity(matrix.unpadded_height);
-    for r in 0..matrix.unpadded_height {
-      let mult = matrix.multiplicities[r];
-      if mult >= Val::ORDER_U64 {
-        return Err(format!(
-          "chip {} row {r}: multiplicity reaches field characteristic",
-          meta.chip
-        ));
-      }
-      let mut row = Vec::with_capacity(meta.wide_width);
-      row.extend_from_slice(matrix.row(r));
-      row.push(Val::from_u64(mult));
-      rows_vec.push(row);
-    }
-    wide_rows_by_circuit.push(rows_vec);
+    wide_rows_by_circuit.push(WideRowsView::new(matrix, "chip", &meta.chip)?);
   }
 
   // Register wide unit chips (Option B) so they are recognized as packed.
-  let mut wide_unit_rows: Vec<Vec<Vec<Val>>> =
+  let wide_unit_specs: &[WideUnitSpec] = match &layout.kind {
+    Tiling2LayoutKind::MixedCompact(mc) => &mc.wide_units,
+    Tiling2LayoutKind::SingleCircuit(_) => &[],
+  };
+  let mut wide_unit_rows: Vec<WideRowsView<'_>> =
     Vec::with_capacity(wide_unit_specs.len());
   let mut wide_unit_infos: Vec<WideUnitLookupInfo> =
     Vec::with_capacity(wide_unit_specs.len());
@@ -2790,21 +3094,7 @@ pub fn pack_tiling2_witness_parallel(
       ));
     }
     packed_chips.insert(mi);
-    let mut rows_vec = Vec::with_capacity(matrix.unpadded_height);
-    for r in 0..matrix.unpadded_height {
-      let mult = matrix.multiplicities[r];
-      if mult >= Val::ORDER_U64 {
-        return Err(format!(
-          "wide unit {} row {r}: multiplicity reaches field characteristic",
-          wu.chip
-        ));
-      }
-      let mut row = Vec::with_capacity(base_w);
-      row.extend_from_slice(matrix.row(r));
-      row.push(Val::from_u64(mult));
-      rows_vec.push(row);
-    }
-    wide_unit_rows.push(rows_vec);
+    wide_unit_rows.push(WideRowsView::new(matrix, "wide unit", &wu.chip)?);
     let callable_payload_len = |sub: usize| -> Result<usize, String> {
       let in_w = checked_prog.input_width(sub).ok_or_else(|| {
         format!("wide unit {}: unknown callable id {sub} input width", wu.chip)
@@ -2915,24 +3205,26 @@ pub fn pack_tiling2_witness_parallel(
   })?;
   let entry_recv = &infos[entry_k].receive;
   let mut root_pos = None;
+  let mut root_vals = Vec::with_capacity(layout.templates[entry_k].slots.len());
   for (n, row_idxs) in instances[entry_k].iter().enumerate() {
-    let refs: Vec<&[Val]> = row_idxs
-      .iter()
-      .map(|&r| wide_rows_by_circuit[entry_k][r].as_slice())
-      .collect();
-    let vals = v2_eval_slots(
+    v2_eval_slots_into(
       &layout.templates[entry_k],
-      &refs,
+      Some(&wide_rows_by_circuit[entry_k]),
+      row_idxs,
       layout.circuits[entry_k].wide_width,
-      false,
+      &mut root_vals,
     )?;
-    if v2_msg_mult(entry_recv.mk, entry_recv.mc, entry_recv.mult_slot, &vals)
-      != Val::ZERO
+    if v2_msg_mult(
+      entry_recv.mk,
+      entry_recv.mc,
+      entry_recv.mult_slot,
+      &root_vals,
+    ) != Val::ZERO
       && entry_recv.payload_slots.len() == wide_claim.len() - 2
       && entry_recv
         .payload_slots
         .iter()
-        .map(|&s| vals[s])
+        .map(|&s| root_vals[s])
         .eq(wide_claim[2..].iter().copied())
     {
       root_pos = Some(n);
@@ -2953,7 +3245,7 @@ pub fn pack_tiling2_witness_parallel(
   // instance (keeping every duplicate row `is_active = 1` with `mult = 0` so
   // all outgoing calls/ROMs remain balanced while every caller targets one
   // unique keyed receiver).
-  let mut call_keys_by_callable: FxHashMap<usize, FxHashMap<Vec<Val>, Val>> =
+  let mut call_keys_by_callable: FxHashMap<usize, ShardedPayloadKeyMap> =
     FxHashMap::default();
   for k in 0..num_circuits {
     let recv = &infos[k].receive;
@@ -2965,64 +3257,76 @@ pub fn pack_tiling2_witness_parallel(
     let per = layout.caps[k];
     let id_base = id_bases[k];
     let ids_per_shard = layout.ids_per_shard;
-    let pairs: Result<Vec<Option<(Vec<Val>, Val, usize, usize)>>, String> = {
+    let total = instances[k].len();
+    let chunk_size =
+      (total / (rayon::current_num_threads().max(1) * 4)).max(4096);
+    let n_chunks = total.div_ceil(chunk_size).max(1);
+    let chunks: Result<
+      Vec<Vec<Vec<(InlineVals<16>, Val, usize, usize)>>>,
+      String,
+    > = {
       let wrows = &wide_rows_by_circuit[k];
-      instances[k]
-        .par_iter()
-        .enumerate()
-        .map(|(n, row_idxs)| {
-          let refs: Vec<&[Val]> =
-            row_idxs.iter().map(|&r| wrows[r].as_slice()).collect();
-          let vals = v2_eval_slots(t, &refs, wide_w, false)?;
-          if v2_msg_mult(recv.mk, recv.mc, recv.mult_slot, &vals) != Val::ZERO {
-            let payload: Vec<Val> =
-              recv.payload_slots.iter().map(|&s| vals[s]).collect();
-            let shard = u64::try_from(n / per)
-              .map_err(|e| format!("shard overflow: {e}"))?;
-            let local = u64::try_from(n % per)
-              .map_err(|e| format!("local idx overflow: {e}"))?;
-            let id = shard
-              .checked_mul(ids_per_shard)
-              .and_then(|x| x.checked_add(id_base))
-              .and_then(|x| x.checked_add(local))
-              .filter(|&x| x < Val::ORDER_U64)
-              .ok_or("global invocation id overflow")?;
-            Ok(Some((payload, Val::from_u64(id), row_idxs[0], row_idxs.len())))
-          } else {
-            Ok(None)
+      let insts = &instances[k];
+      (0..n_chunks)
+        .into_par_iter()
+        .map(|ci| {
+          let start = ci * chunk_size;
+          let end = (start + chunk_size).min(total);
+          let mut vals = Vec::with_capacity(t.slots.len());
+          let mut payload = Vec::with_capacity(recv.payload_slots.len());
+          let mut local_buckets: Vec<Vec<(InlineVals<16>, Val, usize, usize)>> =
+            (0..KEY_MAP_SHARDS).map(|_| Vec::new()).collect();
+          for (n, row_idxs) in
+            insts[start..end].iter().enumerate().map(|(o, r)| (start + o, r))
+          {
+            v2_eval_slots_into(t, Some(wrows), row_idxs, wide_w, &mut vals)?;
+            if v2_msg_mult(recv.mk, recv.mc, recv.mult_slot, &vals) != Val::ZERO
+            {
+              payload.clear();
+              payload.extend(recv.payload_slots.iter().map(|&s| vals[s]));
+              let key = InlineVals::<16>::from_slice(&payload);
+              let shard = u64::try_from(n / per)
+                .map_err(|e| format!("shard overflow: {e}"))?;
+              let local = u64::try_from(n % per)
+                .map_err(|e| format!("local idx overflow: {e}"))?;
+              let id = shard
+                .checked_mul(ids_per_shard)
+                .and_then(|x| x.checked_add(id_base))
+                .and_then(|x| x.checked_add(local))
+                .filter(|&x| x < Val::ORDER_U64)
+                .ok_or("global invocation id overflow")?;
+              let b = fx_hash_vals(key.as_slice()) & (KEY_MAP_SHARDS - 1);
+              local_buckets[b].push((
+                key,
+                Val::from_u64(id),
+                row_idxs[0],
+                row_idxs.len(),
+              ));
+            }
           }
+          Ok(local_buckets)
         })
         .collect()
     };
+    let (map, dups) = ShardedPayloadKeyMap::build_from_chunks(
+      chunks?,
+      &format!("chip {}", layout.circuits[k].chip),
+    )?;
     let wrows_mut = &mut wide_rows_by_circuit[k];
-    let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
-    let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
-      FxHashMap::default();
-    for (payload, id, row0, row_count) in pairs?.into_iter().flatten() {
-      if let Some(&first_row) = first_row_by_payload.get(&payload) {
-        if row_count != 1 {
-          return Err(format!(
-            "chip {}: duplicate receive payload on multi-row unrolled instance ({row_count} rows)",
+    for (first_row, dup_row) in dups {
+      let first_m = wrows_mut.mults[first_row].as_canonical_u64();
+      let dup_m = wrows_mut.mults[dup_row].as_canonical_u64();
+      let sum = first_m
+        .checked_add(dup_m)
+        .filter(|&s| s < Val::ORDER_U64)
+        .ok_or_else(|| {
+          format!(
+            "chip {}: consolidated receive multiplicity overflows Goldilocks modulus",
             layout.circuits[k].chip
-          ));
-        }
-        let first_m = wrows_mut[first_row][wide_w - 1].as_canonical_u64();
-        let dup_m = wrows_mut[row0][wide_w - 1].as_canonical_u64();
-        let sum = first_m
-          .checked_add(dup_m)
-          .filter(|&s| s < Val::ORDER_U64)
-          .ok_or_else(|| {
-            format!(
-              "chip {}: consolidated receive multiplicity overflows Goldilocks modulus",
-              layout.circuits[k].chip
-            )
-          })?;
-        wrows_mut[first_row][wide_w - 1] = Val::from_u64(sum);
-        wrows_mut[row0][wide_w - 1] = Val::ZERO;
-      } else {
-        first_row_by_payload.insert(payload.clone(), row0);
-        map.insert(payload, id);
-      }
+          )
+        })?;
+      wrows_mut.mults[first_row] = Val::from_u64(sum);
+      wrows_mut.mults[dup_row] = Val::ZERO;
     }
     call_keys_by_callable.insert(circuit_callables[k], map);
   }
@@ -3033,46 +3337,61 @@ pub fn pack_tiling2_witness_parallel(
       continue;
     };
     let g = &wu.eval_graph;
-    let pairs: Vec<Option<(Vec<Val>, Val, usize)>> = wu_rows
-      .par_iter()
-      .enumerate()
-      .map(|(r, base_row)| {
-        let mut full = vec![Val::ZERO; g.width + g.fixed_width];
-        full[..base_row.len()].copy_from_slice(base_row);
-        full[g.width] = Val::from_u64(wu.key_base + r as u64);
-        let vals = eval_v2_wide_all(g, &full);
-        if vals[mult_node] != Val::ZERO {
-          let payload: Vec<Val> =
-            payload_nodes.iter().map(|&idx| vals[idx]).collect();
-          Some((payload, Val::from_u64(wu.key_base + r as u64), r))
-        } else {
-          None
+    let full_len = g.width + g.fixed_width;
+    let wu_rows_ref: &WideRowsView<'_> = wu_rows;
+    let total = wu_rows_ref.len();
+    let chunk_size =
+      (total / (rayon::current_num_threads().max(1) * 4)).max(4096);
+    let n_chunks = total.div_ceil(chunk_size).max(1);
+    let chunks: Vec<Vec<Vec<(InlineVals<16>, Val, usize, usize)>>> = (0
+      ..n_chunks)
+      .into_par_iter()
+      .map(|ci| {
+        let start = ci * chunk_size;
+        let end = (start + chunk_size).min(total);
+        let mut full = vec![Val::ZERO; full_len];
+        let mut vals = Vec::with_capacity(g.nodes.len());
+        let mut payload = Vec::with_capacity(payload_nodes.len());
+        let mut local_buckets: Vec<Vec<(InlineVals<16>, Val, usize, usize)>> =
+          (0..KEY_MAP_SHARDS).map(|_| Vec::new()).collect();
+        for r in start..end {
+          wu_rows_ref.copy_row_into(r, &mut full);
+          full[g.width] = Val::from_u64(wu.key_base + r as u64);
+          eval_v2_wide_into(g, &full, &mut vals);
+          if vals[mult_node] != Val::ZERO {
+            payload.clear();
+            payload.extend(payload_nodes.iter().map(|&idx| vals[idx]));
+            let key = InlineVals::<16>::from_slice(&payload);
+            let b = fx_hash_vals(key.as_slice()) & (KEY_MAP_SHARDS - 1);
+            local_buckets[b].push((
+              key,
+              Val::from_u64(wu.key_base + r as u64),
+              r,
+              1,
+            ));
+          }
         }
+        local_buckets
       })
       .collect();
-    let mut map: FxHashMap<Vec<Val>, Val> = FxHashMap::default();
-    let mut first_row_by_payload: FxHashMap<Vec<Val>, usize> =
-      FxHashMap::default();
-    for (payload, id, r) in pairs.into_iter().flatten() {
-      if let Some(&first_r) = first_row_by_payload.get(&payload) {
-        let m_idx = wu_rows[r].len() - 1;
-        let first_m = wu_rows[first_r][m_idx].as_canonical_u64();
-        let dup_m = wu_rows[r][m_idx].as_canonical_u64();
-        let sum = first_m
-          .checked_add(dup_m)
-          .filter(|&s| s < Val::ORDER_U64)
-          .ok_or_else(|| {
-            format!(
-              "wide unit {}: consolidated receive multiplicity overflows Goldilocks modulus",
-              wu.chip
-            )
-          })?;
-        wu_rows[first_r][m_idx] = Val::from_u64(sum);
-        wu_rows[r][m_idx] = Val::ZERO;
-      } else {
-        first_row_by_payload.insert(payload.clone(), r);
-        map.insert(payload, id);
-      }
+    let (map, dups) = ShardedPayloadKeyMap::build_from_chunks(
+      chunks,
+      &format!("wide unit {}", wu.chip),
+    )?;
+    for (first_r, dup_r) in dups {
+      let first_m = wu_rows.mults[first_r].as_canonical_u64();
+      let dup_m = wu_rows.mults[dup_r].as_canonical_u64();
+      let sum = first_m
+        .checked_add(dup_m)
+        .filter(|&s| s < Val::ORDER_U64)
+        .ok_or_else(|| {
+          format!(
+            "wide unit {}: consolidated receive multiplicity overflows Goldilocks modulus",
+            wu.chip
+          )
+        })?;
+      wu_rows.mults[first_r] = Val::from_u64(sum);
+      wu_rows.mults[dup_r] = Val::ZERO;
     }
     call_keys_by_callable.insert(wu_info.callable_id, map);
   }
@@ -3084,7 +3403,7 @@ pub fn pack_tiling2_witness_parallel(
       .iter()
       .any(|wi| wi.chunked_sends.iter().any(|s| s.1 >= n_funcs));
 
-  let mut chunked_map_keys: FxHashMap<(usize, Vec<Val>), Val> =
+  let mut chunked_map_keys: FxHashMap<usize, FxHashMap<Vec<Val>, Val>> =
     FxHashMap::default();
 
   match (&layout.kind, fixed) {
@@ -3251,76 +3570,119 @@ pub fn pack_tiling2_witness_parallel(
         let target_h = target_heights[layout.shards + wi];
         let mw = wu.circuit.main_width;
         let g = &wu.eval_graph;
+        let full_len = g.width + g.fixed_width;
+        let has_chunked_sends = !wu_info.chunked_sends.is_empty();
+        let has_emits = !wu_info.emits.is_empty();
+        let need_eval = has_chunked_sends || has_emits;
         let mut buf = Val::zero_vec(
           target_h.checked_mul(mw).ok_or("wide unit main matrix overflow")?,
         );
         let d = buf[..wu_rows.len() * mw]
           .par_chunks_exact_mut(mw)
           .enumerate()
-          .try_fold(DemandMaps::default, |mut demand, (r, row_out)| {
-            let base = &wu_rows[r];
-            row_out[..base.len()].copy_from_slice(base);
-            let mut full = vec![Val::ZERO; g.width + g.fixed_width];
-            full[..mw].copy_from_slice(row_out);
-            full[g.width] = Val::from_u64(wu.key_base + r as u64);
-            let vals = eval_v2_wide_all(g, &full);
-
-            for &(key_col, base_sub, mult_node, ref payload_nodes) in
-              &wu_info.chunked_sends
-            {
-              if vals[mult_node] == Val::ZERO {
-                row_out[key_col] = Val::ZERO;
-                continue;
-              }
-              let payload: Vec<Val> =
-                payload_nodes.iter().map(|&idx| vals[idx]).collect();
-              row_out[key_col] = if base_sub < n_funcs {
-                *call_keys_by_callable
-                  .get(&base_sub)
-                  .and_then(|m| m.get(&payload))
-                  .ok_or_else(|| {
-                    format!(
-                      "wide unit {}: chunked call to callable {base_sub} missing callee",
-                      wu.chip
-                    )
-                  })?
+          .try_fold(
+            || WideUnitPackState {
+              demand: DemandMaps::default(),
+              full: if need_eval {
+                vec![Val::ZERO; full_len]
               } else {
-                *chunked_map_keys
-                  .get(&(base_sub, payload))
-                  .ok_or_else(|| {
-                    format!(
-                      "wide unit {}: chunked map call to {base_sub} missing",
-                      wu.chip
-                    )
-                  })?
-              };
-            }
-
-            // Re-evaluate with key columns populated for emit tallying.
-            full[..mw].copy_from_slice(row_out);
-            let vals = eval_v2_wide_all(g, &full);
-            for &(is_rom, code, _is_lane, mult_node, ref arg_nodes) in
-              &wu_info.emits
-            {
-              let mult = vals[mult_node];
-              if mult == Val::ZERO {
-                continue;
-              }
-              if is_rom {
-                let addr = arg_nodes
-                  .get(1)
-                  .map_or(Val::ZERO, |&idx| vals[idx])
-                  .as_canonical_u64();
-                *demand.roms.entry((code, addr)).or_insert(Val::ZERO) += mult;
+                Vec::new()
+              },
+              vals: if need_eval {
+                Vec::with_capacity(g.nodes.len())
               } else {
-                let mut tuple: Vec<Val> =
-                  arg_nodes.iter().map(|&idx| vals[idx]).collect();
-                trim_trailing_zeros(&mut tuple);
-                *demand.maps.entry(tuple).or_insert(Val::ZERO) += mult;
+                Vec::new()
+              },
+              payload: Vec::new(),
+              tuple: Vec::new(),
+            },
+            |mut state, (r, row_out)| {
+              wu_rows.copy_row_into(r, row_out);
+              if !need_eval {
+                return Ok::<WideUnitPackState, String>(state);
               }
-            }
-            Ok::<DemandMaps, String>(demand)
-          })
+              state.full[..mw].copy_from_slice(row_out);
+              state.full[g.width] = Val::from_u64(wu.key_base + r as u64);
+              eval_v2_wide_into(g, &state.full, &mut state.vals);
+
+              if has_chunked_sends {
+                for &(key_col, base_sub, mult_node, ref payload_nodes) in
+                  &wu_info.chunked_sends
+                {
+                  if state.vals[mult_node] == Val::ZERO {
+                    row_out[key_col] = Val::ZERO;
+                    continue;
+                  }
+                  state.payload.clear();
+                  state
+                    .payload
+                    .extend(payload_nodes.iter().map(|&idx| state.vals[idx]));
+                  row_out[key_col] = if base_sub < n_funcs {
+                    *call_keys_by_callable
+                      .get(&base_sub)
+                      .and_then(|m| m.get(state.payload.as_slice()))
+                      .ok_or_else(|| {
+                        format!(
+                          "wide unit {}: chunked call to callable {base_sub} missing callee",
+                          wu.chip
+                        )
+                      })?
+                  } else {
+                    *chunked_map_keys
+                      .get(&base_sub)
+                      .and_then(|m| m.get(state.payload.as_slice()))
+                      .ok_or_else(|| {
+                        format!(
+                          "wide unit {}: chunked map call to {base_sub} missing",
+                          wu.chip
+                        )
+                      })?
+                  };
+                }
+
+                // Re-evaluate with key columns populated for emit tallying.
+                if has_emits {
+                  state.full[..mw].copy_from_slice(row_out);
+                  eval_v2_wide_into(g, &state.full, &mut state.vals);
+                }
+              }
+
+              for &(is_rom, code, _is_lane, mult_node, ref arg_nodes) in
+                &wu_info.emits
+              {
+                let mult = state.vals[mult_node];
+                if mult == Val::ZERO {
+                  continue;
+                }
+                if is_rom {
+                  let addr = arg_nodes
+                    .get(1)
+                    .map_or(Val::ZERO, |&idx| state.vals[idx])
+                    .as_canonical_u64();
+                  *state.demand.roms.entry((code, addr)).or_insert(Val::ZERO) +=
+                    mult;
+                } else {
+                  state.tuple.clear();
+                  state
+                    .tuple
+                    .extend(arg_nodes.iter().map(|&idx| state.vals[idx]));
+                  trim_trailing_zeros(&mut state.tuple);
+                  if let Some(entry) =
+                    state.demand.maps.get_mut(state.tuple.as_slice())
+                  {
+                    *entry += mult;
+                  } else {
+                    state
+                      .demand
+                      .maps
+                      .insert(InlineVals::<8>::from_slice(&state.tuple), mult);
+                  }
+                }
+              }
+              Ok::<WideUnitPackState, String>(state)
+            },
+          )
+          .map(|res| res.map(|state| state.demand))
           .try_reduce(DemandMaps::default, |a, b| Ok(a.merge(b)))?;
         total_demand = total_demand.merge(d);
         traces.push(RowMajorMatrix::new(buf, mw));
@@ -3383,7 +3745,7 @@ pub fn pack_tiling2_witness_parallel(
 
 fn verify_demands_matched(
   demand: &DemandMaps,
-  matched_maps: &FxHashSet<Vec<Val>>,
+  matched_maps: &FxHashSet<InlineVals<8>>,
   matched_roms: &FxHashSet<(u64, u64)>,
 ) -> Result<(), String> {
   let unmatched_maps = demand
@@ -3497,6 +3859,18 @@ fn choose_lookup_group_size(
   1
 }
 
+fn pad_zero_rows_owned(
+  mut mat: RowMajorMatrix<Val>,
+  target_rows: usize,
+) -> RowMajorMatrix<Val> {
+  let w = mat.width();
+  let target_len = target_rows * w;
+  if mat.values.len() < target_len {
+    mat.values.resize(target_len, Val::ZERO);
+  }
+  mat
+}
+
 fn pad_zero_rows(
   mat: &RowMajorMatrix<Val>,
   target_rows: usize,
@@ -3580,6 +3954,19 @@ fn check_all_preprocessed_active<C: ProofConfig>(
   Ok(())
 }
 
+fn unpinned_ep1_preset_name(
+  preset: stark_key::security::ProvedPreset,
+) -> &'static str {
+  use stark_key::security::ProvedPreset;
+  match preset {
+    ProvedPreset::Ep1Fast => "COMPACT_400KB_FAST",
+    ProvedPreset::Ep1BalancedLb5 => "COMPACT_400KB_BALANCED_LB5",
+    ProvedPreset::Ep1FastLb5 => "COMPACT_400KB_FAST_LB5",
+    ProvedPreset::Ep1UltraZkLb5 => "ULTRA_COMPACT_400KB_ZK_LB5",
+    _ => "unpinned-only EP1 preset",
+  }
+}
+
 impl Tiling2OuterBackend {
   /// Build a [`Tiling2OuterBackend`] from a parsed [`Tiling2Layout`] and its
   /// loaded [`Tiling2FixedMatrices`].
@@ -3591,17 +3978,18 @@ impl Tiling2OuterBackend {
     if config.enforce_security_floor {
       config.params.check_for_pinning(config.stage_1_pinning)?;
     } else if config.stage_1_pinning
-      && stark_key::security::match_proved_preset(
+      && let Some(p) = stark_key::security::match_proved_preset(
         &config.params.commitment(),
         &config.params.fri(),
-      ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+      )
+      && !p.supports_pinning()
     {
-      return Err(
-        "COMPACT_400KB_FAST is rejected with stage_1_pinning = true \
-         (CertiFRI Preset.pinned .fast = false); use COMPACT_400KB_BALANCED or \
-         ULTRA_COMPACT_400KB_ZK"
-          .into(),
-      );
+      return Err(format!(
+        "{} (unpinned-only EP1 preset) is rejected with stage_1_pinning = true \
+         (CertiFRI Preset.pinned = false); use COMPACT_400KB_BALANCED or \
+         ULTRA_COMPACT_400KB_ZK",
+        unpinned_ep1_preset_name(p),
+      ));
     }
     if config.mode.is_zk() && config.params.log_blowup < 3 {
       return Err(format!(
@@ -3631,7 +4019,7 @@ impl Tiling2OuterBackend {
     let mut shard_prep_shared: Option<Arc<RowMajorMatrix<Val>>> = None;
     let mut shard_inputs = 0..0;
 
-    match (&layout.kind, &fixed) {
+    match (&layout.kind, &mut fixed) {
       (
         Tiling2LayoutKind::SingleCircuit(sc),
         Tiling2FixedMatrices::SingleCircuit(fmat),
@@ -3702,12 +4090,20 @@ impl Tiling2OuterBackend {
         };
         let shard_log = align_log(shard_raw_log);
         let shard_h = 1usize << shard_log;
-        shard_prep_shared = Some(Arc::new(pad_zero_rows(shard_fixed, shard_h)));
-        shard_inputs = inputs.len()..inputs.len() + mc.narrow_circuits.len();
+        let owned_shard =
+          std::mem::replace(shard_fixed, RowMajorMatrix::new(Vec::new(), 0));
+        let mut single_shard_prep = if mc.narrow_circuits.len() == 1 {
+          Some(pad_zero_rows_owned(owned_shard, shard_h))
+        } else {
+          shard_prep_shared =
+            Some(Arc::new(pad_zero_rows_owned(owned_shard, shard_h)));
+          shard_inputs = inputs.len()..inputs.len() + mc.narrow_circuits.len();
+          None
+        };
         for (k, nc) in mc.narrow_circuits.iter().enumerate() {
           let mut ci = CircuitInputs {
             main_width: nc.main_width,
-            preprocessed: None,
+            preprocessed: single_shard_prep.take(),
             constraints: nc.constraints.clone(),
             ext_constraints: Vec::new(),
             lookups: nc.lookups.clone(),
@@ -3844,6 +4240,13 @@ impl Tiling2OuterBackend {
       if let Some(dir) = &config.spill_dir {
         sc = sc.with_disk_spill(dir.clone());
       }
+      #[cfg(feature = "cuda")]
+      if device.is_some()
+        && config.spill_dir.is_none()
+        && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
+      {
+        sc = sc.with_lde_storage(multi_stark::cuda::LdeStorage::Recompute);
+      }
       let (mut sys, pk) = match &cache {
         Some(c) => c.new_system(sc, inputs.map(owned_circuit_input)),
         None => System::new_shared(sc, inputs),
@@ -3870,6 +4273,13 @@ impl Tiling2OuterBackend {
       }
       if let Some(dir) = &config.spill_dir {
         sc = sc.with_disk_spill(dir.clone());
+      }
+      #[cfg(feature = "cuda")]
+      if device.is_some()
+        && config.spill_dir.is_none()
+        && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
+      {
+        sc = sc.with_lde_storage(multi_stark::cuda::LdeStorage::Recompute);
       }
       let (mut sys, pk) = match &cache {
         Some(c) => c.new_system(sc, inputs.map(owned_circuit_input)),
@@ -3958,13 +4368,18 @@ impl Tiling2OuterBackend {
   }
 
   pub fn min_log_degree(&self) -> usize {
+    self.min_log_degree_for(self.config.params)
+  }
+
+  /// Minimum ZK log degree for `params` (0 for transparent backends).
+  pub fn min_log_degree_for(&self, params: OuterFriParams) -> usize {
     if !self.config.mode.is_zk() {
       return 0;
     }
     let arity_min = stark_key::security::min_zk_log_degree_for_arity(
-      self.config.params.num_queries,
+      params.num_queries,
       3,
-      self.config.params.max_log_arity,
+      params.max_log_arity,
     );
     match &self.system {
       Tiling2OuterSystem::Transparent { .. } => 0,
@@ -3974,9 +4389,50 @@ impl Tiling2OuterBackend {
     }
   }
 
+  /// Whether this unpinned outer backend's compiled `System` and preprocessed
+  /// commitment are identical to one built for `(mode, params)` (which only
+  /// depends on `mode`, `log_blowup`, `cap_height`, `max_log_arity`,
+  /// `log_final_poly_len`, and — for ZK — `min_log_degree`, not on
+  /// `num_queries` or PoW bits).
+  pub fn setup_compatible_with(
+    &self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+  ) -> bool {
+    if self.config.stage_1_pinning || self.config.mode != mode {
+      return false;
+    }
+    let cur = self.config.params;
+    if cur.log_blowup != params.log_blowup
+      || cur.cap_height != params.cap_height
+      || cur.max_log_arity != params.max_log_arity
+      || cur.log_final_poly_len != params.log_final_poly_len
+    {
+      return false;
+    }
+    !mode.is_zk() || self.min_log_degree() == self.min_log_degree_for(params)
+  }
+
   pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
-    let cp = self.config.params.commitment();
-    let fp = self.config.params.fri();
+    self.verifying_key_bytes_for(self.config.params)
+  }
+
+  /// Serialize the verifying key for `params` when its setup parameters match
+  /// this backend (see [`Self::setup_compatible_with`]).
+  pub fn verifying_key_bytes_for(
+    &self,
+    params: OuterFriParams,
+  ) -> Result<Vec<u8>, String> {
+    if params != self.config.params
+      && !self.setup_compatible_with(self.config.mode, params)
+    {
+      return Err(format!(
+        "tiling2 backend setup ({:?}, {:?}) is not compatible with {:?}",
+        self.config.mode, self.config.params, params
+      ));
+    }
+    let cp = params.commitment();
+    let fp = params.fri();
     match &self.system {
       Tiling2OuterSystem::Transparent { system, .. } => {
         stark_key::try_to_bytes(system, cp, fp)
@@ -4134,16 +4590,16 @@ impl Tiling2OuterBackend {
     }
     if self.config.enforce_security_floor {
       self.config.params.check_pinned()?;
-    } else if stark_key::security::match_proved_preset(
+    } else if let Some(p) = stark_key::security::match_proved_preset(
       &self.config.params.commitment(),
       &self.config.params.fri(),
-    ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    ) && !p.supports_pinning()
     {
-      return Err(
-        "prove_batch_packed rejects COMPACT_400KB_FAST with stage_1_pinning = true; \
-         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK"
-          .into(),
-      );
+      return Err(format!(
+        "prove_batch_packed rejects {} (unpinned-only EP1 preset) with stage_1_pinning = true; \
+         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK",
+        unpinned_ep1_preset_name(p),
+      ));
     }
     if drop_key_after_prove {
       self.release_fixed_witness_tables();
@@ -4261,16 +4717,16 @@ impl Tiling2OuterBackend {
     }
     if self.config.enforce_security_floor {
       self.config.params.check_pinned()?;
-    } else if stark_key::security::match_proved_preset(
+    } else if let Some(p) = stark_key::security::match_proved_preset(
       &self.config.params.commitment(),
       &self.config.params.fri(),
-    ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    ) && !p.supports_pinning()
     {
-      return Err(
-        "prove_batch_execution rejects COMPACT_400KB_FAST with stage_1_pinning = true; \
-         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK"
-          .into(),
-      );
+      return Err(format!(
+        "prove_batch_execution rejects {} (unpinned-only EP1 preset) with stage_1_pinning = true; \
+         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK",
+        unpinned_ep1_preset_name(p),
+      ));
     }
     let (traces, narrow_claims) =
       self.pack_witness(plan, record, trace, wide_claim)?;
@@ -4547,9 +5003,11 @@ fn check_outer_numeric_admission(
     return Err("outer VK must contain at least one circuit".into());
   }
   // Mirrors `OuterCompact.outerBounds` (`shards=1, claims=4, messages=0, len=64`),
-  // `Preset.ultraZk.listBound = 10` (upper-bounding `balanced=8`, `fast=8`, `ultra=10`),
-  // and CertiFRI `Admissible.numericOk` / `Admissible.numericOkZk`.
-  const OUTER_LIST_SIZE: u128 = 10;
+  // `Preset.ultraZk.listBound = 10` for `lb = 4` (upper-bounding `balanced=8`,
+  // `fast=8`, `ultra=10`) and `Preset.ultraZkLb5.listBound = 13` for `lb = 5`
+  // (upper-bounding `balancedLb5=12`, `fastLb5=12`, `ultraLb5=13`), and
+  // CertiFRI `Admissible.numericOk` / `Admissible.numericOkZk`.
+  let outer_list_size: u128 = if log_blowup >= 5 { 13 } else { 10 };
   const OUTER_SHARDS: u128 = 1;
   const OUTER_CLAIMS: u128 = 4;
   const OUTER_MIN_LEN: u128 = 64;
@@ -4588,7 +5046,7 @@ fn check_outer_numeric_admission(
     })
     .max()
     .unwrap_or(0);
-  if OUTER_LIST_SIZE.saturating_mul(constraint_bound.saturating_sub(1))
+  if outer_list_size.saturating_mul(constraint_bound.saturating_sub(1))
     > round_budget
   {
     return Err(format!(
@@ -4645,7 +5103,7 @@ fn check_outer_numeric_admission(
       .saturating_mul(pow2(max_log_degree.saturating_add(log_blowup)))
   };
   let zeta_round =
-    OUTER_LIST_SIZE.saturating_mul(zeta_bound).saturating_add(coset_bound);
+    outer_list_size.saturating_mul(zeta_bound).saturating_add(coset_bound);
   if zeta_round > round_budget {
     return Err(format!(
       "outer VK zetaBound {zeta_bound} (round total {zeta_round}) exceeds ROUND_BUDGET {round_budget}"
@@ -4663,14 +5121,14 @@ fn check_outer_numeric_admission(
       pow2(max_log_degree).saturating_mul(c.graph.lookups.len() as u128),
     )
   });
-  if OUTER_LIST_SIZE.saturating_mul(2u128.saturating_mul(item_bound))
+  if outer_list_size.saturating_mul(2u128.saturating_mul(item_bound))
     > round_budget
   {
     return Err(format!(
       "outer VK itemBound {item_bound} exceeds ROUND_BUDGET {round_budget}"
     ));
   }
-  if OUTER_LIST_SIZE
+  if outer_list_size
     .saturating_mul(2u128.saturating_mul(item_bound).saturating_mul(len_bound))
     > round_budget
   {
@@ -7060,5 +7518,280 @@ mod tests {
       ..artifact
     };
     assert!(function_has_depth(&bad).is_err());
+  }
+
+  #[test]
+  fn read_fixed_block_prefix_decodes_all_lengths_and_validates() {
+    let encode_block = |rows: u64, width: u64, entries: &[(u8, &[u8])]| {
+      let mut buf = Vec::new();
+      buf.extend_from_slice(FIXED_MAGIC);
+      buf.extend_from_slice(&rows.to_le_bytes());
+      buf.extend_from_slice(&width.to_le_bytes());
+      for &(len, payload) in entries {
+        buf.push(len);
+        buf.extend_from_slice(payload);
+      }
+      buf
+    };
+
+    let max_field = (Val::ORDER_U64 - 1).to_le_bytes();
+    let entries: Vec<(u8, Vec<u8>, u64)> = vec![
+      (0, vec![], 0),
+      (1, vec![0x7f], 0x7f),
+      (2, vec![0x34, 0x12], 0x1234),
+      (3, vec![0x56, 0x34, 0x12], 0x12_3456),
+      (4, vec![0x78, 0x56, 0x34, 0x12], 0x1234_5678),
+      (5, vec![0x9a, 0x78, 0x56, 0x34, 0x12], 0x12_3456_789a),
+      (6, vec![0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12], 0x1234_5678_9abc),
+      (
+        7,
+        vec![0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12],
+        0x0012_3456_789a_bcde,
+      ),
+      (8, max_field.to_vec(), Val::ORDER_U64 - 1),
+      (1, vec![0x00], 0),
+    ];
+    let raw_pairs: Vec<(u8, &[u8])> =
+      entries.iter().map(|(l, b, _)| (*l, b.as_slice())).collect();
+    let mut bytes = encode_block(2, 5, &raw_pairs);
+    let expected_used = bytes.len();
+    bytes.extend_from_slice(&[0xaa, 0xbb]);
+
+    let (mat, used) = read_fixed_block_prefix(&bytes).unwrap();
+    assert_eq!(used, expected_used);
+    assert_eq!(mat.height(), 2);
+    assert_eq!(mat.width(), 5);
+    let expected_vals: Vec<Val> =
+      entries.iter().map(|(_, _, v)| Val::from_u64(*v)).collect();
+    assert_eq!(mat.values, expected_vals);
+
+    // Trailing bytes rejected by read_single_fixed_block.
+    assert!(read_single_fixed_block(&bytes, 2, 5).is_err());
+    assert_eq!(
+      read_single_fixed_block(&bytes[..expected_used], 2, 5).unwrap().values,
+      expected_vals
+    );
+
+    // Non-canonical Goldilocks value (>= Val::ORDER_U64) rejected.
+    let mod_bytes = Val::ORDER_U64.to_le_bytes();
+    let bad_mod = encode_block(1, 1, &[(8, &mod_bytes)]);
+    assert!(
+      read_fixed_block_prefix(&bad_mod)
+        .unwrap_err()
+        .contains("Goldilocks modulus")
+    );
+
+    // Length > 8 rejected.
+    let bad_len = encode_block(1, 1, &[(9, &[0; 9])]);
+    assert!(
+      read_fixed_block_prefix(&bad_len).unwrap_err().contains("malformed")
+    );
+
+    // Truncated entry payload rejected.
+    let bad_trunc = encode_block(1, 1, &[(4, &[1, 2])]);
+    assert!(
+      read_fixed_block_prefix(&bad_trunc).unwrap_err().contains("malformed")
+    );
+  }
+
+  #[test]
+  fn wide_rows_view_and_eval_into_reuse_buffers_exactly() {
+    let matrix = TraceMatrix {
+      chip: "test_chip".into(),
+      width: 2,
+      height: 4,
+      unpadded_height: 3,
+      values: vec![
+        Val::from_u64(3),
+        Val::from_u64(5),
+        Val::from_u64(7),
+        Val::from_u64(11),
+        Val::from_u64(13),
+        Val::from_u64(17),
+        Val::ZERO,
+        Val::ZERO,
+      ],
+      multiplicities: vec![1, 2, 0, 0],
+    };
+    let view = WideRowsView::new(&matrix, "chip", "test_chip").unwrap();
+    assert_eq!(view.len(), 3);
+    assert_eq!(view.cell(0, 0), Some(Val::from_u64(3)));
+    assert_eq!(view.cell(0, 1), Some(Val::from_u64(5)));
+    assert_eq!(view.cell(0, 2), Some(Val::from_u64(1)));
+    assert_eq!(view.cell(0, 3), None);
+    assert_eq!(view.cell(3, 0), None);
+
+    let tmpl = V2Template {
+      slots: vec![
+        V2Slot::Column(0),
+        V2Slot::Column(1),
+        V2Slot::Column(2),
+        V2Slot::Sum {
+          k: Val::from_u64(1),
+          terms: vec![
+            V2Term::Prod(Val::from_u64(2), 0, 1),
+            V2Term::Lin(Val::ONE, 2),
+          ],
+        },
+      ],
+      rows: Vec::new(),
+    };
+    let mut slot_vals = Vec::new();
+    for (r, expected_sum) in [
+      (0usize, 1 + 2 * 3 * 5 + 1),
+      (1, 1 + 2 * 7 * 11 + 2),
+      (2, 1 + 2 * 13 * 17),
+    ] {
+      v2_eval_slots_into(&tmpl, Some(&view), &[r], 3, &mut slot_vals).unwrap();
+      assert_eq!(slot_vals[3], Val::from_u64(expected_sum));
+    }
+
+    let graph = V2WideGraph {
+      width: 3,
+      fixed_width: 1,
+      nodes: vec![
+        V2WideNode::Var(0),
+        V2WideNode::Var(1),
+        V2WideNode::Var(2),
+        V2WideNode::Var(3),
+        V2WideNode::Mul(0, 1),
+        V2WideNode::Add(4, 2),
+        V2WideNode::Add(5, 3),
+      ],
+      lookups: Vec::new(),
+    };
+    let mut full = vec![Val::ZERO; 4];
+    let mut wide_vals = Vec::new();
+    for (r, key) in [(0usize, 100u64), (1, 101), (2, 102)] {
+      view.copy_row_into(r, &mut full);
+      full[3] = Val::from_u64(key);
+      eval_v2_wide_into(&graph, &full, &mut wide_vals);
+      let a = matrix.row(r)[0].as_canonical_u64();
+      let b = matrix.row(r)[1].as_canonical_u64();
+      let m = matrix.multiplicities[r];
+      assert_eq!(wide_vals[6], Val::from_u64(a * b + m + key));
+    }
+  }
+
+  #[test]
+  fn inline_vals_and_sharded_key_map_preserve_exact_lookup_and_dedup() {
+    let short: Vec<Val> = (1..=10).map(Val::from_u64).collect();
+    let long: Vec<Val> = (1..=20).map(Val::from_u64).collect();
+    let k_short = InlineVals::<16>::from_slice(&short);
+    let k_long = InlineVals::<16>::from_slice(&long);
+    assert!(matches!(k_short, InlineVals::Inline { .. }));
+    assert!(matches!(k_long, InlineVals::Heap(_)));
+    assert_eq!(k_short.as_slice(), short.as_slice());
+    assert_eq!(k_long.as_slice(), long.as_slice());
+
+    let mut chunk0: Vec<Vec<(InlineVals<16>, Val, usize, usize)>> =
+      (0..KEY_MAP_SHARDS).map(|_| Vec::new()).collect();
+    let mut chunk1: Vec<Vec<(InlineVals<16>, Val, usize, usize)>> =
+      (0..KEY_MAP_SHARDS).map(|_| Vec::new()).collect();
+    let b_short = fx_hash_vals(&short) & (KEY_MAP_SHARDS - 1);
+    let b_long = fx_hash_vals(&long) & (KEY_MAP_SHARDS - 1);
+    chunk0[b_short].push((k_short.clone(), Val::from_u64(10), 2, 1));
+    chunk0[b_long].push((k_long.clone(), Val::from_u64(20), 5, 1));
+    // Duplicate of `short` in later chunk must map to row 2's id (10) and record (2, 9).
+    chunk1[b_short].push((k_short, Val::from_u64(99), 9, 1));
+
+    let (map, dups) =
+      ShardedPayloadKeyMap::build_from_chunks(vec![chunk0, chunk1], "test")
+        .unwrap();
+    assert_eq!(map.get(&short), Some(&Val::from_u64(10)));
+    assert_eq!(map.get(&long), Some(&Val::from_u64(20)));
+    assert_eq!(map.get(&[Val::from_u64(42)]), None);
+    assert_eq!(dups, vec![(2, 9)]);
+  }
+
+  #[test]
+  fn verifying_key_bytes_for_matches_fresh_backend_across_profiles() {
+    let rows = 512usize;
+    let mk_layout = || Tiling2Layout {
+      shard_width: 20,
+      shards: 1,
+      shard_fixed_width: 0,
+      caps: vec![],
+      places: rows,
+      ids_per_shard: 1,
+      bound: 1,
+      request: vec![vec![Val::ONE; 20]],
+      code_to_bus: FxHashMap::default(),
+      bus_to_code: FxHashMap::default(),
+      circuits: vec![],
+      templates: vec![],
+      compact: vec![],
+      artifact_blake3: None,
+      kind: Tiling2LayoutKind::SingleCircuit(SingleCircuitSpec {
+        rows,
+        main_width: 2,
+        fixed_width: 1,
+        constituents: Vec::new(),
+        circuit: ParsedCircuit {
+          main_width: 2,
+          fixed_width: 1,
+          constraints: vec![Expr::main(0) - Expr::main(1)],
+          lookups: Vec::new(),
+        },
+      }),
+    };
+    let mk_fixed = || {
+      Tiling2FixedMatrices::SingleCircuit(RowMajorMatrix::new(
+        (0..rows as u64).map(Val::from_u64).collect(),
+        1,
+      ))
+    };
+    for profiles in [
+      [
+        OuterFriParams::COMPACT_400KB_BALANCED,
+        OuterFriParams::COMPACT_400KB_FAST,
+        OuterFriParams::ULTRA_COMPACT_400KB_ZK,
+      ],
+      [
+        OuterFriParams::COMPACT_400KB_BALANCED_LB5,
+        OuterFriParams::COMPACT_400KB_FAST_LB5,
+        OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5,
+      ],
+    ] {
+      for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+        let base_cfg = Tiling2OuterConfig {
+          keep_prover_key: true,
+          enforce_security_floor: true,
+          ..Tiling2OuterConfig::new(mode, profiles[0])
+        };
+        let base = Tiling2OuterBackend::new(mk_layout(), mk_fixed(), base_cfg)
+          .expect("base backend");
+        for &params in &profiles {
+          assert!(base.setup_compatible_with(mode, params));
+          let reused_vk = base.verifying_key_bytes_for(params).unwrap();
+          let fresh_cfg = Tiling2OuterConfig {
+            keep_prover_key: true,
+            enforce_security_floor: true,
+            ..Tiling2OuterConfig::new(mode, params)
+          };
+          let fresh =
+            Tiling2OuterBackend::new(mk_layout(), mk_fixed(), fresh_cfg)
+              .expect("fresh backend");
+          assert_eq!(reused_vk, fresh.verifying_key_bytes().unwrap());
+          assert_eq!(base.vk_digest(), fresh.vk_digest());
+          assert_eq!(base.preprocessed_roots(), fresh.preprocessed_roots());
+          assert_eq!(base.min_log_degree_for(params), fresh.min_log_degree());
+          // Verify compact outer VK round-trip decoding at full production floor.
+          let verifier = Tiling2PinnedVkVerifier::from_vk_bytes(
+            mode,
+            params,
+            reused_vk,
+            base.layout().claim_shape().unwrap(),
+            true,
+          )
+          .expect("pinned VK decode");
+          assert_eq!(verifier.system_vk_digest(), base.vk_digest());
+        }
+        // Incompatible blowup must be rejected.
+        let diff_blowup = OuterFriParams { log_blowup: 2, ..profiles[0] };
+        assert!(!base.setup_compatible_with(mode, diff_blowup));
+        assert!(base.verifying_key_bytes_for(diff_blowup).is_err());
+      }
+    }
   }
 }

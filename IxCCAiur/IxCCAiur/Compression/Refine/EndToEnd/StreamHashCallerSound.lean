@@ -88,14 +88,14 @@ theorem of_check [DecidableEq F] {d : WitnessIO.DataByteListDesc}
   obtain ⟨rp0, rp1, ap⟩ := pairParams (fd := fp) mp
   obtain ⟨rs0, as⟩ := oneParam (fd := fs) ms
   have prep : StreamWriterCalls.PrependBody P cd cc fp.body :=
-    ⟨485, fw, rw0, rw1, bp, ew, aw, bw⟩
+    ⟨486, fw, rw0, rw1, bp, ew, aw, bw⟩
   have stream : StreamWriterCalls.StreamBody P cd cn cc fs.body :=
-    ⟨285, fp, rp0, rp1, bs, ep, ap, prep⟩
+    ⟨284, fp, rp0, rp1, bs, ep, ap, prep⟩
   rcases cases with ⟨rfl, hcall, hf⟩ | ⟨rfl, hcall, hlr, fresh, hf⟩
   · obtain ⟨slot, params, ret, fd, he, hm, code⟩ := call_of_check (F := F) hcall
     obtain ⟨r, ps⟩ := oneParam (fd := fd) hm
-    refine .hashLeaf33 (dNm := arg fns 135 0) slot ld lo ?_ params ret
-      ⟨rfl, fd, r, 244, fs, rs0, he, ps, code, es, as, stream, rfl, rfl⟩
+    refine .hashLeaf33 (dNm := arg fns 131 0) slot ld lo ?_ params ret
+      ⟨rfl, fd, r, 283, fs, rs0, he, ps, code, es, as, stream, rfl, rfl⟩
     rw [hbox]
     have hx := fn_of_check (base := base) (skip := skip) hf
     rw [qualifyLeaf] at hx
@@ -103,7 +103,7 @@ theorem of_check [DecidableEq F] {d : WitnessIO.DataByteListDesc}
   · obtain ⟨slot, params, ret, fd, he, hm, code⟩ := call_of_check (F := F) hcall
     obtain ⟨r, s, ps⟩ := pairParams (fd := fd) hm
     refine .hashNode65 slot ld ld lo hlr fresh ?_ params ret
-      ⟨rfl, fd, r, s, 244, fs, rs0, 285, fp, rp0, rp1, he, ps, code, es, as,
+      ⟨rfl, fd, r, s, 283, fs, rs0, 284, fp, rp0, rp1, he, ps, code, es, as,
         stream, ep, ap, prep, rfl, rfl⟩
     rw [hbox]
     have hx := fn_of_check (base := base) (skip := skip) hf

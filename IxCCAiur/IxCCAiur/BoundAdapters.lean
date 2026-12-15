@@ -253,7 +253,7 @@ Inhabits `BoundLink.BoundLoweredWorld` on a genuine lowered `Generic.Source Gold
 containing `Prog::main0` calling `Prog::f0` (zero `sorry`). -/
 theorem boundLoweredWorld_nonvacuous_with_main0 :
     BoundLoweredWorld demoProg demoCert {} demoLp [] demoSource.world where
-  lowered := demo_lowered
+  lowered := ⟨_, demo_lowered⟩
   byteCheck := fun hne => absurd demo_tier hne
   u64 := fun h => by rw [demo_tier] at h; cases h
   u32Lib := fun h => by rw [demo_tier] at h; cases h

@@ -802,7 +802,10 @@ unbound user functions) matches its lowered body in `world`, and non-user helper
 functions never call compiled user functions (`Prog::f*` / `Prog::j*`). -/
 structure BoundLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (bindings : List (FunId × String)) (world : World F) : Prop where
-  lowered : TypedLower.lowerProgram P cert sched = .ok lp
+  /-- The program is the typed lowering of `P` under some profile. The profile is untrusted advice:
+  it only removes `ptrEq` wrappers, so no consumer depends on which one was used. -/
+  lowered : ∃ profileRows : Std.HashMap String Nat,
+    TypedLower.lowerProgram P cert sched profileRows = .ok lp
   byteCheck : lp.tier ≠ .none → ByteCheckSpec world (lp.tier == .u32 || lp.tier == .u64)
   u64 : lp.tier = .u64 → U64Contracts world
   u32Lib : lp.tier = .u64 → TypedWorld.U32LibraryContracts world

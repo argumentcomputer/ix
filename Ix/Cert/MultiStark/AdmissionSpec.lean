@@ -675,8 +675,8 @@ def extractZeroVars (d : Affine) (s : BuildState) : Bool × BuildState := Id.run
       added := true
   return (added, { s with zeroVars := zvars })
 
-def discoverZeroVarsStep (linearZeros : Array Affine) (baseProdLen : Nat)
-    (st0 : BuildState) : Bool × BuildState := Id.run do
+def discoverZeroVarsStep (baseProdLen : Nat) (linearZeros : Array Affine) (st0 : BuildState) :
+    Bool × BuildState := Id.run do
   let mut st := st0
   let mut zChanged := false
   for idx in [0:baseProdLen] do
@@ -697,17 +697,17 @@ def discoverZeroVarsStep (linearZeros : Array Affine) (baseProdLen : Nat)
       zChanged := true
   return (zChanged, st)
 
-def discoverZeroVarsFixpoint (linearZeros : Array Affine) (baseProdLen : Nat) :
-    Nat → Bool → BuildState → Bool × BuildState
-  | 0, anyChanged, st => (anyChanged, st)
-  | fuel + 1, anyChanged, st =>
-    let (zChanged, st') := discoverZeroVarsStep linearZeros baseProdLen st
-    if zChanged then discoverZeroVarsFixpoint linearZeros baseProdLen fuel true st'
-    else (anyChanged, st')
+def discoverZeroVarsFixpoint (baseProdLen : Nat) (linearZeros : Array Affine) :
+    Nat → BuildState → Bool → Bool × BuildState
+  | 0, st, anyAdded => (anyAdded, st)
+  | fuel + 1, st, anyAdded =>
+    let (zChanged, st') := discoverZeroVarsStep baseProdLen linearZeros st
+    if zChanged then discoverZeroVarsFixpoint baseProdLen linearZeros fuel st' true
+    else (anyAdded, st')
 
-def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine)
-    (assumedOne : Option Nat) (baseProdLen baseAffLen : Nat)
-    (isFirst : Bool) (prevZeroLen0 prevBoolCount0 : Nat)
+def buildInnerStep (assumedOne : Option Nat) (baseProdLen baseAffLen zFuel : Nat)
+    (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine)
+    (isFirstIter : Bool) (prevZeroLen0 prevBoolCount0 : Nat)
     (st0 : BuildState) (leEdges0 zwoCols0 : Std.HashMap.Raw Nat (Std.HashSet.Raw Nat)) :
     Bool × Nat × Nat × BuildState × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) :=
   Id.run do
@@ -721,17 +721,20 @@ def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Arra
 
   -- 0. Discover zero-forced variables from self-annihilating boolean sums
   --    `±(x_1 + ... + x_m) * (x_1 + ... + x_m) = 0` and uniform-sign boolean
-  --    linear zeros `±(x_1 + ... + x_m) = 0` (top-level analysis only).
+  --    linear zeros `±(x_1 + ... + x_m) = 0` (top-level analysis only; under
+  --    `assumedOne = some s` inactive sibling selectors already vanish via
+  --    `zwoCols` without re-projecting the whole group's `prodPairs`).
   let curBoolCount := st.isBool.foldl (init := 0) fun acc b => if b then acc + 1 else acc
   if assumedOne.isNone &&
-      (isFirst || curBoolCount > prevBoolCount || st.zeroVars.size > prevZeroLen) then
+      (isFirstIter || curBoolCount > prevBoolCount || st.zeroVars.size > prevZeroLen) then
     prevBoolCount := curBoolCount
-    let (zAdded, st') := discoverZeroVarsFixpoint linearZeros baseProdLen (st.affs.size + 1) false st
+    let (zAdded, st') := discoverZeroVarsFixpoint baseProdLen linearZeros zFuel st false
+    st := st'
     if zAdded then
-      st := st'
       changed := true
 
-  -- 0b. Project original `prodPairs` and `isBool` through newly discovered `zeroVars`.
+  -- 0b. Project original `prodPairs` and `isBool` through newly discovered
+  --     `zeroVars` (top-level only, when `zeroVars` actually grew).
   if assumedOne.isNone && st.zeroVars.size > prevZeroLen then
     prevZeroLen := st.zeroVars.size
     let mut droppedPairs : Array (Affine × Affine) := #[]
@@ -1092,18 +1095,18 @@ def buildInnerStep (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Arra
         changed := true
   return (changed, prevZeroLen, prevBoolCount, st, leEdges, zwoCols)
 
-def buildInnerFixpoint (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine)
-    (assumedOne : Option Nat) (baseProdLen baseAffLen : Nat) :
+def buildInnerFixpoint (assumedOne : Option Nat) (baseProdLen baseAffLen zFuel : Nat)
+    (tripleZeros : Array (Nat × Nat × Nat)) (linearZeros : Array Affine) :
     Nat → Bool → Nat → Nat → BuildState →
     Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) → Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) →
     BuildState × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat) × Std.HashMap.Raw Nat (Std.HashSet.Raw Nat)
   | 0, _, _, _, st, leEdges, zwoCols => (st, leEdges, zwoCols)
-  | fuel + 1, isFirst, prevZeroLen, prevBoolCount, st, leEdges, zwoCols =>
+  | fuel + 1, isFirstIter, prevZeroLen, prevBoolCount, st, leEdges, zwoCols =>
     let (changed, prevZeroLen', prevBoolCount', st', leEdges', zwoCols') :=
-      buildInnerStep tripleZeros linearZeros assumedOne baseProdLen baseAffLen
-        isFirst prevZeroLen prevBoolCount st leEdges zwoCols
+      buildInnerStep assumedOne baseProdLen baseAffLen zFuel tripleZeros linearZeros
+        isFirstIter prevZeroLen prevBoolCount st leEdges zwoCols
     if changed then
-      buildInnerFixpoint tripleZeros linearZeros assumedOne baseProdLen baseAffLen
+      buildInnerFixpoint assumedOne baseProdLen baseAffLen zFuel tripleZeros linearZeros
         fuel false prevZeroLen' prevBoolCount' st' leEdges' zwoCols'
     else (st', leEdges', zwoCols')
 
@@ -1172,8 +1175,11 @@ def buildInner (nodes : Array NodeView) (zeros : Array Nat)
   st := sortPairs st
   let baseProdLen := st.prodPairs.size
   let baseAffLen := st.affs.size
+  let zFuel := st.affs.foldl (init := 1) (fun acc a => acc + a.terms.size) +
+    linearZeros.foldl (init := 0) (fun acc a => acc + a.terms.size)
   let (st', leEdges', zwoCols') :=
-    buildInnerFixpoint tripleZeros linearZeros assumedOne baseProdLen baseAffLen 128 true 0 0 st leEdges zwoCols
+    buildInnerFixpoint assumedOne baseProdLen baseAffLen zFuel tripleZeros linearZeros
+      128 true 0 0 st leEdges zwoCols
   st := st'
   leEdges := leEdges'
   zwoCols := zwoCols'
@@ -1745,32 +1751,43 @@ def provenNonnegGo (ba : BoolAnalysis) (nodes : Array NodeView) (zeros : Array N
       if memo[id]!.isSome then
         provenNonnegGo ba nodes zeros nodeAffs fuel cache memo stack
       else if !expanded then
-        let (resolved, cache) : Option Nat × Std.HashMap.Raw Nat BoolAnalysis := Id.run do
-          let mut cache := cache
-          if let some (some a) := nodeAffs[id]? then
-            if let some m := ba.nonnegBoolAffBound a then
-              return (some m, cache)
-            let (mg, cache') := ba.nonnegUnderGateBound nodes zeros nodeAffs a cache
-            cache := cache'
-            if mg.isSome then return (mg, cache)
-          if nodeAffs[id]?.join.isNone && !ba.gateVars.isEmpty then
-            if let .mul x y := nodes[id]! then
+        let (resolved, cache) : Option Nat × Std.HashMap.Raw Nat BoolAnalysis :=
+          match nodeAffs[id]? with
+          | some (some a) =>
+            match ba.nonnegBoolAffBound a with
+            | some m => (some m, cache)
+            | none => ba.nonnegUnderGateBound nodes zeros nodeAffs a cache
+          | _ => (none, cache)
+        -- Gated-factor specialization for `.mul sel aff` (or `.mul aff sel`) when `nodeAffs[id]`
+        -- is `none`: if one operand is `1 * MainCur(s)` with `s ∈ gateVars ∩ varBool` and the other
+        -- is affine `a`, then `s = 0` gives `0 ∈ [0, m]` and `s = 1` gives `a ∈ [0, m]` via
+        -- `buildInner nodes zeros nodeAffs (some s)`.
+        let (resolved, cache) : Option Nat × Std.HashMap.Raw Nat BoolAnalysis :=
+          if resolved.isSome || !nodeAffs[id]?.join.isNone || ba.gateVars.isEmpty then
+            (resolved, cache)
+          else
+            match nodes[id]! with
+            | .mul x y =>
               if x < id && y < id then
-                for (selIdx, affIdx) in #[(x, y), (y, x)] do
-                  match nodeAffs[selIdx]?, nodeAffs[affIdx]? with
-                  | some (some sa), some (some a) =>
-                    if let some s := isPosMainCur? sa then
-                      if sortedContains ba.gateVars s && ba.varBool.contains s then
-                        let sub ← match cache[s]? with
-                          | some sub => pure sub
-                          | none =>
-                            let built := buildInner nodes zeros nodeAffs (some s)
-                            cache := cache.insert s built
-                            pure built
-                        if let some m := sub.nonnegBoolAffBound a then
-                          return (some m, cache)
-                  | _, _ => pure ()
-          return (none, cache)
+                Id.run do
+                  let mut cache := cache
+                  for (selIdx, affIdx) in #[(x, y), (y, x)] do
+                    match nodeAffs[selIdx]?, nodeAffs[affIdx]? with
+                    | some (some sa), some (some a) =>
+                      if let some s := isPosMainCur? sa then
+                        if sortedContains ba.gateVars s && ba.varBool.contains s then
+                          let sub ← match cache[s]? with
+                            | some sub => pure sub
+                            | none =>
+                              let built := buildInner nodes zeros nodeAffs (some s)
+                              cache := cache.insert s built
+                              pure built
+                          if let some m := sub.nonnegBoolAffBound a then
+                            return (some m, cache)
+                    | _, _ => pure ()
+                  return (none, cache)
+              else (none, cache)
+            | _ => (none, cache)
         match resolved with
         | some m =>
           provenNonnegGo ba nodes zeros nodeAffs fuel cache (memo.set! id (some (some m))) stack

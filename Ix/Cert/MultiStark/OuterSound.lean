@@ -98,37 +98,50 @@ def OuterSoundNoFixed (P : Profile) (vkBytes : ByteArray) (k : Key)
 /-- The preset of an outer FRI preset is one CertiFRI proves the compact theorems at. -/
 theorem outerPreset_cases {profile : String} {pre : Preset}
     (h : outerPreset profile = some pre) :
-    pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast := by
+    pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5 := by
   unfold outerPreset at h
-  split at h <;> cases h
-  · exact Or.inl rfl
-  · exact Or.inr (Or.inr rfl)
-  · exact Or.inr (Or.inl rfl)
+  split at h <;> cases h <;> simp
 
 /-- CertiFRI's checked compact theorem for an imported key, at every outer preset. -/
 theorem outerSoundImported_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray}
-    {T : FixedTrace Goldilocks} (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    {T : FixedTrace Goldilocks}
+    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5)
     (hchk : P.keyChecksOneShardImported pre vkBytes T false true = true) :
     ∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
       OuterSoundImported P vkBytes k sys T := by
-  rcases hpre with rfl | rfl | rfl
+  rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
   · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_tight
       hchk
   · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1UltraZk_checked_plain_field_base_tight
       hchk
   · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1Fast_checked_plain_field_base_tight hchk
+  · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1BalancedLb5_checked_plain_field_base_tight
+      hchk
+  · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_checked_plain_field_base_tight
+      hchk
+  · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1FastLb5_checked_plain_field_base_tight
+      hchk
 
 /-- CertiFRI's checked compact theorem for a key without fixed traces, at every outer preset. -/
 theorem outerSoundNoFixed_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray} {k : Key}
-    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5)
     (hdec : decodeKey vkBytes = some k) (hchk : P.keyChecksOneShardNoFixed pre k true = true) :
     ∃ sys, k.toSystem = some sys ∧ OuterSoundNoFixed P vkBytes k sys := by
-  rcases hpre with rfl | rfl | rfl
+  rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
   · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_tight
       hdec hchk
   · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1UltraZk_noFixed_checked_plain_field_base_tight
       hdec hchk
   · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1Fast_noFixed_checked_plain_field_base_tight
+      hdec hchk
+  · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1BalancedLb5_noFixed_checked_plain_field_base_tight
+      hdec hchk
+  · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_noFixed_checked_plain_field_base_tight
+      hdec hchk
+  · exact KeyChecked.verifyCompactSingleBytes_soundness_ep1FastLb5_noFixed_checked_plain_field_base_tight
       hdec hchk
 
 /-- **Soundness of the transparent outer proofs `ix verify` accepts.** When the Lean outer

@@ -11,7 +11,7 @@ public section
 `pinnedStructT` — what a reserved basis constant denotes to in the
 declarative layer, where it denotes to a bare `BConst` built-in.
 
-Relocated verbatim from `IxCK/Kernel/TTVerify/EnvTT.lean` (task #148, T1):
+Relocated verbatim from `IxCK/Kernel/TTVerify/EnvTT.lean`:
 the definition is `V`-free — it is a table from the checker's reserved
 names to `IxCK/Kernel/Term/Const.lean`'s built-ins — so it belongs where both
 verification lanes can import it.  The level parameters it reads
@@ -29,7 +29,7 @@ bare built-in.  `none` for the four the layer derives rather than
 carries (see the section note).
 
 **Three entries were wrong until the basis install elaborated them**
-(task #119, `DESIGN.md` §8.2's defect, in its "unproved definition"
+(`DESIGN.md` §8.2's defect, in its "unproved definition"
 form).  `Empty` is stored *level-monomorphically* (`levelParams = []`),
 so its valuation may not read the assignment at all — its level is
 fixed by its pinned type, `Sort 1`.  `Empty.rec` binds **one** level
@@ -37,7 +37,7 @@ where the layer's `emptyRec` takes two, the first being `Empty`'s own.
 And `PUnit.rec` binds `u_1, u` — motive level *second* in the layer's
 order and named `u_1`, not `v`.
 
-`False` (task #181) is `Empty.{0}` in the layer's currency: the
+`False` is `Empty.{0}` in the layer's currency: the
 built-in `empty` at level `0` is `Sort 0`-valued (`BConst.type`), and
 `False.rec` is `emptyRec` at `[0, u]`.  No new built-in.
 
@@ -82,7 +82,7 @@ and `ProofIrrelStepTT`'s unit-like branch is the consumer: `isUnitLikeTy`
 accepts a `.const punitName _`, and the clause identifies the stored former
 with the pinned `PUnit`, which is what the unit-like eta law is stated at.
 
-**The declaration clause is unconditional** (task #283).  It used to be
+**The declaration clause is unconditional**.  It used to be
 premised on `ConstantInfo.isBasis ci`, which every establishment site
 discharged by ignoring it (`ConsHead.ofBasis` is applied at a head that
 *is* `pinnedInfo` of its own name, so the clause is `rfl` there, and a

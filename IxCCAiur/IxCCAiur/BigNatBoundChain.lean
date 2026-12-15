@@ -20,6 +20,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.BigNatBoundChain
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open Fir (Program FunId Fun)
 open Fir.Shape (ShapeCert ValsOk)
@@ -85,7 +89,7 @@ failing the unbound body check. -/
 theorem bigLoweredWorld_of_checkBound (fc : FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {boundFids : List FunId}
-    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hlow : BigNatLower.lowerProgramWithBigNat P cert sched true profileRows = .ok (lp, plan))
     (s : Generic.Source F)
     (hTyped : checkTypedWorldBound s lp boundFids = true)
     (hKp : plan.isEmpty = false → KernelPrimSpec.checkKernelPrimWorld s = true) :
@@ -94,7 +98,7 @@ theorem bigLoweredWorld_of_checkBound (fc : FieldCompatible64 F)
   simp only [Bool.and_eq_true] at hTyped
   obtain ⟨htables, hfuncs⟩ := hTyped
   have hall := List.all_eq_true.mp hfuncs
-  refine ⟨hlow, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, ?_, ?_⟩
   · intro hne
     cases ht : lp.tier with
     | none => exact False.elim (hne ht)

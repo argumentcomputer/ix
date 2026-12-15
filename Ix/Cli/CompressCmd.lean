@@ -143,11 +143,16 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     let loweringDesc := if opts.oneHop then
         "1-hop compiled-trace-v1 (~5 MiB)"
       else
-        "multi-hop lean-tiling2-v1 (~400 KiB)"
-    let paramsDesc := if opts.compact then
-        s!"CheckEnv: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate); Catalog roots use the same configuration"
+        "multi-hop lean-tiling2-v1 (< 500 KiB)"
+    let paramsDesc := if opts.oneHop then
+        if opts.compact then
+          s!"CheckEnv: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK ({loweringDesc}, IXSTARK6 v3, lb=4, q=55, qpow=30, mla=3, lfp=8, compact-v1, 137.53b classical Johnson query-phase estimate); Catalog roots use the same configuration"
+        else
+          s!"CheckEnv: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST); Catalog roots use the same configuration"
+      else if opts.compact then
+        s!"CheckEnv: Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=44, qpow=30, mla=3, lfp=8, compact-v1, 138.02b classical Johnson query-phase estimate); Catalog roots use the same configuration"
       else
-        s!"CheckEnv: Lean-compiled Aiur COMPACT_400KB_BALANCED ({loweringDesc}, IXSTARK6 v3, lb=4, q=58, qpow=28, mla=3, lfp=8, compact-v1, 141.39b classical Johnson query-phase estimate; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST); Catalog roots use the same configuration"
+        s!"CheckEnv: Lean-compiled Aiur COMPACT_400KB_BALANCED_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=45, qpow=28, mla=3, lfp=8, compact-v1, 138.48b classical Johnson query-phase estimate; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST_LB5); Catalog roots use the same configuration"
     if zk then
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc})"
     else
@@ -352,9 +357,9 @@ def checkTiling2Bundle (opts : Options) : IO Unit := do
       unless opts.devKeys do
         let mode := if isZk then "stark-zk" else "stark"
         let fastPow ← fastPowRequested
-        let profile := if opts.compact then "compact"
-          else if fastPow then "fast"
-          else "balanced"
+        let profile := if opts.compact then "compact-lb5"
+          else if fastPow then "fast-lb5"
+          else "balanced-lb5"
         unless hasShrinkerPin StarkShrinker.pinText mode profile hops "lean-tiling2-v1" do
           throw <| IO.userError s!"no pinned verifying key in tools/formal-aiur.keys for \
             `shrinker {mode} {profile} {hops} lean-tiling2-v1`; populate it via \
@@ -621,8 +626,8 @@ def compressCmd : Cli.Cmd := `[Cli|
     "stark-zk"; "As --stark with Protocol v6-zk. The 123.7-bit hashing-work bound covers the outer proof. Honest-verifier zero knowledge is proved for fixed challenges and the Lean-model prover. Rust derives salts with keyed BLAKE3 from a 32-byte seed and has no proved hiding guarantee."
     "stark-128"; "Alias of --stark (an older name: about 124 bits are proved, not 128)."
     "stark-128-zk"; "Alias of --stark-zk (an older name: up to 123.7 / 123 bits classical ROM soundness are proved, not 128)."
-    "compact"; "With --stark or --stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8), the default; overrides IX_AIUR_SHRINK_FAST_POW."
-    "balanced"; "With --stark or --stark-zk: use COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24) instead of the default ULTRA_COMPACT_400KB_ZK."
+    "compact"; "With --stark or --stark-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30 for --1hop; ULTRA_COMPACT_400KB_ZK_LB5 lb=5, q=44, qpow=30 for --multihop; mla=3, lfp=8), the default; overrides IX_AIUR_SHRINK_FAST_POW."
+    "balanced"; "With --stark or --stark-zk: use COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28 for --1hop; COMPACT_400KB_BALANCED_LB5 lb=5, q=45, qpow=28 for --multihop; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST / COMPACT_400KB_FAST_LB5 qpow=24) instead of the default ULTRA_COMPACT_400KB_ZK."
     "1hop"; "With --stark or --stark-zk: use the 1-hop wide compiled-trace-v1 shrinker (~5 MiB, the 0.5 default)."
     "multihop"; "With --stark or --stark-zk: opt in to the multi-hop lean-tiling2-v1 shrinker (~400 KiB; requires a bundle via --tiling2-bundle or tools/ep1-tiling2)."
     "tiling2-bundle" : String; "With --stark or --stark-zk: directory containing the lean-tiling2-v1 multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR, .lake/aiur/tiling2-4hop, and tools/ep1-tiling2)."

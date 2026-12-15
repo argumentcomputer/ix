@@ -9,7 +9,7 @@ public section
 
 Simulation walks for the cached `majorToCtorI`/`pinArgsI`/`iotaRecI`
 (`IxCK/Kernel/Cached/CoreC.lean`) against `majorToCtor`/`iotaRec`
-(`IxCK/Kernel/Verify/Disc.lean`, deleted at task #221) — the port of
+(`IxCK/Kernel/Verify/Disc.lean`, deleted) — the port of
 `IxCK/Kernel/Verify/DiscI3.lean`
 under the task #163 recipe.  The pure comparand side of every statement
 is byte-identical to the interned original's.

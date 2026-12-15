@@ -5,7 +5,7 @@ public import IxCK.Kernel.Semantics.Decl
 @[expose] public section
 
 /-!
-# `DeclRun` — the run/guard projection of `DeclR` (task #161 S4, THE
+# `DeclRun` — the run/guard projection of `DeclR` (THE
 SEPARATION; the design census's **C3**)
 
 The layering diagram's own sentence about the shared base reads
@@ -20,8 +20,8 @@ conjunct:
 * **guards and runs** — `Bool` side conditions on stored data,
   `annotateCore`/`inferTypeCore`/`isDefEqCore`/`ensureSortCore`
   verdicts, and the `env₂ = ⟨… :: env.consts⟩` shapes.  These mention
-  no valuation at all.  They are what the P lane consumes (task #161
-  P4 H1 widened `DeclR` five times precisely to record them);
+  no valuation at all.  They are what the P lane consumes (an earlier
+  change widened `DeclR` five times precisely to record them);
 * **derivations** — the trailing `∀ φ : LevelParam → Nat, ∃ …, denote cval
   … ∧ Infer … ∧ DefEq …` conjuncts.  These are keyed by a
   `TConstVal` and are what the *collapsed* lane's installs consume.
@@ -68,7 +68,7 @@ open Ix.Kernel.Term Ix.Kernel.Verify
 
 /-! ## Shared syntactic plumbing
 
-Moved here from `SetR/Install/ValueKinds.lean` at task #161 S4 (the
+Moved here from `SetR/Install/ValueKinds.lean` (the
 design census §3.3's last open split): the lemma is a pure
 `annotateCore` inversion — no `EnvS`, no `V` — and it is the first
 thing every consumer of a `*Run` record's annotate conjunct calls, on
@@ -181,7 +181,7 @@ def DeclOpaqueRun (μ : CheckMode) (F : Nat) (env : Env md)
 stored-data guards and is carried verbatim. -/
 def DeclAxiomRun (μ : CheckMode) (F : Nat) (env : Env md)
     (cv : ConstantVal md) (env₂ : Env md) : Prop :=
-  -- **`Quot.sound`** (task #293) and **compiler-trust axioms** (§7.10):
+  -- **`Quot.sound`** and **compiler-trust axioms** (§7.10):
   -- compared with their pins BEFORE the common checks and installing
   -- nothing of their own.
   ((cv.name = quotSoundName ∨ cv.name.isCompilerTrustAxiom = true) ∧ env₂ = env) ∨
@@ -212,7 +212,7 @@ def DeclRun (μ : CheckMode) (F : Nat)
   | .opaqueDecl cv value, env₂ => DeclOpaqueRun μ F env cv value env₂
   | .axiomDecl cv, env₂ => DeclAxiomRun μ F env cv env₂
   | .basisDecl kind, env₂ => DeclBasisRun env kind env₂
-  -- **The pinned blocks are recognised in the FOLD** (task #293): a
+  -- **The pinned blocks are recognised in the FOLD**: a
   -- stream block that IS one of the five pins installs the pin, and the
   -- quotient package's `type` record installs the sixth (its other
   -- records are members of the block that one installs).

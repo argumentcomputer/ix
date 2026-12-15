@@ -76,6 +76,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.IxVMCert
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open IxCC.Key (CtorKey)
 open IxCC.Fir (Program FunId Fun)
@@ -302,7 +306,7 @@ theorem checkStaticHfuelParametric_implies_ixvmGroupedClockBound_le
 
 /-- **Parametric `hfuel` + `constFold` + Depth-Cap Discharge (Live Stage 2 Parametric `ptrSlope/ptrSlack/romDepth`):**
 Supports arbitrary `ptrSlope, ptrSlack, romDepth` (both `ptrSlope = 0` AND live `ptrSlope = 1,
-ptrSlack = 54, romDepth = 50552795866071040`) and arbitrary `constFold : Bool` (accounting for
+ptrSlack = 54, romDepth = 47127817145548800`) and arbitrary `constFold : Bool` (accounting for
 `ConstFoldProof.constFoldFuelSlack constFold = +1024` when `constFold = true`). -/
 theorem checkStaticHfuelParametric_constFold_implies_bounds
     {moduleProg : Aiur.Modules.Program GF} {prepared : Aiur.Modules.Prepared moduleProg}
@@ -410,9 +414,9 @@ theorem ixvm_parametric_hfuel_nonvacuous_500 :
   decide
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim`
-(`inlinedFnCount = 2624`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
+(`inlinedFnCount = 2438`, `maxExpandDepth = 5`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`,
 `inlineFuse = true`, `u32D = 16`, `bindSlope = 63`, `bindSlack = 256`, `ptrSlope = 1`,
-`ptrSlack = 54`, `romDepth = 50552795866071040`, `romDepthPerRow? = some 91955`,
+`ptrSlack = 54`, `romDepth = 47127817145548800`, `romDepthPerRow? = some 85725`,
 `constFold = true`). -/
 def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 39
@@ -424,14 +428,14 @@ def ixvmParametricHfuelPin_blake3 : CertifiedBuild.RowCapPin :=
     bindSlack := 256
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := 50552795866071040
+    romDepth := 47127817145548800
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 91955 }
+    romDepthPerRow? := some 85725 }
 
 /-- Live rotated Stage 2 `CertifiedBuild.RowCapPin` for `IxVM::verify_claim` with large precompile
 headroom (`bindSlope = 500`, `bindSlack = 4096`, `rowCap = 2^30`, `inlineFuse = true`,
-`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 91955`, `constFold = true`). -/
+`u32D = 16`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 2^30 * 85725`, `constFold = true`). -/
 def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
   { rowCap := 2 ^ 30
     fuelEraseMin := Translate.s6PureVerifyCertManifest.fuelEraseMin
@@ -442,15 +446,15 @@ def ixvmParametricHfuelPin_headroom500 : CertifiedBuild.RowCapPin :=
     bindSlack := 4096
     ptrSlope := 1
     ptrSlack := 54
-    romDepth := (2 ^ 30) * 91955
+    romDepth := (2 ^ 30) * 85725
     u32D := 16
     constFold := Translate.s6PureVerifyCertManifest.constFold
-    romDepthPerRow? := some 91955 }
+    romDepthPerRow? := some 85725 }
 
 /-- Combined concrete non-vacuity certificate on live rotated `Translate.s6PureVerifyCertManifest`
-(`inlinedFnCount = 2624`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
-`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepthPerRow = 91955`,
-`romDepth = 50552795866071040`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
+(`inlinedFnCount = 2438`, `maxExpandDepth = 5`, `fuelEraseMin = 2^62 - 1`, `inlineFuse = true`,
+`u32D = 16`, `constFold = true`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepthPerRow = 85725`,
+`romDepth = 47127817145548800`) at BOTH `(rowCap = 2^39, bindSlope = 63, bindSlack = 256)` AND
 `(rowCap = 2^30, bindSlope = 500, bindSlack = 4096)`, verifying `RowCapPin.isValid`,
 `checkGroupedCallDepthCap`, `checkStaticHfuelParametric` (both fused and unfused),
 `groupedCallDepth + 1 ≤ natLimit`, and `2^62 - 1 < (bindSlope + 1) * natLimit` headroom witnesses. -/
@@ -968,7 +972,7 @@ private theorem h10_ixvmC_sound_core_parametric_below (V : Type w) [Ix.Kernel.Se
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1089,7 +1093,7 @@ theorem h10_ixvmC_sound_of_driverCertified_parametric_below (V : Type w) [Ix.Ker
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1188,7 +1192,7 @@ theorem h10_ixvmC_sound_of_compileAndExport_parametric_below (V : Type w) [Ix.Ke
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1262,7 +1266,7 @@ theorem h10_ixvmC_sound_of_exportCore_parametric_below (V : Type w) [Ix.Kernel.S
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1376,7 +1380,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_driverCertified_parametri
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }
@@ -1501,7 +1505,7 @@ theorem h10_ixvmC_check_no_False_collisionOnly_VSet_of_exportCore_parametric_bel
     {deadFieldErase constFold partialEvalTargeted : Bool} {l : Driver.TypedLinked}
     (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
       false false false compression fuelErase fuelEraseMin deadFieldErase
-      constFold partialEvalTargeted true true = .ok l)
+      constFold partialEvalTargeted true true false profileRows = .ok l)
     (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)
       none CertifiedBuild.expectedCertifiedRootName constFold true).mandatoryOk = true)
     (hPtrEq : CertifiedBuild.checkActivePtrEqCtorBounded { l.firWork with exports := [] }

@@ -29,8 +29,8 @@ structure Layout where
   tl : String
 
 def pinned : Layout :=
-  ⟨274, ⟨.src 456, 0, 0, 0, []⟩, ⟨.src 457, 1, 2, 0, [.shared, .shared]⟩,
-    ⟨.src 9350, 0, 0, 0, []⟩, ⟨.src 9351, 1, 0, 0, []⟩, "l104547", "l104548"⟩
+  ⟨254, ⟨.src 461, 0, 0, 0, []⟩, ⟨.src 462, 1, 2, 0, [.shared, .shared]⟩,
+    ⟨.src 9351, 0, 0, 0, []⟩, ⟨.src 9352, 1, 0, 0, []⟩, "l103780", "l103781"⟩
 
 def index (P : Program) (c : CtorInfo) : Nat :=
   P.ctors.findIdx (fun e => e.key == c.key)

@@ -3,6 +3,7 @@ import Ix.Cert.Aggr.IxVMABridge
 import Ix.Cert.Aggr.CompiledLeaf
 import Ix.Cert.Aggr.FixedIxvmKey
 import Ix.Cert.Aggr.MultiStarkAggrPcd
+import Ix.Cert.Aggr.EntryGatedPcd
 
 /-! # Aggregation & Dynamic-Linking Model Audit Surface (`Ix.Cert.Aggr.Audit`)
 

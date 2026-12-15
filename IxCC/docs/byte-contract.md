@@ -88,7 +88,7 @@ Every record must be a canonical Ixon v4 constant: ix's bounded decoder
 `Ixon.Canonical.deConstant` accepts it, and it re-encodes to exactly its
 bytes. IxCC and the kernel's admission decode records with that same function
 (`IxCC/IxCC/Ixon/V3/Wire.lean`, `IxCK/Kernel/Admission/Bytes.lean`).
-*Canonical sharing* ([Ixon v4](../../docs/Ixon-v4.md)) is a requirement on
+*Canonical sharing* ([Ixon](../../crates/ixon/src/lib.rs)) is a requirement on
 the producer, not something either reader checks: a record's sharing table is
 the output of the one canonical construction, so its address is a function of
 the declaration's expanded expressions. A statement about an address is about

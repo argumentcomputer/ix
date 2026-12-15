@@ -221,8 +221,8 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
         if vctx.fixedIxvmVk then
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
-            and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-            for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+            and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
@@ -230,8 +230,8 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
         else
           conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
             (compiled_ixvm_outer_zk_pinnedVk_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
-            and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-            for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+            and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_zk_pinnedVk_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+            for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7 / \
             Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7, 123-bit \
             classical byte-ROM, hiding Protocol v6-zk pinned-VK IXSTARK6 v3 outer proof, \
@@ -239,15 +239,15 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
       else if vctx.fixedIxvmVk then
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_fixed_ixvm_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
-          and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-          for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
+          and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + Ix.Cert.Aggr.FixedIxvmKey (--fixed-ixvm-vk) + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
           WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
       else
         conditionalIntro ++ "Refine.EndToEnd.CompiledIxVMOuterE2E \
           (compiled_ixvm_outer_compact_handwritten_aggr_catalog_vset_e2e_bits_123_withCap_fused_stream_fromExport_perChip, \
-          and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
-          for single-final-proof --1hop; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
+          and Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_handwritten_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip \
+          for single-final-proof, 1-hop wide compiled-trace-v1 shrinker (--1hop) only; over Ix.Cert.Aggr.MultiStarkAggrPcd + \
           Ix.Cert.MultiStark.OuterCompact.outerVerify_sound, 123-bit classical byte-ROM, \
           WellFounded Dep, ChildKnowledgeAfter); see each member's statement above"
     else if vctx.fixedIxvmVk then

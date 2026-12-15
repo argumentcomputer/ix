@@ -13,7 +13,7 @@ renumbering of their level parameters (each constant's `i`-th parameter
 becomes `i`), binder contracts included.  This module is that canonical
 form and the lockstep comparisons built on it.
 
-It sits in the KERNEL because the matching does (task #293): the
+It sits in the KERNEL because the matching does: the
 decoder emits the file's records and nothing else, and it is
 `checkDecl` that recognises a block as one of the five pinned basis
 blocks, and a `#QUOT` record (or the `Quot.sound` axiom record) as the
@@ -39,12 +39,12 @@ inductive block against a pinned basis block (Lean's exports use
 auto-bound universe names and hygienic binder names, both semantically
 irrelevant).
 
-Task #142, pin-side normalization: the parser already maps every
+Pin-side normalization: the parser already maps every
 stream binder to `.default`, and both sides of every
 `ConstantInfo.canon` comparison go through here, so erasing the
 annotation here is what kept the two sides consistent while the pinned
 literals still carried the real `BinderInfo`s of their `Init.Prelude`
-signatures.  Since task #203 the pin builder
+signatures.  Now the pin builder
 (`IxCK/Kernel/Basis/Builder.lean`) emits `.anonymous` at `.default`
 and the parser emits `.anonymous` too, so the name/annotation erasure
 here is the identity on both sides; what this canonical form still
@@ -98,7 +98,7 @@ def ConstantInfo.canon (ci : ConstantInfo md) : ConstantInfo md :=
   -- match total
   | .projInfo e => .projInfo e
 
-/-! ### Comparing canonical forms in lockstep (task #226)
+/-! ### Comparing canonical forms in lockstep
 
 Two places ask "is this record the same declaration as that pinned
 one, up to level-parameter numbering?" — the `Quot.sound` axiom record and
@@ -120,7 +120,7 @@ bounded by the PIN's tree size — a few dozen nodes — however large the
 stream side; where they disagree it stops there.  Same verdict on
 every input; only the work changes.
 
-The **name pre-filter of task #215 stays in front** of the block
+The **name pre-filter stays in front** of the block
 comparison: `canon` renames only level parameters, so a block can match
 a pin only when its members' names are the pin's, member for member,
 and that test is a handful of `Name` comparisons. -/

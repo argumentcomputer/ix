@@ -499,7 +499,6 @@ theorem compiledIxVMLink_of_checks_perChip
     (rootFactsOf_of_checks (rootChecksOfB_spec hroot))
   exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit, hcert⟩⟩
 
-
 /-! ## Vectorized Compiled IxVM Package & Key-Pin Bridge -/
 
 /-- Pull back a `VectorizedProgramLink` over `TuplePub [8]` to `Digest8`. -/
@@ -700,6 +699,5 @@ theorem compiledIxVMVectorizedLink_of_checks
       exact himp
   obtain ⟨hcommit, L, hunit⟩ := vectorizedProgramLink_unit_of_checks hb hex hk hsys hroot
   exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit⟩⟩
-
 
 end Ix.Cert.ProgramBridge

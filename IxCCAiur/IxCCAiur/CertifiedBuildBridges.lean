@@ -40,6 +40,10 @@ set_option autoImplicit false
 
 namespace IxCC.AiurBackend.CertifiedBuildBridges
 
+/- The row profile of the link (`--profile-rows`): untrusted advice. Theorems below that mention
+it hold for every profile, so they cover the profile-guided link that ships. -/
+variable {profileRows : Std.HashMap String Nat}
+
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program FunId evalCall)
 open IxCC.Fir.Shape (ShapeCert)
@@ -151,7 +155,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -237,7 +241,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_except_of_check_goldilocks
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hRunTier : lpRun.tier = lpOrig.tier)
@@ -322,7 +326,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_of_check_and_checkReflEq_gol
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
@@ -412,7 +416,7 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_except_of_check_and_checkRef
     {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hlow : lowerProgramWithBigNat P4 cert sched true profileRows = .ok (lpOrig, bigPlan))
     (hbc : bigCoreProgram P4 cert bigPlan = true)
     (hexpOk : exportParamsOk P4 cert = true)
     (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert

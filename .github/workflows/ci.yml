@@ -13,8 +13,13 @@ on:
   # failure here removes the entry from the queue.
   merge_group:
   # Integration and release pushes use the ready-PR verification plan.
+  # zizmor reads a push filter naming `release` as a publishing workflow and
+  # flags every sccache step in the file. Nothing built with those caches is
+  # published: a release-branch push only runs the verification jobs, and
+  # the one upload (IxCC's Cachix push) comes from sandboxed Nix builds on a
+  # runner without sccache or a sticky disk.
   push:
-    branches: [main, 'release/**', 'ap/ixcc', 'jcb/ixcc']
+    branches: [main, 'release/**', 'jcb/ixcc'] # zizmor: ignore[cache-poisoning]
   workflow_dispatch:
 
 permissions:
@@ -129,6 +134,8 @@ jobs:
               - 'Scripts/CheckIxckDifferential.py'
               - 'Scripts/CheckDocs.lean'
               - 'Scripts/CheckCiFilters.lean'
+              - 'AGENTS.md'
+              - 'README.md'
               - 'docs/**'
               - 'Scripts/CheckTcbDisjointness.lean'
               - 'Scripts/CheckVerifierLinkage.lean'
@@ -138,6 +145,8 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/ep1-tiling2/**'
+              - 'FormalTiling2Keys.lean'
               - '.github/fixtures/**'
             kernel:
               - 'Scripts/CheckLiteralGuards.lean'
@@ -156,6 +165,8 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/ep1-tiling2/**'
+              - 'FormalTiling2Keys.lean'
               - 'Models/SetTheory/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
@@ -276,6 +287,8 @@ jobs:
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/ep1-tiling2/**'
+              - 'FormalTiling2Keys.lean'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Scripts/VerifyMultiStark.lean'
@@ -406,6 +419,8 @@ jobs:
               - 'Tests/Fixtures/compiled-ixvm-e2e-closure-manifest.txt'
               - 'Tests/Fixtures/fri-security/ixvm-c-2p23.json'
               - 'tools/ixvm-c.pin.json'
+              - 'tools/formal-aiur.keys'
+              - 'Tests/FormalKeys.lean'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
               - 'Ix/Benchmark/Results.lean'
@@ -618,6 +633,7 @@ jobs:
           changed=$(git diff --name-only "$BASE_SHA"...HEAD -- \
             tools/formal-aiur.keys \
             'tools/ixvm-c*.json' \
+            tools/ep1-tiling2/ \
             'Tests/Fixtures/*-closure-manifest.txt' \
             '**/ClosureManifest.lean' \
             '**/CompiledIxVMClosureManifest.lean' \
@@ -634,7 +650,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             echo "Pin changes and closure root lists (old lines -, new lines +)"
             git diff --no-ext-diff --no-color --unified=0 "$BASE_SHA"...HEAD -- \
-              tools/formal-aiur.keys 'tools/ixvm-c*.json'
+              tools/formal-aiur.keys 'tools/ixvm-c*.json' tools/ep1-tiling2/
             git diff --no-ext-diff --no-color --unified=0 "$BASE_SHA"...HEAD -- \
               'Tests/Fixtures/*-closure-manifest.txt' | \
               awk '/^diff --git / || /^[+-]# (definitional closure of|constants) /'
@@ -811,7 +827,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_host_build == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    # On an IxVM-C cache miss the ensure step exports the artifact first: 31 min
+    # on a 64-core box, 20 of them building IxCCAiur, so more on 32 vCPU.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -983,6 +1001,9 @@ jobs:
         run: |
           lake lint -- --host-only --wfail
           lean --run Scripts/CheckTcbDisjointness.lean
+          # The Nix packages (`ix`, `ixck`, `Ix`) must import neither Mathlib
+          # nor CertiFriProofs once the flake's postPatch edits are applied.
+          lean --run Scripts/CheckNixExeClosure.lean --flake flake.nix
           # The trust-surface fence's kernel-bypass scan covers every certified
           # library, so it runs wherever their sources change.
           lake env .lake/build/bin/kernel-trust-surface
@@ -1105,7 +1126,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_kernel == 'true'
     runs-on: runs-on=${{ github.run_id }}-certified-kernel-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-x86-64-v4-100gb:100gb/extras=s3-cache
-    timeout-minutes: 60
+    # Its ensure step, near the end, may export IxVM-C on a cache miss (see
+    # host-build).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1533,6 +1556,11 @@ jobs:
           pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Security/ClosureManifest.lean)
           test -n "$pinnedr05"
           printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
+          # leanchecker replays every module it is given in a task of its own,
+          # all at once, each holding the module's whole import closure. One
+          # call over these 39 modules peaked at 280 GB, more than this
+          # runner's 256 GiB; four calls over the same modules peak at
+          # 31/57/73/72 GB.
           lake env leanchecker \
             IxVM_A.CompiledCert \
             IxVM_A_Refinement.Endpoint.ComposedResidual \
@@ -1542,7 +1570,8 @@ jobs:
             IxVM_A_Refinement.Endpoint.ComposedResidualAudit \
             Ix.IxVM_A.ConsistencyAudit \
             Ix.IxVM.ConsistencyModelAudit \
-            Ix.IxVM_A.Refinement.Audit \
+            Ix.IxVM_A.Refinement.Audit
+          lake env leanchecker \
             Ix.Cert.Compile \
             Ix.Cert.MultiStark.Audit \
             Ix.Cert.MultiStarkRefinement.Audit \
@@ -1551,7 +1580,8 @@ jobs:
             Ix.Cert.Aggr.RecursionAudit \
             Ix.Cert.Aggr.RecursionChainAudit \
             Ix.Cert.Aggr.FixedIxvmKey \
-            Ix.Cert.Aggr.CompiledLeaf \
+            Ix.Cert.Aggr.CompiledLeaf
+          lake env leanchecker \
             Ix.Cert.Compression.Audit \
             Ix.Cert.Compression.Bls12381.Audit \
             Ix.Cert.Compression.StarkShrinkerAudit \
@@ -1561,7 +1591,8 @@ jobs:
             Ix.Cert.Compression.Security128Audit \
             Ix.Cert.Security128ClosureManifest \
             Ix.Cert.StatementClosureManifest \
-            Ix.Cert.AiurCompressionClosureManifest \
+            Ix.Cert.AiurCompressionClosureManifest
+          lake env leanchecker \
             Ix.Cert.Security.SecurityAudit \
             Ix.Cert.Security.ParamBridge \
             Ix.Cert.Security.ClosureManifest \
@@ -1637,11 +1668,12 @@ jobs:
           lean --run Scripts/CheckFormal.lean
       - name: Evaluate per-artifact root checks & shrinker/cert key pins (IX-3)
         run: |
-          lake build --wfail root-checks key-parity
+          lake build --wfail root-checks key-parity ep1-pinned-keys
           .lake/build/bin/root-checks ixvm
           .lake/build/bin/root-checks aggregation
           .lake/build/bin/root-checks verifier
           .lake/build/bin/root-checks shrinker-pins tools/formal-aiur.keys
+          .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys
           .lake/build/bin/key-parity pins tools/formal-aiur.keys
           .lake/build/bin/key-parity cert-pins tools/formal-aiur.keys
 
@@ -1775,9 +1807,14 @@ jobs:
     if: needs.changes.outputs.run_ixcc == 'true'
     permissions:
       contents: read
-    uses: ./.github/workflows/ixcc.yml
+    # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
+    uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
+    # The Cachix write token goes only to push runs (main, release/**,
+    # jcb/ixcc). Pull-request, merge-queue and dispatch runs get an empty
+    # token, so cachix-action substitutes from the cache but pushes nothing,
+    # as nix.yml does (audit D-CI-1).
     secrets:
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      CACHIX_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
   # Full-closure Lean kernel replay of IxCC's certified proof libraries
   # (`IxCC`, `IxCCCorrect`, `IxCCGrounding`) and their transitive project
@@ -1855,12 +1892,13 @@ jobs:
           lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.CompressionIntrinsicsStarkWireProof IxCCAiur.Frontend.Schedule IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound IxCCAiur.Compression.PipelineClosureManifest IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest IxCCAiur.Compression.Refine.EndToEnd.NonVacuityWitnesses IxCCAiur.Compression.Refine.EndToEnd.Together
       - name: Check CLI theorem citations and the claim binder inventory
         run: |
-          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.Security.GuardedArity Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped
+          lake -d IxCCAiur build IxVM_A_Refinement.Endpoint.ConditionalShards IxVM_A_Refinement.Endpoint.EvalSound Ix.Cert.MultiStark.BatchLogDeg23 Ix.Cert.MultiStark.OuterZkSound Ix.Cert.MultiStark.OuterCompiledPinnedSound Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.EndToEnd Ix.HostAdmission.Theorems Ix.Cert.CompileCorrectProof Ix.Cert.Security.GuardedField Ix.Cert.Security.GuardedCounts Ix.Cert.Security.GuardedArity Ix.Cert.Security.GuardedPerChannel Ix.Cert.ProgramBridge.OuterTiling2Sound IxCCCorrect.Ep1Bridge.Shipped IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
           lake -d IxCCAiur env lean Scripts/CheckClaimTheorems.lean
       - name: Check fixed child proofs, the child-key diagnostic and zero-weight refusal
         run: |
           lake -d IxCCAiur build Ix.Cli.FormalKeys Ix.Cert.Aggr.FixedIxvmKey \
             IxCCAiur.Compression.Refine.Aggr.FixedRangeExecution \
+            IxCCAiur.Compression.Refine.Aggr.FixedTraversal \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
           lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckIxvmChildKeys.lean
       - name: Exercise the general certified-build gate
@@ -1871,6 +1909,26 @@ jobs:
         uses: $/.github/actions/ensure-ixvm-c
         with:
           key: ${{ needs.changes.outputs.ixvmc_key }}
+      # IX-3: the fixed-child theorems take `WireBridge.FixedChild.keyChecks`
+      # (including `!keyHasUnsegmentedRom`, the AdmissionSpec single-shard rule)
+      # as a hypothesis, while aggregation-c bakes `HAS_UNSEG_ROM` from the
+      # generator's own predicate. The step above only elaborates the script;
+      # run its `main`, compiled as `check-ixvm-child-keys` (interpreted it is too
+      # slow on the IxVM-C key), on the key bytes of the pinned IxVM-C and
+      # aggregation-c programs (it checks both against `tools/formal-aiur.keys`).
+      # No `--wfail` on the IxCCAiur build, for the reason given at the first
+      # IxCCAiur build step; the exe sets `warningAsError` itself.
+      - name: Evaluate the fixed-child key premise on the pinned IxVM-C and aggregation-c keys
+        run: |
+          set -euo pipefail
+          lake build --wfail formal-keys
+          lake -d IxCCAiur build check-ixvm-child-keys
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          lake env .lake/build/bin/formal-keys --export "$keys" \
+            --ixvm-c "$IX_IXVM_COMPILED_ARTIFACT" --with-aggr-c
+          lake -d IxCCAiur env IxCCAiur/.lake/build/bin/check-ixvm-child-keys \
+            --fixed "$keys/ixvm-c.rust.key.bin" "$keys/aggregation-c.rust.key.bin"
       - name: Check CI filter coverage, TCB disjointness, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
           lean --run Scripts/CheckCiFilters.lean
@@ -1890,7 +1948,7 @@ jobs:
       - name: Verify IxVM-C per-artifact pin hypotheses (IX-1 / IX-3) & RootUse translate closure (IX-38)
         run: |
           set -euo pipefail
-          lake build --wfail ix-compile
+          lake build --wfail ix ix-compile
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           ixcc_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
@@ -1936,8 +1994,14 @@ jobs:
           fi
           grep -Fx 'pkg_blake3_matches_pin: false' "$tmp/negative.log"
           grep -Fx 'verify_ixvm_pin_all_ok: false' "$tmp/negative.log"
-          bash Scripts/CheckIxvmFir.sh "$tmp/pureVerify.ixe" "$tmp/pureVerify.eq.json"
-          bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule
+          # The shipped-link gate: every Boolean hypothesis of the pinned theorem on the PGO link.
+          bash Scripts/CheckIxvmFir.sh --package "$IX_IXVM_COMPILED_ARTIFACT" \
+            "$tmp/pureVerify.ixe" "$tmp/pureVerify.eq.json"
+          bash Scripts/VerifyIxvmTranslateClosure.sh --root-mod IxCCAiur.IxVM.Schedule \
+            --workdir "$tmp/translate"
+          # The translator binding must be about the closure the gate checked against the pin.
+          cmp "$tmp/pureVerify.ixe" "$tmp/translate/pureVerify.ixe"
+          cmp "$tmp/pureVerify.eq.json" "$tmp/translate/pureVerify.eq.json"
 
   # The kernel-bridge model's gate (`lake run check-kernel-bridge`: its build,
   # whose modules treat warnings as errors, its axiom-fence inventory, and

@@ -2316,7 +2316,7 @@ theorem typedLoweredWorld_unfusedWorld (fc : FieldCompatible64 F)
       EvalFn (unfusedWorld s.world lpOrig.program.functions) nm args h r h' →
       EvalFn s.world nm args h r h' :=
     fun _ _ _ _ _ hnp ev => evalFn_unfusedWorld_to_source hlib lpOrig.program.functions hnp ev
-  refine ⟨hlow, ?_, ?_, ?_, overlayWorld_hasFns (stripProgWorld s.world) hnd⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, overlayWorld_hasFns (stripProgWorld s.world) hnd⟩
   · intro hne
     apply byteCheckSpec_transfer htr
     cases ht : lpOrig.tier with
@@ -2363,7 +2363,7 @@ theorem typedLoweredWorld_unfusedWorldExcept (fc : FieldCompatible64 F)
       EvalFn s.world nm args h r h' :=
     fun _ _ _ _ _ hnp ev =>
       evalFn_unfusedWorldExcept_to_source hlib lpOrig.program.functions hnp ev
-  refine ⟨hlow, ?_, ?_, ?_, overlayWorld_hasFns (stripProgAndSkipWorld skip s.world) hnd⟩
+  refine ⟨⟨_, hlow⟩, ?_, ?_, ?_, overlayWorld_hasFns (stripProgAndSkipWorld skip s.world) hnd⟩
   · intro hne
     apply byteCheckSpec_transfer htr
     cases ht : lpOrig.tier with

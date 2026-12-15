@@ -235,32 +235,48 @@ theorem verifyEp1BalancedCompiled_sound_bits_124_ep1
 /-! ## Preset-polymorphic 124-bit helpers & strict (`rejectInactivePreprocessed := true`) compiled verifier -/
 
 /-- CertiFRI's 124-bit checked compact single-proof soundness for an imported key, at every outer
-preset (`balanced`, `compact` = `.ultraZk`, `fast`). -/
+preset (`balanced`, `compact` = `.ultraZk`, `fast`, and their `lb = 5` counterparts). -/
 theorem outerSoundImportedBits124_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray}
-    {T : FixedTrace Goldilocks} (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    {T : FixedTrace Goldilocks}
+    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5)
     (hchk : P.keyChecksOneShardImported pre vkBytes T false true = true) :
     ∃ k sys, decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
       OuterSoundImportedBits124 P vkBytes k sys T := by
-  rcases hpre with rfl | rfl | rfl
+  rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
   · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_checked_plain_field_base_bits_124
       hchk
   · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_checked_plain_field_base_bits_124
       hchk
   · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_checked_plain_field_base_bits_124
       hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1BalancedLb5_checked_plain_field_base_bits_124
+      hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_checked_plain_field_base_bits_124
+      hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1FastLb5_checked_plain_field_base_bits_124
+      hchk
 
 /-- CertiFRI's 124-bit checked compact single-proof soundness for a key without fixed traces, at
-every outer preset (`balanced`, `compact` = `.ultraZk`, `fast`). -/
+every outer preset (`balanced`, `compact` = `.ultraZk`, `fast`, and their `lb = 5` counterparts). -/
 theorem outerSoundNoFixedBits124_of_check {P : Profile} {pre : Preset} {vkBytes : ByteArray}
-    {k : Key} (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    {k : Key}
+    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5)
     (hdec : decodeKey vkBytes = some k) (hchk : P.keyChecksOneShardNoFixed pre k true = true) :
     ∃ sys, k.toSystem = some sys ∧ OuterSoundNoFixedBits124 P vkBytes k sys := by
-  rcases hpre with rfl | rfl | rfl
+  rcases hpre with rfl | rfl | rfl | rfl | rfl | rfl
   · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Balanced_noFixed_checked_plain_field_base_bits_124
       hdec hchk
   · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZk_noFixed_checked_plain_field_base_bits_124
       hdec hchk
   · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1Fast_noFixed_checked_plain_field_base_bits_124
+      hdec hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1BalancedLb5_noFixed_checked_plain_field_base_bits_124
+      hdec hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1UltraZkLb5_noFixed_checked_plain_field_base_bits_124
+      hdec hchk
+  · exact CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1FastLb5_noFixed_checked_plain_field_base_bits_124
       hdec hchk
 
 /-- **124-bit soundness of strict transparent outer acceptance (`outerAcceptsStrict false`)**:

@@ -8521,7 +8521,7 @@ private def exOptBoolWorld : World ExF := mkExWorld exOptBoolFns
 
 private theorem exOptBool_typedLoweredWorld :
     TypedLoweredWorld exOptBoolProg exOptBoolCert {} exOptBoolLp exOptBoolWorld where
-  lowered := exOptBool_lowered
+  lowered := ⟨_, exOptBool_lowered⟩
   byteCheck := fun h => False.elim (h exOptBool_tier)
   u64 := fun h => by rw [exOptBool_tier] at h; cases h
   u32Lib := fun h => by rw [exOptBool_tier] at h; cases h
@@ -8934,7 +8934,7 @@ private def exExportWorld : World ExF := mkExWorld exExportFns
 
 private theorem exExport_typedLoweredWorld :
     TypedLoweredWorld exExportProg exExportCert {} exExportLp exExportWorld where
-  lowered := exExport_lowered
+  lowered := ⟨_, exExport_lowered⟩
   byteCheck := fun _ => by
     rw [exExport_tier]
     exact mkExWorld_u8ByteSpec exExportFns

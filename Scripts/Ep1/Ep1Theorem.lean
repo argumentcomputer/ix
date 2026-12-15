@@ -1,2 +1,2 @@
 import Ep1Helpers
-import Ix.Cert.MultiStark.OuterCompiledSound
+import Ix.Cert.MultiStark.OuterCompiledPinnedSound

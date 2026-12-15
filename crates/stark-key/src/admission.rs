@@ -101,6 +101,18 @@ pub const EP1_ULTRA_ZK_LIST_SIZE: u128 = 10;
 /// (`CertiFri.Stark.Preset.fast.listBound`; unpinned terminal hops only).
 pub const EP1_FAST_LIST_SIZE: u128 = 8;
 
+/// The Endpoint 1 unpinned `balanced-lb5` (`5, 8, 3, 45, 0, 28`) Johnson list
+/// size (`CertiFri.Stark.Preset.balancedLb5.listBound`; unpinned terminal hops only).
+pub const EP1_BALANCED_LB5_LIST_SIZE: u128 = 12;
+
+/// The Endpoint 1 unpinned `compact-lb5` (`5, 8, 3, 44, 0, 30`) Johnson list
+/// size (`CertiFri.Stark.Preset.ultraZkLb5.listBound`; unpinned terminal hops only).
+pub const EP1_ULTRA_ZK_LB5_LIST_SIZE: u128 = 13;
+
+/// The Endpoint 1 unpinned `fast-lb5` (`5, 8, 3, 47, 0, 24`) Johnson list size
+/// (`CertiFri.Stark.Preset.fastLb5.listBound`; unpinned terminal hops only).
+pub const EP1_FAST_LB5_LIST_SIZE: u128 = 12;
+
 /// `C(L, 2) = L · (L - 1) / 2`, the pairs of a Johnson list of size `L >= 2`.
 pub const fn list_pairs(list_size: u128) -> Option<u128> {
   if list_size < 2 {
@@ -152,7 +164,9 @@ pub const fn list_size_for_params(
       }
     },
     None => {
-      if commitment.log_blowup == 4 {
+      if commitment.log_blowup == 5 {
+        if pinned { None } else { Some(EP1_ULTRA_ZK_LB5_LIST_SIZE) }
+      } else if commitment.log_blowup == 4 {
         if pinned { None } else { Some(EP1_ULTRA_ZK_LIST_SIZE) }
       } else {
         Some(BINARY_LIST_SIZE)
@@ -878,7 +892,7 @@ mod tests {
   }
 
   /// The IxVM key's budgets from its statistics at `2^23` rows
-  /// (`Tests/Fixtures/fri-security/ixvm-2p23.json`: 247 circuits, 3972
+  /// (`Tests/Fixtures/fri-security/ixvm-2p23.json`: 247 circuits, 3840
   /// lookups, longest message 140), and how many shards of that height they
   /// admit.
   #[test]
@@ -892,21 +906,21 @@ mod tests {
     let heights = json_numbers(&text, "height");
     let widths = json_numbers(&text, "max_lookup_width");
     assert_eq!((lookups.len(), heights.len(), widths.len()), (247, 247, 247));
-    assert_eq!(lookups.iter().sum::<u128>(), 3_972);
+    assert_eq!(lookups.iter().sum::<u128>(), 3_840);
     let len = widths.iter().copied().max().unwrap().max(MIN_MESSAGE_LEN);
     assert_eq!(len, 140);
     let budget = lookup_rows_budget(len);
     assert_eq!(ROUND_BUDGET / (2 * len), 49_410_921_591_494_597);
     assert_eq!(budget, 49_410_921_591_297_989);
     // Every circuit at `2^23` rows.
-    let full = 3_972u128 << 23;
-    assert_eq!(budget / full, 1_482_940);
+    let full = 3_840u128 << 23;
+    assert_eq!(budget / full, 1_533_916);
     assert_eq!(ROWS_BUDGET / (247u128 << 23), 667_719_611);
     // The fixture's heights (fixed tables at their own height).
     let shard: u128 = lookups.iter().zip(&heights).map(|(l, h)| l * h).sum();
     let rows: u128 = heights.iter().sum();
     let fit = (budget / shard).min(ROWS_BUDGET / rows);
-    assert!(fit >= 1_482_940, "{fit}");
+    assert!(fit >= 1_533_916, "{fit}");
     eprintln!(
       "ixvm: lookup-row budget {budget}, per full shard {full} (fixture {shard}), \
        rows {rows}; shards: lookup {}, rows {}, fixture {fit}, MAX_BATCH_ROWS {}",

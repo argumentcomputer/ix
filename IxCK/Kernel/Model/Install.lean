@@ -9,7 +9,7 @@ public import IxCK.Kernel.Verify.Extend.Sibs
 public section
 
 /-!
-# The P declaration step (task #161, P4 — the fold's species)
+# The P declaration step (the fold's species)
 
 `declStep_preserves_of_cons`: extending `EnvModelM` by one fresh constant, in
 the shape the declaration fold consumes — `declStep2M_of_cons`
@@ -164,7 +164,7 @@ theorem basisPinnedTT_consFresh {cval cval' : TConstVal md}
     rw [← hag n (fun hh => hn hh.symm)]
     exact (h n ci hf hres).2 t ψ hp
 
-/-! ## The core at a fresh cons, model-free (task #161 S7, Wall C)
+/-! ## The core at a fresh cons, model-free (Wall C)
 
 `coreOfBase` reads `EnvModel`'s five syntactic fields off a contained
 `EnvS`.  `coreCons` builds them from the *prefix core's own* fields
@@ -173,7 +173,7 @@ plus the head's obligations — `BasisPinnedTT.cons`, `ProjOkT.cons`,
 all model-free — which is what lets `EnvModelM.base` go.
 -/
 
-/-- **The head obligations of a fresh cons** (task #161 S7, Wall C
+/-- **The head obligations of a fresh cons** (Wall C
 step (b)): what `declStep_preserves_of_cons` used to read off the contained
 `EnvS`, stated at the new leaf.  Bundled because the wrapper stack
 between the step and its 40 call sites re-states it thirty-five
@@ -249,8 +249,8 @@ theorem ConsHead.ofFresh {c₀ : ConstantInfo md}
     fun tbl heq => absurd heq (hprojTower tbl),
     hctors⟩
 
-/-- **The de-based core at a fresh cons** — `coreOfBase`'s successor
-(task #161 S7).  Every field is the prefix's own, stepped by the
+/-- **The de-based core at a fresh cons** — `coreOfBase`'s successor.
+Every field is the prefix's own, stepped by the
 head's obligation; nothing of the collapsed model is consulted. -/
 @[expose] def coreCons (m : EnvModel V env) {c₀ : ConstantInfo md}
     (A : (LevelParam → Nat) → AnnotTerm)

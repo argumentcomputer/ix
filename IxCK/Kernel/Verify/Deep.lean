@@ -284,7 +284,7 @@ private theorem headHint_shiftFrom {env : Env md} (p : Nat) (e : Expr md) :
   case fvar => rw [shiftFrom_fvar]
 
 /-- The lazy-delta *decision* only reads the head constant and its
-level count, which shifting preserves (task #106). -/
+level count, which shifting preserves. -/
 private theorem unfoldableHead_shiftFrom {env : Env md} (p : Nat) (e : Expr md) :
     unfoldableHead env (shiftFrom p e) = unfoldableHead env e := by
   unfold unfoldableHead
@@ -358,7 +358,7 @@ def AnnotShift (mode : CheckMode) (env : Env md) (fuel : Nat) : Prop :=
     annotateCore mode env fuel (d + 1) (shiftFrom p e) =
       (annotateCore mode env fuel d e).map (shiftFrom p)
 
-/-- The knot's io slot commutes with the fvar shift (task #172 B4).
+/-- The knot's io slot commutes with the fvar shift.
 At a gate-off mode this is `InferShift` through `inferTypeIO_off`; at
 the gated mode it is the io lane's own walk
 (`inferIOCore_step` below). -/
@@ -398,7 +398,7 @@ private theorem ensureSort_shift (_henv : EnvWF env)
   cases w <;> try rfl
   case fvar => rw [shiftFrom_fvar]
 
-/-- Task #161 P5: the ∀ clause's untrusted `pw` write is depth-shift
+/-- The ∀ clause's untrusted `pw` write is depth-shift
 stable.  The chain read (`forallPw`) is shift-stable by
 `forallPw_shiftFrom`; the leaf path is one `infer` and one
 `ensureSort` — precisely the calls the `letE` clause already makes.
@@ -846,7 +846,7 @@ private theorem structEtaCertWith_shift (henv : EnvWF env)
           rcases List.mem_append.mp hy with hy | hy
           · exact hwwtb.getAppArgs y hy
           · rw [List.mem_singleton.mp hy]; exact hwb
-      -- task #137: the constructor-telescope certificate
+      -- the constructor-telescope certificate
       have htelc : (cvc.type.instantiateLevelParams cvc.levelParams
           us).hasFvar = false := by
         rw [hasFvar_instantiateLevelParams]
@@ -861,7 +861,7 @@ private theorem structEtaCertWith_shift (henv : EnvWF env)
           · exact hwprojs x hx)
       rw [shiftFrom_eq_self_of_not_hasFvar htelc, List.map_append,
         ← hlist] at h4
-      -- task #147: the certificate is mode-gated; the gate is the same
+      -- the certificate is mode-gated; the gate is the same
       -- on both sides
       refine bind_congr_eq ?_ ?_
       · cases htt : mode.ttChecks
@@ -1003,7 +1003,7 @@ private theorem stuckIrrel_shift (henv : EnvWF env)
   refine ite_congr' (fun _ => rfl) (fun _ => ?_)
   exact proofIrrel_shift henv ih hpd hwa hwb
 
-/-- The hoisted `Prop`-branch test (task #168): the fast arm reads
+/-- The hoisted `Prop`-branch test: the fast arm reads
 head symbols only, which the shift preserves (`notProofFast_shiftFrom`);
 the slow branch is `proofIrrel_shift`'s `Prop` branch. -/
 private theorem propIrrel_shift (henv : EnvWF env)
@@ -1128,7 +1128,7 @@ private theorem majorToCtor_shift (henv : EnvWF env)
             rw [wscopedB_shiftFrom _ hpd, looseBVarsBounded_shiftFrom,
               fvarLeaves_all_contains_shiftFrom hpd hwfab hwmaj]
             refine ite_rel _ (fun _ => ?_) (fun _ => rfl)
-            -- the relocated synthetic-spine certificate (task #71)
+            -- the relocated synthetic-spine certificate
             have htelC : (cvj.type.instantiateLevelParams cvj.levelParams
                 ust).hasFvar = false := by
               rw [hasFvar_instantiateLevelParams]
@@ -1205,7 +1205,7 @@ private theorem majorToCtor_shift (henv : EnvWF env)
               rw [wscopedB_shiftFrom _ hpd, looseBVarsBounded_shiftFrom,
                 fvarLeaves_all_contains_shiftFrom hpd hwfab hwmaj]
               refine ite_rel _ (fun _ => ?_) (fun _ => rfl)
-              -- the relocated synthetic-spine certificate (task #71)
+              -- the relocated synthetic-spine certificate
               have htelC : (cvj.type.instantiateLevelParams cvj.levelParams
                   ust).hasFvar = false := by
                 rw [hasFvar_instantiateLevelParams]
@@ -1279,7 +1279,7 @@ private theorem majorToCtor_shift (henv : EnvWF env)
               rw [wscopedB_shiftFrom _ hpd, looseBVarsBounded_shiftFrom,
                 fvarLeaves_all_contains_shiftFrom hpd hwfab hwmaj]
               refine ite_rel _ (fun _ => ?_) (fun _ => rfl)
-              -- the relocated synthetic-spine certificate (task #71)
+              -- the relocated synthetic-spine certificate
               have htelC : (cvj.type.instantiateLevelParams cvj.levelParams
                   ust).hasFvar = false := by
                 rw [hasFvar_instantiateLevelParams]
@@ -1690,7 +1690,7 @@ private theorem whnfCore_step (henv : EnvWF env)
   | .const n us => rfl
   | .lit l => rfl
   | .letE ty v body _ =>
-    -- task #241: both sides are the same positive `.internal` error
+    -- both sides are the same positive `.internal` error
     rfl
   | .app f a =>
     simp only [WScoped] at hw
@@ -1722,7 +1722,7 @@ private theorem whnfCore_step (henv : EnvWF env)
     | lam ty₁ body₁ m₁ =>
       simp only [WScoped] at hwf'
       dsimp only [shiftFrom]
-      -- task #161: the β gate's condition reads the binder's metadata,
+      -- the β gate's condition reads the binder's metadata,
       -- which `shiftFrom` copies verbatim, so the *same* branch is
       -- taken on both sides — one `split`, then the fired arm is the
       -- reduct step with no certificate and the other arm is the
@@ -1735,7 +1735,7 @@ private theorem whnfCore_step (henv : EnvWF env)
         simp only [whnfCore_def]
         exact h
       · rw [if_neg hgate, if_neg hgate]
-        -- task #172 B4: the certificate's inference is the io slot
+        -- the certificate's inference is the io slot
         refine bind_rel _ _ (ih.inferIO hpd hw.2) ?_
         intro ta hta
         refine bind_rel_eq _
@@ -1795,7 +1795,7 @@ private theorem whnfCore_step (henv : EnvWF env)
       exact ih.whnfCore hpd hwarg
 
 /-- The reduction *loop* commutes with the shift, by induction on its
-own step budget (task #106); the per-step head normalization comes
+own step budget; the per-step head normalization comes
 from the knot hypothesis `ih`. -/
 theorem whnfLoop_shift (henv : EnvWF env)
     (ih : ShiftClaims mode env fuel) :
@@ -1861,7 +1861,7 @@ private theorem infer_step (henv : EnvWF env)
   match e with
   | .bvar i => rfl
   | .letE ty v body _ =>
-    -- task #241: both sides are the same positive `.internal` error
+    -- both sides are the same positive `.internal` error
     rfl
   | .sort u => rfl
   | .lit (.natVal n) =>
@@ -1929,7 +1929,7 @@ private theorem infer_step (henv : EnvWF env)
     refine bind_rel_eq _ (ensureSort_shift henv ih (p := p)
       (d := d + 1) (by omega) hwbt) ?_
     intro v _
-    -- the ∀-annotation validation (task #161) is shift-invariant
+    -- the ∀-annotation validation is shift-invariant
     rw [apply_ite (Except.map (shiftFrom p))]
     refine ite_congr' (fun _ => ?_) (fun _ => rfl)
     rw [apply_ite (Except.map (shiftFrom p))]
@@ -1957,7 +1957,7 @@ private theorem infer_step (henv : EnvWF env)
     intro bt hbt
     have hwbt : WScoped (d + 1) bt :=
       inferTypeCore_WScoped henv fuel hbt hwo
-    -- the λ-annotation validation (tasks #152/#161) commutes: the
+    -- the λ-annotation validation commutes: the
     -- body's head constructor and the data compared are
     -- shift-invariant
     rw [apply_ite (Except.map (shiftFrom p))]
@@ -2049,7 +2049,7 @@ private theorem infer_step (henv : EnvWF env)
 
 
 /-- The io *lane* (the leaf knot, `inferTypeCoreIO`) commutes with the
-shift (task #172 B4): `infer_step`'s walk with the io folds, the io
+shift: `infer_step`'s walk with the io folds, the io
 scoping lemmas, and the one gated clause split on its (shift-invariant)
 datum. -/
 private theorem inferIOCore_step (henv : EnvWF env)
@@ -2065,7 +2065,7 @@ private theorem inferIOCore_step (henv : EnvWF env)
   match e with
   | .bvar i => rfl
   | .letE ty v body _ =>
-    -- task #241: both sides are the same positive `.internal` error
+    -- both sides are the same positive `.internal` error
     rfl
   | .sort u => rfl
   | .lit (.natVal n) =>
@@ -2134,7 +2134,7 @@ private theorem inferIOCore_step (henv : EnvWF env)
     refine bind_rel_eq _ (ensureSort_shift henv ih (p := p)
       (d := d + 1) (by omega) hwbt) ?_
     intro v _
-    -- the ∀-annotation validation (task #161) is shift-invariant
+    -- the ∀-annotation validation is shift-invariant
     rw [apply_ite (Except.map (shiftFrom p))]
     refine ite_congr' (fun _ => ?_) (fun _ => rfl)
     rw [apply_ite (Except.map (shiftFrom p))]
@@ -2147,7 +2147,7 @@ private theorem inferIOCore_step (henv : EnvWF env)
         (shiftFrom p)
     simp only [inferBodyIO, inferIO_def,
       ensureSortIO_def]
-    -- task #168 stage 2: no domain-sort run at the io λ clause
+    -- no domain-sort run at the io λ clause
     have hwo : WScoped (d + 1) (body.instantiate1 (.fvar d ty)) :=
       WScoped.instantiate1 hw.1 0 hw.2
     have hbody := ihio (p := p) (d := d + 1) (by omega) hwo
@@ -2156,7 +2156,7 @@ private theorem inferIOCore_step (henv : EnvWF env)
     intro bt hbt
     have hwbt : WScoped (d + 1) bt :=
       inferTypeCoreIO_WScoped henv fuel hbt hwo
-    -- the λ-annotation validation (tasks #152/#161) commutes: the
+    -- the λ-annotation validation commutes: the
     -- body's head constructor and the data compared are
     -- shift-invariant
     rw [apply_ite (Except.map (shiftFrom p))]
@@ -2258,8 +2258,8 @@ private theorem inferIOCore_step (henv : EnvWF env)
         rfl
 
 
-/-- The knot's io *slot* commutes with the shift, at `fuel + 1`
-(task #172 B4): at a gate-off mode it is `infer_step` through
+/-- The knot's io *slot* commutes with the shift, at `fuel + 1`:
+at a gate-off mode it is `infer_step` through
 `inferTypeIO_off`; at the gated mode it is the io lane's walk through
 `inferTypeIO_on`. -/
 private theorem inferIOSlot_step (henv : EnvWF env)
@@ -2324,7 +2324,7 @@ private theorem propIrrelIf_shift (henv : EnvWF env)
   · exact propIrrel_shift henv ih hpd hwa hwb
 
 /-- The lazy-delta *loop* is shift-invariant, by induction on its own
-step budget (task #106); the per-step `whnfCore`, proof irrelevance
+step budget; the per-step `whnfCore`, proof irrelevance
 and the structural congruences come from the knot hypothesis `ih`. -/
 private theorem defeqLoop_shift (henv : EnvWF env)
     (ih : ShiftClaims mode env fuel) :
@@ -2355,7 +2355,7 @@ private theorem defeqLoop_shift (henv : EnvWF env)
   have hwwb : WScoped d wb := whnfCore_WScoped henv fuel hwb' hwb
   rw [shiftFrom_beq]
   refine ite_congr' (fun _ => rfl) (fun _ => ?_)
-  -- hoisted proof irrelevance (the `Prop` branch, task #168)
+  -- hoisted proof irrelevance (the `Prop` branch)
   rw [quickPair_shiftFrom]
   refine bind_congr_eq (propIrrelIf_shift henv ih hpd hwwa hwwb _) ?_
   rintro rpi -
@@ -2385,7 +2385,7 @@ private theorem defeqLoop_shift (henv : EnvWF env)
   | none =>
   simp only [Option.map_none]
   -- The lazy delta *decision* is taken before any unfolding is
-  -- materialized (task #106); the decision, the hints and each
+  -- materialized; the decision, the hints and each
   -- unfolding are separately shift-invariant.
   have hunfL : ∀ {x y : Expr md}, WScoped d x → WScoped d y →
       (match unfoldDefinition env (shiftFrom p x) with
@@ -2578,7 +2578,7 @@ private theorem defeqLoop_shift (henv : EnvWF env)
     intro b₂ _
     rfl
   case app.app f₁ a₁ f₂ a₂ hne =>
-    -- spine-wise congruence (task #106): one head comparison and the
+    -- spine-wise congruence: one head comparison and the
     -- argument lists pairwise, all shift-invariant
     have hwa' : WScoped d (Expr.app f₁ a₁) := hwwa
     have hwb' : WScoped d (Expr.app f₂ a₂) := hwwb
@@ -2832,7 +2832,7 @@ private theorem annotate_step (henv : EnvWF env)
     intro body' hbody'
     have hwbody' : WScoped (d + 1) body' :=
       annotateCore_WScoped fuel _ hbody' hopen
-    -- task #161 P5: the untrusted `pw` write, one bind further in.  The
+    -- the untrusted `pw` write, one bind further in.  The
     -- datum is index-free, so the two sides agree exactly; the `if` has
     -- the same condition on both.
     refine ite_rel _ (fun _ => ?_) (fun _ => ?_)
@@ -2862,7 +2862,7 @@ private theorem annotate_step (henv : EnvWF env)
     intro body' hbody'
     have hwbody' : WScoped (d + 1) body' :=
       annotateCore_WScoped fuel _ hbody' hopen
-    -- task #161 P5: the untrusted `pw` write, one bind further in.  The
+    -- the untrusted `pw` write, one bind further in.  The
     -- datum is index-free, so the two sides agree exactly; the `if` has
     -- the same condition on both.
     refine ite_rel _ (fun _ => ?_) (fun _ => ?_)
@@ -2901,7 +2901,7 @@ private theorem annotate_step (henv : EnvWF env)
     | some entry =>
       dsimp only
       simp only [getAppArgs_shiftFrom, List.length_map]
-      -- the node's structure name (task #271), then the parameter count
+      -- the node's structure name, then the parameter count
       exact ite_rel _ (fun _ => ite_rel _ (fun _ => rfl) (fun _ => rfl)) (fun _ => rfl)
 
 end Helpers
@@ -3088,7 +3088,7 @@ theorem inferTypeCore_depth_inv (henv : EnvWF env) (fuel : Nat)
       (WScoped.of_wscopedB h₁)).symm
   · exact inferTypeCore_depth_le henv fuel hle (WScoped.of_wscopedB h₂)
 
-/-- **Depth invariance of the io inference slot** (task #172 B4). -/
+/-- **Depth invariance of the io inference slot**. -/
 theorem inferTypeIO_depth_inv (henv : EnvWF env) (fuel : Nat)
     {d₁ d₂ : Nat} {e : Expr md} (h₁ : e.wscopedB d₁ = true)
     (h₂ : e.wscopedB d₂ = true) :

@@ -380,7 +380,8 @@ def checkTypedWorldWithWordBase (s : Aiur.Generic.Source F) (lp : LoweredProgram
 word-primitive lemmas of this file consume (`U64Contracts`, `KernelPrimBaseContracts`). -/
 theorem typedWordWorld_of_check (fc : TypedGadgets.FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Aiur.Generic.Source F) (h : checkTypedWorldWithWordBase s lp = true) :
     TypedBackward.TypedLoweredWorld P cert sched lp s.world ∧
     KernelPrimSpec.KernelPrimBaseContracts s.world ∧
@@ -442,7 +443,8 @@ structure WordWorld (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
 (`.none`, `.byte256`, `.u32`, `.u64`), with ZERO additional world checks! -/
 theorem wordWorld_of_checkTypedWorld (fc : TypedGadgets.FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Aiur.Generic.Source F) (hTyped : TypedWorld.checkTypedWorld s lp = true) :
     WordWorld P cert sched lp s.world := by
   have hlw := TypedBackward.typedLoweredWorld_of_check_all fc hlow s hTyped
@@ -457,7 +459,8 @@ theorem wordWorld_of_checkTypedWorld (fc : TypedGadgets.FieldCompatible64 F)
 /-- Backwards-compatible wrapper discharging `WordWorld` from `checkTypedWorldWithWordBase`. -/
 theorem wordWorld_of_check (fc : TypedGadgets.FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (s : Aiur.Generic.Source F) (h : checkTypedWorldWithWordBase s lp = true) :
     WordWorld P cert sched lp s.world := by
   simp only [checkTypedWorldWithWordBase, Bool.and_eq_true] at h
@@ -467,7 +470,8 @@ theorem wordWorld_of_check (fc : TypedGadgets.FieldCompatible64 F)
 `wordWorld_of_checkTypedWorld` already works unconditionally on all tiers including `.u64`). -/
 theorem wordWorld_of_checkTypedWorld_noU64 (fc : TypedGadgets.FieldCompatible64 F)
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
-    (hlow : TypedLower.lowerProgram P cert sched = .ok lp)
+    {profileRows : Std.HashMap String Nat}
+    (hlow : TypedLower.lowerProgram P cert sched profileRows = .ok lp)
     (_hne64 : lp.tier ≠ .u64)
     (s : Aiur.Generic.Source F) (hTyped : TypedWorld.checkTypedWorld s lp = true) :
     WordWorld P cert sched lp s.world :=
@@ -489,8 +493,9 @@ private theorem hasFn_of_demandedHelper {P : Program} {cert : ShapeCert}
     (lw : TypedBackward.TypedLoweredWorld P cert sched lp world) {g : Lower.Fn}
     (hmem : g ∈ demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64)) :
     WorldHasFn world (Lower.qualified g.name) (g.params.map Prod.fst) (qualifyExprF F g.body) := by
+  obtain ⟨_, hlowE⟩ := lw.lowered
   obtain ⟨_, _, _, _, _, _, _, _, _, _, hdem', _, _, _, hfuncs⟩ :=
-    TypedBackward.typedLowerProgram_inv lw.lowered
+    TypedBackward.typedLowerProgram_inv hlowE
   apply lw.hasFn g
   rw [hfuncs]
   apply List.mem_append_right

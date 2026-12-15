@@ -9,7 +9,7 @@ public section
 # The string-literal constructor form, denoted
 
 Relocated out of `IxCK/Kernel/TTVerify/{NatOpsStep,StrLitStep}.lean`
-(task #148, T3) and **generalized from `EnvTT` to `ValParams`**: every
+and **generalized from `EnvTT` to `ValParams`**: every
 statement below is about `denote`, `Env.find?` and the literal-support
 guard — no typing judgment, no `EnvTT` field beyond level insensitivity.  Both
 lanes need them: the TT lane at its string-literal inference clause, the

@@ -1,7 +1,7 @@
 # IxCCAiur
 
 `IxCCAiur` is the certified compiler bridge from [IxCC](../IxCC/README.md)'s
-first-order intermediate representation (`IxCC.Fir`) to [Formal Aiur](../docs/formal-aiur-migration.md)
+first-order intermediate representation (`IxCC.Fir`) to [Formal Aiur](../Aiur/Aiur/Modules.lean)
 (`Aiur.Program`), enabling pure annotated Lean 4 programs to compile directly to
 multi-STARK, single-circuit STARK, and legacy KZG/PLONK circuits without per-circuit
 refinement proofs and without expanding the trusted computing base.
@@ -11,9 +11,8 @@ strictly Mathlib-free while `IxCCAiur` composes `IxCC` with `Aiur` (which uses
 Mathlib's algebraic field hierarchy). Nothing in `Ix`, `IxCK`, or `IxCC`
 imports `IxCCAiur`.
 
-For the full soundness chain, optimization architecture, multi-endpoint
-compression design, and CPU benchmark tables, see
-[docs/ixcc-aiur-compiler.md](../docs/ixcc-aiur-compiler.md).
+For the soundness chain, optimization architecture, and multi-endpoint
+compression overview, see [IxCCAiur.lean](IxCCAiur.lean) and [docs/claims.md](../docs/claims.md).
 
 ## Compilation pipeline
 

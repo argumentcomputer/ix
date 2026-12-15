@@ -58,34 +58,10 @@ def violationsWith (retired : Bool) (text : String) : List String :=
 
 def violations (text : String) : List String := violationsWith true text
 
-/-- Files exempt from `retiredNames` alone, as path components from the repository root:
-the history of the retired Rust implementations, which must name their paths. Every
-other rule still applies to them. -/
-def retiredNamesExempt : List (List String) := [["docs", "retired-rust.md"]]
-
-def exemptFromRetiredNames (path : System.FilePath) : Bool :=
-  retiredNamesExempt.contains (path.components.filter (· != "."))
-
-def violationsAt (path : System.FilePath) (text : String) : List String :=
-  violationsWith (!exemptFromRetiredNames path) text
-
-/-- The `retiredNames` exemption covers exactly its listed files and only that rule. -/
-def exemptionCheck : IO Unit := do
-  let retired := "crates/kernel/src/lib.rs, crates/compile/src/compile.rs, ix check-rs"
-  for path in ["docs/retired-rust.md", "./docs/retired-rust.md"] do
-    unless (violationsAt path retired).isEmpty do
-      throw <| IO.userError s!"retired-name exemption missing for {path}"
-    for bad in ["-- CQ2.8 exact cache", "IXC-PLAN §12", "owner decision", "open LSpec Ix.Tc"] do
-      if (violationsAt path bad).isEmpty then
-        throw <| IO.userError s!"retired-name exemption also waived another rule at {path}: {bad}"
-  for path in ["docs/kernel.md", "docs/retired-rust.lean", "docs/retired-rust.md.orig",
-      "docs/retired-rust2.md", "docs/old/retired-rust.md", "Tests/docs/retired-rust.md",
-      "Docs/retired-rust.md", "retired-rust.md", "Ix/retired-rust.md"] do
-    if (violationsAt path retired).isEmpty then
-      throw <| IO.userError s!"retired-name exemption leaked to {path}"
+def violationsAt (_path : System.FilePath) (text : String) : List String :=
+  violations text
 
 def selfCheck : IO Unit := do
-  exemptionCheck
   for bad in ["-- CQ2.8 exact cache", "-- CQP.3 wrapper", "-- CQX.8 field test",
       "IXC-PLAN §12", "PRIMITIVES-DESIGN", "ALPHA-COLLAPSE.md §8.4",
       "LOCALITY.md", "TRUST-CLOSURE", "AUX-CERT", "AuxGen helper",

@@ -10,8 +10,8 @@ Formal Aiur's CPU integration job exercises the CPU controls of
 `formal-checks cuda` (`Tests/FormalChecks/Cuda.lean`). Actual CPU/CUDA proof and key parity, including
 sharded IxVM, recursion, and aggregation, requires a GPU host running
 `IX_TEST_CUDA=1 lake env lean --run Scripts/CheckFormal.lean`. The
-[migration guide](formal-aiur-migration.md#cuda-and-native-builds)
-documents the retained logs and report; the CUDA compilation job does not
+[GPU proving guide](../crates/aiur/src/trace/stark/gpu.rs)
+documents the CUDA build flags and hardware validation gate; the CUDA compilation job does not
 provide hardware validation.
 
 CUDA compilation is split by cost. On pull requests, `cuda-compile` checks the
@@ -47,7 +47,7 @@ that only run them.
 
 ## Review and dependency gates
 
-The release and integration branches (`release/**`, `ap/ixcc`, `jcb/ixcc`)
+The release and integration branches (`release/**`, `jcb/ixcc`)
 use the ready-PR job plan. Root and shared-package manifests must agree
 about checkouts, and the CertiFRI revision must agree with Cargo. The
 IxVM-C cache key comes from `.github/actions/ensure-ixvm-c/cache-hash.sh`

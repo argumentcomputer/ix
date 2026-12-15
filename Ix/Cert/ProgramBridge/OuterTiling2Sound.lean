@@ -215,7 +215,8 @@ with `Model.balanceKeyOk` and `oneShardStatementHoldsFieldPlainBase_of_plainBase
 private theorem outerSoundImported_field_of_balance {P : Profile} {pre : Preset}
     {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {balance : Bool}
-    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast)
+    (hpre : pre = .balanced ∨ pre = .ultraZk ∨ pre = .fast ∨
+      pre = .balancedLb5 ∨ pre = .ultraZkLb5 ∨ pre = .fastLb5)
     (hdec : decodeKey vkBytes = some key)
     (hsys : key.toSystem = some sys)
     (hkc : P.keyChecksOneShardImported pre vkBytes T balance true = true) :

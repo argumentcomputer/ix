@@ -25,7 +25,7 @@ abbrev eqRecName : Key md := roleKey .eqRec
 abbrev punitName : Key md := roleKey .punit
 
 /-- The name of the basis unit type's recursor.  A top-level constant
-so the unit-like head test (`isUnitLikeTy`, task #161 item C1) does not
+so the unit-like head test (`isUnitLikeTy`) does not
 rebuild it on every proof-irrelevance attempt. -/
 abbrev punitRecName : Key md := roleKey .punitRec
 
@@ -50,7 +50,7 @@ abbrev emptyName : Key md := roleKey .empty
 /-- The name `Empty.rec`. -/
 abbrev emptyRecName : Key md := roleKey .emptyRec
 
-/-- The name of the pinned `False` basis type (task #181): the
+/-- The name of the pinned `False` basis type: the
 zero-constructor `Prop`, pinned like `Empty` so that the consistency
 corollary about `False` needs no hypothesis about how a stream declares
 it. -/
