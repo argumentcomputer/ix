@@ -20,7 +20,7 @@ on:
 
 env:
   IX_BENCH_MACHINE: r8i.8xlarge
-  BENCH_CACHE: runs-on-r8i.8xlarge-native-v1
+  BENCH_CACHE: runs-on-r8i.8xlarge-native-v0.5
 
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
           key: ${{ env.BENCH_CACHE }}-bench-bins-${{ github.sha }}
           restore-keys: ${{ env.BENCH_CACHE }}-bench-bins-
           fail-on-cache-miss: true
-      - run: echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # Provision the toolchain so `ix` finds libleanshared (no build).
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:

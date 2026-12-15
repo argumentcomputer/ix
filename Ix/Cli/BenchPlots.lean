@@ -70,13 +70,28 @@ def plotTitle (workload measure : String) : String :=
   | "ixvm", "prove-proof-size" => "IxVM Aggregate Root Proof Size"
   | "ixvm", "prove-trace-shards" => "IxVM Claim Proof Trace Shards"
   | "ixvm", "verify-time"      => "IxVM Root Verify Time"
-  | "ixvm", "compress-time"    => "IxVM KZG Compress Time"
-  | "ixvm", "compress-peak-rss" => "IxVM KZG Compress Peak RAM Usage"
-  | "ixvm", "compress-proof-size" => "IxVM KZG Proof Size"
-  | "ixvm", "compress-verify-time" => "IxVM KZG Verify Time"
-  | "ixvm-ooc", "check-time"   => "IxVM OOC (IxCK) Check Time"
-  | "ixvm-ooc", "throughput"   => "IxVM OOC (IxCK) Check Throughput"
-  | "ixvm-ooc", "peak-rss"     => "IxVM OOC (IxCK) Check Peak RAM Usage"
+  | "ixvm", "compress-time"    => "IxVM Compress Time"
+  | "ixvm", "compress-peak-rss" => "IxVM Compress Peak RAM Usage"
+  | "ixvm", "compress-proof-size" => "IxVM Compressed Proof Size"
+  | "ixvm", "compress-verify-time" => "IxVM Compressed Verify Time"
+  | "ixck", "check-time"       => "IxCK Check Time"
+  | "ixck", "input-time"       => "IxCK Input Time"
+  | "ixck", "prepare-time"     => "IxCK Prepare Time"
+  | "ixck", "run-time"         => "IxCK Run Time"
+  | "ixck", "throughput"       => "IxCK Check Throughput"
+  | "ixck", "peak-rss"         => "IxCK Check Peak RAM Usage"
+  | "ixcc-aiur", "compile-time" => "IxCCAiur Compile Time"
+  | "ixcc-aiur", "peak-rss"     => "IxCCAiur Peak RAM Usage"
+  | "ixcc-aiur", "file-size"    => "IxCCAiur Artifact Size"
+  | "ixcc", "compile-time"      => "IxCC x86 Compile Time"
+  | "ixcc", "verify-exe-time"   => "IxCC x86 Verify-Exe Time"
+  | "ixcc", "run-time"          => "IxCC x86 Run Time"
+  | "ixcc", "compile-peak-rss"  => "IxCC x86 Compile Peak RAM Usage"
+  | "ixcc", "run-peak-rss"      => "IxCC x86 Run Peak RAM Usage"
+  | "ixcc", "elf-size"          => "IxCC x86 Grounded ELF Size"
+  | "ix-verify", "verify-time"  => "Ix Proof Verify Time"
+  | "ix-verify", "peak-rss"     => "Ix Proof Verify Peak RAM Usage"
+  | "ix-verify", "proof-size"   => "Ix Proof Size"
   | w, m => s!"{w}: {m}"
 
 /-- Tracked but not plotted solo. `ix-decompile-lean` reuses the compile run's `.ixe`, so its `file-size` /
@@ -92,19 +107,17 @@ def plotSkips : List (String × String) :=
     drift from this list, so the sync re-asserts it. -/
 def unitsFor (slug : String) : Option String :=
   if slug.endsWith "-time" then some "seconds (s)"
-  else if slug.endsWith "peak-rss" || slug.endsWith "proof-size" then some "bytes (B)" else
-  [("file-size", "bytes (B)"),
-   ("constants", "constants"),
+  else if slug.endsWith "peak-rss" || slug.endsWith "-size" then some "bytes (B)" else
+  [("constants", "constants"),
    ("shards", "env shards"),
    ("prove-trace-shards", "trace shards"),
    ("fft-cost", "FFT work"),
    ("throughput", "constants / second"),
    ("prove-throughput", "constants / second")].lookup slug
 
-/-- Dashboard group order (compile first, then decompile, IxVM execution,
-    IxVM out-of-circuit checks); unranked workloads (a future backend) sort last. -/
+/-- Dashboard group order; unranked workloads sort last. -/
 def workloadOrder : List String :=
-  ["ix-compile-certified", "ix-decompile-lean", "ixvm", "ixvm-ooc"]
+  ["ix-compile-certified", "ix-decompile-lean", "ixck", "ixcc-aiur", "ixcc", "ixvm", "ix-verify"]
 
 structure PlotSpec where
   testbed : String
@@ -310,11 +323,11 @@ def runPlotsCmd (p : Cli.Parsed) : IO UInt32 := do
   -- capacity. Select only the shared constants, excluding whole-env rows.
   let overlay : Option DesiredPlot := do
     let oocTb ← BenchCmd.benchmarkMachines.findSome? fun machine =>
-      findUuid testbeds "slug" (BenchCmd.testbedOnMachine "ixvm-ooc" machine)
+      findUuid testbeds "slug" (BenchCmd.testbedOnMachine "ixck" machine)
     let consts ← findUuid measures "slug" "constants"
     let names := Ix.BenchConstants.benchConstants.filterMap fun c =>
       findUuid benchmarks "name" c.name
-    return { title := "IxVM OOC (IxCK) Input Constants",
+    return { title := "IxCK Input Constants",
              testbeds := #[oocTb], benchmarks := names,
              measure := consts, window }
   match overlay with

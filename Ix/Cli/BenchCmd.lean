@@ -73,11 +73,7 @@ structure EnvSpec where
   module : String
 
 def envSpecs : List EnvSpec := [
-  { name := "Init", module := "Benchmarks/Compile/CompileInit.lean" },
-  { name := "InitStd", module := "Benchmarks/Compile/CompileInitStd.lean" },
-  -- Init+Std+Lean+Batteries as one env (the union deduplicates: Lean
-  -- already carries Init and Std).
-  { name := "ISLB",    module := "Benchmarks/Compile/CompileISLB.lean" },
+  { name := "Init",    module := "Benchmarks/Compile/CompileInit.lean" },
   { name := "Mathlib", module := "Benchmarks/Compile/CompileMathlib.lean" }
 ]
 
@@ -134,6 +130,11 @@ structure BackendSpec where
   stages : List (String × List String) := []
   /-- Stages available through the explicit whole-environment proving mode. -/
   envStages : List (String × List String) := []
+  /-- Whether this backend fans out over `envSpecs` (false for standalone
+      compiler/verifier benchmarks such as `ixcc`, `ixcc-aiur`, `verify`). -/
+  envScoped : Bool := true
+  /-- Named benchmark rows for standalone (`envScoped := false`) backends. -/
+  fixtures : List String := []
 
 def backendSpecs : List BackendSpec := [
   -- ixvm: execution of the certified IxVM claim verifier, no proving. A
@@ -153,7 +154,7 @@ def backendSpecs : List BackendSpec := [
   -- controller and verifies the root; `prove-trace-shards` counts the trace
   -- shards of its claim proofs. Constant rows have no compress mode: KZG
   -- compression needs a stage manifest. Env rows default to execution; --env-mode
-  -- explicitly enables whole-environment proving and Aiur KZG compression.
+  -- explicitly enables whole-environment proving and Endpoint 1 STARK compression.
   { name := "ixvm", testbed := "ixvm",
     constantMetrics := ["execute-time", "throughput", "peak-rss", "fft-cost"],
     envMetrics := ["execute-time", "throughput", "peak-rss", "shards", "fft-cost"],
@@ -166,12 +167,10 @@ def backendSpecs : List BackendSpec := [
       ("prove", ["prove-time", "prove-throughput", "prove-peak-rss", "prove-proof-size", "verify-time"]),
       ("compress", ["compress-time", "compress-peak-rss", "compress-proof-size", "compress-verify-time"]),
       ("e2e", ["e2e-time", "e2e-peak-rss"])] },
-  -- ixvm-ooc: the out-of-circuit IxCK kernel (invoked via the deprecated
-  -- `ix check-lean --anon` alias for `ixck check --anon`). The
-  -- constant rows check each constant's full closure in one process per
-  -- env; the env row checks the whole env. The constant rows share
-  -- that process, so its peak RSS is the env load, not the constant.
-  { name := "ixvm-ooc", testbed := "ixvm-ooc",
+  -- ixck: the standalone zero-prover certified IxCK kernel (`ixck check --anon`).
+  -- Constant rows check each constant's full closure in one process per env;
+  -- the env row checks the whole env.
+  { name := "ixck", testbed := "ixck",
     constantMetrics := ["check-time"],
     envMetrics := ["check-time", "input-time", "prepare-time", "run-time", "throughput", "peak-rss"] },
   -- A distinct baseline keeps the cost of certification out of comparisons
@@ -182,13 +181,35 @@ def backendSpecs : List BackendSpec := [
   -- constants (roundtrip-verified). A `.ixe` consumer: it reuses the
   -- compile run's fresh `.ixe` rather than producing one.
   { name := "decompile", testbed := "ix-decompile-lean",
-    envMetrics := ["decompile-time", "throughput", "peak-rss", "file-size", "constants"] }
+    envMetrics := ["decompile-time", "throughput", "peak-rss", "file-size", "constants"] },
+  -- Certified Lean-to-Formal-Aiur compiler (`ixcc-aiur`) lowering IxVM-C.
+  { name := "ixcc-aiur", testbed := "ixcc-aiur",
+    constantMetrics := ["compile-time", "peak-rss", "file-size"],
+    envMetrics := [],
+    envScoped := false,
+    fixtures := ["ixvm-c"] },
+  -- Certified Lean-to-x86-64 ELF compiler (`ixcc`), measuring grounded compile,
+  -- `verify-exe`, and pinned single-core ELF execution across 5 orthogonal fixtures.
+  { name := "ixcc", testbed := "ixcc",
+    constantMetrics := ["compile-time", "verify-exe-time", "run-time",
+                        "compile-peak-rss", "run-peak-rss", "elf-size"],
+    envMetrics := [],
+    envScoped := false,
+    fixtures := ["fib", "rbmap", "array-qsort", "blake3", "ixmp-mul"] },
+  -- Standalone Protocol v6 proof verification: pure-Lean vs Rust verifier on a
+  -- fresh fixed-key `aggregation-c` root over `Init`.
+  { name := "verify", testbed := "ix-verify",
+    constantMetrics := ["verify-time", "peak-rss", "proof-size"],
+    envMetrics := [],
+    envScoped := false,
+    fixtures := ["aggr-c-pure-lean", "aggr-c-rust"] }
 ]
 
 def findBackend (name : String) : Option BackendSpec :=
-  backendSpecs.find? (·.name == name)
+  let canon := if name == "ixvm-ooc" then "ixck" else name
+  backendSpecs.find? (·.name == canon)
 
-/-- Whether the backend has constant rows. -/
+/-- Whether the backend has constant/fixture rows. -/
 def BackendSpec.hasConstants (b : BackendSpec) : Bool :=
   !b.constantMetrics.isEmpty
 
@@ -202,15 +223,18 @@ def BackendSpec.trackedMetrics (b : BackendSpec) : List String :=
   (b.metrics ++ ((b.stages ++ b.envStages).map (·.2)).flatten).eraseDups
 
 /-- The benchmark row names this backend uploads for a measure — the
-    bencher slugs the dashboard plots key on: the shared constants when the
-    measure is a constant column, then the envs when it is an env column.
-    Dynamic shard sub-rows (`<name>/shard-N`) are excluded — the parent row
-    carries the headline trend. -/
+    bencher slugs the dashboard plots key on: the shared constants (or
+    standalone fixtures) for a constant-row measure, the envs for an env-row
+    measure, both lines on one plot when both kinds carry it. -/
 def BackendSpec.benchmarkNames (b : BackendSpec) (measure : String) : Array String :=
-  (if b.constantMetrics.contains measure || b.stages.any (·.2.contains measure)
-    then benchConstants.map (·.name) else #[])
-  ++ (if b.envMetrics.contains measure || b.envStages.any (·.2.contains measure)
-    then (envSpecs.map (·.name)).toArray else #[])
+  if !b.envScoped then
+    if b.constantMetrics.contains measure || b.stages.any (·.2.contains measure)
+      then b.fixtures.toArray else #[]
+  else
+    (if b.constantMetrics.contains measure || b.stages.any (·.2.contains measure)
+      then benchConstants.map (·.name) else #[])
+    ++ (if b.envMetrics.contains measure || b.envStages.any (·.2.contains measure)
+      then (envSpecs.map (·.name)).toArray else #[])
 
 /-- Resolve a tool binary: prefer the in-tree build under `repo` (so a base
     checkout measures the base's code), else PATH. -/
@@ -403,14 +427,19 @@ def runIxvmEnv (ix ixe out env : String) (ixvmArgs : Array String := #[]) : IO U
     pure <| (Lean.Json.parse text).toOption.bind fun j => do
       let seconds ← (j.getObjValAs? Float "seconds").toOption
       let constants ← (j.getObjValAs? Nat "constants").toOption
-      return (seconds, constants)
+      let fftCost := (j.getObjValAs? Nat "fft-cost").toOption
+      return (seconds, constants, fftCost)
   if isKill exit then
     markKilled out env (killStatus exit)
   else if exit == 0 || execute.isSome then
     let row := Lean.Json.mkObj [("peak-rss", Lean.toJson peak), ("shards", Lean.toJson shards)]
     let row := match execute with
-      | some (t, constants) => row.setObjVal! "execute-time" (jsonRound 6 t)
+      | some (t, constants, fftCost?) =>
+        let r := row.setObjVal! "execute-time" (jsonRound 6 t)
           |>.setObjVal! "throughput" (jsonRound 2 (constants.toFloat / t))
+        match fftCost? with
+        | some c => r.setObjVal! "fft-cost" (Lean.toJson c)
+        | none => r
       | none => row
     writeEntry out env <|
       if exit == 0 then row else row.setObjVal! "status" (.str "rejected")
@@ -658,25 +687,250 @@ def runIxvmConstant (benchIxvm ixe out name root : String) (mode : IxvmMode)
   if isKill exit then markKilled out name (killStatus exit)
   return exit
 
+/-- Resolve a subpackage binary: check `<repo>/<subpkg>/.lake/build/bin/<name>`,
+    then `<repo>/.lake/build/bin/<name>`, then PATH. -/
+def resolveSubpkgBin (repo subpkg name : String) : IO String := do
+  let sub := s!"{repo}/{subpkg}/.lake/build/bin/{name}"
+  if ← FilePath.pathExists sub then return sub
+  resolveBin repo name
+
+/-- Median of a non-empty array of floats. -/
+private def medianFloat (xs : Array Float) : Float :=
+  let s := xs.qsort (· < ·)
+  if s.isEmpty then 0.0 else s[s.size / 2]!
+
+/-- Certified `ixcc` x86-64 ELF benchmark fixture specification. -/
+structure IxccFixture where
+  name : String
+  src : String
+  root : String := "entry"
+  args : Array String
+  expected : String
+  needsIxccPath : Bool := false
+
+def ixccFixtures : Array IxccFixture := #[
+  { name := "fib",         src := "IxCC/benchmarks/fixtures/fib/Fib.lean",
+    args := #["40"],       expected := "102334155" },
+  { name := "rbmap",       src := "IxCC/benchmarks/fixtures/rbmap/Rbmap.lean",
+    args := #["2000000"],  expected := "200000" },
+  { name := "array-qsort", src := "IxCC/benchmarks/fixtures/array-qsort/ArrayQsort.lean",
+    args := #["1000000"],  expected := "1000000959485408" },
+  { name := "blake3",      src := "IxCC/benchmarks/fixtures/blake3/Blake3.lean",
+    root := "entryDigest", args := #["16777216"], expected := "117463843" },
+  { name := "ixmp-mul",    src := "IxCC/benchmarks/fixtures/ixmp-mul/IxmpMul.lean",
+    args := #["0", "64", "64", "0", "20000"], expected := "1166570000",
+    needsIxccPath := true }
+]
+
+/-- Measure `ixcc` grounded compilation (`--rc on --opt --exe`), `verify-exe`,
+    and pinned single-core execution across the selected fixtures. -/
+def runIxccFixtures (repo out : String) (selected : Array String) : IO Unit := do
+  let ixCompile ← resolveBin repo "ix-compile"
+  let ixcc ← resolveSubpkgBin repo "IxCC" "ixcc"
+  let hasTaskset := (← IO.Process.output { cmd := "which", args := #["taskset"] }).exitCode == 0
+  let cacheDir ← IO.getEnv "IX_AIUR_CACHE"
+  IO.FS.withTempDir fun dir => do
+    for fix in ixccFixtures do
+      unless selected.contains fix.name do continue
+      let cachedIxe := cacheDir.map (s!"{·}/{fix.name}.ixe")
+      let useCached ← match cachedIxe with
+        | some ci => pure (fix.needsIxccPath && (← FilePath.pathExists ci))
+        | none => pure false
+      let ixe := if useCached then cachedIxe.get! else (dir / s!"{fix.name}.ixe").toString
+      let obj := (dir / s!"{fix.name}.o").toString
+      let exe := (dir / fix.name).toString
+      if !useCached then
+        let extraEnv : Array (String × Option String) ←
+          if fix.needsIxccPath then
+            let pIxcc ← IO.Process.output { cmd := "lake", args := #["-d", s!"{repo}/IxCC", "env", "printenv", "LEAN_PATH"] }
+            let pRoot ← IO.Process.output { cmd := "lake", args := #["-d", repo, "env", "printenv", "LEAN_PATH"] }
+            let lp := s!"{pIxcc.stdout.trimAscii}:{pRoot.stdout.trimAscii}"
+            pure #[("LEAN_PATH", some lp)]
+          else
+            pure #[]
+        let prepExit ← runTool ixCompile
+          #["--no-build", s!"{repo}/{fix.src}", "--consts", fix.root,
+            "--equations", "--word-equations", "--out", ixe] extraEnv
+        if prepExit != 0 then
+          IO.eprintln s!"[bench] ix-compile failed on {fix.name} (exit {prepExit})"
+          markKilled out fix.name "crash"
+          continue
+      let (cExit, cSecs, cPeak) ← runMeasured ixcc
+        #["compile", ixe, "--root", fix.root, "--rc", "on", "--opt", "-o", obj, "--exe", exe]
+      if cExit != 0 then
+        IO.eprintln s!"[bench] ixcc compile failed on {fix.name} (exit {cExit})"
+        markKilled out fix.name (if isKill cExit then killStatus cExit else "crash")
+        continue
+      let elfSize := (← (exe : FilePath).metadata).byteSize.toNat
+      let (vExit, vSecs, _) ← runMeasured ixcc #["verify-exe", exe]
+      if vExit != 0 then
+        IO.eprintln s!"[bench] ixcc verify-exe failed on {fix.name} (exit {vExit})"
+        markKilled out fix.name "rejected"
+        continue
+      let mut times : Array Float := #[]
+      let mut maxRss : Nat := 0
+      let mut ok := true
+      for _ in [0:3] do
+        let (cmd, args) := if hasTaskset
+          then ("taskset", #["-c", "0", exe] ++ fix.args)
+          else (exe, fix.args)
+        let (rExit, rSecs, rPeak, stdout) ← runCaptured cmd args
+        if rExit != 0 || stdout.trimAscii.toString != fix.expected then
+          IO.eprintln s!"[bench] ixcc run failed on {fix.name} (exit {rExit}, got '{stdout.trimAscii.toString}', expected '{fix.expected}')"
+          markKilled out fix.name (if isKill rExit then killStatus rExit else "rejected")
+          ok := false
+          break
+        times := times.push rSecs
+        maxRss := max maxRss rPeak
+      if ok then
+        writeEntry out fix.name <| Lean.Json.mkObj [
+          ("compile-time", jsonRound 6 cSecs),
+          ("verify-exe-time", jsonRound 6 vSecs),
+          ("run-time", jsonRound 6 (medianFloat times)),
+          ("compile-peak-rss", Lean.toJson cPeak),
+          ("run-peak-rss", Lean.toJson maxRss),
+          ("elf-size", Lean.toJson elfSize)
+        ]
+
+/-- Measure certified Lean-to-Formal-Aiur compilation (`ixcc-aiur`) of `ixvm-c`. -/
+def runIxccAiur (repo out : String) (selected : Array String) : IO Unit := do
+  unless selected.contains "ixvm-c" do return
+  let ixCompile ← resolveBin repo "ix-compile"
+  let ixccAiur ← resolveSubpkgBin repo "IxCCAiur" "ixcc-aiur"
+  let pinPath := s!"{repo}/tools/ixvm-c.pin.json"
+  let pinJson ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile pinPath))
+  let allowlistDigest ← IO.ofExcept (pinJson.getObjValAs? String "certified_bindings_allowlist_blake3")
+  let rootAddr ← IO.ofExcept (pinJson.getObjValAs? String "root_address")
+  let pgoPath := s!"{repo}/tools/ixvm-c-pgo.json"
+  let pgoArgs := if ← (pgoPath : FilePath).pathExists then
+    #["--profile-rows", pgoPath, "--hot-row-threshold", "160000",
+      "--cold-row-threshold", "20000", "--auto-group-max-members", "64"]
+  else #[]
+  IO.FS.withTempDir fun dir => do
+    let cachedDir := (← IO.getEnv "IX_AIUR_CACHE").getD ""
+    let cachedIxe := s!"{cachedDir}/pureVerify.ixe"
+    let ixe ← if !cachedDir.isEmpty && (← (cachedIxe : FilePath).pathExists) then
+      pure cachedIxe
+    else
+      let ixe := (dir / "pureVerify.ixe").toString
+      let prepExit ← runTool ixCompile
+        #["--no-build", s!"{repo}/IxCCAiur/IxCCAiur/IxVM/Schedule.lean",
+          "--consts", "IxCCAiur.IxVM.verify", "--equations", "--word-equations",
+          "--out", ixe]
+      if prepExit != 0 then
+        IO.eprintln s!"[bench] ix-compile failed on IxCCAiur.IxVM.verify (exit {prepExit})"
+        markKilled out "ixvm-c" "crash"
+        return
+      pure ixe
+    let ixa := (dir / "ixvm-c.ixa").toString
+    let (exit, secs, peak) ← runMeasured ixccAiur <|
+      #[ixe, "--preset", "ixvm", "--certified-build", "--stream-elim",
+        "--certified-bindings-allowlist", s!"{repo}/tools/ixvm-c.certified-bindings.json",
+        "--certified-bindings-allowlist-digest", allowlistDigest,
+        "--expected-root-address", rootAddr] ++ pgoArgs ++
+        #["--root", "IxCCAiur.IxVM.verify", "-o", ixa]
+    if exit != 0 then
+      IO.eprintln s!"[bench] ixcc-aiur failed (exit {exit})"
+      markKilled out "ixvm-c" (if isKill exit then killStatus exit else "crash")
+      return
+    let size := (← (ixa : FilePath).metadata).byteSize.toNat
+    writeEntry out "ixvm-c" <| Lean.Json.mkObj [
+      ("compile-time", jsonRound 6 secs),
+      ("peak-rss", Lean.toJson peak),
+      ("file-size", Lean.toJson size)
+    ]
+
+/-- Measure standalone `ix verify --aggregate` comparing pure-Lean vs Rust
+    verifiers on a fresh fixed-key `aggregation-c` root over `Nat.add_comm`. -/
+def runVerifyBench (repo ixe out : String) (selected : Array String)
+    (ixvmArgs : Array String := #[]) : IO Unit := do
+  let ix ← resolveBin repo "ix"
+  let benchIxvm ← resolveBin repo "bench-ixvm"
+  IO.FS.withTempDir fun dir => do
+    let rootFile := (dir / "root").toString
+    let setupJson := (dir / "setup.json").toString
+    let prepExit ← runTool benchIxvm <|
+      #["--ixe", ixe, "--const", "Nat.add_comm", "--json", setupJson,
+        "--mode", "prove", "--root-out", rootFile] ++ ixvmArgs
+    if prepExit != 0 || !(← (rootFile : FilePath).pathExists) then
+      IO.eprintln s!"[bench] verify setup proof failed (exit {prepExit})"
+      for row in selected do markKilled out row "crash"
+      return
+    let root := (← IO.FS.readFile rootFile).trimAscii.toString
+    let pSize := (← proofSize root).getD 0
+    for (rowName, extra) in [("aggr-c-pure-lean", #[]), ("aggr-c-rust", #["--rust-verifier"])] do
+      unless selected.contains rowName do continue
+      let mut times : Array Float := #[]
+      let mut maxRss : Nat := 0
+      let mut ok := true
+      for _ in [0:3] do
+        let (vExit, vSecs, vPeak) ← runMeasured ix (#["verify", "--aggregate"] ++ extra ++ ixvmArgs ++ #[root])
+        if vExit != 0 then
+          IO.eprintln s!"[bench] ix verify ({rowName}) failed (exit {vExit})"
+          markKilled out rowName (if isKill vExit then killStatus vExit else "rejected")
+          ok := false
+          break
+        times := times.push vSecs
+        maxRss := max maxRss vPeak
+      if ok then
+        writeEntry out rowName <| Lean.Json.mkObj [
+          ("verify-time", jsonRound 6 (medianFloat times)),
+          ("peak-rss", Lean.toJson maxRss),
+          ("proof-size", Lean.toJson pSize)
+        ]
+
 /-- Parse `--constants`: `all` (the default) is the env's shared
-    constants, `none` is no constant rows, anything else a comma list. -/
+    constants (or a standalone backend's fixtures), `none` is no constant
+    rows, anything else a comma list. -/
 def parseConstants (env : String) (flag : Option String) : Array String :=
   match flag with
   | none | some "all" => (selectNames env).map (·.name)
   | some "none" => #[]
   | some list => Ix.Cli.ConstsFile.parseCommaList list
 
+def parseFixtures (spec : BackendSpec) (flag : Option String) : Array String :=
+  match flag with
+  | none | some "all" => spec.fixtures.toArray
+  | some "none" => #[]
+  | some list => Ix.Cli.ConstsFile.parseCommaList list
+
 def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
-  let backend := (p.flag? "backend").map (·.as! String) |>.getD ""
-  let some spec := findBackend backend
-    | p.printError s!"error: unknown backend '{backend}' (see backendSpecs)"
+  let rawBackend := (p.flag? "backend").map (·.as! String) |>.getD ""
+  let some spec := findBackend rawBackend
+    | p.printError s!"error: unknown backend '{rawBackend}' (see backendSpecs)"
       return exitUsage
-  let some info := findEnv ((p.flag? "env").map (·.as! String) |>.getD "InitStd")
+  let backend := spec.name
+  let repo := (p.flag? "repo").map (·.as! String) |>.getD "."
+  let out := (p.flag? "out").map (·.as! String) |>.getD "bench.json"
+  if !spec.envScoped then
+    let names := parseFixtures spec ((p.flag? "constants").map (·.as! String))
+    if names.isEmpty then
+      p.printError s!"error: {backend} requires at least one fixture row"
+      return exitUsage
+    IO.eprintln s!"[bench] run {backend}: {names.size} fixture row(s)"
+    if ← FilePath.pathExists out then IO.FS.removeFile out
+    match backend with
+    | "ixcc" => runIxccFixtures repo out names
+    | "ixcc-aiur" => runIxccAiur repo out names
+    | "verify" =>
+      let ixvmArgs ← match ixvmBackendArgs p with
+        | .ok a => pure a
+        | .error e => p.printError s!"error: {e}"; return exitUsage
+      let some initInfo := findEnv "Init"
+        | p.printError "error: missing Init env in envSpecs"; return exitUsage
+      let ixe ← ensureIxe repo initInfo ((p.flag? "ixe").map (·.as! String))
+      runVerifyBench repo ixe out names ixvmArgs
+    | other =>
+      p.printError s!"error: standalone backend '{other}' has no runner"
+      return exitUsage
+    let code ← gate out names
+    if code == 0 || code == exitRejected then
+      saveBaseline out backend
+    return code
+  let some info := findEnv ((p.flag? "env").map (·.as! String) |>.getD "Init")
     | p.printError "error: unknown env (see envSpecs)"
       return exitUsage
   let env := info.name
-  let repo := (p.flag? "repo").map (·.as! String) |>.getD "."
-  let out := (p.flag? "out").map (·.as! String) |>.getD "bench.json"
   let names := if spec.hasConstants
     then parseConstants env ((p.flag? "constants").map (·.as! String)) else #[]
   let envRow := !p.hasFlag "no-env-row"
@@ -710,7 +964,7 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
     -- Measure the default compiler, including its certification checks.
     if envRow then
       let exit ← runTool ix
-        #["compile", s!"{repo}/{info.module}", "--out", s!"{repo}/{env}.ixe",
+        #["compile", "--no-build", s!"{repo}/{info.module}", "--out", s!"{repo}/{env}.ixe",
           "--bench-out", out, "--bench-name", info.name]
       if exit != 0 then
         IO.eprintln s!"[bench] ix compile failed (exit {exit})"
@@ -727,7 +981,8 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
         #["dev", "decompile", ixe, "--bench-out", out, "--bench-name", info.name]
       if exit != 0 then
         IO.eprintln s!"[bench] ix dev decompile failed (exit {exit})"
-  | "ixvm-ooc" =>
+  | "ixck" =>
+    let ixck ← resolveBin repo "ixck"
     let ixe ← ensureIxe repo info ((p.flag? "ixe").map (·.as! String))
     -- User axioms are admitted, as the ixvm claim context admits them; a run
     -- that reads one exits `exitConditional` and marks its rows `conditional`.
@@ -735,21 +990,18 @@ def runBenchRunCmd (p : Cli.Parsed) : IO UInt32 := do
       -- 8 and 9 denote an unsupported input and a typing-tier warning.
       exit == 0 || exit == exitRejected || exit == checkLeanConditional || exit == 8 || exit == 9
     if envRow then
-      let exit ← runTool ix
-        #["check", "kernel", ixe, "--anon", "--allow-user-axioms",
+      let exit ← runTool ixck
+        #["check", ixe, "--anon", "--allow-user-axioms",
           "--bench-out", out, "--bench-name", info.name]
       if !ok exit then
-        IO.eprintln s!"[bench] whole-env check failed (exit {exit})"
-    -- One full-closure row per constant, from ONE process for all names:
-    -- the check rows mode attributes per name internally with the env
-    -- loaded once — a per-constant process would re-pay the env parse per
-    -- name — and out-of-circuit checks stay small.
+        IO.eprintln s!"[bench] whole-env ixck check failed (exit {exit})"
+    -- One full-closure row per constant, from ONE process for all names.
     if !names.isEmpty then
       IO.FS.writeFile namesFile ("\n".intercalate names.toList ++ "\n")
-      let exit ← runTool ix
-        #["check", "kernel", ixe, "--anon", "--allow-user-axioms", "--consts-file", namesFile, "--bench-out", out]
+      let exit ← runTool ixck
+        #["check", ixe, "--anon", "--allow-user-axioms", "--consts-file", namesFile, "--bench-out", out]
       if !ok exit then
-        IO.eprintln s!"[bench] per-constant checks failed (exit {exit})"
+        IO.eprintln s!"[bench] per-constant ixck checks failed (exit {exit})"
   | "ixvm" =>
     let ixvmArgs ← match ixvmBackendArgs p with
       | .ok a => pure a
@@ -806,8 +1058,8 @@ def benchRunCmd : Cli.Cmd := `[Cli|
   "Execute one benchmark cell (backend × env): the env's selected constant rows and its env row, writing benchmark results JSON. Exits 0 on success (rows saved as the local baseline), 3 when the kernel rejected any constant, 8 for unsupported inputs without rejects, 1 when a selected row was not produced."
 
   FLAGS:
-    backend      : String; "ixvm | ixvm-ooc | compile | decompile"
-    env          : String; "Benchmark env from the registry (default: InitStd)"
+    backend      : String; "ixvm | ixck | compile | decompile | ixcc | ixcc-aiur | verify"
+    env          : String; "Benchmark env from the registry (default: Init)"
     constants    : String; "Constant rows: `all` (default: the env's shared constants), `none`, or comma-separated names (same grammar as the tools' --consts). Ignored by backends without constant rows."
     "no-env-row";          "Skip the env row (the whole-env measurement)"
     mode         : String; "ixvm constant rows: execute (default), prove (execution, proving, aggregation and verification), or compress (refused: KZG compression needs an Aiur stage manifest). --env-mode selects whole-environment stages independently."

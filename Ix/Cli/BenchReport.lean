@@ -36,7 +36,7 @@ namespace Ix.Cli.BenchReport
     tools emit (see the registry in Ix.Cli.BenchCmd). Unknown metrics fall
     through to a generic decimal rendering. -/
 def metricKind (metric : String) : String :=
-  if metric == "file-size" || metric.endsWith "peak-rss" || metric.endsWith "proof-size"
+  if metric.endsWith "-size" || metric.endsWith "peak-rss"
   then "bytes"
   -- Every wall-clock measure is named `<what>-time`.
   else if metric.endsWith "-time" then "seconds"
@@ -213,14 +213,17 @@ structure Cell where
   prHardware : String := ""
 
 /-- The rows of a cell in display order: the env row, then its constants
-    (shared constants in registry order, then any others by name). The
+    or standalone fixtures (in registry order, then any others by name). The
     flag marks the env row, present only when measured. -/
 def Cell.rows (c : Cell) : Array (String × Bool) := Id.run do
   let names := (rowNames c.base ++ rowNames c.pr).foldl
     (fun acc n => if acc.contains n then acc else acc.push n) #[]
-  let shared := Ix.BenchConstants.benchConstants.map (·.name)
-  let constants := (shared.filter fun n => names.contains n && n != c.env)
-    ++ ((names.filter fun n => n != c.env && !shared.contains n).qsort (· < ·))
+  let shared : Array String := Ix.BenchConstants.benchConstants.map (·.name)
+  let ordered : Array String := match Ix.Cli.BenchCmd.findBackend c.backend with
+    | some spec => if !spec.envScoped then spec.fixtures.toArray else shared
+    | none => shared
+  let constants := (ordered.filter fun n => names.contains n && n != c.env)
+    ++ ((names.filter fun n => n != c.env && !ordered.contains n).qsort (· < ·))
   let envRow := if names.contains c.env then #[(c.env, true)] else #[]
   return envRow ++ constants.map ((·, false))
 
@@ -299,8 +302,10 @@ def renderBackend (spec : Ix.Cli.BenchCmd.BackendSpec) (cells : Array Cell)
     out := out ++ #["", s!"#### `{spec.name}` · envs", ""]
       ++ kind envRows "env" id spec.envMetrics
   if !constantRows.isEmpty then
-    out := out ++ #["", s!"#### `{spec.name}` · constants", ""]
-      ++ kind constantRows "constant" (s!"`{·}`") spec.constantMetrics
+    let sectionName := if spec.envScoped then "constants" else "fixtures"
+    let colHead := if spec.envScoped then "constant" else "fixture"
+    out := out ++ #["", s!"#### `{spec.name}` · {sectionName}", ""]
+      ++ kind constantRows colHead (s!"`{·}`") spec.constantMetrics
   for (stage, metrics) in spec.stages do
     let ran := constantRows.filter fun (c, name) =>
       metrics.any fun m => (rowNum c.base name m).isSome || (rowNum c.pr name m).isSome
@@ -317,8 +322,12 @@ def renderBackend (spec : Ix.Cli.BenchCmd.BackendSpec) (cells : Array Cell)
 
 def runCompareCmd (p : Cli.Parsed) : IO UInt32 := do
   let backend := (p.flag? "backend").map (·.as! String) |>.getD ""
-  let env := (p.flag? "env").map (·.as! String) |>.getD "InitStd"
-  let params := s!"{backend}-{env}"
+  let some spec := Ix.Cli.BenchCmd.findBackend backend
+    | p.printError s!"error: unknown backend '{backend}' (see backendSpecs)"
+      return exitUsage
+  let env := (p.flag? "env").map (·.as! String)
+    |>.getD (if spec.envScoped then "Init" else "standalone")
+  let params := if spec.envScoped then s!"{spec.name}-{env}" else spec.name
   -- Explicit paths win; otherwise the local baseline pair, so a bare
   -- `ix bench compare --backend …` after two runs reports the local delta.
   let benchDir ← Ix.Cli.BenchCmd.benchOutputDir
@@ -326,15 +335,12 @@ def runCompareCmd (p : Cli.Parsed) : IO UInt32 := do
     |>.getD s!"{benchDir}/{params}.prev.json"
   let prPath := (p.flag? "pr").map (·.as! String)
     |>.getD s!"{benchDir}/{params}.json"
-  let some spec := Ix.Cli.BenchCmd.findBackend backend
-    | p.printError s!"error: unknown backend '{backend}' (see backendSpecs)"
-      return exitUsage
   let threshold := (p.flag? "threshold").map (fun f => (f.as! Nat).toFloat)
     |>.getD 3.0
   let mainSrc := (p.flag? "base-source").map (·.as! String) |>.getD mainPath
   let baseLabel := (p.flag? "base-label").map (·.as! String) |>.getD "main"
   let cell : Cell := {
-    backend, env, base := ← readRows mainPath, pr := ← readRows prPath }
+    backend := spec.name, env, base := ← readRows mainPath, pr := ← readRows prPath }
   let table := s!"{baseLabel} from: {mainSrc}\n\n" ++
     (← renderBackend spec #[cell] threshold baseLabel)
   match p.flag? "out" with
@@ -616,11 +622,17 @@ def runMatrixCmd (_ : Cli.Parsed) : IO UInt32 := do
   let mut entries : Array Json := #[]
   for b in Ix.Cli.BenchCmd.backendSpecs do
     if b.disabled.isSome then continue
-    for env in Ix.Cli.BenchCmd.envSpecs.map (·.name) do
+    if !b.envScoped then
       entries := entries.push <| Json.mkObj
-        [("backend", Json.str b.name), ("env", Json.str env),
-         ("label", Json.str s!"{b.name}-{env}"),
+        [("backend", Json.str b.name), ("env", Json.str "standalone"),
+         ("label", Json.str b.name),
          ("testbed", Json.str (Ix.Cli.BenchCmd.testbedOnMachine b.testbed machine))]
+    else
+      for env in Ix.Cli.BenchCmd.envSpecs.map (·.name) do
+        entries := entries.push <| Json.mkObj
+          [("backend", Json.str b.name), ("env", Json.str env),
+           ("label", Json.str s!"{b.name}-{env}"),
+           ("testbed", Json.str (Ix.Cli.BenchCmd.testbedOnMachine b.testbed machine))]
   IO.println (Json.arr entries).compress
   return 0
 
@@ -655,15 +667,16 @@ structure ParsedCommand where
     Grammar (an unknown command-line token, or an unknown env in
     BENCH_ENVS, rejects the command — exit 2 and a `parse-error` output):
 
-      !benchmark ([ixvm [execute|prove|compress]] [ixvm-ooc] [compile] [decompile] | all)
+      !benchmark ([ixvm [execute|prove|compress]] [ixck] [compile] [decompile]
+                  [ixcc] [ixcc-aiur] [verify] | all)
                  [fresh] [KEY=VALUE …]
-      (at least one backend or `all` is required)
+      (at least one backend or `all` is required; `ixvm-ooc` aliases `ixck`)
       BENCH_CONSTANTS=all|none|a,b (constant rows; default all. A shared
                                     constant runs in its own env; any other
                                     name needs a single-env BENCH_ENVS
                                     naming where it lives.)
       BENCH_ENVS=all|none|a,b      (env rows: case-insensitive registry
-                                    envs; default InitStd)
+                                    envs; default Init)
       Setting either key selects exactly what it names: the other key then
       defaults to `none`, and the defaults above apply only when neither
       is set. With neither set, `ixvm prove` and `ixvm compress` select
@@ -787,12 +800,12 @@ def parseCommand (body : String) : Except String ParsedCommand := do
     | [] => continue
 
   -- With neither key set, the default selection is every shared constant
-  -- and the InitStd env row, or only `Nat.add_comm` when ixvm proves: CPU
+  -- and the Init env row, or only `Nat.add_comm` when ixvm proves: CPU
   -- proving of the larger constants outlasts the job timeout. Setting one
   -- key selects only what it names.
   let neither := envsVal.isNone && constantsVal.isNone
   let proving := ixvmMode != .execute
-  let envsSel := envsVal.getD (if neither && !proving then "InitStd" else "none")
+  let envsSel := envsVal.getD (if neither && !proving then "Init" else "none")
   let constantsSel := constantsVal.getD
     (if !neither then "none" else if proving then "Nat.add_comm" else "all")
 
@@ -834,23 +847,33 @@ def parseCommand (body : String) : Except String ParsedCommand := do
   if ixvmMode != .execute && constantRows.isEmpty then
     throw s!"ixvm {ixvmMode.name} requires at least one constant row; env rows are execution-only"
 
-  -- One cell per (backend, env) with anything selected: the env's
-  -- constant rows (on a backend with constant rows) and its env row.
+  -- One cell per (backend, env) with anything selected, plus one standalone
+  -- cell for each non-env-scoped backend (`ixcc`, `ixcc-aiur`, `verify`).
   let mut entries : Array Json := #[]
   let mut allEnvs : Array String := #[]
   for b in backends do
-    for e in registryEnvs do
-      let cs := if b.hasConstants
-        then (constantRows.filter (·.2 == e)).map (·.1) else #[]
-      let envRow := envRows.contains e
-      if cs.isEmpty && !envRow then continue
-      if !allEnvs.contains e then allEnvs := allEnvs.push e
+    if !b.envScoped then
+      if b.name == "verify" && !allEnvs.contains "Init" then
+        allEnvs := allEnvs.push "Init"
       entries := entries.push <| Json.mkObj
-        [("backend", Json.str b.name), ("env", Json.str e),
-         ("mode", Json.str (if b.name == "ixvm" && !cs.isEmpty then ixvmMode.name else "execute")),
-         ("constants", Json.str (if cs.isEmpty then "none" else ",".intercalate cs.toList)),
-         ("env-row", Json.str (if envRow then "1" else "0")),
-         ("label", Json.str s!"{b.name}-{e}")]
+        [("backend", Json.str b.name), ("env", Json.str "standalone"),
+         ("mode", Json.str "execute"),
+         ("constants", Json.str "all"),
+         ("env-row", Json.str "0"),
+         ("label", Json.str b.name)]
+    else
+      for e in registryEnvs do
+        let cs := if b.hasConstants
+          then (constantRows.filter (·.2 == e)).map (·.1) else #[]
+        let envRow := envRows.contains e
+        if cs.isEmpty && !envRow then continue
+        if !allEnvs.contains e then allEnvs := allEnvs.push e
+        entries := entries.push <| Json.mkObj
+          [("backend", Json.str b.name), ("env", Json.str e),
+           ("mode", Json.str (if b.name == "ixvm" && !cs.isEmpty then ixvmMode.name else "execute")),
+           ("constants", Json.str (if cs.isEmpty then "none" else ",".intercalate cs.toList)),
+           ("env-row", Json.str (if envRow then "1" else "0")),
+           ("label", Json.str s!"{b.name}-{e}")]
   if entries.isEmpty then
     throw "the command selects no rows: BENCH_CONSTANTS and \
       BENCH_ENVS select nothing the requested backends measure"
@@ -908,7 +931,7 @@ def benchCompareCmd : Cli.Cmd := `[Cli|
 
   FLAGS:
     backend       : String; "Run backend (table columns come from the registry)"
-    env           : String; "Run env (default: InitStd)"
+    env           : String; "Run env (default: Init, or standalone for non-env-scoped backends)"
     base          : String; "Base-side rows JSON (default: the run baseline .prev.json)"
     pr            : String; "PR-side rows JSON (default: the run baseline .json)"
     threshold     : Nat;    "Flag |Δ| above this percentage (default: 3)"

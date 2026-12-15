@@ -13,9 +13,9 @@ name: Benchmark main
 #                  its bencher testbed, so this file hardcodes none of that.
 #   3. compile   — compiles each Lean env to a `.ixe` file (this IS the
 #                  compile benchmark) and caches the file for `benchmark`.
-#   4. benchmark — one job per remaining entry: restore the `.ixe` and
-#                  run the entry's backend over it (ixvm, ixvm-ooc,
-#                  decompile): the env's constant rows and its env row.
+#   4. benchmark — one job per remaining entry: restore the `.ixe` (when
+#                  needed) and run the entry's backend (ixvm, ixck,
+#                  decompile, ixcc-aiur, ixcc, verify).
 #
 # Each entry uploads to its own bencher testbed. No regression thresholds
 # are configured, so uploads raise no alerts. When the kernel REJECTS a
@@ -42,7 +42,7 @@ concurrency:
 
 env:
   IX_BENCH_MACHINE: r8i.8xlarge
-  BENCH_CACHE: runs-on-r8i.8xlarge-native-v1
+  BENCH_CACHE: runs-on-r8i.8xlarge-native-v0.5
   COMPILE_DIR: Benchmarks/Compile
   # The compiled-program cache `ix check` loads the certified Aiur programs
   # from. `lake build ix` and `ix codegen --out` fill it; it ships beside
@@ -73,14 +73,17 @@ jobs:
               - 'IxCK/**'
               - 'Main.lean'
               - 'FormalAiurKeys.lean'
+              - 'FormalTiling2Keys.lean'
               - 'FormalCodegen.lean'
               - 'tools/formal-aiur.keys'
+              - 'tools/ep1-tiling2/**'
               - 'tools/ixvm-c.pin.json'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
               - 'Aiur/**'
               - 'IxVM_A/**'
               - 'MultiStark/**'
+              - 'IxCC/**'
               - 'IxCCAiur/**'
               - 'crates/**'
               - 'Benchmarks/**'
@@ -150,11 +153,33 @@ jobs:
         with:
           stage-dir: ${{ env.IX_AIUR_CACHE }}
       - name: Build benchmark binaries
-        run: lake build ix bench-ixvm --wfail -v
-      - run: |
-          mkdir -p ~/.local/bin
+        run: |
+          lake build ix ixck ix-compile bench-ixvm --wfail -v
+          lake -d IxCC build ixcc IxMP.Word
+          lake -d IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur
+      - name: Stage benchmark binaries and standalone closures
+        run: |
+          mkdir -p ~/.local/bin "$IX_AIUR_CACHE"
           echo | lake run install            # copies ix -> ~/.local/bin/ix
-          cp .lake/build/bin/bench-ixvm ~/.local/bin/
+          cp .lake/build/bin/ixck .lake/build/bin/ix-compile .lake/build/bin/bench-ixvm ~/.local/bin/
+          cp IxCC/.lake/build/bin/ixcc IxCCAiur/.lake/build/bin/ixcc-aiur ~/.local/bin/
+          chmod +x ~/.local/bin/ix ~/.local/bin/ixck ~/.local/bin/ix-compile \
+            ~/.local/bin/bench-ixvm ~/.local/bin/ixcc ~/.local/bin/ixcc-aiur
+          ixcc_aiur_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
+          ixcc_lean_path=$(lake -d IxCC env printenv LEAN_PATH)
+          root_lean_path=$(lake env printenv LEAN_PATH)
+          LEAN_PATH="${ixcc_aiur_lean_path}:${root_lean_path}" \
+            .lake/build/bin/ix-compile --no-build \
+            IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
+            --consts IxCCAiur.IxVM.verify \
+            --equations --word-equations \
+            --out "$IX_AIUR_CACHE/pureVerify.ixe"
+          LEAN_PATH="${ixcc_lean_path}:${root_lean_path}" \
+            .lake/build/bin/ix-compile --no-build \
+            IxCC/benchmarks/fixtures/ixmp-mul/IxmpMul.lean \
+            --consts entry \
+            --equations --word-equations \
+            --out "$IX_AIUR_CACHE/ixmp-mul.ixe"
       - name: Warm the compiled-program cache
         run: .github/scripts/warm-aiur-cache ~/.local/bin/ix
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -227,21 +252,13 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      # Cap on-demand 32-vCPU runners (3 * 32 = 96 vCPUs) to stay well within
-      # the account's on-demand vCPU quota alongside CI fallback and dedicated machines.
-      max-parallel: 3
       matrix:
-        # The env name (e.g. InitStd) is the one identifier used
+        # The env name (e.g. Init, Mathlib) is the one identifier used
         # everywhere: `ix bench run --env`, the `<env>.ixe` filename, the
         # lake target (Compile<env>), the cache-key suffix, and the
-        # bencher row name. Every registry env compiles here; which envs
-        # the benchmark job then proves/checks depends on which envs have
-        # constants in Ix/BenchConstants.lean.
+        # bencher row name.
         include:
-          - { env: InitStd }
-          # Init+Std+Lean+Batteries. Batteries builds from the shared
-          # Compile package; no mathlib cache needed.
-          - { env: ISLB }
+          - { env: Init }
           - { env: Mathlib, mathlib: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,7 +332,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ matrix.env }}.ixe
-          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ github.sha }}-${{ matrix.env }}
+          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ github.sha }}-${{ matrix.env }}.ixe
       # Record the host that measured this row. Bencher stores metric rows
       # only, so bench-pr restores this note by (SHA, parameters) to label a
       # bencher-sourced base side with its own hardware. Best-effort: a
@@ -349,11 +366,16 @@ jobs:
   #   - ixvm: the certified IxVM kernel executed in Aiur by `ix check`,
   #     one process per constant, no proving; the env row shards the env
   #     and executes it with one `ix check --ixes` across all cores.
-  #   - ixvm-ooc: the same kernel run out-of-circuit and in parallel (much
-  #     faster): one row per constant plus the whole-env row.
+  #   - ixck: the standalone zero-prover certified IxCK kernel (`ixck check`),
+  #     one row per constant plus the whole-env row.
   #   - decompile: the inverse of compile. Roundtrip correctness is
   #     checked elsewhere (`ix validate` / roundtrip tests) — this only
   #     measures speed and memory.
+  #   - ixcc-aiur: certified Lean-to-Formal-Aiur compilation of IxVM-C.
+  #   - ixcc: certified Lean-to-x86-64 ELF compilation, `verify-exe`, and
+  #     pinned execution across 5 grounded fixtures.
+  #   - verify: pure-Lean vs Rust Protocol v6 verification of a fresh
+  #     fixed-key `aggregation-c` root over `Init`.
   benchmark:
     name: ${{ matrix.params.label }}
     needs: [compile, plan]
@@ -367,7 +389,6 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         params: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
@@ -401,12 +422,18 @@ jobs:
           build: false
           use-github-cache: false
           use-mathlib-cache: false
-      # Pull the `.ixe` the compile job built — do NOT recompile here.
-      # (The path list must match the compile job's save exactly.)
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Pull the `.ixe` the compile job built for env-scoped cells and `verify`.
+      - if: matrix.params.env != 'standalone'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ matrix.params.env }}.ixe
-          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ github.sha }}-${{ matrix.params.env }}
+          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ github.sha }}-${{ matrix.params.env }}.ixe
+          fail-on-cache-miss: true
+      - if: matrix.params.backend == 'verify'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Init.ixe
+          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ github.sha }}-Init.ixe
           fail-on-cache-miss: true
       # If the kernel rejects a constant, `ix bench run` exits 3 and this
       # step fails — that is a correctness regression, not a benchmark
@@ -414,10 +441,18 @@ jobs:
       # memory-cap runs it in a cgroup capped at the runner's RAM minus 15 GiB,
       # swap off: an OOM kill lands on the measured tool, not `ix bench run`.
       - name: Run ${{ matrix.params.label }} benchmark
-        run: >-
-          .github/scripts/memory-cap ix dev bench run --backend ${{ matrix.params.backend }}
-          --env ${{ matrix.params.env }}
-          --ixe ${{ matrix.params.env }}.ixe --out bench.json
+        env:
+          BACKEND: ${{ matrix.params.backend }}
+          BENV: ${{ matrix.params.env }}
+        run: |
+          if [ "$BENV" = standalone ]; then
+            extra=()
+            [ "$BACKEND" = verify ] && extra=(--ixe Init.ixe)
+            .github/scripts/memory-cap ix dev bench run --backend "$BACKEND" "${extra[@]}" --out bench.json
+          else
+            .github/scripts/memory-cap ix dev bench run --backend "$BACKEND" \
+              --env "$BENV" --ixe "$BENV.ixe" --out bench.json
+          fi
       # The measurement host, by (SHA, parameters), for bench-pr to label a
       # bencher-sourced base side. Best-effort: a missing entry renders
       # without the base side's hardware.

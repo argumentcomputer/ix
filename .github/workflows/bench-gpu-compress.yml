@@ -18,19 +18,26 @@ on:
         default: Init
         options:
           - Init
-          - InitStd
+          - Mathlib
       suite:
         description: Benchmark / verification suite to run
         type: choice
-        default: all
+        default: stark
         options:
-          - all
           - stark
-          - plonk-tests
-      stark-balanced:
-        description: Also run qpow=28 balanced STARK modes (in addition to fast qpow=24)
+          - cuda-tests
+          - all
+      profiles:
+        description: Endpoint 1 STARK compression profiles to benchmark
+        type: choice
+        default: compact
+        options:
+          - compact
+          - all
+      upload-bencher:
+        description: Upload Endpoint 1 GPU metrics to Bencher (SKU-tagged testbed)
         type: boolean
-        default: true
+        default: false
       family:
         description: RunsOn GPU instance fallback list (On-Demand, evaluated in order)
         type: choice
@@ -41,7 +48,7 @@ on:
           - g6e.8xlarge
           - g6e.4xlarge
 
-run-name: "GPU compress bench (${{ inputs.target }}, ${{ inputs.suite }}, ${{ inputs.family }})"
+run-name: "GPU compress bench (${{ inputs.target }}, ${{ inputs.suite }}, ${{ inputs.profiles }}, ${{ inputs.family }})"
 
 permissions:
   contents: read
@@ -57,6 +64,9 @@ jobs:
     # and `g6e` (AMD Milan, no AVX-512) have different host CPU ISAs, so Rust
     # artifacts are rebuilt per host through the S3 sccache instead.
     runs-on: runs-on=${{ github.run_id }}-gpu-bench-${{ github.run_attempt }}/family=${{ inputs.family }}/spot=false/image=ubuntu24-gpu-x64/volume=200gb/sticky=bench-gpu-compress-${{ inputs.target }}-lake:100gb/extras=s3-cache
+    permissions:
+      contents: read
+      checks: write
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,7 +78,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=Benchmarks/Compile/.lake
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
@@ -78,13 +88,15 @@ jobs:
           nvidia-smi
           nvcc --version || true
           gpu_name=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1 | xargs)
+          gpu_slug=$(printf '%s' "$gpu_name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
           vram_mib=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | xargs)
           cap_raw=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -n 1 | xargs)
           cuda_arch=${cap_raw//./}
           host_ram_gib=$(awk '/MemTotal:/ { printf "%d", $2 / 1048576 }' /proc/meminfo)
-          echo "Detected GPU: ${gpu_name} (${vram_mib} MiB VRAM, sm_${cuda_arch}), Host RAM: ${host_ram_gib} GiB"
+          echo "Detected GPU: ${gpu_name} (${vram_mib} MiB VRAM, sm_${cuda_arch}, slug=${gpu_slug}), Host RAM: ${host_ram_gib} GiB"
           {
             echo "name=${gpu_name}"
+            echo "slug=${gpu_slug}"
             echo "vram_mib=${vram_mib}"
             echo "cuda_arch=${cuda_arch}"
             echo "host_ram_gib=${host_ram_gib}"
@@ -99,7 +111,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential ca-certificates curl git libclang-dev
+            build-essential ca-certificates curl git jq libclang-dev
 
       # `native`, not `portable`: g6e uses AMD Milan (Zen 3, no AVX-512),
       # which fails setup-rust-toolchain's x86-64-v4 portable gate.
@@ -115,22 +127,20 @@ jobs:
           use-mathlib-cache: true
 
       - name: Run Rust CUDA unit tests
-        if: inputs.suite == 'all' || inputs.suite == 'plonk-tests'
+        if: inputs.suite == 'all' || inputs.suite == 'cuda-tests'
         timeout-minutes: 60
         env:
           MULTI_STARK_CUDA_ARCHS: ${{ steps.gpu.outputs.cuda_arch }}
         run: |
           set -euo pipefail
           mkdir -p bench-results
-          cargo test --release --locked --features "parallel,cuda" -p ix-proof-compression --lib aiur_backend:: | tee bench-results/rust-aiur-backend.log
-          cargo test --release --locked --features "parallel,cuda" -p ix-proof-compression --test bls12_381_e2e | tee bench-results/rust-bls12-381-e2e.log
           cargo test --release --locked --features "parallel,cuda" -p ix-ffi --lib | tee bench-results/rust-ffi.log
 
       - name: Ensure certified IxVM-C artifact
         if: inputs.suite == 'all' || inputs.suite == 'stark'
         uses: $/.github/actions/ensure-ixvm-c
 
-      - name: Build CUDA ix CLI and Lean exporters
+      - name: Build CUDA ix CLI and Endpoint 1 Lean exporters
         if: inputs.suite == 'all' || inputs.suite == 'stark'
         timeout-minutes: 90
         env:
@@ -140,21 +150,33 @@ jobs:
           lake build ix \
             multiStark/stark-export \
             multiStark/wide_export \
-            multiStark/tiling_export2 \
-            multiStark/plonk_export \
-            multiStark/compress_gl_bls_export \
-            multiStark/compress_narrow_fixed_bls_export \
-            multiStark/compress_final_narrow_bls_export
+            multiStark/tiling_export2
 
-      - name: Export Lean Aiur compression artifacts
+      - name: Export Endpoint 1 Aiur compression artifacts
         if: inputs.suite == 'all' || inputs.suite == 'stark'
         run: |
           set -euo pipefail
           mkdir -p .lake/aiur bench-results
           lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/compress-wrap.ixa --compress-wrap
           lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/stark-shrink.ixa --stark-shrink
-          lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/compress-gl-bls.ixa --compress-gl --curve bls12-381
-          ls -lh .lake/aiur/*.ixa | tee bench-results/exported-artifacts.log
+          stat -c '%n %s' .lake/aiur/*.ixa | tee bench-results/exported-artifacts.log
+
+      - name: Provision Compile target oleans
+        if: inputs.suite == 'all' || inputs.suite == 'stark'
+        uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          lake-package-directory: Benchmarks/Compile
+          auto-config: false
+          build: false
+          use-github-cache: false
+          use-mathlib-cache: ${{ inputs.target == 'Mathlib' && 'true' || 'false' }}
+
+      - name: Build Compile target oleans
+        if: inputs.suite == 'all' || inputs.suite == 'stark'
+        working-directory: Benchmarks/Compile
+        env:
+          BENCH_TARGET: ${{ inputs.target }}
+        run: lake build "Compile${BENCH_TARGET}" IxCK.Kernel.PinGen.Certs
 
       - name: Compile, shard, and prove target aggregate root on GPU
         id: root
@@ -173,7 +195,7 @@ jobs:
           t0=$(date +%s.%N)
           lake env "$IX_BIN" compile "$SRC" --no-build --out "$IXE" 2>&1 | tee bench-results/compile.log
           t1=$(date +%s.%N)
-          compile_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
+          compile_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
           echo "=== Sharding ${IXE} ==="
           lake env "$IX_BIN" shard split "$IXE" --out "$IXES" 2>&1 | tee bench-results/shard.log
@@ -185,7 +207,7 @@ jobs:
             exit 1
           fi
           t1=$(date +%s.%N)
-          prove_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
+          prove_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
           echo "Root address: ${root_addr} (${prove_s}s)"
           tail -n 30 bench-results/prove.log
 
@@ -202,21 +224,30 @@ jobs:
             echo "verify_s=${verify_s}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Benchmark the Aiur STARK shrinker (v6 and v6-zk)
+      - name: Benchmark Endpoint 1 STARK shrinker (v6 and v6-zk)
         id: stark
         if: inputs.suite == 'all' || inputs.suite == 'stark'
         env:
           BENCH_TARGET: ${{ inputs.target }}
           ROOT_ADDR: ${{ steps.root.outputs.addr }}
-          RUN_BALANCED: ${{ inputs.stark-balanced }}
+          ROOT_PROVE_S: ${{ steps.root.outputs.prove_s }}
+          ROOT_VERIFY_S: ${{ steps.root.outputs.verify_s }}
+          PROFILES: ${{ inputs.profiles }}
         run: |
           set -euo pipefail
           IX_BIN="$PWD/.lake/build/bin/ix"
           RESULTS="$PWD/bench-results/stark-summary.md"
+          BMF="$PWD/bench-results/gpu-bmf.json"
           cat > "$RESULTS" <<'EOF'
           | Mode | PoW | Prove (s) | CPU Verify (s) | Proof Address |
           |---|---|---:|---:|---|
           EOF
+
+          jq -n \
+            --arg target "$BENCH_TARGET" \
+            --argjson prove_s "$ROOT_PROVE_S" \
+            --argjson verify_s "$ROOT_VERIFY_S" \
+            '{($target): {"prove-time": {value: $prove_s}, "verify-time": {value: $verify_s}}}' > "$BMF"
 
           run_case() {
             local label="$1"
@@ -232,7 +263,7 @@ jobs:
               exit 1
             fi
             t1=$(date +%s.%N)
-            prove_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
+            prove_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
             cat "${log_base}.prove.log"
 
             t0=$(date +%s.%N)
@@ -241,17 +272,36 @@ jobs:
             verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
             echo "| \`${label}\` | ${pow_label} | ${prove_s} | ${verify_s} | \`${shrunk_addr}\` |" >> "$RESULTS"
+            jq \
+              --arg row "${BENCH_TARGET}/${label}" \
+              --argjson compress_s "$prove_s" \
+              --argjson cverify_s "$verify_s" \
+              '. + {($row): {"compress-time": {value: $compress_s}, "compress-verify-time": {value: $cverify_s}}}' \
+              "$BMF" > "${BMF}.tmp" && mv "${BMF}.tmp" "$BMF"
           }
 
-          run_case "v6-fast" "qpow=24" "fast" "stark"
-          run_case "v6-zk-fast" "qpow=24" "fast" "stark-zk"
+          run_case "v6-compact" "qpow=28" "compact" "stark"
+          run_case "v6-zk-compact" "qpow=28" "compact" "stark-zk"
 
-          if [ "$RUN_BALANCED" = "true" ]; then
+          if [ "$PROFILES" = "all" ]; then
+            run_case "v6-fast" "qpow=24" "fast" "stark"
+            run_case "v6-zk-fast" "qpow=24" "fast" "stark-zk"
             run_case "v6-balanced" "qpow=28" "balanced" "stark"
             run_case "v6-zk-balanced" "qpow=28" "balanced" "stark-zk"
           fi
 
           cat "$RESULTS"
+          cat "$BMF"
+          echo "bmf_ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload GPU metrics to Bencher
+        if: inputs.upload-bencher && steps.stark.outputs.bmf_ready == 'true'
+        uses: $/.github/actions/bencher-track
+        with:
+          testbed: ixvm-gpu-${{ steps.gpu.outputs.slug }}
+          file: bench-results/gpu-bmf.json
+          key: ${{ secrets.BENCHER_API_KEY }}
+          github-token: ${{ github.token }}
 
       - name: Write job summary
         if: always()

@@ -3,12 +3,12 @@
 # The base is the PR's own base branch — main for an unstacked PR, the
 # parent PR's head for a stacked one — and the report is labelled with it.
 #
-#   !benchmark ([ixvm [execute|prove|compress]] [ixvm-ooc] [compile] [decompile] | all) [fresh]
+#   !benchmark ([ixvm [execute|prove|compress]] [ixck] [compile] [decompile] [ixcc] [ixcc-aiur] [verify] | all) [fresh]
 #   BENCH_CONSTANTS=all            # constant rows: all (default), none, or comma names. A
 #                                  #  shared constant runs in its own env; any other name
 #                                  #  needs a single-env BENCH_ENVS naming where it lives
-#   BENCH_ENVS=InitStd,Mathlib     # env rows: all, none, or registry envs (case-insensitive;
-#                                  #  default InitStd)
+#   BENCH_ENVS=Init,Mathlib        # env rows: all, none, or registry envs (case-insensitive;
+#                                  #  default Init)
 #   RUST_LOG=info                  # passthrough env (allowlisted)
 #   IX_COMPILE_DEMOTE=1            # compile-knob passthrough: a Rust compiler knob
 #                                  # for older base checkouts; the certified default
@@ -18,17 +18,18 @@
 #                                  # benchmarked replays the cached row instead of
 #                                  # recompiling unless `fresh` is requested.
 #
-# A backend is required (`all` selects every one). A backend's rows are
-# constant rows (the shared constants, each in its env) and env rows (whole
-# envs); compile and decompile have env rows only:
-#   - ixvm execute (default): `ix check` per constant; env row: one
+# A backend is required (`all` selects every one; `ixvm-ooc` aliases `ixck`).
+# Env-scoped backends measure constant rows and/or env rows; standalone backends
+# (`ixcc`, `ixcc-aiur`, `verify`) measure fixed fixture suites:
+#   - ixvm execute (default): `bench-ixvm` per constant; env row: one
 #     `ix check --ixes` over the sharded env. `prove` adds proving and root
-#     verification per constant; `compress` also adds KZG compression and
-#     verification. Env rows stay execution-only.
-#   - ixvm-ooc: `ix check-lean` over each constant's closure; env row: the
-#     whole env.
-#   - compile: `ix compile <env>.lean` → `<env>.ixe`.
-#   - decompile: `ix decompile` over the compile run's fresh `.ixe`.
+#     verification per constant. Env rows stay execution-only.
+#   - ixck: standalone `ixck check --anon` over each constant's closure and the whole env.
+#   - compile: `ix compile --no-build <env>.lean` → `<env>.ixe`.
+#   - decompile: `ix dev decompile` over the compile run's fresh `.ixe`.
+#   - ixcc-aiur: certified `ixcc-aiur` lowering of IxVM-C.
+#   - ixcc: certified `ixcc` grounded compile, `verify-exe`, and pinned execution across 5 fixtures.
+#   - verify: pure-Lean vs Rust Protocol v6 verification of a fresh `aggregation-c` root over `Init`.
 # Each matrix cell is (backend, env): the env's selected constant rows and,
 # if selected, its env row.
 # `fresh` bypasses Bencher and persistent benchmark-product caches. A cached
@@ -74,14 +75,14 @@ on:
         description: Full head SHA to benchmark
         required: true
       comment-body:
-        description: "The !benchmark command; single-line KEY=VALUE config, e.g. `!benchmark ixvm-ooc BENCH_ENVS=InitStd,Mathlib`"
+        description: "The !benchmark command; single-line KEY=VALUE config, e.g. `!benchmark ixck BENCH_ENVS=Init,Mathlib`"
         required: true
 
 run-name: "${{ github.event_name == 'workflow_dispatch' && format('Benchmark PR #{0} (r8i.8xlarge)', inputs.pr) || 'Relay benchmark comment' }}"
 
 env:
   IX_BENCH_MACHINE: r8i.8xlarge
-  BENCH_CACHE: runs-on-r8i.8xlarge-native-v1
+  BENCH_CACHE: runs-on-r8i.8xlarge-native-v0.5
   # The compiled-program cache `ix check` loads the certified Aiur programs
   # from. Both sides' programs share it (they are keyed by source and
   # compiler); it travels with the binaries so no measured run compiles a
@@ -200,6 +201,11 @@ jobs:
         with:
           path: ~/.local/bin
           key: ${{ env.BENCH_CACHE }}-bench-bins-${{ steps.target.outputs.revision }}
+      - id: aiur-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.IX_AIUR_CACHE }}
+          key: ${{ env.BENCH_CACHE }}-bench-aiur-${{ steps.target.outputs.revision }}
       - uses: $/.github/actions/setup-rust-toolchain
         with:
           use-github-cache: "false"
@@ -215,14 +221,18 @@ jobs:
         with:
           stage-dir: ${{ env.IX_AIUR_CACHE }}
           save-cache: "false"
-      # A cache miss builds `ix` here, before the command can be parsed.
+      # A cache miss builds all benchmark binaries here, before the command can be parsed.
       - name: Build benchmark binaries (cache miss)
         if: steps.bins.outputs.cache-hit != 'true'
         run: |
-          lake build ix bench-ixvm
+          lake build ix ixck ix-compile bench-ixvm
+          lake -d IxCC build ixcc IxMP.Word
+          lake -d IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur
           mkdir -p ~/.local/bin
-          cp .lake/build/bin/ix .lake/build/bin/bench-ixvm ~/.local/bin/
-          chmod +x ~/.local/bin/ix ~/.local/bin/bench-ixvm
+          cp .lake/build/bin/ix .lake/build/bin/ixck .lake/build/bin/ix-compile .lake/build/bin/bench-ixvm ~/.local/bin/
+          cp IxCC/.lake/build/bin/ixcc IxCCAiur/.lake/build/bin/ixcc-aiur ~/.local/bin/
+          chmod +x ~/.local/bin/ix ~/.local/bin/ixck ~/.local/bin/ix-compile \
+            ~/.local/bin/bench-ixvm ~/.local/bin/ixcc ~/.local/bin/ixcc-aiur
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Measure CLI startup
         run: /usr/bin/time -f 'ix --version wall time %e s, peak RSS %M KiB' ix --version
@@ -242,9 +252,42 @@ jobs:
       - name: Build fresh benchmark binaries
         if: steps.parse.outputs.fresh == '1'
         run: |
-          lake build ix bench-ixvm
-          cp .lake/build/bin/ix .lake/build/bin/bench-ixvm ~/.local/bin/
-          chmod +x ~/.local/bin/ix ~/.local/bin/bench-ixvm
+          lake build ix ixck ix-compile bench-ixvm
+          lake -d IxCC build ixcc IxMP.Word
+          lake -d IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur
+          mkdir -p ~/.local/bin
+          cp .lake/build/bin/ix .lake/build/bin/ixck .lake/build/bin/ix-compile .lake/build/bin/bench-ixvm ~/.local/bin/
+          cp IxCC/.lake/build/bin/ixcc IxCCAiur/.lake/build/bin/ixcc-aiur ~/.local/bin/
+          chmod +x ~/.local/bin/ix ~/.local/bin/ixck ~/.local/bin/ix-compile \
+            ~/.local/bin/bench-ixvm ~/.local/bin/ixcc ~/.local/bin/ixcc-aiur
+      - name: Stage standalone closures for ixcc-aiur and ixcc
+        env:
+          FRESH: ${{ steps.parse.outputs.fresh }}
+        run: |
+          mkdir -p "$IX_AIUR_CACHE"
+          root_lean_path=$(lake env printenv LEAN_PATH)
+          if [ "$FRESH" = 1 ] \
+             || [ ! -f "$IX_AIUR_CACHE/pureVerify.ixe" ]; then
+            lake -d IxCCAiur build IxCCAiur.IxVM.Schedule
+            ixcc_aiur_lean_path=$(lake -d IxCCAiur env printenv LEAN_PATH)
+            LEAN_PATH="${ixcc_aiur_lean_path}:${root_lean_path}" \
+              ~/.local/bin/ix-compile --no-build \
+              IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
+              --consts IxCCAiur.IxVM.verify \
+              --equations --word-equations \
+              --out "$IX_AIUR_CACHE/pureVerify.ixe"
+          fi
+          if [ "$FRESH" = 1 ] \
+             || [ ! -f "$IX_AIUR_CACHE/ixmp-mul.ixe" ]; then
+            lake -d IxCC build IxMP.Word
+            ixcc_lean_path=$(lake -d IxCC env printenv LEAN_PATH)
+            LEAN_PATH="${ixcc_lean_path}:${root_lean_path}" \
+              ~/.local/bin/ix-compile --no-build \
+              IxCC/benchmarks/fixtures/ixmp-mul/IxmpMul.lean \
+              --consts entry \
+              --equations --word-equations \
+              --out "$IX_AIUR_CACHE/ixmp-mul.ixe"
+          fi
       - if: steps.parse.outputs.fresh != '1' && steps.bins.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -264,7 +307,7 @@ jobs:
           key: ${{ env.BENCH_CACHE }}-bench-aiur-${{ steps.target.outputs.revision }}
       - name: Package run binaries
         run: |
-          tar -C "$HOME/.local/bin" -cf benchmark-binaries.tar ix bench-ixvm
+          tar -C "$HOME/.local/bin" -cf benchmark-binaries.tar ix ixck ix-compile bench-ixvm ixcc ixcc-aiur
           tar -C "$IX_AIUR_CACHE" -cf benchmark-aiur-cache.tar .
       - name: Upload run binaries
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -353,7 +396,6 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         env: ${{ fromJSON(needs.build.outputs.envs) }}
     steps:
@@ -387,7 +429,7 @@ jobs:
           # bench-main's compile-job save, which lets a stacked PR's base
           # run reach either producer's entry from one restore.
           path: ${{ matrix.env }}.ixe
-          key: ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ needs.build.outputs.revision }}-${{ matrix.env }}
+          key: ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ needs.build.outputs.revision }}-${{ matrix.env }}.ixe
       - name: Restore published compile row
         if: needs.build.outputs.fresh != '1'
         id: pr-row
@@ -470,7 +512,7 @@ jobs:
           # Path lists are version-significant — keep this identical to the
           # restore above and to bench-main's save.
           path: ${{ matrix.env }}.ixe
-          key: ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ needs.build.outputs.revision }}-${{ matrix.env }}
+          key: ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ needs.build.outputs.revision }}-${{ matrix.env }}.ixe
       # Publish the measured row too: the compile backend's benchmark run
       # reuses it as its PR side (same runner class, binaries, command).
       - name: Publish compile row
@@ -508,7 +550,6 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         params: ${{ fromJSON(needs.build.outputs.matrix) }}
     env:
@@ -579,9 +620,15 @@ jobs:
           use-github-cache: false
           use-mathlib-cache: false
       - name: Download run environment
+        if: matrix.params.env != 'standalone'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: benchmark-env-${{ matrix.params.env }}
+      - name: Download Init environment for verify
+        if: matrix.params.backend == 'verify'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: benchmark-env-Init
       # ---------- PR side ----------
       # The PR side runs first: `ix bench run` selects its constants from
       # the shared set (Ix/BenchConstants.lean), and pr.json's row names
@@ -604,11 +651,17 @@ jobs:
             cp "$GITHUB_WORKSPACE/compile.json" "$GITHUB_WORKSPACE/pr.json"
             exit 0
           fi
-          rows=(--constants "$CONSTANTS")
-          [ "$ENV_ROW" = 1 ] || rows+=(--no-env-row)
-          "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
-            ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${rows[@]}" \
-            --ixe "$BENV.ixe" --out "$GITHUB_WORKSPACE/pr.json"
+          if [ "$BENV" = standalone ]; then
+            args=(--backend "$BACKEND" --constants "$CONSTANTS" --out "$GITHUB_WORKSPACE/pr.json")
+            [ "$BACKEND" = verify ] && args+=(--ixe Init.ixe)
+            "$GITHUB_WORKSPACE/.github/scripts/memory-cap" ix dev bench run "${args[@]}"
+          else
+            rows=(--constants "$CONSTANTS")
+            [ "$ENV_ROW" = 1 ] || rows+=(--no-env-row)
+            "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
+              ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${rows[@]}" \
+              --ixe "$BENV.ixe" --out "$GITHUB_WORKSPACE/pr.json"
+          fi
 
       # ---------- base side ----------
       # Try bencher.dev first (bench-main.yml uploads main's numbers).
@@ -723,17 +776,25 @@ jobs:
       # commits, this workflow's compile job for PR heads. A stacked PR's
       # base is the latter, so both keys are tried from one step. This works
       # because both producers save the same single path; the cache versions
-      # an entry by its paths. restore-keys matches by prefix, so
-      # no registry env name may be a prefix of another.
+      # an entry by its paths. The `.ixe` suffix keeps restore-keys exact.
       - name: Restore base .ixe (bench-main or bench-pr compile cache)
-        if: steps.decide.outputs.run-base == 'true' && env.FRESH != '1'
+        if: steps.decide.outputs.run-base == 'true' && env.FRESH != '1' && matrix.params.env != 'standalone'
         id: base-ixe
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ matrix.params.env }}.ixe
-          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ env.BASE_SHA }}-${{ matrix.params.env }}
+          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ env.BASE_SHA }}-${{ matrix.params.env }}.ixe
           restore-keys: |
-            ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ env.BASE_SHA }}-${{ matrix.params.env }}
+            ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ env.BASE_SHA }}-${{ matrix.params.env }}.ixe
+      - name: Restore base Init.ixe for verify
+        if: steps.decide.outputs.run-base == 'true' && env.FRESH != '1' && matrix.params.backend == 'verify'
+        id: base-verify-ixe
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: Init.ixe
+          key: ${{ env.BENCH_CACHE }}-bench-ixe-${{ env.BASE_SHA }}-Init.ixe
+          restore-keys: |
+            ${{ env.BENCH_CACHE }}-bench-pr-ixe-${{ env.BASE_SHA }}-Init.ixe
       # Cached base binaries are only usable when both `lean-toolchain`
       # files match, and — for Mathlib — only when the `.ixe` also
       # restored (otherwise the base side would need mathlib oleans that
@@ -745,12 +806,13 @@ jobs:
         id: base-src
         env:
           BASE_IXE_KEY: ${{ steps.base-ixe.outputs.cache-matched-key }}
+          BASE_VERIFY_IXE_KEY: ${{ steps.base-verify-ixe.outputs.cache-matched-key }}
           BASE_BINS_HIT: ${{ steps.base-bins.outputs.cache-hit }}
         run: |
           # `cache-hit` is true only for the primary key; a stacked-base
           # entry arrives via restore-keys. `cache-matched-key` covers both.
           ixe=false
-          if [ -n "$BASE_IXE_KEY" ]; then
+          if [ -n "$BASE_IXE_KEY" ] || [ -n "$BASE_VERIFY_IXE_KEY" ]; then
             ixe=true
           fi
           echo "ixe=$ixe" >> "$GITHUB_OUTPUT"
@@ -759,8 +821,9 @@ jobs:
              && cmp -s lean-toolchain base/lean-toolchain; then
             if [ "$BENV" != Mathlib ] || [ "$ixe" = true ]; then
               mkdir -p base/.lake/build/bin
-              mv ~/.local/bin/ix base/.lake/build/bin/ 2>/dev/null || true
-              mv ~/.local/bin/bench-ixvm base/.lake/build/bin/ 2>/dev/null || true
+              for bin in ix ixck ix-compile bench-ixvm ixcc ixcc-aiur; do
+                mv "$HOME/.local/bin/$bin" base/.lake/build/bin/ 2>/dev/null || true
+              done
               [ -x base/.lake/build/bin/ix ] && cached=true
             fi
           fi
@@ -786,18 +849,20 @@ jobs:
         uses: $/.github/actions/log-cpu
         with:
           label: Base benchmark binary build CPU
-      # A base from before `bench-ixvm` has no such target; its ixvm constant
-      # rows then report no base column.
+      # A base from before newer executables were added has no such targets;
+      # build only the root targets present in `base/lakefile.lean`.
       - name: Choose base targets
         if: steps.decide.outputs.run-base == 'true' && steps.base-src.outputs.cached != 'true'
         id: base-targets
         run: |
-          if grep -q 'lean_exe «bench-ixvm»' base/lakefile.lean; then
-            echo "args=ix bench-ixvm" >> "$GITHUB_OUTPUT"
-          else
-            echo "args=ix" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Build base (ix)
+          args="ix"
+          for target in ixck ix-compile bench-ixvm; do
+            if grep -q "lean_exe «${target}»\|lean_exe ${target}" base/lakefile.lean; then
+              args="$args $target"
+            fi
+          done
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+      - name: Build base (root binaries)
         if: steps.decide.outputs.run-base == 'true' && steps.base-src.outputs.cached != 'true'
         uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
@@ -807,6 +872,16 @@ jobs:
           build-args: ${{ steps.base-targets.outputs.args }}
           use-github-cache: false
           use-mathlib-cache: false
+      - name: Build base standalone compiler (ixcc / ixcc-aiur)
+        if: steps.decide.outputs.run-base == 'true' && steps.base-src.outputs.cached != 'true' && (matrix.params.backend == 'ixcc' || matrix.params.backend == 'ixcc-aiur')
+        run: |
+          if [ "$BACKEND" = ixcc ] && [ -d base/IxCC ]; then
+            lake -d base/IxCC build ixcc IxMP.Word
+            cp base/IxCC/.lake/build/bin/ixcc base/.lake/build/bin/
+          elif [ "$BACKEND" = ixcc-aiur ] && [ -d base/IxCCAiur ]; then
+            lake -d base/IxCCAiur build IxCCAiur.IxVM.Schedule ixcc-aiur
+            cp base/IxCCAiur/.lake/build/bin/ixcc-aiur base/.lake/build/bin/
+          fi
       # The base `ix` loads its programs from IX_AIUR_CACHE too: a fresh base
       # build fills it, and so does a cached base's bench-aiur entry, but a
       # base cached before that entry existed has none. A base without
@@ -829,7 +904,7 @@ jobs:
         working-directory: base/Benchmarks/Compile
         run: |
           lake exe cache get
-          lake build Compile${{ matrix.params.env }}
+          lake build "Compile$BENV" IxCK.Kernel.PinGen.Certs
       # The PR's `ix bench` drives the base run (--repo base); the MEASURED
       # tools come from base/.lake/build/bin. If the PR changed the
       # benchmark CLIs themselves, the base tools may reject the new flags
@@ -846,21 +921,32 @@ jobs:
         env:
           BASE_HAS_IXE: ${{ steps.base-src.outputs.ixe }}
         run: |
-          if [ "$BASE_HAS_IXE" = true ]; then
-            mv "$BENV.ixe" "base/$BENV.ixe"
-          fi
-          args=(--constants "$CONSTANTS")
-          [ "$ENV_ROW" = 1 ] || args+=(--no-env-row)
           # A base-side failure must not fail the PR's job: whatever rows
           # landed get merged, and the table reports the rest.
           set +e
-          # Cached base .ixe when the restore above hit; else the base run
-          # compiles it fresh (no flag).
-          [ -f "base/$BENV.ixe" ] && args+=(--ixe "base/$BENV.ixe")
-          "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
-            ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${args[@]}" \
-            --repo base \
-            --out "$GITHUB_WORKSPACE/base.json"
+          if [ "$BENV" = standalone ]; then
+            args=(--backend "$BACKEND" --constants "$CONSTANTS" --repo base --out "$GITHUB_WORKSPACE/base.json")
+            if [ "$BACKEND" = verify ]; then
+              if [ "$BASE_HAS_IXE" = true ] && [ -f Init.ixe ]; then
+                mv Init.ixe base/Init.ixe
+              fi
+              [ -f base/Init.ixe ] && args+=(--ixe base/Init.ixe)
+            fi
+            "$GITHUB_WORKSPACE/.github/scripts/memory-cap" ix dev bench run "${args[@]}"
+          else
+            if [ "$BASE_HAS_IXE" = true ]; then
+              mv "$BENV.ixe" "base/$BENV.ixe"
+            fi
+            args=(--constants "$CONSTANTS")
+            [ "$ENV_ROW" = 1 ] || args+=(--no-env-row)
+            # Cached base .ixe when the restore above hit; else the base run
+            # compiles it fresh (no flag).
+            [ -f "base/$BENV.ixe" ] && args+=(--ixe "base/$BENV.ixe")
+            "$GITHUB_WORKSPACE/.github/scripts/memory-cap" \
+              ix dev bench run --backend "$BACKEND" --mode "$MODE" --env "$BENV" "${args[@]}" \
+              --repo base \
+              --out "$GITHUB_WORKSPACE/base.json"
+          fi
           echo "base-side ix bench run exit $?"
           set -e
           # The rerun's rows win; bencher-fetched rows only fill anything
@@ -923,15 +1009,6 @@ jobs:
           path: cells
           if-no-files-found: warn
           overwrite: true
-      - name: Upload shard check diagnostics
-        if: always() && matrix.params.backend == 'aiur-sharded-env'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: diagnostics-${{ env.LABEL }}
-          path: |
-            pr.json.report.json*
-            base.json.report.json*
-          if-no-files-found: warn
       # A PR-side rejection is a correctness regression: re-raise the run
       # step's failure now that the results are uploaded, so the job goes red
       # while the comment still posts with the constant's ❌ row.

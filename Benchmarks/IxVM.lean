@@ -50,37 +50,6 @@ def measured {α : Type} (act : IO α) : IO (α × Float × Nat) := do
   let seconds ← since start
   return (result, seconds, ← TracingTexray.peakTreeRssBytes)
 
-/-- The aggregation context over already loaded programs: the same systems
-and pinned identity `FormalAggregate.context` builds (supporting both default
-compiled `IxVM-C` and isolated `--ixvm-a`). -/
-def aggregateContext (p : Cli.Parsed) (ixvm aggregation : Selected) : IO FormalAggregate.Context := do
-  let ixvmSystem ← ixvm.system
-  let aggrSystem ← aggregation.system
-  let aggr ← FormalAggregate.identity aggrSystem true
-  let ixvmId ← FormalAggregate.identity ixvmSystem false
-  if compiledIxvmSelected p then
-    let some pin := ixvm.compiledPin?
-      | throw (IO.userError "bench-ixvm: missing compiled IxVM pin metadata")
-    let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
-    let allowDevKeys ← devKeysForIxvm p
-    let aggrUncertified ← FormalAggregate.checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
-    let explicitPkg? ← resolveExplicitCompiledPkgDigest p
-    let explicitVk? ← resolveExplicitCompiledVkDigest p
-    let expectedEntry? ← resolveCompiledEntryIndex p pin.entryIndex?
-    let allowed ← Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pin.packageBlake3
-      ixvmId.key ixvmId.index aggr.key aggr.index
-      (explicitVkDigest? := explicitVk?) (explicitEntry? := expectedEntry?)
-      (explicitPkgDigest? := explicitPkg?) (pinVkDigest? := pin.vkBlake3?.map toString)
-      (allowDevKeys := allowDevKeys)
-    let uncertified := allowUncertified || allowDevKeys || !pin.certifiedOk ||
-      !pin.pinAuthenticated || aggrUncertified
-    return { ixvmArtifact := ixvm.path, aggrArtifact := aggregation.path, ixvmSystem,
-             aggrSystem, ixvm := ixvmId, aggr, allowed, compiledIxvm := true,
-             uncertified, rowCap? := pin.rowCap? }
-  let allowed ← Ix.Cli.FormalKeys.pinnedAllowedIxvmA ixvmId.key ixvmId.index aggr.key aggr.index
-  return { ixvmArtifact := ixvm.path, aggrArtifact := aggregation.path, ixvmSystem,
-           aggrSystem, ixvm := ixvmId, aggr, allowed }
-
 /-- The root statement `manifest` folds to over the environment at `ixe`,
 with every constant audited, as `ix verify --aggregate` recomputes it. -/
 def expectedRoot (ixe manifest : String) : IO Ix.Claim := do
@@ -150,12 +119,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
   TracingTexray.jsonSink spans
   TracingTexray.startSampler
   let registry ← FormalProver.Registry.new
-  let (ixvm, aggregation) ← if mode == "prove" then do
-      let selected ← selectAll p registry #[.ixvm, .aggregation]
-      let (some ixvm, some aggregation) := (selected[0]?, selected[1]?)
-        | throw (IO.userError "missing selected programs")
-      pure (ixvm, some aggregation)
-    else pure (← artifact p registry, none)
+  let ixvm ← artifact p registry
   checkCompiledProvingIdentity p ixvm
   let (ixonEnv, handle) ← Ix.Check.loadBoundIxe ixe
   let some addr := Ix.Cli.NameResolve.resolveIxeAddr ixonEnv name
@@ -172,14 +136,17 @@ def run (p : Cli.Parsed) : IO UInt32 := do
   let some seconds := execute
     | IO.eprintln s!"[bench-ixvm] {name}: the check failed before executing its claim (code {result.code})"
       return 1
-  let row := Json.mkObj [("execute-time", jsonRound 6 seconds), ("peak-rss", toJson peak),
-    ("throughput", jsonRound 2 (constants.toFloat / seconds))]
+  let fftField := match (result.report.getObjValAs? Nat "fft-cost").toOption with
+    | some c => [("fft-cost", toJson c)]
+    | none => []
+  let row := Json.mkObj ([("execute-time", jsonRound 6 seconds), ("peak-rss", toJson peak),
+    ("throughput", jsonRound 2 (constants.toFloat / seconds))] ++ fftField)
   if result.code != 0 then
     writeEntry out name (row.setObjVal! "status" (.str "rejected"))
     return exitRejected
   writeEntry out name row
-  let some aggregation := aggregation | return 0
-  let ctx ← aggregateContext p ixvm aggregation
+  unless mode == "prove" do return 0
+  let ctx ← FormalAggregate.context p
   try
     let root ← IO.FS.withTempDir fun dir => prove p ctx ixe name out constants dir
     if let some path := (p.flag? "root-out").map (·.as! String) then

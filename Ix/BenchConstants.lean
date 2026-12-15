@@ -20,11 +20,11 @@ structure BenchConstant where
   env : String
 
 def benchConstants : Array BenchConstant := #[
-  { name := "Nat.add_comm",         env := "InitStd" },
-  { name := "Array.extract_append", env := "InitStd" },
-  { name := "ByteArray.utf8DecodeChar?_utf8EncodeChar_append", env := "InitStd" },
-  { name := "Std.HashMap",          env := "InitStd" },
-  { name := "Lean.Json",            env := "ISLB" }
+  { name := "Nat.add_comm",         env := "Init" },
+  { name := "Array.extract_append", env := "Init" },
+  { name := "ByteArray.utf8DecodeChar?_utf8EncodeChar_append", env := "Init" },
+  { name := "Std.HashMap",          env := "Mathlib" },
+  { name := "Lean.Json",            env := "Mathlib" }
 ]
 
 end Ix.BenchConstants

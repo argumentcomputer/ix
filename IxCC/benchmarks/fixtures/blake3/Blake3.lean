@@ -166,6 +166,16 @@ end Blake3Bench
 /-- The pure benchmark entry: 32-byte BLAKE3 digest of the canonical `n`-byte test pattern. -/
 def entry (n : Nat) : ByteArray := Blake3Bench.hashInput n
 
+/-- Grounded `Nat` digest over the 32-byte BLAKE3 hash of the canonical `n`-byte test pattern. -/
+def entryDigest (n : Nat) : Nat :=
+  let h := Blake3Bench.hashInput n
+  let rec acc : Nat → Nat → Nat
+    | 0, s => s
+    | i + 1, s =>
+      let b := if hi : i < h.size then (h.get i hi).toNat else 0
+      acc i ((s * 257 + b) % 1000000007)
+  acc h.size 0
+
 def main : List String → IO UInt32
   | [n] => do
     IO.println (Blake3Bench.toHex (entry n.toNat!))

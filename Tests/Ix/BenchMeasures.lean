@@ -27,20 +27,26 @@ def constantNames : Array String :=
 def testRows : LSpec.Spec := do
   itBool "every shared constant's env is a registry env"
     (Ix.BenchConstants.benchConstants.all (envNames.contains ·.env))
-  itBool "every backend has env rows"
-    (backendSpecs.all (!·.envMetrics.isEmpty))
+  itBool "every env-scoped backend has env rows"
+    ((backendSpecs.filter (·.envScoped)).all (!·.envMetrics.isEmpty))
+  itBool "every standalone backend declares fixtures"
+    ((backendSpecs.filter (!·.envScoped)).all (!·.fixtures.isEmpty))
   itBool "an env-row measure plots every env"
-    (backendSpecs.all fun b => b.envMetrics.all fun m =>
+    ((backendSpecs.filter (·.envScoped)).all fun b => b.envMetrics.all fun m =>
       envNames.all (b.benchmarkNames m).contains)
-  itBool "a constant-row measure plots every shared constant"
+  itBool "a constant-row measure plots every shared constant or standalone fixture"
     (backendSpecs.all fun b => b.constantMetrics.all fun m =>
-      constantNames.all (b.benchmarkNames m).contains)
+      let expected := if b.envScoped then constantNames else b.fixtures.toArray
+      expected.all (b.benchmarkNames m).contains)
   itBool "a measure no row kind carries plots nothing"
     (backendSpecs.all fun b => (b.benchmarkNames "no-such-measure").isEmpty)
-  itBool "ixvm and ixvm-ooc have constant rows"
-    (["ixvm", "ixvm-ooc"].all fun n => ((findBackend n).map (·.hasConstants)).getD false)
+  itBool "ixvm and ixck (alias ixvm-ooc) have constant rows"
+    (["ixvm", "ixck", "ixvm-ooc"].all fun n => ((findBackend n).map (·.hasConstants)).getD false)
   itBool "compile and decompile have only env rows"
     (["compile", "decompile"].all fun n => ((findBackend n).map (!·.hasConstants)).getD false)
+  itBool "standalone 0.5 backends are registered (ixcc, ixcc-aiur, verify)"
+    (["ixcc", "ixcc-aiur", "verify"].all fun n =>
+      ((findBackend n).map fun b => !b.envScoped && !b.fixtures.isEmpty).getD false)
   itBool "stage measures plot the row kinds that support them"
     (backendSpecs.all fun b => b.stages.all fun (_, ms) => ms.all fun m =>
       b.benchmarkNames m == constantNames ++
@@ -136,7 +142,22 @@ def testReport : LSpec.Spec := do
       && (envStages.splitOn "#### `ixvm` · env prove").length == 2
       && (envStages.splitOn "#### `ixvm` · env e2e").length == 2
       && (envStages.splitOn "| env | prove-time (main)").length == 2
-    expect ok plain
+    let some ixcc := findBackend "ixcc" | fail "missing ixcc backend"
+    let ixccRows := rowsOf [
+      ("ixmp-mul", [("compile-time", 35), ("elf-size", 65536)]),
+      ("blake3", [("compile-time", 50), ("elf-size", 49152)]),
+      ("fib", [("compile-time", 2), ("elf-size", 32768)])]
+    let ixccText ← renderBackend ixcc
+      #[{ backend := "ixcc", env := "standalone", base := ixccRows, pr := ixccRows }] 3.0 "main"
+    let ixccLines := ixccText.splitOn "\n"
+    let fibAt := ixccLines.findIdx? (·.startsWith "| `fib` |")
+    let b3At := ixccLines.findIdx? (·.startsWith "| `blake3` |")
+    let ixmpAt := ixccLines.findIdx? (·.startsWith "| `ixmp-mul` |")
+    let ixccOk := (ixccText.splitOn "#### `ixcc` · fixtures").length == 2
+      && (ixccText.splitOn "| fixture | compile-time (main)").length == 2
+      && (ixccText.splitOn "| elf-size (main) |").length == 2
+      && (match fibAt, b3At, ixmpAt with | some f, some b, some m => f < b && b < m | _, _, _ => false)
+    expect (ok && ixccOk) (plain ++ "\n" ++ ixccText)
 
 open Ix.Cli.BenchReport in
 def testFftCost : LSpec.Spec := do
@@ -196,19 +217,23 @@ def testCommands : LSpec.Spec := do
   let selected := " BENCH_CONSTANTS=Nat.add_comm BENCH_ENVS=none"
   let rejects := fun command => (parseCommand command).toOption.isNone
   itBool "bare ixvm defaults to execution"
-    (modes ("!benchmark ixvm" ++ selected) == some #[ ("ixvm", "InitStd", "execute") ])
+    (modes ("!benchmark ixvm" ++ selected) == some #[ ("ixvm", "Init", "execute") ])
   itBool "ixvm execute selects execution"
-    (modes ("!benchmark ixvm execute" ++ selected) == some #[ ("ixvm", "InitStd", "execute") ])
+    (modes ("!benchmark ixvm execute" ++ selected) == some #[ ("ixvm", "Init", "execute") ])
   itBool "ixvm prove selects proving"
-    (modes ("!benchmark ixvm prove" ++ selected) == some #[ ("ixvm", "InitStd", "prove") ])
+    (modes ("!benchmark ixvm prove" ++ selected) == some #[ ("ixvm", "Init", "prove") ])
   itBool "ixvm compress selects compression"
-    (modes ("!benchmark ixvm compress" ++ selected) == some #[ ("ixvm", "InitStd", "compress") ])
-  itBool "the ixvm mode does not apply to other backends"
+    (modes ("!benchmark ixvm compress" ++ selected) == some #[ ("ixvm", "Init", "compress") ])
+  itBool "the ixvm mode does not apply to other backends (ixvm-ooc aliases ixck)"
     (modes ("!benchmark ixvm compress ixvm-ooc" ++ selected) ==
-      some #[ ("ixvm", "InitStd", "compress"), ("ixvm-ooc", "InitStd", "execute") ])
+      some #[ ("ixvm", "Init", "compress"), ("ixck", "Init", "execute") ])
+  itBool "standalone backends emit a single standalone cell"
+    (modes "!benchmark ixcc ixcc-aiur verify" ==
+      some #[ ("ixcc", "standalone", "execute"), ("ixcc-aiur", "standalone", "execute"),
+              ("verify", "standalone", "execute") ])
   itBool "env-only ixvm cells stay execution-only"
     (modes "!benchmark ixvm prove BENCH_CONSTANTS=Nat.add_comm BENCH_ENVS=Mathlib" ==
-      some #[ ("ixvm", "InitStd", "prove"), ("ixvm", "Mathlib", "execute") ])
+      some #[ ("ixvm", "Init", "prove"), ("ixvm", "Mathlib", "execute") ])
   itBool "all defaults every cell to execution"
     ((modes "!benchmark all").any (·.all fun (_, _, mode) => mode == "execute"))
   itBool "all can include an explicit ixvm mode"
@@ -216,9 +241,9 @@ def testCommands : LSpec.Spec := do
       cells.any (fun (backend, _, mode) => backend == "ixvm" && mode == "compress") &&
       cells.all (fun (backend, _, mode) => backend == "ixvm" || mode == "execute"))
   itBool "backend and subcommand names are case-insensitive"
-    (modes ("!benchmark IXVM PROVE" ++ selected) == some #[ ("ixvm", "InitStd", "prove") ])
+    (modes ("!benchmark IXVM PROVE" ++ selected) == some #[ ("ixvm", "Init", "prove") ])
   itBool "a mode must follow ixvm"
-    (["!benchmark prove ixvm", "!benchmark ixvm-ooc prove", "!benchmark all compress"].all rejects)
+    (["!benchmark prove ixvm", "!benchmark ixck prove", "!benchmark all compress"].all rejects)
   itBool "conflicting or repeated modes are rejected"
     (["!benchmark ixvm prove compress", "!benchmark ixvm prove ixvm compress"].all rejects)
   itBool "a misspelled mode is rejected"
@@ -234,7 +259,7 @@ def testCommands : LSpec.Spec := do
       (parsed.summary.splitOn "stages `execute+prove+compress`").length == 2 &&
       parsed.passthrough == #["RUST_LOG=debug"])
   itBool "fresh applies to every backend and retains the ixvm mode"
-    ((parseCommand "!benchmark ixvm compress ixvm-ooc fresh").toOption.any fun parsed =>
+    ((parseCommand "!benchmark ixvm compress ixck fresh").toOption.any fun parsed =>
       parsed.fresh && parsed.passthrough.isEmpty &&
       (parsed.summary.splitOn "baseline `fresh`").length == 2 &&
       parsed.matrix.all (fun cell =>
@@ -247,7 +272,7 @@ def testCommands : LSpec.Spec := do
     ((parseCommand "!benchmark ixvm execute").toOption.any (!·.fresh))
   itBool "fresh alone does not select a backend"
     (rejects "!benchmark fresh")
-  itBool "with neither key set, every shared constant and the InitStd env row run"
+  itBool "with neither key set, every shared constant and the Init env row run"
     ((parseCommand "!benchmark ixvm").toOption.any fun parsed =>
       parsed.matrix.any (fun cell => (cell.getObjValAs? String "env-row").toOption == some "1")
       && parsed.matrix.size == 2)
@@ -260,10 +285,10 @@ def testCommands : LSpec.Spec := do
       parsed.matrix.size == 1 &&
       parsed.matrix.all (fun cell => (cell.getObjValAs? String "constants").toOption == some "none"))
   itBool "proving with only env rows selected is rejected"
-    (rejects "!benchmark ixvm prove BENCH_ENVS=InitStd")
+    (rejects "!benchmark ixvm prove BENCH_ENVS=Init")
   itBool "proving with neither key set selects only Nat.add_comm"
     (["!benchmark ixvm prove", "!benchmark ixvm compress"].all fun c =>
-      modes c == some #[ ("ixvm", "InitStd", c.splitOn " " |>.getLast!) ] &&
+      modes c == some #[ ("ixvm", "Init", c.splitOn " " |>.getLast!) ] &&
       (parseCommand c).toOption.any fun parsed =>
         parsed.matrix.all (fun cell =>
           (cell.getObjValAs? String "constants").toOption == some "Nat.add_comm" &&
