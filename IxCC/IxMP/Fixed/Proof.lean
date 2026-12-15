@@ -122,21 +122,8 @@ private theorem u64_or_shr63 (x y : UInt64) : (x ||| y) >>> 63 = (x >>> 63) ||| 
   intro i
   simp only [Nat.testBit_shiftRight, Nat.testBit_or]
 
-private theorem u64_xor_shr63 (x y : UInt64) : (x ^^^ y) >>> 63 = (x >>> 63) ^^^ (y >>> 63) := by
-  apply UInt64.toNat_inj.mp
-  rw [u64_shr63_toNat, UInt64.toNat_xor, UInt64.toNat_xor, u64_shr63_toNat, u64_shr63_toNat]
-  simp only [← Nat.shiftRight_eq_div_pow]
-  apply Nat.eq_of_testBit_eq
-  intro i
-  simp only [Nat.testBit_shiftRight, Nat.testBit_xor]
-
 private theorem u64_and_one_toNat (x : UInt64) : (x &&& 1).toNat = x.toNat % 2 := by
   rw [UInt64.toNat_and, UInt64.toNat_one, Nat.and_one_is_mod]
-
-private theorem u64_and_one_of_le_one {x : UInt64} (h : x.toNat ≤ 1) :
-    (x &&& 1).toNat = x.toNat := by
-  rw [u64_and_one_toNat]
-  exact Nat.mod_eq_of_lt (Nat.lt_succ_of_le h)
 
 theorem ctSelectU64_true (a b : UInt64) : ctSelectU64 (ctMask true) a b = a := by
   unfold ctSelectU64
@@ -239,25 +226,13 @@ theorem ctEq_iff (a b : UInt64) : ctEqU64 a b = ctMask true ↔ a = b :=
 theorem ctLtBitU64_eq (a b : UInt64) :
     ctLtBitU64 a b = if a.toNat < b.toNat then 1 else 0 := by
   unfold ctLtBitU64
-  rw [u64_xor_shr63, u64_or_shr63, u64_xor_shr63, u64_xor_shr63]
-  have haLt := UInt64.toNat_lt a
-  have hbLt := UInt64.toNat_lt b
-  have hsub : (a - b).toNat = (2 ^ 64 - b.toNat + a.toNat) % 2 ^ 64 := UInt64.toNat_sub a b
-  rcases u64_shr63_cases a with ha | ha <;>
-  rcases u64_shr63_cases b with hb | hb <;>
-  rcases u64_shr63_cases (a - b) with hs | hs
-  all_goals
-    have han := congrArg UInt64.toNat ha
-    have hbn := congrArg UInt64.toNat hb
-    have hsn := congrArg UInt64.toNat hs
-    rw [u64_shr63_toNat] at han hbn hsn
-    simp only [UInt64.toNat_zero, UInt64.toNat_one] at han hbn hsn
-    rw [ha, hb, hs]
-    by_cases hlt : a.toNat < b.toNat
-    · rw [ite_eq_left hlt]
-      first | rfl | omega
-    · rw [ite_eq_right hlt]
-      first | rfl | omega
+  apply UInt64.toNat_inj.mp
+  rw [IxMP.Word.subBorrowOut_toNat]
+  have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
+  rw [hz, Nat.add_zero]
+  by_cases h : a.toNat < b.toNat
+  · rw [ite_eq_left h, ite_eq_left h, UInt64.toNat_one]
+  · rw [ite_eq_right h, ite_eq_right h, UInt64.toNat_zero]
 
 theorem ctLtBitU64_toNat (a b : UInt64) :
     (ctLtBitU64 a b).toNat = if a.toNat < b.toNat then 1 else 0 := by
@@ -284,28 +259,36 @@ theorem ctLt_iff (a b : UInt64) :
     ctLtU64 a b = ctMask true ↔ a.toNat < b.toNat :=
   ctLtU64_iff a b
 
+theorem adcU64Bit_spec (a b cin : UInt64) (hc : cin.toNat ≤ 1) :
+    (adcU64Bit a b cin).1.toNat + (adcU64Bit a b cin).2.toNat * 2 ^ 64 =
+      a.toNat + b.toNat + cin.toNat ∧
+    (adcU64Bit a b cin).2.toNat ≤ 1 := by
+  unfold adcU64Bit
+  dsimp only
+  refine ⟨?_, IxMP.Word.addCarryOut_le_one a b cin⟩
+  rw [IxMP.Word.addCarry_spec, IxMP.Spec.carryOf_of_le_one hc]
+
+theorem sbbU64Bit_spec (a b bin : UInt64) (hb : bin.toNat ≤ 1) :
+    (sbbU64Bit a b bin).1.toNat + b.toNat + bin.toNat =
+      a.toNat + (sbbU64Bit a b bin).2.toNat * 2 ^ 64 ∧
+    (sbbU64Bit a b bin).2.toNat ≤ 1 := by
+  unfold sbbU64Bit
+  dsimp only
+  refine ⟨?_, IxMP.Word.subBorrowOut_le_one a b bin⟩
+  rw [← IxMP.Spec.carryOf_of_le_one hb]
+  exact IxMP.Word.subBorrow_spec a b bin
+
 theorem adcU64_spec (a b cin : UInt64) :
     (adcU64 a b cin).1.toNat + (adcU64 a b cin).2.toNat * 2 ^ 64 =
       a.toNat + b.toNat + (cin &&& 1).toNat ∧
     (adcU64 a b cin).2.toNat ≤ 1 := by
   unfold adcU64
   dsimp only
-  have ha := UInt64.toNat_lt a
-  have hb := UInt64.toNat_lt b
-  have hc : (cin &&& 1).toNat ≤ 1 := by rw [u64_and_one_toNat]; omega
-  have hs1 : (a + b).toNat = (a.toNat + b.toNat) % 2 ^ 64 := UInt64.toNat_add a b
-  have hs2 : (a + b + (cin &&& 1)).toNat = ((a + b).toNat + (cin &&& 1).toNat) % 2 ^ 64 :=
-    UInt64.toNat_add _ _
-  rw [ctLtBitU64_eq, ctLtBitU64_eq]
-  by_cases h1 : (a + b).toNat < a.toNat <;>
-  by_cases h2 : (a + b + (cin &&& 1)).toNat < (a + b).toNat
-  all_goals
-    simp only [h1, h2, ↓reduceIte]
-    have h00 : ((0 : UInt64) ||| 0).toNat = 0 := rfl
-    have h01 : ((0 : UInt64) ||| 1).toNat = 1 := rfl
-    have h10 : ((1 : UInt64) ||| 0).toNat = 1 := rfl
-    have h11 : ((1 : UInt64) ||| 1).toNat = 1 := rfl
-    omega
+  have hc : (cin &&& 1).toNat ≤ 1 := by
+    rw [u64_and_one_toNat]
+    exact Nat.le_of_lt_succ (Nat.mod_lt cin.toNat (by decide))
+  refine ⟨?_, IxMP.Word.addCarryOut_le_one a b (cin &&& 1)⟩
+  rw [IxMP.Word.addCarry_spec, IxMP.Spec.carryOf_of_le_one hc]
 
 theorem sbbU64_spec (a b bin : UInt64) :
     (sbbU64 a b bin).1.toNat + b.toNat + (bin &&& 1).toNat =
@@ -313,59 +296,84 @@ theorem sbbU64_spec (a b bin : UInt64) :
     (sbbU64 a b bin).2.toNat ≤ 1 := by
   unfold sbbU64
   dsimp only
-  have ha := UInt64.toNat_lt a
-  have hb := UInt64.toNat_lt b
-  have hbi : (bin &&& 1).toNat ≤ 1 := by rw [u64_and_one_toNat]; omega
-  have hd1 : (a - b).toNat = (2 ^ 64 - b.toNat + a.toNat) % 2 ^ 64 := UInt64.toNat_sub a b
-  have hd2 : (a - b - (bin &&& 1)).toNat = (2 ^ 64 - (bin &&& 1).toNat + (a - b).toNat) % 2 ^ 64 :=
-    UInt64.toNat_sub _ _
-  rw [ctLtBitU64_eq, ctLtBitU64_eq]
-  by_cases h1 : a.toNat < b.toNat <;>
-  by_cases h2 : (a - b).toNat < (bin &&& 1).toNat
-  all_goals
-    simp only [h1, h2, ↓reduceIte]
-    have h00 : ((0 : UInt64) ||| 0).toNat = 0 := rfl
-    have h01 : ((0 : UInt64) ||| 1).toNat = 1 := rfl
-    have h10 : ((1 : UInt64) ||| 0).toNat = 1 := rfl
-    have h11 : ((1 : UInt64) ||| 1).toNat = 1 := rfl
-    omega
+  have hbi : (bin &&& 1).toNat ≤ 1 := by
+    rw [u64_and_one_toNat]
+    exact Nat.le_of_lt_succ (Nat.mod_lt bin.toNat (by decide))
+  refine ⟨?_, IxMP.Word.subBorrowOut_le_one a b (bin &&& 1)⟩
+  rw [← IxMP.Spec.carryOf_of_le_one hbi]
+  exact IxMP.Word.subBorrow_spec a b (bin &&& 1)
 
 theorem macU64_spec (acc a b cin : UInt64) :
     (macU64 acc a b cin).1.toNat + (macU64 acc a b cin).2.toNat * 2 ^ 64 =
       acc.toNat + a.toNat * b.toNat + cin.toNat := by
   unfold macU64
   dsimp only
+  have hz : IxMP.Spec.carryOf (0 : UInt64).toNat = 0 := rfl
   have ha := UInt64.toNat_lt a
   have hb := UInt64.toNat_lt b
   have hacc := UInt64.toNat_lt acc
   have hcin := UInt64.toNat_lt cin
-  have hloP := IxMP.Word.mulWideLo_toNat a b
-  have hhiP := IxMP.Word.mulWideHi_toNat a b
   have hprod : (IxMP.Word.mulWideLo a b).toNat + (IxMP.Word.mulWideHi a b).toNat * 2 ^ 64 =
       a.toNat * b.toNat := by
-    rw [hloP, hhiP]; exact Nat.mod_add_div' _ _
-  have hab : a.toNat * b.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
-    Nat.mul_le_mul (by omega) (by omega)
-  have hs1 : (IxMP.Word.mulWideLo a b + acc).toNat =
-      ((IxMP.Word.mulWideLo a b).toNat + acc.toNat) % 2 ^ 64 := UInt64.toNat_add _ _
-  have hlo : (IxMP.Word.mulWideLo a b + acc + cin).toNat =
-      ((IxMP.Word.mulWideLo a b + acc).toNat + cin.toNat) % 2 ^ 64 := UInt64.toNat_add _ _
-  have hc1 := ctLtBitU64_toNat (IxMP.Word.mulWideLo a b + acc) (IxMP.Word.mulWideLo a b)
-  have hc2 := ctLtBitU64_toNat (IxMP.Word.mulWideLo a b + acc + cin) (IxMP.Word.mulWideLo a b + acc)
+    rw [IxMP.Word.mulWideLo_toNat, IxMP.Word.mulWideHi_toNat]
+    exact Nat.mod_add_div' _ _
+  have h1 := IxMP.Word.addCarry_spec (IxMP.Word.mulWideLo a b) acc 0
+  have h2 := IxMP.Word.addCarry_spec (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) cin 0
+  rw [hz, Nat.add_zero] at h1 h2
   have hhi1 : (IxMP.Word.mulWideHi a b +
-      ctLtBitU64 (IxMP.Word.mulWideLo a b + acc) (IxMP.Word.mulWideLo a b)).toNat =
+      IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0).toNat =
       ((IxMP.Word.mulWideHi a b).toNat +
-       (ctLtBitU64 (IxMP.Word.mulWideLo a b + acc) (IxMP.Word.mulWideLo a b)).toNat) % 2 ^ 64 :=
+       (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0).toNat) % 2 ^ 64 :=
     UInt64.toNat_add _ _
   have hhi2 : (IxMP.Word.mulWideHi a b +
-      ctLtBitU64 (IxMP.Word.mulWideLo a b + acc) (IxMP.Word.mulWideLo a b) +
-      ctLtBitU64 (IxMP.Word.mulWideLo a b + acc + cin) (IxMP.Word.mulWideLo a b + acc)).toNat =
+      IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0 +
+      IxMP.Word.addCarryOut (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) cin 0).toNat =
       ((IxMP.Word.mulWideHi a b +
-        ctLtBitU64 (IxMP.Word.mulWideLo a b + acc) (IxMP.Word.mulWideLo a b)).toNat +
-       (ctLtBitU64 (IxMP.Word.mulWideLo a b + acc + cin) (IxMP.Word.mulWideLo a b + acc)).toNat) % 2 ^ 64 :=
+        IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0).toNat +
+       (IxMP.Word.addCarryOut
+         (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) cin 0).toNat) % 2 ^ 64 :=
     UInt64.toNat_add _ _
-  have hloLt := UInt64.toNat_lt (IxMP.Word.mulWideLo a b)
-  split at hc1 <;> split at hc2 <;> omega
+  generalize (IxMP.Word.mulWideLo a b).toNat = loP at hprod h1
+  generalize (IxMP.Word.mulWideHi a b).toNat = hiP at hprod hhi1
+  generalize (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0).toNat = s1 at h1 h2
+  generalize (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo a b) acc 0).toNat = c1 at h1 hhi1
+  generalize (IxMP.Word.addCarryLo
+    (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) cin 0).toNat = lo at h2 ⊢
+  generalize (IxMP.Word.addCarryOut
+    (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo a b) acc 0) cin 0).toNat = c2 at h2 hhi2
+  have hsum : lo + (hiP + c1 + c2) * 2 ^ 64 = acc.toNat + a.toNat * b.toNat + cin.toNat := by
+    have h12 : lo + (c1 + c2) * 2 ^ 64 = loP + acc.toNat + cin.toNat := by
+      rw [Nat.add_mul, ← Nat.add_assoc, Nat.add_right_comm lo (c1 * 2 ^ 64), h2,
+        Nat.add_right_comm s1, h1]
+    rw [Nat.add_assoc hiP c1 c2, Nat.add_mul, ← Nat.add_assoc,
+      Nat.add_right_comm lo (hiP * 2 ^ 64), h12, ← hprod]
+    rw [Nat.add_right_comm (loP + acc.toNat) cin.toNat (hiP * 2 ^ 64),
+      Nat.add_comm loP acc.toNat, Nat.add_assoc acc.toNat loP (hiP * 2 ^ 64)]
+  have hab : a.toNat * b.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
+    Nat.mul_le_mul (Nat.le_sub_one_of_lt ha) (Nat.le_sub_one_of_lt hb)
+  have hmax : (2 ^ 64 - 1) + (2 ^ 64 - 1) * (2 ^ 64 - 1) + (2 ^ 64 - 1) < 2 ^ 64 * 2 ^ 64 := by
+    have hB : (2 ^ 64 - 1) + 1 = 2 ^ 64 := Nat.sub_add_cancel (Nat.two_pow_pos 64)
+    have hsq : (2 ^ 64 - 1) + (2 ^ 64 - 1) * (2 ^ 64 - 1) + (2 ^ 64 - 1) + 1 =
+        2 ^ 64 * 2 ^ 64 := by
+      generalize 2 ^ 64 - 1 = M at hB ⊢
+      rw [← hB, Nat.add_mul, Nat.mul_add, Nat.mul_one, Nat.one_mul, Nat.add_comm M (M * M),
+        ← Nat.add_assoc (M * M + M) M 1]
+    rw [← hsq]
+    exact Nat.lt_succ_self _
+  have htotal : (hiP + c1 + c2) * 2 ^ 64 < 2 ^ 64 * 2 ^ 64 := by
+    have hle1 : (hiP + c1 + c2) * 2 ^ 64 ≤ acc.toNat + a.toNat * b.toNat + cin.toNat := by
+      rw [← hsum]; exact Nat.le_add_left _ _
+    have hle2 : acc.toNat + a.toNat * b.toNat + cin.toNat ≤
+        (2 ^ 64 - 1) + (2 ^ 64 - 1) * (2 ^ 64 - 1) + (2 ^ 64 - 1) :=
+      Nat.add_le_add (Nat.add_le_add (Nat.le_sub_one_of_lt hacc) hab) (Nat.le_sub_one_of_lt hcin)
+    exact Nat.lt_of_le_of_lt (Nat.le_trans hle1 hle2) hmax
+  have hhiLt : hiP + c1 + c2 < 2 ^ 64 :=
+    Nat.not_le.mp fun hge =>
+      Nat.lt_irrefl _ (Nat.lt_of_le_of_lt (Nat.mul_le_mul_right (2 ^ 64) hge) htotal)
+  rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.le_add_right _ c2) hhiLt)] at hhi1
+  rw [hhi1, Nat.mod_eq_of_lt hhiLt] at hhi2
+  rw [hhi2]
+  exact hsum
 
 /-! ## Pure symbolic multi-limb arithmetic helpers (zero big-constant `omega`) -/
 
@@ -928,8 +936,7 @@ theorem toNat_addWithCarry (a b : U128) (cin : UInt64) :
     (addWithCarry a b cin).2.toNat ≤ 1 := by
   unfold addWithCarry toNat
   have ⟨h0, hc0⟩ := adcU64_spec a.l0 b.l0 cin
-  have ⟨h1, hc1⟩ := adcU64_spec a.l1 b.l1 (adcU64 a.l0 b.l0 cin).2
-  rw [u64_and_one_of_le_one hc0] at h1
+  have ⟨h1, hc1⟩ := adcU64Bit_spec a.l1 b.l1 (adcU64 a.l0 b.l0 cin).2 hc0
   exact ⟨add_chain_step 64 128 rfl h0 h1, hc1⟩
 
 theorem toNat_subWithBorrow (a b : U128) (bin : UInt64) :
@@ -938,8 +945,7 @@ theorem toNat_subWithBorrow (a b : U128) (bin : UInt64) :
     (subWithBorrow a b bin).2.toNat ≤ 1 := by
   unfold subWithBorrow toNat
   have ⟨h0, hb0⟩ := sbbU64_spec a.l0 b.l0 bin
-  have ⟨h1, hb1⟩ := sbbU64_spec a.l1 b.l1 (sbbU64 a.l0 b.l0 bin).2
-  rw [u64_and_one_of_le_one hb0] at h1
+  have ⟨h1, hb1⟩ := sbbU64Bit_spec a.l1 b.l1 (sbbU64 a.l0 b.l0 bin).2 hb0
   exact ⟨sub_chain_step 64 128 rfl h0 h1, hb1⟩
 
 theorem ctLt_iff (a b : U128) : ctLt a b = ctMask true ↔ a.toNat < b.toNat := by
@@ -1035,7 +1041,9 @@ theorem toNat_mul (a b : U128) : (mul a b).toNat = a.toNat * b.toNat := by
       rw [← Nat.mul_assoc (a.l1.toNat * 2 ^ 64) b.l1.toNat (2 ^ 64),
           Nat.mul_right_comm a.l1.toNat (2 ^ 64) b.l1.toNat, mul_shift_eq 64 64 128 rfl]
     rw [h11]
-  rw [hexp, ← hcomb]; ac_rfl
+  rw [hexp, ← hcomb]
+  simp only [Nat.add_assoc]
+  rfl
 
 end U128
 
@@ -1112,14 +1120,11 @@ theorem toNat_addWithCarry (a b : U256) (cin : UInt64) :
   unfold addWithCarry toNat
   let p0 := adcU64 a.l0 b.l0 cin
   have ⟨h0, hc0⟩ := adcU64_spec a.l0 b.l0 cin
-  let p1 := adcU64 a.l1 b.l1 p0.2
-  have ⟨h1, hc1⟩ := adcU64_spec a.l1 b.l1 p0.2
-  let p2 := adcU64 a.l2 b.l2 p1.2
-  have ⟨h2, hc2⟩ := adcU64_spec a.l2 b.l2 p1.2
-  have ⟨h3, hc3⟩ := adcU64_spec a.l3 b.l3 p2.2
-  rw [u64_and_one_of_le_one hc0] at h1
-  rw [u64_and_one_of_le_one hc1] at h2
-  rw [u64_and_one_of_le_one hc2] at h3
+  let p1 := adcU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hc1⟩ := adcU64Bit_spec a.l1 b.l1 p0.2 hc0
+  let p2 := adcU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hc2⟩ := adcU64Bit_spec a.l2 b.l2 p1.2 hc1
+  have ⟨h3, hc3⟩ := adcU64Bit_spec a.l3 b.l3 p2.2 hc2
   have s1 := add_chain_step 64 128 rfl h0 h1
   have s2 := add_chain_step 128 192 rfl s1 h2
   have s3 := add_chain_step 192 256 rfl s2 h3
@@ -1132,14 +1137,11 @@ theorem toNat_subWithBorrow (a b : U256) (bin : UInt64) :
   unfold subWithBorrow toNat
   let p0 := sbbU64 a.l0 b.l0 bin
   have ⟨h0, hb0⟩ := sbbU64_spec a.l0 b.l0 bin
-  let p1 := sbbU64 a.l1 b.l1 p0.2
-  have ⟨h1, hb1⟩ := sbbU64_spec a.l1 b.l1 p0.2
-  let p2 := sbbU64 a.l2 b.l2 p1.2
-  have ⟨h2, hb2⟩ := sbbU64_spec a.l2 b.l2 p1.2
-  have ⟨h3, hb3⟩ := sbbU64_spec a.l3 b.l3 p2.2
-  rw [u64_and_one_of_le_one hb0] at h1
-  rw [u64_and_one_of_le_one hb1] at h2
-  rw [u64_and_one_of_le_one hb2] at h3
+  let p1 := sbbU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hb1⟩ := sbbU64Bit_spec a.l1 b.l1 p0.2 hb0
+  let p2 := sbbU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hb2⟩ := sbbU64Bit_spec a.l2 b.l2 p1.2 hb1
+  have ⟨h3, hb3⟩ := sbbU64Bit_spec a.l3 b.l3 p2.2 hb2
   have s1 := sub_chain_step 64 128 rfl h0 h1
   have s2 := sub_chain_step 128 192 rfl s1 h2
   have s3 := sub_chain_step 192 256 rfl s2 h3
@@ -1311,20 +1313,15 @@ theorem toNat_addWithCarry (a b : U384) (cin : UInt64) :
   unfold addWithCarry toNat
   let p0 := adcU64 a.l0 b.l0 cin
   have ⟨h0, hc0⟩ := adcU64_spec a.l0 b.l0 cin
-  let p1 := adcU64 a.l1 b.l1 p0.2
-  have ⟨h1, hc1⟩ := adcU64_spec a.l1 b.l1 p0.2
-  let p2 := adcU64 a.l2 b.l2 p1.2
-  have ⟨h2, hc2⟩ := adcU64_spec a.l2 b.l2 p1.2
-  let p3 := adcU64 a.l3 b.l3 p2.2
-  have ⟨h3, hc3⟩ := adcU64_spec a.l3 b.l3 p2.2
-  let p4 := adcU64 a.l4 b.l4 p3.2
-  have ⟨h4, hc4⟩ := adcU64_spec a.l4 b.l4 p3.2
-  have ⟨h5, hc5⟩ := adcU64_spec a.l5 b.l5 p4.2
-  rw [u64_and_one_of_le_one hc0] at h1
-  rw [u64_and_one_of_le_one hc1] at h2
-  rw [u64_and_one_of_le_one hc2] at h3
-  rw [u64_and_one_of_le_one hc3] at h4
-  rw [u64_and_one_of_le_one hc4] at h5
+  let p1 := adcU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hc1⟩ := adcU64Bit_spec a.l1 b.l1 p0.2 hc0
+  let p2 := adcU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hc2⟩ := adcU64Bit_spec a.l2 b.l2 p1.2 hc1
+  let p3 := adcU64Bit a.l3 b.l3 p2.2
+  have ⟨h3, hc3⟩ := adcU64Bit_spec a.l3 b.l3 p2.2 hc2
+  let p4 := adcU64Bit a.l4 b.l4 p3.2
+  have ⟨h4, hc4⟩ := adcU64Bit_spec a.l4 b.l4 p3.2 hc3
+  have ⟨h5, hc5⟩ := adcU64Bit_spec a.l5 b.l5 p4.2 hc4
   have s1 := add_chain_step 64 128 rfl h0 h1
   have s2 := add_chain_step 128 192 rfl s1 h2
   have s3 := add_chain_step 192 256 rfl s2 h3
@@ -1339,20 +1336,15 @@ theorem toNat_subWithBorrow (a b : U384) (bin : UInt64) :
   unfold subWithBorrow toNat
   let p0 := sbbU64 a.l0 b.l0 bin
   have ⟨h0, hb0⟩ := sbbU64_spec a.l0 b.l0 bin
-  let p1 := sbbU64 a.l1 b.l1 p0.2
-  have ⟨h1, hb1⟩ := sbbU64_spec a.l1 b.l1 p0.2
-  let p2 := sbbU64 a.l2 b.l2 p1.2
-  have ⟨h2, hb2⟩ := sbbU64_spec a.l2 b.l2 p1.2
-  let p3 := sbbU64 a.l3 b.l3 p2.2
-  have ⟨h3, hb3⟩ := sbbU64_spec a.l3 b.l3 p2.2
-  let p4 := sbbU64 a.l4 b.l4 p3.2
-  have ⟨h4, hb4⟩ := sbbU64_spec a.l4 b.l4 p3.2
-  have ⟨h5, hb5⟩ := sbbU64_spec a.l5 b.l5 p4.2
-  rw [u64_and_one_of_le_one hb0] at h1
-  rw [u64_and_one_of_le_one hb1] at h2
-  rw [u64_and_one_of_le_one hb2] at h3
-  rw [u64_and_one_of_le_one hb3] at h4
-  rw [u64_and_one_of_le_one hb4] at h5
+  let p1 := sbbU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hb1⟩ := sbbU64Bit_spec a.l1 b.l1 p0.2 hb0
+  let p2 := sbbU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hb2⟩ := sbbU64Bit_spec a.l2 b.l2 p1.2 hb1
+  let p3 := sbbU64Bit a.l3 b.l3 p2.2
+  have ⟨h3, hb3⟩ := sbbU64Bit_spec a.l3 b.l3 p2.2 hb2
+  let p4 := sbbU64Bit a.l4 b.l4 p3.2
+  have ⟨h4, hb4⟩ := sbbU64Bit_spec a.l4 b.l4 p3.2 hb3
+  have ⟨h5, hb5⟩ := sbbU64Bit_spec a.l5 b.l5 p4.2 hb4
   have s1 := sub_chain_step 64 128 rfl h0 h1
   have s2 := sub_chain_step 128 192 rfl s1 h2
   have s3 := sub_chain_step 192 256 rfl s2 h3
@@ -1485,26 +1477,19 @@ theorem toNat_addWithCarry (a b : U512) (cin : UInt64) :
   unfold addWithCarry toNat
   let p0 := adcU64 a.l0 b.l0 cin
   have ⟨h0, hc0⟩ := adcU64_spec a.l0 b.l0 cin
-  let p1 := adcU64 a.l1 b.l1 p0.2
-  have ⟨h1, hc1⟩ := adcU64_spec a.l1 b.l1 p0.2
-  let p2 := adcU64 a.l2 b.l2 p1.2
-  have ⟨h2, hc2⟩ := adcU64_spec a.l2 b.l2 p1.2
-  let p3 := adcU64 a.l3 b.l3 p2.2
-  have ⟨h3, hc3⟩ := adcU64_spec a.l3 b.l3 p2.2
-  let p4 := adcU64 a.l4 b.l4 p3.2
-  have ⟨h4, hc4⟩ := adcU64_spec a.l4 b.l4 p3.2
-  let p5 := adcU64 a.l5 b.l5 p4.2
-  have ⟨h5, hc5⟩ := adcU64_spec a.l5 b.l5 p4.2
-  let p6 := adcU64 a.l6 b.l6 p5.2
-  have ⟨h6, hc6⟩ := adcU64_spec a.l6 b.l6 p5.2
-  have ⟨h7, hc7⟩ := adcU64_spec a.l7 b.l7 p6.2
-  rw [u64_and_one_of_le_one hc0] at h1
-  rw [u64_and_one_of_le_one hc1] at h2
-  rw [u64_and_one_of_le_one hc2] at h3
-  rw [u64_and_one_of_le_one hc3] at h4
-  rw [u64_and_one_of_le_one hc4] at h5
-  rw [u64_and_one_of_le_one hc5] at h6
-  rw [u64_and_one_of_le_one hc6] at h7
+  let p1 := adcU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hc1⟩ := adcU64Bit_spec a.l1 b.l1 p0.2 hc0
+  let p2 := adcU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hc2⟩ := adcU64Bit_spec a.l2 b.l2 p1.2 hc1
+  let p3 := adcU64Bit a.l3 b.l3 p2.2
+  have ⟨h3, hc3⟩ := adcU64Bit_spec a.l3 b.l3 p2.2 hc2
+  let p4 := adcU64Bit a.l4 b.l4 p3.2
+  have ⟨h4, hc4⟩ := adcU64Bit_spec a.l4 b.l4 p3.2 hc3
+  let p5 := adcU64Bit a.l5 b.l5 p4.2
+  have ⟨h5, hc5⟩ := adcU64Bit_spec a.l5 b.l5 p4.2 hc4
+  let p6 := adcU64Bit a.l6 b.l6 p5.2
+  have ⟨h6, hc6⟩ := adcU64Bit_spec a.l6 b.l6 p5.2 hc5
+  have ⟨h7, hc7⟩ := adcU64Bit_spec a.l7 b.l7 p6.2 hc6
   have s1 := add_chain_step 64 128 rfl h0 h1
   have s2 := add_chain_step 128 192 rfl s1 h2
   have s3 := add_chain_step 192 256 rfl s2 h3
@@ -1521,26 +1506,19 @@ theorem toNat_subWithBorrow (a b : U512) (bin : UInt64) :
   unfold subWithBorrow toNat
   let p0 := sbbU64 a.l0 b.l0 bin
   have ⟨h0, hb0⟩ := sbbU64_spec a.l0 b.l0 bin
-  let p1 := sbbU64 a.l1 b.l1 p0.2
-  have ⟨h1, hb1⟩ := sbbU64_spec a.l1 b.l1 p0.2
-  let p2 := sbbU64 a.l2 b.l2 p1.2
-  have ⟨h2, hb2⟩ := sbbU64_spec a.l2 b.l2 p1.2
-  let p3 := sbbU64 a.l3 b.l3 p2.2
-  have ⟨h3, hb3⟩ := sbbU64_spec a.l3 b.l3 p2.2
-  let p4 := sbbU64 a.l4 b.l4 p3.2
-  have ⟨h4, hb4⟩ := sbbU64_spec a.l4 b.l4 p3.2
-  let p5 := sbbU64 a.l5 b.l5 p4.2
-  have ⟨h5, hb5⟩ := sbbU64_spec a.l5 b.l5 p4.2
-  let p6 := sbbU64 a.l6 b.l6 p5.2
-  have ⟨h6, hb6⟩ := sbbU64_spec a.l6 b.l6 p5.2
-  have ⟨h7, hb7⟩ := sbbU64_spec a.l7 b.l7 p6.2
-  rw [u64_and_one_of_le_one hb0] at h1
-  rw [u64_and_one_of_le_one hb1] at h2
-  rw [u64_and_one_of_le_one hb2] at h3
-  rw [u64_and_one_of_le_one hb3] at h4
-  rw [u64_and_one_of_le_one hb4] at h5
-  rw [u64_and_one_of_le_one hb5] at h6
-  rw [u64_and_one_of_le_one hb6] at h7
+  let p1 := sbbU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hb1⟩ := sbbU64Bit_spec a.l1 b.l1 p0.2 hb0
+  let p2 := sbbU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hb2⟩ := sbbU64Bit_spec a.l2 b.l2 p1.2 hb1
+  let p3 := sbbU64Bit a.l3 b.l3 p2.2
+  have ⟨h3, hb3⟩ := sbbU64Bit_spec a.l3 b.l3 p2.2 hb2
+  let p4 := sbbU64Bit a.l4 b.l4 p3.2
+  have ⟨h4, hb4⟩ := sbbU64Bit_spec a.l4 b.l4 p3.2 hb3
+  let p5 := sbbU64Bit a.l5 b.l5 p4.2
+  have ⟨h5, hb5⟩ := sbbU64Bit_spec a.l5 b.l5 p4.2 hb4
+  let p6 := sbbU64Bit a.l6 b.l6 p5.2
+  have ⟨h6, hb6⟩ := sbbU64Bit_spec a.l6 b.l6 p5.2 hb5
+  have ⟨h7, hb7⟩ := sbbU64Bit_spec a.l7 b.l7 p6.2 hb6
   have s1 := sub_chain_step 64 128 rfl h0 h1
   have s2 := sub_chain_step 128 192 rfl s1 h2
   have s3 := sub_chain_step 192 256 rfl s2 h3
@@ -2282,17 +2260,13 @@ theorem toNat_subWithBorrow (a b : Limbs5) (bin : UInt64) :
   unfold subWithBorrow toNat
   let p0 := sbbU64 a.l0 b.l0 bin
   have ⟨h0, hb0⟩ := sbbU64_spec a.l0 b.l0 bin
-  let p1 := sbbU64 a.l1 b.l1 p0.2
-  have ⟨h1, hb1⟩ := sbbU64_spec a.l1 b.l1 p0.2
-  let p2 := sbbU64 a.l2 b.l2 p1.2
-  have ⟨h2, hb2⟩ := sbbU64_spec a.l2 b.l2 p1.2
-  let p3 := sbbU64 a.l3 b.l3 p2.2
-  have ⟨h3, hb3⟩ := sbbU64_spec a.l3 b.l3 p2.2
-  have ⟨h4, hb4⟩ := sbbU64_spec a.l4 b.l4 p3.2
-  rw [u64_and_one_of_le_one hb0] at h1
-  rw [u64_and_one_of_le_one hb1] at h2
-  rw [u64_and_one_of_le_one hb2] at h3
-  rw [u64_and_one_of_le_one hb3] at h4
+  let p1 := sbbU64Bit a.l1 b.l1 p0.2
+  have ⟨h1, hb1⟩ := sbbU64Bit_spec a.l1 b.l1 p0.2 hb0
+  let p2 := sbbU64Bit a.l2 b.l2 p1.2
+  have ⟨h2, hb2⟩ := sbbU64Bit_spec a.l2 b.l2 p1.2 hb1
+  let p3 := sbbU64Bit a.l3 b.l3 p2.2
+  have ⟨h3, hb3⟩ := sbbU64Bit_spec a.l3 b.l3 p2.2 hb2
+  have ⟨h4, hb4⟩ := sbbU64Bit_spec a.l4 b.l4 p3.2 hb3
   have s1 := sub_chain_step 64 128 rfl h0 h1
   have s2 := sub_chain_step 128 192 rfl s1 h2
   have s3 := sub_chain_step 192 256 rfl s2 h3

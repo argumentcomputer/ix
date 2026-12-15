@@ -225,7 +225,7 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.ctEq_iff
 
-/-- info: 'IxMP.Fixed.ctLt_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Fixed.ctLt_iff' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms IxMP.Fixed.ctLt_iff
 

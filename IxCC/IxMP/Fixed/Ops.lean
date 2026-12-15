@@ -57,40 +57,52 @@ namespace IxMP.Fixed
 
 /-- Constant-time unsigned less-than bit: `1` iff `a < b`, else `0`. -/
 @[inline] def ctLtBitU64 (a b : UInt64) : UInt64 :=
-  (a ^^^ ((a ^^^ b) ||| ((a - b) ^^^ b))) >>> 63
+  IxMP.Word.subBorrowOut a b 0
 
 /-- Constant-time unsigned less-than mask: `ctAllOnes` iff `a < b`, else `0`. -/
 @[inline] def ctLtU64 (a b : UInt64) : UInt64 := 0 - ctLtBitU64 a b
+
+/-- Branchless 64-bit add-with-carry for an already-boolean carry-in (`cin ∈ {0, 1}`):
+returns `(sum, carryOut)` where `carryOut ∈ {0, 1}` via hardware `addCarryLo`/`addCarryOut`. -/
+@[inline] def adcU64Bit (a b cin : UInt64) : UInt64 × UInt64 :=
+  let s := IxMP.Word.addCarryLo a b cin
+  let co := IxMP.Word.addCarryOut a b cin
+  (s, co)
+
+/-- Branchless 64-bit subtract-with-borrow for an already-boolean borrow-in (`bin ∈ {0, 1}`):
+returns `(diff, borrowOut)` where `borrowOut ∈ {0, 1}` via hardware
+`subBorrowLo`/`subBorrowOut`. -/
+@[inline] def sbbU64Bit (a b bin : UInt64) : UInt64 × UInt64 :=
+  let d := IxMP.Word.subBorrowLo a b bin
+  let bo := IxMP.Word.subBorrowOut a b bin
+  (d, bo)
 
 /-- Branchless 64-bit add-with-carry: returns `(sum, carryOut)` where `carryOut ∈ {0, 1}`
 and the low bit of `cin` is used as the carry-in. -/
 @[inline] def adcU64 (a b cin : UInt64) : UInt64 × UInt64 :=
   let c := cin &&& 1
-  let s1 := a + b
-  let c1 := ctLtBitU64 s1 a
-  let s2 := s1 + c
-  let c2 := ctLtBitU64 s2 s1
-  (s2, c1 ||| c2)
+  let s := IxMP.Word.addCarryLo a b c
+  let co := IxMP.Word.addCarryOut a b c
+  (s, co)
 
 /-- Branchless 64-bit subtract-with-borrow: returns `(diff, borrowOut)` where `borrowOut ∈ {0, 1}`
 and the low bit of `bin` is used as the borrow-in. -/
 @[inline] def sbbU64 (a b bin : UInt64) : UInt64 × UInt64 :=
   let b0 := bin &&& 1
-  let d1 := a - b
-  let br1 := ctLtBitU64 a b
-  let d2 := d1 - b0
-  let br2 := ctLtBitU64 d1 b0
-  (d2, br1 ||| br2)
+  let d := IxMP.Word.subBorrowLo a b b0
+  let bo := IxMP.Word.subBorrowOut a b b0
+  (d, bo)
 
 /-- Branchless 64-bit multiply-accumulate `acc + a * b + cin`: returns `(lo, hi)` with
-`lo + hi * 2^64 = acc + a * b + cin` (never overflows `2^128`). -/
+`lo + hi * 2^64 = acc + a * b + cin` (never overflows `2^128`), structured so the LIR GVN
+pass fuses the wide product and both carry-adds into one `mulAddCarry64`. -/
 @[inline] def macU64 (acc a b cin : UInt64) : UInt64 × UInt64 :=
-  let loP := IxMP.Word.mulWideLo a b
   let hiP := IxMP.Word.mulWideHi a b
-  let s1 := loP + acc
-  let c1 := ctLtBitU64 s1 loP
-  let lo := s1 + cin
-  let c2 := ctLtBitU64 lo s1
+  let loP := IxMP.Word.mulWideLo a b
+  let s1 := IxMP.Word.addCarryLo loP acc 0
+  let c1 := IxMP.Word.addCarryOut loP acc 0
+  let lo := IxMP.Word.addCarryLo s1 cin 0
+  let c2 := IxMP.Word.addCarryOut s1 cin 0
   (lo, hiP + c1 + c2)
 
 /-! ## Fixed-width unsigned limb structures -/
@@ -156,12 +168,12 @@ def ofNat (n : Nat) : U128 :=
 
 def addWithCarry (a b : U128) (cin : UInt64) : U128 × UInt64 :=
   let (r0, c0) := adcU64 a.l0 b.l0 cin
-  let (r1, c1) := adcU64 a.l1 b.l1 c0
+  let (r1, c1) := adcU64Bit a.l1 b.l1 c0
   (⟨r0, r1⟩, c1)
 
 def subWithBorrow (a b : U128) (bin : UInt64) : U128 × UInt64 :=
   let (r0, b0) := sbbU64 a.l0 b.l0 bin
-  let (r1, b1) := sbbU64 a.l1 b.l1 b0
+  let (r1, b1) := sbbU64Bit a.l1 b.l1 b0
   (⟨r0, r1⟩, b1)
 
 def ctSelect (mask : UInt64) (a b : U128) : U128 :=
@@ -218,16 +230,16 @@ def ofNat (n : Nat) : U256 :=
 
 def addWithCarry (a b : U256) (cin : UInt64) : U256 × UInt64 :=
   let (r0, c0) := adcU64 a.l0 b.l0 cin
-  let (r1, c1) := adcU64 a.l1 b.l1 c0
-  let (r2, c2) := adcU64 a.l2 b.l2 c1
-  let (r3, c3) := adcU64 a.l3 b.l3 c2
+  let (r1, c1) := adcU64Bit a.l1 b.l1 c0
+  let (r2, c2) := adcU64Bit a.l2 b.l2 c1
+  let (r3, c3) := adcU64Bit a.l3 b.l3 c2
   (⟨r0, r1, r2, r3⟩, c3)
 
 def subWithBorrow (a b : U256) (bin : UInt64) : U256 × UInt64 :=
   let (r0, b0) := sbbU64 a.l0 b.l0 bin
-  let (r1, b1) := sbbU64 a.l1 b.l1 b0
-  let (r2, b2) := sbbU64 a.l2 b.l2 b1
-  let (r3, b3) := sbbU64 a.l3 b.l3 b2
+  let (r1, b1) := sbbU64Bit a.l1 b.l1 b0
+  let (r2, b2) := sbbU64Bit a.l2 b.l2 b1
+  let (r3, b3) := sbbU64Bit a.l3 b.l3 b2
   (⟨r0, r1, r2, r3⟩, b3)
 
 def ctSelect (mask : UInt64) (a b : U256) : U256 :=
@@ -305,20 +317,20 @@ def ofNat (n : Nat) : U384 :=
 
 def addWithCarry (a b : U384) (cin : UInt64) : U384 × UInt64 :=
   let (r0, c0) := adcU64 a.l0 b.l0 cin
-  let (r1, c1) := adcU64 a.l1 b.l1 c0
-  let (r2, c2) := adcU64 a.l2 b.l2 c1
-  let (r3, c3) := adcU64 a.l3 b.l3 c2
-  let (r4, c4) := adcU64 a.l4 b.l4 c3
-  let (r5, c5) := adcU64 a.l5 b.l5 c4
+  let (r1, c1) := adcU64Bit a.l1 b.l1 c0
+  let (r2, c2) := adcU64Bit a.l2 b.l2 c1
+  let (r3, c3) := adcU64Bit a.l3 b.l3 c2
+  let (r4, c4) := adcU64Bit a.l4 b.l4 c3
+  let (r5, c5) := adcU64Bit a.l5 b.l5 c4
   (⟨r0, r1, r2, r3, r4, r5⟩, c5)
 
 def subWithBorrow (a b : U384) (bin : UInt64) : U384 × UInt64 :=
   let (r0, b0) := sbbU64 a.l0 b.l0 bin
-  let (r1, b1) := sbbU64 a.l1 b.l1 b0
-  let (r2, b2) := sbbU64 a.l2 b.l2 b1
-  let (r3, b3) := sbbU64 a.l3 b.l3 b2
-  let (r4, b4) := sbbU64 a.l4 b.l4 b3
-  let (r5, b5) := sbbU64 a.l5 b.l5 b4
+  let (r1, b1) := sbbU64Bit a.l1 b.l1 b0
+  let (r2, b2) := sbbU64Bit a.l2 b.l2 b1
+  let (r3, b3) := sbbU64Bit a.l3 b.l3 b2
+  let (r4, b4) := sbbU64Bit a.l4 b.l4 b3
+  let (r5, b5) := sbbU64Bit a.l5 b.l5 b4
   (⟨r0, r1, r2, r3, r4, r5⟩, b5)
 
 def ctSelect (mask : UInt64) (a b : U384) : U384 :=
@@ -393,24 +405,24 @@ def ofNat (n : Nat) : U512 :=
 
 def addWithCarry (a b : U512) (cin : UInt64) : U512 × UInt64 :=
   let (r0, c0) := adcU64 a.l0 b.l0 cin
-  let (r1, c1) := adcU64 a.l1 b.l1 c0
-  let (r2, c2) := adcU64 a.l2 b.l2 c1
-  let (r3, c3) := adcU64 a.l3 b.l3 c2
-  let (r4, c4) := adcU64 a.l4 b.l4 c3
-  let (r5, c5) := adcU64 a.l5 b.l5 c4
-  let (r6, c6) := adcU64 a.l6 b.l6 c5
-  let (r7, c7) := adcU64 a.l7 b.l7 c6
+  let (r1, c1) := adcU64Bit a.l1 b.l1 c0
+  let (r2, c2) := adcU64Bit a.l2 b.l2 c1
+  let (r3, c3) := adcU64Bit a.l3 b.l3 c2
+  let (r4, c4) := adcU64Bit a.l4 b.l4 c3
+  let (r5, c5) := adcU64Bit a.l5 b.l5 c4
+  let (r6, c6) := adcU64Bit a.l6 b.l6 c5
+  let (r7, c7) := adcU64Bit a.l7 b.l7 c6
   (⟨r0, r1, r2, r3, r4, r5, r6, r7⟩, c7)
 
 def subWithBorrow (a b : U512) (bin : UInt64) : U512 × UInt64 :=
   let (r0, b0) := sbbU64 a.l0 b.l0 bin
-  let (r1, b1) := sbbU64 a.l1 b.l1 b0
-  let (r2, b2) := sbbU64 a.l2 b.l2 b1
-  let (r3, b3) := sbbU64 a.l3 b.l3 b2
-  let (r4, b4) := sbbU64 a.l4 b.l4 b3
-  let (r5, b5) := sbbU64 a.l5 b.l5 b4
-  let (r6, b6) := sbbU64 a.l6 b.l6 b5
-  let (r7, b7) := sbbU64 a.l7 b.l7 b6
+  let (r1, b1) := sbbU64Bit a.l1 b.l1 b0
+  let (r2, b2) := sbbU64Bit a.l2 b.l2 b1
+  let (r3, b3) := sbbU64Bit a.l3 b.l3 b2
+  let (r4, b4) := sbbU64Bit a.l4 b.l4 b3
+  let (r5, b5) := sbbU64Bit a.l5 b.l5 b4
+  let (r6, b6) := sbbU64Bit a.l6 b.l6 b5
+  let (r7, b7) := sbbU64Bit a.l7 b.l7 b6
   (⟨r0, r1, r2, r3, r4, r5, r6, r7⟩, b7)
 
 def ctSelect (mask : UInt64) (a b : U512) : U512 :=
@@ -543,10 +555,10 @@ def toNat (x : Limbs5) : Nat :=
 
 def subWithBorrow (a b : Limbs5) (bin : UInt64) : Limbs5 × UInt64 :=
   let (r0, b0) := sbbU64 a.l0 b.l0 bin
-  let (r1, b1) := sbbU64 a.l1 b.l1 b0
-  let (r2, b2) := sbbU64 a.l2 b.l2 b1
-  let (r3, b3) := sbbU64 a.l3 b.l3 b2
-  let (r4, b4) := sbbU64 a.l4 b.l4 b3
+  let (r1, b1) := sbbU64Bit a.l1 b.l1 b0
+  let (r2, b2) := sbbU64Bit a.l2 b.l2 b1
+  let (r3, b3) := sbbU64Bit a.l3 b.l3 b2
+  let (r4, b4) := sbbU64Bit a.l4 b.l4 b3
   (⟨r0, r1, r2, r3, r4⟩, b4)
 
 def ctSelect (mask : UInt64) (a b : Limbs5) : Limbs5 :=
