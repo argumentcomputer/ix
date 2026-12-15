@@ -1289,7 +1289,12 @@ def isDefEqStructStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr
     | _ => none
   | .lit l1 _ =>
     match s with
-    | .lit l2 _ => some (l1 == l2, st)
+    | .lit l2 _ =>
+      let eq := match l1, l2 with
+        | .natVal n1, .natVal n2 => Nat.beq n1 n2
+        | .strVal s1, .strVal s2 => strBeqPure s1 s2
+        | _, _ => false
+      some (eq, st)
     | _ => none
   | .lam nm1 d1 b1 bi1 _ =>
     match s with

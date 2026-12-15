@@ -953,7 +953,6 @@ def rcasesPatStep (allowAlt : Bool) : Nat → ParserFn
     Produces `SyntaxKindF.calcStep #[relTerm, ":=", proofTerm]`, where `relTerm` is
     a `SyntaxKindF.binOpTerm #[lhsOrHole, opAtom, rhs]`. -/
 def calcStepFn (termRec : ParserFn) (isFirst : Bool) : ParserFn := fun ctx s =>
-  let term0 := withPrecFn 0 termRec
   let iniSz := s.stackSize
   bindPeek ctx s fun tok? s =>
     match tok? with
@@ -984,12 +983,12 @@ def calcStepFn (termRec : ParserFn) (isFirst : Bool) : ParserFn := fun ctx s =>
                 | _ =>
                   st.mkUnexpectedError (s% "expected relation operator after '_' in calc step")
           else
-            term0 c st
+            withPrecFn 0 termRec c st
         (parseRel ctx s).bindState fun s =>
           if s.hasError then s else
           (symbolFn (s% ":=") ctx s).bindState fun s =>
             if s.hasError then s else
-            (term0 ctx s).bindState fun s =>
+            (withPrecFn 0 termRec ctx s).bindState fun s =>
               if s.hasError then s else
               s.mkNode SyntaxKindF.calcStep iniSz
 
@@ -1236,8 +1235,6 @@ def manyTacticAltFn (tacticRec : Bool → Bool → ParserFn) (ctx : IxParserCont
 /-- Helper 1 for `tacticSeqCoreStep`: rewriting/simplification/binding/case tactics. -/
 def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → ParserFn)
     (stopAtFocus : Bool) (kw : Sym) (iniSz : Nat) (ctx : IxParserContext) (s : ParserState) : ParserState :=
-  let term0 := withPrecFn 0 termRec
-  let termArg := withPrecFn argPrec termRec
   if Sym.beq (kw) (s% "rw") || Sym.beq (kw) (s% "rewrite") then
     let s := tokenFn ctx s
     let s := symbolFn (s% "[") ctx s
@@ -1275,9 +1272,9 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
         s.pushSyntax (Syntax.mkSimpleIdentF (FName.simple (s% "this")))
       else
         binderIdentFn ctx s
-    let s := optionalFn (seqFn (symbolFn (s% ":")) term0) ctx s
+    let s := optionalFn (seqFn (symbolFn (s% ":")) (withPrecFn 0 termRec)) ctx s
     let s := symbolFn (s% ":=") ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticHave iniSz
   else if Sym.beq (kw) (s% "let") then
     let s := tokenFn ctx s
@@ -1287,9 +1284,9 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
         s.pushSyntax (Syntax.mkSimpleIdentF (FName.simple (s% "this")))
       else
         binderIdentFn ctx s
-    let s := optionalFn (seqFn (symbolFn (s% ":")) term0) ctx s
+    let s := optionalFn (seqFn (symbolFn (s% ":")) (withPrecFn 0 termRec)) ctx s
     let s := symbolFn (s% ":=") ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticLet iniSz
   else if Sym.beq (kw) (s% "suffices") then
     let s := tokenFn ctx s
@@ -1303,7 +1300,7 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
       if tokIsAtom (t?) (s% ":") then tokenFn c st
       else st.pushSyntax (Syntax.mkSimpleAtomF (s% ":"))
     let s := tryOrElseFn namedSuff anonSuff ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     if s.hasError then s else
     let (modeTok?, s) := peekToken ctx s
     let s :=
@@ -1312,7 +1309,7 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
         tacticRec stopAtFocus true ctx s
       else if tokIsWord (modeTok?) (s% "from") || tokIsAtom (modeTok?) (s% "from") then
         let s := tokenFn ctx s
-        term0 ctx s
+        withPrecFn 0 termRec ctx s
       else
         s.mkUnexpectedError (s% "expected 'by' or 'from' in 'suffices' tactic")
     s.mkNode SyntaxKindF.tacticSuffices iniSz
@@ -1356,10 +1353,10 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
         (symbolFn (s% ":") c st).bindState fun st =>
           if st.hasError then st else
           let st := st.popSyntax
-          term0 c st
+          withPrecFn 0 termRec c st
     let unnamedByCases : ParserFn := fun c st =>
       let st := st.pushSyntax (Syntax.mkSimpleIdentF (FName.simple (s% "h")))
-      term0 c st
+      withPrecFn 0 termRec c st
     let s := tryOrElseFn namedByCases unnamedByCases ctx s
     s.mkNode SyntaxKindF.tacticByCases iniSz
   else if Sym.beq (kw) (s% "by_contra") || Sym.beq (kw) (s% "by_contradiction") then
@@ -1377,12 +1374,12 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
     s.mkNode SyntaxKindF.tacticByContra iniSz
   else if Sym.beq (kw) (s% "cases") then
     let s := tokenFn ctx s
-    let s := termArg ctx s
+    let s := withPrecFn argPrec termRec ctx s
     let s := optionalFn (seqFn (symbolFn (s% "with")) (manyTacticAltFn tacticRec)) ctx s
     s.mkNode SyntaxKindF.tacticCases iniSz
   else if Sym.beq (kw) (s% "induction") then
     let s := tokenFn ctx s
-    let s := termArg ctx s
+    let s := withPrecFn argPrec termRec ctx s
     let s := optionalFn (seqFn (symbolFn (s% "with")) (manyTacticAltFn tacticRec)) ctx s
     s.mkNode SyntaxKindF.tacticInduction iniSz
   else
@@ -1393,25 +1390,24 @@ def tacticCoreBinders (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
 /-- Helper 2 for `tacticSeqCoreStep`: simple term-less and single-term tactics. -/
 def tacticCoreSimple (termRec : ParserFn) (tacticRec : Bool → Bool → ParserFn)
     (stopAtFocus : Bool) (kw : Sym) (iniSz : Nat) (ctx : IxParserContext) (s : ParserState) : ParserState :=
-  let term0 := withPrecFn 0 termRec
   let sameLineTerm0 : ParserFn := fun c st =>
     let (t?, st) := peekToken c st
     match t? with
     | some tok =>
       if hasLeadingNewline tok then st.mkUnexpectedError (s% "newline before optional tactic term")
-      else term0 c st
+      else withPrecFn 0 termRec c st
     | none => st.mkUnexpectedError (s% "end of optional tactic term")
   if Sym.beq (kw) (s% "exact") then
     let s := tokenFn ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticExact iniSz
   else if Sym.beq (kw) (s% "apply") then
     let s := tokenFn ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticApply iniSz
   else if Sym.beq (kw) (s% "refine") then
     let s := tokenFn ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticRefine iniSz
   else if Sym.beq (kw) (s% "rfl") then
     (tokenFn ctx s).mkNode SyntaxKindF.tacticRfl iniSz
@@ -1467,11 +1463,11 @@ def tacticCoreSimple (termRec : ParserFn) (tacticRec : Bool → Bool → ParserF
     (tokenFn ctx s).mkNode SyntaxKindF.tacticSorry iniSz
   else if Sym.beq (kw) (s% "show") then
     let s := tokenFn ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticShow iniSz
   else if Sym.beq (kw) (s% "change") then
     let s := tokenFn ctx s
-    let s := term0 ctx s
+    let s := withPrecFn 0 termRec ctx s
     s.mkNode SyntaxKindF.tacticChange iniSz
   else
     tacticCoreBinders termRec tacticRec stopAtFocus kw iniSz ctx s
@@ -1479,7 +1475,6 @@ def tacticCoreSimple (termRec : ParserFn) (tacticRec : Bool → Bool → ParserF
 /-- Non-recursive single-step body of `tacticSeqCore`, split into small helpers for low circuit width. -/
 def tacticSeqCoreStep (termRec : ParserFn) (tacticRec : Bool → Bool → ParserFn)
     (stopAtFocus : Bool) : ParserFn := fun ctx s =>
-    let term0 := withPrecFn 0 termRec
     let oneTactic : ParserFn := fun ctx s =>
       let (tok?, s) := peekToken ctx s
       let iniSz := s.stackSize
@@ -1528,7 +1523,7 @@ def tacticSeqCoreStep (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
         else if Sym.beq (kw) (s% "rintro") || Sym.beq (kw) (s% "rintros") then
           let s := tokenFn ctx s
           let s := manySameLineRcasesPatAtomFn ctx s
-          let s := optionalFn (seqFn (symbolFn (s% ":")) term0) ctx s
+          let s := optionalFn (seqFn (symbolFn (s% ":")) (withPrecFn 0 termRec)) ctx s
           s.mkNode SyntaxKindF.tacticRintro iniSz
         else if Sym.beq (kw) (s% "rcases") then
           let s := tokenFn ctx s
@@ -1538,10 +1533,10 @@ def tacticSeqCoreStep (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
               (symbolFn (s% ":") c st).bindState fun st =>
                 if st.hasError then st else
                 let st := st.popSyntax
-                term0 c st
+                withPrecFn 0 termRec c st
           let unnamedTarget : ParserFn := fun c st =>
             let st := st.pushSyntax (Syntax.mkSimpleIdentF FName.anon)
-            term0 c st
+            withPrecFn 0 termRec c st
           let s := tryOrElseFn namedTarget unnamedTarget ctx s
           let s := optionalFn (seqFn (symbolFn (s% "with")) (rcasesPatStep true 32)) ctx s
           s.mkNode SyntaxKindF.tacticRcases iniSz
@@ -1553,9 +1548,9 @@ def tacticSeqCoreStep (termRec : ParserFn) (tacticRec : Bool → Bool → Parser
               s.pushSyntax (Syntax.mkNodeListF SyntaxKindF.rcasesPatIdent [Syntax.mkSimpleIdentF (FName.simple (s% "this"))])
             else
               rcasesPatStep true 32 ctx s
-          let s := optionalFn (seqFn (symbolFn (s% ":")) term0) ctx s
+          let s := optionalFn (seqFn (symbolFn (s% ":")) (withPrecFn 0 termRec)) ctx s
           let s := symbolFn (s% ":=") ctx s
-          let s := term0 ctx s
+          let s := withPrecFn 0 termRec ctx s
           s.mkNode SyntaxKindF.tacticObtain iniSz
         else if Sym.beq (kw) (s% "calc") then
           let s := tokenFn ctx s
@@ -1785,40 +1780,40 @@ def mapParamNamesToBinders (emptyPref emptyVPref : Stx) : List FName → List St
       [emptyPref, Syntax.mkNodeListF SyntaxKindF.nullKind [Syntax.mkSimpleIdentF nm], emptyVPref, Syntax.mkNullNodeF .snil] ::
       mapParamNamesToBinders emptyPref emptyVPref rest
 
-def replaceCenterDotsArgs (recFn : Stx → Nat → Stx × List FName × Nat) :
-    List Stx → List Stx → List FName → Nat → List Stx × List FName × Nat
-  | [], revStxs, revNames, idx => (revStxs.reverse, revNames.reverse, idx)
-  | a :: as, revStxs, revNames, idx =>
-    let (a', nms, idx') := recFn a idx
-    replaceCenterDotsArgs recFn as (a' :: revStxs) (nms.reverse ++ revNames) idx'
+/-- First-order structurally recursive worker replacing every `.atom _ "·"` in a list of
+    syntax nodes (stopping at `byTactic` blocks) with fresh `_cd.0`, `_cd.1`, ... identifiers. -/
+def replaceCenterDotsList :
+    Nat → List Stx → List Stx → List FName → Nat → List Stx × List FName × Nat
+  | 0, rem, revStxs, revNames, idx => (revStxs.reverse ++ rem, revNames.reverse, idx)
+  | _ + 1, [], revStxs, revNames, idx => (revStxs.reverse, revNames.reverse, idx)
+  | fuel + 1, a :: as, revStxs, revNames, idx =>
+    match a with
+    | .atom info sym =>
+      if Sym.beq sym (s% "·") then
+        let paramName := FName.mkNat (FName.simple (s% "_cd")) idx
+        let idStx := Syntax.mkIdentF info (s% "_cd") paramName
+        replaceCenterDotsList fuel as (idStx :: revStxs) (paramName :: revNames) (idx + 1)
+      else
+        replaceCenterDotsList fuel as (a :: revStxs) revNames idx
+    | .node info kind args =>
+      if kind == SyntaxKindF.byTactic then
+        replaceCenterDotsList fuel as (a :: revStxs) revNames idx
+      else
+        let (newArgs, paramNames, idx') := replaceCenterDotsList fuel args.toList [] [] idx
+        let a' := if paramNames.isEmpty then a else .node info kind (Stx.ofList newArgs)
+        replaceCenterDotsList fuel as (a' :: revStxs) (paramNames.reverse ++ revNames) idx'
+    | _ => replaceCenterDotsList fuel as (a :: revStxs) revNames idx
 
 /-- Replace every `.atom _ "·"` in `stx` (stopping at `byTactic` blocks) with fresh parameter
     identifiers `_cd_0`, `_cd_1`, ... and return `(rewrittenStx, paramNames, nextIdx)`. -/
-def replaceCenterDots : Nat → Stx → Nat → Stx × List FName × Nat
-  | 0, stx, nextIdx => (stx, [], nextIdx)
-  | fuel + 1, stx, nextIdx =>
-    match stx with
-    | .atom info sym =>
-      if Sym.beq sym (s% "·") then
-        let paramName := FName.mkNat (FName.simple (s% "_cd")) nextIdx
-        let idStx := Syntax.mkIdentF info (s% "_cd") paramName
-        (idStx, [paramName], nextIdx + 1)
-      else (stx, [], nextIdx)
-    | .node info kind args =>
-      if kind == SyntaxKindF.byTactic then
-        (stx, [], nextIdx)
-      else
-        let (newArgs, paramNames, nextIdx') :=
-          replaceCenterDotsArgs (replaceCenterDots fuel) args.toList [] [] nextIdx
-        if paramNames.isEmpty then
-          (stx, [], nextIdx)
-        else
-          (.node info kind (Stx.ofList newArgs), paramNames, nextIdx')
-    | _ => (stx, [], nextIdx)
+def replaceCenterDots (fuel : Nat) (stx : Stx) (nextIdx : Nat) : Stx × List FName × Nat :=
+  match replaceCenterDotsList fuel [stx] [] [] nextIdx with
+  | ([stx'], paramNames, nextIdx') => (stx', paramNames, nextIdx')
+  | (_, paramNames, nextIdx') => (stx, paramNames, nextIdx')
 
 /-- If `stx` contains any centered-dot placeholders `·`, wrap it in `fun _cd.0 _cd.1 ... => stx'`. -/
 def expandCenterDots (stx : Stx) : Stx :=
-  let (body', paramNames, _) := replaceCenterDots 128 stx 0
+  let (body', paramNames, _) := replaceCenterDots 4096 stx 0
   if paramNames.isEmpty then
     stx
   else
@@ -1832,7 +1827,6 @@ def expandCenterDots (stx : Stx) : Stx :=
 /-- Helper 1 for `leadTermFn`: syntax quotation and antiquotation (`$`, `` `( ``, `` ` ``). -/
 def leadTermQuote (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
     (ctx : IxParserContext) (s : ParserState) : ParserState :=
-  let term0 := withPrecFn 0 termRec
   let parseSyntaxQuoteBody : ParserFn := fun c st =>
     let tryCatPrefix : ParserFn := fun c2 st2 =>
       (identFn c2 st2).bindState fun st2 =>
@@ -1846,9 +1840,9 @@ def leadTermQuote (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
       let catId := Syntax.getIdF st.stxStack.back
       let st := st.popSyntax
       if catId == FName.simple (s% "tactic") then
-        tryOrElseFn (tacticSeqCore termRec false true tacticFuel) term0 c st
+        tryOrElseFn (tacticSeqCore termRec false true tacticFuel) (withPrecFn 0 termRec) c st
       else
-        term0 c st
+        withPrecFn 0 termRec c st
   if Sym.beq (sym) (s% "$") then
     let iniSz := s.stackSize
     (symbolFn (s% "$") ctx s).bindState fun s =>
@@ -1897,7 +1891,6 @@ def leadTermQuote (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
 /-- Helper 2 for `leadTermFn`: quantifiers (`forall`, `∀`, `∃`). -/
 def leadTermQuantifier (termRec : ParserFn) (isExists : Bool)
     (ctx : IxParserContext) (s : ParserState) : ParserState :=
-  let term0 := withPrecFn 0 termRec
   let iniSz := s.stackSize
   (tokenFn ctx s).bindState fun s =>
   (many1SimpleOrBracketedBinderFn termRec ctx s).bindState fun s =>
@@ -1927,7 +1920,7 @@ def leadTermQuantifier (termRec : ParserFn) (isExists : Bool)
           (symbolFn (s% ":") ctx s).bindState fun s =>
           (valuePrefixFn ctx s).bindState fun s =>
             if s.hasError then s else
-            (term0 ctx s).bindState fun s =>
+            (withPrecFn 0 termRec ctx s).bindState fun s =>
               if s.hasError then s else
               bindPeek ctx s fun afterTyTok? s =>
                 if tokIsAtom (afterTyTok?) (s% ",") then
@@ -1940,7 +1933,7 @@ def leadTermQuantifier (termRec : ParserFn) (isExists : Bool)
                   (symbolFn (s% ",") ctx s).bindState fun s =>
                   (valuePrefixFn ctx s).bindState fun s =>
                     if s.hasError then s else
-                    (term0 ctx s).bindState fun s =>
+                    (withPrecFn 0 termRec ctx s).bindState fun s =>
                       finishQuantifier s []
                 else
                   finishQuantifier s []
@@ -1948,7 +1941,7 @@ def leadTermQuantifier (termRec : ParserFn) (isExists : Bool)
           (tokenFn ctx s).bindState fun s =>
             let opTok := s.stxStack.back
             let s := s.popSyntax
-            (term0 ctx s).bindState fun s =>
+            (withPrecFn 0 termRec ctx s).bindState fun s =>
               if s.hasError then s else
               let boundRhs := s.stxStack.back
               let s := s.popSyntax
@@ -1957,25 +1950,24 @@ def leadTermQuantifier (termRec : ParserFn) (isExists : Bool)
               (symbolFn (s% ",") ctx s).bindState fun s =>
               (valuePrefixFn ctx s).bindState fun s =>
                 if s.hasError then s else
-                (term0 ctx s).bindState fun s =>
+                (withPrecFn 0 termRec ctx s).bindState fun s =>
                   finishQuantifier s extraConds
         else
           (symbolFn (s% ",") ctx s).bindState fun s =>
           (valuePrefixFn ctx s).bindState fun s =>
             if s.hasError then s else
-            (term0 ctx s).bindState fun s =>
+            (withPrecFn 0 termRec ctx s).bindState fun s =>
               finishQuantifier s []
       | _ =>
         (symbolFn (s% ",") ctx s).bindState fun s =>
         (valuePrefixFn ctx s).bindState fun s =>
           if s.hasError then s else
-          (term0 ctx s).bindState fun s =>
+          (withPrecFn 0 termRec ctx s).bindState fun s =>
             finishQuantifier s []
 
 /-- Helper 3 for `leadTermFn`: `let`, `let @[borrow]`, `let rec`, and `have`. -/
 def leadTermLetHave (termRec : ParserFn) (isHave : Bool)
     (ctx : IxParserContext) (s : ParserState) : ParserState :=
-  let term0 := withPrecFn 0 termRec
   if !isHave then
     let iniSz := s.stackSize
     (symbolFn (s% "let") ctx s).bindState fun s =>
@@ -2003,17 +1995,17 @@ def leadTermLetHave (termRec : ParserFn) (isHave : Bool)
                   (symbolFn (s% ":") c st).bindState fun st =>
                     if st.hasError then st else
                     (valuePrefixFn c st).bindState fun st =>
-                      term0 c st) ctx s).bindState fun s =>
+                      withPrecFn 0 termRec c st) ctx s).bindState fun s =>
                   if s.hasError then s else
                   let optTyNode := s.stxStack.back
                   let s := s.popSyntax
                   (symbolFn (s% ":=") ctx s).bindState fun s =>
-                  (term0 ctx s).bindState fun s =>
+                  (withPrecFn 0 termRec ctx s).bindState fun s =>
                     if s.hasError then s else
                     let valStx := s.stxStack.back
                     let s := s.popSyntax
                     (optionalFn (orelseFn (symbolFn (s% ";")) (symbolFn (s% "in"))) ctx s).bindState fun s =>
-                    (term0 ctx s).bindState fun s =>
+                    (withPrecFn 0 termRec ctx s).bindState fun s =>
                       if s.hasError then s else
                       let bodyStx := s.stxStack.back
                       let s := s.shrinkStack iniSz
@@ -2038,7 +2030,7 @@ def leadTermLetHave (termRec : ParserFn) (isHave : Bool)
                   (symbolFn (s% ":") c st).bindState fun st =>
                     if st.hasError then st else
                     (valuePrefixFn c st).bindState fun st =>
-                      term0 c st) ctx s).bindState fun s =>
+                      withPrecFn 0 termRec c st) ctx s).bindState fun s =>
                   if s.hasError then s else
                   bindPeek ctx s fun rhsTok? s =>
                     let sAfterRhs :=
@@ -2050,11 +2042,11 @@ def leadTermLetHave (termRec : ParserFn) (isHave : Bool)
                           symbolFn (s% ":=") ctx s
                       else
                         (symbolFn (s% ":=") ctx s).bindState fun s =>
-                          if s.hasError then s else term0 ctx s
+                          if s.hasError then s else withPrecFn 0 termRec ctx s
                     sAfterRhs.bindState fun s =>
                       if s.hasError then s else
                       (optionalFn (orelseFn (symbolFn (s% ";")) (symbolFn (s% "in"))) ctx s).bindState fun s =>
-                      (term0 ctx s).bindState fun s =>
+                      (withPrecFn 0 termRec ctx s).bindState fun s =>
                         let nodeKind :=
                           if isRec then SyntaxKindF.letRecTerm
                           else SyntaxKindF.letTerm
@@ -2072,17 +2064,17 @@ def leadTermLetHave (termRec : ParserFn) (isHave : Bool)
             if s.hasError then s else
             let anonPat := s.stxStack.back
             let s := s.popSyntax
-            (optionalFn (seqFn (symbolFn (s% ":")) term0) ctx s).bindState fun s =>
+            (optionalFn (seqFn (symbolFn (s% ":")) (withPrecFn 0 termRec)) ctx s).bindState fun s =>
               if s.hasError then s else
               let optTyNode := s.stxStack.back
               let s := s.popSyntax
               (symbolFn (s% ":=") ctx s).bindState fun s =>
-              (term0 ctx s).bindState fun s =>
+              (withPrecFn 0 termRec ctx s).bindState fun s =>
                 if s.hasError then s else
                 let valStx := s.stxStack.back
                 let s := s.popSyntax
                 (optionalFn (orelseFn (symbolFn (s% ";")) (symbolFn (s% "in"))) ctx s).bindState fun s =>
-                (term0 ctx s).bindState fun s =>
+                (withPrecFn 0 termRec ctx s).bindState fun s =>
                   if s.hasError then s else
                   let bodyStx := s.stxStack.back
                   let s := s.shrinkStack iniSz
@@ -2108,35 +2100,34 @@ def leadTermLetHave (termRec : ParserFn) (isHave : Bool)
               binderIdentFn ctx s
           sAfterId.bindState fun s =>
             if s.hasError then s else
-            (optionalFn (seqFn (symbolFn (s% ":")) term0) ctx s).bindState fun s =>
+            (optionalFn (seqFn (symbolFn (s% ":")) (withPrecFn 0 termRec)) ctx s).bindState fun s =>
               if s.hasError then s else
               (symbolFn (s% ":=") ctx s).bindState fun s =>
                 if s.hasError then s else
-                (term0 ctx s).bindState fun s =>
+                (withPrecFn 0 termRec ctx s).bindState fun s =>
                   if s.hasError then s else
                   (optionalFn (orelseFn (symbolFn (s% ";")) (symbolFn (s% "in"))) ctx s).bindState fun s =>
-                  (term0 ctx s).bindState fun s =>
+                  (withPrecFn 0 termRec ctx s).bindState fun s =>
                     s.mkNode SyntaxKindF.haveTerm iniSz
 
 /-- Helper 4 for `leadTermFn`: delimited expressions (`(`, `{`, `⦃`, `{{`, `[`, `⟨`) and `if`/`match`/`by`/`calc`. -/
 def leadTermDelims (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
     (ctx : IxParserContext) (s : ParserState) : ParserState :=
-  let term0 := withPrecFn 0 termRec
   if Sym.beq (sym) (s% "if") then
     let iniSz := s.stackSize
     (symbolFn (s% "if") ctx s).bindState fun s =>
       let depCondAttempt : ParserFn := fun c st =>
         (binderIdentFn c st).bindState fun st =>
         (symbolFn (s% ":") c st).bindState fun st =>
-          term0 c st
+          withPrecFn 0 termRec c st
       let plainCondAttempt : ParserFn := fun c st =>
         let st := st.pushSyntax (Syntax.mkNullNodeF .snil)
-        term0 c st
+        withPrecFn 0 termRec c st
       (tryOrElseFn depCondAttempt plainCondAttempt ctx s).bindState fun s =>
       (symbolFn (s% "then") ctx s).bindState fun s =>
-      (term0 ctx s).bindState fun s =>
+      (withPrecFn 0 termRec ctx s).bindState fun s =>
       (symbolFn (s% "else") ctx s).bindState fun s =>
-      (term0 ctx s).bindState fun s =>
+      (withPrecFn 0 termRec ctx s).bindState fun s =>
         s.mkNode SyntaxKindF.ifTerm iniSz
   else if Sym.beq (sym) (s% "match") then
     let iniSz := s.stackSize
@@ -2181,14 +2172,14 @@ def leadTermDelims (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
             (symbolFn (s% ")") c st).bindState fun st =>
               st.mkNode SyntaxKindF.tupleTerm pSz
           else
-            (term0 c st).bindState fun st =>
+            (withPrecFn 0 termRec c st).bindState fun st =>
               if st.hasError then st else
               bindPeek c st fun afterFirst? st =>
                 if tokIsAtom (afterFirst?) (s% ":") then
                   (symbolFn (s% ":") c st).bindState fun st =>
                   (valuePrefixFn c st).bindState fun st =>
                     if st.hasError then st else
-                    (term0 c st).bindState fun st =>
+                    (withPrecFn 0 termRec c st).bindState fun st =>
                     (symbolFn (s% ")") c st).bindState fun st =>
                       st.mkNode SyntaxKindF.typeAscription pSz
                 else if tokIsAtom (afterFirst?) (s% ",") then
@@ -2223,7 +2214,7 @@ def leadTermDelims (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
       (symbolFn (s% "{") c st).bindState fun st =>
         if st.hasError then st else
         let withAttempt : ParserFn := fun c2 st2 =>
-          (term0 c2 st2).bindState fun st2 =>
+          (withPrecFn 0 termRec c2 st2).bindState fun st2 =>
             if st2.hasError then st2 else
             (symbolFn (s% "with") c2 st2).bindState fun st2 =>
               if st2.hasError then st2 else st2.popSyntax
@@ -2282,7 +2273,6 @@ def leadTermDelims (termRec : ParserFn) (tacticFuel : Nat) (sym : Sym)
 
 /-- Parse a leading expression, split into small modular helpers for low circuit width. -/
 def leadTermFn (termRec : ParserFn) (tacticFuel : Nat) : ParserFn := fun ctx s =>
-  let term0 := withPrecFn 0 termRec
   bindPeek ctx s fun tok? s =>
     let leadNotationHit? : Option ParserState :=
       match ctx.env.notations, tok? with
@@ -2352,7 +2342,7 @@ def leadTermFn (termRec : ParserFn) (tacticFuel : Nat) : ParserFn := fun ctx s =
               (tokenFn ctx s).bindState fun s =>
               (many1SimpleOrBracketedBinderFn termRec ctx s).bindState fun s =>
               (orelseFn (symbolFn (s% "=>")) (symbolFn (s% "↦")) ctx s).bindState fun s =>
-              (term0 ctx s).bindState fun s =>
+              (withPrecFn 0 termRec ctx s).bindState fun s =>
                 s.mkNode SyntaxKindF.funTerm iniSz
             else if Sym.beq rest (s% "orall") then
               leadTermQuantifier termRec false ctx s
@@ -2386,7 +2376,7 @@ def leadTermFn (termRec : ParserFn) (tacticFuel : Nat) : ParserFn := fun ctx s =
             (tokenFn ctx s).bindState fun s =>
             (many1SimpleOrBracketedBinderFn termRec ctx s).bindState fun s =>
             (orelseFn (symbolFn (s% "=>")) (symbolFn (s% "↦")) ctx s).bindState fun s =>
-            (term0 ctx s).bindState fun s =>
+            (withPrecFn 0 termRec ctx s).bindState fun s =>
               s.mkNode SyntaxKindF.funTerm iniSz
           else if Sym.beq sym (s% "∀") || Sym.beq sym (s% "∃") then
             leadTermQuantifier termRec (Sym.beq sym (s% "∃")) ctx s

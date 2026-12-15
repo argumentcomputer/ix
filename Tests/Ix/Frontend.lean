@@ -1916,7 +1916,8 @@ def testE12LiteAndElabCmdResult : Except String Bool := do
       (byteListOfByteArray (Ixon.ElabClaim.ser modClaim)) (byteListOfByteArray closedMod.toUTF8) != 1 then
     throw "E12-lite: verifyElabIxonLite rejected valid closed inductive module claim"
 
-  -- 3. `Ix.Cli.ElabCmd` round-trip across all 4 `ElabOutputKind`s (full & lite)
+  -- 3. `Ix.Cli.ElabCmd` round-trip across all 4 `ElabOutputKind`s (full & lite),
+  --    plus E-S1 (`FLAG_FULL_COMPILER` auto-dispatch & `--lite` fail-closed) and E-S2 (`--lite --out`)
   for (kind, useLite) in [
     (Ixon.ElabOutputKind.parseOnly, false),
     (Ixon.ElabOutputKind.alphaEnv, false),
@@ -1925,15 +1926,49 @@ def testE12LiteAndElabCmdResult : Except String Bool := do
     (Ixon.ElabOutputKind.singleConst, false),
     (Ixon.ElabOutputKind.singleConst, true)
   ] do
-    let (cl, _, _, _) ← Ix.Cli.ElabCmd.buildElabArtifacts propSrc "<cli>" kind false false false useLite
+    let (cl, _, ixonEnv?, _) ← Ix.Cli.ElabCmd.buildElabArtifacts propSrc "<cli>" kind false false false useLite
+    let wantFull := !useLite && (kind == .ixonEnv || kind == .singleConst)
+    if cl.fullCompiler != wantFull then
+      throw s!"E-S1: unexpected fullCompiler={cl.fullCompiler} for kind={repr kind} lite={useLite}"
+    if (kind == .ixonEnv || kind == .singleConst) then
+      let some env := ixonEnv?
+        | throw s!"E-S2: buildElabArtifacts returned none Ixon.Env for kind={repr kind} lite={useLite}"
+      let serBytes ← Ixon.serEnv env
+      let envRt ← Ixon.deEnv serBytes
+      if envRt.consts.size != env.consts.size then
+        throw s!"E-S2: Ixon.Env round-trip size mismatch for kind={repr kind} lite={useLite}"
+      if kind == .ixonEnv then
+        let rootAddr ← hashIxonEnv envRt
+        if rootAddr != cl.outputAddr then
+          throw s!"E-S2: emitted .ixe root disagrees with ElabClaim.outputAddr (lite={useLite})"
     let clBytes := Ixon.ElabClaim.ser cl
-    let ok ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind clBytes propSrc useLite
-    if !ok then
-      throw s!"ElabCmd: verifyElabClaimAnyKind rejected valid claim for kind={repr kind} lite={useLite}"
+    -- Auto-dispatch without passing `--lite` must accept BOTH lite and full claims.
+    let okAuto ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind clBytes propSrc false
+    if !okAuto then
+      throw s!"E-S1: auto-dispatch verifyElabClaimAnyKind rejected valid claim for kind={repr kind} lite={useLite}"
+    -- Passing `--lite` (`requireLite := true`) must accept lite claims and refuse full-compiler claims.
+    if wantFull then
+      match Ix.Cli.ElabCmd.verifyElabClaimAnyKind clBytes propSrc true with
+      | .error _ => pure ()
+      | .ok _ => throw s!"E-S1: --lite failed to refuse full-compiler claim for kind={repr kind}"
+    else
+      let okLite ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind clBytes propSrc true
+      if !okLite then
+        throw s!"ElabCmd: verifyElabClaimAnyKind rejected valid lite claim for kind={repr kind}"
     let badBytes := Ixon.ElabClaim.ser { cl with outputAddr := Address.blake3Pure "tampered".toUTF8 }
-    let badOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind badBytes propSrc useLite
+    let badOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind badBytes propSrc false
     if badOk then
       throw s!"ElabCmd: verifyElabClaimAnyKind accepted tampered claim for kind={repr kind} lite={useLite}"
+  -- E-S1 wire refusal: FLAG_FULL_COMPILER invalid on parseOnly/alphaEnv, reserved 0xE0 bits rejected.
+  for badKind in [Ixon.ElabOutputKind.parseOnly, Ixon.ElabOutputKind.alphaEnv] do
+    let badFlagClaim : Ixon.ElabClaim := {
+      kind := badKind, seedPrelude := false, fullCompiler := true,
+      sourceAddr := Address.blake3Pure propSrc.toUTF8,
+      outputAddr := Address.blake3Pure "out".toUTF8
+    }
+    match Ixon.ElabClaim.de (Ixon.ElabClaim.ser badFlagClaim) with
+    | .error _ => pure ()
+    | .ok _ => throw s!"E-S1: ElabClaim.de accepted FLAG_FULL_COMPILER on kind={repr badKind}"
 
   -- 3b. ElabCmd: inductive-ending module `--kind single` round-trip (non-lite & lite),
   --     empty-module `--kind single` rejection, and non-lite `--kind ixon --with-exports` refusal

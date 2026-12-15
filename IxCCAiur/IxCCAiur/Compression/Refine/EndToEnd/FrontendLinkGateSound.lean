@@ -1,0 +1,481 @@
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendDriverBridge
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendLinkGate
+import IxCCAiur.Compression.Refine.EndToEnd.FrontendBindingsSound
+import CertiFriProofs.P3.WireRoundTrip
+
+/-! # The frontend per-chip link gate's verdict gives the per-chip headlines
+
+`IxCC.AiurBackend.FrontendLinkGate.ok` is the runnable Boolean verdict evaluated on an unfused
+per-chip frontend build (`verifyParsePure`, `verifyElabPure`, `verifyElabStxPure`, or
+`verifyElabIxonLitePure`). This module proves that `ok = true` discharges every Boolean hypothesis
+of the per-chip `IxCCAiur.Frontend.CompiledDriverBridge` headlines (and the 124-bit
+`verifyElabIxonLitePure` per-chip headline):
+
+- `hyps_of_ok`: `ok = true` unpacks `hsys`, `fr.origRootCount.isNone = true`, `hGate`,
+  `l.deadJpsErased = 0`, `hPtrEq`, `activePtrEqSlope = cfg.ptrSlope`,
+  `activePtrEqSlack = cfg.ptrSlack`, `hdec`, `hkey`, `hbase`, `hplain`, `hfixed`, `hroot`,
+  `checkCompiledIxVMPackageBytesPerChip`, `hpin`, `hT`, `hDepthCap` (`groupedCallDepth ≤ natLimit`),
+  `hHfuel` (`checkStaticHfuelParametric`), and `(hbl, hqn, hqpow)`;
+- `frontend_link_gate_single_run`: generic per-chip single-run soundness from `ok = true`;
+- `frontend_link_gate_parse_single_run`, `frontend_link_gate_elab_single_run`,
+  `frontend_link_gate_elab_stx_single_run`, `frontend_link_gate_elab_ixon_lite_single_run`:
+  per-chip single-run headlines for all four frontend circuits;
+- `frontend_link_gate_elab_ixon_lite_bits_124`: 124-bit concrete-security per-chip corollary for
+  `verifyElabIxonLitePure`.
+
+## Remaining hypotheses
+
+Besides `hOk` and the run equations (`hFront`, `hLink`, `hb`, `hex`, `hk`), each headline takes
+only `hBind` and `hRunTrans` — the translator binding check and whole-closure translation proof,
+discharged directly by `IxccAll.frontend_root_runTrans_instantiated`. The intrinsic-binding clock
+bound `hBound` (`BigBoundHookBelow ... natLimit`) is discharged automatically from `hOk` via
+`FrontendBindings.checkFrontendLinked_sound` / `checkFrontendLinked_sound_tight`.
+
+All theorems use strictly standard axioms `[propext, Classical.choice, Quot.sound]`. -/
+
+set_option autoImplicit false
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+
+namespace Refine.EndToEnd.FrontendLinkGateSound
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open CertiFri CertiFri.Stark CertiFri.Exec CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.Wire
+open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
+open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
+open Ix.Cert.MultiStark
+open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
+open Ix.Cert.ProgramBridge
+open Ix.Cert.IxVMBridge
+open IxCC.AiurBackend.StructuredEntry (functionsOnly)
+open IxCC.AiurBackend.CertifiedBuild
+  (evaluateCertifiedCutoverChecks checkActivePtrEqCtorBounded
+   activePtrEqSlope activePtrEqSlack checkStaticHfuelParametric
+   bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded)
+open IxCC.AiurBackend.BigNatWholeProof (bigCoreProgram_checked)
+open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
+open IxCC.AiurBackend.Driver (Front TypedLinked frontCertified linkTypedWithEnv)
+open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
+open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
+open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
+open IxCCAiur.IxVM.CompiledChain
+open IxCCAiur.Frontend
+open IxCCAiur.Frontend.Semantics
+open IxCCAiur.Frontend.CompiledEndToEnd
+open IxCCAiur.Frontend.CompiledDriverBridge
+
+/-! ## Section 1: A list of checks as a conjunction -/
+
+/-- The checks of a list, as a conjunction of `= true` facts. -/
+def AllTrue : List (String × Bool) → Prop
+  | [] => True
+  | (_, b) :: cs => b = true ∧ AllTrue cs
+
+theorem allTrue_of_allHold {cs : List (String × Bool)}
+    (h : IxCC.AiurBackend.FrontendLinkGate.allHold cs = true) : AllTrue cs := by
+  induction cs with
+  | nil => trivial
+  | cons c cs ih =>
+    obtain ⟨_, b⟩ := c
+    unfold IxCC.AiurBackend.FrontendLinkGate.allHold at h ih
+    rw [List.all_cons, Bool.and_eq_true] at h
+    show b = true ∧ AllTrue cs
+    exact ⟨h.1, ih h.2⟩
+
+/-! ## Section 2: `hdec` from the gate's round-trip check -/
+
+private theorem wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) :
+    k.wireOk = true := by
+  unfold Pinned.keyOk at hk
+  simp only [Bool.and_eq_true] at hk
+  exact hk.1.2
+
+/-- **`hdec` from the gate's check.** If a key passes the wire-width check and `encodeKey k`
+decodes at all, it decodes back to `k`. -/
+theorem decodeKey_encodeKey_of_roundTrip {k : Key} (hw : k.wireOk = true)
+    (h : (match decodeKey (encodeKey k) with
+      | some k' => (encodeKey k').data == (encodeKey k).data
+      | none => false) = true) :
+    decodeKey (encodeKey k) = some k := by
+  have hdk : decodeKey (encodeKey k) = if k.check then some k else none := by
+    simp only [decodeKey, encodeKey, run_mk (key_inverts k (Key.wireOk_spec hw) [])]
+  rw [hdk] at h ⊢
+  revert h
+  cases k.check with
+  | true => intro _; rfl
+  | false => intro h; exact absurd (show false = true from h) Bool.false_ne_true
+
+/-! ## Section 3: The verdict gives every Boolean hypothesis of the per-chip headlines -/
+
+/-- **The frontend gate's verdict gives every Boolean hypothesis of the per-chip headlines**,
+at `rootIdx = 0`, `entryIdx = 0`, `maxDepth = IxCC.AiurBackend.Lower.natLimit`,
+`vkBytes = encodeKey key`, and the package, source, and digest bytes of `pins`. -/
+theorem hyps_of_ok
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config} {fr : Front} {l : TypedLinked}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true) :
+    ∃ sys : System Goldilocks Digest,
+      key.toPinnedSystem = some sys ∧
+      fr.origRootCount.isNone = true ∧
+      (evaluateCertifiedCutoverChecks l cfg.fuelEraseMin false 0 (some fr) pins.allowlist?
+        cfg.rootName false false false false (some cfg.rootAddr)).mandatoryOk = true ∧
+      l.deadJpsErased = 0 ∧
+      checkActivePtrEqCtorBounded (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
+        l.bigNatPlan = true ∧
+      activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
+        l.bigNatPlan = cfg.ptrSlope ∧
+      activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched
+        l.bigNatPlan = cfg.ptrSlack ∧
+      decodeKey (encodeKey key) = some key ∧
+      Pinned.keyOk key = true ∧
+      Pinned.keyedBaseOk key = true ∧
+      Pinned.keyedPlainOk key = true ∧
+      Pinned.noFixedOk key = false ∧
+      rootChecksFields8B pc.cert (callableIndexFast (certBytecodeOf pc.cert ex)) 0 = true ∧
+      checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
+      checkCompiledIxVMKeyPinPerChip pc ex pins.packageBytes (encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest = true ∧
+      fixedTraceOk sys
+        (FixedTables.fixedTrace sys
+          (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true ∧
+      groupedCallDepth cfg.rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth ≤ IxCC.AiurBackend.Lower.natLimit ∧
+      checkStaticHfuelParametric false cfg.rowCap cfg.fuelEraseMin
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth
+        cfg.bindSlope cfg.bindSlack
+        (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (effectiveRomDepthBound pc.cert.compiled.system pc.cert.specialized.program.enums
+          (activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan)
+          cfg.rowCap)
+        0 = true ∧
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan l.prepared.environment.source.world l.boundFunIds
+        (some (cfg.bindSlope, cfg.bindSlack)) IxCC.AiurBackend.Lower.natLimit ∧
+      key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
+      key.params.queryPowBits = 20 := by
+  obtain ⟨hNoTmp, hGate, hDeadJp, hPtrEq, hSlope, hSlack, hsysB, hdecB, hkey, hbase, hplain,
+    hfixedB, hroot, hPkgBytes, hpin, hTB, hDepthCapB, hHfuel, hBoundChk, hSlopeSlackB,
+    hParams, _⟩ := allTrue_of_allHold hOk
+  obtain ⟨sys, hsys⟩ := Option.isSome_iff_exists.mp hsysB
+  have hdec : decodeKey (encodeKey key) = some key :=
+    decodeKey_encodeKey_of_roundTrip (wireOk_of_pinnedKeyOk hkey) hdecB
+  have hfixed : Pinned.noFixedOk key = false := by
+    revert hfixedB
+    cases Pinned.noFixedOk key with
+    | false => intro _; rfl
+    | true => intro h; exact absurd (show false = true from h) Bool.false_ne_true
+  have hT : fixedTraceOk sys
+      (FixedTables.fixedTrace sys
+        (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true := by
+    rw [hsys] at hTB
+    exact (FixedTables.fixedTraceOkExec_eq sys _).symm.trans hTB
+  have hDepthCap0 := of_decide_eq_true hDepthCapB
+  have hDepthCap :
+      groupedCallDepth cfg.rowCap
+        pc.cert.compiled.inlined.program.functions.length
+        pc.cert.compiled.inlined.maxExpandDepth ≤ IxCC.AiurBackend.Lower.natLimit :=
+    hDepthCap0
+  have hBound :
+      IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow (functionsOnly l.firWork)
+        l.lowered.cert l.bigNatPlan l.prepared.environment.source.world l.boundFunIds
+        (some (cfg.bindSlope, cfg.bindSlack)) IxCC.AiurBackend.Lower.natLimit := by
+    rcases of_decide_eq_true hSlopeSlackB with ⟨hs, ht⟩ | ht
+    · exact IxCC.AiurBackend.FrontendBindings.checkFrontendLinked_sound hBoundChk hs ht (Nat.le_refl _)
+    · exact IxCC.AiurBackend.FrontendBindings.checkFrontendLinked_sound_tight hBoundChk ht (Nat.le_refl _)
+  rw [Bool.and_eq_true, Bool.and_eq_true] at hParams
+  obtain ⟨⟨hbl, hqn⟩, hqpow⟩ := hParams
+  exact ⟨sys, hsys, hNoTmp, hGate, eq_of_beq hDeadJp, hPtrEq, eq_of_beq hSlope, eq_of_beq hSlack,
+    hdec, hkey, hbase, hplain, hfixed, hroot, hPkgBytes, hpin, hT, hDepthCap, hHfuel, hBound,
+    eq_of_beq hbl, of_decide_eq_true hqn, eq_of_beq hqpow⟩
+
+/-! ## Section 4: Per-chip single-run headlines from the gate's verdict -/
+
+/-- **Generic per-chip single-run frontend soundness from the gate's verdict:**
+composes `FrontendLinkGate.ok = true` with `FrontendDriverBridge`'s per-chip driver headline for
+any 9-argument frontend verifier `verFn` and semantic conclusion `Concl`. -/
+theorem frontend_link_gate_single_run
+    {verFn : PureFrontendFn} {Concl : Digest8 → Prop}
+    (hSem : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d8 : Digest8),
+      let d := digestWordsOfDigest8 d8
+      ParamsByteListOk p →
+      verFn p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
+      Concl d8)
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray} {equations : Lean.Json}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verFn p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+      FrontendSingleRunBoundPerChip cfg.rowCap Concl pc ex 0 key sys
+        pins.packageBytes (encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
+        pins.pkgDigest pins.vkDigest := by
+  obtain ⟨sys, hsys, _hNoTmp, hGate, _hDeadJp, hPtrEq, _hSlope, _hSlack, hdec, hkey, hbase, hplain,
+    hfixed, hroot, _hPkgBytes, hpin, hT, hDepthCap, hHfuel, hBound, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
+  have hFrontDrv : frontCertified bytes equations [cfg.rootName]
+      ci.noInlineAddrs ci.limits ci.frontOpts = .ok fr := hFront
+  have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
+      false false false IxCC.AiurBackend.FrontendLinkGate.compression true cfg.fuelEraseMin
+      true false false true true false cfg.profileRows = .ok l := hLink
+  exact ⟨sys, hsys,
+    compiled_frontend_driver_fields8_single_run_soundness_bounded_withCap_perChip
+      hFrontDrv hLinkDrv hGate hBind (fun _ => hBound) hPtrEq hb hex hk hsys hdec hkey hbase hplain hfixed
+      hroot hpin hT hDepthCap hHfuel hbl hqn hqpow s₀ hSem hRunTrans⟩
+
+/-- **`verifyParsePure` per-chip single-run headline from the frontend gate's verdict.** -/
+theorem frontend_link_gate_parse_single_run
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray} {equations : Lean.Json}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verifyParsePure p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+      FrontendSingleRunBoundPerChip cfg.rowCap CompiledParseConclusion pc ex 0 key sys
+        pins.packageBytes (encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
+        pins.pkgDigest pins.vkDigest :=
+  frontend_link_gate_single_run (Concl := CompiledParseConclusion)
+    (fun p _ hOkP hv => ⟨p, hOkP, hv, verifyParsePure_sound hv⟩)
+    hFront hLink hBind hRunTrans hb hex hk hOk s₀
+
+/-- **`verifyElabPure` per-chip single-run headline from the frontend gate's verdict.** -/
+theorem frontend_link_gate_elab_single_run
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray} {equations : Lean.Json}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verifyElabPure p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+      FrontendSingleRunBoundPerChip cfg.rowCap CompiledElabConclusion pc ex 0 key sys
+        pins.packageBytes (encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
+        pins.pkgDigest pins.vkDigest :=
+  frontend_link_gate_single_run (Concl := CompiledElabConclusion)
+    (fun p _ hOkP hv => ⟨p, hOkP, hv, verifyElabPure_sound hv⟩)
+    hFront hLink hBind hRunTrans hb hex hk hOk s₀
+
+/-- **`verifyElabStxPure` per-chip single-run headline from the frontend gate's verdict.** -/
+theorem frontend_link_gate_elab_stx_single_run
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray} {equations : Lean.Json}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verifyElabStxPure p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+      FrontendSingleRunBoundPerChip cfg.rowCap CompiledElabStxConclusion pc ex 0 key sys
+        pins.packageBytes (encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
+        pins.pkgDigest pins.vkDigest :=
+  frontend_link_gate_single_run (Concl := CompiledElabStxConclusion)
+    (fun p _ hOkP hv => ⟨p, hOkP, hv, verifyElabStxPure_sound hv⟩)
+    hFront hLink hBind hRunTrans hb hex hk hOk s₀
+
+/-- **`verifyElabIxonLitePure` per-chip single-run headline from the frontend gate's verdict.** -/
+theorem frontend_link_gate_elab_ixon_lite_single_run
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray} {equations : Lean.Json}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+      FrontendSingleRunBoundPerChip cfg.rowCap CompiledElabIxonLiteConclusion pc ex 0 key sys
+        pins.packageBytes (encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
+        pins.pkgDigest pins.vkDigest :=
+  frontend_link_gate_single_run (Concl := CompiledElabIxonLiteConclusion)
+    (fun p _ hOkP hv => ⟨p, hOkP, hv, verifyElabIxonLitePure_sound hv⟩)
+    hFront hLink hBind hRunTrans hb hex hk hOk s₀
+
+/-- **`verifyElabIxonLitePure` 124-bit per-chip headline from the frontend gate's verdict.** -/
+theorem frontend_link_gate_elab_ixon_lite_bits_124
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray} {equations : Lean.Json}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs} {fr : Front} {l : TypedLinked}
+    (hFront : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes equations ci = .ok fr)
+    (hLink : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env 0 manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p,
+         .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (verifyElabIxonLitePure p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Fp} {key : Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hb : buildExportedOfPerChip l.prepared.environment.source l.entry groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hk : formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : Digest) :
+    ∃ sys : System Goldilocks Digest, key.toPinnedSystem = some sys ∧
+    (let T := FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables
+    IxVMKeyPinFactsPerChip pc ex pins.packageBytes (encodeKey key)
+      (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex) pins.pkgDigest pins.vkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary (encodeKey key) T false true = true ∧
+    let prof := Pinned.aiurProfile key
+    let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards
+    let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+    ∃ verifyM,
+      ComputesByteVerifier (fixedCheckOf prof key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →
+        ∀ out : A → ByteArray × ByteArray × ByteArray,
+          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)
+          let p := prob (fun r l =>
+              AcceptedBatchInWithCap cfg.rowCap key l r.1.1 (out r.1.2) ∧
+              ∃ d : Digest8, ClaimsFor 0 d (out r.1.2).1 ∧
+                ¬ CompiledElabIxonLiteConclusion d)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, pinnedBatchOf (out p.2).2.2)) []
+          p ≤ work / 2 ^ 124 ∧
+          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
+          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44)) := by
+  obtain ⟨sys, hsys, _hNoTmp, hGate, _hDeadJp, hPtrEq, _hSlope, _hSlack, hdec, hkey, hbase, hplain,
+    hfixed, hroot, _hPkgBytes, hpin, hT, hDepthCap, hHfuel, hBound, hbl, hqn, hqpow⟩ := hyps_of_ok hOk
+  have hFrontDrv : frontCertified bytes equations [cfg.rootName]
+      ci.noInlineAddrs ci.limits ci.frontOpts = .ok fr := hFront
+  have hLinkDrv : linkTypedWithEnv (some fr.input.env) fr.levels.src fr.levels.fir 0 ci.sched
+      false false false IxCC.AiurBackend.FrontendLinkGate.compression true cfg.fuelEraseMin
+      true false false true true false cfg.profileRows = .ok l := hLink
+  let c := certifiedFrontendLinkedBelow_of_driverCertified verifyElabIxonLitePure
+    hFrontDrv hLinkDrv hGate hBind hRunTrans (fun _ => hBound)
+  have hbud := bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
+    (bigCoreProgram_checked c.hBigCore) hPtrEq
+  exact ⟨sys, hsys,
+    compiled_frontend_elab_ixon_lite_certified_bits_124_withCap_perChip
+      c hbud hb hex hk hsys hdec hkey hbase hplain hfixed hroot hpin hT
+      hDepthCap hHfuel hbl hqn hqpow s₀⟩
+
+/-! ## Section 5: Axiom fences -/
+
+section AxiomFences
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.hyps_of_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms hyps_of_ok
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontend_link_gate_single_run
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_parse_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontend_link_gate_parse_single_run
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_elab_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontend_link_gate_elab_single_run
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_elab_stx_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontend_link_gate_elab_stx_single_run
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_elab_ixon_lite_single_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontend_link_gate_elab_ixon_lite_single_run
+
+/-- info: 'Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_elab_ixon_lite_bits_124' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms frontend_link_gate_elab_ixon_lite_bits_124
+
+end AxiomFences
+
+end Refine.EndToEnd.FrontendLinkGateSound

@@ -167,6 +167,7 @@ instance : Shrinkable Claim where
     | .catalog m => [.checkEnv default m none]
     | .binding _ _ => []
     | .compile _ => []
+    | .elab _ => []
 
 /-! ## Sampleable instances -/
 

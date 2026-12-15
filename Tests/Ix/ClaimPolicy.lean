@@ -1672,6 +1672,40 @@ def pinnedLiteralSupportTests : IO Spec := do
     itBool "IX-7: non-default accept statement names default table and unestablished reason" stmtUnest
     itBool "IX-7: verify and compress accept --allow-custom-literal-support" (verifyFlagOk && compressFlagOk)
 
+def elabPolicyTests : Spec :=
+  let ec : Ixon.ElabClaim := {
+    kind := .ixonEnv
+    seedPrelude := true
+    fullCompiler := false
+    sourceAddr := addr "elab-src"
+    outputAddr := addr "elab-out"
+  }
+  let ecFull : Ixon.ElabClaim := { ec with fullCompiler := true }
+  let defaultRefused := match refusal {} (.elab ec) with
+    | .ok (some msg) => (msg.splitOn "--allow-elab-claim").length > 1
+    | _ => false
+  let optInAccepted := match refusal { elabClaim := true } (.elab ec) with
+    | .ok none => true
+    | _ => false
+  let fullRefused := match refusal { elabClaim := true } (.elab ecFull) with
+    | .ok (some msg) => (msg.splitOn "FLAG_FULL_COMPILER").length > 1
+    | _ => false
+  let stmtOk := match statement (.elab ec) (route := .compiledFrontend true "frontend-ixon-lite") with
+    | .ok s =>
+      (s.splitOn "kind: elab").length > 1 &&
+      (s.splitOn "theorem: none").length > 1 &&
+      (s.splitOn "FrontendLinkGateSound").length > 1
+    | .error _ => false
+  let flagsOk :=
+    parseOk verifyCmd ["--allow-elab-claim", "--frontend-vk", "vk.bin", toString (addr "p")] &&
+    parseOk verifyCmd ["--elab-proof", "elab.proof", "--frontend-artifact", "fe.ixa", toString (addr "p")]
+  do
+    itBool "ElabClaim refused by default without --allow-elab-claim" defaultRefused
+    itBool "ElabClaim accepted with --allow-elab-claim when fullCompiler=false" optInAccepted
+    itBool "ElabClaim with fullCompiler=true refused even with --allow-elab-claim" fullRefused
+    itBool "ElabClaim statement on compiledFrontend cites FrontendLinkGateSound honestly" stmtOk
+    itBool "verify CLI accepts --allow-elab-claim, --elab-proof, --frontend-vk, --frontend-artifact" flagsOk
+
 def suite : IO Spec := do
   let standing ← standingTests
   let compiledAggr ← compiledAggrTests
@@ -1680,6 +1714,7 @@ def suite : IO Spec := do
     unitTests
     kindTests
     statementTests
+    elabPolicyTests
     standing
     compiledAggr
     pinnedLiteral

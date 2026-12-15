@@ -428,10 +428,16 @@ input_file ixvmCPin where
   path := "tools/ixvm-c.pin.json"
   text := true
 
+/-- The committed canonical 2-entry certified-bindings allowlist for the four
+certified frontend circuits (`blake3.hash_words` and `ixvm.bytes.digest_words_eq`). -/
+input_file frontendAllowlist where
+  path := "tools/frontend.certified-bindings.json"
+  text := true
+
 /-- The pins, embedded in the module `FormalAiurKeys`, which Lake rebuilds
-whenever either pin file changes. -/
+whenever any pin or allowlist file changes. -/
 lean_lib FormalAiurKeys where
-  needs := #[formalAiurKeys, ixvmCPin]
+  needs := #[formalAiurKeys, ixvmCPin, frontendAllowlist]
 
 /-- The committed outer-VK and metadata digest manifest for pinned multi-hop
 `lean-tiling2-v1` verification (`Scripts/CheckFormalKeys.lean --update-tiling2`). -/

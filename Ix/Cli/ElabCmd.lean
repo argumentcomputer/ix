@@ -57,10 +57,16 @@ private def toHexLower (bs : ByteArray) : String :=
     [ch hi, ch lo]
 
 /-- Fail-closed verification of an `Ixon.ElabClaim` against UTF-8 source text across all four
-    commitment kinds (`parseOnly`, `alphaEnv`, `ixonEnv`, `singleConst`). -/
+    commitment kinds (`parseOnly`, `alphaEnv`, `ixonEnv`, `singleConst`).
+    For `ixonEnv` and `singleConst`, compiler mode is read directly from `claim.fullCompiler`
+    (`FLAG_FULL_COMPILER = 0x10`): `false` dispatches to circuit-certified E12-lite, `true`
+    dispatches to the host-only full compiler. Passing `requireLite := true` fails closed if
+    `claim.fullCompiler` is set. -/
 def verifyElabClaimAnyKind (claimBytes : ByteArray) (srcText : String)
-    (useLite : Bool := false) : Except String Bool := do
+    (requireLite : Bool := false) : Except String Bool := do
   let claim ← Ixon.ElabClaim.de claimBytes
+  if requireLite && claim.fullCompiler then
+    throw "elab: claim carries FLAG_FULL_COMPILER (host full compiler); refused under --lite"
   let claimWire := byteListOfByteArray claimBytes
   let srcWire := byteListOfByteArray srcText.toUTF8
   match claim.kind with
@@ -69,14 +75,14 @@ def verifyElabClaimAnyKind (claimBytes : ByteArray) (srcText : String)
   | .alphaEnv =>
     pure (verifyElab claimWire srcWire == 1)
   | .ixonEnv =>
-    if useLite then
+    if !claim.fullCompiler then
       pure (verifyElabIxonLite claimWire srcWire == 1)
     else
       verifyElabClaimPure claim srcText
   | .singleConst =>
     if claim.importsAddr.isSome || claim.exportsAddr.isSome then
       pure false
-    else if useLite then
+    else if !claim.fullCompiler then
       pure (verifyElabSingleConstLite claimWire srcWire == 1)
     else do
       if hashSourceText srcText != claim.sourceAddr then
@@ -154,6 +160,7 @@ def buildElabArtifacts (srcText : String) (fileName : String)
         | .ok env => .ok env
         | .error err => .error s!"elab (CorePure): {err}"
       let liteEnv ← compileClosedEnvLite elabEnv
+      let ixonEnv ← ixonLiteEnvToIxonEnv liteEnv (some elabEnv)
       let some rootDig := canonicalMerkleRoot liteEnv.claimable
         | throw "elab: no claimable constants in E12-lite environment"
       let outputAddr := addressOfDigestWords rootDig
@@ -166,13 +173,14 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       let claim : Ixon.ElabClaim := {
         kind := .ixonEnv
         seedPrelude
+        fullCompiler := false
         sourceAddr
         outputAddr
         importsAddr := none
         syntaxAddr := if withSyntax then some stxAddr else none
         exportsAddr
       }
-      return (claim, stxBytes, none, liteEnv.consts.length)
+      return (claim, stxBytes, some ixonEnv, liteEnv.consts.length)
     else
       if withExports then
         throw "elab: --with-exports is unsupported for non-lite --kind ixon (pass --lite or omit --with-exports)"
@@ -182,6 +190,7 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       let claim : Ixon.ElabClaim := {
         kind := .ixonEnv
         seedPrelude
+        fullCompiler := true
         sourceAddr
         outputAddr
         importsAddr := none
@@ -198,19 +207,21 @@ def buildElabArtifacts (srcText : String) (fileName : String)
         | .ok env => .ok env
         | .error err => .error s!"elab (CorePure): {err}"
       let liteEnv ← compileClosedEnvLite elabEnv
+      let ixonEnv ← ixonLiteEnvToIxonEnv liteEnv (some elabEnv)
       let some (_, targetDig) := resolveSingleConstTarget stx liteEnv
         | throw "elab: no claimable final user declaration in E12-lite environment"
       let outputAddr := addressOfDigestWords targetDig
       let claim : Ixon.ElabClaim := {
         kind := .singleConst
         seedPrelude
+        fullCompiler := false
         sourceAddr
         outputAddr
         importsAddr := none
         syntaxAddr := if withSyntax then some stxAddr else none
         exportsAddr := none
       }
-      return (claim, stxBytes, none, liteEnv.consts.length)
+      return (claim, stxBytes, some ixonEnv, liteEnv.consts.length)
     else
       let modIdx ← buildModuleIndex stx
       let some lastDecl := lastElem? modIdx.decls.toList
@@ -225,6 +236,7 @@ def buildElabArtifacts (srcText : String) (fileName : String)
       let claim : Ixon.ElabClaim := {
         kind := .singleConst
         seedPrelude
+        fullCompiler := true
         sourceAddr
         outputAddr
         importsAddr := none
@@ -341,17 +353,19 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
       return exitError
     | .ok true =>
       let claim ← IO.ofExcept (Ixon.ElabClaim.de claimBytes)
+      let modeLabel := if claim.fullCompiler then "full" else "lite"
       if asJson then
         let j := Lean.Json.mkObj [
           ("ok", .bool true),
           ("kind", .str (kindLabel claim.kind)),
+          ("compilerMode", .str modeLabel),
           ("claimCommit", .str (toHexLower claim.commit.hash)),
           ("sourceAddr", .str (toHexLower claim.sourceAddr.hash)),
           ("outputAddr", .str (toHexLower claim.outputAddr.hash))
         ]
         IO.println j.compress
       else
-        IO.println s!"[elab] VERIFIED ({kindLabel claim.kind}) claim={toHexLower claim.commit.hash}"
+        IO.println s!"[elab] VERIFIED ({kindLabel claim.kind}, mode={modeLabel}) claim={toHexLower claim.commit.hash}"
       return exitOk
     | .ok false =>
       IO.eprintln s!"[elab] REJECTED claim {claimPath} against {srcPath}"
@@ -367,9 +381,9 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
       return exitUsage
   -- Validate `--out` compatibility before elaborating or writing any sidecar files.
   if p.hasFlag "out" then
-    let canEmitEnv := !useLite && (kind == .ixonEnv || kind == .singleConst)
+    let canEmitEnv := kind == .ixonEnv || kind == .singleConst
     unless canEmitEnv do
-      p.printError "error: -o/--out requires --kind ixon|single without --lite"
+      p.printError "error: -o/--out requires --kind ixon|single"
       return exitUsage
   let (claim, stxBytes, ixonEnv?, constCount) ←
     match buildElabArtifacts srcText srcPath kind seedPrelude withSyntax withExports useLite with
@@ -384,7 +398,7 @@ def runElab (p : Cli.Parsed) : IO UInt32 := do
       let ixeBytes ← IO.ofExcept (Ixon.serEnv ixonEnv)
       writeAtomic outPath ixeBytes
     | none =>
-      IO.eprintln "[elab] error: --out requires --kind ixon|single without --lite"
+      IO.eprintln "[elab] error: --out requires --kind ixon|single"
       return exitUsage
   if let some stxOutFlag := p.flag? "stx-out" then
     writeAtomic (stxOutFlag.as! String) stxBytes

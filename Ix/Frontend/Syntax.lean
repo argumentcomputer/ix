@@ -1134,6 +1134,7 @@ def get? : Stx → Nat → Option Stx
 instance : GetElem? Stx Nat Stx (fun s i => i < s.size) where
   getElem s i _ := s.getD i .missing
   getElem? s i := s.get? i
+  getElem! s i := s.getD i .missing
 
 def any (s : Stx) (p : Stx → Bool) : Bool :=
   match s with

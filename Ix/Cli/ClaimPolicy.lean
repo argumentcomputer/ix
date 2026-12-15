@@ -106,6 +106,8 @@ structure Policy where
   reveal : Bool := false
   contains : Bool := false
   binding : Bool := false
+  /-- `--allow-elab-claim`: accept standalone frontend elaboration claims (`ElabClaim`). -/
+  elabClaim : Bool := false
   /-- Allowlisted Tier-1 external circuits (`<vkDigest>:<entryIdx>:<nin>:<nout>`; no VK wildcard
   or unpinned I/O arity). Authorizes standalone `DynamicLinkStatement` (`0xE8 0x0D`) claims ONLY —
   NEVER Mode-3a `LinkedClaim` (validators `12`/`13`). -/
@@ -237,6 +239,7 @@ def ofParsedChecked (p : Cli.Parsed) : Except String Policy := do
     reveal := p.hasFlag "allow-reveal-claim"
     contains := p.hasFlag "allow-contains-claim"
     binding := p.hasFlag "allow-binding-claim"
+    elabClaim := p.hasFlag "allow-elab-claim"
     allowedDynamicCircuits
     allowedLinkedCircuits
   }
@@ -256,6 +259,7 @@ def kind : Ix.Claim → String
   | .catalog .. => "catalog"
   | .binding .. => "binding"
   | .compile .. => "compile"
+  | .elab .. => "elab"
 
 /-- The specification set a claim names: a typing claim's context's, or a binding
 claim's. -/
@@ -282,6 +286,14 @@ def kindRefusal (pol : Policy) : Ix.Claim → Option String
     kindFlagged pol.binding "a binding claim, which states no typing" "allow-binding-claim"
   | .compile .. => some "the claim is a compile claim (IxCC), which states no typing; verify it \
       with the IxCC certificate checker"
+  | .elab ec =>
+    if ec.fullCompiler then
+      some "the claim is a host-only fullCompiler elab claim (FLAG_FULL_COMPILER = 0x10), \
+        which is not proved by any certified frontend circuit"
+    else
+      kindFlagged pol.elabClaim
+        "an elaboration claim (ElabClaim), which states frontend parsing/elaboration rather than kernel typing"
+        "allow-elab-claim"
 
 /-- Why `pol` refuses `claim`, if it does. `bindingDischarged`: a binding proof
 for the claim's own role table was verified with it, which discharges both an
@@ -337,6 +349,7 @@ IxVM). -/
 inductive Route where
   | direct
   | compiledDirect (certified : Bool := true)
+  | compiledFrontend (certified : Bool := true) (program : String := "frontend-ixon-lite")
   | aggregate
   | compressed (devKeysOuter : Bool := false) (devSrs : Bool := false)
   | compiledAggregated (uncertified : Bool := false) (fixedIxvmVk : Bool := false)
@@ -346,7 +359,7 @@ inductive Route where
 
 /-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
 def Route.isDirect : Route → Bool
-  | .direct | .compiledDirect _ => true
+  | .direct | .compiledDirect _ | .compiledFrontend _ _ => true
   | .aggregate | .compressed _ _ | .compiledAggregated _ _ | .compiledCompressed _ _ _ _ => false
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
@@ -541,6 +554,8 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
   let typingScope (isCheckEnv : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
     | .compiledDirect certified => compiledTypingScope certified ctx asm
+    | .compiledFrontend _ prog =>
+      s!"theorem: none; {prog} is a frontend elaboration circuit and cannot verify typing claims"
     | .compiledAggregated uncertified fixedIxvmVk =>
         compiledAggrScope isCheckEnv false uncertified false fixedIxvmVk false ctx asm
     | .compiledCompressed uncertified zk fixedIxvmVk devKeysOuter =>
@@ -621,6 +636,23 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
       some "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
         (--allow-uncertified-ixvm)"
     | _ => some "theorem: none; a standalone binding claim does not establish typing"
+  | .elab _ =>
+    match route with
+    | .compiledFrontend true prog =>
+      some s!"theorem: none; standalone ix verify does not replay the offline linked program and \
+        translation checks (checked offline on the pinned {prog} artifact via CheckFrontendFir \
+        and VerifyIxvmTranslateClosure.sh --mode frontend). Related results: \
+        Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_parse_single_run, \
+        frontend_link_gate_elab_stx_single_run, frontend_link_gate_elab_single_run, \
+        frontend_link_gate_elab_ixon_lite_single_run, and \
+        frontend_link_gate_elab_ixon_lite_bits_124 (per-chip shipped {prog} build, ~124b \
+        classical byte-ROM) state for the pinned Protocol v6 key (ixvmClaimLength=10): a BLAKE3 \
+        collision or the pure frontend verifier accepts the committed ElabClaim bytes. They state \
+        no kernel typing (pair with a check-env proof for end-to-end source-to-model certification)"
+    | .compiledFrontend false prog =>
+      some s!"theorem: none; verified against an UNCERTIFIED frontend artifact ({prog}, \
+        --allow-uncertified-ixvm / --dev-keys)"
+    | _ => some "theorem: none; an elab claim must be verified against a certified frontend circuit"
   | _ => some "theorem: none; no end-to-end theorem for this verification route"
 
 /-- Whether `theoremLine` names a theorem for `claim` on `route`: its line then begins
@@ -684,6 +716,11 @@ def statement (claim : Ix.Claim) (bindingDischarged : Bool := false)
         s!"{cc.target} in env {cc.env} (role table {cc.roleTable}, policy {cc.policy}, \
           arity {cc.abiArity}) -> ELF {cc.elfHash}",
         ["none; the claim states no typing"])
+    | .elab ec =>
+      ("frontend parsing/elaboration binds source text to output",
+        s!"kind={repr ec.kind}, source={ec.sourceAddr}, output={ec.outputAddr}, \
+          seedPrelude={ec.seedPrelude}, syntax={ec.syntaxAddr}, exports={ec.exportsAddr}",
+        ["none; the claim states frontend elaboration, not kernel typing"])
   let (what, subject, conditions) := parts
   let scope := (theoremLine claim bindingDischarged tableAdmitted route verifierMode (some default)).toList
   let head := [s!"kind: {kind claim} ({what})", s!"subject: {subject}"] ++ scope ++ ["conditions:"]

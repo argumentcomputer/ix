@@ -594,8 +594,9 @@ def decodeConstructorPattern (scope : ScopeSnapshot) (modIdx : ModuleIndex)
   if Syntax.isOfKind headStx SyntaxKind.numLit then
     let nStr := Syntax.getAtomVal (Syntax.getArg headStx 0)
     match parseNatLiteral nStr with
-    | some 0 => some (Name.mkStr2 (str% "Nat") (str% "zero"), #[])
-    | _      => none
+    | some n =>
+      if Nat.beq n 0 then some (Name.mkStr2 (str% "Nat") (str% "zero"), #[]) else none
+    | none => none
   else
     match headStx with
     | .ident _ _ idF =>

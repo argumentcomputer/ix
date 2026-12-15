@@ -167,6 +167,19 @@ attribute [circuit_noinline]
   Ix.Frontend.Parser.leadTermDelims
   Ix.Frontend.Parser.tacticCoreSimple
   Ix.Frontend.Parser.tacticCoreBinders
+  Ix.Frontend.Parser.tacticSeqCoreStep
+  Ix.Frontend.Parser.scanNextToken
+  Ix.Frontend.Parser.peekToken
+  Ix.Frontend.Parser.symbolFn
+  Ix.Frontend.Parser.identFn
+  Ix.Frontend.Parser.sepBy1IdentCommaFn
+  Ix.Frontend.Parser.optDerivingFn
+  Ix.Frontend.Parser.optDeclSigTypeFn
+  Ix.Frontend.Parser.matchDefaultTokenBytes
+  Ix.Frontend.Parser.parseNotationItemsLoop
+  Ix.Frontend.Parser.parseStructureOrClassDecl
+  Ix.Frontend.Parser.structFieldDeclFn
+  Ix.Frontend.Parser.rcasesPatAtomFn
   Ix.Frontend.Parser.trailNotationStep
   Ix.Frontend.Parser.trailAtomOpStep
   Ix.Frontend.Parser.updateParserEnvFromCommand
@@ -255,7 +268,9 @@ attribute [circuit_noinline]
   Ix.Frontend.Elab.decodeBinderNode
   Ix.Frontend.Elab.collectAutoImplicitGroups
   Ix.Frontend.processCommandPass1
+  Ix.Frontend.scanSyntaxRefsStep
   Ix.Frontend.scanSyntaxRefsMap
+  Ix.Frontend.scanPatternMapStep
   Ix.Frontend.scanPatternMap
   Ix.Frontend.extractDeclDepsMap
   Ix.Frontend.scheduleModuleDeclsMap
@@ -348,3 +363,26 @@ attribute [circuit_group "ixfe_hot_fast_arg"]    Ix.Frontend.Parser.defaultCanSt
 attribute [circuit_group "ixfe_hot_fast_infix"]  Ix.Frontend.Parser.lookupDefaultInfixOp?
 attribute [circuit_group "ixfe_hot_lead_term"]   Ix.Frontend.Parser.leadTermFn
 attribute [circuit_group "ixfe_hot_trail_term"]  Ix.Frontend.Parser.trailingTermLoop
+
+/-! ## Split Wide Parser Dispatchers (Keep Per-Chip Polynomial Nodes Under `stark-key` v6 u16 Limit) -/
+
+attribute [circuit_split_fastpath]
+  Ix.Frontend.Parser.leadTermDelims
+  Ix.Frontend.Parser.tacticCoreBinders
+  Ix.Frontend.Parser.leadTermLetHave
+  Ix.Frontend.Parser.leadTermFn
+  Ix.Frontend.Parser.tacticSeqCoreStep
+  Ix.Frontend.Parser.tacticCoreSimple
+  Ix.Frontend.Parser.leadTermQuantifier
+  Ix.Frontend.Parser.leadTermQuote
+  Ix.Frontend.Parser.trailAtomOpStep
+  Ix.Frontend.Parser.commandNonDeclFn
+  Ix.Frontend.Parser.commandWordFn
+  Ix.Frontend.Parser.commandStep
+  Ix.Frontend.Parser.lookupDefaultInfixOpCore
+  Ix.Frontend.Parser.matchDefaultAsciiOpBytes
+  Ix.Frontend.Parser.matchDefaultTokenBytes
+  Ix.Frontend.Parser.scanNextToken
+  Ix.Frontend.Parser.optDerivingFn
+  Ix.Frontend.Parser.optDeclSigTypeFn
+  Ix.Frontend.Elab.inferTypePure

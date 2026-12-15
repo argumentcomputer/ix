@@ -54,7 +54,7 @@ public def run : IO UInt32 := do
 
   -- 1c. Symmetric namespace groups
   checkHelp ix #["check", "--help"] ["kernel", "vm"]
-  checkHelp ix #["prove", "--help"] ["claim", "env", "binding"]
+  checkHelp ix #["prove", "--help"] ["claim", "env", "binding", "elab"]
   checkHelp ix #["env", "--help"] ["pack", "merge", "addr", "name"]
   checkHelp ix #["shard", "--help"] ["split", "refine", "graph", "claims"]
 
@@ -95,7 +95,8 @@ public def run : IO UInt32 := do
 
   -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]
-    ["--backend", "--aggr-mode", "--allow-custom-binding", "--binding-proof", "IX_TABLE_ADMISSION_CACHE=1"]
+    ["--backend", "--aggr-mode", "--allow-custom-binding", "--binding-proof",
+     "--allow-elab-claim", "--elab-proof", "--frontend-vk", "IX_TABLE_ADMISSION_CACHE=1"]
     ["--allow-legacy", "--l3-verifier", "--aiur-gl", "--aiur-chain", "--dev-srs",
      "table the kernel's executable admission admits"]
   checkHelp ix #["legacy", "verify", "--help"]
@@ -103,6 +104,7 @@ public def run : IO UInt32 := do
   checkHelp ix #["prove", "claim", "--help"] ["--backend", "--ixvm-compiled"]
   checkHelp ix #["prove", "env", "--help"] ["--backend", "--ixvm-compiled", "--compress", "--mode", "--profile", "--hops"]
   checkHelp ix #["prove", "binding", "--help"] ["--backend", "--ixvm-compiled"]
+  checkHelp ix #["prove", "elab", "--help"] ["ElabClaim", "--kind", "--frontend-artifact", "--frontend-circuit"]
   checkHelp ix #["check", "vm", "--help"] ["--backend", "--ixvm-compiled"]
   checkHelp ix #["aggregate", "--help"] ["--backend", "--ixvm-compiled", "--aggr-mode"]
 
