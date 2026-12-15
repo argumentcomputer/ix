@@ -105,3 +105,15 @@ leanOptions = { warningAsError = true }
 name = "ixvm-translate-check-all"
 root = "IxCCAiur.Translate.CheckAll"
 leanOptions = { warningAsError = true }
+
+# `Scripts/CheckIxvmChildKeys.lean` compiled: its `main` evaluates the fixed-child key
+# premise (`WireBridge.FixedChild.keyChecks`, including `!keyHasUnsegmentedRom`) and the
+# static policy on IxVM-C and aggregation-c key bytes, too slow to run interpreted on the
+# IxVM-C key. CI runs it on the keys `formal-keys --export` writes; `lake -d IxCCAiur env
+# lean Scripts/CheckIxvmChildKeys.lean` still elaborates the script on its own. The script
+# imports both `IxCCAiur.Compression.*` and root `Ix.*` modules, so it is built here.
+[[lean_exe]]
+name = "check-ixvm-child-keys"
+srcDir = ".."
+root = "Scripts.CheckIxvmChildKeys"
+leanOptions = { warningAsError = true }

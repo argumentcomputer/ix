@@ -793,19 +793,31 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   let address ← StoreIO.toIO (Store.write bytes)
   return some (address, bytes)
 
-/-- Minimum manifest shard count before multi-shard `ix prove --aggregate`
-automatically amortizes role-binding validation into one `Binding` proof plus a
-root discharge join (shapes 13–14). Smaller partitions (`< 8` shards, e.g.
-`Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step unless
-`--binding-proof` is passed explicitly. -/
+/-- Minimum manifest shard count before multi-shard `ix prove --aggregate` on
+IxVM-A automatically amortizes role-binding validation into one `Binding` proof
+plus a root discharge join (shapes 13–14). Smaller IxVM-A partitions (`< 8`
+shards, e.g. `Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step
+unless `--binding-proof` is passed explicitly: IxVM-A validates each role group
+lazily and keeps native reduction, so in-claim validation stays cheap there. -/
 def autoBindingMinShards : Nat := 8
+
+/-- The same threshold on the compiled IxVM-C route: every multi-shard
+partition. A claim with an assumption tree that validates its binding in-claim
+(validator 3) runs without native `Int`/`BitVec`/`String` reduction, and from
+its first assumed `Nat`-operation role on without native `Nat` reduction either
+(`ClaimVerify.validatorAllowsNativePrims`, `ClaimVerify.planInterleavedLoopCircuit`),
+so its cost grows with the literals it reduces. A single-shard manifest has no
+such claim. -/
+def autoBindingMinShardsCompiled : Nat := 2
 
 /-- Whether multi-shard `ix prove --aggregate`/`--lanes`/`--compress` should
 automatically prove (or reuse) a single `Binding` proof so leaf shards assume
-their role binding and the aggregate root discharges it once (shapes 13–14). -/
+their role binding and the aggregate root discharges it once (shapes 13–14).
+`compiledIxvm` selects the IxVM-C threshold (`autoBindingMinShardsCompiled`). -/
 def shouldAutoAmortizeBinding (shardCount : Nat)
-    (explicitBindingProof noAssumeBinding : Bool) : Bool :=
-  shardCount ≥ autoBindingMinShards && !explicitBindingProof && !noAssumeBinding
+    (explicitBindingProof noAssumeBinding : Bool) (compiledIxvm : Bool := false) : Bool :=
+  shardCount ≥ (if compiledIxvm then autoBindingMinShardsCompiled else autoBindingMinShards) &&
+    !explicitBindingProof && !noAssumeBinding
 
 private def lanesShardIndexDir : IO System.FilePath := do
   match ← IO.getEnv "AIUR_LANES_CACHE_DIR" with
@@ -884,6 +896,31 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
     IO.eprintln s!"[aiur aggregate] binding proof {addr} verified and cached"
     return some (addr, bytes)
 
+/-- No binding proof and none proved automatically: every claim validates the
+role binding itself (validator 3). On IxVM-C a multi-shard partition then has
+claims with an assumption tree, which run without native `Int`/`BitVec`/`String`
+reduction and, from their first assumed `Nat`-operation role on, without native
+`Nat` reduction (`ClaimVerify.validatorAllowsNativePrims`,
+`ClaimVerify.planInterleavedLoopCircuit`): their cost grows with the literals
+they reduce, and on real environments they exceed the record ceiling. Refuse
+before any claim runs, naming `ix prove-binding`; with `--no-assume-binding`
+the user asked for it, so only warn. IxVM-A validates role groups lazily with
+native reduction and is unaffected. -/
+private def noBindingProof (p : Cli.Parsed) (ctx : Context) (ixe : String) (shardCount : Nat) :
+    IO (Option (Address × ByteArray)) := do
+  if ctx.compiledIxvm && shardCount > 1 then
+    if p.hasFlag "no-assume-binding" then
+      IO.eprintln s!"[aiur aggregate] warning: --no-assume-binding on IxVM-C: each of the \
+        {shardCount} claims validates the role binding itself, without native Nat reduction \
+        once it assumes a Nat-operation role; such claims can exceed the record ceiling"
+    else
+      throw (IO.userError s!"IxVM-C: {shardCount} shards and no binding proof, so every claim \
+        would validate the role binding itself, without native Nat reduction once it assumes a \
+        Nat-operation role. Prove the binding once with `ix prove-binding {ixe} --out \
+        binding.proof` and pass `--binding-proof binding.proof`, or pass --no-assume-binding \
+        to validate it in every claim anyway")
+  return none
+
 /-- `--lanes`/`--aggregate`: the aggregate controller legacy proves with,
 and its fold: claims join directly and only the root is wrapped. The root it
 returns is accepted only after `accept`, then printed and passed to
@@ -926,10 +963,10 @@ def runController (p : Cli.Parsed)
       | some b => pure (some b)
       | none =>
         if shouldAutoAmortizeBinding manifestView.shards.size false
-            (p.hasFlag "no-assume-binding") then
+            (p.hasFlag "no-assume-binding") ctx.compiledIxvm then
           autoBindingProof p ctx env options manifestView.shards.size
         else
-          pure none
+          noBindingProof p ctx ixe manifestView.shards.size
     IO.FS.withTempDir fun scratch => do
       let out := ((p.flag? "out-ixes").map (·.as! String)).getD (scratch / "proven.ixes").toString
       let config : FormalProver.LaneConfig := {
