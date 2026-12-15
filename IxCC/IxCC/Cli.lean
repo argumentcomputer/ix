@@ -339,9 +339,9 @@ structure Options where
     (neither shape nor grounding enforced; required for loops outside shape). -/
   certLevel : X86.Exe.Cert.CertLevel := .grounded
   certLevelExplicit : Bool := false
-  /-- `--isa base|v3`: the selection target, threaded through the producer and the replay, and
-  a requirement every verified artifact must meet; `none` (not given) selects for the base target
-  and requires nothing. -/
+  /-- `--isa base|modern|avx512`: the selection profile, threaded through the producer and the
+  replay, and a requirement every verified artifact must meet; `none` (not given) selects for the
+  base profile and requires nothing. -/
   isa : Option Xv.Select.IsaTarget := none
   /-- The kernel-limit flags as given, in order (`settingsOf`). -/
   kernel : List (Ix.Kernel.Host.Setting × String) := []
@@ -352,16 +352,16 @@ def usage : String :=
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
     "      [--rc auto|on|off] [--no-opt] [--experimental [--split-recheck] [--check-ct]] [--nat-cells]",
-    "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] [--isa base|v3]",
+    "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] [--isa base|modern|avx512]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--no-embed-cert | --cert-mode 01|02] [--machine|--stdin] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [--experimental [--split-recheck] [--check-ct]] [--stdin]",
-    "      [--isa base|v3]",
+    "      [--isa base|modern|avx512]",
     "      [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
     "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
-    "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] [--stats]",
+    "      [--expect-target ADDR] [--expect-env ADDR] [--isa base|modern|avx512] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all; natcells (with --nat-cells only)",
     "defaults: --rc auto (certified zero-RC/plain-RC; --rc on strict, --rc off legacy immortal)",
     "      and certified validated Lir SSA optimization enabled (OptReplay, ixcc/opt-cert/1 or",
@@ -384,12 +384,13 @@ def usage : String :=
     "  --split-recheck replays the back half per function (Recheck.Split) instead of monolithically;",
     "  --check-ct runs the constant-time taint checker on the compiled object's root exports (X86.Ct;",
     "      not the executable's shell, not re-run by verify-exe, ISA not bound);",
-    "--isa base|v3 selects for the x86-64 baseline (the default) or x86-64-v3 (BMI2/ADX) and refuses a",
-    "      certificate whose replayed program runs an instruction outside the target; routes that do not",
-    "      select for a target (plain RC without --opt, --stdin) are refused past an explicit",
-    "      --isa base, noted on standard error by default; --isa v3 --exe needs --no-embed-cert;",
-    "      every command reports the tier the replayed program requires (requires: x86-64 base or",
-    "      x86-64-v3); verify-exe --isa base|v3 refuses an executable that requires more;",
+    "--isa base|modern|avx512 selects x86_64-base (default), x86_64-modern (Broadwell+/Zen 1+:",
+    "      BMI2/ADX/AVX2/AES-NI/PCLMULQDQ), or x86_64-avx512 (Ice Lake+/Zen 4+) and refuses a",
+    "      certificate whose replayed program runs an instruction outside the profile; routes that do",
+    "      not select for a profile (plain RC without --opt, --stdin) are refused past an explicit",
+    "      --isa base, noted on standard error by default; --isa modern|avx512 --exe needs",
+    "      --no-embed-cert; every command reports the profile the replayed program requires",
+    "      (requires: x86_64-base, x86_64-modern, or x86_64-avx512); verify-exe --isa refuses more;",
     "thread-exe is not available (worker objects are not certificate-replayed);",
 
     "--exe embeds the .ix.cert certificate by default (--embed-cert names the default): it records the",
@@ -521,8 +522,9 @@ def parseRest (o : Options) : List String → Except String Options
   | "--isa" :: t :: rest =>
     match t with
     | "base" => parseRest { o with isa := some .base } rest
-    | "v3" => parseRest { o with isa := some .v3 } rest
-    | _ => throw s!"--isa takes base or v3, not {t}"
+    | "modern" => parseRest { o with isa := some .modern } rest
+    | "avx512" => parseRest { o with isa := some .avx512 } rest
+    | _ => throw s!"--isa takes base, modern, or avx512, not {t}"
   | "--stack" :: n :: rest =>
     match n.toNat? with
     | some b => parseRest { o with layout := { o.layout with stack := b }, layoutGiven := true } rest
@@ -603,16 +605,16 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     throw "--nat-cells takes only CLOSURE [--equations FILE] [--root ...]... \
       [--grounded|--replay-only] [-o OUT.o] [--cert FILE] [--emit-cert FILE] [--no-opt] \
       [--exe FILE [--embed-cert|--no-embed-cert] [--stack BYTES] [--region BYTES]] \
-      [--rc auto|on] [--isa base|v3] [--dump-ir natcells]"
+      [--rc auto|on] [--isa base|modern|avx512] [--dump-ir natcells]"
   if !o.natCells && o.dumps.contains "natcells" then
     throw "--dump-ir natcells applies only with --nat-cells"
   if cmd == .compile && lvl == .grounded && o.machine then
     throw s!"the grounded level (the default) refuses --machine (HOOK (b) grounding covers plain \
       and standard-input executables only); {shapeOnlyHint}"
-  if o.isa == some .v3 && o.embedCert && !o.natCells then
-    throw "--isa v3 cannot embed a certificate in --exe (the .ix.cert trailer does not record the \
-      target, and verify-exe replays for the base target); pass --no-embed-cert for an executable \
-      with no certificate and no end-to-end claim"
+  if (o.isa == some .modern || o.isa == some .avx512) && o.embedCert && !o.natCells then
+    throw "--isa modern|avx512 cannot embed a certificate in --exe (the .ix.cert trailer does not \
+      record a non-base profile, and verify-exe replays for the base profile); pass \
+      --no-embed-cert for an executable with no certificate and no end-to-end claim"
 
   if o.expectTarget.isSome || o.expectEnv.isSome then
     throw "--expect-target and --expect-env apply to verify-exe"
@@ -638,7 +640,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
         o.checkCt || o.experimental || o.machine || o.stdin || o.embedCert ||
         o.noEmbedCert || o.certModeExplicit then
       throw "verify-exe --nat-cells accepts only FILE [--closure FILE] [--equations FILE] \
-        [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|v3] \
+        [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|modern|avx512] \
         [--grounded|--replay-only] [--expect-target ADDR] [--expect-env ADDR] [--stats] \
         and kernel limits"
     pure o
@@ -649,7 +651,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
         o.machine || o.stdin || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
       throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
         [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] \
-        [--expect-target ADDR] [--expect-env ADDR] [--isa base|v3] [--stats] and kernel limits"
+        [--expect-target ADDR] [--expect-env ADDR] [--isa base|modern|avx512] [--stats] and kernel limits"
     pure o
 
 def parse : List String → Except String Options
@@ -1682,10 +1684,11 @@ def wordArgsArtStatusLine : String :=
     Tier1/Tier2; IxCC.Correct.checkArtifactGroundedExtW_rc_direct, \
     checkArtifactGroundedExtW_rcOpt_direct)"
 
-/-- Honest user-facing status line for each enforced certification level. -/
+/-- Short CLI flag name for each published x86-64 profile. -/
 def isaName : Xv.Select.IsaTarget → String
   | .base => "base"
-  | .v3 => "v3"
+  | .modern => "modern"
+  | .avx512 => "avx512"
 
 /-- The tier the replayed program needs (`Exe.Cert.requiredIsaOf`), as `verify-exe`,
 `check-cert` and `compile` report it. -/
@@ -1704,10 +1707,10 @@ flag of the weaker level that would accept it named (`withLevelHint`). -/
 def stepLevel {α : Type} (lvl : X86.Exe.Cert.CertLevel) (x : Except Err α) : Except Failure α :=
   stepE .declined (x.mapError (withLevelHint lvl))
 
-/-- `compile`'s check of a build against its tier (`--isa`, base by default). The routes that
-select for a target meet it by construction; the others (plain RC without `--opt`, standard
+/-- `compile`'s check of a build against its profile (`--isa`, base by default). The routes that
+select for a profile meet it by construction; the others (plain RC without `--opt`, standard
 input) select with BMI2 `mulx`. An explicit `--isa` the build exceeds is refused; a
-default build that needs x86-64-v3 is kept, with the note returned for standard error. -/
+default build that needs `x86_64-modern` is kept, with the note returned for standard error. -/
 def tierCheck (o : Options) (p : X86.Program) : Except Failure (Option String) := do
   let req := Exe.Cert.requiredIsaOf p
   let tier := o.isa.getD .base
@@ -1718,7 +1721,7 @@ def tierCheck (o : Options) (p : X86.Program) : Except Failure (Option String) :
         select for the target)")
   else
     pure (some s!"ixcc: note: this build requires {req.render}; its route does not select for \
-      the default x86-64 base target (pass --isa v3 to accept this explicitly)")
+      the default x86_64-base profile (pass --isa modern to accept this explicitly)")
 
 /-- A certification line as printed for an `--exe` build: under `--no-embed-cert` the
 executable carries no certificate, so the line leads with that fact and states the level's
@@ -2058,8 +2061,8 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         else
           SrcShape.Produce.produceAllT art.src (art.src.roots.map (·.2))
       let shapeBytes := Shape.Codec.encode sc
-      let isaV3 := o.isa == some .v3
-      let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaV3
+      let isaNonBase := o.isa == some .modern || o.isa == some .avx512
+      let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaNonBase
         certBytes art o.layout envBytes eqBytes shapeBytes
       let vg ← Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits
       pure (certBytes, art, some shipped, isOpt, some claim, some vg.abi)

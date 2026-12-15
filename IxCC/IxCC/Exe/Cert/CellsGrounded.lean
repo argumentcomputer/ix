@@ -416,8 +416,8 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
   let cfgBase := Recheck.Config.forInput selCfg lib.input
   let cfg : Recheck.Config := {
     cfgBase with
-    isa := if payload.isaV3 then some .v3 else some .base
-    requireIsa := if payload.isaV3 then some .v3 else none
+    isa := if payload.isaV3 then some .modern else some .base
+    requireIsa := if payload.isaV3 then some .modern else none
   }
   let (cert, art) ← replayCellsGrounded payload.isOpt cfg lib payload.certBytes ll
   let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
@@ -676,8 +676,8 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
   exact ⟨{
     coreSz, payloadBytes, payload, envBytes, eqRaw, hints, inp0, lib
     cfg := { Recheck.Config.forInput { names := payload.rootNames } lib.input with
-      isa := if payload.isaV3 then some .v3 else some .base
-      requireIsa := if payload.isaV3 then some .v3 else none }
+      isa := if payload.isaV3 then some .modern else some .base
+      requireIsa := if payload.isaV3 then some .modern else none }
     ce, root0, rootAddr, rootCId, res
     extract := hext
     decodePayload := hdec

@@ -328,20 +328,20 @@ private def inPlaceMapProg : Lir.Program :=
 
 private def checkIsaPair (p : Lir.Program) (args : List Word) (mem : X86.Memory)
     (expectedMuls : Nat) : Bool :=
-  match Select.Proof.selectWith .v3 p, Select.Proof.selectWith .base p with
-  | .ok vpV3, .ok vpBase =>
-      -- `.v3` emits BMI2 `mulxVRM .w64` (zero legacy `mulM`)
-      countOp vpV3 (fun o => o == X86.Op.mulxVRM .w64) == expectedMuls &&
-      countOp vpV3 (fun o => o == X86.Op.mulM .w64) == 0 &&
-      -- `.base` emits strictly portable x86-64-v1 `mulM .w64` (zero `mulxVRM`)
+  match Select.Proof.selectWith .modern p, Select.Proof.selectWith .base p with
+  | .ok vpModern, .ok vpBase =>
+      -- `.modern` emits BMI2 `mulxVRM .w64` (zero legacy `mulM`)
+      countOp vpModern (fun o => o == X86.Op.mulxVRM .w64) == expectedMuls &&
+      countOp vpModern (fun o => o == X86.Op.mulM .w64) == 0 &&
+      -- `.base` emits strictly portable `x86_64-base` `mulM .w64` (zero `mulxVRM`)
       countOp vpBase (fun o => o == X86.Op.mulxVRM .w64) == 0 &&
       countOp vpBase (fun o => o == X86.Op.mulM .w64) == expectedMuls &&
       progAllowsIsa .base vpBase &&
-      -- `.v3` emits non-base BMI2; `.base` passes Ring-0 `allBaseIsa` + `isRing0Scalar` admission
-      lowerAndCheck vpV3 args.length (fun x86p => !x86p.allBaseIsa) &&
+      -- `.modern` emits non-base BMI2; `.base` passes Ring-0 `allBaseIsa` + `isRing0Scalar` admission
+      lowerAndCheck vpModern args.length (fun x86p => !x86p.allBaseIsa) &&
       lowerAndCheck vpBase args.length (fun x86p => x86p.allBaseIsa && x86p.isRing0Scalar) &&
-      -- Bit-exact evaluation parity for both `.v3` and `.base`
-      sameDoneVal (Xv.eval vpV3 100 args mem Region.ctx) (Lir.eval p 100 args mem Region.ctx) &&
+      -- Bit-exact evaluation parity for both `.modern` and `.base`
+      sameDoneVal (Xv.eval vpModern 100 args mem Region.ctx) (Lir.eval p 100 args mem Region.ctx) &&
       sameDoneVal (Xv.eval vpBase 100 args mem Region.ctx) (Lir.eval p 100 args mem Region.ctx)
   | _, _ => false
 

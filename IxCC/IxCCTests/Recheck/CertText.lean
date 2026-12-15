@@ -249,12 +249,12 @@ def defaultVerdictOk (noEmbed : Bool) (code : UInt32) (out : String) : Bool :=
     | none => false
 
 #guard defaultVerdictOk false 1 "certification: replay-only (…)"
-#guard defaultVerdictOk false 0 "x\ncertification: grounded (…)\nrequires: x86-64 base"
-#guard !defaultVerdictOk false 0 "x\ncertification: grounded, trap-allowing (…)\nrequires: x86-64 base"
+#guard defaultVerdictOk false 0 "x\ncertification: grounded (…)\nrequires: x86_64-base"
+#guard !defaultVerdictOk false 0 "x\ncertification: grounded, trap-allowing (…)\nrequires: x86_64-base"
 #guard !defaultVerdictOk false 0 "certification: replay-only (shape and grounding NOT enforced)"
 #guard !defaultVerdictOk false 0 "certification: shaped (HOOK (a) shape verified)"
 #guard !defaultVerdictOk false 0 "certification: kernel-checked source, output conditional, data result"
-#guard !defaultVerdictOk false 0 "requires: x86-64 base"
+#guard !defaultVerdictOk false 0 "requires: x86_64-base"
 #guard !defaultVerdictOk true 0 "certification: grounded (…)"
 #guard defaultVerdictOk true 0
   (Cli.qualifyNoEmbed true "certification: kernel-checked source, output unproved (…)")

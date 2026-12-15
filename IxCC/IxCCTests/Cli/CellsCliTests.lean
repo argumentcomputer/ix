@@ -62,8 +62,8 @@ private def zeroAddr64 : String :=
   fun o => o.natCells && o.embedCert && o.cert == some "foo.cert"
 
 #guard parseCheck
-  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--isa", "v3", "--exe", "foo"]
-  fun o => o.natCells && o.embedCert && o.isa == some .v3
+  ["compile", "foo.ixe", "--nat-cells", "--replay-only", "--isa", "modern", "--exe", "foo"]
+  fun o => o.natCells && o.embedCert && o.isa == some .modern
 
 -- Grounded Mode `0x03` `--nat-cells` (`--exe` with `--embed-cert`, default or `--grounded`).
 #guard parseCheck
@@ -75,9 +75,9 @@ private def zeroAddr64 : String :=
   fun o => o.natCells && o.effectiveCertLevel == .grounded && o.embedCert
 
 #guard parseCheck
-  ["compile", "foo.ixe", "--nat-cells", "--certified", "--no-opt", "--isa", "v3", "--exe", "foo"]
+  ["compile", "foo.ixe", "--nat-cells", "--certified", "--no-opt", "--isa", "modern", "--exe", "foo"]
   fun o => o.natCells && o.effectiveCertLevel == .grounded && !o.opt &&
-    o.isa == some .v3 && o.embedCert
+    o.isa == some .modern && o.embedCert
 
 -- `check-cert --nat-cells --cert`.
 #guard parseCheck
@@ -92,9 +92,9 @@ private def zeroAddr64 : String :=
 
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells", "--grounded", "--expect-target", zeroAddr64,
-    "--expect-env", zeroAddr64, "--isa", "v3", "--stats"]
+    "--expect-env", zeroAddr64, "--isa", "modern", "--stats"]
   fun o => o.natCells && o.closure.isNone && o.effectiveCertLevel == .grounded &&
-    o.expectTarget.isSome && o.expectEnv.isSome && o.isa == some .v3 && o.stats
+    o.expectTarget.isSome && o.expectEnv.isSome && o.isa == some .modern && o.stats
 
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe"]
@@ -103,9 +103,9 @@ private def zeroAddr64 : String :=
 
 #guard parseCheck
   ["verify-exe", "foo", "--nat-cells", "--closure", "foo.ixe", "--cert", "foo.cert",
-    "--root", "main", "--stack", "65536", "--region", "1048576", "--isa", "v3"]
+    "--root", "main", "--stack", "65536", "--region", "1048576", "--isa", "avx512"]
   fun o => o.natCells && o.cert == some "foo.cert" && o.roots == ["main"] &&
-    o.layout.stack == 65536 && o.layout.region == 1048576 && o.isa == some .v3
+    o.layout.stack == 65536 && o.layout.region == 1048576 && o.isa == some .avx512
 
 -- Fail-closed refusals.
 #guard isErr (Cli.parse ["compile", "foo.ixe", "--nat-cells", "-o", "foo.o"])

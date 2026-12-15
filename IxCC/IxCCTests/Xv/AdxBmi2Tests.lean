@@ -18,15 +18,15 @@ import IxCCTests.Lir.Region
 
 End-to-end positive, negative, fallback (`.base`), and axiom-fence `#guard`
 controls covering all four verified P3 passes:
-1. **BMI2 Shifts & Rotates** (`Rules.upgradeBmi2Program` / `selectStmtWith .v3`):
+1. **BMI2 Shifts & Rotates** (`Rules.upgradeBmi2Program` / `selectStmtWith .modern`):
    - `rorxRMi` (32-bit & 64-bit, `.ror` & `.rol` complement) and `shlxVRM` / `shrxVRM` / `sarxVRM`
-     emitted on `.v3` with 0 legacy `ror`/`rol`/`shl`/`shr`/`sar`, vs 100% `.base` fallback.
-2. **ADX Dual-Carry Chains** (`CarryChain.optProgramWith .v3`):
+     emitted on `.modern` with 0 legacy `ror`/`rol`/`shl`/`shr`/`sar`, vs 100% `.base` fallback.
+2. **ADX Dual-Carry Chains** (`CarryChain.optProgramWith .modern`):
    - Independent parallel 2-chain `addCarry64` blocks fuse into interleaved `test + adcx/adox`
      single `.chain` (both register-addend and `.zero`-seeded `adc 0` dual chains), with
      `.base` fallback keeping `progAllowsIsa .base = true`.
-3. **SSSE3 `pshufb` Byte-Aligned 32-Bit Lane Rotates** (`RegSimd.optProgramWith .v3`):
-   - Multi-round 4×32-bit ARX blocks emit `pshufb` (8/16/24-bit rotates) on `.v3` with strictly
+3. **SSSE3 `pshufb` Byte-Aligned 32-Bit Lane Rotates** (`RegSimd.optProgramWith .modern`):
+   - Multi-round 4×32-bit ARX blocks emit `pshufb` (8/16/24-bit rotates) on `.modern` with strictly
      fewer vector instructions than `.base` (0 `pshufb` on `.base`), passing `validateVecSlice`
      and full backend lowering.
 4. **Translation-Validated Local Intra-Block DAG Scheduler** (`Schedule.optProgram`):
@@ -132,7 +132,7 @@ private def checkBmi2 : Bool :=
       progAllowsIsa .base vpBase &&
       countOp vpBase (fun o => o.mn == .rorx || o.mn == .shlx || o.mn == .shrx || o.mn == .sarx) == 0 &&
       -- v3 upgrades all 4 constant rotates to rorx and all 6 variable shifts to shlx/shrx/sarx
-      progAllowsIsa .v3 vpV3 &&
+      progAllowsIsa .modern vpV3 &&
       countOp vpV3 (fun o => o.mn == .rorx) == 4 &&
       countOp vpV3 (fun o => o.mn == .shlx) == 2 &&
       countOp vpV3 (fun o => o.mn == .shrx) == 2 &&
@@ -148,7 +148,7 @@ private def checkBmi2 : Bool :=
 /-! ## 2. ADX Dual-Carry Chains (`adcx` + `adox` interleaved) + `.base` fallback -/
 
 /-- Dual 2-limb independent carry chains (`boundNeed = 1 + 4*2 + 1 = 10 ≤ 11`; chain 1 carries out
-via `setb`, chain 2 wraps mod 2^128 without trailing `setb`), exercising `CarryChain.optProgramWith .v3`
+via `setb`, chain 2 wraps mod 2^128 without trailing `setb`), exercising `CarryChain.optProgramWith .modern`
 vs `.base` fallback and full backend lowering. -/
 private def dualCarryXvProg : VProgram :=
   let addMR := CarryChain.addMR64
@@ -193,12 +193,12 @@ private def dualCarryMem : X86.Memory :=
     0x8000000000000001, 1
   ]
 
-private def dualAdxV3 : VProgram := CarryChain.optProgramWith .v3 dualCarryXvProg
+private def dualAdxV3 : VProgram := CarryChain.optProgramWith .modern dualCarryXvProg
 private def dualAdxBase : VProgram := CarryChain.optProgramWith .base dualCarryXvProg
 
 #guard progAllowsIsa .base dualAdxBase == true
 #guard countOp dualAdxBase (fun o => o.mn == .adcx || o.mn == .adox) == 0
-#guard progAllowsIsa .v3 dualAdxV3 == true
+#guard progAllowsIsa .modern dualAdxV3 == true
 #guard countOp dualAdxV3 (fun o => o.mn == .adcx) == 2
 #guard countOp dualAdxV3 (fun o => o.mn == .adox) == 2
 #guard lowerAndCheck dualAdxBase 1 == true
@@ -240,7 +240,7 @@ private def zeroSeededMem : X86.Memory :=
 
 private def zeroSeededV3 : VProgram := CarryChain.optAdxProgram zeroSeededDualProg
 
-#guard progAllowsIsa .v3 zeroSeededV3 == true
+#guard progAllowsIsa .modern zeroSeededV3 == true
 #guard countOp zeroSeededV3 (fun o => o.mn == .adcx) == 2
 #guard countOp zeroSeededV3 (fun o => o.mn == .adox) == 2
 #guard lowerAndCheck zeroSeededV3 1 == true
@@ -310,7 +310,7 @@ private def windowedAdxProg : VProgram :=
   { funcs := #[{ name := "windowed_adx", conv := .sysvExport "windowed_adx",
                  params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
-private def windowedAdxV3 : VProgram := CarryChain.optProgramWith .v3 windowedAdxProg
+private def windowedAdxV3 : VProgram := CarryChain.optProgramWith .modern windowedAdxProg
 private def windowedAdxBase : VProgram := CarryChain.optProgramWith .base windowedAdxProg
 
 private def checkWindowedAdx : Bool :=
@@ -320,7 +320,7 @@ private def checkWindowedAdx : Bool :=
     | .ok (v0, m0), .ok (v1, m1) =>
         v0 == v1 && m0.read .w64 (Region.heap + 64) == m1.read .w64 (Region.heap + 64)
     | _, _ => false
-  progAllowsIsa .v3 windowedAdxV3 &&
+  progAllowsIsa .modern windowedAdxV3 &&
   countOp windowedAdxBase (fun o => o.mn == .adcx || o.mn == .adox) == 0 &&
   countOp windowedAdxV3 (fun o => o.mn == .adcx) == 2 &&
   countOp windowedAdxV3 (fun o => o.mn == .adox) == 2 &&
@@ -374,7 +374,7 @@ private def checkWindowedZeroAdx : Bool :=
     | .ok (v0, m0), .ok (v1, m1) =>
         v0 == v1 && m0.read .w64 (Region.heap + 48) == m1.read .w64 (Region.heap + 48)
     | _, _ => false
-  progAllowsIsa .v3 windowedZeroV3 &&
+  progAllowsIsa .modern windowedZeroV3 &&
   countOp windowedZeroV3 (fun o => o.mn == .adcx) == 2 &&
   countOp windowedZeroV3 (fun o => o.mn == .adox) == 2 &&
   lowerAndCheck windowedZeroV3 1 &&
@@ -449,7 +449,7 @@ private def movMR32 (base : VReg) (disp : Int32) (src : VReg) : Inst VReg :=
   .op { mn := .mov, w := .w32, form := .MR } [] [.m (am base disp), .r src]
 
 /-- Build an `nRounds`-round 4-lane ARX slice exercising 16-bit and 8-bit rotates
-(`pshufb` profitable on `.v3`, 4-inst SSE2 shift/or fallback on `.base`). -/
+(`pshufb` profitable on `.modern`, 4-inst SSE2 shift/or fallback on `.base`). -/
 private def mkPshufbBenchProg (nRounds : Nat) : VProgram :=
   let initLoads : List (Inst VReg) :=
     [movRM32 10 0 0, movRM32 11 0 4, movRM32 12 0 8, movRM32 13 0 12,
@@ -492,7 +492,7 @@ private def sameMemory (m1 m2 : X86.Memory) (nWords : Nat) : Bool :=
 private def checkPshufb : Bool :=
   let orig := mkPshufbBenchProg 8
   let vpBase := RegSimd.optProgramWith .base orig
-  let vpV3 := RegSimd.optProgramWith .v3 orig
+  let vpV3 := RegSimd.optProgramWith .modern orig
   let nBase := totalVecInsts vpBase
   let nV3 := totalVecInsts vpV3
   let nPshufbBase := countVec vpBase fun | .vbin .pshufb _ _ => true | _ => false
@@ -542,7 +542,7 @@ private def mkPshufb24Prog (nRounds : Nat) : VProgram :=
 private def checkPshufb24 : Bool :=
   let orig := mkPshufb24Prog 10
   let vpBase := RegSimd.optProgramWith .base orig
-  let vpV3 := RegSimd.optProgramWith .v3 orig
+  let vpV3 := RegSimd.optProgramWith .modern orig
   let nBase := totalVecInsts vpBase
   let nV3 := totalVecInsts vpV3
   let nPshufbV3 := countVec vpV3 fun | .vbin .pshufb _ _ => true | _ => false

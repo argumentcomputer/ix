@@ -115,14 +115,15 @@
           # `.cargo/config.toml` selects `-Ctarget-cpu=native`.
           #
           # crane keeps that config file in the source, so the sandboxed build
-          # overrides it with one fixed baseline. x86-64-v3 (AVX2) runs on any
-          # x86-64 machine from the last decade; x86-64-v4 would need AVX-512,
-          # which most current Intel client CPUs lack. Every machine builds the
-          # same store path, so local builds can substitute CI's from Cachix.
+          # overrides it with one fixed baseline: `x86_64-modern` (Broadwell
+          # 2014+ / Zen 1 2017+, adding ADX, AES-NI, and PCLMULQDQ to AVX2/BMI2
+          # without requiring AVX-512, which most Intel client CPUs lack). Every
+          # machine builds the same store path, so local builds can substitute
+          # CI's from Cachix.
           craneArgs =
             pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
-              # Environment form of the `build.rustflags` key the config file sets
-              CARGO_BUILD_RUSTFLAGS = "-Ctarget-cpu=x86-64-v3";
+              # Environment form of the `build.rustflags` key the config file sets (`x86_64-modern`)
+              CARGO_BUILD_RUSTFLAGS = "-Ctarget-cpu=x86-64-v3 -Ctarget-feature=+adx,+aes,+pclmulqdq";
             }
             // {
               inherit src;

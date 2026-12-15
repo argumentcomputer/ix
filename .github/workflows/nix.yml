@@ -127,7 +127,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_nix == 'true'
     env:
-      RUSTFLAGS: -Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni
+      RUSTFLAGS: -Ctarget-cpu=x86-64-v4 -Ctarget-feature=+adx,+aes,+pclmulqdq,+sha,+avx512vbmi,+avx512vbmi2,+avx512bitalg,+avx512vpopcntdq,+avx512vnni,+avx512ifma,+gfni,+vaes,+vpclmulqdq
     runs-on: runs-on=${{ github.run_id }}-nix-test-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=150gb/sticky=nix-x86-64-v4:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:

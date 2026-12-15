@@ -16,10 +16,12 @@ inputs:
     required: false
   codegen:
     description: >-
-      Rust code generation: `native` for the runner CPU (benchmarks on one
-      exact instance type), `portable` for the x86-64-v4 baseline shared by
-      every CI instance family, `generic` for tools such as Valgrind that
-      cannot decode AVX-512.
+      Rust code generation profile: `native` for the runner CPU (benchmarks on
+      one exact instance type), `avx512` (or legacy alias `portable`) for the
+      `x86_64-avx512` baseline shared by every CI instance family (`r7i`/`r8i`/
+      `r7a`/`r8a`), `modern` for `x86_64-modern` (Broadwell+/Zen 1+), or `base`
+      (or legacy alias `generic`) for tools such as Valgrind that cannot decode
+      AVX-512.
     required: false
     default: native
 
@@ -82,34 +84,63 @@ runs:
       shell: bash
       run: echo "CFLAGS=-std=gnu17${CFLAGS:+ $CFLAGS}" >> "$GITHUB_ENV" # zizmor: ignore[github-env]
 
-    - name: Validate codegen mode
+    - name: Validate codegen mode and resolve profile
+      id: profile
       shell: bash
       env:
         IX_CODEGEN: ${{ inputs.codegen }}
       run: |
         case "$IX_CODEGEN" in
-          native|portable|generic) ;;
-          *) echo "::error::codegen must be native, portable, or generic; got $IX_CODEGEN"; exit 1 ;;
+          native)
+            echo "rustflags=-Ctarget-cpu=native" >> "$GITHUB_OUTPUT"
+            echo "cache_prefix=r8i-native" >> "$GITHUB_OUTPUT"
+            echo "check_profile=native" >> "$GITHUB_OUTPUT"
+            ;;
+          portable|avx512)
+            echo "rustflags=-Ctarget-cpu=x86-64-v4 -Ctarget-feature=+adx,+aes,+pclmulqdq,+sha,+avx512vbmi,+avx512vbmi2,+avx512bitalg,+avx512vpopcntdq,+avx512vnni,+avx512ifma,+gfni,+vaes,+vpclmulqdq" >> "$GITHUB_OUTPUT"
+            echo "cache_prefix=x86_64-avx512" >> "$GITHUB_OUTPUT"
+            echo "check_profile=avx512" >> "$GITHUB_OUTPUT"
+            ;;
+          modern)
+            echo "rustflags=-Ctarget-cpu=x86-64-v3 -Ctarget-feature=+adx,+aes,+pclmulqdq" >> "$GITHUB_OUTPUT"
+            echo "cache_prefix=x86_64-modern" >> "$GITHUB_OUTPUT"
+            echo "check_profile=modern" >> "$GITHUB_OUTPUT"
+            ;;
+          generic|base)
+            echo "rustflags=-Ctarget-cpu=x86-64" >> "$GITHUB_OUTPUT"
+            echo "cache_prefix=x86_64-base" >> "$GITHUB_OUTPUT"
+            echo "check_profile=base" >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            echo "::error::codegen must be native, avx512/portable, modern, or base/generic; got $IX_CODEGEN"
+            exit 1
+            ;;
         esac
 
     # CI jobs draw from several instance families (Intel Sapphire, Emerald,
     # and Granite Rapids; AMD Zen 4 and 5) so Spot has more than one pool to
     # fill from, and a binary built on one may run on another from the same
     # sticky cache. Neither vendor's native feature set contains the other's
-    # (Zen emits SSE4A, which Intel traps on), so `portable` pins the measured
-    # intersection: x86-64-v4 covers every AVX-512 subset Plonky3 uses,
-    # +avx512vbmi2 keeps its VPSHRDQ interleave and +gfni LLVM's byte-shift
-    # lowering. Fail fast if RunsOn hands out a host below that baseline.
-    - name: Require the portable baseline CPU features
-      if: inputs.codegen == 'portable'
+    # (Zen emits SSE4A, which Intel traps on), so `x86_64-avx512` (`portable`)
+    # pins their full shared hardware intersection (Ice Lake+ / Zen 4+) and
+    # `x86_64-modern` pins the Broadwell+ / Zen 1+ desktop/cloud baseline.
+    - name: Require CPU features for selected profile
+      if: steps.profile.outputs.check_profile == 'avx512' || steps.profile.outputs.check_profile == 'modern'
       shell: bash
+      env:
+        IX_PROFILE: ${{ steps.profile.outputs.check_profile }}
       run: |
         missing=()
-        for f in avx512f avx512bw avx512cd avx512dq avx512vl avx512_vbmi2 gfni; do
+        if [ "$IX_PROFILE" = "avx512" ]; then
+          required=(adx aes pclmulqdq sha_ni avx512f avx512bw avx512cd avx512dq avx512vl avx512vbmi avx512_vbmi2 avx512_bitalg avx512_vpopcntdq avx512_vnni avx512ifma gfni vaes vpclmulqdq)
+        else
+          required=(avx2 bmi1 bmi2 fma adx aes pclmulqdq)
+        fi
+        for f in "${required[@]}"; do
           grep -qw "$f" /proc/cpuinfo || missing+=("$f")
         done
         if [ ${#missing[@]} -gt 0 ]; then
-          echo "::error::Runner CPU lacks required feature(s): ${missing[*]}. Portable binaries target x86-64-v4 +avx512vbmi2,+gfni."
+          echo "::error::Runner CPU lacks required feature(s) for x86_64-$IX_PROFILE: ${missing[*]}."
           exit 1
         fi
 
@@ -117,8 +148,8 @@ runs:
       with:
         # Warnings are denied by the action's build.warnings default
         # (CARGO_BUILD_WARNINGS=deny). Explicit codegen keeps each CI cache
-        # tied to one CPU baseline. The generic target runs under Valgrind.
-        rustflags: ${{ inputs.codegen == 'native' && '-Ctarget-cpu=native' || (inputs.codegen == 'portable' && '-Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni' || '-Ctarget-cpu=x86-64') }}
+        # tied to one CPU profile. The base/generic profile runs under Valgrind.
+        rustflags: ${{ steps.profile.outputs.rustflags }}
         cache: ${{ inputs.use-github-cache }}
-        cache-key: ${{ inputs.codegen == 'native' && 'r8i-native' || (inputs.codegen == 'portable' && 'x86-64-v4' || 'x64-generic') }}-${{ inputs.cache-key }}
+        cache-key: ${{ steps.profile.outputs.cache_prefix }}-${{ inputs.cache-key }}
         cache-workspaces: ${{ inputs.cache-workspaces }}

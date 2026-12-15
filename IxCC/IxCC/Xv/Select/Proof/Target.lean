@@ -35,7 +35,10 @@ private theorem toArray_map_toList {α β : Type} (f : α → β) (a : Array α)
 private theorem retargetBlock_base : retargetBlock .base = demoteMulxBlock := by
   funext b; simp only [retargetBlock, demoteMulxBlock, toArray_map_toList, retargetInst]
 
-private theorem retargetBlock_v3 : retargetBlock .v3 = upgradeBmi2Block := by
+private theorem retargetBlock_modern : retargetBlock .modern = upgradeBmi2Block := by
+  funext b; simp only [retargetBlock, upgradeBmi2Block, toArray_map_toList, retargetInst]
+
+private theorem retargetBlock_avx512 : retargetBlock .avx512 = upgradeBmi2Block := by
   funext b; simp only [retargetBlock, upgradeBmi2Block, toArray_map_toList, retargetInst]
 
 private theorem adxFunc_eq : adxFunc = CarryChain.optAdxFunc := by
@@ -44,16 +47,28 @@ private theorem adxFunc_eq : adxFunc = CarryChain.optAdxFunc := by
 theorem retargetFunc_base : retargetFunc .base = demoteMulxFunc := by
   funext f; simp only [retargetFunc, demoteMulxFunc, retargetBlock_base, toArray_map_toList]
 
-theorem retargetFunc_v3 (f : Func VReg) :
-    retargetFunc .v3 f = CarryChain.optAdxFunc (upgradeBmi2Func f) := by
-  simp only [retargetFunc, upgradeBmi2Func, retargetBlock_v3, adxFunc_eq, toArray_map_toList]
+theorem retargetFunc_modern (f : Func VReg) :
+    retargetFunc .modern f = CarryChain.optAdxFunc (upgradeBmi2Func f) := by
+  simp only [retargetFunc, upgradeBmi2Func, retargetBlock_modern, adxFunc_eq, toArray_map_toList]
+
+theorem retargetFunc_avx512 (f : Func VReg) :
+    retargetFunc .avx512 f = CarryChain.optAdxFunc (upgradeBmi2Func f) := by
+  simp only [retargetFunc, upgradeBmi2Func, retargetBlock_avx512, adxFunc_eq, toArray_map_toList]
 
 theorem retarget_base (p : VProgram) : retarget .base p = demoteMulxProgram p := by
   simp only [retarget, demoteMulxProgram, retargetFunc_base, toArray_map_toList]
 
-theorem retarget_v3 (p : VProgram) :
-    retarget .v3 p = CarryChain.optAdxProgram (upgradeBmi2Program p) := by
-  have h : retargetFunc .v3 = CarryChain.optAdxFunc ∘ upgradeBmi2Func := funext retargetFunc_v3
+theorem retarget_modern (p : VProgram) :
+    retarget .modern p = CarryChain.optAdxProgram (upgradeBmi2Program p) := by
+  have h : retargetFunc .modern = CarryChain.optAdxFunc ∘ upgradeBmi2Func :=
+    funext retargetFunc_modern
+  simp only [retarget, CarryChain.optAdxProgram, upgradeBmi2Program, h, toArray_map_toList,
+    Array.map_map]
+
+theorem retarget_avx512 (p : VProgram) :
+    retarget .avx512 p = CarryChain.optAdxProgram (upgradeBmi2Program p) := by
+  have h : retargetFunc .avx512 = CarryChain.optAdxFunc ∘ upgradeBmi2Func :=
+    funext retargetFunc_avx512
   simp only [retarget, CarryChain.optAdxProgram, upgradeBmi2Program, h, toArray_map_toList,
     Array.map_map]
 
@@ -63,8 +78,14 @@ theorem retarget_sim (t : IsaTarget) (p : VProgram) (args : List Word) (mem : X8
     Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx) (fun k => Xv.eval (retarget t p) k args mem ctx) := by
   cases t with
   | base => rw [retarget_base]; exact demoteMulxProgram_sim p args mem ctx
-  | v3 =>
-      rw [retarget_v3]
+  | modern =>
+      rw [retarget_modern]
+      exact (Sem.Sim.comp (Xv.eval_mono (CarryChain.optAdxProgram (upgradeBmi2Program p)) args mem ctx)
+        (upgradeBmi2Program_sim p args mem ctx)
+        (CarryChainAdx.optAdxProgram_sim (upgradeBmi2Program p) args mem ctx)).mono
+        fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  | avx512 =>
+      rw [retarget_avx512]
       exact (Sem.Sim.comp (Xv.eval_mono (CarryChain.optAdxProgram (upgradeBmi2Program p)) args mem ctx)
         (upgradeBmi2Program_sim p args mem ctx)
         (CarryChainAdx.optAdxProgram_sim (upgradeBmi2Program p) args mem ctx)).mono
@@ -114,11 +135,13 @@ theorem retargetFunc_name (t : IsaTarget) (f : Func VReg) : (retargetFunc t f).n
   cases t
   · rfl
   · simp only [retargetFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, adxFunc]; split <;> rfl
 
 theorem retargetFunc_params (t : IsaTarget) (f : Func VReg) :
     (retargetFunc t f).params = f.params := by
   cases t
   · rfl
+  · simp only [retargetFunc, adxFunc]; split <;> rfl
   · simp only [retargetFunc, adxFunc]; split <;> rfl
 
 theorem retargetFunc_results (t : IsaTarget) (f : Func VReg) :
@@ -126,10 +149,12 @@ theorem retargetFunc_results (t : IsaTarget) (f : Func VReg) :
   cases t
   · rfl
   · simp only [retargetFunc, adxFunc]; split <;> rfl
+  · simp only [retargetFunc, adxFunc]; split <;> rfl
 
 theorem retargetFunc_conv (t : IsaTarget) (f : Func VReg) : (retargetFunc t f).conv = f.conv := by
   cases t
   · rfl
+  · simp only [retargetFunc, adxFunc]; split <;> rfl
   · simp only [retargetFunc, adxFunc]; split <;> rfl
 
 theorem retarget_main (t : IsaTarget) (q : VProgram) : (retarget t q).main = q.main := rfl

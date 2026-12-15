@@ -33,8 +33,8 @@ open IxCC.Xv IxCC.Xv.Select
 
 /-! ## 1. Uniform execution of `IsaTarget.mulWideOp` -/
 
-/-- Both `.base` (`mul r/m64`) and `.v3` (`mulx r64, r64, r/m64`) compute the exact same
-widening 64×64→128 unsigned product. -/
+/-- Both `.base` (`mul r/m64`) and `.modern`/`.avx512` (`mulx r64, r64, r/m64`) compute the exact
+same widening 64×64→128 unsigned product. -/
 theorem exec_mulWideOp (isa : IsaTarget) {ρ : Env} {mem : X86.Memory} {ctx : Word}
     {lo hi a : VReg} {factor : XArg VReg} {va vf : Word}
     (hf : factor.valIn ρ mem ctx .w64 = some vf) (hfi : ∀ k, factor ≠ .i k)
@@ -43,7 +43,7 @@ theorem exec_mulWideOp (isa : IsaTarget) {ρ : Env} {mem : X86.Memory} {ctx : Wo
       some ((ρ.insert lo (va * vf)).insert hi (UInt64.ofNat ((va.toNat * vf.toNat) / 2 ^ 64)), mem) := by
   cases isa with
   | base => exact exec_umul hf hfi ha
-  | v3 => exact exec_mulx hf hfi ha
+  | modern | avx512 => exact exec_mulx hf hfi ha
 
 /-! ## 1b. BMI2 `rorx` and `shlx`/`shrx`/`sarx` execution & upgrade lemmas -/
 
@@ -735,11 +735,18 @@ theorem selectLimbWith_base_onlyBase {i : Nat} {r1 r2 : VReg} {op : Lir.LimbOp}
 
 /-! ## 4. Direct statement-level correctness of `selectMulWideWith` / `selectLimbWith` / `selectStmtWith` -/
 
-theorem selectMulWideWith_v3 (i : Nat) (lo hi : VReg) (a b : Lir.Arg) :
-    selectMulWideWith .v3 i lo hi a b = selectMulWide i lo hi a b := rfl
+theorem selectMulWideWith_modern (i : Nat) (lo hi : VReg) (a b : Lir.Arg) :
+    selectMulWideWith .modern i lo hi a b = selectMulWide i lo hi a b := rfl
 
-theorem selectLimbWith_v3 (i : Nat) (r1 r2 : VReg) (op : Lir.LimbOp) :
-    selectLimbWith .v3 i r1 r2 op = selectLimb i r1 r2 op := by
+theorem selectMulWideWith_avx512 (i : Nat) (lo hi : VReg) (a b : Lir.Arg) :
+    selectMulWideWith .avx512 i lo hi a b = selectMulWide i lo hi a b := rfl
+
+theorem selectLimbWith_modern (i : Nat) (r1 r2 : VReg) (op : Lir.LimbOp) :
+    selectLimbWith .modern i r1 r2 op = selectLimb i r1 r2 op := by
+  cases op <;> rfl
+
+theorem selectLimbWith_avx512 (i : Nat) (r1 r2 : VReg) (op : Lir.LimbOp) :
+    selectLimbWith .avx512 i r1 r2 op = selectLimb i r1 r2 op := by
   cases op <;> rfl
 
 theorem selectShiftWith_base (x : VReg) (o : Lir.BinOp) (w : X86.Width) (a b : Lir.Arg) :
@@ -1164,10 +1171,10 @@ private theorem stmtOk_upgrade {c : Ctx} {st st0 st' : St} {s : Lir.Stmt} {is0 :
   obtain ⟨σ', he, hres⟩ := hok.2 N ρ σ ρ' mem mem' ctx hcl hN hu hd hx (pend_same_nc hcons hp) hk hag
   exact ⟨σ', execSeq_upgradeBmi2 he, hres⟩
 
-theorem selectShiftWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width} {a b : Lir.Arg}
-    {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
+theorem selectShiftWith_modern_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width}
+    {a b : Lir.Arg} {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
     (ho : o = .shl ∨ o = .shr ∨ o = .sar)
-    (h : selectShiftWith .v3 x o w a b c st = .ok (is, st')) :
+    (h : selectShiftWith .modern x o w a b c st = .ok (is, st')) :
     StmtOkK c st st' (.assign x (.bin o w a b)) is := by
   have hbase : ∀ is0 st0, selectShift x o w a b c st = .ok (is0, st0) →
       StmtOkK c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
@@ -1207,10 +1214,10 @@ theorem selectShiftWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Widt
     simp only [IsaTarget.allowsBmi2, hwf, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at h
     exact hbase is st' h
 
-theorem selectRotateWith_v3_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width} {a b : Lir.Arg}
-    {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
+theorem selectRotateWith_modern_ok {i : Nat} {x : VReg} {o : Lir.BinOp} {w : X86.Width}
+    {a b : Lir.Arg} {c : Ctx} {st st' : St} {is : List (Inst VReg)} (hi : c.pos = i)
     (ho : o = .rol ∨ o = .ror)
-    (h : selectRotateWith .v3 x o w a b c st = .ok (is, st')) :
+    (h : selectRotateWith .modern x o w a b c st = .ok (is, st')) :
     StmtOkK c st st' (.assign x (.bin o w a b)) is := by
   have hbase : ∀ is0 st0, selectRotate x o w a b c st = .ok (is0, st0) →
       StmtOkK c st st0 (.assign x (.bin o w a b)) is0 := fun is0 st0 h0 => by
@@ -1377,32 +1384,48 @@ theorem selectLimbWith_base_eq_demote {i : Nat} {r1 r2 : VReg} {op : Lir.LimbOp}
           · simp [tail1, tail2, List.map_append, map_demoteMulx_of_onlyBase (argReg_onlyBase hacc),
               map_demoteMulx_of_onlyBase (argReg_onlyBase hc), demoteMulxInst]
 
-/-- **ISA-gated statement selection soundness**: for every `isa : IsaTarget` (`.base` or `.v3`),
+/-- **ISA-gated statement selection soundness**: for every `isa : IsaTarget`,
 every non-call statement selected by `selectStmtWith isa` satisfies `StmtOkK`. -/
 theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {st st' : St}
     {is : List (Inst VReg)} (hi : c.pos = i) (hs : s.isCall = false)
     (h : selectStmtWith isa i s c st = .ok (is, st')) : StmtOkK c st st' s is := by
+  have hmodern : ∀ h' : selectStmtWith .modern i s c st = .ok (is, st'), StmtOkK c st st' s is := by
+    intro h'
+    cases s with
+    | limb r1 r2 op =>
+        have h'' : selectLimb i r1 r2 op c st = .ok (is, st') := by
+          simpa [selectStmtWith, selectLimbWith_modern] using h'
+        exact selectStmt_ok (s := .limb r1 r2 op) hi rfl h''
+    | assign x r =>
+        cases r with
+        | bin o w a b =>
+            cases o with
+            | shl => exact selectShiftWith_modern_ok hi (.inl rfl) h'
+            | shr => exact selectShiftWith_modern_ok hi (.inr (.inl rfl)) h'
+            | sar => exact selectShiftWith_modern_ok hi (.inr (.inr rfl)) h'
+            | rol => exact selectRotateWith_modern_ok hi (.inl rfl) h'
+            | ror => exact selectRotateWith_modern_ok hi (.inr rfl) h'
+            | add | sub | mul | and | or | xor | udiv | urem =>
+                exact selectStmt_ok (s := .assign x (.bin _ w a b)) hi rfl h'
+        | _ => exact selectStmt_ok hi hs h'
+    | store _ _ _ => exact selectStmt_ok hi hs h'
+    | call _ _ _ => simp [Lir.Stmt.isCall] at hs
   cases isa with
-  | v3 =>
-      cases s with
-      | limb r1 r2 op =>
-          have h' : selectLimb i r1 r2 op c st = .ok (is, st') := by
-            simpa [selectStmtWith, selectLimbWith_v3] using h
-          exact selectStmt_ok (s := .limb r1 r2 op) hi rfl h'
-      | assign x r =>
-          cases r with
-          | bin o w a b =>
-              cases o with
-              | shl => exact selectShiftWith_v3_ok hi (.inl rfl) h
-              | shr => exact selectShiftWith_v3_ok hi (.inr (.inl rfl)) h
-              | sar => exact selectShiftWith_v3_ok hi (.inr (.inr rfl)) h
-              | rol => exact selectRotateWith_v3_ok hi (.inl rfl) h
-              | ror => exact selectRotateWith_v3_ok hi (.inr rfl) h
-              | add | sub | mul | and | or | xor | udiv | urem =>
-                  exact selectStmt_ok (s := .assign x (.bin _ w a b)) hi rfl h
-          | _ => exact selectStmt_ok hi hs h
-      | store _ _ _ => exact selectStmt_ok hi hs h
-      | call _ _ _ => simp [Lir.Stmt.isCall] at hs
+  | modern => exact hmodern h
+  | avx512 =>
+      have heq : selectStmtWith .avx512 i s = selectStmtWith .modern i s := by
+        cases s with
+        | assign x r =>
+            cases r with
+            | bin o w a b =>
+                cases o <;> rfl
+            | _ => rfl
+        | limb r1 r2 op =>
+            simp only [selectStmtWith, selectLimbWith_avx512, selectLimbWith_modern]
+        | store _ _ _ => rfl
+        | call _ _ _ => rfl
+      rw [heq] at h
+      exact hmodern h
   | base =>
       cases s with
       | limb r1 r2 op =>
@@ -1422,11 +1445,11 @@ theorem selectStmtWith_ok (isa : IsaTarget) {i : Nat} {s : Lir.Stmt} {c : Ctx} {
 /-! ## 5. Program-level `selectWith` and `Sem.Sim Eq id` -/
 
 /-- ISA-targeted program selection:
-- `.v3` enables BMI2 (`mulx`, `rorx`, `shlx`, `shrx`, `sarx`);
-- `.base` targets portable x86-64-v1 + SSE2 (`mulM .w64`, portable shifts/rotates). -/
+- `.modern` / `.avx512` enable BMI2 (`mulx`, `rorx`, `shlx`, `shrx`, `sarx`);
+- `.base` targets portable `x86_64-base` + SSE2 (`mulM .w64`, portable shifts/rotates). -/
 def selectWith (isa : IsaTarget) (p : Lir.Program) : Except Error VProgram :=
   match isa with
-  | .v3 => (Select.select p).map upgradeBmi2Program
+  | .modern | .avx512 => (Select.select p).map upgradeBmi2Program
   | .base => (Select.select p).map demoteMulxProgram
 
 private theorem enter_upgradeBmi2 (p : VProgram) :
@@ -1631,13 +1654,13 @@ theorem demoteMulxProgram_sim (p : VProgram) (args : List Word) (mem : X86.Memor
       have hi' : State.initial (demoteMulxProgram p) args mem ctx = some s := hinit.trans hi
       exact hfwd.sim rfl (Xv.runs_eval hi) (Xv.runs_eval hi')
 
-/-- **Program-level ISA-gated selection soundness**: for both `IsaTarget.base` (x86-64-v1) and
-`IsaTarget.v3` (BMI2), `selectWith isa` simulates `Lir.eval` with exact identity clock map. -/
+/-- **Program-level ISA-gated selection soundness**: for every `IsaTarget` profile
+(`.base`, `.modern`, `.avx512`), `selectWith isa` simulates `Lir.eval` with exact identity clock map. -/
 theorem selectWith_sim (isa : IsaTarget) {p : Lir.Program} {q : VProgram}
     (h : selectWith isa p = .ok q) (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
   cases isa with
-  | v3 =>
+  | modern | avx512 =>
       simp only [selectWith, Except.map] at h
       cases hs : Select.select p with
       | error e => simp [hs] at h

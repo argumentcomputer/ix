@@ -35,7 +35,7 @@ def trailerParams (exeBytes : ByteArray) : Except Err Params := do
   let level ← trailerCertLevel exeBytes
   let payload ← trailerPayload exeBytes
   pure { level, trapAllowed := payload.trapAllowed, exeKind := payload.exeKind,
-         isa := if payload.isaV3 then .v3 else .base }
+         isa := if payload.isaV3 then .modern else .base }
 
 /-- The shape decision (stage S7) of a non-standard-input executable on route `trap`. -/
 def shapeFor (trap : Bool) :
@@ -119,7 +119,7 @@ def run (p : Params) (exeBytes : ByteArray)
         executable kind or ISA tier) than the ones checked")
   let () ← requireBool (p.isa == .base)
     (Exe.err "exe.cert.unproved"
-      "the trailer records the x86-64-v3 ISA tier, which has no shipped-file theorem")
+      "the trailer records a non-base ISA profile, which has no shipped-file theorem")
   let isBytes := p.exeKind == .bytes
   let () ← requireBool (!isBytes || p.trapAllowed)
     (Exe.err "exe.cert.trap"
@@ -257,9 +257,10 @@ theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
   have hbt := requireBool_ok hu3
   have hbs := requireBool_ok hu4
   refine ⟨hq, ?_, ?_, ?_, ev, envBytes, hints, rc, hev, hti, ?_, ?_⟩
-  · cases hi : q.isa
-    · rfl
-    · rw [hi] at hisa
+  · cases hi : q.isa with
+    | base => rfl
+    | modern | avx512 =>
+      rw [hi] at hisa
       exact absurd hisa (by decide)
   · intro hk
     cases ht : q.trapAllowed
