@@ -2373,8 +2373,17 @@ def testLeftoverLevelMVars : Bool :=
 These cases need the compiled kernel, so they run in `IxTests` (`frontend-ixck`) and not in the
 `run_meta` block below. Each one takes the environment bytes exactly as `ix elab --out` writes
 them (`Ix.Cli.ElabCmd.buildElabArtifacts` / `buildOracleEnv`, then `Ixon.serEnv`) and runs
-`ixck check` on every declaration in its default, strict configuration: named mode, no
-`--allow-user-axioms`, no `--allow-declined`. -/
+`ixck check` in its default, strict configuration: named mode, no `--allow-user-axioms`, no
+`--allow-declined`.
+
+A prelude-free environment is checked whole (every declaration a subject). An environment over
+the seeded prelude is checked with an explicit selection (`ixck check --consts`): a whole run of
+any prelude-seeded environment is refused at the run level before it yields per-subject
+verdicts. The prelude's `Bool.rec` and `PUnit.rec`, as the frontend generates them, are not
+among the keys IxCK's reading of their inductives emits, and the driver refuses a run in which a
+selected key was not emitted (`CheckLeanTargets.results`, fail closed, exit 3); `ixck check`
+does the same. In a selected run they are at most support records, so the subjects' own
+verdicts are what the cases assert. -/
 
 namespace Tests.Ix.Frontend.Ixck
 
@@ -2399,6 +2408,14 @@ def preludeAxiomSrc : String :=
 def oracleSrc : String :=
   "theorem two_pow_lt : 2 ^ 5 + 3 < 40 := by\n  norm_num\n"
 
+/-- `cleanSrc` plus a true theorem closed with the oracle axiom directly. Its statement names no
+    constant, so the oracle axiom is its only dependency that IxCK can fail. -/
+def oracleTermSrc : String :=
+  cleanSrc ++ "\ntheorem byOracle : ∀ (p : Prop), p → p := _Ix.decideCert (∀ (p : Prop), p → p)\n"
+
+/-- The subjects of `cleanSrc`, every one accepted. -/
+def cleanLabels : List String := ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"]
+
 /-- The `.ixe` bytes `ix elab <src> --out` writes: `--no-prelude` when `!seedPrelude`,
     `--decide-oracle` when `oracle`. -/
 def elabOutBytes (src : String) (seedPrelude : Bool) (oracle : Bool := false) : IO ByteArray := do
@@ -2414,11 +2431,13 @@ def elabOutBytes (src : String) (seedPrelude : Bool) (oracle : Bool := false) : 
       | none     => throw (IO.userError "ix elab built no environment")
   IO.ofExcept (Ixon.serEnv ixonEnv)
 
-/-- `ixck check` on every declaration of `bytes`, strict. -/
-def checkBytes (bytes : ByteArray) : IO CheckReport := do
+/-- `ixck check` on `bytes`, strict: every declaration, or with `.only labels` the declarations
+    `ixck check --consts labels` selects. A run-level refusal is an error, never a verdict. -/
+def checkBytes (bytes : ByteArray) (selection : _root_.Ix.Cli.CheckLeanTargets.Selection := .all) :
+    IO CheckReport := do
   let cfg : CheckCfg := { workers := 2, silent := true, progressMs := 0, slowMs := 0 }
   let prepared ← IO.ofExcept ((← prepareInput bytes).mapError DriverError.message)
-  IO.ofExcept ((← runPrepared prepared cfg .all).mapError DriverError.message)
+  IO.ofExcept ((← runPrepared prepared cfg selection).mapError DriverError.message)
 
 /-- IxCK's result for the declaration `label`, which must be a subject exactly once. -/
 def subject (r : CheckReport) (label : String) : IO _root_.Ix.Cli.CheckLeanTargets.TargetResult :=
@@ -2444,9 +2463,8 @@ def expectDeclinedAxiom (r : CheckReport) (axiomLabel dependent : String) : IO U
     the whole-artifact admission does not run and the exit status says so. -/
 def acceptsCleanModule : IO Unit := do
   let r ← checkBytes (← elabOutBytes cleanSrc false)
-  let labels := ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"]
-  for l in labels do expectOutcome r l "accept"
-  ensure (r.targets.size == labels.length && r.failures.isEmpty && !r.hasReject)
+  for l in cleanLabels do expectOutcome r l "accept"
+  ensure (r.targets.size == cleanLabels.length && r.failures.isEmpty && !r.hasReject)
     s!"clean module: unexpected subjects or failures {r.failures}"
   ensure (!r.bound && r.artifactAdmission.isNone && runExit r true == exitPartial)
     s!"clean module: expected the partial-check exit {exitPartial}, got {runExit r true}"
@@ -2455,30 +2473,46 @@ def acceptsCleanModule : IO Unit := do
 def declinesUserAxiom : IO Unit := do
   let r ← checkBytes (← elabOutBytes userAxiomSrc false)
   expectDeclinedAxiom r "extra" "useExtra"
-  for l in ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"] do expectOutcome r l "accept"
+  for l in cleanLabels do expectOutcome r l "accept"
   ensure (r.failures.size == 2 && !r.hasReject && runExit r true == exitUnsupported)
     s!"user axiom: expected exit {exitUnsupported} with two failing subjects, got {runExit r true}: {r.failures}"
 
-/-- Must-reject: a definition that uses an axiom the prelude seeds (`Nat.add`). -/
+/-- Must-reject: a definition that uses an axiom the prelude seeds (`Nat.add`). Prelude-seeded,
+    so checked with `--consts Nat.add,addOne` (see the section note): `Nat.add` is declined as a
+    non-standard axiom and `addOne` is blocked on `Nat.add`'s record. -/
 def declinesPreludeAxiom : IO Unit := do
-  let r ← checkBytes (← elabOutBytes preludeAxiomSrc true)
+  let r ← checkBytes (← elabOutBytes preludeAxiomSrc true) (.only #["Nat.add", "addOne"])
   expectDeclinedAxiom r "Nat.add" "addOne"
-  ensure (runExit r true != 0 && runExit r true != exitPartial)
-    s!"prelude axiom: the run was not refused (exit {runExit r true})"
+  ensure (r.targets.size == 2 && r.failures.size == 2)
+    s!"prelude axiom: expected exactly the two selected subjects, both failing: {r.failures}"
 
-/-- Must-reject: the decision oracle. With the oracle on and unused, its axiom is the only
-    declined subject of the clean module; a theorem closed with it is not accepted. By default
-    the same theorem does not elaborate at all, so no environment exists to check. -/
+/-- Must-reject: the decision oracle.
+    * Unused (no prelude, oracle on): its axiom is the only declined subject of the clean module.
+    * Used in a term (no prelude): `byOracle`, whose statement names no constant, is blocked on
+      the oracle axiom's record, and nothing else fails.
+    * Used by `norm_num` over the prelude (`--consts two_pow_lt`, see the section note): the
+      theorem is not accepted and the declined oracle axiom is in its checked closure. Its
+      blocked reason is the prelude's `LE | LT` axiom record, so this part does not by itself
+      show that the oracle blocks a theorem; the term case does.
+    * By default the `norm_num` theorem does not elaborate at all, so no environment exists. -/
 def declinesDecisionOracle : IO Unit := do
   let unused ← checkBytes (← elabOutBytes cleanSrc false (oracle := true))
   expectOutcome unused "_Ix.decideCert" "decline" "non-standard axiom"
-  for l in ["U", "U.mk", "U.rec", "U.casesOn", "U.recOn", "idU"] do expectOutcome unused l "accept"
+  for l in cleanLabels do expectOutcome unused l "accept"
   ensure (unused.failures.size == 1 && runExit unused true == exitUnsupported)
     s!"oracle, unused: expected exit {exitUnsupported} with one failing subject, got {runExit unused true}: {unused.failures}"
-  let used ← checkBytes (← elabOutBytes oracleSrc true (oracle := true))
-  expectOutcome used "_Ix.decideCert" "decline" "non-standard axiom"
-  let thm ← subject used "two_pow_lt"
-  ensure (!success thm.outcome) s!"oracle, used: IxCK said {thm.outcome} for a theorem closed with _Ix.decideCert"
+  let oracleAddr := (← subject unused "_Ix.decideCert").target.address
+  let inTerm ← checkBytes (← elabOutBytes oracleTermSrc false (oracle := true))
+  expectDeclinedAxiom inTerm "_Ix.decideCert" "byOracle"
+  for l in cleanLabels do expectOutcome inTerm l "accept"
+  ensure (inTerm.failures.size == 2 && !inTerm.hasReject && runExit inTerm true == exitUnsupported)
+    s!"oracle, used in a term: expected exit {exitUnsupported} with two failing subjects, got {runExit inTerm true}: {inTerm.failures}"
+  let byNormNum ← checkBytes (← elabOutBytes oracleSrc true (oracle := true)) (.only #["two_pow_lt"])
+  let thm ← subject byNormNum "two_pow_lt"
+  ensure (byNormNum.targets.size == 1 && !success thm.outcome)
+    s!"oracle, used by norm_num: IxCK said {thm.outcome} for a theorem closed with _Ix.decideCert"
+  ensure (byNormNum.rows.any fun row => row.address == oracleAddr && row.outcome == "decline")
+    "oracle, used by norm_num: the declined oracle axiom is not in the theorem's checked closure"
   match Ix.Cli.ElabCmd.buildElabArtifacts oracleSrc "<frontend-ixck>" .ixonEnv true false false false with
   | .ok _    => throw (IO.userError "default ix elab built an environment for an oracle-only goal")
   | .error _ => pure ()
@@ -2493,7 +2527,7 @@ def Tests.Ix.Frontend.ixckSuite : LSpec.Spec := do
     let _ ← Tests.Ix.Frontend.Ixck.declinesUserAxiom
   it "must-reject: a seeded prelude axiom (Nat.add) is declined and its dependent blocked" do
     let _ ← Tests.Ix.Frontend.Ixck.declinesPreludeAxiom
-  it "must-reject: the decision oracle axiom _Ix.decideCert is declined, used or not" do
+  it "must-reject: the decision oracle axiom _Ix.decideCert is declined, used or not, and blocks a theorem closed with it" do
     let _ ← Tests.Ix.Frontend.Ixck.declinesDecisionOracle
 
 /-! ## LSpec v3 Test Suite & Compile-Time Verification -/
