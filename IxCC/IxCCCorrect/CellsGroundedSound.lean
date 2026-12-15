@@ -1,5 +1,6 @@
 import IxCC.Exe.Cert.CellsGrounded
 import IxCCCorrect.CellsShipped
+import IxCCCorrect.GroundShapeT
 
 /-!
 # End-to-End Soundness of `verifyCellsExeBytesGrounded` (`IxCCCorrect.CellsGroundedSound`)
@@ -14,14 +15,16 @@ Composes the self-contained Mode `0x03` `.ix.cert` counted-cells verifier
      acceptance `inp.kernel.acc` verbatim.
 2. **Root-0 grounding, coverage, canonicality, and safety bridges**:
    * Discharges `claim.abi.arity = vg.input.arity`, `a.front.Covered`, `ReturnsCanon`, `GroundOk`,
-     and `¬ SrcCellsGoesWrong` directly from the verifier's `groundCheck` + scalar
-     `SrcShape.certOk` + `shapeRootB` + `exeInput` checks.
-3. **Unconditional core + trailer soundness (`cellsGrounded_core_sound`)**:
+     and `¬ SrcCellsGoesWrong` directly from the verifier's `groundCheck` + `SrcShape.certOk`
+     (scalar, zero `noTrap` hypothesis) or `SrcShape.certOkT` (array-aware `NatLib` / roots, with
+     per-root `noTrap`) + `shapeRootB` + `exeInput` checks.
+3. **Core + trailer soundness (`cellsGrounded_core_sound`, `cellsGrounded_core_sound_shapeT`)**:
    * Directly from `verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg` and
-     `vg.claim.roleTable = some roleTable` (with zero residual `Model`, `EntriesCover`,
-     `NatLibEqns`, `Covered`, or `SrcCellsGoesWrong` hypotheses), delivers:
+     `vg.claim.roleTable = some roleTable` (plus `vg.isScalarShape = true` for the scalar path, or
+     root-level `noTrap` for `certOkT`), delivers:
      `Admits ∧ CellsTrailedFacts ∧ LayoutIs ∧ CellsCoreSafety ∧ CellsFileTier1` on the core.
-4. **Parametric shipped-file upgrade (`cellsGrounded_shipped_sound_of_trailer_kept`)**:
+4. **Parametric shipped-file upgrades (`cellsGrounded_shipped_sound_of_trailer_kept`,
+   `cellsGrounded_shipped_sound_shapeT_of_trailer_kept`)**:
    * Lifts any cells-shell trailer trace simulation and `OutsideSegments` preservation proof
      directly to `Admits ∧ LayoutIs exe ∧ CellsTrailedFacts ∧ CellsCoreSafety exe ∧
      CellsFileTier1 exe ∧ Tier2 claim exe` on the shipped `.ix.cert` file `exe`. -/
@@ -147,6 +150,17 @@ private theorem arityOf_eq_rootParams {src : Src.Program} {r : Recheck.Root}
     simp only [Bool.and_eq_true, beq_iff_eq] at hnat
     exact hnat.1.2
 
+private theorem arityOf_eq_of_declaredParams {src : Src.Program} {c : Src.CId} {n : Nat}
+    (h : Recheck.declaredParams src c = some n) :
+    arityOf src c = n := by
+  unfold Recheck.declaredParams at h
+  unfold arityOf
+  cases hd : src.decl? c with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    rw [hd] at h
+    exact Option.some.inj h
+
 private theorem cells_neverWrong_of_groundShape {acc : Src.KernelFront.Accepted}
     {src : Src.Program} {checked : Src.Relevance.Checked} {anf : Anf.Program}
     {cfg : Cfg.Program} {rootCId : Src.CId} {target : Ixon.Address} {abi : Abi}
@@ -206,6 +220,86 @@ private theorem cells_neverWrong_of_groundShape {acc : Src.KernelFront.Accepted}
   intro ⟨k, hk⟩
   exact hnw k hk
 
+private theorem cells_neverWrong_of_groundShapeT {acc : Src.KernelFront.Accepted}
+    {src : Src.Program} {checked : Src.Relevance.Checked} {anf : Anf.Program}
+    {cfg : Cfg.Program} {rootCId : Src.CId} {target : Ixon.Address} {abi : Abi}
+    {ty : Option (Rt.Sig × Rt.FoTy)} {sc : SrcShape.Cert} {res : FoTy}
+    (htyEq : ty = Recheck.rootTy src cfg rootCId)
+    (hok : GroundOk acc src (Lam.Erase.Input.ofProgram src checked)
+      (treeViewOf anf.ctors (fun _ => ty) 0) target abi)
+    (hc : SrcShape.certOkT src sc = true)
+    (hroot : src.roots.head? = some (target, rootCId))
+    (hres : resTy src rootCId = some res)
+    {ns : List Nat} (hs : shapeRootB src sc rootCId ns.length res = true)
+    (hnoTrap : ∀ fuel, IxCC.Src.run src fuel rootCId (ns.map Src.Value.lit) ≠ .trap) :
+    ¬ SrcCellsGoesWrong src checked anf.ctors ty ns := by
+  have hroot0 : src.roots[0]? = some (target, rootCId) := by
+    rw [← List.head?_eq_getElem?]
+    exact hroot
+  have hsig := SrcShape.sigOkT_of_certT hc
+  have hns : Progress.NeverStuck
+      (⟨⟨src, checked⟩, treeViewOf anf.ctors (fun _ => ty)⟩ : Progress.Source) (0, ns) := by
+    cases res with
+    | nat =>
+      simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
+      have htyNat : ty = some ({}, Rt.FoTy.nat) := by
+        rw [htyEq, Recheck.rootTy, hs.2]
+      refine SrcShape.neverStuck_of_shape_viewT (sig := sc.sig)
+        (view := treeViewOf anf.ctors (fun _ => ty)) hsig hroot0 ns hs.1 ?_
+      intro v hv
+      obtain ⟨n, rfl⟩ := hv.nat_inv
+      have ho : Lang.obs (S := CheckedProgram)
+          ((Lam.Erase.Input.ofProgram src checked, Src.Value.lit n) : Lang.Val CheckedProgram) =
+          some (.nat n) := obsOf_lit _ n
+      rw [ho]
+      simp [treeViewOf, htyNat, IxCC.Rt.Rc.Procs.Readback.treeView]
+    | enum D =>
+      simp only [shapeRootB, Bool.and_eq_true, decide_eq_true_eq] at hs
+      obtain ⟨hinst, hB⟩ := hs
+      obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.1 hB
+      obtain ⟨κ, lpsOf, ann, Sl, Inst, root', res', hroot', hres', -, -, -, hRes⟩ := hok
+      have hrr : root' = rootCId :=
+        (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+      rw [hrr, hres] at hres'
+      have hD : FoTy.enum D = res' := Option.some.inj hres'
+      subst hD
+      obtain ⟨addrs, -, -, hall⟩ := hRes
+      refine SrcShape.neverStuck_of_shape_viewT (sig := sc.sig)
+        (view := treeViewOf anf.ctors (fun _ => ty)) hsig hroot0 ns hinst ?_
+      intro v hv
+      obtain ⟨c', ls, cs', rfl, hI, hcm⟩ := hv.enum_inv
+      have hcsEq : cs' = cs := Option.some.inj (hI.symm.trans hcs)
+      subst hcsEq
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hcm
+      obtain ⟨s, lv, cty, hd, -, -⟩ := hsig.enums D cs' hI i c' hi
+      obtain ⟨hl, t, hvt, -, -⟩ := hall c' s lv i cty hd
+      show treeViewOf anf.ctors (fun _ => ty) 0
+        (obsOf (Lam.Erase.Input.ofProgram src checked) (.con c' ls [] [])) ≠ none
+      rw [obsOf_con hl, hvt]
+      exact Option.some_ne_none _
+  intro ⟨k, hk⟩
+  have hstuck := hns k
+  have hrun : Lang.run
+      (⟨⟨src, checked⟩, treeViewOf anf.ctors (fun _ => ty)⟩ : Progress.Source) (0, ns) k =
+      ((IxCC.Src.run src k rootCId (ns.map Src.Value.lit)).map
+        fun v => (Lam.Erase.Input.ofProgram src checked, v)).bind
+          (fun v => Sem.viewResult (treeViewOf anf.ctors (fun _ => ty)) 0
+            (Lang.obs (S := CheckedProgram) v)) := by
+    change (IxCC.Lam.Erase.Proof.srcRun ⟨src, checked⟩ (0, ns) k).bind _ = _
+    unfold IxCC.Lam.Erase.Proof.srcRun
+    rw [hroot0]
+    rfl
+  rw [hrun] at hk hstuck
+  cases hsrc : IxCC.Src.run src k rootCId (ns.map Src.Value.lit) with
+  | ok v =>
+    rw [hsrc] at hk hstuck
+    simp only [Result.map, Result.bind, Sem.viewResult] at hk hstuck
+    split at hk <;> simp_all [Result.GoesWrong]
+  | timeout => rw [hsrc] at hk; simp [Result.map, Result.bind, Result.GoesWrong] at hk
+  | stuck => rw [hsrc] at hstuck; exact hstuck rfl
+  | trap => exact hnoTrap k hsrc
+  | resource _ => rw [hsrc] at hk; simp [Result.map, Result.bind, Result.GoesWrong] at hk
+
 /-- Canonical public `Claim` assembled from an accepted `VerifiedCellsExeGrounded`, role table,
 and kernel limits. -/
 def cellsGroundedClaim (vg : VerifiedCellsExeGrounded) (roleTable : Ixon.Address)
@@ -256,6 +350,7 @@ private theorem cellsGrounded_witness_rootsEq {exe : ByteArray}
 private theorem cellsGrounded_witness_outcome {V : Type u} [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} (w : CellsGroundedWitness exe limits ll vg)
+    (hshape : SrcShape.certOk vg.art.src vg.shapeCert = true)
     (M : Model V w.lib.input.kernel.acc.env)
     (hrootsEq : vg.art.roots = Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base
       vg.art.lowered.runtime ((List.range vg.art.src.roots.length).zip
@@ -282,7 +377,7 @@ private theorem cellsGrounded_witness_outcome {V : Type u} [Ix.Kernel.SetTheory 
       fun ns hns => Recheck.covered_rootsOf_head hheadR hnat (hns.trans harityIn)
     obtain ⟨r', hhead', -, hout⟩ :=
       cells_endToEnd_showsBig_of_shape hrun w.exeInput w.ce M
-        (cellsEntriesRootsOk_spec w.entriesRootsOk) hgn w.shapeOk w.boolEnumOk w.entriesArityOk
+        (cellsEntriesRootsOk_spec w.entriesRootsOk) hgn hshape w.boolEnumOk w.entriesArityOk
         (cellsEntriesShapeOk_spec w.entriesShapeOk) (cellsNotLib0_spec w.notLib0) hcov
         hargs hload hσ
     have hr' : r' = w.root0 := Option.some.inj (hhead'.symm.trans w.rootHead)
@@ -294,8 +389,59 @@ private theorem cellsGrounded_witness_outcome {V : Type u} [Ix.Kernel.SetTheory 
       fun ns hns => Recheck.covered_rootsOf_head hheadR hnat (hns.trans harityIn)
     obtain ⟨r', hhead', -, hout⟩ :=
       cells_opt_endToEnd_showsBig_of_shape hrun w.exeInput w.ce M
-        (cellsEntriesRootsOk_spec w.entriesRootsOk) hgn w.shapeOk w.boolEnumOk w.entriesArityOk
+        (cellsEntriesRootsOk_spec w.entriesRootsOk) hgn hshape w.boolEnumOk w.entriesArityOk
         (cellsEntriesShapeOk_spec w.entriesShapeOk) (cellsNotLib0_spec w.notLib0) hcov
+        hargs hload hσ
+    have hr' : r' = w.root0 := Option.some.inj (hhead'.symm.trans w.rootHead)
+    rw [hr'] at hout
+    exact plainExeOutcomeBig_noWrong hout hsafe
+
+private theorem cellsGrounded_witness_outcome_shapeT {V : Type u} [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} (w : CellsGroundedWitness exe limits ll vg)
+    (M : Model V w.lib.input.kernel.acc.env)
+    (hrootsEq : vg.art.roots = Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base
+      vg.art.lowered.runtime ((List.range vg.art.src.roots.length).zip
+        (vg.art.src.roots.zip (vg.art.cfg.base.exports.zip vg.art.lowered.runtime.roots))))
+    (hnat : CompileClaim.rootParamsAllNat vg.art.src w.root0 = true)
+    (harityIn : vg.input.arity = w.root0.params)
+    (hnoTrapLib : ∀ ent ∈ w.lib.entries, ent.op ∈ Rt.NatCells.natPrims →
+      ∀ ns : List Nat, ns.length = ent.op.arity →
+        ∀ fuel, IxCC.Src.run vg.art.src fuel ent.entry (ns.map Src.Value.lit) ≠ .trap)
+    (hsafe : ∀ ns : List Nat, ns.length = vg.input.arity →
+      ¬ SrcCellsGoesWrong vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty ns)
+    {args : List (List Nat)} (hargs : ArgsOk args)
+    {s₀ : ByteEval.State} (hload : Loaded w.ce.checked args s₀)
+    {σ : List Sys} (hσ : Trace w.ce.checked.bytes s₀ σ) :
+    PlainExeOutcomeBig
+      (SrcCellsEval vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty)
+      (fun _ => False) vg.input.arity vg.input.result
+      (fileBase + w.ce.checked.plan.placement.dataOffset) args σ := by
+  have hheadR : (Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base vg.art.lowered.runtime
+      ((List.range vg.art.src.roots.length).zip (vg.art.src.roots.zip
+        (vg.art.cfg.base.exports.zip vg.art.lowered.runtime.roots)))).head? = some w.root0 := by
+    rw [← hrootsEq]; exact w.rootHead
+  rcases w.replay with ⟨-, c, hcertEq, -, -, hrun⟩ | ⟨-, c, hcertEq, -, -, hrun⟩
+  · have hgn := w.groundNat
+    rw [hcertEq] at hgn
+    have hcov : ∀ ns, ns.length = vg.input.arity → vg.art.front.Covered c (0, ns) :=
+      fun ns hns => Recheck.covered_rootsOf_head hheadR hnat (hns.trans harityIn)
+    obtain ⟨r', hhead', -, hout⟩ :=
+      cells_endToEnd_showsBig_of_shapeT hrun w.exeInput w.ce M
+        (cellsEntriesRootsOk_spec w.entriesRootsOk) hgn w.shapeOkT w.boolEnumOk w.entriesArityOk
+        (cellsEntriesShapeOk_spec w.entriesShapeOk) hnoTrapLib (cellsNotLib0_spec w.notLib0) hcov
+        hargs hload hσ
+    have hr' : r' = w.root0 := Option.some.inj (hhead'.symm.trans w.rootHead)
+    rw [hr'] at hout
+    exact plainExeOutcomeBig_noWrong hout hsafe
+  · have hgn := w.groundNat
+    rw [hcertEq] at hgn
+    have hcov : ∀ ns, ns.length = vg.input.arity → vg.art.front.Covered c.cells (0, ns) :=
+      fun ns hns => Recheck.covered_rootsOf_head hheadR hnat (hns.trans harityIn)
+    obtain ⟨r', hhead', -, hout⟩ :=
+      cells_opt_endToEnd_showsBig_of_shapeT hrun w.exeInput w.ce M
+        (cellsEntriesRootsOk_spec w.entriesRootsOk) hgn w.shapeOkT w.boolEnumOk w.entriesArityOk
+        (cellsEntriesShapeOk_spec w.entriesShapeOk) hnoTrapLib (cellsNotLib0_spec w.notLib0) hcov
         hargs hload hσ
     have hr' : r' = w.root0 := Option.some.inj (hhead'.symm.trans w.rootHead)
     rw [hr'] at hout
@@ -305,7 +451,108 @@ private theorem cellsGrounded_witness_outcomes (V : Type u) [Ix.Kernel.SetTheory
     {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
     (w : CellsGroundedWitness exe limits ll vg)
+    (hscalar : vg.isScalarShape = true)
     (hroleSome : vg.claim.roleTable = some roleTable) :
+    let claim := cellsGroundedClaim vg roleTable limits
+    Admits.{u} claim w.envBytes w.lib.input.kernel.acc ∧
+    CellsTrailedFacts claim vg.input exe ∧
+    vg.input.layout = claim.layout ∧
+    GroundOk w.lib.input.kernel.acc vg.art.src
+      (Lam.Erase.Input.ofProgram vg.art.src vg.art.checked)
+      (treeViewOf vg.art.anf.ctors (fun _ => w.root0.ty) 0) claim.target claim.abi ∧
+    claim.abi.arity = vg.input.arity ∧
+    (∀ ns : List Nat, ns.length = vg.input.arity → ReturnsCanon vg.art.src ns) ∧
+    (∀ args, ArgsOk args → ∀ s₀, Loaded w.ce.checked args s₀ →
+      ∀ σ, Trace w.ce.checked.bytes s₀ σ →
+        PlainExeOutcomeBig
+          (SrcCellsEval vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty)
+          (fun _ => False) vg.input.arity vg.input.result
+          (fileBase + w.ce.checked.plan.placement.dataOffset) args σ) := by
+  have hshape : SrcShape.certOk vg.art.src vg.shapeCert = true := w.shapeOkScalar hscalar
+  let claim := cellsGroundedClaim vg roleTable limits
+  have hrootsEq := cellsGrounded_witness_rootsEq w
+  obtain ⟨r1, hhead1, -, -, harityIn, hlayIn, -, -⟩ :=
+    cellsArtifact_exeInput_parts w.exeInput
+  have hrEq : r1 = w.root0 := Option.some.inj (hhead1.symm.trans w.rootHead)
+  rw [hrEq] at harityIn
+  have hnat1 : CompileClaim.rootParamsAllNat vg.art.src w.root0 = true :=
+    cellsArtifact_exeInput_rootParamsAllNat w.exeInput w.rootHead
+  have hheadRows : (Recheck.rootsOf w.cfg vg.art.src vg.art.cfg.base vg.art.lowered.runtime
+      ((List.range vg.art.src.roots.length).zip
+        (vg.art.src.roots.zip (vg.art.cfg.base.exports.zip vg.art.lowered.runtime.roots))))[0]? =
+      some w.root0 := by
+    rw [← hrootsEq, ← List.head?_eq_getElem?]
+    exact w.rootHead
+  obtain ⟨j, addr', fx, fn, sym, hrow, hrty⟩ := Recheck.rootsOf_get_const hheadRows
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  have hsrcHead0 : vg.art.src.roots.head? = some (addr', w.root0.const) := by
+    rw [List.head?_eq_getElem?]
+    exact hsrc0
+  have hrcEq : w.root0.const = w.rootCId :=
+    (Prod.mk.inj (Option.some.inj (hsrcHead0.symm.trans w.srcRootHead))).2
+  have hok : GroundOk w.lib.input.kernel.acc vg.art.src
+      (Lam.Erase.Input.ofProgram vg.art.src vg.art.checked)
+      (treeViewOf vg.art.anf.ctors (fun _ => w.root0.ty) 0) claim.target claim.abi :=
+    groundCheck_sound w.groundRoot
+  have haccEq : w.lib.input.kernel.acc = w.inp0.kernel.acc := natLib_prepare_acc w.prepare
+  have hroleEq : w.inp0.env.bindingAddress = some claim.roleTable := by
+    dsimp only [claim, cellsGroundedClaim]
+    rw [w.roleTable, hroleSome]
+  have hkey0 : keyOf w.inp0.kernel.acc claim.target ≠ none := by
+    rw [← haccEq]
+    exact hok.target_key
+  have hadm : Admits.{u} claim w.envBytes w.lib.input.kernel.acc := by
+    rw [haccEq]
+    exact admits_of_ingressHints.{u} w.ingress w.envRoot hroleEq hkey0
+  obtain ⟨M⟩ := acceptedEnv_model V w.lib.input.kernel.acc
+  have hok0 := hok
+  obtain ⟨κ, lpsOf, ann, Sl, Inst, root', res', hroot', -, -, hparams, -, -⟩ := hok0
+  have hrr := Prod.mk.inj (Option.some.inj (hroot'.symm.trans w.srcRootHead))
+  have hsrcTarget : vg.art.src.roots.head? = some (claim.target, w.rootCId) := by
+    rw [hrr.1]; exact w.srcRootHead
+  have harityCId : arityOf vg.art.src w.rootCId = w.root0.params := by
+    rw [← hrcEq]; exact arityOf_eq_rootParams hnat1
+  have harity : claim.abi.arity = vg.input.arity := by
+    rw [harityIn, ← harityCId]
+    dsimp only [claim, cellsGroundedClaim] at hparams ⊢
+    unfold Abi.arity
+    rw [hparams, hrr.2]
+    exact ArgTy.natCount_replicate_nat _
+  have hlay : vg.input.layout = claim.layout := by
+    rw [hlayIn]; rfl
+  have hcanon : ∀ ns : List Nat, ns.length = vg.input.arity → ReturnsCanon vg.art.src ns := by
+    intro ns hns
+    have hns' : ns.length = arityOf vg.art.src w.rootCId := by
+      rw [hns, harityIn, harityCId]
+    exact returnsCanon_of_shape hshape hsrcTarget w.resTyEq (by rw [hns']; exact w.shapeRoot)
+  have hsafe : ∀ ns : List Nat, ns.length = vg.input.arity →
+      ¬ SrcCellsGoesWrong vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty ns := by
+    intro ns hns
+    have hns' : ns.length = arityOf vg.art.src w.rootCId := by
+      rw [hns, harityIn, harityCId]
+    exact cells_neverWrong_of_groundShape (by rw [← hrcEq]; exact hrty) hok hshape hsrcTarget
+      w.resTyEq (by rw [hns']; exact w.shapeRoot)
+  have htr : CellsTrailedFacts claim vg.input exe :=
+    cellsTrailedFacts_of_witness w.ce hlay w.extract w.writeChecked w.trailerOk
+  have hOut : ∀ args, ArgsOk args → ∀ s₀, Loaded w.ce.checked args s₀ →
+      ∀ σ, Trace w.ce.checked.bytes s₀ σ →
+        PlainExeOutcomeBig
+          (SrcCellsEval vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty)
+          (fun _ => False) vg.input.arity vg.input.result
+          (fileBase + w.ce.checked.plan.placement.dataOffset) args σ :=
+    fun _ hargs _ hload _ hσ =>
+      cellsGrounded_witness_outcome w hshape M hrootsEq hnat1 harityIn hsafe hargs hload hσ
+  exact ⟨hadm, htr, hlay, hok, harity, hcanon, hOut⟩
+
+private theorem cellsGrounded_witness_outcomes_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
+    (w : CellsGroundedWitness exe limits ll vg)
+    (hroleSome : vg.claim.roleTable = some roleTable)
+    (hnoTrap : ∀ addr c, (addr, c) ∈ vg.art.src.roots →
+      ∀ ns : List Nat, ns.length = arityOf vg.art.src c →
+        ∀ fuel, IxCC.Src.run vg.art.src fuel c (ns.map Src.Value.lit) ≠ .trap) :
     let claim := cellsGroundedClaim vg roleTable limits
     Admits.{u} claim w.envBytes w.lib.input.kernel.acc ∧
     CellsTrailedFacts claim vg.input exe ∧
@@ -377,14 +624,27 @@ private theorem cellsGrounded_witness_outcomes (V : Type u) [Ix.Kernel.SetTheory
     intro ns hns
     have hns' : ns.length = arityOf vg.art.src w.rootCId := by
       rw [hns, harityIn, harityCId]
-    exact returnsCanon_of_shape w.shapeOk hsrcTarget w.resTyEq (by rw [hns']; exact w.shapeRoot)
+    exact returnsCanon_of_shapeT w.shapeOkT hsrcTarget w.resTyEq (by rw [hns']; exact w.shapeRoot)
+  have hrootMem : (claim.target, w.rootCId) ∈ vg.art.src.roots := by
+    rw [List.head?_eq_getElem?] at hsrcTarget
+    exact List.mem_of_getElem? hsrcTarget
   have hsafe : ∀ ns : List Nat, ns.length = vg.input.arity →
       ¬ SrcCellsGoesWrong vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty ns := by
     intro ns hns
     have hns' : ns.length = arityOf vg.art.src w.rootCId := by
       rw [hns, harityIn, harityCId]
-    exact cells_neverWrong_of_groundShape (by rw [← hrcEq]; exact hrty) hok w.shapeOk hsrcTarget
-      w.resTyEq (by rw [hns']; exact w.shapeRoot)
+    exact cells_neverWrong_of_groundShapeT (by rw [← hrcEq]; exact hrty) hok w.shapeOkT
+      hsrcTarget w.resTyEq (by rw [hns']; exact w.shapeRoot)
+      (hnoTrap claim.target w.rootCId hrootMem ns hns')
+  have hnoTrapLib : ∀ ent ∈ w.lib.entries, ent.op ∈ Rt.NatCells.natPrims →
+      ∀ ns : List Nat, ns.length = ent.op.arity →
+        ∀ fuel, IxCC.Src.run vg.art.src fuel ent.entry (ns.map Src.Value.lit) ≠ .trap := by
+    intro ent hmem _ ns hns fuel
+    obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hmem
+    obtain ⟨addrE, hsrE⟩ := cellsEntriesRootsOk_spec w.entriesRootsOk idx ent hidx
+    have hdecl := beq_iff_eq.mp (List.all_eq_true.mp w.entriesArityOk ent hmem)
+    have harE := arityOf_eq_of_declaredParams hdecl
+    exact hnoTrap addrE ent.entry (List.mem_of_getElem? hsrE) ns (hns.trans harE.symm) fuel
   have htr : CellsTrailedFacts claim vg.input exe :=
     cellsTrailedFacts_of_witness w.ce hlay w.extract w.writeChecked w.trailerOk
   have hOut : ∀ args, ArgsOk args → ∀ s₀, Loaded w.ce.checked args s₀ →
@@ -394,7 +654,8 @@ private theorem cellsGrounded_witness_outcomes (V : Type u) [Ix.Kernel.SetTheory
           (fun _ => False) vg.input.arity vg.input.result
           (fileBase + w.ce.checked.plan.placement.dataOffset) args σ :=
     fun _ hargs _ hload _ hσ =>
-      cellsGrounded_witness_outcome w M hrootsEq hnat1 harityIn hsafe hargs hload hσ
+      cellsGrounded_witness_outcome_shapeT w M hrootsEq hnat1 harityIn hnoTrapLib hsafe
+        hargs hload hσ
   exact ⟨hadm, htr, hlay, hok, harity, hcanon, hOut⟩
 
 /-! ## Section 2: Headline End-to-End Soundness Theorems -/
@@ -414,6 +675,7 @@ theorem cellsGrounded_core_sound (V : Type u) [Ix.Kernel.SetTheory V]
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
     (h : verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg)
+    (hscalar : vg.isScalarShape = true)
     (hroleSome : vg.claim.roleTable = some roleTable) :
     ∃ (envBytes : ByteArray) (acc : Src.KernelFront.Accepted),
       let claim := cellsGroundedClaim vg roleTable limits
@@ -428,7 +690,7 @@ theorem cellsGrounded_core_sound (V : Type u) [Ix.Kernel.SetTheory V]
           ce.checked.bytes := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut⟩ :=
-    cellsGrounded_witness_outcomes V w hroleSome
+    cellsGrounded_witness_outcomes V w hscalar hroleSome
   let claim := cellsGroundedClaim vg roleTable limits
   have hexec : execImage w.ce.checked.bytes = w.ce.checked.bytes :=
     execImage_checked w.ce.checked
@@ -457,16 +719,71 @@ theorem cellsGrounded_core_sound (V : Type u) [Ix.Kernel.SetTheory V]
     coreOf_of_checkTrailer w.ce.checked w.trailerOk,
     layoutIs_cells_checked hlay w.ce, hSafety, hTier1⟩
 
-/-- **Parametric shipped-file upgrade for `verifyCellsExeBytesGrounded`**: given a cells-shell
-trailer trace-transfer proof (`hTrace`) and `OutsideSegments` memory-preservation proof (`hKept`)
-for `X86.Exe.Cells.Certified vg.input`, lifts `verifyCellsExeBytesGrounded exe ... = .ok vg`
-directly to **`Admits ∧ LayoutIs claim exe ∧ CellsTrailedFacts ∧ CellsCoreSafety claim exe ∧
+/-- **End-to-end kernel-meaning soundness of `verifyCellsExeBytesGrounded` (`SrcShape.certOkT`)**:
+for array-using `NatLib` entries or user roots, given per-root trap-freedom `hnoTrap`, delivers
+`Admits ∧ CellsTrailedFacts ∧ LayoutIs ∧ CellsCoreSafety ∧ CellsFileTier1` on the core. -/
+theorem cellsGrounded_core_sound_shapeT (V : Type u) [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
+    (h : verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg)
+    (hroleSome : vg.claim.roleTable = some roleTable)
+    (hnoTrap : ∀ addr c, (addr, c) ∈ vg.art.src.roots →
+      ∀ ns : List Nat, ns.length = arityOf vg.art.src c →
+        ∀ fuel, IxCC.Src.run vg.art.src fuel c (ns.map Src.Value.lit) ≠ .trap) :
+    ∃ (envBytes : ByteArray) (acc : Src.KernelFront.Accepted),
+      let claim := cellsGroundedClaim vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      ∃ ce : X86.Exe.Cells.Certified vg.input,
+        X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
+        coreOf exe = some ce.checked.bytes ∧
+        LayoutIs claim ce.checked.bytes ∧
+        CellsCoreSafety claim ce.checked.bytes ∧
+        CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset)
+          ce.checked.bytes := by
+  obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
+  obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut⟩ :=
+    cellsGrounded_witness_outcomes_shapeT V w hroleSome hnoTrap
+  let claim := cellsGroundedClaim vg roleTable limits
+  have hexec : execImage w.ce.checked.bytes = w.ce.checked.bytes :=
+    execImage_checked w.ce.checked
+  have hSafety : CellsCoreSafety claim w.ce.checked.bytes := by
+    intro args hargs s₀ hload
+    have hcoreLoad : Loaded w.ce.checked args s₀ := LoadedFile.toLoaded w.ce.checked hload
+    refine ⟨fun σ hσ e he => ?_, fun σ s hr => ?_⟩
+    · have hσ' : Trace w.ce.checked.bytes s₀ σ := by
+        unfold FileTrace at hσ; rwa [hexec] at hσ
+      exact claim.abi.sysAllowed_of_sysAllowed
+        (sysAllowed_of_outcomeBig (hOut args hargs s₀ hcoreLoad σ hσ') e he)
+    · have hr' : Run w.ce.checked.bytes s₀ σ s := by
+        unfold FileRun at hr; rwa [hexec] at hr
+      rw [hexec]
+      exact not_unspecified_of_outcomeBig (hOut args hargs s₀ hcoreLoad) hr'
+  have hTier1 : CellsFileTier1.{u} claim w.lib.input.kernel.acc
+      (fileBase + w.ce.checked.plan.placement.dataOffset) w.ce.checked.bytes := by
+    intro args hargs s₀ hload σ hσ
+    have hcoreLoad : Loaded w.ce.checked args s₀ := LoadedFile.toLoaded w.ce.checked hload
+    have hσ' : Trace w.ce.checked.bytes s₀ σ := by
+      unfold FileTrace at hσ; rwa [hexec] at hσ
+    have hout := hOut args hargs s₀ hcoreLoad σ hσ'
+    exact ⟨cellsTier1Stdout_of_outcomeBig.{u} hok harity hcanon hout,
+      cellsTier1Exit_of_outcomeBig.{u} hok harity hcanon hout⟩
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, hadm, htr, w.ce, w.writeChecked,
+    coreOf_of_checkTrailer w.ce.checked w.trailerOk,
+    layoutIs_cells_checked hlay w.ce, hSafety, hTier1⟩
+
+/-- **Parametric shipped-file upgrade for `verifyCellsExeBytesGrounded` (scalar shape)**: given a
+cells-shell trailer trace-transfer proof (`hTrace`) and `OutsideSegments` memory-preservation proof
+(`hKept`) for `X86.Exe.Cells.Certified vg.input`, lifts `verifyCellsExeBytesGrounded` directly to
+**`Admits ∧ LayoutIs claim exe ∧ CellsTrailedFacts ∧ CellsCoreSafety claim exe ∧
 CellsFileTier1 ... exe ∧ Tier2 claim exe`** on the shipped `.ix.cert` file `exe`. -/
 theorem cellsGrounded_shipped_sound_of_trailer_kept (V : Type u) [Ix.Kernel.SetTheory V]
     {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
     {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
     (h : verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg)
+    (hscalar : vg.isScalarShape = true)
     (hroleSome : vg.claim.roleTable = some roleTable)
     (hTrace : ∀ ce : X86.Exe.Cells.Certified vg.input,
       X86.Exe.Cells.writeChecked vg.input = .ok ce →
@@ -503,7 +820,80 @@ theorem cellsGrounded_shipped_sound_of_trailer_kept (V : Type u) [Ix.Kernel.SetT
       Tier2 claim exe := by
   obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
   obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut⟩ :=
-    cellsGrounded_witness_outcomes V w hroleSome
+    cellsGrounded_witness_outcomes V w hscalar hroleSome
+  have hTransfer : ∀ {img : ByteArray}, ExecAgree w.ce.checked.bytes img →
+      ∀ {args : List (List Nat)}, ArgsOk args →
+      ∀ {s_core s_img : ByteEval.State},
+        Loaded w.ce.checked args s_core →
+        ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+          (fun a => OutsideSegments (X86.Exe.Cells.frame vg.input).segments a ∧
+            CanonicalUser a ∧ ¬ HeaderAddr a) →
+        HeaderEquiv s_core s_img →
+        ∀ {σ : List Sys}, Trace img s_img σ →
+          PlainExeOutcomeBig
+            (SrcCellsEval vg.art.src vg.art.checked vg.art.anf.ctors w.root0.ty)
+            (fun _ => False) vg.input.arity vg.input.result
+            (fileBase + w.ce.checked.plan.placement.dataOffset) args σ :=
+    fun {img} hag {args} hargs {s_core s_img} hload hab heq {σ} hσ =>
+      hOut args hargs s_core hload σ (hTrace w.ce w.writeChecked hag hargs hload hab heq hσ)
+  obtain ⟨hTier1, hSafety⟩ := cells_shipped_tier1_of_trailer_transfer w.ce w.trailerOk hok harity
+    hcanon hTransfer
+  have hTier2 : Tier2 (cellsGroundedClaim vg roleTable limits) exe :=
+    cells_shipped_tier2_of_trailer_kept w.ce w.trailerOk hTransfer
+      (fun {img} hag {args} hargs {s_core s_img} hload hab heq {σ t_img} hr =>
+        hKept w.ce w.writeChecked hag hargs hload hab heq hr)
+  exact ⟨w.envBytes, w.lib.input.kernel.acc, w.ce, hadm,
+    layoutIs_cells_trailer hlay w.ce w.trailerOk, htr, hSafety, hTier1, hTier2⟩
+
+/-- **Parametric shipped-file upgrade for `verifyCellsExeBytesGrounded` (`SrcShape.certOkT`)**:
+lifts array-aware `verifyCellsExeBytesGrounded` + per-root `hnoTrap` + cells-shell trailer
+transfer/preservation proofs directly to **`Admits ∧ LayoutIs claim exe ∧ CellsTrailedFacts ∧
+CellsCoreSafety claim exe ∧ CellsFileTier1 ... exe ∧ Tier2 claim exe`** on `exe`. -/
+theorem cellsGrounded_shipped_sound_shapeT_of_trailer_kept (V : Type u) [Ix.Kernel.SetTheory V]
+    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : VerifiedCellsExeGrounded} {roleTable : Ixon.Address}
+    (h : verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg)
+    (hroleSome : vg.claim.roleTable = some roleTable)
+    (hnoTrap : ∀ addr c, (addr, c) ∈ vg.art.src.roots →
+      ∀ ns : List Nat, ns.length = arityOf vg.art.src c →
+        ∀ fuel, IxCC.Src.run vg.art.src fuel c (ns.map Src.Value.lit) ≠ .trap)
+    (hTrace : ∀ ce : X86.Exe.Cells.Certified vg.input,
+      X86.Exe.Cells.writeChecked vg.input = .ok ce →
+      ∀ {img : ByteArray}, ExecAgree ce.checked.bytes img →
+      ∀ {args : List (List Nat)}, ArgsOk args →
+      ∀ {s_core s_img : ByteEval.State},
+        Loaded ce.checked args s_core →
+        ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+          (fun a => OutsideSegments (X86.Exe.Cells.frame vg.input).segments a ∧
+            CanonicalUser a ∧ ¬ HeaderAddr a) →
+        HeaderEquiv s_core s_img →
+        ∀ {σ : List Sys}, Trace img s_img σ → Trace ce.checked.bytes s_core σ)
+    (hKept : ∀ ce : X86.Exe.Cells.Certified vg.input,
+      X86.Exe.Cells.writeChecked vg.input = .ok ce →
+      ∀ {img : ByteArray}, ExecAgree ce.checked.bytes img →
+      ∀ {args : List (List Nat)}, ArgsOk args →
+      ∀ {s_core s_img : ByteEval.State},
+        Loaded ce.checked args s_core →
+        ArgBlock s_core.core.memory (s_core.core.readReg .rsp) args
+          (fun a => OutsideSegments (X86.Exe.Cells.frame vg.input).segments a ∧
+            CanonicalUser a ∧ ¬ HeaderAddr a) →
+        HeaderEquiv s_core s_img →
+        ∀ {σ : List Sys} {t_img : ByteEval.State}, Run img s_img σ t_img →
+          ∀ a : Word, OutsideSegments (X86.Exe.Cells.frame vg.input).segments a →
+            t_img.core.memory.bytes a = s_img.core.memory.bytes a) :
+    ∃ (envBytes : ByteArray) (acc : Src.KernelFront.Accepted)
+      (ce : X86.Exe.Cells.Certified vg.input),
+      let claim := cellsGroundedClaim vg roleTable limits
+      Admits.{u} claim envBytes acc ∧
+      LayoutIs claim exe ∧
+      CellsTrailedFacts claim vg.input exe ∧
+      CellsCoreSafety claim exe ∧
+      CellsFileTier1.{u} claim acc (fileBase + ce.checked.plan.placement.dataOffset) exe ∧
+      Tier2 claim exe := by
+  obtain ⟨w⟩ := verifyCellsExeBytesGrounded_parts h
+  obtain ⟨hadm, htr, hlay, hok, harity, hcanon, hOut⟩ :=
+    cellsGrounded_witness_outcomes_shapeT V w hroleSome hnoTrap
   have hTransfer : ∀ {img : ByteArray}, ExecAgree w.ce.checked.bytes img →
       ∀ {args : List (List Nat)}, ArgsOk args →
       ∀ {s_core s_img : ByteEval.State},

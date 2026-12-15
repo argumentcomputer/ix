@@ -231,4 +231,32 @@ def checkCellsCliDispatch : String :=
 
 #guard checkCellsCliDispatch == ""
 
+/-- Exercises both scalar (`produceAll` / `certOk`) and array-aware (`produceAllT` / `certOkT`)
+shape certificates against Mode `0x03` counted-cells shape gates (`isScalarShape` + `certOkT`). -/
+def checkCellsShapeDispatch : String :=
+  let cfg : Config := { names := ["idNat"] }
+  match produceOptCells cfg pIdNat [] 1 with
+  | .error e => s!"produceOpt:{e.code}:{e.message}"
+  | .ok (_, art) =>
+    let scScalar := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
+    let scT := SrcShape.Produce.produceAllT art.src (art.src.roots.map (·.2))
+    if !SrcShape.certOk art.src scScalar then "scalar certOk failed"
+    else if !SrcShape.certOkT art.src scScalar then "scalar certOkT failed"
+    else if !SrcShape.certOkT art.src scT then "produceAllT certOkT failed"
+    else if !cellsBoolEnumOkB art.src scT then "produceAllT boolEnum failed"
+    else if !cellsEntriesShapeOkB art.src scT [] then "produceAllT entriesShape failed"
+    else
+      match art.src.roots.head? with
+      | none => "missing root 0"
+      | some (_, rootCId) =>
+        match IxCC.Correct.resTy art.src rootCId with
+        | none => "missing resTy"
+        | some res =>
+          if !IxCC.Correct.shapeRootB art.src scT rootCId
+              (IxCC.Correct.arityOf art.src rootCId) res then
+            "produceAllT shapeRootB failed"
+          else ""
+
+#guard checkCellsShapeDispatch == ""
+
 end IxCCTests.Cli.CellsCliTests

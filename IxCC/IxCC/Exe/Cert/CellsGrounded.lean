@@ -2,6 +2,7 @@ import IxCC.Exe.Cert.CellsCheck
 import IxCC.CompileClaim
 import IxCC.Recheck.Codec.Hints
 import IxCC.Shape.Codec
+import IxCC.Shape.Src.CheckT
 import IxCC.Ground.Pipeline
 import IxCC.Recheck.Rc.View
 
@@ -23,8 +24,8 @@ executables carrying a hardened `.ix.cert` Mode `0x03` trailer:
   external `--closure` when embedded): trailer extraction, canonical payload + `CompileClaim`
   decoding, `Recheck.ingressHints`, `Recheck.NatLib.prepare`, `runCells` / `runOptCells`,
   `exeInput`, `X86.Exe.Cells.writeChecked`, exact `checkTrailer`, user-root `groundCheck` +
-  `SrcShape.certOk` + `shapeRootB`, and `NatLib` `groundNatEntries` + per-entry shape, arity,
-  `Bool` enumeration, root-index, and non-library-root-0 gates.
+  `SrcShape.certOk` / `SrcShape.certOkT` + `shapeRootB`, and `NatLib` `groundNatEntries` +
+  per-entry shape, arity, `Bool` enumeration, root-index, and non-library-root-0 gates.
 * `verifyCellsExeBytesGrounded_parts`: structural unpacking theorem consumed by
   `IxCCCorrect.CellsGroundedSound`. -/
 
@@ -345,6 +346,7 @@ structure VerifiedCellsExeGrounded where
   art : CellsArtifact
   input : X86.Exe.Input
   shapeCert : SrcShape.Cert
+  isScalarShape : Bool
   coreSize : Nat
   payloadSize : Nat
   objectSize : Nat
@@ -384,8 +386,8 @@ def replayCellsGrounded (isOpt : Bool) (cfg : Recheck.Config) (lib : Recheck.Nat
 image**: requires no external `--closure` or `--equations` when embedded in the trailer, checks
 kernel admission (`ingressHints`), `NatLib.prepare`, full `runCells` / `runOptCells` replay,
 deterministic `X86.Exe.Cells.writeChecked` re-assembly, whole-image `checkTrailer`, user-root
-`groundCheck` + scalar `SrcShape.certOk` + `shapeRootB`, and `NatLib` `groundNatEntries` + shape /
-arity / `Bool` / root-index / non-library-root-0 gates. -/
+`groundCheck` + `SrcShape.certOk` / `SrcShape.certOkT` + `shapeRootB`, and `NatLib`
+`groundNatEntries` + shape / arity / `Bool` / root-index / non-library-root-0 gates. -/
 def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -435,7 +437,8 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     { stage := .exe, code := "exe.cert.claim",
       message := "replayed counted-cells artifact disagrees with CompileClaim" }
   let sc ← decodeCellsShape payload.shapeBytes
-  let () ← requireB (SrcShape.certOk art.src sc)
+  let isScalarShape := SrcShape.certOk art.src sc
+  let () ← requireB (isScalarShape || SrcShape.certOkT art.src sc)
     { stage := .cert, code := "shape.cert",
       message := "the shape certificate does not check" }
   let abi ← (IxCC.Correct.groundCheck lib.input.kernel art.src art.checked cert.base.relevance
@@ -481,6 +484,7 @@ def verifyCellsExeBytesGrounded (exeBytes : ByteArray)
     art
     input
     shapeCert := sc
+    isScalarShape
     coreSize := ce.checked.bytes.size
     payloadSize := payloadBytes.size
     objectSize := art.object.size
@@ -580,7 +584,8 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   writeChecked : X86.Exe.Cells.writeChecked vg.input = .ok ce
   trailerOk : X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true
   rootHead : vg.art.roots.head? = some root0
-  shapeOk : SrcShape.certOk vg.art.src vg.shapeCert = true
+  shapeOkT : SrcShape.certOkT vg.art.src vg.shapeCert = true
+  shapeOkScalar : vg.isScalarShape = true → SrcShape.certOk vg.art.src vg.shapeCert = true
   groundRoot : IxCC.Correct.groundCheck lib.input.kernel vg.art.src vg.art.checked
     vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0)
     vg.claim.target = .ok vg.abi
@@ -687,7 +692,10 @@ theorem verifyCellsExeBytesGrounded_parts {exeBytes : ByteArray}
     writeChecked := hce
     trailerOk := hchk
     rootHead := hr0
-    shapeOk := hcertOk
+    shapeOkT := match Bool.or_eq_true_iff.mp hcertOk with
+      | .inl hs => SrcShape.certOkT_of_certOk hs
+      | .inr ht => ht
+    shapeOkScalar := fun hsc => hsc
     groundRoot := hgr
     srcRootHead := hsr
     resTyEq := hres

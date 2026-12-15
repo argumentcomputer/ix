@@ -2039,7 +2039,24 @@ def compileCellsCertifiedCore (o : Options) (cfg : Config) (inp : Input)
         throw { stage := .cert, code := "ground.multiroot",
                 message := s!"the grounded level covers single-root builds only, \
                   got {lib.nUser} roots" }
-      let sc := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
+      let scScalar := SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
+      let rootOkScalar :=
+        match art.src.roots.head? with
+        | some (_, rootCId) =>
+          match IxCC.Correct.resTy art.src rootCId with
+          | some res =>
+            IxCC.Correct.shapeRootB art.src scScalar rootCId
+              (IxCC.Correct.arityOf art.src rootCId) res
+          | none => false
+        | none => false
+      let sc :=
+        if SrcShape.certOk art.src scScalar &&
+            rootOkScalar &&
+            Exe.Cert.cellsBoolEnumOkB art.src scScalar &&
+            Exe.Cert.cellsEntriesShapeOkB art.src scScalar lib.entries then
+          scScalar
+        else
+          SrcShape.Produce.produceAllT art.src (art.src.roots.map (·.2))
       let shapeBytes := Shape.Codec.encode sc
       let isaV3 := o.isa == some .v3
       let (shipped, claim) ← Exe.Cert.buildCellsGroundedExe inp certRoots isOpt isaV3
