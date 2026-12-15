@@ -75,6 +75,11 @@ structure Tiling2ChipInput where
   cap : Nat
   unroll : Bool := false
   stages : Nat := 0
+  /-- For a `wide` entry only: the unit's row count, i.e. the height of its circuit in the key
+  (the keygen pads a wide circuit to a power of two, `tiling2_backend.rs:4028`, and writes the
+  row id `key_base + r` on every row, `:3866`); `none` means `cap`. Receive keys still advance by
+  `cap`. Not a key of the exporter's input file; `Tiling2Input.withKeyRows` sets it. -/
+  rows : Option Nat := none
   deriving Repr, Inhabited
 
 /-- The configuration of `tiling_export2` (`ix-tiling-v2-input-2`). Field names are the JSON
@@ -113,6 +118,12 @@ def Tiling2Input.ofJson (j : Lean.Json) : Except String Tiling2Input := do
     | .error _ => pure []
   let entry := (j.getObjValAs? String "entry").toOption
   return { width, shards, entry, circuits, rom, wide }
+
+/-- The input with every wide unit's row count read off a key: unit `t` is circuit
+`shards + t` of the key (shards, then wide units, then tables), so its rows are `H (shards + t)`,
+`H` the key's fixed heights (`tiling2KeyHeight sys`). -/
+def Tiling2Input.withKeyRows (input : Tiling2Input) (H : Nat → Nat) : Tiling2Input :=
+  { input with wide := input.wide.zipIdx.map fun (x, t) => { x with rows := some (H (input.shards + t)) } }
 
 /-! ## Compiling and exporting -/
 
@@ -271,13 +282,17 @@ structure LaidWide (singles : List (Chip Fp)) where
   unit : Periodic.WideUnit Fp
   mem : unit.chip ∈ singles
 
-/-- The wide units of `(index, rows)`, their receive keys numbered consecutively from `kb`. -/
-def layWide (singles : List (Chip Fp)) : Nat → List (Nat × Nat) → Except String (List (LaidWide singles))
+/-- The wide units of `(index, cap, rows)`: unit `t` has `rows` rows and key base `kb` plus the
+caps of the units before it (the exporter's `key_base`). Rows past `cap` are the key's padding;
+they are rows of the same chip on the same channel, and `checkMixed` asks only that receive keys
+be distinct per channel. -/
+def layWide (singles : List (Chip Fp)) : Nat → List (Nat × Nat × Nat) →
+    Except String (List (LaidWide singles))
   | _, [] => .ok []
-  | kb, (i, cap) :: rest =>
+  | kb, (i, cap, rows) :: rest =>
     if h : i < singles.length then
       match layWide singles (kb + cap) rest with
-      | .ok tail => .ok (⟨i, ⟨singles[i], kb, cap⟩, List.getElem_mem h⟩ :: tail)
+      | .ok tail => .ok (⟨i, ⟨singles[i], kb, rows⟩, List.getElem_mem h⟩ :: tail)
       | .error e => .error e
     else .error s!"no chip {i} in the plan"
 
@@ -504,7 +519,7 @@ def buildTiling2CoreFrom (source : Generic.Source Fp) (entries : List String) (i
     let i ← resolveChip names x
     layUnit input.width C.system.chips C.idOf i x.cap x.unroll x.stages
   -- Wide units: ids after the narrow ones.
-  let wideIx ← input.wide.mapM fun x => do return (← resolveChip names x, x.cap)
+  let wideIx ← input.wide.mapM fun x => do return (← resolveChip names x, x.cap, x.rows.getD x.cap)
   let wideLaid ← layWide C.system.chips (input.shards * (narrow.map (·.cap)).sum) wideIx
   -- Carriers for the wide units' channels, as the exporter chooses them.
   let carriers ← if wideIx.isEmpty then pure [] else do

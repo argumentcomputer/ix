@@ -26,7 +26,7 @@ and prints one line per Boolean, named as the hypothesis it is:
 | `hsz` | `hsz` | `decide (predKey.size < 2 ^ 64)` |
 | `matches` | `hmb` | `==` on the prepared program and tables |
 | `entry` | `hfind`, `hres` | `prep.find? rootEntry` and the resolved name |
-| `build` | `hE` | `buildTiling2Mixed source [rootEntry] input` returns `.ok` |
+| `build` | `hE` | `buildTiling2Mixed source [rootEntry] input` returns `.ok`, `input` the file's with `withKeyRows (tiling2KeyHeight sys)` |
 | `retained` | `hret` | `tiling2RetainedOkB Refine.retainedNames E.base` |
 | `decode`, `system` | `hdec`, `hsys` | `decodeKey`, `toPinnedSystem` (pinned) or `toSystem` (terminal) |
 | `wire` | `hw`, `hck` | `key.wireOk && key.check` (pinned) |
@@ -45,6 +45,14 @@ And, not hypotheses of the hop, for reading the result: `shape`, `pow2` and `fas
 conjuncts of `root`), the admission lines of `Scripts/CheckTiling2Keys.lean` (`single_shard`,
 `no_closure_widths`: why a pinned hop is modelled with one shard and no message), and the BLAKE3
 digests of both key files (the live event of the ladder ties hops by them).
+
+**The wide units' rows.** The keygen pads every wide circuit to a power of two and writes the row
+id `key_base + r` on every row (`crates/stark-shrinker/src/tiling2_backend.rs:3866`, `:4028`), so
+the theorem's `input` is the bundle's file with each wide unit's `rows` set to the key's height of
+its circuit (`Tiling2Input.withKeyRows`); key bases still advance by `cap`. The builder then holds
+`checkMixed`, `capacity`, `lookups` and `parts` on the padded rows (it returns `.ok` only if they
+hold); the runner prints their values. Lane `t2fixed`'s root runner must build `E` from the same
+input.
 
 **The profile of a pinned hop (hops 2 and 3).** The composed theorem holds for every profile
 `Pf` that passes `hprof`, `hsysOk`, `hgate`. The runner evaluates them at
@@ -160,6 +168,20 @@ def run (keyFile predFile inputFile : String) (a : Args) : IO UInt32 := do
   ok := (← line "entry" (match prep.find? entry with
     | some sel => sel.resolved.name == entry
     | none => false)) && ok
+  -- The key first: the wide units' row counts are the key's heights (`withKeyRows`).
+  let some key := decodeKey vk
+    | IO.println "decode=false"; return 1
+  ok := (← line "decode" true s!"(circuits={key.circuits.size} \
+    stage1Pinning={key.params.stage1Pinning})") && ok
+  let sys? := if a.terminal.isSome then key.toSystem else key.toPinnedSystem
+  let some sys := sys?
+    | IO.println s!"system=false ({if a.terminal.isSome then "toSystem" else "toPinnedSystem"})"
+      return 1
+  ok := (← line "system" true s!"(circuits={sys.circuits.size} logBlowup={sys.fri.logBlowup})")
+    && ok
+  let input := input.withKeyRows (tiling2KeyHeight sys)
+  IO.println s!"(input) wide rows from the key (withKeyRows): \
+    {input.wide.map fun x => (x.cap, x.rows.getD x.cap)} (cap, rows)"
   let t1 ← IO.monoMsNow
   let E ← match ← IO.lazyPure fun _ => buildTiling2Mixed source [entry] input with
     | .ok E => pure E
@@ -180,16 +202,11 @@ def run (keyFile predFile inputFile : String) (a : Args) : IO UInt32 := do
         wide={E.wideUnits.map (·.chip.name) == wide} \
         nFixed={E.base.tables.map (·.nFixed) == nFixed}"
       (← IO.getStdout).flush
-  let some key := decodeKey vk
-    | IO.println "decode=false"; return 1
-  ok := (← line "decode" true s!"(circuits={key.circuits.size} \
-    stage1Pinning={key.params.stage1Pinning})") && ok
-  let sys? := if a.terminal.isSome then key.toSystem else key.toPinnedSystem
-  let some sys := sys?
-    | IO.println s!"system=false ({if a.terminal.isSome then "toSystem" else "toPinnedSystem"})"
-      return 1
-  ok := (← line "system" true s!"(circuits={sys.circuits.size} logBlowup={sys.fri.logBlowup})")
-    && ok
+  IO.println s!"(wide units, held by build: checkMixed, capacity, lookups, parts) \
+    rows={E.wideUnits.map (·.rows)} keyBase={E.wideUnits.map (·.keyBase)} \
+    mixedRows={Aiur.Tiling.Periodic.mixedRows E.wideUnits} \
+    mixedLookups={Aiur.Tiling.Periodic.mixedLookups E.wideUnits} \
+    mixedPartCount={Aiur.Tiling.Periodic.mixedPartCount E.wideUnits} bound={E.base.bound}"
   if let .ok raw := Ix.Cert.MultiStark.StarkKey.decodeRaw vk then
     let single := Ix.Cert.MultiStark.StarkKey.systemHasUnsegmentedRom raw
     let noWidths := raw.circuits.all (fun c =>
@@ -204,8 +221,17 @@ def run (keyFile predFile inputFile : String) (a : Args) : IO UInt32 := do
   let t3 ← IO.monoMsNow
   ok := (← line "sem" (tiling2SemClosedB sys E) s!"({(← IO.monoMsNow) - t3} ms)") && ok
   let t4 ← IO.monoMsNow
-  ok := (← line "(root conjunct) shape" (tiling2ExportShapeB sys E)
-    s!"({(← IO.monoMsNow) - t4} ms)") && ok
+  let shapeOk := tiling2ExportShapeB sys E
+  ok := (← line "(root conjunct) shape" shapeOk s!"({(← IO.monoMsNow) - t4} ms)") && ok
+  unless shapeOk do
+    let specs := tiling2ExportSpecs sys E
+    let bad := (List.range (max specs.length sys.circuits.size)).filterMap fun ci =>
+      let s := specs.getD ci default
+      let c := sys.circuits.getD ci default
+      if s.rows == c.preprocessedHeight && s.width == c.preprocessedWidth then none
+      else some (ci, s.rows, c.preprocessedHeight, s.width, c.preprocessedWidth)
+    IO.println s!"(shape detail: circuit, spec rows, key height, spec width, key width) \
+      specs={specs.length} circuits={sys.circuits.size} {bad}"
   ok := (← line "(root conjunct) pow2" (tiling2FixedPow2B sys sys.fri.logBlowup)) && ok
   ok := (← line "(root conjunct) fastOk" (Tiling2FastColumns.tiling2FastOkB E.base.S)) && ok
   match a.terminal with
