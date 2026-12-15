@@ -567,6 +567,12 @@ lean_exe «ep1-pinned-keys» where
   root := `Scripts.CheckEp1PinnedKeys
   supportInterpreter := true
 
+/-- `tilingCircuitSemB` per circuit and `mixedSemClosedB` per key of a `lean-tiling2-v1` outer key
+(`Ix/Cert/ProgramBridge/Tiling2Check/Run.lean`; soundness `mixedSem_of_closedB`). -/
+lean_exe «check-tiling2-sem» where
+  root := `Ix.Cert.ProgramBridge.Tiling2Check.Run
+  moreLinkObjs := #[ix_rs]
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
