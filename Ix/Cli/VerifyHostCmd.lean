@@ -3,6 +3,7 @@ module
 public import Cli
 public import Ix.Cli.CheckLeanCmd
 public import Ix.Cli.KernelLimits
+public import Ix.Cli.Options
 public import Ix.HostAdmission
 public import Ix.Store
 
@@ -76,11 +77,13 @@ literal-support bindings while still refusing moved `True` or `True.intro`. A
 v1 host statement omits the initial limits. Tighter limits can cause a decline
 (exit 6). With `--v2` the statement must match local settings and build identity. -/
 def runVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
-  let some expected := p.positionalArg? "statement" | return 2
+  let some expected := p.positionalArg? "statement"
+    | p.printError "error: must specify <statement> address"; return 2
   let some address := Address.fromString (expected.as! String) | do
     IO.eprintln "[verify-host] statement address must be 64 hexadecimal characters"
     return 2
-  let some path := p.positionalArg? "path" | return 2
+  let some path := p.positionalArg? "path"
+    | p.printError "error: must specify <path> to a .ixe artifact"; return 2
   let settings ← match ← Ix.Cli.KernelLimits.resolveCli CheckLeanCmd.artifactLimits p with
     | .ok s => pure s
     | .error e => IO.eprintln s!"[verify-host] {e}"; return 2
@@ -96,42 +99,20 @@ def runVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
     Ix.Cli.KernelLimits.onKernelThread (replay address bytes raw settings allowCustom (p.hasFlag "v2"))
   catch error => IO.eprintln s!"[verify-host] {error}"; return 1
 
-/-- Deprecation notice printed to stderr when invoked via the legacy `ix verify-host` alias. -/
-def deprecatedVerifyHostNotice : String :=
-  "warning: `ix verify-host` is deprecated and will be removed in a future release; use `ixck verify-host` instead"
-
-/-- Legacy `ix verify-host` alias: prints a deprecation notice to stderr and runs `runVerifyHostCmd`. -/
-def runDeprecatedVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
-  IO.eprintln deprecatedVerifyHostNotice
-  runVerifyHostCmd p
-
 end Ix.Cli.VerifyHostCmd
 
-open Ix.Cli.VerifyHostCmd in
-def verifyHostCmd : Cli.Cmd := `[Cli|
-  "verify-host" VIA runVerifyHostCmd;
-  "Authenticate a host admission statement and replay complete artifact admission. The artifact's role binding is printed and compared with the default role table; one that puts a literal-support role elsewhere than the default table's record is refused (exit 3) unless --allow-custom-literal-support, and one that puts True or True.intro elsewhere is always refused (exit 3). Published names are not compared. Exit 9 indicates successful replay with a tier axiom or a main in the typing tier. Exit 0: replayed without a tier warning; 3: the statement or the artifact was refused; 6: declined by a kernel limit, which the message names with the flag and variable that raise it; 2: usage, including a malformed limit and a run whose threads cannot fit the address-space limit; 1: infrastructure"
-  FLAGS:
-    "v2"; "Require IXHC v2 with this executable digest, reference table, pin policy and limits. Default replay accepts only v1"
-    "statement-file" : String; "Read expected statement bytes from this file instead of the store; its address is still checked"
-    "allow-custom-literal-support"; "Accept a statement whose role binding puts a literal-support role elsewhere than the default table's record (see ixck check --help): the replay's strict admission then runs under RolePins.trustAnchors, leaving String, String.ofList, List, List.nil, List.cons, Char and Char.ofNat unpinned while still pinning True and True.intro to the default role table (moved True or True.intro is always refused); the run prints a warning naming the unpinned roles"
-    workers : String; "Bound on the tasks of the entry's phase B (else IX_KERNEL_WORKERS; default unbounded)"
-    "max-records" : String; "Kernel limit: records in the artifact (else IX_KERNEL_MAX_RECORDS; default 4194304)"
-    "max-blobs" : String; "Kernel limit: blobs in the artifact (else IX_KERNEL_MAX_BLOBS; default 4194304)"
-    "max-total-bytes" : String; "Kernel limit: payload bytes of records and blobs (else IX_KERNEL_MAX_TOTAL_BYTES; default 17179869184)"
-    "max-record-bytes" : String; "Kernel limit: one record's payload bytes (else IX_KERNEL_MAX_RECORD_BYTES; default 268435456)"
-    "max-record-univ-nodes" : String; "Kernel limit: one record's universe nodes, expanded (else IX_KERNEL_MAX_RECORD_UNIV_NODES; default 67108864)"
-    "max-depth" : String; "Kernel limit: how deep a record nests, as stored and with shares expanded (else IX_KERNEL_MAX_DEPTH; default 16384); the threads get 16 KiB of stack per level, at least 256 MiB"
-    "level-budget" : String; "Kernel limit: work budget per one-directional universe-level comparison (else IX_KERNEL_LEVEL_BUDGET; default 65536)"
-  ARGS:
-    statement : String; "Content address of the expected host admission statement"
-    path : String; "Path to the complete .ixe artifact to admit again"
-]
-
-/-- One-release deprecated `ix verify-host` alias pointing users to `ixck verify-host`. -/
-def deprecatedVerifyHostCmd : Cli.Cmd :=
-  .init { verifyHostCmd.meta with
-    description := "DEPRECATED (use `ixck verify-host` instead): " ++ verifyHostCmd.meta.description }
-    Ix.Cli.VerifyHostCmd.runDeprecatedVerifyHostCmd verifyHostCmd.subCmds verifyHostCmd.extension?
+open Ix.Cli.VerifyHostCmd Ix.Cli.Options in
+def verifyHostCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    "verify-host" VIA runVerifyHostCmd;
+    "Authenticate a host admission statement and replay complete artifact admission (exit 0 ok, 3 refused, 6 limit, 9 tier, 2 usage, 1 infra)."
+    FLAGS:
+      "v2"; "Require IXHC v2 with this executable digest, reference table, pin policy and limits. Default replay accepts only v1."
+      "statement-file" : String; "Read expected statement bytes from this file instead of the store; its address is still checked."
+      "allow-custom-literal-support"; "Replay under RolePins.trustAnchors (leaves literal-support roles unpinned while keeping True/True.intro pinned)."
+    ARGS:
+      statement : String; "Content address of the expected host admission statement."
+      path : String; "Path to the complete .ixe artifact to admit again."
+  ] kernelLimitFlags
 
 end

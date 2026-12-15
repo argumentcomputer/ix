@@ -1,35 +1,20 @@
-import Ix.Cli.AddrOfCmd
 import Ix.Prover.Compiler
-import Ix.Cli.AggregateCmd
-import Ix.Cli.BenchReport
-import Ix.Cli.CheckCmd
-import Ix.Cli.CodegenCmd
-import Ix.Cli.CheckLeanCmd
-import Ix.Cli.CompileLeanCmd
-import Ix.Cli.CompileExportCmd
-import Ix.Cli.ValidateLeanCmd
-import Ix.Cli.ClaimCmd
-import Ix.Cli.CatalogCmd
+import Ix.Cli.Options
 import Ix.Cli.CompileCmd
-import Ix.Cli.DecompileCmd
-import Ix.Cli.DiffCmd
 import Ix.Cli.ElabCmd
-import Ix.Cli.MergeCmd
-import Ix.Cli.MarginCmd
-import Ix.Cli.NameOfCmd
-import Ix.Cli.PackCmd
-import Ix.Cli.CompressCmd
-import Ix.Cli.AiurStages
-import Ix.Cli.LegacyCmd
-import Ix.Cli.DevCmd
+import Ix.Cli.CheckCmd
 import Ix.Cli.ProveCmd
-import Ix.Cli.ProveBindingCmd
-import Ix.Cli.ShardCmd
-import Ix.Cli.TreeCmd
+import Ix.Cli.AggregateCmd
+import Ix.Cli.CompressCmd
 import Ix.Cli.VerifyCmd
-import Ix.Cli.VerifyHostCmd
-import Ix.Cli.ServeCmd
-import Ix.Cli.ConnectCmd
+import Ix.Cli.EnvCmd
+import Ix.Cli.ShardCmd
+import Ix.Cli.ClaimCmd
+import Ix.Cli.TreeCmd
+import Ix.Cli.MarginCmd
+import Ix.Cli.CatalogCmd
+import Ix.Cli.DevCmd
+import Ix.Cli.LegacyCmd
 import Ix.Runtime.Allocator
 import Ix.Cli.TableAdmissionKernel
 import Ix.Cli.BatchVerifierLean
@@ -40,42 +25,29 @@ import Ix
 
 def VERSION : String := Ix.versionString
 
-def ixCmd : Cli.Cmd := `[Cli|
+private def ixCmdRaw : Cli.Cmd := `[Cli|
   ix NOOP; [VERSION]
   "A tool for generating content-addressed ZK proofs of Lean 4 code"
 
   SUBCOMMANDS:
-    benchCmd;
-    aggregateCmd;
-    catalogCmd;
     compileCmd;
-    decompileCmd;
-    mergeCmd;
-    checkCmd;
-    deprecatedCheckLeanCmd;
-    compileLeanCmd;
-    compileExportCmd;
-    validateLeanCmd;
-    claimCmd;
-    diffCmd;
     elabCmd;
-    packCmd;
+    checkCmd;
+    proveCmd;
+    aggregateCmd;
+    compressCmd;
+    verifyCmd;
+    envCmd;
+    shardCmd;
+    claimCmd;
     treeCmd;
     marginCmd;
-    proveCmd;
-    proveBindingCmd;
-    Ix.Cli.AiurStages.compressCmd;
-    legacyCmd;
+    catalogCmd;
     devCmd;
-    shardCmd;
-    codegenCmd;
-    verifyCmd;
-    deprecatedVerifyHostCmd;
-    addrOfCmd;
-    nameOfCmd;
-    serveCmd;
-    connectCmd
+    legacyCmd
 ]
+
+def ixCmd : Cli.Cmd := Ix.Cli.Options.withGlobalStoreFlag ixCmdRaw
 
 def main (args : List String) : IO UInt32 := do
   Ix.Runtime.configureAllocator ()
@@ -88,4 +60,4 @@ def main (args : List String) : IO UInt32 := do
   Ix.Cli.BatchVerifierLean.install
   -- the pure-Lean production verifier (`--ixvm-vk`, `--aggr-vk`), the second path of `verify`
   Ix.Cli.PureStarkVerifierKernel.install
-  ixCmd.validate args
+  Ix.Cli.Options.runCli ixCmd args

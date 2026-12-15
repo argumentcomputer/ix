@@ -7,68 +7,83 @@ public import Ix.IxVM.ClaimHarness
 public import Ix.Ixon
 public import Ix.Meta
 public import Ix.Cli.NameResolve
+public import Ix.Cli.Options
 public import Ix.Check
+public import Lean.Data.Json
 
-/-!
-  `ix addr-of <Lean.Name> [--ixe <path>]`: resolve a Lean.Name to its
-  32-byte content address. Without `--ixe`, the lookup compiles the
-  name's transitive closure from the compiled-in Lean env with the
-  certified Lean pipeline (`Ix.Check.loadNamedIxonEnv`) and reads its
-  address. With `--ixe`, the lookup reads the env from disk and
-  dispatches `Ixon.Env.getAddr?`.
+/-! # `ix env addr <Lean.Name> [--ixe <path>]`
 
-  Prints the resulting address hex on stdout (one line, no prefix), so
-  the output can be piped into `ix claim check $(ix addr-of …)` etc.
--/
+Resolve a `Lean.Name` to its 32-byte content address. Without `--ixe`, compiles the
+name's transitive closure from the compiled-in Lean env via `Ix.Check.loadNamedIxonEnv`.
+With `--ixe`, deserializes the `.ixe` with `Ixon.deEnvAnon` and resolves via
+`NameResolve.resolveIxeAddr`. -/
 
 public section
 
-open Ix.Cli.NameResolve
+open Ix.Cli.NameResolve Ix.Cli.Options
 
 namespace Ix.Cli.AddrOfCmd
 
 def runAddrOfCmd (p : Cli.Parsed) : IO UInt32 := do
   let some nameArg := p.positionalArg? "name"
-    | p.printError "error: must specify <Lean.Name>"; return 1
+    | p.printError "error: must specify <Lean.Name>"; return exitUsage
   let argStr := nameArg.as! String
-  let name := parseName argStr
-  let ixePath : Option String :=
-    (p.flag? "ixe").map (·.as! String)
-  match ixePath with
-  | some path =>
-    let bytes ← IO.FS.readBinFile path
-    let ixonEnv ← match Ixon.deEnv bytes with
-      | .error e =>
-        IO.eprintln s!"error: failed to deserialize {path}: {e}"; return 1
-      | .ok env => pure env
-    match resolveIxeAddr ixonEnv argStr with
+  let asJson := p.hasFlag "json"
+  let ixePath : Option String := (p.flag? "ixe").map (·.as! String)
+  try
+    match ixePath with
+    | some path =>
+      let bytes ← IO.FS.readBinFile path
+      let ixonEnv ← match Ixon.deEnvAnon bytes with
+        | .error e =>
+          IO.eprintln s!"error: failed to deserialize {path}: {e}"; return exitError
+        | .ok env => pure env
+      match resolveIxeAddr ixonEnv argStr with
       | none =>
-        IO.eprintln s!"error: {name} not found in {path}"; return 1
+        IO.eprintln s!"error: {argStr} not found in {path}"; return exitError
       | some addr =>
         IO.eprintln s!"note: name taken from {path}, not authenticated (proof claims bind the anonymous content address only)"
-        IO.println (toString addr); return 0
-  | none =>
-    let env ← get_env!
-    if !env.constants.contains name then
-      IO.eprintln s!"error: {name} not found in compiled-in Lean env"
-      return 1
-    let ixonEnv ← Ix.Check.loadNamedIxonEnv name env
-    let addr ← IxVM.ClaimHarness.lookupAddr ixonEnv name
-    IO.println (toString addr)
-    return 0
+        if asJson then
+          IO.println (Lean.Json.mkObj [
+            ("name", Lean.Json.str argStr),
+            ("address", Lean.Json.str (toString addr)),
+            ("source", Lean.Json.str path)
+          ]).compress
+        else
+          IO.println (toString addr)
+        return exitOk
+    | none =>
+      let env ← get_env!
+      let some name := resolveName env argStr
+        | IO.eprintln s!"error: {argStr} not found in compiled-in Lean env"
+          return exitError
+      let ixonEnv ← Ix.Check.loadNamedIxonEnv name env
+      let addr ← IxVM.ClaimHarness.lookupAddr ixonEnv name
+      if asJson then
+        IO.println (Lean.Json.mkObj [
+          ("name", Lean.Json.str (toString name)),
+          ("address", Lean.Json.str (toString addr))
+        ]).compress
+      else
+        IO.println (toString addr)
+      return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
 end Ix.Cli.AddrOfCmd
 
-open Ix.Cli.AddrOfCmd in
-def addrOfCmd : Cli.Cmd := `[Cli|
-  "addr-of" VIA runAddrOfCmd;
-  "Resolve a Lean.Name to its content address (in a `.ixe` or in the compiled-in env)"
+open Ix.Cli.AddrOfCmd Ix.Cli.Options in
+def addrOfCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    addr VIA runAddrOfCmd;
+    "Resolve a Lean.Name to its 64-hex content address (in a `.ixe` or in the compiled-in env)"
 
-  FLAGS:
-    "ixe" : String; "Path to a serialized `.ixe` env to resolve the name in. Without this, the name's closure in the compiled-in Lean env is compiled with the certified Lean pipeline and the name looked up there."
+    FLAGS:
+      "ixe" : String; "Path to a serialized `.ixe` env to resolve the name in."
 
-  ARGS:
-    name : String; "Fully-qualified Lean.Name to resolve (e.g. `Nat.add_comm` or `Tests.Ix.Kernel.TutorialDefs.basicDef`)."
-]
+    ARGS:
+      name : String; "Fully-qualified Lean.Name to resolve (e.g. `Nat.add_comm`)."
+  ] #[jsonFlag]
 
 end

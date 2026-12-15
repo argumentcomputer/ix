@@ -5,11 +5,11 @@
 > All pairing-based compression and verification endpoints (BN254 and BLS12-381
 > KZG/PLONK) are **legacy** and **not post-quantum** (`0` bits against a
 > quantum adversary via Shor's algorithm). They are retained only for
-> reproducibility and academic comparison, grouped under `ix legacy`, and
-> refused by `ix verify` unless `--allow-legacy` is explicitly passed.
+> reproducibility and academic comparison, strictly confined under `ix legacy`,
+> and refused by production `ix verify` and `ix compress`.
 >
 > **Production replacement:** Use the transparent, hash-based Endpoint 1 STARK
-> shrinker (`ix compress --stark` or `ix compress --stark-zk`) and, for
+> shrinker (`ix compress` / `ix compress --mode stark-zk`) and, for
 > margin-sized per-theorem proofs, `ix margin` (257-byte BLAKE3 Merkle inclusion
 > proofs over a curated 256-constant table bound to a shared transparent STARK).
 
@@ -19,19 +19,19 @@
 
 | Endpoint / Envelope | Magic / Format | Curve | Classical Security | Post-Quantum | Production Status | CLI Entry Points |
 |---|---|---|---|---|---|---|
-| **Aiur L3 PLONK (BN254)** | `IXL3BN1\0` + `ix-l3-verifier-v1` | BN254 | **~100 bits** (exTNFS target-group field sieve; Cheon ~113.5 bits) | **0 bits** (Shor) | Legacy / unsupported in production; no bundled release manifest | `ix legacy run-stages`, `ix legacy compress --aiur-stages`, `ix verify --allow-legacy --ixvm-a --l3-verifier` |
-| **Aiur L3 PLONK (BLS12-381)** | `IXL3BL1\0` + `ix-l3-verifier-v1` | BLS12-381 | **~113.4 bits** (limited by Cheon's attack on published `2^28 − 2` Filecoin setup powers; exTNFS ~126 bits) | **0 bits** (Shor) | Legacy / unsupported in production; no bundled release manifest | `ix legacy run-stages`, `ix legacy compress --bls12-381 --aiur-stages`, `ix verify --allow-legacy --ixvm-a --l3-verifier` |
-| **Aiur CompressGL KZG** | `IXACG…` | BN254 | **~100 bits** (exTNFS) | **0 bits** (Shor) | Legacy / unsupported in production | `ix legacy aiur-key`, `ix legacy aiur-check`, `ix compress --ixvm-a --aiur-gl`, `ix verify --aggregate --allow-legacy --ixvm-a --aiur-gl` |
-| **Aiur GL-to-BN Chain** | `IXAUCH…` | BN254 | **~100 bits** (exTNFS) | **0 bits** (Shor) | Legacy / unsupported in production | `ix legacy aiur-chain-key`, `ix legacy aiur-check`, `ix compress --ixvm-a --aiur-chain`, `ix verify --aggregate --allow-legacy --ixvm-a --aiur-chain` |
-| **Recursive KZG (retired)** | `IXCMP…`, `IXBN…` | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-compress with `ix compress --stark` / `--stark-zk` |
-| **Groth16 wrapper (retired)** | `IXGR…` / Plonkish v2 `IXSTARK6` v2 | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-compress with `ix compress --stark` / `--stark-zk` |
+| **Aiur L3 PLONK (BN254)** | `IXL3BN1\0` + `ix-l3-verifier-v1` | BN254 | **~100 bits** (exTNFS target-group field sieve; Cheon ~113.5 bits) | **0 bits** (Shor) | Legacy / unsupported in production; no bundled release manifest | `ix legacy run-stages`, `ix legacy compress --backend ixvm-a --aiur-stages`, `ix legacy verify --backend ixvm-a --l3-verifier` |
+| **Aiur L3 PLONK (BLS12-381)** | `IXL3BL1\0` + `ix-l3-verifier-v1` | BLS12-381 | **~113.4 bits** (limited by Cheon's attack on published `2^28 − 2` Filecoin setup powers; exTNFS ~126 bits) | **0 bits** (Shor) | Legacy / unsupported in production; no bundled release manifest | `ix legacy run-stages`, `ix legacy compress --backend ixvm-a --bls12-381 --aiur-stages`, `ix legacy verify --backend ixvm-a --l3-verifier` |
+| **Aiur CompressGL KZG** | `IXACG…` | BN254 | **~100 bits** (exTNFS) | **0 bits** (Shor) | Legacy / unsupported in production | `ix legacy aiur-key`, `ix legacy aiur-check`, `ix legacy compress --backend ixvm-a --aiur-gl`, `ix legacy verify --backend ixvm-a --aggregate --aiur-gl` |
+| **Aiur GL-to-BN Chain** | `IXAUCH…` | BN254 | **~100 bits** (exTNFS) | **0 bits** (Shor) | Legacy / unsupported in production | `ix legacy aiur-chain-key`, `ix legacy aiur-check`, `ix legacy compress --backend ixvm-a --aiur-chain`, `ix legacy verify --backend ixvm-a --aggregate --aiur-chain` |
+| **Recursive KZG (retired)** | `IXCMP…`, `IXBN…` | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-compress with `ix compress` (`--mode stark` / `--mode stark-zk`) |
+| **Groth16 wrapper (retired)** | `IXGR…` / Plonkish v2 `IXSTARK6` v2 | BN254 | ~100 bits (historical) | 0 bits | **Retired & unconditionally refused** by `ix verify` | None — re-compress with `ix compress` (`--mode stark` / `--mode stark-zk`) |
 
 For comparison, the **supported production endpoint**:
 
 | Endpoint / Envelope | Magic / Format | Cryptography | Classical Security | Post-Quantum (QROM) | Status |
 |---|---|---|---|---|---|
-| **Endpoint 1 Transparent STARK (`--stark`)** | `IXSTARK6\0` v3 (default 1-hop `compiled-trace-v1` + `ULTRA_COMPACT_400KB_ZK`; a 4-hop `lean-tiling2-v1` ladder is also pinned) | Goldilocks `Fp^3` + BLAKE3-256 + FRI (no trusted setup; verified live by `OuterCompact.outerAcceptsStrict`) | **124 bits** proved byte-ROM (bits of hashing work) on outer circuit (`OuterCompact.outerVerify_sound`; `127.71b` ideal-sponge hash ceiling). This bounds the one outer verifier; the limits on the step to the aggregated claim are in [security.md](security.md), sections 2 and 3 | **61.5 bits** per outer verifier call at the full cap, ideal-sponge standard-QRO in quantum oracle queries (`Ix.Cert.Security.SecurityAudit`; no quantum extractor for hidden inner proofs; ~85b BHT collision on BLAKE3-256). The 64.0-bit caps have no verifier check for Endpoint 1 ([security.md](security.md)) | **Supported production endpoint** |
-| **Endpoint 1 Hiding STARK (`--stark-zk`)** | `IXSTARK6\0` v3 (`v6-zk`; 1 hop by default, 4-hop ladder also pinned) | Goldilocks `Fp^3` + BLAKE3-256 + blinded FRI (no trusted setup; verified live by `OuterCompact.outerAcceptsStrict`) | **123.7 bits** / **123 bits** proved byte-ROM (bits of hashing work) on outer circuit (`OuterCompact.outerVerify_zk_sound_*`), with the same limits as the transparent row; Lean-model ROM HVZK in CertiFRI (`8a3e63d9`, **no hiding proof on Rust prover**) | **61.5 bits** per outer verifier call at the full cap (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`), ideal-sponge standard-QRO on the **1-shard outer compact verifier** (no quantum extractor for hidden inner proofs; byte-level BLAKE3 QROM is post-0.5). The 64.0-bit caps (`≤ 2^21/23/18`, `stdQro64_verifySingleMultiZk_*`) have no verifier check | **Supported transparent hiding endpoint** |
+| **Endpoint 1 Transparent STARK (`--mode stark`)** | `IXSTARK6\0` v3 (default 1-hop `compiled-trace-v1` + `ULTRA_COMPACT_400KB_ZK`; a 4-hop `lean-tiling2-v1` ladder is also pinned) | Goldilocks `Fp^3` + BLAKE3-256 + FRI (no trusted setup; verified live by `OuterCompact.outerAcceptsStrict`) | **124 bits** proved byte-ROM (bits of hashing work) on outer circuit (`OuterCompact.outerVerify_sound`; `127.71b` ideal-sponge hash ceiling). This bounds the one outer verifier; the limits on the step to the aggregated claim are in [security.md](security.md), sections 2 and 3 | **61.5 bits** per outer verifier call at the full cap, ideal-sponge standard-QRO in quantum oracle queries (`Ix.Cert.Security.SecurityAudit`; no quantum extractor for hidden inner proofs; ~85b BHT collision on BLAKE3-256). The 64.0-bit caps have no verifier check for Endpoint 1 ([security.md](security.md)) | **Supported production endpoint** |
+| **Endpoint 1 Hiding STARK (`--mode stark-zk`)** | `IXSTARK6\0` v3 (`v6-zk`; 1 hop by default, 4-hop ladder also pinned) | Goldilocks `Fp^3` + BLAKE3-256 + blinded FRI (no trusted setup; verified live by `OuterCompact.outerAcceptsStrict`) | **123.7 bits** / **123 bits** proved byte-ROM (bits of hashing work) on outer circuit (`OuterCompact.outerVerify_zk_sound_*`), with the same limits as the transparent row; Lean-model ROM HVZK in CertiFRI (`8a3e63d9`, **no hiding proof on Rust prover**) | **61.5 bits** per outer verifier call at the full cap (`outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*`), ideal-sponge standard-QRO on the **1-shard outer compact verifier** (no quantum extractor for hidden inner proofs; byte-level BLAKE3 QROM is post-0.5). The 64.0-bit caps (`≤ 2^21/23/18`, `stdQro64_verifySingleMultiZk_*`) have no verifier check | **Supported transparent hiding endpoint** |
 
 ---
 
@@ -52,7 +52,7 @@ The security of an endpoint is the **minimum** across every component:
 
 3. **Formal Verification Scope of Pairing Endpoints:**
    - As documented in [EndpointSecurity.lean](../Ix/Cert/AiurCompression/EndpointSecurity.lean), the pairing chain theorems (`l3_run_chain_sound_bn254`, `l3_run_chain_sound_bls12381`, `ixvm_pipeline_consumer_sound_*`) rest on multiple unproved heuristic assumptions (`PlonkBsb22KnowledgeSound*`, `QDlogHard`, `OptimalAteBilinear*`, `HonestAnchors*`, `CompilerBridges*`, and concrete-hash extraction across in-circuit verifications).
-   - Neither `ix verify --allow-legacy --ixvm-a --l3-verifier` nor `ix verify --aggregate --allow-legacy --ixvm-a --aiur-gl/--aiur-chain` runs a pure-Lean verifier — verification runs through Rust FFI only (`BatchVerifier.rustOnlyNotice`) and prints `AiurCompression.legacyPairingNotice`.
+   - Neither `ix legacy verify --backend ixvm-a --l3-verifier` nor `ix legacy verify --backend ixvm-a --aggregate --aiur-gl/--aiur-chain` runs a pure-Lean verifier — verification runs through Rust FFI only (`BatchVerifier.rustOnlyNotice`) and prints `AiurCompression.legacyPairingNotice`.
 
 ---
 
@@ -62,29 +62,28 @@ The security of an endpoint is the **minimum** across every component:
 |---|---|---|---|---|---|
 | **Aztec Ignition** (Oct 2019 – Jan 2020) | BN254 | 100,800,000 G1 points (`0..=100,799,999`) | 176 | None stated on cited pages | `ix legacy setup --bn254` downloads the gnark-format SRS (`bn254-ignition-main-197/srs.bin`, 4.3 GB) and checks its pinned SHA-256; stage loaders re-authenticate loaded powers against pinned Ignition anchors. |
 | **Filecoin Phase 1 (`challenge_19`)** | BLS12-381 | Exponents `0..=2^28 − 2` | 15 response folders / 19 participant rows | **None** (deliberately omitted by Filecoin ceremony) | Local cache only (`IX_KZG_FILECOIN_CACHE` / `IX_KZG_FILECOIN_MANIFEST`); `crates/proof-compression/src/kzg/srs/filecoin.rs` checks the published BLAKE2b-512 digest, canonical coordinates, subgroup membership, and power progression against G2 anchors, but **does not re-verify the ceremony's contribution chain**. |
-| **Development SRS (`--dev-kzg-srs` / `--dev-srs`)** | BN254 / BLS12-381 | Small fixed seed | Deterministic known trapdoor | N/A | **Not secure under any threat model.** Refused by `ix verify` unless `--dev-srs` is also passed. |
+| **Development SRS (`--dev-srs`)** | BN254 / BLS12-381 | Small fixed seed | Deterministic known trapdoor | N/A | **Not secure under any threat model.** Refused by `ix legacy verify` unless `--dev-srs` is also passed. |
 
 ---
 
 ## 4. CLI Gate & Migration
 
 ### Fail-closed verification gate
-`ix verify` refuses all legacy pairing flags (`--l3-verifier`, `--l3-verifier-blake3`, `--aiur-gl`, `--aiur-chain`) unless **both** `--allow-legacy` and `--ixvm-a` are passed. The pairing endpoints exist only for the hand-written IxVM-A backend, and the default backend is the compiled IxVM-C, so `--allow-legacy` alone is refused with "pass --ixvm-a (alongside --allow-legacy)":
+Production `ix verify` and `ix compress` accept zero legacy pairing flags and refuse legacy pairing envelopes (`IXL3BN1`, `IXL3BL1`, `IXACG`, `IXAUCH`). Legacy pairing operations are strictly confined to `ix legacy` (with `--backend ixvm-a` and `*-digest` pins):
 
 ```sh
-# Refused (exit 1), with or without --allow-legacy:
-ix verify <l3-proof> --l3-verifier <bundle.json> --l3-verifier-blake3 <pin>
-ix verify --allow-legacy <l3-proof> --l3-verifier <bundle.json> --l3-verifier-blake3 <pin>
+# Refused by production `ix verify`:
+ix verify <l3-proof>
 
-# Explicit opt-in for legacy academic verification:
-ix verify --allow-legacy --ixvm-a <l3-proof> --l3-verifier <bundle.json> --l3-verifier-blake3 <pin>
-ix verify --aggregate --allow-legacy --ixvm-a <chain-proof> --aiur-chain <manifest.json> --aiur-chain-blake3 <pin>
+# Explicit legacy academic verification (under `ix legacy verify`):
+ix legacy verify --backend ixvm-a <l3-proof> --l3-verifier <bundle.json> --l3-verifier-digest <pin>
+ix legacy verify --backend ixvm-a --aggregate <chain-proof> --aiur-chain <manifest.json> --aiur-chain-digest <pin>
 ```
 
-No release verifying key or stage manifest is bundled for these endpoints, so the opt-in commands need artifacts you produce yourself. `--allow-legacy` gates verification only. The pairing modes of `ix compress --ixvm-a` and the `ix legacy` setup and key commands do not ask for it. At this commit `ix compress --ixvm-a <proof> --bls12-381` stops with "--compact requires --stark or --stark-zk" although `--compact` was not passed (the compact profile is the default and is checked before the pairing options); with `IX_AIUR_SHRINK_FAST_POW=1` it reaches the pairing preflight and stops at the missing stage manifest.
+No release verifying key or stage manifest is bundled for these endpoints, so the legacy commands need artifacts you produce yourself.
 
 ### Grouped CLI namespace
-All legacy pairing setup, key-preparation, and stage-execution commands are grouped under `ix legacy`:
+All legacy pairing setup, key-preparation, compression, and verification commands are grouped under `ix legacy`:
 
 - `ix legacy setup [--bn254 | --bls12-381]`
 - `ix legacy aiur-key`
@@ -97,9 +96,9 @@ All legacy pairing setup, key-preparation, and stage-execution commands are grou
 ### Migrating to production transparent proofs
 1. **Whole-environment / catalog compression (no trusted setup, post-quantum hash-based):**
    ```sh
-   ix compress <aggregate-proof-addr> --stark
+   ix compress <aggregate-proof-addr>
    # Or blinded (zero-knowledge outer STARK):
-   ix compress <aggregate-proof-addr> --stark-zk
+   ix compress --mode stark-zk <aggregate-proof-addr>
    ```
 2. **Margin-sized per-theorem proofs (257 B for 256 curated constants, ≤ 262 B):**
    ```sh
@@ -111,6 +110,6 @@ All legacy pairing setup, key-preparation, and stage-execution commands are grou
    ```
 3. **Whole-environment benchmark compression:**
    ```sh
-   ix bench run --backend ixvm --env-mode compress --env-compression stark
-   ix bench run --backend ixvm --env-mode compress --env-compression stark-zk
+   ix dev bench run --backend ixvm --env-mode compress --env-compression stark
+   ix dev bench run --backend ixvm --env-mode compress --env-compression stark-zk
    ```

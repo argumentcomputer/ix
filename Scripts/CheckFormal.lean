@@ -878,9 +878,9 @@ def buildPlan (cfg : EnvConfig) (formalTmp : FilePath) : Array Step := Id.run do
   -- (default compiled IxVM-C check + isolated `--ixvm-a` regression check).
   steps := steps.push (.parallel #[
     ("target/release/ixvm-proof", #["test", aiurArt, (formalTmp / "claims.ixt").toString], env),
-    (".lake/build/bin/ix", #["check", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
+    (".lake/build/bin/ix", #["check", "vm", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
     (".lake/build/bin/ix",
-      #["check", "--ixvm-a", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
+      #["check", "vm", "--backend", "ixvm-a", "--ixe", (formalTmp / "claims.ixt.ixe").toString, "Nat.add_comm"], env),
     ("target/release/stark-verifier",
       #["ranges", (formalTmp / "inner" / "proof.bin").toString, (formalTmp / "ranges").toString, "1"], env),
     ("target/release/stark-verifier",
@@ -969,11 +969,11 @@ def formatStep : Step → String
   | .proveAndVerify log env =>
     let e := formatEnv env
     let eLookup := formatEnv (setEnv env "AIUR_TRACE_ONLY_LOOKUPS" (some "1"))
-    s!"{e} .lake/build/bin/ix prove Nat.add_comm > {log}; " ++
+    s!"{e} .lake/build/bin/ix prove claim Nat.add_comm > {log}; " ++
     s!"{e} .lake/build/bin/ix verify <last-line>; " ++
     s!"{eLookup} .lake/build/bin/ix verify <last-line>; " ++
-    s!"{e} .lake/build/bin/ix prove --ixvm-a Nat.add_comm > {log}.ixvm-a; " ++
-    s!"{e} .lake/build/bin/ix verify --ixvm-a <last-line>; " ++
+    s!"{e} .lake/build/bin/ix prove claim --backend ixvm-a Nat.add_comm > {log}.ixvm-a; " ++
+    s!"{e} .lake/build/bin/ix verify --backend ixvm-a <last-line>; " ++
     s!"{e} lake env .lake/build/bin/formal-aiur-tests pins"
   | .security128Gate env =>
     let e := formatEnv env
@@ -1018,7 +1018,7 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
     (env : Array (String × Option String)) : IO UInt32 := do
   let child ← IO.Process.spawn {
     cmd := ".lake/build/bin/ix"
-    args := #["prove", "Nat.add_comm"]
+    args := #["prove", "claim", "Nat.add_comm"]
     cwd := some cwd
     env
     stdout := .piped
@@ -1030,7 +1030,7 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   IO.print out
   (← IO.getStdout).flush
   unless code == 0 do
-    IO.eprintln s!"[check-formal] command failed (exit {code}): .lake/build/bin/ix prove Nat.add_comm"
+    IO.eprintln s!"[check-formal] command failed (exit {code}): .lake/build/bin/ix prove claim Nat.add_comm"
     return code
   let formalProof := lastLine out
   if formalProof.isEmpty then
@@ -1045,11 +1045,11 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   let rc2 ← IO.ofExcept (← IO.wait t2)
   if rc1 != 0 then return rc1
   if rc2 != 0 then return rc2
-  -- Isolated Aiur-authored IxVM-A regression check (`--ixvm-a`).
+  -- Isolated Aiur-authored IxVM-A regression check (`--backend ixvm-a`).
   let ixvmALog := FilePath.mk s!"{proveLog}.ixvm-a"
   let ixvmAChild ← IO.Process.spawn {
     cmd := ".lake/build/bin/ix"
-    args := #["prove", "--ixvm-a", "Nat.add_comm"]
+    args := #["prove", "claim", "--backend", "ixvm-a", "Nat.add_comm"]
     cwd := some cwd
     env
     stdout := .piped
@@ -1061,13 +1061,13 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   IO.print ixvmAOut
   (← IO.getStdout).flush
   unless ixvmACode == 0 do
-    IO.eprintln s!"[check-formal] command failed (exit {ixvmACode}): .lake/build/bin/ix prove --ixvm-a Nat.add_comm"
+    IO.eprintln s!"[check-formal] command failed (exit {ixvmACode}): .lake/build/bin/ix prove claim --backend ixvm-a Nat.add_comm"
     return ixvmACode
   let ixvmAProof := lastLine ixvmAOut
   if ixvmAProof.isEmpty then
     IO.eprintln s!"[check-formal] empty IxVM-A proof path in {ixvmALog}"
     return 1
-  let ixvmARc ← runExec cwd sysroot ".lake/build/bin/ix" #["verify", "--ixvm-a", ixvmAProof] env
+  let ixvmARc ← runExec cwd sysroot ".lake/build/bin/ix" #["verify", "--backend", "ixvm-a", ixvmAProof] env
   if ixvmARc != 0 then return ixvmARc
   -- Acceptance against the pinned verifying keys and entry indices
   -- (`tools/formal-aiur.keys`): the pins are accepted, and keys other than the pins and
@@ -1240,8 +1240,8 @@ def selfTest : IO Unit := do
       cmd == ".lake/build/bin/formal-checks" && args.contains "cuda" && args.contains "--ixvm-a")
     "default plan without compiledIxvmArtifact passes --ixvm-a to cuda"
   ensure (hasSubcmd cpuPlan fun cmd args =>
-      cmd == ".lake/build/bin/ix" && args.contains "--ixvm-a")
-    "cpu plan preserves isolated --ixvm-a check"
+      cmd == ".lake/build/bin/ix" && args.contains "--backend" && args.contains "ixvm-a")
+    "cpu plan preserves isolated --backend ixvm-a check"
   ensure (hasSecurity128Gate cpuPlan) "cpu plan runs 128-bit fri-security gate"
   ensure (hasSecurity128Gate skipPlan) "skipBuild plan still runs 128-bit fri-security gate"
   ensure (hasSubcmd cpuPlan fun cmd args =>

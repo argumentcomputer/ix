@@ -1,17 +1,3 @@
-/-
-  `ix name-of <64-hex-addr> --ixe <path>`: resolve a content address
-  back to its Lean name(s) in an on-disk env.
-
-  A single address can carry MANY names: structurally equivalent
-  constants collapse to the same content address, and every such name
-  is registered against it in the env's `named` table. All of them are
-  printed, one per line.
-
-  If the address is not directly named (e.g. an anonymized Muts
-  block), scan the env for projection constants whose block field
-  points at it and print those projections' names — any of them
-  fast-repros the block via `ix check --ixe <path> <name>`.
--/
 module
 public import Cli
 public import Ix.Address
@@ -20,27 +6,29 @@ public import Ix.Environment
 public import Ix.Ixon
 public import Ix.Meta
 public import Ix.Cli.NameResolve
+public import Ix.Cli.Options
+public import Lean.Data.Json
+
+/-! # `ix env name <64-hex-addr> --ixe <path>`
+
+Resolve a content address back to its Lean display name(s) in an on-disk `.ixe`.
+Multiple structurally equivalent constants may share an address; all are returned.
+For unnamed mutual blocks, scans for projection constants referencing the block. -/
 
 public section
 
-open Ix.Cli.NameResolve
+open Ix.Cli.NameResolve Ix.Cli.Options
 
 namespace Ix.Cli.NameOfCmd
 
-/-- Address → name(s). Direct hits come from filtering the env's
-    `named` table (the `addrToName` reverse index keeps only one name
-    per address, so it would silently drop structurally-equivalent
-    aliases); the projection scan is the fallback for unnamed blocks. -/
-def nameLookup (ixonEnv : Ixon.Env) (addr : Address) : IO UInt32 := do
-  let mut found := 0
+def collectNames (ixonEnv : Ixon.Env) (addr : Address) : Array String × Bool := Id.run do
+  let mut direct : Array String := #[]
   for (n, named) in ixonEnv.named do
     if named.addr == addr then
-      IO.println (toString (ixNameToLeanName n))
-      found := found + 1
-  if found > 0 then
-    return 0
-  IO.eprintln s!"{addr} is not a named constant; \
-    scanning for projections into it..."
+      direct := direct.push (toString (ixNameToLeanName n))
+  if !direct.isEmpty then
+    return (direct, false)
+  let mut projs : Array String := #[]
   for (caddr, lc) in ixonEnv.consts do
     let some c := lc.get? | continue
     let blk? := match c.info with
@@ -53,43 +41,62 @@ def nameLookup (ixonEnv : Ixon.Env) (addr : Address) : IO UInt32 := do
       let nm := match ixonEnv.getName? caddr with
         | some n => toString (ixNameToLeanName n)
         | none => s!"<unnamed {caddr}>"
-      IO.println nm
-      found := found + 1
-  if found == 0 then
+      projs := projs.push nm
+  return (projs, true)
+
+def nameLookup (ixonEnv : Ixon.Env) (addr : Address) (asJson : Bool := false) : IO UInt32 := do
+  let (names, isProjection) := collectNames ixonEnv addr
+  if isProjection then
+    IO.eprintln s!"{addr} is not a named constant; scanning for projections into it..."
+  if names.isEmpty then
     IO.eprintln s!"error: no name or projection found for {addr}"
-    return 1
-  return 0
+    return exitError
+  if asJson then
+    IO.println (Lean.Json.mkObj [
+      ("address", Lean.Json.str (toString addr)),
+      ("projection", Lean.Json.bool isProjection),
+      ("names", Lean.Json.arr (names.map Lean.Json.str))
+    ]).compress
+  else
+    for nm in names do
+      IO.println nm
+  return exitOk
 
 def runNameOfCmd (p : Cli.Parsed) : IO UInt32 := do
   let some addrArg := p.positionalArg? "addr"
-    | p.printError "error: must specify a 64-char hex address"; return 1
+    | p.printError "error: must specify a 64-char hex address"; return exitUsage
   let argStr := addrArg.as! String
-  let some addr := Address.fromString argStr
-    | IO.eprintln s!"error: `{argStr}` is not a 64-char hex address"
-      return 1
+  let addr ← match parseHexAddr "content" argStr with
+    | .ok a => pure a
+    | .error e => p.printError s!"error: {e}"; return exitUsage
   let some path := (p.flag? "ixe").map (·.as! String)
-    | IO.eprintln "error: name-of requires --ixe <path>"
-      return 1
-  let bytes ← IO.FS.readBinFile path
-  let ixonEnv ← match Ixon.deEnvAnon bytes with
-    | .error e =>
-      IO.eprintln s!"error: failed to deserialize {path}: {e}"; return 1
-    | .ok env => pure env
-  IO.eprintln s!"note: name taken from {path}, not authenticated (proof claims bind the anonymous content address only)"
-  nameLookup ixonEnv addr
+    | p.printError "error: --ixe <path> is required"; return exitUsage
+  let asJson := p.hasFlag "json"
+  try
+    let bytes ← IO.FS.readBinFile path
+    let ixonEnv ← match Ixon.deEnvAnon bytes with
+      | .error e =>
+        IO.eprintln s!"error: failed to deserialize {path}: {e}"; return exitError
+      | .ok env => pure env
+    IO.eprintln s!"note: name taken from {path}, not authenticated (proof claims bind the anonymous content address only)"
+    nameLookup ixonEnv addr asJson
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
 end Ix.Cli.NameOfCmd
 
-open Ix.Cli.NameOfCmd in
-def nameOfCmd : Cli.Cmd := `[Cli|
-  "name-of" VIA runNameOfCmd;
-  "Resolve a content address back to its Lean name(s) in a `.ixe` env (may print several: structurally equivalent constants share an address)"
+open Ix.Cli.NameOfCmd Ix.Cli.Options in
+def nameOfCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    name VIA runNameOfCmd;
+    "Resolve a 64-hex content address back to its Lean display name(s) in a `.ixe` env"
 
-  FLAGS:
-    "ixe" : String; "Path to a serialized `.ixe` env to resolve the address in (required)."
+    FLAGS:
+      "ixe" : String; "Path to a serialized `.ixe` env to resolve the address in (required)."
 
-  ARGS:
-    addr : String; "64-char hex content address to resolve. Prints every Lean.Name registered for it, one per line; for unnamed Muts blocks, prints the names of projection constants into the block instead."
-]
+    ARGS:
+      addr : String; "64-char hex content address to resolve."
+  ] #[jsonFlag]
 
 end

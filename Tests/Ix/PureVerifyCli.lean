@@ -666,9 +666,9 @@ def runLive : IO UInt32 := do
         }
         pure (out.exitCode, out.stdout ++ out.stderr)
       -- 1. Generate a real production Protocol v6 IxVM proof
-      let (proveCode, proveOut) ← runIx #["prove", "--ixe", ixePath.toString, "tiny_id"]
+      let (proveCode, proveOut) ← runIx #["prove", "claim", "--ixe", ixePath.toString, "tiny_id"]
       unless proveCode == 0 do
-        throw (IO.userError s!"pure-verify-live: ix prove failed ({proveCode}):\n{proveOut}")
+        throw (IO.userError s!"pure-verify-live: ix prove claim failed ({proveCode}):\n{proveOut}")
       let lines := (proveOut.splitOn "\n").map (·.trimAscii.toString)
       let isHex64 (s : String) : Bool :=
         s.length == 64 && s.all fun ch => ch.isDigit || ('a' ≤ ch && ch ≤ 'f')
@@ -762,38 +762,38 @@ def runLive : IO UInt32 := do
       if cE == 0 then
         throw (IO.userError s!"pure-verify-live: accepted proof with forged claim!\n{oE}")
 
-      -- 8. Cross-backend diagnostic: passing default IxVM-C VK under `--ixvm-a` fails closed
-      --    naming `omit --ixvm-a`, and isolated `--ixvm-a` smoke proof verifies with `--ixvm-a`
-      --    while failing closed naming `pass --ixvm-a` when verified on default IxVM-C.
-      let (cCrossA, oCrossA) ← runIx #["verify", "--ixvm-a", "--ixvm-vk", vkFile.toString,
+      -- 8. Cross-backend diagnostic: passing default IxVM-C VK under `--backend ixvm-a` fails closed
+      --    naming `omit --backend ixvm-a`, and isolated `--backend ixvm-a` smoke proof verifies with `--backend ixvm-a`
+      --    while failing closed naming `pass --backend ixvm-a` when verified on default IxVM-C.
+      let (cCrossA, oCrossA) ← runIx #["verify", "--backend", "ixvm-a", "--ixvm-vk", vkFile.toString,
         "--aiur-artifact", absentIxa, proofHex]
-      if cCrossA == 0 || !mentions oCrossA "omit --ixvm-a" then
-        throw (IO.userError s!"pure-verify-live: expected IxVM-C VK under --ixvm-a to fail naming `omit --ixvm-a` (exit {cCrossA}):\n{oCrossA}")
+      if cCrossA == 0 || !mentions oCrossA "omit --backend ixvm-a" then
+        throw (IO.userError s!"pure-verify-live: expected IxVM-C VK under --backend ixvm-a to fail naming `omit --backend ixvm-a` (exit {cCrossA}):\n{oCrossA}")
 
-      let (proveACode, proveAOut) ← runIx #["prove", "--ixvm-a", "--ixe", ixePath.toString, "tiny_id"]
+      let (proveACode, proveAOut) ← runIx #["prove", "claim", "--backend", "ixvm-a", "--ixe", ixePath.toString, "tiny_id"]
       unless proveACode == 0 do
-        throw (IO.userError s!"pure-verify-live: ix prove --ixvm-a failed ({proveACode}):\n{proveAOut}")
+        throw (IO.userError s!"pure-verify-live: ix prove claim --backend ixvm-a failed ({proveACode}):\n{proveAOut}")
       let linesA := (proveAOut.splitOn "\n").map (·.trimAscii.toString)
       let some vkALine := linesA.find? (·.startsWith "verifying-key ")
-        | throw (IO.userError s!"pure-verify-live: no verifying-key line in --ixvm-a prove output:\n{proveAOut}")
+        | throw (IO.userError s!"pure-verify-live: no verifying-key line in --backend ixvm-a prove output:\n{proveAOut}")
       let vkAHex := (vkALine.drop "verifying-key ".length).trimAscii.toString
       let some proofAHex := linesA.reverse.find? isHex64
-        | throw (IO.userError s!"pure-verify-live: no proof address in --ixvm-a prove output:\n{proveAOut}")
+        | throw (IO.userError s!"pure-verify-live: no proof address in --backend ixvm-a prove output:\n{proveAOut}")
       let some vkAAddr := Address.fromString vkAHex
-        | throw (IO.userError s!"pure-verify-live: invalid --ixvm-a vk address {vkAHex}")
+        | throw (IO.userError s!"pure-verify-live: invalid --backend ixvm-a vk address {vkAHex}")
       let vkAFile := dir / "ixvm-a.vk"
       IO.FS.writeBinFile vkAFile (← IO.FS.readBinFile (storeFile vkAAddr))
-      let (vACode, vAOut) ← runIx #["verify", "--ixvm-a", "--ixvm-vk", vkAFile.toString,
+      let (vACode, vAOut) ← runIx #["verify", "--backend", "ixvm-a", "--ixvm-vk", vkAFile.toString,
         "--aiur-artifact", absentIxa, proofAHex]
       unless vACode == 0 && mentions vAOut s!"ok: proof {proofAHex} verifies claim" &&
           mentions vAOut BatchVerifier.productionNotice do
-        throw (IO.userError s!"pure-verify-live: pure-Lean --ixvm-a verify failed ({vACode}):\n{vAOut}")
+        throw (IO.userError s!"pure-verify-live: pure-Lean --backend ixvm-a verify failed ({vACode}):\n{vAOut}")
       let (cCrossC, oCrossC) ← runIx #["verify", "--ixvm-vk", vkAFile.toString,
         "--aiur-artifact", absentIxa, proofAHex]
-      if cCrossC == 0 || !mentions oCrossC "pass --ixvm-a" then
-        throw (IO.userError s!"pure-verify-live: expected IxVM-A VK without --ixvm-a to fail naming `pass --ixvm-a` (exit {cCrossC}):\n{oCrossC}")
+      if cCrossC == 0 || !mentions oCrossC "pass --backend ixvm-a" then
+        throw (IO.userError s!"pure-verify-live: expected IxVM-A VK without --backend ixvm-a to fail naming `pass --backend ixvm-a` (exit {cCrossC}):\n{oCrossC}")
 
-      IO.println s!"pure-verify-live: proof {proofHex} verified on default IxVM-C, Rust, --ixvm-vk, and --ixvm-a smoke paths. Tamper and cross-backend controls passed."
+      IO.println s!"pure-verify-live: proof {proofHex} verified on default IxVM-C, Rust, --ixvm-vk, and --backend ixvm-a smoke paths. Tamper and cross-backend controls passed."
       return 0
   catch e =>
     IO.eprintln s!"pure-verify-live: {e}"

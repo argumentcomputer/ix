@@ -76,16 +76,16 @@ ixck check mymod.ixe --host-out mymod.ixhc
 ixck verify-host <reported-statement-address> mymod.ixe --statement-file mymod.ixhc
 ```
 
-*(Note: `ix check-lean` and `ix verify-host` remain available for one release as deprecated aliases printing a notice to stderr; prefer `ixck check` and `ixck verify-host`.)*
+*(Note: `ix check kernel` is an identical alias for `ixck check` inside the `ix` binary; prefer standalone `ixck` when you want zero prover/CUDA linkage.)*
 
 ## 3. Prove a Single Constant on CPU
 
 From a trusted self-compile, look up a constant's content address, persist a `Check` claim, prove it, and verify it. Proving and verifying on the default route load the pinned compiled IxVM-C artifact. An `ix` run from the checkout it was built in builds and caches the artifact under `.lake/aiur/` on first use, which takes tens of minutes. An `ix` copied elsewhere needs `IX_ROOT` (a checkout of the same revision), `IX_AIUR_CACHE` (a populated artifact cache) or `--ixvm-compiled <artifact.ixa>`, and stops with a message naming these otherwise:
 
 ```sh
-ADDR=$(ix addr-of MyModule.myTheorem --ixe mymod.ixe)
+ADDR=$(ix env addr MyModule.myTheorem --ixe mymod.ixe)
 CLAIM=$(ix claim check "$ADDR")
-ix prove --claim "$CLAIM" --ixe mymod.ixe > proof.log
+ix prove claim --claim "$CLAIM" --ixe mymod.ixe > proof.log
 PROOF=$(tail -n 1 proof.log)
 ix verify "$PROOF"
 ```
@@ -101,11 +101,11 @@ For larger modules or libraries (e.g. `Init`, `Std`, or Mathlib), partition the 
 
 ```sh
 # 1. Partition constants for the machine's RAM and GPU budget
-ix shard mymod.ixe --out mymod.ixes
+ix shard split mymod.ixe --out mymod.ixes
 
 # 2. Prove all shards and fold into one CheckEnv aggregate root
 export AIUR_LANES_CACHE_DIR=$PWD/cache
-ix prove --ixe mymod.ixe --ixes mymod.ixes --aggregate \
+ix prove env mymod.ixe --ixes mymod.ixes --aggregate \
   --out-ixes mymod-proven.ixes > prove.out 2> prove.err
 
 ROOT_PROOF=$(tail -n 1 prove.out)
@@ -129,12 +129,12 @@ What `ix verify` enforces by default:
 Shrink an aggregate `CheckEnv` (or `Catalog`) root into a compact transparent Protocol `v6` (or blinded `v6-zk`) STARK (`IXSTARK6` v3, one hop by default, zero trusted setup). `ix verify` verifies the outer proof with CertiFRI's strict compact Lean verifier (`OuterCompact.outerAcceptsStrict`):
 
 ```sh
-# Transparent Protocol v6 outer proof
-SHRUNK=$(ix compress --stark "$ROOT_PROOF")
+# Transparent Protocol v6 outer proof (default: --mode stark, --profile compact, --hops 1)
+SHRUNK=$(ix compress "$ROOT_PROOF")
 ix verify "$SHRUNK"
 
 # Blinded Protocol v6-zk outer proof. The Rust prover has no proved hiding guarantee.
-SHRUNK_ZK=$(ix compress --stark-zk "$ROOT_PROOF")
+SHRUNK_ZK=$(ix compress --mode stark-zk "$ROOT_PROOF")
 ix verify "$SHRUNK_ZK"
 ```
 
@@ -146,11 +146,9 @@ ix verify "$SHRUNK" \
   --outer-meta outer.meta.json --outer-meta-digest <64-hex-blake3>
 ```
 
-`ix compress --stark` and `--stark-zk` default to the `ULTRA_COMPACT_400KB_ZK` FRI profile (`q = 55, qpow = 30`) and 1-hop `compiled-trace-v1` (~5 MiB); pass `--balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`) and `IX_AIUR_SHRINK_FAST_POW=1` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`).
+`ix compress` and `ix prove env --compress` default to transparent `--mode stark`, `--profile compact` (`ULTRA_COMPACT_400KB_ZK`, `lb = 4, q = 55, qpow = 30`), and 1-hop `compiled-trace-v1` (~5 MiB); pass `--profile balanced` for `COMPACT_400KB_BALANCED` (`q = 58, qpow = 28`) and `--profile fast` for `COMPACT_400KB_FAST` (`q = 62, qpow = 24`).
 
-The 4-hop `lean-tiling2-v1` ladder (`--multihop`, under 500 KiB) needs a prover bundle (`bundle.json`, hop packages and fixed tables) that the repository does not ship: `tools/ep1-tiling2/` holds only the outer verifying keys and metadata that verification uses. Build a bundle with `Scripts/BuildEp1Tiling2Bundle.sh` (its header gives the inputs, including an exported aggregate root) and pass `--tiling2-bundle <DIR>` or set `IX_TILING2_BUNDLE_DIR`. Without one, `ix compress --stark --multihop` stops with "bundle manifest not found".
-
-The two entry points have opposite defaults: `ix compress --stark` uses one hop unless `--multihop` is given, while `ix prove ... --aggregate --compress stark` uses the multi-hop ladder unless `--1hop` is given. Until you have a bundle, write `ix prove --ixe mymod.ixe --ixes mymod.ixes --aggregate --compress stark --1hop`. Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) live under `ix legacy` and are refused by `ix verify` unless `--allow-legacy` is explicitly passed; see [legacy-pairing.md](legacy-pairing.md).
+The 4-hop `lean-tiling2-v1` ladder (`--hops 4`, under 500 KiB, using `lb = 5` outer profiles `q = 44/45/47`) needs a prover bundle (`bundle.json`, hop packages and fixed tables) that the repository does not ship: `tools/ep1-tiling2/` holds only the outer verifying keys and metadata that verification uses. Build a bundle with `Scripts/BuildEp1Tiling2Bundle.sh` (its header gives the inputs, including an exported aggregate root) and pass `--tiling2-bundle <DIR>` or set `IX_TILING2_BUNDLE_DIR`. Without one, `ix compress --hops 4` stops with "bundle manifest not found". Legacy pairing-based proofs (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) are strictly confined under `ix legacy`; see [legacy-pairing.md](legacy-pairing.md).
 
 ## 7. Amortized 257-Byte Margin Proofs (`ix margin`)
 

@@ -91,19 +91,18 @@ private def member (exe : String) (home dir : System.FilePath) (maxRam : Nat) (v
   let piece := dir / s!"lean-{v}.ixe"
   let ixes := dir / s!"lean-{v}.ixes"
   let bindingProof := dir / s!"binding-{v}.proof"
-  let proved ← ix exe home #["prove-binding", piece.toString,
+  let proved ← ix exe home #["prove", "binding", piece.toString,
     "--max-ram", toString maxRam, "--out", bindingProof.toString]
-  if proved.exitCode != 0 then return .error s!"{v}: ix prove-binding"
-  let sharded ← ix exe home #["shard", piece.toString, "--max-ram", "64", "--out", ixes.toString]
-  if sharded.exitCode != 0 then return .error s!"{v}: ix shard"
+  if proved.exitCode != 0 then return .error s!"{v}: ix prove binding"
+  let sharded ← ix exe home #["shard", "split", piece.toString, "--max-ram", "64", "--out", ixes.toString]
+  if sharded.exitCode != 0 then return .error s!"{v}: ix shard split"
   let envArgs := #["--ixe", piece.toString, "--ixes", ixes.toString]
-  let shards ← ix exe home (#["prove"] ++ envArgs ++
+  let shards ← ix exe home (#["prove", "env", piece.toString, "--ixes", ixes.toString] ++
     #["--assume-binding", "--max-ram", "64"])
   let proofs := (lines shards.stdout).filter isAddressHex
-  if shards.exitCode != 0 || proofs.isEmpty then return .error s!"{v}: ix prove --assume-binding"
+  if shards.exitCode != 0 || proofs.isEmpty then return .error s!"{v}: ix prove env --assume-binding"
   let aggregated ← ix exe home (#["aggregate"] ++ envArgs ++ proofs.toArray ++
-    #["--binding-proof", bindingProof.toString, "--max-ram", toString maxRam, "--jobs", "1",
-      "--trace-shards"])
+    #["--binding-proof", bindingProof.toString, "--max-ram", toString maxRam, "--jobs", "1"])
   let some root := (lines aggregated.stdout).getLast? | return .error s!"{v}: no root"
   if aggregated.exitCode != 0 || !isAddressHex root then return .error s!"{v}: ix aggregate"
   let verified ← ix exe home (#["verify", "--aggregate", root, "--allow-custom-binding"] ++ envArgs)
@@ -130,7 +129,7 @@ def run : IO UInt32 := do
         IO.eprintln s!"zstd: {out.stderr}"
         return 1
       let piece := dir / s!"lean-{v}.ixe"
-      let compiled ← ix exe home #["compile-export", export_.toString, "--out", piece.toString]
+      let compiled ← ix exe home #["dev", "compile-export", export_.toString, "--out", piece.toString]
       if compiled.exitCode != 0 then return 1
       IO.FS.removeFile export_
       let (table, binding, bytes) ← tableOf piece
@@ -192,7 +191,7 @@ def run : IO UInt32 := do
     let labels := versions.map fun v => s!"lean-{v}"
     let pieces := labels.map fun l => (dir / s!"{l}.ixe").toString
     let ixc := dir / "toolchains.ixc"
-    let assembled ← ix exe home (#["catalog", "assemble", ixc.toString] ++ pieces.toArray ++
+    let assembled ← ix exe home (#["catalog", "assemble", "--out", ixc.toString] ++ pieces.toArray ++
       #["--labels", ",".intercalate labels, "--toolchains", ",".intercalate versions])
     checks := checks.push ("all toolchain pieces assemble into a catalog", assembled.exitCode == 0)
     for l in labels do
@@ -213,7 +212,7 @@ def run : IO UInt32 := do
     -- join refuses to run without a member's root.
     let partialCatalog := dir / "partial.ixc"
     let partialLabels := labels.filter (· != "lean-4.29.0")
-    let assembledPartial ← ix exe home (#["catalog", "assemble", partialCatalog.toString] ++
+    let assembledPartial ← ix exe home (#["catalog", "assemble", "--out", partialCatalog.toString] ++
       (partialLabels.map fun l => (dir / s!"{l}.ixe").toString).toArray ++
       #["--labels", ",".intercalate partialLabels])
     let refusedVerify ← ix exe home

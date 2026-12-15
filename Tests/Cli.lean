@@ -30,17 +30,17 @@ def Tests.Cli.run (buildCmd: String) (buildArgs : Array String) (buildDir : Opti
 
 private def Tests.Cli.testCompileNoBuild : IO Unit := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  let ixCompile ← IO.FS.realPath ".lake/build/bin/ix-compile"
   let dir ← IO.FS.createTempDir
   let source := dir / "NoBuild.lean"
   let output := dir / "no-build.ixe"
-  let leanOutput := dir / "no-build-lean.ixe"
+  let leanOutput := dir / "no-build-standalone.ixe"
   let report := dir / "compile.json"
   try
     -- No Lake project or compiled target exists here. Only the toolchain's
     -- implicit Init imports are available; the CLI must elaborate this body.
     IO.FS.writeFile source
       "def noBuildMarker : Nat := 7\ntheorem noBuildProof : noBuildMarker = 7 := rfl\n"
-    -- `--no-equations`: the parity below is with `compile-lean`, which realizes no equations.
     let args := #["compile", source.toString, "--consts", "noBuildProof", "--no-equations",
       "--out", output.toString, "--report", report.toString]
     let built ← IO.Process.output { cmd := ix.toString, args := args.push "--no-build" }
@@ -53,15 +53,14 @@ private def Tests.Cli.testCompileNoBuild : IO Unit := do
     let version ← IO.ofExcept (json.getObjValAs? Nat "ixeFormatVersion")
     unless schema == 2 && version == 5 do
       throw <| IO.userError "compile report did not identify its emitted bound v5 envelope under schema2"
-    -- Both declarations are in the proof's dependency closure, so the
-    -- local selector asks both CLI commands to compile the same input.
-    let leanArgs := #["compile-lean", source.toString, "--local",
+    -- Standalone `ix-compile` produces byte-identical output on the same flags.
+    let standaloneArgs := #[source.toString, "--local", "--no-equations",
       "--out", leanOutput.toString]
-    let leanBuilt ← IO.Process.output { cmd := ix.toString, args := leanArgs.push "--no-build" }
-    unless leanBuilt.exitCode == 0 do
-      throw <| IO.userError s!"compile-lean --no-build failed:\n{leanBuilt.stdout}\n{leanBuilt.stderr}"
+    let standaloneBuilt ← IO.Process.output { cmd := ixCompile.toString, args := standaloneArgs.push "--no-build" }
+    unless standaloneBuilt.exitCode == 0 do
+      throw <| IO.userError s!"ix-compile --no-build failed:\n{standaloneBuilt.stdout}\n{standaloneBuilt.stderr}"
     unless (← leanOutput.pathExists) && (← IO.FS.readBinFile leanOutput) == (← IO.FS.readBinFile output) do
-      throw <| IO.userError "compile-lean --no-build differs from the certified compile output"
+      throw <| IO.userError "ix-compile --no-build differs from `ix compile` output"
     for ext in ["olean", "c"] do
       if ← (source.withExtension ext).pathExists then
         throw <| IO.userError s!"compile --no-build unexpectedly wrote a .{ext} file"
@@ -69,9 +68,9 @@ private def Tests.Cli.testCompileNoBuild : IO Unit := do
     let defaultRun ← IO.Process.output { cmd := ix.toString, args }
     if defaultRun.exitCode == 0 then
       throw <| IO.userError "compile without --no-build unexpectedly skipped the Lake build"
-    let leanDefault ← IO.Process.output { cmd := ix.toString, args := leanArgs }
-    if leanDefault.exitCode == 0 then
-      throw <| IO.userError "compile-lean without --no-build unexpectedly skipped the Lake build"
+    let standaloneDefault ← IO.Process.output { cmd := ixCompile.toString, args := standaloneArgs }
+    if standaloneDefault.exitCode == 0 then
+      throw <| IO.userError "ix-compile without --no-build unexpectedly skipped the Lake build"
     -- Missing imports must fail instead of silently fetching/building them.
     IO.FS.removeFile output
     IO.FS.removeFile leanOutput
@@ -79,10 +78,10 @@ private def Tests.Cli.testCompileNoBuild : IO Unit := do
     let missing ← IO.Process.output { cmd := ix.toString, args := args.push "--no-build" }
     if missing.exitCode == 0 || (← output.pathExists) then
       throw <| IO.userError "compile --no-build accepted a missing import"
-    let leanMissing ← IO.Process.output { cmd := ix.toString, args := leanArgs.push "--no-build" }
-    if leanMissing.exitCode == 0 || (← leanOutput.pathExists) then
-      throw <| IO.userError "compile-lean --no-build accepted a missing import"
-    IO.println "compile and compile-lean --no-build: output parity, default builds, and missing-import checks passed"
+    let standaloneMissing ← IO.Process.output { cmd := ixCompile.toString, args := standaloneArgs.push "--no-build" }
+    if standaloneMissing.exitCode == 0 || (← leanOutput.pathExists) then
+      throw <| IO.userError "ix-compile --no-build accepted a missing import"
+    IO.println "compile and ix-compile --no-build: output parity, default builds, and missing-import checks passed"
   finally
     IO.FS.removeDirAll dir
 
@@ -158,8 +157,8 @@ def localSize : LocalTree → Nat\n  | .leaf => 1\n  | .node l r => localSize l 
     IO.FS.removeFile output
     let both ← IO.Process.output
       { cmd := ix.toString, args := args ++ #["--consts", "localSize"] }
-    if both.exitCode != 1 || (← output.pathExists) then
-      throw <| IO.userError s!"compile --local --consts: expected exit 1 and no output, \
+    if both.exitCode != 2 || (← output.pathExists) then
+      throw <| IO.userError s!"compile --local --consts: expected exit 2 and no output, \
         got exit {both.exitCode}"
     IO.println s!"compile --local: {env.named.size} named entries (own constants, recursor, \
       no unrelated import); --local with --consts refused"
@@ -230,7 +229,7 @@ private def Tests.Cli.testCompileExportForeignRoles : IO Unit := do
     let output := dir / "lean-4.35.0.ixe"
     let compiled ← IO.Process.output {
       cmd := ix.toString
-      args := #["compile-export", export_.toString, "--out", output.toString, "--workers", "8"] }
+      args := #["dev", "compile-export", export_.toString, "--out", output.toString, "--workers", "8"] }
     unless compiled.exitCode == 0 do
       throw <| IO.userError s!"compile-export of the 4.35.0 fixture failed:\n{compiled.stdout}\n{compiled.stderr}"
     let env ← IO.ofExcept (Ixon.deEnv (← IO.FS.readBinFile output))
@@ -331,6 +330,7 @@ with a stack overflow while it decoded: every host exits 6 (`kernel-check-ixe` k
 caller's stack). Each run under a 120 s bound. -/
 private def Tests.Cli.testDeepRecordExits : IO Unit := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  let ixck ← IO.FS.realPath ".lake/build/bin/ixck"
   let kci ← IO.FS.realPath ".lake/build/bin/kernel-check-ixe"
   let dir ← IO.FS.createTempDir
   try
@@ -338,25 +338,25 @@ private def Tests.Cli.testDeepRecordExits : IO Unit := do
     let deep ← Tests.Cli.compileDeep ix dir 20000
     let deeper ← Tests.Cli.compileDeep ix dir 100000
     let stmt := dir / "deep10.stmt"
-    let issued ← Tests.Cli.runEnv ix.toString #["check-lean", shallow.toString, "--host-out", stmt.toString]
-    Tests.Cli.expect "check-lean on the 10-level artifact" issued 0
-    let some line := issued.stdout.splitOn "\n" |>.find? (·.startsWith "[check-lean] host admission statement: ")
+    let issued ← Tests.Cli.runEnv ix.toString #["check", "kernel", shallow.toString, "--host-out", stmt.toString]
+    Tests.Cli.expect "check kernel on the 10-level artifact" issued 0
+    let some line := issued.stdout.splitOn "\n" |>.find? (·.startsWith "[check] host admission statement: ")
       | throw <| IO.userError s!"no host statement line\n{issued.stdout}"
-    let address := (line.drop "[check-lean] host admission statement: ".length).toString.trimAscii.toString
+    let address := (line.drop "[check] host admission statement: ".length).toString.trimAscii.toString
     let bounded := fun (cmd : System.FilePath) (args : Array String) => #["--kill-after=5", "120", cmd.toString] ++ args
     let declined := "declined by the depth limit (16384, default)"
     for (input, label, vars) in [(deep, "20,000 levels, defaults",
           (#[("LEAN_STACK_SIZE_KB", none)] : Array (String × Option String))),
         (deeper, "100,000 levels, 8 MiB stack", #[("LEAN_STACK_SIZE_KB", some "8192")])] do
-      for (host, args) in [("check-lean", bounded ix #["check-lean", input.toString]),
-          ("verify-host", bounded ix #["verify-host", address, input.toString, "--statement-file", stmt.toString]),
+      for (host, args) in [("check kernel", bounded ix #["check", "kernel", input.toString]),
+          ("ixck verify-host", bounded ixck #["verify-host", address, input.toString, "--statement-file", stmt.toString]),
           ("kernel-check-ixe", bounded kci #[input.toString, (dir / "rows.jsonl").toString])] do
         let out ← Tests.Cli.runEnv "timeout" args vars
         if out.exitCode == 124 || out.exitCode == 137 then
           throw <| IO.userError s!"{host} on the record of {label} ran past 120 s"
         Tests.Cli.expect s!"{host} on the record of {label}" out 6 [declined]
     IO.println "deep records: 20,000 levels at the defaults and 100,000 on an 8 MiB stack \
-      declined (exit 6) by check-lean, verify-host and kernel-check-ixe"
+      declined (exit 6) by check kernel, ixck verify-host and kernel-check-ixe"
   finally
     IO.FS.removeDirAll dir
 
@@ -367,6 +367,7 @@ variable, the flag over the variable, malformed values, the address-space refusa
 
 private def Tests.Cli.testKernelLimits : IO Unit := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
+  let ixck ← IO.FS.realPath ".lake/build/bin/ixck"
   let kci ← IO.FS.realPath ".lake/build/bin/kernel-check-ixe"
   let dir ← IO.FS.createTempDir
   let source := dir / "Limits.lean"
@@ -384,7 +385,7 @@ private def Tests.Cli.testKernelLimits : IO Unit := do
     let total := sizes.foldl (· + ·) 0 + env.blobs.fold (fun n _ b => n + b.size) 0
     let largest := sizes.foldl max 0
     let checkLean := fun (flags : Array String) (vars : Array (String × Option String)) =>
-      Tests.Cli.runEnv ix.toString (#["check-lean", art.toString] ++ flags) vars
+      Tests.Cli.runEnv ix.toString (#["check", "kernel", art.toString] ++ flags) vars
     Tests.Cli.expect "check-lean at the defaults" (← checkLean #[] #[]) 0
     -- each limit below what the artifact needs: a decline, exit 6, naming its source
     let mut lowered : List (String × String × String × Nat) := [
@@ -443,15 +444,15 @@ private def Tests.Cli.testKernelLimits : IO Unit := do
     let warning := "may fail to create a thread under the address-space limit"
     -- one stack (16 KiB a level: 15.3 GiB at a depth of 1,000,000) over an 8 GiB cap
     Tests.Cli.expect "one stack over the cap" (← capped 8 "-u LEAN_STACK_SIZE_KB"
-      s!"{ix} check-lean {art} --max-depth 1000000") 2 ["one thread stack", "--max-depth"]
+      s!"{ix} check kernel {art} --max-depth 1000000") 2 ["one thread stack", "--max-depth"]
     -- 64 workers' 256 MiB stacks over an 8 GiB cap
     Tests.Cli.expect "64 workers over the cap" (← capped 8 "-u LEAN_STACK_SIZE_KB"
-      s!"{ix} check-lean {art} --workers 64") 2 ["64 worker threads", "--workers"]
+      s!"{ix} check kernel {art} --workers 64") 2 ["64 worker threads", "--workers"]
     -- the estimate over the cap (a pool of 64: 136 threads of 320 MiB), the run within it
-    let warned ← capped 32 "LEAN_NUM_THREADS=64" s!"{ix} check-lean {art}"
+    let warned ← capped 32 "LEAN_NUM_THREADS=64" s!"{ix} check kernel {art}"
     Tests.Cli.expect "the estimate over a 32 GiB cap" warned 0 [warning, "LEAN_NUM_THREADS"]
     -- a pool of 2 and two workers under 8 GiB: no line
-    let small ← capped 8 "LEAN_NUM_THREADS=2" s!"{ix} check-lean {art} --workers 2"
+    let small ← capped 8 "LEAN_NUM_THREADS=2" s!"{ix} check kernel {art} --workers 2"
     Tests.Cli.expect "a pool of 2 under 8 GiB" small 0
     if (small.stderr.splitOn warning).length > 1 then
       throw <| IO.userError s!"a pool of 2 under 8 GiB: a warning\n{small.stderr}"
@@ -468,11 +469,11 @@ private def Tests.Cli.testKernelLimits : IO Unit := do
     let stmt := dir / "limits.stmt"
     let issued ← checkLean #["--host-out", stmt.toString] #[]
     Tests.Cli.expect "issue a host statement" issued 0
-    let some line := issued.stdout.splitOn "\n" |>.find? (·.startsWith "[check-lean] host admission statement: ")
+    let some line := issued.stdout.splitOn "\n" |>.find? (·.startsWith "[check] host admission statement: ")
       | throw <| IO.userError s!"no host statement line\n{issued.stdout}"
-    let address := (line.drop "[check-lean] host admission statement: ".length).toString.trimAscii.toString
+    let address := (line.drop "[check] host admission statement: ".length).toString.trimAscii.toString
     let verify := fun (flags : Array String) (vars : Array (String × Option String)) =>
-      Tests.Cli.runEnv ix.toString (#["verify-host", address, art.toString, "--statement-file",
+      Tests.Cli.runEnv ixck.toString (#["verify-host", address, art.toString, "--statement-file",
         stmt.toString] ++ flags) vars
     Tests.Cli.expect "verify-host at the defaults" (← verify #[] #[]) 0
     Tests.Cli.expect "verify-host lowered" (← verify #["--max-depth", "2"] #[]) 6
@@ -571,10 +572,10 @@ private def Tests.Cli.testCompileEquations : IO Unit := do
     for d in ["eqLen", "eqLog", "eqEven", "eqOdd"] do
       unless pairs.contains (d, s!"{d}.eq_def") do
         throw <| IO.userError s!"compile --equations: no association for {d}: {namedJson.compress}"
-      let addrArgs := #["addr-of", "--ixe", (dir / "named.ixe").toString, s!"{d}.eq_def"]
+      let addrArgs := #["env", "addr", "--ixe", (dir / "named.ixe").toString, s!"{d}.eq_def"]
       let addr ← IO.Process.output { cmd := ix.toString, args := addrArgs }
       unless addr.exitCode == 0 && addr.stdout.trimAscii.toString.length == 64 do
-        throw <| IO.userError s!"addr-of {d}.eq_def in the named artifact: {addr.stdout}{addr.stderr}"
+        throw <| IO.userError s!"env addr {d}.eq_def in the named artifact: {addr.stdout}{addr.stderr}"
     if pairs.any (·.1 == "eqEntry") || !failures.isEmpty then
       throw <| IO.userError s!"compile --equations: unexpected association or failure: {namedJson.compress}"
     let anon ← IO.ofExcept (Ixon.deEnv anonBytes)
@@ -728,7 +729,7 @@ private def Tests.Cli.testCompileCircuitMeta : IO Unit := do
     let rsLazy ← IO.ofExcept (Ixon.deEnvAnon annotBytes)
     unless rsFull.merkleRoot == plainEnv.merkleRoot && rsLazy.merkleRoot == plainEnv.merkleRoot do
       throw <| IO.userError "Rust readers disagreed on Merkle root for §7 .ixe"
-    discard <| runIx #["check-lean", annotIxe.toString] "check-lean annotated.ixe"
+    discard <| runIx #["check", "kernel", annotIxe.toString] "check kernel annotated.ixe"
 
     -- Tier-2 `checked def` guess auto-embedding with ZERO extra flags (named + `--anon`)
     discard <| runIx #["compile", annotSrc.toString, "--no-build", "--no-equations",
@@ -757,57 +758,57 @@ private def Tests.Cli.testCompileCircuitMeta : IO Unit := do
     for addr in [g.subject, g.checker, g.theoremAddr] ++ g.compAddr.toList do
       unless guessEnv.consts.contains addr do
         throw <| IO.userError s!"embedded guess address {addr} missing from compiled consts"
-    discard <| runIx #["check-lean", guessIxe.toString] "check-lean guess.ixe"
-    discard <| runIx #["check-lean", "--anon", guessAnonIxe.toString] "check-lean --anon guess-anon.ixe"
+    discard <| runIx #["check", "kernel", guessIxe.toString] "check kernel guess.ixe"
+    discard <| runIx #["check", "kernel", "--anon", guessAnonIxe.toString] "check kernel --anon guess-anon.ixe"
     IO.println "compile circuit-meta: auto-embedded §7 schedules & Tier-2 guesses (named + --anon), \
-      zero address/Merkle-root mutation, verified by Lean/Rust readers and check-lean"
+      zero address/Merkle-root mutation, verified by Lean/Rust readers and check kernel"
 
-/-- End-to-end CLI fail-closed checks for default `IxVM-C` vs `--ixvm-a` opt-out:
-- `--ixvm-a` combined with `--ixvm-compiled*` or `--allow-uncertified-ixvm` fails closed across
+/-- End-to-end CLI fail-closed checks for default `IxVM-C` vs `--backend ixvm-a` opt-out:
+- `--backend ixvm-a` combined with `--ixvm-compiled*` or `--allow-uncertified-ixvm` fails closed across
   all formal commands;
 - bare `--dev-keys` without an explicit custom IxVM artifact fails closed;
-- legacy pairing flags (`--aiur-gl`, `--aiur-chain`, `--l3-verifier`) on `verify`/`compress`
-  without `--ixvm-a` fail closed naming `--ixvm-a`. -/
+- legacy pairing flags (`--aiur-gl`, `--aiur-chain`, `--l3-verifier`) on `ix legacy verify`/`compress`
+  without `--backend ixvm-a` fail closed naming `ixvm-a`. -/
 private def Tests.Cli.testIxvmBackendFlags : IO Unit := do
   let ix ← IO.FS.realPath ".lake/build/bin/ix"
   let zeroHex := String.ofList (List.replicate 64 '0')
   let conflictCases : List (String × Array String) := [
-    ("verify --ixvm-a --ixvm-compiled", #["verify", "--ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]),
-    ("verify --ixvm-a --allow-uncertified-ixvm", #["verify", "--ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
-    ("prove --ixvm-a --ixvm-compiled", #["prove", "--ixvm-a", "--ixvm-compiled", "c.ixa"]),
-    ("check --ixvm-a --ixvm-compiled", #["check", "--ixvm-a", "--ixvm-compiled", "c.ixa"]),
-    ("aggregate --ixvm-a --ixvm-compiled", #["aggregate", "--ixvm-a", "--ixvm-compiled", "c.ixa"]),
-    ("compress --ixvm-a --ixvm-compiled", #["compress", "--ixvm-a", "--ixvm-compiled", "c.ixa", "--stark", zeroHex]),
-    ("prove-binding --ixvm-a --ixvm-compiled", #["prove-binding", "--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]),
-    ("codegen --ixvm-a --ixvm-compiled", #["codegen", "--ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]),
-    ("shard refine --ixvm-a --ixvm-compiled", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"])
+    ("verify --backend ixvm-a --ixvm-compiled", #["verify", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]),
+    ("verify --backend ixvm-a --allow-uncertified-ixvm", #["verify", "--backend", "ixvm-a", "--allow-uncertified-ixvm", zeroHex]),
+    ("prove claim --backend ixvm-a --ixvm-compiled", #["prove", "claim", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
+    ("check vm --backend ixvm-a --ixvm-compiled", #["check", "vm", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
+    ("aggregate --backend ixvm-a --ixvm-compiled", #["aggregate", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa"]),
+    ("compress --backend ixvm-a --ixvm-compiled", #["compress", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", zeroHex]),
+    ("prove binding --backend ixvm-a --ixvm-compiled", #["prove", "binding", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"]),
+    ("dev codegen --backend ixvm-a --ixvm-compiled", #["dev", "codegen", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "--check"]),
+    ("shard refine --backend ixvm-a --ixvm-compiled", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--backend", "ixvm-a", "--ixvm-compiled", "c.ixa", "e.ixe"])
   ]
   for (label, args) in conflictCases do
     let out ← Tests.Cli.runEnv ix.toString args
-    Tests.Cli.expect label out 1 ["--ixvm-a cannot be combined with"]
+    Tests.Cli.expect label out 2 ["--backend ixvm-a cannot be combined with"]
   let bareDevKeyCases : List (String × Array String) := [
-    ("prove --dev-keys", #["prove", "--dev-keys"]),
-    ("check --dev-keys", #["check", "--dev-keys"]),
+    ("prove claim --dev-keys", #["prove", "claim", "--dev-keys"]),
+    ("check vm --dev-keys", #["check", "vm", "--dev-keys"]),
     ("aggregate --dev-keys", #["aggregate", "--dev-keys"]),
-    ("prove-binding --dev-keys", #["prove-binding", "--dev-keys", "e.ixe"]),
-    ("codegen --dev-keys", #["codegen", "--check", "--dev-keys"]),
+    ("prove binding --dev-keys", #["prove", "binding", "--dev-keys", "e.ixe"]),
+    ("dev codegen --dev-keys", #["dev", "codegen", "--check", "--dev-keys"]),
     ("shard refine --dev-keys", #["shard", "refine", "--ixes", "m.ixes", "--out", "o.ixes", "--dev-keys", "e.ixe"])
   ]
   let scrubbedEnv : Array (String × Option String) :=
     #[("IX_IXVM_COMPILED_ARTIFACT", none), ("IX_AIUR_ARTIFACT", none)]
   for (label, args) in bareDevKeyCases do
     let out ← Tests.Cli.runEnv ix.toString args scrubbedEnv
-    Tests.Cli.expect label out 1 ["--dev-keys requires an explicit custom IxVM artifact"]
+    Tests.Cli.expect label out 2 ["--dev-keys requires an explicit custom IxVM artifact"]
   let legacyDefaultCases : List (String × Array String) := [
-    ("verify --l3-verifier without --ixvm-a", #["verify", "--l3-verifier", "b.json", "--l3-verifier-blake3", zeroHex, "--allow-legacy", zeroHex]),
-    ("verify --aiur-gl without --ixvm-a", #["verify", "--aggregate", "--aiur-gl", "g.ixa", "--allow-legacy", zeroHex]),
-    ("compress --aiur-gl without --ixvm-a", #["compress", "--aiur-gl", "g.ixa", zeroHex]),
-    ("compress --aiur-chain without --ixvm-a", #["compress", "--aiur-chain", "c.json", "--aiur-chain-blake3", zeroHex, zeroHex])
+    ("legacy verify --l3-verifier without --backend ixvm-a", #["legacy", "verify", "--l3-verifier", "b.json", "--l3-verifier-digest", zeroHex, zeroHex]),
+    ("legacy verify --aiur-gl without --backend ixvm-a", #["legacy", "verify", "--aggregate", "--aiur-gl", "g.ixa", zeroHex]),
+    ("legacy compress --aiur-gl without --backend ixvm-a", #["legacy", "compress", "--aiur-gl", "g.ixa", zeroHex]),
+    ("legacy compress --aiur-chain without --backend ixvm-a", #["legacy", "compress", "--aiur-chain", "c.json", "--aiur-chain-digest", zeroHex, zeroHex])
   ]
   for (label, args) in legacyDefaultCases do
     let out ← Tests.Cli.runEnv ix.toString args
-    Tests.Cli.expect label out 1 ["--ixvm-a"]
-  IO.println "CLI: --ixvm-a conflict guards, bare --dev-keys refusal, and default IxVM-C legacy pairing refusal passed"
+    Tests.Cli.expect label out 2 ["ixvm-a"]
+  IO.println "CLI: --backend ixvm-a conflict guards, bare --dev-keys refusal, and default IxVM-C legacy pairing refusal passed"
 
 public def Tests.Cli.suite : IO UInt32 := do
   Tests.Cli.run "lake" (#["exe", "ix", "--help"]) none

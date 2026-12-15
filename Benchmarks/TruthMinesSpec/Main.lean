@@ -497,7 +497,7 @@ build{if options.mini then " --mini" else ""}` first"
   let jobs := options.jobs?.getD 4
   let exe ← IO.FS.realPath ixExe
   stageLine s!"[truthmines] check: {labels.size} piece(s), {jobs} in flight \
-({tier} tier; per-piece `ix check-lean --anon` over {ixc})"
+({tier} tier; per-piece `ix check kernel --anon` over {ixc})"
   let runOne (q : String) : IO (MemberOutcome × String) := do
     let piece := ixc / s!"{q}.ixe"
     unless (← piece.pathExists) do
@@ -505,7 +505,7 @@ build{if options.mini then " --mini" else ""}` first"
         s!"piece {piece} missing — stale manifest or partial build")
     let out ← IO.Process.output {
       cmd := exe.toString
-      args := #["check-lean", piece.toString, "--anon"]
+      args := #["check", "kernel", piece.toString, "--anon"]
       env := #[("IX_MAX_REC_FUEL", some "1000000000")] }
     let tail := if out.exitCode == 0 then "" else
       s!"── {q} stderr (first 4000) ──\n{out.stderr.take 4000}\n\
@@ -532,7 +532,7 @@ build{if options.mini then " --mini" else ""}` first"
       let piece := ixc / s!"{outcome.qualifier}.ixe"
       stageLine s!"[truthmines] {outcome.qualifier}: kernel REJECTED \
 ({outcome.exit}) — rerun solo: IX_MAX_REC_FUEL=1000000000 \
-{ixExe} check-lean {piece} --anon"
+{ixExe} check kernel {piece} --anon"
       unless tail.isEmpty do IO.eprintln tail
   stageLine s!"[truthmines] check done: {passed}/{labels.size} piece(s) \
 kernel-clean{if failures.isEmpty then "" else s!"; failed: {failures}"}"

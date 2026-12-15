@@ -1240,26 +1240,26 @@ def run : IO UInt32 := do
         unless admittedPinDev.pinAuthenticated && admittedPinDev.certifiedOk do
           throw (IO.userError "formal-entry-pin: authenticated admitCompiledIxvmArtifact with --dev-keys did not set pinAuthenticated=true")
 
-    -- 6. P1-1: `AiurStages.runOnProof` refuses default IxVM-C (`--aiur-stages` without `--ixvm-a`)
+    -- 6. P1-1: `AiurStages.runOnProof` refuses default IxVM-C (`--aiur-stages` without `--backend ixvm-a`)
     --    and refuses `--aiur-stages` + `--ixvm-compiled`.
     let zeroHex := String.ofList (List.replicate 64 '0')
-    match compressCmd.parse [
-        "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex, zeroHex] with
+    match Ix.Cli.AiurStages.legacyCompressCmd.parse [
+        "--aiur-stages", "m.json", "--aiur-stages-digest", zeroHex, zeroHex] with
     | .ok (_, parsed) =>
       let rcStagesDefault ← Ix.Cli.AiurStages.runOnProof parsed
       unless rcStagesDefault != 0 do
-        throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted default IxVM-C without --ixvm-a")
+        throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted default IxVM-C without --backend ixvm-a")
     | .error _ =>
-      throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages")
-    match compressCmd.parse [
-        "--aiur-stages", "m.json", "--aiur-stages-blake3", zeroHex,
+      throw (IO.userError "formal-entry-pin: failed to parse legacy compress --aiur-stages")
+    match Ix.Cli.AiurStages.legacyCompressCmd.parse [
+        "--aiur-stages", "m.json", "--aiur-stages-digest", zeroHex,
         "--ixvm-compiled", "c.ixa", zeroHex] with
     | .ok (_, parsed) =>
       let rcStages ← Ix.Cli.AiurStages.runOnProof parsed
       unless rcStages != 0 do
         throw (IO.userError "formal-entry-pin: AiurStages.runOnProof unexpectedly accepted --ixvm-compiled")
     | .error _ =>
-      throw (IO.userError "formal-entry-pin: failed to parse compress --aiur-stages --ixvm-compiled")
+      throw (IO.userError "formal-entry-pin: failed to parse legacy compress --aiur-stages --ixvm-compiled")
 
     -- 7. `FormalAiur.verifyWith` evaluates `shrunkRoute?` on shrunk
     --    `IXSTARK6` proofs BEFORE `ClaimPolicy.admit`, so `FormalAggregate.verifyContext`

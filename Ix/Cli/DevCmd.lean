@@ -1,37 +1,25 @@
-import Cli
-import Ix.Cli.BenchReport
-import Ix.Cli.CodegenCmd
-import Ix.Cli.CompileExportCmd
-import Ix.Cli.CompileLeanCmd
-import Ix.Cli.DecompileCmd
-import Ix.Cli.DiffCmd
-import Ix.Cli.ValidateLeanCmd
+module
+public import Cli
+public import Ix.Cli.Options
+public import Ix.Cli.BenchReport
+public import Ix.Cli.CodegenCmd
+public import Ix.Cli.CompileExportCmd
+public import Ix.Cli.DecompileCmd
+public import Ix.Cli.DiffCmd
+public import Ix.Cli.NetCmd
+public import Ix.Cli.ValidateLeanCmd
 
 /-!
-  `ix dev <subcommand>`: grouped developer, diagnostic, and benchmarking
-  subcommands (`bench`, `codegen`, `validate-lean`, `diff`, `decompile`,
-  `compile-lean`, `compile-export`).
+  `ix dev <subcommand>`: grouped developer, diagnostic, benchmarking,
+  and networking subcommands (`bench`, `codegen`, `validate-lean`, `diff`,
+  `decompile`, `compile-export`, `net`).
 -/
 
-namespace Ix.Cli.DevCmd
+public section
 
-def runDev (p : Cli.Parsed) : IO UInt32 := do
-  p.printHelp
-  return 0
+def devCmd : Cli.Cmd :=
+  Ix.Cli.Options.mkGroupCmd "dev"
+    "Developer and diagnostic subcommands (benchmarks, codegen, validation, diffing, decompilation, and networking)."
+    #[benchCmd, codegenCmd, validateLeanCmd, diffCmd, decompileCmd, compileExportCmd, netCmd]
 
-end Ix.Cli.DevCmd
-
-open Ix.Cli.DevCmd in
-def devCmd : Cli.Cmd := `[Cli|
-  dev VIA runDev;
-  "Developer and diagnostic subcommands (benchmarks, codegen, validation, diffing, decompilation, and Lean-side compilation)."
-
-  SUBCOMMANDS:
-    benchCmd;
-    codegenCmd;
-    validateLeanCmd;
-    diffCmd;
-    decompileCmd;
-    compileLeanCmd;
-    compileExportCmd
-]
+end

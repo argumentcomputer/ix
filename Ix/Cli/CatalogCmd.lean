@@ -1,6 +1,7 @@
 module
 public import Cli
 public import Ix.Common
+public import Ix.Cli.Options
 
 /-! # `ix catalog`: Assemble, Verify, and Inspect `.ixc` Catalog Manifests
 
@@ -25,6 +26,8 @@ filesystem; the binary manifest itself is the machine-readable record (`ix catal
 public section
 
 namespace Ix.Cli.CatalogCmd
+
+open Ix.Cli.Options
 
 @[extern "rs_catalog_assemble"]
 opaque rsCatalogAssembleFFI : @& String → @& String → IO String
@@ -79,14 +82,14 @@ private def perPiece (p : Cli.Parsed) (flag : String) (n : Nat)
     else .error s!"--{flag}: {xs.length} values for {n} pieces"
 
 def runAssemble (p : Cli.Parsed) : IO UInt32 := do
-  let some outArg := p.positionalArg? "out"
-    | p.printError "error: must specify the output .ixc path"
-      return 1
-  let out := outArg.as! String
+  let some outFlag := p.flag? "out"
+    | p.printError "error: -o / --out <dir.ixc> is required"
+      return exitUsage
+  let out := outFlag.as! String
   let pieces := (p.variableArgsAs! String).toList
   if pieces.isEmpty then
     p.printError "error: at least one piece .ixe is required"
-    return 1
+    return exitUsage
   let n := pieces.length
   let labels ← do
     let dflt := pieces.map fun path =>
@@ -97,17 +100,17 @@ def runAssemble (p : Cli.Parsed) : IO UInt32 := do
       let xs := commaList raw
       unless xs.length == n do
         p.printError s!"error: --labels: {xs.length} values for {n} pieces"
-        return 1
+        return exitUsage
       pure xs.toArray
   let toolchains ← match perPiece p "toolchains" n Lean.versionString with
     | .ok xs => pure xs
-    | .error e => p.printError s!"error: {e}"; return 1
+    | .error e => p.printError s!"error: {e}"; return exitUsage
   let pins ← match perPiece p "pins" n "" with
     | .ok xs => pure xs
-    | .error e => p.printError s!"error: {e}"; return 1
+    | .error e => p.printError s!"error: {e}"; return exitUsage
   let deps ← match parseDeps ((p.flag? "deps").map (·.as! String) |>.getD "") n with
     | .ok ds => pure ds
-    | .error e => p.printError s!"error: {e}"; return 1
+    | .error e => p.printError s!"error: {e}"; return exitUsage
   let members := Lean.Json.arr <| (pieces.zipIdx.map fun (path, i) =>
     Lean.Json.mkObj
       [ ("path", Lean.Json.str path)
@@ -115,85 +118,108 @@ def runAssemble (p : Cli.Parsed) : IO UInt32 := do
       , ("toolchain", Lean.Json.str toolchains[i]!)
       , ("sourcePin", Lean.Json.str pins[i]!)
       , ("deps", Lean.Json.arr (deps[i]!.toArray.map (Lean.toJson ·))) ]).toArray
-  let summary ← rsCatalogAssembleFFI out members.compress
-  match Lean.Json.parse summary with
-  | .ok json =>
-    let field (k : String) : String :=
-      ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
-    let num (k : String) : String :=
-      match (json.getObjVal? k).toOption with
-      | some v => v.compress | none => "?"
-    IO.println s!"[catalog] {n} member(s) → {out} (manifest {num "bytes"} bytes)"
-    IO.println s!"[catalog] members_root {field "membersRoot"}"
-    IO.println s!"[catalog] content_root {field "contentRoot"}"
-  | .error _ => IO.println summary
-  return 0
+  try
+    let summary ← rsCatalogAssembleFFI out members.compress
+    if p.hasFlag "json" then
+      IO.println summary
+    else
+      match Lean.Json.parse summary with
+      | .ok json =>
+        let field (k : String) : String :=
+          ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
+        let num (k : String) : String :=
+          match (json.getObjVal? k).toOption with
+          | some v => v.compress | none => "?"
+        IO.println s!"[catalog] {n} member(s) → {out} (manifest {num "bytes"} bytes)"
+        IO.println s!"[catalog] members_root {field "membersRoot"}"
+        IO.println s!"[catalog] content_root {field "contentRoot"}"
+      | .error _ => IO.println summary
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
 def runVerify (p : Cli.Parsed) : IO UInt32 := do
   let some ixcArg := p.positionalArg? "ixc"
     | p.printError "error: must specify the .ixc directory"
-      return 1
+      return exitUsage
   let ixc := ixcArg.as! String
   let deep := p.hasFlag "deep"
-  let summary ← rsCatalogVerifyFFI ixc deep
-  match Lean.Json.parse summary with
-  | .ok json =>
-    let field (k : String) : String :=
-      ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
-    let num (k : String) : String :=
-      match (json.getObjVal? k).toOption with
-      | some v => v.compress | none => "?"
-    IO.println s!"[catalog] OK: {num "members"} member(s), \
+  try
+    let summary ← rsCatalogVerifyFFI ixc deep
+    if p.hasFlag "json" then
+      IO.println summary
+    else
+      match Lean.Json.parse summary with
+      | .ok json =>
+        let field (k : String) : String :=
+          ((json.getObjVal? k).bind (·.getStr?)).toOption.getD "?"
+        let num (k : String) : String :=
+          match (json.getObjVal? k).toOption with
+          | some v => v.compress | none => "?"
+        IO.println s!"[catalog] OK: {num "members"} member(s), \
 {num "unionConsts"} union constants ({field "profile"}\
 {if deep then ", deep" else ""})"
-    IO.println s!"[catalog] members_root {field "membersRoot"}"
-    IO.println s!"[catalog] content_root {field "contentRoot"}"
-  | .error _ => IO.println summary
-  return 0
+        IO.println s!"[catalog] members_root {field "membersRoot"}"
+        IO.println s!"[catalog] content_root {field "contentRoot"}"
+      | .error _ => IO.println summary
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
 def runInfo (p : Cli.Parsed) : IO UInt32 := do
   let some ixcArg := p.positionalArg? "ixc"
     | p.printError "error: must specify the .ixc path"
-      return 1
-  let summary ← rsCatalogInfoFFI (ixcArg.as! String)
-  match Lean.Json.parse summary with
-  | .ok json => IO.println json.pretty
-  | .error _ => IO.println summary
-  return 0
+      return exitUsage
+  try
+    let summary ← rsCatalogInfoFFI (ixcArg.as! String)
+    match Lean.Json.parse summary with
+    | .ok json => IO.println (if p.hasFlag "json" then json.compress else json.pretty)
+    | .error _ => IO.println summary
+    return exitOk
+  catch e =>
+    IO.eprintln s!"error: {e.toString}"
+    return exitError
 
-def catalogAssembleCmd : Cli.Cmd := `[Cli|
-  assemble VIA runAssemble;
-  "Assemble a self-contained fat-profile .ixc DIRECTORY from piece .ixe files (topo order, dependencies first): pieces are ingested as <label>.ixe (hard link or copy; paths already inside are untouched) and the manifest is written at <out>/manifest. Reads only piece headers and §2 address lists — no Lean frontend, no materialized union, no report artifacts."
+def catalogAssembleCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    assemble VIA runAssemble;
+    "Assemble a self-contained fat-profile .ixc directory from piece .ixe files (`-o <out.ixc>`, topo order)"
 
-  FLAGS:
-    labels : String; "Comma-separated member labels, one per piece (default: file stems). The label is the piece's filename stem inside the .ixc directory."
-    toolchains : String; "Comma-separated toolchains, one per piece or a single value for all (default: this binary's Lean version)."
-    pins : String; "Comma-separated source pins, one per piece or a single value for all (e.g. `git:<url>@<rev>`; empty entries mean local)."
-    deps : String; "Member dependency indices, `member:dep,dep` entries separated by `;` (e.g. `1:0;2:0,1`). Indices must be strictly before the member (topo order)."
+    FLAGS:
+      labels : String; "Comma-separated member labels, one per piece (default: file stems)."
+      toolchains : String; "Comma-separated toolchains, one per piece or a single value for all (default: this binary's Lean version)."
+      pins : String; "Comma-separated source pins, one per piece or a single value for all (empty entries mean local)."
+      deps : String; "Member dependency indices, `member:dep,dep` entries separated by `;` (deps must precede member)."
 
-  ARGS:
-    out : String; "Output .ixc directory (manifest written fail-closed: .tmp + atomic rename)."
-    ...pieces : String; "Piece .ixe files, topo order (dependencies first)."
-]
+    ARGS:
+      ...pieces : String; "Piece .ixe files, topo order (dependencies first)."
+  ] #[
+    outFlag "Output .ixc directory (required; manifest written atomically).",
+    jsonFlag
+  ]
 
-def catalogVerifyCmd : Cli.Cmd := `[Cli|
-  verify VIA runVerify;
-  "Verify a self-contained .ixc directory: both roots recomputed (members from entries, content by the k-way sweep over the pieces inside), every piece's env root, role binding, const count, and size checked. Only fat catalogs verify: a chunked manifest's members are not tied to its chunks, so it is refused after its structural checks (no-redeclaration included). --deep re-hashes files and fully loads each piece (per-constant blake3)."
+def catalogVerifyCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    verify VIA runVerify;
+    "Verify a self-contained .ixc directory (recomputes members_root and content_root; --deep re-hashes and loads every piece)"
 
-  FLAGS:
-    deep; "Also re-hash every file against the manifest and fully verify each piece load."
+    FLAGS:
+      deep; "Also re-hash every file against the manifest and fully verify each piece load."
 
-  ARGS:
-    ixc : String; "Path to the .ixc directory."
-]
+    ARGS:
+      ixc : String; "Path to the .ixc directory."
+  ] #[jsonFlag]
 
-def catalogInfoCmd : Cli.Cmd := `[Cli|
-  info VIA runInfo;
-  "Print a .ixc directory's manifest (members, roots, storage). Touches no piece files; members_root is still recomputed on load."
+def catalogInfoCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    info VIA runInfo;
+    "Print a .ixc directory's manifest as JSON (members, roots, storage)"
 
-  ARGS:
-    ixc : String; "Path to the .ixc directory."
-]
+    ARGS:
+      ixc : String; "Path to the .ixc directory."
+  ] #[jsonFlag]
 
 def runCatalog (p : Cli.Parsed) : IO UInt32 := do
   p.printHelp

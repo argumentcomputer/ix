@@ -67,10 +67,12 @@ impl BoundedStore {
 
 // Largely taken from https://github.com/n0-computer/iroh/blob/main/iroh/examples/listen.rs
 pub async fn serve() -> n0_error::Result<()> {
-  // Initialize the subscriber with `RUST_LOG=info` to preserve some server logging
+  // Honor `RUST_LOG` if set, otherwise default to `info`.
+  let filter = EnvFilter::try_from_default_env()
+    .unwrap_or_else(|_| EnvFilter::new("info"));
   let _ = tracing_subscriber::registry()
     .with(fmt::layer())
-    .with(EnvFilter::new("info"))
+    .with(filter)
     .try_init();
   let secret_key = {
     let mut bytes = [0u8; 32];
@@ -120,10 +122,10 @@ pub async fn serve() -> n0_error::Result<()> {
   println!("\nin a separate terminal run:");
 
   println!(
-    "\tix connect put --node-id {me} --addrs {local_addrs} --relay-url {relay_url} <--input|--file> <input|/path/to/file>"
+    "\tix dev net put --node-id {me} --addrs {local_addrs} --relay-url {relay_url} <--input|--file> <input|/path/to/file>"
   );
   println!(
-    "\tix connect get --node-id {me} --addrs {local_addrs} --relay-url {relay_url} <hash>"
+    "\tix dev net get --node-id {me} --addrs {local_addrs} --relay-url {relay_url} <hash>"
   );
 
   let store: Arc<Mutex<BoundedStore>> =

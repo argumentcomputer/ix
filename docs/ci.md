@@ -120,9 +120,9 @@ The tier says where each entry runs:
 | `ci:cli` | `IxTests`: `ci.yml`'s `host-test-cli` | the command-line integration tests |
 | `ci:ixvm` | `IxVMTests`: `ci.yml`'s `ixvm-tier-tests`, on cached IxVM-A and pinned IxVM-C artifacts | PR completeness, FFT cost pins, out-of-scope claims (`eval`, `reveal`, `user-axioms`, `assumed`), the must-reject fixtures of historical `False` acceptances (`ixvm-must-reject`), and Rust-host circuit-verdict smokes (`IX_AIUR_CIRCUIT_VERDICT`; `=0` for plain execution) |
 | `ci:compiler-closures` | `IxTests`: `ci.yml`'s `host-test-closures` | selected closures against the whole environment, auxiliary closure addresses, checker-support grounding, packing, `cert-evidence-agreement`, and the certified checker's pinned subjects and acceleration inputs |
-| `ci:binding-proof` | `IxTests`: `ci.yml`'s `binding-proof-cli`, on the cached `ixvm.ixa` and prebuilt Rust hosts | `ix prove-binding`, shard proofs assuming the binding, and composition/refusal checks (64 GiB budget) |
+| `ci:binding-proof` | `IxTests`: `ci.yml`'s `binding-proof-cli`, on the cached `ixvm.ixa` and prebuilt Rust hosts | `ix prove binding`, shard proofs assuming the binding, and composition/refusal checks (64 GiB budget) |
 | `ci:misc` | `IxTests`: `ci.yml`'s `host-test-misc`, with the ZK voting prover | the tutorial, catalog and commit I/O |
-| `ci:landing-initstd-cli` | `IxTests`: `ci.yml`'s `host-test-landing` | Init+Std through `ix` / `ixck`: `ix compile-lean` with its report checks and reference digest pin (`Tests/Fixtures/initstd-reference.txt`), `ixck check` (and deprecated `ix check-lean` alias) with bound roles admitted, `ix validate-lean` fidelity reusing that artifact (avoiding a second full Init+Std compile), and `ixvm-reader-coverage` |
+| `ci:landing-initstd-cli` | `IxTests`: `ci.yml`'s `host-test-landing` | Init+Std through `ix` / `ixck`: `ix compile` with its report checks and reference digest pin (`Tests/Fixtures/initstd-reference.txt`), `ix check kernel` / `ixck check` with bound roles admitted, `ix dev validate-lean` fidelity reusing that artifact (avoiding a second full Init+Std compile), and `ixvm-reader-coverage` |
 | `ci:nightly` | `IxTests`: `nightly.yml` (scheduled daily on `main`) | whole-Init+Std pure-Lean BLAKE3 sweep (`admission-hash-diff-initstd`) and brute-force exact-sharing sweeps (`exact-sharing-full`) |
 | `ci:nightly-ixvm` | `IxVMTests`: `nightly.yml` (scheduled daily on `main`) | full 24-term generated arithmetic `Claim.eval` suite (`ixvm-eval-full`, without a normal-form guarantee) and the full handwritten exploit sweep (`ixvm-exploits-full`) |
 | `manual` | `IxVMTests` / `IxManualTests` by hand only | entries that need inputs outside the repository, take minutes or hours, diagnostics, or opt-in adversarial sweeps (`ixvm-safe-references-full`, `ixvm-tagn-sweep`, handwritten `ixvm-arena-full`), which `circuitComposed` covers only for in-scope claims (an accepted closure has a model; it does not show that IxVM refuses what Lean refuses); each states its reason |
@@ -444,7 +444,7 @@ Two groups of suites were retired:
 
 The certification proves soundness, that what is accepted is correct. It does not prove completeness, that every valid input is accepted. Completeness, and behaviour at scale, are exercised by the real-corpus runs in the merge queue:
 
-- `initstd-reference` compiles Init+Std, pins its bytes, and checks every constant with `ixck check` (also exercised via the deprecated `ix check-lean` alias).
+- `initstd-reference` compiles Init+Std, pins its bytes, and checks every constant with `ix check kernel` / `ixck check`.
 - `fidelity-initstd` reads back and decompiles every record of Init+Std.
 
 Each entry below says what replaced the suite, or why it was dropped.

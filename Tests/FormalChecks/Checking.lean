@@ -32,7 +32,7 @@ def main (args : List String) : IO UInt32 := do
       #[("IX_AIUR_ARTIFACT", some artifact.toString), ("IX_IXVM_COMPILED_ARTIFACT", none)]
     else
       #[("IX_IXVM_COMPILED_ARTIFACT", some artifact.toString), ("IX_AIUR_ARTIFACT", none)]
-  let backendFlags : Array String := if ixvmA then #["--ixvm-a"] else #[]
+  let backendFlags : Array String := if ixvmA then #["--backend", "ixvm-a"] else #[]
   let c : Context := { out, report, env := ixvmEnv ++ #[
     ("IX_CUDA", some "0"),
     ("IX_AIUR_CIRCUIT_VERDICT", some "1")] }
@@ -40,7 +40,7 @@ def main (args : List String) : IO UInt32 := do
   try
     let env := fixtures / "claims.ixt.controller.ixe"
     let manifest := out / "two.ixes"
-    let _ ← run c "partition" #[ix.toString, "shard", env.toString, "--shards", "2", "--out", manifest.toString]
+    let _ ← run c "partition" #[ix.toString, "shard", "split", env.toString, "--shards", "2", "--out", manifest.toString]
     let resources ← IO.Process.output { cmd := host.toString, args := #["resources"] }
     unless resources.exitCode == 0 do fail resources.stderr
     let cores ← natField (← IO.ofExcept (Json.parse resources.stdout)) ["cores"]
@@ -48,10 +48,10 @@ def main (args : List String) : IO UInt32 := do
     for jobs in [1, 2, 0] do
       let path := out / s!"jobs-{jobs}.json"
       let row := out / s!"jobs-{jobs}.bench.json"
-      let args := #[ix.toString, "check"] ++ backendFlags ++ #["--ixe", env.toString,
+      let args := #[ix.toString, "check", "vm"] ++ backendFlags ++ #["--ixe", env.toString,
         "--ixes", manifest.toString, "--ram-budget", "16",
         "--jobs", toString jobs,
-        "--report", path.toString, "--json", row.toString, "--keep-going"]
+        "--report", path.toString, "--bench-out", row.toString, "--keep-going"]
       let _ ← run c s!"jobs-{jobs}" args
       let result ← readJson path
       let expectedJobs := if jobs == 0 then max 1 (min cores 2) else jobs
@@ -79,16 +79,16 @@ def main (args : List String) : IO UInt32 := do
     let refusedOut := out / "refused.ixes"
     let refusedRow := out / "refused.bench.json"
     let _ ← run c "budget-refuse"
-      (#[ix.toString, "check"] ++ backendFlags ++ #["--ixe", env.toString, "--ixes", manifest.toString,
+      (#[ix.toString, "check", "vm"] ++ backendFlags ++ #["--ixe", env.toString, "--ixes", manifest.toString,
         "--ram-budget", "1", "--jobs", "1",
-        "--out-ixes", refusedOut.toString, "--json", refusedRow.toString, "--keep-going"])
+        "--out-ixes", refusedOut.toString, "--bench-out", refusedRow.toString, "--keep-going"])
       #[] false
     if ← refusedOut.pathExists then fail "budget refusal published a refined manifest"
     let refusedRowObj ← field (← readJson refusedRow) ["env"]
     unless (← field refusedRowObj ["status"]) == toJson "rejected" do
       fail "budget refusal did not mark benchmark row rejected"
 
-    -- On default IxVM-C runs, also run an isolated `--ixvm-a` smoke check so both
+    -- On default IxVM-C runs, also run an isolated `--backend ixvm-a` smoke check so both
     -- backends remain continuously verified.
     if !ixvmA then
       let ixvmASmokePath := out / "ixvm-a-smoke.json"
@@ -97,7 +97,7 @@ def main (args : List String) : IO UInt32 := do
         | some p => #[("IX_AIUR_ARTIFACT", some p.toString), ("IX_IXVM_COMPILED_ARTIFACT", none)]
         | none => #[("IX_IXVM_COMPILED_ARTIFACT", none)]
       let _ ← run c "ixvm-a-smoke"
-        #[ix.toString, "check", "--ixvm-a", "--ixe", env.toString,
+        #[ix.toString, "check", "vm", "--backend", "ixvm-a", "--ixe", env.toString,
           "--ixes", manifest.toString, "--ram-budget", "16", "--jobs", "1",
           "--report", ixvmASmokePath.toString, "--keep-going"]
         ixvmASmokeEnv

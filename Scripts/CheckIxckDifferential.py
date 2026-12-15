@@ -45,7 +45,7 @@ def check(directory, name, body, expected, status, marker):
     checker = (BIN / "ixck", "check", artifact, "--workers", "2")
     # The quiet path admits first. JSON requests declaration diagnostics first.
     run(*checker, code=expected, marker=marker)
-    output = run(*checker, "--json", timings, "--host-out", receipt,
+    output = run(*checker, "--bench-out", timings, "--host-out", receipt,
                  code=expected, marker=marker)
     row = json.loads(timings.read_text())["env"]
     if (row["status"] != status or

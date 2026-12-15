@@ -45,7 +45,7 @@ private def check : IO Bool := IO.FS.withTempDir fun dir => do
     let source := s!"Tests/Fixtures/{fixture}.lean"
     let result ← IO.Process.output {
       cmd := executable.toString
-      args := #["compile-lean", source, "--local", "--workers", "4", "--out", path.toString]
+      args := #["compile", source, "--local", "--no-equations", "--workers", "4", "--out", path.toString]
       env := #[("LD_LIBRARY_PATH", none)]
     }
     require (result.exitCode == 0) s!"actual artifact compilation failed:\n{result.stdout}\n{result.stderr}"
