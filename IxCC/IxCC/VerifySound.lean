@@ -1049,7 +1049,8 @@ theorem verifyExeBytesCertified_sound_at {minLevel : X86.Exe.Cert.CertLevel}
     {limits : Ix.Kernel.Admission.Limits}
     (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
       limits = .ok c) :
-    ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
+    ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧
+      (p.isa = .base ∨ p.isa = .modern) ∧
       Check.run p exeBytes extEnv? extEq? limits = .ok c ∧
       Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
       c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧
@@ -1101,7 +1102,8 @@ theorem verifyExeBytesCertified_sound {minLevel : X86.Exe.Cert.CertLevel}
     {c : Exe.Cert.VerifiedExeCertified}
     (h : Exe.Cert.verifyExeBytesCertified minLevel exeBytes extEnv? extEq?
       Src.KernelFront.defaultLimits = .ok c) :
-    ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
+    ∃ p : Check.Params, Check.trailerParams exeBytes = .ok p ∧
+      (p.isa = .base ∨ p.isa = .modern) ∧
       Check.run p exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok c ∧
       Exe.Cert.trailerCertLevel exeBytes = .ok p.level ∧
       c.enforcedLevel = p.level ∧ c.trapAllowed = p.trapAllowed ∧

@@ -108,7 +108,7 @@ empty escape excludes. -/
 theorem CorrectTodayShippedNoWrongAt.neverUnspecified {limits : Ix.Kernel.Admission.Limits}
     {claim : CompileClaim} {exe : ByteArray} (h : CorrectTodayShippedNoWrongAt limits claim exe) :
     NeverUnspecified exe := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfile⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfile⟩ := h
   intro args hargs s₀ hload σ s hr hu
   obtain ⟨_, _, _, hfalse, _⟩ := IxCC.Exe.Plain.PlainExeOutcome.goesWrong_of_other
     ((hfile args hargs s₀ hload).1 _ (Run.other_of_unspecified hr hu 0))
@@ -119,7 +119,7 @@ empty escape excludes the undocumented system call such a state continues with. 
 theorem CorrectTodayShippedNoStuckAt.neverUnspecified {limits : Ix.Kernel.Admission.Limits}
     {claim : CompileClaim} {exe : ByteArray} (h : CorrectTodayShippedNoStuckAt limits claim exe) :
     NeverUnspecified exe := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfile⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfile⟩ := h
   intro args hargs s₀ hload σ s hr hu
   obtain ⟨_, _, _, hfalse, _⟩ := IxCC.Exe.Plain.PlainExeOutcomeT.goesWrong_of_other
     ((hfile args hargs s₀ hload).1 _ (Run.other_of_unspecified hr hu 0))

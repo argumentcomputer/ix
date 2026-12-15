@@ -158,7 +158,7 @@ theorem verifyExeBytesGroundedAT_noTrap {record : ByteArray} {thm : Ixon.Address
       (hints : Src.Hints) (rc : Recheck.RouteCert) (inp : Recheck.Input)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vg.verified
-      let selCfg : Recheck.Config := { names := v.rootNames }
+      let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
       let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
       X86.Exe.Cert.extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
@@ -277,7 +277,7 @@ def NeverTraps (limits : Ix.Kernel.Admission.Limits) (bytes : ByteArray)
     (v : Exe.Cert.VerifiedExe) : Prop :=
   ∃ (payloadBytes core envBytes : ByteArray) (hints : Src.Hints) (inp : Recheck.Input)
     (a : Recheck.Artifact),
-    let selCfg : Recheck.Config := { names := v.rootNames }
+    let selCfg : Recheck.Config := { names := v.rootNames, isa := some v.replayIsa }
     let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
     X86.Exe.Cert.extractTrailer bytes = .ok (v.coreSize, payloadBytes) ∧
     X86.Exe.Cert.checkTrailer core payloadBytes bytes = true ∧

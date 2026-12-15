@@ -80,7 +80,8 @@ def stage (p : Params) (ev : Envelope) (rc : RouteCert) (o : CoreOut) :
   | .grounded => do
     let sc ← shapeFor p.trapAllowed ev.claim.policy ev.payload.exeKind ev.claim.abiArity
       ev.payload.shapeBytes o.replay.toRecheckArtifact
-    let cfg := Recheck.Config.forInput { names := ev.payload.rootNames } o.inp
+    let replayIsa : Xv.Select.IsaTarget := if ev.payload.isaV3 then .modern else .base
+    let cfg := Recheck.Config.forInput { names := ev.payload.rootNames, isa := some replayIsa } o.inp
     let abi ← groundedFor p.trapAllowed cfg o.inp ev.claim.policy ev.claim.target
       ev.payload.exeKind rc o.replay.toRecheckArtifact sc
     pure { verified := o.verified, enforcedLevel := .grounded,
@@ -117,9 +118,9 @@ def run (p : Params) (exeBytes : ByteArray)
     (Exe.err "exe.cert.params"
       "the trailer records other certification parameters (level, trap-allowing route, \
         executable kind or ISA tier) than the ones checked")
-  let () ← requireBool (p.isa == .base)
+  let () ← requireBool (p.isa == .base || p.isa == .modern)
     (Exe.err "exe.cert.unproved"
-      "the trailer records a non-base ISA profile, which has no shipped-file theorem")
+      "the trailer records an ISA profile without a shipped-file theorem")
   let isBytes := p.exeKind == .bytes
   let () ← requireBool (!isBytes || p.trapAllowed)
     (Exe.err "exe.cert.trap"
@@ -226,15 +227,15 @@ theorem requireBool_ok {c : Bool} {e : Err} {u : Unit} (h : requireBool c e = .o
   · cases h
   · rfl
 
-/-- **`Check.run`'s stages**: an accepted run had the trailer record `p` (base ISA tier; a
-standard-input executable on the trap-allowing route and not at the shaped level), decoded the
-envelope and inputs, and passed `coreBytes` then `stageBytes` for a standard-input executable,
-`core` then `stage` otherwise. -/
+/-- **`Check.run`'s stages**: an accepted run had the trailer record `p` (base or modern ISA
+profile; a standard-input executable on the trap-allowing route and not at the shaped level),
+decoded the envelope and inputs, and passed `coreBytes` then `stageBytes` for a standard-input
+executable, `core` then `stage` otherwise. -/
 theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
     {vc : VerifiedExeCertified}
     (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
-    Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
+    Check.trailerParams exeBytes = .ok p ∧ (p.isa = .base ∨ p.isa = .modern) ∧
       (p.exeKind = .bytes → p.trapAllowed = true) ∧ (p.exeKind = .bytes → p.level ≠ .shaped) ∧
       ∃ (ev : Check.Envelope) (envBytes : ByteArray) (hints : Src.Hints) (rc : RouteCert),
         Check.envelope exeBytes = .ok ev ∧
@@ -258,8 +259,9 @@ theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
   have hbs := requireBool_ok hu4
   refine ⟨hq, ?_, ?_, ?_, ev, envBytes, hints, rc, hev, hti, ?_, ?_⟩
   · cases hi : q.isa with
-    | base => rfl
-    | modern | avx512 =>
+    | base => exact .inl rfl
+    | modern => exact .inr rfl
+    | avx512 =>
       rw [hi] at hisa
       exact absurd hisa (by decide)
   · intro hk
@@ -282,12 +284,12 @@ theorem _root_.IxCC.Check.run_ok {p : Check.Params} {exeBytes : ByteArray}
     simp only [hf] at h
     exact except_bind_ok h
 
-/-- `Check.run` accepts only at the parameters the trailer records, at the base ISA tier, and
-on the trap-allowing route for a standard-input executable. -/
+/-- `Check.run` accepts only at the parameters the trailer records, at the base or modern ISA
+profile, and on the trap-allowing route for a standard-input executable. -/
 theorem _root_.IxCC.Check.run_params {p : Check.Params} {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {vc : VerifiedExeCertified}
     (h : Check.run p exeBytes extEnv? extEq? limits = .ok vc) :
-    Check.trailerParams exeBytes = .ok p ∧ p.isa = .base ∧
+    Check.trailerParams exeBytes = .ok p ∧ (p.isa = .base ∨ p.isa = .modern) ∧
       (p.exeKind = .bytes → p.trapAllowed = true) := by
   obtain ⟨hq, hisa, hbt, -⟩ := Check.run_ok h
   exact ⟨hq, hisa, hbt⟩

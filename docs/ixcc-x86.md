@@ -60,7 +60,7 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
 
 ### Explicitly Refused or Outside the 0.5 Claim
 
-- **Refused at CLI (exit 2):** Retired `--bignat` / `--bignat-lib` (superseded by certified `IxMP`), `thread-exe` / `--threads`, and `--isa v3 --exe` without `--no-embed-cert` (the `.ix.cert` trailer does not yet encode a non-base ISA tier).
+- **Refused at CLI (exit 2):** Retired `--bignat` / `--bignat-lib` (superseded by certified `IxMP`), `thread-exe` / `--threads`, and `--isa avx512 --exe` without `--no-embed-cert` (the `.ix.cert` trailer currently encodes `x86_64-base` and `x86_64-modern` only).
 - **Root / type boundaries:** `String` parameters are refused (no UTF-8 entry check); `String` and general constructor-tree results are grounded for `.o` objects only (refused for `--exe`); arbitrary host IO and general strings remain outside the certified fragment.
 - **Experimental / advisory (outside the claim):** `--experimental --check-ct` (constant-time taint checker; no constant-time claim is made for IxCC or IxMP) and `--experimental --split-recheck`.
 - **1.0 Crypto & ZK library (`sb/ixmp-crypto` branch):** An optional companion branch adds `IxMP.Crypto` — 60 verified, axiom-fenced Lean modules (Goldilocks/Fp5 STARKs & FRI, Poseidon2, SHA-2, Keccak/SHA-3, BLAKE3, X25519/Ed25519, secp256k1/BIP-340, BLS12-381 pairings/KZG10/Groth16/aggregate signatures, ChaCha20-Poly1305, AES-GCM, RFC 9180 HPKE, FrodoKEM-1344, ML-KEM-768, ML-DSA-44) built on `IxMP`.
@@ -106,7 +106,7 @@ Rather than exposing the 2020 psABI levels (`x86-64-v1`..`v4`) — whose feature
 | **`x86_64-modern`** *(desktop / laptop / Nix portable)* | Intel Broadwell (2014+) / AMD Zen 1 (2017+) | `SSSE3`, `SSE4.2`, `POPCNT`, `LZCNT`, `BMI1`, `BMI2`, `AVX2`, `FMA`, **`ADX`, `AES-NI`, `PCLMULQDQ`** | 256-bit AVX2 (Goldilocks/Poseidon2/NTT/BLAKE3/ChaCha20), `mulx`/`adcx`/`adox` (`IxMP` & ECC), hardware `AES-GCM` (`aesenc`+`pclmulqdq`), fast CRC32/GHASH/JSON (`pshufb`+`pclmulqdq`) |
 | **`x86_64-avx512`** *(prover / server / CI `r7i`/`r8i`/`r7a`/`r8a`)* | Intel Ice Lake / Sapphire Rapids & AMD Zen 4 / Zen 5 | `x86_64-modern` + `AVX-512{F,CD,BW,DQ,VL}` + **`VBMI`, `VBMI2`, `BITALG`, `VPOPCNTDQ`, `VNNI`, `IFMA`, `GFNI`, `VAES`, `VPCLMULQDQ`, `SHA-NI`** | 512-bit STARK/FRI proving (Goldilocks/BabyBear/Poseidon2/NTT), 52-bit `IFMA` multi-way ECC/bignums, 4×-wide `VAES`+`VPCLMULQDQ` AES-GCM, `GFNI` bit-matrix ops, `SHA-NI` SHA-256 |
 
-*(Keeping `SHA-NI` in `x86_64-avx512` rather than `x86_64-modern` preserves compatibility with 2015–2020 Intel Skylake–Comet Lake CPUs. Note that `.ix.cert` Mode `0x01` trailers still replay for `x86_64-base`; `--isa modern|avx512 --exe` requires `--no-embed-cert` until non-base trailer replay is proved.)*
+*(Keeping `SHA-NI` in `x86_64-avx512` rather than `x86_64-modern` preserves compatibility with 2015–2020 Intel Skylake–Comet Lake CPUs. Both `--isa base` and `--isa modern` carry full grounded `--exe --embed-cert` shipped-file theorems via `.ix.cert` trailer replay; `--isa avx512 --exe` requires `--no-embed-cert`.)*
 
 ---
 

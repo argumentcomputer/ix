@@ -3080,7 +3080,7 @@ theorem verifyExeBytes_plain_trailer_sound {exeBytes : ByteArray} {extEnv? extEq
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Exe.build a v.layout = .ok ⟨inpExe, ce⟩ ∧
-      ReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
+      ReplaySource (Recheck.Config.forInput { names := v.rootNames, isa := some v.replayIsa } inp) inp.program a
         srcEval goesWrong ∧
       X86.Exe.Cert.checkTrailer ce.bytes payloadBytes exeBytes = true ∧
       let shippedImg := exeBytes.extract 0 (alignUp ce.bytes.size X86.Exe.Cert.certPageSize)
@@ -3164,7 +3164,7 @@ theorem verifyExeBytes_machine_trailer_sound {exeBytes : ByteArray} {extEnv? ext
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs
         (Recheck.modeCheckEqns inp.hints) = .ok () ∧
       Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧
-      MachineReplaySource (Recheck.Config.forInput { names := v.rootNames } inp) inp.program a
+      MachineReplaySource (Recheck.Config.forInput { names := v.rootNames, isa := some v.replayIsa } inp) inp.program a
         srcCall goesWrong ∧
       X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
       let shippedImg := exeBytes.extract 0 (alignUp ce.checked.bytes.size X86.Exe.Cert.certPageSize)

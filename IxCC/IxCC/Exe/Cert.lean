@@ -168,7 +168,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     (exeKind : ExeKind) (layout : X86.Exe.Layout)
     (envBytes eqBytes : ByteArray)
     (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
-    (shapeBytes : ByteArray := ByteArray.empty) :
+    (shapeBytes : ByteArray := ByteArray.empty) (isaModern : Bool := false) :
     Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
@@ -204,6 +204,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
     eqBytes
     certLevel
     trapAllowed := trapAllowed || exeKind == .bytes
+    isaV3 := isaModern
     shapeBytes
     route
   }
@@ -260,7 +261,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     (proofProtocol : ProofProtocol := .goldilocksIxAggr2)
     (proofBytes : ByteArray := ByteArray.empty)
     (certLevel : CertLevel := .replayOnly) (trapAllowed : Bool := false)
-    (shapeBytes : ByteArray := ByteArray.empty) :
+    (shapeBytes : ByteArray := ByteArray.empty) (isaModern : Bool := false) :
     Except Err BuiltCertifiedExe := do
   let some (target, _) := inp.program.roots.head?
     | throw (Exe.err "exe.cert.root" "ingested program has no root")
@@ -296,6 +297,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
     eqBytes
     certLevel
     trapAllowed := trapAllowed || exeKind == .bytes
+    isaV3 := isaModern
     shapeBytes
     route
   }
@@ -342,6 +344,7 @@ structure VerifiedExe where
   payloadSize : Nat
   objectSize : Nat
   requiredIsa : RequiredIsa
+  replayIsa : Xv.Select.IsaTarget := .base
   certMode : UInt8 := modeRecheck
   certLevel : CertLevel := .replayOnly
   coreHash? : Option Ixon.Address := none
@@ -732,7 +735,8 @@ def core (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray) (hints : 
   let () ← requireBool (decide (rc.route = ev.payload.route))
     (Exe.err "exe.cert.route" "the replay certificate's route is not the route the trailer records")
   let claim := ev.claim
-  let selCfg : Recheck.Config := { names := ev.payload.rootNames }
+  let replayIsa : Xv.Select.IsaTarget := if ev.payload.isaV3 then .modern else .base
+  let selCfg : Recheck.Config := { names := ev.payload.rootNames, isa := some replayIsa }
   let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
   let inp ← Recheck.ingressHints envBytes hints roots limits
   let cfg := Recheck.Config.forInput selCfg inp
@@ -754,6 +758,7 @@ def core (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray) (hints : 
     payloadSize := ev.payloadBytes.size
     objectSize := a.object.size
     requiredIsa := requiredIsaOf a.backend.program
+    replayIsa
     certMode := modeRecheck
     certLevel := ev.payload.certLevel
   }
@@ -1012,7 +1017,8 @@ def coreBytes (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray)
   let () ← requireBool (decide (rc.route = ev.payload.route))
     (Exe.err "exe.cert.route" "the replay certificate's route is not the route the trailer records")
   let claim := ev.claim
-  let selCfg : Recheck.Config := { names := ev.payload.rootNames }
+  let replayIsa : Xv.Select.IsaTarget := if ev.payload.isaV3 then .modern else .base
+  let selCfg : Recheck.Config := { names := ev.payload.rootNames, isa := some replayIsa }
   let roots := CompileClaim.selectTargetRootsH selCfg hints claim.target
   let inp ← Recheck.ingressHints envBytes hints roots limits
   let cfg := Recheck.Config.forInput selCfg inp
@@ -1034,6 +1040,7 @@ def coreBytes (exeBytes : ByteArray) (ev : Envelope) (envBytes : ByteArray)
     payloadSize := ev.payloadBytes.size
     objectSize := a.object.size
     requiredIsa := requiredIsaOf a.backend.program
+    replayIsa
     certMode := modeRecheck
     certLevel := ev.payload.certLevel
   }
