@@ -573,6 +573,10 @@ lean_exe «check-tiling2-sem» where
   root := `Ix.Cert.ProgramBridge.Tiling2Check.Run
   moreLinkObjs := #[ix_rs]
 
+/-- The root Boolean of a tiling2 hop on its committed key (`Scripts/CheckTiling2FixedRoot.lean`). -/
+lean_exe «tiling2-fixed-root-check» where
+  root := `Scripts.CheckTiling2FixedRoot
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
