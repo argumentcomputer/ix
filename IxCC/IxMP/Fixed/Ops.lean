@@ -289,6 +289,45 @@ def mul (a b : U256) : U512 :=
   let (r3, r4, r5, r6, r7) := mulRow4 t3 t4 t5 t6 a.l3 b
   ⟨r0, r1, r2, r3, r4, r5, r6, r7⟩
 
+/-- Off-diagonal upper triangle of `a * a`: returns `t : U384` with
+`t.toNat = a0*a1 + a0*a2*2^64 + (a0*a3 + a1*a2)*2^128 + a1*a3*2^192 + a2*a3*2^256`. -/
+@[inline] def sqrOffDiag (a : U256) : U384 :=
+  let (t1, c0) := macU64 0 a.l0 a.l1 0
+  let (t2, c1) := macU64 0 a.l0 a.l2 c0
+  let (t3, t4) := macU64 0 a.l0 a.l3 c1
+  let (t3, c2) := macU64 t3 a.l1 a.l2 0
+  let (t4, t5) := macU64 t4 a.l1 a.l3 c2
+  let (t5, t6) := macU64 t5 a.l2 a.l3 0
+  ⟨t1, t2, t3, t4, t5, t6⟩
+
+/-- Double a 6-limb value `t : U384` via a hardware carry chain, returning `(lo, carryOut)`. -/
+@[inline] def sqrDouble (t : U384) : U384 × UInt64 :=
+  let (d0, c0) := adcU64Bit t.l0 t.l0 0
+  let (d1, c1) := adcU64Bit t.l1 t.l1 c0
+  let (d2, c2) := adcU64Bit t.l2 t.l2 c1
+  let (d3, c3) := adcU64Bit t.l3 t.l3 c2
+  let (d4, c4) := adcU64Bit t.l4 t.l4 c3
+  let (d5, c5) := adcU64Bit t.l5 t.l5 c4
+  (⟨d0, d1, d2, d3, d4, d5⟩, c5)
+
+/-- Add the 4 diagonal squares `a_i^2` into the doubled off-diagonal sum `(d, d7)`. -/
+@[inline] def sqrAddDiag (a : U256) (d : U384) (d7 : UInt64) : U512 :=
+  let (r0, k0) := macU64 0 a.l0 a.l0 0
+  let (r1, k1) := adcU64Bit d.l0 k0 0
+  let (r2, k2) := macU64 d.l1 a.l1 a.l1 k1
+  let (r3, k3) := adcU64Bit d.l2 k2 0
+  let (r4, k4) := macU64 d.l3 a.l2 a.l2 k3
+  let (r5, k5) := adcU64Bit d.l4 k4 0
+  let (r6, k6) := macU64 d.l5 a.l3 a.l3 k5
+  ⟨r0, r1, r2, r3, r4, r5, r6, d7 + k6⟩
+
+/-- Dedicated 10-multiply widening squaring `U256 → U512`:
+accumulates the 6 off-diagonal products `a_i * a_j` (`i < j`), doubles them via a carry chain,
+then adds the 4 diagonal squares `a_i * a_i`. -/
+def sqr (a : U256) : U512 :=
+  let (d, d7) := sqrDouble (sqrOffDiag a)
+  sqrAddDiag a d d7
+
 end U256
 
 /-! ## `U384` operations -/
@@ -534,6 +573,12 @@ def montMul256 (a b m : U256) (n0 : UInt64) : U256 :=
   let (t0, t1, t2, t3, t4) := montCiosStep256 t0 t1 t2 t3 t4 a.l3 b m n0
   ctCondSub256 ⟨t0, t1, t2, t3⟩ t4 m
 
+/-- Constant-time 256-bit Montgomery squaring using the 10-multiply `U256.sqr` kernel:
+for `a < m` and `(m.l0 * n0 + 1) % 2^64 = 0`, returns `r < m` with
+`r * 2^256 ≡ a * a [MOD m]`. -/
+def montSqr256 (a m : U256) (n0 : UInt64) : U256 :=
+  montReduce256 (U256.sqr a) m n0
+
 /-- Convert `a` into Montgomery form given precomputed `r2 = 2^512 % m`. -/
 def toMont256 (a r2 m : U256) (n0 : UInt64) : U256 :=
   montMul256 a r2 m n0
@@ -625,5 +670,55 @@ def barrettReduce256 (x : U512) (m : U256) (mu : U384) : U256 :=
   let r := Limbs5.ctSubIfGeU256 r m
   let r := Limbs5.ctSubIfGeU256 r m
   ⟨r.l0, r.l1, r.l2, r.l3⟩
+
+/-! ## Constant-time 384-bit Montgomery multiplication and CIOS reduction -/
+
+/-- Single 64-bit Montgomery reduction step on a 7-limb window `(w, w6)`:
+adds `q * m` where `q = w.l0 * n0`, cancelling `w.l0` modulo `2^64`, and shifts right by 1 limb. -/
+def montRedStep384 (w : U384) (w6 : UInt64) (m : U384) (n0 : UInt64) : U384 × UInt64 :=
+  let q := w.l0 * n0
+  let (_, c0) := macU64 w.l0 q m.l0 0
+  let (r0, c1) := macU64 w.l1 q m.l1 c0
+  let (r1, c2) := macU64 w.l2 q m.l2 c1
+  let (r2, c3) := macU64 w.l3 q m.l3 c2
+  let (r3, c4) := macU64 w.l4 q m.l4 c3
+  let (r4, c5) := macU64 w.l5 q m.l5 c4
+  let (r5, cout) := adcU64 w6 c5 0
+  (⟨r0, r1, r2, r3, r4, r5⟩, cout)
+
+/-- One 384-bit CIOS iteration: adds `ai * b` to `acc`, then adds `q * m` and divides by `2^64`. -/
+def montCiosStep384 (acc : U384 × UInt64) (ai : UInt64) (b m : U384) (n0 : UInt64) :
+    U384 × UInt64 :=
+  let (s0, s1, s2, s3, s4, s5, c) :=
+    mulRow6 acc.1.l0 acc.1.l1 acc.1.l2 acc.1.l3 acc.1.l4 acc.1.l5 ai b
+  let (s6, s7) := adcU64 acc.2 c 0
+  let (u, c2) := montRedStep384 ⟨s0, s1, s2, s3, s4, s5⟩ s6 m n0
+  (u, s7 + c2)
+
+/-- Branchless conditional subtraction of `m` from `u + hi * 2^384` (for `hi ∈ {0, 1}`,
+`u + hi * 2^384 < 2 * m`). -/
+def ctCondSub384 (u : U384) (hi : UInt64) (m : U384) : U384 :=
+  let (d, borrow) := U384.subWithBorrow u m 0
+  let useU := (0 - borrow) &&& (hi - 1)
+  U384.ctSelect useU u d
+
+/-- Constant-time 384-bit CIOS Montgomery multiplication: for `b < m` and
+`(m.l0 * n0 + 1) % 2^64 = 0`, returns `r < m` with `r * 2^384 ≡ a * b [MOD m]`. -/
+def montMul384 (a b m : U384) (n0 : UInt64) : U384 :=
+  let s0 := montCiosStep384 (U384.zero, 0) a.l0 b m n0
+  let s1 := montCiosStep384 s0 a.l1 b m n0
+  let s2 := montCiosStep384 s1 a.l2 b m n0
+  let s3 := montCiosStep384 s2 a.l3 b m n0
+  let s4 := montCiosStep384 s3 a.l4 b m n0
+  let s5 := montCiosStep384 s4 a.l5 b m n0
+  ctCondSub384 s5.1 s5.2 m
+
+/-- Convert `a` into 384-bit Montgomery form given precomputed `r2 = 2^768 % m`. -/
+def toMont384 (a r2 m : U384) (n0 : UInt64) : U384 :=
+  montMul384 a r2 m n0
+
+/-- Convert `a` out of 384-bit Montgomery form (`a * 2^(-384) mod m`). -/
+def fromMont384 (a m : U384) (n0 : UInt64) : U384 :=
+  montMul384 a U384.one m n0
 
 end IxMP.Fixed

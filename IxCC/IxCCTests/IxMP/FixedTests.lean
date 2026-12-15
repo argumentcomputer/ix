@@ -1,4 +1,5 @@
-import IxMP.Fixed.Proof
+import IxMP.Fixed.ProofSqr256
+import IxMP.Fixed.Proof384
 
 /-!
 # Edge-case KATs and axiom fences for `IxMP.Fixed` (`IxCCTests.IxMP.FixedTests`)
@@ -118,6 +119,10 @@ private def u256Edges : List U256 :=
 #guard U256.ctSwap (ctMask true) U256.one U256.maxVal == (U256.maxVal, U256.one)
 #guard U256.ctSwap (ctMask false) U256.one U256.maxVal == (U256.one, U256.maxVal)
 
+#guard u256Edges.all fun a =>
+  (U256.sqr a == U256.mul a a) &&
+  ((U256.sqr a).toNat == a.toNat * a.toNat)
+
 /-! ## `U384` and `U512` edge cases -/
 
 private def u384A : U384 := U384.ofNat (2 ^ 384 - 1)
@@ -181,6 +186,61 @@ private def oddModuli256 : List U256 :=
     let ciosAgree := montMul256 a b m n0 == montReduce256 (U256.mul a b) m n0
     addOk && subOk && montOk && ciosAgree
 
+#guard oddModuli256.all fun m =>
+  let n0 := montN0 m.l0
+  let r2 := U256.ofNat (2 ^ 512 % m.toNat)
+  let samples : List U256 :=
+    [U256.zero, U256.one, U256.ofNat (m.toNat - 1), U256.ofNat (m.toNat - 2),
+     U256.ofNat ((2 ^ 128 + 123456789) % m.toNat),
+     U256.ofNat ((2 ^ 254 + 0xDEADBEEFCAFEBABE) % m.toNat)]
+  samples.all fun a =>
+    let ma := toMont256 a r2 m n0
+    let sq := montSqr256 ma m n0
+    let agree := sq == montMul256 ma ma m n0
+    let roundTrip := (fromMont256 sq m n0).toNat == (a.toNat * a.toNat) % m.toNat
+    agree && roundTrip
+
+/-! ## Constant-time 384-bit Montgomery KATs (BLS12-381 and NIST P-384) -/
+
+/-- BLS12-381 base field prime `p` (381 bits). -/
+private def bls12_381_p : U384 :=
+  ⟨0xb9feffffffffaaab, 0x1eabfffeb153ffff, 0x6730d2a0f6b0f624,
+   0x64774b84f38512bf, 0x4b1ba7b6434bacd7, 0x1a0111ea397fe69a⟩
+
+/-- NIST P-384 base field prime `2^384 - 2^128 - 2^96 + 2^32 - 1`. -/
+private def nist_p384 : U384 :=
+  U384.ofNat (2 ^ 384 - 2 ^ 128 - 2 ^ 96 + 2 ^ 32 - 1)
+
+#guard nist_p384 ==
+  ⟨0x00000000ffffffff, 0xffffffff00000000, 0xfffffffffffffffe,
+   0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff⟩
+
+/-- Collection of odd 384-bit moduli covering BLS12-381, NIST P-384, and edge cases. -/
+private def oddModuli384 : List U384 :=
+  [bls12_381_p,
+   nist_p384,
+   U384.ofNat (2 ^ 384 - 317),
+   U384.ofNat (2 ^ 320 + 1),
+   U384.maxVal]
+
+#guard oddModuli384.all fun m =>
+  let n0 := montN0 m.l0
+  (m.l0.toNat * n0.toNat + 1) % 2 ^ 64 == 0
+
+#guard oddModuli384.all fun m =>
+  let n0 := montN0 m.l0
+  let r2 := U384.ofNat (2 ^ 768 % m.toNat)
+  let samples : List U384 :=
+    [U384.zero, U384.one, U384.ofNat (m.toNat - 1), U384.ofNat (m.toNat - 2),
+     U384.ofNat ((2 ^ 256 + 0x123456789ABCDEF0) % m.toNat),
+     U384.ofNat ((2 ^ 380 + 0xDEADBEEFCAFEBABE) % m.toNat)]
+  samples.all fun a => samples.all fun b =>
+    let ma := toMont384 a r2 m n0
+    let mb := toMont384 b r2 m n0
+    let mp := montMul384 ma mb m n0
+    let prod := fromMont384 mp m n0
+    prod.toNat == (a.toNat * b.toNat) % m.toNat
+
 /-! ## Constant-time 256-bit Barrett reduction KATs -/
 
 private def barrettModuli256 : List U256 :=
@@ -233,11 +293,15 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.U128.toNat_mul
 
-/-- info: 'IxMP.Fixed.U256.toNat_addMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'IxMP.Fixed.U256.toNat_addMod' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in
 #print axioms IxMP.Fixed.U256.toNat_addMod
 
-/-- info: 'IxMP.Fixed.U256.toNat_subMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'IxMP.Fixed.U256.toNat_subMod' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in
 #print axioms IxMP.Fixed.U256.toNat_subMod
 
@@ -249,7 +313,9 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.montN0_spec
 
-/-- info: 'IxMP.Fixed.montReduce256_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'IxMP.Fixed.montReduce256_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in
 #print axioms IxMP.Fixed.montReduce256_spec
 
@@ -257,16 +323,42 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.montMul256_spec
 
-/-- info: 'IxMP.Fixed.montRoundTrip_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'IxMP.Fixed.montRoundTrip_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in
 #print axioms IxMP.Fixed.montRoundTrip_spec
 
-/-- info: 'IxMP.Fixed.barrettMu256_toNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'IxMP.Fixed.barrettMu256_toNat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in
 #print axioms IxMP.Fixed.barrettMu256_toNat
 
-/-- info: 'IxMP.Fixed.barrettReduce256_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/--
+info: 'IxMP.Fixed.barrettReduce256_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
 #guard_msgs in
 #print axioms IxMP.Fixed.barrettReduce256_spec
+
+/--
+info: 'IxMP.Fixed.U256.toNat_sqr' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxMP.Fixed.U256.toNat_sqr
+
+/-- info: 'IxMP.Fixed.montSqr256_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxMP.Fixed.montSqr256_spec
+
+/-- info: 'IxMP.Fixed.montMul384_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxMP.Fixed.montMul384_spec
+
+/--
+info: 'IxMP.Fixed.montRoundTrip384_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in
+#print axioms IxMP.Fixed.montRoundTrip384_spec
 
 end IxCCTests.IxMP.FixedTests
