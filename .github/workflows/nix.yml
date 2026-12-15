@@ -85,6 +85,8 @@ jobs:
               - 'tools/ep1-tiling2/**'
               - 'tools/ixvm-c.certified-bindings.json'
               - 'tools/ixvm-c-pgo.json'
+              - 'tools/frontend.certified-bindings.json'
+              - 'tools/frontend-*.pin.json'
               - 'c/**'
               - 'crates/**'
               - 'contracts/plonk/**'
