@@ -119,6 +119,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsSound
 import IxCC.Recheck.Rc.Proof.CellsReplayParts
 import IxCC.Recheck.Rc.Proof.CellsObjectSound
 import IxCC.Recheck.Rc.Proof.CellsExeSound
+import IxCC.Recheck.Rc.Proof.CellsReplaySound
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -1869,3 +1870,24 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Recheck.RcReplay.cells_src_opt_exe_showsBig_of_none' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.cells_src_opt_exe_showsBig_of_none
+
+/-- info: 'IxCC.Recheck.RcReplay.runCells_linkedAt_callBig_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runCells_linkedAt_callBig_refines
+
+/-- info: 'IxCC.Recheck.RcReplay.runOptCells_linkedAt_callBig_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_linkedAt_callBig_refines
+
+/-- info: 'IxCC.Recheck.RcReplay.runCells_exe_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runCells_exe_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.runOptCells_exe_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_exe_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.runCells_exeInput_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runCells_exeInput_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.runOptCells_exeInput_showsBig' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_exeInput_showsBig
+
+/-- info: 'IxCC.Recheck.RcReplay.runOptCells_exeInput_showsBig_of_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_exeInput_showsBig_of_nil
