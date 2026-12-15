@@ -1,14 +1,18 @@
 /-
-  Equations for `String.length` and `String`'s decidable equality (`ix compile --equations`).
+  Equations for `String.length`, `String.decEq`, and `ByteArray.validateUTF8`
+  (`ix compile --equations`).
 
   `String.length` is the length of the list `String.toList` decodes, and that decoding is a
   well-founded recursion over the bytes (`ByteArray.utf8Decode?.go`) whose evaluation through the
-  kernel terms allocates the decoded characters; `String.decEq` matches on the byte lists. A
-  consumer that compiles from the kernel-checked terms takes each through an equation of the kind
-  `close` realizes for recursive definitions (`f xs = rhs`, the sidecar's `equations` rows): the
-  right-hand sides here (`IxStringEquations.length`, `IxStringEquations.decEq`) are a fold over
-  the bytes counting the first bytes of code points, and a comparison of the two byte arrays. Being
-  theorems the kernel checks, they hold in every model of the environment.
+  kernel terms allocates the decoded characters; `String.decEq` matches on the byte lists; and
+  `ByteArray.validateUTF8` (called by `String.fromUTF8?`) is a well-founded recursion
+  (`ByteArray.validateUTF8.go`). A consumer that compiles from the kernel-checked terms takes each
+  through an equation of the kind `close` realizes for recursive definitions (`f xs = rhs`, the
+  sidecar's `equations` rows): the right-hand sides here (`IxStringEquations.length`,
+  `IxStringEquations.decEq`, `IxStringEquations.validateUTF8`) are a fold over the bytes counting
+  the first bytes of code points, a comparison of the two byte arrays, and a structurally recursive
+  fuel-bounded UTF-8 byte validator over `ByteArray`. Being theorems the kernel checks, they hold
+  in every model of the environment.
 
   The proof of `String_length` re-proves locally the decoding lemmas it needs
   (`utf8Decode?_utf8Encode` and what it uses) through lists, not through `Array.extract_append`
@@ -197,12 +201,65 @@ theorem String_length (s : String) : String.length s = length s := by
 end IxStringEquations
 "
 
+/-- `ByteArray.validateUTF8 b = IxStringEquations.validateUTF8 b`, where `validateUTF8` runs a
+structurally recursive fuel-bounded single-pass validator over the bytes of `b` (avoiding
+`WellFounded.fix` so `String.fromUTF8?` compiles and grounds directly on `--stdin`). -/
+def validateUTF8Text : String := "
+namespace IxStringEquations
+
+def validateGo (b : ByteArray) : Nat → Nat → Bool
+  | 0, i => !(i < b.size)
+  | fuel + 1, i =>
+    if h : i < b.size then
+      if ByteArray.validateUTF8At b i then
+        let c := b[i]
+        let step :=
+          if c &&& 0x80 = 0 then 1
+          else if c &&& 0xe0 = 0xc0 then 2
+          else if c &&& 0xf0 = 0xe0 then 3
+          else 4
+        validateGo b fuel (i + step)
+      else false
+    else true
+
+def validateUTF8 (b : ByteArray) : Bool := validateGo b b.size 0
+
+theorem validateGo_eq (b : ByteArray) (fuel i : Nat) (hi : i ≤ b.size) (hf : b.size - i ≤ fuel) :
+    ByteArray.validateUTF8.go b i hi = validateGo b fuel i := by
+  induction fuel generalizing i with
+  | zero =>
+    unfold ByteArray.validateUTF8.go validateGo
+    have hge : ¬ (i < b.size) := by omega
+    simp [hge]
+  | succ fuel ih =>
+    unfold ByteArray.validateUTF8.go validateGo
+    split
+    · rename_i hlt
+      split
+      · rename_i hfalse
+        simp [hfalse]
+      · rename_i htrue
+        simp only [htrue, ↓reduceIte]
+        have hfb := ByteArray.isUTF8FirstByte_of_validateUTF8At htrue
+        have hpos : 0 < (b[i]'hlt).utf8ByteSize hfb := UInt8.utf8ByteSize_pos _ hfb
+        exact ih _ _ (by omega)
+    · simp
+
+theorem ByteArray_validateUTF8 (b : ByteArray) : ByteArray.validateUTF8 b = validateUTF8 b :=
+  validateGo_eq b b.size 0 (Nat.zero_le _) (Nat.le_refl _)
+
+end IxStringEquations
+"
+
 /-- One equation per operation: the operation's constant, the theorem's name and its text. -/
 def equations : List Equation :=
   [ { operation := `String.decEq, theoremName := (theoremNamespace ++ ".String_decEq").toName
       text := decEqText },
     { operation := `String.length, theoremName := (theoremNamespace ++ ".String_length").toName
-      text := lengthText } ]
+      text := lengthText },
+    { operation := `ByteArray.validateUTF8
+      theoremName := (theoremNamespace ++ ".ByteArray_validateUTF8").toName
+      text := validateUTF8Text } ]
 
 /-- The operations that have an equation. -/
 def operations : Lean.NameSet := equations.foldl (fun s e => s.insert e.operation) {}
@@ -211,8 +268,9 @@ def operations : Lean.NameSet := equations.foldl (fun s e => s.insert e.operatio
 added, the walks for the word and `Array` operations (`Ix.Compile.Equations.close`) start from
 these too, since nothing among the roots reaches them. -/
 def rightHandSides (env : Lean.Environment) : List Lean.Name :=
-  [(theoremNamespace ++ ".decEq").toName, (theoremNamespace ++ ".length").toName].filter
-    env.contains
+  [(theoremNamespace ++ ".decEq").toName,
+   (theoremNamespace ++ ".length").toName,
+   (theoremNamespace ++ ".validateUTF8").toName].filter env.contains
 
 /-- **The `String` operations reached outside theorems and types**: a dependency walk from
 `roots` over the values of definitions and opaques and the rules of recursors, entering no

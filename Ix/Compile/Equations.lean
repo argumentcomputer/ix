@@ -81,8 +81,9 @@ operation, so an operation reached only through a proof, as an `omega` terminati
 some, or only through a type, adds none)
 adds its stored equation and the bridges it mentions (`WordEquations.neededFor`) as seeds.
 `roots` are what the compile selected (`seeds` by default).
-With `words`, it likewise adds the equations of `String.length` and `String.decEq` reached from
-`roots` (`StringEquations.neededFor`). Returns the environment with the realized theorems, the
+With `words`, it likewise adds the equations of `String.length`, `String.decEq`, and
+`ByteArray.validateUTF8` reached from `roots` (`StringEquations.neededFor`). Returns the
+environment with the realized theorems, the
 closed constant list, the associations (with each `String` equation the closure holds and its
 operation, `StringEquations.associations`) and the failures, each definition visited once. -/
 partial def close (env : Lean.Environment) (seeds : List Lean.Name) (words : Bool := false)
