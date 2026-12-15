@@ -311,6 +311,12 @@ def CompressProfile.label : CompressProfile → String
   | .balanced => "balanced"
   | .fast => "fast"
 
+/-- Wire selector passed to Rust FFI (`0 = balanced`, `1 = compact`, `2 = fast`). -/
+def CompressProfile.code : CompressProfile → UInt8
+  | .balanced => 0
+  | .compact => 1
+  | .fast => 2
+
 def parseCompressProfile (p : Cli.Parsed) : Except String CompressProfile :=
   match (p.flag? "profile").map (·.as! String) with
   | none | some "compact" => .ok .compact

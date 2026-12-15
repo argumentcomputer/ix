@@ -8,7 +8,6 @@ public import Ix.Cli.FormalCompress
 public import Ix.Cli.AiurCompression
 public import Ix.Cli.ClaimPolicy
 public import Ix.Cli.Options
-import Std.Internal.UV.System
 
 /-! # `ix compress`: Endpoint 1 STARK Proof Shrinker (`Ix.Cli.CompressCmd`)
 
@@ -352,9 +351,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (setup : String) (vk statement : ByteArray) (isZk : Bool) (profile : CompressProfile)
     (devKeys : Bool) (spillDir : Option String) (oneHop : Bool) (tiling2Bundle : Option String) :
     IO ByteArray := do
-  let compact := profile == .compact
-  -- Synchronize the Rust fast-PoW selector with the explicit `--profile` option.
-  Std.Internal.UV.System.osSetenv "IX_AIUR_SHRINK_FAST_POW" (if profile == .fast then "1" else "0")
+  let profileCode := profile.code
   let (hasDevice, device) ← match (p.flag? "gpu-device").map (·.as! Nat) with
     | some d => pure (true, d.toUInt32)
     | none => do
@@ -382,7 +379,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [lean-tiling2-v1, {keysLabel}]."
     return ← StarkShrinker.shrinkAiurTiling2Raw
       bundleDir.toString vk statement rawAggr
-      isZk compact hasDevice device
+      isZk profileCode hasDevice device
       spillStr cacheDir StarkShrinker.pinText devKeys
   let verifierPath ← FormalAiur.verifierArtifactPath p
   let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
@@ -406,7 +403,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     StarkShrinker.shrinkAiurRaw
       outerPath outerDigest hop1Path hop1Layout
       vk statement rawAggr
-      isZk compact hasDevice device
+      isZk profileCode hasDevice device
       wideBin wideCache spillStr StarkShrinker.pinText devKeys
   | .catalog _ =>
     if devKeys then
@@ -416,7 +413,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     Compression.releaseGpuMemory
     IO.eprintln s!"Shrinking catalog aggregate root {addr} with {setup} [1-hop Aiur v3, pinned keys]."
     StarkShrinker.shrinkAiurRaw verifierPath pinnedDigest "" "" vk statement rawAggr
-      isZk compact hasDevice device "" "" spillStr StarkShrinker.pinText false
+      isZk profileCode hasDevice device "" "" spillStr StarkShrinker.pinText false
   | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
 
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
