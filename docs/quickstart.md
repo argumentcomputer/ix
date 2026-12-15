@@ -36,6 +36,31 @@ ix elab mymod.ix --out mymod.ixe --claim-out mymod.claim
 ix elab mymod.ix --verify-claim mymod.claim
 ```
 
+`ixck check` does not accept the `mymod.ixe` that `ix elab` writes over the default prelude, so the
+sequence above does not continue into step 2. The seeded prelude is not Lean's `Init`: `Char` and 19
+primitives (`Nat.add`, `Nat.sub`, `Nat.mul`, `Nat.div`, `Nat.mod`, `Nat.pow`, `Nat.pred`, `Nat.beq`,
+`Nat.ble`, `Char.ofNat`, `Char.toNat`, `Char.utf8Size`, `String.length`, `String.utf8ByteSize`,
+`String.isEmpty`, `String.append`, `String.push`, `String.singleton`, `String.back`) are axioms in
+every such environment, and order relations and `Decidable` instances are added as axioms when the
+source uses them. IxCK declines each as a non-standard axiom, or blocks it on `Char`, and blocks
+every declaration that depends on one. It also rejects some of the prelude's own auxiliary
+declarations (`True.rec`, `False`, several `_ctorIdx` definitions), so `ixck check` exits 3 even for
+a source that uses none of the axioms. `ix elab` prints these axioms when it writes the file.
+
+A source that declares everything it uses elaborates with `--no-prelude`, and IxCK then checks each
+declaration. Not every such module passes at this version. A unary-naturals type, a pair type and
+definitions over them are accepted. An enumeration (two constructors without fields) and a `Prop`
+inductive whose only constructor has no fields are not: the recursor the frontend writes for them
+is not the one IxCK generates. `ix elab` attaches no role binding, so even a clean run is a partial
+check (exit 4): the per-declaration checks pass and the whole-artifact admission does not run.
+
+```sh
+ix elab selfcontained.ix --no-prelude --out selfcontained.ixe
+ixck check selfcontained.ixe    # per-declaration checks only; exit 4
+```
+
+The steps below use the `ix compile` output.
+
 ## 2. Check Directly with the Standalone Certified Kernel (`ixck`)
 
 Run `ixck check` to verify the complete environment with the certified kernel (zero prover, zero CUDA):

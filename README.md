@@ -245,10 +245,11 @@ checkout via `IX_ROOT`, or accepts prebuilt artifacts via `--aiur-artifact` /
 lake exe ix compile <file>.lean --out <file>.ixe
 lake exe ix compile --local <file>.lean --out <file>.ixe
 
-# Parse and elaborate .ix source and emit a native replay commitment
+# Parse and elaborate .ix source and emit a native replay commitment. `ixck check` does not
+# accept an .ixe that `ix elab` wrote over its default prelude (docs/quickstart.md, section 1).
 lake exe ix elab <source>.ix --out <file>.ixe --claim-out <file>.claim
 
-# Check a compiled .ixe with the standalone certified IxCK kernel (`ixck`)
+# Check an .ixe from `ix compile` with the standalone certified IxCK kernel (`ixck`)
 lake exe ixck check <file>.ixe
 
 # Compute the content address of a constant
