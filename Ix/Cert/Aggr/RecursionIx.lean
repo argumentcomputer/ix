@@ -216,4 +216,27 @@ theorem verifyBatchBytes_family {key : Key} (hkey : keyOk key = true)
   have h' := verifyBatchBytes_pinnedOf hdec (by simpa [keyWith] using hpin) h
   rwa [aiurProfile_keyWith hbs d] at h'
 
+/-- Ix's batch policy does not read the commitment root of the key. -/
+private theorem batchPolicyOk_keyWith_root (k : Key) (d : Digest) (mb pb : ByteArray) :
+    batchPolicyOk (keyWith k d) mb pb = batchPolicyOk k mb pb := rfl
+
+/-- **A node the deployed verifier accepts passes the gate of the tree's verifier.**
+`verifyBatchBytes` on the bytes of a member of a key's family accepts only nodes that pass
+`familyGate` at that key: the family membership is the hypothesis, the pinned byte-level
+verifier accepts with keyed BLAKE3 (`verifyBatchBytes_family`), and the deployed verifier checks
+Ix's batch policy itself (`verifyBatchBytes_pinned_eq_true`). The policy check added to
+`familyGate` therefore refuses no node the deployed verifier accepts. -/
+theorem familyGate_of_verifyBatchBytes {key : Key} (hkey : keyOk key = true)
+    (hw : key.wireOk = true) (hck : (keyWith key default).check = true) (d : Digest)
+    (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat)
+    (h : verifyBatchBytes (encodeKey (keyWith key d)) claimsBytes proofBytes maxLogDeg? = true) :
+    familyGate (aiurProfile key) key proofMessagesBytes
+      (encodeKey (keyWith key d), claimsBytes, proofBytes) = true := by
+  refine familyGate_eq_true_iff.mpr ⟨⟨d, rfl⟩,
+    ⟨_, verifyBatchBytes_family hkey hw hck d claimsBytes proofBytes maxLogDeg? h⟩, ?_⟩
+  obtain ⟨hpin, -⟩ := keyOk_checks hkey
+  have hdec := VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck d
+  have hpol := (verifyBatchBytes_pinned_eq_true hdec (by simpa [keyWith] using hpin) h).2.1
+  rwa [batchPolicyOk_keyWith_root] at hpol
+
 end Ix.Cert.Aggr.RecursionIx

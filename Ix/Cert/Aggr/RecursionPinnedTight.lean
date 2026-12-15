@@ -99,6 +99,17 @@ theorem rootKnowledgeAfter_of_load {K ι : Type} {setup : OracleComp Y K} {R : R
   fun A adv Q hQ root => h A adv Q _ hQ root (loadBounded_of_queryBound hB hQ root)
 
 omit [∀ x, Nonempty (Y x)] in
+/-- **The root's knowledge error for adversaries with a load bound is unchanged by one more check
+on the node** (`RecSystem.gate`): the runs the gated verifier accepts are runs `R`'s accepts. -/
+theorem RootKnowledgeAfterLoad.gate {K ι : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {wt : ι → X → ℕ} {κ₀ : ℕ → (ι → ℕ) → ℝ} (g : Node → Bool)
+    (h : RootKnowledgeAfterLoad setup R wt κ₀) :
+    RootKnowledgeAfterLoad setup (R.gate g) wt κ₀ :=
+  fun A adv Q W hQ root hW =>
+    (prob_accepted_gate_le R.verifier g (afterSetup setup adv) root
+      (fun a l => ¬ R.Good l (root a)) []).trans (h A adv Q W hQ root hW)
+
+omit [∀ x, Nonempty (Y x)] in
 /-- **Depth one with a load bound.** Under the root's knowledge error for adversaries with a load
 bound and the soundness form of the recursive-composition assumption with error `κ`, for an
 adversary of the class with at most `Q` queries and loads at most `W`, the probability that the
@@ -292,8 +303,7 @@ theorem logInvalidAccepted_of_fixedNode {P : Profile} {k₀ : Key} {msgsOf : Byt
   obtain ⟨hbt, hl⟩ := hpure
   subst hl
   obtain ⟨rfl, hgate⟩ := Bool.and_eq_true_iff.mp hbt.symm
-  unfold familyGate at hgate
-  obtain ⟨⟨d, hd⟩, G', hG'⟩ := @of_decide_eq_true _ (Classical.propDecidable _) hgate
+  obtain ⟨⟨d, hd⟩, ⟨G', hG'⟩, -⟩ := familyGate_eq_true_iff.mp hgate
   have hvk := familyDigest_spec ⟨d, hd⟩
   let G₀ : DomainSep.KeyedInput → Digest := Log.toFun l fun _ => default
   have hG₀ : ∀ x y, l.dlookup x = some y → G₀ x = y := fun _ _ hxy => Log.toFun_of_dlookup _ hxy
