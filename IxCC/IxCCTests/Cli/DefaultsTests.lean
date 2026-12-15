@@ -139,12 +139,13 @@ private def errOf (code : String) : IxCC.Recheck.Err := { stage := .cert, code, 
 #guard levelHint .grounded (errOf "exe.result") == none
 #guard (withLevelHint .grounded (errOf "shape.root")).message == s!"m; {replayOnlyHint}"
 #guard (withLevelHint .grounded (errOf "shape.root")).code == "shape.root"
-#guard (checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, ⟨[], [], [], [], []⟩))
+private def emptyCert : IxCC.SrcShape.Cert := { insts := [], enums := [], datas := [] }
+#guard (checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, emptyCert))
   |>.toOption).isNone
-#guard (match checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, ⟨[], [], [], [], []⟩)) with
+#guard (match checkAtLevel .grounded (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (false, emptyCert)) with
   | .error e => e.code == "ground.tier1" && e.message == s!"m; {shapeOnlyHint}"
   | .ok _ => false)
-#guard (checkAtLevel .shaped (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (true, ⟨[], [], [], [], []⟩))
+#guard (checkAtLevel .shaped (fun _ => .error (errOf "ground.tier1")) (fun _ => .ok (true, emptyCert))
   |>.toOption).map (fun (t, d, _) => (t, d)) == some (true, false)
 #guard (checkAtLevel .replayOnly (fun _ => .error (errOf "ground.tier1"))
   (fun _ => .error (errOf "shape.root")) |>.toOption).map (fun (t, d, _) => (t, d)) == some (false, false)
