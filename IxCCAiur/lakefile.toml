@@ -106,24 +106,43 @@ name = "ixvm-translate-check-all"
 root = "IxCCAiur.Translate.CheckAll"
 leanOptions = { warningAsError = true }
 
+# Link order of the two Rust archives. An executable here that imports root `Ix.*` modules
+# and `Blake3.Rust` links two Rust static libraries: the root package's `ix_rs`
+# (`libix_ffi_default.a`, the `Ix` library's `moreLinkObjs`) and Blake3's `blake3_rs`
+# (`libblake3_rs.a`). Each carries a Rust allocator shim (`__rust_alloc`, `__rust_dealloc`,
+# `__rust_realloc`, `__rust_alloc_zeroed`): `ix_rs`'s calls its mimalloc
+# `#[global_allocator]`, Blake3's the system allocator. Lake links an executable's own
+# `moreLinkObjs` before the archives of the libraries it imports, which come in import order,
+# so such an executable names `@ix/ix_rs` itself, as the root package's `ixck` and
+# `formal-package-tests` do. With `ix_rs` first the linker takes the shim from it, never
+# pulls Blake3's shim object, and every Rust allocation in the binary goes to mimalloc. With
+# Blake3's archive first both shims are pulled and `ld.lld` reports duplicate
+# `__rustc::__rust_alloc`. `--allow-multiple-definition` is not a fix: it would bind
+# `__rust_alloc` to Blake3's system shim while `ix_rs`'s own code still calls mimalloc
+# directly, so memory could be freed by the other allocator.
+
 # `Scripts/CheckIxvmChildKeys.lean` compiled: its `main` evaluates the fixed-child key
 # premise (`WireBridge.FixedChild.keyChecks`, including `!keyHasUnsegmentedRom`) and the
 # static policy on IxVM-C and aggregation-c key bytes, too slow to run interpreted on the
 # IxVM-C key. CI runs it on the keys `formal-keys --export` writes; `lake -d IxCCAiur env
 # lean Scripts/CheckIxvmChildKeys.lean` still elaborates the script on its own. The script
-# imports both `IxCCAiur.Compression.*` and root `Ix.*` modules, so it is built here.
+# imports both `IxCCAiur.Compression.*` and root `Ix.*` modules, so it is built here. It
+# links `ix_rs` first (see above).
 [[lean_exe]]
 name = "check-ixvm-child-keys"
 srcDir = ".."
 root = "Scripts.CheckIxvmChildKeys"
+moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
 
 # `Scripts/CheckTiling2Links.lean` compiled: the run hypotheses of a tiling2 hop of the
 # shipped ladder (`tiling2PinnedHop_of_run`, `tiling2TransparentHop_of_run`). Interpreted,
 # hops 2 and 3 take over five hours. It imports `IxCCAiur.Compression.Refine.*` and root
-# `Ix.*` modules, so it is built here, like `check-ixvm-child-keys`.
+# `Ix.*` modules, so it is built here, like `check-ixvm-child-keys`, and links `ix_rs`
+# first (see above).
 [[lean_exe]]
 name = "check-tiling2-links"
 srcDir = ".."
 root = "Scripts.CheckTiling2Links"
+moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
