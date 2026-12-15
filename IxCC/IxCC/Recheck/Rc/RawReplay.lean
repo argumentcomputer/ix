@@ -278,7 +278,7 @@ def backTypedRaw (cfg : Config) (f : Front) (root : Ixon.Address) (c : Recheck.C
     Except RawReplayError (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
   let rcEnv := f.envUnified (Recheck.replayEnv cfg c)
-  let xv ← (Xv.Select.select f.lowered.program).mapError fun _ => .select
+  let xv ← (Xv.Select.selectFor cfg.isa f.lowered.program).mapError fun _ => .select
   let () ← (Xv.Validate.program rcEnv xv c.alloc).mapError fun _ => .validate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun _ => .allocApply
   let backendCfg :=
@@ -325,7 +325,7 @@ def runRawFull (cfg : Config) (P : Src.Program) (c : RcRawCert) :
   let rows := (List.range f.src.roots.length).zip
     (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
   let artifact : Artifact :=
-    { front := f, backend, roots := Recheck.rootsOf cfg' f.src f.cfg.base f.lowered rows }
+    { front := f, backend, roots := Recheck.rootsOf cfg' f.src f.cfg.base f.lowered rows, isa := cfg'.isa }
   pure { artifact, xv, xl }
 
 /-- Pure algebraic plain-RC replay returning `RcReplay.Artifact` directly. -/
@@ -769,7 +769,7 @@ theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Addres
     {stacked : Xv.Stacking.Stacked} {program : X86.Program}
     {exports : List (String × X86.BlockId)}
     (h : backTypedRaw cfg f root c = .ok (xv, xl, stacked, program, exports)) :
-    Xv.Select.select f.lowered.program = .ok xv ∧
+    Xv.Select.selectFor cfg.isa f.lowered.program = .ok xv ∧
     Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c)) xv c.alloc = .ok () ∧
     Xv.Alloc.applyProgram xv c.alloc = .ok xl ∧
     Backend.lay xl
@@ -778,7 +778,7 @@ theorem backTypedRaw_to_backTyped {cfg : Config} {f : Front} {root : Ixon.Addres
       .ok (stacked, program, exports) := by
   unfold backTypedRaw at h
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at h
-  cases hsel : Xv.Select.select f.lowered.program with
+  cases hsel : Xv.Select.selectFor cfg.isa f.lowered.program with
   | error e => simp [hsel] at h
   | ok xv' =>
     simp only [hsel] at h

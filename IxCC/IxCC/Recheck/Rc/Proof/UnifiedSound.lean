@@ -1225,7 +1225,7 @@ def emittedConfigUnified (cfg : Config) (f : Front) (c : Recheck.Cert) : Backend
 theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) :
     runFrontUnified cfg P c ll = .ok a.front ∧ ∃ xv : Xv.VProgram, ∃ xl : Xv.LProgram,
-      Xv.Select.select a.front.lowered.program = .ok xv ∧
+      Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv ∧
       Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl ∧
       Backend.emit xl (emittedConfigUnified cfg a.front c.base) = .ok a.backend ∧
       Backend.SymbolsApart a.backend := by
@@ -1235,7 +1235,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
   | ok f =>
     rw [hf] at accepted
     simp only [bind, Except.bind, Except.mapError] at accepted
-    cases hs : Xv.Select.select f.lowered.program with
+    cases hs : Xv.Select.selectFor cfg.isa f.lowered.program with
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
@@ -1299,7 +1299,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
 theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
-    (selected : Xv.Select.select a.front.lowered.program = .ok xv)
+    (selected : Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv)
     (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl)
     {r fn : Nat} {symbol : String} (root : a.front.lowered.roots[r]? = some (fn, symbol)) :
     ∃ xf, xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport symbol ∧
@@ -1313,7 +1313,7 @@ theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
     exact List.mem_map.mpr ⟨(fn, symbol), List.mem_of_getElem? root, rfl⟩
   obtain ⟨fd, function, fdLookup, functionLookup, convention, params, notInit, notDrop⟩ :=
     unified_public_root hlow root (runFrontUnified_exports_lt front fn member)
-  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated functionLookup
+  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_funcFor selected validated functionLookup
   refine ⟨xf, xfLookup, xfConv.trans convention, ?_, notInit, notDrop, ?_⟩
   · rw [xfParams, params]; simp [Recheck.cfgParams, fdLookup]
   · simp [emittedConfigUnified, Front.reps, Cfg.Rc.Public.Lowered.reps,
@@ -1322,14 +1322,14 @@ theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
 theorem runUnified_init {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
-    (selected : Xv.Select.select a.front.lowered.program = .ok xv)
+    (selected : Xv.Select.selectFor cfg.isa a.front.lowered.program = .ok xv)
     (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl) :
     ∃ xf, xl.funcs[a.front.lowered.init]? = some xf ∧
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 ∧
       (emittedConfigUnified cfg a.front c.base).reps a.front.lowered.init = some [.word, .word] := by
   have hlow := (runFrontUnified_spec (runUnified_parts accepted).1).2.2.2.2.2.2.2.2
   obtain ⟨function, lookup, convention, params, notDrop⟩ := unified_public_init hlow
-  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_func selected validated lookup
+  obtain ⟨xf, xfLookup, xfConv, xfParams⟩ := Backend.xl_funcFor selected validated lookup
   refine ⟨xf, xfLookup, xfConv.trans convention, xfParams.trans params, ?_⟩
   simp [emittedConfigUnified, Front.reps, Cfg.Rc.Public.Lowered.reps, Rt.Lowered.reps, notDrop]
 
@@ -1374,7 +1374,7 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
   | ok f =>
     rw [hf] at accepted
     simp only [bind, Except.bind, Except.mapError] at accepted
-    cases hs : Xv.Select.select f.lowered.program with
+    cases hs : Xv.Select.selectFor cfg.isa f.lowered.program with
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
@@ -1479,7 +1479,7 @@ theorem call_sim_linked_unified_at {cfg : Config} {P : Src.Program} {c : Cert} {
         show Xv.Stacking.Proof.ArgsFit (mainReps { xl with main := a.front.lowered.init } bcfg.reps) core₀
         simp only [mainReps, hxi, Xv.Stacking.exportReps, show bcfg.reps a.front.lowered.init = some [.word, .word] from initReps, Option.getD_some]
         exact X86.Driver.argsFit_words _ }
-  have hsim₀ := Backend.call_sim_export hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
+  have hsim₀ := Backend.call_sim_exportFor hs hv' he hapart hxi hxic [D.size, D.budget] D.lirMem D.ctx core₀ D.base D.ret
     D.flags hinv₀ hD.retOut
   have hinit' : ∀ k, Lir.eval { a.front.lowered.program with main := a.front.lowered.init } k [D.size, D.budget] D.lirMem D.ctx =
       .ok ([left], mem') := hinit
@@ -1522,7 +1522,7 @@ theorem call_sim_linked_unified_at {cfg : Config} {P : Src.Program} {c : Cert} {
       { toEntryBase := hbase wv m hl
         args := by rw [hreps, X86.Driver.wrapperArgs_nat hlen5, hwsEq]
         fit := by rw [hreps]; exact (X86.Driver.argsFit_nat hlen5 (fun n hn => by have := hlt n hn; omega) _).2 hlt }
-    have hsim₁ := (Backend.call_sim_export hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
+    have hsim₁ := (Backend.call_sim_exportFor hs hv' he hapart hxf hxfc ws mem' D.ctx _ (D.withSite s).base
       (D.withSite s).ret (D.withSite s).flags hinv hsite.retOut).and_source
         (P := fun v => Lir.SamePerms mem' v.2) fun k v hk => Lir.eval_perms hk
     refine hsim₁.map_eq fun v w hvw => ?_

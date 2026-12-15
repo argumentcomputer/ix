@@ -187,7 +187,7 @@ structure CellsParts (cfg : Config) (P : Src.Program) (c : CellsCert)
   frontParts : CellsFrontParts cfg P c E nUser diags ll a.front
   optLirEq : a.optLir = a.lowered.runtime.program
   compactLirEq : a.compactLir = a.lowered.runtime.program
-  select : Xv.Select.select a.lowered.runtime.program = .ok a.xv
+  select : Xv.Select.selectFor cfg.isa a.lowered.runtime.program = .ok a.xv
   validate : Xv.Validate.run (cellsBackendConfig cfg a.front c.base).env a.xv c.base.alloc =
     .ok a.xl
   emit : Backend.emit a.xl (cellsBackendConfig cfg a.front c.base) = .ok a.backend
@@ -206,7 +206,7 @@ theorem runCells_parts {cfg : Config} {P : Src.Program} {c : CellsCert}
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases hs : Xv.Select.select f.lowered.runtime.program with
+    cases hs : Xv.Select.selectFor cfg.isa f.lowered.runtime.program with
     | error e => simp [hs] at h
     | ok xv =>
       simp only [hs] at h
@@ -498,7 +498,7 @@ theorem runCells_init_func {cfg : Config} {P : Src.Program} {c : CellsCert}
         some [.word, .word] := by
   have hp := runCells_parts h
   have hinit := cells_accepted_init hp.frontParts.lowerPublic
-  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hp.select hp.validate hinit
+  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hp.select hp.validate hinit
   refine ⟨xf, hxf, hxc, by rw [hxp]; rfl, ?_⟩
   exact cellsReplay_reps_init hp.frontParts.lowerPublic
 
@@ -523,7 +523,7 @@ theorem runCells_rootWrapper_func {cfg : Config} {P : Src.Program} {c : CellsCer
   have hp := runCells_parts h
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_rootWrapper hprog hi
-  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hp.select hp.validate hfn
+  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hp.select hp.validate hfn
   have hne : Cfg.Rc.ArrayInline.cellsUserRoots a.slow
       (Cfg.Rc.Native.Spec.rootsOf { names := cfg.names } a.cfg) ≠ [] := by
     intro hnil; rw [hnil] at hi; cases hi
@@ -558,7 +558,7 @@ theorem runCells_placedExport_func {cfg : Config} {P : Src.Program} {c : CellsCe
   have hp := runCells_parts h
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_placed hprog hi
-  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_func hp.select hp.validate hfn
+  obtain ⟨xf, hxf, hxc, hxp⟩ := Backend.xl_funcFor hp.select hp.validate hfn
   have hne : Cfg.Rc.ArrayInline.cellsUserRoots a.slow
       (Cfg.Rc.Native.Spec.rootsOf { names := cfg.names } a.cfg) ≠ [] := by
     intro hnil; rw [hnil] at hi; cases hi

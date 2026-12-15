@@ -115,7 +115,7 @@ def runUnifiedBytes (cfg : Config) (P : Src.Program) (c : Cert)
   let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
   let cfg := { cfg with provenance := some provenance }
   let rcEnv := f.envUnified (Recheck.replayEnv cfg c.base)
-  let xv ← (Xv.Select.select prog').mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa prog').mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv c.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
@@ -127,7 +127,7 @@ def runUnifiedBytes (cfg : Config) (P : Src.Program) (c : Cert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   let rows := (List.range f.src.roots.length).zip
     (f.src.roots.zip (f.cfg.base.exports.zip f.lowered.roots))
-  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows }
+  return { front := f, backend, roots := Recheck.rootsOf cfg f.src f.cfg.base f.lowered rows, isa := cfg.isa }
 
 /-- Project a plain-RC `--stdin` `Artifact` to `Recheck.Artifact` (selecting/applying on the
 wrapped `prog'`). -/
@@ -135,7 +135,7 @@ def Artifact.toRecheckArtifactBytes (c : Cert) (a : Artifact) : Except Err Reche
   let some (prog', _) := wrapBytesProgram a.front |
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined" }
-  let xv ← (Xv.Select.select prog').mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor a.isa prog').mapError Err.ofSelect
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
   return {
@@ -178,7 +178,7 @@ private def finishPlainRcBytesWith (cfg : Config) (front : ProducedFir) (own : O
     throw { stage := .rt, code := "rc.stdin",
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
   let rcEnv := f.envUnified cfg.env
-  let (xv, _) ← (Xv.Select.run prog').mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa prog').mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
@@ -286,7 +286,7 @@ def optBackendConfigBytes (cfg : Config) (f : Recheck.Front) (c : Recheck.Cert) 
 def runOptBytes (cfg : Config) (P : Src.Program) (cert : OptReplayCert) : Except Err OptArtifact := do
   let f ← Recheck.runLir cfg P cert.base
   let optLir ← optStage (OptReplay.optDeny cfg f.cfg f.lowered.program) f.lowered.program cert.trace
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa optLir).mapError Err.ofSelect
   (Xv.Validate.program (Recheck.replayEnv cfg cert.base) xv cert.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv cert.base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
@@ -326,7 +326,7 @@ def runOptRcBytesFrom (cfg : Config) (f : RcReplay.Front) (base : Recheck.Cert)
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
   let optLir ← optStage (OptReplay.optDeny cfg f.cfg.base prog') prog' trace
   let rcEnv := rcOptEnv cfg f base
-  let xv ← (Xv.Select.select optLir).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa optLir).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv base.alloc).mapError fun msg =>
     { stage := .alloc, code := "alloc.apply", message := msg }
@@ -360,7 +360,7 @@ def finishZeroRcOptCertBytes (cfg : Config) (front : RcReplay.ProducedFir) :
             message := "surviving string literal on the immortal Rt.lower path" }
   let lowered ← (Rt.lower { names := cfg.names } C).mapError Err.ofRt
   let (optLir, optTrace) := Lir.Opt.runTraced lowered.program (OptReplay.optDeny cfg C lowered.program)
-  let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa optLir).mapError Err.ofSelect
   let r ← (Xv.Alloc.runProducer cfg.env xv).mapError fun m =>
     { stage := .alloc, code := "alloc.fallback", message := m }
   let layouts := Xv.Stacking.produce r.program
@@ -406,7 +406,7 @@ private def finishPlainRcOptBytesWith (cfg : Config) (front : RcReplay.ProducedF
             message := "plain-RC stdin entry wrapper declined (root 0 must have 1 param and 1 result)" }
   let (optLir, optTrace) := Lir.Opt.runTraced prog' (OptReplay.optDeny cfg candidate.base prog')
   let rcEnv : Xv.Xl.Env := { f.envUnified cfg.env with allowRbp := cfg.env.allowRbp }
-  let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa optLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program

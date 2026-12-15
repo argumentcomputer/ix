@@ -154,7 +154,7 @@ theorem checkArtifactGrounded_rcOpt_object_sound {cfg : Recheck.Config} {inp : R
         ∃ answer, o = abiObs claim.abi answer ∧ Agrees.{u} claim inp.kernel.acc ns answer) ∧
       (∀ k, ¬ (Sem.Lang.run (a.linked D) (0, ns) k).GoesWrong) := by
   have hgs := checkArtifactGrounded_rcOpt_route hrun hrc hg
-  obtain ⟨hok, hfacts⟩ := rcFront_object_facts (rc := ⟨a.front, a.backend, a.roots⟩) hgs
+  obtain ⟨hok, hfacts⟩ := rcFront_object_facts (rc := ⟨a.front, a.backend, a.roots, cfg.isa⟩) hgs
   intro ns hns hi
   obtain ⟨hp, hcanon⟩ := hfacts ns hns
   have hnw : ¬ a.front.GoesWrong (0, ns) := rc_not_goesWrong_iff.2 hp

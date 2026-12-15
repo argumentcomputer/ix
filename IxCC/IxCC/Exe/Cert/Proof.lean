@@ -98,7 +98,7 @@ private theorem roots_head_params_of_checkPlainRc {prog : Src.Program} {claim : 
   have hroots : a.roots = rcArt.roots := by
     unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
     simp only [bind, Except.bind, pure, Except.pure, Except.mapError] at hto
-    cases hsel : Xv.Select.select rcArt.front.lowered.program with
+    cases hsel : Xv.Select.selectFor rcArt.isa rcArt.front.lowered.program with
     | error e => simp [hsel] at hto
     | ok xv =>
       simp only [hsel] at hto

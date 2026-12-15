@@ -504,7 +504,7 @@ No tier claims termination, or an answer on any given input. The `Claim` built i
 | Request | Result |
 |---|---|
 | `--bignat`, `--bignat-lib` | Refused, exit 2: unknown options (the route is retired). |
-| `--nat-cells` | Refused at every level but `--replay-only` (exit 2). With `--replay-only` it is an uncertified staging route (no certificate, no replay, `certification: none`), and a closure that carries a definition assertion is refused (`assert.route`, exit 1): the route checks none. |
+| `--nat-cells` | At `--grounded` (default) with `--exe --embed-cert`: ships a hardened Mode `0x03` `.ix.cert` executable verified by `Exe.Cert.CellsGrounded.verifyCellsGroundedExe` with full `IxCCCorrect.CellsShipped` / `IxCC.Exe.Cells.Kept` arbitrary-precision `Nat` soundness. Refused at `--shape-only` (exit 2). At `--replay-only` without `--emit-cert` / `--embed-cert`, runs the fast uncertified staging route (no certificate, no replay; refuses closures carrying definition assertions with `assert.route`). |
 | At the default level (or `--grounded`), a program that grounding or the shape check rejects | Refused, exit 1, nothing written; the message names `--shape-only` after a grounding refusal and `--replay-only` after a shape refusal (§2). The default never lowers the level; the only route change is from the scalar shape check to the array route (§1), at the same level. |
 | A root the shape check types whose result type the scalar grounding check refuses (`resultType`: a first-order data result of `Nat`s on the plain-RC route), `-o` | Grounded if the data-result gate accepts and `dataResShapeB` holds (§2); if the gate accepts and `dataResShapeB` does not hold, refused at the default level and under `--grounded` (`level.data-unread`, naming `--shape-only` and `--replay-only`). Otherwise refused at the default level and under `--grounded` (`ground.tier1: resultType: …; data-result grounding: …; pass --shape-only …`). |
 | At the default level, `--grounded` or `--shape-only`, a root whose result the shape check does not type (anything but `Nat`, on the plain-RC route a first-order data tree of `Nat`s, and on the zero-RC route an enumeration) | Refused (`shape.root: …; pass --replay-only …`). |
@@ -541,28 +541,22 @@ secret data.
 
 ## 6. Processor and ISA assumptions
 
-- **Default builds target `x86_64-base` on the routes that select for a profile.** These are
-  the zero-RC routes (with and without `--opt`) and the plain-RC `--opt` routes. There,
-  selection demotes `mulx` to `mul r/m64` and keeps shifts and rotates portable (SIMD
-  rotates by whole bytes stay `psrld`/`pslld`/`por`; `pshufb` is emitted only for `modern`/
-  `avx512`). `--isa modern` (`x86_64-modern`: Broadwell 2014+ / Zen 1 2017+) opts into SSSE3,
-  SSE4.2/POPCNT, ABM/LZCNT, BMI1, BMI2 (`mulx`, `shlx`/`shrx`/`sarx`, `rorx`), ADX carry chains,
-  AVX2, AES-NI, and PCLMULQDQ; `--isa avx512` (`x86_64-avx512`: Ice Lake+ / Zen 4+) additionally
-  permits modern AVX-512 and SHA-NI extensions.
-- **Other routes may still need `x86_64-modern`.** Plain RC without `--opt` and the standard-input
-  routes (`--stdin`) select with `Xv.Select.select`. That emits BMI2 `mulx` for every
-  `mulWide64` limb operation, which the limb primitives produce.
-  `compile` refuses such a build when `--isa base` is given. Without a profile flag it keeps the
-  build and prints a note on standard error that it requires `x86_64-modern`. A file that contains
-  `mulx` gets `SIGILL` on a processor without BMI2.
-- **The profile is derived, not recorded.** No profile appears in the claim, the certificate or the
-  trailer. `compile`, `check-cert` and `verify-exe` print `requires: x86_64-base`,
-  `requires: x86_64-modern`, or `requires: x86_64-avx512`, read off the replayed program
-  (`Exe.Cert.requiredIsaOf`, sound by `requiredIsaOf_within`). `verify-exe --isa base|modern|avx512`
-  refuses (exit 3) an executable that requires more. The check covers the backend program, and no
-  callee escapes it: an executable links no code from outside the program (the writer refuses
-  relocations). The executable shells (startup, the standard-input reader, the machine driver) sit
-  outside it, and are base-tier by theorem whatever they are built for: `X86.Exe.shell_allows_base`,
+- **Default builds target `x86_64-base` across every certified route.** Every route (zero-RC,
+  plain-RC, `--opt`, `--stdin`, and `--nat-cells`) threads `cfg.isa` into `Xv.Select.selectFor`.
+  At the default `x86_64-base`, selection demotes `mulx` to `mul r/m64` and keeps shifts and
+  rotates portable (SIMD rotates by whole bytes stay `psrld`/`pslld`/`por`; `pshufb` is emitted
+  only for `modern`/`avx512`). `--isa modern` (`x86_64-modern`: Broadwell 2014+ / Zen 1 2017+)
+  opts into SSSE3 (`pshufb`), SSE4.2/POPCNT, ABM/LZCNT, BMI1, BMI2 (`mulx`, `shlx`/`shrx`/`sarx`,
+  `rorx`), ADX carry chains, AVX2, AES-NI, and PCLMULQDQ; `--isa avx512` (`x86_64-avx512`: Ice
+  Lake+ / Zen 4+) additionally permits modern AVX-512 and SHA-NI extensions.
+- **The profile is derived from the shipped code, not trusted from metadata.** `compile`,
+  `check-cert` and `verify-exe` print `requires: x86_64-base`, `requires: x86_64-modern`, or
+  `requires: x86_64-avx512`, read directly off the replayed program (`Exe.Cert.requiredIsaOf`,
+  sound by `requiredIsaOf_within`). `verify-exe --isa base|modern|avx512` refuses (exit 3) an
+  executable that requires more. The check covers the backend program, and no callee escapes it:
+  an executable links no code from outside the program (the writer refuses relocations). The
+  executable shells (startup, the standard-input reader, the machine driver) sit outside it, and
+  are base-tier by theorem whatever they are built for: `X86.Exe.shell_allows_base`,
   `X86.Exe.Bytes.shell_allows_base` and `X86.Exe.Machine.shell_allows_base`. `verify-exe` replays
   for the recorded `x86_64-base` or `x86_64-modern` profile, so `--isa modern --exe --embed-cert`
   carries the full grounded shipped-file theorem; `--isa avx512 --exe` still needs `--no-embed-cert`

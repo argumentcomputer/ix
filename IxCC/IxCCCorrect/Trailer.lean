@@ -769,7 +769,7 @@ theorem rcToRecheck_src {rc : Recheck.RcReplay.Artifact}
     (hto : rc.toRecheckArtifact c = .ok a) : a.src = rc.front.src := by
   unfold Recheck.RcReplay.Artifact.toRecheckArtifact at hto
   simp only [Except.mapError, bind, Except.bind, pure, Except.pure] at hto
-  cases hsel : Xv.Select.select rc.front.lowered.program with
+  cases hsel : Xv.Select.selectFor rc.isa rc.front.lowered.program with
   | error e => simp [hsel] at hto
   | ok xv' =>
     simp only [hsel] at hto

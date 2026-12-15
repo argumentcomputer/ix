@@ -182,7 +182,7 @@ theorem checkArtifactGroundedT_rcOpt_object_sound {cfg : Recheck.Config} {inp : 
         ∃ answer, o = abiObs claim.abi answer ∧ Agrees.{u} claim inp.kernel.acc ns answer) ∧
       (∀ k, Sem.Lang.run (a.linked D) (0, ns) k ≠ .stuck) := by
   have hgs := checkArtifactGroundedT_rcOpt_route hrun hrc hg
-  obtain ⟨hok, hfacts⟩ := rcFrontA_object_facts.{u} (rc := ⟨a.front, a.backend, a.roots⟩) hgs
+  obtain ⟨hok, hfacts⟩ := rcFrontA_object_facts.{u} (rc := ⟨a.front, a.backend, a.roots, cfg.isa⟩) hgs
   intro ns hns hi
   obtain ⟨hp, hcanon⟩ := hfacts ns hns
   have href := Recheck.OptReplay.runOpt_rc_refines hrun D hD

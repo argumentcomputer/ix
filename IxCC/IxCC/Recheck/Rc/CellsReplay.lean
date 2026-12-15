@@ -202,7 +202,7 @@ def runCells (cfg : Config) (P : Src.Program) (c : CellsCert)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err CellsArtifact := do
   let f ← runCellsFront cfg P c natLibEntries nUser diags ll
   let bcfg := cellsBackendConfig cfg f c.base
-  let xv ← (Xv.Select.select f.lowered.runtime.program).mapError Err.ofSelect
+  let xv ← (Xv.Select.selectFor cfg.isa f.lowered.runtime.program).mapError Err.ofSelect
   (Xv.Validate.program bcfg.env xv c.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }

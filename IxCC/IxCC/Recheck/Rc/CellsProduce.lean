@@ -165,7 +165,7 @@ def finishCellsWith (cfg : Config) (P : Src.Program) (front : ProducedFir)
   let layout : Cfg.Rc.Native.Layout :=
     ⟨pl.cfg.base.size, pl.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv := layout.arrEnv cfg.env
-  let (xv, _) ← (Xv.Select.run pl.lowered.runtime.program).mapError Err.ofSelect
+  let (xv, _) ← (Xv.Select.runFor cfg.isa pl.lowered.runtime.program).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
