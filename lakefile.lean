@@ -554,6 +554,13 @@ lean_exe «root-checks» where
   root := `Tests.Ix.RootChecks
   supportInterpreter := true
 
+/-- The runnable hypotheses of the wide first hop of the shipped `lean-tiling2-v1` ladder
+(`Scripts/CheckWideHopPins.lean`): the Lean-derived pinned compact key of the wide
+`CompressWrap::verify_root` against `hop_pins[0]` of `tools/ep1-tiling2/outer-meta.json`. -/
+lean_exe «wide-hop-pins» where
+  root := `Scripts.CheckWideHopPins
+  supportInterpreter := true
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and

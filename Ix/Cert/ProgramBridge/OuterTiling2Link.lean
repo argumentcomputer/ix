@@ -4,6 +4,7 @@ import Ix.Cert.IxVMBridge.Adapt
 import Ix.Cert.IxVMBridge.AdaptZk
 import Aiur.Tiling.Claims
 import Aiur.Tiling.SingleCircuit
+import Aiur.Tiling.ClaimsStructural
 
 set_option autoImplicit false
 
@@ -42,7 +43,7 @@ open Ix.Cert.MultiStark (Fp baseToFp itemsLedger itemsLedger_append
 open Ix.Cert.IxVMBridge
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.Tiling hiding Circuit Lookup System
-open Aiur.Tiling.Bridge (encode unitCircuit unitOk checkEnables)
+open Aiur.Tiling.Bridge (encode unitCircuit unitOk checkEnables checkChipEnables)
 open Aiur.Tiling.SingleCircuit (compactSystemAirs pack sliceMain)
 open Aiur.Generic.SourceSemantics (EvalFn ObsFn CallsInROM ClaimTable CallsClaimed FieldArgsBoundedOn)
 
@@ -433,7 +434,12 @@ theorem trimmed_padded2_request_ne_zero {S : Periodic.Sharded Fp} (ok : S.check 
 /-! ## Bundled export metadata for `LeanTiling2V1` links -/
 
 /-- Shared static export data for a Goldilocks `LeanTiling2V1` program compilation
-(used by both Option B `OuterTiling2MixedLink` and Option C `OuterTiling2SingleLink`). -/
+(used by both Option B `OuterTiling2MixedLink` and Option C `OuterTiling2SingleLink`).
+
+`certified` is the depth certificate that allows exempt structurally recursive SCCs
+(`Depth.Structural.certify` and `Depth.Structural.check`), and `enablesOk` takes, per chip,
+either enable checker: the forms the exporter's own checks establish for a program with
+structurally recursive functions. -/
 structure Tiling2ExportBase where
   source : Generic.Source Fp
   entries : List String
@@ -441,7 +447,7 @@ structure Tiling2ExportBase where
   compiled : GenericArtifact specialized
   prepared : Physical.Prepared compiled.artifact
   cfg : Depth.Config
-  certified : Depth.Certified cfg prepared.system
+  certified : Physical.Prepared.DepthCertified compiled prepared cfg
   id : String → Except String Nat
   plan : Grouping.Plan (Depth.system cfg prepared.system) id
   activated : plan.WellFormedActivation
@@ -472,7 +478,7 @@ structure Tiling2ExportBase where
   shadowBound : ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound
   ids : S.system.instances ≤ bound
   hbits : cfg.bits ≤ 24
-  enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true
+  enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true ∨ checkChipEnables c = true
 
 /-- Per-execution root specification for a `Tiling2ExportBase` entry invocation. -/
 structure Tiling2RootSpec (B : Tiling2ExportBase) where
@@ -856,7 +862,7 @@ theorem outerTiling2Mixed_obsFn_of_tables
     rw [hall] at htrim0
     convert htrim0 using 2
     abel
-  exact ⟨mainT, Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed
+  exact ⟨mainT, Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed_structural
     L.base.compiled L.base.prepared L.base.certified L.base.plan L.base.activated
     R.entry R.signed R.rooted R.outside R.entryPlain R.arguments R.decoded
     L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
@@ -909,7 +915,7 @@ theorem outerTiling2Mixed_evalFn_of_tables
 /-- **Option B (`MixedCompact`) observed/claimed consumer**: from a one-shard base-field statement
 whose preprocessed circuits are active (`Admissible.fixedActiveOk`), derives `ObsFn`, `CallsInROM`,
 `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Mixed_obsFn_of_fieldPlainBase
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
@@ -945,7 +951,7 @@ theorem outerTiling2Mixed_obsFn_of_fieldPlainBase
 hiding one-shard statement `OneShardStatementHoldsFieldPlainFixedBaseZk` (with
 `Admissible.fixedActiveOk`), derives `ObsFn`, `CallsInROM`, `ClaimTable`, `CallsClaimed`, and
 `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.Claims.mixed_heap_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Mixed_obsFn_of_fieldPlainFixedBaseZk
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T) (R : Tiling2RootSpec L.base)
@@ -1264,7 +1270,7 @@ theorem outerTiling2Single_obsFn_of_tables
       itemsLedger_requestClaimRows, hpackedLedger] at htrim0
     convert htrim0 using 2
     abel
-  exact ⟨main, Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed
+  exact ⟨main, Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed_structural
     L.base.compiled L.base.prepared L.base.certified L.base.plan L.base.activated
     R.entry R.signed R.rooted R.outside R.entryPlain R.arguments R.decoded
     L.base.idOf L.base.ok L.base.chipsIn L.base.unrolled L.base.circuits L.base.wideEq
@@ -1318,7 +1324,7 @@ theorem outerTiling2Single_evalFn_of_tables
 /-- **Option C (`SingleCircuit`) observed/claimed consumer**: unconditionally (no
 `Admissible.fixedActiveOk` / `rejectInactivePreprocessed` guard needed!), derives `ObsFn`,
 `CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Single_obsFn_of_fieldPlainBase
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
@@ -1354,7 +1360,7 @@ theorem outerTiling2Single_obsFn_of_fieldPlainBase
 /-- **Option C (`SingleCircuit`) hiding (`--stark-zk`) observed/claimed consumer**: unconditionally
 (no `Admissible.fixedActiveOk` / `rejectInactivePreprocessed` guard needed!), derives `ObsFn`,
 `CallsInROM`, `ClaimTable`, `CallsClaimed`, and `FieldArgsBoundedOn (2 ^ 39)` via
-`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed`. -/
+`Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported_claimed_structural`. -/
 theorem outerTiling2Single_obsFn_of_fieldPlainFixedBaseZk
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T) (R : Tiling2RootSpec L.base)
