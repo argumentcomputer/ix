@@ -1809,8 +1809,12 @@ jobs:
       contents: read
     # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
     uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
+    # The Cachix write token goes only to push runs (main, release/**,
+    # jcb/ixcc). Pull-request, merge-queue and dispatch runs get an empty
+    # token, so cachix-action substitutes from the cache but pushes nothing,
+    # as nix.yml does (audit D-CI-1).
     secrets:
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      CACHIX_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
   # Full-closure Lean kernel replay of IxCC's certified proof libraries
   # (`IxCC`, `IxCCCorrect`, `IxCCGrounding`) and their transitive project
