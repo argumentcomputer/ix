@@ -1,0 +1,176 @@
+/-!
+# Constant-Product Automated Market Maker (AMM) Pool
+
+Certified state-transition validator for a two-asset constant-product liquidity
+pool (`x * y >= k`) with configurable swap fees in permille (`basis = 1000`,
+capped at `100` = 10%), proportional liquidity minting, and proportional
+liquidity burning.
+
+## State Layout (3 slots, `predicate(slots=3, accept_tag=1)`)
+- slot 0: `resA`    — reserve of token A (`>= 1`)
+- slot 1: `resB`    — reserve of token B (`>= 1`)
+- slot 2: `totalLP` — total outstanding liquidity-provider shares (`>= 1`)
+
+## Overflow Discipline
+All intermediate products stay strictly below `2^56` (`72,057,594,037,927,936`)
+whenever pool reserves are bounded by `2^22` (`4,194,304`), since
+`1000 * oldA * oldB <= 1000 * 2^44 < 2^54 < 2^56`. Every subtraction guard
+uses addition equality (`newB + amtOut == oldB`, `newLP + burnLP == oldLP`,
+`newA + outA == oldA`, `newB + outB == oldB`) except `1000 - feePermille`,
+which is guarded by `feePermille <= 100`.
+-/
+
+inductive Verdict : Type
+| reject : Verdict
+| accept : Verdict
+
+def verdictOf (ok : Bool) : Verdict :=
+  match ok with
+  | Bool.false => Verdict.reject
+  | Bool.true => Verdict.accept
+
+/-- Swap `amtIn` of token A for `amtOut` of token B (slippage floor `minOut`)
+subject to fee `feePermille <= 100` (basis 1000) and the fee-adjusted
+constant-product invariant:
+  `oldA * oldB * 1000 <= (oldA * 1000 + amtIn * (1000 - feePermille)) * newB`. -/
+def swapAForB (oldA oldB oldLP newA newB newLP amtIn minOut amtOut feePermille : Nat) : Verdict :=
+  let posOldA := Nat.ble 1 oldA
+  let posOldB := Nat.ble 1 oldB
+  let posOldLP := Nat.ble 1 oldLP
+  let posNewA := Nat.ble 1 newA
+  let posNewB := Nat.ble 1 newB
+  let posAmtIn := Nat.ble 1 amtIn
+  let feeBounded := Nat.ble feePermille 100
+  let eqNewA := Nat.beq newA (Nat.add oldA amtIn)
+  let eqOldB := Nat.beq (Nat.add newB amtOut) oldB
+  let eqLP := Nat.beq newLP oldLP
+  let slipOk := Nat.ble minOut amtOut
+  let lhs := Nat.mul (Nat.mul oldA oldB) 1000
+  let effA := Nat.add (Nat.mul oldA 1000) (Nat.mul amtIn (Nat.sub 1000 feePermille))
+  let rhs := Nat.mul effA newB
+  let invOk := Nat.ble lhs rhs
+  let reservesOk := Bool.and posOldA (Bool.and posOldB (Bool.and posOldLP (Bool.and posNewA posNewB)))
+  let orderOk := Bool.and posAmtIn (Bool.and feeBounded (Bool.and eqNewA (Bool.and eqOldB eqLP)))
+  let priceOk := Bool.and slipOk invOk
+  let valid := Bool.and reservesOk (Bool.and orderOk priceOk)
+  verdictOf valid
+
+/-- Deposit `(depA, depB)` and mint `mintLP` shares while enforcing exact
+conservation and no-dilution bounds against both reserves:
+  `mintLP * oldA <= depA * oldLP` and `mintLP * oldB <= depB * oldLP`. -/
+def addLiquidity (oldA oldB oldLP newA newB newLP depA depB mintLP : Nat) : Verdict :=
+  let posOldA := Nat.ble 1 oldA
+  let posOldB := Nat.ble 1 oldB
+  let posOldLP := Nat.ble 1 oldLP
+  let posDepA := Nat.ble 1 depA
+  let posDepB := Nat.ble 1 depB
+  let posMint := Nat.ble 1 mintLP
+  let eqNewA := Nat.beq newA (Nat.add oldA depA)
+  let eqNewB := Nat.beq newB (Nat.add oldB depB)
+  let eqNewLP := Nat.beq newLP (Nat.add oldLP mintLP)
+  let noDiluteA := Nat.ble (Nat.mul mintLP oldA) (Nat.mul depA oldLP)
+  let noDiluteB := Nat.ble (Nat.mul mintLP oldB) (Nat.mul depB oldLP)
+  let posPool := Bool.and posOldA (Bool.and posOldB posOldLP)
+  let posDep := Bool.and posDepA (Bool.and posDepB posMint)
+  let balOk := Bool.and eqNewA (Bool.and eqNewB eqNewLP)
+  let ratioOk := Bool.and noDiluteA noDiluteB
+  let valid := Bool.and posPool (Bool.and posDep (Bool.and balOk ratioOk))
+  verdictOf valid
+
+/-- Burn `burnLP` shares and withdraw `(outA, outB)` without draining either
+reserve or total LP supply to zero, bounded by proportional ceilings:
+  `outA * oldLP <= burnLP * oldA` and `outB * oldLP <= burnLP * oldB`. -/
+def removeLiquidity (oldA oldB oldLP newA newB newLP burnLP outA outB : Nat) : Verdict :=
+  let posOldA := Nat.ble 1 oldA
+  let posOldB := Nat.ble 1 oldB
+  let posBurn := Nat.ble 1 burnLP
+  let keepLP := Nat.ble (Nat.add burnLP 1) oldLP
+  let eqOldLP := Nat.beq (Nat.add newLP burnLP) oldLP
+  let eqOldA := Nat.beq (Nat.add newA outA) oldA
+  let eqOldB := Nat.beq (Nat.add newB outB) oldB
+  let posNewA := Nat.ble 1 newA
+  let posNewB := Nat.ble 1 newB
+  let ceilA := Nat.ble (Nat.mul outA oldLP) (Nat.mul burnLP oldA)
+  let ceilB := Nat.ble (Nat.mul outB oldLP) (Nat.mul burnLP oldB)
+  let posOld := Bool.and posOldA (Bool.and posOldB (Bool.and posBurn keepLP))
+  let balOk := Bool.and eqOldLP (Bool.and eqOldA eqOldB)
+  let posNew := Bool.and posNewA posNewB
+  let ceilOk := Bool.and ceilA ceilB
+  let valid := Bool.and posOld (Bool.and balOk (Bool.and posNew ceilOk))
+  verdictOf valid
+
+-- Embedded IxCK-checked formal safety theorems
+
+theorem and_eq_false_left {a b : Bool} (ha : a = Bool.false) : Bool.and a b = Bool.false := by
+  rw [ha]
+
+theorem and_eq_false_right {a b : Bool} (hb : b = Bool.false) : Bool.and a b = Bool.false := by
+  cases a with
+  | false => rfl
+  | true => exact hb
+
+theorem reject_of_and_left {a b : Bool} (ha : a = Bool.false) : verdictOf (Bool.and a b) = Verdict.reject := by
+  rw [ha]
+
+theorem reject_of_and_right {a b : Bool} (hb : b = Bool.false) : verdictOf (Bool.and a b) = Verdict.reject := by
+  cases a with
+  | false => rfl
+  | true => rw [hb]
+
+theorem ble_add_succ (k n : Nat) : Nat.ble (Nat.add (Nat.succ k) n) n = Bool.false := by
+  induction n with
+  | zero => rfl
+  | succ m ih => exact ih
+
+theorem ble_add_right_succ (k n : Nat) : Nat.ble (Nat.add (Nat.add k n) 1) n = Bool.false := by
+  induction n with
+  | zero => rfl
+  | succ m ih => exact ih
+
+theorem swap_rejects_zero_reserveA (oldB oldLP newA newB newLP amtIn minOut amtOut feePermille : Nat) : swapAForB 0 oldB oldLP newA newB newLP amtIn minOut amtOut feePermille = Verdict.reject := by
+  rfl
+
+theorem swap_rejects_zero_reserveB (oldA oldLP newA newB newLP amtIn minOut amtOut feePermille : Nat) : swapAForB oldA 0 oldLP newA newB newLP amtIn minOut amtOut feePermille = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (Eq.refl Bool.false))
+
+theorem swap_rejects_zero_oldLP (oldA oldB newA newB newLP amtIn minOut amtOut feePermille : Nat) : swapAForB oldA oldB 0 newA newB newLP amtIn minOut amtOut feePermille = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false)))
+
+theorem swap_rejects_zero_newA (oldA oldB oldLP newB newLP amtIn minOut amtOut feePermille : Nat) : swapAForB oldA oldB oldLP 0 newB newLP amtIn minOut amtOut feePermille = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false))))
+
+theorem swap_rejects_zero_newB (oldA oldB oldLP newA newLP amtIn minOut amtOut feePermille : Nat) : swapAForB oldA oldB oldLP newA 0 newLP amtIn minOut amtOut feePermille = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (and_eq_false_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false)))))
+
+theorem swap_rejects_zero_amtIn (oldA oldB oldLP newA newB newLP minOut amtOut feePermille : Nat) : swapAForB oldA oldB oldLP newA newB newLP 0 minOut amtOut feePermille = Verdict.reject := by
+  exact reject_of_and_right (Eq.refl Bool.false)
+
+theorem swap_rejects_fee_over_cap (oldA oldB oldLP newA newB newLP amtIn minOut amtOut extra : Nat) : swapAForB oldA oldB oldLP newA newB newLP amtIn minOut amtOut (Nat.add (Nat.succ extra) 100) = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_left (and_eq_false_right (and_eq_false_left (ble_add_succ extra 100))))
+
+theorem swap_rejects_slippage_violation (oldA oldB oldLP newA newB newLP amtIn gap amtOut feePermille : Nat) : swapAForB oldA oldB oldLP newA newB newLP amtIn (Nat.add (Nat.succ gap) amtOut) amtOut feePermille = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_left (ble_add_succ gap amtOut)))
+
+theorem addLiq_rejects_zero_depA (oldA oldB oldLP newA newB newLP depB mintLP : Nat) : addLiquidity oldA oldB oldLP newA newB newLP 0 depB mintLP = Verdict.reject := by
+  exact reject_of_and_right (Eq.refl Bool.false)
+
+theorem addLiq_rejects_zero_depB (oldA oldB oldLP newA newB newLP depA mintLP : Nat) : addLiquidity oldA oldB oldLP newA newB newLP depA 0 mintLP = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_left (and_eq_false_right (Eq.refl Bool.false)))
+
+theorem addLiq_rejects_zero_mintLP (oldA oldB oldLP newA newB newLP depA depB : Nat) : addLiquidity oldA oldB oldLP newA newB newLP depA depB 0 = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_left (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false))))
+
+theorem removeLiq_rejects_zero_burn (oldA oldB oldLP newA newB newLP outA outB : Nat) : removeLiquidity oldA oldB oldLP newA newB newLP 0 outA outB = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false)))
+
+theorem removeLiq_rejects_zero_oldLP (oldA oldB newA newB newLP burnLP outA outB : Nat) : removeLiquidity oldA oldB 0 newA newB newLP burnLP outA outB = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (and_eq_false_right (and_eq_false_right (Eq.refl Bool.false))))
+
+theorem removeLiq_rejects_lp_drain (oldA oldB oldLP newA newB newLP extra outA outB : Nat) : removeLiquidity oldA oldB oldLP newA newB newLP (Nat.add extra oldLP) outA outB = Verdict.reject := by
+  exact reject_of_and_left (and_eq_false_right (and_eq_false_right (and_eq_false_right (ble_add_right_succ extra oldLP))))
+
+theorem removeLiq_rejects_zero_newA (oldA oldB oldLP newB newLP burnLP outA outB : Nat) : removeLiquidity oldA oldB oldLP 0 newB newLP burnLP outA outB = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (Eq.refl Bool.false))
+
+theorem removeLiq_rejects_zero_newB (oldA oldB oldLP newA newLP burnLP outA outB : Nat) : removeLiquidity oldA oldB oldLP newA 0 newLP burnLP outA outB = Verdict.reject := by
+  exact reject_of_and_right (and_eq_false_right (and_eq_false_left (and_eq_false_right (Eq.refl Bool.false))))

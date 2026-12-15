@@ -1,0 +1,361 @@
+/-!
+# Sealed-Bid Vickrey (Second-Price) Auction (Poseidon2-28)
+
+Certified cryptographic state-transition validator for a 4-bidder sealed-bid
+second-price (Vickrey) auction backed by a real 224-bit Poseidon2-28 sponge and
+depth-2 Merkle commitment tree, with embedded IxCK-checked formal safety theorems.
+
+## Cryptographic Primitives (Pinned Poseidon2-28)
+- Prime: `P = 268435367` (`2^28 - 89`, `P^2 < 2^56`, `gcd(3, P - 1) = 1`)
+- State: 8 lanes `< P`, `R_F = 8` external rounds + `R_P = 16` internal rounds
+- Rate: 4 lanes = 2 packed `< P^2` Nats; Capacity: 4 lanes = 112 bits
+- Digest: 224-bit `Digest4` (4 packed Nats, each `< P^2 < 2^56`)
+- Domain tags: `DOM_MERKLE_NODE = 1`, `DOM_BID_COMMIT = 3`
+- Strictly `TableTier.byte256` (zero bitwise operations; Merkle bits via `Nat.mod`/`Nat.div`)
+
+## State Layout (8 slots, `predicate(slots=8, accept_tag=1)`)
+- slot 0: `phase`         — `0 = Bidding`, `1 = Settled`
+- slot 1: `root0`         — bid Merkle root word 0 (`< P^2`)
+- slot 2: `root1`         — bid Merkle root word 1 (`< P^2`)
+- slot 3: `root2`         — bid Merkle root word 2 (`< P^2`)
+- slot 4: `root3`         — bid Merkle root word 3 (`< P^2`)
+- slot 5: `reservePrice`  — minimum winning bid and clearing-price floor
+- slot 6: `winnerId`      — winning bidder slot (`0..3`, populated on settle)
+- slot 7: `clearingPrice` — second-highest bid (floored by `reservePrice`)
+-/
+
+inductive Verdict : Type
+| reject : Verdict
+| accept : Verdict
+
+def verdictOf (ok : Bool) : Verdict :=
+  match ok with
+  | Bool.false => Verdict.reject
+  | Bool.true => Verdict.accept
+
+structure P2State : Type where
+  s0 : Nat
+  s1 : Nat
+  s2 : Nat
+  s3 : Nat
+  s4 : Nat
+  s5 : Nat
+  s6 : Nat
+  s7 : Nat
+
+structure Vec4 : Type where
+  v0 : Nat
+  v1 : Nat
+  v2 : Nat
+  v3 : Nat
+
+structure Digest4 : Type where
+  d0 : Nat
+  d1 : Nat
+  d2 : Nat
+  d3 : Nat
+
+structure BidAcc : Type where
+  winId : Nat
+  top : Nat
+  second : Nat
+
+-- ---------------------------------------------------------------------------
+-- Pinned Poseidon2-28 permutation & sponge (P = 268435367)
+-- ---------------------------------------------------------------------------
+
+def pack2 (lo hi : Nat) : Nat :=
+  Nat.add lo (Nat.mul hi 268435367)
+
+def unpackLo (w : Nat) : Nat :=
+  Nat.mod w 268435367
+
+def unpackHi (w : Nat) : Nat :=
+  Nat.div w 268435367
+
+def mul2 (x : Nat) : Nat := Nat.add x x
+def mul3 (x : Nat) : Nat := Nat.add (mul2 x) x
+def mul4 (x : Nat) : Nat := mul2 (mul2 x)
+def mul5 (x : Nat) : Nat := Nat.add (mul4 x) x
+def mul6 (x : Nat) : Nat := Nat.add (mul4 x) (mul2 x)
+def mul7 (x : Nat) : Nat := Nat.add (mul6 x) x
+def mul8 (x : Nat) : Nat := mul2 (mul4 x)
+
+def m4 (a b c d : Nat) : Vec4 :=
+  let t0 := Nat.add a b
+  let t1 := Nat.add c d
+  let t2 := Nat.add (mul2 b) t1
+  let t3 := Nat.add (mul2 d) t0
+  let t4 := Nat.add (mul4 t1) t3
+  let t5 := Nat.add (mul4 t0) t2
+  let y0 := Nat.add t3 t5
+  let y2 := Nat.add t2 t4
+  Vec4.mk y0 t5 y2 t4
+
+def extMat (s : P2State) : P2State :=
+  match m4 s.s0 s.s1 s.s2 s.s3 with
+  | Vec4.mk a0 a1 a2 a3 =>
+    match m4 s.s4 s.s5 s.s6 s.s7 with
+    | Vec4.mk b0 b1 b2 b3 =>
+      let k0 := Nat.add a0 b0
+      let k1 := Nat.add a1 b1
+      let k2 := Nat.add a2 b2
+      let k3 := Nat.add a3 b3
+      let r0 := Nat.mod (Nat.add a0 k0) 268435367
+      let r1 := Nat.mod (Nat.add a1 k1) 268435367
+      let r2 := Nat.mod (Nat.add a2 k2) 268435367
+      let r3 := Nat.mod (Nat.add a3 k3) 268435367
+      let r4 := Nat.mod (Nat.add b0 k0) 268435367
+      let r5 := Nat.mod (Nat.add b1 k1) 268435367
+      let r6 := Nat.mod (Nat.add b2 k2) 268435367
+      let r7 := Nat.mod (Nat.add b3 k3) 268435367
+      P2State.mk r0 r1 r2 r3 r4 r5 r6 r7
+
+def extRound (s : P2State) (c0 c1 c2 c3 c4 c5 c6 c7 : Nat) : P2State :=
+  let a0 := Nat.mod (Nat.add s.s0 c0) 268435367
+  let x0 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a0 a0) 268435367) a0) 268435367
+  let a1 := Nat.mod (Nat.add s.s1 c1) 268435367
+  let x1 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a1 a1) 268435367) a1) 268435367
+  let a2 := Nat.mod (Nat.add s.s2 c2) 268435367
+  let x2 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a2 a2) 268435367) a2) 268435367
+  let a3 := Nat.mod (Nat.add s.s3 c3) 268435367
+  let x3 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a3 a3) 268435367) a3) 268435367
+  let a4 := Nat.mod (Nat.add s.s4 c4) 268435367
+  let x4 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a4 a4) 268435367) a4) 268435367
+  let a5 := Nat.mod (Nat.add s.s5 c5) 268435367
+  let x5 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a5 a5) 268435367) a5) 268435367
+  let a6 := Nat.mod (Nat.add s.s6 c6) 268435367
+  let x6 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a6 a6) 268435367) a6) 268435367
+  let a7 := Nat.mod (Nat.add s.s7 c7) 268435367
+  let x7 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a7 a7) 268435367) a7) 268435367
+  extMat (P2State.mk x0 x1 x2 x3 x4 x5 x6 x7)
+
+def intRound (s : P2State) (c0 : Nat) : P2State :=
+  let a0 := Nat.mod (Nat.add s.s0 c0) 268435367
+  let x0 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a0 a0) 268435367) a0) 268435367
+  let sum01 := Nat.add x0 s.s1
+  let sum23 := Nat.add s.s2 s.s3
+  let sum45 := Nat.add s.s4 s.s5
+  let sum67 := Nat.add s.s6 s.s7
+  let sum := Nat.add (Nat.add sum01 sum23) (Nat.add sum45 sum67)
+  let r0 := Nat.mod (Nat.add sum x0) 268435367
+  let r1 := Nat.mod (Nat.add sum (mul2 s.s1)) 268435367
+  let r2 := Nat.mod (Nat.add sum (mul3 s.s2)) 268435367
+  let r3 := Nat.mod (Nat.add sum (mul4 s.s3)) 268435367
+  let r4 := Nat.mod (Nat.add sum (mul5 s.s4)) 268435367
+  let r5 := Nat.mod (Nat.add sum (mul6 s.s5)) 268435367
+  let r6 := Nat.mod (Nat.add sum (mul7 s.s6)) 268435367
+  let r7 := Nat.mod (Nat.add sum (mul8 s.s7)) 268435367
+  P2State.mk r0 r1 r2 r3 r4 r5 r6 r7
+
+def p2Perm (s : P2State) : P2State :=
+  let st0 := extMat s
+  let e0 := extRound st0 114687187 214026770 44930986 144270569 243610152 74514368 173853951 4758167
+  let e1 := extRound e0 84769278 184108861 15013077 114352660 213692243 44596459 143936042 243275625
+  let e2 := extRound e1 54851369 154190952 253530535 84434751 183774334 14678550 114018133 213357716
+  let e3 := extRound e2 24933460 124273043 223612626 54516842 153856425 253196008 84100224 183439807
+  let i0 := intRound e3 164111335
+  let i1 := intRound i0 134193426
+  let i2 := intRound i1 104275517
+  let i3 := intRound i2 74357608
+  let i4 := intRound i3 44439699
+  let i5 := intRound i4 14521790
+  let i6 := intRound i5 253039248
+  let i7 := intRound i6 223121339
+  let i8 := intRound i7 193203430
+  let i9 := intRound i8 163285521
+  let i10 := intRound i9 133367612
+  let i11 := intRound i10 103449703
+  let i12 := intRound i11 73531794
+  let i13 := intRound i12 43613885
+  let i14 := intRound i13 13695976
+  let i15 := intRound i14 252213434
+  let f0 := extRound i15 53199741 152539324 251878907 82783123 182122706 13026922 112366505 211706088
+  let f1 := extRound f0 23281832 122621415 221960998 52865214 152204797 251544380 82448596 181788179
+  let f2 := extRound f1 261799290 92703506 192043089 22947305 122286888 221626471 52530687 151870270
+  extRound f2 231881381 62785597 162125180 261464763 92368979 191708562 22612778 121952361
+
+def hash4 (dom w0 w1 w2 w3 : Nat) : Digest4 :=
+  let a0 := Nat.mod (unpackLo w0) 268435367
+  let a1 := Nat.mod (unpackHi w0) 268435367
+  let a2 := Nat.mod (unpackLo w1) 268435367
+  let a3 := Nat.mod (unpackHi w1) 268435367
+  match p2Perm (P2State.mk a0 a1 a2 a3 (Nat.mod dom 268435367) 0 0 0) with
+  | P2State.mk s0 s1 s2 s3 s4 s5 s6 s7 =>
+    let b0 := Nat.mod (Nat.add s0 (unpackLo w2)) 268435367
+    let b1 := Nat.mod (Nat.add s1 (unpackHi w2)) 268435367
+    let b2 := Nat.mod (Nat.add s2 (unpackLo w3)) 268435367
+    let b3 := Nat.mod (Nat.add s3 (unpackHi w3)) 268435367
+    match p2Perm (P2State.mk b0 b1 b2 b3 s4 s5 s6 s7) with
+    | P2State.mk v0 v1 v2 v3 v4 v5 v6 v7 =>
+      let d0 := pack2 v0 v1
+      let d1 := pack2 v2 v3
+      match p2Perm (P2State.mk v0 v1 v2 v3 v4 v5 v6 v7) with
+      | P2State.mk t0 t1 t2 t3 _ _ _ _ =>
+        let d2 := pack2 t0 t1
+        let d3 := pack2 t2 t3
+        Digest4.mk d0 d1 d2 d3
+
+def compress2 (dom : Nat) (l r : Digest4) : Digest4 :=
+  let a0 := Nat.mod (unpackLo l.d0) 268435367
+  let a1 := Nat.mod (unpackHi l.d0) 268435367
+  let a2 := Nat.mod (unpackLo l.d1) 268435367
+  let a3 := Nat.mod (unpackHi l.d1) 268435367
+  match p2Perm (P2State.mk a0 a1 a2 a3 (Nat.mod dom 268435367) 0 0 0) with
+  | P2State.mk s0 s1 s2 s3 s4 s5 s6 s7 =>
+    let b0 := Nat.mod (Nat.add s0 (unpackLo l.d2)) 268435367
+    let b1 := Nat.mod (Nat.add s1 (unpackHi l.d2)) 268435367
+    let b2 := Nat.mod (Nat.add s2 (unpackLo l.d3)) 268435367
+    let b3 := Nat.mod (Nat.add s3 (unpackHi l.d3)) 268435367
+    match p2Perm (P2State.mk b0 b1 b2 b3 s4 s5 s6 s7) with
+    | P2State.mk t0 t1 t2 t3 t4 t5 t6 t7 =>
+      let c0 := Nat.mod (Nat.add t0 (unpackLo r.d0)) 268435367
+      let c1 := Nat.mod (Nat.add t1 (unpackHi r.d0)) 268435367
+      let c2 := Nat.mod (Nat.add t2 (unpackLo r.d1)) 268435367
+      let c3 := Nat.mod (Nat.add t3 (unpackHi r.d1)) 268435367
+      match p2Perm (P2State.mk c0 c1 c2 c3 t4 t5 t6 t7) with
+      | P2State.mk u0 u1 u2 u3 u4 u5 u6 u7 =>
+        let e0 := Nat.mod (Nat.add u0 (unpackLo r.d2)) 268435367
+        let e1 := Nat.mod (Nat.add u1 (unpackHi r.d2)) 268435367
+        let e2 := Nat.mod (Nat.add u2 (unpackLo r.d3)) 268435367
+        let e3 := Nat.mod (Nat.add u3 (unpackHi r.d3)) 268435367
+        match p2Perm (P2State.mk e0 e1 e2 e3 u4 u5 u6 u7) with
+        | P2State.mk v0 v1 v2 v3 v4 v5 v6 v7 =>
+          let d0 := pack2 v0 v1
+          let d1 := pack2 v2 v3
+          match p2Perm (P2State.mk v0 v1 v2 v3 v4 v5 v6 v7) with
+          | P2State.mk w0 w1 w2 w3 _ _ _ _ =>
+            let d2 := pack2 w0 w1
+            let d3 := pack2 w2 w3
+            Digest4.mk d0 d1 d2 d3
+
+def digestEq (a b : Digest4) : Bool :=
+  let eq0 := Nat.beq a.d0 b.d0
+  let eq1 := Nat.beq a.d1 b.d1
+  let eq2 := Nat.beq a.d2 b.d2
+  let eq3 := Nat.beq a.d3 b.d3
+  Bool.and eq0 (Bool.and eq1 (Bool.and eq2 eq3))
+
+def merkleStep (bit : Nat) (cur sib : Digest4) : Digest4 :=
+  match Nat.beq (Nat.mod bit 2) 0 with
+  | Bool.true => compress2 1 cur sib
+  | Bool.false => compress2 1 sib cur
+
+def merkleRoot2 (idx : Nat) (leaf sib0 sib1 : Digest4) : Digest4 :=
+  let h1 := merkleStep idx leaf sib0
+  merkleStep (Nat.div idx 2) h1 sib1
+
+def bidLeaf (slot bid salt : Nat) : Digest4 :=
+  match Bool.and (Nat.beq bid 0) (Nat.beq salt 0) with
+  | Bool.true => Digest4.mk 0 0 0 0
+  | Bool.false => hash4 3 slot bid salt 0
+
+def stepBid (acc : BidAcc) (slot bid : Nat) : BidAcc :=
+  match Nat.ble (Nat.add acc.top 1) bid with
+  | Bool.true => BidAcc.mk slot bid acc.top
+  | Bool.false =>
+    match Nat.ble (Nat.add acc.second 1) bid with
+    | Bool.true => BidAcc.mk acc.winId acc.top bid
+    | Bool.false => acc
+
+-- ---------------------------------------------------------------------------
+-- Public contract entry points (`predicate(slots=8, accept_tag=1)`)
+-- ---------------------------------------------------------------------------
+
+def commitBidBody (oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr slotIdx commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3 : Nat) : Verdict :=
+  let newPhOk := Nat.beq newPh 0
+  let resOk := Nat.beq newRes oldRes
+  let winOk := Nat.beq newWin oldWin
+  let clrOk := Nat.beq newClr oldClr
+  let nonEmpty := Bool.not (digestEq (Digest4.mk commit0 commit1 commit2 commit3) (Digest4.mk 0 0 0 0))
+  let fastOk := Bool.and newPhOk (Bool.and resOk (Bool.and winOk (Bool.and clrOk nonEmpty)))
+  match fastOk with
+  | Bool.false => Verdict.reject
+  | Bool.true =>
+    let oldRoot := Digest4.mk oldR0 oldR1 oldR2 oldR3
+    let newRoot := Digest4.mk newR0 newR1 newR2 newR3
+    let sib0 := Digest4.mk sib0_0 sib0_1 sib0_2 sib0_3
+    let sib1 := Digest4.mk sib1_0 sib1_1 sib1_2 sib1_3
+    let computedOld := merkleRoot2 slotIdx (Digest4.mk 0 0 0 0) sib0 sib1
+    let computedNew := merkleRoot2 slotIdx (Digest4.mk commit0 commit1 commit2 commit3) sib0 sib1
+    verdictOf (Bool.and (digestEq computedOld oldRoot) (digestEq computedNew newRoot))
+
+/-- Commit a sealed bid digest `(commit0..commit3)` into an empty bidder slot
+`slotIdx in 0..3` during the Bidding phase (`phase == 0`), updating the depth-2
+Poseidon2-28 Merkle root while leaving reserve, winner, and clearing price fixed. -/
+def commitBid (oldPh oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr slotIdx commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3 : Nat) : Verdict :=
+  match Nat.beq oldPh 0 with
+  | Bool.false => Verdict.reject
+  | Bool.true =>
+    match Nat.ble slotIdx 3 with
+    | Bool.false => Verdict.reject
+    | Bool.true => commitBidBody oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr slotIdx commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3
+
+/-- Settle the auction (`phase: 0 -> 1`) by revealing all 4 `(bid_i, salt_i)` pairs,
+recomputing all 4 Poseidon2-28 bid commitments (`DOM_BID_COMMIT = 3`) and their
+depth-2 Merkle root against `oldRoot`, and verifying the exact Vickrey winner and
+second-price clearing price (floored by `reservePrice`). -/
+def settleAuction (oldPh oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr bid0 salt0 bid1 salt1 bid2 salt2 bid3 salt3 : Nat) : Verdict :=
+  match Nat.beq oldPh 0 with
+  | Bool.false => Verdict.reject
+  | Bool.true =>
+    let newPhOk := Nat.beq newPh 1
+    let rootEq := Bool.and (Nat.beq newR0 oldR0) (Bool.and (Nat.beq newR1 oldR1) (Bool.and (Nat.beq newR2 oldR2) (Nat.beq newR3 oldR3)))
+    let resOk := Nat.beq newRes oldRes
+    match stepBid (stepBid (stepBid (stepBid (BidAcc.mk 0 0 0) 0 bid0) 1 bid1) 2 bid2) 3 bid3 with
+    | BidAcc.mk winId topBid secondBid =>
+      let reserveMet := Nat.ble oldRes topBid
+      let expClr := match Nat.ble oldRes secondBid with | Bool.true => secondBid | Bool.false => oldRes
+      let winOk := Nat.beq newWin winId
+      let clrOk := Nat.beq newClr expClr
+      let fastOk := Bool.and newPhOk (Bool.and rootEq (Bool.and resOk (Bool.and reserveMet (Bool.and winOk clrOk))))
+      match fastOk with
+      | Bool.false => Verdict.reject
+      | Bool.true =>
+        let c0 := bidLeaf 0 bid0 salt0
+        let c1 := bidLeaf 1 bid1 salt1
+        let c2 := bidLeaf 2 bid2 salt2
+        let c3 := bidLeaf 3 bid3 salt3
+        let left := compress2 1 c0 c1
+        let right := compress2 1 c2 c3
+        let computedRoot := compress2 1 left right
+        let oldRoot := Digest4.mk oldR0 oldR1 oldR2 oldR3
+        verdictOf (digestEq computedRoot oldRoot)
+
+-- ---------------------------------------------------------------------------
+-- Embedded IxCK-checked formal safety theorems
+-- ---------------------------------------------------------------------------
+
+theorem eq_symm_bool (a b : Bool) (h : a = b) : b = a :=
+  @Eq.rec Bool a (fun x _ => x = a) (Eq.refl a) b h
+
+theorem eq_trans_bool (a b c : Bool) (h1 : a = b) (h2 : b = c) : a = c :=
+  @Eq.rec Bool b (fun x _ => a = x) h1 c h2
+
+theorem ble_step (a b : Nat) : Nat.ble (Nat.succ a) (Nat.succ b) = Nat.ble a b := by
+  rfl
+
+theorem ble_1_0 : Nat.ble 1 0 = Bool.false := by
+  rfl
+
+theorem ble_4_3 : Nat.ble 4 3 = Bool.false :=
+  eq_trans_bool (Nat.ble 4 3) (Nat.ble 3 2) Bool.false (ble_step 3 2) (eq_trans_bool (Nat.ble 3 2) (Nat.ble 2 1) Bool.false (ble_step 2 1) (eq_trans_bool (Nat.ble 2 1) (Nat.ble 1 0) Bool.false (ble_step 1 0) ble_1_0))
+
+theorem reject_if_false (b : Bool) (v : Verdict) (h : b = Bool.false) :
+    (match b with | Bool.false => Verdict.reject | Bool.true => v) = Verdict.reject :=
+  @Eq.rec Bool Bool.false (fun x _ => (match x with | Bool.false => Verdict.reject | Bool.true => v) = Verdict.reject) (Eq.refl Verdict.reject) b (eq_symm_bool b Bool.false h)
+
+/-- Once settled (`oldPh = 1`), no further bids can ever be committed. -/
+theorem settled_cannot_commit (oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr slotIdx commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3 : Nat) :
+    commitBid 1 oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr slotIdx commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3 = Verdict.reject := by
+  rfl
+
+/-- Once settled (`oldPh = 1`), the auction can never be settled a second time. -/
+theorem settled_cannot_settle_again (oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr bid0 salt0 bid1 salt1 bid2 salt2 bid3 salt3 : Nat) :
+    settleAuction 1 oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr bid0 salt0 bid1 salt1 bid2 salt2 bid3 salt3 = Verdict.reject := by
+  rfl
+
+/-- Committing to an out-of-range bidder slot (`slotIdx = 4`) is unconditionally rejected. -/
+theorem commit_rejects_bad_slot (oldPh oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3 : Nat) :
+    commitBid oldPh oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr 4 commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3 = Verdict.reject :=
+  (@Bool.casesOn (fun b => (match b with | Bool.false => Verdict.reject | Bool.true => match Nat.ble 4 3 with | Bool.false => Verdict.reject | Bool.true => commitBidBody oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr 4 commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3) = Verdict.reject) (Nat.beq oldPh 0) (Eq.refl Verdict.reject) (reject_if_false (Nat.ble 4 3) (commitBidBody oldR0 oldR1 oldR2 oldR3 oldRes oldWin oldClr newPh newR0 newR1 newR2 newR3 newRes newWin newClr 4 commit0 commit1 commit2 commit3 sib0_0 sib0_1 sib0_2 sib0_3 sib1_0 sib1_1 sib1_2 sib1_3) ble_4_3))
