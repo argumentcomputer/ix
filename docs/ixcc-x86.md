@@ -137,6 +137,42 @@ All measurements below are from [docs/ixcc-bench-results.md](ixcc-bench-results.
 ### Where the Remaining Performance Gap Lives
 
 Almost the entire remaining gap vs. Clang/GCC/Rust sits in **K4 arrays & crypto (`2.33–2.50×` slower)** — specifically `aes` (`4.6–4.9×` slower), `stark-key-validate` (`3.6–5.2×`), and `blake3` (`2.2–2.5×`). Closing this gap maps directly onto three concrete levers:
-1. **Shipping the `x86_64-modern` and `x86_64-avx512` profiles** (`FeatureSet` bitmask in `.ix.cert` trailers) to unlock verified **AES-NI**, **PCLMULQDQ**, **256-bit AVX2** (already modeled in `IxCC.X86.Avx2`), and **AVX-512** for crypto and STARK/NTT loops.
+1. **Verified `x86_64-modern` & `x86_64-avx512` vector/crypto codegen** to unlock **AES-NI**, **PCLMULQDQ**, **256-bit AVX2**, and **512-bit AVX-512** for crypto and STARK/NTT loops.
 2. **K4 scalar/array codegen:** Stack-SROA for fixed small states (e.g., `blake3` `st[16]`), immutable-load LICM, broader BCE, and multi-value `Prod` returns in `rax:rdx`.
 3. **Code-size hygiene under RC:** Pruning/sharing specialized `dec`/`reset`/`reuse` routines (which currently inflate `.text` on heavy tree workloads like `rbmap_checkpoint` and `deriv`).
+
+---
+
+## Post-0.5 Roadmap & In-Progress Work
+
+### 1. `.ix.cert` Trailer ISA Encoding Upgrade
+
+Today, `--isa avx512` is formally proved through instruction selection, optimization, and object verification (`check-cert --isa avx512`), and emits the same proved instruction set as `--isa modern`. However, `--isa avx512 --exe --embed-cert` is refused because the `.ix.cert` header currently packs the replay ISA into a single boolean bit (`isaV3 : Bool` in [Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean#L378-L379)), which can only distinguish `x86_64-base` from `x86_64-modern`.
+
+- [ ] **Widen trailer ISA field (`isaV3 : Bool` → `IsaTarget` / `FeatureSet` tag)** in [X86/Exe/Cert.lean](../IxCC/IxCC/X86/Exe/Cert.lean) and [CellsGrounded.lean](../IxCC/IxCC/Exe/Cert/CellsGrounded.lean) so `base`, `modern`, and `avx512` (or an explicit feature bitmask) all round-trip cleanly.
+- [ ] **Update trailer roundtrip and verifier proofs** in [Exe/Cert.lean](../IxCC/IxCC/Exe/Cert.lean), [Exe/Cert/Proof.lean](../IxCC/IxCC/Exe/Cert/Proof.lean), [Exe/CertShaped.lean](../IxCC/IxCC/Exe/CertShaped.lean), and [Check.lean](../IxCC/IxCC/Check.lean) (removing the `.avx512` refusal branch in `Check.run`).
+- [ ] **Remove the CLI refusal** in [Cli.lean](../IxCC/IxCC/Cli.lean) and add grounded `--isa avx512 --exe --embed-cert` / `verify-exe` end-to-end tests.
+
+### 2. Verified `x86_64-modern` & `x86_64-avx512` Instruction Lowering
+
+- [ ] **`x86_64-modern` crypto & 256-bit SIMD (building on `IxCC.X86.Avx2`):**
+  - Formal `X86.Sem` semantics, VEX encode/decode roundtrip proofs, and `X86.ByteAgree` frame lemmas for **AVX2** 256-bit YMM operations (`vpaddd`, `vpxor`, `vpslld`/`vpsrld`, `vpshufb`, `vpmuludq`, `vmovdqu`) and **AES-NI / PCLMULQDQ** (`aesenc`, `aesenclast`, `aeskeygenassist`, `pclmulqdq`).
+  - Gate each op in `IsaTarget.allowsOp` ([IsaTarget.lean](../IxCC/IxCC/Xv/Select/IsaTarget.lean)) under `.modern` and wire into `RegSimd` / `Select.selectFor`.
+- [ ] **`x86_64-avx512` EVEX / ZMM & crypto extensions:**
+  - Extend `X86.State` and `X86.ByteAgree` with ZMM vector registers and opmask registers (`k0`–`k7`).
+  - Formal semantics and 4-byte **EVEX** encode/decode roundtrip proofs for priority prover and crypto instructions:
+    - **Prover / NTT / Poseidon2 / BLAKE3:** `vpaddd`, `vpsubd`, `vpmuludq`, `vprold`, `vpxord`, `vpermd`, `vternlogd` (`AVX-512{F,DQ,BW,VL}`), and `vpermb` (`VBMI`).
+    - **52-bit multi-way bignum / ECC:** `vpmadd52luq`, `vpmadd52huq` (`AVX-512 IFMA`).
+    - **Hashing & symmetric crypto:** `vaesenc`, `vpclmulqdq` (`VAES`/`VPCLMULQDQ`), and `sha256rnds2`, `sha256msg1`, `sha256msg2` (`SHA-NI`).
+  - Gate every EVEX and `SHA-NI` op strictly on `.avx512` in `IsaTarget.allowsOp` so `requiredIsaOf` automatically reports `requires: x86_64-avx512` and `verify-exe --isa modern` fails closed.
+  - Extend `RegSimd` / vectorization passes to emit verified 512-bit loops under `.avx512`.
+
+### 3. In-Progress Certified Cryptography & Prover Primitives (`IxMP.Crypto`, 1.0 Target)
+
+While **0.5** ships the certified x86-64 compiler and verified multi-precision `IxMP` arithmetic (keeping the Rust prover outside the TCB), pure-Lean verified cryptography and ZK/prover primitives are actively in progress toward **1.0** on top of `IxMP` (currently staged on a companion branch outside the 0.5 release cut). Once paired with the `x86_64-modern` and `x86_64-avx512` lowering work above, these libraries target certified native performance for:
+
+- **Hashes & Merkle commitments:** BLAKE3, SHA-256/SHA-512, Keccak/SHA-3, Poseidon2, and Merkle trees.
+- **AEAD & protocols:** AES-GCM, ChaCha20-Poly1305, and HPKE.
+- **Elliptic curves, pairings & signatures:** Curve25519 / Ed25519, secp256k1, and BLS12-381 ($\mathbb{F}_q$, $\mathbb{F}_{q^{12}}$, $G_1$, pairings, BLS signatures, KZG/Groth16), backed by specialized fixed-width 256/384-bit arithmetic.
+- **Post-quantum lattice cryptography:** ML-KEM and ML-DSA.
+- **STARK / FRI components:** NTT and Coset NTT, STARK polynomials, FRI verifier, and MiniSTARK.
