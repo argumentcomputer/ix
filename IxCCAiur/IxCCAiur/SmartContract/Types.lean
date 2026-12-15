@@ -182,6 +182,32 @@ structure ContractArtifact where
   fixedSource : Ix.Cert.MultiStark.FixedTables.Source
   correctAbi : IxCC.Correct.Abi
 
+/-- State-transition interpretation for a public contract function.
+- `predicate stateSlots acceptTag`: function takes `oldState ++ newState ++ actionArgs`
+  (`oldState.length = stateSlots`, `newState.length = stateSlots`) and must return
+  enum constructor tag `acceptTag` (default `1` for `inductive Verdict | reject | accept`).
+- `directNat`: single-`Nat` state (`stateSlots = 1`); function takes `oldState :: actionArgs`
+  and returns `newState : Nat`.
+- `stateless`: pure call (`args → output`) that does not update contract state. -/
+inductive StateMode where
+  | predicate (stateSlots : Nat) (acceptTag : Nat := 1)
+  | directNat
+  | stateless
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Number of `Nat` state words a `StateMode` expects (`0` for `stateless`). -/
+def StateMode.stateSlots : StateMode → Nat
+  | .predicate k _ => k
+  | .directNat => 1
+  | .stateless => 0
+
+/-- Decoded output of a single verified contract invocation. -/
+inductive TransitionOutput where
+  | nat (value : Nat)
+  | enum (tag : Nat)
+  | unit
+  deriving BEq, DecidableEq, Repr, Inhabited
+
 /-! ## Axiom Audit -/
 
 /-- info: 'IxCC.AiurBackend.SmartContract.blake3Addr_hash_eq' depends on axioms: [propext, Quot.sound] -/

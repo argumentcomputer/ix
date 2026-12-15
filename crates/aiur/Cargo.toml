@@ -68,3 +68,13 @@ required-features = ["stark"]
 [[example]]
 name = "single_circuit_prove"
 required-features = ["stark"]
+
+[[bin]]
+name = "ix-contract-prover"
+path = "src/bin/ix_contract_prover.rs"
+required-features = ["stark"]
+
+[[bin]]
+name = "ix-contract-server"
+path = "src/bin/ix_contract_server.rs"
+required-features = ["stark"]
