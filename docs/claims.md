@@ -300,7 +300,7 @@ These notes explain selected assumptions from the [binder inventory](claim-binde
    The execution-specific bridge separately needs `ChildArgsDecode` and
    `AggregateExecution`. The transparent and hiding `outerVerify` theorems
    bound one outer verifier. The single-final-proof crossing, for example
-   `Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_shipped_1hop_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip`,
+   `Refine.EndToEnd.CompiledIxVMOuterExtract.compiled_ixvm_outer_compact_extract_fixed_ixvm_aggr_catalog_vset_e2e_withCap_fused_stream_fromExport_perChip`,
    requires outer-level child knowledge to recover the inner statement.
    `ChildKnowledgeAfter` is an assumption in every one of these statements.
    No theorem proves it for the shipped aggregation or outer verifier, and
