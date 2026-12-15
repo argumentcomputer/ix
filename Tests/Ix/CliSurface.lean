@@ -88,7 +88,7 @@ public def run : IO UInt32 := do
 
   -- 7. `ix compress --help` (100% Endpoint 1 STARK; legacy pairing confined to `ix legacy compress`)
   checkHelp ix #["compress", "--help"]
-    ["--mode", "--profile", "--hops", "--backend"]
+    ["--mode", "--profile", "--hops", "--hops 1", "--backend"]
     ["--aiur-stages", "--l3-verifier", "--bn254", "--bls12-381", "~361-405 KiB"]
   checkHelp ix #["legacy", "compress", "--help"]
     ["--aiur-stages", "--bls12-381", "--bn254", "legacy"]

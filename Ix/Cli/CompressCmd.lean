@@ -15,9 +15,9 @@ import Std.Internal.UV.System
 Shrinks a formal aggregate root (`IXAGGR2`, `CheckEnv` or `Catalog`) into a compact
 Endpoint 1 STARK (`IXSTARK6\0` v3):
 - `--mode stark|stark-zk` (default `stark`: transparent Protocol `v6`; `stark-zk`: hiding `v6-zk`)
-- `--profile compact|balanced|fast` (default `compact`: `q=55, qpow=30`)
-- `--hops <N>` (default: pinned multi-hop `lean-tiling2-v1` ladder, currently `4`; pass `--hops 1`
-  for fast ~5 MiB 1-hop `compiled-trace-v1`)
+- `--profile compact|balanced|fast` (default `compact`: `lb=4, q=55, qpow=30` for 1-hop / `lb=5, q=44, qpow=30` for multi-hop)
+- `--hops <N>` (default `1` for fast ~5 MiB 1-hop `compiled-trace-v1`; pass `--hops 4` or
+  `--tiling2-bundle <DIR>` / `IX_TILING2_BUNDLE_DIR` for < 500 KiB multi-hop `lean-tiling2-v1`)
 
 All legacy BN254 / BLS12-381 KZG/PLONK pairing endpoints are confined to `ix legacy compress`
 (`runLegacyCompressCmd` / `Ix.Cli.AiurStages.legacyCompressCmd`). -/
@@ -44,15 +44,16 @@ structure Options where
   devKeys : Bool := false
   /-- Optional directory for disk-backed `lb=4` LDE spilling (`--spill-dir`). -/
   spillDir : Option String := none
-  /-- Requested hop count (`none` = pinned multi-hop `lean-tiling2-v1`, `some 1` = 1-hop
-  `compiled-trace-v1`, `some N` = N-hop `lean-tiling2-v1` verified against bundle). -/
+  /-- Requested hop count (`some 1` or default `none` without a bundle = 1-hop
+  `compiled-trace-v1`; `some N` with `N ≥ 2` or explicit `tiling2Bundle` = multi-hop
+  `lean-tiling2-v1` verified against bundle). -/
   hops : Option Nat := none
   /-- Optional directory containing a `lean-tiling2-v1` multi-hop bundle (`bundle.json`). -/
   tiling2Bundle : Option String := none
 
 /-- Whether this compression configuration selects the 1-hop wide `compiled-trace-v1` path. -/
 def Options.isOneHop (opts : Options) : Bool :=
-  opts.hops == some 1
+  opts.hops == some 1 || (opts.hops.isNone && opts.tiling2Bundle.isNone)
 
 /-- Construct `Options` from validated Endpoint 1 CLI options (`ix compress` / `ix prove env --compress`). -/
 def Options.ofEp1 (ep1 : Ep1CompressOptions) : Options := {
@@ -63,6 +64,18 @@ def Options.ofEp1 (ep1 : Ep1CompressOptions) : Options := {
   hops := ep1.hops
   tiling2Bundle := ep1.tiling2Bundle
 }
+
+/-- Resolve the default lowering when neither `--hops` nor `--tiling2-bundle` was passed:
+if `IX_TILING2_BUNDLE_DIR` is set and non-empty, use that multi-hop `lean-tiling2-v1` bundle;
+otherwise default to 1-hop `compiled-trace-v1` (`hops := some 1`) so `ix compress` works out of
+the box without requiring an external multi-hop bundle. -/
+def Options.resolveDefaultHops (opts : Options) : IO Options := do
+  if opts.hops.isSome || opts.tiling2Bundle.isSome then
+    return opts
+  if let some dir ← IO.getEnv "IX_TILING2_BUNDLE_DIR" then
+    if !dir.isEmpty then
+      return { opts with tiling2Bundle := some dir }
+  return { opts with hops := some 1 }
 
 def resolveCurve (p : Cli.Parsed) : Except String String :=
   Ix.Cli.CompressionCmd.resolveCurve p
@@ -90,7 +103,7 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     if let some h := opts.hops then
       if h == 0 || h > StarkShrinker.maxAiurHops then
         throw <| IO.userError s!"--hops must be between 1 and {StarkShrinker.maxAiurHops} (got {h})"
-    if opts.isOneHop && opts.tiling2Bundle.isSome then
+    if opts.hops == some 1 && opts.tiling2Bundle.isSome then
       throw <| IO.userError "--hops 1 cannot be combined with --tiling2-bundle"
     let loweringDesc := if opts.isOneHop then
         "1-hop compiled-trace-v1 (~5 MiB)"
@@ -456,7 +469,7 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
   let some proofArg := p.positionalArg? "proof"
     | p.printError "error: must specify <proof> address or file"; return exitUsage
   try
-    let opts := Options.ofEp1 ep1
+    let opts ← (Options.ofEp1 ep1).resolveDefaultHops
     let input := proofArg.as! String
     let setup ← preflight p opts
     let (addr, wrapper) ← Compression.readProofInput input
@@ -480,7 +493,7 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
         ("proof", Lean.Json.str (toString result)),
         ("mode", Lean.Json.str ep1.mode.label),
         ("profile", Lean.Json.str ep1.profile.label),
-        ("hops", match ep1.hops with | some h => Lean.toJson h | none => Lean.Json.null)
+        ("hops", match opts.hops with | some h => Lean.toJson h | none => Lean.Json.null)
       ]).compress
     else
       IO.println (toString result)
@@ -560,7 +573,7 @@ open Ix.Cli.CompressCmd Ix.Cli.Options in
 def compressCmd : Cli.Cmd :=
   withFlags `[Cli|
     compress VIA runCompressCmd;
-    "Shrink a formal aggregate CheckEnv or Catalog root into a compact Endpoint 1 STARK (IXSTARK6 v3; default: --mode stark --profile compact --hops 4). Pass --hops 1 for fast ~5 MiB 1-hop shrinking."
+    "Shrink a formal aggregate CheckEnv or Catalog root into an Endpoint 1 STARK (IXSTARK6 v3; default: --mode stark --profile compact --hops 1, ~5 MiB). Pass --hops 4 or --tiling2-bundle <dir> (or set IX_TILING2_BUNDLE_DIR) for < 500 KiB 4-hop lean-tiling2-v1 shrinking."
 
     ARGS:
       proof : String; "Aggregate Ixon.Proof file or 64-hex content address in the store."

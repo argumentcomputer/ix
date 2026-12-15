@@ -87,7 +87,7 @@ def runProveEnvCmd (p : Cli.Parsed) : IO UInt32 := do
       let ep1 ← match Ep1CompressOptions.parse p with
         | .ok o => pure o
         | .error e => IO.eprintln s!"--compress: {e}"; return exitUsage
-      let opts := Ix.Cli.CompressCmd.Options.ofEp1 ep1
+      let opts ← (Ix.Cli.CompressCmd.Options.ofEp1 ep1).resolveDefaultHops
       try
         let setup ← Ix.Cli.CompressCmd.preflight p opts
         Ix.Cli.CompressCmd.checkTiling2Bundle opts

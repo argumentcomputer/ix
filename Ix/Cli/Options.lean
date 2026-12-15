@@ -110,10 +110,10 @@ def outerVerifyFlags : Array Cli.Flag := #[
 /-- Shared Endpoint 1 STARK compression flags (`compress` and `prove env --compress`). -/
 def ep1CompressFlags : Array Cli.Flag := #[
   strFlag "mode" "Endpoint 1 STARK mode: `stark` (default, transparent Protocol v6) or `stark-zk` (hiding Protocol v6-zk).",
-  strFlag "profile" "Outer FRI profile: `compact` (default, q=55/qpow=30), `balanced` (q=58/qpow=28), or `fast` (q=62/qpow=24).",
-  natFlag "hops" "Endpoint 1 shrinking hop count (default: pinned multi-hop `lean-tiling2-v1` ladder, currently 4; pass 1 for fast ~5 MiB 1-hop `compiled-trace-v1`).",
-  strFlag "tiling2-bundle" "Directory containing the `lean-tiling2-v1` multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR).",
-  strFlag "spill-dir" "Directory for disk-backed `lb=4` LDE spilling (overrides IX_SHRINK_SPILL_DIR; `none` disables).",
+  strFlag "profile" "Outer FRI profile: `compact` (default: q=55/qpow=30 at lb=4; q=44/qpow=30 at lb=5), `balanced` (q=58/qpow=28; lb=5 q=45/qpow=28), or `fast` (q=62/qpow=24; lb=5 q=47/qpow=24).",
+  natFlag "hops" "Endpoint 1 shrinking hop count (default: 1 for fast ~5 MiB 1-hop `compiled-trace-v1`; pass 4 or `--tiling2-bundle` / IX_TILING2_BUNDLE_DIR for < 500 KiB multi-hop `lean-tiling2-v1`).",
+  strFlag "tiling2-bundle" "Directory containing a `lean-tiling2-v1` multi-hop bundle (`bundle.json`; overrides IX_TILING2_BUNDLE_DIR and selects multi-hop shrinking).",
+  strFlag "spill-dir" "Directory for disk-backed outer LDE spilling (overrides IX_SHRINK_SPILL_DIR; `none` disables).",
   natFlag "gpu-device" "CUDA device index (requires a CUDA build)."
 ]
 
