@@ -1543,8 +1543,7 @@ private theorem divModCoreWindow_eq (a tab b : Array UInt64) (off len : Nat)
       (IxMP.Word.clz (tab[off + len - 1]'(by omega)))
       (63 - IxMP.Word.clz (tab[off + len - 1]'(by omega))) h 0 0 =
       Mpn.lshiftPush b (IxMP.Word.clz (tab[off + len - 1]'(by omega))) := by
-    unfold Mpn.lshiftPush
-    rw [hbsz]
+    rw [Mpn.lshiftPush_eq_loop, hbsz]
     exact lshiftWindowLoop_eq tab b off len _ h hbsz hbag len _ 0 0 (Nat.zero_le _) (Nat.sub_zero _)
   rw [hsh]
 

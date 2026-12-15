@@ -68,6 +68,7 @@ theorem limbAt_lshiftPush (a : Array UInt64) (s : UInt64) (j : Nat) (hj : j < a.
     (hj0 : 0 < j) :
     limbAt (Mpn.lshiftPush a s) j =
       (limbAt a j <<< s) + ((limbAt a (j - 1) >>> 1) >>> (63 - s)) := by
+  rw [Mpn.lshiftPush_eq_loop]
   have h := (lshiftLoop_limbs a s a.size (Array.emptyWithCapacity (a.size + 1)) 0 0
     (Nat.sub_zero _) (Mpn.size_emptyWithCapacity _)).2 j (Nat.zero_le _) hj
   rw [ite_eq_right (show ¬ j = 0 by omega)] at h

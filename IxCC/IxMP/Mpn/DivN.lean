@@ -94,10 +94,25 @@ def addRowLoop (dst : Array UInt64) (j : Nat) (b : Array UInt64) (i : Nat) (c : 
   else if h : j + b.size < dst.size then dst.set (j + b.size) c h else dst
 termination_by b.size - i
 
+/-- Proof-indexed fast loop of `addRow` for `j + n < dst.size` and `n ≤ b.size`:
+single invariant loop bound `n`, zero per-limb `[b+8]` reload or `j + i < dst.size` exit branch. -/
+def addRowFast (dst : Array UInt64) (j : Nat) (b : Array UInt64) (n : Nat)
+    (hd : j + n < dst.size) (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := dst[j + i]'(by omega)
+    let y := b[i]'(by omega)
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
+    addRowFast (dst.set (j + i) r (by omega)) j b n
+      (by rw [Array.size_set]; exact hd) hb (i + 1) c'
+  else dst.set (j + n) c hd
+termination_by n - i
+
 /-- **`addRow`**: `dst[j, j + b.size) := dst[j, j + b.size) + b` modulo `(2^64)^b.size`, and the carry
 (0 or 1) into `dst[j + b.size]` (when `j + b.size < dst.size`). -/
 def addRow (dst : Array UInt64) (j : Nat) (b : Array UInt64) : Array UInt64 :=
-  addRowLoop dst j b 0 0
+  if h : j + b.size < dst.size then addRowFast dst j b b.size h (Nat.le_refl _) 0 0
+  else addRowLoop dst j b 0 0
 
 /-- **The estimated quotient digit** (module docstring): `u2 u1 u0` are the window's top limbs, `v1 v0`
 the divisor's (`2^63 ≤ v1`), `vinv = recip v1`. -/

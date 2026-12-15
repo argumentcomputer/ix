@@ -119,10 +119,44 @@ theorem addPushLoop_post (a b : Array UInt64) (hab : b.size ≤ a.size) :
       have h1 := hstep.1
       omega
 
+theorem carryPushFast_eq_loop (a : Array UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      carryPushFast dst a a.size ha i c = carryPushLoop dst a i c
+  | 0, dst, i, c, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [carryPushFast, dite_eq_right hni, carryPushLoop, dite_eq_right hni]
+  | k + 1, dst, i, c, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    rw [carryPushFast, dite_eq_left hin, carryPushLoop, dite_eq_left hin]
+    exact carryPushFast_eq_loop a k _ (i + 1) _ ha (by omega) hin
+
+theorem addPushFast_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (ha : a.size ≤ a.size) (hb : b.size ≤ b.size),
+      b.size - i = k → i ≤ b.size →
+      addPushFast dst a b b.size a.size hab ha hb i c = addPushLoop dst a b i c
+  | 0, dst, i, c, ha, hb, hk, hi => by
+    have hni : ¬ i < b.size := by omega
+    rw [addPushFast, dite_eq_right hni, addPushLoop, dite_eq_right hni]
+    exact carryPushFast_eq_loop a (a.size - i) dst i c ha rfl (by omega)
+  | k + 1, dst, i, c, ha, hb, hk, hi => by
+    have hin : i < b.size := by omega
+    have hia : i < a.size := by omega
+    rw [addPushFast, dite_eq_left hin, addPushLoop, dite_eq_left hin, dite_eq_left hia]
+    exact addPushFast_eq_loop a b hab k _ (i + 1) _ ha hb (by omega) hin
+
+theorem addPush_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    addPush a b = addPushLoop (Array.emptyWithCapacity (a.size + 1)) a b 0 0 := by
+  rw [addPush, dite_eq_left hab]
+  exact addPushFast_eq_loop a b hab b.size (Array.emptyWithCapacity (a.size + 1)) 0 0
+    (Nat.le_refl _) (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`addPush` is addition**: for `b.size ≤ a.size`, `a.size + 1` limbs with the value `a + b`. -/
 theorem addPush_spec (a b : Array UInt64) (hab : b.size ≤ a.size) :
     (addPush a b).size = a.size + 1 ∧
     natOfWindow (addPush a b) 0 (a.size + 1) = natOfWindow a 0 a.size + natOfWindow b 0 b.size := by
+  rw [addPush_eq_loop a b hab]
   obtain ⟨hs, -, hv⟩ := addPushLoop_post a b hab b.size (Array.emptyWithCapacity (a.size + 1)) 0 0
     (Nat.sub_zero _) (Nat.zero_le _) (size_emptyWithCapacity _) (by rw [UInt64.toNat_zero]; omega)
   rw [Nat.sub_zero, Nat.sub_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.add_zero] at hv
@@ -225,19 +259,53 @@ theorem subPushLoop_post (a b : Array UInt64) (hab : b.size ≤ a.size) :
       have h1 := hstep.1
       omega
 
+theorem borrowPushFast_eq_loop (a : Array UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      borrowPushFast dst a a.size ha i c = borrowPushLoop dst a i c
+  | 0, dst, i, c, ha, hk, hi => by
+    have hni : ¬ i < a.size := by omega
+    rw [borrowPushFast, dite_eq_right hni, borrowPushLoop, dite_eq_right hni]
+  | k + 1, dst, i, c, ha, hk, hi => by
+    have hin : i < a.size := by omega
+    rw [borrowPushFast, dite_eq_left hin, borrowPushLoop, dite_eq_left hin]
+    exact borrowPushFast_eq_loop a k _ (i + 1) _ ha (by omega) hin
+
+theorem subPushFast_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64)
+      (ha : a.size ≤ a.size) (hb : b.size ≤ b.size),
+      b.size - i = k → i ≤ b.size →
+      subPushFast dst a b b.size a.size hab ha hb i c = subPushLoop dst a b i c
+  | 0, dst, i, c, ha, hb, hk, hi => by
+    have hni : ¬ i < b.size := by omega
+    rw [subPushFast, dite_eq_right hni, subPushLoop, dite_eq_right hni]
+    exact borrowPushFast_eq_loop a (a.size - i) dst i c ha rfl (by omega)
+  | k + 1, dst, i, c, ha, hb, hk, hi => by
+    have hin : i < b.size := by omega
+    have hia : i < a.size := by omega
+    rw [subPushFast, dite_eq_left hin, subPushLoop, dite_eq_left hin, dite_eq_left hia]
+    exact subPushFast_eq_loop a b hab k _ (i + 1) _ ha hb (by omega) hin
+
+theorem subPush_eq_loop (a b : Array UInt64) (hab : b.size ≤ a.size) :
+    subPush a b = subPushLoop (Array.emptyWithCapacity a.size) a b 0 0 := by
+  rw [subPush, dite_eq_left hab]
+  exact subPushFast_eq_loop a b hab b.size (Array.emptyWithCapacity a.size) 0 0
+    (Nat.le_refl _) (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
+
 /-- **`subPush` is subtraction**: for `b.size ≤ a.size` and `b ≤ a`, `a.size` limbs with the value
 `a - b`. -/
 theorem subPush_spec (a b : Array UInt64) (hab : b.size ≤ a.size)
     (hle : natOfWindow b 0 b.size ≤ natOfWindow a 0 a.size) :
     (subPush a b).size = a.size ∧
     natOfWindow (subPush a b) 0 a.size = natOfWindow a 0 a.size - natOfWindow b 0 b.size := by
+  rw [subPush_eq_loop a b hab]
   obtain ⟨hs, -, bo, hv⟩ := subPushLoop_post a b hab b.size (Array.emptyWithCapacity a.size) 0 0
     (Nat.sub_zero _) (Nat.zero_le _) (size_emptyWithCapacity _) (by rw [UInt64.toNat_zero]; omega)
   rw [Nat.sub_zero, Nat.sub_zero, UInt64.toNat_zero, Nat.add_zero] at hv
-  have hv' : natOfWindow (subPush a b) 0 a.size + natOfWindow b 0 b.size =
-      natOfWindow a 0 a.size + bo * (2 ^ 64) ^ a.size := hv
+  have hv' : natOfWindow (subPushLoop (Array.emptyWithCapacity a.size) a b 0 0) 0 a.size +
+      natOfWindow b 0 b.size = natOfWindow a 0 a.size + bo * (2 ^ 64) ^ a.size := hv
   clear hv
-  have hlt := natOfWindow_lt (subPush a b) 0 a.size
+  have hlt := natOfWindow_lt (subPushLoop (Array.emptyWithCapacity a.size) a b 0 0) 0 a.size
   refine ⟨hs, ?_⟩
   by_cases hbo : bo = 0
   · rw [hbo, Nat.zero_mul, Nat.add_zero] at hv'

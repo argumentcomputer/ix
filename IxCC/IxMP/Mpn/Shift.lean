@@ -31,9 +31,21 @@ def lshiftLoop (dst a : Array UInt64) (s : UInt64) (i : Nat) (c : UInt64) : Arra
   else dst.push c
 termination_by a.size - i
 
+/-- Proof-indexed fast loop of `lshiftPush` for `n ≤ a.size`:
+hoists invariant loop bound `n`, eliminating per-limb `[a+8]` header reloads. -/
+def lshiftFast (dst a : Array UInt64) (n : Nat) (s : UInt64) (ha : n ≤ a.size) (i : Nat)
+    (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := a[i]'(by omega)
+    let r := (x <<< s) + c
+    let c' := (x >>> 1) >>> (63 - s)
+    lshiftFast (dst.push r) a n s ha (i + 1) c'
+  else dst.push c
+termination_by n - i
+
 /-- **`lshiftPush a s`**: the `a.size + 1` limbs of `a * 2^s`, for `s < 64`. -/
 def lshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
-  lshiftLoop (Array.emptyWithCapacity (a.size + 1)) a s 0 0
+  lshiftFast (Array.emptyWithCapacity (a.size + 1)) a a.size s (Nat.le_refl _) 0 0
 
 /-- Push the limbs `i ..` of `a / 2^s` onto `dst`, where `x = a[i]`. -/
 def rshiftLoop (dst a : Array UInt64) (s : UInt64) (i : Nat) (x : UInt64) : Array UInt64 :=
@@ -45,8 +57,23 @@ def rshiftLoop (dst a : Array UInt64) (s : UInt64) (i : Nat) (x : UInt64) : Arra
   else dst.push (x >>> s)
 termination_by a.size - i
 
+/-- Proof-indexed fast loop of `rshiftPush` for `n ≤ a.size`:
+hoists invariant loop bound `n`, eliminating per-limb `[a+8]` header reloads,
+computing the high bits of `y` first (finding 8). -/
+def rshiftFast (dst a : Array UInt64) (n : Nat) (s : UInt64) (ha : n ≤ a.size) (i : Nat)
+    (x : UInt64) : Array UInt64 :=
+  if hi : i + 1 < n then
+    let y := a[i + 1]'(by omega)
+    let yh := (y <<< 1) <<< (63 - s)
+    let r := (x >>> s) + yh
+    rshiftFast (dst.push r) a n s ha (i + 1) y
+  else dst.push (x >>> s)
+termination_by n - i
+
 /-- **`rshiftPush a s`**: the `a.size` limbs of `a / 2^s`, for `s < 64`. -/
 def rshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
-  if h : 0 < a.size then rshiftLoop (Array.emptyWithCapacity a.size) a s 0 a[0] else a
+  if h : 0 < a.size then
+    rshiftFast (Array.emptyWithCapacity a.size) a a.size s (Nat.le_refl _) 0 a[0]
+  else a
 
 end IxMP.Mpn

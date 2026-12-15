@@ -94,8 +94,9 @@ theorem addPushFast_eq (a b : Array UInt64) (h : b.size ≤ a.size) :
     exact addPushFast_eq a b h k _ (i + 1) _ ha hb (by omega) hin
 
 theorem addCorePush_eq (a b : Array UInt64) (h : b.size ≤ a.size) :
-    addCorePush a b h = Mpn.addPush a b :=
-  addPushFast_eq a b h b.size (Array.emptyWithCapacity (a.size + 1)) 0 0
+    addCorePush a b h = Mpn.addPush a b := by
+  rw [Mpn.addPush_eq_loop a b h]
+  exact addPushFast_eq a b h b.size (Array.emptyWithCapacity (a.size + 1)) 0 0
     (Nat.le_refl _) (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)
 
 theorem addLimbs_eq_push (a b : Array UInt64) : addLimbs a b = addLimbsPush a b := by
