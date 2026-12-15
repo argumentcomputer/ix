@@ -96,26 +96,17 @@ Every formal claim is **partial correctness and safety only** (`tiers.total := f
 
 ---
 
-## 4. x86-64 Target Profiles: Current State & Hardware-Aligned Plan
+## 4. Published x86-64 Architecture Profiles
 
-### Current Mismatch With Real Silicon
-
-Today IxCC exposes only `--isa base|v3` ([IsaTarget.lean](../IxCC/IxCC/Xv/Select/IsaTarget.lean#L23-L56), [Cert.lean](../IxCC/IxCC/Exe/Cert.lean#L309-L326)), inheriting the well-known misalignment of the 2020 psABI x86-64 levels (summarized by Daniel Lemire's [*The x86-64 levels do not match the hardware*](https://lemire.me/blog/2026/12/09/the-x86-64-levels-do-not-match-the-hardware/)):
-
-1. **psABI `x86-64-v3` omits `AES-NI` and `PCLMULQDQ`** (even though both shipped in 2010 Westmere / 2011 Bulldozer), and **our `IsaTarget.v3` currently allows `adx` (2014+ Broadwell / Zen 1) while disabling `aesni`, `pclmulqdq`, and `avx2`**. As a result, `RequiredIsa.render` literally classifies 2010-era AES-NI and `pclmulqdq` instructions as `"beyond x86-64-v3"`.
-2. **psABI `x86-64-v4` is anchored to early Skylake-X AVX-512** (missing the Ice Lake / Zen 4+ extensions that make AVX-512 a consistent win), which already forced our Rust CI fleet to invent an ad-hoc `-Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni` target ([docs/ci.md](ci.md#L26-L33)), while [flake.nix](../flake.nix#L125) still pins plain `-Ctarget-cpu=x86-64-v3`.
-
-### Proposed Published Architecture Profiles
-
-Replace the coarse `base | v3 | beyondV3` enum with a **CPU feature bitmask** (`FeatureSet`, persisted directly in `.ix.cert` trailers and checked by `verify-exe`) paired with **three hardware-aligned published profiles** shared across IxCC, `flake.nix`, and CI:
+Rather than exposing the 2020 psABI levels (`x86-64-v1`..`v4`) — whose feature boundaries do not match real silicon (e.g., psABI `x86-64-v3` omits 2010-era `AES-NI` and `PCLMULQDQ`, while `x86-64-v4` stops at early Skylake-X AVX-512; see Daniel Lemire's [*The x86-64 levels do not match the hardware*](https://lemire.me/blog/2026/12/09/the-x86-64-levels-do-not-match-the-hardware/)) — IxCC (`--isa base|modern|avx512`, [IsaTarget.lean](../IxCC/IxCC/Xv/Select/IsaTarget.lean), [Cert.lean](../IxCC/IxCC/Exe/Cert.lean)), [flake.nix](../flake.nix#L125), and CI ([action.yml](../.github/actions/setup-rust-toolchain/action.yml)) publish **three hardware-aligned profiles** backed by an instruction-level feature bitmask (`IsaTarget.programFeatures`):
 
 | Profile | Hardware Floor | Feature Bundle | Primary Ix / IxCC / IxMP Acceleration |
 |---|---|---|---|
-| **`x86_64-base`** *(default / Ring-0)* | Any 64-bit x86-64 CPU (2003+) | Baseline x86-64 + SSE2 | Universal zero-`SIGILL` portability, Ring-0 PCC, 128-bit SSE2 (`RegSimd` ChaCha20/BLAKE3) |
-| **`x86_64-modern`** *(desktop / laptop / general cloud)* | Intel Broadwell (2014+) / AMD Zen 1 (2017+) | `SSSE3`, `SSE4.2`, `POPCNT`, `LZCNT`, `BMI1`, `BMI2`, `AVX2`, `FMA`, **`ADX`, `AES-NI`, `PCLMULQDQ`** | 256-bit AVX2 (Goldilocks/Poseidon2/NTT/BLAKE3/ChaCha20), `mulx`/`adcx`/`adox` (`IxMP` & ECC), hardware `AES-GCM` (`aesenc`+`pclmulqdq`), fast CRC32/GHASH/JSON (`pshufb`+`pclmulqdq`) |
-| **`x86_64-avx512`** *(prover / server / Zen 4+ / Ice Lake+)* | Intel Ice Lake / Sapphire Rapids (`r7i`/`r8i`) & AMD Zen 4 / Zen 5 (`r7a`/`r8a`) | `x86_64-modern` + `AVX-512{F,CD,BW,DQ,VL}` + **`VBMI`, `VBMI2`, `BITALG`, `VPOPCNTDQ`, `VNNI`, `IFMA`, `GFNI`, `VAES`, `VPCLMULQDQ`, `SHA-NI`** | 512-bit STARK/FRI proving (Goldilocks/BabyBear/Poseidon2/NTT), 52-bit `IFMA` multi-way ECC/bignums, 4×-wide `VAES`+`VPCLMULQDQ` AES-GCM, `GFNI` bit-matrix ops, `SHA-NI` SHA-256 |
+| **`x86_64-base`** *(default / Ring-0 / Valgrind)* | Any 64-bit x86-64 CPU (2003+) | Baseline x86-64 + SSE2 | Universal zero-`SIGILL` portability, Ring-0 PCC, 128-bit SSE2 (`RegSimd` ChaCha20/BLAKE3) |
+| **`x86_64-modern`** *(desktop / laptop / Nix portable)* | Intel Broadwell (2014+) / AMD Zen 1 (2017+) | `SSSE3`, `SSE4.2`, `POPCNT`, `LZCNT`, `BMI1`, `BMI2`, `AVX2`, `FMA`, **`ADX`, `AES-NI`, `PCLMULQDQ`** | 256-bit AVX2 (Goldilocks/Poseidon2/NTT/BLAKE3/ChaCha20), `mulx`/`adcx`/`adox` (`IxMP` & ECC), hardware `AES-GCM` (`aesenc`+`pclmulqdq`), fast CRC32/GHASH/JSON (`pshufb`+`pclmulqdq`) |
+| **`x86_64-avx512`** *(prover / server / CI `r7i`/`r8i`/`r7a`/`r8a`)* | Intel Ice Lake / Sapphire Rapids & AMD Zen 4 / Zen 5 | `x86_64-modern` + `AVX-512{F,CD,BW,DQ,VL}` + **`VBMI`, `VBMI2`, `BITALG`, `VPOPCNTDQ`, `VNNI`, `IFMA`, `GFNI`, `VAES`, `VPCLMULQDQ`, `SHA-NI`** | 512-bit STARK/FRI proving (Goldilocks/BabyBear/Poseidon2/NTT), 52-bit `IFMA` multi-way ECC/bignums, 4×-wide `VAES`+`VPCLMULQDQ` AES-GCM, `GFNI` bit-matrix ops, `SHA-NI` SHA-256 |
 
-*(Keeping `SHA-NI` in `x86_64-avx512` and as an individual feature bit avoids breaking 2015–2020 Intel Skylake–Comet Lake CPUs under `x86_64-modern`.)*
+*(Keeping `SHA-NI` in `x86_64-avx512` rather than `x86_64-modern` preserves compatibility with 2015–2020 Intel Skylake–Comet Lake CPUs. Note that `.ix.cert` Mode `0x01` trailers still replay for `x86_64-base`; `--isa modern|avx512 --exe` requires `--no-embed-cert` until non-base trailer replay is proved.)*
 
 ---
 

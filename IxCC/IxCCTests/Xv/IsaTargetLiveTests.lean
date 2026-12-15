@@ -91,9 +91,9 @@ private def evalsLikeLir (vp : VProgram) : Bool :=
   | .ok vp => countOp vp (· == X86.Op.mulxVRM .w64) == 1 && !progAllowsIsa .base vp && evalsLikeLir vp
   | .error _ => false
 
-/-! ## `.v3`: BMI2 rows -/
+/-! ## `.modern` / `.avx512`: BMI2 rows -/
 
-#guard match selectFor (some .v3) prog with
+#guard match selectFor (some .modern) prog with
   | .ok vp =>
       countOp vp (·.mn == .rorx) == 2 &&
       countOp vp (·.mn == .shlx) == 1 &&
@@ -101,16 +101,27 @@ private def evalsLikeLir (vp : VProgram) : Bool :=
       countOp vp (·.mn == .sarx) == 1 &&
       countOp vp (· == X86.Op.mulxVRM .w64) == 1 &&
       countOp vp (· == X86.Op.mulM .w64) == 0 &&
-      progAllowsIsa .v3 vp && !progAllowsIsa .base vp &&
+      progAllowsIsa .modern vp && progAllowsIsa .avx512 vp && !progAllowsIsa .base vp &&
       evalsLikeLir vp
   | .error _ => false
 
-#guard match selectFor (some .v3) prog with
+#guard match selectFor (some .modern) prog with
   | .ok vp =>
       match lowerTyped vp 3 with
-      | some x => IsaTarget.v3.programAllows x && !IsaTarget.base.programAllows x &&
-          programAllowsIsa (some .v3) x && !programAllowsIsa (some .base) x && programAllowsIsa none x
+      | some x => IsaTarget.modern.programAllows x && IsaTarget.avx512.programAllows x &&
+          !IsaTarget.base.programAllows x &&
+          programAllowsIsa (some .modern) x && programAllowsIsa (some .avx512) x &&
+          !programAllowsIsa (some .base) x && programAllowsIsa none x &&
+          IsaTarget.programFeatures x != 0
       | none => false
+  | .error _ => false
+
+#guard match selectFor (some .avx512) prog with
+  | .ok vp =>
+      countOp vp (·.mn == .rorx) == 2 &&
+      countOp vp (· == X86.Op.mulxVRM .w64) == 1 &&
+      progAllowsIsa .avx512 vp && !progAllowsIsa .base vp &&
+      evalsLikeLir vp
   | .error _ => false
 
 /-! ## `.base`: portable rows only -/
@@ -126,13 +137,14 @@ private def evalsLikeLir (vp : VProgram) : Bool :=
 #guard match selectFor (some .base) prog with
   | .ok vp =>
       match lowerTyped vp 3 with
-      | some x => IsaTarget.base.programAllows x && programAllowsIsa (some .base) x
+      | some x => IsaTarget.base.programAllows x && programAllowsIsa (some .base) x &&
+          IsaTarget.programFeatures x == 0
       | none => false
   | .error _ => false
 
 /-! ## `runFor` agrees with `selectFor` -/
 
-#guard (([none, some .base, some .v3] : List (Option IsaTarget)).all fun isa =>
+#guard (([none, some .base, some .modern, some .avx512] : List (Option IsaTarget)).all fun isa =>
   match runFor isa prog, selectFor isa prog with
   | .ok (a, _), .ok b => countOp a isBmi2 == countOp b isBmi2 &&
       countOp a (· == X86.Op.mulM .w64) == countOp b (· == X86.Op.mulM .w64)

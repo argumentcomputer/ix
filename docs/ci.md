@@ -25,12 +25,15 @@ the pull request.
 
 CI jobs request the `r7i+r8i+r7a+r8a` families and let RunsOn pick the size
 from `cpu=`, so a Spot request can draw from several pools; exact r8i types
-alone had no Spot capacity. Their Rust builds use the `portable` codegen mode
-of the toolchain action, `x86-64-v4` plus `avx512vbmi2` and `gfni`, the
-feature set every listed family shares, and their sticky lineages carry that
-name so native artifacts never mix in. Valgrind builds `generic`, without
-AVX-512, into the S3-backed actions cache under its own key. Benchmarks stay on exact `r8i.8xlarge` with
-`native` codegen so their timings remain comparable.
+alone had no Spot capacity. Their Rust builds use the `avx512` (`portable`)
+codegen profile of the toolchain action — `x86_64-avx512` (`x86-64-v4` plus
+`adx`, `aes`, `pclmulqdq`, `sha`, `avx512vbmi`, `avx512vbmi2`, `avx512bitalg`,
+`avx512vpopcntdq`, `avx512vnni`, `avx512ifma`, `gfni`, `vaes`, `vpclmulqdq`),
+the full hardware intersection shared by every listed family. Nix builds use
+`x86_64-modern` (`x86-64-v3` plus `adx`, `aes`, `pclmulqdq`), and Valgrind
+builds `x86_64-base` (`generic`), without AVX-512, into the S3-backed actions
+cache under its own key. Benchmarks stay on exact `r8i.8xlarge` with `native`
+codegen so their timings remain comparable.
 
 Runner labels include the workflow run ID, job ID, run attempt, and, for
 matrix jobs, the job index. This keeps concurrent jobs and recovery attempts

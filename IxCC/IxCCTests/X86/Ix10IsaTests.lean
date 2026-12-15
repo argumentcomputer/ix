@@ -134,9 +134,12 @@ private def scalarRowSamples : List (Op × List Arg) :=
 #guard IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.lzcntRM .w64) == false
 #guard IxCC.Xv.Select.IsaTarget.base.allowsOp (Op.tzcntRM .w64) == false
 #guard IxCC.Xv.Select.IsaTarget.base.allowsOp Op.pclmulqdqRRI8 == false
-#guard IxCC.Xv.Select.IsaTarget.v3.allowsOp (Op.lzcntRM .w64) == true
-#guard IxCC.Xv.Select.IsaTarget.v3.allowsOp (Op.tzcntRM .w64) == true
-#guard IxCC.Xv.Select.IsaTarget.v3.allowsOp Op.pclmulqdqRRI8 == false
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsOp (Op.lzcntRM .w64) == true
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsOp (Op.tzcntRM .w64) == true
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsOp Op.pclmulqdqRRI8 == true
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsOp Op.pclmulqdqRRI8 == true
+#guard IxCC.Xv.Select.IsaTarget.modern.allowsAvx512 == false
+#guard IxCC.Xv.Select.IsaTarget.avx512.allowsAvx512 == true
 
 /-! ## 2. Compile-Time `#guard`s: Exact Semantics, Flags & Faults -/
 

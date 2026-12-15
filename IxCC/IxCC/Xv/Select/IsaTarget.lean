@@ -2,14 +2,18 @@ import IxCC.Xv.Syntax
 import IxCC.X86.Basic
 
 /-!
-# Target ISA gating for instruction selection (`Xv.Select.IsaTarget`)
+# Target ISA profiles for instruction selection (`Xv.Select.IsaTarget`)
 
-Explicit hardware ISA profile selecting between:
-- **`IsaTarget.base`**: portable x86-64-v1 + SSE2 baseline (`X86.Op.isBase = true`),
-  guaranteed on every 64-bit x86 processor and compatible with strict `Ring0`
-  portable baseline admission (`mul r/m64` for 64×64→128 widening multiply).
-- **`IsaTarget.v3`**: x86-64-v3 with BMI2 (`mulx`/`rorx`/`shlx`/`shrx`/`sarx`)
-  and ADX (`adcx`/`adox`), enabling non-destructive flag-free `mulxVRM`.
+Explicit hardware-aligned x86-64 profiles:
+- **`IsaTarget.base`** (`x86_64-base`): portable x86-64 + SSE2 baseline (`X86.Op.isBase = true`),
+  guaranteed on every 64-bit x86 processor and compatible with strict `Ring0` portable baseline
+  admission (`mul r/m64` for 64×64→128 widening multiply).
+- **`IsaTarget.modern`** (`x86_64-modern`): modern desktop/cloud baseline (Broadwell 2014+ /
+  Zen 1 2017+): SSSE3, SSE4.2/POPCNT, ABM/LZCNT, BMI1, BMI2 (`mulx`/`rorx`/`shlx`/`shrx`/`sarx`),
+  ADX (`adcx`/`adox`), AVX2, AES-NI, and PCLMULQDQ.
+- **`IsaTarget.avx512`** (`x86_64-avx512`): server/prover AVX-512 profile (Ice Lake /
+  Sapphire Rapids / Zen 4+): `modern` plus AVX-512{F,CD,BW,DQ,VL}, VBMI, VBMI2, BITALG,
+  VPOPCNTDQ, VNNI, IFMA, GFNI, VAES, VPCLMULQDQ, and SHA-NI.
 -/
 
 set_option autoImplicit false
@@ -19,47 +23,72 @@ namespace IxCC.Xv.Select
 open IxCC.Lir (VReg)
 open IxCC.Xv
 
-/-- Target x86-64 hardware ISA profile for instruction selection. -/
+/-- Target x86-64 hardware ISA profile for instruction selection and verification. -/
 inductive IsaTarget where
-  /-- Portable x86-64-v1 + SSE2 baseline (`X86.Op.isBase = true`). -/
+  /-- Portable x86-64 + SSE2 baseline (`x86_64-base`, `X86.Op.isBase = true`). -/
   | base
-  /-- x86-64-v3 with BMI2 and ADX extensions. -/
-  | v3
+  /-- Modern x86-64 desktop/cloud baseline (`x86_64-modern`: Broadwell+ / Zen 1+). -/
+  | modern
+  /-- Modern AVX-512 server/prover profile (`x86_64-avx512`: Ice Lake+ / Zen 4+). -/
+  | avx512
   deriving DecidableEq, BEq, Repr, Inhabited
 
 namespace IsaTarget
 
+/-- Canonical published profile name. -/
+def name : IsaTarget → String
+  | .base => "x86_64-base"
+  | .modern => "x86_64-modern"
+  | .avx512 => "x86_64-avx512"
+
 /-- Whether `t` enables BMI2 instructions (`mulx`, `rorx`, `shlx`, `shrx`, `sarx`). -/
 def allowsBmi2 : IsaTarget → Bool
   | .base => false
-  | .v3 => true
+  | .modern | .avx512 => true
 
 /-- Whether `t` enables ADX instructions (`adcx`, `adox`). -/
 def allowsAdx : IsaTarget → Bool
   | .base => false
-  | .v3 => true
+  | .modern | .avx512 => true
+
+/-- Whether `t` enables AES-NI 128-bit cryptographic instructions. -/
+def allowsAesNi : IsaTarget → Bool
+  | .base => false
+  | .modern | .avx512 => true
+
+/-- Whether `t` enables carry-less multiplication (`pclmulqdq`). -/
+def allowsPclmulqdq : IsaTarget → Bool
+  | .base => false
+  | .modern | .avx512 => true
+
+/-- Whether `t` enables 256-bit AVX2 vector instructions. -/
+def allowsAvx2 : IsaTarget → Bool
+  | .base => false
+  | .modern | .avx512 => true
+
+/-- Whether `t` enables modern AVX-512 extensions (Ice Lake+ / Zen 4+). -/
+def allowsAvx512 : IsaTarget → Bool
+  | .base | .modern => false
+  | .avx512 => true
+
+/-- Whether `t` enables SHA-NI instructions. -/
+def allowsShaNi : IsaTarget → Bool
+  | .base | .modern => false
+  | .avx512 => true
 
 /-- Whether `t` admits table rows requiring hardware tier `tier`. -/
 def allowsTier : IsaTarget → X86.IsaTier → Bool
   | .base, .base => true
   | .base, _ => false
-  | .v3, .base => true
-  | .v3, .ssse3 => true
-  | .v3, .sse42 => true
-  | .v3, .abm => true
-  | .v3, .bmi1 => true
-  | .v3, .bmi2 => true
-  | .v3, .adx => true
-  | .v3, .aesni => false
-  | .v3, .pclmulqdq => false
-  | .v3, .avx2 => false
+  | .modern, _ => true
+  | .avx512, _ => true
 
 /-- Whether `t` admits x86 table row `o`. -/
 def allowsOp (t : IsaTarget) (o : X86.Op) : Bool :=
   t.allowsTier o.isaTier
 
 /-- Widening 64×64→128 unsigned multiply row for `t`:
-BMI2 `mulx r64, r64, r/m64` on `.v3`, portable x86-64-v1 `mul r/m64` on `.base`. -/
+BMI2 `mulx r64, r64, r/m64` on `.modern`/`.avx512`, portable `mul r/m64` on `.base`. -/
 def mulWideOp (t : IsaTarget) : X86.Op :=
   if t.allowsBmi2 then X86.Op.mulxVRM .w64 else X86.Op.mulM .w64
 
@@ -70,12 +99,45 @@ theorem allowsOp_base_eq_isBase (o : X86.Op) :
 
 theorem mulWideOp_base : IsaTarget.base.mulWideOp = X86.Op.mulM .w64 := rfl
 
-theorem mulWideOp_v3 : IsaTarget.v3.mulWideOp = X86.Op.mulxVRM .w64 := rfl
+theorem mulWideOp_modern : IsaTarget.modern.mulWideOp = X86.Op.mulxVRM .w64 := rfl
+
+theorem mulWideOp_avx512 : IsaTarget.avx512.mulWideOp = X86.Op.mulxVRM .w64 := rfl
 
 theorem mulWideOp_base_isBase : IsaTarget.base.mulWideOp.isBase = true := rfl
 
 theorem mulWideOp_allows (t : IsaTarget) : t.allowsOp t.mulWideOp = true := by
   cases t <;> rfl
+
+/-- Bitmask for each modeled `X86.IsaTier` in a feature set. -/
+def tierBit : X86.IsaTier → UInt32
+  | .base => 0
+  | .ssse3 => 0x001
+  | .sse42 => 0x002
+  | .aesni => 0x004
+  | .pclmulqdq => 0x008
+  | .abm => 0x010
+  | .bmi1 => 0x020
+  | .bmi2 => 0x040
+  | .adx => 0x080
+  | .avx2 => 0x100
+
+/-- Exact bitmask of non-base hardware extensions used by an `X86.Instr`. -/
+def instrFeatures : X86.Instr → UInt32
+  | .op o _ => tierBit o.isaTier
+  | .fused p _ c _ => tierBit p.isaTier ||| tierBit c.isaTier
+  | .chain first rest => rest.foldl (fun acc r => acc ||| tierBit r.1.isaTier) (tierBit first.1.isaTier)
+  | .call _ | .callRuntime _ | .unwind _ => 0
+
+/-- Exact bitmask of non-base hardware extensions used by an `X86.Block`. -/
+def blockFeatures (b : X86.Block) : UInt32 :=
+  let bodyBits := b.instructions.toList.foldl (fun acc i => acc ||| instrFeatures i) 0
+  match b.terminator with
+  | .branch p .. => bodyBits ||| tierBit p.isaTier
+  | _ => bodyBits
+
+/-- Exact bitmask of non-base hardware extensions used by an `X86.Program`. -/
+def programFeatures (p : X86.Program) : UInt32 :=
+  p.blocks.toList.foldl (fun acc b => acc ||| blockFeatures b) 0
 
 /-! ### Admission of a typed x86 program
 
