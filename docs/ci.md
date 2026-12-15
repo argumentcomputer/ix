@@ -50,17 +50,13 @@ that only run them.
 
 ## Review and dependency gates
 
-The release and integration branches (`release/**`, `jcb/ixcc`)
-use the ready-PR job plan. Root and shared-package manifests must agree
-about checkouts, and the CertiFRI revision must agree with Cargo. The
-IxVM-C cache key comes from `.github/actions/ensure-ixvm-c/cache-hash.sh`
-for CI, nightly and the standalone action.
+Root and shared-package manifests must agree about checkouts, and the CertiFRI
+revision must agree with Cargo. The IxVM-C cache key comes from
+`.github/actions/ensure-ixvm-c/cache-hash.sh` for CI, nightly and the
+standalone action.
 
 The PR job lists changed trust anchors, prints the changed key lines and
-shows the old and new root lists for changed closure fixtures. The repository
-administrator must make code-owner review mandatory in branch protection
-and grant the team in `.github/CODEOWNERS` write access. A pattern in that
-file alone requests review and cannot prevent a merge.
+shows the old and new root lists for changed closure fixtures.
 
 ## Test tiers
 

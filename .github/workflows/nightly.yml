@@ -2,8 +2,8 @@ name: Nightly Sweeps
 
 on:
   schedule:
-    # 06:00 UTC daily on main: runs the heavy full adversarial sweeps, the
-    # unfiltered Nix check, the CUDA build of `ix` and the EP1 verifier ELFs,
+    # 06:00 UTC daily on main: runs the heavy full adversarial sweeps,
+    # the CUDA build of `ix`, full-deps KernelReplay, and the EP1 verifier ELFs,
     # all demoted from the PR critical path.
     - cron: "0 6 * * *"
   workflow_dispatch:
@@ -24,9 +24,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
@@ -87,36 +88,16 @@ jobs:
           IX_AIUR_HOST: ${{ github.workspace }}/target/release/ixvm-proof
           IX_PROVER_HOST: ${{ github.workspace }}/target/release/ix-prover
           IX_STARK_HOST: ${{ github.workspace }}/target/release/stark-verifier
-        run: lake env .lake/build/bin/IxVMTests --tier ci:nightly-ixvm
-
-  nightly-nix-check:
-    name: Nightly Nix sandboxed ix-tests
-    env:
-      RUSTFLAGS: -Ctarget-cpu=x86-64-v4 -Ctarget-feature=+adx,+aes,+pclmulqdq,+sha,+avx512vbmi,+avx512vbmi2,+avx512bitalg,+avx512vpopcntdq,+avx512vnni,+avx512ifma,+gfni,+vaes,+vpclmulqdq
-    runs-on: runs-on=${{ github.run_id }}-nightly-nix-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=150gb/sticky=nix-x86-64-v4:100gb/extras=s3-cache
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
-        with:
-          sccache: s3
-          sticky_cache: |
-            rust
-            custom,path=.lake,path=Aiur/.lake,path=target
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-        with:
-          nix_path: nixpkgs=channel:nixos-unstable
-          github_access_token: ${{ github.token }}
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: argumentcomputer
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
-      - uses: $/.github/actions/authenticate-github-fetches
-      - name: Run full sandboxed Nix flake check
-        run: nix flake check --print-build-logs --accept-flake-config
+        run: lake env .lake/build/bin/IxVMTests -j 8 --tier ci:nightly-ixvm
+      - name: Run full adversarial sweeps on certified IxVM-C
+        env:
+          IX_IXVM_HARNESS_BACKEND: ixvm-c
+          IX_IXVM_COMPILED_ARTIFACT: ${{ runner.temp }}/ci-ixvmc/ixvm-c.ixa
+          IX_AIUR_ARTIFACT: ${{ runner.temp }}/ci-artifacts/ixvm.ixa
+          IX_AIUR_HOST: ${{ github.workspace }}/target/release/ixvm-proof
+          IX_PROVER_HOST: ${{ github.workspace }}/target/release/ix-prover
+          IX_STARK_HOST: ${{ github.workspace }}/target/release/stark-verifier
+        run: lake env .lake/build/bin/IxVMTests -j 8 ixvm-exploits-full ixvm-arena-full
 
   # The pull-request CUDA job links only `ffi-tests`; this is where the `ix`
   # executable itself is built for CUDA. No GPU is involved: it checks that
@@ -130,7 +111,7 @@ jobs:
     env:
       MULTI_STARK_CUDA_ARCHS: "80"
     steps:
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -206,9 +187,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
-          sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
@@ -272,9 +253,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target

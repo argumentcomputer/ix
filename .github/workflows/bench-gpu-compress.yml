@@ -56,14 +56,14 @@ jobs:
     # The sticky disk caches `.lake` only, not Cargo `target/`: `g7e` (Intel)
     # and `g6e` (AMD Milan, no AVX-512) have different host CPU ISAs, so Rust
     # artifacts are rebuilt per host through the S3 sccache instead.
-    runs-on: runs-on=${{ github.run_id }}-gpu-bench-${{ github.run_attempt }}/family=${{ inputs.family }}/spot=false/image=ubuntu24-gpu-x64/volume=200gb/sticky=bench-gpu-compress-lake:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-gpu-bench-${{ github.run_attempt }}/family=${{ inputs.family }}/spot=false/image=ubuntu24-gpu-x64/volume=200gb/sticky=bench-gpu-compress-${{ inputs.target }}-lake:100gb/extras=s3-cache
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |

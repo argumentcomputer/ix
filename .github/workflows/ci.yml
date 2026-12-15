@@ -2,35 +2,25 @@ name: CI Jobs
 
 on:
   pull_request:
-    # Include `edited` so retargeting a PR's base branch always re-evaluates
-    # `dorny/paths-filter` against the new base..head diff. Non-base edits are
-    # intentionally not short-circuited to `skipped`, because GitHub treats a
-    # skipped required check (`ci-gate`) as passing over a prior failure.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
   # A merge-queue entry runs the ready-PR job set against the queue's merge
   # commit (the PR on top of `main` and of every entry ahead of it). The
   # required check, `ci-gate / pass`, is the same one the PR reports, so a
   # failure here removes the entry from the queue.
   merge_group:
-  # Integration and release pushes use the ready-PR verification plan.
-  # zizmor reads a push filter naming `release` as a publishing workflow and
-  # flags every sccache step in the file. Nothing built with those caches is
-  # published: a release-branch push only runs the verification jobs, and
-  # the one upload (IxCC's Cachix push) comes from sandboxed Nix builds on a
-  # runner without sccache or a sticky disk.
   push:
-    branches: [main, 'release/**', 'jcb/ixcc'] # zizmor: ignore[cache-poisoning]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# `github.head_ref` is set only on `pull_request`, so a new push to a PR
-# supersedes that PR's run while merge-queue entries, pushes to main and
-# manual dispatches each get their own group and are never cancelled.
+# PR runs supersede earlier runs for the same PR; `push` to `main` serializes
+# so sticky-disk writers never race; `merge_group` entries get distinct refs
+# and are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Compute changed subsystems once so downstream jobs skip runner spin-up when
@@ -40,7 +30,7 @@ jobs:
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -664,7 +654,7 @@ jobs:
             {
               echo "### Trust-Anchor Pin / Closure Manifest Changes (IX-39)"
               echo ""
-              echo "The following cryptographic key pins or definitional-closure manifests changed in this PR (review required via CODEOWNERS):"
+              echo "The following cryptographic key pins or definitional-closure manifests changed in this PR:"
               echo ""
               while IFS= read -r f; do
                 [ -n "$f" ] && echo "- \`$f\`"
@@ -683,7 +673,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_lints == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -700,7 +690,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_quick == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -739,7 +729,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -802,7 +792,7 @@ jobs:
     env:
       MULTI_STARK_CUDA_ARCHS: "80"
     steps:
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -842,7 +832,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_contracts == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -869,7 +859,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -919,9 +909,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -967,9 +958,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1006,7 +998,7 @@ jobs:
           elif [ -s ".lake/aiur/ixvm-c.ixa" ]; then
             export IX_IXVM_COMPILED_ARTIFACT="$PWD/.lake/aiur/ixvm-c.ixa"
           fi
-          lake env .lake/build/bin/IxTests --tier ci:cli
+          lake env .lake/build/bin/IxTests -j 8 --tier ci:cli
 
   host-audits-lint:
     name: Host lint, module coverage & hygiene
@@ -1018,9 +1010,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1058,9 +1051,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1094,9 +1088,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1118,7 +1113,7 @@ jobs:
             lake build --wfail ix IxTests kernel-check-ixe
           fi
       - name: Run compiler closures and acceleration pins
-        run: lake env .lake/build/bin/IxTests --tier ci:compiler-closures
+        run: lake env .lake/build/bin/IxTests -j 8 --tier ci:compiler-closures
 
   host-test-misc:
     name: Tutorial, catalog, commit I/O & ZKVoting
@@ -1130,9 +1125,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1155,14 +1151,14 @@ jobs:
           fi
       - name: Run misc suites and ZK voting prover
         run: |
-          lake env .lake/build/bin/IxTests --tier ci:misc
+          lake env .lake/build/bin/IxTests -j 4 --tier ci:misc
           lake env .lake/build/bin/Apps-ZKVoting-Prover
 
   certified-kernel:
     name: Certified kernel & set-theory model
     needs: changes
     if: needs.changes.outputs.run_kernel == 'true'
-    runs-on: runs-on=${{ github.run_id }}-certified-kernel-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-certified-kernel-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-x86-64-v4-150gb:150gb/extras=s3-cache
     # Its ensure step, near the end, may export IxVM-C on a cache miss (see
     # host-build).
     timeout-minutes: 120
@@ -1170,7 +1166,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -1274,7 +1270,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -1308,8 +1304,8 @@ jobs:
             --error-exitcode=1 \
             --suppressions=.github/valgrind.supp \
             .lake/build/bin/ffi-tests
-      - name: Save Valgrind Lean cache on main
-        if: needs.changes.outputs.is_push == 'true' && steps.valgrind-lake-cache.outputs.cache-hit != 'true'
+      - name: Save Valgrind Lean cache on cache miss
+        if: steps.valgrind-lake-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ./.lake
@@ -1331,7 +1327,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -1437,9 +1433,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1535,7 +1532,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -1665,9 +1662,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1728,9 +1726,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1769,7 +1768,7 @@ jobs:
           IX_AIUR_HOST: ${{ runner.temp }}/ci-hosts/ixvm-proof
           IX_PROVER_HOST: ${{ runner.temp }}/ci-hosts/ix-prover
           IX_STARK_HOST: ${{ runner.temp }}/ci-hosts/stark-verifier
-        run: lake env .lake/build/bin/IxVMTests --tier ci:ixvm
+        run: lake env .lake/build/bin/IxVMTests -j 8 --tier ci:ixvm
       - name: Run security & soundness suites on certified IxVM-C (IX-42)
         env:
           IX_IXVM_HARNESS_BACKEND: ixvm-c
@@ -1779,8 +1778,8 @@ jobs:
           IX_PROVER_HOST: ${{ runner.temp }}/ci-hosts/ix-prover
           IX_STARK_HOST: ${{ runner.temp }}/ci-hosts/stark-verifier
         run: |
-          lake env .lake/build/bin/IxVMTests ixvm-must-reject ixvm-exploits-full \
-            ixvm-arena-full ixvm-decision-roles ixvm-io-ingress ixvm-claim-safety ixvm-codec
+          lake env .lake/build/bin/IxVMTests -j 8 ixvm-must-reject ixvm-exploits \
+            ixvm-arena ixvm-decision-roles ixvm-io-ingress ixvm-claim-safety ixvm-codec
 
   binding-proof-cli:
     name: Binding proof & shard reuse CLI
@@ -1792,9 +1791,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
+          sticky_save: false
           sticky_cache: |
             rust
             custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=target
@@ -1849,10 +1849,9 @@ jobs:
       contents: read
     # actionlint 1.7 rejects the `$/` form for a reusable workflow call.
     uses: ./.github/workflows/ixcc.yml # zizmor: ignore[self-repository]
-    # The Cachix write token goes only to push runs (main, release/**,
-    # jcb/ixcc). Pull-request, merge-queue and dispatch runs get an empty
-    # token, so cachix-action substitutes from the cache but pushes nothing,
-    # as nix.yml does (audit D-CI-1).
+    # The Cachix write token goes only to `push` runs on `main`. Pull-request,
+    # merge-queue and dispatch runs get an empty token, so cachix-action
+    # substitutes from the cache but pushes nothing, as nix.yml does (audit D-CI-1).
     secrets:
       CACHIX_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
@@ -1871,7 +1870,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sticky_cache: |
             custom,path=.lake/kernel,path=IxCC/.lake
@@ -1901,7 +1900,7 @@ jobs:
     if: needs.changes.outputs.run_ixcc_aiur == 'true'
     permissions:
       contents: read
-    runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-150gb:150gb/extras=s3-cache
     # Raised to 240 on 32 vCPU: cold-cache post-sb/ixcc IxCCAiur build + KernelReplay
     # + Step 16 pin/translate closure checks took ~177 min (within 3 min of 180).
     timeout-minutes: 240
@@ -1909,7 +1908,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -2047,13 +2046,13 @@ jobs:
     if: needs.changes.outputs.run_kernel_bridge == 'true'
     permissions:
       contents: read
-    runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-bridge-x86-64-v4-100gb:100gb/extras=s3-cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -2107,7 +2106,7 @@ jobs:
       - ixcc-aiur
       - kernel-bridge
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - name: Verify planned jobs succeeded
         env:

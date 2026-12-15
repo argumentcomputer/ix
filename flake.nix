@@ -82,11 +82,9 @@
           craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
           # The Cargo files the workspace builds from.
           cargoSource = withoutIxcc (pkgs.lib.fileset.fromSource (craneLib.cleanCargoSource ./.));
-          # Profiles and PLONK Solidity verifier templates are embedded in the
-          # verifier/exporter via `include_bytes!` / `include_str!`; compression
-          # tests also read binary fixtures that Cargo's source filter does not retain.
+          # Profiles and PLONK/Groth16 Solidity verifier templates are embedded
+          # into `libix_ffi.a` at build time via `build.rs` / `include_str!`.
           compressionData = pkgs.lib.fileset.unions [
-            ./crates/proof-compression/tests/fixtures
             ./contracts/groth16/src/IxGroth16Verifier.sol
             ./contracts/plonk/src/PlonkVerifier.sol
             ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
@@ -94,17 +92,11 @@
             ./tools/ixvm-c.pin.json
             ./tools/frontend.certified-bindings.json
           ];
-          # Rust format, host-admission and kernel-boundary tests include
-          # immutable fixtures that cleanCargoSource does not retain by extension.
           src = pkgs.lib.fileset.toSource {
             root = ./.;
             fileset = pkgs.lib.fileset.unions [
               cargoSource
               compressionData
-              ./Tests/Fixtures/ixon
-              ./Tests/Fixtures/host-admission-v1
-              ./Tests/Fixtures/role-binding-v2
-              ./crates/ixon/tests/fixtures
             ];
           };
           # bindgen's libclang, shared by the Rust package build and the dev
@@ -121,16 +113,25 @@
           # without requiring AVX-512, which most Intel client CPUs lack). Every
           # machine builds the same store path, so local builds can substitute
           # CI's from Cachix.
+          #
+          # `cargoArtifacts` and `rustPkg` share identical package/target/feature
+          # flags and `doCheck = false` so `buildDepsOnly` builds `libix_ffi.a`'s
+          # dependency graph once (no duplicate `--all-targets` / `cargo test`
+          # compilation of dev-dependencies).
+          cargoExtraArgs =
+            "--locked --lib -p ix-ffi --features parallel"
+            + pkgs.lib.optionalString (!pkgs.stdenv.isDarwin) ",net";
           craneArgs =
             pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
               # Environment form of the `build.rustflags` key the config file sets (`x86_64-modern`)
               CARGO_BUILD_RUSTFLAGS = "-Ctarget-cpu=x86-64-v3 -Ctarget-feature=+adx,+aes,+pclmulqdq";
             }
             // {
-              inherit src;
+              inherit src cargoExtraArgs;
               pname = "ix";
               version = "0.5.0";
               strictDeps = true;
+              doCheck = false;
 
               # build.rs uses LEAN_SYSROOT to locate lean/lean.h for bindgen
               LEAN_SYSROOT = "${lean}";
@@ -147,30 +148,24 @@
                   pkgs.libiconv
                 ];
             };
-          # Build dependencies once with every host feature enabled so the
-          # `net` stack (tokio/iroh) is compiled and cached here, then shared
-          # by the package builds. CUDA remains opt-in and is compiled
-          # separately in CI with the CUDA toolkit available.
+          # Build dependencies once with the exact library target & features of
+          # `rustPkg`, skipping Crane's extra `cargo check --all-targets` pass.
+          # CUDA remains opt-in and is compiled separately in CI with the CUDA
+          # toolkit available.
           cargoArtifacts = craneLib.buildDepsOnly (
             craneArgs
             // {
-              cargoExtraArgs = "--locked -p ix-ffi --features parallel,net";
-              doCheck = false;
+              cargoCheckCommand = "true";
             }
           );
 
           # The archive the `ix` CLI links: the lakefile's `ix_rs_net` target,
           # with the iroh stack for `ix serve` / `ix connect`, which it skips
-          # on macOS. The library build links nothing, so it uses the same one.
-          # doCheck = false: package builds only compile. Clippy and the
-          # cargo tests run in CI Jobs' rust-test job, not in the flake.
+          # on macOS. Clippy and cargo tests run in CI Jobs' rust-test job.
           rustPkg = craneLib.buildPackage (
             craneArgs
             // {
               inherit cargoArtifacts;
-              cargoExtraArgs =
-                "--locked -p ix-ffi --features parallel" + pkgs.lib.optionalString (!pkgs.stdenv.isDarwin) ",net";
-              doCheck = false;
             }
           );
 
@@ -322,21 +317,11 @@
               mkdir -p .lake
               ln -sf ${lakePackageOverrides} .lake/package-overrides.json
             '';
-            # lean4-nix's installPhase excludes nested `.lake` directories,
-            # leaving out local path packages (`Aiur`, `IxVM`, `MultiStark`)
-            # whose `.olean`s live under `<pkg>/.lake/build/lib/lean` rather
-            # than top-level `.lake`. Preserve their `.lake` outputs so wrapped
-            # binaries can resolve them on `LEAN_PATH` at runtime.
-            postInstall = ''
-              if [ -d .lake/build/bin ]; then
-                cp -R .lake/build/bin $out
-              fi
-              for pkg in Aiur IxVM_A MultiStark; do
-                if [ -d "$pkg/.lake" ]; then
-                  mkdir -p "$out/$pkg"
-                  cp -rP "$pkg/.lake" "$out/$pkg/.lake"
-                fi
-              done
+            # Symlink the Crane-built static lib to where Lake expects Cargo to
+            # have left it
+            postConfigure = ''
+              mkdir -p target/release
+              ln -s ${rustPkg}/lib/libix_ffi.a target/release/
             '';
             buildInputs = [
               pkgs.gmp
@@ -345,14 +330,38 @@
             ];
           };
 
+          # Build the `Ix` library and both host CLIs (`ix`, `ixck`) in one
+          # derivation so nested local packages (`Aiur`, `IxVM_A`, `MultiStark`)
+          # and shared Lean/C objects are compiled once. Install only the built
+          # executables and runtime `.olean` trees (omitting sources and build
+          # intermediates) to keep `fixupPhase` and Cachix closures small.
           ixLib = lake2nix.mkPackage (
             lakeBuildArgs
             // {
               name = "Ix";
-              # `Ix:shared` would fetch the kernel package's shared facets, which
-              # import each other and cover the whole theory; executables compile
-              # the native objects of their own import closures instead.
               buildLibrary = false;
+              buildPhase = ''
+                runHook preBuild
+                lake build Ix ix ixck
+                runHook postBuild
+              '';
+              installPhase = ''
+                runHook preInstall
+                mkdir -p "$out/bin"
+                cp .lake/build/bin/ix .lake/build/bin/ixck "$out/bin/"
+                for dir in \
+                  .lake/build/lib/lean \
+                  .lake/kernel/lib/lean \
+                  Aiur/.lake/build/lib/lean \
+                  IxVM_A/.lake/build/lib/lean \
+                  MultiStark/.lake/build/lib/lean; do
+                  if [ -d "$dir" ]; then
+                    mkdir -p "$out/$dir"
+                    cp -R "$dir/." "$out/$dir/"
+                  fi
+                done
+                runHook postInstall
+              '';
             }
           );
           localPkgLeanPaths = drv: [
@@ -361,64 +370,28 @@
             "${drv}/MultiStark/.lake/build/lib/lean"
           ];
           leanPath = pkgs.lib.concatStringsSep ":" (
-            [ "${ixLib}/.lake/kernel/lib/lean" ]
+            [
+              "${ixLib}/.lake/build/lib/lean"
+              "${ixLib}/.lake/kernel/lib/lean"
+            ]
             ++ localPkgLeanPaths ixLib
-            ++ map (d: "${d}/.lake/build/lib/lean") ([ ixLib ] ++ builtins.attrValues lakeDeps)
+            ++ map (d: "${d}/.lake/build/lib/lean") (builtins.attrValues lakeDeps)
           );
           wrapBin =
-            drv: extraWrapperArgs:
-            pkgs.runCommand drv.name { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+            binName: drv: extraWrapperArgs:
+            pkgs.runCommand binName { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
               mkdir -p $out/bin
-              for f in ${drv}/bin/*; do
-                [ -x "$f" ] || continue
-                makeWrapper "$f" "$out/bin/$(basename "$f")" \
-                  --set LEAN_SYSROOT "${lean}" \
-                  --suffix LEAN_PATH : "${
-                    pkgs.lib.concatStringsSep ":" (
-                      [
-                        "${drv}/.lake/build/lib/lean"
-                        "${drv}/.lake/kernel/lib/lean"
-                      ]
-                      ++ localPkgLeanPaths drv
-                    )
-                  }:${leanPath}" ${pkgs.lib.escapeShellArgs extraWrapperArgs}
-              done
+              makeWrapper "${drv}/bin/${binName}" "$out/bin/${binName}" \
+                --set LEAN_SYSROOT "${lean}" \
+                --suffix LEAN_PATH : "${leanPath}" ${pkgs.lib.escapeShellArgs extraWrapperArgs}
             '';
-          # Symlink the Crane-built static lib to where Lake expects Cargo to
-          # have left it. Kept off `ixLib` (`buildLibrary = false`) so pure Lean
-          # compilation runs in parallel with `rustPkg` and is not invalidated by
-          # Rust edits.
-          rustPostConfigure = ''
-            mkdir -p target/release
-            ln -s ${rustPkg}/lib/libix_ffi.a target/release/
-          '';
-          # The CLI reuses ixLib's oleans. It imports Ix modules at run time, so
-          # it installs its workspace for `wrapBin`'s LEAN_PATH.
-          ixExecutable = lake2nix.mkPackage (
-            lakeBuildArgs
-            // {
-              lakeArtifacts = ixLib;
-              installArtifacts = true;
-              postConfigure = rustPostConfigure;
-              name = "ix";
-            }
-          );
           # Outside a checkout `ix verify` finds the multi-hop outer keys here.
-          ixCLI = wrapBin ixExecutable [
+          ixCLI = wrapBin "ix" ixLib [
             "--set-default"
             "IX_TILING2_OUTER_DIR"
             "${ep1Tiling2}"
           ];
-          ixckExecutable = lake2nix.mkPackage (
-            lakeBuildArgs
-            // {
-              lakeArtifacts = ixLib;
-              installArtifacts = true;
-              postConfigure = rustPostConfigure;
-              name = "ixck";
-            }
-          );
-          ixckCLI = wrapBin ixckExecutable [ ];
+          ixckCLI = wrapBin "ixck" ixLib [ ];
 
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
@@ -628,11 +601,13 @@
                 rm -f .lake/package-overrides.json
                 cp ${ixccPackageOverrides} .lake/package-overrides.json
               '';
-              postInstall = ''
-                if [ -d .lake/build/bin ]; then
-                  cp -R .lake/build/bin $out
-                fi
+              installPhase = ''
+                runHook preInstall
+                mkdir -p "$out/bin"
+                cp .lake/build/bin/ixcc "$out/bin/"
+                runHook postInstall
               '';
+              postInstall = "";
               meta.description = "IxCC certified Lean-to-x86-64 compiler CLI";
             }
           );
