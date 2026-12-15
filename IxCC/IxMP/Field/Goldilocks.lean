@@ -62,26 +62,41 @@ def toNat (a : Goldilocks) : Nat := a.val.toNat % modulus
 @[inline] def ofUInt64 (x : UInt64) : Goldilocks := ⟨canonicalizeU64 x⟩
 def ofNat (n : Nat) : Goldilocks := ⟨UInt64.ofNat (n % modulus)⟩
 
-/-- Addition modulo `p`, returning a canonical representative. -/
+/-- Addition modulo `p`, returning a canonical representative (no input canonicalization). -/
 @[inline] def add (a b : Goldilocks) : Goldilocks :=
-  let x := canonicalizeU64 a.val
-  let y := canonicalizeU64 b.val
-  let s := x + y
-  let c := addCarryOut x y 0
-  let r := if c < 1 then s else s + EPSILON
-  ⟨canonicalizeU64 r⟩
+  let s := a.val + b.val
+  let c := addCarryOut a.val b.val 0
+  if c < 1 then ⟨canonicalizeU64 s⟩
+  else
+    let r := s + EPSILON
+    let c2 := addCarryOut s EPSILON 0
+    if c2 < 1 then ⟨canonicalizeU64 r⟩
+    else ⟨r + EPSILON⟩
 
-/-- Subtraction modulo `p`, returning a canonical representative. -/
+/-- Subtraction modulo `p`, returning a canonical representative (no input canonicalization). -/
 @[inline] def sub (a b : Goldilocks) : Goldilocks :=
-  let x := canonicalizeU64 a.val
-  let y := canonicalizeU64 b.val
-  let d := x - y
-  ⟨if x < y then d - EPSILON else d⟩
+  let d := a.val - b.val
+  if a.val < b.val then
+    let r := d - EPSILON
+    ⟨if d < EPSILON then r - EPSILON else r⟩
+  else
+    ⟨canonicalizeU64 d⟩
 
 /-- Additive inverse modulo `p`, returning a canonical representative. -/
 @[inline] def neg (a : Goldilocks) : Goldilocks :=
   let x := canonicalizeU64 a.val
   ⟨if x < 1 then 0 else MOD_U64 - x⟩
+
+/-- Multiply by `3` modulo `p` via a single 64×64 wide product (`hi ∈ {0, 1, 2}`) and one
+`ε`-fold (`hi * 2^64 ≡ hi * ε`). Works unconditionally for non-canonical inputs. -/
+@[inline] def mul3 (a : Goldilocks) : Goldilocks :=
+  let hi := mulWideHi a.val 3
+  let lo := mulWideLo a.val 3
+  let t := hi * EPSILON
+  let s := lo + t
+  let c := addCarryOut lo t 0
+  if c < 1 then ⟨canonicalizeU64 s⟩
+  else ⟨s + EPSILON⟩
 
 /-- Reduce an arbitrary 128-bit integer `lo + hi * 2^64` modulo `p` via `ε`-folding:
 `lo + hi_lo * 2^64 + hi_hi * 2^96 ≡ lo - hi_hi + hi_lo * ε (mod p)`. -/
@@ -228,68 +243,178 @@ private theorem carry_zero_lt_one (c : UInt64) : (c < 1) ↔ c.toNat = 0 := by
   · intro h; have := UInt64.lt_iff_toNat_lt.mp h; have h1 : (1 : UInt64).toNat = 1 := rfl; omega
   · intro h; apply UInt64.lt_iff_toNat_lt.mpr; have h1 : (1 : UInt64).toNat = 1 := rfl; omega
 
-theorem canonical_add (a b : Goldilocks) : (add a b).Canonical := canonicalizeU64_lt _
-
-theorem toNat_add (a b : Goldilocks) : (add a b).toNat = (a.toNat + b.toNat) % modulus := by
-  unfold add toNat
+theorem add_spec (a b : Goldilocks) :
+    (add a b).Canonical ∧ (add a b).toNat = (a.toNat + b.toNat) % modulus := by
+  unfold add
   dsimp only
-  rw [canonicalizeU64_toNat, Nat.mod_mod]
-  have hx := canonicalizeU64_toNat a.val
-  have hy := canonicalizeU64_toNat b.val
-  have hxLt := canonicalizeU64_lt a.val
-  have hyLt := canonicalizeU64_lt b.val
-  have hc := addCarryOut_toNat (canonicalizeU64 a.val) (canonicalizeU64 b.val) 0
+  have haLt := UInt64.toNat_lt a.val
+  have hbLt := UInt64.toNat_lt b.val
+  have hc := addCarryOut_toNat a.val b.val 0
   rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at hc
-  by_cases hlt : addCarryOut (canonicalizeU64 a.val) (canonicalizeU64 b.val) 0 < 1
-  · rw [ite_eq_left hlt, UInt64.toNat_add]
+  by_cases hlt : addCarryOut a.val b.val 0 < 1
+  · rw [ite_eq_left hlt]
     have hc0 := (carry_zero_lt_one _).mp hlt
     rw [hc0] at hc
-    have hsum : (canonicalizeU64 a.val).toNat + (canonicalizeU64 b.val).toNat < 2 ^ 64 := by omega
-    rw [Nat.mod_eq_of_lt hsum, hx, hy]
-  · rw [ite_eq_right hlt, UInt64.toNat_add, UInt64.toNat_add, epsilon_toNat]
-    have hcNe : (addCarryOut (canonicalizeU64 a.val) (canonicalizeU64 b.val) 0).toNat ≠ 0 :=
-      mt (carry_zero_lt_one _).mpr hlt
-    have hsum : 2 ^ 64 ≤ (canonicalizeU64 a.val).toNat + (canonicalizeU64 b.val).toNat := by omega
-    rw [hx, hy] at hsum ⊢
-    rw [hx] at hxLt; rw [hy] at hyLt
-    dsimp only [modulus, goldilocksMod] at hxLt hyLt hsum ⊢
+    have hsum : a.val.toNat + b.val.toNat < 2 ^ 64 := by omega
+    refine ⟨canonicalizeU64_lt _, ?_⟩
+    unfold toNat
+    rw [canonicalizeU64_toNat, Nat.mod_mod, UInt64.toNat_add, Nat.mod_eq_of_lt hsum, Nat.add_mod]
+  · rw [ite_eq_right hlt]
+    have hcNe := mt (carry_zero_lt_one _).mpr hlt
+    have hsum : 2 ^ 64 ≤ a.val.toNat + b.val.toNat := by omega
+    generalize hs : a.val + b.val = s
+    have hsN : s.toNat = a.val.toNat + b.val.toNat - 2 ^ 64 := by
+      rw [← hs, UInt64.toNat_add]; omega
+    have hsLt := UInt64.toNat_lt s
+    have hc2 := addCarryOut_toNat s EPSILON 0
+    rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero, epsilon_toNat] at hc2
+    by_cases hlt2 : addCarryOut s EPSILON 0 < 1
+    · rw [ite_eq_left hlt2]
+      have hc2z := (carry_zero_lt_one _).mp hlt2
+      rw [hc2z] at hc2
+      have hsum2 : s.toNat + (2 ^ 32 - 1) < 2 ^ 64 := by omega
+      refine ⟨by unfold Canonical; dsimp only; exact canonicalizeU64_lt (s + EPSILON), ?_⟩
+      unfold toNat
+      dsimp only
+      rw [canonicalizeU64_toNat, Nat.mod_mod, UInt64.toNat_add, epsilon_toNat,
+        Nat.mod_eq_of_lt hsum2, ← Nat.add_mod]
+      dsimp only [modulus, goldilocksMod]
+      omega
+    · rw [ite_eq_right hlt2]
+      have hc2Ne := mt (carry_zero_lt_one _).mpr hlt2
+      have hsum2 : 2 ^ 64 ≤ s.toNat + (2 ^ 32 - 1) := by omega
+      have hrN : (s + EPSILON).toNat = s.toNat + (2 ^ 32 - 1) - 2 ^ 64 := by
+        rw [UInt64.toNat_add, epsilon_toNat]; omega
+      have hfinN : (s + EPSILON + EPSILON).toNat = s.toNat + 2 * (2 ^ 32 - 1) - 2 ^ 64 := by
+        rw [UInt64.toNat_add, hrN, epsilon_toNat]; omega
+      have hcan : (⟨s + EPSILON + EPSILON⟩ : Goldilocks).Canonical := by
+        unfold Canonical; dsimp only; rw [hfinN]
+        dsimp only [modulus, goldilocksMod]; omega
+      refine ⟨hcan, ?_⟩
+      rw [toNat_eq_val_of_canonical hcan]
+      dsimp only
+      rw [hfinN]
+      unfold toNat
+      rw [← Nat.add_mod]
+      dsimp only [modulus, goldilocksMod]
+      omega
+
+theorem canonical_add (a b : Goldilocks) : (add a b).Canonical := (add_spec a b).1
+
+theorem toNat_add (a b : Goldilocks) : (add a b).toNat = (a.toNat + b.toNat) % modulus :=
+  (add_spec a b).2
+
+theorem sub_spec (a b : Goldilocks) :
+    (sub a b).Canonical ∧ (sub a b).toNat = (a.toNat + modulus - b.toNat) % modulus := by
+  unfold sub
+  dsimp only
+  have haLt := UInt64.toNat_lt a.val
+  have hbLt := UInt64.toNat_lt b.val
+  have haMod : a.toNat = a.val.toNat % modulus := rfl
+  have hbMod : b.toNat = b.val.toNat % modulus := rfl
+  by_cases hlt : a.val < b.val
+  · rw [ite_eq_left hlt]
+    have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
+    let d := a.val - b.val
+    have hdN : d.toNat = 2 ^ 64 - b.val.toNat + a.val.toNat := by
+      dsimp only [d]; rw [UInt64.toNat_sub]; omega
+    by_cases hdLt : d < EPSILON
+    · rw [ite_eq_left hdLt]
+      have hdLt' : d.toNat < 2 ^ 32 - 1 := by
+        rw [← epsilon_toNat]; exact UInt64.lt_iff_toNat_lt.mp hdLt
+      have hrN : (d - EPSILON - EPSILON).toNat =
+          2 ^ 64 + d.toNat - 2 * (2 ^ 32 - 1) := by
+        rw [UInt64.toNat_sub, UInt64.toNat_sub, epsilon_toNat]; omega
+      have hcan : (⟨d - EPSILON - EPSILON⟩ : Goldilocks).Canonical := by
+        unfold Canonical; dsimp only; rw [hrN]
+        dsimp only [modulus, goldilocksMod]; omega
+      refine ⟨hcan, ?_⟩
+      rw [toNat_eq_val_of_canonical hcan]
+      dsimp only
+      rw [hrN, haMod, hbMod]
+      dsimp only [modulus, goldilocksMod]
+      omega
+    · rw [ite_eq_right hdLt]
+      have hdGe' : 2 ^ 32 - 1 ≤ d.toNat := by
+        have := mt UInt64.lt_iff_toNat_lt.mpr hdLt; rw [epsilon_toNat] at this; omega
+      have hrN : (d - EPSILON).toNat = d.toNat - (2 ^ 32 - 1) := by
+        rw [UInt64.toNat_sub, epsilon_toNat]; omega
+      have hcan : (⟨d - EPSILON⟩ : Goldilocks).Canonical := by
+        unfold Canonical; dsimp only; rw [hrN]
+        dsimp only [modulus, goldilocksMod]; omega
+      refine ⟨hcan, ?_⟩
+      rw [toNat_eq_val_of_canonical hcan]
+      dsimp only
+      rw [hrN, haMod, hbMod]
+      dsimp only [modulus, goldilocksMod]
+      omega
+  · rw [ite_eq_right hlt]
+    have hge' := mt UInt64.lt_iff_toNat_lt.mpr hlt
+    refine ⟨canonicalizeU64_lt _, ?_⟩
+    unfold toNat
+    rw [canonicalizeU64_toNat, Nat.mod_mod, UInt64.toNat_sub]
+    dsimp only [modulus, goldilocksMod]
     omega
 
-theorem canonical_sub (a b : Goldilocks) : (sub a b).Canonical := by
-  unfold Canonical sub
-  dsimp only
-  have hxLt := canonicalizeU64_lt a.val
-  have hyLt := canonicalizeU64_lt b.val
-  by_cases hlt : canonicalizeU64 a.val < canonicalizeU64 b.val
-  · have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
-    rw [ite_eq_left hlt, UInt64.toNat_sub, UInt64.toNat_sub, epsilon_toNat]
-    dsimp only [modulus, goldilocksMod] at hxLt hyLt ⊢
-    omega
-  · have hge' := mt UInt64.lt_iff_toNat_lt.mpr hlt
-    rw [ite_eq_right hlt, UInt64.toNat_sub]
-    dsimp only [modulus, goldilocksMod] at hxLt hyLt ⊢
-    omega
+theorem canonical_sub (a b : Goldilocks) : (sub a b).Canonical := (sub_spec a b).1
 
 theorem toNat_sub (a b : Goldilocks) :
-    (sub a b).toNat = (a.toNat + modulus - b.toNat) % modulus := by
-  rw [toNat_eq_val_of_canonical (canonical_sub a b)]
-  unfold sub toNat
+    (sub a b).toNat = (a.toNat + modulus - b.toNat) % modulus :=
+  (sub_spec a b).2
+
+theorem mul3_spec (a : Goldilocks) :
+    (mul3 a).Canonical ∧ (mul3 a).toNat = (3 * a.toNat) % modulus := by
+  unfold mul3
   dsimp only
-  have hx := canonicalizeU64_toNat a.val
-  have hy := canonicalizeU64_toNat b.val
-  have hxLt := canonicalizeU64_lt a.val
-  have hyLt := canonicalizeU64_lt b.val
-  by_cases hlt : canonicalizeU64 a.val < canonicalizeU64 b.val
-  · have hlt' := UInt64.lt_iff_toNat_lt.mp hlt
-    rw [ite_eq_left hlt, UInt64.toNat_sub, UInt64.toNat_sub, epsilon_toNat, hx, hy]
-    rw [hx] at hlt' hxLt; rw [hy] at hlt' hyLt
-    dsimp only [modulus, goldilocksMod] at hxLt hyLt hlt' ⊢
+  have haLt := UInt64.toNat_lt a.val
+  let lo := mulWideLo a.val 3
+  let hi := mulWideHi a.val 3
+  have hp : lo.toNat + hi.toNat * 2 ^ 64 = a.val.toNat * 3 := by
+    have h := mulWide_spec a.val 3
+    rw [show (3 : UInt64).toNat = 3 from rfl] at h
+    exact h
+  have hloLt := UInt64.toNat_lt lo
+  have hhiLt : hi.toNat ≤ 2 := by omega
+  let t := hi * EPSILON
+  have htN : t.toNat = hi.toNat * (2 ^ 32 - 1) := by
+    dsimp only [t]; rw [UInt64.toNat_mul, epsilon_toNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hc := addCarryOut_toNat lo t 0
+  rw [show carryOf (0 : UInt64).toNat = 0 from rfl, Nat.add_zero] at hc
+  by_cases hlt : addCarryOut lo t 0 < 1
+  · rw [ite_eq_left hlt]
+    have hc0 := (carry_zero_lt_one _).mp hlt
+    rw [hc0] at hc
+    have hsum : lo.toNat + t.toNat < 2 ^ 64 := by omega
+    refine ⟨canonicalizeU64_lt (lo + t), ?_⟩
+    unfold toNat
+    dsimp only
+    rw [canonicalizeU64_toNat, Nat.mod_mod, UInt64.toNat_add, Nat.mod_eq_of_lt hsum,
+      Nat.mul_mod_mod]
+    dsimp only [modulus, goldilocksMod]
     omega
-  · have hge' := mt UInt64.lt_iff_toNat_lt.mpr hlt
-    rw [ite_eq_right hlt, UInt64.toNat_sub, hx, hy]
-    rw [hx] at hge' hxLt; rw [hy] at hge' hyLt
-    dsimp only [modulus, goldilocksMod] at hxLt hyLt hge' ⊢
+  · rw [ite_eq_right hlt]
+    have hcNe := mt (carry_zero_lt_one _).mpr hlt
+    have hsum : 2 ^ 64 ≤ lo.toNat + t.toNat := by omega
+    have hsN : (lo + t).toNat = lo.toNat + t.toNat - 2 ^ 64 := by
+      rw [UInt64.toNat_add]; omega
+    have hfinN : (lo + t + EPSILON).toNat = lo.toNat + t.toNat + (2 ^ 32 - 1) - 2 ^ 64 := by
+      rw [UInt64.toNat_add, hsN, epsilon_toNat]; omega
+    have hcan : (⟨lo + t + EPSILON⟩ : Goldilocks).Canonical := by
+      unfold Canonical; dsimp only; rw [hfinN]
+      dsimp only [modulus, goldilocksMod]; omega
+    refine ⟨hcan, ?_⟩
+    rw [toNat_eq_val_of_canonical hcan]
+    dsimp only
+    rw [hfinN]
+    unfold toNat
+    rw [Nat.mul_mod_mod]
+    dsimp only [modulus, goldilocksMod]
     omega
+
+theorem canonical_mul3 (a : Goldilocks) : (mul3 a).Canonical := (mul3_spec a).1
+
+theorem toNat_mul3 (a : Goldilocks) : (mul3 a).toNat = (3 * a.toNat) % modulus :=
+  (mul3_spec a).2
 
 theorem canonical_neg (a : Goldilocks) : (neg a).Canonical := by
   unfold Canonical neg

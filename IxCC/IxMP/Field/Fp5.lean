@@ -55,9 +55,9 @@ def IsNonZero (a : Fp5) : Prop :=
 @[inline] def ofBase (x : Goldilocks) : Fp5 :=
   ⟨x.canonicalize, Goldilocks.zero, Goldilocks.zero, Goldilocks.zero, Goldilocks.zero⟩
 
-/-- Multiply a Goldilocks element by `3` (two additions, zero multiplies). -/
+/-- Multiply a Goldilocks element by `3` via `Goldilocks.mul3`. -/
 @[inline] def mul3 (x : Goldilocks) : Goldilocks :=
-  Goldilocks.add x (Goldilocks.add x x)
+  Goldilocks.mul3 x
 
 /-- Addition in `Fp5`. -/
 @[inline] def add (a b : Fp5) : Fp5 :=
@@ -278,10 +278,9 @@ theorem canonical_mulBase (s : Goldilocks) (a : Fp5) : (mulBase s a).Canonical :
 
 theorem canonical_mulX (a : Fp5) : (mulX a).Canonical := by
   unfold mulX mul3 Canonical; dsimp only
-  refine ⟨?_, Goldilocks.canonical_canonicalize a.c0,
+  exact ⟨Goldilocks.canonical_mul3 a.c4, Goldilocks.canonical_canonicalize a.c0,
     Goldilocks.canonical_canonicalize a.c1, Goldilocks.canonical_canonicalize a.c2,
     Goldilocks.canonical_canonicalize a.c3⟩
-  apply Goldilocks.canonical_add
 
 theorem canonical_mul (a b : Fp5) : (mul a b).Canonical := by
   unfold mul mulC0 reduceAcc160 Canonical; dsimp only
@@ -325,13 +324,11 @@ theorem ext_of_toNat {a b : Fp5} (ha : a.Canonical) (hb : b.Canonical)
   · exact eq_of_toNat_eq ha.2.2.2.1 hb.2.2.2.1 h3
   · exact eq_of_toNat_eq ha.2.2.2.2 hb.2.2.2.2 h4
 
-theorem toNat_mul3 (x : Goldilocks) : (mul3 x).toNat = (3 * x.toNat) % modulus := by
-  unfold mul3
-  rw [Goldilocks.toNat_add, Goldilocks.toNat_add, Nat.add_mod_mod,
-    show x.toNat + (x.toNat + x.toNat) = 3 * x.toNat by omega]
+theorem toNat_mul3 (x : Goldilocks) : (mul3 x).toNat = (3 * x.toNat) % modulus :=
+  Goldilocks.toNat_mul3 x
 
-theorem canonical_mul3 (x : Goldilocks) : (mul3 x).Canonical := by
-  unfold mul3; exact Goldilocks.canonical_add x (Goldilocks.add x x)
+theorem canonical_mul3 (x : Goldilocks) : (mul3 x).Canonical :=
+  Goldilocks.canonical_mul3 x
 
 theorem mul3_eq_mul (x : Goldilocks) : mul3 x = Goldilocks.mul ⟨3⟩ x := by
   apply eq_of_toNat_eq (canonical_mul3 x) (Goldilocks.canonical_mul ⟨3⟩ x)

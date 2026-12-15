@@ -58,9 +58,33 @@ private def glVecs : List Goldilocks :=
 #guard glVecs.all fun a =>
   let negR := Goldilocks.neg a
   let sqrR := Goldilocks.sqr a
+  let m3R := Goldilocks.mul3 a
   negR.val.toNat < glP &&
   Goldilocks.add a negR == Goldilocks.zero &&
-  sqrR == Goldilocks.mul a a
+  sqrR == Goldilocks.mul a a &&
+  m3R.val.toNat < glP &&
+  m3R.val.toNat == (3 * a.toNat) % glP &&
+  m3R == Goldilocks.mul ⟨3⟩ a &&
+  Fp5.mul3 a == m3R
+
+#guard
+  let m : Goldilocks := ⟨u64Max⟩
+  let p : Goldilocks := ⟨Goldilocks.MOD_U64⟩
+  let z : Goldilocks := Goldilocks.zero
+  let a1 := Goldilocks.add m m
+  let a2 := Goldilocks.add p p
+  let s1 := Goldilocks.sub m z
+  let s2 := Goldilocks.sub z m
+  let s3 := Goldilocks.sub z p
+  let s4 := Goldilocks.sub z ⟨Goldilocks.MOD_U64 + 1⟩
+  let m3 := Goldilocks.mul3 m
+  a1.val.toNat < glP && a1.val.toNat == (m.toNat + m.toNat) % glP &&
+  a2 == z &&
+  s1.val.toNat < glP && s1.val.toNat == m.toNat &&
+  s2.val.toNat < glP && s2.val.toNat == (glP - m.toNat) % glP &&
+  s3 == z &&
+  s4.val.toNat == glP - 1 &&
+  m3.val.toNat < glP && m3.val.toNat == (3 * m.toNat) % glP
 
 #guard Goldilocks.inv Goldilocks.zero == Goldilocks.zero
 
