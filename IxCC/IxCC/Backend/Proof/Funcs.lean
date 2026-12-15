@@ -142,18 +142,65 @@ theorem xl_func {p : Lir.Program} {q : VProgram} {env : Xl.Env} {outs : List All
   obtain ⟨xf, hxf, hc', hp'⟩ := validate_func hv hvf
   exact ⟨xf, hxf, hc'.trans hc, hp'.trans (by rw [hp])⟩
 
+private theorem selectFor_func_with (t : Select.IsaTarget) {p : Lir.Program} {q : VProgram}
+    (h : (do let (funcs, _) ← (Select.selectFuncs false p.funcs.toList.zipIdx).run {}
+             return Select.retarget t (Select.Vec16.optProgramWith t
+               { funcs := funcs.toArray, main := p.main })) = .ok q)
+    {g : Lir.FunId} {f : Lir.Func} (hf : p.funcs[g]? = some f) :
+    ∃ vf, q.funcs[g]? = some vf ∧ vf.conv = f.conv ∧ vf.params = f.params := by
+  cases hr : (Select.selectFuncs false p.funcs.toList.zipIdx).run ∅ with
+  | error e => rw [hr] at h; cases h
+  | ok r =>
+    obtain ⟨fs, _⟩ := r
+    rw [hr] at h
+    simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    have hps := Select.Proof.progSel_of_funcs hr
+    obtain ⟨vf₀, D, hvf₀, hsel⟩ := hps.func g f hf
+    have hlt : g < fs.length := (Array.getElem?_eq_some_iff.mp hvf₀).1
+    have hval : fs[g] = vf₀ := (Array.getElem?_eq_some_iff.mp hvf₀).2
+    have hk : p.funcs.toList.zipIdx[g]? = some (f, g) := by
+      rw [List.getElem?_zipIdx, Array.getElem?_toList, hf]; simp
+    obtain ⟨xf, hxf, hc⟩ := selectFuncs_conv hr g f g hk
+    have hxEq : xf = vf₀ := by
+      have hxf' : fs[g]? = some xf := hxf
+      rw [List.getElem?_eq_getElem hlt] at hxf'
+      exact (Option.some.inj hxf').symm.trans hval
+    subst hxEq
+    have hopt := Select.Proof.Vec16.optFuncWith_spec t xf
+    have hvf : (Select.retarget t (Select.Vec16.optProgramWith t
+        { funcs := fs.toArray, main := p.main })).funcs[g]? =
+        some (Select.retargetFunc t (Select.Vec16.optFuncWith t xf)) := by
+      rw [Select.Proof.retarget_getElem?]
+      have hlt1 : g < (Select.Vec16.optProgramWith t { funcs := fs.toArray, main := p.main }).funcs.size := by
+        simp [Select.Vec16.optProgramWith, hlt]
+      rw [Array.getElem?_eq_getElem hlt1]
+      simp [Select.Vec16.optProgramWith, hval]
+    exact ⟨Select.retargetFunc t (Select.Vec16.optFuncWith t xf), hvf,
+      (Select.Proof.retargetFunc_conv t _).trans (hopt.conv.trans hc),
+      (Select.Proof.retargetFunc_params t _).trans (hopt.params.trans hsel.params)⟩
+
 /-- Selection for a target keeps each function's convention and parameters. -/
 theorem selectFor_func {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram}
     (h : Select.selectFor isa p = .ok q) {g : Lir.FunId} {f : Lir.Func} (hf : p.funcs[g]? = some f) :
     ∃ vf, q.funcs[g]? = some vf ∧ vf.conv = f.conv ∧ vf.params = f.params := by
-  obtain ⟨q₀, hs, rfl⟩ := Select.Proof.selectFor_spec h
-  obtain ⟨vf₀, hvf₀, hc, hp⟩ := select_func hs hf
   cases isa with
-  | none => exact ⟨vf₀, hvf₀, hc, hp⟩
+  | none => exact select_func h hf
   | some t =>
-    refine ⟨Select.retargetFunc t vf₀, ?_, (Select.Proof.retargetFunc_conv t vf₀).trans hc,
-      (Select.Proof.retargetFunc_params t vf₀).trans hp⟩
-    simp [Select.Proof.retargetOpt, Select.Proof.retarget_getElem?, hvf₀]
+    cases t with
+    | base =>
+      simp only [Select.selectFor, Except.map] at h
+      cases hs : Select.select p with
+      | error e => simp [hs] at h
+      | ok q₀ =>
+        simp only [hs, Except.ok.injEq] at h
+        subst h
+        obtain ⟨vf₀, hvf₀, hc, hp⟩ := select_func hs hf
+        refine ⟨Select.retargetFunc .base vf₀, ?_, (Select.Proof.retargetFunc_conv .base vf₀).trans hc,
+          (Select.Proof.retargetFunc_params .base vf₀).trans hp⟩
+        simp [Select.Proof.retarget_getElem?, hvf₀]
+    | modern => exact selectFor_func_with .modern h hf
+    | avx512 => exact selectFor_func_with .avx512 h hf
 
 /-- `xl_func` for selection for a target (`Select.selectFor`). -/
 theorem xl_funcFor {isa : Option Select.IsaTarget} {p : Lir.Program} {q : VProgram} {env : Xl.Env}

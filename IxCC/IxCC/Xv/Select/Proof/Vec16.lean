@@ -1647,4 +1647,89 @@ theorem optProgram_sim (q : VProgram) (args : List Word) (mem : Memory) (ctx : W
     · exact ⟨k, by rw [optProgram_eval_eq q hst]; exact .refl (fun _ => rfl)⟩
   timeout k hk := .inl ((optProgram_eval_eq q (by dsimp only [id] at hk; rw [hk]; exact nofun)).trans hk)
 
+theorem optFuncWith_spec (isa : IsaTarget) (f : Func VReg) : FuncOpt f (optFuncWith isa f) :=
+  let f1 := optFuncLinear f
+  let f2 := Select.SinkJump.optFunc f1
+  let f3 := Select.RegSimd.optFuncWith isa f2
+  let f4 := Select.RegSimdMulti.optFunc f3
+  let f5 := Select.RegSimdU8.optFunc f4
+  let f6 := Select.RegSimdU64.optFunc f5
+  let f7 := Select.LoopXmm.optFunc f6
+  let f8 := Select.CarryChain.optFunc f7
+  let h1 := optFuncLinear_spec f
+  let h2 := SinkJump.optFunc_spec f1
+  let h3 := RegSimd.optFuncWith_spec isa f2
+  let h4 := RegSimdMulti.optFunc_spec f3
+  let h5 := RegSimdU8.optFunc_spec f4
+  let h6 := RegSimdU64.optFunc_spec f5
+  let h7 := LoopXmm.optFunc_spec f6
+  let h8 := CarryChain.optFunc_spec f7
+  let h9 := Schedule.optFunc_spec f8
+  ⟨h9.1.trans (h8.1.trans (h7.1.trans (h6.1.trans (h5.1.trans (h4.1.trans (h3.1.trans (h2.1.trans h1.params))))))),
+   h9.2.1.trans (h8.2.1.trans (h7.2.1.trans (h6.2.1.trans (h5.2.1.trans (h4.2.1.trans (h3.2.1.trans (h2.2.1.trans h1.results))))))),
+   h9.2.2.trans (h8.2.2.trans (h7.2.2.trans (h6.2.2.trans (h5.2.2.trans (h4.2.2.trans (h3.2.2.trans (h2.2.2.trans h1.conv)))))))⟩
+
+private theorem optProgramWith_eq_compose (isa : IsaTarget) (q : VProgram) :
+    optProgramWith isa q =
+      Select.Schedule.optProgram
+        (Select.CarryChain.optProgram
+          (Select.LoopXmm.optProgram
+            (Select.RegSimdU64.optProgram
+              (Select.RegSimdU8.optProgram
+                (Select.RegSimdMulti.optProgram
+                  (Select.RegSimd.optProgramWith isa
+                    (Select.SinkJump.optProgram
+                      (optProgramLinear q)))))))) := by
+  cases q with
+  | mk funcs main =>
+    simp only [optProgramWith, Select.Schedule.optProgram, Select.CarryChain.optProgram,
+      Select.LoopXmm.optProgram, Select.RegSimdU64.optProgram, Select.RegSimdU8.optProgram,
+      Select.RegSimdMulti.optProgram, Select.RegSimd.optProgramWith, Select.SinkJump.optProgram,
+      optProgramLinear]
+    refine congrArg (fun fs => ({ funcs := fs, main := main } : VProgram)) ?_
+    apply Array.ext'
+    simp only [List.map_map, Function.comp_def]
+    exact List.map_congr_left fun _ _ => rfl
+
+theorem optProgramWith_eval_eq (isa : IsaTarget) (q : VProgram) {k : Nat} {args : List Word}
+    {mem : Memory} {ctx : Word} (hk : Xv.eval q k args mem ctx ≠ .stuck) :
+    Xv.eval (optProgramWith isa q) k args mem ctx = Xv.eval q k args mem ctx := by
+  rw [optProgramWith_eq_compose]
+  let q1 := optProgramLinear q
+  let q2 := Select.SinkJump.optProgram q1
+  let q3 := Select.RegSimd.optProgramWith isa q2
+  let q4 := Select.RegSimdMulti.optProgram q3
+  let q5 := Select.RegSimdU8.optProgram q4
+  let q6 := Select.RegSimdU64.optProgram q5
+  let q7 := Select.LoopXmm.optProgram q6
+  let q8 := Select.CarryChain.optProgram q7
+  have h1 := optProgramLinear_eval_eq q hk
+  have hk1 : Xv.eval q1 k args mem ctx ≠ .stuck := by rwa [h1]
+  have h2 := (SinkJump.optProgram_eval_eq q1 hk1).trans h1
+  have hk2 : Xv.eval q2 k args mem ctx ≠ .stuck := by rwa [h2]
+  have h3 := (RegSimd.optProgramWith_eval_eq isa q2 hk2).trans h2
+  have hk3 : Xv.eval q3 k args mem ctx ≠ .stuck := by rwa [h3]
+  have h4 := (RegSimdMulti.optProgram_eval_eq q3 hk3).trans h3
+  have hk4 : Xv.eval q4 k args mem ctx ≠ .stuck := by rwa [h4]
+  have h5 := (RegSimdU8.optProgram_eval_eq q4 hk4).trans h4
+  have hk5 : Xv.eval q5 k args mem ctx ≠ .stuck := by rwa [h5]
+  have h6 := (RegSimdU64.optProgram_eval_eq q5 hk5).trans h5
+  have hk6 : Xv.eval q6 k args mem ctx ≠ .stuck := by rwa [h6]
+  have h7 := (LoopXmm.optProgram_eval_eq q6 hk6).trans h6
+  have hk7 : Xv.eval q7 k args mem ctx ≠ .stuck := by rwa [h7]
+  have h8 := (CarryChain.optProgram_eval_eq q7 hk7).trans h7
+  have hk8 : Xv.eval q8 k args mem ctx ≠ .stuck := by rwa [h8]
+  exact (Schedule.optProgram_eval_eq q8 hk8).trans h8
+
+theorem optProgramWith_sim (isa : IsaTarget) (q : VProgram) (args : List Word)
+    (mem : Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval q k args mem ctx)
+      (fun k => Xv.eval (optProgramWith isa q) k args mem ctx) where
+  forward k _ := by
+    by_cases hst : Xv.eval q k args mem ctx = .stuck
+    · exact ⟨0, hst ▸ .stuck⟩
+    · exact ⟨k, by rw [optProgramWith_eval_eq isa q hst]; exact .refl (fun _ => rfl)⟩
+  timeout k hk :=
+    .inl ((optProgramWith_eval_eq isa q (by dsimp only [id] at hk; rw [hk]; exact nofun)).trans hk)
+
 end IxCC.Xv.Select.Proof.Vec16

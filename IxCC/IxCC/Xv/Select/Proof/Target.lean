@@ -104,30 +104,95 @@ theorem retargetOpt_sim (isa : Option IsaTarget) (p : VProgram) (args : List Wor
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some t => exact retarget_sim t p args mem ctx
 
-theorem selectFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
-    (h : selectFor isa p = .ok q) : ∃ q₀, select p = .ok q₀ ∧ q = retargetOpt isa q₀ := by
+/-- The post-selection pipeline of an optional target applied to a raw selected program. -/
+def postSelectOpt : Option IsaTarget → VProgram → VProgram
+  | none, q => Vec16.optProgram q
+  | some .base, q => retarget .base (Vec16.optProgram q)
+  | some t, q => retarget t (Vec16.optProgramWith t q)
+
+theorem postSelectOpt_sim (isa : Option IsaTarget) (p : VProgram) (args : List Word)
+    (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => Xv.eval p k args mem ctx)
+      (fun k => Xv.eval (postSelectOpt isa p) k args mem ctx) := by
   cases isa with
-  | none => exact ⟨q, h, rfl⟩
+  | none => exact Vec16.optProgram_sim p args mem ctx
   | some t =>
-      simp only [selectFor, Except.map] at h
-      cases hs : select p with
-      | error e => simp [hs] at h
-      | ok q₀ => simp [hs] at h; exact ⟨q₀, rfl, h.symm⟩
+      cases t with
+      | base =>
+          exact (Sem.Sim.comp (Xv.eval_mono (retarget .base (Vec16.optProgram p)) args mem ctx)
+            (Vec16.optProgram_sim p args mem ctx)
+            (retarget_sim .base (Vec16.optProgram p) args mem ctx)).mono
+            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      | modern =>
+          exact (Sem.Sim.comp
+            (Xv.eval_mono (retarget .modern (Vec16.optProgramWith .modern p)) args mem ctx)
+            (Vec16.optProgramWith_sim .modern p args mem ctx)
+            (retarget_sim .modern (Vec16.optProgramWith .modern p) args mem ctx)).mono
+            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+      | avx512 =>
+          exact (Sem.Sim.comp
+            (Xv.eval_mono (retarget .avx512 (Vec16.optProgramWith .avx512 p)) args mem ctx)
+            (Vec16.optProgramWith_sim .avx512 p args mem ctx)
+            (retarget_sim .avx512 (Vec16.optProgramWith .avx512 p) args mem ctx)).mono
+            fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
+theorem selectFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
+    (h : selectFor isa p = .ok q) : ∃ q₀, ProgSel p q₀ ∧ q = postSelectOpt isa q₀ := by
+  cases isa with
+  | none =>
+      obtain ⟨q₀, rfl, hps⟩ := select_spec h
+      exact ⟨q₀, hps, rfl⟩
+  | some t =>
+      cases t with
+      | base =>
+          simp only [selectFor, Except.map] at h
+          cases hs : select p with
+          | error e => simp [hs] at h
+          | ok q₁ =>
+              simp only [hs, Except.ok.injEq] at h
+              subst h
+              obtain ⟨q₀, rfl, hps⟩ := select_spec hs
+              exact ⟨q₀, hps, rfl⟩
+      | modern | avx512 =>
+          simp only [selectFor] at h
+          cases hr : (selectFuncs false p.funcs.toList.zipIdx).run ∅ with
+          | error e => rw [hr] at h; cases h
+          | ok r =>
+              obtain ⟨fs, _⟩ := r
+              rw [hr] at h
+              simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
+              subst h
+              exact ⟨{ funcs := fs.toArray, main := p.main }, progSel_of_funcs hr, rfl⟩
 
 theorem runFor_spec {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
     {fired : Std.TreeMap String Nat compare} (h : runFor isa p = .ok (q, fired)) :
-    ∃ q₀, run p = .ok (q₀, fired) ∧ q = retargetOpt isa q₀ := by
+    ∃ q₀, ProgSel p q₀ ∧ q = postSelectOpt isa q₀ := by
   cases isa with
-  | none => exact ⟨q, h, rfl⟩
+  | none =>
+      obtain ⟨q₀, rfl, hps⟩ := run_spec h
+      exact ⟨q₀, hps, rfl⟩
   | some t =>
-      simp only [runFor, Except.map] at h
-      cases hs : run p with
-      | error e => simp [hs] at h
-      | ok r =>
-          obtain ⟨q₀, fired₀⟩ := r
-          simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          exact ⟨q₀, rfl, rfl⟩
+      cases t with
+      | base =>
+          simp only [runFor, Except.map] at h
+          cases hs : run p with
+          | error e => simp [hs] at h
+          | ok r =>
+              obtain ⟨q₁, fired₀⟩ := r
+              simp only [hs, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨q₀, rfl, hps⟩ := run_spec hs
+              exact ⟨q₀, hps, rfl⟩
+      | modern | avx512 =>
+          simp only [runFor] at h
+          cases hr : (selectFuncs true p.funcs.toList.zipIdx).run {} with
+          | error e => rw [hr] at h; cases h
+          | ok r =>
+              obtain ⟨fs, fired'⟩ := r
+              rw [hr] at h
+              simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨{ funcs := fs.toArray, main := p.main }, progSel_of_funcs hr, rfl⟩
 
 /-! ## Interface facts -/
 
@@ -205,9 +270,10 @@ identity clock and equal values (`Select.sim` for `none`). -/
 theorem selectFor_sim {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
     (h : selectFor isa p = .ok q) (args : List Word) (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
-  obtain ⟨q₀, hs, rfl⟩ := Proof.selectFor_spec h
-  exact (Sem.Sim.comp (Xv.eval_mono (Proof.retargetOpt isa q₀) args mem ctx) (sim hs args mem ctx)
-    (Proof.retargetOpt_sim isa q₀ args mem ctx)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  obtain ⟨q₀, hps, rfl⟩ := Proof.selectFor_spec h
+  exact (Sem.Sim.comp (Xv.eval_mono (Proof.postSelectOpt isa q₀) args mem ctx)
+    (Proof.prog_sim hps args mem ctx)
+    (Proof.postSelectOpt_sim isa q₀ args mem ctx)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
 /-- **`Select.selectFor` refines its Lir program** for every target. -/
 theorem selectFor_correct {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
@@ -227,9 +293,10 @@ theorem runFor_sim {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
     {fired : Std.TreeMap String Nat compare} (h : runFor isa p = .ok (q, fired)) (args : List Word)
     (mem : X86.Memory) (ctx : Word) :
     Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
-  obtain ⟨q₀, hs, rfl⟩ := Proof.runFor_spec h
-  exact (Sem.Sim.comp (Xv.eval_mono (Proof.retargetOpt isa q₀) args mem ctx) (run_sim hs args mem ctx)
-    (Proof.retargetOpt_sim isa q₀ args mem ctx)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  obtain ⟨q₀, hps, rfl⟩ := Proof.runFor_spec h
+  exact (Sem.Sim.comp (Xv.eval_mono (Proof.postSelectOpt isa q₀) args mem ctx)
+    (Proof.prog_sim hps args mem ctx)
+    (Proof.postSelectOpt_sim isa q₀ args mem ctx)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
 theorem runFor_correct {isa : Option IsaTarget} {p : Lir.Program} {q : VProgram}
     {fired : Std.TreeMap String Nat compare} (h : runFor isa p = .ok (q, fired)) (args : List Word)
