@@ -3,8 +3,8 @@ name: Nightly Sweeps
 on:
   schedule:
     # 06:00 UTC daily on main: runs the heavy full adversarial sweeps, the
-    # unfiltered Nix check and the CUDA build of `ix`, all demoted from the PR
-    # critical path.
+    # unfiltered Nix check, the CUDA build of `ix` and the EP1 verifier ELFs,
+    # all demoted from the PR critical path.
     - cron: "0 6 * * *"
   workflow_dispatch:
 
@@ -243,3 +243,57 @@ jobs:
           lake -d IxCCAiur env lean --run Scripts/KernelReplay.lean \
             --self Scripts/KernelReplay.lean --include-deps --hash-oleans \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
+
+  # The grounded ELFs of the key-pinning EP1 verifiers, one profile per job:
+  # `ep1-pinned-keys` ties the Lean pin to `tools/formal-aiur.keys` and
+  # evaluates `outerKeyCheck` on the pinned key, then Scripts/VerifyEp1Elf.sh
+  # compiles the ELF, applies the theorem to it with Route D and prints its
+  # BLAKE3, and the checked ELF is kept as an artifact. The ELF step alone
+  # takes about 50 minutes, too long for the pull-request plan.
+  nightly-ep1-elf:
+    name: Nightly EP1 verifier ELF (${{ matrix.profile }})
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [compact, balanced]
+    runs-on: runs-on=${{ github.run_id }}-nightly-ep1-${{ matrix.profile }}-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: runs-on/action@dfae4d98c5537a0dc7bbb7e6b9211f30ba240f6d # v2.4.0
+        with:
+          sccache: s3
+          sticky_cache: |
+            rust
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - uses: $/.github/actions/setup-rust-toolchain
+        with:
+          codegen: portable
+          use-github-cache: "false"
+      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: true
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
+      - name: Build ix, the pinned verifier theorems and ep1-pinned-keys
+        run: lake build --wfail ix ep1-pinned-keys Ix.Cert.MultiStark.OuterCompiledPinnedSound
+      - name: Check the Lean pin against tools/formal-aiur.keys and evaluate outerKeyCheck
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: .lake/build/bin/ep1-pinned-keys --keys tools/formal-aiur.keys --profile "$PROFILE"
+      - name: Compile the ELF and check it with Route D
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: Scripts/VerifyEp1Elf.sh --profile "$PROFILE" --out "$RUNNER_TEMP/ep1/ep1-$PROFILE.elf" --check-digest
+      - name: Keep the checked ELF
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ep1-elf-${{ matrix.profile }}
+          path: ${{ runner.temp }}/ep1/ep1-${{ matrix.profile }}.elf
+          if-no-files-found: error
+          retention-days: 30
