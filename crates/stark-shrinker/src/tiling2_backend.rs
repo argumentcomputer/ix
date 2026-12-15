@@ -3936,6 +3936,19 @@ fn check_all_preprocessed_active<C: ProofConfig>(
   Ok(())
 }
 
+fn unpinned_ep1_preset_name(
+  preset: stark_key::security::ProvedPreset,
+) -> &'static str {
+  use stark_key::security::ProvedPreset;
+  match preset {
+    ProvedPreset::Ep1Fast => "COMPACT_400KB_FAST",
+    ProvedPreset::Ep1BalancedLb5 => "COMPACT_400KB_BALANCED_LB5",
+    ProvedPreset::Ep1FastLb5 => "COMPACT_400KB_FAST_LB5",
+    ProvedPreset::Ep1UltraZkLb5 => "ULTRA_COMPACT_400KB_ZK_LB5",
+    _ => "unpinned-only EP1 preset",
+  }
+}
+
 impl Tiling2OuterBackend {
   /// Build a [`Tiling2OuterBackend`] from a parsed [`Tiling2Layout`] and its
   /// loaded [`Tiling2FixedMatrices`].
@@ -3947,17 +3960,18 @@ impl Tiling2OuterBackend {
     if config.enforce_security_floor {
       config.params.check_for_pinning(config.stage_1_pinning)?;
     } else if config.stage_1_pinning
-      && stark_key::security::match_proved_preset(
+      && let Some(p) = stark_key::security::match_proved_preset(
         &config.params.commitment(),
         &config.params.fri(),
-      ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+      )
+      && !p.supports_pinning()
     {
-      return Err(
-        "COMPACT_400KB_FAST is rejected with stage_1_pinning = true \
-         (CertiFRI Preset.pinned .fast = false); use COMPACT_400KB_BALANCED or \
-         ULTRA_COMPACT_400KB_ZK"
-          .into(),
-      );
+      return Err(format!(
+        "{} (unpinned-only EP1 preset) is rejected with stage_1_pinning = true \
+         (CertiFRI Preset.pinned = false); use COMPACT_400KB_BALANCED or \
+         ULTRA_COMPACT_400KB_ZK",
+        unpinned_ep1_preset_name(p),
+      ));
     }
     if config.mode.is_zk() && config.params.log_blowup < 3 {
       return Err(format!(
@@ -4207,6 +4221,13 @@ impl Tiling2OuterBackend {
       );
       if let Some(dir) = &config.spill_dir {
         sc = sc.with_disk_spill(dir.clone());
+      }
+      #[cfg(feature = "cuda")]
+      if device.is_some()
+        && config.spill_dir.is_none()
+        && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
+      {
+        sc = sc.with_lde_storage(multi_stark::cuda::LdeStorage::Recompute);
       }
       let (mut sys, pk) = match &cache {
         Some(c) => c.new_system(sc, inputs.map(owned_circuit_input)),
@@ -4551,16 +4572,16 @@ impl Tiling2OuterBackend {
     }
     if self.config.enforce_security_floor {
       self.config.params.check_pinned()?;
-    } else if stark_key::security::match_proved_preset(
+    } else if let Some(p) = stark_key::security::match_proved_preset(
       &self.config.params.commitment(),
       &self.config.params.fri(),
-    ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    ) && !p.supports_pinning()
     {
-      return Err(
-        "prove_batch_packed rejects COMPACT_400KB_FAST with stage_1_pinning = true; \
-         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK"
-          .into(),
-      );
+      return Err(format!(
+        "prove_batch_packed rejects {} (unpinned-only EP1 preset) with stage_1_pinning = true; \
+         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK",
+        unpinned_ep1_preset_name(p),
+      ));
     }
     if drop_key_after_prove {
       self.release_fixed_witness_tables();
@@ -4678,16 +4699,16 @@ impl Tiling2OuterBackend {
     }
     if self.config.enforce_security_floor {
       self.config.params.check_pinned()?;
-    } else if stark_key::security::match_proved_preset(
+    } else if let Some(p) = stark_key::security::match_proved_preset(
       &self.config.params.commitment(),
       &self.config.params.fri(),
-    ) == Some(stark_key::security::ProvedPreset::Ep1Fast)
+    ) && !p.supports_pinning()
     {
-      return Err(
-        "prove_batch_execution rejects COMPACT_400KB_FAST with stage_1_pinning = true; \
-         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK"
-          .into(),
-      );
+      return Err(format!(
+        "prove_batch_execution rejects {} (unpinned-only EP1 preset) with stage_1_pinning = true; \
+         use COMPACT_400KB_BALANCED or ULTRA_COMPACT_400KB_ZK",
+        unpinned_ep1_preset_name(p),
+      ));
     }
     let (traces, narrow_claims) =
       self.pack_witness(plan, record, trace, wide_claim)?;
@@ -4964,9 +4985,11 @@ fn check_outer_numeric_admission(
     return Err("outer VK must contain at least one circuit".into());
   }
   // Mirrors `OuterCompact.outerBounds` (`shards=1, claims=4, messages=0, len=64`),
-  // `Preset.ultraZk.listBound = 10` (upper-bounding `balanced=8`, `fast=8`, `ultra=10`),
-  // and CertiFRI `Admissible.numericOk` / `Admissible.numericOkZk`.
-  const OUTER_LIST_SIZE: u128 = 10;
+  // `Preset.ultraZk.listBound = 10` for `lb = 4` (upper-bounding `balanced=8`,
+  // `fast=8`, `ultra=10`) and `Preset.ultraZkLb5.listBound = 13` for `lb = 5`
+  // (upper-bounding `balancedLb5=12`, `fastLb5=12`, `ultraLb5=13`), and
+  // CertiFRI `Admissible.numericOk` / `Admissible.numericOkZk`.
+  let outer_list_size: u128 = if log_blowup >= 5 { 13 } else { 10 };
   const OUTER_SHARDS: u128 = 1;
   const OUTER_CLAIMS: u128 = 4;
   const OUTER_MIN_LEN: u128 = 64;
@@ -5005,7 +5028,7 @@ fn check_outer_numeric_admission(
     })
     .max()
     .unwrap_or(0);
-  if OUTER_LIST_SIZE.saturating_mul(constraint_bound.saturating_sub(1))
+  if outer_list_size.saturating_mul(constraint_bound.saturating_sub(1))
     > round_budget
   {
     return Err(format!(
@@ -5062,7 +5085,7 @@ fn check_outer_numeric_admission(
       .saturating_mul(pow2(max_log_degree.saturating_add(log_blowup)))
   };
   let zeta_round =
-    OUTER_LIST_SIZE.saturating_mul(zeta_bound).saturating_add(coset_bound);
+    outer_list_size.saturating_mul(zeta_bound).saturating_add(coset_bound);
   if zeta_round > round_budget {
     return Err(format!(
       "outer VK zetaBound {zeta_bound} (round total {zeta_round}) exceeds ROUND_BUDGET {round_budget}"
@@ -5080,14 +5103,14 @@ fn check_outer_numeric_admission(
       pow2(max_log_degree).saturating_mul(c.graph.lookups.len() as u128),
     )
   });
-  if OUTER_LIST_SIZE.saturating_mul(2u128.saturating_mul(item_bound))
+  if outer_list_size.saturating_mul(2u128.saturating_mul(item_bound))
     > round_budget
   {
     return Err(format!(
       "outer VK itemBound {item_bound} exceeds ROUND_BUDGET {round_budget}"
     ));
   }
-  if OUTER_LIST_SIZE
+  if outer_list_size
     .saturating_mul(2u128.saturating_mul(item_bound).saturating_mul(len_bound))
     > round_budget
   {
@@ -7641,39 +7664,57 @@ mod tests {
         1,
       ))
     };
-    let profiles = [
-      OuterFriParams::COMPACT_400KB_BALANCED,
-      OuterFriParams::COMPACT_400KB_FAST,
-      OuterFriParams::ULTRA_COMPACT_400KB_ZK,
-    ];
-    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
-      let base_cfg = Tiling2OuterConfig {
-        keep_prover_key: true,
-        enforce_security_floor: false,
-        ..Tiling2OuterConfig::new(mode, profiles[0])
-      };
-      let base = Tiling2OuterBackend::new(mk_layout(), mk_fixed(), base_cfg)
-        .expect("base backend");
-      for &params in &profiles {
-        assert!(base.setup_compatible_with(mode, params));
-        let reused_vk = base.verifying_key_bytes_for(params).unwrap();
-        let fresh_cfg = Tiling2OuterConfig {
+    for profiles in [
+      [
+        OuterFriParams::COMPACT_400KB_BALANCED,
+        OuterFriParams::COMPACT_400KB_FAST,
+        OuterFriParams::ULTRA_COMPACT_400KB_ZK,
+      ],
+      [
+        OuterFriParams::COMPACT_400KB_BALANCED_LB5,
+        OuterFriParams::COMPACT_400KB_FAST_LB5,
+        OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5,
+      ],
+    ] {
+      for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+        let base_cfg = Tiling2OuterConfig {
           keep_prover_key: true,
-          enforce_security_floor: false,
-          ..Tiling2OuterConfig::new(mode, params)
+          enforce_security_floor: true,
+          ..Tiling2OuterConfig::new(mode, profiles[0])
         };
-        let fresh =
-          Tiling2OuterBackend::new(mk_layout(), mk_fixed(), fresh_cfg)
-            .expect("fresh backend");
-        assert_eq!(reused_vk, fresh.verifying_key_bytes().unwrap());
-        assert_eq!(base.vk_digest(), fresh.vk_digest());
-        assert_eq!(base.preprocessed_roots(), fresh.preprocessed_roots());
-        assert_eq!(base.min_log_degree_for(params), fresh.min_log_degree());
+        let base = Tiling2OuterBackend::new(mk_layout(), mk_fixed(), base_cfg)
+          .expect("base backend");
+        for &params in &profiles {
+          assert!(base.setup_compatible_with(mode, params));
+          let reused_vk = base.verifying_key_bytes_for(params).unwrap();
+          let fresh_cfg = Tiling2OuterConfig {
+            keep_prover_key: true,
+            enforce_security_floor: true,
+            ..Tiling2OuterConfig::new(mode, params)
+          };
+          let fresh =
+            Tiling2OuterBackend::new(mk_layout(), mk_fixed(), fresh_cfg)
+              .expect("fresh backend");
+          assert_eq!(reused_vk, fresh.verifying_key_bytes().unwrap());
+          assert_eq!(base.vk_digest(), fresh.vk_digest());
+          assert_eq!(base.preprocessed_roots(), fresh.preprocessed_roots());
+          assert_eq!(base.min_log_degree_for(params), fresh.min_log_degree());
+          // Verify compact outer VK round-trip decoding at full production floor.
+          let verifier = Tiling2PinnedVkVerifier::from_vk_bytes(
+            mode,
+            params,
+            reused_vk,
+            base.layout().claim_shape().unwrap(),
+            true,
+          )
+          .expect("pinned VK decode");
+          assert_eq!(verifier.system_vk_digest(), base.vk_digest());
+        }
+        // Incompatible blowup must be rejected.
+        let diff_blowup = OuterFriParams { log_blowup: 2, ..profiles[0] };
+        assert!(!base.setup_compatible_with(mode, diff_blowup));
+        assert!(base.verifying_key_bytes_for(diff_blowup).is_err());
       }
-      // Incompatible blowup must be rejected.
-      let diff_blowup = OuterFriParams { log_blowup: 2, ..profiles[0] };
-      assert!(!base.setup_compatible_with(mode, diff_blowup));
-      assert!(base.verifying_key_bytes_for(diff_blowup).is_err());
     }
   }
 }

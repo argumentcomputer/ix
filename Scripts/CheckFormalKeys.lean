@@ -636,12 +636,13 @@ def checkIxvmProofIdentityJson (jsonText : String) (expected : CompiledIxvmKeyPi
   return ()
 
 /-- Validate the shape of a `lean-tiling2-v1` shrinker pin line:
-`shrinker <stark|stark-zk> <balanced|fast|compact> <1..8> lean-tiling2-v1 <64-lower-hex>`. -/
+`shrinker <stark|stark-zk> <balanced|fast|compact|balanced-lb5|fast-lb5|compact-lb5> <1..8> lean-tiling2-v1 <64-lower-hex>`. -/
 def isValidTiling2ShrinkerPinLine (line : String) : Bool :=
   match line.trimAscii.toString.splitOn " " with
   | ["shrinker", mode, prof, hopsStr, "lean-tiling2-v1", digest] =>
     (mode == "stark" || mode == "stark-zk") &&
-    (prof == "balanced" || prof == "fast" || prof == "compact") &&
+    (prof == "balanced" || prof == "fast" || prof == "compact" ||
+      prof == "balanced-lb5" || prof == "fast-lb5" || prof == "compact-lb5") &&
     (match hopsStr.toNat? with | some h => 1 ≤ h && h ≤ 8 | none => false) &&
     isLowerHex64 digest
   | _ => false
@@ -718,8 +719,19 @@ def checkTiling2ManifestConsistency (manifestJson : String)
         throw s!"duplicate lean-tiling2-v1 pin for '{key}' in tools/formal-aiur.keys"
       pinKeys := pinKeys.push key
     | _ => throw s!"malformed lean-tiling2-v1 pin line `{line}`"
+  let expectedProfiles : Array String :=
+    if pinKeys.any (·.endsWith "-lb5") then
+      #["balanced-lb5", "fast-lb5", "compact-lb5"]
+    else
+      #["balanced", "fast", "compact"]
+  let expectedKeys : Array String :=
+    #["stark", "stark-zk"].flatMap fun mode =>
+      expectedProfiles.map fun prof => s!"{mode}-{prof}"
+  for k in pinKeys do
+    unless expectedKeys.contains k do
+      throw s!"tools/formal-aiur.keys mixes lb4 and lb5 lean-tiling2-v1 pins (unexpected '{k}')"
   for mode in #["stark", "stark-zk"] do
-    for prof in #["balanced", "fast", "compact"] do
+    for prof in expectedProfiles do
       let key := s!"{mode}-{prof}"
       unless pinKeys.contains key do
         throw s!"tools/formal-aiur.keys is missing lean-tiling2-v1 pin for '{key}'"
@@ -1021,7 +1033,11 @@ def selfTest : IO Unit := do
   ensure ((checkIxvmProofIdentityJson goodIdentity { expectedPin with key := hexC }).toOption.isNone)
     "checkIxvmProofIdentityJson rejects mismatched key_digest"
   let t2Line := s!"shrinker stark balanced 4 lean-tiling2-v1 {hexA}"
+  let t2Lb5Line := s!"shrinker stark-zk compact-lb5 4 lean-tiling2-v1 {hexA}"
   ensure (isValidTiling2ShrinkerPinLine t2Line) "valid lean-tiling2-v1 shrinker line accepted"
+  ensure (isValidTiling2ShrinkerPinLine t2Lb5Line) "valid lb5 lean-tiling2-v1 shrinker line accepted"
+  ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced-lb6 4 lean-tiling2-v1 {hexA}")
+    "unknown lb6 lean-tiling2-v1 profile rejected"
   ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced 9 lean-tiling2-v1 {hexA}")
     "hops > 8 lean-tiling2-v1 line rejected"
   ensure (!isValidTiling2ShrinkerPinLine s!"shrinker stark balanced 4 lean-tiling2-v1 {hexBad}")

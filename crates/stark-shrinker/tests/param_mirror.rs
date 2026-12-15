@@ -6,8 +6,9 @@
 
 use stark_shrinker::{
   AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS,
-  AIUR_PROFILE_NAMES, AIUR_PROFILES, envelope::ShrinkMode,
-  params::OuterFriParams,
+  AIUR_LB5_COMPACT_PARAMS, AIUR_LB5_DEFAULT_PARAMS, AIUR_LB5_FAST_PARAMS,
+  AIUR_PROFILE_NAMES, AIUR_PROFILES, AIUR_TILING2_PROFILES,
+  envelope::ShrinkMode, params::OuterFriParams,
 };
 
 const LEAN_PARAMETERS_PATH: &str =
@@ -229,6 +230,38 @@ fn ep1_lean_mirror_matches_all_shipped_profiles() {
     "ep1CompactFriParameters",
   );
 
+  // Check all three blowup-32 (lb=5) terminal outer FRI profiles against Lean.
+  assert_eq!(
+    AIUR_LB5_DEFAULT_PARAMS,
+    OuterFriParams::COMPACT_400KB_BALANCED_LB5
+  );
+  assert_eq!(AIUR_LB5_FAST_PARAMS, OuterFriParams::COMPACT_400KB_FAST_LB5);
+  assert_eq!(
+    AIUR_LB5_COMPACT_PARAMS,
+    OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5
+  );
+  assert_outer_fri_matches_lean(
+    &source,
+    "AIUR_LB5_DEFAULT_PARAMS",
+    AIUR_LB5_DEFAULT_PARAMS,
+    "ep1BalancedLb5CommitmentParameters",
+    "ep1BalancedLb5FriParameters",
+  );
+  assert_outer_fri_matches_lean(
+    &source,
+    "AIUR_LB5_FAST_PARAMS",
+    AIUR_LB5_FAST_PARAMS,
+    "ep1FastLb5CommitmentParameters",
+    "ep1FastLb5FriParameters",
+  );
+  assert_outer_fri_matches_lean(
+    &source,
+    "AIUR_LB5_COMPACT_PARAMS",
+    AIUR_LB5_COMPACT_PARAMS,
+    "ep1CompactLb5CommitmentParameters",
+    "ep1CompactLb5FriParameters",
+  );
+
   // Check the Stage-1 pinning and v6 protocol constants. `ep1Stage1PinningV6`
   // is the flag of the pinned Endpoint 1 outer form (`Ep1PureVerifier`); the
   // shipped Aiur v3 shrinker writes its outer proof as one unpinned shard.
@@ -265,6 +298,9 @@ fn ep1_all_admitted_transparent_profiles_are_mirrored() {
       ("balanced", AIUR_DEFAULT_PARAMS),
       ("fast", AIUR_FAST_PARAMS),
       ("compact", AIUR_COMPACT_PARAMS),
+      ("balanced-lb5", AIUR_LB5_DEFAULT_PARAMS),
+      ("fast-lb5", AIUR_LB5_FAST_PARAMS),
+      ("compact-lb5", AIUR_LB5_COMPACT_PARAMS),
     ]
   );
 
@@ -278,5 +314,21 @@ fn ep1_all_admitted_transparent_profiles_are_mirrored() {
     transparent_profiles,
     vec![AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AIUR_COMPACT_PARAMS],
     "admitted transparent EP1 profiles drifted from the three mirrored Lean profiles"
+  );
+
+  let transparent_lb5_profiles: Vec<OuterFriParams> = AIUR_TILING2_PROFILES
+    .iter()
+    .filter_map(|&(mode, params)| {
+      (mode == ShrinkMode::Stark128).then_some(params)
+    })
+    .collect();
+  assert_eq!(
+    transparent_lb5_profiles,
+    vec![
+      AIUR_LB5_DEFAULT_PARAMS,
+      AIUR_LB5_FAST_PARAMS,
+      AIUR_LB5_COMPACT_PARAMS,
+    ],
+    "admitted transparent lb=5 EP1 profiles drifted from the three mirrored Lean profiles"
   );
 }

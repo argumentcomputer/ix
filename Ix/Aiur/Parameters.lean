@@ -60,6 +60,7 @@ def udMillibitsPerQuery : Nat → Option Nat
   | 2 => some 678
   | 3 => some 830
   | 4 => some 912
+  | 5 => some 955
   | _ => none
 
 /-- Explicit per-`logBlowup` minimum FRI query count guaranteeing that both
@@ -309,6 +310,40 @@ def ep1CompactCommitmentParameters : CommitmentParameters := ⟨4, 0⟩
 (`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 55, commitPow = 0, queryPow = 30`). -/
 def ep1CompactFriParameters : FriParameters := ⟨8, 3, 55, 0, 30⟩
 
+/-- Shipped Endpoint 1 blowup-32 (`lb=5`) `balanced-lb5`
+(`OuterFriParams::COMPACT_400KB_BALANCED_LB5` / `AIUR_LB5_DEFAULT_PARAMS`) commitment parameters
+(`logBlowup = 5, capHeight = 0`). -/
+def ep1BalancedLb5CommitmentParameters : CommitmentParameters := ⟨5, 0⟩
+
+/-- Shipped Endpoint 1 blowup-32 (`lb=5`) `balanced-lb5`
+(`OuterFriParams::COMPACT_400KB_BALANCED_LB5` / `AIUR_LB5_DEFAULT_PARAMS`) FRI parameters
+(`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 45, commitPow = 0, queryPow = 28`). -/
+def ep1BalancedLb5FriParameters : FriParameters := ⟨8, 3, 45, 0, 28⟩
+
+/-- Shipped Endpoint 1 blowup-32 (`lb=5`) `fast-lb5`
+(`OuterFriParams::COMPACT_400KB_FAST_LB5` / `AIUR_LB5_FAST_PARAMS`) commitment parameters
+(`logBlowup = 5, capHeight = 0`). -/
+def ep1FastLb5CommitmentParameters : CommitmentParameters := ⟨5, 0⟩
+
+/-- Shipped Endpoint 1 blowup-32 (`lb=5`) `fast-lb5`
+(`OuterFriParams::COMPACT_400KB_FAST_LB5` / `AIUR_LB5_FAST_PARAMS`) FRI parameters
+(`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 47, commitPow = 0, queryPow = 24`). -/
+def ep1FastLb5FriParameters : FriParameters := ⟨8, 3, 47, 0, 24⟩
+
+/-- Shipped Endpoint 1 blowup-32 (`lb=5`) `compact-lb5`
+(`OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5` / `AIUR_LB5_COMPACT_PARAMS`) commitment parameters
+(`logBlowup = 5, capHeight = 0`). -/
+def ep1CompactLb5CommitmentParameters : CommitmentParameters := ⟨5, 0⟩
+
+/-- Shipped Endpoint 1 blowup-32 (`lb=5`) `compact-lb5`
+(`OuterFriParams::ULTRA_COMPACT_400KB_ZK_LB5` / `AIUR_LB5_COMPACT_PARAMS`) FRI parameters
+(`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 44, commitPow = 0, queryPow = 30`). -/
+def ep1CompactLb5FriParameters : FriParameters := ⟨8, 3, 44, 0, 30⟩
+
+/-- Minimum provable unique-decoding query-phase soundness in bits for CertiFRI's proved
+terminal unpinned `logBlowup = 5` Endpoint 1 8-ary presets (`stark_key::security::MIN_EP1_LB5_UD_BITS`). -/
+def minEp1Lb5UdBits : Nat := 68
+
 theorem ep1Stage1PinningV6_eq : ep1Stage1PinningV6 = stage1PinningV6 := by
   decide
 
@@ -333,6 +368,29 @@ theorem ep1_profiles_meet_security_floor :
     meetsEp1SecurityFloor ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
     meetsEp1SecurityFloor ep1FastCommitmentParameters ep1FastFriParameters = true ∧
     meetsEp1SecurityFloor ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
+  decide
+
+/-- Whether a terminal unpinned `logBlowup = 5` Endpoint 1 8-ary outer FRI profile meets the
+`lb = 5` query-phase security floor (`capHeight = 0`, `logBlowup = 5`, `logFinalPolyLen = 8`,
+`maxLogArity = 3`, PoW ceiling `32`, `≥ 220` conjectured, `≥ 68` provable UD, `≥ 128` Johnson). -/
+def meetsEp1Lb5SecurityFloor (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  commitment.capHeight == 0 &&
+    commitment.logBlowup == 5 &&
+    fri.logFinalPolyLen == 8 &&
+    fri.maxLogArity == 3 &&
+    0 < fri.numQueries &&
+    fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
+    fri.queryProofOfWorkBits ≤ maxProofOfWorkBits &&
+    minConjecturedSecurityBits ≤ conjecturedSecurityBits commitment fri &&
+    (match provableUdMillibits commitment fri with
+      | some udMb => minEp1Lb5UdBits * 1000 ≤ udMb
+      | none => false) &&
+    minJohnsonBits * 1000 ≤ johnsonMillibits commitment fri
+
+theorem ep1_lb5_profiles_meet_security_floor :
+    meetsEp1Lb5SecurityFloor ep1BalancedLb5CommitmentParameters ep1BalancedLb5FriParameters = true ∧
+    meetsEp1Lb5SecurityFloor ep1FastLb5CommitmentParameters ep1FastLb5FriParameters = true ∧
+    meetsEp1Lb5SecurityFloor ep1CompactLb5CommitmentParameters ep1CompactLb5FriParameters = true := by
   decide
 
 /-! ## The proved presets
@@ -382,13 +440,17 @@ def isEp1Profile (pc : CommitmentParameters) (pf : FriParameters)
     fri.commitProofOfWorkBits == pf.commitProofOfWorkBits &&
     fri.queryProofOfWorkBits == pf.queryProofOfWorkBits
 
-/-- The Endpoint 1 presets for **terminal unpinned** one-shard outer hops: all three shipped
-profiles (`balanced` `L=8`, `fast` `L=8`, `compact`/`ultraZk` `L=10`), matching Rust
-`stark_key::security::EP1_UNPINNED_PRESETS`. -/
+/-- The Endpoint 1 presets for **terminal unpinned** one-shard outer hops: all six shipped
+profiles (`balanced` `L=8`, `fast` `L=8`, `compact`/`ultraZk` `L=10` at `lb=4`, and
+`balanced-lb5` `L=12`, `fast-lb5` `L=12`, `compact-lb5`/`ultraZkLb5` `L=13` at `lb=5`),
+matching Rust `stark_key::security::EP1_UNPINNED_PRESETS`. -/
 def meetsEp1UnpinnedProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri ||
     isEp1Profile ep1FastCommitmentParameters ep1FastFriParameters commitment fri ||
-    isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri
+    isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri ||
+    isEp1Profile ep1BalancedLb5CommitmentParameters ep1BalancedLb5FriParameters commitment fri ||
+    isEp1Profile ep1FastLb5CommitmentParameters ep1FastLb5FriParameters commitment fri ||
+    isEp1Profile ep1CompactLb5CommitmentParameters ep1CompactLb5FriParameters commitment fri
 
 /-- The Endpoint 1 presets for **stage-1 pinned** keys (`CertiFri.Stark.Preset.pinned = true`),
 matching Rust `stark_key::security::EP1_PINNED_PRESETS`: ONLY `balanced` `(4, 8, 3, 58, 0, 28)`
@@ -402,9 +464,7 @@ def meetsEp1PinnedProvedPreset (commitment : CommitmentParameters) (fri : FriPar
 preserved for `OuterCompact` compatibility). For stage-1 pinned keys use
 `meetsEp1PinnedProvedPreset`. -/
 def meetsEp1ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
-  isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri ||
-    isEp1Profile ep1FastCommitmentParameters ep1FastFriParameters commitment fri ||
-    isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri
+  meetsEp1UnpinnedProvedPreset commitment fri
 
 /-- A parameter set covered by a CertiFRI **stage-1 pinned** soundness theorem
 (`CertiFri.Stark.Preset.pinned = true`): inner binary (`L = 5`) or pinned Endpoint 1
@@ -437,14 +497,20 @@ theorem default_meets_inner_proved_preset :
 theorem ep1_profiles_meet_proved_preset :
     meetsEp1ProvedPreset ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
     meetsEp1ProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = true ∧
-    meetsEp1ProvedPreset ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
+    meetsEp1ProvedPreset ep1CompactCommitmentParameters ep1CompactFriParameters = true ∧
+    meetsEp1ProvedPreset ep1BalancedLb5CommitmentParameters ep1BalancedLb5FriParameters = true ∧
+    meetsEp1ProvedPreset ep1FastLb5CommitmentParameters ep1FastLb5FriParameters = true ∧
+    meetsEp1ProvedPreset ep1CompactLb5CommitmentParameters ep1CompactLb5FriParameters = true := by
   decide
 
 theorem ep1_pinned_preset_split :
     meetsEp1PinnedProvedPreset ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
     meetsEp1PinnedProvedPreset ep1CompactCommitmentParameters ep1CompactFriParameters = true ∧
     meetsEp1PinnedProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = false ∧
-    meetsEp1UnpinnedProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = true := by
+    meetsEp1UnpinnedProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = true ∧
+    meetsEp1PinnedProvedPreset ep1BalancedLb5CommitmentParameters ep1BalancedLb5FriParameters = false ∧
+    meetsEp1PinnedProvedPreset ep1FastLb5CommitmentParameters ep1FastLb5FriParameters = false ∧
+    meetsEp1PinnedProvedPreset ep1CompactLb5CommitmentParameters ep1CompactLb5FriParameters = false := by
   decide
 
 theorem pinned_list_size_presets :
