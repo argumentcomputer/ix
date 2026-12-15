@@ -916,7 +916,7 @@ private def noBindingProof (p : Cli.Parsed) (ctx : Context) (ixe : String) (shar
     else
       throw (IO.userError s!"IxVM-C: {shardCount} shards and no binding proof, so every claim \
         would validate the role binding itself, without native Nat reduction once it assumes a \
-        Nat-operation role. Prove the binding once with `ix prove-binding {ixe} --out \
+        Nat-operation role. Prove the binding once with `ix prove binding {ixe} --out \
         binding.proof` and pass `--binding-proof binding.proof`, or pass --no-assume-binding \
         to validate it in every claim anyway")
   return none
@@ -1238,8 +1238,8 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
     | some 3 => pure ()
     | some 2 =>
       throw (IO.userError s!"shrunk STARK proof {label} is an IXSTARK6 v2 (Plonkish) envelope, \
-        which is no longer supported; shrink the aggregate root again with --stark or \
-        --stark-zk")
+        which is no longer supported; shrink the aggregate root again with `ix compress --mode stark` \
+        or `--mode stark-zk`")
     | some 1 =>
       throw (IO.userError s!"shrunk STARK proof {label} is an IXSTARK6 v1 (standalone shrinker) \
         envelope, which is no longer supported; shrink the aggregate root again")
@@ -1461,8 +1461,8 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
       wrapper.proof.extract 0 5 == "IXCMP".toUTF8 || wrapper.proof.extract 0 4 == "IXBN".toUTF8
     if compiledMode && (isL3Proof wrapper.proof || (Compression.isCompressed wrapper.proof && !isRetiredKzg)) then
       throw (IO.userError s!"default compiled IxVM (IxVM-C) aggregate verification does not \
-        support legacy pairing compressed proof {addr}; use `ix legacy verify` with --backend ixvm-a \
-        --allow-legacy) for legacy pairing proofs")
+        support legacy pairing compressed proof {addr}; use `ix legacy verify --backend ixvm-a` \
+        for legacy pairing proofs")
     let isShrunk := StarkShrinker.isShrunk wrapper.proof
     let devKeysOuter := p.hasFlag "dev-keys" && isShrunk
     let devSrs := p.hasFlag "dev-srs" && (Compression.isCompressed wrapper.proof || isL3Proof wrapper.proof)

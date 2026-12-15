@@ -127,7 +127,7 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
         | .fast =>
           s!"CheckEnv/Catalog: Lean-compiled Aiur COMPACT_400KB_FAST_LB5 ({loweringDesc}, IXSTARK6 v3, lb=5, q=47, qpow=24, mla=3, lfp=8, compact-v1, 139.39b classical Johnson query-phase estimate)"
     if zk then
-      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v6-zk, {paramsDesc})"
+      return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark-zk, zero-knowledge Protocol v6-zk; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, {paramsDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--mode stark, Protocol v6, transparent NON-ZK, {paramsDesc})"
   -- Legacy pairing path (`opts.stark == none`)

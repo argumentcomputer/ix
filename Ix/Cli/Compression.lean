@@ -31,9 +31,9 @@ Aiur compression stages are the only KZG/SNARK path, and no released manifest
 ships with `ix`. -/
 def stagesRequired : String :=
   "KZG/SNARK compression runs through the Aiur compression stages and no released stage \
-  manifest is bundled yet: pass --aiur-stages MANIFEST --aiur-stages-blake3 PIN \
-  (or the --aiur-gl / --aiur-chain flags), or --stark / --stark-zk for a \
-  transparent STARK"
+  manifest is bundled yet: pass --aiur-stages MANIFEST --aiur-stages-digest PIN \
+  (or the --aiur-gl / --aiur-chain flags), or use `ix compress` (`--mode stark` / \
+  `--mode stark-zk`) for an Endpoint 1 STARK"
 
 -- Reserve the family prefix, including unknown versions, so they fail closed.
 def isCompressed (proof : ByteArray) : Bool :=
@@ -47,11 +47,12 @@ and Aiur `CompressGL`/chain proofs verify only under the `--aiur-gl` /
 def refuse (addr : Address) (proof : ByteArray) : IO Unit :=
   if proof.extract 0 5 == "IXCMP".toUTF8 || proof.extract 0 4 == "IXBN".toUTF8 then
     throw <| IO.userError s!"compressed proof {addr} is a recursive-KZG proof (IXCMP/IXBN), \
-      which is no longer supported; compress the aggregate root again with --stark or --stark-zk"
+      which is no longer supported; compress the aggregate root again with `ix compress --mode stark` \
+      or `--mode stark-zk`"
   else
     throw <| IO.userError s!"Aiur compressed proof {addr} is a legacy pairing proof and verifies \
-      only with `ix verify --aggregate --allow-legacy` and the --aiur-gl or --aiur-chain flags \
-      it was produced with"
+      only with `ix legacy verify --backend ixvm-a --aggregate` and the --aiur-gl or --aiur-chain \
+      flags it was produced with"
 
 /-- Limit proof input before parsing. Operators with larger proofs can raise
 the default explicitly. Invalid settings fail closed. -/
