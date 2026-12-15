@@ -179,6 +179,54 @@ private def testKeyAgreement (dim : Nat) (seed : Nat) (msg : ByteArray) : Bool :
   mulMat 8 12 10 a (addMat 12 10 b b2) ==
     addMat 8 10 (mulMat 8 12 10 a b) (mulMat 8 12 10 a b2)
 
+-- Fast-path vs reference `ofFn` equivalence, zero-dimension edge cases, and short-array fallbacks
+private def refAddMat (rows cols : Nat) (a b : Array UInt16) : Array UInt16 :=
+  Array.ofFn (n := rows * cols) fun idx => a[idx.val]?.getD 0 + b[idx.val]?.getD 0
+
+private def refSubMat (rows cols : Nat) (a b : Array UInt16) : Array UInt16 :=
+  Array.ofFn (n := rows * cols) fun idx => a[idx.val]?.getD 0 - b[idx.val]?.getD 0
+
+private def refMulMat (rows inner cols : Nat) (a b : Array UInt16) : Array UInt16 :=
+  Array.ofFn (n := rows * cols) fun idx =>
+    sumRange inner (fun k =>
+      matEntry a inner (idx.val / cols) k * matEntry b cols k (idx.val % cols))
+
+private def refMulAddMat (rows inner cols : Nat) (a b e : Array UInt16) : Array UInt16 :=
+  Array.ofFn (n := rows * cols) fun idx =>
+    sumRange inner (fun k =>
+      matEntry a inner (idx.val / cols) k * matEntry b cols k (idx.val % cols)) +
+      matEntry e cols (idx.val / cols) (idx.val % cols)
+
+#guard
+  let a := lcgWords 51 (5 * 7)
+  let b := lcgWords 52 (7 * 6)
+  let e := lcgWords 53 (5 * 6)
+  let e2 := lcgWords 54 (5 * 6)
+  -- Well-formed fast paths (exact size and oversized arrays)
+  addMat 5 6 e e2 == refAddMat 5 6 e e2 &&
+  subMat 5 6 e e2 == refSubMat 5 6 e e2 &&
+  mulMat 5 7 6 a b == refMulMat 5 7 6 a b &&
+  mulAddMat 5 7 6 a b e == refMulAddMat 5 7 6 a b e &&
+  mulAddMat 5 7 6 (a.push 99) (b.push 88) (e.push 77) ==
+    refMulAddMat 5 7 6 (a.push 99) (b.push 88) (e.push 77) &&
+  -- Zero-dimension fast paths
+  addMat 0 6 #[] #[] == #[] &&
+  mulMat 0 7 6 #[] b == #[] &&
+  mulMat 5 0 6 #[] #[] == zeroMat 5 6 &&
+  mulMat 5 7 0 a #[] == #[] &&
+  mulAddMat 5 0 6 #[] #[] e == e &&
+  -- Undersized fallback paths (total semantics match `ofFn` with zero padding)
+  let aShort := lcgWords 61 10
+  let bShort := lcgWords 62 11
+  let eShort := lcgWords 63 12
+  addMat 5 6 aShort bShort == refAddMat 5 6 aShort bShort &&
+  subMat 5 6 aShort bShort == refSubMat 5 6 aShort bShort &&
+  mulMat 5 7 6 aShort bShort == refMulMat 5 7 6 aShort bShort &&
+  mulAddMat 5 7 6 aShort bShort eShort == refMulAddMat 5 7 6 aShort bShort eShort &&
+  -- Short `frodoEncode` / `frodoDecode` fallbacks
+  (frodoEncode (ByteArray.mk #[0xAB, 0xCD])).size == msgEntries &&
+  (frodoDecode #[0x1000, 0x2000, 0x3000]).size == msgBytes
+
 /-! ## 5. Standard-axiom fences -/
 
 /-- info: 'IxMP.Matrix.Frodo1344.sampleCdt1344_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/

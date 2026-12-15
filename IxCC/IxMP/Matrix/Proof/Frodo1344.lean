@@ -339,13 +339,537 @@ theorem sampleMatrix_bounded (r : Array UInt16) {i : Nat} (hi : i < (sampleMatri
   simp only [sampleMatrix, Array.getElem_map]
   exact sampleCdt1344_bounded (r[i]'hi')
 
-/-! ## 3. Canonical message encode/decode round-trip and `< 2^11` noise tolerance -/
+/-! ## 3. Fast-path kernel equivalences & message encode/decode round-trip -/
+
+private theorem uint8_shr_zero (b : UInt8) : b >>> (0 : UInt8) = b := by
+  apply uint8_ext
+  rw [UInt8.toNat_shiftRight]
+  have h0 : (0 : UInt8).toNat % 8 = 0 := by decide
+  rw [h0]
+  simp
+
+private theorem addMatLoop_size (a b : Array UInt16) :
+    ∀ (rem i : Nat) (ha : i + rem ≤ a.size) (hb : i + rem ≤ b.size) (out : Array UInt16),
+      (addMatLoop a b rem i ha hb out).size = out.size + rem
+  | 0, _, _, _, out => by simp [addMatLoop]
+  | rem + 1, i, ha, hb, out => by
+      simp only [addMatLoop]
+      rw [addMatLoop_size a b rem (i + 1) _ _ (out.push _), Array.size_push]
+      omega
+
+private theorem addMatLoop_getElem (a b : Array UInt16) :
+    ∀ (rem i : Nat) (ha : i + rem ≤ a.size) (hb : i + rem ≤ b.size) (out : Array UInt16)
+      {idx : Nat} (hidx : idx < (addMatLoop a b rem i ha hb out).size),
+      (addMatLoop a b rem i ha hb out)[idx]'hidx =
+        if hpre : idx < out.size then out[idx]'hpre
+        else a[i + (idx - out.size)]?.getD 0 + b[i + (idx - out.size)]?.getD 0
+  | 0, _, _, _, out, idx, hidx => by
+      have hlt : idx < out.size := by simpa [addMatLoop] using hidx
+      simp [addMatLoop, hlt]
+  | rem + 1, i, ha, hb, out, idx, hidx => by
+      simp only [addMatLoop] at hidx ⊢
+      rw [addMatLoop_getElem a b rem (i + 1) _ _ (out.push _) hidx]
+      by_cases hpre : idx < out.size
+      · have hpre1 : ∀ v, idx < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+        simp only [hpre, hpre1, ↓reduceDIte, Array.getElem_push]
+      · by_cases heq : idx = out.size
+        · subst heq
+          have hpre1 : ∀ v, out.size < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+          simp only [Nat.lt_irrefl, ↓reduceDIte, hpre1, Array.getElem_push,
+            Nat.sub_self, Nat.add_zero]
+          rw [Array.getElem?_eq_getElem (by omega), Array.getElem?_eq_getElem (by omega),
+            Option.getD_some, Option.getD_some]
+        · have hnot1 : ¬ (idx < out.size + 1) := by omega
+          simp only [hpre, Array.size_push, hnot1, ↓reduceDIte]
+          have hsub : i + 1 + (idx - (out.size + 1)) = i + (idx - out.size) := by omega
+          rw [hsub]
+
+theorem addMat_eq_ofFn (rows cols : Nat) (a b : Array UInt16) :
+    addMat rows cols a b =
+      Array.ofFn (n := rows * cols) fun idx => a[idx.val]?.getD 0 + b[idx.val]?.getD 0 := by
+  unfold addMat
+  dsimp only
+  split
+  · split
+    · apply Array.ext
+      · rw [addMatLoop_size, Array.size_ofFn]; simp
+      · intro idx h1 _
+        rw [addMatLoop_getElem, Array.getElem_ofFn]; simp
+    · rfl
+  · rfl
+
+private theorem subMatLoop_size (a b : Array UInt16) :
+    ∀ (rem i : Nat) (ha : i + rem ≤ a.size) (hb : i + rem ≤ b.size) (out : Array UInt16),
+      (subMatLoop a b rem i ha hb out).size = out.size + rem
+  | 0, _, _, _, out => by simp [subMatLoop]
+  | rem + 1, i, ha, hb, out => by
+      simp only [subMatLoop]
+      rw [subMatLoop_size a b rem (i + 1) _ _ (out.push _), Array.size_push]
+      omega
+
+private theorem subMatLoop_getElem (a b : Array UInt16) :
+    ∀ (rem i : Nat) (ha : i + rem ≤ a.size) (hb : i + rem ≤ b.size) (out : Array UInt16)
+      {idx : Nat} (hidx : idx < (subMatLoop a b rem i ha hb out).size),
+      (subMatLoop a b rem i ha hb out)[idx]'hidx =
+        if hpre : idx < out.size then out[idx]'hpre
+        else a[i + (idx - out.size)]?.getD 0 - b[i + (idx - out.size)]?.getD 0
+  | 0, _, _, _, out, idx, hidx => by
+      have hlt : idx < out.size := by simpa [subMatLoop] using hidx
+      simp [subMatLoop, hlt]
+  | rem + 1, i, ha, hb, out, idx, hidx => by
+      simp only [subMatLoop] at hidx ⊢
+      rw [subMatLoop_getElem a b rem (i + 1) _ _ (out.push _) hidx]
+      by_cases hpre : idx < out.size
+      · have hpre1 : ∀ v, idx < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+        simp only [hpre, hpre1, ↓reduceDIte, Array.getElem_push]
+      · by_cases heq : idx = out.size
+        · subst heq
+          have hpre1 : ∀ v, out.size < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+          simp only [Nat.lt_irrefl, ↓reduceDIte, hpre1, Array.getElem_push,
+            Nat.sub_self, Nat.add_zero]
+          rw [Array.getElem?_eq_getElem (by omega), Array.getElem?_eq_getElem (by omega),
+            Option.getD_some, Option.getD_some]
+        · have hnot1 : ¬ (idx < out.size + 1) := by omega
+          simp only [hpre, Array.size_push, hnot1, ↓reduceDIte]
+          have hsub : i + 1 + (idx - (out.size + 1)) = i + (idx - out.size) := by omega
+          rw [hsub]
+
+theorem subMat_eq_ofFn (rows cols : Nat) (a b : Array UInt16) :
+    subMat rows cols a b =
+      Array.ofFn (n := rows * cols) fun idx => a[idx.val]?.getD 0 - b[idx.val]?.getD 0 := by
+  unfold subMat
+  dsimp only
+  split
+  · split
+    · apply Array.ext
+      · rw [subMatLoop_size, Array.size_ofFn]; simp
+      · intro idx h1 _
+        rw [subMatLoop_getElem, Array.getElem_ofFn]; simp
+    · rfl
+  · rfl
+
+private theorem dotLoop_eq_sumRange_go (a b : Array UInt16) (inner cols i j : Nat) :
+    ∀ (rem k aOff bOff : Nat),
+      aOff = i * inner + k → bOff = k * cols + j →
+      ∀ (ha : aOff + rem ≤ a.size)
+        (hb : rem = 0 ∨ bOff + (rem - 1) * cols < b.size)
+        (acc : UInt16),
+      dotLoop a b cols rem aOff bOff ha hb acc =
+        sumRange.go (fun t => matEntry a inner i t * matEntry b cols t j) k acc rem
+  | 0, _, _, _, _, _, _, _, acc => rfl
+  | rem + 1, k, aOff, bOff, haEq, hbEq, ha, hb, acc => by
+      unfold dotLoop sumRange.go
+      dsimp only
+      have ha0 : aOff < a.size := by omega
+      have hb0 : bOff < b.size := by
+        rcases hb with h0 | hlt
+        · cases h0
+        · exact Nat.lt_of_le_of_lt (Nat.le_add_right _ _) hlt
+      have hma : a[aOff]'ha0 = matEntry a inner i k := by
+        unfold matEntry; rw [← haEq, Array.getElem?_eq_getElem ha0, Option.getD_some]
+      have hmb : b[bOff]'hb0 = matEntry b cols k j := by
+        unfold matEntry; rw [← hbEq, Array.getElem?_eq_getElem hb0, Option.getD_some]
+      rw [dotLoop_eq_sumRange_go a b inner cols i j rem (k + 1) (aOff + 1) (bOff + cols)
+        (by omega) (by rw [hbEq, Nat.add_mul, Nat.one_mul]; omega) _ _ _, hma, hmb]
+
+private theorem mulColsLoop_size (a b : Array UInt16) (inner cols aRowOff : Nat)
+    (haRow : aRowOff + inner ≤ a.size) (hb : inner * cols ≤ b.size) :
+    ∀ (rem j : Nat) (hRem : j + rem = cols) (out : Array UInt16),
+      (mulColsLoop a b inner cols aRowOff haRow hb rem j hRem out).size = out.size + rem
+  | 0, _, _, out => by simp [mulColsLoop]
+  | rem + 1, j, hRem, out => by
+      simp only [mulColsLoop]
+      rw [mulColsLoop_size a b inner cols aRowOff haRow hb rem (j + 1) _ (out.push _),
+        Array.size_push]
+      omega
+
+private theorem mulColsLoop_getElem (a b : Array UInt16) (inner cols i aRowOff : Nat)
+    (haRowEq : aRowOff = i * inner)
+    (haRow : aRowOff + inner ≤ a.size) (hb : inner * cols ≤ b.size) :
+    ∀ (rem j : Nat) (hRem : j + rem = cols) (out : Array UInt16)
+      {idx : Nat} (hidx : idx < (mulColsLoop a b inner cols aRowOff haRow hb rem j hRem out).size),
+      (mulColsLoop a b inner cols aRowOff haRow hb rem j hRem out)[idx]'hidx =
+        if hpre : idx < out.size then out[idx]'hpre
+        else sumRange inner (fun k =>
+          matEntry a inner i k * matEntry b cols k (j + (idx - out.size)))
+  | 0, _, _, out, idx, hidx => by
+      have hlt : idx < out.size := by simpa [mulColsLoop] using hidx
+      simp [mulColsLoop, hlt]
+  | rem + 1, j, hRem, out, idx, hidx => by
+      simp only [mulColsLoop] at hidx ⊢
+      rw [mulColsLoop_getElem a b inner cols i aRowOff haRowEq haRow hb rem (j + 1) _
+        (out.push _) hidx]
+      by_cases hpre : idx < out.size
+      · have hpre1 : ∀ v, idx < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+        simp only [hpre, hpre1, ↓reduceDIte, Array.getElem_push]
+      · by_cases heq : idx = out.size
+        · subst heq
+          have hpre1 : ∀ v, out.size < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+          simp only [Nat.lt_irrefl, ↓reduceDIte, hpre1, Array.getElem_push,
+            Nat.sub_self, Nat.add_zero]
+          unfold sumRange
+          exact dotLoop_eq_sumRange_go a b inner cols i j inner 0 aRowOff j
+            (by omega) (by simp) haRow _ 0
+        · have hnot1 : ¬ (idx < out.size + 1) := by omega
+          simp only [hpre, Array.size_push, hnot1, ↓reduceDIte]
+          have hsub : j + 1 + (idx - (out.size + 1)) = j + (idx - out.size) := by omega
+          rw [hsub]
+
+private theorem mulRowsLoop_size (a b : Array UInt16) (inner cols : Nat)
+    (hb : inner * cols ≤ b.size) :
+    ∀ (rem aRowOff : Nat) (ha : aRowOff + rem * inner ≤ a.size) (out : Array UInt16),
+      (mulRowsLoop a b inner cols hb rem aRowOff ha out).size = out.size + rem * cols
+  | 0, _, _, out => by simp [mulRowsLoop]
+  | rem + 1, aRowOff, ha, out => by
+      simp only [mulRowsLoop]
+      rw [mulRowsLoop_size a b inner cols hb rem _ _ _, mulColsLoop_size,
+        Nat.add_mul, Nat.one_mul]
+      omega
+
+private theorem mulRowsLoop_getElem (a b : Array UInt16) (inner cols : Nat)
+    (hb : inner * cols ≤ b.size) :
+    ∀ (rem i aRowOff : Nat), aRowOff = i * inner →
+      ∀ (ha : aRowOff + rem * inner ≤ a.size) (out : Array UInt16),
+        out.size = i * cols →
+        ∀ {idx : Nat} (hidx : idx < (mulRowsLoop a b inner cols hb rem aRowOff ha out).size),
+        (mulRowsLoop a b inner cols hb rem aRowOff ha out)[idx]'hidx =
+          if hpre : idx < out.size then out[idx]'hpre
+          else sumRange inner (fun k =>
+            matEntry a inner (idx / cols) k * matEntry b cols k (idx % cols))
+  | 0, _, _, _, _, out, _, idx, hidx => by
+      have hlt : idx < out.size := by simpa [mulRowsLoop] using hidx
+      simp [mulRowsLoop, hlt]
+  | rem + 1, i, aRowOff, haRowEq, ha, out, hout, idx, hidx => by
+      simp only [mulRowsLoop] at hidx ⊢
+      have haRow : aRowOff + inner ≤ a.size := by
+        have hle : aRowOff + inner ≤ aRowOff + (rem + 1) * inner := by
+          rw [Nat.add_mul, Nat.one_mul]; omega
+        exact Nat.le_trans hle ha
+      let out' := mulColsLoop a b inner cols aRowOff haRow hb cols 0 (Nat.zero_add cols) out
+      have haNextEq : aRowOff + inner = (i + 1) * inner := by
+        rw [haRowEq, Nat.add_mul, Nat.one_mul]
+      have hout' : out'.size = (i + 1) * cols := by
+        rw [mulColsLoop_size, hout, Nat.add_mul, Nat.one_mul]
+      rw [mulRowsLoop_getElem a b inner cols hb rem (i + 1) (aRowOff + inner) haNextEq _ out'
+        hout' hidx]
+      by_cases hpre : idx < out.size
+      · have hpre' : idx < out'.size := by rw [mulColsLoop_size]; omega
+        simp only [hpre, hpre', ↓reduceDIte]
+        rw [mulColsLoop_getElem a b inner cols i aRowOff haRowEq]
+        simp only [hpre, ↓reduceDIte]
+      · by_cases hpre' : idx < out'.size
+        · simp only [hpre, hpre', ↓reduceDIte]
+          rw [mulColsLoop_getElem a b inner cols i aRowOff haRowEq]
+          simp only [hpre, ↓reduceDIte, Nat.zero_add]
+          have hsz' : out'.size = out.size + cols := mulColsLoop_size ..
+          have hcolsPos : 0 < cols := by omega
+          have hrLt : idx - out.size < cols := by omega
+          have hidxEq : idx = cols * i + (idx - out.size) := by
+            rw [Nat.mul_comm, ← hout]; omega
+          have hdiv : idx / cols = i := by
+            rw [hidxEq, Nat.mul_add_div hcolsPos, Nat.div_eq_of_lt hrLt, Nat.add_zero]
+          have hmod : idx % cols = idx - out.size :=
+            calc idx % cols = (cols * i + (idx - out.size)) % cols := congrArg (· % cols) hidxEq
+              _ = (idx - out.size) % cols := Nat.mul_add_mod cols i (idx - out.size)
+              _ = idx - out.size := Nat.mod_eq_of_lt hrLt
+          rw [hdiv, hmod]
+        · simp only [hpre, hpre', ↓reduceDIte]
+
+theorem mulMat_eq_ofFn (rows inner cols : Nat) (a b : Array UInt16) :
+    mulMat rows inner cols a b =
+      Array.ofFn (n := rows * cols) fun idx =>
+        sumRange inner (fun k =>
+          matEntry a inner (idx.val / cols) k * matEntry b cols k (idx.val % cols)) := by
+  unfold mulMat
+  split
+  · split
+    · apply Array.ext
+      · rw [mulRowsLoop_size, Array.size_ofFn]; simp
+      · intro idx h1 _
+        rw [mulRowsLoop_getElem a b inner cols _ rows 0 0 (by simp) _ _ (by simp) h1,
+          Array.getElem_ofFn]
+        simp
+    · rfl
+  · rfl
+
+private theorem mulAddColsLoop_size (a b e : Array UInt16) (inner cols aRowOff : Nat)
+    (haRow : aRowOff + inner ≤ a.size) (hb : inner * cols ≤ b.size) :
+    ∀ (rem j eOff : Nat) (hRem : j + rem = cols) (he : eOff + rem ≤ e.size) (out : Array UInt16),
+      (mulAddColsLoop a b e inner cols aRowOff haRow hb rem j eOff hRem he out).size =
+        out.size + rem
+  | 0, _, _, _, _, out => by simp [mulAddColsLoop]
+  | rem + 1, j, eOff, hRem, he, out => by
+      simp only [mulAddColsLoop]
+      rw [mulAddColsLoop_size a b e inner cols aRowOff haRow hb rem (j + 1) (eOff + 1) _ _
+        (out.push _), Array.size_push]
+      omega
+
+private theorem mulAddColsLoop_getElem (a b e : Array UInt16) (inner cols i aRowOff : Nat)
+    (haRowEq : aRowOff = i * inner)
+    (haRow : aRowOff + inner ≤ a.size) (hb : inner * cols ≤ b.size) :
+    ∀ (rem j eOff : Nat), eOff = i * cols + j →
+      ∀ (hRem : j + rem = cols) (he : eOff + rem ≤ e.size) (out : Array UInt16)
+        {idx : Nat}
+        (hidx :
+          idx < (mulAddColsLoop a b e inner cols aRowOff haRow hb rem j eOff hRem he out).size),
+      (mulAddColsLoop a b e inner cols aRowOff haRow hb rem j eOff hRem he out)[idx]'hidx =
+        if hpre : idx < out.size then out[idx]'hpre
+        else sumRange inner (fun k =>
+          matEntry a inner i k * matEntry b cols k (j + (idx - out.size))) +
+          matEntry e cols i (j + (idx - out.size))
+  | 0, _, _, _, _, _, out, idx, hidx => by
+      have hlt : idx < out.size := by simpa [mulAddColsLoop] using hidx
+      simp [mulAddColsLoop, hlt]
+  | rem + 1, j, eOff, heOffEq, hRem, he, out, idx, hidx => by
+      simp only [mulAddColsLoop] at hidx ⊢
+      rw [mulAddColsLoop_getElem a b e inner cols i aRowOff haRowEq haRow hb rem (j + 1) (eOff + 1)
+        (by omega) _ _ (out.push _) hidx]
+      by_cases hpre : idx < out.size
+      · have hpre1 : ∀ v, idx < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+        simp only [hpre, hpre1, ↓reduceDIte, Array.getElem_push]
+      · by_cases heq : idx = out.size
+        · subst heq
+          have hpre1 : ∀ v, out.size < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+          simp only [Nat.lt_irrefl, ↓reduceDIte, hpre1, Array.getElem_push,
+            Nat.sub_self, Nat.add_zero]
+          have hme : e[eOff]'(by omega) = matEntry e cols i j := by
+            unfold matEntry; rw [← heOffEq, Array.getElem?_eq_getElem (by omega), Option.getD_some]
+          unfold sumRange
+          rw [dotLoop_eq_sumRange_go a b inner cols i j inner 0 aRowOff j
+            (by omega) (by simp) haRow _ 0, hme]
+        · have hnot1 : ¬ (idx < out.size + 1) := by omega
+          simp only [hpre, Array.size_push, hnot1, ↓reduceDIte]
+          have hsub : j + 1 + (idx - (out.size + 1)) = j + (idx - out.size) := by omega
+          rw [hsub]
+
+private theorem mulAddRowsLoop_size (a b e : Array UInt16) (inner cols : Nat)
+    (hb : inner * cols ≤ b.size) :
+    ∀ (rem aRowOff eRowOff : Nat)
+      (ha : aRowOff + rem * inner ≤ a.size) (he : eRowOff + rem * cols ≤ e.size)
+      (out : Array UInt16),
+      (mulAddRowsLoop a b e inner cols hb rem aRowOff eRowOff ha he out).size =
+        out.size + rem * cols
+  | 0, _, _, _, _, out => by simp [mulAddRowsLoop]
+  | rem + 1, aRowOff, eRowOff, ha, he, out => by
+      simp only [mulAddRowsLoop]
+      rw [mulAddRowsLoop_size a b e inner cols hb rem _ _ _ _ _, mulAddColsLoop_size,
+        Nat.add_mul, Nat.one_mul]
+      omega
+
+private theorem mulAddRowsLoop_getElem (a b e : Array UInt16) (inner cols : Nat)
+    (hb : inner * cols ≤ b.size) :
+    ∀ (rem i aRowOff eRowOff : Nat),
+      aRowOff = i * inner → eRowOff = i * cols →
+      ∀ (ha : aRowOff + rem * inner ≤ a.size) (he : eRowOff + rem * cols ≤ e.size)
+        (out : Array UInt16), out.size = i * cols →
+        ∀ {idx : Nat}
+          (hidx : idx < (mulAddRowsLoop a b e inner cols hb rem aRowOff eRowOff ha he out).size),
+        (mulAddRowsLoop a b e inner cols hb rem aRowOff eRowOff ha he out)[idx]'hidx =
+          if hpre : idx < out.size then out[idx]'hpre
+          else sumRange inner (fun k =>
+            matEntry a inner (idx / cols) k * matEntry b cols k (idx % cols)) +
+            matEntry e cols (idx / cols) (idx % cols)
+  | 0, _, _, _, _, _, _, _, out, _, idx, hidx => by
+      have hlt : idx < out.size := by simpa [mulAddRowsLoop] using hidx
+      simp [mulAddRowsLoop, hlt]
+  | rem + 1, i, aRowOff, eRowOff, haRowEq, heRowEq, ha, he, out, hout, idx, hidx => by
+      simp only [mulAddRowsLoop] at hidx ⊢
+      have haRow : aRowOff + inner ≤ a.size := by
+        have hle : aRowOff + inner ≤ aRowOff + (rem + 1) * inner := by
+          rw [Nat.add_mul, Nat.one_mul]; omega
+        exact Nat.le_trans hle ha
+      have heRow : eRowOff + cols ≤ e.size := by
+        have hle : eRowOff + cols ≤ eRowOff + (rem + 1) * cols := by
+          rw [Nat.add_mul, Nat.one_mul]; omega
+        exact Nat.le_trans hle he
+      let out' := mulAddColsLoop a b e inner cols aRowOff haRow hb cols 0 eRowOff
+        (Nat.zero_add cols) heRow out
+      have haNextEq : aRowOff + inner = (i + 1) * inner := by
+        rw [haRowEq, Nat.add_mul, Nat.one_mul]
+      have heNextEq : eRowOff + cols = (i + 1) * cols := by
+        rw [heRowEq, Nat.add_mul, Nat.one_mul]
+      have hout' : out'.size = (i + 1) * cols := by
+        rw [mulAddColsLoop_size, hout, Nat.add_mul, Nat.one_mul]
+      rw [mulAddRowsLoop_getElem a b e inner cols hb rem (i + 1) (aRowOff + inner) (eRowOff + cols)
+        haNextEq heNextEq _ _ out' hout' hidx]
+      by_cases hpre : idx < out.size
+      · have hpre' : idx < out'.size := by rw [mulAddColsLoop_size]; omega
+        simp only [hpre, hpre', ↓reduceDIte]
+        rw [mulAddColsLoop_getElem a b e inner cols i aRowOff haRowEq haRow hb cols 0 eRowOff
+          (by rw [heRowEq, Nat.add_zero])]
+        simp only [hpre, ↓reduceDIte]
+      · by_cases hpre' : idx < out'.size
+        · simp only [hpre, hpre', ↓reduceDIte]
+          rw [mulAddColsLoop_getElem a b e inner cols i aRowOff haRowEq haRow hb cols 0 eRowOff
+            (by rw [heRowEq, Nat.add_zero])]
+          simp only [hpre, ↓reduceDIte, Nat.zero_add]
+          have hsz' : out'.size = out.size + cols := mulAddColsLoop_size ..
+          have hcolsPos : 0 < cols := by omega
+          have hrLt : idx - out.size < cols := by omega
+          have hidxEq : idx = cols * i + (idx - out.size) := by
+            rw [Nat.mul_comm, ← hout]; omega
+          have hdiv : idx / cols = i := by
+            rw [hidxEq, Nat.mul_add_div hcolsPos, Nat.div_eq_of_lt hrLt, Nat.add_zero]
+          have hmod : idx % cols = idx - out.size :=
+            calc idx % cols = (cols * i + (idx - out.size)) % cols := congrArg (· % cols) hidxEq
+              _ = (idx - out.size) % cols := Nat.mul_add_mod cols i (idx - out.size)
+              _ = idx - out.size := Nat.mod_eq_of_lt hrLt
+          rw [hdiv, hmod]
+        · simp only [hpre, hpre', ↓reduceDIte]
+
+theorem mulAddMat_eq_ofFn (rows inner cols : Nat) (a b e : Array UInt16) :
+    mulAddMat rows inner cols a b e =
+      Array.ofFn (n := rows * cols) fun idx =>
+        sumRange inner (fun k =>
+          matEntry a inner (idx.val / cols) k * matEntry b cols k (idx.val % cols)) +
+          matEntry e cols (idx.val / cols) (idx.val % cols) := by
+  unfold mulAddMat
+  split
+  · split
+    · split
+      · apply Array.ext
+        · rw [mulAddRowsLoop_size, Array.size_ofFn]; simp
+        · intro idx h1 _
+          rw [mulAddRowsLoop_getElem a b e inner cols _ rows 0 0 0 (by simp) (by simp) _ _ _
+            (by simp) h1, Array.getElem_ofFn]
+          simp
+      · rfl
+    · rfl
+  · rfl
+
+private theorem frodoEncodeLoop_size (data : Array UInt8) :
+    ∀ (rem i : Nat) (h : i + rem ≤ data.size) (out : Array UInt16),
+      (frodoEncodeLoop data rem i h out).size = out.size + 2 * rem
+  | 0, _, _, out => by simp [frodoEncodeLoop]
+  | rem + 1, i, h, out => by
+      simp only [frodoEncodeLoop]
+      rw [frodoEncodeLoop_size data rem (i + 1) _ ((out.push _).push _),
+        Array.size_push, Array.size_push]
+      omega
+
+private theorem frodoEncodeLoop_getElem (data : Array UInt8) :
+    ∀ (rem i : Nat) (h : i + rem ≤ data.size) (out : Array UInt16)
+      {idx : Nat} (hidx : idx < (frodoEncodeLoop data rem i h out).size),
+      (frodoEncodeLoop data rem i h out)[idx]'hidx =
+        if hpre : idx < out.size then out[idx]'hpre
+        else
+          let d := idx - out.size
+          encodeNibble (byteAt ⟨data⟩ (i + d / 2) >>> UInt8.ofNat ((d % 2) * 4))
+  | 0, _, _, out, idx, hidx => by
+      have hlt : idx < out.size := by simpa [frodoEncodeLoop] using hidx
+      simp [frodoEncodeLoop, hlt]
+  | rem + 1, i, h, out, idx, hidx => by
+      simp only [frodoEncodeLoop] at hidx ⊢
+      rw [frodoEncodeLoop_getElem data rem (i + 1) _ ((out.push _).push _) hidx]
+      by_cases hpre : idx < out.size
+      · have hpre1 : ∀ v, idx < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+        have hpre2 : ∀ v1 v2, idx < ((out.push v1).push v2).size := fun _ _ => by
+          rw [Array.size_push, Array.size_push]; omega
+        simp only [hpre, hpre2, ↓reduceDIte, Array.getElem_push, hpre1]
+      · by_cases heq0 : idx = out.size
+        · subst heq0
+          have hpre1 : ∀ v, out.size < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+          have hpre2 : ∀ v1 v2, out.size < ((out.push v1).push v2).size := fun _ _ => by
+            rw [Array.size_push, Array.size_push]; omega
+          simp only [Nat.lt_irrefl, ↓reduceDIte, hpre2, Array.getElem_push, hpre1,
+            Nat.sub_self, Nat.zero_div, Nat.add_zero, Nat.zero_mod, Nat.zero_mul]
+          unfold byteAt
+          rw [Array.getElem?_eq_getElem (by dsimp only; omega), Option.getD_some]
+          have h0 : UInt8.ofNat 0 = (0 : UInt8) := rfl
+          rw [h0, uint8_shr_zero]
+        · by_cases heq1 : idx = out.size + 1
+          · subst heq1
+            have hnot0 : ¬ (out.size + 1 < out.size) := by omega
+            have hnot1 : ∀ v, ¬ (out.size + 1 < (out.push v).size) := fun _ => by
+              rw [Array.size_push]; omega
+            have hpre2 : ∀ v1 v2, out.size + 1 < ((out.push v1).push v2).size := fun _ _ => by
+              rw [Array.size_push, Array.size_push]; omega
+            simp only [hnot0, ↓reduceDIte, hpre2, Array.getElem_push, hnot1]
+            have hsub : out.size + 1 - out.size = 1 := by omega
+            simp only [hsub]
+            unfold byteAt
+            rw [Array.getElem?_eq_getElem (by dsimp only; omega), Option.getD_some]
+            rfl
+          · have hnot2 : ¬ (idx < out.size + 1 + 1) := by omega
+            simp only [hpre, Array.size_push, hnot2, ↓reduceDIte]
+            have hdiv : i + 1 + (idx - (out.size + 1 + 1)) / 2 = i + (idx - out.size) / 2 := by
+              omega
+            have hmod : (idx - (out.size + 1 + 1)) % 2 = (idx - out.size) % 2 := by omega
+            rw [hdiv, hmod]
+
+theorem frodoEncode_eq_ofFn (m : ByteArray) :
+    frodoEncode m =
+      Array.ofFn (n := msgEntries) fun idx =>
+        encodeNibble (byteAt m (idx.val / 2) >>> UInt8.ofNat ((idx.val % 2) * 4)) := by
+  cases m with
+  | mk data =>
+    unfold frodoEncode
+    split
+    · apply Array.ext
+      · rw [frodoEncodeLoop_size, Array.size_ofFn]
+        rfl
+      · intro idx h1 _
+        rw [frodoEncodeLoop_getElem, Array.getElem_ofFn]; simp
+    · rfl
+
+private theorem frodoDecodeLoop_size (mat : Array UInt16) :
+    ∀ (rem i : Nat) (h : i + 2 * rem ≤ mat.size) (out : Array UInt8),
+      (frodoDecodeLoop mat rem i h out).size = out.size + rem
+  | 0, _, _, out => by simp [frodoDecodeLoop]
+  | rem + 1, i, h, out => by
+      simp only [frodoDecodeLoop]
+      rw [frodoDecodeLoop_size mat rem (i + 2) _ (out.push _), Array.size_push]
+      omega
+
+private theorem frodoDecodeLoop_getElem (mat : Array UInt16) :
+    ∀ (rem i : Nat) (h : i + 2 * rem ≤ mat.size) (out : Array UInt8)
+      {idx : Nat} (hidx : idx < (frodoDecodeLoop mat rem i h out).size),
+      (frodoDecodeLoop mat rem i h out)[idx]'hidx =
+        if hpre : idx < out.size then out[idx]'hpre
+        else
+          decodeNibble (mat[i + 2 * (idx - out.size)]?.getD 0) |||
+            (decodeNibble (mat[i + 2 * (idx - out.size) + 1]?.getD 0) <<< 4)
+  | 0, _, _, out, idx, hidx => by
+      have hlt : idx < out.size := by simpa [frodoDecodeLoop] using hidx
+      simp [frodoDecodeLoop, hlt]
+  | rem + 1, i, h, out, idx, hidx => by
+      simp only [frodoDecodeLoop] at hidx ⊢
+      rw [frodoDecodeLoop_getElem mat rem (i + 2) _ (out.push _) hidx]
+      by_cases hpre : idx < out.size
+      · have hpre1 : ∀ v, idx < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+        simp only [hpre, hpre1, ↓reduceDIte, Array.getElem_push]
+      · by_cases heq : idx = out.size
+        · subst heq
+          have hpre1 : ∀ v, out.size < (out.push v).size := fun _ => by rw [Array.size_push]; omega
+          simp only [Nat.lt_irrefl, ↓reduceDIte, hpre1, Array.getElem_push,
+            Nat.sub_self, Nat.mul_zero, Nat.add_zero]
+          rw [Array.getElem?_eq_getElem (by omega), Array.getElem?_eq_getElem (by omega),
+            Option.getD_some, Option.getD_some]
+        · have hnot1 : ¬ (idx < out.size + 1) := by omega
+          simp only [hpre, Array.size_push, hnot1, ↓reduceDIte]
+          have h0 : i + 2 + 2 * (idx - (out.size + 1)) = i + 2 * (idx - out.size) := by omega
+          rw [h0]
+
+theorem frodoDecode_eq_ofFn (mat : Array UInt16) :
+    frodoDecode mat =
+      ByteArray.mk (Array.ofFn (n := msgBytes) fun idx =>
+        decodeNibble (mat[2 * idx.val]?.getD 0) |||
+          (decodeNibble (mat[2 * idx.val + 1]?.getD 0) <<< 4)) := by
+  unfold frodoDecode
+  split
+  · apply congrArg ByteArray.mk
+    apply Array.ext
+    · rw [frodoDecodeLoop_size, Array.size_ofFn]
+      rfl
+    · intro idx h1 _
+      rw [frodoDecodeLoop_getElem, Array.getElem_ofFn]; simp
+  · rfl
 
 theorem frodoEncode_size (m : ByteArray) : (frodoEncode m).size = msgEntries := by
-  simp [frodoEncode]
+  rw [frodoEncode_eq_ofFn]; simp
 
 theorem frodoDecode_size (mat : Array UInt16) : (frodoDecode mat).size = msgBytes := by
-  simp [frodoDecode, ByteArray.size]
+  rw [frodoDecode_eq_ofFn]; simp [ByteArray.size]
 
 private theorem nat_and_15_of_lt_16 {k : Nat} (hk : k < 16) : k &&& 15 = k := by
   have : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨
@@ -395,48 +919,51 @@ theorem decodeNibble_encodeNibble_noisy (nib : UInt8) (e : UInt16)
   exact nat_and_15_of_lt_16 hnibLt
 
 private theorem frodoEncode_getElem (m : ByteArray) {idx : Nat} (h : idx < msgEntries) :
-    (frodoEncode m)[idx]'(by simp [frodoEncode, h]) =
+    (frodoEncode m)[idx]'(by rw [frodoEncode_size]; exact h) =
       encodeNibble (byteAt m (idx / 2) >>> UInt8.ofNat ((idx % 2) * 4)) := by
-  simp [frodoEncode]
+  simp [frodoEncode_eq_ofFn]
 
 private theorem addMat_getElem {rows cols idx : Nat} (a b : Array UInt16) (h : idx < rows * cols) :
-    (addMat rows cols a b)[idx]'(by simp [addMat, h]) =
+    (addMat rows cols a b)[idx]'(by rw [addMat_eq_ofFn]; simp [h]) =
       a[idx]?.getD 0 + b[idx]?.getD 0 := by
-  simp [addMat]
+  simp [addMat_eq_ofFn]
 
 private theorem addMat_getElem?_getD {rows cols idx : Nat} (a b : Array UInt16)
     (h : idx < rows * cols) :
     (addMat rows cols a b)[idx]?.getD 0 = a[idx]?.getD 0 + b[idx]?.getD 0 := by
-  rw [Array.getElem?_eq_getElem (by simp [addMat, h]), Option.getD_some, addMat_getElem _ _ h]
+  rw [Array.getElem?_eq_getElem (by rw [addMat_eq_ofFn]; simp [h]), Option.getD_some,
+    addMat_getElem _ _ h]
 
 private theorem subMat_getElem {rows cols idx : Nat} (a b : Array UInt16) (h : idx < rows * cols) :
-    (subMat rows cols a b)[idx]'(by simp [subMat, h]) =
+    (subMat rows cols a b)[idx]'(by rw [subMat_eq_ofFn]; simp [h]) =
       a[idx]?.getD 0 - b[idx]?.getD 0 := by
-  simp [subMat]
+  simp [subMat_eq_ofFn]
 
 private theorem subMat_getElem?_getD {rows cols idx : Nat} (a b : Array UInt16)
     (h : idx < rows * cols) :
     (subMat rows cols a b)[idx]?.getD 0 = a[idx]?.getD 0 - b[idx]?.getD 0 := by
-  rw [Array.getElem?_eq_getElem (by simp [subMat, h]), Option.getD_some, subMat_getElem _ _ h]
+  rw [Array.getElem?_eq_getElem (by rw [subMat_eq_ofFn]; simp [h]), Option.getD_some,
+    subMat_getElem _ _ h]
 
 private theorem mulMat_getElem {rows inner cols idx : Nat} (a b : Array UInt16)
     (h : idx < rows * cols) :
-    (mulMat rows inner cols a b)[idx]'(by simp [mulMat, h]) =
+    (mulMat rows inner cols a b)[idx]'(by rw [mulMat_eq_ofFn]; simp [h]) =
       sumRange inner (fun k => matEntry a inner (idx / cols) k * matEntry b cols k (idx % cols)) := by
-  simp [mulMat]
+  simp [mulMat_eq_ofFn]
 
 private theorem mulMat_getElem?_getD {rows inner cols idx : Nat} (a b : Array UInt16)
     (h : idx < rows * cols) :
     (mulMat rows inner cols a b)[idx]?.getD 0 =
       sumRange inner (fun k => matEntry a inner (idx / cols) k * matEntry b cols k (idx % cols)) := by
-  rw [Array.getElem?_eq_getElem (by simp [mulMat, h]), Option.getD_some, mulMat_getElem _ _ h]
+  rw [Array.getElem?_eq_getElem (by rw [mulMat_eq_ofFn]; simp [h]), Option.getD_some,
+    mulMat_getElem _ _ h]
 
 private theorem mulAddMat_getElem {rows inner cols idx : Nat} (a b e : Array UInt16)
     (h : idx < rows * cols) :
-    (mulAddMat rows inner cols a b e)[idx]'(by simp [mulAddMat, h]) =
+    (mulAddMat rows inner cols a b e)[idx]'(by rw [mulAddMat_eq_ofFn]; simp [h]) =
       sumRange inner (fun k => matEntry a inner (idx / cols) k * matEntry b cols k (idx % cols)) +
         matEntry e cols (idx / cols) (idx % cols) := by
-  simp [mulAddMat]
+  simp [mulAddMat_eq_ofFn]
 
 /-- Exact noisy recovery: `frodoDecode (frodoEncode m + e) = m` for every 32-byte
 message `m` and every noise matrix `e` whose entries all satisfy `|e_ij| < 2^11 = 2048`. -/
@@ -447,7 +974,7 @@ theorem frodoDecode_frodoEncode_noisy (m : ByteArray) (e : Array UInt16)
   cases m with
   | mk data =>
     have hdataSize : data.size = msgBytes := hm
-    unfold frodoDecode
+    rw [frodoDecode_eq_ofFn]
     apply congrArg ByteArray.mk
     apply Array.ext
     · simp [hdataSize]
@@ -461,7 +988,7 @@ theorem frodoDecode_frodoEncode_noisy (m : ByteArray) (e : Array UInt16)
       have hAdd0 : (addMat mBar nBar (frodoEncode ⟨data⟩) e)[2 * i]?.getD 0 =
           encodeNibble (data[i] >>> (0 : UInt8)) + e[2 * i]?.getD 0 := by
         rw [addMat_getElem?_getD _ _ h2iMN]
-        rw [Array.getElem?_eq_getElem (by simp [frodoEncode, h2i]), Option.getD_some,
+        rw [Array.getElem?_eq_getElem (by rw [frodoEncode_size]; exact h2i), Option.getD_some,
           frodoEncode_getElem _ h2i]
         have hdiv : (2 * i) / 2 = i := by omega
         have hmod : (2 * i) % 2 = 0 := by omega
@@ -472,7 +999,7 @@ theorem frodoDecode_frodoEncode_noisy (m : ByteArray) (e : Array UInt16)
       have hAdd1 : (addMat mBar nBar (frodoEncode ⟨data⟩) e)[2 * i + 1]?.getD 0 =
           encodeNibble (data[i] >>> (4 : UInt8)) + e[2 * i + 1]?.getD 0 := by
         rw [addMat_getElem?_getD _ _ h2i1MN]
-        rw [Array.getElem?_eq_getElem (by simp [frodoEncode, h2i1]), Option.getD_some,
+        rw [Array.getElem?_eq_getElem (by rw [frodoEncode_size]; exact h2i1), Option.getD_some,
           frodoEncode_getElem _ h2i1]
         have hdiv : (2 * i + 1) / 2 = i := by omega
         have hmod : (2 * i + 1) % 2 = 1 := by omega
@@ -483,13 +1010,7 @@ theorem frodoDecode_frodoEncode_noisy (m : ByteArray) (e : Array UInt16)
       rw [hAdd0, hAdd1]
       rw [decodeNibble_encodeNibble_noisy _ _ (hNoise (2 * i) h2i),
         decodeNibble_encodeNibble_noisy _ _ (hNoise (2 * i + 1) h2i1)]
-      have hshr0 : data[i] >>> (0 : UInt8) = data[i] := by
-        apply uint8_ext
-        rw [UInt8.toNat_shiftRight]
-        have h0 : (0 : UInt8).toNat % 8 = 0 := by decide
-        rw [h0]
-        simp
-      rw [hshr0]
+      rw [uint8_shr_zero]
       exact uint8_recombine_nibbles data[i]
 
 /-- Exact noiseless round-trip: `frodoDecode (frodoEncode m) = m` for every 32-byte message `m`. -/
@@ -497,12 +1018,12 @@ theorem frodoDecode_frodoEncode (m : ByteArray) (hm : m.size = msgBytes) :
     frodoDecode (frodoEncode m) = m := by
   have hzero : addMat mBar nBar (frodoEncode m) (zeroMat mBar nBar) = frodoEncode m := by
     apply Array.ext
-    · simp [addMat, frodoEncode, mBar, nBar, msgEntries]
+    · rw [addMat_eq_ofFn, frodoEncode_size]; simp [mBar, nBar, msgEntries]
     · intro i hi1 hi2
-      have hi64 : i < msgEntries := by simpa [frodoEncode] using hi2
+      have hi64 : i < msgEntries := by rwa [frodoEncode_size] at hi2
       have hiMN : i < mBar * nBar := hi64
       rw [addMat_getElem _ _ hiMN]
-      rw [Array.getElem?_eq_getElem (by simp [frodoEncode, hi64]), Option.getD_some]
+      rw [Array.getElem?_eq_getElem (by rw [frodoEncode_size]; exact hi64), Option.getD_some]
       have hz0 : (zeroMat mBar nBar)[i]?.getD 0 = 0 := by
         unfold zeroMat
         rw [Array.getElem?_eq_getElem (by simp [hiMN]), Option.getD_some, Array.getElem_replicate]
@@ -675,19 +1196,19 @@ theorem sumRange_swap (m k : Nat) (f : Nat → Nat → UInt16) :
 
 theorem addMat_size (rows cols : Nat) (a b : Array UInt16) :
     (addMat rows cols a b).size = rows * cols := by
-  simp [addMat]
+  rw [addMat_eq_ofFn]; simp
 
 theorem subMat_size (rows cols : Nat) (a b : Array UInt16) :
     (subMat rows cols a b).size = rows * cols := by
-  simp [subMat]
+  rw [subMat_eq_ofFn]; simp
 
 theorem mulMat_size (rows inner cols : Nat) (a b : Array UInt16) :
     (mulMat rows inner cols a b).size = rows * cols := by
-  simp [mulMat]
+  rw [mulMat_eq_ofFn]; simp
 
 theorem mulAddMat_size (rows inner cols : Nat) (a b e : Array UInt16) :
     (mulAddMat rows inner cols a b e).size = rows * cols := by
-  simp [mulAddMat]
+  rw [mulAddMat_eq_ofFn]; simp
 
 theorem mulAddAsPlusE_size (a s e : Array UInt16) (n_ : Nat := n) (nBar_ : Nat := nBar) :
     (mulAddAsPlusE a s e n_ nBar_).size = n_ * nBar_ :=
