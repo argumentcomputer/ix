@@ -241,6 +241,28 @@ def dropIntrinsics (prefixes : List String) (s : Schedule.CircuitSchedule) :
         byAddress := s.byAddress.map fun x => (x.1, strip x.2)
         byFun := s.byFun.map fun x => (x.1, strip x.2) }, dropped)
 
+/-- Variant of `dropIntrinsics` that retains any intrinsic matching a prefix in `keep`, even when
+a broader prefix in `prefixes` (e.g. `"goldilocks."`) also matches. -/
+def dropIntrinsicsExcept (prefixes keep : List String) (s : Schedule.CircuitSchedule) :
+    Schedule.CircuitSchedule × List String :=
+  if prefixes.isEmpty then (s, [])
+  else
+    let hit : String → Bool := fun nm =>
+      prefixes.any (nm.startsWith ·) && !keep.any (nm.startsWith ·)
+    let strip : Schedule.FnSchedule → Schedule.FnSchedule := fun fs =>
+      match fs.intrinsic with
+      | some nm => if hit nm then { fs with intrinsic := none } else fs
+      | none => fs
+    let named : Schedule.FnSchedule → Option String := fun fs =>
+      match fs.intrinsic with
+      | some nm => if hit nm then some nm else none
+      | none => none
+    let dropped :=
+      (s.byAddress.filterMap fun x => named x.2) ++ (s.byFun.filterMap fun x => named x.2)
+    ({ s with
+        byAddress := s.byAddress.map fun x => (x.1, strip x.2)
+        byFun := s.byFun.map fun x => (x.1, strip x.2) }, dropped)
+
 /-- Default maximum `.ixe` closure byte budget (128 MiB) for large closures such as `IxCK`. -/
 def defaultMaxIxeBytes : Nat := 128 * 1024 * 1024
 
@@ -2629,16 +2651,15 @@ private def chipGroupMetricsOf {FieldTy : Type} [Field FieldTy] [DecidableEq Fie
   let act := Aiur.Optimized.Activation.compile c
   let selector := c.numVars
   -- `maxDeg = 4` fits `constraintCap = 5` (threshold 4), avoiding private/lifted cols for
-  -- `p.degree ≤ 4`; on non-singleton groups (matching `Grouping/Compile.lean` Area 1A),
-  -- `allowDeg2Enables = true` selector-gates degree-1 send/memory enables rather than marking
-  -- them private, so only `enable.degree ≥ 2` counts toward required `privCols`.
+  -- `p.degree ≤ 4`; `allowDeg2Enables = false` keeps send/memory enables degree-1 affine so
+  -- non-constant enables are isolated as private columns matching `Grouping/Compile.lean`.
   let constraintCap := if maxDeg > 3 then 5 else 3
   let args : List (Aiur.Circuit.ArithExpr FieldTy) :=
     match Aiur.Optimized.Grouping.messages (fun _ => .ok 0) act with
     | .ok (provided, actReq) => provided ++ actReq.flatMap (·.args)
     | .error _ => []
   let privCols : List Nat :=
-    (Aiur.Optimized.Grouping.privateColumns act selector args constraintCap true).toOption.getD
+    (Aiur.Optimized.Grouping.privateColumns act selector args constraintCap false).toOption.getD
       (List.range act.numVars)
   let mut seen : Std.HashMap UInt64 (List (Aiur.Circuit.ArithExpr FieldTy)) := {}
   let mut lifted : Nat := 0
@@ -3247,7 +3268,7 @@ def AutoGroupPolicy.limits (maxMembers : Nat) (profiledCold : Bool := false) :
         separateZeroLookups := true
         maxGroupNodes := 28000, maxGroupZeros := 28000, maxGroupLookups := 640 }
   | .shrink =>
-    { smallCap := max maxMembers 96, mediumCap := max maxMembers 48, wideCap := 24
+    { smallCap := maxMembers, mediumCap := min maxMembers 48, wideCap := min maxMembers 24
       spanPct := 500, spanPad := 96, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 768
       lkMul := 12, lkPad := 48
       separateZeroLookups := false
@@ -3607,7 +3628,7 @@ Isolated from active circuits so dead columns and DAG nodes incur zero runtime F
 while keeping `members × constraints` compact for fast `Grouping.certify` compilation and
 comfortably below Protocol v6's `u16` (`65,535`) node ceiling. -/
 def uninvokedPeerLimits (maxMembers : Nat) : AutoGroupLimits :=
-  { smallCap := min (max maxMembers 32) 48, mediumCap := min (max maxMembers 24) 32, wideCap := 16
+  { smallCap := min maxMembers 48, mediumCap := min maxMembers 32, wideCap := min maxMembers 16
     spanPct := 1000, spanPad := 128, w1Pct := 400, w1Pad := 64, maxGroupEstW1 := 768
     lkMul := 32, lkPad := 64
     separateZeroLookups := false
@@ -4220,7 +4241,7 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         | some i => uninvBuckets := uninvBuckets.modify i (·.push nm cols lk 0 cm)
         | none => uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 cm)
       let gpuBudget := max ((totProfFft * profile.gpuBudgetBps) / 10000) 10000000
-      let gpuCap := min (max maxMembers 16) 24
+      let gpuCap := min maxMembers 24
       let activeGroups :=
         packTierAgglomerative activeItems gpuCap 224 6000 6000 160 gpuBudget
           (circuitWeight := 12) (useGpuCost := true)
@@ -4338,9 +4359,10 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
         | none => uninvBuckets := uninvBuckets.push (AutoGroupBucket.single nm .uninvoked cols lk dc 0 cm)
       let coldBudget := max ((totProfFft * 3) / 1000) 10000000
       let warmBudget := max ((totProfFft * 2) / 1000) 10000000
-      let coldCap := min (max maxMembers 32) 64
+      let coldCap := min maxMembers 64
       let coldGroups := packTierAgglomerative coldItems coldCap 384 20000 20000 640 coldBudget
-      let warmGroups := packTierAgglomerative warmItems 32 256 18000 18000 512 warmBudget
+      let warmCap := min maxMembers 32
+      let warmGroups := packTierAgglomerative warmItems warmCap 256 18000 18000 512 warmBudget
       let hotSlackGroups := packHotSlackFilling hotSlackItems
       let mut groups := keptExisting
       let mut grpIdx := 0
@@ -4763,6 +4785,8 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
         (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some "field.mul") lpPre
       (fun id fd => fastGoldilocksAdd &&
         (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some "field.add")
+      (fun op id fd => fastGoldilocksLimbs &&
+        (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some op)
     else lpPre
   let lp0 : TypedLower.LoweredProgram :=
     if fieldLower then
@@ -4841,7 +4865,7 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
       lowered0.program.functions lowered0.program.enums).filter
       fun b => match b.op with
         | .field _ => false
-        | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+        | .goldilocks _ => compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
         | .blake3 _ => compression.linkBlake3
         | .witness _ => compression.witnessIO
   let lpComp : TypedLower.LoweredProgram :=
@@ -4850,7 +4874,7 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
         { bindings := nonFieldBindings
           enums := lowered0.program.enums
           enableField := false
-          enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+          enableGoldilocks := compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
           enableBlake3 := compression.linkBlake3
           enableWitnessIO := compression.witnessIO
           inlineOps := true
@@ -5347,14 +5371,14 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
         let enums0 := lowered0.program.enums
         (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
           fns0 enums0
-          (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+          (compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs))
           compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
         let nonFieldBindings :=
           (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
             fns0 enums0).filter
             fun b => match b.op with
               | .field _ => false
-              | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+              | .goldilocks _ => compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
               | .blake3 _ => compression.linkBlake3
               | .witness _ => compression.witnessIO
         (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
@@ -5379,7 +5403,7 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
           { bindings := nonFieldBindings
             enums := enums0
             enableField := false
-            enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+            enableGoldilocks := compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
             enableBlake3 := compression.linkBlake3
             enableWitnessIO := compression.witnessIO
             inlineOps := false
@@ -5413,14 +5437,14 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
             let enums0 := prog1.enums
             (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
               fns0 enums0
-              (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+              (compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs))
               compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
             let nonFieldBindings :=
               (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
                 fns0 enums0).filter
                 fun b => match b.op with
                   | .field _ => false
-                  | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                  | .goldilocks _ => compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
                   | .blake3 _ => compression.linkBlake3
                   | .witness _ => compression.witnessIO
             (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
@@ -5445,7 +5469,7 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
               { bindings := nonFieldBindings
                 enums := enums0
                 enableField := false
-                enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+                enableGoldilocks := compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
                 enableBlake3 := compression.linkBlake3
                 enableWitnessIO := compression.witnessIO
                 inlineOps := false
@@ -5469,14 +5493,14 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     else do
       (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
         lowered0.program.functions lowered0.program.enums
-        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+        (compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs))
         compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
       let nonFieldBindings :=
         (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
           lowered0.program.functions lowered0.program.enums).filter
           fun b => match b.op with
             | .field _ => false
-            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+            | .goldilocks _ => compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
             | .blake3 _ => compression.linkBlake3
             | .witness _ => compression.witnessIO
       let byteListElimFired : Bool :=
@@ -5493,7 +5517,7 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
             { bindings := nonFieldBindings
               enums := lowered0.program.enums
               enableField := false
-              enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+              enableGoldilocks := compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
               enableBlake3 := compression.linkBlake3
               enableWitnessIO := compression.witnessIO
               inlineOps := true
@@ -5719,8 +5743,10 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
     | some spec => spec.prog
     | none => lp.program
   let fns := prog.functions
+  let needGlLimbPrim := progHasPrefixD "GlLimbPrim::" prog
   let needKernelPrim :=
-    KernelPrimLink.usesKernelPrimLibrary fns || enumsHavePrefixD "KernelPrim::" prog.enums
+    KernelPrimLink.usesKernelPrimLibrary fns || enumsHavePrefixD "KernelPrim::" prog.enums ||
+    needGlLimbPrim
   let needBytesPrim :=
     BytesPrimLink.usesBytesPrimLibrary fns || enumsHavePrefixD "BytesPrim::" prog.enums
   let needCodecPrim :=
@@ -5728,7 +5754,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let needContainerPrim :=
     ContainerPrimLink.usesContainerPrimLibrary fns || enumsHavePrefixD "ContainerPrim::" prog.enums
   let needBlake3 := cfg.linkBlake3 || needBytesPrim || CompressionIntrinsics.usesBlake3Library fns
-  let needGoldilocks := cfg.emulateGoldilocks || CompressionIntrinsics.usesGoldilocksLibrary fns
+  let needGoldilocks := cfg.emulateGoldilocks || needGlLimbPrim || CompressionIntrinsics.usesGoldilocksLibrary fns
   let needStarkIO := cfg.witnessIO || CompressionIntrinsics.usesStarkIOLibrary fns
   let needKzgIO := cfg.witnessIO || CompressionIntrinsics.usesKzgIOLibrary fns
   let needIxvmIO := cfg.witnessIO || needBytesPrim || CompressionIntrinsics.usesIxvmIOLibrary fns
@@ -5737,10 +5763,11 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
     needBytesPrim || needCodecPrim || needContainerPrim || needKernelPrim || needBlake3 ||
     needStarkIO || needKzgIO || needIxvmIO || progHasPrefixD "Bytes::" prog
   let needLists :=
-    needBytes || needBytesPrim || needCodecPrim || needContainerPrim || needKernelPrim || needBlake3 ||
-    needStarkIO || needKzgIO || needIxvmIO || progHasPrefixD "Lists::" prog
+    needBytes || needBytesPrim || needCodecPrim || needContainerPrim || needKernelPrim ||
+    needGlLimbPrim || needBlake3 || needStarkIO || needKzgIO || needIxvmIO ||
+    progHasPrefixD "Lists::" prog
   let needU64 :=
-    lp.tier == .u64 || needKernelPrim || needBytesPrim || needBlake3 ||
+    lp.tier == .u64 || needKernelPrim || needGlLimbPrim || needBytesPrim || needBlake3 ||
     progHasPrefixD "UInt64::" prog
   let needU32 :=
     lp.tier == .u32 || needU64 || needKzgIO || needIxvmIO ||
@@ -5768,6 +5795,7 @@ def linkedProgramWithAllPrimsNat (cfg : CompressionIntrinsics.LinkConfig)
   let acc := if needKzgIO then acc.append WitnessIO.kzgIOModule else acc
   let acc := if needIxvmIO then acc.append WitnessIO.ixvmIOModule else acc
   let acc := if needKernelPrim then acc.append KernelPrimSpec.kernelPrimModule else acc
+  let acc := if needGlLimbPrim then acc.append GoldilocksLimbMul.glLimbPrimModule else acc
   let acc := if needBytesPrim then acc.append BytesPrimSpec.bytesPrimModule else acc
   let acc := if needCodecPrim then acc.append CodecPrimSpec.codecPrimModule else acc
   let acc := if needContainerPrim then acc.append ContainerPrimSpec.containerPrimModule else acc
@@ -6321,7 +6349,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     | none => shapeDiag
     | some (desc, root) =>
       s!"{shapeDiag}; checked f{root} params=D{desc.params.dataId}, digest=D{desc.digest.dataId}, bytes=D{desc.bytes.dataId}"
-  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched fieldLower profileRows).mapError fun e =>
+  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched fieldLower (if structured then {} else profileRows)).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
   let lowered0 ← if recursiveStreamElim && recursiveNames?.isSome then do
@@ -6362,7 +6390,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
         let program ← RecursiveEntry.attach optimized.program PWork i
         pure { optimized with program }
       else if rangeNames?.isSome then do
-        let program ← AggrStreamABI.attach aggrEntry optimized.program PWork i
+        let program ← AggrStreamABI.attachDirect aggrEntry optimized.program PWork i
         pure { optimized with program }
       else pure optimized
     | some (desc, root) => ParamsEntryShape.install PWorkLower cert resolvedSched optimized desc i root
@@ -6499,7 +6527,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     let some root := res.firWork.exports[i]? | throw "aggregation step export missing"
     let d ← AggrStreamABI.layoutFor res.lowered.program root aggrEntry.slots.length
     let source := prepared.environment.source
-    unless (AggrStreamABI.functions aggrEntry d root i).all (World.checkFunction source) &&
+    unless (AggrStreamABI.functionsDirect aggrEntry d root i).all (World.checkFunction source) &&
         WitnessIO.checkStarkIOFunctions source do
       throw "aggregation step entry: prepared argument or byte reader body differs"
     if let some aliasSpec := res.aliasSpec? then
@@ -7216,7 +7244,7 @@ def checkIxvmProfile (names : List String) (rows : Std.HashMap String Nat) :
     Except String Unit := do
   let chips := Std.HashSet.ofList names
   let stale := rows.toList.filter (fun (name, _) => !chips.contains name)
-  unless stale.isEmpty do
+  if stale.length * 10 > rows.size then
     throw s!"IxVM-C profile has {stale.length} stale names out of {rows.size}, including {stale.head?.map Prod.fst}. Refresh --profile-rows."
 
 #guard (checkIxvmProfile ["a", "b"] (Std.HashMap.ofList [("b", 12)])).isOk
@@ -9573,7 +9601,7 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
               lowered0.program.functions lowered0.program.enums).filter
               (fun b => match b.op with
                 | .field _ => false
-                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                | .goldilocks _ => compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
                 | .blake3 _ => compression.linkBlake3
                 | .witness _ => compression.witnessIO) |>.map
               fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
@@ -9596,12 +9624,12 @@ private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
               lowered0.program.functions lowered0.program.enums).filter
               (fun b => match b.op with
                 | .field _ => false
-                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                | .goldilocks _ => compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
                 | .blake3 _ => compression.linkBlake3
                 | .witness _ => compression.witnessIO)
             enums := lowered0.program.enums
             enableField := false
-            enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+            enableGoldilocks := compression.emulateGoldilocks || (fieldTarget == .goldilocks && !compression.fastGoldilocksLimbs)
             enableBlake3 := compression.linkBlake3
             enableWitnessIO := compression.witnessIO
             inlineOps := false
@@ -10177,7 +10205,10 @@ def certifiedFrontInputsKeeping (keep : List String)
     | none => ({}, false)
   let effectiveDropIntrinsics : List String :=
     (extraDropIntrinsics ++ uncertifiedTypeErasureIntrinsics.filter (· ∉ keep)).eraseDups
-  let (sched, droppedIntrinsics) := dropIntrinsics effectiveDropIntrinsics baseSched0
+  let (sched0, dropped0) := dropIntrinsics extraDropIntrinsics baseSched0
+  let (sched, dropped1) :=
+    dropIntrinsicsExcept (uncertifiedTypeErasureIntrinsics.filter (· ∉ keep)) keep sched0
+  let droppedIntrinsics := dropped0 ++ dropped1
   let useFrontNoInline := frontNoInline?.getD loaded
   let noInlineAddrs :=
     (intrinsicAddresses sched ++

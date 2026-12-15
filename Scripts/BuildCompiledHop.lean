@@ -53,7 +53,21 @@ private def run (dir : FilePath) (cmd : String) (args : Array String) : IO Unit 
 
 private def equations : List (String × String) :=
   [("StarkWire.sysNodeHasS2", "VerifierNodeShapes.sysNodeHasS2_eq_stage2Flag"),
-   ("CompressWrapPure.buildAffs", "VerifierNodeShapes.buildAffs_eq_step")]
+   ("CompressWrapPure.buildAffs", "VerifierNodeShapes.buildAffs_eq_step"),
+   ("CompressWrapPure.sysNodeLookup", "CompressionFastLookup.sysNodeLookup_eq_trie"),
+   ("StarkWire.vkGet", "CompressionFastLookup.vkGet_eq_trie"),
+   ("CompressWrapPure.extGlListLookup", "CompressionFastLookup.extGlListLookup_eq_trie"),
+   ("StarkWire.blake3HashBytesWithCv", "CompressionFastLookup.blake3HashBytesWithCv_eq_blocksL"),
+   ("StarkWire.v6MerkleLeafHashChecked", "CompressionFastLookup.v6MerkleLeafHashChecked_eq_words"),
+   ("StarkWire.takeBlock64", "StarkWire.takeBlock64_eq_takeBlock64'"),
+   ("StarkWire.takeU32Word", "StarkWire.takeU32Word_eq_takeU32Word'"),
+   ("StarkWire.glSub", "CompressionGoldilocksEquations.glSub_eq_add_mul"),
+   ("StarkWire.glNeg", "CompressionGoldilocksEquations.glNeg_eq_mul"),
+   ("StarkWire.glIsZero", "CompressionGoldilocksEquations.glIsZero_eq_add"),
+   ("StarkWire.glEq", "CompressionGoldilocksEquations.glEq_eq_add"),
+   ("StarkWire.glInv", "CompressionGoldilocksEquations.glInv_eq_fermat"),
+   ("StarkWire.u32OfNatMod", "StarkWire.u32OfNatMod_eq"),
+   ("StarkWire.u32OfBytes", "CompressionGoldilocksEquations.u32OfBytes_eq_fast")]
 
 private def privateHelpers : List String :=
   ["VerifierNodeShapes.stage2Inputs", "VerifierNodeShapes.stage2Flag",
@@ -78,6 +92,7 @@ private def prepareSidecars (work : FilePath) (selected : List (String × String
   let schedule ← IO.ofExcept (Json.parse (← IO.FS.readFile (work / "source-schedule.json")))
   let table ← IO.ofExcept (schedule.getObjVal? "byAddress")
   let mut rows := []
+  let mut seen : Std.HashSet String := {}
   for name in privateHelpers do
     let some addr := named[name]?
       | throw <| IO.userError s!"missing circuit helper {name} in the closure"
@@ -86,17 +101,25 @@ private def prepareSidecars (work : FilePath) (selected : List (String × String
     unless (row.getObjValAs? String "inline").toOption == some "never" do
       throw <| IO.userError s!"expected circuit_noinline for {name}"
     rows := (key, Json.mkObj [("inline", toJson "never")]) :: rows
+    seen := seen.insert key
   for (fnName, intrName) in [
       ("StarkWire.blake3Compress", "blake3.compress"),
       ("StarkWire.glMul", "field.mul"),
       ("StarkWire.glAdd", "field.add")] do
     let some addr := named[fnName]?
       | throw <| IO.userError s!"missing {fnName} in the closure"
-    let binding ← IO.ofExcept (table.getObjVal? addr.toHex)
+    let key := addr.toHex
+    let binding ← IO.ofExcept (table.getObjVal? key)
     unless (binding.getObjValAs? String "intrinsic").toOption == some intrName do
       throw <| IO.userError s!"missing {intrName} annotation on {fnName}"
-    rows := (addr.toHex, Json.mkObj [("intrinsic", toJson intrName),
+    rows := (key, Json.mkObj [("intrinsic", toJson intrName),
       ("inline", toJson "never")]) :: rows
+    seen := seen.insert key
+  if let .obj kvs := table then
+    for (key, row) in kvs.toList do
+      if !seen.contains key && (row.getObjValAs? String "inline").toOption == some "never" then
+        rows := (key, Json.mkObj [("inline", toJson "never")]) :: rows
+        seen := seen.insert key
   let selected := Json.mkObj [("format", toJson "ixcc/circuit-schedule/1"),
     ("byFun", Json.mkObj []), ("byAddress", Json.mkObj rows)]
   IO.FS.writeFile (work / "schedule.json") (selected.pretty ++ "\n")
@@ -117,7 +140,7 @@ private def checkPin (work : FilePath) (mode : Mode) : IO Unit := do
   unless (pin.getObjValAs? String "package_blake3").toOption == some digest do
     throw <| IO.userError "package digest differs from the compiler pin"
 
-def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes : Bool) : IO Unit := do
+def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes autoGroupGpu : Bool) : IO Unit := do
   let repo ← IO.currentDir
   let out := absolute repo output
   if ← out.pathExists then throw <| IO.userError s!"output already exists: {out}"
@@ -143,8 +166,10 @@ def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes : Bool) 
       ("StarkWire.u64BytesOfNat", "CompressionByteEncoding.u64BytesOfNat_eq_splitBytes") :: equations
       else equations
     IO.FS.writeFile (work / "Hop.lean")
-      (byteImport ++ "import IxCCAiur.Compression.VerifierNodeShapes\n" ++ source)
-    let seeds := String.intercalate "," (mode.root :: selected.map Prod.snd)
+      (byteImport ++ "import IxCCAiur.Compression.FastLookup\nimport IxCCAiur.Compression.StarkWireWords\nimport IxCCAiur.Compression.GoldilocksEquations\nimport IxCCAiur.Compression.VerifierNodeShapes\n" ++ source)
+    let extraDefs := (if splitWordBytes then ["CompressionByteEncoding.splitBytes"] else []) ++
+      ["CompressionGoldilocksEquations.u32OfBytesFast"]
+    let seeds := String.intercalate "," (mode.root :: extraDefs ++ selected.map Prod.snd)
     run work ix #["--no-build", "Hop.lean", "--consts", seeds, "--equations", "--word-equations",
       "--out", "closure.ixe", "--equations-out", "source-equations.json", "--circuit-schedule-out",
       "source-schedule.json"]
@@ -156,7 +181,8 @@ def build (mode : Mode) (output : FilePath) (blake3GCall splitWordBytes : Bool) 
       "--no-inline-fuse", "--no-embedded-meta", "--schedule", "schedule.json",
       "--certified-bindings-allowlist", "allowlist.json",
       "--check-enables", "--stats", "-o", "hop.ixa"] ++
-      (if blake3GCall then #["--blake3-g-call"] else #[])
+      (if blake3GCall then #["--blake3-g-call"] else #[]) ++
+      (if autoGroupGpu then #["--auto-group", "--auto-group-policy", "gpu", "--auto-group-max-members", "64"] else #[])
     IO.FS.writeFile (work / "compile-args.json") ((toJson args).pretty ++ "\n")
     run work cc args
     checkPin work mode
@@ -186,7 +212,7 @@ end BuildCompiledHop
 def main (args : List String) : IO UInt32 := do
   let positional := args.takeWhile (!·.startsWith "--")
   let options := args.drop positional.length
-  unless options.all (fun flag => ["--blake3-g-call", "--split-word-bytes"].contains flag) do
+  unless options.all (fun flag => ["--blake3-g-call", "--split-word-bytes", "--auto-group-gpu"].contains flag) do
     IO.eprintln "unknown compiled-hop option"
     return 2
   let task : Option (BuildCompiledHop.Mode × FilePath) := match positional with
@@ -195,6 +221,6 @@ def main (args : List String) : IO UInt32 := do
     | ["final", out, vk] => some (.fixed vk true, out)
     | _ => none
   let some (mode, out) := task
-    | IO.eprintln "usage: BuildCompiledHop (wrap OUT | (fixed|final) OUT PREDECESSOR.vk) [--blake3-g-call] [--split-word-bytes]"; return 2
-  BuildCompiledHop.build mode out (options.contains "--blake3-g-call") (options.contains "--split-word-bytes")
+    | IO.eprintln "usage: BuildCompiledHop (wrap OUT | (fixed|final) OUT PREDECESSOR.vk) [--blake3-g-call] [--split-word-bytes] [--auto-group-gpu]"; return 2
+  BuildCompiledHop.build mode out (options.contains "--blake3-g-call") (options.contains "--split-word-bytes") (options.contains "--auto-group-gpu")
   return 0

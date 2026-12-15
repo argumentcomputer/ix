@@ -387,6 +387,20 @@ pub(super) struct FillPlan<B: FieldBackend> {
   writes: Vec<Write<B::Element>>,
 }
 
+impl<B: FieldBackend> FillPlan<B> {
+  pub(super) fn called_functions(
+    &self,
+    num_functions: usize,
+  ) -> impl Iterator<Item = usize> + '_ {
+    self.kernels.iter().filter_map(move |k| match &k.node {
+      Node::Call { callable, .. } if *callable < num_functions => {
+        Some(*callable)
+      },
+      _ => None,
+    })
+  }
+}
+
 struct Builder<B: FieldBackend> {
   logical: Vec<Value<B::Element>>,
   immutable: FxHashSet<usize>,

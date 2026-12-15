@@ -26,6 +26,8 @@ use formal_generated::{Aggregation, Verifier};
 use multi_stark::types::Val;
 use std::{error::Error, time::Instant};
 
+type Field = aiur::field::NativeField<Val>;
+
 fn load(path: &str) -> Result<aiur::artifact::Package, String> {
   Ok(aiur::artifact::Package::load(std::path::Path::new(path))?.0)
 }
@@ -305,8 +307,65 @@ fn prove(
     Backend::for_batch_on_device(&plan, Parameters::default(), options.device)?
   };
   backend.set_host_ram_limit_bytes(options.max_ram_bytes);
-  let invocation =
+  let mut invocation =
     stark_verifier::Invocation::load(std::path::Path::new(input))?;
+  let is_split = program
+    .program()
+    .functions
+    .iter()
+    .any(|f| f.name.ends_with("_aggregation_envelope_split_input"));
+  let is_env = program
+    .program()
+    .functions
+    .iter()
+    .any(|f| f.name.ends_with("_aggregation_envelope_input"));
+  let has_ordinary = invocation.streams.0.iter().any(|s| s.channel == 6);
+  if (is_split || is_env) && has_ordinary {
+    let raw: Vec<(u64, Vec<u64>, Vec<u8>)> = invocation
+      .streams
+      .0
+      .iter()
+      .map(|s| {
+        (
+          s.channel,
+          s.key.clone(),
+          s.values.iter().map(|&v| v as u8).collect(),
+        )
+      })
+      .collect();
+    let entries = raw
+      .iter()
+      .map(|(ch, k, b)| (*ch, k.as_slice(), b.as_slice()));
+    if is_split {
+      let slots = stark_verifier::aggregation::envelope::project_split_bytes(
+        &invocation.args,
+        entries,
+      )?;
+      invocation.streams = aiur::library::io::Streams(
+        slots
+          .into_iter()
+          .enumerate()
+          .map(|(k, b)| aiur::library::io::Stream {
+            channel: 0,
+            key: vec![k as u64],
+            values: b.into_iter().map(u64::from).collect(),
+          })
+          .collect(),
+      );
+    } else {
+      let env_bytes = stark_verifier::aggregation::envelope::project_bytes(
+        &invocation.args,
+        entries,
+      )?;
+      invocation.streams = aiur::library::io::Streams(vec![
+        aiur::library::io::Stream {
+          channel: 0,
+          key: vec![0],
+          values: env_bytes.into_iter().map(u64::from).collect(),
+        },
+      ]);
+    }
+  }
   let entry = invocation.entry.as_str();
   let args = program.field().decode(&invocation.args)?;
   let hints = stark_verifier::prepare(&program, &invocation.streams)?;
@@ -342,6 +401,22 @@ fn prove(
     batch.fits
   );
   if let ProofCommand::Plan(file) = command {
+    if let Some(out) = std::env::var_os("STARK_VERIFIER_PROFILE") {
+      let mut function_rows = std::collections::BTreeMap::<usize, usize>::new();
+      for key in generated.queries.keys() {
+        *function_rows.entry(key.function).or_default() += 1;
+      }
+      let functions: Vec<_> = function_rows
+        .iter()
+        .map(|(&id, &rows)| {
+          serde_json::json!({"name": program.callable_name(id), "rows": rows})
+        })
+        .collect();
+      std::fs::write(
+        &out,
+        serde_json::to_vec_pretty(&serde_json::json!({"functions": functions}))?,
+      )?;
+    }
     std::fs::write(file, serde_json::to_vec_pretty(&batch)?)?;
     println!(
       "native execution planned: {} shards, fits={}, plan={file}",

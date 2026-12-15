@@ -830,7 +830,8 @@ and `CertifiedBuild.paramsBigRepClean` when pure-Lean code (e.g. under `--no-emb
 flows wide arithmetic into `ByteList.cons`; any wide value stored into these fields still
 lowers through `KernelPrim::klimbs_to_field` (fail-closed `< 2^56` range check, backward-sound
 under `BigNatWholeProof`). Ordinary non-`VerifyParams` `List Nat` types are unaffected. -/
-private def paramsBoundedDataIds (env : FastRepEnv) : Std.HashSet Nat := Id.run do
+private def paramsBoundedDataIds (P : Program) (cert : ShapeCert) (env : FastRepEnv) :
+    Std.HashSet Nat := Id.run do
   let isByteListData (d : Nat) : Bool :=
     match env.datasArr[d]? with
     | some D =>
@@ -885,6 +886,17 @@ private def paramsBoundedDataIds (env : FastRepEnv) : Std.HashSet Nat := Id.run 
           | _, _ => ()
         | _, _ => ()
     | _ => ()
+  for (fid, fd) in P.funList do
+    let fs := cert.fn fid
+    let mut digs : List Nat := []
+    let mut bytes : List Nat := []
+    for (p, _) in fd.params do
+      if let .data d := env.repOf (fs.var p) then
+        if isDigestData d then digs := d :: digs
+        else if isByteListData d then bytes := d :: bytes
+    if digs.length == 2 && !bytes.isEmpty && digs.length + bytes.length == fd.params.length then
+      for d in digs do out := out.insert d
+      for d in bytes do out := out.insert d
   return out
 
 mutual
@@ -1036,7 +1048,7 @@ theorem inferBody_eq_false_of_nonField (env : FastRepEnv) (fieldLower : Bool) (n
 def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
     (sched : CircuitSchedule := {}) (env : FastRepEnv) (fieldLower : Bool := true) : BigNatPlan := Id.run do
   let cyclicMuls := cyclicNatMulSites P
-  let protectedDatas := paramsBoundedDataIds env
+  let protectedDatas := paramsBoundedDataIds P cert env
   let mut smallRets : Std.HashSet FunId := {}
   for (f, fd) in P.funList do
     let fs := cert.fn f

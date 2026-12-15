@@ -164,7 +164,7 @@ theorem compiled_envelope_eval_sound {front : Driver.Front} {i : Nat}
     ∃ bs : List UInt8, AggrEnvelope.verify (digest32OfDigest8 a) (digest32OfDigest8 b)
       (WireBridge.ofBytes bs) = 1 := by
   obtain ⟨vals, mid, steps, obs, valid, run⟩ := c.fir_sound ev
-  obtain ⟨d, slot, bytes, ns, nc, bs, _, _, layout, layouts, _, _, _, _, pubA, pubB, hvals⟩ := obs
+  obtain ⟨d, slot, bytes, ns, nc, bs, layout, layouts, _, pubA, pubB, hvals⟩ := obs
   have ok := c.sourceOk
   change aggrEnvelopeSrcCheck _ _ _ _ _ _ = true at ok
   simp only [aggrEnvelopeSrcCheck, layout, layouts] at ok

@@ -321,6 +321,25 @@ pub fn project_bytes<'a>(
   encode_slots(ENTRY, Ordinary::from_entries(entries)?)
 }
 
+/// Encode the split private witness directly from the controller's byte streams:
+/// slot 0 is the envelope with both children's sections empty, and slots 1..=6 are
+/// `[child0.vk, child0.claims, child0.proof, child1.vk, child1.claims, child1.proof]`.
+pub fn project_split_bytes<'a>(
+  args: &[u64],
+  streams: impl IntoIterator<Item = (u64, &'a [u64], &'a [u8])>,
+) -> Result<[Vec<u8>; 7], String> {
+  check_public_words(args)?;
+  let entries = streams.into_iter().map(|(channel, key, bytes)| Entry {
+    channel,
+    key,
+    payload: Payload::Bytes(bytes),
+  });
+  let mut witness = build_witness(ENTRY, Ordinary::from_entries(entries)?)?;
+  let [c0, c1] = std::mem::take(&mut witness.children);
+  let emptied = witness.encode()?;
+  Ok([emptied, c0.vk, c0.claims, c0.proof, c1.vk, c1.claims, c1.proof])
+}
+
 fn check_public_words(args: &[u64]) -> Result<(), String> {
   if args.len() != 16 || args.iter().any(|&v| v > u64::from(u32::MAX)) {
     return Err("expected sixteen public u32 digest words".into());
@@ -329,6 +348,10 @@ fn check_public_words(args: &[u64]) -> Result<(), String> {
 }
 
 fn encode_slots(entry: &str, slots: Ordinary<'_>) -> Result<Vec<u8>, String> {
+  build_witness(entry, slots)?.encode()
+}
+
+fn build_witness(entry: &str, slots: Ordinary<'_>) -> Result<Witness, String> {
   let shape = slots.bytes(6, 0)?;
   let [shape] = shape.as_slice() else {
     return Err("ordinary aggregation shape must be one byte".into());
@@ -379,7 +402,7 @@ fn encode_slots(entry: &str, slots: Ordinary<'_>) -> Result<Vec<u8>, String> {
     },
   }
   witness.allowed = slots.bytes(3, 0)?;
-  witness.encode()
+  Ok(witness)
 }
 
 #[cfg(test)]

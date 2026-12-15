@@ -206,15 +206,13 @@ private theorem plainBody (l : Layout) : Lower.isPlainExpr l.body = true := by
     cases form <;> simp [Layout.body, boundBody, productExpr, residueExpr, letE, vE, callE,
       Lower.isPlainExpr, Lower.isPlainList, BigNatProof.isPlainExpr_natToKlimbsExpr]
 
-theorem checkedFunction {s : Source F} (fc : FieldCompatible F) {f : Fn} {l : Layout}
-    (kernel : checkKernelPrimWorld s = true) (check : World.checkFunction s f = true)
+theorem checkedFunction_world {world : World F} (fc : FieldCompatible F) {f : Fn} {l : Layout}
+    (kw : KernelPrimWorld world)
+    (wf : Gadgets.WorldHasFn world (qualified f.name) (f.params.map Prod.fst) (qualifyExprF F f.body))
     (selected : l.check f = true)
     {a b : Nat} {pa pb out : SourceValue F} {h h' : Heap F}
     (ha : RepLimbs h a pa) (hb : RepLimbs h b pb)
-    (ev : EvalFn s.world (qualified f.name) [pa, pb] h out h') : Result s.world a b h h' out := by
-  have world := kernelPrimWorld_of_check fc kernel
-  have wf : Gadgets.WorldHasFn s.world (qualified f.name) (f.params.map Prod.fst) (qualifyExprF F f.body) :=
-    World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) check
+    (ev : EvalFn world (qualified f.name) [pa, pb] h out h') : Result world a b h h' out := by
   obtain ⟨x, y, form⟩ := l
   simp [Layout.check, and_assoc] at selected
   obtain ⟨distinct, _, params, _, body⟩ := selected
@@ -223,17 +221,27 @@ theorem checkedFunction {s : Source F} (fc : FieldCompatible F) {f : Fn} {l : La
   have lookX : ([(x, pa), (y, pb)] : Environment F Nat).find? (·.1 == x) = some (x, pa) := by simp
   have lookY : ([(x, pa), (y, pb)] : Environment F Nat).find? (·.1 == y) = some (y, pb) := by simp [distinct]
   cases form with
-  | bound prod rem => exact eval_boundBody fc world lookX lookY ha hb exec
-  | nested => exact eval_nestedBody fc world lookX lookY ha hb exec
+  | bound prod rem => exact eval_boundBody fc kw lookX lookY ha hb exec
+  | nested => exact eval_nestedBody fc kw lookX lookY ha hb exec
   | product p =>
-    change EvalExpr s.world [] [(x, pa), (y, pb)]
+    change EvalExpr world [] [(x, pa), (y, pb)]
       (qualifyExprF F (letE p (productExpr x y) (residueExpr (vE p)))) h out h' at exec
     rw [qualLet] at exec
     obtain ⟨prod, _, mul, reduce⟩ := Gadgets.evalExpr_let_bind_inv exec
     rw [residueExpr, qualCall, qualVar] at reduce
     obtain ⟨_, _, _, _, read, literal, modulo⟩ := Gadgets.evalExpr_call2_inv reduce
     obtain ⟨rfl, rfl⟩ := varValue (v := prod) (by simp) read
-    exact compose fc world ha hb (productCall lookX lookY mul) literal modulo
+    exact compose fc kw ha hb (productCall lookX lookY mul) literal modulo
+
+theorem checkedFunction {s : Source F} (fc : FieldCompatible F) {f : Fn} {l : Layout}
+    (kernel : checkKernelPrimWorld s = true) (check : World.checkFunction s f = true)
+    (selected : l.check f = true)
+    {a b : Nat} {pa pb out : SourceValue F} {h h' : Heap F}
+    (ha : RepLimbs h a pa) (hb : RepLimbs h b pb)
+    (ev : EvalFn s.world (qualified f.name) [pa, pb] h out h') : Result s.world a b h h' out :=
+  checkedFunction_world fc (kernelPrimWorld_of_check fc kernel)
+    (World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) check)
+    selected ha hb ev
 
 /-- The matching FIR call returns precisely the natural represented by the canonical
 output of the checked limb operation, for arbitrary magnitudes of the two inputs. -/

@@ -261,22 +261,22 @@ def checkRootArityOrd (program : Generic.Program Nat) (fnsAfter fnsBefore : List
 /-- `rootLift_inlineFuse_unfused` for the masked reference worlds. -/
 theorem rootLift_inlineFuse_unfusedExcept {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {program : Generic.Program Nat} {root : FunId} (skip : List String) (w : World F)
-    {fns : List Fn} {roots : List String}
+    {fns : List Fn} {roots : List String} {profileRows : Std.HashMap String Nat}
     (hchk : checkInlineFuseSideCond program.enums fns = true)
-    (hndOpt : ((InlineFuse.optimizeFns fns).map (·.name)).Nodup)
+    (hndOpt : ((InlineFuse.optimizeFns fns profileRows).map (·.name)).Nodup)
     (hLib : InlineFuseProof.LibSelfContained (unfusedWorldExcept skip w fns))
     (hHelp : InlineFuseProof.HelpersSelfContained (unfusedWorldExcept skip w fns) fns)
     (hSpec : U32WorldSpec (unfusedWorldExcept skip w fns))
     (harity : checkRootArityOrd program
-      (InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns)) fns root = true) :
+      (InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns profileRows)) fns root = true) :
     RootLift P cert plan program
       (unfusedWorldExcept skip w
-        (InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns)))
+        (InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns profileRows)))
       (unfusedWorldExcept skip w fns) root := by
   unfold RootLift
   intro _ _ args mid h' _ _ _ rok ev
   have hnd := (checkInlineFuseSideCond_sound hchk).nodup
-  have hndPr : ((InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns)).map
+  have hndPr : ((InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns profileRows)).map
       (·.name)).Nodup :=
     hndOpt.sublist ((pruneUnreachable_sublist roots _).map _)
   obtain ⟨_, hp⟩ := prepare_of_evalFnE ev
@@ -300,12 +300,12 @@ theorem rootLift_inlineFuse_unfusedExcept {P : Program} {cert : ShapeCert} {plan
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hord
           have hargs := rok g hg (by rw [hord.1]; exact hord.2)
           rwa [hord.1] at hargs
-    have hOnly : ∀ g ∈ InlineFuse.optimizeFns fns,
-        g ∉ InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns) →
+    have hOnly : ∀ g ∈ InlineFuse.optimizeFns fns profileRows,
+        g ∉ InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns profileRows) →
         ∀ a res, (unfusedWorldExcept skip w (InlineFuse.pruneUnreachable roots
-          (InlineFuse.optimizeFns fns))).prepare (qualified g.name) a ≠ .ok res := by
+          (InlineFuse.optimizeFns fns profileRows))).prepare (qualified g.name) a ≠ .ok res := by
       intro g hg hgnot a res hp'
-      have hnot : ∀ f' ∈ InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns),
+      have hnot : ∀ f' ∈ InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns profileRows),
           qualified f'.name ≠ qualified g.name := by
         intro f' hf' heq
         have hf'opt := (pruneUnreachable_sublist roots _).subset hf'
@@ -315,19 +315,14 @@ theorem rootLift_inlineFuse_unfusedExcept {P : Program} {cert : ShapeCert} {plan
       rw [unfusedWorldExcept_prepare_other skip w hnot,
         stripProgAndSkipWorld_prepare_qualified] at hp'
       cases hp'
-    have step : InlineFuseStep
-        (unfusedWorldExcept skip w
-          (InlineFuse.pruneUnreachable roots (InlineFuse.optimizeFns fns)))
-        (unfusedWorldExcept skip w fns) (qualified (funName root)) args mid :=
-      .fuse program.enums fns roots ptys rty hchk
-        ((sameAuxWorld_unfusedWorldExcept skip w _).trans
-          (sameAuxWorld_unfusedWorldExcept skip w _).symm)
-        (overlayWorld_hasFns _ hndPr) hOnly
-        (overlayWorld_hasFns _ hnd) (overlayWorld_providesFns _ hnd)
-        (fun m a hm => (InlineFuseProof.overlayWorld_prepare_nonProg _ _ hm a).trans
-          (InlineFuseProof.overlayWorld_prepare_nonProg _ _ hm a).symm)
-        hLib hHelp hSpec hsig hArgs
-    exact ⟨h', step.backward ev⟩
+    exact ⟨h', (InlineFuseProof.inlineFuse_backward_checked (profileRows := profileRows) hchk
+      ((sameAuxWorld_unfusedWorldExcept skip w _).trans
+        (sameAuxWorld_unfusedWorldExcept skip w _).symm)
+      (overlayWorld_hasFns _ hndPr) hOnly
+      (overlayWorld_hasFns _ hnd) (overlayWorld_providesFns _ hnd)
+      (fun m a hm => (InlineFuseProof.overlayWorld_prepare_nonProg _ _ hm a).trans
+        (InlineFuseProof.overlayWorld_prepare_nonProg _ _ hm a).symm)
+      hLib hHelp hSpec hsig hArgs ev).1⟩
 
 /-! ## Field lowering between masked reference worlds -/
 
@@ -447,6 +442,8 @@ structure FusedChainExcept where
   skip : List String := []
   /-- Functions installed after fusion, outside the fused functions' call graph. -/
   appended : List Fn := []
+  /-- Profile row counts passed to `InlineFuse.optimizeFns`. -/
+  profileRows : Std.HashMap String Nat := {}
 
 namespace FusedChainExcept
 
@@ -455,7 +452,7 @@ abbrev fnsFL (c : FusedChainExcept) : List Fn := FieldLower.lowerFieldOps c.cfgP
 
 /-- Functions after `InlineFuse` and pruning. -/
 abbrev fnsIF (c : FusedChainExcept) : List Fn :=
-  InlineFuse.pruneUnreachable c.roots (InlineFuse.optimizeFns c.fnsFL)
+  InlineFuse.pruneUnreachable c.roots (InlineFuse.optimizeFns c.fnsFL c.profileRows)
 
 /-- Functions entering the final field lowering. -/
 abbrev fnsTop (c : FusedChainExcept) : List Fn := c.fnsIF ++ c.appended
@@ -467,7 +464,7 @@ root `Prog::f<root>`. -/
 def fusedChainExceptChecks (s : Generic.Source F) (program : Generic.Program Nat)
     (c : FusedChainExcept) (root : FunId) : List (String × Bool) :=
   let fnsFL := FieldLower.lowerFieldOps c.cfgPre c.fnsRun
-  let opt := InlineFuse.optimizeFns fnsFL
+  let opt := InlineFuse.optimizeFns fnsFL c.profileRows
   let fnsIF := InlineFuse.pruneUnreachable c.roots opt
   let fnsTop := fnsIF ++ c.appended
   [("fieldLowerPre", checkFieldLowerUnfusedExcept c.skip s c.cfgPre c.fnsRun),
@@ -485,7 +482,7 @@ def fusedChainExceptChecks (s : Generic.Source F) (program : Generic.Program Nat
 def checkFusedChainExcept (s : Generic.Source F) (program : Generic.Program Nat)
     (c : FusedChainExcept) (root : FunId) : Bool :=
   let fnsFL := FieldLower.lowerFieldOps c.cfgPre c.fnsRun
-  let opt := InlineFuse.optimizeFns fnsFL
+  let opt := InlineFuse.optimizeFns fnsFL c.profileRows
   let fnsIF := InlineFuse.pruneUnreachable c.roots opt
   let fnsTop := fnsIF ++ c.appended
   checkFieldLowerUnfusedExcept c.skip s c.cfgPre c.fnsRun &&

@@ -285,6 +285,41 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     }
   }
 
+  /// Drop every bucket's content-addressed lookup index while keeping cell
+  /// words and multiplicities readable by address for ROM trace generation.
+  #[cfg(feature = "stark")]
+  pub(crate) fn drop_indexes(&mut self) {
+    for bucket in &mut self.buckets {
+      bucket.pending_len = 0;
+      let index_bytes = std::mem::take(&mut bucket.index_bytes);
+      bucket.index = RowIndex::default();
+      self.budget.release(index_bytes);
+      let hot_bytes =
+        bucket.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
+      bucket.hot_cache = Vec::new();
+      self.budget.release(hot_bytes);
+    }
+  }
+
+  /// Free the storage of one width bucket after its ROM trace has been filled.
+  #[cfg(feature = "stark")]
+  pub(crate) fn clear_width(&mut self, width: usize) {
+    let Some(idx) = self.layout.bucket_for_width(width) else {
+      return;
+    };
+    let bucket = &mut self.buckets[idx];
+    bucket.pending_len = 0;
+    bucket.words.clear_and_release(&self.budget);
+    bucket.cells.clear_and_release(&self.budget);
+    let index_bytes = std::mem::take(&mut bucket.index_bytes);
+    bucket.index = RowIndex::default();
+    self.budget.release(index_bytes);
+    let hot_bytes =
+      bucket.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
+    bucket.hot_cache = Vec::new();
+    self.budget.release(hot_bytes);
+  }
+
   /// Distinct interned cells per payload width, including empty width buckets.
   pub fn width_counts(
     &self,

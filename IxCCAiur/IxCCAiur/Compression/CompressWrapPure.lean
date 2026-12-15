@@ -2412,6 +2412,19 @@ structure LiftMboolsOut where
   unifMbools : ColListList
   deriving BEq, DecidableEq, Repr
 
+structure SplitDiffMboolOut where
+  ok : Nat
+  pcols : NatList
+  ncols : NatList
+  deriving BEq, DecidableEq, Repr
+
+structure LiftDiffMboolsOut where
+  zwo : FieldPairList
+  disj : FieldPairList
+  unifMbools : ColListList
+  leSums : ExclEdgeList
+  deriving BEq, DecidableEq, Repr
+
 structure PickMboolOut where
   ok : Nat
   mb : AffTermList
@@ -2494,7 +2507,7 @@ def fieldLe64 (x : Nat) : Nat :=
 
 @[circuit_inline]
 def fieldLe128 (x : Nat) : Nat :=
-  if x ≤ 128 then 1 else 0
+  if x ≤ 1024 then 1 else 0
 
 @[circuit_inline]
 def fieldIsNegLe64 (x : Nat) : NatPair :=
@@ -2623,13 +2636,13 @@ def buildAffs (nodes : SysNodeList) (acc : OptAffList) (idx : Nat) : OptAffList 
       | .add a b =>
         match priorAff acc idx a, priorAff acc idx b with
         | .some ca ta, .some cb tb =>
-          let r := affTermsAdd ta tb 128
+          let r := affTermsAdd ta tb 1024
           if r.ok == 1 then .some (glAdd ca cb) r.terms else .none
         | _, _ => .none
       | .sub a b =>
         match priorAff acc idx a, priorAff acc idx b with
         | .some ca ta, .some cb tb =>
-          let r := affTermsAdd ta (affTermsScale tb (glNeg 1)) 128
+          let r := affTermsAdd ta (affTermsScale tb (glNeg 1)) 1024
           if r.ok == 1 then .some (glSub ca cb) r.terms else .none
         | _, _ => .none
       | .mul a b =>
@@ -3433,6 +3446,65 @@ def colsInList (xs : ColListList) (target : NatList) : Nat :=
 termination_by structural xs
 
 @[circuit_noinline]
+def splitDiffMbool (ts : AffTermList) (vbool : NatList) : SplitDiffMboolOut :=
+  match ts with
+  | .nil => { ok := 1, pcols := .nil, ncols := .nil }
+  | .cons t rest =>
+    if natInList vbool t.col == 0 then { ok := 0, pcols := .nil, ncols := .nil }
+    else if glEq t.coeff 1 == 1 then
+      let r := splitDiffMbool rest vbool
+      if r.ok == 1 then { ok := 1, pcols := .cons t.col r.pcols, ncols := r.ncols }
+      else { ok := 0, pcols := .nil, ncols := .nil }
+    else if glIsZero (glAdd t.coeff 1) == 1 then
+      let r := splitDiffMbool rest vbool
+      if r.ok == 1 then { ok := 1, pcols := r.pcols, ncols := .cons t.col r.ncols }
+      else { ok := 0, pcols := .nil, ncols := .nil }
+    else { ok := 0, pcols := .nil, ncols := .nil }
+termination_by structural ts
+
+@[circuit_noinline]
+def addLeSumList (cols : NatList) (us : NatList) (leSums : ExclEdgeList) : ExclEdgeList :=
+  match us with
+  | .nil => leSums
+  | .cons u rest => addLeSumList cols rest (.cons { uCol := u, cols := cols } leSums)
+termination_by structural us
+
+/-- For boolean `P - N ∈ {0, 1}` with `P ∈ {0, 1}` and `|N| ≤ 1024 < p_GL - 1`,
+every `u ∈ N` vanishes when `P = 0` and the variables in `N` are pairwise disjoint. -/
+@[circuit_noinline]
+def liftDiffMbools (mbools : AffNodeList) (vbool : NatList)
+    (zwo disj : FieldPairList) (unifMbools : ColListList) (leSums : ExclEdgeList) :
+    LiftDiffMboolsOut :=
+  match mbools with
+  | .nil => { zwo := zwo, disj := disj, unifMbools := unifMbools, leSums := leSums }
+  | .cons mb rest =>
+    let sd := splitDiffMbool mb.ts vbool
+    if sd.ok == 1 then
+      match sd.pcols, sd.ncols with
+      | .cons p .nil, .cons _ _ =>
+        if fieldLe128 (natListLen sd.ncols) == 1 then
+          let um1 :=
+            if colsInList unifMbools sd.ncols == 1 then unifMbools
+            else .cons { cols := sd.ncols } unifMbools
+          liftDiffMbools rest vbool (addZwoList p sd.ncols zwo) (addCliquePairs sd.ncols disj)
+            um1 leSums
+        else
+          liftDiffMbools rest vbool zwo disj unifMbools leSums
+      | .cons _ (.cons _ _), .cons _ _ =>
+        if colsInList unifMbools sd.pcols == 1 && fieldLe128 (natListLen sd.ncols) == 1 then
+          let um1 :=
+            if colsInList unifMbools sd.ncols == 1 then unifMbools
+            else .cons { cols := sd.ncols } unifMbools
+          liftDiffMbools rest vbool zwo (addCliquePairs sd.ncols disj) um1
+            (addLeSumList sd.pcols sd.ncols leSums)
+        else
+          liftDiffMbools rest vbool zwo disj unifMbools leSums
+      | _, _ => liftDiffMbools rest vbool zwo disj unifMbools leSums
+    else
+      liftDiffMbools rest vbool zwo disj unifMbools leSums
+termination_by structural mbools
+
+@[circuit_noinline]
 def addCrossPairs (as_ bs : NatList) (disj : FieldPairList) : FieldPairList :=
   match as_ with
   | .nil => disj
@@ -3535,15 +3607,20 @@ def buildBoolFacts (nodes : SysNodeList) (nc : Nat) (zeros : NatList)
   let zw2b := liftZaffsZwo p2.zaffs p2.vbool p2.zwo
   let l3 := liftLins s0.lins p2.vbool zw2b p2.disj
   let mc := liftMboolsCliques p2.mbools p2.vbool l3.disj .nil
-  let zw4 := zwoClose l3.zwo 2
-  let dj4 := liftExcls p2.excls p2.vbool mc.disj
-  let dj5 := liftMExcls p2.mExcls mc.unifMbools p2.vbool dj4
+  let dm := liftDiffMbools p2.mbools p2.vbool l3.zwo mc.disj mc.unifMbools p2.leSums
+  let zw4 := zwoClose dm.zwo 2
+  let dj4 := liftExcls p2.excls p2.vbool dm.disj
+  let dj5 := liftMExcls p2.mExcls dm.unifMbools p2.vbool dj4
   let dj6 := liftTags p2.tags p2.vbool dj5
   let factsPre : BoolFacts :=
     { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj6
       zaffs := p2.zaffs, mbools := p2.mbools }
-  let dj7 := liftLeSums p2.leSums p2.vbool factsPre dj6
-  { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj7
+  let dj7 := liftLeSums dm.leSums p2.vbool factsPre dj6
+  let factsMid : BoolFacts :=
+    { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj7
+      zaffs := p2.zaffs, mbools := p2.mbools }
+  let dj8 := liftLeSums dm.leSums p2.vbool factsMid dj7
+  { zvars := p2.zvars, vbool := p2.vbool, zwo := zw4, disj := dj8
     zaffs := p2.zaffs, mbools := p2.mbools }
 
 /-- Lightweight sound boolean fact extractor (`StarkVerifier::build_bool_facts_lite`):
@@ -3770,7 +3847,7 @@ def peelMboolsLoop (facts : BoolFacts) (c : Nat) (cur : AffTermList)
     let best := pickBestMbool cur mbools vbool 0 0 .nil
     if best.ok == 0 then { fst := 0, snd := 0 }
     else
-      let sub := affTermsAdd cur (affTermsScale best.mb (glNeg 1)) 128
+      let sub := affTermsAdd cur (affTermsScale best.mb (glNeg 1)) 1024
       if sub.ok == 0 then { fst := 0, snd := 0 }
       else
         let p1 := peeled + 1

@@ -211,6 +211,7 @@ pub(super) fn apply_default_cuda_lde_storage(
 ) -> GoldilocksBlake3V6Config {
   #[cfg(feature = "cuda")]
   if config.spill_dir().is_none()
+    && config.log_blowup() <= 2
     && std::env::var_os("MULTI_STARK_LDE_STORAGE").is_none()
   {
     let total_vram = if planning::gpu_count() > 0 {
@@ -1067,6 +1068,46 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       Some(shape),
       lookup_group_policy,
     )
+  }
+
+  /// Single-shard pinned prover with unsegmented ROM (`segmented_memory = false`,
+  /// `stage_1_pinning = true`) so normalized single-shard proofs emit zero
+  /// `MEMSEG` boundary messages.
+  pub fn new_pinned_on_device_with_fri_and_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    let gpu_lookup_only = device_lookups()?;
+    #[allow(unused_mut)]
+    let mut backend = Self::assemble_with_fri_and_pinning(
+      plan,
+      commitment,
+      fri,
+      false,
+      true,
+      RomLayout::Vectorized,
+      device,
+      gpu_lookup_only,
+      Some(shape),
+      true,
+      lookup_group_policy,
+    )?;
+    #[cfg(feature = "cuda")]
+    {
+      backend.device_plans = gpu::DevicePlans::from_env(&backend)?;
+      if let Some(plans) = &backend.device_plans {
+        eprintln!("[aiur/gpu] {}", plans.summary(&backend));
+      }
+    }
+    Ok(backend)
+  }
+
+  pub fn segmented_memory(&self) -> bool {
+    self.segmented_memory
   }
 
   /// [`Self::new`] without the security floor, for tests whose toy parameters

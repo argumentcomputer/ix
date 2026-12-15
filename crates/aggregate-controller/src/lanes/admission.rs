@@ -213,7 +213,11 @@ pub(crate) fn aggregation_prediction(
   inputs: [Option<usize>; 2],
 ) -> Prediction {
   match (inputs, largest) {
-    ([Some(left), Some(right)], _) => {
+    ([Some(left), Some(right)], None) => Prediction {
+      bytes: left.max(right).max(AGGREGATION_RECORD_BYTES),
+      basis: Basis::Inputs,
+    },
+    ([Some(left), Some(right)], Some(_)) => {
       Prediction { bytes: left.max(right), basis: Basis::Inputs }
     },
     (_, Some(bytes)) => Prediction { bytes, basis: Basis::Observed },
@@ -266,10 +270,11 @@ fn quantile(sorted: &[f64], q: f64) -> f64 {
 
 fn live_calibration_factor(
   samples: &[(usize, usize)],
+  min_samples: usize,
   min_factor: f64,
   max_factor: f64,
 ) -> Option<f64> {
-  if samples.len() < CALIBRATION_MIN_SAMPLES {
+  if samples.len() < min_samples {
     return None;
   }
   let mut ratios: Vec<f64> = samples
@@ -277,7 +282,7 @@ fn live_calibration_factor(
     .filter(|&&(pred, _)| pred > 0)
     .map(|&(pred, actual)| ratio(pred, actual))
     .collect();
-  if ratios.len() < CALIBRATION_MIN_SAMPLES {
+  if ratios.len() < min_samples {
     return None;
   }
   ratios.sort_by(f64::total_cmp);
@@ -289,21 +294,24 @@ impl AdmissionStats {
   /// Live multiplier for remaining `Basis::Model` claim charges once enough
   /// claims have completed, with a +10% safety margin above observed p90.
   pub(crate) fn model_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.model, 0.25, 4.0)
+    live_calibration_factor(&self.model, CALIBRATION_MIN_SAMPLES, 0.25, 4.0)
   }
 
   /// Live multiplier for remaining `Basis::Inputs` internal aggregation
   /// charges once enough internal joins have completed.
   pub(crate) fn aggr_input_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.aggr_inputs, 0.45, 1.25)
+    live_calibration_factor(
+      &self.aggr_inputs,
+      CALIBRATION_MIN_SAMPLES,
+      0.45,
+      1.25,
+    )
   }
 
   /// Live multiplier for remaining `Basis::Inputs` leaf-bearing aggregation
-  /// charges once enough leaf-joins have completed, preventing leaf-joins from
-  /// charging full leaf record size (~40–50 GiB) when aggregation records stay
-  /// compact (~12–16 GiB).
+  /// charges once a leaf-join has completed.
   pub(crate) fn leaf_aggr_input_calibration_factor(&self) -> Option<f64> {
-    live_calibration_factor(&self.leaf_aggr_inputs, 0.30, 1.25)
+    live_calibration_factor(&self.leaf_aggr_inputs, 1, 0.30, 10.0)
   }
 
   pub(crate) fn merge(&mut self, other: Self) {

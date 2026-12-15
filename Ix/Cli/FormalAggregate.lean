@@ -833,7 +833,7 @@ automatically amortizes role-binding validation into one `Binding` proof plus a
 root discharge join (shapes 13–14). Smaller partitions (`< 8` shards, e.g.
 `Init` at 2–4 shards) avoid the extra root `ix_aggr` discharge step unless
 `--binding-proof` is passed explicitly. -/
-def autoBindingMinShards : Nat := 8
+def autoBindingMinShards : Nat := 2
 
 /-- Whether multi-shard `ix prove --aggregate`/`--lanes`/`--compress` should
 automatically prove (or reuse) a single `Binding` proof so leaf shards assume

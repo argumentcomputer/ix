@@ -1600,6 +1600,33 @@ impl<B: FieldBackend> QueryTable<B> {
     self.budget.release(index_bytes);
   }
 
+  /// Drop lookup indexes while keeping recorded rows readable by row id.
+  #[cfg(feature = "stark")]
+  pub(crate) fn drop_index(&mut self) {
+    if self.static_map.is_some() {
+      return;
+    }
+    self.direct_data.clear_and_release(&self.budget);
+    let pages_bytes =
+      self.direct_pages.capacity().saturating_mul(size_of::<u32>());
+    self.direct_pages = Vec::new();
+    self.budget.release(pages_bytes);
+    let index_bytes = std::mem::take(&mut self.index_bytes);
+    self.index = RowIndex::default();
+    self.budget.release(index_bytes);
+  }
+
+  /// Drop all recorded rows, indexes, and refs once witness population no
+  /// longer needs this function table.
+  #[cfg(feature = "stark")]
+  pub(crate) fn clear_for_witness(&mut self) {
+    if self.static_map.is_some() {
+      return;
+    }
+    self.refs = None;
+    self.clear_storage();
+  }
+
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
     let payload = self.packed.payload_bytes() + self.wide.payload_bytes();
     let vectors = self.packed.capacity_bytes()

@@ -44,7 +44,7 @@ def buildAffsNeg (acc : OptAffList) (idx a : Nat) : OptAff :=
 def buildAffsAdd (acc : OptAffList) (idx a b : Nat) : OptAff :=
   match priorAff acc idx a, priorAff acc idx b with
   | .some ca ta, .some cb tb =>
-    let r := affTermsAdd ta tb 128
+    let r := affTermsAdd ta tb 1024
     if r.ok == 1 then .some (glAdd ca cb) r.terms else .none
   | _, _ => .none
 
@@ -52,7 +52,7 @@ def buildAffsAdd (acc : OptAffList) (idx a b : Nat) : OptAff :=
 def buildAffsSub (acc : OptAffList) (idx a b : Nat) : OptAff :=
   match priorAff acc idx a, priorAff acc idx b with
   | .some ca ta, .some cb tb =>
-    let r := affTermsAdd ta (affTermsScale tb (glNeg 1)) 128
+    let r := affTermsAdd ta (affTermsScale tb (glNeg 1)) 1024
     if r.ok == 1 then .some (glSub ca cb) r.terms else .none
   | _, _ => .none
 

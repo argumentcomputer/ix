@@ -134,14 +134,22 @@ The row and packet certificates check the resulting expressions. -/
 def selectArgument (selector : Nat) (privateCols : List Nat) (p : Polynomial F) : Polynomial F :=
   selectArgumentSet selector (Std.HashSet.ofList privateCols) p
 
+private def isUnivariateZeroAtZero (p : Polynomial F) : Bool :=
+  if p.degree == 2 then
+    match (Polynomial.vars p).eraseDups with
+    | [v] => silentSet (({} : Std.HashSet Nat).insert v) p
+    | _ => false
+  else false
+
 def privateColumns (source : Chip F) (selector : Nat)
     (lookupArgs : List (Polynomial F) := []) (maxConstraintDegree : Nat := 3)
     (allowDeg2Enables : Bool := false) :
     Except String (List Nat) := do
   let quiet := source.sends.map (·.enable) ++ source.memory.map (·.enable)
   let quietReq := if allowDeg2Enables then quiet.filter (·.degree ≥ 2) else quiet
+  let boolReq := source.constraints.filter isUnivariateZeroAtZero
   let threshold := maxConstraintDegree - 1
-  let required := source.constraints.filter (·.degree > threshold) ++ quietReq
+  let required := source.constraints.filter (·.degree > threshold) ++ boolReq ++ quietReq
   let mut columns : List Nat := [selector]
   let mut colSet : Std.HashSet Nat := ({} : Std.HashSet Nat).insert selector
   let mut terms : Array (List Nat) := #[]
@@ -540,7 +548,7 @@ def candidateWithCap (name : String) (id : String → Except String Nat)
     let chip := Activation.compile origin
     let (provided, actRequired) ← messages id chip
     let args := if optimizeLookups && !singleton then provided ++ actRequired.flatMap (·.args) else []
-    let privCols ← privateColumns chip origin.numVars args constraintCap (!singleton && optimizeLookups)
+    let privCols ← privateColumns chip origin.numVars args constraintCap false
     return (origin, chip, provided, actRequired, privCols)
   let shared := selected.foldl (fun n (origin, _, _, _, privateCols) =>
     max n (origin.numVars + 1 - privateCols.length)) 0

@@ -383,6 +383,9 @@ def parse : List String → Options → Except String Options
   | "--aggr-envelope-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
     parse rest { o with aggrEntry? := some .envelope, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--aggr-split-entry" :: rest, o => do
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some .envelopeSplit, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--aggr-pair-entry" :: kind :: rest, o => do
     let entry ← match parsePairEntry? kind with
       | some e => pure e
@@ -664,9 +667,12 @@ def withBlake3GCall (l : Driver.TypedLinked) : Except String Driver.TypedLinked 
   let prepared ← Aiur.Modules.prepare program [l.entry]
   return { l with program, prepared }
 
+def Options.isCertifiedAggr (o : Options) : Bool :=
+  o.aggrEntry? == some .envelope || o.aggrEntry? == some .envelopeSplit
+
 def Options.certifiedGuardedLimbs (o : Options) : Bool :=
-  o.certifiedBuild && (o.recursiveEntry || o.aggrEntry? == some .envelope) &&
-    (o.fastGoldilocksLimbs || o.fastGoldilocksAdd) && !o.fieldLower && !o.inlineFuse &&
+  o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) &&
+    (o.fastGoldilocksLimbs || o.fastGoldilocksAdd) && (!o.inlineFuse || o.fieldLower) &&
     !o.partialEval && !o.streamElim && !o.emulateGoldilocks && o.field == .goldilocks
 
 /-- Pure certified-build policy check (`B-5`): returns `some errMsg` whenever `o.certifiedBuild`
@@ -677,36 +683,33 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some "ixcc-aiur: certified build forbids --uncertified-allow-library-mismatch (the library world verdict is part of the certified chain; pass --uncertified to opt out); no package written"
   else if o.blake3Narrow then
     some "ixcc-aiur: certified build forbids --blake3-narrow (no Blake3Spec world check for the narrow library; pass --uncertified to opt out); no package written"
-  else if o.aggrEntry?.isSome && o.aggrEntry? != some .envelope then
-    some "ixcc-aiur: certified build does not cover the --aggr-*-entry ABIs other than --aggr-envelope-entry (pass --uncertified to opt out); no package written"
+  else if o.aggrEntry?.isSome && !o.isCertifiedAggr then
+    some "ixcc-aiur: certified build does not cover the --aggr-*-entry ABIs other than --aggr-envelope-entry / --aggr-split-entry (pass --uncertified to opt out); no package written"
   else if o.recursiveEntry && o.entryName.isNone then
     some "ixcc-aiur: certified --recursive-entry requires --entry-name (the public alias the entry ABI checks); no package written"
   else if o.recursiveEntry &&
       ((o.inlineFuse && !o.fieldLower) || o.partialEval || o.streamElim ||
         ((o.fastGoldilocksLimbs || o.fastGoldilocksAdd) && !o.certifiedGuardedLimbs)) then
-    some "ixcc-aiur: certified --recursive-entry covers the unfused build, with or without --field-lower, and --inline-fuse only together with --field-lower (guarded limb bindings require --no-inline-fuse without --field-lower; --partial-eval and --stream-elim are unsupported); no package written"
-  else if o.aggrEntry? == some .envelope &&
+    some "ixcc-aiur: certified --recursive-entry covers the unfused build, with or without --field-lower, and --inline-fuse only together with --field-lower (--partial-eval and --stream-elim are unsupported); no package written"
+  else if o.isCertifiedAggr &&
       ((o.inlineFuse && !o.fieldLower) || o.partialEval || o.streamElim ||
         ((o.fastGoldilocksLimbs || o.fastGoldilocksAdd) && !o.certifiedGuardedLimbs)) then
-    -- The envelope entry is checked by the same gates as `--recursive-entry`: unfused
-    -- (`CertifiedEntryGate`), field-lowered (`CertifiedBlake3FieldBinding`) and fused + field-lowered
-    -- (`CertifiedEntryFused`). The limb chip-binding contracts have no checks-based producer yet.
-    some "ixcc-aiur: certified --aggr-envelope-entry covers the unfused build, with or without --field-lower, and --inline-fuse only together with --field-lower (guarded limb bindings require --no-inline-fuse without --field-lower; --partial-eval and --stream-elim are unsupported); no package written"
+    some "ixcc-aiur: certified aggregation entry covers the unfused build, with or without --field-lower, and --inline-fuse only together with --field-lower (--partial-eval and --stream-elim are unsupported); no package written"
   else if o.field.isWide then
     some "ixcc-aiur: certified build is only supported for --field goldilocks (pass --uncertified for wide fields); no package written"
   else if o.enableGuesses then
     some "ixcc-aiur: certified build forbids unproved --enable-guesses (pass --uncertified to opt out); no package written"
   else if (o.fastGoldilocksLimbs || o.fastGoldilocksAdd) && !o.certifiedGuardedLimbs then
-    some "ixcc-aiur: guarded Goldilocks requires a certified recursive or aggregation envelope entry with --no-inline-fuse and without --field-lower; no package written"
+    some "ixcc-aiur: guarded Goldilocks requires a certified recursive or aggregation envelope/split entry (with --field-lower if --inline-fuse is enabled); no package written"
   else if o.partialEval ||
-      (o.fieldLower && !o.recursiveEntry && o.aggrEntry? != some .envelope) then
+      (o.fieldLower && !o.recursiveEntry && !o.isCertifiedAggr) then
     some "ixcc-aiur: certified build forbids unproved --partial-eval / --field-lower (pass --uncertified to opt out); no package written"
   else if (o.autoVectorize || o.vectorizePlan.isSome) &&
       o.vecMaxLanes > Aiur.Optimized.Vectorize.maxVectorizedLanes then
     some s!"ixcc-aiur: certified build requires --vec-max-lanes <= {Aiur.Optimized.Vectorize.maxVectorizedLanes} when --auto-vectorize / --vectorize-plan is enabled, got {o.vecMaxLanes} (pass --uncertified to opt out); no package written"
-  else if !o.paramsEntry && o.aggrEntry? != some .envelope && o.constFold then
+  else if !o.paramsEntry && !o.isCertifiedAggr && o.constFold then
     some "ixcc-aiur: certified build without --params-entry forbids --const-fold (pass --params-entry or --uncertified); no package written"
-  else if !o.paramsEntry && !o.recursiveEntry && o.aggrEntry? != some .envelope &&
+  else if !o.paramsEntry && !o.recursiveEntry && !o.isCertifiedAggr &&
       o.inlineFuse then
     some "ixcc-aiur: certified build without --params-entry or --recursive-entry forbids --inline-fuse (pass --params-entry or --uncertified); no package written"
   else if o.streamElim && (!o.paramsEntry || !o.inlineFuse) then
@@ -740,7 +743,7 @@ def certifiedPolicyError? (o : Options) : Option String :=
 /-- Option combinations rejected in every build: `--max-degree` reaches only the
 `--certified-compile` path (`compileTypedPackageCertifiedIO`); the uncertified compile ignores it. -/
 def optionPolicyError? (o : Options) : Option String :=
-  if o.tiling2Check?.isSome && !(o.certifiedBuild && (o.recursiveEntry || o.aggrEntry? == some .envelope) && o.checkEnables &&
+  if o.tiling2Check?.isSome && !(o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) && o.checkEnables &&
       o.field == .goldilocks && !o.execPackage && o.out.isSome && o.maxDegree.isNone) then
     some "--check-tiling2 needs a certified Goldilocks recursive or envelope program package (-o), per-chip degree budgets, and --check-enables"
   else if o.maxDegree.isSome && !o.certifiedCompile then
@@ -869,6 +872,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
   let pin := match aggrEntry? with
     | some .envelope => pin.setObjVal! "aggregation_envelope_version" 1
+    | some .envelopeSplit => pin.setObjVal! "aggregation_split_envelope_version" 1
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
     | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
     | some .wrapAggregate => pin.setObjVal! "aggregation_wrap_shape" 1
@@ -1469,11 +1473,23 @@ def writeFunNames (path : String) (front : Driver.Front) (fir : Fir.Program) : I
 
 /-- Intrinsic prefixes a certified field-lowered recursive or envelope entry keeps for the field-lowering entry
 gate to check (`checkNativeFieldBinding`, `checkB3MAllBindings`) instead of the allowlist. -/
-def certifiedFieldKeepPrefixes : List String := ["field.", "blake3.compress", "blake3.mmcs_compress"]
+def certifiedFieldKeepPrefixes : List String :=
+  [ "field."
+  , "blake3.compress"
+  , "blake3.mmcs_compress"
+  , "goldilocks.ext_add"
+  , "goldilocks.ext_sub"
+  , "goldilocks.ext_mul"
+  , "goldilocks.to_u64_bytes"
+  , "goldilocks.ro_fold2pt"
+  , "goldilocks.ro_fold3pt" ]
 
 def certifiedFieldKeepForOptions (o : Options) : List String :=
-  if o.certifiedBuild && (o.recursiveEntry || o.aggrEntry? == some .envelope) &&
-      (o.fieldLower || o.certifiedGuardedLimbs) then certifiedFieldKeepPrefixes else []
+  if o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) &&
+      (o.fieldLower || o.certifiedGuardedLimbs) then
+    if o.fastGoldilocksLimbs then certifiedFieldKeepPrefixes
+    else ["field.", "blake3.compress", "blake3.mmcs_compress"]
+  else []
 
 /-- Every kept binding must be applied. A scheduled address that a function of the closure
 carries but no bound function does, or a `blake3.` intrinsic that the schedule names but no
@@ -1584,8 +1600,24 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
             o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry o.streamElim profileRows
       pure (linked, none, linked.firWork)
+  let guardedPreFns? : Option (List Lower.Fn) :=
+    if o.certifiedGuardedLimbs && o.fieldLower then
+      let P := StructuredEntry.functionsOnly linked.firWork
+      let tagged (op : String) (id : Fir.FunId) (f : Fir.Fun) :=
+        (linked.resolvedSched.forFun id (Driver.funAddress? front.levels.src f)).intrinsic == some op
+      let lpPre := linked.loweredPreFuse?.getD linked.lowered
+      let lpG := GoldilocksLimbMul.lowerProgram P
+        (fun id f => comp.fastGoldilocksLimbs && tagged "field.mul" id f) lpPre
+        (fun id f => comp.fastGoldilocksAdd && tagged "field.add" id f)
+        (fun op id f => comp.fastGoldilocksLimbs && tagged op id f)
+      some lpG.program.functions
+    else none
   let (linked, guardedBindings) ← if o.certifiedGuardedLimbs then
-    IO.ofExcept (CertifiedGuardedBlake3.install front.levels.src linked comp 0)
+    match guardedPreFns? with
+    | some fnsPre =>
+      pure (linked, CertifiedGuardedBlake3.findSites front.levels.src linked fnsPre comp)
+    | none =>
+      IO.ofExcept (CertifiedGuardedBlake3.install front.levels.src linked comp 0)
     else pure (linked, [])
   let linked ← if o.blake3Narrow then IO.ofExcept (withBlake3Narrow linked) else pure linked
   let linked ← if o.blake3GCall then IO.ofExcept (withBlake3GCall linked) else pure linked
@@ -1753,12 +1785,16 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on --expected-root-address \
           (expected {expAddr.toHex}, got {actualHex}, inConsts={front.input.env.consts.contains expAddr}); no package written"
         return 1
-  if o.certifiedBuild && (o.recursiveEntry || o.aggrEntry? == some .envelope) then
+  if o.certifiedBuild && (o.recursiveEntry || o.isCertifiedAggr) then
     -- Both entry ABIs produce a `CertifiedEntryLinked` witness over their public call.
     let envelope := o.aggrEntry? == some .envelope
-    let entry := if envelope then AggrStreamABI.Entry.envelope.publicName else o.entryName.getD ""
-    let label := if envelope then "aggregation envelope" else s!"recursive entry {entry}"
-    let arity := if envelope then AggrStreamABI.envelopeAbi.arity
+    let split := o.aggrEntry? == some .envelopeSplit
+    let aggrCert := envelope || split
+    let entry := if aggrCert then AggrStreamABI.Entry.envelope.publicName else o.entryName.getD ""
+    let label := if split then "aggregation split envelope"
+      else if envelope then "aggregation envelope" else s!"recursive entry {entry}"
+    let arity := if split then AggrStreamABI.envelopeSplitAbi.arity
+      else if envelope then AggrStreamABI.envelopeAbi.arity
       else (CertifiedPassChain.recursiveAbi entry).arity
     unless Driver.firProgramEq front.levels.fir linked.fuelErase.program do
       IO.eprintln s!"ixcc-aiur: {label} source certificate requires an unchanged FIR after fuel erasure"
@@ -1774,7 +1810,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         constFold := o.constFold, constFoldChecked := o.constFold }
     let gateFor (abi : CertifiedPassChain.EntryAbi) (ctors : abi.SrcWit) :
         Except String (Option String) :=
-      if o.certifiedGuardedLimbs then do
+      if o.certifiedGuardedLimbs && !o.fieldLower then do
         let rep ← keptBindingCheck linked front baseSched [] (guardedBindings.map Prod.fst)
         let wits := CertifiedBlake3MmcsBinding.findB3MAllWits linked linked.lowered.program.functions 64 1000000
         let guardedOpts := { opts with
@@ -1796,7 +1832,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         | none => .error "FIR export 0 is missing"
         | some rootId =>
           let entryRoot := Lower.funName rootId
-          let fnsRun := (linked.loweredPreFuse?.getD linked.lowered).program.functions
+          let fnsRun := guardedPreFns?.getD ((linked.loweredPreFuse?.getD linked.lowered).program.functions)
           let skip := match linked.aliasSpec? with | some sp => [sp.entry] | none => []
           -- Short closures may omit arithmetic helpers entirely. Replaying without constant
           -- helper folding then needs no contracts for them. The final check still compares
@@ -1813,7 +1849,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           -- `InlineFuse` is checked on the field-lowered functions completed by the standard
           -- definitions of the absent `UInt32` helpers; pruning to the root drops them again.
           let fnsAug := fnsFL ++ InlineFuseNonVac.missingStdU32Helpers fnsFL
-          let fnsIF := InlineFuse.pruneUnreachable [entryRoot] (InlineFuse.optimizeFns fnsAug)
+          let fnsIF := InlineFuse.pruneUnreachable [entryRoot] (InlineFuse.optimizeFns fnsAug linked.profileRows)
           let ifNames := fnsIF.map (·.name)
           let appended := program.functions.filter (fun f => !ifNames.contains f.name)
           let fnsTop := fnsIF ++ appended
@@ -1825,7 +1861,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
               else
                 let postFold := CertifiedEntryFused.checkConstHelpers s usePair fnsTop
                 [some (entryRoot :: appended.map (·.name)), none].map fun r =>
-                  { fnsRun, cfgPre, roots := [entryRoot], usePair, skip, appended
+                  { fnsRun, cfgPre, roots := [entryRoot], usePair, skip, appended,
+                    profileRows := linked.profileRows
                     cfgPost := {
                       ambientModulus := FieldLower.goldilocksModulus
                       bindings := bPost, foldConstHelpers := postFold, pruneRoots := r } }
@@ -1873,7 +1910,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           | none =>
             let c0 : CertifiedEntryFused.FusedChainExcept :=
               { fnsRun, cfgPre, roots := [entryRoot], cfgPost := {}, usePair := true, skip,
-                appended }
+                appended, profileRows := linked.profileRows }
             .error s!"no fused chain witness passes the final field lowering: \
               {diag (chains.headD c0)}"
           | some c =>
@@ -1882,20 +1919,31 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
             else
               let fieldFns := FieldLower.effectiveBindings c.cfgPre c.fnsRun ++
                 FieldLower.effectiveBindings c.cfgPost c.fnsRun
-              match keptBindingCheck linked front baseSched fieldFns with
+              match keptBindingCheck linked front baseSched fieldFns (guardedBindings.map Prod.fst) with
               | .error e => .error e
               | .ok rep =>
               let wits := CertifiedBlake3MmcsBinding.findB3MAllWits linked c.fnsRun 64 1000000
-              (CertifiedBlake3MmcsBinding.evaluateEntryFusedB3MAllChecks abi linked front 0 opts ctors
-                o.fuelEraseMin c wits).map fun _ =>
-                some (certifiedBindingsLine rep wits)
+              if o.certifiedGuardedLimbs then
+                let gateOpts := { opts with
+                  compression := { opts.compression with
+                    fastGoldilocksLimbs := o.fastGoldilocksLimbs
+                    fastGoldilocksAdd := o.fastGoldilocksAdd }
+                  guardedGlMulChecked := o.fastGoldilocksLimbs
+                  guardedGlAddChecked := o.fastGoldilocksAdd }
+                (CertifiedGuardedBlake3.evaluateFused abi linked front 0 gateOpts ctors
+                  o.fuelEraseMin c guardedBindings wits).map fun _ =>
+                  some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
+              else
+                (CertifiedBlake3MmcsBinding.evaluateEntryFusedB3MAllChecks abi linked front 0 opts ctors
+                  o.fuelEraseMin c wits).map fun _ =>
+                  some (certifiedBindingsLine rep wits)
       else if o.fieldLower then
         -- The chain witness is searched among the configurations `applyPostPrimOpts` can
         -- have used; whichever is chosen, `checkFieldLowerChain` checks it against the source.
         let s := linked.prepared.environment.source
         -- Functions the entry appends after field lowering (`main0` and its input readers)
         -- belong to the chain's unlowered functions as well.
-        let fnsPre := (linked.loweredPreFuse?.getD linked.lowered).program.functions
+        let fnsPre := guardedPreFns?.getD ((linked.loweredPreFuse?.getD linked.lowered).program.functions)
         let preNames := fnsPre.map (·.name)
         let fnsRun := fnsPre ++
           linked.lowered.program.functions.filter (fun f => !preNames.contains f.name)
@@ -1939,13 +1987,24 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
             candidates={chains.length}"
         | some c =>
           let fieldFns := FieldLower.effectiveBindings c.cfg c.fnsRun
-          match keptBindingCheck linked front baseSched fieldFns with
+          match keptBindingCheck linked front baseSched fieldFns (guardedBindings.map Prod.fst) with
           | .error e => .error e
           | .ok rep =>
           let wits := CertifiedBlake3MmcsBinding.findB3MAllWits linked c.fnsRun 64 1000000
-          (CertifiedBlake3MmcsBinding.evaluateEntryFieldLowerB3MAllChecks abi
-            linked front 0 opts ctors o.fuelEraseMin c wits).map fun _ =>
-            some (certifiedBindingsLine rep wits)
+          if o.certifiedGuardedLimbs then
+            let gateOpts := { opts with
+              compression := { opts.compression with
+                fastGoldilocksLimbs := o.fastGoldilocksLimbs
+                fastGoldilocksAdd := o.fastGoldilocksAdd }
+              guardedGlMulChecked := o.fastGoldilocksLimbs
+              guardedGlAddChecked := o.fastGoldilocksAdd }
+            (CertifiedGuardedBlake3.evaluateFieldLower abi linked front 0 gateOpts ctors
+              o.fuelEraseMin c guardedBindings wits).map fun _ =>
+              some (certifiedBindingsLine rep wits ++ s!", guarded Goldilocks sites={guardedBindings.map Prod.fst}")
+          else
+            (CertifiedBlake3MmcsBinding.evaluateEntryFieldLowerB3MAllChecks abi
+              linked front 0 opts ctors o.fuelEraseMin c wits).map fun _ =>
+              some (certifiedBindingsLine rep wits)
       else
         (CertifiedEntryGate.evaluateEntryCertifiedChecks abi
           linked front 0 opts ctors o.fuelEraseMin linked.prepared.environment.source []).map
@@ -1953,7 +2012,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let gate : Except String (Option String) := match ctors? with
       | none => .error "the source constructors Digest32Words.mk / ByteList.nil / ByteList.cons are missing"
       | some ctors =>
-        if envelope then gateFor AggrStreamABI.envelopeAbi ctors
+        if split then gateFor AggrStreamABI.envelopeSplitAbi ctors
+        else if envelope then gateFor AggrStreamABI.envelopeAbi ctors
         else gateFor (CertifiedPassChain.recursiveAbi entry) ctors
     match gate with
     | .ok bindings? =>

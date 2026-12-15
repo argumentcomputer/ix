@@ -1375,7 +1375,7 @@ impl Wrapper {
     stark_key::security::check_with_shape_pinned(&commitment, &fri, shape)?;
     let entry = entry.into();
     let (artifact_digest, program, plan) = Self::program(package, &entry)?;
-    let backend = Backend::for_batch_on_device_with_fri_and_policy(
+    let backend = Backend::new_pinned_on_device_with_fri_and_policy(
       plan,
       commitment,
       fri,
@@ -1796,7 +1796,7 @@ impl Wrapper {
       execution.record,
       &layout.log_heights,
     ))?;
-    check_normalized_shape(&proof, layout)?;
+    check_normalized_shape_with(&proof, layout, self.segmented_memory())?;
     Ok(Proven {
       key: self.key.clone(),
       claims: crate::claims_bytes(&[claim]),
@@ -1865,9 +1865,16 @@ impl Wrapper {
   ) -> Result<(), String> {
     self.validate_layout(layout)?;
     let proof = decode_proof(proof_bytes)?;
-    check_normalized_shape(&proof, layout)?;
+    check_normalized_shape_with(&proof, layout, self.segmented_memory())?;
     let args = self.program.field().decode(&expected.arguments())?;
     circuits!(&self.backend, b => b.verify_batch(&self.entry, &args, &[], &proof))
+  }
+
+  fn segmented_memory(&self) -> bool {
+    match &self.backend {
+      Circuits::Rust(b) => b.segmented_memory(),
+      Circuits::Lean(_) => false,
+    }
   }
 
   fn check_execution(&self, execution: &Executed<'_>) -> Result<(), String> {
@@ -1890,9 +1897,18 @@ fn decode_proof(bytes: &[u8]) -> Result<BatchProof, String> {
   Ok(proof)
 }
 
+#[cfg(test)]
 fn check_normalized_shape(
   proof: &BatchProof,
   layout: &Layout,
+) -> Result<(), String> {
+  check_normalized_shape_with(proof, layout, layout.lowering.is_none())
+}
+
+fn check_normalized_shape_with(
+  proof: &BatchProof,
+  layout: &Layout,
+  segmented_memory: bool,
 ) -> Result<(), String> {
   let [header] = proof.preamble.headers.as_slice() else {
     return Err(
@@ -1908,12 +1924,10 @@ fn check_normalized_shape(
       "compression wrapper proof geometry differs from its layout".into(),
     );
   }
-  // The Rust lowering closes each ROM circuit's `[0, rows)` with one pull
-  // and one push; the Lean ROM tables need no boundary messages.
-  let messages = if layout.lowering.is_some() {
-    0
-  } else {
+  let messages = if segmented_memory {
     2 * layout.memory_circuits.len()
+  } else {
+    0
   };
   if proof.preamble.messages.len() != messages {
     return Err(

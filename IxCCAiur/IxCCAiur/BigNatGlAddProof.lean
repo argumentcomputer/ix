@@ -13,10 +13,11 @@ with `designatedAdd`):
    `StarkWire.glAdd a b = (a + b) % glPrime` for arbitrary natural inputs `a, b`.
 2. **Guarded single-limb wrapper (`GuardedGlAdd`)**: Reuses `GuardedGlMul.decode_result` on
    `_goldilocks_canonical_limb` and proves that both branches (native field addition via
-   `Goldilocks::gl_to_bytes` / `UInt64::from_bytes` / `KernelPrim::klimbs_of_u64` when both
-   operands fit canonically below `glPrime`, and the renamed fallback
-   `<fn>_goldilocks_limb_add_fallback` otherwise) return the canonical limb representative of
-   `StarkWire.glAdd a b` and match `Fir.run P 1 id [.lit (.nat a), .lit (.nat b)]`.
+   direct zero/nonzero `KernelPrim::klimbs_nil` / `KernelPrim::klimbs_cons` encoding with
+   `Goldilocks::gl_to_bytes` / `UInt64::from_bytes` when both operands fit canonically below
+   `glPrime`, and the renamed fallback `<fn>_goldilocks_limb_add_fallback` otherwise) return
+   the canonical limb representative of `StarkWire.glAdd a b` and match
+   `Fir.run P 1 id [.lit (.nat a), .lit (.nat b)]`.
 3. **Relative FIR clock bound (`SelectedAddContract`)**: Packages the decidable checker
    `checkGuardedAdd` and proves `BigBoundSoundRelative P cert r.plan s.world g (qualified (funName g)) 0 0`
    so guarded Goldilocks limb addition plugs directly into `BigNatWholeProof`'s chip-binding
@@ -221,15 +222,13 @@ private theorem plainBody (l : Layout) : Lower.isPlainExpr l.body = true := by
     cases form <;> simp [Layout.body, boundBody, sumExpr, residueExpr, letE, vE, callE,
       Lower.isPlainExpr, Lower.isPlainList, BigNatProof.isPlainExpr_natToKlimbsExpr]
 
-theorem checkedFunction {s : Source F} (fc : FieldCompatible F) {f : Fn} {l : Layout}
-    (kernel : checkKernelPrimWorld s = true) (check : World.checkFunction s f = true)
+theorem checkedFunction_world {world : World F} (fc : FieldCompatible F) {f : Fn} {l : Layout}
+    (kw : KernelPrimWorld world)
+    (wf : Gadgets.WorldHasFn world (qualified f.name) (f.params.map Prod.fst) (qualifyExprF F f.body))
     (selected : l.check f = true)
     {a b : Nat} {pa pb out : SourceValue F} {h h' : Heap F}
     (ha : RepLimbs h a pa) (hb : RepLimbs h b pb)
-    (ev : EvalFn s.world (qualified f.name) [pa, pb] h out h') : Result s.world a b h h' out := by
-  have world := kernelPrimWorld_of_check fc kernel
-  have wf : Gadgets.WorldHasFn s.world (qualified f.name) (f.params.map Prod.fst) (qualifyExprF F f.body) :=
-    World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) check
+    (ev : EvalFn world (qualified f.name) [pa, pb] h out h') : Result world a b h h' out := by
   obtain ⟨x, y, form⟩ := l
   simp [Layout.check, and_assoc] at selected
   obtain ⟨distinct, _, params, _, body⟩ := selected
@@ -238,17 +237,44 @@ theorem checkedFunction {s : Source F} (fc : FieldCompatible F) {f : Fn} {l : La
   have lookX : ([(x, pa), (y, pb)] : Environment F Nat).find? (·.1 == x) = some (x, pa) := by simp
   have lookY : ([(x, pa), (y, pb)] : Environment F Nat).find? (·.1 == y) = some (y, pb) := by simp [distinct]
   cases form with
-  | bound s r => exact eval_boundBody fc world lookX lookY ha hb exec
-  | nested => exact eval_nestedBody fc world lookX lookY ha hb exec
+  | bound s r => exact eval_boundBody fc kw lookX lookY ha hb exec
+  | nested => exact eval_nestedBody fc kw lookX lookY ha hb exec
   | sum sv =>
-    change EvalExpr s.world [] [(x, pa), (y, pb)]
+    change EvalExpr world [] [(x, pa), (y, pb)]
       (qualifyExprF F (letE sv (sumExpr x y) (residueExpr (vE sv)))) h out h' at exec
     rw [qualLet] at exec
     obtain ⟨svVal, _, add, reduce⟩ := Gadgets.evalExpr_let_bind_inv exec
     rw [residueExpr, qualCall, qualVar] at reduce
     obtain ⟨_, _, _, _, read, literal, modulo⟩ := Gadgets.evalExpr_call2_inv reduce
     obtain ⟨rfl, rfl⟩ := varValue (v := svVal) (by simp) read
-    exact compose fc world ha hb (sumCall lookX lookY add) literal modulo
+    exact compose fc kw ha hb (sumCall lookX lookY add) literal modulo
+
+theorem checkedFunction {s : Source F} (fc : FieldCompatible F) {f : Fn} {l : Layout}
+    (kernel : checkKernelPrimWorld s = true) (check : World.checkFunction s f = true)
+    (selected : l.check f = true)
+    {a b : Nat} {pa pb out : SourceValue F} {h h' : Heap F}
+    (ha : RepLimbs h a pa) (hb : RepLimbs h b pb)
+    (ev : EvalFn s.world (qualified f.name) [pa, pb] h out h') : Result s.world a b h h' out :=
+  checkedFunction_world fc (kernelPrimWorld_of_check fc kernel)
+    (World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) check)
+    selected ha hb ev
+
+theorem saved_add_fallback_world {world : World F} (fc : FieldCompatible F)
+    {P : Fir.Program} {id : Fir.FunId} {f : Fir.Fun}
+    (source : P.fun? id = some f) (accepted : GoldilocksLimbMul.matchesAdd f = true)
+    {raw : Fn} {layout : Layout} (matched : layout? raw = some layout)
+    (kw : KernelPrimWorld world)
+    (wfCopy : Gadgets.WorldHasFn world
+      (qualified (Lower.funName id ++ "_goldilocks_limb_add_fallback"))
+      (raw.params.map Prod.fst) (qualifyExprF F raw.body))
+    {a b : Nat} {pa pb out : SourceValue F} {h h' : Heap F}
+    (ha : RepLimbs h a pa) (hb : RepLimbs h b pb)
+    (ev : EvalFn world (qualified (Lower.funName id ++ "_goldilocks_limb_add_fallback")) [pa, pb] h out h') :
+    Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glAdd a b))) ∧
+      Result world a b h h' out := by
+  have saved := (layout_renamed_fallback raw (Lower.funName id ++ "_goldilocks_limb_add_fallback")).trans matched
+  exact ⟨GoldilocksLimbMul.matchesAdd_sound source accepted a b 0,
+    checkedFunction_world fc kw wfCopy (layout_checked saved) ha hb ev⟩
 
 /-- The saved fallback evaluates the matched FIR addition for arbitrary limb magnitudes. -/
 theorem saved_add_fallback {s : Source F} (fc : FieldCompatible F)
@@ -381,27 +407,27 @@ private theorem qualifySlowAdd (id : Fir.FunId) :
   rw [noColon]
   rfl
 
-/-- An evaluated native Goldilocks addition and its canonical byte materialization. -/
-private theorem fastAddResult {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames))
-    (kernel : KernelPrimContracts s.world) {env : Loc} {a b : Nat} {r : V} {h h' : Heap GLF}
+/-- An evaluated native Goldilocks addition and its canonical limb materialization. -/
+private theorem fastAddResult_world {world : World GLF} (agree : Agree world W (· ∈ byteNames))
+    (kernel : KernelPrimContracts world) {env : Loc} {a b : Nat} {r : V} {h h' : Heap GLF}
     (left : env.find? (·.1 == "a") = some ("a", .field (a : GLF)))
     (right : env.find? (·.1 == "b") = some ("b", .field (b : GLF)))
-    (ev : EvalExpr s.world [] env
-      (.call "KernelPrim::klimbs_of_u64" (some [])
-        [.call "UInt64::from_bytes" (some [])
-          [.call "Goldilocks::gl_to_bytes" (some []) [.binary .add (.var "a") (.var "b")]]])
+    (ev : EvalExpr world [] env
+      (.letValue (.bind "res") (.binary .add (.var "a") (.var "b"))
+        (.matchValue (.var "res")
+          [(.literal 0, .call "KernelPrim::klimbs_nil" (some []) []),
+           (.wildcard, .call "KernelPrim::klimbs_cons" (some [])
+             [.call "UInt64::from_bytes" (some [])
+                [.call "Goldilocks::gl_to_bytes" (some []) [.var "res"]],
+              .call "KernelPrim::klimbs_nil" (some []) []])]))
       h r h') : RepLimbsC h' (StarkWire.glAdd a b) r := by
-  obtain ⟨_, _, getWord, pack⟩ := Gadgets.evalExpr_call1_inv ev
-  obtain ⟨_, _, getBytes, castWord⟩ := Gadgets.evalExpr_call1_inv getWord
-  obtain ⟨sum, _, getSum, decompose⟩ := Gadgets.evalExpr_call1_inv getBytes
+  obtain ⟨sum, _, getSum, body⟩ := Gadgets.evalExpr_let_bind_inv ev
   obtain ⟨_, _, _, readA, readB, eq⟩ := Gadgets.evalExpr_binary_inv getSum
   obtain ⟨rfl, rfl⟩ := readVar left readA
   obtain ⟨rfl, rfl⟩ := readVar right readB
   simp only [evalBinOp, Except.ok.injEq] at eq
   subst sum
-  obtain ⟨⟨z, rfl, _, cz, value⟩, rfl⟩ := NativeGlBytesProof.toBytes_of_agreement agree decompose
-  obtain ⟨rfl, rfl⟩ := NativeGlBytesProof.wordFromBytes agree castWord
-  have canonical := (BigNatGlMul.canonicalLimb kernel value cz pack).2
+  have canonical := GuardedGlMul.fastEncode_world agree kernel (by rfl) body
   have residue : ((a : GLF) + (b : GLF)).val = StarkWire.glAdd a b := by
     rw [← Nat.cast_add, ZMod.val_natCast]
     rfl
@@ -419,45 +445,44 @@ abbrev wrapperAddFn (raw : Lower.Fn) (id : Fir.FunId) : Lower.Fn :=
 abbrev fallbackAddFn (raw : Lower.Fn) (id : Fir.FunId) : Lower.Fn :=
   { raw with name := Lower.funName id ++ "_goldilocks_limb_add_fallback", isInline := false }
 
-/-- Running the guarded addition wrapper represents `StarkWire.glAdd` for arbitrary incoming
-limb magnitudes: the native field branch handles canonical single-limb operands `< glPrime`,
-and the saved fallback handles all multi-limb or non-canonical operands. -/
-theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames))
+/-- World-parameterized form of `guarded_add`. -/
+theorem guarded_add_world {world : World GLF} (agree : Agree world W (· ∈ byteNames))
     {P : Fir.Program} {id : Fir.FunId} {f : Fir.Fun}
     (source : P.fun? id = some f) (accepted : matchesAdd f = true)
     {raw : Lower.Fn} {layout : BigNatGlAdd.Layout}
     (matched : BigNatGlAdd.layout? raw = some layout)
-    (kernelChecked : KernelPrimSpec.checkKernelPrimWorld s = true)
-    (decoder : World.checkFunction s decodeFn = true)
-    (copied : World.checkFunction s (fallbackAddFn raw id) = true)
-    (wrapper : World.checkFunction s (wrapperAddFn raw id) = true)
+    (kw : KernelPrimSpec.KernelPrimWorld world)
+    (wfPrim : Gadgets.WorldHasFn world glDecodePrimName ["p"] GuardedGlMul.expectedGlDecodePrimBody)
+    (wfDec : Gadgets.WorldHasFn world (qualified decodeName) ["p"] (qualifyExprF GLF decodeFn.body))
+    (wfCopy : Gadgets.WorldHasFn world
+      (qualified (Lower.funName id ++ "_goldilocks_limb_add_fallback"))
+      (raw.params.map Prod.fst) (qualifyExprF GLF raw.body))
+    (wfWrap : Gadgets.WorldHasFn world (qualified (Lower.funName id)) ["x", "y"]
+      (qualifyExprF GLF (guardedAddBody (Lower.funName id ++ "_goldilocks_limb_add_fallback"))))
     {a b : Nat} {x y out : SourceValue GLF} {h h' : Heap GLF} (rx : RepLimbs h a x) (ry : RepLimbs h b y)
-    (ev : EvalFn s.world (qualified (Lower.funName id)) [x, y] h out h') :
+    (ev : EvalFn world (qualified (Lower.funName id)) [x, y] h out h') :
     Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glAdd a b))) ∧
     Heap.Extends h h' ∧ RepLimbsC h' (StarkWire.glAdd a b) out := by
   refine ⟨matchesAdd_sound source accepted a b 0, ev.heap_extends, ?_⟩
   let slow := Lower.funName id ++ "_goldilocks_limb_add_fallback"
-  have kernel := KernelPrimSpec.KernelPrimContracts.ofCheckGoldilocks kernelChecked
+  have kernel := KernelPrimSpec.KernelPrimContracts.ofWorld Gadgets.goldilocks_fieldCompatible kw
   have fallback {hm : Heap GLF} (prior : Heap.Extends h hm)
-      (call : EvalFn s.world (Lower.qualifyName slow) [x, y] hm out h') :
+      (call : EvalFn world (Lower.qualifyName slow) [x, y] hm out h') :
       RepLimbsC h' (StarkWire.glAdd a b) out := by
     rw [show Lower.qualifyName slow = qualified slow from qualifySlowAdd id] at call
-    exact (saved_add_fallback Gadgets.goldilocks_fieldCompatible source accepted matched kernelChecked copied
+    exact (BigNatGlAdd.saved_add_fallback_world Gadgets.goldilocks_fieldCompatible source accepted matched kw wfCopy
       (KernelPrimSpec.repLimbs_mono prior rx) (KernelPrimSpec.repLimbs_mono prior ry) call).2.canonical
-  have wf : Gadgets.WorldHasFn s.world (qualified (Lower.funName id)) ["x", "y"]
-      (qualifyExprF GLF (guardedAddBody slow)) :=
-    World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) wrapper
-  obtain ⟨_, body⟩ := Gadgets.evalFn_plain_inv wf (by rw [Lower.isPlainExpr_qualifyExprF]; rfl) ev
+  obtain ⟨_, body⟩ := Gadgets.evalFn_plain_inv wfWrap (by rw [Lower.isPlainExpr_qualifyExprF]; rfl) ev
   simp only [guardedAddBody, guardedOpBody] at body
-  simp only [Lower.callE, Lower.vE, Lower.matchE, Lower.qualifyExprF, Lower.qualifyExpr,
+  simp only [Lower.letE, Lower.callE, Lower.vE, Lower.matchE, Lower.qualifyExprF, Lower.qualifyExpr,
     Lower.qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map_cons, List.map_nil,
-    Option.map_some, Nat.cast_one] at body
+    Option.map_some, Nat.cast_one, Nat.cast_zero] at body
   obtain ⟨okA, va, _, decA, conA⟩ := Gadgets.evalExpr_let_tuple2_inv body
   have da := callVar (v := x) (by rfl) decA
   obtain ⟨_, _, getA, yesA | noA⟩ := TypedGadgets.evalExpr_match_lit_wild_inv conA
   · obtain ⟨rfl, rfl⟩ := readVar (v := okA) (by rfl) getA
     obtain ⟨rfl, next⟩ := yesA
-    have ca := GuardedGlMul.decode_result agree kernel decoder rx da
+    have ca := GuardedGlMul.decode_result_world agree wfPrim wfDec rx da
     rcases ca with bad | ⟨_, aEq⟩
     · simp at bad
     simp only [Value.tuple.injEq, List.cons.injEq, true_and, and_true] at aEq
@@ -467,16 +492,41 @@ theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames)
     obtain ⟨_, _, getB, yesB | noB⟩ := TypedGadgets.evalExpr_match_lit_wild_inv conB
     · obtain ⟨rfl, rfl⟩ := readVar (v := okB) (by rfl) getB
       obtain ⟨rfl, fast⟩ := yesB
-      have cb := GuardedGlMul.decode_result agree kernel decoder (KernelPrimSpec.repLimbs_mono da.heap_extends ry) db
+      have cb := GuardedGlMul.decode_result_world agree wfPrim wfDec (KernelPrimSpec.repLimbs_mono da.heap_extends ry) db
       rcases cb with bad | ⟨_, bEq⟩
       · simp at bad
       simp only [Value.tuple.injEq, List.cons.injEq, true_and, and_true] at bEq
       subst vb
-      exact fastAddResult agree kernel (by rfl) (by rfl) fast
+      exact fastAddResult_world agree kernel (by rfl) (by rfl) fast
     · obtain ⟨_, rfl⟩ := Gadgets.evalExpr_var_inv getB
       exact fallback (da.heap_extends.trans db.heap_extends) (callBoth (by rfl) (by rfl) noB.2)
   · obtain ⟨_, rfl⟩ := Gadgets.evalExpr_var_inv getA
     exact fallback da.heap_extends (callBoth (by rfl) (by rfl) noA.2)
+
+/-- Running the guarded addition wrapper represents `StarkWire.glAdd` for arbitrary incoming
+limb magnitudes: the native field branch handles canonical single-limb operands `< glPrime`,
+and the saved fallback handles all multi-limb or non-canonical operands. -/
+theorem guarded_add {s : Source GLF} (agree : Agree s.world W (· ∈ byteNames))
+    {P : Fir.Program} {id : Fir.FunId} {f : Fir.Fun}
+    (source : P.fun? id = some f) (accepted : matchesAdd f = true)
+    {raw : Lower.Fn} {layout : BigNatGlAdd.Layout}
+    (matched : BigNatGlAdd.layout? raw = some layout)
+    (kernelChecked : KernelPrimSpec.checkKernelPrimWorld s = true)
+    (prim : GuardedGlMul.checkGlDecodePrim s = true)
+    (decoder : World.checkFunction s decodeFn = true)
+    (copied : World.checkFunction s (fallbackAddFn raw id) = true)
+    (wrapper : World.checkFunction s (wrapperAddFn raw id) = true)
+    {a b : Nat} {x y out : SourceValue GLF} {h h' : Heap GLF} (rx : RepLimbs h a x) (ry : RepLimbs h b y)
+    (ev : EvalFn s.world (qualified (Lower.funName id)) [x, y] h out h') :
+    Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glAdd a b))) ∧
+    Heap.Extends h h' ∧ RepLimbsC h' (StarkWire.glAdd a b) out :=
+  guarded_add_world agree source accepted matched
+    (KernelPrimSpec.kernelPrimWorld_of_check Gadgets.goldilocks_fieldCompatible kernelChecked)
+    (GuardedGlMul.worldHasFn_of_checkGlDecodePrim prim)
+    (World.worldHasFn_of_check s (by decide) decoder)
+    (World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) copied)
+    (World.worldHasFn_of_check s (by simp [qualified, Lower.moduleName, String.toList_append]) wrapper)
+    rx ry ev
 
 /-- Decidable-check form of `guarded_add` for a retained nonempty-plan lowering. -/
 theorem guarded_add_of_checks {s : Source GLF} {P : Fir.Program}
@@ -484,6 +534,7 @@ theorem guarded_add_of_checks {s : Source GLF} {P : Fir.Program}
     (selected : RetainedAdd P cert sched id) {fuel : Nat}
     (bytes : NativeGlBytesProof.checkAgreement s fuel = true)
     (kernel : KernelPrimSpec.checkKernelPrimWorld s = true)
+    (prim : GuardedGlMul.checkGlDecodePrim s = true)
     (decoder : World.checkFunction s decodeFn = true)
     (copied : World.checkFunction s (fallbackAddFn selected.lowered id) = true)
     (wrapper : World.checkFunction s (wrapperAddFn selected.lowered id) = true)
@@ -493,7 +544,7 @@ theorem guarded_add_of_checks {s : Source GLF} {P : Fir.Program}
     Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glAdd a b))) ∧
     Heap.Extends h h' ∧ RepLimbsC h' (StarkWire.glAdd a b) out :=
   guarded_add (NativeGlBytesProof.agreement_of_check bytes) selected.sourceAt selected.sourceChecked
-    selected.loweredChecked kernel decoder copied wrapper rx ry ev
+    selected.loweredChecked kernel prim decoder copied wrapper rx ry ev
 
 end IxCC.AiurBackend.GuardedGlAdd
 
@@ -542,8 +593,36 @@ def checkGuardedAdd {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSc
   decide (paramBigReps cert r.plan (bigFast P cert) g r.source = [.bigNat, .bigNat]) &&
   decide (retBigRep cert r.plan (bigFast P cert) g = .bigNat) &&
   NativeGlBytesProof.checkAgreement s fuel && KernelPrimSpec.checkKernelPrimWorld s &&
-  World.checkFunction s decodeFn && World.checkFunction s (GuardedGlAdd.fallbackAddFn r.lowered g) &&
+  GuardedGlMul.checkGlDecodePrim s && World.checkFunction s decodeFn &&
+  World.checkFunction s (GuardedGlAdd.fallbackAddFn r.lowered g) &&
   World.checkFunction s (GuardedGlAdd.wrapperAddFn r.lowered g)
+
+theorem guardedAddRelative_world {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSchedule}
+    {g : FunId} {world : SourceSemantics.World GLF} (r : RetainedAdd P cert sched g)
+    (args : paramBigReps cert r.plan (bigFast P cert) g r.source = [.bigNat, .bigNat])
+    (ret : retBigRep cert r.plan (bigFast P cert) g = .bigNat)
+    (agree : MultiStarkSource.Transfer.Agree world MultiStarkSource.Aggregate.W
+      (· ∈ NativeGlBytesProof.byteNames))
+    (kw : KernelPrimSpec.KernelPrimWorld world)
+    (wfPrim : Gadgets.WorldHasFn world glDecodePrimName ["p"] GuardedGlMul.expectedGlDecodePrimBody)
+    (wfDec : Gadgets.WorldHasFn world (qualified decodeName) ["p"]
+      (Lower.qualifyExprF GLF decodeFn.body))
+    (wfCopy : Gadgets.WorldHasFn world
+      (qualified (Lower.funName g ++ "_goldilocks_limb_add_fallback"))
+      (r.lowered.params.map Prod.fst) (Lower.qualifyExprF GLF r.lowered.body))
+    (wfWrap : Gadgets.WorldHasFn world (qualified (Lower.funName g)) ["x", "y"]
+      (Lower.qualifyExprF GLF (guardedAddBody (Lower.funName g ++ "_goldilocks_limb_add_fallback")))) :
+    BigBoundSoundRelative P cert r.plan world g (qualified (funName g)) 0 0 := by
+  have chip : BigChipSpec P cert r.plan world g (qualified (funName g)) addSpec :=
+    addBigChip (fun fd found => by rw [r.sourceAt] at found; cases found; exact args) ret
+      (fun ha hb call => (GuardedGlAdd.guarded_add_world agree r.sourceAt r.sourceChecked
+        r.loweredChecked kw wfPrim wfDec wfCopy wfWrap ha hb call).2.2)
+  apply BigBoundSoundRelative.ofChipAndBody chip.toBigChipSpecN
+  · intro _ vs v spec
+    obtain ⟨a, b, rfl, rfl⟩ := spec
+    exact ⟨1, by omega, matchesAdd_sound r.sourceAt r.sourceChecked a b 0⟩
+  · intro _ _ _ _ _ ev
+    exact ev
 
 /-- Relative FIR clock bound (slope `0`, slack `0`) for a guarded Goldilocks limb-addition
 binding: both guard outcomes preserve execution depth and final heap, and the source FIR
@@ -553,10 +632,10 @@ theorem guardedAddRelative {P : Program} {cert : ShapeCert} {sched : Schedule.Ci
     (checked : checkGuardedAdd s r fuel = true) :
     BigBoundSoundRelative P cert r.plan s.world g (qualified (funName g)) 0 0 := by
   simp only [checkGuardedAdd, Bool.and_eq_true, decide_eq_true_eq, and_assoc] at checked
-  obtain ⟨args, ret, bytes, kernel, decoder, copied, wrapper⟩ := checked
+  obtain ⟨args, ret, bytes, kernel, prim, decoder, copied, wrapper⟩ := checked
   have chip : BigChipSpec P cert r.plan s.world g (qualified (funName g)) addSpec :=
     addBigChip (fun fd found => by rw [r.sourceAt] at found; cases found; exact args) ret
-      (fun ha hb call => (GuardedGlAdd.guarded_add_of_checks r bytes kernel decoder copied wrapper
+      (fun ha hb call => (GuardedGlAdd.guarded_add_of_checks r bytes kernel prim decoder copied wrapper
         ha hb call).2.2)
   apply BigBoundSoundRelative.ofChipAndBody chip.toBigChipSpecN
   · intro _ vs v spec

@@ -15,6 +15,29 @@ open CertifiedEntryGate
 open CertifiedPassChain (EntryAbi CertifiedEntryLinked CertifiedBuildOptions)
 open BigNatChainBridge (BigBoundSoundRelative)
 
+/-- Discover scheduled guarded Goldilocks sites present in `fns`. -/
+def findSites (src : Src.Program) (l : Driver.TypedLinked) (fns : List Fn)
+    (compression : Driver.CompressionOptions) : List (FunId × String) :=
+  let P := StructuredEntry.functionsOnly l.firWork
+  let tagged (op : String) (id : FunId) (f : Fir.Fun) :=
+    (l.resolvedSched.forFun id (Driver.funAddress? src f)).intrinsic == some op
+  let fnMap : Std.HashMap String Fn :=
+    fns.foldl (fun out f => out.insert f.name f) {}
+  let enums := l.lowered.program.enums
+  P.funList.filterMap fun (id, f) => Id.run do
+    let name := funName id
+    if (compression.fastGoldilocksLimbs && tagged "field.mul" id f &&
+        fnMap.contains (name ++ "_goldilocks_limb_fallback")) ||
+        (compression.fastGoldilocksAdd && tagged "field.add" id f &&
+        fnMap.contains (name ++ "_goldilocks_limb_add_fallback")) then
+      return some (id, qualified name)
+    if compression.fastGoldilocksLimbs then
+      if let some lfn := fnMap[name]? then
+        for op in GoldilocksLimbMul.b3IntrinsicNames do
+          if tagged op id f && GoldilocksLimbMul.matchesGuardedB3Body enums op lfn then
+            return some (id, qualified name)
+    return none
+
 /-- Install the scheduled guarded bodies after unfused lowering so that each slow branch is
 the exact original arbitrary-precision body. The gate independently checks the returned sites. -/
 def install (src : Src.Program) (l : Driver.TypedLinked) (compression : Driver.CompressionOptions) (i : Nat) :
@@ -25,15 +48,8 @@ def install (src : Src.Program) (l : Driver.TypedLinked) (compression : Driver.C
   let lowered := GoldilocksLimbMul.lowerProgram P
     (fun id f => compression.fastGoldilocksLimbs && tagged "field.mul" id f) l.lowered
     (fun id f => compression.fastGoldilocksAdd && tagged "field.add" id f)
-  let names := lowered.program.functions.foldl (fun out f => out.insert f.name) ({} : Std.HashSet String)
-  let sites := P.funList.filterMap fun (id, f) => Id.run do
-    let name := funName id
-    if (compression.fastGoldilocksLimbs && tagged "field.mul" id f &&
-        names.contains (name ++ "_goldilocks_limb_fallback")) ||
-        (compression.fastGoldilocksAdd && tagged "field.add" id f &&
-        names.contains (name ++ "_goldilocks_limb_add_fallback")) then
-      return some (id, qualified name)
-    return none
+    (fun op id f => compression.fastGoldilocksLimbs && tagged op id f)
+  let sites := findSites src l lowered.program.functions compression
   if sites.isEmpty then throw "no scheduled guarded Goldilocks operation matched its limb signature and source body"
   let aliasSpec? ← match l.aliasSpec? with
     | none => pure none
@@ -124,14 +140,117 @@ theorem evaluate_implies_linked_source {abi : EntryAbi} {l : Driver.TypedLinked}
           l.prepared.environment.source (limbs ++ b3MAllBindings wits) = .ok () := by
         simpa [evaluate, guards, hashes] using passed
       apply entryChecks_implies_linked_source rechecked
-        (EntryGateObligations.unfused l i _ 0 (b3MAllSlack wits) ?_) checked
+        (EntryGateObligations.unfused l i _ 0 (max 1 (b3MAllSlack wits)) ?_) checked
       intro lp plan lowering g chip member
       rcases List.mem_append.mp member with h | h
-      · exact CertifiedEntryLimbs.boundSound_of_checkGuardedLimbBindings guards 0 _ lp plan lowering g chip h
-      · exact blakeSound hashes lp plan lowering g chip h
+      · exact CertifiedEntryLimbs.boundSound_of_checkGuardedLimbBindings guards 0 _
+          (Nat.le_max_left 1 _) lp plan lowering g chip h
+      · exact BigBoundSoundRelative.mono (Nat.le_refl 0) (Nat.le_max_right 1 _)
+          (blakeSound hashes lp plan lowering g chip h)
 
 /-- info: 'IxCC.AiurBackend.CertifiedGuardedBlake3.evaluate_implies_linked_source' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evaluate_implies_linked_source
+
+/-- Field-lowering entry gate with guarded Goldilocks limb bindings and BLAKE3 bindings. -/
+def evaluateFieldLower (abi : EntryAbi) (l : Driver.TypedLinked) (front : Driver.Front) (i : Nat)
+    (opts : CertifiedBuildOptions) (srcWit : abi.SrcWit) (fuelEraseMin : Nat)
+    (c : CertifiedEntryFused.FieldLowerChain) (limbs : List (FunId × String)) (wits : List B3WitM) :
+    Except String Unit := do
+  CertifiedEntryFused.evaluateEntryFieldLowerChecks abi l front i opts srcWit fuelEraseMin c
+    (limbs ++ b3MAllBindings wits)
+  unless CertifiedEntryLimbs.checkGuardedLimbBindingsOn l c.skip c.fnsRun limbs 2 do
+    throw "field-lower entry gate: guarded Goldilocks bindings failed their checks"
+  unless checkB3MAllBindingsOn l c.skip c.fnsRun wits do
+    throw "field-lower entry gate: blake3 bindings failed their checks"
+
+theorem evaluateFieldLower_implies_linked_source {abi : EntryAbi} {l : Driver.TypedLinked}
+    {front : Driver.Front} {i : Nat} {opts : CertifiedBuildOptions} {srcWit : abi.SrcWit}
+    {fuelEraseMin : Nat} {c : CertifiedEntryFused.FieldLowerChain}
+    {limbs : List (FunId × String)} {wits : List B3WitM}
+    (rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok front.levels)
+    (passed : evaluateFieldLower abi l front i opts srcWit fuelEraseMin c limbs wits = .ok ()) :
+    ∃ cl : CertifiedEntryLinked abi front i,
+      cl.P1 = l.fuelErase.program ∧ cl.srcWit = srcWit ∧ cl.levels = front.levels ∧
+      cl.P4 = l.firWork ∧ cl.linked.lowered = l.lowered ∧
+      cl.linked.prepared.environment.source.world = l.prepared.environment.source.world ∧
+      cl.wBig = InlineFuseDriverBridge.unfusedWorldExcept c.skip
+        l.prepared.environment.source.world c.fnsRun := by
+  unfold evaluateFieldLower at passed
+  cases hg : CertifiedEntryFused.evaluateEntryFieldLowerChecks abi l front i opts srcWit
+      fuelEraseMin c (limbs ++ b3MAllBindings wits) with
+  | error e => rw [hg] at passed; cases passed
+  | ok u =>
+    cases u
+    rw [hg] at passed
+    cases hgl : CertifiedEntryLimbs.checkGuardedLimbBindingsOn l c.skip c.fnsRun limbs 2 with
+    | false => simp [hgl] at passed
+    | true =>
+      cases hb3 : checkB3MAllBindingsOn l c.skip c.fnsRun wits with
+      | false => simp [hgl, hb3] at passed
+      | true =>
+        refine CertifiedEntryFused.fieldLowerChecks_implies_linked_source rechecked ?_ hg
+        refine ⟨0, max 1 (b3MAllSlack wits), fun lp plan lowering g chip member => ?_⟩
+        rcases List.mem_append.mp member with h | h
+        · exact CertifiedEntryLimbs.boundSound_of_checkGuardedLimbBindingsOn hgl 0 _
+            (Nat.le_max_left 1 _) lp plan lowering g chip h
+        · exact BigBoundSoundRelative.mono (Nat.le_refl 0) (Nat.le_max_right 1 _)
+            (boundSound_of_checkB3MAllBindingsOn hb3 lp plan lowering g chip h)
+
+/-- Fused field-lowering entry gate with guarded Goldilocks limb bindings and BLAKE3 bindings. -/
+def evaluateFused (abi : EntryAbi) (l : Driver.TypedLinked) (front : Driver.Front) (i : Nat)
+    (opts : CertifiedBuildOptions) (srcWit : abi.SrcWit) (fuelEraseMin : Nat)
+    (c : CertifiedEntryFused.FusedChainExcept) (limbs : List (FunId × String)) (wits : List B3WitM) :
+    Except String Unit := do
+  unless CertifiedEntryFused.checkFusedU32Aug l.prepared.environment.source c do
+    throw "fused chain witness fails the UInt32 world checks (checkFusedU32Aug)"
+  CertifiedEntryFused.evaluateEntryFusedChecksAug abi l front i opts srcWit fuelEraseMin c
+    (limbs ++ b3MAllBindings wits)
+  unless CertifiedEntryLimbs.checkGuardedLimbBindingsOn l c.skip c.fnsRun limbs 2 do
+    throw "fused entry gate: guarded Goldilocks bindings failed their checks"
+  unless checkB3MAllBindingsOn l c.skip c.fnsRun wits do
+    throw "fused entry gate: blake3 bindings failed their checks"
+
+theorem evaluateFused_implies_linked_source {abi : EntryAbi} {l : Driver.TypedLinked}
+    {front : Driver.Front} {i : Nat} {opts : CertifiedBuildOptions} {srcWit : abi.SrcWit}
+    {fuelEraseMin : Nat} {c : CertifiedEntryFused.FusedChainExcept}
+    {limbs : List (FunId × String)} {wits : List B3WitM}
+    (rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok front.levels)
+    (passed : evaluateFused abi l front i opts srcWit fuelEraseMin c limbs wits = .ok ()) :
+    ∃ cl : CertifiedEntryLinked abi front i,
+      cl.P1 = l.fuelErase.program ∧ cl.srcWit = srcWit ∧ cl.levels = front.levels ∧
+      cl.P4 = l.firWork ∧ cl.linked.lowered = l.lowered ∧
+      cl.linked.prepared.environment.source.world = l.prepared.environment.source.world ∧
+      cl.wBig = InlineFuseDriverBridge.unfusedWorldExcept c.skip
+        l.prepared.environment.source.world c.fnsRun := by
+  unfold evaluateFused at passed
+  cases hu : CertifiedEntryFused.checkFusedU32Aug l.prepared.environment.source c with
+  | false => simp [hu] at passed
+  | true =>
+    simp only [hu] at passed
+    cases hg : CertifiedEntryFused.evaluateEntryFusedChecksAug abi l front i opts srcWit
+        fuelEraseMin c (limbs ++ b3MAllBindings wits) with
+    | error e => rw [hg] at passed; cases passed
+    | ok u =>
+      cases u
+      rw [hg] at passed
+      cases hgl : CertifiedEntryLimbs.checkGuardedLimbBindingsOn l c.skip c.fnsRun limbs 2 with
+      | false => simp [hgl] at passed
+      | true =>
+        cases hb3 : checkB3MAllBindingsOn l c.skip c.fnsRun wits with
+        | false => simp [hgl, hb3] at passed
+        | true =>
+          refine CertifiedEntryFused.fusedChecksAug_implies_linked_source rechecked ?_ hg
+          refine ⟨0, max 1 (b3MAllSlack wits), fun lp plan lowering g chip member => ?_,
+            CertifiedEntryFused.fusedObligationsAug_of_checkFusedU32Aug hu⟩
+          rcases List.mem_append.mp member with h | h
+          · exact CertifiedEntryLimbs.boundSound_of_checkGuardedLimbBindingsOn hgl 0 _
+              (Nat.le_max_left 1 _) lp plan lowering g chip h
+          · exact BigBoundSoundRelative.mono (Nat.le_refl 0) (Nat.le_max_right 1 _)
+              (boundSound_of_checkB3MAllBindingsOn hb3 lp plan lowering g chip h)
+
+/-- info: 'IxCC.AiurBackend.CertifiedGuardedBlake3.evaluateFused_implies_linked_source' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evaluateFused_implies_linked_source
 
 end IxCC.AiurBackend.CertifiedGuardedBlake3

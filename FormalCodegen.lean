@@ -29,5 +29,6 @@ def main (args : List String) : IO UInt32 := do
       dir? := some other
   let some directory := dir?
     | throw (IO.userError "usage: formal-codegen DIR [--cuda] [--ixvm-a]")
-  Ix.Cli.FormalAiur.writeGenerated default directory cuda ixvmA
+  let devKeys ← envEnabled "IX_DEV_KEYS"
+  Ix.Cli.FormalAiur.writeGenerated default directory cuda ixvmA devKeys
   return 0

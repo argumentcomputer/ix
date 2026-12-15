@@ -528,8 +528,8 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     failures := failures.push "recursive_entry=true (forbidden under certified IxVM)"
   if bigNatProofFragment? == some true then
     failures := failures.push "bignat_proof_fragment=true (forbidden under certified IxVM)"
-  for aggrKey in #["aggregation_envelope_version", "aggregation_range_shape",
-      "aggregation_wrap_shape", "aggregation_pair_shape"] do
+  for aggrKey in #["aggregation_envelope_version", "aggregation_split_envelope_version",
+      "aggregation_range_shape", "aggregation_wrap_shape", "aggregation_pair_shape"] do
     match j.getObjVal? aggrKey with
     | .ok .null | .error _ => pure ()
     | .ok _ => failures := failures.push s!"{aggrKey} is forbidden under certified IxVM"
@@ -1575,7 +1575,10 @@ def checkExecutorByName (name : String) (s : Selected) : IO Unit := do
     return
   let (executor, fingerprint, _) ← s.program.executor
   IO.eprintln s!"[aiur] {name} executor {executor}"
-  unless (← FormalProver.executors).contains s!"native-{name}" do return
+  unless (← FormalProver.executors).contains s!"native-{name}" do
+    if (← IO.getEnv "IX_FORMAL_NATIVE") == some "1" then
+      throw (IO.userError s!"IX_FORMAL_NATIVE=1: this build does not link native-{name}; rebuild `ix` with the matching artifact")
+    return
   if executor == s!"native-{name}" then return
   let message := s!"WARNING: the linked native {name} executor was generated from a different \
     program than {s.path} (native fingerprint {fingerprint}), so it is falling back to the \
@@ -1704,21 +1707,37 @@ A file is rewritten only when its contents change, so Cargo recompiles only what
 changed; files that are no longer generated, CUDA output in a CPU build included,
 are removed. Prints each program's package, native fingerprint and linked executor. -/
 def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
-    (ixvmA : Bool := false) : IO Unit := do
+    (ixvmA : Bool := false) (devKeys : Bool := false) : IO Unit := do
   rejectIxvmACompiledConflict p
   checkDevKeysIxvmGuard p
   let forceIxvmA := ixvmA || ixvmASelected p
   let registry ← FormalProver.Registry.new
-  let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
-  let resolved ← targetPathsWithPin p targets forceIxvmA
-  let (some (ixvmPath, ixvmPin?), some (verifierPath, _), some (dynAggrPath, _)) :=
-      (resolved[0]?, resolved[1]?, resolved[2]?)
-    | throw (IO.userError "missing selected programs")
+  let (ixvmPath, ixvmPin?, verifierPath, dynAggrPath) ←
+    if devKeys && !forceIxvmA then do
+      let some customIxvm := (← IO.getEnv "IX_IXVM_COMPILED_ARTIFACT").filter (!·.isEmpty)
+        | throw (IO.userError "IX_DEV_KEYS=1 formal-codegen requires IX_IXVM_COMPILED_ARTIFACT")
+      let resolved ← targetPathsWithPin p #[.verifier, .aggregation] forceIxvmA
+      let (some (verifierPath, _), some (dynAggrPath, _)) := (resolved[0]?, resolved[1]?)
+        | throw (IO.userError "missing verifier/aggregation programs")
+      pure (customIxvm, none, verifierPath, dynAggrPath)
+    else do
+      let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
+      let resolved ← targetPathsWithPin p targets forceIxvmA
+      let (some (ixvmPath, ixvmPin?), some (verifierPath, _), some (dynAggrPath, _)) :=
+          (resolved[0]?, resolved[1]?, resolved[2]?)
+        | throw (IO.userError "missing selected programs")
+      pure (ixvmPath, ixvmPin?, verifierPath, dynAggrPath)
   let ixvmSelected := { ← Selected.load registry ixvmPath with compiledPin? := ixvmPin? }
-  checkCompiledProvingIdentity p ixvmSelected
+  unless devKeys do
+    checkCompiledProvingIdentity p ixvmSelected
   let ixvmKey ← (← ixvmSelected.system).key
-  let fixedAggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
-    (allowExternalOverride := p.hasFlag "fixed-ixvm-vk")
+  let hasCompiledAggr := ((← IO.getEnv "IX_AGGR_COMPILED_ARTIFACT").filter (!·.isEmpty)).isSome
+  let fixedAggrPath ←
+    if hasCompiledAggr then
+      pure dynAggrPath
+    else
+      fixedIxvmAggregationArtifactPath p ixvmKey
+        (allowExternalOverride := p.hasFlag "fixed-ixvm-vk")
   let mut items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
     ("verifier", verifierPath, none, cuda),

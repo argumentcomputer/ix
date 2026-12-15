@@ -1666,17 +1666,61 @@ impl Formal {
     verify: bool,
   ) -> Result<FormalProof, String> {
     let options = self.lane_options(lane, single_shard, workspace);
-    let prepared = lane.pool.install(|| {
-      self.prepare_host(lane, kind, record, entry, args, &options, None)
-    })?;
-    self.prove_within_mode(
+    self.prove_record_with_options(
       lane,
       kind,
-      &prepared,
+      record,
+      entry,
+      args,
+      options,
       single_shard,
       workspace,
       verify,
     )
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn prove_record_with_options(
+    &self,
+    lane: &Lane,
+    kind: ChildKind,
+    record: Execution<Field>,
+    entry: &str,
+    args: &[Element],
+    options: Options,
+    single_shard: bool,
+    workspace: usize,
+    verify: bool,
+  ) -> Result<FormalProof, String> {
+    let prepared = lane.pool.install(|| {
+      self.prepare_host(lane, kind, record, entry, args, &options, None)
+    })?;
+    let prover = lane.prover(kind)?;
+    let _gpu_guard = lane
+      .device
+      .map(|_| lane.gpu_use.lock().unwrap_or_else(PoisonError::into_inner));
+    lane.prepare_for_prover(kind);
+    let proof = prove_prepared_with_verify(
+      prover,
+      &lane.pool,
+      &lane.feed,
+      ProverChildKind::from(kind).label(),
+      &prepared,
+      &[],
+      &options,
+      single_shard,
+      workspace,
+      verify,
+    )?;
+    if matches!(kind, ChildKind::Ixvm) {
+      ixvm::pin::check_proof_row_cap_weighted(
+        &self.ixvm_weights,
+        &proof,
+        self.ixvm_row_cap,
+      )?;
+      self.claim_trace_shards.fetch_add(proof.proofs.len(), Ordering::Relaxed);
+    }
+    FormalProof::new(kind, &proof)
   }
 
   fn prove_extra_mode(
@@ -1844,6 +1888,18 @@ pub fn is_compiled_aggregation(aggr: &System) -> bool {
     .any(|f| f.name.ends_with("_aggregation_envelope_input"))
 }
 
+/// Whether `aggr` is a compiled aggregation with the split entry (`--aggr-split-entry`),
+/// reading the emptied envelope on `(0, 0)` and the six child sections on `(0, 1..=6)`.
+pub fn is_split_aggregation(aggr: &System) -> bool {
+  aggr
+    .program()
+    .checked()
+    .program()
+    .functions
+    .iter()
+    .any(|f| f.name.ends_with("_aggregation_envelope_split_input"))
+}
+
 /// The keyed-stream invocation of `ix_aggr` over `streams`.
 fn ordinary_invocation(
   streams: &Streams<'_>,
@@ -1889,7 +1945,18 @@ fn execute_aggr_streams(
   if let Some(dir) = std::env::var_os("IX_AGGR_DUMP_DIR") {
     dump_invocation(Path::new(&dir), &ordinary_invocation(streams, args))?;
   }
-  let advice = if is_compiled_aggregation(aggr) {
+  let advice = if is_split_aggregation(aggr) {
+    let entries = streams.entries().iter().map(|(channel, key, payload)| {
+      (*channel, key.as_slice(), payload.as_ref())
+    });
+    let slots =
+      stark_verifier::aggregation::envelope::project_split_bytes(args, entries)?;
+    let mut builder = AdviceBuilder::new(program.field())?;
+    for (key, bytes) in slots.iter().enumerate() {
+      builder.push_bytes(0, &[key as u64], bytes)?;
+    }
+    builder.finish()
+  } else if is_compiled_aggregation(aggr) {
     let entries = streams.entries().iter().map(|(channel, key, payload)| {
       (*channel, key.as_slice(), payload.as_ref())
     });
@@ -2025,6 +2092,14 @@ fn prove_prepared_with_verify(
        device peak {} B, host peak {} of {budget} B",
       batch.shard_cells, batch.device_peak_bytes, batch.proving_peak_bytes
     );
+    if let Some(dev_lim) = batch.device_budget_bytes
+      && batch.device_peak_bytes > dev_lim
+    {
+      return Err(format!(
+        "single-shard root wrap device peak {} B exceeds device budget {} B",
+        batch.device_peak_bytes, dev_lim
+      ));
+    }
   }
   if !batch.fits {
     return Err(format!(
@@ -3118,6 +3193,38 @@ impl Backend for Formal {
     // Intermediate wraps are never persisted and are verified by the next wrap
     // hop; the final wrapped root proof is always natively verified by the
     // controller before persisting or returning it.
+    #[cfg(feature = "cuda")]
+    if lane.device.is_some() {
+      let wrap_max_cells = std::env::var("IX_WRAP_MAX_CELLS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(4_000_000_000);
+      let wrap_workspace = if self.workspace >= (20 << 30) {
+        self.workspace.max(96 << 30)
+      } else {
+        self.workspace
+      };
+      let mut options = self.lane_options(lane, false, wrap_workspace);
+      options.max_cells = Some(wrap_max_cells);
+      options.max_device_bytes = Some(u64::MAX);
+      return multi_stark::cuda::with_lde_storage_override(
+        multi_stark::cuda::LdeStorage::Recompute,
+        || {
+          self.prove_record_with_options(
+            lane,
+            ChildKind::Aggr,
+            record,
+            AGGR_ENTRY,
+            &args,
+            options,
+            false,
+            wrap_workspace,
+            false,
+          )
+        },
+      );
+    }
     self.prove_record_mode(
       lane,
       ChildKind::Aggr,

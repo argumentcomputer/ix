@@ -15,6 +15,7 @@ private def publicParams : List (String × Lower.Ty) :=
 `true` for an aggregation child); flat merges are shapes `2..5`, structural merges `6..9`. -/
 inductive Entry where
   | envelope
+  | envelopeSplit
   | rangeLeaf
   | wrapIxvm
   | wrapAggregate
@@ -33,6 +34,7 @@ private def kindName (aggr : Bool) : String := if aggr then "Aggr" else "Ixvm"
 for pair merges); the envelope dispatches on the shape it reads. -/
 def Entry.shape? : Entry → Option Nat
   | .envelope => none
+  | .envelopeSplit => none
   | .rangeLeaf => some 10
   | .wrapIxvm => some 0
   | .wrapAggregate => some 1
@@ -41,12 +43,13 @@ def Entry.shape? : Entry → Option Nat
 
 /-- Every entry; the eight pair merges cover shapes `2..9`. -/
 def Entry.all : List Entry :=
-  [.envelope, .rangeLeaf, .wrapIxvm, .wrapAggregate] ++
+  [.envelope, .envelopeSplit, .rangeLeaf, .wrapIxvm, .wrapAggregate] ++
     ([false, true].flatMap fun l => [false, true].map fun r => Entry.pairFlat l r) ++
     ([false, true].flatMap fun l => [false, true].map fun r => Entry.pairTree l r)
 
 def Entry.publicName : Entry → String
   | .envelope => "MultiStark::ix_aggr"
+  | .envelopeSplit => "MultiStark::ix_aggr"
   | .rangeLeaf => "MultiStark::ix_aggr_range_leaf"
   | .wrapIxvm => "MultiStark::ix_aggr_wrap_ixvm"
   | .wrapAggregate => "MultiStark::ix_aggr_wrap_aggregate"
@@ -56,21 +59,23 @@ def Entry.publicName : Entry → String
 /-- Reserved entry names distinguish a full dispatcher from each specialized step. -/
 def Entry.aliasAllowed (entry : Entry) (name : String) : Bool :=
   Entry.all.all fun other =>
-    name != other.publicName || other == entry
+    name != other.publicName || other.publicName == entry.publicName
 
 #guard !Entry.wrapIxvm.aliasAllowed Entry.wrapAggregate.publicName
 #guard !Entry.rangeLeaf.aliasAllowed Entry.envelope.publicName
 #guard Entry.envelope.aliasAllowed "MultiStark::ix_aggr"
+#guard Entry.envelopeSplit.aliasAllowed "MultiStark::ix_aggr"
 #guard !(Entry.pairFlat false true).aliasAllowed (Entry.pairFlat true false).publicName
 #guard !(Entry.pairTree true true).aliasAllowed (Entry.pairFlat true true).publicName
 #guard (Entry.pairTree false true).aliasAllowed "MultiStark::ix_aggr_pair_tree_ixvm_aggr"
-#guard Entry.all.length == 12
+#guard Entry.all.length == 13
 #guard (Entry.all.map Entry.publicName).eraseDups.length == 12
 #guard (Entry.all.filterMap fun e => match e with
     | .pairFlat .. | .pairTree .. => e.shape? | _ => none) == [2, 3, 4, 5, 6, 7, 8, 9]
 
 private def Entry.rootName : Entry → String
   | .envelope => "AggrEnvelope.verify"
+  | .envelopeSplit => "AggrSplit.verify"
   | .rangeLeaf => "AggrStreamEntry.verifyRangeLeaf"
   | .wrapIxvm => "AggrWrapEntry.verifyWrapIxvm"
   | .wrapAggregate => "AggrWrapEntry.verifyWrapAggregate"
@@ -82,6 +87,7 @@ private def Entry.rootName : Entry → String
 
 def Entry.bridgeName : Entry → String
   | .envelope => "_aggregation_envelope_input"
+  | .envelopeSplit => "_aggregation_envelope_split_input"
   | .rangeLeaf => "_aggregation_range_inputs"
   | .wrapIxvm => "_aggregation_wrap_ixvm_inputs"
   | .wrapAggregate => "_aggregation_wrap_aggregate_inputs"
@@ -110,6 +116,8 @@ by child kind and use claim and proof slot zero. Pair merges read both children:
 add the three subject trees, structural merges the counted path table on channel 6, key 1. -/
 def Entry.slots : Entry → List (String × Nat × Nat)
   | .envelope => [("envelope", 0, 0)]
+  | .envelopeSplit => [("envelope", 0, 0), ("vk0", 0, 1), ("claims0", 0, 2), ("proof0", 0, 3),
+      ("vk1", 0, 4), ("claims1", 0, 5), ("proof1", 0, 6)]
   | .rangeLeaf => [("allowed", 3, 0), ("shape", 6, 0), ("key", 1, 0), ("output", 2, 2),
       ("preamble", 0, 0), ("shards", 0, 1)]
   | .wrapIxvm => childSlots 0
@@ -127,8 +135,9 @@ def Entry.slots : Entry → List (String × Nat × Nat)
     (e.slots.map Prod.snd).eraseDups.length + (if l == r then 1 else 0) == e.slots.length
   | _ => true
 
-private def Entry.rejected : Entry → String
+def Entry.rejected : Entry → String
   | .envelope => "aggregation step rejected"
+  | .envelopeSplit => "aggregation split step rejected"
   | .rangeLeaf => "aggregation range leaf rejected"
   | .wrapIxvm => "aggregation IxVM child wrap rejected"
   | .wrapAggregate => "aggregation child wrap rejected"

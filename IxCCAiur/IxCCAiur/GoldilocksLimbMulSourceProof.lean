@@ -133,6 +133,26 @@ theorem matchesAdd_sound {P : Fir.Program} {id : Fir.FunId} {f : Fir.Fun} (sourc
     Fir.run P (fuel + 1) id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glAdd a b))) :=
   matchesOp_sound source accepted a b fuel
 
+theorem saved_mul_fallback_world {F : Type} [Field F] [DecidableEq F]
+    {world : Aiur.Generic.SourceSemantics.World F}
+    (fc : Gadgets.FieldCompatible F) {P : Fir.Program} {id : Fir.FunId} {f : Fir.Fun}
+    (source : P.fun? id = some f) (accepted : matchesMul f = true)
+    {raw : Lower.Fn} {layout : BigNatGlMul.Layout}
+    (matched : BigNatGlMul.layout? raw = some layout)
+    (kw : KernelPrimSpec.KernelPrimWorld world)
+    (wfCopy : Gadgets.WorldHasFn world
+      (Lower.qualified (Lower.funName id ++ "_goldilocks_limb_fallback"))
+      (raw.params.map Prod.fst) (Lower.qualifyExprF F raw.body))
+    {a b : Nat} {pa pb out : Aiur.SourceValue F} {h h' : Aiur.Heap F}
+    (ha : KernelPrimSpec.RepLimbs h a pa) (hb : KernelPrimSpec.RepLimbs h b pb)
+    (ev : Aiur.Generic.SourceSemantics.EvalFn world
+      (Lower.qualified (Lower.funName id ++ "_goldilocks_limb_fallback")) [pa, pb] h out h') :
+    Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glMul a b))) ∧
+      BigNatGlMul.Result world a b h h' out := by
+  have saved := (BigNatGlMul.layout_renamed_fallback raw (Lower.funName id ++ "_goldilocks_limb_fallback")).trans matched
+  exact ⟨matchesMul_sound source accepted a b 0,
+    BigNatGlMul.checkedFunction_world fc kw wfCopy (BigNatGlMul.layout_checked saved) ha hb ev⟩
+
 /-- The saved fallback evaluates the matched FIR operation for arbitrary limb magnitudes.
 The copied function's exact prepared body and the kernel functions are both checked. -/
 theorem saved_mul_fallback {F : Type} [Field F] [DecidableEq F] {s : Aiur.Generic.Source F}
@@ -148,10 +168,11 @@ theorem saved_mul_fallback {F : Type} [Field F] [DecidableEq F] {s : Aiur.Generi
     (ev : Aiur.Generic.SourceSemantics.EvalFn s.world
       (Lower.qualified (Lower.funName id ++ "_goldilocks_limb_fallback")) [pa, pb] h out h') :
     Fir.run P 1 id [.lit (.nat a), .lit (.nat b)] = .ok (.lit (.nat (StarkWire.glMul a b))) ∧
-      BigNatGlMul.Result s.world a b h h' out := by
-  have saved := (BigNatGlMul.layout_renamed_fallback raw (Lower.funName id ++ "_goldilocks_limb_fallback")).trans matched
-  exact ⟨matchesMul_sound source accepted a b 0,
-    BigNatGlMul.checkedFunction fc kernel copied (BigNatGlMul.layout_checked saved) ha hb ev⟩
+      BigNatGlMul.Result s.world a b h h' out :=
+  saved_mul_fallback_world fc source accepted matched
+    (KernelPrimSpec.kernelPrimWorld_of_check fc kernel)
+    (World.worldHasFn_of_check s (by simp [Lower.qualified, Lower.moduleName, String.toList_append]) copied)
+    ha hb ev
 
 /-- Selection evidence for the real nonempty-plan lowering, before whole-program inlining. -/
 structure RetainedMul (P : Fir.Program) (cert : Fir.Shape.ShapeCert)

@@ -1,4 +1,5 @@
 import IxCCAiur.CertifiedEntryGate
+import IxCCAiur.DirectEntryOrd
 
 /-! # Certified aggregation envelope with an unboxed byte-list tail
 
@@ -17,6 +18,7 @@ open Gadgets (WorldHasFn FieldCompatible)
 open HeapOrdered (HeapOrdered SpineOrd)
 open private plainCheckedDigestOrd readEnvelopeAssert localName_of_noColon' from IxCCAiur.AggrEnvelopeOrd
 open private byteVar_ord from IxCCAiur.RecursiveEntryOrd
+open private digest_aligned bytes_aligned publicWords_length from IxCCAiur.CertifiedPassChain
 
 variable {F : Type} [Field F] [DecidableEq F]
 
@@ -166,7 +168,7 @@ def envelopeDiagnostics (l : Driver.TypedLinked) (i : Nat) : Except String Strin
   let some (slot, b) := RecursiveFirInput.resolveLayouts P cert root d.core
     | throw "source byte/digest constructors do not match the FIR layout"
   let fast := bigFast P cert
-  let fns := (functions .envelope d root i).filter (!World.checkFunction s ·)
+  let fns := (functionsDirect .envelope d root i).filter (!World.checkFunction s ·)
   return s!"boxedTail={d.boxedTail}, boxedHead={d.boxedBytes}, limbHead={d.core.byteIsLimbs}, \
     digestOk={RecursiveFirInput.digestOk P cert plan fast d.core slot}, \
     bytesOk={RecursiveFirInput.bytesOk P cert plan fast d.core b}, \
@@ -176,65 +178,181 @@ def envelopeDiagnostics (l : Driver.TypedLinked) (i : Nat) : Except String Strin
     starkIO={checkStarkIOFunctions s}, unmatchedFunctions={fns.map (·.name)}, \
     aliasOk={CompressionIntrinsics.checkAliasEntry s spec}"
 
-/-- The aggregation envelope ABI also accepts a witness reader that constructs an unboxed
-byte list with field or limb heads. The FIR input and public alias checks use the same logical envelope. -/
+def Entry.toDirect (e : Entry) : DirectEntryOrd.DirectEntry :=
+  ⟨e.bridgeName, e.rejected, e.slots⟩
+
+private theorem layoutFor_core_eq {program : Generic.Program Nat} {root : Fir.FunId} {n : Nat}
+    {d : Layout} {dCore : RecursiveEntry.Layout}
+    (hA : layoutFor program root n = .ok d)
+    (hR : RecursiveEntry.layoutFor program root n = .ok dCore) : d.core = dCore := by
+  obtain ⟨head, tail, hf⟩ := layoutFor_core hA
+  unfold RecursiveEntry.layoutFor RecursiveEntry.inspectLayout at hR
+  simp only [hf, bind, Except.bind] at hR
+  cases ht : (tail == (Ty.named d.core.bytes.enumName []).ptr) <;>
+    simp only [ht, ↓reduceIte, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hR
+  · cases hR
+  · split at hR
+    · exact Except.ok.inj hR
+    · cases hR
+
+private def directEnvelopeOk (P : Fir.Program) (cert : ShapeCert) (plan : BigNatLower.BigNatPlan)
+    (i : Nat) (program : Generic.Program Nat) (s : Generic.Source F)
+    (spec : CompressionIntrinsics.AliasSpec) : Bool :=
+  match P.exports[i]? with
+  | none => false
+  | some root =>
+    (layoutFor program root Entry.envelope.slots.length).isOk &&
+    DirectEntryOrd.directEntryOk P cert plan i program s spec
+      Entry.envelope.toDirect Entry.envelope.publicName
+
+/-- The aggregation envelope ABI accepts boxed, plain-stream, and direct byte-list readers. -/
 def envelopeAbi : EntryAbi := { aggrEnvelopeAbi with
   check := fun P cert plan i program s spec =>
-    aggrEnvelopeAbi.check P cert plan i program s spec || plainEnvelopeOk P cert plan i program s spec
+    aggrEnvelopeAbi.check P cert plan i program s spec ||
+    plainEnvelopeOk P cert plan i program s spec ||
+    directEnvelopeOk P cert plan i program s spec
   sound := by
     intro P cert plan i program s spec a b h h' checked kernel blake io ev
-    obtain hb | hp := Bool.or_eq_true_iff.mp checked
-    · exact aggrEnvelopeAbi.sound hb kernel blake io ev
-    let internal := StructuredEntry.functionsOnly P
-    cases hex : P.exports[i]? with
-    | none => simp [plainEnvelopeOk, hex] at hp
-    | some root =>
-      cases hl : layoutFor program root Entry.envelope.slots.length with
-      | error e => simp [plainEnvelopeOk, hex, hl] at hp
-      | ok d =>
-        cases hf : internal.fun? root with
-        | none => simp [plainEnvelopeOk, hex, hl, ← show internal = StructuredEntry.functionsOnly P from rfl, hf] at hp
-        | some fd =>
-          cases hs : RecursiveFirInput.resolveLayouts internal cert root d.core with
-          | none => simp [plainEnvelopeOk, hex, hl, ← show internal = StructuredEntry.functionsOnly P from rfl, hf, hs] at hp
-          | some pair =>
-            rcases pair with ⟨slot, bytes⟩
-            simp only [plainEnvelopeOk, hex, hl, ← show internal = StructuredEntry.functionsOnly P from rfl,
-              hf, hs, Bool.and_eq_true, decide_eq_true_eq] at hp
-            obtain ⟨⟨⟨⟨⟨flags, dig⟩, shape⟩, stark⟩, generated⟩, aliasCheck⟩ := hp
-            obtain ⟨tail, head, plainSpine, size, ret, digestName, listName, reps, shapes, wraps, name, tgt, pass⟩ := flags
-            have eval : EvalFn s.world Entry.envelope.publicName [a, b] h (.tuple []) h' := ev
-            rw [← name] at eval
-            have inner := CompressionIntrinsics.aliasEntry_sound_of_check wraps aliasCheck eval
-            simp only [pass, Bool.false_eq_true, ite_false, tgt] at inner
-            have checkedFn (f : Lower.Fn) (hf : f ∈ [ParamsEntry.checkU32Fn, byteConverter d, readSlot,
-                bridge .envelope d root, wrapper .envelope i]) : World.checkFunction s f = true :=
-              List.all_eq_true.mp generated f (by simpa [functions, tail] using hf)
-            have field := TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible
-            have kernel' := KernelPrimContracts.ofCheckGoldilocks kernel
-            have io' := ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check blake) io
-            obtain ⟨bs, raw, readHeap, read, ext1, stream, call⟩ :=
-              readEnvelopeAssert field io' stark (checkedFn _ (by simp)) (checkedFn _ (by simp)) (checkedFn _ (by simp)) inner
-            have helper := localName_of_noColon' (streamToDataByteListName d.core.bytes) (by
-              simp [streamToDataByteListName, String.toList_append, listName])
-            obtain ⟨sd, cd, blob, mid, ext2, hd, hc, input, ord, selected⟩ :=
-              envelope_bridge_plain d root tail head (localName_of_noColon' _ digestName)
-                (localName_of_noColon' _ listName) helper field kernel' io' (checkedFn _ (by simp))
-                (checkedFn _ (by simp)) (checkedFn _ (by simp)) stream call
-            obtain ⟨value, blobShape⟩ := RecursiveFirInput.inputBytes_sound shape input
-            obtain ⟨ns, pubA, dsRep, sa⟩ := RecursiveFirInput.inputDigest_sound dig hd
-            obtain ⟨nc, pubB, dcRep, sc⟩ := RecursiveFirInput.inputDigest_sound dig hc
-            refine ⟨root, fd, _, [sd, cd, blob], mid, rfl, hf, size, ret,
-              ⟨d, slot, bytes, ns, nc, bs, raw, readHeap, hl, hs, read, ext1, stream, ext2, pubA, pubB, rfl⟩,
-              ?_, ?_, selected, plainRootArgsOk hl plainSpine hd hc ord⟩
-            · rw [reps]
-              exact .cons dsRep (.cons dcRep (.cons value .nil))
-            · rw [shapes]
-              exact .cons sa (.cons sc (.cons blobShape .nil))
+    obtain hbp | hd := Bool.or_eq_true_iff.mp checked
+    · obtain hb | hp := Bool.or_eq_true_iff.mp hbp
+      · exact aggrEnvelopeAbi.sound hb kernel blake io ev
+      let internal := StructuredEntry.functionsOnly P
+      cases hex : P.exports[i]? with
+      | none => simp [plainEnvelopeOk, hex] at hp
+      | some root =>
+        cases hl : layoutFor program root Entry.envelope.slots.length with
+        | error e => simp [plainEnvelopeOk, hex, hl] at hp
+        | ok d =>
+          cases hf : internal.fun? root with
+          | none => simp [plainEnvelopeOk, hex, hl, ← show internal = StructuredEntry.functionsOnly P from rfl, hf] at hp
+          | some fd =>
+            cases hs : RecursiveFirInput.resolveLayouts internal cert root d.core with
+            | none => simp [plainEnvelopeOk, hex, hl, ← show internal = StructuredEntry.functionsOnly P from rfl, hf, hs] at hp
+            | some pair =>
+              rcases pair with ⟨slot, bytes⟩
+              simp only [plainEnvelopeOk, hex, hl, ← show internal = StructuredEntry.functionsOnly P from rfl,
+                hf, hs, Bool.and_eq_true, decide_eq_true_eq] at hp
+              obtain ⟨⟨⟨⟨⟨flags, dig⟩, shape⟩, stark⟩, generated⟩, aliasCheck⟩ := hp
+              obtain ⟨tail, head, plainSpine, size, ret, digestName, listName, reps, shapes, wraps, name, tgt, pass⟩ := flags
+              have eval : EvalFn s.world Entry.envelope.publicName [a, b] h (.tuple []) h' := ev
+              rw [← name] at eval
+              have inner := CompressionIntrinsics.aliasEntry_sound_of_check wraps aliasCheck eval
+              simp only [pass, Bool.false_eq_true, ite_false, tgt] at inner
+              have checkedFn (f : Lower.Fn) (hf : f ∈ [ParamsEntry.checkU32Fn, byteConverter d, readSlot,
+                  bridge .envelope d root, wrapper .envelope i]) : World.checkFunction s f = true :=
+                List.all_eq_true.mp generated f (by simpa [functions, tail] using hf)
+              have field := TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible
+              have kernel' := KernelPrimContracts.ofCheckGoldilocks kernel
+              have io' := ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check blake) io
+              obtain ⟨bs, raw, readHeap, read, ext1, stream, call⟩ :=
+                readEnvelopeAssert field io' stark (checkedFn _ (by simp)) (checkedFn _ (by simp)) (checkedFn _ (by simp)) inner
+              have helper := localName_of_noColon' (streamToDataByteListName d.core.bytes) (by
+                simp [streamToDataByteListName, String.toList_append, listName])
+              obtain ⟨sd, cd, blob, mid, ext2, hd, hc, input, ord, selected⟩ :=
+                envelope_bridge_plain d root tail head (localName_of_noColon' _ digestName)
+                  (localName_of_noColon' _ listName) helper field kernel' io' (checkedFn _ (by simp))
+                  (checkedFn _ (by simp)) (checkedFn _ (by simp)) stream call
+              obtain ⟨value, blobShape⟩ := RecursiveFirInput.inputBytes_sound shape input
+              obtain ⟨ns, pubA, dsRep, sa⟩ := RecursiveFirInput.inputDigest_sound dig hd
+              obtain ⟨nc, pubB, dcRep, sc⟩ := RecursiveFirInput.inputDigest_sound dig hc
+              refine ⟨root, fd, _, [sd, cd, blob], mid, rfl, hf, size, ret,
+                ⟨d, slot, bytes, ns, nc, bs, hl, hs, ext1.trans ext2, pubA, pubB, rfl⟩,
+                ?_, ?_, selected, plainRootArgsOk hl plainSpine hd hc ord⟩
+              · rw [reps]
+                exact .cons dsRep (.cons dcRep (.cons value .nil))
+              · rw [shapes]
+                exact .cons sa (.cons sc (.cons blobShape .nil))
+    · cases hex : P.exports[i]? with
+      | none => simp [directEnvelopeOk, hex] at hd
+      | some root0 =>
+        simp only [directEnvelopeOk, hex, Bool.and_eq_true] at hd
+        obtain ⟨hlayOk, hdir⟩ := hd
+        cases hlayA : layoutFor program root0 Entry.envelope.slots.length with
+        | error _ => simp [hlayA, Except.isOk, Except.toBool] at hlayOk
+        | ok d =>
+          obtain ⟨root, fd, dCore, slot, bl, ns, nc, bss, args, mid, hexp, hfun, hsize, hret,
+            hlayR, hres, ext, hlen, _, pubA, pubC, reps, vals, call, rok⟩ :=
+            DirectEntryOrd.directEntryOk_goldilocks hdir kernel blake io ev
+          rw [hex] at hexp; cases hexp
+          have hcore : d.core = dCore := layoutFor_core_eq hlayA hlayR
+          rcases bss with _ | ⟨bs, _ | _⟩ <;> simp [Entry.toDirect, Entry.slots] at hlen
+          exact ⟨root0, fd, _, args, mid, rfl, hfun, hsize, hret,
+            ⟨d, slot, bl, ns, nc, bs, hlayA, hcore ▸ hres, ext, pubA, pubC, rfl⟩,
+            reps, vals, call, rok⟩
 }
 
 /-- info: 'IxCC.AiurBackend.AggrStreamABI.envelopeAbi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms envelopeAbi
+
+def aggrSplitObs (_world : World Driver.F) (P : Fir.Program) (cert : ShapeCert)
+    (program : Generic.Program Nat) (root : Fir.FunId)
+    (allowed claim : SourceValue Driver.F) (h mid : Heap Driver.F) (vals : List Fir.Val) : Prop :=
+  ∃ (d : RecursiveEntry.Layout) (slot : RecursiveFirInput.CtorSlot)
+    (b : RecursiveFirInput.BytesLayout) (ns nc : List Nat)
+    (env k0 c0 p0 k1 c1 p1 : List UInt8),
+    RecursiveEntry.layoutFor program root Entry.envelopeSplit.slots.length = .ok d ∧
+    RecursiveFirInput.resolveLayouts P cert root d = some (slot, b) ∧
+    Heap.Extends h mid ∧
+    env.length < 2 ^ 32 ∧ k0.length < 2 ^ 32 ∧ c0.length < 2 ^ 32 ∧ p0.length < 2 ^ 32 ∧
+    k1.length < 2 ^ 32 ∧ c1.length < 2 ^ 32 ∧ p1.length < 2 ^ 32 ∧
+    RecursiveFirInput.PublicWords allowed ns ∧ RecursiveFirInput.PublicWords claim nc ∧
+    vals = DirectFirInput.encodeArgs P slot b ns nc [env, k0, c0, p0, k1, c1, p1]
+
+def aggrSplitSrcCheck (front : Recheck.FrontFir) (P : Fir.Program) (cert : ShapeCert)
+    (program : Generic.Program Nat) (root : Fir.FunId)
+    (ctors : RecursiveFirInput.SourceCtors) : Bool :=
+  match RecursiveEntry.layoutFor program root Entry.envelopeSplit.slots.length with
+  | .error _ => false
+  | .ok d =>
+    match RecursiveFirInput.resolveLayouts P cert root d with
+    | none => false
+    | some (slot, b) => RecursiveFirInput.sourceLayoutOk front P slot b ctors
+
+def envelopeSplitAbi : EntryAbi where
+  entry := Entry.envelopeSplit.publicName
+  arity := 9
+  check P cert plan i program s spec :=
+    DirectEntryOrd.directEntryOk P cert plan i program s spec
+      Entry.envelopeSplit.toDirect Entry.envelopeSplit.publicName
+  Obs := aggrSplitObs
+  sound := by
+    intro P cert plan i program s spec a b h h' checked kernel blake io ev
+    obtain ⟨root, fd, d, slot, bl, ns, nc, bss, args, mid, hexp, hfun, hsize, hret,
+      hlay, hres, ext, hlen, hbounds, pubA, pubC, reps, vals, call, rok⟩ :=
+      DirectEntryOrd.directEntryOk_goldilocks checked kernel blake io ev
+    rcases bss with _ | ⟨env, _ | ⟨k0, _ | ⟨c0, _ | ⟨p0, _ | ⟨k1, _ | ⟨c1, _ | ⟨p1, _ | _⟩⟩⟩⟩⟩⟩⟩ <;>
+      simp [Entry.toDirect, Entry.slots] at hlen
+    exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
+      ⟨d, slot, bl, ns, nc, env, k0, c0, p0, k1, c1, p1, hlay, hres, ext,
+       hbounds env (by simp), hbounds k0 (by simp), hbounds c0 (by simp), hbounds p0 (by simp),
+       hbounds k1 (by simp), hbounds c1 (by simp), hbounds p1 (by simp), pubA, pubC, rfl⟩,
+      reps, vals, call, rok⟩
+  obsLength := by
+    rintro world P cert program root a b h mid vals
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    rfl
+  SrcWit := RecursiveFirInput.SourceCtors
+  srcCheck := aggrSplitSrcCheck
+  srcAligned := by
+    rintro world front P cert program root w a b h mid vals ok
+      ⟨d, slot, bl, ns, nc, env, k0, c0, p0, k1, c1, p1, hlay, hres, _, _, _, _, _, _, _, _,
+       pubA, pubC, rfl⟩
+    simp only [aggrSplitSrcCheck, hlay, hres, RecursiveFirInput.sourceLayoutOk,
+      Bool.and_eq_true] at ok
+    obtain ⟨⟨dm, nm⟩, cm⟩ := ok
+    exact ⟨_, .cons (digest_aligned dm (publicWords_length pubA))
+      (.cons (digest_aligned dm (publicWords_length pubC))
+        (.cons (bytes_aligned nm cm env)
+          (.cons (bytes_aligned nm cm k0)
+            (.cons (bytes_aligned nm cm c0)
+              (.cons (bytes_aligned nm cm p0)
+                (.cons (bytes_aligned nm cm k1)
+                  (.cons (bytes_aligned nm cm c1)
+                    (.cons (bytes_aligned nm cm p1) (.nil front)))))))))⟩
+
+/-- info: 'IxCC.AiurBackend.AggrStreamABI.envelopeSplitAbi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms envelopeSplitAbi
 
 end IxCC.AiurBackend.AggrStreamABI

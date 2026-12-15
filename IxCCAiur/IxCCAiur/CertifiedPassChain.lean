@@ -1255,16 +1255,14 @@ def recursiveAbi (entry : String) : EntryAbi where
 public digests `ns` (allowed identity) and `nc` (output claim), the private witness stream
 `bs` decoded from the value `raw` that `readSlot (0, 0)` returns in `world` into `readHeap`,
 and `vals` their FIR encoding. -/
-def aggrEnvelopeObs (world : World F) (P : Program) (cert : ShapeCert)
+def aggrEnvelopeObs (_world : World F) (P : Program) (cert : ShapeCert)
     (program : Generic.Program Nat) (root : FunId)
     (allowed claim : SourceValue F) (h mid : Heap F) (vals : List Fir.Val) : Prop :=
   ∃ (d : AggrStreamABI.Layout) (slot : CtorSlot) (b : BytesLayout) (ns nc : List Nat)
-    (bs : List UInt8) (raw : SourceValue F) (readHeap : Heap F),
+    (bs : List UInt8),
     AggrStreamABI.layoutFor program root AggrStreamABI.Entry.envelope.slots.length = .ok d ∧
     RecursiveFirInput.resolveLayouts P cert root d.core = some (slot, b) ∧
-    EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 0, .field 0] h raw readHeap ∧
-    Heap.Extends h readHeap ∧ WitnessIO.ByteStreamRel readHeap bs raw ∧
-    Heap.Extends readHeap mid ∧
+    Heap.Extends h mid ∧
     PublicWords allowed ns ∧ PublicWords claim nc ∧
     vals = AggrStreamABI.encodeEnvelopeArgs P slot b ns nc bs
 
@@ -1294,18 +1292,17 @@ def aggrEnvelopeAbi : EntryAbi where
       hlay, hres, read, ext1, stream, ext2, pubA, pubC, reps, vals, call, rok⟩ :=
       AggrEnvelopeFirPublic.publicEntryOk_goldilocks_ord checked kernel blake io ev
     exact ⟨root, fd, _, args, mid, hexp, hfun, hsize, hret,
-      ⟨d, slot, bl, ns, nc, bs, raw, readHeap, hlay, hres, read, ext1, stream, ext2, pubA, pubC,
-        rfl⟩,
+      ⟨d, slot, bl, ns, nc, bs, hlay, hres, ext1.trans ext2, pubA, pubC, rfl⟩,
       reps, vals, call, rok⟩
   obsLength := by
     rintro world P cert program root a b h mid vals
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+      ⟨_, _, _, _, _, _, _, _, _, _, _, rfl⟩
     rfl
   SrcWit := SourceCtors
   srcCheck := aggrEnvelopeSrcCheck
   srcAligned := by
     rintro world front P cert program root w a b h mid vals ok
-      ⟨d, slot, bl, ns, nc, bs, raw, readHeap, hlay, hres, _, _, _, _, pubA, pubC, rfl⟩
+      ⟨d, slot, bl, ns, nc, bs, hlay, hres, _, pubA, pubC, rfl⟩
     simp only [aggrEnvelopeSrcCheck, hlay, hres] at ok
     exact ⟨_, aggrStructuredArgs_of_sourceLayoutOk ok
       (publicWords_length pubA) (publicWords_length pubC) bs⟩

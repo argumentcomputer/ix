@@ -22,8 +22,36 @@ def checkGuardedMul {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSc
   decide (paramBigReps cert r.plan (bigFast P cert) g r.source = [.bigNat, .bigNat]) &&
   decide (retBigRep cert r.plan (bigFast P cert) g = .bigNat) &&
   NativeGlBytesProof.checkAgreement s fuel && KernelPrimSpec.checkKernelPrimWorld s &&
-  World.checkFunction s decodeFn && World.checkFunction s (GuardedGlMul.fallbackFn r.lowered g) &&
+  GuardedGlMul.checkGlDecodePrim s && World.checkFunction s decodeFn &&
+  World.checkFunction s (GuardedGlMul.fallbackFn r.lowered g) &&
   World.checkFunction s (GuardedGlMul.wrapperFn r.lowered g)
+
+theorem guardedRelative_world {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSchedule}
+    {g : FunId} {world : SourceSemantics.World GLF} (r : RetainedMul P cert sched g)
+    (args : paramBigReps cert r.plan (bigFast P cert) g r.source = [.bigNat, .bigNat])
+    (ret : retBigRep cert r.plan (bigFast P cert) g = .bigNat)
+    (agree : MultiStarkSource.Transfer.Agree world MultiStarkSource.Aggregate.W
+      (· ∈ NativeGlBytesProof.byteNames))
+    (kw : KernelPrimSpec.KernelPrimWorld world)
+    (wfPrim : Gadgets.WorldHasFn world glDecodePrimName ["p"] GuardedGlMul.expectedGlDecodePrimBody)
+    (wfDec : Gadgets.WorldHasFn world (qualified decodeName) ["p"]
+      (Lower.qualifyExprF GLF decodeFn.body))
+    (wfCopy : Gadgets.WorldHasFn world
+      (qualified (Lower.funName g ++ "_goldilocks_limb_fallback"))
+      (r.lowered.params.map Prod.fst) (Lower.qualifyExprF GLF r.lowered.body))
+    (wfWrap : Gadgets.WorldHasFn world (qualified (Lower.funName g)) ["x", "y"]
+      (Lower.qualifyExprF GLF (guardedBody (Lower.funName g ++ "_goldilocks_limb_fallback")))) :
+    BigBoundSoundRelative P cert r.plan world g (qualified (funName g)) 0 0 := by
+  have chip : BigChipSpec P cert r.plan world g (qualified (funName g)) mulSpec :=
+    mulBigChip (fun fd found => by rw [r.sourceAt] at found; cases found; exact args) ret
+      (fun ha hb call => (GuardedGlMul.guarded_mul_world agree r.sourceAt r.sourceChecked
+        r.loweredChecked kw wfPrim wfDec wfCopy wfWrap ha hb call).2.2)
+  apply BigBoundSoundRelative.ofChipAndBody chip.toBigChipSpecN
+  · intro depth vs v spec
+    obtain ⟨a, b, rfl, rfl⟩ := spec
+    exact ⟨1, by omega, matchesMul_sound r.sourceAt r.sourceChecked a b 0⟩
+  · intro _ _ _ _ _ ev
+    exact ev
 
 /-- The bound is for the wrapper itself. Both guard outcomes retain its execution
 depth and final heap in the identity redirect. The source product takes one FIR tick. -/
@@ -32,10 +60,10 @@ theorem guardedRelative {P : Program} {cert : ShapeCert} {sched : Schedule.Circu
     (checked : checkGuardedMul s r fuel = true) :
     BigBoundSoundRelative P cert r.plan s.world g (qualified (funName g)) 0 0 := by
   simp only [checkGuardedMul, Bool.and_eq_true, decide_eq_true_eq, and_assoc] at checked
-  obtain ⟨args, ret, bytes, kernel, decoder, copied, wrapper⟩ := checked
+  obtain ⟨args, ret, bytes, kernel, prim, decoder, copied, wrapper⟩ := checked
   have chip : BigChipSpec P cert r.plan s.world g (qualified (funName g)) mulSpec :=
     mulBigChip (fun fd found => by rw [r.sourceAt] at found; cases found; exact args) ret
-      (fun ha hb call => (GuardedGlMul.guarded_mul_of_checks r bytes kernel decoder copied wrapper
+      (fun ha hb call => (GuardedGlMul.guarded_mul_of_checks r bytes kernel prim decoder copied wrapper
         ha hb call).2.2)
   apply BigBoundSoundRelative.ofChipAndBody chip.toBigChipSpecN
   · intro depth vs v spec

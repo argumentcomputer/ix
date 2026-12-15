@@ -5394,7 +5394,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
     self.require_committed()?;
-    if !self.segmented_memory {
+    if !self.segmented_memory && !self.system.config.stage_1_pinning() {
       return Err("export a batch backend key for recursion".into());
     }
     stark_key::try_to_bytes_named(
@@ -5414,7 +5414,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     shape: stark_key::security::ShapeLimits,
   ) -> Result<Vec<u8>, String> {
     self.require_committed()?;
-    if !self.segmented_memory {
+    if !self.segmented_memory && !self.system.config.stage_1_pinning() {
       return Err("export a batch backend key for recursion".into());
     }
     let commitment = self.parameters.commitment();
@@ -5667,7 +5667,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     proof: &BatchProof,
   ) -> Result<(), String> {
     self.require_committed()?;
-    if !self.segmented_memory {
+    if !self.segmented_memory && !self.system.config.stage_1_pinning() {
       return Err("batch verification requires Backend::for_batch".into());
     }
     verify_with_admission_and_htensor_cap(
@@ -5722,7 +5722,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     proof: &BatchProof,
   ) -> Result<(), String> {
     self.require_committed()?;
-    if !self.segmented_memory {
+    if !self.segmented_memory && !self.system.config.stage_1_pinning() {
       return Err("batch verification requires Backend::for_batch".into());
     }
     verify_with_admission_and_htensor_cap(
@@ -5839,7 +5839,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     log_heights: &[u8],
   ) -> Result<(Vec<Val>, BatchProof), String> {
     self.require_committed()?;
-    if !self.segmented_memory {
+    if !self.segmented_memory && !self.system.config.stage_1_pinning() {
       return Err("normalized proving requires Backend::for_batch".into());
     }
     if log_heights.len() != self.system.circuits.len() {
@@ -5888,20 +5888,23 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let claim = self.claim(entry, args, output)?;
     let target_heights: Vec<usize> =
       log_heights.iter().map(|&log| 1usize << log).collect();
-    let traces = self.generate_stage_1_with_heights(
-      &record,
+    let traces = self.generate_stage_1_with_heights_consuming(
+      record,
       entry,
       args,
       &target_heights,
     )?;
-    drop(record);
-    let mut messages = Vec::with_capacity(self.rom.widths.len() * 2);
-    for (i, &width) in self.rom.widths.iter().enumerate() {
-      let entries = rom_entries[i];
-      messages.push(BatchMessage::pull(memseg_args(width, Val::ZERO).to_vec()));
-      messages.push(BatchMessage::push(
-        memseg_args(width, Val::from_usize(entries)).to_vec(),
-      ));
+    let mut messages = Vec::new();
+    if self.segmented_memory {
+      messages.reserve(self.rom.widths.len() * 2);
+      for (i, &width) in self.rom.widths.iter().enumerate() {
+        let entries = rom_entries[i];
+        messages
+          .push(BatchMessage::pull(memseg_args(width, Val::ZERO).to_vec()));
+        messages.push(BatchMessage::push(
+          memseg_args(width, Val::from_usize(entries)).to_vec(),
+        ));
+      }
     }
     let claim_slices = [claim.as_slice()];
     let stage1 = self.system.prove_stage_1_streaming(traces);

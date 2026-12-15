@@ -1194,7 +1194,14 @@ fn execute_hints_with_budget(
         }
       })
     },
-    None => hints.execute(IXVM_ENTRY, args).map_err(|err| err.to_string()),
+    None => {
+      if let Some(res) =
+        crate::try_execute_native(hints.program(), hints, IXVM_ENTRY, args.clone())
+      {
+        return res.map_err(|err| err.to_string());
+      }
+      hints.execute(IXVM_ENTRY, args).map_err(|err| err.to_string())
+    },
   }
 }
 
@@ -1601,43 +1608,51 @@ fn execute_shard(
   let claim_digest = claim_witness.digest.hex();
   drop(claim_witness);
 
-  let hand_info_obs = Arc::new(ixvm::InfoKeyObserver::new());
-  let hand_hints = ixvm::prepare_advice_with_shared_and_lazy(
-    hand_prog,
-    &advice,
-    None,
-    None,
-    Some(Arc::clone(&hand_info_obs)),
-  )
-  .map_err(|e| {
-    format!("shard {}: hand-written hint prep failed: {e}", task.shard_id)
-  })?;
-  let t1 = Instant::now();
-  let hand_res = hand_hints.execute(IXVM_ENTRY, args.clone());
-  let handwritten_exec_ms = t1.elapsed().as_secs_f64() * 1_000.0;
-  let hand_ok = match hand_res {
-    Ok(rec) if !rec.output.is_empty() => {
-      Err("hand-written verifier returned non-empty output".to_owned())
-    },
-    Ok(rec) => {
-      let queries = rec.queries.len();
-      let instructions = rec.instructions;
-      let stats = hand_backend.execution_statistics(&rec);
-      let fft = FftSummary::from_execution_statistics(&stats);
-      drop(rec);
-      Ok((fft, queries, instructions))
-    },
-    Err(err) => Err(err.to_string()),
-  };
-  drop(hand_hints);
-  release_host_memory();
-  let handwritten_ch2_constants = hand_info_obs.len();
-  if !continue_on_error && let Err(err) = &hand_ok {
-    return Err(format!(
-      "shard {}: hand-written exec failed: {err}",
-      task.shard_id
-    ));
-  }
+  let compiled_only =
+    std::env::var("IX_FFT_COMPARE_COMPILED_ONLY").as_deref() == Ok("1");
+  let (mut hand_ok, handwritten_exec_ms, handwritten_ch2_constants) =
+    if compiled_only {
+      (Err("skipped".to_owned()), 0.0, 0usize)
+    } else {
+      let hand_info_obs = Arc::new(ixvm::InfoKeyObserver::new());
+      let hand_hints = ixvm::prepare_advice_with_shared_and_lazy(
+        hand_prog,
+        &advice,
+        None,
+        None,
+        Some(Arc::clone(&hand_info_obs)),
+      )
+      .map_err(|e| {
+        format!("shard {}: hand-written hint prep failed: {e}", task.shard_id)
+      })?;
+      let t1 = Instant::now();
+      let hand_res = hand_hints.execute(IXVM_ENTRY, args.clone());
+      let handwritten_exec_ms = t1.elapsed().as_secs_f64() * 1_000.0;
+      let hand_ok = match hand_res {
+        Ok(rec) if !rec.output.is_empty() => {
+          Err("hand-written verifier returned non-empty output".to_owned())
+        },
+        Ok(rec) => {
+          let queries = rec.queries.len();
+          let instructions = rec.instructions;
+          let stats = hand_backend.execution_statistics(&rec);
+          let fft = FftSummary::from_execution_statistics(&stats);
+          drop(rec);
+          Ok((fft, queries, instructions))
+        },
+        Err(err) => Err(err.to_string()),
+      };
+      drop(hand_hints);
+      release_host_memory();
+      let handwritten_ch2_constants = hand_info_obs.len();
+      if !continue_on_error && let Err(err) = &hand_ok {
+        return Err(format!(
+          "shard {}: hand-written exec failed: {err}",
+          task.shard_id
+        ));
+      }
+      (hand_ok, handwritten_exec_ms, handwritten_ch2_constants)
+    };
 
   let comp_ctx = CompiledCtx {
     shard_id: task.shard_id,
@@ -1660,6 +1675,13 @@ fn execute_shard(
     collect_lazy_cache,
     &comp_ctx,
   )?;
+  if compiled_only {
+    hand_ok = comp_run
+      .outcome
+      .as_ref()
+      .map(|(f, q, i, _)| (f.clone(), *q, *i))
+      .map_err(Clone::clone);
+  }
 
   let CompiledExecResult {
     outcome: comp_ok,

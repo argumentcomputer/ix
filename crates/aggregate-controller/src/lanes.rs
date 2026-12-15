@@ -917,7 +917,21 @@ fn prove_loop<B: Backend>(
           // every root in one shard makes its shape, and the compression
           // layout derived from it, depend on the aggregation program only.
           let mut wrapped: Option<B::Proof> = None;
+          let max_root_wraps: Option<usize> = std::env::var("IX_MAX_ROOT_WRAPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .or_else(|| {
+              std::env::var("IX_SKIP_ROOT_WRAP")
+                .ok()
+                .filter(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .map(|_| 0)
+            });
+          let mut wrap_count: usize = 0;
           loop {
+            if max_root_wraps.is_some_and(|cap| wrap_count >= cap) {
+              break;
+            }
+            wrap_count += 1;
             let current = wrapped.as_ref().unwrap_or(&root.proof);
             let shards = backend.trace_shards(current);
             if shards <= 1 {
@@ -931,13 +945,25 @@ fn prove_loop<B: Backend>(
             if shards > 3 {
               let next =
                 backend.wrap_root(lane, run, &root, current, &reservation)?;
-              if backend.trace_shards(&next) < shards {
-                drop(binding);
-                drop(reservation);
-                trimmer.request();
+              let next_shards = backend.trace_shards(&next);
+              drop(binding);
+              drop(reservation);
+              trimmer.request();
+              if next_shards < shards {
                 wrapped = Some(next);
-                continue;
+                if next_shards <= 3 || shards - next_shards >= 2 {
+                  continue;
+                }
+                eprintln!(
+                  "[lanes] root wrap converged at {next_shards} trace shards"
+                );
+              } else {
+                eprintln!(
+                  "[lanes] root stays at {shards} trace shards: no wrap \
+                   reduces it"
+                );
               }
+              break;
             }
             let single =
               backend.wrap_root_single(lane, run, &root, current, &reservation);

@@ -1105,26 +1105,172 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     )
   }
 
-  /// Populate stage-one traces directly at pre-padded normalized heights so
-  /// callers do not allocate at natural height and resize afterward.
-  pub(super) fn generate_stage_1_with_heights(
+  /// Populate stage-one traces directly at pre-padded normalized heights while
+  /// consuming `record`, freeing each function table and ROM width bucket as
+  /// soon as no remaining circuit can read it.
+  pub(super) fn generate_stage_1_with_heights_consuming(
     &self,
-    record: &Execution<B>,
+    mut record: Execution<B>,
     entry: &str,
     args: &[B::Element],
     min_heights: &[usize],
   ) -> Result<Vec<RowMajorMatrix<Val>>, String> {
-    Ok(
-      self
-        .generate_with::<false>(
-          record,
-          Some((entry, args)),
-          &[],
-          &RangeCounts::default(),
-          Some(min_heights),
-        )?
-        .traces,
-    )
+    self.require_committed()?;
+    self.plan.validate_record(&record)?;
+    self.plan.root(&record, entry, args)?;
+    if record.memory.iter().any(|entry| entry.multiplicity >= Val::ORDER_U64) {
+      return Err("ROM count reaches field characteristic".into());
+    }
+    let program = &self.plan.program.program;
+    let num_functions = program.functions.len();
+    let mut table_counts: Vec<Vec<u64>> = (0..program.maps.len())
+      .map(|mi| {
+        let map = record.queries.tables[num_functions + mi]
+          .static_map
+          .as_ref()
+          .ok_or("missing fixed-table record")?;
+        if map.counts.iter().any(|&count| count >= Val::ORDER_U64) {
+          return Err("table count reaches field characteristic".into());
+        }
+        Ok::<_, String>(map.counts.to_vec())
+      })
+      .collect::<Result<_, _>>()?;
+
+    let functions = self.members.len();
+    let fixed = functions..functions + self.tables.len();
+    let total_circuits = self.system.circuits.len();
+    let mut fn_to_circuit = vec![0usize; num_functions];
+    for (ci, members) in self.members.iter().enumerate() {
+      for &f in members {
+        fn_to_circuit[f] = ci;
+      }
+    }
+
+    let mut circuit_ext_callees: Vec<Vec<usize>> = vec![Vec::new(); functions];
+    let mut remaining_callers = vec![0usize; num_functions];
+    let mut has_intra_caller = vec![false; num_functions];
+    let mut callee_circuits: Vec<Vec<usize>> = vec![Vec::new(); functions];
+    let mut in_degree = vec![0usize; functions];
+    for (ci, members) in self.members.iter().enumerate() {
+      let mut callees = Vec::new();
+      for &f in members {
+        callees.extend(self.plan.fills[f].called_functions(num_functions));
+        let chip = self.plan.members[f];
+        let depth = &self.plan.depth.fills[chip];
+        for slot in &depth.slots {
+          callees.extend(
+            slot.callees.iter().copied().filter(|&g| g < num_functions),
+          );
+        }
+        for exact in &depth.exact {
+          callees.extend(
+            exact.callees.iter().copied().filter(|&g| g < num_functions),
+          );
+        }
+      }
+      for &g in &callees {
+        if fn_to_circuit[g] == ci {
+          has_intra_caller[g] = true;
+        }
+      }
+      callees.retain(|&g| fn_to_circuit[g] != ci);
+      callees.sort_unstable();
+      callees.dedup();
+      for &g in &callees {
+        remaining_callers[g] += 1;
+      }
+      let mut target_circuits: Vec<usize> =
+        callees.iter().map(|&g| fn_to_circuit[g]).collect();
+      target_circuits.sort_unstable();
+      target_circuits.dedup();
+      for &dst in &target_circuits {
+        in_degree[dst] += 1;
+      }
+      circuit_ext_callees[ci] = callees;
+      callee_circuits[ci] = target_circuits;
+    }
+
+    let trace_cells = |ci: usize| -> u128 {
+      (min_heights[ci] as u128) * (self.system.circuits[ci].main_width as u128)
+    };
+    let mut scheduled = vec![false; functions];
+    let mut order = Vec::with_capacity(functions);
+    for _ in 0..functions {
+      let next = (0..functions)
+        .filter(|&ci| !scheduled[ci] && in_degree[ci] == 0)
+        .min_by_key(|&ci| trace_cells(ci))
+        .or_else(|| {
+          (0..functions)
+            .filter(|&ci| !scheduled[ci])
+            .min_by_key(|&ci| trace_cells(ci))
+        })
+        .expect("unscheduled circuit");
+      scheduled[next] = true;
+      order.push(next);
+      for &dst in &callee_circuits[next] {
+        in_degree[dst] = in_degree[dst].saturating_sub(1);
+      }
+    }
+
+    let mut traces: Vec<Option<RowMajorMatrix<Val>>> =
+      (0..total_circuits).map(|_| None).collect();
+    let mut generated = vec![false; functions];
+    let mut ranges = RangeCounts::default();
+    for ci in order {
+      let (trace, _, counts) =
+        self.function_witness::<false>(ci, &record, Some(min_heights[ci]))?;
+      traces[ci] = Some(trace);
+      ranges = ranges.merge(counts);
+      generated[ci] = true;
+      for &f in &self.members[ci] {
+        if remaining_callers[f] == 0 {
+          record.queries.tables[f].clear_for_witness();
+        }
+      }
+      for &g in &circuit_ext_callees[ci] {
+        remaining_callers[g] -= 1;
+        if remaining_callers[g] == 0 {
+          if generated[fn_to_circuit[g]] {
+            record.queries.tables[g].clear_for_witness();
+          } else if !has_intra_caller[g] {
+            record.queries.tables[g].drop_index();
+          }
+        }
+      }
+    }
+    for f in 0..num_functions {
+      record.queries.tables[f].clear_for_witness();
+    }
+    record.memory.drop_indexes();
+
+    let mut rom_circuits: Vec<usize> = (fixed.end..total_circuits).collect();
+    rom_circuits.sort_unstable_by(|&a, &b| {
+      let wa = self.rom.widths[a - fixed.end];
+      let wb = self.rom.widths[b - fixed.end];
+      let ka = record.memory.width_cells(wa).len().saturating_mul(wa);
+      let kb = record.memory.width_cells(wb).len().saturating_mul(wb);
+      kb.cmp(&ka)
+    });
+    for ci in rom_circuits {
+      let rom_idx = ci - fixed.end;
+      let width = self.rom.widths[rom_idx];
+      let (trace, _) =
+        self.rom.witness_with_active(&record, rom_idx, Some(min_heights[ci]))?;
+      traces[ci] = Some(trace);
+      record.memory.clear_width(width);
+    }
+    drop(record);
+
+    self.add_range_counts(&mut table_counts, &ranges)?;
+    for ci in fixed {
+      let trace = self.tables[ci - functions].witness(&table_counts);
+      traces[ci] = Some(trace);
+    }
+    let traces: Vec<RowMajorMatrix<Val>> =
+      traces.into_iter().map(|t| t.expect("populated circuit trace")).collect();
+    let (active, degrees) = self.trace_shape_with(&traces, &[])?;
+    self.check_shape(&active, &degrees)?;
+    Ok(traces)
   }
 
   /// A worker record may have no public entrypoint of its own. Its unresolved
