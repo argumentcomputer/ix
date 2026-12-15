@@ -1005,7 +1005,7 @@ structure NatLibEqns (F : Fir.Program) (slow : Rt.NatCells.NatSlow) : Prop where
 /-- **Simulation contract for entering a slow-path library entry on `cellsStage`**: entering a
 library entry `g` (`slow.entry op = some g`, exported by `F`) with argument values `vs` holding
 naturals `ns` from a `SlowHeap` state on `H1` produces `CellsResultAt` on `cellsStage` matching
-`Fir.run F clock g (lits ns)` at every clock. -/
+`Fir.run F (clock + 1) g (lits ns)` at every clock. -/
 def LibEntrySim (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Program)
     (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) (ll : ListLayout)
     (slow : Rt.NatCells.NatSlow) (main : Nat) (pairs : List (Nat × Cfg.Fun))
@@ -1026,7 +1026,7 @@ def LibEntrySim (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code) (P : Prog
     ∃ gF env, lp.funcs[g]? = some gF ∧ Lir.bindParams {} gF.params ws = some env ∧
       ∀ clock, CellsResultAt P pairs lp H1 addresses mem ext ctx base limit regionBytes clock
         { mem, ctx, stack := [{ fn := g, label := 0, pos := 0, env }] } []
-        (Fir.run F clock g (Fir.Descent.lits ns))
+        (Fir.run F (clock + 1) g (Fir.Descent.lits ns))
         F.ctors (uniqs.getD g ([], false)).2 (fun _ => False) none false
         ((cellsL F P).cert, ((cellsL F P).cert.fn g).ret)
         (!Own.Plain.mapHasEnsureUnique bodies)
@@ -1044,6 +1044,15 @@ private theorem fun_arity_of_run_ok {F : Fir.Program} {k g : Nat} {args : List F
     by_cases hl : args.length = fd.params.length
     · exact ⟨fd, rfl, hl⟩
     · simp [hl] at h
+
+private theorem run_pos_of_ok {F : Fir.Program} {k g : Nat} {args : List Fir.Val}
+    {v : Fir.Val} (h : Fir.run F k g args = .ok v) : ∃ k', k = k' + 1 := by
+  cases k with
+  | zero =>
+    obtain ⟨fd, hfd, hlen⟩ := fun_arity_of_run_ok h
+    rw [Fir.run_eq, Fir.evalCall_of F 0 hfd, Fir.callFun] at h
+    simp [hlen, Sem.later] at h
+  | succ k' => exact ⟨k', rfl⟩
 
 /-! ## `EntryOk` and `EntryDecOk` from `LibEntrySim` -/
 
@@ -1075,7 +1084,8 @@ theorem entryOk_of_librarySim {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
     hsim adm hop hg (heq.exported op hop g hg) hfd H1 addresses mem ext ctx base bump limit
       regionBytes slots lists vs ws ns hws hns1 hnsLen hslow1
   refine ⟨gF, env, hgF, hbind, ?_⟩
-  have hk := hres k
+  obtain ⟨k', rfl⟩ := run_pos_of_ok hrun
+  have hk := hres k'
   rw [hrun] at hk
   rcases hk with ⟨after, cost, hstar⟩ | hfail
   · refine .inl ?_
@@ -1384,7 +1394,8 @@ theorem entryDecOk_of_librarySim {F : Fir.Program} {bodies : Src.NatMap Own.Plai
     hsim adm hop hg (heq.exported op hop g hg) hfd H1 addresses mem ext ctx base bump limit
       regionBytes slots lists vs ws ns hws hns1 hnsLen hslow1
   refine ⟨gF, env, hgF, hbind, ?_⟩
-  have hk := hres k
+  obtain ⟨k', rfl⟩ := run_pos_of_ok hrun
+  have hk := hres k'
   rw [hrun] at hk
   rcases hk with ⟨after, cost, hstar⟩ | hfail
   · refine .inl ?_

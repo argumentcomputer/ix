@@ -115,6 +115,7 @@ import IxCC.Cfg.Rc.Proof.Array.CellsArrSat
 import IxCC.Cfg.Rc.Proof.Array.CellsArrPrimResult
 import IxCC.Cfg.Rc.Proof.Array.CellsWholeCode
 import IxCC.Cfg.Rc.Proof.Array.CellsLibraryEntry
+import IxCC.Cfg.Rc.Proof.Array.CellsLibrarySim
 import IxCC.Cfg.Rc.Proof.Array.CellsSound
 import IxCC.Recheck.Rc.Proof.CellsReplayParts
 import IxCC.Recheck.Rc.Proof.CellsObjectSound
@@ -1891,3 +1892,19 @@ info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends o
 
 /-- info: 'IxCC.Recheck.RcReplay.runOptCells_exeInput_showsBig_of_nil' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Recheck.RcReplay.runOptCells_exeInput_showsBig_of_nil
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_lib' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_lib
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.libEntrySim_of_admission' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.libEntrySim_of_admission
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_admission' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.cellsEntriesCover_of_admission
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_natLib' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.checked_physical_cells_of_natLib
