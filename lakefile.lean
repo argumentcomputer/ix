@@ -607,7 +607,7 @@ lean_exe «formal-package-tests» where
 lean_exe IxTests where
   root := `Tests.Main
   supportInterpreter := true
-  needs := #[`@/ix, `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
+  needs := #[`@/ix, `@/«ix-compile», `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
   moreLinkObjs := #[ix_rs_test]
 
 /-- IxVM circuit-verdict and FFT-pin test runner (`--tier ci:ixvm`,

@@ -283,9 +283,9 @@
               substituteInPlace Main.lean \
                 --replace-fail 'import Ix.Prover.Compiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
               substituteInPlace Ix/Cli/LegacyCmd.lean \
-                --replace-fail 'public import Ix.Cli.AiurStages' 'public import Ix.Cli.CompressCmd' \
+                --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
                 --replace-fail 'Ix.Cli.AiurStages.legacyCompressCmd' 'Ix.Cli.CompressCmd.legacyCompressBaseCmd' \
-                --replace-fail 'Ix.Cli.AiurStages.runStagesCmd, ' ""
+                --replace-fail 'Ix.Cli.AiurStages.runStagesCmd,' ""
             '';
             # The packaged targets must not import Mathlib or CertiFriProofs,
             # whose builds `lakeDeps` stubs: Lake would compile them here, for

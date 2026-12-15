@@ -9,8 +9,10 @@ public import Ix.Cli.Options
 
 Renders or checks the shared role specification shape fixture derived from IxCK
 (`Tests/Fixtures/role-binding-v2/spec-shape.tsv` and `IxVM_A/IxVM_A/Source/KernelRoleSpec.lean`).
-With `-o` / `--out DIR` (unless `--check` is set), also writes generated Rust native executors
-(and with `--cuda`, CUDA trace writers) under `DIR`. -/
+With `-o` / `--out DIR`, also writes generated Rust native executors
+(and with `--cuda`, CUDA trace writers) under `DIR`; combining `--check` with `-o DIR`
+verifies the tracked role-spec fixtures without modifying them while still emitting
+generated sources under `DIR` (populating `IX_AIUR_CACHE`). -/
 
 public section
 
@@ -46,9 +48,6 @@ def runCodegenCmd (p : Cli.Parsed) : IO UInt32 := do
   catch e =>
     IO.eprintln s!"{e}"; return exitUsage
   let checkOnly := p.hasFlag "check"
-  if checkOnly && p.hasFlag "out" then
-    p.printError "error: --check cannot be combined with -o/--out (check mode never writes files)"
-    return exitUsage
   let ok ← emitRustRoleSpecs checkOnly
   if let some out := p.flag? "out" then
     FormalAiur.writeGenerated p (out.as! String) (p.hasFlag "cuda")
@@ -63,7 +62,7 @@ def codegenCmd : Cli.Cmd :=
     "Emit or verify IxCK role-binding fixtures; with -o/--out, also write generated Rust native/CUDA Aiur executors."
 
     FLAGS:
-      "check"; "Compare emitted role-spec fixtures against disk and exit 0 if identical, 1 otherwise (mutually exclusive with -o/--out)."
+      "check"; "Compare emitted role-spec fixtures against disk without modifying them and exit 0 if identical, 1 otherwise."
       "cuda";  "With -o/--out, also write CUDA trace writers."
   ] (#[
     outFlag "Write the certified Aiur programs' generated Rust sources under this directory."

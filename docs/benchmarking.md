@@ -429,7 +429,7 @@ Every `ix dev bench run`, the base side's included, goes through the PR head's
 **Compiled programs**: `ix check vm` loads the certified Aiur programs from
 `IX_AIUR_CACHE`, which both workflows set to `<workspace>/.aiur-cache`. The
 jobs that build `ix` fill it (`lake build ix`, then
-`.github/scripts/warm-aiur-cache`, which runs `ix dev codegen --check` to
+`.github/scripts/warm-aiur-cache`, which runs `ix dev codegen --check --out <tmp>` to
 compile any program `lake build` skipped) and ship it beside the binaries:
 bench-main as the `bench-aiur-<sha>` cache entry, bench-pr in the run's
 `benchmark-binaries` artifact and the same cache entry for its head. The

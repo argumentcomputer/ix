@@ -415,7 +415,7 @@ run `lake exe truthmines gen` first"
   let depsArg := if nativeDepsArg.isEmpty then externalDepsArg
     else if externalDepsArg.isEmpty then nativeDepsArg
     else nativeDepsArg ++ ";" ++ externalDepsArg
-  let mut assembleArgs := #["catalog", "assemble", ixcDir.toString]
+  let mut assembleArgs := #["catalog", "assemble", "--out", ixcDir.toString]
     ++ piecePaths
     ++ #["--labels", String.intercalate "," labels.toList,
          "--toolchains", String.intercalate "," toolchains.toList]

@@ -131,7 +131,7 @@ All pairing-based BN254 (~100b classical, 0b PQ) and BLS12-381 (~113.4b classica
 Developer, diagnostic, benchmarking, and P2P commands live exclusively under `ix dev`:
 
 - `ix dev bench <run|compare|report|bmf|fetch-main|plots|ci>` — Benchmark runner and reporting (supports `--env-mode compress` with `stark` / `stark-zk` Endpoint 1 modes and `--ixvm-backend ixvm-c|ixvm-a`).
-- `ix dev codegen [--check | -o <dir>]` — Regenerate or verify formal generated code and `KernelRoleSpec.lean`.
+- `ix dev codegen [--check] [-o <dir>]` — Regenerate or verify formal generated code and `KernelRoleSpec.lean`.
 - `ix dev validate-lean <file.lean | --ixe <file>>` — Validate Lean-side compilation, serde, projection/reader fidelity, and decompilation invariants.
 - `ix dev diff <old.ixe> <new.ixe>` — Structured root-caused diff of two `.ixe` environments (`-v/--verbose`, `--meta`, `--json`).
 - `ix dev decompile <file.ixe>` — Decompile an `.ixe` environment back to Lean constants (`--json`, `--bench-out`/`--bench-name`).
