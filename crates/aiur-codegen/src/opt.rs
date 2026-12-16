@@ -875,8 +875,11 @@ fn eval_block(
   rewritten_out: Option<&mut OptBlock>,
 ) -> Vec<(usize, Vec<ConstLat>)> {
   local.reset();
-  let mut new_ops =
-    if rewritten_out.is_some() { Vec::with_capacity(block.ops.len()) } else { Vec::new() };
+  let mut new_ops = if rewritten_out.is_some() {
+    Vec::with_capacity(block.ops.len())
+  } else {
+    Vec::new()
+  };
   let mut early_term: Option<OptTerm> = None;
 
   for op in &block.ops {
@@ -926,6 +929,8 @@ fn eval_block(
           {
             local.touch(d);
             local.alias[d] = Some((src, g));
+          } else {
+            local.alias[d] = None;
           }
         }
         if rewritten_out.is_some() {
@@ -940,7 +945,8 @@ fn eval_block(
             let res = field_neg(c, modulus);
             state[*dest] = ConstLat::Const(res);
             if rewritten_out.is_some() {
-              new_ops.push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
+              new_ops
+                .push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
             }
           },
           _ => {
@@ -961,7 +967,8 @@ fn eval_block(
             let res = field_add(a, b, modulus);
             state[*dest] = ConstLat::Const(res);
             if rewritten_out.is_some() {
-              new_ops.push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
+              new_ops
+                .push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
             }
           },
           (Binary::Add, x, Val::Const(0)) | (Binary::Add, Val::Const(0), x) => {
@@ -998,7 +1005,8 @@ fn eval_block(
             let res = field_sub(a, b, modulus);
             state[*dest] = ConstLat::Const(res);
             if rewritten_out.is_some() {
-              new_ops.push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
+              new_ops
+                .push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
             }
           },
           (Binary::Sub, x, y) if x == y => {
@@ -1043,7 +1051,8 @@ fn eval_block(
             let res = field_mul(a, b, modulus);
             state[*dest] = ConstLat::Const(res);
             if rewritten_out.is_some() {
-              new_ops.push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
+              new_ops
+                .push(OptOp::Assign { dest: *dest, value: Val::Const(res) });
             }
           },
           (Binary::Mul, _, Val::Const(0)) | (Binary::Mul, Val::Const(0), _) => {
@@ -1162,8 +1171,7 @@ fn eval_block(
             state[*dest] = ConstLat::Const(0);
             if rewritten_out.is_some() {
               new_ops.push(OptOp::CheckNonZero { pc: *pc, value: r_dyn });
-              new_ops
-                .push(OptOp::Assign { dest: *dest, value: Val::Const(0) });
+              new_ops.push(OptOp::Assign { dest: *dest, value: Val::Const(0) });
             }
           },
           (a, b) => {
@@ -1202,10 +1210,8 @@ fn eval_block(
         let l = local.resolve_val(*left, state);
         let r = local.resolve_val(*right, state);
         if l == r {
-          early_term = Some(OptTerm::Fail {
-            pc: *pc,
-            message: "division by zero".into(),
-          });
+          early_term =
+            Some(OptTerm::Fail { pc: *pc, message: "division by zero".into() });
           break;
         }
         if matches!((l, r), (Val::Const(_), Val::Const(_))) {
@@ -1285,10 +1291,14 @@ fn eval_block(
           args.iter().map(|&v| local.resolve_val(v, state)).collect();
         // Constant-fold closed-form fixed-table maps whose inputs are in-range
         // constants, keeping the exact tally bump.
-        if let Some(form) =
-          (*function).checked_sub(functions).and_then(|idx| closed.get(idx)?.as_ref())
+        if let Some(form) = (*function)
+          .checked_sub(functions)
+          .and_then(|idx| closed.get(idx)?.as_ref())
           && resolved.len() == form.radix.len()
-          && resolved.iter().zip(&form.radix).all(|(&v, &d)| matches!(v, Val::Const(c) if c < d))
+          && resolved
+            .iter()
+            .zip(&form.radix)
+            .all(|(&v, &d)| matches!(v, Val::Const(c) if c < d))
         {
           let a = match resolved[0] {
             Val::Const(c) => c,
@@ -1298,11 +1308,8 @@ fn eval_block(
             Some(&Val::Const(c)) => c,
             _ => 0,
           };
-          let row_u64 = if form.radix.len() == 2 {
-            a * form.radix[1] + b
-          } else {
-            a
-          };
+          let row_u64 =
+            if form.radix.len() == 2 { a * form.radix[1] + b } else { a };
           #[allow(clippy::cast_possible_truncation)]
           let row = row_u64 as usize;
           if rewritten_out.is_some() {
@@ -1347,11 +1354,7 @@ fn eval_block(
           state[d] = ConstLat::Top;
         }
         if rewritten_out.is_some() {
-          new_ops.push(OptOp::Store {
-            pc: *pc,
-            value: resolved,
-            dest: *dest,
-          });
+          new_ops.push(OptOp::Store { pc: *pc, value: resolved, dest: *dest });
         }
       },
       OptOp::Load { pc, pointer, dest } => {
@@ -1396,7 +1399,9 @@ fn eval_block(
             && kept.is_empty()
           {
             static_fail = Some(if *total_len == 1 {
-              format!("{message} (got=0x{lv:x} ({lv}), expected=0x{rv:x} ({rv}))")
+              format!(
+                "{message} (got=0x{lv:x} ({lv}), expected=0x{rv:x} ({rv}))"
+              )
             } else {
               format!(
                 "{message} (word {idx}: got=0x{lv:x} ({lv}), expected=0x{rv:x} ({rv}))"
@@ -1564,25 +1569,26 @@ fn forward_pass(
   in_states[0] = Some(entry_state);
   let mut local = LocalTracker::new(num_regs);
 
-  let join_into = |dst: &mut Option<Vec<ConstLat>>, incoming: Vec<ConstLat>| -> bool {
-    match dst {
-      None => {
-        *dst = Some(incoming);
-        true
-      },
-      Some(cur) => {
-        let mut changed = false;
-        for (a, b) in cur.iter_mut().zip(incoming) {
-          let j = a.join(b);
-          if j != *a {
-            *a = j;
-            changed = true;
+  let join_into =
+    |dst: &mut Option<Vec<ConstLat>>, incoming: Vec<ConstLat>| -> bool {
+      match dst {
+        None => {
+          *dst = Some(incoming);
+          true
+        },
+        Some(cur) => {
+          let mut changed = false;
+          for (a, b) in cur.iter_mut().zip(incoming) {
+            let j = a.join(b);
+            if j != *a {
+              *a = j;
+              changed = true;
+            }
           }
-        }
-        changed
-      },
-    }
-  };
+          changed
+        },
+      }
+    };
 
   if let Some(topo) = topo_order(blocks) {
     // Acyclic CFG: a single topological sweep computes the exact fixed point.
@@ -1591,13 +1597,7 @@ fn forward_pass(
         continue;
       };
       let edges = eval_block(
-        &blocks[u],
-        &mut state,
-        &mut local,
-        modulus,
-        functions,
-        closed,
-        None,
+        &blocks[u], &mut state, &mut local, modulus, functions, closed, None,
       );
       for (tgt, edge_state) in edges {
         join_into(&mut in_states[tgt], edge_state);
@@ -1615,13 +1615,7 @@ fn forward_pass(
         continue;
       };
       let edges = eval_block(
-        &blocks[u],
-        &mut state,
-        &mut local,
-        modulus,
-        functions,
-        closed,
-        None,
+        &blocks[u], &mut state, &mut local, modulus, functions, closed, None,
       );
       for (tgt, edge_state) in edges {
         if join_into(&mut in_states[tgt], edge_state) && !in_queue[tgt] {
@@ -1992,7 +1986,7 @@ fn dce_and_dead_div(blocks: &mut [OptBlock], num_regs: usize) {
       }
 
       // Peephole: `r = x - y; ...; CheckNonZero(r)` -> `CheckNe(x, y)` if
-      // `r`, `x`, `y` are unmodified in between.
+      // `x`, `y` are neither `r` (in-place update) nor modified in between.
       for idx in 0..b.ops.len() {
         let OptOp::CheckNonZero { pc, value: Val::Reg(r) } = b.ops[idx] else {
           continue;
@@ -2001,13 +1995,11 @@ fn dce_and_dead_div(blocks: &mut [OptBlock], num_regs: usize) {
         for prev in (0..idx).rev() {
           op_writes_regs(&b.ops[prev], &mut writes);
           if writes.contains(&r) {
-            if let OptOp::Binary {
-              dest,
-              operator: Binary::Sub,
-              left,
-              right,
-            } = b.ops[prev]
+            if let OptOp::Binary { dest, operator: Binary::Sub, left, right } =
+              b.ops[prev]
               && dest == r
+              && left != Val::Reg(r)
+              && right != Val::Reg(r)
             {
               sub_def = Some((prev, left, right));
             }
@@ -2048,7 +2040,8 @@ fn collapse_switches(blocks: &mut Vec<OptBlock>) {
   let order = topo_order(blocks).unwrap_or_else(|| (0..nb).collect());
   let mut any_collapsed = false;
   for u in order {
-    let OptTerm::Branch { ref tests, target, fallthrough } = blocks[u].term else {
+    let OptTerm::Branch { ref tests, target, fallthrough } = blocks[u].term
+    else {
       continue;
     };
     if tests.len() != 1 {
@@ -2461,19 +2454,20 @@ fn compute_dom_layout(blocks: &[OptBlock]) -> Option<DomLayout> {
 
   let mut idom = vec![0usize; nb];
   let mut depth = vec![0usize; nb];
-  let dom_lca = |mut a: usize, mut b: usize, idom: &[usize], depth: &[usize]| {
-    while depth[a] > depth[b] {
-      a = idom[a];
-    }
-    while depth[b] > depth[a] {
-      b = idom[b];
-    }
-    while a != b {
-      a = idom[a];
-      b = idom[b];
-    }
-    a
-  };
+  let dom_lca =
+    |mut a: usize, mut b: usize, idom: &[usize], depth: &[usize]| {
+      while depth[a] > depth[b] {
+        a = idom[a];
+      }
+      while depth[b] > depth[a] {
+        b = idom[b];
+      }
+      while a != b {
+        a = idom[a];
+        b = idom[b];
+      }
+      a
+    };
 
   for &v in &topo[1..] {
     let mut dom = preds[v][0];
@@ -2633,8 +2627,8 @@ pub(crate) fn compute_stack_plan(funcs: &[OptFunction]) -> StackPlan {
   let mut acyclic_bytes = vec![0usize; n];
 
   for comp in &sccs {
-    let is_rec = comp.len() > 1
-      || (comp.len() == 1 && adj[comp[0]].contains(&comp[0]));
+    let is_rec =
+      comp.len() > 1 || (comp.len() == 1 && adj[comp[0]].contains(&comp[0]));
     if is_rec {
       for &u in comp {
         skip_grow[u] = false;
@@ -2861,10 +2855,8 @@ pub(crate) fn block_early_prefetches(
                   Val::Arg(_) | Val::Const(_) => None,
                 })
                 .max();
-              let spec = PrefetchSpec::Call {
-                function: *function,
-                args: args.clone(),
-              };
+              let spec =
+                PrefetchSpec::Call { function: *function, args: args.clone() };
               let dup_in_pred = ops.iter().any(|op| {
                 matches!(op, OptOp::Call { function: f, args: a, .. } if *f == *function && a == args)
               });
@@ -2956,4 +2948,240 @@ pub(crate) fn call_wrapper_entry_prefetches(
   }
 
   out
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use aiur::native::NativeEntry;
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  #[test]
+  fn inplace_sub_dead_div_is_not_rewritten_to_check_ne() {
+    for (name, left, right) in
+      [("inplace_left", 0usize, 1usize), ("inplace_right", 1usize, 0usize)]
+    {
+      let func = NativeFunction {
+        name: name.into(),
+        inputs: 2,
+        outputs: 1,
+        registers: 4,
+        initial: vec![(2, 1)],
+        entries: vec![
+          NativeEntry {
+            pc: 0,
+            instructions: 1,
+            op: NativeOp::Binary {
+              dest: 0,
+              operator: Binary::Sub,
+              left,
+              right,
+            },
+            next: Some(1),
+          },
+          NativeEntry {
+            pc: 1,
+            instructions: 1,
+            op: NativeOp::Binary {
+              dest: 3,
+              operator: Binary::Div,
+              left: 2,
+              right: 0,
+            },
+            next: Some(2),
+          },
+          NativeEntry {
+            pc: 2,
+            instructions: 1,
+            op: NativeOp::Return { values: vec![1] },
+            next: None,
+          },
+        ],
+      };
+      let opt = optimize_function(&func, GOLDILOCKS, 0, &[]);
+      let ops: Vec<&OptOp> =
+        opt.blocks.iter().flat_map(|b| b.ops.iter()).collect();
+      assert!(
+        !ops.iter().any(|op| matches!(op, OptOp::CheckNe { .. })),
+        "{name}: in-place sub must not rewrite CheckNonZero to CheckNe: {ops:?}"
+      );
+      assert!(
+        ops.iter().any(|op| matches!(op, OptOp::CheckNonZero { .. })),
+        "{name}: dead div must still emit CheckNonZero: {ops:?}"
+      );
+      assert!(
+        ops
+          .iter()
+          .any(|op| matches!(op, OptOp::Binary { operator: Binary::Sub, .. })),
+        "{name}: in-place sub must remain live for CheckNonZero: {ops:?}"
+      );
+    }
+
+    // Positive control: non-in-place `r3 = r0 - r1; _ = 1 / r3` still folds
+    // into `CheckNe(Arg(0), Arg(1))` and drops the subtraction.
+    let non_inplace = NativeFunction {
+      name: "non_inplace".into(),
+      inputs: 2,
+      outputs: 1,
+      registers: 5,
+      initial: vec![(2, 1)],
+      entries: vec![
+        NativeEntry {
+          pc: 0,
+          instructions: 1,
+          op: NativeOp::Binary {
+            dest: 3,
+            operator: Binary::Sub,
+            left: 0,
+            right: 1,
+          },
+          next: Some(1),
+        },
+        NativeEntry {
+          pc: 1,
+          instructions: 1,
+          op: NativeOp::Binary {
+            dest: 4,
+            operator: Binary::Div,
+            left: 2,
+            right: 3,
+          },
+          next: Some(2),
+        },
+        NativeEntry {
+          pc: 2,
+          instructions: 1,
+          op: NativeOp::Return { values: vec![1] },
+          next: None,
+        },
+      ],
+    };
+    let opt = optimize_function(&non_inplace, GOLDILOCKS, 0, &[]);
+    let ops: Vec<&OptOp> =
+      opt.blocks.iter().flat_map(|b| b.ops.iter()).collect();
+    assert!(
+      ops.iter().any(|op| matches!(
+        op,
+        OptOp::CheckNe { left: Val::Arg(0), right: Val::Arg(1), .. }
+      )),
+      "non-in-place sub should rewrite CheckNonZero to CheckNe: {ops:?}"
+    );
+    assert!(
+      !ops
+        .iter()
+        .any(|op| matches!(op, OptOp::Binary { operator: Binary::Sub, .. })),
+      "dead non-in-place sub should be eliminated after CheckNe rewrite: {ops:?}"
+    );
+  }
+
+  #[test]
+  fn duplicate_dest_copy_clears_stale_alias() {
+    // Case 1: `dest: [0, 0], source: [1, 0]` — lane 0 sets alias `0 -> 1`,
+    // lane 1 writes `0 <- 0` (self-copy) and must clear the stale alias.
+    let self_overwrite = NativeFunction {
+      name: "dup_copy_self".into(),
+      inputs: 2,
+      outputs: 1,
+      registers: 3,
+      initial: vec![],
+      entries: vec![
+        NativeEntry {
+          pc: 0,
+          instructions: 1,
+          op: NativeOp::Copy { dest: vec![0, 0], source: vec![1, 0] },
+          next: Some(1),
+        },
+        NativeEntry {
+          pc: 1,
+          instructions: 1,
+          op: NativeOp::Binary {
+            dest: 2,
+            operator: Binary::Add,
+            left: 0,
+            right: 0,
+          },
+          next: Some(2),
+        },
+        NativeEntry {
+          pc: 2,
+          instructions: 1,
+          op: NativeOp::Return { values: vec![2] },
+          next: None,
+        },
+      ],
+    };
+    let opt = optimize_function(&self_overwrite, GOLDILOCKS, 0, &[]);
+    let ops: Vec<&OptOp> =
+      opt.blocks.iter().flat_map(|b| b.ops.iter()).collect();
+    assert!(
+      ops.iter().any(|op| matches!(
+        op,
+        OptOp::Binary {
+          operator: Binary::Add,
+          left: Val::Arg(0),
+          right: Val::Arg(0),
+          ..
+        }
+      )),
+      "duplicate-dest self-copy must preserve r0 instead of aliasing r1: {ops:?}"
+    );
+
+    // Case 2: `dest: [0, 2, 0], source: [1, 1, 2]` — lane 0 aliases `0 -> 1`,
+    // lane 1 clobbers `2`, lane 2 writes pre-copy `2` to `0` (ver mismatch)
+    // and must clear `alias[0]` so `r0 + r2` does not alias `r0` to `r1`.
+    let clobbered_src = NativeFunction {
+      name: "dup_copy_clobbered_src".into(),
+      inputs: 3,
+      outputs: 1,
+      registers: 4,
+      initial: vec![],
+      entries: vec![
+        NativeEntry {
+          pc: 0,
+          instructions: 1,
+          op: NativeOp::Copy { dest: vec![0, 2, 0], source: vec![1, 1, 2] },
+          next: Some(1),
+        },
+        NativeEntry {
+          pc: 1,
+          instructions: 1,
+          op: NativeOp::Binary {
+            dest: 3,
+            operator: Binary::Add,
+            left: 0,
+            right: 2,
+          },
+          next: Some(2),
+        },
+        NativeEntry {
+          pc: 2,
+          instructions: 1,
+          op: NativeOp::Return { values: vec![3] },
+          next: None,
+        },
+      ],
+    };
+    let opt = optimize_function(&clobbered_src, GOLDILOCKS, 0, &[]);
+    let ops: Vec<&OptOp> =
+      opt.blocks.iter().flat_map(|b| b.ops.iter()).collect();
+    assert!(
+      !ops.iter().any(|op| matches!(
+        op,
+        OptOp::Binary {
+          operator: Binary::Add,
+          left: Val::Arg(1),
+          right: Val::Arg(1),
+          ..
+        }
+      )),
+      "duplicate-dest copy with clobbered src must not alias r0 to r1: {ops:?}"
+    );
+    assert!(
+      ops
+        .iter()
+        .any(|op| matches!(op, OptOp::Assign { value: Val::Arg(2), .. })),
+      "duplicate-dest copy must preserve pre-copy r2 load into r0: {ops:?}"
+    );
+  }
 }

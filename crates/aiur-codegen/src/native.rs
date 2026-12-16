@@ -191,17 +191,8 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
         &entry_pf,
       );
       body(
-        &mut s,
-        "",
-        None,
-        k.program,
-        k.plan,
-        &closed,
-        id,
-        raw_f,
-        opt_f,
-        &is_heavy,
-        &entry_pf,
+        &mut s, "", None, k.program, k.plan, &closed, id, raw_f, opt_f,
+        &is_heavy, &entry_pf,
       );
     }
   }
@@ -236,8 +227,11 @@ fn emit_wrapper_prefetches(id: usize, specs: &[PrefetchSpec]) -> String {
   for spec in specs {
     match spec {
       PrefetchSpec::Load { pc, pointer } => {
-        let _ =
-          writeln!(p, "rt.prefetch_load({id}, {pc}, {});", emit_wrapper_val(*pointer));
+        let _ = writeln!(
+          p,
+          "rt.prefetch_load({id}, {pc}, {});",
+          emit_wrapper_val(*pointer)
+        );
       },
       PrefetchSpec::Call { function, args } => {
         let vals = args
@@ -245,8 +239,11 @@ fn emit_wrapper_prefetches(id: usize, specs: &[PrefetchSpec]) -> String {
           .map(|&v| emit_wrapper_val(v))
           .collect::<Vec<_>>()
           .join(", ");
-        let _ =
-          writeln!(p, "rt.prefetch_call::<{}>({function}, &[{vals}]);", args.len());
+        let _ = writeln!(
+          p,
+          "rt.prefetch_call::<{}>({function}, &[{vals}]);",
+          args.len()
+        );
       },
     }
   }
@@ -947,8 +944,10 @@ impl<'a> EmitCtx<'a> {
   fn closed_map_info(&self, op: &OptOp) -> Option<(usize, u64)> {
     match op {
       OptOp::Map { function, .. } | OptOp::BumpTally { function, .. } => {
-        let form =
-          self.closed.get((*function).checked_sub(self.functions)?)?.as_ref()?;
+        let form = self
+          .closed
+          .get((*function).checked_sub(self.functions)?)?
+          .as_ref()?;
         Some((*function, form.radix.iter().product::<u64>()))
       },
       _ => None,
@@ -1219,7 +1218,8 @@ fn emit_op(
           .skip(1)
           .fold(String::from("a"), |row, (n, d)| format!("({row}) * {d} + {n}"))
       };
-      let _ = write!(code, "if {bounds} {{ t_{function}.bump(({row}) as usize); ");
+      let _ =
+        write!(code, "if {bounds} {{ t_{function}.bump(({row}) as usize); ");
       if args.len() == 1 {
         code.push_str("let b = 0u64; ");
       }
@@ -1362,11 +1362,8 @@ fn emit_op(
           );
         }
       } else if dest.is_empty() {
-        let _ = writeln!(
-          s,
-          "rt.hint({id}, {pc}, &[{}], &mut [])?;",
-          emit_vals(key)
-        );
+        let _ =
+          writeln!(s, "rt.hint({id}, {pc}, &[{}], &mut [])?;", emit_vals(key));
       } else {
         let m = dest.len();
         if let Some(buf) = ensure_out_buf(s, reused_bufs, declared_bufs, m) {
@@ -1463,7 +1460,8 @@ fn emit_block_ops(
     }
   }
   for (map, rows) in needed {
-    let _ = writeln!(s, "let t_{map} = unsafe {{ rt.tally::<{rows}>({map}) }};");
+    let _ =
+      writeln!(s, "let t_{map} = unsafe {{ rt.tally::<{rows}>({map}) }};");
     in_scope_tallies.insert(map);
   }
 
@@ -1480,10 +1478,8 @@ fn emit_block_ops(
       *buf_counts.entry(w).or_insert(0) += 1;
     }
   }
-  let reused_bufs: BTreeSet<usize> = buf_counts
-    .into_iter()
-    .filter_map(|(w, c)| (c >= 2).then_some(w))
-    .collect();
+  let reused_bufs: BTreeSet<usize> =
+    buf_counts.into_iter().filter_map(|(w, c)| (c >= 2).then_some(w)).collect();
   let mut declared_bufs = BTreeSet::new();
   let wrap_reused = !reused_bufs.is_empty();
   if wrap_reused {
@@ -1582,11 +1578,8 @@ fn emit_block_ops(
           emit_vals(key)
         );
       } else {
-        let _ = writeln!(
-          s,
-          "rt.hint({id}, {hint_pc}, &[{}], out)?;",
-          emit_vals(key)
-        );
+        let _ =
+          writeln!(s, "rt.hint({id}, {hint_pc}, &[{}], out)?;", emit_vals(key));
       }
     },
     _ => unreachable!(),
@@ -1598,7 +1591,11 @@ fn emit_block_ops(
   true
 }
 
-fn emit_return_or_fail_term(ctx: &EmitCtx<'_>, s: &mut String, block: &OptBlock) -> bool {
+fn emit_return_or_fail_term(
+  ctx: &EmitCtx<'_>,
+  s: &mut String,
+  block: &OptBlock,
+) -> bool {
   let id = ctx.id;
   match &block.term {
     OptTerm::Return { pc, values } => {
@@ -1760,7 +1757,10 @@ fn emit_cyclic_fallback(ctx: &EmitCtx<'_>, s: &mut String) {
           let _ = writeln!(s, "match fd.to_u64({}) {{", emit_val(*scrutinee));
           for &(val, extra_ic, tgt) in arms {
             if ctx.use_ic_var && extra_ic > 0 && !ctx.is_fail_block(tgt) {
-              let _ = writeln!(s, "{val} => {{ ic += {extra_ic}; s = {tgt}; continue; }}");
+              let _ = writeln!(
+                s,
+                "{val} => {{ ic += {extra_ic}; s = {tgt}; continue; }}"
+              );
             } else {
               let _ = writeln!(s, "{val} => {{ s = {tgt}; continue; }}");
             }
@@ -1774,7 +1774,8 @@ fn emit_cyclic_fallback(ctx: &EmitCtx<'_>, s: &mut String) {
               "_ => {{ ic += {default_ic}; s = {default_target}; continue; }}\n}}"
             );
           } else {
-            let _ = writeln!(s, "_ => {{ s = {default_target}; continue; }}\n}}");
+            let _ =
+              writeln!(s, "_ => {{ s = {default_target}; continue; }}\n}}");
           }
         },
         OptTerm::Return { .. }
@@ -1954,7 +1955,9 @@ mod tests {
       "{source}"
     );
     assert!(
-      source.contains("fail_assert_scalar::<B>(rt, 0, 0, \"verifier returned non-1\","),
+      source.contains(
+        "fail_assert_scalar::<B>(rt, 0, 0, \"verifier returned non-1\","
+      ),
       "{source}"
     );
     assert!(
@@ -2234,7 +2237,8 @@ mod tests {
   }
 
   #[test]
-  fn optimizer_shrinks_ssa_chain_inlines_constants_and_preserves_merged_uninit() {
+  fn optimizer_shrinks_ssa_chain_inlines_constants_and_preserves_merged_uninit()
+  {
     use aiur::native::{NativeEntry, NativeFunction, NativeOp};
     // Build a 200-step straight-line SSA chain plus a diamond where r[5] is
     // written on one branch and left at its initial value 42 on the other,
@@ -2340,20 +2344,11 @@ mod tests {
             right: 3,
           },
           // 3-way branch chain on r[0] == 0 | 1 | 2
-          Instruction::Branch {
-            tests: vec![(0, 0)],
-            otherwise: 6,
-          },
+          Instruction::Branch { tests: vec![(0, 0)], otherwise: 6 },
           Instruction::Ret { value: vec![1] },
-          Instruction::Branch {
-            tests: vec![(0, 1)],
-            otherwise: 8,
-          },
+          Instruction::Branch { tests: vec![(0, 1)], otherwise: 8 },
           Instruction::Ret { value: vec![5] },
-          Instruction::Branch {
-            tests: vec![(0, 2)],
-            otherwise: 10,
-          },
+          Instruction::Branch { tests: vec![(0, 2)], otherwise: 10 },
           Instruction::Ret { value: vec![2] },
           Instruction::Fail { message: "bad tag".into() },
         ],
@@ -2505,16 +2500,8 @@ mod tests {
               pointer: 0,
               dest: vec![2, 3],
             },
-            Instruction::Call {
-              function: 0,
-              args: vec![2, 3],
-              dest: vec![4],
-            },
-            Instruction::Call {
-              function: 0,
-              args: vec![2, 3],
-              dest: vec![5],
-            },
+            Instruction::Call { function: 0, args: vec![2, 3], dest: vec![4] },
+            Instruction::Call { function: 0, args: vec![2, 3], dest: vec![5] },
             Instruction::Ret { value: vec![5] },
           ],
         },

@@ -65,9 +65,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let runs: usize = cli.get(4).map_or(Ok(3), |s| s.parse())?;
   let invocation: aiur::library::io::Invocation =
-    aiur::library::io::Invocation::load(Path::new(
-      cli.get(3).ok_or(usage)?,
-    ))?;
+    aiur::library::io::Invocation::load(Path::new(cli.get(3).ok_or(usage)?))?;
   let args = program.field().decode(&invocation.args)?;
   let hints = ixvm::prepare_streams(&program, &invocation.streams)?;
   let start = Instant::now();
@@ -348,7 +346,9 @@ fn bench(
 
   let field = program.field();
   let t_prep = Instant::now();
-  let (entry, input_args, hints, scope_constants) = if let Some(ixi_path) = ixi {
+  let expect_empty_output = ixi.is_none();
+  let (entry, input_args, hints, scope_constants) = if let Some(ixi_path) = ixi
+  {
     let invocation = aiur::library::io::Invocation::load(Path::new(&ixi_path))?;
     let entry =
       ixvm::resolve_invocation_entry(&program, &invocation.entry)?.to_owned();
@@ -357,8 +357,9 @@ fn bench(
     let hints = ixvm::prepare_advice(&program, &advice)?;
     (entry, input_args, hints, 0usize)
   } else {
-    let ixe_path =
-      ixe.ok_or("bench requires --ixe PATH (--addr HEX64 | --check-env) or --ixi PATH")?;
+    let ixe_path = ixe.ok_or(
+      "bench requires --ixe PATH (--addr HEX64 | --check-env) or --ixi PATH",
+    )?;
     let mut env = ixon::Env::get_anon_mmap(Path::new(&ixe_path))?;
     if let Some(mpath) = models_path {
       let bytes = std::fs::read(&mpath)?;
@@ -383,7 +384,8 @@ fn bench(
         },
       )?
     } else {
-      let hex = addr_hex.ok_or("bench with --ixe requires --addr HEX64 or --check-env")?;
+      let hex = addr_hex
+        .ok_or("bench with --ixe requires --addr HEX64 or --check-env")?;
       let target = Address::from_hex(&hex)
         .ok_or_else(|| format!("invalid 64-hex address: {hex}"))?;
       ixon::witness::witness(
@@ -421,7 +423,7 @@ fn bench(
   // Untimed warmups
   for _ in 0..warmups {
     let rec = native.execute(&entry, input_args.clone())?;
-    if !rec.output.is_empty() {
+    if expect_empty_output && !rec.output.is_empty() {
       return Err("claim verifier returned a non-empty output".into());
     }
     drop(rec);
@@ -435,7 +437,7 @@ fn bench(
     let t0 = Instant::now();
     let rec = native.execute(&entry, input_args.clone())?;
     let elapsed = t0.elapsed().as_secs_f64() * 1_000.0;
-    if !rec.output.is_empty() {
+    if expect_empty_output && !rec.output.is_empty() {
       return Err("claim verifier returned a non-empty output".into());
     }
     exec_ms.push(elapsed);
@@ -453,7 +455,8 @@ fn bench(
   let mut fn_queries = 0usize;
   let mut fn_calls = 0u64;
   let mut map_calls = 0u64;
-  let mut per_fn = vec![(0usize, 0u64); functions + program.program().maps.len()];
+  let mut per_fn =
+    vec![(0usize, 0u64); functions + program.program().maps.len()];
   for (key, value) in rec.queries.iter() {
     per_fn[key.function].0 += 1;
     per_fn[key.function].1 += value.multiplicity;
