@@ -262,7 +262,13 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
         Ix.Cert.Aggr.MultiStarkAggrPcd, 123-bit classical byte-ROM, WellFounded Dep, \
         ChildKnowledgeAfter); see each member's statement above"
   else
-    "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound (under dependency acyclicity \
+    let fixedSuffix :=
+      if vctx.fixedIxvmVk then
+        " over Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123 + \
+          Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed)"
+      else ""
+    "theorem: none; an accepted witness tree is required for Ix.Cert.Aggr.aggregated_root_catalog_sound" ++
+    fixedSuffix ++ " (under dependency acyclicity \
       WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption)" ++
     (if compressed then
       "; shrunk outer STARK wraps the aggregation root through " ++

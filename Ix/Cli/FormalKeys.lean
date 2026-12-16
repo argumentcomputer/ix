@@ -121,7 +121,7 @@ def parse (text : String) : Except String (Array Pin) := do
       | _ => throw s!"malformed {pkey} line `{line}`"
     let (program, identity, key, entry) ← match line.splitOn " " with
       | [program, identity, key] =>
-        if program == "ixvm-c" || program == "aggregation-c" ||
+        if program == "ixvm-c" || program == "aggregation-c" || program == "aggregation-a" ||
             program.startsWith "frontend-" then
           throw s!"malformed pin for {program}: missing entry index"
         pure (program, identity, key, (none : Option Nat))
@@ -226,6 +226,11 @@ def compiledIxvmProgram : String := "ixvm-c"
 aggregation circuit (`MultiStark.FixedIxvmKey`,
 `aggregation-c <package_blake3> <vk_blake3> <entry_index>`) in `tools/formal-aiur.keys`. -/
 def compiledAggrProgram : String := "aggregation-c"
+
+/-- The dedicated first-class program name of the pinned fixed-`kind = 0` `IxVM-A`
+aggregation circuit (`MultiStark.FixedIxvmKey`,
+`aggregation-a <package_blake3> <vk_blake3> <entry_index>`) in `tools/formal-aiur.keys`. -/
+def ixvmAFixedAggrProgram : String := "aggregation-a"
 
 /-- Program names of the four certified `VerifyParams`-ABI frontend circuits in `tools/formal-aiur.keys`. -/
 def frontendParseProgram : String := "frontend-parse"
@@ -706,6 +711,18 @@ def pinnedCompiledFixedAllowedBlob? : IO (Option ByteArray) := do
   let some aggrDigest := Address.fromString aggrPin.key | return none
   return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
 
+/-- The committed `IxVM-A` fixed-`kind = 0` (`MultiStark.FixedIxvmKey`) aggregate
+identity blob computed purely from `tools/formal-aiur.keys` (`ixvm-a` +
+`aggregation-a`), or `none` if either pin is absent. -/
+def pinnedIxvmAFixedAllowedBlob? : IO (Option ByteArray) := do
+  let some ixvmPin ← pinned? ixvmAProgram | return none
+  let some aggrPin ← pinned? ixvmAFixedAggrProgram | return none
+  let some ixvmIndex := ixvmPin.entry | return none
+  let some aggrIndex := aggrPin.entry | return none
+  let some ixvmDigest := Address.fromString ixvmPin.key | return none
+  let some aggrDigest := Address.fromString aggrPin.key | return none
+  return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
+
 /-- Require that `(aggrKey, aggrIndex)` matches a pinned `aggregation-c` `Pin` record
 (fail-closed on missing entry index or any VK-digest / entry-index mismatch). -/
 def checkCompiledAggrPin (pin : Pin) (aggrKey : ByteArray) (aggrIndex : Nat) : IO Unit := do
@@ -720,6 +737,23 @@ def checkCompiledAggrPin (pin : Pin) (aggrKey : ByteArray) (aggrIndex : Nat) : I
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {compiledAggrProgram}")
   unless aggrIndex == entry do
     throw (IO.userError s!"the {compiledAggrProgram} entry function index is not the pinned one: \
+      tools/formal-aiur.keys pins {entry}, loaded artifact derives {aggrIndex}. \
+      Proofs are accepted only for the pinned entry function.")
+
+/-- Require that `(aggrKey, aggrIndex)` matches a pinned `aggregation-a` `Pin` record
+(fail-closed on missing entry index or any VK-digest / entry-index mismatch). -/
+def checkIxvmAFixedAggrPin (pin : Pin) (aggrKey : ByteArray) (aggrIndex : Nat) : IO Unit := do
+  unless pin.program == ixvmAFixedAggrProgram do
+    throw (IO.userError s!"expected {ixvmAFixedAggrProgram} pin, got {pin.program}")
+  let derived := keyDigest aggrKey
+  unless derived == pin.key do
+    throw (IO.userError s!"the {ixvmAFixedAggrProgram} verifying key is not the pinned one: \
+      tools/formal-aiur.keys pins {pin.key}, loaded artifact derives {derived}. \
+      Proofs are accepted only against the pinned circuits.")
+  let some entry := pin.entry
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAFixedAggrProgram}")
+  unless aggrIndex == entry do
+    throw (IO.userError s!"the {ixvmAFixedAggrProgram} entry function index is not the pinned one: \
       tools/formal-aiur.keys pins {entry}, loaded artifact derives {aggrIndex}. \
       Proofs are accepted only for the pinned entry function.")
 
@@ -806,13 +840,44 @@ def pinnedAllowedForCommittedCompiledFixedIxvmAggr (aggrKey : ByteArray) (aggrIn
     checkCompiledAggrPin aggrPin aggrKey aggrIndex
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
 
+/-- Pure-Lean zero-FFI verification identity blob for `IxVM-A` (`ixvm-a`) paired with a
+pinned `aggregation-a` (`MultiStark.FixedIxvmKey`) verifying key (`--aggr-vk` without `.ixa`):
+enforces both `ixvm-a` and `aggregation-a` pins in `tools/formal-aiur.keys` fail-closed. -/
+def pinnedAllowedForCommittedFixedIxvmAAggrVk (aggrKey : ByteArray) (aggrIndex : Nat)
+    (committedPinOverride? : Option (Option Pin) := none)
+    (committedAggrPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
+  let ixvmPin ← match committedPinOverride? with
+    | some (some pin) => pure pin
+    | some none =>
+      throw (IO.userError s!"tools/formal-aiur.keys pins no {ixvmAProgram} program")
+    | none => pinned ixvmAProgram
+  let aggrPin ← match committedAggrPinOverride? with
+    | some (some pin) => pure pin
+    | some none =>
+      throw (IO.userError s!"tools/formal-aiur.keys pins no {ixvmAFixedAggrProgram} program")
+    | none => pinned ixvmAFixedAggrProgram
+  checkIxvmAFixedAggrPin aggrPin aggrKey aggrIndex
+  let some ixvmIndex := ixvmPin.entry
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAProgram}")
+  let some ixvmDigest := Address.fromString ixvmPin.key
+    | throw (IO.userError s!"malformed {ixvmAProgram} key pin")
+  let some aggrDigest := Address.fromString aggrPin.key
+    | throw (IO.userError s!"malformed {ixvmAFixedAggrProgram} key pin")
+  let aggrActual := (Address.blake3 aggrKey).hash
+  unless aggrDigest.hash == aggrActual do
+    throw (IO.userError s!"the {ixvmAFixedAggrProgram} key digest differs from the pinned key's")
+  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
+
 /-- The identity blob aggregate proofs commit to when using a fixed-`kind = 0`
 IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`). Checks
-`ixvmKey` and `ixvmIndex` against `tools/formal-aiur.keys` and requires the
+`ixvmKey` and `ixvmIndex` against `tools/formal-aiur.keys`, requires the
 loaded aggregation program's baked-in `FixedIxvmKey` digest (`bakedIxvmDigest`)
-to equal the pinned IxVM verifying-key digest (fail-closed). -/
+to equal the pinned IxVM verifying-key digest, and (when `aggregation-a` is
+pinned in `tools/formal-aiur.keys`) enforces that `(aggrKey, aggrIndex)` matches
+the pinned `aggregation-a` key and entry index (fail-closed). -/
 def pinnedAllowedFixedIxvm (ixvmKey : ByteArray) (ixvmIndex : Nat)
-    (aggrKey : ByteArray) (aggrIndex : Nat) (bakedIxvmDigest : Option ByteArray) :
+    (aggrKey : ByteArray) (aggrIndex : Nat) (bakedIxvmDigest : Option ByteArray)
+    (committedAggrPinOverride? : Option (Option Pin) := none) :
     IO ByteArray := do
   check ixvmAProgram ixvmKey
   checkEntry ixvmAProgram ixvmIndex
@@ -826,6 +891,11 @@ def pinnedAllowedFixedIxvm (ixvmKey : ByteArray) (ixvmIndex : Nat)
     | throw (IO.userError s!"malformed {ixvmAProgram} key pin")
   unless ixvmPinned.hash == ixvmActual do
     throw (IO.userError "the IxVM key digest differs from the pinned key's")
+  let aggrPin? ← match committedAggrPinOverride? with
+    | some ov => pure ov
+    | none => pinned? ixvmAFixedAggrProgram
+  if let some aggrPin := aggrPin? then
+    checkIxvmAFixedAggrPin aggrPin aggrKey aggrIndex
   let allowed := Aggr.allowedOfDigests ixvmPinned.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
   unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the fixed-IxVM-VK aggregate identity blob differs from the derived keys'")
@@ -833,11 +903,19 @@ def pinnedAllowedFixedIxvm (ixvmKey : ByteArray) (ixvmIndex : Nat)
 
 /-- Verification-only counterpart of `pinnedAllowedFixedIxvm`: reads the pinned
 IxVM-A key digest and entry index from `tools/formal-aiur.keys` without loading
-the full IxVM-A STARK system, and requires `bakedIxvmDigest` to equal the pinned
-IxVM-A key digest (fail-closed). -/
+the full IxVM-A STARK system, requires `bakedIxvmDigest` to equal the pinned
+IxVM-A key digest, and (when `aggregation-a` is pinned in `tools/formal-aiur.keys`)
+enforces that `(aggrKey, aggrIndex)` matches the pinned `aggregation-a` key and
+entry index (fail-closed). -/
 def pinnedAllowedForFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
-    (bakedIxvmDigest : Option ByteArray) : IO ByteArray := do
-  let ixvmPin ← pinned ixvmAProgram
+    (bakedIxvmDigest : Option ByteArray)
+    (committedPinOverride? : Option (Option Pin) := none)
+    (committedAggrPinOverride? : Option (Option Pin) := none) : IO ByteArray := do
+  let ixvmPin ← match committedPinOverride? with
+    | some (some pin) => pure pin
+    | some none =>
+      throw (IO.userError s!"tools/formal-aiur.keys pins no {ixvmAProgram} program")
+    | none => pinned ixvmAProgram
   let some ixvmIndex := ixvmPin.entry
     | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {ixvmAProgram}")
   let some ixvmDigest := Address.fromString ixvmPin.key
@@ -847,6 +925,11 @@ def pinnedAllowedForFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
   unless baked == ixvmDigest.hash do
     throw (IO.userError s!"fixed-IxVM-VK aggregation artifact pins IxVM VK digest {hexOfBytes baked}, \
       but tools/formal-aiur.keys pins {ixvmPin.key}")
+  let aggrPin? ← match committedAggrPinOverride? with
+    | some ov => pure ov
+    | none => pinned? ixvmAFixedAggrProgram
+  if let some aggrPin := aggrPin? then
+    checkIxvmAFixedAggrPin aggrPin aggrKey aggrIndex
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
 
 /-- The identity blob compiled-IxVM aggregate proofs commit to, built from a

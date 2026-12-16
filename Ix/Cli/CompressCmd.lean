@@ -475,7 +475,7 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let prelimRoute : ClaimPolicy.Route :=
       if compiledMode then .compiledAggregated else .aggregate
     let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute
-    let (vctx?, statement) ← if compiledMode then
+    let (vctx?, statement) ← if compiledMode || (← FormalAiur.fixedIxvmVkEnabled p) then
         let c ← FormalAggregate.verifyContext p
         let s ← admitForCompress p wrapper.claim true (c.route false)
         pure (some c, s)
@@ -532,7 +532,8 @@ def runLegacyCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let early ← if opts.aiur.isNone then some <$> preflight p opts else pure none
     let (addr, wrapper) ← Compression.readProofInput input
     checkInput wrapper false
-    let statement ← admitForCompress p wrapper.claim false .aggregate
+    let fixedAggr ← FormalAiur.fixedIxvmVkEnabled p
+    let statement ← admitForCompress p wrapper.claim false (.aggregate (fixedIxvmVk := fixedAggr))
     if opts.fresh && opts.aiur.isSome then AiurCompression.resetOutput (← outputDirectory opts addr)
     let setup ← match early with
       | some setup => pure setup

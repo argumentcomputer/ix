@@ -132,8 +132,9 @@ def main (argv : List String) : IO UInt32 := do
   -- a two-shard `--aggregate` would otherwise prove a binding first.
   let bindingFlags : Array String := #["--no-assume-binding"]
   let aggrPathStr := artifacts[2]!.toString
-  let isFixedAggr := mentions aggrPathStr "fixed-ixvm" || mentions aggrPathStr "aggregation-c"
-  let aggrFlags : Array String := if !ixvmA && !isFixedAggr && !pinned then #["--aggr-mode", "dynamic"] else #[]
+  let isFixedAggr := mentions aggrPathStr "fixed-ixvm" || mentions aggrPathStr "aggregation-c" ||
+    mentions aggrPathStr "aggregation-a"
+  let aggrFlags : Array String := if !isFixedAggr && !pinned then #["--aggr-mode", "dynamic"] else #[]
   -- Keep the dynamic artifact for the independent key checks. Resolve
   -- the compiled release verifier by its committed identity through the
   -- production CLI, including on a cache miss.
@@ -145,7 +146,7 @@ def main (argv : List String) : IO UInt32 := do
     ("IX_AGGR_FIXED_IXVM_VK", some "1")]
   let mut env : Array (String × Option String) := #[("IX_CUDA", some "0"),
     ("AIUR_TRACE_ONLY_LOOKUPS", some "0")] ++ ixvmEnv ++
-      (if pinned then pinnedEnv else if !ixvmA && !isFixedAggr then legacyEnv
+      (if pinned then pinnedEnv else if !isFixedAggr then legacyEnv
        else #[("IX_AGGR_ARTIFACT", some aggrPathStr)])
   if shared then env := env.push ("IX_PROVER_SHARED_DEVICES", some "1")
   let report ← Report.new out [("success", false), ("devices", toJson devices),
@@ -206,7 +207,7 @@ def main (argv : List String) : IO UInt32 := do
     -- already-proved `IXAGGR2` aggregate root (zero extra proving time).
     if pinned then
       let _ ← run legacy "dynamic-key-pins" #["lake", "env", formalAiurTests.toString, "pins"]
-    let pinsMode := if pinned then "pins-fixed" else "pins"
+    let pinsMode := if pinned then "pins-fixed" else if ixvmA && isFixedAggr then "pins-fixed-a" else "pins"
     let pinsText ← run c "structural-pins"
       #["lake", "env", formalAiurTests.toString, pinsMode, root]
     unless mentions pinsText "the root verifies under the pinned identity blob"

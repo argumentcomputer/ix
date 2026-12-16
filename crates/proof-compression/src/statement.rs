@@ -211,6 +211,7 @@ mod tests {
     let mut ixvm_c = None;
     let mut ixvm = None;
     let mut aggr = None;
+    let mut aggr_a = None;
     let mut aggr_c = None;
     for raw_line in text.lines() {
       let line = raw_line.trim();
@@ -239,8 +240,18 @@ mod tests {
             .as_bytes();
           let idx: u64 = entry.parse().expect("valid aggregation entry");
           assert!(
-            aggr.replace((key.to_owned(), digest, idx)).is_none(),
+            aggr.replace((*key, digest, idx)).is_none(),
             "duplicate aggregation"
+          );
+        },
+        ["aggregation-a", _id, key, entry] => {
+          let digest = *blake3::Hash::from_hex(key)
+            .expect("valid aggregation-a key hex")
+            .as_bytes();
+          let idx: u64 = entry.parse().expect("valid aggregation-a entry");
+          assert!(
+            aggr_a.replace((*key, digest, idx)).is_none(),
+            "duplicate aggregation-a"
           );
         },
         ["aggregation-c", _id, key, entry] => {
@@ -249,7 +260,7 @@ mod tests {
             .as_bytes();
           let idx: u64 = entry.parse().expect("valid aggregation-c entry");
           assert!(
-            aggr_c.replace((key.to_owned(), digest, idx)).is_none(),
+            aggr_c.replace((*key, digest, idx)).is_none(),
             "duplicate aggregation-c"
           );
         },
@@ -263,12 +274,14 @@ mod tests {
       aggr.expect("missing aggregation line");
     let (rel_hex, rel_key, rel_idx) =
       aggr_c.unwrap_or((aggr_hex, aggr_key, aggr_idx));
+    let (a_hex, a_key, a_idx) =
+      aggr_a.unwrap_or((aggr_hex, aggr_key, aggr_idx));
     assert_eq!(
       RELEASE_ROOT_VK_BLAKE3, rel_hex,
       "RELEASE_ROOT_VK_BLAKE3 drifted from tools/formal-aiur.keys"
     );
     assert_eq!(
-      IXVM_A_ROOT_VK_BLAKE3, aggr_hex,
+      IXVM_A_ROOT_VK_BLAKE3, a_hex,
       "IXVM_A_ROOT_VK_BLAKE3 drifted from tools/formal-aiur.keys"
     );
     assert_eq!(
@@ -285,11 +298,11 @@ mod tests {
     );
     assert_eq!(
       IXVM_A_STATEMENT_PREFIX,
-      backend_prefix_from_digests(&ixvm_key, ixvm_idx, &aggr_key, aggr_idx),
+      backend_prefix_from_digests(&ixvm_key, ixvm_idx, &a_key, a_idx),
       "IXVM_A_STATEMENT_PREFIX drifted from tools/formal-aiur.keys"
     );
     assert_eq!(IXVM_A_STATEMENT_PREFIX[0], 1);
-    assert_eq!(IXVM_A_STATEMENT_PREFIX[1], aggr_idx);
+    assert_eq!(IXVM_A_STATEMENT_PREFIX[1], a_idx);
     assert!(
       IXVM_A_STATEMENT_PREFIX[2..]
         .iter()

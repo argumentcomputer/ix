@@ -350,8 +350,9 @@ inductive Route where
   | direct
   | compiledDirect (certified : Bool := true)
   | compiledFrontend (certified : Bool := true) (program : String := "frontend-ixon-lite")
-  | aggregate
+  | aggregate (fixedIxvmVk : Bool := false)
   | compressed (devKeysOuter : Bool := false) (devSrs : Bool := false)
+      (fixedIxvmVk : Bool := false)
   | compiledAggregated (uncertified : Bool := false) (fixedIxvmVk : Bool := false)
   | compiledCompressed (uncertified : Bool := false) (zk : Bool := false)
       (fixedIxvmVk : Bool := false) (devKeysOuter : Bool := false)
@@ -360,7 +361,7 @@ inductive Route where
 /-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
 def Route.isDirect : Route → Bool
   | .direct | .compiledDirect _ | .compiledFrontend _ _ => true
-  | .aggregate | .compressed _ _ | .compiledAggregated _ _ | .compiledCompressed _ _ _ _ => false
+  | .aggregate _ | .compressed _ _ _ | .compiledAggregated _ _ | .compiledCompressed _ _ _ _ => false
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
 the claim is verified, or the flag that accepts it open. `spec` is this build's
@@ -560,13 +561,13 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         compiledAggrScope isCheckEnv false uncertified false fixedIxvmVk false ctx asm
     | .compiledCompressed uncertified zk fixedIxvmVk devKeysOuter =>
         compiledAggrScope isCheckEnv true uncertified zk fixedIxvmVk devKeysOuter ctx asm
-    | .compressed _ true =>
+    | .compressed _ true _ =>
       "theorem: none (development-only --dev-srs setup with known trapdoor; not production-secure, \
         outside the proved theorem envelope)"
-    | .compressed true false =>
+    | .compressed true false _ =>
       "theorem: none; WARNING: unpinned --dev-keys outer shrinker key (outer verifying key is not \
         checked against tools/formal-aiur.keys and is outside the proved theorem envelope)"
-    | .aggregate | .compressed false false =>
+    | .aggregate fixedIxvmVk | .compressed false false fixedIxvmVk =>
       if !isCheckEnv then
         "theorem: none; aggregation soundness theorems cover closed CheckEnv roots only, not \
           single-constant check claims"
@@ -584,15 +585,24 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
         "theorem: none; aggregation soundness covers only closed CheckEnv roots with no \
           undischarged typing assumptions"
       else
+        let pcdCitation :=
+          if fixedIxvmVk then
+            "Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123 \
+              over Ix.Cert.Aggr.FixedIxvmKey (--aggr-mode fixed)"
+          else
+            "Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth"
+        let isCompressed := match route with
+          | .compressed false false _ => true
+          | _ => false
         "theorem: none; root acceptance alone does not supply an accepted witness tree. \
           Ix.Cert.Aggr.aggregated_root_checkEnv_sound proves CheckEnv soundness over an accepted 19-shape \
           aggregation tree under the dependency acyclicity assumption (WellFounded Dep), paired \
-          with Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth under the \
+          with " ++ pcdCitation ++ " under the \
           ChildKnowledgeAfter recursive-composition assumption (heuristic per-level error); \
           IxVM.Refinement.Endpoint.circuitComposed covers each leaf IxVM run paired with a binding \
           proof (Shape 18 Mode 2 equality-reflection roots use distinct validators 14/15 and cannot \
           produce a standard validator 3/4/5 root)" ++
-        (if route == .compressed false false then
+        (if isCompressed then
           "; a compressed/shrunk proof wraps the aggregation root through an outer STARK or legacy \
             pairing layer whose end-to-end byte-level composition with the aggregation proof is \
             stated separately"
@@ -1100,8 +1110,8 @@ def statementDynamicBytes (bytes : ByteArray)
     | .compiledAggregated true _ => true
     | .compiledCompressed true _ _ _ => true
     | .compiledCompressed _ _ _ true => true
-    | .compressed true _ => true
-    | .compressed _ true => true
+    | .compressed true _ _ => true
+    | .compressed _ true _ => true
     | _ => false
   match Ix.Claim.de bytes with
   | .ok c => statement c bindingDischarged assumptionsDischarged tableAdmitted route

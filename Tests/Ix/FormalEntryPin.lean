@@ -1376,7 +1376,8 @@ def run : IO UInt32 := do
        .elab { kind := .ixonEnv, sourceAddr := other, outputAddr := other }]
     let routes : List ClaimPolicy.Route := [.direct, .compiledDirect true, .compiledDirect false,
       .compiledFrontend true "frontend-ixon-lite", .compiledFrontend false "frontend-ixon-lite",
-      .aggregate, .compressed, .compressed true false, .compressed false true,
+      .aggregate, .aggregate true, .compressed, .compressed false false true,
+      .compressed true false, .compressed true false true, .compressed false true,
       .compiledAggregated, .compiledAggregated true, .compiledAggregated false true,
       .compiledCompressed, .compiledCompressed true, .compiledCompressed false true,
       .compiledCompressed false true true, .compiledCompressed false false false true]

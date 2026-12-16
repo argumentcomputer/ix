@@ -80,9 +80,9 @@ def constFoldFuelSlack : Nat := 1024
 def minInlineFuseU32D : Nat := 16
 
 def usage : String :=
-  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
+  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --update-tiling2 <BUNDLE_DIR> | --check-tiling2 | --self-test | --help] [--with-aggr-c] [--with-aggr-a] [--binding-proof <64-hex>] [--binding-c <64-hex>]\n\n" ++
   "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`.\n" ++
-  "Supports optional pinned `aggregation-c`, `frontend-{parse,elab-stx,elab,ixon-lite}` (+ `-pin`), `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines.\n" ++
+  "Supports optional pinned `aggregation-a`, `aggregation-c`, `frontend-{parse,elab-stx,elab,ixon-lite}` (+ `-pin`), `binding <64-hex>` (IxVM-A), `binding-c <64-hex>` (IxVM-C), and `lean-tiling2-v1` shrinker lines.\n" ++
   "`--check-tiling2` only re-derives the `lean-tiling2-v1` lines from `tools/ep1-tiling2/` (no build; `--check` does it too)."
 
 inductive Mode where
@@ -99,6 +99,7 @@ structure Options where
   bindingDigest? : Option String := none
   compiledBindingDigest? : Option String := none
   withAggrC : Bool := false
+  withAggrA : Bool := false
   deriving BEq, Repr
 
 private def isHexChar (c : Char) : Bool :=
@@ -107,53 +108,56 @@ private def isHexChar (c : Char) : Bool :=
 def isHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all isHexChar
 
-def parseOptions (args : List String) : Except String Options := go args none none none false
+def parseOptions (args : List String) : Except String Options := go args none none none false false
 where
-  go : List String → Option Mode → Option String → Option String → Bool → Except String Options
-    | [], mode?, binding?, bindingC?, withAggrC =>
+  go : List String → Option Mode → Option String → Option String → Bool → Bool → Except String Options
+    | [], mode?, binding?, bindingC?, withAggrC, withAggrA =>
       .ok {
         mode := mode?.getD .check
         bindingDigest? := binding?
         compiledBindingDigest? := bindingC?
         withAggrC
+        withAggrA
       }
-    | "--check" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .check) binding? bindingC? withAggrC
-    | "--update" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .update) binding? bindingC? withAggrC
-    | "--update-tiling2" :: dir :: rest, none, binding?, bindingC?, withAggrC =>
+    | "--check" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .check) binding? bindingC? withAggrC withAggrA
+    | "--update" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .update) binding? bindingC? withAggrC withAggrA
+    | "--update-tiling2" :: dir :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
       if dir.isEmpty then .error "--update-tiling2 requires a bundle directory"
-      else go rest (some (.updateTiling2 dir)) binding? bindingC? withAggrC
-    | "--update-tiling2" :: [], _, _, _, _ =>
+      else go rest (some (.updateTiling2 dir)) binding? bindingC? withAggrC withAggrA
+    | "--update-tiling2" :: [], _, _, _, _, _ =>
       .error "--update-tiling2 requires a bundle directory"
-    | "--check-tiling2" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .checkTiling2) binding? bindingC? withAggrC
-    | "--self-test" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .selfTest) binding? bindingC? withAggrC
-    | "--help" :: rest, none, binding?, bindingC?, withAggrC
-    | "-h" :: rest, none, binding?, bindingC?, withAggrC =>
-      go rest (some .help) binding? bindingC? withAggrC
-    | "--with-aggr-c" :: rest, mode?, binding?, bindingC?, _ =>
-      go rest mode? binding? bindingC? true
-    | "--binding-proof" :: digest :: rest, mode?, none, bindingC?, withAggrC =>
+    | "--check-tiling2" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .checkTiling2) binding? bindingC? withAggrC withAggrA
+    | "--self-test" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .selfTest) binding? bindingC? withAggrC withAggrA
+    | "--help" :: rest, none, binding?, bindingC?, withAggrC, withAggrA
+    | "-h" :: rest, none, binding?, bindingC?, withAggrC, withAggrA =>
+      go rest (some .help) binding? bindingC? withAggrC withAggrA
+    | "--with-aggr-c" :: rest, mode?, binding?, bindingC?, _, withAggrA =>
+      go rest mode? binding? bindingC? true withAggrA
+    | "--with-aggr-a" :: rest, mode?, binding?, bindingC?, withAggrC, _ =>
+      go rest mode? binding? bindingC? withAggrC true
+    | "--binding-proof" :: digest :: rest, mode?, none, bindingC?, withAggrC, withAggrA =>
       if isHex64 digest then
-        go rest mode? (some digest.toLower) bindingC? withAggrC
+        go rest mode? (some digest.toLower) bindingC? withAggrC withAggrA
       else
         .error s!"--binding-proof expects a 64-character hex digest, got '{digest}'"
-    | "--binding-proof" :: [], _, _, _, _ =>
+    | "--binding-proof" :: [], _, _, _, _, _ =>
       .error "--binding-proof requires a 64-character hex digest"
-    | "--binding-proof" :: _ :: _, _, some _, _, _ =>
+    | "--binding-proof" :: _ :: _, _, some _, _, _, _ =>
       .error "--binding-proof specified more than once"
-    | "--binding-c" :: digest :: rest, mode?, binding?, none, withAggrC =>
+    | "--binding-c" :: digest :: rest, mode?, binding?, none, withAggrC, withAggrA =>
       if isHex64 digest then
-        go rest mode? binding? (some digest.toLower) withAggrC
+        go rest mode? binding? (some digest.toLower) withAggrC withAggrA
       else
         .error s!"--binding-c expects a 64-character hex digest, got '{digest}'"
-    | "--binding-c" :: [], _, _, _, _ =>
+    | "--binding-c" :: [], _, _, _, _, _ =>
       .error "--binding-c requires a 64-character hex digest"
-    | "--binding-c" :: _ :: _, _, _, some _, _ =>
+    | "--binding-c" :: _ :: _, _, _, some _, _, _ =>
       .error "--binding-c specified more than once"
-    | other, _, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
+    | other, _, _, _, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
 
 def parseArgs (args : List String) : Except String Mode :=
   (parseOptions args).map (·.mode)
@@ -399,9 +403,40 @@ def splitOptionalCompiledAggrPin (text : String) :
       kept := kept.push raw
   return ("\n".intercalate kept.toList, found?)
 
-/-- Insert an optional validated `aggregation-c` pin line directly after `aggregation ...`
+/-- Parse and validate an optional fixed-IxVM-A aggregation pin line:
+`aggregation-a <64-lower-hex-package-blake3> <64-lower-hex-vk-blake3> <entry-nat>`. -/
+def parseIxvmAAggrPinLine (line : String) : Except String CompiledIxvmKeyPin := do
+  let trimmed := line.trimAscii.toString
+  match trimmed.splitOn " " with
+  | ["aggregation-a", identity, key, entryStr] =>
+    unless isLowerHex64 identity && isLowerHex64 key do
+      throw s!"malformed `aggregation-a` pin line `{trimmed}` (expected 64-char lowercase hex digests)"
+    match entryStr.toNat? with
+    | some entry => return { identity, key, entry, rawLine := trimmed }
+    | none => throw s!"malformed `aggregation-a` pin line `{trimmed}` (invalid entry index `{entryStr}`)"
+  | _ =>
+    throw s!"malformed `aggregation-a` pin line `{trimmed}` (expected `aggregation-a <64-hex-id> <64-hex-vk> <entry-nat>`)"
+
+/-- Partition `text` into non-`aggregation-a` lines and an optional `aggregation-a` pin line,
+failing closed on duplicate or malformed `aggregation-a` lines. -/
+def splitOptionalIxvmAAggrPin (text : String) :
+    Except String (String × Option CompiledIxvmKeyPin) := do
+  let mut kept : Array String := #[]
+  let mut found? : Option CompiledIxvmKeyPin := none
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "aggregation-a " || trimmed == "aggregation-a" then
+      if found?.isSome then
+        throw "duplicate `aggregation-a` pin line in tools/formal-aiur.keys"
+      let pin ← parseIxvmAAggrPinLine trimmed
+      found? := some pin
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, found?)
+
+/-- Insert an optional validated `aggregation-a` pin line directly after `aggregation ...`
 (or at the end if absent), preserving trailing newline. -/
-def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
+def withOptionalIxvmAAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
   match pin? with
   | none => base
   | some pin =>
@@ -412,6 +447,26 @@ def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPi
       | [last] => if last.isEmpty then [line, ""] else [last, line]
       | h :: t =>
         if h.trimAscii.toString.startsWith "aggregation " then
+          h :: line :: t
+        else
+          h :: insertAfterAggr t
+    "\n".intercalate (insertAfterAggr parts)
+
+/-- Insert an optional validated `aggregation-c` pin line directly after `aggregation-a ...`
+(or after `aggregation ...` if `aggregation-a` is absent, or at the end), preserving trailing newline. -/
+def withOptionalCompiledAggrPin (base : String) (pin? : Option CompiledIxvmKeyPin) : String :=
+  match pin? with
+  | none => base
+  | some pin =>
+    let line := pin.rawLine
+    let parts := base.splitOn "\n"
+    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-a "
+    let anchor := if hasAggrA then "aggregation-a " else "aggregation "
+    let rec insertAfterAggr : List String → List String
+      | [] => [line, ""]
+      | [last] => if last.isEmpty then [line, ""] else [last, line]
+      | h :: t =>
+        if h.trimAscii.toString.startsWith anchor then
           h :: line :: t
         else
           h :: insertAfterAggr t
@@ -552,7 +607,7 @@ def renderFrontendPinLines (fp : FrontendPins) : List String := Id.run do
   return lines
 
 /-- Re-insert optional validated `frontend-*` and `frontend-*-pin` lines directly after
-`aggregation-c ...` (or after `aggregation ...` if `aggregation-c` is absent, or at the end),
+`aggregation-c ...` (or after `aggregation-a ...` / `aggregation ...` if absent, or at the end),
 preserving trailing newline. -/
 def withOptionalFrontendPins (base : String) (fp : FrontendPins) : String :=
   let extra := renderFrontendPinLines fp
@@ -560,7 +615,8 @@ def withOptionalFrontendPins (base : String) (fp : FrontendPins) : String :=
   else
     let parts := base.splitOn "\n"
     let hasAggrC := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-c "
-    let anchor := if hasAggrC then "aggregation-c " else "aggregation "
+    let hasAggrA := parts.any fun l => l.trimAscii.toString.startsWith "aggregation-a "
+    let anchor := if hasAggrC then "aggregation-c " else if hasAggrA then "aggregation-a " else "aggregation "
     let rec insertAfterAnchor : List String → List String
       | [] => extra ++ [""]
       | [last] => if last.isEmpty then extra ++ [""] else [last] ++ extra
@@ -940,6 +996,37 @@ def resolveUpdatedCompiledAggrPin (actualAggrC? existingAggrC? : Option Compiled
     else
       .error "STALE COMPILED AGGR PIN: ixvm-c changed without a fresh aggregation-c derivation; \
         supply IX_IXVM_COMPILED_ARTIFACT (or cached ixvm-c.ixa) and re-run --update"
+
+/-- Whether `--update` should ask `formal-keys` to freshly derive `aggregation-a`:
+always true when `--with-aggr-a` was passed OR when `tools/formal-aiur.keys` already
+commits an `aggregation-a` pin (preventing a stale `aggregation-a` from surviving an
+`ixvm-a` rotation). -/
+def shouldDeriveIxvmAAggr (withAggrA : Bool)
+    (existingAggrA? : Option CompiledIxvmKeyPin) : Bool :=
+  withAggrA || existingAggrA?.isSome
+
+/-- Extract the trimmed `ixvm-a ...` pin line from pin-file text, if present. -/
+def extractIxvmAPinLine (text : String) : Option String :=
+  (text.splitOn "\n").findSome? fun raw =>
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "ixvm-a " then some trimmed else none
+
+/-- Resolve the `aggregation-a` pin written by `--update`. Accepts any freshly derived
+`actualAggrA?`; when `actualAggrA?` is `none` and `existingAggrA?` was previously
+committed, refuses fail-closed if `ixvm-a` changed so an `aggregation-a` baked for an
+older `ixvm-a` VK can never silently carry over. -/
+def resolveUpdatedIxvmAAggrPin (actualAggrA? existingAggrA? : Option CompiledIxvmKeyPin)
+    (ixvmALine? existingIxvmALine? : Option String) :
+    Except String (Option CompiledIxvmKeyPin) :=
+  match actualAggrA?, existingAggrA? with
+  | some fresh, _ => .ok (some fresh)
+  | none, none => .ok none
+  | none, some existing =>
+    if ixvmALine?.isSome && existingIxvmALine? == ixvmALine? then
+      .ok (some existing)
+    else
+      .error "STALE IXVM-A AGGR PIN: ixvm-a changed without a fresh aggregation-a derivation; \
+        re-run --update --with-aggr-a"
 
 /-- Extract the 64-lower-hex BLAKE3 digest printed by `key-parity digest <file>`
 (`<file>: <size> bytes, blake3 <64-hex>, decodes <bool>`). -/
@@ -1755,6 +1842,50 @@ def selfTest : IO Unit := do
   let freshAggrCPin : CompiledIxvmKeyPin := { expectedAggrCPin with key := hexA }
   ensure ((resolveUpdatedCompiledAggrPin (some freshAggrCPin) (some expectedAggrCPin) rotatedCompiledPin (some expectedPin)).toOption == some (some freshAggrCPin))
     "resolveUpdatedCompiledAggrPin prefers freshly derived aggregation-c"
+  -- Optional `aggregation-a` pin line parsing, round-trip, ordering with `aggregation-c`, and fail-closed controls.
+  let validAggrALine := s!"aggregation-a {hexA} {hexB} 0"
+  let expectedAggrAPin : CompiledIxvmKeyPin := {
+    identity := hexA, key := hexB, entry := 0, rawLine := validAggrALine
+  }
+  ensure ((parseIxvmAAggrPinLine validAggrALine).toOption == some expectedAggrAPin)
+    "parseIxvmAAggrPinLine parses valid aggregation-a line"
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexA} {hexB}").toOption.isNone)
+    "parseIxvmAAggrPinLine rejects missing entry"
+  ensure ((parseIxvmAAggrPinLine s!"aggregation-a {hexUpper} {hexB} 0").toOption.isNone)
+    "parseIxvmAAggrPinLine rejects uppercase digest"
+  let withAggrA := withOptionalIxvmAAggrPin aggrSampleBase (some expectedAggrAPin)
+  match splitOptionalIxvmAAggrPin withAggrA with
+  | .ok (stripped, some extracted) =>
+    ensure (stripped == aggrSampleBase) "splitOptionalIxvmAAggrPin restores base cleanly"
+    ensure (extracted == expectedAggrAPin) "splitOptionalIxvmAAggrPin preserves aggregation-a pin"
+  | _ => throw <| IO.userError "splitOptionalIxvmAAggrPin failed on valid input"
+  ensure ((splitOptionalIxvmAAggrPin (withAggrA ++ validAggrALine ++ "\n")).toOption.isNone)
+    "splitOptionalIxvmAAggrPin rejects duplicate aggregation-a lines"
+  let withAggrAAndC := withOptionalCompiledAggrPin withAggrA (some expectedAggrCPin)
+  let expectedAggrAAndC :=
+    s!"parameters log_blowup 2 num_queries 128\naggregation {hexA} {hexB} 0\n{validAggrALine}\n{validAggrCLine}\n"
+  ensure (withAggrAAndC == expectedAggrAAndC)
+    "withOptionalIxvmAAggrPin + withOptionalCompiledAggrPin orders aggregation -> aggregation-a -> aggregation-c"
+  ensure (shouldDeriveIxvmAAggr false (some expectedAggrAPin))
+    "shouldDeriveIxvmAAggr auto-enables when aggregation-a is already committed"
+  ensure (shouldDeriveIxvmAAggr true none)
+    "shouldDeriveIxvmAAggr honors explicit --with-aggr-a"
+  ensure (!shouldDeriveIxvmAAggr false none)
+    "shouldDeriveIxvmAAggr stays off when neither requested nor committed"
+  let ixvmALine1 := s!"ixvm-a {hexA} {hexB} 0"
+  let ixvmALine2 := s!"ixvm-a {hexB} {hexC} 0"
+  ensure ((resolveUpdatedIxvmAAggrPin none (some expectedAggrAPin) (some ixvmALine2) (some ixvmALine1)).toOption.isNone)
+    "resolveUpdatedIxvmAAggrPin rejects stale aggregation-a when ixvm-a rotates"
+  ensure ((resolveUpdatedIxvmAAggrPin none (some expectedAggrAPin) (some ixvmALine1) none).toOption.isNone)
+    "resolveUpdatedIxvmAAggrPin rejects stale aggregation-a when prior ixvm-a is absent"
+  ensure ((resolveUpdatedIxvmAAggrPin none (some expectedAggrAPin) (some ixvmALine1) (some ixvmALine1)).toOption == some (some expectedAggrAPin))
+    "resolveUpdatedIxvmAAggrPin preserves existing aggregation-a when ixvm-a is unchanged"
+  let freshAggrAPin : CompiledIxvmKeyPin := { expectedAggrAPin with key := hexC }
+  ensure ((resolveUpdatedIxvmAAggrPin (some freshAggrAPin) (some expectedAggrAPin) (some ixvmALine2) (some ixvmALine1)).toOption == some (some freshAggrAPin))
+    "resolveUpdatedIxvmAAggrPin prefers freshly derived aggregation-a"
+  ensure ((parseOptions ["--update", "--with-aggr-a", "--with-aggr-c"]).toOption ==
+    some { mode := .update, withAggrC := true, withAggrA := true })
+    "--update --with-aggr-a --with-aggr-c"
   -- `tools/ixvm-c.pin.json` schema and certified policy controls.
   let validPinJson :=
     "{\"format\":\"ixcc-aiur-pin/1\",\"entry\":\"IxVM::verify_claim\"," ++
@@ -2177,10 +2308,13 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
   let (s3, stripped3) := match splitOptionalCompiledAggrPin s2 with
     | .ok (stripped, some _) => (stripped, true)
     | _ => (s2, false)
-  let (forKeyParity, stripped4) := match splitOptionalFrontendPins s3 with
-    | .ok (stripped, fp) => (stripped, !fp.isEmpty)
+  let (s3a, stripped3a) := match splitOptionalIxvmAAggrPin s3 with
+    | .ok (stripped, some _) => (stripped, true)
     | _ => (s3, false)
-  let needsCopy := stripped1 || stripped2 || stripped3 || stripped4
+  let (forKeyParity, stripped4) := match splitOptionalFrontendPins s3a with
+    | .ok (stripped, fp) => (stripped, !fp.isEmpty)
+    | _ => (s3a, false)
+  let needsCopy := stripped1 || stripped2 || stripped3 || stripped3a || stripped4
   let runOn (path : FilePath) : IO UInt32 := do
     let child ← IO.Process.spawn {
       cmd := "lake"
@@ -2468,6 +2602,58 @@ def checkCompiledAggrParity (repoRoot : FilePath) (env : Array (String × Option
       IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-c DIFFERS from Rust key of {aggrIxa}"
     return parityCode
 
+/-- Enforce cached artifact BLAKE3 verification and Lean↔Rust verifying-key parity
+on a committed or candidate `aggregation-a` pin (`MultiStark.FixedIxvmKey` for `ixvm-a`).
+Verifies the cached `stark-export-fixed-ixvm-<identity>.ixa` digest, exports
+`aggregation-a.rust.key.bin` via `formal-keys --export --aggr-a`, checks its digest
+against `aggrPin.key`, and runs `lake exe key-parity ixa`. -/
+def checkIxvmAAggrParity (repoRoot : FilePath) (env : Array (String × Option String))
+    (aggrPin : CompiledIxvmKeyPin) : IO UInt32 := do
+  let some aggrIxa ← locateCompiledAggrArtifact repoRoot aggrPin
+    | IO.eprintln s!"[check-formal-keys] missing cached stark-export-fixed-ixvm-{aggrPin.identity}.ixa after formal-keys --with-aggr-a"
+      return 1
+  match ← computeFileBlake3 repoRoot env aggrIxa with
+  | .ok actualPkg =>
+    unless actualPkg == aggrPin.identity do
+      IO.eprintln s!"[check-formal-keys] {aggrIxa} hashes to {actualPkg}, expected {aggrPin.identity}"
+      return 1
+  | .error e =>
+    IO.eprintln s!"[check-formal-keys] failed to hash {aggrIxa}: {e}"
+    return 1
+  IO.FS.withTempDir fun dir => do
+    let expOut ← IO.Process.output {
+      cmd := "lake"
+      args := #["exe", "formal-keys", "--export", dir.toString, "--aggr-a", aggrIxa.toString]
+      cwd := some repoRoot
+      env
+    }
+    unless expOut.exitCode == 0 do
+      if !expOut.stdout.isEmpty then IO.eprint expOut.stdout
+      if !expOut.stderr.isEmpty then IO.eprint expOut.stderr
+      IO.eprintln s!"[check-formal-keys] `formal-keys --export --aggr-a` failed on {aggrIxa}"
+      return expOut.exitCode
+    let rustKeyPath := dir / "aggregation-a.rust.key.bin"
+    match ← computeFileBlake3 repoRoot env rustKeyPath with
+    | .ok rustVkDigest =>
+      unless rustVkDigest == aggrPin.key do
+        IO.eprintln s!"[check-formal-keys] exported aggregation-a Rust VK hashes to {rustVkDigest}, expected {aggrPin.key}"
+        return 1
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] failed to hash {rustKeyPath}: {e}"
+      return 1
+    let parityChild ← IO.Process.spawn {
+      cmd := "lake"
+      args := #["exe", "key-parity", "ixa", aggrIxa.toString, rustKeyPath.toString]
+      cwd := some repoRoot
+      env
+    }
+    let parityCode ← parityChild.wait
+    if parityCode == 0 then
+      IO.println s!"aggregation-a: Lean<->Rust verifying key byte-equal and matches pinned {aggrPin.key}"
+    else
+      IO.eprintln s!"LEAN VERIFYING KEY FOR aggregation-a DIFFERS from Rust key of {aggrIxa}"
+    return parityCode
+
 /-- Verify `tools/ixvm-c.pin.json` exists, passes certified policy, matches `pin`, and (when
 `pinJsonDigest?` is pinned via `ixvm-c-pin`) matches its exact BLAKE3 file digest. -/
 def checkCompiledIxvmPinFile (repoRoot : FilePath) (env : Array (String × Option String))
@@ -2658,9 +2844,9 @@ def run (opts : Options) : IO UInt32 := do
     IO.eprintln s!"[check-formal-keys] `lake build formal-keys` failed with exit code {buildOut.exitCode}"
     return buildOut.exitCode
 
-  -- Read existing committed `aggregation-c` (when updating) upfront so `--update`
-  -- automatically refreshes `aggregation-c` whenever it is already committed instead
-  -- of risking carrying a stale `aggregation-c` across an `ixvm-c` rotation.
+  -- Read existing committed `aggregation-c` and `aggregation-a` upfront so `--update`
+  -- refreshes both automatically whenever committed and `--check` derives `aggregation-a`
+  -- in a single `formal-keys` invocation whenever `aggregation-a` is committed.
   let existingAggrCUpfront? : Option CompiledIxvmKeyPin ←
     if mode == .update && (← pinPath.pathExists) then
       let existing ← IO.FS.readFile pinPath
@@ -2668,6 +2854,15 @@ def run (opts : Options) : IO UInt32 := do
       | .ok (_, ac?) => pure ac?
       | .error e =>
         IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
+        return 1
+    else pure none
+  let existingAggrAUpfront? : Option CompiledIxvmKeyPin ←
+    if (mode == .update || mode == .check) && (← pinPath.pathExists) then
+      let existing ← IO.FS.readFile pinPath
+      match splitOptionalIxvmAAggrPin existing with
+      | .ok (_, aa?) => pure aa?
+      | .error e =>
+        IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
         return 1
     else pure none
 
@@ -2688,6 +2883,9 @@ def run (opts : Options) : IO UInt32 := do
   let wantAggrC := shouldDeriveCompiledAggr opts.withAggrC existingAggrCUpfront?
   if mode == .update && wantAggrC && (updateIxvmCPath?.isSome || opts.withAggrC) then
     formalKeysArgs := formalKeysArgs.push "--with-aggr-c"
+  let wantAggrA := shouldDeriveIxvmAAggr opts.withAggrA existingAggrAUpfront?
+  if wantAggrA then
+    formalKeysArgs := formalKeysArgs.push "--with-aggr-a"
   let child ← IO.Process.spawn {
     cmd := "lake"
     args := formalKeysArgs
@@ -2712,7 +2910,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-c line: {e}"
       return 1
-  let (actualNoFrontend, actualFrontendPins) ← match splitOptionalFrontendPins actualNoAggrC with
+  let (actualNoAggrA, actualAggrA?) ← match splitOptionalIxvmAAggrPin actualNoAggrC with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid aggregation-a line: {e}"
+      return 1
+  let (actualNoFrontend, actualFrontendPins) ← match splitOptionalFrontendPins actualNoAggrA with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"[check-formal-keys] derived pin file has invalid frontend pin line: {e}"
@@ -2771,6 +2974,19 @@ def run (opts : Options) : IO UInt32 := do
           IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
           return 1
       else pure none
+    let existingAggrA? ←
+      if ← pinPath.pathExists then
+        let existing ← IO.FS.readFile pinPath
+        match splitOptionalIxvmAAggrPin existing with
+        | .ok (_, aa?) => pure aa?
+        | .error e =>
+          IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
+          return 1
+      else pure none
+    let existingIxvmALine? ←
+      if ← pinPath.pathExists then
+        pure (extractIxvmAPinLine (← IO.FS.readFile pinPath))
+      else pure none
     let existingCompiled? ←
       if ← pinPath.pathExists then
         let existing ← IO.FS.readFile pinPath
@@ -2826,6 +3042,12 @@ def run (opts : Options) : IO UInt32 := do
       | .error e =>
         IO.eprintln e
         return 1
+    let aggrAPin? ← match resolveUpdatedIxvmAAggrPin actualAggrA? existingAggrA?
+        (extractIxvmAPinLine actualBody) existingIxvmALine? with
+      | .ok p? => pure p?
+      | .error e =>
+        IO.eprintln e
+        return 1
     let freshPinDigest? ←
       if ← compiledPinPath.pathExists then
         match ← computeFileBlake3 repoRoot env compiledPinPath with
@@ -2869,7 +3091,9 @@ def run (opts : Options) : IO UInt32 := do
           (withOptionalTiling2Pins
             (withOptionalFrontendPins
               (withOptionalCompiledAggrPin
-                (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+                (withOptionalIxvmAAggrPin
+                  (withOptionalCompiledPinDigest (withCompiledPin actualBody compiledPin.rawLine) pinDigest?)
+                  aggrAPin?)
                 aggrCPin?)
               updatedFrontendPins)
             existingTiling2)
@@ -2890,6 +3114,11 @@ def run (opts : Options) : IO UInt32 := do
     unless parityCode == 0 do
       IO.eprintln s!"{pinRelPath} left unchanged: ixvm-c Lean<->Rust key parity failed"
       return parityCode
+    if let some aggrAPin := aggrAPin? then
+      let aggrAParityCode ← checkIxvmAAggrParity repoRoot env aggrAPin
+      unless aggrAParityCode == 0 do
+        IO.eprintln s!"{pinRelPath} left unchanged: aggregation-a pin/parity check failed"
+        return aggrAParityCode
     if let some aggrPin := aggrCPin? then
       let aggrParityCode ← checkCompiledAggrParity repoRoot env compiledPin aggrPin
         compiledArtEnv? requireParity
@@ -2916,7 +3145,12 @@ def run (opts : Options) : IO UInt32 := do
     | .error e =>
       IO.eprintln s!"INVALID COMPILED AGGR PIN in {pinRelPath}: {e}"
       return 1
-  let (committedNoFrontend, committedFrontendPins) ← match splitOptionalFrontendPins committedNoAggrC with
+  let (committedNoAggrA, committedAggrA?) ← match splitOptionalIxvmAAggrPin committedNoAggrC with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID IXVM-A AGGR PIN in {pinRelPath}: {e}"
+      return 1
+  let (committedNoFrontend, committedFrontendPins) ← match splitOptionalFrontendPins committedNoAggrA with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID FRONTEND PIN in {pinRelPath}: {e}"
@@ -2959,6 +3193,18 @@ def run (opts : Options) : IO UInt32 := do
       IO.eprintln s!"COMPILED AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrC?.map (·.rawLine)}`, \
         derived `{derivedAggrC.rawLine}`"
       return 1
+  if let some committedAggrA := committedAggrA? then
+    let some derivedAggrA := actualAggrA?
+      | IO.eprintln "[check-formal-keys] `formal-keys --with-aggr-a` produced no `aggregation-a` line"
+        return 1
+    unless committedAggrA == derivedAggrA do
+      IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins `{committedAggrA.rawLine}`, \
+        derived `{derivedAggrA.rawLine}`"
+      return 1
+  else if let some derivedAggrA := actualAggrA? then
+    IO.eprintln s!"IXVM-A AGGR PIN MISMATCH: {pinRelPath} pins no `aggregation-a`, \
+      derived `{derivedAggrA.rawLine}`"
+    return 1
   if let some derivedPinDigest := actualPinDigest? then
     unless committedPinDigest? == some derivedPinDigest do
       IO.eprintln s!"COMPILED IXVM PIN DIGEST MISMATCH: {pinRelPath} pins {committedPinDigest?}, \
@@ -3034,6 +3280,10 @@ def run (opts : Options) : IO UInt32 := do
     compiledArtEnv? aiurHostEnv? requireParity
   unless ixvmParityCode == 0 do
     return ixvmParityCode
+  if let some aggrAPin := committedAggrA? then
+    let aggrAParityCode ← checkIxvmAAggrParity repoRoot env aggrAPin
+    unless aggrAParityCode == 0 do
+      return aggrAParityCode
   if let some aggrPin := committedAggrC? then
     return ← checkCompiledAggrParity repoRoot env compiledPin aggrPin
       compiledArtEnv? requireParity

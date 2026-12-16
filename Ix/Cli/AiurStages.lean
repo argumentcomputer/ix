@@ -199,7 +199,9 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
     Ix.Cli.CompressCmd.checkInput wrapper false
     unless Ix.Cli.FormalCompress.isFormalRoot wrapper.proof do
       throw (IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired")
-    let statementText ← Ix.Cli.ClaimPolicy.admit p wrapper.claim (route := .aggregate)
+    let fixedAggr ← Ix.Cli.FormalAiur.fixedIxvmVkEnabled p
+    let statementText ← Ix.Cli.ClaimPolicy.admit p wrapper.claim
+      (route := .aggregate (fixedIxvmVk := fixedAggr))
     IO.eprintln s!"Compressing a proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)} with Aiur stages ({curve}):\n{statementText}"
     let ctx ← Ix.Cli.FormalAggregate.context p
     let statement := Ix.Cli.FormalAggregate.statementBytes ctx.toKeys wrapper.claim

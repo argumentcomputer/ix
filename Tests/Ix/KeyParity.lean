@@ -243,7 +243,8 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
     | "ixvm-c" :: _ =>
       throw s!"malformed ixvm-c pin line `{line}` (expected `ixvm-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
     | [program, identity, key] =>
-      if program.startsWith "frontend-" then
+      if program == "aggregation-c" || program == "aggregation-a" ||
+          program.startsWith "frontend-" then
         throw s!"malformed pin line `{line}` (expected `{program} <64-hex-id> <64-hex-vk> <entry-nat>`)"
       unless isLowerHex64 identity && isLowerHex64 key do
         throw s!"malformed pin line `{line}`"

@@ -377,6 +377,7 @@ fn generate_release_pins() {
   let mut ixvm_c: Option<([u8; 32], u64)> = None;
   let mut ixvm: Option<([u8; 32], u64)> = None;
   let mut aggregation: Option<(String, [u8; 32], u64)> = None;
+  let mut aggregation_a: Option<(String, [u8; 32], u64)> = None;
   let mut aggregation_c: Option<(String, [u8; 32], u64)> = None;
 
   for (line_no, raw_line) in text.lines().enumerate() {
@@ -459,6 +460,34 @@ fn generate_release_pins() {
           line_no + 1
         );
       },
+      ["aggregation-a", identity_hex, key_hex, entry_str] => {
+        assert!(
+          aggregation_a.is_none(),
+          "{}:{}: duplicate `aggregation-a` line",
+          keys_path.display(),
+          line_no + 1
+        );
+        let _ = parse_lowercase_hex32(
+          identity_hex,
+          "aggregation-a identity",
+          line_no,
+        );
+        let key = parse_lowercase_hex32(key_hex, "aggregation-a key", line_no);
+        let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
+          panic!(
+            "tools/formal-aiur.keys:{}: invalid aggregation-a entry index {entry_str:?}: {error}",
+            line_no + 1
+          )
+        });
+        aggregation_a = Some(((*key_hex).to_owned(), key, entry));
+      },
+      ["aggregation-a", ..] => {
+        panic!(
+          "{}:{}: malformed `aggregation-a` pin line",
+          keys_path.display(),
+          line_no + 1
+        );
+      },
       ["aggregation-c", identity_hex, key_hex, entry_str] => {
         assert!(
           aggregation_c.is_none(),
@@ -502,6 +531,8 @@ fn generate_release_pins() {
   });
   let (release_aggr_hex, release_aggr_key, release_aggr_entry) = aggregation_c
     .unwrap_or_else(|| (aggr_key_hex.clone(), aggr_key, aggr_entry));
+  let (ixvm_a_aggr_hex, ixvm_a_aggr_key, ixvm_a_aggr_entry) = aggregation_a
+    .unwrap_or_else(|| (aggr_key_hex.clone(), aggr_key, aggr_entry));
 
   let release_prefix = compute_statement_prefix(
     &ixvm_c_key,
@@ -509,8 +540,12 @@ fn generate_release_pins() {
     &release_aggr_key,
     release_aggr_entry,
   );
-  let ixvm_a_prefix =
-    compute_statement_prefix(&ixvm_key, ixvm_entry, &aggr_key, aggr_entry);
+  let ixvm_a_prefix = compute_statement_prefix(
+    &ixvm_key,
+    ixvm_entry,
+    &ixvm_a_aggr_key,
+    ixvm_a_aggr_entry,
+  );
   let release_words = format_prefix_words(&release_prefix);
   let ixvm_a_words = format_prefix_words(&ixvm_a_prefix);
 
@@ -526,8 +561,8 @@ fn generate_release_pins() {
      /// derived at build time from `tools/formal-aiur.keys` (`aggregation-c` if present, else `aggregation`).\n\
      pub const RELEASE_ROOT_VK_BLAKE3: &str = \"{release_aggr_hex}\";\n\n\
      /// Serialized aggregation backend key for Aiur-authored IxVM-A,\n\
-     /// derived at build time from `tools/formal-aiur.keys` (`aggregation` line).\n\
-     pub const IXVM_A_ROOT_VK_BLAKE3: &str = \"{aggr_key_hex}\";\n\n\
+     /// derived at build time from `tools/formal-aiur.keys` (`aggregation-a` if present, else `aggregation`).\n\
+     pub const IXVM_A_ROOT_VK_BLAKE3: &str = \"{ixvm_a_aggr_hex}\";\n\n\
      /// Backend and entrypoint words of the aggregation program for the default\n\
      /// certified compiled IxVM-C (`ixvm-c`), derived at build time from\n\
      /// `tools/formal-aiur.keys` (`ixvm-c` and `aggregation-c`/`aggregation` lines).\n\
@@ -535,8 +570,8 @@ fn generate_release_pins() {
      \x20 {release_words},\n\
      ];\n\n\
      /// Backend and entrypoint words of the aggregation program for the\n\
-     /// Aiur-authored IxVM-A (`ixvm`), derived at build time from\n\
-     /// `tools/formal-aiur.keys` (`ixvm-a` and `aggregation` lines).\n\
+     /// Aiur-authored IxVM-A (`ixvm-a`), derived at build time from\n\
+     /// `tools/formal-aiur.keys` (`ixvm-a` and `aggregation-a`/`aggregation` lines).\n\
      pub const IXVM_A_STATEMENT_PREFIX: [u64; 10] = [\n\
      \x20 {ixvm_a_words},\n\
      ];\n"

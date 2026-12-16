@@ -102,7 +102,7 @@ def frontendArtifactFlags : Array Cli.Flag := #[
 def aggrBackendFlags : Array Cli.Flag := #[
   strFlag "aggr-artifact" "Explicit formal aggregation `.ixa` artifact path.",
   strFlag "aggr-artifact-digest" "Pin the 64-hex BLAKE3 digest of `--aggr-artifact` (or IX_AGGR_ARTIFACT_DIGEST).",
-  strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKey, default on ixvm-c when `aggregation-c` is pinned) or `dynamic` (default on ixvm-a)."
+  strFlag "aggr-mode" "Aggregation circuit kind=0 mode: `fixed` (FixedIxvmKey, default when `aggregation-c` / `aggregation-a` is pinned) or `dynamic` (dynamic `MultiStark::ix_aggr`)."
 ]
 
 /-- Shared recursive verifier artifact override flags (`prove env`, `compress`, `verify`, `dev codegen`). -/

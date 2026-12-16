@@ -1469,8 +1469,14 @@ is selected:
 - `--aggr-mode fixed` selects `true`, `--aggr-mode dynamic` selects `false`;
 - `IX_AGGR_FIXED_IXVM_VK` (`1`/`true`/`yes` vs `0`/`false`/`no`) overrides the default;
 - otherwise defaults to `true` when compiled `IxVM-C` is selected AND `tools/formal-aiur.keys`
-  commits an `aggregation-c` pin (`false` for `--backend ixvm-a` or when `aggregation-c` is unpinned). -/
+  commits an `aggregation-c` pin, OR when `--backend ixvm-a` is selected AND
+  `tools/formal-aiur.keys` commits an `aggregation-a` pin. -/
 def fixedIxvmVkEnabled (p : Cli.Parsed) : IO Bool := do
+  let defaultFixed : IO Bool := do
+    if compiledIxvmSelected p then
+      return (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
+    else
+      return (← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram).isSome
   match ← IO.ofExcept (Ix.Cli.Options.parseAggrMode p) with
   | some .fixed => return true
   | some .dynamic => return false
@@ -1479,14 +1485,15 @@ def fixedIxvmVkEnabled (p : Cli.Parsed) : IO Bool := do
     | some raw =>
       let trimmed := raw.trimAscii.toString.toLower
       if trimmed.isEmpty then
-        return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
-      match trimmed with
-      | "0" | "false" | "no" => return false
-      | "1" | "true" | "yes" => return true
-      | other =>
-        throw (IO.userError s!"invalid IX_AGGR_FIXED_IXVM_VK={other}: expected 0 or 1")
+        defaultFixed
+      else
+        match trimmed with
+        | "0" | "false" | "no" => return false
+        | "1" | "true" | "yes" => return true
+        | other =>
+          throw (IO.userError s!"invalid IX_AGGR_FIXED_IXVM_VK={other}: expected 0 or 1")
     | none =>
-      return compiledIxvmSelected p && (← FormalKeys.pinned? FormalKeys.compiledAggrProgram).isSome
+      defaultFixed
 
 /-- If an explicit `--aggr-artifact` or `IX_AGGR_ARTIFACT` override is supplied in
 `--fixed-ixvm-vk` mode, admit it against `--aggr-artifact-digest` /
@@ -1522,6 +1529,24 @@ def cachedPinnedFixedIxvmAggrPath? (p : Cli.Parsed) : IO (Option String) := do
   if let some exp := expected then
     unless exp == aggrPin.identity do
       throw (IO.userError s!"stark-export-fixed-ixvm committed aggregation-c identity \
+        {aggrPin.identity} does not match pinned digest {exp}")
+  let path := (← artifactCacheDir) / s!"stark-export-fixed-ixvm-{aggrPin.identity}.{AiurArtifact.extension}"
+  unless ← path.pathExists do return none
+  let _ ← AiurArtifact.admit "stark-export-fixed-ixvm" path.toString (some aggrPin.identity)
+  return some path.toString
+
+/-- Resolve the artifact-cache path of the committed `aggregation-a` (`MultiStark.FixedIxvmKey`)
+package (`<cache>/stark-export-fixed-ixvm-<identity>.ixa`) when `tools/formal-aiur.keys` commits an
+`aggregation-a` pin and the content-addressed package is already present in the cache, admitting it
+against the pinned digest (and any explicit `--aggr-artifact-digest` / `IX_AGGR_ARTIFACT_DIGEST`)
+fail-closed. Returns `none` when `aggregation-a` is unpinned or not yet cached. -/
+def cachedPinnedIxvmAFixedAggrPath? (p : Cli.Parsed) : IO (Option String) := do
+  let some aggrPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram | return none
+  let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
+    "IX_AGGR_ARTIFACT"
+  if let some exp := expected then
+    unless exp == aggrPin.identity do
+      throw (IO.userError s!"stark-export-fixed-ixvm committed aggregation-a identity \
         {aggrPin.identity} does not match pinned digest {exp}")
   let path := (← artifactCacheDir) / s!"stark-export-fixed-ixvm-{aggrPin.identity}.{AiurArtifact.extension}"
   unless ← path.pathExists do return none
@@ -2079,6 +2104,20 @@ def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
         throw (IO.userError s!"the supplied --ixvm-vk hashes to the default compiled IxVM \
           (IxVM-C) verifying key ({compiledPin.key}), not the IxVM-A verifying key \
           ({pin.key}); omit --backend ixvm-a to verify compiled IxVM-C proofs")
+  if target == .aggregation then
+    let derived := FormalKeys.keyDigest vkBytes
+    if let some aggrCPin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram then
+      if derived == aggrCPin.key && derived != pin.key then
+        throw (IO.userError s!"the supplied --aggr-vk hashes to the pinned fixed IxVM-C \
+          aggregation verifying key ({aggrCPin.key}), not the dynamic aggregation verifying key \
+          ({pin.key}); pass --aggr-mode fixed (and omit --backend ixvm-a) to verify fixed IxVM-C \
+          aggregation proofs")
+    if let some aggrAPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram then
+      if derived == aggrAPin.key && derived != pin.key then
+        throw (IO.userError s!"the supplied --aggr-vk hashes to the pinned fixed IxVM-A \
+          aggregation verifying key ({aggrAPin.key}), not the dynamic aggregation verifying key \
+          ({pin.key}); pass --backend ixvm-a --aggr-mode fixed to verify fixed IxVM-A \
+          aggregation proofs")
   FormalKeys.check name vkBytes
   FormalKeys.checkEntry name pinnedEntry
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
@@ -2102,8 +2141,41 @@ def loadPinnedFixedCompiledAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat
     if derived == dynPin.key && derived != pin.key then
       throw (IO.userError s!"the supplied --aggr-vk hashes to the dynamic aggregation verifying \
         key ({dynPin.key}), not the pinned fixed IxVM-C aggregation key ({pin.key}); pass \
-        --aggr-mode dynamic (or --backend ixvm-a) to verify proofs against dynamic aggregation")
+        --aggr-mode dynamic to verify proofs against dynamic aggregation")
+  if let some aPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram then
+    if derived == aPin.key && derived != pin.key then
+      throw (IO.userError s!"the supplied --aggr-vk hashes to the pinned fixed IxVM-A aggregation \
+        verifying key ({aPin.key}), not the pinned fixed IxVM-C aggregation key ({pin.key}); \
+        pass --backend ixvm-a to verify IxVM-A proofs")
   FormalKeys.checkCompiledAggrPin pin vkBytes pinnedEntry
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
+
+/-- Pure-Lean production loader for the pinned `aggregation-a` (`MultiStark.FixedIxvmKey`)
+verifying key given by `--aggr-vk` (zero FFI, no `.ixa`). Requires `aggregation-a` to be
+pinned in `tools/formal-aiur.keys` and validates Protocol `v6` structure via
+`StarkKey.validateV6`. -/
+def loadPinnedFixedIxvmAAggrVk (p : Cli.Parsed) : IO (ByteArray × Nat × Nat) := do
+  let name := FormalKeys.ixvmAFixedAggrProgram
+  let pin ← FormalKeys.pinned name
+  let some pinnedEntry := pin.entry
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {name}")
+  let some vkInput := (p.flag? (vkFlag .aggregation)).map (·.as! String)
+    | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag .aggregation}")
+  let vkBytes ← readVkInput vkInput
+  let derived := FormalKeys.keyDigest vkBytes
+  if let some dynPin ← FormalKeys.pinned? "aggregation" then
+    if derived == dynPin.key && derived != pin.key then
+      throw (IO.userError s!"the supplied --aggr-vk hashes to the dynamic aggregation verifying \
+        key ({dynPin.key}), not the pinned fixed IxVM-A aggregation key ({pin.key}); pass \
+        --aggr-mode dynamic to verify proofs against dynamic aggregation")
+  if let some compPin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram then
+    if derived == compPin.key && derived != pin.key then
+      throw (IO.userError s!"the supplied --aggr-vk hashes to the pinned fixed IxVM-C aggregation \
+        verifying key ({compPin.key}), not the pinned fixed IxVM-A aggregation key ({pin.key}); \
+        omit --backend ixvm-a to verify compiled IxVM-C proofs")
+  FormalKeys.checkIxvmAFixedAggrPin pin vkBytes pinnedEntry
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
   return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
