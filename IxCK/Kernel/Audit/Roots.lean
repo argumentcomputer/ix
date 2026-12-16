@@ -796,8 +796,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Ker
 -- `natural_eq_fast`, `convExpr_eq_fast`, `MemberReader.mk'_eq_fast`, `readRecord_eq_fast`,
 -- `readRecords_eq_fast`; IX-39) add 49 compiled functions (3 inherited csimps, 6 ruled csimps:
 -- `14 -> 20`), with zero new externs and zero unruled findings.
+-- DefAsserts extension byte (`getDefAssertsExt`, `DefAsserts.ofCodes?`) adds 2 compiled functions
+-- (2747 -> 2749); externs, implemented_by, unsafe, csimp, and ruled counts unchanged.
 /-- info: runtime closure of [Ix.Kernel.Reader.readRecords,
- Ix.Kernel.Admission.readStream]: 2747 compiled functions; inherited externs 87, implemented_by 0, unsafe 43, csimp 5; ruled computed_field 31, implemented_by 1, csimp 20 -/
+ Ix.Kernel.Admission.readStream]: 2749 compiled functions; inherited externs 87, implemented_by 0, unsafe 43, csimp 5; ruled computed_field 31, implemented_by 1, csimp 20 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -847,10 +849,12 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`) to this
 -- closure, the tiered one, and the user-axiom one, with zero new externs and zero unruled findings.
+-- DefAsserts extension byte (`putDefAssertsExt`/`getDefAssertsExt`/`DefAsserts.ofCodes?`)
+-- adds 6 compiled functions to this closure, the tiered one, and the user-axiom one; other counts unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 8380 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.Kernel.Admission.checkConstants]: 8386 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -922,8 +926,9 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- `Level.isZero`, and raisable `Limits.levelBudget` / `Level.leqCoreB`) updates counts (refreshed in reconciliation).
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
+-- DefAsserts extension byte adds 6 compiled functions (8491 -> 8497); other counts unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 8491 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 8497 compiled functions; inherited externs 115, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -962,6 +967,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
 -- `Level.isZero`, and raisable `Limits.levelBudget` / `Level.leqCoreB`) updates counts (refreshed in reconciliation).
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 31 compiled functions, 1 inherited csimp (`8 -> 9`), and 6 ruled csimps (`43 -> 49`).
+-- DefAsserts extension byte adds 6 compiled functions (8222 -> 8228); other counts unchanged.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesWithUserAxioms,
  Ix.Kernel.Admission.checkConstantsWithUserAxioms,
  Ix.Kernel.Admission.checkBytesTieredUsingWithUserAxioms,
@@ -971,7 +977,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 8222 compiled functions; inherited externs 114, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 8228 compiled functions; inherited externs 114, implemented_by 0, unsafe 43, csimp 9; ruled computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 

@@ -1853,28 +1853,29 @@ theorem checkDecls_recheck_x86_denotes_nat {μ : CheckMode} {ev : Evidences md}
   exact ⟨hngw, hsafe, hval⟩
 
 /-- **Conjunction with the byte-level claim verifier (`checkDecls_verifyBytes_immortal_denotes_nat`)**:
-`IxCC.CompileClaim.verifyBytes_immortal_sound` (under `.immortal` policy), `checkDecls_sound`, and,
-for every user-supplied `constSpec` satisfying `hconst` and every related closed root `eRoot`,
-the conclusions of `checkDecls_recheck_x86_denotes_nat` for the artifact `a` the verifier
-rechecked. With the claim's covered conjunct (every argument list of the claim's arity is an
-input of root 0 the recheck theorems cover), a consumer discharges the `a.front.Covered cert i`
-premise for the claimed inputs `(0, ns)` from this theorem itself. This is not adequacy for the claim: `ds`/`env` occur only in `hchk` and `hbasis`
-and `envBytes` only in `hver`, so `env` is not the claim's environment; `eRoot` is not the
-kernel constant of `claim.target`; and the root index `i` is not tied to `claim.target`.
-Like `verifyBytes_immortal_sound`, it rests on the three standard axioms only (every address
-IxCC computes is pure BLAKE3). -/
+`IxCC.CompileClaim.verifyBytes_immortal_sound` (under `.immortal` policy, covering both standard
+`.plain` and certified `--opt` `.opt` route certificates), `checkDecls_sound`, and, for every
+user-supplied `constSpec` satisfying `hconst` and every related closed root `eRoot`, the
+conclusions of `checkDecls_recheck_x86_denotes_nat` (or its `OptReplay.runOpt` counterpart) for
+the artifact `a` the verifier rechecked. With the claim's covered conjunct (every argument list of
+the claim's arity is an input of root 0 the recheck theorems cover), a consumer discharges the
+`a.front.Covered ... i` premise for the claimed inputs `(0, ns)` from this theorem itself. This is
+not adequacy for the claim: `ds`/`env` occur only in `hchk` and `hbasis` and `envBytes` only in
+`hver`, so `env` is not the claim's environment; `eRoot` is not the kernel constant of
+`claim.target`; and the root index `i` is not tied to `claim.target`. Like
+`verifyBytes_immortal_sound`, it rests on the three standard axioms only (every address IxCC
+computes is pure BLAKE3). -/
 theorem checkDecls_verifyBytes_immortal_denotes_nat {μ : CheckMode} {ev : Evidences md}
     {ds : Array (Declaration md)} {env : Env md}
-    {cfg : IxCC.Recheck.Config} {envBytes : ByteArray} {equations : Lean.Json}
-    {claim : IxCC.CompileClaim} {certText : String}
+    {cfg : IxCC.Recheck.Config} {envBytes : ByteArray} {hints : IxCC.Src.Hints}
+    {claim : IxCC.CompileClaim} {rc : IxCC.Recheck.RouteCert}
     (hμ : μ.verifiedChecks = true)
     (hchk : Ix.Kernel.Cached.checkDecls μ ev ds = .ok env)
     (hbasis : natBasisStored env = true)
     (hpol : claim.policy = .immortal)
-    (hver : IxCC.CompileClaim.verifyBytes cfg envBytes equations claim certText = true) :
+    (hver : IxCC.CompileClaim.verifyBytesRc cfg envBytes hints claim rc = true) :
     Nonempty (EnvModelM V μ env) ∧
-    ∃ (inp : IxCC.Recheck.Input) (cert : IxCC.Recheck.Cert) (a : IxCC.Recheck.Artifact)
-      (rootId : IxCC.Src.CId) (root : IxCC.Recheck.Root) (sig : IxCC.Rt.Sig) (ty : IxCC.Rt.FoTy),
+    ∃ (inp : IxCC.Recheck.Input),
       claim.WellFormed ∧
       IxCC.Ixon.V3.decodeAnonymousEnv envBytes = .ok inp.env ∧
       IxCC.Src.KernelFront.accept inp.env IxCC.Src.KernelFront.defaultLimits = .ok inp.kernel.acc ∧
@@ -1884,45 +1885,94 @@ theorem checkDecls_verifyBytes_immortal_denotes_nat {μ : CheckMode} {ev : Evide
         inp.kernel.acc.blobs inp.kernel.acc.hints.lookup = .ok (inp.kernel.acc.env, inp.kernel.acc.tier) ∧
       inp.env.root = claim.env ∧
       inp.env.bindingAddress = claim.roleTable ∧
-      inp.program.roots.head? = some (claim.target, rootId) ∧
-      IxCC.Recheck.run cfg inp.program cert = .ok a ∧
-      a.roots.head? = some root ∧
-      root.ty = some (sig, ty) ∧
-      IxCC.Ixon.Address.blake3Pure a.object = claim.elfHash ∧
-      (∀ ns : List Nat, ns.length = claim.abiArity → a.front.Covered cert (0, ns)) ∧
-      ∀ {constSpec : IxCC.Src.Levels → IxCC.Src.CId → Expr md → Prop},
-        (∀ ls c e, constSpec ls c e → RelConstStep a.src env constSpec ls c e) →
-        ∀ {i : Nat × List Nat} {k_src : Nat} {rootAddr : IxCC.Ixon.Address} {rootCId : IxCC.Src.CId}
-          {eRoot : Expr md} {out : Nat},
-          a.src.roots[i.1]? = some (rootAddr, rootCId) →
-          a.front.Covered cert i →
-          a.front.tys i.1 = some ({}, .nat) →
-          constSpec [] rootCId eRoot →
-          eRoot.bvarBound = 0 →
-          eRoot.hasFvar = false →
-          IxCC.Src.run a.src k_src rootCId (i.2.map .lit) = .ok (.lit out) →
-          Red env 0 (mkNatApp eRoot i.2) (natLitToConstructor out) ∧
-          (∀ (D : IxCC.X86.Driver), D.Ok a.backend.encoded.text.size →
-            ¬ a.front.GoesWrong i ∧
-            (∀ k, ¬ (IxCC.Sem.Lang.run (a.linked D) i k).GoesWrong) ∧
-            (∀ k w, IxCC.Sem.Lang.run (a.linked D) i k = .ok w → w = some (.nat out))) ∧
-          (∀ (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (ρ : Nat → V) (ea : AnnotTerm),
-            denoteMeta mp.base2.acval env φ 0 (mkNatApp eRoot i.2) = some ea →
-            Graded V [] ea →
-            ∃ v : V,
-              Denotes (Model.ofEnvModelM mp).cval env φ ρ (mkNatApp eRoot i.2) v ∧
-              Denotes (Model.ofEnvModelM mp).cval env φ ρ (.lit (.natVal out)) v ∧
-              Denotes (Model.ofEnvModelM mp).cval env φ ρ (natLitToConstructor out) v) := by
+      ((∃ (cert : IxCC.Recheck.Cert) (a : IxCC.Recheck.Artifact)
+          (rootId : IxCC.Src.CId) (root : IxCC.Recheck.Root) (sig : IxCC.Rt.Sig) (ty : IxCC.Rt.FoTy),
+        inp.program.roots.head? = some (claim.target, rootId) ∧
+        rc = .plain cert ∧
+        IxCC.Recheck.run cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        root.ty = some (sig, ty) ∧
+        IxCC.Ixon.Address.blake3Pure a.object = claim.elfHash ∧
+        (∀ ns : List Nat, ns.length = claim.abiArity → a.front.Covered cert (0, ns)) ∧
+        ∀ {constSpec : IxCC.Src.Levels → IxCC.Src.CId → Expr md → Prop},
+          (∀ ls c e, constSpec ls c e → RelConstStep a.src env constSpec ls c e) →
+          ∀ {i : Nat × List Nat} {k_src : Nat} {rootAddr : IxCC.Ixon.Address} {rootCId : IxCC.Src.CId}
+            {eRoot : Expr md} {out : Nat},
+            a.src.roots[i.1]? = some (rootAddr, rootCId) →
+            a.front.Covered cert i →
+            a.front.tys i.1 = some ({}, .nat) →
+            constSpec [] rootCId eRoot →
+            eRoot.bvarBound = 0 →
+            eRoot.hasFvar = false →
+            IxCC.Src.run a.src k_src rootCId (i.2.map .lit) = .ok (.lit out) →
+            Red env 0 (mkNatApp eRoot i.2) (natLitToConstructor out) ∧
+            (∀ (D : IxCC.X86.Driver), D.Ok a.backend.encoded.text.size →
+              ¬ a.front.GoesWrong i ∧
+              (∀ k, ¬ (IxCC.Sem.Lang.run (a.linked D) i k).GoesWrong) ∧
+              (∀ k w, IxCC.Sem.Lang.run (a.linked D) i k = .ok w → w = some (.nat out))) ∧
+            (∀ (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (ρ : Nat → V) (ea : AnnotTerm),
+              denoteMeta mp.base2.acval env φ 0 (mkNatApp eRoot i.2) = some ea →
+              Graded V [] ea →
+              ∃ v : V,
+                Denotes (Model.ofEnvModelM mp).cval env φ ρ (mkNatApp eRoot i.2) v ∧
+                Denotes (Model.ofEnvModelM mp).cval env φ ρ (.lit (.natVal out)) v ∧
+                Denotes (Model.ofEnvModelM mp).cval env φ ρ (natLitToConstructor out) v)) ∨
+       (∃ (cert : IxCC.Recheck.OptReplay.OptReplayCert) (a : IxCC.Recheck.OptReplay.OptArtifact)
+          (rootId : IxCC.Src.CId) (root : IxCC.Recheck.Root) (sig : IxCC.Rt.Sig) (ty : IxCC.Rt.FoTy),
+        inp.program.roots.head? = some (claim.target, rootId) ∧
+        rc = .opt cert ∧
+        IxCC.Recheck.OptReplay.runOpt cfg inp.program cert = .ok a ∧
+        a.roots.head? = some root ∧
+        root.ty = some (sig, ty) ∧
+        IxCC.Ixon.Address.blake3Pure a.backend.object = claim.elfHash ∧
+        (∀ ns : List Nat, ns.length = claim.abiArity → a.front.Covered cert.base (0, ns)) ∧
+        ∀ {constSpec : IxCC.Src.Levels → IxCC.Src.CId → Expr md → Prop},
+          (∀ ls c e, constSpec ls c e → RelConstStep a.front.src env constSpec ls c e) →
+          ∀ {i : Nat × List Nat} {k_src : Nat} {rootAddr : IxCC.Ixon.Address} {rootCId : IxCC.Src.CId}
+            {eRoot : Expr md} {out : Nat},
+            a.front.src.roots[i.1]? = some (rootAddr, rootCId) →
+            a.front.Covered cert.base i →
+            a.front.tys i.1 = some ({}, .nat) →
+            constSpec [] rootCId eRoot →
+            eRoot.bvarBound = 0 →
+            eRoot.hasFvar = false →
+            IxCC.Src.run a.front.src k_src rootCId (i.2.map .lit) = .ok (.lit out) →
+            Red env 0 (mkNatApp eRoot i.2) (natLitToConstructor out) ∧
+            (∀ (D : IxCC.X86.Driver), D.Ok a.backend.encoded.text.size →
+              ¬ a.front.GoesWrong i ∧
+              (∀ k, ¬ (IxCC.Sem.Lang.run (a.linked D) i k).GoesWrong) ∧
+              (∀ k w, IxCC.Sem.Lang.run (a.linked D) i k = .ok w → w = some (.nat out))) ∧
+            (∀ (mp : EnvModelM V μ env) (φ : LevelParam → Nat) (ρ : Nat → V) (ea : AnnotTerm),
+              denoteMeta mp.base2.acval env φ 0 (mkNatApp eRoot i.2) = some ea →
+              Graded V [] ea →
+              ∃ v : V,
+                Denotes (Model.ofEnvModelM mp).cval env φ ρ (mkNatApp eRoot i.2) v ∧
+                Denotes (Model.ofEnvModelM mp).cval env φ ρ (.lit (.natVal out)) v ∧
+                Denotes (Model.ofEnvModelM mp).cval env φ ρ (natLitToConstructor out) v))) := by
   have hmodel : Nonempty (EnvModelM V μ env) :=
     Ix.Kernel.Cached.checkDecls_sound (V := V) hμ hchk
-  obtain ⟨inp, cert, a, rootId, root, sig, ty, hwf, _, hdec, hacc, hfrom, htier, _, _, _, henv, hrole, hhead, _,
-    hrec, _, _, hahead, _, hty, _, _, hhash, hcovs, _⟩ :=
+  obtain ⟨inp, hwf, _, hdec, hacc, hfrom, htier, _, _, _, henv, hrole, hbranch⟩ :=
     IxCC.CompileClaim.verifyBytes_immortal_sound hpol hver
-  refine ⟨hmodel, inp, cert, a, rootId, root, sig, ty, hwf, hdec, hacc, hfrom, htier, henv, hrole, hhead, hrec,
-    hahead, hty, hhash, hcovs, ?_⟩
-  intro constSpec hconst i k_src rootAddr rootCId eRoot out hrootAt hcov htyAt hrootRel hbRoot hnfRoot hrun
-  obtain ⟨_, hred, hx86, hden⟩ :=
-    checkDecls_recheck_x86_denotes_nat (V := V) hμ hchk hbasis hrec hconst hrootAt hcov htyAt hrootRel hbRoot hnfRoot hrun
-  exact ⟨hred, hx86, hden⟩
+  refine ⟨hmodel, inp, hwf, hdec, hacc, hfrom, htier, henv, hrole, ?_⟩
+  rcases hbranch with
+    ⟨cert, a, rootId, root, sig, ty, hhead, hrc, hrec, _, _, hahead, _, hty, _, _, hhash, hcovs, _⟩ |
+    ⟨cert, a, rootId, root, sig, ty, hhead, hrc, hrec, _, _, hahead, _, hty, _, _, hhash, hcovs, _⟩
+  · left
+    refine ⟨cert, a, rootId, root, sig, ty, hhead, hrc, hrec, hahead, hty, hhash, hcovs, ?_⟩
+    intro constSpec hconst i k_src rootAddr rootCId eRoot out hrootAt hcov htyAt hrootRel hbRoot hnfRoot hrun
+    obtain ⟨_, hred, hx86, hden⟩ :=
+      checkDecls_recheck_x86_denotes_nat (V := V) hμ hchk hbasis hrec hconst hrootAt hcov htyAt hrootRel hbRoot hnfRoot hrun
+    exact ⟨hred, hx86, hden⟩
+  · right
+    refine ⟨cert, a, rootId, root, sig, ty, hhead, hrc, hrec, hahead, hty, hhash, hcovs, ?_⟩
+    intro constSpec hconst i k_src rootAddr rootCId eRoot out hrootAt hcov htyAt hrootRel hbRoot hnfRoot hrun
+    obtain ⟨_, hred, hden⟩ :=
+      checkDecls_srcRun_denotes_nat (V := V) hμ hchk hbasis hconst hrootRel hbRoot hnfRoot hrun
+    obtain ⟨heval, hobs⟩ :=
+      checkedProgram_run_of_srcRun ⟨a.front.src, a.front.checked⟩ hrootAt hrun
+    refine ⟨hred, ?_, hden⟩
+    intro D hD
+    obtain ⟨hview, _⟩ := IxCC.Recheck.Front.not_goesWrong_of_nat (f := a.front) htyAt heval hobs
+    exact IxCC.Recheck.OptReplay.runOpt_sound_of_eval hrec D hD hcov heval hview
 
 end IxKernelBridge

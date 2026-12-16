@@ -173,7 +173,7 @@ private def revealModeCommitmentCases : Except String (Array Ix.AiurInvocation.C
     ⟨false, 0, 0, #[.zero ⟨.unique, .unique⟩]⟩,
     ⟨false, 1, 0, #[.zero ⟨.once, .shared⟩]⟩]
   let defConst : Ixon.Constant :=
-    ⟨.defn ⟨.defn, .safe, ⟨.noAlloc, true⟩, 0, .all (.sort 0) (.var 0), .lam (.sort 0) (.var 0)⟩,
+    ⟨.defn ⟨.defn, .safe, { alloc := .noAlloc, boundedStack := true }, 0, .all (.sort 0) (.var 0), .lam (.sort 0) (.var 0)⟩,
      #[], #[], #[.zero], binders⟩
   let defAddr := Address.blake3 (Ixon.ser defConst)
   let secAddr := Address.blake3 (Ixon.runPut (Ixon.putBinders binders))
@@ -189,24 +189,24 @@ private def revealModeCommitmentCases : Except String (Array Ix.AiurInvocation.C
     { isUnsafe := false, lvls := 0, params := 0, indices := 0
       typ := .sort 0, ctors := #[ctor0, ctor1] }
   let mutConst : Ixon.Constant :=
-    ⟨.muts #[.indc indInfo, .defn ⟨.defn, .safe, ⟨.noRc, true⟩, 0, .sort 0, .sort 0⟩],
+    ⟨.muts #[.indc indInfo, .defn ⟨.defn, .safe, { alloc := .noRc, boundedStack := true }, 0, .sort 0, .sort 0⟩],
      #[], #[], #[.zero], #[]⟩
   let mutAddr := Address.blake3 (Ixon.ser mutConst)
   let env := ({} : Ixon.Env).storeConst defAddr defConst |>.storeConst mutAddr mutConst
 
   let okDef ← buildClaimWitness env
-    (.reveal defAddr (.defn none none none none none (some ⟨.noAlloc, true⟩)) (some secAddr))
+    (.reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := true })) (some secAddr))
   let okDefNoBinders ← buildClaimWitness env
-    (.reveal defAddr (.defn none none none none none (some ⟨.noAlloc, true⟩)) none)
+    (.reveal defAddr (.defn none none none none none (some { alloc := .noAlloc, boundedStack := true })) none)
   let badDefAsserts ← buildClaimWitness env
-    (.reveal defAddr (.defn none none none none none (some ⟨.noRc, true⟩)) none)
+    (.reveal defAddr (.defn none none none none none (some { alloc := .noRc, boundedStack := true })) none)
   let badBinders ← buildClaimWitness env
     (.reveal defAddr (.defn none none none none none none) (some wrongSecAddr))
   let okMutModes ← buildClaimWitness env (.reveal mutAddr
     (.muts #[(0, .indc none none none none none
       (some #[(0, { fieldModes := some #[] }),
               (1, { fieldModes := some #[.inherited, .shared] })])),
-      (1, .defn none none none none none (some ⟨.noRc, true⟩))])
+      (1, .defn none none none none none (some { alloc := .noRc, boundedStack := true }))])
     (some (Address.blake3 (Ixon.runPut (Ixon.putBinders #[])))))
   let badCtorInherited ← buildClaimWitness env (.reveal mutAddr
     (.muts #[(0, .indc none none none none none

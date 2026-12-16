@@ -1888,9 +1888,9 @@ jobs:
     permissions:
       contents: read
     runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-100gb:100gb/extras=s3-cache
-    # Raised to 180 on 32 vCPU: IxCCAiur build + KernelReplay + Step 16 pin/translate
-    # closure checks exceeded 120 min on 16 vCPU.
-    timeout-minutes: 180
+    # Raised to 240 on 32 vCPU: cold-cache post-sb/ixcc IxCCAiur build + KernelReplay
+    # + Step 16 pin/translate closure checks took ~177 min (within 3 min of 180).
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -508,7 +508,12 @@
           };
           ixccSrc = pkgs.lib.fileset.toSource {
             root = ./IxCC;
-            fileset = pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./IxCC);
+            fileset = pkgs.lib.fileset.unions [
+              (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./IxCC))
+              # `IxCCTests.X86.ReferenceModelTests` (imported by `IxCCTests.Checks`)
+              # reads `docs/x86-reference-model.json` at elaboration time.
+              ./IxCC/docs/x86-reference-model.json
+            ];
           };
           ixccManifest = builtins.fromJSON (builtins.readFile ./IxCC/lake-manifest.json);
           ixccLakeDeps = lake2nix.buildDeps {

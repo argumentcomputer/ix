@@ -79,10 +79,11 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- and 1 ruled csimp (`42 -> 43`).
 -- Direct-`ByteArray` `Nat` decoding and literal-blob memoization (`Reader.lean` `@[csimp]`s; IX-39)
 -- add 30 compiled functions, 1 inherited csimp (`9 -> 10`), and 6 ruled csimps (`43 -> 49`).
+-- DefAsserts extension byte adds 6 compiled functions to v1 and v2; other counts unchanged.
 -- Keep v1 under its original rulings. Only v2 reaches the compiler's
 -- K16 sharing pass. Its csimp replacements must pass the same axiom check.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 9292 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
+ Ix.HostAdmission.verifyAddressed]: 9298 compiled functions; inherited externs 130, implemented_by 0, unsafe 43, csimp 10; ruled assumed 6, computed_field 31, implemented_by 1, csimp 49 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
@@ -95,7 +96,7 @@ run_cmd do
 -- so this exception cannot cover any other code under the same name.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 10682 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 17; ruled assumed 6, computed_field 31, implemented_by 2, csimp 73 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 10688 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 17; ruled assumed 6, computed_field 31, implemented_by 2, csimp 73 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let env ← getEnv

@@ -122,9 +122,11 @@ def expr (limit : Nat) : ScanM Nat := run limit (.expr 1)
 /-- One universe (`Ixon.getUniv`). -/
 def univ (limit : Nat) : ScanM Nat := run limit (.univ 1)
 
-/-- `Ixon.getDefinition`. -/
+/-- `Ixon.getDefinition` (v5: flags byte carries kind, safety, and `DefAsserts`; an
+assertion extension byte follows when the code's bit 3 is set). -/
 def definition (limit : Nat) : ScanM Nat := do
-  let _ ← lift getU8
+  let flags ← lift getU8
+  let _ ← lift (getDefAssertsExt (flags >>> 4))
   let _ ← lift (getTagN 0)
   let typ ← expr limit
   let value ← expr limit

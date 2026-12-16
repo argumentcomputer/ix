@@ -131,9 +131,12 @@ inherited externs to 437 and 57. -/
 -- Tail-recursive `getTagN0ValuesFast` (`getTagN0Values_eq_fast` `@[csimp]`) replaces
 -- non-tail-recursive `getTagN0Values` in compiled code (494 -> 495 compiled functions,
 -- ruled csimp 2 -> 3; externs, implemented_by, unsafe unchanged; zero unruled findings).
+-- DefAsserts extension byte (`putDefAssertsExt`, `getDefAssertsExt`, `DefAsserts.extCode`,
+-- `DefAsserts.ofCodes?`, `inPlace`, `unboxed`) adds 6 compiled functions (495 -> 501);
+-- externs, implemented_by, unsafe, csimp, and ruled counts unchanged; zero unruled findings.
 /-- info: runtime closure of [Ixon.serUniv, Ixon.deUniv, Ixon.serExpr, Ixon.deExpr,
 Ixon.serConstant, Ixon.deConstant, Ixon.deConstantExact, Ixon.Bounded.deUniv,
-Ixon.Bounded.deConstant, Ixon.Canonical.deConstant]: 495 compiled functions;
+Ixon.Bounded.deConstant, Ixon.Canonical.deConstant]: 501 compiled functions;
 inherited externs 58, implemented_by 0, unsafe 7, csimp 2; ruled csimp 3 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Audit.operations #[`Init, `Std] Ixon.Audit.rulings
