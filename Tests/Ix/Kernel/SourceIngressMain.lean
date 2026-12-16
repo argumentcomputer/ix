@@ -126,7 +126,7 @@ def main (args : List String) : IO UInt32 := do
     | some ρ => bundled.map (Ix.LeanIngress.evidenceSubst ρ)
     | none => bundled
   let r ← run pre env blocks a.workers (progress := true) (evidence := evidence) (hints := hints)
-    (collapse := collapse)
+    (collapse := collapse) (persist := true)
   if a.collapse then
     IO.println s!"collapse: {r.aliases} groups were an earlier group's alias"
   -- quotient Source's checks at the artifact (`Ix.LeanIngress.collapsedChecksUsing`, as

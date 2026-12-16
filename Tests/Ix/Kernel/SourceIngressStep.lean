@@ -3,6 +3,7 @@ import Ix.GraphM
 import Ix.CondenseM
 import Ix.Compile.FrontEnd
 import Ix.LeanIngress
+import Ix.Runtime
 import Benchmarks.Kernel.CheckIxeStep
 
 /-! # The Source-mode check one group at a time (untrusted harness)
@@ -128,7 +129,8 @@ def run (pre : Prelude .source) (env : Ix.Environment)
     (blocks : Ix.CondensedBlocks) (workers : Nat := 1) (progress : Bool := false)
     (evidence : Option (Ix.Kernel.Evidences .source) := none)
     (hints : Option (Std.HashMap (CName .source) Ix.Kernel.ReducibilityHint) := none)
-    (collapse : Option FiberMap := none) (lowerOnly : Bool := false) : IO Run := do
+    (collapse : Option FiberMap := none) (lowerOnly : Bool := false)
+    (persist : Bool := false) : IO Run := do
   let t0 ← IO.monoMsNow
   let groups ← IO.lazyPure fun _ => groupsOf env blocks
   let t1 ← IO.monoMsNow
@@ -331,6 +333,9 @@ def run (pre : Prelude .source) (env : Ix.Environment)
           rowsP := rowsP.set! gi (some ⟨gi, names[gi]!, kindOf groups[gi]!, o, why, microsP[gi]!⟩)
         | none =>
           IO.eprintln s!"source-ingress: prelude declaration {d.names.head?.getD (.id .anonymous)} failed: {e}"
+    let t4b ← IO.monoMsNow
+    let feP ← if persist then unsafe Runtime.markPersistent feP else pure feP
+    let pendP ← if persist then unsafe Runtime.markPersistent pendP else pure pendP
     let nextRef ← IO.mkRef 0
     let pendSize := pendP.size
     let rec workerLoop (fuel : Nat) (acc : Array (Nat × Option (Ix.Kernel.CheckError .source) × Nat)) :
@@ -358,6 +363,8 @@ def run (pre : Prelude .source) (env : Ix.Environment)
         if r.isSome then phaseBFail := true
         if let some (some gi) := pendOwners[k]? then
           microsP := microsP.set! gi (microsP[gi]! + us)
+    if progress then
+      IO.eprintln s!"source-ingress: phaseA {t4b - t4e} ms, phaseB {(← IO.monoMsNow) - t4b} ms ({pendSize} pending)"
     unless phaseBFail do
       usedParallel := true
       checker := { fe := feP, cs := {}, pos := posP }
