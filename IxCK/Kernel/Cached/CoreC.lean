@@ -63,7 +63,7 @@ def CoreFnsI.ioView (r : CoreFnsI md) : CoreFnsI md :=
 /-- Twin of `unfoldDefinition` (monadic: the unfolded value is read
 through the `(name, levels)` cache).  Like the spec, a theorem never
 unfolds. -/
-def unfoldDefinitionI (fe : FEnv md) (e : Expr md) : (CheckCM md) (Option (Expr md)) := do
+@[specialize md] def unfoldDefinitionI (fe : FEnv md) (e : Expr md) : (CheckCM md) (Option (Expr md)) := do
   match Expr.getAppFn e with
   | .const n us => do
     let nm ← pure n
@@ -87,7 +87,7 @@ def litToCtorIfNatI (fe : FEnv md) (e : Expr md) : (CheckCM md) (Expr md) := do
   | _ => pure e
 
 /-- Twin of `reduceNat`. -/
-def reduceNatI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize md] def reduceNatI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (Option (Expr md)) := do
   match e with
   | .app f₁ b =>
@@ -196,7 +196,7 @@ def iotaCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
   iotaCertsIAux r fe depth lic ty [] args
 
 /-- Twin of `defEqList`. -/
-def defEqListI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize md] def defEqListI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     List (Expr md) → List (Expr md) → (CheckCM md) Bool
   | [], [] => pure true
   | a :: as, b :: bs => do
@@ -218,7 +218,7 @@ def iotaIndexOkI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (mI rP cnP : Nat
     | none => pure false
 
 /-- Twin of `defeqSpine`. -/
-def defeqSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md] def defeqSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   match Expr.getAppFn a with
   | .const n us =>
@@ -235,7 +235,7 @@ def defeqSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
   | _ => pure false
 
 /-- Twin of `proofIrrel`. -/
-def proofIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md] def proofIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   let ta ← r.inferIO depth a
   let wta ← r.whnf depth ta
@@ -322,7 +322,7 @@ constant `true`, by `rfl`. -/
 /-- Twin of `propIrrel` (task #168): the hoisted `Prop`-branch test
 with both head-symbol arms.  Ungated since 2026-09-06 — the readers
 run in both modes, so this body takes no `CheckMode` at all. -/
-def propIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md] def propIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   if notProofFast fe.find? a || notProofFast fe.find? b then
     pure false
@@ -735,7 +735,7 @@ def iotaArityOk (fe : FEnv md) (e : Expr md) : Bool :=
   | _ => false
 
 /-- Twin of `iotaRec`. -/
-def iotaRecI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize mode md] def iotaRecI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (Option (Expr md)) := do
   match Expr.getAppFn e with
   | .const c us => do
@@ -1109,7 +1109,7 @@ mutual
 returned as `.next` (an ι reduct with no argument left over included), its
 answers as `.done`; the nested calls (an ι reduct or a peeled body with
 arguments left over) still call `k`. -/
-def whnfAppR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md] def whnfAppR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) :
     (Expr md) → List (Expr md) → (CheckCM md) (LoopStep (Expr md))
   | v, [] => pure (.done v)
@@ -1143,7 +1143,7 @@ decreasing_by
     | (apply Prod.Lex.right' <;> simp)
 
 /-- `betaPeelI`'s twin for the executed loop (see `whnfAppR`). -/
-def betaPeelR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md] def betaPeelR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) :
     (Expr md) → List (Expr md) → List (Expr md) → (CheckCM md) (LoopStep (Expr md))
   | t, acc, [] => do
@@ -1251,7 +1251,7 @@ end
 
 /-- `whnfCoreStepI`'s twin for the executed loop: the projection's tail
 call returns `.next`, the application case is `whnfAppR`'s. -/
-def whnfCoreStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md] def whnfCoreStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) :
     (CheckCM md) (LoopStep (Expr md)) := do
     match e with
@@ -1317,7 +1317,7 @@ theorem whnfCoreStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
 
 /-- `whnfCoreLoopI`'s executed form: the step's twin, then a self tail
 call (a loop in the emitted C). -/
-def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize mode md] def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _ => throw (.internal "fuel exhausted: whnfCore loop")
   | n + 1, e => do
@@ -1337,7 +1337,7 @@ def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 
 /-- Twin of `whnfCoreBody`: the head-normalization loop at its own step
 budget. -/
-def whnfCoreBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize mode md] def whnfCoreBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => whnfCoreLoopI mode r fe depth whnfCoreLoopFuel e
 
 /-- Application-inference spine loop (task #50): walk the raw
@@ -1347,7 +1347,7 @@ substituted once per peeled group.  A non-syntactic telescope step
 substitutes and normalizes, exactly like the chained `inferBody`
 recursion (`IxCK/Kernel/Verify/BetaSpine.lean` proves the
 identification). -/
-def inferSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize md] def inferSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     (Expr md) → Array (Expr md) → List (Expr md) → (CheckCM md) (Expr md)
   | ty, acc, [] => instListRevM ty acc
   | ty, acc, a :: rest => do
@@ -1401,7 +1401,7 @@ only `pwBit_ne_zero_of_isNever`.
 above — and at `.trusted` it is `true`: the per-argument
 certificate at an internal inference is a certificate family
 (official's `infer_only` runs none), skipped wholesale. -/
-def inferSpineIOI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize mode md] def inferSpineIOI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     (Expr md) → Array (Expr md) → List (Expr md) → (CheckCM md) (Expr md)
   | ty, acc, [] => instListRevM ty acc
   | ty, acc, a :: rest => do
@@ -1447,7 +1447,7 @@ def whnfLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 
 /-- `whnfStepI`'s twin for the executed loop (both calls of `k` are tail
 calls). -/
-def whnfStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize md] def whnfStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (LoopStep (Expr md)) := do
   let e₁ ← r.whnfCore depth e
   match ← reduceNatI r fe depth e₁ with
@@ -1472,7 +1472,7 @@ theorem whnfStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     cases o' <;> simp [LoopStep.run]
 
 /-- `whnfLoopI`'s executed form: the step's twin, then a self tail call. -/
-def whnfLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize md] def whnfLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _ => throw (.internal "fuel exhausted: whnf loop")
   | n + 1, e => do
@@ -1491,7 +1491,7 @@ def whnfLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     cases s <;> rfl
 
 /-- Twin of `whnfBody`. -/
-def whnfBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize md] def whnfBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => whnfLoopI r fe depth whnfLoopFuel e
 
 /-- Twin of `ensureSort` (returns the level; no readback needed). -/
@@ -1528,7 +1528,7 @@ intermediate `∀`-node inferences of the chained body are
 value-determined by the peel phase's domain sorts and the leaf phase's
 body-type sort and cannot fail (task #100 stage 6: the per-level
 λ-annotation re-check is gone with the stored annotations). -/
-def inferLamsOutI (d : Nat) :
+@[specialize mode md] def inferLamsOutI (d : Nat) :
     List (InferLamEntry md) → Nat → Expr md → PropWhen → (CheckCM md) (Expr md)
   | [], _j, cur, _prevPw => pure cur
   | (tyo, mb) :: rest, j, cur, prevPw => do
@@ -1550,7 +1550,7 @@ sort-checked here — the spec's codomain check (`inferBody`'s `.lam`
 clause), which fires at the innermost binder of a λ-chain, i.e.
 exactly when the peel stops on a non-λ residual.  The guard is the
 same one the spec uses, on the same term. -/
-def inferLamsLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize mode md] def inferLamsLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (InferLamEntry md)) : (CheckCM md) (Expr md) := do
   let ob ← instListRevM t fvs
   let bt ← r.infer (d + k) ob
@@ -1593,7 +1593,7 @@ def inferLamsLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
 domain to be a type on the way in.  `k` counts the opened binders
 (`≥ 1`: the caller peels the first binder inline), `fvs` their free
 variables innermost-first. -/
-def inferLamsI (r : CoreFnsI md) (d : Nat) :
+@[specialize mode md] def inferLamsI (r : CoreFnsI md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (InferLamEntry md) → (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
     match t with
@@ -1624,7 +1624,7 @@ datum — the chain the annotation loop already folds
 `.imax u v` is new each time) and then walked `zeronessOf` down the
 growing right spine: `O(k²)` in the telescope depth `k`, and it was
 90 % of the check phase on a ∀ chain of 40 000 binders. -/
-def inferPisOutI : List (Level × PropWhen) → Level → PropWhen →
+@[specialize mode md] def inferPisOutI : List (Level × PropWhen) → Level → PropWhen →
     (CheckCM md) Level
   | [], v, _pv => pure v
   | (u, pw) :: rest, v, pv => do
@@ -1639,7 +1639,7 @@ def inferPisOutI : List (Level × PropWhen) → Level → PropWhen →
 
 /-- Leaf phase of `inferPisI`: bulk-open the residual body, infer its
 sort, then fold the domain sorts outward. -/
-def inferPisLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize mode md] def inferPisLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (Level × PropWhen)) : (CheckCM md) (Expr md) := do
   let ob ← instListRevM t fvs
   let bt ← r.infer (d + k) ob
@@ -1655,7 +1655,7 @@ its codomain sort — the stored annotation is not read): peel the raw
 ∀-chain, checking each opened domain to be a type on the way in and
 accumulating its sort, infer the bulk-opened leaf's sort once, and
 fold `imax` outward. -/
-def inferPisI (r : CoreFnsI md) (d : Nat) :
+@[specialize mode md] def inferPisI (r : CoreFnsI md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (Level × PropWhen) →
       (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
@@ -1674,7 +1674,7 @@ def inferPisI (r : CoreFnsI md) (d : Nat) :
   | 0, t, k, fvs, stk => inferPisLeafI mode r d t k fvs stk
 
 /-- Twin of `inferBody`. -/
-def inferBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize mode md] def inferBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => do
     match e with
     | .sort u => do
@@ -1778,7 +1778,7 @@ clone to drift: the two bodies differ in one clause by construction.
 Recursion grade is the record's: the knot ties this body to
 `CoreFnsI.ioView`, so `r.infer` here is the io slot one level down —
 the grade propagates exactly as official's `infer_only` does. -/
-def inferBodyIOI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize mode md] def inferBodyIOI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => do
     match e with
     | .app _ _ => do
@@ -2007,7 +2007,7 @@ def defeqLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 call and returns `.next`; every answer returns `.done`.  The structural
 clauses (both sides in weak-head normal form, no unfolding) are
 `defeqStepI`'s text, verbatim, under `.done`. -/
-def defeqStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (pi : Bool) (a b : Expr md) :
+@[specialize mode md] def defeqStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (pi : Bool) (a b : Expr md) :
     (CheckCM md) (DefeqStep md) := do
     if a == b then pure (.done true) else
     let bt ← pure (Expr.isBoolTrue b)
@@ -2217,7 +2217,7 @@ theorem defeqStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
         cases o <;> loop_factor_close
 
 /-- `defeqLoopI`'s executed form: the step's twin, then a self tail call. -/
-def defeqLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize mode md] def defeqLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     Nat → Bool → Expr md → Expr md → (CheckCM md) Bool
   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq loop")
   | fl + 1, pi, a, b => do
@@ -2237,7 +2237,7 @@ def defeqLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 
 
 /-- Twin of `defeqBody`. -/
-def defeqBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → Expr md → (CheckCM md) Bool :=
+@[specialize mode md] def defeqBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → Expr md → (CheckCM md) Bool :=
   fun depth a b => defeqLoopI mode r fe depth defeqLoopFuel true a b
 
 /-- Twin of `isPropType`. -/
@@ -2321,7 +2321,7 @@ def annotatePisPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr md
 
 /-- Leaf phase of `annotatePisI`: bulk-open and annotate the residual
 body, then rebuild outward. -/
-def annotatePisLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize md] def annotatePisLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (AnnotBinderEntry md)) : (CheckCM md) (Expr md) := do
   let to ← instListRevM t fvs
   let leaf' ← r.annotate (d + k) to
@@ -2334,7 +2334,7 @@ def annotatePisLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k
 case): peel the raw ∀-chain, annotating each opened domain on the way
 in.  `k ≥ 1` counts the opened binders (first binder peeled inline by
 the caller), `fvs` their free variables innermost-first. -/
-def annotatePisI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+@[specialize md] def annotatePisI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (AnnotBinderEntry md) → (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
     match t with
@@ -2370,7 +2370,7 @@ def annotateLamsPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr m
 
 /-- Leaf phase of `annotateLamsI` (as `annotatePisLeafI`, rebuilding
 λ-nodes). -/
-def annotateLamsLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize md] def annotateLamsLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (AnnotBinderEntry md)) : (CheckCM md) (Expr md) := do
   let to ← instListRevM t fvs
   let leaf' ← r.annotate (d + k) to
@@ -2381,7 +2381,7 @@ def annotateLamsLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (
 
 /-- λ-telescope annotation loop (task #72; `annotateBodyI`'s lam
 case). -/
-def annotateLamsI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+@[specialize md] def annotateLamsI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (AnnotBinderEntry md) → (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
     match t with
@@ -2395,7 +2395,7 @@ def annotateLamsI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
   | 0, t, k, fvs, stk => annotateLamsLeafI r fe d t k fvs stk
 
 /-- Twin of `annotateBody`. -/
-def annotateBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize md] def annotateBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => do
     match e with
     | .bvar _ => pure e
@@ -2532,7 +2532,7 @@ is the verified core the capstones are stated about, and
 function at the other mode.  The mode-parametric simulation tower
 (`IxCK/Kernel/Verify/Cached/*`) is stated at `coreKnotI mode` under
 `hμ : mode.verifiedChecks = true`. -/
-def coreKnotI (fe : FEnv md) : Nat → CoreFnsI md
+@[specialize mode md] def coreKnotI (fe : FEnv md) : Nat → CoreFnsI md
   | 0 =>
     { whnfCore := fun _ _ => throw (.internal "fuel exhausted: whnfCore")
       whnf := fun _ _ => throw (.internal "fuel exhausted: whnf")

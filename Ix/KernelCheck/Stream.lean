@@ -150,17 +150,14 @@ inductive PreRead where
   | defn (cv : CVal .anon) (value : CExpr .anon)
       (kind : Ix.DefKind) (safety : Ix.DefinitionSafety)
 
-/-- Pre-read a record against an empty `State .anon` when its `Expr .anon`
-construction is independent of prior records' state. A single definition
-whose lowering reads the state (`needsState`) is pre-read up to its header and
-value, lowered at its turn. Returns `none` only for records whose expression
-construction depends on `st` otherwise (inductive blocks needing the
-in-process model, or mutual definition blocks with a member whose lowering
-reads the state). -/
-def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Option PreRead :=
+/-- Pre-read a record against an empty `State .anon` and a shared cross-declaration
+`InternCache .anon` when its `Expr .anon` construction is independent of prior
+records' state. -/
+def preReadRecordWith (cx : Ctx .anon) (ic : InternCache .anon) (address : Address)
+    (c : Ixon.Constant) : Option PreRead :=
   match c.info with
   | .defn d =>
-    match readRecord cx {} address c with
+    match readRecordWithIntern cx ic {} address c with
     | .error e => some (.ready (.error e))
     | .ok rd =>
       match rd.decls[0]? with
@@ -173,7 +170,7 @@ def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Opt
       | _ => some (.ready (.ok rd))
   | .muts ms =>
     if ms.any (fun | .indc _ => true | _ => false) then
-      match readRecord cx {} address c with
+      match readRecordWithIntern cx ic {} address c with
       | .ok rd =>
         if rd.blocks.all fun (_, b) => !Ix.Kernel.Frontend.InModel.wants b then
           some (.ready (.ok rd))
@@ -181,7 +178,7 @@ def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Opt
           none
       | .error _ => none
     else if ms.all (fun | .defn _ => true | _ => false) then
-      match readRecord cx {} address c with
+      match readRecordWithIntern cx ic {} address c with
       | .error e => some (.ready (.error e))
       | .ok rd =>
         -- `needsState` member by member: the heights by the member's index
@@ -198,20 +195,35 @@ def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Opt
             | _ => false
         if needsSt then none else some (.ready (.ok rd))
     else
-      some (.ready (readRecord cx {} address c))
+      some (.ready (readRecordWithIntern cx ic {} address c))
   | _ =>
-    some (.ready (readRecord cx {} address c))
+    some (.ready (readRecordWithIntern cx ic {} address c))
 
-/-- Pre-read a chunk of decoded records in a worker task, keeping a decoded
-record only where the check loop still reads it: when its pre-read gave up,
-and for a tier record (the tier reader reads it). Every other decoded record
-is freed with its chunk. -/
-def preReadChunk (cx : Ctx .anon)
+/-- Pre-read a record against an empty `State .anon` when its `Expr .anon`
+construction is independent of prior records' state. A single definition
+whose lowering reads the state (`needsState`) is pre-read up to its header and
+value, lowered at its turn. Returns `none` only for records whose expression
+construction depends on `st` otherwise (inductive blocks needing the
+in-process model, or mutual definition blocks with a member whose lowering
+reads the state). -/
+def preReadRecord (cx : Ctx .anon) (address : Address) (c : Ixon.Constant) : Option PreRead :=
+  preReadRecordWith cx (InternCache.seedRoles .anon) address c
+
+/-- Pre-read a chunk of decoded records in a worker task against a shared
+`InternCache`, keeping a decoded record only where the check loop still reads
+it: when its pre-read gave up, and for a tier record (the tier reader reads
+it). Every other decoded record is freed with its chunk. -/
+def preReadChunkWith (cx : Ctx .anon) (ic : InternCache .anon)
     (chunk : Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) :
     Array (Address × Option PreRead × Option Ixon.Constant) :=
   chunk.map fun (address, c, _, _) =>
-    let pr := preReadRecord cx address c
+    let pr := preReadRecordWith cx ic address c
     (address, pr, if pr.isNone || Ix.Kernel.Admission.isTierInfo c.info then some c else none)
+
+def preReadChunk (cx : Ctx .anon)
+    (chunk : Array (Address × Ixon.Constant × Ixon.Constant × (Bool × Bool))) :
+    Array (Address × Option PreRead × Option Ixon.Constant) :=
+  preReadChunkWith cx (InternCache.seedRoles .anon) chunk
 
 /-- A streaming load: the environment without its records, the setup over
 the skeletons, the decoded records the pre-read could not read ahead (the
@@ -311,9 +323,11 @@ def loadEnv (env : Ixon.Env) (table : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   let s := setup store (blobs[·]?) table pre hints.lookup (literalFlags := some litFlags)
   log s!"setup: {s.ordered.size} primary records, {s.cx.index.recs.size} recursors indexed"
   -- `markPersistent` is `unsafe`: a persistent object is never freed.
+  let ic := InternCache.ofStore s.cx s.store
   let s ← if persistent then unsafe Runtime.markPersistent s else pure s
+  let ic ← if persistent then unsafe Runtime.markPersistent ic else pure ic
   if persistent then log "setup marked persistent"
-  let preTasks := chunks.map fun chunk => Task.spawn fun () => preReadChunk s.cx chunk
+  let preTasks := chunks.map fun chunk => Task.spawn fun () => preReadChunkWith s.cx ic chunk
   let mut preReads : Std.HashMap Address PreRead := Std.HashMap.emptyWithCapacity entries.size
   let mut decoded : Std.HashMap Address Ixon.Constant := {}
   for pt in preTasks do

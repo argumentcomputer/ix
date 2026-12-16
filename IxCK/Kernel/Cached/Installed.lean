@@ -93,7 +93,7 @@ structure PendingCheck (md : Mode) where
 
 /-- `checkConstantValC` minus its inference: the syntactic guards and
 the annotation of the type — `installConstantVal`'s cached twin. -/
-def annotConstantValC (fe : FEnv md) (cv : ConstantVal md) :
+@[specialize mode md] def annotConstantValC (fe : FEnv md) (cv : ConstantVal md) :
     (CheckCM md) (ConstantVal md × Expr md) := do
   if (fe.find? cv.name).isSome then
     throw (.invalid msg!"duplicate declaration {cv.name}")
@@ -118,7 +118,7 @@ def annotConstantValC (fe : FEnv md) (cv : ConstantVal md) :
 /-- The value half of `checkDefnValC`/`checkThmValC`/`checkOpaqueValC`
 minus its inference: the guards and the annotation — `installValue`'s
 cached twin. -/
-def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
+@[specialize mode md] def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
     (CheckCM md) (Expr md) := do
   unless Expr.looseBVarsBounded 0 value do
     throw (.invalid msg!"loose bound variable in value of {cvA.name}")
@@ -136,7 +136,7 @@ def annotValC (fe : FEnv md) (cvA : ConstantVal md) (value : Expr md) :
 memo state (`resetC`), the header's and the value's
 install halves; returns the header with its annotated type, that type,
 and the annotated value. -/
-def annotValueC (fe : FEnv md) (cv : ConstantVal md) (value : Expr md) :
+@[specialize mode md] def annotValueC (fe : FEnv md) (cv : ConstantVal md) (value : Expr md) :
     (CheckCM md) (ConstantVal md × Expr md × Expr md) := do
   resetC
   let (cvA, jty) ← annotConstantValC mode fe cv
@@ -193,7 +193,7 @@ First it validates the anchors no use site validates (`Bool.rec`, `And`,
 that declares one whose type is not its specification's
 (`Declaration.anchorMismatch?`) declines here, before anything is
 installed. -/
-def annotDeclStep (ev : Evidences md)
+@[specialize mode md] def annotDeclStep (ev : Evidences md)
     (p : Nat × FEnv md × Array (PendingCheck md)) (pd : Declaration md) :
     StateT (CState md) (Except (CheckError md × Nat)) (Nat × FEnv md × Array (PendingCheck md)) :=
   fun s =>
@@ -291,7 +291,7 @@ flushed memo state: `checkValueGroup`'s inference and conversion calls
 (`IxCK/Kernel/CheckerSplit.lean`) — those of `checkConstantValC` and
 `check{Defn,Thm,Opaque}ValC`, in their order, with their messages — on
 the cached core at the view. -/
-def checkPending (fe : FEnv md) (pc : PendingCheck md) : (CheckCM md) Unit := do
+@[specialize mode md] def checkPending (fe : FEnv md) (pc : PendingCheck md) : (CheckCM md) Unit := do
   flushC
   let fe := fe.restrictTo pc.vis
   let jsty ← (coreKnotI mode fe checkFuel).infer 0 pc.vg.cvA.type
@@ -466,7 +466,7 @@ module holding them would enter every capstone's proof closure. -/
 
 /-- Phase B as a pure walk: every record checked from a fresh memo
 state at `core`, a failure tagged with the record's fold position. -/
-def checkPendingList (fe : FEnv md) : List (PendingCheck md) → (core : CoreConfig := {}) →
+@[specialize mode md] def checkPendingList (fe : FEnv md) : List (PendingCheck md) → (core : CoreConfig := {}) →
     Except (CheckError md × Nat) Unit
   | [], _ => .ok ()
   | pc :: rest, core =>
@@ -538,7 +538,7 @@ task of its own, the verdicts read back in record order. `workers` bounds the
 tasks: `none`, one per 64 records; `some 0`, none (the walk runs on the calling
 thread); `some w`, at most `w`. The bound is a setting, not a function of the
 input, so a host can fit the threads it may cause into its address space. -/
-def checkPendingTasks (fe : FEnv md) (pend : Array (PendingCheck md))
+@[specialize mode md] def checkPendingTasks (fe : FEnv md) (pend : Array (PendingCheck md))
     (workers : Option Nat := none) (core : CoreConfig := {}) :
     Except (CheckError md × Nat) Unit :=
   match workers with

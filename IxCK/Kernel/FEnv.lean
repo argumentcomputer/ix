@@ -64,7 +64,7 @@ loop over the reversed list, so the build takes no native stack per
 constant (the recursion kept one frame per installed constant, about
 170 B: an index of Init+Std's 98,000 constants overflowed a 16 MiB
 stack). Swapped in by `@[csimp]`. -/
-def mkFEnvGoFast (cs : List (ConstantInfo md)) :
+@[specialize md] def mkFEnvGoFast (cs : List (ConstantInfo md)) :
     Nat × Std.HashMap (Key md) (Nat × ConstantInfo md) :=
   cs.reverse.foldl (fun p ci => (p.1 + 1, p.2.insert ci.name (p.1, ci))) (0, ∅)
 
@@ -87,7 +87,7 @@ namespace FEnv
 
 /-- Indexed lookup, bounded by the visibility counter (`= Env.find?` for
 `mkFEnv`, which hides nothing). -/
-def find? (fe : FEnv md) (n : Key md) : Option (ConstantInfo md) :=
+@[specialize md] def find? (fe : FEnv md) (n : Key md) : Option (ConstantInfo md) :=
   match fe.idx[n]? with
   | some (c, ci) => if c < fe.visibleBelow then some ci else none
   | none => none
@@ -102,12 +102,12 @@ def restrictTo (fe : FEnv md) (k : Nat) : FEnv md :=
 The new entry gets the next installation counter, and the visibility
 bound advances with it — so a push is visible to everything checked
 after it and to nothing checked before (task #108). -/
-def push (fe : FEnv md) (ci : ConstantInfo md) : FEnv md :=
+@[specialize md] def push (fe : FEnv md) (ci : ConstantInfo md) : FEnv md :=
   ⟨⟨ci :: fe.env.consts⟩, fe.idx.insert ci.name (fe.visibleBelow, ci),
    fe.visibleBelow + 1⟩
 
 /-- Indexed projection-table lookup (`= Env.findProj?` for `mkFEnv`). -/
-def findProj? (fe : FEnv md) (T : Key md) (i : Nat) : Option (ProjEntry md) :=
+@[specialize md] def findProj? (fe : FEnv md) (T : Key md) (i : Nat) : Option (ProjEntry md) :=
   match fe.find? (projTableName T) with
   | some (.projInfo tbl) => if i < tbl.numFields then some (tbl.entry i) else none
   | _ => none

@@ -784,9 +784,10 @@ def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev
   let seen ← IO.mkRef observed
   let actual ← IO.mkRef tierAddrSet
   let userAxioms ← IO.mkRef ({} : Std.HashSet Address)
+  let ic := InternCache.ofStore cx p.setup.store
   let src : LoopSource (State md) md := {
     view := p.setup.view, init := pure {}, commit := fun st _ rd => st.commit rd,
-    read := fun st a => (p.record a >>= readRecord cx st a).map decorate,
+    read := fun st a => (p.record a >>= readRecordWithIntern cx ic st a).map decorate,
     tier := some fun _ a => tiers[a]?,
     tierAddresses := some tierAddrSet }
   let byProducer := plan.targets.foldl (fun (m : Std.HashMap Address (List Target)) t =>
@@ -870,6 +871,10 @@ private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env)
   let setup ← if cfg.persist && cfg.workers > 1 then
       unsafe Runtime.markPersistent setup
     else pure setup
+  let ic := InternCache.ofStore setup.cx setup.store
+  let ic ← if cfg.persist && cfg.workers > 1 then
+      unsafe Runtime.markPersistent ic
+    else pure ic
   -- Scope `env?`, `recConsumed`, and `toPreRead` inside a nested block so every
   -- reference to decoded `Ixon.Constant`s is dropped before Phase A/B starts.
   let (tiers, observed, tierAddrSet, preReads, fallbackDecoded, preloadErrors) ← do
@@ -910,7 +915,7 @@ private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env)
     let maxTasks := Nat.max 1 cfg.workers
     if maxTasks == 1 || toPreRead.size ≤ 256 then
       for (a, c) in toPreRead do
-        match Benchmarks.Kernel.CheckIxeStream.preReadRecord setup.cx a c with
+        match Benchmarks.Kernel.CheckIxeStream.preReadRecordWith setup.cx ic a c with
         | some pr => preReads := preReads.insert a pr
         | none => fallbackDecoded := fallbackDecoded.insert a c
     else
@@ -923,7 +928,7 @@ private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env)
         let slice := toPreRead.extract lo hi
         Task.spawn fun () =>
           slice.map fun (a, c) =>
-            let pr := Benchmarks.Kernel.CheckIxeStream.preReadRecord cx a c
+            let pr := Benchmarks.Kernel.CheckIxeStream.preReadRecordWith cx ic a c
             (a, pr, if pr.isNone then some c else none)
       for t in tasks do
         for (a, pr?, c?) in t.get do
@@ -966,10 +971,10 @@ private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env)
           | .error e => .error e
         | none =>
           match ss.records[a]? with
-          | some source => readRecord setup.cx ss.st a source
+          | some source => readRecordWithIntern setup.cx ic ss.st a source
           | none =>
             match setup.store[a]? with
-            | some c => readRecord setup.cx ss.st a c
+            | some c => readRecordWithIntern setup.cx ic ss.st a c
             | none => .error (.malformed "record is missing")
     tier := some fun _ a => tiers[a]?
     tierAddresses := some tierAddrSet }

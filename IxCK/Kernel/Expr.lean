@@ -1260,7 +1260,7 @@ them, and owned terms cost a reference-count pair per node — and the
 exclusivity read would then answer `false` at every node
 (`IxCK/Kernel/Exclusive.lean`, "The borrowed-parameter
 requirement"). -/
-def beqGoX (map : Option (BeqMap md)) (a b : @& (Expr md)) : BeqOutX a b :=
+@[specialize md] def beqGoX (map : Option (BeqMap md)) (a b : @& (Expr md)) : BeqOutX a b :=
   match a, b with
   | .bvar i, .bvar j =>
     .mk (if h : i = j then isTrue (by subst h; rfl)
@@ -1352,13 +1352,13 @@ termination_by structural a
 
 /-- The descent's decision, from a fresh state (no table: the first
 shared/shared pair proved equal creates it). -/
-def beqDec (a b : Expr md) : Decidable (a = b) :=
+@[specialize md] def beqDec (a b : Expr md) : Decidable (a = b) :=
   Squash.lift (beqGoX none a b) fun r => r.dec
 
 /-- The executed equality: pointer test, computed-word test, then the
 memoised descent.  The implementation of `beq`; `beqMemo_eq` proves
 it is `decide (a = b)`. -/
-@[inline] def beqMemo (a b : Expr md) : Bool :=
+@[inline, specialize md] def beqMemo (a b : Expr md) : Bool :=
   withPtrEq a b (fun _ => if a.data == b.data && a.hashW == b.hashW then @decide (a = b) (beqDec a b) else false)
     (fun h => by subst h; simp)
 

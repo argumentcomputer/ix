@@ -1143,7 +1143,7 @@ set, i.e. the table the entry was meant to replace.  So the
 accumulator is the algorithm here, and the accumulator is what cannot
 be carried in a type.  DESIGN.md, task #319, records this as the one
 permitted exception and the open question behind it. -/
-def fvarLeavesGoC (acc : List (Nat × Expr md))
+@[specialize md] def fvarLeavesGoC (acc : List (Nat × Expr md))
     (seen : Std.HashMap (Expr md) Unit) (e : Expr md) :
     List (Nat × Expr md) × Std.HashMap (Expr md) Unit :=
   if e.fvarB == 0 then (acc, seen) else
@@ -1172,7 +1172,7 @@ def fvarLeavesC (e : Expr md) : List (Nat × Expr md) :=
 
 /-- Is `(idx, ty)` in the base leaf list?  Compares the annotation
 with `Expr.beq` (pointer-first). -/
-def leafMem : List (Nat × Expr md) → Nat → Expr md → Bool
+@[specialize md] def leafMem : List (Nat × Expr md) → Nat → Expr md → Bool
   | [], _, _ => false
   | (i, t) :: rest, idx, ty =>
     (i == idx && t == ty) || leafMem rest idx ty
@@ -1212,7 +1212,7 @@ the exclusivity read. -/
 
 /-- The leaf-subset walk (the node is past the cutoff: `leavesSubC`
 and `enterLSub` test it). -/
-def leavesSubXP (bl : @& List (Nat × Expr md)) (memo : MemoB0 (leavesSubP bl))
+@[specialize md] def leavesSubXP (bl : @& List (Nat × Expr md)) (memo : MemoB0 (leavesSubP bl))
     (e : @& (Expr md)) (hcut : (e.fvarB == 0) = false) : Squash (ResB0 (leavesSubP bl) e) :=
   match e with
   | .bvar .. => Squash.mk (⟨true, by rw [leavesSubP]; simp [hcut]⟩, memo)
@@ -1272,7 +1272,7 @@ def leavesSubXP (bl : @& List (Nat × Expr md)) (memo : MemoB0 (leavesSubP bl))
     Squash.mk (⟨rs, by rw [leavesSubP]; simp [hcut, ← hs]⟩, memo)
 
 /-- The cached leaf-subset test: the cutoff, then the walk. -/
-def leavesSubC (bl : List (Nat × Expr md)) (e : Expr md) : Bool :=
+@[specialize md] def leavesSubC (bl : List (Nat × Expr md)) (e : Expr md) : Bool :=
   match hcut : e.fvarB == 0 with
   | true => true
   | false => resBool (leavesSubXP bl none e hcut)
