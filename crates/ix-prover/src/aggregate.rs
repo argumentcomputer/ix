@@ -1914,14 +1914,21 @@ fn prepare_host_deferred(
   reservation: Option<&RecordReservation>,
 ) -> Result<HostPrepared<Field>, PrepareFailure> {
   let t0 = Instant::now();
+  let pre_bytes = reservation.map(RecordReservation::bytes);
   let prepared = verifier.prepare_host(record, entry, args)?;
   if let Some(reservation) = reservation {
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
+  let post_bytes = reservation.map(RecordReservation::bytes);
+  if pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| post < pre) {
+    ix_common::release_host_memory();
+  }
   eprintln!(
-    "[lanes] prepare_host {entry} (deferred plan): {:.1}ms (retained {} B)",
+    "[lanes] prepare_host {entry} (deferred plan): {:.1}ms (retained {} B, record {} -> {} B)",
     t0.elapsed().as_secs_f64() * 1_000.0,
     prepared.retained_bytes(),
+    pre_bytes.unwrap_or(0),
+    post_bytes.unwrap_or(0),
   );
   Ok(prepared)
 }
@@ -1935,6 +1942,7 @@ fn prepare_host_with(
   reservation: Option<&RecordReservation>,
 ) -> Result<HostPrepared<Field>, PrepareFailure> {
   let t0 = Instant::now();
+  let pre_bytes = reservation.map(RecordReservation::bytes);
   // A planning error surfaces when the prover plans the record again.
   let cached_plan = prover.plan_record(&record, options, 0).ok();
   let mut prepared = prover.prepare_host(record, entry, args)?;
@@ -1944,10 +1952,16 @@ fn prepare_host_with(
   if let Some(reservation) = reservation {
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
+  let post_bytes = reservation.map(RecordReservation::bytes);
+  if pre_bytes.zip(post_bytes).is_some_and(|(pre, post)| post < pre) {
+    ix_common::release_host_memory();
+  }
   eprintln!(
-    "[lanes] prepare_host {entry}: {:.1}ms (retained {} B)",
+    "[lanes] prepare_host {entry}: {:.1}ms (retained {} B, record {} -> {} B)",
     t0.elapsed().as_secs_f64() * 1_000.0,
     prepared.retained_bytes(),
+    pre_bytes.unwrap_or(0),
+    post_bytes.unwrap_or(0),
   );
   Ok(prepared)
 }
@@ -2430,8 +2444,12 @@ impl Backend for Formal {
     {
       let (consts, blobs) = if let Some(needed) = cached_assumed {
         if uses_params {
-          let (c, b) =
-            crate::lazy_assumed::expand_params_filter(env, (*needed).clone());
+          let roles = self.role_maps(env);
+          let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
+            env,
+            &roles,
+            (*needed).clone(),
+          );
           (Some(Arc::new(c)), Some(b))
         } else {
           (Some(needed), None)
@@ -2439,8 +2457,9 @@ impl Backend for Formal {
       } else if uses_params && crate::lazy_assumed::auto_lazy_assumed_enabled()
       {
         let roles = self.role_maps(env);
-        let (c, b) =
-          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        let (c, b) = crate::lazy_assumed::pure_verify_shard_static_scope(
+          env, &roles, owned,
+        );
         (Some(Arc::new(c)), Some(b))
       } else {
         (None, None)
@@ -2466,8 +2485,9 @@ impl Backend for Formal {
       let advice_bytes = advice.retained_bytes().total();
       let static_scope = if uses_params {
         let roles = self.role_maps(env);
-        let (sc, sb) =
-          crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+        let (sc, sb) = crate::lazy_assumed::pure_verify_shard_static_scope(
+          env, &roles, owned,
+        );
         Some((Arc::new(sc), sb))
       } else {
         None
@@ -2489,8 +2509,9 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
-      let effective_scope =
-        static_scope.as_ref().map_or(scope_constants, |(c, _)| c.len());
+      let effective_scope = static_scope
+        .as_ref()
+        .map_or(scope_constants, |(c, _)| scope_constants.min(c.len()));
       let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         self.systems[0].program().executor().is_native(),
         owned.len(),
@@ -2610,8 +2631,11 @@ impl Backend for Formal {
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
         let (lean_consts, lean_blobs) = if uses_params {
-          let (c, b) =
-            crate::lazy_assumed::expand_params_filter(env, extracted.needed);
+          let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
+            env,
+            &roles,
+            extracted.needed,
+          );
           (c, Some(b))
         } else {
           (extracted.needed, None)
@@ -2754,134 +2778,110 @@ impl Backend for Formal {
             });
           },
         };
-        if !eager_record.output.is_empty() {
-          let charged = bound_eager.charged;
-          drop(eager_record);
-          drop(bound_eager);
-          drop(advice);
-          reservation.release(charged);
-          return Err("verifier returned a value".into());
-        }
-        let roles = self.role_maps(env);
-        let extracted = locator.extract_needed_assumed(
-          program.field(),
-          env,
-          &roles,
-          owned,
-          &eager_record,
-        );
-        // Only discard a completed sound eager execution and pay a second full
-        // native pass when Channel-8 pruning removes more than half of
-        // installed constants.
-        let (lean_consts, lean_blobs) = if uses_params {
-          let (c, b) =
-            crate::lazy_assumed::expand_params_filter(env, extracted.needed);
-          (c, Some(b))
-        } else {
-          (extracted.needed, None)
-        };
-        let closed_count = lean_consts.len();
-        let prune_base = extracted.installed_count;
-        if prune_base > 0
-          && closed_count.saturating_mul(100)
-            < prune_base
-              .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
-        {
-          let demanded_raw = extracted.demanded_raw;
-          let installed_count = extracted.installed_count;
-          drop(eager_record);
-          let eager_exec_bytes =
-            reservation.bytes().saturating_sub(pre_eager_bytes);
-          let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
-          drop(bound_eager);
-          reservation.release(eager_exec_bytes.saturating_add(eager_meta));
-          let bound_lean = bind_advice_with_blobs(
-            program,
-            self.systems[0].program().prepared_advice(),
-            Some(Arc::new(lean_consts)),
-            lean_blobs.as_ref(),
-            Kind::Ixvm,
-            self.ixvm_entry.to_owned(),
-            &args,
-            &advice,
-            reservation,
-            report.clone(),
-          )
-          .map_err(prep_failure)?;
-          let pre_lean_bytes = reservation.bytes();
-          let t_lean = Instant::now();
-          let (lean_res, lean_exec_name) =
-            self.systems[0].program().executor().execute(
-              &bound_lean.hints,
-              &bound_lean.entry,
-              bound_lean.args.clone(),
-              reservation,
+        let (bound_eager, eager_record, eager_exec_name, demand_exec_ms) =
+          if !eager_record.output.is_empty() && uses_params {
+            // Fail-safe fallback if the shard-scoped `VerifyParams` filter ever
+            // omitted a constant needed by `PureVerify`: retry once with the
+            // full transitive `pure_verify_static_scope`.
+            eprintln!(
+              "[lanes] shard static scope rejected (owned={}, scope={effective_scope}); retrying with full static scope",
+              owned.len(),
             );
-          let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
-          let total_exec_ms = demand_exec_ms + lean_exec_ms;
-          match lean_res {
-            Ok(lean_rec) if lean_rec.output.is_empty() => {
-              eprintln!(
-                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
-              );
-              let lean_args = bound_lean.args.clone();
-              let charged = bound_lean.charged;
-              drop(bound_lean);
-              drop(advice);
-              reservation.release(charged);
-              (lean_args, lean_rec)
-            },
-            Err(error) if error.resource.is_some() => {
-              let budget = error.resource.expect("checked");
-              let charged = bound_lean.charged;
-              drop(bound_lean);
-              drop(advice);
-              reservation.release(charged);
-              return Err(resource(budget));
-            },
-            other => {
-              let msg = match other {
-                Ok(rec) => {
-                  drop(rec);
-                  "verifier returned a value".to_owned()
-                },
-                Err(e) => e.to_string(),
-              };
-              let lean_exec_bytes =
-                reservation.bytes().saturating_sub(pre_lean_bytes);
-              let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
-              drop(bound_lean);
-              reservation.release(lean_exec_bytes.saturating_add(lean_meta));
-              eprintln!(
-                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}): {msg}"
-              );
-              let bound_retry = bind_advice(
-                program,
-                self.systems[0].program().prepared_advice(),
-                None,
-                Kind::Ixvm,
-                self.ixvm_entry.to_owned(),
-                &args,
-                &advice,
+            drop(eager_record);
+            let eager_exec_bytes =
+              reservation.bytes().saturating_sub(pre_eager_bytes);
+            let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+            drop(bound_eager);
+            reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+            let roles = self.role_maps(env);
+            let (full_c, full_b) =
+              crate::lazy_assumed::pure_verify_static_scope(env, &roles, owned);
+            let bound_full = bind_advice_with_blobs(
+              program,
+              self.systems[0].program().prepared_advice(),
+              Some(Arc::new(full_c)),
+              Some(&full_b),
+              Kind::Ixvm,
+              self.ixvm_entry.to_owned(),
+              &args,
+              &advice,
+              reservation,
+              report.clone(),
+            )
+            .map_err(prep_failure)?;
+            let t_full = Instant::now();
+            let (full_res, full_exec_name) =
+              self.systems[0].program().executor().execute(
+                &bound_full.hints,
+                &bound_full.entry,
+                bound_full.args.clone(),
                 reservation,
-                report,
-              )
-              .map_err(prep_failure)?;
+              );
+            let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
+            let full_rec = match full_res {
+              Ok(rec) => rec,
+              Err(error) => {
+                let charged = bound_full.charged;
+                drop(bound_full);
+                drop(advice);
+                reservation.release(charged);
+                return Err(match error.resource {
+                  Some(budget) => resource(budget),
+                  None => {
+                    PrepareFailure::Other(format!("execution failed: {error}"))
+                  },
+                });
+              },
+            };
+            if !full_rec.output.is_empty() {
+              let charged = bound_full.charged;
+              drop(full_rec);
+              drop(bound_full);
               drop(advice);
-              self.execute_bound(0, bound_retry, reservation)?
-            },
-          }
-        } else {
+              reservation.release(charged);
+              return Err("verifier returned a value".into());
+            }
+            (
+              bound_full,
+              full_rec,
+              full_exec_name,
+              demand_exec_ms + full_exec_ms,
+            )
+          } else if !eager_record.output.is_empty() {
+            let charged = bound_eager.charged;
+            drop(eager_record);
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(charged);
+            return Err("verifier returned a value".into());
+          } else {
+            (bound_eager, eager_record, eager_exec_name, demand_exec_ms)
+          };
+        // Since `closed_count >= unique(owned).len()` and
+        // `installed_count <= effective_scope`, re-execution (`closed < 50%
+        // installed`) is mathematically impossible once unique owned constants
+        // already cover >= 50% of `effective_scope`. Skip the post-exec
+        // query-table scan and closure completely in that case.
+        let skip_extract = effective_scope > 0
+          && owned.len().saturating_mul(100)
+            >= effective_scope
+              .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
+          && {
+            let unique_owned: FxHashSet<&[u8; 32]> =
+              owned.iter().map(Address::as_bytes).collect();
+            unique_owned.len().saturating_mul(100)
+              >= effective_scope.saturating_mul(
+                crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+              )
+          };
+        if skip_extract {
           let owned_pct = owned
             .len()
             .saturating_mul(100)
-            .checked_div(scope_constants)
+            .checked_div(effective_scope)
             .unwrap_or(100);
           eprintln!(
-            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
-            extracted.demanded_raw,
-            extracted.installed_count,
-            closed_count,
+            "[lanes] self-contained ch8: kept eager (skipped extract, owned={}/{effective_scope}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
             owned.len(),
           );
           let eager_args = bound_eager.args.clone();
@@ -2890,6 +2890,170 @@ impl Backend for Formal {
           drop(advice);
           reservation.release(charged);
           (eager_args, eager_record)
+        } else {
+          let roles = self.role_maps(env);
+          match locator.extract_needed_assumed_if_prunable(
+            program.field(),
+            env,
+            &roles,
+            owned,
+            &eager_record,
+            crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+          ) {
+            crate::lazy_assumed::EagerExtractOutcome::KeepEager {
+              demanded_raw,
+              installed_count,
+              lower_bound_closed,
+            } => {
+              let owned_pct = owned
+                .len()
+                .saturating_mul(100)
+                .checked_div(effective_scope)
+                .unwrap_or(100);
+              eprintln!(
+                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> >={lower_bound_closed} closed (kept eager fast-exit, owned={}/{effective_scope}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
+                owned.len(),
+              );
+              let eager_args = bound_eager.args.clone();
+              let charged = bound_eager.charged;
+              drop(bound_eager);
+              drop(advice);
+              reservation.release(charged);
+              (eager_args, eager_record)
+            },
+            crate::lazy_assumed::EagerExtractOutcome::Prunable(extracted) => {
+              // Only discard a completed sound eager execution and pay a second full
+              // native pass when Channel-8 pruning removes more than half of
+              // installed constants.
+              let (lean_consts, lean_blobs) = if uses_params {
+                let (c, b) =
+                  crate::lazy_assumed::expand_params_filter_with_roles(
+                    env,
+                    &roles,
+                    extracted.needed,
+                  );
+                (c, Some(b))
+              } else {
+                (extracted.needed, None)
+              };
+              let closed_count = lean_consts.len();
+              let prune_base = extracted.installed_count;
+              if prune_base > 0
+                && closed_count.saturating_mul(100)
+                  < prune_base.saturating_mul(
+                    crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+                  )
+              {
+                let demanded_raw = extracted.demanded_raw;
+                let installed_count = extracted.installed_count;
+                drop(eager_record);
+                let eager_exec_bytes =
+                  reservation.bytes().saturating_sub(pre_eager_bytes);
+                let eager_meta =
+                  bound_eager.charged.saturating_sub(advice_bytes);
+                drop(bound_eager);
+                reservation
+                  .release(eager_exec_bytes.saturating_add(eager_meta));
+                let bound_lean = bind_advice_with_blobs(
+                  program,
+                  self.systems[0].program().prepared_advice(),
+                  Some(Arc::new(lean_consts)),
+                  lean_blobs.as_ref(),
+                  Kind::Ixvm,
+                  self.ixvm_entry.to_owned(),
+                  &args,
+                  &advice,
+                  reservation,
+                  report.clone(),
+                )
+                .map_err(prep_failure)?;
+                let pre_lean_bytes = reservation.bytes();
+                let t_lean = Instant::now();
+                let (lean_res, lean_exec_name) =
+                  self.systems[0].program().executor().execute(
+                    &bound_lean.hints,
+                    &bound_lean.entry,
+                    bound_lean.args.clone(),
+                    reservation,
+                  );
+                let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+                let total_exec_ms = demand_exec_ms + lean_exec_ms;
+                match lean_res {
+                  Ok(lean_rec) if lean_rec.output.is_empty() => {
+                    eprintln!(
+                      "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
+                    );
+                    let lean_args = bound_lean.args.clone();
+                    let charged = bound_lean.charged;
+                    drop(bound_lean);
+                    drop(advice);
+                    reservation.release(charged);
+                    (lean_args, lean_rec)
+                  },
+                  Err(error) if error.resource.is_some() => {
+                    let budget = error.resource.expect("checked");
+                    let charged = bound_lean.charged;
+                    drop(bound_lean);
+                    drop(advice);
+                    reservation.release(charged);
+                    return Err(resource(budget));
+                  },
+                  other => {
+                    let msg = match other {
+                      Ok(rec) => {
+                        drop(rec);
+                        "verifier returned a value".to_owned()
+                      },
+                      Err(e) => e.to_string(),
+                    };
+                    let lean_exec_bytes =
+                      reservation.bytes().saturating_sub(pre_lean_bytes);
+                    let lean_meta =
+                      bound_lean.charged.saturating_sub(advice_bytes);
+                    drop(bound_lean);
+                    reservation
+                      .release(lean_exec_bytes.saturating_add(lean_meta));
+                    eprintln!(
+                      "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms/{eager_exec_name}, lean={lean_exec_ms:.1}ms/{lean_exec_name}): {msg}"
+                    );
+                    let bound_retry = bind_advice(
+                      program,
+                      self.systems[0].program().prepared_advice(),
+                      None,
+                      Kind::Ixvm,
+                      self.ixvm_entry.to_owned(),
+                      &args,
+                      &advice,
+                      reservation,
+                      report,
+                    )
+                    .map_err(prep_failure)?;
+                    drop(advice);
+                    self.execute_bound(0, bound_retry, reservation)?
+                  },
+                }
+              } else {
+                let owned_pct = owned
+                  .len()
+                  .saturating_mul(100)
+                  .checked_div(scope_constants)
+                  .unwrap_or(100);
+                eprintln!(
+                  "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms/{eager_exec_name}, total={demand_exec_ms:.1}ms)",
+                  extracted.demanded_raw,
+                  extracted.installed_count,
+                  closed_count,
+                  owned.len(),
+                );
+                let eager_args = bound_eager.args.clone();
+                let charged = bound_eager.charged;
+                drop(bound_eager);
+                drop(advice);
+                reservation.release(charged);
+                (eager_args, eager_record)
+              }
+            },
+          }
         }
       }
     };

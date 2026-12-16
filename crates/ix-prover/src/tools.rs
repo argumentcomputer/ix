@@ -274,10 +274,18 @@ fn bind_and_run(
         &mut report,
       )
       .map_err(bind_error)?;
+      let cached_roles: std::cell::OnceCell<crate::lazy_assumed::RoleMaps> =
+        std::cell::OnceCell::new();
+      let role_maps = || {
+        cached_roles
+          .get_or_init(|| crate::lazy_assumed::RoleMaps::extract(env.env()))
+      };
       if let Some(needed) = cached_assumed {
         let (consts, blobs) = if uses_params {
-          let (c, b) = crate::lazy_assumed::expand_params_filter(
+          let roles = role_maps();
+          let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
             env.env(),
+            roles,
             (*needed).clone(),
           );
           (Arc::new(c), Some(b))
@@ -312,16 +320,21 @@ fn bind_and_run(
       // upfront into `VerifyParams`. Self-contained `Check` claims have no
       // assumptions to prune further and run in a single sound pass.
       let static_scope = if uses_params {
-        let roles = crate::lazy_assumed::RoleMaps::extract(env.env());
-        let roots: Vec<Address> = match leaf {
-          Leaf::Check(target) => vec![target.clone()],
-          Leaf::Shard(_) => owned.clone(),
+        let roles = role_maps();
+        let (sc, sb) = match leaf {
+          Leaf::Check(target) => crate::lazy_assumed::pure_verify_static_scope(
+            env.env(),
+            roles,
+            std::slice::from_ref(target),
+          ),
+          Leaf::Shard(_) => {
+            crate::lazy_assumed::pure_verify_shard_static_scope(
+              env.env(),
+              roles,
+              &owned,
+            )
+          },
         };
-        let (sc, sb) = crate::lazy_assumed::pure_verify_static_scope(
-          env.env(),
-          &roles,
-          &roots,
-        );
         Some((Arc::new(sc), sb))
       } else {
         None
@@ -441,8 +454,9 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
-      let effective_scope =
-        static_scope.as_ref().map_or(scope_constants, |(c, _)| c.len());
+      let effective_scope = static_scope
+        .as_ref()
+        .map_or(scope_constants, |(c, _)| scope_constants.min(c.len()));
       let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         program.executor().is_native(),
         owned.len(),
@@ -470,11 +484,11 @@ fn bind_and_run(
             ran: eager_ran,
           });
         }
-        let roles = crate::lazy_assumed::RoleMaps::extract(env.env());
+        let roles = role_maps();
         let extracted = locator.extract_needed_assumed_demand(
           program.checked().field(),
           env.env(),
-          &roles,
+          roles,
           &owned,
           &demand_rec,
         );
@@ -484,7 +498,7 @@ fn bind_and_run(
           let eager_extracted = locator.extract_needed_assumed(
             program.checked().field(),
             env.env(),
-            &roles,
+            roles,
             &owned,
             &eager_rec,
           );
@@ -497,8 +511,9 @@ fn bind_and_run(
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
         let (lean_consts, lean_blobs) = if uses_params {
-          let (c, b) = crate::lazy_assumed::expand_params_filter(
+          let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
             env.env(),
+            roles,
             extracted.needed,
           );
           (c, Some(b))
@@ -618,6 +633,43 @@ fn bind_and_run(
       let t_demand = Instant::now();
       let (eager_rec, eager_ran) = run(program, &bound_eager)?;
       let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+      let (mut bound_eager, eager_rec, eager_ran, demand_exec_ms) =
+        if !eager_rec.output.is_empty()
+          && uses_params
+          && matches!(leaf, Leaf::Shard(_))
+        {
+          eprintln!(
+            "[ix-prover] shard static scope rejected (owned={}, scope={effective_scope}); retrying with full static scope",
+            owned.len(),
+          );
+          drop(eager_rec);
+          drop(bound_eager);
+          let roles = role_maps();
+          let (full_c, full_b) = crate::lazy_assumed::pure_verify_static_scope(
+            env.env(),
+            roles,
+            &owned,
+          );
+          let bound_full = bind_advice_with_blobs(
+            program.checked(),
+            program.prepared_advice(),
+            Some(Arc::new(full_c)),
+            Some(&full_b),
+            Kind::Ixvm,
+            IXVM_ENTRY.to_owned(),
+            &args,
+            &advice,
+            &Uncharged,
+            report.clone(),
+          )
+          .map_err(bind_error)?;
+          let t_full = Instant::now();
+          let (full_rec, full_ran) = run(program, &bound_full)?;
+          let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
+          (bound_full, full_rec, full_ran, demand_exec_ms + full_exec_ms)
+        } else {
+          (bound_eager, eager_rec, eager_ran, demand_exec_ms)
+        };
       if !eager_rec.output.is_empty() {
         bound_eager
           .report
@@ -630,17 +682,84 @@ fn bind_and_run(
           ran: eager_ran,
         });
       }
-      let roles = crate::lazy_assumed::RoleMaps::extract(env.env());
-      let extracted = locator.extract_needed_assumed(
+      let skip_extract = effective_scope > 0
+        && owned.len().saturating_mul(100)
+          >= effective_scope
+            .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
+        && {
+          let unique_owned: std::collections::HashSet<&[u8; 32]> =
+            owned.iter().map(Address::as_bytes).collect();
+          unique_owned.len().saturating_mul(100)
+            >= effective_scope
+              .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
+        };
+      if skip_extract {
+        eprintln!(
+          "[ix-prover] self-contained ch8: kept eager (skipped extract, owned={}/{effective_scope}, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+          owned.len(),
+        );
+        bound_eager
+          .report
+          .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+        bound_eager.report.insert("ch8_lean_exec_ms".into(), json!(0.0));
+        bound_eager
+          .report
+          .insert("ch8_total_exec_ms".into(), json!(demand_exec_ms));
+        return Ok(ExecutedRequest {
+          entry: bound_eager.entry,
+          args: bound_eager.args,
+          report: bound_eager.report,
+          record: eager_rec,
+          ran: eager_ran,
+        });
+      }
+      let roles = role_maps();
+      let extracted = match locator.extract_needed_assumed_if_prunable(
         program.checked().field(),
         env.env(),
-        &roles,
+        roles,
         &owned,
         &eager_rec,
-      );
+        crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT,
+      ) {
+        crate::lazy_assumed::EagerExtractOutcome::KeepEager {
+          demanded_raw,
+          installed_count,
+          lower_bound_closed,
+        } => {
+          eprintln!(
+            "[ix-prover] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> >={lower_bound_closed} closed (kept eager fast-exit, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+          );
+          bound_eager
+            .report
+            .insert("ch8_demand_exec_ms".into(), json!(demand_exec_ms));
+          bound_eager.report.insert("ch8_lean_exec_ms".into(), json!(0.0));
+          bound_eager
+            .report
+            .insert("ch8_total_exec_ms".into(), json!(demand_exec_ms));
+          bound_eager
+            .report
+            .insert("ch8_demanded_raw".into(), json!(demanded_raw));
+          bound_eager
+            .report
+            .insert("ch8_installed_count".into(), json!(installed_count));
+          bound_eager
+            .report
+            .insert("ch8_closed_count".into(), json!(lower_bound_closed));
+          return Ok(ExecutedRequest {
+            entry: bound_eager.entry,
+            args: bound_eager.args,
+            report: bound_eager.report,
+            record: eager_rec,
+            ran: eager_ran,
+          });
+        },
+        crate::lazy_assumed::EagerExtractOutcome::Prunable(e) => e,
+      };
       let (lean_consts, lean_blobs) = if uses_params {
-        let (c, b) = crate::lazy_assumed::expand_params_filter(
+        let (c, b) = crate::lazy_assumed::expand_params_filter_with_roles(
           env.env(),
+          roles,
           extracted.needed,
         );
         (c, Some(b))
