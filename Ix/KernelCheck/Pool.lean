@@ -44,10 +44,14 @@ open Benchmarks.Kernel.CheckIxeStep
 
 /-! ## Phase A -/
 
-/-- What one declaration installed during Phase A: the constants it prepended
-to `fe.env.consts`, and the slice `[pendStart, pendStop)` of `pend` it recorded. -/
+/-- What one declaration installed during Phase A: the half-open slice
+`[startIdx, stopIdx)` of constants it appended (in installation order, indexing
+`fe.env.consts.toArray.reverse`), and the slice `[pendStart, pendStop)` of
+`pend` it recorded. Storing index bounds instead of duplicating `ConstantInfo`
+list cells avoids a ~1.5 GiB copy of the installed environment. -/
 structure InstalledDecl (md : Ix.Kernel.Mode := .anon) where
-  consts : List (Ix.Kernel.ConstantInfo md) := []
+  startIdx : Nat := 0
+  stopIdx : Nat := 0
   pendStart : Nat := 0
   pendStop : Nat := 0
 
@@ -95,9 +99,9 @@ def installDecls (ev : Ix.Kernel.Evidences md) (pendOffset : Nat) (recordDecls :
     match stepFn (pos, fe, pend) d cs with
     | .ok ((pos', fe', pend'), cs') =>
       let decls := if recordDecls then
-          let added := fe'.env.consts.take (fe'.visibleBelow - oldLen)
           let pStop := pendOffset + pend'.size
-          decls.push { consts := added, pendStart := pStart, pendStop := pStop }
+          decls.push { startIdx := oldLen, stopIdx := fe'.visibleBelow,
+                       pendStart := pStart, pendStop := pStop }
         else decls
       installDecls ev pendOffset recordDecls allowUserAxioms pos' fe' pend' decls cs' rest
     | .error (e, _) => (pos + 1, Ix.Kernel.mkFEnv before, recorded, decls, cs.reset, some e)
@@ -139,6 +143,7 @@ def checkedLogicalEnv (fe : Ix.Kernel.FEnv md) (failures : Nat)
   let installedDecls : Std.HashMap Address (Array (InstalledDecl md)) :=
     installedLog.foldl (init := Std.HashMap.emptyWithCapacity installedLog.size)
       fun m (a, ds) => m.insert a ds
+  let constArr := fe.env.consts.toArray.reverse
   let mut consts : List (Ix.Kernel.ConstantInfo md) := []
   for a in ran do
     for d in installedDecls.getD a #[] do
@@ -148,7 +153,9 @@ def checkedLogicalEnv (fe : Ix.Kernel.FEnv md) (failures : Nat)
           failed := true
       if failed then
         break
-      consts := d.consts ++ consts
+      for idx in [d.startIdx : d.stopIdx] do
+        if h : idx < constArr.size then
+          consts := constArr[idx] :: consts
   return Ix.Kernel.mkFEnv ⟨consts⟩
 
 /-! ## Phase B -/
@@ -221,14 +228,15 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
     (tier : Option (TierHook σ (Checker md) md) := none)
     (allowUserAxioms : Bool := false)
     (persist : Bool := true)
-    (core : Ix.Kernel.Cached.CoreConfig := {}) :
+    (core : Ix.Kernel.Cached.CoreConfig := {})
+    (onPhaseADone : Bool → IO Unit := fun _ => pure ()) :
     IO (LoopOutcome Unit) := do
   let some slot0 := slots[0]? | throw (IO.userError "check-ixe: the pool needs a worker")
-  -- phase A: what each record's rows will carry besides the verdict
-  let times ← IO.mkRef (Std.HashMap.emptyWithCapacity addresses.size : Std.HashMap Address (Nat × Nat))
+  -- phase A: capture emitted rows directly in a flat array (no materialized
+  -- `views` or `times` maps retained across Phase B)
+  let phaseARows ← IO.mkRef (Array.mkEmpty addresses.size : Array Row)
   let readErrors ← IO.mkRef ({} : Std.HashMap Address ReadError)
   let recOwner ← IO.mkRef ({} : Std.HashMap Address Address)
-  let views ← IO.mkRef (Std.HashMap.emptyWithCapacity addresses.size : Std.HashMap Address RecordView)
   let tA ← IO.monoMsNow
   let st ← src.init
   let mut tierReads : Std.HashMap Address (Except ReadError (Ix.Kernel.Tier.TierDecl md) × Nat) := {}
@@ -246,9 +254,6 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
         if let some res := res? then
           let readMicros := ((← IO.monoNanosNow) - r0) / 1000
           tierReads := tierReads.insert address (res, readMicros)
-          if let some v := src.view address then
-            let v' := if res.isOk then let d := v.deps (); { v with deps := fun _ => d } else v
-            views.modify (·.insert address v')
   let tierAddrSet : Std.HashSet Address :=
     tierReads.fold (fun s a _ => s.insert a) {}
   let tierHookA : Option (TierHook σ (Installer md) md) :=
@@ -266,8 +271,11 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
     (Installer.stepRecord ev needDecls allowUserAxioms) startInstaller
     names addresses skip
     (emit := fun row =>
-      unless tierReads.contains row.address do
-        times.modify (·.insert row.address (row.micros, row.readMicros)))
+      match tierReads[row.address]? with
+      | some (_, readMicros) =>
+        phaseARows.modify (·.push { row with readMicros })
+      | none =>
+        phaseARows.modify (·.push row))
     (before := fun a => do slot0.set (some (a, ← IO.monoMsNow)))
     (after := slot0.set none)
     (progress := fun i o => progress i o.counts)
@@ -276,21 +284,28 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
       onRead a reading micros)
     (tier := tierHookA)
     (onView := fun a v => do
-      for r in v.recs do recOwner.modify (·.insert r a)
-      views.modify (·.insert a v))
+      for r in v.recs do recOwner.modify (·.insert r a))
+    (skipTierExec := true)
   let inst := installed.checker
-  log s!"phase A: {installed.counts.toList} (accept: installed), {inst.pend.size} checks recorded, \
-    {inst.fe.visibleBelow} constants, in {(← IO.monoMsNow) - tA} ms"
-  -- phase B: the workers share the installed environment and the checks
-  let tM ← IO.monoMsNow
-  -- the memo state is only a cache; only the worker-shared inputs are marked
-  -- persistent (`markPersistent` is `unsafe` because a persistent object is never freed)
+  let phaseACounts := installed.counts
+  let phaseAReasons := installed.reasons
+  let phaseAFailed := installed.failed
+  let phaseADeferred := installed.deferredTier
   let fe := inst.fe
   let pend := inst.pend
   let owners := inst.owners
   let installErrors := inst.installErrors
   let installedCount := inst.installedCount
   let installedLog := inst.installedLog
+  log s!"phase A: {phaseACounts.toList} (accept: installed), {pend.size} checks recorded, \
+    {fe.visibleBelow} constants, in {(← IO.monoMsNow) - tA} ms"
+  -- Release dead host state (reader caches, decoded records, etc.) before Phase B
+  onPhaseADone (!phaseAFailed.isEmpty)
+  -- phase B: the workers share the installed environment and the checks
+  let tM ← IO.monoMsNow
+  -- the memo state (`inst.cs`) is dropped above; only the worker-shared inputs
+  -- are marked persistent (`markPersistent` is `unsafe` because persistent
+  -- objects are never freed)
   if persist then
     let _ ← unsafe Runtime.markPersistent fe
     let _ ← unsafe Runtime.markPersistent pend
@@ -302,8 +317,60 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
   let summed := table.foldl (fun n (_, micros) => n + micros) 0
   log s!"phase B on {slots.size} workers: {(← IO.monoMsNow) - tB} ms wall, {summed / 1000} ms summed, \
     {failures} failed"
-  -- the verdicts: a record's first failed check (in install order), else its
-  -- install failure; and its checks' time
+  let recOwner ← recOwner.get
+  let rowsA ← phaseARows.modifyGet fun r => (r, #[])
+  -- Fast path when Phase B has 0 failures: Phase A's dependency/blocking/fence
+  -- verdicts are already exact, so skip the replay `checkLoopWith` completely.
+  if failures == 0 then
+    let mut checkMicros : Std.HashMap Address Nat := Std.HashMap.emptyWithCapacity addresses.size
+    for h : k in [0:table.size] do
+      let (_, micros) := table[k]
+      let some a := owners[k]? | continue
+      checkMicros := checkMicros.insert a (checkMicros.getD a 0 + micros)
+    for row in rowsA do
+      let extra := if row.outcome == "blocked" || tierReads.contains row.address then 0
+        else checkMicros.getD (recOwner.getD row.address row.address) 0
+      emit { row with micros := row.micros + extra }
+    let mut out : LoopOutcome Unit :=
+      { checker := (), counts := phaseACounts, reasons := phaseAReasons,
+        failed := phaseAFailed }
+    if tier.isSome && !phaseADeferred.isEmpty then
+      let deferred := phaseADeferred.filterMap fun (address, kind, deps, _) =>
+        match tierReads[address]? with
+        | some (.ok d, readMicros) => some (address, kind, d, deps, readMicros)
+        | _ => none
+      let feRef ← IO.mkRef fe
+      out ← forArrayIO (stageDeferred (·.2.2.1) deferred)
+        (fun out (address, kind, d, deps, readMicros) => do
+        let mut out := out
+        let row (outcome reason : String) (micros : Nat) : Row :=
+          ⟨address, names address, kind, outcome, reason, micros, readMicros⟩
+        match if out.failed.isEmpty then none else deps.find? out.failed.contains with
+        | some blocker =>
+          let root := out.failed.getD blocker blocker
+          out := { out with failed := out.failed.insert address root,
+                            counts := out.counts.insert "blocked" (out.counts.getD "blocked" 0 + 1) }
+          emit (row "blocked" (toString root) 0)
+        | none =>
+          let t0 ← IO.monoNanosNow
+          let fe₀ ← feRef.modifyGet fun x => (x, Ix.Kernel.mkFEnv Ix.Kernel.Env.empty)
+          let (fe₁, err) ← IO.lazyPure fun _ => stepTier fe fe₀ d core
+          feRef.set fe₁
+          let micros := ((← IO.monoNanosNow) - t0) / 1000
+          match err with
+          | none =>
+            out := { out with counts := out.counts.insert "typed" (out.counts.getD "typed" 0 + 1) }
+            emit (row "typed" (tierSafety d).word micros)
+          | some e =>
+            let (outcome, reason) := tierOutcome (tierSafety d) e spell
+            out := { out with failed := out.failed.insert address address,
+                              counts := out.counts.insert outcome (out.counts.getD outcome 0 + 1),
+                              reasons := out.reasons.insert reason (out.reasons.getD reason 0 + 1) }
+            emit (row outcome reason micros)
+        return out) 0 out
+    return out
+  -- Slow path (Phase B had >= 1 failure): replay the loop to propagate blocking
+  -- to dependents of newly failed records.
   let mut verdicts : Std.HashMap Address (Ix.Kernel.CheckError md) := {}
   let mut checkMicros : Std.HashMap Address Nat := Std.HashMap.emptyWithCapacity addresses.size
   for h : k in [0:table.size] do
@@ -314,11 +381,11 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
       unless verdicts.contains a do verdicts := verdicts.insert a e
   for (a, e) in installErrors do
     unless verdicts.contains a do verdicts := verdicts.insert a e
-  -- the rows: the loop again, over phase A's readings and the verdicts
-  let times ← times.get
+  let mut times : Std.HashMap Address (Nat × Nat) := Std.HashMap.emptyWithCapacity rowsA.size
+  for row in rowsA do
+    unless tierReads.contains row.address do
+      times := times.insert row.address (row.micros, row.readMicros)
   let readErrors ← readErrors.get
-  let recOwner ← recOwner.get
-  let cachedViews ← views.get
   let rowMicros (row : Row) : Nat :=
     if row.outcome == "blocked" then 0
     else (times.getD row.address (0, 0)).1 + checkMicros.getD (recOwner.getD row.address row.address) 0
@@ -328,7 +395,7 @@ def runOutcome {σ : Type} (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md
         index := fun ran =>
           checkedLogicalEnv fe failures installedLog installedCount table ran
         tierAddresses := some tierAddrSet }
-  let out ← checkLoopWith (fun a => cachedViews[a]? <|> src.view a)
+  let out ← checkLoopWith src.view
     (fun (_ : Unit) a => match readErrors[a]? with
       | some e => .error e
       | none => .ok {})

@@ -291,6 +291,9 @@ structure LoopOutcome (κ : Type) where
   counts : Std.HashMap String Nat := {}
   reasons : Std.HashMap String Nat := {}
   failed : Std.HashMap Address Address := {}
+  /-- Tier records deferred during the loop when `skipTierExec` is true:
+  `(address, kind, deps, readMicros)` in encounter order. -/
+  deferredTier : Array (Address × String × Array Address × Nat) := #[]
 
 /-- The outcome of an environment-check run with the per-record step. -/
 abbrev Outcome := LoopOutcome (Checker .anon)
@@ -430,7 +433,8 @@ def checkLoopWith {σ κ : Type} [Inhabited κ] (view : Address → Option Recor
     (spell : Ix.Kernel.Key md → String := toString)
     (tier : Option (TierHook σ κ md) := none)
     (onView : Address → RecordView → IO Unit := fun _ _ => pure ())
-    (core : Ix.Kernel.Cached.CoreConfig := {}) :
+    (core : Ix.Kernel.Cached.CoreConfig := {})
+    (skipTierExec : Bool := false) :
     IO (LoopOutcome κ) := do
   -- the reading state and the step state live in references of the loop's
   -- own, not in its threaded variables: those are held while the body runs,
@@ -558,6 +562,10 @@ def checkLoopWith {σ κ : Type} [Inhabited κ] (view : Address → Option Recor
   let checker ← stepper.get
   -- the typing tier, staged, from the final step state's index (also the
   -- logical view of the unsafe opaques)
+  if skipTierExec then
+    let deferredTier := deferred.map fun (address, v, _, deps, readMicros) =>
+      (address, v.kind, deps, readMicros)
+    return { out with checker := checker, deferredTier }
   if let some th := tier then
     unless deferred.isEmpty do
       let logical := th.index checker

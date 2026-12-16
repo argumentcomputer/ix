@@ -28,14 +28,15 @@ def replay (address : Address) (bytes raw : ByteArray) (settings : Ix.Kernel.Hos
   let decline (r : Ix.Kernel.Admission.Resource) : IO UInt32 := do
     IO.eprintln s!"[verify-host] {Ix.Kernel.Host.declineMessage settings r}"
     return Ix.Kernel.Host.exitDeclined
-  let parts ← match Ixon.deEnvVerifiedLazy raw settings.limits.maxDepth with
+  let env ← match Ixon.deEnvVerifiedForVerify raw settings.limits.maxDepth
+      (settings.limits.workers.getD 32) with
     | .ok value => pure value
     | .error message =>
       if let some r := loaderLimitOf message then return (← decline r)
       IO.eprintln s!"[verify-host] {message}"; return 3
   -- the binding, against the default role table (`CheckLeanCmd.bindingGate`), before the
   -- replay; a binding that does not admit is refused by the replay itself
-  if let some rawBinding := parts.env.roleBinding then
+  if let some rawBinding := env.roleBinding then
     if let .ok table := Ix.Kernel.Admission.admitBinding Address.admissionHash
         ⟨rawBinding.address, rawBinding.bytes⟩ then
       let comparison ← IO.ofExcept (CheckLeanCmd.compareBinding (some rawBinding.address) table)
@@ -47,8 +48,8 @@ def replay (address : Address) (bytes raw : ByteArray) (settings : Ix.Kernel.Hos
   match ← IO.lazyPure fun _ =>
       match checker? with
       | some checker =>
-        Ix.HostAdmission.V2.verifyAddressed checker address bytes parts.env settings.limits pins
-      | none => Ix.HostAdmission.verifyAddressed address bytes parts.env settings.limits pins with
+        Ix.HostAdmission.V2.verifyAddressed checker address bytes env settings.limits pins
+      | none => Ix.HostAdmission.verifyAddressed address bytes env settings.limits pins with
   | .error error =>
     if let some r := hostLimitOf error then return (← decline r)
     IO.eprintln s!"[verify-host] {error}"; return 3
@@ -59,7 +60,7 @@ def replay (address : Address) (bytes raw : ByteArray) (settings : Ix.Kernel.Hos
     | .logical => IO.println s!"[verify-host] {address}: logical admission replayed for all {count} records"
     | .tiered .. =>
       IO.println s!"[verify-host] {address}: admission replayed for all {count} records; {checked.run.typed.length} tier constants typed only"
-      let tier ← IO.ofExcept (CheckLeanCmd.tierNotice parts.env)
+      let tier ← IO.ofExcept (CheckLeanCmd.tierNotice env)
       tier.print "[verify-host]"
       if tier.active then return CheckLeanCmd.exitTier
     return 0

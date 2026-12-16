@@ -139,9 +139,11 @@ def componentsOf (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     match specEq : Ix.SpecDigest.specDigest with
     | .error e => throw (.encoding e)
     | .ok spec =>
-      match decoded : Ix.Kernel.Admission.decodeRecords limits p.records with
+      match decodedPar : Artifact.decodeRecordsPar limits p.records with
       | .error e => throw (.preparation (.bytes e))
       | .ok constants =>
+        have decoded : Ix.Kernel.Admission.decodeRecords limits p.records = .ok constants := by
+          rw [← Artifact.decodeRecordsPar_eq]; exact decodedPar
         let ⟨keys⟩ ← require (constants.map (·.1) = addresses)
           "host statement: decoded records changed input coverage"
         let hasTier := constants.any fun (_, c) => Ix.Kernel.Admission.isTierInfo c.info
@@ -181,13 +183,20 @@ def certify (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     Except Error (Σ statement, Checked statement artifact limits) := do
   unless artifact.assumptions.isEmpty do
     throw (.identity "host statement: external artifact assumptions are unsupported")
-  let input ← (Artifact.prepareRecords artifact limits).mapError .preparation
-  let run ← if input.hasTier then
-      (Artifact.checkTiered artifact limits pins).map Run.tiered |>.mapError .tiered
-    else (Artifact.check artifact limits pins).map Run.logical |>.mapError .preparation
-  match made : statementOf artifact limits run with
-  | .error e => throw e
-  | .ok statement => return ⟨statement, ⟨run, made⟩⟩
+  match hpar : Artifact.prepareRecordsPar artifact limits with
+  | .error e => throw (.preparation e)
+  | .ok input =>
+    have hinput : Artifact.prepareRecords artifact limits = .ok input := by
+      rw [← Artifact.prepareRecordsPar_eq]; exact hpar
+    let run ← if input.hasTier then
+        (Artifact.checkTieredFromInput artifact limits input hinput pins).map Run.tiered
+          |>.mapError .tiered
+      else
+        (Artifact.checkFromInput artifact limits input hinput pins).map Run.logical
+          |>.mapError .preparation
+    match made : statementOf artifact limits run with
+    | .error e => throw e
+    | .ok statement => return ⟨statement, ⟨run, made⟩⟩
 
 def verify (expected : Statement) (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
     (pins : Ix.Kernel.Admission.RolePins := .committed) :

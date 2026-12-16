@@ -3,7 +3,6 @@ import Ix.Common
 import Ix.Cli.Options
 import Ix.Cli.CheckLeanCmd
 import Ix.Cli.VerifyHostCmd
-import Ix.Runtime.Allocator
 
 /-! Standalone CLI entry point for the `ixck` certified kernel checker executable. -/
 
@@ -18,6 +17,5 @@ def ixckCmd : Cli.Cmd := `[Cli|
     verifyHostCmd
 ]
 
-def main (args : List String) : IO UInt32 := do
-  Ix.Runtime.configureAllocator ()
+def main (args : List String) : IO UInt32 :=
   Ix.Cli.Options.runCli ixckCmd args

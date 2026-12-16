@@ -21,6 +21,7 @@ structure RunConfig where
   workers : Option Nat := none
   tier : Bool := false
   allowUserAxioms : Bool := false
+  persist : Bool := false
   skip : Std.HashSet String := {}
   core : Ix.Kernel.Cached.CoreConfig := {}
 
@@ -60,7 +61,8 @@ def runRecords (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md)
     (emit : Row → IO Unit := fun _ => pure ()) (log : String → IO Unit := fun _ => pure ())
     (progress : Nat → Std.HashMap String Nat → IO Unit := fun _ _ => pure ())
     (onRead : Address → Except ReadError (Read md) → Nat → IO Unit := fun _ _ _ => pure ())
-    (spell : Ix.Kernel.Key md → String := toString) : IO RunReport := do
+    (spell : Ix.Kernel.Key md → String := toString)
+    (onPhaseADone : Bool → IO Unit := fun _ => pure ()) : IO RunReport := do
   if cfg.workers == some 0 then throw (IO.userError "record check: the pool needs a worker")
   let rows ← IO.mkRef (#[] : Array Row)
   let note := fun row => do rows.modify (·.push row); emit row
@@ -73,8 +75,9 @@ def runRecords (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md)
       CheckIxePool.runOutcome src ev names addresses cfg.skip slots note log progress onRead spell
         (tier := if cfg.tier then src.tierHook else none)
         (allowUserAxioms := cfg.allowUserAxioms)
-        (persist := false)
+        (persist := cfg.persist)
         (core := cfg.core)
+        (onPhaseADone := onPhaseADone)
     | .serial | .serialTier _ => do
       let out ← checkLoopWith src.view src.read src.commit (← src.init)
         (Checker.stepRecordWithUserAxioms ev cfg.allowUserAxioms) { cs := { core := cfg.core } }
