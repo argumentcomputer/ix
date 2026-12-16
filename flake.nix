@@ -92,6 +92,7 @@
             ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
             ./tools/formal-aiur.keys
             ./tools/ixvm-c.pin.json
+            ./tools/frontend.certified-bindings.json
           ];
           # Rust format, host-admission and kernel-boundary tests include
           # immutable fixtures that cleanCargoSource does not retain by extension.
@@ -184,9 +185,10 @@
               (withoutIxcc (pkgs.lib.fileset.fromSource (lake2nix.cleanLakeSource ./.)))
               ./IxCK/lake-manifest.json
               ./IxCK/lean-toolchain
-              # The pinned verifying keys and compiled-IxVM provenance pin `FormalAiurKeys` embeds.
+              # The pinned verifying keys, compiled-IxVM pin, and frontend allowlist `FormalAiurKeys` embeds.
               ./tools/formal-aiur.keys
               ./tools/ixvm-c.pin.json
+              ./tools/frontend.certified-bindings.json
               # The multi-hop outer-key digest manifest `FormalTiling2Keys` embeds.
               ./tools/ep1-tiling2/manifest.json
             ];

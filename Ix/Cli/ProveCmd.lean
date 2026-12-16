@@ -4,6 +4,7 @@ public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
 public import Ix.Cli.CompressCmd
 public import Ix.Cli.ProveBindingCmd
+public import Ix.Cli.ProveElabCmd
 public import Ix.Cli.Options
 public import Ix.TracingTexray
 
@@ -182,7 +183,7 @@ open Ix.Cli.ProveCmd Ix.Cli.Options in
 def proveCmd : Cli.Cmd :=
   mkGroupCmd
     "prove"
-    "Generate STARK proofs for claims (`claim`), sharded environments (`env`), or role bindings (`binding`)."
-    #[proveClaimCmd, proveEnvCmd, proveBindingCmd]
+    "Generate STARK proofs for claims (`claim`), sharded environments (`env`), role bindings (`binding`), or frontend elaboration (`elab`)."
+    #[proveClaimCmd, proveEnvCmd, proveBindingCmd, proveElabCmd]
 
 end

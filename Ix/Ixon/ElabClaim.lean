@@ -1,6 +1,7 @@
 module
 
 public import Ix.Claim
+public import Ix.ElabClaimTypes
 public import Ix.DynamicLink.Spec
 public import Ix.DynamicLink.Codec
 public import Ix.Address.Pure
@@ -31,8 +32,9 @@ import all IxCK.Ixon.Codec
   elaboration (`kind = .alphaEnv` / `.ixonEnv` with `syntaxAddr`, 102 B),
   and full export-bound module claims (`+ exportsAddr`, 134 B).
 
-  Every serialized `ElabClaim` is strictly rejected by `Ix.Claim.de`, leaving
-  frozen `IxVM.Consistency.InScopeTyping` and `CircuitComposed` untouched.
+  `Ix.Claim.elab` wraps `ElabClaim` under variant 19 (`0xE8 0x0B`), while
+  `Ix.IxVM` (`HoldsIn _ (.elab _) = False`) and Rust `crates/ixon` refuse it,
+  leaving `IxVM.Consistency.InScopeTyping` and `CircuitComposed` untouched.
 -/
 
 public section
@@ -43,9 +45,8 @@ namespace Ixon
 
 open Ix (Claim ClaimContext)
 
-/-- `TagN(4, 0xE, 19)` (`0xE8 0x0B`): reserved frontend elaboration claim slot
-    from `Ix/Claim.lean`'s tag registry. -/
-def VARIANT_ELAB_CLAIM : UInt64 := 19
+/-- `TagN(4, 0xE, 19)` (`0xE8 0x0B`): frontend elaboration claim slot from `Ix/Claim.lean`. -/
+abbrev VARIANT_ELAB_CLAIM : UInt64 := Claim.VARIANT_ELAB_CLAIM
 
 /-- Pack a 32-byte `Address` into 8 little-endian `UInt64` words (each `< 2^32`),
     matching `Ix.DynamicLink.CodecTag.ixonAddrSingle` / `ixonAddrPair` and
@@ -60,86 +61,12 @@ def packAddrU32Words (a : Address) : Array UInt64 := Id.run do
     out := out.push (b0 ||| (b1 <<< 8) ||| (b2 <<< 16) ||| (b3 <<< 24))
   return out
 
-/-- What `ElabClaim.outputAddr` commits to. -/
-inductive ElabOutputKind where
-  /-- `0`: parse-only claim (`outputAddr` = canonical syntax tree digest). -/
-  | parseOnly
-  /-- `1`: alpha-canonical elaborated environment digest (omitting binder names / cached hashes). -/
-  | alphaEnv
-  /-- `2`: canonical `Ixon.Env` / Merkle root of elaborated `Ixon.Constant`s. -/
-  | ixonEnv
-  /-- `3`: single canonical `Ixon.Constant` content address. -/
-  | singleConst
-  deriving BEq, DecidableEq, Repr, Inhabited
-
-namespace ElabOutputKind
-
-def toU8 : ElabOutputKind → UInt8
-  | .parseOnly   => 0
-  | .alphaEnv    => 1
-  | .ixonEnv     => 2
-  | .singleConst => 3
-
-def ofU8? : UInt8 → Option ElabOutputKind
-  | 0 => some .parseOnly
-  | 1 => some .alphaEnv
-  | 2 => some .ixonEnv
-  | 3 => some .singleConst
-  | _ => none
-
-theorem ofU8?_toU8 (k : ElabOutputKind) : ofU8? k.toU8 = some k := by
-  cases k <;> rfl
-
-end ElabOutputKind
-
-/-- Unified content-addressed elaboration claim (`0xE8 0x0B | 04 03`). -/
-structure ElabClaim where
-  /-- Commitment kind for `outputAddr`. -/
-  kind        : ElabOutputKind := .alphaEnv
-  /-- Whether elaboration seeds the standard Ix prelude. -/
-  seedPrelude : Bool := true
-  /-- BLAKE3 digest of the UTF-8 `.ix` source text blob. -/
-  sourceAddr  : Address
-  /-- Content address of the elaborated output (semantics governed by `kind`). -/
-  outputAddr  : Address
-  /-- Optional content address of imported Ixon environment / dependency map. -/
-  importsAddr : Option Address := none
-  /-- Optional canonical digest of the parsed syntax tree. -/
-  syntaxAddr  : Option Address := none
-  /-- Optional content address of sorted `Name -> Address` export bindings. -/
-  exportsAddr : Option Address := none
-  deriving BEq, DecidableEq, Repr, Inhabited
-
 namespace ElabClaim
-
-def FLAG_SEED_PRELUDE : UInt8 := 0x01
-def FLAG_HAS_IMPORTS  : UInt8 := 0x02
-def FLAG_HAS_SYNTAX   : UInt8 := 0x04
-def FLAG_HAS_EXPORTS  : UInt8 := 0x08
-
-/-- Construct a minimal single-constant elaboration claim (`kind = .singleConst`, `flags = 0`). -/
-def ofStatement (sourceAddr constAddr : Address) : ElabClaim :=
-  { kind := .singleConst, seedPrelude := false, sourceAddr, outputAddr := constAddr }
-
-def flagsByte (c : ElabClaim) : UInt8 :=
-  (if c.seedPrelude then FLAG_SEED_PRELUDE else 0) |||
-  (if c.importsAddr.isSome then FLAG_HAS_IMPORTS else 0) |||
-  (if c.syntaxAddr.isSome then FLAG_HAS_SYNTAX else 0) |||
-  (if c.exportsAddr.isSome then FLAG_HAS_EXPORTS else 0)
 
 def put (c : ElabClaim) : PutM Unit := do
   putTagN 4 Claim.FLAG_CLAIM VARIANT_ELAB_CLAIM
   Claim.putScope Claim.VALIDATOR_ERASED_LEAN
-  putU8 c.kind.toU8
-  putU8 c.flagsByte
-  Serialize.put c.sourceAddr
-  Serialize.put c.outputAddr
-  if let some a := c.importsAddr then
-    Serialize.put a
-  if let some a := c.syntaxAddr then
-    Serialize.put a
-  if let some a := c.exportsAddr then
-    Serialize.put a
+  Claim.putElabPayload c
 
 def get : GetM ElabClaim := do
   let tag ← getTagN 4
@@ -151,29 +78,14 @@ def get : GetM ElabClaim := do
   let validator ← getU8
   unless validator == Claim.VALIDATOR_ERASED_LEAN do
     throw s!"ElabClaim.get: expected validator {Claim.VALIDATOR_ERASED_LEAN}, got {validator}"
-  let kindByte ← getU8
-  let some kind := ElabOutputKind.ofU8? kindByte
-    | throw s!"ElabClaim.get: invalid output kind {kindByte}"
-  let flags ← getU8
-  if (flags &&& 0xF0) != 0 then
-    throw s!"ElabClaim.get: reserved flag bits set in {flags}"
-  let sourceAddr ← Serialize.get
-  let outputAddr ← Serialize.get
-  let importsAddr ← if (flags &&& FLAG_HAS_IMPORTS) != 0 then some <$> Serialize.get else pure none
-  let syntaxAddr ← if (flags &&& FLAG_HAS_SYNTAX) != 0 then some <$> Serialize.get else pure none
-  let exportsAddr ← if (flags &&& FLAG_HAS_EXPORTS) != 0 then some <$> Serialize.get else pure none
-  return {
-    kind
-    seedPrelude := (flags &&& FLAG_SEED_PRELUDE) != 0
-    sourceAddr
-    outputAddr
-    importsAddr
-    syntaxAddr
-    exportsAddr
-  }
+  Claim.getElabPayload
 
 def ser (c : ElabClaim) : ByteArray := runPut (put c)
 def de (bytes : ByteArray) : Except String ElabClaim := runGetExact get bytes
+
+/-- Wire identity between standalone `ElabClaim.ser` and `Ix.Claim.ser (.elab c)`. -/
+theorem ser_eq_claim_ser (c : ElabClaim) : ser c = Ix.Claim.ser (.elab c) := by
+  exact (Ix.Claim.ser_elab_eq c).symm
 
 /-- Pure BLAKE3 commitment digest of an `ElabClaim`. -/
 def commit (c : ElabClaim) : Address := Address.blake3Pure (ser c)
@@ -241,7 +153,7 @@ theorem ser_minimal_eq_append (c : ElabClaim)
         ⟨#[0xE8, 0x0B, 0x04, 0x03, c.kind.toU8, c.flagsByte]⟩ := by
     apply ByteArray.ext
     rfl
-  unfold ser put
+  unfold ser put Claim.putElabPayload Claim.putFlagOptAddr
   rw [hImp, hStx, hExp]
   have hser :
       runPut (do putTagN 4 Claim.FLAG_CLAIM VARIANT_ELAB_CLAIM
@@ -265,9 +177,8 @@ theorem ser_minimal_size (c : ElabClaim)
   have h6 : (⟨#[0xE8, 0x0B, 0x04, 0x03, c.kind.toU8, c.flagsByte]⟩ : ByteArray).size = 6 := rfl
   simp [ByteArray.size_append, h6, hSrc, hOut]
 
-/-- `ElabClaim` uses TagN variant 19 (`0xE8 0x0B`), which is outside `Ix.Claim.de`'s
-    accepted variants (`3..8, 10, 13`) and is therefore strictly disjoint from frozen
-    `IxVM.Consistency.InScopeTyping`. -/
+/-- `ElabClaim` uses TagN variant 19 (`0xE8 0x0B`), which is distinct from every
+    other `Ix.Claim` variant (`3..8, 10, 13`) and disjoint from `IxVM.Consistency.InScopeTyping`. -/
 theorem variant_disjoint_from_claim :
     VARIANT_ELAB_CLAIM ≠ Claim.VARIANT_EVAL_CLAIM ∧
     VARIANT_ELAB_CLAIM ≠ Claim.VARIANT_CHECK_CLAIM ∧

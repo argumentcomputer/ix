@@ -147,7 +147,13 @@ private theorem td_getPayload_typing_variant {variant : UInt64} {valByte : UInt8
     rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
     obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hok
     cases hscope
-  simp [hv13, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hok
+  simp only [hv13, Bool.false_eq_true, ↓reduceIte] at hok
+  by_cases hv19 : (variant == Claim.VARIANT_ELAB_CLAIM) = true
+  · simp only [hv19, ↓reduceIte, bind, EStateM.bind, pure, EStateM.pure] at hok
+    rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
+    obtain ⟨rfl, _⟩ := Ixon.Verify.TagN.pure_ok_inv hok
+    cases hscope
+  simp [hv19, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hok
 
 /-- **`KernelRoles::role_ctx_axioms` at a limit**: the empty user-axiom map, in both modes. -/
 private theorem td_role_ctx_axioms_lim_spec {t : Ix.Kernel.RoleTable} {bAddr : _root_.Address}

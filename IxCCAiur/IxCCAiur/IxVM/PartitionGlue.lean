@@ -5432,7 +5432,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
                     by rw [hcl]; exact hSeedsEq, .compositional _ hri hss,
                     Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
-        | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+        | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
           rw [hcl] at hScope; exact False.elim hScope
       · exact Or.inl hCol
 
@@ -6393,7 +6393,7 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
             | cons _ _ =>
               rw [hlv] at hSm0; dsimp only at hSm0
               rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
-        | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+        | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
           rw [hcl] at hSm0; exact nomatch hSm0
       cases hls : leafSeeds j0 with
       | nil => exact hNonEmptySeeds hls
@@ -6843,7 +6843,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
             subst hCtxK
             obtain ⟨hs, hlc⟩ := hChkEnvSpec ctx root asm hcl
             exact ⟨hs, hlc, hBindK⟩
-          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
             rw [hcl] at hInScK
             exact False.elim hInScK
         let sLeafK : ShardLeafInput := ⟨pK, e.claimBytes, e.claim⟩
@@ -8746,7 +8746,7 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
               | cons _ _ =>
                 rw [hlv] at hSm0; dsimp only at hSm0
                 rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
-          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
             rw [hcl] at hSm0; exact nomatch hSm0
         cases hls : (execs[0]'(hLen ▸ hpos)).2.1 with
         | nil => exact hNonEmptySeeds hls
@@ -8922,7 +8922,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
             subst hCtxK
             obtain ⟨hs, hlc⟩ := hChkEnvSpec ctx root asm hcl
             exact ⟨hs, hlc, hBindK⟩
-          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
             rw [hcl] at hInScK
             exact False.elim hInScK
         let sLeafK : ShardLeafInput := ⟨pK, e.claimBytes, e.claim⟩
@@ -12101,7 +12101,7 @@ theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
               | cons _ _ =>
                 rw [hlv] at hSm0; dsimp only at hSm0
                 rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
-          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
             rw [hcl] at hSm0; exact nomatch hSm0
         cases hls : (execs[0]'(hLen ▸ hpos)).2.1 with
         | nil => exact hNonEmptySeeds hls
@@ -12273,7 +12273,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
             subst hCtxK
             obtain ⟨hs, hlc⟩ := hChkEnvSpec ctx root asm hcl
             exact ⟨hs, hlc, hBindK⟩
-          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+          | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
             rw [hcl] at hInScK
             exact False.elim hInScK
         let sLeafK : ShardLeafInput := ⟨pK, e.claimBytes, e.claim⟩

@@ -123,6 +123,11 @@ def loadBoundIxe (path : String) : IO (Ixon.Env × Aiur.EnvHandle) := do
     match Aiur.EnvHandle.fromBytes bytes (IxVM.ClaimHarness.modelAdviceBytes env) with
     | .error e => throw <| IO.userError s!"EnvHandle.fromBytes {path}: {e}"
     | .ok h => return (env, h)
+  -- `deEnvAnon` intentionally omits `env.names` for fast bound loads; reload the
+  -- full env before `serEnv` when attaching the default role binding to an unbound `.ixe`.
+  let env ← match Ixon.deEnv bytes with
+    | .error e => throw <| IO.userError s!"Failed to deserialize {path}: {e}"
+    | .ok env => pure env
   let env ← IO.ofExcept (withDefaultRoleBinding env)
   let envBytes ← match Ixon.serEnv env with
     | .error e => throw <| IO.userError s!"serEnv {path}: {e}"

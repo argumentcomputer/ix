@@ -538,7 +538,7 @@ def seedClaimTrees (env : Ixon.Env) (claim : Ix.Claim)
   | .check ctx _ asm | .eval ctx _ _ asm => seedAsm asm (← seedAxioms ctx ioBuffer)
   | .checkEnv ctx root asm => seedAsm asm (← seedAxioms ctx (← seedTreeAt root trees ioBuffer))
   | .contains tree _ => seedTreeAt tree trees ioBuffer
-  | .reveal .. | .catalog .. | .binding .. | .compile .. => pure ioBuffer
+  | .reveal .. | .catalog .. | .binding .. | .compile .. | .elab .. => pure ioBuffer
 
 /-- Serializes `claim`, seeds its bytes at `key = blake3(claim)`, and
     populates the IOBuffer with the `closureFrom` byte scope of every
@@ -596,6 +596,10 @@ aggregating their members' check-env claims"
     -- (`compile-v2`), never by an IxVM circuit run.
     throw "compile claims have no IxVM witness; they are verified by the \
 IxCC certificate checker"
+  | .elab .. =>
+    -- An elaboration claim is proved and verified by one of the four certified
+    -- frontend circuits (`Ix.Frontend.Circuit.Witness`), never by IxVM.
+    throw "elab claims have no IxVM witness; use `ix prove elab` with a certified frontend circuit"
   ioBuffer ← seedClaimTrees env claim trees ioBuffer
   return { funcName := `verify_claim
            input := digestKey, inputIOBuffer := ioBuffer }

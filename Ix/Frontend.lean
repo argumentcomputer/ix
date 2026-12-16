@@ -36,6 +36,7 @@ public import Ix.Frontend.Elab.Command
 public import Ix.Frontend.Merge
 public import Ix.Frontend.Format
 public import Ix.Frontend.Circuit.Wire
+public import Ix.Frontend.Circuit.IxonLite
 public import Ix.Claim
 public import Ix.IxVM.ClaimHarness
 public import Ix.Ixon.ElabClaim
@@ -167,8 +168,65 @@ def hashIxonEnv (ixonEnv : Ixon.Env) : Except String Address :=
   | some tree => .ok tree.root
   | none => .error "hashIxonEnv: no claimable constants in Ixon.Env"
 
-/-- Construct an `Ixon.ElabClaim` (`kind = .ixonEnv`) from a source string by running
-    the pure Ix parser, elaborator, canonicalizer, and Ixon compiler. -/
+/-- Intern `name` and all of its structural prefixes into `env.names` so
+    `Ixon.Env.putEnv` (§4/§5 topological name table) succeeds cleanly. -/
+def internNamePrefixes (env : Ixon.Env) : Ix.Name → Ixon.Env
+  | n@(.anonymous h) =>
+    { env with names := env.names.insert h n }
+  | n@(.str p _ h) =>
+    let env := internNamePrefixes env p
+    { env with names := env.names.insert h n }
+  | n@(.num p _ h) =>
+    let env := internNamePrefixes env p
+    { env with names := env.names.insert h n }
+
+/-- Convert a circuit-certified E12-lite environment (`IxonLiteEnv`) into a serializable
+    host `Ixon.Env` (validating constant/blob digests, exact round-trip decoding, name table
+    interning, optional reducibility hints from `elabEnv?`, and canonical Merkle root agreement). -/
+def ixonLiteEnvToIxonEnv (lite : Ix.Frontend.Circuit.IxonLite.IxonLiteEnv)
+    (elabEnv? : Option IxElabEnv := none) : Except String Ixon.Env := do
+  let mut env : Ixon.Env := default
+  for (aDig, cWire) in lite.consts do
+    let cBytes := Ix.Frontend.Circuit.Wire.byteListToByteArray cWire
+    let addr := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords aDig
+    if Address.blake3Pure cBytes != addr then
+      throw s!"ixonLiteEnvToIxonEnv: constant digest mismatch for {addr}"
+    let c ← Ixon.deConstantExact cBytes
+    if Ixon.serConstant c != cBytes then
+      throw s!"ixonLiteEnvToIxonEnv: constant round-trip mismatch for {addr}"
+    env := env.storeConst addr c
+  for (bDig, bWire) in lite.blobs do
+    let bBytes := Ix.Frontend.Circuit.Wire.byteListToByteArray bWire
+    let bAddr := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords bDig
+    if Address.blake3Pure bBytes != bAddr then
+      throw s!"ixonLiteEnvToIxonEnv: blob digest mismatch for {bAddr}"
+    env := { env with blobs := env.blobs.insert bAddr bBytes }
+  for (nm, aDig) in lite.named do
+    let nm' := Ix.Frontend.Name.rehash nm
+    let addr := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords aDig
+    if !env.consts.contains addr then
+      throw s!"ixonLiteEnvToIxonEnv: named constant '{nm'}' points to missing address {addr}"
+    env := internNamePrefixes env nm'
+    env := env.registerNameAddr nm' addr
+  if let some elabEnv := elabEnv? then
+    for (nm, ci) in elabEnv.consts.toList do
+      if let .defnInfo d := ci then
+        let nm' := Ix.Frontend.Name.rehash nm
+        if let some addr := env.getAddr? nm' then
+          if env.consts.contains addr then
+            env := { env with anonHints := env.anonHints.insert addr d.hints }
+  if let some liteRootDig := Ix.Frontend.Circuit.IxonLite.canonicalMerkleRoot lite.claimable then
+    let expectedRoot := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords liteRootDig
+    match IxVM.ClaimHarness.envCanonicalTree env with
+    | none =>
+      throw "ixonLiteEnvToIxonEnv: claimable Merkle root diverged (envCanonicalTree is none)"
+    | some tree =>
+      if tree.root != expectedRoot then
+        throw s!"ixonLiteEnvToIxonEnv: claimable Merkle root mismatch ({tree.root} vs {expectedRoot})"
+  return env
+
+/-- Construct an `Ixon.ElabClaim` (`kind = .ixonEnv`, `fullCompiler = true`) from a source string
+    by running the pure Ix parser, elaborator, canonicalizer, and full Ixon compiler. -/
 def mkElabClaimFromSource (input : String)
     (fileName : String := "<input>")
     (initElabEnv : IxElabEnv := IxElabEnv.empty)
@@ -183,6 +241,7 @@ def mkElabClaimFromSource (input : String)
   let claim : Ixon.ElabClaim := {
     kind := .ixonEnv
     seedPrelude
+    fullCompiler := true
     sourceAddr
     outputAddr
     syntaxAddr := some syntaxAddr

@@ -679,6 +679,7 @@ def HoldsIn (V : View) : Claim → Prop
   | .catalog _ => False
   | .binding spec b => BindingIn V spec b
   | .compile _ => False
+  | .elab _ => False
 
 /-- **What a view must hold for the claim** before the main statement says
 anything about it: the addresses the claim names are stored, the trees it
@@ -695,5 +696,6 @@ def Covers (V : View) : Claim → Prop
   | .binding _ b => V.Closed ∧ (V.binding? b).isSome = true
   | .catalog _ => True
   | .compile _ => True
+  | .elab _ => True
 
 end Ix.Claim

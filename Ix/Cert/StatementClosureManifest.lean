@@ -802,7 +802,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/statement-closure-manifest
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_STATEMENT_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/statement-closure-manifest.txt`. -/
-def pinnedDigest : String := "fa6aa9c0d92d141287baf82fa2f15bf3c36dd53df46a918d81b42f6b73341435"
+def pinnedDigest : String := "2bcf89ca2484fe62f3f5b61607166f62b9c62170e7a711583089d4ca6d6894a1"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that every imported audit module is listed in

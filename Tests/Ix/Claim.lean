@@ -300,11 +300,49 @@ def revealMaskTests : LSpec.Spec := do
   itBool "Reveal axio mask bit 3 refused" (Ix.Claim.de (bytes 2 0x08) matches .error _)
   itBool "Reveal dprj mask bit 2 refused" (Ix.Claim.de (bytes 7 0x04) matches .error _)
 
+def elabClaimTests : LSpec.Spec := do
+  let src := Address.blake3 "elab-claim-test-src".toUTF8
+  let out := Address.blake3 "elab-claim-test-out".toUTF8
+  let stx := Address.blake3 "elab-claim-test-stx".toUTF8
+  let exp := Address.blake3 "elab-claim-test-exp".toUTF8
+  let ec : Ixon.ElabClaim := {
+    kind := .ixonEnv
+    seedPrelude := true
+    fullCompiler := false
+    sourceAddr := src
+    outputAddr := out
+    syntaxAddr := some stx
+    exportsAddr := some exp
+  }
+  let claimBytes := Claim.ser (.elab ec)
+  itBool "ElabClaim tag is 2 bytes 0xE8 0x0B (TagN 4 0xE 19)"
+    (claimBytes.get! 0 == (0xE8 : UInt8) && claimBytes.get! 1 == (0x0B : UInt8))
+  itBool "ElabClaim scope is object format 4, erased-lean-v2"
+    (claimBytes.get! 2 == (4 : UInt8) && claimBytes.get! 3 == (3 : UInt8))
+  itBool "Ix.Claim.de roundtrips Ix.Claim.elab"
+    (match Claim.de claimBytes with | .ok (.elab ec') => ec' == ec | _ => false)
+  itBool "ElabClaim proof wrapper tag is 2 bytes 0xF8 0x02 (TagN 4 0xF 10)" (
+    let proof : Ixon.Proof := { claim := .elab ec, proof := "IXAIUR2\x00test".toUTF8 }
+    let pb := Ixon.Proof.ser proof
+    pb.get! 0 == (0xF8 : UInt8) && pb.get! 1 == (0x02 : UInt8)
+  )
+  itBool "ElabClaim proof wrapper roundtrips via Ixon.Proof.de" (
+    let proof : Ixon.Proof := { claim := .elab ec, proof := "IXAIUR2\x00test".toUTF8 }
+    match Ixon.Proof.de (Ixon.Proof.ser proof) with
+    | .ok p => p.claim == proof.claim && p.proof == proof.proof
+    | .error _ => false
+  )
+  itBool "Ixon.Proof.de still refuses DynamicLinkProof variant 9 (0xF8 0x01)" (
+    let bad : ByteArray := ⟨#[0xF8, 0x01, 0x04, 0x03, 0x00]⟩
+    Ixon.Proof.de bad matches .error _
+  )
+
 /-! ## Suite -/
 
 public def Tests.Claim.suite : LSpec.Spec := do
   claimUnits
   claimEncodingTests
   catalogClaimTests
+  elabClaimTests
   revealMaskTests
   prop "Claim serde roundtrips" fun (c : Claim) => claimSerde c

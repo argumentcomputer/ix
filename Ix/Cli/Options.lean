@@ -86,6 +86,18 @@ def ixvmBackendFlags : Array Cli.Flag := #[
   boolFlag "dev-keys" "Allow unpinned development shrinker keys or an explicit custom compiled IxVM-C override (not production-secure)."
 ]
 
+/-- Shared certified frontend artifact & verifying-key pin flags (`prove elab`, `verify`). -/
+def frontendArtifactFlags : Array Cli.Flag := #[
+  strFlag "frontend-artifact" "Path to a compiled certified frontend `.ixa` artifact (`verifyParsePure`, `verifyElabStxPure`, `verifyElabPure`, or `verifyElabIxonLitePure`).",
+  strFlag "frontend-pin" "Explicit `ixcc-aiur-pin/1` JSON provenance pin for a certified frontend artifact (default: `<--frontend-artifact>.pin.json`).",
+  strFlag "frontend-pin-digest" "Pin the 64-hex BLAKE3 digest of `--frontend-pin` bytes.",
+  strFlag "frontend-digest" "Pin the 64-hex BLAKE3 digest of `--frontend-artifact` bytes.",
+  strFlag "frontend-vk" "Pure-Lean zero-FFI verification using raw Protocol v6 frontend verifying key (file or 64-hex store address).",
+  strFlag "frontend-vk-digest" "Pin the 64-hex BLAKE3 digest of the frontend Protocol v6 verifying key.",
+  natFlag "frontend-entry" "Pin the frontend entry function index (`IxVM::verify_claim`).",
+  strFlag "frontend-circuit" "Explicit certified frontend circuit selector: `parse`, `elab-stx`, `elab`, or `ixon-lite` (auto-selected from claim if omitted)."
+]
+
 /-- Shared recursive aggregation backend & mode flags (`prove env`, `aggregate`, `compress`, `verify`, `dev codegen`). -/
 def aggrBackendFlags : Array Cli.Flag := #[
   strFlag "aggr-artifact" "Explicit formal aggregation `.ixa` artifact path.",
@@ -134,6 +146,7 @@ def claimPolicyVerifyExtraFlags : Array Cli.Flag := #[
   boolFlag "allow-reveal-claim" "Accept `reveal` claims (no typing guarantee).",
   boolFlag "allow-contains-claim" "Accept `contains` claims (no typing guarantee).",
   boolFlag "allow-binding-claim" "Accept standalone `binding` claims (no typing guarantee).",
+  boolFlag "allow-elab-claim" "Accept standalone elaboration claims (`ElabClaim`, `0xE8 0x0B`; states frontend parsing/elaboration rather than kernel typing).",
   strArrayFlag "allow-dynamic-circuit" "Allowlist entry `VK:ENTRY:NIN:NOUT` for Tier-1 dynamic-link claims.",
   strArrayFlag "allow-linked-circuit" "Allowlist entry `VK:ENTRY[:ixonAddrPair]:TARGET:CERT:EVAL` for Mode-3a linked claims."
 ]

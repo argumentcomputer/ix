@@ -32,11 +32,13 @@
 //! | 0xE | 13 (`E8 05`) | reserved: IxCC compile claim (not implemented here) |
 //! | 0xE | 14 (`E8 06`) | reserved: frontend `.ixsp` header |
 //! | 0xE | 15–18 (`E8 07`–`E8 0A`) | reserved: frontend `.ixc`, `.ixes`, `.ixprof` and host-admission tags (this tree's files of those kinds use ASCII magic) |
-//! | 0xE | 19 (`E8 0B`) | reserved: frontend elaboration claim |
+//! | 0xE | 19 (`E8 0B`) | frontend elaboration claim (Lean-only; refused here) |
 //! | 0xE | 20 (`E8 0C`) | reserved: frontend `.ixs` header |
 //! | 0xF | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
 //! | 0xF | 6 (`F6`) | **retired** (resource proof): refused |
 //! | 0xF | 8 (`F8 00`) | reserved: IxCC compile proof |
+//! | 0xF | 9 (`F8 01`) | reserved: DynamicLinkProof envelope |
+//! | 0xF | 10 (`F8 02`) | frontend elaboration proof (Lean-only; refused here) |
 //! | validator | 0, 3, 4, 5 | structural-v1, erased-lean-v2, erased-lean-v2-assumed, erased-lean-v2-class |
 //! | validator | 1 | retired (erased-lean-v1): refused |
 //! | validator | 2 | **retired** (resource-v1): refused |
@@ -3346,5 +3348,29 @@ mod tests {
 
     let plain = Proof::new(claim, b"IXAGGR2\0payload".to_vec());
     assert!(!plain.is_l3_proof());
+  }
+
+  #[test]
+  fn refuses_lean_only_elab_claim_and_proof_tags() {
+    // 0xE8 0x0B | 04 03 | kind=0 | flags=0 | sourceAddr(32) | outputAddr(32)
+    let mut elab_claim = vec![0xE8, 0x0B, 0x04, 0x03, 0x00, 0x00];
+    elab_claim.extend_from_slice(&[0x11; 32]);
+    elab_claim.extend_from_slice(&[0x22; 32]);
+    let mut c_slice = elab_claim.as_slice();
+    assert!(
+      Claim::get(&mut c_slice).is_err(),
+      "Rust crates/ixon must refuse Lean-only ElabClaim (0xE8 0x0B)"
+    );
+
+    // 0xF8 0x02 | 04 03 | kind=0 | flags=0 | sourceAddr(32) | outputAddr(32) | len=0
+    let mut elab_proof = vec![0xF8, 0x02, 0x04, 0x03, 0x00, 0x00];
+    elab_proof.extend_from_slice(&[0x11; 32]);
+    elab_proof.extend_from_slice(&[0x22; 32]);
+    elab_proof.push(0x00);
+    let mut p_slice = elab_proof.as_slice();
+    assert!(
+      Proof::get(&mut p_slice).is_err(),
+      "Rust crates/ixon must refuse Lean-only ElabProof (0xF8 0x02)"
+    );
   }
 }
