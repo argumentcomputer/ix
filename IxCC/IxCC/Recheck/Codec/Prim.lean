@@ -78,11 +78,18 @@ def getListAcc {α : Type} (f : Dec α) : Nat → List α → Dec (List α)
     | some (a, bs') => getListAcc f n (a :: acc) bs'
     | none => none
 
+/-- Whether `bs` has at least `n` elements, inspecting at most `n` cons cells (`O(min n bs.length)`
+instead of walking the entire remaining certificate input). -/
+def hasAtLeast {α : Type} : Nat → List α → Bool
+  | 0, _ => true
+  | _ + 1, [] => false
+  | n + 1, _ :: rest => hasAtLeast n rest
+
 /-- A count, then that many elements. A count larger than the bytes left is refused before any
 element is read: every element encoding takes at least one byte. -/
 def getList {α : Type} (f : Dec α) : Dec (List α) := fun bs =>
   match getNat bs with
-  | some (n, bs') => if n ≤ bs'.length then getListAcc f n [] bs' else none
+  | some (n, bs') => if hasAtLeast n bs' then getListAcc f n [] bs' else none
   | none => none
 
 def getPair {α β : Type} (f : Dec α) (g : Dec β) : Dec (α × β) := fun bs =>
@@ -172,17 +179,27 @@ private theorem length_le_flatMap {α : Type} {put : α → List UInt8} (xs : Li
     have h2 := ih (fun y hy => hne y (List.mem_cons_of_mem x hy))
     omega
 
+theorem hasAtLeast_iff {α : Type} (n : Nat) (bs : List α) :
+    hasAtLeast n bs = true ↔ n ≤ bs.length := by
+  induction n generalizing bs with
+  | zero => simp [hasAtLeast]
+  | succ n ih =>
+    cases bs with
+    | nil => simp [hasAtLeast]
+    | cons _ rest => simp [hasAtLeast, ih]
+
 /-- A list round-trips when its count is below `natBound` and each element round-trips from a
 nonempty encoding. -/
 theorem getList_putList {α : Type} {f : Dec α} {put : α → List UInt8} (xs : List α)
     (r : List UInt8) (hlen : xs.length < natBound) (hne : ∀ x ∈ xs, put x ≠ [])
     (h : ∀ x ∈ xs, ∀ r, f (put x ++ r) = some (x, r)) :
     getList f (putList put xs ++ r) = some (xs, r) := by
-  have hle : xs.length ≤ (xs.flatMap put ++ r).length := by
-    have := length_le_flatMap xs hne
-    simp only [List.length_append]
-    omega
-  simp only [getList, putList, List.append_assoc, getNat_putNat _ _ hlen, hle, ↓reduceIte,
+  have hhas : hasAtLeast xs.length (xs.flatMap put ++ r) = true :=
+    (hasAtLeast_iff _ _).2 (by
+      have := length_le_flatMap xs hne
+      simp only [List.length_append]
+      omega)
+  simp only [getList, putList, List.append_assoc, getNat_putNat _ _ hlen, hhas, ↓reduceIte,
     getListAcc_putList xs [] r h, List.reverse_nil, List.nil_append]
 
 theorem getPair_putPair {α β : Type} {f : Dec α} {g : Dec β} {putA : α → List UInt8}

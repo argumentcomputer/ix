@@ -1353,7 +1353,7 @@ def pendChoice (a : Assert) : IO String := do
   let only : List (String × List String) :=
     [("produceRound", ["IxCC/Anf/Shrink.lean"]), ("fixpointWithin", ["IxCC/Anf/Shrink.lean"]),
      ("Shrink.produce", ["IxCC/Anf/Pipeline.lean"]), ("produceOnce", ["IxCC/Anf/Pipeline.lean"]),
-     ("Pipeline.produce", ["IxCC/Recheck/Produce.lean", "IxCC/Recheck/Rc/Produce.lean"])]
+     ("Pipeline.produce", ["IxCC/Recheck/Produce.lean", "IxCC/Recheck/Rc/CellsProduce.lean", "IxCC/Recheck/Rc/Produce.lean"])]
   for (word, files) in only do
     let at_ := (← productionMentions word).map (·.1)
     expect a (at_.all files.contains) s!"pendChoice: {word} is used in {at_}, expected only in {files}"

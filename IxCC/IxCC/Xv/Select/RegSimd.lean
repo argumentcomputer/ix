@@ -1003,7 +1003,7 @@ def emitVNodesWith (isa : IsaTarget) (base : Option (Base VReg)) (rowOffs : Arra
   if !isa.allowsBmi2 then
     emitVNodes base rowOffs vnodes stores
   else
-    let (c8, c16, c24) := vnodes.foldl (init := (0, 0, 0)) fun (a, b, c) (vn, _) =>
+    let (c8, c16, c24) := vnodes.toList.foldl (init := (0, 0, 0)) fun (a, b, c) (vn, _) =>
       match vn with
       | .vror _ k =>
           if k.toNat == 8 then (a + 1, b, c)

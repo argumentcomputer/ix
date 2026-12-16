@@ -1046,11 +1046,9 @@ end IxCCTests.Fences.NatCellsLibrary
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminates' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminates
 
-/--
-info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends on axioms: [propext,
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir' depends on axioms: [propext,
  Classical.choice,
- Quot.sound]
--/
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.Cells.CellsAdmission.slowTerminatesFir
 
 /-- info: 'IxCC.Fir.Descent.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -65,7 +65,7 @@ def putBytes (b : ByteArray) : List UInt8 := putNat b.size ++ b.data.toList
 
 def getBytes : Dec ByteArray := fun bs => do
   let (n, bs) ← getNat bs
-  if bs.length < n then none
+  if !hasAtLeast n bs then none
   pure (⟨(bs.take n).toArray⟩, bs.drop n)
 
 /-! ## Canonical files and the round trip -/
@@ -116,11 +116,11 @@ theorem getBytes_putBytes (b : ByteArray) (h : b.size < natBound) (r : List UInt
     getBytes (putBytes b ++ r) = some (b, r) := by
   have hn := getNat_putNat b.size (b.data.toList ++ r) h
   have hsz : b.data.toList.length = b.size := Array.length_toList
-  have hlen : (b.data.toList ++ r).length = b.size + r.length := by
-    rw [List.length_append, hsz]
-  simp only [getBytes, putBytes, List.append_assoc, hn, hlen, bind, Option.bind,
-    show ¬ (b.size + r.length < b.size) by omega, ite_false, List.take_left' hsz,
-    List.drop_left' hsz, pure, Array.toArray_toList]
+  have hhas : hasAtLeast b.size (b.data.toList ++ r) = true :=
+    (hasAtLeast_iff _ _).2 (by rw [List.length_append, hsz]; omega)
+  simp only [getBytes, putBytes, List.append_assoc, hn, hhas, Bool.not_true, Bool.false_eq_true,
+    ite_false, bind, Option.bind, List.take_left' hsz, List.drop_left' hsz, pure,
+    Array.toArray_toList]
 
 /-! ## Hostile headers -/
 

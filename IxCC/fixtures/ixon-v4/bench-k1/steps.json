@@ -5,11 +5,11 @@
     {"name": "fib", "args": [13], "typed": 8768, "bytes": 10883, "initTyped": 114, "initBytes": 118, "status": 0, "value": 467, "obs": "233"},
     {"name": "sum-loop", "args": [5000], "typed": 20033, "bytes": 40035, "initTyped": 114, "initBytes": 118, "status": 0, "value": 24995001, "obs": "12497500"},
     {"name": "ackermann", "args": [3,3], "typed": 21690, "bytes": 28930, "initTyped": 114, "initBytes": 118, "status": 0, "value": 123, "obs": "61"},
-    {"name": "tak", "args": [12,12,8,4], "typed": 39455, "bytes": 46821, "initTyped": 114, "initBytes": 118, "status": 0, "value": 11, "obs": "5"},
+    {"name": "tak", "args": [12,12,8,4], "typed": 39455, "bytes": 45521, "initTyped": 114, "initBytes": 118, "status": 0, "value": 11, "obs": "5"},
     {"name": "gcd", "args": [1071,462], "typed": 84, "bytes": 92, "initTyped": 114, "initBytes": 118, "status": 0, "value": 43, "obs": "21"},
     {"name": "collatz", "args": [27], "typed": 3034, "bytes": 4715, "initTyped": 114, "initBytes": 118, "status": 0, "value": 553, "obs": "276"},
-    {"name": "prime-count", "args": [100], "typed": 7532, "bytes": 9661, "initTyped": 114, "initBytes": 118, "status": 0, "value": 51, "obs": "25"},
+    {"name": "prime-count", "args": [100], "typed": 7532, "bytes": 9660, "initTyped": 114, "initBytes": 118, "status": 0, "value": 51, "obs": "25"},
     {"name": "even-odd", "args": [1001], "typed": 3040, "bytes": 4045, "initTyped": 114, "initBytes": 118, "status": 0, "value": 1, "obs": "0"},
-    {"name": "sfib", "args": [1000], "typed": 10870, "bytes": 16209, "initTyped": 114, "initBytes": 118, "status": 0, "value": 517149, "obs": "258574"}
+    {"name": "sfib", "args": [1000], "typed": 10870, "bytes": 16208, "initTyped": 114, "initBytes": 118, "status": 0, "value": 517149, "obs": "258574"}
   ]
 }

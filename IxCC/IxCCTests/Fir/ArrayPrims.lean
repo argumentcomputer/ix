@@ -18,9 +18,8 @@ hand-written Fir: one function `fun n => …` per root, its bindings numbered fr
   `ctor0 (arrInfo 0)`).
 * The shape certificate (`Fir.Shape.check`) accepts a hand-written certificate with typed array
   shapes (`ArrOk`: element shapes kept, static lengths tracked, `size` of a known length bounded),
-  refuses two wrong ones, and accepts what the producer proposes for the typed function and for
-  the roots without `toLimbs`/`ofLimbs` (the producer proposes no accepted certificate for
-  those yet, so the one for all the roots is the trivial one); the typed
+  refuses two wrong ones, and accepts what the producer proposes for the typed function, for
+  the roots without `toLimbs`/`ofLimbs`, and for the representation primitives (`toLimbs`/`ofLimbs`); the typed
   function returns a value of its result shape at every argument, at Fir and at Own.
 * The ownership checker takes an array primitive under its signature; on the reference-counted
   route (`Own.Plain`), hand-placed candidates are accepted by `checkOwned`, agree with Fir (traps
@@ -233,7 +232,7 @@ def run (a : Assert) : IO (Array String) := do
   expect a (IxCC.Fir.ShapeInfer.run typed).2
     "the producer's certificate for the typed function is refused"
   expect a (IxCC.Fir.ShapeInfer.run nonRepProgram).2 "the producer's certificate for the array roots is refused"
-  expect a (!(IxCC.Fir.ShapeInfer.run repProgram).2) "the shape checker accepted representation primitives (toLimbs/ofLimbs)"
+  expect a (IxCC.Fir.ShapeInfer.run repProgram).2 "the producer's certificate for representation primitives (toLimbs/ofLimbs) is refused"
   let To := IxCC.Own.immortal typed
   for n in args do
     let rf ← runFir typed clock 0 [n]
