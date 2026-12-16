@@ -5,6 +5,12 @@
 //! (an Ixon `.ixi` invocation, as the prover host receives it) with the interpreter and with
 //! the generated kernel, require identical records, and report both times.
 //!
+//! `ixvm-native bench PACKAGE (--ixe ENV.ixe (--addr HEX64 | --check-env) [--models MODELS.ixm] | --ixi INPUT.ixi) [OPTS]`:
+//! execution-only benchmark of the generated native IxVM kernel (no trace
+//! generation, no proving), with `track_depth`, optional `--record-refs`
+//! (matching GPU proving), optional `--verify` parity check against the
+//! interpreter, warmups, and repeated timed samples.
+//!
 //! `ixvm-native prove PACKAGE INPUT`: also prove both records under one plan
 //! and require identical, verified proofs.
 //!
@@ -15,7 +21,7 @@
 use aiur::field::FieldBackend;
 use aiur::native::record_diff;
 use multi_stark::types::Val;
-use std::{error::Error, time::Instant};
+use std::{error::Error, path::Path, time::Instant};
 
 fn median(mut samples: Vec<f64>) -> f64 {
   samples.sort_by(f64::total_cmp);
@@ -24,12 +30,15 @@ fn median(mut samples: Vec<f64>) -> f64 {
 
 fn main() -> Result<(), Box<dyn Error>> {
   let cli: Vec<String> = std::env::args().collect();
-  let usage = "usage: ixvm-native bind PACKAGE | compare|prove|advice PACKAGE INPUT \
-     [RUNS]";
+  let usage = "usage: ixvm-native bind PACKAGE | compare|prove|advice PACKAGE INPUT [RUNS] | \
+     bench PACKAGE (--ixe ENV.ixe (--addr HEX64 | --check-env) [--models MODELS.ixm] | --ixi INPUT.ixi) \
+     [--assume-binding] [--record-refs] [--warmups W] [--runs N] [--verify] [--no-digest] [--top K]";
   let mode = cli.get(1).ok_or(usage)?.as_str();
-  let (package, _) = aiur::artifact::Package::load(std::path::Path::new(
-    cli.get(2).ok_or(usage)?,
-  ))?;
+  let (package, _) =
+    aiur::artifact::Package::load(Path::new(cli.get(2).ok_or(usage)?))?;
+  if mode == "bench" {
+    return bench(package, &cli[3..]);
+  }
   let program = package.program.check_field::<Val>()?;
   if mode == "bind" {
     program.prepare_hints(&[])?.bind_native::<formal_generated::Ixvm>()?;
@@ -56,7 +65,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let runs: usize = cli.get(4).map_or(Ok(3), |s| s.parse())?;
   let invocation: aiur::library::io::Invocation =
-    aiur::library::io::Invocation::load(std::path::Path::new(
+    aiur::library::io::Invocation::load(Path::new(
       cli.get(3).ok_or(usage)?,
     ))?;
   let args = program.field().decode(&invocation.args)?;
@@ -137,7 +146,7 @@ fn prove(
   let backend =
     Backend::for_batch_on_device(&plan, Parameters::default(), None)?;
   let invocation: aiur::library::io::Invocation =
-    aiur::library::io::Invocation::load(std::path::Path::new(input))?;
+    aiur::library::io::Invocation::load(Path::new(input))?;
   let entry = invocation.entry.as_str();
   let args = program.field().decode(&invocation.args)?;
   let hints = ixvm::prepare_streams(program, &invocation.streams)?;
@@ -185,7 +194,7 @@ fn advice(program: &Program, input: &str) -> Result<(), Box<dyn Error>> {
   use aiur::{library::advice::Advice, native::outcome_diff};
   let start = Instant::now();
   let invocation: aiur::library::io::Invocation =
-    aiur::library::io::Invocation::load(std::path::Path::new(input))?;
+    aiur::library::io::Invocation::load(Path::new(input))?;
   let parse = start.elapsed().as_secs_f64();
   let (entry, streams) = (&invocation.entry, &invocation.streams);
   let field = program.field();
@@ -252,5 +261,286 @@ fn advice(program: &Program, input: &str) -> Result<(), Box<dyn Error>> {
      {compact_interpreted:.3}s, native {compact_native:.3}s (each including \
      its comparison)"
   );
+  Ok(())
+}
+
+fn bench(
+  package: aiur::artifact::Package,
+  args: &[String],
+) -> Result<(), Box<dyn Error>> {
+  use aiur::library::advice::{Advice, AdviceBuilder};
+  use ix_common::address::Address;
+  use ixon::witness::{Payload, WitnessRequest};
+  use serde_json::json;
+
+  let mut ixe: Option<String> = None;
+  let mut models_path: Option<String> = None;
+  let mut addr_hex: Option<String> = None;
+  let mut check_env = false;
+  let mut ixi: Option<String> = None;
+  let mut assume_binding = false;
+  let mut record_refs = false;
+  let mut warmups: usize = 1;
+  let mut runs: usize = 5;
+  let mut verify = false;
+  let mut no_digest = false;
+  let mut top: usize = 0;
+
+  let mut i = 0;
+  while i < args.len() {
+    match args[i].as_str() {
+      "--ixe" => {
+        i += 1;
+        ixe = Some(args.get(i).ok_or("--ixe requires PATH")?.clone());
+      },
+      "--models" => {
+        i += 1;
+        models_path =
+          Some(args.get(i).ok_or("--models requires PATH")?.clone());
+      },
+      "--addr" => {
+        i += 1;
+        addr_hex = Some(args.get(i).ok_or("--addr requires HEX64")?.clone());
+      },
+      "--check-env" => check_env = true,
+      "--ixi" => {
+        i += 1;
+        ixi = Some(args.get(i).ok_or("--ixi requires PATH")?.clone());
+      },
+      "--assume-binding" => assume_binding = true,
+      "--record-refs" => record_refs = true,
+      "--warmups" => {
+        i += 1;
+        warmups = args.get(i).ok_or("--warmups requires N")?.parse()?;
+      },
+      "--runs" => {
+        i += 1;
+        runs = args.get(i).ok_or("--runs requires N")?.parse()?;
+        if runs == 0 {
+          return Err("--runs must be >= 1".into());
+        }
+      },
+      "--verify" => verify = true,
+      "--no-digest" => no_digest = true,
+      "--top" => {
+        i += 1;
+        top = args.get(i).ok_or("--top requires K")?.parse()?;
+      },
+      other => return Err(format!("unknown bench option: {other}").into()),
+    }
+    i += 1;
+  }
+
+  let trace = package.trace;
+  let mut program = package.program.check_field::<Val>()?;
+  let mut depth_tracked = false;
+  let mut refs_recorded = false;
+  if let Some(t) = &trace {
+    program.track_depth(t)?;
+    depth_tracked = program.records_depth();
+    if record_refs {
+      program.record_refs(|_| true, &aiur::trace::lookup_aliases(t));
+      refs_recorded = program.records_refs();
+    }
+  } else if record_refs {
+    return Err("--record-refs requires a traced .ixa package".into());
+  }
+
+  let field = program.field();
+  let t_prep = Instant::now();
+  let (entry, input_args, hints, scope_constants) = if let Some(ixi_path) = ixi {
+    let invocation = aiur::library::io::Invocation::load(Path::new(&ixi_path))?;
+    let entry =
+      ixvm::resolve_invocation_entry(&program, &invocation.entry)?.to_owned();
+    let input_args = field.decode(&invocation.args)?;
+    let advice = Advice::from_streams(field, &invocation.streams)?;
+    let hints = ixvm::prepare_advice(&program, &advice)?;
+    (entry, input_args, hints, 0usize)
+  } else {
+    let ixe_path =
+      ixe.ok_or("bench requires --ixe PATH (--addr HEX64 | --check-env) or --ixi PATH")?;
+    let mut env = ixon::Env::get_anon_mmap(Path::new(&ixe_path))?;
+    if let Some(mpath) = models_path {
+      let bytes = std::fs::read(&mpath)?;
+      let models = ixon::model_advice::ModelAdvice::decode(&bytes)?;
+      env.models = std::sync::Arc::new(models);
+    }
+    let witness = if check_env {
+      if addr_hex.is_some() {
+        return Err("--check-env and --addr are mutually exclusive".into());
+      }
+      let mut all: Vec<Address> =
+        env.consts.iter().map(|e| e.key().clone()).collect();
+      all.sort_unstable();
+      all.dedup();
+      let inert = ixon::shard_claim::inert_users(&env);
+      ixon::witness::witness(
+        &env,
+        WitnessRequest::ShardCheckEnv {
+          owned: &all,
+          inert: &inert,
+          assume_binding,
+        },
+      )?
+    } else {
+      let hex = addr_hex.ok_or("bench with --ixe requires --addr HEX64 or --check-env")?;
+      let target = Address::from_hex(&hex)
+        .ok_or_else(|| format!("invalid 64-hex address: {hex}"))?;
+      ixon::witness::witness(
+        &env,
+        WitnessRequest::Check { target: &target, assume_binding },
+      )?
+    };
+    let scope_constants = witness
+      .streams
+      .iter()
+      .filter(|s| s.channel == ixon::witness::CONSTANT_CHANNEL)
+      .count();
+    let mut builder = AdviceBuilder::new(field)?;
+    for stream in &witness.streams {
+      let key = stream.key.words();
+      let channel = u64::from(stream.channel);
+      match &stream.payload {
+        Payload::Bytes(bytes) => {
+          builder.push_bytes(channel, &key, bytes.as_slice())?;
+        },
+        Payload::Tag(tag) => {
+          builder.push_words(channel, &key, &[*tag])?;
+        },
+      }
+    }
+    let advice = builder.finish();
+    let input_args = field.decode(&witness.digest_words())?;
+    let entry = ixvm::resolve_entry(&program)?.to_owned();
+    let hints = ixvm::prepare_advice(&program, &advice)?;
+    (entry, input_args, hints, scope_constants)
+  };
+  let native = hints.bind_native::<formal_generated::Ixvm>()?;
+  let prep_ms = t_prep.elapsed().as_secs_f64() * 1_000.0;
+
+  // Untimed warmups
+  for _ in 0..warmups {
+    let rec = native.execute(&entry, input_args.clone())?;
+    if !rec.output.is_empty() {
+      return Err("claim verifier returned a non-empty output".into());
+    }
+    drop(rec);
+  }
+
+  // Timed execution-only runs (record drop timed separately outside exec_ms)
+  let mut exec_ms = Vec::with_capacity(runs);
+  let mut drop_ms = Vec::with_capacity(runs);
+  let mut last_record = None;
+  for r in 0..runs {
+    let t0 = Instant::now();
+    let rec = native.execute(&entry, input_args.clone())?;
+    let elapsed = t0.elapsed().as_secs_f64() * 1_000.0;
+    if !rec.output.is_empty() {
+      return Err("claim verifier returned a non-empty output".into());
+    }
+    exec_ms.push(elapsed);
+    if r + 1 == runs {
+      last_record = Some(rec);
+    } else {
+      let td = Instant::now();
+      drop(rec);
+      drop_ms.push(td.elapsed().as_secs_f64() * 1_000.0);
+    }
+  }
+  let rec = last_record.expect("runs >= 1");
+
+  let functions = program.program().functions.len();
+  let mut fn_queries = 0usize;
+  let mut fn_calls = 0u64;
+  let mut map_calls = 0u64;
+  let mut per_fn = vec![(0usize, 0u64); functions + program.program().maps.len()];
+  for (key, value) in rec.queries.iter() {
+    per_fn[key.function].0 += 1;
+    per_fn[key.function].1 += value.multiplicity;
+    if key.function < functions {
+      fn_queries += 1;
+      fn_calls += value.multiplicity;
+    } else {
+      map_calls += value.multiplicity;
+    }
+  }
+  let active_fns = per_fn[..functions].iter().filter(|(q, _)| *q > 0).count();
+  let instructions = rec.instructions;
+  let queries = rec.queries.len();
+  let rom_cells = rec.memory.len();
+  let native_stack_bytes = rec.native_stack_bytes;
+  let record_digest = if no_digest {
+    None
+  } else {
+    Some(aiur::native::record_digest(&rec).to_hex().to_string())
+  };
+
+  let mut verified = false;
+  let mut interp_ms: Option<f64> = None;
+  if verify {
+    let ti = Instant::now();
+    let expected = hints.execute(&entry, input_args.clone())?;
+    interp_ms = Some(ti.elapsed().as_secs_f64() * 1_000.0);
+    record_diff(&expected, &rec)?;
+    verified = true;
+    drop(expected);
+  }
+  let td = Instant::now();
+  drop(rec);
+  drop_ms.push(td.elapsed().as_secs_f64() * 1_000.0);
+
+  if top > 0 {
+    let mut ranked: Vec<(usize, usize, u64)> = per_fn
+      .iter()
+      .enumerate()
+      .filter(|(_, (q, _))| *q > 0)
+      .map(|(id, &(q, u))| (id, q, u))
+      .collect();
+    ranked.sort_by_key(|&(_, _, u)| std::cmp::Reverse(u));
+    eprintln!("=== Top {top} callables by total uses ===");
+    for &(id, q, u) in ranked.iter().take(top) {
+      let name = program.callable_name(id).unwrap_or("?");
+      let kind = if id < functions { "fn " } else { "map" };
+      eprintln!("  [{kind} {id:>4}] uses={u:>10} unique={q:>8} {name}");
+    }
+  }
+
+  let med_exec = median(exec_ms.clone());
+  let min_exec = exec_ms.iter().copied().fold(f64::INFINITY, f64::min);
+  let max_exec = exec_ms.iter().copied().fold(0.0f64, f64::max);
+  let med_drop = median(drop_ms.clone());
+  #[allow(clippy::cast_precision_loss)]
+  let mins_per_sec = (instructions as f64) / (med_exec * 1_000.0);
+
+  let report = json!({
+    "mode": "native-execute-only",
+    "fingerprint": program.native_fingerprint(),
+    "entry": entry,
+    "scope_constants": scope_constants,
+    "depth_tracked": depth_tracked,
+    "refs_recorded": refs_recorded,
+    "warmups": warmups,
+    "runs": runs,
+    "prep_ms": prep_ms,
+    "exec_ms_samples": exec_ms,
+    "exec_ms_median": med_exec,
+    "exec_ms_min": min_exec,
+    "exec_ms_max": max_exec,
+    "drop_ms_median": med_drop,
+    "instructions": instructions,
+    "m_insns_per_sec": mins_per_sec,
+    "queries": queries,
+    "fn_queries": fn_queries,
+    "fn_calls": fn_calls,
+    "map_calls": map_calls,
+    "active_fns": active_fns,
+    "total_fns": functions,
+    "rom_cells": rom_cells,
+    "native_stack_bytes": native_stack_bytes,
+    "record_digest": record_digest,
+    "verified_against_interpreter": verified,
+    "interpreter_ms": interp_ms,
+  });
+  println!("{}", serde_json::to_string_pretty(&report)?);
   Ok(())
 }
