@@ -24,6 +24,32 @@ if it would build inside the root workspace, and it is what
 `Models/SetTheory` depends on, so the model's workspace holds Mathlib and the
 kernel only. See `docs/kernel.md`. -/
 
+/-- Opt-in C compiler flags mirrored from the root `lakefile.lean`
+(`-Kprofile`, `-Knative`, `-Klto`, `-KpgoGen`, `-KpgoUse`). Default builds
+pass none of these and stay portable. -/
+def optLeancArgs : Array String :=
+  (if (get_config? profile).isSome then #["-fno-omit-frame-pointer"] else #[]) ++
+  (if (get_config? native).isSome then #["-O3", "-march=native"] else #[]) ++
+  (if (get_config? lto).isSome then #["-flto=thin"] else #[]) ++
+  (match get_config? pgoGen with
+   | some dir => if dir.isEmpty then #["-fprofile-generate"] else #[s!"-fprofile-generate={dir}"]
+   | none => #[]) ++
+  (match get_config? pgoUse with
+   | some path => if path.isEmpty then #["-fprofile-use"] else #[s!"-fprofile-use={path}"]
+   | none => #[])
+
+/-- Opt-in linker flags paired with `optLeancArgs` (needed when building
+precompiled plugins such as `ClosureManifest` under `-Klto` or PGO). -/
+def optLinkArgs : Array String :=
+  (if (get_config? lto).isSome then #["-flto=thin"] else #[]) ++
+  (if (get_config? lld).isSome then #["-fuse-ld=lld"] else #[]) ++
+  (match get_config? pgoGen with
+   | some dir => if dir.isEmpty then #["-fprofile-generate"] else #[s!"-fprofile-generate={dir}"]
+   | none => #[]) ++
+  (match get_config? pgoUse with
+   | some path => if path.isEmpty then #["-fprofile-use"] else #[s!"-fprofile-use={path}"]
+   | none => #[])
+
 package «ix-ck» where
   version := v!"0.5.0"
   /- `Package.buildDir` is relative to the package directory, so this resolves
@@ -32,8 +58,8 @@ package «ix-ck» where
   `flake.nix` also adds to `LEAN_PATH`. `lake -d IxCK clean` deletes it
   for every workspace. -/
   buildDir := "../.lake/kernel"
-  moreLeancArgs :=
-    if (get_config? profile).isSome then #["-fno-omit-frame-pointer"] else #[]
+  moreLeancArgs := optLeancArgs
+  moreLinkArgs := optLinkArgs
 
 /-- `IxCK.Kernel` and every module under `IxCK/Kernel/`, with
 `linter.deprecated` off for the con-leche-derived sources written for Lean

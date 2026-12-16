@@ -1,15 +1,58 @@
 import Lake
 open System Lake DSL
 
+/-- Opt-in C compiler flags for native/LTO/PGO/profiling builds (`lake -R -K...`):
+* `-Kprofile`: frame pointers (`-fno-omit-frame-pointer`) for `perf` unwinding;
+* `-Knative`: host-tuned codegen (`-O3 -march=native`);
+* `-Klto`: ThinLTO (`-flto=thin`) across Lean-generated C translation units;
+* `-KpgoGen[=<dir>]` / `-KpgoUse[=<file>]`: clang PGO instrumentation / use.
+Default and sandboxed Nix builds pass none of these and remain portable. -/
+def optLeancArgs : Array String :=
+  (if (get_config? profile).isSome then #["-fno-omit-frame-pointer"] else #[]) ++
+  (if (get_config? native).isSome then #["-O3", "-march=native"] else #[]) ++
+  (if (get_config? lto).isSome then #["-flto=thin"] else #[]) ++
+  (match get_config? pgoGen with
+   | some dir => if dir.isEmpty then #["-fprofile-generate"] else #[s!"-fprofile-generate={dir}"]
+   | none => #[]) ++
+  (match get_config? pgoUse with
+   | some path => if path.isEmpty then #["-fprofile-use"] else #[s!"-fprofile-use={path}"]
+   | none => #[])
+
+/-- Opt-in linker flags paired with `optLeancArgs` (`-Klto`, `-Klld`, PGO). -/
+def optLinkArgs : Array String :=
+  (if (get_config? lto).isSome then #["-flto=thin"] else #[]) ++
+  (if (get_config? lld).isSome then #["-fuse-ld=lld"] else #[]) ++
+  (match get_config? pgoGen with
+   | some dir => if dir.isEmpty then #["-fprofile-generate"] else #[s!"-fprofile-generate={dir}"]
+   | none => #[]) ++
+  (match get_config? pgoUse with
+   | some path => if path.isEmpty then #["-fprofile-use"] else #[s!"-fprofile-use={path}"]
+   | none => #[])
+
+/-- Config options forwarded to the `ix-ck` package so kernel and host C units
+compile with matching flags. -/
+def ixckConfig : Lean.NameMap String := Id.run do
+  let mut m : Lean.NameMap String := {}
+  if let some v := get_config? profile then m := m.insert `profile v
+  if let some v := get_config? native then m := m.insert `native v
+  if let some v := get_config? lto then m := m.insert `lto v
+  if let some v := get_config? lld then m := m.insert `lld v
+  if let some v := get_config? pgoGen then m := m.insert `pgoGen v
+  if let some v := get_config? pgoUse then m := m.insert `pgoUse v
+  return m
+
 package ix where
   version := v!"0.5.0"
+  moreLeancArgs := optLeancArgs
   -- CUDA builds load their shared libraries from `.lake/build/lib`. Those
   -- resolve libc against the running system, whose glibc can be newer than
   -- Lean's link-time stubs; each library is itself linked with -z defs. The
   -- flags are unconditional because Lake does not re-elaborate this file when
   -- `IX_CUDA` changes, and they are inert without CUDA.
-  moreLinkArgs := if System.Platform.isLinux then
-    #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]
+  moreLinkArgs :=
+    (if System.Platform.isLinux then
+      #["-Wl,--allow-shlib-undefined", "-Wl,-rpath,$ORIGIN/../lib"] else #[]) ++
+    optLinkArgs
 
 require aiur from "Aiur"
 require ixvm_a from "IxVM_A"
@@ -35,10 +78,7 @@ require Cli from git
 require batteries from git
   "https://github.com/leanprover-community/batteries" @ "v4.34.0"
 
-require «ix-ck» from "IxCK" with
-  if (get_config? profile).isSome then
-    ({} : Lean.NameMap String).insert `profile ""
-  else {}
+require «ix-ck» from "IxCK" with ixckConfig
 
 /-! ## FFI
 
@@ -410,12 +450,6 @@ target ix_rs_net pkg : FilePath := do
 
 end FFI
 
-/-- `lake -R -Kprofile build` compiles with frame pointers, so `perf` can unwind
-call graphs through generated C (LBR and DWARF unwinding are unavailable on
-the benchmark machines). The default build is unaffected. -/
-def profileLeancArgs : Array String :=
-  if (get_config? profile).isSome then #["-fno-omit-frame-pointer"] else #[]
-
 /-- The committed pins of the certified formal Aiur programs' identities
 and verifying keys (`Scripts/CheckFormalKeys.lean`). -/
 input_file formalAiurKeys where
@@ -459,7 +493,6 @@ under their roots. -/
 @[default_target]
 lean_lib Ix where
   moreLinkObjs := #[ix_rs]
-  moreLeancArgs := profileLeancArgs
   -- disabled because it breaks the binary
   --precompileModules := true
 
