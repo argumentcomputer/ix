@@ -115,7 +115,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.tx
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`. -/
-def pinnedDigest : String := "e84a8845826f799f387fc0ea99e53df8b5d9adbcc8bba2f272c09f2df71d76d0"
+def pinnedDigest : String := "57a1d0610bb58cf93079b79361643fb9467d458f5186ba5b1f586611632c33eb"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
