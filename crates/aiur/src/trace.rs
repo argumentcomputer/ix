@@ -1544,6 +1544,9 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
       .try_for_each(validate_table)?;
     #[cfg(not(feature = "parallel"))]
     record.queries.tables.iter().enumerate().try_for_each(validate_table)?;
+    if record.memory.slots_dropped() {
+      return Err("compacted execution record cannot be re-validated".into());
+    }
     if record.memory.iter().any(|m| {
       u64::try_from(m.address).map_or(true, |address| {
         !self.program.field.contains(B::Word::from(address))

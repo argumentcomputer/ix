@@ -51,7 +51,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       hits.push(
         (0..cells.len())
           .map(|address| {
-            cells.get(address).expect("ROM row").multiplicity.saturating_sub(1)
+            cells.multiplicity(address).expect("ROM row").saturating_sub(1)
           })
           .sum(),
       );

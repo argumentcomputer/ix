@@ -584,6 +584,18 @@ mod layout_tests {
   }
 }
 
+/// Observed per-table and per-ROM-bucket hash-index row counts across completed
+/// executions of the same [`CheckedProgram`], used to pre-size `RowIndex`es on
+/// subsequent shards/joins and eliminate ~18–20 doubling rehashes per run.
+#[derive(Debug)]
+pub(crate) struct LearnedIndexSizes {
+  samples: usize,
+  /// Per query table: `(min_hash_rows, max_hash_rows)`.
+  tables: Vec<(usize, usize)>,
+  /// Per ROM width bucket: `(min_hash_rows, max_hash_rows)`.
+  rom_buckets: Vec<(usize, usize)>,
+}
+
 /// Validated bytecode plus prebuilt indexes shared by all maps using a table.
 #[derive(Debug)]
 pub struct CheckedProgram<B: FieldBackend = PrimeField> {
@@ -612,8 +624,82 @@ pub struct CheckedProgram<B: FieldBackend = PrimeField> {
   /// Which functions' rows record their references, when any do
   /// ([`CheckedProgram::record_refs`]).
   pub(crate) refs: Option<std::sync::Arc<crate::refs::RefPlan>>,
+  /// Observed hash-index cardinalities across prior executions on this program.
+  pub(crate) learned_index_sizes: std::sync::Mutex<Option<LearnedIndexSizes>>,
   #[cfg(feature = "native")]
   pub(crate) native_fingerprint: std::sync::OnceLock<String>,
+}
+
+impl<B: FieldBackend> CheckedProgram<B> {
+  /// Record the hash-index cardinalities of a completed proving execution so
+  /// later shards/joins on this program can pre-size their `RowIndex`es.
+  pub(crate) fn record_index_sizes(
+    &self,
+    queries: &crate::query::QueryMap<B>,
+    memory: &crate::memory::Memory<B::Element>,
+  ) {
+    let table_lens: Vec<usize> = queries
+      .tables
+      .iter()
+      .map(crate::query::QueryTable::hash_index_len)
+      .collect();
+    let rom_lens = memory.bucket_hash_index_lens();
+    let Ok(mut guard) = self.learned_index_sizes.lock() else {
+      return;
+    };
+    match guard.as_mut() {
+      None => {
+        *guard = Some(LearnedIndexSizes {
+          samples: 1,
+          tables: table_lens.into_iter().map(|n| (n, n)).collect(),
+          rom_buckets: rom_lens.into_iter().map(|n| (n, n)).collect(),
+        });
+      },
+      Some(learned) => {
+        if learned.tables.len() == table_lens.len()
+          && learned.rom_buckets.len() == rom_lens.len()
+        {
+          learned.samples = learned.samples.saturating_add(1);
+          for ((lo, hi), n) in learned.tables.iter_mut().zip(table_lens) {
+            *lo = (*lo).min(n);
+            *hi = (*hi).max(n);
+          }
+          for ((lo, hi), n) in learned.rom_buckets.iter_mut().zip(rom_lens) {
+            *lo = (*lo).min(n);
+            *hi = (*hi).max(n);
+          }
+        }
+      },
+    }
+  }
+
+  /// Conservative pre-sizing row targets `(tables, rom_buckets)` derived from
+  /// prior executions on this program. Tables with small or variable counts
+  /// pre-size to `min / 2` (eliminating ~18/20 rehashes without over-allocating
+  /// smaller shards); near-uniform workloads like repeated aggregation joins
+  /// (`samples >= 2` and `min >= 0.75 * max`) pre-size to `min` (zero rehashes).
+  pub(crate) fn auto_index_size_hints(
+    &self,
+  ) -> Option<(Vec<usize>, Vec<usize>)> {
+    const MIN_HINT_ROWS: usize = 4096;
+    let guard = self.learned_index_sizes.lock().ok()?;
+    let learned = guard.as_ref()?;
+    let target = |lo: usize, hi: usize| -> usize {
+      if lo < MIN_HINT_ROWS {
+        return 0;
+      }
+      if learned.samples >= 2 && lo.saturating_mul(4) >= hi.saturating_mul(3) {
+        lo
+      } else {
+        lo / 2
+      }
+    };
+    let tables =
+      learned.tables.iter().map(|&(lo, hi)| target(lo, hi)).collect();
+    let rom =
+      learned.rom_buckets.iter().map(|&(lo, hi)| target(lo, hi)).collect();
+    Some((tables, rom))
+  }
 }
 
 // Only globally immutable registers may be aliased. Inputs count as writes;
@@ -1158,6 +1244,7 @@ impl<W: Word> Program<W> {
       initial_registers,
       depth: None,
       refs: None,
+      learned_index_sizes: std::sync::Mutex::new(None),
       #[cfg(feature = "native")]
       native_fingerprint: std::sync::OnceLock::new(),
     })

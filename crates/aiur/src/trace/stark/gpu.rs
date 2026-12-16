@@ -83,7 +83,7 @@ use crate::{
   bytecode::Type,
   execute::ShardedMode,
   hints::{ArenaData, DeviceArenas},
-  query::Stored,
+  query::{RowChunks, Stored},
   trace::{
     Action,
     depth::{DepthPlan, Kind as DepthKind},
@@ -3752,6 +3752,7 @@ fn fill_rows<B: WitnessField>(
               }
             },
             Stored::Wide(values) => out.copy_from_slice(&B::words(values)),
+            Stored::WideU64(values) => out.copy_from_slice(values),
             Stored::Mixed => table.row_words(row, out),
           }
         },
@@ -3785,8 +3786,17 @@ fn fill_rows<B: WitnessField>(
         stride,
         parallel,
         |i, out| {
-          if let Some(entry) = cells.get(ids[i] as usize) {
-            out.copy_from_slice(&B::words(entry.cell.value));
+          if let Some(words) = cells.row_words(ids[i] as usize) {
+            match words {
+              crate::memory::RomRow::Wide(slice) => {
+                out.copy_from_slice(&B::words(slice));
+              },
+              crate::memory::RomRow::Narrow(slice) => {
+                for (dst, &w) in out.iter_mut().zip(slice) {
+                  *dst = u64::from(w);
+                }
+              },
+            }
           }
         },
       )?;
@@ -3796,8 +3806,7 @@ fn fill_rows<B: WitnessField>(
         1,
         parallel,
         |i, out| {
-          out[0] =
-            cells.get(ids[i] as usize).map_or(0, |entry| entry.multiplicity);
+          out[0] = cells.multiplicity(ids[i] as usize).unwrap_or(0);
         },
       )?;
     },
@@ -5304,11 +5313,11 @@ fn fill_table_range<B: WitnessField>(
   if stride > 0 {
     match chunks {
       // Rows of `u32` columns only hold canonical values, widened while staged.
-      Stored::Narrow(chunks) => {
+      RowChunks::Narrow(chunks) => {
         let pieces = take_range(chunks, start, len, stride, per_chunk)?;
         batch.write_staged(&buffers.rows, 0, &pieces, parallel)?;
       },
-      Stored::Wide(chunks) => {
+      RowChunks::Wide(chunks) => {
         let words: Vec<_> = take_range(chunks, start, len, stride, per_chunk)?
           .into_iter()
           .map(B::words)
@@ -5316,17 +5325,100 @@ fn fill_table_range<B: WitnessField>(
         let pieces: Vec<&[u64]> = words.iter().map(|w| &w[..]).collect();
         batch.write_staged(&buffers.rows, 0, &pieces, parallel)?;
       },
-      // Packed rows with field-element columns are unpacked row by row.
-      Stored::Mixed => {
-        batch.write_gathered(
-          &buffers.rows,
-          len,
-          stride,
-          parallel,
-          |i, out| {
-            table.row_words(start + i, out);
-          },
-        )?;
+      RowChunks::Dynamic(chunks) => {
+        if per_chunk == 0 {
+          return Err("query table chunk size is zero".into());
+        }
+        let first_chunk = start / per_chunk;
+        let last_chunk = (end - 1) / per_chunk;
+        if last_chunk >= chunks.len() {
+          return Err("query table storage ended early".into());
+        }
+        let has_mixed = chunks[first_chunk..=last_chunk]
+          .iter()
+          .any(|c| matches!(c, crate::chunks::QueryChunk::Mixed(_)));
+        if has_mixed {
+          batch.write_gathered(
+            &buffers.rows,
+            len,
+            stride,
+            parallel,
+            |i, out| {
+              table.row_words(start + i, out);
+            },
+          )?;
+        } else {
+          let mut chunk_idx = first_chunk;
+          let mut row_in_chunk = start % per_chunk;
+          let mut remaining = len;
+          let mut word_offset = 0usize;
+          let mut narrow_pieces: Vec<&[u32]> = Vec::new();
+          let mut wide_pieces: Vec<&[u64]> = Vec::new();
+          let flush_narrow = |batch: &mut UploadBatch,
+                              pieces: &mut Vec<&[u32]>,
+                              word_offset: &mut usize|
+           -> Result<(), String> {
+            if !pieces.is_empty() {
+              let words: usize = pieces.iter().map(|p| p.len()).sum();
+              batch.write_staged(
+                &buffers.rows,
+                *word_offset,
+                pieces,
+                parallel,
+              )?;
+              *word_offset += words;
+              pieces.clear();
+            }
+            Ok(())
+          };
+          let flush_wide = |batch: &mut UploadBatch,
+                            pieces: &mut Vec<&[u64]>,
+                            word_offset: &mut usize|
+           -> Result<(), String> {
+            if !pieces.is_empty() {
+              let words: usize = pieces.iter().map(|p| p.len()).sum();
+              batch.write_staged(
+                &buffers.rows,
+                *word_offset,
+                pieces,
+                parallel,
+              )?;
+              *word_offset += words;
+              pieces.clear();
+            }
+            Ok(())
+          };
+          while remaining > 0 {
+            let chunk =
+              chunks.get(chunk_idx).ok_or("query table storage ended early")?;
+            let avail = per_chunk - row_in_chunk;
+            let take = avail.min(remaining);
+            let lo = row_in_chunk * stride;
+            let hi = (row_in_chunk + take) * stride;
+            match chunk {
+              crate::chunks::QueryChunk::Narrow(v) => {
+                if hi > v.len() {
+                  return Err("query table storage ended early".into());
+                }
+                flush_wide(batch, &mut wide_pieces, &mut word_offset)?;
+                narrow_pieces.push(&v[lo..hi]);
+              },
+              crate::chunks::QueryChunk::Wide(v) => {
+                if hi > v.len() {
+                  return Err("query table storage ended early".into());
+                }
+                flush_narrow(batch, &mut narrow_pieces, &mut word_offset)?;
+                wide_pieces.push(&v[lo..hi]);
+              },
+              crate::chunks::QueryChunk::Mixed(_) => unreachable!(),
+            }
+            remaining -= take;
+            chunk_idx += 1;
+            row_in_chunk = 0;
+          }
+          flush_narrow(batch, &mut narrow_pieces, &mut word_offset)?;
+          flush_wide(batch, &mut wide_pieces, &mut word_offset)?;
+        }
       },
     }
     // SAFETY: the buffer holds `len * stride` words.
@@ -5390,16 +5482,18 @@ fn upload_rom<B: WitnessField>(
       count,
       width,
       parallel,
-      |address, out| {
-        if let Some(entry) = bucket.get(address) {
-          if entry.address != address {
-            invalid.fetch_or(1, Ordering::Relaxed);
-          } else {
-            out.copy_from_slice(&B::words(entry.cell.value));
+      |address, out| match bucket.row_words(address) {
+        Some(crate::memory::RomRow::Wide(slice)) => {
+          out.copy_from_slice(&B::words(slice));
+        },
+        Some(crate::memory::RomRow::Narrow(slice)) => {
+          for (dst, &w) in out.iter_mut().zip(slice) {
+            *dst = u64::from(w);
           }
-        } else {
+        },
+        None => {
           invalid.fetch_or(4, Ordering::Relaxed);
-        }
+        },
       },
     )?;
   }
@@ -5409,13 +5503,11 @@ fn upload_rom<B: WitnessField>(
     1,
     parallel,
     |address, out| {
-      if let Some(entry) = bucket.get(address) {
-        if entry.address != address {
-          invalid.fetch_or(1, Ordering::Relaxed);
-        } else if entry.multiplicity >= Val::ORDER_U64 {
+      if let Some(multiplicity) = bucket.multiplicity(address) {
+        if multiplicity >= Val::ORDER_U64 {
           invalid.fetch_or(2, Ordering::Relaxed);
         } else {
-          out[0] = entry.multiplicity;
+          out[0] = multiplicity;
         }
       } else {
         invalid.fetch_or(4, Ordering::Relaxed);

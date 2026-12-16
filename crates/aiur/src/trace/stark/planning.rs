@@ -1252,8 +1252,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut memory_intervals = Vec::new();
     for &width in &self.rom.widths {
       let cells = record.memory.width_cells(width);
-      if let Some(first) = cells.get(0) {
-        let start = first.address as u64;
+      if cells.len() > 0 {
+        let start = 0u64;
         let end = start
           .checked_add(cells.len() as u64)
           .ok_or("ROM boundary overflow")?;

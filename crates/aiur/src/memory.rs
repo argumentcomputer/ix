@@ -3,11 +3,11 @@
 //! retained only for host diagnostics, never for interning or circuit lookups.
 use crate::bytecode::Type;
 use crate::chunks::Chunks;
-use crate::field::Word;
+use crate::field::{FieldBackend, Word};
 use crate::index::{Probe, RowIndex, tag};
 use serde::{Serialize, Serializer};
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CellRef<'a, F = u64> {
@@ -42,20 +42,361 @@ const ROM_HOT_CACHE_LEN: usize = 1024;
 const ROM_HOT_CACHE_MASK: usize = ROM_HOT_CACHE_LEN - 1;
 const ROM_HOT_CACHE_MIN_CELLS: usize = 8192;
 
-/// The cells of one width, in address order: their words, and for each its
-/// record index and its load and store count ([`INDEX`], [`COUNT`]), plus its
-/// width-local hash index. A cell is reached by its address alone, so a load
-/// or a repeated store touches its words and its count independently, never
-/// through its [`Slot`].
+/// View of one ROM cell's payload words, either in full field-element form or
+/// post-preparation narrow `u32` form when every word in its chunk fit `u32`.
+#[cfg_attr(not(feature = "stark"), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RomRow<'a, F> {
+  Wide(&'a [F]),
+  Narrow(&'a [u32]),
+}
+
+#[derive(Clone, Debug)]
+enum CompactChunk<F> {
+  Narrow(Vec<u32>),
+  Wide(Vec<F>),
+}
+
+#[derive(Clone, Debug)]
+enum RomWords<F> {
+  Live(Chunks<F>),
+  Compacted {
+    chunks: Vec<CompactChunk<F>>,
+    stride: usize,
+    rows: usize,
+    shift: u32,
+    mask: usize,
+    magic: u64,
+    fast_below: usize,
+    len: usize,
+    from_u32: fn(u32) -> F,
+  },
+}
+
+impl<F: Copy> RomWords<F> {
+  fn new(width: usize, chunk_bytes: usize) -> Self {
+    Self::Live(Chunks::new(width, chunk_bytes))
+  }
+
+  #[inline(always)]
+  fn len(&self) -> usize {
+    match self {
+      Self::Live(chunks) => chunks.len(),
+      Self::Compacted { len, .. } => *len,
+    }
+  }
+
+  #[inline(always)]
+  fn live(&self) -> &Chunks<F> {
+    match self {
+      Self::Live(chunks) => chunks,
+      Self::Compacted { .. } => {
+        panic!("attempted live ROM slice access after proving compaction")
+      },
+    }
+  }
+
+  #[inline(always)]
+  fn live_mut(&mut self) -> &mut Chunks<F> {
+    match self {
+      Self::Live(chunks) => chunks,
+      Self::Compacted { .. } => {
+        panic!("attempted ROM mutation after proving compaction")
+      },
+    }
+  }
+
+  fn drop_prefetched(&mut self, budget: &crate::budget::Budget) {
+    if let Self::Live(chunks) = self {
+      chunks.drop_prefetched(budget);
+    }
+  }
+
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn locate_compacted(
+    rows: usize,
+    shift: u32,
+    mask: usize,
+    magic: u64,
+    fast_below: usize,
+    row: usize,
+  ) -> (usize, usize) {
+    if shift != u32::MAX {
+      return (row >> shift, row & mask);
+    }
+    let chunk = if row < fast_below {
+      ((u128::from(magic) * row as u128) >> 64) as usize
+    } else {
+      row / rows
+    };
+    (chunk, row - chunk * rows)
+  }
+
+  #[inline(always)]
+  fn row_view(&self, address: usize) -> RomRow<'_, F> {
+    match self {
+      Self::Live(chunks) => RomRow::Wide(chunks.row(address)),
+      Self::Compacted {
+        chunks,
+        stride,
+        rows,
+        shift,
+        mask,
+        magic,
+        fast_below,
+        ..
+      } => {
+        let (chunk, at) = Self::locate_compacted(
+          *rows,
+          *shift,
+          *mask,
+          *magic,
+          *fast_below,
+          address,
+        );
+        let start = at * *stride;
+        match &chunks[chunk] {
+          CompactChunk::Narrow(v) => RomRow::Narrow(&v[start..start + *stride]),
+          CompactChunk::Wide(v) => RomRow::Wide(&v[start..start + *stride]),
+        }
+      },
+    }
+  }
+
+  #[inline]
+  fn copy_row_into(&self, address: usize, out: &mut [F]) {
+    match self {
+      Self::Live(chunks) => out.copy_from_slice(chunks.row(address)),
+      Self::Compacted {
+        chunks,
+        stride,
+        rows,
+        shift,
+        mask,
+        magic,
+        fast_below,
+        from_u32,
+        ..
+      } => {
+        let (chunk, at) = Self::locate_compacted(
+          *rows,
+          *shift,
+          *mask,
+          *magic,
+          *fast_below,
+          address,
+        );
+        let start = at * *stride;
+        match &chunks[chunk] {
+          CompactChunk::Wide(v) => {
+            out.copy_from_slice(&v[start..start + *stride])
+          },
+          CompactChunk::Narrow(v) => {
+            for (dst, &w) in out.iter_mut().zip(&v[start..start + *stride]) {
+              *dst = from_u32(w);
+            }
+          },
+        }
+      },
+    }
+  }
+}
+
+impl<F: Copy + Eq + Hash> RomWords<F> {
+  #[inline]
+  fn matches(&self, address: usize, words: &[F]) -> bool {
+    match self {
+      Self::Live(chunks) => chunks.row(address) == words,
+      Self::Compacted {
+        chunks,
+        stride,
+        rows,
+        shift,
+        mask,
+        magic,
+        fast_below,
+        from_u32,
+        ..
+      } => {
+        let (chunk, at) = Self::locate_compacted(
+          *rows,
+          *shift,
+          *mask,
+          *magic,
+          *fast_below,
+          address,
+        );
+        let start = at * *stride;
+        match &chunks[chunk] {
+          CompactChunk::Wide(v) => &v[start..start + *stride] == words,
+          CompactChunk::Narrow(v) => {
+            let slice = &v[start..start + *stride];
+            slice.len() == words.len()
+              && slice.iter().zip(words).all(|(&w, &e)| from_u32(w) == e)
+          },
+        }
+      },
+    }
+  }
+
+  #[inline]
+  fn hash_row(&self, address: usize) -> u64 {
+    match self {
+      Self::Live(chunks) => hash_rom_words(chunks.row(address)),
+      Self::Compacted {
+        chunks,
+        stride,
+        rows,
+        shift,
+        mask,
+        magic,
+        fast_below,
+        from_u32,
+        ..
+      } => {
+        let (chunk, at) = Self::locate_compacted(
+          *rows,
+          *shift,
+          *mask,
+          *magic,
+          *fast_below,
+          address,
+        );
+        let start = at * *stride;
+        match &chunks[chunk] {
+          CompactChunk::Wide(v) => hash_rom_words(&v[start..start + *stride]),
+          CompactChunk::Narrow(v) => {
+            let mut hasher = rustc_hash::FxHasher::default();
+            for &w in &v[start..start + *stride] {
+              from_u32(w).hash(&mut hasher);
+            }
+            hasher.finish()
+          },
+        }
+      },
+    }
+  }
+}
+
+impl<F: Copy> RomWords<F> {
+  fn payload_bytes(&self) -> usize {
+    match self {
+      Self::Live(chunks) => chunks.payload_bytes(),
+      Self::Compacted { chunks, .. } => chunks
+        .iter()
+        .map(|c| match c {
+          CompactChunk::Narrow(v) => v.len() * size_of::<u32>(),
+          CompactChunk::Wide(v) => v.len() * size_of::<F>(),
+        })
+        .sum(),
+    }
+  }
+
+  fn capacity_bytes(&self) -> usize {
+    match self {
+      Self::Live(chunks) => chunks.capacity_bytes(),
+      Self::Compacted { chunks, .. } => {
+        chunks
+          .iter()
+          .map(|c| match c {
+            CompactChunk::Narrow(v) => v.capacity() * size_of::<u32>(),
+            CompactChunk::Wide(v) => v.capacity() * size_of::<F>(),
+          })
+          .sum::<usize>()
+          + chunks.capacity() * size_of::<CompactChunk<F>>()
+      },
+    }
+  }
+
+  /// Compact chunks whose canonical words all fit in `u32` from `Vec<F>` to
+  /// `Vec<u32>`, releasing the freed capacity back to `budget`.
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  fn compact_u32(
+    &mut self,
+    budget: &crate::budget::Budget,
+    try_u32: impl Fn(F) -> Option<u32>,
+    from_u32: fn(u32) -> F,
+  ) -> usize {
+    if size_of::<F>() <= size_of::<u32>() {
+      return 0;
+    }
+    let Self::Live(live) = self else {
+      return 0;
+    };
+    if live.stride() == 0 || live.len() == 0 {
+      return 0;
+    }
+    let chunk_count = live.chunks().len();
+    let mut out = Vec::new();
+    out.reserve_exact(chunk_count);
+    let actual_outer_bytes =
+      out.capacity().saturating_mul(size_of::<CompactChunk<F>>());
+    if budget.reserve(actual_outer_bytes).is_err() {
+      return 0;
+    }
+    let (raw_chunks, stride, rows, shift, mask, magic, fast_below, len) =
+      live.take_chunks_for_compact(budget);
+    let old_outer_bytes =
+      raw_chunks.capacity().saturating_mul(size_of::<Vec<F>>());
+    let mut freed = 0usize;
+    for vec in raw_chunks {
+      let old_bytes = vec.capacity().saturating_mul(size_of::<F>());
+      let new_len = vec.len();
+      if new_len.saturating_mul(size_of::<u32>()) < old_bytes
+        && vec.iter().all(|&x| try_u32(x).is_some())
+      {
+        let mut narrow = Vec::new();
+        narrow.reserve_exact(new_len);
+        let actual_new = narrow.capacity().saturating_mul(size_of::<u32>());
+        if actual_new < old_bytes && budget.reserve(actual_new).is_ok() {
+          for &x in &vec {
+            narrow.push(try_u32(x).unwrap());
+          }
+          drop(vec);
+          budget.release(old_bytes);
+          freed += old_bytes - actual_new;
+          out.push(CompactChunk::Narrow(narrow));
+          continue;
+        }
+      }
+      out.push(CompactChunk::Wide(vec));
+    }
+    budget.release(old_outer_bytes);
+    freed =
+      freed.saturating_add(old_outer_bytes).saturating_sub(actual_outer_bytes);
+    *self = Self::Compacted {
+      chunks: out,
+      stride,
+      rows,
+      shift,
+      mask,
+      magic,
+      fast_below,
+      len,
+      from_u32,
+    };
+    freed
+  }
+}
+
+/// The cells of one width, in address order: their words, their load and store
+/// counts (`counts`), their global record indices (`indices`, dropped after
+/// host preparation), plus their width-local hash index. A cell is reached by
+/// its address alone, so a load or a repeated store touches only its words and
+/// its stride-1 count.
 #[derive(Clone, Debug)]
 struct Bucket<F> {
-  words: Chunks<F>,
-  cells: Chunks<u32>,
+  words: RomWords<F>,
+  counts: Chunks<u32>,
+  indices: Chunks<u32>,
   // Width-local cell addresses, tagged with their hashes, with no second
-  // payload copy. Retained after execution so trace population can resolve
-  // stores directly without cross-width hash collisions.
+  // payload copy. Dropped after host preparation when no host-populated
+  // circuit stores cells of this width (and rebuilt lazily on fallback).
   index: RowIndex,
   index_bytes: usize,
+  index_dropped: bool,
+  rebuilt_index: OnceLock<RowIndex>,
   // Per-tag monotonic upper bounds on canonical cell words (`words[1..N]` for
   // `words[0] == t < ROM_TAG_TRACK_LIMIT`). When `tag_bounds_valid` is true,
   // every cell in `index ∪ pending_inserts` with `words[0] == t` has
@@ -71,6 +412,23 @@ struct Bucket<F> {
   // Optional 8 KiB direct-mapped `(tag, address + 1)` front cache for temporal
   // repeat hits on large buckets.
   hot_cache: Vec<(u32, u32)>,
+}
+
+impl<F: Copy + Eq + Hash> Bucket<F> {
+  fn rebuild_index(&self) -> RowIndex {
+    let len = self.words.len();
+    let mut index = RowIndex::default();
+    if len == 0 {
+      return index;
+    }
+    index.reserve(len);
+    for address in 0..len {
+      let hash = self.words.hash_row(address);
+      #[allow(clippy::cast_possible_truncation)]
+      index.insert(tag(hash), address as u32);
+    }
+    index
+  }
 }
 
 impl<F: Copy> Bucket<F> {
@@ -106,9 +464,6 @@ impl<F: Copy> Bucket<F> {
     }
   }
 }
-
-const INDEX: usize = 0;
-const COUNT: usize = 1;
 
 /// A cell by its width bucket and its address there.
 #[cfg(any(test, feature = "native"))]
@@ -189,9 +544,11 @@ pub(crate) enum InternBumpError {
 pub struct Memory<F = u64> {
   layout: Arc<MemoryLayout>,
   slots: Chunks<Slot>,
+  total_cells: usize,
+  slots_dropped: bool,
   buckets: Vec<Bucket<F>>,
-  /// When `false` (demand-only pass), `slots` and per-cell `cells` metadata
-  /// are omitted to halve ROM RSS and keep loads read-only.
+  /// When `false` (demand-only pass), `slots` and per-cell `counts`/`indices`
+  /// metadata are omitted to halve ROM RSS and keep loads read-only.
   track_meta: bool,
   // Release the charge after the payload and indexes have been freed.
   pub(crate) budget: crate::budget::Budget,
@@ -213,10 +570,28 @@ impl<'a, F: Copy + Eq + Hash + Send + Sync> WidthCells<'a, F> {
   #[inline]
   pub(crate) fn get(&self, address: usize) -> Option<MemoryEntryRef<'a, F>> {
     let bucket = self.bucket?;
-    if address >= bucket.cells.len() {
+    if address >= bucket.indices.len() {
       return None;
     }
-    self.memory.get(bucket.cells.row(address)[INDEX] as usize)
+    self.memory.get(*bucket.indices.at(address) as usize)
+  }
+
+  /// Directly fetch the cell's payload words (wide or compacted `u32`) without
+  /// touching [`Slot`] or per-cell global index arrays.
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  #[inline(always)]
+  pub(crate) fn row_words(&self, address: usize) -> Option<RomRow<'a, F>> {
+    let bucket = self.bucket?;
+    (address < bucket.words.len()).then(|| bucket.words.row_view(address))
+  }
+
+  /// Directly fetch the cell's multiplicity without touching [`Slot`].
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  #[inline(always)]
+  pub(crate) fn multiplicity(&self, address: usize) -> Option<u64> {
+    let bucket = self.bucket?;
+    (address < bucket.counts.len())
+      .then(|| u64::from(*bucket.counts.at(address)))
   }
 }
 
@@ -237,10 +612,13 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .widths
       .iter()
       .map(|&width| Bucket {
-        words: Chunks::new(width, CHUNK_BYTES),
-        cells: Chunks::new(2, CHUNK_BYTES),
+        words: RomWords::new(width, CHUNK_BYTES),
+        counts: Chunks::new(1, CHUNK_BYTES),
+        indices: Chunks::new(1, CHUNK_BYTES),
         index: RowIndex::default(),
         index_bytes: 0,
+        index_dropped: false,
+        rebuilt_index: OnceLock::new(),
         tag_bounds_valid: true,
         tag_seen_mask: 0,
         tag_max: [[0u64; ROM_MAX_TRACKED_WIDTH]; ROM_TAG_TRACK_LIMIT],
@@ -253,6 +631,8 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       budget: Default::default(),
       layout,
       slots: Chunks::new(1, CHUNK_BYTES),
+      total_cells: 0,
+      slots_dropped: false,
       buckets,
       track_meta,
     }
@@ -264,10 +644,16 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   }
 
   pub fn len(&self) -> usize {
-    self.slots.len()
+    self.total_cells
   }
   pub fn is_empty(&self) -> bool {
-    self.slots.len() == 0
+    self.total_cells == 0
+  }
+
+  /// Whether [`Self::compact_for_proving`] has already dropped per-cell type
+  /// slots after validation.
+  pub(crate) fn slots_dropped(&self) -> bool {
+    self.slots_dropped
   }
 
   pub(crate) fn bucket_count(&self) -> usize {
@@ -281,8 +667,64 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     for bucket in &mut self.buckets {
       bucket.flush_pending();
       bucket.words.drop_prefetched(&self.budget);
-      bucket.cells.drop_prefetched(&self.budget);
+      bucket.counts.drop_prefetched(&self.budget);
+      bucket.indices.drop_prefetched(&self.budget);
     }
+  }
+
+  /// Release post-validation dead structures (`slots`, `indices`, `hot_cache`,
+  /// hash indexes for widths not stored by host-populated circuits) and compact
+  /// narrow ROM word chunks from `F` to `u32`, crediting every freed byte back
+  /// to `self.budget`. Any subsequent lookup on a dropped width index rebuilds
+  /// lazily on demand so host fallbacks remain lossless.
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  pub(crate) fn compact_for_proving<B: FieldBackend<Element = F>>(
+    &mut self,
+    field: B,
+    keep_rom_widths: &rustc_hash::FxHashSet<usize>,
+  ) -> usize {
+    let mut freed = 0usize;
+    let slots_bytes = self.slots.capacity_bytes();
+    if slots_bytes > 0 {
+      self.slots.clear_and_release(&self.budget);
+      freed += slots_bytes;
+    }
+    if self.total_cells > 0 {
+      self.slots_dropped = true;
+    }
+    let decoder = field.u32_decoder();
+    for (bucket_id, bucket) in self.buckets.iter_mut().enumerate() {
+      let width = self.layout.widths[bucket_id];
+      bucket.flush_pending();
+      let idx_col_bytes = bucket.indices.capacity_bytes();
+      if idx_col_bytes > 0 {
+        bucket.indices.clear_and_release(&self.budget);
+        freed += idx_col_bytes;
+      }
+      let hot_bytes =
+        bucket.hot_cache.capacity().saturating_mul(size_of::<(u32, u32)>());
+      if hot_bytes > 0 {
+        bucket.hot_cache = Vec::new();
+        self.budget.release(hot_bytes);
+        freed += hot_bytes;
+      }
+      if !keep_rom_widths.contains(&width) && !bucket.index_dropped {
+        let ib = std::mem::take(&mut bucket.index_bytes);
+        bucket.index = RowIndex::default();
+        self.budget.release(ib);
+        freed += ib;
+        bucket.index_dropped = true;
+        bucket.rebuilt_index = OnceLock::new();
+      }
+      if let Some(from_u32) = decoder {
+        freed += bucket.words.compact_u32(
+          &self.budget,
+          |e| field.try_to_u64(e).ok().and_then(|v| u32::try_from(v).ok()),
+          from_u32,
+        );
+      }
+    }
+    freed
   }
 
   /// Distinct interned cells per payload width, including empty width buckets.
@@ -306,13 +748,20 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
         .iter()
         .map(|b| {
           b.words.capacity_bytes()
-            + b.cells.capacity_bytes()
+            + b.counts.capacity_bytes()
+            + b.indices.capacity_bytes()
             + b.hot_cache.capacity() * size_of::<(u32, u32)>()
         })
         .sum::<usize>()
       + self.buckets.capacity() * size_of::<Bucket<F>>();
-    let index =
-      self.buckets.iter().map(|b| b.index.allocated_bytes()).sum::<usize>();
+    let index = self
+      .buckets
+      .iter()
+      .map(|b| {
+        b.index.allocated_bytes()
+          + b.rebuilt_index.get().map_or(0, RowIndex::allocated_bytes)
+      })
+      .sum::<usize>();
     (payload, vectors, index)
   }
 
@@ -329,9 +778,9 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       address,
       cell: CellRef {
         r#type: &self.layout.types[type_id].0,
-        value: bucket.words.row(address),
+        value: bucket.words.live().row(address),
       },
-      multiplicity: u64::from(bucket.cells.row(address)[COUNT]),
+      multiplicity: u64::from(*bucket.counts.at(address)),
     })
   }
 
@@ -354,7 +803,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   pub(crate) fn cell(&self, type_id: usize, address: usize) -> Option<CellAt> {
     let bucket = self.layout.type_buckets[type_id];
     let len = if self.track_meta {
-      self.buckets[bucket].cells.len()
+      self.buckets[bucket].counts.len()
     } else {
       self.buckets[bucket].words.len()
     };
@@ -370,12 +819,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   ) -> Result<&[F], LoadError> {
     debug_assert!(self.track_meta);
     let bucket = &mut self.buckets[self.layout.type_buckets[type_id]];
-    if address >= bucket.cells.len() {
+    if address >= bucket.counts.len() {
       return Err(LoadError::Dangling);
     }
-    let count = &mut bucket.cells.row_mut(address)[COUNT];
+    let count = bucket.counts.at_mut(address);
     *count = count.checked_add(1).ok_or(LoadError::MultiplicityOverflow)?;
-    Ok(bucket.words.row(address))
+    Ok(bucket.words.live().row(address))
   }
 
   /// Read a cell's words without mutating multiplicities (demand-only pass).
@@ -389,14 +838,14 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     if address >= bucket.words.len() {
       return Err(LoadError::Dangling);
     }
-    Ok(bucket.words.row(address))
+    Ok(bucket.words.live().row(address))
   }
 
   /// A cell's words.
   #[cfg(test)]
   #[inline(always)]
   pub(crate) fn words(&self, cell: CellAt) -> &[F] {
-    self.buckets[cell.bucket].words.row(cell.address)
+    self.buckets[cell.bucket].words.live().row(cell.address)
   }
 
   /// A cell's count of loads and stores. Callers fail loudly rather than
@@ -404,7 +853,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   #[cfg(test)]
   #[inline(always)]
   pub(crate) fn count_mut(&mut self, cell: CellAt) -> &mut u32 {
-    &mut self.buckets[cell.bucket].cells.row_mut(cell.address)[COUNT]
+    self.buckets[cell.bucket].counts.at_mut(cell.address)
   }
 
   /// The cell stored at width-local `address` in the `width`-word ROM bucket,
@@ -443,7 +892,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     address: usize,
   ) -> Option<&[F]> {
     let b = &self.buckets[bucket];
-    (address < b.words.len()).then(|| b.words.row(address))
+    (address < b.words.len()).then(|| b.words.live().row(address))
   }
 
   /// Directly fetch the payload words at `address` in `width`'s bucket without
@@ -455,7 +904,27 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     address: usize,
   ) -> Option<&[F]> {
     let bucket = &self.buckets[self.layout.bucket_for_width(width)?];
-    (address < bucket.words.len()).then(|| bucket.words.row(address))
+    (address < bucket.words.len()).then(|| bucket.words.live().row(address))
+  }
+
+  /// Copy the payload words at `address` in `width`'s bucket into `out`,
+  /// handling both live and post-preparation compacted `u32` ROM buckets.
+  #[inline]
+  pub(crate) fn read_words_by_width(
+    &self,
+    width: usize,
+    address: usize,
+    out: &mut [F],
+  ) -> bool {
+    let Some(bucket_id) = self.layout.bucket_for_width(width) else {
+      return false;
+    };
+    let bucket = &self.buckets[bucket_id];
+    if address >= bucket.words.len() || out.len() != width {
+      return false;
+    }
+    bucket.words.copy_row_into(address, out);
+    true
   }
 
   pub fn get_by_width(
@@ -471,40 +940,47 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   #[inline(always)]
   fn matches(&self, bucket: usize, address: usize, words: &[F]) -> bool {
     let bucket = &self.buckets[bucket];
-    address < bucket.cells.len() && bucket.words.row(address) == words
+    address < bucket.counts.len() && bucket.words.matches(address, words)
   }
 
   #[inline(always)]
   fn hash(words: &[F]) -> u64 {
-    let mut hasher = rustc_hash::FxHasher::default();
-    match words {
-      [w0] => {
-        w0.hash(&mut hasher);
-      },
-      [w0, w1] => {
-        w0.hash(&mut hasher);
-        w1.hash(&mut hasher);
-      },
-      [w0, w1, w2] => {
-        w0.hash(&mut hasher);
-        w1.hash(&mut hasher);
-        w2.hash(&mut hasher);
-      },
-      [w0, w1, w2, w3] => {
-        w0.hash(&mut hasher);
-        w1.hash(&mut hasher);
-        w2.hash(&mut hasher);
-        w3.hash(&mut hasher);
-      },
-      _ => {
-        for word in words {
-          word.hash(&mut hasher);
-        }
-      },
-    }
-    hasher.finish()
+    hash_rom_words(words)
   }
+}
 
+#[inline(always)]
+fn hash_rom_words<F: Hash>(words: &[F]) -> u64 {
+  let mut hasher = rustc_hash::FxHasher::default();
+  match words {
+    [w0] => {
+      w0.hash(&mut hasher);
+    },
+    [w0, w1] => {
+      w0.hash(&mut hasher);
+      w1.hash(&mut hasher);
+    },
+    [w0, w1, w2] => {
+      w0.hash(&mut hasher);
+      w1.hash(&mut hasher);
+      w2.hash(&mut hasher);
+    },
+    [w0, w1, w2, w3] => {
+      w0.hash(&mut hasher);
+      w1.hash(&mut hasher);
+      w2.hash(&mut hasher);
+      w3.hash(&mut hasher);
+    },
+    _ => {
+      for word in words {
+        word.hash(&mut hasher);
+      }
+    },
+  }
+  hasher.finish()
+}
+
+impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   // Keep this in the store/population hot loops, as QueryTable::lookup does.
   // Otherwise returning the hash plus an optional index spills to the stack.
   #[inline(always)]
@@ -512,16 +988,20 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let hash = Self::hash(words);
     let tg = tag(hash);
     let bucket = &self.buckets[bucket_id];
-    let address = bucket
-      .index
-      .find(tg, |address| bucket.words.row(address as usize) == words);
+    let index = if bucket.index_dropped {
+      bucket.rebuilt_index.get_or_init(|| bucket.rebuild_index())
+    } else {
+      &bucket.index
+    };
+    let address =
+      index.find(tg, |address| bucket.words.matches(address as usize, words));
     if let Some(addr) = address {
       return (hash, Some(addr as usize));
     }
     let pending = bucket.pending_len as usize;
     if pending != 0 {
       for &(ptg, paddr) in &bucket.pending_inserts[..pending] {
-        if ptg == tg && bucket.words.row(paddr as usize) == words {
+        if ptg == tg && bucket.words.matches(paddr as usize, words) {
           return (hash, Some(paddr as usize));
         }
       }
@@ -550,9 +1030,9 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   #[inline(always)]
   pub(crate) fn prefetch_cell(&self, cell: CellAt) {
     let bucket = &self.buckets[cell.bucket];
-    crate::index::prefetch(bucket.words.row(cell.address).as_ptr());
+    crate::index::prefetch(bucket.words.live().row(cell.address).as_ptr());
     if self.track_meta {
-      crate::index::prefetch(bucket.cells.row(cell.address).as_ptr());
+      crate::index::prefetch(bucket.counts.at(cell.address) as *const u32);
     }
   }
 
@@ -581,14 +1061,15 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>(),
     )?;
     let bucket = &mut self.buckets[bucket_id];
-    let address = bucket.cells.len();
+    let address = bucket.counts.len();
     // Record indices are below `u32::MAX` ([`crate::budget::MAX_ROWS`]),
     // and a width's addresses are at most its record indices.
     if W::from(address as u64) >= modulus {
       return Err("ROM exceeds field capacity".into());
     }
-    bucket.words.reserve(&self.budget)?;
-    bucket.cells.reserve(&self.budget)?;
+    bucket.words.live_mut().reserve(&self.budget)?;
+    bucket.counts.reserve(&self.budget)?;
+    bucket.indices.reserve(&self.budget)?;
     self.slots.reserve(&self.budget)?;
     let replaced =
       self.budget.index(bucket.index.growth(), &mut bucket.index_bytes)?;
@@ -601,9 +1082,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     bucket.index.insert(tg, address_u32);
     bucket.record_hot(tg, address_u32);
     drop(replaced);
-    bucket.words.push(words);
-    bucket.cells.push(&[entry, 0]);
-    self.slots.push(&[Slot { address: address_u32, type_id: type_id_u32 }]);
+    bucket.words.live_mut().push(words);
+    bucket.counts.push_one(0);
+    bucket.indices.push_one(entry);
+    self.slots.push_one(Slot { address: address_u32, type_id: type_id_u32 });
+    self.total_cells += 1;
     Ok(CellAt { bucket: bucket_id, address })
   }
 
@@ -623,13 +1106,13 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let probe = {
       let bucket = &self.buckets[bucket_id];
       bucket.index.find_or_slot(tag(hash), |address| {
-        bucket.words.row(address as usize) == words
+        bucket.words.live().row(address as usize) == words
       })
     };
     match probe {
       Probe::Found(address) => {
         let address = address as usize;
-        let count = &mut self.buckets[bucket_id].cells.row_mut(address)[COUNT];
+        let count = self.buckets[bucket_id].counts.at_mut(address);
         *count =
           count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
         Ok(address as u64)
@@ -648,18 +1131,24 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   /// absent without probing `RowIndex` (batching inserts with software
   /// prefetching for 16× MLP), checks a small L1 hit cache on temporal repeats,
   /// and inserts misses directly at `(bucket, slot)` via `find_or_slot`.
+  /// Canonicalizes words lazily only for tag-tracked widths (`2..=16`) while
+  /// tag bounds remain valid, avoiding wasted `to_u64` conversions on width-1
+  /// and 32-word digest cells.
   #[cfg(feature = "native")]
   #[inline(always)]
-  pub(crate) fn intern_and_bump_fixed<const N: usize, W: Word>(
+  pub(crate) fn intern_and_bump_fixed<
+    const N: usize,
+    B: FieldBackend<Element = F, Word = u64>,
+  >(
     &mut self,
     type_id: usize,
     words: &[F; N],
-    canon: &[u64; N],
-    modulus: W,
+    field: B,
   ) -> Result<u64, InternBumpError> {
     debug_assert!(self.track_meta);
     debug_assert_eq!(N, self.layout.types[type_id].1);
     let bucket_id = self.layout.type_buckets[type_id];
+    let modulus = field.modulus();
     let mut hasher = rustc_hash::FxHasher::default();
     for word in words {
       word.hash(&mut hasher);
@@ -669,25 +1158,32 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
 
     // 1. Tag-bounded guaranteed-new fast path (proves absence in O(1) L1
     //    without touching `RowIndex`, prefetch-batching up to 16 inserts).
-    let track_tag = if N >= 2 && N <= ROM_MAX_TRACKED_WIDTH {
-      usize::try_from(canon[0]).ok().filter(|&t| t < ROM_TAG_TRACK_LIMIT)
-    } else {
-      None
-    };
-    if let Some(t) = track_tag {
+    let mut track_tag: Option<usize> = None;
+    let mut canon = [0u64; N];
+    if N >= 2 && N <= ROM_MAX_TRACKED_WIDTH {
       let bucket = &self.buckets[bucket_id];
       if bucket.tag_bounds_valid {
-        let bit = 1u16 << t;
-        let guaranteed_new = if (bucket.tag_seen_mask & bit) == 0 {
-          true
-        } else {
-          let maxes = &bucket.tag_max[t];
-          (1..N).any(|i| canon[i] > maxes[i])
-        };
-        if guaranteed_new {
-          return self.intern_and_bump_guaranteed_new::<N, W>(
-            type_id, bucket_id, t, words, canon, tg, modulus,
-          );
+        let c0 = field.to_u64(words[0]);
+        if let Ok(t) = usize::try_from(c0)
+          && t < ROM_TAG_TRACK_LIMIT
+        {
+          canon[0] = c0;
+          for i in 1..N {
+            canon[i] = field.to_u64(words[i]);
+          }
+          track_tag = Some(t);
+          let bit = 1u16 << t;
+          let guaranteed_new = if (bucket.tag_seen_mask & bit) == 0 {
+            true
+          } else {
+            let maxes = &bucket.tag_max[t];
+            (1..N).any(|i| canon[i] > maxes[i])
+          };
+          if guaranteed_new {
+            return self.intern_and_bump_guaranteed_new::<N, u64>(
+              type_id, bucket_id, t, words, &canon, tg, modulus,
+            );
+          }
         }
       }
     }
@@ -701,9 +1197,9 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
           bucket.hot_cache[(tg as usize) & ROM_HOT_CACHE_MASK];
         if caddr != 0 && ctag == tg {
           let addr = (caddr - 1) as usize;
-          let stored = bucket.words.row(addr);
+          let stored = bucket.words.live().row(addr);
           if (0..N).all(|i| stored[i] == words[i]) {
-            let count = &mut self.buckets[bucket_id].cells.row_mut(addr)[COUNT];
+            let count = self.buckets[bucket_id].counts.at_mut(addr);
             *count = count
               .checked_add(1)
               .ok_or(InternBumpError::MultiplicityOverflow)?;
@@ -718,7 +1214,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let probe = {
       let bucket = &self.buckets[bucket_id];
       bucket.index.find_or_slot(tg, |address| {
-        let stored = bucket.words.row(address as usize);
+        let stored = bucket.words.live().row(address as usize);
         (0..N).all(|i| stored[i] == words[i])
       })
     };
@@ -727,7 +1223,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
         let bucket = &mut self.buckets[bucket_id];
         bucket.record_hot(tg, address);
         let address = address as usize;
-        let count = &mut bucket.cells.row_mut(address)[COUNT];
+        let count = bucket.counts.at_mut(address);
         *count =
           count.checked_add(1).ok_or(InternBumpError::MultiplicityOverflow)?;
         Ok(address as u64)
@@ -775,7 +1271,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .row(index, size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>())
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     let bucket = &mut self.buckets[bucket_id];
-    let address = bucket.cells.len();
+    let address = bucket.counts.len();
     if W::from(address as u64) >= modulus {
       return Err(InternBumpError::Storage(
         "ROM exceeds field capacity".into(),
@@ -797,10 +1293,15 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     }
     bucket
       .words
+      .live_mut()
       .reserve(&self.budget)
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     bucket
-      .cells
+      .counts
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    bucket
+      .indices
       .reserve(&self.budget)
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     self
@@ -811,9 +1312,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let address_u32 = address as u32;
     #[allow(clippy::cast_possible_truncation)]
     let type_id_u32 = type_id as u32;
-    bucket.words.push(words);
-    bucket.cells.push(&[entry, 1]);
-    self.slots.push(&[Slot { address: address_u32, type_id: type_id_u32 }]);
+    bucket.words.live_mut().push(words);
+    bucket.counts.push_one(1);
+    bucket.indices.push_one(entry);
+    self.slots.push_one(Slot { address: address_u32, type_id: type_id_u32 });
+    self.total_cells += 1;
     bucket.tag_seen_mask |= 1u16 << tag_idx;
     let maxes = &mut bucket.tag_max[tag_idx];
     for i in 1..N {
@@ -848,7 +1351,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .row(index, size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>())
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     let bucket = &mut self.buckets[bucket_id];
-    let address = bucket.cells.len();
+    let address = bucket.counts.len();
     if W::from(address as u64) >= modulus {
       return Err(InternBumpError::Storage(
         "ROM exceeds field capacity".into(),
@@ -856,10 +1359,15 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     }
     bucket
       .words
+      .live_mut()
       .reserve(&self.budget)
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     bucket
-      .cells
+      .counts
+      .reserve(&self.budget)
+      .map_err(|e| InternBumpError::Storage(e.into()))?;
+    bucket
+      .indices
       .reserve(&self.budget)
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     self
@@ -876,9 +1384,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let type_id_u32 = type_id as u32;
     bucket.index.insert_at(tag(hash), address_u32, idx_bucket, slot);
     drop(replaced);
-    bucket.words.push(words);
-    bucket.cells.push(&[entry, 1]);
-    self.slots.push(&[Slot { address: address_u32, type_id: type_id_u32 }]);
+    bucket.words.live_mut().push(words);
+    bucket.counts.push_one(1);
+    bucket.indices.push_one(entry);
+    self.slots.push_one(Slot { address: address_u32, type_id: type_id_u32 });
+    self.total_cells += 1;
     Ok(address as u64)
   }
 
@@ -898,9 +1408,9 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let tg = tag(hash);
     let probe = {
       let bucket = &self.buckets[bucket_id];
-      bucket
-        .index
-        .find_or_slot(tg, |address| bucket.words.row(address as usize) == words)
+      bucket.index.find_or_slot(tg, |address| {
+        bucket.words.live().row(address as usize) == words
+      })
     };
     match probe {
       Probe::Found(address) => Ok(u64::from(address)),
@@ -964,7 +1474,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
           bucket.hot_cache[(tg as usize) & ROM_HOT_CACHE_MASK];
         if caddr != 0 && ctag == tg {
           let addr = (caddr - 1) as usize;
-          let stored = bucket.words.row(addr);
+          let stored = bucket.words.live().row(addr);
           if (0..N).all(|i| stored[i] == words[i]) {
             return Ok(addr as u64);
           }
@@ -976,7 +1486,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let probe = {
       let bucket = &self.buckets[bucket_id];
       bucket.index.find_or_slot(tg, |address| {
-        let stored = bucket.words.row(address as usize);
+        let stored = bucket.words.live().row(address as usize);
         (0..N).all(|i| stored[i] == words[i])
       })
     };
@@ -1046,11 +1556,12 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     }
     bucket
       .words
+      .live_mut()
       .reserve(&self.budget)
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     #[allow(clippy::cast_possible_truncation)]
     let address_u32 = address as u32;
-    bucket.words.push(words);
+    bucket.words.live_mut().push(words);
     bucket.tag_seen_mask |= 1u16 << tag_idx;
     let maxes = &mut bucket.tag_max[tag_idx];
     for i in 1..N {
@@ -1090,6 +1601,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     }
     bucket
       .words
+      .live_mut()
       .reserve(&self.budget)
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     let replaced = self
@@ -1100,7 +1612,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let address_u32 = address as u32;
     bucket.index.insert_at(tag(hash), address_u32, idx_bucket, slot);
     drop(replaced);
-    bucket.words.push(words);
+    bucket.words.live_mut().push(words);
     Ok(address as u64)
   }
 
@@ -1159,10 +1671,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
         .map_err(|e| InternBumpError::Storage(e.into()))?;
       bucket
         .words
+        .live_mut()
         .reserve(&self.budget)
         .map_err(|e| InternBumpError::Storage(e.into()))?;
       let cell = [cons_tag, from_byte(b), from_u64(cur_ptr)];
-      bucket.words.push(&cell);
+      bucket.words.live_mut().push(&cell);
       cur_ptr = address as u64;
     }
     Ok(cur_ptr)
@@ -1241,6 +1754,45 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       drop(replaced);
     }
     Ok(())
+  }
+
+  /// Pre-size a single width bucket's hash index, returning `Err` on budget
+  /// exhaustion without mutating other buckets.
+  pub(crate) fn reserve_bucket_index(
+    &mut self,
+    bucket_id: usize,
+    cells: usize,
+  ) -> Result<(), crate::budget::BudgetError> {
+    if cells == 0 {
+      return Ok(());
+    }
+    let bucket = &mut self.buckets[bucket_id];
+    bucket.flush_pending();
+    let replaced = self
+      .budget
+      .index(bucket.index.reservation(cells), &mut bucket.index_bytes)?;
+    bucket.index.reserve(cells);
+    drop(replaced);
+    Ok(())
+  }
+
+  /// Bytes [`Self::reserve_bucket_index`] would allocate for `cells` entries.
+  pub(crate) fn bucket_index_reservation_bytes(
+    &self,
+    bucket_id: usize,
+    cells: usize,
+  ) -> usize {
+    self.buckets[bucket_id].index.reservation(cells).unwrap_or(0)
+  }
+
+  /// Current hash-index entry count per width bucket (including any pending
+  /// batched inserts).
+  pub(crate) fn bucket_hash_index_lens(&self) -> Vec<usize> {
+    self
+      .buckets
+      .iter()
+      .map(|b| b.index.len() + b.pending_len as usize)
+      .collect()
   }
 
   /// The count of the cell with record index `index`.
@@ -1427,12 +1979,67 @@ mod tests {
     assert_eq!(mem.bucket_len(mem.bucket_for_width(3).unwrap()), 1);
     assert_eq!(mem.bucket_len(mem.bucket_for_width(0).unwrap()), 1);
     assert_eq!(mem.slots.capacity_bytes(), 0);
-    assert!(mem.buckets.iter().all(|b| b.cells.capacity_bytes() == 0));
+    assert!(mem.buckets.iter().all(|b| {
+      b.counts.capacity_bytes() == 0 && b.indices.capacity_bytes() == 0
+    }));
+  }
+
+  #[test]
+  fn compact_for_proving_releases_dead_metadata_and_narrows_words_losslessly() {
+    use crate::budget::RecordPool;
+    use crate::field::PrimeField;
+
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let pool = RecordPool::new(1 << 26, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut mem = Memory::new(
+      [
+        (Type::Tuple { items: vec![Type::Field; 2] }, 2),
+        (Type::Tuple { items: vec![Type::Field; 3] }, 3),
+      ]
+      .into_iter(),
+    );
+    mem.budget = crate::budget::Budget(Some(reservation.clone()));
+    // Narrow width-2 bucket (all values < 2^32) + wide width-3 bucket (> 2^32).
+    for i in 0..2048u64 {
+      mem.intern_and_bump(0, &[i, i + 1], field.modulus()).unwrap();
+    }
+    let big = 1u64 << 40;
+    for i in 0..128u64 {
+      mem.intern_and_bump(1, &[big + i, i, 7], field.modulus()).unwrap();
+    }
+    mem.drop_prefetched();
+    let before = reservation.bytes();
+    let keep = rustc_hash::FxHashSet::default();
+    let freed = mem.compact_for_proving(field, &keep);
+    assert!(freed > 0);
+    assert!(reservation.bytes() < before);
+    assert!(mem.slots_dropped());
+    assert_eq!(mem.len(), 2048 + 128);
+
+    // Narrow bucket uses compacted u32 rows; wide bucket stays wide.
+    let w2 = mem.width_cells(2);
+    assert!(matches!(w2.row_words(0), Some(RomRow::Narrow(&[0, 1]))));
+    assert_eq!(w2.multiplicity(100), Some(1));
+    let w3 = mem.width_cells(3);
+    assert!(
+      matches!(w3.row_words(0), Some(RomRow::Wide(&[v, 0, 7])) if v == big)
+    );
+    assert_eq!(w3.multiplicity(0), Some(1));
+
+    // Host read_words_by_width and lazy fallback address_of remain exact.
+    let mut buf = [0u64; 2];
+    assert!(mem.read_words_by_width(2, 777, &mut buf));
+    assert_eq!(buf, [777, 778]);
+    assert_eq!(mem.address_of(&[777, 778]), Some(777));
+    assert_eq!(mem.address_of(&[big + 5, 5, 7]), Some(5));
+    assert_eq!(mem.address_of(&[99999, 0]), None);
   }
 
   #[cfg(feature = "native")]
   #[test]
   fn guaranteed_new_pending_batch_and_hot_cache_preserve_exact_addresses() {
+    let field = crate::field::PrimeField::new(0xffff_ffff_0000_0001).unwrap();
     let layout = Arc::new(MemoryLayout::new(
       [(Type::Tuple { items: vec![Type::Field; 3] }, 3)].into_iter(),
     ));
@@ -1444,9 +2051,9 @@ mod tests {
     // and multiple RowIndex growth boundaries via pending_inserts).
     for i in 0..10_000u64 {
       let cell = [1, i & 255, ptr];
-      ptr = fixed.intern_and_bump_fixed(0, &cell, &cell, 1u64 << 60).unwrap();
+      ptr = fixed.intern_and_bump_fixed(0, &cell, field).unwrap();
       let ref_cell = [1, i & 255, ref_ptr];
-      ref_ptr = ref_mem.intern_and_bump(0, &ref_cell, 1u64 << 60).unwrap();
+      ref_ptr = ref_mem.intern_and_bump(0, &ref_cell, field.modulus()).unwrap();
       assert_eq!(ptr, ref_ptr);
       // Verify `&self` lookup sees even un-flushed pending entries.
       assert_eq!(fixed.address_of(&cell), Some(usize::try_from(ptr).unwrap()));
@@ -1455,8 +2062,8 @@ mod tests {
     // verify exact addresses and multiplicities match.
     for i in (0..10_000u64).step_by(17) {
       let cell = [1, i & 255, if i == 0 { 0 } else { i - 1 }];
-      let a = fixed.intern_and_bump_fixed(0, &cell, &cell, 1u64 << 60).unwrap();
-      let b = ref_mem.intern_and_bump(0, &cell, 1u64 << 60).unwrap();
+      let a = fixed.intern_and_bump_fixed(0, &cell, field).unwrap();
+      let b = ref_mem.intern_and_bump(0, &cell, field.modulus()).unwrap();
       assert_eq!(a, b);
     }
     fixed.drop_prefetched();

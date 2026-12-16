@@ -1125,6 +1125,89 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
+  #[inline(never)]
+  fn begin_hit_err(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    err: HitError,
+  ) -> Failed {
+    match err {
+      HitError::Pending => {
+        self.fail(caller, pc, "recursive query is already being evaluated")
+      },
+      HitError::Overflow => self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      }),
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  #[allow(clippy::needless_pass_by_value)]
+  fn storage_err(
+    &mut self,
+    function: usize,
+    pc: usize,
+    err: crate::budget::StorageError,
+  ) -> Failed {
+    match err {
+      crate::budget::StorageError::Resource(e) => self.raise(e.into()),
+      crate::budget::StorageError::Invalid(e) => self.fail(function, pc, e),
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  fn intern_bump_err(
+    &mut self,
+    function: usize,
+    pc: usize,
+    err: crate::memory::InternBumpError,
+  ) -> Failed {
+    match err {
+      crate::memory::InternBumpError::Storage(e) => {
+        self.storage_err(function, pc, e)
+      },
+      crate::memory::InternBumpError::MultiplicityOverflow => {
+        self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        })
+      },
+    }
+  }
+
+  #[cold]
+  #[inline(never)]
+  #[allow(clippy::needless_pass_by_value)]
+  fn load_err(
+    &mut self,
+    function: usize,
+    pc: usize,
+    err: crate::memory::LoadError,
+  ) -> Failed {
+    match err {
+      crate::memory::LoadError::Dangling => {
+        self.fail(function, pc, "dangling pointer")
+      },
+      crate::memory::LoadError::MultiplicityOverflow => {
+        self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        })
+      },
+    }
+  }
+
   /// Request `function(args)` from `caller` at `pc`, for a function of `N`
   /// inputs and `M` outputs. A completed query is counted and returned; a
   /// pending one is an error; a new one is inserted before its body runs,
@@ -1162,23 +1245,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
         }
         Ok(Begin::Started(row))
       },
-      FixedStep::HitErr(HitError::Pending) => {
-        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
-      },
-      FixedStep::HitErr(HitError::Overflow) => {
-        Err(self.raise(ExecutionError {
-          function: "<query>".into(),
-          instruction: 0,
-          resource: None,
-          message: "query multiplicity overflow".into(),
-        }))
-      },
-      FixedStep::StorageErr(crate::budget::StorageError::Resource(e)) => {
-        Err(self.raise(e.into()))
-      },
-      FixedStep::StorageErr(crate::budget::StorageError::Invalid(e)) => {
-        Err(self.fail(caller, pc, e))
-      },
+      FixedStep::HitErr(err) => Err(self.begin_hit_err(caller, pc, err)),
+      FixedStep::StorageErr(err) => Err(self.storage_err(caller, pc, err)),
     }
   }
 
@@ -1219,23 +1287,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
         }
         Ok(Some(row))
       },
-      FixedStep::HitErr(HitError::Pending) => {
-        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
-      },
-      FixedStep::HitErr(HitError::Overflow) => {
-        Err(self.raise(ExecutionError {
-          function: "<query>".into(),
-          instruction: 0,
-          resource: None,
-          message: "query multiplicity overflow".into(),
-        }))
-      },
-      FixedStep::StorageErr(crate::budget::StorageError::Resource(e)) => {
-        Err(self.raise(e.into()))
-      },
-      FixedStep::StorageErr(crate::budget::StorageError::Invalid(e)) => {
-        Err(self.fail(caller, pc, e))
-      },
+      FixedStep::HitErr(err) => Err(self.begin_hit_err(caller, pc, err)),
+      FixedStep::StorageErr(err) => Err(self.storage_err(caller, pc, err)),
     }
   }
 
@@ -1369,6 +1422,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     self.record.queries.tables[function].read_output(row, output);
   }
 
+  #[cold]
   #[inline(never)]
   fn begin_demand<const N: usize, const M: usize>(
     &mut self,
@@ -1560,6 +1614,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
   #[inline(never)]
   fn begin_or_read_demand<const N: usize, const M: usize>(
     &mut self,
@@ -1753,6 +1808,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
   #[inline(never)]
   fn begin_demand_root(
     &mut self,
@@ -1851,6 +1907,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
+  #[cold]
   #[inline(never)]
   fn finish_demand(
     &mut self,
@@ -1933,23 +1990,12 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pc: usize,
     output: &[B::Element; M],
   ) -> Result<(), Failed> {
-    self.finish_slice(function, row, pc, output)
-  }
-
-  #[inline(always)]
-  fn finish_slice(
-    &mut self,
-    function: usize,
-    row: usize,
-    pc: usize,
-    output: &[B::Element],
-  ) -> Result<(), Failed> {
     if self.demand.is_some() {
       return self.finish_demand(function, row, pc, output);
     }
-    let layout = &self.program.outputs[function];
-    if layout.has_shape_checks()
-      && let Err(e) = layout.validate_registers(output, self.program.field)
+    if self.program.output_needs_check[function]
+      && let Err(e) = self.program.outputs[function]
+        .validate_registers(output, self.program.field)
     {
       return Err(self.fail(function, pc, &e));
     }
@@ -1971,7 +2017,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     let err = {
       let table = &mut self.record.queries.tables[function];
-      match table.finish_with_depth(row, output, depth) {
+      match table.finish_with_depth_fixed::<M>(row, output, depth) {
         Ok(()) => {
           if self.refs.is_some()
             && let Some((_, finished, mark)) = self.frames.pop()
@@ -1996,12 +2042,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     match err {
       None => Ok(()),
-      Some(crate::budget::StorageError::Resource(e)) => {
-        Err(self.raise(e.into()))
-      },
-      Some(crate::budget::StorageError::Invalid(e)) => {
-        Err(self.fail(function, pc, e))
-      },
+      Some(e) => Err(self.storage_err(function, pc, e)),
     }
   }
 
@@ -2424,39 +2465,20 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
     let program = self.program;
     let memory_type = program.steps[function][pc].memory_type;
-    let layout = &program.memory_types[memory_type].1;
-    if layout.has_shape_checks()
-      && let Err(e) = layout.validate_registers(values, program.field)
+    if program.memory_needs_check[memory_type]
+      && let Err(e) = program.memory_types[memory_type]
+        .1
+        .validate_registers(values, program.field)
     {
       return Err(self.fail(function, pc, &e));
     }
-    let canon: [u64; N] =
-      std::array::from_fn(|i| program.field.to_u64(values[i]));
-    let address = match self.record.memory.intern_and_bump_fixed::<N, _>(
+    let address = match self.record.memory.intern_and_bump_fixed::<N, B>(
       memory_type,
       values,
-      &canon,
-      program.field.modulus(),
+      program.field,
     ) {
       Ok(address) => address,
-      Err(crate::memory::InternBumpError::Storage(
-        crate::budget::StorageError::Resource(e),
-      )) => {
-        return Err(self.raise(e.into()));
-      },
-      Err(crate::memory::InternBumpError::Storage(
-        crate::budget::StorageError::Invalid(e),
-      )) => {
-        return Err(self.fail(function, pc, e));
-      },
-      Err(crate::memory::InternBumpError::MultiplicityOverflow) => {
-        return Err(self.raise(ExecutionError {
-          function: "<ROM>".into(),
-          instruction: 0,
-          resource: None,
-          message: "ROM multiplicity overflow".into(),
-        }));
-      },
+      Err(err) => return Err(self.intern_bump_err(function, pc, err)),
     };
     let Ok(address_usize) = usize::try_from(address) else {
       return Err(self.fail(function, pc, "ROM address overflow"));
@@ -2465,6 +2487,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(program.field.from_u64(address))
   }
 
+  #[cold]
   #[inline(never)]
   fn store_demand<const N: usize>(
     &mut self,
@@ -2483,24 +2506,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
       program.field.modulus(),
     ) {
       Ok(address) => address,
-      Err(crate::memory::InternBumpError::Storage(
-        crate::budget::StorageError::Resource(e),
-      )) => {
-        return Err(self.raise(e.into()));
-      },
-      Err(crate::memory::InternBumpError::Storage(
-        crate::budget::StorageError::Invalid(e),
-      )) => {
-        return Err(self.fail(function, pc, e));
-      },
-      Err(crate::memory::InternBumpError::MultiplicityOverflow) => {
-        return Err(self.raise(ExecutionError {
-          function: "<ROM>".into(),
-          instruction: 0,
-          resource: None,
-          message: "ROM multiplicity overflow".into(),
-        }));
-      },
+      Err(err) => return Err(self.intern_bump_err(function, pc, err)),
     };
     Ok(program.field.from_u64(address))
   }
@@ -2524,23 +2530,14 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     let words = match self.record.memory.load_and_bump(memory_type, address) {
       Ok(words) => words,
-      Err(crate::memory::LoadError::Dangling) => {
-        return Err(self.fail(function, pc, "dangling pointer"));
-      },
-      Err(crate::memory::LoadError::MultiplicityOverflow) => {
-        return Err(self.raise(ExecutionError {
-          function: "<ROM>".into(),
-          instruction: 0,
-          resource: None,
-          message: "ROM multiplicity overflow".into(),
-        }));
-      },
+      Err(err) => return Err(self.load_err(function, pc, err)),
     };
     output.copy_from_slice(words);
     self.note(function, pc, address)?;
     Ok(())
   }
 
+  #[cold]
   #[inline(never)]
   fn load_demand<const N: usize>(
     &mut self,
@@ -2556,17 +2553,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     let words = match self.record.memory.load_demand(memory_type, address) {
       Ok(words) => words,
-      Err(crate::memory::LoadError::Dangling) => {
-        return Err(self.fail(function, pc, "dangling pointer"));
-      },
-      Err(crate::memory::LoadError::MultiplicityOverflow) => {
-        return Err(self.raise(ExecutionError {
-          function: "<ROM>".into(),
-          instruction: 0,
-          resource: None,
-          message: "ROM multiplicity overflow".into(),
-        }));
-      },
+      Err(err) => return Err(self.load_err(function, pc, err)),
     };
     output.copy_from_slice(words);
     Ok(())
@@ -2940,6 +2927,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     rt.record.native_stack_bytes = stack_bytes();
     rt.record.queries.drop_prefetched();
     rt.record.memory.drop_prefetched();
+    program.record_index_sizes(&rt.record.queries, &rt.record.memory);
     if program.refs.is_some() {
       rt.record.queries.compact_refs()?;
     }
