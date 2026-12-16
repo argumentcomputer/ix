@@ -466,7 +466,11 @@ fn prepare_loop<B: Backend>(
       }
     })();
     reservation.finish_execution();
-    let measured = reservation.bytes();
+    // Calibrate future in-execution admission charges against the peak bytes
+    // reached before post-prep compaction, while the finished reservation only
+    // holds its compacted retained bytes in `RecordPool` during queueing and
+    // proving.
+    let measured = reservation.peak_bytes().max(reservation.bytes());
     drop(binding);
     drop(reservation);
     match outcome {
@@ -2216,6 +2220,30 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       + self.queued_joins as f64 * self.join_prove_secs
   }
 
+  /// Highest-level ready join eligible to backfill an idle executor slot when
+  /// the head leaf claim is temporarily blocked on RAM admission, keeping at
+  /// most `lane_count` executing/queued joins so prepared claims always retain
+  /// queue capacity.
+  fn backfill_ready_join(&self) -> Option<usize> {
+    let pass = self.pass;
+    if pass.claims_only || self.active_non_proving_joins() >= pass.lanes.len() {
+      return None;
+    }
+    (0..pass.root_slot)
+      .filter(|&index| {
+        !self.retired[index]
+          && self.slots[index].is_none()
+          && !self.dispatched.contains(&index)
+          && match pass.specs[index].op {
+            PlanOp::Join(l, r) => {
+              self.slots[l].is_some() && self.slots[r].is_some()
+            },
+            PlanOp::Leaf(_) => false,
+          }
+      })
+      .max_by_key(|&index| (pass.slot_level[index], Reverse(index)))
+  }
+
   /// The next unit an executor can take from the unified mixed Claim+Join
   /// queue: proactively dispatches ready joins (prioritizing highest tree
   /// level) when the GPU prepared queue is hungry or has fewer queued proving
@@ -2761,26 +2789,33 @@ fn run_manifest<B: Backend>(
           pass.host_limit,
           in_flight,
         ) {
-          // If a heavy backfilled join would push OS RSS past `host_limit`,
-          // fall back to checking whether the next queued claim fits.
-          let fallback = matches!(work, Work::Join(_))
-            .then(|| scheduler.claim_queue.front().copied())
-            .flatten()
-            .map(Work::Claim)
-            .filter(|&claim_work| {
-              rss_admits(
-                live_rss,
-                pending_predicted,
-                idle_workspace,
-                scheduler.predict(claim_work).bytes,
-                pass.host_limit,
-                in_flight,
-              )
-            });
-          let Some(claim_work) = fallback else {
+          // Symmetric RAM-pressure fallback:
+          // - If a heavy backfilled join would push OS RSS past `host_limit`,
+          //   try the next queued claim.
+          // - If a heavy leaf claim would push OS RSS past `host_limit`,
+          //   backfill a smaller ready join (if one fits) so the executor
+          //   keeps running instead of idling while the GPU drains.
+          let candidate = match work {
+            Work::Join(_) => {
+              scheduler.claim_queue.front().copied().map(Work::Claim)
+            },
+            Work::Claim(_) => scheduler.backfill_ready_join().map(Work::Join),
+            Work::Root => None,
+          };
+          let fallback = candidate.filter(|&alt| {
+            rss_admits(
+              live_rss,
+              pending_predicted,
+              idle_workspace,
+              scheduler.predict(alt).bytes,
+              pass.host_limit,
+              in_flight,
+            )
+          });
+          let Some(alt_work) = fallback else {
             break;
           };
-          work = claim_work;
+          work = alt_work;
           prediction = scheduler.predict(work);
         }
         // Only allow the pool's floor bypass as a deadlock escape when nothing
@@ -2795,16 +2830,20 @@ fn run_manifest<B: Backend>(
         {
           Some(reservation) => reservation,
           None => {
-            // If a backfilled join exceeds available pool capacity while
-            // claims are still queued, fall back to admitting the next claim
-            // if both live RSS and pool capacity admit it.
-            let Some(shard) = matches!(work, Work::Join(_))
-              .then(|| scheduler.claim_queue.front().copied())
-              .flatten()
-            else {
+            // Symmetric pool-capacity fallback: try the next claim when a join
+            // did not fit, or backfill a smaller ready join when a heavy claim
+            // did not fit.
+            let alt = match work {
+              Work::Join(_) => {
+                scheduler.claim_queue.front().copied().map(Work::Claim)
+              },
+              Work::Claim(_) => scheduler.backfill_ready_join().map(Work::Join),
+              Work::Root => None,
+            };
+            let Some(alt_work) = alt else {
               break;
             };
-            work = Work::Claim(shard);
+            work = alt_work;
             prediction = scheduler.predict(work);
             if !rss_admits(
               live_rss,
