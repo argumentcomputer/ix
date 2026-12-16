@@ -1561,6 +1561,22 @@ def checkTerm (F G : Func) (plan : FuncPlan) (L L' : Label) (st : SegState)
           else false
   | _, _ => false
 
+/-- Verify a block's call chain and final terminator starting from segment 0's `st`,
+using a precomputed `valOff = funcRegBound F`. -/
+def checkCallsAndTermAt (valOff : VReg) (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary))
+    (self : Option FunId) (L L' : Label) (t1 t2 : Term)
+    (st : SegState) : List CallSplit → List CallSplit → List BlockInv → Bool
+  | [], [], [] => checkTerm F G plan L L' st t1 t2 self
+  | c1 :: rest1, c2 :: rest2, inv :: invs =>
+      c1.fn == c2.fn &&
+      c1.rs.length == c2.rs.length &&
+      checkArgsEquiv st c1.args c2.args &&
+      checkAfterCall sums st c1.fn c1.args c1.rs c2.rs inv &&
+      match checkSeg valOff inv c1.after c2.after with
+      | none => false
+      | some st' => checkCallsAndTermAt valOff F G plan sums self L L' t1 t2 st' rest1 rest2 invs
+  | _, _, _ => false
+
 /-- Verify a block's call chain and final terminator starting from segment 0's `st`. -/
 def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary))
     (self : Option FunId) (L L' : Label) (t1 t2 : Term)
@@ -1575,6 +1591,34 @@ def checkCallsAndTerm (F G : Func) (plan : FuncPlan) (sums : Array (Option CallS
       | none => false
       | some st' => checkCallsAndTerm F G plan sums self L L' t1 t2 st' rest1 rest2 invs
   | _, _, _ => false
+
+theorem checkCallsAndTermAt_eq (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary))
+    (self : Option FunId) (L L' : Label) (t1 t2 : Term) :
+    ∀ (st : SegState) (cs1 cs2 : List CallSplit) (invs : List BlockInv),
+      checkCallsAndTermAt (funcRegBound F) F G plan sums self L L' t1 t2 st cs1 cs2 invs =
+        checkCallsAndTerm F G plan sums self L L' t1 t2 st cs1 cs2 invs
+  | _, [], [], [] => rfl
+  | st, c1 :: r1, c2 :: r2, inv :: invs => by
+      simp only [checkCallsAndTermAt, checkCallsAndTerm]
+      cases checkSeg (funcRegBound F) inv c1.after c2.after with
+      | none => rfl
+      | some st' => simp only [checkCallsAndTermAt_eq F G plan sums self L L' t1 t2 st' r1 r2 invs]
+  | _, [], [], _ :: _ | _, [], _ :: _, _ | _, _ :: _, [], _ | _, _ :: _, _ :: _, [] => rfl
+
+/-- Verify one planned block `L` of `F` against `bp.target` of `G`, using a precomputed
+`valOff = funcRegBound F`. -/
+def checkBlockAt (valOff : VReg) (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan)
+    (sums : Array (Option CallSummary) := #[]) (self : Option FunId := none) : Bool :=
+  match F.blocks[L]?, G.blocks[bp.target]? with
+  | some b1, some b2 =>
+      bp.entryInv.isMemFree &&
+      let (seg1, calls1) := splitByCalls b1.body.toList
+      let (seg2, calls2) := splitByCalls b2.body.toList
+      match checkSeg valOff bp.entryInv seg1 seg2 with
+      | none => false
+      | some st =>
+          checkCallsAndTermAt valOff F G plan sums self L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
+  | _, _ => false
 
 /-- Verify one planned block `L` of `F` against `bp.target` of `G`, with the call summaries
 `sums` of the source program. -/
@@ -1591,6 +1635,23 @@ def checkBlock (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan)
           checkCallsAndTerm F G plan sums self L bp.target b1.term b2.term st calls1 calls2 bp.afterCalls
   | _, _ => false
 
+theorem checkBlockAt_eq (F G : Func) (plan : FuncPlan) (L : Label) (bp : BlockPlan)
+    (sums : Array (Option CallSummary) := #[]) (self : Option FunId := none) :
+    checkBlockAt (funcRegBound F) F G plan L bp sums self =
+      checkBlock F G plan L bp sums self := by
+  unfold checkBlockAt checkBlock
+  cases F.blocks[L]? with
+  | none => rfl
+  | some b1 =>
+      cases G.blocks[bp.target]? with
+      | none => rfl
+      | some b2 =>
+          dsimp only
+          cases checkSeg (funcRegBound F) bp.entryInv (splitByCalls b1.body.toList).1 (splitByCalls b2.body.toList).1 with
+          | none => rfl
+          | some st =>
+              simp only [checkCallsAndTermAt_eq]
+
 /-- Check that `entryInv` is valid for any function entry state `bindParams {} F.params vals`. -/
 def checkEntryInv (params : List VReg) (inv : BlockInv) : Bool :=
   inv.isMemFree &&
@@ -1604,6 +1665,7 @@ def checkEntryInv (params : List VReg) (inv : BlockInv) : Bool :=
 `sums` of the source program (sound for summaries that `checkSummaries` accepts). -/
 def checkFuncWithPlan (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary) := #[])
     (self : Option FunId := none) : Bool :=
+  let valOff := funcRegBound F
   G.params == F.params &&
   G.results == F.results &&
   G.conv == F.conv &&
@@ -1615,10 +1677,10 @@ def checkFuncWithPlan (F G : Func) (plan : FuncPlan) (sums : Array (Option CallS
    | _, _, _ => false) &&
   ((List.range F.blocks.size).all fun L =>
     match plan.blocks[L]? with
-    | some (some bp) => checkBlock F G plan L bp sums self
+    | some (some bp) => checkBlockAt valOff F G plan L bp sums self
     | some none => true
     | none => false) &&
-  plan.extra.all fun (L, bp) => checkBlock F G plan L bp sums self
+  plan.extra.all fun (L, bp) => checkBlockAt valOff F G plan L bp sums self
 
 /-! ## Call summaries (a unary check over the source program) -/
 
@@ -1678,6 +1740,17 @@ def checkSumTerm (sums : Array (Option CallSummary)) (F : Func) (blocks : Array 
           checkSumEdge F blocks srcEnv' srcDef' st.facts st.smem1 st.memEq0 ovf
 
 /-- Check the call chain and terminator of a block of a summarised function from segment 0's
+`st`, using a precomputed `valOff = funcRegBound F`. -/
+def checkSumCallsAt (valOff : VReg) (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (t : Term) (st : SegState) : List CallSplit → List BlockInv → Bool
+  | [], [] => checkSumTerm sums F blocks st t
+  | c :: rest, inv :: invs =>
+      inv.isSumShape &&
+      checkAfterCall sums st c.fn c.args c.rs c.rs inv &&
+      checkSumCallsAt valOff sums F blocks t (srcSeg valOff inv c.after) rest invs
+  | _, _ => false
+
+/-- Check the call chain and terminator of a block of a summarised function from segment 0's
 `st`, with `invs` the planned facts after each call. -/
 def checkSumCalls (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
     (t : Term) (st : SegState) : List CallSplit → List BlockInv → Bool
@@ -1688,6 +1761,27 @@ def checkSumCalls (sums : Array (Option CallSummary)) (F : Func) (blocks : Array
       checkSumCalls sums F blocks t (srcSeg (funcRegBound F) inv c.after) rest invs
   | _, _ => false
 
+theorem checkSumCallsAt_eq (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (t : Term) :
+    ∀ (st : SegState) (cs : List CallSplit) (invs : List BlockInv),
+      checkSumCallsAt (funcRegBound F) sums F blocks t st cs invs =
+        checkSumCalls sums F blocks t st cs invs
+  | _, [], [] => rfl
+  | st, c :: rest, inv :: invs => by
+      simp only [checkSumCallsAt, checkSumCalls, checkSumCallsAt_eq sums F blocks t _ rest invs]
+  | _, [], _ :: _ | _, _ :: _, [] => rfl
+
+/-- Check block `L` of a summarised function `F` against its fact plan `sb`, using a precomputed
+`valOff = funcRegBound F`. -/
+def checkSumBlockAt (valOff : VReg) (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (L : Label) (sb : SumBlock) : Bool :=
+  match F.blocks[L]? with
+  | some b =>
+      sb.entry.isSumShape &&
+      let (seg0, calls) := splitByCalls b.body.toList
+      checkSumCallsAt valOff sums F blocks b.term (srcSeg valOff sb.entry seg0) calls sb.afterCalls
+  | none => false
+
 /-- Check block `L` of a summarised function `F` against its fact plan `sb`. -/
 def checkSumBlock (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
     (L : Label) (sb : SumBlock) : Bool :=
@@ -1697,6 +1791,17 @@ def checkSumBlock (sums : Array (Option CallSummary)) (F : Func) (blocks : Array
       let (seg0, calls) := splitByCalls b.body.toList
       checkSumCalls sums F blocks b.term (srcSeg (funcRegBound F) sb.entry seg0) calls sb.afterCalls
   | none => false
+
+theorem checkSumBlockAt_eq (sums : Array (Option CallSummary)) (F : Func) (blocks : Array (Option SumBlock))
+    (L : Label) (sb : SumBlock) :
+    checkSumBlockAt (funcRegBound F) sums F blocks L sb =
+      checkSumBlock sums F blocks L sb := by
+  unfold checkSumBlockAt checkSumBlock
+  cases F.blocks[L]? with
+  | none => rfl
+  | some b =>
+      dsimp only
+      simp only [checkSumCallsAt_eq]
 
 /-- Whether no block parameter, statement or terminator of `F` defines a parameter of `F`: a
 frame of `F` then keeps its parameters' entry values for its whole life. -/
@@ -1718,6 +1823,7 @@ of `sums` at the calls and tail calls of `fi` (`checkSummaries` checks all of th
 def checkSummary (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Bool :=
   match p.funcs[fi]?, sums[fi]? with
   | some F, some (some s) =>
+      let valOff := funcRegBound F
       noDupVRegs F.params &&
       paramsKept F &&
       (match F.blocks[0]?, s.blocks[0]? with
@@ -1725,7 +1831,7 @@ def checkSummary (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) 
        | _, _ => false) &&
       (List.range F.blocks.size).all fun L =>
         match s.blocks[L]? with
-        | some (some sb) => checkSumBlock sums F s.blocks L sb
+        | some (some sb) => checkSumBlockAt valOff sums F s.blocks L sb
         | _ => true
   | _, _ => false
 
@@ -1997,7 +2103,7 @@ private def factMemVarSet (facts : List PFact) (memEq0 : List MemFact) : Src.Nat
 for target block `L` (whose own `fTgt.params` were just bound), restricted to registers
 dominating `L`'s entry (`domDef`) and live at `(L, L')` (plus variables referenced by carried
 `facts`/`memEq0`) so dead temporaries do not bloat invariants on large functions. -/
-private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoistedTgt : Src.NatSet) (L : Label)
+private def buildEdgeInv (F : Func) (backPredsF : Src.NatSet) (domDefs : Array (Option Src.NatSet)) (hoistedTgt : Src.NatSet) (L : Label)
     (liveInFAt : Src.NatSet) (liveInGAt : Src.NatSet)
     (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet)
     (tgtEnv : Src.NatMap SymExpr) (facts : List PFact)
@@ -2452,13 +2558,10 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
     | _, _ => none
   let parityFacts := defList.filterMap fun x =>
     let sx := (srcLookup srcEnv1 x).norm
-    let cand? : Option PFact := match parityOf facts sx with
-      | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
-      | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
-      | .unknown => none
-    match cand? with
-    | some f => if condFromFacts facts f.cond f.width sx (.imm 1) == some true then some f else none
-    | none => none
+    match parityOf facts sx with
+    | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+    | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+    | .unknown => none
   -- Past the carried-fact budget only the width bound of a narrow value (a zero-extended narrow
   -- load or a narrow operation) is still stated: a later block's checker needs it to see
   -- `x & w.mask` as `x`, and nothing downstream can re-derive it once `x` is an opaque register.
@@ -2468,6 +2571,7 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
     | .load _ w .zero _ => w != .w64
     | .bin _ bw _ _ => bw != .w64
     | _ => false
+  let hasBackL := backPredsF.contains L
   let rangeFacts :=
       (defList.flatMap fun x =>
         let sx := (srcLookup srcEnv1 x).norm
@@ -2484,19 +2588,19 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (hoist
             let hiF :=
               if hiNat < 2 ^ 63 then
                 let hiW := UInt64.ofNat hiNat
-                if condFromFactsEx facts .ule .w64 sx (.imm hiW) == some true then
+                if condFromFactsExCore facts .ule .w64 sx (.imm hiW) == some true then
                   [{ cond := .ule, width := .w64, lhs := .reg x, rhs := .imm hiW, result := true }]
                 else []
               else []
             let loCands : List Nat :=
               if narrowOnly then []
-              else if hasBackPred F L && fParamSet.contains x then
+              else if hasBackL && fParamSet.contains x then
                 ([min r.lo 3, min r.lo 2, min r.lo 1].filter (· > 0)).eraseDups
               else if r.lo > 0 then [r.lo]
               else []
             let loF := loCands.filterMap fun loNat =>
               let loW := UInt64.ofNat loNat
-              if condFromFactsEx facts .uge .w64 sx (.imm loW) == some true then
+              if condFromFactsExCore facts .uge .w64 sx (.imm loW) == some true then
                 some { cond := .uge, width := .w64, lhs := .reg x, rhs := .imm loW, result := true }
               else none
             hiF ++ loF).take 48
@@ -2861,7 +2965,7 @@ private def buildAfterCallInv (sums : Array (Option CallSummary)) (st : SegState
 
 /-- Advance along a single outgoing edge `(e1, e2)` during untrusted plan inference,
 propagating `(targetLabel, edgeInv)` across any pure preheader / hoisted-guard / 2-way versioning hops. -/
-private def inferEdgeTarget (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (domDefs : Array (Option Src.NatSet))
+private def inferEdgeTarget (F G : Func) (backPredsF loopHdrsF loopHdrsG : Src.NatSet) (domDefs : Array (Option Src.NatSet))
     (hoistedTgt : Src.NatSet) (liveInF liveInG : Array Src.NatSet)
     (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet)
     (tgtEnv : Src.NatMap SymExpr) (facts : List PFact)
@@ -2985,7 +3089,7 @@ private def inferEdgeTarget (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (dom
         | some gTgt =>
             let lF := liveInF[e1.target]?.getD .leaf
             let lG := liveInG[e2.target]?.getD .leaf
-            [(e2.target, buildEdgeInv F domDefs hoistedTgt e1.target lF lG srcEnv srcDef tgtEnv facts smem memEq0 e1.args e2.args gTgt.params)]
+            [(e2.target, buildEdgeInv F backPredsF domDefs hoistedTgt e1.target lF lG srcEnv srcDef tgtEnv facts smem memEq0 e1.args e2.args gTgt.params)]
         | none => []
       else
         match G.blocks[e2.target]?, evalTgtArgs tgtEnv e2.args with
@@ -2997,34 +3101,34 @@ private def inferEdgeTarget (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (dom
               | none => []
               | some tgtEnvPh =>
                   match phBlk.term with
-                  | .jump e'' => inferEdgeTarget F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh facts smem memEq0 e1 e'' inHop fuel
+                  | .jump e'' => inferEdgeTarget F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh facts smem memEq0 e1 e'' inHop fuel
                   | .br gc gw ga gb gt gf =>
                       match evalTgtArg tgtEnvPh ga, evalTgtArg tgtEnvPh gb with
                       | some ea, some eb =>
                           if isFailEdge G gf then
                             let fs := addFact facts gc gw ea eb true
-                            inferEdgeTarget F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fs smem memEq0 e1 gt true fuel
+                            inferEdgeTarget F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fs smem memEq0 e1 gt true fuel
                           else if isFailEdge G gt then
                             let fs := addFact facts gc gw ea eb false
-                            inferEdgeTarget F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fs smem memEq0 e1 gf true fuel
+                            inferEdgeTarget F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fs smem memEq0 e1 gf true fuel
                           else
                             let fsT := addFact facts gc gw ea eb true
                             let fsF := addFact facts gc gw ea eb false
-                            inferEdgeTarget F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fsT smem memEq0 e1 gt true fuel ++
-                            inferEdgeTarget F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fsF smem memEq0 e1 gf true fuel
+                            inferEdgeTarget F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fsT smem memEq0 e1 gt true fuel ++
+                            inferEdgeTarget F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnvPh fsF smem memEq0 e1 gf true fuel
                       | _, _ => []
                   | _ => []
         | _, _ => []
 
 /-- Compute outgoing `(srcTarget, tgtTarget, edgeInv)` pairs for block `(L, L')` given
 post-segment state `st`. -/
-private def inferTermEdges (F G : Func) (loopHdrsF loopHdrsG : Src.NatSet) (domDefs : Array (Option Src.NatSet))
+private def inferTermEdges (F G : Func) (backPredsF loopHdrsF loopHdrsG : Src.NatSet) (domDefs : Array (Option Src.NatSet))
     (hoistedTgt : Src.NatSet) (liveInF liveInG : Array Src.NatSet) (st : SegState) (t1 t2 : Term) :
     List (Label × Label × BlockInv) :=
   let smem := st.smem1
   let go (srcEnv : Src.NatMap SymExpr) (srcDef : Src.NatSet) (tgtEnv : Src.NatMap SymExpr)
       (facts : List PFact) (e1 e2 : Edge) (inHop : Bool := false) : List (Label × Label × BlockInv) :=
-    (inferEdgeTarget F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnv facts smem st.memEq0 e1 e2 inHop maxEdgeHops).map
+    (inferEdgeTarget F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG srcEnv srcDef tgtEnv facts smem st.memEq0 e1 e2 inHop maxEdgeHops).map
       fun (tgt', inv) => (e1.target, tgt', inv)
   let inferSplitArm (fsArm : List PFact) (c1 : Cond) (w1 : Width) (ea1 eb1 : SymExpr)
       (t1 f1 e2 : Edge) : List (Label × Label × BlockInv) :=
@@ -3172,6 +3276,9 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
     let domDefs := domDefsOf F
     let domsF := F.dominators
     let predsF := F.preds
+    let backPredsF : Src.NatSet :=
+      (List.range F.blocks.size).foldl (init := .leaf) fun s b =>
+        if (predsF[b]?.getD []).any (fun p => decide (b ≤ p)) then s.insert b else s
     let loopHdrsF : Src.NatSet :=
       (List.range F.blocks.size).foldl (init := .leaf) fun s b =>
         if (predsF[b]?.getD []).any (fun p => Lir.Func.dominates domsF b p) then s.insert b else s
@@ -3291,7 +3398,7 @@ def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Fu
                           let (ps1, chAc) := setAfterCalls curA[L]! bp.target afterCalls
                           let cur1 := if chAc then curA.set! L ps1 else curA
                           let ch1 := chA || chAc
-                          let outs := (inferTermEdges F G loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG stFinal b1.term b2.term).zipIdx
+                          let outs := (inferTermEdges F G backPredsF loopHdrsF loopHdrsG domDefs hoistedTgt liveInF liveInG stFinal b1.term b2.term).zipIdx
                           -- `sticky` passes: a pair whose terminator gives no edge while its invariant
                           -- carries memory facts drops them and is retried (a source load reads a memory
                           -- fact, a target load reads memory, so equal comparisons can look different)
@@ -3505,10 +3612,9 @@ private def sumTermEdges (F : Func) (liveIn : Array Src.NatSet) (st : SegState) 
 /-- Run block `b` of `F` from the odd set `S` at its entry, as `checkSumBlock` does: the odd sets
 after each call (the live registers kept odd, and the results when the callee's summary
 arguments are odd), and the odd sets its edges give their targets. -/
-private def sumBlockFlow (sums : Array (Option CallSummary)) (F : Func)
+private def sumBlockFlow (valOff : VReg) (sums : Array (Option CallSummary)) (F : Func)
     (liveIn : Array Src.NatSet) (b : Block) (S : List VReg) :
     List (List VReg) × List (Nat × Label × List VReg) :=
-  let valOff := funcRegBound F
   let liveOut : Src.NatSet := b.term.edges.foldl (init := .leaf) fun acc e =>
     match liveIn[e.target]? with
     | none => acc
@@ -3541,6 +3647,7 @@ def inferSumBlocks (sums : Array (Option CallSummary)) (F : Func) (odd : List Na
   let n := F.blocks.size
   if n == 0 then #[]
   else
+    let valOff := funcRegBound F
     let liveIn := computeLiveIn F
     let order := F.rpo.toList
     let S0 : List VReg := (dedupList (odd.filterMap fun i => F.params[i]?)).mergeSort (· ≤ ·)
@@ -3556,7 +3663,7 @@ def inferSumBlocks (sums : Array (Option CallSummary)) (F : Func) (odd : List Na
       order.foldl (init := (ents, contrib, false)) fun (es, cs, ch) L =>
         match es[L]?, F.blocks[L]? with
         | some (some S), some b =>
-            (sumBlockFlow sums F liveIn b S).2.foldl (init := (es, cs, ch))
+            (sumBlockFlow valOff sums F liveIn b S).2.foldl (init := (es, cs, ch))
               fun (es, cs, ch) (k, T, ST) =>
                 if T < n then
                   let csT := upsertKey (cs[T]?.getD []) (L, k) ST
@@ -3575,7 +3682,7 @@ def inferSumBlocks (sums : Array (Option CallSummary)) (F : Func) (odd : List Na
     (List.range n).toArray.map fun L =>
       match ents[L]?, F.blocks[L]? with
       | some (some S), some b =>
-          some { entry := oddInv S, afterCalls := (sumBlockFlow sums F liveIn b S).1.map oddInv }
+          some { entry := oddInv S, afterCalls := (sumBlockFlow valOff sums F liveIn b S).1.map oddInv }
       | _, _ => none
 
 /-- Summaries of the candidates `cands` of `p`, each with fact plans inferred under all of them. -/

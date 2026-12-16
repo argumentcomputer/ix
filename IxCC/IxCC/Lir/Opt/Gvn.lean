@@ -801,7 +801,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
         match sc.oddSums[f]? with
         | some (some idxs) => idxs.all fun i => (as'[i]?).any argOdd
         | _ => false
-      let facts := if resOdd then rs.map (fun r => oddFact (.reg r)) ++ sc.facts else sc.facts
+      let facts := if resOdd then (rs.map (fun r => oddFact (.reg r)) ++ sc.facts).take 64 else sc.facts
       -- Reset per-segment memory state and cross-block `memEq` across `.call`!
       ([.call rs f as'], { sc with memEq := [], facts }, { hasMemWrite := true }, fresh)
 
@@ -1321,7 +1321,7 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
           | none => (bs, fresh)
           | some blk =>
               let extraP := (blockSumInvs[b]?.getD []) ++ (blockParities[b]?.getD [])
-              let scIn := if extraP.isEmpty then sc else { sc with facts := extraP ++ sc.facts }
+              let scIn := if extraP.isEmpty then sc else { sc with facts := (extraP ++ sc.facts).take 64 }
               let (blk', sc1, edgeInfos, fresh1) := optBlock keep or1Set scIn fresh blk
               let bs1 := bs.set! b blk'
               let kids := children[b]?.getD []
@@ -1331,7 +1331,7 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
                   if preds[ch]?.getD 0 == 1 then
                     match edgeInfos.filter (fun (t, _, _) => t == ch) with
                     | [(_, pfs, eArgs)] =>
-                        let scF := if pfs.isEmpty then sc1 else { sc1 with facts := pfs ++ sc1.facts }
+                        let scF := if pfs.isEmpty then sc1 else { sc1 with facts := (pfs ++ sc1.facts).take 64 }
                         match bsAcc[ch]? with
                         | some chBlk =>
                             if chBlk.params.length == eArgs.length then
@@ -1356,7 +1356,7 @@ def gvnPassFunc (F : Func) (keep : List Term := []) (sums : Array (Option CallSu
                     let scM :=
                       { sc1 with
                         memEq := keptMem
-                        facts := if entryFacts.isEmpty then sc1.facts else entryFacts ++ sc1.facts }
+                        facts := if entryFacts.isEmpty then sc1.facts else (entryFacts ++ sc1.facts).take 64 }
                     let identPs := identicalMergeParams F doms defMap predsList sc1.copyMap ch
                     identPs.foldl (init := scM) fun s (p, a) =>
                       let ea := (argToSym (symOf sc1) a).norm

@@ -959,42 +959,68 @@ def andContains (e0 : SymExpr) : SymExpr → Bool
 /-- Parity of `e0` implied by a single dominating `PFact` (including
 combined fixnum checks `tnz (a &&& b &&& ...) 1 = true` and `(x &&& m) == k` with odd `m`). -/
 def parityFromFact (e0 : SymExpr) (f : PFact) : Parity :=
-  let fromSide (side : SymExpr) (c : Cond) (k : Word) : Parity :=
-    if side == e0 then parityFromCondImm f.width c k f.result
-    else match side with
-    | .bin .and .w64 x (.imm m) =>
-        if x == e0 && f.width == .w64 && (m &&& 1 == 1) then
-          let c' := if f.result then c else condNegate c
-          if c' == .eq then (if k &&& 1 == 0 then .even else .odd) else .unknown
-        else .unknown
-    | .bin .and .w64 x y =>
-        if andContains e0 (.bin .and .w64 x y) && f.width == .w64 && k == 1 then
-          let c' := if f.result then c else condNegate c
-          if c' == .tnz then .odd else .unknown
-        else .unknown
-    | _ => .unknown
-  match f.lhs, f.rhs with
-  | l, .imm k => fromSide l f.cond k
-  | .imm k, r => fromSide r (condSwap f.cond) k
-  | _, _ => .unknown
+  match (if f.result then f.cond else condNegate f.cond) with
+  | .eq | .tz | .tnz =>
+      let fromSide (side : SymExpr) (c : Cond) (k : Word) : Parity :=
+        let pDirect := parityFromCondImm f.width c k f.result
+        if pDirect != .unknown && side == e0 then pDirect
+        else match side with
+        | .bin .and .w64 x (.imm m) =>
+            if f.width == .w64 && (m &&& 1 == 1) && (if f.result then c else condNegate c) == .eq && x == e0 then
+              if k &&& 1 == 0 then .even else .odd
+            else .unknown
+        | .bin .and .w64 x y =>
+            if f.width == .w64 && k == 1 && (if f.result then c else condNegate c) == .tnz && andContains e0 (.bin .and .w64 x y) then
+              .odd
+            else .unknown
+        | _ => .unknown
+      match f.lhs, f.rhs with
+      | l, .imm k => fromSide l f.cond k
+      | .imm k, r => fromSide r (condSwap f.cond) k
+      | _, _ => .unknown
+  | _ => .unknown
+
+/-- Scan `facts` for the first fact that implies a known LSB parity for `e`. -/
+def parityFromFacts (e : SymExpr) : List PFact → Parity
+  | [] => .unknown
+  | f :: rest =>
+      let p := parityFromFact e f
+      if p != .unknown then p else parityFromFacts e rest
 
 /-- Depth-bounded sound LSB parity for `e` from its structure and dominating `facts`. -/
 def parityOfFuel : Nat → List PFact → SymExpr → Parity
-  | 0, facts, e =>
-      facts.foldl (init := .unknown) fun acc f => acc.meet (parityFromFact e f)
+  | 0, facts, e => parityFromFacts e facts
   | fuel + 1, facts, e =>
       let base : Parity := match e with
         | .imm w => if w &&& 1 == 0 then .even else .odd
         | .bin .add .w64 a b | .bin .sub .w64 a b | .bin .xor .w64 a b =>
-            (parityOfFuel fuel facts a).xor (parityOfFuel fuel facts b)
-        | .bin .mul .w64 a b => (parityOfFuel fuel facts a).mul (parityOfFuel fuel facts b)
-        | .bin .or .w64 a b => (parityOfFuel fuel facts a).or (parityOfFuel fuel facts b)
-        | .bin .and .w64 a b => (parityOfFuel fuel facts a).and (parityOfFuel fuel facts b)
+            let pa := parityOfFuel fuel facts a
+            if pa == .unknown then .unknown else pa.xor (parityOfFuel fuel facts b)
+        | .bin .mul .w64 a b =>
+            match b with
+            | .imm w => if w &&& 1 == 0 then .even else parityOfFuel fuel facts a
+            | _ =>
+                let pa := parityOfFuel fuel facts a
+                if pa == .even then .even else pa.mul (parityOfFuel fuel facts b)
+        | .bin .or .w64 a b =>
+            match b with
+            | .imm w => if w &&& 1 == 1 then .odd else parityOfFuel fuel facts a
+            | _ =>
+                let pa := parityOfFuel fuel facts a
+                if pa == .odd then .odd else pa.or (parityOfFuel fuel facts b)
+        | .bin .and .w64 a b =>
+            match b with
+            | .imm w => if w &&& 1 == 0 then .even else parityOfFuel fuel facts a
+            | _ =>
+                let pa := parityOfFuel fuel facts a
+                if pa == .even then .even else pa.and (parityOfFuel fuel facts b)
         | .bin .shl .w64 a (.imm k) =>
             if (k &&& 63) != 0 then .even else parityOfFuel fuel facts a
-        | .select _ _ _ _ t f => (parityOfFuel fuel facts t).join (parityOfFuel fuel facts f)
+        | .select _ _ _ _ t f =>
+            let pt := parityOfFuel fuel facts t
+            if pt == .unknown then .unknown else pt.join (parityOfFuel fuel facts f)
         | _ => .unknown
-      facts.foldl (init := base) fun acc f => acc.meet (parityFromFact e f)
+      if base != .unknown then base else parityFromFacts e facts
 
 /-- Compute a sound LSB parity for `e` from its structure and dominating `facts`. -/
 def parityOf (facts : List PFact) (e : SymExpr) : Parity :=
@@ -1097,35 +1123,48 @@ def URange.refineParity (r : URange) (p : Parity) : URange :=
         let hi' := if r.hi % 2 == 0 then r.hi - 1 else r.hi
         ⟨lo', hi'⟩
 
+/-- Whether unsigned 64-bit interval reasoning applies to condition `c`. -/
+def condUsesRanges : Cond → Bool
+  | .eq | .ne | .ult | .ule | .ugt | .uge => true
+  | _ => false
+
 /-- Refine range `acc` for expression `e` against a single `w64` fact `f` (including shifted
 equality/inequality facts `(e + c) == k` / `(e + c) != k`, which are unconditionally equivalent
 to `e == k - c` / `e != k - c` in `UInt64`). -/
 def refineRangeFact (e : SymExpr) (acc : URange) (f : PFact) : URange :=
-  match f.lhs, f.rhs with
+  if !condUsesRanges f.cond then acc
+  else match f.lhs, f.rhs with
   | l, .imm k =>
       if l == e then acc.refineRight f.cond k f.result
       else match l with
       | .bin .add .w64 l0 (.imm c) =>
-          if l0 == e && (f.cond == .eq || f.cond == .ne) then acc.refineRight f.cond (k - c) f.result
+          if (f.cond == .eq || f.cond == .ne) && l0 == e then acc.refineRight f.cond (k - c) f.result
           else acc
       | _ => acc
   | .imm k, r =>
       if r == e then acc.refineRight (condSwap f.cond) k f.result
       else match r with
       | .bin .add .w64 r0 (.imm c) =>
-          if r0 == e && (f.cond == .eq || f.cond == .ne) then acc.refineRight (condSwap f.cond) (k - c) f.result
+          if (f.cond == .eq || f.cond == .ne) && r0 == e then acc.refineRight (condSwap f.cond) (k - c) f.result
           else acc
       | _ => acc
   | l, r =>
-      let a1 := if l == e then acc.refineNonImm f.cond f.result else acc
-      if r == e then a1.refineNonImm (condSwap f.cond) f.result else a1
+      if f.cond == .ult || f.cond == .ule || f.cond == .ugt || f.cond == .uge then
+        let a1 := if l == e then acc.refineNonImm f.cond f.result else acc
+        if r == e then a1.refineNonImm (condSwap f.cond) f.result else a1
+      else acc
 
 /-- Single pass refining `r0` for expression `e` against all w64 facts and parity `p`. -/
 def refineRangeOnce (facts : List PFact) (e : SymExpr) (p : Parity) (r0 : URange) : URange :=
-  facts.foldl (init := r0.refineParity p) fun acc f =>
-    if f.width == .w64 then
-      (refineRangeFact e acc f).refineParity p
-    else acc
+  if p == .unknown then
+    facts.foldl (init := r0) fun acc f =>
+      if f.width == .w64 then refineRangeFact e acc f else acc
+  else
+    facts.foldl (init := r0.refineParity p) fun acc f =>
+      if f.width == .w64 then
+        let acc' := refineRangeFact e acc f
+        if acc' == acc then acc else acc'.refineParity p
+      else acc
 
 /-- Iterate `refineRangeOnce` up to `n` times to reach a fixpoint across chained `!=` / parity
 facts. A pass that leaves the range unchanged ends the iteration: every later pass would see the
@@ -1138,11 +1177,9 @@ def refineRangeN : Nat → List PFact → SymExpr → Parity → URange → URan
 
 /-- Non-recursive 1-level range lookup for `e` directly from `facts` and parity
 (used by `refineSumFact` without mutual recursion with `rangeOf`). -/
-def directRangeOf (facts : List PFact) (e : SymExpr) : URange :=
-  let base : URange := match e with
-    | .imm w => ⟨w.toNat, w.toNat⟩
-    | _ => {}
-  refineRangeN 4 facts e (parityOf facts e) base
+def directRangeOf (facts : List PFact) : SymExpr → URange
+  | .imm w => ⟨w.toNat, w.toNat⟩
+  | e => refineRangeN 4 facts e (parityOf facts e) {}
 
 /-- Narrow `acc` for `e` using a 64-bit equality fact `(a + b) == k` when neither operand
 can wrap (`acc.hi + ro.hi < 2^64`), giving `e ∈ [k - ro.hi, k - ro.lo]`. -/
@@ -1176,7 +1213,13 @@ def refineSumFact (facts : List PFact) (e : SymExpr) (acc : URange) (f : PFact) 
 /-- Refine `r0` against all paired-sum equality facts `(a + b) == k` in `facts`,
 followed by parity tightening. -/
 def refineSumFacts (facts : List PFact) (e : SymExpr) (p : Parity) (r0 : URange) : URange :=
-  (facts.foldl (init := r0) fun acc f => (refineSumFact facts e acc f).refineParity p).refineParity p
+  if p == .unknown then
+    facts.foldl (init := r0) fun acc f => refineSumFact facts e acc f
+  else
+    let r1 := facts.foldl (init := r0) fun acc f =>
+      let acc' := refineSumFact facts e acc f
+      if acc' == acc then acc else acc'.refineParity p
+    r1.refineParity p
 
 /-- Minimal bitmask `2^k - 1` covering all values `≤ hi` (`0` if `hi = 0`, `2^64 - 1` if `hi ≥ 2^63`). -/
 def hiBitsMask (hi : Nat) : Word :=
@@ -1243,25 +1286,42 @@ def rangeOfCore : Nat → List PFact → SymExpr → URange
       | _ => {}
 
 /-- Compute a sound unsigned 64-bit interval `[lo, hi]` for `e` from `facts`. -/
-def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
-  let base := rangeOfCore 4 facts e
-  let p := parityOf facts e
-  refineSumFacts facts e p (refineRangeN 6 facts e p base)
+def rangeOf (facts : List PFact) : SymExpr → URange
+  | .imm w => ⟨w.toNat, w.toNat⟩
+  | e =>
+      let base := rangeOfCore 4 facts e
+      let p := parityOf facts e
+      refineSumFacts facts e p (refineRangeN 6 facts e p base)
 
 /-! ## Fact-aware algebraic normalization (`normFacts`, `exprEquivFacts`) -/
 
 /-- Check whether `c.holds w a b` is directly implied by a single fact `f`. -/
 def factMatches (f : PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=
   if f.width != w then none
-  else if f.lhs == a && f.rhs == b then
-    if f.cond == c then some f.result
-    else if f.cond == condNegate c then some (!f.result)
-    else none
-  else if f.lhs == b && f.rhs == a then
-    if f.cond == condSwap c then some f.result
-    else if f.cond == condNegate (condSwap c) then some (!f.result)
-    else none
-  else none
+  else
+    let direct : Option Bool :=
+      if f.cond == c then some f.result
+      else if f.cond == condNegate c then some (!f.result)
+      else none
+    match direct with
+    | some r =>
+        if f.lhs == a && f.rhs == b then some r
+        else
+          let swapped : Option Bool :=
+            if f.cond == condSwap c then some f.result
+            else if f.cond == condNegate (condSwap c) then some (!f.result)
+            else none
+          match swapped with
+          | some rs => if f.lhs == b && f.rhs == a then some rs else none
+          | none => none
+    | none =>
+        let swapped : Option Bool :=
+          if f.cond == condSwap c then some f.result
+          else if f.cond == condNegate (condSwap c) then some (!f.result)
+          else none
+        match swapped with
+        | some rs => if f.lhs == b && f.rhs == a then some rs else none
+        | none => none
 
 /-- Decide a 64-bit unsigned comparison from intervals `ra, rb`. -/
 def condFromRanges (c : Cond) (ra rb : URange) : Option Bool :=
@@ -1378,7 +1438,7 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
             match facts.findSome? (fun pf => factMatches pf c w a' b') with
             | some r => some r
             | none =>
-                if w == .w64 then
+                if w == .w64 && condUsesRanges c then
                   condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
                 else none
           match decided with
@@ -1392,7 +1452,7 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
             match facts.findSome? (fun pf => factMatches pf c w a' b') with
             | some r => some r
             | none =>
-                if w == .w64 then
+                if w == .w64 && condUsesRanges c then
                   condFromRanges c (rangeOfCore 2 facts a') (rangeOfCore 2 facts b')
                 else none
           match decided with
@@ -1461,6 +1521,8 @@ def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
 - constant `2*k + 1 < (hi <<< 1) + 1` with `lo = .imm k` and `k < 2^63`.
 All cases hold unconditionally modulo 2^64 with zero overflow assumption on `hi`! -/
 def taggedUltFromFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
+  if facts.isEmpty then false
+  else
   let shlHi := mkBin .shl .w64 hi (.imm 1)
   let tagHi := mkAdd64 shlHi (.imm 1)
   let untagTagHi := mkBin .shr .w64 tagHi (.imm 1)
@@ -1504,7 +1566,7 @@ def condFromFactsCore (facts : List PFact) (c : Cond) (w : Width) (a' b' : SymEx
       match fromParity with
       | some r => some r
       | none =>
-          if w == .w64 then
+          if w == .w64 && condUsesRanges c then
             match condFromRanges c (rangeOf facts a') (rangeOf facts b') with
             | some r => some r
             | none =>

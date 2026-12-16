@@ -59,15 +59,16 @@ pipeline left as written (same condition, operands and edge arguments) cannot be
 more than it already is. -/
 def refusedTermKeys (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSummary) := #[]) :
     List Term :=
+  let valOff := funcRegBound F
   let refused (L : Label) (bp : BlockPlan) : Option Term :=
     match F.blocks[L]?, G.blocks[bp.target]? with
     | some b1, some b2 =>
         let segOk := bp.entryInv.isMemFree &&
-          (checkSeg (funcRegBound F) bp.entryInv (splitByCalls b1.body.toList).1
+          (checkSeg valOff bp.entryInv (splitByCalls b1.body.toList).1
             (splitByCalls b2.body.toList).1).isSome
         let changed := termKeepKey? b1.term != termKeepKey? b2.term ||
           b1.term.edges.map (·.args) != b2.term.edges.map (·.args)
-        if segOk && changed && !checkBlock F G plan L bp sums then termKeepKey? b1.term else none
+        if segOk && changed && !checkBlockAt valOff F G plan L bp sums then termKeepKey? b1.term else none
     | _, _ => none
   let main := (List.range F.blocks.size).filterMap fun L =>
     match plan.blocks[L]? with

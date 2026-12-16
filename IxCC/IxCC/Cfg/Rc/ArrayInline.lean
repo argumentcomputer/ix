@@ -46,7 +46,7 @@ open IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.ArrayNative
 open IxCC.Rt.Rc.Array (ElemKind)
 open IxCC.Cfg.Rc.Inline (cellAddr ctxAddr mkFieldStores mkShellStores mkDeadLoads mkDeadDecs
-  deadFields argsContainVReg relabelEdge relabelTerm freshBase)
+  deadFields argsContainVReg relabelEdge relabelTerm freshBase buildLabelTable lookupLabelTable lookupLabelTable_build)
 
 /-! ## Static callee decoding & site classification -/
 
@@ -230,6 +230,11 @@ def blockTemps (l : Layout) (b : Lir.Block) : Nat :=
 /-- New entry label of original block `i` in `F`. -/
 def newLabel (l : Layout) (F : Lir.Func) (i : Nat) : Nat :=
   i + ((F.blocks.toList.map (blockExtra l)).take i).sum
+
+theorem lookupLabelTable_eq_newLabel (l : Layout) (F : Lir.Func) :
+    lookupLabelTable (buildLabelTable (blockExtra l) F.blocks) F.blocks.size = newLabel l F := by
+  funext i
+  exact lookupLabelTable_build (blockExtra l) F.blocks i
 
 /-! ## Expanding static-kind fast paths -/
 
@@ -564,8 +569,13 @@ def expandBlocks (l : Layout) (rel : Lir.Label → Lir.Label) :
 
 /-- Inline all core RC and static-kind array fast paths in one LIR function. -/
 def inlineCoreFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
-  let rel := newLabel l F
-  { F with blocks := (expandBlocks l rel F.blocks.toList 0 (freshBase F)).toArray }
+  let tbl := buildLabelTable (blockExtra l) F.blocks
+  { F with blocks := (expandBlocks l (lookupLabelTable tbl F.blocks.size) F.blocks.toList 0 (freshBase F)).toArray }
+
+theorem inlineCoreFunc_eq_spec (l : Layout) (F : Lir.Func) :
+    inlineCoreFunc l F =
+      { F with blocks := (expandBlocks l (newLabel l F) F.blocks.toList 0 (freshBase F)).toArray } := by
+  simp only [inlineCoreFunc, lookupLabelTable_eq_newLabel]
 
 /-- Inline core RC and static-kind array fast paths in all source functions (`f < l.sourceCount`),
 leaving all runtime wrappers and procedures (`f ≥ l.sourceCount`) untouched. -/
@@ -725,6 +735,11 @@ def reuseBlockTemps (l : Layout) (b : Lir.Block) : Nat :=
 
 def newReuseLabel (l : Layout) (F : Lir.Func) (i : Nat) : Nat :=
   i + ((F.blocks.toList.map (reuseBlockExtra l)).take i).sum
+
+theorem lookupLabelTable_eq_newReuseLabel (l : Layout) (F : Lir.Func) :
+    lookupLabelTable (buildLabelTable (reuseBlockExtra l) F.blocks) F.blocks.size = newReuseLabel l F := by
+  funext i
+  exact lookupLabelTable_build (reuseBlockExtra l) F.blocks i
 
 def stepReuseSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label)
     (nextTmp : Lir.VReg) (params : List Lir.VReg) (acc : List Lir.Stmt) :
@@ -939,8 +954,13 @@ def expandReuseBlocks (l : Layout) (rel : Lir.Label → Lir.Label) :
 
 /-- Inline and fuse constructor `reset`/`reuse` fast paths in one array-route LIR function. -/
 def inlineReuseFunc (l : Layout) (F : Lir.Func) : Lir.Func :=
-  let rel := newReuseLabel l F
-  { F with blocks := (expandReuseBlocks l rel F.blocks.toList 0 (freshBase F)).toArray }
+  let tbl := buildLabelTable (reuseBlockExtra l) F.blocks
+  { F with blocks := (expandReuseBlocks l (lookupLabelTable tbl F.blocks.size) F.blocks.toList 0 (freshBase F)).toArray }
+
+theorem inlineReuseFunc_eq_spec (l : Layout) (F : Lir.Func) :
+    inlineReuseFunc l F =
+      { F with blocks := (expandReuseBlocks l (newReuseLabel l F) F.blocks.toList 0 (freshBase F)).toArray } := by
+  simp only [inlineReuseFunc, lookupLabelTable_eq_newReuseLabel]
 
 /-- Inline and fuse constructor `reset`/`reuse` fast paths in all source functions
 (`f < l.sourceCount`), leaving all runtime wrappers and procedures untouched. -/

@@ -14,7 +14,8 @@ OUT=$(realpath "${1:?usage: run.sh OUT [CPU] [BLOCKS] [ENTRY_BLOCKS]}")
 CPU=${2:-2}
 BLOCKS=${3:-10}
 ENTRY_BLOCKS=${4:-20}
-ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || (cd "$SCRIPT_DIR/../../.." && pwd))
 LOCK=${HEAVY_LOCK:-/tmp/ix-bench-heavy.lock}
 [ -f "$OUT/build.json" ] && [ -f "$OUT/check.json" ] || {
   echo "run.sh: $OUT has no build.json or check.json (run bench-peers build and check --bench first)" >&2

@@ -611,7 +611,7 @@ theorem newReuseLabel_oob (l : Layout) (F : Lir.Func) {t : Nat} (ht : F.blocks.s
   apply Array.getElem?_eq_none
   have hlen : (inlineReuseFunc l F).blocks.size =
       F.blocks.size + (F.blocks.toList.map (reuseBlockExtra l)).sum := by
-    simp [inlineReuseFunc, expandReuseBlocks_length]
+    simp [inlineReuseFunc_eq_spec, expandReuseBlocks_length]
   rw [hlen]
   have htake : (F.blocks.toList.map (reuseBlockExtra l)).take t = F.blocks.toList.map (reuseBlockExtra l) :=
     List.take_of_length_le (by simp [ht])
@@ -649,7 +649,7 @@ theorem entry (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : Lir.Block}
     posLe := Nat.zero_le _
     blocksMatch := fun k blk hk => by
       have h1 := hblk k blk (by simpa [expandReuseBlock, newReuseLabel] using hk)
-      simpa [inlineReuseFunc, newReuseLabel] using h1
+      simpa [inlineReuseFunc_eq_spec, newReuseLabel] using h1
     inPosEq := rfl
     endLbl := by simp [reuseBlockExtra] }⟩
 
@@ -796,7 +796,7 @@ theorem entry_params {l : Layout} {F : Lir.Func} {b : Lir.Label} {B : Lir.Block}
     have hcur : 0 + b + ((F.blocks.toList.map (reuseBlockExtra l)).take b).sum = newReuseLabel l F b := by
       simp [newReuseLabel]
     rw [hcur, expandReuseBlock, heq0]; rfl)
-  simpa [inlineReuseFunc, newReuseLabel] using h1
+  simpa [inlineReuseFunc_eq_spec, newReuseLabel] using h1
 
 theorem step_unclassified {l : Layout} {F : Lir.Func} {b : Lir.Label} {B : Lir.Block}
     {rawPos inLbl inPos : Nat}
@@ -995,7 +995,7 @@ private theorem expandReuseBlocks_size_ge (l : Layout) (rel : Lir.Label → Lir.
 theorem inlineReuseFunc_size_ge (l : Layout) (F : Lir.Func) :
     F.size ≤ (inlineReuseFunc l F).size := by
   have h := expandReuseBlocks_size_ge l (newReuseLabel l F) F.blocks.toList 0 (freshBase F)
-  simpa [Lir.Func.size, inlineReuseFunc, blocksSize, Array.foldl_toList] using h
+  simpa [Lir.Func.size, inlineReuseFunc_eq_spec, blocksSize, Array.foldl_toList] using h
 
 theorem inlineReuseProgram_size_ge (l : Layout) (p : Lir.Program) :
     p.size ≤ (inlineReuseProgram l p).size := by

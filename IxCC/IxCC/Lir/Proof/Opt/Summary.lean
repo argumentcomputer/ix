@@ -413,7 +413,7 @@ theorem checkSummary_spec {p : Program} {sums : Array (Option CallSummary)} {g :
       checkSumBlock sums F s.blocks L sb = true) := by
   unfold checkSummary at h
   rw [hF, hs] at h
-  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  simp only [Bool.and_eq_true, List.all_eq_true, checkSumBlockAt_eq] at h
   obtain ⟨⟨⟨hnd, _⟩, h0⟩, hall⟩ := h
   refine ⟨hnd, ?_, fun L sb hL hsb => ?_⟩
   · rcases hb0 : F.blocks[0]? with _ | b0 <;> rcases hs0 : s.blocks[0]? with _ | _ | sb0 <;>

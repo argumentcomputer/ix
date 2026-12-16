@@ -90,7 +90,7 @@ private theorem checkFuncWithPlan_self_mono {F G : Func} {fplan : FuncPlan}
     {sums : Array (Option CallSummary)} {self : Option FunId}
     (h : checkFuncWithPlan F G fplan sums = true) : checkFuncWithPlan F G fplan sums self = true := by
   unfold checkFuncWithPlan at h ⊢
-  simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
+  simp only [Bool.and_eq_true, List.all_eq_true, checkBlockAt_eq] at h ⊢
   obtain ⟨⟨hhead, hall⟩, hextra⟩ := h
   refine ⟨⟨hhead, fun L hL => ?_⟩, fun ⟨L, bp⟩ hx => checkBlock_self_mono (hextra (L, bp) hx)⟩
   have hL' := hall L hL
@@ -173,7 +173,7 @@ private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan} {sums : 
     (hbp : fplan.HasPlan L bp) :
     checkBlock F G fplan L bp sums self = true := by
   unfold checkFuncWithPlan at hfp
-  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hfp
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, checkBlockAt_eq] at hfp
   obtain ⟨⟨⟨⟨⟨_, _⟩, hsz⟩, _⟩, hall⟩, hextra⟩ := hfp
   rcases hbp with hprim | hmem
   · have hlt : L < fplan.blocks.size := (Array.getElem?_eq_some_iff.1 hprim).1

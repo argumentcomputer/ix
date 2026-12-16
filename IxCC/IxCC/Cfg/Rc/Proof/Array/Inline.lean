@@ -867,7 +867,7 @@ private theorem ChunkPos.entry (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : 
     expandBlocks_at l (newLabel l F) F.blocks.toList 0 (freshBase F) b B hBList
   refine ⟨baseTmp, B.params, [], ⟨hB, Nat.zero_le _, htmp, rfl, ⟨Nat.le_refl _, by simp [blockExtra]⟩, ?_⟩⟩
   intro k hk
-  simp only [List.drop_zero, inlineCoreFunc, List.getElem?_toArray]
+  simp only [List.drop_zero, inlineCoreFunc_eq_spec, List.getElem?_toArray]
   simpa [newLabel, expandBlock] using hget k (by simpa [blockExtra] using hk)
 
 private theorem ChunkPos.entry_params (l : Layout) (F : Lir.Func) {b : Lir.Label} {B : Lir.Block}
@@ -878,7 +878,7 @@ private theorem ChunkPos.entry_params (l : Layout) (F : Lir.Func) {b : Lir.Label
     expandBlocks_at l (newLabel l F) F.blocks.toList 0 (freshBase F) b B hBList
   have h0 : (inlineCoreFunc l F).blocks[newLabel l F b]? =
       (expandStmts l (newLabel l F) B.term B.cold B.body.toList (newLabel l F b) baseTmp B.params []).1[0]? := by
-    simpa [inlineCoreFunc, List.getElem?_toArray, newLabel, expandBlock] using hget 0 (by omega)
+    simpa [inlineCoreFunc_eq_spec, List.getElem?_toArray, newLabel, expandBlock] using hget 0 (by omega)
   obtain ⟨blk, _, hb0, hp, _⟩ := expandStmts_head_prefix l (newLabel l F) B.term B.cold
     B.body.toList (newLabel l F b) baseTmp B.params []
   rw [h0, hb0]; exact ⟨blk, rfl, hp⟩

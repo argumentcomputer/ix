@@ -502,6 +502,8 @@ def Rec.parse (j : Json) : Except String Rec := do
     binary := (s "binary").toOption,
     prefixArgs := ((j.getObjValD "prefix_args").getArr?.toOption.getD #[]).toList.filterMap (·.getStr?.toOption),
     env, unset := ((j.getObjValD "unset").getArr?.toOption.getD #[]).toList.filterMap (·.getStr?.toOption),
+    commands := ((j.getObjValD "commands").getArr?.toOption.getD #[]).map fun c =>
+      (c.getArr?.toOption.getD #[]).toList.filterMap (·.getStr?.toOption),
     compileMs := fltOpt "compile_ms",
     sha256 := (s "sha256").toOption,
     textBytes := numOpt "text_bytes",
@@ -1153,6 +1155,19 @@ def fixtureOf (manifest : Manifest) (name : String) : IO Fixture :=
   | some f => pure f
   | none => throw (IO.userError s!"no fixture {name}")
 
+/-- Extract any `--isa <profile>` / `--isa=<profile>` flags from a command-line argument list. -/
+def extractIsaFlags : List String → List String
+  | [] => []
+  | "--isa" :: p :: rest => "--isa" :: p :: extractIsaFlags rest
+  | a :: rest =>
+    if a.startsWith "--isa=" then a :: extractIsaFlags rest
+    else extractIsaFlags rest
+
+/-- Extract `--isa` flags recorded in `r.commands`, falling back to CLI `ixccFlags`. -/
+def checkIsaFlags (r : Rec) (ixccFlags : List String) : List String :=
+  let fromCmds := r.commands.toList.flatMap extractIsaFlags
+  if fromCmds.isEmpty then extractIsaFlags ixccFlags else fromCmds
+
 def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
   let out ← IO.FS.realPath out
   let launch := out / "tools" / "launch"
@@ -1194,7 +1209,8 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
       IO.FS.createDirAll tmpDir
       let checkObj := tmpDir / s!"check-cert.{r.row}.{r.fixture}.o"
       unlinkIfExists checkObj
-      let vargs := ["check-cert", closurePath] ++ eqFlags ++
+      let isaFlags := checkIsaFlags r o.ixccFlags
+      let vargs := ["check-cert", closurePath] ++ eqFlags ++ isaFlags ++
         ["--root", f.entryName, "--cert", certPath, "-o", checkObj.toString]
       let vout ← exec o.ixcc vargs
       if vout.exitCode != 0 then

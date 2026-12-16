@@ -49,10 +49,10 @@ def xorBlockFull (buf : ByteArray) (off : Nat) (ks : Array UInt32) : ByteArray :
   for w in [0:16] do
     let word := ks[w]!
     let base := off + w * 4
-    out := out.set! base       (out[base]!       ^^^ (word &&& 0xff).toUInt8)
-    out := out.set! (base + 1) (out[base + 1]!   ^^^ ((word >>> 8) &&& 0xff).toUInt8)
-    out := out.set! (base + 2) (out[base + 2]!   ^^^ ((word >>> 16) &&& 0xff).toUInt8)
-    out := out.set! (base + 3) (out[base + 3]!   ^^^ ((word >>> 24) &&& 0xff).toUInt8)
+    out := out.set! base       ((out.get! base)       ^^^ (word &&& 0xff).toUInt8)
+    out := out.set! (base + 1) ((out.get! (base + 1)) ^^^ ((word >>> 8) &&& 0xff).toUInt8)
+    out := out.set! (base + 2) ((out.get! (base + 2)) ^^^ ((word >>> 16) &&& 0xff).toUInt8)
+    out := out.set! (base + 3) ((out.get! (base + 3)) ^^^ ((word >>> 24) &&& 0xff).toUInt8)
   return out
 
 def mkZeroBuf (n : Nat) : ByteArray := Id.run do
@@ -79,7 +79,7 @@ def runWorker (nThreads tid nChunks : Nat) : Nat := Id.run do
       buf := xorBlockFull buf (b * 64) ks
     let mut h : Nat := 0
     for j in [0:chunkBytes] do
-      h := (h * 131 + buf[j]!.toNat) % 1000000007
+      h := (h * 131 + (buf.get! j).toNat) % 1000000007
     acc := acc + h
   return acc
 

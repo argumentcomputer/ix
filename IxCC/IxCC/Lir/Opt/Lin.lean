@@ -131,7 +131,7 @@ def linRelevant (facts : List PFact) (a b : SymExpr) : Bool :=
 
 /-- Decide the unsigned 64-bit `c.holds .w64 a b` by the difference-bound walk. -/
 def linCond (facts : List PFact) (c : Cond) (a b : SymExpr) : Option Bool :=
-  if !linRelevant facts a b then none
+  if !(c == .ult || c == .ule || c == .ugt || c == .uge) || !linRelevant facts a b then none
   else match c with
   | .ult =>
       if linLe facts a b (-1) then some true else if linLe facts b a 0 then some false else none

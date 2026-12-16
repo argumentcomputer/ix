@@ -66,7 +66,7 @@ def divExact3Loop (w : Array UInt64) (d e : Nat) (c : UInt64) : Array UInt64 :=
       let x := w[d]
       let t := x - c
       let b := IxMP.Word.subBorrowOut x c 0
-      let q := t * inv3
+      let q := inv3 * t
       let k := IxMP.Word.mulWideHi q 3
       divExact3Loop (w.set d q hd) (d + 1) e (k + b)
     else w
