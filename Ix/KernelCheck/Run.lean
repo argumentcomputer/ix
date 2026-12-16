@@ -62,7 +62,8 @@ def runRecords (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md)
     (progress : Nat → Std.HashMap String Nat → IO Unit := fun _ _ => pure ())
     (onRead : Address → Except ReadError (Read md) → Nat → IO Unit := fun _ _ _ => pure ())
     (spell : Ix.Kernel.Key md → String := toString)
-    (onPhaseADone : Bool → IO Unit := fun _ => pure ()) : IO RunReport := do
+    (onPhaseADone : Bool → IO Unit := fun _ => pure ())
+    (resolveThmVal : Option (Address → Option (Except ReadError (Ix.Kernel.Expr md))) := none) : IO RunReport := do
   if cfg.workers == some 0 then throw (IO.userError "record check: the pool needs a worker")
   let rows ← IO.mkRef (#[] : Array Row)
   let note := fun row => do rows.modify (·.push row); emit row
@@ -78,6 +79,7 @@ def runRecords (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md)
         (persist := cfg.persist)
         (core := cfg.core)
         (onPhaseADone := onPhaseADone)
+        (resolveThmVal := resolveThmVal)
     | .serial | .serialTier _ => do
       let out ← checkLoopWith src.view src.read src.commit (← src.init)
         (Checker.stepRecordWithUserAxioms ev cfg.allowUserAxioms) { cs := { core := cfg.core } }

@@ -514,6 +514,7 @@ def prepareForWithEvidence (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.L
     | .ok () =>
       have hprep : prepareFor artifact limits requested = .ok p := by
         unfold prepareFor
+        dsimp only [p] at hpw' hev ⊢
         simp only [bind, Except.bind, Except.mapError, hinput, hpw', hev, pure, Except.pure]
       .ok ⟨p, ev, ds, hprep, hpw'⟩
 
@@ -580,7 +581,8 @@ def checkAt (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits) (order :
   match hpar : prepareRecordsForPar artifact limits (some order) with
   | .error e => .error e
   | .ok input =>
-    checkAtFromInput artifact limits order input (by rw [← prepareRecordsForPar_eq]; exact hpar) pins
+    checkAtFromInput artifact limits order input
+      (by unfold prepareRecordsAt; rw [← prepareRecordsForPar_eq]; exact hpar) pins
 
 /-- A receipt of preparation and of the check that admits user axioms
 (`Admission.checkBytesUnder .allowUser`), with the kernel's list of the user
@@ -603,7 +605,7 @@ def checkConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
   | .error e => .error e
   | .ok input =>
     match prepareForWithEvidence artifact limits none input
-        (by rw [← prepareRecordsPar_eq]; exact hpar) with
+        (by change prepareRecords artifact limits = .ok input; rw [← prepareRecordsPar_eq]; exact hpar) with
     | .error e => .error e
     | .ok w =>
       match w.prepared.admitPins pins with

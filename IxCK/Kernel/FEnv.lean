@@ -79,7 +79,7 @@ theorem mkFEnvGo_eq_foldr : ∀ cs : List (ConstantInfo md),
 
 /-- Build the index of `env`, with nothing hidden (`visibleBelow` is the
 constant count). -/
-def mkFEnv (env : Env md) : FEnv md :=
+@[specialize md] def mkFEnv (env : Env md) : FEnv md :=
   let p := mkFEnvGo env.consts
   ⟨env, p.2, p.1⟩
 
@@ -113,15 +113,15 @@ after it and to nothing checked before (task #108). -/
   | _ => none
 
 /-- `towerSlotsAll` through the index. -/
-def towerSlotsAllF (fe : FEnv md) (T : Key md) (nF : Nat) : Bool :=
+@[specialize md] def towerSlotsAllF (fe : FEnv md) (T : Key md) (nF : Nat) : Bool :=
   (List.range nF).all fun j => (fe.findProj? T j).isSome
 
 /-- `andRescueSlots` through the index. -/
-def andRescueSlotsF (fe : FEnv md) (ctor : Key md) (nP : Nat) (ust : List Level) : Bool :=
+@[specialize md] def andRescueSlotsF (fe : FEnv md) (ctor : Key md) (nP : Nat) (ust : List Level) : Bool :=
   andRescueSlotsOf fe.findProj? ctor nP ust
 
 /-- `recSlotsAll` through the index. -/
-def recSlotsAllF (fe : FEnv md) (T : Key md) (nF : Nat) : Bool :=
+@[specialize md] def recSlotsAllF (fe : FEnv md) (T : Key md) (nF : Nat) : Bool :=
   (List.range nF).all fun j =>
     match fe.find? (projFnName T j) with
     | some (.recInfo _ _ _ _) => true
@@ -132,12 +132,12 @@ end FEnv
 /-! ### Indexed guard twins (same result as the `Env` versions) -/
 
 /-- `natLitSupported` through the index. -/
-def natLitSupportedF (fe : FEnv md) : Bool :=
+@[specialize md] def natLitSupportedF (fe : FEnv md) : Bool :=
   natIndOk (fe.find? natName) && natZeroOk (fe.find? natZeroName) &&
     natSuccOk (fe.find? natSuccName)
 
 /-- `strLitSupported` through the index. -/
-def strLitSupportedF (fe : FEnv md) : Bool :=
+@[specialize md] def strLitSupportedF (fe : FEnv md) : Bool :=
   natLitSupportedF fe &&
     stringTyOk (fe.find? stringName) &&
     stringOfListTyOk (fe.find? stringOfListName) &&
@@ -148,7 +148,7 @@ def strLitSupportedF (fe : FEnv md) : Bool :=
     charOfNatTyOk (fe.find? charOfNatName)
 
 /-- `natOpGuard` through the index. -/
-def natOpGuardF (fe : FEnv md) (c : Key md) : Bool :=
+@[specialize md] def natOpGuardF (fe : FEnv md) (c : Key md) : Bool :=
   natLitSupportedF fe &&
   (natOpDeps c).all (fun n => match fe.find? n with
     | some (.defnInfo cv _ _) => cv.levelParams.isEmpty
@@ -163,7 +163,7 @@ def natOpGuardF (fe : FEnv md) (c : Key md) : Bool :=
    else true)
 
 /-- `natOpStored` through the index (task #161 item B3). -/
-def natOpStoredF (fe : FEnv md) (c : Key md) : Bool :=
+@[specialize md] def natOpStoredF (fe : FEnv md) (c : Key md) : Bool :=
   match fe.find? c with
   | some (.defnInfo _ _ _) => true
   | _ => false

@@ -150,6 +150,95 @@ inductive PreRead where
   | defn (cv : CVal .anon) (value : CExpr .anon)
       (kind : Ix.DefKind) (safety : Ix.DefinitionSafety)
 
+/-- Conservatively check whether an Ixon expression (after peeling leading
+lambdas and sharing indirections) could lower to a projection body
+`.proj _ _ (.bvar 0)` that triggers `projRewrite`. -/
+def ixonMayBeProjBody (sharing : Array Ixon.Expr) : Nat → Ixon.Expr → Bool
+  | 0, _ => true
+  | fuel + 1, .lam _ b => ixonMayBeProjBody sharing fuel b
+  | fuel + 1, .share i =>
+    match sharing[i.toNat]? with
+    | some e => ixonMayBeProjBody sharing fuel e
+    | none => true
+  | _, .prj _ _ (.var 0) => true
+  | _, .prj _ _ (.share _) => true
+  | _, _ => false
+
+/-- Whether a decoded Ixon constant is a single safe theorem whose proof body
+can be deferred from Phase A to Phase B (never read by reduction or
+`projRewrite`, freeing ~20 GiB of Mathlib proof ASTs from `fe`/`pend`). -/
+def canDeferThmRecord (c : Ixon.Constant) : Option Ixon.Definition :=
+  match c.info with
+  | .defn d =>
+    if d.kind == .thm && d.safety == .safe && !ixonMayBeProjBody c.sharing 256 d.value then
+      some d
+    else none
+  | _ => none
+
+def markExprSharing (e : Ixon.Expr) (used : Array Bool) : Array Bool :=
+  match e with
+  | .share i =>
+    let idx := i.toNat
+    if idx < used.size then used.set! idx true else used
+  | .prj _ _ v => markExprSharing v used
+  | .app f a => markExprSharing a (markExprSharing f used)
+  | .lam t b | .all t b => markExprSharing b (markExprSharing t used)
+  | .letE _ _ t v b => markExprSharing b (markExprSharing v (markExprSharing t used))
+  | _ => used
+
+def reachableSharing (sharing : Array Ixon.Expr) (root : Ixon.Expr) : Array Bool := Id.run do
+  let n := sharing.size
+  if n == 0 then return #[]
+  let mut used := markExprSharing root (Array.replicate n false)
+  let mut i := n
+  while i > 0 do
+    i := i - 1
+    if h : i < used.size then
+      if used[i] then
+        if h2 : i < sharing.size then
+          used := markExprSharing sharing[i] used
+  return used
+
+/-- Convert only the header/type of a deferred safe theorem record (and only the
+`c.sharing` entries reachable from `d.typ`), installing a placeholder `.sort .zero`
+value that Phase B replaces via `readThmValueOnly`. -/
+def readThmTypeOnly (cx : Ctx .anon) (ic : InternCache .anon) (owner : Address)
+    (c : Ixon.Constant) (d : Ixon.Definition) : ReadM (Read .anon) := do
+  let self : Nat → Option (ReadM (CName .anon)) :=
+    fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
+  let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), self⟩
+  let fcx := FastECx.mk' ecx ic
+  let lits : LitCache cx.blob := {}
+  let used := reachableSharing c.sharing d.typ
+  let mut tbl : Array (ReadM (CExpr .anon)) := Array.mkEmpty c.sharing.size
+  for h : i in [0:c.sharing.size] do
+    if used.getD i false then
+      tbl := tbl.push (convExprFastWith fcx lits tbl c.sharing[i])
+    else
+      tbl := tbl.push (.error (.malformed "unused sharing entry"))
+  let name ← cx.memberKey (.member owner 0)
+  let typ ← convExprFastWith fcx lits tbl d.typ
+  let cv : CVal .anon := ⟨name, List.range d.lvls.toNat, typ⟩
+  pure { decls := #[Ix.Kernel.Declaration.thmDecl cv (.sort .zero)] }
+
+/-- Convert only the proof value of a deferred safe theorem record (and only the
+`c.sharing` entries reachable from `d.value`) on the fly during Phase B. -/
+def readThmValueOnly (cx : Ctx .anon) (ic : InternCache .anon) (owner : Address)
+    (c : Ixon.Constant) (d : Ixon.Definition) : ReadM (CExpr .anon) := do
+  let self : Nat → Option (ReadM (CName .anon)) :=
+    fun i => if i == 0 then some (cx.memberKey (.member owner 0)) else none
+  let ecx : ECx .anon := ⟨cx, c, c.univs.map (convUniv id), self⟩
+  let fcx := FastECx.mk' ecx ic
+  let lits : LitCache cx.blob := {}
+  let used := reachableSharing c.sharing d.value
+  let mut tbl : Array (ReadM (CExpr .anon)) := Array.mkEmpty c.sharing.size
+  for h : i in [0:c.sharing.size] do
+    if used.getD i false then
+      tbl := tbl.push (convExprFastWith fcx lits tbl c.sharing[i])
+    else
+      tbl := tbl.push (.error (.malformed "unused sharing entry"))
+  convExprFastWith fcx lits tbl d.value
+
 /-- Pre-read a record against an empty `State .anon` and a shared cross-declaration
 `InternCache .anon` when its `Expr .anon` construction is independent of prior
 records' state. -/

@@ -140,17 +140,6 @@ def limitOr (s : Ix.Kernel.Host.Resolved) (limit : Option Admission.Resource) (o
   | some r => .declined (Ix.Kernel.Host.declineMessage s r)
   | none => other
 
-/-- Authenticate first; retain raw windows and reader skeletons. No metadata
-field is rebuilt through an incomplete Env literal. A bound artifact's binding
-is admitted with its records (`Artifact.prepareRecords`). In meta mode its
-published names must agree with the binding (`RoleBinding.Compile.roleBindingError`,
-which the compiler's `finalize` also runs). With `allowUserAxioms` the binding
-must pass the kernel's role-table check for user axioms
-(`Admission.admitAxiomPolicy .allowUser`, through `UserAxioms.requireAxiomRoles`:
-all six axiom roles bound — `propext`, `Classical.choice`, `sorryAx`,
-`Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) before any declaration is
-checked, since the record-by-record checks never reach admission; an artifact
-with no binding is refused. `pins` is recorded for the run (`PreparedInput.pins`). -/
 /-- Validate batch preflight limits (`maxRecords`, `maxBlobs`, `maxTotalBytes`)
 directly over an already-parsed `Ixon.Env` without copying payloads. -/
 private def checkEnvPreflight (settings : Ix.Kernel.Host.Resolved) (env : Ixon.Env) :
@@ -183,7 +172,11 @@ private def validateAndSketchChunk (settings : Ix.Kernel.Host.Resolved) (bound :
     Array.emptyWithCapacity (hi - lo)
   for idx in [lo:hi] do
     let (a, lc) := entries[idx]!
-    let c ← lc.get.mapError DriverError.infrastructure
+    let c ← (match lc.cache with
+      | some c => Except.ok c
+      | none =>
+        let raw := lc.rawBytes
+        Ixon.deConstantAt raw 0 lc.len).mapError DriverError.infrastructure
     if bound then
       if lc.len > limits.maxRecordBytes then
         throw (.declined (Ix.Kernel.Host.declineMessage settings .recordBytes))
@@ -207,6 +200,17 @@ private def validateAndSketchChunk (settings : Ix.Kernel.Host.Resolved) (bound :
     out := out.push (a, stored, lits, isTier)
   return out
 
+/-- Authenticate first; retain raw windows and reader skeletons. No metadata
+field is rebuilt through an incomplete Env literal. A bound artifact's binding
+is admitted with its records (`Artifact.prepareRecords`). In meta mode its
+published names must agree with the binding (`RoleBinding.Compile.roleBindingError`,
+which the compiler's `finalize` also runs). With `allowUserAxioms` the binding
+must pass the kernel's role-table check for user axioms
+(`Admission.admitAxiomPolicy .allowUser`, through `UserAxioms.requireAxiomRoles`:
+all six axiom roles bound — `propext`, `Classical.choice`, `sorryAx`,
+`Lean.trustCompiler`, `Lean.ofReduceBool`, `Lean.ofReduceNat`) before any declaration is
+checked, since the record-by-record checks never reach admission; an artifact
+with no binding is refused. `pins` is recorded for the run (`PreparedInput.pins`). -/
 def prepareInput (bytes : ByteArray) (anon : Bool := false) (allowUserAxioms : Bool := false)
     (settings : Ix.Kernel.Host.Resolved := defaultSettings)
     (pins : Ix.Kernel.Admission.RolePins := .committed)
@@ -228,7 +232,7 @@ def prepareInput (bytes : ByteArray) (anon : Bool := false) (allowUserAxioms : B
             { env, namedRows := #[], rowIdx := {}, nameRev := #[], backing := .empty }
       else
         Ixon.deEnvVerifiedLazyIO bytes settings.limits.maxDepth
-          (retainConsts := true) (workers := maxTasks) (persistTables := persistTables)
+          (retainConsts := false) (workers := maxTasks) (persistTables := persistTables)
     let parts ← match partsRes with
       | .ok v => pure v
       | .error e =>
@@ -860,34 +864,123 @@ def runMode (p : PreparedInput) (cfg : CheckCfg) (plan : Plan) (cx : Ctx md) (ev
     let _ ← IO.wait reporter
     pure ()
 
-/-- Anonymous streaming runner: pre-reads context-free records in parallel
-across `cfg.workers` tasks (`CheckIxeStream.preReadRecord`), consumes and drops
-`PreRead`s during Phase A, and releases decoded `Ixon.Constant` caches before
-Phase B so peak RSS stays bounded. -/
+private structure AnonBatchState where
+  st : Reader.State .anon := {}
+  nextIdx : Nat := 0
+  preReads : Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead := {}
+  fallback : Std.HashMap Address Ixon.Constant := {}
+  errors : Std.HashMap Address ReadError := {}
+  addrs : Array Address := #[]
+  consts : Std.HashMap Address Ixon.LazyConstant := {}
+
+/-- Commit a record's reading to `Reader.State .anon`, skipping the duplicate
+unannotated `constTypes`/`defValues` entries for non-inductive records outside
+`indDeps` (which are never read by `InModel` or `lowerDefinition`). -/
+private def commitAnonState (indDeps : Std.HashSet Address) (st : Reader.State .anon)
+    (a : Address) (rd : Read .anon) : Reader.State .anon :=
+  if indDeps.contains a || !rd.owners.isEmpty || !rd.blocks.isEmpty || rd.generated > 0 then
+    st.commit rd
+  else
+    let heights := st.heights
+    let projRewrites := st.projRewrites + rd.projRewrites
+    let st := { st with heights := {} }
+    let heights := rd.decls.foldl (init := heights) fun hs d =>
+      match d with
+      | .defnDecl cv _ h => hs.insert cv.name (Ix.Kernel.Frontend.InModel.hintHeight h)
+      | _ => hs
+    { st with heights, projRewrites }
+
+private def loadAnonBatch (cx : Ctx .anon) (ic : InternCache .anon)
+    (consts : Std.HashMap Address Ixon.LazyConstant) (addrs : Array Address)
+    (startIdx batchSize workers : Nat) (deferThms : Bool)
+    (noDeferThms : Std.HashSet Address) :
+    Nat × Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead ×
+      Std.HashMap Address Ixon.Constant × Std.HashMap Address ReadError := Id.run do
+  let stopIdx := Nat.min addrs.size (startIdx + batchSize)
+  let mut items : Array (Address × Ixon.LazyConstant) := Array.emptyWithCapacity (stopIdx - startIdx)
+  for idx in [startIdx:stopIdx] do
+    let a := addrs[idx]!
+    if let some lc := consts[a]? then
+      items := items.push (a, lc)
+  let mut preReads : Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead :=
+    Std.HashMap.emptyWithCapacity items.size
+  let mut fallback : Std.HashMap Address Ixon.Constant := {}
+  let mut errors : Std.HashMap Address ReadError := {}
+  let maxTasks := Nat.max 1 workers
+  let processOne (a : Address) (lc : Ixon.LazyConstant) :
+      Address × Option ReadError × Option Benchmarks.Kernel.CheckIxeStream.PreRead ×
+        Option Ixon.Constant :=
+    let decRes : Except String Ixon.Constant := match lc.cache with
+      | some c => .ok c
+      | none =>
+        let raw := lc.rawBytes
+        Ixon.deConstantAt raw 0 lc.len
+    match decRes with
+    | .error e => (a, some (.malformed e), none, none)
+    | .ok c =>
+      match if deferThms && !noDeferThms.contains a then
+          Benchmarks.Kernel.CheckIxeStream.canDeferThmRecord c
+        else none with
+      | some d =>
+        let rd := Benchmarks.Kernel.CheckIxeStream.readThmTypeOnly cx ic a c d
+        (a, none, some (.ready rd), none)
+      | none =>
+        let pr := Benchmarks.Kernel.CheckIxeStream.preReadRecordWith cx ic a c
+        (a, none, pr, if pr.isNone then some c else none)
+  if maxTasks == 1 || items.size ≤ 64 then
+    for (a, lc) in items do
+      let (a, err?, pr?, c?) := processOne a lc
+      if let some e := err? then errors := errors.insert a e
+      if let some pr := pr? then preReads := preReads.insert a pr
+      if let some c := c? then fallback := fallback.insert a c
+  else
+    let chunkSize := Nat.max 32 ((items.size + maxTasks - 1) / maxTasks)
+    let numChunks := (items.size + chunkSize - 1) / chunkSize
+    let tasks := (Array.range numChunks).map fun i =>
+      let lo := i * chunkSize
+      let hi := Nat.min items.size (lo + chunkSize)
+      let slice := items.extract lo hi
+      Task.spawn fun () => slice.map fun (a, lc) => processOne a lc
+    for t in tasks do
+      for (a, err?, pr?, c?) in t.get do
+        if let some e := err? then errors := errors.insert a e
+        if let some pr := pr? then preReads := preReads.insert a pr
+        if let some c := c? then fallback := fallback.insert a c
+  return (stopIdx, preReads, fallback, errors)
+
+/-- Anonymous streaming runner: pre-reads context-free records in bounded
+parallel batches (`4096` records per wave) across `cfg.workers` tasks
+(`CheckIxeStream.preReadRecordWith`), consumes and drops each `PreRead` during
+Phase A, and releases raw/decoded `Ixon.Constant` caches before Phase B so peak
+RSS stays bounded even on Mathlib-scale artifacts. -/
 private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env))
     (inputMs : Nat) (allowUserAxioms : Bool) (core : Ix.Kernel.Cached.CoreConfig)
     (cfg : CheckCfg) (plan : Plan) (prepareStart : Nat) (failOut? : Option IO.FS.Handle)
     (keepEnvOnPass : Bool) : IO (Except DriverError CheckReport) := do
-  let setup ← if cfg.persist && cfg.workers > 1 then
-      unsafe Runtime.markPersistent setup
-    else pure setup
-  let ic := InternCache.ofStore setup.cx setup.store
+  -- Mark only the hot read-only lookup maps (`cx.keys.byAddress`, `cx.roles.names`,
+  -- `cx.blob`, `ic`) persistent when workers > 1 so parallel pre-read and Phase B
+  -- tasks avoid MT-RC contention without pinning `setup.store` skeletons.
+  let cx := setup.cx
+  if cfg.persist && cfg.workers > 1 then
+    let _ ← unsafe Runtime.markPersistent cx.keys.byAddress
+    let _ ← unsafe Runtime.markPersistent cx.roles.names
+    let _ ← unsafe Runtime.markPersistent cx.blob
+  let ic := InternCache.ofStore cx setup.store
   let ic ← if cfg.persist && cfg.workers > 1 then
       unsafe Runtime.markPersistent ic
     else pure ic
-  -- Scope `env?`, `recConsumed`, and `toPreRead` inside a nested block so every
-  -- reference to decoded `Ixon.Constant`s is dropped before Phase A/B starts.
-  let (tiers, observed, tierAddrSet, preReads, fallbackDecoded, preloadErrors) ← do
+  let (tiers, observed, tierAddrSet, batchAddrs, initConsts) ← do
     let env? ← envRef.get
+    let constsMap := match env? with | some e => e.consts | none => {}
     let getConst (a : Address) : Option (Except ReadError Ixon.Constant) :=
-      match env?.bind (·.consts[a]?) with
+      match constsMap[a]? with
       | some lc => some (lc.get.mapError .malformed)
       | none => none
     let mut tiers : Std.HashMap Address (Except ReadError (Tier.TierDecl .anon)) := {}
     let mut observed : Produced := {}
     let mut recConsumed : Std.HashSet Address := {}
     for a in plan.addresses do
-      for r in recursorRecords setup.cx.index a do
+      for r in recursorRecords cx.index a do
         recConsumed := recConsumed.insert r
       if (setup.store[a]?).any (fun c => Ix.Kernel.Admission.isTierInfo c.info) then
         let recRes : Except ReadError Ixon.Constant := match getConst a with
@@ -895,92 +988,179 @@ private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env)
           | none => match setup.store[a]? with
             | some c => .ok c
             | none => .error (.malformed "record is missing")
-        let d := recRes >>= fun c => (readTierAt setup.cx a c).getD (.error (.malformed "missing tier declaration"))
+        let d := recRes >>= fun c => (readTierAt cx a c).getD (.error (.malformed "missing tier declaration"))
         tiers := tiers.insert a d
         if let .ok decl := d then observed := noteTier id observed a decl
     let tierAddrSet : Std.HashSet Address :=
       tiers.fold (fun s a _ => s.insert a) {}
-    -- Parallel pre-read of context-free non-tier records
-    let mut preReads : Std.HashMap Address Benchmarks.Kernel.CheckIxeStream.PreRead :=
-      Std.HashMap.emptyWithCapacity plan.addresses.size
-    let mut fallbackDecoded : Std.HashMap Address Ixon.Constant := {}
-    let mut preloadErrors : Std.HashMap Address ReadError := {}
-    let mut toPreRead : Array (Address × Ixon.Constant) := Array.emptyWithCapacity plan.addresses.size
+    let mut batchAddrs : Array Address := Array.emptyWithCapacity plan.addresses.size
     for a in plan.addresses do
-      if tiers.contains a || recConsumed.contains a then continue
-      match getConst a with
-      | some (.ok c) => toPreRead := toPreRead.push (a, c)
-      | some (.error e) => preloadErrors := preloadErrors.insert a e
-      | none => pure ()
-    let maxTasks := Nat.max 1 cfg.workers
-    if maxTasks == 1 || toPreRead.size ≤ 256 then
-      for (a, c) in toPreRead do
-        match Benchmarks.Kernel.CheckIxeStream.preReadRecordWith setup.cx ic a c with
-        | some pr => preReads := preReads.insert a pr
-        | none => fallbackDecoded := fallbackDecoded.insert a c
-    else
-      let chunkSize := Nat.max 256 ((toPreRead.size + maxTasks - 1) / maxTasks)
-      let numChunks := (toPreRead.size + chunkSize - 1) / chunkSize
-      let cx := setup.cx
-      let tasks := (Array.range numChunks).map fun i =>
-        let lo := i * chunkSize
-        let hi := Nat.min toPreRead.size (lo + chunkSize)
-        let slice := toPreRead.extract lo hi
-        Task.spawn fun () =>
-          slice.map fun (a, c) =>
-            let pr := Benchmarks.Kernel.CheckIxeStream.preReadRecordWith cx ic a c
-            (a, pr, if pr.isNone then some c else none)
-      for t in tasks do
-        for (a, pr?, c?) in t.get do
-          if let some pr := pr? then preReads := preReads.insert a pr
-          if let some c := c? then fallbackDecoded := fallbackDecoded.insert a c
-    -- Release decoded `Ixon.Constant` AST caches immediately after pre-read:
-    -- if `keepEnvOnPass` is true we retain only compact raw bytes for `checkWhole`,
-    -- otherwise drop `envRef` completely right now before Phase A/B.
+      if !tiers.contains a && !recConsumed.contains a && constsMap.contains a then
+        batchAddrs := batchAddrs.push a
+    -- Strip decoded AST caches immediately so only compact raw byte slices are
+    -- retained while streaming batches through Phase A.
+    let strippedConsts :=
+      if cfg.consumeInput then
+        constsMap.fold (init := Std.HashMap.emptyWithCapacity constsMap.size)
+          fun m a lc => m.insert a { lc with cache := none }
+      else constsMap
     if cfg.consumeInput then
       if keepEnvOnPass then
         if let some env := env? then
-          let stripped := env.consts.fold (init := Std.HashMap.emptyWithCapacity env.consts.size)
-            fun m a lc => m.insert a { lc with cache := none }
-          envRef.set (some { env with consts := stripped })
+          envRef.set (some { env with consts := strippedConsts })
       else
         envRef.set none
-    pure (tiers, observed, tierAddrSet, preReads, fallbackDecoded, preloadErrors)
-  let preReadsRef ← IO.mkRef preReads
-  let decodedRef ← IO.mkRef fallbackDecoded
+    pure (tiers, observed, tierAddrSet, batchAddrs, strippedConsts)
+  let deferThms := cfg.workers > 1
+  -- Compute the transitive dependency closure of all inductive blocks so
+  -- `commitAnonState` only populates `st.constTypes` / `st.defValues` (which
+  -- are exclusively read by `InModel.generate` on inductive blocks) for
+  -- records actually reachable from an inductive block.
+  let indDeps : Std.HashSet Address := Id.run do
+    let mut seen : Std.HashSet Address := {}
+    let mut stack : Array Address := #[]
+    for a in plan.addresses do
+      if let some c := setup.store[a]? then
+        let isInd := match c.info with
+          | .muts ms => ms.any (fun | .indc _ => true | _ => false)
+          | _ => false
+        if isInd && !seen.contains a then
+          seen := seen.insert a
+          stack := stack.push a
+    while !stack.isEmpty do
+      let a := stack.back!
+      stack := stack.pop
+      if let some v := setup.view a then
+        for d in v.deps () do
+          if !seen.contains d then
+            seen := seen.insert d
+            stack := stack.push d
+    return seen
+  -- Do not defer theorems in the transitive dependency closure of `Nat.div` /
+  -- `Nat.mod` or evidence proofs, because `evidenceLocal` (`refClosureGo`)
+  -- inspects `ConstantInfo.refExprs` (including `.thmInfo` values) during Phase A.
+  let noDeferThms : Std.HashSet Address := Id.run do
+    if !deferThms then return {}
+    let mut seen : Std.HashSet Address := {}
+    let mut stack : Array Address := #[]
+    for (r, a) in setup.table.bound do
+      if r == .natDiv || r == .natMod then
+        let own := match setup.store[a]? with | some c => owner a c | none => a
+        if !seen.contains own then
+          seen := seen.insert own
+          stack := stack.push own
+    for (_, evEntries) in setup.table.evidence do
+      for entry in evEntries do
+        if let .proof a := entry then
+          let own := match setup.store[a]? with | some c => owner a c | none => a
+          if !seen.contains own then
+            seen := seen.insert own
+            stack := stack.push own
+    while !stack.isEmpty do
+      let a := stack.back!
+      stack := stack.pop
+      if let some v := setup.view a then
+        for d in v.deps () do
+          if !seen.contains d then
+            seen := seen.insert d
+            stack := stack.push d
+    return seen
+  let noDeferThms ← if deferThms && cfg.persist then
+      unsafe Runtime.markPersistent noDeferThms
+    else pure noDeferThms
+  let thmConsts ← if deferThms && cfg.persist then
+      unsafe Runtime.markPersistent initConsts
+    else pure initConsts
+  let resolveThmVal? : Option (Address → Option (Except ReadError (Ix.Kernel.Expr .anon))) :=
+    if !deferThms then none
+    else some fun a =>
+      if noDeferThms.contains a then none
+      else match thmConsts[a]? with
+      | none => none
+      | some lc =>
+        let decRes : Except String Ixon.Constant := match lc.cache with
+          | some c => .ok c
+          | none => Ixon.deConstantAt lc.rawBytes 0 lc.len
+        match decRes with
+        | .error e => some (.error (.malformed e))
+        | .ok c =>
+          match Benchmarks.Kernel.CheckIxeStream.canDeferThmRecord c with
+          | some d => some (Benchmarks.Kernel.CheckIxeStream.readThmValueOnly cx ic a c d)
+          | none => none
+  let initConstsRef ← IO.mkRef initConsts
+  let batchSize := 4096
   let seen ← IO.mkRef observed
   let actual ← IO.mkRef tierAddrSet
   let userAxioms ← IO.mkRef ({} : Std.HashSet Address)
-  let src : LoopSource Benchmarks.Kernel.CheckIxeStream.StreamState .anon := {
+  let src : LoopSource AnonBatchState .anon := {
     view := setup.view
     init := do
-      let records ← decodedRef.modifyGet fun m => (m, {})
-      let pr ← preReadsRef.modifyGet fun m => (m, {})
-      pure { records, preReads := pr }
-    commit := Benchmarks.Kernel.CheckIxeStream.StreamState.commit
+      let consts ← initConstsRef.modifyGet fun m => (m, {})
+      let (nextIdx, preReads, fallback, errors) :=
+        loadAnonBatch cx ic consts batchAddrs 0 batchSize cfg.workers deferThms noDeferThms
+      let done := nextIdx ≥ batchAddrs.size
+      pure {
+        nextIdx, preReads, fallback, errors
+        addrs := if done then #[] else batchAddrs
+        consts := if done then {} else consts }
+    commit := fun ss a rd =>
+      let st := commitAnonState indDeps ss.st a rd
+      let wasInBatch := ss.preReads.contains a || ss.fallback.contains a || ss.errors.contains a
+      let preReads := ss.preReads.erase a
+      let fallback := ss.fallback.erase a
+      let errors := ss.errors.erase a
+      let needRefill := (preReads.isEmpty && fallback.isEmpty) ||
+        (!wasInBatch && !tierAddrSet.contains a && ss.consts.contains a)
+      if needRefill && ss.nextIdx < ss.addrs.size then
+        let startIdx := if !wasInBatch && ss.addrs[ss.nextIdx]? == some a then ss.nextIdx + 1 else ss.nextIdx
+        let (nextIdx, preReads', fallback', errors') :=
+          loadAnonBatch cx ic ss.consts ss.addrs startIdx batchSize cfg.workers deferThms noDeferThms
+        let done := nextIdx ≥ ss.addrs.size
+        { st, nextIdx, preReads := preReads', fallback := fallback', errors := errors',
+          addrs := if done then #[] else ss.addrs,
+          consts := if done then {} else ss.consts }
+      else
+        { ss with st, preReads, fallback, errors }
     read := fun ss a =>
-      match preloadErrors[a]? with
+      match ss.errors[a]? with
       | some e => .error e
       | none =>
         match ss.preReads[a]? with
         | some (.ready r) => r
         | some (.defn cv value kind safety) =>
-          match lowerDefinition (setup.cx.hint (.member a 0)) ss.st (ss.st.heights.getD · 0)
+          match lowerDefinition (cx.hint (.member a 0)) ss.st (ss.st.heights.getD · 0)
               cv value kind safety with
           | .ok (decl, rw) => .ok { decls := #[decl], projRewrites := if rw then 1 else 0 }
           | .error e => .error e
         | none =>
-          match ss.records[a]? with
-          | some source => readRecordWithIntern setup.cx ic ss.st a source
+          match ss.fallback[a]? with
+          | some source => readRecordWithIntern cx ic ss.st a source
           | none =>
-            match setup.store[a]? with
-            | some c => readRecordWithIntern setup.cx ic ss.st a c
-            | none => .error (.malformed "record is missing")
+            match ss.consts[a]? with
+            | some lc =>
+              let decRes : Except String Ixon.Constant := match lc.cache with
+                | some c => .ok c
+                | none =>
+                  let raw := lc.rawBytes
+                  Ixon.deConstantAt raw 0 lc.len
+              match decRes with
+              | .ok source =>
+                match if deferThms && !noDeferThms.contains a then
+                    Benchmarks.Kernel.CheckIxeStream.canDeferThmRecord source
+                  else none with
+                | some d => Benchmarks.Kernel.CheckIxeStream.readThmTypeOnly cx ic a source d
+                | none => readRecordWithIntern cx ic ss.st a source
+              | .error e => .error (.malformed e)
+            | none =>
+              match setup.store[a]? with
+              | some c => readRecordWithIntern cx ic ss.st a c
+              | none => .error (.malformed "record is missing")
     tier := some fun _ a => tiers[a]?
     tierAddresses := some tierAddrSet }
   let byProducer := plan.targets.foldl (fun (m : Std.HashMap Address (List Target)) t =>
     m.insert t.producer (t :: m.getD t.producer [])) {}
   let prepareMs := (← IO.monoMsNow) - prepareStart
+  let phaseLog := (← IO.getEnv "IX_KERNEL_CHECK_PHASE_LOG").isSome
   let start ← IO.monoMsNow
   let completed ← IO.mkRef (0, 0)
   let stop ← IO.mkRef false
@@ -998,10 +1178,13 @@ private def runModeAnonStream (setup : Setup) (envRef : IO.Ref (Option Ixon.Env)
     let run ← runRecords src setup.evidence (fun _ => #[]) plan.addresses
       { workers := some cfg.workers, tier := true, allowUserAxioms,
         persist := cfg.persist, core }
+      (log := fun msg => if phaseLog then IO.eprintln s!"{cfg.tag} {msg}" else pure ())
       (spell := toString)
       (onPhaseADone := fun hasFailures => do
+        initConstsRef.set {}
         if cfg.consumeInput && (!keepEnvOnPass || hasFailures) then
           envRef.set none)
+      (resolveThmVal := resolveThmVal?)
       (onRead := fun a r _ => do
         actual.modify (·.insert a)
         if let .ok rd := r then

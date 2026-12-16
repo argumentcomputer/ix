@@ -3078,8 +3078,9 @@ def deEnvVerifiedLazyIO (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth)
     framing cleanly past §4 (names) and §5 (named) without building name tables
     or roundtripping per-name metadata. Leaves `names`, `named`, and `addrToName`
     empty; callers that inspect names must use `deEnvVerifiedLazy`. -/
-def getEnvVerifiedForVerify (maxDepth : Nat := loadMaxDepth) (workers : Nat := 32) : GetM Env := do
-  let p ← getEnvVerifiedPrefix maxDepth true workers
+def getEnvVerifiedForVerify (maxDepth : Nat := loadMaxDepth) (workers : Nat := 32)
+    (retainConsts : Bool := false) : GetM Env := do
+  let p ← getEnvVerifiedPrefix maxDepth retainConsts workers
 
   -- Skip Section 4 (Names): frame-check count and per-entry lengths without
   -- building name tables or running topological sort.

@@ -451,227 +451,11 @@ instance : Inhabited (Key md) := ⟨.role default⟩
 /-- Hashing a key is an `O(1)` field read. -/
 instance : Hashable (Key md) := ⟨Key.hashData md⟩
 
-/-- Pack 8 bytes into a little-endian `UInt64` so clang coalesces 8 consecutive
-byte loads into a single 64-bit load (or 256-bit SIMD compare across 4 words). -/
-@[inline] private def packU64 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : UInt64 :=
-  b0.toUInt64 ||| ((b1.toUInt64 ||| ((b2.toUInt64 ||| ((b3.toUInt64 |||
-    ((b4.toUInt64 ||| ((b5.toUInt64 ||| ((b6.toUInt64 |||
-      (b7.toUInt64 <<< 8)) <<< 8)) <<< 8)) <<< 8)) <<< 8)) <<< 8)) <<< 8)
-
-private theorem or_shift8_toNat (low : UInt8) (high : UInt64) (hh : high.toNat < 2 ^ 56) :
-    (low.toUInt64 ||| high <<< 8).toNat = low.toNat + high.toNat * 256 := by
-  have hlow := low.toNat_lt
-  have hsh : high.toNat * 256 < 2 ^ 64 := by omega
-  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64,
-    UInt64.reduceToNat, Nat.reduceMod, Nat.shiftLeft_eq]
-  rw [show 2 ^ 8 = 256 from rfl, Nat.mod_eq_of_lt hsh, Nat.or_comm,
-    show high.toNat * 256 = high.toNat <<< 8 by rw [Nat.shiftLeft_eq],
-    ← Nat.shiftLeft_add_eq_or_of_lt (by simpa using hlow), Nat.shiftLeft_eq]
-  omega
-
-private theorem or_shift8_lt (low : UInt8) (high : UInt64) {k : Nat}
-    (hk : k ≤ 56) (hh : high.toNat < 2 ^ k) :
-    (low.toUInt64 ||| high <<< 8).toNat < 2 ^ (k + 8) := by
-  have hlow := low.toNat_lt
-  have hpow : 2 ^ k ≤ 2 ^ 56 := Nat.pow_le_pow_right (by decide) hk
-  rw [or_shift8_toNat low high (Nat.lt_of_lt_of_le hh hpow), Nat.pow_add]
-  omega
-
-private theorem or_shift8_inj {a b : UInt8} {x y : UInt64}
-    (hx : x.toNat < 2 ^ 56) (hy : y.toNat < 2 ^ 56)
-    (h : (a.toUInt64 ||| x <<< 8) = (b.toUInt64 ||| y <<< 8)) :
-    a = b ∧ x = y := by
-  have ha := a.toNat_lt
-  have hb := b.toNat_lt
-  have hnat := congrArg UInt64.toNat h
-  rw [or_shift8_toNat a x hx, or_shift8_toNat b y hy] at hnat
-  exact ⟨UInt8.toNat_inj.mp (by omega), UInt64.toNat_inj.mp (by omega)⟩
-
-private theorem packU64_inj {a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7 : UInt8}
-    (h : packU64 a0 a1 a2 a3 a4 a5 a6 a7 = packU64 b0 b1 b2 b3 b4 b5 b6 b7) :
-    a0 = b0 ∧ a1 = b1 ∧ a2 = b2 ∧ a3 = b3 ∧ a4 = b4 ∧ a5 = b5 ∧ a6 = b6 ∧ a7 = b7 := by
-  unfold packU64 at h
-  have ha7 : a7.toUInt64.toNat < 2 ^ 8 := by rw [UInt8.toNat_toUInt64]; exact a7.toNat_lt
-  have hb7 : b7.toUInt64.toNat < 2 ^ 8 := by rw [UInt8.toNat_toUInt64]; exact b7.toNat_lt
-  have ha6 := or_shift8_lt a6 a7.toUInt64 (by omega) ha7
-  have hb6 := or_shift8_lt b6 b7.toUInt64 (by omega) hb7
-  have ha5 := or_shift8_lt a5 _ (by omega) ha6
-  have hb5 := or_shift8_lt b5 _ (by omega) hb6
-  have ha4 := or_shift8_lt a4 _ (by omega) ha5
-  have hb4 := or_shift8_lt b4 _ (by omega) hb5
-  have ha3 := or_shift8_lt a3 _ (by omega) ha4
-  have hb3 := or_shift8_lt b3 _ (by omega) hb4
-  have ha2 := or_shift8_lt a2 _ (by omega) ha3
-  have hb2 := or_shift8_lt b2 _ (by omega) hb3
-  have ha1 := or_shift8_lt a1 _ (by omega) ha2
-  have hb1 := or_shift8_lt b1 _ (by omega) hb2
-  obtain ⟨h0, h⟩ := or_shift8_inj ha1 hb1 h
-  obtain ⟨h1, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha2 (by decide)) (Nat.lt_of_lt_of_le hb2 (by decide)) h
-  obtain ⟨h2, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha3 (by decide)) (Nat.lt_of_lt_of_le hb3 (by decide)) h
-  obtain ⟨h3, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha4 (by decide)) (Nat.lt_of_lt_of_le hb4 (by decide)) h
-  obtain ⟨h4, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha5 (by decide)) (Nat.lt_of_lt_of_le hb5 (by decide)) h
-  obtain ⟨h5, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha6 (by decide)) (Nat.lt_of_lt_of_le hb6 (by decide)) h
-  obtain ⟨h6, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha7 (by decide)) (Nat.lt_of_lt_of_le hb7 (by decide)) h
-  have h7 : a7 = b7 := UInt8.toNat_inj.mp (by
-    have := congrArg UInt64.toNat h
-    simpa [UInt8.toNat_toUInt64] using this)
-  exact ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
-
-@[inline] private def getU64 (ba : @& ByteArray) (off : Nat) (h : off + 7 < ba.size) : UInt64 :=
-  packU64
-    (ba[off]'(by omega)) (ba[off + 1]'(by omega))
-    (ba[off + 2]'(by omega)) (ba[off + 3]'(by omega))
-    (ba[off + 4]'(by omega)) (ba[off + 5]'(by omega))
-    (ba[off + 6]'(by omega)) (ba[off + 7]'(by omega))
-
-private theorem getU64_eq_slice {x y : ByteArray} {off : Nat}
-    (hx : off + 7 < x.size) (hy : off + 7 < y.size)
-    (heq : getU64 x off hx = getU64 y off hy)
-    (i : Nat) (hlo : off ≤ i) (hhi : i < off + 8)
-    (hix : i < x.size) (hiy : i < y.size) :
-    x.data[i]'hix = y.data[i]'hiy := by
-  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := packU64_inj heq
-  have hk : i = off ∨ i = off + 1 ∨ i = off + 2 ∨ i = off + 3 ∨
-            i = off + 4 ∨ i = off + 5 ∨ i = off + 6 ∨ i = off + 7 := by omega
-  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · simpa using h0
-  · simpa using h1
-  · simpa using h2
-  · simpa using h3
-  · simpa using h4
-  · simpa using h5
-  · simpa using h6
-  · simpa using h7
-
-/-- Inline 4×`UInt64` equality of two 32-byte `ByteArray`s. -/
-@[inline] def addrEq32 (x y : @& ByteArray) (hx : x.size = 32) (hy : y.size = 32) : Bool :=
-  getU64 x 0 (by omega) == getU64 y 0 (by omega) &&
-  getU64 x 8 (by omega) == getU64 y 8 (by omega) &&
-  getU64 x 16 (by omega) == getU64 y 16 (by omega) &&
-  getU64 x 24 (by omega) == getU64 y 24 (by omega)
-
-private theorem addrEq32_eq (x y : ByteArray) (hx : x.size = 32) (hy : y.size = 32) :
-    addrEq32 x y hx hy = decide (x = y) := by
-  by_cases hxy : x = y
-  · subst hxy; simp [addrEq32]
-  · simp only [hxy, decide_false]
-    cases h : addrEq32 x y hx hy
-    · rfl
-    · exfalso
-      apply hxy
-      unfold addrEq32 at h
-      simp only [Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨⟨⟨w0, w1⟩, w2⟩, w3⟩ := h
-      apply ByteArray.ext
-      apply Array.ext _ _ (by omega)
-      intro i hix hiy
-      have hix' : i < x.size := hix
-      have hiy' : i < y.size := hiy
-      if h8 : i < 8 then
-        exact getU64_eq_slice (by omega) (by omega) w0 i (by omega) h8 hix' hiy'
-      else if h16 : i < 16 then
-        exact getU64_eq_slice (by omega) (by omega) w1 i (by omega) h16 hix' hiy'
-      else if h24 : i < 24 then
-        exact getU64_eq_slice (by omega) (by omega) w2 i (by omega) h24 hix' hiy'
-      else
-        exact getU64_eq_slice (by omega) (by omega) w3 i (by omega) (by omega) hix' hiy'
-
-/-- Fast inline equality for 32-byte BLAKE3 addresses: pointer identity on the
-backing `ByteArray`, then 4×`UInt64` word comparisons without crossing module
-boundaries into `instBEqAddress.beq` / `lean_sarray_dec_eq`. -/
-@[inline] def addrBeqFast (a b : @& Address) : Bool :=
-  withPtrEq a.hash b.hash (fun _ =>
-    let x := a.hash
-    let y := b.hash
-    if h : x.size = 32 ∧ y.size = 32 then
-      addrEq32 x y h.1 h.2
-    else
-      decide (a = b))
-    (fun h => by
-      split
-      · next hs => rw [addrEq32_eq a.hash b.hash hs.1 hs.2]; simp [h]
-      · cases a; cases b; simp at h; subst h; simp)
-
-theorem addrBeqFast_eq (a b : Address) : addrBeqFast a b = decide (a = b) := by
-  show (if h : a.hash.size = 32 ∧ b.hash.size = 32 then
-      addrEq32 a.hash b.hash h.1 h.2
-    else decide (a = b)) = decide (a = b)
-  split
-  · next h =>
-    rw [addrEq32_eq a.hash b.hash h.1 h.2]
-    cases a; cases b; simp
-  · rfl
-
-private theorem instBEqAddress_beq_eq_decide (a b : Address) :
-    instBEqAddress.beq a b = decide (a = b) := by
-  cases a with | mk ah =>
-  cases b with | mk bh =>
-  change (ah.data == bh.data) = decide (Address.mk ah = Address.mk bh)
-  cases h : (ah.data == bh.data)
-  · simp only [Bool.false_eq, decide_eq_false_iff_not]
-    intro heq
-    have hba : ah = bh := Address.mk.inj heq
-    subst hba
-    have ht : (ah.data == ah.data) = true := beq_self_eq_true _
-    rw [ht] at h; cases h
-  · simp only [Bool.true_eq, decide_eq_true_eq]
-    exact congrArg Address.mk (ByteArray.ext (eq_of_beq h))
-
-/-- Proved `@[csimp]` replacement for the un-exposed derived `BEq Address`
-(`instBEqAddress.beq`), substituting inline pointer + 4×`UInt64` comparison. -/
-@[csimp] theorem instBEqAddress_beq_eq_addrBeqFast :
-    @instBEqAddress.beq = @addrBeqFast := by
-  funext a b
-  rw [instBEqAddress_beq_eq_decide, addrBeqFast_eq]
-
 /-- The executed key equality: definitionally `decide (a = b)`, so the
 kernel, `by decide` and `#guard` see structural equality, with `beqPtr`
 substituted by the compiler on the `@[csimp]` equation below (as
 `Name.beq_eq_beqPtr`). -/
 def Key.beq (a b : Key md) : Bool := decide (a = b)
-
-/-- Non-inline recursive helper for derived (`Key.aux`) key equality. -/
-@[specialize md] def Key.beqAux (a b : @& Key md) : Bool :=
-  match a, b with
-  | .aux k₁ d₁, .aux k₂ d₂ => d₁ == d₂ && Key.beq k₁ k₂
-  | _, _ => false
-
-/-- Inline structural comparison after pointer and cached-hash checks: compares
-32-byte addresses via `addrBeqFast`, names via `Name.beq` (`Name.beqPtr`),
-roles by tag, and derived keys via `Key.beqAux`. -/
-@[inline] def Key.beqStruct : {md : Mode} → (a b : @& Key md) → Bool
-  | .anon, .id x, .id y => addrBeqFast x y
-  | .meta, .id x, .id y => addrBeqFast x y
-  | .source, .id x, .id y => x == y
-  | _, .role r₁, .role r₂ => r₁ == r₂
-  | _, a@(.aux _ _), b@(.aux _ _) => Key.beqAux a b
-  | _, _, _ => false
-
-private theorem Key.beqStruct_eq {md : Mode} (a b : Key md) :
-    Key.beqStruct a b = decide (a = b) := by
-  cases md <;> cases a <;> cases b <;>
-    simp [Key.beqStruct, Key.beqAux, Key.beq, addrBeqFast_eq, BEq.beq, Name.beq]
-
-/-- Key equality in `Name`'s shape: **pointer**, then the **cached hash**,
-then the mode-specialized structural comparison. The implementation of
-`Key.beq`; `Key.beqPtr_eq` proves all guards redundant. -/
-@[inline, specialize md] def Key.beqPtr (a b : Key md) : Bool :=
-  withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
-    (fun h => by subst h; simp [Key.beqStruct_eq])
-
-/-- Both guards are redundant: `withPtrEq a b k h` is *defined* as `k ()`,
-and `hashData` is a function of the value. -/
-theorem Key.beqPtr_eq (a b : Key md) : Key.beqPtr a b = decide (a = b) := by
-  show (a.hashData == b.hashData && Key.beqStruct a b) = decide (a = b)
-  rw [Key.beqStruct_eq]
-  by_cases h : a = b
-  · subst h; simp
-  · simp [h]
-
-/-- The `Key` twin of `Name.beq_eq_beqPtr`: `@[csimp]`, not
-`@[implemented_by]`, on a kernel-checked equality. -/
-@[csimp] theorem Key.beq_eq_beqPtr : @Key.beq = @Key.beqPtr := by
-  funext md a b; exact (Key.beqPtr_eq a b).symm
 
 instance : BEq (Key md) := ⟨Key.beq⟩
 
@@ -991,5 +775,247 @@ theorem Role.toIdx_inj {r₁ r₂ : Role} (h : r₁.toIdx = r₂.toIdx) : r₁ =
   have h1 := Role.all_getElem?_toIdx r₁
   rw [h, Role.all_getElem?_toIdx] at h1
   exact (Option.some.inj h1).symm
+
+/-! ## Fast compiled equality (`@[csimp]` replacements)
+
+Placed after all logical `Key`/`Role` definitions so auxiliary pattern-match
+helpers (`_sparseCasesOn_*`, `.match_*`) generated here are never reused by
+logical definitions in the pinned closure manifests. -/
+
+/-- Pack 8 bytes into a little-endian `UInt64` so clang coalesces 8 consecutive
+byte loads into a single 64-bit load (or 256-bit SIMD compare across 4 words). -/
+@[inline] def packU64 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : UInt64 :=
+  b0.toUInt64 ||| ((b1.toUInt64 ||| ((b2.toUInt64 ||| ((b3.toUInt64 |||
+    ((b4.toUInt64 ||| ((b5.toUInt64 ||| ((b6.toUInt64 |||
+      (b7.toUInt64 <<< 8)) <<< 8)) <<< 8)) <<< 8)) <<< 8)) <<< 8)) <<< 8)
+
+private theorem or_shift8_toNat (low : UInt8) (high : UInt64) (hh : high.toNat < 2 ^ 56) :
+    (low.toUInt64 ||| high <<< 8).toNat = low.toNat + high.toNat * 256 := by
+  have hlow := low.toNat_lt
+  have hsh : high.toNat * 256 < 2 ^ 64 := by omega
+  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64,
+    UInt64.reduceToNat, Nat.reduceMod, Nat.shiftLeft_eq]
+  rw [show 2 ^ 8 = 256 from rfl, Nat.mod_eq_of_lt hsh, Nat.or_comm,
+    show high.toNat * 256 = high.toNat <<< 8 by rw [Nat.shiftLeft_eq],
+    ← Nat.shiftLeft_add_eq_or_of_lt (by simpa using hlow), Nat.shiftLeft_eq]
+  omega
+
+private theorem or_shift8_lt (low : UInt8) (high : UInt64) {k : Nat}
+    (hk : k ≤ 56) (hh : high.toNat < 2 ^ k) :
+    (low.toUInt64 ||| high <<< 8).toNat < 2 ^ (k + 8) := by
+  have hlow := low.toNat_lt
+  have hpow : 2 ^ k ≤ 2 ^ 56 := Nat.pow_le_pow_right (by decide) hk
+  rw [or_shift8_toNat low high (Nat.lt_of_lt_of_le hh hpow), Nat.pow_add]
+  omega
+
+private theorem or_shift8_inj {a b : UInt8} {x y : UInt64}
+    (hx : x.toNat < 2 ^ 56) (hy : y.toNat < 2 ^ 56)
+    (h : (a.toUInt64 ||| x <<< 8) = (b.toUInt64 ||| y <<< 8)) :
+    a = b ∧ x = y := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  have hnat := congrArg UInt64.toNat h
+  rw [or_shift8_toNat a x hx, or_shift8_toNat b y hy] at hnat
+  exact ⟨UInt8.toNat_inj.mp (by omega), UInt64.toNat_inj.mp (by omega)⟩
+
+private theorem packU64_inj {a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7 : UInt8}
+    (h : packU64 a0 a1 a2 a3 a4 a5 a6 a7 = packU64 b0 b1 b2 b3 b4 b5 b6 b7) :
+    a0 = b0 ∧ a1 = b1 ∧ a2 = b2 ∧ a3 = b3 ∧ a4 = b4 ∧ a5 = b5 ∧ a6 = b6 ∧ a7 = b7 := by
+  unfold packU64 at h
+  have ha7 : a7.toUInt64.toNat < 2 ^ 8 := by rw [UInt8.toNat_toUInt64]; exact a7.toNat_lt
+  have hb7 : b7.toUInt64.toNat < 2 ^ 8 := by rw [UInt8.toNat_toUInt64]; exact b7.toNat_lt
+  have ha6 := or_shift8_lt a6 a7.toUInt64 (by omega) ha7
+  have hb6 := or_shift8_lt b6 b7.toUInt64 (by omega) hb7
+  have ha5 := or_shift8_lt a5 _ (by omega) ha6
+  have hb5 := or_shift8_lt b5 _ (by omega) hb6
+  have ha4 := or_shift8_lt a4 _ (by omega) ha5
+  have hb4 := or_shift8_lt b4 _ (by omega) hb5
+  have ha3 := or_shift8_lt a3 _ (by omega) ha4
+  have hb3 := or_shift8_lt b3 _ (by omega) hb4
+  have ha2 := or_shift8_lt a2 _ (by omega) ha3
+  have hb2 := or_shift8_lt b2 _ (by omega) hb3
+  have ha1 := or_shift8_lt a1 _ (by omega) ha2
+  have hb1 := or_shift8_lt b1 _ (by omega) hb2
+  obtain ⟨h0, h⟩ := or_shift8_inj ha1 hb1 h
+  obtain ⟨h1, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha2 (by decide)) (Nat.lt_of_lt_of_le hb2 (by decide)) h
+  obtain ⟨h2, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha3 (by decide)) (Nat.lt_of_lt_of_le hb3 (by decide)) h
+  obtain ⟨h3, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha4 (by decide)) (Nat.lt_of_lt_of_le hb4 (by decide)) h
+  obtain ⟨h4, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha5 (by decide)) (Nat.lt_of_lt_of_le hb5 (by decide)) h
+  obtain ⟨h5, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha6 (by decide)) (Nat.lt_of_lt_of_le hb6 (by decide)) h
+  obtain ⟨h6, h⟩ := or_shift8_inj (Nat.lt_of_lt_of_le ha7 (by decide)) (Nat.lt_of_lt_of_le hb7 (by decide)) h
+  have h7 : a7 = b7 := UInt8.toNat_inj.mp (by
+    have := congrArg UInt64.toNat h
+    simpa [UInt8.toNat_toUInt64] using this)
+  exact ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+
+@[inline] def getU64 (ba : @& ByteArray) (off : Nat) (h : off + 7 < ba.size) : UInt64 :=
+  packU64
+    (ba[off]'(by omega)) (ba[off + 1]'(by omega))
+    (ba[off + 2]'(by omega)) (ba[off + 3]'(by omega))
+    (ba[off + 4]'(by omega)) (ba[off + 5]'(by omega))
+    (ba[off + 6]'(by omega)) (ba[off + 7]'(by omega))
+
+private theorem getU64_eq_slice {x y : ByteArray} {off : Nat}
+    (hx : off + 7 < x.size) (hy : off + 7 < y.size)
+    (heq : getU64 x off hx = getU64 y off hy)
+    (i : Nat) (hlo : off ≤ i) (hhi : i < off + 8)
+    (hix : i < x.size) (hiy : i < y.size) :
+    x[i]'hix = y[i]'hiy := by
+  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := packU64_inj heq
+  have hk : i = off ∨ i = off + 1 ∨ i = off + 2 ∨ i = off + 3 ∨
+            i = off + 4 ∨ i = off + 5 ∨ i = off + 6 ∨ i = off + 7 := by omega
+  rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact h0
+  · exact h1
+  · exact h2
+  · exact h3
+  · exact h4
+  · exact h5
+  · exact h6
+  · exact h7
+
+/-- Inline 4×`UInt64` equality of two 32-byte `ByteArray`s. -/
+@[inline] def addrEq32 (x y : @& ByteArray) (hx : x.size = 32) (hy : y.size = 32) : Bool :=
+  getU64 x 0 (by omega) == getU64 y 0 (by omega) &&
+  getU64 x 8 (by omega) == getU64 y 8 (by omega) &&
+  getU64 x 16 (by omega) == getU64 y 16 (by omega) &&
+  getU64 x 24 (by omega) == getU64 y 24 (by omega)
+
+private theorem addrEq32_eq (x y : ByteArray) (hx : x.size = 32) (hy : y.size = 32) :
+    addrEq32 x y hx hy = decide (x = y) := by
+  by_cases hxy : x = y
+  · subst hxy; simp [addrEq32]
+  · simp only [hxy, decide_false]
+    cases h : addrEq32 x y hx hy
+    · rfl
+    · exfalso
+      apply hxy
+      unfold addrEq32 at h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨⟨w0, w1⟩, w2⟩, w3⟩ := h
+      apply ByteArray.ext
+      have hxs : x.data.size = 32 := hx
+      have hys : y.data.size = 32 := hy
+      apply Array.ext (by omega)
+      intro i hix hiy
+      have hix' : i < x.size := hix
+      have hiy' : i < y.size := hiy
+      have hget : x[i]'hix' = y[i]'hiy' :=
+        if h8 : i < 8 then
+          getU64_eq_slice (by omega) (by omega) w0 i (by omega) h8 hix' hiy'
+        else if h16 : i < 16 then
+          getU64_eq_slice (by omega) (by omega) w1 i (by omega) h16 hix' hiy'
+        else if h24 : i < 24 then
+          getU64_eq_slice (by omega) (by omega) w2 i (by omega) h24 hix' hiy'
+        else
+          getU64_eq_slice (by omega) (by omega) w3 i (by omega) (by omega) hix' hiy'
+      exact hget
+
+/-- Fast inline equality for 32-byte BLAKE3 addresses: pointer identity on the
+backing `ByteArray`, then 4×`UInt64` word comparisons without crossing module
+boundaries into `instBEqAddress.beq` / `lean_sarray_dec_eq`. -/
+@[inline] def addrBeqFast (a b : @& Address) : Bool :=
+  withPtrEq a.hash b.hash (fun _ =>
+    let x := a.hash
+    let y := b.hash
+    if h : x.size = 32 ∧ y.size = 32 then
+      addrEq32 x y h.1 h.2
+    else
+      decide (a = b))
+    (fun h => by
+      dsimp only
+      split
+      · next hs => rw [addrEq32_eq a.hash b.hash hs.1 hs.2]; simp [h]
+      · cases a; cases b; simp at h; subst h; simp)
+
+theorem addrBeqFast_eq (a b : Address) : addrBeqFast a b = decide (a = b) := by
+  show (if h : a.hash.size = 32 ∧ b.hash.size = 32 then
+      addrEq32 a.hash b.hash h.1 h.2
+    else decide (a = b)) = decide (a = b)
+  split
+  · next h =>
+    rw [addrEq32_eq a.hash b.hash h.1 h.2]
+    cases a; cases b; simp
+  · rfl
+
+private theorem instBEqAddress_beq_eq_decide (a b : Address) :
+    instBEqAddress.beq a b = decide (a = b) := by
+  cases a with | mk ah =>
+  cases b with | mk bh =>
+  change (ah.data == bh.data) = decide (Address.mk ah = Address.mk bh)
+  cases h : (ah.data == bh.data)
+  · simp only [Bool.false_eq, decide_eq_false_iff_not]
+    intro heq
+    have hba : ah = bh := Address.mk.inj heq
+    subst hba
+    have ht : (ah.data == ah.data) = true := beq_self_eq_true _
+    rw [ht] at h; cases h
+  · simp only [Bool.true_eq, decide_eq_true_eq]
+    exact congrArg Address.mk (ByteArray.ext (eq_of_beq h))
+
+/-- Proved `@[csimp]` replacement for the un-exposed derived `BEq Address`
+(`instBEqAddress.beq`), substituting inline pointer + 4×`UInt64` comparison. -/
+@[csimp] theorem instBEqAddress_beq_eq_addrBeqFast :
+    @instBEqAddress.beq = @addrBeqFast := by
+  funext a b
+  rw [instBEqAddress_beq_eq_decide, addrBeqFast_eq]
+
+/-- Non-inline recursive helper for derived (`Key.aux`) key equality. -/
+@[specialize md] def Key.beqAux (a b : @& Key md) : Bool :=
+  match a, b with
+  | .aux k₁ d₁, .aux k₂ d₂ => d₁ == d₂ && Key.beq k₁ k₂
+  | _, _ => false
+
+/-- Inline structural comparison after pointer and cached-hash checks: compares
+32-byte addresses via `addrBeqFast`, names via `Name.beq` (`Name.beqPtr`),
+roles by tag, and derived keys via `Key.beqAux`. -/
+@[inline] def Key.beqStruct : {md : Mode} → (a b : @& Key md) → Bool
+  | .anon, .id x, .id y => addrBeqFast x y
+  | .meta, .id x, .id y => addrBeqFast x y
+  | .source, .id x, .id y => x == y
+  | _, .role r₁, .role r₂ => r₁ == r₂
+  | _, a@(.aux _ _), b@(.aux _ _) => Key.beqAux a b
+  | _, _, _ => false
+
+private theorem Key.beqStruct_eq {md : Mode} (a b : Key md) :
+    Key.beqStruct a b = decide (a = b) := by
+  cases md <;> cases a <;> cases b <;>
+    simp [Key.beqStruct, Key.beqAux, Key.beq, addrBeqFast_eq, BEq.beq, Name.beq, Bool.and_comm]
+
+/-- Key equality in `Name`'s shape: **pointer**, then the **cached hash**,
+then the mode-specialized structural comparison. The implementation of
+`Key.beq`; `Key.beqPtr_eq` proves all guards redundant. -/
+@[inline, specialize md] def Key.beqPtr (a b : Key md) : Bool :=
+  withPtrEq a b (fun _ => a.hashData == b.hashData && Key.beqStruct a b)
+    (fun h => by subst h; simp [Key.beqStruct_eq])
+
+/-- Both guards are redundant: `withPtrEq a b k h` is *defined* as `k ()`,
+and `hashData` is a function of the value. -/
+theorem Key.beqPtr_eq (a b : Key md) : Key.beqPtr a b = decide (a = b) := by
+  show (a.hashData == b.hashData && Key.beqStruct a b) = decide (a = b)
+  rw [Key.beqStruct_eq]
+  by_cases h : a = b
+  · subst h; simp
+  · simp [h]
+
+/-- The `Key` twin of `Name.beq_eq_beqPtr`: `@[csimp]`, not
+`@[implemented_by]`, on a kernel-checked equality. -/
+@[csimp] theorem Key.beq_eq_beqPtr : @Key.beq = @Key.beqPtr := by
+  funext md a b; exact (Key.beqPtr_eq a b).symm
+
+/-- Fast `DecidableEq (Key md)` using pointer identity, cached 64-bit hash,
+and 4×`UInt64` address equality (`Key.beqPtr`). -/
+@[inline, specialize md] def Key.decEqFast {md : Mode} (a b : Key md) : Decidable (a = b) :=
+  if h : Key.beqPtr a b = true then
+    isTrue (of_decide_eq_true (by rwa [← Key.beqPtr_eq]))
+  else
+    isFalse (of_decide_eq_false (by
+      rw [← Key.beqPtr_eq]
+      exact Bool.eq_false_iff.mpr h))
+
+@[csimp] theorem instDecidableEqKey_decEq_eq_fast :
+    @instDecidableEqKey.decEq = @Key.decEqFast := by
+  funext md a b
+  exact Subsingleton.elim _ _
 
 end Ix.Kernel

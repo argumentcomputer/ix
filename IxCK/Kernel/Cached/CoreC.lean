@@ -57,7 +57,7 @@ structure CoreFnsI (md : Mode) where
 /-- The io-grade view (twin of `CoreFns.ioView`): the record whose
 full-grade `infer` slot is the io slot, so a body written against
 `r.infer` recurses at the io grade when handed `r.ioView`. -/
-def CoreFnsI.ioView (r : CoreFnsI md) : CoreFnsI md :=
+@[inline] def CoreFnsI.ioView (r : CoreFnsI md) : CoreFnsI md :=
   { r with infer := r.inferIO }
 
 /-- Twin of `unfoldDefinition` (monadic: the unfolded value is read
@@ -87,7 +87,7 @@ def litToCtorIfNatI (fe : FEnv md) (e : Expr md) : (CheckCM md) (Expr md) := do
   | _ => pure e
 
 /-- Twin of `reduceNat`. -/
-@[specialize md] def reduceNatI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize md r] def reduceNatI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (Option (Expr md)) := do
   match e with
   | .app f₁ b =>
@@ -162,7 +162,7 @@ accumulator as if certified.  The datum read is the level-instantiated
 one (the telescope was instantiated at the recursor's levels by
 `constTyAtM`), which is where `Nat.rec.{u}`'s `.ifAllZero [u]` major
 binder becomes `.never` at `u := succ _`. -/
-def iotaCertsIAux (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool) :
+@[specialize md r] def iotaCertsIAux (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool) :
     (Expr md) → List (Expr md) → List (Expr md) → (CheckCM md) Bool
   | _, _, [] => pure true
   | ty, acc, arg :: rest => do
@@ -191,12 +191,12 @@ decreasing_by
 
 /-- Twin of `iotaCerts` (certify a spine against a recursor telescope);
 the bulk-instantiating accumulator loop at the empty accumulator. -/
-def iotaCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
+@[specialize md r] def iotaCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
     (ty : Expr md) (args : List (Expr md)) : (CheckCM md) Bool :=
   iotaCertsIAux r fe depth lic ty [] args
 
 /-- Twin of `defEqList`. -/
-@[specialize md] def defEqListI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize md r] def defEqListI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     List (Expr md) → List (Expr md) → (CheckCM md) Bool
   | [], [] => pure true
   | a :: as, b :: bs => do
@@ -207,7 +207,7 @@ def iotaCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
 
 /-- Twin of `iotaIndexOk` (the canonical-index comparison, only where
 the recursor has indices). -/
-def iotaIndexOkI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (mI rP cnP : Nat)
+@[specialize md r] def iotaIndexOkI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (mI rP cnP : Nat)
     (tyCtor : Expr md) (margs idx : List (Expr md)) : (CheckCM md) Bool :=
   if mI = rP then pure true
   else do
@@ -218,7 +218,7 @@ def iotaIndexOkI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (mI rP cnP : Nat
     | none => pure false
 
 /-- Twin of `defeqSpine`. -/
-@[specialize md] def defeqSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md r] def defeqSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   match Expr.getAppFn a with
   | .const n us =>
@@ -235,7 +235,7 @@ def iotaIndexOkI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (mI rP cnP : Nat
   | _ => pure false
 
 /-- Twin of `proofIrrel`. -/
-@[specialize md] def proofIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md r] def proofIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   let ta ← r.inferIO depth a
   let wta ← r.whnf depth ta
@@ -322,7 +322,7 @@ constant `true`, by `rfl`. -/
 /-- Twin of `propIrrel` (task #168): the hoisted `Prop`-branch test
 with both head-symbol arms.  Ungated since 2026-09-06 — the readers
 run in both modes, so this body takes no `CheckMode` at all. -/
-@[specialize md] def propIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md r] def propIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   if notProofFast fe.find? a || notProofFast fe.find? b then
     pure false
@@ -371,7 +371,7 @@ def projNodesI (T : Key md) (b : Expr md) : List Nat → (CheckCM md) (List (Exp
 /-- Twin of `etaProjs`: the tower spelling at an all-tower slot family
 (`towerSlotsAll` through the index), the projection-function spelling
 otherwise. -/
-def projAppsI (fe : FEnv md) (Tn T : Key md) (us' : List Level)
+@[specialize md] def projAppsI (fe : FEnv md) (Tn T : Key md) (us' : List Level)
     (targs : List (Expr md)) (b : Expr md) (nF : Nat) :
     (CheckCM md) (List (Expr md)) :=
   if fe.towerSlotsAllF Tn nF then
@@ -379,7 +379,7 @@ def projAppsI (fe : FEnv md) (Tn T : Key md) (us' : List Level)
   else projAppsFnI T us' targs b (List.range nF)
 
 /-- Twin of `structEtaProjCerts`. -/
-def structEtaProjCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize md r] def structEtaProjCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (TI : Key md) (T : Key md) (us' : List Level) (targs : List (Expr md))
     (b : Expr md)
     (lpsT : List LevelParam) : List Nat → (CheckCM md) Bool
@@ -398,7 +398,7 @@ def structEtaProjCertsI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     | _ => pure false
 
 /-- Twin of `structEtaCertWith`. -/
-def structEtaCertWithI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize md r] def structEtaCertWithI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (a b wtb : Expr md) : (CheckCM md) Bool := do
   match Expr.getAppFn a with
   | .const c us => do
@@ -466,7 +466,7 @@ def structEtaCertWithI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
   | _ => pure false
 
 /-- Twin of `structEtaCert`. -/
-def structEtaCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md r] def structEtaCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   -- the constructor-shape gate first (D13), as in the spec
   let sh ← pure (etaCtorShapeC fe a)
@@ -477,7 +477,7 @@ def structEtaCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md
   else pure false
 
 /-- Twin of `structUnitCert`. -/
-def structUnitCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize md r] def structUnitCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   let ta ← r.inferIO depth a
   let wta ← r.whnf depth ta
@@ -506,7 +506,7 @@ def structUnitCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr m
 
 /-- Twin of `etaCert` (the λ's pieces come pre-destructured, as in the
 spec). -/
-def etaCertI (r : CoreFnsI md) (_fe : FEnv md) (depth : Nat)
+@[specialize mode md r] def etaCertI (r : CoreFnsI md) (_fe : FEnv md) (depth : Nat)
     (ty₁ body₁ : Expr md) (m₁ : BinderMeta) (b : Expr md) :
     (CheckCM md) Bool := do
   let tb ← r.inferIO depth b
@@ -527,7 +527,7 @@ def etaCertI (r : CoreFnsI md) (_fe : FEnv md) (depth : Nat)
   | _ => pure false
 
 /-- Twin of `stuckIrrel`. -/
-def stuckIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
+@[specialize mode md r] def stuckIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
     (CheckCM md) Bool := do
   if ← structEtaCertI mode r fe depth a b then pure true
   else if ← structEtaCertI mode r fe depth b a then pure true
@@ -535,7 +535,7 @@ def stuckIrrelI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (a b : Expr md) :
   else proofIrrelI r fe depth a b
 
 /-- Twin of `majorToCtor`. -/
-def majorToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md r] def majorToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (_recName : Key md) (rules : List (RecRule md)) (major : Expr md) :
     (CheckCM md) (Expr md) := do
   if ← pure (isCtorAppC fe major) then pure major else
@@ -664,7 +664,7 @@ def majorToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
   | _ => pure major
 
 /-- Twin of `litMajorToCtor`. -/
-def litMajorToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize md r] def litMajorToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (Expr md) := do
   match e with
   | .lit (.strVal s) =>
@@ -675,7 +675,7 @@ def litMajorToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md)
   | _ => litToCtorIfNatI fe e
 
 /-- Twin of `projLitToCtor`. -/
-def projLitToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize md r] def projLitToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (Expr md) := do
   match e with
   | .lit (.strVal s) =>
@@ -689,7 +689,7 @@ def projLitToCtorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) 
 order (K rescue on the raw major, then whnf and the literal
 conversion; elsewhere whnf, literal, eta).  The K flag is the single
 rule's stored bit, as in the spec (`recRuleK`). -/
-def prepareMajorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md r] def prepareMajorI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (recName : Key md) (rules : List (RecRule md)) (major : Expr md) :
     (CheckCM md) (Expr md) := do
   if recRuleK rules then do
@@ -725,7 +725,7 @@ arguments with the recursor's own number of levels
 (`iotaRecI_of_arityOk_false`).  The whnf spine loop asks this before
 every ι attempt, which is allocation-free where the ι step's own guard
 would first materialise the argument list. -/
-def iotaArityOk (fe : FEnv md) (e : Expr md) : Bool :=
+@[specialize md] def iotaArityOk (fe : FEnv md) (e : Expr md) : Bool :=
   match Expr.getAppFn e with
   | .const c us =>
     match fe.find? c with
@@ -735,7 +735,7 @@ def iotaArityOk (fe : FEnv md) (e : Expr md) : Bool :=
   | _ => false
 
 /-- Twin of `iotaRec`. -/
-@[specialize mode md] def iotaRecI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize mode md r] def iotaRecI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (Option (Expr md)) := do
   match Expr.getAppFn e with
   | .const c us => do
@@ -832,7 +832,7 @@ def iotaArityOk (fe : FEnv md) (e : Expr md) : Bool :=
   | _ => pure none
 
 /-- Twin of `projCert`. -/
-def projCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
+@[specialize md r] def projCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
     (c : Key md) (us : List Level) (args : List (Expr md)) : (CheckCM md) Bool := do
   let cn ← pure c
   match fe.find? cn with
@@ -842,7 +842,7 @@ def projCertI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (lic : Bool)
   | _ => pure false
 
 /-- Twin of `projCertAt`. -/
-def projCertAtI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (verified lic : Bool)
+@[specialize md r] def projCertAtI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (verified lic : Bool)
     (c : Key md) (us : List Level) (args : List (Expr md)) : (CheckCM md) Bool :=
   if verified then projCertI r fe depth lic c us args else pure true
 
@@ -1109,7 +1109,7 @@ mutual
 returned as `.next` (an ι reduct with no argument left over included), its
 answers as `.done`; the nested calls (an ι reduct or a peeled body with
 arguments left over) still call `k`. -/
-@[specialize mode md] def whnfAppR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md r] def whnfAppR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) :
     (Expr md) → List (Expr md) → (CheckCM md) (LoopStep (Expr md))
   | v, [] => pure (.done v)
@@ -1143,7 +1143,7 @@ decreasing_by
     | (apply Prod.Lex.right' <;> simp)
 
 /-- `betaPeelI`'s twin for the executed loop (see `whnfAppR`). -/
-@[specialize mode md] def betaPeelR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md r] def betaPeelR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) :
     (Expr md) → List (Expr md) → List (Expr md) → (CheckCM md) (LoopStep (Expr md))
   | t, acc, [] => do
@@ -1251,7 +1251,7 @@ end
 
 /-- `whnfCoreStepI`'s twin for the executed loop: the projection's tail
 call returns `.next`, the application case is `whnfAppR`'s. -/
-@[specialize mode md] def whnfCoreStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
+@[specialize mode md r] def whnfCoreStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     (k : Expr md → (CheckCM md) (Expr md)) (e : Expr md) :
     (CheckCM md) (LoopStep (Expr md)) := do
     match e with
@@ -1317,7 +1317,7 @@ theorem whnfCoreStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
 
 /-- `whnfCoreLoopI`'s executed form: the step's twin, then a self tail
 call (a loop in the emitted C). -/
-@[specialize mode md] def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize mode md r] def whnfCoreLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _ => throw (.internal "fuel exhausted: whnfCore loop")
   | n + 1, e => do
@@ -1337,7 +1337,7 @@ call (a loop in the emitted C). -/
 
 /-- Twin of `whnfCoreBody`: the head-normalization loop at its own step
 budget. -/
-@[specialize mode md] def whnfCoreBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize mode md r] def whnfCoreBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => whnfCoreLoopI mode r fe depth whnfCoreLoopFuel e
 
 /-- Application-inference spine loop (task #50): walk the raw
@@ -1347,7 +1347,7 @@ substituted once per peeled group.  A non-syntactic telescope step
 substitutes and normalizes, exactly like the chained `inferBody`
 recursion (`IxCK/Kernel/Verify/BetaSpine.lean` proves the
 identification). -/
-@[specialize md] def inferSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize md r] def inferSpineI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     (Expr md) → Array (Expr md) → List (Expr md) → (CheckCM md) (Expr md)
   | ty, acc, [] => instListRevM ty acc
   | ty, acc, a :: rest => do
@@ -1401,7 +1401,7 @@ only `pwBit_ne_zero_of_isNever`.
 above — and at `.trusted` it is `true`: the per-argument
 certificate at an internal inference is a certificate family
 (official's `infer_only` runs none), skipped wholesale. -/
-@[specialize mode md] def inferSpineIOI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize mode md r] def inferSpineIOI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     (Expr md) → Array (Expr md) → List (Expr md) → (CheckCM md) (Expr md)
   | ty, acc, [] => instListRevM ty acc
   | ty, acc, a :: rest => do
@@ -1447,7 +1447,7 @@ def whnfLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 
 /-- `whnfStepI`'s twin for the executed loop (both calls of `k` are tail
 calls). -/
-@[specialize md] def whnfStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
+@[specialize md r] def whnfStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (e : Expr md) :
     (CheckCM md) (LoopStep (Expr md)) := do
   let e₁ ← r.whnfCore depth e
   match ← reduceNatI r fe depth e₁ with
@@ -1472,7 +1472,7 @@ theorem whnfStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     cases o' <;> simp [LoopStep.run]
 
 /-- `whnfLoopI`'s executed form: the step's twin, then a self tail call. -/
-@[specialize md] def whnfLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize md r] def whnfLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     Nat → Expr md → (CheckCM md) (Expr md)
   | 0, _ => throw (.internal "fuel exhausted: whnf loop")
   | n + 1, e => do
@@ -1491,11 +1491,11 @@ theorem whnfStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
     cases s <;> rfl
 
 /-- Twin of `whnfBody`. -/
-@[specialize md] def whnfBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize md r] def whnfBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => whnfLoopI r fe depth whnfLoopFuel e
 
 /-- Twin of `ensureSort` (returns the level; no readback needed). -/
-def ensureSortI (r : CoreFnsI md) (depth : Nat) (e : Expr md) : (CheckCM md) Level := do
+@[specialize md r] def ensureSortI (r : CoreFnsI md) (depth : Nat) (e : Expr md) : (CheckCM md) Level := do
   let w ← r.whnf depth e
   match w with
   | .sort u => pure u
@@ -1550,7 +1550,7 @@ sort-checked here — the spec's codomain check (`inferBody`'s `.lam`
 clause), which fires at the innermost binder of a λ-chain, i.e.
 exactly when the peel stops on a non-λ residual.  The guard is the
 same one the spec uses, on the same term. -/
-@[specialize mode md] def inferLamsLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize mode md r] def inferLamsLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (InferLamEntry md)) : (CheckCM md) (Expr md) := do
   let ob ← instListRevM t fvs
   let bt ← r.infer (d + k) ob
@@ -1593,7 +1593,7 @@ same one the spec uses, on the same term. -/
 domain to be a type on the way in.  `k` counts the opened binders
 (`≥ 1`: the caller peels the first binder inline), `fvs` their free
 variables innermost-first. -/
-@[specialize mode md] def inferLamsI (r : CoreFnsI md) (d : Nat) :
+@[specialize mode md r] def inferLamsI (r : CoreFnsI md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (InferLamEntry md) → (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
     match t with
@@ -1639,7 +1639,7 @@ growing right spine: `O(k²)` in the telescope depth `k`, and it was
 
 /-- Leaf phase of `inferPisI`: bulk-open the residual body, infer its
 sort, then fold the domain sorts outward. -/
-@[specialize mode md] def inferPisLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize mode md r] def inferPisLeafI (r : CoreFnsI md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (Level × PropWhen)) : (CheckCM md) (Expr md) := do
   let ob ← instListRevM t fvs
   let bt ← r.infer (d + k) ob
@@ -1655,7 +1655,7 @@ its codomain sort — the stored annotation is not read): peel the raw
 ∀-chain, checking each opened domain to be a type on the way in and
 accumulating its sort, infer the bulk-opened leaf's sort once, and
 fold `imax` outward. -/
-@[specialize mode md] def inferPisI (r : CoreFnsI md) (d : Nat) :
+@[specialize mode md r] def inferPisI (r : CoreFnsI md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (Level × PropWhen) →
       (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
@@ -1674,7 +1674,7 @@ fold `imax` outward. -/
   | 0, t, k, fvs, stk => inferPisLeafI mode r d t k fvs stk
 
 /-- Twin of `inferBody`. -/
-@[specialize mode md] def inferBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize mode md r] def inferBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => do
     match e with
     | .sort u => do
@@ -1778,7 +1778,7 @@ clone to drift: the two bodies differ in one clause by construction.
 Recursion grade is the record's: the knot ties this body to
 `CoreFnsI.ioView`, so `r.infer` here is the io slot one level down —
 the grade propagates exactly as official's `infer_only` does. -/
-@[specialize mode md] def inferBodyIOI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize mode md r] def inferBodyIOI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => do
     match e with
     | .app _ _ => do
@@ -1830,7 +1830,7 @@ the grade propagates exactly as official's `infer_only` does. -/
     | _ => inferBodyI mode r fe depth e
 
 /-- Twin of `boolTrueShortcut`. -/
-def boolTrueShortcutI (r : CoreFnsI md) (depth : Nat) (a : Expr md) : (CheckCM md) Bool := do
+@[specialize md r] def boolTrueShortcutI (r : CoreFnsI md) (depth : Nat) (a : Expr md) : (CheckCM md) Bool := do
   let w ← r.whnf depth a
   pure (Expr.isBoolTrue w)
 
@@ -2007,7 +2007,7 @@ def defeqLoopI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
 call and returns `.next`; every answer returns `.done`.  The structural
 clauses (both sides in weak-head normal form, no unfolding) are
 `defeqStepI`'s text, verbatim, under `.done`. -/
-@[specialize mode md] def defeqStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (pi : Bool) (a b : Expr md) :
+@[specialize mode md r] def defeqStepR (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (pi : Bool) (a b : Expr md) :
     (CheckCM md) (DefeqStep md) := do
     if a == b then pure (.done true) else
     let bt ← pure (Expr.isBoolTrue b)
@@ -2217,7 +2217,7 @@ theorem defeqStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
         cases o <;> loop_factor_close
 
 /-- `defeqLoopI`'s executed form: the step's twin, then a self tail call. -/
-@[specialize mode md] def defeqLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
+@[specialize mode md r] def defeqLoopFast (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) :
     Nat → Bool → Expr md → Expr md → (CheckCM md) Bool
   | 0, _, _, _ => throw (.internal "fuel exhausted: defeq loop")
   | fl + 1, pi, a, b => do
@@ -2237,11 +2237,11 @@ theorem defeqStepI_factor (r : CoreFnsI md) (fe : FEnv md) (depth : Nat)
 
 
 /-- Twin of `defeqBody`. -/
-@[specialize mode md] def defeqBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → Expr md → (CheckCM md) Bool :=
+@[specialize mode md r] def defeqBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → Expr md → (CheckCM md) Bool :=
   fun depth a b => defeqLoopI mode r fe depth defeqLoopFuel true a b
 
 /-- Twin of `isPropType`. -/
-def isPropTypeI (r : CoreFnsI md) (_fe : FEnv md) (depth : Nat) (ty : Expr md) :
+@[specialize md r] def isPropTypeI (r : CoreFnsI md) (_fe : FEnv md) (depth : Nat) (ty : Expr md) :
     (CheckCM md) Bool := do
   let ty' ← r.annotate depth ty
   let tty ← r.inferIO depth ty'
@@ -2297,7 +2297,7 @@ def annotateBindersOutI (mk : Expr md → Expr md → BinderMeta → Expr md)
 codomain sort's zero-ness — shared by every node of the telescope
 because `zeronessOf (imax u v) = zeronessOf v`.  A ∀ residual (the
 fuel path) supplies its own already-written datum instead, exactly as `annotPwPi` reads it. -/
-def annotPwPiI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (body' : Expr md) :
+@[specialize md r] def annotPwPiI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (body' : Expr md) :
     (CheckCM md) PropWhen := do
   -- task #168 stage 2: the head-symbol reader first (it subsumes the
   -- chain read), as in the spec
@@ -2314,14 +2314,14 @@ licences consume it); only *validating* it is certification-only work,
 so the trusted mode annotates exactly as the verified mode does.  The
 `Option` shape is kept — `annotBinderMetaI` still leaves an
 already-written annotation alone. -/
-def annotatePisPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr md) :
+@[specialize md r] def annotatePisPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr md) :
     (CheckCM md) (Option PropWhen) := do
   let p ← annotPwPiI r fe (d + k) leaf'
   pure (some p)
 
 /-- Leaf phase of `annotatePisI`: bulk-open and annotate the residual
 body, then rebuild outward. -/
-@[specialize md] def annotatePisLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize md r] def annotatePisLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (AnnotBinderEntry md)) : (CheckCM md) (Expr md) := do
   let to ← instListRevM t fvs
   let leaf' ← r.annotate (d + k) to
@@ -2334,7 +2334,7 @@ body, then rebuild outward. -/
 case): peel the raw ∀-chain, annotating each opened domain on the way
 in.  `k ≥ 1` counts the opened binders (first binder peeled inline by
 the caller), `fvs` their free variables innermost-first. -/
-@[specialize md] def annotatePisI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+@[specialize md r] def annotatePisI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (AnnotBinderEntry md) → (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
     match t with
@@ -2351,7 +2351,7 @@ the caller), `fvs` their free variables innermost-first. -/
 the innermost body's TYPE; every λ node of the chain shares it (the
 `(lam-cod-chain)` rule).  A λ residual supplies its own already-written
 datum, exactly as `inferLamsLeafI` reads it. -/
-def annotPwLamI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (body' : Expr md) :
+@[specialize md r] def annotPwLamI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (body' : Expr md) :
     (CheckCM md) PropWhen := do
   -- task #168 stage 2: the reader first, as in the spec
   match proofPW fe.find? body' with
@@ -2363,14 +2363,14 @@ def annotPwLamI (r : CoreFnsI md) (fe : FEnv md) (depth : Nat) (body' : Expr md)
     pure (Level.zeronessOf vb)
 
 /-- The λ twin of `annotatePisPwI`, ungated with it. -/
-def annotateLamsPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr md) :
+@[specialize md r] def annotateLamsPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr md) :
     (CheckCM md) (Option PropWhen) := do
   let p ← annotPwLamI r fe (d + k) leaf'
   pure (some p)
 
 /-- Leaf phase of `annotateLamsI` (as `annotatePisLeafI`, rebuilding
 λ-nodes). -/
-@[specialize md] def annotateLamsLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
+@[specialize md r] def annotateLamsLeafI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) (t : Expr md) (k : Nat)
     (fvs : Array (Expr md)) (stk : List (AnnotBinderEntry md)) : (CheckCM md) (Expr md) := do
   let to ← instListRevM t fvs
   let leaf' ← r.annotate (d + k) to
@@ -2381,7 +2381,7 @@ def annotateLamsPwI (r : CoreFnsI md) (fe : FEnv md) (d k : Nat) (leaf' : Expr m
 
 /-- λ-telescope annotation loop (task #72; `annotateBodyI`'s lam
 case). -/
-@[specialize md] def annotateLamsI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
+@[specialize md r] def annotateLamsI (r : CoreFnsI md) (fe : FEnv md) (d : Nat) :
     Nat → Expr md → Nat → Array (Expr md) → List (AnnotBinderEntry md) → (CheckCM md) (Expr md)
   | fuel + 1, t, k, fvs, stk => do
     match t with
@@ -2395,7 +2395,7 @@ case). -/
   | 0, t, k, fvs, stk => annotateLamsLeafI r fe d t k fvs stk
 
 /-- Twin of `annotateBody`. -/
-@[specialize md] def annotateBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
+@[specialize md r] def annotateBodyI (r : CoreFnsI md) (fe : FEnv md) : Nat → Expr md → (CheckCM md) (Expr md) :=
   fun depth e => do
     match e with
     | .bvar _ => pure e
@@ -2702,5 +2702,193 @@ unit-like and K-rescue certificate families reached through
 def defeqBodyTC (r : CoreFnsI md) (fe : FEnv md) :
     Nat → Expr md → Expr md → (CheckCM md) Bool :=
   defeqBodyI .trusted r fe
+
+/-! ## Direct-call mutual knot (`@[csimp]` replacement for `coreKnotI`)
+
+Placed after all logical definitions so auxiliary helpers never perturb the
+pinned closure manifests. Passes `CoreFnsI` as a literal constructor of the
+six mutual `fast*` entry points so `@[specialize r]` turns recursive knot calls
+into direct static C calls without per-miss closure/record allocation. -/
+
+mutual
+@[specialize mode md] def fastWhnfCore (fe : FEnv md) :
+    Nat → Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _, _ => throw (.internal "fuel exhausted: whnfCore")
+  | fuel + 1, d, e =>
+    memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+      (fun d e => whnfCoreBodyI mode
+        { whnfCore := fastWhnfCore fe fuel
+          whnf := fastWhnf fe fuel
+          infer := fastInfer fe fuel
+          defeq := fastDefeq fe fuel
+          annotate := fastAnnotate fe fuel
+          inferIO := fastInferIO fe fuel } fe d e) d e
+
+@[specialize mode md] def fastWhnf (fe : FEnv md) :
+    Nat → Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _, _ => throw (.internal "fuel exhausted: whnf")
+  | fuel + 1, d, e =>
+    memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+      (fun d e => whnfBodyI
+        { whnfCore := fastWhnfCore fe fuel
+          whnf := fastWhnf fe fuel
+          infer := fastInfer fe fuel
+          defeq := fastDefeq fe fuel
+          annotate := fastAnnotate fe fuel
+          inferIO := fastInferIO fe fuel } fe d e) d e
+
+@[specialize mode md] def fastInfer (fe : FEnv md) :
+    Nat → Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _, _ => throw (.internal "fuel exhausted: infer")
+  | fuel + 1, d, e =>
+    memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+      (fun d e => inferBodyI mode
+        { whnfCore := fastWhnfCore fe fuel
+          whnf := fastWhnf fe fuel
+          infer := fastInfer fe fuel
+          defeq := fastDefeq fe fuel
+          annotate := fastAnnotate fe fuel
+          inferIO := fastInferIO fe fuel } fe d e) d e
+
+@[specialize mode md] def fastDefeq (fe : FEnv md) :
+    Nat → Nat → Expr md → Expr md → (CheckCM md) Bool
+  | 0, _, _, _ => throw (.internal "fuel exhausted: defeq")
+  | fuel + 1, d, a, b =>
+    memoBI (fun d a b => defeqBodyI mode
+      { whnfCore := fastWhnfCore fe fuel
+        whnf := fastWhnf fe fuel
+        infer := fastInfer fe fuel
+        defeq := fastDefeq fe fuel
+        annotate := fastAnnotate fe fuel
+        inferIO := fastInferIO fe fuel } fe d a b) d a b
+
+@[specialize mode md] def fastAnnotate (fe : FEnv md) :
+    Nat → Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _, _ => throw (.internal "fuel exhausted: annotate")
+  | fuel + 1, d, e =>
+    memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+      (fun d e => annotateBodyI
+        { whnfCore := fastWhnfCore fe fuel
+          whnf := fastWhnf fe fuel
+          infer := fastInfer fe fuel
+          defeq := fastDefeq fe fuel
+          annotate := fastAnnotate fe fuel
+          inferIO := fastInferIO fe fuel } fe d e) d e
+
+@[specialize mode md] def fastInferIO (fe : FEnv md) :
+    Nat → Nat → Expr md → (CheckCM md) (Expr md)
+  | 0, _, _ => throw (.internal "fuel exhausted: infer")
+  | fuel + 1, d, e =>
+    if mode.ioGate then
+      memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+        (fun d e => inferBodyIOI mode
+          { whnfCore := fastWhnfCore fe fuel
+            whnf := fastWhnf fe fuel
+            infer := fastInferIO fe fuel
+            defeq := fastDefeq fe fuel
+            annotate := fastAnnotate fe fuel
+            inferIO := fastInferIO fe fuel } fe d e) d e
+    else
+      memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+        (fun d e => inferBodyI mode
+          { whnfCore := fastWhnfCore fe fuel
+            whnf := fastWhnf fe fuel
+            infer := fastInfer fe fuel
+            defeq := fastDefeq fe fuel
+            annotate := fastAnnotate fe fuel
+            inferIO := fastInferIO fe fuel } fe d e) d e
+end
+
+@[inline] def coreKnotIFast (fe : FEnv md) (fuel : Nat) : CoreFnsI md :=
+  { whnfCore := fastWhnfCore mode fe fuel
+    whnf := fastWhnf mode fe fuel
+    infer := fastInfer mode fe fuel
+    defeq := fastDefeq mode fe fuel
+    annotate := fastAnnotate mode fe fuel
+    inferIO := fastInferIO mode fe fuel }
+
+private theorem coreKnotIFast_eq (fe : FEnv md) :
+    ∀ fuel, coreKnotI mode fe fuel = coreKnotIFast mode fe fuel
+  | 0 => by
+    unfold coreKnotI coreKnotIFast
+    congr 1
+    · funext d e; simp only [fastWhnfCore]
+    · funext d e; simp only [fastWhnf]
+    · funext d e; simp only [fastInfer]
+    · funext d a b; simp only [fastDefeq]
+    · funext d e; simp only [fastAnnotate]
+    · funext d e; simp only [fastInferIO]
+  | fuel + 1 => by
+    have ih := coreKnotIFast_eq fe fuel
+    have hio : (coreKnotI mode fe fuel).ioView =
+        { whnfCore := fastWhnfCore mode fe fuel
+          whnf := fastWhnf mode fe fuel
+          infer := fastInferIO mode fe fuel
+          defeq := fastDefeq mode fe fuel
+          annotate := fastAnnotate mode fe fuel
+          inferIO := fastInferIO mode fe fuel } := by
+      rw [ih]; rfl
+    unfold coreKnotI coreKnotIFast
+    dsimp only
+    congr 1
+    · funext d e; simp only [fastWhnfCore, ih]; rfl
+    · funext d e; simp only [fastWhnf, ih]; rfl
+    · funext d e; simp only [fastInfer, ih]; rfl
+    · funext d a b; simp only [fastDefeq, ih]; rfl
+    · funext d e; simp only [fastAnnotate, ih]; rfl
+    · funext d e
+      cases hgate : mode.ioGate with
+      | true => simp only [fastInferIO, hgate, hio]; rfl
+      | false => simp only [fastInferIO, hgate, ih]; rfl
+
+@[csimp] theorem coreKnotI_eq_fast : @coreKnotI = @coreKnotIFast := by
+  funext mode md fe fuel
+  exact coreKnotIFast_eq mode fe fuel
+
+/-! ## Per-level `Thunk`-cached knot for read-only Phase B (`checkPending`)
+
+Reuses one `CoreFnsI` record per recursion depth across the entire declaration
+check (`coreKnotIThunk`), eliminating the per-cache-miss 6-closure + record
+allocations of `coreKnotI` / `coreKnotIFast`. Used ONLY from Phase B
+(`checkPendingFast`), where `fe` is immutable (and persistent in parallel runs)
+so `lean_thunk_get_core`'s `mark_mt` is `O(1)` and never touches Phase A's
+mutable `FEnv.idx`. -/
+
+@[specialize mode md] def coreKnotIThunk (fe : FEnv md) : Nat → CoreFnsI md
+  | 0 =>
+    { whnfCore := fun _ _ => throw (.internal "fuel exhausted: whnfCore")
+      whnf := fun _ _ => throw (.internal "fuel exhausted: whnf")
+      infer := fun _ _ => throw (.internal "fuel exhausted: infer")
+      defeq := fun _ _ _ => throw (.internal "fuel exhausted: defeq")
+      annotate := fun _ _ => throw (.internal "fuel exhausted: annotate")
+      inferIO := fun _ _ => throw (.internal "fuel exhausted: infer") }
+  | fuel + 1 =>
+    let prev : Thunk (CoreFnsI md) := Thunk.mk fun _ => coreKnotIThunk fe fuel
+    { whnfCore := memoEI (·.whnfCoreC)
+        (fun st mp => { st with whnfCoreC := mp })
+        (fun d e => whnfCoreBodyI mode prev.get fe d e)
+      whnf := memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+        (fun d e => whnfBodyI prev.get fe d e)
+      infer := memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+        (fun d e => inferBodyI mode prev.get fe d e)
+      defeq := memoBI
+        (fun d a b => defeqBodyI mode prev.get fe d a b)
+      annotate := memoEI (·.annotC) (fun st mp => { st with annotC := mp })
+        (fun d e => annotateBodyI prev.get fe d e)
+      inferIO := if mode.ioGate then
+          memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+            (fun d e => inferBodyIOI mode prev.get.ioView fe d e)
+        else
+          memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+            (fun d e => inferBodyI mode prev.get fe d e) }
+
+theorem coreKnotIThunk_eq (fe : FEnv md) :
+    ∀ fuel, coreKnotI mode fe fuel = coreKnotIThunk mode fe fuel
+  | 0 => rfl
+  | fuel + 1 => by
+    have ih := coreKnotIThunk_eq fe fuel
+    unfold coreKnotI coreKnotIThunk
+    dsimp only [Thunk.get, Thunk.mk]
+    simp only [ih]
 
 end Ix.Kernel.Cached

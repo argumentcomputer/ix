@@ -148,9 +148,9 @@ def prepareTieredFromInput (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.L
           | .ok () =>
             have hprep : prepareTieredFor artifact limits requested = .ok p := by
               unfold prepareTieredFor
+              dsimp only [p] at hread hev ⊢
               simp only [bind, Except.bind, Except.mapError, hinput, hpart, hlen, hfence,
-                hread, hev, pure, Except.pure, Bool.not_true, Bool.false_eq_true,
-                not_true_eq_false, ite_true, ite_false, Function.comp_apply]
+                hread, hev, pure, Except.pure, ite_true]
             .ok ⟨p, hprep⟩
     else
       .error (.preparation (.coverage "tier partition does not cover every input record"))
@@ -241,7 +241,7 @@ def checkTieredConditional (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.L
   | .error e => .error (.preparation e)
   | .ok input =>
     match prepareTieredFromInput artifact limits none input
-        (by rw [← prepareRecordsPar_eq]; exact hpar) with
+        (by change prepareRecords artifact limits = .ok input; rw [← prepareRecordsPar_eq]; exact hpar) with
     | .error e => .error e
     | .ok ⟨prepared, fromArtifact⟩ =>
       match prepared.admitPins pins with

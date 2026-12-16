@@ -330,7 +330,7 @@ The `l == r` head test is official's `is_equivalent` disjunct
 `isEquivLM` deliberately stays faithful to `Level.isEquiv` on every `.ok`
 return (no `.zero` short-circuit via `isZero` here, so `isEquivLM_eff`
 and all `DiscC` proofs remain verbatim). -/
-def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
+@[specialize md] def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
   if l == r then pure (some true) else
   let s ← get
   match s.eqvC[(l, r)]? with
@@ -368,7 +368,7 @@ def isEquivLM (l r : Level) : (CheckCM md) (Option Bool) := do
 field-universe checks outside `isEquivLM` (`SumInstallF`, `Tier/Ind`).
 Throws `.internal (levelBudgetMsg b)` on budget exhaustion and
 `.internal "fuel exhausted: level comparison"` on `defaultFuel` exhaustion. -/
-def isLeqLM (l r : Level) : (CheckCM md) Bool := do
+@[specialize md] def isLeqLM (l r : Level) : (CheckCM md) Bool := do
   let s ← get
   let mp := s.lsimpC
   let budget := s.core.levelBudget
@@ -385,7 +385,7 @@ def isLeqLM (l r : Level) : (CheckCM md) Bool := do
     pure b
 
 /-- Pointwise `isEquivLM`. -/
-def isEquivListLM : List Level → List Level → (CheckCM md) (Option Bool)
+@[specialize md] def isEquivListLM : List Level → List Level → (CheckCM md) (Option Bool)
   | [], [] => pure (some true)
   | l :: ls, r :: rs => do
     match ← isEquivLM l r with
@@ -465,23 +465,23 @@ confirmed it), so no statement sees it (`internLM_eff`). -/
 /-- Drop the environment-dependent caches (an environment transition
 inside a declaration).  The environment-independent components — the
 level-operation memos, whose entries are exact — survive. -/
-def CState.flushed (s : CState md) : CState md :=
+@[inline] def CState.flushed (s : CState md) : CState md :=
   { s with
       constTyAt := {}, constValAt := {}, ruleRhsAt := {},
       whnfCoreC := {}, whnfC := {}, inferC := {}, inferIOC := {},
       defeqC := {}, annotC := {}, instC := {} }
 
-def flushC : (CheckCM md) Unit := modify (·.flushed)
+@[inline] def flushC : (CheckCM md) Unit := modify (·.flushed)
 
 /-- Drop every memo cache while keeping `core`. -/
-def CState.reset (s : CState md) : CState md := { core := s.core }
+@[inline] def CState.reset (s : CState md) : CState md := { core := s.core }
 
 /-- Start a declaration from a fresh memo state (preserving `core`): the step
 of the declaration fold then reads no memo from the state it is given
 (`annotDeclStep_state_irrel`), and phase A's results depend only on the
 declaration, the index, and `core`.  The flushes inside a block (an environment
 transition) keep the level memos. -/
-def resetC : (CheckCM md) Unit := modify (·.reset)
+@[inline] def resetC : (CheckCM md) Unit := modify (·.reset)
 
 
 /-! ## The parsed-index driver's syntactic guards

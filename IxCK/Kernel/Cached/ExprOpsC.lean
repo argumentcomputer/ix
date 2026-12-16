@@ -303,7 +303,7 @@ test, the exclusivity read. -/
     if excl then rec hcut else memo.shared e d fun _ => rec hcut
 
 /-- The walk of `instantiate1LiftC`. -/
-def instantiate1LiftXP (v : @& (Expr md)) (memo : MemoXP (instantiate1LiftP v)) (e : @& (Expr md))
+@[specialize md] def instantiate1LiftXP (v : @& (Expr md)) (memo : MemoXP (instantiate1LiftP v)) (e : @& (Expr md))
     (d : Nat) (hcut : ¬ e.bvarB ≤ d) : Squash (ResXP (instantiate1LiftP v) e d) :=
   match e with
   | .bvar i .. =>
@@ -336,7 +336,7 @@ def instantiate1LiftXP (v : @& (Expr md)) (memo : MemoXP (instantiate1LiftP v)) 
     Squash.mk (⟨mkProj sn i s', by rw [instantiate1LiftP]; simp [hcut, hs, mkProj]⟩, memo)
 
 /-- The cached `Expr.instantiate1Lift`: the cutoff, then the walk. -/
-def instantiate1LiftC (e : @& (Expr md)) (v : Expr md) (d : Nat := 0) : Expr md :=
+@[specialize md] def instantiate1LiftC (e : @& (Expr md)) (v : Expr md) (d : Nat := 0) : Expr md :=
   if hcut : e.bvarB ≤ d then e else
   resTerm (instantiate1LiftXP v none e d hcut)
 
@@ -372,7 +372,7 @@ the exclusivity read. -/
 
 /-- The walk of `instantiate1C` (the node is past the cutoff: the
 wrapper and `enter1P` test it). -/
-def instantiate1XP (v : @& (Expr md)) (memo : MemoXP (instantiate1P v)) (e : @& (Expr md)) (d : Nat)
+@[specialize md] def instantiate1XP (v : @& (Expr md)) (memo : MemoXP (instantiate1P v)) (e : @& (Expr md)) (d : Nat)
     (hcut : ¬ e.bvarB ≤ d) : Squash (ResXP (instantiate1P v) e d) :=
   match e with
   | .bvar i .. =>
@@ -404,7 +404,7 @@ def instantiate1XP (v : @& (Expr md)) (memo : MemoXP (instantiate1P v)) (e : @& 
     Squash.mk (⟨mkProj sn i s', by rw [instantiate1P]; simp [hcut, hs, mkProj]⟩, memo)
 
 /-- The cached `Expr.instantiate1`: the cutoff, then the walk. -/
-def instantiate1C (e : @& (Expr md)) (v : Expr md) (d : Nat := 0) : Expr md :=
+@[specialize md] def instantiate1C (e : @& (Expr md)) (v : Expr md) (d : Nat := 0) : Expr md :=
   if hcut : e.bvarB ≤ d then e else
   resTerm (instantiate1XP v none e d hcut)
 
@@ -455,7 +455,7 @@ theorem instantiateListP_cut {vs : Array (Expr md)} {e : Expr md} {k d : Nat} (h
 /-- The walk of the bulk instantiation.  The `bvar` arm's re-entry at
 a replacement runs under a FRESH memo: it is the one place the live
 prefix `k` shrinks, and `k` is not part of the key. -/
-def instantiateListXP (vs : @& Array (Expr md)) (k : Nat) (memo : MemoXP (fun e d => instantiateListP vs e k d))
+@[specialize md] def instantiateListXP (vs : @& Array (Expr md)) (k : Nat) (memo : MemoXP (fun e d => instantiateListP vs e k d))
     (e : @& (Expr md)) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) :
     Squash (ResXP (fun e d => instantiateListP vs e k d) e d) :=
   match e with
@@ -504,7 +504,7 @@ decreasing_by
     | (apply Prod.Lex.right; simp +arith +decide)
 
 /-- The cached `Expr.instantiateList` (bulk): the cutoff, then the walk. -/
-def instantiateListC (e : @& (Expr md)) (vs : List (Expr md)) (d : Nat := 0) : Expr md :=
+@[specialize md] def instantiateListC (e : @& (Expr md)) (vs : List (Expr md)) (d : Nat := 0) : Expr md :=
   match vs with
   | [] => e
   | v :: vs' =>
@@ -560,7 +560,7 @@ theorem instantiateRevP_cut {vs : Array (Expr md)} {e : Expr md} {k d : Nat} (h 
 `bvar` arm's re-entry at a replacement runs under a FRESH memo: it is
 the one place the live prefix `k` shrinks, and `k` is not part of the
 key. -/
-def instantiateRevXP (vs : @& Array (Expr md)) (k : Nat) (memo : MemoXP (fun e d => instantiateRevP vs e k d))
+@[specialize md] def instantiateRevXP (vs : @& Array (Expr md)) (k : Nat) (memo : MemoXP (fun e d => instantiateRevP vs e k d))
     (e : @& (Expr md)) (d : Nat) (hk : ¬ k = 0) (hcut : ¬ e.bvarB ≤ d) :
     Squash (ResXP (fun e d => instantiateRevP vs e k d) e d) :=
   match e with
@@ -610,7 +610,7 @@ decreasing_by
 
 /-- Bulk instantiation on a reversed accumulator array: the cutoffs,
 then the walk. -/
-def instantiateRev (e : @& (Expr md)) (vs : Array (Expr md)) (d : Nat := 0) : Expr md :=
+@[specialize md] def instantiateRev (e : @& (Expr md)) (vs : Array (Expr md)) (d : Nat := 0) : Expr md :=
   if hk : vs.size = 0 then e
   else if hcut : e.bvarB ≤ d then e
   else resTerm (instantiateRevXP vs vs.size none e d hk hcut)
@@ -645,7 +645,7 @@ theorem abstract1P_cut {d : Nat} {e : Expr md} {k : Nat} (h : e.fvarB ≤ d) :
     if excl then rec hcut else memo.shared e k fun _ => rec hcut
 
 /-- The walk of `abstract1C`. -/
-def abstract1XP (d : Nat) (memo : (MemoXP (md := md)) (abstract1P d)) (e : @& (Expr md)) (k : Nat)
+@[specialize md] def abstract1XP (d : Nat) (memo : (MemoXP (md := md)) (abstract1P d)) (e : @& (Expr md)) (k : Nat)
     (hcut : ¬ e.fvarB ≤ d) : Squash (ResXP (abstract1P d) e k) :=
   match e with
   | .fvar idx ty .. =>
@@ -677,7 +677,7 @@ def abstract1XP (d : Nat) (memo : (MemoXP (md := md)) (abstract1P d)) (e : @& (E
     Squash.mk (⟨mkProj sn i s', by rw [abstract1P]; simp [hcut, hs, mkProj]⟩, memo)
 
 /-- The cached `Expr.abstract1`: the cutoff, then the walk. -/
-def abstract1C (e : @& (Expr md)) (d : Nat) (k : Nat := 0) : Expr md :=
+@[specialize md] def abstract1C (e : @& (Expr md)) (d : Nat) (k : Nat := 0) : Expr md :=
   if hcut : e.fvarB ≤ d then e else
   resTerm (abstract1XP d none e k hcut)
 
@@ -713,7 +713,7 @@ theorem abstractRangeP_cut {d k : Nat} {e : Expr md} {c : Nat} (h : e.fvarB ≤ 
     if excl then rec hcut else memo.shared e c fun _ => rec hcut
 
 /-- The walk of `abstractRangeC`. -/
-def abstractRangeXP (d k : Nat) (memo : (MemoXP (md := md)) (abstractRangeP d k)) (e : @& (Expr md)) (c : Nat)
+@[specialize md] def abstractRangeXP (d k : Nat) (memo : (MemoXP (md := md)) (abstractRangeP d k)) (e : @& (Expr md)) (c : Nat)
     (hcut : ¬ e.fvarB ≤ d) : Squash (ResXP (abstractRangeP d k) e c) :=
   match e with
   | .fvar idx ty .. =>
@@ -747,7 +747,7 @@ def abstractRangeXP (d k : Nat) (memo : (MemoXP (md := md)) (abstractRangeP d k)
 
 /-- The cached `Expr.abstractRange` (`k = 0` is the identity and skips
 the traversal, as in the arena): the cutoff, then the walk. -/
-def abstractRangeC (e : @& (Expr md)) (d k : Nat) (c : Nat := 0) : Expr md :=
+@[specialize md] def abstractRangeC (e : @& (Expr md)) (d k : Nat) (c : Nat := 0) : Expr md :=
   match k with
   | 0 => e
   | _ + 1 =>
@@ -809,7 +809,7 @@ occurrence and worth recording. -/
     if excl then rec hcut else memo.shared e fun _ => rec hcut
 
 /-- The walk of `instLevelParams`. -/
-def instLevelParamsXP (ks : @& List LevelParam) (us : @& List Level)
+@[specialize md] def instLevelParamsXP (ks : @& List LevelParam) (us : @& List Level)
     (memo : (MemoXP0 (md := md)) (instLevelParamsP ks us)) (e : @& (Expr md)) (hcut : ¬ (!e.hasLP) = true) :
     Squash (ResXP0 (instLevelParamsP ks us) e) :=
   match e with
@@ -848,7 +848,7 @@ def instLevelParamsXP (ks : @& List LevelParam) (us : @& List Level)
 
 /-- The cached `Expr.instantiateLevelParams`: the cutoff, then the
 walk. -/
-def instLevelParams (ks : List LevelParam) (us : List Level) (e : @& (Expr md)) : Expr md :=
+@[specialize md] def instLevelParams (ks : List LevelParam) (us : List Level) (e : @& (Expr md)) : Expr md :=
   if hcut : (!e.hasLP) = true then e else
   resTerm (instLevelParamsXP ks us none e hcut)
 
@@ -868,7 +868,7 @@ carrier (`(Classical.choice …).ColimitCocone.0.Cocone.0.CommRingCat.0`)
 the copies nest, and at `AlgebraicGeometry.isAffine_of_isAffineOpen_basicOpen`
 (subject tree 3.9 · 10⁸ nodes on a 3 106-node DAG) the copy alone is
 the out-of-memory — DESIGN.md "The affine frontier". -/
-def _root_.Ix.Kernel.ProjEntry.typeAtI (entry : ProjEntry md) (us : List Level)
+@[specialize md] def _root_.Ix.Kernel.ProjEntry.typeAtI (entry : ProjEntry md) (us : List Level)
     (targs : List (Expr md)) (pe : Expr md) : Expr md :=
   instantiateListC (instLevelParams entry.levelParams us entry.body)
     (pe :: targs.reverse)
@@ -1044,7 +1044,7 @@ exclusivity read. -/
 
 /-- The walk of `wscopedBC` (the node is past the cutoff: the wrapper
 and `enterWSP` test it). -/
-def wscopedBXP (memo : (MemoB (md := md)) wscopedBP) (e : @& (Expr md)) (d : Nat)
+@[specialize md] def wscopedBXP (memo : (MemoB (md := md)) wscopedBP) (e : @& (Expr md)) (d : Nat)
     (hcut : (e.fvarB == 0) = false) : Squash (ResB wscopedBP e d) :=
   match e with
   | .bvar .. => Squash.mk (⟨true, by rw [wscopedBP]; simp [hcut]⟩, memo)
@@ -1105,7 +1105,7 @@ def wscopedBXP (memo : (MemoB (md := md)) wscopedBP) (e : @& (Expr md)) (d : Nat
 
 /-- The cached `Expr.wscopedB d` (one memoized DAG walk): the cutoff,
 then the walk. -/
-def wscopedBC (d : Nat) (e : Expr md) : Bool :=
+@[specialize md] def wscopedBC (d : Nat) (e : Expr md) : Bool :=
   match hcut : e.fvarB == 0 with
   | true => true
   | false => resBool (wscopedBXP none e d hcut)
@@ -1167,7 +1167,7 @@ permitted exception and the open question behind it. -/
     | .proj _ _ sub .. => fvarLeavesGoC acc seen sub
 
 /-- The reachable `fvar` leaves (hereditarily through annotations). -/
-def fvarLeavesC (e : Expr md) : List (Nat × Expr md) :=
+@[specialize md] def fvarLeavesC (e : Expr md) : List (Nat × Expr md) :=
   (fvarLeavesGoC [] {} e).1
 
 /-- Is `(idx, ty)` in the base leaf list?  Compares the annotation
@@ -1280,19 +1280,19 @@ and `enterLSub` test it). -/
 /-- The fabrication leaf guard: every `fvar` leaf of `fab` is one of
 `base` (short-circuits on `fvar`-free fabrications, `O(1)` off the
 cached range). -/
-def leafGuard (fab base : Expr md) : Bool :=
+@[specialize md] def leafGuard (fab base : Expr md) : Bool :=
   !fab.hasFvar || leavesSubC (fvarLeavesC base) fab
 
 /-! ## Telescope operations -/
 
 /-- The `instantiate1C` chain of `Expr.instSpine`. -/
-def instSpineChainC : List (Expr md) → Nat → Expr md → Expr md
+@[specialize md] def instSpineChainC : List (Expr md) → Nat → Expr md → Expr md
   | [], _, e => e
   | a :: as, t, e => instSpineChainC as (t - 1) (instantiate1C e a t)
 
 /-- The cached `Expr.instSpine` (bulk when the spine spans the
 telescope context, the chain otherwise). -/
-def instSpineC (args : List (Expr md)) (t : Nat) (e : Expr md) : Expr md :=
+@[specialize md] def instSpineC (args : List (Expr md)) (t : Nat) (e : Expr md) : Expr md :=
   if args.length = t + 1 then instantiateListC e args.reverse 0
   else instSpineChainC args t e
 
@@ -1302,7 +1302,7 @@ Not structural: the `bvar` arm re-enters on the same argument list with
 the accumulator flushed.  Measure `(as.length, acc.length)` — the
 `forallE` arm consumes an argument, the `bvar` arm keeps the arguments
 and empties a nonempty accumulator. -/
-def piResidualAcc : List (Expr md) → Expr md → List (Expr md) → Option (Expr md)
+@[specialize md] def piResidualAcc : List (Expr md) → Expr md → List (Expr md) → Option (Expr md)
   | acc, e, [] => some (instantiateListC e acc 0)
   | acc, e, a :: as =>
     match e with
@@ -1318,8 +1318,7 @@ decreasing_by
     | (apply Prod.Lex.right; simp +arith +decide)
     | (apply Prod.Lex.left; simp +arith +decide)
 
-@[inherit_doc piResidualAcc]
-def piResidual (e : Expr md) (args : List (Expr md)) : Option (Expr md) :=
+@[inherit_doc piResidualAcc, specialize md] def piResidual (e : Expr md) (args : List (Expr md)) : Option (Expr md) :=
   piResidualAcc [] e args
 
 /-! ## Level-parameter definedness (the parsed-index driver's guard) -/
@@ -1366,7 +1365,7 @@ compound test, the exclusivity read. -/
 
 /-- The walk of `allLevelParamsDefinedC` (the node is past the
 cutoff: the wrapper and `enterLPD` test it). -/
-def allLevelParamsDefinedXP (params : @& List LevelParam)
+@[specialize md] def allLevelParamsDefinedXP (params : @& List LevelParam)
     (memo : (MemoB0 (md := md)) (allLevelParamsDefinedP params)) (e : @& (Expr md))
     (hcut : e.hasLP = true) :
     Squash (ResB0 (allLevelParamsDefinedP params) e) :=
@@ -1438,7 +1437,7 @@ def allLevelParamsDefinedXP (params : @& List LevelParam)
 
 /-- The cached `Expr.allLevelParamsDefined params` (one memoized DAG
 walk): the cutoff, then the walk. -/
-def allLevelParamsDefinedC (params : List LevelParam) (e : Expr md) : Bool :=
+@[specialize md] def allLevelParamsDefinedC (params : List LevelParam) (e : Expr md) : Bool :=
   if hcut : e.hasLP = true then resBool (allLevelParamsDefinedXP params none e hcut)
   else true
 

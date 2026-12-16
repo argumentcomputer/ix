@@ -92,7 +92,7 @@ private theorem checkFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix.K
   unfold checkFromInput at h
   split at h
   · cases h
-  · rename_i w
+  · rename_i w _
     split at h
     · cases h
     · rename_i hpins
@@ -121,7 +121,7 @@ private theorem checkAtFromInput_admitPins_ok {artifact : Ixon.Env} {limits : Ix
   unfold checkAtFromInput at h
   split at h
   · cases h
-  · rename_i w
+  · rename_i w _
     split at h
     · cases h
     · rename_i hpins
