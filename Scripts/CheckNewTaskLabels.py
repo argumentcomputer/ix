@@ -73,8 +73,8 @@ def main(base):
     if not re.fullmatch("[0-9a-f]{40}", base):
         raise SystemExit("Expected a full base commit SHA")
     diff = subprocess.check_output(
-        ["git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0",
-         base, "HEAD", "--", "*.lean", "*.rs", "*.md"],
+        ["git", "-c", "diff.renameLimit=0", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+         "--unified=0", base, "HEAD", "--", "*.lean", "*.rs", "*.md"],
         text=True, errors="replace")
     failures = list(additions(diff.splitlines()))
     for path, line in failures:
