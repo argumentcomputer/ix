@@ -369,6 +369,8 @@ jobs:
               - 'IxCC/IxCCGrounding.lean'
               - 'IxCC/IxCCCorrect/**'
               - 'IxCC/IxCCCorrect.lean'
+              - 'IxCC/IxMP/**'
+              - 'IxCC/IxMP.lean'
               - 'IxCC/IxCCTests/Recheck/Artifacts/**'
               - 'IxCC/IxCCTests/Fixtures/K1.lean'
               - 'IxCC/lakefile.lean'
@@ -480,6 +482,8 @@ jobs:
             kernel-bridge:
               - 'IxCC/IxCC/**'
               - 'IxCC/IxCC.lean'
+              - 'IxCC/IxMP/**'
+              - 'IxCC/IxMP.lean'
               - 'IxCC/lakefile.lean'
               - 'IxCC/lake-manifest.json'
               - 'IxCC/lean-toolchain'

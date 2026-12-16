@@ -436,7 +436,9 @@ impl DefAsserts {
       }
     };
     match raw {
-      Some(a) if a.to_code() == code && (code & 8 != 8 || a.ext_code() == ext) => {
+      Some(a)
+        if a.to_code() == code && (code & 8 != 8 || a.ext_code() == ext) =>
+      {
         Some(a)
       },
       _ => None,
@@ -590,7 +592,10 @@ pub mod tests {
         for in_place in [false, true] {
           for unboxed in [false, true] {
             let a = DefAsserts { alloc, bounded_stack, in_place, unboxed };
-            assert_eq!(DefAsserts::of_codes(a.to_code(), a.ext_code()), Some(a));
+            assert_eq!(
+              DefAsserts::of_codes(a.to_code(), a.ext_code()),
+              Some(a)
+            );
             assert_eq!(a.to_code() & 8 == 8, a.ext_code() != 0);
           }
         }

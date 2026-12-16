@@ -5,7 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="${1:-$SCRIPT_DIR/build}"
-REPO_ROOT="${2:-$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || echo /home/sam/repos/ix.jcb-ixcc)}"
+REPO_ROOT="${2:-$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || (cd "$SCRIPT_DIR/../../.." && pwd))}"
 
 IX="${IX:-$REPO_ROOT/.lake/build/bin/ix}"
 IXCC="${IXCC:-$REPO_ROOT/IxCC/.lake/build/bin/ixcc}"

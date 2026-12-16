@@ -490,11 +490,17 @@ fn get_bool_field(buf: &mut &[u8]) -> Result<bool, String> {
 
 fn put_def_asserts(a: DefAsserts, buf: &mut Vec<u8>) {
   buf.push(a.to_code());
+  let ext = a.ext_code();
+  if ext != 0 {
+    buf.push(ext);
+  }
 }
 
 fn get_def_asserts(buf: &mut &[u8]) -> Result<DefAsserts, String> {
   let b = get_u8(buf)?;
-  DefAsserts::of_code(b).ok_or_else(|| format!("get_def_asserts: invalid {b}"))
+  let ext = if b & 8 == 8 { get_u8(buf)? } else { 0 };
+  DefAsserts::of_codes(b, ext)
+    .ok_or_else(|| format!("get_def_asserts: invalid {b} {ext}"))
 }
 
 fn put_field_modes(modes: &[FieldMode], buf: &mut Vec<u8>) {
@@ -2896,37 +2902,45 @@ mod tests {
     let comm = Address::hash(b"comm");
     let binders = Address::hash(b"binders");
 
-    // Every legal DefAsserts code (0, 1, 2, 4, 5, 6) round-trips; illegal codes
-    // (3, 7, >= 8) are refused on both standalone and mutual definitions.
+    // Every legal DefAsserts code (single-byte 0, 1, 2, 4, 5, 6 and extended
+    // bit-3 codes 8..16 with ext 1..=3) round-trips; illegal codes (3, 7, >= 16,
+    // alloc 3, or ext 0 / >= 4) are refused.
     for code in 0..=16u8 {
-      let mut bytes = vec![0xE6, 0x04, 0x00];
-      bytes.extend_from_slice(comm.as_bytes());
-      bytes.extend_from_slice(&[0x00, 0x20, code, 0x01]);
-      bytes.extend_from_slice(binders.as_bytes());
-      match DefAsserts::of_code(code) {
-        Some(expected) => {
-          let claim = Claim::from_bytes(&bytes).unwrap();
-          assert_eq!(
-            claim,
-            Claim::Reveal {
-              comm: comm.clone(),
-              info: RevealConstantInfo::Defn {
-                kind: None,
-                safety: None,
-                lvls: None,
-                typ: None,
-                value: None,
-                asserts: Some(expected),
-              },
-              binders: Some(binders.clone()),
-            }
-          );
-          assert_eq!(claim.commit().1, bytes);
-        },
-        None => {
-          let err = Claim::from_bytes(&bytes).unwrap_err();
-          assert!(err.contains("get_def_asserts"), "{code}: {err}");
-        },
+      let exts: &[u8] = if code & 8 == 8 { &[0, 1, 2, 3, 4] } else { &[0] };
+      for &ext in exts {
+        let mut bytes = vec![0xE6, 0x04, 0x00];
+        bytes.extend_from_slice(comm.as_bytes());
+        bytes.extend_from_slice(&[0x00, 0x20, code]);
+        if code & 8 == 8 {
+          bytes.push(ext);
+        }
+        bytes.push(0x01);
+        bytes.extend_from_slice(binders.as_bytes());
+        match DefAsserts::of_codes(code, ext) {
+          Some(expected) => {
+            let claim = Claim::from_bytes(&bytes).unwrap();
+            assert_eq!(
+              claim,
+              Claim::Reveal {
+                comm: comm.clone(),
+                info: RevealConstantInfo::Defn {
+                  kind: None,
+                  safety: None,
+                  lvls: None,
+                  typ: None,
+                  value: None,
+                  asserts: Some(expected),
+                },
+                binders: Some(binders.clone()),
+              }
+            );
+            assert_eq!(claim.commit().1, bytes);
+          },
+          None => {
+            let err = Claim::from_bytes(&bytes).unwrap_err();
+            assert!(err.contains("get_def_asserts"), "{code}/{ext}: {err}");
+          },
+        }
       }
     }
 

@@ -71,7 +71,7 @@ Static ET_EXEC (--exe / --stdin / --machine) or ET_REL (-o)  ──►  ixcc ver
 
 ### Trust Hygiene
 
-- **Zero trust escapes:** `0 sorry`, `0 admit`, `0` custom `axiom`, `0 unsafe`, `0 native_decide`, `0 bv_decide`, `0` native `@[extern]` / `@[implemented_by]` across the compiler, grounding, and verifier codebase (`docs/trusted-externs.json`, checked by `check-trusted-externs --hygiene` and `nm` link audits refusing native BLAKE3).
+- **Zero trust escapes:** `0 sorry`, `0 admit`, `0` custom `axiom`, `0 unsafe`, `0 native_decide`, `0 bv_decide`, `0` native `@[extern]` / `@[implemented_by]` across the compiler, grounding, and verifier codebase (`IxCC/docs/trusted-externs.json`, checked by `check-trusted-externs --hygiene` and `nm` link audits refusing native BLAKE3).
 - **Standard Lean axioms only:** Every headline theorem depends strictly on `[propext, Classical.choice, Quot.sound]`, pinned by **9,446 proof + 641 grounding + 342 target-statement `#print axioms` fences** (`IxCCCorrect/Fence.lean`, `IxCCTests/Fences/`, `nix/ci-coverage.json`).
 
 ### Certification Levels

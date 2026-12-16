@@ -750,9 +750,8 @@ impl Definition {
       .map_err(|_| "invalid definition kind/safety".to_string())?;
     let code = flags >> 4;
     let ext = if code & 8 == 8 { get_u8(buf)? } else { 0 };
-    let asserts = DefAsserts::of_codes(code, ext).ok_or_else(|| {
-      format!("invalid definition assertions {code} {ext}")
-    })?;
+    let asserts = DefAsserts::of_codes(code, ext)
+      .ok_or_else(|| format!("invalid definition assertions {code} {ext}"))?;
     let lvls = get_u64(buf)?;
     let typ = get_expr(buf)?;
     let value = get_expr(buf)?;
@@ -3967,7 +3966,11 @@ mod tests {
         value: Expr::sort(0),
       })
     };
-    let no_rc = DefAsserts { alloc: AllocAssert::NoRc, bounded_stack: false, ..Default::default() };
+    let no_rc = DefAsserts {
+      alloc: AllocAssert::NoRc,
+      bounded_stack: false,
+      ..Default::default()
+    };
     for (kind, ok) in [(DefKind::Definition, true), (DefKind::Theorem, false)] {
       let block = Constant::with_tables(
         ConstantInfo::Muts(vec![member(kind, no_rc)]),

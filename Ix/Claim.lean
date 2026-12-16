@@ -1426,11 +1426,11 @@ private theorem RoundTrips.defAsserts (a : DefAsserts) :
   refine (RoundTrips.u8 a.toCode).seq ?_
   simp only [putDefAssertsExt, getDefAssertsExt, DefAsserts.toCode_ext]
   by_cases hx : (a.extCode != 0) = true
-  · rw [if_pos hx, if_pos hx]
+  · simp only [hx, ↓reduceIte]
     refine (RoundTrips.u8 a.extCode).seq_pure ?_
     simp only [DefAsserts.ofCodes?_toCode]
     exact Reads.pure a
-  · rw [if_neg hx, if_neg hx]
+  · simp only [hx]
     have he : a.extCode = 0 := by simpa [bne] using hx
     have hdec : DefAsserts.ofCodes? a.toCode 0 = some a := by
       rw [← he]; exact DefAsserts.ofCodes?_toCode a

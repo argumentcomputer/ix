@@ -264,7 +264,7 @@ theorem natBasis_of_grounded {p : Src.Program} {env : Grounding.KEnv}
     (hG : Correct.Grounded p env κ lpsOf ann Sl Inst root args res) :
     Grounding.NatBasis env := by
   have hS := Grounding.selRetype_selEnv p env κ Sl
-  have hN' := (Grounding.groundFactsWP_of_check (Grounding.groundCheckWP_of_WPP hG.check)).natBasis
+  have hN' := (Grounding.coreFacts_of_checkWPL hG.check).2.1
   obtain ⟨ci', hnat', hlp'⟩ := hN'.nat
   obtain ⟨ci, hnat, hrt⟩ := Grounding.find?_back hS hnat'
   obtain ⟨cvZ, hZ', hZn, hZt, hZl⟩ := hN'.zero
@@ -1530,11 +1530,11 @@ theorem groundCheckExt_spec {k : Src.KernelFront.Kernel} {src : Src.Program}
       Correct.keyOf k.acc target = some (κ root) ∧
       Grounding.rootCheckExt src env' sch.toGrounding κ Sl ann root
         (args.map Correct.FoTyExtP.toGrounding) res.toGrounding = true ∧
-      Grounding.groundCheckWPP src env' κ lpsOf ann Sl = true ∧
+      Grounding.groundCheckWPL src env' κ lpsOf ann Sl = true ∧
       Grounding.noCanonAB src env' κ Sl = true ∧
       Grounding.litDefsB env' = true ∧
       Grounding.instCheckB src env' κ lpsOf [root] Inst = true ∧
-      Grounding.headRegimeSB src env' κ lpsOf ann Sl = true := by
+      Grounding.headRegimeSBL src env' κ lpsOf ann Sl = true := by
   unfold Correct.groundCheckExt at h
   cases hr : src.roots.head? with
   | none => rw [hr] at h; cases h
@@ -1605,8 +1605,8 @@ theorem groundCheckExt_app_denotes {V : Type w} [Ix.Kernel.SetTheory V]
     (Correct.closureOfExt src root' extraSeeds)
   obtain ⟨M', hc⟩ := Grounding.model_selRetype M hS
   have hden := Grounding.denotes_selRetype hS M.cval φ
-  have hG := Grounding.groundFactsWP_of_check (Grounding.groundCheckWP_of_WPP hchk)
-  have hF0 := Grounding.natFacts M' hG.natBasis φ
+  have hN := (Grounding.coreFacts_of_checkWPL hchk).2.1
+  have hF0 := Grounding.natFacts M' hN φ
   have hR := Grounding.rootFactsExt_of_check hrc
   obtain ⟨ci, hfr, hlr, -⟩ := hR.stored
   have hd : Ix.Kernel.Denotes M'.cval
@@ -1704,24 +1704,12 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
   have hS := Grounding.selRetype_selEnv src k.acc.env κ Sl
   obtain ⟨M', hc⟩ := Grounding.model_selRetype M hS
   have hden := Grounding.denotes_selRetype hS M.cval φ
-  obtain ⟨hseeds, hI, hU⟩ := Grounding.instFacts_of_check hinst
-  have hwp := Grounding.groundCheckWP_of_WPP hchk
-  have hG := Grounding.groundFactsWP_of_check hwp
-  have hC := Grounding.caseFactsReadP_of_checkWP hwp
-  have hPU := Grounding.punitPropFacts_of_checkWPP hchk
-  have hNC := Grounding.noCanonA_of_check hnc
+  obtain ⟨hseeds, _, _⟩ := Grounding.instFacts_of_check hinst
+  obtain ⟨hfaith, hN, _, _⟩ := Grounding.coreFacts_of_checkWPL hchk
   have hLD := Grounding.litDefs_of_check hld
-  have hH := Grounding.headRegimeS_of_sansK (Grounding.sansK_of_checkWP hwp) hhr
   have hR := Grounding.rootFactsExt_of_check hrc
   have hLN := Grounding.lawsNoCanon_of_model M' hLD
-  have hAllK := Grounding.allPK (Grounding.fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG
-    (Grounding.sitesOk_of_headRegime M'.defn_value M'.graded hH) hI hU
-    (Grounding.caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith
-      hG.natBasis hC hNC hU)
-    (Grounding.caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith
-      hC hNC hPU)
-    (Grounding.wordFires_of_facts hLN.core M'.proj_law M'.graded hG.natBasis hG.faith.words)
-    (Grounding.strFacts_of_noE9B (Grounding.noE9_of_sansK (Grounding.sansK_of_checkWP hwp))))
+  have hAllK := Grounding.allPK_of_checkWPL (M := M') hchk hnc hld hinst hhr
   obtain ⟨X, hX⟩ := groundCheckExt_app_denotes hg hroot M φ ρ
   have hX' : Ix.Kernel.Denotes M'.cval env' φ ρ
       (Ix.Kernel.Expr.mkAppN (.const (κ root') [])
@@ -1730,7 +1718,7 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
   obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
   rw [Src.run_eq] at hrun
   obtain ⟨fVal, hfVal, happ⟩ := Sem.Result.bind_eq_ok_iff.mp hrun
-  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root' hR.mem
+  obtain ⟨ci2, hf2, hlps⟩ := hfaith.stored root' hR.mem
   rw [hfr] at hf2
   cases hf2
   have hlv : Grounding.LvAt φ (lpsOf root') [] := by
@@ -1740,7 +1728,7 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
     ⟨hR.ok, hseeds root' (List.mem_singleton_self _)⟩ hlv
   obtain ⟨F, Es, hFd, hEs, rfl⟩ := (Grounding.den_mkAppN _).mp hX'
   obtain rfl : F = M'.cval (κ root') φ := (Grounding.den_const0 hfr hlr).mp hFd
-  have hF0 := Grounding.natFacts M' hG.natBasis φ
+  have hF0 := Grounding.natFacts M' hN φ
   have hargs : ∀ {ms : List Nat} {Ys : List V},
       Ix.Kernel.DenotesList M'.cval env' φ ρ
         (ms.map fun n => (Grounding.litE n : Grounding.KExpr)) Ys →
@@ -1765,7 +1753,7 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
         obtain ⟨ih1, ih2⟩ := ih hYs'
         have hYeq : Y = Grounding.litSet M' φ m := (Grounding.lit_den M' hF0 ρ m Y).mp hY
         subst hYeq
-        refine ⟨.cons (.val (Grounding.relV_lit_intro hG.natBasis φ m)) ih1, fun E => ?_⟩
+        refine ⟨.cons (.val (Grounding.relV_lit_intro hN φ m)) ih1, fun E => ?_⟩
         have h2 := ih2 (Ix.Kernel.push (Grounding.litSet M' φ m) E)
         rw [← Grounding.pushAll_cons] at h2
         exact .cons ((hF0.natD E _).mpr rfl) (Grounding.lit_mem M' hF0 m) (by simpa using h2)
@@ -1785,7 +1773,7 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
   obtain ⟨Tres, hTresD, hXmem⟩ := Grounding.fits_app_mem (hfitEs ρ) hTT hmem
   obtain ⟨Tres0, hTres0D, _⟩ := Grounding.foTyExt_denotes M' hLN.core.cval_params φ hR.resType
   obtain rfl : Tres = Tres0 := Ix.Kernel.Denotes_functional hTresD (hTres0D (Grounding.pushAll Es ρ))
-  exact ⟨M', _, Tres, hc, hLN.core, hG.natBasis, hR.resType, hX, hTres0D ρ, hXmem, hrelv⟩
+  exact ⟨M', _, Tres, hc, hLN.core, hN, hR.resType, hX, hTres0D ρ, hXmem, hrelv⟩
 
 /-! ### Decidable Extended Shape & Erasure Checks and Canonical Value Inversion -/
 
@@ -3907,7 +3895,7 @@ theorem grounded_pins_independent_of_source {k : Src.KernelFront.Kernel} {src : 
   obtain ⟨root', _, hroot', -, -, -, hG, -⟩ := groundCheck_spec hg
   have hrr : root' = root := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
   subst hrr
-  exact ⟨Grounding.pins_verified_by_groundCheckWPP hG.check,
+  exact ⟨Grounding.pins_verified_by_groundCheckWPL hG.check,
     fun pins' env κ lpsOf Sl => Grounding.groundCheck_pins_invariant src pins' env κ lpsOf ann Sl⟩
 
 /-- **`S1-12` TCB elimination export (`pins_tcb_eliminated`)**:

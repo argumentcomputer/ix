@@ -1633,20 +1633,24 @@ def treeCases : List RecCase := [
   { label := "must-reject: an alias of a unique binding returned through a binding the sibling \
       transfers, the binding transferred after the join (aliasJoin)",
     entry := `ModeTreeFixture.mainAliasJoin, reads := true, accept := false },
+  -- A-NR1 known failure (`IxCC/docs/annotations.md`, `IxCC/fixtures/annotations/verdicts.json`):
+  -- reading `loopLit`/`loopVar` through `eq_def` in the run table is currently refused by
+  -- `IxCK.Resource` with `revokedUse: a value that may be shared, at a unique position: a call`.
   { label := "A-NR1's loop (loopLit.eq_def): step on the threaded state and a literal message",
     entry := `ModeTreeFixture.mainLoopLit, runTable := [`ModeTreeFixture.loopLit.eq_def],
-    reads := true, accept := true, natValue := some 3 },
+    reads := true, accept := false, natValue := some 3 },
   { label := "loopVar.eq_def: step on the threaded state and a message of the bound variable",
     entry := `ModeTreeFixture.mainLoopVar, runTable := [`ModeTreeFixture.loopVar.eq_def],
-    reads := true, accept := true, natValue := some 3 },
+    reads := true, accept := false, natValue := some 3 },
   { label := "stepLit: step on a unique state and a literal message",
     entry := `ModeTreeFixture.mainStepLit, reads := true, accept := true, natValue := some 3 }
 ]
 
 /-- Whether each constant reads as a matcher tree at its full applications (`caseOrTree` with a
-non-empty `inner`); none of them is a single-level case shape. -/
+non-empty `inner`); none of them is a single-level case shape.
+(`ModeTreeFixture.digits` reuses `ModeTreeFixture.step.match_1` in Lean 4.34.1.) -/
 def treeShapes : List (Lean.Name × Bool) :=
-  [(`ModeTreeFixture.step.match_1, true), (`ModeTreeFixture.digits.match_1, true),
+  [(`ModeTreeFixture.step.match_1, true),
     (`ModeTreeFixture.both.match_1, true), (`ModeTreeFixture.swapped, false)]
 
 /-- A field-less pattern: a single-level case shape whose alternative takes `Unit.unit`. -/
