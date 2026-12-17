@@ -101,6 +101,8 @@ structure Options where
   profileRows : Option String := none
   hotRowThreshold : Nat := 256
   coldRowThreshold : Nat := 64
+  maxHotChips : Nat := 0
+  maxHotChipsExplicit : Bool := false
   autoGroupBudgetBps : Nat := 500
   autoGroupJpAffinity : Bool := false
   groupPlan : Option String := none
@@ -164,6 +166,8 @@ structure Options where
   vecAggrColOps : Nat := 0
   vecAllowQ4 : Bool := false
   vecUngroupNarrow : Bool := false
+  vecMaxChips : Nat := 0
+  vecMaxChipsExplicit : Bool := false
   vecProfile : Option String := none
   vectorizePlan : Option String := none
   vecOut : Option String := none
@@ -188,8 +192,8 @@ def usage : String :=
 [--verify-pin PACKAGE.ixa] [--pin-json PIN.json] [--vk-file VK.bin] [--vk-blake3 64-HEX] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink|gpu] [--auto-group-budget-bps N] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
-[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-aggr-col-ops N] [--vec-allow-q4] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink|gpu] [--auto-group-budget-bps N] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--max-hot-chips N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-aggr-col-ops N] [--vec-allow-q4] [--vec-ungroup-narrow] [--vec-max-chips N] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
@@ -270,6 +274,15 @@ def finalizeOptions (o : Options) : Options :=
       if o.autoGroupPolicyExplicit then o.autoGroupPolicy
       else if isIxvmPreset then .balanced
       else o.autoGroupPolicy
+    let capAggrHot := o.aggrEntry?.isSome || (!isIxvmPreset && autoGroupPolicy == .shrink)
+    let maxHotChips :=
+      if o.maxHotChipsExplicit then o.maxHotChips
+      else if capAggrHot then 48
+      else o.maxHotChips
+    let vecMaxChips :=
+      if o.vecMaxChipsExplicit then o.vecMaxChips
+      else if capAggrHot && o.autoVectorize then 40
+      else o.vecMaxChips
     let rowCap :=
       if isIxvmPreset && inlineFuse && fuelEraseMin < 2 ^ 62 - 1 then
         o.rowCap.orElse (fun _ => some (2 ^ 37))
@@ -287,6 +300,8 @@ def finalizeOptions (o : Options) : Options :=
       streamElim := streamElim
       autoGroup := autoGroup
       autoGroupPolicy := autoGroupPolicy
+      maxHotChips := maxHotChips
+      vecMaxChips := vecMaxChips
       rowCap := rowCap
       fuelEraseMin := fuelEraseMin
       degreeBudget := if isIxvmPreset then true else o.degreeBudget
@@ -454,6 +469,10 @@ def parse : List String → Options → Except String Options
     match nStr.toNat? with
     | some n => parse rest { o with coldRowThreshold := n }
     | none => .error s!"invalid --cold-row-threshold '{nStr}' (expected natural number)"
+  | "--max-hot-chips" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with maxHotChips := n, maxHotChipsExplicit := true }
+    | none => .error s!"invalid --max-hot-chips '{nStr}' (expected natural number, 0 = unlimited)"
   | "--auto-group-jp-affinity" :: rest, o => parse rest { o with autoGroupJpAffinity := true }
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
@@ -581,6 +600,10 @@ def parse : List String → Options → Except String Options
     parse rest { o with vecAllowQ4 := true }
   | "--vec-ungroup-narrow" :: rest, o =>
     parse rest { o with vecUngroupNarrow := true }
+  | "--vec-max-chips" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with vecMaxChips := n, vecMaxChipsExplicit := true }
+    | none => .error s!"invalid --vec-max-chips '{nStr}' (expected natural number, 0 = unlimited)"
   | "--vec-profile" :: path :: rest, o =>
     parse rest { o with vecProfile := some path }
   | "--vectorize-plan" :: path :: rest, o =>
@@ -1069,6 +1092,7 @@ def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
       numShards
       hotRowThreshold := o.hotRowThreshold
       coldRowThreshold := o.coldRowThreshold
+      maxHotChips := o.maxHotChips
       gpuBudgetBps := o.autoGroupBudgetBps
     }
   | none =>
@@ -1076,12 +1100,33 @@ def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
       rows? := none
       hotRowThreshold := o.hotRowThreshold
       coldRowThreshold := o.coldRowThreshold
+      maxHotChips := o.maxHotChips
       gpuBudgetBps := o.autoGroupBudgetBps
     }
 
 #guard
   match parse ["--profile-rows", "prof.json"] {} with
   | .ok o => o.autoGroup && o.autoGroupPolicy == .balanced && o.profileRows == some "prof.json"
+  | .error _ => false
+
+#guard
+  match parse ["--preset", "ixvm", "--auto-vectorize"] {} with
+  | .ok o => o.maxHotChips == 0 && o.vecMaxChips == 0
+  | .error _ => false
+
+#guard
+  match parse ["--preset", "ixvm", "--auto-group-policy", "shrink", "--auto-vectorize"] {} with
+  | .ok o => o.maxHotChips == 0 && o.vecMaxChips == 0
+  | .error _ => false
+
+#guard
+  match parse ["--aggr-split-fixed-entry", "--auto-vectorize"] {} with
+  | .ok o => o.maxHotChips == 48 && o.vecMaxChips == 40
+  | .error _ => false
+
+#guard
+  match parse ["--aggr-split-fixed-entry", "--auto-vectorize", "--max-hot-chips", "0", "--vec-max-chips", "16"] {} with
+  | .ok o => o.maxHotChips == 0 && o.vecMaxChips == 16
   | .error _ => false
 
 #guard
@@ -2166,6 +2211,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       aggrColOps := o.vecAggrColOps
       allowQuotientBump := o.vecAllowQ4
       ungroupNarrow := o.vecUngroupNarrow
+      maxVectorized := o.vecMaxChips
       profileRows := vecProfileRows
       explicit := vecExplicit
     }
