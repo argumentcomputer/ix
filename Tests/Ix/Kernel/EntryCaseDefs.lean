@@ -10,7 +10,8 @@ declaration here except the ones installed unchecked
 (`TutorialMeta.bad_thm`, `bad_decl`), the inputs of the wrong type:
 `levelWrong`, `falseThm` (its value is `True.intro`) and the false ι and
 constructor equations at the nested blocks (`nb4IotaFalse`, `ra1IotaFalse`,
-`bd2CtorFalse`, ...). `BD1` and `BD2` are declared through Lean's kernel.
+`bd2CtorFalse`, ...), and the false projection equations (`projLazySndFalse`,
+`projLazyFstFalse`). `BD1` and `BD2` are declared through Lean's kernel.
 -/
 
 open Tests.Ix.Kernel.TutorialMeta
@@ -355,8 +356,7 @@ argument: `.re` unfolds on both sides to a projection of `S u` and of
 `S ()`. Definitional equality head-normalizes with the official kernel's
 `cheap_proj` mode, which leaves both projections stuck at `S _`, and lazy
 delta then compares the arguments of `S`. Reducing either structure with
-the full `whnf` evaluates `S`, Θ(2^17) steps, beyond the reduction loop's
-fuel. -/
+the full `whnf` evaluates `S`, Θ(2^17) steps. -/
 namespace ProjCheap
 
 structure C where
@@ -377,11 +377,11 @@ end ProjCheap
 projection does not select. The official kernel's
 `lazy_delta_proj_reduction` unfolds `P` and `Q`, projects both constructor
 applications and compares `0 =?= 0`; comparing the whole scrutinees
-reaches `slow 100000 =?= slow 100001`, an unfolding chain beyond the
-lazy-delta loop's fuel. `Q` spells its first field `Nat.zero` so that it is
-not α-equivalent to `P`: content addressing would identify the two, and the
-lazy-delta step's same-head argument comparison would then compare
-`slow 100000 =?= slow 100001` before any projection. -/
+reaches `slow 100000 =?= slow 100001`, a long unfolding chain. `Q`
+spells its first field `Nat.zero` so that it is not α-equivalent to `P`:
+content addressing would identify the two, and the lazy-delta step's
+same-head argument comparison would then compare
+`slow 100000 =?= slow 100001` before any projection (`ProjLazySame`). -/
 namespace ProjLazy
 
 def loop : Nat → Nat → Nat
@@ -396,7 +396,38 @@ def Q (a : Nat) : Nat × Nat := (Nat.zero, a)
 
 theorem projLazyStruct : (P (slow 100000)).1 = (Q (slow 100001)).1 := rfl
 
+/-- `P` with its fields swapped, so that the differing argument is the first
+field. -/
+def R (a : Nat) : Nat × Nat := (a, 0)
+
+/-- `R` with its second field spelled `Nat.zero`. -/
+def S (a : Nat) : Nat × Nat := (a, Nat.zero)
+
 end ProjLazy
+
+/-! The same case as written upstream (`tests/e2e/src/proj_lazy_struct.lean`),
+with `P` and `Q` spelled alike. Lean's kernel sees two constants and compares
+`0 =?= 0` after projecting. Content addressing gives `P` and `Q` one address,
+so here the lazy-delta step sees one constant on both sides and first compares
+its arguments, `slow 100000 =?= slow 100001`, as Lean's kernel does for a
+constant against itself (`is_def_eq_args` at equal regular heads). That
+comparison exhausts the knot's recursion budget (`checkFuel`) and the case is
+declined, where Lean's kernel, which has no such budget, accepts it. -/
+namespace ProjLazySame
+
+def loop : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => loop n (acc + 1)
+
+def slow (n : Nat) : Nat := loop n 0
+
+def P (a : Nat) : Nat × Nat := (0, a)
+
+def Q (a : Nat) : Nat × Nat := (0, a)
+
+theorem projLazyStruct : (P (slow 100000)).1 = (Q (slow 100001)).1 := rfl
+
+end ProjLazySame
 
 /-! ## Refused -/
 
@@ -447,5 +478,13 @@ bad_thm bd2CtorFalse : BD2.mk [] = BD2.leaf := unchecked (Eq.refl (BD2.mk []))
 -- A false ι equation through `EA`'s erasing field, installed in Lean unchecked.
 bad_thm eaIotaFalse : eaVal (EA.mk (5 : Nat) [EA.base]) = 7 :=
   unchecked (Eq.refl (eaVal (EA.mk (5 : Nat) [EA.base])))
+
+-- Same-slot projections whose scrutinees differ in the projected field,
+-- installed in Lean unchecked: the scrutinees unfold to pairs whose projected
+-- fields `1` and `2` differ. The second field (`P`, `Q`), and the first
+-- (`R`, `S`).
+bad_thm projLazySndFalse : (ProjLazy.P 1).2 = (ProjLazy.Q 2).2 := unchecked (Eq.refl (ProjLazy.P 1).2)
+
+bad_thm projLazyFstFalse : (ProjLazy.R 1).1 = (ProjLazy.S 2).1 := unchecked (Eq.refl (ProjLazy.R 1).1)
 
 end Tests.Ix.Kernel.EntryCaseDefs

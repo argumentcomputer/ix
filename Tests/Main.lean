@@ -52,6 +52,7 @@ import Tests.Ix.ResourceHints
 import Tests.Ix.ResourceModes
 import Tests.Ix.Kernel.RecordCheck
 import Tests.Ix.Kernel.LevelSharing
+import Tests.Ix.Kernel.QuickDefEq
 import Tests.Ix.Kernel.Depth
 import Tests.Ix.Kernel.CheckLeanTargets
 import Tests.Ix.Kernel.CheckLeanCli

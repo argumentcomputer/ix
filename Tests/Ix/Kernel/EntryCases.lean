@@ -301,6 +301,13 @@ def cases : List Case := [
       | .defn d => pure { c with info := .defn { d with value := .leanLam (.ref 0 #[]) (.leanLam (.ref 0 #[]) (.var 1)) } }
       | _ => throw "Nat.add is not a definition record" },
   -- declined
+  -- `ProjLazy` with one address for both structures: their arguments are
+  -- compared first, which exhausts the knot's recursion budget (Lean's kernel
+  -- accepts it)
+  { label := "projection-lazy-struct-same-address", seeds := [seed "ProjLazySame.projLazyStruct"],
+    expected := .fail .declined "checker" fun _ e => match e with
+      | .kernel (.internal m) _ => Ix.Kernel.Msg.render toString m == "fuel exhausted: whnfCore"
+      | _ => false },
   { label := "partial-definition", seeds := [seed "loop._unsafe_rec"],
     expected := .fail .declined "reader: safety" fun input e => match e with
       | .read p (.declined m) => some p == positionOf input (seed "loop._unsafe_rec") &&
@@ -357,6 +364,15 @@ def cases : List Case := [
   -- a false ι equation through `EA`'s erasing field
   { label := "nested-erased-false-iota", seeds := [`eaIotaFalse],
     expected := .fail .declined "checker" fun input e => match e, keyOf input `eaIotaFalse with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  -- same-slot projections whose projected fields differ (second field; first)
+  { label := "projection-lazy-struct-false-snd", seeds := [`projLazySndFalse],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazySndFalse with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "projection-lazy-struct-false-fst", seeds := [`projLazyFstFalse],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazyFstFalse with
       | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
       | _, _ => false },
   -- false ι equations at formers declared at a definition (nested; mutual)

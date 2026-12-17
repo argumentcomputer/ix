@@ -23,14 +23,23 @@ and the definitional-equality procedure that follows the official kernel's
 is_def_eq_core are taken from revision
 8afe1815cbc49ccc69dc3a16e1677cb4a5a45599 and adapted to the moded types and
 Ix's certificates: Core.lean, Cached/CoreC.lean, Cached/StateC.lean and the
-Verify/ files that revision changes.
+Verify/ files that revision changes. The three loop budgets of Core.lean
+(whnfCoreLoopFuel, whnfLoopFuel, defeqLoopFuel) follow revisions
+b0a170c9693137a802237f23b619649b388f141e and
+65e74db49e89ad2bbd1e90aa4f784954db41fa3a, at 2^62 - 1 where upstream has
+2^62.
 
 Outside this directory, at the first revision: Tests/Ix/Kernel/Axioms.lean
 is derived from con-leche's tests/ConLecheTests/Axioms.lean and modified;
 Tests/Ix/Kernel/Layering.lean and Tests/Ix/Kernel/TrustSurface.lean are
 derived from con-leche's tests/layering.sh and tests/trust-surface.sh
 (Apache-2.0) and modified; Tests/Fixtures/trust-surface/lexer.lean is
-con-leche's tests/trust-surface/lexer.lean, unchanged.
+con-leche's tests/trust-surface/lexer.lean, unchanged. At revision
+8afe1815cbc49ccc69dc3a16e1677cb4a5a45599: the ProjCheap, ProjLazy and
+ProjLazySame cases of Tests/Ix/Kernel/EntryCaseDefs.lean are derived from
+con-leche's tests/e2e/src/proj_cheap_struct.lean and proj_lazy_struct.lean,
+and Tests/Ix/Kernel/QuickDefEq.lean from the sort-annotation tests of
+tests/ConLecheTests.lean, both modified.
 
 Modifications
 -------------
