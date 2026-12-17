@@ -17,9 +17,8 @@ pub enum RetentionPolicy {
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
 /// rows) per trace shard that a CUDA prover plans to on 90–140 GiB GPUs
-/// (such as 96 GiB Blackwell cards, where `ix_aggr` joins approach the VRAM
-/// budget at 1.5e9) unless told otherwise via `AIUR_TRACE_SHARD_MAX_CELLS`.
-pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
+/// unless told otherwise via `AIUR_TRACE_SHARD_MAX_CELLS`.
+pub const DEFAULT_DEVICE_CELLS: u64 = 2_000_000_000;
 
 /// Committed-cell cap per trace shard used on GPUs with less than
 /// [`MEDIUM_VRAM_THRESHOLD_BYTES`] total VRAM (e.g. 80 GiB H100 / A100 or
@@ -49,7 +48,7 @@ pub const STORED_LDE_MIN_HOST_RAM_BYTES: u64 = 128 << 30;
 /// Default committed-cell cap for a CUDA device with `total_vram_bytes` of
 /// memory:
 /// - `>= 140 GiB`: [`LARGE_VRAM_DEVICE_CELLS`] (2.0e9)
-/// - `90..140 GiB` (or unknown): [`DEFAULT_DEVICE_CELLS`] (1.5e9)
+/// - `90..140 GiB` (or unknown): [`DEFAULT_DEVICE_CELLS`] (2.0e9)
 /// - `< 90 GiB`: [`COMPACT_VRAM_DEVICE_CELLS`] (1.0e9)
 pub const fn default_device_cells_for_vram(
   total_vram_bytes: Option<u64>,
@@ -62,6 +61,43 @@ pub const fn default_device_cells_for_vram(
       COMPACT_VRAM_DEVICE_CELLS
     },
     _ => DEFAULT_DEVICE_CELLS,
+  }
+}
+
+/// Default committed-cell cap per shard used by `LdeStorage::Recompute`
+/// discharge/wrap proofs when total device VRAM is unknown.
+pub const DEFAULT_RECOMPUTE_DEVICE_CELLS: u64 = 4_000_000_000;
+
+/// Minimum committed-cell cap per shard for VRAM-scaled recompute proofs.
+pub const MIN_RECOMPUTE_DEVICE_CELLS: u64 = 2_000_000_000;
+
+/// Maximum committed-cell cap per shard for VRAM-scaled recompute proofs.
+pub const MAX_RECOMPUTE_DEVICE_CELLS: u64 = 20_000_000_000;
+
+/// Committed cells per GiB of total VRAM for recompute-mode discharge/wrap
+/// proofs (`~0.11e9` cells/GiB).
+pub const RECOMPUTE_CELLS_PER_GIB: u64 = 110_000_000;
+
+/// Default committed-cell cap per shard for recompute-mode CUDA proofs
+/// (`Discharge` and root `Wrap`) scaled from `total_vram_bytes` at
+/// [`RECOMPUTE_CELLS_PER_GIB`] and clamped to
+/// `[MIN_RECOMPUTE_DEVICE_CELLS, MAX_RECOMPUTE_DEVICE_CELLS]`.
+#[allow(clippy::cast_possible_truncation)]
+pub const fn default_recompute_cells_for_vram(
+  total_vram_bytes: Option<u64>,
+) -> u64 {
+  match total_vram_bytes {
+    Some(bytes) => {
+      let scaled = (bytes as u128 * RECOMPUTE_CELLS_PER_GIB as u128) >> 30;
+      if scaled < MIN_RECOMPUTE_DEVICE_CELLS as u128 {
+        MIN_RECOMPUTE_DEVICE_CELLS
+      } else if scaled > MAX_RECOMPUTE_DEVICE_CELLS as u128 {
+        MAX_RECOMPUTE_DEVICE_CELLS
+      } else {
+        scaled as u64
+      }
+    },
+    None => DEFAULT_RECOMPUTE_DEVICE_CELLS,
   }
 }
 
@@ -478,6 +514,23 @@ pub fn configured_cells_for_device(device: Option<i32>) -> Result<u64, String> {
     },
     Err(error) => Err(format!("AIUR_TRACE_SHARD_MAX_CELLS: {error}")),
   }
+}
+
+/// Default committed-cell cap per shard for recompute-mode proofs on `device`,
+/// scaled from its total VRAM via [`default_recompute_cells_for_vram`].
+pub fn default_recompute_cells_for_device(device: Option<i32>) -> u64 {
+  #[cfg(feature = "cuda")]
+  let total_vram = if gpu_count() > 0 {
+    gpu::device_total_bytes(device.unwrap_or(0))
+  } else {
+    None
+  };
+  #[cfg(not(feature = "cuda"))]
+  let total_vram = {
+    let _ = device;
+    None
+  };
+  default_recompute_cells_for_vram(total_vram)
 }
 
 /// The committed-cell limit per shard a controller sizes its workspace for:
@@ -1699,10 +1752,13 @@ impl<B: WitnessField> Backend<'_, '_, B> {
 #[cfg(test)]
 mod tests {
   use super::{
-    COMPACT_VRAM_DEVICE_CELLS, DEFAULT_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS,
-    LARGE_VRAM_THRESHOLD_BYTES, MEDIUM_VRAM_THRESHOLD_BYTES,
+    COMPACT_VRAM_DEVICE_CELLS, DEFAULT_DEVICE_CELLS,
+    DEFAULT_RECOMPUTE_DEVICE_CELLS, LARGE_VRAM_DEVICE_CELLS,
+    LARGE_VRAM_THRESHOLD_BYTES, MAX_RECOMPUTE_DEVICE_CELLS,
+    MEDIUM_VRAM_THRESHOLD_BYTES, MIN_RECOMPUTE_DEVICE_CELLS,
     STORED_LDE_MIN_HOST_RAM_BYTES, STORED_LDE_MIN_VRAM_BYTES,
-    default_device_cells_for_vram, should_default_stored_lde_storage,
+    default_device_cells_for_vram, default_recompute_cells_for_vram,
+    should_default_stored_lde_storage,
   };
 
   #[test]
@@ -1743,6 +1799,39 @@ mod tests {
     assert_eq!(
       default_device_cells_for_vram(Some(192 << 30)),
       LARGE_VRAM_DEVICE_CELLS
+    );
+    assert_eq!(DEFAULT_DEVICE_CELLS, 2_000_000_000);
+  }
+
+  #[test]
+  fn default_recompute_cells_scales_and_clamps_by_vram() {
+    assert_eq!(
+      default_recompute_cells_for_vram(None),
+      DEFAULT_RECOMPUTE_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_recompute_cells_for_vram(Some(16 << 30)),
+      MIN_RECOMPUTE_DEVICE_CELLS
+    );
+    assert_eq!(
+      default_recompute_cells_for_vram(Some(48 << 30)),
+      5_280_000_000
+    );
+    assert_eq!(
+      default_recompute_cells_for_vram(Some(80 << 30)),
+      8_800_000_000
+    );
+    assert_eq!(
+      default_recompute_cells_for_vram(Some(98 << 30)),
+      10_780_000_000
+    );
+    assert_eq!(
+      default_recompute_cells_for_vram(Some(141 << 30)),
+      15_510_000_000
+    );
+    assert_eq!(
+      default_recompute_cells_for_vram(Some(256 << 30)),
+      MAX_RECOMPUTE_DEVICE_CELLS
     );
   }
 

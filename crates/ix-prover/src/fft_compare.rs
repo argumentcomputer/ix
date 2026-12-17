@@ -1344,50 +1344,59 @@ fn run_compiled_shard(
   .map_err(|e| {
     format!("shard {}: compiled eager hint prep failed: {e}", comp_ctx.shard_id)
   })?;
-  let (extracted, demand_exec_ms) = if comp_ctx.fast_demand {
-    let t_demand = Instant::now();
-    let demand_res = execute_demand_with_budget(
-      &eager_hints,
-      comp_ctx.args.to_vec(),
-      locator.demand_plan(),
-      comp_ctx.budget_bytes,
-    );
-    let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-    let demand_rec = match demand_res {
-      Ok(rec) if rec.output.is_empty() => rec,
-      Ok(rec) => {
-        drop(rec);
-        drop(eager_hints);
-        release_host_memory();
-        return Ok((
-          CompiledExecResult {
-            outcome: Err(
-              "compiled verifier returned non-empty output (fast demand pass)"
-                .to_owned(),
-            ),
-            demand_exec_ms,
-            lean_exec_ms: 0.0,
-            exec_ms: demand_exec_ms,
-            ch2_constants: eager_obs.len(),
+  let (extracted, demand_exec_ms) = 'demand: {
+    if comp_ctx.fast_demand {
+      'fast_demand: {
+        let t_demand = Instant::now();
+        let demand_res = execute_demand_with_budget(
+          &eager_hints,
+          comp_ctx.args.to_vec(),
+          locator.demand_plan(),
+          comp_ctx.budget_bytes,
+        );
+        let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        let demand_rec = match demand_res {
+          Ok(rec) if rec.output.is_empty() => rec,
+          Ok(rec) => {
+            drop(rec);
+            drop(eager_hints);
+            release_host_memory();
+            return Ok((
+              CompiledExecResult {
+                outcome: Err(
+                  "compiled verifier returned non-empty output (fast demand pass)"
+                    .to_owned(),
+                ),
+                demand_exec_ms,
+                lean_exec_ms: 0.0,
+                exec_ms: demand_exec_ms,
+                ch2_constants: eager_obs.len(),
+              },
+              Vec::new(),
+            ));
           },
-          Vec::new(),
-        ));
-      },
-      Err(err) => {
-        drop(eager_hints);
-        release_host_memory();
-        return Ok((
-          CompiledExecResult {
-            outcome: Err(err),
-            demand_exec_ms,
-            lean_exec_ms: 0.0,
-            exec_ms: demand_exec_ms,
-            ch2_constants: eager_obs.len(),
+          Err(err) if crate::tools::is_demand_frame_depth_error(&err) => {
+            eprintln!(
+              "[fft-compare] shard {}: fast-demand hit frame-depth cap ({err}); falling back to sound eager pass",
+              comp_ctx.shard_id
+            );
+            break 'fast_demand;
           },
-          Vec::new(),
-        ));
-      },
-    };
+          Err(err) => {
+            drop(eager_hints);
+            release_host_memory();
+            return Ok((
+              CompiledExecResult {
+                outcome: Err(err),
+                demand_exec_ms,
+                lean_exec_ms: 0.0,
+                exec_ms: demand_exec_ms,
+                ch2_constants: eager_obs.len(),
+              },
+              Vec::new(),
+            ));
+          },
+        };
     let fast_extracted = locator.extract_needed_assumed_demand(
       comp_ctx.program.field(),
       env,
@@ -1479,8 +1488,9 @@ fn run_compiled_shard(
       )
       .map_err(|err| format!("shard {}: {err}", comp_ctx.shard_id))?;
     }
-    (fast_extracted, demand_exec_ms)
-  } else {
+    break 'demand (fast_extracted, demand_exec_ms);
+      }
+    }
     let t_demand = Instant::now();
     let eager_res = execute_hints_with_budget(
       &eager_hints,
@@ -4210,16 +4220,34 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
           p1_blobs.as_deref(),
           None,
         )?;
-        let (extracted, demand_ms) = if cfg.fast_demand {
-          let t_demand = Instant::now();
-          let demand_rec = eager_hints
-            .execute_demand(IXVM_ENTRY, args.clone(), locator.demand_plan())
-            .map_err(|e| {
-              format!(
-                "shard {}: compiled fast demand pass failed: {e}",
-                row.shard_id
-              )
-            })?;
+        let (extracted, demand_ms) = 'demand: {
+          if cfg.fast_demand {
+            'fast_demand: {
+              let t_demand = Instant::now();
+              let demand_rec = match eager_hints.execute_demand(
+                IXVM_ENTRY,
+                args.clone(),
+                locator.demand_plan(),
+              ) {
+                Ok(rec) => rec,
+                Err(e)
+                  if crate::tools::is_demand_frame_depth_error(
+                    &e.to_string(),
+                  ) =>
+                {
+                  eprintln!(
+                    "[fft-compare] shard {}: fast-demand hit frame-depth cap ({e}); falling back to sound eager pass",
+                    row.shard_id
+                  );
+                  break 'fast_demand;
+                },
+                Err(e) => {
+                  return Err(format!(
+                    "shard {}: compiled fast demand pass failed: {e}",
+                    row.shard_id
+                  ));
+                },
+              };
           let demand_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
           if !demand_rec.output.is_empty() {
             return Err(format!(
@@ -4265,8 +4293,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
             )
             .map_err(|e| format!("shard {}: {e}", row.shard_id))?;
           }
-          (fast_extracted, demand_ms)
-        } else {
+          break 'demand (fast_extracted, demand_ms);
+            }
+          }
           let t_demand = Instant::now();
           let eager_rec =
             eager_hints.execute(IXVM_ENTRY, args.clone()).map_err(|e| {

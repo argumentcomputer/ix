@@ -1828,11 +1828,9 @@ impl Formal {
     #[cfg(feature = "cuda")]
     let proof = if matches!(*node, ExtraNode::Discharge { .. })
       && lane.device.is_some()
-      && let Some(discharge_max_cells) = std::env::var("IX_DISCHARGE_MAX_CELLS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
     {
+      let discharge_max_cells =
+        configured_recompute_max_cells("IX_DISCHARGE_MAX_CELLS", lane.device);
       let discharge_workspace = if self.workspace >= (20 << 30) {
         self.workspace.max(96 << 30)
       } else {
@@ -2750,7 +2748,7 @@ impl Backend for Formal {
         Some((c, b)) => (Some(Arc::clone(c)), Some(b)),
         None => (None, None),
       };
-      let bound_eager = bind_advice_with_blobs(
+      let mut bound_eager = bind_advice_with_blobs(
         program,
         self.systems[0].program().prepared_advice(),
         eager_consts,
@@ -2771,8 +2769,9 @@ impl Backend for Formal {
         owned.len(),
         effective_scope,
       );
+      'ch8: {
       if use_fast_demand {
-        let mut bound_eager = bound_eager;
+        'fast_demand: {
         let pre_demand_bytes = reservation.bytes();
         let t_demand = Instant::now();
         let (demand_res, demand_exec_name) =
@@ -2784,10 +2783,17 @@ impl Backend for Formal {
             reservation,
           );
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-        let needs_full_retry = match &demand_res {
-          Ok(rec) => !rec.output.is_empty(),
-          Err(error) => error.resource.is_none(),
-        };
+        let hit_frame_depth = matches!(
+          &demand_res,
+          Err(error)
+            if error.resource.is_none()
+              && crate::tools::is_demand_frame_depth_error(&error.to_string())
+        );
+        let needs_full_retry = !hit_frame_depth
+          && match &demand_res {
+            Ok(rec) => !rec.output.is_empty(),
+            Err(error) => error.resource.is_none(),
+          };
         let (demand_record, demand_exec_name, demand_exec_ms, pre_demand_bytes) =
           if needs_full_retry && uses_params {
             let reason = match &demand_res {
@@ -2836,6 +2842,20 @@ impl Backend for Formal {
             let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
             let full_rec = match full_res {
               Ok(rec) => rec,
+              Err(error)
+                if error.resource.is_none()
+                  && crate::tools::is_demand_frame_depth_error(
+                    &error.to_string(),
+                  ) =>
+              {
+                let exec_bytes =
+                  reservation.bytes().saturating_sub(pre_full_bytes);
+                reservation.release(exec_bytes);
+                eprintln!(
+                  "[lanes] fast-demand hit frame-depth cap ({error}); falling back to sound eager execution"
+                );
+                break 'fast_demand;
+              },
               Err(error) => {
                 let exec_bytes =
                   reservation.bytes().saturating_sub(pre_full_bytes);
@@ -2870,6 +2890,20 @@ impl Backend for Formal {
           } else {
             let demand_record = match demand_res {
               Ok(rec) => rec,
+              Err(error)
+                if error.resource.is_none()
+                  && crate::tools::is_demand_frame_depth_error(
+                    &error.to_string(),
+                  ) =>
+              {
+                let demand_exec_bytes =
+                  reservation.bytes().saturating_sub(pre_demand_bytes);
+                reservation.release(demand_exec_bytes);
+                eprintln!(
+                  "[lanes] fast-demand hit frame-depth cap ({error}); falling back to sound eager execution"
+                );
+                break 'fast_demand;
+              },
               Err(error) => {
                 let demand_exec_bytes =
                   reservation.bytes().saturating_sub(pre_demand_bytes);
@@ -3028,7 +3062,7 @@ impl Backend for Formal {
           );
         let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
         let total_exec_ms = demand_exec_ms + lean_exec_ms;
-        match lean_res {
+        break 'ch8 match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
             let mode =
               if use_lazy { "fast-demand" } else { "fast-demand->eager" };
@@ -3092,9 +3126,10 @@ impl Backend for Formal {
               )));
             }
           },
+        };
         }
-      } else {
-        let pre_eager_bytes = reservation.bytes();
+      }
+      let pre_eager_bytes = reservation.bytes();
         let t_demand = Instant::now();
         let (eager_res, eager_exec_name) =
           self.systems[0].program().executor().execute(
@@ -3639,11 +3674,8 @@ impl Backend for Formal {
     // controller before persisting or returning it.
     #[cfg(feature = "cuda")]
     if lane.device.is_some() {
-      let wrap_max_cells = std::env::var("IX_WRAP_MAX_CELLS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&v| v > 0)
-        .unwrap_or(4_000_000_000);
+      let wrap_max_cells =
+        configured_recompute_max_cells("IX_WRAP_MAX_CELLS", lane.device);
       let wrap_workspace = if self.workspace >= (20 << 30) {
         self.workspace.max(96 << 30)
       } else {
@@ -4017,6 +4049,15 @@ pub fn aggregate_catalog(
     Some(&config.expected_root),
   )?;
   store_address(root.trim())
+}
+
+#[cfg(feature = "cuda")]
+fn configured_recompute_max_cells(env_var: &str, device: Option<i32>) -> u64 {
+  std::env::var(env_var)
+    .ok()
+    .and_then(|v| v.parse::<u64>().ok())
+    .filter(|&v| v > 0)
+    .unwrap_or_else(|| planning::default_recompute_cells_for_device(device))
 }
 
 #[cfg(test)]

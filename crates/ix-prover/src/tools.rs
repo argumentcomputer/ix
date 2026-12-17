@@ -1228,7 +1228,7 @@ fn run_demand(
   Ok((record.map_err(|e| e.to_string())?, ran))
 }
 
-fn is_demand_frame_depth_error(err: &str) -> bool {
+pub(crate) fn is_demand_frame_depth_error(err: &str) -> bool {
   err.contains("demand frame depth limit exceeded")
 }
 
