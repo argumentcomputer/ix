@@ -1305,14 +1305,43 @@ structure U64QuadCheckedOut where
   w7 : UInt32
   deriving BEq, DecidableEq, Repr
 
-/-- Flat conversion and `< p_GL` check for four `U64Bytes` values without cursor branching. -/
+/-- Fallback for `take4U64Checked` when at least one high 32-bit byte sum equals `1020`. -/
 @[circuit_noinline]
-def take4U64Checked (x0 x1 x2 x3 : U64Bytes) : U64QuadCheckedOut :=
+def take4U64CheckedSlow (x0 x1 x2 x3 : U64Bytes) : U64QuadCheckedOut :=
   { bad := glGePFlag x0 + glGePFlag x1 + glGePFlag x2 + glGePFlag x3
     w0 := u64LoWordByteOf x0, w1 := u64HiWordByteOf x0
     w2 := u64LoWordByteOf x1, w3 := u64HiWordByteOf x1
     w4 := u64LoWordByteOf x2, w5 := u64HiWordByteOf x2
     w6 := u64LoWordByteOf x3, w7 := u64HiWordByteOf x3 }
+
+/-- Flat conversion and `< p_GL` check for four `U64Bytes` values without cursor branching.
+Each `hiSum == 1020` guard sits in tail position so the common case avoids non-tail join points
+and skips computing the low-word sums. -/
+@[circuit_noinline]
+def take4U64Checked (x0 x1 x2 x3 : U64Bytes) : U64QuadCheckedOut :=
+  if x0.b4 + x0.b5 + x0.b6 + x0.b7 == 1020 then take4U64CheckedSlow x0 x1 x2 x3
+  else if x1.b4 + x1.b5 + x1.b6 + x1.b7 == 1020 then take4U64CheckedSlow x0 x1 x2 x3
+  else if x2.b4 + x2.b5 + x2.b6 + x2.b7 == 1020 then take4U64CheckedSlow x0 x1 x2 x3
+  else if x3.b4 + x3.b5 + x3.b6 + x3.b7 == 1020 then take4U64CheckedSlow x0 x1 x2 x3
+  else
+    { bad := 0
+      w0 := u64LoWordByteOf x0, w1 := u64HiWordByteOf x0
+      w2 := u64LoWordByteOf x1, w3 := u64HiWordByteOf x1
+      w4 := u64LoWordByteOf x2, w5 := u64HiWordByteOf x2
+      w6 := u64LoWordByteOf x3, w7 := u64HiWordByteOf x3 }
+
+private theorem take4U64Checked_eq (x0 x1 x2 x3 : U64Bytes) :
+    take4U64Checked x0 x1 x2 x3 = take4U64CheckedSlow x0 x1 x2 x3 := by
+  unfold take4U64Checked
+  by_cases h0 : (x0.b4 + x0.b5 + x0.b6 + x0.b7 == 1020) = true
+  · simp only [h0, ↓reduceIte]
+  by_cases h1 : (x1.b4 + x1.b5 + x1.b6 + x1.b7 == 1020) = true
+  · simp only [h0, h1, Bool.false_eq_true, ↓reduceIte]
+  by_cases h2 : (x2.b4 + x2.b5 + x2.b6 + x2.b7 == 1020) = true
+  · simp only [h0, h1, h2, Bool.false_eq_true, ↓reduceIte]
+  by_cases h3 : (x3.b4 + x3.b5 + x3.b6 + x3.b7 == 1020) = true
+  · simp only [h0, h1, h2, h3, Bool.false_eq_true, ↓reduceIte]
+  simp only [take4U64CheckedSlow, glGePFlag, h0, h1, h2, h3, Bool.false_eq_true, ↓reduceIte]
 
 /-- Boundary fallback matching `takeU64BlockChecked` when fewer than 8 elements remain in the
 current row. The extra `_tag` parameter distinguishes its content-addressed Ixon identity from
@@ -1393,8 +1422,8 @@ theorem takeU64BlockChecked_eq_fast (c : CompressionFastLookup.U64Cursor) :
     | nil => exact (takeU64BlockCheckedSlow_eq c).symm
     | cons x7 rest =>
       simp only [takeU64BlockChecked, takeU64WordsChecked, CompressionFastLookup.u64CursorStep,
-        take4U64Checked, u64LoWordByteOf, u64HiWordByteOf, hf, hrow, beq_self_eq_true, ↓reduceIte,
-        U64BlockCheckedOut.mk.injEq, and_true]
+        take4U64Checked_eq, take4U64CheckedSlow, u64LoWordByteOf, u64HiWordByteOf, hf, hrow,
+        beq_self_eq_true, ↓reduceIte, U64BlockCheckedOut.mk.injEq, and_true]
       apply Bool.eq_iff_iff.mpr
       rw [sum8_eq_zero_iff]
       simp only [Bool.and_eq_true, glGePFlag_eq_zero_iff, and_assoc]

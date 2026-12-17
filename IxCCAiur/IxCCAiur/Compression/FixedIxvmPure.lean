@@ -747,12 +747,20 @@ def verifyChildDigestFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : Allowed
         else if assertSameClaims vb.claims pClaims.val == 0 then bad
         else extractChildDigest 0 ap zeroDigest32Words pClaims
 
-/-- Dispatch child verification: `kind = 0` uses `FixedIxvmKey`, `kind ≠ 0` uses dynamic VK. -/
+/-- Dispatch child verification: `kind = 0` uses `FixedIxvmKey`, `kind ≠ 0` uses dynamic VK
+(reusing `selfAdm?` to skip `analyzeVkCircuitsV2` when present). -/
 @[circuit_noinline]
+def verifyChildDigestDispatchWithSelfAdm (fk : FixedKeyBox) (enforceFloor kind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest : Digest32Words)
+    (w : ChildProofWitness) : VerifyChildDigestOut :=
+  if kind == 0 then verifyChildDigestFixed fk enforceFloor ap w.claimsBytes w.proofBytes
+  else verifyChildDigestWithSelfAdm enforceFloor kind ap selfAdm? allowedDigest w
+
+/-- Dispatch child verification: `kind = 0` uses `FixedIxvmKey`, `kind ≠ 0` uses dynamic VK. -/
+@[circuit_inline]
 def verifyChildDigestDispatch (fk : FixedKeyBox) (enforceFloor kind : Nat) (ap : AllowedParams)
     (allowedDigest : Digest32Words) (w : ChildProofWitness) : VerifyChildDigestOut :=
-  if kind == 0 then verifyChildDigestFixed fk enforceFloor ap w.claimsBytes w.proofBytes
-  else verifyChildDigestFast enforceFloor kind ap allowedDigest w
+  verifyChildDigestDispatchWithSelfAdm fk enforceFloor kind ap .none allowedDigest w
 
 @[circuit_noinline]
 def aggrVerifyRangeFixed (fk : FixedKeyBox) (enforceFloor : Nat)
@@ -772,20 +780,134 @@ def aggrVerifyRangeFixed (fk : FixedKeyBox) (enforceFloor : Nat)
     | _, _ => { ok := 0, residual := extZero }
 termination_by structural n => n
 
+/-! ### `self_vk_adm` Trailer Parser (`parseAllowedBlobWithSelfAdm`) -/
+
+/-- Dummy `VkAdmissionRes` for fail-closed error paths. -/
+@[circuit_inline]
+def dummyVkAdm : CompressionFastLookupExtra.VkAdmissionRes :=
+  { lookupsOk := false, callPullsOk := false, weights := .nil,
+    hasCanon := false, forbidStatic := false, forbidDyn := false,
+    romWidths := .nil, hasUnseg := false }
+
+/-- Result of parsing the `5 + 2*N + 2*M` `self_vk_adm` trailer. -/
+structure ParseSelfVkAdmOut where
+  ok : Nat
+  val : CompressionFastLookupExtra.VkAdmissionRes
+  deriving BEq, DecidableEq, Repr
+
+/-- Result of parsing `allowed_blob` (`80` B legacy or `80 + 5 + 2*N + 2*M` B with `self_vk_adm`). -/
+structure ParseAllowedSelfAdmOut where
+  ok : Nat
+  val : AllowedParams
+  selfAdm : OptVkAdm
+  deriving BEq, DecidableEq, Repr
+
+/-- Read `n` little-endian `u16` values into a `NatList`. -/
+@[circuit_noinline]
+def readU16VecN (s : ByteList) : Nat → ParseNatList
+  | 0 => { ok := 1, val := .nil, rest := s }
+  | n + 1 =>
+    let r := readU16LE s
+    if r.ok == 0 then { ok := 0, val := .nil, rest := .nil }
+    else
+      let t := readU16VecN r.rest n
+      if t.ok == 0 then { ok := 0, val := .nil, rest := .nil }
+      else { ok := 1, val := .cons r.val t.val, rest := t.rest }
+termination_by structural n => n
+
+/-- Parse a `5 + 2*N + 2*M` `self_vk_adm` trailer encoding a multi-shard `VkAdmissionRes`:
+`flags (u8, bits 6–7 = 0) ‖ N (u16 LE, N > 0) ‖ M (u16 LE, M ≤ N) ‖ weights[N] ‖ romWidths[M]`. -/
+@[circuit_noinline]
+def parseSelfVkAdm (s : ByteList) : ParseSelfVkAdmOut :=
+  let bad : ParseSelfVkAdmOut := { ok := 0, val := dummyVkAdm }
+  let rFlags := readU8 s
+  if rFlags.ok == 0 || rFlags.val / 64 != 0 then bad
+  else
+    let rN := readU16LE rFlags.rest
+    if rN.ok == 0 || rN.val == 0 then bad
+    else
+      let rM := readU16LE rN.rest
+      if rM.ok == 0 || rM.val > rN.val then bad
+      else
+        let rW := readU16VecN rM.rest rN.val
+        if rW.ok == 0 then bad
+        else
+          let rRw := readU16VecN rW.rest rM.val
+          if rRw.ok == 0 then bad
+          else
+            match rRw.rest with
+            | .nil =>
+              let f := rFlags.val
+              { ok := 1
+                val :=
+                  { lookupsOk := f % 2 == 1
+                    callPullsOk := (f / 2) % 2 == 1
+                    weights := rW.val
+                    hasCanon := (f / 4) % 2 == 1
+                    forbidStatic := (f / 8) % 2 == 1
+                    forbidDyn := (f / 16) % 2 == 1
+                    romWidths := rRw.val
+                    hasUnseg := (f / 32) % 2 == 1 } }
+            | .cons _ _ => bad
+
+/-- Parse and verify `allowed_blob` (`80` B legacy or `80 + 5 + 2*N + 2*M` B with `self_vk_adm`)
+hashing to `allowedDigest`. Legacy 80-byte blobs delegate directly to `parseAllowedBlob` with
+`selfAdm := .none`. -/
+@[circuit_noinline]
+def parseAllowedBlobWithSelfAdm (allowedDigest : Digest32Words) (allowedBytes : ByteList) :
+    ParseAllowedSelfAdmOut :=
+  let bad : ParseAllowedSelfAdmOut := { ok := 0, val := dummyAllowedParams, selfAdm := .none }
+  if byteListLen allowedBytes == 80 then
+    let pa := parseAllowedBlob allowedDigest allowedBytes
+    { ok := pa.ok, val := pa.val, selfAdm := .none }
+  else if digest32WordsEq (packDigest (blake3HashBytes allowedBytes)) allowedDigest == 0 then bad
+  else
+    let rIxvm := readDigest allowedBytes
+    if rIxvm.ok == 0 then bad
+    else
+      let rVidx := readU64LE rIxvm.rest
+      if rVidx.ok == 0 || glLtPBytes rVidx.val == 0 then bad
+      else
+        let rSelf := readDigest rVidx.rest
+        if rSelf.ok == 0 then bad
+        else
+          let rAidx := readU64LE rSelf.rest
+          if rAidx.ok == 0 || glLtPBytes rAidx.val == 0 then bad
+          else
+            match rAidx.rest with
+            | .nil => bad
+            | .cons _ _ =>
+              let rAdm := parseSelfVkAdm rAidx.rest
+              if rAdm.ok == 0 then bad
+              else
+                { ok := 1
+                  val :=
+                    { ixvmVkDigest := packAddress rIxvm.val
+                      verifyIdx := glValBytes rVidx.val
+                      selfVkDigest := packAddress rSelf.val
+                      aggrIdx := glValBytes rAidx.val }
+                  selfAdm := .some rAdm.val }
+
 /-! ## Section 4: Fixed-`IxVM`-VK Aggregation Shapes & Step Dispatcher -/
 
 @[circuit_noinline]
-def verifyShapeWrapFixed (fk : FixedKeyBox) (enforceFloor kind : Nat) (ap : AllowedParams)
-    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
-  let c := verifyChildDigestDispatch fk enforceFloor kind ap allowedDigest w.child0
+def verifyShapeWrapFixedAdm (fk : FixedKeyBox) (enforceFloor kind : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  let c := verifyChildDigestDispatchWithSelfAdm fk enforceFloor kind ap selfAdm? allowedDigest w.child0
   if c.ok == 0 then 0 else digest32WordsEq c.digest outClaimDigest
 
+@[circuit_inline]
+def verifyShapeWrapFixed (fk : FixedKeyBox) (enforceFloor kind : Nat) (ap : AllowedParams)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  verifyShapeWrapFixedAdm fk enforceFloor kind ap .none allowedDigest outClaimDigest w
+
 @[circuit_noinline]
-def verifyShapePairFlatFixed (fk : FixedKeyBox) (enforceFloor leftKind rightKind : Nat)
-    (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
-  let cL := verifyChildDigestDispatch fk enforceFloor leftKind ap allowedDigest w.child0
+def verifyShapePairFlatFixedAdm (fk : FixedKeyBox) (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words)
+    (w : AggrStepWitness) : Nat :=
+  let cL := verifyChildDigestDispatchWithSelfAdm fk enforceFloor leftKind ap selfAdm? allowedDigest w.child0
   if cL.ok == 0 then 0 else
-  let cR := verifyChildDigestDispatch fk enforceFloor rightKind ap allowedDigest w.child1
+  let cR := verifyChildDigestDispatchWithSelfAdm fk enforceFloor rightKind ap selfAdm? allowedDigest w.child1
   if cR.ok == 0 then 0 else
   if checkPreimageDigest cL.digest w.child0Preimage == 0 then 0 else
   if checkPreimageDigest cR.digest w.child1Preimage == 0 then 0 else
@@ -810,17 +932,29 @@ def verifyShapePairFlatFixed (fk : FixedKeyBox) (enforceFloor leftKind rightKind
   if aggrAssertDisjointUnion tLS.val tRS.val tOS.val == 0 then 0 else
   aggrAssertDifference tLA.val tRA.val tLS.val tOA.val
 
-@[circuit_noinline]
-def verifyShapePairStructuralFixed (fk : FixedKeyBox) (enforceFloor leftKind rightKind : Nat)
+@[circuit_inline]
+def verifyShapePairFlatFixed (fk : FixedKeyBox) (enforceFloor leftKind rightKind : Nat)
     (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  verifyShapePairFlatFixedAdm fk enforceFloor leftKind rightKind ap .none allowedDigest outClaimDigest w
+
+@[circuit_noinline]
+def verifyShapePairStructuralFixedAdm (fk : FixedKeyBox) (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words)
+    (w : AggrStepWitness) : Nat :=
   if leftKind != 0 && rightKind != 0 then
-    verifyShapePairStructuralSharedVk enforceFloor leftKind rightKind ap allowedDigest outClaimDigest w
+    verifyShapePairStructuralSharedVkWithSelfAdm enforceFloor leftKind rightKind ap selfAdm?
+      allowedDigest outClaimDigest w
   else
-    let cL := verifyChildDigestDispatch fk enforceFloor leftKind ap allowedDigest w.child0
+    let cL := verifyChildDigestDispatchWithSelfAdm fk enforceFloor leftKind ap selfAdm? allowedDigest w.child0
     if cL.ok == 0 then 0 else
-    let cR := verifyChildDigestDispatch fk enforceFloor rightKind ap allowedDigest w.child1
+    let cR := verifyChildDigestDispatchWithSelfAdm fk enforceFloor rightKind ap selfAdm? allowedDigest w.child1
     if cR.ok == 0 then 0 else
     verifyPairStructuralBody outClaimDigest cL.digest cR.digest w
+
+@[circuit_inline]
+def verifyShapePairStructuralFixed (fk : FixedKeyBox) (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  verifyShapePairStructuralFixedAdm fk enforceFloor leftKind rightKind ap .none allowedDigest outClaimDigest w
 
 @[circuit_noinline]
 def verifyShapeRangeLeafFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
@@ -850,9 +984,30 @@ def verifyShapeRangeLeafFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : Allo
     if vr.ok == 0 then 0 else extEq vr.residual pRng.residual
 
 @[circuit_noinline]
-def verifyShapeRangeRootFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
+def verifyShapeRangeJoinAdm (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
     (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
-  let c0 := verifyChildDigestFast enforceFloor 1 ap allowedDigest w.child0
+  let cL := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child0
+  if cL.ok == 0 then 0 else
+  let cR := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child1
+  if cR.ok == 0 then 0 else
+  if checkPreimageDigest cL.digest w.child0Preimage == 0 then 0 else
+  if checkPreimageDigest cR.digest w.child1Preimage == 0 then 0 else
+  if checkPreimageDigest outClaimDigest w.outputBytes == 0 then 0 else
+  let pL := aggrParseRange w.child0Preimage
+  let pR := aggrParseRange w.child1Preimage
+  let pO := aggrParseRange w.outputBytes
+  if pL.ok * pR.ok * pO.ok == 0 then 0 else
+  if digestBytesEq pL.batchDigest pR.batchDigest == 0 then 0 else
+  if digestBytesEq pO.batchDigest pL.batchDigest == 0 then 0 else
+  if glValBytes pL.hi != glValBytes pR.lo then 0 else
+  if glValBytes pO.lo != glValBytes pL.lo then 0 else
+  if glValBytes pO.hi != glValBytes pR.hi then 0 else
+  extEq (extAdd pL.residual pR.residual) pO.residual
+
+@[circuit_noinline]
+def verifyShapeRangeRootFixedAdm (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  let c0 := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child0
   if c0.ok == 0 then 0 else
   if checkPreimageDigest c0.digest w.child0Preimage == 0 then 0 else
   let pRng := aggrParseRange w.child0Preimage
@@ -882,10 +1037,16 @@ def verifyShapeRangeRootFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : Allo
   if aggrClaimField oc.claim 1 != ap.verifyIdx then 0 else
   digest32WordsEq (aggrClaimDigest oc.claim 2) outClaimDigest
 
-@[circuit_noinline]
-def verifyShapeDischargeBindingFixed (fk : FixedKeyBox) (enforceFloor kind : Nat) (ap : AllowedParams)
+@[circuit_inline]
+def verifyShapeRangeRootFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
     (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
-  let c0 := verifyChildDigestDispatch fk enforceFloor kind ap allowedDigest w.child0
+  verifyShapeRangeRootFixedAdm fk enforceFloor ap .none allowedDigest outClaimDigest w
+
+@[circuit_noinline]
+def verifyShapeDischargeBindingFixedAdm (fk : FixedKeyBox) (enforceFloor kind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words)
+    (w : AggrStepWitness) : Nat :=
+  let c0 := verifyChildDigestDispatchWithSelfAdm fk enforceFloor kind ap selfAdm? allowedDigest w.child0
   if c0.ok == 0 then 0 else
   let cB := verifyChildDigestFixed fk enforceFloor ap w.child1.claimsBytes w.child1.proofBytes
   if cB.ok == 0 then 0 else
@@ -904,12 +1065,18 @@ def verifyShapeDischargeBindingFixed (fk : FixedKeyBox) (enforceFloor kind : Nat
   if digestBytesEq pC.root pO.root == 0 then 0 else
   optAddrEq pC.assumptions pO.assumptions
 
+@[circuit_inline]
+def verifyShapeDischargeBindingFixed (fk : FixedKeyBox) (enforceFloor kind : Nat) (ap : AllowedParams)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  verifyShapeDischargeBindingFixedAdm fk enforceFloor kind ap .none allowedDigest outClaimDigest w
+
 @[circuit_noinline]
-def aggrVerifyBridgeCertFixed (fk : FixedKeyBox) (enforceFloor : Nat)
+def aggrVerifyBridgeCertFixedAdm (fk : FixedKeyBox) (enforceFloor : Nat)
     (expectedSpec expectedBinding certConst : DigestBytes)
-    (ap : AllowedParams) (allowedDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest : Digest32Words)
+    (w : AggrStepWitness) : Nat :=
   if w.auxKind0 != 0 && w.auxKind0 != 1 then 0 else
-  let cCert := verifyChildDigestDispatch fk enforceFloor w.auxKind0 ap allowedDigest w.child1
+  let cCert := verifyChildDigestDispatchWithSelfAdm fk enforceFloor w.auxKind0 ap selfAdm? allowedDigest w.child1
   if cCert.ok == 0 then 0 else
   if checkPreimageDigest cCert.digest w.child1Preimage == 0 then 0 else
   let certClaimAddr := bytesToAddr w.child1Preimage
@@ -935,9 +1102,15 @@ def aggrVerifyBridgeCertFixed (fk : FixedKeyBox) (enforceFloor : Nat)
     digestBytesEq certClaimAddr certConst
   else 0
 
+@[circuit_inline]
+def aggrVerifyBridgeCertFixed (fk : FixedKeyBox) (enforceFloor : Nat)
+    (expectedSpec expectedBinding certConst : DigestBytes)
+    (ap : AllowedParams) (allowedDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  aggrVerifyBridgeCertFixedAdm fk enforceFloor expectedSpec expectedBinding certConst ap .none allowedDigest w
+
 @[circuit_noinline]
-def verifyShapeDynamicLinkFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
-    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+def verifyShapeDynamicLinkFixedAdm (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
   let extVkAddr := bytesToAddr w.child0.vkBytes
   let pSys := readSystem w.child0.vkBytes
   if pSys.ok == 0 then 0 else
@@ -958,15 +1131,20 @@ def verifyShapeDynamicLinkFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : Al
   | .noBridge => 1
   | .someBridge bSpec bBind _ codec certConst =>
     if aggrAssertCodecArity codec pDL.pubInputs pDL.pubOutputs == 0 then 0 else
-    aggrVerifyBridgeCertFixed fk enforceFloor bSpec bBind certConst ap allowedDigest w
+    aggrVerifyBridgeCertFixedAdm fk enforceFloor bSpec bBind certConst ap selfAdm? allowedDigest w
+
+@[circuit_inline]
+def verifyShapeDynamicLinkFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  verifyShapeDynamicLinkFixedAdm fk enforceFloor ap .none allowedDigest outClaimDigest w
 
 @[circuit_noinline]
-def verifyShapeDischargeEvalFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
-    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+def verifyShapeDischargeEvalFixedAdm (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
   if (w.auxKind0 != 0 && w.auxKind0 != 1) || (w.auxKind1 != 0 && w.auxKind1 != 1) then 0 else
-  let c0 := verifyChildDigestDispatch fk enforceFloor w.auxKind0 ap allowedDigest w.child0
+  let c0 := verifyChildDigestDispatchWithSelfAdm fk enforceFloor w.auxKind0 ap selfAdm? allowedDigest w.child0
   if c0.ok == 0 then 0 else
-  let c1 := verifyChildDigestDispatch fk enforceFloor w.auxKind1 ap allowedDigest w.child1
+  let c1 := verifyChildDigestDispatchWithSelfAdm fk enforceFloor w.auxKind1 ap selfAdm? allowedDigest w.child1
   if c1.ok == 0 then 0 else
   if checkPreimageDigest c0.digest w.child0Preimage == 0 then 0 else
   if checkPreimageDigest c1.digest w.child1Preimage == 0 then 0 else
@@ -1024,40 +1202,132 @@ def verifyShapeDischargeEvalFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : 
     | _, _ => 0
   else 0
 
+@[circuit_inline]
+def verifyShapeDischargeEvalFixed (fk : FixedKeyBox) (enforceFloor : Nat) (ap : AllowedParams)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  verifyShapeDischargeEvalFixedAdm fk enforceFloor ap .none allowedDigest outClaimDigest w
+
+@[circuit_noinline]
+def verifyShapeCrossBindingAdm (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  let cL := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child0
+  if cL.ok == 0 then 0 else
+  let cR := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child1
+  if cR.ok == 0 then 0 else
+  if checkPreimageDigest cL.digest w.child0Preimage == 0 then 0 else
+  if checkPreimageDigest cR.digest w.child1Preimage == 0 then 0 else
+  if checkPreimageDigest outClaimDigest w.outputBytes == 0 then 0 else
+  let pL := aggrParseCheckEnv w.child0Preimage
+  let pR := aggrParseCheckEnv w.child1Preimage
+  let pO := aggrParseCheckEnv w.outputBytes
+  if pL.ok * pR.ok * pO.ok == 0 then 0 else
+  let clsL := aggrContextClass pL.ctx w.extraPreimage0
+  let clsR := aggrContextClass pR.ctx w.extraPreimage1
+  if clsL.ok * clsR.ok == 0 then 0 else
+  if digestBytesEq clsL.cls clsR.cls == 0 then 0 else
+  let expL : CheckEnvCtx := { spec := pL.ctx.spec, binding := clsL.cls, axioms := pL.ctx.axioms, validator := 5 }
+  let expR : CheckEnvCtx := { spec := pR.ctx.spec, binding := clsR.cls, axioms := pR.ctx.axioms, validator := 5 }
+  if aggrAssertSameContextBase expL pO.ctx == 0 then 0 else
+  if aggrAssertSameContextBase expR pO.ctx == 0 then 0 else
+  if aggrAssertAxiomsMerge pL.ctx.axioms pR.ctx.axioms pO.ctx.axioms
+      w.leftAxTreeBytes w.rightAxTreeBytes w.outAxTreeBytes == 0 then 0 else
+  if digestBytesEq pL.root pR.root == 1 then 0 else
+  if digestBytesEq pO.root (aggrNodeHash pL.root pR.root) == 0 then 0 else
+  if optAddrEq pL.assumptions .none == 0 then 0 else
+  if optAddrEq pR.assumptions .none == 0 then 0 else
+  optAddrEq pO.assumptions .none
+
+@[circuit_noinline]
+def verifyShapeCatalogJoinAdm (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  let cL := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child0
+  if cL.ok == 0 then 0 else
+  let cR := verifyChildDigestWithSelfAdm enforceFloor 1 ap selfAdm? allowedDigest w.child1
+  if cR.ok == 0 then 0 else
+  let left := aggrCatalogPart cL.digest w.child0Preimage w.leftSubjTreeBytes
+  let right := aggrCatalogPart cR.digest w.child1Preimage w.rightSubjTreeBytes
+  if left.ok * right.ok == 0 then 0 else
+  if checkPreimageDigest outClaimDigest w.outputBytes == 0 then 0 else
+  let pOut := aggrParseCatalog w.outputBytes
+  if pOut.ok == 0 then 0 else
+  let outTree := aggrCheckCanonicalTree pOut.members w.outSubjTreeBytes
+  if outTree.ok == 0 then 0 else
+  aggrAssertUnion left.val right.val outTree.val
+
+/-- Full 19-shape aggregation step body given already-parsed `(ap, selfAdm?)`, specialized to
+`fk : FixedKeyBox` for `kind = 0` and reusing `selfAdm?` for `kind = 1` when present. -/
+@[circuit_noinline]
+def verifyAggregateStepBodyFixedWithSelfAdm (fk : FixedKeyBox) (enforceFloor : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  if w.shape == 0 then verifyShapeWrapFixedAdm fk enforceFloor 0 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 1 then verifyShapeWrapFixedAdm fk enforceFloor 1 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 2 then verifyShapePairFlatFixedAdm fk enforceFloor 0 0 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 3 then verifyShapePairFlatFixedAdm fk enforceFloor 0 1 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 4 then verifyShapePairFlatFixedAdm fk enforceFloor 1 0 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 5 then verifyShapePairFlatFixedAdm fk enforceFloor 1 1 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 6 then verifyShapePairStructuralFixedAdm fk enforceFloor 0 0 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 7 then verifyShapePairStructuralFixedAdm fk enforceFloor 0 1 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 8 then verifyShapePairStructuralFixedAdm fk enforceFloor 1 0 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 9 then verifyShapePairStructuralFixedAdm fk enforceFloor 1 1 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 10 then verifyShapeRangeLeafFixed fk enforceFloor ap outClaimDigest w
+  else if w.shape == 11 then verifyShapeRangeJoinAdm enforceFloor ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 12 then verifyShapeRangeRootFixedAdm fk enforceFloor ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 13 then verifyShapeDischargeBindingFixedAdm fk enforceFloor 0 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 14 then verifyShapeDischargeBindingFixedAdm fk enforceFloor 1 ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 15 then verifyShapeCrossBindingAdm enforceFloor ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 16 then verifyShapeCatalogJoinAdm enforceFloor ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 17 then verifyShapeDynamicLinkFixedAdm fk enforceFloor ap selfAdm? allowedDigest outClaimDigest w
+  else if w.shape == 18 then verifyShapeDischargeEvalFixedAdm fk enforceFloor ap selfAdm? allowedDigest outClaimDigest w
+  else 0
+
+/-- Pure 19-shape step-body dispatch matching `AggregatePure.verifyAggregateStepWithFloor` once
+`ap : AllowedParams` has been parsed. -/
+def verifyAggregateStepBodySpec (enforceFloor : Nat) (ap : AllowedParams)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  if w.shape == 0 then verifyShapeWrap enforceFloor 0 ap allowedDigest outClaimDigest w
+  else if w.shape == 1 then verifyShapeWrap enforceFloor 1 ap allowedDigest outClaimDigest w
+  else if w.shape == 2 then verifyShapePairFlat enforceFloor 0 0 ap allowedDigest outClaimDigest w
+  else if w.shape == 3 then verifyShapePairFlat enforceFloor 0 1 ap allowedDigest outClaimDigest w
+  else if w.shape == 4 then verifyShapePairFlat enforceFloor 1 0 ap allowedDigest outClaimDigest w
+  else if w.shape == 5 then verifyShapePairFlat enforceFloor 1 1 ap allowedDigest outClaimDigest w
+  else if w.shape == 6 then verifyShapePairStructural enforceFloor 0 0 ap allowedDigest outClaimDigest w
+  else if w.shape == 7 then verifyShapePairStructural enforceFloor 0 1 ap allowedDigest outClaimDigest w
+  else if w.shape == 8 then verifyShapePairStructural enforceFloor 1 0 ap allowedDigest outClaimDigest w
+  else if w.shape == 9 then verifyShapePairStructural enforceFloor 1 1 ap allowedDigest outClaimDigest w
+  else if w.shape == 10 then verifyShapeRangeLeaf enforceFloor ap outClaimDigest w
+  else if w.shape == 11 then verifyShapeRangeJoin enforceFloor ap allowedDigest outClaimDigest w
+  else if w.shape == 12 then verifyShapeRangeRoot enforceFloor ap allowedDigest outClaimDigest w
+  else if w.shape == 13 then verifyShapeDischargeBinding enforceFloor 0 ap allowedDigest outClaimDigest w
+  else if w.shape == 14 then verifyShapeDischargeBinding enforceFloor 1 ap allowedDigest outClaimDigest w
+  else if w.shape == 15 then verifyShapeCrossBinding enforceFloor ap allowedDigest outClaimDigest w
+  else if w.shape == 16 then verifyShapeCatalogJoin enforceFloor ap allowedDigest outClaimDigest w
+  else if w.shape == 17 then verifyShapeDynamicLink enforceFloor ap allowedDigest outClaimDigest w
+  else if w.shape == 18 then verifyShapeDischargeEval enforceFloor ap allowedDigest outClaimDigest w
+  else 0
+
 /-- Full 19-shape aggregation step verifier specialized to `fk : FixedKeyBox` for `kind = 0`. -/
 @[circuit_noinline]
 def verifyAggregateStepFixedWithFloor (fk : FixedKeyBox) (enforceFloor : Nat)
     (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
   let pa := parseAllowedBlob allowedDigest w.allowedBytes
   if pa.ok == 0 then 0
-  else
-    let ap := pa.val
-    if w.shape == 0 then verifyShapeWrapFixed fk enforceFloor 0 ap allowedDigest outClaimDigest w
-    else if w.shape == 1 then verifyShapeWrapFixed fk enforceFloor 1 ap allowedDigest outClaimDigest w
-    else if w.shape == 2 then verifyShapePairFlatFixed fk enforceFloor 0 0 ap allowedDigest outClaimDigest w
-    else if w.shape == 3 then verifyShapePairFlatFixed fk enforceFloor 0 1 ap allowedDigest outClaimDigest w
-    else if w.shape == 4 then verifyShapePairFlatFixed fk enforceFloor 1 0 ap allowedDigest outClaimDigest w
-    else if w.shape == 5 then verifyShapePairFlatFixed fk enforceFloor 1 1 ap allowedDigest outClaimDigest w
-    else if w.shape == 6 then verifyShapePairStructuralFixed fk enforceFloor 0 0 ap allowedDigest outClaimDigest w
-    else if w.shape == 7 then verifyShapePairStructuralFixed fk enforceFloor 0 1 ap allowedDigest outClaimDigest w
-    else if w.shape == 8 then verifyShapePairStructuralFixed fk enforceFloor 1 0 ap allowedDigest outClaimDigest w
-    else if w.shape == 9 then verifyShapePairStructuralFixed fk enforceFloor 1 1 ap allowedDigest outClaimDigest w
-    else if w.shape == 10 then verifyShapeRangeLeafFixed fk enforceFloor ap outClaimDigest w
-    else if w.shape == 11 then verifyShapeRangeJoin enforceFloor ap allowedDigest outClaimDigest w
-    else if w.shape == 12 then verifyShapeRangeRootFixed fk enforceFloor ap allowedDigest outClaimDigest w
-    else if w.shape == 13 then verifyShapeDischargeBindingFixed fk enforceFloor 0 ap allowedDigest outClaimDigest w
-    else if w.shape == 14 then verifyShapeDischargeBindingFixed fk enforceFloor 1 ap allowedDigest outClaimDigest w
-    else if w.shape == 15 then verifyShapeCrossBinding enforceFloor ap allowedDigest outClaimDigest w
-    else if w.shape == 16 then verifyShapeCatalogJoin enforceFloor ap allowedDigest outClaimDigest w
-    else if w.shape == 17 then verifyShapeDynamicLinkFixed fk enforceFloor ap allowedDigest outClaimDigest w
-    else if w.shape == 18 then verifyShapeDischargeEvalFixed fk enforceFloor ap allowedDigest outClaimDigest w
-    else 0
+  else verifyAggregateStepBodyFixedWithSelfAdm fk enforceFloor pa.val .none allowedDigest outClaimDigest w
 
 /-- Production fixed-`IxVM`-VK aggregation step verifier (`enforceFloor = 1`). -/
 @[circuit_inline]
 def verifyAggregateStepFixed (fk : FixedKeyBox) (allowedDigest outClaimDigest : Digest32Words)
     (w : AggrStepWitness) : Nat :=
   verifyAggregateStepFixedWithFloor fk 1 allowedDigest outClaimDigest w
+
+/-- Production fixed-`IxVM`-VK aggregation step verifier (`enforceFloor = 1`) accepting an
+optional `self_vk_adm` trailer in `w.allowedBytes` to skip `analyzeVkCircuitsV2` on `kind = 1`. -/
+@[circuit_noinline]
+def verifyAggregateStepFixedWithSelfAdm (fk : FixedKeyBox)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) : Nat :=
+  let pa := parseAllowedBlobWithSelfAdm allowedDigest w.allowedBytes
+  if pa.ok == 0 then 0
+  else verifyAggregateStepBodyFixedWithSelfAdm fk 1 pa.val pa.selfAdm allowedDigest outClaimDigest w
 
 /-! ## Section 5: Pure Table Construction (`FixedKeyData.ofVkBytes`) & Admission Predicate -/
 
@@ -2377,6 +2647,25 @@ theorem verifyChildDigestFixed_eq (vkBytes : ByteList) (sys : SysKey)
           · simp [hsc]
           · simp only [hsc, hc, Bool.false_eq_true, beq_self_eq_true, ↓reduceIte, extractChildDigest]
 
+theorem verifyChildDigestDispatchWithSelfAdm_eq (vkBytes : ByteList) (sys : SysKey)
+    (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
+    (hAdm : FixedKeyData.admitted sys = true)
+    (enforceFloor kind : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest : Digest32Words) (w : ChildProofWitness) :
+    verifyChildDigestDispatchWithSelfAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor kind
+      ap selfAdm? allowedDigest w =
+      AggregatePure.verifyChildDigestWithFloor enforceFloor kind ap allowedDigest
+        (if kind == 0 then { w with vkBytes := vkBytes } else w) := by
+  unfold verifyChildDigestDispatchWithSelfAdm
+  by_cases hk : (kind == 0) = true
+  · have hk0 : kind = 0 := beq_iff_eq.mp hk
+    subst hk0
+    simp only [beq_self_eq_true, ↓reduceIte]
+    exact verifyChildDigestFixed_eq vkBytes sys hSys hAdm enforceFloor ap allowedDigest w.claimsBytes w.proofBytes
+  · simp only [hk, Bool.false_eq_true, ↓reduceIte]
+    exact verifyChildDigestWithSelfAdm_eq enforceFloor kind ap selfAdm? hSelf allowedDigest w
+
 theorem verifyChildDigestDispatch_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
@@ -2384,15 +2673,9 @@ theorem verifyChildDigestDispatch_eq (vkBytes : ByteList) (sys : SysKey)
     (w : ChildProofWitness) :
     verifyChildDigestDispatch (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor kind ap allowedDigest w =
       AggregatePure.verifyChildDigestWithFloor enforceFloor kind ap allowedDigest
-        (if kind == 0 then { w with vkBytes := vkBytes } else w) := by
-  unfold verifyChildDigestDispatch
-  by_cases hk : (kind == 0) = true
-  · have hk0 : kind = 0 := beq_iff_eq.mp hk
-    subst hk0
-    simp only [beq_self_eq_true, ↓reduceIte]
-    exact verifyChildDigestFixed_eq vkBytes sys hSys hAdm enforceFloor ap allowedDigest w.claimsBytes w.proofBytes
-  · simp only [hk, Bool.false_eq_true, ↓reduceIte]
-    exact verifyChildDigestFast_eq enforceFloor kind ap allowedDigest w
+        (if kind == 0 then { w with vkBytes := vkBytes } else w) :=
+  verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor kind ap .none trivial
+    allowedDigest w
 
 theorem aggrVerifyRangeFixed_eq (vkBytes : ByteList) (sys : SysKey)
     (hAdm : FixedKeyData.admitted sys = true)
@@ -2494,12 +2777,14 @@ theorem verifyShapeRangeLeafFixed_eq (vkBytes : ByteList) (sys : SysKey)
     w.rangePreambleBytes w.rangeShardProofsBytes s.params.pinning
     (batchChallenges s) (aggrVerifyRangeWithFloor enforceFloor s) _) hSys]
 
-theorem verifyShapeRangeRootFixed_eq (vkBytes : ByteList) (sys : SysKey)
+theorem verifyShapeRangeRootFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapeRangeRootFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap allowedDigest outClaimDigest w =
+    (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeRangeRootFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap selfAdm?
+      allowedDigest outClaimDigest w =
       AggregatePure.verifyShapeRangeRoot enforceFloor ap allowedDigest outClaimDigest
         { w with rangeVkBytes := vkBytes } := by
   have hAdmAll := hAdm
@@ -2547,9 +2832,9 @@ theorem verifyShapeRangeRootFixed_eq (vkBytes : ByteList) (sys : SysKey)
       if (analyzeVkCircuitsV2 sys.circuits true).hasUnseg then 1 else 0 := rfl
   have hUnsegSpec : (analyzeVkCircuitsV2 sys.circuits true).hasUnseg = sysHasUnsegmentedRom sys.circuits := by
     simpa using hUnSpec.symm
-  unfold verifyShapeRangeRootFixed AggregatePure.verifyShapeRangeRoot
+  unfold verifyShapeRangeRootFixedAdm AggregatePure.verifyShapeRangeRoot
   dsimp only
-  rw [verifyChildDigestFast_eq, hDig, hPin, hSys, hLookupsOk, hCallPullsOk, hForbidOk,
+  rw [verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf, hDig, hPin, hSys, hLookupsOk, hCallPullsOk, hForbidOk,
     hNc, batchRowsOkFixed_eq _ _ hWAt, hWeightsEq,
     rowBudgetOkFixed_eq vkBytes sys hAdmAll, rowBudgetOk,
     hRw, hNumRw, hRomEq, hUnseg, hUnsegSpec,
@@ -2564,6 +2849,17 @@ theorem verifyShapeRangeRootFixed_eq (vkBytes : ByteList) (sys : SysKey)
     cases hlen : (shardHeaderListLen hs == 1) <;> cases hu : sysHasUnsegmentedRom sys.circuits <;>
       simp [bne, hlen]
   rw [hUnsegEq]
+
+theorem verifyShapeRangeRootFixed_eq (vkBytes : ByteList) (sys : SysKey)
+    (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
+    (hAdm : FixedKeyData.admitted sys = true)
+    (enforceFloor : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
+    (w : AggrStepWitness) :
+    verifyShapeRangeRootFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap allowedDigest outClaimDigest w =
+      AggregatePure.verifyShapeRangeRoot enforceFloor ap allowedDigest outClaimDigest
+        { w with rangeVkBytes := vkBytes } :=
+  verifyShapeRangeRootFixedAdm_eq vkBytes sys hSys hAdm enforceFloor ap .none trivial
+    allowedDigest outClaimDigest w
 
 /-- Substitute `ixvmVkBytes` into every `kind = 0` child / range slot of `w` according to `w.shape`. -/
 def withFixedIxvmVk (w : AggrStepWitness) (ixvmVkBytes : ByteList) : AggrStepWitness :=
@@ -2616,43 +2912,116 @@ private theorem withFixedIxvmVk_allowed (w : AggrStepWitness) (vkBytes : ByteLis
     · rfl
   · rfl
 
-private theorem verifyShapeWrapFixed_eq (vkBytes : ByteList) (sys : SysKey)
+/-- `parseAllowedBlobWithSelfAdm` always returns `ok ∈ {0, 1}`. -/
+theorem parseAllowedBlobWithSelfAdm_ok_01 (a : Digest32Words) (bs : ByteList) :
+    (parseAllowedBlobWithSelfAdm a bs).ok = 0 ∨ (parseAllowedBlobWithSelfAdm a bs).ok = 1 := by
+  unfold parseAllowedBlobWithSelfAdm
+  dsimp only
+  by_cases hlen : (byteListLen bs == 80) = true
+  · simp only [hlen, ↓reduceIte]
+    unfold parseAllowedBlob
+    dsimp only
+    split
+    · exact Or.inl rfl
+    · split
+      · exact Or.inl rfl
+      · split
+        · exact Or.inl rfl
+        · split
+          · exact Or.inl rfl
+          · split
+            · exact Or.inl rfl
+            · split
+              · exact Or.inl rfl
+              · split
+                · exact Or.inl rfl
+                · exact Or.inr rfl
+  · simp only [hlen, Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact Or.inl rfl
+    · split
+      · exact Or.inl rfl
+      · split
+        · exact Or.inl rfl
+        · split
+          · exact Or.inl rfl
+          · split
+            · exact Or.inl rfl
+            · split
+              · exact Or.inl rfl
+              · split
+                · exact Or.inl rfl
+                · exact Or.inr rfl
+
+/-- Acceptance of `parseAllowedBlobWithSelfAdm` binds `bs` to `allowedDigest` via BLAKE3. -/
+theorem parseAllowedBlobWithSelfAdm_digest {a : Digest32Words} {bs : ByteList}
+    (hok : (parseAllowedBlobWithSelfAdm a bs).ok = 1) :
+    packDigest (blake3HashBytes bs) = a := by
+  unfold parseAllowedBlobWithSelfAdm at hok
+  dsimp only at hok
+  by_cases hlen : (byteListLen bs == 80) = true
+  · simp only [hlen, ↓reduceIte, parseAllowedBlob] at hok
+    have hne : (byteListLen bs != 80) = false := by simp [bne, hlen]
+    simp only [hne, Bool.false_eq_true, ↓reduceIte] at hok
+    by_cases hd : digest32WordsEq (packDigest (blake3HashBytes bs)) a = 0
+    · simp [hd] at hok
+    · exact digest32WordsEq_eq_of_ne_zero hd
+  · simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hok
+    by_cases hd : digest32WordsEq (packDigest (blake3HashBytes bs)) a = 0
+    · simp [hd] at hok
+    · exact digest32WordsEq_eq_of_ne_zero hd
+
+/-- On legacy 80-byte blobs, `parseAllowedBlobWithSelfAdm` coincides with `parseAllowedBlob` and
+yields `selfAdm = .none`. -/
+theorem parseAllowedBlobWithSelfAdm_eq_of_len80 (a : Digest32Words) (bs : ByteList)
+    (hlen : byteListLen bs = 80) :
+    parseAllowedBlobWithSelfAdm a bs =
+      { ok := (parseAllowedBlob a bs).ok, val := (parseAllowedBlob a bs).val, selfAdm := .none } := by
+  simp only [parseAllowedBlobWithSelfAdm, hlen, beq_self_eq_true, ↓reduceIte]
+
+private theorem verifyShapeWrapFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor kind : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapeWrapFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor kind ap allowedDigest outClaimDigest w =
+    (enforceFloor kind : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeWrapFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor kind ap selfAdm?
+      allowedDigest outClaimDigest w =
       AggregatePure.verifyShapeWrap enforceFloor kind ap allowedDigest outClaimDigest
         (if kind == 0 then { w with child0 := { w.child0 with vkBytes := vkBytes } } else w) := by
-  unfold verifyShapeWrapFixed AggregatePure.verifyShapeWrap
-  rw [verifyChildDigestDispatch_eq vkBytes sys hSys hAdm]
+  unfold verifyShapeWrapFixedAdm AggregatePure.verifyShapeWrap
+  rw [verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor kind ap selfAdm? hSelf]
   cases hk : (kind == 0) <;> simp
 
-private theorem verifyShapePairFlatFixed_eq (vkBytes : ByteList) (sys : SysKey)
+private theorem verifyShapePairFlatFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor lk rk : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapePairFlatFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor lk rk ap allowedDigest outClaimDigest w =
+    (enforceFloor lk rk : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapePairFlatFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor lk rk ap selfAdm?
+      allowedDigest outClaimDigest w =
       AggregatePure.verifyShapePairFlat enforceFloor lk rk ap allowedDigest outClaimDigest
         { w with
           child0 := if lk == 0 then { w.child0 with vkBytes := vkBytes } else w.child0
           child1 := if rk == 0 then { w.child1 with vkBytes := vkBytes } else w.child1 } := by
-  unfold verifyShapePairFlatFixed AggregatePure.verifyShapePairFlat
-  rw [verifyChildDigestDispatch_eq vkBytes sys hSys hAdm,
-    verifyChildDigestDispatch_eq vkBytes sys hSys hAdm]
+  unfold verifyShapePairFlatFixedAdm AggregatePure.verifyShapePairFlat
+  rw [verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor lk ap selfAdm? hSelf,
+    verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor rk ap selfAdm? hSelf]
 
-private theorem verifyShapePairStructuralFixed_eq (vkBytes : ByteList) (sys : SysKey)
+private theorem verifyShapePairStructuralFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor lk rk : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapePairStructuralFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor lk rk ap allowedDigest outClaimDigest w =
+    (enforceFloor lk rk : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapePairStructuralFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor lk rk ap
+      selfAdm? allowedDigest outClaimDigest w =
       AggregatePure.verifyShapePairStructural enforceFloor lk rk ap allowedDigest outClaimDigest
         { w with
           child0 := if lk == 0 then { w.child0 with vkBytes := vkBytes } else w.child0
           child1 := if rk == 0 then { w.child1 with vkBytes := vkBytes } else w.child1 } := by
-  unfold verifyShapePairStructuralFixed
+  unfold verifyShapePairStructuralFixedAdm
   by_cases h11 : (lk != 0 && rk != 0) = true
   · simp only [h11, ↓reduceIte]
     have hlk : (lk == 0) = false :=
@@ -2660,50 +3029,64 @@ private theorem verifyShapePairStructuralFixed_eq (vkBytes : ByteList) (sys : Sy
     have hrk : (rk == 0) = false :=
       beq_false_of_ne (by simpa [bne] using (Bool.and_eq_true_iff.mp h11).2)
     simp only [hlk, hrk, Bool.false_eq_true, ↓reduceIte]
-    exact (verifyShapePairStructural_eq_shared_vk enforceFloor lk rk ap allowedDigest outClaimDigest w).symm
+    exact verifyShapePairStructuralSharedVkWithSelfAdm_eq enforceFloor lk rk ap selfAdm? hSelf
+      allowedDigest outClaimDigest w
   · simp only [h11, Bool.false_eq_true, ↓reduceIte]
     unfold AggregatePure.verifyShapePairStructural verifyPairStructuralBody
-    rw [verifyChildDigestDispatch_eq vkBytes sys hSys hAdm,
-      verifyChildDigestDispatch_eq vkBytes sys hSys hAdm]
+    rw [verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor lk ap selfAdm? hSelf,
+      verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor rk ap selfAdm? hSelf]
 
-private theorem verifyShapeDischargeBindingFixed_eq (vkBytes : ByteList) (sys : SysKey)
+private theorem verifyShapeRangeJoinAdm_eq (enforceFloor : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeRangeJoinAdm enforceFloor ap selfAdm? allowedDigest outClaimDigest w =
+      AggregatePure.verifyShapeRangeJoin enforceFloor ap allowedDigest outClaimDigest w := by
+  unfold verifyShapeRangeJoinAdm AggregatePure.verifyShapeRangeJoin
+  rw [verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf,
+    verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf]
+
+private theorem verifyShapeDischargeBindingFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor kind : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapeDischargeBindingFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor kind ap
-      allowedDigest outClaimDigest w =
+    (enforceFloor kind : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeDischargeBindingFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor kind ap
+      selfAdm? allowedDigest outClaimDigest w =
       AggregatePure.verifyShapeDischargeBinding enforceFloor kind ap allowedDigest outClaimDigest
         { w with
           child0 := if kind == 0 then { w.child0 with vkBytes := vkBytes } else w.child0
           child1 := { w.child1 with vkBytes := vkBytes } } := by
-  unfold verifyShapeDischargeBindingFixed AggregatePure.verifyShapeDischargeBinding
-  rw [verifyChildDigestDispatch_eq vkBytes sys hSys hAdm,
+  unfold verifyShapeDischargeBindingFixedAdm AggregatePure.verifyShapeDischargeBinding
+  rw [verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor kind ap selfAdm? hSelf,
     verifyChildDigestFixed_eq vkBytes sys hSys hAdm enforceFloor ap allowedDigest]
 
-private theorem aggrVerifyBridgeCertFixed_eq (vkBytes : ByteList) (sys : SysKey)
+private theorem aggrVerifyBridgeCertFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
     (enforceFloor : Nat) (expectedSpec expectedBinding certConst : DigestBytes)
-    (ap : AllowedParams) (allowedDigest : Digest32Words) (w : AggrStepWitness) :
-    aggrVerifyBridgeCertFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor
-      expectedSpec expectedBinding certConst ap allowedDigest w =
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest : Digest32Words) (w : AggrStepWitness) :
+    aggrVerifyBridgeCertFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor
+      expectedSpec expectedBinding certConst ap selfAdm? allowedDigest w =
       AggregatePure.aggrVerifyBridgeCert enforceFloor
         expectedSpec expectedBinding certConst ap allowedDigest
         (if w.auxKind0 == 0 then { w with child1 := { w.child1 with vkBytes := vkBytes } } else w) := by
-  unfold aggrVerifyBridgeCertFixed AggregatePure.aggrVerifyBridgeCert
-  rw [verifyChildDigestDispatch_eq vkBytes sys hSys hAdm]
+  unfold aggrVerifyBridgeCertFixedAdm AggregatePure.aggrVerifyBridgeCert
+  rw [verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor w.auxKind0 ap selfAdm? hSelf]
   cases ha : (w.auxKind0 == 0) <;> rfl
 
-private theorem verifyShapeDynamicLinkFixed_eq (vkBytes : ByteList) (sys : SysKey)
+private theorem verifyShapeDynamicLinkFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapeDynamicLinkFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap allowedDigest outClaimDigest w =
+    (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeDynamicLinkFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap selfAdm?
+      allowedDigest outClaimDigest w =
       AggregatePure.verifyShapeDynamicLink enforceFloor ap allowedDigest outClaimDigest
         (if w.auxKind0 == 0 then { w with child1 := { w.child1 with vkBytes := vkBytes } } else w) := by
-  unfold verifyShapeDynamicLinkFixed AggregatePure.verifyShapeDynamicLink
+  unfold verifyShapeDynamicLinkFixedAdm AggregatePure.verifyShapeDynamicLink
   rw [← verifyChildBatchWithFloor_eq_fast]
   cases ha : (w.auxKind0 == 0)
   · simp only [Bool.false_eq_true, ↓reduceIte]
@@ -2711,32 +3094,199 @@ private theorem verifyShapeDynamicLinkFixed_eq (vkBytes : ByteList) (sys : SysKe
     | noBridge => rfl
     | someBridge bSpec bBind bTgt codec certConst =>
       dsimp only
-      rw [aggrVerifyBridgeCertFixed_eq vkBytes sys hSys hAdm]
+      rw [aggrVerifyBridgeCertFixedAdm_eq vkBytes sys hSys hAdm enforceFloor bSpec bBind certConst ap selfAdm? hSelf]
       simp only [ha, Bool.false_eq_true, ↓reduceIte]
   · simp only [↓reduceIte]
     cases (aggrParseDynamicLink w.outputBytes).bridge with
     | noBridge => rfl
     | someBridge bSpec bBind bTgt codec certConst =>
       dsimp only
-      rw [aggrVerifyBridgeCertFixed_eq vkBytes sys hSys hAdm]
+      rw [aggrVerifyBridgeCertFixedAdm_eq vkBytes sys hSys hAdm enforceFloor bSpec bBind certConst ap selfAdm? hSelf]
       simp only [ha, ↓reduceIte]
 
-private theorem verifyShapeDischargeEvalFixed_eq (vkBytes : ByteList) (sys : SysKey)
+private theorem verifyShapeDischargeEvalFixedAdm_eq (vkBytes : ByteList) (sys : SysKey)
     (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
     (hAdm : FixedKeyData.admitted sys = true)
-    (enforceFloor : Nat) (ap : AllowedParams) (allowedDigest outClaimDigest : Digest32Words)
-    (w : AggrStepWitness) :
-    verifyShapeDischargeEvalFixed (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap allowedDigest outClaimDigest w =
+    (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeDischargeEvalFixedAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor ap selfAdm?
+      allowedDigest outClaimDigest w =
       AggregatePure.verifyShapeDischargeEval enforceFloor ap allowedDigest outClaimDigest
         { w with
           child0 := if w.auxKind0 == 0 then { w.child0 with vkBytes := vkBytes } else w.child0
           child1 := if w.auxKind1 == 0 then { w.child1 with vkBytes := vkBytes } else w.child1 } := by
-  unfold verifyShapeDischargeEvalFixed AggregatePure.verifyShapeDischargeEval
+  unfold verifyShapeDischargeEvalFixedAdm AggregatePure.verifyShapeDischargeEval
   dsimp only
-  rw [verifyChildDigestDispatch_eq vkBytes sys hSys hAdm,
-    verifyChildDigestDispatch_eq vkBytes sys hSys hAdm]
+  rw [verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor w.auxKind0 ap selfAdm? hSelf,
+    verifyChildDigestDispatchWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor w.auxKind1 ap selfAdm? hSelf]
   cases (aggrParseEvalAssumption w.extraPreimage0).circuit <;>
     cases (aggrParseDynamicLink w.child1Preimage).bridge <;> rfl
+
+private theorem verifyShapeCrossBindingAdm_eq (enforceFloor : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeCrossBindingAdm enforceFloor ap selfAdm? allowedDigest outClaimDigest w =
+      AggregatePure.verifyShapeCrossBinding enforceFloor ap allowedDigest outClaimDigest w := by
+  unfold verifyShapeCrossBindingAdm AggregatePure.verifyShapeCrossBinding
+  rw [verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf,
+    verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf]
+
+private theorem verifyShapeCatalogJoinAdm_eq (enforceFloor : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapeCatalogJoinAdm enforceFloor ap selfAdm? allowedDigest outClaimDigest w =
+      AggregatePure.verifyShapeCatalogJoin enforceFloor ap allowedDigest outClaimDigest w := by
+  unfold verifyShapeCatalogJoinAdm AggregatePure.verifyShapeCatalogJoin
+  rw [verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf,
+    verifyChildDigestWithSelfAdm_eq enforceFloor 1 ap selfAdm? hSelf]
+
+/-- `AggregatePure.verifyAggregateStepWithFloor` factors through `parseAllowedBlob` and
+`verifyAggregateStepBodySpec`. -/
+theorem verifyAggregateStepWithFloor_eq_body (enforceFloor : Nat)
+    (a c : Digest32Words) (w : AggrStepWitness) :
+    AggregatePure.verifyAggregateStepWithFloor enforceFloor a c w =
+      let pa := parseAllowedBlob a w.allowedBytes
+      if pa.ok == 0 then 0 else verifyAggregateStepBodySpec enforceFloor pa.val a c w := rfl
+
+/-- Universal step-body equivalence theorem: for any admissible Protocol `v6` verifying key
+`vkBytes` and any sound `selfAdm?` bound to `ap.selfVkDigest`,
+`verifyAggregateStepBodyFixedWithSelfAdm` equals `verifyAggregateStepBodySpec` on
+`withFixedIxvmVk w vkBytes` across all 19 aggregation shapes `0..18`. -/
+theorem verifyAggregateStepBodyFixedWithSelfAdm_eq (vkBytes : ByteList) (sys : SysKey)
+    (hSys : readSystem vkBytes = { ok := 1, val := sys, rest := .nil })
+    (hAdm : FixedKeyData.admitted sys = true)
+    (enforceFloor : Nat) (ap : AllowedParams) (selfAdm? : OptVkAdm)
+    (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (a c : Digest32Words) (w : AggrStepWitness) :
+    verifyAggregateStepBodyFixedWithSelfAdm (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor
+      ap selfAdm? a c w =
+      verifyAggregateStepBodySpec enforceFloor ap a c (withFixedIxvmVk w vkBytes) := by
+  have hShapeEq := withFixedIxvmVk_shape w vkBytes
+  unfold verifyAggregateStepBodyFixedWithSelfAdm verifyAggregateStepBodySpec
+  rw [hShapeEq]
+  by_cases hs0 : w.shape = 0
+  · have hw : withFixedIxvmVk w vkBytes = { w with child0 := { w.child0 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs0, beq_self_eq_true, ↓reduceIte]
+    simp only [hs0, beq_self_eq_true, ↓reduceIte, hw,
+      verifyShapeWrapFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 0 ap selfAdm? hSelf]
+  by_cases hs1 : w.shape = 1
+  · have hw : withFixedIxvmVk w vkBytes = w := by
+      unfold withFixedIxvmVk; simp only [hs1, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs1, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeWrapFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 1 ap selfAdm? hSelf]
+  by_cases hs2 : w.shape = 2
+  · have hw : withFixedIxvmVk w vkBytes =
+        { w with child0 := { w.child0 with vkBytes := vkBytes },
+                 child1 := { w.child1 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs2, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
+        Bool.false_eq_true, ↓reduceIte]
+    simp only [hs2, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapePairFlatFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 0 0 ap selfAdm? hSelf]
+  by_cases hs3 : w.shape = 3
+  · have hw : withFixedIxvmVk w vkBytes = { w with child0 := { w.child0 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs3, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs3, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapePairFlatFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 0 1 ap selfAdm? hSelf]
+  by_cases hs4 : w.shape = 4
+  · have hw : withFixedIxvmVk w vkBytes = { w with child1 := { w.child1 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs4, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs4, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapePairFlatFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 1 0 ap selfAdm? hSelf]
+  by_cases hs5 : w.shape = 5
+  · have hw : withFixedIxvmVk w vkBytes = w := by
+      unfold withFixedIxvmVk; simp only [hs5, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs5, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
+    rw [verifyShapePairFlatFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 1 1 ap selfAdm? hSelf]; rfl
+  by_cases hs6 : w.shape = 6
+  · have hw : withFixedIxvmVk w vkBytes =
+        { w with child0 := { w.child0 with vkBytes := vkBytes },
+                 child1 := { w.child1 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs6, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
+        Bool.or_true, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs6, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapePairStructuralFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 0 0 ap selfAdm? hSelf]
+  by_cases hs7 : w.shape = 7
+  · have hw : withFixedIxvmVk w vkBytes = { w with child0 := { w.child0 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs7, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs7, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapePairStructuralFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 0 1 ap selfAdm? hSelf]
+  by_cases hs8 : w.shape = 8
+  · have hw : withFixedIxvmVk w vkBytes = { w with child1 := { w.child1 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs8, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
+        Bool.true_or, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs8, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapePairStructuralFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 1 0 ap selfAdm? hSelf]
+  by_cases hs9 : w.shape = 9
+  · have hw : withFixedIxvmVk w vkBytes = w := by
+      unfold withFixedIxvmVk; simp only [hs9, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs9, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
+    rw [verifyShapePairStructuralFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 1 1 ap selfAdm? hSelf]; rfl
+  by_cases hs10 : w.shape = 10
+  · have hw : withFixedIxvmVk w vkBytes = { w with rangeVkBytes := vkBytes } := by
+      unfold withFixedIxvmVk; simp only [hs10, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs10, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeRangeLeafFixed_eq vkBytes sys hSys hAdm]
+  by_cases hs11 : w.shape = 11
+  · have hw : withFixedIxvmVk w vkBytes = w := by
+      unfold withFixedIxvmVk; simp only [hs11, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs11, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeRangeJoinAdm_eq enforceFloor ap selfAdm? hSelf]
+  by_cases hs12 : w.shape = 12
+  · have hw : withFixedIxvmVk w vkBytes = { w with rangeVkBytes := vkBytes } := by
+      unfold withFixedIxvmVk; simp only [hs12, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs12, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeRangeRootFixedAdm_eq vkBytes sys hSys hAdm enforceFloor ap selfAdm? hSelf]
+  by_cases hs13 : w.shape = 13
+  · have hw : withFixedIxvmVk w vkBytes =
+        { w with child0 := { w.child0 with vkBytes := vkBytes },
+                 child1 := { w.child1 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs13, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
+        Bool.false_eq_true, ↓reduceIte]
+    simp only [hs13, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeDischargeBindingFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 0 ap selfAdm? hSelf]
+  by_cases hs14 : w.shape = 14
+  · have hw : withFixedIxvmVk w vkBytes = { w with child1 := { w.child1 with vkBytes := vkBytes } } := by
+      unfold withFixedIxvmVk; simp only [hs14, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
+        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs14, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeDischargeBindingFixedAdm_eq vkBytes sys hSys hAdm enforceFloor 1 ap selfAdm? hSelf]
+  by_cases hs15 : w.shape = 15
+  · have hw : withFixedIxvmVk w vkBytes = w := by
+      unfold withFixedIxvmVk; simp only [hs15, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs15, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeCrossBindingAdm_eq enforceFloor ap selfAdm? hSelf]
+  by_cases hs16 : w.shape = 16
+  · have hw : withFixedIxvmVk w vkBytes = w := by
+      unfold withFixedIxvmVk; simp only [hs16, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    simp only [hs16, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeCatalogJoinAdm_eq enforceFloor ap selfAdm? hSelf]
+  by_cases hs17 : w.shape = 17
+  · have hw : withFixedIxvmVk w vkBytes =
+        if w.auxKind0 == 0 then { w with child1 := { w.child1 with vkBytes := vkBytes } } else w := by
+      unfold withFixedIxvmVk; simp only [hs17, Nat.reduceBEq, beq_self_eq_true, Bool.or_self,
+        Bool.false_eq_true, ↓reduceIte]
+    simp only [hs17, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeDynamicLinkFixedAdm_eq vkBytes sys hSys hAdm enforceFloor ap selfAdm? hSelf]
+  by_cases hs18 : w.shape = 18
+  · have hw : withFixedIxvmVk w vkBytes =
+        { w with
+          child0 := if w.auxKind0 == 0 then { w.child0 with vkBytes := vkBytes } else w.child0
+          child1 := if w.auxKind1 == 0 then { w.child1 with vkBytes := vkBytes } else w.child1 } := by
+      unfold withFixedIxvmVk; simp only [hs18, Nat.reduceBEq, beq_self_eq_true, Bool.or_self,
+        Bool.false_eq_true, ↓reduceIte]
+    simp only [hs18, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
+      verifyShapeDischargeEvalFixedAdm_eq vkBytes sys hSys hAdm enforceFloor ap selfAdm? hSelf]
+  simp only [beq_false_of_ne hs0, beq_false_of_ne hs1, beq_false_of_ne hs2, beq_false_of_ne hs3,
+    beq_false_of_ne hs4, beq_false_of_ne hs5, beq_false_of_ne hs6, beq_false_of_ne hs7,
+    beq_false_of_ne hs8, beq_false_of_ne hs9, beq_false_of_ne hs10, beq_false_of_ne hs11,
+    beq_false_of_ne hs12, beq_false_of_ne hs13, beq_false_of_ne hs14, beq_false_of_ne hs15,
+    beq_false_of_ne hs16, beq_false_of_ne hs17, beq_false_of_ne hs18, Bool.false_eq_true, ↓reduceIte]
 
 /-- Universal equivalence theorem: for any admissible Protocol `v6` verifying key `vkBytes`,
 `verifyAggregateStepFixedWithFloor` equals `AggregatePure.verifyAggregateStepWithFloor` on
@@ -2747,131 +3297,13 @@ theorem verifyAggregateStepFixedWithFloor_eq (vkBytes : ByteList) (sys : SysKey)
     (enforceFloor : Nat) (a c : Digest32Words) (w : AggrStepWitness) :
     verifyAggregateStepFixedWithFloor (FixedKeyBox.ofVkBytes vkBytes sys) enforceFloor a c w =
       AggregatePure.verifyAggregateStepWithFloor enforceFloor a c (withFixedIxvmVk w vkBytes) := by
-  have hShapeEq := withFixedIxvmVk_shape w vkBytes
-  have hAllowedEq := withFixedIxvmVk_allowed w vkBytes
-  unfold verifyAggregateStepFixedWithFloor AggregatePure.verifyAggregateStepWithFloor
-  rw [hAllowedEq, hShapeEq]
+  unfold verifyAggregateStepFixedWithFloor
+  rw [verifyAggregateStepWithFloor_eq_body, withFixedIxvmVk_allowed]
   by_cases hpa : ((parseAllowedBlob a w.allowedBytes).ok == 0) = true
   · simp only [hpa, ↓reduceIte]
-  simp only [hpa, Bool.false_eq_true, ↓reduceIte]
-  by_cases hs0 : w.shape = 0
-  · have hw : withFixedIxvmVk w vkBytes = { w with child0 := { w.child0 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs0, beq_self_eq_true, ↓reduceIte]
-    simp only [hs0, beq_self_eq_true, ↓reduceIte, hw, verifyShapeWrapFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs1 : w.shape = 1
-  · have hw : withFixedIxvmVk w vkBytes = w := by
-      unfold withFixedIxvmVk; simp only [hs1, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs1, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeWrapFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs2 : w.shape = 2
-  · have hw : withFixedIxvmVk w vkBytes =
-        { w with child0 := { w.child0 with vkBytes := vkBytes },
-                 child1 := { w.child1 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs2, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
-        Bool.false_eq_true, ↓reduceIte]
-    simp only [hs2, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapePairFlatFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs3 : w.shape = 3
-  · have hw : withFixedIxvmVk w vkBytes = { w with child0 := { w.child0 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs3, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
-        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs3, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapePairFlatFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs4 : w.shape = 4
-  · have hw : withFixedIxvmVk w vkBytes = { w with child1 := { w.child1 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs4, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
-        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs4, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapePairFlatFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs5 : w.shape = 5
-  · have hw : withFixedIxvmVk w vkBytes = w := by
-      unfold withFixedIxvmVk; simp only [hs5, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs5, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
-    rw [verifyShapePairFlatFixed_eq vkBytes sys hSys hAdm]; rfl
-  by_cases hs6 : w.shape = 6
-  · have hw : withFixedIxvmVk w vkBytes =
-        { w with child0 := { w.child0 with vkBytes := vkBytes },
-                 child1 := { w.child1 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs6, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
-        Bool.or_true, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs6, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapePairStructuralFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs7 : w.shape = 7
-  · have hw : withFixedIxvmVk w vkBytes = { w with child0 := { w.child0 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs7, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
-        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs7, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapePairStructuralFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs8 : w.shape = 8
-  · have hw : withFixedIxvmVk w vkBytes = { w with child1 := { w.child1 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs8, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
-        Bool.true_or, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs8, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapePairStructuralFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs9 : w.shape = 9
-  · have hw : withFixedIxvmVk w vkBytes = w := by
-      unfold withFixedIxvmVk; simp only [hs9, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs9, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
-    rw [verifyShapePairStructuralFixed_eq vkBytes sys hSys hAdm]; rfl
-  by_cases hs10 : w.shape = 10
-  · have hw : withFixedIxvmVk w vkBytes = { w with rangeVkBytes := vkBytes } := by
-      unfold withFixedIxvmVk; simp only [hs10, Nat.reduceBEq, beq_self_eq_true, Bool.true_or,
-        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs10, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeRangeLeafFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs11 : w.shape = 11
-  · have hw : withFixedIxvmVk w vkBytes = w := by
-      unfold withFixedIxvmVk; simp only [hs11, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs11, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
-  by_cases hs12 : w.shape = 12
-  · have hw : withFixedIxvmVk w vkBytes = { w with rangeVkBytes := vkBytes } := by
-      unfold withFixedIxvmVk; simp only [hs12, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
-        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs12, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeRangeRootFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs13 : w.shape = 13
-  · have hw : withFixedIxvmVk w vkBytes =
-        { w with child0 := { w.child0 with vkBytes := vkBytes },
-                 child1 := { w.child1 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs13, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
-        Bool.false_eq_true, ↓reduceIte]
-    simp only [hs13, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeDischargeBindingFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs14 : w.shape = 14
-  · have hw : withFixedIxvmVk w vkBytes = { w with child1 := { w.child1 with vkBytes := vkBytes } } := by
-      unfold withFixedIxvmVk; simp only [hs14, Nat.reduceBEq, beq_self_eq_true, Bool.or_true,
-        Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs14, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeDischargeBindingFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs15 : w.shape = 15
-  · have hw : withFixedIxvmVk w vkBytes = w := by
-      unfold withFixedIxvmVk; simp only [hs15, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs15, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
-  by_cases hs16 : w.shape = 16
-  · have hw : withFixedIxvmVk w vkBytes = w := by
-      unfold withFixedIxvmVk; simp only [hs16, Nat.reduceBEq, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-    simp only [hs16, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw]
-  by_cases hs17 : w.shape = 17
-  · have hw : withFixedIxvmVk w vkBytes =
-        if w.auxKind0 == 0 then { w with child1 := { w.child1 with vkBytes := vkBytes } } else w := by
-      unfold withFixedIxvmVk; simp only [hs17, Nat.reduceBEq, beq_self_eq_true, Bool.or_self,
-        Bool.false_eq_true, ↓reduceIte]
-    simp only [hs17, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeDynamicLinkFixed_eq vkBytes sys hSys hAdm]
-  by_cases hs18 : w.shape = 18
-  · have hw : withFixedIxvmVk w vkBytes =
-        { w with
-          child0 := if w.auxKind0 == 0 then { w.child0 with vkBytes := vkBytes } else w.child0
-          child1 := if w.auxKind1 == 0 then { w.child1 with vkBytes := vkBytes } else w.child1 } := by
-      unfold withFixedIxvmVk; simp only [hs18, Nat.reduceBEq, beq_self_eq_true, Bool.or_self,
-        Bool.false_eq_true, ↓reduceIte]
-    simp only [hs18, Nat.reduceBEq, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte, hw,
-      verifyShapeDischargeEvalFixed_eq vkBytes sys hSys hAdm]
-  simp only [beq_false_of_ne hs0, beq_false_of_ne hs1, beq_false_of_ne hs2, beq_false_of_ne hs3,
-    beq_false_of_ne hs4, beq_false_of_ne hs5, beq_false_of_ne hs6, beq_false_of_ne hs7,
-    beq_false_of_ne hs8, beq_false_of_ne hs9, beq_false_of_ne hs10, beq_false_of_ne hs11,
-    beq_false_of_ne hs12, beq_false_of_ne hs13, beq_false_of_ne hs14, beq_false_of_ne hs15,
-    beq_false_of_ne hs16, beq_false_of_ne hs17, beq_false_of_ne hs18, Bool.false_eq_true, ↓reduceIte]
+  · simp only [hpa, Bool.false_eq_true, ↓reduceIte]
+    exact verifyAggregateStepBodyFixedWithSelfAdm_eq vkBytes sys hSys hAdm enforceFloor
+      (parseAllowedBlob a w.allowedBytes).val .none trivial a c w
 
 /-- Production (`enforceFloor = 1`) equivalence theorem. -/
 theorem verifyAggregateStepFixed_eq (vkBytes : ByteList) (sys : SysKey)
@@ -2881,6 +3313,27 @@ theorem verifyAggregateStepFixed_eq (vkBytes : ByteList) (sys : SysKey)
     verifyAggregateStepFixed (FixedKeyBox.ofVkBytes vkBytes sys) a c w =
       AggregatePure.verifyAggregateStep a c (withFixedIxvmVk w vkBytes) :=
   verifyAggregateStepFixedWithFloor_eq vkBytes sys hSys hAdm 1 a c w
+
+/-- On legacy 80-byte allowed blobs, `verifyAggregateStepFixedWithSelfAdm` coincides with
+`verifyAggregateStepFixed`. -/
+theorem verifyAggregateStepFixedWithSelfAdm_eq_of_len80 (fk : FixedKeyBox)
+    (a c : Digest32Words) (w : AggrStepWitness) (hlen : byteListLen w.allowedBytes = 80) :
+    verifyAggregateStepFixedWithSelfAdm fk a c w = verifyAggregateStepFixed fk a c w := by
+  simp only [verifyAggregateStepFixedWithSelfAdm, verifyAggregateStepFixed,
+    verifyAggregateStepFixedWithFloor,
+    parseAllowedBlobWithSelfAdm_eq_of_len80 a w.allowedBytes hlen]
+
+/-- info: 'FixedIxvmPure.parseAllowedBlobWithSelfAdm_digest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms parseAllowedBlobWithSelfAdm_digest
+
+/-- info: 'FixedIxvmPure.verifyAggregateStepBodyFixedWithSelfAdm_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyAggregateStepBodyFixedWithSelfAdm_eq
+
+/-- info: 'FixedIxvmPure.verifyAggregateStepFixedWithSelfAdm_eq_of_len80' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyAggregateStepFixedWithSelfAdm_eq_of_len80
 
 /-- info: 'FixedIxvmPure.verifyAggregateStepFixed_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

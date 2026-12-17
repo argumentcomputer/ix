@@ -688,6 +688,28 @@ def pinnedIxvmAAllowedBlob? : IO (Option ByteArray) := do
   let some aggrDigest := Address.fromString aggrPin.key | return none
   return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
 
+/-- Load and validate the optional `self_vk_adm` trailer from `IX_AGGR_SELF_ADM`, or from the
+`<artifact>.self-adm.bin` sidecar next to `IX_AGGR_COMPILED_ARTIFACT` when present. Returns
+`none` when neither is provided, leaving the 80-byte allowed-identity blob unchanged. -/
+def loadOptionalSelfAdm? : IO (Option ByteArray) := do
+  let readValidated (path : String) : IO ByteArray := do
+    let bs ← IO.FS.readBinFile path
+    match Aggr.validateSelfAdmTrailer bs with
+    | .ok () => return bs
+    | .error msg => throw (IO.userError s!"{path}: {msg}")
+  if let some explicit := (← IO.getEnv "IX_AGGR_SELF_ADM").filter (!·.isEmpty) then
+    return some (← readValidated explicit)
+  if let some aggrPath := (← IO.getEnv "IX_AGGR_COMPILED_ARTIFACT").filter (!·.isEmpty) then
+    let sidecar : System.FilePath := s!"{aggrPath}.self-adm.bin"
+    if ← sidecar.pathExists then
+      return some (← readValidated sidecar.toString)
+  return none
+
+/-- Append the optional `self_vk_adm` trailer from `loadOptionalSelfAdm?` to an 80-byte
+allowed-identity blob, leaving it unchanged when no trailer is configured. -/
+def appendOptionalSelfAdm (base : ByteArray) : IO ByteArray := do
+  return Aggr.allowedBlobWithSelfAdm base (← loadOptionalSelfAdm?)
+
 /-- The committed compiled-IxVM (`IxVM-C`) aggregate identity blob computed purely from
 `tools/formal-aiur.keys` (`ixvm-c` + `aggregation`), or `none` if either pin is absent. -/
 def pinnedCompiledAllowedBlob? : IO (Option ByteArray) := do
@@ -709,7 +731,8 @@ def pinnedCompiledFixedAllowedBlob? : IO (Option ByteArray) := do
   let some aggrIndex := aggrPin.entry | return none
   let some ixvmDigest := Address.fromString ixvmPin.key | return none
   let some aggrDigest := Address.fromString aggrPin.key | return none
-  return some (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex)
+  return some (← appendOptionalSelfAdm
+    (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrDigest.hash aggrIndex))
 
 /-- The committed `IxVM-A` fixed-`kind = 0` (`MultiStark.FixedIxvmKey`) aggregate
 identity blob computed purely from `tools/formal-aiur.keys` (`ixvm-a` +
@@ -812,7 +835,7 @@ def pinnedAllowedForCommittedCompiledFixedIxvmAggrVk (aggrKey : ByteArray) (aggr
   let aggrActual := (Address.blake3 aggrKey).hash
   unless aggrDigest.hash == aggrActual do
     throw (IO.userError s!"the {compiledAggrProgram} key digest differs from the pinned key's")
-  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex
+  appendOptionalSelfAdm (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex aggrActual aggrIndex)
 
 /-- Verification-only fixed-`kind = 0` identity blob for the committed default compiled IxVM
 (`ixvm-c`): reads the committed `ixvm-c` key digest and entry index from `tools/formal-aiur.keys`
@@ -846,7 +869,7 @@ def pinnedAllowedForCommittedCompiledFixedIxvmAggr (aggrKey : ByteArray) (aggrIn
       | none => pinned? compiledAggrProgram
     if let some aggrPin := aggrPin? then
       checkCompiledAggrPin aggrPin aggrKey aggrIndex
-  return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
+  appendOptionalSelfAdm (Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex)
 
 /-- Pure-Lean zero-FFI verification identity blob for `IxVM-A` (`ixvm-a`) paired with a
 pinned `aggregation-a` (`MultiStark.FixedIxvmKey`) verifying key (`--aggr-vk` without `.ixa`):
@@ -1068,7 +1091,7 @@ def pinnedAllowedForCompiledFixedIxvmAggr (ixvmKey : ByteArray) (ixvmIndex : Nat
   let allowed := Aggr.allowedOfDigests ixvmActual ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
   unless allowed == Aggr.allowedBlob ixvmKey ixvmIndex aggrKey aggrIndex do
     throw (IO.userError "the fixed-IxVM-VK compiled-IxVM aggregate identity blob differs from the derived keys'")
-  return allowed
+  appendOptionalSelfAdm allowed
 
 /-- A pin file stating `pins`, the shrinker pin lines `shrinker` (each
 ending in a newline), an optional `binding <digest>` line when `binding`

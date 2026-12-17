@@ -1771,15 +1771,72 @@ def writeFlatFixedJson (outPath : System.FilePath) (d : FlatExportData) : IO Uni
     writeArrayChunks h d.romWidths toString
     h.putStr "}"
 
+private def pushU16LE (buf : ByteArray) (v : Nat) : ByteArray :=
+  (buf.push (v % 256).toUInt8).push ((v / 256) % 256).toUInt8
+
+/-- Serialize a multi-shard `VkAdmissionRes` into the `5 + 2*N + 2*M` binary trailer format:
+`flags (u8) ‖ N (u16 LE) ‖ M (u16 LE) ‖ weights[N] (u16 LE) ‖ romWidths[M] (u16 LE)`. -/
+def encodeSelfVkAdm (adm : VkAdmissionRes) : Except String ByteArray := do
+  let weights := arrayOfNatList adm.weights
+  let romWidths := arrayOfNatList adm.romWidths
+  unless weights.size > 0 do
+    .error "fixed-ixvm-export: self_vk_adm requires N > 0 circuits"
+  unless weights.size < 65536 do
+    .error s!"fixed-ixvm-export: self_vk_adm circuit count {weights.size} exceeds u16"
+  unless romWidths.size ≤ weights.size do
+    .error s!"fixed-ixvm-export: self_vk_adm romWidths count {romWidths.size} exceeds N={weights.size}"
+  for i in [:weights.size] do
+    unless weights[i]! < 65536 do
+      .error s!"fixed-ixvm-export: self_vk_adm weight[{i}]={weights[i]!} exceeds u16"
+  for i in [:romWidths.size] do
+    unless romWidths[i]! < 65536 do
+      .error s!"fixed-ixvm-export: self_vk_adm romWidth[{i}]={romWidths[i]!} exceeds u16"
+  let flags : UInt8 :=
+    (if adm.lookupsOk then 1 else 0) |||
+    (if adm.callPullsOk then 2 else 0) |||
+    (if adm.hasCanon then 4 else 0) |||
+    (if adm.forbidStatic then 8 else 0) |||
+    (if adm.forbidDyn then 16 else 0) |||
+    (if adm.hasUnseg then 32 else 0)
+  let mut buf := ByteArray.empty.push flags
+  buf := pushU16LE buf weights.size
+  buf := pushU16LE buf romWidths.size
+  for w in weights do
+    buf := pushU16LE buf w
+  for rw in romWidths do
+    buf := pushU16LE buf rw
+  pure buf
+
+/-- Compute, cross-check, and encode the `5 + 2*N + 2*M` `self_vk_adm` trailer for a Protocol `v6`
+verifying key binary. -/
+def buildSelfVkAdmBytes (vkBytes : ByteArray) : Except String ByteArray := do
+  let sys ← parseVkFast vkBytes
+  let admSingle := analyzeVkCircuitsArr sys.circuits false
+  let admMulti := analyzeVkCircuitsArr sys.circuits true
+  unless admSingle.hasUnseg == false do
+    .error "fixed-ixvm-export: single-shard admission unexpectedly set hasUnseg"
+  unless admSingle == { admMulti with hasUnseg := false } do
+    .error "fixed-ixvm-export: single-shard and multi-shard admission results diverged"
+  unless admMulti.lookupsOk && admMulti.callPullsOk do
+    .error "fixed-ixvm-export: verifying key rejected by lookup/call-pull admission"
+  unless !(if admMulti.hasCanon then admMulti.forbidDyn else admMulti.forbidStatic) do
+    .error "fixed-ixvm-export: verifying key rejected by forbidden-memseg admission"
+  encodeSelfVkAdm admMulti
+
 def main (args : List String) : IO Unit := do
   match args with
+  | ["--self-adm", vkPath, outPath] =>
+    let vkBytes ← IO.FS.readBinFile vkPath
+    let admBytes ← IO.ofExcept (buildSelfVkAdmBytes vkBytes)
+    IO.FS.writeBinFile outPath admBytes
+    IO.println s!"Wrote self VK admission trailer to {outPath} ({vkBytes.size} VK bytes, {admBytes.size} trailer bytes)"
   | [vkPath, outPath] =>
     let vkBytes ← IO.FS.readBinFile vkPath
     let data ← IO.ofExcept (buildFlatExportData vkBytes)
     writeFlatFixedJson outPath data
     IO.println s!"Wrote fixed IxVM tables to {outPath} ({vkBytes.size} VK bytes, {data.circuits.size} circuits, {data.nodes.size} nodes, {data.lookups.size} lookups)"
   | _ =>
-    throw (IO.userError "usage: FixedIxvmExport <vk.bin> <out.json>")
+    throw (IO.userError "usage: FixedIxvmExport [--self-adm] <vk.bin> <out>")
 
 end FixedIxvmExport
 

@@ -8,7 +8,10 @@ use std::{
 };
 
 use aggregate_controller::{
-  protocol::{ChildKind, allowed_blob, packed_digest, serialize_claims},
+  protocol::{
+    ChildKind, allowed_blob, allowed_blob_with_self_adm, load_self_vk_adm,
+    packed_digest, serialize_claims,
+  },
   streams::{self, IxvmVkMode, Keys, Streams, Transport},
 };
 use aiur::{
@@ -455,11 +458,14 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
   let fixed_aggr_id = fixed_sys.identity(AGGR_ENTRY, 16)?;
   let dyn_aggr_id = dyn_sys.identity(AGGR_ENTRY, 16)?;
 
-  let fixed_allowed = allowed_blob(
+  let fixed_self_adm =
+    load_self_vk_adm(Some(&cfg.fixed_aggr))?.map(|(_, bytes)| bytes);
+  let fixed_allowed = allowed_blob_with_self_adm(
     &ixvm_vk,
     verify_idx,
     fixed_sys.key(),
     fixed_aggr_id.function_index,
+    fixed_self_adm.as_deref(),
   );
   let dyn_allowed = allowed_blob(
     &ixvm_vk,

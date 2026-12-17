@@ -97,11 +97,24 @@ pub fn backend_prefix(
   aggr_key: &[u8],
   aggr_index: u64,
 ) -> [u64; 10] {
-  backend_prefix_from_digests(
+  backend_prefix_with_self_adm(ixvm_key, ixvm_index, aggr_key, aggr_index, None)
+}
+
+/// [`backend_prefix`] with an optional `self_vk_adm` trailer appended after
+/// the 80-byte `Aggr.allowedBlob` header.
+pub fn backend_prefix_with_self_adm(
+  ixvm_key: &[u8],
+  ixvm_index: u64,
+  aggr_key: &[u8],
+  aggr_index: u64,
+  self_vk_adm: Option<&[u8]>,
+) -> [u64; 10] {
+  backend_prefix_from_digests_with_self_adm(
     blake3::hash(ixvm_key).as_bytes(),
     ixvm_index,
     blake3::hash(aggr_key).as_bytes(),
     aggr_index,
+    self_vk_adm,
   )
 }
 
@@ -114,11 +127,33 @@ pub fn backend_prefix_from_digests(
   aggr_key_digest: &[u8; 32],
   aggr_index: u64,
 ) -> [u64; 10] {
-  let mut blob = Vec::with_capacity(80);
+  backend_prefix_from_digests_with_self_adm(
+    ixvm_key_digest,
+    ixvm_index,
+    aggr_key_digest,
+    aggr_index,
+    None,
+  )
+}
+
+/// [`backend_prefix_from_digests`] with an optional `self_vk_adm` trailer
+/// appended after the 80-byte `Aggr.allowedBlob` header.
+pub fn backend_prefix_from_digests_with_self_adm(
+  ixvm_key_digest: &[u8; 32],
+  ixvm_index: u64,
+  aggr_key_digest: &[u8; 32],
+  aggr_index: u64,
+  self_vk_adm: Option<&[u8]>,
+) -> [u64; 10] {
+  let trailer_len = self_vk_adm.map_or(0, <[u8]>::len);
+  let mut blob = Vec::with_capacity(80 + trailer_len);
   blob.extend_from_slice(ixvm_key_digest);
   blob.extend_from_slice(&ixvm_index.to_le_bytes());
   blob.extend_from_slice(aggr_key_digest);
   blob.extend_from_slice(&aggr_index.to_le_bytes());
+  if let Some(trailer) = self_vk_adm {
+    blob.extend_from_slice(trailer);
+  }
   let mut prefix = [0; 10];
   prefix[0] = 1;
   prefix[1] = aggr_index;
@@ -317,5 +352,15 @@ mod tests {
     assert_ne!(prefix, backend_prefix(b"ixvm", 4, b"aggr", 293));
     assert_ne!(prefix, backend_prefix(b"ixvm", 3, b"other", 293));
     assert!(prefix[2..].iter().all(|&word| u32::try_from(word).is_ok()));
+    assert_eq!(
+      prefix,
+      backend_prefix_with_self_adm(b"ixvm", 3, b"aggr", 293, None)
+    );
+    let trailer = [0x03u8, 1, 0, 0, 0, 2, 0];
+    let ext =
+      backend_prefix_with_self_adm(b"ixvm", 3, b"aggr", 293, Some(&trailer));
+    assert_eq!(ext[..2], [1, 293]);
+    assert_ne!(ext[2..], prefix[2..]);
+    assert!(ext[2..].iter().all(|&word| u32::try_from(word).is_ok()));
   }
 }

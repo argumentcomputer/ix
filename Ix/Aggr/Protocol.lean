@@ -28,6 +28,35 @@ def allowedBlob (ixvmVkBytes : ByteArray) (verifyClaimIdx : Nat)
   allowedOfDigests (Address.blake3 ixvmVkBytes).hash verifyClaimIdx
     (Address.blake3 selfVkBytes).hash aggrIdx
 
+/-- Validate the binary layout of an optional `self_vk_adm` trailer (`5 + 2*N + 2*M` bytes):
+`flags (u8, bits 6..7 clear) ‖ N (u16 LE, N > 0) ‖ M (u16 LE, M ≤ N) ‖ weights[N] (u16 LE) ‖ romWidths[M] (u16 LE)`. -/
+def validateSelfAdmTrailer (bs : ByteArray) : Except String Unit :=
+  if h : bs.size < 5 then
+    .error s!"self_vk_adm trailer too short: {bs.size} bytes (expected at least 5)"
+  else
+    let flags := bs[0]
+    if (flags &&& 0xC0) != 0 then
+      .error s!"self_vk_adm trailer has reserved flag bits set: {flags.toNat}"
+    else
+      let n := bs[1].toNat + 256 * bs[2].toNat
+      let m := bs[3].toNat + 256 * bs[4].toNat
+      if n == 0 then
+        .error "self_vk_adm trailer has N = 0 circuits"
+      else if m > n then
+        .error s!"self_vk_adm trailer has M = {m} > N = {n}"
+      else
+        let expected := 5 + 2 * n + 2 * m
+        if bs.size != expected then
+          .error s!"self_vk_adm trailer length mismatch: got {bs.size}, expected {expected} (N={n}, M={m})"
+        else
+          .ok ()
+
+/-- Append an optional `self_vk_adm` trailer to an 80-byte allowed-identity blob. -/
+def allowedBlobWithSelfAdm (base : ByteArray) (selfAdm? : Option ByteArray) : ByteArray :=
+  match selfAdm? with
+  | none => base
+  | some adm => ⟨base.data ++ adm.data⟩
+
 /-- Public input of `ix_aggr`: the packed Blake3 digest of the identity blob
 followed by the packed digest of the output `CheckEnv` claim bytes. -/
 def pubInput (allowed outClaimBytes : ByteArray) : Array Aiur.G :=

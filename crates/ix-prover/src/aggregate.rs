@@ -32,7 +32,7 @@ use aggregate_controller::{
   discharge::BindingSource,
   lanes::{self, cell_workspace},
   plan::PlanOp,
-  protocol::{ChildKind, WordIdentity, packed_digest},
+  protocol::{ChildKind, WordIdentity, load_self_vk_adm, packed_digest},
   store::{load_cached, persist_cached},
   streams::{self, Child, IxvmVkMode, Keys, Streams, Transport},
 };
@@ -1302,13 +1302,29 @@ impl Formal {
         ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
       ));
     }
-    let identity = WordIdentity::new(
+    let self_vk_adm = if ixvm_vk_mode == IxvmVkMode::FixedInCircuit {
+      match load_self_vk_adm(None)? {
+        Some((path, bytes)) => {
+          eprintln!(
+            "[lanes] self-VK admission trailer enabled ({} bytes from {})",
+            bytes.len(),
+            path.display()
+          );
+          Some(bytes)
+        },
+        None => None,
+      }
+    } else {
+      None
+    };
+    let identity = WordIdentity::new_with_self_adm(
       FORMAL_CALL_CHANNEL,
       ixvm.key(),
       ixvm_index,
       aggr.key(),
       aggr_index,
       fri_parameter_bytes(ixvm.parameters().into()),
+      self_vk_adm.as_deref(),
     );
     let workspace = match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
       Ok(value) => value

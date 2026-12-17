@@ -3233,6 +3233,294 @@ theorem verifyShapePairStructural_eq_shared_vk (enforceFloor leftKind rightKind 
                           rw [hadmEq, ← hvkEq]
   · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
 
+/-! ### Optional precomputed `self_vk` admission (`OptVkAdm`) -/
+
+/-- Monomorphic optional `VkAdmissionRes` for skipping `analyzeVkCircuitsV2` on pinned `kind = 1`
+recursive aggregation children. -/
+inductive OptVkAdm where
+  | none
+  | some (val : VkAdmissionRes)
+  deriving BEq, DecidableEq, Repr
+
+/-- Instantiate a multi-shard `VkAdmissionRes` (`checkUnseg = true`) for a batch with the given
+`checkUnseg` flag (`hasUnseg` is cleared on single-shard batches). -/
+@[circuit_inline]
+def selfAdmForShards (admMulti : VkAdmissionRes) (checkUnseg : Bool) : VkAdmissionRes :=
+  if checkUnseg then admMulti else { admMulti with hasUnseg := false }
+
+private theorem analyzeOneVkCircuit_false (c : SysCircuit) :
+    analyzeOneVkCircuit c false = { analyzeOneVkCircuit c true with hasUnseg := false } := by
+  unfold analyzeOneVkCircuit
+  dsimp only
+  cases c.lookups with
+  | nil => rfl
+  | cons _ _ =>
+    dsimp only
+    by_cases hmw : ((circuitMemsegWidth c (buildAffs c.nodes .nil 0)).fst == 1) = true
+    · simp only [hmw, ↓reduceIte]
+    · simp only [hmw, Bool.false_eq_true, ↓reduceIte]
+
+/-- `analyzeVkCircuitsV2 circuits checkUnseg` agrees with `analyzeVkCircuitsV2 circuits true`
+on all fields except `hasUnseg`, which is `false` when `checkUnseg = false`. -/
+theorem analyzeVkCircuitsV2_eq_selfAdmForShards (circuits : SysCircuitList) (checkUnseg : Bool) :
+    analyzeVkCircuitsV2 circuits checkUnseg =
+      selfAdmForShards (analyzeVkCircuitsV2 circuits true) checkUnseg := by
+  cases checkUnseg with
+  | true => rfl
+  | false =>
+    simp only [selfAdmForShards, Bool.false_eq_true, ↓reduceIte]
+    rw [analyzeVkCircuitsV2_eq, analyzeVkCircuitsV2_eq]
+    induction circuits with
+    | nil => rfl
+    | cons c rest ih =>
+      unfold analyzeVkCircuits
+      dsimp only
+      rw [ih, analyzeOneVkCircuit_false c]
+      simp only [Bool.or_false]
+
+/-- Extract structural equality from a nonzero `digest32WordsEq` result. -/
+theorem digest32WordsEq_eq_of_ne_zero {a b : Digest32Words}
+    (h : digest32WordsEq a b ≠ 0) : a = b := by
+  cases a; cases b
+  unfold digest32WordsEq at h
+  split at h
+  · rename_i hc
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    rcases hc with ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩
+    rfl
+  · exact absurd rfl h
+
+/-- Soundness predicate for an optional precomputed multi-shard `VkAdmissionRes` bound to
+`selfVkDigest`: whenever present, every verifying key matching `selfVkDigest` that decodes via
+`readSystem` yields that exact `analyzeVkCircuitsV2 _ true` result. -/
+def SelfAdmSound (selfVkDigest : Digest32Words) (selfAdm? : OptVkAdm) : Prop :=
+  match selfAdm? with
+  | .none => True
+  | .some adm =>
+    ∀ vkBytes : ByteList,
+      packDigest (blake3HashBytes vkBytes) = selfVkDigest →
+      (readSystem vkBytes).ok ≠ 0 →
+      adm = analyzeVkCircuitsV2 (readSystem vkBytes).val.circuits true
+
+/-- Select precomputed `selfAdm?` for `kind ≠ 0` when present, otherwise run
+`analyzeVkCircuitsV2`. -/
+@[circuit_inline]
+def resolveVkAdm (kind : Nat) (selfAdm? : OptVkAdm) (circuits : SysCircuitList)
+    (checkUnseg : Bool) : VkAdmissionRes :=
+  if kind == 0 then analyzeVkCircuitsV2 circuits checkUnseg
+  else
+    match selfAdm? with
+    | .none => analyzeVkCircuitsV2 circuits checkUnseg
+    | .some adm => selfAdmForShards adm checkUnseg
+
+private theorem resolveVkAdm_eq (kind : Nat) (selfVkDigest : Digest32Words)
+    (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound selfVkDigest selfAdm?)
+    (vkBytes : ByteList)
+    (hdig : kind ≠ 0 → packDigest (blake3HashBytes vkBytes) = selfVkDigest)
+    (hsys : (readSystem vkBytes).ok ≠ 0) (checkUnseg : Bool) :
+    resolveVkAdm kind selfAdm? (readSystem vkBytes).val.circuits checkUnseg =
+      analyzeVkCircuitsV2 (readSystem vkBytes).val.circuits checkUnseg := by
+  unfold resolveVkAdm
+  by_cases hk : kind = 0
+  · simp only [hk, beq_self_eq_true, ↓reduceIte]
+  · simp only [beq_false_of_ne hk, Bool.false_eq_true, ↓reduceIte]
+    cases selfAdm? with
+    | none => rfl
+    | some adm =>
+      rw [hSelf vkBytes (hdig hk) hsys]
+      exact (analyzeVkCircuitsV2_eq_selfAdmForShards _ checkUnseg).symm
+
+/-- Single-child digest verification that skips `analyzeVkCircuitsV2` on `kind ≠ 0` when
+`selfAdm?` is provided. -/
+@[circuit_noinline]
+def verifyChildDigestWithSelfAdm (enforceFloor kind : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (allowedDigest : Digest32Words) (w : ChildProofWitness) :
+    VerifyChildDigestOut :=
+  let bad : VerifyChildDigestOut := { ok := 0, digest := zeroDigest32Words }
+  let vkDig := packDigest (blake3HashBytes w.vkBytes)
+  let expectedVk := if kind == 0 then ap.ixvmVkDigest else ap.selfVkDigest
+  if digest32WordsEq vkDig expectedVk == 0 then bad
+  else
+    let pSys := readSystem w.vkBytes
+    if pSys.ok == 0 then bad
+    else
+      let pClaims := readClaims w.claimsBytes
+      if pClaims.ok == 0 then bad
+      else
+        let pBatch := readBatchProof pSys.val.params.pinning w.proofBytes
+        if pBatch.ok == 0 then bad
+        else
+          let numShards := shardHeaderListLen pBatch.val.headers
+          if numShards == 0 || numShards > 65536 then bad
+          else if shardProofListLen pBatch.val.proofs != numShards then bad
+          else
+            let adm := resolveVkAdm kind selfAdm? pSys.val.circuits (numShards != 1)
+            verifyChildWithAdm enforceFloor kind ap allowedDigest
+              pSys.val adm pClaims pBatch.val numShards
+
+theorem verifyChildDigestWithSelfAdm_eq (enforceFloor kind : Nat) (ap : AllowedParams)
+    (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest : Digest32Words) (w : ChildProofWitness) :
+    verifyChildDigestWithSelfAdm enforceFloor kind ap selfAdm? allowedDigest w =
+      AggregatePure.verifyChildDigestWithFloor enforceFloor kind ap allowedDigest w := by
+  rw [← verifyChildDigestFast_eq]
+  unfold verifyChildDigestWithSelfAdm verifyChildDigestFast verifyChildBatchFast
+    verifyBatchWithFloorFusedV2 verifyChildWithAdm
+  dsimp only
+  by_cases hdig : (digest32WordsEq (packDigest (blake3HashBytes w.vkBytes))
+      (if kind == 0 then ap.ixvmVkDigest else ap.selfVkDigest) == 0) = true
+  · simp only [hdig, ↓reduceIte]
+  · simp only [hdig, Bool.false_eq_true, ↓reduceIte]
+    have hdigNe : digest32WordsEq (packDigest (blake3HashBytes w.vkBytes))
+        (if kind == 0 then ap.ixvmVkDigest else ap.selfVkDigest) ≠ 0 := by
+      intro h; rw [h] at hdig; exact hdig rfl
+    have hdigSelf : kind ≠ 0 → packDigest (blake3HashBytes w.vkBytes) = ap.selfVkDigest := by
+      intro hk
+      have heq := digest32WordsEq_eq_of_ne_zero hdigNe
+      simp only [beq_false_of_ne hk, Bool.false_eq_true, ↓reduceIte] at heq
+      exact heq
+    by_cases hsys : ((readSystem w.vkBytes).ok == 0) = true
+    · simp only [hsys, ↓reduceIte, beq_self_eq_true]
+    · simp only [hsys, Bool.false_eq_true, ↓reduceIte]
+      have hsysNe : (readSystem w.vkBytes).ok ≠ 0 := by intro h; simp [h] at hsys
+      by_cases hcl : ((readClaims w.claimsBytes).ok == 0) = true
+      · simp only [hcl, ↓reduceIte, beq_self_eq_true]
+      · simp only [hcl, Bool.false_eq_true, ↓reduceIte]
+        by_cases hbt : ((readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).ok == 0) = true
+        · simp only [hbt, ↓reduceIte, beq_self_eq_true]
+        · simp only [hbt, Bool.false_eq_true, ↓reduceIte]
+          by_cases hns : (shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers == 0 ||
+              shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers > 65536) = true
+          · simp only [hns, ↓reduceIte, beq_self_eq_true]
+          · simp only [hns, Bool.false_eq_true, ↓reduceIte]
+            by_cases hpl : (shardProofListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.proofs !=
+                shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers) = true
+            · simp only [hpl, ↓reduceIte, beq_self_eq_true]
+            · simp only [hpl, Bool.false_eq_true, ↓reduceIte]
+              rw [resolveVkAdm_eq kind ap.selfVkDigest selfAdm? hSelf w.vkBytes hdigSelf hsysNe]
+              by_cases hvb : ((verifyBatchWithAdm enforceFloor (readSystem w.vkBytes).val
+                  (analyzeVkCircuitsV2 (readSystem w.vkBytes).val.circuits
+                    (shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers != 1))
+                  (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val
+                  (shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers)).ok == 0) = true
+              · simp only [hvb, ↓reduceIte, beq_self_eq_true]
+              · simp only [hvb, Bool.false_eq_true, ↓reduceIte]
+                by_cases hsc : (assertSameClaims
+                    (verifyBatchWithAdm enforceFloor (readSystem w.vkBytes).val
+                      (analyzeVkCircuitsV2 (readSystem w.vkBytes).val.circuits
+                        (shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers != 1))
+                      (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val
+                      (shardHeaderListLen (readBatchProof (readSystem w.vkBytes).val.params.pinning w.proofBytes).val.headers)).claims
+                    (readClaims w.claimsBytes).val == 0) = true
+                · simp only [hsc, ↓reduceIte, beq_self_eq_true]
+                · simp only [hsc, Bool.false_eq_true, ↓reduceIte, hcl]
+                  unfold extractChildDigest
+                  simp only [hcl, Bool.false_eq_true, ↓reduceIte]
+
+/-- Shared-VK structural pair-join body that skips `analyzeVkCircuitsV2` on `leftKind ≠ 0` when
+`selfAdm?` is provided. -/
+@[circuit_noinline]
+def verifyShapePairStructuralSameVkBodyWithSelfAdm (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words)
+    (w : AggrStepWitness) : Nat :=
+  let vkDig := packDigest (blake3HashBytes w.child0.vkBytes)
+  let expectedVk := if leftKind == 0 then ap.ixvmVkDigest else ap.selfVkDigest
+  if digest32WordsEq vkDig expectedVk == 0 then 0
+  else
+    let pSys := readSystem w.child0.vkBytes
+    if pSys.ok == 0 then 0
+    else
+      let pClaimsL := readClaims w.child0.claimsBytes
+      if pClaimsL.ok == 0 then 0
+      else
+        let pBatchL := readBatchProof pSys.val.params.pinning w.child0.proofBytes
+        if pBatchL.ok == 0 then 0
+        else
+          let numShardsL := shardHeaderListLen pBatchL.val.headers
+          if numShardsL == 0 || numShardsL > 65536 then 0
+          else if shardProofListLen pBatchL.val.proofs != numShardsL then 0
+          else
+            let admL := resolveVkAdm leftKind selfAdm? pSys.val.circuits (numShardsL != 1)
+            let cL := verifyChildWithAdm enforceFloor leftKind ap allowedDigest
+              pSys.val admL pClaimsL pBatchL.val numShardsL
+            if cL.ok == 0 then 0
+            else
+              let pClaimsR := readClaims w.child1.claimsBytes
+              if pClaimsR.ok == 0 then 0
+              else
+                let pBatchR := readBatchProof pSys.val.params.pinning w.child1.proofBytes
+                if pBatchR.ok == 0 then 0
+                else
+                  let numShardsR := shardHeaderListLen pBatchR.val.headers
+                  if numShardsR == 0 || numShardsR > 65536 then 0
+                  else if shardProofListLen pBatchR.val.proofs != numShardsR then 0
+                  else
+                    let admR :=
+                      if (numShardsR != 1) == (numShardsL != 1) then admL
+                      else resolveVkAdm leftKind selfAdm? pSys.val.circuits (numShardsR != 1)
+                    let cR := verifyChildWithAdm enforceFloor rightKind ap allowedDigest
+                      pSys.val admR pClaimsR pBatchR.val numShardsR
+                    if cR.ok == 0 then 0
+                    else verifyPairStructuralBody outClaimDigest cL.digest cR.digest w
+
+theorem verifyShapePairStructuralSameVkBodyWithSelfAdm_eq (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapePairStructuralSameVkBodyWithSelfAdm enforceFloor leftKind rightKind ap selfAdm?
+      allowedDigest outClaimDigest w =
+      verifyShapePairStructuralSameVkBody enforceFloor leftKind rightKind ap allowedDigest
+        outClaimDigest w := by
+  unfold verifyShapePairStructuralSameVkBodyWithSelfAdm verifyShapePairStructuralSameVkBody
+  dsimp only
+  by_cases hdig : (digest32WordsEq (packDigest (blake3HashBytes w.child0.vkBytes))
+      (if leftKind == 0 then ap.ixvmVkDigest else ap.selfVkDigest) == 0) = true
+  · simp only [hdig, ↓reduceIte]
+  · simp only [hdig, Bool.false_eq_true, ↓reduceIte]
+    have hdigNe : digest32WordsEq (packDigest (blake3HashBytes w.child0.vkBytes))
+        (if leftKind == 0 then ap.ixvmVkDigest else ap.selfVkDigest) ≠ 0 := by
+      intro h; rw [h] at hdig; exact hdig rfl
+    have hdigSelf : leftKind ≠ 0 → packDigest (blake3HashBytes w.child0.vkBytes) = ap.selfVkDigest := by
+      intro hk
+      have heq := digest32WordsEq_eq_of_ne_zero hdigNe
+      simp only [beq_false_of_ne hk, Bool.false_eq_true, ↓reduceIte] at heq
+      exact heq
+    by_cases hsys : ((readSystem w.child0.vkBytes).ok == 0) = true
+    · simp only [hsys, ↓reduceIte]
+    · simp only [hsys, Bool.false_eq_true, ↓reduceIte]
+      have hsysNe : (readSystem w.child0.vkBytes).ok ≠ 0 := by intro h; simp [h] at hsys
+      rw [resolveVkAdm_eq leftKind ap.selfVkDigest selfAdm? hSelf w.child0.vkBytes hdigSelf hsysNe,
+        resolveVkAdm_eq leftKind ap.selfVkDigest selfAdm? hSelf w.child0.vkBytes hdigSelf hsysNe]
+
+/-- Shared-VK structural pair join supporting optional precomputed `selfAdm?` for `kind ≠ 0`. -/
+@[circuit_noinline]
+def verifyShapePairStructuralSharedVkWithSelfAdm (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (allowedDigest outClaimDigest : Digest32Words)
+    (w : AggrStepWitness) : Nat :=
+  if leftKind == rightKind && byteListEq8 w.child0.vkBytes w.child1.vkBytes then
+    verifyShapePairStructuralSameVkBodyWithSelfAdm enforceFloor leftKind rightKind ap selfAdm?
+      allowedDigest outClaimDigest w
+  else
+    let cL := verifyChildDigestWithSelfAdm enforceFloor leftKind ap selfAdm? allowedDigest w.child0
+    if cL.ok == 0 then 0
+    else
+      let cR := verifyChildDigestWithSelfAdm enforceFloor rightKind ap selfAdm? allowedDigest w.child1
+      if cR.ok == 0 then 0
+      else verifyPairStructuralBody outClaimDigest cL.digest cR.digest w
+
+theorem verifyShapePairStructuralSharedVkWithSelfAdm_eq (enforceFloor leftKind rightKind : Nat)
+    (ap : AllowedParams) (selfAdm? : OptVkAdm) (hSelf : SelfAdmSound ap.selfVkDigest selfAdm?)
+    (allowedDigest outClaimDigest : Digest32Words) (w : AggrStepWitness) :
+    verifyShapePairStructuralSharedVkWithSelfAdm enforceFloor leftKind rightKind ap selfAdm?
+      allowedDigest outClaimDigest w =
+      AggregatePure.verifyShapePairStructural enforceFloor leftKind rightKind ap allowedDigest
+        outClaimDigest w := by
+  rw [verifyShapePairStructural_eq_shared_vk]
+  unfold verifyShapePairStructuralSharedVkWithSelfAdm verifyShapePairStructuralSharedVk
+  rw [verifyShapePairStructuralSameVkBodyWithSelfAdm_eq enforceFloor leftKind rightKind ap selfAdm? hSelf,
+    verifyChildDigestWithSelfAdm_eq enforceFloor leftKind ap selfAdm? hSelf,
+    verifyChildDigestWithSelfAdm_eq enforceFloor rightKind ap selfAdm? hSelf,
+    verifyChildDigestFast_eq, verifyChildDigestFast_eq]
+
 private theorem byteListEq8_self : ∀ a : ByteList, byteListEq8 a a = true
   | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ (.cons _ ra))))))) => by
     simp only [byteListEq8, beq_self_eq_true, Bool.and_self, ↓reduceIte]
@@ -3340,6 +3628,14 @@ def equationOverrides : List (String × String) :=
 /-- info: 'FastBoolFacts.verifyShapePairStructural_eq_shared_vk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyShapePairStructural_eq_shared_vk
+
+/-- info: 'FastBoolFacts.verifyChildDigestWithSelfAdm_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyChildDigestWithSelfAdm_eq
+
+/-- info: 'FastBoolFacts.verifyShapePairStructuralSharedVkWithSelfAdm_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyShapePairStructuralSharedVkWithSelfAdm_eq
 
 /-- info: 'FastBoolFacts.verifyAggregateStepSameVk_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
