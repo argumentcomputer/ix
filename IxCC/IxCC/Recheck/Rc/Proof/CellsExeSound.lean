@@ -312,7 +312,8 @@ theorem cells_opt_exe_showsBig
     (exported : root ∈ F.exports) (huser : (Cfg.Rc.NatCells.userSet F slow).contains root = true)
     (sourceLookup : F.fun? root = some sourceFunction)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)
@@ -401,7 +402,8 @@ theorem cells_opt_exe_showsBig_of_none
     {sourceFunction : Fir.Fun} (exported : root ∈ F.exports)
     (sourceLookup : F.fun? root = some sourceFunction)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)
@@ -736,7 +738,8 @@ theorem cells_src_opt_exe_showsBig
     (huser : (Cfg.Rc.NatCells.userSet F slow).contains root = true)
     (sourceLookup : F.fun? root = some sourceFunction)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)
@@ -852,7 +855,8 @@ theorem cells_src_opt_exe_showsBig_of_none
     (h0 : (Cfg.Rc.ArrayInline.cellsUserRoots slow (Spec.rootsOf config P))[0]? = some (root, sym))
     {sourceFunction : Fir.Fun} (sourceLookup : F.fun? root = some sourceFunction)
     {deny : Lir.Opt.CopyDeny} {optLir : Lir.Program} {trace : Lir.Opt.Trace}
-    (ho : OptReplay.optStage deny lowered.runtime.program trace = .ok optLir)
+    (ho : OptReplay.optStage deny (Recheck.NatCells.stubCellsProgram lowered.runtime.program)
+      trace = .ok optLir)
     {isa : Option Xv.Select.IsaTarget} {xv : Xv.VProgram} {outs : List Xv.Alloc.Output}
     {xl : Xv.LProgram} {bcfg : Backend.Config} {art : Backend.Artifact}
     (hs : Xv.Select.selectFor isa (Lir.Gc.compactExports optLir).1 = .ok xv)

@@ -287,16 +287,38 @@ theorem runCellsPrepared_parts {cfg : Config} {lib : NatLib.Prepared} {c : Cells
 
 /-! ## Section 3: Optimized replay decomposition (`runOptCells_parts`) -/
 
+/-- `stubCellsProgram` preserves every `.sysvExport` function verbatim. -/
+theorem stubCellsProgram_get_sysvExport {P : Lir.Program} {g : Lir.FunId} {F : Lir.Func}
+    {sym : String} (hF : P.funcs[g]? = some F) (hconv : F.conv = .sysvExport sym) :
+    (stubCellsProgram P).funcs[g]? = some F := by
+  have hreach : (Lir.Gc.reachable (Lir.Gc.exportRoots P) P).contains g = true :=
+    (Lir.Gc.reachable_spec _ P).2.1 g (Lir.Gc.mem_exportRoots_of_sysvExport hF hconv)
+      (Array.getElem?_eq_some_iff.1 hF).1
+  show (Lir.Gc.stubUnreachable (Lir.Gc.exportRoots P) P).funcs[g]? = some F
+  rw [Lir.Gc.stubUnreachable_get_of_reached hreach, hF]
+
+/-- `stubCellsProgram` preserves `Lir.eval` identically at every `.sysvExport` entry. -/
+theorem stubCellsProgram_eval_sysvExport {P : Lir.Program} {g : Lir.FunId} {F : Lir.Func}
+    {sym : String} (hF : P.funcs[g]? = some F) (hconv : F.conv = .sysvExport sym)
+    (k : Nat) (args : List X86.Word) (mem : X86.Memory) (ctx : X86.Word) :
+    Lir.eval { stubCellsProgram P with main := g } k args mem ctx =
+      Lir.eval { P with main := g } k args mem ctx :=
+  Lir.Gc.eval_stubUnreachable (fun _ =>
+    (Lir.Gc.reachable_spec _ P).2.1 g (Lir.Gc.mem_exportRoots_of_sysvExport hF hconv)
+      (Array.getElem?_eq_some_iff.1 hF).1) k args mem ctx
+
 /-- Full witness of an accepted optimized `runOptCells` replay. -/
 structure CellsOptParts (cfg : Config) (P : Src.Program) (c : CellsOptCert)
     (E : List NatLib.Entry) (nUser : Nat) (diags : List (Option Lam.Prim × String))
     (ll : Rt.Rc.Array.ListLayout) (a : CellsArtifact) : Prop where
   frontOk : runCellsFront cfg P c.cells E nUser diags ll = .ok a.front
   frontParts : CellsFrontParts cfg P c.cells E nUser diags ll a.front
-  optStage : OptReplay.optStage (OptReplay.optDeny cfg a.cfg.base a.lowered.runtime.program)
-    a.lowered.runtime.program c.trace = .ok a.optLir
-  replayTrace : Lir.Opt.replayTrace (OptReplay.optDeny cfg a.cfg.base a.lowered.runtime.program)
-    a.lowered.runtime.program c.trace = .ok a.optLir
+  optStage : OptReplay.optStage
+    (OptReplay.optDeny cfg a.cfg.base (stubCellsProgram a.lowered.runtime.program))
+    (stubCellsProgram a.lowered.runtime.program) c.trace = .ok a.optLir
+  replayTrace : Lir.Opt.replayTrace
+    (OptReplay.optDeny cfg a.cfg.base (stubCellsProgram a.lowered.runtime.program))
+    (stubCellsProgram a.lowered.runtime.program) c.trace = .ok a.optLir
   compact : Lir.Gc.compactExports a.optLir = (a.compactLir, a.gcMap)
   select : Xv.Select.selectFor cfg.isa a.compactLir = .ok a.xv
   validate : Xv.Validate.run (cellsOptBackendConfig cfg a.front c.cells.base a.gcMap).env
@@ -317,8 +339,9 @@ theorem runOptCells_parts {cfg : Config} {P : Src.Program} {c : CellsOptCert}
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : OptReplay.optStage (OptReplay.optDeny cfg f.cfg.base f.lowered.runtime.program)
-        f.lowered.runtime.program c.trace with
+    cases ho : OptReplay.optStage
+        (OptReplay.optDeny cfg f.cfg.base (stubCellsProgram f.lowered.runtime.program))
+        (stubCellsProgram f.lowered.runtime.program) c.trace with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
@@ -590,7 +613,8 @@ theorem runOptCells_init_func {cfg : Config} {P : Src.Program} {c : CellsOptCert
         some [.word, .word] := by
   have hp := runOptCells_parts h
   have hinit := cells_accepted_init hp.frontParts.lowerPublic
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := OptReplay.optStage_func hp.optStage hinit
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ :=
+    OptReplay.optStage_func hp.optStage (stubCellsProgram_get_sysvExport hinit rfl)
   have hGconv' : G.conv = .sysvExport Rt.Procs.initSymbol := hGconv
   obtain ⟨init', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hG hGconv'
@@ -634,7 +658,8 @@ theorem runOptCells_rootWrapper_func {cfg : Config} {P : Src.Program} {c : Cells
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_rootWrapper hprog hi
   rw [Cfg.Rc.Proof.Array.Cells.cellsBase_inst_size] at hfn
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := OptReplay.optStage_func hp.optStage hfn
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ :=
+    OptReplay.optStage_func hp.optStage (stubCellsProgram_get_sysvExport hfn rfl)
   have hGconv' : G.conv = .sysvExport sym := by simpa [Rt.NatCells.rootWrapper] using hGconv
   obtain ⟨fn', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=
     Lir.Gc.compactExports_preserves_sysvExport hG hGconv'
@@ -685,7 +710,8 @@ theorem runOptCells_placedExport_func {cfg : Config} {P : Src.Program} {c : Cell
   obtain ⟨hprog, -, -, -, -⟩ := cells_lowerPublic_exact adm hp.frontParts.lowerPublic
   have hfn := Cfg.Rc.Proof.Array.Cells.cellsLowered_placed hprog hi
   rw [Cfg.Rc.Proof.Array.Cells.cellsBase_inst_size] at hfn
-  obtain ⟨G, hG, hGconv, hGpar, -⟩ := OptReplay.optStage_func hp.optStage hfn
+  obtain ⟨G, hG, hGconv, hGpar, -⟩ :=
+    OptReplay.optStage_func hp.optStage (stubCellsProgram_get_sysvExport hfn rfl)
   have hGconv' : G.conv = .sysvExport (Cfg.Rc.NatCells.placedSymbol sym) := by
     simpa [Cfg.Rc.NatCells.placedExport] using hGconv
   obtain ⟨fn', G', hmap, hG', hG'conv, -, hG'par, -⟩ :=

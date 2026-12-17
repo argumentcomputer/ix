@@ -228,8 +228,9 @@ theorem runOptCells_roots_eq {cfg : Config} {P : Src.Program} {c : CellsOptCert}
   | error e => simp [hf] at h
   | ok f =>
     simp only [hf] at h
-    cases ho : OptReplay.optStage (OptReplay.optDeny cfg f.cfg.base f.lowered.runtime.program)
-        f.lowered.runtime.program c.trace with
+    cases ho : OptReplay.optStage
+        (OptReplay.optDeny cfg f.cfg.base (stubCellsProgram f.lowered.runtime.program))
+        (stubCellsProgram f.lowered.runtime.program) c.trace with
     | error e => simp [ho] at h
     | ok optLir =>
       simp only [ho] at h
