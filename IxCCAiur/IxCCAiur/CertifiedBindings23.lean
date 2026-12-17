@@ -329,8 +329,8 @@ theorem isCertifiedBinding23Symbol_iff (s : String) :
 def CertifiedBindingKind.leanNames : CertifiedBindingKind → List String
   | .blake3Hash          => ["IxCCAiur.IxVM.Wire.blake3Hash", "IxCCAiur.IxVM.blake3PureBytes"]
   | .blake3HashWords     => ["IxCCAiur.IxVM.Wire.blake3HashWords", "IxCCAiur.IxVM.blake3PureWords"]
-  | .blake3HashLeaf33    => ["IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit", "IxCCAiur.IxVM.hashLeaf33Pure"]
-  | .blake3HashNode65    => ["IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit", "IxCCAiur.IxVM.hashNode65Pure"]
+  | .blake3HashLeaf33    => ["IxCCAiur.IxVM.hashLeaf33Pure"]
+  | .blake3HashNode65    => ["IxCCAiur.IxVM.hashNode65Pure"]
   | .bytesDigestWordsEq  => ["IxCCAiur.IxVM.Wire.digestWordsEq"]
   | .bytesByteCrumbs4    => ["Ix.Kernel.byteCrumbs4"]
   | .primIntNeg          => ["Ix.Kernel.primIntNeg"]

@@ -6051,6 +6051,7 @@ theorem planDeclCisFinal_inv {pre : Bool} {acc acc' : PlanAcc} {d : Declaration 
         exact ⟨hi, hno, hna, _, he⟩
       · split at h; · exact nomatch h
         split at h; · exact nomatch h
+        split at h; · exact nomatch h
         obtain ⟨hi, he, hno, hna⟩ := planPushCisStrict_inv _ acc acc' hinv h
         exact ⟨hi, hno, hna, _, he⟩
     | quotDecl k cv =>
@@ -7093,8 +7094,11 @@ private theorem checkDeclTrieFinal_take_and_len_sync
               have hAuxEq : ∀ k, indexedFind? ctx.trie limit k = indexedFind? acc.trie 0 k :=
                 fun k => (hag k).trans (hinv.agree k).symm
               have hFinish : ∀ (envP : Env .anon),
-                  planPushCisStrict acc
-                    (listReverseConstInfo (listTakeConstInfo (envP.consts.length - acc.env.consts.length) envP.consts)) =
+                  (match indBlockLargeElimOk acc.trie acc.natOps
+                      (listReverseConstInfo (listTakeConstInfo (envP.consts.length - acc.env.consts.length) envP.consts)) with
+                    | false => none
+                    | true => planPushCisStrict acc
+                        (listReverseConstInfo (listTakeConstInfo (envP.consts.length - acc.env.consts.length) envP.consts))) =
                     some acc' →
                   (if constantInfoListEqFO (envP.consts.drop (envP.consts.length - acc.env.consts.length)) acc.env.consts then
                      if !addedNoBackAuxIdx ctx.trie limit (envP.consts.take (envP.consts.length - acc.env.consts.length)) ||
@@ -7111,6 +7115,11 @@ private theorem checkDeclTrieFinal_take_and_len_sync
                   ctx'.trie = ctx.trie ∧ ctx'.prim = ctx.prim ∧ ctx'.natOps = ctx.natOps ∧
                   limit' = acc'.env.consts.length ∧ envLeaf'.consts.reverse = planned.take limit' ∧ EnvAgree ctx'.trie limit' envLeaf' := by
                 intro envP hpl hc
+                cases hlg : indBlockLargeElimOk acc.trie acc.natOps
+                    (listReverseConstInfo (listTakeConstInfo (envP.consts.length - acc.env.consts.length) envP.consts)) with
+                | false => rw [hlg] at hpl; exact nomatch hpl
+                | true =>
+                rw [hlg] at hpl; dsimp only at hpl
                 obtain ⟨_, henv', _, _⟩ := planPushCisStrict_inv _ acc acc' hinv hpl
                 rw [listReverseConstInfo_eq, listTakeConstInfo_eq] at henv'
                 cases hdrop : constantInfoListEqFO (envP.consts.drop (envP.consts.length - acc.env.consts.length)) acc.env.consts with
@@ -7156,18 +7165,26 @@ private theorem checkDeclTrieFinal_take_and_len_sync
               | none =>
                 rw [hnp] at hplan hchk; dsimp only at hplan hchk
                 rw [hNatEq] at hchk
-                cases hres : checkModeledFO acc.env block acc.natOps with
-                | error _ => rw [hres] at hplan; exact nomatch hplan
-                | ok envP => rw [hres] at hplan hchk; exact hFinish envP hplan hchk
+                cases hmg : modeledBlockGuardsOk acc.trie nP block with
+                | false => rw [hmg] at hplan; exact nomatch hplan
+                | true =>
+                  rw [hmg] at hplan; dsimp only at hplan
+                  cases hres : checkModeledFO acc.env block acc.natOps with
+                  | error _ => rw [hres] at hplan; exact nomatch hplan
+                  | ok envP => rw [hres] at hplan hchk; exact hFinish envP hplan hchk
               | some p =>
                 rw [hnp] at hplan hchk; dsimp only at hplan hchk
                 rw [hAuxEq (auxKey p.cvT.name .model), hNatEq] at hchk
                 cases hmod : (indexedFind? acc.trie 0 (auxKey p.cvT.name .model)).isSome with
                 | true =>
                   rw [hmod] at hplan hchk; simp only [↓reduceIte] at hplan hchk
-                  cases hres : checkModeledFO acc.env block acc.natOps with
-                  | error _ => rw [hres] at hplan; exact nomatch hplan
-                  | ok envP => rw [hres] at hplan hchk; exact hFinish envP hplan hchk
+                  cases hmg : modeledBlockGuardsOk acc.trie nP block with
+                  | false => rw [hmg] at hplan; exact nomatch hplan
+                  | true =>
+                    rw [hmg] at hplan; dsimp only at hplan
+                    cases hres : checkModeledFO acc.env block acc.natOps with
+                    | error _ => rw [hres] at hplan; exact nomatch hplan
+                    | ok envP => rw [hres] at hplan hchk; exact hFinish envP hplan hchk
                 | false =>
                   rw [hmod] at hplan hchk; simp only [Bool.false_eq_true, ↓reduceIte] at hplan hchk
                   cases hres : checkNativeFast acc.env p acc.natOps with

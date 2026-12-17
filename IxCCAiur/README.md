@@ -233,23 +233,22 @@ compatibility:
 ```sh
 # 1. Compile out-of-band schedule + pure IxVM entry to Ixon closure + schedule sidecar
 LEAN_PATH=IxCCAiur/.lake/build/lib/lean:$LEAN_PATH \
-  lake exe ix compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
-  --consts IxCCAiur.IxVM.Entry.entryCheckSlice \
-  --out /tmp/entryCheckSlice.ixe \
-  --circuit-schedule-out /tmp/entryCheckSlice.schedule.json
+  lake exe ix-compile --no-build IxCCAiur/IxCCAiur/IxVM/Schedule.lean \
+  --consts IxCCAiur.IxVM.verify \
+  --equations --word-equations \
+  --out /tmp/pureVerify.ixe
 
 # 2. Lower & link IxVMIO + Blake3 to Formal Aiur (.ixa + .ixa.pin.json)
-lake -d IxCCAiur exe ixcc-aiur /tmp/entryCheckSlice.ixe \
-  --root IxCCAiur.IxVM.Entry.entryCheckSlice \
-  --typed --inline-fuse --link-blake3 --witness-io \
-  --entry-name IxVM::verify_claim --assert-ok \
-  --schedule /tmp/entryCheckSlice.schedule.json \
-  -o /tmp/entryCheckSlice.ixa --stats
+lake -d IxCCAiur exe ixcc-aiur /tmp/pureVerify.ixe \
+  --preset ixvm --certified-build --stream-elim \
+  --certified-bindings-allowlist tools/ixvm-c.certified-bindings.json \
+  --root IxCCAiur.IxVM.verify \
+  -o /tmp/ixvm-c.ixa --stats
 
 # 3. Prove, verify with artifact pin + negative controls, and check CompressWrap
 cargo run --release -p ixvm --features parallel --bin ixvm-proof -- \
-  prove /tmp/entryCheckSlice.ixa /tmp/case.ixi /tmp/case.proof \
-  --pin /tmp/entryCheckSlice.ixa.pin.json --controls
+  prove /tmp/ixvm-c.ixa /tmp/case.ixi /tmp/case.proof \
+  --pin /tmp/ixvm-c.ixa.pin.json --controls
 cargo run --release -p ix-prover --features parallel --bin ix-prover -- \
   wrap-check /tmp/case.proof.vk /tmp/case.proof.claims /tmp/case.proof
 ```
