@@ -5046,8 +5046,7 @@ def certifiedBindingExpectedArity : CertifiedBindings23.CertifiedBindingKind →
 
 /-- Canonical pure Lean specification declaration name for each of the 32 certified bindings
 under `--certified-build` (`P1-2` + Stage B). Strictly excludes placeholder circuit stubs
-(`Wire.blake3Hash`, `Wire.blake3HashWords`, `ClaimVerify.hashLeaf33Circuit`,
-`ClaimVerify.hashNode65Circuit`). -/
+(`Wire.blake3Hash`, `Wire.blake3HashWords`). -/
 def certifiedBindingCanonicalLeanName : CertifiedBindings23.CertifiedBindingKind → String
   | .blake3Hash          => "IxCCAiur.IxVM.blake3PureBytes"
   | .blake3HashWords     => "IxCCAiur.IxVM.blake3PureWords"

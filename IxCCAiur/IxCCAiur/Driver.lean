@@ -964,9 +964,9 @@ private def produceSafeInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) (h
 /-- Wrapper-and-CAF inline oracle: inlines `.byName`, `.wrapper` (such as collapsed `*.casesOn`
 and `*._sparseCasesOn_1` tables) and 0-arg CAFs (`Except.instMonad`, `Except.instMonadExceptOf`,
 `instBEq*`, etc.) into their parents BEFORE normal functions (`pureFns`, `annotateCore`,
-`runCertifiedKernel`, `Role.isCompilerTrust*`) are inlined across callers, so 108-arm `Role`
-tables collapse to 0 lambdas immediately and `pureFns`/`runCertifiedKernel` remain single
-external callers of `coreKnot`/`checkDeclsPure` for phase-0 `P4` specialization. -/
+`Role.isCompilerTrust*`) are inlined across callers, so 108-arm `Role`
+tables collapse to 0 lambdas immediately and `pureFns` remains a single
+external caller of `coreKnot`/`checkDeclsPure` for phase-0 `P4` specialization. -/
 private def produceWrapperAndCafInlineRound (B : Anf.Inline.Budgets) (P : Anf.Program) :
     Anf.Inline.Round :=
   let live := liveGlobals P
@@ -1598,7 +1598,7 @@ private def produceAnfDictSpec (B0 : Anf.Pipeline.Budgets) (L : Lam.Program)
       (P, steps, stages, fires) := applyShrink 4 1 P3 steps stages fires
   -- Inline `.byName` / `.wrapper` tables (such as collapsed `Role._sparseCasesOn_1` and
   -- `Expr.casesOn`) and 0-arg CAFs (`Except.instMonad`, `Except.instMonadExceptOf`, `instBEq*`)
-  -- into their parents BEFORE normal functions (`pureFns`, `annotateCore`, `runCertifiedKernel`,
+  -- into their parents BEFORE normal functions (`pureFns`, `annotateCore`,
   -- `Role.isCompilerTrust*`) inline across callers.
   for _ in [0:2] do
     if liveFirstOrder P (liveGlobals P) || steps.size + 5 > Anf.Pipeline.maxSteps then break

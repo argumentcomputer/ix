@@ -13,14 +13,14 @@ bodies) reachable from the compiled `IxVM` verifier entrypoints and the typed
 rejecting any unruled `@[extern]`, `implemented_by`, `unsafe`, `@[csimp]`, or
 `partial` replacement outside `Init` and `Std`:
 
-1. **`IxCCAiur.IxVM.Entry.verifyContains` and `IxCCAiur.IxVM.Entry.verifyReveal`:**
-   Pure first-order wire decoders and hash checks (`standaloneEntryRulings`):
+1. **`IxCCAiur.IxVM.verifyContainsStore` and `IxCCAiur.IxVM.verifyRevealStore`:**
+   The `Contains` and `Reveal` arms of `IxCCAiur.IxVM.verify`: first-order wire decoders and hash checks (`standaloneEntryRulings`):
    zero `partial`, zero `unsafe`, zero `@[extern]`, zero `implemented_by`, zero
    project `@[csimp]`. Only ambient standard-axiom-proved `Mathlib` `@[csimp]`
    equations (installed on `Init` recursors by `Mathlib.Util.CompileInductive`
    in the combined environment importing `IxCCAiur.Driver`) are admitted via
    `csimpModules := #[`Mathlib]`; `prefixes` remains strictly `#[`Init, `Std]`.
-2. **`IxCCAiur.IxVM.Entry.verifyClaim`:**
+2. **`IxCCAiur.IxVM.verify`:**
    Invokes the certified `IxCK` kernel checker (`IxCK.Kernel.Checker`,
    `Silent`, `FinalCheck`). Admits strictly the audited `IxCK` kernel runtime
    rulings (`verifyClaimRulings`):
@@ -37,10 +37,7 @@ rejecting any unruled `@[extern]`, `implemented_by`, `unsafe`, `@[csimp]`, or
    Admits **zero** `@[extern]` substitutions (`assumed := #[]`), **zero**
    `partial` definitions (`partialModules := #[]`), **zero** `Blake3.Rust.*`
    FFI symbols, **zero** `IxCK.Ixon.Codec` replacements, and **zero**
-   `IxCK.Kernel.BasisGen` elaboration helpers. Circuit I/O and BLAKE3
-   placeholders in `IxCCAiur.IxVM.Wire` are pure total Lean functions replaced
-   only during circuit lowering (`IxCCAiur.IxVM.Schedule` and
-   `IxCCAiur.CompressionIntrinsics`); they introduce no Lean runtime `@[extern]`.
+   `IxCK.Kernel.BasisGen` elaboration helpers.
 3. **`IxCC.AiurBackend.Driver.lowerTyped`:**
    The typed `Fir → Formal Aiur` lowering pipeline (`FuelErase`,
    `DeadFieldErase`, `PolyFunSpecialize`, `SplitFastpath`, `TypedRep`,
@@ -67,15 +64,14 @@ set_option autoImplicit false
 
 namespace IxCCAiur.IxVM.RuntimeAudit
 
-/-- Runtime rulings for pure first-order standalone `Contains`/`Reveal`
-entrypoints: zero project-level replacements of any kind. Admits only
+/-- Runtime rulings for the first-order `Contains`/`Reveal` arms of `IxCCAiur.IxVM.verify`: zero project-level replacements of any kind. Admits only
 standard-axiom-proved `Mathlib` `@[csimp]` equations on `Init` recursors
 registered by `Mathlib.Util.CompileInductive` in the shared environment
 (`prefixes` stays strictly `#[`Init, `Std]`). -/
 def standaloneEntryRulings : Ix.Kernel.Audit.RuntimeRulings where
   csimpModules := #[`Mathlib]
 
-/-- Runtime rulings for `IxCCAiur.IxVM.Entry.verifyClaim`: strictly the
+/-- Runtime rulings for `IxCCAiur.IxVM.verify`: strictly the
 audited `IxCK` kernel `@[computed_field]` overrides, standard-axiom proved
 `IxCK.Kernel` `@[csimp]` replacements (plus ambient `Mathlib` `compile_inductive`
 `@[csimp]`s on `Init` recursors), and the proof-obligated `withExclusive`
@@ -98,15 +94,14 @@ def lowerTypedRulings : Ix.Kernel.Audit.RuntimeRulings where
   csimpModules := #[`Mathlib]
   partialModules := #[`IxCC.Key, `IxCC.Shape.Basic, `Aiur.Generic.AST]
 
-/-- Pure first-order standalone entrypoints audited under `standaloneEntryRulings`. -/
+/-- First-order `Contains`/`Reveal` arms of `IxCCAiur.IxVM.verify`, audited under
+`standaloneEntryRulings`. -/
 def standaloneEntryRoots : Array Lean.Name :=
-  #[``IxCCAiur.IxVM.Entry.verifyContains, ``IxCCAiur.IxVM.Entry.verifyReveal]
+  #[``IxCCAiur.IxVM.verifyContainsStore, ``IxCCAiur.IxVM.verifyRevealStore]
 
-/-- Compiled `IxVM` verifier roots invoking the certified `IxCK` kernel
-(`verifyClaimRulings`): both the IO-intrinsic `Entry.verifyClaim` and the pure
-parameter-taking `IxCCAiur.IxVM.verify` entrypoint. -/
+/-- Compiled `IxVM` verifier root invoking the certified `IxCK` kernel (`verifyClaimRulings`). -/
 def kernelEntryRoots : Array Lean.Name :=
-  #[``IxCCAiur.IxVM.Entry.verifyClaim, ``IxCCAiur.IxVM.verify]
+  #[``IxCCAiur.IxVM.verify]
 
 /-- Typed compiler-driver roots audited under `lowerTypedRulings`. Extend this
 array when a top-level verified key-derivation `build` entry is added. -/
@@ -132,13 +127,7 @@ def forbiddenPureVerifyConstants : Array Lean.Name :=
     ``IxCCAiur.IxVM.Wire.ioReadTagWords9,
     ``IxCCAiur.IxVM.Wire.ioReadAuthClaim,
     ``IxCCAiur.IxVM.Wire.ioReadAuthChannel,
-    ``IxCCAiur.IxVM.Wire.ioReadAuthChannel9,
-    ``IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit,
-    ``IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit,
-    ``IxCCAiur.IxVM.ClaimVerify.hashProjSmallCircuit,
-    ``IxCCAiur.IxVM.ClaimVerify.mutMemberProjAddrCircuit,
-    ``IxCCAiur.IxVM.ClaimVerify.mutCtorProjAddrCircuit,
-    ``IxCCAiur.IxVM.ClaimVerify.collectStandaloneRecsCircuit]
+    ``IxCCAiur.IxVM.Wire.ioReadAuthChannel9]
 
 end IxCCAiur.IxVM.RuntimeAudit
 
@@ -146,7 +135,7 @@ end IxCCAiur.IxVM.RuntimeAudit
 
 Compile-time proof that `IxCCAiur.IxVM.verify` reaches pure `blake3PureWords`
 and has ZERO transitive references to placeholder `Wire.blake3Hash`,
-`Wire.blake3HashWords`, circuit `Wire.ioRead*` stubs, or `*Circuit` hash helpers. -/
+`Wire.blake3HashWords`, or circuit `Wire.ioRead*` stubs. -/
 
 run_cmd do
   let env ← Lean.getEnv
@@ -185,7 +174,7 @@ run_cmd do
 
 /-! ## Runtime Closure Audits -/
 
--- First-order standalone `Contains` and `Reveal` entrypoints: zero project-level
+-- First-order `Contains` and `Reveal` arms of `IxCCAiur.IxVM.verify`: zero project-level
 -- replacements of any kind (`standaloneEntryRulings`).
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith
@@ -193,7 +182,7 @@ run_cmd do
     #[`Init, `Std]
     IxCCAiur.IxVM.RuntimeAudit.standaloneEntryRulings
 
--- Full all-variant `IxVM::verify_claim` entrypoint: strictly `verifyClaimRulings`
+-- Full all-variant `IxCCAiur.IxVM.verify` entrypoint: strictly `verifyClaimRulings`
 -- (zero `partial`, zero project `@[extern]`, zero `assumed` substitutions).
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith

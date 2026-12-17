@@ -846,7 +846,7 @@ def autoBindingMinShards : Nat := 8
 partition. A claim with an assumption tree that validates its binding in-claim
 (validator 3) runs without native `Int`/`BitVec`/`String` reduction, and from
 its first assumed `Nat`-operation role on without native `Nat` reduction either
-(`ClaimVerify.validatorAllowsNativePrims`, `ClaimVerify.planInterleavedLoopCircuit`),
+(`ClaimVerify.validatorAllowsNativePrims`, `ClaimVerify.planInterleavedLoop`),
 so its cost grows with the literals it reduces. A single-shard manifest has no
 such claim. -/
 def autoBindingMinShardsCompiled : Nat := 2
@@ -942,7 +942,7 @@ role binding itself (validator 3). On IxVM-C a multi-shard partition then has
 claims with an assumption tree, which run without native `Int`/`BitVec`/`String`
 reduction and, from their first assumed `Nat`-operation role on, without native
 `Nat` reduction (`ClaimVerify.validatorAllowsNativePrims`,
-`ClaimVerify.planInterleavedLoopCircuit`): their cost grows with the literals
+`ClaimVerify.planInterleavedLoop`): their cost grows with the literals
 they reduce, and on real environments they exceed the record ceiling. Refuse
 before any claim runs, naming `ix prove-binding`; with `--no-assume-binding`
 the user asked for it, so only warn. IxVM-A validates role groups lazily with
