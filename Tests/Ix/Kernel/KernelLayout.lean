@@ -55,7 +55,7 @@ def topLevel : List (String × Part) := [
   ("TypeChecker", .checker), ("Units", .checker),
   -- the checker: con-leche's cached checker and frontend, and Ix's typing
   -- tier (its data and its fold over the cached checker's functions)
-  ("Cached", .checker), ("Frontend", .checker), ("Tier", .checker),
+  ("Cached", .checker), ("Frontend", .checker), ("Tier", .checker), ("X86", .checker),
   -- the theory
   ("Denotes", .theory), ("MainTheorem", .theory), ("Model", .theory), ("PinGen", .theory),
   ("Rules", .theory), ("Semantics", .theory), ("SetModel", .theory), ("SetTheory", .theory),
