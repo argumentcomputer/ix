@@ -719,6 +719,10 @@ jobs:
           test "$checked" -ge 10
       - name: Check shared Lake dependencies and the Rust verifier revision
         run: lean --run Scripts/CheckSharedLakePins.lean
+      - name: Check tracked files for local home-directory paths
+        run: |
+          lean --run Scripts/CheckNoLocalPaths.lean --self-test
+          lean --run Scripts/CheckNoLocalPaths.lean
       - name: Check newly added source lines for private task labels
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:

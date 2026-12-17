@@ -49,6 +49,7 @@ Enforced package boundaries (checked by `Scripts/CheckTcbDisjointness.lean` and 
 - **Pinned toolchains:** All subpackages must share the exact Lean version in `lean-toolchain` (checked by `lean --run Scripts/CheckSharedLakePins.lean`).
 - **Source hygiene:** `Scripts/SourceHygiene.lean` bans retired compiler identifiers and private queue/handoff labels across the tree. Keep comments, docstrings, and docs factual and free of scratch-iteration notes.
 - **Never commit scratch artifacts:** Keep temporary files in `/tmp` or gitignored `plans/` directories; never stage multi-GB `fixed.bin` bundles or `.lane/` directories.
+- **No local paths:** Tracked files outside `plans/` never name a home directory (`Scripts/CheckNoLocalPaths.lean`). An input outside the repository is an argument or an environment variable, and a test without it says it was skipped.
 
 ## 4. Documentation Policy
 
@@ -72,6 +73,7 @@ lake env lean --run Scripts/CheckFormal.lean --self-test
 lake env lean --run Scripts/CheckFormalKeys.lean --self-test
 lake env lean --run Scripts/SourceHygiene.lean
 lean --run Scripts/CheckSharedLakePins.lean
+lean --run Scripts/CheckNoLocalPaths.lean
 
 # Compiled theorem & binder inventory check (after theorem signature edits)
 lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckClaimTheorems.lean
