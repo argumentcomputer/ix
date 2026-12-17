@@ -319,7 +319,7 @@ fn bind_and_run(
       // unrelated `binding_roots` and `primitive_addresses` are never loaded
       // upfront into `VerifyParams`. Self-contained `Check` claims have no
       // assumptions to prune further and run in a single sound pass.
-      let static_scope = if uses_params {
+      let mut static_scope = if uses_params {
         let roles = role_maps();
         let (sc, sb) = match leaf {
           Leaf::Check(target) => crate::lazy_assumed::pure_verify_static_scope(
@@ -454,7 +454,7 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
-      let effective_scope = static_scope
+      let mut effective_scope = static_scope
         .as_ref()
         .map_or(scope_constants, |(c, _)| scope_constants.min(c.len()));
       let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
@@ -464,10 +464,60 @@ fn bind_and_run(
       );
       if use_fast_demand {
         let t_demand = Instant::now();
-        let (demand_rec, _demand_ran) =
-          run_demand(program, &bound_eager, locator.demand_plan())
-            .map_err(|e| format!("fast demand execution failed: {e}"))?;
+        let demand_attempt =
+          run_demand(program, &bound_eager, locator.demand_plan());
         let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        let needs_full_retry = match &demand_attempt {
+          Ok((rec, _)) => !rec.output.is_empty(),
+          Err(_) => true,
+        };
+        let (demand_rec, _demand_ran, demand_exec_ms) = if needs_full_retry
+          && uses_params
+          && matches!(leaf, Leaf::Shard(_))
+        {
+          let reason = match &demand_attempt {
+            Ok(_) => "verifier returned a value".to_owned(),
+            Err(err) => err.clone(),
+          };
+          drop(demand_attempt);
+          drop(bound_eager);
+          eprintln!(
+            "[ix-prover] shard static scope rejected in fast-demand (owned={}, scope={effective_scope}): {reason}; retrying with full static scope",
+            owned.len(),
+          );
+          let roles = role_maps();
+          let (full_c, full_b) = crate::lazy_assumed::pure_verify_static_scope(
+            env.env(),
+            roles,
+            &owned,
+          );
+          let full_c = Arc::new(full_c);
+          effective_scope = scope_constants.min(full_c.len());
+          bound_eager = bind_advice_with_blobs(
+            program.checked(),
+            program.prepared_advice(),
+            Some(Arc::clone(&full_c)),
+            Some(&full_b),
+            Kind::Ixvm,
+            IXVM_ENTRY.to_owned(),
+            &args,
+            &advice,
+            &Uncharged,
+            report.clone(),
+          )
+          .map_err(bind_error)?;
+          static_scope = Some((full_c, full_b));
+          let t_full = Instant::now();
+          let (full_rec, full_ran) =
+            run_demand(program, &bound_eager, locator.demand_plan())
+              .map_err(|e| format!("fast demand execution failed: {e}"))?;
+          let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
+          (full_rec, full_ran, demand_exec_ms + full_exec_ms)
+        } else {
+          let (rec, ran) = demand_attempt
+            .map_err(|e| format!("fast demand execution failed: {e}"))?;
+          (rec, ran, demand_exec_ms)
+        };
         if !demand_rec.output.is_empty() {
           // Never hand a DemandExecution to callers expecting a sound Execution:
           // run the sound eager execution directly to return its exact record.
@@ -631,45 +681,63 @@ fn bind_and_run(
         }
       }
       let t_demand = Instant::now();
-      let (eager_rec, eager_ran) = run(program, &bound_eager)?;
+      let eager_attempt = run(program, &bound_eager);
       let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-      let (mut bound_eager, eager_rec, eager_ran, demand_exec_ms) =
-        if !eager_rec.output.is_empty()
-          && uses_params
-          && matches!(leaf, Leaf::Shard(_))
-        {
-          eprintln!(
-            "[ix-prover] shard static scope rejected (owned={}, scope={effective_scope}); retrying with full static scope",
-            owned.len(),
-          );
-          drop(eager_rec);
-          drop(bound_eager);
-          let roles = role_maps();
-          let (full_c, full_b) = crate::lazy_assumed::pure_verify_static_scope(
-            env.env(),
-            roles,
-            &owned,
-          );
-          let bound_full = bind_advice_with_blobs(
-            program.checked(),
-            program.prepared_advice(),
-            Some(Arc::new(full_c)),
-            Some(&full_b),
-            Kind::Ixvm,
-            IXVM_ENTRY.to_owned(),
-            &args,
-            &advice,
-            &Uncharged,
-            report.clone(),
-          )
-          .map_err(bind_error)?;
-          let t_full = Instant::now();
-          let (full_rec, full_ran) = run(program, &bound_full)?;
-          let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
-          (bound_full, full_rec, full_ran, demand_exec_ms + full_exec_ms)
-        } else {
-          (bound_eager, eager_rec, eager_ran, demand_exec_ms)
+      let needs_full_retry = match &eager_attempt {
+        Ok((rec, _)) => !rec.output.is_empty(),
+        Err(_) => true,
+      };
+      let (
+        mut bound_eager,
+        eager_rec,
+        eager_ran,
+        demand_exec_ms,
+        effective_scope,
+      ) = if needs_full_retry && uses_params && matches!(leaf, Leaf::Shard(_)) {
+        let reason = match &eager_attempt {
+          Ok(_) => "verifier returned a value".to_owned(),
+          Err(err) => err.clone(),
         };
+        drop(eager_attempt);
+        eprintln!(
+          "[ix-prover] shard static scope rejected (owned={}, scope={effective_scope}): {reason}; retrying with full static scope",
+          owned.len(),
+        );
+        drop(bound_eager);
+        let roles = role_maps();
+        let (full_c, full_b) = crate::lazy_assumed::pure_verify_static_scope(
+          env.env(),
+          roles,
+          &owned,
+        );
+        let full_scope = scope_constants.min(full_c.len());
+        let bound_full = bind_advice_with_blobs(
+          program.checked(),
+          program.prepared_advice(),
+          Some(Arc::new(full_c)),
+          Some(&full_b),
+          Kind::Ixvm,
+          IXVM_ENTRY.to_owned(),
+          &args,
+          &advice,
+          &Uncharged,
+          report.clone(),
+        )
+        .map_err(bind_error)?;
+        let t_full = Instant::now();
+        let (full_rec, full_ran) = run(program, &bound_full)?;
+        let full_exec_ms = t_full.elapsed().as_secs_f64() * 1_000.0;
+        (
+          bound_full,
+          full_rec,
+          full_ran,
+          demand_exec_ms + full_exec_ms,
+          full_scope,
+        )
+      } else {
+        let (eager_rec, eager_ran) = eager_attempt?;
+        (bound_eager, eager_rec, eager_ran, demand_exec_ms, effective_scope)
+      };
       if !eager_rec.output.is_empty() {
         bound_eager
           .report

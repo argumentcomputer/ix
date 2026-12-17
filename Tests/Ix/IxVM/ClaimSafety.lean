@@ -361,6 +361,48 @@ def hostChecks (leanEnv : Lean.Environment) (env : Ixon.Env)
   unless bad.isEmpty do
     throw s!"{bad.size} walk edge(s) from a constant in Lean's logic reach one outside it \
       (first {(bad[0]!).1} → {(bad[0]!).2})"
+  -- Literal-implicit frontier parity (`IxVM-C` `litImplicitRoles` + cycle-safety):
+  -- an owned constant carrying `Expr.str` without an explicit `Expr.ref` to `String.ofList`
+  -- must pull `String.ofList` into the shard's assumption tree, while constants inside
+  -- `String.ofList`'s own closure must not get cyclic back-edges.
+  let litTest ← do
+    let natA := Address.blake3 "lit-safety-nat".toUTF8
+    let strA := Address.blake3 "lit-safety-string".toUTF8
+    let strMkDepA := Address.blake3 "lit-safety-string-mk-dep".toUTF8
+    let strMkA := Address.blake3 "lit-safety-string-mk".toUTF8
+    let strBlobA := Address.blake3 "lit-safety-blob".toUTF8
+    let strUserA := Address.blake3 "lit-safety-str-user".toUTF8
+    let mkAx (refs : Array Address) (typ : Ixon.Expr) : Ixon.Constant :=
+      ⟨.axio ⟨false, 0, typ⟩, #[], refs, #[], #[]⟩
+    let mut lEnv : Ixon.Env := {}
+    lEnv := lEnv.storeConst natA (mkAx #[] (.sort 0))
+    lEnv := lEnv.storeConst strA (mkAx #[] (.sort 0))
+    lEnv := lEnv.storeConst strMkDepA (mkAx #[strBlobA] (.str 0))
+    lEnv := lEnv.storeConst strMkA (mkAx #[strMkDepA, strA] (.app (.ref 0 #[]) (.ref 1 #[])))
+    lEnv := lEnv.storeConst strUserA (mkAx #[strBlobA] (.str 0))
+    let table : Ix.Kernel.RoleTable :=
+      { version := 0
+        bound := #[(.nat, natA), (.string, strA), (.stringOfList, strMkA)]
+        evidence := #[] }
+    let tableBytes := table.toBytes
+    lEnv := { lEnv with roleBinding := some { address := Address.blake3 tableBytes, bytes := tableBytes } }
+    let (claim, trees) ← shardCheckEnvClaimTrees lEnv #[strUserA] true
+    match claim with
+    | .checkEnv _ _ (some asmRoot) =>
+      let some asmTree := trees.get? asmRoot
+        | throw "litImplicitFrontierCheck: missing assumption tree"
+      unless asmTree.leaves.contains strMkA do
+        throw "litImplicitFrontierCheck: String.ofList missing from Str-literal shard frontier"
+      unless asmTree.leaves.contains natA && asmTree.leaves.contains strA do
+        throw "litImplicitFrontierCheck: Nat/String missing from Str-literal shard frontier"
+    | _ => throw "litImplicitFrontierCheck: expected CheckEnv with non-empty assumptions"
+    let litIdx := LitRoleIndex.ofEnv lEnv
+    let some depC := lEnv.getConst? strMkDepA
+      | throw "litImplicitFrontierCheck: missing strMkDep"
+    if (walkEdgesWithLits strMkDepA depC litIdx).contains strMkA then
+      throw "litImplicitFrontierCheck: cyclic back-edge into String.ofList closure"
+    pure ()
+  pure litTest
 
 def run : IO UInt32 := do
   let leanEnv ← getCompileEnv #[`Tests.Ix.Kernel.EntryCaseDefs, `Tests.Ix.IxVMFixtures]

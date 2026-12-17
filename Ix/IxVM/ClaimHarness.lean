@@ -250,39 +250,12 @@ def loadSharedIxonEnv (names : Array Lean.Name) (leanEnv : Lean.Environment) :
         {Ix.CompileM.recordedFailures fMap}")
     IO.ofExcept (withDefaultRoleBinding out.env)
 
-/-- Content address of a synthesized projection wrapper. -/
-def projWrapperAddr (info : Ixon.ConstantInfo) : Address :=
-  Address.blake3 (Ixon.ser (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
-
 /-- Precomputed per-constant adjacency lists for fast sharded witness construction
 without re-deserializing `LazyConstant`s per shard. -/
 structure EnvGraph where
   walkEdges : Std.HashMap Address (Array Address) := {}
   closureRefs : Std.HashMap Address (Array Address) := {}
   deriving Inhabited
-
-/-- Exact closure edges `closureFromRoots` follows out of `(addr, c)`. -/
-def closureEdgesOf (addr : Address) (c : Ixon.Constant) : Array Address := Id.run do
-  let mut out := c.refs
-  match c.info with
-  | .iPrj p | .cPrj p => out := out.push p.block
-  | .rPrj p | .dPrj p => out := out.push p.block
-  | .muts members =>
-    let mut i : UInt64 := 0
-    for m in members do
-      let info : Ixon.ConstantInfo := match m with
-        | .defn _ => .dPrj ⟨i, addr⟩
-        | .indc _ => .iPrj ⟨i, addr⟩
-        | .recr _ => .rPrj ⟨i, addr⟩
-      out := out.push (projWrapperAddr info)
-      if let .indc ind := m then
-        let mut cidx : UInt64 := 0
-        for _ in ind.ctors do
-          out := out.push (projWrapperAddr (.cPrj ⟨i, cidx, addr⟩))
-          cidx := cidx + 1
-      i := i + 1
-  | _ => pure ()
-  return out
 
 /-- Walk the Constant ref-graph from `roots` using a precomputed `EnvGraph`. -/
 def closureFromRootsWithGraph (env : Ixon.Env) (graph : EnvGraph) (roots : Array Address) :
@@ -627,13 +600,14 @@ private def shardTrees (env : Ixon.Env) (owned : Array Address)
     (ctx : Ix.ClaimContext) (axioms : Option Ix.AssumptionTree) :
     Except String (Ix.Claim × Std.HashMap Address Ix.AssumptionTree) := do
   let ownedSet : Std.HashSet Address := owned.foldl (·.insert ·) {}
+  let litIdx := LitRoleIndex.ofEnv env
   let frontier : Array Address := Id.run do
     let mut fs : Std.HashSet Address := {}
     for o in owned do
       match env.getConst? o with
       | none => pure ()
       | some c =>
-        for r in walkEdges c do
+        for r in walkEdgesWithLits o c litIdx do
           if !ownedSet.contains r && env.consts.contains r then fs := fs.insert r
     return fs.toArray
   let some ownedTree := Ix.AssumptionTree.canonical owned

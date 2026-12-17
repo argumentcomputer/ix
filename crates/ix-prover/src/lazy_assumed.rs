@@ -5268,6 +5268,20 @@ pub fn pure_verify_shard_static_scope(
       ConstantInfo::DPrj(dp) => {
         let block_raw = *dp.block.as_bytes();
         consts.insert(block_raw);
+        let block_modeled =
+          env.models.payloads.get(&dp.block).is_some_and(|p| !p.is_empty())
+            || env.models.deps.get(&dp.block).is_some_and(|d| !d.is_empty());
+        if block_modeled {
+          enqueue(
+            dp.block.clone(),
+            true,
+            &mut consts,
+            &mut visited_assumed,
+            &mut full_walk,
+            &mut queue,
+          );
+          continue;
+        }
         let blk_const =
           env.consts.get(&dp.block).and_then(|l| l.value().get().ok()).or_else(
             || env.models.records.get(&dp.block).and_then(|l| l.get().ok()),

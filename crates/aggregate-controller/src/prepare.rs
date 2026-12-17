@@ -7,7 +7,8 @@ use ixon::{
   ClaimContext, Constant, ConstantInfo,
   merkle::merkle_root_canonical_sorted,
   shard_claim::{
-    inert_users, outside_logic_at, record_outside_logic, walk_edges,
+    LitRoleIndex, inert_users, outside_logic_at, record_outside_logic,
+    walk_edges_with_lits,
   },
 };
 use rayon::prelude::*;
@@ -89,6 +90,7 @@ pub fn prepare_run(
   // part of any frontier either. The same holds for a constant that uses an
   // inert axiom (`inert_users`, Lean's `IxVM.ClaimHarness.inertUsers`).
   let inert = inert_users(env);
+  let lit_index = LitRoleIndex::of_env(env);
   let classified_results: Vec<Result<(usize, bool, Vec<Address>), String>> =
     all_addresses
       .par_iter()
@@ -117,7 +119,7 @@ pub fn prepare_run(
           };
         let mut edges = Vec::new();
         if !outside {
-          walk_edges(&constant, &mut edges);
+          walk_edges_with_lits(addr, &constant, &lit_index, &mut edges);
         }
         Ok((owner, outside, edges))
       })

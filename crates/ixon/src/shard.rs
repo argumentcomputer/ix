@@ -1067,6 +1067,7 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
     home: Address,
     targets: Vec<Address>,
   }
+  let lit_index = crate::shard_claim::LitRoleIndex::of_env(env);
   let rows: Vec<ConstRow> = addrs
     .par_iter()
     .filter_map(|addr| {
@@ -1079,7 +1080,12 @@ pub fn static_block_profile(env: &IxonEnv) -> BlockProfile {
         _ => addr.clone(),
       };
       let mut targets = Vec::new();
-      crate::shard_claim::walk_edges(&c, &mut targets);
+      crate::shard_claim::walk_edges_with_lits(
+        addr,
+        &c,
+        &lit_index,
+        &mut targets,
+      );
       Some(ConstRow { addr: addr.clone(), home, targets })
     })
     .collect();
@@ -6908,5 +6914,70 @@ mod tests {
       ShardPlanConfig::with_max_record_bytes(share as u64).with_ixvm_a(true);
     assert_eq!(cfg_c.resolve_num_shards(&profile), c_shards);
     assert_eq!(cfg_a.resolve_num_shards(&profile), a_shards);
+  }
+
+  #[test]
+  fn static_block_profile_includes_lit_implicit_role_edges() {
+    use crate::constant::{Axiom, Constant};
+    use crate::env::RoleBinding;
+    use crate::expr::Expr;
+    use crate::role_table::{Role, RoleTable};
+    use std::sync::Arc;
+
+    let mut env = IxonEnv::new();
+    let string_mk = Address::hash(b"shard-lit-string-mk");
+    let str_user = Address::hash(b"shard-lit-str-user");
+    let str_blob = Address::hash(b"shard-lit-str-blob");
+
+    env.store_const(
+      string_mk.clone(),
+      Constant::with_tables(
+        IxonCI::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      str_user.clone(),
+      Constant::with_tables(
+        IxonCI::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Str(0)),
+        }),
+        vec![],
+        vec![str_blob],
+        vec![],
+      ),
+    );
+    let table_bytes = RoleTable {
+      version: 0,
+      bound: vec![(Role::StringOfList, string_mk.clone())],
+      evidence: vec![],
+    }
+    .to_bytes()
+    .expect("encode role table");
+    env.role_binding = Some(RoleBinding {
+      address: Address::hash(&table_bytes),
+      bytes: table_bytes.into(),
+    });
+
+    let profile = static_block_profile(&env);
+    let idx_of = |a: &Address| -> u32 {
+      (0..profile.num_blocks() as u32)
+        .find(|&i| profile.block(i).addr == *a)
+        .expect("block present")
+    };
+    let u_id = idx_of(&str_user);
+    let smk_id = idx_of(&string_mk);
+    assert!(
+      profile.producers(u_id).contains(&smk_id),
+      "Expr::Str block must depend on String.mk block in static_block_profile"
+    );
   }
 }
