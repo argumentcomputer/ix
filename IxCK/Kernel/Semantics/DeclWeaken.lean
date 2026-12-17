@@ -153,6 +153,8 @@ structure JudgementsWeaken (J : Judgements md) : Prop where
     EnvExt E X → J.defeq E d a b → J.defeq X d a b
   sort : ∀ {E X : Env md} {d : Nat} {t : Expr md} {u : Level},
     EnvExt E X → J.sort E d t u → J.sort X d t u
+  whnf : ∀ {E X : Env md} {d : Nat} {e w : Expr md},
+    EnvExt E X → J.whnf E d e w → J.whnf X d e w
 
 /-! ## Lookup and syntax helpers -/
 

@@ -90,6 +90,7 @@ theorem rulesPack_rulesJ : RulesPack (Model.rulesJ (md := md)) where
   sort := fun _ _ _ _ h => h
   isZero := fun _ h => h
   thmValue := fun _ _ => rfl
+  whnf := fun _ _ _ _ h => h
 
 /-- Helper: an accepting pure `.indDecl` step preserves `EtaFamiliesClosed` and
 produces a `ModelExt` (covering pinned basis, native, and modeled inductives). -/

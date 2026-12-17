@@ -67,6 +67,7 @@ structure JudgementsHom (J₁ J₂ : Judgements md) : Prop where
   sort : ∀ {env d t u}, J₁.sort env d t u → J₂.sort env d t u
   isZero : ∀ {u}, J₁.isZero u → J₂.isZero u
   thmValue : ∀ (v v' : Expr md), J₁.thmValue v v' = J₂.thmValue v v'
+  whnf : ∀ {env d e w}, J₁.whnf env d e w → J₂.whnf env d e w
 
 /-- Every `Red.deltaThm`-free judgement in `rulesJND` embeds into full `Model.rulesJ`. -/
 theorem rulesJND_to_rulesJ : JudgementsHom (rulesJND (md := md)) (rulesJ (md := md)) where
@@ -76,6 +77,7 @@ theorem rulesJND_to_rulesJ : JudgementsHom (rulesJND (md := md)) (rulesJ (md := 
   sort := fun h => redND_self h
   isZero := fun h => h
   thmValue := fun _ _ => rfl
+  whnf := fun h => redND_self h
 
 namespace Semantics
 

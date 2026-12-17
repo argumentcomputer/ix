@@ -59,6 +59,8 @@ structure Judgements (md : Mode) where
   isZero : Level → Prop
   /-- The value a theorem is stored with, from its raw and its annotated value. -/
   thmValue : Expr md → Expr md → Expr md
+  /-- `w` is the weak-head normal form of `e` at depth `d` (`whnf`). -/
+  whnf : Env md → Nat → Expr md → Expr md → Prop
 
 /-- **The kernel's runs at fuel `F`**: the package `DeclRun μ F` is stated over. -/
 def runJ (μ : CheckMode) (F : Nat) : Judgements md where
@@ -68,6 +70,7 @@ def runJ (μ : CheckMode) (F : Nat) : Judgements md where
   sort env d t u := ensureSortCore μ env F d t = .ok u
   isZero u := Level.isEquiv u .zero = some true
   thmValue value _ := value
+  whnf env d e w := Ix.Kernel.whnf μ env F d e = .ok w
 
 /-! ## The records -/
 

@@ -1382,6 +1382,7 @@ def Semantics.rulesJND : Semantics.Judgements md where
   sort env d t u := Rules.RedND env d t (.sort u)
   isZero u := ∀ φ : LevelParam → Nat, Level.eval φ u = 0
   thmValue _ v' := v'
+  whnf env d e w := Rules.RedND env d e w
 
 theorem Semantics.judgementsWeaken_rulesJND :
     Semantics.JudgementsWeaken (Semantics.rulesJND (md := md)) where
@@ -1389,6 +1390,7 @@ theorem Semantics.judgementsWeaken_rulesJND :
   infer := fun hx h => Rules.InferND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
   defeq := fun hx h => Rules.DefEqND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
   sort := fun hx h => Rules.RedND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
+  whnf := fun hx h => Rules.RedND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
 
 private theorem liftOptSilent_ok' {α : Type} {o : Option α} {a : α}
     (h : liftOptSilent (md := md) o = .ok a) : o = some a := by
@@ -1406,14 +1408,16 @@ private theorem fastOpsSilentNat_annotClosed {natOps : Bool} {fuel : Nat} {pre :
       defeq := fun _ _ _ _ => True
       sort := fun _ _ _ _ => True
       isZero := fun _ => True
-      thmValue := fun _ v => v }
+      thmValue := fun _ v => v
+      whnf := fun _ _ _ _ => True }
   let hJ0 : RulesPack J0 :=
     { annot := fun _ _ _ _ _ => trivial
       infer := fun _ _ _ _ _ => trivial
       defeq := fun _ _ _ _ _ => trivial
       sort := fun _ _ _ _ _ => trivial
       isZero := fun _ _ => trivial
-      thmValue := fun _ _ => rfl }
+      thmValue := fun _ _ => rfl
+      whnf := fun _ _ _ _ _ => trivial }
   (fastOpsPackNat_of_rulesPack natOps hJ0 fuel pre).annotClosed env e e' hSC h hfv
 
 /-- `fastOpsSilentNat natOps fuel pre` satisfies `FastOpsPack` directly for `Semantics.rulesJND`. -/
@@ -1424,6 +1428,7 @@ theorem fastOpsPackNat_rulesJND (natOps : Bool) (fuel : Nat) (pre : Bool) :
   infer _env _d _e _t hSC h := inferFastNat_mkTrie_soundND hSC h
   defeq _env _d _a _b hSC h := isDefEqFastNat_mkTrie_soundND hSC h
   sort _env _d _t _u hSC h := ensureSortFastNat_mkTrie_soundND hSC h
+  whnf _env _d _e _w hSC h := whnfFastNat_mkTrie_soundND hSC h
   leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
 
 /-- `fastOpsSilent fuel pre` satisfies `FastOpsPack` directly for `Semantics.rulesJND`. -/

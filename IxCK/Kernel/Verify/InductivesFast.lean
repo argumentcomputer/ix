@@ -203,6 +203,7 @@ structure FastOpsPack (ops : CheckerOps md (SilentM md)) (J : Judgements md) : P
   infer : ∀ env d e t, StoreClosed env → ops.inferType env d e = .ok t → J.infer env d e t
   defeq : ∀ env d a b, StoreClosed env → ops.isDefEq env d a b = .ok true → J.defeq env d a b
   sort : ∀ env d t u, StoreClosed env → ops.ensureSort env d t = .ok u → J.sort env d t u
+  whnf : ∀ env d e w, StoreClosed env → ops.whnf env d e = .ok w → J.whnf env d e w
   leq : ∀ l r, ops.leqLevel l r = .ok true → ∀ φ, Level.eval φ l ≤ Level.eval φ r
 
 /-- `fastOpsSilentNat natOps fuel pre` satisfies `FastOpsPack` for any `RulesPack J`. -/
@@ -218,6 +219,8 @@ theorem fastOpsPackNat_of_rulesPack (natOps : Bool) {J : Judgements md} (hJ : Ru
     hJ.defeq env d a b (isDefEqFast_soundP (mkTrieOfEnv_agree env) hSC (by simp [PrimEnableValid]) h)
   sort env d t u hSC h :=
     hJ.sort env d t u (ensureSortFast_soundP (mkTrieOfEnv_agree env) hSC (by simp [PrimEnableValid]) h)
+  whnf env d e w hSC h :=
+    hJ.whnf env d e w (whnfFast_soundP (mkTrieOfEnv_agree env) hSC (by simp [PrimEnableValid]) h)
   leq _l _r h := Level.leqPure_sound (liftOptSilent_ok' h)
 
 /-- `fastOpsSilent fuel pre` satisfies `FastOpsPack` for any `RulesPack J`. -/

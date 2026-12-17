@@ -28,6 +28,7 @@ theorem judgementsWeaken_rulesJ {md : Ix.Kernel.Mode} : JudgementsWeaken (rulesJ
   infer := fun hx h => Infer.weaken hx h
   defeq := fun hx h => DefEq.weaken hx h
   sort := fun hx h => Red.weaken hx h
+  whnf := fun hx h => Red.weaken hx h
 
 end Ix.Kernel.Model
 

@@ -1780,6 +1780,7 @@ structure RulesPack (J : Semantics.Judgements md) : Prop where
   sort : ∀ env d t u, Rules.Red env d t (.sort u) → J.sort env d t u
   isZero : ∀ u, (∀ φ : LevelParam → Nat, Level.eval φ u = 0) → J.isZero u
   thmValue : ∀ v v' : Expr md, J.thmValue v v' = v'
+  whnf : ∀ env d e w, Rules.Red env d e w → J.whnf env d e w
 
 theorem fueledOpsSilent_infer_rules {F : Nat} {pre : Bool} {env : Env md} {d : Nat} {e t : Expr md}
     (h : (fueledOpsSilent .verified F pre).inferType env d e = .ok t) :
