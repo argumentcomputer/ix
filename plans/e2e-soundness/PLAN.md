@@ -680,7 +680,7 @@ default by group, to be confirmed:
 | `--binding-proof` | release; optional, not required for multi-shard use (R23). Distinct from `--allow-binding-claim` |
 | `--allow-uncertified-ixvm`, `--dev-keys`, `--rust-verifier` | `ix dev` |
 | `--qrom64` | A keyed 64-bit QROM theorem exists for direct IxVM-C (external). Remaining gap: an idealised sponge versus byte-level BLAKE3. Release with that stated, or `ix dev` |
-| Zero-knowledge variants | Soundness of the outer zero-knowledge verifier is proved (123.7 bits; R21 and external). No EP1 ELF, no hiding proof for the shipped prover. Release for soundness only, with no privacy claim, or `ix dev` |
+| Zero-knowledge variants | Soundness of the outer zero-knowledge verifier is proved (123.7 bits; R21 and external). No EP1 ELF, no hiding proof for the shipped prover. **Owner, 2026-12-17:** available in 0.5 without full certification, clearly marked as in progress, with no privacy claim |
 | Four-hop (tiling2) shrunk proofs | `ix dev` for 0.5 unless the bridge, L9 and M1 land before the freeze |
 | ElabClaim | `ix dev` |
 | `ix catalog verify`, `ix margin verify --root`, `ix check vm` verdicts | relabel as non-accept, or remove |
@@ -1157,8 +1157,11 @@ included). Decisions 1, 5 to 8, 11, 12, 18 and 19 are still open as written belo
    certified end to end and stays as complete as possible: every way a command can say
    "accepted" gets a theorem, features are proved and not moved under `ix dev`, and only
    switches that exist to skip a check stop being verifiers. Order of proof: direct,
-   aggregated, one-hop shrunk, then four-hop, zero-knowledge, the other claim kinds,
-   assumptions, prover-chosen circuits.
+   aggregated, one-hop shrunk, then four-hop, the other claim kinds, assumptions,
+   prover-chosen circuits. **Exception: zero-knowledge.** The zero-knowledge variants need
+   not be certified for 0.5, provided they are clearly marked as in progress: the command
+   says on every run that no theorem covers its result yet, the docs say the same, and no
+   privacy claim is made.
 3. **Offline facts** (W7). Recommended: wire the existing `hRunTrans` proof into the build;
    move key-only checks into the verifier; state one named, digest-bound assumption per
    pinned artifact for the compile chain and key links. The alternative, per-function
