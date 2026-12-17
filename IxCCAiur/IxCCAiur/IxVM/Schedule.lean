@@ -158,6 +158,10 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.ClaimVerify.basisCtorKeysOfKind
   IxCCAiur.IxVM.ClaimVerify.cacheAssumedSelf
   IxCCAiur.IxVM.ClaimVerify.isQuotSoundKey
+  IxCCAiur.IxVM.ClaimVerify.insertModelSlot
+  IxCCAiur.IxVM.ClaimVerify.indDeclHasPriorModelsInTrie
+  IxCCAiur.IxVM.ClaimVerify.indDeclHasPriorModelsInSeen
+  IxCCAiur.IxVM.ClaimVerify.recordSeenModelDefn
 
 attribute [circuit_noinline]
   IxCCAiur.IxVM.Entry.entryCheckSlice
@@ -516,6 +520,8 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.wIndTypeSortNever
   IxCCAiur.IxVM.ClaimVerify.insertProjModelsLoop
   IxCCAiur.IxVM.ClaimVerify.insertProjModelsIfPresent
+  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInTrie
+  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInSeen
   IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
   IxCCAiur.IxVM.ClaimVerify.wExprHasNestedStackFuel
   IxCCAiur.IxVM.ClaimVerify.buildModelScanTablesAux
@@ -1509,6 +1515,8 @@ attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.insertProjModelsLoop
   IxCCAiur.IxVM.ClaimVerify.insertProjModelsIfPresent
   IxCCAiur.IxVM.ClaimVerify.insertProjModelPairsAux
+  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInTrie
+  IxCCAiur.IxVM.ClaimVerify.indBlockHasPriorModelsInSeen
   IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
   IxCCAiur.IxVM.ClaimVerify.collectWExprSpineFuel
   IxCCAiur.IxVM.ClaimVerify.wExprHasNestedStackFuel

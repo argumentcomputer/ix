@@ -95,11 +95,15 @@ def install (v : Verifier) : IO Unit := verifierRef.set (some v)
 `preprocessedHeight ≤ 2^23`). -/
 def installQrom64 (v : Verifier) : IO Unit := qrom64VerifierRef.set (some v)
 
-/-- What `ix verify` prints after an acceptance that only a Rust verifier decided. -/
+/-- What `ix verify` prints after a diagnostic `--rust-verifier` acceptance. -/
 def rustOnlyNotice : String :=
-  "  warning (diagnostic only): --rust-verifier bypassed the Lean batch verifier, pure-Lean \
-  verifier, consumerKeyCheck, outerAcceptsStrict, Lean outer claim/key checks, and zk \
-  admitted_budget checks; no Lean soundness theorem covers this acceptance"
+  "  warning (diagnostic only): --rust-verifier bypassed the Lean batch and pure-Lean \
+  verifiers, Lean key and outer claim/acceptance checks, and hiding query-budget checks; \
+  no Lean soundness theorem covers this acceptance"
+
+/-- What `ix legacy verify` prints after a Rust-only legacy pairing acceptance. -/
+def legacyRustOnlyNotice : String :=
+  "  note: a Rust verifier alone accepted this legacy pairing proof; no Lean soundness theorem covers it"
 
 /-- The flag that selects `Mode.rust` in `ix verify`. -/
 def rustFlag : String := "rust-verifier"

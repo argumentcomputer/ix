@@ -259,7 +259,9 @@ fn canonical_log_arities(
     return Ok(Vec::new());
   };
   if tallest < log_final_height {
-    return Err("compact codec: tallest LDE height below FRI final height".into());
+    return Err(
+      "compact codec: tallest LDE height below FRI final height".into(),
+    );
   }
   let mut pending_idx = 1usize;
   let mut cur = tallest;
@@ -278,7 +280,9 @@ fn canonical_log_arities(
     if distinct_heights_desc.get(pending_idx) == Some(&cur) {
       pending_idx += 1;
     }
-    out.push(u8::try_from(la).map_err(|_| "compact codec: log_arity overflow")?);
+    out.push(
+      u8::try_from(la).map_err(|_err| "compact codec: log_arity overflow")?,
+    );
   }
   Ok(out)
 }
@@ -395,6 +399,17 @@ where
   }
 
   let has_preprocessed = system.preprocessed_commit.is_some();
+  let mut distinct_lde_heights: Vec<usize> = Vec::with_capacity(
+    log_degrees.len()
+      + if has_preprocessed { system.circuits.len() } else { 0 },
+  );
+  for &ld in log_degrees {
+    let lde = usize::from(ld)
+      .checked_add(zk_shift)
+      .and_then(|v| v.checked_add(log_blowup))
+      .ok_or("compact codec: LDE height overflow")?;
+    distinct_lde_heights.push(lde);
+  }
   let mut prep_ood = Vec::new();
   let mut prep_widths = Vec::new();
   if has_preprocessed {
@@ -413,33 +428,24 @@ where
         };
         prep_ood.push((pts, c.preprocessed_width));
         prep_widths.push(c.preprocessed_width);
-      }
-    }
-  }
-
-  let mut distinct_lde_heights: Vec<usize> = log_degrees
-    .iter()
-    .map(|&ld| usize::from(ld) + zk_shift + log_blowup)
-    .collect();
-  if has_preprocessed {
-    for (ci, (&prep_idx, &is_active)) in
-      system.preprocessed_indices.iter().zip(active).enumerate()
-    {
-      if prep_idx.is_some() {
-        let c = &system.circuits[ci];
-        let pts = if is_active {
-          1 + usize::from(system.opens_next_row(ci, Source::Preprocessed))
-        } else {
-          usize::from(!system.config.omit_inactive_preprocessed_openings())
-        };
-        if pts > 0 && c.preprocessed_height > 0 {
-          let prep_log = c.preprocessed_height.trailing_zeros() as usize;
-          distinct_lde_heights.push(prep_log + zk_shift + log_blowup);
+        if pts > 0 {
+          let prep_log = c
+            .preprocessed_height
+            .checked_ilog2()
+            .ok_or("compact codec: zero preprocessed height")?
+            as usize;
+          let lde = prep_log
+            .checked_add(zk_shift)
+            .and_then(|v| v.checked_add(log_blowup))
+            .ok_or("compact codec: preprocessed LDE height overflow")?;
+          distinct_lde_heights.push(lde);
         }
       }
     }
   }
-  let log_final_height = log_blowup + fri.log_final_poly_len;
+  let log_final_height = log_blowup
+    .checked_add(fri.log_final_poly_len)
+    .ok_or("compact codec: FRI final height overflow")?;
   let expected_log_arities = canonical_log_arities(
     distinct_lde_heights,
     log_final_height,
@@ -883,6 +889,13 @@ pub fn encode_v6(
   if cur_log_h != layout.log_blowup + layout.log_final_poly_len {
     return Err("compact codec: FRI total log reduction mismatch".into());
   }
+  let log_arities: Vec<u8> =
+    fri.commit_phase_openings.iter().map(|s| s.log_arity).collect();
+  if log_arities != layout.expected_log_arities {
+    return Err(
+      "compact codec: FRI log_arity schedule is not canonical".into(),
+    );
+  }
   for &w in &fri.commit_pow_witnesses {
     write_val(&mut out, w);
   }
@@ -1121,7 +1134,9 @@ fn decode_v6_from_cursor(
     return Err("compact codec: FRI total log reduction mismatch".into());
   }
   if log_arities != layout.expected_log_arities {
-    return Err("compact codec: FRI log_arity schedule is not canonical".into());
+    return Err(
+      "compact codec: FRI log_arity schedule is not canonical".into(),
+    );
   }
 
   let mut commit_pow_witnesses = Vec::with_capacity(num_rounds);
@@ -1228,6 +1243,13 @@ pub fn encode_v6_zk(
   if cur_log_h != layout.log_blowup + layout.log_final_poly_len {
     return Err("compact codec: FRI total log reduction mismatch".into());
   }
+  let log_arities: Vec<u8> =
+    fri.commit_phase_openings.iter().map(|s| s.log_arity).collect();
+  if log_arities != layout.expected_log_arities {
+    return Err(
+      "compact codec: FRI log_arity schedule is not canonical".into(),
+    );
+  }
   for &w in &fri.commit_pow_witnesses {
     write_val(&mut out, w);
   }
@@ -1330,7 +1352,9 @@ pub fn decode_v6_zk(
     return Err("compact codec: FRI total log reduction mismatch".into());
   }
   if log_arities != layout.expected_log_arities {
-    return Err("compact codec: FRI log_arity schedule is not canonical".into());
+    return Err(
+      "compact codec: FRI log_arity schedule is not canonical".into(),
+    );
   }
 
   let mut commit_pow_witnesses = Vec::with_capacity(num_rounds);
@@ -2248,5 +2272,137 @@ mod tests {
     let (sys_zk, proof_zk) = prove_v6_zk(0);
     let bytes_zk = encode_v6_zk(&sys_zk, &proof_zk).unwrap();
     assert!(decode_v6_zk_qrom64(&sys_zk, &bytes_zk).is_err());
+  }
+
+  #[test]
+  fn canonical_log_arities_and_non_canonical_schedule_rejected() {
+    // Unit checks for canonical_log_arities.
+    assert_eq!(canonical_log_arities(vec![], 10, 3).unwrap(), Vec::<u8>::new());
+    assert_eq!(canonical_log_arities(vec![15], 12, 3).unwrap(), vec![3]);
+    assert_eq!(canonical_log_arities(vec![17], 12, 3).unwrap(), vec![3, 2]);
+    // Must stop at intermediate distinct height 15 before folding further.
+    assert_eq!(
+      canonical_log_arities(vec![14, 17, 15, 17], 12, 3).unwrap(),
+      vec![2, 1, 2]
+    );
+    assert!(canonical_log_arities(vec![11], 12, 3).is_err());
+
+    // Build real v6 and v6-zk proofs whose canonical schedule is a single step
+    // of log_arity >= 2, then split that step into a non-canonical schedule
+    // with the same total reduction and verify both encoder and decoder reject.
+    let params = test_params();
+    let rows = 1usize << 11;
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+
+    let (sys_v6, pk_v6) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      ),
+      test_circuits(),
+    );
+    let stage1_v6 = sys_v6.prove_stage_1_streaming(test_traces(rows));
+    let proof_v6 =
+      sys_v6.prove_committed(&pk_v6, &[claim.as_slice()], stage1_v6);
+    let bytes_v6 = encode_v6(&sys_v6, &proof_v6).unwrap();
+
+    // Encoder rejects non-canonical [2, 1] schedule where canonical is [3].
+    let mut bad_v6 = proof_v6.clone();
+    assert_eq!(bad_v6.opening_proof.commit_phase_openings.len(), 1);
+    assert_eq!(bad_v6.opening_proof.commit_phase_openings[0].log_arity, 3);
+    let mut s1 = bad_v6.opening_proof.commit_phase_openings[0].clone();
+    s1.log_arity = 2;
+    let mut s2 = bad_v6.opening_proof.commit_phase_openings[0].clone();
+    s2.log_arity = 1;
+    bad_v6.opening_proof.commit_phase_openings = vec![s1, s2];
+    let extra_comm = bad_v6.opening_proof.commit_phase_commits[0].clone();
+    bad_v6.opening_proof.commit_phase_commits.push(extra_comm);
+    bad_v6.opening_proof.commit_pow_witnesses.push(Val::ZERO);
+    let enc_err = encode_v6(&sys_v6, &bad_v6).unwrap_err();
+    assert!(
+      enc_err.contains("FRI log_arity schedule is not canonical"),
+      "unexpected encode_v6 error: {enc_err}"
+    );
+
+    // Wire-level decoder rejects non-canonical [2, 1] schedule for v6.
+    let mut hdr_v6 = Vec::new();
+    encode_header_and_ood(
+      &mut hdr_v6,
+      &sys_v6,
+      sys_v6.config.cap_height(),
+      sys_v6.config.fri_parameters(),
+      &proof_v6,
+    )
+    .unwrap();
+    let rounds_off_v6 = hdr_v6.len();
+    assert_eq!(bytes_v6[rounds_off_v6], 1);
+    assert_eq!(bytes_v6[rounds_off_v6 + 1], 3);
+    let mut tampered_v6 = Vec::with_capacity(bytes_v6.len() + 33);
+    tampered_v6.extend_from_slice(&bytes_v6[..rounds_off_v6]);
+    tampered_v6.push(2); // num_rounds = 2
+    tampered_v6.extend_from_slice(&[2, 1]); // non-canonical schedule summing to 3
+    tampered_v6.extend_from_slice(&[0u8; 32]); // extra commit cap root
+    tampered_v6.extend_from_slice(&bytes_v6[rounds_off_v6 + 2..]);
+    let dec_err = decode_v6(&sys_v6, &tampered_v6)
+      .err()
+      .expect("decode_v6 must reject non-canonical schedule");
+    assert!(
+      dec_err.contains("FRI log_arity schedule is not canonical"),
+      "unexpected decode_v6 error: {dec_err}"
+    );
+
+    // Same for v6-zk: canonical schedule is [3, 1] (total reduction 4);
+    // mutating to [2, 2] keeps num_rounds=2 and total reduction=4.
+    let (sys_zk, pk_zk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6ZkConfig::with_options(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      test_circuits(),
+    );
+    let stage1_zk = sys_zk.prove_stage_1_streaming(test_traces(rows));
+    let proof_zk =
+      sys_zk.prove_committed(&pk_zk, &[claim.as_slice()], stage1_zk);
+    let bytes_zk = encode_v6_zk(&sys_zk, &proof_zk).unwrap();
+
+    let mut bad_zk = proof_zk.clone();
+    assert_eq!(bad_zk.opening_proof.commit_phase_openings.len(), 2);
+    assert_eq!(bad_zk.opening_proof.commit_phase_openings[0].log_arity, 3);
+    assert_eq!(bad_zk.opening_proof.commit_phase_openings[1].log_arity, 1);
+    bad_zk.opening_proof.commit_phase_openings[0].log_arity = 2;
+    bad_zk.opening_proof.commit_phase_openings[1].log_arity = 2;
+    let enc_zk_err = encode_v6_zk(&sys_zk, &bad_zk).unwrap_err();
+    assert!(
+      enc_zk_err.contains("FRI log_arity schedule is not canonical"),
+      "unexpected encode_v6_zk error: {enc_zk_err}"
+    );
+
+    let mut hdr_zk = Vec::new();
+    encode_header_and_ood(
+      &mut hdr_zk,
+      &sys_zk,
+      sys_zk.config.cap_height(),
+      sys_zk.config.fri_parameters(),
+      &proof_zk,
+    )
+    .unwrap();
+    let rounds_off_zk = hdr_zk.len();
+    assert_eq!(bytes_zk[rounds_off_zk], 2);
+    assert_eq!(&bytes_zk[rounds_off_zk + 1..rounds_off_zk + 3], &[3, 1]);
+    let mut tampered_zk = bytes_zk.clone();
+    tampered_zk[rounds_off_zk + 1] = 2;
+    tampered_zk[rounds_off_zk + 2] = 2;
+    let dec_zk_err = decode_v6_zk(&sys_zk, &tampered_zk)
+      .err()
+      .expect("decode_v6_zk must reject non-canonical schedule");
+    assert!(
+      dec_zk_err.contains("FRI log_arity schedule is not canonical"),
+      "unexpected decode_v6_zk error: {dec_zk_err}"
+    );
   }
 }

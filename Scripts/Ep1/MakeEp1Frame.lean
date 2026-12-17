@@ -84,24 +84,31 @@ def frameEnvelope (input : ByteArray) : Except String ByteArray :=
     | .ok p => .ok p.proof
     | .error e => .error s!"neither an IXSTARK6 envelope nor a stored Ixon.Proof ({e})"
 
-/-- Pinned inner verifying key digest (3rd whitespace field) for `program` in `tools/formal-aiur.keys`. -/
-def frameInnerVkPin (keys program : String) : Except String String := do
-  let prefix_ := s!"{program} "
-  match (keys.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith prefix_) with
-  | [line] =>
-    match line.splitOn " " |>.filter (!·.isEmpty) with
-    | _ :: _ :: vkHex :: _ => return vkHex.toLower
-    | _ => throw s!"malformed keys-file line for {program}: {line}"
-  | _ => throw s!"expected one keys-file line starting with '{prefix_}'"
-
 def isHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all fun c =>
     ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
 
+/-- Pinned inner verifying key digest (3rd whitespace field) for `program` in `tools/formal-aiur.keys`. -/
+def frameInnerVkPin (keys program : String) : Except String String := do
+  let lines := (keys.splitOn "\n").map (·.trimAscii.toString)
+    |>.filter fun l => !l.isEmpty && !l.startsWith "#"
+  let matches_ := lines.filter fun l =>
+    match l.splitOn " " |>.filter (!·.isEmpty) with
+    | name :: _ => name == program
+    | [] => false
+  match matches_ with
+  | [line] =>
+    match line.splitOn " " |>.filter (!·.isEmpty) with
+    | _ :: _ :: vkHex :: _ =>
+      if isHex64 vkHex then return vkHex.toLower
+      else throw s!"malformed keys-file VK digest for {program}: {line}"
+    | _ => throw s!"malformed keys-file line for {program}: {line}"
+  | _ => throw s!"expected one keys-file line for '{program}'"
+
 /-- Resolve `--inner-key` (either a program name in `KEYS` or a 64-hex digest). -/
 def resolveExpectedInnerVk (keys : String) (spec : String) : Except String (String × String) := do
   if isHex64 spec then
-    return (s!"explicit digest", spec.toLower)
+    return ("explicit digest", spec.toLower)
   else
     let hex ← frameInnerVkPin keys spec
     return (s!"pinned `{spec}`", hex)
@@ -158,17 +165,29 @@ def makeFrame (keys : String) (input key : ByteArray)
 
 private structure CliOpts where
   innerKeySpec? : Option String := some "aggregation-c"
+  explicitInnerKey : Bool := false
+  allowUnpinned : Bool := false
   expectedClaim? : Option String := none
   positional : List String := []
 
 private def parseCliArgs : List String → CliOpts → Except String CliOpts
-  | [], opts => .ok { opts with positional := opts.positional.reverse }
+  | [], opts =>
+    if opts.explicitInnerKey && opts.allowUnpinned then
+      .error "--inner-key and --allow-unpinned-inner-vk cannot be combined"
+    else
+      .ok { opts with positional := opts.positional.reverse }
   | "--allow-unpinned-inner-vk" :: rest, opts =>
-    parseCliArgs rest { opts with innerKeySpec? := none }
+    parseCliArgs rest { opts with innerKeySpec? := none, allowUnpinned := true }
+  | ["--inner-key"], _ =>
+    .error "--inner-key requires a value"
   | "--inner-key" :: v :: rest, opts =>
-    parseCliArgs rest { opts with innerKeySpec? := some v }
+    if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
+    else parseCliArgs rest { opts with innerKeySpec? := some v, explicitInnerKey := true }
+  | ["--expected-claim-digest"], _ =>
+    .error "--expected-claim-digest requires a value"
   | "--expected-claim-digest" :: v :: rest, opts =>
-    parseCliArgs rest { opts with expectedClaim? := some v }
+    if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
+    else parseCliArgs rest { opts with expectedClaim? := some v }
   | a :: rest, opts =>
     if a.startsWith "--" then .error s!"unknown flag {a}"
     else parseCliArgs rest { opts with positional := a :: opts.positional }

@@ -690,10 +690,6 @@ inductive AddrDigestTrie where
   | bucket (es : AddrDigestBucket)
   deriving BEq, DecidableEq, Inhabited
 
-def addrDigestTrieIsEmpty : AddrDigestTrie → Bool
-  | .empty => true
-  | .leaf _ _ | .branch _ _ _ _ | .bucket _ => false
-
 def addrDigestBucketLookup (k : DigestWords) : AddrDigestBucket → Option DigestWords
   | .nil => none
   | .cons ek ev rest =>

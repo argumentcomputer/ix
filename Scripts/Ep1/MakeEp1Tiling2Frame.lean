@@ -170,19 +170,26 @@ def t2FrameConfig (hops : Nat) (env : ByteArray) : Except String (Bool × String
     | throw "unknown outer FRI profile"
   return (zk, profile)
 
-/-- Pinned inner verifying key digest (3rd whitespace field) for `program` in `tools/formal-aiur.keys`. -/
-def t2InnerVkPin (keys program : String) : Except String String := do
-  let prefix_ := s!"{program} "
-  match (keys.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith prefix_) with
-  | [line] =>
-    match line.splitOn " " |>.filter (!·.isEmpty) with
-    | _ :: _ :: vkHex :: _ => return vkHex.toLower
-    | _ => throw s!"malformed keys-file line for {program}: {line}"
-  | _ => throw s!"expected one keys-file line starting with '{prefix_}'"
-
 def t2IsHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all fun c =>
     ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+
+/-- Pinned inner verifying key digest (3rd whitespace field) for `program` in `tools/formal-aiur.keys`. -/
+def t2InnerVkPin (keys program : String) : Except String String := do
+  let lines := (keys.splitOn "\n").map (·.trimAscii.toString)
+    |>.filter fun l => !l.isEmpty && !l.startsWith "#"
+  let matches_ := lines.filter fun l =>
+    match l.splitOn " " |>.filter (!·.isEmpty) with
+    | name :: _ => name == program
+    | [] => false
+  match matches_ with
+  | [line] =>
+    match line.splitOn " " |>.filter (!·.isEmpty) with
+    | _ :: _ :: vkHex :: _ =>
+      if t2IsHex64 vkHex then return vkHex.toLower
+      else throw s!"malformed keys-file VK digest for {program}: {line}"
+    | _ => throw s!"malformed keys-file line for {program}: {line}"
+  | _ => throw s!"expected one keys-file line for '{program}'"
 
 def t2ResolveInnerVk (keys spec : String) : Except String (String × String) := do
   if t2IsHex64 spec then return ("explicit digest", spec.toLower)
@@ -238,17 +245,29 @@ def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile 
 
 private structure T2CliOpts where
   innerKeySpec? : Option String := some "aggregation-c"
+  explicitInnerKey : Bool := false
+  allowUnpinned : Bool := false
   expectedClaim? : Option String := none
   positional : List String := []
 
 private def parseT2CliArgs : List String → T2CliOpts → Except String T2CliOpts
-  | [], opts => .ok { opts with positional := opts.positional.reverse }
+  | [], opts =>
+    if opts.explicitInnerKey && opts.allowUnpinned then
+      .error "--inner-key and --allow-unpinned-inner-vk cannot be combined"
+    else
+      .ok { opts with positional := opts.positional.reverse }
   | "--allow-unpinned-inner-vk" :: rest, opts =>
-    parseT2CliArgs rest { opts with innerKeySpec? := none }
+    parseT2CliArgs rest { opts with innerKeySpec? := none, allowUnpinned := true }
+  | ["--inner-key"], _ =>
+    .error "--inner-key requires a value"
   | "--inner-key" :: v :: rest, opts =>
-    parseT2CliArgs rest { opts with innerKeySpec? := some v }
+    if v.startsWith "--" then .error s!"--inner-key requires a value, got flag {v}"
+    else parseT2CliArgs rest { opts with innerKeySpec? := some v, explicitInnerKey := true }
+  | ["--expected-claim-digest"], _ =>
+    .error "--expected-claim-digest requires a value"
   | "--expected-claim-digest" :: v :: rest, opts =>
-    parseT2CliArgs rest { opts with expectedClaim? := some v }
+    if v.startsWith "--" then .error s!"--expected-claim-digest requires a value, got flag {v}"
+    else parseT2CliArgs rest { opts with expectedClaim? := some v }
   | a :: rest, opts =>
     if a.startsWith "--" then .error s!"unknown flag {a}"
     else parseT2CliArgs rest { opts with positional := a :: opts.positional }

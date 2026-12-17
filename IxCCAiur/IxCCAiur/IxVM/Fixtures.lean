@@ -1182,11 +1182,13 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let tKey2 : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 211))
        let p0 := mkTestAddr 212; let i0 := mkTestAddr 213
        let p1 := mkTestAddr 214; let i1 := mkTestAddr 215
+       let advSet := addrSetInsertList .empty [p0, i0, p1, i1]
+       let blkA := mkTestAddr 210; let recA := mkTestAddr 211
        let tailBytes :=
          prependDigestWords p0 (prependDigestWords i0
            (prependDigestWords p1 (digestWordsToByteList i1)))
        let okPropPlusType :=
-         match insertProjModelsIfPresent dummyC .empty [tKey1, tKey2]
+         match insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1, tKey2]
                  [mkInd 0 1, mkInd 1 2] tailBytes with
          | some mk =>
            match addrModelLookup mk p0, addrModelLookup mk i0,
@@ -1199,7 +1201,7 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
            | _, _, _, _ => false
          | none => false
        let okTwoTypes :=
-         match insertProjModelsIfPresent dummyC .empty [tKey1, tKey2]
+         match insertProjModelsIfPresent advSet .empty blkA recA dummyC .empty [tKey1, tKey2]
                  [mkInd 1 1, mkInd 1 1] tailBytes with
          | some mk =>
            match addrModelLookup mk p0, addrModelLookup mk p1 with
@@ -2191,7 +2193,7 @@ private def wModProjRecConst : WConstant :=
 
 -- Negative control: channel-7 `modelKeys` universe-parameter collapse & native-route bypass
 -- 1) `wSingletonToDeclPreWith` rejects `remapLarge = true` when `d.lvls ≠ indLvls + 1`,
---    and rejects `.axio` / `.opaq` entries in `modelKeys`.
+--    and rejects `.axio` / `.opaq` / `.quot` entries in `modelKeys`.
 #guard
   let a2 := mkTestAddr 701
   let c2 : WConstant :=
@@ -2205,11 +2207,20 @@ private def wModProjRecConst : WConstant :=
   let cAx : WConstant :=
     { info := .axio { isUnsafe := false, lvls := 0, typ := .sort 0 },
       sharing := [], refs := [], univs := [.zero], binders := [] }
+  let cOpaq : WConstant :=
+    { info := .defn { kind := .opaq, safety := .safe, assertsCode := 0, lvls := 0,
+                      typ := .sort 0, value := .sort 0 },
+      sharing := [], refs := [], univs := [.zero], binders := [] }
+  let cQuot : WConstant :=
+    { info := .quot { kind := .type, lvls := 0, typ := .sort 0 },
+      sharing := [], refs := [], univs := [.zero], binders := [] }
   let mkPlain := addrModelInsert .empty a2
     { key := Ix.Kernel.auxKey (keyOfAddr default (mkTestAddr 702)) .model, remapLarge := false, indLvls := 0 }
   (wSingletonToDeclPreWith default mkBadLarge a2 c2 .opaque .empty).isNone &&
   (wSingletonToDeclPreWith default mkGoodLarge a2 c2 .opaque .empty).isSome &&
-  (wSingletonToDeclPreWith default mkPlain a2 cAx .opaque .empty).isNone
+  (wSingletonToDeclPreWith default mkPlain a2 cAx .opaque .empty).isNone &&
+  (wSingletonToDeclPreWith default mkPlain a2 cOpaq .opaque .empty).isNone &&
+  (wSingletonToDeclPreWith default mkPlain a2 cQuot .opaque .empty).isNone
 
 -- 2) End-to-end `IxCCAiur.IxVM.verify` rejects a false theorem `S : D.{0,1}` even when supplied
 --    channel-7 advice targeting a beta-redex nested inductive `B` (`((fun _ => T) (Box T)) → T`)
