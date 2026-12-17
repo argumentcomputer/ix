@@ -61,6 +61,8 @@ import IxCCCorrect.VerifySoundStdinA
 import IxCCCorrect.Ep1Bridge
 import IxCCCorrect.Ep1Bridge.Shipped
 import IxCCCorrect.CellsGroundedBytesSound
+import IxCCCorrect.CellsExtDirect
+import IxCCCorrect.CellsExtDirectW
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC
